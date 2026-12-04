@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"sync"
@@ -233,8 +234,34 @@ func newCommand(argv []string, reqEnv map[string]string, env []string) *exec.Cmd
 	path, err := lookPathIn(name, env)
 	if path == "" {
 		path = name
+	} else if err == nil {
+		path = literalStartPath(path, runtime.GOOS == "windows")
 	}
 	return &exec.Cmd{Path: path, Args: argv, Err: err}
+}
+
+// literalStartPath returns the Cmd.Path that starts exactly the file that the
+// request lookup selected.
+//
+// Workaround: os/exec on Windows runs its own extension lookup in Start for a
+// Cmd that was not built by exec.Command. That lookup uses the PATHEXT of
+// the helper process, not of the request. A selected file without an extension
+// (possible when the request PATHEXT lists no extension) matches none of the
+// helper extensions, so Start fails with a not-found error. If a sibling such
+// as "tool.exe" exists, Start would run that file instead. The lookup returns
+// a path that ends in a dot as it is, because the dot makes the empty
+// extension explicit; the Win32 path normalization that CreateProcess applies
+// drops the final dot, so the process starts from the selected file.
+//
+// The workaround applies to absolute selections without an extension. Names
+// with an extension, which os/exec accepts as they are, stay unchanged. Remove
+// it when os/exec offers a public way to start a resolved path without a second
+// lookup. The caller passes only a successful lookup result.
+func literalStartPath(path string, windows bool) string {
+	if !windows || filepath.Ext(path) != "" || !filepath.IsAbs(path) {
+		return path
+	}
+	return path + "."
 }
 
 // requestOverridesLookup reports whether the request sets a lookup variable.
@@ -256,7 +283,16 @@ const (
 )
 
 func startFailure(err error) *ownsandv1.ExecEvent {
+	return startFailureIn(err, "")
+}
+
+// startFailureIn maps a start error of a command that runs in dir. An existing
+// program whose interpreter is missing is not a missing program, and the
+// message names no path.
+func startFailureIn(err error, dir string) *ownsandv1.ExecEvent {
 	switch {
+	case errors.Is(err, fs.ErrNotExist) && !errors.Is(err, exec.ErrNotFound) && isMissingInterpreter(err, dir):
+		return failedEvent(ownsandv1.ExecFailureReason_EXEC_FAILURE_REASON_OTHER, "program interpreter is not available")
 	case errors.Is(err, exec.ErrNotFound), errors.Is(err, fs.ErrNotExist):
 		return failedEvent(ownsandv1.ExecFailureReason_EXEC_FAILURE_REASON_PROGRAM_NOT_FOUND, "program not found")
 	case errors.Is(err, fs.ErrPermission), isNotExecutable(err):
@@ -293,7 +329,7 @@ func (m *execManager) run(req *ownsandv1.ExecRequest, l *execlog.Log) {
 	afterTimeout := m.timeoutAfterFunc
 	m.mu.Unlock()
 	if err := cmd.Start(); err != nil {
-		ev := startFailure(err)
+		ev := startFailureIn(err, cmd.Dir)
 		l.Start(now)
 		l.Finish(ev, m.now())
 		logger.Info("exec failed to start", "reason", ev.GetFailed().GetReason().String())

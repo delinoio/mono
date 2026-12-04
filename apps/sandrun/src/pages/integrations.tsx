@@ -36,6 +36,7 @@ import {
   type GitHubInstallation,
   GitHubService,
   type ListGitHubInstallationsResponse,
+  type ListGitHubRunnerGroupsResponse,
 } from "@delino/sandrun-protos/v1/github_pb";
 import {
   type GetOwnSandLinkResponse,
@@ -691,10 +692,20 @@ function RunnerGroupDialog({
   const { t } = useI18n();
   const { organizationId, role } = useOrg();
   const queryClient = useQueryClient();
-  const groups = useQuery(GitHubService.method.listGitHubRunnerGroups, {
+  const transport = useTransport();
+  const groupsInput = {
     organizationId,
     installationId: installation.installationId,
-  });
+  };
+  const groups = useQuery(
+    GitHubService.method.listGitHubRunnerGroups,
+    groupsInput,
+  );
+  const { queryKey: groupsQueryKey } = createQueryOptions(
+    GitHubService.method.listGitHubRunnerGroups,
+    groupsInput,
+    { transport },
+  );
   const update = useMutation(GitHubService.method.updateGitHubInstallation, {
     onSuccess: () => invalidateServices(queryClient, GitHubService),
   });
@@ -733,18 +744,29 @@ function RunnerGroupDialog({
       submitLabel={t("common.save")}
       submitDisabled={submitDisabled}
       onSubmit={async (opening) => {
+        // Validate against the latest group list in the query cache, not the
+        // render-time result: a refresh can write a list without the selected
+        // group before React commits it. The helper keeps the last valid list
+        // through transient errors and drops it after a terminal error.
+        const latestGroup = usableQueryData(
+          queryClient.getQueryState<ListGitHubRunnerGroupsResponse>(
+            groupsQueryKey,
+          ),
+        )?.runnerGroups.find(
+          (group) => String(group.githubRunnerGroupId) === groupId,
+        );
         if (
           !can(role, Permission.ManageIntegrations) ||
           !canSubmit() ||
           submitDisabled ||
-          selectedGroup === undefined
+          latestGroup === undefined
         ) {
           return;
         }
         await update.mutateAsync({
           organizationId,
           installationId: installation.installationId,
-          githubRunnerGroupId: selectedGroup.githubRunnerGroupId,
+          githubRunnerGroupId: latestGroup.githubRunnerGroupId,
         });
         if (opening.isCurrent()) onClose();
       }}

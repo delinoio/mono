@@ -7,6 +7,7 @@ import { CreditService } from "@delino/accounts-protos/v1/credit_pb";
 import {
   BillingUsageService,
   Meter,
+  ServiceId,
 } from "@delino/accounts-protos/v1/usage_pb";
 import {
   ACCOUNT_ID,
@@ -315,11 +316,82 @@ describe("fake billing history pagination", () => {
         amountUsdMicros,
       })),
     ).toEqual([
-      { meter: Meter.OWNSAND_RELAY_EGRESS, amountUsdMicros: 4_567n },
       { meter: Meter.OWNSAND_CLASS_A_RPC, amountUsdMicros: 1_250_000n },
+      { meter: Meter.OWNSAND_RELAY_EGRESS, amountUsdMicros: 4_567n },
     ]);
     expect(summary.totalAmountUsdMicros).toBe(1_254_567n);
     expect(summary.nextPageToken).toBe("");
+  });
+
+  test("ListUsageSummary orders rows by service, organization and meter in byte order on every page", async () => {
+    const fake = createFakeApi({ usageMonth: DECEMBER });
+    const account = fake.accounts.get(ACCOUNT_ID)!;
+    // Out of order on purpose, with two equal-key legacy rows in fixture order.
+    account.usage = [
+      {
+        service: ServiceId.OWNSAND,
+        organizationId: "org-b",
+        meter: Meter.OWNSAND_CLASS_B_RPC,
+        quantity: 1n,
+        amountUsdMicros: 1n,
+      },
+      {
+        service: ServiceId.OWNSAND,
+        organizationId: "org-a",
+        meter: Meter.UNSPECIFIED,
+        quantity: 2n,
+        amountUsdMicros: 2n,
+      },
+      {
+        service: ServiceId.OWNSAND,
+        organizationId: "org-a",
+        meter: Meter.UNSPECIFIED,
+        quantity: 3n,
+        amountUsdMicros: 3n,
+      },
+      {
+        service: ServiceId.OWNSAND,
+        organizationId: "org-a",
+        meter: Meter.OWNSAND_RELAY_EGRESS,
+        quantity: 4n,
+        amountUsdMicros: 4n,
+      },
+      {
+        service: ServiceId.OWNSAND,
+        organizationId: "Org-z",
+        meter: Meter.OWNSAND_CLASS_A_RPC,
+        quantity: 5n,
+        amountUsdMicros: 5n,
+      },
+      {
+        service: ServiceId.OWNSAND,
+        organizationId: "org-a",
+        meter: Meter.OWNSAND_CLASS_A_RPC,
+        quantity: 6n,
+        amountUsdMicros: 6n,
+      },
+    ];
+    const before = account.usage.map((row) => row.quantity);
+    const usage = createClient(BillingUsageService, fake.transport);
+    const quantities: bigint[] = [];
+    let pageToken = "";
+    do {
+      const page = await usage.listUsageSummary({
+        billingAccountId: ACCOUNT_ID,
+        ...DECEMBER,
+        pageSize: 1,
+        pageToken,
+      });
+      expect(page.rows).toHaveLength(1);
+      expect(page.totalAmountUsdMicros).toBe(21n);
+      quantities.push(...page.rows.map((row) => row.quantity));
+      pageToken = page.nextPageToken;
+    } while (pageToken !== "");
+    // "Org-z" sorts before "org-*" in byte order; empty meters come first and
+    // keep fixture order.
+    expect(quantities).toEqual([5n, 2n, 3n, 6n, 4n, 1n]);
+    // The stored fixture rows stay in seed order.
+    expect(account.usage.map((row) => row.quantity)).toEqual(before);
   });
 
   test.each([

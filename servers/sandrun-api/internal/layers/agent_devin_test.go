@@ -654,6 +654,14 @@ func TestDevinLookupFailureReleaseGrace(t *testing.T) {
 
 func newDevinReleaseWorld(t *testing.T, sid string) (*devinWorld, string, time.Time) {
 	t.Helper()
+	return newDevinReleaseWorldStarted(t, sid, true)
+}
+
+// newDevinReleaseWorldStarted ends the request COMPLETED. With started false
+// the request keeps an empty start_time, like a worker that exited 0 before
+// SandRun recorded RUNNING.
+func newDevinReleaseWorldStarted(t *testing.T, sid string, started bool) (*devinWorld, string, time.Time) {
+	t.Helper()
 	w := newDevinWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
 	w.full()
 	w.devin.AddSession(sid, true)
@@ -661,13 +669,48 @@ func newDevinReleaseWorld(t *testing.T, sid string) (*devinWorld, string, time.T
 	// Stop background polling so each test step owns one round of release.
 	w.env.Stop()
 	endedAt := w.env.Clock.Now()
+	var startTime *time.Time
+	if started {
+		st := endedAt.Add(-time.Minute)
+		startTime = &st
+	}
 	if _, err := w.env.DB.Pool.Exec(t.Context(), `
 		UPDATE requests SET state = $2, end_reason = $3, start_time = $4
 		WHERE request_id = $1`, requestID, sandrunv1.RequestState_REQUEST_STATE_ENDED,
-		sandrunv1.RequestEndReason_REQUEST_END_REASON_COMPLETED, endedAt.Add(-time.Minute)); err != nil {
+		sandrunv1.RequestEndReason_REQUEST_END_REASON_COMPLETED, startTime); err != nil {
 		t.Fatal(err)
 	}
 	return w, requestID, endedAt
+}
+
+// TestDevinCompletedWithoutStartIsServed: a request that ended COMPLETED
+// without a recorded start still counts as served work. Release waits for
+// the session status or the grace, and shows no operator message.
+func TestDevinCompletedWithoutStartIsServed(t *testing.T) {
+	t.Parallel()
+	const sid = "ses-completed-unstarted"
+	w, requestID, endedAt := newDevinReleaseWorldStarted(t, sid, false)
+	ctx := t.Context()
+	if _, err := w.env.DB.Pool.Exec(ctx, "UPDATE requests SET end_time = $2 WHERE request_id = $1", requestID, endedAt); err != nil {
+		t.Fatal(err)
+	}
+	w.l.Agents.Poll(ctx)
+	w.assertClaim(t, requestID, agent.ClaimHeld)
+	w.assertNoRelease(t, sid)
+	if len(w.devin.Messages(sid)) != 0 {
+		t.Fatal("operator message for a completed session")
+	}
+
+	// The test world configures one minute of release grace.
+	w.env.Clock.Advance(time.Minute)
+	w.l.Agents.Poll(ctx)
+	w.assertClaim(t, requestID, agent.ClaimReleased)
+	if releases := w.devin.Releases(sid); releases != 1 {
+		t.Fatalf("releases = %d, want 1", releases)
+	}
+	if len(w.devin.Messages(sid)) != 0 {
+		t.Fatal("operator message for a completed session")
+	}
 }
 
 func testDevinLookupFailureReleaseGrace(t *testing.T, failLookup func(*devinfake.Fake, string), wantError string) {

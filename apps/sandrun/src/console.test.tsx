@@ -4275,10 +4275,12 @@ describe("GitHub setup callback", () => {
       const historyLength = window.history.length;
 
       completeLink();
+      // The link mutation leaves the cache once its page unmounts, so the
+      // success refresh is the signal that the response arrived.
       await waitFor(() => {
-        expect(queryClient.getMutationCache().getAll()[0]?.state.status).toBe(
-          "success",
-        );
+        expect(
+          queryClient.getQueryState(installations.queryKey)?.isInvalidated,
+        ).toBe(true);
       });
 
       expect(window.location.pathname).toBe(currentPath);
@@ -4380,21 +4382,70 @@ describe("GitHub setup callback", () => {
 
   test("checks the address before the router renders a navigation", async () => {
     const { transport, completeLink, linkRequest } = holdLinkRequest();
-    const queryClient = renderConsole(callbackPath, { transport });
+    renderConsole(callbackPath, { transport });
     await submitToGlobex();
     expect(linkRequest).toHaveBeenCalledTimes(1);
     // Change the browser entry before the router receives its popstate event.
     window.history.pushState({ entry: "organizations" }, "", "/");
     completeLink();
-    await waitFor(() => {
-      expect(queryClient.getMutationCache().getAll()[0]?.state.status).toBe(
-        "success",
-      );
+    // The link mutation leaves the cache once its page unmounts, so let the
+    // response and its success handler run before checking the address.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
     });
 
     expect(window.location.pathname).toBe("/");
     expect(window.history.state).toEqual({ entry: "organizations" });
   });
+
+  test.each([
+    { outcome: "success", error: undefined },
+    {
+      outcome: "failure",
+      error: new ConnectError("State expired", Code.FailedPrecondition),
+    },
+    { outcome: "abandoned visit", error: undefined },
+  ])(
+    "keeps no callback values in the mutation cache after $outcome",
+    async ({ outcome, error }) => {
+      const { transport, completeLink, linkRequest } = holdLinkRequest();
+      const queryClient = renderConsole(callbackPath, { transport });
+      const callbackValues = ["gh_code", "mock-state", "51000001"];
+      const retained = () =>
+        queryClient
+          .getMutationCache()
+          .getAll()
+          .filter((mutation) =>
+            callbackValues.some((value) =>
+              JSON.stringify(mutation.state.variables, (_, v: unknown) =>
+                typeof v === "bigint" ? v.toString() : v,
+              ).includes(value),
+            ),
+          );
+      await submitToGlobex();
+      expect(linkRequest).toHaveBeenCalledTimes(1);
+
+      const settle = async () => {
+        completeLink(error);
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        });
+      };
+      if (outcome !== "abandoned visit") await settle();
+      // Leaving the setup page, or its automatic navigation after a
+      // success, ends the visit. A pending request keeps its variables until
+      // the response arrives, so an abandoned visit settles afterwards.
+      cleanup();
+      if (outcome === "abandoned visit") await settle();
+      // With `gcTime: 0` the cache drops the unobserved mutation on a timer.
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      expect(retained()).toHaveLength(0);
+      expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
+    },
+  );
 
   test("keeps setup open and shows restart instructions after a failure", async () => {
     const { transport, completeLink, linkRequest } = holdLinkRequest();
@@ -5365,6 +5416,107 @@ describe("runner profiles", () => {
             },
           }),
         },
+      });
+    },
+  );
+
+  test.each(["create", "edit"] as const)(
+    "validates profile durations as exact decimals in the %s dialog",
+    async (mode) => {
+      const mock = createMockTransport();
+      const saves: {
+        method: string;
+        request: CreateRunnerProfileRequest | UpdateRunnerProfileRequest;
+      }[] = [];
+      const transport: Transport = {
+        ...mock,
+        async unary(method, ...args) {
+          if (
+            method.name ===
+              RunnerProfileService.method.createRunnerProfile.name ||
+            method.name === RunnerProfileService.method.updateRunnerProfile.name
+          ) {
+            saves.push({
+              method: method.name,
+              request: args[3] as
+                CreateRunnerProfileRequest | UpdateRunnerProfileRequest,
+            });
+          }
+          return mock.unary(method, ...args);
+        },
+      };
+      renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, { transport });
+
+      const creating = mode === "create";
+      if (creating) {
+        await click(
+          await screen.findByRole("button", { name: "Create runner profile" }),
+        );
+      } else {
+        const label = await screen.findByLabelText(
+          "runs-on label of linux-build",
+        );
+        const profile = label.closest("li")!;
+        await click(within(profile).getByRole("button", { name: "Edit" }));
+      }
+      const dialog = await screen.findByRole("dialog", {
+        name: creating ? "Create a runner profile" : "Edit linux-build",
+      });
+      const form = within(dialog);
+      if (creating) {
+        await type(
+          form.getByRole("textbox", { name: "Name" }),
+          "duration-test",
+        );
+      }
+      const submit = form.getByRole("button", {
+        name: creating ? "Create profile" : "Save changes",
+      });
+      const fractions = [
+        "1.0010000000000001",
+        "1.00000000000000000001",
+      ] as const;
+      for (const label of [
+        "Idle TTL (minutes)",
+        "Maximum TTL (hours)",
+        "Maximum queue wait (minutes)",
+      ]) {
+        const input = form.getByLabelText<HTMLInputElement>(label);
+        for (const draft of fractions) {
+          await type(input, draft);
+          fireEvent.blur(input);
+          await click(submit);
+
+          expect(input.value).toBe(draft);
+          expect(input.getAttribute("aria-invalid")).toBe("true");
+          expect(
+            form.getByText("Enter a duration in whole milliseconds."),
+          ).toBeTruthy();
+          expect(screen.getByRole("dialog")).toBe(dialog);
+          expect(saves).toHaveLength(0);
+        }
+        await type(input, "1");
+      }
+      await type(form.getByLabelText("Maximum TTL (hours)"), "2");
+      await type(form.getByLabelText("Idle TTL (minutes)"), "1001e-3");
+      await type(form.getByLabelText("Maximum queue wait (minutes)"), "1.001");
+      if (creating) {
+        for (const [label, value] of [
+          ["vCPUs", "1"],
+          ["Memory (MiB)", "1"],
+          ["Disk (GiB)", "1"],
+        ] as const) {
+          await type(form.getByLabelText(label), value);
+        }
+      }
+      await click(submit);
+
+      await waitFor(() => expect(dialog.isConnected).toBe(false));
+      expect(saves).toHaveLength(1);
+      expect(saves[0]!.request.profile).toMatchObject({
+        idleTtl: { seconds: 60n, nanos: 60_000_000 },
+        maxTtl: { seconds: 7200n },
+        maxQueueWait: { seconds: 60n, nanos: 60_000_000 },
       });
     },
   );
@@ -9373,6 +9525,46 @@ describe("failed query refreshes", () => {
           githubRunnerGroupId: 1n,
         }),
       ]);
+    });
+
+    test("rejects a submit that races a cached list without the selected group", async () => {
+      const fixture = runnerGroupFixture(createMockTransport());
+      const { client, save, form, findGroup } = await openGroupDialog(
+        fixture.transport,
+      );
+      const group = await findGroup();
+      await choose(group, selectedGroup);
+      expect((save as HTMLButtonElement).disabled).toBe(false);
+
+      const queryKey = createConnectQueryKey({
+        schema: GitHubService.method.listGitHubRunnerGroups,
+        input: {
+          organizationId: MOCK_IDS.acme,
+          installationId: MOCK_IDS.installation,
+        },
+        transport: fixture.transport,
+        cardinality: "finite",
+      });
+      // The act callback is synchronous, so React cannot commit the cache
+      // change before the submit handler runs: the dialog still renders the
+      // former list while the query cache already holds the new one.
+      await act(async () => {
+        client.setQueryData(queryKey, (former) => {
+          if (former === undefined) throw new Error("group list not cached");
+          return {
+            ...former,
+            runnerGroups: former.runnerGroups.filter(
+              (g) => g.githubRunnerGroupId === 1n,
+            ),
+          };
+        });
+        fireEvent.submit(form);
+      });
+      await settle();
+
+      expect(fixture.updates).toHaveLength(0);
+      await waitFor(() => expect(group.textContent).toBe(prompt));
+      expect((save as HTMLButtonElement).disabled).toBe(true);
     });
 
     for (const [scenario, ids] of [

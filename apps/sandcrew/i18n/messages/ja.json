@@ -89,6 +89,8 @@
   "session.untitled": "無題のセッション",
   "auth.signIn": "Delino でサインイン",
   "auth.signInFailed": "サインインを開始できませんでした。接続を確認して、もう一度お試しください。",
+  "auth.sharedSignOutFailed": "共通のサインアウトを開始できませんでした。Delino のセッションが有効なままの可能性があります。",
+  "auth.retrySignOut": "サインアウトを再試行",
   "auth.notConfigured": "このビルドではサインインが設定されていません。",
   "auth.storageUnavailable": "ブラウザーがローカルストレージをブロックしているため、サインインできません。",
   "auth.signingIn": "サインイン中",

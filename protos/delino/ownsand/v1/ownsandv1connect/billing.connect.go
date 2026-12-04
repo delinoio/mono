@@ -80,8 +80,12 @@ type BillingServiceClient interface {
 	// link or a link to a different account returns `failed_precondition`
 	// before any call to Accounts. If the request omits the field, unlink
 	// succeeds after Accounts confirms removal or absence of the link.
-	// On success, the organization is blocked with ACCOUNT_REQUIRED. Usage
-	// of earlier windows stays on the former billing account.
+	// On success, the organization has no billing link and is BLOCKED with
+	// ACCOUNT_REQUIRED during the 3-day grace period, or SUSPENDED when its
+	// non-payment start is 3 days old or more. The block starts at the
+	// unlink, unless the organization was already in non-payment: then the
+	// earlier non-payment start is retained and the grace period does not
+	// restart. Usage of earlier windows stays on the former billing account.
 	UnlinkBillingAccount(context.Context, *connect.Request[v1.UnlinkBillingAccountRequest]) (*connect.Response[v1.UnlinkBillingAccountResponse], error)
 }
 
@@ -191,8 +195,12 @@ type BillingServiceHandler interface {
 	// link or a link to a different account returns `failed_precondition`
 	// before any call to Accounts. If the request omits the field, unlink
 	// succeeds after Accounts confirms removal or absence of the link.
-	// On success, the organization is blocked with ACCOUNT_REQUIRED. Usage
-	// of earlier windows stays on the former billing account.
+	// On success, the organization has no billing link and is BLOCKED with
+	// ACCOUNT_REQUIRED during the 3-day grace period, or SUSPENDED when its
+	// non-payment start is 3 days old or more. The block starts at the
+	// unlink, unless the organization was already in non-payment: then the
+	// earlier non-payment start is retained and the grace period does not
+	// restart. Usage of earlier windows stays on the former billing account.
 	UnlinkBillingAccount(context.Context, *connect.Request[v1.UnlinkBillingAccountRequest]) (*connect.Response[v1.UnlinkBillingAccountResponse], error)
 }
 

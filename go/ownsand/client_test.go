@@ -197,6 +197,12 @@ func TestCreateSandboxValidatesBeforeRequest(t *testing.T) {
 		"missing disk":     func(p *CreateSandboxParams) { p.Resources.DiskGiB = 0 },
 		"two sources":      func(p *CreateSandboxParams) { p.TemplateID = mustID(t) },
 		"no source":        func(p *CreateSandboxParams) { p.BaseImage = 0 },
+		"invalid UTF-8 label key": func(p *CreateSandboxParams) {
+			p.Labels = map[string]string{"k\xff": "v"}
+		},
+		"invalid UTF-8 label value": func(p *CreateSandboxParams) {
+			p.Labels = map[string]string{"k": "v\xff"}
+		},
 	}
 	for name, mutate := range cases {
 		p := validParams()

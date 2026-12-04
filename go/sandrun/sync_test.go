@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -93,11 +94,27 @@ func isolateGitEnvironment(t *testing.T, dir string) {
 func git(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("git %v: %v: %s", args, err, out)
+	// Callers parse object IDs and NUL-separated paths, so keep stdout apart from
+	// stderr: GIT_TRACE and similar variables write diagnostics to stderr.
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("git %v: %v: %s%s", args, err, stdout.String(), stderr.String())
 	}
-	return string(out)
+	return stdout.String()
+}
+
+func TestGitHelperIgnoresStderrDiagnostics(t *testing.T) {
+	dir := t.TempDir()
+	isolateGitEnvironment(t, dir)
+	git(t, dir, "init", "--quiet")
+	want := strings.TrimSpace(git(t, dir, "rev-parse", "--git-dir"))
+	// GIT_TRACE=1 makes Git write trace lines to stderr.
+	t.Setenv("GIT_TRACE", "1")
+	if got := strings.TrimSpace(git(t, dir, "rev-parse", "--git-dir")); got != want {
+		t.Fatalf("git helper output = %q, want %q", got, want)
+	}
 }
 
 func openTestSyncRoot(t *testing.T, dir string) *os.Root {
@@ -954,25 +971,36 @@ func TestSyncSkipsSubmodulesAndNeedsGit(t *testing.T) {
 	}
 
 	plain := t.TempDir()
-	ceiling, err := filepath.Abs(filepath.Dir(plain))
-	if err != nil {
-		t.Fatal(err)
+	// Point Git at a repository that does not exist so that discovery cannot
+	// find an enclosing checkout when TMPDIR is inside one. GIT_CEILING_DIRECTORIES
+	// is not usable here: Git splits it on the path-list separator, which breaks
+	// when the temporary path contains that separator.
+	t.Setenv("GIT_DIR", filepath.Join(plain, "no-such-git-dir"))
+	if out, err := exec.Command("git", "-C", plain, "rev-parse", "--is-inside-work-tree").Output(); err == nil {
+		t.Fatalf("fixture setup: %s unexpectedly is a Git work tree (%q)", plain, out)
 	}
-	ceiling, err = filepath.EvalSymlinks(ceiling)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Stop Git from finding the enclosing checkout when TMPDIR is inside it.
-	t.Setenv("GIT_CEILING_DIRECTORIES", ceiling)
 	_, err = c.Sync(context.Background(), SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: plain})
 	if !errors.Is(err, ErrNotGitWorkTree) || connect.CodeOf(err) != connect.CodeFailedPrecondition {
 		t.Fatalf("not a work tree: %v", err)
 	}
 }
 
-func TestSyncContextEndsDuringGit(t *testing.T) {
-	needPOSIX(t)
-	dir := newRepo(t, map[string]string{"tracked.txt": "tracked"}, nil, "")
+// gitShimSleep is how long the shimmed Git command would run if the context
+// did not stop it. The compliant fixture must return far sooner than this.
+const gitShimSleep = 30 * time.Second
+
+// gitShimStopLimit bounds how long Sync may take after the context ends. It
+// sits well above the longest context timeout used below and well below
+// gitShimSleep, so a slow CI host does not flake but natural completion fails.
+const gitShimStopLimit = 15 * time.Second
+
+// installGitShim puts a git shim first on PATH. The shim records a start marker
+// and then sleeps instead of running the Git command named by
+// SANDRUN_TEST_GIT_COMMAND. With SANDRUN_TEST_GIT_ORPHAN set, it runs the sleep
+// as a child that outlives the killed shell and keeps the stdout pipe open,
+// which models a command that stays alive after the context ends.
+func installGitShim(t *testing.T) {
+	t.Helper()
 	realGit, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
@@ -986,7 +1014,12 @@ matches() {
 }
 if matches "$@"; then
 	: > "$SANDRUN_TEST_GIT_STARTED"
-	exec sleep 30
+	if [ -n "$SANDRUN_TEST_GIT_ORPHAN" ]; then
+		sleep "$SANDRUN_TEST_GIT_SLEEP" &
+		wait
+		exit 0
+	fi
+	exec sleep "$SANDRUN_TEST_GIT_SLEEP"
 fi
 PATH="$SANDRUN_TEST_GIT_PATH" exec "$SANDRUN_TEST_REAL_GIT" "$@"
 `
@@ -997,6 +1030,64 @@ PATH="$SANDRUN_TEST_GIT_PATH" exec "$SANDRUN_TEST_REAL_GIT" "$@"
 	t.Setenv("SANDRUN_TEST_REAL_GIT", realGit)
 	t.Setenv("SANDRUN_TEST_GIT_PATH", path)
 	t.Setenv("PATH", shimDir+string(os.PathListSeparator)+path)
+}
+
+// syncFailer is the part of testing.TB that checkSyncEndedByContext reports
+// through, so a test can observe a detected failure without failing itself.
+type syncFailer interface {
+	Helper()
+	Fatalf(format string, args ...any)
+}
+
+// checkSyncEndedByContext reports a failure unless Sync stopped promptly with
+// the expected context error, before any guest operation, after the Git
+// command started.
+func checkSyncEndedByContext(tb syncFailer, srv *sandruntest.Server, started string, result *SyncResult, err, want error, elapsed, limit time.Duration) {
+	tb.Helper()
+	if _, statErr := os.Stat(started); statErr != nil {
+		tb.Fatalf("Git command did not signal before Sync returned %v: %v", err, statErr)
+	}
+	if elapsed >= limit {
+		tb.Fatalf("Sync took %v (limit %v): the Git subprocess was not stopped by the context", elapsed, limit)
+	}
+	if result != nil || !errors.Is(err, want) {
+		tb.Fatalf("Sync = (%+v, %v), want (nil, %v)", result, err, want)
+	}
+	if reads, execs, writes := srv.Calls(sandrunv1connect.DevSessionServiceReadDevSessionFileProcedure), srv.Calls(execProc), srv.Calls(writeProc); reads != 0 || execs != 0 || writes != 0 {
+		tb.Fatalf("Sync made %d manifest reads, %d execs and %d writes before returning", reads, execs, writes)
+	}
+}
+
+// recordingFailer captures Fatalf calls instead of failing the test.
+type recordingFailer struct{ failures []string }
+
+func (r *recordingFailer) Helper() {}
+
+func (r *recordingFailer) Fatalf(format string, args ...any) {
+	r.failures = append(r.failures, fmt.Sprintf(format, args...))
+}
+
+// cancelWhenStarted cancels ctx once the start marker exists.
+func cancelWhenStarted(ctx context.Context, cancel context.CancelFunc, started string) {
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if _, err := os.Stat(started); err == nil {
+				cancel()
+				return
+			}
+		}
+	}
+}
+
+func TestSyncContextEndsDuringGit(t *testing.T) {
+	needPOSIX(t)
+	dir := newRepo(t, map[string]string{"tracked.txt": "tracked"}, nil, "")
+	installGitShim(t)
 
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
@@ -1008,6 +1099,7 @@ PATH="$SANDRUN_TEST_GIT_PATH" exec "$SANDRUN_TEST_REAL_GIT" "$@"
 	} {
 		t.Run(command, func(t *testing.T) {
 			t.Setenv("SANDRUN_TEST_GIT_COMMAND", command)
+			t.Setenv("SANDRUN_TEST_GIT_SLEEP", fmt.Sprint(int(gitShimSleep.Seconds())))
 			for _, reason := range []struct {
 				name    string
 				timeout time.Duration
@@ -1022,35 +1114,55 @@ PATH="$SANDRUN_TEST_GIT_PATH" exec "$SANDRUN_TEST_REAL_GIT" "$@"
 					ctx, cancel := context.WithTimeout(t.Context(), reason.timeout)
 					defer cancel()
 					if reason.err == context.Canceled {
-						go func() {
-							ticker := time.NewTicker(5 * time.Millisecond)
-							defer ticker.Stop()
-							for {
-								select {
-								case <-ctx.Done():
-									return
-								case <-ticker.C:
-									if _, err := os.Stat(started); err == nil {
-										cancel()
-										return
-									}
-								}
-							}
-						}()
+						go cancelWhenStarted(ctx, cancel, started)
 					}
+					begin := time.Now()
 					result, err := c.Sync(ctx, params)
-					if _, statErr := os.Stat(started); statErr != nil {
-						t.Fatalf("Git command did not signal before Sync returned %v: %v", err, statErr)
-					}
-					if result != nil || !errors.Is(err, reason.err) {
-						t.Fatalf("Sync = (%+v, %v), want (nil, %v)", result, err, reason.err)
-					}
-					if reads, execs, writes := srv.Calls(sandrunv1connect.DevSessionServiceReadDevSessionFileProcedure), srv.Calls(execProc), srv.Calls(writeProc); reads != 0 || execs != 0 || writes != 0 {
-						t.Fatalf("Sync made %d manifest reads, %d execs and %d writes before returning", reads, execs, writes)
-					}
+					checkSyncEndedByContext(t, srv, started, result, err, reason.err, time.Since(begin), gitShimStopLimit)
 				})
 			}
 		})
+	}
+}
+
+// TestSyncContextEndsDuringGitDetectsLingeringCommand is the control for the
+// test above: a Git command that stays alive after cancellation must make the
+// same assertions fail.
+func TestSyncContextEndsDuringGitDetectsLingeringCommand(t *testing.T) {
+	needPOSIX(t)
+	dir := newRepo(t, map[string]string{"tracked.txt": "tracked"}, nil, "")
+	installGitShim(t)
+	c, srv, org := newTestClient(t, "")
+	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	params := SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: dir}
+
+	// The orphaned sleep holds the stdout pipe for 4s after the shell is
+	// killed, so Sync returns the context error only after that. The limit is
+	// below it, so slower hosts only make the detection more certain.
+	t.Setenv("SANDRUN_TEST_GIT_COMMAND", "rev-parse --is-inside-work-tree")
+	t.Setenv("SANDRUN_TEST_GIT_ORPHAN", "1")
+	t.Setenv("SANDRUN_TEST_GIT_SLEEP", "4")
+	started := filepath.Join(t.TempDir(), "started")
+	t.Setenv("SANDRUN_TEST_GIT_STARTED", started)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go cancelWhenStarted(ctx, cancel, started)
+	begin := time.Now()
+	result, err := c.Sync(ctx, params)
+	elapsed := time.Since(begin)
+
+	const limit = 2 * time.Second
+	var rec recordingFailer
+	checkSyncEndedByContext(&rec, srv, started, result, err, context.Canceled, elapsed, limit)
+	if len(rec.failures) != 1 || !strings.Contains(rec.failures[0], "not stopped by the context") {
+		t.Fatalf("lingering Git command (Sync = (%+v, %v) after %v) was not detected: %q", result, err, elapsed, rec.failures)
+	}
+
+	// The same helper accepts a prompt stop with the same inputs.
+	rec = recordingFailer{}
+	checkSyncEndedByContext(&rec, srv, started, nil, context.Canceled, context.Canceled, 100*time.Millisecond, limit)
+	if len(rec.failures) != 0 {
+		t.Fatalf("prompt stop rejected: %q", rec.failures)
 	}
 }
 
@@ -3307,7 +3419,7 @@ func TestSyncCleanupWarnings(t *testing.T) {
 			ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
 			dir := newRepo(t, map[string]string{"a.txt": "a"}, nil, "")
 			var logs bytes.Buffer
-			c.logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			c.logger = slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 			srv.BeforeExec = func(req *sandrunv1.ExecDevSessionRequest) {
 				env := req.GetEnv()
 				if env[guestEnvWorkspace] != "" && env[guestEnvLock] == "" && scenario == "manifest write fails" {
@@ -3334,9 +3446,7 @@ func TestSyncCleanupWarnings(t *testing.T) {
 				if _, err := os.Stat(ws + manifestSuffix); !errors.Is(err, os.ErrNotExist) {
 					t.Errorf("manifest after failed write: %v", err)
 				}
-				if !strings.Contains(logs.String(), "sandrun sync clean-up failed") {
-					t.Error("missing deferred cleanup debug message")
-				}
+				assertCleanupExitLog(t, logs.String(), "sandrun sync clean-up failed")
 			} else {
 				if err != nil || res == nil || res.Uploaded != 1 {
 					t.Fatalf("sync = %+v, %v", res, err)
@@ -5145,5 +5255,68 @@ func TestArtifactsInLiteralDirectory(t *testing.T) {
 	}
 	if got := artifactsIn(t, filepath.Join(parent, "missing"), "x"); len(got) != 0 {
 		t.Errorf("artifacts in a missing directory = %v", got)
+	}
+}
+
+// errCountingContext reports a caller error from Err once it has been called
+// more than liveCalls times. It makes the caller's cancellation or deadline
+// land after a chosen number of context checks, without timing.
+type errCountingContext struct {
+	context.Context
+	liveCalls int
+	err       error
+	calls     int
+}
+
+func (c *errCountingContext) Err() error {
+	c.calls++
+	if c.calls > c.liveCalls {
+		return c.err
+	}
+	return nil
+}
+
+func TestListLocalFilesCallerContextWinsOverFileError(t *testing.T) {
+	dir := newRepo(t, map[string]string{"tracked.txt": "tracked"}, nil, "")
+
+	// A closed root makes every lookup fail with a local filesystem error.
+	closedRoot := func(t *testing.T) *os.Root {
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := root.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return root
+	}
+
+	// Count the context checks up to the file's lookup. A tracked file that
+	// is missing on disk is skipped without reading it, so a scan of it makes
+	// exactly those checks, the last at the top of the file's iteration.
+	if err := os.Remove(filepath.Join(dir, "tracked.txt")); err != nil {
+		t.Fatal(err)
+	}
+	counting := &errCountingContext{Context: t.Context(), liveCalls: 1 << 30}
+	if list, err := listLocalFiles(counting, openTestSyncRoot(t, dir)); err != nil || len(list.files) != 0 {
+		t.Fatalf("scan with a missing file = (%+v, %v), want no files", list, err)
+	}
+	liveCalls := counting.calls
+
+	t.Run("live context keeps the file error", func(t *testing.T) {
+		_, err := listLocalFiles(t.Context(), closedRoot(t))
+		if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("listLocalFiles error = %v, want the filesystem error", err)
+		}
+	})
+
+	for _, want := range []error{context.Canceled, context.DeadlineExceeded} {
+		t.Run(want.Error(), func(t *testing.T) {
+			ctx := &errCountingContext{Context: t.Context(), liveCalls: liveCalls, err: want}
+			list, err := listLocalFiles(ctx, closedRoot(t))
+			if list != nil || err != want {
+				t.Fatalf("listLocalFiles = (%+v, %v), want (nil, %v)", list, err, want)
+			}
+		})
 	}
 }

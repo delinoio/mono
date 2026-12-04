@@ -290,6 +290,26 @@ function requireResources(resources: Resources | undefined): void {
   }
 }
 
+/**
+ * Mirrors `validate.NetworkMode` in `go/ownsand/validate`: when a network
+ * message is present, its mode must be NETWORK_MODE_OUTBOUND or
+ * NETWORK_MODE_NONE. An omitted network message defaults to outbound.
+ */
+function requireNetworkMode(network: { mode: NetworkMode } | undefined): void {
+  if (network === undefined) {
+    return;
+  }
+  if (
+    network.mode !== NetworkMode.OUTBOUND &&
+    network.mode !== NetworkMode.NONE
+  ) {
+    throw new ConnectError(
+      "invalid network.mode: must be NETWORK_MODE_OUTBOUND or NETWORK_MODE_NONE",
+      Code.InvalidArgument,
+    );
+  }
+}
+
 function ttlNanos(
   ttl: Duration | undefined,
   field: "idle_ttl" | "max_ttl" | "ttl",
@@ -788,6 +808,15 @@ export interface MockTransportOptions {
    * another guest.
    */
   deviceCapabilities?: Readonly<Record<string, MockDeviceCapabilities>>;
+  /**
+   * The state that ListSandboxes reports for a sandbox instead of its stored
+   * state, or undefined to keep the stored state. The mock applies it before
+   * the state, include-ended and device filters and before paging, as the
+   * control plane filters the displayed state. It changes neither the stored
+   * state nor the device allocation. A test fixture uses it to hold a sandbox
+   * in DELETING while a deletion is pending.
+   */
+  sandboxDisplayState?: (sandbox: Sandbox) => SandboxState | undefined;
   /** Platform and availability overrides for seeded devices, keyed by ID. */
   devicePlacement?: Readonly<
     Record<string, Partial<Pick<Device, "hostOs" | "arch" | "state">>>
@@ -1288,6 +1317,7 @@ export function createMockTransportFactory(
       linkable,
       billingAccounts,
       paginationSandboxes,
+      sandboxDisplayState: options.sandboxDisplayState,
     });
 }
 
@@ -1298,7 +1328,9 @@ function createMockTransportFor(
     linkable,
     billingAccounts,
     paginationSandboxes,
+    sandboxDisplayState,
   }: {
+    sandboxDisplayState: MockTransportOptions["sandboxDisplayState"];
     orgs: Map<string, OrgState>;
     linkable: MockBillingAccount[];
     billingAccounts: Map<string, MockBillingAccount>;
@@ -1538,9 +1570,10 @@ function createMockTransportFor(
         return { organizations: page, nextPageToken };
       },
       deleteOrganization(req) {
-        const { role } = membership(req.organizationId);
+        const { org, role } = membership(req.organizationId);
         requireOwner(role);
-        orgs.delete(req.organizationId);
+        // Delete by the stored canonical key, not the caller's spelling.
+        orgs.delete(org.organization.organizationId);
         return {};
       },
       transferOwnership(req) {
@@ -2063,6 +2096,9 @@ function createMockTransportFor(
             Code.InvalidArgument,
           );
         }
+        // The real API validates the network mode after the TTLs and before the
+        // replay lookup and placement.
+        requireNetworkMode(req.network);
         // Map entries serialize in insertion order, so sort labels first to make
         // the comparison independent of label order (the real API hashes a
         // deterministic encoding).
@@ -2155,9 +2191,16 @@ function createMockTransportFor(
             Code.InvalidArgument,
           );
         }
+        const projected = org.sandboxes.map((s) => {
+          const displayed = sandboxDisplayState?.(s);
+          if (displayed === undefined || displayed === s.state) return s;
+          const copy = clone(SandboxSchema, s);
+          copy.state = displayed;
+          return copy;
+        });
         const ended = (s: Sandbox) =>
           s.state === SandboxState.DELETED || s.state === SandboxState.FAILED;
-        const filtered = org.sandboxes
+        const filtered = projected
           .filter((s) => req.includeEnded || state !== undefined || !ended(s))
           .filter((s) => state === undefined || s.state === state)
           .filter(

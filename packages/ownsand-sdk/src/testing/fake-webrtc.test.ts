@@ -223,3 +223,24 @@ describe("fakeWebRtc held methods", () => {
     expect(connection.localDescription).toEqual(description);
   });
 });
+
+describe("fakeWebRtc send accounting", () => {
+  test("counts a refused send as an attempt that never reached afterSend", async () => {
+    const { rtc, connection, channel } = connect({ openDelayMs: 0 });
+    await connection.setRemoteDescription({ type: "answer" });
+    const control = rtc.channels[0];
+    expect(control).toBeDefined();
+    let delivered = 0;
+    control.afterSend = () => {
+      delivered++;
+    };
+    channel.send(new Uint8Array(1));
+    expect(control.sendAttempts).toBe(1);
+    expect(delivered).toBe(1);
+
+    control.sendError = new Error("refused");
+    expect(() => channel.send(new Uint8Array(1))).toThrow("refused");
+    expect(control.sendAttempts).toBe(2);
+    expect(delivered).toBe(1);
+  });
+});

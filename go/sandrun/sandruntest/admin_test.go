@@ -317,6 +317,46 @@ func TestDeleteOrganizationRemovesSeededWork(t *testing.T) {
 	}
 }
 
+func TestCancelRequestExpectedStartAttempts(t *testing.T) {
+	s := New()
+	t.Cleanup(s.Close)
+	org := s.AddOrganization("first").GetOrganizationId()
+	work := sandrunv1connect.NewWorkServiceClient(http.DefaultClient, s.URL)
+	ctx := t.Context()
+	add := func(id string, attempts int32) {
+		s.AddRequest(&sandrunv1.Request{OrganizationId: org, RequestId: id, State: sandrunv1.RequestState_REQUEST_STATE_QUEUED, StartAttempts: attempts})
+	}
+	cancel := func(id string, expected *int32) (*connect.Response[sandrunv1.CancelRequestResponse], error) {
+		return work.CancelRequest(ctx, listTestRequest(&sandrunv1.CancelRequestRequest{OrganizationId: org, RequestId: id, ExpectedStartAttempts: expected}))
+	}
+	zero, one := int32(0), int32(1)
+
+	stale := "0193b00c-0000-7000-8000-0000000000a1"
+	add(stale, 1)
+	if _, err := cancel(stale, &zero); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("stale cancel: got %v, want failed_precondition", err)
+	}
+	got, err := work.GetRequest(ctx, listTestRequest(&sandrunv1.GetRequestRequest{OrganizationId: org, RequestId: stale}))
+	if err != nil || got.Msg.GetRequest().GetState() != sandrunv1.RequestState_REQUEST_STATE_QUEUED {
+		t.Fatalf("request after stale cancel: got %v, %v, want queued", got, err)
+	}
+	if res, err := cancel(stale, &one); err != nil || res.Msg.GetRequest().GetState() != sandrunv1.RequestState_REQUEST_STATE_CANCELED {
+		t.Fatalf("matching cancel: got %v, %v", res, err)
+	}
+
+	fresh := "0193b00c-0000-7000-8000-0000000000a2"
+	add(fresh, 0)
+	if res, err := cancel(fresh, &zero); err != nil || res.Msg.GetRequest().GetState() != sandrunv1.RequestState_REQUEST_STATE_CANCELED {
+		t.Fatalf("cancel with matching 0: got %v, %v", res, err)
+	}
+
+	omitted := "0193b00c-0000-7000-8000-0000000000a3"
+	add(omitted, 2)
+	if res, err := cancel(omitted, nil); err != nil || res.Msg.GetRequest().GetState() != sandrunv1.RequestState_REQUEST_STATE_CANCELED {
+		t.Fatalf("cancel without count: got %v, %v", res, err)
+	}
+}
+
 func TestListRunnerProfilesFilters(t *testing.T) {
 	s := New()
 	t.Cleanup(s.Close)

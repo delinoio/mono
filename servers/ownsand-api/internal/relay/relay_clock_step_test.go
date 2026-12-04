@@ -469,6 +469,44 @@ func TestSendResetsKeepaliveTimerOnMonotonicTime(t *testing.T) {
 	})
 }
 
+// TestTimerKeepaliveRestartsOutboundIdleInterval checks that an automatic
+// keepalive from the writer's timer restarts the outbound idle interval on its
+// own. No ordinary frame is sent between the keepalives, because an ordinary
+// send would store lastSend itself and hide a missing refresh.
+func TestTimerKeepaliveRestartsOutboundIdleInterval(t *testing.T) {
+	limits := stepLimits
+	limits.IdleTimeout = time.Hour
+	synctest.Test(t, func(t *testing.T) {
+		sc := runStepConn(t, limits)
+		sc.awaitFrame(t)
+		synctest.Wait()
+
+		// Make the first timer keepalive due and let the ticker send it.
+		sc.clk.advance(limits.Keepalive)
+		time.Sleep(stepSettle)
+		synctest.Wait()
+		if f := sc.awaitFrame(t); !isStepKeepalive(f) {
+			t.Fatalf("frame = %T, want the timer keepalive", f.GetPayload())
+		}
+		synctest.Wait()
+		if got, want := time.Duration(sc.c.lastSend.Load()), sc.clk.Elapsed(); got != want {
+			t.Fatalf("lastSend = %v after the timer keepalive, want %v", got, want)
+		}
+
+		sc.clk.advance(limits.Keepalive * 4 / 5)
+		time.Sleep(stepSettle)
+		synctest.Wait()
+		sc.expectNoFrame(t, "80% of the keepalive interval since the timer keepalive")
+
+		sc.clk.advance(limits.Keepalive / 5)
+		time.Sleep(stepSettle)
+		synctest.Wait()
+		if f := sc.awaitFrame(t); !isStepKeepalive(f) {
+			t.Fatalf("frame = %T, want the next timer keepalive", f.GetPayload())
+		}
+	})
+}
+
 // TestObserversReturnWallTimestamps checks that LastReceive and
 // LastLargeReceive keep reporting wall time, including a wall-clock step.
 func TestObserversReturnWallTimestamps(t *testing.T) {

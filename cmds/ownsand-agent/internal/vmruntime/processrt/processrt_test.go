@@ -754,6 +754,34 @@ func TestPSStoppedDeadlineRetainsCompletedFailure(t *testing.T) {
 	}
 }
 
+// pipeHoldingPSScript prints a plausible result and exits successfully while a
+// background child keeps the inherited stdout pipe open for 4s.
+const pipeHoldingPSScript = "printf '%s\\n' \"$PSFIXTURE_OUTPUT\"; sleep 4 &"
+
+// TestPSStoppedBoundsOutputWait checks that a descendant of ps that holds the
+// output pipe cannot block the probe past psWaitDelay, and that the incomplete
+// probe is an error, never a stopped observation.
+func TestPSStoppedBoundsOutputWait(t *testing.T) { //nolint:paralleltest // Not parallel: t.Setenv changes PATH.
+	installPSFixture(t, pipeHoldingPSScript)
+	t.Setenv("PSFIXTURE_OUTPUT", "T")
+	start := time.Now()
+	stopped, err := psStopped(context.Background(), os.Getpid())
+	if elapsed := time.Since(start); elapsed >= 3*time.Second {
+		t.Fatalf("psStopped blocked for %v; want about psWaitDelay (%v)", elapsed, psWaitDelay)
+	}
+	if stopped || !errors.Is(err, exec.ErrWaitDelay) {
+		t.Fatalf("psStopped = %v, %v; want false, exec.ErrWaitDelay", stopped, err)
+	}
+}
+
+func TestPSStoppedResultTreatsWaitDelayAsIncomplete(t *testing.T) {
+	t.Parallel()
+	stopped, err := psStoppedResult([]byte("T\n"), exec.ErrWaitDelay, nil)
+	if stopped || !errors.Is(err, exec.ErrWaitDelay) {
+		t.Fatalf("psStoppedResult = %v, %v; want false, exec.ErrWaitDelay", stopped, err)
+	}
+}
+
 func installPSFixture(t *testing.T, script string) {
 	t.Helper()
 	dir := t.TempDir()

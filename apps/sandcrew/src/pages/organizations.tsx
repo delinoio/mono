@@ -2,6 +2,7 @@
 import { useLayoutEffect, useState } from "react";
 import {
   LEFT_ORGANIZATION_PARAM,
+  sameOrganizationId,
   TopBar,
   useOrganizations,
 } from "../components/shell.tsx";
@@ -77,11 +78,13 @@ export function OrganizationsPage() {
                 </Empty>
               );
             }
+            const isLastUsed = (id: string) =>
+              lastUsed !== undefined && sameOrganizationId(id, lastUsed);
             // The last used organization comes first.
             const sorted = [...data].sort(
               (a, b) =>
-                Number(b.organizationId === lastUsed) -
-                Number(a.organizationId === lastUsed),
+                Number(isLastUsed(b.organizationId)) -
+                Number(isLastUsed(a.organizationId)),
             );
             return (
               <ul className="list" aria-label={t("organizations.title")}>
@@ -94,7 +97,7 @@ export function OrganizationsPage() {
                       <span className="list-title">{org.name}</span>{" "}
                       <span className="muted">
                         {t(labels.role[org.callerRole])}
-                        {org.organizationId === lastUsed
+                        {isLastUsed(org.organizationId)
                           ? ` · ${t("organizations.lastUsed")}`
                           : ""}
                       </span>

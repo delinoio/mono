@@ -199,6 +199,6 @@ describe("organization failure", () => {
     const trigger = screen.getByRole("combobox", {
       name: "Organization",
     });
-    expect(trigger.textContent).not.toContain("Choose an organization");
+    expect(trigger.textContent?.trim()).toBe(MOCK_IDS.acme);
   });
 });

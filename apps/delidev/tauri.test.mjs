@@ -11,6 +11,7 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -244,6 +245,22 @@ test(
     }
   },
 );
+
+test("passes leading help and version flags directly to the stock CLI", (t) => {
+  for (const [platform, format] of [
+    ["linux", "deb"],
+    ["darwin", "app"],
+  ]) {
+    const { run, staging } = fixture(t, platform);
+    for (const command of ["build", "bundle"]) {
+      for (const flag of ["--help", "-h", "--version", "-V", "-vh"]) {
+        const args = [flag, command, "--config", embedCef, "--bundles", format];
+        assert.deepEqual(run(...args), { cli: "stock", args });
+        assert.deepEqual(readdirSync(staging), []);
+      }
+    }
+  }
+});
 
 test("passes subcommand version queries directly to the stock CLI", (t) => {
   for (const [platform, format] of [
@@ -1276,7 +1293,14 @@ async function nextLine(lines, timeoutMs, what) {
   }
 }
 
+// Report whether a process is alive. Linux reads procfs; other Unix systems
+// (macOS has no /proc) ask ps. A probe that cannot answer throws, so a broken
+// probe fails the assertion instead of reporting a live process as gone.
 function isAlive(pid) {
+  return process.platform === "linux" ? isAliveProcfs(pid) : isAlivePs(pid);
+}
+
+function isAliveProcfs(pid) {
   try {
     const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
     return stat[stat.lastIndexOf(")") + 2] !== "Z";
@@ -1284,6 +1308,25 @@ function isAlive(pid) {
     if (error.code === "ENOENT") return false;
     throw error;
   }
+}
+
+// `ps -o stat= -p <pid>` prints the state and exits 0 for a listed process.
+// It prints nothing and exits 1 for an absent one. The runner is a parameter
+// so tests can feed outcomes that a real host cannot produce on demand.
+function isAlivePs(pid, run = spawnSync) {
+  const result = run("ps", ["-o", "stat=", "-p", String(pid)], {
+    encoding: "utf8",
+  });
+  if (result.error) throw result.error;
+  const state = String(result.stdout ?? "").trim();
+  if (result.status === 1 && state === "") return false;
+  if (result.status !== 0 || !/^[A-Za-z]/.test(state)) {
+    throw new Error(
+      `Unexpected ps result for ${pid}: status ${result.status}, output ${JSON.stringify(state)}, stderr ${JSON.stringify(String(result.stderr ?? ""))}`,
+    );
+  }
+  // Z is a zombie and X a dead process: both have already exited.
+  return !/^[ZX]/.test(state);
 }
 
 // Wait until a killed process has left the process table or become a zombie.
@@ -1605,12 +1648,75 @@ setInterval(() => {}, 1000);
     tracked.push(cliPid);
     const { hookPid } = await nextLine(lines, READINESS_TIMEOUT_MS, "hookPid");
     tracked.push(hookPid);
+    // Prove the probe sees the hook before the signal, so a probe that always
+    // answers "gone" cannot pass the exit assertion below.
+    assert.equal(isAlive(hookPid), true);
     wrapper.kill("SIGTERM");
     assert.deepEqual(await closed, [143, null]);
     assert.equal(readFileSync(hookExit, "utf8"), "true");
     assert.equal(isAlive(hookPid), false);
     assert.deepEqual(readdirSync(staging), []);
     completed = true;
+  },
+);
+
+test("ps liveness probe classifies live, absent and zombie states", () => {
+  const probe =
+    (status, stdout = "", extra = {}) =>
+    () => ({
+      status,
+      stdout,
+      stderr: "",
+      ...extra,
+    });
+  assert.equal(isAlivePs(1, probe(0, "Ss\n")), true);
+  assert.equal(isAlivePs(1, probe(0, " S+ \n")), true);
+  assert.equal(isAlivePs(1, probe(1, "")), false);
+  assert.equal(isAlivePs(1, probe(0, "Z+\n")), false);
+  assert.equal(isAlivePs(1, probe(0, "Z\n")), false);
+  assert.equal(isAlivePs(1, probe(0, "X\n")), false);
+});
+
+test("ps liveness probe throws when the probe cannot answer", () => {
+  const probe =
+    (status, stdout = "", extra = {}) =>
+    () => ({
+      status,
+      stdout,
+      stderr: "",
+      ...extra,
+    });
+  assert.throws(
+    () => isAlivePs(1, probe(null, "", { error: new Error("ENOENT") })),
+    /ENOENT/,
+  );
+  assert.throws(() => isAlivePs(1, probe(2, "")), /Unexpected ps result/);
+  assert.throws(() => isAlivePs(1, probe(1, "S")), /Unexpected ps result/);
+  assert.throws(() => isAlivePs(1, probe(0, "")), /Unexpected ps result/);
+  assert.throws(() => isAlivePs(1, probe(0, "???")), /Unexpected ps result/);
+});
+
+test(
+  "ps liveness probe sees a real process until it exits",
+  { ...unixOnly, timeout: 10000 },
+  async () => {
+    const child = spawn(
+      process.execPath,
+      ["-e", "setInterval(() => {}, 1000)"],
+      {
+        stdio: "ignore",
+      },
+    );
+    const closed = once(child, "close");
+    try {
+      assert.equal(isAlivePs(child.pid), true);
+      // A hook held alive past wrapper exit must fail the exit assertion.
+      assert.throws(() => assert.equal(isAlivePs(child.pid), false));
+    } finally {
+      child.kill("SIGKILL");
+      await closed;
+    }
+    assert.equal(isAlivePs(child.pid), false);
   },
 );
 
@@ -1981,6 +2087,101 @@ test("fails mobile init when the tracked icons are missing", (t) => {
   const result = invoke(["android", "init"]);
   assert.equal(result.status, 1);
   assert.match(result.stderr, /Missing android icons/);
+});
+
+for (const platform of ["android", "ios"]) {
+  test(`retries the ${platform} icon install after a failed init`, (t) => {
+    const { invoke, root, icons, res, appiconset } = mobileIconFixture(t);
+    const source = join(icons, platform);
+    const hidden = `${source}.hidden`;
+    const launcher =
+      platform === "ios"
+        ? join(appiconset, "AppIcon-60x60@3x.png")
+        : join(res, "mipmap-hdpi", "ic_launcher.png");
+    const marker = join(
+      root,
+      "src-tauri",
+      "gen",
+      `.delidev-pending-icons-${platform}`,
+    );
+    renameSync(source, hidden);
+
+    // The first init creates a stock host, then fails to install the icons.
+    let result = invoke([platform, "init"]);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, new RegExp(`Missing ${platform} icons`));
+    assert.equal(existsSync(marker), true);
+    assert.equal(
+      readFileSync(
+        platform === "ios"
+          ? join(appiconset, "AppIcon-512@2x.png")
+          : join(res, "mipmap-hdpi", "ic_launcher.png"),
+        "utf8",
+      ),
+      "template",
+    );
+
+    // A retry whose source is still missing stays retryable.
+    result = invoke([platform, "init"]);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, new RegExp(`Missing ${platform} icons`));
+    assert.doesNotMatch(result.stderr, /Kept the icons/);
+    assert.equal(existsSync(marker), true);
+
+    // Once the tracked icons are back, the retry installs without a refresh.
+    renameSync(hidden, source);
+    result = invoke([platform, "init"]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.doesNotMatch(result.stderr, /Kept the icons/);
+    assert.equal(
+      readFileSync(launcher, "utf8"),
+      platform === "ios" ? "ios launcher" : "launcher",
+    );
+    if (platform === "ios") {
+      assert.equal(
+        hasAlphaChannel(readFileSync(join(appiconset, "AppIcon-512@2x.png"))),
+        false,
+      );
+      assert.equal(existsSync(join(appiconset, "Contents.json")), true);
+    }
+    assert.equal(existsSync(marker), false);
+
+    // The completed host keeps later customizations.
+    writeFileSync(launcher, "custom");
+    result = invoke([platform, "init"]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /Kept the icons of the existing/);
+    assert.equal(readFileSync(launcher, "utf8"), "custom");
+  });
+}
+
+test("keeps the icon install pending per platform", (t) => {
+  const { invoke, root, icons } = mobileIconFixture(t);
+  const gen = join(root, "src-tauri", "gen");
+  renameSync(join(icons, "android"), join(icons, "android.hidden"));
+  assert.equal(invoke(["android", "init"]).status, 1);
+  const ios = invoke(["ios", "init"]);
+  assert.equal(ios.status, 0, ios.stderr);
+  // The iOS install does not clear the Android marker.
+  assert.equal(existsSync(join(gen, ".delidev-pending-icons-android")), true);
+  assert.equal(existsSync(join(gen, ".delidev-pending-icons-ios")), false);
+});
+
+test("clears the pending marker when a refresh install succeeds", (t) => {
+  const { invoke, root, icons } = mobileIconFixture(t);
+  renameSync(join(icons, "android"), join(icons, "android.hidden"));
+  assert.equal(invoke(["android", "init"]).status, 1);
+  renameSync(join(icons, "android.hidden"), join(icons, "android"));
+  const refreshed = invoke(["android", "init"], {
+    DELIDEV_REFRESH_LAUNCHER_ICONS: "1",
+  });
+  assert.equal(refreshed.status, 0, refreshed.stderr);
+  assert.equal(
+    existsSync(
+      join(root, "src-tauri", "gen", ".delidev-pending-icons-android"),
+    ),
+    false,
+  );
 });
 
 test("makes the iOS marketing icon opaque after tauri icon", (t) => {
