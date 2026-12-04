@@ -392,6 +392,100 @@ describe("languages", () => {
     ).toHaveAttribute("aria-expanded", "false");
   });
 
+  test("closes the hover-opened desktop language menu on the first Enter press", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 1440, height: 900 });
+    await app.open("/ko/guide/introduction");
+    const trigger = screen.getByRole("button", "한국어 · 언어", {
+      exact: true,
+    });
+    const english = screen.getByRole("link", "English", { exact: true });
+
+    for (let step = 0; step < 15; step++) {
+      await browser.keyboard.press("Tab");
+      if (
+        await browser.evaluate(
+          () =>
+            document.activeElement?.matches(
+              ".rp-nav-menu__languages-trigger",
+            ) ?? false,
+        )
+      ) {
+        break;
+      }
+    }
+    await expect(trigger).toBeFocused();
+
+    // Keep the pointer over the button so the menu stays hover-opened.
+    await trigger.hover();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await expect(english).toBeVisible();
+
+    await browser.keyboard.press("Enter");
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await expect(trigger).toBeFocused();
+    await expect(english).not.toBeVisible();
+    await browser.keyboard.press("Tab");
+    await expect(english).not.toBeVisible();
+    await browser.keyboard.press("Shift+Tab");
+    await expect(trigger).toBeFocused();
+
+    await browser.keyboard.press("Enter");
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await browser.keyboard.press("Tab");
+    await expect(english).toBeFocused();
+  });
+
+  test("closes the hover-opened desktop language menu on the first Space press", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 1440, height: 900 });
+    await app.open("/ko/guide/introduction");
+    const trigger = screen.getByRole("button", "한국어 · 언어", {
+      exact: true,
+    });
+    const english = screen.getByRole("link", "English", { exact: true });
+
+    for (let step = 0; step < 15; step++) {
+      await browser.keyboard.press("Tab");
+      if (
+        await browser.evaluate(
+          () =>
+            document.activeElement?.matches(
+              ".rp-nav-menu__languages-trigger",
+            ) ?? false,
+        )
+      ) {
+        break;
+      }
+    }
+    await expect(trigger).toBeFocused();
+
+    // Keep the pointer over the button so the menu stays hover-opened.
+    await trigger.hover();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await expect(english).toBeVisible();
+
+    await browser.keyboard.press("Space");
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await expect(trigger).toBeFocused();
+    await expect(english).not.toBeVisible();
+    await browser.keyboard.press("Tab");
+    await expect(english).not.toBeVisible();
+    await browser.keyboard.press("Shift+Tab");
+    await expect(trigger).toBeFocused();
+
+    await browser.keyboard.press("Space");
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await browser.keyboard.press("Tab");
+    await expect(english).toBeFocused();
+  });
+
   for (const width of [768, 769]) {
     for (const { route, destination } of [
       { route: "/ko/", destination: "/" },

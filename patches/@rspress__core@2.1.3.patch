@@ -149,7 +149,7 @@ index 09f84667b882f735c0bb73a4e66a0ac94f3fc8ec..ba34dc093d3db75652869d3f0ef789cf
 +                className: "rp-nav-menu__item__container rp-nav-menu__languages-trigger",
 +                "aria-label": [activeValue, t('languagesText')].filter(Boolean).join(' · '),
 +                "aria-expanded": isOpen,
-+                onClick: () => setOpenBy(current => current === 'activation' ? null : 'activation'),
++                onClick: (event) => setOpenBy(current => current === 'activation' || (current === 'hover' && event.detail === 0) ? null : 'activation'),
 +                children: [
 +                    activeValue,
 +                    jsx(SvgDown, {
