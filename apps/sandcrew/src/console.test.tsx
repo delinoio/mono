@@ -924,12 +924,16 @@ describe("session list", () => {
 
   test("reconciles the selected list when only another filter caches the live session", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
-    const [row] = (
+    // Pick the row by id: the mock lists sessions newest first by a creation
+    // time that is read from the clock per seeded session, so the first row
+    // changes (and can have an empty label) when the clock ticks mid-seed.
+    const row = (
       await createClient(SessionService, base).listSessions({
         organizationId: ACME,
         pageSize: 50,
       })
-    ).sessions;
+    ).sessions.find((s) => s.sessionId === MOCK_IDS.activeSession);
+    expect(row?.label).toBeTruthy();
     const target = create(SessionSchema, { ...row!, ownerUserId: MOCK_USER });
     // My sessions omits the row while a refresh fails, as after a transient error.
     let hideFromMine = true;

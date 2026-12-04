@@ -49,6 +49,16 @@ const MAX_WORKSPACE_PATH_BYTES = 1024;
 // the longest sibling name that sync and download add. Keep it equal to
 // MaxWorkspaceFinalSegment in servers/sandrun-api/internal/profile/validate.go.
 export const MAX_WORKSPACE_FINAL_SEGMENT_BYTES = 191;
+// The file name limit of the macOS guest file system in UTF-16 code units,
+// the unit in which HFS+ and APFS limit a name component. A native check on
+// APFS (macOS 27.2.1) accepted 255 and rejected 256 single-unit characters,
+// and accepted 127 and rejected 128 characters outside the Basic Multilingual
+// Plane. `mkdir -p` fails with ENAMETOOLONG on a longer component, so a macOS
+// workspace path keeps every component before the last at or under it.
+// `String.prototype.length` counts UTF-16 code units, so a surrogate pair
+// counts as 2. Keep it equal to MaxMacOSWorkspaceParentSegment in
+// servers/sandrun-api/internal/profile/validate.go.
+export const MAX_MACOS_WORKSPACE_PARENT_SEGMENT_UTF16_UNITS = 255;
 const WORKSPACE_PATH_INVALID_CHARACTER = /[\x00-\x1f\x7f\p{Surrogate}]/u;
 const WINDOWS_DRIVE_ROOT = /^[A-Za-z]:\\/;
 const WINDOWS_PATH_INVALID_CHARACTER = /[/:*?"<>|]/;
@@ -165,6 +175,16 @@ export function workspacePathIssue(
   for (const [index, component] of components.entries()) {
     if (component === "" || component === "." || component === "..") {
       return ["profiles.form.workspacePath.components"];
+    }
+    if (
+      guestOs === GuestOs.MACOS &&
+      index < components.length - 1 &&
+      component.length > MAX_MACOS_WORKSPACE_PARENT_SEGMENT_UTF16_UNITS
+    ) {
+      return [
+        "profiles.form.workspacePath.macosParentSegmentTooLong",
+        { limit: String(MAX_MACOS_WORKSPACE_PARENT_SEGMENT_UTF16_UNITS) },
+      ];
     }
     if (
       index === components.length - 1 &&

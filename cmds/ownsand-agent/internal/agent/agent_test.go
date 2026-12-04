@@ -2720,6 +2720,10 @@ type gateRuntime struct {
 	release  chan struct{}
 	canceled chan struct{}
 	once     sync.Once
+	// holdAfterCancel, when a test sets it before it cancels the create,
+	// keeps Create from returning after it reported the cancellation until
+	// the test closes it.
+	holdAfterCancel chan struct{}
 }
 
 func newGateRuntime(r vmruntime.Runtime) *gateRuntime {
@@ -2733,6 +2737,9 @@ func (g *gateRuntime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntim
 		return g.Runtime.Create(ctx, spec)
 	case <-ctx.Done():
 		close(g.canceled)
+		if g.holdAfterCancel != nil {
+			<-g.holdAfterCancel
+		}
 		return nil, ctx.Err()
 	}
 }
@@ -2912,6 +2919,36 @@ func TestShutdownCancelsRunningCreate(t *testing.T) {
 	case <-gate.canceled:
 	case <-time.After(10 * time.Second):
 		t.Fatal("agent shutdown did not cancel the create")
+	}
+}
+
+// TestShutdownWaitsForRunningCommandWorker pins that Run returns only after
+// the worker of a create command ended: after the runtime reports the cancel,
+// the worker still saves the failed create record, and the caller of Run may
+// delete the state directory as soon as Run returns.
+func TestShutdownWaitsForRunningCommandWorker(t *testing.T) {
+	h, gate, _, _ := startGated(t)
+	hold := make(chan struct{})
+	var release sync.Once
+	releaseWorker := func() { release.Do(func() { close(hold) }) }
+	t.Cleanup(releaseWorker)
+	gate.holdAfterCancel = hold
+	h.stop()
+	select {
+	case <-gate.canceled:
+	case <-time.After(10 * time.Second):
+		t.Fatal("agent shutdown did not cancel the create")
+	}
+	select {
+	case err := <-h.errc:
+		t.Fatalf("Run returned %v while the create worker was still running", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	releaseWorker()
+	select {
+	case <-h.errc:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return after the create worker ended")
 	}
 }
 

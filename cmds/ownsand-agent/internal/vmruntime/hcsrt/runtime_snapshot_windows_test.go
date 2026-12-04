@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -60,7 +61,7 @@ func TestSnapshotSourceStateAfterFailedResume(t *testing.T) {
 			}
 			// The exit is delivered while the VM is paused for the capture,
 			// before the resume fails.
-			v.sys.resumeFn = func() error {
+			v.sys.resumeFn = func(time.Time) error {
 				calls.resume.Add(1)
 				switch tc.exit {
 				case exitNative:
@@ -126,9 +127,9 @@ func TestSnapshotUncertainTransitionOutcome(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.pauseFail {
-				v.sys.pauseFn = func() error { calls.pause.Add(1); return uncertainTimeout }
+				v.sys.pauseFn = func(time.Time) error { calls.pause.Add(1); return uncertainTimeout }
 			} else {
-				v.sys.resumeFn = func() error { calls.resume.Add(1); return uncertainTimeout }
+				v.sys.resumeFn = func(time.Time) error { calls.resume.Add(1); return uncertainTimeout }
 			}
 			info, err := r.Snapshot(t.Context(), v, filepath.Join(t.TempDir(), "snap"))
 			if !errors.Is(err, vmruntime.ErrStateUncertain) {
@@ -145,7 +146,7 @@ func TestSnapshotUncertainTransitionOutcome(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(v.dir, diskFile), []byte("disk"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		v.sys.resumeFn = func() error { calls.resume.Add(1); v.markExited(); return uncertainTimeout }
+		v.sys.resumeFn = func(time.Time) error { calls.resume.Add(1); v.markExited(); return uncertainTimeout }
 		info, err := r.Snapshot(t.Context(), v, filepath.Join(t.TempDir(), "snap"))
 		if !errors.Is(err, vmruntime.ErrStateUncertain) || !reflect.DeepEqual(info, vmruntime.SnapshotInfo{}) {
 			t.Fatalf("info = %+v, error = %v; want an empty outcome for an exited source", info, err)

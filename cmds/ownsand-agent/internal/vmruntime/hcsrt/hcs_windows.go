@@ -106,19 +106,36 @@ func isNotFoundOrStopped(err error) bool {
 	return false
 }
 
+// deadlineAfterStartError is the error of an HCS call that the HCS accepted
+// but whose caller deadline ended before the wait could start. It matches
+// context.DeadlineExceeded, as a deadline that ended before the call does,
+// but the operation is running: its outcome is unconfirmed.
+type deadlineAfterStartError struct{ op string }
+
+func (e *deadlineAfterStartError) Error() string {
+	return fmt.Sprintf("hcsrt: %s: %v after the call started", e.op, context.DeadlineExceeded)
+}
+
+func (e *deadlineAfterStartError) Unwrap() error { return context.DeadlineExceeded }
+
 // isOperationTimeout reports that the wait for a submitted HCS operation
-// timed out. The operation may still finish after the wait ended, because
-// closing the operation handle does not cancel it, so its outcome is
-// unconfirmed.
+// timed out, or that the caller deadline ended after the HCS accepted the
+// call. The operation may still finish after the wait ended, because closing
+// the operation handle does not cancel it, so its outcome is unconfirmed.
 func isOperationTimeout(err error) bool {
+	var started *deadlineAfterStartError
+	if errors.As(err, &started) {
+		return true
+	}
 	var he *hcsError
 	return errors.As(err, &he) && he.waited && he.hr == hrOperationTimeout
 }
 
 // transitionError marks the error of a pause or resume whose wait timed out
 // as vmruntime.ErrStateUncertain. Any other error is a definite outcome of
-// the HCS and stays unchanged. A deadline that ended before the wait is not
-// covered: pause and resume run without a deadline.
+// the HCS and stays unchanged. This covers the wait that ends at the caller
+// deadline of hcsRunWithin and a deadline that ends after the call started.
+// A deadline that ended before the call is definite: the HCS got no call.
 func transitionError(err error) error {
 	if isOperationTimeout(err) {
 		return fmt.Errorf("%w after %w", vmruntime.ErrStateUncertain, err)
@@ -160,7 +177,14 @@ func hcsRun(name string, call func(op uintptr) uintptr) (string, error) {
 	return hcsRunWithin(name, time.Time{}, call)
 }
 
+// hcsRunWithin is hcsRun with a caller deadline. A zero deadline keeps the
+// default hcsOperationTimeout. A deadline that has passed starts no native
+// call and returns context.DeadlineExceeded; otherwise the wait ends at the
+// deadline or at hcsOperationTimeout, whichever is first.
 func hcsRunWithin(name string, deadline time.Time, call func(op uintptr) uintptr) (string, error) {
+	if !deadline.IsZero() && !time.Now().Before(deadline) {
+		return "", context.DeadlineExceeded
+	}
 	op, _, e := procHcsCreateOperation.Call(0, 0)
 	if op == 0 {
 		return "", fmt.Errorf("hcsrt: HcsCreateOperation: %w", e)
@@ -174,7 +198,9 @@ func hcsRunWithin(name string, deadline time.Time, call func(op uintptr) uintptr
 	if !deadline.IsZero() {
 		timeout = min(timeout, time.Until(deadline))
 		if timeout <= 0 {
-			return "", context.DeadlineExceeded
+			// The HCS accepted the call above, so the operation can still
+			// finish although no wait ran.
+			return "", &deadlineAfterStartError{op: name}
 		}
 	}
 	hr, _, _ := procHcsWaitForOperationResult.Call(op, uintptr(timeout/time.Millisecond), uintptr(unsafe.Pointer(&result)))
@@ -195,9 +221,10 @@ type system struct {
 	terminateFn    func() error
 	// pauseFn and resumeFn replace the HCS pause and resume calls in tests,
 	// so they need no Hyper-V VM; their errors are classified like the errors
-	// of the real calls. They are nil in production.
-	pauseFn  func() error
-	resumeFn func() error
+	// of the real calls. They receive the deadline that pause and resume pass
+	// to the native wait. They are nil in production.
+	pauseFn  func(deadline time.Time) error
+	resumeFn func(deadline time.Time) error
 	// propertiesFn replaces the HCS property query in tests.
 	propertiesFn func() (systemProperties, error)
 }
@@ -316,11 +343,16 @@ func openSystem(id string) (*system, error) {
 
 // call runs an HCS operation on s with an optional options document.
 func (s *system) call(name string, proc *windows.LazyProc, options string) (string, error) {
+	return s.callWithin(name, proc, options, time.Time{})
+}
+
+// callWithin is call with a wait deadline; see hcsRunWithin.
+func (s *system) callWithin(name string, proc *windows.LazyProc, options string, deadline time.Time) (string, error) {
 	opts, err := utf16(options)
 	if err != nil {
 		return "", err
 	}
-	return hcsRun(name, func(op uintptr) uintptr {
+	return hcsRunWithin(name, deadline, func(op uintptr) uintptr {
 		hr, _, _ := proc.Call(s.handle, op, uintptr(unsafe.Pointer(opts)))
 		return hr
 	})
@@ -331,19 +363,24 @@ func (s *system) start() error {
 	return err
 }
 
-func (s *system) pause() error {
+// pause stops the vCPUs. A non-zero deadline bounds the native wait, so a
+// caller with a time budget (a rollback, for example) is not held for the
+// default hcsOperationTimeout. The compute system state is unknown after a
+// wait that ended at the deadline: HCS can still complete the operation.
+func (s *system) pause(deadline time.Time) error {
 	if s.pauseFn != nil {
-		return transitionError(s.pauseFn())
+		return transitionError(s.pauseFn(deadline))
 	}
-	_, err := s.call("HcsPauseComputeSystem", procHcsPauseComputeSystem, "")
+	_, err := s.callWithin("HcsPauseComputeSystem", procHcsPauseComputeSystem, "", deadline)
 	return transitionError(err)
 }
 
-func (s *system) resume() error {
+// resume continues the vCPUs. deadline bounds the native wait as in pause.
+func (s *system) resume(deadline time.Time) error {
 	if s.resumeFn != nil {
-		return transitionError(s.resumeFn())
+		return transitionError(s.resumeFn(deadline))
 	}
-	_, err := s.call("HcsResumeComputeSystem", procHcsResumeComputeSystem, "")
+	_, err := s.callWithin("HcsResumeComputeSystem", procHcsResumeComputeSystem, "", deadline)
 	return transitionError(err)
 }
 
