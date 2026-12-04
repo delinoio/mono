@@ -1590,7 +1590,23 @@ func newWorkWorldWithOptions(t *testing.T, fake *ownsandfake.Fake, opts layers.O
 
 func (w *workWorld) createSession(t *testing.T, c *testenv.Clients, profileID string) *sandrunv1.DevSession {
 	t.Helper()
-	resp, err := c.DevSession.CreateDevSession(context.Background(), connect.NewRequest(&sandrunv1.CreateDevSessionRequest{OrganizationId: w.org.ID, RunnerProfileId: profileID, Label: "build"}))
+	return w.createSessionContext(context.Background(), t, c, profileID)
+}
+
+// createSessionWithin is like createSession but fails the test when the RPC
+// does not return within lockWaitTimeout. A fixture that holds a lock for the
+// RPC's own queries uses it so a pool that cannot serve the RPC fails fast
+// instead of blocking until the package test timeout.
+func (w *workWorld) createSessionWithin(t *testing.T, c *testenv.Clients, profileID string) *sandrunv1.DevSession {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), lockWaitTimeout)
+	defer cancel()
+	return w.createSessionContext(ctx, t, c, profileID)
+}
+
+func (w *workWorld) createSessionContext(ctx context.Context, t *testing.T, c *testenv.Clients, profileID string) *sandrunv1.DevSession {
+	t.Helper()
+	resp, err := c.DevSession.CreateDevSession(ctx, connect.NewRequest(&sandrunv1.CreateDevSessionRequest{OrganizationId: w.org.ID, RunnerProfileId: profileID, Label: "build"}))
 	if err != nil {
 		t.Fatal(err)
 	}
