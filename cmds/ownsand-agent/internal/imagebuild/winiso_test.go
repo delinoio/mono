@@ -186,6 +186,11 @@ func (f *fakeISOHost) run(ctx context.Context, script string, _ ...string) ([]by
 		if f.onVolume != nil {
 			f.onVolume()
 		}
+		// Like the real step, which the build context cancels, fail with
+		// the error of the context this step received.
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if f.volumeErr != nil {
 			return nil, f.volumeErr
 		}
@@ -286,10 +291,19 @@ func TestMountISODiscoveryFailuresDismount(t *testing.T) {
 
 func TestMountISOCanceledDiscoveryDismountsOnAFreshContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	f := &fakeISOHost{volumeErr: context.Canceled, onVolume: cancel}
+	defer cancel()
+	// Only the context the discovery receives is canceled; the fake reports
+	// the cancellation itself, so discovery on a detached context succeeds.
+	f := &fakeISOHost{onVolume: cancel}
 	_, err := mountTestISO(ctx, `C:\iso\e.iso`, f.run)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if got := f.ctxErrs["volume"][0]; got != nil {
+		t.Errorf("the discovery started on a canceled context: %v", got)
+	}
+	if f.count("volume") != 1 {
+		t.Errorf("volume steps = %d, want 1", f.count("volume"))
 	}
 	if f.count("dismount") != 1 || f.attached {
 		t.Fatalf("dismounts = %d, attached = %v", f.count("dismount"), f.attached)
@@ -343,21 +357,22 @@ func TestMountISOMountRunsDetachedFromCancellation(t *testing.T) {
 		return out, err
 	}
 	m, err := mountTestISO(ctx, `C:\iso\g.iso`, run)
-	if err != nil {
-		t.Fatal(err)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if m != nil {
+		t.Fatal("a canceled build received an attachment")
 	}
 	if got := f.ctxErrs["mount"][0]; got != nil {
 		t.Errorf("the mount ran on a canceled context: %v", got)
 	}
-	// The cleanup of the canceled build runs on a fresh context and completes.
-	m.release(context.Background(), slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)))
-	if f.attached {
-		t.Error("the ISO stayed attached after the release")
+	// The discovery sees the cancellation, and the build detaches the ISO
+	// once on a fresh context.
+	if f.count("dismount") != 1 || f.attached {
+		t.Fatalf("dismounts = %d, attached = %v", f.count("dismount"), f.attached)
 	}
-	for _, got := range f.ctxErrs["dismount"] {
-		if got != nil {
-			t.Errorf("the cleanup ran on a canceled context: %v", got)
-		}
+	if got := f.ctxErrs["dismount"][0]; got != nil {
+		t.Errorf("the cleanup ran on a canceled context: %v", got)
 	}
 }
 
