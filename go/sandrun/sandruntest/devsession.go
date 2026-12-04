@@ -334,6 +334,7 @@ func (d *devSessionService) DeleteDevSession(_ context.Context, req *connect.Req
 	s.mu.Unlock()
 
 	if execs != nil {
+		s.guest.stopSessionGroups(execs)
 		s.waitSessionExecs(map[string]*sessionExecs{id: execs})
 	}
 	return connect.NewResponse(res), nil
@@ -759,6 +760,24 @@ type sessionExecs struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
+	// groups holds the groups of the scope that are still registered, from
+	// the process start until the exec finishes draining its output. guest.mu
+	// guards it.
+	groups map[*execGroup]struct{}
+}
+
+// stopSessionGroups kills the still-registered groups of the given scopes. A
+// foreground process that already exited leaves no context watcher to do it
+// while a descendant holds the output pipes open. Groups of finished execs are
+// no longer registered and stay alone. Call it without holding guest.mu.
+func (g *guest) stopSessionGroups(scopes ...*sessionExecs) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, execs := range scopes {
+		for group := range execs.groups {
+			group.close()
+		}
+	}
 }
 
 type guest struct {
@@ -877,7 +896,7 @@ func (g *guest) admitExec(ds *sandrunv1.DevSession, req *sandrunv1.ExecDevSessio
 	execs := s.sessionExecs[id]
 	if execs == nil {
 		ctx, cancel := context.WithCancel(g.ctx)
-		execs = &sessionExecs{ctx: ctx, cancel: cancel}
+		execs = &sessionExecs{ctx: ctx, cancel: cancel, groups: map[*execGroup]struct{}{}}
 		s.sessionExecs[id] = execs
 	} else if execs.ctx.Err() != nil {
 		return nil, nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("the dev session is stopping"))
@@ -936,11 +955,12 @@ func (g *guest) start(ds *sandrunv1.DevSession, req *sandrunv1.ExecDevSessionReq
 	cmd.Stdout = writerFunc(func(b []byte) (int, error) { p.append(0, b); return len(b), nil })
 	cmd.Stderr = writerFunc(func(b []byte) (int, error) { p.append(1, b); return len(b), nil })
 	cmd.WaitDelay = time.Second
-	// Close either sees the started group or cancels its context before Start.
+	// Close and session deletion either see the started group or cancels its context before Start.
 	g.mu.Lock()
 	err = group.start(ctx, cmd)
 	if err == nil {
 		g.activeExecGroups[group] = struct{}{}
+		execs.groups[group] = struct{}{}
 	}
 	g.mu.Unlock()
 	if err != nil {
@@ -971,6 +991,7 @@ func (g *guest) start(ds *sandrunv1.DevSession, req *sandrunv1.ExecDevSessionReq
 		_ = cmd.Wait()
 		g.mu.Lock()
 		delete(g.activeExecGroups, group)
+		delete(execs.groups, group)
 		g.mu.Unlock()
 		group.release()
 		p.finish(execWaitEvent(cmd.ProcessState, timedOut, time.Now()))

@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,10 +18,12 @@ import (
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 )
 
 // execGroupSetup prints its marker before it publishes the PID file. Tests treat
@@ -430,4 +433,85 @@ func waitForExecTestProcessReaped(t *testing.T, pid int) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatalf("process %d was not reaped", pid)
+}
+
+// drainingExec is an exec whose foreground shell exited with code 17 while a
+// descendant still holds the output pipes, so the exec is draining its output.
+type drainingExec struct {
+	stream *connect.ServerStreamForClient[sandrunv1.ExecDevSessionResponse]
+	proc   *proc
+	leader int
+	child  int
+}
+
+func startDrainingExec(t *testing.T, ctx context.Context, s *Server, client sandrunv1connect.DevSessionServiceClient, ds *sandrunv1.DevSession, execID string) drainingExec {
+	t.Helper()
+	pids := newExecGroupPIDFile(t, t.TempDir())
+	stream, err := client.ExecDevSession(ctx, listTestRequest(&sandrunv1.ExecDevSessionRequest{
+		OrganizationId: ds.GetOrganizationId(), DevSessionId: ds.GetDevSessionId(), ExecId: execID,
+		Command: []string{"/bin/sh", "-c", "trap 'exit 17' USR1; " + execGroupSetup + "; wait"},
+		Env:     map[string]string{"PID_FILE": pids.path},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stream.Close() })
+	leader, child := readExecGroupPIDs(t, pids.path)
+	s.guest.mu.Lock()
+	p := s.guest.execs[execID]
+	s.guest.mu.Unlock()
+	// The signal ends the foreground shell. The one-second drain window starts here.
+	if err := syscall.Kill(leader, syscall.SIGUSR1); err != nil {
+		t.Fatal(err)
+	}
+	waitForExecTestProcessReaped(t, leader)
+	p.mu.Lock()
+	final := p.final
+	p.mu.Unlock()
+	if final != nil || !execTestProcessRunning(child) {
+		t.Fatalf("exec %s is not draining: final = %v, descendant %d running = %t", execID, final, child, execTestProcessRunning(child))
+	}
+	return drainingExec{stream: stream, proc: p, leader: leader, child: child}
+}
+
+func TestDeleteDuringExecOutputDrain(t *testing.T) {
+	for _, scope := range []string{"dev session", "organization"} {
+		t.Run(scope, func(t *testing.T) {
+			s := New()
+			t.Cleanup(s.Close)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			client, target := createExecTestSession(t, ctx, s, t.TempDir())
+			_, control := createExecTestSession(t, ctx, s, t.TempDir())
+			victim := startDrainingExec(t, ctx, s, client, target, streamTestExecID)
+			survivor := startDrainingExec(t, ctx, s, client, control, "018f0000-0000-7000-8000-00000000000b")
+
+			var err error
+			if scope == "dev session" {
+				_, err = client.DeleteDevSession(ctx, listTestRequest(&sandrunv1.DeleteDevSessionRequest{
+					OrganizationId: target.GetOrganizationId(), DevSessionId: target.GetDevSessionId(),
+				}))
+			} else {
+				orgs := sandrunv1connect.NewOrganizationServiceClient(http.DefaultClient, s.URL)
+				_, err = orgs.DeleteOrganization(ctx, listTestRequest(&sandrunv1.DeleteOrganizationRequest{OrganizationId: target.GetOrganizationId()}))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The delete returns only after the exec goroutine finished, so the
+			// descendant is gone and the result is final without any wait.
+			if execTestProcessRunning(victim.child) {
+				t.Errorf("descendant %d was still running when the %s delete returned", victim.child, scope)
+			}
+			victim.proc.mu.Lock()
+			final := victim.proc.final
+			victim.proc.mu.Unlock()
+			if exited := final.GetExited(); exited == nil || exited.GetExitCode() != 17 || exited.GetTimedOut() {
+				t.Errorf("terminal event = %v, want the foreground exit 17 without timeout", final)
+			}
+			if !execTestProcessRunning(survivor.child) {
+				t.Errorf("the delete stopped descendant %d of another organization", survivor.child)
+			}
+		})
+	}
 }

@@ -333,6 +333,9 @@ func (o *orgService) DeleteOrganization(_ context.Context, req *connect.Request[
 	})
 	s.mu.Unlock()
 
+	for _, execs := range execScopes {
+		s.guest.stopSessionGroups(execs)
+	}
 	s.waitSessionExecs(execScopes)
 	return connect.NewResponse(&sandrunv1.DeleteOrganizationResponse{}), nil
 }
