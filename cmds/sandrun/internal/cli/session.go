@@ -272,6 +272,14 @@ func (a *app) sessionAttach(ctx context.Context, name string, args []string) err
 	if err != nil {
 		return err
 	}
+	// The API rejects a negative offset as invalid_argument, which the SDK would
+	// report as a stream failure (exit 255). Reject it locally as a usage error.
+	if *so < 0 {
+		return usageErr("--stdout-offset must not be negative")
+	}
+	if *se < 0 {
+		return usageErr("--stderr-offset must not be negative")
+	}
 	org, c, err := a.orgSetup()
 	if err != nil {
 		return err
