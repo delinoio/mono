@@ -762,6 +762,19 @@ describe("FakeApi Request input", () => {
     expect(h.api.callsOf("GetSandbox")).toHaveLength(1);
   });
 
+  test("rejects with the abort reason when a synchronous handler aborts and then answers", async () => {
+    const h = setup();
+    const controller = new AbortController();
+    const reason = new Error("aborted by the handler");
+    h.api.unary(SandboxService, "GetSandbox", () => {
+      controller.abort(reason);
+      return { sandbox: {} };
+    });
+
+    await expect(h.api.fetch(request(controller.signal))).rejects.toBe(reason);
+    expect(h.api.callsOf("GetSandbox")).toHaveLength(1);
+  });
+
   test("applies init overrides before checking for cancellation or dispatching", async () => {
     const h = setup();
     const reason = new Error("caller canceled");
