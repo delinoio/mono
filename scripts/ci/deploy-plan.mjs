@@ -317,8 +317,10 @@ const vpsHostname =
 // A Cloudflare Pages project name is passed to `wrangler pages deploy
 // --project-name`. The provider accepts only lowercase letters, digits and
 // hyphens, beginning and ending with a letter or digit, so the planner rejects
-// other names before any build or upload. It sets no length limit here.
+// other names before any build or upload. The provider also limits a name to
+// 58 characters, so a longer name fails here and not after the build.
 const pagesProjectName = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
+const pagesProjectNameMaxLength = 58;
 
 // `deploy.buildEnv` maps build-time variables of a static site to GitHub
 // repository variables. The site build runs third-party build plugins without
@@ -508,6 +510,11 @@ function deployable(pkg) {
   if (!pagesProjectName.test(deploy.project)) {
     throw new DeployPlanError(
       `${name}: deploy.project must contain only lowercase letters, digits and hyphens, and must begin and end with a letter or digit`,
+    );
+  }
+  if (deploy.project.length > pagesProjectNameMaxLength) {
+    throw new DeployPlanError(
+      `${name}: deploy.project must be at most ${pagesProjectNameMaxLength} characters long`,
     );
   }
   const raw = deploy.output ?? "dist";
