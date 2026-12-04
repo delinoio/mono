@@ -1055,6 +1055,26 @@ function requireOwnerUserIdFilter(value: string): void {
   }
 }
 
+/**
+ * Mirrors the API's membership target check for UpdateMemberRole,
+ * RemoveMember and TransferOwnership: the target user ID must be set and free
+ * of NUL. Callers run it after authorization, as the API does.
+ */
+function requireMembershipTargetUserId(value: string): void {
+  if (value === "") {
+    throw new ConnectError(
+      "invalid user_id: is required",
+      Code.InvalidArgument,
+    );
+  }
+  if (value.includes("\0")) {
+    throw new ConnectError(
+      "invalid user_id: must not contain NUL",
+      Code.InvalidArgument,
+    );
+  }
+}
+
 function requireValidDisplayName(name: string, limit: number): void {
   const error = validateDisplayName(name, limit);
   if (error === undefined) return;
@@ -1443,19 +1463,25 @@ export function createMockTransport(
       transferOwnership(req) {
         const { org, role } = membership(req.organizationId);
         requireOwner(role);
-        const target = org.members.find(
-          (m) => m.member.userId === req.userId,
-        )?.member;
-        if (target === undefined || target.userId === userId)
-          throw new ConnectError("not a member", Code.FailedPrecondition);
-        target.role = Role.OWNER;
+        requireMembershipTargetUserId(req.userId);
+        if (req.userId === userId) {
+          throw new ConnectError(
+            "invalid user_id: the caller is already the owner",
+            Code.InvalidArgument,
+          );
+        }
+        // User IDs match exactly, so a wrong-case ID is not a member.
+        const target = org.members.find((m) => m.member.userId === req.userId);
+        if (target === undefined)
+          throw new ConnectError("member not found", Code.NotFound);
+        target.member.role = Role.OWNER;
         org.members.find((m) => m.member.userId === userId)!.member.role =
           Role.ADMIN;
         audit(
           org,
           AuditAction.OWNERSHIP_TRANSFERRED,
-          AuditTargetKind.ORGANIZATION,
-          req.organizationId,
+          AuditTargetKind.MEMBERSHIP,
+          target.membershipId,
           req.userId,
         );
         return {};
@@ -1625,6 +1651,7 @@ export function createMockTransport(
       updateMemberRole(req) {
         const { org, role } = membership(req.organizationId);
         requireAdmin(role);
+        requireMembershipTargetUserId(req.userId);
         const target = org.members.find((x) => x.member.userId === req.userId);
         if (target === undefined)
           throw new ConnectError("member not found", Code.NotFound);
@@ -1657,16 +1684,28 @@ export function createMockTransport(
       },
       removeMember(req) {
         const { org, role } = membership(req.organizationId);
+        // A self-removal is a leave, which any member may do; the API
+        // authorizes it before it validates the target.
+        const leaving = req.userId !== "" && req.userId === userId;
+        if (leaving) {
+          if (role === Role.OWNER)
+            throw new ConnectError(
+              "the owner must transfer ownership before leaving",
+              Code.FailedPrecondition,
+            );
+        } else {
+          requireAdmin(role);
+        }
+        requireMembershipTargetUserId(req.userId);
         const target = org.members.find((x) => x.member.userId === req.userId);
         if (target === undefined)
           throw new ConnectError("member not found", Code.NotFound);
         const { member: m, membershipId } = target;
         if (m.role === Role.OWNER)
           throw new ConnectError(
-            "the owner cannot leave or be removed",
-            Code.FailedPrecondition,
+            "the owner cannot be removed",
+            Code.PermissionDenied,
           );
-        if (m.userId !== userId) requireAdmin(role);
         revokeInvitationsByCreator(org, m.userId);
         org.members = org.members.filter((x) => x.member.userId !== req.userId);
         wakeWatchers(org);
