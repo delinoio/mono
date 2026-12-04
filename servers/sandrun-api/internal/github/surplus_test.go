@@ -532,8 +532,10 @@ func TestSurplusAcknowledgmentPreservesNewerGeneration(t *testing.T) {
 
 // surplusClosedClaim stalls a removal at the provider call, terminates the
 // claim session so the dedicated connection closes, and lets the removal go on.
-// It optionally replaces the generation while the removal waits. It returns the
-// check_after and generation of the pending check before and after the pass.
+// It optionally replaces the generation while the removal waits. In that case it
+// also fails the test when the stale removal changes the replacement's
+// generation or stored check_after. It returns the check_after and generation
+// of the pending check before and after the pass.
 func surplusClosedClaim(t *testing.T, replaceGeneration bool) (beforeAfter, afterAfter time.Time, before, after string) {
 	t.Helper()
 	w := newGHWorld(t, worldOpts{manualDispatch: true})
@@ -586,13 +588,28 @@ func surplusClosedClaim(t *testing.T, replaceGeneration bool) (beforeAfter, afte
 	if terminated != 1 {
 		t.Fatalf("terminated %d claim sessions, want 1", terminated)
 	}
+	var replacementAfter time.Time
+	var replacementGeneration string
 	if replaceGeneration {
 		w.send(t, "workflow_job", job("completed", 501, 2, sandRunLinux, ""))
+		// Sample the replacement while the stale worker is still paused, so the
+		// comparison below sees any change the worker makes when it resumes.
+		replacementAfter, replacementGeneration = read()
 	}
 	w.gh.Update(func() { w.gh.DeleteGate = nil })
 	unblock()
 	<-done
 	afterAfter, after = read()
+	if replaceGeneration {
+		if after != replacementGeneration {
+			t.Fatalf("replacement generation after the stale worker = %q, want %q", after, replacementGeneration)
+		}
+		// Compare the exact stored instant: a stale delay, even the short retry
+		// interval of this fixture, must not move the replacement's deadline.
+		if !afterAfter.Equal(replacementAfter) {
+			t.Fatalf("replacement check_after after the stale worker = %v, want %v unchanged", afterAfter, replacementAfter)
+		}
+	}
 	return beforeAfter, afterAfter, before, after
 }
 
