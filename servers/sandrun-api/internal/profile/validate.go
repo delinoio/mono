@@ -41,7 +41,14 @@ const (
 	// decomposed accents. That equals the documented name limit of HFS+ and
 	// APFS. Keep it equal to MAX_MACOS_WORKSPACE_PARENT_SEGMENT_UTF16_UNITS
 	// in apps/sandrun/src/forms.ts.
-	MaxMacOSWorkspaceParentSegment       = 255
+	MaxMacOSWorkspaceParentSegment = 255
+	// MaxLinuxWorkspaceParentSegment is the largest non-final component of a
+	// Linux workspace path in UTF-8 bytes. The Linux base image uses ext4,
+	// which limits a file name to 255 bytes, so `mkdir -p` fails with
+	// ENAMETOOLONG on a longer component after the request is dispatched. The
+	// profile rejects it when it is saved. Keep it equal to
+	// MAX_LINUX_WORKSPACE_PARENT_SEGMENT_BYTES in apps/sandrun/src/forms.ts.
+	MaxLinuxWorkspaceParentSegment       = 255
 	maxVCPUCount                         = 1024
 	maxMemoryMiB                   int64 = 16 << 20
 	maxDiskGiB                     int64 = 1 << 20
@@ -165,8 +172,10 @@ func utf16Len(s string) int {
 // file name limit of the guest filesystem. On macOS every earlier segment
 // also has at most MaxMacOSWorkspaceParentSegment UTF-16 code units, because
 // the dev session preparation creates the workspace with `mkdir -p` and APFS
-// rejects a longer name. Linux keeps only the total limit for earlier
-// segments. Windows path segments also exclude reserved device names.
+// rejects a longer name. On Linux every earlier segment has at most
+// MaxLinuxWorkspaceParentSegment UTF-8 bytes, because ext4 rejects a longer
+// name. Windows keeps only the total limit for earlier segments, and its path
+// segments also exclude reserved device names.
 func ValidWorkspacePath(guest sandrunv1.GuestOs, path string) bool {
 	if path == "" || len(path) > maxWorkspacePath || !utf8.ValidString(path) {
 		return false
@@ -207,6 +216,9 @@ func ValidWorkspacePath(guest sandrunv1.GuestOs, path string) bool {
 			return false
 		}
 		if guest == sandrunv1.GuestOs_GUEST_OS_MACOS && i < len(segments)-1 && utf16Len(seg) > MaxMacOSWorkspaceParentSegment {
+			return false
+		}
+		if guest == sandrunv1.GuestOs_GUEST_OS_LINUX && i < len(segments)-1 && len(seg) > MaxLinuxWorkspaceParentSegment {
 			return false
 		}
 		if guest == sandrunv1.GuestOs_GUEST_OS_WINDOWS && (strings.HasSuffix(seg, ".") || strings.HasSuffix(seg, " ") || isWindowsDeviceName(seg)) {
@@ -280,6 +292,9 @@ func (rules Rules) Validate(p *Profile, vendor sandrunv1.AgentVendor) error {
 			}
 			if p.GuestOS == sandrunv1.GuestOs_GUEST_OS_MACOS {
 				return api.ErrInvalidf("invalid workspace_path: must be an absolute %s path without a trailing separator, its final segment has at most %d bytes and every earlier segment has at most %d UTF-16 code units", p.GuestOS, MaxWorkspaceFinalSegment, MaxMacOSWorkspaceParentSegment)
+			}
+			if p.GuestOS == sandrunv1.GuestOs_GUEST_OS_LINUX {
+				return api.ErrInvalidf("invalid workspace_path: must be an absolute %s path without a trailing separator, its final segment has at most %d bytes and every earlier segment has at most %d UTF-8 bytes", p.GuestOS, MaxWorkspaceFinalSegment, MaxLinuxWorkspaceParentSegment)
 			}
 			return api.ErrInvalidf("invalid workspace_path: must be an absolute %s path without a trailing separator, and its final segment has at most %d bytes", p.GuestOS, MaxWorkspaceFinalSegment)
 		}
