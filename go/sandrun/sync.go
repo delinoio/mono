@@ -446,6 +446,15 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 	report(TransferProgress{Phase: TransferApplying, BytesDone: res.BytesSent, BytesTotal: res.BytesSent})
 	var failedLinks map[string]bool
 	if workspaceMissing || plan.hasFileChanges() {
+		// The progress callback can cancel the caller's context. Stop before
+		// the apply exec is dispatched: a canceled exec call would otherwise
+		// surface as a stream error for an exec that never started, and
+		// recovery would then try to attach to it and keep the lock and the
+		// inputs. Nothing has changed the guest yet, so the deferred cleanup
+		// releases the lock and the inputs.
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		ar, err := c.runGuest(ctx, s, opApply, applyEnv)
 		if err != nil {
 			var streamErr *ExecStreamError
