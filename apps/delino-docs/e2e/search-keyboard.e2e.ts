@@ -116,6 +116,105 @@ describe("search keyboard", () => {
     await expect(browser).toHaveURL("/ko/");
   });
 
+  test("falls back to the visible Search button when the opener is hidden", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 1440, height: 800 });
+    await app.open("/");
+    const dialog = screen.getByRole("dialog", "Search", { exact: true });
+    await browser.locator("button.rp-search-button").click();
+    await expect(dialog).toBeVisible();
+
+    await browser.setViewport({ width: 375, height: 800 });
+    await browser.keyboard.press("Escape");
+    await expect(dialog).not.toBeVisible();
+    await expect(
+      browser.locator("button.rp-search-button--mobile"),
+    ).toBeFocused();
+  });
+
+  test("falls back to the visible Search button when the opener is removed", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 1440, height: 800 });
+    await app.open("/");
+    const dialog = screen.getByRole("dialog", "Search", { exact: true });
+    await browser.evaluate(() => {
+      const origin = document.createElement("button");
+      origin.id = "removable-search-origin";
+      origin.textContent = "origin";
+      document.body.prepend(origin);
+      origin.focus();
+      return true;
+    });
+    await pressSearchShortcut(browser);
+    await expect(dialog).toBeVisible();
+    await browser.evaluate(() => {
+      document.getElementById("removable-search-origin")?.remove();
+      return true;
+    });
+    await browser.keyboard.press("Escape");
+    await expect(dialog).not.toBeVisible();
+    await expect(browser.locator("button.rp-search-button")).toBeFocused();
+  });
+
+  test("restores the exact control the shortcut was pressed on", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 1440, height: 800 });
+    await app.open("/");
+    const dialog = screen.getByRole("dialog", "Search", { exact: true });
+    await browser.evaluate(() => {
+      const origin = document.createElement("button");
+      origin.id = "shortcut-search-origin";
+      origin.textContent = "origin";
+      document.body.prepend(origin);
+      origin.focus();
+      return true;
+    });
+    await pressSearchShortcut(browser);
+    await expect(dialog).toBeVisible();
+    await browser.keyboard.press("Escape");
+    await expect(dialog).not.toBeVisible();
+    await expect(browser.locator("#shortcut-search-origin")).toBeFocused();
+  });
+
+  for (const select of ["Enter", "click"]) {
+    test(`leaves focus to navigation after selecting a result with ${select}`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width: 1440, height: 800 });
+      await app.open("/");
+      await browser.locator("button.rp-search-button").click();
+      const textbox = screen.getByRole("textbox", "Search", { exact: true });
+      await textbox.fill("placeholder");
+      const result = browser.locator(".rp-suggest-item--current a");
+      await expect(result).toBeVisible();
+      const href = await browser.evaluate(
+        () =>
+          document
+            .querySelector(".rp-suggest-item--current a")
+            ?.getAttribute("href") ?? null,
+      );
+      if (typeof href !== "string") throw new Error("Missing result link");
+      if (select === "Enter") await browser.keyboard.press("Enter");
+      else await result.click();
+      await expect(browser).toHaveURL(href);
+      await expect(textbox).not.toBeVisible();
+      await expect(
+        browser.locator("button.rp-search-button"),
+      ).not.toBeFocused();
+    });
+  }
+
   test("opens only a selected result for the current query", async ({
     app,
     browser,
