@@ -186,6 +186,14 @@ func (v *Vendor) watchSession(ctx context.Context, w *agent.Watch, admissions *a
 				if r.ClaimedWorkerID != "" {
 					continue
 				}
+				// A record without an ID cannot be claimed. Skip it before
+				// admission so that no reservation is persisted without a
+				// vendor request ID. The created stream event applies the
+				// same rule.
+				if r.ID == "" {
+					w.Logger.WarnContext(ctx, "vendor_list_record_invalid", slog.String("reason", "missing_id"))
+					continue
+				}
 				key := r.key()
 				if _, bypass := (*offeredPrefix)[key]; !bypass && !admissions.offer(c, r) {
 					overflowed = true

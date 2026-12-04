@@ -2027,3 +2027,38 @@ func TestDevinRecoversPendingStartAfterLeaseHandoff(t *testing.T) {
 	default:
 	}
 }
+
+// TestDevinWatchSkipsListEntriesWithoutSessionID checks that a listed entry
+// without a session ID creates no admission record and no claim request, and
+// that valid entries on the same and later pages are still admitted.
+func TestDevinWatchSkipsListEntriesWithoutSessionID(t *testing.T) {
+	t.Parallel()
+	fake := devinfake.New(t, devinAPIToken, "sandrun-outpost")
+	fake.AddSession("", false)
+	fake.AddSession("ses-1", false)
+	fake.AddSession("ses-2", false)
+	fake.SetQueuePages(t, map[string]devinfake.QueuePage{
+		"":       {SessionIDs: []string{"", "ses-1"}, Cursor: "page-1", HasNextPage: true},
+		"page-1": {SessionIDs: []string{"ses-2", ""}, Cursor: "page-2"},
+	})
+	w := createDevinWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX, fake)
+	eventually(t, "the Devin watch after the listed pages", func() bool { return fake.Streams() == 1 })
+	w.requestBySource(t, "ses-1")
+	w.requestBySource(t, "ses-2")
+
+	if got := fake.ClaimAttempts(); !slices.Equal(got, []string{"ses-1", "ses-2"}) {
+		t.Fatalf("claim attempts = %q, want only the valid sessions", got)
+	}
+	var requests, claimRows int
+	if err := w.env.DB.Pool.QueryRow(t.Context(), `SELECT
+		(SELECT count(*) FROM requests WHERE organization_id = $1),
+		(SELECT count(*) FROM agent_claims WHERE organization_id = $1 AND vendor_request_id = '')`, w.org.ID).Scan(&requests, &claimRows); err != nil {
+		t.Fatal(err)
+	}
+	if requests != 2 || claimRows != 0 {
+		t.Fatalf("%d requests and %d claims without a vendor request ID, want 2 requests and none", requests, claimRows)
+	}
+	if got := strings.Count(w.env.Logs.String(), `"msg":"vendor_list_record_invalid"`); got != 2 {
+		t.Errorf("vendor_list_record_invalid logs = %d, want 2", got)
+	}
+}

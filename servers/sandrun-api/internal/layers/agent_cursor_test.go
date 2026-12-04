@@ -1892,6 +1892,41 @@ func TestCursorWatchPaginationRepeats(t *testing.T) {
 	}
 }
 
+// TestCursorWatchSkipsListRecordsWithoutID checks that an unclaimed list row
+// without an ID creates no admission record and no provider claim, and that
+// valid rows on the same and later pages are still admitted.
+func TestCursorWatchSkipsListRecordsWithoutID(t *testing.T) {
+	t.Parallel()
+	fake := cursorfake.New(t, cursorKey, "sandrun-pool")
+	fake.AddRequest("valid-first", false)
+	fake.AddRequest("valid-second", false)
+	fake.ScriptPages(
+		cursorfake.Page{Requests: []cursorfake.Request{{ID: ""}, {ID: "valid-first"}}, NextPageToken: "next", StreamCursor: "first-cursor"},
+		cursorfake.Page{Requests: []cursorfake.Request{{ID: "valid-second"}, {ID: ""}}, StreamCursor: "final-cursor"},
+	)
+	w := startCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX, agent.Timing{}, fake)
+	eventually(t, "the Cursor stream", func() bool { return fake.Streams() == 1 })
+	w.requestBySource(t, "valid-first")
+	w.requestBySource(t, "valid-second")
+
+	_, claims, streams := fake.WatchCalls()
+	if !slices.Equal(claims, []string{"valid-first", "valid-second"}) || !slices.Equal(streams, []string{"final-cursor"}) {
+		t.Fatalf("claim calls = %q, stream cursors = %q", claims, streams)
+	}
+	var requests, claimRows int
+	if err := w.env.DB.Pool.QueryRow(t.Context(), `SELECT
+		(SELECT count(*) FROM requests WHERE organization_id = $1),
+		(SELECT count(*) FROM agent_claims WHERE organization_id = $1 AND vendor_request_id = '')`, w.org.ID).Scan(&requests, &claimRows); err != nil {
+		t.Fatal(err)
+	}
+	if requests != 2 || claimRows != 0 {
+		t.Fatalf("%d requests and %d claims without a vendor request ID, want 2 requests and none", requests, claimRows)
+	}
+	if got := strings.Count(w.env.Logs.String(), `"msg":"vendor_list_record_invalid"`); got != 2 {
+		t.Errorf("vendor_list_record_invalid logs = %d, want 2", got)
+	}
+}
+
 func TestCursorWatchPaginationUsesFinalCursor(t *testing.T) {
 	t.Parallel()
 	fake := cursorfake.New(t, cursorKey, "sandrun-pool")
