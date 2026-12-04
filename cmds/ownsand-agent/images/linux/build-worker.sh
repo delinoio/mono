@@ -50,6 +50,25 @@ exit_if_signal_pending() {
   fi
 }
 
+# Under `set -m` Bash puts every job it forks, background or foreground, in its
+# own process group from both sides: the parent calls setpgid(2) for the child
+# and the child calls it for itself. On macOS the two calls can race, and the
+# child's call then fails with EPERM although the parent's call made the group.
+# Bash prints "child setpgid (N to N): Operation not permitted" from the child,
+# before it applies the redirections of the job, so the line reaches the
+# standard error of the wrapper and a caller that compares that output sees it.
+# The group exists and the job runs, so the line is only noise. The poll sleep
+# of run_docker_request forks about ten times a second, so it hits the race most
+# often, but every fork between `set -m` and `set +m` can hit it.
+#
+# WORKAROUND: each fork under `set -m` below runs in a brace group that points
+# file descriptor 2 at /dev/null. A job that needs the real standard error gets
+# it back from a copy on fd 8, which the job then closes. Only the diagnostics
+# of Bash for that one fork (this line, or a failed fork) go to /dev/null; the
+# job keeps the real standard error. Remove it when no supported Bash prints
+# this line on a race that leaves the process group created, or when the
+# process groups come from a race-free source.
+
 # Runs one Docker client request as a background job in its own process group,
 # so a trapped signal interrupts the wait and a stalled client can be killed.
 # Usage: run_docker_request <defer|interrupt> <command> [argument...]
@@ -65,7 +84,7 @@ run_docker_request() {
     signal_deferred=true
   fi
   set -m
-  "$@" < /dev/null &
+  { "$@" < /dev/null 2>&8 8>&- & } 8>&2 2>/dev/null
   pid="$!"
   build_worker_pid="$pid"
   while kill -0 "$pid" 2>/dev/null; do
@@ -75,7 +94,7 @@ run_docker_request() {
       break
     fi
     ticks=$((ticks - 1))
-    sleep 0.1
+    { sleep 0.1; } 2>/dev/null
   done
   if [ "$status" -eq 124 ]; then
     wait "$pid" 2>/dev/null || true
@@ -98,10 +117,11 @@ run_build_worker() {
   # kernel wrapper alone so it can stop its own worker or finish a rename.
   if [ "$build_worker_kind" = group ]; then
     set -m
+    { "$@" <&0 2>&8 8>&- & } 8>&2 2>/dev/null
   else
     set +m
+    "$@" <&0 &
   fi
-  "$@" <&0 &
   build_worker_pid=$!
   # Bash handles trapped signals immediately while waiting for a background job.
   wait "$build_worker_pid" || status=$?
