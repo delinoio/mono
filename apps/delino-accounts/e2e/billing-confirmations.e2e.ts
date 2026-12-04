@@ -4,6 +4,9 @@ import { SubscriptionStatus } from "@delino/accounts-protos/v1/credit_pb";
 import { describe, test, type WebFixtures } from "@e2e-dev/web";
 import { expect, type TestFixtures } from "e2e";
 import { ACCOUNT_ID, ADMIN, OWNER } from "../src/testing/fake-api.ts";
+import de from "../i18n/messages/de.json";
+import fr from "../i18n/messages/fr.json";
+import ptBR from "../i18n/messages/pt-BR.json";
 import type {} from "./billing-confirmations.fixture.tsx";
 
 const FIXTURE = "/billing-confirmations";
@@ -452,6 +455,179 @@ describe("manual top-up recovery", () => {
       "0193a1b2-0001-7000-8000-000000000001",
     );
     expect(first!.key).not.toBe(second!.key);
+  });
+});
+
+describe("dialog and drawer action rows", () => {
+  // Measures each element matching the selector: whether it lies inside the
+  // dialog panel and the viewport, whether a center hit test reaches it, and
+  // its row (top) so the test can tell a wrapped row from a single line.
+  const measure = (browser: WebFixtures["browser"], selector: string) =>
+    browser.evaluate((selector) => {
+      const panel = document.querySelector(selector)!.closest("[role=dialog]")!;
+      const bounds = panel.getBoundingClientRect();
+      return [...document.querySelectorAll(selector + " > *")].map((item) => {
+        const rect = item.getBoundingClientRect();
+        const hit = document.elementFromPoint(
+          rect.left + rect.width / 2,
+          rect.top + rect.height / 2,
+        );
+        return {
+          inside:
+            rect.left >= bounds.left - 0.5 &&
+            rect.right <= bounds.right + 0.5 &&
+            rect.left >= 0 &&
+            rect.right <= window.innerWidth,
+          hit: hit !== null && item.contains(hit),
+          top: Math.round(rect.top),
+          text: item.textContent,
+        };
+      });
+    }, selector);
+
+  for (const [lang, messages] of Object.entries({
+    de,
+    fr,
+    "pt-BR": ptBR,
+  })) {
+    test(`keeps every pending top-up action reachable at 320px in ${lang}`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.addInitScript(
+        ({ origin, language }) => {
+          if (location.origin === origin) {
+            localStorage.setItem("delino.language", language);
+          }
+        },
+        { origin: new URL(app.baseUrl).origin, language: lang },
+      );
+      await browser.setViewport({ width: 320, height: 900 });
+      await app.open(FIXTURE);
+      await expect(browser.locator("html")).toHaveAttribute("lang", lang);
+      const held = await browser.evaluate(() =>
+        window.billingConfirmations.holdTopUp(),
+      );
+      await screen.getByRole("button", messages["balance.topUp"]).click();
+      const dialog = browser.locator("[role=dialog]");
+      await dialog.getByRole("textbox", messages["topUp.amount"]).fill("30.00");
+      await dialog
+        .getByRole("button", messages["topUp.submit"], { exact: true })
+        .click();
+      await browser.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+      await screen.getByRole("button", messages["balance.topUp"]).click();
+
+      const labels = [
+        messages["common.cancel"],
+        messages["topUp.additional"],
+        messages["topUp.retry"],
+      ];
+      await expect(
+        dialog.getByRole("button", messages["topUp.retry"]),
+      ).toBeVisible();
+      const items = await measure(browser, ".dui-dialog-actions");
+      expect(items.map((item) => item.text)).toEqual(labels);
+      for (const item of items) {
+        expect(item).toMatchObject({ inside: true, hit: true });
+      }
+      // The row wraps: not every action shares one line at this width.
+      expect(new Set(items.map((item) => item.top)).size).toBeGreaterThan(1);
+      await app.screenshot(`top-up-actions-320px-${lang}`);
+
+      // Wrapping keeps DOM order: once the held request is settled and Retry
+      // is enabled, Tab moves Cancel, another top-up, then Retry.
+      await browser.evaluate(
+        (index) => window.billingConfirmations.settleTopUp(index, true),
+        held,
+      );
+      await expect(
+        dialog.getByRole("button", messages["topUp.retry"]),
+      ).toBeEnabled();
+      await browser.evaluate(() => {
+        document
+          .querySelector<HTMLElement>(".dui-dialog-actions > :first-child")!
+          .focus();
+        return null;
+      });
+      const focused = [
+        await browser.evaluate(
+          () => document.activeElement?.textContent ?? null,
+        ),
+      ];
+      for (let index = 1; index < labels.length; index += 1) {
+        await browser.keyboard.press("Tab");
+        focused.push(
+          await browser.evaluate(
+            () => document.activeElement?.textContent ?? null,
+          ),
+        );
+      }
+      expect(focused).toEqual(labels);
+    });
+  }
+
+  test("keeps a fitting action row on one line on a wide viewport", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 1280, height: 900 });
+    await app.open(FIXTURE);
+    await screen.getByRole("button", "Top up", { exact: true }).click();
+    const items = await measure(browser, ".dui-dialog-actions");
+    expect(items).toHaveLength(2);
+    expect(new Set(items.map((item) => item.top)).size).toBe(1);
+    for (const item of items) {
+      expect(item).toMatchObject({ inside: true, hit: true });
+    }
+  });
+
+  test("wraps a synthetic Drawer action row at 320px and keeps a fitting one on a line", async ({
+    app,
+    browser,
+  }) => {
+    await browser.setViewport({ width: 320, height: 900 });
+    await app.open(FIXTURE);
+    const rows = await browser.evaluate(() => {
+      const build = (labels: string[], width: number) => {
+        const panel = document.createElement("div");
+        panel.setAttribute("role", "dialog");
+        panel.style.cssText = `width:${width}px;position:fixed;left:0;top:0;`;
+        const row = document.createElement("div");
+        row.className = "dui-drawer-actions";
+        for (const label of labels) {
+          const button = document.createElement("button");
+          button.textContent = label;
+          row.append(button);
+        }
+        panel.append(row);
+        document.body.append(panel);
+        const tops = [...row.children].map((item) =>
+          Math.round(item.getBoundingClientRect().top),
+        );
+        const rects = [...row.children].map((item) =>
+          item.getBoundingClientRect(),
+        );
+        panel.remove();
+        return {
+          lines: new Set(tops).size,
+          inside: rects.every((rect) => rect.left >= 0 && rect.right <= width),
+          end: rects[rects.length - 1].right,
+        };
+      };
+      return {
+        narrow: build(
+          ["Weitere Aufladung vornehmen", "Aufladung erneut versuchen"],
+          288,
+        ),
+        fitting: build(["Cancel", "Save"], 288),
+      };
+    });
+    expect(rows.narrow).toMatchObject({ inside: true });
+    expect(rows.narrow.lines).toBeGreaterThan(1);
+    expect(rows.fitting).toMatchObject({ lines: 1, inside: true, end: 288 });
   });
 });
 
@@ -1034,6 +1210,47 @@ describe("subscription checkout launch", () => {
       await app.screenshot(`checkout-retry-${when}-open`);
     });
   }
+
+  test("drops a settled start error when payment access ends and not when it returns", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open(`${FIXTURE}?checkout=script`);
+    const start = screen.getByRole("button", "Start subscription");
+    const error = screen.getByText(/Delino Accounts is not available/);
+    await browser.evaluate(() => {
+      window.billingConfirmations.failNextSubscriptionStart();
+      return null;
+    });
+    await start.click();
+    await expect(error).toBeVisible();
+
+    await browser.evaluate(async (roles) => {
+      await window.billingConfirmations.setRoles(roles);
+      return null;
+    }, toViewer);
+    await expect(screen.getByText("Your role: Viewer")).toBeVisible();
+    await expect(error).toHaveCount(0);
+    await app.screenshot("checkout-error-dropped-viewer");
+
+    await browser.evaluate(async (roles) => {
+      await window.billingConfirmations.setRoles(roles);
+      return null;
+    }, toAdmin);
+    await expect(screen.getByText("Your role: Admin")).toBeVisible();
+    await expect(start).toBeEnabled();
+    await expect(error).toHaveCount(0);
+
+    // A new checkout can still show its own failure.
+    await browser.evaluate(() => {
+      window.billingConfirmations.failNextSubscriptionStart();
+      return null;
+    });
+    await start.click();
+    await expect(error).toBeVisible();
+    await app.screenshot("checkout-error-new-attempt");
+  });
 
   test("ignores an abandoned launch error while a new account is waiting to open checkout", async ({
     app,

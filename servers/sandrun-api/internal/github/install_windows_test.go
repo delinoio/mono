@@ -3,12 +3,15 @@
 package github
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestInstallAndStartCommandsWindowsACL uses Windows PowerShell with simulated
@@ -103,6 +106,74 @@ try {
 		})
 	}
 
+	// The installer pairs the release asset with the checksum of the guest
+	// architecture. Run it once per architecture with the fixture archive's
+	// digest in place of that architecture's checksum only, so a wrong asset
+	// name, a wrong download URI or a swapped checksum fails the matching case.
+	// The expected URIs and platform keys are literals, not derived from the
+	// installer script under test.
+	releaseURL := "https://github.com/actions/runner/releases/download/v" + RunnerVersion + "/"
+	for _, tc := range []struct {
+		name      string
+		platform  string
+		w6432     string
+		native    string
+		wantAsset string
+	}{
+		{name: "amd64-wow64", platform: "win-x64", w6432: "AMD64", native: "x86", wantAsset: "actions-runner-win-x64-" + RunnerVersion + ".zip"},
+		{name: "amd64-native", platform: "win-x64", native: "AMD64", wantAsset: "actions-runner-win-x64-" + RunnerVersion + ".zip"},
+		{name: "arm64-wow64", platform: "win-arm64", w6432: "ARM64", native: "x86", wantAsset: "actions-runner-win-arm64-" + RunnerVersion + ".zip"},
+		{name: "arm64-native", platform: "win-arm64", native: "ARM64", wantAsset: "actions-runner-win-arm64-" + RunnerVersion + ".zip"},
+	} {
+		t.Run("arch/"+tc.name, func(t *testing.T) {
+			script := `$ErrorActionPreference = 'Stop'
+$env:TEMP = $PSScriptRoot
+if ($env:SANDRUN_TEST_W6432) { $env:PROCESSOR_ARCHITEW6432 = $env:SANDRUN_TEST_W6432 }
+else { Remove-Item -Path Env:PROCESSOR_ARCHITEW6432 -ErrorAction SilentlyContinue }
+$env:PROCESSOR_ARCHITECTURE = $env:SANDRUN_TEST_NATIVE
+$runner = Join-Path $PSScriptRoot 'runner'
+$source = Join-Path $PSScriptRoot 'source'
+$fixture = Join-Path $PSScriptRoot 'fixture.zip'
+New-Item -ItemType Directory -Path "$source\bin" -Force | Out-Null
+Set-Content -LiteralPath "$source\run.cmd" -Value 'fixture script'
+Set-Content -LiteralPath "$source\bin\Runner.Listener.exe" -Value 'fixture listener'
+Compress-Archive -LiteralPath "$source\run.cmd", "$source\bin" -DestinationPath $fixture
+$fixtureHash = (Get-FileHash -LiteralPath $fixture).Hash.ToLowerInvariant()
+$script:downloads = @()
+function Invoke-WebRequest {
+  param([switch] $UseBasicParsing, [string] $Uri, [string] $OutFile)
+  $script:downloads += $Uri
+  if ($Uri -ne $env:SANDRUN_TEST_EXPECTED_URI) { throw "unexpected download URI: $Uri" }
+  if ((Split-Path -Leaf $OutFile) -ne $env:SANDRUN_TEST_EXPECTED_ASSET) { throw "unexpected download file: $OutFile" }
+  Copy-Item -LiteralPath $fixture -Destination $OutFile
+}
+# A compliant runner directory ACL keeps this case away from NTFS and elevation.
+function Get-Acl($LiteralPath) {
+  $result = [System.Security.AccessControl.DirectorySecurity]::new()
+  $result.SetSecurityDescriptorSddlForm('O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)')
+  return $result
+}
+function Set-Acl { throw 'compliant ACL attempted a write' }
+` + fixtureWindowsInstallScriptFor(t, tc.platform) + `
+if ($script:downloads.Count -ne 1) { throw "expected one download, got $($script:downloads.Count)" }
+if (-not (Test-Path -LiteralPath "$runner\run.cmd" -PathType Leaf) -or
+    -not (Test-Path -LiteralPath "$runner\bin\Runner.Listener.exe" -PathType Leaf)) {
+  throw 'installer did not extract the runner files'
+}
+Write-Output 'Windows architecture assertions passed'
+`
+			out, err := runWindowsACLTestScript(t, script,
+				"SANDRUN_TEST_W6432="+tc.w6432,
+				"SANDRUN_TEST_NATIVE="+tc.native,
+				"SANDRUN_TEST_EXPECTED_URI="+releaseURL+tc.wantAsset,
+				"SANDRUN_TEST_EXPECTED_ASSET="+tc.wantAsset,
+			)
+			if err != nil || !strings.Contains(out, "Windows architecture assertions passed") {
+				t.Fatalf("Windows %s installer did not reach its final assertion: %v\n%s", tc.platform, err, out)
+			}
+		})
+	}
+
 	for _, scenario := range []string{"fresh", "retry", "cached"} {
 		t.Run("ntfs/"+scenario, func(t *testing.T) {
 			script := `$ErrorActionPreference = 'Stop'
@@ -172,19 +243,82 @@ Write-Output 'Windows ACL assertions passed'
 	}
 }
 
+// fixtureWindowsInstallScript is the installer fixture for the x64 archive.
 func fixtureWindowsInstallScript() string {
-	install := strings.Replace(windowsInstallScript(), "'"+windowsRunnerDir+"'", `(Join-Path $PSScriptRoot 'runner')`, 1)
-	return strings.Replace(install, "'"+runnerSHA256["win-x64"]+"'", "$fixtureHash", 1)
+	return fixtureWindowsInstallScriptFor(nil, "win-x64")
 }
 
+// fixtureWindowsInstallScriptFor returns the installer with its runner
+// directory under the fixture directory and the checksum of platform
+// ("win-x64" or "win-arm64") replaced by the fixture archive digest. The
+// checksum of the other architecture stays the pinned release value. A non-nil
+// t makes a missing replacement fail the test.
+func fixtureWindowsInstallScriptFor(t *testing.T, platform string) string {
+	if t != nil {
+		t.Helper()
+	}
+	sum := runnerSHA256[platform]
+	install := strings.Replace(windowsInstallScript(), "'"+windowsRunnerDir+"'", `(Join-Path $PSScriptRoot 'runner')`, 1)
+	if t != nil && (sum == "" || strings.Count(install, "'"+sum+"'") != 1) {
+		t.Fatalf("installer script does not hold the %s checksum exactly once", platform)
+	}
+	return strings.Replace(install, "'"+sum+"'", "$fixtureHash", 1)
+}
+
+// windowsACLTestScriptTimeout bounds one PowerShell fixture script. t.Context()
+// is canceled only after the test function returns, so a hung script would
+// otherwise block until the go test package timeout.
+const windowsACLTestScriptTimeout = 2 * time.Minute
+
+// windowsACLTestWaitDelay bounds how long the test waits for output pipes after
+// the script process is killed, for example when a grandchild process inherits
+// them.
+const windowsACLTestWaitDelay = 5 * time.Second
+
 func runWindowsACLTestScript(t *testing.T, script string, env ...string) (string, error) {
+	t.Helper()
+	return runWindowsACLTestScriptWithin(t, windowsACLTestScriptTimeout, script, env...)
+}
+
+// runWindowsACLTestScriptWithin runs script in Windows PowerShell and returns its
+// combined output. When timeout expires, it kills the script and returns an
+// error that names the test and script path, together with the captured output.
+func runWindowsACLTestScriptWithin(t *testing.T, timeout time.Duration, script string, env ...string) (string, error) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "test-runner-acl.ps1")
 	if err := os.WriteFile(path, []byte(script), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", path)
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", path)
 	cmd.Env = append(os.Environ(), env...)
+	cmd.WaitDelay = windowsACLTestWaitDelay
 	out, err := cmd.CombinedOutput()
-	return strings.ReplaceAll(string(out), "\r\n", "\n"), err
+	text := strings.ReplaceAll(string(out), "\r\n", "\n")
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		err = fmt.Errorf("PowerShell script %s for %s did not finish within %s: %w", path, t.Name(), timeout, errors.Join(ctx.Err(), err))
+	}
+	return text, err
+}
+
+// TestRunWindowsACLTestScriptTimeout proves that a stalled script fails with a
+// bounded, descriptive error that keeps the output captured before the stall.
+func TestRunWindowsACLTestScriptTimeout(t *testing.T) {
+	t.Parallel()
+	const stalled = "Write-Output 'before stall'\nStart-Sleep -Seconds 120\nWrite-Output 'after stall'\n"
+	start := time.Now()
+	out, err := runWindowsACLTestScriptWithin(t, 3*time.Second, stalled)
+	if elapsed := time.Since(start); elapsed > time.Minute {
+		t.Fatalf("stalled script was not bounded by the deadline: %s", elapsed)
+	}
+	if err == nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected a deadline error, got %v\n%s", err, out)
+	}
+	if !strings.Contains(err.Error(), "test-runner-acl.ps1") || !strings.Contains(err.Error(), t.Name()) {
+		t.Fatalf("deadline error must name the script and test: %v", err)
+	}
+	if !strings.Contains(out, "before stall") || strings.Contains(out, "after stall") {
+		t.Fatalf("expected only the output written before the stall: %q", out)
+	}
 }

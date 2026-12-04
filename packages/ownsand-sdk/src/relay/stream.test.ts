@@ -3,6 +3,7 @@ import { getEventListeners } from "node:events";
 import { Code } from "@connectrpc/connect";
 import { describe, expect, test } from "@rstest/core";
 import { ActivityRegistry } from "../connection.ts";
+import { RelayStreamCompletedError } from "../errors.ts";
 import { VirtualClock } from "../testing/virtual-clock.ts";
 import { type OperationContext, Timing } from "./context.ts";
 import { RecoveryWindow } from "./recovery.ts";
@@ -181,6 +182,7 @@ describe("watchedRelayStream acceptance deadline", () => {
   const frames = ["accepted", "keepalive", "data", "terminal"];
   test.each([
     { frame: "accepted", elapsed: 59_999, canceled: false },
+    { frame: "terminal", elapsed: 59_999, canceled: false },
     ...frames.flatMap((frame) => [
       { frame, elapsed: 60_000, canceled: false },
       { frame, elapsed: 60_001, canceled: false },
@@ -215,6 +217,8 @@ describe("watchedRelayStream acceptance deadline", () => {
           window,
           isAccepted: (value) => value === "accepted",
         },
+        undefined,
+        (value) => value === "terminal",
       );
       const first = stream.next();
       now = elapsed;
@@ -230,6 +234,14 @@ describe("watchedRelayStream acceptance deadline", () => {
         expect(error).toBeInstanceOf(AcceptanceDeadlineError);
         expect(error).toMatchObject({ code: Code.Unavailable });
         expect(callSignal?.reason).toBe(error);
+      } else if (frame === "terminal") {
+        // A terminal frame inside the deadline reaches the consumer. Returning
+        // right after it completes the stream instead of abandoning it.
+        await expect(first).resolves.toMatchObject({ value: "terminal" });
+        await expect(stream.return(undefined)).resolves.toMatchObject({
+          done: true,
+        });
+        expect(callSignal?.reason).toBeInstanceOf(RelayStreamCompletedError);
       } else {
         await expect(first).resolves.toMatchObject({ value: "accepted" });
         now = Timing.recoveryWindowMs + 1;
@@ -351,6 +363,35 @@ describe("watchedRelayStream caller abort while an event is held", () => {
     expect(count(caller.signal)).toBe(0);
   });
 
+  test("releases the registration and listener while the hold is still active", async () => {
+    const { ctx, clock } = setup();
+    const registrations = trackRegistrations(ctx);
+    const caller = new AbortController();
+    const hold = new ConsumerHold();
+    const stream = watchedRelayStream(
+      ctx,
+      "g",
+      caller.signal,
+      () => items(5),
+      undefined,
+      hold,
+    );
+    // The consumer reads one event and keeps holding it: the hold is never
+    // released before the caller aborts.
+    expect((await stream.next()).value).toBe(0);
+    expect(hold.active).toBe(true);
+    expect(registrations.live).toBe(1);
+    expect(count(caller.signal)).toBe(1);
+    caller.abort(new Error("caller stop"));
+    await clock.advance(0);
+    expect(registrations.live).toBe(0);
+    expect(count(caller.signal)).toBe(0);
+    // Closing the stream later repeats the release harmlessly.
+    await stream.return(undefined);
+    expect(registrations.live).toBe(0);
+    expect(count(caller.signal)).toBe(0);
+  });
+
   test("a normal completion still releases the registration", async () => {
     const { ctx } = setup();
     const registrations = trackRegistrations(ctx);
@@ -363,6 +404,57 @@ describe("watchedRelayStream caller abort while an event is held", () => {
     expect(registrations.registered).toBe(1);
     expect(registrations.live).toBe(0);
     expect(count(caller.signal)).toBe(0);
+  });
+});
+
+describe("watchedRelayStream pause point of timely acceptance", () => {
+  test("a delay before the consumer processes accepted does not consume budget", async () => {
+    const { clock, ctx } = setup();
+    const window = new RecoveryWindow(clock);
+    window.fail();
+    // Leave 1,500 ms of the 60,000 ms window before the agent accepts.
+    await clock.advance(Timing.recoveryWindowMs - 1_500);
+    const interrupt = Promise.withResolvers<void>();
+    const stream = watchedRelayStream(
+      ctx,
+      "g",
+      undefined,
+      async function* () {
+        yield "accepted";
+        await interrupt.promise;
+        throw new Error("connection lost");
+      },
+      { window, isAccepted: (v) => v === "accepted" },
+    );
+    await expect(stream.next()).resolves.toMatchObject({ value: "accepted" });
+    // Scheduling delay between the reader's check and the consumer's handler.
+    await clock.advance(600);
+    window.pause();
+    expect(window.remainingMs()).toBe(1_500);
+    // The interrupted continuation resumes the same window: the 1,000 ms
+    // back-off fits the saved budget.
+    interrupt.resolve();
+    await expect(stream.next()).rejects.toThrow("connection lost");
+    window.fail();
+    expect(window.remainingMs()).toBe(1_500);
+    expect(window.remainingMs()).toBeGreaterThanOrEqual(1_000);
+  });
+
+  test("acceptance at the cutoff still ends with AcceptanceDeadlineError", async () => {
+    const { clock, ctx } = setup();
+    const window = new RecoveryWindow(clock);
+    window.fail();
+    await clock.advance(Timing.recoveryWindowMs);
+    const stream = watchedRelayStream(
+      ctx,
+      "g",
+      undefined,
+      async function* () {
+        yield "accepted";
+      },
+      { window, isAccepted: (v) => v === "accepted" },
+    );
+    await expect(stream.next()).rejects.toBeInstanceOf(AcceptanceDeadlineError);
   });
 });
 

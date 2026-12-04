@@ -130,8 +130,18 @@ func TestWarmRunnersAndReclaim(t *testing.T) {
 		t.Fatalf("%d reclaimed warm runners", reclaimed)
 	}
 	// Warm runners wait while a request is uncovered: no warm runner comes
-	// back while the pool is full.
-	stays(t, "no warm runner while full", func() bool { return w.fake.Active(w.osOrg) <= 2 })
+	// back while the pool is full, and a refill attempt never displaces an
+	// assigned runner. Failed refill attempts stay allowed.
+	sessionRunnerID, highRunnerID := s.GetRunnerId(), h.GetRunnerId()
+	stays(t, "no warm runner while full", func() bool {
+		return len(listWarm()) == 0 && w.fake.Active(w.osOrg) == 2 &&
+			w.session(t, s.GetDevSessionId()).GetState() == sandrunv1.RequestState_REQUEST_STATE_RUNNING &&
+			w.session(t, s.GetDevSessionId()).GetRunnerId() == sessionRunnerID &&
+			w.runner(t, sessionRunnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_BUSY &&
+			w.session(t, h.GetDevSessionId()).GetState() == sandrunv1.RequestState_REQUEST_STATE_RUNNING &&
+			w.session(t, h.GetDevSessionId()).GetRunnerId() == highRunnerID &&
+			w.runner(t, highRunnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_BUSY
+	})
 }
 
 func TestDispatchDemandAfterOwnSandLinkReplacement(t *testing.T) {
@@ -1424,6 +1434,75 @@ func TestConcurrentCancelRequest(t *testing.T) {
 	}
 	if countAudit(t, w.env, w.org.ID, sandrunv1.AuditAction_AUDIT_ACTION_REQUEST_CANCELED) != 1 {
 		t.Fatal("audit events")
+	}
+}
+
+// TestCancelRequestExpectedStartAttempts: a confirmation that carries a start-
+// attempt count only cancels a request that still has that count, so a stale
+// confirmation cannot cancel a request requeued after it. Omitting the count
+// cancels by ID alone.
+func TestCancelRequestExpectedStartAttempts(t *testing.T) {
+	t.Parallel()
+	w := newWorkWorld(t, devsession.Timing{})
+	ctx := context.Background()
+	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
+		o.CreateError = connect.NewWireError(connect.CodeUnavailable, errors.New("full"))
+	})
+	profileID := w.createProfile(t, devProfileProto("linux-dev", 0, 0))
+	owner := w.env.User(w.org.Owner)
+	cancel := func(id string, expected *int32) error {
+		_, err := owner.Work.CancelRequest(ctx, connect.NewRequest(&sandrunv1.CancelRequestRequest{
+			OrganizationId: w.org.ID, RequestId: id, ExpectedStartAttempts: expected,
+		}))
+		return err
+	}
+	state := func(id string) sandrunv1.RequestState {
+		t.Helper()
+		res, err := owner.Work.GetRequest(ctx, connect.NewRequest(&sandrunv1.GetRequestRequest{OrganizationId: w.org.ID, RequestId: id}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Msg.GetRequest().GetState()
+	}
+
+	// Requeued to attempt 1: confirmations of attempt 0 and 2 are rejected.
+	stale := w.createSession(t, w.env.User(w.org.Member), profileID).GetDevSessionId()
+	if _, err := w.env.DB.Pool.Exec(ctx, "UPDATE requests SET start_attempts = 1 WHERE request_id = $1", stale); err != nil {
+		t.Fatal(err)
+	}
+	for _, expected := range []int32{0, 2} {
+		if err := cancel(stale, &expected); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+			t.Fatalf("cancel with expected %d: got %v, want failed_precondition", expected, err)
+		}
+	}
+	if got := state(stale); got != sandrunv1.RequestState_REQUEST_STATE_QUEUED {
+		t.Fatalf("state after rejected cancellations: %v", got)
+	}
+	if n := countAudit(t, w.env, w.org.ID, sandrunv1.AuditAction_AUDIT_ACTION_REQUEST_CANCELED); n != 0 {
+		t.Fatalf("%d cancellation audit events after rejections", n)
+	}
+	one := int32(1)
+	if err := cancel(stale, &one); err != nil {
+		t.Fatalf("cancel with matching expected 1: %v", err)
+	}
+
+	// A matching count of 0 cancels.
+	fresh := w.createSession(t, w.env.User(w.org.Member), profileID).GetDevSessionId()
+	zero := int32(0)
+	if err := cancel(fresh, &zero); err != nil {
+		t.Fatalf("cancel with matching expected 0: %v", err)
+	}
+
+	// An omitted count keeps the ID-based behavior at any attempt count.
+	omitted := w.createSession(t, w.env.User(w.org.Member), profileID).GetDevSessionId()
+	if _, err := w.env.DB.Pool.Exec(ctx, "UPDATE requests SET start_attempts = 2 WHERE request_id = $1", omitted); err != nil {
+		t.Fatal(err)
+	}
+	if err := cancel(omitted, nil); err != nil {
+		t.Fatalf("cancel without expected count: %v", err)
+	}
+	if n := countAudit(t, w.env, w.org.ID, sandrunv1.AuditAction_AUDIT_ACTION_REQUEST_CANCELED); n != 3 {
+		t.Fatalf("%d cancellation audit events, want 3", n)
 	}
 }
 

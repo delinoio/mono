@@ -54,11 +54,21 @@ export function withStreamCancellation<T>(
   ): AsyncGenerator<T, void, undefined> {
     const upstream = stream[Symbol.asyncIterator]();
     let needsClose = true;
+    // True while an upstream next() call has not settled.
+    let readPending = false;
     try {
       while (!signal.aborted) {
         let message: IteratorResult<T> | undefined;
         try {
-          message = await wait(() => upstream.next());
+          message = await wait(() => {
+            const next = Promise.resolve(upstream.next());
+            readPending = true;
+            const settled = () => {
+              readPending = false;
+            };
+            next.then(settled, settled);
+            return next;
+          });
         } catch (error) {
           // A regular read failure ends the attempt. Abort still owns cleanup.
           needsClose = signal.aborted;
@@ -78,7 +88,15 @@ export function withStreamCancellation<T>(
         const closing = explicitClose;
         const cleanup = closeUpstream(closing);
         if (closing === undefined) {
-          await cleanup;
+          // An external abort that interrupted a pending read must not wait
+          // for cleanup: a native async generator queues return() behind the
+          // unsettled next(), so the wait could last as long as the read.
+          // The call above is the only attempt, and closeUpstream never
+          // rejects after an abort without an explicit close, so a late
+          // failure stays observed.
+          if (!(signal.aborted && readPending)) {
+            await cleanup;
+          }
         } else {
           // A pending next() can settle while return() waits for cleanup.
           closing.cleanup = cleanup;

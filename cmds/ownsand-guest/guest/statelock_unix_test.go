@@ -333,3 +333,40 @@ func TestPrivateStateDirsUnderRestrictiveUmask(t *testing.T) {
 		}
 	})
 }
+
+// TestStateDirResolvedOnce starts the server with a state path whose `..`
+// follows a symlink and whose leaf is missing. The operating system resolves
+// the `..` through the link when it creates the directory, so the lock, the
+// read snapshots and the write records must all use that same directory
+// and never the lexically cleaned sibling.
+func TestStateDirResolvedOnce(t *testing.T) {
+	t.Parallel()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(root, "a", "b")
+	if err := os.MkdirAll(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Concatenate the path: filepath.Join would clean `link/..` away.
+	srv, err := New(Config{StateDir: root + string(filepath.Separator) + "link" + string(filepath.Separator) + ".." + string(filepath.Separator) + "state"})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer srv.Close()
+
+	resolved := filepath.Join(root, "a", "state")
+	for _, name := range []string{stateLockName, "reads"} {
+		if _, err := os.Stat(filepath.Join(resolved, name)); err != nil {
+			t.Errorf("%s is missing from the resolved state directory: %v", name, err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(root, "state")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the lexically cleaned directory exists: %v", err)
+	}
+}

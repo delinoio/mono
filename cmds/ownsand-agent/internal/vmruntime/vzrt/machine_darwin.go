@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"runtime"
 	"time"
 
 	"github.com/Code-Hex/vz/v3"
@@ -93,9 +94,22 @@ func DialGuest(ctx context.Context, machine *vz.VirtualMachine, port uint32, exi
 	if len(devices) == 0 {
 		return nil, errors.New("vzrt: the VM has no socket device")
 	}
-	return dialGuestWith(ctx, func(port uint32) (net.Conn, error) {
+	return dialGuestWith(ctx, connectRetaining(machine, func(port uint32) (net.Conn, error) {
 		return devices[0].Connect(port)
-	}, port, exited, dialTimeout)
+	}), port, exited, dialTimeout)
+}
+
+// connectRetaining wraps connect so that owner stays reachable until connect
+// returns. dialGuestWith abandons a pending connect when the caller gives up,
+// and the runtime then drops the tracked reference to the VM; the socket device
+// wrapper holds only native pointers, so without this the garbage collector
+// could finalize (release) the VM while the native connect is still pending.
+func connectRetaining(owner any, connect func(port uint32) (net.Conn, error)) func(port uint32) (net.Conn, error) {
+	return func(port uint32) (net.Conn, error) {
+		conn, err := connect(port)
+		runtime.KeepAlive(owner)
+		return conn, err
+	}
 }
 
 // dialGuestWith runs connect for port and waits for it. Tests replace connect

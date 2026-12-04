@@ -184,17 +184,45 @@ describe("mock sandbox list paging", () => {
     expect(failed.nextPageToken).toBe("");
   });
 
-  test("continues after a deleted last row and after a token that names no row", async () => {
+  test("continues after a deleted cursor row and after a token that names no row", async () => {
     const client = createClient(SandboxService, createMockTransport());
-    const page = await client.listSandboxes({
+    // A real first-page token: the live list is running, paused and
+    // unreachable, so a page size of 1 makes the running sandbox the cursor.
+    const first = await client.listSandboxes({ organizationId, pageSize: 1 });
+    expect(first.sandboxes.map((s) => s.sandboxId)).toEqual([
+      MOCK_IDS.runningSandbox,
+    ]);
+    expect(first.nextPageToken).toBe(tokenOf(MOCK_IDS.runningSandbox));
+    // Delete the cursor row so that it leaves the live list.
+    await client.deleteSandbox({
       organizationId,
-      includeEnded: true,
-      pageToken: tokenOf(MOCK_IDS.pausedSandbox),
+      sandboxId: MOCK_IDS.runningSandbox,
     });
-    expect(page.sandboxes.map((s) => s.sandboxId)).toEqual([
-      MOCK_IDS.deletedSandbox,
+    const live = await client.listSandboxes({ organizationId });
+    expect(live.sandboxes.map((s) => s.sandboxId)).not.toContain(
+      MOCK_IDS.runningSandbox,
+    );
+    // The original token still continues after the cursor ID.
+    const resumed = await client.listSandboxes({
+      organizationId,
+      pageToken: first.nextPageToken,
+    });
+    expect(resumed.sandboxes.map((s) => s.sandboxId)).toEqual([
+      MOCK_IDS.pausedSandbox,
       MOCK_IDS.unreachableSandbox,
     ]);
+    expect(resumed.nextPageToken).toBe("");
+    // A token that sorts between fixture IDs and names no live row (the
+    // seeded deleted sandbox is hidden from the live list) still returns the
+    // later matching row.
+    const between = await client.listSandboxes({
+      organizationId,
+      pageToken: tokenOf(MOCK_IDS.deletedSandbox),
+    });
+    expect(between.sandboxes.map((s) => s.sandboxId)).toEqual([
+      MOCK_IDS.unreachableSandbox,
+    ]);
+    // A token above every ID returns an empty last page.
     const none = await client.listSandboxes({
       organizationId,
       pageToken: tokenOf("0193a000-0000-7000-8000-0000000000ff"),

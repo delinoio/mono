@@ -863,8 +863,9 @@ export const BillingAccountService: GenService<{
   },
   /**
    * Delete a billing account. Owner only. Fails with `failed_precondition`
-   * while the balance is negative or an organization of any service is
-   * linked. Deletion cancels the Paddle subscription at once, forfeits the
+   * while the balance is negative, an organization of any service is linked
+   * or a top-up is awaiting payment confirmation. Queued automatic top-ups
+   * alone do not block deletion. Deletion cancels the Paddle subscription at once, forfeits the
    * remaining credit and ends every membership and pending invitation. The
    * ledger, credit grants, usage records and audit events are kept for 7
    * years.

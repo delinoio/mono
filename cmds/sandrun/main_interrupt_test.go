@@ -33,9 +33,12 @@ import (
 const runSandRunMain = "SANDRUN_TEST_RUN_MAIN"
 
 const (
-	acknowledgeInterrupt      = "acknowledge-interrupt"
-	consumeSecondInterrupt    = "consume-second-interrupt"
-	interruptAcknowledgmentFD = 3
+	acknowledgeInterrupt   = "acknowledge-interrupt"
+	consumeSecondInterrupt = "consume-second-interrupt"
+	// acknowledgeIgnoredInterrupt runs the CLI with the SIGINT disposition the
+	// parent inherited as ignored, without normalising it first.
+	acknowledgeIgnoredInterrupt = "acknowledge-ignored-interrupt"
+	interruptAcknowledgmentFD   = 3
 )
 
 func TestMain(m *testing.M) {
@@ -43,8 +46,12 @@ func TestMain(m *testing.M) {
 	switch mode {
 	case "1":
 		main()
-	case acknowledgeInterrupt, consumeSecondInterrupt:
-		if signal.Ignored(os.Interrupt) {
+	case acknowledgeInterrupt, consumeSecondInterrupt, acknowledgeIgnoredInterrupt:
+		if mode == acknowledgeIgnoredInterrupt && !signal.Ignored(os.Interrupt) {
+			fmt.Fprintln(os.Stderr, "SIGINT must be inherited as ignored")
+			os.Exit(1)
+		}
+		if mode != acknowledgeIgnoredInterrupt && signal.Ignored(os.Interrupt) {
 			// Go restores an inherited ignore when notification stops. Catch
 			// SIGINT and re-exec so the kernel resets it to the default.
 			signal.Notify(make(chan os.Signal, 1), os.Interrupt)

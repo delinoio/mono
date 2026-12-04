@@ -23,8 +23,11 @@ func markDeviceRemovedWithoutEvent(t *testing.T, env *testenv.Env, deviceID stri
 }
 
 // requireCleanUpThenClose waits for the channel close and checks that the
-// agent received exactly one clean-up command, and that no other server
-// envelope came after it.
+// agent received exactly one clean-up command, and that no envelope other
+// than a heartbeat acknowledgement came after it. The server acknowledges
+// every heartbeat it reads, and the channel handler reads heartbeats while the
+// clean-up command and the close are still queued, so an acknowledgement may
+// legally follow the clean-up command until the channel closes.
 func requireCleanUpThenClose(t *testing.T, agent *testenv.FakeAgent, from int) {
 	t.Helper()
 	select {
@@ -44,6 +47,9 @@ func requireCleanUpThenClose(t *testing.T, agent *testenv.FakeAgent, from int) {
 		t.Fatalf("clean-up commands received = %d, want exactly 1 before the close", cleanUps)
 	}
 	for i := last + 1; i < len(received); i++ {
+		if received[i].GetHeartbeatAck() != nil {
+			continue
+		}
 		t.Fatalf("envelope %T after the clean-up command, want none", received[i].GetMessage())
 	}
 }

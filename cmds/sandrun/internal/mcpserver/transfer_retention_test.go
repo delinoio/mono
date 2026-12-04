@@ -18,37 +18,79 @@ import (
 
 func TestTransferStatusMissingIDToolDeadline(t *testing.T) {
 	t.Parallel()
+	const maxWait = 200 * time.Millisecond
 	for _, name := range []string{"omitted wait", "zero wait"} {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			started, release := make(chan struct{}), make(chan struct{})
-			h := newHarness(t, Config{maxWait: 200 * time.Millisecond, Client: func(context.Context) (*sandrun.Client, error) {
-				close(started)
-				<-release // Simulate a credential read that ignores cancellation.
-				return nil, nil
-			}})
-			defer close(release)
-			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-			defer cancel()
-			args := map[string]any{"transfer_id": "missing"}
-			if name == "zero wait" {
-				args["wait_seconds"] = 0
-			}
-			result, err := h.session.CallTool(ctx, &mcp.CallToolParams{Name: "transfer_status", Arguments: args})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !result.IsError || len(result.Content) != 1 {
-				t.Fatalf("tool result = %+v, want one error message", result)
-			}
-			if msg, ok := result.Content[0].(*mcp.TextContent); !ok || !strings.HasPrefix(msg.Text, "deadline_exceeded:") {
-				t.Errorf("tool error = %v, want deadline_exceeded", result.Content[0])
-			}
-			select {
-			case <-started:
-			default:
-				t.Error("client setup did not start")
-			}
+			// The fake clock of the bubble makes the cap exact. The in-memory
+			// transport keeps the whole call inside the bubble.
+			synctest.Test(t, func(t *testing.T) {
+				started, release := make(chan struct{}), make(chan struct{})
+				s := New(Config{maxWait: maxWait, Client: func(context.Context) (*sandrun.Client, error) {
+					close(started)
+					<-release // Simulate a credential read that ignores cancellation.
+					return nil, nil
+				}})
+				defer s.Close()
+				defer close(release)
+				st, ct := mcp.NewInMemoryTransports()
+				if _, err := s.Connect(t.Context(), st); err != nil {
+					t.Fatal(err)
+				}
+				cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(t.Context(), ct, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer cs.Close()
+
+				args := map[string]any{"transfer_id": "missing"}
+				if name == "zero wait" {
+					args["wait_seconds"] = 0
+				}
+				type reply struct {
+					result *mcp.CallToolResult
+					err    error
+					at     time.Duration
+				}
+				begin := time.Now()
+				returned := make(chan reply, 1)
+				go func() {
+					result, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "transfer_status", Arguments: args})
+					returned <- reply{result: result, err: err, at: time.Since(begin)}
+				}()
+
+				<-started
+				if got := time.Since(begin); got >= maxWait {
+					t.Fatalf("client setup started at %v, want before the %v cap", got, maxWait)
+				}
+				// The call stays blocked until the cap elapses.
+				time.Sleep(maxWait - time.Nanosecond)
+				synctest.Wait()
+				select {
+				case r := <-returned:
+					t.Fatalf("transfer_status returned at %v, before the %v cap: %+v, %v", r.at, maxWait, r.result, r.err)
+				default:
+				}
+				time.Sleep(time.Nanosecond)
+				synctest.Wait()
+				var r reply
+				select {
+				case r = <-returned:
+				default:
+					t.Fatalf("transfer_status did not return at the %v cap", maxWait)
+				}
+				if r.err != nil {
+					t.Fatal(r.err)
+				}
+				if r.at != maxWait {
+					t.Errorf("transfer_status returned at %v, want exactly %v", r.at, maxWait)
+				}
+				if !r.result.IsError || len(r.result.Content) != 1 {
+					t.Fatalf("tool result = %+v, want one error message", r.result)
+				}
+				if msg, ok := r.result.Content[0].(*mcp.TextContent); !ok || !strings.HasPrefix(msg.Text, "deadline_exceeded:") {
+					t.Errorf("tool error = %v, want deadline_exceeded", r.result.Content[0])
+				}
+			})
 		})
 	}
 }
@@ -218,7 +260,15 @@ func TestTransferStatusRetainsMostRecentCompletions(t *testing.T) {
 
 func TestTransferStatusInFlightSurvivesEviction(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		s := New(Config{})
+		// The hook parks the status call right after its wait ends, before
+		// any post-wait work. The registry then evicts the transfer while the
+		// call is parked, so a post-wait registry lookup would miss it.
+		woke := make(chan struct{})
+		resume := make(chan struct{})
+		s := New(Config{afterTransferWait: func() {
+			close(woke)
+			<-resume
+		}})
 		defer s.Close()
 
 		release := make(chan struct{})
@@ -244,26 +294,23 @@ func TestTransferStatusInFlightSurvivesEviction(t *testing.T) {
 		}()
 		synctest.Wait()
 
-		func() {
-			// The status call has acquired first. Hold its result lock so it
-			// cannot read the outcome until after the registry evicts it.
-			first.mu.Lock()
-			defer first.mu.Unlock()
-			close(release)
-			<-first.done
-			for range 64 {
-				newer, err := s.startTransfer("sync", func(context.Context, *transfer) {})
-				if err != nil {
-					t.Fatal(err)
-				}
-				<-newer.done
+		close(release)
+		<-first.done
+		<-woke
+		for range 64 {
+			newer, err := s.startTransfer("sync", func(context.Context, *transfer) {})
+			if err != nil {
+				t.Fatal(err)
 			}
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			if s.transfers[first.id] != nil {
-				t.Fatal("first transfer still registered")
-			}
-		}()
+			<-newer.done
+		}
+		s.mu.Lock()
+		registered := s.transfers[first.id] != nil
+		s.mu.Unlock()
+		if registered {
+			t.Fatal("first transfer still registered")
+		}
+		close(resume)
 
 		got := <-waited
 		if got.err != nil || got.result.Running || got.result.TransferID != first.id ||

@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -515,6 +516,118 @@ func TestWindowsGuestCleanup(t *testing.T) {
 	}
 }
 
+// TestWindowsGuestCleanupAbsentPendingRecords covers the pending update list
+// and the created-file record when their parent directory is missing. The
+// production script must treat that like an absent file and not set the
+// pending cleanup status bit, while a record that exists and cannot be removed
+// still sets it, even next to a record whose parent is missing.
+func TestWindowsGuestCleanupAbsentPendingRecords(t *testing.T) {
+	for _, name := range []string{guestEnvArchive, guestEnvDeletes, guestEnvReplaceFiles, guestEnvAliasReplace, guestEnvPrunes, guestEnvAliasPrunes, guestEnvLinks, guestEnvLock, guestEnvPendingUpdates, guestEnvDLArchive, guestEnvCreatedRecord, guestEnvInspectList, guestEnvInspectResult} {
+		t.Setenv(name, "")
+		if err := os.Unsetenv(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(t *testing.T, env map[string]string, wantCode int) {
+		t.Helper()
+		args, err := guestCommand(sandrunv1.GuestOs_GUEST_OS_WINDOWS, opCleanup)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(args[0], args[1:]...)
+		cmd.Env = os.Environ()
+		for k, v := range env {
+			cmd.Env = append(cmd.Env, k+"="+v)
+		}
+		out, err := cmd.CombinedOutput()
+		if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != wantCode {
+			t.Fatalf("cleanup should exit %d, got %v: %s", wantCode, err, out)
+		}
+		if wantCode == 0 && len(bytes.TrimSpace(out)) != 0 {
+			t.Errorf("cleanup should print no error, got %s", out)
+		}
+	}
+
+	for _, key := range []string{guestEnvPendingUpdates, guestEnvCreatedRecord} {
+		t.Run(key+" under an absent parent", func(t *testing.T) {
+			missing := filepath.Join(t.TempDir(), "missing parent")
+			run(t, map[string]string{key: filepath.Join(missing, "record")}, 0)
+		})
+	}
+	t.Run("both under an absent parent", func(t *testing.T) {
+		missing := filepath.Join(t.TempDir(), "missing parent")
+		run(t, map[string]string{
+			guestEnvPendingUpdates: filepath.Join(missing, "pending"),
+			guestEnvCreatedRecord:  filepath.Join(missing, "created"),
+		}, 0)
+	})
+	t.Run("removes an existing record next to an absent parent", func(t *testing.T) {
+		root := t.TempDir()
+		pending := filepath.Join(root, "pending")
+		if err := os.WriteFile(pending, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		run(t, map[string]string{
+			guestEnvPendingUpdates: pending,
+			guestEnvCreatedRecord:  filepath.Join(root, "missing parent", "created"),
+		}, 0)
+		requireRemoved(t, pending)
+	})
+	t.Run("held record next to an absent parent", func(t *testing.T) {
+		root := t.TempDir()
+		created := filepath.Join(root, "created")
+		if err := os.WriteFile(created, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		held := holdWithoutDeleteSharing(t, created)
+		env := map[string]string{
+			guestEnvPendingUpdates: filepath.Join(root, "missing parent", "pending"),
+			guestEnvCreatedRecord:  created,
+		}
+		run(t, env, exitPendingCleanupFailed)
+		if _, err := os.Stat(created); err != nil {
+			t.Fatalf("held record should remain: %v", err)
+		}
+		if err := held.Close(); err != nil {
+			t.Fatal(err)
+		}
+		run(t, env, 0)
+		requireRemoved(t, created)
+	})
+}
+
+// TestWindowsGuestCleanupSyncPendingList checks that sync still warns when the
+// guest cannot remove an existing pending update list.
+func TestWindowsGuestCleanupSyncPendingList(t *testing.T) {
+	c, srv, org := newTestClient(t, "")
+	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_WINDOWS)
+	dir := newRepo(t, map[string]string{"a.txt": "a"}, nil, "")
+	pending := ds.GetWorkspacePath() + pendingUpdatesSuffix
+	if err := os.WriteFile(pending, pathList([]string{"a.txt"}, false), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var held *os.File
+	res, err := c.Sync(t.Context(), SyncParams{
+		OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: dir,
+		Progress: func(p TransferProgress) {
+			if p.Phase == TransferApplying {
+				held = holdWithoutDeleteSharing(t, pending)
+			}
+		},
+	})
+	const warning = "the guest could not remove the pending sync updates; the next sync may upload those files again"
+	if err != nil || res == nil || res.Uploaded != 1 || !slices.Contains(res.Warnings, warning) || len(res.Warnings) != 1 {
+		t.Fatalf("sync = %+v, %v, want only the pending list warning", res, err)
+	}
+	if held == nil {
+		t.Fatal("sync did not reach the apply phase")
+	}
+	if err := held.Close(); err != nil {
+		t.Fatal(err)
+	}
+	requireRemoved(t, ds.GetWorkspacePath()+lockSuffix)
+}
+
 func TestWindowsGuestCleanupSyncResults(t *testing.T) {
 	for _, scenario := range []string{"committed sync", "manifest write fails"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -665,5 +778,138 @@ func TestWindowsGuestInspect(t *testing.T) {
 	}
 	if got := strings.Split(strings.TrimSuffix(string(body), "\n"), "\n"); !slices.Equal(got, want) {
 		t.Fatalf("inspect results:\n got %q\nwant %q", got, want)
+	}
+}
+
+// setWindowsHidden marks path with the Hidden file attribute.
+func setWindowsHidden(t *testing.T, path string) {
+	t.Helper()
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attrs, err := windows.GetFileAttributes(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := windows.SetFileAttributes(name, attrs|windows.FILE_ATTRIBUTE_HIDDEN); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestWindowsGuestProbeHiddenFile runs the production probe command against
+// files and directories with and without the Hidden attribute. The hidden
+// entries must report the same result as the visible ones.
+func TestWindowsGuestProbeHiddenFile(t *testing.T) {
+	root := t.TempDir()
+	write := func(name string) string {
+		t.Helper()
+		path := filepath.Join(root, name)
+		if err := os.WriteFile(path, []byte("hello"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	mkdir := func(name string) string {
+		t.Helper()
+		path := filepath.Join(root, name)
+		if err := os.Mkdir(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(path, "inner.txt"), []byte("inner"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	visibleFile := write("visible.txt")
+	hiddenFile := write("hidden.txt")
+	setWindowsHidden(t, hiddenFile)
+	visibleDir := mkdir("visible-dir")
+	hiddenDir := mkdir("hidden-dir")
+	setWindowsHidden(t, hiddenDir)
+
+	probe := func(t *testing.T, path string) (string, int) {
+		t.Helper()
+		args, err := guestCommand(sandrunv1.GuestOs_GUEST_OS_WINDOWS, opProbe)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.CommandContext(t.Context(), args[0], args[1:]...)
+		cmd.Env = append(os.Environ(), guestEnvPath+"="+path,
+			guestEnvDLArchive+"="+filepath.Join(t.TempDir(), "probe.tar"))
+		var stdout bytes.Buffer
+		cmd.Stdout = &stdout
+		err = cmd.Run()
+		var exit *exec.ExitError
+		switch {
+		case err == nil:
+			return strings.TrimSpace(stdout.String()), 0
+		case errors.As(err, &exit):
+			return strings.TrimSpace(stdout.String()), exit.ExitCode()
+		default:
+			t.Fatal(err)
+			return "", 0
+		}
+	}
+
+	for _, tc := range []struct {
+		name string
+		path string
+		want string
+		code int
+	}{
+		{name: "visible file", path: visibleFile, want: "file 5"},
+		{name: "hidden file", path: hiddenFile, want: "file 5"},
+		{name: "missing file", path: filepath.Join(root, "missing.txt"), code: exitNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, code := probe(t, tc.path)
+			if code != tc.code || out != tc.want {
+				t.Fatalf("probe = %q exit %d, want %q exit %d", out, code, tc.want, tc.code)
+			}
+		})
+	}
+	// The archive size depends on the tar.exe version, so a directory only
+	// has to report the `dir` kind with a numeric size.
+	for _, tc := range []struct{ name, path string }{
+		{name: "visible directory", path: visibleDir},
+		{name: "hidden directory", path: hiddenDir},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, code := probe(t, tc.path)
+			kind, size, _ := strings.Cut(out, " ")
+			if n, err := strconv.ParseInt(size, 10, 64); code != 0 || kind != "dir" || err != nil || n <= 0 {
+				t.Fatalf("probe = %q exit %d, want a dir kind with a positive size", out, code)
+			}
+		})
+	}
+}
+
+// TestWindowsGuestDownloadHiddenFile downloads a hidden regular file and a
+// visible one through the production probe and checks both arrive with the
+// same bytes.
+func TestWindowsGuestDownloadHiddenFile(t *testing.T) {
+	c, srv, org := newTestClient(t, "")
+	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_WINDOWS)
+	ws := ds.GetWorkspacePath()
+	for _, name := range []string{"visible.txt", "hidden.txt"} {
+		if err := os.WriteFile(filepath.Join(ws, name), []byte("payload "+name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setWindowsHidden(t, filepath.Join(ws, "hidden.txt"))
+	for _, name := range []string{"visible.txt", "hidden.txt"} {
+		t.Run(name, func(t *testing.T) {
+			dest := filepath.Join(t.TempDir(), "download.txt")
+			res, err := c.Download(t.Context(), DownloadParams{
+				OrganizationID: org, DevSessionID: ds.GetDevSessionId(), GuestPath: name, LocalPath: dest,
+			})
+			if err != nil || res == nil || res.Directory || res.Files != 1 {
+				t.Fatalf("download = %+v, %v", res, err)
+			}
+			if got, err := os.ReadFile(dest); err != nil || string(got) != "payload "+name {
+				t.Fatalf("downloaded bytes = %q, %v", got, err)
+			}
+		})
 	}
 }

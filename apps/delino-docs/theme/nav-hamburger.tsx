@@ -69,7 +69,33 @@ export function NavHamburger(props: ComponentProps<typeof BaseNavHamburger>) {
           />
         </button>
         {isScreenOpen && (
-          <div id={screenId}>
+          <div
+            id={screenId}
+            // Rspress NavScreen stops click propagation and only closes when
+            // the pathname or hash changes, so activating the link of the page
+            // that is already open would keep the menu and its body scroll
+            // lock. Capture runs before that stop; modified and non-primary
+            // clicks keep opening a new tab or window and leave the menu open.
+            onClickCapture={(event) => {
+              if (
+                event.defaultPrevented ||
+                event.button !== 0 ||
+                event.metaKey ||
+                event.ctrlKey ||
+                event.shiftKey ||
+                event.altKey
+              ) {
+                return;
+              }
+              const link =
+                event.target instanceof Element
+                  ? event.target.closest("a[href]")
+                  : null;
+              if (link && !link.hasAttribute("target")) {
+                closeScreen();
+              }
+            }}
+          >
             <NavScreen
               {...props}
               isScreenOpen={isScreenOpen}
@@ -91,6 +117,10 @@ function MediumNav({ label }: { label: string }) {
   const disclosure = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
+  // Whether the popup was open when the current touch began. A touch tap
+  // emulates mouseenter before click, so by the click the hover handler has
+  // already opened the popup and `open` no longer says what the tap saw.
+  const openAtTouchStart = useRef<boolean | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -167,7 +197,18 @@ function MediumNav({ label }: { label: string }) {
         aria-expanded={open}
         aria-controls={popupId}
         className="rp-nav-hamburger rp-nav-hamburger__md"
+        onPointerDown={(event) => {
+          openAtTouchStart.current =
+            event.pointerType === "touch" ? open : null;
+        }}
         onClick={(event) => {
+          const wasOpenAtTouchStart = openAtTouchStart.current;
+          openAtTouchStart.current = null;
+          if (wasOpenAtTouchStart !== null) {
+            // A touch tap toggles from the state the tap started in.
+            setOpen(!wasOpenAtTouchStart);
+            return;
+          }
           // A mouse click can follow hover opening. Keyboard activation toggles.
           setOpen(event.detail === 0 ? !open : true);
         }}
