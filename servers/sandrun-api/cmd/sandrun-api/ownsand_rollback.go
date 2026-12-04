@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/delinoio/mono/servers/sandrun-api/internal/config"
@@ -19,8 +18,8 @@ const ownsandRollbackCommand = "ownsand-rollback"
 func runOwnSandRollback(args []string) int {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	result := ownSandRollback(ctx, args, strings.TrimSpace(os.Getenv(config.EnvDatabaseURL)),
-		strings.TrimSpace(os.Getenv(config.EnvDirectDatabaseURL)))
+	databaseURL, directURL := rollbackDatabaseURLs(os.LookupEnv)
+	result := ownSandRollback(ctx, args, databaseURL, directURL)
 	fmt.Println(result)
 	switch result {
 	case "open", "fenced", "ready":
@@ -28,6 +27,14 @@ func runOwnSandRollback(args []string) int {
 	default:
 		return 1
 	}
+}
+
+// rollbackDatabaseURLs reads the database URLs of the helper. The server and
+// this helper must use the same database target for the same configured
+// values, so both normalize through config.DatabaseURLs. The helper needs no
+// other application configuration.
+func rollbackDatabaseURLs(lookup func(string) (string, bool)) (databaseURL, directURL string) {
+	return config.DatabaseURLs(lookup)
 }
 
 // ownSandRollback reports fixed outcomes. Database errors may contain

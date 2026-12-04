@@ -765,7 +765,7 @@ A live or expired claim blocks the rollback. A drain timeout or database error a
 
 ## Configuration
 
-The server reads these environment variables without a service prefix. It removes only ASCII white space from the start and end of each configuration value. Empty values count as unset. A value that fails validation stops the server at startup, and the error never contains a secret value.
+The server reads these environment variables without a service prefix. It removes only ASCII white space from the start and end of each configuration value. Empty values count as unset. A value that fails validation stops the server at startup, and the error never contains a secret value. The `ownsand-rollback` deployment helper reads `DATABASE_URL` and `DIRECT_DATABASE_URL` with the same normalization, through one shared function, and needs no other configuration. Both therefore derive the same database target from the same values. This includes a trailing U+00A0 or U+3000 inside a URL query value, which neither path trims, and percent-encoded white space, which neither path decodes before the parse.
 
 | Variable                          | Required | Default                         | Rule                                                                                                                                                 |
 | --------------------------------- | -------- | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
