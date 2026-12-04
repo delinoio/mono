@@ -257,3 +257,68 @@ func mcpCommandToolError(t *testing.T, ctx context.Context, cs *mcp.ClientSessio
 	}
 	return text.Text
 }
+
+// TestMCPOutputFlag checks that sandrun mcp does not offer JSON output in its
+// help, rejects an effective JSON format before it serves, and keeps accepting
+// the text spellings.
+func TestMCPOutputFlag(t *testing.T) {
+	f := newFixture(t)
+	f.env[EnvNoColor] = "1"
+
+	for _, flagName := range []string{"-h", "--help"} {
+		t.Run("help "+flagName, func(t *testing.T) {
+			r := f.run("", "mcp", flagName)
+			if r.code != ExitOK || r.stderr != "" {
+				t.Fatalf("exit = %d, stderr = %q, want exit %d and empty stderr", r.code, r.stderr, ExitOK)
+			}
+			if !strings.HasPrefix(r.stdout, "Usage: sandrun mcp [flags]\n") {
+				t.Errorf("stdout = %q, want the mcp usage", r.stdout)
+			}
+			if strings.Contains(r.stdout, "text or json") {
+				t.Errorf("mcp help offers json: %q", r.stdout)
+			}
+			if !strings.Contains(r.stdout, "json is not supported") {
+				t.Errorf("mcp help does not say json is unsupported: %q", r.stdout)
+			}
+		})
+	}
+
+	const jsonError = "error: sandrun mcp does not support --output json: standard output carries only MCP messages\nRun 'sandrun help' for usage.\n"
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{name: "json before mcp", args: []string{"--output", "json", "mcp", "--org", f.org}},
+		{name: "json after mcp", args: []string{"mcp", "--org", f.org, "--output", "json"}},
+		{name: "json equals form", args: []string{"mcp", "--org", f.org, "--output=json"}},
+		{name: "json after text on the root", args: []string{"--output", "text", "mcp", "--org", f.org, "--output", "json"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := f.run("", tc.args...)
+			if r.code != ExitUsage || r.stdout != "" || r.stderr != jsonError {
+				t.Errorf("exit = %d, stdout = %q, stderr = %q, want exit %d, empty stdout, and stderr %q", r.code, r.stdout, r.stderr, ExitUsage, jsonError)
+			}
+		})
+	}
+
+	// Each accepted spelling starts the server, which stops at the end of the
+	// empty standard input and leaves standard output empty.
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{name: "omitted", args: []string{"mcp", "--org", f.org}},
+		{name: "text", args: []string{"mcp", "--org", f.org, "--output", "text"}},
+		{name: "table alias", args: []string{"mcp", "--org", f.org, "--output", "table"}},
+		{name: "empty value", args: []string{"mcp", "--org", f.org, "--output="}},
+		{name: "root table alias", args: []string{"--output", "table", "mcp", "--org", f.org}},
+		{name: "command text overrides root json", args: []string{"--output", "json", "mcp", "--org", f.org, "--output", "text"}},
+	} {
+		t.Run("accepts "+tc.name, func(t *testing.T) {
+			r := f.run("", tc.args...)
+			if r.code != ExitOK || r.stdout != "" || !strings.Contains(r.stderr, "sandrun mcp serves") {
+				t.Errorf("exit = %d, stdout = %q, stderr = %q, want exit %d, empty stdout, and the serving log", r.code, r.stdout, r.stderr, ExitOK)
+			}
+		})
+	}
+}
