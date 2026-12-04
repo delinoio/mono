@@ -1736,13 +1736,17 @@ func TestDevinOperatorMessageSurvivesReleaseRetry(t *testing.T) {
 	// Stop background polling so that each Poll below is one retry round.
 	w.env.Stop()
 	ctx := t.Context()
-	for range 3 {
+	// Take the baseline after the stop: background polling can no longer add an
+	// attempt, so each manual round must add exactly its own failed release.
+	attempts := w.devin.ReleaseAttempts(sid)
+	for round := 1; round <= 3; round++ {
 		w.l.Agents.Poll(ctx)
+		attempts++
+		if got := w.devin.ReleaseAttempts(sid); got != attempts {
+			t.Fatalf("release attempts after retry round %d = %d, want %d (one failed attempt per round)", round, got, attempts)
+		}
 	}
 	w.assertClaim(t, req.GetRequestId(), agent.ClaimHeld)
-	if attempts := w.devin.ReleaseAttempts(sid); attempts < 4 {
-		t.Fatalf("release attempts = %d, want at least 4 for the retries", attempts)
-	}
 	if m := w.devin.Messages(sid); len(m) != 1 || !strings.Contains(m[0], "maximum queue wait") {
 		t.Fatalf("operator messages during the release failures = %q, want one", m)
 	}
