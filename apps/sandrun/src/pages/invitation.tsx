@@ -39,6 +39,9 @@ export function InvitationPage({
   const [acceptError, setAcceptError] = useState<unknown>();
   const [showRecovery, setShowRecovery] = useState(false);
   const currentAttempt = useRef(0);
+  // Secret of the submission that is still allowed to change the view. A
+  // reopened link with the same secret keeps that submission current.
+  const submittedSecret = useRef<string | undefined>(undefined);
   const pending = useRef(new Set<string>());
   const [pendingSecrets, setPendingSecrets] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -52,6 +55,14 @@ export function InvitationPage({
       if (secret === undefined) {
         return;
       }
+      if (submittedSecret.current === secret) {
+        // The same invitation reopened while its request is in flight, or
+        // whose response arrived before this event, is not a new intent: the
+        // submission keeps its navigation, notice or error.
+        if (!pending.current.has(secret)) submittedSecret.current = undefined;
+        return;
+      }
+      submittedSecret.current = undefined;
       currentAttempt.current += 1;
       setValue(secret);
       setInputError(undefined);
@@ -78,11 +89,17 @@ export function InvitationPage({
     setPendingSecrets(new Set(pending.current));
     setAcceptError(undefined);
     const attempt = ++currentAttempt.current;
-    // The address can change before React unmounts or hashchange runs.
-    const isCurrentAttempt = () =>
-      attempt === currentAttempt.current &&
-      isCurrentVisit() &&
-      secretFromFragment(window.location.hash) === undefined;
+    submittedSecret.current = secret;
+    // The address can change before React unmounts or hashchange runs. A
+    // fragment that repeats the submitted secret is the same invitation.
+    const isCurrentAttempt = () => {
+      const fragmentSecret = secretFromFragment(window.location.hash);
+      return (
+        attempt === currentAttempt.current &&
+        isCurrentVisit() &&
+        (fragmentSecret === undefined || fragmentSecret === secret)
+      );
+    };
     try {
       const res = await callUnaryMethod(
         transport,
@@ -113,6 +130,14 @@ export function InvitationPage({
       if (isCurrentAttempt()) setAcceptError(error);
     } finally {
       pending.current.delete(secret);
+      // A fragment that repeats the secret still has its hashchange queued;
+      // keep the submission until that event consumes it.
+      if (
+        attempt === currentAttempt.current &&
+        secretFromFragment(window.location.hash) !== secret
+      ) {
+        submittedSecret.current = undefined;
+      }
       if (isCurrentVisit()) setPendingSecrets(new Set(pending.current));
     }
   };
@@ -139,6 +164,7 @@ export function InvitationPage({
               value={value}
               onValueChange={(v: string) => {
                 currentAttempt.current += 1;
+                submittedSecret.current = undefined;
                 setValue(v);
                 setInputError(undefined);
                 setAcceptError(undefined);

@@ -10417,6 +10417,87 @@ describe("invitations", () => {
     expect(requested).toHaveBeenCalledTimes(1);
   });
 
+  test.each([
+    { order: "after", response: "complete" },
+    { order: "after", response: "incomplete" },
+    { order: "after", response: "rejected" },
+    { order: "before", response: "complete" },
+    { order: "before", response: "incomplete" },
+    { order: "before", response: "rejected" },
+  ] as const)(
+    "keeps one request and its result when the same link reopens and the $response response arrives $order the hash change",
+    async ({ order, response }) => {
+      const mock = createMockTransport();
+      const requested = rs.fn();
+      let settle = (_error?: ConnectError) => {};
+      const transport: Transport = {
+        ...mock,
+        async unary(method, ...args) {
+          if (method.name !== MemberService.method.acceptInvitation.name) {
+            return mock.unary(method, ...args);
+          }
+          requested(args[3]);
+          const error = await new Promise<ConnectError | undefined>(
+            (resolve) => {
+              settle = resolve;
+            },
+          );
+          if (error) throw error;
+          const result = await mock.unary(method, ...args);
+          if (
+            response === "incomplete" &&
+            isMessage(result.message, AcceptInvitationResponseSchema)
+          ) {
+            delete result.message.organization;
+          }
+          return result;
+        },
+      };
+      renderConsole(`/invitations/accept#secret=${MOCK_INVITATION_SECRET}`, {
+        transport,
+        staleTime: Infinity,
+      });
+      const join = screen.getByRole<HTMLButtonElement>("button", {
+        name: "Join organization",
+      });
+      await click(join);
+      expect(join.disabled).toBe(true);
+
+      const fragment = `#secret=${MOCK_INVITATION_SECRET}`;
+      const release = () =>
+        act(async () =>
+          settle(
+            response === "rejected"
+              ? new ConnectError("Request failed", Code.FailedPrecondition)
+              : undefined,
+          ),
+        );
+      if (order === "after") {
+        await changeInvitationHash(fragment);
+        expect(window.location.hash).toBe("");
+        expect(join.disabled).toBe(true);
+        await release();
+      } else {
+        // The response lands while the reopened fragment is still in the
+        // address, before the hashchange listener has run.
+        window.history.replaceState(null, "", fragment);
+        await release();
+      }
+
+      expect(requested).toHaveBeenCalledTimes(1);
+      if (response === "rejected") {
+        expect(await screen.findByText("Request failed")).toBeTruthy();
+        expect(join.disabled).toBe(false);
+      } else if (response === "incomplete") {
+        expect(await screen.findByText(invitationRecoveryNotice)).toBeTruthy();
+      } else {
+        await waitFor(() =>
+          expect(window.location.pathname).toBe(`/orgs/${MOCK_IDS.contoso}`),
+        );
+      }
+    },
+  );
+
   test("consumes a replacement link in place and submits only its secret", async () => {
     const path = "/invitations/accept?source=fixture";
     const firstSecret = "sri_fixture_a";
