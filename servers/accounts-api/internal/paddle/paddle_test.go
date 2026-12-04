@@ -83,10 +83,25 @@ func TestClientCheckoutAndSubscription(t *testing.T) {
 		t.Fatalf("CreateCheckoutTransaction = %+v, %v", txn, err)
 	}
 	req := fake.Requests()[0]
-	items := req.Body["items"].([]any)
-	if req.Path != "/transactions" || items[0].(map[string]any)["price_id"] != "pri_sub" ||
+	if req.Path != "/transactions" ||
 		req.Body["custom_data"].(map[string]any)["billing_account_id"] != "acct" {
 		t.Fatalf("request = %+v", req)
+	}
+	if got := req.Body["collection_mode"]; got != string(paddle.CollectionModeAutomatic) {
+		t.Errorf("collection_mode = %v, want %q", got, paddle.CollectionModeAutomatic)
+	}
+	items, _ := req.Body["items"].([]any)
+	if len(items) != 1 {
+		t.Fatalf("items = %#v, want exactly one item", req.Body["items"])
+	}
+	item, _ := items[0].(map[string]any)
+	if got := item["price_id"]; got != "pri_sub" {
+		t.Errorf("items[0].price_id = %v, want %q", got, "pri_sub")
+	}
+	if quantity, present := item["quantity"]; !present {
+		t.Errorf("items[0].quantity = <missing>, want 1")
+	} else if got, ok := quantity.(float64); !ok || got != 1 {
+		t.Errorf("items[0].quantity = %#v (%T), want 1", quantity, quantity)
 	}
 
 	end := time.Now().UTC().Add(10 * 24 * time.Hour).Truncate(time.Second)
