@@ -111,3 +111,38 @@ func TestContentBlockRequiresType(t *testing.T) {
 		t.Fatalf("unsupported = %q, want %q", got, image)
 	}
 }
+
+func TestConfigOptionsRequireTypedCurrentValue(t *testing.T) {
+	t.Parallel()
+
+	for name, raw := range map[string]string{
+		"boolean missing": `{"id":"fast","type":"boolean"}`,
+		"boolean null":    `{"id":"fast","type":"boolean","currentValue":null}`,
+		"boolean string":  `{"id":"fast","type":"boolean","currentValue":"true"}`,
+		"select missing":  `{"id":"model","type":"select","options":[]}`,
+		"select null":     `{"id":"model","type":"select","currentValue":null}`,
+		"select boolean":  `{"id":"model","type":"select","currentValue":false}`,
+	} {
+		if _, err := ConfigOptions([]json.RawMessage{json.RawMessage(raw)}); err == nil {
+			t.Errorf("%s: ConfigOptions accepted %s", name, raw)
+		}
+	}
+
+	options, err := ConfigOptions([]json.RawMessage{
+		json.RawMessage(`{"id":"fast","type":"boolean","currentValue":false}`),
+		json.RawMessage(`{"id":"model","type":"select","currentValue":"opus","options":[{"value":"opus","name":"Opus"}]}`),
+		json.RawMessage(`{"id":"legacy","options":[]}`),
+	})
+	if err != nil || len(options) != 3 {
+		t.Fatalf("valid options = %v, %v", options, err)
+	}
+	if got := options[0].Option.GetCurrentValueId(); got != BooleanFalse {
+		t.Fatalf("explicit false = %q", got)
+	}
+	if got := options[1].Option.GetCurrentValueId(); got != "opus" {
+		t.Fatalf("select value = %q", got)
+	}
+	if empty, err := ConfigOptions(nil); err != nil || len(empty) != 0 {
+		t.Fatalf("empty list = %v, %v", empty, err)
+	}
+}

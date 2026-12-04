@@ -304,13 +304,21 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 	if plan.empty() && !workspaceMissing && len(pending) == 0 {
 		cleanupOnError = false
 		res := plan.res
-		if len(storedCreated) > 0 {
+		// Evidence of a path that the guest could not hash survives the sync,
+		// because the guest file may still be a file of a failed sync.
+		recordCleanup := len(storedCreated) > 0 && len(created.unresolved) == 0
+		if len(created.unresolved) > 0 {
+			res.Warnings = append(res.Warnings, c.keepUnresolvedRecord(ctx, s, storedCreated, created.unresolved, metadataLimit)...)
+		}
+		if recordCleanup {
 			// Nothing remains that the record could reconcile.
 			cleanupEnv[guestEnvCreatedRecord] = guestSibling(s, createdFilesSuffix)
 		}
-		if r, err := c.cleanupSync(ctx, s, cleanupEnv); err != nil || r.exitCode != 0 {
-			res.Warnings = append(res.Warnings, "the guest could not release the sync lock; the next sync may need force")
-		}
+		r, err := c.cleanupSync(ctx, s, cleanupEnv)
+		res.Warnings = append(res.Warnings, syncCleanupWarnings(err, r, syncCleanupScope{
+			lockWarning: "the guest could not release the sync lock; the next sync may need force",
+			record:      recordCleanup,
+		})...)
 		report(TransferProgress{Phase: TransferDone})
 		return res, nil
 	}
@@ -501,24 +509,77 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 	if len(pending) > 0 {
 		cleanupEnv[guestEnvPendingUpdates] = guestSibling(s, pendingUpdatesSuffix)
 	}
-	recordCleanup := len(storedCreated) > 0 || writtenCreated
+	// Unresolved evidence stays for the paths that the new manifest does not
+	// publish; everything else is confirmed and leaves with the record.
+	remaining := created.unresolvedOutside(next.Files, syncPathKey(s.GetGuestOs()))
+	recordCleanup := (len(storedCreated) > 0 || writtenCreated) && len(remaining) == 0
+	if len(remaining) > 0 {
+		onDisk := storedCreated
+		if writtenCreated {
+			onDisk = created.record
+		}
+		res.Warnings = append(res.Warnings, c.keepUnresolvedRecord(ctx, s, onDisk, remaining, metadataLimit)...)
+	}
 	if recordCleanup {
 		cleanupEnv[guestEnvCreatedRecord] = guestSibling(s, createdFilesSuffix)
 	}
 	cr, err := c.cleanupSync(ctx, s, cleanupEnv)
-	if err != nil || (cr.exitCode != 0 && cr.exitCode != exitPendingCleanupFailed) {
-		res.Warnings = append(res.Warnings, "the guest could not remove the sync archive or release the sync lock; the next sync may need force")
-	}
-	if cleanupFailed := err != nil || cr.exitCode&exitPendingCleanupFailed != 0; cleanupFailed {
-		if len(pending) > 0 {
-			res.Warnings = append(res.Warnings, "the guest could not remove the pending sync updates; the next sync may upload those files again")
-		}
-		if recordCleanup {
-			res.Warnings = append(res.Warnings, "the guest could not remove the sync created-file record; the next sync reconciles it again")
-		}
-	}
+	res.Warnings = append(res.Warnings, syncCleanupWarnings(err, cr, syncCleanupScope{
+		lockWarning: "the guest could not remove the sync archive or release the sync lock; the next sync may need force",
+		pending:     len(pending) > 0,
+		record:      recordCleanup,
+	})...)
 	report(TransferProgress{Phase: TransferDone, BytesDone: res.BytesSent, BytesTotal: res.BytesSent})
 	return res, nil
+}
+
+// syncCleanupScope names what a sync asked its cleanup command to remove, so
+// that the status of the command maps to the right guidance.
+type syncCleanupScope struct {
+	// lockWarning is the guidance for a failure of the lock or the temporary
+	// files.
+	lockWarning string
+	// pending and record tell whether the cleanup removes the pending update
+	// list and the created-file record.
+	pending, record bool
+}
+
+// syncCleanupWarnings maps the outcome of the cleanup command to warnings.
+// Status bit exitPendingCleanupFailed covers only the pending list and the
+// created-file record; any other bit means the lock or temporary files. A
+// failed command call reports neither, so it gets every warning that applies.
+func syncCleanupWarnings(err error, r *guestResult, scope syncCleanupScope) []string {
+	lockFailed := err != nil || r.exitCode&^exitPendingCleanupFailed != 0
+	listFailed := err != nil || r.exitCode&exitPendingCleanupFailed != 0
+	var warnings []string
+	if lockFailed {
+		warnings = append(warnings, scope.lockWarning)
+	}
+	if listFailed && scope.pending {
+		warnings = append(warnings, "the guest could not remove the pending sync updates; the next sync may upload those files again")
+	}
+	if listFailed && scope.record {
+		warnings = append(warnings, "the guest could not remove the sync created-file record; the next sync reconciles it again")
+	}
+	return warnings
+}
+
+// keepUnresolvedRecord leaves the created-file record with the unresolved
+// evidence only. It skips the write when the guest record already has no
+// other entry. A failed write keeps the larger record, which stays valid,
+// and returns a warning, because the sync itself succeeded.
+func (c *Client) keepUnresolvedRecord(ctx context.Context, s *sandrunv1.DevSession, onDisk, unresolved createdRecord, limit int64) []string {
+	if !onDisk.extends(unresolved) {
+		return nil
+	}
+	if err := c.writeCreatedRecord(ctx, s, unresolved, limit); err != nil {
+		c.logger.WarnContext(ctx, "sandrun sync could not reduce the created-file record to unresolved evidence",
+			"dev_session_id", s.GetDevSessionId(), "code", codeText(err))
+		return []string{"the guest could not rewrite the sync created-file record; the next sync reconciles it again"}
+	}
+	c.logger.DebugContext(ctx, "sandrun sync kept created-file evidence for paths that the guest could not hash",
+		"dev_session_id", s.GetDevSessionId(), "paths", len(unresolved))
+	return nil
 }
 
 func (c *Client) cleanupSync(ctx context.Context, s *sandrunv1.DevSession, env map[string]string) (*guestResult, error) {

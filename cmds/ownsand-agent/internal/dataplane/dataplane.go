@@ -179,7 +179,13 @@ func (d *DataPlane) ChannelOpened(ch agent.Channel) {
 
 // ChannelLost ends every session and relay grant of the channel.
 func (d *DataPlane) ChannelLost(ch agent.Channel) {
-	d.relay.channelLost(ch, time.Now())
+	// The flush budget counts from the closure of the channel, not from this
+	// call: the receive loop can run a synchronous step before it reaches here.
+	lostAt := ch.ClosedAt()
+	if lostAt.IsZero() {
+		lostAt = time.Now()
+	}
+	d.relay.channelLost(ch, lostAt)
 	gen := ch.Generation()
 	d.mu.Lock()
 	for _, p := range d.pendingSessions {
