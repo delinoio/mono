@@ -258,7 +258,7 @@
   "apiKeys.createDialog.expiryDays.other": "{count} Tage",
   "apiKeys.secretDialog.title": "Dein neuer persönlicher API-Schlüssel",
   "apiKeys.secretDialog.label": "API-Schlüssel",
-  "apiKeys.secretDialog.hint": "Der Schlüssel funktioniert nur für Dev-Sitzungen. Setze ihn für die SandRun CLI als {variable} oder verwende {command}.",
+  "apiKeys.secretDialog.hint": "Der Schlüssel funktioniert nur für Dev-Sitzungen. Setze ihn als {variable}, wenn du die SandRun CLI oder {command} verwendest.",
   "apiKeys.revokeDialog.title": "{name} ({reference}) widerrufen?",
   "apiKeys.revokeDialog.titleUnnamed": "Diesen Schlüssel widerrufen?",
   "apiKeys.revokeDialog.description": "Nach dem Widerruf können Programme diesen Schlüssel nicht mehr verwenden. Das lässt sich nicht rückgängig machen.",

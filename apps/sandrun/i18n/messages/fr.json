@@ -258,7 +258,7 @@
   "apiKeys.createDialog.expiryDays.other": "{count} jours",
   "apiKeys.secretDialog.title": "Votre nouvelle clé API personnelle",
   "apiKeys.secretDialog.label": "Clé API",
-  "apiKeys.secretDialog.hint": "Elle fonctionne uniquement pour les sessions de développement. Définissez-la dans {variable} pour la CLI SandRun ou utilisez {command}.",
+  "apiKeys.secretDialog.hint": "Elle fonctionne uniquement pour les sessions de développement. Définissez-la dans {variable} lorsque vous utilisez la CLI SandRun ou {command}.",
   "apiKeys.revokeDialog.title": "Révoquer {name} ({reference}) ?",
   "apiKeys.revokeDialog.titleUnnamed": "Révoquer cette clé ?",
   "apiKeys.revokeDialog.description": "Après la révocation, les programmes ne peuvent plus utiliser cette clé. Cette action est irréversible.",
