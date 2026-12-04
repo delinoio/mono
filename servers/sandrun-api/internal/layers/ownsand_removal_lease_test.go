@@ -536,11 +536,19 @@ func TestOwnSandRemovalLeaseRejectsBeforeFinalization(t *testing.T) {
 			}{
 				{"changed_token", "UPDATE ownsand_links SET removal_token = $2 WHERE organization_id = $1", time.Minute, connect.CodeFailedPrecondition},
 				{"expired_claim", "UPDATE ownsand_links SET removal_expires_at = clock_timestamp() WHERE organization_id = $1", time.Minute, connect.CodeFailedPrecondition},
-				{"renewal_timeout", "SELECT 1 FROM ownsand_links WHERE organization_id = $1 FOR UPDATE", 3 * time.Second, connect.CodeCanceled},
+				// The renewal times out on the held row lock about 2/3 of the
+				// duration after the last renewal, and the RPC can release the
+				// claim only until its stored expiry. That leaves duration/3
+				// for the test to observe the failure and for the RPC to
+				// release. With 3 seconds that was 1 second, which a loaded CI
+				// runner can exceed: the claim then expired unreleased and the
+				// test saw it marked, or the lease was no longer live when the
+				// test checked it.
+				{"renewal_timeout", "SELECT 1 FROM ownsand_links WHERE organization_id = $1 FOR UPDATE", 9 * time.Second, connect.CodeCanceled},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					w := newRemovalLeaseWorld(t, tc.duration, false)
-					ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+					ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 					defer cancel()
 					wait, resume, _ := pauseTeardown(t, w.workWorld)
 					result := make(chan error, 1)
