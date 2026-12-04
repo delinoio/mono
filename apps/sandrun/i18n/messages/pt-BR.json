@@ -57,7 +57,7 @@
   "enum.requestEndReason.maxQueueWait": "Tempo máximo de espera na fila atingido",
   "enum.requestEndReason.noEligibleDevice": "Nenhum dispositivo elegível",
   "enum.requestEndReason.runnerStartFailed": "Falha ao iniciar o executor",
-  "enum.requestEndReason.runnerLost": "Conexão com o executor perdida",
+  "enum.requestEndReason.runnerLost": "Executor perdido",
   "enum.requestEndReason.profileDeleted": "Perfil excluído",
   "enum.requestEndReason.integrationRemoved": "Integração removida",
   "enum.requestEndReason.sessionDeleted": "Sessão excluída",

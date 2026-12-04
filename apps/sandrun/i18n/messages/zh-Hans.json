@@ -57,7 +57,7 @@
   "enum.requestEndReason.maxQueueWait": "已达到排队等待时限",
   "enum.requestEndReason.noEligibleDevice": "没有符合条件的设备",
   "enum.requestEndReason.runnerStartFailed": "运行器启动失败",
-  "enum.requestEndReason.runnerLost": "与运行器失去连接",
+  "enum.requestEndReason.runnerLost": "运行器已丢失",
   "enum.requestEndReason.profileDeleted": "配置文件已删除",
   "enum.requestEndReason.integrationRemoved": "集成已移除",
   "enum.requestEndReason.sessionDeleted": "会话已删除",

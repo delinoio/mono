@@ -57,7 +57,7 @@
   "enum.requestEndReason.maxQueueWait": "キューの待機時間が上限に到達",
   "enum.requestEndReason.noEligibleDevice": "条件を満たすデバイスなし",
   "enum.requestEndReason.runnerStartFailed": "ランナーの起動に失敗",
-  "enum.requestEndReason.runnerLost": "ランナーとの接続が失われました",
+  "enum.requestEndReason.runnerLost": "ランナーが失われました",
   "enum.requestEndReason.profileDeleted": "プロファイルが削除されました",
   "enum.requestEndReason.integrationRemoved": "連携が解除されました",
   "enum.requestEndReason.sessionDeleted": "セッションが削除されました",

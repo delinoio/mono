@@ -57,7 +57,7 @@
   "enum.requestEndReason.maxQueueWait": "Maximale Wartezeit in der Warteschlange erreicht",
   "enum.requestEndReason.noEligibleDevice": "Kein geeignetes Gerät",
   "enum.requestEndReason.runnerStartFailed": "Runner-Start fehlgeschlagen",
-  "enum.requestEndReason.runnerLost": "Verbindung zum Runner verloren",
+  "enum.requestEndReason.runnerLost": "Runner verloren",
   "enum.requestEndReason.profileDeleted": "Profil gelöscht",
   "enum.requestEndReason.integrationRemoved": "Integration entfernt",
   "enum.requestEndReason.sessionDeleted": "Sitzung gelöscht",
