@@ -21,6 +21,7 @@ import {
 import {
   DEFAULT_WAIT_MS,
   TEST_SETUP_MS,
+  holdingTransport,
   renderConsole,
   settle,
 } from "./test-support.tsx";
@@ -181,14 +182,75 @@ describe("focus after a confirmed action removed the opener", () => {
           expect(screen.queryByRole("button", { name: "Transfer" })).toBeNull(),
         WAIT,
       );
-      // The whole owner section, with its dialog, unmounts. A real browser
-      // finishes the closing of the dialog afterwards and reaches the heading
-      // (checked in Chrome by the e2e suite); happy-dom drops the dialog
-      // without the completion callback, so only the page body is asserted
-      // not to hold a removed element.
-      expect(document.activeElement?.isConnected).toBe(true);
+      // The whole owner section, with its dialog, unmounts with the new role;
+      // the page, which survives, moves the focus to the heading.
+      await expectHeadingFocused("Settings");
     },
     WAIT.timeout + 3 * DEFAULT_WAIT_MS + TEST_SETUP_MS,
+  );
+});
+
+/** Selects the new owner and confirms the transfer while the roster refresh is held. */
+async function transferWithHeldRoster(focusAfterUnmount?: () => void) {
+  let transferred = false;
+  const held = holdingTransport(
+    ["ListMembers"],
+    () => transferred,
+    createMockTransport(),
+  );
+  renderConsole(`/orgs/${MOCK_IDS.acme}/settings`, {
+    transport: {
+      ...held.transport,
+      async unary(method, ...rest) {
+        const response = await held.transport.unary(method, ...rest);
+        if (method.name === "TransferOwnership") transferred = true;
+        return response;
+      },
+    },
+  });
+  await screen.findByRole("region", { name: "Billing" });
+  await settle(60);
+  await act(async () => {
+    fireEvent.click(screen.getByRole("combobox", { name: "New owner" }));
+  });
+  await act(async () => {
+    fireEvent.click(await screen.findByRole("option", { name: "Jun Park" }));
+  });
+  await press(screen.getByRole("button", { name: "Transfer" }));
+  await confirm("Transfer ownership");
+  await waitFor(
+    () => expect(screen.queryByRole("button", { name: "Transfer" })).toBeNull(),
+    WAIT,
+  );
+  // The roster refresh is still held while the role refresh has committed.
+  expect(held.calls.ListMembers?.length ?? 0).toBeGreaterThan(0);
+  focusAfterUnmount?.();
+  for (const call of held.calls.ListMembers ?? []) call.settle();
+  await settle(60);
+}
+
+describe("focus after an ownership transfer removed the owner section", () => {
+  test(
+    "the heading takes the focus while another refresh is still held",
+    async () => {
+      await transferWithHeldRoster();
+      await expectHeadingFocused("Settings");
+    },
+    WAIT.timeout + 4 * DEFAULT_WAIT_MS + TEST_SETUP_MS,
+  );
+
+  test(
+    "a control that the user focused keeps the focus",
+    async () => {
+      let other: HTMLElement | undefined;
+      await transferWithHeldRoster(() => {
+        other = screen.getAllByRole("radio")[0]!;
+        act(() => other!.focus());
+      });
+      expect(other).toBeDefined();
+      expect(document.activeElement).toBe(other);
+    },
+    WAIT.timeout + 4 * DEFAULT_WAIT_MS + TEST_SETUP_MS,
   );
 });
 
