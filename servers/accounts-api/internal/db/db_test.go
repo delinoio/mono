@@ -462,6 +462,119 @@ func TestMigrateLogsCommittedVersionsWhenFinalVersionReadFails(t *testing.T) {
 	}
 }
 
+// unlockFailureConn fails the release of the migration session lock once the
+// migration run has read its final version, while armed. The run is complete
+// and committed by then, so it models goose returning its results together
+// with a plain unlock error. The earlier status read has its own lock and
+// unlock, which this leaves alone.
+type unlockFailureConn struct {
+	net.Conn
+	armed       *atomic.Bool
+	readVersion *atomic.Bool
+}
+
+func (c *unlockFailureConn) Write(b []byte) (int, error) {
+	if bytes.Contains(b, []byte("max(version_id)")) {
+		c.readVersion.Store(true)
+	}
+	if c.readVersion.Load() && bytes.Contains(b, []byte("pg_advisory_unlock")) && c.armed.CompareAndSwap(true, false) {
+		return 0, errors.New("injected migration unlock failure")
+	}
+	return c.Conn.Write(b)
+}
+
+func TestMigrateLogsEachVersionOnceWhenUnlockFails(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		targetVersion int64
+	}{
+		{name: "all pending migrations", targetVersion: 0},
+		{name: "up to version 4", targetVersion: 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			cfg, err := pgxpool.ParseConfig(dbtest.NewURLAtVersion(t, 2))
+			if err != nil {
+				t.Fatal("parse fixture URL: invalid database configuration")
+			}
+			var armed, readVersion atomic.Bool
+			// Send the SQL text with every statement, so that a cached
+			// prepared statement cannot hide the unlock query.
+			cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeExec
+			cfg.ConnConfig.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+				conn, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+				if err != nil {
+					return nil, err
+				}
+				return &unlockFailureConn{Conn: conn, armed: &armed, readVersion: &readVersion}, nil
+			}
+			pool, err := pgxpool.NewWithConfig(ctx, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := &db.DB{Pool: pool}
+			t.Cleanup(d.Close)
+
+			armed.Store(true)
+			var logs bytes.Buffer
+			logger := slog.New(slog.NewJSONHandler(&logs, nil))
+			if tc.targetVersion == 0 {
+				err = d.Migrate(ctx, logger)
+			} else {
+				err = d.MigrateTo(ctx, logger, tc.targetVersion)
+			}
+			if err == nil || !strings.HasPrefix(err.Error(), "apply migrations: ") ||
+				!strings.Contains(err.Error(), "injected migration unlock failure") {
+				t.Fatalf("migration error = %v, want wrapped apply migrations error with the unlock failure", err)
+			}
+			if armed.Load() {
+				t.Fatal("the unlock never ran, so the failure was not injected")
+			}
+
+			want := embeddedMigrationVersions(t)
+			maps.DeleteFunc(want, func(version int64, _ bool) bool {
+				return version <= 2 || (tc.targetVersion != 0 && version > tc.targetVersion)
+			})
+			entries := loggedMigrationEntries(t, &logs)
+			counts := make(map[int64]int, len(entries))
+			for version, withDuration := range entries {
+				counts[version] = len(withDuration)
+				for _, has := range withDuration {
+					if !has {
+						t.Errorf("migration version %d logged without duration_ms", version)
+					}
+				}
+			}
+			assertMigrationVersions(t, "unlock failure logs", want, counts)
+		})
+	}
+}
+
+// loggedMigrationEntries returns, per version, one entry for every
+// db_migration_applied record that says whether it carries duration_ms.
+func loggedMigrationEntries(t *testing.T, logs io.Reader) map[int64][]bool {
+	t.Helper()
+	entries := make(map[int64][]bool)
+	decoder := json.NewDecoder(logs)
+	for {
+		var event struct {
+			Message  string          `json:"msg"`
+			Version  int64           `json:"version"`
+			Duration json.RawMessage `json:"duration_ms"`
+		}
+		err := decoder.Decode(&event)
+		if errors.Is(err, io.EOF) {
+			return entries
+		}
+		if err != nil {
+			t.Fatalf("decode structured migration log: %v", err)
+		}
+		if event.Message == "db_migration_applied" {
+			entries[event.Version] = append(entries[event.Version], event.Duration != nil)
+		}
+	}
+}
+
 type migrationLockTracer struct {
 	attempted chan struct{}
 	once      sync.Once
