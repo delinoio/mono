@@ -411,7 +411,10 @@ func TestOwnSandRemovalLeaseFinalization(t *testing.T) {
 					}
 
 					var replicaLayers layers.Layers
-					replica := w.env.NewReplica(t, w.layerOptions(&replicaLayers, false), testenv.WithExtension(func(r *app.Registry) error {
+					// Unlink runs the claim renewal and the finalization transaction on
+					// separate application connections, so this replica keeps two even
+					// when the test database URL caps the pool at one.
+					replica := w.env.NewReplica(t, w.layerOptions(&replicaLayers, false), testenv.WithPoolCapacityAtLeast(t, 2), testenv.WithExtension(func(r *app.Registry) error {
 						replicaLayers.Links.OnRemoval(link.RemovalHook{
 							Name: "observe_commit",
 							InTx: func(context.Context, pgx.Tx, string) (func(context.Context), error) {
@@ -428,12 +431,14 @@ func TestOwnSandRemovalLeaseFinalization(t *testing.T) {
 					}))
 
 					result := make(chan error, 1)
-					release := holdTx(t, w.env, "SELECT 1 FROM requests WHERE request_id = $1 FOR UPDATE", w.queuedID)
+					// The holders run outside the application pool so that the RPC can
+					// still reach the SQL waits this case observes.
+					release := holdTxOutsidePool(t, w.env, "SELECT 1 FROM requests WHERE request_id = $1 FOR UPDATE", w.queuedID)
 					if outcome.code == 0 {
 						wait, resume, _ := pauseTeardown(t, w.workWorld)
 						go func() { result <- rpc.call(ctx, replica, w.org) }()
 						wait(ctx)
-						releaseLink := holdTx(t, w.env, "SELECT 1 FROM ownsand_links WHERE organization_id = $1 FOR UPDATE", w.org.ID)
+						releaseLink := holdTxOutsidePool(t, w.env, "SELECT 1 FROM ownsand_links WHERE organization_id = $1 FOR UPDATE", w.org.ID)
 						resume()
 						finalizer := waitForLockWaiter(t, w.env, lockWait{
 							blockerPID: releaseLink.pid,
@@ -547,7 +552,10 @@ func TestOwnSandRemovalLeaseRejectsBeforeFinalization(t *testing.T) {
 				{"renewal_timeout", "SELECT 1 FROM ownsand_links WHERE organization_id = $1 FOR UPDATE", 9 * time.Second, connect.CodeCanceled},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
-					w := newRemovalLeaseWorld(t, tc.duration, false)
+					// Finalization waits for the link row while the renewal runs, so the
+					// world keeps two application connections even when the test
+					// database URL caps the pool at one.
+					w := newRemovalLeaseWorld(t, tc.duration, false, testenv.WithPoolCapacityAtLeast(t, 2))
 					ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 					defer cancel()
 					wait, resume, _ := pauseTeardown(t, w.workWorld)
@@ -566,11 +574,19 @@ func TestOwnSandRemovalLeaseRejectsBeforeFinalization(t *testing.T) {
 					// each use an application connection while the row stays locked.
 					release := holdTxOutsidePool(t, w.env, tc.update, args...)
 					resume()
-					waitForLockWaiter(t, w.env, lockWait{
+					finalizer := waitForLockWaiter(t, w.env, lockWait{
 						blockerPID: release.pid,
 						query:      "SELECT ownsand_link_id::text FROM ownsand_links",
 					})
 					if tc.code == connect.CodeCanceled {
+						// Accept the timeout only after the renewal itself waits on the
+						// locked link row behind the finalization, so the failure comes
+						// from that SQL wait and not from another delay.
+						waitForLockWaiter(t, w.env, lockWait{
+							blockerPID:       release.pid,
+							earlierWaiterPID: finalizer,
+							query:            "SELECT removal_expires_at FROM ownsand_links WHERE ownsand_link_id = $1 AND removal_token = $2 FOR UPDATE",
+						})
 						eventually(t, "renewal failure while finalization waits for the link lock", func() bool {
 							return strings.Contains(w.env.Logs.String(), "ownsand_link_removal_claim_lost")
 						})
@@ -622,7 +638,10 @@ type removalLeaseWorld struct {
 	queuedID string
 }
 
-func newRemovalLeaseWorld(t *testing.T, duration time.Duration, reclaimLegacy bool) *removalLeaseWorld {
+// newRemovalLeaseWorld builds the world on a replica of the seed instance.
+// opts apply to that replica, so a case can scope an application pool larger
+// than the test database URL allows to its own world.
+func newRemovalLeaseWorld(t *testing.T, duration time.Duration, reclaimLegacy bool, opts ...testenv.Option) *removalLeaseWorld {
 	t.Helper()
 	ctx := t.Context()
 	// Keep background dispatch and reconciliation out of the fixture. The
@@ -633,7 +652,7 @@ func newRemovalLeaseWorld(t *testing.T, duration time.Duration, reclaimLegacy bo
 		workWorld: &workWorld{world: &world{l: &layers.Layers{}, fake: ownsandfake.New(), org: seed.NewOrg("alice")}, osOrg: api.NewID()},
 		duration:  duration,
 	}
-	w.env = seed.NewReplica(t, w.layerOptions(w.l, reclaimLegacy))
+	w.env = seed.NewReplica(t, append([]testenv.Option{w.layerOptions(w.l, reclaimLegacy)}, opts...)...)
 	w.fake.AddOrg(w.osOrg, ownsandKey('a'))
 	if _, err := w.setLink(w.org.Admin, w.osOrg, ownsandKey('a')); err != nil {
 		t.Fatal(err)
