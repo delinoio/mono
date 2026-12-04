@@ -68,7 +68,7 @@ index 8bd7f69ef55f680ca94d3bdaa8ecdd3db60ddb72..9a012058bb41a50e81d1a66ee774c37a
    object-fit: contain;
    flex: 0 0 16px;
 diff --git a/dist/theme/components/Nav/NavMenu.js b/dist/theme/components/Nav/NavMenu.js
-index 09f84667b882f735c0bb73a4e66a0ac94f3fc8ec..ba34dc093d3db75652869d3f0ef789cffc196ca8 100644
+index 09f84667b882f735c0bb73a4e66a0ac94f3fc8ec..0dfb5876313a8d217d3d9d1e6195410e2f3b124b 100644
 --- a/dist/theme/components/Nav/NavMenu.js
 +++ b/dist/theme/components/Nav/NavMenu.js
 @@ -1,8 +1,8 @@
@@ -516,10 +516,10 @@ index a357f3947ddab6e382aa118d0874bf06d4d4f892..6d44a3a76499d4397ae72b3b15e1795f
  }
  export declare function SearchPanel({ focused, setFocused }: SearchPanelProps): import("react").JSX.Element | null;
 diff --git a/dist/theme/components/Search/SearchPanel.js b/dist/theme/components/Search/SearchPanel.js
-index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..815f6dfff22d5473a7e1932dc555ead9e47140fa 100644
+index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..0f9c41f01d7edd0699c661089debf06177353071 100644
 --- a/dist/theme/components/Search/SearchPanel.js
 +++ b/dist/theme/components/Search/SearchPanel.js
-@@ -1,19 +1,27 @@
+@@ -1,28 +1,40 @@
  import { Fragment, jsx, jsxs } from "react/jsx-runtime";
  import { Head, useI18n, useSearchHooks } from "@rspress/core/runtime";
  import { IconClose, IconSearch, SvgWrapper, Tab, Tabs, useLinkNavigate } from "@rspress/core/theme";
@@ -552,9 +552,11 @@ index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..815f6dfff22d5473a7e1932dc555ead9
 +    event.preventDefault();
 +    controls[nextIndex]?.focus();
  };
++const resultIdPrefix = 'rp-search-result-';
++const resultsId = 'rp-search-results';
  const normalizeSuggestions = (suggestions)=>suggestions.reduce((groups, item)=>{
          const group = item.title;
-@@ -21,8 +29,10 @@ const normalizeSuggestions = (suggestions)=>suggestions.reduce((groups, item)=>{
+         if (!groups.has(group)) groups.set(group, []);
          groups.get(group).push(item);
          return groups;
      }, new Map());
@@ -566,7 +568,7 @@ index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..815f6dfff22d5473a7e1932dc555ead9
      const searchResultRef = useRef(null);
      const searchResultTabRef = useRef(null);
      const mousePositionRef = useRef({
-@@ -51,72 +61,76 @@ function SearchPanel({ focused, setFocused }) {
+@@ -51,72 +63,80 @@ function SearchPanel({ focused, setFocused }) {
          focused,
          searchInputRef
      });
@@ -672,9 +674,13 @@ index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..815f6dfff22d5473a7e1932dc555ead9
 +        return ()=>document.removeEventListener('keydown', onKeyDown);
 +    }, [focused, opener, searchEnabled, setFocused, setCurrentSuggestionIndex, setResultTabIndex]);
 +    if (!searchEnabled) return null;
++    // Results are navigable only when they belong to the current query and tab.
++    // The same condition guards Enter, so the exposed active result is the one
++    // Enter opens; any other state clears aria-activedescendant.
++    const resultsNavigable = !!query && !isSearching && currentRenderType === RenderType.Default && currentSuggestions.length > 0 && 'inited' === initStatus;
++    const activeResultId = resultsNavigable && currentSuggestionIndex >= 0 && currentSuggestionIndex < currentSuggestions.length ? `${resultIdPrefix}${currentSuggestionIndex}` : void 0;
 +    const onInputKeyDown = (e)=>{
-+        if (e.nativeEvent.isComposing || !query || isSearching || query !== e.currentTarget.value ||
-+            currentRenderType !== RenderType.Default || !currentSuggestions.length || initStatus !== 'inited') return;
++        if (e.nativeEvent.isComposing || !resultsNavigable || query !== e.currentTarget.value) return;
 +        switch (e.key) {
 +            case 'ArrowDown':
 +            case 'ArrowUp': {
@@ -700,7 +706,15 @@ index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..815f6dfff22d5473a7e1932dc555ead9
      const renderSearchResult = (result)=>{
          if (1 === result.length) {
              const currentSearchResult = result[0].result;
-@@ -192,17 +206,31 @@ function SearchPanel({ focused, setFocused }) {
+@@ -160,6 +180,7 @@ function SearchPanel({ focused, setFocused }) {
+                             const suggestionIndex = accumulateIndex;
+                             return /*#__PURE__*/ jsx(SuggestItem, {
+                                 suggestion: suggestion,
++                                id: `${resultIdPrefix}${suggestionIndex}`,
+                                 isCurrent: suggestionIndex === currentSuggestionIndex,
+                                 setCurrentSuggestionIndex: (event)=>{
+                                     if (mousePositionRef.current.pageX === event.pageX && mousePositionRef.current.pageY === event.pageY) return;
+@@ -192,17 +213,31 @@ function SearchPanel({ focused, setFocused }) {
                      href: searchIndexURL
                  })
              }),
@@ -739,7 +753,7 @@ index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..815f6dfff22d5473a7e1932dc555ead9
                      children: [
                          /*#__PURE__*/ jsxs("div", {
                              className: "rp-search-panel__header",
-@@ -210,7 +238,8 @@ function SearchPanel({ focused, setFocused }) {
+@@ -210,7 +245,8 @@ function SearchPanel({ focused, setFocused }) {
                                  /*#__PURE__*/ jsxs("div", {
                                      className: "rp-search-panel__input-form",
                                      children: [
@@ -749,12 +763,17 @@ index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..815f6dfff22d5473a7e1932dc555ead9
                                              children: /*#__PURE__*/ jsx(SvgWrapper, {
                                                  icon: IconSearch,
                                                  className: `rp-search-panel__search-icon${'initing' === initStatus || isSearching ? ' rp-search-panel__search-icon--loading' : ''}`
-@@ -220,43 +249,48 @@ function SearchPanel({ focused, setFocused }) {
+@@ -220,43 +256,54 @@ function SearchPanel({ focused, setFocused }) {
                                              className: "rp-search-panel__input",
                                              ref: searchInputRef,
                                              placeholder: t('searchPlaceholderText'),
 -                                            "aria-label": "SearchPanelInput",
 +                                            "aria-label": t('searchPlaceholderText'),
++                                            role: "combobox",
++                                            "aria-autocomplete": "list",
++                                            "aria-expanded": resultsNavigable,
++                                            "aria-controls": resultsNavigable ? resultsId : void 0,
++                                            "aria-activedescendant": activeResultId,
                                              autoComplete: "off",
 -                                            autoFocus: true,
                                              inputMode: "search",
@@ -815,9 +834,31 @@ index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..815f6dfff22d5473a7e1932dc555ead9
                          }),
 -                        (query || 'error' === initStatus) && ('inited' === initStatus || 'error' === initStatus) ? /*#__PURE__*/ jsx("div", {
 +                        !isSearching && (query || 'error' === initStatus) && ('inited' === initStatus || 'error' === initStatus) ? /*#__PURE__*/ jsx("div", {
++                            id: resultsId,
                              className: "rp-search-panel__results rp-scrollbar",
                              ref: searchResultRef,
                              children: 'error' === initStatus ? /*#__PURE__*/ jsxs("div", {
+diff --git a/dist/theme/components/Search/SuggestItem.js b/dist/theme/components/Search/SuggestItem.js
+index 91f27f8c35868ff275e1b687de8a4cf3ba9d2f21..193c31b1f6705278b7f5c2f694b0efee6ca2bed1 100644
+--- a/dist/theme/components/Search/SuggestItem.js
++++ b/dist/theme/components/Search/SuggestItem.js
+@@ -3,7 +3,7 @@ import { IconFile, IconHeader, IconJump, IconTitle, Link, SvgWrapper } from "@rs
+ import { useRef } from "react";
+ import "./SuggestItem.css";
+ import { getSlicedStrByByteLength } from "./logic/util.js";
+-function SuggestItem({ suggestion, closeSearch, isCurrent, setCurrentSuggestionIndex, scrollTo, onMouseMove }) {
++function SuggestItem({ id, suggestion, closeSearch, isCurrent, setCurrentSuggestionIndex, scrollTo, onMouseMove }) {
+     const ICON_MAP = {
+         title: IconTitle,
+         header: IconHeader,
+@@ -76,6 +76,7 @@ function SuggestItem({ suggestion, closeSearch, isCurrent, setCurrentSuggestionI
+         onMouseMove: onMouseMove,
+         ref: selfRef,
+         children: /*#__PURE__*/ jsx(Link, {
++            id: id,
+             href: suggestion.link,
+             className: "rp-suggest-item__link",
+             onClick: (e)=>{
 diff --git a/dist/theme/components/Search/index.js b/dist/theme/components/Search/index.js
 index 50f4473b1d2836a3b3f327b601af0d4f0a087f1e..ec77cdb72344001085038dc6a224253b06692a34 100644
 --- a/dist/theme/components/Search/index.js
