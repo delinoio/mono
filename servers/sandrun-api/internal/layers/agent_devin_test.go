@@ -1899,6 +1899,79 @@ func TestDevinOperatorMessageRetryEndsAtReleaseGrace(t *testing.T) {
 	}
 }
 
+// TestDevinOperatorMessageCutover covers the rollout of the claim column
+// operator_message_time (migration 00024). Older SandRun replicas post the
+// operator message without storing a confirmation, so the rollout drains them
+// before the stored time can deduplicate a retry.
+func TestDevinOperatorMessageCutover(t *testing.T) {
+	t.Parallel()
+	// A claim that predates the migration has a NULL time and no message yet.
+	// After the older instances have drained, the current replica posts the
+	// message once, a retryable release failure keeps the claim held, and
+	// every retry skips the stored message until the release succeeds.
+	t.Run("drained cutover shows one message", func(t *testing.T) {
+		t.Parallel()
+		const sid = "ses-message-cutover"
+		w := newDevinWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
+		// A 503 from the message call delivers nothing and stores nothing, which
+		// is the state of a claim row at the cutover.
+		req := expireWaitingDevinSession(t, w, sid, http.StatusServiceUnavailable)
+		ctx := t.Context()
+		cl, err := w.l.Agents.Claim(ctx, req.GetRequestId())
+		if err != nil || cl.OperatorMessageTime != nil {
+			t.Fatalf("claim %+v %v: want a held claim without a stored message time", cl, err)
+		}
+		w.devin.FailMessages(0)
+		w.devin.FailReleases(true)
+		for round := 1; round <= 3; round++ {
+			w.l.Agents.Poll(ctx)
+			w.assertClaim(t, req.GetRequestId(), agent.ClaimHeld)
+			if m := w.devin.Messages(sid); len(m) != 1 || !strings.Contains(m[0], "maximum queue wait") {
+				t.Fatalf("operator messages after retry round %d = %q, want one", round, m)
+			}
+		}
+		w.devin.FailReleases(false)
+		w.l.Agents.Poll(ctx)
+		w.assertClaim(t, req.GetRequestId(), agent.ClaimReleased)
+		if r := w.devin.Releases(sid); r != 1 {
+			t.Fatalf("releases = %d, want 1", r)
+		}
+		if m := w.devin.Messages(sid); len(m) != 1 {
+			t.Fatalf("operator messages after the release = %q, want one", m)
+		}
+	})
+	// An older replica that is still running posts the message and leaves the
+	// time NULL, as the stub below emulates by clearing the stored time. The
+	// current replica then cannot see the message. This pins the reason for the
+	// drain requirement of the rollout: it is not a supported cutover.
+	t.Run("undrained older writer is the unsupported case", func(t *testing.T) {
+		t.Parallel()
+		const sid = "ses-message-cutover-old"
+		w := newDevinWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
+		w.full()
+		w.devin.AddSession(sid, true)
+		req := w.requestBySource(t, sid)
+		w.devin.FailReleases(true)
+		w.env.Clock.Advance(2 * time.Hour)
+		w.waitRequest(t, req.GetRequestId(), sandrunv1.RequestState_REQUEST_STATE_EXPIRED)
+		eventually(t, "the first release attempt", func() bool { return w.devin.ReleaseAttempts(sid) >= 1 })
+		w.env.Stop()
+		ctx := t.Context()
+		if m := w.devin.Messages(sid); len(m) != 1 {
+			t.Fatalf("operator messages after the first release attempt = %q, want one", m)
+		}
+		// The older release path posts the message and stores nothing.
+		if _, err := w.env.DB.Pool.Exec(ctx, "UPDATE agent_claims SET operator_message_time = NULL WHERE request_id = $1", req.GetRequestId()); err != nil {
+			t.Fatalf("emulate the older writer: %v", err)
+		}
+		w.l.Agents.Poll(ctx)
+		w.assertClaim(t, req.GetRequestId(), agent.ClaimHeld)
+		if m := w.devin.Messages(sid); len(m) != 2 {
+			t.Fatalf("operator messages with an undrained older writer = %q, want the duplicate that the drain requirement prevents", m)
+		}
+	})
+}
+
 // TestDevinRecoversPendingStartAfterLeaseHandoff: the driver that sends the
 // Devin worker start loses its lease after OwnSand reports Started and before
 // the start outcome commits. The successor must attach to the reserved exec in
