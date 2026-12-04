@@ -233,3 +233,99 @@ func TestSyncReportsCleanupStatusOfUnchangedSync(t *testing.T) { //nolint:parall
 		}
 	})
 }
+
+// reportInspectedDigest makes the inspect command report every listed path as
+// a regular file with digest, as a case-insensitive guest volume does for a
+// spelling that resolves to a tracked file.
+func reportInspectedDigest(t *testing.T, digest string) {
+	t.Helper()
+	overrideScript(t, opInspect, fmt.Sprintf(`set -e
+: > "$SANDRUN_SYNC_INSPECT_RESULT"
+n=$(tr -cd '\000' < "$SANDRUN_SYNC_INSPECT_LIST" | wc -c)
+i=0
+while [ "$i" -lt "$n" ]; do
+  printf "file %s\n" >> "$SANDRUN_SYNC_INSPECT_RESULT"
+  i=$((i + 1))
+done`, digest))
+}
+
+func TestSyncDropsCreatedEvidenceOfTrackedAlias(t *testing.T) { //nolint:paralleltest // Not parallel: replaces a guest script.
+	const contents = "alpha"
+	for _, tc := range []struct {
+		name       string
+		os         sandrunv1.GuestOs
+		recorded   string
+		inspected  string // digest the stubbed inspect reports; empty keeps the real command
+		wantDelete int
+		wantFile   bool // the tracked file stays in the guest
+	}{
+		{name: "macos alias", os: sandrunv1.GuestOs_GUEST_OS_MACOS, recorded: "A.txt", inspected: digestOf(contents), wantFile: true},
+		{name: "macos normalization alias", os: sandrunv1.GuestOs_GUEST_OS_MACOS, recorded: "café.txt", inspected: digestOf(contents), wantFile: true},
+		{name: "exact spelling", os: sandrunv1.GuestOs_GUEST_OS_MACOS, recorded: "a.txt", inspected: digestOf(contents), wantFile: true},
+		{name: "digest mismatch", os: sandrunv1.GuestOs_GUEST_OS_MACOS, recorded: "A.txt", inspected: digestOf("other"), wantFile: true},
+		{name: "linux distinct file", os: sandrunv1.GuestOs_GUEST_OS_LINUX, recorded: "A.txt", wantDelete: 1, wantFile: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			needPOSIX(t)
+			c, srv, org := newTestClient(t, "")
+			ds := newSession(t, c, srv, org, tc.os)
+			tracked := "a.txt"
+			if tc.recorded == "café.txt" {
+				tracked = "café.txt"
+			}
+			dir := newRepo(t, map[string]string{tracked: contents}, nil, "")
+			params := SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: dir}
+			if _, err := c.Sync(t.Context(), params); err != nil {
+				t.Fatal(err)
+			}
+			ws := ds.GetWorkspacePath()
+			if tc.os == sandrunv1.GuestOs_GUEST_OS_LINUX {
+				// A case-sensitive guest holds a distinct file with the recorded
+				// digest. The fake guest is the host filesystem, so on a
+				// case-insensitive host (macOS, Windows) a case-only spelling
+				// would be the tracked file itself; use a different name there.
+				if sameFile(t, filepath.Join(ws, "a.txt"), filepath.Join(ws, "A.txt")) {
+					tc.recorded = "b.txt"
+				}
+				if err := os.WriteFile(filepath.Join(ws, tc.recorded), []byte(contents), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			record := createdRecord{}
+			record.add(tc.recorded, digestOf(contents))
+			if err := os.WriteFile(ws+createdFilesSuffix, record.encode(), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if tc.inspected != "" {
+				reportInspectedDigest(t, tc.inspected)
+			}
+			res, err := c.Sync(t.Context(), params)
+			if err != nil || res.Deleted != tc.wantDelete || res.Uploaded != 0 || len(res.Warnings) != 0 {
+				t.Fatalf("sync = %+v, %v, want %d deletions", res, err, tc.wantDelete)
+			}
+			if got := readGuest(t, ds, tracked); got != contents {
+				t.Fatalf("tracked file = %q, want %q", got, contents)
+			}
+			if _, err := os.Lstat(ws + createdFilesSuffix); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("created-file record stat error = %v, want not exist", err)
+			}
+			if tc.wantDelete == 1 {
+				if _, err := os.Lstat(filepath.Join(ws, tc.recorded)); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("distinct file stat error = %v, want not exist", err)
+				}
+			}
+		})
+	}
+}
+
+// sameFile reports whether two spellings resolve to one existing file, which
+// is how a case-insensitive host filesystem treats a case-only difference.
+func sameFile(t *testing.T, a, b string) bool {
+	t.Helper()
+	ia, err := os.Stat(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ib, err := os.Stat(b)
+	return err == nil && os.SameFile(ia, ib)
+}

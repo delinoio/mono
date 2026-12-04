@@ -297,7 +297,10 @@ func (c *Client) reconcileCreated(ctx context.Context, s *sandrunv1.DevSession, 
 		retained = createdRecord{}
 	}
 	for rel := range retained {
-		if _, tracked := cur.Files[rel]; tracked || underSkipped(local.skipped, rel) {
+		// Compare by the guest path key: on a case-insensitive guest volume a
+		// differently spelled record names the tracked file itself, and the
+		// manifest already owns it.
+		if trackedKeys[key(rel)] || underSkipped(local.skipped, rel) {
 			delete(retained, rel)
 		}
 	}
