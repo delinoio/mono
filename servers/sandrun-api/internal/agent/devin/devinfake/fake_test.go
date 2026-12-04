@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -437,5 +439,103 @@ func TestGatedWatchReleaseStillStreamsFirstEvent(t *testing.T) {
 	}
 	if string(buf) != "data:" {
 		t.Fatalf("first bytes = %q, want data event", buf)
+	}
+}
+
+// TestGatedWatchKeepsEveryAnnouncedEventInOrder holds a watch at its gate,
+// announces more events than the old 64-slot live queue held, and checks that
+// the watch delivers all of them in order, followed by a final marker, once
+// the gate opens. It then checks that EndStreams still ends the handler.
+func TestGatedWatchKeepsEveryAnnouncedEventInOrder(t *testing.T) {
+	t.Parallel()
+
+	const announced = 200 // more than the 64 events a bounded live queue held
+
+	fake := New(t, "token", "outpost")
+	ready := make(chan struct{})
+	fake.GateNextWatch(ready)
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, fake.Server.URL+"/opbeta/outposts/devins?watch=true", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer token")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if fake.Streams() != 1 {
+		t.Fatalf("Streams() = %d, want 1", fake.Streams())
+	}
+
+	want := make([]string, 0, announced+1)
+	for i := range announced {
+		sid := "ses-" + strconv.Itoa(i)
+		want = append(want, sid)
+		fake.AddSession(sid, true)
+	}
+	const marker = "ses-marker"
+	want = append(want, marker)
+	fake.AddSession(marker, true)
+	close(ready)
+
+	type result struct {
+		got []string
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		var got []string
+		scanner := bufio.NewScanner(resp.Body)
+		for scanner.Scan() {
+			payload, ok := strings.CutPrefix(scanner.Text(), "data: ")
+			if !ok {
+				continue
+			}
+			var event struct {
+				Object struct {
+					Metadata struct {
+						SessionID string `json:"session_id"`
+					} `json:"metadata"`
+				} `json:"object"`
+			}
+			if err := json.Unmarshal([]byte(payload), &event); err != nil {
+				done <- result{got: got, err: err}
+				return
+			}
+			got = append(got, event.Object.Metadata.SessionID)
+			if event.Object.Metadata.SessionID == marker {
+				break
+			}
+		}
+		done <- result{got: got, err: scanner.Err()}
+	}()
+	select {
+	case res := <-done:
+		if res.err != nil {
+			t.Fatalf("read watch events: %v", res.err)
+		}
+		if !slices.Equal(res.got, want) {
+			t.Fatalf("watch delivered %d events, want %d in order ending with %q; got %v", len(res.got), len(want), marker, res.got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("watch did not deliver every announced event and the marker")
+	}
+
+	// EndStreams still ends the handler after a large backlog.
+	fake.EndStreams()
+	ended := make(chan error, 1)
+	go func() {
+		_, err := io.Copy(io.Discard, resp.Body)
+		ended <- err
+	}()
+	select {
+	case err := <-ended:
+		if err != nil {
+			t.Fatalf("read watch body after EndStreams: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("watch stayed open after EndStreams")
 	}
 }

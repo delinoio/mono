@@ -70,11 +70,32 @@ type loggedEvent struct {
 	msg string
 }
 
-// stream is one open watch: ch carries its events, and stop is closed when
-// the fake ends the watch, so a handler that waits at a gate can return.
+// stream is one open watch. Its events wait in queue, which has no size limit
+// so that a watch held at a gate still receives every announced event in
+// order once the gate opens (a bounded queue would drop the overflow while the
+// watch stays open). wake signals the handler that queue or closed changed.
+// stop is closed when the fake ends the watch, so a handler that waits at a
+// gate can return. The fake's mu guards queue and closed.
 type stream struct {
-	ch   chan string
-	stop chan struct{}
+	queue  []string
+	closed bool
+	wake   chan struct{}
+	stop   chan struct{}
+}
+
+// pushLocked adds a live event to the stream's queue and wakes its handler.
+func (st *stream) pushLocked(msg string) {
+	st.queue = append(st.queue, msg)
+	st.signal()
+}
+
+// signal wakes the handler without blocking; one pending wake-up is enough
+// because the handler drains the whole queue on each pass.
+func (st *stream) signal() {
+	select {
+	case st.wake <- struct{}{}:
+	default:
+	}
 }
 
 type entry struct {
@@ -303,8 +324,7 @@ func (f *Fake) watch(w http.ResponseWriter, r *http.Request) {
 		f.recordFailedWatch()
 		return
 	}
-	st := &stream{ch: make(chan string, 64), stop: make(chan struct{})}
-	ch := st.ch
+	st := &stream{wake: make(chan struct{}, 1), stop: make(chan struct{})}
 	cursor := r.URL.Query().Get("cursor")
 	f.watchCursors = append(f.watchCursors, cursor)
 	id := f.nextID
@@ -343,17 +363,25 @@ func (f *Fake) watch(w http.ResponseWriter, r *http.Request) {
 		fl.Flush()
 	}
 	for {
+		// Drain every queued event before looking at the end of the stream, so
+		// that events announced before EndStreams still reach the client.
+		f.mu.Lock()
+		msgs, closed := st.queue, st.closed
+		st.queue = nil
+		f.mu.Unlock()
+		for _, msg := range msgs {
+			fmt.Fprint(w, msg)
+		}
+		if fl != nil && len(msgs) > 0 {
+			fl.Flush()
+		}
+		if closed {
+			return
+		}
 		select {
 		case <-r.Context().Done():
 			return
-		case msg, ok := <-ch:
-			if !ok {
-				return
-			}
-			fmt.Fprint(w, msg)
-			if fl != nil {
-				fl.Flush()
-			}
+		case <-st.wake:
 		}
 	}
 }
@@ -393,10 +421,7 @@ func (f *Fake) broadcastLocked(typ string, e *entry) {
 	msg := fmt.Sprintf("data: %s\n\n", b)
 	f.eventLog = append(f.eventLog, loggedEvent{seq: f.seq, msg: msg})
 	for _, st := range f.streams {
-		select {
-		case st.ch <- msg:
-		default:
-		}
+		st.pushLocked(msg)
 	}
 }
 
@@ -501,7 +526,8 @@ func (f *Fake) EndStreams() {
 
 func (f *Fake) endStreamsLocked() {
 	for id, st := range f.streams {
-		close(st.ch)
+		st.closed = true
+		st.signal()
 		close(st.stop)
 		delete(f.streams, id)
 	}
