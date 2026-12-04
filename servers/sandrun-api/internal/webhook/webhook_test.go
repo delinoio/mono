@@ -57,14 +57,52 @@ func TestRecordAndRetention(t *testing.T) {
 	if err != nil || n != 2 {
 		t.Fatalf("retention deleted %d, %v", n, err)
 	}
-	if seen, _ := webhook.Seen(ctx, d.Pool, webhook.SenderGitHub, "d2"); !seen {
+	// Check each lookup error before the presence, so a failed lookup is not
+	// read as an absent delivery.
+	recent, err := webhook.Seen(ctx, d.Pool, webhook.SenderGitHub, "d2")
+	if err != nil {
+		t.Fatalf("look up the recent delivery: %v", err)
+	}
+	if !recent {
 		t.Fatal("a recent delivery was deleted")
 	}
-	if seen, _ := webhook.Seen(ctx, d.Pool, webhook.SenderGitHub, "d1"); seen {
+	expired, err := webhook.Seen(ctx, d.Pool, webhook.SenderGitHub, "d1")
+	if err != nil {
+		t.Fatalf("look up the expired delivery: %v", err)
+	}
+	if expired {
 		t.Fatal("an old delivery was kept")
 	}
 	if webhook.SenderGitHub.Label() != "github" || webhook.SenderOpenAI.Label() != "openai" {
 		t.Fatal("labels")
+	}
+}
+
+// TestSeenReportsLookupError is the control for TestRecordAndRetention: a
+// lookup that fails must return an error and not an absent delivery. Without
+// it, the absence assertion of the retention test could pass on a failed
+// lookup.
+func TestSeenReportsLookupError(t *testing.T) {
+	d := dbtest.New(t)
+	ctx := context.Background()
+	if _, err := webhook.Record(ctx, d.Pool, webhook.SenderGitHub, "present", time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	// The delivery is recorded, so the lookup works with a live context.
+	if seen, err := webhook.Seen(ctx, d.Pool, webhook.SenderGitHub, "present"); err != nil || !seen {
+		t.Fatalf("seen = %v, %v; want true, nil", seen, err)
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	seen, err := webhook.Seen(canceled, d.Pool, webhook.SenderGitHub, "present")
+	if err == nil {
+		t.Fatalf("a lookup with a canceled context returned seen = %v and no error", seen)
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("lookup error = %v, want context.Canceled", err)
+	}
+	if seen {
+		t.Fatal("a failed lookup reported a present delivery")
 	}
 }
 
