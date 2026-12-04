@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -482,7 +481,7 @@ func TestServeDrainsActiveScrape(t *testing.T) {
 					t.Fatal(err)
 				}
 				var byteRead [1]byte
-				if n, err := conn.Read(byteRead[:]); n != 0 || (!errors.Is(err, io.EOF) && !errors.Is(err, syscall.ECONNRESET)) {
+				if n, err := conn.Read(byteRead[:]); n != 0 || (!errors.Is(err, io.EOF) && !isConnReset(err)) {
 					t.Fatalf("scrape read after Serve returned = (%d, %v), want EOF or connection reset", n, err)
 				}
 				return
