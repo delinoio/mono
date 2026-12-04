@@ -100,7 +100,7 @@ func TestUppercaseIDsInDeletionCleanupPrefixes(t *testing.T) {
 // lowercase identifiers, and that malformed identifiers stay invalid.
 func TestUppercaseIDsInSandboxRPCs(t *testing.T) {
 	t.Parallel()
-	env := testenv.New(t)
+	env := longCommandWaitEnv(t)
 	ctx := context.Background()
 	org := env.NewOrg("alice")
 	dev, agent := setupAgent(t, env, org, nil)
@@ -172,14 +172,13 @@ func TestUppercaseIDsInSandboxRPCs(t *testing.T) {
 	}
 	// The wait of DeleteSandbox subscribes under the lowercase ID that the
 	// state report notifies; a waiter under another spelling would only wake
-	// at the one-second poll.
-	start := time.Now()
-	deleted, err := c.Sandbox.DeleteSandbox(ctx, connect.NewRequest(&ownsandv1.DeleteSandboxRequest{OrganizationId: o, SandboxId: s}))
+	// at the fallback poll, which longCommandWaitEnv sets to a minute, so the
+	// call returns within the bound only when the notification wakes it.
+	deleteCtx, cancelDelete := context.WithTimeout(ctx, wakeWaitBound)
+	defer cancelDelete()
+	deleted, err := c.Sandbox.DeleteSandbox(deleteCtx, connect.NewRequest(&ownsandv1.DeleteSandboxRequest{OrganizationId: o, SandboxId: s}))
 	if err != nil || deleted.Msg.GetSandbox().GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
 		t.Fatalf("delete: %v %v", deleted, err)
-	}
-	if elapsed := time.Since(start); elapsed >= 800*time.Millisecond {
-		t.Fatalf("delete woke after %v, which is the poll interval, not the notification", elapsed)
 	}
 	var upperTargets int
 	if err := env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM audit_events WHERE organization_id = $1 AND target_id <> lower(target_id)", org.ID).Scan(&upperTargets); err != nil {
@@ -367,42 +366,48 @@ func TestUppercaseIDsOnRelay(t *testing.T) {
 	}
 }
 
-// watcherWakeBound is the longest wait that still proves the in-process
-// watcher woke a waiting RPC. The wait falls back to a one second poll, so a
-// wake that needs the poll is slower than this bound.
-const watcherWakeBound = 800 * time.Millisecond
+// wakeWaitBound is how long a woken DeleteSandbox may take to return. The
+// test environment sets the fallback poll to a minute, so a call that returns
+// within this bound was ended by the in-process watcher notification, not by
+// the poll.
+const wakeWaitBound = 10 * time.Second
 
 // deleteWaiter is a DeleteSandbox call that waits for the agent.
 type deleteWaiter struct {
-	done    chan struct{}
-	resp    *connect.Response[ownsandv1.DeleteSandboxResponse]
-	err     error
-	started time.Time
-	elapsed time.Duration
+	done chan struct{}
+	resp *connect.Response[ownsandv1.DeleteSandboxResponse]
+	err  error
 }
 
-// startDeleteWaiter calls DeleteSandbox and returns once the call waits on its
-// watcher. The call returns when the watcher wakes it, the command wait ends
-// or the one second poll finds the terminal state.
+// startDeleteWaiter calls DeleteSandbox and returns once the call completed
+// its first nonterminal read and waits on its watcher. The call returns when
+// the watcher wakes it, the command wait ends or the fallback poll finds the
+// terminal state; longCommandWaitEnv makes the poll far longer than any
+// wake bound, so a missing notification fails the test.
 func startDeleteWaiter(t *testing.T, env *testenv.Env, org *testenv.Org, sandboxID string) *deleteWaiter {
 	t.Helper()
+	read := make(chan struct{})
+	var once sync.Once
+	env.App.Service.SetAfterSandboxWaitReadForTest(func(context.Context, string) { once.Do(func() { close(read) }) })
+	t.Cleanup(func() { env.App.Service.SetAfterSandboxWaitReadForTest(nil) })
 	w := &deleteWaiter{done: make(chan struct{})}
 	go func() {
 		defer close(w.done)
 		w.resp, w.err = org.OwnerClient.Sandbox.DeleteSandbox(context.Background(), connect.NewRequest(&ownsandv1.DeleteSandboxRequest{OrganizationId: org.ID, SandboxId: sandboxID}))
 	}()
+	select {
+	case <-read:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the delete waiter did not finish its first read")
+	}
 	testenv.Eventually(t, "delete waiter registered", func() bool { return env.App.Service.WatcherCount() == 1 })
-	// The poll ticker started with the waiter, so measure from here.
-	w.started = time.Now()
 	return w
 }
 
-// wait returns whether the call returned within the bound and records how
-// long the call took.
+// wait returns whether the call returned within the bound.
 func (w *deleteWaiter) wait(bound time.Duration) bool {
 	select {
 	case <-w.done:
-		w.elapsed = time.Since(w.started)
 		return true
 	case <-time.After(bound):
 		return false
@@ -411,7 +416,7 @@ func (w *deleteWaiter) wait(bound time.Duration) bool {
 
 func longCommandWaitEnv(t *testing.T) *testenv.Env {
 	t.Helper()
-	timing := api.Timing{HeartbeatTimeout: 45 * time.Second, CommandWait: 20 * time.Second, EventPoll: 50 * time.Millisecond, OfflineSweep: time.Hour, CleanupPoll: time.Hour, ImportWait: time.Second}
+	timing := api.Timing{HeartbeatTimeout: 45 * time.Second, CommandWait: 20 * time.Second, EventPoll: 50 * time.Millisecond, OfflineSweep: time.Hour, CleanupPoll: time.Hour, ImportWait: time.Second, SandboxWaitPoll: time.Minute}
 	return testenv.New(t, func(o *app.Options) { o.Timing = &timing })
 }
 
@@ -425,7 +430,7 @@ func withUpperID(t *testing.T, e *ownsandv1.SandboxStateEntry) *ownsandv1.Sandbo
 
 // TestUppercaseSandboxIDInCommandResultWakesWaiter checks that a DeleteSandbox
 // waits on its watcher and that a command result whose sandbox_id is in
-// uppercase wakes it at once, not at the next one second poll. The watchers
+// uppercase wakes it at once, not at the fallback poll. The watchers
 // are keyed by the lowercase ID.
 func TestUppercaseSandboxIDInCommandResultWakesWaiter(t *testing.T) {
 	t.Parallel()
@@ -469,17 +474,100 @@ func TestUppercaseSandboxIDInCommandResultWakesWaiter(t *testing.T) {
 	})
 	w := startDeleteWaiter(t, env, org, id)
 	releaseCallback()
-	if !w.wait(5 * time.Second) {
+	if !w.wait(wakeWaitBound) {
 		t.Fatal("the delete did not return")
 	}
 	if w.err != nil {
 		t.Fatal(w.err)
 	}
-	if w.elapsed > watcherWakeBound {
-		t.Fatalf("the delete returned after %v; the watcher did not wake it", w.elapsed)
-	}
 	if sb := w.resp.Msg.GetSandbox(); sb.GetSandboxId() != id || sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
 		t.Fatalf("deleted = %v", sb)
+	}
+}
+
+// TestDeleteWaiterStaysWaitingWithoutNotification is the negative control of
+// the wake tests: with the long fallback poll and no notification, the waiter
+// does not return, so a wake test that returns proves a notification.
+func TestDeleteWaiterStaysWaitingWithoutNotification(t *testing.T) {
+	t.Parallel()
+	env := longCommandWaitEnv(t)
+	ctx := context.Background()
+	org := env.NewOrg("alice")
+	_, agent := setupAgent(t, env, org, nil)
+	c := org.OwnerClient
+	created, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(org.ID)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.Msg.GetSandbox().GetSandboxId()
+	waitState(t, c, org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+	agent.SetOnCommand(func(fa *testenv.FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
+		if cmd.GetDeleteSandbox() != nil {
+			return nil
+		}
+		return fa.DefaultAnswer(cmd)
+	})
+	w := startDeleteWaiter(t, env, org, id)
+	if w.wait(1500 * time.Millisecond) {
+		t.Fatalf("the delete returned without a notification: %v %v", w.resp, w.err)
+	}
+	// End the wait with a notification so the call does not outlive the test.
+	agent.SendUpdate(agent.SetSandbox(id, ownsandv1.SandboxState_SANDBOX_STATE_DELETED, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER))
+	if !w.wait(wakeWaitBound) {
+		t.Fatal("the delete did not return after the update")
+	}
+	if w.err != nil {
+		t.Fatal(w.err)
+	}
+}
+
+// TestSandboxUpdateBetweenReadAndWaitWakesWaiter checks that an update that
+// arrives after the waiter's nonterminal read and before it blocks is not
+// lost: the waiter subscribed before the read.
+func TestSandboxUpdateBetweenReadAndWaitWakesWaiter(t *testing.T) {
+	t.Parallel()
+	env := longCommandWaitEnv(t)
+	ctx := context.Background()
+	org := env.NewOrg("alice")
+	_, agent := setupAgent(t, env, org, nil)
+	c := org.OwnerClient
+	created, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(org.ID)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.Msg.GetSandbox().GetSandboxId()
+	waitState(t, c, org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+	agent.SetOnCommand(func(fa *testenv.FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
+		if cmd.GetDeleteSandbox() != nil {
+			return nil
+		}
+		return fa.DefaultAnswer(cmd)
+	})
+	// The hook runs after the first nonterminal read. It sends the terminal
+	// update and holds the waiter until the server acknowledged it, so the
+	// notification fires before the waiter blocks on its subscription.
+	var once sync.Once
+	env.App.Service.SetAfterSandboxWaitReadForTest(func(context.Context, string) {
+		once.Do(func() {
+			agent.SendUpdate(agent.SetSandbox(id, ownsandv1.SandboxState_SANDBOX_STATE_DELETED, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER))
+			agent.WaitFor("delayed update ack", func(e *ownsandv1.AgentEnvelope) bool {
+				return strings.EqualFold(e.GetStateAck().GetSandboxUpdate().GetSandboxId(), id)
+			})
+		})
+	})
+	t.Cleanup(func() { env.App.Service.SetAfterSandboxWaitReadForTest(nil) })
+	done := make(chan error, 1)
+	go func() {
+		_, err := org.OwnerClient.Sandbox.DeleteSandbox(ctx, connect.NewRequest(&ownsandv1.DeleteSandboxRequest{OrganizationId: org.ID, SandboxId: id}))
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(wakeWaitBound):
+		t.Fatal("the delete did not return; the update between the read and the wait was lost")
 	}
 }
 
@@ -510,14 +598,11 @@ func TestUppercaseSandboxIDInSandboxUpdateWakesWaiter(t *testing.T) {
 	w := startDeleteWaiter(t, env, org, id)
 	deleted := agent.SetSandbox(id, ownsandv1.SandboxState_SANDBOX_STATE_DELETED, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER)
 	agent.SendUpdate(withUpperID(t, deleted))
-	if !w.wait(5 * time.Second) {
+	if !w.wait(wakeWaitBound) {
 		t.Fatal("the delete did not return")
 	}
 	if w.err != nil {
 		t.Fatal(w.err)
-	}
-	if w.elapsed > watcherWakeBound {
-		t.Fatalf("the delete returned after %v; the watcher did not wake it", w.elapsed)
 	}
 	if sb := w.resp.Msg.GetSandbox(); sb.GetSandboxId() != id || sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
 		t.Fatalf("deleted = %v", sb)
@@ -592,7 +677,7 @@ func TestUppercaseStaleAndUnknownSandboxUpdatesKeepWaiter(t *testing.T) {
 		t.Fatalf("sandbox state while delete is pending = %v, want DELETING", st)
 	}
 	agent.SendUpdate(agent.SetSandbox(id, ownsandv1.SandboxState_SANDBOX_STATE_DELETED, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER))
-	if !w.wait(5 * time.Second) {
+	if !w.wait(wakeWaitBound) {
 		t.Fatal("the delete did not return")
 	}
 	if w.err != nil {
@@ -629,14 +714,11 @@ func TestLowercaseSandboxIDInSandboxUpdateWakesWaiter(t *testing.T) {
 	agent.SendUpdate(deleted)
 	// w.err and w.resp are written by the call goroutine before it closes
 	// w.done, so read them only after wait returned true.
-	if !w.wait(5 * time.Second) {
+	if !w.wait(wakeWaitBound) {
 		t.Fatal("the delete did not return within 5s; the watcher did not wake the waiter")
 	}
 	if w.err != nil {
 		t.Fatalf("the delete failed: %v", w.err)
-	}
-	if w.elapsed > watcherWakeBound {
-		t.Fatalf("the delete returned after %v; the watcher did not wake it", w.elapsed)
 	}
 }
 

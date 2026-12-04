@@ -270,6 +270,12 @@ type Timing struct {
 	// retry path, so one stalled lookup cannot hold back the other deletes
 	// and events.
 	DeleteLookupTimeout time.Duration
+	// SandboxWaitPoll is the fallback poll interval of the wait that
+	// PauseSandbox, ResumeSandbox and DeleteSandbox run for a terminal agent
+	// state (1 second); zero means the default. It backs up the in-process
+	// watcher notification, because other instances change sandboxes too.
+	// Tests set a long value so that only a notification can end the wait.
+	SandboxWaitPoll time.Duration
 }
 
 // DefaultDeleteLookupTimeout is the default of Timing.DeleteLookupTimeout.
@@ -281,6 +287,17 @@ func (s *Service) deleteLookupTimeout() time.Duration {
 		return s.Timing.DeleteLookupTimeout
 	}
 	return DefaultDeleteLookupTimeout
+}
+
+// DefaultSandboxWaitPoll is the default of Timing.SandboxWaitPoll.
+const DefaultSandboxWaitPoll = time.Second
+
+// sandboxWaitPoll returns the fallback poll interval of waitSandbox.
+func (s *Service) sandboxWaitPoll() time.Duration {
+	if s.Timing.SandboxWaitPoll > 0 {
+		return s.Timing.SandboxWaitPoll
+	}
+	return DefaultSandboxWaitPoll
 }
 
 // DefaultTiming returns the contract values.
