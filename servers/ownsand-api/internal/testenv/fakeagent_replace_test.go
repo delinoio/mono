@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,14 +21,20 @@ func TestChannelReadinessIgnoresReplacingChannel(t *testing.T) {
 	t.Parallel()
 	const device = "dev-1"
 	h := hub.New()
-	after := h.LastGeneration()
-	if ownChannel(h, device, after) != nil {
+	registered := watchRegistrations(h, device)
+	defer registered.stop()
+	if registered.first() != nil {
 		t.Fatal("a device without a channel reported an own channel")
+	}
+	// A channel of another device is never the own channel.
+	h.Register(context.Background(), "dev-other", "org-1")
+	if registered.first() != nil {
+		t.Fatal("the channel of another device became the own channel")
 	}
 
 	// Ordinary initial connect: pending until reconciled, then ready.
 	first := h.Register(context.Background(), device, "org-1")
-	if got := ownChannel(h, device, after); got != first {
+	if got := registered.first(); got != first {
 		t.Fatalf("own channel = %v, want the first registered channel", got)
 	}
 	if got := channelReadiness(h, device, first); got != channelPending {
@@ -54,6 +61,12 @@ func TestChannelReadinessIgnoresReplacingChannel(t *testing.T) {
 	// The live replacement must not make the displaced channel ready.
 	if got := channelReadiness(h, device, first); got != channelReplaced {
 		t.Fatalf("displaced channel while replacement is live = %v, want replaced", got)
+	}
+
+	// The own channel stays the first registered channel when replacements
+	// register later, so a replacement never takes its place.
+	if got := registered.first(); got != first {
+		t.Fatalf("own channel after a replacement = %v, want the first registered channel", got)
 	}
 
 	// Two consecutive replacements: the first pin stays replaced until, and
@@ -175,5 +188,71 @@ func TestFakeAgentCommandUsesHookSetAtReceipt(t *testing.T) {
 		if wait(retry).GetError() != nil {
 			t.Fatalf("iteration %d: the retry used the old hook, want the replacement", i)
 		}
+	}
+}
+
+// connectTB is the test handle of a fake agent whose failures a test records
+// instead of failing on: a failed check ends the calling goroutine, like a
+// test body, and cleanups still run on the real test.
+type connectTB struct {
+	*recordingTB
+	real testing.TB
+}
+
+func (b connectTB) Cleanup(fn func()) { b.real.Cleanup(fn) }
+func (b connectTB) Errorf(format string, args ...any) {
+	b.real.Errorf(format, args...)
+}
+
+// A Connect that a second agent of the same device replaced after the
+// acknowledgement and before the readiness check ends as replaced, and the
+// second agent is ready. The hold keeps the first Connect in that interval
+// deterministically.
+func TestConnectReplacedBeforeReadinessIsNotReady(t *testing.T) {
+	t.Parallel()
+	env := New(t)
+	org := env.NewOrg("alice")
+	dev := env.EnrollDevice(org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_AMD64)
+	h := env.App.Service.Hub
+
+	rec := &recordingTB{}
+	first := env.NewFakeAgentT(connectTB{recordingTB: rec, real: t}, dev)
+	reached, release := make(chan struct{}), make(chan struct{})
+	first.beforeReadiness = func() {
+		close(reached)
+		<-release
+	}
+	firstDone := make(chan struct{})
+	go func() {
+		defer close(firstDone)
+		first.Connect()
+	}()
+	select {
+	case <-reached:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the first Connect did not reach the readiness check")
+	}
+
+	// The second fake connection of the device reconciles and replaces the
+	// first channel while the first Connect is held.
+	second := env.NewFakeAgent(dev)
+	second.Connect()
+	live := h.Live(dev.ID)
+	if live == nil {
+		t.Fatal("the second connection is not live after its Connect")
+	}
+
+	close(release)
+	select {
+	case <-firstDone:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the first Connect did not end after release")
+	}
+	failures := rec.failures()
+	if len(failures) != 1 || !strings.Contains(failures[0], "channel replaced before ready") {
+		t.Fatalf("first Connect failures = %v, want %q", failures, "channel replaced before ready")
+	}
+	if got := h.Live(dev.ID); got != live {
+		t.Fatalf("live channel after the first Connect ended = %v, want the second connection's channel %v", got, live)
 	}
 }

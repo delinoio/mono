@@ -93,6 +93,11 @@ type FakeAgent struct {
 	// stalls holds the read stalls that are armed now, one per stream (see
 	// readStall).
 	stalls map[*readStall]struct{}
+	// beforeReadiness, when set, runs in Connect after the acknowledgement of
+	// the initial state report arrived and before Connect classifies its
+	// channel. It is a test-only synchronization point that lets a test change
+	// the device in that interval.
+	beforeReadiness func()
 	// stallAfter, when set, arms the read stall of the stream whose read loop
 	// received an envelope that it matches (see StallReadsAfter).
 	stallAfter func(*ownsandv1.AgentEnvelope) bool
@@ -143,16 +148,19 @@ func (e *Env) NewFakeAgentT(t testing.TB, d *Device) *FakeAgent {
 //
 // The wait is per connection, not per device: Connect returns only after
 // the server acknowledged this agent's own initial state report on its own
-// stream (matched by report sequence), pinned the channel that the hub
-// registered for it (the first channel of the device with a generation above
-// the last one before the channel opened), and that pinned channel is the
-// reconciled channel of the device. A device that already has a reconciled
-// channel, as in a replacement, therefore does not count as ready until the
-// replacement itself reconciled, and a different live channel that replaced
-// this one never makes it ready. The wait fails the test with "channel
-// replaced before ready" when the pinned channel is replaced or closes
-// first, and when the acknowledgement does not arrive within the bound of
-// WaitFor.
+// stream (matched by report sequence) and the channel that the hub registered
+// for this stream is the reconciled channel of the device. Connect identifies
+// that channel when the hub registers it, before the acknowledgement exists, so
+// a replacement that registers later cannot take its place: the registration
+// of the stream is the first channel of the device that the hub registers after
+// Connect started to watch (see watchRegistrations), and the opens of fake
+// agents of one device must not overlap. A device that already has a
+// reconciled channel, as in a replacement, therefore does not count as ready
+// until the replacement itself reconciled, and a different live channel that
+// replaced this one never makes it ready, whenever it registered. The wait
+// fails the test with "channel replaced before ready" when this agent's channel
+// is replaced or closes first, and when the acknowledgement does not arrive
+// within the bound of WaitFor.
 func (a *FakeAgent) Connect() {
 	a.T.Helper()
 	// OpenChannel waits for the lease only, because tests also use it to
@@ -160,9 +168,10 @@ func (a *FakeAgent) Connect() {
 	// Connect expects an admitted channel, so it waits for the baseline too.
 	a.Env.WaitForChannelAdmissionT(a.T)
 	h := a.Env.App.Service.Hub
-	// Channels of this device that the hub registers after this point are
-	// candidates for this connection's own channel.
-	after := h.LastGeneration()
+	// Watch before the stream opens, so the registration of this stream is
+	// recorded whatever happens to the device afterwards.
+	registered := watchRegistrations(h, a.Device.ID)
+	defer registered.stop()
 	a.OpenChannel()
 	a.mu.Lock()
 	from, seq := a.openMark, a.openSeq
@@ -171,16 +180,15 @@ func (a *FakeAgent) Connect() {
 		ack := e.GetStateAck().GetStateReport()
 		return ack != nil && ack.GetReportSequence() == seq
 	}, a.Closed())
+	if a.beforeReadiness != nil {
+		a.beforeReadiness()
+	}
 	// The acknowledgement came over this agent's own stream, so the hub
-	// registered its channel. Pin that channel: readiness is a property of
-	// it, not of whichever channel is live for the device later.
-	var pinned *hub.Conn
-	a.Eventually("this agent's channel to be registered", func() bool {
-		pinned = ownChannel(h, a.Device.ID, after)
-		return pinned != nil || isClosed(a.Closed())
-	})
+	// registered its channel before it. Readiness is a property of that
+	// channel, not of whichever channel is live for the device later.
+	pinned := registered.first()
 	if pinned == nil {
-		a.T.Fatalf("channel replaced before ready: the fake agent's channel closed before it was ready")
+		a.T.Fatalf("the hub registered no channel for device %s although the server acknowledged the state report of the fake agent", a.Device.ID)
 	}
 	a.Eventually("device online", func() bool {
 		switch channelReadiness(h, a.Device.ID, pinned) {
@@ -209,14 +217,43 @@ const (
 	channelReplaced
 )
 
-// ownChannel returns the current channel of the device when the hub
-// registered it after generation after, or nil.
-func ownChannel(h *hub.Hub, deviceID string, after uint64) *hub.Conn {
-	if c := h.Get(deviceID); c != nil && c.Generation > after {
-		return c
-	}
-	return nil
+// registrations records the channels that the hub registers for one device
+// from the moment of watchRegistrations.
+type registrations struct {
+	remove func()
+	mu     sync.Mutex
+	conns  []*hub.Conn
 }
+
+// watchRegistrations starts to record the channels that h registers for the
+// device. Call stop when the record is no longer needed.
+func watchRegistrations(h *hub.Hub, deviceID string) *registrations {
+	r := &registrations{}
+	r.remove = h.OnRegister(func(c *hub.Conn) {
+		if c.DeviceID != deviceID {
+			return
+		}
+		r.mu.Lock()
+		r.conns = append(r.conns, c)
+		r.mu.Unlock()
+	})
+	return r
+}
+
+// first returns the first channel that the hub registered for the device since
+// the watch began, or nil. It stays the same channel when a replacement
+// registers later.
+func (r *registrations) first() *hub.Conn {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.conns) == 0 {
+		return nil
+	}
+	return r.conns[0]
+}
+
+// stop ends the record.
+func (r *registrations) stop() { r.remove() }
 
 // channelReadiness classifies pinned. A different live channel never makes
 // pinned ready: it replaces pinned.
