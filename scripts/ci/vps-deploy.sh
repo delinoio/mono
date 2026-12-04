@@ -391,6 +391,7 @@ main() {
     check_network_inventory alias "$network" "$upstream" "${old[@]}"
   fi
   local sandrun_kind="" sandrun_status="" sandrun_cancel=""
+  local -a sandrun_probes=()
   if [[ "$service" == sandrun-api ]]; then
     (( ${#publish[@]} == 0 )) || fail "SandRun rollback requires an HTTP-only deployment."
     local sandrun_kind_status=0
@@ -400,6 +401,18 @@ main() {
     elif (( sandrun_kind_status != 0 )); then
       fail "SandRun target $image has no verified OwnSand removal capability; the route was not changed."
     fi
+    # A target without durable Cursor start reservations or surplus claim
+    # recovery would lose state that the database retains. Name the probes it
+    # needs before anything starts, because a legacy image cannot run them.
+    local sandrun_probe_list
+    sandrun_probe_list="$(sandrun_pending_probes "$image")" ||
+      fail "could not read the SandRun capability labels of $image; the route was not changed."
+    local sandrun_probe_name
+    while IFS= read -r sandrun_probe_name; do
+      if [[ -n "$sandrun_probe_name" ]]; then
+        sandrun_probes+=("$sandrun_probe_name")
+      fi
+    done <<< "$sandrun_probe_list"
   fi
   if [[ -n "$clean_host_drain" ]] && (( ${#old[@]} > 0 )); then
     fail "$env_file does not exist, but $service has containers. Create it with the service configuration, or run the drain with an env snapshot."
@@ -448,13 +461,47 @@ main() {
   trap 'interrupted INT "$new" "$replacement_stop_timeout" "${stopped[@]}"' INT
   trap 'interrupted HUP "$new" "$replacement_stop_timeout" "${stopped[@]}"' HUP
   if (( ${#publish[@]} == 0 )); then
-    echo "Start $new as $upstream"
-    # A failed `docker run` can leave a created container that did not start
-    # (for example an OCI runtime or entrypoint error). `set -e` would end the
-    # script before any cleanup, so the call is an `if` operand.
-    if ! docker run --detach "${create[@]}" > /dev/null; then
-      discard_replacement "$new" "$replacement_stop_timeout"
-      fail "$new did not start; $previous_serving."
+    if (( ${#sandrun_probes[@]} > 0 )); then
+      # The target lacks a capability that retained database state may need.
+      # Create it without starting it, so that its database settings can be
+      # compared with a running guard-capable container, which then probes the
+      # state. A rejected target never runs.
+      echo "Create $new as $upstream"
+      if ! docker create "${create[@]}" > /dev/null; then
+        discard_replacement "$new" "$replacement_stop_timeout"
+        fail "$new was not created; $previous_serving."
+      fi
+      local pending_driver="" pending_probe pending_result pending_failure=""
+      if ! pending_driver="$(sandrun_rollback_driver "$sandrun_kind" "$new" "${old[@]}")"; then
+        discard_replacement "$new" "$replacement_stop_timeout"
+        fail "could not verify a running SandRun rollback guard, matching database settings and, for a pre-lease image, disabled legacy recovery; $previous_serving."
+      fi
+      for pending_probe in "${sandrun_probes[@]}"; do
+        pending_result=""
+        pending_result="$(sandrun_guard "$pending_driver" "$pending_probe")" || true
+        if [[ "$pending_result" != clear ]]; then
+          pending_failure="$(sandrun_pending_failure "$pending_probe" "$image" "$pending_result")"
+          break
+        fi
+      done
+      if [[ -n "$pending_failure" ]]; then
+        discard_replacement "$new" "$replacement_stop_timeout"
+        fail "$pending_failure. The route was not changed and $previous_serving."
+      fi
+      echo "Start $new"
+      if ! docker start "$new" > /dev/null; then
+        discard_replacement "$new" "$replacement_stop_timeout"
+        fail "$new did not start; $previous_serving."
+      fi
+    else
+      echo "Start $new as $upstream"
+      # A failed `docker run` can leave a created container that did not start
+      # (for example an OCI runtime or entrypoint error). `set -e` would end the
+      # script before any cleanup, so the call is an `if` operand.
+      if ! docker run --detach "${create[@]}" > /dev/null; then
+        discard_replacement "$new" "$replacement_stop_timeout"
+        fail "$new did not start; $previous_serving."
+      fi
     fi
     if ! wait_healthy "$new" "$network" "$port" "$health_timeout"; then
       discard_replacement "$new" "$replacement_stop_timeout"
@@ -668,6 +715,43 @@ sandrun_guard_image() {
 # the caller can report that cause.
 sandrun_cursor_start_image() {
   docker image inspect --format '{{index .Config.Labels "io.delino.sandrun.cursor-start"}}' "$1" 2>/dev/null
+}
+
+# The third immutable label proves that the build recovers a retained GitHub
+# surplus claim (migration 00016) instead of deleting the check that holds it.
+sandrun_surplus_claims_image() {
+  docker image inspect --format '{{index .Config.Labels "io.delino.sandrun.surplus-claims"}}' "$1" 2>/dev/null
+}
+
+# Print the rollback guard probes that a target needs, one per line: one for
+# each retained database state that the target cannot recover. A build without
+# durable Cursor start reservations ignores a saved exec ID, and a build
+# without surplus claim recovery deletes a check that retains a claim. Every
+# pre-guard (allowlisted) build lacks both labels. The probes run through a
+# running guard-capable container, because the target cannot run them.
+sandrun_pending_probes() {
+  local image="$1" cursor_start surplus_claims
+  cursor_start="$(sandrun_cursor_start_image "$image")" || return 1
+  surplus_claims="$(sandrun_surplus_claims_image "$image")" || return 1
+  if [[ "$cursor_start" != reservation-v1 ]]; then echo pending-cursor-start; fi
+  if [[ "$surplus_claims" != recovery-v1 ]]; then echo pending-surplus-claims; fi
+}
+
+# Describe a failed probe on stdout. "pending" proves retained state. Any other
+# result leaves the state unverified, which also rejects the target.
+sandrun_pending_failure() {
+  local probe="$1" image="$2" result="$3" state label
+  case "$probe" in
+    pending-cursor-start)
+      state="a pending Cursor program start" label="io.delino.sandrun.cursor-start=reservation-v1" ;;
+    *)
+      state="a retained GitHub surplus claim" label="io.delino.sandrun.surplus-claims=recovery-v1" ;;
+  esac
+  if [[ "$result" == pending ]]; then
+    echo "SandRun target $image cannot recover $state (it lacks $label), and the database still holds one"
+  else
+    echo "SandRun could not verify in the target database whether $state exists, and $image lacks $label"
+  fi
 }
 
 sandrun_image_kind() {
