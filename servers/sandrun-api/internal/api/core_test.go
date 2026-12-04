@@ -58,17 +58,29 @@ func TestOrganizationLifecycleAndPagination(t *testing.T) {
 		ids = append(ids, o.GetOrganizationId())
 	}
 	var listed []string
+	var pageSizes []int
+	var pageHasToken []bool
 	if err := walkPages("ListOrganizations", 3, func(token string) (string, error) {
 		resp, err := alice.Organization.ListOrganizations(ctx, connect.NewRequest(&sandrunv1.ListOrganizationsRequest{PageSize: 2, PageToken: token}))
 		if err != nil {
 			return "", err
 		}
+		pageSizes = append(pageSizes, len(resp.Msg.GetOrganizations()))
+		pageHasToken = append(pageHasToken, resp.Msg.GetNextPageToken() != "")
 		for _, o := range resp.Msg.GetOrganizations() {
 			listed = append(listed, o.GetOrganizationId())
 		}
 		return resp.Msg.GetNextPageToken(), nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+	// Five organizations at page size 2 must arrive as pages of 2, 2 and 1; only
+	// the first two pages carry a continuation token.
+	if want := []int{2, 2, 1}; !slices.Equal(pageSizes, want) {
+		t.Fatalf("page sizes %v, want %v", pageSizes, want)
+	}
+	if want := []bool{true, true, false}; !slices.Equal(pageHasToken, want) {
+		t.Fatalf("pages with a continuation token %v, want %v", pageHasToken, want)
 	}
 	if strings.Join(listed, ",") != strings.Join(ids, ",") {
 		t.Fatalf("listed %v, want %v", listed, ids)
