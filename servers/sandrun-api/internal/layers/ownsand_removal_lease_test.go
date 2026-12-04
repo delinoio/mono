@@ -710,3 +710,70 @@ func (w *removalLeaseWorld) checkRemoved(t *testing.T) {
 		t.Fatalf("teardown left a link or sandbox: link %q, sandboxes %d", id, w.fake.Active(w.osOrg))
 	}
 }
+
+// TestOwnSandRemovalCheckLogsLostLink covers the finalization check when the
+// link a claim covered is gone or replaced. Only a claim that covered a link
+// has lost it; a claim made without a link keeps its earlier silence.
+func TestOwnSandRemovalCheckLogsLostLink(t *testing.T) {
+	t.Parallel()
+	w := newRemovalLeaseWorld(t, time.Minute, false)
+	ctx := t.Context()
+	lostLogs := func() int {
+		n := 0
+		for line := range strings.Lines(w.env.Logs.String()) {
+			if strings.Contains(line, "ownsand_link_removal_claim_lost") && strings.Contains(line, w.org.ID) {
+				n++
+			}
+		}
+		return n
+	}
+	check := func(claim link.RemovalClaim) error {
+		return w.env.DB.InTx(ctx, func(tx pgx.Tx) error {
+			if err := api.LockOrganization(ctx, tx, w.org.ID); err != nil {
+				return err
+			}
+			return w.l.Links.CheckRemoval(ctx, tx, claim)
+		})
+	}
+	deleteLink := func() {
+		t.Helper()
+		if _, err := w.env.DB.Pool.Exec(ctx, "DELETE FROM ownsand_links WHERE organization_id = $1", w.org.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	claim, err := w.l.Links.ClaimRemoval(ctx, w.org.ID, nil)
+	if err != nil || !claim.HasLink() {
+		t.Fatalf("claim the link: %v", err)
+	}
+	deleteLink()
+	wantCode(t, "missing link", check(claim), connect.CodeFailedPrecondition)
+	if got := lostLogs(); got != 1 {
+		t.Fatalf("claim-lost logs after a missing link = %d, want 1", got)
+	}
+
+	if _, err := w.setLink(w.org.Admin, w.osOrg, ownsandKey('a')); err != nil {
+		t.Fatal(err)
+	}
+	wantCode(t, "replaced link", check(claim), connect.CodeFailedPrecondition)
+	if got := lostLogs(); got != 2 {
+		t.Fatalf("claim-lost logs after a replaced link = %d, want 2", got)
+	}
+
+	deleteLink()
+	noLink, err := w.l.Links.ClaimRemoval(ctx, w.org.ID, nil)
+	if err != nil || noLink.HasLink() {
+		t.Fatalf("claim without a link: %v", err)
+	}
+	if err := check(noLink); err != nil {
+		t.Fatalf("check with no link at claim time and none now: %v", err)
+	}
+	if _, err := w.setLink(w.org.Admin, w.osOrg, ownsandKey('a')); err != nil {
+		t.Fatal(err)
+	}
+	wantCode(t, "link created after a claim without a link", check(noLink), connect.CodeFailedPrecondition)
+	if got := lostLogs(); got != 2 {
+		t.Fatalf("claim-lost logs for a claim without a link = %d, want 2", got)
+	}
+	t.Log("A claim that covered a link logged the loss for a missing and a replaced link. A claim made without a link stayed silent.")
+}
