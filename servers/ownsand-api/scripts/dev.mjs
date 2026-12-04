@@ -336,11 +336,15 @@ function run(phase, command, args, env) {
     child.once("close", async (code, signal) => {
       forwardSignal = null;
       lifetimePipe?.destroy();
-      if (signal === "SIGKILL" && finishedBuildStatus !== undefined) {
-        // The supervisor killed its own group, which ended it too. Wait until
-        // every other member is gone before the build directory is removed.
+      if (superviseBuild && signal === "SIGKILL") {
+        // The build supervisor killed its own group, which ended it too. It
+        // does so after it reported the build status and was told to finish,
+        // and also when a stop request ended the build (the deadline or the
+        // exit of the direct child), when no status was reported. Either way,
+        // wait (bounded) until every other member is gone before the build
+        // directory is removed.
         await waitForGroupGone(child.pid);
-        resolvePromise(finishedBuildStatus);
+        resolvePromise(finishedBuildStatus ?? signalExitCode(signal));
       } else {
         resolvePromise(code ?? (signal ? signalExitCode(signal) : 1));
       }
