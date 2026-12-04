@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func testKey(t *testing.T) string {
@@ -333,5 +335,90 @@ func TestInvalid(t *testing.T) {
 		if strings.Contains(tc.value, "://") && strings.Contains(err.Error(), tc.value) {
 			t.Errorf("%s=%q: error contains the configured URL", tc.name, tc.value)
 		}
+	}
+}
+
+// databaseURLCases lists configured values whose padding must normalize the
+// same way for the server and for the rollback helper. The expected database
+// name is the one that pgx derives from the normalized URL.
+var databaseURLCases = []struct {
+	name, value, wantDatabase string
+}{
+	{"plain", "postgres://sandrun@db.example/sandrun", "sandrun"},
+	{"ASCII padding", " \t\r\n\v\fpostgres://sandrun@db.example/sandrun \n", "sandrun"},
+	{"percent-encoded space is kept", "postgres://sandrun@db.example/sandrun%20", "sandrun "},
+	{"trailing space after query is trimmed", "postgres://sandrun@db.example/?dbname=sandrun ", "sandrun"},
+	{"raw trailing non-breaking space in query", "postgres://sandrun@db.example/?dbname=sandrun ", "sandrun "},
+	{"percent-encoded trailing non-breaking space", "postgres://sandrun@db.example/?dbname=sandrun%C2%A0", "sandrun "},
+	{"leading non-breaking space is kept", " postgres://sandrun@db.example/sandrun", ""},
+	{"trailing ideographic space in query", "postgres://sandrun@db.example/?dbname=sandrun　", "sandrun　"},
+}
+
+func parsedDatabase(t *testing.T, url string) (string, bool) {
+	t.Helper()
+	cfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return "", false
+	}
+	return cfg.ConnConfig.Database, true
+}
+
+func TestDatabaseURLsNormalizeBothURLs(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range databaseURLCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			env := map[string]string{EnvDatabaseURL: tc.value, EnvDirectDatabaseURL: tc.value}
+			databaseURL, directURL := DatabaseURLs(lookup(env))
+			if databaseURL != directURL {
+				t.Fatalf("DatabaseURLs = %q and %q, want the same normalization for both", databaseURL, directURL)
+			}
+			if want := strings.Trim(tc.value, "\t\n\v\f\r "); databaseURL != want {
+				t.Fatalf("DatabaseURLs = %q, want only ASCII white space trimmed (%q)", databaseURL, want)
+			}
+			got, ok := parsedDatabase(t, databaseURL)
+			if tc.wantDatabase == "" {
+				if ok {
+					t.Fatalf("pgx accepted %q, want a parse error", databaseURL)
+				}
+				return
+			}
+			if !ok || got != tc.wantDatabase {
+				t.Fatalf("pgx database = %q (parsed %v), want %q", got, ok, tc.wantDatabase)
+			}
+		})
+	}
+}
+
+func TestDatabaseURLsMatchLoad(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range databaseURLCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			env := baseEnv(t)
+			env[EnvDatabaseURL] = tc.value
+			env[EnvDirectDatabaseURL] = tc.value
+			cfg, err := Load(lookup(env))
+			if err != nil {
+				t.Fatal(err)
+			}
+			databaseURL, directURL := DatabaseURLs(lookup(env))
+			if cfg.DatabaseURL != databaseURL || cfg.DirectDatabaseURL != directURL {
+				t.Fatalf("Load = %q and %q, DatabaseURLs = %q and %q", cfg.DatabaseURL, cfg.DirectDatabaseURL, databaseURL, directURL)
+			}
+		})
+	}
+}
+
+func TestDatabaseURLsUnsetAndBlank(t *testing.T) {
+	t.Parallel()
+
+	databaseURL, directURL := DatabaseURLs(lookup(map[string]string{EnvDirectDatabaseURL: " \t\r\n"}))
+	if databaseURL != "" || directURL != "" {
+		t.Fatalf("DatabaseURLs = %q and %q, want both empty", databaseURL, directURL)
 	}
 }

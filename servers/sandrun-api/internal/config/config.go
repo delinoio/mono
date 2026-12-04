@@ -217,7 +217,7 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	}
 	get := func(name string) string {
 		value, _ := lookup(name)
-		return strings.Trim(value, asciiWhitespace)
+		return trimConfigValue(value)
 	}
 
 	if v := get(EnvAddr); v != "" {
@@ -234,11 +234,10 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 			return Config{}, fmt.Errorf("%s must be one of debug, info, warn, error", EnvLogLevel)
 		}
 	}
-	cfg.DatabaseURL = get(EnvDatabaseURL)
+	cfg.DatabaseURL, cfg.DirectDatabaseURL = DatabaseURLs(lookup)
 	if cfg.DatabaseURL == "" {
 		return Config{}, fmt.Errorf("%s is required", EnvDatabaseURL)
 	}
-	cfg.DirectDatabaseURL = get(EnvDirectDatabaseURL)
 	var err error
 	if cfg.RunMigrations, err = parseBool(EnvRunMigrations, get(EnvRunMigrations), true); err != nil {
 		return Config{}, err
@@ -490,6 +489,26 @@ func asciiLower(value string) string {
 
 // asciiWhitespace lists the white space that configuration values may be padded with.
 const asciiWhitespace = "\t\n\v\f\r "
+
+// trimConfigValue removes ASCII white space from both ends of a configuration
+// value. Other Unicode white space, such as U+00A0, stays in the value.
+func trimConfigValue(value string) string {
+	return strings.Trim(value, asciiWhitespace)
+}
+
+// DatabaseURLs reads the normalized primary and optional direct database URLs
+// through lookup, which has the signature of os.LookupEnv. Load and the
+// deployment rollback helper both use it, so the server and the helper derive
+// the same database target from the same configured values without the helper
+// needing the rest of the application configuration. Either result is empty
+// when its variable is unset or blank.
+func DatabaseURLs(lookup func(string) (string, bool)) (databaseURL, directDatabaseURL string) {
+	value, _ := lookup(EnvDatabaseURL)
+	databaseURL = trimConfigValue(value)
+	value, _ = lookup(EnvDirectDatabaseURL)
+	directDatabaseURL = trimConfigValue(value)
+	return databaseURL, directDatabaseURL
+}
 
 // splitList splits a comma-separated list and trims ASCII white space only,
 // matching the whole-value trim in Load. Other Unicode white space such as
