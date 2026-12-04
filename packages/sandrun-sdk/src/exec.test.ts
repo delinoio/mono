@@ -672,6 +672,57 @@ describe("exec helper", () => {
     expect(clock.sleeps).toEqual([1000]);
   });
 
+  test("attaches with the scope captured at the start when the caller edits the input", async () => {
+    const input = {
+      organizationId: ORG,
+      devSessionId: SESSION,
+      command: ["true"],
+    };
+    const { server, execs, attachRequests } = execServer(
+      [
+        started,
+        out(0, "ab"),
+        err(0, "e"),
+        // The caller reuses the input for another session after the start.
+        () => {
+          input.organizationId = "0193a000-0000-7000-8000-000000000002";
+          input.devSessionId = "0193a000-0000-7000-8000-0000000000f2";
+        },
+      ],
+      [
+        [out(2, "c"), new ConnectError("relay restarting", Code.Unavailable)],
+        [exited(0)],
+      ],
+    );
+    const events: string[] = [];
+    for await (const event of client(server.fetch).execDevSession(input)) {
+      events.push(describeEvent(event));
+    }
+    expect(events).toEqual([
+      "started",
+      "stdout 0 ab",
+      "stderr 0 e",
+      "reattach 2 1",
+      "stdout 2 c",
+      "reattach 3 1",
+      "exited 0",
+    ]);
+    expect(input.devSessionId).not.toBe(SESSION);
+    const execId = execs[0]!.execId;
+    expect(
+      attachRequests.map((r) => [
+        r.organizationId,
+        r.devSessionId,
+        r.execId,
+        r.stdoutOffset,
+        r.stderrOffset,
+      ]),
+    ).toEqual([
+      [ORG, SESSION, execId, 2n, 1n],
+      [ORG, SESSION, execId, 3n, 1n],
+    ]);
+  });
+
   test("collects the output and the outcome", async () => {
     const { server } = execServer(
       [started, out(0, "a"), err(0, "b")],
