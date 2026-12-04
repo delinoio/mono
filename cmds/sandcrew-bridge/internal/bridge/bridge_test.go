@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -2436,6 +2437,70 @@ func TestEventLogFailureStopsTheBridge(t *testing.T) {
 	case <-h.agent.exited:
 	default:
 		t.Fatal("Run returned before the agent process ended")
+	}
+}
+
+// countingAgent counts the Start and Stop calls of the wrapped agent.
+type countingAgent struct {
+	agent.Agent
+	starts atomic.Int32
+	stops  atomic.Int32
+}
+
+func (a *countingAgent) Start(ctx context.Context, cwd string) (agent.Info, error) {
+	a.starts.Add(1)
+	return a.Agent.Start(ctx, cwd)
+}
+
+func (a *countingAgent) Stop() {
+	a.stops.Add(1)
+	a.Agent.Stop()
+}
+
+// TestEventLogFailureDuringAgentConstructionStopsTheAdapter covers a fatal
+// append that happens while StartAgent runs, before the adapter is published.
+func TestEventLogFailureDuringAgentConstructionStopsTheAdapter(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.cfg.OpenEventLog = func(path string) (eventlog.File, error) {
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			return nil, err
+		}
+		// hello and session_state succeed; the next append fails.
+		return &failingFile{file: f, limit: 2}, nil
+	}
+	var wrapped *countingAgent
+	h.cfg.StartAgent = func(_ context.Context, launch Launch) (agent.Agent, error) {
+		wrapped = &countingAgent{Agent: agent.NewACPAgent(h.agent, agent.ACPOptions{Handler: launch.Handler, ClientInfo: launch.ClientInfo, AuthMethodID: launch.AuthMethodID})}
+		// The adapter's reader reports an event while it is being constructed.
+		launch.Handler.ProtocolError(errors.New("early agent output"))
+		return wrapped, nil
+	}
+	h.agent.killDelay = 100 * time.Millisecond
+	h.run()
+	if code := h.wait(); code != ExitEventLogFailed {
+		t.Fatalf("exit code %d, want %d", code, ExitEventLogFailed)
+	}
+	if n := wrapped.starts.Load(); n != 0 {
+		t.Fatalf("Start called %d times, want 0", n)
+	}
+	if n := wrapped.stops.Load(); n != 1 {
+		t.Fatalf("Stop called %d times, want 1", n)
+	}
+	select {
+	case <-wrapped.Done():
+	default:
+		t.Fatal("Run returned before the adapter ended")
+	}
+	failures := 0
+	for _, e := range h.events() {
+		if e.GetBridgeError().GetKind() == sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_EVENT_LOG_WRITE_FAILED {
+			failures++
+		}
+	}
+	if failures != 1 {
+		t.Fatalf("%d EVENT_LOG_WRITE_FAILED events, want 1", failures)
 	}
 }
 
