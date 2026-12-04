@@ -65,9 +65,13 @@ type flowFixtureOptions struct {
 	// the last frame instead of applying it. It implies holdFinalUpdate.
 	finalUpdateErr error
 	// afterReceive runs on the receiver after it released each frame. It gets
-	// the number of frames received so far. A test uses it to end the context
-	// at an exact point of the transfer.
-	afterReceive func(received int)
+	// the run context and the number of frames received so far. A test uses it
+	// to end the context at an exact point of the transfer. It must wait on the
+	// run context it gets, not on the context it passed to runFlowFixture: a
+	// timeout cancels its child contexts only after it closed its own Done
+	// channel, so the run context can still look live for a moment after the
+	// parent ended.
+	afterReceive func(runCtx context.Context, received int)
 }
 
 // flowFixtureResult reports one fixture run.
@@ -306,7 +310,7 @@ func runFlowFixture(ctx context.Context, opts flowFixtureOptions) (result flowFi
 				return result, errFlowFixtureReceiverStopped
 			}
 			if opts.afterReceive != nil {
-				opts.afterReceive(result.received)
+				opts.afterReceive(ctx, result.received)
 			}
 			select {
 			case updates <- inc:
@@ -501,11 +505,13 @@ func TestFlowControlFixtureCtxEndError(t *testing.T) {
 func TestFlowControlFixtureDeadlineAfterEveryFrame(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), flowFixtureStallDeadline)
 	defer cancel()
-	result, err := runFlowFixture(ctx, flowFixtureOptions{afterReceive: func(received int) {
+	result, err := runFlowFixture(ctx, flowFixtureOptions{afterReceive: func(runCtx context.Context, received int) {
 		if received == flowFixtureFrames {
-			// The run context is a child of ctx, so waiting for ctx is waiting
-			// for the real deadline to hit at this exact point.
-			<-ctx.Done()
+			// Wait for the run context, which the deadline of ctx cancels
+			// after it closed the Done channel of ctx. Waiting for ctx would
+			// let the receiver see a live run context and finish the transfer
+			// without error.
+			<-runCtx.Done()
 		}
 	}})
 	if !errors.Is(err, errFlowFixtureLateDeadline) || !errors.Is(err, context.DeadlineExceeded) {
