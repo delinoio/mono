@@ -535,10 +535,91 @@ func TestOperationToolDeadlineDuringClientSetup(t *testing.T) {
 			case <-time.After(time.Second):
 				t.Fatal("client setup did not finish after release")
 			}
-			if got := rpcCalls.Load(); got != 0 {
-				t.Errorf("%s started %d RPCs after setup returned beyond the deadline", tc.name, got)
+			// The factory returns before its handler checks the context and
+			// can dispatch, so join the handler and any transfer worker
+			// before the checks. They fail only on work that the handler
+			// admitted after it observed the released factory.
+			if !h.server.settle(time.Second) {
+				t.Fatalf("the %s handler or its transfer worker did not settle after the client setup was released", tc.name)
+			}
+			if late := h.server.lateWork(&rpcCalls); len(late) != 0 {
+				t.Errorf("%s admitted work after the tool deadline: %s", tc.name, strings.Join(late, "; "))
 			}
 		})
+	}
+}
+
+// settle waits up to timeout for every tool handler, including handlers that
+// outlive their tool deadline, and every transfer worker to return.
+func (s *Server) settle(timeout time.Duration) bool {
+	settled := make(chan struct{})
+	go func() {
+		s.handlers.Wait()
+		s.transferWorkers.Wait()
+		close(settled)
+	}()
+	select {
+	case <-settled:
+		return true
+	case <-time.After(timeout):
+		return false
+	}
+}
+
+// lateWork reports work that a settled server admitted: SDK requests that
+// reached the transport and transfers in the registry.
+func (s *Server) lateWork(rpcCalls *atomic.Int32) []string {
+	var late []string
+	if n := rpcCalls.Load(); n != 0 {
+		late = append(late, fmt.Sprintf("%d RPCs", n))
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n := len(s.transfers); n != 0 {
+		late = append(late, fmt.Sprintf("%d registered transfers", n))
+	}
+	return late
+}
+
+// TestLateWorkDetection is the negative control of
+// TestOperationToolDeadlineDuringClientSetup: the settle and lateWork checks
+// must report a late dispatch and a late transfer admission, including the
+// asynchronous transfer worker that a handler leaves behind.
+func TestLateWorkDetection(t *testing.T) {
+	s := New(Config{})
+	t.Cleanup(s.Close)
+	var rpcCalls atomic.Int32
+	if !s.settle(time.Second) || len(s.lateWork(&rpcCalls)) != 0 {
+		t.Fatalf("an idle server reports late work: %v", s.lateWork(&rpcCalls))
+	}
+
+	// A late dispatch counts as an RPC.
+	rpcCalls.Add(1)
+	if late := s.lateWork(&rpcCalls); len(late) != 1 || !strings.Contains(late[0], "RPCs") {
+		t.Errorf("late dispatch = %v, want one RPC finding", late)
+	}
+	rpcCalls.Store(0)
+
+	// A late transfer admission is visible in the registry, and settle
+	// waits for its worker instead of returning early.
+	release := make(chan struct{})
+	started := make(chan struct{})
+	if _, err := s.startTransfer("sync", func(context.Context, *transfer) {
+		close(started)
+		<-release
+	}); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	if s.settle(50 * time.Millisecond) {
+		t.Error("settle returned while a transfer worker was running")
+	}
+	close(release)
+	if !s.settle(time.Second) {
+		t.Fatal("settle did not return after the transfer worker ended")
+	}
+	if late := s.lateWork(&rpcCalls); len(late) != 1 || !strings.Contains(late[0], "transfers") {
+		t.Errorf("late transfer = %v, want one transfer finding", late)
 	}
 }
 
