@@ -6,8 +6,8 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"fmt"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -43,8 +43,10 @@ func newEnrollOrgLockFixture(t *testing.T, env *testenv.Env) *enrollOrgLockFixtu
 	return &enrollOrgLockFixture{env: env, org: org, token: resp.Msg.GetEnrollmentToken(), pub: pub, priv: priv}
 }
 
-func (f *enrollOrgLockFixture) enroll() (*ownsandv1.EnrollResponse, error) {
-	resp, err := f.env.Clients("").Agent.Enroll(context.Background(), connect.NewRequest(&ownsandv1.EnrollRequest{
+// enroll sends an Enroll with the token of the fixture. The context is the
+// scenario deadline of the caller.
+func (f *enrollOrgLockFixture) enroll(ctx context.Context) (*ownsandv1.EnrollResponse, error) {
+	resp, err := f.env.Clients("").Agent.Enroll(ctx, connect.NewRequest(&ownsandv1.EnrollRequest{
 		EnrollmentToken: f.token, PublicKey: f.pub, Name: "host", HostOs: ownsandv1.HostOs_HOST_OS_LINUX,
 		Arch: ownsandv1.Arch_ARCH_AMD64, AgentVersion: "1.0.0",
 	}))
@@ -52,6 +54,20 @@ func (f *enrollOrgLockFixture) enroll() (*ownsandv1.EnrollResponse, error) {
 		return nil, err
 	}
 	return resp.Msg, nil
+}
+
+// deleteOrganization deletes the organization of the fixture with its owner.
+// The context is the scenario deadline of the caller.
+func (f *enrollOrgLockFixture) deleteOrganization(ctx context.Context) error {
+	_, err := f.org.OwnerClient.Organization.DeleteOrganization(ctx,
+		connect.NewRequest(&ownsandv1.DeleteOrganizationRequest{OrganizationId: f.org.ID}))
+	return err
+}
+
+// enrollResult is the outcome of one Enroll worker.
+type enrollResult struct {
+	resp *ownsandv1.EnrollResponse
+	err  error
 }
 
 func (f *enrollOrgLockFixture) device(deviceID string) *testenv.Device {
@@ -102,32 +118,23 @@ func TestEnrollCommitsBeforeOrganizationDeletion(t *testing.T) {
 	}
 	holder := holdFixtureLock(t, env.DB.Pool, "SELECT 1 FROM enrollment_tokens WHERE enrollment_token_id = $1 FOR UPDATE", tokenID)
 
-	type enrolled struct {
-		resp *ownsandv1.EnrollResponse
-		err  error
-	}
-	enrollDone := make(chan enrolled, 1)
-	go func() {
-		resp, err := f.enroll()
-		enrollDone <- enrolled{resp, err}
-	}()
+	enrollDone, cancelEnroll := startCancelableFixtureLockWorker(t, "Enroll", func(ctx context.Context) enrollResult {
+		resp, err := f.enroll(ctx)
+		return enrollResult{resp, err}
+	})
 	// The Enroll holds the organization lock and waits for the token lock.
 	waitForLockWaiter(t, env, "FROM enrollment_tokens", "FOR UPDATE")
 
-	deleteDone := make(chan error, 1)
-	go func() {
-		_, err := f.org.OwnerClient.Organization.DeleteOrganization(ctx, connect.NewRequest(&ownsandv1.DeleteOrganizationRequest{OrganizationId: f.org.ID}))
-		deleteDone <- err
-	}()
+	deleteDone, cancelDelete := startCancelableFixtureLockWorker(t, "DeleteOrganization", f.deleteOrganization)
 	// The deletion waits for the organization lock of the Enroll.
 	waitForOrganizationLockWaiters(t, env, 1)
 
 	finishFixtureLock(t, "roll back", holder.Rollback)
-	e := <-enrollDone
+	e := awaitFixtureLockWorker(t, enrollDone, cancelEnroll, "Enroll after the lock release")
 	if e.err != nil {
 		t.Fatalf("enroll that committed first: %v", e.err)
 	}
-	if err := <-deleteDone; err != nil {
+	if err := awaitFixtureLockWorker(t, deleteDone, cancelDelete, "DeleteOrganization after the Enroll"); err != nil {
 		t.Fatalf("deletion after the enroll: %v", err)
 	}
 
@@ -151,11 +158,10 @@ func TestEnrollAfterOrganizationDeletionCommits(t *testing.T) {
 	f := newEnrollOrgLockFixture(t, env)
 
 	holder := holdFixtureLock(t, env.DB.Pool, "SELECT 1 FROM organizations WHERE organization_id = $1 FOR UPDATE", f.org.ID)
-	enrollDone := make(chan error, 1)
-	go func() {
-		_, err := f.enroll()
-		enrollDone <- err
-	}()
+	enrollDone, cancelEnroll := startCancelableFixtureLockWorker(t, "Enroll", func(ctx context.Context) error {
+		_, err := f.enroll(ctx)
+		return err
+	})
 	// The Enroll waits for the organization lock, before any token lock.
 	waitForLockWaiter(t, env, "FROM organizations WHERE organization_id", "FOR KEY SHARE")
 
@@ -163,14 +169,16 @@ func TestEnrollAfterOrganizationDeletionCommits(t *testing.T) {
 		t.Fatal(err)
 	}
 	finishFixtureLock(t, "commit", holder.Commit)
-	if err := <-enrollDone; testenv.Code(err) != connect.CodeUnauthenticated {
+	if err := awaitFixtureLockWorker(t, enrollDone, cancelEnroll, "Enroll after the deletion commit"); testenv.Code(err) != connect.CodeUnauthenticated {
 		t.Fatalf("enroll after the deletion: %v", err)
 	}
 	if total, _ := f.deviceCounts(t); total != 0 {
 		t.Fatalf("device rows after the refused enroll = %d, want 0", total)
 	}
 	// A later Enroll with the same token is refused too.
-	if _, err := f.enroll(); testenv.Code(err) != connect.CodeUnauthenticated {
+	laterCtx, cancelLater := context.WithTimeout(t.Context(), fixtureLockTimeout)
+	defer cancelLater()
+	if _, err := f.enroll(laterCtx); testenv.Code(err) != connect.CodeUnauthenticated {
 		t.Fatalf("second enroll after the deletion: %v", err)
 	}
 }
@@ -182,30 +190,26 @@ func TestEnrollAfterOrganizationDeletionCommits(t *testing.T) {
 func TestConcurrentEnrollAndOrganizationDeletion(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
-	ctx := context.Background()
 	var enrolledFirst, deletedFirst int
 	for i := 0; i < 30; i++ {
 		f := newEnrollOrgLockFixture(t, env)
-		var enrollResp *ownsandv1.EnrollResponse
-		var enrollErr, deleteErr error
 		start := make(chan struct{})
-		var wg sync.WaitGroup
-		wg.Add(2)
-		go func() {
-			defer wg.Done()
+		enrollDone, cancelEnroll := startCancelableFixtureLockWorker(t, "Enroll", func(ctx context.Context) enrollResult {
 			<-start
-			enrollResp, enrollErr = f.enroll()
-		}()
-		go func() {
-			defer wg.Done()
+			resp, err := f.enroll(ctx)
+			return enrollResult{resp, err}
+		})
+		deleteDone, cancelDelete := startCancelableFixtureLockWorker(t, "DeleteOrganization", func(ctx context.Context) error {
 			<-start
 			// The growing delay moves the deletion across the Enroll's
 			// transaction, so both serial orders and the overlap occur.
 			time.Sleep(time.Duration(i%10) * 100 * time.Microsecond)
-			_, deleteErr = f.org.OwnerClient.Organization.DeleteOrganization(ctx, connect.NewRequest(&ownsandv1.DeleteOrganizationRequest{OrganizationId: f.org.ID}))
-		}()
+			return f.deleteOrganization(ctx)
+		})
 		close(start)
-		wg.Wait()
+		enrolled := awaitFixtureLockWorker(t, enrollDone, cancelEnroll, fmt.Sprintf("iteration %d: Enroll", i))
+		deleteErr := awaitFixtureLockWorker(t, deleteDone, cancelDelete, fmt.Sprintf("iteration %d: DeleteOrganization", i))
+		enrollResp, enrollErr := enrolled.resp, enrolled.err
 
 		requireNoDeadlock(t, "enroll", enrollErr)
 		requireNoDeadlock(t, "deletion", deleteErr)
