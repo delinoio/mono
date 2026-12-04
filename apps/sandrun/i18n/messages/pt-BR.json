@@ -410,6 +410,7 @@
   "profiles.form.workspacePath.tooLong": "Use um caminho do espaço de trabalho com no máximo 1.024 bytes em UTF-8.",
   "profiles.form.workspacePath.finalSegmentTooLong": "Use um último componente do caminho do espaço de trabalho com no máximo {limit} bytes em UTF-8, para que os nomes dos arquivos de sincronização ao lado dele caibam no sistema de arquivos do convidado.",
   "profiles.form.workspacePath.macosParentSegmentTooLong": "Em um caminho de espaço de trabalho do macOS, cada componente antes do último deve ter no máximo {limit} unidades de código UTF-16, porque o sistema de arquivos do convidado rejeita nomes mais longos. A maioria dos caracteres conta como 1 unidade; caracteres como emojis contam como 2.",
+  "profiles.form.workspacePath.linuxParentSegmentTooLong": "Em um caminho de espaço de trabalho do Linux, cada componente antes do último deve ter no máximo {limit} bytes em UTF-8, porque o sistema de arquivos do convidado rejeita nomes mais longos. A maioria dos caracteres não ASCII usa de 2 a 4 bytes.",
   "profiles.form.workspacePath.invalidCharacter": "Use caracteres Unicode válidos e remova os caracteres de controle do caminho do espaço de trabalho.",
   "profiles.form.workspacePath.windowsAbsolute": "Insira um caminho absoluto do Windows, por exemplo, {example}.",
   "profiles.form.workspacePath.absolute": "Insira um caminho absoluto, por exemplo, {example}.",

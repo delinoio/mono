@@ -29,6 +29,7 @@ import { formatDuration, formatSpan, queueWaitMs } from "./format.ts";
 import {
   emptyProfileForm,
   formFromProfile,
+  MAX_LINUX_WORKSPACE_PARENT_SEGMENT_BYTES,
   MAX_MACOS_WORKSPACE_PARENT_SEGMENT_UTF16_UNITS,
   MAX_WORKSPACE_FINAL_SEGMENT_BYTES,
   parseProfileDurationDraft,
@@ -690,11 +691,18 @@ describe("runner profile form", () => {
     },
   );
 
-  // 1,024 bytes in total, with a final segment of the largest allowed size.
+  // 1,024 bytes in total, with a final segment of the largest allowed size
+  // and parent segments of at most 255 UTF-8 bytes.
   const maxWorkspacePath =
     "/" +
-    "é".repeat(415) +
+    "é".repeat(127) +
     "a/" +
+    "b".repeat(255) +
+    "/" +
+    "c".repeat(255) +
+    "/" +
+    "d".repeat(63) +
+    "/" +
     "a".repeat(MAX_WORKSPACE_FINAL_SEGMENT_BYTES);
   test("rejects oversized paths, control characters and unpaired surrogates", () => {
     const form = {
@@ -859,14 +867,131 @@ describe("runner profile form", () => {
     ).toEqual({});
   });
 
-  test("keeps long parent components of a workspace path", () => {
+  // The cases match TestWorkspacePaths in
+  // servers/sandrun-api/internal/profile/validate_test.go. The Linux limit
+  // counts UTF-8 bytes, the file name limit of ext4.
+  test.each([
+    ["255 ASCII characters", "/" + "a".repeat(255) + "/work", true],
+    ["256 ASCII characters", "/" + "a".repeat(256) + "/work", false],
+    ["300 ASCII characters", "/" + "a".repeat(300) + "/work", false],
+    [
+      "127 two-byte characters and 1 ASCII character (255 bytes)",
+      "/" + "é".repeat(127) + "a/work",
+      true,
+    ],
+    [
+      "128 two-byte characters (256 bytes)",
+      "/" + "é".repeat(128) + "/work",
+      false,
+    ],
+    [
+      "150 two-byte characters (300 bytes)",
+      "/" + "é".repeat(150) + "/work",
+      false,
+    ],
+    [
+      "85 three-byte characters (255 bytes)",
+      "/" + "€".repeat(85) + "/work",
+      true,
+    ],
+    [
+      "86 three-byte characters (258 bytes)",
+      "/" + "€".repeat(86) + "/work",
+      false,
+    ],
+    [
+      "63 emoji and 3 ASCII characters (255 bytes)",
+      "/" + "\u{1F600}".repeat(63) + "aaa/work",
+      true,
+    ],
+    [
+      "63 emoji and 4 ASCII characters (256 bytes)",
+      "/" + "\u{1F600}".repeat(63) + "aaaa/work",
+      false,
+    ],
+    ["64 emoji (256 bytes)", "/" + "\u{1F600}".repeat(64) + "/work", false],
+    [
+      "85 decomposed accents (255 bytes)",
+      "/" + "e\u0301".repeat(85) + "/work",
+      true,
+    ],
+    [
+      "86 decomposed accents (258 bytes)",
+      "/" + "e\u0301".repeat(86) + "/work",
+      false,
+    ],
+    [
+      "a long parent below a valid parent",
+      "/home/" + "a".repeat(256) + "/work/project",
+      false,
+    ],
+    [
+      "a 191 byte final component below a 255 byte parent",
+      "/" +
+        "a".repeat(255) +
+        "/" +
+        "a".repeat(MAX_WORKSPACE_FINAL_SEGMENT_BYTES),
+      true,
+    ],
+  ] as const)(
+    "limits each Linux workspace path parent component to 255 UTF-8 bytes: %s",
+    (_name, workspacePath, valid) => {
+      const form = {
+        ...emptyProfileForm(),
+        name: "dev-session",
+        workloadKind: WorkloadKind.DEV_SESSION,
+        guestOs: GuestOs.LINUX,
+        workspacePath,
+      };
+      const errors = withoutGuestOsError(form);
+      if (valid) {
+        expect(errors).toEqual({});
+        return;
+      }
+      expect(errors.workspacePath).toContain(
+        `${MAX_LINUX_WORKSPACE_PARENT_SEGMENT_BYTES} UTF-8 bytes`,
+      );
+    },
+  );
+
+  test("keeps the Linux final component limit below a 255 byte parent", () => {
     const form = {
       ...emptyProfileForm(),
       name: "dev-session",
       workloadKind: WorkloadKind.DEV_SESSION,
-      workspacePath: "/" + "a".repeat(300) + "/work",
+      guestOs: GuestOs.LINUX,
+      workspacePath:
+        "/" +
+        "a".repeat(255) +
+        "/" +
+        "a".repeat(MAX_WORKSPACE_FINAL_SEGMENT_BYTES + 1),
     };
-    expect(profileErrors(form, undefined)).toEqual({});
+    expect(withoutGuestOsError(form).workspacePath).toContain(
+      `${MAX_WORKSPACE_FINAL_SEGMENT_BYTES} UTF-8 bytes`,
+    );
+  });
+
+  test("keeps the total workspace path limit with Linux parents at the limit", () => {
+    const form = {
+      ...emptyProfileForm(),
+      name: "dev-session",
+      workloadKind: WorkloadKind.DEV_SESSION,
+      guestOs: GuestOs.LINUX,
+      workspacePath:
+        ["a", "b", "c", "d"].map((c) => "/" + c.repeat(255)).join("") + "/w",
+    };
+    expect(withoutGuestOsError(form).workspacePath).toContain("1,024");
+  });
+
+  test("keeps long parent components of a Windows workspace path", () => {
+    const form = {
+      ...emptyProfileForm(),
+      name: "dev-session",
+      workloadKind: WorkloadKind.DEV_SESSION,
+      guestOs: GuestOs.WINDOWS,
+      workspacePath: "C:\\" + "a".repeat(300) + "\\work",
+    };
+    expect(withoutGuestOsError(form)).toEqual({});
   });
 
   test.each([

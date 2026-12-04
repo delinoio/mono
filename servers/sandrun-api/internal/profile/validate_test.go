@@ -269,8 +269,29 @@ func TestWorkspacePaths(t *testing.T) {
 		{linux, "/" + strings.Repeat("a", MaxWorkspaceFinalSegment), true},
 		{linux, "/" + strings.Repeat("a", MaxWorkspaceFinalSegment+1), false},
 		{linux, "/" + strings.Repeat("a", 250), false},
-		{linux, "/" + strings.Repeat("a", 300) + "/work", true},
 		{macos, "/" + strings.Repeat("a", MaxWorkspaceFinalSegment+1), false},
+		// A Linux parent component keeps the 255 UTF-8 byte file name limit of
+		// ext4, and the final component and the total limit stay as before.
+		{linux, "/" + strings.Repeat("a", 255) + "/work", true},
+		{linux, "/" + strings.Repeat("a", 256) + "/work", false},
+		{linux, "/" + strings.Repeat("a", 300) + "/work", false},
+		{linux, "/home/" + strings.Repeat("a", 256) + "/work/project", false},
+		{linux, "/" + strings.Repeat("a", 255) + "/" + strings.Repeat("a", MaxWorkspaceFinalSegment), true},
+		{linux, "/" + strings.Repeat("a", 255) + "/" + strings.Repeat("a", MaxWorkspaceFinalSegment+1), false},
+		{linux, "/" + strings.Repeat("a", 255) + "/" + strings.Repeat("b", 255) + "/" + strings.Repeat("c", 255) + "/" + strings.Repeat("d", 255) + "/w", false},
+		{linux, "/" + strings.Repeat("a", 255) + "/" + strings.Repeat("b", 255) + "/" + strings.Repeat("c", 255) + "/w", true},
+		// The Linux parent limit counts UTF-8 bytes, not characters or UTF-16
+		// code units, unlike the macOS limit.
+		{linux, "/" + strings.Repeat("é", 127) + "a/work", true},
+		{linux, "/" + strings.Repeat("é", 128) + "/work", false},
+		{linux, "/" + strings.Repeat("é", 150) + "/work", false},
+		{linux, "/" + strings.Repeat("€", 85) + "/work", true},
+		{linux, "/" + strings.Repeat("€", 86) + "/work", false},
+		{linux, "/" + strings.Repeat("\U0001F600", 63) + "aaa/work", true},
+		{linux, "/" + strings.Repeat("\U0001F600", 63) + "aaaa/work", false},
+		{linux, "/" + strings.Repeat("\U0001F600", 64) + "/work", false},
+		{linux, "/" + strings.Repeat("e\u0301", 85) + "/work", true},
+		{linux, "/" + strings.Repeat("e\u0301", 86) + "/work", false},
 		// A macOS parent component keeps the 255 UTF-16 code unit file name limit, and
 		// the final component and the total limit stay as before.
 		{macos, "/" + strings.Repeat("a", 255) + "/work", true},
@@ -298,8 +319,7 @@ func TestWorkspacePaths(t *testing.T) {
 		{macos, "/" + strings.Repeat("e\u0301", 128) + "/work", false},
 		// 150 two-byte characters are 300 bytes but only 150 code units.
 		{macos, "/" + strings.Repeat("é", 150) + "/work", true},
-		// Linux and Windows keep the total limit for earlier components.
-		{linux, "/" + strings.Repeat("a", 256) + "/work", true},
+		// Windows keeps only the total limit for earlier components.
 		{windows, `C:\` + strings.Repeat("a", 256) + `\work`, true},
 		{windows, `C:\` + strings.Repeat("a", MaxWorkspaceFinalSegment), true},
 		{windows, `C:\` + strings.Repeat("a", MaxWorkspaceFinalSegment+1), false},
@@ -316,8 +336,8 @@ func TestWorkspacePaths(t *testing.T) {
 // TestValidateMacOSWorkspaceParentLimit: Create and update validate a
 // DEV_SESSION profile with Validate, so a macOS profile with a parent
 // component over 255 UTF-16 code units returns invalid_argument for
-// workspace_path, and a 255-unit parent, a Linux parent of any length below the total limit and
-// the final component limit are unchanged.
+// workspace_path, and a 255-unit parent and the final component limit are
+// unchanged.
 func TestValidateMacOSWorkspaceParentLimit(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -333,7 +353,6 @@ func TestValidateMacOSWorkspaceParentLimit(t *testing.T) {
 		{"macOS 256 unit emoji parent", macos, "/" + strings.Repeat("\U0001F600", 128) + "/work", false},
 		{"macOS 191 byte final component", macos, "/" + strings.Repeat("a", 255) + "/" + strings.Repeat("a", MaxWorkspaceFinalSegment), true},
 		{"macOS 192 byte final component", macos, "/" + strings.Repeat("a", 255) + "/" + strings.Repeat("a", MaxWorkspaceFinalSegment+1), false},
-		{"Linux 300 byte parent", linux, "/" + strings.Repeat("a", 300) + "/work", true},
 	} {
 		p := devProfile()
 		p.GuestOS, p.BaseImage, p.WorkspacePath = tc.guest, tc.guest, tc.path
@@ -348,6 +367,51 @@ func TestValidateMacOSWorkspaceParentLimit(t *testing.T) {
 			!strings.Contains(err.Error(), "invalid workspace_path") || !strings.Contains(err.Error(), "255 UTF-16 code units") {
 			t.Errorf("%s: %v", tc.name, err)
 		}
+	}
+}
+
+// TestValidateLinuxWorkspaceParentLimit: Create and update validate a
+// DEV_SESSION profile with Validate, so a Linux profile with a parent
+// component over 255 UTF-8 bytes returns invalid_argument for
+// workspace_path, and a 255-byte parent, the final component limit and the
+// limits of the other guest OSes are unchanged.
+func TestValidateLinuxWorkspaceParentLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		guest sandrunv1.GuestOs
+		path  string
+		ok    bool
+	}{
+		{"Linux 255 byte parent", linux, "/" + strings.Repeat("a", 255) + "/work", true},
+		{"Linux 256 byte parent", linux, "/" + strings.Repeat("a", 256) + "/work", false},
+		{"Linux 300 byte parent", linux, "/" + strings.Repeat("a", 300) + "/work", false},
+		{"Linux 255 byte two-byte parent", linux, "/" + strings.Repeat("é", 127) + "a/work", true},
+		{"Linux 256 byte two-byte parent", linux, "/" + strings.Repeat("é", 128) + "/work", false},
+		{"Linux 150 two-byte characters (300 bytes)", linux, "/" + strings.Repeat("é", 150) + "/work", false},
+		{"Linux 191 byte final component", linux, "/" + strings.Repeat("a", 255) + "/" + strings.Repeat("a", MaxWorkspaceFinalSegment), true},
+		{"Linux 192 byte final component", linux, "/" + strings.Repeat("a", 255) + "/" + strings.Repeat("a", MaxWorkspaceFinalSegment+1), false},
+	} {
+		p := devProfile()
+		p.GuestOS, p.BaseImage, p.WorkspacePath = tc.guest, tc.guest, tc.path
+		err := Validate(p, 0)
+		if tc.ok {
+			if err != nil {
+				t.Errorf("%s: %v", tc.name, err)
+			}
+			continue
+		}
+		if connect.CodeOf(err) != connect.CodeInvalidArgument || err == nil ||
+			!strings.Contains(err.Error(), "invalid workspace_path") || !strings.Contains(err.Error(), "255 UTF-8 bytes") {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+	}
+	// A macOS parent of 300 UTF-8 bytes (150 UTF-16 code units) keeps passing.
+	// The Windows rule is covered by TestWorkspacePaths, because Validate
+	// rejects Windows profiles unless the rules enable Windows guests.
+	p := devProfile()
+	p.GuestOS, p.BaseImage, p.WorkspacePath = macos, macos, "/"+strings.Repeat("é", 150)+"/work"
+	if err := Validate(p, 0); err != nil {
+		t.Errorf("macOS 300 byte parent: %v", err)
 	}
 }
 

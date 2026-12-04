@@ -410,6 +410,7 @@
   "profiles.form.workspacePath.tooLong": "Utilisez un chemin d’espace de travail de 1 024 octets UTF-8 maximum.",
   "profiles.form.workspacePath.finalSegmentTooLong": "Utilisez un dernier composant du chemin d’espace de travail de {limit} octets UTF-8 maximum, afin que les noms de fichiers de synchronisation placés à côté tiennent dans le système de fichiers de l’invité.",
   "profiles.form.workspacePath.macosParentSegmentTooLong": "Dans un chemin d’espace de travail macOS, chaque composant situé avant le dernier doit faire {limit} unités de code UTF-16 au maximum, car le système de fichiers de l’invité refuse les noms plus longs. La plupart des caractères comptent pour 1 unité ; des caractères comme les émojis comptent pour 2.",
+  "profiles.form.workspacePath.linuxParentSegmentTooLong": "Dans un chemin d’espace de travail Linux, chaque composant situé avant le dernier doit faire {limit} octets UTF-8 au maximum, car le système de fichiers de l’invité refuse les noms plus longs. La plupart des caractères non ASCII occupent de 2 à 4 octets.",
   "profiles.form.workspacePath.invalidCharacter": "Utilisez des caractères Unicode valides et retirez les caractères de contrôle du chemin de l’espace de travail.",
   "profiles.form.workspacePath.windowsAbsolute": "Saisissez un chemin Windows absolu, par exemple {example}.",
   "profiles.form.workspacePath.absolute": "Saisissez un chemin absolu, par exemple {example}.",

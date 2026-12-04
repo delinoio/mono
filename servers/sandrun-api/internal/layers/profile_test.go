@@ -476,6 +476,86 @@ func TestRunnerProfileWindowsWorkspacePath(t *testing.T) {
 	assertStoredPath(`C:\work\project`)
 }
 
+// TestRunnerProfileLinuxWorkspaceParentLimit: the Linux base image uses ext4,
+// which rejects a file name over 255 bytes, so create and update return
+// invalid_argument for workspace_path when a parent component is longer than
+// 255 UTF-8 bytes, and an admin can replace a path that was saved before the
+// limit in one update.
+func TestRunnerProfileLinuxWorkspaceParentLimit(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	ctx := t.Context()
+	admin := w.env.User(w.org.Admin).Profile
+	create := func(path string) error {
+		profile := linuxDevProfile()
+		profile.WorkspacePath = path
+		_, err := admin.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{
+			OrganizationId: w.org.ID, Profile: profile,
+		}))
+		return err
+	}
+
+	for _, path := range []string{
+		"/" + strings.Repeat("a", 256) + "/work",
+		"/" + strings.Repeat("a", 300) + "/work",
+		"/" + strings.Repeat("é", 128) + "/work",
+		"/" + strings.Repeat("é", 150) + "/work",
+	} {
+		err := create(path)
+		wantCode(t, "create with oversized parent", err, connect.CodeInvalidArgument)
+		if !strings.Contains(err.Error(), "invalid workspace_path") || !strings.Contains(err.Error(), "255 UTF-8 bytes") {
+			t.Fatalf("create error does not name the workspace_path limit: %v", err)
+		}
+	}
+	// Creating a profile with the same name confirms the rejected creates did not save one.
+	if err := create("/" + strings.Repeat("a", 255) + "/work"); err != nil {
+		t.Fatalf("create with a 255 byte parent: %v", err)
+	}
+	listed, err := admin.ListRunnerProfiles(ctx, connect.NewRequest(&sandrunv1.ListRunnerProfilesRequest{OrganizationId: w.org.ID}))
+	if err != nil || len(listed.Msg.GetProfiles()) != 1 {
+		t.Fatalf("list profiles: %v (%v)", listed, err)
+	}
+	id := listed.Msg.GetProfiles()[0].GetRunnerProfileId()
+
+	update := func(path string) (*connect.Response[sandrunv1.UpdateRunnerProfileResponse], error) {
+		return admin.UpdateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.UpdateRunnerProfileRequest{
+			OrganizationId: w.org.ID, RunnerProfileId: id,
+			Profile:    &sandrunv1.RunnerProfile{WorkspacePath: path},
+			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"workspace_path"}},
+		}))
+	}
+	assertStoredPath := func(want string) {
+		t.Helper()
+		got, err := admin.GetRunnerProfile(ctx, connect.NewRequest(&sandrunv1.GetRunnerProfileRequest{
+			OrganizationId: w.org.ID, RunnerProfileId: id,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if path := got.Msg.GetProfile().GetWorkspacePath(); path != want {
+			t.Fatalf("stored workspace path = %q, want %q", path, want)
+		}
+	}
+	assertStoredPath("/" + strings.Repeat("a", 255) + "/work")
+
+	_, err = update("/" + strings.Repeat("a", 256) + "/work")
+	wantCode(t, "update with oversized parent", err, connect.CodeInvalidArgument)
+	if !strings.Contains(err.Error(), "invalid workspace_path") || !strings.Contains(err.Error(), "255 UTF-8 bytes") {
+		t.Fatalf("update error does not name the workspace_path limit: %v", err)
+	}
+	assertStoredPath("/" + strings.Repeat("a", 255) + "/work")
+
+	// Simulate a profile saved before the Linux parent limit existed.
+	if _, err := w.env.DB.Pool.Exec(ctx, "UPDATE runner_profiles SET workspace_path = $2 WHERE runner_profile_id = $1", id, "/"+strings.Repeat("a", 300)+"/work"); err != nil {
+		t.Fatal(err)
+	}
+	repaired, err := update("/home/dev/work")
+	if err != nil || repaired.Msg.GetProfile().GetWorkspacePath() != "/home/dev/work" {
+		t.Fatalf("repair workspace path: %v (%v)", repaired, err)
+	}
+	assertStoredPath("/home/dev/work")
+}
+
 // Two updates of different masked fields of one profile that overlap both
 // stay applied.
 func TestRunnerProfileConcurrentUpdates(t *testing.T) {

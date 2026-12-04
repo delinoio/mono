@@ -1,0 +1,5 @@
+---
+"sandrun-api": patch
+---
+
+Reject a Linux dev session workspace path with a parent component over 255 UTF-8 bytes when a runner profile is created or updated. Preparing such a workspace failed with a file name error after dispatch. Windows paths and the final component limit do not change.

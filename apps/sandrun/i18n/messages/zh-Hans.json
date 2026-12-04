@@ -410,6 +410,7 @@
   "profiles.form.workspacePath.tooLong": "工作区路径以 UTF-8 编码后不得超过 1,024 字节。",
   "profiles.form.workspacePath.finalSegmentTooLong": "工作区路径的最后一个组成部分以 UTF-8 编码后不得超过 {limit} 字节，以便其旁边的同步文件名符合客户机文件系统的限制。",
   "profiles.form.workspacePath.macosParentSegmentTooLong": "在 macOS 工作区路径中，最后一个组成部分之前的每个组成部分按 UTF-16 代码单元计算不得超过 {limit} 个，因为客户机文件系统会拒绝更长的名称。大多数字符占 1 个代码单元，表情符号等字符占 2 个。",
+  "profiles.form.workspacePath.linuxParentSegmentTooLong": "在 Linux 工作区路径中，最后一个组成部分之前的每个组成部分以 UTF-8 编码后不得超过 {limit} 字节，因为客户机文件系统会拒绝更长的名称。大多数非 ASCII 字符占 2 到 4 个字节。",
   "profiles.form.workspacePath.invalidCharacter": "工作区路径必须使用有效的 Unicode 字符，且不得包含控制字符。",
   "profiles.form.workspacePath.windowsAbsolute": "请输入 Windows 绝对路径，例如 {example}。",
   "profiles.form.workspacePath.absolute": "请输入绝对路径，例如 {example}。",

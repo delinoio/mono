@@ -59,6 +59,12 @@ export const MAX_WORKSPACE_FINAL_SEGMENT_BYTES = 191;
 // counts as 2. Keep it equal to MaxMacOSWorkspaceParentSegment in
 // servers/sandrun-api/internal/profile/validate.go.
 export const MAX_MACOS_WORKSPACE_PARENT_SEGMENT_UTF16_UNITS = 255;
+// The file name limit of the Linux guest file system (ext4) in UTF-8 bytes.
+// `mkdir -p` fails with ENAMETOOLONG on a longer component, so a Linux
+// workspace path keeps every component before the last at or under it. Keep
+// it equal to MaxLinuxWorkspaceParentSegment in
+// servers/sandrun-api/internal/profile/validate.go.
+export const MAX_LINUX_WORKSPACE_PARENT_SEGMENT_BYTES = 255;
 const WORKSPACE_PATH_INVALID_CHARACTER = /[\x00-\x1f\x7f\p{Surrogate}]/u;
 const WINDOWS_DRIVE_ROOT = /^[A-Za-z]:\\/;
 const WINDOWS_PATH_INVALID_CHARACTER = /[/:*?"<>|]/;
@@ -184,6 +190,16 @@ export function workspacePathIssue(
       return [
         "profiles.form.workspacePath.macosParentSegmentTooLong",
         { limit: String(MAX_MACOS_WORKSPACE_PARENT_SEGMENT_UTF16_UNITS) },
+      ];
+    }
+    if (
+      guestOs === GuestOs.LINUX &&
+      index < components.length - 1 &&
+      utf8.encode(component).length > MAX_LINUX_WORKSPACE_PARENT_SEGMENT_BYTES
+    ) {
+      return [
+        "profiles.form.workspacePath.linuxParentSegmentTooLong",
+        { limit: String(MAX_LINUX_WORKSPACE_PARENT_SEGMENT_BYTES) },
       ];
     }
     if (

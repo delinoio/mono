@@ -2161,6 +2161,20 @@ test.each([
     next: "/next",
     invalid: `/${"\u{1F600}".repeat(128)}/work`,
   },
+  // A Linux parent component over the 255 UTF-8 byte file name limit of ext4
+  // fails `mkdir -p` after dispatch. The limit counts bytes, not characters.
+  {
+    guestOs: GuestOs.LINUX,
+    valid: `/${"a".repeat(255)}/work`,
+    next: "/next",
+    invalid: `/${"a".repeat(256)}/work`,
+  },
+  {
+    guestOs: GuestOs.LINUX,
+    valid: `/${"é".repeat(127)}a/work`,
+    next: "/next",
+    invalid: `/${"é".repeat(150)}/work`,
+  },
   // The final segment leaves no room for the sync file names.
   {
     guestOs: GuestOs.LINUX,
