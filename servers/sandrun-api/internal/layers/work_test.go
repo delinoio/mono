@@ -25,6 +25,7 @@ import (
 	"github.com/delinoio/mono/go/ownsand"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/devsession"
@@ -3382,7 +3383,14 @@ func endQueueWatchRow(t *testing.T, ctx context.Context, tx pgx.Tx, id string, r
 
 func startQueueWatch(t *testing.T, ctx context.Context, env *testenv.Env, org testenv.Org) *connect.ServerStreamForClient[sandrunv1.WatchQueueResponse] {
 	t.Helper()
-	watch, err := env.User(org.Member).Work.WatchQueue(ctx, connect.NewRequest(&sandrunv1.WatchQueueRequest{OrganizationId: org.ID}))
+	return startQueueWatchWith(t, ctx, env.User(org.Member).Work, org)
+}
+
+// startQueueWatchWith opens the watch through work, which may reach the
+// control plane through a front end other than env.Server.
+func startQueueWatchWith(t *testing.T, ctx context.Context, work sandrunv1connect.WorkServiceClient, org testenv.Org) *connect.ServerStreamForClient[sandrunv1.WatchQueueResponse] {
+	t.Helper()
+	watch, err := work.WatchQueue(ctx, connect.NewRequest(&sandrunv1.WatchQueueRequest{OrganizationId: org.ID}))
 	if err != nil {
 		t.Fatal(err)
 	}
