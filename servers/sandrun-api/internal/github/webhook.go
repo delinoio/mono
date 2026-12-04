@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
@@ -51,6 +52,9 @@ type workflowJobEvent struct {
 		Labels     []string `json:"labels"`
 		RunnerName *string  `json:"runner_name"`
 		Conclusion *string  `json:"conclusion"`
+		// StartedAt is a string so that a malformed value cannot make the
+		// whole delivery fail to parse; see jobStartTime.
+		StartedAt *string `json:"started_at"`
 	} `json:"workflow_job"`
 }
 
@@ -433,7 +437,8 @@ func (l *Layer) jobInProgress(ctx context.Context, tx pgx.Tx, inst *Installation
 	if r.ProfileID != req.ProfileID {
 		return o.ignore("runner belongs to another profile")
 	}
-	if err := l.engine.MarkBusyTx(ctx, tx, inst.OrganizationID, r.ID, req.ID); err != nil {
+	expired, err := l.engine.MarkBusyStartedTx(ctx, tx, inst.OrganizationID, r.ID, req.ID, l.jobStartTime(ev))
+	if err != nil {
 		if connect.CodeOf(err) == connect.CodeFailedPrecondition {
 			// The runner no longer waits (for example, its program exited
 			// first). MarkBusyTx changed nothing; the completed event ends
@@ -444,7 +449,34 @@ func (l *Layer) jobInProgress(ctx context.Context, tx pgx.Tx, inst *Installation
 	}
 	runnerID := r.ID
 	o.after = append(o.after, func(context.Context) { l.engine.RunnerChanged(runnerID) })
+	if expired {
+		// The job started at or after the request's queue deadline: the
+		// request ended with EXPIRED and MAX_QUEUE_WAIT in the same locked
+		// path as the sweep, and the runner serves the job as BUSY.
+		o.detail = "job started after the queue deadline"
+		o.after = append(o.after, func(context.Context) { l.svc.WorkChanged(inst.OrganizationID) })
+	}
 	return nil
+}
+
+// jobStartTime returns when the job started, for the queue deadline check.
+// It is the started_at of the payload. GitHub sets it when a runner takes the
+// job, so a delivery that arrives late still tells the real start. A missing
+// or malformed value falls back to the processing time, and a value in the
+// future (clock skew) is capped at the processing time.
+func (l *Layer) jobStartTime(ev *workflowJobEvent) time.Time {
+	now := l.svc.NowUTC()
+	if ev.WorkflowJob.StartedAt == nil {
+		return now
+	}
+	started, err := time.Parse(time.RFC3339, *ev.WorkflowJob.StartedAt)
+	if err != nil {
+		return now
+	}
+	if started.After(now) {
+		return now
+	}
+	return started.UTC()
 }
 
 // jobCompleted ends the job's request: ENDED and COMPLETED when the job ran
