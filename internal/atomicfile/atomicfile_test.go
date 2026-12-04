@@ -191,6 +191,85 @@ func TestWriteFileReplaceHook(t *testing.T) {
 	}
 }
 
+type replaceObservation struct {
+	attempt int
+	err     error
+}
+
+// ReplaceObserved reports every real rename attempt in order. On a platform
+// where no error is transient, the first successful rename is the only one.
+func TestReplaceObservedReportsTheRenameAttempt(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
+	if err := os.WriteFile(src, []byte("new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dst, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var seen []replaceObservation
+	err := ReplaceObserved(t.Context(), src, dst, time.Second, func(attempt int, err error) {
+		seen = append(seen, replaceObservation{attempt, err})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 1 || seen[0].attempt != 1 || seen[0].err != nil {
+		t.Fatalf("observations = %v, want one successful attempt 1", seen)
+	}
+	if got := readString(t, dst); got != "new" {
+		t.Fatalf("content = %q, want new", got)
+	}
+}
+
+// A rename that fails with a non-transient error is observed once with that
+// error and returned at once.
+func TestReplaceObservedReportsNonTransientFailure(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	var seen []replaceObservation
+	err := ReplaceObserved(t.Context(), filepath.Join(dir, "missing"), filepath.Join(dir, "dst"), time.Minute, func(attempt int, err error) {
+		seen = append(seen, replaceObservation{attempt, err})
+	})
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("error = %v, want a missing-file error", err)
+	}
+	if len(seen) != 1 || seen[0].attempt != 1 || !errors.Is(seen[0].err, fs.ErrNotExist) {
+		t.Fatalf("observations = %v, want one failed attempt 1", seen)
+	}
+}
+
+// WriteFile passes ObserveReplace to the replacement, and Replace takes
+// precedence over it.
+func TestWriteFileObserveReplace(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "p")
+	var seen []replaceObservation
+	if err := WriteFile(path, []byte("observed"), Options{Perm: 0o600, ObserveReplace: func(attempt int, err error) {
+		seen = append(seen, replaceObservation{attempt, err})
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 1 || seen[0].attempt != 1 || seen[0].err != nil {
+		t.Fatalf("observations = %v, want one successful attempt 1", seen)
+	}
+	if got := readString(t, path); got != "observed" {
+		t.Fatalf("content = %q, want observed", got)
+	}
+
+	seen = nil
+	if err := WriteFile(path, []byte("hooked"), Options{Perm: 0o600,
+		ObserveReplace: func(attempt int, err error) { seen = append(seen, replaceObservation{attempt, err}) },
+		Replace:        func(src, dst string) error { return os.Rename(src, dst) },
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 0 {
+		t.Fatalf("ObserveReplace ran although Replace is set: %v", seen)
+	}
+}
+
 func TestReplaceMovesFile(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

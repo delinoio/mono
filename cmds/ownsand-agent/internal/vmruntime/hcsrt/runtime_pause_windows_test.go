@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // nativeCalls counts the fake HCS pause and resume calls of one test.
@@ -22,8 +23,8 @@ func newPauseTestRuntime(t *testing.T, paused bool, flush func(context.Context, 
 	t.Helper()
 	calls := &nativeCalls{}
 	sys := newSystem("fake", 0)
-	sys.pauseFn = func() error { calls.pause.Add(1); return nil }
-	sys.resumeFn = func() error { calls.resume.Add(1); return nil }
+	sys.pauseFn = func(time.Time) error { calls.pause.Add(1); return nil }
+	sys.resumeFn = func(time.Time) error { calls.resume.Add(1); return nil }
 	v := &vm{id: "sb", sys: sys, paused: paused, exited: make(chan struct{}), stopping: make(chan struct{})}
 	r := &Runtime{
 		logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -110,5 +111,108 @@ func TestResumeWithLiveContextResumes(t *testing.T) {
 	}
 	if n := calls.resume.Load(); n != 1 || pausedFlag(v) {
 		t.Fatalf("Resume made %d native calls, paused = %v; want 1 and false", n, pausedFlag(v))
+	}
+}
+
+// TestPauseResumePassContextDeadlineToNativeWait checks that the native HCS
+// wait is bounded by the context: the seam receives the context deadline, or
+// the zero time (the default HCS timeout) when the context has none.
+func TestPauseResumePassContextDeadlineToNativeWait(t *testing.T) {
+	deadline := time.Now().Add(time.Hour)
+	for _, tc := range []struct {
+		name string
+		ctx  func(*testing.T) (context.Context, context.CancelFunc)
+		want time.Time
+	}{
+		{"deadline", func(t *testing.T) (context.Context, context.CancelFunc) {
+			return context.WithDeadline(t.Context(), deadline)
+		}, deadline},
+		{"no deadline", func(t *testing.T) (context.Context, context.CancelFunc) {
+			return t.Context(), func() {}
+		}, time.Time{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, transition := range []string{"pause", "resume"} {
+				r, v, _ := newPauseTestRuntime(t, transition == "resume", func(context.Context, *vm) error { return nil })
+				var got time.Time
+				record := func(d time.Time) error { got = d; return nil }
+				v.sys.pauseFn, v.sys.resumeFn = record, record
+				ctx, cancel := tc.ctx(t)
+				var err error
+				if transition == "pause" {
+					err = r.Pause(ctx, v)
+				} else {
+					err = r.Resume(ctx, v)
+				}
+				cancel()
+				if err != nil {
+					t.Fatalf("%s = %v", transition, err)
+				}
+				if !got.Equal(tc.want) {
+					t.Errorf("%s passed deadline %v to the native wait, want %v", transition, got, tc.want)
+				}
+			}
+		})
+	}
+}
+
+// TestPauseResumeNativeWaitTimeoutKeepsPausedFlag checks that a native wait
+// that ends at the context deadline returns its error and leaves the paused
+// flag as it was: the VM state is unknown, so the runtime does not claim the
+// move. The fake wait ends at the deadline it receives, as hcsRunWithin does.
+func TestPauseResumeNativeWaitTimeoutKeepsPausedFlag(t *testing.T) {
+	for _, transition := range []string{"pause", "resume"} {
+		t.Run(transition, func(t *testing.T) {
+			r, v, _ := newPauseTestRuntime(t, transition == "resume", func(context.Context, *vm) error { return nil })
+			var started time.Time
+			wait := func(deadline time.Time) error {
+				started = time.Now()
+				if deadline.IsZero() {
+					t.Error("native wait has no deadline")
+					return nil
+				}
+				time.Sleep(time.Until(deadline))
+				return context.DeadlineExceeded
+			}
+			v.sys.pauseFn, v.sys.resumeFn = wait, wait
+			ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+			defer cancel()
+			var err error
+			if transition == "pause" {
+				err = r.Pause(ctx, v)
+			} else {
+				err = r.Resume(ctx, v)
+			}
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("%s = %v, want context.DeadlineExceeded", transition, err)
+			}
+			if time.Since(started) > 5*time.Second {
+				t.Fatalf("%s waited %v", transition, time.Since(started))
+			}
+			if pausedFlag(v) != (transition == "resume") {
+				t.Fatalf("%s changed the paused flag to %v", transition, pausedFlag(v))
+			}
+		})
+	}
+}
+
+// TestPauseFlushConsumingBudgetStartsNoNativeCall checks the deadline form of
+// the check after the flush: the flush returns without error after the
+// context deadline passed, and the pause must not reach the native call.
+func TestPauseFlushConsumingBudgetStartsNoNativeCall(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	r, v, calls := newPauseTestRuntime(t, false, func(ctx context.Context, _ *vm) error {
+		<-ctx.Done()
+		return nil
+	})
+	if err := r.Pause(ctx, v); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Pause = %v, want context.DeadlineExceeded", err)
+	}
+	if n := calls.pause.Load(); n != 0 {
+		t.Fatalf("Pause made %d native calls after the deadline, want 0", n)
+	}
+	if pausedFlag(v) {
+		t.Fatal("Pause set the paused flag")
 	}
 }

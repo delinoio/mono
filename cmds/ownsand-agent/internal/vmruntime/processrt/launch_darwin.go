@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
-	"sync"
 	"syscall"
 
 	"github.com/delinoio/mono/internal/procgroup"
@@ -83,16 +82,26 @@ func startHelper(ctx context.Context, cmd *exec.Cmd, _ *slog.Logger) (helperProc
 	// the control pipe then reports an agent exit, including SIGKILL.
 	controlRead.Close()
 	replyWrite.Close()
+	// supervisorExited ends when wait has reaped the supervisor.
+	supervisorExited := make(chan struct{})
 	wait := func() {
 		_ = supervisor.Wait()
 		controlWrite.Close()
 		replyRead.Close()
+		close(supervisorExited)
 	}
 
-	decoder := json.NewDecoder(replyRead)
+	channel := newSupervisorChannel(controlWrite, replyRead, supervisorSignalTimeout, func() {
+		// The supervisor stopped answering signals. Treat it like a supervisor
+		// that never answered startup: EOF on the control pipe makes a live
+		// supervisor kill the helper, and SIGKILL covers a stuck one. Either
+		// way wait reaps it and the runtime sees the helper exit, so Delete
+		// only has to remove the sandbox files.
+		go reapUnresponsiveSupervisor(func() { controlWrite.Close() }, func() { _ = supervisor.Process.Kill() }, supervisorExited, helperStopTimeout)
+	})
 	ready, err := awaitSupervisorReply(ctx, supervisorStartTimeout, func() (supervisorReply, error) {
 		var reply supervisorReply
-		err := decoder.Decode(&reply)
+		err := channel.decoder.Decode(&reply)
 		return reply, err
 	})
 	if err != nil {
@@ -101,12 +110,8 @@ func startHelper(ctx context.Context, cmd *exec.Cmd, _ *slog.Logger) (helperProc
 			// own its cleanup: EOF on the control pipe makes a live
 			// supervisor kill the helper, and SIGKILL covers a stuck one.
 			// wait closes replyRead, which also ends the blocked decode.
-			exited := make(chan struct{})
-			go func() {
-				wait()
-				close(exited)
-			}()
-			go reapUnresponsiveSupervisor(func() { controlWrite.Close() }, func() { _ = supervisor.Process.Kill() }, exited, helperStopTimeout)
+			go wait()
+			go reapUnresponsiveSupervisor(func() { controlWrite.Close() }, func() { _ = supervisor.Process.Kill() }, supervisorExited, helperStopTimeout)
 			return helperProcess{}, nil, err
 		}
 		controlWrite.Close()
@@ -122,27 +127,7 @@ func startHelper(ctx context.Context, cmd *exec.Cmd, _ *slog.Logger) (helperProc
 		return helperProcess{}, nil, fmt.Errorf("guest supervisor startup: %s", ready.Error)
 	}
 
-	var mu sync.Mutex
-	signal := func(sig syscall.Signal) error {
-		// Keep each signal paired with its reply when lifecycle calls overlap.
-		mu.Lock()
-		defer mu.Unlock()
-		if _, err := controlWrite.Write([]byte{byte(sig)}); err != nil {
-			return errHelperExited
-		}
-		var reply supervisorReply
-		if err := decoder.Decode(&reply); err != nil {
-			return errHelperExited
-		}
-		if reply.Error != "" {
-			return errors.New(reply.Error)
-		}
-		if reply.Errno != 0 {
-			return reply.Errno
-		}
-		return nil
-	}
-	return helperProcess{pid: ready.PID, signal: signal}, wait, nil
+	return helperProcess{pid: ready.PID, signal: channel.signal}, wait, nil
 }
 
 func superviseGuest(args []string, control, replies *os.File) error {

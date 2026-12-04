@@ -20,18 +20,69 @@ func withDockerLifecycle(body string) string {
 case "$1" in
   create)
     [ "$2" = --pull=never ]
+    # The wrapper must pick the container's identity before it asks for the create.
+    want_platform=
+    label=
+    name=
+    prev=
+    for arg in "${@:3}"; do
+      case "$prev" in
+        --platform) want_platform="$arg" ;;
+        --label) label="$arg" ;;
+        --name) name="$arg" ;;
+      esac
+      prev="$arg"
+    done
+    # Docker rejects a name that a container already holds.
+    if [ -n "$name" ]; then
+      for file in "$STUB_LOG_DIR"/container-*.name; do
+        if [ -e "$file" ] && [ "$(< "$file")" = "$name" ]; then
+          echo "the container name $name is already in use" >&2
+          exit 1
+        fi
+      done
+    fi
     if [ "${STUB_MISSING_DOCKER_IMAGE:-}" = yes ] && [ ! -f "$STUB_LOG_DIR/docker.pull" ]; then
       echo "image is missing" >&2
       exit 1
     fi
+    if [ "${STUB_FAIL_DOCKER_CREATE:-}" = yes ]; then
+      echo "the daemon rejected the create" >&2
+      exit 1
+    fi
+    # STUB_DOCKER_CACHED_PLATFORM models the cached image: a create with an
+    # explicit platform needs a match, and an unqualified create takes it.
+    cached="${STUB_DOCKER_CACHED_PLATFORM:-}"
+    [ ! -f "$STUB_LOG_DIR/docker.cached" ] || cached="$(< "$STUB_LOG_DIR/docker.cached")"
+    if [ -n "$cached" ] && [ -n "$want_platform" ] && [ "${cached%/v*}" != "${want_platform%/v*}" ]; then
+      echo "image platform $cached does not match the requested platform $want_platform" >&2
+      exit 1
+    fi
     id="container-$$"
     printf '%s\0' "${@:3}" > "$STUB_LOG_DIR/$id.args"
+    printf '%s\n' "${want_platform:-$cached}" > "$STUB_LOG_DIR/$id.platform"
+    printf '%s\n' "$label" > "$STUB_LOG_DIR/$id.label"
+    printf '%s\n' "$name" > "$STUB_LOG_DIR/$id.name"
+    printf '%s\n' "$id" >> "$STUB_LOG_DIR/docker.created"
+    # The daemon created the container, but the client never reports it.
+    if [ "${STUB_CREATE_UNREPORTED:-}" = always ] ||
+      { [ "${STUB_CREATE_UNREPORTED:-}" = first ] && [ ! -f "$STUB_LOG_DIR/docker.pull" ]; }; then
+      echo "lost the create response" >&2
+      exit 1
+    fi
     printf '%s\n' "$id"
     exit
     ;;
   start)
     [ "$2" = --attach ]
     id="$3"
+    if [ -n "${STUB_DOCKER_NATIVE_PLATFORM:-}" ] && [ "${STUB_DOCKER_EMULATION:-}" != yes ] && [ -s "$STUB_LOG_DIR/$id.platform" ]; then
+      IFS= read -r created < "$STUB_LOG_DIR/$id.platform"
+      if [ "${created%/v*}" != "${STUB_DOCKER_NATIVE_PLATFORM%/v*}" ]; then
+        echo "exec format error: $created container on a $STUB_DOCKER_NATIVE_PLATFORM host" >&2
+        exit 126
+      fi
+    fi
     set --
     kind=rootfs
     out_mount=
@@ -60,9 +111,28 @@ case "$1" in
       exit 92
     fi
     ;;
+  ps)
+    [ "$2" = --all ] && [ "$3" = --quiet ] && [ "$4" = --no-trunc ] && [ "$5" = --filter ]
+    if [ "${STUB_FAIL_DOCKER_PS:-}" = yes ]; then
+      echo "cannot list containers" >&2
+      exit 98
+    fi
+    for file in "$STUB_LOG_DIR"/container-*.label; do
+      [ -e "$file" ] || continue
+      if [ "label=$(< "$file")" = "$6" ]; then
+        file="${file##*/}"
+        printf '%s\n' "${file%.label}"
+      fi
+    done
+    exit
+    ;;
   rm)
     [ "$2" = --force ] && [ "$3" = --volumes ]
     id="$4"
+    if [ "${STUB_FAIL_DOCKER_REMOVE_ALL:-}" = yes ]; then
+      echo "cannot remove $id" >&2
+      exit 99
+    fi
     if [ -f "$STUB_LOG_DIR/$id.pid" ]; then
       IFS= read -r pid < "$STUB_LOG_DIR/$id.pid"
       if kill -0 "$pid" 2>/dev/null; then
@@ -76,17 +146,31 @@ case "$1" in
       fi
       printf 'removed\n' > "$STUB_LOG_DIR/docker.removed"
     fi
-    rm -- "$STUB_LOG_DIR/$id.args"
+    rm -f -- "$STUB_LOG_DIR/$id.args" "$STUB_LOG_DIR/$id.label" "$STUB_LOG_DIR/$id.name"
     exit
     ;;
   image)
     [ "$2" = inspect ]
+    cached="${STUB_DOCKER_CACHED_PLATFORM:-}"
+    [ ! -f "$STUB_LOG_DIR/docker.cached" ] || cached="$(< "$STUB_LOG_DIR/docker.cached")"
+    if [ -n "$cached" ]; then
+      printf '%s\n' "$cached"
+      exit
+    fi
     [ -n "${STUB_DOCKER_LOCAL_PLATFORM:-}" ]
     printf '%s\n' "$STUB_DOCKER_LOCAL_PLATFORM"
     exit
     ;;
+  version)
+    [ -n "${STUB_DOCKER_NATIVE_PLATFORM:-}" ] || exit 1
+    printf '%s\n' "$STUB_DOCKER_NATIVE_PLATFORM"
+    exit
+    ;;
   pull)
     printf '%s\n' "${@:2}" > "$STUB_LOG_DIR/docker.pull"
+    if [ "$2" = --platform ]; then
+      printf '%s\n' "$3" > "$STUB_LOG_DIR/docker.cached"
+    fi
     exit
     ;;
   *) exit 96 ;;
@@ -200,4 +284,308 @@ func TestBuildKernelPullsMissingHostPlatformVariant(t *testing.T) {
 	}
 	b.requireOutputPair("kernel", "config")
 	b.requireNoStage()
+}
+
+// containersLeft returns the stub containers that the daemon still holds. The
+// Docker fixture keeps one .args file per created container and deletes it on
+// removal.
+func containersLeft(t *testing.T, logs string) []string {
+	t.Helper()
+	left, err := filepath.Glob(filepath.Join(logs, "container-*.args"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return left
+}
+
+// requireBuildContainerIdentity fails unless the recorded create arguments
+// name the container and label it with the same token, so cleanup can find it
+// without the ID that create reports.
+func requireBuildContainerIdentity(t *testing.T, args []string) {
+	t.Helper()
+	var name, label string
+	for i, arg := range args {
+		if i+1 >= len(args) {
+			break
+		}
+		switch arg {
+		case "--name":
+			name = args[i+1]
+		case "--label":
+			label = args[i+1]
+		}
+	}
+	if name == "" || label != "ownsand-build="+name {
+		t.Fatalf("create needs a --name and a matching ownsand-build label, got name %q, label %q in %q", name, label, args)
+	}
+	if strings.HasPrefix(name, ".") || strings.ContainsAny(name, " /:") {
+		t.Fatalf("container name %q is not a valid Docker name", name)
+	}
+}
+
+func TestBuildKernelBuildContainerHasDurableIdentity(t *testing.T) {
+	t.Parallel()
+	b := newKernelBuild(t)
+	if out, err := b.run(nil); err != nil {
+		t.Fatalf("build failed: %v\n%s", err, out)
+	}
+	requireBuildContainerIdentity(t, b.dockerArgs())
+	if left := containersLeft(t, b.logs); len(left) != 0 {
+		t.Fatalf("the build left containers: %v", left)
+	}
+	b.requireNoStage()
+}
+
+func TestBuildKernelRemovesCreatedButUnreportedContainer(t *testing.T) {
+	t.Parallel()
+	b := newKernelBuild(t)
+	// The daemon creates the container, but its ID never reaches the wrapper.
+	// The cached image matches, so the wrapper has no reason to retry.
+	out, err := b.run(nil, "STUB_CREATE_UNREPORTED=always", "STUB_DOCKER_LOCAL_PLATFORM=linux/amd64")
+	if err == nil || strings.Contains(out, "wrote ") {
+		t.Fatalf("want a failed build, got %v\n%s", err, out)
+	}
+	if created := b.readCreated(); len(created) != 1 {
+		t.Fatalf("want one create, got %v", created)
+	}
+	if left := containersLeft(t, b.logs); len(left) != 0 {
+		t.Fatalf("the unreported container stayed behind: %v\n%s", left, out)
+	}
+	b.requireNoStage()
+}
+
+func TestBuildKernelRemovesUnreportedContainerBeforeCreateRetry(t *testing.T) {
+	t.Parallel()
+	b := newKernelBuild(t)
+	// The first create makes a container, loses the response and reports
+	// failure, and the image lookup then says the image is missing. The retry
+	// reuses the container name, which Docker accepts only after the first
+	// container is gone.
+	out, err := b.run(nil, "STUB_CREATE_UNREPORTED=first")
+	if err != nil {
+		t.Fatalf("build failed: %v\n%s", err, out)
+	}
+	if created := b.readCreated(); len(created) != 2 {
+		t.Fatalf("want a create and a retry, got %v", created)
+	}
+	if left := containersLeft(t, b.logs); len(left) != 0 {
+		t.Fatalf("the first container stayed behind: %v", left)
+	}
+	b.requireOutputPair("kernel", "config")
+	b.requireNoStage()
+}
+
+func TestBuildKernelRetainsStageWhenContainerLookupFails(t *testing.T) {
+	t.Parallel()
+	b := newKernelBuild(t)
+	out, err := b.run(nil, "STUB_FAIL_DOCKER_PS=yes")
+	requireBuildFailure(t, out, err, "could not remove the kernel build container; retaining ")
+	stages := pathsWithPrefix(t, b.work, ".ownsand-kernel-stage.")
+	if len(stages) != 1 {
+		t.Fatalf("want one retained stage, got %v", stages)
+	}
+	// The retained stage keeps the identity that a later cleanup needs.
+	if got, err := os.ReadFile(filepath.Join(stages[0], "container-label")); err != nil || !strings.HasPrefix(string(got), "ownsand-build-") {
+		t.Fatalf("retained stage lacks the container identity: %q, %v", got, err)
+	}
+	if !strings.Contains(out, stages[0]) {
+		t.Fatalf("the diagnostic does not name %s:\n%s", stages[0], out)
+	}
+}
+
+func TestBuildKernelRetainsStageWhenUnreportedContainerCannotBeRemoved(t *testing.T) {
+	t.Parallel()
+	b := newKernelBuild(t)
+	out, err := b.run(nil, "STUB_CREATE_UNREPORTED=always", "STUB_DOCKER_LOCAL_PLATFORM=linux/amd64", "STUB_FAIL_DOCKER_REMOVE_ALL=yes")
+	requireBuildFailure(t, out, err, "retaining ")
+	if stages := pathsWithPrefix(t, b.work, ".ownsand-kernel-stage."); len(stages) != 1 {
+		t.Fatalf("want one retained stage, got %v", stages)
+	}
+	if left := containersLeft(t, b.logs); len(left) != 1 {
+		t.Fatalf("want the container still listed for a later cleanup, got %v", left)
+	}
+}
+
+func TestBuildKernelLeavesNoStageWhenDockerCreateFailsCleanly(t *testing.T) {
+	t.Parallel()
+	b := newKernelBuild(t)
+	// A create that the daemon rejected leaves no labeled container, so the
+	// wrapper can confirm the removal and drop the stage.
+	out, err := b.run(nil, "STUB_DOCKER_LOCAL_PLATFORM=linux/amd64", "STUB_FAIL_DOCKER_CREATE=yes")
+	if err == nil || strings.Contains(out, "wrote ") {
+		t.Fatalf("want a failed build, got %v\n%s", err, out)
+	}
+	if left := containersLeft(t, b.logs); len(left) != 0 {
+		t.Fatalf("a rejected create left containers: %v", left)
+	}
+	b.requireNoStage()
+}
+
+func TestBuildImageRemovesCreatedButUnreportedContainer(t *testing.T) {
+	t.Parallel()
+	b := newImageBuild(t)
+	out, err := b.run("arm64", "STUB_CREATE_UNREPORTED=always", "STUB_DOCKER_LOCAL_PLATFORM=linux/arm64")
+	if err == nil || strings.Contains(out, "wrote ") {
+		t.Fatalf("want a failed build, got %v\n%s", err, out)
+	}
+	if left := containersLeft(t, b.logs); len(left) != 0 {
+		t.Fatalf("the unreported container stayed behind: %v\n%s", left, out)
+	}
+	b.requireNoStage()
+}
+
+func TestBuildImageRetainsStageWhenContainerLookupFails(t *testing.T) {
+	t.Parallel()
+	b := newImageBuild(t)
+	out, err := b.run("arm64", "STUB_FAIL_DOCKER_PS=yes")
+	if err == nil || !strings.Contains(out, "could not remove the root file system build container; retaining ") {
+		t.Fatalf("want the retained-stage diagnostic, got %v\n%s", err, out)
+	}
+	stages := pathsWithPrefix(t, b.out, ".ownsand-image-stage.")
+	if len(stages) != 1 || !strings.Contains(out, stages[0]) {
+		t.Fatalf("want one retained image stage named in the output, got %v\n%s", stages, out)
+	}
+}
+
+func (b *kernelBuild) readCreated() []string {
+	b.t.Helper()
+	return readCreated(b.t, b.logs)
+}
+
+func readCreated(t *testing.T, logs string) []string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(logs, "docker.created"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Fields(string(data))
+}
+
+// withDaemonPlatform sets the platform of the Docker daemon and of the cached
+// base image in the Docker fixture. The fixture refuses to start a container
+// that it created for another platform, like a host without emulation.
+func withDaemonPlatform(native, cached string, extra ...string) []string {
+	return append([]string{"STUB_DOCKER_NATIVE_PLATFORM=" + native, "STUB_DOCKER_CACHED_PLATFORM=" + cached}, extra...)
+}
+
+func (b *kernelBuild) dockerArgText() string {
+	b.t.Helper()
+	return strings.Join(b.dockerArgs(), " ")
+}
+
+func TestBuildKernelWithoutPlatformReplacesForeignCachedImage(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ native, cached string }{
+		{"linux/amd64", "linux/arm64"},
+		{"linux/arm64", "linux/amd64"},
+		{"linux/amd64", "linux/arm/v7"},
+	} {
+		t.Run(strings.ReplaceAll(tc.native+"-"+tc.cached, "/", "_"), func(t *testing.T) {
+			t.Parallel()
+			b := newKernelBuild(t)
+			// Without a requested platform, an unqualified create takes the
+			// cached foreign image and its start fails without emulation.
+			out, err := b.run(nil, withDaemonPlatform(tc.native, tc.cached)...)
+			if err != nil {
+				t.Fatalf("build failed: %v\n%s", err, out)
+			}
+			if got := b.readLog("docker.pull"); got != "--platform\n"+tc.native+"\ndebian:trixie-20261104\n" {
+				t.Fatalf("want a pull of the daemon platform %s, got %q", tc.native, got)
+			}
+			if got := b.dockerArgText(); !strings.Contains(got, "--platform "+tc.native+" ") || !strings.Contains(got, "TARGET=amd64") {
+				t.Fatalf("want a create for %s that still targets amd64, got %q", tc.native, got)
+			}
+			if !strings.Contains(out, "using "+tc.native) {
+				t.Fatalf("want a note about the platform switch, got:\n%s", out)
+			}
+			b.requireOutputPair("kernel", "config")
+			b.requireNoStage()
+			if left := containersLeft(t, b.logs); len(left) != 0 {
+				t.Fatalf("the build left containers: %v", left)
+			}
+		})
+	}
+}
+
+func TestBuildKernelWithoutPlatformKeepsRunnableCachedImage(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ native, cached string }{
+		{"linux/amd64", "linux/amd64"},
+		{"linux/arm64", "linux/arm64"},
+		// Docker reports no variant for the daemon, so any arm variant is native.
+		{"linux/arm", "linux/arm/v7"},
+		// Some daemons report machine names; the fixture cannot compare those.
+		{"linux/aarch64+emulated", "linux/arm64"},
+		{"linux/x86_64+emulated", "linux/amd64"},
+	} {
+		t.Run(strings.NewReplacer("/", "_", "+", "_").Replace(tc.native+"-"+tc.cached), func(t *testing.T) {
+			t.Parallel()
+			b := newKernelBuild(t)
+			native, emulated := strings.CutSuffix(tc.native, "+emulated")
+			extra := withDaemonPlatform(native, tc.cached)
+			if emulated {
+				extra = append(extra, "STUB_DOCKER_EMULATION=yes")
+			}
+			out, err := b.run(nil, extra...)
+			if err != nil {
+				t.Fatalf("build failed: %v\n%s", err, out)
+			}
+			if _, err := os.Stat(filepath.Join(b.logs, "docker.pull")); err == nil {
+				t.Fatal("the build pulled although the cached image is native")
+			}
+			if got := b.dockerArgText(); strings.Contains(got, "--platform") {
+				t.Fatalf("want no platform when none was requested and the image is native, got %q", got)
+			}
+		})
+	}
+}
+
+func TestBuildKernelWithoutPlatformFallsBackWhenDaemonPlatformIsUnknown(t *testing.T) {
+	t.Parallel()
+	for _, native := range []string{"windows/amd64", "linux/"} {
+		t.Run(strings.ReplaceAll(native, "/", "_"), func(t *testing.T) {
+			t.Parallel()
+			b := newKernelBuild(t)
+			// A daemon that is not a Linux platform gives no basis for a choice.
+			out, err := b.run(nil, "STUB_DOCKER_EMULATION=yes", "STUB_DOCKER_NATIVE_PLATFORM="+native, "STUB_DOCKER_CACHED_PLATFORM=linux/arm64")
+			if err != nil {
+				t.Fatalf("build failed: %v\n%s", err, out)
+			}
+			if got := b.dockerArgText(); strings.Contains(got, "--platform") {
+				t.Fatalf("want Docker's own platform choice, got %q", got)
+			}
+		})
+	}
+}
+
+func TestBuildKernelPassesExplicitPlatformThroughUnchanged(t *testing.T) {
+	t.Parallel()
+	b := newKernelBuild(t)
+	// The caller asked for arm64 on an amd64 daemon, with emulation. The
+	// cached image matches the request, so nothing is replaced or pulled.
+	out, err := b.run(nil, withDaemonPlatform("linux/amd64", "linux/arm64", "DOCKER_DEFAULT_PLATFORM=linux/arm64", "STUB_DOCKER_EMULATION=yes")...)
+	if err != nil {
+		t.Fatalf("build failed: %v\n%s", err, out)
+	}
+	if got := b.dockerArgText(); !strings.Contains(got, "--platform linux/arm64 ") {
+		t.Fatalf("want the explicit platform, got %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(b.logs, "docker.pull")); err == nil {
+		t.Fatal("the build pulled although the explicit platform is cached")
+	}
+	if strings.Contains(out, "using linux/amd64") {
+		t.Fatalf("the wrapper replaced an explicit platform:\n%s", out)
+	}
+}
+
+func (b *kernelBuild) readLog(name string) string {
+	b.t.Helper()
+	data, err := os.ReadFile(filepath.Join(b.logs, name))
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	return string(data)
 }

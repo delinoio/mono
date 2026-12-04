@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
@@ -58,7 +59,7 @@ func TestSnapshotSourceStateAfterFailedResume(t *testing.T) {
 			}
 			// The exit is delivered while the VM is paused for the capture,
 			// before the resume fails.
-			v.sys.resumeFn = func() error {
+			v.sys.resumeFn = func(time.Time) error {
 				calls.resume.Add(1)
 				switch tc.exit {
 				case exitNative:
