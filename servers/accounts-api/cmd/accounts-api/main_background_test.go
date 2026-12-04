@@ -79,9 +79,10 @@ func TestRunServersSkipsCanceledStartup(t *testing.T) {
 			if srv.BaseContext != nil {
 				t.Error("public server started after startup cancellation")
 			}
-			conn, err := net.DialTimeout("tcp", listener.Addr().String(), time.Second)
-			if err == nil {
-				_ = conn.Close()
+			dialer := net.Dialer{Timeout: listenerProbeTimeout}
+			if refused, err := probeTCPRefusal(listener.Addr().String(), dialer.Dial); err != nil {
+				t.Error(err)
+			} else if !refused {
 				t.Error("public listener accepted a connection after canceled startup")
 			}
 			output := logs.String()
