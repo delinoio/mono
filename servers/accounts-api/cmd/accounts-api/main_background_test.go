@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -187,7 +186,7 @@ func TestRunServersClosesActivePublicConnectionAtDrainDeadline(t *testing.T) {
 				t.Fatal(err)
 			}
 			var data [1]byte
-			if n, err := conn.Read(data[:]); n != 0 || (!errors.Is(err, io.EOF) && !errors.Is(err, syscall.ECONNRESET)) {
+			if n, err := conn.Read(data[:]); n != 0 || (!errors.Is(err, io.EOF) && !isConnReset(err)) {
 				t.Fatalf("read %d bytes with error %v, want EOF or connection reset", n, err)
 			}
 			select {
