@@ -22,6 +22,7 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db/dbtest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/pressly/goose/v3"
 )
 
@@ -397,7 +398,14 @@ func TestMigrateHistoryCheckRefusalReleasesMigrationLock(t *testing.T) {
 		t.Fatalf("normal migration error = %v, want maintenance refusal", err)
 	}
 
-	conn, err := pgx.Connect(ctx, url)
+	// The test URL accepts pgx pool options such as pool_max_conns. Parse it
+	// with the pool parser, which keeps those options out of the startup
+	// parameters, and connect with the resulting single-connection config.
+	cfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := pgx.ConnectConfig(ctx, cfg.ConnConfig)
 	if err != nil {
 		t.Fatal(err)
 	}
