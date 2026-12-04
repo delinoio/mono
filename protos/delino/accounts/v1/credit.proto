@@ -67,6 +67,10 @@ enum LedgerEntryKind {
   // Removal of refunded credit after a refund in the Paddle dashboard.
   // Negative amount; the balance can become negative.
   LEDGER_ENTRY_KIND_REFUND = 6;
+  // Restoration of credit that an earlier chargeback removed, after Paddle
+  // decided the dispute for the seller (a `chargeback_reverse` adjustment).
+  // Positive amount; it first pays off debt.
+  LEDGER_ENTRY_KIND_CHARGEBACK_REVERSAL = 7;
 }
 
 // CreditService reads and manages the balance, the subscription, top-ups,

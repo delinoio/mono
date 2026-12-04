@@ -179,16 +179,16 @@ The server is the Logto API resource `https://accounts.api.delino.io`. Each serv
 
 ### Enums
 
-| Enum                  | Values (without the enum prefix)                                                           |
-| --------------------- | ------------------------------------------------------------------------------------------ |
-| `BillingAccountRole`  | `OWNER`, `ADMIN`, `VIEWER`                                                                 |
-| `InvitationState`     | `PENDING`, `ACCEPTED`, `REVOKED`, `EXPIRED`                                                |
-| `SubscriptionStatus`  | `NONE`, `PENDING`, `ACTIVE`, `PAST_DUE`, `CANCELED`                                        |
-| `LedgerEntryKind`     | `SUBSCRIPTION_CREDIT`, `MANUAL_TOP_UP`, `AUTO_TOP_UP`, `USAGE`, `EXPIRY`, `REFUND`         |
-| `BillingStatus`       | `ALLOWED`, `BLOCKED`, `SUSPENDED`                                                          |
-| `BillingStatusReason` | `NONE`, `NO_ACTIVE_SUBSCRIPTION`, `NON_POSITIVE_BALANCE`                                   |
-| `ServiceId`           | `OWNSAND`                                                                                  |
-| `Meter`               | `OWNSAND_RELAY_EGRESS`, `OWNSAND_R2_STORAGE`, `OWNSAND_CLASS_A_RPC`, `OWNSAND_CLASS_B_RPC` |
+| Enum                  | Values (without the enum prefix)                                                                          |
+| --------------------- | --------------------------------------------------------------------------------------------------------- |
+| `BillingAccountRole`  | `OWNER`, `ADMIN`, `VIEWER`                                                                                |
+| `InvitationState`     | `PENDING`, `ACCEPTED`, `REVOKED`, `EXPIRED`                                                               |
+| `SubscriptionStatus`  | `NONE`, `PENDING`, `ACTIVE`, `PAST_DUE`, `CANCELED`                                                       |
+| `LedgerEntryKind`     | `SUBSCRIPTION_CREDIT`, `MANUAL_TOP_UP`, `AUTO_TOP_UP`, `USAGE`, `EXPIRY`, `REFUND`, `CHARGEBACK_REVERSAL` |
+| `BillingStatus`       | `ALLOWED`, `BLOCKED`, `SUSPENDED`                                                                         |
+| `BillingStatusReason` | `NONE`, `NO_ACTIVE_SUBSCRIPTION`, `NON_POSITIVE_BALANCE`                                                  |
+| `ServiceId`           | `OWNSAND`                                                                                                 |
+| `Meter`               | `OWNSAND_RELAY_EGRESS`, `OWNSAND_R2_STORAGE`, `OWNSAND_CLASS_A_RPC`, `OWNSAND_CLASS_B_RPC`                |
 
 - Stable identifiers: the stable identifier of a `ServiceId` value is its name without the prefix, in lowercase (`ownsand`); `LedgerEntry.service` and the database store it. The stable identifier of a meter is `<service>.<meter>` in lowercase: `ownsand.relay_egress`, `ownsand.r2_storage`, `ownsand.class_a_rpc` and `ownsand.class_b_rpc`; `LedgerEntry.meter` and the database store it. Each `Meter` value starts with the name of its `ServiceId` value. A stable identifier holds only the bytes `a-z`, `0-9` and `_` (a meter identifier has exactly one `.` between two such parts); the parsers match it exactly and reject any other byte, including non-ASCII characters that Unicode case mapping would fold to ASCII letters, such as `ſ` (U+017F) for `s`.
 - Quantity units: bytes for relay egress, byte-seconds for R2 storage and calls for the RPC meters. The [OwnSand project index](project-ownsand.md#billing) owns the prices.
@@ -196,7 +196,7 @@ The server is the Logto API resource `https://accounts.api.delino.io`. Each serv
 
 Ledger and credit messages:
 
-- `LedgerEntry` is append-only and kept for 7 years, also after the billing account is deleted. It carries `ledger_entry_id`, `billing_account_id`, `kind`, the signed `amount_usd_micros` (positive for credits; negative or zero for `USAGE`, `EXPIRY` and `REFUND`), `balance_after_usd_micros`, `create_time`, `paddle_transaction_id` (purchases and refunds) and `credit_grant_id` (the grant that a purchase created or that an `EXPIRY` or `REFUND` entry reduced). `USAGE` entries also carry `service`, `organization_id`, `meter`, `window_start` and `quantity`.
+- `LedgerEntry` is append-only and kept for 7 years, also after the billing account is deleted. It carries `ledger_entry_id`, `billing_account_id`, `kind`, the signed `amount_usd_micros` (positive for credits, including `CHARGEBACK_REVERSAL`; negative or zero for `USAGE`, `EXPIRY` and `REFUND`), `balance_after_usd_micros`, `create_time`, `paddle_transaction_id` (purchases, refunds and chargeback reversals) and `credit_grant_id` (the grant that a purchase created, that an `EXPIRY` or `REFUND` entry reduced or that a `CHARGEBACK_REVERSAL` entry restored credit to). `USAGE` entries also carry `service`, `organization_id`, `meter`, `window_start` and `quantity`.
 - `CreditGrant` carries `credit_grant_id`, its `source` (`SUBSCRIPTION_CREDIT`, `MANUAL_TOP_UP` or `AUTO_TOP_UP`), `original_usd_micros`, `remaining_usd_micros`, `paddle_transaction_id`, `create_time` and `expire_time`. The server sets `create_time` to the original webhook processing time and uses it for invoice dates and pagination. For a new grant, `expire_time` is 12 UTC calendar months after payment capture. If the payment has no unambiguous capture time, the server uses `create_time` as the basis. Existing grants keep their stored timestamps.
 - `Invoice` carries `paddle_transaction_id`, `kind`, `amount_usd_micros` (the credit amount, tax excluded) and `create_time`. A verified, fully discounted USD subscription payment appears with kind `SUBSCRIPTION_CREDIT` and amount zero. The invoice date is the original webhook processing time. Paddle determines if a PDF is available.
 

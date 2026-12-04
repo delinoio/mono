@@ -70,6 +70,7 @@
   "ledgerKind.usage": "Nutzung",
   "ledgerKind.expiry": "Abgelaufenes Guthaben",
   "ledgerKind.refund": "Rückerstattung",
+  "ledgerKind.chargebackReversal": "Aufhebung der Rückbuchung",
   "service.unknown": "Unbekannter Dienst",
   "meter.unknown": "Unbekannte Verbrauchsmetrik",
   "meter.relayEgress": "Ausgehender Relay-Datenverkehr",

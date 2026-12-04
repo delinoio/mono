@@ -1532,3 +1532,26 @@ func mustLedger(t *testing.T, env *testenv.Env, f fixture) []*accountsv1.LedgerE
 	}
 	return resp.Msg.GetLedgerEntries()
 }
+
+// TestListLedgerEntriesExposesChargebackReversal checks that a Paddle
+// chargeback reversal restores the credit and that the ledger RPC returns the
+// CHARGEBACK_REVERSAL kind.
+func TestListLedgerEntriesExposesChargebackReversal(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	f := newFixture(t, env)
+	subscribe(t, env, f)
+	var txnID string
+	for _, e := range mustLedger(t, env, f) {
+		txnID = e.GetPaddleTransactionId()
+	}
+	for _, adj := range []struct{ id, action string }{{"adj_cb", "chargeback"}, {"adj_rev", "chargeback_reverse"}} {
+		if code := env.Webhook(paddle.EventAdjustmentCreated, paddletest.Adjustment(adj.id, adj.action, "approved", txnID, 1000)); code != http.StatusOK {
+			t.Fatal(code)
+		}
+	}
+	entries := mustLedger(t, env, f)
+	if entries[0].GetKind() != accountsv1.LedgerEntryKind_LEDGER_ENTRY_KIND_CHARGEBACK_REVERSAL || entries[0].GetAmountUsdMicros() != 10*usd {
+		t.Fatalf("newest entry = %v", entries[0])
+	}
+}

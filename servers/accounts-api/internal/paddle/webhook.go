@@ -163,7 +163,10 @@ type Adjustment struct {
 const (
 	AdjustmentActionRefund     = "refund"
 	AdjustmentActionChargeback = "chargeback"
-	AdjustmentStatusApproved   = "approved"
+	// AdjustmentActionChargebackReverse is the adjustment that Paddle creates
+	// when a contested chargeback is decided for the seller.
+	AdjustmentActionChargebackReverse = "chargeback_reverse"
+	AdjustmentStatusApproved          = "approved"
 )
 
 // Transaction origins

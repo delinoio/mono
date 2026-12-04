@@ -70,6 +70,7 @@
   "ledgerKind.usage": "用量",
   "ledgerKind.expiry": "额度过期",
   "ledgerKind.refund": "退款",
+  "ledgerKind.chargebackReversal": "拒付撤销",
   "service.unknown": "未知服务",
   "meter.unknown": "未知计量项",
   "meter.relayEgress": "中继出站流量",

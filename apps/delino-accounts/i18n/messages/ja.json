@@ -70,6 +70,7 @@
   "ledgerKind.usage": "利用",
   "ledgerKind.expiry": "クレジット失効",
   "ledgerKind.refund": "返金",
+  "ledgerKind.chargebackReversal": "チャージバック取消",
   "service.unknown": "不明なサービス",
   "meter.unknown": "不明な計測項目",
   "meter.relayEgress": "リレーの送信データ転送",

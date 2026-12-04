@@ -115,6 +115,10 @@ const (
 	// Removal of refunded credit after a refund in the Paddle dashboard.
 	// Negative amount; the balance can become negative.
 	LedgerEntryKind_LEDGER_ENTRY_KIND_REFUND LedgerEntryKind = 6
+	// Restoration of credit that an earlier chargeback removed, after Paddle
+	// decided the dispute for the seller (a `chargeback_reverse` adjustment).
+	// Positive amount; it first pays off debt.
+	LedgerEntryKind_LEDGER_ENTRY_KIND_CHARGEBACK_REVERSAL LedgerEntryKind = 7
 )
 
 // Enum value maps for LedgerEntryKind.
@@ -127,6 +131,7 @@ var (
 		4: "LEDGER_ENTRY_KIND_USAGE",
 		5: "LEDGER_ENTRY_KIND_EXPIRY",
 		6: "LEDGER_ENTRY_KIND_REFUND",
+		7: "LEDGER_ENTRY_KIND_CHARGEBACK_REVERSAL",
 	}
 	LedgerEntryKind_value = map[string]int32{
 		"LEDGER_ENTRY_KIND_UNSPECIFIED":         0,
@@ -136,6 +141,7 @@ var (
 		"LEDGER_ENTRY_KIND_USAGE":               4,
 		"LEDGER_ENTRY_KIND_EXPIRY":              5,
 		"LEDGER_ENTRY_KIND_REFUND":              6,
+		"LEDGER_ENTRY_KIND_CHARGEBACK_REVERSAL": 7,
 	}
 )
 
@@ -2117,7 +2123,7 @@ const file_delino_accounts_v1_credit_proto_rawDesc = "" +
 	"\x1bSUBSCRIPTION_STATUS_PENDING\x10\x02\x12\x1e\n" +
 	"\x1aSUBSCRIPTION_STATUS_ACTIVE\x10\x03\x12 \n" +
 	"\x1cSUBSCRIPTION_STATUS_PAST_DUE\x10\x04\x12 \n" +
-	"\x1cSUBSCRIPTION_STATUS_CANCELED\x10\x05*\x80\x02\n" +
+	"\x1cSUBSCRIPTION_STATUS_CANCELED\x10\x05*\xab\x02\n" +
 	"\x0fLedgerEntryKind\x12!\n" +
 	"\x1dLEDGER_ENTRY_KIND_UNSPECIFIED\x10\x00\x12)\n" +
 	"%LEDGER_ENTRY_KIND_SUBSCRIPTION_CREDIT\x10\x01\x12#\n" +
@@ -2125,7 +2131,8 @@ const file_delino_accounts_v1_credit_proto_rawDesc = "" +
 	"\x1dLEDGER_ENTRY_KIND_AUTO_TOP_UP\x10\x03\x12\x1b\n" +
 	"\x17LEDGER_ENTRY_KIND_USAGE\x10\x04\x12\x1c\n" +
 	"\x18LEDGER_ENTRY_KIND_EXPIRY\x10\x05\x12\x1c\n" +
-	"\x18LEDGER_ENTRY_KIND_REFUND\x10\x062\xb6\v\n" +
+	"\x18LEDGER_ENTRY_KIND_REFUND\x10\x06\x12)\n" +
+	"%LEDGER_ENTRY_KIND_CHARGEBACK_REVERSAL\x10\a2\xb6\v\n" +
 	"\rCreditService\x12[\n" +
 	"\n" +
 	"GetBalance\x12%.delino.accounts.v1.GetBalanceRequest\x1a&.delino.accounts.v1.GetBalanceResponse\x12p\n" +
