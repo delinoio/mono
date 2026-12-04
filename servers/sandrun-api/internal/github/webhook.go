@@ -395,10 +395,25 @@ func (l *Layer) jobInProgress(ctx context.Context, tx pgx.Tx, inst *Installation
 		if req == nil {
 			return o.ignoreNoRequest()
 		}
+		// CreateRequest returns an existing row of an insert race without a
+		// lock. Lock it, so the state below cannot change under this delivery.
+		if req, err = l.requestOfJob(ctx, tx, inst.OrganizationID, ev.WorkflowJob.ID); err != nil {
+			return err
+		}
+		if req == nil {
+			return o.ignoreNoRequest()
+		}
 	}
 	o.requestID = req.ID
 	if work.RequestTerminal(req.State) {
 		return o.ignore("request already ended")
+	}
+	if req.State == sandrunv1.RequestState_REQUEST_STATE_RUNNING {
+		// A repeated delivery (new delivery ID) must not look up or lock the
+		// bound runner: teardown paths lock the runner first and then the
+		// request, so waiting on the runner while holding the request lock
+		// inverts that order.
+		return o.ignore("request already running")
 	}
 	r, err := l.sandRunRunner(ctx, tx, inst, ev.WorkflowJob.RunnerName)
 	if err != nil {
