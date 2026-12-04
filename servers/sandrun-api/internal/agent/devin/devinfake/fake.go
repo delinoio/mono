@@ -50,6 +50,8 @@ type Fake struct {
 	failLookup      bool
 	failRelease     bool
 	redirectRelease bool
+	messageStatus   int
+	messageAttempts map[string]int
 	queuePages      map[string]map[string]any
 	claimAttempts   []string
 	watchCursors    []string
@@ -95,7 +97,7 @@ func (e *entry) object(outpost string) map[string]any {
 // New starts a fake with one outpost and one API token.
 func New(t testing.TB, token, outpostName string) *Fake {
 	f := &Fake{Token: token, OutpostID: "outpost_env-0001", OutpostName: outpostName, entries: map[string]*entry{}, streams: map[int]*stream{},
-		claims: map[string]int{}, releaseAttempts: map[string]int{}, releases: map[string]int{}, messages: map[string][]string{}}
+		claims: map[string]int{}, releaseAttempts: map[string]int{}, releases: map[string]int{}, messages: map[string][]string{}, messageAttempts: map[string]int{}}
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.close)
 	return f
@@ -257,6 +259,12 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			f.broadcastLocked("MODIFIED", e)
 			w.WriteHeader(http.StatusNoContent)
 		case r.Method == http.MethodPost && action == "operator-message":
+			f.messageAttempts[sid]++
+			if f.messageStatus != 0 {
+				// A 3xx answer has no Location header, so no client can follow it.
+				w.WriteHeader(f.messageStatus)
+				return
+			}
 			f.messages[sid] = append(f.messages[sid], body.Message)
 			writeJSON(w, http.StatusOK, map[string]string{})
 		default:
@@ -517,6 +525,22 @@ func (f *Fake) FailReleases(fail bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.failRelease = fail
+}
+
+// FailMessages makes operator-message calls answer with the HTTP status, and
+// zero restores the success answer. A failed call delivers no message.
+func (f *Fake) FailMessages(status int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.messageStatus = status
+}
+
+// MessageAttempts returns the number of operator-message calls of a session,
+// including the failed ones.
+func (f *Fake) MessageAttempts(sid string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.messageAttempts[sid]
 }
 
 // RedirectReleases sets whether release calls answer 307 without a Location

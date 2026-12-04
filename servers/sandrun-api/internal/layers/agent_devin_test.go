@@ -1734,6 +1734,117 @@ func TestDevinOperatorMessageSurvivesReleaseRetry(t *testing.T) {
 	}
 }
 
+// expireWaitingDevinSession expires a waiting session at the maximum queue
+// wait, with the message call answering messageStatus, and stops background
+// polling so that each Poll in a test is one retry round.
+func expireWaitingDevinSession(t *testing.T, w *devinWorld, sid string, messageStatus int) *sandrunv1.Request {
+	t.Helper()
+	w.full()
+	w.devin.AddSession(sid, true)
+	req := w.requestBySource(t, sid)
+	w.devin.FailMessages(messageStatus)
+	w.env.Clock.Advance(2 * time.Hour)
+	w.waitRequest(t, req.GetRequestId(), sandrunv1.RequestState_REQUEST_STATE_EXPIRED)
+	eventually(t, "the first message attempt", func() bool { return w.devin.MessageAttempts(sid) >= 1 })
+	w.env.Stop()
+	return req
+}
+
+// TestDevinTransientOperatorMessageFailureKeepsClaim: a 429 or 5xx answer to
+// the operator message delivered nothing, so the claim stays held without a
+// release call. The next poll sends the message once and releases.
+func TestDevinTransientOperatorMessageFailureKeepsClaim(t *testing.T) {
+	t.Parallel()
+	for _, status := range []int{http.StatusServiceUnavailable, http.StatusTooManyRequests} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			t.Parallel()
+			const sid = "ses-message-transient"
+			w := newDevinWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
+			req := expireWaitingDevinSession(t, w, sid, status)
+			ctx := t.Context()
+			w.l.Agents.Poll(ctx)
+			w.assertClaim(t, req.GetRequestId(), agent.ClaimHeld)
+			if n := w.devin.ReleaseAttempts(sid); n != 0 {
+				t.Fatalf("release attempts = %d, want 0 while the message fails", n)
+			}
+			if m := w.devin.Messages(sid); len(m) != 0 {
+				t.Fatalf("messages = %q, want none", m)
+			}
+			w.devin.FailMessages(0)
+			w.l.Agents.Poll(ctx)
+			w.assertClaim(t, req.GetRequestId(), agent.ClaimReleased)
+			if m := w.devin.Messages(sid); len(m) != 1 || !strings.Contains(m[0], "maximum queue wait") {
+				t.Fatalf("messages = %q, want one", m)
+			}
+			if r := w.devin.Releases(sid); r != 1 {
+				t.Fatalf("releases = %d, want 1", r)
+			}
+		})
+	}
+}
+
+// TestDevinPermanentOrUncertainOperatorMessageFailureReleases: a permanent 4xx
+// answer, or an uncertain reply (an unresolved 3xx), does not hold the release.
+func TestDevinPermanentOrUncertainOperatorMessageFailureReleases(t *testing.T) {
+	t.Parallel()
+	for _, status := range []int{http.StatusNotFound, http.StatusBadRequest, http.StatusTemporaryRedirect} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			t.Parallel()
+			const sid = "ses-message-final"
+			w := newDevinWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
+			req := w.devinWaitingForStatus(t, sid, status)
+			w.assertClaim(t, req.GetRequestId(), agent.ClaimReleased)
+			if r := w.devin.Releases(sid); r != 1 {
+				t.Fatalf("releases = %d, want 1", r)
+			}
+			if m := w.devin.Messages(sid); len(m) != 0 {
+				t.Fatalf("messages = %q, want none", m)
+			}
+		})
+	}
+}
+
+func (w *devinWorld) devinWaitingForStatus(t *testing.T, sid string, status int) *sandrunv1.Request {
+	t.Helper()
+	w.full()
+	w.devin.AddSession(sid, true)
+	req := w.requestBySource(t, sid)
+	w.devin.FailMessages(status)
+	w.env.Clock.Advance(2 * time.Hour)
+	w.waitRequest(t, req.GetRequestId(), sandrunv1.RequestState_REQUEST_STATE_EXPIRED)
+	eventually(t, "release despite the failed message", func() bool { return w.devin.Releases(sid) == 1 })
+	eventually(t, "the claim is released", func() bool {
+		cl, err := w.l.Agents.Claim(t.Context(), req.GetRequestId())
+		return err == nil && cl.State == agent.ClaimReleased
+	})
+	return req
+}
+
+// TestDevinOperatorMessageRetryEndsAtReleaseGrace: a message call that keeps
+// failing with 503 cannot hold the claim forever. Once the release grace has
+// passed since the request ended, the release goes on without the message.
+func TestDevinOperatorMessageRetryEndsAtReleaseGrace(t *testing.T) {
+	t.Parallel()
+	const sid = "ses-message-bound"
+	w := newDevinWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	req := expireWaitingDevinSession(t, w, sid, http.StatusServiceUnavailable)
+	ctx := t.Context()
+	w.l.Agents.Poll(ctx)
+	w.assertClaim(t, req.GetRequestId(), agent.ClaimHeld)
+	if n := w.devin.ReleaseAttempts(sid); n != 0 {
+		t.Fatalf("release attempts = %d before the grace, want 0", n)
+	}
+	w.env.Clock.Advance(devin.DefaultReleaseGrace)
+	w.l.Agents.Poll(ctx)
+	w.assertClaim(t, req.GetRequestId(), agent.ClaimReleased)
+	if r := w.devin.Releases(sid); r != 1 {
+		t.Fatalf("releases = %d, want 1", r)
+	}
+	if m := w.devin.Messages(sid); len(m) != 0 {
+		t.Fatalf("messages = %q, want none", m)
+	}
+}
+
 // TestDevinRecoversPendingStartAfterLeaseHandoff: the driver that sends the
 // Devin worker start loses its lease after OwnSand reports Started and before
 // the start outcome commits. The successor must attach to the reserved exec in
