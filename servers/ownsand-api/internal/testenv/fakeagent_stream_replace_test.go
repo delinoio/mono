@@ -155,15 +155,24 @@ func (h *replaceHarness) deliver(n int, env *ownsandv1.AgentEnvelope) {
 	sends <- env
 }
 
-func (h *replaceHarness) next() streamEnvelope {
-	h.t.Helper()
+// tryNext returns the next envelope that the server received, or false when
+// none arrived within the bound of next.
+func (h *replaceHarness) tryNext() (streamEnvelope, bool) {
 	select {
 	case got := <-h.received:
-		return got
+		return got, true
 	case <-time.After(10 * time.Second):
-		h.t.Fatal("timed out waiting for an envelope at the server")
-		return streamEnvelope{}
+		return streamEnvelope{}, false
 	}
+}
+
+func (h *replaceHarness) next() streamEnvelope {
+	h.t.Helper()
+	got, ok := h.tryNext()
+	if !ok {
+		h.t.Fatal("timed out waiting for an envelope at the server")
+	}
+	return got
 }
 
 func gatedResultAgent(t *testing.T, gate <-chan struct{}) *FakeAgent {
@@ -210,7 +219,9 @@ func TestFakeAgentLateResultUsesReplacementStream(t *testing.T) {
 }
 
 // Publishing a replacement while a late result, Send, Close and Closed run is
-// race-free; run with -race.
+// race-free; run with -race. Every late command result and every heartbeat
+// reaches the server, and the test counts them separately, so a lost result
+// cannot hide behind a heartbeat.
 func TestFakeAgentReplacementRacesWithLateResult(t *testing.T) {
 	t.Parallel()
 
@@ -219,7 +230,7 @@ func TestFakeAgentReplacementRacesWithLateResult(t *testing.T) {
 	a := gatedResultAgent(t, gate)
 	h.open(a)
 
-	const commands = 8
+	const commands, heartbeats = 8, 4
 	var wg sync.WaitGroup
 	for range commands {
 		wg.Add(1)
@@ -231,7 +242,7 @@ func TestFakeAgentReplacementRacesWithLateResult(t *testing.T) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		for range 4 {
+		for range heartbeats {
 			a.Heartbeat(1)
 			_ = a.Closed()
 		}
@@ -240,9 +251,25 @@ func TestFakeAgentReplacementRacesWithLateResult(t *testing.T) {
 	h.open(a)
 	wg.Wait()
 
-	for range commands {
-		if got := h.next(); got.env.GetCommandResult() == nil && got.env.GetHeartbeat() == nil {
+	results, beats := 0, 0
+	for results < commands || beats < heartbeats {
+		got, ok := h.tryNext()
+		if !ok {
+			t.Fatalf("timed out at the server with %d of %d command results and %d of %d heartbeats", results, commands, beats, heartbeats)
+		}
+		switch {
+		case got.env.GetCommandResult() != nil:
+			if id := got.env.GetCommandResult().GetCommandId(); id != "late" {
+				t.Fatalf("command result for %q, want %q", id, "late")
+			}
+			results++
+		case got.env.GetHeartbeat() != nil:
+			beats++
+		default:
 			t.Fatalf("unexpected envelope %v", got.env)
+		}
+		if results > commands || beats > heartbeats {
+			t.Fatalf("received %d command results and %d heartbeats, want %d and %d", results, beats, commands, heartbeats)
 		}
 	}
 }
