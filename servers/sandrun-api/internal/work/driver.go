@@ -316,25 +316,31 @@ func (e *Engine) startupSandbox(ctx context.Context, client ownsandclient.Client
 		// Binding records the start time for a previously prepared runner.
 		startTime = r.UpdateTime
 	}
+	// The overall startup deadline and the limit of one status read are
+	// separate: a read that reaches its own limit leaves startup eligible for a
+	// retry until the overall deadline.
 	startDeadline := startTime.Add(e.timing.StartTimeout)
 	creating := r.State == runCreating
-	remaining := startDeadline.Sub(e.svc.NowUTC())
-	pollStarted := time.Now()
-	readDeadline := pollStarted.Add(e.timing.createTimeout())
+	remainingBefore := startDeadline.Sub(e.svc.NowUTC())
+	readTimeout := e.timing.createTimeout()
 	if creating {
-		if remaining <= 0 {
+		if remainingBefore <= 0 {
 			return nil, e.startTimedOut(ctx, r)
 		}
-		readDeadline = pollStarted.Add(remaining)
+		readTimeout = min(readTimeout, remainingBefore)
 	}
 
-	pollCtx, cancel := context.WithDeadline(ctx, readDeadline)
+	pollStarted := time.Now()
+	pollCtx, cancel := context.WithTimeout(ctx, readTimeout)
 	sb, err := client.GetSandbox(pollCtx, r.SandboxID)
 	cancel()
 	next := e.timing.SandboxPoll
-	remaining = startDeadline.Sub(e.svc.NowUTC())
+	remaining := startDeadline.Sub(e.svc.NowUTC())
 	if creating {
-		remaining = min(time.Until(readDeadline), remaining)
+		// The service clock can lag behind the read: take the larger elapsed
+		// time of the two clocks, so a read that used the rest of the startup
+		// time counts as the deadline.
+		remaining = min(remaining, remainingBefore-time.Since(pollStarted))
 		next = min(next, remaining)
 	}
 	switch {
