@@ -30,6 +30,10 @@ type stalledTemplateProvider struct {
 	mu      sync.Mutex
 	stalled map[string]bool
 	lookups atomic.Int32
+	// remaining and hasDeadline describe the context of the first stalled
+	// lookup when it arrived, so the test can check the lookup budget.
+	remaining   atomic.Int64
+	hasDeadline atomic.Bool
 }
 
 func (p *stalledTemplateProvider) New(orgID, key string) (ownsandclient.Client, error) {
@@ -51,11 +55,48 @@ func (c *stalledTemplateClient) TemplateGuestOS(ctx context.Context, templateID 
 	stalled := p.stalled[templateID]
 	p.mu.Unlock()
 	if p.armed.Load() && stalled {
-		p.lookups.Add(1)
+		if p.lookups.Add(1) == 1 {
+			deadline, ok := ctx.Deadline()
+			p.hasDeadline.Store(ok)
+			p.remaining.Store(int64(time.Until(deadline)))
+		}
 		<-ctx.Done()
 		return ownsandv1.GuestOs_GUEST_OS_UNSPECIFIED, connect.NewError(connect.CodeDeadlineExceeded, ctx.Err())
 	}
 	return c.Client.TemplateGuestOS(ctx, templateID)
+}
+
+// lookupBudgetTolerance is the scheduling delay that the test accepts between
+// the engine creating the lookup context and the fake receiving the lookup.
+const lookupBudgetTolerance = time.Second
+
+// lookupBudgetWithinTolerance reports whether the remaining time of a lookup
+// context matches the configured budget: at most the budget, and at least the
+// budget less the scheduling tolerance.
+func lookupBudgetWithinTolerance(remaining, budget time.Duration) bool {
+	return remaining <= budget && remaining >= budget-lookupBudgetTolerance
+}
+
+// TestLookupBudgetToleranceRejectsLongerDeadline is the negative control of
+// the lookup budget assertion: a lookup deadline of 3s must not pass for a 2s
+// budget, so a lookup that outlives CreateTimeout fails the stall test.
+func TestLookupBudgetToleranceRejectsLongerDeadline(t *testing.T) {
+	t.Parallel()
+	const budget = 2 * time.Second
+	for _, tc := range []struct {
+		name      string
+		remaining time.Duration
+		want      bool
+	}{
+		{"full budget", budget, true},
+		{"small scheduling delay", budget - 50*time.Millisecond, true},
+		{"three second deadline", 3 * time.Second, false},
+		{"expired deadline", 0, false},
+	} {
+		if got := lookupBudgetWithinTolerance(tc.remaining, budget); got != tc.want {
+			t.Errorf("%s: lookupBudgetWithinTolerance(%s, %s) = %t, want %t", tc.name, tc.remaining, budget, got, tc.want)
+		}
+	}
 }
 
 // TestStalledTemplateLookupEndsOrganizationPass verifies that a template
@@ -96,6 +137,12 @@ func TestStalledTemplateLookupEndsOrganizationPass(t *testing.T) {
 	stalledPass := time.Since(start)
 	if n := provider.lookups.Load(); n != 1 {
 		t.Fatalf("stalled template lookups in one pass = %d, want 1 (the pass ends after the first stalled lookup)", n)
+	}
+	if !provider.hasDeadline.Load() {
+		t.Fatal("stalled template lookup context has no deadline, want CreateTimeout")
+	}
+	if remaining := time.Duration(provider.remaining.Load()); !lookupBudgetWithinTolerance(remaining, budget) {
+		t.Fatalf("template lookup deadline had %s remaining on arrival, want within %s of the %s CreateTimeout", remaining, lookupBudgetTolerance, budget)
 	}
 	if stalledPass < budget || stalledPass >= 2*budget {
 		t.Fatalf("stalled pass took %s, want at least one and less than two budgets (%s)", stalledPass, budget)
