@@ -1972,6 +1972,17 @@ test("two binaries with the same executable or manifest fail", () => {
   );
 });
 
+const validEntitlements = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+\t<!-- comment -->
+\t<key>com.apple.security.virtualization</key>
+\t<true/>
+</dict>
+</plist>
+`;
+
 test("check rejects a missing license or entitlements file", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "deploy-plan-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -1994,7 +2005,10 @@ test("check rejects a missing license or entitlements file", (t) => {
     () => check(dir),
     /tool: cmds\/ownsand\/entitlements\.plist does not exist/,
   );
-  writeFileSync(join(dir, "cmds/ownsand/entitlements.plist"), "<plist/>\n");
+  writeFileSync(
+    join(dir, "cmds/ownsand/entitlements.plist"),
+    validEntitlements,
+  );
   check(dir);
 });
 
@@ -2091,7 +2105,10 @@ test("check rejects a malformed workspace manifest", (t) => {
 test("check rejects a directory at a license or entitlements path", (t) => {
   const dir = releaseFixture(t);
   mkdirSync(join(dir, "LICENSE"));
-  writeFileSync(join(dir, "cmds/ownsand/entitlements.plist"), "<plist/>\n");
+  writeFileSync(
+    join(dir, "cmds/ownsand/entitlements.plist"),
+    validEntitlements,
+  );
   assert.throws(() => check(dir), /tool: LICENSE is not a regular file/);
   rmSync(join(dir, "LICENSE"), { recursive: true });
   writeFileSync(join(dir, "LICENSE"), "license\n");
@@ -2150,7 +2167,7 @@ test("check rejects a license symlink, even to a regular file", (t) => {
 test("check accepts an entitlements symlink to a regular file only", (t) => {
   const dir = releaseFixture(t);
   writeFileSync(join(dir, "LICENSE"), "license\n");
-  writeFileSync(join(dir, "cmds/ownsand/real.plist"), "<plist/>\n");
+  writeFileSync(join(dir, "cmds/ownsand/real.plist"), validEntitlements);
   try {
     symlinkSync("real.plist", join(dir, "cmds/ownsand/entitlements.plist"));
   } catch (error) {
@@ -2553,4 +2570,116 @@ test("check accepts a regular pending changeset file", () => {
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }
+});
+
+test("check validates the content of the entitlements plist", async (t) => {
+  const key = "<key>com.apple.security.virtualization</key>";
+  const wrap = (body) =>
+    `<?xml version="1.0"?>\n<plist version="1.0">${body}</plist>\n`;
+  const cli = fileURLToPath(new URL("./deploy-plan.mjs", import.meta.url));
+  const prefix = "tool: cmds/ownsand/entitlements.plist ";
+  for (const { name, content, message } of [
+    { name: "valid", content: validEntitlements },
+    {
+      name: "valid with other keys",
+      content: wrap(
+        `<dict><key>a</key><dict><key>b</key><true/></dict>${key}<true/><key>c</key><array><string>x</string></array></dict>`,
+      ),
+    },
+    {
+      name: "false",
+      content: wrap(`<dict>${key}<false/></dict>`),
+      message: `${prefix}must set com.apple.security.virtualization to <true/>, not <false/>`,
+    },
+    {
+      name: "missing key",
+      content: wrap("<dict><key>other</key><true/></dict>"),
+      message: `${prefix}does not set com.apple.security.virtualization`,
+    },
+    {
+      name: "empty dict",
+      content: wrap("<dict/>"),
+      message: `${prefix}does not set com.apple.security.virtualization`,
+    },
+    {
+      name: "string",
+      content: wrap(`<dict>${key}<string>true</string></dict>`),
+      message: `${prefix}must set com.apple.security.virtualization to <true/>, not <string>`,
+    },
+    {
+      name: "number",
+      content: wrap(`<dict>${key}<integer>1</integer></dict>`),
+      message: `${prefix}must set com.apple.security.virtualization to <true/>, not <integer>`,
+    },
+    {
+      name: "nested dict",
+      content: wrap(`<dict>${key}<dict><key>x</key><true/></dict></dict>`),
+      message: `${prefix}must set com.apple.security.virtualization to <true/>, not <dict>`,
+    },
+    {
+      name: "nested key only",
+      content: wrap(`<dict><key>n</key><dict>${key}<true/></dict></dict>`),
+      message: `${prefix}does not set com.apple.security.virtualization`,
+    },
+    {
+      name: "array top level",
+      content: wrap("<array><true/></array>"),
+      message: `${prefix}must have a <dict> at the top level, not <array>`,
+    },
+    {
+      name: "malformed unclosed",
+      content: wrap(`<dict>${key}<true/>`),
+      message: `${prefix}is not a well-formed XML property list (expected </dict>)`,
+    },
+    {
+      name: "malformed value",
+      content: wrap(`<dict>${key}</dict>`),
+      message: `${prefix}is not a well-formed XML property list (unexpected </dict>)`,
+    },
+    {
+      name: "not xml",
+      content: "not a plist\n",
+      message: `${prefix}is not a well-formed XML property list (expected a <plist> root element)`,
+    },
+    {
+      name: "empty file",
+      content: "",
+      message: `${prefix}is not a well-formed XML property list (expected a <plist> root element)`,
+    },
+    {
+      name: "binary",
+      content: "bplist00\u0000",
+      message: `${prefix}a binary property list is not supported; use an XML property list`,
+    },
+  ]) {
+    await t.test(name, (t) => {
+      const dir = releaseFixture(t);
+      writeFileSync(join(dir, "LICENSE"), "license\n");
+      writeFileSync(join(dir, "cmds/ownsand/entitlements.plist"), content);
+      const run = spawnSync(process.execPath, [cli, "--check", dir], {
+        encoding: "utf8",
+      });
+      if (message) {
+        assert.throws(
+          () => check(dir),
+          (error) => {
+            assert.ok(error instanceof DeployPlanError);
+            assert.equal(error.message, message);
+            return true;
+          },
+        );
+        assert.equal(run.status, 2, run.stderr);
+        assert.equal(JSON.parse(run.stderr.trim()).message, message);
+      } else {
+        check(dir);
+        assert.equal(run.status, 0, run.stderr);
+      }
+    });
+  }
+});
+
+test("check does not read an entitlements plist for a deployable without one", (t) => {
+  const dir = releaseFixture(t, { entitlements: null });
+  writeFileSync(join(dir, "LICENSE"), "license\n");
+  check(dir);
 });

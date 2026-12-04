@@ -63,6 +63,7 @@ function run(
   for (const name of [
     "validate-changesets.sh",
     "deploy-plan.mjs",
+    "entitlements-plist.mjs",
     "workspace-packages.mjs",
     "workspace-node.mjs",
   ]) {

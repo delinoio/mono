@@ -29,6 +29,7 @@ import {
   relativePath,
   taskPackageDirs,
 } from "./workspace-packages.mjs";
+import { entitlementsPlistProblem } from "./entitlements-plist.mjs";
 import { isWorkspaceCli } from "./workspace-node.mjs";
 
 export { readWorkspacePackages };
@@ -758,10 +759,10 @@ export function check(repoRoot) {
     const inputs = [
       ...d.licenseFiles.map((file) => ({ file, followSymlinks: false })),
       ...(d.entitlements
-        ? [{ file: d.entitlements, followSymlinks: true }]
+        ? [{ file: d.entitlements, followSymlinks: true, isEntitlements: true }]
         : []),
     ];
-    for (const { file, followSymlinks } of inputs) {
+    for (const { file, followSymlinks, isEntitlements } of inputs) {
       const path = join(repoRoot, file);
       let stat;
       try {
@@ -779,6 +780,12 @@ export function check(repoRoot) {
             followSymlinks ? "" : " (a directory or a symlink is not allowed)"
           }`,
         );
+      }
+      if (isEntitlements) {
+        // The signing job requires the virtualization entitlement as a
+        // top-level boolean true after signing, on macOS only.
+        const problem = entitlementsPlistProblem(readFileSync(path, "utf8"));
+        if (problem) throw new DeployPlanError(`${d.name}: ${file} ${problem}`);
       }
     }
   }
