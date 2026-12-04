@@ -1314,6 +1314,15 @@ func (e *Engine) deleteLockedRunnerTx(ctx context.Context, tx pgx.Tx, cur *Runne
 		return r, nil, 0, nil
 	}
 	req, err := e.LockRequest(ctx, tx, r.RequestID)
+	if isCode(err, connect.CodeNotFound) {
+		// Retention purged the bound request (runners.request_id has no
+		// foreign key). The runner row was found and is now DELETING, so
+		// there is no request to end. Returning the not_found error here
+		// would roll back the DELETING write, and cleanUpRunners would
+		// mistake the error for a runner that vanished and skip the sandbox
+		// deletion.
+		return r, nil, 0, nil
+	}
 	if err != nil {
 		return nil, nil, 0, err
 	}
