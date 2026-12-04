@@ -353,6 +353,10 @@ func TestOwnSandUnlinkWithBoundCursorRunner(t *testing.T) {
 	}
 }
 
+// unlinkTracedPoolMinConns is the smallest traced pool that lets
+// assertUnlinkClaim read while two unlinks hold their connections at the gates.
+const unlinkTracedPoolMinConns = 3
+
 func TestOwnSandUnlinkReleasesItsOwnClaimsAfterCommit(t *testing.T) {
 	t.Parallel()
 	for _, outcome := range []string{"commit", "rollback"} {
@@ -363,6 +367,11 @@ func TestOwnSandUnlinkReleasesItsOwnClaimsAfterCommit(t *testing.T) {
 			w := newQueuedCursorWorld(t, func(o *app.Options) {
 				cfg := o.DB.Pool.Config()
 				cfg.ConnConfig.Tracer = tracer
+				// While the first unlink holds a connection after COMMIT and
+				// the second holds one before COMMIT, assertUnlinkClaim still
+				// needs a third connection to read. A pool_max_conns of 1 or 2
+				// would starve those reads. Keep a higher configured limit.
+				cfg.MaxConns = max(cfg.MaxConns, unlinkTracedPoolMinConns)
 				pool, err := pgxpool.NewWithConfig(ctx, cfg)
 				if err != nil {
 					t.Fatal(err)
