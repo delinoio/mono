@@ -741,3 +741,59 @@ func readPGFrame(r io.Reader, typed bool) ([]byte, error) {
 	_, err := io.ReadFull(r, msg[len(header):])
 	return msg, err
 }
+
+// TestCursorAdmissionAmbiguousReleaseSkipsReassignedEntry loses the response
+// of the first release after it took effect. Cursor then assigns the entry
+// to another worker. The cleanup retry must not release that assignment.
+func TestCursorAdmissionAmbiguousReleaseSkipsReassignedEntry(t *testing.T) {
+	t.Parallel()
+	const key = "cursor-ambiguous-release"
+	proxy := newAdmissionProxy(t, admissionDelayRollback)
+	var kicks atomic.Int32
+	fake := cursorfake.New(t, cursorKey, "sandrun-pool")
+	var loseRelease atomic.Bool
+	vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/release") && loseRelease.CompareAndSwap(true, false) {
+			fake.Server.Config.Handler.ServeHTTP(httptest.NewRecorder(), r)
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		fake.Server.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(vendor.Close)
+	timing := fastAgentTiming()
+	timing.PollInterval = time.Hour // Each step runs one poll explicitly.
+	opts := layers.Options{AgentTiming: timing, Cursor: cursor.Options{BaseURL: vendor.URL}}
+	w := startCursorWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX, opts, fake, proxy.option(t, &kicks))
+	eventually(t, "the Cursor stream", func() bool { return fake.Streams() == 1 })
+	loseRelease.Store(true)
+	fake.AddRequest(key, true)
+	eventually(t, "admission returns with an unresolved commit", func() bool {
+		return strings.Contains(w.env.Logs.String(), "agent_admit_failed")
+	})
+	proxy.requireFaultConsumed(t)
+	proxy.finish()
+	eventually(t, "the first release to take effect", func() bool {
+		w.l.Agents.Poll(t.Context())
+		return fake.Released(key) == 1
+	})
+	if pendingAdmissions(t, w.env, w.org.ID) != 1 {
+		t.Fatal("the pending marker must stay until the release is confirmed")
+	}
+	// Cursor offers the released entry again and another worker takes it.
+	fake.Reassign(key, "someone-else")
+	for range 3 {
+		w.l.Agents.Poll(t.Context())
+	}
+	if releases := fake.Released(key); releases != 1 {
+		t.Fatalf("vendor releases = %d, want only the first release", releases)
+	}
+	if worker, held := fake.Claim(key); !held || worker != "someone-else" {
+		t.Fatalf("Cursor claim = %q, held = %t, want the later assignment", worker, held)
+	}
+	eventually(t, "the marker to settle", func() bool {
+		w.l.Agents.Poll(t.Context())
+		return pendingAdmissions(t, w.env, w.org.ID) == 0
+	})
+	w.assertNoRequestsOrClaims(t)
+}

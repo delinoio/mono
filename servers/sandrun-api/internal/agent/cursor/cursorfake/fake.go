@@ -585,3 +585,17 @@ func (f *Fake) AuthHeaders() []string {
 	defer f.mu.Unlock()
 	return append([]string(nil), f.auth...)
 }
+
+// Reassign gives the entry id to another worker, as Cursor does when it
+// offers a released entry again and another worker takes it.
+func (f *Fake) Reassign(id, workerID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, p := range f.pending {
+		if p.ID == id {
+			f.claims[id] = liveClaim{workerID: workerID, request: p}
+			f.pending = append(f.pending[:i], f.pending[i+1:]...)
+			return
+		}
+	}
+}
