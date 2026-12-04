@@ -816,6 +816,54 @@ describe("diff", () => {
     ).toBe(false);
   });
 
+  test("reports a changed ending on a repeated line in an equal-length large diff", () => {
+    const count = Math.floor(Math.sqrt(MAX_DIFF_CELLS)) + 1;
+    const make = (edge: string, middleEnding: string) =>
+      Array.from({ length: count }, (_, i) => {
+        if (i === 0 || i === count - 1) return `${edge} ${i}\n`;
+        // Every interior line has the same text, so none is unique.
+        return `repeated line${i === Math.floor(count / 2) ? middleEnding : "\n"}`;
+      });
+    const oldLines = make("old edge", "\n");
+    const newLines = make("new edge", "\r\n");
+    const diff = diffLines(oldLines.join(""), newLines.join(""));
+    expect(oldLines.length * newLines.length).toBeGreaterThan(MAX_DIFF_CELLS);
+    expect(diff.lineEndingsChanged).toBe(true);
+    const text = (line: string) => line.replace(/\r?\n$/, "");
+    expect(diff.lines).toEqual([
+      ...oldLines.map((line) => ({
+        kind: DiffLineKind.Removed,
+        text: text(line),
+      })),
+      ...newLines.map((line) => ({
+        kind: DiffLineKind.Added,
+        text: text(line),
+      })),
+    ]);
+    // LF on both sides is the control.
+    const lfNew = make("new edge", "\n");
+    expect(
+      diffLines(oldLines.join(""), lfNew.join("")).lineEndingsChanged,
+    ).toBe(false);
+  });
+
+  test("keeps the line ending comparison at the cell limit boundary", () => {
+    const count = Math.floor(Math.sqrt(MAX_DIFF_CELLS));
+    const make = (edge: string, middleEnding: string) =>
+      Array.from({ length: count }, (_, i) => {
+        if (i === 0 || i === count - 1) return `${edge} ${i}\n`;
+        return `repeated line${i === Math.floor(count / 2) ? middleEnding : "\n"}`;
+      });
+    const oldLines = make("old edge", "\n");
+    const newLines = make("new edge", "\r\n");
+    expect(oldLines.length * newLines.length).toBeLessThanOrEqual(
+      MAX_DIFF_CELLS,
+    );
+    expect(
+      diffLines(oldLines.join(""), newLines.join("")).lineEndingsChanged,
+    ).toBe(true);
+  });
+
   test("preserves every line in order in the large diff fallback", () => {
     const numberedLineCount = Math.floor(Math.sqrt(MAX_DIFF_CELLS));
     const oldLines = [
