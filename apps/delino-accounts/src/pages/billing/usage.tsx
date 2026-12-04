@@ -32,6 +32,7 @@ import {
 } from "@delino/accounts-protos/v1/credit_pb";
 import { BillingUsageService } from "@delino/accounts-protos/v1/usage_pb";
 import { formatUsageCost, formatUsd } from "../../money.ts";
+import { isReadOnBlocked } from "../../paging.ts";
 
 /** The usage tab: the monthly usage summary and the ledger. */
 export function UsageSection() {
@@ -183,7 +184,7 @@ function UsageSummary() {
               // and after a failed one wait for its retry. `cancelRefetch:
               // false` keeps a click that races with a refresh from
               // cancelling it.
-              disabled={summary.isFetching || summary.isRefetchError}
+              disabled={isReadOnBlocked(summary)}
               onClick={() =>
                 void summary.fetchNextPage({ cancelRefetch: false })
               }
@@ -288,7 +289,7 @@ function Ledger() {
               // and after a failed one wait for its retry. `cancelRefetch:
               // false` keeps a click that races with a refresh from
               // cancelling it.
-              disabled={ledger.isFetching || ledger.isRefetchError}
+              disabled={isReadOnBlocked(ledger)}
               onClick={() =>
                 void ledger.fetchNextPage({ cancelRefetch: false })
               }
