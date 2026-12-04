@@ -4,14 +4,12 @@ package layers_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
@@ -19,7 +17,6 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/lease"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
-	"github.com/delinoio/mono/servers/sandrun-api/internal/work"
 )
 
 func TestWatchQueueRequestIteration(t *testing.T) {
@@ -28,10 +25,13 @@ func TestWatchQueueRequestIteration(t *testing.T) {
 		name         string
 		failSnapshot int
 		failPoll     bool
+		// wantGoodReads is how many request rows the failing watch read must
+		// evaluate successfully before it reaches the failing row.
+		wantGoodReads int
 	}{
 		{name: "snapshot fails before first row", failSnapshot: 98},
-		{name: "snapshot fails after first row", failSnapshot: 100},
-		{name: "poll fails after first changed row", failPoll: true},
+		{name: "snapshot fails after first row", failSnapshot: 100, wantGoodReads: 1},
+		{name: "poll fails after first changed row", failPoll: true, wantGoodReads: 1},
 		{name: "successful snapshot and poll"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -75,20 +75,16 @@ func TestWatchQueueRequestIteration(t *testing.T) {
 			wantCode(t, "queue read failure", watch.Err(), connect.CodeInternal)
 			// The poll transaction is read-only. Give the marked runner a
 			// distinct read error so it cannot mask the request iteration error.
+			// The fault view counts the good rows it evaluated in the failing
+			// read's own transaction and reports the count in the error. That
+			// proves the real watch query scanned the prefix before it failed,
+			// whatever order Postgres chose, so the empty stream above shows the
+			// watch withheld a prefix it had already read.
 			logs := env.Logs.String()
-			if !strings.Contains(logs, "injected request row read failure") ||
+			wantFailure := fmt.Sprintf("injected request row read failure after %d good request rows", tc.wantGoodReads)
+			if !strings.Contains(logs, wantFailure) ||
 				strings.Contains(logs, "injected runner row read failure") {
-				t.Fatal("watch did not report the request iteration failure")
-			}
-			// Verify the fixture delivered the intended prefix to pgx before the error.
-			const snapshotFilter = "state = ANY($2)"
-			switch {
-			case tc.failPoll:
-				requireWatchRequestReadFailure(t, ctx, env, org.ID, "change_seq > $2", int64(100), 101)
-			case tc.failSnapshot == 98:
-				requireWatchRequestReadFailure(t, ctx, env, org.ID, snapshotFilter, work.OpenRequestStates())
-			default:
-				requireWatchRequestReadFailure(t, ctx, env, org.ID, snapshotFilter, work.OpenRequestStates(), 98)
+				t.Fatalf("watch did not report %q from the request iteration; logs: %s", wantFailure, logs)
 			}
 		})
 	}
@@ -105,31 +101,6 @@ func requireWatchQueueRows(t *testing.T, watch *connect.ServerStreamForClient[sa
 		if msg.GetRequest().GetRequestId() != want && msg.GetRunner().GetRunnerId() != want {
 			t.Fatalf("expected watch row %d, got %v", seq, msg)
 		}
-	}
-}
-
-func requireWatchRequestReadFailure(t *testing.T, ctx context.Context, env *testenv.Env, orgID, filter string, arg any, seqs ...int) {
-	t.Helper()
-	rows, err := env.DB.Pool.Query(ctx, "SELECT "+work.RequestColumns+" FROM requests WHERE organization_id = $1 AND "+filter+" ORDER BY change_seq", orgID, arg)
-	if err != nil {
-		t.Fatalf("request query failed before iteration: %v", err)
-	}
-	defer rows.Close()
-	for _, seq := range seqs {
-		if !rows.Next() {
-			t.Fatalf("request iterator ended before row %d: %v", seq, rows.Err())
-		}
-		r, err := work.ScanRequest(rows)
-		if err != nil || r.ChangeSeq != int64(seq) {
-			t.Fatalf("expected request row %d, got %v (%v)", seq, r, err)
-		}
-	}
-	if rows.Next() {
-		t.Fatal("request iterator returned an unexpected row")
-	}
-	var pgErr *pgconn.PgError
-	if err := rows.Err(); !errors.As(err, &pgErr) || pgErr.Message != "injected request row read failure" {
-		t.Fatalf("expected the injected iteration error, got %v", err)
 	}
 }
 
@@ -165,14 +136,21 @@ const watchQueueFaultSchema = `
 	ALTER TABLE watch_runners RENAME COLUMN ownsand_device_id TO raw_device_id;
 	ALTER TABLE watch_runners DISABLE TRIGGER runners_touch;
 
-	CREATE FUNCTION watch_request_read(label text) RETURNS text STABLE COST 1000 LANGUAGE plpgsql AS $$
+	-- The function is VOLATILE because it records, in a transaction-local
+	-- setting, how many good rows the current read evaluated before the failing
+	-- row. A read-only transaction may set a setting but not write a table or
+	-- sequence. The watch evaluates the view in the order of its own scan, so
+	-- the count in the error shows what that read scanned before it failed.
+	CREATE FUNCTION watch_request_read(label text) RETURNS text VOLATILE LANGUAGE plpgsql AS $$
+	DECLARE
+		good_reads int := coalesce(nullif(current_setting('watch.request_good_reads', true), ''), '0')::int;
 	BEGIN
 		IF label = 'fail' THEN
-			RAISE EXCEPTION 'injected request row read failure';
+			RAISE EXCEPTION 'injected request row read failure after % good request rows', good_reads;
 		END IF;
+		PERFORM set_config('watch.request_good_reads', (good_reads + 1)::text, true);
 		RETURN label;
 	END $$;
-	-- Keep the function expensive so Postgres can order the rows before evaluating the label.
 	CREATE VIEW requests AS SELECT *, watch_request_read(raw_label) AS label FROM watch_requests;
 
 	CREATE FUNCTION watch_runner_read(device_id text) RETURNS text STABLE LANGUAGE plpgsql AS $$
