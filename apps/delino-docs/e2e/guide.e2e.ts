@@ -489,6 +489,81 @@ describe("languages", () => {
       browser.locator(".rp-home-hero__action.rp-button--alt"),
     ).toHaveAttribute("href", "https://delino.io/ko/");
   });
+
+  // The raw query contains an encoded `?`, `#` and `%` and a URL value with
+  // `//`. A literal `%` is left out because the Rspress router throws on it
+  // when it navigates, outside the language menu. Switching language rewrites
+  // only the pathname, so the query must reach the destination byte for byte.
+  const rawQuery = "?q=a%3Fb%23c&next=https%3A%2F%2Fx.test%2F%2Fa&p=100%25";
+
+  for (const { width, label } of [
+    { width: 375, label: "small" },
+    { width: 1024, label: "medium" },
+    { width: 1440, label: "desktop" },
+  ]) {
+    test(`keeps the raw query when switching language in the ${label} layout`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const errors: string[] = [];
+      await browser.setViewport({ width, height: 900 });
+      await app.open(`/ko/guide/introduction${rawQuery}`);
+      await browser.evaluate(() => {
+        window.addEventListener("error", (event) => {
+          (window as unknown as { __langErrors: string[] }).__langErrors ??= [];
+          (window as unknown as { __langErrors: string[] }).__langErrors.push(
+            event.message,
+          );
+        });
+        return null;
+      });
+
+      const languages = screen.getByRole("button", "한국어 · 언어", {
+        exact: true,
+      });
+      const english = screen.getByRole("link", "English", { exact: true });
+      if (width < 1281) {
+        await screen.getByRole("button", "탐색 메뉴", { exact: true }).click();
+      }
+      await languages.click();
+      await expect(english).toBeVisible();
+      await expect(english).toHaveAttribute(
+        "href",
+        `/guide/introduction${rawQuery}`,
+      );
+      await english.click();
+
+      await expect(browser.locator("html")).toHaveAttribute("lang", "en");
+      expect(
+        await browser.evaluate(
+          () => window.location.pathname + window.location.search,
+        ),
+      ).toBe(`/guide/introduction${rawQuery}`);
+      errors.push(
+        ...(await browser.evaluate(
+          () =>
+            (window as unknown as { __langErrors?: string[] }).__langErrors ??
+            [],
+        )),
+      );
+      expect(errors).toEqual([]);
+    });
+  }
+
+  test("drops the query and falls back to the target locale home on a missing page", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 1440, height: 900 });
+    await app.open(`/ko/this-route-does-not-exist${rawQuery}`);
+
+    await screen.getByRole("button", "한국어 · 언어", { exact: true }).click();
+    await expect(
+      screen.getByRole("link", "English", { exact: true }),
+    ).toHaveAttribute("href", "/");
+  });
 });
 
 describe("localized header navigation", () => {
@@ -667,6 +742,100 @@ describe("small navigation screen", () => {
     await resize(769);
     await expect(panel).not.toBeVisible();
     await expect.poll(listeners).toBe(0);
+  });
+});
+
+describe("small navigation screen links", () => {
+  const trigger = ".rp-nav-hamburger__sm";
+  const panel = ".rp-nav-screen--open";
+  const guideLink = `${panel} a[href="/guide/introduction"]`;
+
+  async function openScreen(browser: WebFixtures["browser"]): Promise<void> {
+    await expect(browser.locator(trigger)).toBeVisible();
+    await browser.locator(trigger).click();
+    await expect(browser.locator(trigger)).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    await expect(browser.locator(panel)).toBeVisible();
+    await expect(browser.locator(guideLink)).toBeVisible();
+  }
+
+  const bodyOverflow = (browser: WebFixtures["browser"]) => () =>
+    browser.evaluate(() => document.body.style.overflow);
+
+  for (const activation of ["Enter", "click"] as const) {
+    test(`closes the small screen when ${activation} activates the current page link`, async ({
+      app,
+      browser,
+    }) => {
+      await browser.setViewport({ width: 375, height: 800 });
+      await app.open("/guide/introduction");
+      await openScreen(browser);
+      await expect.poll(bodyOverflow(browser)).toBe("hidden");
+
+      if (activation === "Enter") {
+        await browser.locator(guideLink).focus();
+        await browser.keyboard.press("Enter");
+      } else {
+        await browser.locator(guideLink).click();
+      }
+
+      await expect(browser).toHaveURL("/guide/introduction");
+      await expect(browser.locator(trigger)).toHaveAttribute(
+        "aria-expanded",
+        "false",
+      );
+      await expect(browser.locator(panel)).not.toBeVisible();
+      await expect.poll(bodyOverflow(browser)).toBe("");
+    });
+  }
+
+  test("closes the small screen when a link navigates to another page", async ({
+    app,
+    browser,
+  }) => {
+    await browser.setViewport({ width: 375, height: 800 });
+    await app.open("/guide/getting-started");
+    await openScreen(browser);
+
+    await browser.locator(guideLink).click();
+
+    await expect(browser).toHaveURL("/guide/introduction");
+    await expect(browser.locator(trigger)).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    await expect(browser.locator(panel)).not.toBeVisible();
+    await expect.poll(bodyOverflow(browser)).toBe("");
+  });
+
+  test("keeps the small screen open for a modified click on a link", async ({
+    app,
+    browser,
+  }) => {
+    await browser.setViewport({ width: 375, height: 800 });
+    await app.open("/guide/introduction");
+    await openScreen(browser);
+
+    // Cancel the default action so the check does not open a new tab; the
+    // capture handler still observes the modified click.
+    await browser.evaluate((selector) => {
+      document.querySelector(selector)?.addEventListener("click", (event) => {
+        event.preventDefault();
+      });
+      return null;
+    }, guideLink);
+    await browser.keyboard.down("Control");
+    await browser.locator(guideLink).click();
+    await browser.keyboard.up("Control");
+
+    await expect(browser.locator(trigger)).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    await expect(browser.locator(panel)).toBeVisible();
+    await expect.poll(bodyOverflow(browser)).toBe("hidden");
   });
 });
 

@@ -16,7 +16,8 @@
 #   checksum mismatch leaves the published path untouched.
 # - A directory at the archive path stays untouched, even if it appears
 #   during the download. The helper reports the conflict and exits nonzero.
-#   It removes its staging directory on exit, including on INT and TERM.
+#   It removes its staging directory on exit, including on INT and TERM, from
+#   the moment it creates the directory.
 #
 # The helper needs no lock: concurrent fills each publish a verified archive
 # with identical content. A lock would not help either, because flock is
@@ -57,28 +58,51 @@ if [ -e "$archive" ]; then
   echo "the cached kernel source $archive does not match its checksum; downloading it again" >&2
 fi
 
-mkdir -p "$cache"
-stage="$(mktemp -d "$archive.download.XXXXXX")"
-trap 'rm -rf -- "$stage"' EXIT
+# Install the cleanup and signal handlers before the stage exists. A signal
+# that arrives while mktemp creates the stage then runs the handlers once mktemp
+# returns, and the EXIT handler removes the stage. $stage is empty until mktemp
+# reports its path, and the EXIT handler skips an empty path. $download_pid is
+# empty until the download is in the background. The handlers read it instead of
+# $! because Bash 3.2, the system Bash on macOS, aborts under set -u when $! is
+# expanded before any background job exists, even with a default value.
+stage=""
+download_pid=""
+cleanup_stage() {
+  if [ -n "$stage" ]; then
+    rm -rf -- "$stage"
+  fi
+}
+trap cleanup_stage EXIT
 cancel_download() {
   trap '' INT TERM
-  local pid="${!:-}"
-  if [ -n "$pid" ]; then
-    # Use the job table to avoid signaling a recycled PID after curl exits.
-    # SIGKILL also stops the child before it resets Bash's signal handlers.
-    kill -KILL %+ 2>/dev/null || true
-    wait "$pid" 2>/dev/null || true
-  fi
+  # Use the job table to avoid signaling a recycled PID after curl exits. The
+  # table is empty, and kill fails harmlessly, before the download starts, after
+  # wait reaps it, and in the short window where a signal arrives between
+  # starting curl and recording $download_pid. SIGKILL also stops the child
+  # before it resets Bash's signal handlers. Without a recorded PID, wait
+  # reaps the sole background job.
+  kill -KILL %+ 2>/dev/null || true
+  wait ${download_pid:+"$download_pid"} 2>/dev/null || true
   exit "$1"
 }
 trap 'cancel_download 130' INT
 trap 'cancel_download 143' TERM
+
+mkdir -p "$cache"
+stage="$(mktemp -d "$archive.download.XXXXXX")"
 tmp="$stage/$archive_name"
 
-# Bash can run the signal traps during wait. The sole background job is
-# available through $! as soon as Bash starts it.
+# Bash can run the signal traps during wait. Record the PID of the sole
+# background job right after Bash starts it, and clear it once wait returns so
+# a later signal does not target a finished job.
 curl -fsSL -o "$tmp" "$url" &
-wait "$!"
+download_pid=$!
+wait "$download_pid" || {
+  status=$?
+  download_pid=""
+  exit "$status"
+}
+download_pid=""
 if ! verify "$tmp"; then
   echo "the downloaded kernel source from $url does not match SHA-256 $sha256" >&2
   exit 1

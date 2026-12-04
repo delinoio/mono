@@ -419,3 +419,23 @@ func TestWindowsReplacedImageProtectsISO(t *testing.T) {
 		})
 	}
 }
+
+// Only Windows treats an irregular entry as a possible directory junction.
+func TestWindowsJunctionCandidate(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	info, err := os.Lstat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if windowsJunctionCandidate(info) {
+		t.Errorf("regular directory %q is a junction candidate", dir)
+	}
+	if got := windowsJunctionCandidate(irregularInfo{info}); got != (runtime.GOOS == "windows") {
+		t.Errorf("irregular entry candidate = %t on %s", got, runtime.GOOS)
+	}
+}
+
+type irregularInfo struct{ os.FileInfo }
+
+func (irregularInfo) Mode() os.FileMode { return os.ModeIrregular }

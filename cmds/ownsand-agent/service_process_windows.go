@@ -18,7 +18,13 @@ const (
 	// creation would leave a process outside the job if the launcher died.
 	processAttributeJobList = 0x0002000d
 	payloadStopTimeout      = 20 * time.Second
-	payloadWaitIntervalMS   = 1000
+	// After Windows accepts the termination of the job, the payload normally
+	// exits at once. The launcher waits this long to observe the exit before it
+	// reports that the exit is unconfirmed, so a payload that cannot finish
+	// (for example, blocked in uninterruptible I/O) cannot hold the service in
+	// StopPending.
+	payloadExitTimeout    = 10 * time.Second
+	payloadWaitIntervalMS = 1000
 )
 
 var (
@@ -43,6 +49,9 @@ type payloadProcessOps struct {
 	terminate   func(windows.Handle, uint32) error
 	closeHandle func(windows.Handle) error
 	stopTimeout time.Duration
+	// exitTimeout bounds the wait for the payload to exit after the launcher
+	// terminated its job successfully.
+	exitTimeout time.Duration
 }
 
 func windowsPayloadProcessOps() payloadProcessOps {
@@ -54,6 +63,7 @@ func windowsPayloadProcessOps() payloadProcessOps {
 		terminate:   windows.TerminateJobObject,
 		closeHandle: windows.CloseHandle,
 		stopTimeout: payloadStopTimeout,
+		exitTimeout: payloadExitTimeout,
 	}
 }
 
@@ -117,8 +127,24 @@ func runPayloadProcessWith(ctx context.Context, exe string, args []string, stder
 				stopErr = fmt.Errorf("%w: close the service payload job: %w", stopErr, err)
 			}
 			close(cancelWait)
+			<-done
+			return 0, stopErr
 		}
-		<-done
+		timer := time.NewTimer(ops.exitTimeout)
+		defer timer.Stop()
+		select {
+		case <-done:
+		case <-timer.C:
+			// Windows accepted the termination, but the exit is not observable.
+			// Kill-on-close gives Windows another way to end the job. Release
+			// the waiter and join it so the launcher can return.
+			stopErr = fmt.Errorf("%w: the service payload exit was not confirmed within %s after the job was terminated", stopErr, ops.exitTimeout)
+			if err := closeJob(); err != nil {
+				stopErr = fmt.Errorf("%w: close the service payload job: %w", stopErr, err)
+			}
+			close(cancelWait)
+			<-done
+		}
 		return 0, stopErr
 	}
 
