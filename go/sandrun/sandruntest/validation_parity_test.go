@@ -309,3 +309,48 @@ func TestRemoveMemberTargetValidation(t *testing.T) {
 		t.Errorf("unknown organization with an empty target: %v, want not_found", err)
 	}
 }
+
+func TestListDevSessionsOwnerNUL(t *testing.T) {
+	t.Parallel()
+
+	s := New()
+	t.Cleanup(s.Close)
+	_, ds := createExecTestSession(t, t.Context(), s, t.TempDir())
+	org := ds.GetOrganizationId()
+	client := sandrunv1connect.NewDevSessionServiceClient(http.DefaultClient, s.URL)
+	list := func(owner *sandrunv1.ListDevSessionsRequest) ([]*sandrunv1.DevSession, error) {
+		owner.OrganizationId = org
+		res, err := client.ListDevSessions(t.Context(), listTestRequest(owner))
+		if err != nil {
+			return nil, err
+		}
+		return res.Msg.GetDevSessions(), nil
+	}
+
+	for _, tc := range []struct{ name, owner, want string }{
+		{"empty", "", "invalid owner_user_id: is empty"},
+		{"trailing NUL", s.UserID + "\x00", "invalid owner_user_id: must not contain NUL"},
+		{"NUL only", "\x00", "invalid owner_user_id: must not contain NUL"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := list(&sandrunv1.ListDevSessionsRequest{Owner: &sandrunv1.ListDevSessionsRequest_OwnerUserId{OwnerUserId: tc.owner}})
+			assertInvalidListFilter(t, err, tc.want)
+		})
+	}
+	for _, tc := range []struct {
+		name string
+		req  *sandrunv1.ListDevSessionsRequest
+		want int
+	}{
+		{"omitted owner", &sandrunv1.ListDevSessionsRequest{}, 1},
+		{"valid owner", &sandrunv1.ListDevSessionsRequest{Owner: &sandrunv1.ListDevSessionsRequest_OwnerUserId{OwnerUserId: s.UserID}}, 1},
+		{"other valid owner", &sandrunv1.ListDevSessionsRequest{Owner: &sandrunv1.ListDevSessionsRequest_OwnerUserId{OwnerUserId: "someone-else"}}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := list(tc.req)
+			if err != nil || len(got) != tc.want {
+				t.Errorf("list = %d sessions, %v, want %d sessions", len(got), err, tc.want)
+			}
+		})
+	}
+}

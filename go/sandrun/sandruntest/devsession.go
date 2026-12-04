@@ -251,6 +251,9 @@ func (d *devSessionService) ListDevSessions(_ context.Context, req *connect.Requ
 		if ownerID == "" {
 			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid owner_user_id: is empty"))
 		}
+		if strings.IndexByte(ownerID, 0) >= 0 {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid owner_user_id: must not contain NUL"))
+		}
 	}
 	profileID, err := normalizeListProfileID(m.GetRunnerProfileId())
 	if err != nil {
