@@ -49,6 +49,7 @@ import {
   formatPlainNumber,
   formatTime,
   labels,
+  MAX_INT32,
   OVERCOMMIT_PERCENTAGES,
 } from "../format.ts";
 import {
@@ -310,7 +311,7 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
     // ReplaceDeviceLimits needs every value. A blank field is not zero: the
     // form asks for the value instead of sending a silent zero.
     const input = deviceLimitsInput({
-      vcpu: vcpuDraft.current?.hasFraction()
+      vcpu: vcpuDraft.current?.isInvalid()
         ? Number.NaN
         : (vcpuDraft.current?.valueBelowMin() ?? vcpu),
       memoryMib: memory,
@@ -406,7 +407,9 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
               onInput={() => clearError(DeviceLimitField.Vcpu)}
               draftRef={vcpuDraft}
               preserveBelowMin
+              validateDraftBounds="max"
               min={0}
+              max={MAX_INT32}
               error={errorOf(DeviceLimitField.Vcpu)}
               disabled={!admin || pending}
             />

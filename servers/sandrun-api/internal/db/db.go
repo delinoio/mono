@@ -74,6 +74,10 @@ var (
 	errPlanetScaleDirectTransactionPooler = errors.New("DIRECT_DATABASE_URL requires a session-preserving PostgreSQL endpoint (use the PlanetScale direct primary endpoint on port 5432)")
 )
 
+// errInvalidHealthCheckPeriod is a fixed message, because the parsed duration
+// and the URL that carried it must not reach the logs.
+var errInvalidHealthCheckPeriod = errors.New("DATABASE_URL pool_health_check_period must be greater than zero")
+
 // DB is the Postgres pool of the control plane.
 type DB struct {
 	// Pool serves requests and background work. Its URL can point to a
@@ -107,11 +111,19 @@ func Open(ctx context.Context, url string) (*DB, error) {
 // uses url. Migrations and the dedicated connections of ConnectSession use
 // directURL when it is not empty, so url can point to a transaction pooler
 // such as PgBouncer. An empty directURL uses url for them too.
+//
+// A pool_health_check_period in url that is zero or negative is rejected,
+// because pgxpool panics in a background goroutine when it starts the health
+// check with such a period. The option has no effect on the connection of
+// directURL, which opens no pool.
 func OpenWithDirect(ctx context.Context, url, directURL string) (*DB, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		// The parser error can contain secrets from the connection string.
 		return nil, errors.New("parse database url: invalid connection string")
+	}
+	if cfg.HealthCheckPeriod <= 0 {
+		return nil, errInvalidHealthCheckPeriod
 	}
 	var direct *pgx.ConnConfig
 	if directURL != "" {

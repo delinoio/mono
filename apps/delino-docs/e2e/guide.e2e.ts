@@ -117,6 +117,68 @@ describe("Guide sidebar keyboard navigation", () => {
     await expect.poll(bodyOverflow).toBe("");
   });
 
+  test("keeps the drawer and its scroll lock when the header screen closes above it", async ({
+    app,
+    browser,
+  }) => {
+    await browser.setViewport({ width: 375, height: 400 });
+    await app.open("/guide/introduction");
+    await browser.locator(".rp-sidebar-menu__left").click();
+    await expect(browser.locator(openSidebar)).toBeVisible();
+    const bodyOverflow = () =>
+      browser.evaluate(() => document.body.style.overflow);
+    await expect.poll(bodyOverflow).toBe("hidden");
+
+    // Open the compact header screen over the drawer with the keyboard.
+    const headerTrigger = browser.locator("button.rp-nav-hamburger__sm");
+    await browser.evaluate(() => {
+      document
+        .querySelector<HTMLButtonElement>("button.rp-nav-hamburger__sm")
+        ?.focus();
+      return null;
+    });
+    await expect(headerTrigger).toBeFocused();
+    await browser.keyboard.press("Enter");
+    await expect(headerTrigger).toHaveAttribute("aria-expanded", "true");
+
+    await browser.keyboard.press("Escape");
+    await expect(headerTrigger).toHaveAttribute("aria-expanded", "false");
+    await expect(headerTrigger).toBeFocused();
+    await expect(browser.locator(openSidebar)).toBeVisible();
+    await expect(browser.locator(backdrop)).toBeVisible();
+    await expect.poll(bodyOverflow).toBe("hidden");
+
+    await browser.keyboard.press("Escape");
+    await expect(browser.locator(openSidebar)).not.toBeVisible();
+    await expect.poll(bodyOverflow).toBe("");
+  });
+
+  for (const width of [375, 768]) {
+    test(`Escape from a drawer link focuses Menu at ${width}px`, async ({
+      app,
+      browser,
+    }) => {
+      await browser.setViewport({ width, height: 800 });
+      await app.open("/guide/introduction");
+
+      const menu = browser.locator(".rp-sidebar-menu__left");
+      await menu.click();
+      await expect(browser.locator(openSidebar)).toBeVisible();
+      await browser.keyboard.press("Tab");
+      await expect(browser.locator(`${sidebar} a:focus`)).toBeVisible();
+      const bodyOverflow = () =>
+        browser.evaluate(() => document.body.style.overflow);
+      await expect.poll(bodyOverflow).toBe("hidden");
+
+      await browser.keyboard.press("Escape");
+
+      await expect(browser.locator(openSidebar)).not.toBeVisible();
+      await expect(menu).toBeFocused();
+      await expect(browser.locator(sidebar)).toHaveAttribute("inert", "");
+      await expect.poll(bodyOverflow).toBe("");
+    });
+  }
+
   test("leaves an already handled Escape to the active disclosure", async ({
     app,
     browser,
