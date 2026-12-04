@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -68,7 +69,10 @@ type DownloadResult struct {
 // extraction. Extraction rejects absolute entries, entries outside the
 // destination and symbolic links that point outside it. The result is
 // written to a temporary location next to LocalPath and moved into place
-// only after the download succeeded.
+// only after the download succeeded. When the SDK cannot remove that
+// temporary location afterwards, a successful download reports the stage path
+// and the removal error in DownloadResult.Warnings. A failed download keeps
+// its own error, joined with the removal error and the stage path.
 func (c *Client) Download(ctx context.Context, p DownloadParams) (*DownloadResult, error) {
 	return c.download(ctx, p, downloadLimits{file: DownloadFileLimit, total: DownloadTotalLimit},
 		archiveExtractor{fileLimit: DownloadFileLimit, totalLimit: DownloadTotalLimit, link: (*os.Root).Link})
@@ -77,6 +81,17 @@ func (c *Client) Download(ctx context.Context, p DownloadParams) (*DownloadResul
 type downloadLimits struct {
 	file  int64
 	total int64
+	// removeStage removes the local staging directory. Nil uses os.RemoveAll;
+	// tests set it to simulate a removal failure.
+	removeStage func(string) error
+}
+
+// removeStageDir removes the local staging directory of a download.
+func (l downloadLimits) removeStageDir(stage string) error {
+	if l.removeStage != nil {
+		return l.removeStage(stage)
+	}
+	return os.RemoveAll(stage)
 }
 
 func (l downloadLimits) exceeded(dir bool, guestPath string, size int64) error {
@@ -97,7 +112,7 @@ func (l downloadLimits) readError(err error, dir bool, guestPath string) error {
 	return err
 }
 
-func (c *Client) download(ctx context.Context, p DownloadParams, limits downloadLimits, extractor archiveExtractor) (*DownloadResult, error) {
+func (c *Client) download(ctx context.Context, p DownloadParams, limits downloadLimits, extractor archiveExtractor) (res *DownloadResult, err error) {
 	report := func(tp TransferProgress) {
 		if p.Progress != nil {
 			p.Progress(tp)
@@ -148,9 +163,21 @@ func (c *Client) download(ctx context.Context, p DownloadParams, limits download
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(tmp)
+	defer func() {
+		rerr := limits.removeStageDir(tmp)
+		if rerr == nil {
+			return
+		}
+		c.logger.WarnContext(ctx, "sandrun download could not remove the local staging directory",
+			slog.String("stage_path", tmp), slog.Any("error", rerr))
+		if err != nil {
+			err = errors.Join(err, fmt.Errorf("sandrun: the download left the local staging directory %s: %w", tmp, rerr))
+			return
+		}
+		res.Warnings = append(res.Warnings, fmt.Sprintf("sandrun: could not remove the local staging directory %s: %v", tmp, rerr))
+	}()
 
-	res := &DownloadResult{LocalPath: dest, Directory: dir}
+	res = &DownloadResult{LocalPath: dest, Directory: dir}
 	progress := func(done int64) {
 		report(TransferProgress{Phase: TransferDownloading, BytesDone: done})
 	}
