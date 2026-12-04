@@ -25,6 +25,7 @@ import {
   Role,
   SandboxEndReason,
   SandboxState,
+  SnapshotExportState,
 } from "@delino/ownsand-protos/v1/common_pb";
 import { ApiKeyService } from "@delino/ownsand-protos/v1/api_key_pb";
 import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
@@ -2143,17 +2144,13 @@ describe("mock createSandbox restore restrictions", () => {
     "reports a compatible offline holder as unavailable for $case",
     async (source) => {
       const transport = createMockTransport({
+        exportedSnapshotIds: [MOCK_IDS.snapshot],
         devicePlacement: {
           [MOCK_IDS.buildBox]: { state: DeviceState.OFFLINE },
           [MOCK_IDS.studioMac]: { state: DeviceState.ONLINE },
         },
       });
-      const snapshots = createClient(SnapshotService, transport);
       const sandboxes = createClient(SandboxService, transport);
-      await snapshots.exportSnapshot({
-        organizationId,
-        snapshotId: MOCK_IDS.snapshot,
-      });
       const before = await sandboxes.listSandboxes({
         organizationId,
         includeEnded: true,
@@ -2172,6 +2169,40 @@ describe("mock createSandbox restore restrictions", () => {
       ).toEqual(before);
     },
   );
+
+  test("rejects a first export from an offline holder and keeps NOT_EXPORTED", async () => {
+    const transport = createMockTransport({
+      devicePlacement: { [MOCK_IDS.buildBox]: { state: DeviceState.OFFLINE } },
+    });
+    const snapshots = createClient(SnapshotService, transport);
+
+    await expect(
+      snapshots.exportSnapshot({
+        organizationId,
+        snapshotId: MOCK_IDS.snapshot,
+      }),
+    ).rejects.toMatchObject({ code: Code.Unavailable });
+    const { snapshots: listed } = await snapshots.listSnapshots({
+      organizationId,
+    });
+    expect(
+      listed.find((s) => s.snapshotId === MOCK_IDS.snapshot)?.exportState,
+    ).toBe(SnapshotExportState.NOT_EXPORTED);
+  });
+
+  test("keeps an exported snapshot idempotent while its holder is offline", async () => {
+    const transport = createMockTransport({
+      exportedSnapshotIds: [MOCK_IDS.snapshot],
+      devicePlacement: { [MOCK_IDS.buildBox]: { state: DeviceState.OFFLINE } },
+    });
+    const snapshots = createClient(SnapshotService, transport);
+
+    const { snapshot } = await snapshots.exportSnapshot({
+      organizationId,
+      snapshotId: MOCK_IDS.snapshot,
+    });
+    expect(snapshot?.exportState).toBe(SnapshotExportState.EXPORTED);
+  });
 
   test("automatic placement skips non-holders until the snapshot is exported", async () => {
     const { sandboxes, snapshots, otherDeviceId } = await twoLinuxDevices();

@@ -822,6 +822,12 @@ export interface MockTransportOptions {
     Record<string, Partial<Pick<Device, "hostOs" | "arch" | "state">>>
   >;
   /**
+   * IDs of seeded snapshots that start exported. ExportSnapshot of a
+   * NOT_EXPORTED snapshot needs an ONLINE holder, so a test that needs an
+   * exported snapshot on an OFFLINE holder seeds it here.
+   */
+  exportedSnapshotIds?: readonly string[];
+  /**
    * How many unused enrollment tokens to add to the Acme organization after
    * the seeded one, in listing order. A test uses this to fill more than one
    * page of 200 rows without a request for each row.
@@ -1289,6 +1295,12 @@ export function createMockTransportFactory(
   for (const org of orgs.values()) {
     for (const device of org.devices) {
       Object.assign(device, options.devicePlacement?.[device.deviceId]);
+    }
+    for (const snapshot of org.snapshots) {
+      if (options.exportedSnapshotIds?.includes(snapshot.snapshotId))
+        snapshot.exportState = SnapshotExportState.EXPORTED;
+    }
+    for (const device of org.devices) {
       const caps = options.deviceCapabilities?.[device.deviceId];
       if (caps === undefined || device.capabilities === undefined) continue;
       if (caps.guestOses !== undefined)
@@ -2350,6 +2362,17 @@ function createMockTransportFor(
         const { org } = membership(req.organizationId);
         requireBillingAllowed(org);
         const s = findSnapshot(org, req.snapshotId);
+        // An exported snapshot stays idempotent. A first export needs a live
+        // agent channel on the device that holds the snapshot.
+        if (s.exportState !== SnapshotExportState.EXPORTED) {
+          const holder = org.devices.find((d) => d.deviceId === s.deviceId);
+          if (holder?.state !== DeviceState.ONLINE) {
+            throw new ConnectError(
+              "no device that holds the snapshot has a live agent channel",
+              Code.Unavailable,
+            );
+          }
+        }
         s.exportState = SnapshotExportState.EXPORTED;
         return { snapshot: s };
       },
