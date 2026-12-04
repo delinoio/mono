@@ -53,16 +53,21 @@ func waitFor(t *testing.T, timeout time.Duration, o *observations, skip map[stri
 
 func TestWaitDeviceOnlineWithoutReconciliationDoesNotReturn(t *testing.T) {
 	t.Parallel()
-	o := &observations{online: []string{"dev-1"}}
-	id, err := waitFor(t, 100*time.Millisecond, o, nil)
-	if err == nil {
-		t.Fatalf("returned %q for a device that is only ONLINE", id)
-	}
-	for _, want := range []string{"dev-1", "ONLINE", "agent_state_report", "process api"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error %q does not contain %q", err, want)
+	// Fake time: the first list observation is made before the 100 ms
+	// deadline however long the real scheduler takes to run it, so the error
+	// always names the ONLINE device instead of "no new device is ONLINE".
+	synctest.Test(t, func(t *testing.T) {
+		o := &observations{online: []string{"dev-1"}}
+		id, err := waitFor(t, 100*time.Millisecond, o, nil)
+		if err == nil {
+			t.Fatalf("returned %q for a device that is only ONLINE", id)
 		}
-	}
+		for _, want := range []string{"dev-1", "ONLINE", "agent_state_report", "process api"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("error %q does not contain %q", err, want)
+			}
+		}
+	})
 }
 
 func TestWaitDeviceNotOnlineMessage(t *testing.T) {
@@ -79,12 +84,15 @@ func TestWaitDeviceNotOnlineMessage(t *testing.T) {
 
 func TestWaitDeviceIgnoresReconciliationOfOtherDevice(t *testing.T) {
 	t.Parallel()
-	o := &observations{online: []string{"dev-1", "dev-2"}, reconciled: map[string]bool{"dev-2": true}}
-	// dev-2 is known (an earlier agent), so only dev-1 counts.
-	_, err := waitFor(t, 100*time.Millisecond, o, map[string]bool{"dev-2": true})
-	if err == nil || !strings.Contains(err.Error(), "dev-1") {
-		t.Fatalf("err = %v, want a timeout that names dev-1", err)
-	}
+	// Fake time, as in TestWaitDeviceOnlineWithoutReconciliationDoesNotReturn.
+	synctest.Test(t, func(t *testing.T) {
+		o := &observations{online: []string{"dev-1", "dev-2"}, reconciled: map[string]bool{"dev-2": true}}
+		// dev-2 is known (an earlier agent), so only dev-1 counts.
+		_, err := waitFor(t, 100*time.Millisecond, o, map[string]bool{"dev-2": true})
+		if err == nil || !strings.Contains(err.Error(), "dev-1") {
+			t.Fatalf("err = %v, want a timeout that names dev-1", err)
+		}
+	})
 }
 
 func TestWaitDeviceReturnsAfterReconciliation(t *testing.T) {
