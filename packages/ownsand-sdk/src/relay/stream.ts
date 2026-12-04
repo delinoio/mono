@@ -331,7 +331,13 @@ export async function* watchedRelayStream<T>(
       yield result.value;
       terminalYielded = false;
       holding = false;
-      lastActivity = clock.now();
+      // A consumer that released the hold already restarted the idle clock at
+      // the release. Resuming later (for example `wait()` after an early
+      // loop exit) must not restart it again without new response bytes; the
+      // activity registration still extends the clock when bytes arrive.
+      if (!hold?.released) {
+        lastActivity = clock.now();
+      }
     }
   } finally {
     stopWatch.abort();

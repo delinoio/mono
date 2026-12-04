@@ -2498,6 +2498,35 @@ describe("exec handle iteration that ends early", () => {
     expect(attach.stderrOffset).toBe(0n);
   });
 
+  test("wait() shortly before the idle limit does not postpone the cutoff and continues with AttachExec", async () => {
+    const h = setup();
+    const seen = silentAfterFirstChunk(h);
+    const handle = h.client.sandbox(SANDBOX).exec({ command: ["x"] });
+    await h.clock.run(
+      (async () => {
+        for await (const e of handle) {
+          if (e.type === ExecEventType.Stdout) break;
+        }
+      })(),
+    );
+    await h.clock.advance(Timing.streamIdleMs - 1_000);
+    expect(seen.signal?.aborted).toBe(false);
+    const waiting = handle.wait();
+    await h.clock.advance(999);
+    expect(seen.signal?.aborted).toBe(false);
+    await h.clock.advance(1);
+    // The cutoff stays at the idle limit after the release (not 179 s).
+    expect(seen.signal?.aborted).toBe(true);
+    expect(await h.clock.run(waiting)).toMatchObject({
+      kind: ExecResultKind.Exited,
+      exitCode: 0n,
+      complete: true,
+    });
+    const attach = h.api.callsOf("AttachExec")[0]!.request as any;
+    expect(attach.stdoutOffset).toBe(1n);
+    expect(attach.stderrOffset).toBe(0n);
+  });
+
   test("the caller aborting its own signal after a break ends the watcher and leaves no timer", async () => {
     let counted: ReturnType<typeof countingClock> | undefined;
     const h = setup((clock) => {
