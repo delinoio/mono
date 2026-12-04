@@ -32,6 +32,13 @@ type Record struct {
 	IdleTTL     time.Duration         `json:"idle_ttl"`
 	// IdleDeadline is not enforced while the sandbox is paused.
 	IdleDeadline time.Time `json:"idle_deadline"`
+	// InitialIdleDeadline is the control plane's reservation-based idle
+	// deadline (create time plus IdleTTL). It is kept while the sandbox is
+	// CREATING and is never enforced, so a slow create does not end a
+	// sandbox by idle expiry; publishing RUNNING adopts it as IdleDeadline
+	// while it is still in the future. It is zero in records that an older
+	// agent wrote or when the command carried no valid create time.
+	InitialIdleDeadline time.Time `json:"initial_idle_deadline,omitempty"`
 	// PausedAtEnd keeps the idle deadline suspended when retrying a lost VM end.
 	PausedAtEnd bool `json:"paused_at_end,omitempty"`
 	// DeleteMarker: a delete arrived before the create, which the agent

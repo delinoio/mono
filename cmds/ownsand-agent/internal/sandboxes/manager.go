@@ -878,6 +878,12 @@ func (m *Manager) create(ctx context.Context, cmd *ownsandv1.CreateSandboxComman
 		MaxDeadline: deadline,
 		IdleTTL:     cmd.GetIdleTtl().AsDuration(),
 	}}
+	// The control plane reserved the sandbox at cmd.create_time with an idle
+	// deadline of create_time + idle_ttl. Remember it for the first RUNNING
+	// publication without enforcing it while the sandbox is CREATING.
+	if ct := cmd.GetCreateTime(); ct.IsValid() && sb.rec.IdleTTL > 0 {
+		sb.rec.InitialIdleDeadline = ct.AsTime().Add(sb.rec.IdleTTL)
+	}
 	sb.rec.SnapshotID = snapshotID
 	if expired || !now.Before(deadline) {
 		sb.rec.State = ownsandv1.SandboxState_SANDBOX_STATE_DELETED
@@ -1069,6 +1075,14 @@ publish:
 			r.State = ownsandv1.SandboxState_SANDBOX_STATE_RUNNING
 			r.RestorePath = vm.RestorePath()
 			r.IdleDeadline = m.now().Add(r.IdleTTL)
+			// The first RUNNING report keeps the reservation-based
+			// deadline while it is still in the future. A passed
+			// deadline, or one beyond now + IdleTTL because of clock skew,
+			// keeps the now + IdleTTL behavior.
+			if initial := r.InitialIdleDeadline; !initial.IsZero() && m.now().Before(initial) && !initial.After(r.IdleDeadline) {
+				r.IdleDeadline = initial
+			}
+			r.InitialIdleDeadline = time.Time{}
 		})
 		if err == nil {
 			// A slow save can cross the deadline. Keep RUNNING private
@@ -1078,6 +1092,7 @@ publish:
 				return m.endExpiredCreate(sb)
 			}
 			sb.rec.State, sb.rec.RestorePath, sb.rec.IdleDeadline = rec.State, rec.RestorePath, rec.IdleDeadline
+			sb.rec.InitialIdleDeadline = rec.InitialIdleDeadline
 			sb.rec.Revision, sb.rec.Acked = rec.Revision, rec.Acked
 			entry := sb.rec.Entry(m.epoch)
 			// Queue the update before removal can take ownership.
