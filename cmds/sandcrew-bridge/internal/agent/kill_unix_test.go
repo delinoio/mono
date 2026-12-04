@@ -9,6 +9,8 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -19,17 +21,33 @@ func TestKillEndsAToolThatIgnoresSIGTERM(t *testing.T) {
 	defer func() { killGrace = old }()
 
 	for _, tc := range []struct {
-		name, leader string
+		name string
+		// leader is the script of the adapter after it started the tool.
+		// ready is the part of the tool script that tells the adapter that
+		// the trap is installed, if the adapter acts on it.
+		leader, ready string
+		exits         bool
 	}{
-		{"adapter exits first", "exit 7"},
-		{"explicit stop", "wait"},
+		{"adapter exits first", `read _ < "$1"; exit 7`, `echo > "$1"; `, true},
+		{"explicit stop", "wait", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// The tool inherits stdout as a liveness pipe. It signals
-			// readiness after installing the trap. Ignored signals stay
-			// ignored across exec.
-			script := `(trap '' TERM; echo ready; exec sleep 60 2>/dev/null) & ` + tc.leader
-			process, err := ExecProcess("sh", []string{"-c", script}, t.TempDir(), nil, io.Discard)
+			// readiness after installing the trap, on stdout for this test
+			// and, when the adapter exits on its own, through a FIFO for the
+			// adapter. That adapter waits for the FIFO before it exits: its
+			// exit starts the group cleanup, and a SIGTERM that arrives
+			// before the trap would end the tool instead of being ignored.
+			// The explicit stop gets no FIFO: a reader killed by that stop
+			// would turn the write into a SIGPIPE for the tool. Ignored
+			// signals stay ignored across exec.
+			dir := t.TempDir()
+			fifo := filepath.Join(dir, "trapped")
+			if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			script := `(trap '' TERM; echo ready; ` + tc.ready + `exec sleep 60 2>/dev/null) & ` + tc.leader
+			process, err := ExecProcess("sh", []string{"-c", script, "sh", fifo}, dir, nil, io.Discard)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -59,7 +77,7 @@ func TestKillEndsAToolThatIgnoresSIGTERM(t *testing.T) {
 			// cleanup started, so the check allows half of the grace for
 			// that delay.
 			started := time.Now()
-			if tc.leader != "wait" {
+			if tc.exits {
 				select {
 				case exit := <-waited:
 					started = time.Now()
@@ -79,7 +97,7 @@ func TestKillEndsAToolThatIgnoresSIGTERM(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("process group shutdown did not complete")
 			}
-			if tc.leader == "wait" {
+			if !tc.exits {
 				select {
 				case exit := <-waited:
 					if exit.Signal != "terminated" {
