@@ -623,6 +623,14 @@ func TestReplaceWithRetryReturnsContextErrorWhenBudgetEndsWithContext(t *testing
 					if tc.want == context.Canceled {
 						cancel()
 					}
+					// Wait until the context has really ended. A context
+					// reports its deadline through a runtime timer callback,
+					// so on a loaded machine ctx.Err() can still be nil
+					// after the deadline has passed, and the code under
+					// test then correctly returns the transient error.
+					// Sleeping alone does not guarantee that the callback
+					// has run; Done does.
+					<-ctx.Done()
 					time.Sleep(2 * budget)
 					return errTestSharing
 				}, isTestSharing, time.Millisecond)
