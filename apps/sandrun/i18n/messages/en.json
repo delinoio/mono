@@ -166,6 +166,8 @@
   "signIn.gitHubSetupNotice": "Sign in, then start the GitHub installation again from the integrations of your organization.",
   "signIn.notConfigured": "Sign-in is not configured for this build.",
   "auth.storageUnavailable": "Sign-in is unavailable because your browser blocks local storage.",
+  "auth.sharedSignOutFailed": "Shared sign-out did not start. Your Delino session may still be active.",
+  "auth.retrySignOut": "Retry sign-out",
   "signIn.signingIn": "Signing in",
   "invitation.title": "Accept an invitation",
   "invitation.description": "Join a SandRun organization with the one-time invitation that an admin sent you. An invitation works for 7 days.",
