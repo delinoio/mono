@@ -8148,6 +8148,127 @@ test(
   },
 );
 
+// A first UDP run loses its load result: the live route still names `api-old`,
+// which stays stopped, and the retained replacement runs. The helper returns
+// the setup and the retained replacement for a retry.
+function lostUdpLoad(t) {
+  const setup = setupVps(t, udpArgs, {
+    old: ["old1"],
+    route: oldApiRoute,
+    state: `${olderImage}\n`,
+    previous: `${oldestImage}\n`,
+  });
+  const first = executeVps(setup, udpArgs, { STUB_RELOAD: "lost" });
+  assert.equal(first.status, 1, first.stderr);
+  const retained = first.calls
+    .find((call) => call.startsWith("docker create "))
+    .split(" ")[3];
+  writeFileSync(
+    join(setup.dir, "id-source"),
+    "0790a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+  );
+  const retryEnv = {
+    STUB_OLD_IDS: `old1 ${retained}`,
+    STUB_RUNNING_IDS: retained,
+  };
+  return { setup, retained, retryEnv };
+}
+
+test(
+  "vps deploy restores the routed predecessor after a definitive failure that follows a lost load",
+  { skip: skipVps },
+  (t) => {
+    for (const [label, env, reason] of [
+      ["readiness", { STUB_HEALTHY: "0" }, /did not start or did not pass/],
+      [
+        "rejected switch",
+        { STUB_RELOAD: "1" },
+        /route of api was not switched/,
+      ],
+    ]) {
+      const { setup, retained, retryEnv } = lostUdpLoad(t);
+      const retry = executeVps(setup, udpArgs, { ...retryEnv, ...env });
+      assert.equal(retry.status, 1, label + retry.stderr);
+      assert.match(retry.stderr, reason, label);
+      assert.doesNotMatch(retry.stderr, /UDP recovery incomplete/, label);
+      assert.match(
+        retry.stderr,
+        /previous containers were started again/,
+        label,
+      );
+      // The routed predecessor starts; the retained replacement stays stopped
+      // because it would take the UDP ports from it again.
+      assert.ok(retry.calls.includes("docker start old1"), label);
+      assert.ok(!retry.calls.includes(`docker start ${retained}`), label);
+    }
+  },
+);
+
+test(
+  "vps deploy restores the routed predecessor after a stop failure that follows a lost load",
+  { skip: skipVps },
+  (t) => {
+    const { setup, retained, retryEnv } = lostUdpLoad(t);
+    const retry = executeVps(setup, udpArgs, {
+      ...retryEnv,
+      STUB_STOP_FAIL: retained,
+    });
+    assert.equal(retry.status, 1, retry.stderr);
+    assert.match(retry.stderr, /docker stop failed for the previous container/);
+    assert.ok(retry.calls.includes("docker start old1"));
+  },
+);
+
+test(
+  "vps deploy names the containers that a UDP recovery cannot start or establish",
+  { skip: skipVps },
+  (t) => {
+    const failed = lostUdpLoad(t);
+    const start = executeVps(failed.setup, udpArgs, {
+      ...failed.retryEnv,
+      STUB_HEALTHY: "0",
+      STUB_START_FAIL: "old1",
+    });
+    assert.equal(start.status, 1, start.stderr);
+    assert.match(
+      start.stderr.trimEnd().split("\n").at(-1),
+      /UDP recovery incomplete.+old1/,
+    );
+
+    const unknown = lostUdpLoad(t);
+    const lost = executeVps(unknown.setup, udpArgs, {
+      ...unknown.retryEnv,
+      STUB_HEALTHY: "0",
+      STUB_ADMIN: "unavailable",
+    });
+    assert.equal(lost.status, 1, lost.stderr);
+    assert.match(
+      lost.stderr.trimEnd().split("\n").at(-1),
+      /UDP recovery incomplete.+routed container/,
+    );
+    // The running containers are still restarted as before.
+    assert.ok(lost.calls.includes(`docker start ${unknown.retained}`));
+  },
+);
+
+test(
+  "vps deploy keeps every container when the route is unresolved after a lost load",
+  { skip: skipVps },
+  (t) => {
+    const { setup, retained, retryEnv } = lostUdpLoad(t);
+    const retry = executeVps(setup, udpArgs, {
+      ...retryEnv,
+      STUB_RELOAD: "lost",
+    });
+    assert.equal(retry.status, 1, retry.stderr);
+    assert.match(retry.stderr, /route switch for api is unresolved/);
+    // Only the new replacement starts; no previous container restarts or goes.
+    assert.ok(!retry.calls.includes("docker start old1"));
+    assert.ok(!retry.calls.includes(`docker start ${retained}`));
+    assert.ok(!retry.calls.some((call) => call.startsWith("docker rm ")));
+  },
+);
+
 test(
   "vps deploy records the live snapshot after an unconfirmed switch",
   { skip: skipVps },
