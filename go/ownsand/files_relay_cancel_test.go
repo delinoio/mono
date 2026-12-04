@@ -53,16 +53,36 @@ func TestReadFileRelayDeliveryCancel(t *testing.T) {
 			}
 			var grants, reads int
 			transport := relayReadRoundTripFunc(func(req *http.Request) (*http.Response, error) {
-				if err := req.Body.Close(); err != nil {
-					return nil, err
-				}
 				resp := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header)}
 				switch req.URL.Path {
 				case ownsandv1connect.DataPathServiceAuthorizeRelayProcedure:
+					if err := req.Body.Close(); err != nil {
+						return nil, err
+					}
 					grants++
 					resp.Header.Set("Content-Type", "application/proto")
 					resp.Body = io.NopCloser(bytes.NewReader(grant))
 				case ownsandv1connect.RelayServiceReadFileProcedure:
+					raw, err := io.ReadAll(req.Body)
+					if err != nil {
+						return nil, err
+					}
+					if err := req.Body.Close(); err != nil {
+						return nil, err
+					}
+					// The request is a single Connect envelope: a flag byte, a
+					// four-byte payload length, then the ReadFileRequest.
+					if len(raw) < 5 {
+						return nil, fmt.Errorf("short ReadFile request body: %d bytes", len(raw))
+					}
+					var readReq ownsandv1.ReadFileRequest
+					if err := proto.Unmarshal(raw[5:], &readReq); err != nil {
+						return nil, err
+					}
+					if readReq.GetOffset() != 2 || readReq.GetReadId() != "0192f4b6-7c3a-7def-8abc-0123456789ad" || readReq.GetPath() != "/file" {
+						return nil, fmt.Errorf("ReadFile request = (read_id %q, path %q, offset %d), want (%q, %q, 2)",
+							readReq.GetReadId(), readReq.GetPath(), readReq.GetOffset(), "0192f4b6-7c3a-7def-8abc-0123456789ad", "/file")
+					}
 					reads++
 					if reads > 1 {
 						return nil, fmt.Errorf("unexpected relay continuation")

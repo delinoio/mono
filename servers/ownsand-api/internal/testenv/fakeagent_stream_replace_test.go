@@ -4,6 +4,8 @@ package testenv
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net/http/httptest"
 	"sync"
 	"testing"
@@ -31,11 +33,14 @@ type replaceHarness struct {
 	mu       sync.Mutex
 	opened   int
 	cancels  []context.CancelFunc
+	// ends[n] makes the server end stream n with the error it receives; a nil
+	// error ends the stream cleanly, which the client reads as io.EOF.
+	ends map[int]chan error
 }
 
 func newReplaceHarness(t *testing.T) *replaceHarness {
 	t.Helper()
-	h := &replaceHarness{t: t, received: make(chan streamEnvelope, 16)}
+	h := &replaceHarness{t: t, received: make(chan streamEnvelope, 16), ends: map[int]chan error{}}
 	handler := connect.NewBidiStreamHandler(ownsandv1connect.AgentServiceChannelProcedure,
 		func(ctx context.Context, stream *connect.BidiStream[ownsandv1.ChannelRequest, ownsandv1.ChannelResponse]) error {
 			// The first envelope of a stream is the marker that open sends,
@@ -45,16 +50,27 @@ func newReplaceHarness(t *testing.T) *replaceHarness {
 				return nil //nolint:nilerr // the client ending the stream is the expected end.
 			}
 			n := int(first.GetEnvelope().GetHeartbeat().GetSequence())
-			for {
-				req, err := stream.Receive()
-				if err != nil {
-					return nil //nolint:nilerr // the client ending the stream is the expected end.
+			h.mu.Lock()
+			end := h.ends[n]
+			h.mu.Unlock()
+			go func() {
+				for {
+					req, err := stream.Receive()
+					if err != nil {
+						return
+					}
+					select {
+					case h.received <- streamEnvelope{stream: n, env: req.GetEnvelope()}:
+					case <-ctx.Done():
+						return
+					}
 				}
-				select {
-				case h.received <- streamEnvelope{stream: n, env: req.GetEnvelope()}:
-				case <-ctx.Done():
-					return nil
-				}
+			}()
+			select {
+			case err := <-end:
+				return err
+			case <-ctx.Done():
+				return nil
 			}
 		})
 	server := httptest.NewUnstartedServer(handler)
@@ -84,8 +100,9 @@ func (h *replaceHarness) open(a *FakeAgent) {
 	h.opened++
 	n := h.opened
 	h.cancels = append(h.cancels, cancel)
+	h.ends[n] = make(chan error, 1)
 	h.mu.Unlock()
-	next := agentStream{ctx: ctx, cancel: cancel, stream: h.client.Channel(ctx), closed: make(chan struct{})}
+	next := newAgentStream(ctx, cancel, h.client.Channel(ctx))
 	if err := next.stream.Send(&ownsandv1.ChannelRequest{Envelope: &ownsandv1.AgentEnvelope{
 		Message: &ownsandv1.AgentEnvelope_Heartbeat{Heartbeat: &ownsandv1.Heartbeat{Sequence: uint64(n)}},
 	}}); err != nil {
@@ -93,6 +110,21 @@ func (h *replaceHarness) open(a *FakeAgent) {
 	}
 	a.publishChannel(next)
 	go a.readChannel(next)
+}
+
+// endStream makes the server end stream n with err and waits until the agent
+// observed that end on the stream snapshot s.
+func (h *replaceHarness) endStream(n int, s agentStream, err error) {
+	h.t.Helper()
+	h.mu.Lock()
+	end := h.ends[n]
+	h.mu.Unlock()
+	end <- err
+	select {
+	case <-s.closed:
+	case <-time.After(10 * time.Second):
+		h.t.Fatalf("stream %d did not close", n)
+	}
 }
 
 func (h *replaceHarness) next() streamEnvelope {
@@ -130,7 +162,7 @@ func TestFakeAgentLateResultUsesReplacementStream(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		a.answer(&ownsandv1.AgentCommand{CommandId: "late"})
+		a.answer(&ownsandv1.AgentCommand{CommandId: "late"}, a.commandHook())
 	}()
 
 	// Replace the stream while the command is still pending, and end the old one.
@@ -165,7 +197,7 @@ func TestFakeAgentReplacementRacesWithLateResult(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			a.answer(&ownsandv1.AgentCommand{CommandId: "late"})
+			a.answer(&ownsandv1.AgentCommand{CommandId: "late"}, a.commandHook())
 		}()
 	}
 	wg.Add(1)
@@ -184,5 +216,63 @@ func TestFakeAgentReplacementRacesWithLateResult(t *testing.T) {
 		if got := h.next(); got.env.GetCommandResult() == nil && got.env.GetHeartbeat() == nil {
 			t.Fatalf("unexpected envelope %v", got.env)
 		}
+	}
+}
+
+func requireCode(t *testing.T, err error, want connect.Code) {
+	t.Helper()
+	if got := connect.CodeOf(err); err == nil || got != want {
+		t.Fatalf("CloseErr = %v (code %v), want code %v", err, got, want)
+	}
+}
+
+// The end of an older stream does not make an open replacement report an
+// error, and the replacement reports its own end once it closes.
+func TestFakeAgentCloseErrIgnoresOlderStreamWhileReplacementOpen(t *testing.T) {
+	t.Parallel()
+
+	h := newReplaceHarness(t)
+	a := (&Env{T: t}).NewFakeAgent(&Device{Epoch: "test-epoch"})
+	h.open(a)
+	first := a.channel()
+	h.open(a)
+	second := a.channel()
+
+	h.endStream(1, first, connect.NewError(connect.CodeAborted, errors.New("older stream")))
+	if err := a.CloseErr(); err != nil {
+		t.Fatalf("CloseErr while the replacement is open = %v, want nil", err)
+	}
+	select {
+	case <-a.Closed():
+		t.Fatal("Closed is closed while the replacement is open")
+	default:
+	}
+
+	h.endStream(2, second, connect.NewError(connect.CodeDataLoss, errors.New("replacement")))
+	requireCode(t, a.CloseErr(), connect.CodeDataLoss)
+}
+
+// A closed replacement keeps its own error when an older stream ends later,
+// and a clean end of the replacement reports the raw io.EOF.
+func TestFakeAgentCloseErrKeepsReplacementErrorAgainstOlderClosure(t *testing.T) {
+	t.Parallel()
+
+	h := newReplaceHarness(t)
+	a := (&Env{T: t}).NewFakeAgent(&Device{Epoch: "test-epoch"})
+	h.open(a)
+	first := a.channel()
+	h.open(a)
+	second := a.channel()
+
+	h.endStream(2, second, connect.NewError(connect.CodeDataLoss, errors.New("replacement")))
+	requireCode(t, a.CloseErr(), connect.CodeDataLoss)
+	h.endStream(1, first, connect.NewError(connect.CodeAborted, errors.New("older stream")))
+	requireCode(t, a.CloseErr(), connect.CodeDataLoss)
+
+	h.open(a)
+	third := a.channel()
+	h.endStream(3, third, nil)
+	if err := a.CloseErr(); !errors.Is(err, io.EOF) {
+		t.Fatalf("CloseErr after a clean end = %v, want io.EOF", err)
 	}
 }

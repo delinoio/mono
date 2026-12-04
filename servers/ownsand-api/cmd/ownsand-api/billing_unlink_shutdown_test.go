@@ -108,9 +108,19 @@ func TestPostCommitBillingUnlink(t *testing.T) {
 				return env.App.DrainUsage(ctx)
 			}, flush: env.App.FlushUsageFinal}
 			served := make(chan error, 1)
+			serverExited := make(chan struct{})
 			go func() {
+				defer close(serverExited)
 				served <- runServers(serverCtx, func() {}, srv, listener, env.Logger, 100*time.Millisecond,
 					func() {}, stopBilling, usage, nil, nil)
+			}()
+			// Runs on every exit, including early t.Fatal, before the cleanup
+			// that stops the app and closes the pool.
+			defer func() {
+				release()
+				resumeUsage()
+				stopServer()
+				joinShutdownServer(t, serverExited)
 			}()
 
 			client := ownsandv1connect.NewOrganizationServiceClient(http.DefaultClient, "http://"+listener.Addr().String())

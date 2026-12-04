@@ -7,6 +7,7 @@
 package objectstore
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -18,6 +19,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -223,11 +225,46 @@ func (r *R2) do(ctx context.Context, method string, u *url.URL) (*http.Response,
 type listResult struct {
 	XMLName  xml.Name `xml:"ListBucketResult"`
 	Contents []struct {
-		Key  string `xml:"Key"`
-		Size *int64 `xml:"Size"`
+		Key string `xml:"Key"`
+		// Size is decoded as text so that an empty element is not mistaken
+		// for the number 0.
+		Size *string `xml:"Size"`
 	} `xml:"Contents"`
-	IsTruncated           bool   `xml:"IsTruncated"`
-	NextContinuationToken string `xml:"NextContinuationToken"`
+	// IsTruncated is decoded as text so that an empty element is not
+	// mistaken for false.
+	IsTruncated           *string `xml:"IsTruncated"`
+	NextContinuationToken string  `xml:"NextContinuationToken"`
+}
+
+// maxListBodyBytes is the largest ListObjectsV2 response page accepted.
+const maxListBodyBytes = 16 << 20
+
+// decodeListResult decodes exactly one ListBucketResult document. Only
+// whitespace and comments may follow the root element.
+func decodeListResult(body []byte) (listResult, error) {
+	var list listResult
+	dec := xml.NewDecoder(bytes.NewReader(body))
+	if err := dec.Decode(&list); err != nil {
+		return listResult{}, err
+	}
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			return list, nil
+		}
+		if err != nil {
+			return listResult{}, err
+		}
+		switch t := tok.(type) {
+		case xml.Comment:
+		case xml.CharData:
+			if len(bytes.TrimSpace(t)) != 0 {
+				return listResult{}, errors.New("objectstore: unexpected content after the list response")
+			}
+		default:
+			return listResult{}, errors.New("objectstore: unexpected content after the list response")
+		}
+	}
 }
 
 // ListPrefix lists the objects under prefix (ListObjectsV2, following the
@@ -251,7 +288,9 @@ func (r *R2) ListPrefix(ctx context.Context, prefix string) ([]Object, error) {
 		if err != nil {
 			return nil, err
 		}
-		body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+		// Read one byte more than the limit so an oversized page is detected
+		// instead of being silently truncated.
+		body, err := io.ReadAll(io.LimitReader(resp.Body, maxListBodyBytes+1))
 		_ = resp.Body.Close()
 		if err != nil {
 			return nil, err
@@ -259,23 +298,42 @@ func (r *R2) ListPrefix(ctx context.Context, prefix string) ([]Object, error) {
 		if resp.StatusCode != http.StatusOK {
 			return nil, fmt.Errorf("objectstore: list status %d", resp.StatusCode)
 		}
-		var list listResult
-		if err := xml.Unmarshal(body, &list); err != nil {
+		if len(body) > maxListBodyBytes {
+			return nil, fmt.Errorf("objectstore: list response exceeds %d bytes", maxListBodyBytes)
+		}
+		list, err := decodeListResult(body)
+		if err != nil {
 			return nil, err
+		}
+		truncated := false
+		if list.IsTruncated != nil {
+			truncated, err = strconv.ParseBool(strings.TrimSpace(*list.IsTruncated))
+			if err != nil {
+				return nil, fmt.Errorf("objectstore: invalid IsTruncated %q", *list.IsTruncated)
+			}
 		}
 		for _, obj := range list.Contents {
 			if obj.Key == "" {
 				return nil, errors.New("objectstore: listed object has an empty Key")
 			}
+			// Never trust the provider to honor the prefix filter:
+			// DeletePrefix deletes every listed key.
+			if !strings.HasPrefix(obj.Key, prefix) {
+				return nil, errors.New("objectstore: listed object key is outside the requested prefix")
+			}
 			if obj.Size == nil {
 				return nil, errors.New("objectstore: listed object missing Size")
 			}
-			if *obj.Size < 0 {
+			size, err := strconv.ParseInt(strings.TrimSpace(*obj.Size), 10, 64)
+			if err != nil {
+				return nil, fmt.Errorf("objectstore: listed object has an invalid Size %q", *obj.Size)
+			}
+			if size < 0 {
 				return nil, errors.New("objectstore: listed object has a negative Size")
 			}
-			objects = append(objects, Object{Key: obj.Key, Size: *obj.Size})
+			objects = append(objects, Object{Key: obj.Key, Size: size})
 		}
-		if !list.IsTruncated {
+		if !truncated {
 			if list.NextContinuationToken != "" {
 				return nil, errors.New("objectstore: continuation token on a list page without IsTruncated=true")
 			}

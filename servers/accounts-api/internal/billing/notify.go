@@ -196,7 +196,7 @@ func (s *Service) deliver(ctx context.Context, n notification) error {
 	if stop, err := s.checkSubscriptionFailure(ctx, n, nil); stop {
 		return err
 	}
-	if stop, err := s.checkOrganizationNotice(ctx, n, nil); stop {
+	if stop, err := s.checkOrganizationNotice(ctx, n, nil, nil, 0); stop {
 		return err
 	}
 	// Sort IDs above the saved boundary first, then wrap to the remaining
@@ -326,7 +326,7 @@ func (s *Service) deliver(ctx context.Context, n notification) error {
 			if n.Kind == NotifyCreditExpiry && !recipientExpiry.After(s.timestamp()) {
 				return s.abandonCreditExpiryNotice(ctx, n, "credit_expired")
 			}
-			if stop, err := s.checkOrganizationNotice(ctx, n, lastStarted); stop {
+			if stop, err := s.checkOrganizationNotice(ctx, n, lastStarted, failed, failedRecipients); stop {
 				return err
 			}
 			if stop, err := s.checkTopUpFailure(ctx, n, lastStarted); stop {
@@ -390,7 +390,12 @@ func (s *Service) abandonNotification(ctx context.Context, n notification) error
 // checkOrganizationNotice confirms the block period at the start of a pass
 // and immediately before a send. Recovery can still commit after the final
 // read because the worker holds no lock across the provider call.
-func (s *Service) checkOrganizationNotice(ctx context.Context, n notification, lastStarted *string) (stop bool, err error) {
+//
+// A read failure ends the pass as a failed attempt. When earlier recipients
+// already failed, failed and failedRecipients carry that outcome so the
+// settlement keeps the first recipient failure and the failure count next to
+// the read error.
+func (s *Service) checkOrganizationNotice(ctx context.Context, n notification, lastStarted *string, failed error, failedRecipients int) (stop bool, err error) {
 	if n.Kind != NotifyOrganizationBlocked && n.Kind != NotifyOrganizationSuspended {
 		return false, nil
 	}
@@ -403,7 +408,7 @@ func (s *Service) checkOrganizationNotice(ctx context.Context, n notification, l
 	}
 	if err != nil {
 		return true, s.settle(ctx, func(ctx context.Context) error {
-			return s.finish(ctx, n, err, 0)
+			return s.finish(ctx, n, errors.Join(failed, err), failedRecipients)
 		})
 	}
 	if reason == "" {
@@ -680,18 +685,30 @@ func (s *Service) finish(ctx context.Context, n notification, failed error, fail
 	if attempts >= notificationMaxAttempts {
 		abandon = &now
 	}
-	s.logger.WarnContext(ctx, "billing_notification_failed",
-		slog.String("billing_account_id", n.BillingAccountID),
-		slog.String("kind", string(n.Kind)),
-		slog.String("notification_id", n.ID),
-		slog.Int("attempts", attempts),
-		slog.Bool("abandoned", abandon != nil),
-		slog.Int("failed_recipients", failedRecipients),
-		slog.Any("error", failed))
+	// Settle first and log the persisted state: a failed settlement leaves the
+	// attempt count and the claim eligibility unchanged, so the record must
+	// not claim an abandonment that the row does not have.
 	_, err := s.db.Pool.Exec(ctx, `UPDATE billing_notifications SET attempts = $2, abandon_time = $4, resume_after_user_id = NULL,
 		next_attempt_time = CASE WHEN expiry_next_attempt_time IS NULL THEN $3 ELSE next_attempt_time END,
 		expiry_next_attempt_time = CASE WHEN expiry_next_attempt_time IS NOT NULL THEN $3::timestamptz END
 		WHERE notification_id = $1`, n.ID, attempts, now.Add(backoff), abandon)
+	loggedAttempts, abandoned := attempts, abandon != nil
+	if err != nil {
+		loggedAttempts, abandoned = n.Attempts, false
+	}
+	attrs := []any{
+		slog.String("billing_account_id", n.BillingAccountID),
+		slog.String("kind", string(n.Kind)),
+		slog.String("notification_id", n.ID),
+		slog.Int("attempts", loggedAttempts),
+		slog.Bool("abandoned", abandoned),
+		slog.Int("failed_recipients", failedRecipients),
+		slog.Any("error", failed),
+	}
+	if err != nil {
+		attrs = append(attrs, slog.Any("settlement_error", err))
+	}
+	s.logger.WarnContext(ctx, "billing_notification_failed", attrs...)
 	return err
 }
 
@@ -728,8 +745,10 @@ func noticeLines(n notification) []string {
 		}
 	case NotifyLowBalance:
 		return []string{
-			fmt.Sprintf("The credit balance is %s, below the alert threshold of %s.", amount(notifyDetailBalance), amount(notifyDetailThreshold)),
-			"Add credit with a top-up so that your services keep running.",
+			// The email can arrive after the balance changed, so the lines
+			// describe the recorded event and do not claim the current balance.
+			fmt.Sprintf("When your balance was last recorded, it fell to %s, below the alert threshold of %s.", amount(notifyDetailBalance), amount(notifyDetailThreshold)),
+			"Check your current balance and add credit with a top-up if you still need it.",
 		}
 	case NotifyCreditExpiry:
 		return creditExpiryLines(n.Details[notifyDetailExpireTime], amount(notifyDetailAmount))
@@ -741,12 +760,13 @@ func noticeLines(n notification) []string {
 }
 
 // organizationLines renders the blocked and suspended emails. The
-// organization name comes from the calling service; html/template escapes
-// it in the HTML body.
+// organization name comes from the calling service. It appears literally
+// between plain double quotes, without Go escaping, so quotes and backslashes
+// read as typed; html/template escapes markup characters in the HTML body.
 func organizationLines(n notification) []string {
 	org := fmt.Sprintf("The %s organization", ServiceDisplayName(n.Details[notifyDetailService]))
 	if name := n.Details[notifyDetailOrganizationName]; name != "" {
-		org += fmt.Sprintf(" %q", name)
+		org += ` "` + name + `"`
 	}
 	org += fmt.Sprintf(" (%s)", n.Details[notifyDetailOrganizationID])
 	cause := "the billing account had no active subscription"

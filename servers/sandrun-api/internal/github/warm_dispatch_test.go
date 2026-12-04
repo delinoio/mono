@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
 )
 
 func TestWarmDispatchContinuesAfterRejection(t *testing.T) {
@@ -186,5 +188,76 @@ func checkWarmDriverRetry(t *testing.T, w *ghWorld, initial *ownsandv1.CreateSan
 	eventually(t, "driver retries the uncertain create", func() bool { return len(retry) > 0 })
 	if req := <-retry; !proto.Equal(req, initial) {
 		t.Fatalf("driver retry = %v, want original request %v", req, initial)
+	}
+}
+
+// TestWarmReclaimRechecksQueuedDemand: the dispatcher picks a warm runner to
+// reclaim from a snapshot taken before its OwnSand calls. A job of the
+// runner's own pool that queues during the pass makes the runner needed, so
+// the reclaim leaves it. Without that demand the runner is reclaimed.
+func TestWarmReclaimRechecksQueuedDemand(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name        string
+		lateDemand  bool
+		wantReclaim bool
+	}{
+		{name: "demand queued during the pass", lateDemand: true},
+		{name: "no new demand", wantReclaim: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newGHWorld(t, worldOpts{manualDispatch: true})
+			w.os.Update(w.osOrg, func(o *ownsandfake.Org) { o.MaxSandboxes = 1 })
+			w.link(t, 501, "acme")
+			low := ghProfile("linux", 1)
+			low.Priority = sandrunv1.Priority_PRIORITY_LOW
+			lowID := w.createProfile(t, low)
+			runSurplusTestDrivers(t, w)
+			w.l.Engine.Pass(t.Context(), w.org.ID)
+			var warm *sandrunv1.Runner
+			eventually(t, "a warm runner", func() bool {
+				idle := w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)
+				if len(idle) != 1 {
+					return false
+				}
+				warm = idle[0]
+				return true
+			})
+			high := ghProfile("big", 0)
+			high.Priority = sandrunv1.Priority_PRIORITY_HIGH
+			highID := w.createProfile(t, high)
+			w.send(t, "workflow_job", job("queued", 501, 1, []string{"sandrun-big"}, ""))
+
+			var injected atomic.Bool
+			w.os.SetCreateRequestHook(func(_ context.Context, req *ownsandv1.CreateSandboxRequest) error {
+				// OwnSand has no capacity for the high priority request. The
+				// job of the warm runner's own pool queues while this call
+				// runs, after the dispatcher took its snapshot.
+				if tc.lateDemand && req.GetLabels()[ownsandclient.LabelRunnerProfileID] == highID && injected.CompareAndSwap(false, true) {
+					w.send(t, "workflow_job", job("queued", 501, 2, sandRunLinux, ""))
+				}
+				return nil
+			})
+			w.l.Engine.Pass(t.Context(), w.org.ID)
+
+			if tc.wantReclaim {
+				eventually(t, "the warm runner reclaimed", func() bool {
+					r := w.runner(t, warm.GetRunnerId())
+					return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED &&
+						r.GetEndReason() == sandrunv1.RunnerEndReason_RUNNER_END_REASON_WARM_RECLAIMED
+				})
+				return
+			}
+			if !injected.Load() {
+				t.Fatalf("the hook did not queue the job of profile %s", lowID)
+			}
+			stays(t, "the warm runner that now covers queued demand", func() bool {
+				return w.runner(t, warm.GetRunnerId()).GetState() == sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
+			})
+			if _, ok := w.gh.RunnerByName("sandrun-" + warm.GetRunnerId()); !ok {
+				t.Fatal("the registration of the kept runner was removed")
+			}
+		})
 	}
 }

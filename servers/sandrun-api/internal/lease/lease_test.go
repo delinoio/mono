@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"runtime"
@@ -56,7 +57,7 @@ func newTestLease() (*Lease, *atomic.Int32) {
 func acquireFor(t *testing.T, l *Lease, expireAt time.Time) {
 	t.Helper()
 	epoch, _, _ := l.snapshot()
-	l.applyRenewal(epoch, true, "", expireAt)
+	l.applyRenewal(context.Background(), epoch, true, "", expireAt)
 	if !l.Held() {
 		t.Fatal("the acquisition did not give the lease")
 	}
@@ -242,7 +243,7 @@ func TestHeldEndsAtConfirmedExpiry(t *testing.T) {
 
 	// The watcher has not run: a renewal result of the same period arrives
 	// after the expiry. It ends the period and does not extend it.
-	l.applyRenewal(epoch, true, "", expireAt.Add(TTL))
+	l.applyRenewal(context.Background(), epoch, true, "", expireAt.Add(TTL))
 	if l.Held() {
 		t.Fatal("a result after the expiry extended the ownership")
 	}
@@ -251,7 +252,7 @@ func TestHeldEndsAtConfirmedExpiry(t *testing.T) {
 	}
 	// The result of the ended period cannot restore it, and a second
 	// expiry check does not run OnLose again.
-	l.applyRenewal(epoch, true, "", clock.Now().Add(TTL))
+	l.applyRenewal(context.Background(), epoch, true, "", clock.Now().Add(TTL))
 	l.expireIfDue(nil)
 	if l.Held() || lost.Load() != 1 {
 		t.Fatalf("held %v, OnLose ran %d times", l.Held(), lost.Load())
@@ -263,6 +264,55 @@ func TestHeldEndsAtConfirmedExpiry(t *testing.T) {
 // the lease and runs OnLose once, another instance takes the lease, and the
 // late success of the blocked renewal cannot reactivate the lost ownership.
 func TestLeaseExpiresWhileRenewalBlocked(t *testing.T) {
+	if err := runBlockedRenewalScenario(t, "", checkpointTimeout); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// checkpointTimeout bounds the wait for each renewal checkpoint of the
+// blocked-renewal scenario, so a missing checkpoint fails the test and lets
+// Cleanup run before the package timeout.
+const checkpointTimeout = 10 * time.Second
+
+// TestBlockedRenewalScenarioReportsMissingCheckpoint withholds each
+// checkpoint signal of the scenario in turn and checks that the scenario
+// fails with a message naming the missing checkpoint instead of hanging.
+func TestBlockedRenewalScenarioReportsMissingCheckpoint(t *testing.T) {
+	for _, withheld := range []string{"blocked", "third"} {
+		t.Run(withheld, func(t *testing.T) {
+			err := runBlockedRenewalScenario(t, withheld, 200*time.Millisecond)
+			if err == nil {
+				t.Fatalf("scenario passed although the %q checkpoint was withheld", withheld)
+			}
+			if !strings.Contains(err.Error(), `"`+withheld+`" checkpoint`) {
+				t.Fatalf("error %q does not name the %q checkpoint", err, withheld)
+			}
+		})
+	}
+}
+
+// awaitCheckpoint waits for signal until the deadline of timeout. It also
+// stops when the lease worker has exited (workerDone), because no later
+// signal can arrive then. The returned error names the missing checkpoint.
+func awaitCheckpoint(signal, workerDone <-chan struct{}, name string, timeout time.Duration) error {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-signal:
+		return nil
+	case <-workerDone:
+		return fmt.Errorf("the lease worker exited before the %q checkpoint", name)
+	case <-timer.C:
+		return fmt.Errorf("timed out after %s waiting for the %q checkpoint", timeout, name)
+	}
+}
+
+// runBlockedRenewalScenario runs the blocked-renewal scenario. The withheld
+// checkpoint ("blocked", "third" or "" for none) is never signalled, to
+// exercise the checkpoint deadline. It returns an error when a checkpoint is
+// missing; other failures end the test directly.
+func runBlockedRenewalScenario(t *testing.T, withheld string, timeout time.Duration) error {
+	t.Helper()
 	database := dbtest.New(t)
 	clock := newTestClock()
 	var acquired, lost atomic.Int32
@@ -289,11 +339,15 @@ func TestLeaseExpiresWhileRenewalBlocked(t *testing.T) {
 			return held, err
 		case 2:
 			// A renewal that does not return and ignores its context.
-			close(blocked)
+			if withheld != "blocked" {
+				close(blocked)
+			}
 			<-unblock
 			return true, nil
 		case 3:
-			close(third)
+			if withheld != "third" {
+				close(third)
+			}
 			return false, nil
 		default:
 			return false, nil
@@ -328,7 +382,9 @@ func TestLeaseExpiresWhileRenewalBlocked(t *testing.T) {
 	if err := a.Wait(startupCtx); err != nil {
 		t.Fatalf("timed out waiting for local lease ownership: %v", err)
 	}
-	<-blocked
+	if err := awaitCheckpoint(blocked, done, "blocked", timeout); err != nil {
+		return err
+	}
 	if !a.Held() {
 		t.Fatal("the instance does not hold the lease before the expiry")
 	}
@@ -353,7 +409,9 @@ func TestLeaseExpiresWhileRenewalBlocked(t *testing.T) {
 
 	// The blocked renewal now reports success of the lost period.
 	release()
-	<-third
+	if err := awaitCheckpoint(third, done, "third", timeout); err != nil {
+		return err
+	}
 	if a.Held() {
 		t.Fatal("a late result reactivated the lost ownership")
 	}
@@ -363,6 +421,7 @@ func TestLeaseExpiresWhileRenewalBlocked(t *testing.T) {
 	if got := acquired.Load(); got != 1 {
 		t.Fatalf("OnAcquire ran %d times, want 1", got)
 	}
+	return nil
 }
 
 type watchedLease struct {
@@ -629,7 +688,7 @@ func TestWaitSharesExpiryWhileTransitionIsBlocked(t *testing.T) {
 			t.Fatalf("timed out waiting for %s", what)
 		}
 	}
-	workers.Go(func() { l.applyRenewal(0, true, "", expireAt) })
+	workers.Go(func() { l.applyRenewal(context.Background(), 0, true, "", expireAt) })
 	waitFor(acquireStarted, "OnAcquire")
 	clock.Advance(TTL)
 
@@ -672,7 +731,7 @@ func TestWaitSharesExpiryWhileTransitionIsBlocked(t *testing.T) {
 	finishAcquire()
 	waitFor(cleanupStarted, "OnLose")
 	epoch, _, _ := l.snapshot()
-	workers.Go(func() { l.applyRenewal(epoch, true, "", clock.Now().Add(TTL)) })
+	workers.Go(func() { l.applyRenewal(context.Background(), epoch, true, "", clock.Now().Add(TTL)) })
 	select {
 	case err := <-live:
 		t.Fatalf("Wait during cleanup returned %v", err)
@@ -778,6 +837,49 @@ func TestWaitRechecksOwnershipAfterWake(t *testing.T) {
 	})
 }
 
+// acquireDeadlineTolerance is the scheduling slack allowed between the
+// confirmed expiry and the deadline of the acquisition context.
+const acquireDeadlineTolerance = 50 * time.Millisecond
+
+// checkAcquireDeadline returns an error when deadline is not within tolerance
+// of expireAt on either side. A deadline before the expiry would end the
+// acquisition work early; one after it would let that work delay the loss
+// transition.
+func checkAcquireDeadline(deadline, expireAt time.Time, tolerance time.Duration) error {
+	if delta := deadline.Sub(expireAt); delta < -tolerance || delta > tolerance {
+		return fmt.Errorf("the acquisition context has deadline %v, %v from the expiry %v, want within %v", deadline, delta, expireAt, tolerance)
+	}
+	return nil
+}
+
+// TestCheckAcquireDeadline checks the deadline helper on both sides of the
+// expiry.
+func TestCheckAcquireDeadline(t *testing.T) {
+	t.Parallel()
+	expireAt := time.Unix(1000, 0)
+	const tolerance = 50 * time.Millisecond
+	for _, tc := range []struct {
+		name    string
+		offset  time.Duration
+		wantErr bool
+	}{
+		{name: "unchanged", offset: 0},
+		{name: "slightly late", offset: tolerance},
+		{name: "slightly early", offset: -tolerance},
+		{name: "late", offset: tolerance + time.Millisecond, wantErr: true},
+		{name: "early", offset: -tolerance - time.Millisecond, wantErr: true},
+		{name: "immediate", offset: -200 * time.Millisecond, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := checkAcquireDeadline(expireAt.Add(tc.offset), expireAt, tolerance)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("offset %v: got error %v, want error %v", tc.offset, err, tc.wantErr)
+			}
+		})
+	}
+}
+
 // TestLeaseAcquireCallbackBoundedByExpiry checks that the work that runs on
 // acquisition cannot delay the expiry transition: its context ends at the
 // confirmed expiry, so a callback that waits on I/O (a database read) returns
@@ -804,7 +906,7 @@ func TestLeaseAcquireCallbackBoundedByExpiry(t *testing.T) {
 	go func() {
 		defer close(applied)
 		expireAt = time.Now().Add(200 * time.Millisecond)
-		l.applyRenewal(0, true, "", expireAt)
+		l.applyRenewal(context.Background(), 0, true, "", expireAt)
 	}()
 	var startupFailure string
 	select {
@@ -823,8 +925,11 @@ func TestLeaseAcquireCallbackBoundedByExpiry(t *testing.T) {
 	}
 	// The context is a timeout of the remaining time, so its deadline can
 	// differ from the expiry by the time that the call took.
-	if !hasDeadline || deadline.Sub(expireAt) > 50*time.Millisecond {
-		t.Fatalf("the acquisition context has deadline %v (set: %v), want the expiry %v", deadline, hasDeadline, expireAt)
+	if !hasDeadline {
+		t.Fatalf("the acquisition context has no deadline, want the expiry %v", expireAt)
+	}
+	if err := checkAcquireDeadline(deadline, expireAt, acquireDeadlineTolerance); err != nil {
+		t.Fatal(err)
 	}
 
 	// The watcher's expiry check waits for the callback, which ends at the
@@ -841,6 +946,77 @@ func TestLeaseAcquireCallbackBoundedByExpiry(t *testing.T) {
 	}
 	if l.Held() || lost.Load() != 1 {
 		t.Fatalf("held %v, OnLose ran %d times, want not held and once", l.Held(), lost.Load())
+	}
+}
+
+// gateHandler blocks the lease_acquired record until release is closed, as a
+// slow log sink does.
+type gateHandler struct {
+	slog.Handler
+	reached chan struct{}
+	release chan struct{}
+}
+
+func (h gateHandler) Handle(ctx context.Context, r slog.Record) error {
+	if r.Message == "lease_acquired" {
+		close(h.reached)
+		<-h.release
+	}
+	return h.Handler.Handle(ctx, r)
+}
+
+// TestLeaseAcquireLogAfterExpiryStartsNoWork checks that a lease_acquired log
+// that returns after the confirmed deadline cannot start work, that the expiry
+// transition still runs OnLose, and that a fresh acquisition still starts work
+// exactly once.
+func TestLeaseAcquireLogAfterExpiryStartsNoWork(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name        string
+		advance     time.Duration
+		wantAcquire int32
+	}{
+		{name: "deadline passed while logging", advance: 2 * time.Second, wantAcquire: 0},
+		{name: "deadline not passed", advance: 0, wantAcquire: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			clock := newTestClock()
+			h := gateHandler{
+				Handler: slog.NewTextHandler(io.Discard, nil),
+				reached: make(chan struct{}),
+				release: make(chan struct{}),
+			}
+			l, lost := newTestLease()
+			l.Logger = slog.New(h)
+			l.DeadlineNow = clock.Now
+			var acquired atomic.Int32
+			l.OnAcquire = func(context.Context) { acquired.Add(1) }
+			l.init()
+			expireAt := clock.Now().Add(time.Second)
+			applied := make(chan struct{})
+			go func() {
+				defer close(applied)
+				l.applyRenewal(context.Background(), 0, true, "", expireAt)
+			}()
+			select {
+			case <-h.reached:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the lease_acquired log did not start")
+			}
+			clock.Advance(tc.advance)
+			close(h.release)
+			<-applied
+			if got := acquired.Load(); got != tc.wantAcquire {
+				t.Fatalf("OnAcquire ran %d times, want %d", got, tc.wantAcquire)
+			}
+			// The expiry transition ends the period and runs OnLose.
+			clock.Advance(2 * time.Second)
+			l.expireIfDue(nil)
+			if l.Held() || lost.Load() != 1 {
+				t.Fatalf("held %v, OnLose ran %d times, want not held and once", l.Held(), lost.Load())
+			}
+		})
 	}
 }
 
@@ -863,6 +1039,115 @@ func TestLeaseRunSkipsAcquisitionAfterCancellation(t *testing.T) {
 	}
 }
 
+// waitForHeld waits for the first lease acquisition of the worker whose Run
+// ends by closing done. The wait has its own deadline, independent of the
+// worker context, and it also fails at once when the worker exits first, so a
+// refused or failing acquisition ends the fixture with the failed phase and
+// not with the package timeout. The cleanup of the caller still cancels and
+// joins the worker.
+func waitForHeld(t *testing.T, ctx context.Context, a *Lease, done <-chan struct{}) {
+	t.Helper()
+	startupCtx, cancelStartup := context.WithTimeout(ctx, 5*time.Second)
+	defer cancelStartup()
+	go func() {
+		select {
+		case <-done:
+			cancelStartup()
+		case <-startupCtx.Done():
+		}
+	}()
+	err := a.Wait(startupCtx)
+	select {
+	case <-done:
+		if !a.Held() {
+			t.Fatalf("the worker exited before the first lease acquisition: %v", err)
+		}
+		return
+	default:
+	}
+	if err != nil {
+		t.Fatalf("timed out waiting for the first lease acquisition: %v", err)
+	}
+}
+
+// goroutineBlockedIn reports whether a goroutine is blocked on a mutex inside
+// the function whose stack line contains fn.
+func goroutineBlockedIn(fn string) bool {
+	buf := make([]byte, 1<<20)
+	for {
+		n := runtime.Stack(buf, true)
+		if n < len(buf) {
+			buf = buf[:n]
+			break
+		}
+		buf = make([]byte, 2*len(buf))
+	}
+	for _, g := range strings.Split(string(buf), "\n\n") {
+		header, _, _ := strings.Cut(g, "\n")
+		if strings.Contains(header, "sync.Mutex.Lock") && strings.Contains(g, fn) {
+			return true
+		}
+	}
+	return false
+}
+
+// TestLeaseRunCancelWhileAcquisitionWaitsForTransition checks that a
+// confirmed acquisition that waits for a running transition (such as the
+// OnLose of the previous period) starts no ownership period and runs no
+// OnAcquire when Run is canceled meanwhile, and that the shutdown release
+// still deletes the row that the acquisition wrote.
+func TestLeaseRunCancelWhileAcquisitionWaitsForTransition(t *testing.T) {
+	database := dbtest.New(t)
+	var acquired atomic.Int32
+	l := &Lease{
+		DB:         database,
+		InstanceID: "a",
+		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+		OnAcquire:  func(context.Context) { acquired.Add(1) },
+	}
+	l.init()
+	// The acquisition writes the row and confirms it, as a real renewal does.
+	l.renew = l.TryAcquire
+
+	// Stand in for a previous transition whose callback still runs: it holds
+	// transitionMu until the test lets it finish.
+	l.transitionMu.Lock()
+	unlocked := false
+	defer func() {
+		if !unlocked {
+			l.transitionMu.Unlock()
+		}
+	}()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	go func() { defer close(done); l.Run(ctx) }()
+
+	eventually(t, "the acquisition to wait for the transition lock", func() bool {
+		return goroutineBlockedIn("(*Lease).applyRenewal(")
+	})
+	cancel()
+	l.transitionMu.Unlock()
+	unlocked = true
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return after cancellation")
+	}
+
+	if got := acquired.Load(); got != 0 {
+		t.Fatalf("OnAcquire ran %d times after Run was canceled, want 0", got)
+	}
+	if l.Held() {
+		t.Fatal("the lease is held after Run was canceled")
+	}
+	var rows int
+	if err := database.Pool.QueryRow(context.Background(), "SELECT count(*) FROM instance_leases WHERE lease_name = $1 AND holder = $2", Name, "a").Scan(&rows); err != nil || rows != 0 {
+		t.Fatalf("the shutdown release left %d rows, error %v; want 0", rows, err)
+	}
+}
+
 // TestLeaseRenewalExtendsOwnership checks that a renewal before the deadline
 // moves the expiry, so the instance still holds the lease after the first
 // deadline passed.
@@ -873,24 +1158,22 @@ func TestLeaseRenewalExtendsOwnership(t *testing.T) {
 	a := &Lease{DB: database, InstanceID: "a", DeadlineNow: clock.Now,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), OnLose: func() { lost.Add(1) },
 		renewEvery: 20 * time.Millisecond, poll: 5 * time.Millisecond}
-	var calls atomic.Int32
-	a.renew = func(ctx context.Context) (bool, error) {
-		calls.Add(1)
-		return a.TryAcquire(ctx)
-	}
+	a.renew = a.TryAcquire
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); a.Run(ctx) }()
 	t.Cleanup(func() { cancel(); <-done })
-	if err := a.Wait(ctx); err != nil {
-		t.Fatal(err)
-	}
+	waitForHeld(t, ctx, a, done)
+	_, initialExpiry, _ := a.snapshot()
 
-	// Two more calls start after the clock moves; the first of them has
-	// been applied when the second starts.
+	// A renewal that starts after the clock moves confirms a later expiry.
+	// Wait for that confirmation and not for a count of renewal calls, because
+	// a call that sampled the clock before the move confirms the old expiry.
 	clock.Advance(20 * time.Second)
-	n := calls.Load()
-	eventually(t, "two renewals", func() bool { return calls.Load() >= n+2 })
+	eventually(t, "a confirmed expiry later than the initial one", func() bool {
+		_, expireAt, held := a.snapshot()
+		return held && expireAt.After(initialExpiry)
+	})
 	// Past the first deadline (30 s after the acquisition).
 	clock.Advance(15 * time.Second)
 	time.Sleep(50 * time.Millisecond)
@@ -913,9 +1196,7 @@ func TestLeaseReleaseDrain(t *testing.T) {
 	done := make(chan struct{})
 	go func() { defer close(done); a.Run(ctx) }()
 	t.Cleanup(func() { cancel(); <-done })
-	if err := a.Wait(ctx); err != nil {
-		t.Fatal(err)
-	}
+	waitForHeld(t, ctx, a, done)
 	if held, err := b.TryAcquire(context.Background()); err != nil || held {
 		t.Fatalf("the other instance took a valid lease: %v %v", held, err)
 	}
@@ -1117,9 +1398,7 @@ func TestLeaseReleaseWaitsForRenewalInFlight(t *testing.T) {
 	done := make(chan struct{})
 	go func() { defer close(done); a.Run(ctx) }()
 	t.Cleanup(func() { releaseWrite(); cancel(); <-done })
-	if err := a.Wait(ctx); err != nil {
-		t.Fatal(err)
-	}
+	waitForHeld(t, ctx, a, done)
 	eventually(t, "the renewal in flight", func() bool { return calls.Load() >= 2 })
 	// Start the shutdown while the server write is still gated, so that the
 	// drain must decide what to do with a renewal call that has not finished.
@@ -1175,9 +1454,7 @@ func TestLeaseReleaseBoundsRenewalInFlight(t *testing.T) {
 	done := make(chan struct{})
 	go func() { defer close(done); a.Run(ctx) }()
 	t.Cleanup(func() { cancel(); <-done })
-	if err := a.Wait(ctx); err != nil {
-		t.Fatal(err)
-	}
+	waitForHeld(t, ctx, a, done)
 	eventually(t, "the renewal in flight", func() bool { return calls.Load() >= 2 })
 	start := time.Now()
 	cancel()

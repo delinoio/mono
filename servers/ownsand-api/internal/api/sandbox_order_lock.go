@@ -5,34 +5,56 @@ package api
 import (
 	"context"
 	"log/slog"
+	"math/rand/v2"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // sandboxOrderUnlockTimeout bounds the release of a sandbox ordering lock
 // after the work under it ended, also when the request context is done.
 const sandboxOrderUnlockTimeout = 5 * time.Second
 
-// sandboxOrderLockSQL takes the Postgres session advisory lock of one
-// sandbox. The key is a hash of the sandbox ID, so two sandboxes can share a
+// sandboxOrderLockSQL tries to take the Postgres session advisory lock of one
+// sandbox without waiting and reports whether it was granted. The key is a hash of the sandbox ID, so two sandboxes can share a
 // key; that only serializes them, it never lets two holders of one sandbox
 // run together.
-const sandboxOrderLockSQL = "SELECT pg_advisory_lock(hashtextextended('ownsand.sandbox-order:' || $1::text, 0))"
+const sandboxOrderLockSQL = "SELECT pg_try_advisory_lock(hashtextextended('ownsand.sandbox-order:' || $1::text, 0))"
 
 const sandboxOrderUnlockSQL = "SELECT pg_advisory_unlock(hashtextextended('ownsand.sandbox-order:' || $1::text, 0))"
 
 // sandboxOrderSlots bounds the sandbox ordering locks that this instance
-// holds or waits for at the same time. Each one keeps a session pool
-// connection for as long as the work under it runs, which can include the
-// command wait. When the session pool is also the request pool, the bound is
-// half of the pool, so the work under a lock (and the agent results that it
-// waits for) always finds a free connection. A separate session pool serves
-// only the locks, so the bound is its size.
+// holds at the same time, and the attempts to take one. Each one keeps a
+// session pool connection for as long as the work under it runs, which can
+// include the command wait. When the session pool is also the request pool,
+// the bound is half of the pool, so the work under a lock (and the agent
+// results that it waits for) always finds a free connection. A separate
+// session pool serves only the locks, so the bound is its size.
+//
+// A caller that waits for a busy sandbox holds no slot: it polls the lock
+// and returns the slot and the connection between attempts. Caller requests
+// hold at most one slot less than the bound when the bound is at least 2, so
+// the billing enforcer always finds a slot (the reserve). One organization
+// can have only half of the caller slots (at least 1) in flight on this
+// instance, waiting and holding together.
 type sandboxOrderSlots struct {
 	once sync.Once
-	sem  chan struct{}
+	// sem holds the slots that every holder uses.
+	sem chan struct{}
+	// callers holds the slots that caller requests can use at most.
+	callers chan struct{}
+	// orgLimit is the number of caller requests of one organization.
+	orgLimit int
+
+	mu   sync.Mutex
+	orgs map[string]int
+
+	// contended counts the attempts that found the lock held by another
+	// holder. Tests read it to know that a request is waiting.
+	contended atomic.Int64
 }
 
 // sandboxOrderSlotLimit returns the bound of sandboxOrderSlots for a session
@@ -45,17 +67,95 @@ func sandboxOrderSlotLimit(sessionMax int32, separate bool) int {
 	return max(1, int(sessionMax)/2)
 }
 
-func (b *sandboxOrderSlots) acquire(ctx context.Context, limit int) error {
-	b.once.Do(func() { b.sem = make(chan struct{}, limit) })
+// sandboxOrderCallerSlots returns how many slots caller requests can hold at
+// once for a bound of limit slots. One slot stays for the billing enforcer
+// when limit is at least 2; with a limit of 1 there is no reserve.
+func sandboxOrderCallerSlots(limit int) int {
+	if limit >= 2 {
+		return limit - 1
+	}
+	return max(1, limit)
+}
+
+// sandboxOrderOrgLimit returns how many caller requests of one organization
+// can be in flight for callerSlots caller slots.
+func sandboxOrderOrgLimit(callerSlots int) int {
+	return max(1, callerSlots/2)
+}
+
+func (b *sandboxOrderSlots) init(limit int) {
+	b.once.Do(func() {
+		callerSlots := sandboxOrderCallerSlots(limit)
+		b.sem = make(chan struct{}, limit)
+		b.callers = make(chan struct{}, callerSlots)
+		b.orgLimit = sandboxOrderOrgLimit(callerSlots)
+		b.orgs = make(map[string]int)
+	})
+}
+
+// enter counts one caller request of the organization, or reports false
+// when the organization has used its allowance on this instance.
+func (b *sandboxOrderSlots) enter(orgID string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.orgs[orgID] >= b.orgLimit {
+		return false
+	}
+	b.orgs[orgID]++
+	return true
+}
+
+func (b *sandboxOrderSlots) leave(orgID string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.orgs[orgID]--; b.orgs[orgID] <= 0 {
+		delete(b.orgs, orgID)
+	}
+}
+
+// acquire takes a slot. A caller request (caller true) also takes one of the
+// caller slots, so the enforcer keeps its reserve.
+func (b *sandboxOrderSlots) acquire(ctx context.Context, caller bool) error {
+	if caller {
+		select {
+		case b.callers <- struct{}{}:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	select {
 	case b.sem <- struct{}{}:
 		return nil
 	case <-ctx.Done():
+		if caller {
+			<-b.callers
+		}
 		return ctx.Err()
 	}
 }
 
-func (b *sandboxOrderSlots) release() { <-b.sem }
+func (b *sandboxOrderSlots) release(caller bool) {
+	<-b.sem
+	if caller {
+		<-b.callers
+	}
+}
+
+const (
+	sandboxOrderPollMin    = 25 * time.Millisecond
+	sandboxOrderPollMax    = 500 * time.Millisecond
+	sandboxOrderPollJitter = 4 // up to 1/4 of the wait
+)
+
+// sandboxOrderPollWait returns the wait before attempt n (0 for the first
+// wait): 25 ms, doubling up to 500 ms, plus up to 25% random jitter.
+func sandboxOrderPollWait(n int) time.Duration {
+	d := sandboxOrderPollMax
+	if n < 5 {
+		d = min(sandboxOrderPollMin<<n, sandboxOrderPollMax)
+	}
+	return d + rand.N(d/sandboxOrderPollJitter+1)
+}
 
 // orderLockError reports that withSandboxOrder could not take the lock, so fn
 // did not run. An error of fn passes through unchanged.
@@ -84,22 +184,91 @@ func (e *orderLockError) Unwrap() error { return e.err }
 // transaction. When the lock cannot be released, the connection is closed
 // so Postgres releases the lock with the session.
 func (s *Service) withSandboxOrder(ctx context.Context, sandboxID string, fn func(*pgx.Conn) error) error {
-	session := s.DB.SessionPool()
-	if err := s.orderSlots.acquire(ctx, sandboxOrderSlotLimit(session.Config().MaxConns, s.DB.SeparateSession())); err != nil {
-		return &orderLockError{err}
+	return s.withSandboxOrderFor(ctx, "", sandboxID, fn)
+}
+
+// withSandboxOrderCaller is withSandboxOrder for a caller request of the
+// organization. It counts against the organization's allowance and cannot use
+// the slot that the billing enforcer reserves. A request over the allowance
+// returns retryable unavailable before it waits.
+func (s *Service) withSandboxOrderCaller(ctx context.Context, orgID, sandboxID string, fn func(*pgx.Conn) error) error {
+	s.initOrderSlots()
+	if !s.orderSlots.enter(orgID) {
+		s.Logger.WarnContext(ctx, "sandbox_order_organization_limit", slog.String("organization_id", orgID), slog.String("sandbox_id", sandboxID))
+		return errUnavailable("too many concurrent pause or resume requests for the organization; retry")
 	}
-	defer s.orderSlots.release()
+	defer s.orderSlots.leave(orgID)
+	return s.withSandboxOrderFor(ctx, orgID, sandboxID, fn)
+}
+
+func (s *Service) initOrderSlots() {
+	s.orderSlots.init(sandboxOrderSlotLimit(s.DB.SessionPool().Config().MaxConns, s.DB.SeparateSession()))
+}
+
+// withSandboxOrderFor takes the lock with pg_try_advisory_lock in a loop. A
+// failed attempt returns its slot and connection before the wait, so a
+// request that waits for a busy sandbox holds no capacity. orgID is empty for
+// the billing enforcer, which uses every slot.
+func (s *Service) withSandboxOrderFor(ctx context.Context, orgID, sandboxID string, fn func(*pgx.Conn) error) error {
+	s.initOrderSlots()
+	caller := orgID != ""
+	session := s.DB.SessionPool()
+	for attempt := 0; ; attempt++ {
+		conn, err := s.tryOrderLock(ctx, session, caller, sandboxID)
+		if err != nil {
+			return &orderLockError{err}
+		}
+		if conn != nil {
+			return s.runOrdered(ctx, sandboxID, caller, conn, fn)
+		}
+		timer := time.NewTimer(sandboxOrderPollWait(attempt))
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return &orderLockError{ctx.Err()}
+		}
+	}
+}
+
+// tryOrderLock makes one attempt. It returns the connection that holds the
+// lock (with the slot), or nil with the slot and connection returned when
+// another holder has the lock.
+func (s *Service) tryOrderLock(ctx context.Context, session *pgxpool.Pool, caller bool, sandboxID string) (*pgxpool.Conn, error) {
+	if err := s.orderSlots.acquire(ctx, caller); err != nil {
+		return nil, err
+	}
 	conn, err := session.Acquire(ctx)
 	if err != nil {
-		return &orderLockError{err}
+		s.orderSlots.release(caller)
+		return nil, err
 	}
-	if _, err := conn.Exec(ctx, sandboxOrderLockSQL, sandboxID); err != nil {
+	if err := ctx.Err(); err != nil {
+		// Nothing was sent, so the session holds no lock.
+		conn.Release()
+		s.orderSlots.release(caller)
+		return nil, err
+	}
+	var granted bool
+	if err := conn.QueryRow(ctx, sandboxOrderLockSQL, sandboxID).Scan(&granted); err != nil {
 		// The lock request may have been granted just before the failure
 		// (for example a canceled context), so the session cannot go back
 		// to the pool.
 		s.discardOrderConn(ctx, sandboxID, conn.Hijack(), err)
-		return &orderLockError{err}
+		s.orderSlots.release(caller)
+		return nil, err
 	}
+	if !granted {
+		s.orderSlots.contended.Add(1)
+		conn.Release()
+		s.orderSlots.release(caller)
+		return nil, nil
+	}
+	return conn, nil
+}
+
+func (s *Service) runOrdered(ctx context.Context, sandboxID string, caller bool, conn *pgxpool.Conn, fn func(*pgx.Conn) error) error {
+	defer s.orderSlots.release(caller)
 	defer func() {
 		unlockCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sandboxOrderUnlockTimeout)
 		defer cancel()

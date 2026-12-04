@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptrace"
 	"strings"
 	"testing"
 	"time"
@@ -93,6 +95,18 @@ func TestClientCheckoutAndSubscription(t *testing.T) {
 	sub, err := client.CancelSubscription(ctx, "sub_1", paddle.EffectiveNextBillingPeriod)
 	if err != nil || !sub.CancelsAtPeriodEnd() || sub.Status != paddle.SubscriptionStatusActive {
 		t.Fatalf("CancelSubscription = %+v, %v", sub, err)
+	}
+	cancelRequests := 0
+	for _, r := range fake.Requests() {
+		if r.Method == http.MethodPost && r.Path == "/subscriptions/sub_1/cancel" {
+			cancelRequests++
+			if got := r.Body["effective_from"]; got != string(paddle.EffectiveNextBillingPeriod) {
+				t.Fatalf("cancel request effective_from = %v, want %q", got, paddle.EffectiveNextBillingPeriod)
+			}
+		}
+	}
+	if cancelRequests != 1 {
+		t.Fatalf("recorded %d cancel requests, want 1", cancelRequests)
 	}
 	sub, err = client.RemoveScheduledChange(ctx, "sub_1")
 	if err != nil || sub.CancelsAtPeriodEnd() {
@@ -270,8 +284,21 @@ func TestClientOneTimeCharge(t *testing.T) {
 		t.Fatalf("charge body = %+v", charge.Body)
 	}
 	items, _ := charge.Body["items"].([]any)
+	if len(items) != 1 {
+		t.Fatalf("items = %#v, want exactly one item", charge.Body["items"])
+	}
 	item, _ := items[0].(map[string]any)
+	if quantity, present := item["quantity"]; !present {
+		t.Errorf("items[0].quantity = <missing>, want 1")
+	} else if got, ok := quantity.(float64); !ok || got != 1 {
+		t.Errorf("items[0].quantity = %#v (%T), want 1", quantity, quantity)
+	}
 	price, _ := item["price"].(map[string]any)
+	if productID, present := price["product_id"]; !present {
+		t.Errorf("items[0].price.product_id = <missing>, want %q", "pro_topup")
+	} else if got, ok := productID.(string); !ok || got != "pro_topup" {
+		t.Errorf("items[0].price.product_id = %#v (%T), want %q", productID, productID, "pro_topup")
+	}
 	unitPrice, _ := price["unit_price"].(map[string]any)
 	for _, field := range []struct {
 		object map[string]any
@@ -360,10 +387,38 @@ func TestClientInvoiceAndAuth(t *testing.T) {
 	if _, err := wrong.InvoiceURL(ctx, "txn_1"); paddle.Classify(err) != paddle.OutcomeNotApplied {
 		t.Fatalf("wrong key = %v", err)
 	}
-	unreachable := paddle.New(paddle.Config{BaseURL: "http://127.0.0.1:1", APIKey: "k"})
-	if _, err := unreachable.GetSubscription(ctx, "sub"); paddle.Classify(err) != paddle.OutcomeNotApplied {
+
+	// Both failures are injected through Config.Client so that the outcome never
+	// depends on a loopback port or on a local listener.
+	dialErr := errors.New("injected dial failure")
+	refused := paddle.New(paddle.Config{
+		BaseURL: "http://paddle.invalid",
+		APIKey:  "k",
+		Client: &http.Client{Transport: &http.Transport{
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				// Report the failed connect through the client trace, as the
+				// real dialer does, without opening a socket.
+				if trace := httptrace.ContextClientTrace(ctx); trace != nil && trace.ConnectDone != nil {
+					trace.ConnectDone(network, addr, dialErr)
+				}
+				return nil, dialErr
+			},
+		}},
+	})
+	if _, err := refused.GetSubscription(ctx, "sub"); paddle.Classify(err) != paddle.OutcomeNotApplied {
 		// A refused first connection proves that no request byte was sent.
-		t.Fatalf("unreachable = %v", err)
+		t.Fatalf("refused connection = %v", err)
+	}
+	broken := paddle.New(paddle.Config{
+		BaseURL: "http://paddle.invalid",
+		APIKey:  "k",
+		Client: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return nil, errors.New("injected transport failure")
+		})},
+	})
+	if _, err := broken.GetSubscription(ctx, "sub"); paddle.Classify(err) != paddle.OutcomeUnknown {
+		// A transport error without connect evidence may have sent the request.
+		t.Fatalf("transport error = %v", err)
 	}
 }
 

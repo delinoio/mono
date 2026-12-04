@@ -533,6 +533,7 @@ func checkCLIExecJSON(output []byte, tr ownsand.Transport, wantStdout string) er
 		Kind      string  `json:"event"`
 		Data      *string `json:"data"`
 		ExitCode  *int64  `json:"exit_code"`
+		Signal    *int64  `json:"signal"`
 		Transport string  `json:"transport"`
 	}
 	var stdout strings.Builder
@@ -564,6 +565,9 @@ func checkCLIExecJSON(output []byte, tr ownsand.Transport, wantStdout string) er
 	}
 	if result == nil {
 		return errors.New("missing terminal exited event")
+	}
+	if result.ExitCode != nil && result.Signal != nil {
+		return fmt.Errorf("terminal exited event has both exit code %d and signal %d, want exactly one outcome", *result.ExitCode, *result.Signal)
 	}
 	if result.ExitCode == nil {
 		return errors.New("terminal exited event has no exit code")
@@ -647,6 +651,8 @@ func TestCLIExecJSON(t *testing.T) {
 		{name: "missing terminal result", output: output, wantErr: "missing terminal exited event"},
 		{name: "duplicate terminal result", output: output + exited + exited, wantErr: "follows the terminal result"},
 		{name: "missing exit code", output: output + `{"event":"exited","transport":"relay"}`, wantErr: "has no exit code"},
+		{name: "zero exit code only", output: output + `{"event":"exited","exit_code":0,"transport":"relay"}`},
+		{name: "exit code and signal", output: output + `{"event":"exited","exit_code":0,"signal":9,"transport":"relay"}`, wantErr: "both exit code 0 and signal 9"},
 		{name: "wrong result kind", output: output + `{"event":"failed","exit_code":0,"transport":"relay"}`, wantErr: `unexpected exec event "failed"`},
 		{name: "wrong transport", output: output + `{"event":"exited","exit_code":0,"transport":"peer-to-peer"}`, wantErr: "exec transport"},
 		{name: "missing stdout data", output: `{"event":"stdout"}` + "\n" + exited, wantErr: "stdout event on line 1 has no data"},

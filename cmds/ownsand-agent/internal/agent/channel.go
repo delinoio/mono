@@ -46,6 +46,17 @@ type conn struct {
 func (c *conn) Generation() uint64    { return c.gen }
 func (c *conn) Done() <-chan struct{} { return c.done }
 
+// ClosedAt reports when close ran. close writes it before it closes done, so
+// a caller that observed Done reads it without a data race.
+func (c *conn) ClosedAt() time.Time {
+	select {
+	case <-c.done:
+		return c.closedAt
+	default:
+		return time.Time{}
+	}
+}
+
 // Send queues env. It never blocks: a full queue closes the channel and
 // cancels its stream, even when the writer is blocked in a send, so a stalled
 // control plane leads to a reconnect and a full state report.
@@ -190,8 +201,6 @@ func (a *Agent) runChannel(ctx context.Context) (uptime time.Duration, err error
 	}(paging)
 
 	a.dataPath.ChannelOpened(c)
-	a.setConnected(ctx, true)
-	a.logger.Info("agent channel connected", "generation", c.gen)
 
 	go a.heartbeats(cctx, c, cancel, initialReportAt, initialCapabilities)
 
@@ -209,8 +218,13 @@ func (a *Agent) runChannel(ctx context.Context) (uptime time.Duration, err error
 			return 0, err
 		}
 		// The first response confirms that the control plane accepted the stream.
+		// Report the connection only now: a stream that is pending or fails
+		// before this point keeps the status disconnected and leaves
+		// LastConnected unchanged.
 		if establishedAt.IsZero() {
 			establishedAt = time.Now()
+			a.setConnected(ctx, true)
+			a.logger.Info("agent channel connected", "generation", c.gen)
 		}
 		if env := resp.GetEnvelope(); env != nil {
 			if cfg := env.GetConfiguration(); cfg != nil && paging != nil {
@@ -491,7 +505,11 @@ func (a *Agent) dispatch(chanCtx, agentCtx context.Context, c *conn, env *ownsan
 			order = a.updater.NextOrder()
 		}
 		receipt := a.receiveCommand(m.Command)
-		go a.handleReceivedCommand(chanCtx, agentCtx, m.Command, order, receipt)
+		a.commandWorkers.Add(1)
+		go func() {
+			defer a.commandWorkers.Done()
+			a.handleReceivedCommand(chanCtx, agentCtx, m.Command, order, receipt)
+		}()
 	case *ownsandv1.AgentEnvelope_Configuration:
 		cfg := m.Configuration
 		a.Sandboxes.SetLimits(cfg.GetLimits())

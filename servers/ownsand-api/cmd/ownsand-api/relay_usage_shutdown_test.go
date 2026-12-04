@@ -169,12 +169,22 @@ func TestRelayWriteUsageDuringShutdown(t *testing.T) {
 			finished := make(chan error, 1)
 			httpDraining := make(chan time.Time, 1)
 			const httpDrainTimeout = 100 * time.Millisecond
+			serverExited := make(chan struct{})
 			go func() {
+				defer close(serverExited)
 				finished <- runServers(serverCtx, func() {}, srv, listener, env.Logger,
 					httpDrainTimeout, func() {
 						env.Stop()
 						httpDraining <- time.Now()
 					}, func() {}, usage, nil, nil)
+			}()
+			// Runs on every exit, including early t.Fatal, before the cleanup
+			// that stops the app and closes the pool. Later defers (agent and
+			// caller cancellation) run first and unblock the handlers.
+			defer func() {
+				releaseWriter()
+				stop()
+				joinShutdownServer(t, serverExited)
 			}()
 
 			var protocols http.Protocols
@@ -312,6 +322,29 @@ func TestRelayWriteUsageDuringShutdown(t *testing.T) {
 			}
 			releaseWriter()
 			waitForShutdownTest(t, agentDone)
+			if tc.timeout {
+				// The writer was blocked through the drain timeout, so its bytes
+				// reach the meter only now, after FlushFinal closed the recorder.
+				// They must be discarded: an ordinary flush finds nothing pending
+				// and writes no new usage_counters row.
+				if err := env.App.FlushUsage(t.Context()); err != nil {
+					t.Fatalf("ordinary flush after the late write: %v", err)
+				}
+				if pending := env.App.Metering.Pending(); pending != 0 {
+					t.Fatalf("late write left %d pending counters after final flush", pending)
+				}
+				var lateRows, lateQuantity int64
+				if err := env.DB.Pool.QueryRow(t.Context(), `SELECT count(*)::bigint,
+					COALESCE(sum(quantity), 0)::bigint
+					FROM usage_counters WHERE organization_id = $1 AND meter = $2`,
+					org.ID, int16(ownsandv1.BillingMeter_BILLING_METER_RELAY_EGRESS)).
+					Scan(&lateRows, &lateQuantity); err != nil {
+					t.Fatal(err)
+				}
+				if lateRows != 0 || lateQuantity != 0 {
+					t.Fatalf("late write persisted %d rows, %d bytes after final flush; want none", lateRows, lateQuantity)
+				}
+			}
 			t.Logf("drain at HTTP close: %v, shutdown: %v, persisted relay egress: %d bytes in %v, %d in %v", drain.err, shutdownErr, earlier, writeWindow, later, nextWindow)
 		})
 	}
@@ -326,6 +359,46 @@ func receiveShutdownWriteOpen(t *testing.T, agent *connect.BidiStreamForClient[o
 		}
 		if f := msg.GetFrame(); f.GetRelayStreamOpen() != nil {
 			return f
+		}
+	}
+}
+
+// shutdownReadinessTimeout is the fixture's readiness deadline for a sandbox
+// to reach the running state; shutdownReadinessInterval is the poll period.
+const (
+	shutdownReadinessTimeout  = 10 * time.Second
+	shutdownReadinessInterval = 10 * time.Millisecond
+)
+
+// errReadinessTimeout reports that a readiness poll did not succeed before its
+// deadline.
+var errReadinessTimeout = errors.New("timed out waiting for readiness")
+
+// pollUntilDeadline calls poll until it returns true or timeout elapses. Every
+// call gets a context bounded by the same deadline, so a stalled call is
+// cancelled when the deadline expires. A call that returns after the deadline
+// counts as a failed poll even when it returns true. The shared
+// testenv.Eventually only checks its deadline between calls, so it cannot bound
+// a stalled call; this helper does not change its behavior for other callers.
+func pollUntilDeadline(parent context.Context, timeout, interval time.Duration, poll func(ctx context.Context) bool) error {
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
+	for {
+		ok := poll(ctx)
+		if ctx.Err() != nil {
+			if parent.Err() != nil {
+				return parent.Err()
+			}
+			return errReadinessTimeout
+		}
+		if ok {
+			return nil
+		}
+		timer := time.NewTimer(interval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+		case <-timer.C:
 		}
 	}
 }
@@ -354,12 +427,14 @@ func authorizeShutdownWrite(t *testing.T, env *testenv.Env) (*testenv.Org, strin
 		t.Fatal(err)
 	}
 	sandboxID := created.Msg.GetSandbox().GetSandboxId()
-	testenv.Eventually(t, "sandbox running", func() bool {
-		got, err := org.OwnerClient.Sandbox.GetSandbox(ctx, connect.NewRequest(&ownsandv1.GetSandboxRequest{
+	if err := pollUntilDeadline(ctx, shutdownReadinessTimeout, shutdownReadinessInterval, func(pollCtx context.Context) bool {
+		got, err := org.OwnerClient.Sandbox.GetSandbox(pollCtx, connect.NewRequest(&ownsandv1.GetSandboxRequest{
 			OrganizationId: org.ID, SandboxId: sandboxID,
 		}))
 		return err == nil && got.Msg.GetSandbox().GetState() == ownsandv1.SandboxState_SANDBOX_STATE_RUNNING
-	})
+	}); err != nil {
+		t.Fatalf("waiting for sandbox running: %v", err)
+	}
 	writeID, _ := uuidv7.NewString()
 	salt, _ := relaybinding.NewSalt()
 	write := &ownsandv1.WriteFileRequest{
@@ -375,4 +450,42 @@ func authorizeShutdownWrite(t *testing.T, env *testenv.Env) (*testenv.Org, strin
 		t.Fatal(err)
 	}
 	return org, env.SessionCredential(dev), write, grant.Msg.GetGrantId()
+}
+
+func TestPollUntilDeadlineBoundsStalledPoll(t *testing.T) {
+	t.Parallel()
+	start := time.Now()
+	err := pollUntilDeadline(t.Context(), 50*time.Millisecond, time.Millisecond, func(ctx context.Context) bool {
+		<-ctx.Done() // A stalled call returns only when its context expires.
+		return false
+	})
+	if !errors.Is(err, errReadinessTimeout) {
+		t.Fatalf("err = %v, want errReadinessTimeout", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("stalled poll was not bounded: took %s", elapsed)
+	}
+}
+
+func TestPollUntilDeadlineRejectsLateSuccess(t *testing.T) {
+	t.Parallel()
+	err := pollUntilDeadline(t.Context(), 30*time.Millisecond, time.Millisecond, func(ctx context.Context) bool {
+		<-ctx.Done()
+		return true // Completes after the deadline and must not be accepted.
+	})
+	if !errors.Is(err, errReadinessTimeout) {
+		t.Fatalf("err = %v, want errReadinessTimeout", err)
+	}
+}
+
+func TestPollUntilDeadlineAcceptsSuccessBeforeDeadline(t *testing.T) {
+	t.Parallel()
+	calls := 0
+	err := pollUntilDeadline(t.Context(), 5*time.Second, time.Millisecond, func(context.Context) bool {
+		calls++
+		return calls == 3
+	})
+	if err != nil || calls != 3 {
+		t.Fatalf("err = %v, calls = %d, want nil and 3", err, calls)
+	}
 }

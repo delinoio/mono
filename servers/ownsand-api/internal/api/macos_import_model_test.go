@@ -19,17 +19,19 @@ var (
 )
 
 // macAgent enrolls and connects an Apple silicon Mac whose capability report
-// lists the given macOS hardware models. Its snapshots carry macModelA.
+// lists the given macOS hardware models. Its snapshots carry macModelA. The
+// agent reports every setup failure on t, so a subtest that calls macAgent with
+// its own handle fails alone and does not abort the parent or its siblings.
 func macAgent(t *testing.T, env *testenv.Env, org *testenv.Org, models ...[]byte) (*testenv.Device, *testenv.FakeAgent) {
 	t.Helper()
-	dev := env.EnrollDevice(org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_MACOS, ownsandv1.Arch_ARCH_ARM64)
+	dev := env.EnrollDeviceT(t, org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_MACOS, ownsandv1.Arch_ARCH_ARM64)
 	if _, err := org.OwnerClient.Device.UpdateDeviceLimits(context.Background(), connect.NewRequest(&ownsandv1.UpdateDeviceLimitsRequest{
 		OrganizationId: org.ID, DeviceId: dev.ID,
 		Limits: &ownsandv1.DeviceLimits{VcpuCount: 16, MemoryMib: 65536, DiskGib: 400, VcpuOvercommitPercent: 100},
 	})); err != nil {
 		t.Fatal(err)
 	}
-	agent := env.NewFakeAgent(dev)
+	agent := env.NewFakeAgentT(t, dev)
 	agent.HostOS, agent.Arch = ownsandv1.HostOs_HOST_OS_MACOS, ownsandv1.Arch_ARCH_ARM64
 	agent.Capabilities = &ownsandv1.DeviceCapabilities{
 		LogicalCpuCount: 8, MemoryMib: 65536, FreeDiskBytes: 500 << 30,
@@ -38,13 +40,7 @@ func macAgent(t *testing.T, env *testenv.Env, org *testenv.Org, models ...[]byte
 		MacosGuestsSupported: true,
 		MacosHardwareModels:  models,
 	}
-	agent.SetOnCommand(func(fa *testenv.FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
-		res := fa.DefaultAnswer(cmd)
-		if snap := res.GetCreateSnapshot().GetSnapshot(); snap != nil {
-			snap.GuestOs, snap.MacosHardwareModel, snap.HasMemoryState = ownsandv1.GuestOs_GUEST_OS_MACOS, macModelA, false
-		}
-		return res
-	})
+	agent.SetSnapshotMetadata(macModelA, false)
 	agent.Connect()
 	return dev, agent
 }
@@ -289,7 +285,7 @@ func TestMacOSPlacementUsesUnreportedModelWhenNoneQualifies(t *testing.T) {
 	org := env.NewOrg("alice")
 	devA, agentA := macAgent(t, env, org, macModelA)
 	snapID := exportedMacSnapshot(t, org, devA.ID)
-	devUnknown, _ := macAgent(t, env, org)
+	devUnknown, agentUnknown := macAgent(t, env, org)
 	agentA.Close() // the only device that reports the model goes offline
 	testenv.Eventually(t, "snapshot device offline", func() bool { return env.App.Service.Hub.Live(devA.ID) == nil })
 
@@ -299,5 +295,13 @@ func TestMacOSPlacementUsesUnreportedModelWhenNoneQualifies(t *testing.T) {
 	}
 	if sb.GetDeviceId() != devUnknown.ID {
 		t.Fatalf("create ran on %q, want the unreporting Mac %q", sb.GetDeviceId(), devUnknown.ID)
+	}
+	// Placement alone does not prove the fallback works: the chosen Mac must
+	// also import the snapshot and create the sandbox. waitState is bounded and
+	// fails the test when the import or create fails.
+	waitState(t, org.OwnerClient, org.ID, sb.GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+	defer deleteSandboxAndWait(t, org, sb.GetSandboxId())
+	if got := commandKinds(agentUnknown); len(got) != 2 || got[0] != "import" || got[1] != "create" {
+		t.Fatalf("commands on the unreporting Mac = %v, want [import create]", got)
 	}
 }

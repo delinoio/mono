@@ -65,6 +65,7 @@ for arg in "$@"; do
   esac
 done
 cp "$stage/ownsand-guest" "$STUB_LOG_DIR/staged.bin"
+cp "$stage/LICENSE" "$STUB_LOG_DIR/staged.license"
 printf '%s\n' "$stage" >"$STUB_LOG_DIR/stage.path"
 if [ "${STUB_DOCKER_STATUS:-0}" != 0 ]; then
   printf 'partial' >"$out/rootfs.ext4"
@@ -83,6 +84,9 @@ if [ "${STUB_KERNEL_STATUS:-0}" != 0 ]; then
 fi
 printf 'config-%s' "$1" >"$2.config"
 `
+
+// fakeGuestLicense is the content of the license in the fake checkout.
+const fakeGuestLicense = "guest helper license\n"
 
 // imageBuild is one prepared run of build-image.sh in a fake repository that
 // has stub go, docker and build-kernel.sh.
@@ -106,6 +110,13 @@ func newImageBuild(t *testing.T) *imageBuild {
 // below the test's temporary directory; an empty name uses the temporary
 // directory itself.
 func newImageBuildIn(t *testing.T, name string) *imageBuild {
+	t.Helper()
+	return newImageBuildAt(t, name, "repo")
+}
+
+// newImageBuildAt is newImageBuildIn with the name of the fake checkout
+// directory chosen by the caller.
+func newImageBuildAt(t *testing.T, name, checkout string) *imageBuild {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("the image build runs on Linux and macOS hosts")
@@ -132,12 +143,19 @@ func newImageBuildIn(t *testing.T, name string) *imageBuild {
 			t.Fatal(err)
 		}
 	}
-	scripts := filepath.Join(root, "repo", "cmds", "ownsand-agent", "images", "linux")
+	scripts := filepath.Join(root, checkout, "cmds", "ownsand-agent", "images", "linux")
 	if err := os.MkdirAll(scripts, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	script := filepath.Join(scripts, "build-image.sh")
 	if err := os.WriteFile(script, real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// build-image.sh stages the license of the guest helper from the checkout.
+	if err := os.MkdirAll(filepath.Join(root, checkout, "cmds", "ownsand-guest"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, checkout, "cmds", "ownsand-guest", "LICENSE"), []byte(fakeGuestLicense), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	worker, err := os.ReadFile("build-worker.sh")
@@ -474,6 +492,26 @@ func TestRootfsContainerReadsTheGuestFromAReadOnlyStage(t *testing.T) {
 	stagePath := strings.TrimSpace(b.readLog("stage.path"))
 	if filepath.Dir(stagePath) == stagePath || stagePath == b.out || filepath.Base(stagePath) == "ownsand-guest" {
 		t.Fatalf("the stage directory %q is not a dedicated directory", stagePath)
+	}
+}
+
+func TestRootfsContainerReceivesTheGuestLicense(t *testing.T) {
+	b := newImageBuild(t)
+	if out, err := b.run("amd64"); err != nil {
+		t.Fatalf("build failed: %v\n%s", err, out)
+	}
+	args := strings.Split(strings.TrimSpace(b.readLog("docker.args")), "\n")
+	var licenseEnv bool
+	for _, arg := range args {
+		if strings.Contains(arg, "GUEST_LICENSE=/stage/LICENSE") {
+			licenseEnv = true
+		}
+	}
+	if !licenseEnv {
+		t.Fatalf("docker run did not name the staged license:\n%s", strings.Join(args, "\n"))
+	}
+	if got := b.readLog("staged.license"); got != fakeGuestLicense {
+		t.Fatalf("the container saw the license %q, want %q", got, fakeGuestLicense)
 	}
 }
 

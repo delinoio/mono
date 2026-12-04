@@ -442,10 +442,101 @@ test("lists mock sessions newest first across continuation pages", async () => {
         sessionId,
       ]);
       pageToken = page.nextPageToken;
-      expect(pageToken).toBe(
-        index + 1 === expected.length ? "" : String(index + 1),
-      );
+      expect(pageToken === "").toBe(index + 1 === expected.length);
     }
+
+    // A malformed token yields an empty last page.
+    const malformed = await client.listSessions({
+      ...filters,
+      pageSize: 1,
+      pageToken: "not-a-token",
+    });
+    expect(malformed.sessions).toEqual([]);
+    expect(malformed.nextPageToken).toBe("");
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("keeps session list continuations stable when sessions are deleted", async () => {
+  rs.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  try {
+    const start = Date.UTC(2026, 0, 1);
+    rs.setSystemTime(start);
+    const client = createClient(
+      SessionService,
+      createMockTransport({ singleRowListPages: true }),
+    );
+    const filters = {
+      organizationId: MOCK_IDS.acme,
+      owner: { case: "ownedByCaller", value: true } as const,
+      vendors: [AgentVendor.CLAUDE_CODE],
+      states: [SessionState.QUEUED],
+    };
+    const created: string[] = [];
+    // The middle two sessions share a creation time.
+    for (const offset of [1, 2, 2, 3]) {
+      rs.setSystemTime(start + offset);
+      const { session } = await client.createSession({
+        organizationId: filters.organizationId,
+        vendor: AgentVendor.CLAUDE_CODE,
+        runnerProfileId: MOCK_IDS.linuxProfile,
+        firstMessage: "Check continuation",
+      });
+      if (!session) throw new Error("Expected a created session");
+      created.push(session.sessionId);
+    }
+    const [oldest, tiedFirst, tiedSecond, newest] = created as [
+      string,
+      string,
+      string,
+      string,
+    ];
+    const ids = (page: { sessions: { sessionId: string }[] }) =>
+      page.sessions.map((s) => s.sessionId);
+    const drain = async (pageToken: string) => {
+      const seen: string[] = [];
+      let token = pageToken;
+      for (let guard = 0; guard < 10; guard++) {
+        const page = await client.listSessions({
+          ...filters,
+          pageSize: 1,
+          pageToken: token,
+        });
+        seen.push(...ids(page));
+        token = page.nextPageToken;
+        if (token === "") return seen;
+      }
+      throw new Error("Continuation did not end");
+    };
+
+    // Delete the row of the first page, then follow every continuation.
+    const first = await client.listSessions({ ...filters, pageSize: 1 });
+    expect(ids(first)).toEqual([newest]);
+    await client.deleteSession({
+      organizationId: filters.organizationId,
+      sessionId: newest,
+    });
+    // The token's own row is gone; no remaining row may be skipped.
+    expect(await drain(first.nextPageToken)).toEqual([
+      tiedFirst,
+      tiedSecond,
+      oldest,
+    ]);
+
+    // Deleting an earlier row after the token was captured keeps the rest.
+    const second = await client.listSessions({
+      ...filters,
+      pageSize: 1,
+      pageToken: first.nextPageToken,
+    });
+    expect(ids(second)).toEqual([tiedFirst]);
+    await client.deleteSession({
+      organizationId: filters.organizationId,
+      sessionId: tiedFirst,
+    });
+    expect(await drain(second.nextPageToken)).toEqual([tiedSecond, oldest]);
+    expect(await drain("")).toEqual([tiedSecond, oldest]);
   } finally {
     rs.useRealTimers();
   }
@@ -1716,6 +1807,30 @@ test("setVendorCredential rejects invalid input and keeps the saved row", async 
       }),
     ).rejects.toMatchObject({ code: Code.InvalidArgument });
   }
+  // Unspecified (zero) and unknown enum numbers for scope and vendor.
+  const validValue = encode('{"tokens":{}}');
+  for (const scope of [CredentialScope.UNSPECIFIED, 99]) {
+    await expect(
+      client.setVendorCredential({
+        organizationId,
+        scope,
+        vendor: AgentVendor.OPENAI_CODEX,
+        kind: VendorCredentialKind.CODEX_AUTH_JSON,
+        value: validValue,
+      }),
+    ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  }
+  for (const vendor of [AgentVendor.UNSPECIFIED, 99]) {
+    await expect(
+      client.setVendorCredential({
+        organizationId,
+        scope: CredentialScope.USER,
+        vendor,
+        kind: VendorCredentialKind.CODEX_AUTH_JSON,
+        value: validValue,
+      }),
+    ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  }
   expect(await savedRows()).toEqual(before);
   expect((await codexRow())?.vendorCredentialId).toBe(
     original.credential?.vendorCredentialId,
@@ -2044,6 +2159,196 @@ test("keeps a queued prompt pending while a turn waits for a permission answer",
     expect(
       log.slice(log.indexOf("ended:END_TURN"), log.indexOf("user:B")),
     ).toEqual(["ended:END_TURN"]);
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("accepts catalog modes and config options before the agent starts", async () => {
+  rs.useFakeTimers();
+  try {
+    const transport = createMockTransport({ agentStepMs: 20 });
+    const client = createClient(SessionService, transport);
+    const create = async (vendor: AgentVendor) => {
+      const { session } = await client.createSession({
+        organizationId: MOCK_IDS.acme,
+        vendor,
+        runnerProfileId: MOCK_IDS.linuxProfile,
+        firstMessage: "First",
+      });
+      if (!session) throw new Error("Expected a created session");
+      return {
+        organizationId: MOCK_IDS.acme,
+        sessionId: session.sessionId,
+      };
+    };
+    const kinds = async (target: {
+      organizationId: string;
+      sessionId: string;
+    }) =>
+      (await client.listSessionEvents(target)).events.map(({ event }) =>
+        event.case === "userMessageChunk" &&
+        event.value.content?.block.case === "text"
+          ? `user:${event.value.content.block.value}`
+          : event.case === "modeChanged"
+            ? `mode:${event.value.currentModeId}`
+            : event.case === "configOptions"
+              ? `model:${event.value.options.find((o) => o.configOptionId === "model")?.currentValueId}`
+              : (event.case ?? ""),
+      );
+    const rejects = async (promise: Promise<unknown>) => {
+      const error = await promise.then(
+        () => undefined,
+        (caught: unknown) => caught,
+      );
+      expect(ConnectError.from(error).code).toBe(Code.InvalidArgument);
+    };
+
+    // QUEUED: no agent information exists yet.
+    const queued = await create(AgentVendor.CLAUDE_CODE);
+    expect((await client.getSession(queued)).session?.state).toBe(
+      SessionState.QUEUED,
+    );
+    const mode = {
+      ...queued,
+      clientMessageId: "plan",
+      mode: { case: "modeId" as const, value: "plan" },
+    };
+    const first = await client.setSessionMode(mode);
+    expect(first.session?.state).toBe(SessionState.QUEUED);
+    await client.setSessionConfigOption({
+      ...queued,
+      clientMessageId: "opus",
+      configOptionId: "model",
+      valueId: "opus",
+    });
+    await client.setSessionConfigOption({
+      ...queued,
+      clientMessageId: "sonnet",
+      configOptionId: "model",
+      valueId: "sonnet",
+    });
+    await client.setSessionConfigOption({
+      ...queued,
+      clientMessageId: "opus-again",
+      configOptionId: "model",
+      valueId: "opus",
+    });
+    // A replay returns the first result and queues nothing more.
+    expect(await client.setSessionMode(mode)).toEqual(first);
+    // Invalid controls are still rejected.
+    await rejects(
+      client.setSessionMode({
+        ...queued,
+        clientMessageId: "bad-mode",
+        mode: { case: "modeId", value: "no-such-mode" },
+      }),
+    );
+    await rejects(
+      client.setSessionConfigOption({
+        ...queued,
+        clientMessageId: "bad-value",
+        configOptionId: "model",
+        valueId: "no-such-model",
+      }),
+    );
+    await rejects(
+      client.setSessionConfigOption({
+        ...queued,
+        clientMessageId: "bad-option",
+        configOptionId: "no-such-option",
+        valueId: "opus",
+      }),
+    );
+
+    // STARTING: the state changed, the agent is still not attached.
+    const starting = await create(AgentVendor.CLAUDE_CODE);
+    await rs.advanceTimersByTimeAsync(30);
+    expect((await client.getSession(starting)).session?.state).toBe(
+      SessionState.STARTING,
+    );
+    await client.setSessionMode({
+      ...starting,
+      clientMessageId: "plan",
+      mode: { case: "modeId", value: "plan" },
+    });
+    await client.setSessionConfigOption({
+      ...starting,
+      clientMessageId: "opus",
+      configOptionId: "model",
+      valueId: "opus",
+    });
+    await rejects(
+      client.setSessionMode({
+        ...starting,
+        clientMessageId: "bad-mode",
+        mode: { case: "modeId", value: "no-such-mode" },
+      }),
+    );
+
+    // Codex publishes no modes or options, so they stay invalid.
+    await createClient(CredentialService, transport).setVendorCredential({
+      organizationId: MOCK_IDS.acme,
+      scope: CredentialScope.USER,
+      vendor: AgentVendor.OPENAI_CODEX,
+      kind: VendorCredentialKind.CODEX_AUTH_JSON,
+      value: new TextEncoder().encode("{}"),
+    });
+    const codex = await create(AgentVendor.OPENAI_CODEX);
+    await rejects(
+      client.setSessionMode({
+        ...codex,
+        clientMessageId: "plan",
+        mode: { case: "modeId", value: "plan" },
+      }),
+    );
+    await rejects(
+      client.setSessionConfigOption({
+        ...codex,
+        clientMessageId: "opus",
+        configOptionId: "model",
+        valueId: "opus",
+      }),
+    );
+
+    await rs.advanceTimersByTimeAsync(400);
+    for (const target of [queued, starting]) {
+      const log = await kinds(target);
+      expect(log[0]).toBe("hello");
+      // The startup event shows the defaults, then the changes follow the
+      // first turn in acceptance order.
+      const turnEnd = log.indexOf("user:First");
+      expect(turnEnd).toBeGreaterThan(-1);
+      const afterFirst = log
+        .slice(turnEnd)
+        .filter(
+          (kind) => kind.startsWith("mode:") || kind.startsWith("model:"),
+        );
+      expect(afterFirst[0]).toBe("mode:plan");
+      expect(afterFirst.at(-1)).toBe("model:opus");
+      expect(log.indexOf("mode:plan", turnEnd)).toBeGreaterThan(turnEnd);
+    }
+    expect(
+      (await kinds(queued)).filter((kind) => kind.startsWith("model:")),
+    ).toEqual(["model:sonnet", "model:opus", "model:sonnet", "model:opus"]);
+    const queuedSession = (await client.getSession(queued)).session;
+    expect(queuedSession?.agent?.currentModeId).toBe("plan");
+    expect(
+      queuedSession?.agent?.configOptions.find(
+        (o) => o.configOptionId === "model",
+      )?.currentValueId,
+    ).toBe("opus");
+    const startingSession = (await client.getSession(starting)).session;
+    expect(startingSession?.agent?.currentModeId).toBe("plan");
+
+    // After startup, validation is unchanged.
+    await rejects(
+      client.setSessionMode({
+        ...queued,
+        clientMessageId: "late-bad-mode",
+        mode: { case: "modeId", value: "no-such-mode" },
+      }),
+    );
   } finally {
     rs.useRealTimers();
   }

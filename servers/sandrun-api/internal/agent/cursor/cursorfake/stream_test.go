@@ -105,9 +105,25 @@ func TestDropStreamsAllowsReconnect(t *testing.T) {
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("stream %d status = %d, want %d", attempt, resp.StatusCode, http.StatusOK)
 		}
+		// A handler that returns headers and exits at once would also pass the
+		// status check, so require the fake to still hold the stream.
+		waitForStreams(t, ctx, f, 1)
 		f.DropStreams()
 		if _, err := io.Copy(io.Discard, resp.Body); err != nil {
 			t.Fatalf("drain stream %d: %v", attempt, err)
+		}
+		waitForStreams(t, ctx, f, 0)
+	}
+}
+
+// waitForStreams polls until the fake holds want open streams or ctx ends.
+func waitForStreams(t *testing.T, ctx context.Context, f *Fake, want int) {
+	t.Helper()
+	for f.Streams() != want {
+		select {
+		case <-ctx.Done():
+			t.Fatalf("Streams() = %d, want %d", f.Streams(), want)
+		case <-time.After(5 * time.Millisecond):
 		}
 	}
 }

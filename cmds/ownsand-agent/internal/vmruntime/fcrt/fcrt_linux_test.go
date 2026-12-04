@@ -23,6 +23,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/netpolicy"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -539,9 +541,7 @@ func TestGrowDiskRunsNoFilesystemTool(t *testing.T) {
 	marker := filepath.Join(bin, "tool.ran")
 	for _, name := range []string{"e2fsck", "resize2fs", "tune2fs", "debugfs", "mkfs.ext4"} {
 		body := "#!/bin/sh\ntouch '" + marker + "'\nexit 0\n"
-		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		writeExecutable(t, filepath.Join(bin, name), body)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	img := filepath.Join(t.TempDir(), "disk.ext4")
@@ -604,9 +604,7 @@ while [ ! -f launch.json ]; do
 done
 `
 	binary := filepath.Join(toolsDir, "firecracker")
-	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	writeExecutable(t, binary, script)
 	for _, tc := range []struct {
 		name   string
 		binary string
@@ -1033,23 +1031,35 @@ func TestCopyDiskEndsWithItsContext(t *testing.T) {
 	if _, err := os.Stat(dst); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("partial copy remains after a canceled copy: %v", err)
 	}
-	// A context that ends between two chunks stops the chunked read. The
-	// reader is exercised directly, because a reflink-capable file system
-	// copies without chunks.
+	// A context that ends between two chunks stops the chunked copy and
+	// removes the partial destination. The reflink step always fails here,
+	// because a reflink-capable file system copies without chunks.
+	noClone := func(*os.File, *os.File) error { return errors.New("no reflink") }
 	mid, cancelMid := context.WithCancel(context.Background())
-	in, err := os.Open(src)
-	if err != nil {
-		t.Fatal(err)
+	defer cancelMid()
+	chunks := 0
+	partial := int64(-1)
+	err := copyDiskWith(mid, src, dst, noClone, func() {
+		chunks++
+		if chunks != 1 {
+			return
+		}
+		info, statErr := os.Stat(dst)
+		if statErr != nil {
+			t.Errorf("destination missing after the first chunk: %v", statErr)
+			return
+		}
+		partial = info.Size()
+		cancelMid()
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("copy canceled after the first chunk = %v, want context.Canceled", err)
 	}
-	defer in.Close()
-	r := &ctxReader{ctx: mid, r: in}
-	buf := make([]byte, 2*diskCopyChunk)
-	if n, err := r.Read(buf); err != nil || n == 0 || n > diskCopyChunk {
-		t.Fatalf("first read = %d, %v; want a chunk of at most %d bytes", n, err, diskCopyChunk)
+	if chunks != 1 || partial <= 0 || partial > diskCopyChunk {
+		t.Fatalf("chunks = %d, partial size = %d; want one chunk written of at most %d bytes", chunks, partial, diskCopyChunk)
 	}
-	cancelMid()
-	if n, err := r.Read(buf); n != 0 || !errors.Is(err, context.Canceled) {
-		t.Fatalf("read after cancel = %d, %v", n, err)
+	if _, err := os.Stat(dst); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("partial copy remains after a copy canceled mid-way: %v", err)
 	}
 	if err := copyDisk(context.Background(), src, dst); err != nil {
 		t.Fatal(err)
@@ -1057,6 +1067,64 @@ func TestCopyDiskEndsWithItsContext(t *testing.T) {
 	got, err := os.ReadFile(dst)
 	if err != nil || len(got) != 3*diskCopyChunk+5 {
 		t.Fatalf("copy = %d bytes, %v", len(got), err)
+	}
+}
+
+// TestCopyDiskKeepsHolesSparse checks that a copy that is not a reflink keeps
+// the logical size and the bytes of a sparse image, and does not allocate its
+// holes where the file system supports sparse files.
+func TestCopyDiskKeepsHolesSparse(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src")
+	const size = 64 << 20
+	f, err := os.Create(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Two data ranges separated by holes; the file ends with a hole.
+	ranges := map[int64][]byte{
+		1 << 20:  bytes.Repeat([]byte{1}, 100),
+		40 << 20: bytes.Repeat([]byte{2}, diskCopyChunk+7),
+	}
+	for off, b := range ranges {
+		if _, err := f.WriteAt(b, off); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.Truncate(size); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	noClone := func(*os.File, *os.File) error { return errors.New("no reflink") }
+	dst := filepath.Join(dir, "dst")
+	if err := copyDiskWith(context.Background(), src, dst, noClone, nil); err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("copy differs from the source (%d and %d bytes)", len(got), len(want))
+	}
+	var srcStat, dstStat unix.Stat_t
+	if err := unix.Stat(src, &srcStat); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Stat(dst, &dstStat); err != nil {
+		t.Fatal(err)
+	}
+	if srcStat.Blocks*512 >= size/2 {
+		t.Skipf("file system does not keep sparse files (%d bytes allocated)", srcStat.Blocks*512)
+	}
+	if dstStat.Blocks > srcStat.Blocks+2048 { // allow 1 MiB of allocation slack
+		t.Fatalf("copy allocates %d blocks, source %d: holes were written", dstStat.Blocks, srcStat.Blocks)
 	}
 }
 

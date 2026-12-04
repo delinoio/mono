@@ -900,6 +900,48 @@ describe("mock idempotent createSandbox", () => {
   const timestampNs = ({ seconds, nanos }: Timestamp) =>
     seconds * 1_000_000_000n + BigInt(nanos);
 
+  test.each([
+    ["an empty network message", {}],
+    ["an unspecified mode", { mode: NetworkMode.UNSPECIFIED }],
+    ["an unknown mode", { mode: 99 }],
+  ])(
+    "%s is rejected before the key is consumed and a corrected request succeeds once",
+    async (_name, network) => {
+      const transport = createMockTransport();
+      const devices = createClient(DeviceService, transport);
+      const sandboxes = createClient(SandboxService, transport);
+      const listRequest = { organizationId, includeEnded: true };
+      const sandboxesBefore = await sandboxes.listSandboxes(listRequest);
+      const devicesBefore = await devices.listDevices({ organizationId });
+
+      const key = uuidV7();
+      await expect(
+        sandboxes.createSandbox({ ...request(key), network }),
+      ).rejects.toMatchObject({
+        code: Code.InvalidArgument,
+        rawMessage:
+          "invalid network.mode: must be NETWORK_MODE_OUTBOUND or NETWORK_MODE_NONE",
+      });
+      expect(await sandboxes.listSandboxes(listRequest)).toEqual(
+        sandboxesBefore,
+      );
+      expect(await devices.listDevices({ organizationId })).toEqual(
+        devicesBefore,
+      );
+
+      const corrected = {
+        ...request(key),
+        network: { mode: NetworkMode.OUTBOUND },
+      };
+      const first = await sandboxes.createSandbox(corrected);
+      await expect(sandboxes.createSandbox(corrected)).resolves.toEqual(first);
+      const after = await sandboxes.listSandboxes(listRequest);
+      expect(after.sandboxes).toHaveLength(
+        sandboxesBefore.sandboxes.length + 1,
+      );
+    },
+  );
+
   test("charges each reservation once in device list and detail", async () => {
     const transport = createMockTransport();
     const devices = createClient(DeviceService, transport);
@@ -1549,21 +1591,39 @@ describe("mock createSandbox base image placement", () => {
   });
 
   test("automatic placement prefers a compatible online device to an offline one", async () => {
+    // Both devices run Linux/AMD64 and advertise every guest, so only the
+    // availability differs. The offline device comes first in fixture order,
+    // so a policy that ignores availability would pick it.
     const platform = { hostOs: HostOs.LINUX, arch: Arch.AMD64 };
-    const client = createClient(
-      SandboxService,
-      createMockTransport({
-        deviceCapabilities: {
-          ...allGuests,
-          [MOCK_IDS.buildBox]: allGuests[MOCK_IDS.studioMac],
-        },
-      }),
-    );
+    const transport = createMockTransport({
+      deviceCapabilities: {
+        ...allGuests,
+        [MOCK_IDS.buildBox]: allGuests[MOCK_IDS.studioMac],
+      },
+      devicePlacement: {
+        [MOCK_IDS.buildBox]: { ...platform, state: DeviceState.OFFLINE },
+        [MOCK_IDS.studioMac]: { ...platform, state: DeviceState.ONLINE },
+      },
+    });
+    const devices = createClient(DeviceService, transport);
+    const client = createClient(SandboxService, transport);
     const { sandbox } = await client.createSandbox({
       ...request(BaseImage.WINDOWS),
       placement: platform,
     });
-    expect(sandbox?.deviceId).toBe(MOCK_IDS.buildBox);
+    expect(sandbox?.deviceId).toBe(MOCK_IDS.studioMac);
+
+    // Only the compatible offline device remains: retryable, not permanent.
+    await devices.removeDevice({
+      organizationId,
+      deviceId: MOCK_IDS.studioMac,
+    });
+    await expect(
+      client.createSandbox({
+        ...request(BaseImage.WINDOWS),
+        placement: platform,
+      }),
+    ).rejects.toMatchObject({ code: Code.Unavailable });
   });
 
   test("removal turns an offline-only rejection into a permanent rejection", async () => {
@@ -2139,9 +2199,10 @@ describe("mock createSandbox restore restrictions", () => {
 
     await snapshots.exportSnapshot({ organizationId, snapshotId });
     for (const source of sources) {
-      const restore = await sandboxes.createSandbox(
-        request(source, MOCK_IDS.buildBox),
-      );
+      // Automatic placement picks the first compatible online device in
+      // fixture order, so the exported snapshot now lands on buildBox, which
+      // precedes the holder.
+      const restore = await sandboxes.createSandbox(request(source));
       expect(restore.sandbox?.deviceId).toBe(MOCK_IDS.buildBox);
     }
   });

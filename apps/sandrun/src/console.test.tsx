@@ -112,6 +112,7 @@ import {
   memberRemovalFixture,
 } from "../e2e/member-removal-fixture.ts";
 import {
+  CREATED_ORGANIZATION_PAGE_TOKEN,
   organizationCreationFixture,
   OrganizationCreationMode,
 } from "../e2e/organization-creation-fixture.ts";
@@ -593,9 +594,29 @@ describe("organizations", () => {
     fireEvent.click(
       await screen.findByRole("combobox", { name: "Organization" }),
     );
-    fireEvent.click(
-      await screen.findByText("Globex", { selector: '[role="option"] *' }),
-    );
+    // Read the options structurally (not by accessible name) so the full
+    // page fixture stays cheap in happy-dom, and compare the whole sequence
+    // with the server order across the page boundary.
+    await screen.findByText("Globex", { selector: '[role="option"] *' });
+    const options = Array.from(document.querySelectorAll('[role="option"]'));
+    const expectedNames = [
+      "Acme Robotics",
+      "Northwind Labs",
+      ...Array.from(
+        { length: 198 },
+        (_, index) => `Fixture organization ${index + 3}`,
+      ),
+      "Globex",
+    ];
+    expect(options).toHaveLength(expectedNames.length);
+    expect(
+      options.map((option, index) =>
+        (option.textContent ?? "").includes(expectedNames[index])
+          ? expectedNames[index]
+          : `unexpected option ${index}: ${option.textContent}`,
+      ),
+    ).toEqual(expectedNames);
+    fireEvent.click(within(options[200] as HTMLElement).getByText("Globex"));
 
     expect(window.location.pathname).toBe(`/orgs/${MOCK_IDS.globex}`);
     expect(
@@ -626,6 +647,73 @@ describe("organizations", () => {
     await settle(80);
     expect(window.location.pathname).toMatch(/^\/orgs\/[0-9a-f-]+$/);
     expect(await screen.findByText("Set up SandRun")).toBeTruthy();
+  });
+
+  test("created organization fixture accepts only its exact continuation token", async () => {
+    const fixture = organizationCreationFixture(
+      createMockTransport(),
+      OrganizationCreationMode.HoldList,
+    );
+    const client = createClient(OrganizationService, fixture.transport);
+    const { organization } = await client.createOrganization({
+      name: "Exact token org",
+    });
+    const createdId = organization!.organizationId;
+
+    for (const pageToken of ["wrong-token", "1"]) {
+      await expect(
+        client.listOrganizations({ pageToken }),
+      ).rejects.toMatchObject({ code: Code.InvalidArgument });
+      expect(fixture.state.continuationPending).toBe(false);
+    }
+
+    const first = await client.listOrganizations({ pageToken: "" });
+    expect(first.nextPageToken).toBe(CREATED_ORGANIZATION_PAGE_TOKEN);
+    expect(
+      first.organizations.map(({ organizationId }) => organizationId),
+    ).not.toContain(createdId);
+
+    const continuation = client.listOrganizations({
+      pageToken: CREATED_ORGANIZATION_PAGE_TOKEN,
+    });
+    await waitFor(() => expect(fixture.state.continuationPending).toBe(true));
+    fixture.releaseContinuation();
+    const second = await continuation;
+    expect(
+      second.organizations.map(({ organizationId }) => organizationId),
+    ).toEqual([createdId]);
+  });
+
+  test("created organization fixture forwards the token when it holds nothing", async () => {
+    const listed: string[] = [];
+    const base = createMockTransport();
+    const recording: Transport = {
+      ...base,
+      unary(method, signal, timeoutMs, header, input, contextValues) {
+        if (method.name === "ListOrganizations") {
+          listed.push((input as { pageToken: string }).pageToken);
+        }
+        return base.unary(
+          method,
+          signal,
+          timeoutMs,
+          header,
+          input,
+          contextValues,
+        );
+      },
+    };
+    const fixture = organizationCreationFixture(
+      recording,
+      OrganizationCreationMode.HoldList,
+    );
+    const client = createClient(OrganizationService, fixture.transport);
+    // No organization is created yet, so the fixture is a passthrough: the
+    // base mock sees the original token and applies its own validation.
+    await expect(
+      client.listOrganizations({ pageToken: "any-token" }),
+    ).rejects.toMatchObject({ code: Code.InvalidArgument });
+    expect(listed).toEqual(["any-token"]);
   });
 
   test("opens the created organization while the list continuation waits", async () => {
@@ -1402,57 +1490,79 @@ describe("organization member pagination", () => {
     expect(transfer).not.toHaveBeenCalled();
   });
 
-  test("shares loaded pages and retries a failed continuation from either view", async () => {
-    let releaseContinuation!: () => void;
-    const beforeContinuation = new Promise<void>((resolve) => {
-      releaseContinuation = resolve;
-    });
-    const { transport, lists } = await rosterFixture({
-      failToken: "p2",
-      beforeContinuation,
-    });
-    renderConsole(`/orgs/${MOCK_IDS.acme}/members`, { transport });
-    expect(
-      await screen.findByText("Loading more members", {}, waitForRoster),
-    ).toBeTruthy();
-    expect(memberRows()).toHaveLength(200);
-    releaseContinuation();
+  test.each(["members", "settings"])(
+    "shares loaded pages and retries a failed continuation from %s",
+    async (retryView) => {
+      let releaseContinuation!: () => void;
+      const beforeContinuation = new Promise<void>((resolve) => {
+        releaseContinuation = resolve;
+      });
+      const { transport, lists } = await rosterFixture({
+        failToken: "p2",
+        beforeContinuation,
+      });
+      renderConsole(`/orgs/${MOCK_IDS.acme}/members`, { transport });
+      expect(
+        await screen.findByText("Loading more members", {}, waitForRoster),
+      ).toBeTruthy();
+      expect(memberRows()).toHaveLength(200);
+      releaseContinuation();
 
-    expect(
-      await screen.findByText(
-        "Some members are not shown yet.",
-        {},
-        waitForRoster,
-      ),
-    ).toBeTruthy();
-    expect(memberRows()).toHaveLength(200);
-    await click(screen.getByRole("link", { name: "Settings" }));
-    expect(
-      await screen.findByText(
-        "Some members are not shown yet.",
-        {},
-        waitForRoster,
-      ),
-    ).toBeTruthy();
-    await openOwnerPicker();
-    expect(
-      await screen.findByRole("option", { name: "Ada Park (mock-user-ada)" }),
-    ).toBeTruthy();
-    expect(screen.queryByRole("option", { name: laterMemberId })).toBeNull();
-    await act(async () => {
-      fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
-    });
+      expect(
+        await screen.findByText(
+          "Some members are not shown yet.",
+          {},
+          waitForRoster,
+        ),
+      ).toBeTruthy();
+      expect(memberRows()).toHaveLength(200);
+      await click(screen.getByRole("link", { name: "Settings" }));
+      expect(
+        await screen.findByText(
+          "Some members are not shown yet.",
+          {},
+          waitForRoster,
+        ),
+      ).toBeTruthy();
+      await openOwnerPicker();
+      expect(
+        await screen.findByRole("option", { name: "Ada Park (mock-user-ada)" }),
+      ).toBeTruthy();
+      expect(screen.queryByRole("option", { name: laterMemberId })).toBeNull();
+      await act(async () => {
+        fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
+      });
 
-    await click(screen.getByRole("button", { name: "Try again" }));
-    await waitFor(() =>
-      expect(screen.queryByText("Some members are not shown yet.")).toBeNull(),
-    );
-    await openOwnerPicker();
-    expect(
-      await screen.findAllByRole("option", { name: laterMemberId }),
-    ).toHaveLength(1);
-    expect(tokens(lists)).toEqual(["", "p2", "p2"]);
-  });
+      if (retryView === "members") {
+        await click(screen.getByRole("link", { name: "Members" }));
+        expect(
+          await screen.findByText(
+            "Some members are not shown yet.",
+            {},
+            waitForRoster,
+          ),
+        ).toBeTruthy();
+        expect(memberRows()).toHaveLength(200);
+      }
+      await click(screen.getByRole("button", { name: "Try again" }));
+      await waitFor(() =>
+        expect(
+          screen.queryByText("Some members are not shown yet."),
+        ).toBeNull(),
+      );
+      if (retryView === "members") {
+        expect(
+          await screen.findByText(laterMemberId, {}, waitForRoster),
+        ).toBeTruthy();
+      } else {
+        await openOwnerPicker();
+        expect(
+          await screen.findAllByRole("option", { name: laterMemberId }),
+        ).toHaveLength(1);
+      }
+      expect(tokens(lists)).toEqual(["", "p2", "p2"]);
+    },
+  );
 
   test.each(["members", "settings"])(
     "retries a first-page error in %s",
@@ -4203,10 +4313,12 @@ describe("GitHub setup callback", () => {
       const historyLength = window.history.length;
 
       completeLink();
+      // The link mutation leaves the cache once its page unmounts, so the
+      // success refresh is the signal that the response arrived.
       await waitFor(() => {
-        expect(queryClient.getMutationCache().getAll()[0]?.state.status).toBe(
-          "success",
-        );
+        expect(
+          queryClient.getQueryState(installations.queryKey)?.isInvalidated,
+        ).toBe(true);
       });
 
       expect(window.location.pathname).toBe(currentPath);
@@ -4308,21 +4420,70 @@ describe("GitHub setup callback", () => {
 
   test("checks the address before the router renders a navigation", async () => {
     const { transport, completeLink, linkRequest } = holdLinkRequest();
-    const queryClient = renderConsole(callbackPath, { transport });
+    renderConsole(callbackPath, { transport });
     await submitToGlobex();
     expect(linkRequest).toHaveBeenCalledTimes(1);
     // Change the browser entry before the router receives its popstate event.
     window.history.pushState({ entry: "organizations" }, "", "/");
     completeLink();
-    await waitFor(() => {
-      expect(queryClient.getMutationCache().getAll()[0]?.state.status).toBe(
-        "success",
-      );
+    // The link mutation leaves the cache once its page unmounts, so let the
+    // response and its success handler run before checking the address.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
     });
 
     expect(window.location.pathname).toBe("/");
     expect(window.history.state).toEqual({ entry: "organizations" });
   });
+
+  test.each([
+    { outcome: "success", error: undefined },
+    {
+      outcome: "failure",
+      error: new ConnectError("State expired", Code.FailedPrecondition),
+    },
+    { outcome: "abandoned visit", error: undefined },
+  ])(
+    "keeps no callback values in the mutation cache after $outcome",
+    async ({ outcome, error }) => {
+      const { transport, completeLink, linkRequest } = holdLinkRequest();
+      const queryClient = renderConsole(callbackPath, { transport });
+      const callbackValues = ["gh_code", "mock-state", "51000001"];
+      const retained = () =>
+        queryClient
+          .getMutationCache()
+          .getAll()
+          .filter((mutation) =>
+            callbackValues.some((value) =>
+              JSON.stringify(mutation.state.variables, (_, v: unknown) =>
+                typeof v === "bigint" ? v.toString() : v,
+              ).includes(value),
+            ),
+          );
+      await submitToGlobex();
+      expect(linkRequest).toHaveBeenCalledTimes(1);
+
+      const settle = async () => {
+        completeLink(error);
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        });
+      };
+      if (outcome !== "abandoned visit") await settle();
+      // Leaving the setup page, or its automatic navigation after a
+      // success, ends the visit. A pending request keeps its variables until
+      // the response arrives, so an abandoned visit settles afterwards.
+      cleanup();
+      if (outcome === "abandoned visit") await settle();
+      // With `gcTime: 0` the cache drops the unobserved mutation on a timer.
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      expect(retained()).toHaveLength(0);
+      expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
+    },
+  );
 
   test("keeps setup open and shows restart instructions after a failure", async () => {
     const { transport, completeLink, linkRequest } = holdLinkRequest();
@@ -4416,6 +4577,55 @@ describe("GitHub setup callback", () => {
       expect(linkRequests).toHaveLength(0);
     },
   );
+});
+
+describe("GitHub setup callback size limits", () => {
+  test.each([
+    ["a code over 512 bytes", { code: "a".repeat(513), state: "s" }],
+    ["a multibyte code over 512 bytes", { code: "é".repeat(257), state: "s" }],
+    ["a state over 128 bytes", { code: "c", state: "a".repeat(129) }],
+    ["a multibyte state over 128 bytes", { code: "c", state: "€".repeat(43) }],
+  ] as const)(
+    "rejects %s without organization or link requests",
+    async (_name, values) => {
+      const { transport, listRequests, linkRequests } = await organizationPages(
+        {
+          firstRole: Role.OWNER,
+          lastRole: Role.ADMIN,
+        },
+      );
+      const query = new URLSearchParams({
+        installation_id: "51000001",
+        ...values,
+      });
+      renderConsole(`/github/setup?${query}`, { transport });
+
+      const alert = await within(screen.getByRole("main")).findByRole("alert");
+      expect(alert.textContent).toContain("has no GitHub installation details");
+      expect(window.location.search).toBe("");
+      expect(
+        screen.queryByRole("combobox", { name: "SandRun organization" }),
+      ).toBeNull();
+      expect(listRequests).toHaveLength(0);
+      expect(linkRequests).toHaveLength(0);
+    },
+  );
+
+  test("accepts values exactly at the limits and links the one eligible organization", async () => {
+    const { transport, linkRequests } = await organizationPages({
+      firstRole: Role.OWNER,
+      lastRole: Role.MEMBER,
+    });
+    const query = new URLSearchParams({
+      installation_id: "51000001",
+      code: "é".repeat(256),
+      state: "€".repeat(42) + "aa",
+    });
+    renderConsole(`/github/setup?${query}`, { transport });
+
+    await waitFor(() => expect(linkRequests).toHaveLength(1));
+    expect(linkRequests[0]?.code).toBe("é".repeat(256));
+  });
 });
 
 describe("runner profiles", () => {
@@ -5244,6 +5454,107 @@ describe("runner profiles", () => {
             },
           }),
         },
+      });
+    },
+  );
+
+  test.each(["create", "edit"] as const)(
+    "validates profile durations as exact decimals in the %s dialog",
+    async (mode) => {
+      const mock = createMockTransport();
+      const saves: {
+        method: string;
+        request: CreateRunnerProfileRequest | UpdateRunnerProfileRequest;
+      }[] = [];
+      const transport: Transport = {
+        ...mock,
+        async unary(method, ...args) {
+          if (
+            method.name ===
+              RunnerProfileService.method.createRunnerProfile.name ||
+            method.name === RunnerProfileService.method.updateRunnerProfile.name
+          ) {
+            saves.push({
+              method: method.name,
+              request: args[3] as
+                CreateRunnerProfileRequest | UpdateRunnerProfileRequest,
+            });
+          }
+          return mock.unary(method, ...args);
+        },
+      };
+      renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, { transport });
+
+      const creating = mode === "create";
+      if (creating) {
+        await click(
+          await screen.findByRole("button", { name: "Create runner profile" }),
+        );
+      } else {
+        const label = await screen.findByLabelText(
+          "runs-on label of linux-build",
+        );
+        const profile = label.closest("li")!;
+        await click(within(profile).getByRole("button", { name: "Edit" }));
+      }
+      const dialog = await screen.findByRole("dialog", {
+        name: creating ? "Create a runner profile" : "Edit linux-build",
+      });
+      const form = within(dialog);
+      if (creating) {
+        await type(
+          form.getByRole("textbox", { name: "Name" }),
+          "duration-test",
+        );
+      }
+      const submit = form.getByRole("button", {
+        name: creating ? "Create profile" : "Save changes",
+      });
+      const fractions = [
+        "1.0010000000000001",
+        "1.00000000000000000001",
+      ] as const;
+      for (const label of [
+        "Idle TTL (minutes)",
+        "Maximum TTL (hours)",
+        "Maximum queue wait (minutes)",
+      ]) {
+        const input = form.getByLabelText<HTMLInputElement>(label);
+        for (const draft of fractions) {
+          await type(input, draft);
+          fireEvent.blur(input);
+          await click(submit);
+
+          expect(input.value).toBe(draft);
+          expect(input.getAttribute("aria-invalid")).toBe("true");
+          expect(
+            form.getByText("Enter a duration in whole milliseconds."),
+          ).toBeTruthy();
+          expect(screen.getByRole("dialog")).toBe(dialog);
+          expect(saves).toHaveLength(0);
+        }
+        await type(input, "1");
+      }
+      await type(form.getByLabelText("Maximum TTL (hours)"), "2");
+      await type(form.getByLabelText("Idle TTL (minutes)"), "1001e-3");
+      await type(form.getByLabelText("Maximum queue wait (minutes)"), "1.001");
+      if (creating) {
+        for (const [label, value] of [
+          ["vCPUs", "1"],
+          ["Memory (MiB)", "1"],
+          ["Disk (GiB)", "1"],
+        ] as const) {
+          await type(form.getByLabelText(label), value);
+        }
+      }
+      await click(submit);
+
+      await waitFor(() => expect(dialog.isConnected).toBe(false));
+      expect(saves).toHaveLength(1);
+      expect(saves[0]!.request.profile).toMatchObject({
+        idleTtl: { seconds: 60n, nanos: 60_000_000 },
+        maxTtl: { seconds: 7200n },
+        maxQueueWait: { seconds: 60n, nanos: 60_000_000 },
       });
     },
   );
@@ -8140,6 +8451,78 @@ describe("display name validation", () => {
     );
   }
 
+  for (const fixture of creates) {
+    test(`${fixture.method} trims U+0085 at the name edges only`, async () => {
+      const { transport, calls } = gatedTransport(fixture.method);
+      renderConsole(fixture.path, { transport });
+      await click(await screen.findByRole("button", { name: fixture.button }));
+      const dialog = await screen.findByRole("dialog");
+      const form = within(dialog);
+      const input = form.getByRole<HTMLInputElement>("textbox", {
+        name: fixture.label,
+      });
+      const submit = form.getByRole("button", { name: fixture.submit });
+      if (fixture.method === "CreateAgentIntegration") {
+        await type(
+          dialog.querySelector<HTMLInputElement>('input[type="password"]')!,
+          "synthetic-agent-key",
+        );
+      }
+
+      await expectControlCharacterError(form, input, submit);
+      expect(calls).toHaveLength(0);
+
+      await type(input, "\u0085 \u0085");
+      await click(submit);
+      expect(input.getAttribute("aria-invalid")).toBe("true");
+      expect(calls).toHaveLength(0);
+
+      await type(input, "\u0085 Edge\u00a0Name \u0085");
+      await click(submit);
+      expect(calls.map(({ input }) => input)).toEqual([
+        expect.objectContaining({ name: "Edge\u00a0Name" }),
+      ]);
+      await act(async () => calls[0].settle());
+      await waitFor(() => expect(dialog.isConnected).toBe(false));
+    });
+  }
+
+  test("integration edits trim U+0085 at the name edges", async () => {
+    const { transport, calls } = gatedTransport("UpdateAgentIntegration");
+    const organizationId = MOCK_IDS.globex;
+    await createClient(
+      AgentIntegrationService,
+      transport,
+    ).createAgentIntegration({
+      organizationId,
+      vendor: AgentVendor.CURSOR,
+      name: "before",
+      settings: { case: "cursor", value: { poolName: "before-pool" } },
+      credentials: {
+        case: "cursorCredentials",
+        value: { serviceAccountApiKey: "synthetic-cursor-key" },
+      },
+    });
+    renderConsole(`/orgs/${organizationId}/integrations`, { transport });
+    await click(await screen.findByRole("button", { name: "Edit" }));
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Edit before" }),
+    );
+    const input = dialog.getByRole<HTMLInputElement>("textbox", {
+      name: "Name",
+    });
+    await type(input, "\u0085 renamed\u0085");
+    await click(dialog.getByRole("button", { name: "Save changes" }));
+    expect(calls.map(({ input }) => input)).toEqual([
+      expect.objectContaining({
+        name: "renamed",
+        updateMask: expect.objectContaining({ paths: ["name"] }),
+      }),
+    ]);
+    await act(async () => calls[0].settle());
+    expect(await screen.findByText("renamed · Cursor")).toBeTruthy();
+  });
+
   test.each(["a", "🧪"])(
     "integration edits apply the trimmed name limit to %s",
     async (character) => {
@@ -9180,6 +9563,46 @@ describe("failed query refreshes", () => {
           githubRunnerGroupId: 1n,
         }),
       ]);
+    });
+
+    test("rejects a submit that races a cached list without the selected group", async () => {
+      const fixture = runnerGroupFixture(createMockTransport());
+      const { client, save, form, findGroup } = await openGroupDialog(
+        fixture.transport,
+      );
+      const group = await findGroup();
+      await choose(group, selectedGroup);
+      expect((save as HTMLButtonElement).disabled).toBe(false);
+
+      const queryKey = createConnectQueryKey({
+        schema: GitHubService.method.listGitHubRunnerGroups,
+        input: {
+          organizationId: MOCK_IDS.acme,
+          installationId: MOCK_IDS.installation,
+        },
+        transport: fixture.transport,
+        cardinality: "finite",
+      });
+      // The act callback is synchronous, so React cannot commit the cache
+      // change before the submit handler runs: the dialog still renders the
+      // former list while the query cache already holds the new one.
+      await act(async () => {
+        client.setQueryData(queryKey, (former) => {
+          if (former === undefined) throw new Error("group list not cached");
+          return {
+            ...former,
+            runnerGroups: former.runnerGroups.filter(
+              (g) => g.githubRunnerGroupId === 1n,
+            ),
+          };
+        });
+        fireEvent.submit(form);
+      });
+      await settle();
+
+      expect(fixture.updates).toHaveLength(0);
+      await waitFor(() => expect(group.textContent).toBe(prompt));
+      expect((save as HTMLButtonElement).disabled).toBe(true);
     });
 
     for (const [scenario, ids] of [
@@ -10370,9 +10793,18 @@ describe("settings", () => {
 
   async function openLimitForm(initial: number | null) {
     const organizationId = MOCK_IDS.globex;
-    const { transport, calls, mock } = gatedTransport(
-      "UpdateOrganizationSettings",
-    );
+    const gated = gatedTransport("UpdateOrganizationSettings");
+    const { calls, mock } = gated;
+    const reads = { fail: false };
+    const transport: Transport = {
+      ...gated.transport,
+      async unary(method, ...args) {
+        if (reads.fail && method.name === "GetOrganization") {
+          throw new ConnectError("Request failed", Code.Unavailable);
+        }
+        return gated.transport.unary(method, ...args);
+      },
+    };
     const client = createClient(OrganizationService, mock);
     const setStoredLimit = async (value: number | null) => {
       await client.updateOrganizationSettings({
@@ -10402,6 +10834,10 @@ describe("settings", () => {
       input,
       save,
       calls,
+      reads,
+      cachedLimit: () =>
+        queryClient.getQueryData(queryKey)?.organization?.settings
+          ?.maxDevSessionsPerUser ?? null,
       async settleSave(error?: ConnectError) {
         await act(async () => calls.at(-1)!.settle(error));
         await waitFor(() => expect(queryClient.isMutating()).toBe(0));
@@ -10606,5 +11042,32 @@ describe("settings", () => {
     await refetch(2);
     await waitFor(() => expect(save.disabled).toBe(false));
     expect(input.value).toBe("4");
+  });
+
+  test("keeps a newer cached limit when a delayed save reply arrives", async () => {
+    const { input, save, calls, reads, cachedLimit, refetch, settleSave } =
+      await openLimitForm(5);
+    await type(input, "4");
+    await click(save);
+    expect(calls).toHaveLength(1);
+    await refetch(2);
+    reads.fail = true;
+    await settleSave();
+    expect(cachedLimit()).toBe(2);
+    await waitFor(() => expect(input.value).toBe("2"));
+    expect(save.disabled).toBe(true);
+  });
+
+  test("applies the saved limit when the follow-up read fails", async () => {
+    const { input, save, calls, reads, cachedLimit, settleSave } =
+      await openLimitForm(5);
+    await type(input, "4");
+    await click(save);
+    expect(calls).toHaveLength(1);
+    reads.fail = true;
+    await settleSave();
+    expect(cachedLimit()).toBe(4);
+    expect(input.value).toBe("4");
+    expect(save.disabled).toBe(true);
   });
 });

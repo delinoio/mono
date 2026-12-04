@@ -369,6 +369,23 @@ func TestResendErrorKind(t *testing.T) {
 			timeout: 50 * time.Millisecond,
 		},
 		{
+			name: "client timeout while reading the response body",
+			want: "network",
+			handler: func(block chan struct{}) http.HandlerFunc {
+				return func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					w.Header().Set("Content-Length", "64")
+					w.WriteHeader(http.StatusOK)
+					w.(http.Flusher).Flush()
+					select {
+					case <-r.Context().Done():
+					case <-block:
+					}
+				}
+			},
+			timeout: 100 * time.Millisecond,
+		},
+		{
 			name: "connection refused",
 			want: "network",
 			handler: func(chan struct{}) http.HandlerFunc {

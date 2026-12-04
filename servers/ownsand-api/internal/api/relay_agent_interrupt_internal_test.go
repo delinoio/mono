@@ -9,8 +9,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"runtime"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -142,14 +140,20 @@ func (l *dataCountingListener) Accept() (net.Conn, error) {
 // dataCountingConn parses the HTTP/2 frames that the server writes. A server
 // connection writes no connection preface, only frames: a 9-byte header whose
 // first 3 bytes are the payload length and whose fourth byte is the type.
+// It counts a DATA payload byte only after the underlying connection reports
+// that it wrote the byte, so split writes and short writes count each byte
+// once.
 type dataCountingConn struct {
 	net.Conn
 	l  *dataCountingListener
 	mu sync.Mutex
 	// header holds the bytes of a frame header that is not complete yet.
 	header []byte
-	// skip is the count of payload bytes of the current frame not yet seen.
-	skip int
+	// remaining is the count of payload bytes of the current frame not yet
+	// written.
+	remaining int
+	// data reports whether the current frame is a DATA frame.
+	data bool
 }
 
 const (
@@ -159,12 +163,22 @@ const (
 
 func (c *dataCountingConn) Write(p []byte) (int, error) {
 	n, err := c.Conn.Write(p)
+	c.account(p[:n])
+	return n, err
+}
+
+// account parses written, the bytes that the connection accepted, and adds
+// the DATA payload bytes among them to the listener count.
+func (c *dataCountingConn) account(written []byte) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for written := p[:n]; len(written) > 0; {
-		if c.skip > 0 {
-			k := min(c.skip, len(written))
-			c.skip -= k
+	for len(written) > 0 {
+		if c.remaining > 0 {
+			k := min(c.remaining, len(written))
+			if c.data {
+				c.l.data.Add(int64(k))
+			}
+			c.remaining -= k
 			written = written[k:]
 			continue
 		}
@@ -174,26 +188,34 @@ func (c *dataCountingConn) Write(p []byte) (int, error) {
 		if len(c.header) < http2FrameHeaderLen {
 			break
 		}
-		length := int(c.header[0])<<16 | int(c.header[1])<<8 | int(c.header[2])
-		if c.header[3] == http2FrameTypeData {
-			c.l.data.Add(int64(length))
-		}
-		c.header, c.skip = c.header[:0], length
+		c.remaining = int(c.header[0])<<16 | int(c.header[1])<<8 | int(c.header[2])
+		c.data = c.header[3] == http2FrameTypeData
+		c.header = c.header[:0]
 	}
-	return n, err
 }
 
-// sendInFlight reports whether a goroutine is inside the server side of a
-// Connect bidirectional stream's Send. The HTTP/2 server finishes a response
-// when its handler returns, so no Send may still write to it by then.
-func sendInFlight() bool {
-	buf := make([]byte, 1<<20)
-	for {
-		n := runtime.Stack(buf, true)
-		if n < len(buf) {
-			return strings.Contains(string(buf[:n]), "BidiStream[...]).Send(")
-		}
-		buf = make([]byte, 2*len(buf))
+// sendTrace records the transport sends that Run makes, in one total order
+// with the moment Run returns. Each event takes the next sequence number, so
+// the order holds even when a send ends before the test resumes.
+type sendTrace struct {
+	seq atomic.Int64
+	// active counts the sends that started and did not end.
+	active atomic.Int64
+	// lastEnd is the sequence number of the latest send end.
+	lastEnd atomic.Int64
+}
+
+func (tr *sendTrace) wrap(send func(*ownsandv1.DataFrame) error) func(*ownsandv1.DataFrame) error {
+	return func(f *ownsandv1.DataFrame) error {
+		tr.active.Add(1)
+		tr.seq.Add(1)
+		defer func() {
+			// Take the sequence number before the count drops, so that an
+			// observer who sees no active send sees its end stamp too.
+			tr.lastEnd.Store(tr.seq.Add(1))
+			tr.active.Add(-1)
+		}()
+		return send(f)
 	}
 }
 
@@ -215,8 +237,9 @@ func (c *relayInterruptClock) Elapsed() time.Duration {
 // returning earlier lets the HTTP/2 server finish the response while the send
 // still writes to it (a data race inside net/http).
 func TestRelayAgentConnectEndsBlockedSendBeforeReturning(t *testing.T) { //nolint:paralleltest // See the "Not parallel" comment below.
-	// Not parallel: the test reads the stacks of every goroutine in the
-	// process, so goroutines of a parallel test would change its result.
+	// Not parallel: the stalled and counting listeners and the timing
+	// assertions (send blocked for a window, elapsed bound) are sensitive to
+	// CPU contention from other tests.
 	for _, tc := range []struct {
 		name string
 		// stallSocket blocks the server's socket writes, as when the
@@ -235,8 +258,9 @@ func TestRelayAgentConnectEndsBlockedSendBeforeReturning(t *testing.T) { //nolin
 			type result struct {
 				err     error
 				elapsed time.Duration
-				// inFlight is set when a server stream.Send still ran after Run returned.
-				inFlight bool
+				// sendEndedAfterReturn is set when a transport send ended after
+				// Run returned, so Run returned while the send was in flight.
+				sendEndedAfterReturn bool
 				// sendBlocked is set when a relay send was seen blocked, with
 				// no send completing for sendBlockedWindow, while the HTTP/2
 				// connection had backpressure, before Run returned.
@@ -320,9 +344,29 @@ func TestRelayAgentConnectEndsBlockedSendBeforeReturning(t *testing.T) { //nolin
 							}
 						}
 					}()
-					err = serveRelayConn(ctx, conn, stream, time.Now)
+					var trace sendTrace
+					err = serveRelayConnWith(ctx, conn, time.Now, func() (*ownsandv1.DataFrame, error) {
+						req, err := stream.Receive()
+						if err != nil {
+							return nil, err
+						}
+						return req.GetFrame(), nil
+					}, trace.wrap(func(f *ownsandv1.DataFrame) error {
+						return stream.Send(&ownsandv1.ConnectResponse{Frame: f})
+					}))
+					returnSeq := trace.seq.Add(1)
+					activeAtReturn := trace.active.Load()
 					close(runDone)
-					handled <- result{err: err, elapsed: time.Since(start), inFlight: sendInFlight(), sendBlocked: <-observed}
+					// A send still in flight at return may end any time later:
+					// wait for it, so that its end stamp is compared with the
+					// return stamp even when the send ends before this
+					// check runs.
+					for deadline := time.Now().Add(5 * time.Second); trace.active.Load() > 0 && time.Now().Before(deadline); {
+						time.Sleep(time.Millisecond)
+					}
+					handled <- result{err: err, elapsed: time.Since(start),
+						sendEndedAfterReturn: activeAtReturn > 0 || trace.lastEnd.Load() > returnSeq,
+						sendBlocked:          <-observed}
 					return nil
 				})
 			var protocols http.Protocols
@@ -379,7 +423,7 @@ func TestRelayAgentConnectEndsBlockedSendBeforeReturning(t *testing.T) { //nolin
 				if !errors.Is(r.err, relay.ErrIdle) {
 					t.Fatalf("Run = %v, want %v", r.err, relay.ErrIdle)
 				}
-				if r.inFlight {
+				if r.sendEndedAfterReturn {
 					t.Fatal("the handler returned while a stream.Send was still in flight")
 				}
 				if r.elapsed > 10*time.Second {
@@ -398,6 +442,101 @@ func TestRelayAgentConnectEndsBlockedSendBeforeReturning(t *testing.T) { //nolin
 			case <-senderDone:
 			case <-time.After(5 * time.Second):
 				t.Fatal("the stream sender is still running after the connection closed")
+			}
+		})
+	}
+}
+
+// shortWriteConn is a net.Conn stub whose Write accepts at most the next
+// scripted number of bytes and returns the scripted error with it.
+type shortWriteConn struct {
+	net.Conn
+	accept []int
+	err    error
+}
+
+func (c *shortWriteConn) Write(p []byte) (int, error) {
+	n := len(p)
+	if len(c.accept) > 0 {
+		n = min(n, c.accept[0])
+		c.accept = c.accept[1:]
+		if n < len(p) {
+			return n, c.err
+		}
+	}
+	return n, nil
+}
+
+func http2TestFrame(frameType byte, payload int) []byte {
+	frame := make([]byte, http2FrameHeaderLen+payload)
+	frame[0], frame[1], frame[2] = byte(payload>>16), byte(payload>>8), byte(payload)
+	frame[3] = frameType
+	return frame
+}
+
+func TestDataCountingConnCountsOnlyWrittenDataPayload(t *testing.T) {
+	t.Parallel()
+
+	errShort := errors.New("short write")
+	data := http2TestFrame(http2FrameTypeData, 100)
+	headers := http2TestFrame(0x1, 40)
+
+	tests := []struct {
+		name string
+		// writes are the buffers that the server writes, in order.
+		writes [][]byte
+		// accept is how many bytes each write is allowed to accept.
+		accept []int
+		want   int64
+	}{
+		{name: "header only write adds nothing", writes: [][]byte{data[:http2FrameHeaderLen]}, want: 0},
+		{name: "whole frame", writes: [][]byte{data}, want: 100},
+		{
+			name:   "header split across writes",
+			writes: [][]byte{data[:4], data[4:http2FrameHeaderLen], data[http2FrameHeaderLen:]},
+			want:   100,
+		},
+		{
+			name:   "payload split across writes counts each byte once",
+			writes: [][]byte{data[:http2FrameHeaderLen+10], data[http2FrameHeaderLen+10 : http2FrameHeaderLen+60], data[http2FrameHeaderLen+60:]},
+			want:   100,
+		},
+		{
+			name:   "partial payload counts only the written bytes",
+			writes: [][]byte{data[:http2FrameHeaderLen+30]},
+			want:   30,
+		},
+		{name: "non data frame adds nothing", writes: [][]byte{headers}, want: 0},
+		{name: "data after non data frame", writes: [][]byte{append(append([]byte{}, headers...), data...)}, want: 100},
+		{
+			name:   "short write with an error counts only the bytes written",
+			writes: [][]byte{data},
+			accept: []int{http2FrameHeaderLen + 25},
+			want:   25,
+		},
+		{
+			name:   "short write inside the header counts nothing",
+			writes: [][]byte{data},
+			accept: []int{5},
+			want:   0,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			l := &dataCountingListener{}
+			c := &dataCountingConn{Conn: &shortWriteConn{accept: tc.accept, err: errShort}, l: l}
+			for _, w := range tc.writes {
+				n, err := c.Write(w)
+				if err != nil && !errors.Is(err, errShort) {
+					t.Fatalf("Write() error = %v", err)
+				}
+				if err == nil && n != len(w) {
+					t.Fatalf("Write() = %d, nil, want %d", n, len(w))
+				}
+			}
+			if got := l.data.Load(); got != tc.want {
+				t.Fatalf("counted DATA payload = %d, want %d", got, tc.want)
 			}
 		})
 	}

@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"testing"
 	"time"
 
 	"connectrpc.com/connect"
@@ -53,18 +54,26 @@ type FakeRelay struct {
 // credential. Options apply to the relay client.
 func (a *FakeAgent) ConnectRelay(onRequest func(s *RelayStream, f *ownsandv1.DataFrame), opts ...connect.ClientOption) *FakeRelay {
 	a.T.Helper()
-	return a.connectRelay(8<<20, onRequest, opts...)
+	return a.connectRelay(a.T, 8<<20, onRequest, opts...)
+}
+
+// ConnectRelayT is ConnectRelay that registers the relay cleanup on t, which a
+// subtest passes as its own handle. Read frames with WaitFrameT on the same
+// handle.
+func (a *FakeAgent) ConnectRelayT(t testing.TB, onRequest func(s *RelayStream, f *ownsandv1.DataFrame), opts ...connect.ClientOption) *FakeRelay {
+	t.Helper()
+	return a.connectRelay(t, 8<<20, onRequest, opts...)
 }
 
 // ConnectRelayWithWindow sets the initial credit that the fake agent grants
 // per stream. With zero credit, the test controls when to send window updates.
 func (a *FakeAgent) ConnectRelayWithWindow(window int64, onRequest func(s *RelayStream, f *ownsandv1.DataFrame)) *FakeRelay {
 	a.T.Helper()
-	return a.connectRelay(window, onRequest)
+	return a.connectRelay(a.T, window, onRequest)
 }
 
-func (a *FakeAgent) connectRelay(window int64, onRequest func(s *RelayStream, f *ownsandv1.DataFrame), opts ...connect.ClientOption) *FakeRelay {
-	a.T.Helper()
+func (a *FakeAgent) connectRelay(t testing.TB, window int64, onRequest func(s *RelayStream, f *ownsandv1.DataFrame), opts ...connect.ClientOption) *FakeRelay {
+	t.Helper()
 	cred := a.Env.SessionCredential(a.Device)
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &FakeRelay{agent: a, cancel: cancel, window: window, OnRequest: onRequest, changed: make(chan struct{}), closed: make(chan struct{}),
@@ -73,7 +82,7 @@ func (a *FakeAgent) connectRelay(window int64, onRequest func(s *RelayStream, f 
 	r.stream = ownsandv1connect.NewRelayAgentServiceClient(a.Env.Server.Client(), a.Env.Server.URL, opts...).Connect(ctx)
 	r.SendFrame(datapath.MustNewFrame(0, "", &ownsandv1.RelayKeepalive{}))
 	go r.read(r.stream.Receive)
-	a.T.Cleanup(r.Close)
+	t.Cleanup(r.Close)
 	return r
 }
 
@@ -94,15 +103,11 @@ func (r *FakeRelay) SendFrame(f *ownsandv1.DataFrame) {
 // Close closes the connection.
 func (r *FakeRelay) Close() {
 	r.ResumeReads()
-	r.cancel()
-	r.sendMu.Lock()
-	_ = r.stream.CloseRequest()
-	r.sendMu.Unlock()
-	_ = r.stream.CloseResponse()
-	select {
-	case <-r.closed:
-	case <-time.After(5 * time.Second):
-	}
+	closeStreamOrdered(r.agent.T, "the fake relay connection", r.cancel, func() {
+		r.sendMu.Lock()
+		_ = r.stream.CloseRequest()
+		r.sendMu.Unlock()
+	}, r.closed, func() { _ = r.stream.CloseResponse() })
 }
 
 // Closed is closed when the connection ends.
@@ -210,10 +215,22 @@ func (r *FakeRelay) Frames() []*ownsandv1.DataFrame {
 	return append([]*ownsandv1.DataFrame(nil), r.frames...)
 }
 
-// WaitFrame waits up to 10 seconds for a matching frame. If the relay closes,
-// it checks the remaining frame history before reporting the receive error.
+// WaitFrame waits up to 10 seconds for a matching frame and reports a failure
+// on the test handle that NewFakeAgent stored. Only call it from the test that
+// owns that handle: a subtest must call WaitFrameT with its own handle, because
+// FailNow on the parent from a child goroutine aborts the parent test and
+// skips the remaining subtests.
 func (r *FakeRelay) WaitFrame(what string, match func(*ownsandv1.DataFrame) bool) *ownsandv1.DataFrame {
 	t := r.agent.T
+	t.Helper()
+	return r.WaitFrameT(t, what, match)
+}
+
+// WaitFrameT waits up to 10 seconds for a matching frame and reports a missing
+// frame on t, so the failure belongs to the subtest that waits. If the relay
+// closes, it checks the remaining frame history before reporting the receive
+// error.
+func (r *FakeRelay) WaitFrameT(t testing.TB, what string, match func(*ownsandv1.DataFrame) bool) *ownsandv1.DataFrame {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

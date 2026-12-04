@@ -145,6 +145,23 @@ func TestFakeReadRejectsChangedPath(t *testing.T) {
 		t.Errorf("changed path: got %d events, want none", len(events))
 	}
 
+	// Any other difference in the recorded binding is rejected the same way.
+	for name, mutate := range map[string]func(*ownsandv1.ReadFileRequest){
+		"changed salt":       func(r *ownsandv1.ReadFileRequest) { r.BindingSalt = randomBytes(t, relaybinding.SaltSize) },
+		"changed sandbox id": func(r *ownsandv1.ReadFileRequest) { r.SandboxId = "other-sandbox" },
+	} {
+		req := &ownsandv1.ReadFileRequest{SandboxId: "sandbox", ReadId: "first", Path: "/a", Offset: 2, BindingSalt: salt}
+		mutate(req)
+		var got int
+		err := agent.serveRead(req, func(*ownsandv1.FileReadEvent) error { got++; return nil })
+		if !errors.As(err, &connectErr) || connectErr.Code() != connect.CodePermissionDenied || connectErr.Message() != wantMessage {
+			t.Errorf("%s: got %v, want permission_denied with message %q", name, err, wantMessage)
+		}
+		if got != 0 {
+			t.Errorf("%s: got %d events, want none", name, got)
+		}
+	}
+
 	agent.setFile("/a", []byte("123456"))
 	checkRead("first", "/a", 2, "cde")
 	checkRead("second", "/b", 2, "xyz")
@@ -163,6 +180,9 @@ func TestFakeReadRejectsChangedPath(t *testing.T) {
 
 func TestReadFileResumesWithSameReadID(t *testing.T) {
 	t.Parallel()
+	// A regression that re-requests an already delivered offset keeps getting
+	// accepted streams, so the SDK would restart forever; bound every read.
+	const readTimeout = 20 * time.Second
 	cases := map[string]func(cp *fakeCP){
 		"relay disconnect after a chunk": func(cp *fakeCP) {
 			cp.relayScript = func(_ string, n int) relayAction {
@@ -195,12 +215,21 @@ func TestReadFileResumesWithSameReadID(t *testing.T) {
 			cp.agent.setFile("/f", want)
 			setup(cp)
 			s := cp.handle(t, cp.client(t, TransportRelay))
-			got, err := s.ReadFileBytes(context.Background(), "/f")
+			ctx, cancel := context.WithTimeout(t.Context(), readTimeout)
+			defer cancel()
+			got, err := s.ReadFileBytes(ctx, "/f")
 			if err != nil {
-				t.Fatal(err)
+				offsets := cp.relayReadOffsets()
+				t.Fatalf("read made no progress within %s or failed: %v (%d read calls, first offsets %v)", readTimeout, err, len(offsets), offsets[:min(len(offsets), 15)])
 			}
 			if !bytes.Equal(got, want) {
 				t.Fatal("content differs")
+			}
+			if name == "relay rotation" {
+				wantOffsets := []int64{0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 95}
+				if offsets := cp.relayReadOffsets(); !slices.Equal(offsets, wantOffsets) {
+					t.Fatalf("read offsets = %v, want %v", offsets, wantOffsets)
+				}
 			}
 			cp.agent.mu.Lock()
 			reads := len(cp.agent.reads)
@@ -1118,6 +1147,13 @@ func TestWriteFileObservesCancellationInsideAChunkFill(t *testing.T) {
 				if err != nil || n != int64(len(want)) {
 					t.Fatalf("got %d, %v, want %d and no error", n, err, len(want))
 				}
+				got, ok := cp.agent.file("/out")
+				if !ok {
+					t.Fatal("agent has no committed /out file")
+				}
+				if !bytes.Equal(got, want) {
+					t.Fatalf("committed %d bytes differ from the %d source bytes", len(got), len(want))
+				}
 			})
 		})
 	}
@@ -1202,6 +1238,24 @@ func (r *truncatedReader) Read(p []byte) (int, error) {
 	return n, nil
 }
 
+// dataWithEOFReader yields data in one Read call per piece and returns io.EOF
+// together with the final piece, as io.Reader permits.
+type dataWithEOFReader struct {
+	data []byte
+}
+
+func (r *dataWithEOFReader) Read(p []byte) (int, error) {
+	if len(r.data) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(p, r.data)
+	r.data = r.data[n:]
+	if len(r.data) == 0 {
+		return n, io.EOF
+	}
+	return n, nil
+}
+
 func TestWriteFileSourceEnd(t *testing.T) {
 	t.Parallel()
 	chunk := datapath.MaxFileChunkSize
@@ -1224,39 +1278,49 @@ func TestWriteFileSourceEnd(t *testing.T) {
 					t.Fatalf("size %d: file written", size)
 				}
 
-				// A clean end of a short stream finishes with exactly those bytes.
-				before := len(cp.agent.writeRequests())
-				n, err = s.WriteFile(context.Background(), "/clean", &truncatedReader{data: data, err: io.EOF}, WriteOptions{})
-				if err != nil || n != int64(size) || !bytes.Equal(must(cp.agent.file("/clean")), data) {
-					t.Fatalf("size %d: clean EOF wrote %d bytes, err %v", size, n, err)
-				}
-				// Judge only the requests of the clean write. A late request of the
-				// truncated write or an idempotent retry of one chunk must not change
-				// the count, so group by write ID and count distinct offsets.
-				all := cp.agent.writeRequests()
-				if before > len(all) {
-					before = len(all)
-				}
-				var finishID string
-				for _, r := range all[before:] {
-					if r.GetFinish() != nil {
-						finishID = r.GetWriteId()
+				// A clean end of a short stream finishes with exactly those bytes,
+				// whether io.EOF arrives on its own read or with the final data.
+				for _, variant := range []struct {
+					name   string
+					path   string
+					reader io.Reader
+				}{
+					{"EOF on its own read", "/clean", &truncatedReader{data: data, err: io.EOF}},
+					{"EOF with the final data", "/clean-with-data", &dataWithEOFReader{data: bytes.Clone(data)}},
+				} {
+					before := len(cp.agent.writeRequests())
+					n, err = s.WriteFile(context.Background(), variant.path, variant.reader, WriteOptions{})
+					if err != nil || n != int64(size) || !bytes.Equal(must(cp.agent.file(variant.path)), data) {
+						t.Fatalf("size %d, %s: clean EOF wrote %d bytes, err %v", size, variant.name, n, err)
 					}
-				}
-				offsets := make(map[int64]*ownsandv1.WriteFileRequest)
-				for _, r := range all[before:] {
-					if r.GetWriteId() == finishID {
-						offsets[r.GetOffset()] = r
+					// Judge only the requests of the clean write. A late request of the
+					// truncated write or an idempotent retry of one chunk must not change
+					// the count, so group by write ID and count distinct offsets.
+					all := cp.agent.writeRequests()
+					if before > len(all) {
+						before = len(all)
 					}
-				}
-				want := (size + chunk - 1) / chunk
-				last := offsets[int64((want-1)*chunk)]
-				if finishID == "" || len(offsets) != want || last == nil || last.GetFinish().GetSizeBytes() != n {
-					var got []string
+					var finishID string
 					for _, r := range all[before:] {
-						got = append(got, fmt.Sprintf("{id=%s offset=%d len=%d finish=%t}", r.GetWriteId(), r.GetOffset(), len(r.GetData()), r.GetFinish() != nil))
+						if r.GetFinish() != nil {
+							finishID = r.GetWriteId()
+						}
 					}
-					t.Fatalf("expected %d distinct chunks with finish on the last data request, got %d requests: %s", want, len(got), strings.Join(got, " "))
+					offsets := make(map[int64]*ownsandv1.WriteFileRequest)
+					for _, r := range all[before:] {
+						if r.GetWriteId() == finishID {
+							offsets[r.GetOffset()] = r
+						}
+					}
+					want := (size + chunk - 1) / chunk
+					last := offsets[int64((want-1)*chunk)]
+					if finishID == "" || len(offsets) != want || last == nil || last.GetFinish().GetSizeBytes() != n {
+						var got []string
+						for _, r := range all[before:] {
+							got = append(got, fmt.Sprintf("{id=%s offset=%d len=%d finish=%t}", r.GetWriteId(), r.GetOffset(), len(r.GetData()), r.GetFinish() != nil))
+						}
+						t.Fatalf("expected %d distinct chunks with finish on the last data request, got %d requests: %s", want, len(got), strings.Join(got, " "))
+					}
 				}
 			})
 		}
@@ -2046,6 +2110,17 @@ func TestWriteFileRetryKeepsOperationIdentity(t *testing.T) {
 	if first.GetPath() == "" || len(first.GetBindingSalt()) == 0 {
 		t.Fatal("first request carries no path and salt")
 	}
+	// The relay drops the reply to the first write, so the second recorded
+	// request replays that unacknowledged write. It must be a complete copy
+	// of the first request: same write_id and offset, path, salt and mode.
+	if len(reqs) < 2 {
+		t.Fatalf("%d recorded write requests, want a replay of the first", len(reqs))
+	}
+	if replay := reqs[1]; !proto.Equal(replay, first) {
+		t.Fatalf("replay of the first write differs from it: path %q/%q, salt equal %t, offset %d/%d, write_id %q/%q",
+			replay.GetPath(), first.GetPath(), bytes.Equal(replay.GetBindingSalt(), first.GetBindingSalt()),
+			replay.GetOffset(), first.GetOffset(), replay.GetWriteId(), first.GetWriteId())
+	}
 	wantDigest := relaybinding.WriteFileDigest(first)
 	auths := cp.authRequests()
 	if len(auths) == 0 {
@@ -2129,17 +2204,22 @@ func TestReadFileFromOffsetAcrossCalls(t *testing.T) {
 			// The first call stops after the first chunk.
 			var first bytes.Buffer
 			stop := errors.New("client stream ended")
-			_, err := s.ReadFileFrom(ctx, FileReadParams{ReadID: strings.ToUpper(readID), Path: "/f", BindingSalt: salt}, writerFunc(func(p []byte) (int, error) {
+			firstOffset, err := s.ReadFileFrom(ctx, FileReadParams{ReadID: strings.ToUpper(readID), Path: "/f", BindingSalt: salt}, writerFunc(func(p []byte) (int, error) {
 				n, _ := first.Write(p)
 				return n, stop
 			}))
 			if !errors.Is(err, stop) || first.Len() == 0 {
 				t.Fatalf("first call: %d bytes, %v", first.Len(), err)
 			}
+			// The returned offset is the resume point: it must equal the
+			// bytes the writer retained.
+			if firstOffset != int64(first.Len()) {
+				t.Fatalf("first call returned offset %d, want %d", firstOffset, first.Len())
+			}
 			// The file changes; the second call still reads the snapshot.
 			cp.agent.setFile("/f", []byte("changed"))
 			var rest bytes.Buffer
-			size, err := s.ReadFileFrom(ctx, FileReadParams{ReadID: readID, Path: "/f", BindingSalt: salt, Offset: int64(first.Len())}, &rest)
+			size, err := s.ReadFileFrom(ctx, FileReadParams{ReadID: readID, Path: "/f", BindingSalt: salt, Offset: firstOffset}, &rest)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -2601,13 +2681,19 @@ func TestFileWriteQueuedCalls(t *testing.T) {
 				}
 				return err
 			}
+			// A real timeout could fire before the queued call reaches the
+			// busy slot. The deadline cases expire a manual context after the
+			// slot is observed, so the queued call always waits first.
 			var ctx context.Context
+			expire := func() {}
 			if tc.want == context.DeadlineExceeded {
-				ctx, cancel = context.WithTimeout(t.Context(), time.Second)
+				manual := newManualDeadlineCtx(t.Context())
+				ctx, expire = manual, manual.expire
+				defer manual.cancel()
 			} else {
 				ctx, cancel = context.WithCancel(t.Context())
+				defer cancel()
 			}
-			defer cancel()
 			waiting := make(chan bool, 1)
 			ctx = setupWaitContext{Context: ctx, observeSlot: sync.OnceFunc(func() { waiting <- len(fw.busy) == 1 })}
 			queuedDone := make(chan error, 1)
@@ -2623,6 +2709,8 @@ func TestFileWriteQueuedCalls(t *testing.T) {
 			if tc.want != nil {
 				if tc.want == context.Canceled {
 					cancel()
+				} else {
+					expire()
 				}
 				select {
 				case err := <-queuedDone:

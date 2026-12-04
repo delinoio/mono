@@ -64,35 +64,107 @@ func (c *cleanupPacketConn) SetWriteDeadline(time.Time) error { return nil }
 
 var _ net.PacketConn = (*cleanupPacketConn)(nil)
 
-// newCleanupServer returns a server whose stats logger reports its exit on the
-// returned channel.
-func newCleanupServer() (*Server, <-chan struct{}) {
-	s := New(slog.New(slog.NewJSONHandler(io.Discard, nil)), 2048, 8192)
-	stopped := make(chan struct{})
-	s.statsStopped = func() { close(stopped) }
-	return s, stopped
+// statsGate holds the stats logger at its exit hook until the test releases
+// it, so a test can observe whether Serve joins the helper.
+type statsGate struct {
+	entered     chan struct{}
+	enteredOnce sync.Once
+	release     chan struct{}
+	releaseOnce sync.Once
+	finished    chan struct{}
 }
 
-// assertHelpersStopped checks, right after Serve returned, that the stats
-// logger already exited. Serve must wait for it, so no waiting is allowed here.
-func assertHelpersStopped(t *testing.T, stopped <-chan struct{}) {
+func newStatsGate() *statsGate {
+	return &statsGate{
+		entered:  make(chan struct{}),
+		release:  make(chan struct{}),
+		finished: make(chan struct{}),
+	}
+}
+
+// hook is installed as Server.statsStopped. It reports that the stats logger
+// reached its exit, blocks until open, and then reports that it finished.
+func (g *statsGate) hook() {
+	g.enteredOnce.Do(func() { close(g.entered) })
+	<-g.release
+	close(g.finished)
+}
+
+func (g *statsGate) open() { g.releaseOnce.Do(func() { close(g.release) }) }
+
+// newCleanupServer returns a server without a stats exit hook.
+func newCleanupServer() *Server {
+	return New(slog.New(slog.NewJSONHandler(io.Discard, nil)), 2048, 8192)
+}
+
+// newGatedCleanupServer returns a server whose stats logger blocks at its exit
+// until the returned gate opens. Teardown opens the gate, so a failed test does
+// not leak the helper goroutine.
+func newGatedCleanupServer(t *testing.T) (*Server, *statsGate) {
 	t.Helper()
+	s := newCleanupServer()
+	gate := newStatsGate()
+	s.statsStopped = gate.hook
+	t.Cleanup(gate.open)
+	return s, gate
+}
+
+// assertServeJoinsStatsHelper waits until the stats logger is held at its exit,
+// checks that Serve stays pending while it is held, then opens the gate and
+// returns Serve's result. A Serve that does not join the helper returns while
+// the gate is closed and fails here.
+func assertServeJoinsStatsHelper(t *testing.T, gate *statsGate, done <-chan error) error {
+	t.Helper()
+	const (
+		waitTimeout = 5 * time.Second
+		pendingWait = 100 * time.Millisecond
+	)
 	select {
-	case <-stopped:
-	default:
-		t.Fatal("stats logger still running after Serve returned")
+	case <-gate.entered:
+	case err := <-done:
+		t.Fatalf("Serve returned (%v) before the stats logger reached its exit", err)
+	case <-time.After(waitTimeout):
+		t.Fatal("stats logger did not reach its exit hook")
+	}
+	// Bounded negative check: the helper cannot finish while it is held.
+	select {
+	case err := <-done:
+		t.Fatalf("Serve returned (%v) while the stats logger was still running", err)
+	case <-time.After(pendingWait):
+	}
+	gate.open()
+	select {
+	case err := <-done:
+		select {
+		case <-gate.finished:
+		default:
+			t.Fatal("stats logger did not finish before Serve returned")
+		}
+		return err
+	case <-time.After(waitTimeout):
+		t.Fatal("Serve did not return after the stats logger was released")
+		return nil
 	}
 }
 
 func TestServeReadErrorReleasesResources(t *testing.T) {
 	sentinel := errors.New("socket fault")
 	pc := newCleanupPacketConn(sentinel)
-	s, stopped := newCleanupServer()
+	s, gate := newGatedCleanupServer(t)
 	// The parent context stays active: only the read error ends Serve.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	err := s.Serve(ctx, pc)
+	// Run Serve in a goroutine so a regression that blocks it fails within the
+	// fixture deadline instead of hanging until the package timeout. The deadline
+	// path cancels the parent context so the fake resources are released.
+	done := make(chan error, 1)
+	go func() { done <- s.Serve(ctx, pc) }()
+	t.Cleanup(func() {
+		cancel()
+		pc.releaseRead()
+	})
+	err := assertServeJoinsStatsHelper(t, gate, done)
 	if !errors.Is(err, sentinel) {
 		t.Fatalf("Serve returned %v, want read error %v", err, sentinel)
 	}
@@ -104,7 +176,6 @@ func TestServeReadErrorReleasesResources(t *testing.T) {
 	default:
 		t.Fatal("PacketConn not closed after Serve returned")
 	}
-	assertHelpersStopped(t, stopped)
 	if ctx.Err() != nil {
 		t.Fatal("Serve must not cancel the parent context")
 	}
@@ -115,7 +186,7 @@ func TestServeCancelReleasesBlockedRead(t *testing.T) {
 	pc := newCleanupPacketConn(nil)
 	// Release the read during teardown if Serve failed to close the connection.
 	t.Cleanup(pc.releaseRead)
-	s, stopped := newCleanupServer()
+	s, gate := newGatedCleanupServer(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -128,24 +199,18 @@ func TestServeCancelReleasesBlockedRead(t *testing.T) {
 	}
 
 	cancel()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("Serve after cancellation returned an error: %v", err)
-		}
-	case <-time.After(waitTimeout):
-		t.Fatal("Serve did not return after cancellation with a pending ReadFrom")
+	if err := assertServeJoinsStatsHelper(t, gate, done); err != nil {
+		t.Fatalf("Serve after cancellation returned an error: %v", err)
 	}
 	if got := pc.closes.Load(); got != 1 {
 		t.Fatalf("PacketConn closed %d times, want 1", got)
 	}
-	assertHelpersStopped(t, stopped)
 }
 
 func TestWaitForServeShutdownReportsServeError(t *testing.T) {
 	socketErr := errors.New("socket fault")
 	pc := newCleanupPacketConn(socketErr)
-	s, _ := newCleanupServer()
+	s := newCleanupServer()
 	done := make(chan error, 1)
 	go func() { done <- s.Serve(t.Context(), pc) }()
 
@@ -159,7 +224,7 @@ func TestWaitForServeShutdownClosesBlockedReadOnTimeout(t *testing.T) {
 		const timeout = time.Second
 		pc := newCleanupPacketConn(nil)
 		defer pc.releaseRead()
-		s, _ := newCleanupServer()
+		s := newCleanupServer()
 		done := make(chan error, 1)
 		// Simulate a server that keeps reading after the test is canceled.
 		go func() { done <- s.Serve(context.Background(), pc) }()

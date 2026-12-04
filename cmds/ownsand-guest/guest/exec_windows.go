@@ -128,12 +128,25 @@ const treeRounds = 3
 // command's first instruction, so the job is created at the timeout and
 // finds the tree by parent process ID; a descendant whose parent already
 // exited is no longer linked to the tree and survives. taskkill /T /F
-// remains the fallback when job cleanup fails.
+// remains the fallback when job cleanup fails or leaves a process that it
+// could neither assign to the job nor terminate (see terminateTree).
 func terminate(p *os.Process) {
-	if err := terminateTree(uint32(p.Pid)); err != nil {
-		_ = exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(p.Pid)).Run()
-	}
+	cleanupTree(p.Pid, terminateTree, taskkillTree)
 	_ = p.Kill()
+}
+
+// cleanupTree ends the tree of pid with tree and runs the taskkill fallback
+// when tree reports an error. The functions are parameters so that a test can
+// select the fallback without a native process tree.
+func cleanupTree(pid int, tree func(root uint32) error, taskkill func(pid int)) {
+	if err := tree(uint32(pid)); err != nil {
+		taskkill(pid)
+	}
+}
+
+// taskkillTree ends the tree of pid with taskkill /T /F.
+func taskkillTree(pid int) {
+	_ = exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(pid)).Run()
 }
 
 func kill(p *os.Process) {
@@ -144,26 +157,47 @@ func kill(p *os.Process) {
 // is false; taskkill ends the tree at once.
 func processGroupAlive(*os.Process) bool { return false }
 
-// processExited reports whether cmd.Wait already reaped the direct child,
-// which happens before Wait drains the output pipes that a descendant may
-// still hold. The shared timeout code uses it so that a command whose direct
-// child ended before the deadline is not timed out while the pipes drain.
+// processExited reports whether the direct child has ended, which happens
+// before cmd.Wait drains the output pipes that a descendant may still hold.
+// The shared timeout code uses it so that a command whose direct child ended
+// before the deadline is not timed out, and its exit code is not reported
+// with timed_out set, while Wait finishes.
 //
-// It reads the state of the os.Process handle with signal 0, the way the
-// POSIX build does. On Windows, os.Process.Signal returns
-// syscall.EWINDOWS for any signal except Kill while the process handle is
-// open (the child runs, or it ended and nobody waited yet). After
-// os.Process.Wait it returns syscall.EINVAL, because Wait releases the
-// handle, and os.ErrProcessDone when the process was marked done another
-// way. This depends on that behavior of the Go standard library, which is
-// not documented as an API; TestProcessExited pins the outcomes. Replace
-// the probe with a SYNCHRONIZE handle that the exec code opens right after
-// cmd.Start (WaitForSingleObject with a zero timeout) when a Go release
-// changes these results, or when the standard library documents a public
-// way to ask whether a process was waited.
+// The child can have ended while os.Process still holds an open handle: from
+// the moment the process object becomes signaled until Wait releases the
+// handle. The handle is the only way to tell that apart from a running
+// child, because os.Process.Signal returns syscall.EWINDOWS for any signal
+// except Kill in both states. So processExited borrows the handle through
+// os.Process.WithHandle, which guarantees that the handle refers to this
+// process (no PID reuse) until the callback returns, and polls it with
+// WaitForSingleObject and a zero timeout. Once Wait released the handle,
+// WithHandle returns an error and the process has ended.
+//
+// os.ErrNoHandle means that this os.Process has no handle, which does not
+// happen for a process that cmd.Start created on Windows. The fallback reads
+// the state with signal 0: it returns os.ErrProcessDone or syscall.EINVAL
+// after Wait. That fallback cannot see a child that ended but is not yet
+// waited for, so it is the previous behavior and not a goal.
+// TestProcessExited pins all of these outcomes.
 func processExited(p *os.Process) bool {
-	err := p.Signal(syscall.Signal(0))
-	return errors.Is(err, os.ErrProcessDone) || errors.Is(err, syscall.EINVAL)
+	exited := false
+	err := p.WithHandle(func(handle uintptr) {
+		// An unreadable state counts as running: the timeout then ends the
+		// command as it did before this probe existed.
+		event, waitErr := windows.WaitForSingleObject(windows.Handle(handle), 0)
+		exited = waitErr == nil && event == windows.WAIT_OBJECT_0
+	})
+	switch {
+	case err == nil:
+		return exited
+	case errors.Is(err, os.ErrNoHandle):
+		sigErr := p.Signal(syscall.Signal(0))
+		return errors.Is(sigErr, os.ErrProcessDone) || errors.Is(sigErr, syscall.EINVAL)
+	default:
+		// os.ErrProcessDone, or the unexported error that Wait leaves: Wait
+		// or Release already released the handle.
+		return true
+	}
 }
 
 // exitStatus keeps the full 32-bit exit code; Windows has no signals.
@@ -174,24 +208,90 @@ func exitStatus(state *os.ProcessState) (code int64, signal int32, signaled bool
 	return int64(state.ExitCode()), 0, false
 }
 
-// terminateTree terminates the process root and its descendants.
+// treeOps holds the Win32 calls of terminateTree so that a test can replace
+// them with a double and cover failures that no native command tree causes on
+// demand.
+type treeOps struct {
+	// createJob creates a job with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE.
+	createJob   func() (windows.Handle, error)
+	processTree func(root uint32) ([]uint32, error)
+	// openProcess opens pid with the rights that terminateTree needs: assign,
+	// terminate and wait.
+	openProcess      func(pid uint32) (windows.Handle, error)
+	assignToJob      func(job, process windows.Handle) error
+	terminateProcess func(process windows.Handle) error
+	// processEnded reports whether the process of the handle has exited.
+	processEnded func(process windows.Handle) bool
+	terminateJob func(job windows.Handle) error
+	closeHandle  func(h windows.Handle)
+}
+
+// nativeTreeOps is the production set of calls.
+var nativeTreeOps = treeOps{
+	createJob: func() (windows.Handle, error) {
+		job, err := windows.CreateJobObject(nil, nil)
+		if err != nil {
+			return 0, fmt.Errorf("create job object: %w", err)
+		}
+		info := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
+		info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+		if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
+			uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))); err != nil {
+			_ = windows.CloseHandle(job)
+			return 0, fmt.Errorf("set job limits: %w", err)
+		}
+		return job, nil
+	},
+	processTree: processTree,
+	openProcess: func(pid uint32) (windows.Handle, error) {
+		return windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE|windows.SYNCHRONIZE, false, pid)
+	},
+	assignToJob: windows.AssignProcessToJobObject,
+	terminateProcess: func(process windows.Handle) error {
+		return windows.TerminateProcess(process, 1)
+	},
+	processEnded: func(process windows.Handle) bool {
+		ev, err := windows.WaitForSingleObject(process, 0)
+		return err == nil && ev == windows.WAIT_OBJECT_0
+	},
+	terminateJob: func(job windows.Handle) error {
+		return windows.TerminateJobObject(job, 1)
+	},
+	closeHandle: func(h windows.Handle) { _ = windows.CloseHandle(h) },
+}
+
+// processGone reports whether an OpenProcess error says that no process has
+// the ID anymore. Windows returns ERROR_INVALID_PARAMETER for an ID that no
+// process holds. Any other error (for example ERROR_ACCESS_DENIED) leaves the
+// process in an unknown state.
+func processGone(err error) bool {
+	return errors.Is(err, windows.ERROR_INVALID_PARAMETER) || errors.Is(err, windows.ERROR_NOT_FOUND)
+}
+
+// terminateTree terminates the process root and its descendants. It returns
+// an error when the job cleanup is not complete, so that terminate runs the
+// taskkill fallback: a failure to enumerate the tree, a process that is
+// neither in the job nor terminated nor confirmed gone, and a failure to
+// terminate the job. A process that exited meanwhile is not an error. The walk
+// continues after such a failure, so the other processes and the job are
+// still ended within treeRounds, and the returned error joins all failures,
+// also when terminating the job succeeds.
 func terminateTree(root uint32) error {
-	job, err := windows.CreateJobObject(nil, nil)
+	return terminateTreeWith(nativeTreeOps, root)
+}
+
+func terminateTreeWith(ops treeOps, root uint32) error {
+	job, err := ops.createJob()
 	if err != nil {
-		return fmt.Errorf("create job object: %w", err)
+		return err
 	}
-	defer windows.CloseHandle(job)
-	info := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
-	info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
-		uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))); err != nil {
-		return fmt.Errorf("set job limits: %w", err)
-	}
+	defer ops.closeHandle(job)
+	var unresolved []error
 	assigned := map[uint32]bool{}
 	for range treeRounds {
-		tree, err := processTree(root)
+		tree, err := ops.processTree(root)
 		if err != nil {
-			return err
+			return errors.Join(append(unresolved, err)...)
 		}
 		added := 0
 		for _, pid := range tree {
@@ -199,16 +299,22 @@ func terminateTree(root uint32) error {
 				continue
 			}
 			assigned[pid] = true
-			h, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, pid)
+			h, err := ops.openProcess(pid)
 			if err != nil {
-				// The process exited meanwhile.
+				if !processGone(err) {
+					unresolved = append(unresolved, fmt.Errorf("open process %d: %w", pid, err))
+				}
 				continue
 			}
-			if err := windows.AssignProcessToJobObject(job, h); err != nil {
-				// A process that cannot join the job ends on its own.
-				_ = windows.TerminateProcess(h, 1)
+			if err := ops.assignToJob(job, h); err != nil {
+				// A process that cannot join the job ends on its own. It is
+				// unresolved when the termination fails and the process still
+				// runs.
+				if termErr := ops.terminateProcess(h); termErr != nil && !ops.processEnded(h) {
+					unresolved = append(unresolved, fmt.Errorf("process %d: assign to job: %w; terminate: %w", pid, err, termErr))
+				}
 			}
-			windows.CloseHandle(h)
+			ops.closeHandle(h)
 			added++
 		}
 		if added == 0 {
@@ -216,9 +322,12 @@ func terminateTree(root uint32) error {
 		}
 	}
 	if !assigned[root] {
-		return fmt.Errorf("process %d is not running", root)
+		return errors.Join(append(unresolved, fmt.Errorf("process %d is not running", root))...)
 	}
-	return windows.TerminateJobObject(job, 1)
+	if err := ops.terminateJob(job); err != nil {
+		unresolved = append(unresolved, fmt.Errorf("terminate job: %w", err))
+	}
+	return errors.Join(unresolved...)
 }
 
 // processTree returns root and its descendants by parent process ID. A

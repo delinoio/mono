@@ -31,7 +31,7 @@ import {
   QueryBoundary,
 } from "../components/ui.tsx";
 import { formatTime } from "../format.ts";
-import { type MessageKey, useI18n } from "../i18n.ts";
+import { type MessageKey, useI18n, useLatestTranslate } from "../i18n.ts";
 import { usePushSubscriptions, useSessionSecrets } from "../queries.ts";
 import { secretNameError } from "../session-secret.ts";
 import {
@@ -191,6 +191,16 @@ function SessionSecretsSection() {
                   ? ("secrets.error.valueTooLarge" as const)
                   : undefined,
           };
+          // Add must not overwrite a listed secret: the service creates or
+          // replaces by exact, case-sensitive name, so Replace is the only
+          // path that changes an existing value.
+          if (
+            editing === null &&
+            !nextErrors.name &&
+            secrets.data?.some((s) => s.name === trimmedName)
+          ) {
+            nextErrors.name = "secrets.error.nameExists";
+          }
           setErrors(nextErrors);
           if (nextErrors.name || nextErrors.value) return;
           await set.mutateAsync({ organizationId, name: trimmedName, value });
@@ -252,6 +262,7 @@ function NotificationsSection({
 }) {
   const transport = useTransport();
   const { t, lang } = useI18n();
+  const latestT = useLatestTranslate();
   const queryClient = useQueryClient();
   const [env] = useState(() => pushEnvironment ?? browserPushEnvironment());
   const support = pushSupport(env);
@@ -290,7 +301,7 @@ function NotificationsSection({
         ...keys,
         label: browserLabel(navigator.userAgent).slice(0, 100),
       });
-      toast.success(t("notifications.turnedOn"));
+      toast.success(latestT("notifications.turnedOn"));
     } catch (e) {
       if (e instanceof PushOptInError) {
         setOptInMessage(PUSH_OPT_IN_MESSAGES[e.failure]);

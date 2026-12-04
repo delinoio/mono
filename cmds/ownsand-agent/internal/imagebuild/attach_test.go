@@ -157,9 +157,29 @@ type fakeHdiutil struct {
 	attachOut  string
 	attachErr  error
 	detachErrs []error
-	calls      [][]string
-	ctxErrs    []error // ctx.Err() of each call when the call starts
-	deadlines  []time.Time
+	// disk is the staged image that the inventory lists; the info call reports
+	// it on the attached whole disk unless infos supplies the next answer.
+	disk      string
+	infos     []fakeInfo
+	calls     [][]string
+	ctxErrs   []error // ctx.Err() of each call when the call starts
+	deadlines []time.Time
+}
+
+// fakeInfo is one scripted answer of `hdiutil info -plist`.
+type fakeInfo struct {
+	out string
+	err error
+}
+
+// stagedDisk creates an empty staged disk file, which the inventory lookup inspects.
+func stagedDisk(t *testing.T) string {
+	t.Helper()
+	disk := filepath.Join(t.TempDir(), images.MacOSDisk)
+	if err := os.WriteFile(disk, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return disk
 }
 
 func (f *fakeHdiutil) run(ctx context.Context, name string, args ...string) ([]byte, error) {
@@ -170,12 +190,30 @@ func (f *fakeHdiutil) run(ctx context.Context, name string, args ...string) ([]b
 	if args[0] == "attach" {
 		return []byte(f.attachOut), f.attachErr
 	}
+	if args[0] == "info" {
+		if len(f.infos) > 0 {
+			next := f.infos[0]
+			f.infos = f.infos[1:]
+			return []byte(next.out), next.err
+		}
+		whole, _ := attachedWholeDisk([]byte(f.attachOut))
+		return []byte(diskInfoPlist(f.disk, "/dev/"+whole)), nil
+	}
 	if len(f.detachErrs) > 0 {
 		err := f.detachErrs[0]
 		f.detachErrs = f.detachErrs[1:]
 		return nil, err
 	}
 	return nil, nil
+}
+
+// commands lists the host tool calls after the attach, as hdiutil arguments.
+func (f *fakeHdiutil) commands() [][]string {
+	var out [][]string
+	for _, c := range f.calls[1:] {
+		out = append(out, c[1:])
+	}
+	return out
 }
 
 func (f *fakeHdiutil) detaches() [][]string {
@@ -228,9 +266,10 @@ func TestWithAttachedDiskDetachesAfterUse(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := &fakeHdiutil{attachOut: tc.out, detachErrs: tc.detachErrs}
+			disk := stagedDisk(t)
+			f := &fakeHdiutil{attachOut: tc.out, detachErrs: tc.detachErrs, disk: disk}
 			used := ""
-			err := withAttachedDisk(context.Background(), f.run, "/build/disk.img", discardLogger(), func(whole string) error {
+			err := withAttachedDisk(context.Background(), f.run, disk, discardLogger(), func(whole string) error {
 				used = whole
 				return tc.use
 			})
@@ -249,7 +288,7 @@ func TestWithAttachedDiskDetachesAfterUse(t *testing.T) {
 			if len(f.calls) == 0 {
 				t.Fatal("missing attach call")
 			}
-			wantAttach := []string{"/usr/bin/hdiutil", "attach", "-imagekey", "diskimage-class=CRawDiskImage", "-nomount", "-plist", "/build/disk.img"}
+			wantAttach := []string{"/usr/bin/hdiutil", "attach", "-imagekey", "diskimage-class=CRawDiskImage", "-nomount", "-plist", disk}
 			if got := f.calls[0]; !reflect.DeepEqual(got, wantAttach) {
 				t.Fatalf("attach call = %q, want %q", got, wantAttach)
 			}
@@ -577,8 +616,9 @@ func TestWithAttachedDiskRecoversInterruptedAttach(t *testing.T) {
 // bounded.
 func TestWithAttachedDiskDetachesAfterCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	f := &fakeHdiutil{attachOut: attachPlist}
-	err := withAttachedDisk(ctx, f.run, "/build/disk.img", discardLogger(), func(string) error {
+	disk := stagedDisk(t)
+	f := &fakeHdiutil{attachOut: attachPlist, disk: disk}
+	err := withAttachedDisk(ctx, f.run, disk, discardLogger(), func(string) error {
 		cancel()
 		return ctx.Err()
 	})
@@ -587,6 +627,12 @@ func TestWithAttachedDiskDetachesAfterCancel(t *testing.T) {
 	}
 	if got := f.detaches(); len(got) != 1 {
 		t.Fatalf("detach calls = %v", got)
+	}
+	// The ownership lookup and the detach each run on their own live bounded context.
+	for _, call := range []int{len(f.calls) - 2, len(f.calls) - 1} {
+		if f.ctxErrs[call] != nil {
+			t.Fatalf("%v ran on a canceled context: %v", f.calls[call], f.ctxErrs[call])
+		}
 	}
 	last := len(f.calls) - 1
 	if f.ctxErrs[last] != nil {
@@ -614,7 +660,8 @@ func TestDataVolumeUnmountBeforeDetach(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
-				f := &fakeHdiutil{attachOut: attachPlist}
+				disk := stagedDisk(t)
+				f := &fakeHdiutil{attachOut: attachPlist, disk: disk}
 				if tc.failDetach {
 					f.detachErrs = []error{errors.New("resource busy")}
 				}
@@ -642,7 +689,7 @@ func TestDataVolumeUnmountBeforeDetach(t *testing.T) {
 					return nil, nil
 				}
 				provisionErr := errors.New("enable ownership: context canceled")
-				err := withAttachedDisk(ctx, run, "/build/disk.img", discardLogger(), func(string) error {
+				err := withAttachedDisk(ctx, run, disk, discardLogger(), func(string) error {
 					return withMountedDataVolume(ctx, run, data, mnt, func() error {
 						if tc.cancelBuild {
 							cancel()
@@ -663,15 +710,110 @@ func TestDataVolumeUnmountBeforeDetach(t *testing.T) {
 				want := [][]string{
 					{diskutilPath, "mount", "-mountPoint", mnt, data},
 					{diskutilPath, "unmount", data},
+					{hdiutilPath, "info", "-plist"},
 					{hdiutilPath, "detach", "/dev/disk4"},
 				}
 				if tc.failDetach {
-					want = append(want, []string{hdiutilPath, "detach", "-force", "/dev/disk4"})
+					want = append(want, []string{hdiutilPath, "info", "-plist"}, []string{hdiutilPath, "detach", "-force", "/dev/disk4"})
 				}
 				if got := f.calls[1:]; !reflect.DeepEqual(got, want) {
 					t.Fatalf("calls after attach = %v, want %v", got, want)
 				}
 			})
 		})
+	}
+}
+
+// TestWithAttachedDiskChecksOwnershipBeforeEachDetach covers the cleanup after
+// a successful attach: a fresh inventory lookup precedes the normal detach and
+// the forced detach, and only a unique association with the original whole
+// disk permits the command.
+func TestWithAttachedDiskChecksOwnershipBeforeEachDetach(t *testing.T) {
+	t.Parallel()
+	disk := stagedDisk(t)
+	otherDisk := stagedDisk(t)
+	match := diskInfoPlist(disk, "/dev/disk4")
+	absent := diskInfoPlist(otherDisk, "/dev/disk9")
+	otherDevice := diskInfoPlist(disk, "/dev/disk5")
+	sharedDevice := diskInfoPlistEntries(diskInfoPlistEntry(disk, "/dev/disk4"), diskInfoPlistEntry(otherDisk, "/dev/disk4s1"))
+	lookupFailure := errors.New("info failed")
+	busy := errors.New("resource busy")
+	useErr := errors.New("provisioning failed")
+	info := []string{"info", "-plist"}
+	detach := []string{"detach", "/dev/disk4"}
+	force := []string{"detach", "-force", "/dev/disk4"}
+
+	for _, tc := range []struct {
+		name       string
+		infos      []fakeInfo
+		detachErrs []error
+		wantCalls  [][]string
+		wantUnconf string // empty means cleanup must finish without error
+	}{
+		{name: "normal check matches", infos: []fakeInfo{{out: match}}, wantCalls: [][]string{info, detach}},
+		{name: "normal check finds the image absent", infos: []fakeInfo{{out: absent}}, wantCalls: [][]string{info}},
+		{name: "normal check finds an empty inventory", infos: []fakeInfo{{out: "<plist><dict><key>images</key><array/></dict></plist>"}}, wantCalls: [][]string{info}},
+		{name: "normal check finds another device", infos: []fakeInfo{{out: otherDevice}}, wantCalls: [][]string{info}, wantUnconf: "associates the staged image with disk5"},
+		{name: "normal check finds the device shared with another image", infos: []fakeInfo{{out: sharedDevice}}, wantCalls: [][]string{info}, wantUnconf: "another image"},
+		{name: "normal check lookup fails", infos: []fakeInfo{{err: lookupFailure}}, wantCalls: [][]string{info}, wantUnconf: "info failed"},
+		{name: "normal check reads an incomplete inventory", infos: []fakeInfo{{out: strings.TrimSuffix(match, "</plist>")}}, wantCalls: [][]string{info}, wantUnconf: "read the attached disk inventory"},
+		{
+			name: "forced check matches", infos: []fakeInfo{{out: match}, {out: match}}, detachErrs: []error{busy},
+			wantCalls: [][]string{info, detach, info, force},
+		},
+		{
+			name: "forced check finds the image absent", infos: []fakeInfo{{out: match}, {out: absent}}, detachErrs: []error{busy},
+			wantCalls: [][]string{info, detach, info},
+		},
+		{
+			name: "forced check finds another device", infos: []fakeInfo{{out: match}, {out: otherDevice}}, detachErrs: []error{busy},
+			wantCalls: [][]string{info, detach, info}, wantUnconf: "resource busy",
+		},
+		{
+			name: "forced check lookup fails", infos: []fakeInfo{{out: match}, {err: lookupFailure}}, detachErrs: []error{busy},
+			wantCalls: [][]string{info, detach, info}, wantUnconf: "info failed",
+		},
+	} {
+		for _, provisioningFails := range []bool{false, true} {
+			name := tc.name
+			if provisioningFails {
+				name += " after a provisioning error"
+			}
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				f := &fakeHdiutil{attachOut: attachPlist, disk: disk, infos: tc.infos, detachErrs: tc.detachErrs}
+				err := withAttachedDisk(context.Background(), f.run, disk, discardLogger(), func(string) error {
+					if provisioningFails {
+						return useErr
+					}
+					return nil
+				})
+				if got := f.commands(); !reflect.DeepEqual(got, tc.wantCalls) {
+					t.Fatalf("commands after the attach = %v, want %v", got, tc.wantCalls)
+				}
+				for i, call := range f.calls[1:] {
+					deadline := f.deadlines[i+1]
+					timeout := detachTimeout
+					if call[1] == "info" {
+						timeout = attachmentInfoTimeout
+					}
+					if f.ctxErrs[i+1] != nil || deadline.IsZero() || time.Until(deadline) > timeout {
+						t.Fatalf("%v used an unbounded or canceled context (deadline %v, error %v)", call, deadline, f.ctxErrs[i+1])
+					}
+				}
+				if errors.Is(err, useErr) != provisioningFails {
+					t.Fatalf("error = %v, want the provisioning error = %v", err, provisioningFails)
+				}
+				if tc.wantUnconf == "" {
+					if errors.Is(err, errDiskDetachUnconfirmed) || (!provisioningFails && err != nil) {
+						t.Fatalf("cleanup error = %v, want none beyond the provisioning error", err)
+					}
+					return
+				}
+				if !errors.Is(err, errDiskDetachUnconfirmed) || !strings.Contains(err.Error(), tc.wantUnconf) {
+					t.Fatalf("error = %v, want unconfirmed detach containing %q", err, tc.wantUnconf)
+				}
+			})
+		}
 	}
 }

@@ -133,7 +133,7 @@ func TestInstallationWebhookWaitsForFirstLink(t *testing.T) {
 
 func TestInstallationWebhookIgnoresStaleSuspension(t *testing.T) {
 	t.Parallel()
-	w := newGHWorld(t, worldOpts{})
+	w := newGHWorld(t, worldOpts{manualRedelivery: true})
 	inst := w.link(t, 501, "acme")
 
 	// Record the old deliveries before the provider renames the organization.
@@ -173,6 +173,9 @@ func TestInstallationWebhookIgnoresStaleSuspension(t *testing.T) {
 		return suspend && unsuspend
 	})
 	checkActiveLink()
+	if got := w.gh.Calls("redeliver_hook_delivery"); got != 2 {
+		t.Fatalf("redelivery calls = %d, want 2", got)
+	}
 	groups, err := w.env.User(w.org.Admin).GitHub.ListGitHubRunnerGroups(t.Context(), connect.NewRequest(&sandrunv1.ListGitHubRunnerGroupsRequest{
 		OrganizationId: w.org.ID, InstallationId: inst.GetInstallationId(),
 	}))

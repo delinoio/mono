@@ -574,6 +574,15 @@ func (l *Layer) removeIdleRunner(ctx context.Context, inst *Installation, orgID,
 			if reason == sandrunv1.RunnerEndReason_RUNNER_END_REASON_SURPLUS && (current == nil || !current.Active()) {
 				return nil
 			}
+			if reason == sandrunv1.RunnerEndReason_RUNNER_END_REASON_WARM_RECLAIMED {
+				// The dispatcher chose this runner from a snapshot taken
+				// before its provider calls. Queued demand can have arrived
+				// since, so decide on the current demand.
+				needed, err := l.warmRunnerCoversDemand(ctx, tx, current, orgID, runnerID)
+				if err != nil || needed {
+					return err
+				}
+			}
 			reg, idle, err := l.idleRunnerRegistration(ctx, tx, orgID, runnerID, lockUpdate, rename)
 			if err != nil || !idle {
 				return err
@@ -651,6 +660,48 @@ func (l *Layer) removeIdleRunner(ctx context.Context, inst *Installation, orgID,
 		}
 	}
 	return false, nil
+}
+
+// warmRunnerCoversDemand reports whether the idle runner is needed for the
+// queued requests of its own pool (profile and pool key). It takes the
+// profile and pool locks that request insertion takes, so no matching
+// request can be inserted until tx ends. The runner is needed when the idle
+// runners of the pool (this one included, runners with a surplus claim
+// excluded) do not outnumber the queued requests. A runner that is gone or
+// not idle is not needed here: the caller's idle check decides on it.
+func (l *Layer) warmRunnerCoversDemand(ctx context.Context, tx pgx.Tx, inst *Installation, orgID, runnerID string) (bool, error) {
+	var profileID, pool string
+	err := tx.QueryRow(ctx, `SELECT runner_profile_id::text, coalesce(pool_key, '')
+		FROM runners WHERE organization_id = $1 AND runner_id = $2`, orgID, runnerID).Scan(&profileID, &pool)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	// Take the profile lock before the pool lock and the runner lock, as
+	// request insertion and surplus claims do.
+	if err := profile.LockShare(ctx, tx, orgID, profileID); err != nil {
+		if connect.CodeOf(err) == connect.CodeNotFound {
+			return false, nil
+		}
+		return false, err
+	}
+	if inst != nil {
+		if err := lockSurplusPool(ctx, tx, inst.ID, profileID); err != nil {
+			return false, err
+		}
+	}
+	var spare int
+	err = tx.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM runners r
+			WHERE r.organization_id = $1 AND r.runner_profile_id = $2 AND r.pool_key = $3
+			  AND r.request_id IS NULL AND r.state = ANY($4)
+			  AND NOT EXISTS (SELECT FROM github_surplus_checks WHERE claimed_runner_id = r.runner_id))
+		- (SELECT count(*) FROM requests
+			WHERE organization_id = $1 AND runner_profile_id = $2 AND pool_key = $3 AND state = $5)`,
+		orgID, profileID, pool, surplusIdleStates, int16(sandrunv1.RequestState_REQUEST_STATE_QUEUED)).Scan(&spare)
+	return spare <= 0, err
 }
 
 // idleRunnerRegistration rechecks a rename candidate using the current profile
@@ -833,7 +884,9 @@ func (l *Layer) installationEvent(ctx context.Context, tx pgx.Tx, body []byte, o
 	}
 	o.after = append(o.after, func(ctx context.Context) {
 		for _, id := range deleted {
-			l.engine.DeleteSandboxOf(ctx, org, id)
+			// The installation webhook is request-scoped; the deletion must
+			// outlive it.
+			l.engine.DeleteSandboxOf(context.WithoutCancel(ctx), org, id)
 		}
 		l.svc.WorkChanged(org)
 	})

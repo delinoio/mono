@@ -58,6 +58,20 @@ func TestDelayedDeleteEventIsDeliveredAfterALaterCommit(t *testing.T) {
 		Limits: &ownsandv1.DeviceLimits{VcpuCount: 6, MemoryMib: 8192, DiskGib: 100, VcpuOvercommitPercent: 200}})); err != nil {
 		t.Fatal(err)
 	}
+	// The limits event has committed. Read its delivery ID and wait until the
+	// lease holder has processed it. A configuration with 6 vCPU alone is not
+	// enough: a still-pending setup event reads the new stored limits and can
+	// send that configuration before the later event is processed.
+	lookupCtx, cancelLookup := context.WithTimeout(ctx, 10*time.Second)
+	limitsEventID, err := events.LatestID(lookupCtx, env.DB.Pool)
+	cancelLookup()
+	if err != nil {
+		t.Fatalf("read limits event delivery ID: %v", err)
+	}
+	testenv.Eventually(t, "limits event processing", func() bool {
+		cursor, ok := env.App.Control.ProcessedCursor()
+		return ok && cursor >= limitsEventID
+	})
 	agent2.WaitFor("new configuration", func(e *ownsandv1.AgentEnvelope) bool { return e.GetConfiguration().GetLimits().GetVcpuCount() == 6 })
 
 	if err := tx.Commit(ctx); err != nil {

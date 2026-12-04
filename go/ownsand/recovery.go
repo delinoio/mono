@@ -40,6 +40,9 @@ type timing struct {
 	// It is nil in production, which bounds the attempt with
 	// writeAttemptDeadline and errAttemptDeadline as its cause. A test sets
 	// it to end the attempt at a chosen moment instead of by wall-clock time.
+	// A relay attempt still compares the acknowledgement with the monotonic
+	// deadline writeAttemptDeadline from the start of the attempt, whatever
+	// context the seam returns.
 	attemptContext func(parent context.Context) (context.Context, context.CancelFunc)
 	// backoffMin and backoffMax bound the retry back-off.
 	backoffMin time.Duration
@@ -221,25 +224,38 @@ func recoveryDeadlineError(last error) error {
 	return fmt.Errorf("%w: last failure: %w", errRecoveryDeadline, last)
 }
 
-// streamBudget returns the time that a relay stream attempt may wait for the
-// agent to accept it. It returns zero when the attempt is not part of a
-// recovery, so only the byte-idle limit applies. When the window has ended,
-// it returns a negative duration.
-func (r *recovery) streamBudget() time.Duration {
-	if !r.inRecovery() {
-		return 0
+// streamCutoff returns the absolute instant at which the recovery window
+// ends, for a relay stream attempt that may wait for the agent to accept it.
+// The caller arms its timer from this instant when it starts the attempt, so
+// time spent before the timer exists (for example a grant renewal) shortens
+// the wait and never extends the attempt past the window. It returns a zero
+// cutoff when the attempt is not part of a recovery, so only the byte-idle
+// limit applies. It reports expired when the window has ended, and no
+// attempt may start then.
+func (r *recovery) streamCutoff() (cutoff time.Time, expired bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.active {
+		return time.Time{}, false
 	}
-	left := r.remaining()
-	if left == 0 {
-		// An exhausted budget must not read as "no budget".
-		return -1
+	now := time.Now()
+	used := r.used
+	if !r.paused {
+		used += now.Sub(r.running)
 	}
-	return left
+	left := r.window - used
+	if left <= 0 {
+		return time.Time{}, true
+	}
+	return now.Add(left), false
 }
 
 // backoff waits before the next attempt: at least minDelay, with an
 // exponential back-off. It returns the last failure when the window ends
-// first, or the context error.
+// first, or the context error. The caller's context has precedence: when it
+// has ended at the instant the window ends, the context error is returned
+// and not the last failure, also when the timer and the cancellation are
+// ready at the same time.
 func (r *recovery) backoff(ctx context.Context, t timing, minDelay time.Duration) error {
 	r.mu.Lock()
 	n := r.attempts
@@ -253,11 +269,15 @@ func (r *recovery) backoff(ctx context.Context, t timing, minDelay time.Duration
 	delay = max(delay, minDelay)
 	left := r.remaining()
 	if left <= 0 {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		return lastErr
 	}
 	if delay >= left {
 		// Waiting the full delay would pass the window. Wait it out and
 		// end with the last error, so the operation ends within the window.
+		// sleep reports a context that ended together with the timer.
 		if err := sleep(ctx, left); err != nil {
 			return err
 		}
@@ -277,6 +297,9 @@ func (r *recovery) err() error {
 	return r.lastErr
 }
 
+// sleep waits for d or for the end of ctx. When the timer fires at the same
+// time as the cancellation, select picks either case at random, so sleep
+// checks ctx again and the caller's error always wins.
 func sleep(ctx context.Context, d time.Duration) error {
 	if d <= 0 {
 		return ctx.Err()
@@ -287,6 +310,6 @@ func sleep(ctx context.Context, d time.Duration) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-t.C:
-		return nil
+		return ctx.Err()
 	}
 }

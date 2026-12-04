@@ -225,19 +225,29 @@ func FromEnv(lookup Lookup) (Config, error) {
 		v, _ := lookup(name)
 		return strings.TrimSpace(v)
 	}
-	stateDir, _ := lookup(EnvStateDir)
-	if strings.TrimSpace(stateDir) == "" {
+	// getPath keeps a nonblank path byte for byte, because leading and
+	// trailing spaces can be part of a real file name. A blank value
+	// means the setting is unset.
+	getPath := func(name string) string {
+		v, _ := lookup(name)
+		if strings.TrimSpace(v) == "" {
+			return ""
+		}
+		return v
+	}
+	stateDir := getPath(EnvStateDir)
+	if stateDir == "" {
 		stateDir = DefaultStateDir()
 	}
 	cfg := Config{
 		StateDir:           stateDir,
 		APIURLOverride:     get(EnvAPIURL),
-		GuestBinary:        get(EnvGuestBinary),
+		GuestBinary:        getPath(EnvGuestBinary),
 		ReleaseManifestURL: get(EnvReleaseManifestURL),
 		Runtime:            DefaultRuntime(),
-		FirecrackerBinary:  get(EnvFirecrackerBinary),
-		LinuxKernel:        get(EnvLinuxKernel),
-		LinuxRootfs:        get(EnvLinuxRootfs),
+		FirecrackerBinary:  getPath(EnvFirecrackerBinary),
+		LinuxKernel:        getPath(EnvLinuxKernel),
+		LinuxRootfs:        getPath(EnvLinuxRootfs),
 	}
 	if cfg.ReleaseManifestURL == "" {
 		cfg.ReleaseManifestURL = DefaultReleaseManifestURL

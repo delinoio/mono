@@ -8,6 +8,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -48,14 +49,37 @@ var corsExposedHeaders = []string{
 // corsMaxAge is how long a browser may cache a preflight answer.
 const corsMaxAge = 2 * time.Hour
 
-// NewHandler returns the root HTTP handler.
-func NewHandler(opts Options) http.Handler {
+// NewMux returns a mux that holds only the built-in routes (`GET /healthz`).
+// Mount the extension routes with Handle so that a reserved or conflicting
+// pattern is an error and not a panic.
+func NewMux() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
 	})
+	return mux
+}
+
+// Handle registers a handler on mux. It returns an error, and leaves mux
+// unchanged, when the pattern is invalid or conflicts with a pattern that mux
+// already holds. http.ServeMux reports both by panic; Handle recovers it.
+func Handle(mux *http.ServeMux, pattern string, h http.Handler) (err error) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			err = fmt.Errorf("server: route %q cannot be registered: %v", pattern, rec)
+		}
+	}()
+	mux.Handle(pattern, h)
+	return nil
+}
+
+// NewHandler returns the root HTTP handler. It panics when a mount pattern is
+// invalid or conflicts; validate the mounts with Handle first when they come
+// from outside this package.
+func NewHandler(opts Options) http.Handler {
+	mux := NewMux()
 	for _, m := range opts.Mounts {
 		mux.Handle(m.Path, m.Handler)
 	}
@@ -70,6 +94,9 @@ func cors(origins []string, next http.Handler) http.Handler {
 	exposeHeaders := strings.Join(corsExposedHeaders, ", ")
 	maxAge := strconv.Itoa(int(corsMaxAge / time.Second))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The response depends on Origin for every request, so caches must key on it
+		// even when this request gets no CORS headers. Add keeps handler Vary tokens.
+		w.Header().Add("Vary", "Origin")
 		origin := r.Header.Get("Origin")
 		if origin == "" || !slices.Contains(origins, origin) {
 			if r.Method == http.MethodOptions && origin != "" {
@@ -80,7 +107,6 @@ func cors(origins []string, next http.Handler) http.Handler {
 			return
 		}
 		h := w.Header()
-		h.Add("Vary", "Origin")
 		h.Set("Access-Control-Allow-Origin", origin)
 		h.Set("Access-Control-Expose-Headers", exposeHeaders)
 		if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {

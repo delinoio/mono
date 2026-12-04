@@ -284,6 +284,19 @@ func TestSyncGuestClock(t *testing.T) {
 			t.Fatal("syncGuestClock = nil, want an error after the guest exit")
 		}
 	})
+	t.Run("native exit during the clock call fails the create while the forwarded exit is open", func(t *testing.T) {
+		sys := &system{systemExit: newSystemExit("vm-id", nil)}
+		v := &vm{exited: make(chan struct{}), sys: sys}
+		err := syncGuestClock(t.Context(), v, func(context.Context, *vm) { sys.markExited() })
+		if err == nil {
+			t.Fatal("syncGuestClock = nil, want an error after the native exit")
+		}
+		select {
+		case <-v.exited:
+			t.Fatal("the forwarded exit channel closed; the case must keep it open")
+		default:
+		}
+	})
 }
 
 // holdBuildLock simulates an `ownsand-agent image build` whose install is in

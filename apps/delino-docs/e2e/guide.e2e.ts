@@ -3,6 +3,7 @@ import { rejects, throws } from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { describe, test, type WebFixtures } from "@e2e-dev/web";
 import { expect } from "e2e";
+import { pressSearchShortcut } from "./search-shortcut.ts";
 
 // An sRGB color with 0..255 channels and a 0..1 alpha.
 type Rgba = { r: number; g: number; b: number; a: number };
@@ -115,6 +116,68 @@ describe("Guide sidebar keyboard navigation", () => {
     await expect(browser.locator(backdrop)).not.toBeVisible();
     await expect.poll(bodyOverflow).toBe("");
   });
+
+  test("keeps the drawer and its scroll lock when the header screen closes above it", async ({
+    app,
+    browser,
+  }) => {
+    await browser.setViewport({ width: 375, height: 400 });
+    await app.open("/guide/introduction");
+    await browser.locator(".rp-sidebar-menu__left").click();
+    await expect(browser.locator(openSidebar)).toBeVisible();
+    const bodyOverflow = () =>
+      browser.evaluate(() => document.body.style.overflow);
+    await expect.poll(bodyOverflow).toBe("hidden");
+
+    // Open the compact header screen over the drawer with the keyboard.
+    const headerTrigger = browser.locator("button.rp-nav-hamburger__sm");
+    await browser.evaluate(() => {
+      document
+        .querySelector<HTMLButtonElement>("button.rp-nav-hamburger__sm")
+        ?.focus();
+      return null;
+    });
+    await expect(headerTrigger).toBeFocused();
+    await browser.keyboard.press("Enter");
+    await expect(headerTrigger).toHaveAttribute("aria-expanded", "true");
+
+    await browser.keyboard.press("Escape");
+    await expect(headerTrigger).toHaveAttribute("aria-expanded", "false");
+    await expect(headerTrigger).toBeFocused();
+    await expect(browser.locator(openSidebar)).toBeVisible();
+    await expect(browser.locator(backdrop)).toBeVisible();
+    await expect.poll(bodyOverflow).toBe("hidden");
+
+    await browser.keyboard.press("Escape");
+    await expect(browser.locator(openSidebar)).not.toBeVisible();
+    await expect.poll(bodyOverflow).toBe("");
+  });
+
+  for (const width of [375, 768]) {
+    test(`Escape from a drawer link focuses Menu at ${width}px`, async ({
+      app,
+      browser,
+    }) => {
+      await browser.setViewport({ width, height: 800 });
+      await app.open("/guide/introduction");
+
+      const menu = browser.locator(".rp-sidebar-menu__left");
+      await menu.click();
+      await expect(browser.locator(openSidebar)).toBeVisible();
+      await browser.keyboard.press("Tab");
+      await expect(browser.locator(`${sidebar} a:focus`)).toBeVisible();
+      const bodyOverflow = () =>
+        browser.evaluate(() => document.body.style.overflow);
+      await expect.poll(bodyOverflow).toBe("hidden");
+
+      await browser.keyboard.press("Escape");
+
+      await expect(browser.locator(openSidebar)).not.toBeVisible();
+      await expect(menu).toBeFocused();
+      await expect(browser.locator(sidebar)).toHaveAttribute("inert", "");
+      await expect.poll(bodyOverflow).toBe("");
+    });
+  }
 
   test("leaves an already handled Escape to the active disclosure", async ({
     app,
@@ -488,6 +551,81 @@ describe("languages", () => {
       browser.locator(".rp-home-hero__action.rp-button--alt"),
     ).toHaveAttribute("href", "https://delino.io/ko/");
   });
+
+  // The raw query contains an encoded `?`, `#` and `%` and a URL value with
+  // `//`. A literal `%` is left out because the Rspress router throws on it
+  // when it navigates, outside the language menu. Switching language rewrites
+  // only the pathname, so the query must reach the destination byte for byte.
+  const rawQuery = "?q=a%3Fb%23c&next=https%3A%2F%2Fx.test%2F%2Fa&p=100%25";
+
+  for (const { width, label } of [
+    { width: 375, label: "small" },
+    { width: 1024, label: "medium" },
+    { width: 1440, label: "desktop" },
+  ]) {
+    test(`keeps the raw query when switching language in the ${label} layout`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const errors: string[] = [];
+      await browser.setViewport({ width, height: 900 });
+      await app.open(`/ko/guide/introduction${rawQuery}`);
+      await browser.evaluate(() => {
+        window.addEventListener("error", (event) => {
+          (window as unknown as { __langErrors: string[] }).__langErrors ??= [];
+          (window as unknown as { __langErrors: string[] }).__langErrors.push(
+            event.message,
+          );
+        });
+        return null;
+      });
+
+      const languages = screen.getByRole("button", "한국어 · 언어", {
+        exact: true,
+      });
+      const english = screen.getByRole("link", "English", { exact: true });
+      if (width < 1281) {
+        await screen.getByRole("button", "탐색 메뉴", { exact: true }).click();
+      }
+      await languages.click();
+      await expect(english).toBeVisible();
+      await expect(english).toHaveAttribute(
+        "href",
+        `/guide/introduction${rawQuery}`,
+      );
+      await english.click();
+
+      await expect(browser.locator("html")).toHaveAttribute("lang", "en");
+      expect(
+        await browser.evaluate(
+          () => window.location.pathname + window.location.search,
+        ),
+      ).toBe(`/guide/introduction${rawQuery}`);
+      errors.push(
+        ...(await browser.evaluate(
+          () =>
+            (window as unknown as { __langErrors?: string[] }).__langErrors ??
+            [],
+        )),
+      );
+      expect(errors).toEqual([]);
+    });
+  }
+
+  test("drops the query and falls back to the target locale home on a missing page", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 1440, height: 900 });
+    await app.open(`/ko/this-route-does-not-exist${rawQuery}`);
+
+    await screen.getByRole("button", "한국어 · 언어", { exact: true }).click();
+    await expect(
+      screen.getByRole("link", "English", { exact: true }),
+    ).toHaveAttribute("href", "/");
+  });
 });
 
 describe("localized header navigation", () => {
@@ -555,27 +693,85 @@ describe("small navigation screen", () => {
     const panel = browser.locator(".rp-nav-screen--open");
     await expect(trigger).toBeVisible();
     await browser.evaluate(() => {
-      const listeners = new Set<EventListenerOrEventListenerObject>();
-      const add = window.addEventListener.bind(window);
-      const remove = window.removeEventListener.bind(window);
-      window.addEventListener = (
-        type: string,
-        listener: EventListenerOrEventListenerObject,
-        options?: boolean | AddEventListenerOptions,
-      ) => {
-        if (type === "resize") listeners.add(listener);
-        add(type, listener, options);
+      // Native removal matches the callback and the effective capture flag, so
+      // the spy keys entries the same way (boolean or options.capture; default false).
+      const isCapture = (options?: boolean | EventListenerOptions) =>
+        typeof options === "boolean" ? options : options?.capture === true;
+      const track = (target: EventTarget) => {
+        const entries = new Map<
+          EventListenerOrEventListenerObject,
+          Set<boolean>
+        >();
+        const add = target.addEventListener.bind(target);
+        const remove = target.removeEventListener.bind(target);
+        target.addEventListener = (
+          type: string,
+          listener: EventListenerOrEventListenerObject | null,
+          options?: boolean | AddEventListenerOptions,
+        ) => {
+          if (type === "resize" && listener) {
+            const captures = entries.get(listener) ?? new Set<boolean>();
+            captures.add(isCapture(options));
+            entries.set(listener, captures);
+          }
+          add(type, listener, options);
+        };
+        target.removeEventListener = (
+          type: string,
+          listener: EventListenerOrEventListenerObject | null,
+          options?: boolean | EventListenerOptions,
+        ) => {
+          if (type === "resize" && listener) {
+            const captures = entries.get(listener);
+            captures?.delete(isCapture(options));
+            if (captures?.size === 0) entries.delete(listener);
+          }
+          remove(type, listener, options);
+        };
+        return () => {
+          let count = 0;
+          for (const captures of entries.values()) count += captures.size;
+          return count;
+        };
       };
-      window.removeEventListener = (
-        type: string,
-        listener: EventListenerOrEventListenerObject,
-        options?: boolean | EventListenerOptions,
-      ) => {
-        if (type === "resize") listeners.delete(listener);
-        remove(type, listener, options);
+
+      // Self-check on a detached target: a removal with the wrong capture flag
+      // must leave the entry tracked, and a matching removal must delete it.
+      const probe = new EventTarget();
+      const probeCount = track(probe);
+      const probeListener = () => {};
+      const expectCount = (expected: number, step: string) => {
+        if (probeCount() !== expected) {
+          throw new Error(
+            `Listener tracker self-check failed at ${step}: expected ${expected}, got ${probeCount()}`,
+          );
+        }
       };
+      probe.addEventListener("resize", probeListener, true);
+      expectCount(1, "register with capture true");
+      probe.removeEventListener("resize", probeListener);
+      expectCount(1, "remove with default capture");
+      probe.removeEventListener("resize", probeListener, false);
+      expectCount(1, "remove with boolean false");
+      probe.removeEventListener("resize", probeListener, { capture: false });
+      expectCount(1, "remove with object capture false");
+      probe.removeEventListener("resize", probeListener, true);
+      expectCount(0, "remove with matching boolean capture");
+      probe.addEventListener("resize", probeListener, { capture: true });
+      expectCount(1, "register with object capture true");
+      probe.removeEventListener("resize", probeListener, { capture: true });
+      expectCount(0, "remove with matching object capture");
+      probe.addEventListener("resize", probeListener);
+      probe.addEventListener("resize", probeListener, true);
+      expectCount(2, "register default and capture entries");
+      probe.removeEventListener("resize", probeListener);
+      expectCount(1, "remove only the default entry");
+      probe.removeEventListener("resize", probeListener, { capture: true });
+      expectCount(0, "remove the remaining capture entry");
+
+      const count = track(window);
       Object.defineProperty(window, "navResizeListenerCount", {
-        get: () => listeners.size,
+        get: count,
       });
       return null;
     });
@@ -608,6 +804,100 @@ describe("small navigation screen", () => {
     await resize(769);
     await expect(panel).not.toBeVisible();
     await expect.poll(listeners).toBe(0);
+  });
+});
+
+describe("small navigation screen links", () => {
+  const trigger = ".rp-nav-hamburger__sm";
+  const panel = ".rp-nav-screen--open";
+  const guideLink = `${panel} a[href="/guide/introduction"]`;
+
+  async function openScreen(browser: WebFixtures["browser"]): Promise<void> {
+    await expect(browser.locator(trigger)).toBeVisible();
+    await browser.locator(trigger).click();
+    await expect(browser.locator(trigger)).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    await expect(browser.locator(panel)).toBeVisible();
+    await expect(browser.locator(guideLink)).toBeVisible();
+  }
+
+  const bodyOverflow = (browser: WebFixtures["browser"]) => () =>
+    browser.evaluate(() => document.body.style.overflow);
+
+  for (const activation of ["Enter", "click"] as const) {
+    test(`closes the small screen when ${activation} activates the current page link`, async ({
+      app,
+      browser,
+    }) => {
+      await browser.setViewport({ width: 375, height: 800 });
+      await app.open("/guide/introduction");
+      await openScreen(browser);
+      await expect.poll(bodyOverflow(browser)).toBe("hidden");
+
+      if (activation === "Enter") {
+        await browser.locator(guideLink).focus();
+        await browser.keyboard.press("Enter");
+      } else {
+        await browser.locator(guideLink).click();
+      }
+
+      await expect(browser).toHaveURL("/guide/introduction");
+      await expect(browser.locator(trigger)).toHaveAttribute(
+        "aria-expanded",
+        "false",
+      );
+      await expect(browser.locator(panel)).not.toBeVisible();
+      await expect.poll(bodyOverflow(browser)).toBe("");
+    });
+  }
+
+  test("closes the small screen when a link navigates to another page", async ({
+    app,
+    browser,
+  }) => {
+    await browser.setViewport({ width: 375, height: 800 });
+    await app.open("/guide/getting-started");
+    await openScreen(browser);
+
+    await browser.locator(guideLink).click();
+
+    await expect(browser).toHaveURL("/guide/introduction");
+    await expect(browser.locator(trigger)).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    await expect(browser.locator(panel)).not.toBeVisible();
+    await expect.poll(bodyOverflow(browser)).toBe("");
+  });
+
+  test("keeps the small screen open for a modified click on a link", async ({
+    app,
+    browser,
+  }) => {
+    await browser.setViewport({ width: 375, height: 800 });
+    await app.open("/guide/introduction");
+    await openScreen(browser);
+
+    // Cancel the default action so the check does not open a new tab; the
+    // capture handler still observes the modified click.
+    await browser.evaluate((selector) => {
+      document.querySelector(selector)?.addEventListener("click", (event) => {
+        event.preventDefault();
+      });
+      return null;
+    }, guideLink);
+    await browser.keyboard.down("Control");
+    await browser.locator(guideLink).click();
+    await browser.keyboard.up("Control");
+
+    await expect(browser.locator(trigger)).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    await expect(browser.locator(panel)).toBeVisible();
+    await expect.poll(bodyOverflow(browser)).toBe("hidden");
   });
 });
 
@@ -827,6 +1117,66 @@ describe("compact navigation focus", () => {
     await expect(trigger).toBeFocused();
   });
 
+  test("toggles the medium navigation with touch taps", async ({
+    app,
+    browser,
+  }) => {
+    await browser.setViewport({ width: 900, height: 800 });
+    await app.open("/");
+
+    const trigger = browser.locator(mediumTrigger);
+    const popup = browser.locator(".docs-nav-popover > .rp-hover-group");
+    await expect(trigger).toBeVisible();
+
+    // The harness `tap()` sends mouse events, so replay the event order of a
+    // Chromium touch tap: a touch pointerdown, then the emulated mouseover for
+    // hover and a click whose detail is 1.
+    const touchTap = () =>
+      browser.evaluate((selector) => {
+        const button = document.querySelector(selector);
+        if (!button) throw new Error(`Missing ${selector}`);
+        button.dispatchEvent(
+          new PointerEvent("pointerdown", {
+            bubbles: true,
+            pointerType: "touch",
+          }),
+        );
+        button.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+        button.dispatchEvent(
+          new MouseEvent("click", { bubbles: true, detail: 1 }),
+        );
+        return null;
+      }, mediumTrigger);
+
+    // The first tap opens the popup. Its emulated hover must not undo it.
+    await touchTap();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await expect(popup).not.toHaveAttribute("inert", "");
+
+    // The second tap closes it and makes its links inert.
+    await touchTap();
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await expect(popup).toHaveAttribute("inert", "");
+
+    // A third tap reopens it, so the toggle does not latch.
+    await touchTap();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+  });
+
+  test("keeps the medium navigation open after hover and a mouse click", async ({
+    app,
+    browser,
+  }) => {
+    await browser.setViewport({ width: 900, height: 800 });
+    await app.open("/");
+
+    const trigger = browser.locator(mediumTrigger);
+    await trigger.hover();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await trigger.click();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+  });
+
   test("skips the compact navigation buttons at 1281px", async ({
     app,
     browser,
@@ -959,7 +1309,7 @@ describe("mobile search", () => {
         if (activation === "pointer") {
           await trigger.click();
         } else if (activation === "shortcut") {
-          await browser.keyboard.press("ControlOrMeta+k");
+          await pressSearchShortcut(browser);
         } else {
           for (let step = 0; step < 8; step++) {
             await browser.keyboard.press("Tab");
@@ -1653,39 +2003,55 @@ describe("brand colors", () => {
     fixtures: WebFixtures,
     screenshotLabel: string,
   ) => {
-    const { stops, wordmarkBackgroundLowest } = await fixtures.browser.evaluate(
-      (selector) => {
+    const { stops, renderedStops, opacity, wordmarkBackgroundLowest } =
+      await fixtures.browser.evaluate((selector) => {
         const element = document.querySelector(selector);
         if (!element) {
           throw new Error("The hero wordmark is missing");
         }
         const { colorKit: kit } = window as unknown as { colorKit: ColorKit };
         const stops = kit.stops(getComputedStyle(element).backgroundImage);
+        // The rendered alpha of a gradient stop also depends on the element's
+        // own opacity and on the opacity of every ancestor, because each of
+        // them composites the whole subtree.
+        let opacity = 1;
+        for (
+          let node: Element | null = element;
+          node;
+          node = node.parentElement
+        ) {
+          opacity *= Number(getComputedStyle(node).opacity);
+        }
+        const renderedStops = stops.map((stop) => ({
+          ...stop,
+          a: stop.a * opacity,
+        }));
         const background = kit.resolve("--rp-c-bg");
         if (background.a !== 1) {
           throw new Error("The hero wordmark needs an opaque --rp-c-bg");
         }
         return {
           stops,
+          renderedStops,
+          opacity,
           wordmarkBackgroundLowest: Math.min(
-            ...stops.map((stop) =>
+            ...renderedStops.map((stop) =>
               kit.ratio(kit.over(stop, background), background),
             ),
           ),
         };
-      },
-      wordmarkSelector,
-    );
+      }, wordmarkSelector);
 
     return {
       stops,
+      opacity,
       wordmarkBackgroundLowest,
       wordmarkGlowLowest: await readHeroBackdrop(
         fixtures,
         screenshotLabel,
         wordmarkSelector,
         { visibility: "hidden" },
-        stops,
+        renderedStops,
       ),
     };
   };
@@ -2062,6 +2428,48 @@ describe("brand colors", () => {
         );
       }
       await expect(browser.locator(wordmarkSelector)).toBeVisible();
+    });
+
+    test(`detects a near-transparent hero wordmark with unchanged stops in ${mode} mode`, async ({
+      app,
+      browser,
+    }) => {
+      await app.open("/");
+      await expect(browser.locator(wordmarkSelector)).toBeVisible();
+      await browser.evaluate(installColorKit());
+      await browser.evaluate((dark) => {
+        document.documentElement.classList.toggle("rp-dark", dark);
+        return true;
+      }, mode === "dark");
+
+      const control = await readWordmarkContrast(
+        { app, browser },
+        `wordmark-${mode}-opacity-control`,
+      );
+      expect(control.opacity).toBe(1);
+      expect(control.wordmarkBackgroundLowest).toBeGreaterThanOrEqual(3);
+      expect(control.wordmarkGlowLowest).toBeGreaterThanOrEqual(3);
+
+      // Only the opacity changes: the gradient stops stay the stock stops, so
+      // the contrast check must account for the rendered opacity by itself.
+      await browser.evaluate((selector) => {
+        const wordmark = document.querySelector<HTMLElement>(selector);
+        if (!wordmark) {
+          throw new Error("The hero wordmark is missing");
+        }
+        wordmark.style.setProperty("opacity", "0.01", "important");
+        return true;
+      }, wordmarkSelector);
+
+      await app.screenshot(`wordmark-${mode}-low-opacity`);
+      const faded = await readWordmarkContrast(
+        { app, browser },
+        `wordmark-${mode}-low-opacity-backing`,
+      );
+      expect(faded.opacity).toBeCloseTo(0.01, 5);
+      expect(faded.stops).toEqual(control.stops);
+      expect(faded.wordmarkBackgroundLowest).toBeLessThan(3);
+      expect(faded.wordmarkGlowLowest).toBeLessThan(3);
     });
 
     test(`accounts for translucent hero gradient stops in ${mode} mode`, async ({

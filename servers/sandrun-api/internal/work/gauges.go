@@ -5,6 +5,7 @@ package work
 import (
 	"context"
 	"log/slog"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -30,7 +31,6 @@ type gaugeQuery func(context.Context, string, ...any) (pgx.Rows, error)
 // RunGauges samples sandrun_requests and sandrun_runners while the lease is held.
 func (e *Engine) RunGauges(ctx context.Context) error {
 	var published atomic.Pointer[workGaugeSnapshot]
-	var current workGaugeSnapshot
 	stopObserving := e.m.ObserveWorkGauges(ctx, func() (requests, runners map[[3]string]int64) {
 		snapshot := published.Load()
 		if snapshot == nil {
@@ -40,50 +40,88 @@ func (e *Engine) RunGauges(ctx context.Context) error {
 	})
 	defer stopObserving()
 
-	t := time.NewTicker(e.timing.GaugeInterval)
-	defer t.Stop()
-	for ctx.Err() == nil {
-		sample := sampleWorkGauges(ctx, e.svc.DB.Pool.Query, e.svc.Logger, current)
-		if err := ctx.Err(); err != nil {
-			return err
+	return runGaugeCollectors(ctx, e.svc.DB.Pool.Query, e.svc.Logger, e.timing.GaugeInterval, &published)
+}
+
+// runGaugeCollectors samples each aggregate in its own goroutine so that a
+// pending query for one aggregate never delays the other. Each query ends at
+// its own deadline of one interval or at lease loss, whichever comes first. It
+// returns after both goroutines have ended.
+func runGaugeCollectors(ctx context.Context, query gaugeQuery, logger *slog.Logger, interval time.Duration, published *atomic.Pointer[workGaugeSnapshot]) error {
+	var mu sync.Mutex
+	// publish replaces one aggregate in the snapshot and keeps the other as is.
+	publish := func(update func(*workGaugeSnapshot)) {
+		mu.Lock()
+		defer mu.Unlock()
+		var next workGaugeSnapshot
+		if current := published.Load(); current != nil {
+			next = *current
 		}
-		next := current.withSample(sample)
+		update(&next)
 		published.Store(&next)
-		current = next
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-t.C:
-		}
 	}
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		collectGauge(ctx, query, logger, interval, "sandrun_requests", requestGaugeQuery, openRequestStates,
+			func(kind, priority, state int16) [3]string {
+				return [3]string{kindLabel(sandrunv1.WorkloadKind(kind)), priorityLabel(sandrunv1.Priority(priority)), reqStateLabel(sandrunv1.RequestState(state))}
+			},
+			func(counts gaugeCounts) { publish(func(s *workGaugeSnapshot) { s.requests = counts }) },
+			func() gaugeCounts { return published.Load().requestCounts() })
+	}()
+	go func() {
+		defer wg.Done()
+		collectGauge(ctx, query, logger, interval, "sandrun_runners", runnerGaugeQuery, openRunnerStates,
+			func(kind, guest, state int16) [3]string {
+				return [3]string{kindLabel(sandrunv1.WorkloadKind(kind)), guestLabel(sandrunv1.GuestOs(guest)), runStateLabel(sandrunv1.RunnerState(state))}
+			},
+			func(counts gaugeCounts) { publish(func(s *workGaugeSnapshot) { s.runners = counts }) },
+			func() gaugeCounts { return published.Load().runnerCounts() })
+	}()
+	wg.Wait()
 	return ctx.Err()
 }
 
-// withSample keeps the last complete counts for any failed query.
-func (previous workGaugeSnapshot) withSample(sample workGaugeSnapshot) workGaugeSnapshot {
-	if sample.requests == nil {
-		sample.requests = previous.requests
+func (s *workGaugeSnapshot) requestCounts() gaugeCounts {
+	if s == nil {
+		return nil
 	}
-	if sample.runners == nil {
-		sample.runners = previous.runners
-	}
-	return sample
+	return s.requests
 }
 
-func sampleWorkGauges(ctx context.Context, query gaugeQuery, logger *slog.Logger, previous workGaugeSnapshot) workGaugeSnapshot {
-	requests, err := sampleGauge(ctx, query, requestGaugeQuery, openRequestStates, previous.requests, func(kind, priority, state int16) [3]string {
-		return [3]string{kindLabel(sandrunv1.WorkloadKind(kind)), priorityLabel(sandrunv1.Priority(priority)), reqStateLabel(sandrunv1.RequestState(state))}
-	})
-	if err != nil && ctx.Err() == nil {
-		logger.WarnContext(ctx, "work_gauge_sample_failed", slog.String("gauge", "sandrun_requests"), slog.Any("error", err))
+func (s *workGaugeSnapshot) runnerCounts() gaugeCounts {
+	if s == nil {
+		return nil
 	}
-	runners, err := sampleGauge(ctx, query, runnerGaugeQuery, openRunnerStates, previous.runners, func(kind, guest, state int16) [3]string {
-		return [3]string{kindLabel(sandrunv1.WorkloadKind(kind)), guestLabel(sandrunv1.GuestOs(guest)), runStateLabel(sandrunv1.RunnerState(state))}
-	})
-	if err != nil && ctx.Err() == nil {
-		logger.WarnContext(ctx, "work_gauge_sample_failed", slog.String("gauge", "sandrun_runners"), slog.Any("error", err))
+	return s.runners
+}
+
+// collectGauge samples one aggregate at acquisition and every interval. A
+// failed or timed out query keeps the last complete counts.
+func collectGauge(ctx context.Context, query gaugeQuery, logger *slog.Logger, interval time.Duration, gauge, statement string, states []int16, labels func(int16, int16, int16) [3]string, publish func(gaugeCounts), previous func() gaugeCounts) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for ctx.Err() == nil {
+		queryCtx, cancel := context.WithTimeout(ctx, interval)
+		counts, err := sampleGauge(queryCtx, query, statement, states, previous(), labels)
+		cancel()
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			logger.WarnContext(ctx, "work_gauge_sample_failed", slog.String("gauge", gauge), slog.Any("error", err))
+		} else {
+			publish(counts)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
 	}
-	return workGaugeSnapshot{requests: requests, runners: runners}
 }
 
 func sampleGauge(ctx context.Context, query gaugeQuery, statement string, states []int16, previous gaugeCounts, labels func(int16, int16, int16) [3]string) (gaugeCounts, error) {

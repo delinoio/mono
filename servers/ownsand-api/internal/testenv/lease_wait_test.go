@@ -33,3 +33,59 @@ func TestWaitForLeaseBoundsAFailedAcquisition(t *testing.T) {
 		t.Fatalf("waitForLease took %s, want it bounded by its timeout", elapsed)
 	}
 }
+
+// TestWaitLeaseReturnsOnDeadlineWhileAdmissionIsPaused proves that a bounded
+// lease wait reports its deadline while a paused channel admission holds the
+// lease ownership lock, and that the wait goroutine ends after Release.
+func TestWaitLeaseReturnsOnDeadlineWhileAdmissionIsPaused(t *testing.T) {
+	t.Parallel()
+	env := New(t)
+	env.WaitForLease()
+	gate := env.GateChannelAdmission()
+	gate.Arm()
+
+	// Admit a channel in the background. The admission pauses at the gate
+	// with the lease ownership lock held.
+	admitted := make(chan struct{})
+	go func() {
+		defer close(admitted)
+		env.App.Lease.WhileHeld(func(*lease.Period) {
+			env.App.Service.BaselineReady()
+		})
+	}()
+	select {
+	case <-gate.Entered():
+	case <-time.After(LeaseWaitTimeout):
+		t.Fatal("the admission did not reach the gate")
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	join, err := WaitLease(ctx, env.App.Lease)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("WaitLease returned %v while the gate was held, want deadline exceeded", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("WaitLease took %s, want it bounded by its context", elapsed)
+	}
+
+	// The wait goroutine stays blocked behind the lock until Release.
+	joined := make(chan struct{})
+	go func() {
+		defer close(joined)
+		join()
+	}()
+	select {
+	case <-joined:
+		t.Fatal("the wait goroutine ended before the gate was released")
+	case <-time.After(50 * time.Millisecond):
+	}
+	gate.Release()
+	select {
+	case <-joined:
+	case <-time.After(LeaseWaitTimeout):
+		t.Fatal("the wait goroutine did not end after Release")
+	}
+	<-admitted
+}

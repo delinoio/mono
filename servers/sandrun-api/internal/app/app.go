@@ -104,9 +104,13 @@ type Registry struct {
 	handlerOptions []connect.HandlerOption
 	mounts         []server.Mount
 	patterns       map[string]bool
-	supervisor     *lease.Supervisor
-	daily          *jobs.Daily
-	err            error
+	// routes holds the built-in routes and every mounted pattern, so that
+	// Handle finds a reserved or conflicting pattern before NewHandler
+	// would panic on it.
+	routes     *http.ServeMux
+	supervisor *lease.Supervisor
+	daily      *jobs.Daily
+	err        error
 }
 
 // HandlerOptions returns the Connect handler options of every public
@@ -120,10 +124,18 @@ func (r *Registry) HandlerOptions() []connect.HandlerOption {
 // Handle mounts a handler on an http.ServeMux pattern. Use it with the path
 // and handler that a generated sandrunv1connect.New...ServiceHandler returns,
 // or for a plain HTTP endpoint such as "POST /webhooks/github", which must
-// verify its sender itself and bound its body. A repeated pattern fails New.
+// verify its sender itself and bound its body. A repeated, invalid, reserved
+// (such as "GET /healthz") or conflicting pattern fails New.
 func (r *Registry) Handle(pattern string, h http.Handler) {
+	if r.err != nil {
+		return
+	}
 	if r.patterns[pattern] {
 		r.err = fmt.Errorf("app: pattern %q is registered twice", pattern)
+		return
+	}
+	if err := server.Handle(r.routes, pattern, h); err != nil {
+		r.err = fmt.Errorf("app: %w", err)
 		return
 	}
 	r.patterns[pattern] = true
@@ -187,9 +199,19 @@ func New(opts Options) (*App, error) {
 	supervisor := &lease.Supervisor{Logger: opts.Logger}
 	l := &lease.Lease{
 		DB: opts.DB, InstanceID: opts.InstanceID, Logger: opts.Logger, DeadlineNow: opts.LeaseDeadlineNow,
-		OnAcquire: func(context.Context) { supervisor.Start() },
-		OnLose:    supervisor.Stop,
-		OnDrain:   supervisor.BeginStop,
+		OnAcquire: func(ctx context.Context) {
+			// The context ends at the confirmed expiry. Workers outlive it, so
+			// do not start them once it has ended.
+			if ctx.Err() != nil {
+				return
+			}
+			supervisor.Start()
+		},
+		// Cancel the workers before the lease_lost log, which can block on its
+		// sink; OnLose then waits until they return.
+		OnLoseBegin: func() { supervisor.BeginStop() },
+		OnLose:      supervisor.Stop,
+		OnDrain:     supervisor.BeginStop,
 	}
 	daily := &jobs.Daily{Logger: opts.Logger, Now: opts.Now, Interval: opts.DailyJobInterval}
 	authn := &api.Authenticator{Service: svc, Logto: opts.Logto}
@@ -203,6 +225,7 @@ func New(opts Options) (*App, error) {
 			connect.WithReadMaxBytes(api.MaxRequestBytes),
 		},
 		patterns:   map[string]bool{},
+		routes:     server.NewMux(),
 		supervisor: supervisor,
 		daily:      daily,
 	}

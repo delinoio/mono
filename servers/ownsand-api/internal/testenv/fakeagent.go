@@ -47,7 +47,7 @@ type FakeAgent struct {
 	// OnOffer answers a signaling offer; nil answers with a fixed SDP.
 	OnOffer func(o *ownsandv1.SignalingOffer) *ownsandv1.SignalingAnswer
 
-	// chanMu guards ctx, cancel, stream and closed, which OpenChannel
+	// chanMu guards ctx, cancel, stream, closed and end, which OpenChannel
 	// replaces when the agent reconnects while a late command result, Send,
 	// Close or Closed call from an earlier stream is still running. Readers
 	// take one consistent snapshot with channel; OpenChannel publishes a
@@ -57,16 +57,28 @@ type FakeAgent struct {
 	cancel context.CancelFunc
 	stream *connect.BidiStreamForClient[ownsandv1.ChannelRequest, ownsandv1.ChannelResponse]
 	closed chan struct{}
+	end    *streamEnd
 	// sendMu serializes writes to the stream. Lock order: sendMu, then chanMu.
 	sendMu sync.Mutex
 
-	mu        sync.Mutex
-	counter   uint64
+	mu sync.Mutex
+	// counter is the sandbox revision counter that setSandbox increments.
+	counter uint64
+	// reportSeq is the report sequence of this agent process. Every state
+	// report increments it, independent of counter, as the protocol requires.
+	reportSeq uint64
 	sandboxes map[string]*ownsandv1.SandboxStateEntry
 	snapshots map[string]*ownsandv1.SnapshotStateEntry
-	received  []*ownsandv1.AgentEnvelope
-	changed   chan struct{}
-	closeErr  error
+	// sandboxGuestOS records the guest OS of each sandbox that DefaultAnswer
+	// created. A sandbox that SetSandbox seeded has no entry and is Linux.
+	sandboxGuestOS map[string]ownsandv1.GuestOs
+	// snapshotMacosHardwareModel and snapshotHasMemoryState override the
+	// metadata of the snapshots that DefaultAnswer captures (see
+	// SetSnapshotMetadata).
+	snapshotMacosHardwareModel []byte
+	snapshotHasMemoryState     *bool
+	received                   []*ownsandv1.AgentEnvelope
+	changed                    chan struct{}
 	// openMark is the number of envelopes that the agent had received when
 	// OpenChannel started its stream, and openSeq is the sequence of the
 	// state report that OpenChannel sent first. Together they identify the
@@ -94,14 +106,25 @@ func DefaultLinuxCapabilities() *ownsandv1.DeviceCapabilities {
 	}
 }
 
-// NewFakeAgent returns an agent for d that is not connected yet.
+// NewFakeAgent returns an agent for d that is not connected yet. It reports
+// failures on the test handle of e.
 func (e *Env) NewFakeAgent(d *Device) *FakeAgent {
+	return e.NewFakeAgentT(e.T, d)
+}
+
+// NewFakeAgentT returns an agent for d that is not connected yet and that
+// reports every failure, and registers its cleanup, on t. A subtest that
+// builds an agent calls it with its own handle, because a failure that
+// reaches the parent test from a subtest aborts the parent and skips the
+// sibling subtests.
+func (e *Env) NewFakeAgentT(t testing.TB, d *Device) *FakeAgent {
 	return &FakeAgent{
-		T: e.T, Env: e, Device: d,
+		T: t, Env: e, Device: d,
 		HostOS: ownsandv1.HostOs_HOST_OS_LINUX, Arch: ownsandv1.Arch_ARCH_AMD64, Capabilities: DefaultLinuxCapabilities(),
 		AgentVersion: "1.0.0",
 		sandboxes:    map[string]*ownsandv1.SandboxStateEntry{}, snapshots: map[string]*ownsandv1.SnapshotStateEntry{},
-		changed: make(chan struct{}),
+		sandboxGuestOS: map[string]ownsandv1.GuestOs{},
+		changed:        make(chan struct{}),
 	}
 }
 
@@ -127,7 +150,7 @@ func (a *FakeAgent) Connect() {
 	// OpenChannel waits for the lease only, because tests also use it to
 	// open a channel that the server must refuse before the baseline exists.
 	// Connect expects an admitted channel, so it waits for the baseline too.
-	a.Env.WaitForChannelAdmission()
+	a.Env.WaitForChannelAdmissionT(a.T)
 	h := a.Env.App.Service.Hub
 	// Channels of this device that the hub registers after this point are
 	// candidates for this connection's own channel.
@@ -136,7 +159,7 @@ func (a *FakeAgent) Connect() {
 	a.mu.Lock()
 	from, seq := a.openMark, a.openSeq
 	a.mu.Unlock()
-	a.waitFrom(from, "the acknowledgement of the initial state report", func(e *ownsandv1.AgentEnvelope) bool {
+	a.waitFrom(a.T, from, "the acknowledgement of the initial state report", func(e *ownsandv1.AgentEnvelope) bool {
 		ack := e.GetStateAck().GetStateReport()
 		return ack != nil && ack.GetReportSequence() == seq
 	}, a.Closed())
@@ -222,8 +245,26 @@ const LeaseWaitTimeout = 10 * time.Second
 // with the lease error when it does not within LeaseWaitTimeout.
 func (e *Env) WaitForLease() {
 	e.T.Helper()
-	if err := waitForLease(e.App.Lease, LeaseWaitTimeout); err != nil {
-		e.T.Fatalf("instance lease not acquired: %v", err)
+	e.WaitForLeaseT(e.T)
+}
+
+// WaitForLeaseT is WaitForLease that reports the failure on t, which a
+// subtest passes as its own handle.
+func (e *Env) WaitForLeaseT(t testing.TB) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), LeaseWaitTimeout)
+	defer cancel()
+	join, err := WaitLease(ctx, e.App.Lease)
+	if err != nil {
+		// A wait that timed out can leave its goroutine blocked behind a
+		// paused admission. Join it when the test cleans up, after the gate
+		// released.
+		e.leaseWaits.Add(1)
+		go func() {
+			defer e.leaseWaits.Done()
+			join()
+		}()
+		t.Fatalf("instance lease not acquired: waiting up to %s for the instance lease: %v", LeaseWaitTimeout, err)
 	}
 }
 
@@ -236,28 +277,70 @@ func (e *Env) WaitForLease() {
 // LeaseWaitTimeout, like WaitForLease.
 func (e *Env) WaitForChannelAdmission() {
 	e.T.Helper()
-	e.WaitForLease()
+	e.WaitForChannelAdmissionT(e.T)
+}
+
+// WaitForChannelAdmissionT is WaitForChannelAdmission that reports the
+// failure on t, which a subtest passes as its own handle.
+func (e *Env) WaitForChannelAdmissionT(t testing.TB) {
+	t.Helper()
+	e.WaitForLeaseT(t)
 	if e.baselineReady == nil {
 		return
 	}
-	deadline := time.Now().Add(LeaseWaitTimeout)
+	wait := LeaseWaitTimeout
+	if e.admissionWait > 0 {
+		wait = e.admissionWait
+	}
+	deadline := time.Now().Add(wait)
 	for !e.baselineReady() {
 		if time.Now().After(deadline) {
-			e.T.Fatalf("the control event baseline was not established within %s", LeaseWaitTimeout)
+			t.Fatalf("the control event baseline was not established within %s", wait)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 }
 
 // waitForLease waits for l to be held for at most timeout. A timeout is
-// reported as a wrapped context.DeadlineExceeded that names the wait.
+// reported as a wrapped context.DeadlineExceeded that names the wait. It
+// joins the wait goroutine before it returns, so use WaitLease when the
+// lease can be blocked behind a paused admission.
 func waitForLease(l *lease.Lease, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	if err := l.Wait(ctx); err != nil {
+	join, err := WaitLease(ctx, l)
+	if err != nil {
+		join()
 		return fmt.Errorf("waiting up to %s for the instance lease: %w", timeout, err)
 	}
 	return nil
+}
+
+// WaitLease waits until l is held or ctx ends, and returns the lease error.
+// Lease.Wait takes the ownership lock first, and a paused channel admission
+// (see GateChannelAdmission) holds that lock, so a direct Lease.Wait call
+// cannot observe ctx while the gate is armed. WaitLease runs Lease.Wait in a
+// goroutine and returns when ctx ends even if that goroutine is still
+// blocked.
+//
+// The returned join func is never nil and is safe to call more than once. It
+// blocks until the goroutine ended. After a ctx error, call it only once the
+// blocking condition ended (for example after AdmissionGate.Release),
+// because the goroutine cannot end before.
+func WaitLease(ctx context.Context, l *lease.Lease) (join func(), err error) {
+	result := make(chan error, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		result <- l.Wait(ctx)
+	}()
+	join = func() { <-done }
+	select {
+	case err := <-result:
+		return join, err
+	case <-ctx.Done():
+		return join, ctx.Err()
+	}
 }
 
 // OpenChannel does what Connect does, but does not wait until the server
@@ -275,7 +358,7 @@ func (a *FakeAgent) OpenChannel() {
 // report. The caller sends the first state report when its fixture is ready.
 func (a *FakeAgent) OpenChannelWithoutStateReport() {
 	a.T.Helper()
-	a.Env.WaitForLease()
+	a.Env.WaitForLeaseT(a.T)
 	cred := a.Env.SessionCredential(a.Device)
 	ctx, cancel := context.WithCancel(context.Background())
 	a.mu.Lock()
@@ -285,11 +368,7 @@ func (a *FakeAgent) OpenChannelWithoutStateReport() {
 	// Build the replacement locally and publish it as one unit, so a late
 	// Send or Close sees the old channel or the new one, never a mix. The
 	// read loop gets its own snapshot and keeps using it for its lifetime.
-	next := agentStream{
-		ctx: ctx, cancel: cancel,
-		stream: a.Env.Clients(cred).Agent.Channel(ctx),
-		closed: make(chan struct{}),
-	}
+	next := newAgentStream(ctx, cancel, a.Env.Clients(cred).Agent.Channel(ctx))
 	a.publishChannel(next)
 	go a.readChannel(next)
 	a.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CapabilityReport{CapabilityReport: &ownsandv1.CapabilityReport{
@@ -304,48 +383,85 @@ type agentStream struct {
 	cancel context.CancelFunc
 	stream *connect.BidiStreamForClient[ownsandv1.ChannelRequest, ownsandv1.ChannelResponse]
 	closed chan struct{}
+	// end holds the terminal receive error of this stream only, so a stream
+	// that a replacement superseded cannot change what the replacement reports.
+	end *streamEnd
+}
+
+// streamEnd is the terminal state of one stream. The read loop of the stream
+// sets err once before it closes the closed channel of the stream, and readers
+// look at err only after they observed that channel closed.
+type streamEnd struct {
+	err error
+}
+
+// newAgentStream returns an open stream snapshot with its own terminal state.
+func newAgentStream(ctx context.Context, cancel context.CancelFunc, stream *connect.BidiStreamForClient[ownsandv1.ChannelRequest, ownsandv1.ChannelResponse]) agentStream {
+	return agentStream{ctx: ctx, cancel: cancel, stream: stream, closed: make(chan struct{}), end: &streamEnd{}}
 }
 
 // channel returns the current stream of the agent as one snapshot.
 func (a *FakeAgent) channel() agentStream {
 	a.chanMu.RLock()
 	defer a.chanMu.RUnlock()
-	return agentStream{ctx: a.ctx, cancel: a.cancel, stream: a.stream, closed: a.closed}
+	return agentStream{ctx: a.ctx, cancel: a.cancel, stream: a.stream, closed: a.closed, end: a.end}
 }
 
 // publishChannel makes next the current channel of the agent.
 func (a *FakeAgent) publishChannel(next agentStream) {
 	a.chanMu.Lock()
 	defer a.chanMu.Unlock()
-	a.ctx, a.cancel, a.stream, a.closed = next.ctx, next.cancel, next.stream, next.closed
+	a.ctx, a.cancel, a.stream, a.closed, a.end = next.ctx, next.cancel, next.stream, next.closed, next.end
 }
 
 // Close closes the current channel.
 func (a *FakeAgent) Close() {
 	ch := a.channel()
 	if ch.cancel != nil {
-		ch.cancel()
-		a.sendMu.Lock()
-		_ = ch.stream.CloseRequest()
-		a.sendMu.Unlock()
-		_ = ch.stream.CloseResponse()
-		select {
-		case <-ch.closed:
-		case <-time.After(5 * time.Second):
-			a.T.Errorf("the fake agent channel did not close")
-		}
+		closeStreamOrdered(a.T, "the fake agent channel", ch.cancel, func() {
+			a.sendMu.Lock()
+			_ = ch.stream.CloseRequest()
+			a.sendMu.Unlock()
+		}, ch.closed, func() { _ = ch.stream.CloseResponse() })
+	}
+}
+
+// closeStreamOrdered ends a client stream of a fake. Connect requires that
+// operations on the response side of a stream do not run concurrently, and
+// the reader goroutine is still inside Receive until the cancellation reaches
+// it. So it cancels, closes the request side, waits (bounded) until the
+// reader ended, and only then calls closeResponse. When the reader does not
+// end in time, it reports the failure and skips closeResponse, so no
+// response operation runs concurrently with the reader.
+func closeStreamOrdered(t testing.TB, what string, cancel context.CancelFunc, closeRequest func(), readerDone <-chan struct{}, closeResponse func()) {
+	cancel()
+	closeRequest()
+	select {
+	case <-readerDone:
+		closeResponse()
+	case <-time.After(5 * time.Second):
+		t.Errorf("%s did not close", what)
 	}
 }
 
 // Closed is closed when the server ends the channel.
 func (a *FakeAgent) Closed() <-chan struct{} { return a.channel().closed }
 
-// CloseErr returns the error that ended the channel, or nil while the channel
-// is open or when it ended without an error. Read it after Closed is closed.
+// CloseErr returns the raw receive error that ended the current channel
+// (io.EOF for a clean end), or nil while the current channel is open. The
+// error belongs to the current stream: the end of an earlier stream that a
+// replacement superseded does not change it. Read it after Closed is closed.
 func (a *FakeAgent) CloseErr() error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.closeErr
+	ch := a.channel()
+	if ch.closed == nil || ch.end == nil {
+		return nil
+	}
+	select {
+	case <-ch.closed:
+		return ch.end.err
+	default:
+		return nil
+	}
 }
 
 // Send sends one envelope.
@@ -391,7 +507,8 @@ func (a *FakeAgent) HasSnapshot(id string) bool {
 // that the report carries, which the server's acknowledgement repeats.
 func (a *FakeAgent) SendStateReport() uint64 {
 	a.mu.Lock()
-	seq := a.counter
+	a.reportSeq++
+	seq := a.reportSeq
 	report := &ownsandv1.StateReport{ReportSequence: seq, StateEpoch: a.Device.Epoch}
 	for _, e := range a.sandboxes {
 		report.Sandboxes = append(report.Sandboxes, proto.Clone(e).(*ownsandv1.SandboxStateEntry))
@@ -447,14 +564,18 @@ func (a *FakeAgent) readChannel(ch agentStream) {
 		}
 		resp, err := ch.stream.Receive()
 		if err != nil {
-			a.mu.Lock()
-			a.closeErr = err
-			a.mu.Unlock()
+			// Publish the error before the deferred close of ch.closed.
+			ch.end.err = err
 			return
 		}
 		env := resp.GetEnvelope()
 		a.mu.Lock()
 		a.received = append(a.received, env)
+		// Capture the hooks in the same critical section that publishes the
+		// envelope, before the changed channel closes: a test that observes
+		// the envelope and then replaces a hook must not change how this
+		// envelope is answered.
+		onCommand, onGrant, onOffer := a.OnCommand, a.OnGrant, a.OnOffer
 		if a.stallAfter != nil && a.stallAfter(env) {
 			a.stallAfter = nil
 			if a.readGate == nil {
@@ -466,13 +587,13 @@ func (a *FakeAgent) readChannel(ch agentStream) {
 		a.mu.Unlock()
 		close(changed)
 		if cmd := env.GetCommand(); cmd != nil {
-			go a.answer(cmd)
+			go a.answer(cmd, onCommand)
 		}
 		if g := env.GetRelayGrant(); g != nil {
-			go a.ackGrant(g)
+			go a.ackGrant(g, onGrant)
 		}
 		if o := env.GetSignaling().GetOffer(); o != nil {
-			go a.answerOffer(o)
+			go a.answerOffer(o, onOffer)
 		}
 		if r := env.GetSessionRevocation(); r != nil && !a.skipsRevocationAck() {
 			go a.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_RevocationAck{RevocationAck: &ownsandv1.RevocationAck{RevocationId: r.GetRevocationId()}}})
@@ -515,11 +636,8 @@ func (a *FakeAgent) SetOnCommand(fn func(a *FakeAgent, cmd *ownsandv1.AgentComma
 	a.mu.Unlock()
 }
 
-func (a *FakeAgent) ackGrant(g *ownsandv1.RelayGrant) {
+func (a *FakeAgent) ackGrant(g *ownsandv1.RelayGrant, hook func(g *ownsandv1.RelayGrant) *ownsandv1.RelayGrantAck) {
 	ack := &ownsandv1.RelayGrantAck{GrantId: g.GetGrantId(), Result: ownsandv1.RelayGrantResult_RELAY_GRANT_RESULT_ACCEPTED, ReplacedGrantId: g.GetReplacesGrantId()}
-	a.mu.Lock()
-	hook := a.OnGrant
-	a.mu.Unlock()
 	if hook != nil {
 		ack = hook(g)
 	}
@@ -528,11 +646,8 @@ func (a *FakeAgent) ackGrant(g *ownsandv1.RelayGrant) {
 	}
 }
 
-func (a *FakeAgent) answerOffer(o *ownsandv1.SignalingOffer) {
+func (a *FakeAgent) answerOffer(o *ownsandv1.SignalingOffer, hook func(o *ownsandv1.SignalingOffer) *ownsandv1.SignalingAnswer) {
 	ans := &ownsandv1.SignalingAnswer{SessionId: o.GetSessionId(), Sdp: "v=0 answer"}
-	a.mu.Lock()
-	hook := a.OnOffer
-	a.mu.Unlock()
 	if hook != nil {
 		ans = hook(o)
 	}
@@ -562,6 +677,17 @@ func (a *FakeAgent) setSandbox(id string, state ownsandv1.SandboxState, reason o
 	return proto.Clone(e).(*ownsandv1.SandboxStateEntry)
 }
 
+// SetSnapshotMetadata sets the macOS hardware model and the memory-state flag
+// of the snapshots that DefaultAnswer captures from now on. It stores a copy
+// of hardwareModel. Without a call, snapshots report no hardware model and
+// HasMemoryState true.
+func (a *FakeAgent) SetSnapshotMetadata(hardwareModel []byte, hasMemoryState bool) {
+	a.mu.Lock()
+	a.snapshotMacosHardwareModel = append([]byte(nil), hardwareModel...)
+	a.snapshotHasMemoryState = &hasMemoryState
+	a.mu.Unlock()
+}
+
 // ForgetSandbox removes a sandbox record, as after a lost state directory.
 func (a *FakeAgent) ForgetSandbox(id string) {
 	a.mu.Lock()
@@ -584,11 +710,17 @@ func (a *FakeAgent) SendUpdate(e *ownsandv1.SandboxStateEntry) {
 	a.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_SandboxUpdate{SandboxUpdate: &ownsandv1.SandboxUpdate{Sandbox: e}}})
 }
 
-func (a *FakeAgent) answer(cmd *ownsandv1.AgentCommand) {
-	var res *ownsandv1.AgentCommandResult
+// commandHook returns the current command hook.
+func (a *FakeAgent) commandHook() func(a *FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
 	a.mu.Lock()
-	hook := a.OnCommand
-	a.mu.Unlock()
+	defer a.mu.Unlock()
+	return a.OnCommand
+}
+
+// answer answers cmd with hook, or with DefaultAnswer when hook is nil. The
+// read loop passes the hook that was set when it received cmd.
+func (a *FakeAgent) answer(cmd *ownsandv1.AgentCommand, hook func(a *FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult) {
+	var res *ownsandv1.AgentCommandResult
 	if hook != nil {
 		res = hook(a, cmd)
 	} else {
@@ -613,6 +745,9 @@ func (a *FakeAgent) DefaultAnswer(cmd *ownsandv1.AgentCommand) *ownsandv1.AgentC
 			restorePath = ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_DISK_COLD_BOOT
 		}
 		e := a.setSandbox(c.CreateSandbox.GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, 0, restorePath)
+		a.mu.Lock()
+		a.sandboxGuestOS[c.CreateSandbox.GetSandboxId()] = c.CreateSandbox.GetGuestOs()
+		a.mu.Unlock()
 		return &ownsandv1.AgentCommandResult{Result: &ownsandv1.AgentCommandResult_CreateSandbox{CreateSandbox: &ownsandv1.CreateSandboxResult{Sandbox: e}}}
 	case *ownsandv1.AgentCommand_PauseSandbox:
 		e := a.SetSandbox(c.PauseSandbox.GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_PAUSED, 0)
@@ -625,9 +760,19 @@ func (a *FakeAgent) DefaultAnswer(cmd *ownsandv1.AgentCommand) *ownsandv1.AgentC
 		return &ownsandv1.AgentCommandResult{Result: &ownsandv1.AgentCommandResult_Sandbox{Sandbox: &ownsandv1.SandboxCommandResult{Sandbox: e}}}
 	case *ownsandv1.AgentCommand_CreateSnapshot:
 		entry := &ownsandv1.SnapshotStateEntry{SnapshotId: c.CreateSnapshot.GetSnapshotId(), SourceSandboxId: c.CreateSnapshot.GetSandboxId(),
-			State: ownsandv1.SnapshotState_SNAPSHOT_STATE_READY, GuestOs: ownsandv1.GuestOs_GUEST_OS_LINUX, HasMemoryState: true, SizeBytes: 3 << 20}
+			State: ownsandv1.SnapshotState_SNAPSHOT_STATE_READY, HasMemoryState: true, SizeBytes: 3 << 20}
 		a.mu.Lock()
-		a.snapshots[entry.SnapshotId] = entry
+		entry.GuestOs = ownsandv1.GuestOs_GUEST_OS_LINUX
+		if os, ok := a.sandboxGuestOS[entry.SourceSandboxId]; ok && os != ownsandv1.GuestOs_GUEST_OS_UNSPECIFIED {
+			entry.GuestOs = os
+		}
+		entry.MacosHardwareModel = append([]byte(nil), a.snapshotMacosHardwareModel...)
+		if a.snapshotHasMemoryState != nil {
+			entry.HasMemoryState = *a.snapshotHasMemoryState
+		}
+		// Store one clone and return another so that a caller that edits the
+		// result does not change the record that later state reports send.
+		a.snapshots[entry.SnapshotId] = proto.Clone(entry).(*ownsandv1.SnapshotStateEntry)
 		a.mu.Unlock()
 		return &ownsandv1.AgentCommandResult{Result: &ownsandv1.AgentCommandResult_CreateSnapshot{CreateSnapshot: &ownsandv1.CreateSnapshotResult{Snapshot: entry}}}
 	case *ownsandv1.AgentCommand_ExportSnapshot:
@@ -687,14 +832,21 @@ func (a *FakeAgent) Received() []*ownsandv1.AgentEnvelope {
 // returns it.
 func (a *FakeAgent) WaitFor(what string, match func(*ownsandv1.AgentEnvelope) bool) *ownsandv1.AgentEnvelope {
 	a.T.Helper()
-	return a.waitFrom(0, what, match, nil)
+	return a.waitFrom(a.T, 0, what, match, nil)
 }
 
-func (a *FakeAgent) waitFrom(from int, what string, match func(*ownsandv1.AgentEnvelope) bool, abort <-chan struct{}) *ownsandv1.AgentEnvelope {
-	a.T.Helper()
+// WaitForT is WaitFor that reports a missing envelope on t, which a subtest
+// passes as its own handle so that the failure does not abort the parent.
+func (a *FakeAgent) WaitForT(t testing.TB, what string, match func(*ownsandv1.AgentEnvelope) bool) *ownsandv1.AgentEnvelope {
+	t.Helper()
+	return a.waitFrom(t, 0, what, match, nil)
+}
+
+func (a *FakeAgent) waitFrom(t testing.TB, from int, what string, match func(*ownsandv1.AgentEnvelope) bool, abort <-chan struct{}) *ownsandv1.AgentEnvelope {
+	t.Helper()
 	env, err := a.waitForEnvelope(from, what, match, abort)
 	if err != nil {
-		a.T.Fatalf("%v", err)
+		t.Fatalf("%v", err)
 	}
 	return env
 }

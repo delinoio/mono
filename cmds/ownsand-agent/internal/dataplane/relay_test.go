@@ -410,18 +410,38 @@ func TestRelayResponseAcquiredAfterCancellation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result := make(chan *http.Response, 1)
+	// The result carries both the response and the error to the test goroutine,
+	// so the goroutine never calls t.Errorf and a failure names its checkpoint.
+	type roundTripResult struct {
+		resp *http.Response
+		err  error
+	}
+	result := make(chan roundTripResult, 1)
 	go func() {
 		resp, err := transport.RoundTrip(req)
-		if err != nil {
-			t.Errorf("round trip: %v", err)
-		}
-		result <- resp
+		result <- roundTripResult{resp: resp, err: err}
 	}()
-	<-started
+	deadline := time.NewTimer(10 * time.Second)
+	defer deadline.Stop()
+	select {
+	case <-started:
+	case early := <-result:
+		t.Fatalf("round trip returned before the stub started: response=%v err=%v", early.resp, early.err)
+	case <-deadline.C:
+		t.Fatal("timed out waiting for the stub round trip to start")
+	}
 	cancel()
 	releaseTransport()
-	resp := <-result
+	var resp *http.Response
+	select {
+	case got := <-result:
+		if got.err != nil {
+			t.Fatalf("round trip after release: %v", got.err)
+		}
+		resp = got.resp
+	case <-deadline.C:
+		t.Fatal("timed out waiting for the round trip result after releasing the stub")
+	}
 	if resp == nil {
 		t.Fatal("transport did not return a response")
 	}
@@ -2219,7 +2239,7 @@ func TestRelayStreamCloseCancelsBlockedRequestAccepted(t *testing.T) {
 	f.r.mu.Unlock()
 	probe := newWaitProbeContext(st.ctx)
 	st.ctx = probe
-	d := &acceptNoticeDispatcher{probe: probe, accepted: make(chan struct{})}
+	d := newAcceptNoticeDispatcher(probe)
 	f.r.d.opts.Dispatcher = d
 	req := &ownsandv1.ExecRequest{OrganizationId: orgID, SandboxId: g.sandboxID, ExecId: newID(t), Command: []string{"/bin/sh", "-c", ":"}, BindingSalt: make([]byte, 32)}
 
@@ -2937,4 +2957,81 @@ func TestRelayCredentialFailureKeepsBackoffAtShortReset(t *testing.T) {
 		defer mu.Unlock()
 		return append([]relayAttempt(nil), attempts...)
 	})
+}
+
+// TestCloseJoinsPeerTeardownStartedByChannelLost covers a shutdown that
+// follows a channel loss: ChannelLost returns without joining the buffered
+// peer drain, but Close must not return before that teardown removed the peer.
+func TestCloseJoinsPeerTeardownStartedByChannelLost(t *testing.T) {
+	t.Parallel()
+	e := newRelayEnv(t, Timing{}, RelayLimits{})
+	peer, caller, releasePeer := e.bufferPeer()
+	e.loseChannelWithBufferedPeer(peer)
+
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		e.dp.Close()
+	}()
+	select {
+	case <-closed:
+		t.Fatal("Close returned while the lost peer still drained")
+	case <-time.After(300 * time.Millisecond):
+	}
+	releasePeer()
+	select {
+	case <-closed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Close did not return after the peer drained")
+	}
+	select {
+	case <-peer.ctx.Done():
+	default:
+		t.Fatal("Close returned before the peer teardown canceled the session")
+	}
+	e.dp.mu.Lock()
+	remaining := e.dp.sessions[peer.id]
+	e.dp.mu.Unlock()
+	if remaining != nil {
+		t.Fatal("Close returned before the peer teardown removed the session")
+	}
+	caller.waitClosed()
+}
+
+// TestCloseReturnsAfterDrainBoundWithStalledPeer never releases the peer, so
+// Close returns after the bounded drain of about two seconds, not never.
+func TestCloseReturnsAfterDrainBoundWithStalledPeer(t *testing.T) {
+	t.Parallel()
+	e := newRelayEnv(t, Timing{}, RelayLimits{})
+	peer, _, _ := e.bufferPeer()
+	e.loseChannelWithBufferedPeer(peer)
+	start := time.Now()
+	e.dp.Close()
+	if d := time.Since(start); d > sessionTeardownWait+2*time.Second {
+		t.Fatalf("Close took %v with a stalled peer", d)
+	}
+	e.dp.mu.Lock()
+	remaining := e.dp.sessions[peer.id]
+	e.dp.mu.Unlock()
+	if remaining != nil {
+		t.Fatal("the stalled peer was not removed after the bounded drain")
+	}
+}
+
+// TestCloseStopsWaitingForStuckTeardownAtBound uses a session whose teardown
+// never finishes, so only the Close budget ends the wait.
+func TestCloseStopsWaitingForStuckTeardownAtBound(t *testing.T) {
+	t.Parallel()
+	dp := New(Options{Logger: logger()})
+	dp.closeWait = 200 * time.Millisecond
+	stuck := &session{d: dp, id: "stuck", ended: true, stop: make(chan struct{}), done: make(chan struct{})}
+	dp.mu.Lock()
+	dp.sessions[stuck.id] = stuck
+	dp.mu.Unlock()
+	start := time.Now()
+	dp.Close()
+	d := time.Since(start)
+	if d < 150*time.Millisecond || d > 5*time.Second {
+		t.Fatalf("Close returned after %v, want about the 200ms budget", d)
+	}
 }

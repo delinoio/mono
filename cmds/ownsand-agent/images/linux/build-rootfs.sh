@@ -12,6 +12,10 @@
 # (default: the Go default); GUEST_BINARY names a prebuilt linux guest
 # helper instead of building it; BUSYBOX names the busybox binary (default:
 # busybox on PATH). Both executables must match the guest architecture.
+# GUEST_LICENSE names the license file of the guest helper (default:
+# cmds/ownsand-guest/LICENSE in the checkout). The image carries a copy of it
+# at /usr/share/licenses/ownsand-guest/LICENSE, because the image contains the
+# guest helper. build-image.sh sets it because the container has no checkout.
 #
 # Usage: build-rootfs.sh <output.ext4> [size-mib]
 set -euo pipefail
@@ -22,7 +26,10 @@ if [ "$#" -lt 1 ]; then
 fi
 out="$1"
 size_mib="${2:-256}"
-repo="$(CDPATH= cd "$(dirname "$0")/../../../.." && pwd)"
+# The marker stops command substitution from stripping the trailing newlines of a checkout name.
+repo="$(CDPATH= cd "$(dirname "$0")/../../../.." && pwd && printf '.')"
+repo="${repo%$'\n.'}"
+guest_license="${GUEST_LICENSE:-$repo/cmds/ownsand-guest/LICENSE}"
 arch="${GOARCH:-}"
 if [ -z "$arch" ] && ! arch="$(cd "$repo" && GOOS=linux go env GOARCH)"; then
   echo "could not determine the Linux guest architecture; set GOARCH to amd64 or arm64" >&2
@@ -46,7 +53,19 @@ require_elf_architecture() {
   fi
 }
 
+# The image has no dynamic loader or shared libraries, so every executable that
+# the script copies in must be statically linked. file prints "static-pie
+# linked" for a static PIE executable.
+is_statically_linked() {
+  grep -Eq 'statically linked|static-pie linked' <<< "$1"
+}
+
 work="$(mktemp -d "${TMPDIR:-/tmp}/ownsand-rootfs.XXXXXX")"
+# A relative TMPDIR makes mktemp print a relative path. The Go build below runs
+# in the checkout, so resolve the scratch directory to an absolute path first;
+# otherwise the helper would be written relative to the checkout and /sbin/init
+# would dangle.
+work="$(CDPATH= cd -P -- "$work" && pwd -P)"
 # Keep staging beside the output so publication stays on one file system.
 stage=""
 trap 'rm -rf -- "$work"; if [ -n "$stage" ]; then rm -rf -- "$stage"; fi' EXIT
@@ -57,7 +76,13 @@ if [ -z "$busybox" ]; then
   echo "busybox is required" >&2
   exit 1
 fi
-mkdir -p "$rootfs"/{bin,sbin,etc,proc,sys,dev,tmp,run,root,usr/bin,usr/sbin,var/lib/ownsand-guest}
+if [ ! -f "$guest_license" ]; then
+  echo "guest helper license must be a regular file: $guest_license" >&2
+  exit 1
+fi
+mkdir -p "$rootfs"/{bin,sbin,etc,proc,sys,dev,tmp,run,root,usr/bin,usr/sbin,usr/share/licenses/ownsand-guest,var/lib/ownsand-guest}
+cp -- "$guest_license" "$rootfs/usr/share/licenses/ownsand-guest/LICENSE"
+chmod 0644 "$rootfs/usr/share/licenses/ownsand-guest/LICENSE"
 if [ ! -f "$busybox" ]; then
   echo "busybox must be a regular file: $busybox" >&2
   exit 1
@@ -66,7 +91,7 @@ fi
 # description. file prints "static-pie linked" for a static PIE executable.
 cp -- "$busybox" "$rootfs/bin/busybox"
 busybox_description="$(LC_ALL=C file -b -L -- "$rootfs/bin/busybox")"
-if ! grep -Eq 'statically linked|static-pie linked' <<< "$busybox_description"; then
+if ! is_statically_linked "$busybox_description"; then
   echo "busybox must be statically linked: $busybox" >&2
   exit 1
 fi
@@ -81,9 +106,15 @@ if [ -n "${GUEST_BINARY:-}" ]; then
   cp -- "$GUEST_BINARY" "$rootfs/sbin/ownsand-guest"
   guest_description="$(LC_ALL=C file -b -L -- "$rootfs/sbin/ownsand-guest")"
   require_elf_architecture "$guest_description" "guest helper" "$GUEST_BINARY"
+  if ! is_statically_linked "$guest_description"; then
+    echo "guest helper must be statically linked because the image has no dynamic loader or shared libraries: $GUEST_BINARY ($guest_description)" >&2
+    exit 1
+  fi
   chmod 0755 "$rootfs/sbin/ownsand-guest"
 else
-  (cd "$repo" && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -buildvcs=false -o "$rootfs/sbin/ownsand-guest" ./cmds/ownsand-guest)
+  # Go also reads TMPDIR for its own work directory and runs in the checkout,
+  # so give it the absolute scratch directory instead of a relative TMPDIR.
+  (cd "$repo" && TMPDIR="$work" CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -buildvcs=false -o "$rootfs/sbin/ownsand-guest" ./cmds/ownsand-guest)
 fi
 ln -s ownsand-guest "$rootfs/sbin/init"
 # Capture the applet list in an assignment: a failing command substitution in
@@ -134,7 +165,34 @@ stage="$(mktemp -d "${out_dir}.ownsand-rootfs-stage.XXXXXX")"
 staged="$stage/$out_name"
 : > "$staged"
 truncate -s "${size_mib}M" "$staged"
-"$mkfs" -q -F -L ownsand-root -d "$rootfs" -E root_owner=0:0 "$staged"
+# Run the formatter as a job and wait for it, so a signal sent only to this
+# script is forwarded to it. The script then reaps the formatter before the
+# EXIT trap removes the scratch tree and the stage the formatter still uses,
+# exits with the conventional 128+signal status and publishes nothing. The
+# traps cover only this phase: elsewhere a signal keeps its default action.
+mkfs_pid=""
+terminate_formatter() {
+  local status="$1"
+  trap '' HUP INT TERM
+  if [ -n "$mkfs_pid" ]; then
+    kill -TERM "$mkfs_pid" 2>/dev/null || true
+    wait "$mkfs_pid" 2>/dev/null || true
+    mkfs_pid=""
+  fi
+  exit "$status"
+}
+trap 'terminate_formatter 129' HUP
+trap 'terminate_formatter 130' INT
+trap 'terminate_formatter 143' TERM
+"$mkfs" -q -F -L ownsand-root -d "$rootfs" -E root_owner=0:0 "$staged" &
+mkfs_pid=$!
+mkfs_status=0
+wait "$mkfs_pid" || mkfs_status=$?
+mkfs_pid=""
+trap - HUP INT TERM
+if [ "$mkfs_status" -ne 0 ]; then
+  exit "$mkfs_status"
+fi
 # Let mv append the basename, so a directory at the final filename fails.
 if ! mv -f -- "$staged" "$out_dir"; then
   echo "could not publish rootfs image: $out" >&2

@@ -5,6 +5,8 @@ package api_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -76,10 +78,20 @@ func (d *delayedBody) Close() error {
 // relayCase is one relay method with a way to authorize and call it.
 type relayCase struct {
 	name string
-	// call authorizes the operation and runs the RPC through a client whose
-	// request body arrives after delay. It returns the grant ID and the RPC
-	// result: the error of the call, or of the response stream.
-	call func(t *testing.T, env *testenv.Env, org *testenv.Org, sandboxID string, delay time.Duration) (grantID string, err error)
+	// prepare authorizes the operation and returns the grant ID and a function
+	// that runs the RPC through a client whose request body arrives after
+	// delay. The invoke function returns the RPC result: the error of the
+	// call, or of the response stream. Grant setup happens in prepare only, so
+	// a fixture that measures the RPC starts its stopwatch after prepare.
+	prepare func(t *testing.T, env *testenv.Env, org *testenv.Org, sandboxID string, delay time.Duration) (grantID string, invoke func(ctx context.Context) error)
+}
+
+// call authorizes the operation and runs the RPC untimed, for fixtures that do
+// not measure the call.
+func (rc relayCase) call(t *testing.T, env *testenv.Env, org *testenv.Org, sandboxID string, delay time.Duration) (string, error) {
+	t.Helper()
+	grant, invoke := rc.prepare(t, env, org, sandboxID, delay)
+	return grant, invoke(context.Background())
 }
 
 func delayedRelay(env *testenv.Env, org *testenv.Org, grant string, delay time.Duration) ownsandv1connect.RelayServiceClient {
@@ -99,40 +111,48 @@ func drain[T any](t *testing.T, stream *connect.ServerStreamForClient[T], err er
 
 func relayCases() []relayCase {
 	return []relayCase{
-		{"Exec", func(t *testing.T, env *testenv.Env, org *testenv.Org, sandboxID string, delay time.Duration) (string, error) {
+		{"Exec", func(t *testing.T, env *testenv.Env, org *testenv.Org, sandboxID string, delay time.Duration) (string, func(context.Context) error) {
 			req := newExec(org.ID, sandboxID)
 			grant, err := authorizeExec(t, org.OwnerClient, req)
 			if err != nil {
 				t.Fatal(err)
 			}
-			stream, err := delayedRelay(env, org, grant.GetGrantId(), delay).Exec(context.Background(), connect.NewRequest(req))
-			return grant.GetGrantId(), drain(t, stream, err)
+			return grant.GetGrantId(), func(ctx context.Context) error {
+				stream, err := delayedRelay(env, org, grant.GetGrantId(), delay).Exec(ctx, connect.NewRequest(req))
+				return drain(t, stream, err)
+			}
 		}},
-		{"AttachExec", func(t *testing.T, env *testenv.Env, org *testenv.Org, sandboxID string, delay time.Duration) (string, error) {
+		{"AttachExec", func(t *testing.T, env *testenv.Env, org *testenv.Org, sandboxID string, delay time.Duration) (string, func(context.Context) error) {
 			req := newExec(org.ID, sandboxID)
 			grant, err := authorizeExec(t, org.OwnerClient, req)
 			if err != nil {
 				t.Fatal(err)
 			}
-			stream, err := delayedRelay(env, org, grant.GetGrantId(), delay).AttachExec(context.Background(),
-				connect.NewRequest(&ownsandv1.AttachExecRequest{OrganizationId: org.ID, SandboxId: sandboxID, ExecId: req.GetExecId()}))
-			return grant.GetGrantId(), drain(t, stream, err)
+			return grant.GetGrantId(), func(ctx context.Context) error {
+				stream, err := delayedRelay(env, org, grant.GetGrantId(), delay).AttachExec(ctx,
+					connect.NewRequest(&ownsandv1.AttachExecRequest{OrganizationId: org.ID, SandboxId: sandboxID, ExecId: req.GetExecId()}))
+				return drain(t, stream, err)
+			}
 		}},
-		{"ReadFile", func(t *testing.T, env *testenv.Env, org *testenv.Org, sandboxID string, delay time.Duration) (string, error) {
+		{"ReadFile", func(t *testing.T, env *testenv.Env, org *testenv.Org, sandboxID string, delay time.Duration) (string, func(context.Context) error) {
 			readID, _ := uuidv7.NewString()
 			salt, _ := relaybinding.NewSalt()
 			read := &ownsandv1.ReadFileRequest{OrganizationId: org.ID, SandboxId: sandboxID, ReadId: readID, Path: "/etc/hostname", BindingSalt: salt}
 			grant := authorize(t, org.OwnerClient, org.ID, sandboxID, ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_READ_FILE, readID, relaybinding.ReadFileDigest(read))
-			stream, err := delayedRelay(env, org, grant, delay).ReadFile(context.Background(), connect.NewRequest(read))
-			return grant, drain(t, stream, err)
+			return grant, func(ctx context.Context) error {
+				stream, err := delayedRelay(env, org, grant, delay).ReadFile(ctx, connect.NewRequest(read))
+				return drain(t, stream, err)
+			}
 		}},
-		{"WriteFile", func(t *testing.T, env *testenv.Env, org *testenv.Org, sandboxID string, delay time.Duration) (string, error) {
+		{"WriteFile", func(t *testing.T, env *testenv.Env, org *testenv.Org, sandboxID string, delay time.Duration) (string, func(context.Context) error) {
 			writeID, _ := uuidv7.NewString()
 			salt, _ := relaybinding.NewSalt()
 			write := &ownsandv1.WriteFileRequest{OrganizationId: org.ID, SandboxId: sandboxID, WriteId: writeID, Path: "/tmp/x", BindingSalt: salt, Data: []byte("chunk")}
 			grant := authorize(t, org.OwnerClient, org.ID, sandboxID, ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_WRITE_FILE, writeID, relaybinding.WriteFileDigest(write))
-			_, err := delayedRelay(env, org, grant, delay).WriteFile(context.Background(), connect.NewRequest(write))
-			return grant, err
+			return grant, func(ctx context.Context) error {
+				_, err := delayedRelay(env, org, grant, delay).WriteFile(ctx, connect.NewRequest(write))
+				return err
+			}
 		}},
 	}
 }
@@ -155,8 +175,10 @@ func serveRelay(s *testenv.RelayStream, f *ownsandv1.DataFrame) {
 }
 
 // streamOf returns the stream_id that the control plane allocated for grant.
-func streamOf(r *testenv.FakeRelay, grant string) uint64 {
-	return r.WaitFrame("stream open of the grant", func(f *ownsandv1.DataFrame) bool {
+// A missing stream open fails t, so pass the handle of the calling subtest.
+func streamOf(t testing.TB, r *testenv.FakeRelay, grant string) uint64 {
+	t.Helper()
+	return r.WaitFrameT(t, "stream open of the grant", func(f *ownsandv1.DataFrame) bool {
 		return f.GetRelayStreamOpen().GetGrantId() == grant
 	}).GetStreamId()
 }
@@ -188,8 +210,8 @@ func TestRelayBodyDeadline(t *testing.T) {
 			if took > 3*time.Second {
 				t.Fatalf("stalled upload ended after %v, want about the 600 ms request deadline", took)
 			}
-			id := streamOf(r, grant)
-			r.WaitFrame("stream close", func(f *ownsandv1.DataFrame) bool { return f.GetStreamId() == id && f.GetRelayStreamClose() != nil })
+			id := streamOf(t, r, grant)
+			r.WaitFrameT(t, "stream close", func(f *ownsandv1.DataFrame) bool { return f.GetStreamId() == id && f.GetRelayStreamClose() != nil })
 			for _, f := range r.Frames() {
 				if f.GetStreamId() == id && datapath.IsRequestKind(f.GetKind()) {
 					t.Fatalf("the agent received a request frame %v of the stream %d", f.GetKind(), id)
@@ -205,7 +227,7 @@ func TestRelayBodyDeadline(t *testing.T) {
 			if err != nil {
 				t.Fatalf("slow upload: %v", err)
 			}
-			id := streamOf(r, grant)
+			id := streamOf(t, r, grant)
 			if got := countRequestFrames(r, id); got != 1 {
 				t.Fatalf("request frames of stream %d = %d, want 1", id, got)
 			}
@@ -271,11 +293,11 @@ func TestRelayGateLogsStalledUpload(t *testing.T) {
 
 			// Hold the upload open until the relay closes its stream. For
 			// the caller deadline case only the server sets an RPC timer.
-			id := streamOf(relay, grant)
+			id := streamOf(t, relay, grant)
 			if tc.cancel {
 				cancel()
 			}
-			relay.WaitFrame("stream close", func(f *ownsandv1.DataFrame) bool {
+			relay.WaitFrameT(t, "stream close", func(f *ownsandv1.DataFrame) bool {
 				return f.GetStreamId() == id && f.GetRelayStreamClose() != nil
 			})
 			if n := countRequestFrames(relay, id); n != 0 {
@@ -353,12 +375,83 @@ func countRequestFrames(r *testenv.FakeRelay, id uint64) int {
 	return n
 }
 
+// uploadBackstop is the client-side limit of a timed upload call. It sits well
+// above the one-second server deadline that the fixtures expect, so only a
+// server that fails to end the call reaches it.
+const uploadBackstop = 5 * time.Second
+
+// errServerDidNotEndCall reports that the fixture's own backstop ended a call
+// that the server deadline should have ended.
+var errServerDidNotEndCall = errors.New("the server did not end the call before the client-side backstop")
+
+// runBackstopped runs invoke under a client-side backstop derived from parent
+// and times only the invoke call. A backstop expiry is reported as
+// errServerDidNotEndCall, so it differs from a deadline_exceeded answer of the
+// server.
+func runBackstopped(parent context.Context, backstop time.Duration, invoke func(context.Context) error) (time.Duration, error) {
+	ctx, cancel := context.WithTimeout(parent, backstop)
+	defer cancel()
+	start := time.Now()
+	err := invoke(ctx)
+	took := time.Since(start)
+	if ctx.Err() != nil && parent.Err() == nil {
+		return took, fmt.Errorf("%w (%v): %v", errServerDidNotEndCall, backstop, err)
+	}
+	return took, err
+}
+
+// timedUpload authorizes the write case, waits grantSetupDelay to model a slow
+// grant setup, and then measures the call alone. It returns the grant ID, the
+// duration of the call, and its error.
+func timedUpload(t *testing.T, write relayCase, env *testenv.Env, org *testenv.Org, sandboxID string, grantSetupDelay time.Duration) (string, time.Duration, error) {
+	t.Helper()
+	grant, invoke := write.prepare(t, env, org, sandboxID, 600*time.Millisecond)
+	time.Sleep(grantSetupDelay)
+	took, err := runBackstopped(t.Context(), uploadBackstop, invoke)
+	return grant, took, err
+}
+
+// TestRelayBackstopReportsLocalFailure checks that a call that never ends is
+// reported by the fixture's backstop, and not as a server answer.
+func TestRelayBackstopReportsLocalFailure(t *testing.T) {
+	t.Parallel()
+	const backstop = 200 * time.Millisecond
+	took, err := runBackstopped(t.Context(), backstop, func(ctx context.Context) error {
+		<-ctx.Done() // A double that never ends the call by itself.
+		return connect.NewError(connect.CodeDeadlineExceeded, ctx.Err())
+	})
+	if !errors.Is(err, errServerDidNotEndCall) {
+		t.Fatalf("a call that never ends: %v, want the local backstop failure", err)
+	}
+	if took < backstop/2 || took > 2*time.Second {
+		t.Fatalf("the backstop ended the call after %v, want about %v", took, backstop)
+	}
+	// A server answer before the backstop stays the call's own error.
+	want := connect.NewError(connect.CodeDeadlineExceeded, errors.New("server deadline"))
+	if _, err := runBackstopped(t.Context(), time.Minute, func(context.Context) error { return want }); !errors.Is(err, want) || errors.Is(err, errServerDidNotEndCall) {
+		t.Fatalf("a server answer: %v, want the unchanged error", err)
+	}
+}
+
 // TestRelayBudgetCoversUpload checks that WriteFile counts the upload against
 // the same budget as the agent's result: a call whose upload takes part of the
 // budget and whose agent never answers ends at the original absolute
 // deadline, not one full deadline after the upload.
 func TestRelayBudgetCoversUpload(t *testing.T) {
 	t.Parallel()
+	checkBudgetCoversUpload(t, 0)
+}
+
+// TestRelayBudgetCoversUploadSlowGrantSetup runs the same check with a grant
+// setup that takes longer than the whole budget. The stopwatch starts after
+// the grant is ready, so the measured interval must not change.
+func TestRelayBudgetCoversUploadSlowGrantSetup(t *testing.T) {
+	t.Parallel()
+	checkBudgetCoversUpload(t, 1500*time.Millisecond)
+}
+
+func checkBudgetCoversUpload(t *testing.T, grantSetupDelay time.Duration) {
+	t.Helper()
 	env := testenv.New(t, func(o *app.Options) {
 		o.RelayTiming = &api.RelayTiming{Rotation: 3 * time.Second, Keepalive: 200 * time.Millisecond, Acceptance: time.Second,
 			RequestDeadline: time.Second, GrantAck: time.Second, Signaling: 2 * time.Second}
@@ -369,11 +462,11 @@ func TestRelayBudgetCoversUpload(t *testing.T) {
 	stop := keepAlive(r)
 	defer stop()
 
-	cases := relayCases()
-	write := cases[3]
-	start := time.Now()
-	grant, err := write.call(t, env, org, sandboxID, 600*time.Millisecond)
-	took := time.Since(start)
+	write := relayCases()[3]
+	grant, took, err := timedUpload(t, write, env, org, sandboxID, grantSetupDelay)
+	if errors.Is(err, errServerDidNotEndCall) {
+		t.Fatalf("write: %v after %v", err, took)
+	}
 	if testenv.Code(err) != connect.CodeDeadlineExceeded {
 		t.Fatalf("write: %v after %v, want deadline_exceeded", err, took)
 	}
@@ -382,7 +475,7 @@ func TestRelayBudgetCoversUpload(t *testing.T) {
 	if took < 900*time.Millisecond || took > 1400*time.Millisecond {
 		t.Fatalf("write ended after %v, want about the 1 s budget counted from the stream allocation", took)
 	}
-	id := streamOf(r, grant)
+	id := streamOf(t, r, grant)
 	r.WaitFrame("stream close", func(f *ownsandv1.DataFrame) bool { return f.GetStreamId() == id && f.GetRelayStreamClose() != nil })
 
 	// The call must have failed because the agent never answered, not because
@@ -479,7 +572,7 @@ func TestRelayGateGrantMismatch(t *testing.T) {
 	if err = drain(t, stream, err); testenv.Code(err) != connect.CodePermissionDenied {
 		t.Fatalf("mismatch: %v", err)
 	}
-	id := streamOf(r, grant.GetGrantId())
+	id := streamOf(t, r, grant.GetGrantId())
 	r.WaitFrame("stream close", func(f *ownsandv1.DataFrame) bool { return f.GetStreamId() == id && f.GetRelayStreamClose() != nil })
 	if n := countRequestFrames(r, id); n != 0 {
 		t.Fatalf("the agent received %d request frames of a mismatching call", n)

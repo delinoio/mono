@@ -64,8 +64,10 @@ import {
   formatPlainNumber,
   formatTime,
   labels,
+  MAX_INT32,
 } from "../format.ts";
 import {
+  MAX_DISK_GIB,
   MAX_RESOURCE_INT64,
   parseLabels,
   resourceErrors,
@@ -637,11 +639,11 @@ function CreateSandboxDialog({
             next,
             resourceErrors(
               {
-                vcpu: vcpuDraft.current?.hasFraction()
+                vcpu: vcpuDraft.current?.isInvalid()
                   ? Number.NaN
                   : (vcpuDraft.current?.valueBelowMin() ?? vcpu),
                 memory: memoryValue,
-                disk: diskDraft.current?.hasFraction()
+                disk: diskDraft.current?.isInvalid()
                   ? Number.NaN
                   : (diskDraft.current?.valueBelowMin() ?? disk),
               },
@@ -809,7 +811,9 @@ function CreateSandboxDialog({
           onValueChange={setVcpu}
           draftRef={vcpuDraft}
           min={1}
+          max={MAX_INT32}
           preserveBelowMin
+          validateDraftBounds="max"
           error={errors.vcpu}
         />
         <NumberInput
@@ -837,7 +841,9 @@ function CreateSandboxDialog({
           onValueChange={setDisk}
           draftRef={diskDraft}
           min={1}
+          max={MAX_DISK_GIB}
           preserveBelowMin
+          validateDraftBounds="max"
           error={errors.disk}
         />
       </div>

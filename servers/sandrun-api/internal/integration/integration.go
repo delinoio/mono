@@ -140,11 +140,30 @@ func associatedData(integrationID string, cred sandrunv1.AgentCredential) []byte
 	return secrets.AssociatedData("agent_integration", integrationID, strconv.Itoa(int(cred)))
 }
 
+type querierKey struct{}
+
+// WithQuerier returns a context whose Credential reads use q, normally the
+// open transaction of the caller. A caller that holds a pool connection in a
+// transaction while a vendor call loads a credential needs this: a second pool
+// connection could block forever when the pool is exhausted (for example
+// pool_max_conns=1). Use the context only for calls that finish before q ends.
+func WithQuerier(ctx context.Context, q db.Querier) context.Context {
+	return context.WithValue(ctx, querierKey{}, q)
+}
+
+func (st *Store) querier(ctx context.Context) db.Querier {
+	if q, ok := ctx.Value(querierKey{}).(db.Querier); ok {
+		return q
+	}
+	return st.svc.DB.Pool
+}
+
 // Credential decrypts one credential of an integration. Callers decrypt a
-// credential only for the call that uses it and never log it.
+// credential only for the call that uses it and never log it. The read uses
+// the querier that WithQuerier put in ctx, else the pool.
 func (st *Store) Credential(ctx context.Context, orgID, integrationID string, cred sandrunv1.AgentCredential) (string, error) {
 	var sealed secrets.Sealed
-	err := st.svc.DB.Pool.QueryRow(ctx, `SELECT c.key_id, c.ciphertext FROM agent_integration_credentials c
+	err := st.querier(ctx).QueryRow(ctx, `SELECT c.key_id, c.ciphertext FROM agent_integration_credentials c
 		JOIN agent_integrations i ON i.agent_integration_id = c.agent_integration_id
 		WHERE i.organization_id = $1 AND c.agent_integration_id = $2 AND c.credential = $3`, orgID, integrationID, int16(cred)).Scan(&sealed.KeyID, &sealed.Ciphertext)
 	if errors.Is(err, pgx.ErrNoRows) {

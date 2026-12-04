@@ -461,7 +461,7 @@ func (s *Service) onTransactionCompleted(ctx context.Context, tx pgx.Tx, observa
 				slog.String("paddle_event_id", ev.EventID), slog.String("billing_account_id", accountID),
 				slog.String("paddle_subscription_id", txn.SubscriptionID),
 				slog.String("paddle_transaction_id", txn.ID))
-		} else if err := s.activateFromPayment(ctx, tx, acct, txn, now); err != nil {
+		} else if err := s.activateFromPayment(ctx, tx, acct, ev.EventID, txn, now); err != nil {
 			return out, err
 		}
 	default:

@@ -56,9 +56,13 @@ type SyncParams struct {
 
 // SyncResult is the result of a sync.
 type SyncResult struct {
-	// Uploaded counts the new, changed and retried files, Deleted the files that
-	// the sync removed from the guest, and Skipped the unchanged files and
-	// the submodules and nested repositories that sync does not enter.
+	// Uploaded counts the new, changed and retried files, and Skipped the
+	// unchanged files and the submodules and nested repositories that sync does
+	// not enter. Deleted counts the manifest deletions that the sync processed:
+	// the tracked paths that are missing locally and the files that a recovery
+	// removes. It includes a path that is already absent from the guest, for
+	// example on a retry after an earlier attempt removed it but failed to
+	// publish the manifest.
 	Uploaded int `json:"uploaded"`
 	Deleted  int `json:"deleted"`
 	Skipped  int `json:"skipped"`
@@ -216,16 +220,9 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 	}
 	// Check the encoded manifest before taking the lock or uploading anything.
 	// Apply can only make it smaller by leaving out failed Windows links.
-	next := manifest{Version: manifestVersion, Files: make(map[string]manifestEntry, len(local.files)), PathsValidated: true}
-	for _, f := range local.files {
-		next.Files[f.rel] = f.entry
-	}
-	body, err := json.Marshal(next)
+	next, body, err := candidateManifest(local, plan.kept, metadataLimit)
 	if err != nil {
 		return nil, err
-	}
-	if int64(len(body)) > metadataLimit {
-		return nil, localError(connect.CodeFailedPrecondition, fmt.Errorf("sync candidate manifest exceeds the size limit of %d bytes (encoded size %d bytes)", metadataLimit, len(body)))
 	}
 
 	// Step 6: the lock.
@@ -284,6 +281,10 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 		if plan, err = planSync(local, cur, pending); err != nil {
 			return nil, err
 		}
+		// The carried entries come from the manifest read under the lock.
+		if next, body, err = candidateManifest(local, plan.kept, metadataLimit); err != nil {
+			return nil, err
+		}
 	}
 	syncID, err := uuidv7.NewString()
 	if err != nil {
@@ -303,13 +304,21 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 	if plan.empty() && !workspaceMissing && len(pending) == 0 {
 		cleanupOnError = false
 		res := plan.res
-		if len(storedCreated) > 0 {
+		// Evidence of a path that the guest could not hash survives the sync,
+		// because the guest file may still be a file of a failed sync.
+		recordCleanup := len(storedCreated) > 0 && len(created.unresolved) == 0
+		if len(created.unresolved) > 0 {
+			res.Warnings = append(res.Warnings, c.keepUnresolvedRecord(ctx, s, storedCreated, created.unresolved, metadataLimit)...)
+		}
+		if recordCleanup {
 			// Nothing remains that the record could reconcile.
 			cleanupEnv[guestEnvCreatedRecord] = guestSibling(s, createdFilesSuffix)
 		}
-		if r, err := c.cleanupSync(ctx, s, cleanupEnv); err != nil || r.exitCode != 0 {
-			res.Warnings = append(res.Warnings, "the guest could not release the sync lock; the next sync may need force")
-		}
+		r, err := c.cleanupSync(ctx, s, cleanupEnv)
+		res.Warnings = append(res.Warnings, syncCleanupWarnings(err, r, syncCleanupScope{
+			lockWarning: "the guest could not release the sync lock; the next sync may need force",
+			record:      recordCleanup,
+		})...)
 		report(TransferProgress{Phase: TransferDone})
 		return res, nil
 	}
@@ -477,6 +486,15 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 		}
 	}
 	if _, err := c.writeGuestFile(ctx, s, guestSibling(s, manifestSuffix), 0o644, bytes.NewReader(body), nil); err != nil {
+		if manifestWriteOutcomeUnknown(ctx, err) {
+			// The guest may still apply the admitted write after this sync
+			// returns. Releasing the lock would let a later sync publish its
+			// manifest first and the late write replace it, so keep the lock
+			// and the recovery records until the caller forces a new sync.
+			cleanupOnError = false
+			c.logger.DebugContext(ctx, "sandrun sync kept the lock and inputs after an unconfirmed manifest write",
+				"dev_session_id", s.GetDevSessionId(), "code", codeText(err))
+		}
 		return nil, err
 	}
 	res.Uploaded = len(changed) - len(failedLinks)
@@ -491,24 +509,77 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 	if len(pending) > 0 {
 		cleanupEnv[guestEnvPendingUpdates] = guestSibling(s, pendingUpdatesSuffix)
 	}
-	recordCleanup := len(storedCreated) > 0 || writtenCreated
+	// Unresolved evidence stays for the paths that the new manifest does not
+	// publish; everything else is confirmed and leaves with the record.
+	remaining := created.unresolvedOutside(next.Files, syncPathKey(s.GetGuestOs()))
+	recordCleanup := (len(storedCreated) > 0 || writtenCreated) && len(remaining) == 0
+	if len(remaining) > 0 {
+		onDisk := storedCreated
+		if writtenCreated {
+			onDisk = created.record
+		}
+		res.Warnings = append(res.Warnings, c.keepUnresolvedRecord(ctx, s, onDisk, remaining, metadataLimit)...)
+	}
 	if recordCleanup {
 		cleanupEnv[guestEnvCreatedRecord] = guestSibling(s, createdFilesSuffix)
 	}
 	cr, err := c.cleanupSync(ctx, s, cleanupEnv)
-	if err != nil || (cr.exitCode != 0 && cr.exitCode != exitPendingCleanupFailed) {
-		res.Warnings = append(res.Warnings, "the guest could not remove the sync archive or release the sync lock; the next sync may need force")
-	}
-	if cleanupFailed := err != nil || cr.exitCode&exitPendingCleanupFailed != 0; cleanupFailed {
-		if len(pending) > 0 {
-			res.Warnings = append(res.Warnings, "the guest could not remove the pending sync updates; the next sync may upload those files again")
-		}
-		if recordCleanup {
-			res.Warnings = append(res.Warnings, "the guest could not remove the sync created-file record; the next sync reconciles it again")
-		}
-	}
+	res.Warnings = append(res.Warnings, syncCleanupWarnings(err, cr, syncCleanupScope{
+		lockWarning: "the guest could not remove the sync archive or release the sync lock; the next sync may need force",
+		pending:     len(pending) > 0,
+		record:      recordCleanup,
+	})...)
 	report(TransferProgress{Phase: TransferDone, BytesDone: res.BytesSent, BytesTotal: res.BytesSent})
 	return res, nil
+}
+
+// syncCleanupScope names what a sync asked its cleanup command to remove, so
+// that the status of the command maps to the right guidance.
+type syncCleanupScope struct {
+	// lockWarning is the guidance for a failure of the lock or the temporary
+	// files.
+	lockWarning string
+	// pending and record tell whether the cleanup removes the pending update
+	// list and the created-file record.
+	pending, record bool
+}
+
+// syncCleanupWarnings maps the outcome of the cleanup command to warnings.
+// Status bit exitPendingCleanupFailed covers only the pending list and the
+// created-file record; any other bit means the lock or temporary files. A
+// failed command call reports neither, so it gets every warning that applies.
+func syncCleanupWarnings(err error, r *guestResult, scope syncCleanupScope) []string {
+	lockFailed := err != nil || r.exitCode&^exitPendingCleanupFailed != 0
+	listFailed := err != nil || r.exitCode&exitPendingCleanupFailed != 0
+	var warnings []string
+	if lockFailed {
+		warnings = append(warnings, scope.lockWarning)
+	}
+	if listFailed && scope.pending {
+		warnings = append(warnings, "the guest could not remove the pending sync updates; the next sync may upload those files again")
+	}
+	if listFailed && scope.record {
+		warnings = append(warnings, "the guest could not remove the sync created-file record; the next sync reconciles it again")
+	}
+	return warnings
+}
+
+// keepUnresolvedRecord leaves the created-file record with the unresolved
+// evidence only. It skips the write when the guest record already has no
+// other entry. A failed write keeps the larger record, which stays valid,
+// and returns a warning, because the sync itself succeeded.
+func (c *Client) keepUnresolvedRecord(ctx context.Context, s *sandrunv1.DevSession, onDisk, unresolved createdRecord, limit int64) []string {
+	if !onDisk.extends(unresolved) {
+		return nil
+	}
+	if err := c.writeCreatedRecord(ctx, s, unresolved, limit); err != nil {
+		c.logger.WarnContext(ctx, "sandrun sync could not reduce the created-file record to unresolved evidence",
+			"dev_session_id", s.GetDevSessionId(), "code", codeText(err))
+		return []string{"the guest could not rewrite the sync created-file record; the next sync reconciles it again"}
+	}
+	c.logger.DebugContext(ctx, "sandrun sync kept created-file evidence for paths that the guest could not hash",
+		"dev_session_id", s.GetDevSessionId(), "paths", len(unresolved))
+	return nil
 }
 
 func (c *Client) cleanupSync(ctx context.Context, s *sandrunv1.DevSession, env map[string]string) (*guestResult, error) {
@@ -518,9 +589,8 @@ func (c *Client) cleanupSync(ctx context.Context, s *sandrunv1.DevSession, env m
 }
 
 func (c *Client) cleanupFailedSync(ctx context.Context, s *sandrunv1.DevSession, env map[string]string) {
-	if r, err := c.cleanupSync(ctx, s, env); err != nil || r.exitCode != 0 {
-		c.logger.DebugContext(ctx, "sandrun sync clean-up failed", "dev_session_id", s.GetDevSessionId(), "code", codeText(err))
-	}
+	r, err := c.cleanupSync(ctx, s, env)
+	c.logGuestCleanupFailure(ctx, "sandrun sync clean-up failed", s, r, err)
 }
 
 // syncLockAcquired requires an explicit exit code that proves ownership.
@@ -533,6 +603,29 @@ func (c *Client) syncLockAcquired(ctx context.Context, s *sandrunv1.DevSession, 
 	}
 	return result.Kind == ExecResultExited && result.ExitCode != nil &&
 		(*result.ExitCode == 0 || *result.ExitCode == exitWorkspaceMissing)
+}
+
+// manifestWriteOutcomeUnknown reports whether the guest may still apply the
+// final manifest write after writeGuestFile returned err. A definitive
+// rejection by the server (a wire error that the server returns before it
+// admits the write) leaves the previous manifest in place. A canceled or
+// expired caller, an exhausted retry budget, a transport failure without a
+// server status, an acknowledgement that does not match the request and the
+// server statuses that can follow admission leave the outcome unknown.
+func manifestWriteOutcomeUnknown(ctx context.Context, err error) bool {
+	if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errTransferBudget) {
+		return true
+	}
+	if !connect.IsWireError(err) {
+		return true
+	}
+	switch connect.CodeOf(err) {
+	case connect.CodeInvalidArgument, connect.CodeNotFound, connect.CodeAlreadyExists,
+		connect.CodePermissionDenied, connect.CodeResourceExhausted, connect.CodeFailedPrecondition,
+		connect.CodeOutOfRange, connect.CodeUnimplemented, connect.CodeUnauthenticated:
+		return false
+	}
+	return true
 }
 
 // waitForSyncApply observes the original exec because its command can keep
@@ -660,7 +753,11 @@ type syncPlan struct {
 	// outside the manifest, that the local tree no longer selects and that the
 	// guest still holds with the recorded content. The guest removes them like
 	// deleted files, and they count as deleted files.
-	recovered        []string
+	recovered []string
+	// kept holds the previous manifest entries at or below skipped
+	// directories. The sync leaves their guest files alone and carries the
+	// entries into the published manifest.
+	kept             map[string]manifestEntry
 	ambiguousDeletes []string
 	changedTotal     int64
 }
@@ -690,6 +787,27 @@ func (m manifest) ambiguousPath(rel string) bool {
 	return !m.PathsValidated && strings.ContainsRune(rel, utf8.RuneError)
 }
 
+// candidateManifest builds the manifest that a sync publishes and encodes it.
+// kept holds the entries of the previous manifest below skipped directories.
+// The sync does not manage these paths, so the new manifest carries them over
+// and a later sync that selects the directory again still knows the files.
+// The size check covers the carried entries.
+func candidateManifest(local *localList, kept map[string]manifestEntry, metadataLimit int64) (manifest, []byte, error) {
+	next := manifest{Version: manifestVersion, Files: make(map[string]manifestEntry, len(local.files)+len(kept)), PathsValidated: true}
+	maps.Copy(next.Files, kept)
+	for _, f := range local.files {
+		next.Files[f.rel] = f.entry
+	}
+	body, err := json.Marshal(next)
+	if err != nil {
+		return next, nil, err
+	}
+	if int64(len(body)) > metadataLimit {
+		return next, nil, localError(connect.CodeFailedPrecondition, fmt.Errorf("sync candidate manifest exceeds the size limit of %d bytes (encoded size %d bytes)", metadataLimit, len(body)))
+	}
+	return next, body, nil
+}
+
 // planSync selects new, changed and pending files for upload, applies the
 // changed-file limits and derives deletions from the guest manifest.
 func planSync(local *localList, old manifest, pending map[string]struct{}) (*syncPlan, error) {
@@ -713,8 +831,18 @@ func planSync(local *localList, old manifest, pending map[string]struct{}) (*syn
 	for _, d := range local.skipped {
 		skippedDirs[d] = true
 	}
-	for rel := range old.Files {
-		if current[rel] || skippedDirs[rel] {
+	for rel, entry := range old.Files {
+		if current[rel] {
+			continue
+		}
+		// Sync does not manage a skipped directory or anything below it, so
+		// the guest keeps these files and the new manifest carries them over.
+		// underSkipped checks the path boundary: "sub-other" is not below "sub".
+		if skippedDirs[rel] || underSkipped(local.skipped, rel) {
+			if plan.kept == nil {
+				plan.kept = map[string]manifestEntry{}
+			}
+			plan.kept[rel] = entry
 			continue
 		}
 		if old.ambiguousPath(rel) {

@@ -6,17 +6,42 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/delinoio/mono/servers/internal/dbtesturl"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db/dbtest"
 )
 
 func TestReleaseUnconfirmedOrganizationDeletion(t *testing.T) {
-	database := dbtest.New(t)
+	adminURL := dbtest.NewURL(t)
+	// The holder and the lock observer use dedicated sessions, so the
+	// scenarios must also pass when the application pool is as small as the
+	// recovery transaction needs.
+	for _, poolSize := range []int{0, 1, 2} {
+		name := "default pool"
+		databaseURL := adminURL
+		if poolSize > 0 {
+			name = fmt.Sprintf("pool_max_conns=%d", poolSize)
+			databaseURL = dbtesturl.AppendParams(adminURL, fmt.Sprintf("pool_max_conns=%d", poolSize))
+		}
+		t.Run(name, func(t *testing.T) {
+			database, err := db.Open(t.Context(), databaseURL)
+			if err != nil {
+				t.Fatalf("open test database: %v", err)
+			}
+			t.Cleanup(database.Close)
+			testReleaseUnconfirmedOrganizationDeletion(t, database)
+		})
+	}
+}
+
+func testReleaseUnconfirmedOrganizationDeletion(t *testing.T, database *db.DB) {
 	for _, scenario := range []struct {
 		name        string
 		finish      func(pgx.Tx, context.Context) error
@@ -46,11 +71,30 @@ func TestReleaseUnconfirmedOrganizationDeletion(t *testing.T) {
 			callerCtx, cancelCaller := context.WithCancel(ctx)
 			cancelCaller()
 			if scenario.finish != nil {
-				tx, err := database.Pool.Begin(ctx)
+				// The holder uses a dedicated connection, so it does not take a
+				// pooled connection that the recovery transaction needs.
+				holder, err := database.ConnectSession(ctx)
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer tx.Rollback(ctx)
+				tx, err := holder.Begin(ctx)
+				if err != nil {
+					_ = holder.Close(context.Background())
+					t.Fatal(err)
+				}
+				done := make(chan struct{})
+				recoveryStarted := false
+				// Release the holder before joining the recovery goroutine, so an
+				// early failure does not make recovery wait for its own timeout.
+				defer func() {
+					cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), 5*time.Second)
+					defer cancelCleanup()
+					_ = tx.Rollback(cleanupCtx)
+					_ = holder.Close(cleanupCtx)
+					if recoveryStarted {
+						<-done
+					}
+				}()
 				if err := LockOrganization(ctx, tx, d.OrganizationID); err != nil {
 					t.Fatal(err)
 				}
@@ -58,37 +102,18 @@ func TestReleaseUnconfirmedOrganizationDeletion(t *testing.T) {
 					d.OrganizationID, d.AttemptID); err != nil {
 					t.Fatal(err)
 				}
-				done := make(chan struct{})
+				recoveryStarted = true
 				go func() {
 					defer close(done)
-					s.releaseOrganizationDeletion(callerCtx, d, deletionIntentCommitUnconfirmed)
+					s.releaseOrganizationDeletion(callerCtx, d, deletionIntentCommitUnconfirmed, nil)
 				}()
-				defer func() { <-done }()
-				waitCtx, cancelWait := context.WithTimeout(ctx, 3*time.Second)
-				defer cancelWait()
-				for {
-					var waiting bool
-					err := database.Pool.QueryRow(waitCtx, `SELECT EXISTS (
-						SELECT FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'
-					)`).Scan(&waiting)
-					if err != nil {
-						t.Fatalf("wait for recovery to lock the organization: %v", err)
-					}
-					if waiting {
-						break
-					}
-					select {
-					case <-done:
-						t.Fatal("recovery finished before the initial transaction released the row")
-					case <-time.After(10 * time.Millisecond):
-					}
-				}
+				waitForRecoveryLock(t, ctx, database, holder.PgConn().PID(), done)
 				if err := scenario.finish(tx, ctx); err != nil {
 					t.Fatal(err)
 				}
 				<-done
 			} else {
-				s.releaseOrganizationDeletion(callerCtx, d, deletionIntentCommitUnconfirmed)
+				s.releaseOrganizationDeletion(callerCtx, d, deletionIntentCommitUnconfirmed, nil)
 			}
 			if logs.Len() != 0 {
 				t.Fatalf("unexpected release warning: %s", logs.String())
@@ -113,5 +138,46 @@ func TestReleaseUnconfirmedOrganizationDeletion(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// waitForRecoveryLock returns when a session waits for a lock held by
+// blockerPID on the organization row. It observes through its own session, so
+// a small application pool cannot starve it, and it stops when the context ends
+// or the recovery goroutine finishes. helpers_test.go belongs to package
+// api_test, so this package cannot reuse its observer.
+func waitForRecoveryLock(t *testing.T, ctx context.Context, database *db.DB, blockerPID uint32, done <-chan struct{}) {
+	t.Helper()
+	waitCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	observer, err := database.ConnectSession(waitCtx)
+	if err != nil {
+		t.Fatalf("connect lock observer: %v", err)
+	}
+	defer func() {
+		closeCtx, cancelClose := context.WithTimeout(context.Background(), time.Second)
+		defer cancelClose()
+		_ = observer.Close(closeCtx)
+	}()
+	for {
+		var waiting bool
+		// Each query runs outside a transaction, so it sees fresh activity.
+		err := observer.QueryRow(waitCtx, `SELECT EXISTS (
+			SELECT FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'
+			  AND $1 = ANY(pg_blocking_pids(pid))
+			  AND starts_with(query, 'SELECT 1 FROM organizations WHERE organization_id = $1 FOR UPDATE')
+		)`, int32(blockerPID)).Scan(&waiting)
+		if err != nil {
+			t.Fatalf("wait for recovery to lock the organization: %v", err)
+		}
+		if waiting {
+			return
+		}
+		select {
+		case <-done:
+			t.Fatal("recovery finished before the initial transaction released the row")
+		case <-time.After(10 * time.Millisecond):
+		}
 	}
 }

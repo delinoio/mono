@@ -36,9 +36,17 @@ type WaitDevSessionParams struct {
 // session, the wait keeps polling and retains the last accepted session.
 // If ctx ends, or a poll result arrives at or after the ctx deadline, before
 // the wait accepts that result, it returns the last
-// accepted dev session (or nil) and ctx.Err(). The wait logs transient failures
+// accepted dev session (or nil) and ctx.Err(). An organization ID or dev
+// session ID that is not valid UTF-8 returns an invalid_argument error at once,
+// before any poll. The wait logs transient failures
 // at debug level and retries them at the next poll. Other errors end the wait.
 func (c *Client) WaitDevSession(ctx context.Context, p WaitDevSessionParams) (*sandrunv1.DevSession, error) {
+	if err := requireValidUTF8("organization ID", p.OrganizationID); err != nil {
+		return nil, err
+	}
+	if err := requireValidUTF8("dev session ID", p.DevSessionID); err != nil {
+		return nil, err
+	}
 	interval := p.Interval
 	if interval <= 0 {
 		interval = c.timing.waitInterval

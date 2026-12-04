@@ -481,7 +481,10 @@ h2 {
   font-weight: 500;
 }
 
-@media (min-width: 761px) {
+/* The exact complement of the compact query above. A min-width of 761px would
+   leave fractional widths between 760px and 761px (browser zoom, high-DPI
+   scaling) in the two-column layout without a sticky navigation. */
+@media not all and (max-width: 760px) {
   /* Keep the navigation in view on long pages such as the chat view. */
   .sidenav {
     position: sticky;

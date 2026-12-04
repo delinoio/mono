@@ -152,12 +152,9 @@ func (c *Conn) send(ctx context.Context, publish func() error) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-timer.C:
-			if err := c.sendError(ctx); err != nil {
+			if err := c.reserveAfterTimeout(ctx); err != nil {
 				return err
 			}
-			// Close keeps the first cause, so an earlier close reason wins.
-			c.Close(ErrQueueFull)
-			return ErrQueueFull
 		}
 	}
 
@@ -166,6 +163,26 @@ func (c *Conn) send(ctx context.Context, publish func() error) error {
 		return err
 	}
 	return nil
+}
+
+// reserveAfterTimeout decides a send whose queue-full wait ended. Go picks
+// at random among ready select cases, so the writer may have freed a slot at
+// the same moment the timer fired. It returns nil after one non-blocking
+// reservation of that slot. Otherwise it returns the closed or canceled error
+// without taking a slot, or closes the channel with ErrQueueFull and returns
+// that error when the queue is still full.
+func (c *Conn) reserveAfterTimeout(ctx context.Context) error {
+	if err := c.sendError(ctx); err != nil {
+		return err
+	}
+	select {
+	case c.occupied <- struct{}{}:
+		return nil
+	default:
+	}
+	// Close keeps the first cause, so an earlier close reason wins.
+	c.Close(ErrQueueFull)
+	return ErrQueueFull
 }
 
 func (c *Conn) sendError(ctx context.Context) error {
@@ -204,6 +221,22 @@ func (c *Conn) SetValue(key, value any) {
 	c.values[key] = value
 }
 
+// ClaimValue stores a true marker under key and reports whether this call
+// stored it. It returns false when an earlier call already claimed key, so
+// that exactly one caller performs a once-per-channel action.
+func (c *Conn) ClaimValue(key any) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.values == nil {
+		c.values = map[any]any{}
+	}
+	if _, ok := c.values[key]; ok {
+		return false
+	}
+	c.values[key] = true
+	return true
+}
+
 // LockUpdates takes the per-channel update lock and returns its release
 // function. The channel handler and the control event processor both decide
 // on updates for the same channel. Without one lock, a decision that read an
@@ -237,6 +270,13 @@ func (c *Conn) lock(ctx context.Context, gate chan struct{}) (func(), error) {
 	case gate <- struct{}{}:
 	}
 	unlock := func() { <-gate }
+	// The select above picks at random among ready cases, so the gate can win
+	// when the channel is already closed or the caller context is done. Check
+	// both again and release the gate before any error return.
+	if c.ctx.Err() != nil {
+		unlock()
+		return nil, ErrChannelClosed
+	}
 	if err := ctx.Err(); err != nil {
 		unlock()
 		return nil, err

@@ -90,7 +90,12 @@ func cleanupSetupFiles(ctx context.Context, logger *slog.Logger, run guestExec, 
 		case err != nil:
 			return false, fail(phase, path, fmt.Errorf("look up the file: %w", err))
 		case code == setupProbePresent:
+			// A late "present" needs no check: the caller's sleep fails at once.
 			return true, nil
+		case code == setupProbeAbsent && cctx.Err() != nil:
+			// An absence that arrives after the cleanup deadline, an earlier
+			// build deadline or a cancellation is not confirmation.
+			return false, fail(phase, path, fmt.Errorf("the lookup answered after the deadline (exit code %d)", code))
 		case code == setupProbeAbsent:
 			return false, nil
 		}

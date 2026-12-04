@@ -139,16 +139,20 @@ setInterval(() => {}, 1000);
 
 // In the resistant forced-stop tests, the supervisor's first timeout arms
 // escalation. Record its delay and hold the callback while the test checks
-// SIGTERM receipt and liveness.
+// SIGTERM receipt and liveness. Also release it when the marker directory no
+// longer exists: the fixture teardown removes that directory, and a supervisor
+// that stays held after a failed setup would leave its resistant build alive.
 const holdGracePreload = `
 import { existsSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 
 if (process.argv[1] === ${JSON.stringify(launcher)} && process.argv[2] === "--supervise") {
   const setTimeout = globalThis.setTimeout;
   globalThis.setTimeout = (callback, delay, ...args) => {
     globalThis.setTimeout = setTimeout;
     const timer = setInterval(() => {
-      if (!existsSync(process.env.FIXTURE_RELEASE_GRACE)) return;
+      const releaseFile = process.env.FIXTURE_RELEASE_GRACE;
+      if (existsSync(dirname(releaseFile)) && !existsSync(releaseFile)) return;
       clearInterval(timer);
       callback(...args);
     }, 25);
@@ -247,6 +251,7 @@ function startLauncher(t, { env = {}, holdGrace = false } = {}) {
   });
   const run = {
     child,
+    tmp,
     markerDir,
     buildTmp,
     releaseGrace,
@@ -566,6 +571,72 @@ for (const [phase, label] of [
     },
   );
 }
+
+test(
+  "removing the fixture directory releases a held escalation",
+  { skip, timeout: Timeout },
+  async (t) => {
+    const run = startLauncher(t, {
+      holdGrace: true,
+      env: {
+        FAKE_PHASE: "build",
+        FAKE_STUBBORN: "1",
+        FAKE_HOLD_DESCENDANT_PID: "1",
+      },
+    });
+    // Independent of stopAll and of run.pids: the aim is a setup that fails
+    // before waitBuild registers any pid, so only this test knows them.
+    const owned = new Set();
+    t.after(() => {
+      for (const pid of owned) {
+        for (const target of [-pid, pid]) {
+          try {
+            process.kill(target, "SIGKILL");
+          } catch {
+            // Already gone.
+          }
+        }
+      }
+    });
+    await waitFor(
+      run,
+      () => existsSync(join(run.markerDir, "descendant-pid-written")),
+      "the descendant to write its temporary PID marker",
+    );
+    const go = readPid(join(run.markerDir, "go.pid"));
+    const descendant = readPid(join(run.markerDir, "descendant.pid.tmp"));
+    assert.ok(go !== null && descendant !== null, "build pids are missing");
+    const supervisor = parentOf(go);
+    for (const pid of [go, descendant, supervisor]) owned.add(pid);
+    // One PID marker is still held back, so waitBuild cannot register.
+    assert.equal(readPid(join(run.markerDir, "descendant.pid")), null);
+    assert.equal(run.pids.size, 0);
+
+    // A forced stop of the task: the supervisor arms its escalation timer
+    // and the preload holds it.
+    process.kill(-run.child.pid, "SIGKILL");
+    await run.exited;
+    await waitFor(
+      run,
+      () =>
+        events(run.stdout, "grace_timer").some(({ pid }) => pid === supervisor),
+      "the supervisor to arm the escalation timer",
+    );
+    assert.ok(
+      [go, descendant, supervisor].every(isRunning),
+      "a process stopped before the teardown",
+    );
+
+    // The fixture teardown removes the directory without a release file.
+    rmSync(run.tmp, { recursive: true, force: true });
+    await waitGone(
+      run,
+      [go, descendant, supervisor],
+      "the build group to end after the fixture directory is removed",
+      15_000,
+    );
+  },
+);
 
 for (const [phase, label] of [
   ["server", "a server that ignores SIGTERM"],

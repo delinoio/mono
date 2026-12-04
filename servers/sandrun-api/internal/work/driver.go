@@ -111,7 +111,12 @@ func (e *Engine) ensureDriver(runnerID string) bool {
 // ends. Every state change is a compare-and-set, so an RPC that deletes the
 // runner meanwhile wins and the driver follows the new state.
 func (e *Engine) drive(ctx context.Context, runnerID string, kick chan struct{}) {
-	// followCtx ends the program follower when the driver returns.
+	// followCtx ends the program follower when the driver returns. The
+	// deferred Wait runs after stopFollow, so the driver (and therefore Run
+	// and the lease release that waits for it) returns only after the
+	// follower has left AttachExec.
+	var followers sync.WaitGroup
+	defer followers.Wait()
 	followCtx, stopFollow := context.WithCancel(ctx)
 	defer stopFollow()
 	following := false
@@ -183,7 +188,7 @@ func (e *Engine) drive(ctx context.Context, runnerID string, kick chan struct{})
 			case r.pendingProgramExecID != "":
 				if !following {
 					following = true
-					go e.followProgram(followCtx, r)
+					followers.Go(func() { e.followProgram(followCtx, r) })
 				}
 			case r.State == runPrep:
 				next = e.stepPreparing(ctx, client, r)
@@ -199,9 +204,11 @@ func (e *Engine) drive(ctx context.Context, runnerID string, kick chan struct{})
 				}
 			}
 		case runWaiting, runBusy:
-			if r.ProgramExecID != "" && !following {
+			// A reserved exec that the first holder never saved (its BUSY
+			// transition came from the in-progress webhook) is followed by ID.
+			if (r.ProgramExecID != "" || r.pendingProgramExecID != "") && !following {
 				following = true
-				go e.followProgram(followCtx, r)
+				followers.Go(func() { e.followProgram(followCtx, r) })
 			}
 			e.checkSandbox(ctx, client, r)
 		case runDeleting:
@@ -486,12 +493,36 @@ func (e *Engine) stepStart(ctx context.Context, client ownsandclient.Client, r *
 			g.SandboxMaxTTL = req.GetMaxTtl().AsDuration()
 		}
 	}
-	if g.Request != nil && g.Request.Source == SourceCursor {
+	switch {
+	case r.Kind == sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB:
+		// GitHub registers the runner before it sends the exec. A holder that
+		// stops during the registration leaves no exec behind, so the start
+		// retry must stay possible until the adapter is about to send the
+		// exec. The adapter reserves the ID right before it.
+		g.ReserveProgramExec = func(ctx context.Context) (string, error) {
+			if !e.reserveCursorStart(ctx, g) {
+				return "", ErrProgramStartNotReserved
+			}
+			return g.ProgramExecID, nil
+		}
+	case reservesRunnerStart(g.Request):
 		if !e.reserveCursorStart(ctx, g) {
 			return e.timing.SandboxPoll
 		}
 	}
 	res, err := a.Start(ctx, g)
+	if errors.Is(err, ErrProgramStartNotReserved) {
+		// Another driver or a state change owns the start. Read it again.
+		return e.timing.SandboxPoll
+	}
+	if errors.Is(err, ErrStartDeferred) {
+		// The runner may already hold a job. Keep its sandbox and state: a
+		// delayed webhook settles the runner, and the next pass reads it again.
+		if ctx.Err() == nil {
+			e.svc.Logger.InfoContext(ctx, "runner_start_deferred", slog.String("runner_id", r.ID), slog.Any("error", err))
+		}
+		return e.timing.SandboxPoll
+	}
 	if err != nil {
 		if ctx.Err() == nil {
 			e.svc.Logger.WarnContext(ctx, "runner_start_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
@@ -559,9 +590,10 @@ func (e *Engine) applyStartResult(ctx context.Context, tx pgx.Tx, r *Runner, res
 		return resetWarmRetry(ctx, tx, n)
 	case runBusy:
 		// GitHub can bind the request before Start returns. Keep its BUSY
-		// transition and store the missing ID for the program follower.
+		// transition, store the missing ID for the program follower and settle
+		// the reservation that made the ID recoverable.
 		if !res.Busy && res.ProgramExecID != "" {
-			_, err := tx.Exec(ctx, "UPDATE runners SET program_exec_id = $2, update_time = $3 WHERE runner_id = $1",
+			_, err := tx.Exec(ctx, "UPDATE runners SET program_exec_id = $2, pending_program_exec_id = NULL, update_time = $3 WHERE runner_id = $1",
 				r.ID, res.ProgramExecID, e.svc.NowUTC())
 			if err != nil {
 				return err
@@ -682,7 +714,7 @@ func (e *Engine) followProgram(ctx context.Context, r *Runner) {
 		if event.StartTime == nil {
 			// A paused attach may acknowledge an admitted exec before its
 			// guest start. Retry the attach to get the actual start or result.
-			return errCursorStartUnconfirmed
+			return ErrStartUnconfirmed
 		}
 		promote()
 		return ctx.Err()
@@ -696,6 +728,12 @@ func (e *Engine) followProgram(ctx context.Context, r *Runner) {
 				res, err := client.AttachExec(ctx, r.SandboxID, execID, ownsand.AttachParams{OnEvent: onEvent})
 				switch {
 				case pending && cursorExecUnavailable(res, err):
+					retire = true
+				case pending && ownsand.IsBillingError(err) && e.pendingSandboxGone(ctx, client, r):
+					// Billing enforcement rejects the attach before OwnSand
+					// looks at the sandbox, so the attach cannot show that the
+					// sandbox ended during the block. Only a confirmed end
+					// retires the start.
 					retire = true
 				case !pending && isCode(err, connect.CodeNotFound):
 					return
@@ -949,7 +987,11 @@ func (e *Engine) resolveCreate(ctx context.Context, client ownsandclient.Client,
 	return "", false
 }
 
-func (e *Engine) finishDelete(ctx context.Context, runnerID string) {
+// finishDelete ends a DELETING runner after its sandbox is gone. It returns
+// the error of a failed write: the runner stays DELETING with its end reason.
+// Driver callers ignore it, because the driver repeats the step at its next
+// poll; clean-up callers return it so that the teardown stays retryable.
+func (e *Engine) finishDelete(ctx context.Context, runnerID string) error {
 	var orgID string
 	err := e.svc.InOrganizationDeletionTx(ctx, func(tx pgx.Tx) error {
 		// A late GitHub registration can add cleanup while sandbox deletion
@@ -966,6 +1008,10 @@ func (e *Engine) finishDelete(ctx context.Context, runnerID string) {
 	if orgID != "" {
 		e.Kick(orgID)
 	}
+	if err != nil {
+		return fmt.Errorf("end deleted runner %s: %w", runnerID, err)
+	}
+	return nil
 }
 
 // startFailed applies a failure in lifecycle steps 1 to 3: the runner is
@@ -1033,8 +1079,8 @@ func (e *Engine) recordStartFailure(ctx context.Context, runner *Runner, cause, 
 			if failedExecID != "" && (req.State != reqStarting || req.RunnerID != cur.ID) {
 				return nil
 			}
-			if failedExecID != "" && req.Source == SourceCursor {
-				// Use the Cursor cleanup path even if Started already
+			if failedExecID != "" && reservesProgramStart(req.Source) {
+				// Use the reserved-start cleanup path even if Started already
 				// promoted the exec. Keep the claim bound until deletion.
 				pendingCursorExecID = failedExecID
 			} else {
@@ -1100,6 +1146,10 @@ func (e *Engine) recordStartFailure(ctx context.Context, runner *Runner, cause, 
 }
 
 func (e *Engine) finishStartFailureTx(ctx context.Context, tx pgx.Tx, r *Runner) (*Request, error) {
+	if r.RequestID == "" {
+		// A warm runner has no request to retry.
+		return nil, nil
+	}
 	req, err := e.LockRequest(ctx, tx, r.RequestID)
 	if r.hasUnresolvedCursorStart() && isCode(err, connect.CodeNotFound) {
 		// A concurrently ended request can expire while cleanup is pending.
@@ -1118,6 +1168,22 @@ func (e *Engine) retryStartRequestTx(ctx context.Context, tx pgx.Tx, runnerID st
 	if req.StartAttempts >= MaxStartAttempts {
 		ended, _, err := e.endRequestTx(ctx, tx, req.ID, RequestEnd{State: reqFailed, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_START_FAILED})
 		return ended, err
+	}
+	// Profile deletion ends queued requests and skips runners bound to a
+	// STARTING request. Share-lock the profile row (deletion holds it FOR
+	// UPDATE) so either deletion commits first and this settlement sees it,
+	// or this settlement requeues first and deletion then ends the queued
+	// request. The organization lock is not taken: this transaction already
+	// holds request and runner locks, and the organization lock must come first.
+	var locked int
+	err := tx.QueryRow(ctx, "SELECT 1 FROM runner_profiles WHERE organization_id = $1 AND runner_profile_id = $2 FOR SHARE",
+		req.OrganizationID, req.ProfileID).Scan(&locked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		ended, _, err := e.endRequestTx(ctx, tx, req.ID, RequestEnd{State: reqCanceled, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_PROFILE_DELETED})
+		return ended, err
+	}
+	if err != nil {
+		return nil, err
 	}
 	return nil, e.requeueTx(ctx, tx, req.ID)
 }
@@ -1298,7 +1364,10 @@ func (e *Engine) DeleteRunnerTx(ctx context.Context, tx pgx.Tx, orgID, runnerID 
 // FinishDeletion runs after the commit of DeleteRunnerTx: it releases a
 // vendor claim, deletes the sandbox at once (the driver of the lease holder
 // retries a failed deletion) and returns the runner as it is then. It
-// accepts nil.
+// accepts nil. Its callers are request or hook paths that must finish the
+// deletion after the caller's context ends (the DeleteRunner RPC, the dev
+// session deletion and the clean-up hooks), so the deletion runs detached
+// from ctx's cancellation. The per-call delete deadline still applies.
 func (e *Engine) FinishDeletion(ctx context.Context, d *Deletion) *Runner {
 	if d == nil {
 		return nil
@@ -1308,7 +1377,7 @@ func (e *Engine) FinishDeletion(ctx context.Context, d *Deletion) *Runner {
 	}
 	e.kickRunner(d.runner.ID)
 	e.Kick(d.runner.OrganizationID)
-	e.deleteSandboxNow(ctx, d.runner)
+	e.deleteSandboxNow(context.WithoutCancel(ctx), d.runner)
 	r, err := e.GetRunner(ctx, e.svc.DB.Pool, d.runner.OrganizationID, d.runner.ID)
 	if err != nil {
 		return d.runner
@@ -1318,6 +1387,12 @@ func (e *Engine) FinishDeletion(ctx context.Context, d *Deletion) *Runner {
 
 // DeleteSandboxOf deletes the sandbox of a DELETING runner at once and ends
 // the runner; the driver of the lease holder retries a failed deletion.
+// The deletion runs under ctx: a lease-scoped caller (the surplus check, the
+// warm reclamation) passes its worker context, so cancelling the lease stops
+// the registration removal and the sandbox deletion promptly and the runner
+// stays DELETING for a successor driver. A caller that must outlive its
+// request passes context.WithoutCancel(ctx). The per-call delete deadline
+// applies in both cases.
 func (e *Engine) DeleteSandboxOf(ctx context.Context, orgID, runnerID string) {
 	r, err := e.GetRunner(ctx, e.svc.DB.Pool, orgID, runnerID)
 	if err != nil || r.State != runDeleting {
@@ -1330,7 +1405,7 @@ func (e *Engine) deleteSandboxNow(ctx context.Context, r *Runner) {
 	if r.State != runDeleting {
 		return
 	}
-	if err := e.removeRegistration(context.WithoutCancel(ctx), r); err != nil {
+	if err := e.removeRegistration(ctx, r); err != nil {
 		// The driver of the lease holder repeats the deletion.
 		return
 	}
@@ -1338,7 +1413,7 @@ func (e *Engine) deleteSandboxNow(ctx context.Context, r *Runner) {
 	if err != nil {
 		return
 	}
-	if e.removeSandbox(context.WithoutCancel(ctx), client, lk.CredentialRevision, r) {
+	if e.removeSandbox(ctx, client, lk.CredentialRevision, r) {
 		e.finishDelete(ctx, r.ID)
 	}
 }

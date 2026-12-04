@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func TestParse(t *testing.T) {
@@ -47,6 +48,65 @@ func TestParse(t *testing.T) {
 	if DefaultSpec != "vsock://:1024" {
 		t.Fatalf("default spec %q", DefaultSpec)
 	}
+}
+
+func TestParseRejectsReservedUnixSuffix(t *testing.T) {
+	for _, spec := range []string{
+		"unix:///run/g.sock.lock",
+		"unix:///run/g.lock",
+		"unix://g.lock",
+		"unix://.lock",
+		"unix:///run/g.sock.LOCK",
+		`unix://C:\run\g.lock`,
+	} {
+		if got, err := Parse(spec); got != (Spec{}) || !errors.Is(err, ErrAddressReserved) {
+			t.Errorf("Parse(%q) = %+v, %v, want ErrAddressReserved", spec, got, err)
+		}
+		if _, err := Listen(spec); !errors.Is(err, ErrAddressReserved) {
+			t.Errorf("Listen(%q) error = %v, want ErrAddressReserved", spec, err)
+		}
+	}
+	if err := ErrAddressReserved; strings.Contains(err.Error(), "/") {
+		t.Errorf("error %q contains a path", err)
+	}
+	for _, spec := range []string{"unix:///run/g.lock/sock", "unix:///run/g.locked", "unix:///run/lock", "unix:///run/g.sock"} {
+		if _, err := Parse(spec); err != nil {
+			t.Errorf("Parse(%q) = %v, want success", spec, err)
+		}
+	}
+	if runtime.GOOS == "linux" {
+		if _, err := Parse("unix://@g.sock.lock"); err != nil {
+			t.Errorf("abstract address with .lock suffix: %v", err)
+		}
+	}
+}
+
+// A listener on "g.sock" leaves the sidecar "g.sock.lock". A second start at
+// that name must fail at parse, before any lock or probe, and leave the first
+// listener serving.
+func TestListenUnixSidecarNameCannotBeAnAddress(t *testing.T) {
+	// Bind through a relative name: an absolute t.TempDir() path exceeds the
+	// 104-byte sockaddr_un limit on macOS. dir stays for the path-leak check.
+	dir := t.TempDir()
+	t.Chdir(dir)
+	path := "g.sock"
+	first, err := Listen("unix://" + path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	_, err = Listen("unix://" + path + unixLockSuffix)
+	if !errors.Is(err, ErrAddressReserved) {
+		t.Fatalf("second listen error = %v, want ErrAddressReserved", err)
+	}
+	if strings.Contains(err.Error(), dir) {
+		t.Fatalf("error %q contains the path", err)
+	}
+	conn, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatalf("first listener stopped serving: %v", err)
+	}
+	_ = conn.Close()
 }
 
 func TestParseRejectsInvalidTCPAddress(t *testing.T) {
@@ -221,16 +281,79 @@ func serveOnce(l net.Listener) {
 	}
 }
 
-func requireAnswers(t *testing.T, path string) {
-	t.Helper()
-	c, err := net.Dial("unix", path)
+// fixtureIOTimeout bounds every dial and read the fixtures make, so a
+// listener that accepts and never answers fails the test with a diagnostic
+// instead of hanging until the package timeout.
+const fixtureIOTimeout = 5 * time.Second
+
+// answerFromListener dials the unix socket at path and reads the one-byte
+// answer, bounding both the dial and the read by timeout. It closes the
+// connection before it returns and reports failures as errors so that its own
+// failing path can be tested.
+func answerFromListener(path string, timeout time.Duration) error {
+	c, err := net.DialTimeout("unix", path, timeout)
 	if err != nil {
-		t.Fatalf("dial the live listener: %v", err)
+		return fmt.Errorf("dial the live listener: %w", err)
 	}
 	defer c.Close()
+	if err := c.SetReadDeadline(time.Now().Add(timeout)); err != nil {
+		return fmt.Errorf("set the read deadline: %w", err)
+	}
 	buf := make([]byte, 1)
 	if _, err := c.Read(buf); err != nil || buf[0] != 'x' {
-		t.Fatalf("live listener answer %q %v", buf, err)
+		return fmt.Errorf("live listener answer %q %w", buf, err)
+	}
+	return nil
+}
+
+func requireAnswers(t *testing.T, path string) {
+	t.Helper()
+	if err := answerFromListener(path, fixtureIOTimeout); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAnswerFromListenerTimesOutOnStalledListener(t *testing.T) {
+	t.Parallel()
+	dir, err := os.MkdirTemp("", "gl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	path := dir + "/s.sock"
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	// The listener accepts, never replies and reports when the client closes.
+	closed := make(chan struct{})
+	go func() {
+		c, err := l.Accept()
+		if err != nil {
+			close(closed)
+			return
+		}
+		defer c.Close()
+		// Read returns only when the client closes (EOF) or fails.
+		c.Read(make([]byte, 1))
+		close(closed)
+	}()
+	start := time.Now()
+	err = answerFromListener(path, 100*time.Millisecond)
+	if err == nil {
+		t.Fatal("a stalled listener must fail the answer check")
+	}
+	if !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("want a deadline error, got %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("stalled listener took %v, want a bounded wait", elapsed)
+	}
+	select {
+	case <-closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the client connection was not closed after the timeout")
 	}
 }
 
@@ -273,6 +396,9 @@ func TestListenUnixRecoversAfterLiveListenerEnds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Close the first listener on early failure too, so serveOnce leaves
+	// Accept; the explicit Close below runs first and a second Close is harmless.
+	t.Cleanup(func() { _ = first.Close() })
 	go serveOnce(first)
 	if l, err := Listen("unix://" + path); err == nil {
 		l.Close()
@@ -404,5 +530,171 @@ func TestListenUnixProbeFailureKeepsSocketFile(t *testing.T) {
 	}
 	if _, statErr := os.Lstat(path); statErr != nil {
 		t.Fatalf("socket file removed: %v", statErr)
+	}
+}
+
+// bindLiteralAt binds a socket file at path through the standard library,
+// keeps the file after Close (as Close does for a path with a leading "@"),
+// and returns the listener that unlinkingListener builds for goos. Linux
+// binds "@name" as an abstract address, so the tests that run on Linux bind a
+// regular relative path and let unlinkingListener treat it like the literal
+// "@" path of another platform.
+func bindLiteralAt(t *testing.T, path, goos string) net.Listener {
+	t.Helper()
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.(*net.UnixListener).SetUnlinkOnClose(false)
+	return unlinkingListenerAt(l, path, goos)
+}
+
+// unlinkingListenerAt calls unlinkingListener with the "@"-prefixed address
+// that the file at path stands for in a test: unlinkingListener only reads the
+// address for its prefix check and for the path of the file.
+func unlinkingListenerAt(l net.Listener, path, goos string) net.Listener {
+	wrapped := unlinkingListener(l, "@"+path, goos)
+	if lal, ok := wrapped.(*literalAtListener); ok {
+		// The test file lives at path, not at "@"+path.
+		lal.path = path
+		info, err := os.Lstat(path)
+		if err != nil {
+			panic(err)
+		}
+		lal.bound = info
+	}
+	return wrapped
+}
+
+func TestUnlinkingListenerRemovesSocketFileOnClose(t *testing.T) {
+	t.Chdir(t.TempDir())
+	const path = "g.sock"
+	l := bindLiteralAt(t, path, "darwin")
+	if _, ok := l.(*literalAtListener); !ok {
+		t.Fatalf("listener type = %T, want *literalAtListener", l)
+	}
+	if info, err := os.Lstat(path); err != nil || info.Mode().Type() != os.ModeSocket {
+		t.Fatalf("socket file missing while open: %v", err)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Lstat after Close = %v, want not exist", err)
+	}
+	// A second Close reports the closed listener like the standard library
+	// does and removes nothing else.
+	if err := os.WriteFile(path, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Close(); err == nil || !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("second Close = %v, want net.ErrClosed", err)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != "keep" {
+		t.Fatalf("entry after second Close = %q %v, want kept", got, err)
+	}
+}
+
+func TestUnlinkingListenerKeepsReplacedEntry(t *testing.T) {
+	t.Chdir(t.TempDir())
+	const path = "g.sock"
+	l := bindLiteralAt(t, path, "darwin")
+	// Another process replaces the socket file with a regular file.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("other"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != "other" {
+		t.Fatalf("replaced entry = %q %v, want kept", got, err)
+	}
+}
+
+func TestUnlinkingListenerHonorsSetUnlinkOnClose(t *testing.T) {
+	t.Chdir(t.TempDir())
+	const path = "g.sock"
+	l := bindLiteralAt(t, path, "darwin")
+	l.(interface{ SetUnlinkOnClose(bool) }).SetUnlinkOnClose(false)
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Lstat(path); err != nil || info.Mode().Type() != os.ModeSocket {
+		t.Fatalf("socket file after Close without unlink = %v", err)
+	}
+}
+
+func TestUnlinkingListenerLeavesOtherListenersAlone(t *testing.T) {
+	t.Chdir(t.TempDir())
+	l, err := net.Listen("unix", "g.sock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	tcp, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tcp.Close()
+	for _, tc := range []struct {
+		name    string
+		l       net.Listener
+		address string
+		goos    string
+	}{
+		{"linux abstract", l, "@name", "linux"},
+		{"windows abstract", l, "@name", "windows"},
+		{"absolute path", l, "/tmp/g.sock", "darwin"},
+		{"relative path", l, "g.sock", "darwin"},
+		{"not a unix listener", tcp, "@name", "darwin"},
+	} {
+		if got := unlinkingListener(tc.l, tc.address, tc.goos); got != tc.l {
+			t.Errorf("%s: unlinkingListener wrapped the listener (%T)", tc.name, got)
+		}
+	}
+}
+
+// TestListenUnixAtPathRemovedOnClose binds the relative path "@name" on macOS,
+// where it is a literal file name, and checks that Close removes the file.
+// Linux and Windows bind the same address as an abstract address with no file.
+func TestListenUnixAtPathRemovedOnClose(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("only macOS binds a literal file for a leading @; Linux and Windows bind an abstract address")
+	}
+	// A short relative path: a unix socket path under a deep TMPDIR can
+	// exceed the sockaddr_un limit (104 bytes on macOS).
+	t.Chdir(t.TempDir())
+	const path = "@g.sock"
+	l, err := Listen("unix://" + path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(path); err != nil {
+		l.Close()
+		t.Fatalf("socket file missing while open: %v", err)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Lstat(%q) after Close = %v, want not exist", path, err)
+	}
+	// The sidecar lock file stays by design.
+	if _, err := os.Lstat(path + unixLockSuffix); err != nil {
+		t.Fatalf("sidecar after Close = %v, want kept", err)
+	}
+	// A second start finds nothing stale and binds again.
+	l2, err := Listen("unix://" + path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l2.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Lstat(%q) after second Close = %v, want not exist", path, err)
 	}
 }

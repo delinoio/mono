@@ -7,6 +7,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -95,6 +97,101 @@ func writeWindowsImage(t *testing.T, dir, source string) {
 	}
 }
 
+// publicationPauseTimeouts bound the waits of the paused-install fixture so a
+// regression fails the test promptly instead of hanging until the package
+// timeout.
+type publicationPauseTimeouts struct {
+	// Pause bounds the wait for the installer to reach the pause point.
+	Pause time.Duration
+	// Probe bounds the wait for the probe to return while the installer is
+	// paused.
+	Probe time.Duration
+	// Join bounds the wait for the installer to finish after it is released.
+	Join time.Duration
+}
+
+var defaultPublicationPauseTimeouts = publicationPauseTimeouts{
+	Pause: 10 * time.Second,
+	Probe: 10 * time.Second,
+	Join:  10 * time.Second,
+}
+
+// probeWhileInstallPaused runs Install against dir, pauses it between its two
+// renames while it holds exclusive publication access, and runs probe at that
+// point. It returns the probe result and the installer's result. Every wait is
+// bounded by timeouts. The installer is released exactly once and joined before
+// the rename hook is restored, so the caller can release the build lock
+// afterwards. failFirstRename makes the first rename fail with that error, which
+// models an early install failure before the pause point.
+func probeWhileInstallPaused(ctx context.Context, dir string, timeouts publicationPauseTimeouts, failFirstRename error, probe func() ProbeResult) (ProbeResult, error, error) {
+	paused := make(chan struct{})
+	resume := make(chan struct{})
+	var resumeOnce sync.Once
+	release := func() { resumeOnce.Do(func() { close(resume) }) }
+	var pauseOnce sync.Once
+	var renames atomic.Int32
+	restore := SetRename(func(oldpath, newpath string) error {
+		if renames.Add(1) == 1 && failFirstRename != nil {
+			return failFirstRename
+		}
+		if err := os.Rename(oldpath, newpath); err != nil {
+			return err
+		}
+		if newpath == OldDir(dir) {
+			// Install holds exclusive publication access and the canonical
+			// directory is absent: pause here.
+			pauseOnce.Do(func() { close(paused) })
+			<-resume
+		}
+		return nil
+	})
+	installed := make(chan error, 1)
+	go func() { installed <- Install(ctx, dir, ownsandv1.GuestOs_GUEST_OS_WINDOWS) }()
+	// Order matters: release the installer, join it, and only then restore the
+	// rename hook, so the hook is never swapped while Install still uses it.
+	var installErr error
+	joined := false
+	join := func() {
+		release()
+		select {
+		case installErr = <-installed:
+			joined = true
+		case <-time.After(timeouts.Join):
+			installErr = errors.New("timed out waiting for the installer to finish")
+		}
+	}
+	defer func() {
+		if !joined {
+			join()
+		}
+		restore()
+	}()
+
+	var res ProbeResult
+	select {
+	case <-paused:
+	case err := <-installed:
+		joined = true
+		if err == nil {
+			err = errors.New("install finished without pausing between the renames")
+		}
+		return res, nil, err
+	case <-time.After(timeouts.Pause):
+		return res, errors.New("timed out waiting for the installer to pause between the renames"), nil
+	}
+
+	probed := make(chan ProbeResult, 1)
+	go func() { probed <- probe() }()
+	var probeErr error
+	select {
+	case res = <-probed:
+	case <-time.After(timeouts.Probe):
+		probeErr = errors.New("timed out waiting for the probe while the installer was paused")
+	}
+	join()
+	return res, probeErr, installErr
+}
+
 func TestProbeBaseImageDefersWhileInstallHoldsPublicationBetweenRenames(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), WindowsDir)
 	writeWindowsImage(t, dir, "generation-1")
@@ -105,40 +202,89 @@ func TestProbeBaseImageDefersWhileInstallHoldsPublicationBetweenRenames(t *testi
 	}
 	defer build.releaseAndLog()
 
-	paused := make(chan struct{})
-	resume := make(chan struct{})
-	restore := SetRename(func(oldpath, newpath string) error {
-		if err := os.Rename(oldpath, newpath); err != nil {
-			return err
-		}
-		if newpath == OldDir(dir) {
-			// Install holds exclusive publication access and the canonical
-			// directory is absent: pause here.
-			close(paused)
-			<-resume
-		}
-		return nil
+	var backupErr error
+	res, probeErr, installErr := probeWhileInstallPaused(t.Context(), dir, defaultPublicationPauseTimeouts, nil, func() ProbeResult {
+		res := ProbeBaseImage(t.Context(), dir, ownsandv1.GuestOs_GUEST_OS_WINDOWS)
+		// Deferral must not recover the backup behind the installer.
+		_, backupErr = os.Stat(OldDir(dir))
+		return res
 	})
-	defer restore()
-	installed := make(chan error, 1)
-	go func() { installed <- Install(t.Context(), dir, ownsandv1.GuestOs_GUEST_OS_WINDOWS) }()
-	<-paused
-
-	res := ProbeBaseImage(t.Context(), dir, ownsandv1.GuestOs_GUEST_OS_WINDOWS)
+	if probeErr != nil {
+		t.Fatal(probeErr)
+	}
 	if res.State != ProbeDeferred || !errors.Is(res.Err, ErrLocked) {
 		t.Errorf("probe between the renames = %v, %v; want deferred with ErrLocked", res.State, res.Err)
 	}
-	// Deferral must not recover the backup behind the installer.
-	if _, err := os.Stat(OldDir(dir)); err != nil {
-		t.Errorf("the backup moved during the probe: %v", err)
+	if backupErr != nil {
+		t.Errorf("the backup moved during the probe: %v", backupErr)
 	}
-	close(resume)
-	if err := <-installed; err != nil {
-		t.Fatal(err)
+	if installErr != nil {
+		t.Fatal(installErr)
 	}
 	res = ProbeBaseImage(t.Context(), dir, ownsandv1.GuestOs_GUEST_OS_WINDOWS)
 	if res.State != ProbePresent || res.Metadata.Source != "generation-2" || res.Err != nil {
 		t.Errorf("probe after install = %+v; want present with the replacement generation", res)
+	}
+}
+
+func TestProbeWhileInstallPausedReportsEarlyInstallFailurePromptly(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), WindowsDir)
+	writeWindowsImage(t, dir, "generation-1")
+	writeWindowsImage(t, BuildDir(dir), "generation-2")
+	build, err := TryLock(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer build.releaseAndLog()
+
+	injected := errors.New("injected early rename failure")
+	probed := false
+	// The pause wait is far longer than the elapsed bound below, so a fixture
+	// that waited for the pause would fail the elapsed check.
+	timeouts := publicationPauseTimeouts{Pause: time.Minute, Probe: time.Minute, Join: time.Minute}
+	start := time.Now()
+	_, probeErr, installErr := probeWhileInstallPaused(t.Context(), dir, timeouts, injected, func() ProbeResult {
+		probed = true
+		return ProbeResult{}
+	})
+	if elapsed := time.Since(start); elapsed > 30*time.Second {
+		t.Errorf("early install failure took %v to report", elapsed)
+	}
+	if probeErr != nil || probed {
+		t.Errorf("probe ran after an early install failure: probed = %t, err = %v", probed, probeErr)
+	}
+	if !errors.Is(installErr, injected) {
+		t.Errorf("install error = %v; want the injected rename failure", installErr)
+	}
+}
+
+func TestProbeWhileInstallPausedBoundsProbeWaitAndCleansUp(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), WindowsDir)
+	writeWindowsImage(t, dir, "generation-1")
+	writeWindowsImage(t, BuildDir(dir), "generation-2")
+	build, err := TryLock(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer build.releaseAndLog()
+
+	// The probe models a regression that waits for the installer's release.
+	stuck := make(chan struct{})
+	defer close(stuck)
+	timeouts := publicationPauseTimeouts{Pause: 10 * time.Second, Probe: 100 * time.Millisecond, Join: 10 * time.Second}
+	_, probeErr, installErr := probeWhileInstallPaused(t.Context(), dir, timeouts, nil, func() ProbeResult {
+		<-stuck
+		return ProbeResult{}
+	})
+	if probeErr == nil {
+		t.Error("a probe that waits for the release did not time out")
+	}
+	// The installer was released and joined, so it completed the publication.
+	if installErr != nil {
+		t.Errorf("install after the probe timed out = %v; want the installer released and joined", installErr)
+	}
+	if got := Complete(dir, ownsandv1.GuestOs_GUEST_OS_WINDOWS); !got {
+		t.Error("the installer did not finish publishing after the probe timeout")
 	}
 }
 

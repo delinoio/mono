@@ -431,3 +431,151 @@ func TestHandlerCompletesAfterPayloadTerminationFails(t *testing.T) {
 		})
 	}
 }
+
+// syntheticPayload holds ops whose job termination succeeds. Its payload wait
+// returns when the termination is observed (exitsOnTermination) or when the
+// launcher cancels the waiter, and it counts terminations and job closes.
+type syntheticPayload struct {
+	ops           payloadProcessOps
+	terminations  int
+	jobCloses     int
+	waiterDone    chan struct{}
+	waiterCancels chan struct{}
+}
+
+func newSyntheticPayload(t *testing.T, exitsOnTermination bool) *syntheticPayload {
+	t.Helper()
+	const fakeProcess, fakeThread = windows.Handle(0x1001), windows.Handle(0x1002)
+	p := &syntheticPayload{
+		ops:           windowsPayloadProcessOps(),
+		waiterDone:    make(chan struct{}),
+		waiterCancels: make(chan struct{}),
+	}
+	terminated := make(chan struct{})
+	var job windows.Handle
+	p.ops.stopTimeout = 0
+	p.ops.exitTimeout = 100 * time.Millisecond
+	p.ops.signal = func(uint32) error { return nil }
+	p.ops.freeConsole = func() {}
+	p.ops.start = func(_ context.Context, handle windows.Handle, _ string, _ []string, _ *os.File) (windows.ProcessInformation, error) {
+		job = handle
+		return windows.ProcessInformation{Process: fakeProcess, Thread: fakeThread}, nil
+	}
+	p.ops.wait = func(_ windows.Handle, cancel <-chan struct{}) (uint32, error) {
+		defer close(p.waiterDone)
+		select {
+		case <-terminated:
+			if exitsOnTermination {
+				return 1, nil
+			}
+			<-cancel
+			close(p.waiterCancels)
+			return 0, context.Canceled
+		case <-cancel:
+			close(p.waiterCancels)
+			return 0, context.Canceled
+		}
+	}
+	p.ops.terminate = func(windows.Handle, uint32) error {
+		p.terminations++
+		close(terminated)
+		return nil
+	}
+	p.ops.closeHandle = func(handle windows.Handle) error {
+		switch handle {
+		case fakeProcess, fakeThread:
+			select {
+			case <-p.waiterDone:
+			default:
+				t.Error("the launcher closed a payload handle before the waiter returned")
+			}
+			return nil
+		case job:
+			p.jobCloses++
+			return windows.CloseHandle(handle)
+		}
+		return windows.CloseHandle(handle)
+	}
+	return p
+}
+
+func TestLauncherReportsUnconfirmedPayloadExitAfterTermination(t *testing.T) {
+	p := newSyntheticPayload(t, false)
+	// Cancel from the start hook so that the launcher enters the stop path
+	// with a running payload.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	start := p.ops.start
+	p.ops.start = func(c context.Context, job windows.Handle, exe string, args []string, stderr *os.File) (windows.ProcessInformation, error) {
+		child, err := start(c, job, exe, args, stderr)
+		cancel()
+		return child, err
+	}
+
+	type result struct {
+		code int
+		err  error
+	}
+	finished := make(chan result, 1)
+	started := time.Now()
+	go func() {
+		code, err := runPayloadProcessWith(ctx, os.Args[0], nil, nil, p.ops)
+		finished <- result{code, err}
+	}()
+	var got result
+	select {
+	case got = <-finished:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the launcher stayed blocked after the payload job termination succeeded")
+	}
+	if elapsed := time.Since(started); elapsed < p.ops.exitTimeout {
+		t.Errorf("the launcher returned after %s, before the %s exit-observation deadline", elapsed, p.ops.exitTimeout)
+	}
+	if got.code != 0 || got.err == nil {
+		t.Fatalf("unconfirmed exit: code %d, error %v", got.code, got.err)
+	}
+	for _, want := range []string{"the service payload did not stop within 0s", "exit was not confirmed within 100ms"} {
+		if !strings.Contains(got.err.Error(), want) {
+			t.Errorf("launcher error = %q, want it to contain %q", got.err, want)
+		}
+	}
+	select {
+	case <-p.waiterDone:
+	default:
+		t.Error("the launcher returned before the waiter did")
+	}
+	select {
+	case <-p.waiterCancels:
+	default:
+		t.Error("the launcher did not cancel the waiter")
+	}
+	if p.terminations != 1 || p.jobCloses != 1 {
+		t.Errorf("termination calls = %d, job handle closes = %d, want one each", p.terminations, p.jobCloses)
+	}
+}
+
+func TestLauncherKeepsPromptExitAfterTermination(t *testing.T) {
+	p := newSyntheticPayload(t, true)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	start := p.ops.start
+	p.ops.start = func(c context.Context, job windows.Handle, exe string, args []string, stderr *os.File) (windows.ProcessInformation, error) {
+		child, err := start(c, job, exe, args, stderr)
+		cancel()
+		return child, err
+	}
+	// A long deadline shows that an observed exit does not wait for it.
+	p.ops.exitTimeout = time.Minute
+	code, err := runPayloadProcessWith(ctx, os.Args[0], nil, nil, p.ops)
+	if code != 0 || err == nil || err.Error() != "the service payload did not stop within 0s" {
+		t.Fatalf("forced stop with a prompt exit: code %d, error %v", code, err)
+	}
+	select {
+	case <-p.waiterCancels:
+		t.Error("the launcher canceled a waiter that observed the exit")
+	default:
+	}
+	if p.terminations != 1 || p.jobCloses != 1 {
+		t.Errorf("termination calls = %d, job handle closes = %d, want one each", p.terminations, p.jobCloses)
+	}
+}

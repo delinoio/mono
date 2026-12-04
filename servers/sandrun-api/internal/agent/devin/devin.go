@@ -460,11 +460,16 @@ func operatorMessage(req *work.Request) string {
 		return "SandRun could not start a worker for this session."
 	case sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_USER:
 		return "A SandRun admin canceled the worker request of this session."
+	case sandrunv1.RequestEndReason_REQUEST_END_REASON_PROFILE_DELETED:
+		return "The SandRun runner profile of this outpost was deleted."
+	case sandrunv1.RequestEndReason_REQUEST_END_REASON_INTEGRATION_REMOVED:
+		return "The SandRun organization no longer has an OwnSand device pool, so the OwnSand link of this outpost was removed."
 	}
 	return "SandRun stopped serving this session."
 }
 
-// Release gives up a claim. For a session that a worker served, SandRun first
+// Release gives up a claim. For a session that a worker served (a started
+// request, or one that ended COMPLETED), SandRun first
 // checks whether session_status is suspended or terminated. Once the release
 // grace passes, a lookup error also permits a release attempt. If SandRun
 // gave up before a worker took the session, it shows an operator message first
@@ -482,7 +487,11 @@ func (v *Vendor) Release(ctx context.Context, in integration.Integration, cl *ag
 	c.CallTimeout = vendorhttp.DefaultCallTimeout
 	sid := cl.VendorRequestID
 	base := "/opbeta/outposts/devins/" + url.PathEscape(sid)
-	if req.StartTime != nil {
+	// A request that ended COMPLETED ran its worker to a zero exit, even when
+	// SandRun never recorded RUNNING (start_time stays empty then), so it counts
+	// as served work.
+	served := req.StartTime != nil || req.EndReason == sandrunv1.RequestEndReason_REQUEST_END_REASON_COMPLETED
+	if served {
 		e, err := v.entry(ctx, c, sid)
 		graceElapsed := req.EndTime != nil && v.hub.Service().NowUTC().Sub(*req.EndTime) >= v.opts.ReleaseGrace
 		switch {
@@ -576,6 +585,9 @@ func (v *Vendor) Prepare(ctx context.Context, g *work.Guest, _ integration.Integ
 //
 // The worker serves that session and exits.
 func (v *Vendor) Start(ctx context.Context, g *work.Guest, in integration.Integration, cl *agent.Claim) (work.StartResult, error) {
+	if g.ProgramExecID == "" {
+		return work.StartResult{}, errors.New("the Devin program exec ID must be reserved before start")
+	}
 	token, err := v.hub.Credential(ctx, in, sandrunv1.AgentCredential_AGENT_CREDENTIAL_OUTPOST_TOKEN)
 	if err != nil {
 		return work.StartResult{}, err

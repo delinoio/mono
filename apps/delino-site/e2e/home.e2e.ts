@@ -370,6 +370,78 @@ describe("languages", () => {
       browser.locator(".rp-home-hero__action.rp-button--brand"),
     ).toHaveAttribute("href", "https://docs.delino.io/ko/");
   });
+
+  // The raw query contains an encoded `?`, `#` and `%` and a URL value with
+  // `//`. A literal `%` is left out because the Rspress router throws on it
+  // when it navigates, outside the language menu. Switching language rewrites
+  // only the pathname, so the query must reach the destination byte for byte.
+  const rawQuery = "?q=a%3Fb%23c&next=https%3A%2F%2Fx.test%2F%2Fa&p=100%25";
+
+  for (const { width, label } of [
+    { width: 375, label: "small" },
+    { width: 1024, label: "medium" },
+    { width: 1440, label: "desktop" },
+  ]) {
+    test(`keeps the raw query when switching language in the ${label} layout`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const errors: string[] = [];
+      await browser.setViewport({ width, height: 900 });
+      await app.open(`/ko/${rawQuery}`);
+      await browser.evaluate(() => {
+        window.addEventListener("error", (event) => {
+          (window as unknown as { __langErrors: string[] }).__langErrors ??= [];
+          (window as unknown as { __langErrors: string[] }).__langErrors.push(
+            event.message,
+          );
+        });
+        return null;
+      });
+
+      const languages = screen.getByRole("button", "한국어 · 언어", {
+        exact: true,
+      });
+      const english = screen.getByRole("link", "English", { exact: true });
+      if (width < 1281) {
+        await screen.getByRole("button", "탐색 메뉴", { exact: true }).click();
+      }
+      await languages.click();
+      await expect(english).toBeVisible();
+      await expect(english).toHaveAttribute("href", `/${rawQuery}`);
+      await english.click();
+
+      await expect(browser.locator("html")).toHaveAttribute("lang", "en");
+      expect(
+        await browser.evaluate(
+          () => window.location.pathname + window.location.search,
+        ),
+      ).toBe(`/${rawQuery}`);
+      errors.push(
+        ...(await browser.evaluate(
+          () =>
+            (window as unknown as { __langErrors?: string[] }).__langErrors ??
+            [],
+        )),
+      );
+      expect(errors).toEqual([]);
+    });
+  }
+
+  test("drops the query and falls back to the target locale home on a missing page", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 1440, height: 900 });
+    await app.open(`/ko/this-route-does-not-exist${rawQuery}`);
+
+    await screen.getByRole("button", "한국어 · 언어", { exact: true }).click();
+    await expect(
+      screen.getByRole("link", "English", { exact: true }),
+    ).toHaveAttribute("href", "/");
+  });
 });
 
 describe("localized header navigation", () => {
@@ -438,27 +510,85 @@ describe("small navigation screen", () => {
     const panel = browser.locator(".rp-nav-screen--open");
     await expect(trigger).toBeVisible();
     await browser.evaluate(() => {
-      const listeners = new Set<EventListenerOrEventListenerObject>();
-      const add = window.addEventListener.bind(window);
-      const remove = window.removeEventListener.bind(window);
-      window.addEventListener = (
-        type: string,
-        listener: EventListenerOrEventListenerObject,
-        options?: boolean | AddEventListenerOptions,
-      ) => {
-        if (type === "resize") listeners.add(listener);
-        add(type, listener, options);
+      // Native removal matches the callback and the effective capture flag, so
+      // the spy keys entries the same way (boolean or options.capture; default false).
+      const isCapture = (options?: boolean | EventListenerOptions) =>
+        typeof options === "boolean" ? options : options?.capture === true;
+      const track = (target: EventTarget) => {
+        const entries = new Map<
+          EventListenerOrEventListenerObject,
+          Set<boolean>
+        >();
+        const add = target.addEventListener.bind(target);
+        const remove = target.removeEventListener.bind(target);
+        target.addEventListener = (
+          type: string,
+          listener: EventListenerOrEventListenerObject | null,
+          options?: boolean | AddEventListenerOptions,
+        ) => {
+          if (type === "resize" && listener) {
+            const captures = entries.get(listener) ?? new Set<boolean>();
+            captures.add(isCapture(options));
+            entries.set(listener, captures);
+          }
+          add(type, listener, options);
+        };
+        target.removeEventListener = (
+          type: string,
+          listener: EventListenerOrEventListenerObject | null,
+          options?: boolean | EventListenerOptions,
+        ) => {
+          if (type === "resize" && listener) {
+            const captures = entries.get(listener);
+            captures?.delete(isCapture(options));
+            if (captures?.size === 0) entries.delete(listener);
+          }
+          remove(type, listener, options);
+        };
+        return () => {
+          let count = 0;
+          for (const captures of entries.values()) count += captures.size;
+          return count;
+        };
       };
-      window.removeEventListener = (
-        type: string,
-        listener: EventListenerOrEventListenerObject,
-        options?: boolean | EventListenerOptions,
-      ) => {
-        if (type === "resize") listeners.delete(listener);
-        remove(type, listener, options);
+
+      // Self-check on a detached target: a removal with the wrong capture flag
+      // must leave the entry tracked, and a matching removal must delete it.
+      const probe = new EventTarget();
+      const probeCount = track(probe);
+      const probeListener = () => {};
+      const expectCount = (expected: number, step: string) => {
+        if (probeCount() !== expected) {
+          throw new Error(
+            `Listener tracker self-check failed at ${step}: expected ${expected}, got ${probeCount()}`,
+          );
+        }
       };
+      probe.addEventListener("resize", probeListener, true);
+      expectCount(1, "register with capture true");
+      probe.removeEventListener("resize", probeListener);
+      expectCount(1, "remove with default capture");
+      probe.removeEventListener("resize", probeListener, false);
+      expectCount(1, "remove with boolean false");
+      probe.removeEventListener("resize", probeListener, { capture: false });
+      expectCount(1, "remove with object capture false");
+      probe.removeEventListener("resize", probeListener, true);
+      expectCount(0, "remove with matching boolean capture");
+      probe.addEventListener("resize", probeListener, { capture: true });
+      expectCount(1, "register with object capture true");
+      probe.removeEventListener("resize", probeListener, { capture: true });
+      expectCount(0, "remove with matching object capture");
+      probe.addEventListener("resize", probeListener);
+      probe.addEventListener("resize", probeListener, true);
+      expectCount(2, "register default and capture entries");
+      probe.removeEventListener("resize", probeListener);
+      expectCount(1, "remove only the default entry");
+      probe.removeEventListener("resize", probeListener, { capture: true });
+      expectCount(0, "remove the remaining capture entry");
+
+      const count = track(window);
       Object.defineProperty(window, "navResizeListenerCount", {
-        get: () => listeners.size,
+        get: count,
       });
       return null;
     });
@@ -969,11 +1099,51 @@ describe("medium popup in short viewports", () => {
     expect(before.scrollable).toBe(true);
     expect(before.popupBottom).toBeLessThanOrEqual(before.viewportHeight);
 
-    await browser.evaluate((selector) => {
-      const box = document.querySelector(selector) as HTMLElement;
-      box.scrollTop = box.scrollHeight;
-      return null;
+    // The last locale starts below the fold of the popup.
+    expect(before.lastVisible).toBe(false);
+
+    // Scroll with real wheel input over the popup, as a visitor would. A
+    // programmatic scrollTop assignment also works when the popup has
+    // `overflow-y: hidden`, so it cannot prove that the popup scrolls.
+    const pointer = await browser.evaluate((selector) => {
+      const rect = document.querySelector(selector)!.getBoundingClientRect();
+      return {
+        x: rect.left + rect.width / 2,
+        y: rect.top + rect.height / 2,
+        scrollY: window.scrollY,
+      };
     }, popup);
+    await browser.mouse.move(pointer.x, pointer.y);
+    await browser.mouse.wheel(0, 400);
+
+    await expect
+      .poll(async () => {
+        const state = await browser.evaluate(
+          (selectors) => {
+            const box = document.querySelector(selectors.popup) as HTMLElement;
+            const links = document.querySelectorAll(selectors.choices);
+            const last = links[links.length - 1] as HTMLElement;
+            const popupRect = box.getBoundingClientRect();
+            const lastRect = last.getBoundingClientRect();
+            return {
+              popupScrolled: box.scrollTop > 0,
+              lastVisible:
+                lastRect.top >= popupRect.top &&
+                lastRect.bottom <= popupRect.bottom + 0.5 &&
+                lastRect.bottom <= window.innerHeight,
+              scrollY: window.scrollY,
+            };
+          },
+          { popup, choices },
+        );
+        return state;
+      })
+      .toEqual({
+        popupScrolled: true,
+        lastVisible: true,
+        scrollY: pointer.scrollY,
+      });
+
     const after = await browser.evaluate(measure, { popup, choices });
     expect(after.lastLang).toBe("pt-BR");
     expect(after.lastVisible).toBe(true);
@@ -1280,6 +1450,7 @@ describe("brand colors", () => {
     return {
       ...state,
       label: [label.r, label.g, label.b, label.a].join(","),
+      buttonInteriorLowest: await readHeroButtonInterior(fixtures),
       buttonLabelLowest:
         buttonLabelLowest ??
         (await readHeroBackdrop(
@@ -1432,43 +1603,179 @@ describe("brand colors", () => {
     );
   };
 
+  // Samples the colors that the browser actually paints across the hero
+  // button, label hidden, and returns the lowest contrast of the label color
+  // against them. The stop list cannot see colors between stops: their
+  // positions and the interpolation space (for example `in hsl longer hue`)
+  // decide what is painted there.
+  const readHeroButtonInterior = async ({ app, browser }: WebFixtures) => {
+    const { originalStyles, ...sample } = await browser.evaluate(
+      async ({ selector }) => {
+        await document.fonts.ready;
+        const element = document.querySelector<HTMLElement>(selector);
+        if (!element) {
+          throw new Error("The hero button is missing");
+        }
+        const style = getComputedStyle(element);
+        // Read the label color before the label is hidden: `style` is live.
+        const label = style.color;
+        const rect = element.getBoundingClientRect();
+        // Rounded corners paint the page behind the button. Stay inside them.
+        const radius = Math.min(
+          parseFloat(style.borderTopLeftRadius) || 0,
+          rect.width / 2,
+          rect.height / 2,
+        );
+        const inset = Math.ceil(radius * 0.35) + 1;
+        const hiddenStyles = {
+          color: "transparent",
+          "-webkit-text-fill-color": "transparent",
+          "text-shadow": "none",
+        };
+        const originalStyles = Object.entries(hiddenStyles).map(
+          ([property, value]) => {
+            const original = element.style.getPropertyValue(property);
+            const priority = element.style.getPropertyPriority(property);
+            element.style.setProperty(property, value, "important");
+            return { property, original, priority };
+          },
+        );
+        return {
+          area: {
+            left: rect.left + inset,
+            top: rect.top + inset,
+            right: rect.right - inset,
+            bottom: rect.bottom - inset,
+          },
+          label,
+          width: window.innerWidth,
+          height: window.innerHeight,
+          originalStyles,
+        };
+      },
+      { selector: heroButtonSelector },
+    );
+
+    let screenshot: string;
+    try {
+      screenshot = await app.screenshot("hero-button-interior");
+    } finally {
+      await browser.evaluate(
+        ({ selector, originalStyles }) => {
+          const element = document.querySelector<HTMLElement>(selector);
+          if (!element) {
+            throw new Error("Cannot restore the hero button");
+          }
+          for (const { property, original, priority } of originalStyles) {
+            element.style.setProperty(property, original, priority);
+          }
+          return true;
+        },
+        { selector: heroButtonSelector, originalStyles },
+      );
+    }
+
+    const png = await readFile(screenshot, "base64");
+    return browser.evaluate(
+      async ({ png, area, label, width, height }) => {
+        const { colorKit: kit } = window as unknown as { colorKit: ColorKit };
+        const image = new Image();
+        image.src = `data:image/png;base64,${png}`;
+        await image.decode();
+        const canvas = document.createElement("canvas");
+        canvas.width = image.naturalWidth;
+        canvas.height = image.naturalHeight;
+        const context = canvas.getContext("2d");
+        if (!context) {
+          throw new Error("Cannot sample the hero button: no canvas");
+        }
+        context.drawImage(image, 0, 0);
+        const scaleX = canvas.width / width;
+        const scaleY = canvas.height / height;
+        const left = Math.max(0, Math.ceil(area.left * scaleX));
+        const top = Math.max(0, Math.ceil(area.top * scaleY));
+        const right = Math.min(canvas.width, Math.floor(area.right * scaleX));
+        const bottom = Math.min(
+          canvas.height,
+          Math.floor(area.bottom * scaleY),
+        );
+        if (right <= left || bottom <= top) {
+          throw new Error("The hero button interior is not in the screenshot");
+        }
+        const { data } = context.getImageData(
+          left,
+          top,
+          right - left,
+          bottom - top,
+        );
+        const text = kit.parse(label);
+        let lowest = Infinity;
+        for (let i = 0; i < data.length; i += 4) {
+          if (data[i + 3] !== 255) {
+            throw new Error("A hero button pixel is translucent");
+          }
+          const paint = { r: data[i]!, g: data[i + 1]!, b: data[i + 2]!, a: 1 };
+          lowest = Math.min(lowest, kit.ratio(kit.over(text, paint), paint));
+        }
+        return lowest;
+      },
+      { png, ...sample },
+    );
+  };
+
   const readWordmarkContrast = async (
     fixtures: WebFixtures,
     screenshotLabel: string,
   ) => {
-    const { stops, wordmarkBackgroundLowest } = await fixtures.browser.evaluate(
-      (selector) => {
+    const { stops, renderedStops, opacity, wordmarkBackgroundLowest } =
+      await fixtures.browser.evaluate((selector) => {
         const element = document.querySelector(selector);
         if (!element) {
           throw new Error("The hero wordmark is missing");
         }
         const { colorKit: kit } = window as unknown as { colorKit: ColorKit };
         const stops = kit.stops(getComputedStyle(element).backgroundImage);
+        // The rendered alpha of a gradient stop also depends on the element's
+        // own opacity and on the opacity of every ancestor, because each of
+        // them composites the whole subtree.
+        let opacity = 1;
+        for (
+          let node: Element | null = element;
+          node;
+          node = node.parentElement
+        ) {
+          opacity *= Number(getComputedStyle(node).opacity);
+        }
+        const renderedStops = stops.map((stop) => ({
+          ...stop,
+          a: stop.a * opacity,
+        }));
         const background = kit.resolve("--rp-c-bg");
         if (background.a !== 1) {
           throw new Error("The hero wordmark needs an opaque --rp-c-bg");
         }
         return {
           stops,
+          renderedStops,
+          opacity,
           wordmarkBackgroundLowest: Math.min(
-            ...stops.map((stop) =>
+            ...renderedStops.map((stop) =>
               kit.ratio(kit.over(stop, background), background),
             ),
           ),
         };
-      },
-      wordmarkSelector,
-    );
+      }, wordmarkSelector);
 
     return {
       stops,
+      opacity,
       wordmarkBackgroundLowest,
       wordmarkGlowLowest: await readHeroBackdrop(
         fixtures,
         screenshotLabel,
         wordmarkSelector,
         { visibility: "hidden" },
-        stops,
+        renderedStops,
       ),
     };
   };
@@ -1735,6 +2042,7 @@ describe("brand colors", () => {
 
       expect(hero.label).toBe("255,255,255,1");
       expect(hero.buttonLabelLowest).toBeGreaterThanOrEqual(4.5);
+      expect(hero.buttonInteriorLowest).toBeGreaterThanOrEqual(4.5);
     });
 
     test(`keeps the hero button opaque through hover in ${mode} mode`, async ({
@@ -1777,6 +2085,7 @@ describe("brand colors", () => {
         expect(state.label).toBe("255,255,255,1");
         expect(state.buttonOpacity).toBe(1);
         expect(state.buttonLabelLowest).toBeGreaterThanOrEqual(4.5);
+        expect(state.buttonInteriorLowest).toBeGreaterThanOrEqual(4.5);
         expect(state.buttonTransition).toBe("box-shadow");
       }
       expect(hovered.buttonShadow).not.toBe(rest.buttonShadow);
@@ -1840,6 +2149,65 @@ describe("brand colors", () => {
         expect(sampled.buttonLabelLowest, phase).toBe(
           translucent.buttonLabelLowest,
         );
+      }
+    });
+
+    test(`measures hero button colors between gradient stops in ${mode} mode`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await openBrandHome({ app, browser });
+      await setBrandMode(browser, mode === "dark");
+      const action = screen.getByRole("link", "Read the docs");
+      await expect(action).toBeVisible();
+      const readHero = () => readHeroButtonContrast({ app, browser });
+      // Both gradients share opaque endpoints that pass 4.5:1 against the
+      // white label. Their stops are not central, so a center-only sample
+      // sees the solid end color.
+      const endpoints = "rgb(204, 0, 0) 10%, rgb(0, 0, 204) 30%";
+      const setGradient = (interpolation: string) =>
+        browser.evaluate(
+          ({ selector, image }) => {
+            const id = "hero-button-interior-fixture";
+            let style = document.getElementById(id);
+            if (!style) {
+              style = document.createElement("style");
+              style.id = id;
+              document.head.append(style);
+            }
+            style.textContent = `${selector} { background-image: ${image} !important; }`;
+            return getComputedStyle(document.querySelector(selector)!)
+              .backgroundImage;
+          },
+          {
+            selector: heroButtonSelector,
+            image: `linear-gradient(to right ${interpolation}, ${endpoints})`,
+          },
+        );
+
+      for (const phase of ["rest", "hover"] as const) {
+        const hovered = phase === "hover";
+        if (hovered) {
+          await action.hover();
+        }
+
+        // The browser must have applied the fixture, not the stock gradient.
+        const hslImage = await setGradient("in hsl longer hue");
+        expect(hslImage, phase).toContain("linear-gradient");
+        expect(hslImage, phase).toContain("rgb(204, 0, 0) 10%");
+        const hsl = await readHero();
+        expect(hsl.buttonHovered).toBe(hovered);
+        // Endpoint-only measurement passes, but the green interior fails.
+        expect(hsl.buttonLabelLowest, phase).toBeGreaterThanOrEqual(4.5);
+        expect(hsl.buttonInteriorLowest, phase).toBeLessThan(4.5);
+
+        const srgbImage = await setGradient("in srgb");
+        expect(srgbImage, phase).toContain("rgb(204, 0, 0) 10%");
+        expect(srgbImage, phase).not.toBe(hslImage);
+        const srgb = await readHero();
+        expect(srgb.buttonLabelLowest, phase).toBeGreaterThanOrEqual(4.5);
+        expect(srgb.buttonInteriorLowest, phase).toBeGreaterThanOrEqual(4.5);
       }
     });
 
@@ -1941,6 +2309,44 @@ describe("brand colors", () => {
       );
       expect(translucent.wordmarkBackgroundLowest).toBeLessThan(3);
       expect(translucent.wordmarkGlowLowest).toBeLessThan(3);
+    });
+
+    test(`detects a near-transparent hero wordmark with unchanged stops in ${mode} mode`, async ({
+      app,
+      browser,
+    }) => {
+      await openBrandHome({ app, browser });
+      await setBrandMode(browser, mode === "dark");
+      await expect(browser.locator(wordmarkSelector)).toBeVisible();
+
+      const control = await readWordmarkContrast(
+        { app, browser },
+        `wordmark-${mode}-opacity-control`,
+      );
+      expect(control.opacity).toBe(1);
+      expect(control.wordmarkBackgroundLowest).toBeGreaterThanOrEqual(3);
+      expect(control.wordmarkGlowLowest).toBeGreaterThanOrEqual(3);
+
+      // Only the opacity changes: the gradient stops stay the stock stops, so
+      // the contrast check must account for the rendered opacity by itself.
+      await browser.evaluate((selector) => {
+        const wordmark = document.querySelector<HTMLElement>(selector);
+        if (!wordmark) {
+          throw new Error("The hero wordmark is missing");
+        }
+        wordmark.style.setProperty("opacity", "0.01", "important");
+        return true;
+      }, wordmarkSelector);
+
+      await app.screenshot(`wordmark-${mode}-low-opacity`);
+      const faded = await readWordmarkContrast(
+        { app, browser },
+        `wordmark-${mode}-low-opacity-backing`,
+      );
+      expect(faded.opacity).toBeCloseTo(0.01, 5);
+      expect(faded.stops).toEqual(control.stops);
+      expect(faded.wordmarkBackgroundLowest).toBeLessThan(3);
+      expect(faded.wordmarkGlowLowest).toBeLessThan(3);
     });
   }
 });

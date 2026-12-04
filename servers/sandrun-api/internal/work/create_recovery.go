@@ -37,18 +37,12 @@ func (e *Engine) findCreatedSandbox(ctx context.Context, client ownsandclient.Cl
 	if e.svc.NowUTC().Before(r.CreateTime.Add(createReplayWindow)) {
 		return nil, errors.New("the runner sandbox create window has not settled")
 	}
-	ctx, cancel := context.WithTimeout(ctx, e.timing.createTimeout())
-	defer cancel()
-
 	var match *ownsandv1.Sandbox
 	tokens := map[string]bool{}
 	token := ""
 	for {
-		page, err := client.ListSandboxPage(ctx, token)
+		page, err := e.listSandboxPage(ctx, client, token)
 		if err != nil {
-			return nil, err
-		}
-		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		if page == nil {
@@ -86,6 +80,23 @@ func (e *Engine) findCreatedSandbox(ctx context.Context, client ownsandclient.Cl
 		}
 		tokens[token] = true
 	}
+}
+
+// listSandboxPage reads one page under its own RPC budget. The budget is per
+// call, so a long listing of prompt pages finishes. The caller's context
+// alone bounds the whole scan, and the progress checks of findCreatedSandbox
+// stop a listing that does not advance.
+func (e *Engine) listSandboxPage(ctx context.Context, client ownsandclient.Client, token string) (*ownsandv1.ListSandboxesResponse, error) {
+	ctx, cancel := context.WithTimeout(ctx, e.timing.createTimeout())
+	defer cancel()
+	page, err := client.ListSandboxPage(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return page, nil
 }
 
 func (e *Engine) logCreateLookupError(ctx context.Context, r *Runner, err error) {

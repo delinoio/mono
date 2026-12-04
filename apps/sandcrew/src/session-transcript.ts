@@ -13,7 +13,7 @@ import {
   type TranscriptEvent,
 } from "@delino/sandcrew-protos/v1/session_pb";
 import { create } from "@bufbuild/protobuf";
-import { type Query, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { mergeEvents } from "./transcript.ts";
 import { usePageVisible, useStream } from "./streams.ts";
@@ -22,9 +22,6 @@ import { usePageVisible, useStream } from "./streams.ts";
 export const EVENT_PAGE_SIZE = 500;
 
 export type SessionAction = () => Promise<{ session?: Session }>;
-
-// Bind the revision to the cache entry so an action can outlive its chat visit.
-const sessionRevisions = new WeakMap<Query, number>();
 
 /**
  * The transcript of one session for its owner: it loads the stored events
@@ -111,12 +108,6 @@ export function useSessionTranscript(
       queryClient.setQueryData<GetSessionResponse>(sessionKey, () =>
         create(GetSessionResponseSchema, { session }),
       );
-      const query = queryClient
-        .getQueryCache()
-        .find({ queryKey: sessionKey, exact: true });
-      if (query) {
-        sessionRevisions.set(query, (sessionRevisions.get(query) ?? 0) + 1);
-      }
     },
     [queryClient, sessionKey],
   );
@@ -125,13 +116,17 @@ export function useSessionTranscript(
     const filters = { queryKey: sessionKey, exact: true } as const;
     const cache = queryClient.getQueryCache();
     const query = cache.find(filters);
-    const revision = query && sessionRevisions.get(query);
+    // The query's data update count rises on every cache write: a streamed
+    // session, a refetch such as the one after reconnecting, or a direct
+    // write. Binding the count to the query object also covers an action that
+    // outlives its chat visit.
+    const updateCount = query?.state.dataUpdateCount;
     const { session } = await action();
     if (!session) return;
 
     if (
       cache.find(filters) === query &&
-      revision === (query && sessionRevisions.get(query))
+      updateCount === query?.state.dataUpdateCount
     ) {
       updateSession(session);
       return;

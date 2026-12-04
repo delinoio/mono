@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package layers_test
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+
+	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/agent"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/devin"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/devin/devinfake"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
+)
+
+// TestDevinRenewalRacesCancellationOnAnotherReplica stages a cancellation on a
+// replica without the watcher lease while the lease holder's renewal call is
+// in flight. The in-process vendor request lock does not order the two
+// replicas, so the database must: the final vendor claim and the stored claim
+// state must agree, and a released stored claim must never hide an active
+// vendor claim.
+func TestDevinRenewalRacesCancellationOnAnotherReplica(t *testing.T) {
+	t.Parallel()
+	const sid = "ses-renew-cancel"
+	fake := devinfake.New(t, devinAPIToken, "sandrun-outpost")
+	var claimCalls, releaseCalls atomic.Int32
+	claimStarted, claimGate := make(chan struct{}), make(chan struct{})
+	releaseServed, releaseGate := make(chan struct{}), make(chan struct{})
+	openClaim, openRelease := sync.OnceFunc(func() { close(claimGate) }), sync.OnceFunc(func() { close(releaseGate) })
+	defer openClaim()
+	defer openRelease()
+	serveReleased := sync.OnceFunc(func() { close(releaseServed) })
+	vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/"+sid+"/claim") && claimCalls.Add(1) == 2:
+			// The renewal call: hold it, then let the vendor accept it.
+			close(claimStarted)
+			select {
+			case <-claimGate:
+			case <-r.Context().Done():
+				return
+			}
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/"+sid+"/release") && releaseCalls.Add(1) > 1:
+			// Keep the periodic release of ended requests from repairing the
+			// outcome before the cancellation's own release returns.
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/"+sid+"/release"):
+			// The cancellation's release: the vendor applies it at once, but
+			// the response reaches SandRun only after the renewal settled.
+			rec := httptest.NewRecorder()
+			fake.Server.Config.Handler.ServeHTTP(rec, r)
+			serveReleased()
+			select {
+			case <-releaseGate:
+			case <-r.Context().Done():
+				return
+			}
+			for k, v := range rec.Header() {
+				w.Header()[k] = v
+			}
+			w.WriteHeader(rec.Code)
+			_, _ = w.Write(rec.Body.Bytes())
+			return
+		}
+		fake.Server.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(vendor.Close)
+	timing := fastAgentTiming()
+	timing.SyncInterval = 4 * time.Second
+	w := createDevinWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX, fake,
+		layers.Options{AgentTiming: timing, Devin: devin.Options{BaseURL: vendor.URL}})
+	w.full()
+	replica := w.env.NewReplica(t, testenv.WithLayerOptions(layers.Options{
+		OwnSand: w.fake, Devin: devin.Options{BaseURL: vendor.URL},
+	}, &layers.Layers{}))
+	eventually(t, "the original instance to start the Devin watch", func() bool {
+		return w.env.App.Lease.Held() && !replica.App.Lease.Held() && fake.Streams() == 1
+	})
+	fake.AddSession(sid, true)
+	req := w.requestBySource(t, sid)
+	workerID := "sandrun-" + req.GetRequestId()
+	fake.ExpireClaim(sid)
+	select {
+	case <-claimStarted:
+	case <-time.After(15 * time.Second):
+		t.Fatal("the renewal call did not start")
+	}
+
+	canceled := make(chan error, 1)
+	go func() {
+		_, err := replica.User(w.org.Admin).Work.CancelRequest(t.Context(), connect.NewRequest(&sandrunv1.CancelRequestRequest{
+			OrganizationId: w.org.ID, RequestId: req.GetRequestId(),
+		}))
+		canceled <- err
+	}()
+	// Without the database ordering, the cancellation ends the request and
+	// releases the vendor claim while the renewal call is still pending. With
+	// it, the cancellation waits for the renewal; give both a chance to show.
+	select {
+	case <-releaseServed:
+	case <-time.After(time.Second):
+	}
+	openClaim()
+	eventually(t, "the renewal to settle", func() bool { return pendingAdmissions(t, w.env, w.org.ID) == 0 })
+	openRelease()
+	select {
+	case err := <-canceled:
+		if err != nil {
+			t.Fatalf("CancelRequest: %v", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("CancelRequest did not return")
+	}
+
+	eventually(t, "the canceled request's claim to be released", func() bool {
+		claim, err := w.l.Agents.Claim(t.Context(), req.GetRequestId())
+		phase, acceptor := fake.State(sid)
+		if err != nil {
+			return false
+		}
+		if phase == "claimed" && acceptor == workerID && claim.State == agent.ClaimReleased {
+			t.Fatalf("the stored claim is released while the vendor claim %q is active", acceptor)
+		}
+		return phase == "pending" && claim.State == agent.ClaimReleased
+	})
+	assertNoPendingAdmission(t, w.env, w.org.ID)
+	t.Log("A cancellation on another replica raced the renewal. The vendor claim ended and the stored claim is released, with no marker left.")
+}

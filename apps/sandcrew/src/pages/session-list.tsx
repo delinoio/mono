@@ -4,7 +4,12 @@ import {
   createInfiniteQueryOptions,
   useTransport,
 } from "@connectrpc/connect-query";
-import { createClient, type Transport } from "@connectrpc/connect";
+import {
+  Code,
+  ConnectError,
+  createClient,
+  type Transport,
+} from "@connectrpc/connect";
 import {
   type ListSessionsResponse,
   type Session,
@@ -12,6 +17,10 @@ import {
 } from "@delino/sandcrew-protos/v1/session_pb";
 import {
   type InfiniteData,
+  type Query,
+  type QueryCache,
+  type QueryClient,
+  type QueryKey,
   useInfiniteQuery,
   useQueryClient,
 } from "@tanstack/react-query";
@@ -68,6 +77,25 @@ export function updateSessionPages(
   return { data: found ? { ...data, pages } : data, found };
 }
 
+/**
+ * Gives the tokens that a fetch has already received. Load more continues the
+ * cached pages, so their tokens count; a refresh starts from the first page
+ * again and learns its tokens afresh.
+ */
+function continuationTokens(context: {
+  client: QueryClient;
+  queryKey: QueryKey;
+  pageParam?: unknown;
+}): Set<string> {
+  const tokens = new Set<string>();
+  if (!context.pageParam) return tokens;
+  const cached = context.client.getQueryData<SessionPages>(context.queryKey);
+  for (const page of cached?.pages ?? []) {
+    if (page.nextPageToken) tokens.add(page.nextPageToken);
+  }
+  return tokens;
+}
+
 function createSessionListOptions(
   transport: Transport,
   organizationId: string,
@@ -101,6 +129,8 @@ function createSessionListOptions(
         refreshAfterCommit: () => void;
         lastPage?: ListSessionsResponse;
         changes: Map<string, Session | undefined>;
+        // Nonempty continuation tokens that this fetch has received.
+        tokens: Set<string>;
       }
     | undefined;
   return {
@@ -131,10 +161,23 @@ function createSessionListOptions(
               });
             },
             changes: new Map(),
+            tokens: continuationTokens(context),
           };
         }
         const pending = snapshot;
         const page = await options.queryFn(context);
+        // Reject a repeated token before Query commits the page: the
+        // continuation would loop over pages that the list already holds. The
+        // tokens belong to one fetch, so a later healthy reload may reuse them.
+        if (page.nextPageToken) {
+          if (pending.tokens.has(page.nextPageToken)) {
+            throw new ConnectError(
+              "the list continuation token repeated",
+              Code.Internal,
+            );
+          }
+          pending.tokens.add(page.nextPageToken);
+        }
         pending.lastPage = page;
         return page;
       },
@@ -165,6 +208,64 @@ function createSessionListOptions(
       },
     },
   };
+}
+
+/**
+ * Invalidates the cached session lists that match `queryKey`. A list that is
+ * loading a further page ("Show more") is not cancelled: the default
+ * invalidation would cancel that fetch and refetch only the cached pages, so
+ * the user's click would append nothing. Such a list is invalidated without
+ * cancelling and again once its continuation settles, which reloads it then.
+ */
+async function reconcileSessionLists(
+  queryClient: QueryClient,
+  queryKey: QueryKey,
+  predicate: (query: Query) => boolean = () => true,
+): Promise<void> {
+  const cache = queryClient.getQueryCache();
+  const continuing = cache
+    .findAll({ queryKey, predicate })
+    .filter(
+      (query) =>
+        query.state.fetchStatus === "fetching" &&
+        query.state.fetchMeta?.fetchMore !== undefined,
+    );
+  const rest = (query: Query) =>
+    predicate(query) && !continuing.includes(query);
+  const pending = [
+    queryClient.invalidateQueries({ queryKey, predicate: rest }),
+  ];
+  for (const query of continuing) {
+    pending.push(
+      queryClient.invalidateQueries(
+        { queryKey, predicate: (other) => other === query },
+        { cancelRefetch: false },
+      ),
+      settled(cache, query).then(() =>
+        // A failed continuation keeps its error and retry for the user.
+        query.state.status === "error"
+          ? undefined
+          : queryClient.invalidateQueries({
+              queryKey,
+              predicate: (other) => other === query,
+            }),
+      ),
+    );
+  }
+  await Promise.all(pending);
+}
+
+/** Resolves once `query` is no longer fetching. */
+function settled(cache: QueryCache, query: Query): Promise<void> {
+  return new Promise((resolve) => {
+    if (query.state.fetchStatus === "idle") return resolve();
+    const unsubscribe = cache.subscribe((event) => {
+      if (event.query === query && query.state.fetchStatus === "idle") {
+        unsubscribe();
+        resolve();
+      }
+    });
+  });
 }
 
 /**
@@ -222,14 +323,15 @@ function useWatchSessions(
               exact: true,
             });
           }
-          void queryClient.invalidateQueries({
+          void reconcileSessionLists(
+            queryClient,
             queryKey,
             // A failed load keeps its error and retry until the user acts.
-            predicate: (query) =>
+            (query) =>
               query.state.data !== undefined ||
               (query === activeQuery &&
                 (query.state.status === "pending" || restartInitialLoad)),
-          });
+          );
         }
         const event = response.event;
         if (event.case !== "session" && event.case !== "sessionDeleted") {
@@ -258,7 +360,7 @@ function useWatchSessions(
           (filter === SessionFilter.All || next.ownerUserId === userId) &&
           activeData !== undefined
         ) {
-          void queryClient.invalidateQueries({ queryKey });
+          void reconcileSessionLists(queryClient, queryKey);
         }
       }
     },

@@ -25,25 +25,43 @@ import (
 
 const sandboxID = "0192f4b6-7c3a-7def-8abc-0123456789ab"
 
+// samplePayload pairs a payload with the DataFrameKind it must map to. The
+// expected kinds are written out by hand, independently of PayloadKind, so a
+// swapped mapping fails the fixture instead of passing as a permutation.
+type samplePayload struct {
+	payload proto.Message
+	want    ownsandv1.DataFrameKind
+}
+
+// sampleFrames returns one payload of every kind with its expected kind.
+func sampleFrames() []samplePayload {
+	return []samplePayload{
+		{&ownsandv1.RelayStreamOpen{GrantId: sandboxID, InitialWindowBytes: MinWindowSize}, ownsandv1.DataFrameKind_DATA_FRAME_KIND_RELAY_STREAM_OPEN},
+		{&ownsandv1.RelayStreamClose{}, ownsandv1.DataFrameKind_DATA_FRAME_KIND_RELAY_STREAM_CLOSE},
+		{&ownsandv1.RelayWindowUpdate{IncrementBytes: 1024}, ownsandv1.DataFrameKind_DATA_FRAME_KIND_RELAY_WINDOW_UPDATE},
+		{&ownsandv1.RelayKeepalive{EchoRequested: true}, ownsandv1.DataFrameKind_DATA_FRAME_KIND_RELAY_KEEPALIVE},
+		{&ownsandv1.SupportedFrameKinds{Kinds: AllKinds()}, ownsandv1.DataFrameKind_DATA_FRAME_KIND_SUPPORTED_FRAME_KINDS},
+		{&ownsandv1.SessionEnd{Reason: ownsandv1.SessionEndReason_SESSION_END_REASON_IDLE}, ownsandv1.DataFrameKind_DATA_FRAME_KIND_SESSION_END},
+		{&ownsandv1.RequestAccepted{}, ownsandv1.DataFrameKind_DATA_FRAME_KIND_REQUEST_ACCEPTED},
+		{&ownsandv1.ExecRequest{SandboxId: sandboxID, ExecId: sandboxID, Command: []string{"/bin/true"}, Timeout: durationpb.New(time.Second)}, ownsandv1.DataFrameKind_DATA_FRAME_KIND_EXEC_REQUEST},
+		{&ownsandv1.AttachExecRequest{ExecId: sandboxID, StdoutOffset: 10, StderrOffset: 20}, ownsandv1.DataFrameKind_DATA_FRAME_KIND_EXEC_ATTACH_REQUEST},
+		{&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Stdout{Stdout: &ownsandv1.ExecOutput{Offset: 5, Data: []byte("hi")}}}, ownsandv1.DataFrameKind_DATA_FRAME_KIND_EXEC_EVENT},
+		{&ownsandv1.ReadFileRequest{ReadId: sandboxID, Path: "/etc/hosts"}, ownsandv1.DataFrameKind_DATA_FRAME_KIND_FILE_READ_REQUEST},
+		{&ownsandv1.FileReadEvent{Event: &ownsandv1.FileReadEvent_Chunk{Chunk: &ownsandv1.FileChunk{Data: []byte("x")}}}, ownsandv1.DataFrameKind_DATA_FRAME_KIND_FILE_READ_EVENT},
+		{&ownsandv1.WriteFileRequest{WriteId: sandboxID, Data: []byte("abc")}, ownsandv1.DataFrameKind_DATA_FRAME_KIND_FILE_WRITE_CHUNK},
+		{&ownsandv1.WriteFileResponse{WriteId: sandboxID, Length: 3}, ownsandv1.DataFrameKind_DATA_FRAME_KIND_FILE_WRITE_RESULT},
+		{&ownsandv1.ErrorDetail{Code: ownsandv1.ErrorCode_ERROR_CODE_PERMISSION_DENIED}, ownsandv1.DataFrameKind_DATA_FRAME_KIND_ERROR},
+	}
+}
+
 // samplePayloads returns one payload of every kind.
 func samplePayloads() []proto.Message {
-	return []proto.Message{
-		&ownsandv1.RelayStreamOpen{GrantId: sandboxID, InitialWindowBytes: MinWindowSize},
-		&ownsandv1.RelayStreamClose{},
-		&ownsandv1.RelayWindowUpdate{IncrementBytes: 1024},
-		&ownsandv1.RelayKeepalive{EchoRequested: true},
-		&ownsandv1.SupportedFrameKinds{Kinds: AllKinds()},
-		&ownsandv1.SessionEnd{Reason: ownsandv1.SessionEndReason_SESSION_END_REASON_IDLE},
-		&ownsandv1.RequestAccepted{},
-		&ownsandv1.ExecRequest{SandboxId: sandboxID, ExecId: sandboxID, Command: []string{"/bin/true"}, Timeout: durationpb.New(time.Second)},
-		&ownsandv1.AttachExecRequest{ExecId: sandboxID, StdoutOffset: 10, StderrOffset: 20},
-		&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Stdout{Stdout: &ownsandv1.ExecOutput{Offset: 5, Data: []byte("hi")}}},
-		&ownsandv1.ReadFileRequest{ReadId: sandboxID, Path: "/etc/hosts"},
-		&ownsandv1.FileReadEvent{Event: &ownsandv1.FileReadEvent_Chunk{Chunk: &ownsandv1.FileChunk{Data: []byte("x")}}},
-		&ownsandv1.WriteFileRequest{WriteId: sandboxID, Data: []byte("abc")},
-		&ownsandv1.WriteFileResponse{WriteId: sandboxID, Length: 3},
-		&ownsandv1.ErrorDetail{Code: ownsandv1.ErrorCode_ERROR_CODE_PERMISSION_DENIED},
+	samples := sampleFrames()
+	payloads := make([]proto.Message, 0, len(samples))
+	for _, sample := range samples {
+		payloads = append(payloads, sample.payload)
 	}
+	return payloads
 }
 
 func frameFor(t testing.TB, payload proto.Message) *ownsandv1.DataFrame {
@@ -75,10 +93,17 @@ func TestNewFrameCoversEveryKind(t *testing.T) {
 	}
 
 	seen := map[ownsandv1.DataFrameKind]bool{}
-	for _, payload := range samplePayloads() {
+	for _, sample := range sampleFrames() {
+		payload := sample.payload
 		f := frameFor(t, payload)
 		if f.GetKind() == unspecified {
 			t.Fatalf("%T gave no kind", payload)
+		}
+		if f.GetKind() != sample.want {
+			t.Fatalf("%T: kind = %s, want %s", payload, f.GetKind(), sample.want)
+		}
+		if got := PayloadKind(f); got != sample.want {
+			t.Fatalf("%T: PayloadKind = %s, want %s", payload, got, sample.want)
 		}
 		if err := ValidateFrame(f); err != nil {
 			t.Fatalf("%T: %v", payload, err)
@@ -92,6 +117,27 @@ func TestNewFrameCoversEveryKind(t *testing.T) {
 	}
 	if _, err := NewFrame(1, sandboxID, &ownsandv1.Sandbox{}); !errors.Is(err, ErrMalformedFrame) {
 		t.Fatalf("non-payload type: %v", err)
+	}
+}
+
+// supportedKindsFrame builds a SUPPORTED_FRAME_KINDS announcement by hand,
+// with a fixed literal kind list. It deliberately avoids frameFor,
+// MustNewFrame and IsConnectionKind so that a regression in the connection-kind
+// classifier cannot move the fixture and the validator together.
+func supportedKindsFrame(streamID uint64, sandbox string) *ownsandv1.DataFrame {
+	return &ownsandv1.DataFrame{
+		StreamId:  streamID,
+		SandboxId: sandbox,
+		Kind:      ownsandv1.DataFrameKind_DATA_FRAME_KIND_SUPPORTED_FRAME_KINDS,
+		Payload: &ownsandv1.DataFrame_SupportedFrameKinds{
+			SupportedFrameKinds: &ownsandv1.SupportedFrameKinds{
+				Kinds: []ownsandv1.DataFrameKind{
+					ownsandv1.DataFrameKind_DATA_FRAME_KIND_RELAY_STREAM_OPEN,
+					ownsandv1.DataFrameKind_DATA_FRAME_KIND_RELAY_KEEPALIVE,
+					ownsandv1.DataFrameKind_DATA_FRAME_KIND_EXEC_REQUEST,
+				},
+			},
+		},
 	}
 }
 
@@ -109,6 +155,10 @@ func TestValidateFrame(t *testing.T) {
 		{"typed nil exec request", &ownsandv1.DataFrame{StreamId: 1, Kind: ownsandv1.DataFrameKind_DATA_FRAME_KIND_EXEC_REQUEST, Payload: (*ownsandv1.DataFrame_ExecRequest)(nil)}, ErrMalformedFrame},
 		{"typed nil keepalive", &ownsandv1.DataFrame{StreamId: 0, Kind: ownsandv1.DataFrameKind_DATA_FRAME_KIND_RELAY_KEEPALIVE, Payload: (*ownsandv1.DataFrame_RelayKeepalive)(nil)}, ErrMalformedFrame},
 		{"payload on stream 0", MustNewFrame(0, sandboxID, &ownsandv1.ExecEvent{}), ErrMalformedFrame},
+		{"supported kinds on a stream", supportedKindsFrame(3, ""), ErrMalformedFrame},
+		{"supported kinds with sandbox", supportedKindsFrame(0, sandboxID), ErrMalformedFrame},
+		{"supported kinds on a stream with sandbox", supportedKindsFrame(3, sandboxID), ErrMalformedFrame},
+		{"supported kinds on stream 0 without sandbox", supportedKindsFrame(0, ""), nil},
 	}
 	for _, tc := range cases {
 		if err := ValidateFrame(tc.frame); !errors.Is(err, tc.want) {
@@ -163,14 +213,22 @@ func TestConsumesCredit(t *testing.T) {
 	}
 }
 
+// protocolChunk is the largest file chunk the protocol contract allows (1 MiB).
+// It is a literal, independent of MaxFileChunkSize, so that shrinking
+// MaxFileChunkSize makes the tests below fail instead of shrinking their payload.
+const protocolChunk = 1 << 20
+
 // maxChunkFrame returns a frame with the largest file chunk.
 func maxChunkFrame() *ownsandv1.DataFrame {
 	return MustNewFrame(7, sandboxID, &ownsandv1.FileReadEvent{Event: &ownsandv1.FileReadEvent_Chunk{
-		Chunk: &ownsandv1.FileChunk{Offset: 1 << 40, Data: bytes.Repeat([]byte{0xab}, MaxFileChunkSize)},
+		Chunk: &ownsandv1.FileChunk{Offset: 1 << 40, Data: bytes.Repeat([]byte{0xab}, protocolChunk)},
 	}})
 }
 
 func TestMaxFileChunkFitsInFrame(t *testing.T) {
+	if MaxFileChunkSize < protocolChunk {
+		t.Fatalf("MaxFileChunkSize = %d, want at least %d", MaxFileChunkSize, protocolChunk)
+	}
 	f := maxChunkFrame()
 	if err := CheckFrameSize(f); err != nil {
 		t.Fatal(err)
@@ -178,13 +236,20 @@ func TestMaxFileChunkFitsInFrame(t *testing.T) {
 	write := MustNewFrame(7, sandboxID, &ownsandv1.WriteFileRequest{
 		OrganizationId: sandboxID, SandboxId: sandboxID, WriteId: sandboxID,
 		Path: "/" + strings.Repeat("p", 4096), BindingSalt: make([]byte, 32), Offset: 1 << 40,
-		Data:   bytes.Repeat([]byte{1}, MaxFileChunkSize),
+		Data:   bytes.Repeat([]byte{1}, protocolChunk),
 		Finish: &ownsandv1.WriteFileFinish{SizeBytes: 1 << 40, Mode: 0o644},
 	})
 	if err := CheckFrameSize(write); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := MarshalFrame(write); err != nil {
+	encoded, err := MarshalFrame(write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(encoded) > MaxFrameSize {
+		t.Fatalf("encoded write frame is %d bytes, MaxFrameSize is %d", len(encoded), MaxFrameSize)
+	}
+	if _, err := EncodeMessages(write); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -205,6 +270,14 @@ func TestOversizedFrameRejected(t *testing.T) {
 }
 
 func TestEncodeMessagesSplitsAndDecoderReassembles(t *testing.T) {
+	// wireLimit is deliberately an independent literal: the data path contract
+	// fixes WebRTC data channel messages at 16 KiB. Bounding messages by
+	// MaxDataChannelMessageSize alone would pass if that constant were raised,
+	// because the encoder splits by the same constant.
+	const wireLimit = 16 * 1024
+	if MaxDataChannelMessageSize != wireLimit {
+		t.Fatalf("MaxDataChannelMessageSize = %d, want %d", MaxDataChannelMessageSize, wireLimit)
+	}
 	f := maxChunkFrame()
 	messages, err := EncodeMessages(f)
 	if err != nil {
@@ -212,8 +285,8 @@ func TestEncodeMessagesSplitsAndDecoderReassembles(t *testing.T) {
 	}
 	total := 0
 	for _, m := range messages {
-		if len(m) == 0 || len(m) > MaxDataChannelMessageSize {
-			t.Fatalf("message size %d", len(m))
+		if len(m) == 0 || len(m) > wireLimit {
+			t.Fatalf("message size %d, want 1..%d", len(m), wireLimit)
 		}
 		total += len(m)
 	}

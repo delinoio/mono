@@ -30,7 +30,9 @@
 # together, and after the route switch the script deletes every snapshot of
 # the service that neither `<service>.current` nor `<service>.previous` names.
 # Without the seventh argument, the script uses the env file
-# `env/<service>.env` that a maintainer keeps by hand.
+# `env/<service>.env` that a maintainer keeps by hand. The one exception is the
+# Accounts API drain on a clean host: it needs no env file when the service has
+# no `state/<service>.current` record and no container.
 #
 # A lock file `state/<service>.lock` (`flock`) serializes deployments and
 # rollbacks of one service: a second run waits until the first one ends.
@@ -135,8 +137,9 @@
 #                           The check under the proxy lock has one attempt and
 #                           a separate deadline capped at five seconds.
 #   VPS_STOP_TIMEOUT    seconds between SIGTERM and SIGKILL. Accounts API
-#                           defaults to 60 and SandRun API defaults to 80 for
-#                           outgoing containers and failed replacements.
+#                           and Ownsand API default to 60 and SandRun API
+#                           defaults to 80 for outgoing containers and failed
+#                           replacements.
 #                           Overrides for these services accept whole decimal
 #                           seconds from the service default to 9223372036.
 #                           Other services default to 30 for outgoing containers.
@@ -261,6 +264,10 @@ main() {
   local minimum_stop_timeout=""
   case "$service" in
     accounts-api) minimum_stop_timeout=60 ;;
+    # Ownsand API shutdown runs in sequence: a 10 s worker flush, a 10 s HTTP
+    # drain, a 10 s usage drain and flush and 5 s of telemetry shutdown. That
+    # is about 35 s plus lease release, so 60 s leaves margin over Docker's 30 s.
+    ownsand-api) minimum_stop_timeout=60 ;;
     sandrun-api) minimum_stop_timeout=80 ;;
   esac
   if [[ -n "$minimum_stop_timeout" ]]; then
@@ -287,12 +294,24 @@ main() {
   local snapshots="$root/env/$service"
   local site="$root/caddy/sites/$service.caddy"
   local state="$root/state/$service"
+  # Set when an Accounts API drain runs on a clean host without an env file.
+  local clean_host_drain=""
 
   if [[ -n "$env_ref" ]]; then
     env_file="$snapshots/${env_ref#sha256:}.env"
     if ! command -v sha256sum > /dev/null || ! command -v base64 > /dev/null; then
       fail "vps-deploy.sh needs sha256sum and base64 (GNU coreutils) for the env snapshot."
     fi
+  elif [[ "$service" == accounts-api && "${VPS_ACCOUNTS_CAP_CUTOVER:-}" == drain &&
+    ! -e "$env_file" && ! -L "$env_file" && ! -e "$state.current" && ! -L "$state.current" ]]; then
+    # A clean host has no env file and no deployment record. The Accounts API
+    # drain starts no container, so it never reads the env file, and a
+    # database with no verified deployment history is the case that the drain
+    # procedure covers. Defer the decision until the locked container
+    # inventory shows that nothing runs: a host with a container needs the
+    # env file like any other deployment, and the check after the inventory
+    # fails for it.
+    clean_host_drain=1
   else
     if [[ ! -f "$env_file" ]]; then
       fail "$env_file does not exist. Create it with the service configuration before the first deployment, or deploy with an env snapshot."
@@ -381,6 +400,9 @@ main() {
     elif (( sandrun_kind_status != 0 )); then
       fail "SandRun target $image has no verified OwnSand removal capability; the route was not changed."
     fi
+  fi
+  if [[ -n "$clean_host_drain" ]] && (( ${#old[@]} > 0 )); then
+    fail "$env_file does not exist, but $service has containers. Create it with the service configuration, or run the drain with an env snapshot."
   fi
   local previous_serving="the previous container keeps serving"
   if [[ "$service" == accounts-api ]]; then
@@ -508,7 +530,7 @@ main() {
       # result proves that the replacement did not take over.
       if [[ -n "$sandrun_cancel" ]]; then trap - EXIT; fi
       write_route "$site" "$service" "$upstream" "$port" "$hostnames" "$proxy" "$protocol" "$deployment_id" \
-        "$network" "$snapshots" "$root/env/$service.env" live_deployment "${old[@]}" ||
+        "$network" "$snapshots" "$root/env/$service.env" live_deployment "$new" "$recheck_timeout" "${old[@]}" ||
         route_result=$?
       if [[ -n "$sandrun_cancel" && "$route_result" == 1 ]]; then trap "$sandrun_cancel" EXIT; fi
     else
@@ -1178,11 +1200,17 @@ proxy_admin() {
 
 # With two configs, check the candidate route and compare the targets outside
 # this deployment's hostnames. With one, verify the active route after a lost
-# load. The two-config form prints the live upstream for the incoming
-# hostnames, if present. `hostnames` lists the primary host name first.
+# load. Both forms require the route of this deployment to select `dial` with
+# the upstream `protocol` (`h2c` or `http`), and the two-config form compares
+# the dial and the effective protocol of every other hostname. The two-config
+# form prints the live upstream for the incoming hostnames, if present.
+# `hostnames` lists the primary host name first.
 check_proxy_routes() {
-  local hostnames="$1" dial="$2"
-  shift 2
+  local hostnames="$1" dial="$2" protocol="$3"
+  shift 3
+  # The deployment argument names plain HTTP `http1`; Caddy's effective
+  # protocol for it is `http`.
+  if [[ "$protocol" == http1 ]]; then protocol=http; fi
   # JSON cannot contain a literal NUL. Pass the configs on stdin so they do
   # not count against the OS command argument size limit.
   printf '%s\0' "$@" | python3 -c '
@@ -1200,7 +1228,26 @@ def site_routes(config):
         routes.extend(server_routes)
     return routes
 
-def upstream_dial(site):
+def upstream_protocol(proxy):
+    # An omitted transport and an explicit HTTP transport without h2c select
+    # the same protocol. Reject every other shape, so that an unknown
+    # transport cannot hide a protocol change.
+    transport = proxy.get("transport", {"protocol": "http"})
+    if (
+        not isinstance(transport, dict)
+        or transport.get("protocol") != "http"
+        or transport.keys() - {"protocol", "versions"}
+    ):
+        raise ValueError("unrecognized upstream transport")
+    versions = transport.get("versions", [])
+    if not isinstance(versions, list) or any(
+        version not in ("1.1", "2", "h2c") for version in versions
+    ):
+        raise ValueError("unrecognized upstream transport")
+    # For plaintext upstreams, Caddy uses HTTP/1.1 unless h2c is enabled.
+    return "h2c" if "h2c" in versions else "http"
+
+def single_upstream(site):
     [subroute] = site["handle"]
     [route] = subroute["routes"]
     [proxy] = route["handle"]
@@ -1215,7 +1262,16 @@ def upstream_dial(site):
         or not dial
     ):
         raise ValueError("expected a single reverse-proxy upstream")
-    return dial
+    return proxy, dial
+
+def upstream_dial(site):
+    # The live route of this service can carry a transport that the previous
+    # deployment wrote, and this load replaces it, so only its dial matters.
+    return single_upstream(site)[1]
+
+def upstream_target(site):
+    proxy, dial = single_upstream(site)
+    return dial, upstream_protocol(proxy)
 
 def route_hosts(site):
     # Caddy keeps the address order of a site in its host matcher.
@@ -1249,8 +1305,9 @@ def previously_owned(routes, primary):
 
 def other_targets(routes, hostnames, excluded):
     # Map each hostname outside `excluded` (the hostnames of this invocation plus
-    # the previously owned ones) to its upstream. Reject other shapes because
-    # they can overlap a managed hostname. Also count the routes that serve
+    # the previously owned ones) to its upstream dial and effective protocol.
+    # Reject other shapes because they can overlap a managed hostname. Also
+    # count the routes that serve
     # one of `hostnames`: more than one means that another route serves one
     # of them.
     targets = {}
@@ -1261,7 +1318,7 @@ def other_targets(routes, hostnames, excluded):
         if not hostnames.isdisjoint(hosts):
             own_dials.append(upstream_dial(site))
         others = [host for host in hosts if host not in excluded]
-        dial = upstream_dial(site) if others else None
+        dial = upstream_target(site) if others else None
         for host in hosts:
             if host in seen:
                 raise ValueError(f"duplicate route for {host!r}")
@@ -1273,18 +1330,19 @@ def other_targets(routes, hostnames, excluded):
 hostname_list = sys.argv[1].split(",")
 hostnames = set(hostname_list)
 dial = sys.argv[2]
+protocol = sys.argv[3]
 listed = ", ".join(hostname_list)
 candidate, *active = sys.stdin.read().removesuffix("\0").split("\0")
 try:
     routes = site_routes(json.loads(candidate))
     [site] = [route for route in routes if route.get("match") == [{"host": hostname_list}]]
-    serves = upstream_dial(site) == dial
+    serves = upstream_target(site) == (dial, protocol)
 except (KeyError, TypeError, ValueError, AttributeError):
     serves = False
 
 if not serves:
     if active:
-        print(f"::error::the adapted Caddy configuration does not select {dial} for {listed}.", file=sys.stderr)
+        print(f"::error::the adapted Caddy configuration does not select {dial} ({protocol}) for {listed}.", file=sys.stderr)
     sys.exit(1)
 if not active:
     sys.exit(0)
@@ -1320,7 +1378,7 @@ if active_dials:
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*:[0-9]{1,5}", active_dials[0]):
         sys.exit("::error::the live Caddy route has an unsupported upstream address.")
     print(active_dials[0])
-' "$hostnames" "$dial"
+' "$hostnames" "$dial" "$protocol"
 }
 
 # Check a replacement alias or resolve the live route using the Docker network.
@@ -1496,11 +1554,17 @@ if digest != "none":
 # Switches the route under the proxy lock. Status 0 confirms the replacement,
 # 1 permits cleanup of a rejected replacement, and 2 retains it for recovery.
 # The caller uses this function in a conditional, so check each operation.
+# Route preparation (adapt, live read and the route and network checks) can
+# take up to a minute, so one more single-attempt readiness check of the
+# replacement runs immediately before the load request. Its failure is a
+# definitive rejection: no load request is sent. `$13` is the replacement
+# container and `$14` the capped timeout in seconds of that check.
 write_route() {
   local site="$1" service="$2" upstream="$3" port="$4" hostnames="$5" proxy="$6" protocol="$7" deployment_id="$8"
   local network="$9" snapshots="${10}" manual_env="${11}"
   local -n outgoing="${12}"
-  shift 12
+  local replacement="${13}" final_timeout="${14}"
+  shift 14
   local route origins="https://${hostnames//,/, https://}"
   # `lb_try_duration` retries a failed connection for 10 seconds, so a request
   # that reaches the old container while it stops is sent to the new one.
@@ -1559,9 +1623,11 @@ write_route() {
   elif ! snapshot="$(proxy_admin "$proxy" no --fail --write-out '\n%header{etag}')" ||
     [[ "$snapshot" != *$'\n'* || ! "${snapshot##*$'\n'}" =~ $etag_pattern ]]; then
     echo "::error::could not read the live Caddy configuration and tag for $service." >&2
-  elif outgoing_dial="$(check_proxy_routes "$hostnames" "$upstream:$port" "$candidate" "${snapshot%$'\n'*}")" &&
+  elif outgoing_dial="$(check_proxy_routes "$hostnames" "$upstream:$port" "$protocol" "$candidate" "${snapshot%$'\n'*}")" &&
     { [[ -z "$outgoing_dial" ]] ||
-      outgoing="$(check_network_inventory route "$network" "$service" "$outgoing_dial" "$snapshots" "$manual_env" "$@")"; }; then
+      outgoing="$(check_network_inventory route "$network" "$service" "$outgoing_dial" "$snapshots" "$manual_env" "$@")"; } &&
+    { wait_healthy "$replacement" "$network" "$port" "$final_timeout" once ||
+      { echo "::error::$replacement did not pass the final health check before the route load; no load request was sent for $service." >&2; false; }; }; then
     etag="${snapshot##*$'\n'}"
     # Each successful switch uses a unique alias, which changes the tag and
     # prevents a delayed load from bringing back a removed upstream.
@@ -1579,7 +1645,7 @@ write_route() {
         ;;
       *)
         if ! active="$(proxy_admin "$proxy" no --fail)" ||
-          ! check_proxy_routes "$hostnames" "$upstream:$port" "$active"; then
+          ! check_proxy_routes "$hostnames" "$upstream:$port" "$protocol" "$active"; then
           # The previous upstream could still be visible before the POST applies.
           # Preserve both deployments until a later conditional switch succeeds.
           return 2

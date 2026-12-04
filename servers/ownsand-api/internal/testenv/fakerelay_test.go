@@ -5,6 +5,9 @@ package testenv
 import (
 	"context"
 	"errors"
+	"fmt"
+	"runtime"
+	"sync"
 	"testing"
 	"time"
 
@@ -85,6 +88,98 @@ func TestFakeRelayWaitFrameReportsReceiveError(t *testing.T) {
 	})
 	if frame != nil || !errors.Is(err, cause) {
 		t.Fatalf("wait for a missing frame returned %v, %v, want receive error %v", frame, err, cause)
+	}
+}
+
+// recordingTB is a testing.TB that records a failure instead of failing a real
+// test. Fatal ends the calling goroutine like testing.T.FailNow does, so a test
+// runs the code under test in its own goroutine and waits for it to end.
+type recordingTB struct {
+	testing.TB
+	mu       sync.Mutex
+	messages []string
+}
+
+func (b *recordingTB) Helper() {}
+
+func (b *recordingTB) Fatal(args ...any) {
+	b.mu.Lock()
+	b.messages = append(b.messages, fmt.Sprint(args...))
+	b.mu.Unlock()
+	runtime.Goexit()
+}
+
+func (b *recordingTB) Fatalf(format string, args ...any) {
+	b.Fatal(fmt.Sprintf(format, args...))
+}
+
+func (b *recordingTB) failures() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]string(nil), b.messages...)
+}
+
+// runOwned runs fn on a goroutine, like a test body, and waits until it ends.
+func runOwned(fn func()) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		fn()
+	}()
+	<-done
+}
+
+func TestFakeRelayWaitFrameTReportsOnTheOwningSubtest(t *testing.T) {
+	t.Parallel()
+
+	r := newObserveRelay()
+	parent, child := &recordingTB{}, &recordingTB{}
+	r.agent = &FakeAgent{T: parent}
+	cause := errors.New("receive failed")
+	r.mu.Lock()
+	r.receiveErr = cause
+	r.mu.Unlock()
+	close(r.closed)
+	never := func(*ownsandv1.DataFrame) bool { return false }
+
+	var got *ownsandv1.DataFrame
+	runOwned(func() { got = r.WaitFrameT(child, "never", never) })
+	if got != nil || len(child.failures()) != 1 {
+		t.Fatalf("WaitFrameT returned %v and recorded %v on the child, want one failure and no frame", got, child.failures())
+	}
+	if failures := parent.failures(); len(failures) != 0 {
+		t.Fatalf("a missing frame in the child failed the parent: %v", failures)
+	}
+
+	// WaitFrame keeps reporting on the handle of the agent for parent-level calls.
+	runOwned(func() { r.WaitFrame("never", never) })
+	if len(parent.failures()) != 1 {
+		t.Fatalf("WaitFrame recorded %v on the parent, want one failure", parent.failures())
+	}
+	if len(child.failures()) != 1 {
+		t.Fatalf("WaitFrame also failed the child: %v", child.failures())
+	}
+}
+
+func TestFakeRelayWaitFrameTFindsFrameHistoryAfterClosure(t *testing.T) {
+	t.Parallel()
+
+	r := newObserveRelay()
+	feed(r, 1, &ownsandv1.RelayStreamOpen{GrantId: "grant"})
+	want := datapath.MustNewFrame(1, "sandbox", &ownsandv1.RelayStreamClose{})
+	r.mu.Lock()
+	r.frames = append(r.frames, want)
+	r.receiveErr = errors.New("receive failed")
+	r.mu.Unlock()
+	close(r.closed)
+
+	child := &recordingTB{}
+	var got *ownsandv1.DataFrame
+	runOwned(func() {
+		got = r.WaitFrameT(child, "stream close", func(f *ownsandv1.DataFrame) bool { return f.GetRelayStreamClose() != nil })
+	})
+	if got != want || len(child.failures()) != 0 {
+		t.Fatalf("WaitFrameT after closure returned %v with failures %v, want the buffered frame", got, child.failures())
 	}
 }
 

@@ -47,6 +47,10 @@ type Timing struct {
 	// SurplusInterval is the interval between passes over pending surplus checks.
 	SurplusInterval time.Duration
 	// RedeliveryInterval is the interval of the redelivery job (5 minutes).
+	// A negative value turns the job off: the lease component then runs
+	// no scan, not even the one at the start of the lease, and only
+	// RedeliverOnce scans. Tests use it to run the scan explicitly.
+	// Production never sets it.
 	RedeliveryInterval time.Duration
 	// RedeliveryWindow is how far back the job looks (24 hours).
 	RedeliveryWindow time.Duration
@@ -370,7 +374,15 @@ func (l *Layer) removeRegistration(ctx context.Context, q db.Querier, inst *Inst
 	return l.removeKnownRegistration(ctx, q, inst, runnerID, reg)
 }
 
+// providerRemovalError marks a failure of the GitHub registration DELETE, as
+// opposed to a failure to record the removal marker in the database.
+type providerRemovalError struct{ err error }
+
+func (e *providerRemovalError) Error() string { return e.err.Error() }
+func (e *providerRemovalError) Unwrap() error { return e.err }
+
 // removeKnownRegistration removes the given registration and marks that same ID as removed.
+// A GitHub failure is wrapped in *providerRemovalError; a marker write failure is returned unchanged.
 func (l *Layer) removeKnownRegistration(ctx context.Context, q db.Querier, inst *Installation, runnerID string, reg *registration) (bool, error) {
 	deleteCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -381,7 +393,7 @@ func (l *Layer) removeKnownRegistration(ctx context.Context, q db.Querier, inst 
 		return true, nil
 	}
 	if err != nil {
-		return false, err
+		return false, &providerRemovalError{err: err}
 	}
 	if _, err := q.Exec(ctx, "UPDATE github_runners SET registration_removed = true WHERE runner_id = $1 AND github_runner_id = $2", runnerID, reg.githubRunnerID); err != nil {
 		l.svc.Logger.WarnContext(ctx, "github_registration_update_failed", slog.String("runner_id", runnerID), slog.Any("error", err))

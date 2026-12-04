@@ -4,8 +4,12 @@ package api_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http/httptest"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -74,6 +78,62 @@ func settleChannel(t *testing.T, env *testenv.Env, agent *testenv.FakeAgent, org
 	})
 }
 
+// fixtureT is the part of testing.T that the revocation-count helpers use, so
+// a test can check that a helper reports a failure.
+type fixtureT interface {
+	Helper()
+	Fatalf(format string, args ...any)
+}
+
+// openSessionCompletions reports the OpenSession handlers that have returned,
+// including their abandon cleanup. A client sees a canceled call before the
+// handler has finished its cleanup, so a revocation that the cleanup queues
+// late is only visible after the handler returned.
+type openSessionCompletions struct{ done chan string }
+
+func watchOpenSessionCompletions(env *testenv.Env) *openSessionCompletions {
+	c := &openSessionCompletions{done: make(chan string, 64)}
+	env.App.Plane.SetAfterOpenSession(func(sessionID string) { c.done <- sessionID })
+	return c
+}
+
+// wait blocks until the handler of the session has returned.
+func (c *openSessionCompletions) wait(t fixtureT, sessionID string) {
+	t.Helper()
+	timeout := time.After(15 * time.Second)
+	for {
+		select {
+		case id := <-c.done:
+			if id == sessionID {
+				return
+			}
+		case <-timeout:
+			t.Fatalf("the OpenSession handler of session %s did not return", sessionID)
+			return
+		}
+	}
+}
+
+// requireRevocationCount waits for the handler of the session to finish, then
+// makes a round trip over the ordered agent channel, so every revocation that
+// the handler queued has reached the agent, and counts all revocations of the
+// session.
+func requireRevocationCount(t fixtureT, env *testenv.Env, agent *testenv.FakeAgent, org *testenv.Org, sandboxID string, handlers *openSessionCompletions, sessionID string, want int) {
+	t.Helper()
+	handlers.wait(t, sessionID)
+	agent.SetOnOffer(nil)
+	resp, err := org.OwnerClient.DataPath.OpenSession(context.Background(), openSessionRequest(org.ID, sandboxID))
+	if err != nil {
+		t.Fatalf("settle round trip: %v", err)
+	}
+	agent.WaitFor("settle offer", func(e *ownsandv1.AgentEnvelope) bool {
+		return e.GetSignaling().GetOffer().GetSessionId() == resp.Msg.GetSessionId()
+	})
+	if got := len(revocationsOf(agent, sessionID)); got != want {
+		t.Fatalf("revocations of the session = %d, want %d", got, want)
+	}
+}
+
 func ackRevocation(agent *testenv.FakeAgent, revocationID string) {
 	agent.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_RevocationAck{RevocationAck: &ownsandv1.RevocationAck{RevocationId: revocationID}}})
 }
@@ -96,17 +156,76 @@ func requireAbandonedSessionRevoked(t *testing.T, env *testenv.Env, agent *teste
 	ackRevocation(agent, rev.GetRevocationId())
 	testenv.Eventually(t, "revocation acknowledged", func() bool { return env.App.Plane.PendingRevocations() == 0 })
 	ackRevocation(agent, rev.GetRevocationId())
+	// The server handles the messages of one channel in order, so the reply to
+	// a later heartbeat proves that it processed the repeated acknowledgement
+	// without dropping the channel.
+	syncAgentChannel(agent, repeatedAckCheckpointSequence)
+	select {
+	case <-agent.Closed():
+		t.Fatalf("agent channel closed while the server processed a repeated acknowledgement: %v", agent.CloseErr())
+	default:
+	}
+	if n := env.App.Plane.PendingRevocations(); n != 0 {
+		t.Fatalf("pending revocations after the repeated acknowledgement = %d, want 0", n)
+	}
+	if n := env.App.Plane.OpenSessionCount(); n != 0 {
+		t.Fatalf("tracked sessions after the repeated acknowledgement = %d, want 0", n)
+	}
+}
+
+// repeatedAckCheckpointSequence is the heartbeat sequence that
+// requireAbandonedSessionRevoked uses to wait for the repeated acknowledgement.
+const repeatedAckCheckpointSequence = 9001
+
+// abandonCauses returns the cause of every data_path_session_abandoned log
+// line that the server wrote for the session.
+func abandonCauses(t *testing.T, env *testenv.Env, sessionID string) []string {
+	t.Helper()
+	var causes []string
+	for line := range strings.SplitSeq(env.Logs.String(), "\n") {
+		if !strings.Contains(line, `"msg":"data_path_session_abandoned"`) {
+			continue
+		}
+		var entry struct {
+			SessionID string `json:"session_id"`
+			Cause     string `json:"cause"`
+		}
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Fatalf("parse abandon log %q: %v", line, err)
+		}
+		if entry.SessionID == sessionID {
+			causes = append(causes, entry.Cause)
+		}
+	}
+	return causes
+}
+
+// requireAbandonCause checks that the server abandoned the session once and
+// for the given cause. The revocation alone cannot tell the causes apart: the
+// request cancellation and the signaling timeout send the same one.
+func requireAbandonCause(t *testing.T, env *testenv.Env, sessionID, want string) {
+	t.Helper()
+	// The server writes the log line before it sends the revocation, so it is
+	// there once the agent has received the revocation.
+	if got := abandonCauses(t, env, sessionID); len(got) != 1 || got[0] != want {
+		t.Fatalf("abandon causes of session %s = %v, want [%s]", sessionID, got, want)
+	}
 }
 
 // A caller that cancels OpenSession after the offer reached the agent gets
 // the session revoked on the originating channel, although the request
 // context is canceled.
+//
+// The signaling wait is far longer than the test, so the server cannot time
+// out before the cancellation. The server's abandon log names the cause, which
+// proves that the cancellation and not a timeout produced the revocation.
 func TestOpenSessionCancelRevokesSession(t *testing.T) {
 	t.Parallel()
-	env := testenv.New(t)
+	env := testenv.New(t, shortSignaling(10*time.Minute))
 	org, agent, sandboxID := runningSandbox(t, env)
 	agent.SetAckRevocations(false)
 	silentAgent(agent)
+	handlers := watchOpenSessionCompletions(env)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	errs := make(chan error, 1)
@@ -120,14 +239,73 @@ func TestOpenSessionCancelRevokesSession(t *testing.T) {
 		t.Fatalf("OpenSession error: %v, want canceled", err)
 	}
 	requireAbandonedSessionRevoked(t, env, agent, offer.GetSessionId())
-	if got := len(revocationsOf(agent, offer.GetSessionId())); got != 1 {
-		t.Fatalf("revocations of the session = %d, want 1", got)
+	requireAbandonCause(t, env, offer.GetSessionId(), "request_canceled")
+	requireRevocationCount(t, env, agent, org, sandboxID, handlers, offer.GetSessionId(), 1)
+}
+
+// A duplicate revocation that the cleanup of a canceled OpenSession queues
+// after the client saw the cancellation must fail the revocation count. The
+// cleanup waits for the cancellation to reach the client, then queues a second
+// revocation, so a count that ignores handler completion would pass.
+func TestOpenSessionCancelWithLateDuplicateRevocationFails(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	org, agent, sandboxID := runningSandbox(t, env)
+	agent.SetAckRevocations(false)
+	silentAgent(agent)
+	handlers := watchOpenSessionCompletions(env)
+	clientDone := make(chan struct{})
+	env.App.Plane.SetDuringAbandon(func(ctx context.Context, _ string, queueDuplicate func()) {
+		select {
+		case <-clientDone:
+		case <-ctx.Done():
+		}
+		// Stay longer than a round trip over the agent channel, so a count
+		// that does not wait for the handler misses the duplicate.
+		select {
+		case <-time.After(300 * time.Millisecond):
+		case <-ctx.Done():
+		}
+		queueDuplicate()
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	errs := make(chan error, 1)
+	go func() {
+		_, err := env.Clients(org.APIKey).DataPath.OpenSession(ctx, openSessionRequest(org.ID, sandboxID))
+		errs <- err
+	}()
+	offer := agent.WaitFor("offer", isOffer).GetSignaling().GetOffer()
+	cancel()
+	if err := <-errs; testenv.Code(err) != connect.CodeCanceled {
+		t.Fatalf("OpenSession error: %v, want canceled", err)
+	}
+	close(clientDone)
+	rec := &recordingT{}
+	requireRevocationCount(rec, env, agent, org, sandboxID, handlers, offer.GetSessionId(), 1)
+	if !rec.failed || !strings.Contains(rec.message, "revocations of the session = 2, want 1") {
+		t.Fatalf("the late duplicate revocation did not fail the count: failed=%t message=%q", rec.failed, rec.message)
+	}
+}
+
+// recordingT records the first failure instead of ending the test.
+type recordingT struct {
+	failed  bool
+	message string
+}
+
+func (r *recordingT) Helper() {}
+
+func (r *recordingT) Fatalf(format string, args ...any) {
+	if !r.failed {
+		r.failed, r.message = true, fmt.Sprintf(format, args...)
 	}
 }
 
 // endOnAnswerContext stays active while OpenSession waits for the answer.
-// After the offer has reached the fake agent, the next Err check ends the
-// context. This lets the successful answer win the select every time.
+// After answerReady closes, the next Err check ends the context. The test
+// closes answerReady only from the decision hook, after OpenSession has
+// selected a timely answer, so the context ends strictly after the select.
 type endOnAnswerContext struct {
 	context.Context
 	answerReady <-chan struct{}
@@ -162,7 +340,24 @@ func TestOpenSessionEndedContextOnSuccessfulAnswer(t *testing.T) {
 			agent.SetAckRevocations(false)
 			silentAgent(agent)
 
+			handlers := watchOpenSessionCompletions(env)
 			answerReady := make(chan struct{})
+			// End the context only once the handler has selected a timely
+			// answer. When the signaling timer wins instead, the context
+			// stays active, the handler reports a timeout and the test fails.
+			decisions := make(chan bool, 4)
+			var endOnce sync.Once
+			env.App.Plane.SetAfterSignalingDecision(func(answered, timely bool) {
+				// The settle round trip below calls the hook again; only the
+				// first decision, for the abandoned request, counts.
+				endOnce.Do(func() {
+					decisions <- answered && timely
+					if answered && timely {
+						close(answerReady)
+					}
+				})
+			})
+			t.Cleanup(func() { env.App.Plane.SetAfterSignalingDecision(nil) })
 			handlerErrors := make(chan error, 1)
 			svc := env.App.Service
 			interceptors := svc.Interceptors(&api.Authenticator{Service: svc}, config.ClientAddressDirect)
@@ -202,10 +397,17 @@ func TestOpenSessionEndedContextOnSuccessfulAnswer(t *testing.T) {
 					return e.GetSessionRevocation().GetSessionId() == sessionID
 				})
 			}
-			close(answerReady)
 			sendSignalingAnswer(agent, sessionID)
 
 			got := <-results
+			select {
+			case timelyAnswer := <-decisions:
+				if !timelyAnswer {
+					t.Fatal("OpenSession did not select a timely answer")
+				}
+			default:
+				t.Fatal("OpenSession did not decide between the answer and the timeout")
+			}
 			if got.resp != nil || connect.CodeOf(got.err) != tc.code {
 				t.Fatalf("OpenSession returned a response: %t, error: %v, want %v", got.resp != nil, got.err, tc.code)
 			}
@@ -219,14 +421,7 @@ func TestOpenSessionEndedContextOnSuccessfulAnswer(t *testing.T) {
 			}
 
 			requireAbandonedSessionRevoked(t, env, agent, sessionID)
-			// A later offer on the same channel flushes any duplicate revocation.
-			agent.SetOnOffer(nil)
-			if _, err := org.OwnerClient.DataPath.OpenSession(ctx, openSessionRequest(org.ID, sandboxID)); err != nil {
-				t.Fatalf("settle round trip: %v", err)
-			}
-			if n := len(revocationsOf(agent, sessionID)); n != 1 {
-				t.Fatalf("revocations of the session = %d, want 1", n)
-			}
+			requireRevocationCount(t, env, agent, org, sandboxID, handlers, sessionID, 1)
 		})
 	}
 }
@@ -245,6 +440,7 @@ func TestOpenSessionSignalingTimeoutRevokesSession(t *testing.T) {
 	}
 	offer := agent.WaitFor("offer", isOffer).GetSignaling().GetOffer()
 	requireAbandonedSessionRevoked(t, env, agent, offer.GetSessionId())
+	requireAbandonCause(t, env, offer.GetSessionId(), "signaling_timeout")
 }
 
 func TestOpenSessionAnswerWhileCommandResultIsBlocked(t *testing.T) {
@@ -280,6 +476,16 @@ func TestOpenSessionAnswerWhileCommandResultIsBlocked(t *testing.T) {
 			case <-ctx.Done():
 			}
 		}
+	})
+	// receipts carries the server's own receipt time of each answer, so
+	// timeliness is judged by the clock reading the server used and not by
+	// when this goroutine happens to run.
+	var receiptsMu sync.Mutex
+	receipts := map[string]time.Time{}
+	env.App.Plane.SetAfterSignalingReceipt(func(sessionID string, receivedAt time.Time) {
+		receiptsMu.Lock()
+		defer receiptsMu.Unlock()
+		receipts[sessionID] = receivedAt
 	})
 	type openResult struct {
 		response *connect.Response[ownsandv1.OpenSessionResponse]
@@ -323,8 +529,16 @@ func TestOpenSessionAnswerWhileCommandResultIsBlocked(t *testing.T) {
 	}).GetSignaling().GetOffer()
 	sendSignalingAnswer(agent, probeOffer.GetSessionId())
 	requireAnswer(probe, probeOffer.GetSessionId())
-	if !time.Now().Before(deadline) {
-		t.Fatal("could not confirm receipt of the first answer before its deadline")
+	// Both answers were received while the result was blocked. Judge the
+	// first by the receipt time the server recorded for it.
+	receiptsMu.Lock()
+	firstReceipt, ok := receipts[sessionID]
+	receiptsMu.Unlock()
+	if !ok {
+		t.Fatal("the server did not record receipt of the first answer")
+	}
+	if !firstReceipt.Before(deadline) {
+		t.Fatalf("the first answer was received at %v, not before its deadline %v", firstReceipt, deadline)
 	}
 	const sequence = 43
 	agent.Heartbeat(sequence)
@@ -363,6 +577,7 @@ func TestOpenSessionAnswerDeadline(t *testing.T) {
 			org, agent, sandboxID := runningSandbox(t, env)
 			agent.SetAckRevocations(false)
 			silentAgent(agent)
+			handlers := watchOpenSessionCompletions(env)
 
 			deadlines := make(chan time.Time, 1)
 			resume := make(chan struct{})
@@ -438,6 +653,16 @@ func TestOpenSessionAnswerDeadline(t *testing.T) {
 					return
 				}
 				requireAbandonedSessionRevoked(t, env, agent, sessionID)
+				if tc.cancel {
+					requireAbandonCause(t, env, sessionID, "request_canceled")
+				}
+				if tc.late {
+					requireAbandonCause(t, env, sessionID, "signaling_timeout")
+				}
+				// The settle round trip opens another session, which must not
+				// block on the single-use deadline channel.
+				env.App.Plane.SetBeforeSignalingWait(nil)
+				requireRevocationCount(t, env, agent, org, sandboxID, handlers, sessionID, 1)
 				return
 			}
 			if got.err != nil || got.resp.Msg.GetSessionId() != sessionID || got.resp.Msg.GetSdpAnswer() != "v=0" {
@@ -516,6 +741,7 @@ func TestOpenSessionCancelAfterRevocationEventSendsNoSecondRevocation(t *testing
 	env := testenv.New(t)
 	org, agent, sandboxID := runningSandbox(t, env)
 	silentAgent(agent)
+	handlers := watchOpenSessionCompletions(env)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	errs := make(chan error, 1)
@@ -532,17 +758,6 @@ func TestOpenSessionCancelAfterRevocationEventSendsNoSecondRevocation(t *testing
 	})
 	cancel()
 	<-errs
-	// The channel is ordered, so a later offer proves that nothing else was
-	// queued before it. The API key is revoked, so use the owner.
-	agent.SetOnOffer(nil)
-	resp, err := org.OwnerClient.DataPath.OpenSession(context.Background(), openSessionRequest(org.ID, sandboxID))
-	if err != nil {
-		t.Fatal(err)
-	}
-	agent.WaitFor("later offer", func(e *ownsandv1.AgentEnvelope) bool {
-		return e.GetSignaling().GetOffer().GetSessionId() == resp.Msg.GetSessionId()
-	})
-	if got := len(revocationsOf(agent, offer.GetSessionId())); got != 1 {
-		t.Fatalf("revocations of the session = %d, want 1", got)
-	}
+	// The API key is revoked, so the round trip uses the owner.
+	requireRevocationCount(t, env, agent, org, sandboxID, handlers, offer.GetSessionId(), 1)
 }

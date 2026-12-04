@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
@@ -335,14 +336,14 @@ func (op *readOp) relayAttempt(ctx context.Context) readAttempt {
 		at.err, at.authErr = err, true
 		return at
 	}
-	budget := op.rec.streamBudget()
-	if budget < 0 {
+	cutoff, expired := op.rec.streamCutoff()
+	if expired {
 		// The recovery window ended while the grant was renewed: start no
 		// continuation.
 		at.err = op.rec.deadlineErr()
 		return at
 	}
-	actx, disarm, stop := c.stallContext(ctx, op.rec, budget)
+	actx, disarm, stop := c.stallContext(ctx, op.rec, cutoff)
 	defer stop()
 	defer op.grant.streamEnded()
 	stream, err := c.relayFor(op.grant).ReadFile(actx, relayRequest(op.grant, op.request()))
@@ -373,6 +374,14 @@ func (op *readOp) relayAttempt(ctx context.Context) readAttempt {
 	}
 	if err := stream.Err(); err != nil {
 		at.err = streamErr(actx, err, op.rec)
+		return at
+	}
+	// The idle timer can cancel actx while the body still ends cleanly (the
+	// transport can finish a read that was already in progress). Such an end
+	// is a stalled stream, not a routine rotation: it must not reset the
+	// recovery state or reuse the grant. A canceled caller keeps precedence.
+	if err := lateStallErr(ctx, actx); err != nil {
+		at.err = err
 		return at
 	}
 	at.err = io.EOF
@@ -786,6 +795,10 @@ func (op *writeOp) send(ctx context.Context, req *ownsandv1.WriteFileRequest) (*
 		if berr := rec.backoff(ctx, t, delay); berr != nil {
 			return nil, op.dpErr(berr)
 		}
+		// The caller's context has precedence over the end of the window.
+		if cerr := ctx.Err(); cerr != nil {
+			return nil, cerr
+		}
 		if rec.expired() {
 			return nil, op.dpErr(rec.err())
 		}
@@ -793,6 +806,12 @@ func (op *writeOp) send(ctx context.Context, req *ownsandv1.WriteFileRequest) (*
 }
 
 func (op *writeOp) p2pAttempt(ctx context.Context, sess *p2pSession, req *ownsandv1.WriteFileRequest) (*ownsandv1.WriteFileResponse, error) {
+	// Record the attempt deadline on the monotonic clock before the attempt
+	// context starts its timer, as relayAttempt does. The cancellation cause
+	// is set by a timer callback that can still be pending when the SDK
+	// handles the result frame at or after the deadline, so the
+	// acknowledgement is also compared with this deadline.
+	attemptDeadline := time.Now().Add(op.s.c.timing.writeAttemptDeadline)
 	actx, cancel := op.s.c.timing.writeAttemptContext(ctx)
 	defer cancel()
 	attemptErr := func(err error) error {
@@ -817,6 +836,13 @@ func (op *writeOp) p2pAttempt(ctx context.Context, sess *p2pSession, req *ownsan
 		}
 		switch f.GetKind() {
 		case ownsandv1.DataFrameKind_DATA_FRAME_KIND_FILE_WRITE_RESULT:
+			// An acknowledgement handled at or after the attempt deadline is
+			// late: report the attempt deadline so send resends the identical
+			// request, which the agent answers from its recorded write. The
+			// caller's context stays authoritative.
+			if ctx.Err() == nil && (errors.Is(context.Cause(actx), errAttemptDeadline) || !time.Now().Before(attemptDeadline)) {
+				return nil, errAttemptDeadline
+			}
 			return f.GetFileWriteResult(), nil
 		case ownsandv1.DataFrameKind_DATA_FRAME_KIND_ERROR:
 			return nil, errorFromDetail(f.GetError())
@@ -831,7 +857,7 @@ func (op *writeOp) relayAttempt(ctx context.Context, req *ownsandv1.WriteFileReq
 	if err := op.grant.ensure(ctx, t.writeCallLimit+t.streamMargin, rec); err != nil {
 		return nil, true, err
 	}
-	if rec.streamBudget() < 0 {
+	if _, expired := rec.streamCutoff(); expired {
 		// The recovery window ended while the grant was renewed: start no
 		// retry. The initial attempt has no active window, so it never takes
 		// this path, and a retry that starts in time may still finish after
@@ -840,6 +866,12 @@ func (op *writeOp) relayAttempt(ctx context.Context, req *ownsandv1.WriteFileReq
 		return nil, true, rec.deadlineErr()
 	}
 	defer op.grant.streamEnded()
+	// Record the attempt deadline on the monotonic clock before the attempt
+	// context starts its timer, so the deadline is never later than the
+	// timer's. The cancellation cause is set by a timer callback that can
+	// still be pending when the SDK handles a reply at or after the
+	// deadline, so the acknowledgement is also compared with this deadline.
+	attemptDeadline := time.Now().Add(t.writeAttemptDeadline)
 	actx, cancel := t.writeAttemptContext(ctx)
 	defer cancel()
 	res, err := c.relayFor(op.grant).WriteFile(actx, relayRequest(op.grant, proto.Clone(req).(*ownsandv1.WriteFileRequest)))
@@ -853,8 +885,11 @@ func (op *writeOp) relayAttempt(ctx context.Context, req *ownsandv1.WriteFileReq
 	// response was already in flight when the deadline fired). Such a late
 	// acknowledgement must not confirm the chunk: report the attempt
 	// deadline so send retries the identical request, which the agent
-	// answers from its recorded write.
-	if errors.Is(context.Cause(actx), errAttemptDeadline) && ctx.Err() == nil {
+	// answers from its recorded write. A reply handled at the deadline or
+	// later is late even when the timer callback has not set the cause yet.
+	// The caller's context stays authoritative: send returns its error, and
+	// an earlier caller deadline is never reported as the attempt deadline.
+	if ctx.Err() == nil && (errors.Is(context.Cause(actx), errAttemptDeadline) || !time.Now().Before(attemptDeadline)) {
 		return nil, false, errAttemptDeadline
 	}
 	return res.Msg, false, nil

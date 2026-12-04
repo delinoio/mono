@@ -78,6 +78,7 @@ export const FailureReason = Object.freeze({
   CliMissing: "infisical_cli_missing",
   FetchFailed: "infisical_fetch_failed",
   OutputInvalid: "infisical_output_invalid",
+  Interrupted: "infisical_fetch_interrupted",
 });
 
 // Names that the launcher never takes from Infisical, so that a development
@@ -106,6 +107,10 @@ const VariableName = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const MaxExportBytes = 16 * 1024 * 1024;
 const ExportTermGraceMs = 5_000;
 const ExportKillGraceMs = 1_000;
+// How long a stop signal waits before it terminates a running export. A
+// terminal signal reaches the whole process group, so the export usually
+// exits by itself within this time; the launcher then does not signal it.
+const ExportSignalGraceMs = 250;
 
 const StopSignal = Object.freeze({
   Interrupt: "SIGINT",
@@ -334,13 +339,21 @@ export function parseExport(output, platform = process.platform) {
 
 let received = null;
 
+// Stops the running `infisical export`, or is null when none runs.
+// fetchVariables registers it and clears it when the export settles.
+let cancelActiveExport = null;
+
 // Records the first stop signal. The handlers also keep the launcher alive,
 // so that it waits for the command, which receives the same group signal.
+// The first signal during the export also starts the bounded shutdown of the
+// export; the command has not started then, so nothing else would end it.
 function installSignalRecording() {
   const handlers = Object.values(StopSignal).map((signal) => {
     const handler = () => {
+      const first = received === null;
       received ??= signal;
       log({ event: "dev_env_signal", signal });
+      if (first) cancelActiveExport?.();
     };
     process.on(signal, handler);
     return [signal, handler];
@@ -357,7 +370,9 @@ function exitStatus(code, signal) {
 }
 
 // Runs `infisical export` in the repository root, where the CLI finds the
-// project configuration, and resolves with its standard output.
+// project configuration, and resolves with its standard output. A stop signal
+// during the export rejects with an `Interrupted` failure after a bounded
+// shutdown of the CLI, so the caller can exit with the signal status.
 function fetchVariables(folder) {
   return new Promise((resolvePromise, reject) => {
     const child = spawn("infisical", exportArguments(folder), {
@@ -370,53 +385,91 @@ function fetchVariables(folder) {
     });
     const chunks = [];
     let size = 0;
-    let overflow = false;
+    // Set once the launcher stops the export itself (overflow or signal).
+    // The first reason wins; later events no longer change the outcome.
+    let stopping = false;
     let shutdownTimer;
-    const finishOverflow = () => {
-      clearTimeout(shutdownTimer);
-      child.off("exit", finishOverflow);
-      child.stdout.destroy();
-      child.unref();
-      reject(
-        new LaunchFailure(
-          FailureReason.OutputInvalid,
-          `infisical export printed more than ${MaxExportBytes} bytes`,
-        ),
-      );
-    };
+    // Completes the shutdown at once; set while the export is stopping.
+    let finishStop = null;
     const signalExport = (signal) => {
       try {
         child.kill(signal);
       } catch {
-        // Signal errors do not change the overflow diagnostic or deadline.
+        // Signal errors do not change the diagnostic or the deadline.
       }
     };
+    // Stops the export: SIGTERM after `delayMs`, SIGKILL after the term
+    // grace, and a rejection with `failure` once the CLI exited or the kill
+    // grace ended. A descendant can hold stdout open after the CLI exits, so
+    // the pipe is destroyed instead of waited for.
+    const stopExport = (failure, delayMs) => {
+      if (stopping) return;
+      stopping = true;
+      chunks.length = 0;
+      const finish = () => {
+        finishStop = null;
+        clearTimeout(shutdownTimer);
+        child.off("exit", finish);
+        child.stdout.destroy();
+        child.unref();
+        reject(failure);
+      };
+      finishStop = finish;
+      // The last data event can follow the exit of the CLI, and a CLI that
+      // failed to start never exits.
+      if (
+        child.exitCode !== null ||
+        child.signalCode !== null ||
+        child.pid === undefined
+      ) {
+        finish();
+        return;
+      }
+      child.once("exit", finish);
+      const terminate = () => {
+        shutdownTimer = setTimeout(() => {
+          shutdownTimer = setTimeout(finish, ExportKillGraceMs);
+          signalExport("SIGKILL");
+        }, ExportTermGraceMs);
+        signalExport("SIGTERM");
+      };
+      if (delayMs > 0) shutdownTimer = setTimeout(terminate, delayMs);
+      else terminate();
+    };
+    const stopForSignal = () =>
+      stopExport(
+        new LaunchFailure(
+          FailureReason.Interrupted,
+          "infisical export was interrupted by a stop signal",
+        ),
+        ExportSignalGraceMs,
+      );
+    cancelActiveExport = stopForSignal;
+    // A signal that arrived before the export started also stops it.
+    if (received) stopForSignal();
 
     child.stdout.on("data", (chunk) => {
-      if (overflow) return;
+      if (stopping) return;
       size += chunk.length;
       if (size <= MaxExportBytes) {
         chunks.push(chunk);
         return;
       }
-      overflow = true;
-      chunks.length = 0;
-      // A descendant can hold stdout open even after the direct child exits.
-      // The last data event can also follow that exit.
-      if (child.exitCode !== null || child.signalCode !== null) {
-        finishOverflow();
-        return;
-      }
-      child.once("exit", finishOverflow);
-      shutdownTimer = setTimeout(() => {
-        shutdownTimer = setTimeout(finishOverflow, ExportKillGraceMs);
-        signalExport("SIGKILL");
-      }, ExportTermGraceMs);
-      signalExport("SIGTERM");
+      stopExport(
+        new LaunchFailure(
+          FailureReason.OutputInvalid,
+          `infisical export printed more than ${MaxExportBytes} bytes`,
+        ),
+        0,
+      );
     });
     child.on("error", (error) => {
       // A failed kill can emit an error on either shutdown attempt.
-      if (overflow) return;
+      if (stopping) {
+        // A CLI that never started has no exit to wait for.
+        if (child.pid === undefined) finishStop?.();
+        return;
+      }
       reject(
         error.code === "ENOENT"
           ? new LaunchFailure(
@@ -427,7 +480,7 @@ function fetchVariables(folder) {
       );
     });
     child.once("close", (code, signal) => {
-      if (overflow) return;
+      if (stopping) return;
       if (code !== 0) {
         reject(
           new LaunchFailure(
@@ -439,6 +492,8 @@ function fetchVariables(folder) {
         resolvePromise(Buffer.concat(chunks).toString("utf8"));
       }
     });
+  }).finally(() => {
+    cancelActiveExport = null;
   });
 }
 

@@ -28,6 +28,7 @@ import (
 type rotationHarness struct {
 	t      *testing.T
 	plane  *DataPlane
+	conn   *relay.Conn
 	call   *relayCall
 	logs   *bytes.Buffer
 	in     chan *ownsandv1.DataFrame
@@ -51,6 +52,7 @@ func newRotationHarness(t *testing.T, timing RelayTiming, beforeSend func(*ownsa
 		runEnd: make(chan error, 1), sent: make(chan *ownsandv1.DataFrame, 64),
 	}
 	conn := relay.NewConn(context.Background(), "device", 1, limits)
+	h.conn = conn
 	// recv signals on idle each time it asks for the next frame. The
 	// connection dispatches a frame before it calls recv again, so a receive
 	// from idle after a feed proves that the frame reached its stream queue.
@@ -223,21 +225,49 @@ func stdout(data string) *ownsandv1.ExecEvent {
 	return &ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Stdout{Stdout: &ownsandv1.ExecOutput{Data: []byte(data)}}}
 }
 
+// rotationCleanupCheck is the number of Err calls of the request context after
+// the accepted event on a path that rotates: the check that follows the
+// accepted send, the check that follows the receive, and the check in the
+// deferred cleanup that keeps a rotation from returning OK to a caller that
+// left. Only the third check can see a caller error that appears after the
+// rotation decision, so a fixture that ends the context at this call proves
+// that the handler reached the decision first.
+const rotationCleanupCheck = 3
+
+// endAtRotation returns a request context that stays live through the checks
+// that precede the rotation decision and ends with err at the cleanup check.
+// The caller arms it inside the accepted callback.
+func endAtRotation(err error) *cleanupCancelContext {
+	return &cleanupCancelContext{Context: context.Background(), cancelAt: rotationCleanupCheck, err: err}
+}
+
+// requireRotationReached fails unless the handler made the checks of a path
+// that rotated. Fewer checks mean that the handler returned before the
+// rotation decision, for example at the response check of the accepted event,
+// so the fixture would pass without the rotation-time check under test.
+func requireRotationReached(t *testing.T, ctx *cleanupCancelContext) {
+	t.Helper()
+	if got := ctx.calls.Load(); got != rotationCleanupCheck {
+		t.Fatalf("%d context checks after the accepted event, want %d: the handler did not reach the rotation decision and its cleanup check", got, rotationCleanupCheck)
+	}
+}
+
 // TestRotationAfterRequestCancelReturnsContextError checks that a rotation
-// that finds the request context ended does not return OK. The caller
-// cancels during the accepted event while another agent frame is already
-// queued. The call is logged as canceled, the queued frame stays unsent, and
-// the agent receives a stream close frame.
+// that finds the request context ended does not return OK. Another agent frame
+// is already queued when the handler sends the accepted event; the caller
+// cancels after the handler passed every check before the rotation decision.
+// The call is logged as canceled, the queued frame stays unsent, and the agent
+// receives a stream close frame.
 func TestRotationAfterRequestCancelReturnsContextError(t *testing.T) {
 	t.Parallel()
 	h := newRotationHarness(t, pastRotation, nil)
 	h.feed(&ownsandv1.RequestAccepted{})
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := endAtRotation(context.Canceled)
 	err := h.serve(ctx, func() {
 		h.feed(stdout("after"))
-		cancel()
+		ctx.armed.Store(true)
 	})
+	requireRotationReached(t, ctx)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("serveStream = %v, want context.Canceled", err)
 	}
@@ -253,35 +283,19 @@ func TestRotationAfterRequestCancelReturnsContextError(t *testing.T) {
 	h.waitClose()
 }
 
-// expiringContext reports context.DeadlineExceeded from Err once expire ran.
-// A real deadline would also end the request upload and the first Next before
-// the handler sends the accepted event. Done stays open here to simulate a
-// deadline first observed through Err while the handler is sending.
-type expiringContext struct {
-	context.Context
-	expired atomic.Bool
-}
-
-func (c *expiringContext) expire() { c.expired.Store(true) }
-
-func (c *expiringContext) Err() error {
-	if c.expired.Load() {
-		return context.DeadlineExceeded
-	}
-	return c.Context.Err()
-}
-
 // TestRotationAfterRequestDeadlineReturnsDeadlineExceeded is the same check
-// for a request context that ended with its deadline.
+// for a request context that ended with its deadline. Done stays open to
+// simulate a deadline first observed through Err.
 func TestRotationAfterRequestDeadlineReturnsDeadlineExceeded(t *testing.T) {
 	t.Parallel()
 	h := newRotationHarness(t, pastRotation, nil)
 	h.feed(&ownsandv1.RequestAccepted{})
-	ctx := &expiringContext{Context: context.Background()}
+	ctx := endAtRotation(context.DeadlineExceeded)
 	err := h.serve(ctx, func() {
 		h.feed(stdout("after"))
-		ctx.expire()
+		ctx.armed.Store(true)
 	})
+	requireRotationReached(t, ctx)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("serveStream = %v, want context.DeadlineExceeded", err)
 	}
@@ -291,25 +305,35 @@ func TestRotationAfterRequestDeadlineReturnsDeadlineExceeded(t *testing.T) {
 	if got := h.eventKinds(); len(got) != 1 || got[0] != "accepted" {
 		t.Errorf("events = %v, want only the accepted event", got)
 	}
+	if h.call.frames != 0 || h.call.bytes != 0 {
+		t.Errorf("forwarded %d frames and %d bytes, want none", h.call.frames, h.call.bytes)
+	}
 	h.waitClose()
 }
 
 // TestRotationWithEmptyQueueAfterRequestCancel checks cancellation at
-// rotation with no queued frame after the accepted event.
+// rotation with no queued frame after the accepted event: the rotation
+// decision happens on a keepalive wake.
 func TestRotationWithEmptyQueueAfterRequestCancel(t *testing.T) {
 	t.Parallel()
 	timing := pastRotation
 	timing.Keepalive = 4 * time.Millisecond // the handler wakes every millisecond
 	h := newRotationHarness(t, timing, nil)
 	h.feed(&ownsandv1.RequestAccepted{})
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	err := h.serve(ctx, cancel)
+	ctx := endAtRotation(context.Canceled)
+	err := h.serve(ctx, func() { ctx.armed.Store(true) })
+	requireRotationReached(t, ctx)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("serveStream = %v, want context.Canceled", err)
 	}
 	if got := h.logCode(); got != "canceled" {
 		t.Errorf("logged code = %q, want canceled", got)
+	}
+	if got := h.eventKinds(); len(got) != 1 || got[0] != "accepted" {
+		t.Errorf("events = %v, want only the accepted event", got)
+	}
+	if h.call.frames != 0 || h.call.bytes != 0 {
+		t.Errorf("forwarded %d frames and %d bytes, want none", h.call.frames, h.call.bytes)
 	}
 	h.waitClose()
 }
@@ -365,6 +389,7 @@ func TestRotationWhileReturningRelayCredit(t *testing.T) {
 	ctx, cancel := context.WithDeadline(context.Background(), rotateAt.Add(time.Second))
 	defer cancel()
 	h.feed(&ownsandv1.RequestAccepted{})
+	var creditWait <-chan struct{}
 	err := h.serve(ctx, func() {
 		fillCtx, stop := context.WithTimeout(ctx, 100*time.Millisecond)
 		defer stop()
@@ -393,6 +418,10 @@ func TestRotationWhileReturningRelayCredit(t *testing.T) {
 		if filled != 1024 {
 			t.Fatalf("queued %d frames, want all 1024 ordinary slots filled", filled)
 		}
+		// Watch for the credit return of this stream before the stdout
+		// reaches it. The probe fires only when the return finds the
+		// outbound queue full and has to wait for a slot.
+		creditWait = h.conn.WatchWindowUpdateWaitForTest(h.call.stream.ID)
 		h.feed(stdout("before rotation"))
 		if !time.Now().Before(rotateAt) {
 			t.Fatal("the setup exceeded the rotation deadline")
@@ -403,6 +432,13 @@ func TestRotationWhileReturningRelayCredit(t *testing.T) {
 	}
 	if time.Now().Before(rotateAt) {
 		t.Fatal("the stream ended before its rotation deadline")
+	}
+	// Rotation must interrupt a credit return that already waits for room.
+	// Without this check, the test passes when no credit return happens.
+	select {
+	case <-creditWait:
+	default:
+		t.Fatal("the credit return for the delivered output never waited for an outbound slot")
 	}
 	if got := h.eventKinds(); len(got) != 2 || got[0] != "accepted" || got[1] != "stdout" {
 		t.Fatalf("events = %v, want accepted and stdout without a final event", got)
@@ -492,4 +528,108 @@ func TestRotationInFutureWithQueuedTerminalReply(t *testing.T) {
 			h.waitClose()
 		})
 	}
+}
+
+// cleanupCancelContext ends with context.Canceled at the cancelAt-th Err call
+// after arm, and counts the Err calls after arm. The handler calls Err from one
+// goroutine only after the accepted event, because the request upload ended by
+// then, so the count is stable for one fixture. The last call of a rotation is
+// the check that follows the stream close in the deferred cleanup, which no
+// earlier check of the handler covers.
+type cleanupCancelContext struct {
+	context.Context
+	armed    atomic.Bool
+	calls    atomic.Int64
+	cancelAt int64 // 0 never cancels
+	err      error // the error from the cancelAt-th call; nil means context.Canceled
+}
+
+func (c *cleanupCancelContext) Err() error {
+	if c.armed.Load() {
+		if n := c.calls.Add(1); c.cancelAt > 0 && n >= c.cancelAt {
+			if c.err != nil {
+				return c.err
+			}
+			return context.Canceled
+		}
+	}
+	return c.Context.Err()
+}
+
+// TestRotationCanceledDuringCleanup checks that a caller that cancels after
+// the last response check and before the handler returns, while it closes the
+// stream, does not get an OK rotation. The OK status would count as one billed
+// Class A call, but a stream that the caller cancels is not billed. The
+// uncanceled control rotates with OK and sets the check count at which the
+// canceled run cancels.
+func TestRotationCanceledDuringCleanup(t *testing.T) {
+	t.Parallel()
+	run := func(t *testing.T, cancelAt int64) (*cleanupCancelContext, *rotationHarness, error) {
+		h := newRotationHarness(t, pastRotation, nil)
+		h.feed(&ownsandv1.RequestAccepted{})
+		ctx := &cleanupCancelContext{Context: context.Background(), cancelAt: cancelAt}
+		err := h.serve(ctx, func() {
+			h.feed(stdout("after"))
+			ctx.armed.Store(true)
+		})
+		h.waitClose()
+		return ctx, h, err
+	}
+	control, h, err := run(t, 0)
+	if err != nil {
+		t.Fatalf("control: serveStream = %v, want nil (rotation)", err)
+	}
+	if got := h.logCode(); got != "ok" {
+		t.Errorf("control: logged code = %q, want ok", got)
+	}
+	checks := control.calls.Load()
+	// After the accepted event the handler checks the context twice (before it
+	// decides to rotate, in responseError of the receive and of the loop
+	// top); the cleanup check is the third. A handler without the cleanup check
+	// makes two and the canceled run below would cancel at an earlier check.
+	if checks != 3 {
+		t.Fatalf("control: %d context checks after the accepted event, want 3 including the cleanup check", checks)
+	}
+	_, h, err = run(t, checks) // cancels at the cleanup check only
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("serveStream = %v, want context.Canceled", err)
+	}
+	if got := h.logCode(); got != "canceled" {
+		t.Errorf("logged code = %q, want canceled", got)
+	}
+	if got := h.eventKinds(); len(got) != 1 || got[0] != "accepted" {
+		t.Errorf("events = %v, want only the accepted event", got)
+	}
+	if h.call.frames != 0 || h.call.bytes != 0 {
+		t.Errorf("forwarded %d frames and %d bytes, want none", h.call.frames, h.call.bytes)
+	}
+}
+
+// TestTerminalEventStaysOKWhenCanceledDuringCleanup checks that a call that
+// delivered its terminal event keeps its OK status when the caller cancels
+// right after the handler ends. The cleanup check applies to rotation returns
+// only.
+func TestTerminalEventStaysOKWhenCanceledDuringCleanup(t *testing.T) {
+	t.Parallel()
+	timing := pastRotation
+	timing.Rotation = 2 * time.Hour // the harness sets Started one hour in the past
+	h := newRotationHarness(t, timing, nil)
+	h.feed(&ownsandv1.RequestAccepted{})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	exited := &ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Exited{Exited: &ownsandv1.ExecExited{
+		Status: &ownsandv1.ExecExited_ExitCode{ExitCode: 0},
+	}}}
+	err := h.serve(ctx, func() { h.feed(exited) })
+	cancel() // after the handler returned: the delivered final event stays OK
+	if err != nil {
+		t.Fatalf("serveStream = %v, want nil", err)
+	}
+	if got := h.logCode(); got != "ok" {
+		t.Errorf("logged code = %q, want ok", got)
+	}
+	if got := h.eventKinds(); !slices.Equal(got, []string{"accepted", "exited"}) {
+		t.Errorf("events = %v, want accepted and exited", got)
+	}
+	h.waitClose()
 }

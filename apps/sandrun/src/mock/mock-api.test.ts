@@ -441,6 +441,160 @@ test("defaults mock roster page sizes to 50 and rejects invalid pagination", asy
   ).rejects.toMatchObject({ code: Code.InvalidArgument });
 });
 
+test("removing a member ends their started dev sessions and runners only", async () => {
+  const organizationId = MOCK_IDS.acme;
+  const otherUser = "mock-user-ada";
+  const dev = (
+    requestId: string,
+    ownerUserId: string,
+    state: RequestState,
+  ) => ({
+    requestId,
+    kind: WorkloadKind.DEV_SESSION,
+    state,
+    ownerUserId,
+    runnerId: `${requestId}-runner`,
+  });
+  const session = (
+    devSessionId: string,
+    ownerUserId: string,
+    state: RequestState,
+  ) => ({
+    devSessionId,
+    ownerUserId,
+    state,
+    runnerId: `${devSessionId}-runner`,
+  });
+  const runner = (requestId: string, state: RunnerState) => ({
+    runnerId: `${requestId}-runner`,
+    requestId,
+    kind: WorkloadKind.DEV_SESSION,
+    state,
+  });
+  const transport = createMockTransport({
+    invitationFixtures: [
+      { ...rejoinInvitation, expireTime: timestampFromMs(Date.now() + 60_000) },
+    ],
+    workFixtures: [
+      {
+        organizationId,
+        requests: [
+          dev("leaver-running", MOCK_USER, RequestState.RUNNING),
+          dev("leaver-starting", MOCK_USER, RequestState.STARTING),
+          {
+            ...dev("leaver-queued", MOCK_USER, RequestState.QUEUED),
+            runnerId: "",
+          },
+          dev("leaver-ended", MOCK_USER, RequestState.ENDED),
+          dev("other-running", otherUser, RequestState.RUNNING),
+        ],
+        devSessions: [
+          session("leaver-running", MOCK_USER, RequestState.RUNNING),
+          session("leaver-starting", MOCK_USER, RequestState.STARTING),
+          {
+            ...session("leaver-queued", MOCK_USER, RequestState.QUEUED),
+            runnerId: "",
+          },
+          session("leaver-ended", MOCK_USER, RequestState.ENDED),
+          session("other-running", otherUser, RequestState.RUNNING),
+        ],
+        runners: [
+          runner("leaver-running", RunnerState.BUSY),
+          runner("leaver-starting", RunnerState.CREATING),
+          runner("other-running", RunnerState.BUSY),
+        ],
+      },
+    ],
+  });
+  const members = createClient(MemberService, transport);
+  const organizations = createClient(OrganizationService, transport);
+  const sessions = createClient(DevSessionService, transport);
+  const work = createClient(WorkService, transport);
+  await organizations.transferOwnership({ organizationId, userId: otherUser });
+  const untouched = {
+    session: structuredClone(
+      (
+        await sessions.getDevSession({
+          organizationId,
+          devSessionId: "other-running",
+        })
+      ).devSession,
+    ),
+    runner: structuredClone(
+      (await work.listRunners({ organizationId })).runners.find(
+        (x) => x.runnerId === "other-running-runner",
+      ),
+    ),
+  };
+  const endedBefore = structuredClone(
+    (
+      await sessions.getDevSession({
+        organizationId,
+        devSessionId: "leaver-ended",
+      })
+    ).devSession,
+  );
+
+  await members.removeMember({ organizationId, userId: MOCK_USER });
+  await members.acceptInvitation({ invitationSecret: rejoinInvitation.secret });
+
+  for (const id of ["leaver-running", "leaver-starting"]) {
+    const { devSession } = await sessions.getDevSession({
+      organizationId,
+      devSessionId: id,
+    });
+    const { request } = await work.getRequest({
+      organizationId,
+      requestId: id,
+    });
+    const ended = {
+      state: RequestState.ENDED,
+      endReason: RequestEndReason.MEMBER_REMOVED,
+    };
+    expect(devSession).toMatchObject(ended);
+    expect(request).toMatchObject(ended);
+    expect(devSession?.endedAt).toEqual(request?.endedAt);
+  }
+  const queued = await sessions.getDevSession({
+    organizationId,
+    devSessionId: "leaver-queued",
+  });
+  expect(queued.devSession).toMatchObject({
+    state: RequestState.CANCELED,
+    endReason: RequestEndReason.MEMBER_REMOVED,
+  });
+  expect(
+    (
+      await sessions.getDevSession({
+        organizationId,
+        devSessionId: "leaver-ended",
+      })
+    ).devSession,
+  ).toEqual(endedBefore);
+
+  const runners = (
+    await work.listRunners({ organizationId, includeEnded: true })
+  ).runners;
+  for (const id of ["leaver-running-runner", "leaver-starting-runner"]) {
+    expect(runners.find((x) => x.runnerId === id)).toMatchObject({
+      state: RunnerState.DELETED,
+      endReason: RunnerEndReason.DELETED_BY_USER,
+    });
+    expect(runners.find((x) => x.runnerId === id)?.endedAt).toBeDefined();
+  }
+  expect(runners.find((x) => x.runnerId === "other-running-runner")).toEqual(
+    untouched.runner,
+  );
+  expect(
+    (
+      await sessions.getDevSession({
+        organizationId,
+        devSessionId: "other-running",
+      })
+    ).devSession,
+  ).toEqual(untouched.session);
+});
+
 test("ends the departing member's queued dev session and publishes one update", async () => {
   const transport = connectToAcmeWithRejoinInvitation();
   const organizationId = MOCK_IDS.acme;
@@ -541,6 +695,29 @@ test("ends the departing member's queued dev session and publishes one update", 
     watch.abort();
     await stream.return?.();
   }
+});
+
+test("cancels a queued request only when the expected start attempts match", async () => {
+  const work = createClient(WorkService, createMockTransport());
+  const organizationId = MOCK_IDS.acme;
+  const requestId = MOCK_IDS.queuedJob;
+  const { request } = await work.getRequest({ organizationId, requestId });
+  const attempts = request!.startAttempts;
+  await expect(
+    work.cancelRequest({
+      organizationId,
+      requestId,
+      expectedStartAttempts: attempts + 1,
+    }),
+  ).rejects.toMatchObject({ code: Code.FailedPrecondition });
+  const after = await work.getRequest({ organizationId, requestId });
+  expect(after.request!.state).toBe(RequestState.QUEUED);
+  const canceled = await work.cancelRequest({
+    organizationId,
+    requestId,
+    expectedStartAttempts: attempts,
+  });
+  expect(canceled.request!.state).toBe(RequestState.CANCELED);
 });
 
 test("delivers queue updates to a watcher opened with a mixed-case organization ID", async () => {
@@ -799,6 +976,107 @@ test("keeps defined filters, zero values and omitted filters working", async () 
       states: [RequestState.UNSPECIFIED],
     }),
   ).toMatchObject({ devSessions: [] });
+});
+
+test("normalizes runner profile list filters and rejects malformed ones", async () => {
+  const transport = createMockTransport();
+  const work = createClient(WorkService, transport);
+  const sessions = createClient(DevSessionService, transport);
+  const request = { organizationId: MOCK_IDS.acme, includeEnded: true };
+  const upper = MOCK_IDS.linuxProfile.toUpperCase();
+  const upperDev = MOCK_IDS.devProfile.toUpperCase();
+  expect(upper).not.toBe(MOCK_IDS.linuxProfile);
+  expect(upperDev).not.toBe(MOCK_IDS.devProfile);
+  const invalid = {
+    code: Code.InvalidArgument,
+    rawMessage: "invalid runner_profile_id: must be a UUID v7",
+  };
+
+  const expectedRequests = await work.listRequests({
+    ...request,
+    runnerProfileId: MOCK_IDS.linuxProfile,
+  });
+  expect(expectedRequests.requests).not.toEqual([]);
+  expect(
+    await work.listRequests({ ...request, runnerProfileId: upper }),
+  ).toEqual(expectedRequests);
+  const expectedRunners = await work.listRunners({
+    ...request,
+    runnerProfileId: MOCK_IDS.linuxProfile,
+  });
+  expect(expectedRunners.runners).not.toEqual([]);
+  expect(
+    await work.listRunners({ ...request, runnerProfileId: upper }),
+  ).toEqual(expectedRunners);
+  const expectedSessions = await sessions.listDevSessions({
+    ...request,
+    runnerProfileId: MOCK_IDS.devProfile,
+  });
+  expect(expectedSessions.devSessions).not.toEqual([]);
+  expect(
+    await sessions.listDevSessions({ ...request, runnerProfileId: upperDev }),
+  ).toEqual(expectedSessions);
+
+  for (const runnerProfileId of ["not-a-uuid", " " + upper]) {
+    await expect(
+      work.listRequests({ ...request, runnerProfileId }),
+    ).rejects.toMatchObject(invalid);
+    await expect(
+      work.listRunners({ ...request, runnerProfileId }),
+    ).rejects.toMatchObject(invalid);
+    await expect(
+      sessions.listDevSessions({ ...request, runnerProfileId }),
+    ).rejects.toMatchObject(invalid);
+  }
+});
+
+test("rejects an explicit empty dev session owner filter", async () => {
+  const sessions = createClient(DevSessionService, createMockTransport());
+  const request = { organizationId: MOCK_IDS.acme, includeEnded: true };
+
+  await expect(
+    sessions.listDevSessions({
+      ...request,
+      owner: { case: "ownerUserId", value: "" },
+    }),
+  ).rejects.toMatchObject({
+    code: Code.InvalidArgument,
+    rawMessage: "invalid owner_user_id: is empty",
+  });
+  await expect(
+    sessions.listDevSessions({
+      ...request,
+      owner: { case: "ownerUserId", value: "mock\0user" },
+    }),
+  ).rejects.toMatchObject({
+    code: Code.InvalidArgument,
+    rawMessage: "invalid owner_user_id: must not contain NUL",
+  });
+
+  const all = await sessions.listDevSessions(request);
+  expect(all.devSessions).not.toEqual([]);
+  expect(
+    await sessions.listDevSessions({
+      ...request,
+      owner: { case: undefined },
+    }),
+  ).toEqual(all);
+  const owner = all.devSessions[0]?.ownerUserId ?? "";
+  const owned = await sessions.listDevSessions({
+    ...request,
+    owner: { case: "ownerUserId", value: owner },
+  });
+  expect(owned.devSessions.length).toBeGreaterThan(0);
+  expect(
+    owned.devSessions.every((session) => session.ownerUserId === owner),
+  ).toBe(true);
+  const caller = await sessions.listDevSessions({
+    ...request,
+    owner: { case: "ownedByCaller", value: true },
+  });
+  expect(
+    caller.devSessions.every((session) => session.ownerUserId === MOCK_USER),
+  ).toBe(true);
 });
 
 test("paginates filtered requests in queue order before ended requests", async () => {
@@ -1869,6 +2147,20 @@ const templateSource = {
 test.each([
   { guestOs: GuestOs.LINUX, valid: "/work", next: "/next", invalid: "work" },
   { guestOs: GuestOs.MACOS, valid: "/work", next: "/next", invalid: "work" },
+  // A macOS parent component over the 255 UTF-16 code unit file name limit
+  // fails `mkdir -p` after dispatch. The limit counts code units, not bytes.
+  {
+    guestOs: GuestOs.MACOS,
+    valid: `/${"a".repeat(255)}/work`,
+    next: "/next",
+    invalid: `/${"a".repeat(256)}/work`,
+  },
+  {
+    guestOs: GuestOs.MACOS,
+    valid: `/${"é".repeat(255)}/work`,
+    next: "/next",
+    invalid: `/${"\u{1F600}".repeat(128)}/work`,
+  },
   // The final segment leaves no room for the sync file names.
   {
     guestOs: GuestOs.LINUX,
@@ -2281,8 +2573,8 @@ test.each<{ paths: string[]; source?: RunnerProfile["source"] }>([
 
 test.each([
   {
-    label: "one nanosecond in the future",
-    expiresAt: { ...apiKeyClockTimestamp, nanos: 250_000_001 },
+    label: "one microsecond in the future",
+    expiresAt: { ...apiKeyClockTimestamp, nanos: 250_001_000 },
   },
   {
     label: "later in the same second",
@@ -2314,9 +2606,34 @@ test.each([
   }
 });
 
+test("truncates an API key expiry to whole microseconds before storing it", async () => {
+  const clock = rs.spyOn(Date, "now").mockReturnValue(apiKeyClock);
+  try {
+    const apiKeys = createClient(ApiKeyService, createMockTransport());
+    const organizationId = MOCK_IDS.acme;
+    const name = "truncated fixture key";
+    const { apiKey } = await apiKeys.createApiKey({
+      organizationId,
+      name,
+      expiresAt: { ...apiKeyClockTimestamp, nanos: 250_001_001 },
+    });
+    expect(apiKey?.expiresAt?.seconds).toBe(apiKeyClockTimestamp.seconds);
+    expect(apiKey?.expiresAt?.nanos).toBe(250_001_000);
+
+    const listed = await apiKeys.listApiKeys({ organizationId });
+    expect(
+      listed.apiKeys.find((key) => key.name === name)?.expiresAt?.nanos,
+    ).toBe(250_001_000);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 test.each([
   { label: "at the current time", nanos: 250_000_000 },
   { label: "one nanosecond in the past", nanos: 249_999_999 },
+  { label: "one nanosecond in the future", nanos: 250_000_001 },
+  { label: "999 nanoseconds in the future", nanos: 250_000_999 },
 ])(
   "rejects an API key expiry $label without creating it",
   async ({ nanos }) => {
@@ -2457,6 +2774,46 @@ test("capacity follows the OwnSand organization after relinking", async () => {
   const { link } = await links.getOwnSandLink(organization);
   expect(link?.ownsandOrganizationId).toBe(ownsandOrganizationId);
   expect((await work.getCapacity(organization)).devices).toEqual([]);
+});
+
+test("capacity and link checks treat an uppercase OwnSand organization ID as the lowercase one", async () => {
+  const transport = createMockTransport();
+  const work = createClient(WorkService, transport);
+  const links = createClient(OwnSandLinkService, transport);
+  const organization = { organizationId: MOCK_IDS.acme };
+  const upper = MOCK_IDS.ownsandAcme.toUpperCase();
+  const { devices: control } = await work.getCapacity(organization);
+  expect(control.length).toBeGreaterThan(0);
+
+  await links.removeOwnSandLink(organization);
+  const { link } = await links.setOwnSandLink({
+    ...organization,
+    ownsandOrganizationId: upper,
+    ownsandApiKey: "osk_fixture",
+  });
+  expect(link?.ownsandOrganizationId).toBe(MOCK_IDS.ownsandAcme);
+  // Removing the link cleans up runners, so compare the selected devices only.
+  expect(
+    (await work.getCapacity(organization)).devices.map(
+      ({ ownsandDeviceId }) => ownsandDeviceId,
+    ),
+  ).toEqual(control.map(({ ownsandDeviceId }) => ownsandDeviceId));
+
+  // Re-linking the same organization in the other case replaces the key.
+  await links.setOwnSandLink({
+    ...organization,
+    ownsandOrganizationId: MOCK_IDS.ownsandAcme,
+    ownsandApiKey: "osk_rotated",
+  });
+
+  // Another SandRun organization cannot link it in either case.
+  await expect(
+    links.setOwnSandLink({
+      organizationId: MOCK_IDS.globex,
+      ownsandOrganizationId: upper,
+      ownsandApiKey: "osk_fixture",
+    }),
+  ).rejects.toMatchObject({ code: Code.AlreadyExists });
 });
 
 test("OwnSand link audit targets follow key rotation, unlink, and relink", async () => {
@@ -3592,6 +3949,7 @@ test.each([0x1f, 0x7f, 0x85, 0x9f])(
         ...organization,
         name,
         vendor: AgentVendor.CLAUDE_CODE,
+        settings: { case: "claudeCode", value: {} },
         credentials: {
           case: "claudeCodeCredentials",
           value: { environmentKey: "synthetic-agent-key" },
@@ -3642,6 +4000,7 @@ test("an agent integration name conflict preserves the integration list and audi
       organizationId,
       vendor: AgentVendor.CLAUDE_CODE,
       name: "codex-prod",
+      settings: { case: "claudeCode", value: {} },
     }),
   ).rejects.toMatchObject(conflict);
 
@@ -3650,6 +4009,86 @@ test("an agent integration name conflict preserves the integration list and audi
     listBefore,
   );
   expect(await audit.listAuditEvents({ organizationId })).toEqual(auditBefore);
+});
+
+test.each([
+  {
+    title: "absent settings",
+    vendor: AgentVendor.CLAUDE_CODE,
+    settings: undefined,
+    message: "invalid settings: must be the settings of CLAUDE_CODE",
+  },
+  {
+    title: "settings of another vendor",
+    vendor: AgentVendor.CURSOR,
+    settings: { case: "devin" as const, value: { outpostName: "pool" } },
+    message: "invalid settings: must be the settings of CURSOR",
+  },
+])(
+  "creating an integration with $title preserves the integration list and audit history",
+  async ({ vendor, settings, message }) => {
+    const transport = createMockTransport();
+    const integrations = createClient(AgentIntegrationService, transport);
+    const audit = createClient(AuditService, transport);
+    const organizationId = MOCK_IDS.acme;
+    const listBefore = structuredClone(
+      await integrations.listAgentIntegrations({ organizationId }),
+    );
+    const auditBefore = structuredClone(
+      await audit.listAuditEvents({ organizationId }),
+    );
+
+    await expect(
+      integrations.createAgentIntegration({
+        organizationId,
+        vendor,
+        name: "settings-mismatch",
+        settings,
+        credentials: {
+          case: "cursorCredentials",
+          value: { serviceAccountApiKey: "synthetic-cursor-key" },
+        },
+      }),
+    ).rejects.toMatchObject({
+      code: Code.InvalidArgument,
+      rawMessage: message,
+    });
+    expect(
+      await integrations.listAgentIntegrations({ organizationId }),
+    ).toEqual(listBefore);
+    expect(await audit.listAuditEvents({ organizationId })).toEqual(
+      auditBefore,
+    );
+  },
+);
+
+test("creating an integration with explicit empty Claude Code settings succeeds with one audit event", async () => {
+  const transport = createMockTransport();
+  const integrations = createClient(AgentIntegrationService, transport);
+  const audit = createClient(AuditService, transport);
+  const organizationId = MOCK_IDS.acme;
+  const auditBefore = await audit.listAuditEvents({ organizationId });
+
+  const { integration } = await integrations.createAgentIntegration({
+    organizationId,
+    vendor: AgentVendor.CLAUDE_CODE,
+    name: "claude-empty-settings",
+    settings: { case: "claudeCode", value: {} },
+    credentials: {
+      case: "claudeCodeCredentials",
+      value: { environmentKey: "synthetic-claude-key" },
+    },
+  });
+
+  expect(integration?.settings.case).toBe("claudeCode");
+  const after = await audit.listAuditEvents({ organizationId });
+  const created = after.events.filter(
+    (e) => e.action === AuditAction.AGENT_INTEGRATION_CREATED,
+  );
+  const createdBefore = auditBefore.events.filter(
+    (e) => e.action === AuditAction.AGENT_INTEGRATION_CREATED,
+  );
+  expect(created.length).toBe(createdBefore.length + 1);
 });
 
 test("creating an integration without credentials preserves the integration list and audit history", async () => {
@@ -3669,6 +4108,7 @@ test("creating an integration without credentials preserves the integration list
       organizationId,
       vendor: AgentVendor.CLAUDE_CODE,
       name: "claude-without-credentials",
+      settings: { case: "claudeCode", value: {} },
     }),
   ).rejects.toMatchObject({
     code: Code.InvalidArgument,
@@ -4030,6 +4470,7 @@ test.each(concreteIntegrationMasks)(
         organizationId,
         vendor,
         name: "mask-fixture",
+        settings,
         credentials,
       });
       if (integration === undefined) throw new Error("Expected an integration");
@@ -4284,4 +4725,64 @@ test("invitation expiry is exactly seven days after its creation time", async ()
   } finally {
     clock.mockRestore();
   }
+});
+
+test("mock create and update trim U+0085 at the name edges and reject it inside", async () => {
+  const transport = createMockTransport();
+  const organizations = createClient(OrganizationService, transport);
+  const apiKeys = createClient(ApiKeyService, transport);
+  const integrations = createClient(AgentIntegrationService, transport);
+  const organizationId = MOCK_IDS.globex;
+
+  const { organization } = await organizations.createOrganization({
+    name: "\u0085 Edge Org\u0085",
+  });
+  expect(organization?.name).toBe("Edge Org");
+  await expect(
+    organizations.createOrganization({ name: "Edge\u0085Org" }),
+  ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  await expect(
+    organizations.createOrganization({ name: "\u0085 \u0085" }),
+  ).rejects.toMatchObject({ code: Code.InvalidArgument });
+
+  const { apiKey } = await apiKeys.createApiKey({
+    organizationId,
+    name: "\u0085 edge key\u0085",
+  });
+  expect(apiKey?.name).toBe("edge key");
+  await expect(
+    apiKeys.createApiKey({ organizationId, name: "edge\u0085key" }),
+  ).rejects.toMatchObject({ code: Code.InvalidArgument });
+
+  const { integration } = await integrations.createAgentIntegration({
+    organizationId,
+    vendor: AgentVendor.CURSOR,
+    name: "\u0085 edge integration\u0085",
+    settings: { case: "cursor", value: { poolName: "edge-pool" } },
+    credentials: {
+      case: "cursorCredentials",
+      value: { serviceAccountApiKey: "synthetic-cursor-key" },
+    },
+  });
+  expect(integration?.name).toBe("edge integration");
+  const id = {
+    organizationId,
+    agentIntegrationId: integration!.agentIntegrationId,
+  };
+  const { integration: renamed } = await integrations.updateAgentIntegration({
+    ...id,
+    name: "\u0085 renamed\u0085",
+    updateMask: { paths: ["name"] },
+  });
+  expect(renamed?.name).toBe("renamed");
+  await expect(
+    integrations.updateAgentIntegration({
+      ...id,
+      name: "re\u0085named",
+      updateMask: { paths: ["name"] },
+    }),
+  ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  expect((await integrations.getAgentIntegration(id)).integration?.name).toBe(
+    "renamed",
+  );
 });

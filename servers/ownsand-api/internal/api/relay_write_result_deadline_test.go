@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -104,7 +105,7 @@ func startWriteCall(t *testing.T, deadline time.Duration, initialCredit int64, o
 		}
 		c.done <- err
 	}()
-	c.stream = streamOf(c.relay, c.grant)
+	c.stream = streamOf(t, c.relay, c.grant)
 	return c
 }
 
@@ -207,17 +208,24 @@ func (c *writeResultCall) waitDone(t *testing.T, within time.Duration) error {
 	}
 }
 
-// resultCreditReturns counts the window updates of the call's stream that
-// return exactly the credit of the agent's write result.
-func (c *writeResultCall) resultCreditReturns(result *ownsandv1.WriteFileResponse) int {
-	want := datapath.FrameCost(datapath.MustNewFrame(c.stream, c.sandboxID, result))
-	n := 0
-	for _, f := range c.relay.Frames() {
-		if f.GetStreamId() == c.stream && f.GetRelayWindowUpdate().GetIncrementBytes() == want {
-			n++
+// streamWindowUpdates returns the increments of every window update that the
+// frames carry for the stream, in order.
+func streamWindowUpdates(frames []*ownsandv1.DataFrame, stream uint64) []int64 {
+	var increments []int64
+	for _, f := range frames {
+		if f.GetStreamId() == stream && f.GetRelayWindowUpdate() != nil {
+			increments = append(increments, f.GetRelayWindowUpdate().GetIncrementBytes())
 		}
 	}
-	return n
+	return increments
+}
+
+// resultCreditReturns returns the increments of all window updates of the
+// call's stream and the credit of the agent's write result. A correct call
+// returns exactly one update, and it equals that credit.
+func (c *writeResultCall) resultCreditReturns(result *ownsandv1.WriteFileResponse) (got []int64, want int64) {
+	want = datapath.FrameCost(datapath.MustNewFrame(c.stream, c.sandboxID, result))
+	return streamWindowUpdates(c.relay.Frames(), c.stream), want
 }
 
 // callFrames returns the frames counter of the relay_rpc record of the call
@@ -338,7 +346,35 @@ func TestRelayWriteFileResultWithinBudget(t *testing.T) {
 	c.requireCallFrames(t, 1)
 	// The close is last on the stream, so all queued updates have arrived.
 	c.waitStreamClose(t)
-	if n := c.resultCreditReturns(resp); n != 1 {
-		t.Fatalf("credit returns of the result on stream %d = %d, want exactly one", c.stream, n)
+	if got, want := c.resultCreditReturns(resp); !slices.Equal(got, []int64{want}) {
+		t.Fatalf("window updates on stream %d = %v, want exactly one of %d", c.stream, got, want)
+	}
+}
+
+// TestStreamWindowUpdatesDetectsExtraIncrement checks that the credit
+// assertion of the within-budget test fails on an extra update with another
+// increment, on a missing update and on a repeated update.
+func TestStreamWindowUpdatesDetectsExtraIncrement(t *testing.T) {
+	t.Parallel()
+	const stream, other = uint64(7), uint64(8)
+	const want = int64(100)
+	update := func(id uint64, n int64) *ownsandv1.DataFrame {
+		return datapath.MustNewFrame(id, "sandbox", &ownsandv1.RelayWindowUpdate{IncrementBytes: n})
+	}
+	for _, tc := range []struct {
+		name   string
+		frames []*ownsandv1.DataFrame
+		ok     bool
+	}{
+		{"exactly one", []*ownsandv1.DataFrame{update(stream, want)}, true},
+		{"other stream ignored", []*ownsandv1.DataFrame{update(other, 5), update(stream, want)}, true},
+		{"extra nonmatching increment", []*ownsandv1.DataFrame{update(stream, want), update(stream, 1)}, false},
+		{"missing", []*ownsandv1.DataFrame{update(other, want)}, false},
+		{"repeated", []*ownsandv1.DataFrame{update(stream, want), update(stream, want)}, false},
+	} {
+		got := streamWindowUpdates(tc.frames, stream)
+		if ok := slices.Equal(got, []int64{want}); ok != tc.ok {
+			t.Errorf("%s: updates %v accepted = %v, want %v", tc.name, got, ok, tc.ok)
+		}
 	}
 }

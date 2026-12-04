@@ -190,26 +190,35 @@ func TestLoadNormalizesPublicOrigin(t *testing.T) {
 }
 
 func TestLoadCORSOriginOverrides(t *testing.T) {
+	const (
+		wantNoOrigin  = "CORS_ORIGINS must list at least one origin"
+		wantBadOrigin = "CORS_ORIGINS must list origins such as https://sandrun.delino.io"
+	)
 	for _, tc := range []struct {
 		name, value string
 		want        []string
+		wantErr     string
 	}{
-		{"empty", "", []string{"https://sandrun.delino.io"}},
-		{"ASCII whitespace", " \t\n\v\f\r ", []string{"https://sandrun.delino.io"}},
-		{"commas", ",,", nil},
-		{"commas with spaces", ", ,", nil},
-		{"non-breaking space", "\u00a0", nil},
+		{"empty", "", []string{"https://sandrun.delino.io"}, ""},
+		{"ASCII whitespace", " \t\n\v\f\r ", []string{"https://sandrun.delino.io"}, ""},
+		{"commas", ",,", nil, wantNoOrigin},
+		{"commas with spaces", ", ,", nil, wantNoOrigin},
+		{"non-breaking space only", "\u00a0", nil, wantBadOrigin},
+		{"non-breaking space entry", "https://a.example,\u00a0", nil, wantBadOrigin},
+		{"leading non-breaking space", "\u00a0https://a.example", nil, wantBadOrigin},
+		{"trailing ideographic space", "https://a.example\u3000", nil, wantBadOrigin},
+		{"ASCII padded entries", " \t https://a.example \r\n,\v\fhttps://b.example ",
+			[]string{"https://a.example", "https://b.example"}, ""},
 		{"origins with empty entries", ", HTTPS://Console.Example.ORG:443 ,, http://127.0.0.1:13300 ,",
-			[]string{"https://console.example.org", "http://127.0.0.1:13300"}},
+			[]string{"https://console.example.org", "http://127.0.0.1:13300"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			values := baseEnv(t)
 			values[EnvCORSOrigins] = tc.value
 			cfg, err := Load(lookup(values))
-			if tc.want == nil {
-				const wantErr = "CORS_ORIGINS must list at least one origin"
-				if err == nil || err.Error() != wantErr {
-					t.Fatalf("Load() error = %v, want %q", err, wantErr)
+			if tc.wantErr != "" {
+				if err == nil || err.Error() != tc.wantErr {
+					t.Fatalf("Load() error = %v, want %q", err, tc.wantErr)
 				}
 				return
 			}
@@ -300,6 +309,8 @@ func TestInvalid(t *testing.T) {
 		{EnvOwnSandAPIOrigin, "https://example.test:65536", EnvOwnSandAPIOrigin},
 		{EnvPublicOrigin, "https://sand\u00a0run.example", EnvPublicOrigin},
 		{EnvPublicOrigin, "https://sand%C2%A0run.example", EnvPublicOrigin},
+		{EnvOwnSandAPIOrigin, "https://github\u00a0.example.test", EnvOwnSandAPIOrigin},
+		{EnvOwnSandAPIOrigin, "https://github%C2%A0.example.test", EnvOwnSandAPIOrigin},
 		{EnvPublicOrigin, "https://sandrun.example?", EnvPublicOrigin},
 		{EnvPublicOrigin, "https://u@sandrun.example", EnvPublicOrigin},
 		{EnvPublicOrigin, "http://:18400/", EnvPublicOrigin},

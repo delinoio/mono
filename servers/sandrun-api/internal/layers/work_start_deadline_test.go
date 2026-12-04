@@ -49,7 +49,12 @@ func TestStartFailureSandboxStatusOverHTTP2(t *testing.T) {
 					statusCalls.Add(1)
 					if tc.holdStatus {
 						<-ctx.Done()
-						canceled <- struct{}{}
+						// Non-blocking: the poller can issue several status RPCs and the test
+						// receives at most once, so a blocking send would strand later handlers.
+						select {
+						case canceled <- struct{}{}:
+						default:
+						}
 						return nil, ctx.Err()
 					}
 					if tc.failureCause == "sandbox_not_found" {

@@ -13,8 +13,13 @@ import (
 // runRedelivery is the lease component that requests redeliveries of
 // failed deliveries of the app webhook: GitHub does not redeliver by itself.
 // It runs when the instance gets the lease and then every
-// RedeliveryInterval.
+// RedeliveryInterval. A negative RedeliveryInterval turns the job off (a test
+// seam): the component waits for the end of the lease and never scans.
 func (l *Layer) runRedelivery(ctx context.Context) error {
+	if l.timing.RedeliveryInterval < 0 {
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	t := time.NewTicker(l.timing.RedeliveryInterval)
 	defer t.Stop()
 	for {

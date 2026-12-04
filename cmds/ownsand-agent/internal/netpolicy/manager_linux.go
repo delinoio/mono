@@ -92,28 +92,32 @@ type Manager struct {
 	setForwarding func() error
 	tapExists     func(tap string) bool
 	hostRoutes    func(context.Context) ([]Route, []netip.Prefix, error)
-	tableState    func(context.Context) (nftTableState, error)
-	applyRules    func(ctx context.Context, rules string) error
+	// hostInterfaces lists the interface addresses of the host without the
+	// agent's own tap devices; Attach checks them against GuestSubnet.
+	hostInterfaces func() ([]interfacePrefix, error)
+	tableState     func(context.Context) (nftTableState, error)
+	applyRules     func(ctx context.Context, rules string) error
 }
 
 // NewManager returns a manager.
 func NewManager(logger *slog.Logger) *Manager {
 	m := &Manager{
-		logger:        logger,
-		refreshGate:   make(chan struct{}, 1),
-		attached:      map[string]*attachment{},
-		used:          map[int]bool{},
-		gateways:      map[string]TapGateway{},
-		interval:      RefreshInterval,
-		resolvConf:    "/etc/resolv.conf",
-		run:           run,
-		listTaps:      listTapDevices,
-		startDNS:      startDNSForwarder,
-		setForwarding: enableIPv4Forwarding,
-		tapExists:     tapDeviceExists,
-		hostRoutes:    hostRoutes,
-		tableState:    probeNftTable,
-		applyRules:    applyNftRules,
+		logger:         logger,
+		refreshGate:    make(chan struct{}, 1),
+		attached:       map[string]*attachment{},
+		used:           map[int]bool{},
+		gateways:       map[string]TapGateway{},
+		interval:       RefreshInterval,
+		resolvConf:     "/etc/resolv.conf",
+		run:            run,
+		listTaps:       listTapDevices,
+		startDNS:       startDNSForwarder,
+		setForwarding:  enableIPv4Forwarding,
+		tapExists:      tapDeviceExists,
+		hostRoutes:     hostRoutes,
+		hostInterfaces: hostInterfacePrefixes,
+		tableState:     probeNftTable,
+		applyRules:     applyNftRules,
 	}
 	m.refresh = m.refreshPolicy
 	return m
@@ -127,6 +131,57 @@ func startDNSForwarder(listen netip.AddrPort, upstream string, logger *slog.Logg
 		return nil, err
 	}
 	return f, nil
+}
+
+// interfacePrefix is one address prefix of a named host interface.
+type interfacePrefix struct {
+	Name   string
+	Prefix netip.Prefix
+}
+
+// hostInterfacePrefixes lists the addresses of every host interface except
+// the tap devices of the agent.
+func hostInterfacePrefixes() ([]interfacePrefix, error) {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil, fmt.Errorf("netpolicy: list interfaces: %w", err)
+	}
+	var out []interfacePrefix
+	for _, iface := range ifaces {
+		if strings.HasPrefix(iface.Name, TapPrefix) {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			return nil, fmt.Errorf("netpolicy: read addresses for interface %q: %w", iface.Name, err)
+		}
+		for _, a := range addrs {
+			if ipn, ok := a.(*net.IPNet); ok {
+				if p, err := netip.ParsePrefix(ipn.String()); err == nil {
+					out = append(out, interfacePrefix{Name: iface.Name, Prefix: p})
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
+// errReservedSubnetConflict is returned by Attach when a host interface that
+// is not a sandbox tap device has an address inside GuestSubnet.
+var errReservedSubnetConflict = errors.New("netpolicy: host interface address overlaps the reserved sandbox subnet")
+
+// checkReservedSubnet fails when an interface of the host (not a tap device
+// of the agent) has an address inside GuestSubnet. The input chain drops
+// every packet to GuestSubnet that does not come from a tap device or the
+// loopback interface, so such an address would become unreachable.
+func checkReservedSubnet(ifaces []interfacePrefix) error {
+	for _, ip := range ifaces {
+		a := ip.Prefix.Addr().Unmap()
+		if a.Is4() && GuestSubnet.Contains(a) {
+			return fmt.Errorf("%w: interface %q has address %s inside %s, which OUTBOUND sandboxes reserve; renumber the interface or leave OUTBOUND disabled on this host", errReservedSubnetConflict, ip.Name, ip.Prefix, GuestSubnet)
+		}
+	}
+	return nil
 }
 
 func enableIPv4Forwarding() error {
@@ -343,6 +398,17 @@ func (m *Manager) refreshPolicy(ctx context.Context, mode refreshMode) error {
 func (m *Manager) Attach(ctx context.Context, sandboxID string) (Link, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, linkSetupTimeout)
 	defer cancel()
+	// Check the host before any change: no link is reserved and no command
+	// runs when a host address lies in the reserved subnet.
+	ifaces, err := m.hostInterfaces()
+	if err != nil {
+		m.logger.Error("network setup failed", "sandbox_id", sandboxID, "error", err)
+		return Link{}, "", err
+	}
+	if err := checkReservedSubnet(ifaces); err != nil {
+		m.logger.Error("network setup failed", "sandbox_id", sandboxID, "error", err)
+		return Link{}, "", err
+	}
 	m.mu.Lock()
 	if err := ctx.Err(); err != nil {
 		m.mu.Unlock()

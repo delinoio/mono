@@ -124,3 +124,29 @@ func callFake(t *testing.T, f *cursorfake.Fake, method, path, body string, wantS
 		}
 	}
 }
+
+func TestScriptPagesCopiesRequestsAtRegistration(t *testing.T) {
+	t.Parallel()
+	f := cursorfake.New(t, "test-key", "test-pool")
+	original := []cursorfake.Request{{ID: "req-1", CreatedAtMs: 1}}
+	f.ScriptPages(
+		cursorfake.Page{Requests: original, NextPageToken: "next", StreamCursor: "c1"},
+		cursorfake.Page{StreamCursor: "c2"},
+		cursorfake.Page{Requests: []cursorfake.Request{}, StreamCursor: "c3"},
+	)
+	original[0] = cursorfake.Request{ID: "mutated", CreatedAtMs: 99}
+
+	var first cursorfake.Page
+	callFake(t, f, http.MethodGet, "/pending-requests?pool="+f.Pool, "", http.StatusOK, &first)
+	if want := []cursorfake.Request{{ID: "req-1", CreatedAtMs: 1}}; !slices.Equal(first.Requests, want) {
+		t.Fatalf("first page requests = %+v, want %+v", first.Requests, want)
+	}
+
+	for _, want := range []string{"null", "[]"} {
+		var raw map[string]json.RawMessage
+		callFake(t, f, http.MethodGet, "/pending-requests?pool="+f.Pool, "", http.StatusOK, &raw)
+		if got := string(raw["requests"]); got != want {
+			t.Fatalf("requests = %s, want %s", got, want)
+		}
+	}
+}

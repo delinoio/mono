@@ -10,9 +10,17 @@ import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
 import { SandboxService } from "@delino/ownsand-protos/v1/sandbox_pb";
 import { SnapshotService } from "@delino/ownsand-protos/v1/snapshot_pb";
 import { uuidV7 } from "../uuid.ts";
-import { createMockTransport, MOCK_IDS } from "./mock-api.ts";
+import {
+  createMockTransport,
+  createMockTransportFactory,
+  MOCK_IDS,
+  MOCK_USER,
+} from "./mock-api.ts";
 
 const organizationId = MOCK_IDS.acme;
+
+/** A seeded user that belongs to Contoso only, so it is not an Acme member. */
+const NONMEMBER = "user-owner-ray";
 
 /** The page token that the control plane builds: base64url("v1:" + last ID). */
 const tokenOf = (id: string) =>
@@ -176,17 +184,45 @@ describe("mock sandbox list paging", () => {
     expect(failed.nextPageToken).toBe("");
   });
 
-  test("continues after a deleted last row and after a token that names no row", async () => {
+  test("continues after a deleted cursor row and after a token that names no row", async () => {
     const client = createClient(SandboxService, createMockTransport());
-    const page = await client.listSandboxes({
+    // A real first-page token: the live list is running, paused and
+    // unreachable, so a page size of 1 makes the running sandbox the cursor.
+    const first = await client.listSandboxes({ organizationId, pageSize: 1 });
+    expect(first.sandboxes.map((s) => s.sandboxId)).toEqual([
+      MOCK_IDS.runningSandbox,
+    ]);
+    expect(first.nextPageToken).toBe(tokenOf(MOCK_IDS.runningSandbox));
+    // Delete the cursor row so that it leaves the live list.
+    await client.deleteSandbox({
       organizationId,
-      includeEnded: true,
-      pageToken: tokenOf(MOCK_IDS.pausedSandbox),
+      sandboxId: MOCK_IDS.runningSandbox,
     });
-    expect(page.sandboxes.map((s) => s.sandboxId)).toEqual([
-      MOCK_IDS.deletedSandbox,
+    const live = await client.listSandboxes({ organizationId });
+    expect(live.sandboxes.map((s) => s.sandboxId)).not.toContain(
+      MOCK_IDS.runningSandbox,
+    );
+    // The original token still continues after the cursor ID.
+    const resumed = await client.listSandboxes({
+      organizationId,
+      pageToken: first.nextPageToken,
+    });
+    expect(resumed.sandboxes.map((s) => s.sandboxId)).toEqual([
+      MOCK_IDS.pausedSandbox,
       MOCK_IDS.unreachableSandbox,
     ]);
+    expect(resumed.nextPageToken).toBe("");
+    // A token that sorts between fixture IDs and names no live row (the
+    // seeded deleted sandbox is hidden from the live list) still returns the
+    // later matching row.
+    const between = await client.listSandboxes({
+      organizationId,
+      pageToken: tokenOf(MOCK_IDS.deletedSandbox),
+    });
+    expect(between.sandboxes.map((s) => s.sandboxId)).toEqual([
+      MOCK_IDS.unreachableSandbox,
+    ]);
+    // A token above every ID returns an empty last page.
     const none = await client.listSandboxes({
       organizationId,
       pageToken: tokenOf("0193a000-0000-7000-8000-0000000000ff"),
@@ -230,10 +266,21 @@ describe("mock sandbox list paging", () => {
   });
 
   test("still checks the membership of the organization", async () => {
-    const client = createClient(SandboxService, createMockTransport());
+    const factory = createMockTransportFactory();
+    // Positive control: the member of Acme lists the seeded live sandboxes.
+    const member = createClient(SandboxService, factory(MOCK_USER));
+    expect(
+      (await member.listSandboxes({ organizationId })).sandboxes,
+    ).toHaveLength(3);
+    // The organization exists, but this caller is not one of its members.
+    const nonmember = createClient(SandboxService, factory(NONMEMBER));
+    expect(await codeOf(nonmember.listSandboxes({ organizationId }))).toBe(
+      Code.NotFound,
+    );
+    // An unknown organization is also not found.
     expect(
       await codeOf(
-        client.listSandboxes({
+        member.listSandboxes({
           organizationId: "0193a000-0000-7000-8000-0000000000f0",
         }),
       ),
@@ -326,10 +373,21 @@ describe("mock snapshot list filters and paging", () => {
   });
 
   test("still checks the membership of the organization", async () => {
-    const client = createClient(SnapshotService, createMockTransport());
+    const factory = createMockTransportFactory();
+    // Positive control: the member of Acme lists the seeded snapshot.
+    const member = createClient(SnapshotService, factory(MOCK_USER));
+    expect(
+      (await member.listSnapshots({ organizationId })).snapshots,
+    ).toHaveLength(1);
+    // The organization exists, but this caller is not one of its members.
+    const nonmember = createClient(SnapshotService, factory(NONMEMBER));
+    expect(await codeOf(nonmember.listSnapshots({ organizationId }))).toBe(
+      Code.NotFound,
+    );
+    // An unknown organization is also not found.
     expect(
       await codeOf(
-        client.listSnapshots({
+        member.listSnapshots({
           organizationId: "0193a000-0000-7000-8000-0000000000f0",
         }),
       ),

@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 )
 
 func TestIsNotFoundOrStopped(t *testing.T) {
@@ -165,6 +167,133 @@ func TestVMWatcherRetriesAfterDisconnect(t *testing.T) {
 			waitForSignal(t, v.watchDone, "exit watcher")
 			if got := queries.Load(); got != 2 {
 				t.Fatalf("status queries = %d, want 2", got)
+			}
+		})
+	}
+}
+
+func TestTransitionErrorMarksOnlyAWaitTimeoutUncertain(t *testing.T) {
+	timeout := &hcsError{op: "HcsPauseComputeSystem", hr: hrOperationTimeout, waited: true}
+	for _, tc := range []struct {
+		name          string
+		err           error
+		wantUncertain bool
+	}{
+		{"wait timeout", timeout, true},
+		{"wrapped wait timeout", fmt.Errorf("wrapped: %w", timeout), true},
+		// hcsRunWithin ends the wait at the caller deadline, or after the HCS
+		// accepted the call and the deadline had passed before the wait.
+		{"deadline after the call started", &deadlineAfterStartError{op: "HcsPauseComputeSystem"}, true},
+		{"deadline before the call", context.DeadlineExceeded, false},
+		// The call itself failed, so the HCS started no operation.
+		{"rejected call with the timeout HRESULT", &hcsError{op: "HcsPauseComputeSystem", hr: hrOperationTimeout}, false},
+		// HCS_E_INVALID_STATE of an operation that finished: a definite outcome.
+		{"definite rejection", &hcsError{op: "HcsPauseComputeSystem", hr: 0x80370105, waited: true}, false},
+		{"other error", errors.New("other"), false},
+		{"no error", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := transitionError(tc.err)
+			if uncertain := errors.Is(got, vmruntime.ErrStateUncertain); uncertain != tc.wantUncertain {
+				t.Fatalf("transitionError(%v) = %v, uncertain %v, want %v", tc.err, got, uncertain, tc.wantUncertain)
+			}
+			if tc.err == nil {
+				if got != nil {
+					t.Fatalf("transitionError(nil) = %v", got)
+				}
+				return
+			}
+			// Only an input that carries an hcsError must still expose it; a
+			// plain error has none to lose and is returned as is.
+			var inputHCS, gotHCS *hcsError
+			if errors.As(tc.err, &inputHCS) {
+				if !errors.As(got, &gotHCS) || gotHCS != inputHCS {
+					t.Fatalf("transitionError(%v) = %v, lost the HCS error", tc.err, got)
+				}
+			} else if tc.wantUncertain {
+				if !errors.Is(got, tc.err) {
+					t.Fatalf("transitionError(%v) = %v, lost the cause", tc.err, got)
+				}
+				if errors.Is(tc.err, context.DeadlineExceeded) && !errors.Is(got, context.DeadlineExceeded) {
+					t.Fatalf("transitionError(%v) = %v, lost context.DeadlineExceeded", tc.err, got)
+				}
+			} else if got != tc.err {
+				t.Fatalf("transitionError(%v) = %v, want the non-HCS error unchanged", tc.err, got)
+			}
+			if !tc.wantUncertain && got != tc.err {
+				t.Fatalf("transitionError(%v) = %v, want the error unchanged", tc.err, got)
+			}
+		})
+	}
+}
+
+func TestSystemPauseResumeClassifyTheCallError(t *testing.T) {
+	timeout := &hcsError{op: "HcsPauseComputeSystem", hr: hrOperationTimeout, waited: true}
+	rejected := &hcsError{op: "HcsPauseComputeSystem", hr: 0x80370105, waited: true}
+	s := newSystem("fake", 0)
+	for name, call := range map[string]func(fn func() error) error{
+		"pause": func(fn func() error) error {
+			s.pauseFn = func(time.Time) error { return fn() }
+			return s.pause(time.Time{})
+		},
+		"resume": func(fn func() error) error {
+			s.resumeFn = func(time.Time) error { return fn() }
+			return s.resume(time.Time{})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := call(func() error { return timeout }); !errors.Is(err, vmruntime.ErrStateUncertain) || !errors.Is(err, error(timeout)) {
+				t.Fatalf("timeout = %v, want ErrStateUncertain that wraps the HCS error", err)
+			}
+			if err := call(func() error { return rejected }); err != error(rejected) {
+				t.Fatalf("rejection = %v, want it unchanged", err)
+			}
+			if err := call(func() error { return nil }); err != nil {
+				t.Fatalf("success = %v", err)
+			}
+		})
+	}
+}
+
+// TestSystemPauseResumeClassifyTheDeadlineBoundWait checks that the errors of
+// the deadline-bound wait (hcsRunWithin) compose with the uncertain-state
+// classification: a wait that ended at the deadline, or a deadline that ended
+// after the HCS accepted the call, is uncertain and still matches
+// context.DeadlineExceeded; a deadline that ended before the call is not.
+func TestSystemPauseResumeClassifyTheDeadlineBoundWait(t *testing.T) {
+	deadline := time.Now().Add(time.Hour)
+	s := newSystem("fake", 0)
+	for name, call := range map[string]func(err error) error{
+		"pause": func(err error) error {
+			s.pauseFn = func(got time.Time) error {
+				if !got.Equal(deadline) {
+					t.Errorf("pause passed deadline %v, want %v", got, deadline)
+				}
+				return err
+			}
+			return s.pause(deadline)
+		},
+		"resume": func(err error) error {
+			s.resumeFn = func(got time.Time) error {
+				if !got.Equal(deadline) {
+					t.Errorf("resume passed deadline %v, want %v", got, deadline)
+				}
+				return err
+			}
+			return s.resume(deadline)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			started := &deadlineAfterStartError{op: "HcsPauseComputeSystem"}
+			if err := call(started); !errors.Is(err, vmruntime.ErrStateUncertain) || !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("deadline after the call started = %v, want ErrStateUncertain and context.DeadlineExceeded", err)
+			}
+			waited := &hcsError{op: "HcsPauseComputeSystem", hr: hrOperationTimeout, waited: true}
+			if err := call(waited); !errors.Is(err, vmruntime.ErrStateUncertain) {
+				t.Fatalf("wait that ended at the deadline = %v, want ErrStateUncertain", err)
+			}
+			if err := call(context.DeadlineExceeded); err != context.DeadlineExceeded {
+				t.Fatalf("deadline before the call = %v, want it unchanged and certain", err)
 			}
 		})
 	}

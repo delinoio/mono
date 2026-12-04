@@ -270,7 +270,7 @@ func (c *Control) processEvents(ctx context.Context) {
 		return
 	}
 	for {
-		c.drainDeferredDeletes(ctx, gen)
+		c.drainDeferredDeletes(ctx, period, gen)
 		if ctx.Err() != nil || !c.cursorCurrent(gen) {
 			return
 		}
@@ -405,11 +405,9 @@ func (c *Control) handle(ctx context.Context, e events.Event, channels channelGe
 			return nil
 		}
 		// The clean-up command goes out first; the nil envelope makes the
-		// writer close the channel after it.
-		if _, err := s.sendCommand(ctx, conn, commandInfo{kind: cmdCleanUp, orgID: e.OrganizationID},
-			&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_CleanUp{CleanUp: &ownsandv1.CleanUpCommand{}}}); err == nil {
-			_ = conn.Send(ctx, nil)
-		}
+		// writer close the channel after it. A heartbeat or state report
+		// that saw the removal first has already done this once.
+		s.cleanUpRemovedDevice(ctx, conn)
 	}
 	if s.DataPath != nil {
 		switch e.Kind {
@@ -487,9 +485,16 @@ func (c *Control) finishInitialReport(conn *hub.Conn, res reconcileResult) {
 
 // drainDeferredDeletes claims ready queues between cursor reads. A failed
 // lookup stays pending on its original channel while the cursor and other
-// deferred deletes can advance.
-func (c *Control) drainDeferredDeletes(ctx context.Context, gen uint64) {
+// deferred deletes can advance. Each delivery needs the same admission as an
+// ordinary event: the captured lease period must still hold the confirmed
+// lease and the cursor generation must be unchanged. The context alone is not
+// enough, because it ends only when the loss callback runs, which can be after
+// the confirmed deadline.
+func (c *Control) drainDeferredDeletes(ctx context.Context, period *lease.Period, gen uint64) {
 	if ctx.Err() != nil {
+		return
+	}
+	if _, admitted := c.admitEvent(period, gen); !admitted {
 		return
 	}
 	c.mu.Lock()
@@ -512,28 +517,41 @@ func (c *Control) drainDeferredDeletes(ctx context.Context, gen uint64) {
 
 	for conn, pending := range ready {
 		retry := pending[:0]
-		for _, e := range pending {
-			if ctx.Err() != nil || !c.cursorCurrent(gen) {
+		for i, e := range pending {
+			if _, admitted := c.admitEvent(period, gen); !admitted || ctx.Err() != nil {
+				// Keep the undelivered deletes for a later pass of this
+				// period; a new generation discards them with the channel.
+				c.requeueDeferred(conn, gen, append(retry, pending[i:]...))
 				return
 			}
 			if c.S.Hub.Get(conn.DeviceID) != conn {
 				break
 			}
 			if err := c.deliverDelete(ctx, conn, e); err != nil {
-				c.S.Logger.WarnContext(ctx, "control_deferred_delete_retry",
-					slog.Int64("event_id", e.ID), slog.String("sandbox_id", e.SandboxID),
-					slog.String("device_id", e.DeviceID), slog.Any("error", err))
+				// A canceled period (lease loss or shutdown) stops the batch
+				// silently; the next iteration returns on ctx.Err().
+				if ctx.Err() == nil {
+					c.S.Logger.WarnContext(ctx, "control_deferred_delete_retry",
+						slog.Int64("event_id", e.ID), slog.String("sandbox_id", e.SandboxID),
+						slog.String("device_id", e.DeviceID), slog.Any("error", err))
+				}
 				retry = append(retry, e)
 			}
 		}
 		if len(retry) != 0 {
 			clear(pending[len(retry):])
-			c.mu.Lock()
-			if c.cursorGen == gen && c.S.Hub.Get(conn.DeviceID) == conn {
-				c.deferredDeletes[conn] = retry
-			}
-			c.mu.Unlock()
+			c.requeueDeferred(conn, gen, retry)
 		}
+	}
+}
+
+// requeueDeferred stores pending as the deferred deletes of conn when the
+// cursor generation and the channel are still current.
+func (c *Control) requeueDeferred(conn *hub.Conn, gen uint64, pending []events.Event) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cursorGen == gen && c.S.Hub.Get(conn.DeviceID) == conn {
+		c.deferredDeletes[conn] = pending
 	}
 }
 
@@ -545,7 +563,12 @@ func (c *Control) deliverDelete(ctx context.Context, conn *hub.Conn, e events.Ev
 	c.mu.Lock()
 	load := c.loadDeleteTarget
 	c.mu.Unlock()
-	sb, err := load(ctx, e.OrganizationID, e.SandboxID)
+	// Each lookup has its own deadline below the period context, so a
+	// stalled lookup returns an error and takes the retry path instead of
+	// blocking the single event worker until the lease ends.
+	lookupCtx, cancel := context.WithTimeout(ctx, c.S.deleteLookupTimeout())
+	sb, err := load(lookupCtx, e.OrganizationID, e.SandboxID)
+	cancel()
 	if err != nil {
 		if connect.CodeOf(err) == connect.CodeNotFound {
 			// The row is gone and the delete is obsolete.
@@ -610,16 +633,20 @@ func (c *Control) sweepOfflineDevices(parent context.Context) {
 		return
 	}
 
-	// An empty array excludes no device. pgx encodes a nil slice as NULL.
-	live := []string{}
-	for _, conn := range s.Hub.All() {
-		live = append(live, conn.DeviceID)
-	}
-	cutoff := s.now().Add(-s.Timing.HeartbeatTimeout)
 	online := int16(ownsandv1.DeviceState_DEVICE_STATE_ONLINE)
 	offline := int16(ownsandv1.DeviceState_DEVICE_STATE_OFFLINE)
 	const eligible = `state = $1 AND (last_seen_time IS NULL OR last_seen_time < $2)
 		AND NOT (device_id::text = ANY($3))`
+	// snapshot reads the live channel set and the staleness cutoff. An empty
+	// array excludes no device; pgx encodes a nil slice as NULL.
+	snapshot := func() ([]string, time.Time) {
+		live := []string{}
+		for _, conn := range s.Hub.All() {
+			live = append(live, conn.DeviceID)
+		}
+		return live, s.now().Add(-s.Timing.HeartbeatTimeout)
+	}
+	live, cutoff := snapshot()
 
 	var updated []string
 	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
@@ -639,6 +666,14 @@ func (c *Control) sweepOfflineDevices(parent context.Context) {
 		if err != nil || expiry.IsZero() {
 			return err
 		}
+		// Waiting for the locks can take long enough for a device to
+		// reconnect, and the wall clock can step back meanwhile. Read the
+		// live channel set and the cutoff again, so a device whose new
+		// channel registered after the first snapshot is not set offline by
+		// the stale predicate. Registration precedes the reconcile that
+		// refreshes the row, so the channel set covers a reconcile still
+		// waiting on the device lock held here.
+		live, cutoff = snapshot()
 		// Check the database clock after both locks. Keep the lease row
 		// locked until commit so another holder cannot take over mid-write.
 		rows, err = tx.Query(ctx, `UPDATE devices SET state = $4 WHERE `+eligible+`
@@ -686,16 +721,23 @@ func (c *Control) runCleanup(ctx context.Context) {
 // RunCleanupOnce processes the due clean-up jobs once.
 func (c *Control) RunCleanupOnce(ctx context.Context) {
 	s := c.S
+	// failedJobIDs holds jobs whose settlement transaction failed during this
+	// pass. They stay retryable in the database (the transaction rolled back),
+	// but the selection skips them so one persistently failing job cannot block
+	// the other due jobs. The next pass starts with an empty set and retries them.
+	// Non-nil so pgx sends an empty array; a nil slice becomes SQL NULL and the filter matches nothing.
+	failedJobIDs := []string{}
 	for {
 		done := true
-		var completedJobID string
+		var completedJobID, attemptedJobID string
 		err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
+			attemptedJobID = ""
 			var id, prefix string
 			var firstDone bool
 			var finalAfter time.Time
 			var attempts int
 			err := tx.QueryRow(ctx, `SELECT job_id::text, prefix, first_sweep_done, final_sweep_after, attempts FROM r2_cleanup_jobs
-				WHERE next_attempt_time <= $1 ORDER BY next_attempt_time LIMIT 1 FOR UPDATE SKIP LOCKED`, s.now()).
+				WHERE next_attempt_time <= $1 AND NOT (job_id::text = ANY($2::text[])) ORDER BY next_attempt_time LIMIT 1 FOR UPDATE SKIP LOCKED`, s.now(), failedJobIDs).
 				Scan(&id, &prefix, &firstDone, &finalAfter, &attempts)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil
@@ -704,6 +746,7 @@ func (c *Control) RunCleanupOnce(ctx context.Context) {
 				return err
 			}
 			done = false
+			attemptedJobID = id
 			if err := s.Objects.DeletePrefix(ctx, prefix); err != nil {
 				attempts++
 				backoff := time.Duration(1<<min(attempts, 12)) * time.Second
@@ -730,9 +773,15 @@ func (c *Control) RunCleanupOnce(ctx context.Context) {
 		})
 		if err != nil {
 			if ctx.Err() == nil {
-				s.Logger.Warn("r2_cleanup_job_failed", slog.Any("error", err))
+				s.Logger.Warn("r2_cleanup_job_failed", slog.String("job_id", attemptedJobID), slog.Any("error", err))
 			}
-			return
+			if ctx.Err() != nil || attemptedJobID == "" {
+				// Shutting down, or the failure is not tied to one job (for
+				// example the selection query or the connection failed).
+				return
+			}
+			failedJobIDs = append(failedJobIDs, attemptedJobID)
+			continue
 		}
 		if completedJobID != "" {
 			s.Logger.Info("r2_cleanup_completed", slog.String("job_id", completedJobID))

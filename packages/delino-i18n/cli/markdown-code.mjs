@@ -1,5 +1,57 @@
 // SPDX-License-Identifier: Apache-2.0
 
+export const LINK_WHITESPACE = /^[ \t]*(?:\r?\n[ \t]*)?/u;
+export const ANGLE_DESTINATION = /^<(?:\\[\\<>]|\\(?![\\<>])|[^\\<>\r\n])*>/u;
+export const LINK_TITLE =
+  /^(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\))/u;
+
+// The offset follows `](`. The destination span excludes angle delimiters
+// and the title. The closing index points to the final parenthesis.
+export function scanInlineLinkDestination(text, offset) {
+  const whitespace = LINK_WHITESPACE;
+  const start = offset + text.slice(offset).match(whitespace)[0].length;
+  let end = start;
+  let destinationStart = start;
+  let destinationEnd;
+
+  if (text[start] === "<") {
+    const enclosed = text.slice(start).match(ANGLE_DESTINATION);
+    if (!enclosed) return null;
+    end += enclosed[0].length;
+    destinationStart++;
+    destinationEnd = end - 1;
+  } else {
+    let depth = 0;
+    for (; end < text.length; end++) {
+      const char = text[end];
+      if (char === "\\" && /[()\\]/u.test(text[end + 1] ?? "")) {
+        end++;
+      } else if (char === "(") {
+        depth++;
+      } else if (char === ")") {
+        if (depth === 0) break;
+        depth--;
+      } else if (/[\x00-\x20\x7f]/u.test(char)) {
+        break;
+      }
+    }
+    if (depth !== 0) return null;
+    destinationEnd = end;
+  }
+
+  const separator = text.slice(end).match(whitespace)[0];
+  let close = end + separator.length;
+  if (separator && text[close] !== ")") {
+    const title = text.slice(close).match(LINK_TITLE);
+    if (!title) return null;
+    close += title[0].length;
+    close += text.slice(close).match(whitespace)[0].length;
+  }
+  return text[close] === ")"
+    ? { start: destinationStart, end: destinationEnd, close }
+    : null;
+}
+
 const quoteMarker = /^ {0,3}> ?/u;
 const listMarker = /^ {0,3}([-+*]|[0-9]{1,9}[.)])(?: {1,4}(?! )| |$)/u;
 const thematicBreak = /^ {0,3}(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})$/u;
@@ -172,6 +224,11 @@ function* markdownBlocks(text, bodyStart) {
   if (block && block.kind !== "comment") yield block;
 }
 
+// Backtick runs pair as CommonMark code spans, which bind tighter than link
+// syntax. Between runs, a `](` that closes a bracket pair and forms a valid
+// inline link skips its destination and title, so a backtick there never
+// opens or closes a span. The bracket depth ignores escaped brackets, and
+// brackets inside spans are never scanned.
 function scanInlineCode(text, start, end, ranges) {
   const paragraph = text.slice(start, end);
   const runs = [...paragraph.matchAll(/`+/gu)];
@@ -189,17 +246,49 @@ function scanInlineCode(text, start, end, ranges) {
       spans[index] = { offset: offset + escaped, closeIndex };
     nextByLength.set(run.length, index);
   }
-  for (let index = 0; index < runs.length; index++) {
+
+  let index = 0;
+  let cursor = 0;
+  let depth = 0;
+  while (index < runs.length) {
+    const { 0: run, index: offset } = runs[index];
+    if (offset < cursor) {
+      index++;
+      continue;
+    }
+    let linkEnd;
+    for (let position = cursor; position < offset && linkEnd === undefined;) {
+      const char = paragraph[position];
+      if (char === "\\") {
+        position += 2;
+        continue;
+      }
+      if (char === "[") depth++;
+      else if (char === "]" && depth > 0) {
+        depth--;
+        if (paragraph[position + 1] === "(")
+          linkEnd = scanInlineLinkDestination(paragraph, position + 2)?.close;
+      }
+      position++;
+    }
+    if (linkEnd !== undefined) {
+      cursor = linkEnd + 1;
+      continue;
+    }
     const span = spans[index];
-    if (!span) continue;
-    const { offset, closeIndex } = span;
-    const close = runs[closeIndex];
+    if (!span) {
+      cursor = offset + run.length;
+      index++;
+      continue;
+    }
+    const close = runs[span.closeIndex];
     ranges.push({
-      start: start + offset,
+      start: start + span.offset,
       end: start + close.index + close[0].length,
       block: false,
     });
-    index = closeIndex;
+    cursor = close.index + close[0].length;
+    index = span.closeIndex + 1;
   }
 }
 
@@ -217,6 +306,9 @@ function headingIds(text, start, end, code, codeIndex) {
 export function scanMarkdown(text, bodyStart = 0) {
   const code = [];
   const headings = [];
+  // Offsets of the lines that continue a paragraph. A link reference
+  // definition cannot interrupt a paragraph, so such a line is never one.
+  const continuations = new Set();
   // Frontmatter keeps its existing inline-code masking for route processing.
   let offset = 0;
   for (const [index, part] of text
@@ -232,6 +324,12 @@ export function scanMarkdown(text, bodyStart = 0) {
       code.push({ start: block.start, end: block.end, block: true });
       continue;
     }
+    for (const lineBreak of text
+      .slice(block.start, block.end)
+      .matchAll(/\r\n|[\r\n]/gu)) {
+      const next = block.start + lineBreak.index + lineBreak[0].length;
+      if (next < block.end) continuations.add(next);
+    }
     const codeIndex = code.length;
     scanInlineCode(text, block.start, block.end, code);
     if (block.level) {
@@ -241,5 +339,5 @@ export function scanMarkdown(text, bodyStart = 0) {
       });
     }
   }
-  return { code, headings };
+  return { code, headings, continuations };
 }

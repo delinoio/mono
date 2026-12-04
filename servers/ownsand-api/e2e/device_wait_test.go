@@ -419,3 +419,74 @@ func TestWaitForAgentConfigurationFailsWithoutMatch(t *testing.T) {
 		})
 	}
 }
+
+// scanStall is how long the tests below let a wait block in the log scan,
+// which they hold on the sink mutex, before the context ends. The wait starts
+// well before the context ends, so its pre-scan context check passes and only
+// the post-scan check can reject the match.
+const scanStall = 150 * time.Millisecond
+
+func TestWaitForLogMatchDuringScanRejectsEndedContext(t *testing.T) {
+	t.Parallel()
+	const configLine = `agent0: {"msg":"configuration received","vcpu_limit":8,"memory_mib_limit":16384,"disk_gib_limit":100}`
+	const eventLine = `api: {"msg":"agent_state_report","device_id":"dev-1"}`
+	limits := &ownsandv1.DeviceLimitsInput{VcpuCount: proto.Int32(8), MemoryMib: proto.Int64(16384), DiskGib: proto.Int64(100)}
+	waits := map[string]func(context.Context, *logSink) error{
+		"channel event": func(ctx context.Context, logs *logSink) error {
+			_, err := logs.waitForAgentChannelEvent(ctx, "api", "dev-1", agentStateReport, 0)
+			return err
+		},
+		"agent limits": func(ctx context.Context, logs *logSink) error {
+			return logs.waitForAgentLimits(ctx, &proc{name: "agent0", done: make(chan struct{})}, "dev-1", limits)
+		},
+	}
+	for waitName, wait := range waits {
+		for _, tc := range []struct {
+			name string
+			// newContext returns the wait context and the function that ends it.
+			newContext func(t *testing.T) (context.Context, func())
+			want       error
+		}{
+			{name: "canceled during the scan", want: context.Canceled, newContext: func(t *testing.T) (context.Context, func()) {
+				ctx, cancel := context.WithCancel(t.Context())
+				return ctx, func() { time.Sleep(scanStall); cancel(); time.Sleep(scanStall) }
+			}},
+			{name: "deadline passes before the timer runs", want: context.DeadlineExceeded, newContext: func(t *testing.T) (context.Context, func()) {
+				// The embedded context never fires, so only Deadline() can reveal the expiry.
+				return deadlineWithoutTimer{t.Context(), time.Now().Add(scanStall)}, func() { time.Sleep(2 * scanStall) }
+			}},
+		} {
+			t.Run(waitName+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+				logs := &logSink{}
+				appendLines(logs, configLine, eventLine)
+				ctx, endContext := tc.newContext(t)
+				logs.mu.Lock()
+				result := make(chan error, 1)
+				go func() { result <- wait(ctx, logs) }()
+				endContext()
+				logs.mu.Unlock()
+				if err := <-result; !errors.Is(err, tc.want) {
+					t.Fatalf("wait returned %v for a match found after the context ended, want %v", err, tc.want)
+				}
+			})
+		}
+	}
+}
+
+func TestWaitForLogMatchBeforeDeadlineSucceeds(t *testing.T) {
+	t.Parallel()
+	ctx := deadlineWithoutTimer{t.Context(), time.Now().Add(time.Hour)}
+	logs := &logSink{}
+	appendLines(logs,
+		`api: {"msg":"agent_state_report","device_id":"dev-1"}`,
+		`agent0: {"msg":"configuration received","vcpu_limit":8,"memory_mib_limit":16384,"disk_gib_limit":100}`,
+	)
+	if next, err := logs.waitForAgentChannelEvent(ctx, "api", "dev-1", agentStateReport, 0); err != nil || next != 1 {
+		t.Fatalf("channel wait returned position %d, error %v, want 1 and no error", next, err)
+	}
+	limits := &ownsandv1.DeviceLimitsInput{VcpuCount: proto.Int32(8), MemoryMib: proto.Int64(16384), DiskGib: proto.Int64(100)}
+	if err := logs.waitForAgentLimits(ctx, &proc{name: "agent0", done: make(chan struct{})}, "dev-1", limits); err != nil {
+		t.Fatalf("limits wait failed with an on-time match: %v", err)
+	}
+}

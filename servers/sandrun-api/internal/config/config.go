@@ -217,7 +217,7 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	}
 	get := func(name string) string {
 		value, _ := lookup(name)
-		return strings.Trim(value, "\t\n\v\f\r ")
+		return strings.Trim(value, asciiWhitespace)
 	}
 
 	if v := get(EnvAddr); v != "" {
@@ -445,14 +445,15 @@ func validSlug(v string) bool {
 
 // parseOrigin accepts an http or https origin without path (a trailing "/"
 // is removed), query, fragment or user info.
-// The public origin also requires a hostname without Unicode whitespace.
+// Every origin setting requires a hostname without Unicode whitespace, also
+// when the whitespace is percent-encoded.
 func parseOrigin(name, value, example string) (string, error) {
 	u, err := url.Parse(value)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || (u.Path != "" && u.Path != "/") || u.RawQuery != "" ||
 		u.ForceQuery || u.Fragment != "" || u.User != nil || strings.Contains(value, "#") {
 		return "", fmt.Errorf("%s must be an origin such as %s", name, example)
 	}
-	if name == EnvPublicOrigin && strings.ContainsFunc(u.Hostname(), unicode.IsSpace) {
+	if strings.ContainsFunc(u.Hostname(), unicode.IsSpace) {
 		return "", fmt.Errorf("%s must not contain whitespace in the hostname", name)
 	}
 	if err := validateURLPort(name, u); err != nil {
@@ -487,10 +488,16 @@ func asciiLower(value string) string {
 	return b.String()
 }
 
+// asciiWhitespace lists the white space that configuration values may be padded with.
+const asciiWhitespace = "\t\n\v\f\r "
+
+// splitList splits a comma-separated list and trims ASCII white space only,
+// matching the whole-value trim in Load. Other Unicode white space such as
+// U+00A0 stays in the entry, so origin validation rejects it.
 func splitList(v string) []string {
 	var out []string
 	for _, item := range strings.Split(v, ",") {
-		if item = strings.TrimSpace(item); item != "" {
+		if item = strings.Trim(item, asciiWhitespace); item != "" {
 			out = append(out, item)
 		}
 	}

@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/delinoio/mono/servers/internal/dbtesturl"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db/dbtest"
 	"github.com/jackc/pgx/v5"
@@ -106,13 +107,105 @@ func TestOpenWithDirectRejectsMalformedDirectURL(t *testing.T) {
 	}
 }
 
+func TestOpenRejectsNonPositiveHealthCheckPeriod(t *testing.T) {
+	// Unrelated PostgreSQL service settings must not change the URL checks.
+	t.Setenv("PGSERVICE", "")
+	t.Setenv("PGSERVICEFILE", filepath.Join(t.TempDir(), "absent-pg-service.conf"))
+
+	const want = "DATABASE_URL pool_health_check_period must be greater than zero"
+	for _, period := range []string{"0", "0s", "-1s", "-1m"} {
+		t.Run(period, func(t *testing.T) {
+			// pgxpool panics in a background goroutine when it starts the health
+			// check with such a period, so a regression crashes the test binary.
+			url := "postgres://sandrun:fixture-password@127.0.0.1:1/sandrun?sslmode=disable&connect_timeout=1&pool_health_check_period=" + period
+			database, err := db.Open(t.Context(), url)
+			if database != nil {
+				database.Close()
+				t.Fatal("Open returned a database for a non-positive health check period")
+			}
+			if err == nil || err.Error() != want {
+				t.Fatalf("Open error = %v, want %q", err, want)
+			}
+			if errors.Unwrap(err) != nil {
+				t.Error("Open error wraps the parser error")
+			}
+			if strings.Contains(err.Error(), "fixture-password") || strings.Contains(err.Error(), "127.0.0.1") {
+				t.Errorf("error %q contains the URL", err)
+			}
+		})
+	}
+}
+
+func TestOpenKeepsPositiveAndDefaultHealthCheckPeriod(t *testing.T) {
+	t.Setenv("PGSERVICE", "")
+	t.Setenv("PGSERVICEFILE", filepath.Join(t.TempDir(), "absent-pg-service.conf"))
+
+	const base = "postgres://sandrun:fixture-password@127.0.0.1:1/sandrun?sslmode=disable&connect_timeout=1"
+	for _, tc := range []struct{ name, params string }{
+		{"default", ""},
+		{"positive", "&pool_health_check_period=30s"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Nothing listens on the port, so a valid period reaches the connection
+			// check after the pool creation that the period must not block.
+			database, err := db.Open(t.Context(), base+tc.params)
+			if database != nil {
+				database.Close()
+				t.Fatal("Open returned a database for an unreachable endpoint")
+			}
+			if err == nil || !strings.HasPrefix(err.Error(), "ping database") {
+				t.Fatalf("Open error = %v, want a ping database error", err)
+			}
+		})
+	}
+}
+
+func TestOpenWithDirectIgnoresDirectHealthCheckPeriod(t *testing.T) {
+	t.Setenv("PGSERVICE", "")
+	t.Setenv("PGSERVICEFILE", filepath.Join(t.TempDir(), "absent-pg-service.conf"))
+
+	// The direct URL opens no pool, so its pool options do not start a health
+	// check; the unreachable pool endpoint fails the connection check instead.
+	const base = "postgres://sandrun:fixture-password@127.0.0.1:1/sandrun?sslmode=disable&connect_timeout=1"
+	database, err := db.OpenWithDirect(t.Context(), base, base+"&pool_health_check_period=0s")
+	if database != nil {
+		database.Close()
+		t.Fatal("OpenWithDirect returned a database for an unreachable endpoint")
+	}
+	if err == nil || !strings.HasPrefix(err.Error(), "ping database") {
+		t.Fatalf("OpenWithDirect error = %v, want a ping database error", err)
+	}
+}
+
 // withApplicationName returns databaseURL with the application_name option.
 func withApplicationName(databaseURL, name string) string {
-	separator := "?"
-	if strings.Contains(databaseURL, "?") {
-		separator = "&"
+	return dbtesturl.AppendParams(databaseURL, "application_name="+name)
+}
+
+func TestWithApplicationName(t *testing.T) {
+	const base = "postgres://fixture@127.0.0.1:1/postgres"
+	for _, tc := range []struct {
+		name, url, want string
+	}{
+		{"no query", base, base + "?application_name=probe"},
+		{"trailing question mark", base + "?", base + "?application_name=probe"},
+		{"populated query", base + "?sslmode=disable", base + "?sslmode=disable&application_name=probe"},
+		{"trailing ampersand", base + "?sslmode=disable&", base + "?sslmode=disable&application_name=probe"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := withApplicationName(tc.url, "probe")
+			if got != tc.want {
+				t.Fatalf("URL = %q, want %q", got, tc.want)
+			}
+			config, err := pgconn.ParseConfig(got)
+			if err != nil {
+				t.Fatalf("parse fixture URL: %v", err)
+			}
+			if name := config.RuntimeParams["application_name"]; name != "probe" {
+				t.Errorf("application_name = %q, want probe", name)
+			}
+		})
 	}
-	return databaseURL + separator + "application_name=" + name
 }
 
 func TestOpenWithDirectUsesDirectURLForSessionsAndMigrations(t *testing.T) {

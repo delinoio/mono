@@ -85,6 +85,14 @@ type OrganizationDeletion struct {
 type OrganizationDeletionHook struct {
 	// Name is the stable hook name in log records.
 	Name string
+	// Precheck is optional. The core runs the Precheck of every hook, in
+	// registration order, before it runs the Prepare of any hook. It must only
+	// read state and must not change anything or call an external service. A
+	// layer uses it to refuse a deletion that its own Prepare would refuse
+	// later, before an earlier hook's Prepare commits irreversible clean-up.
+	// Prepare must still make the same check, because the state can change
+	// after Precheck.
+	Precheck func(ctx context.Context, d OrganizationDeletion) error
 	// Prepare is required.
 	Prepare func(ctx context.Context, d OrganizationDeletion) (OrganizationDeletionSteps, error)
 }
@@ -141,6 +149,19 @@ func (s *Service) membershipEndAfterCommit(ctx context.Context, e MembershipEnd)
 }
 
 func (s *Service) organizationDeletionPrepare(ctx context.Context, d OrganizationDeletion) (context.Context, []preparedOrganizationDeletionHook, error) {
+	for _, h := range s.Hooks.OrganizationDeletion {
+		if h.Precheck == nil {
+			continue
+		}
+		if err := CheckTeardown(ctx); err != nil {
+			return ctx, nil, err
+		}
+		if err := h.Precheck(ctx, d); err != nil {
+			s.Logger.WarnContext(ctx, "organization_deletion_precheck_failed", slog.String("hook", h.Name),
+				slog.String("organization_id", d.OrganizationID), slog.Any("error", err))
+			return ctx, nil, err
+		}
+	}
 	prepared := make([]preparedOrganizationDeletionHook, 0, len(s.Hooks.OrganizationDeletion))
 	for _, h := range s.Hooks.OrganizationDeletion {
 		if err := CheckTeardown(ctx); err != nil {

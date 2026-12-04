@@ -197,6 +197,51 @@ function runningPids(pids) {
   }
 }
 
+// Fixture teardown must never signal a PID taken from a file: the recorded
+// process may have exited and its number may belong to an unrelated process by
+// now. Fixture scripts instead poll a private stop marker (and carry a short
+// self-exit deadline), so teardown creates the marker, observes with `observe`
+// and reports what is still running without sending any signal.
+async function stopFixture({
+  stopFile,
+  pids,
+  observe = runningPids,
+  timeout = 5_000,
+}) {
+  writeFileSync(stopFile, "");
+  const deadline = performance.now() + timeout;
+  let running = pids.length ? observe(pids) : [];
+  while (running.length && performance.now() < deadline) {
+    await delay(25);
+    running = observe(pids);
+  }
+  return running;
+}
+
+test("fixture teardown observes recorded PIDs without signalling them", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "sandrun-api-stop-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const stopFile = join(dir, "stop");
+  // Stub the observation to report a reassigned PID that stays alive.
+  const reassigned = process.pid;
+  const kill = t.mock.method(process, "kill", () => {
+    throw new Error("teardown must not signal a recorded PID");
+  });
+  const observe = t.mock.fn(() => [reassigned]);
+
+  const running = await stopFixture({
+    stopFile,
+    pids: [reassigned],
+    observe,
+    timeout: 100,
+  });
+
+  assert.deepEqual(running, [reassigned]);
+  assert.ok(observe.mock.callCount() > 0);
+  assert.equal(existsSync(stopFile), true, "the stop marker was not written");
+  assert.equal(kill.mock.callCount(), 0);
+});
+
 const TimeoutProbe = "stalled launcher fixture";
 const ProbeTimeout = 3_000;
 const probeDir = process.env.SANDRUN_LAUNCHER_TIMEOUT_PROBE;
@@ -216,6 +261,7 @@ if (probeDir) {
       const buildTmp = join(dir, "builds");
       mkdirSync(buildTmp);
       const fixturePids = join(dir, "fixture-pids");
+      const fixtureStop = join(dir, "fixture-stop");
       const getPids = () => [
         ...readPids(join(dir, "launcher-pid")),
         ...readPids(fixturePids),
@@ -224,11 +270,13 @@ if (probeDir) {
         t,
         [
           // The build and its descendant hold inherited output through SIGTERM.
+          // Both leave on their own once the private stop marker appears, or
+          // after a short deadline, so teardown never has to signal a PID.
           "trap '' TERM",
-          "sleep 90 &",
+          '(n=0; while [ ! -e "$FIXTURE_STOP" ] && [ "$n" -lt 30 ]; do sleep 1; n=$((n+1)); done) &',
           'printf "%s %s %s\\n" "$PPID" "$$" "$!" > "$FIXTURE_PIDS.tmp"',
           'mv "$FIXTURE_PIDS.tmp" "$FIXTURE_PIDS"',
-          "wait",
+          'n=0; while [ ! -e "$FIXTURE_STOP" ] && [ "$n" -lt 30 ]; do sleep 1; n=$((n+1)); done',
         ].join("\n"),
       );
       const env = { ...process.env };
@@ -254,6 +302,7 @@ if (probeDir) {
                 PATH: `${goDir}${delimiter}${process.env.PATH}`,
                 SANDRUN_LAUNCHER_TIMEOUT_PROBE: dir,
                 FIXTURE_PIDS: fixturePids,
+                FIXTURE_STOP: fixtureStop,
               },
               timeout: ProbeTimeout + CleanupTimeout + 10_000,
               killSignal: "SIGKILL",
@@ -286,13 +335,14 @@ if (probeDir) {
           "fixture build directory survived",
         );
       } finally {
-        const pids = getPids();
-        for (const pid of pids.length ? runningPids(pids) : []) {
-          try {
-            process.kill(pid, "SIGKILL");
-          } catch (error) {
-            if (error.code !== "ESRCH") throw error;
-          }
+        // Ask the fixture processes to leave and wait for them by observation
+        // only; recorded PIDs are never signalled.
+        const survivors = await stopFixture({
+          stopFile: fixtureStop,
+          pids: getPids(),
+        });
+        if (survivors.length) {
+          t.diagnostic(`fixture processes still running: ${survivors}`);
         }
         rmSync(dir, { recursive: true, force: true });
       }

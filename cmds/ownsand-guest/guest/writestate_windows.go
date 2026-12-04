@@ -5,6 +5,8 @@
 package guest
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"syscall"
 )
@@ -34,6 +36,10 @@ func identityOfHandle(h syscall.Handle) (fileIdentity, error) {
 	}, nil
 }
 
+// isAbsentError reports whether err shows that the looked-up path does not
+// exist. The Windows mapping of missing paths is unchanged.
+func isAbsentError(err error) bool { return errors.Is(err, fs.ErrNotExist) }
+
 // identityOfFile returns the identity of an open file.
 func identityOfFile(f *os.File) (fileIdentity, error) {
 	return identityOfHandle(syscall.Handle(f.Fd()))
@@ -59,3 +65,9 @@ func identityOfPath(path string) (fileIdentity, error) {
 	defer syscall.CloseHandle(h)
 	return identityOfHandle(h)
 }
+
+// syncDirectoryEntries does nothing on Windows guests: NTFS offers no
+// directory flush through the standard library, and the file sync of a record
+// already flushes the file metadata that its rename depends on. Remove this
+// no-op when a documented Windows directory flush is adopted.
+func syncDirectoryEntries(string) error { return nil }

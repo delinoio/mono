@@ -3,8 +3,16 @@
 package testenv
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/delinoio/mono/servers/accounts-api/internal/email"
 )
@@ -55,5 +63,132 @@ func TestNewestInvitationTokenRejectsMalformedNewestEmail(t *testing.T) {
 				t.Fatalf("newest invitation = (%q, %v), want no token and an error containing %q", token, err, tc.want)
 			}
 		})
+	}
+}
+
+func TestPostWebhookStatusReportsTransportErrors(t *testing.T) {
+	t.Parallel()
+
+	// Start and close a server so its address refuses connections.
+	closed := httptest.NewServer(http.NotFoundHandler())
+	url := closed.URL
+	closed.Close()
+
+	env := Env{t: t, URL: url}
+	// PostWebhookStatus must return the error instead of failing the test, so
+	// it is safe to call from a goroutine other than the test goroutine.
+	done := make(chan error, 1)
+	go func() {
+		_, err := env.PostWebhookStatus([]byte("{}"), "")
+		done <- err
+	}()
+	if err := <-done; err == nil {
+		t.Fatal("PostWebhookStatus error = nil; want a transport error")
+	}
+	if code, err := (&Env{t: t, URL: "://bad"}).PostWebhookStatus(nil, ""); err == nil || code != 0 {
+		t.Fatalf("PostWebhookStatus with invalid URL = %d, %v; want a request construction error", code, err)
+	}
+}
+
+func TestPostWebhookStatusStopsBlockedDeliveries(t *testing.T) {
+	t.Parallel()
+
+	// A handler that answers only when its request context ends, with a long
+	// safety release so a regression fails the assertions instead of hanging.
+	const safetyRelease = 20 * time.Second
+	blocking := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		// Read the body first: the server notices a client disconnect, and
+		// ends the request context, only after the body is consumed.
+		_, _ = io.Copy(io.Discard, r.Body)
+		select {
+		case <-r.Context().Done():
+		case <-time.After(safetyRelease):
+		}
+	})
+
+	t.Run("deadline", func(t *testing.T) {
+		t.Parallel()
+
+		srv := httptest.NewServer(blocking)
+		t.Cleanup(srv.Close)
+		env := Env{t: t, URL: srv.URL, webhookTimeout: 100 * time.Millisecond}
+		start := time.Now()
+		if _, err := env.PostWebhookStatus([]byte("{}"), ""); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("PostWebhookStatus error = %v; want a deadline error", err)
+		}
+		if elapsed := time.Since(start); elapsed >= safetyRelease {
+			t.Fatalf("PostWebhookStatus took %v; want it bounded by the delivery timeout", elapsed)
+		}
+	})
+
+	t.Run("teardown", func(t *testing.T) {
+		t.Parallel()
+
+		result := make(chan error, 1)
+		start := time.Now()
+		t.Run("fixture", func(t *testing.T) {
+			// The server cleanup waits for active handlers, as the
+			// fixture's does; it is registered first so it runs last.
+			srv := httptest.NewServer(blocking)
+			t.Cleanup(srv.Close)
+			// The default timeout is far longer than the safety release, so
+			// only the test context can end this delivery.
+			env := Env{t: t, URL: srv.URL}
+			go func() {
+				_, err := env.PostWebhookStatus([]byte("{}"), "")
+				result <- err
+			}()
+			// Let the request reach the handler, then abandon it by
+			// returning so that the cleanup runs with it in flight.
+			time.Sleep(100 * time.Millisecond)
+		})
+		// The subtest returned, so its cleanup, including srv.Close, finished.
+		select {
+		case err := <-result:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("abandoned delivery error = %v; want a canceled error", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("abandoned delivery did not end after teardown")
+		}
+		if elapsed := time.Since(start); elapsed >= safetyRelease {
+			t.Fatalf("teardown took %v; want it to end the delivery", elapsed)
+		}
+	})
+}
+
+// failureRecorder is a testing.TB whose Fatal records the message and ends the
+// calling goroutine, like the real Fatal, without failing any real test.
+type failureRecorder struct {
+	testing.TB
+	fatal string
+}
+
+func (r *failureRecorder) Helper() {}
+
+func (r *failureRecorder) Fatal(args ...any) {
+	r.fatal = fmt.Sprint(args...)
+	runtime.Goexit()
+}
+
+func TestInvitationTokenTReportsFailureOnPassedTB(t *testing.T) {
+	t.Parallel()
+
+	// The Env holds the parent test's t. A failure must reach the TB passed to
+	// InvitationTokenT, so the parent test and its sibling subtests keep running.
+	env := Env{t: t, Email: email.NewFake()}
+	recorder := &failureRecorder{TB: t}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		env.InvitationTokenT(recorder, "missing@example.com")
+		t.Error("InvitationTokenT returned instead of failing the passed TB")
+	}()
+	<-done
+	if !strings.Contains(recorder.fatal, "no invitation email to missing@example.com") {
+		t.Fatalf("failure reported on the passed TB = %q, want the missing invitation error", recorder.fatal)
+	}
+	if t.Failed() {
+		t.Fatal("InvitationTokenT failed the Env's TB instead of the passed one")
 	}
 }

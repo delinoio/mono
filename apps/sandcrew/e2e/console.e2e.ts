@@ -636,8 +636,12 @@ describe("session list", () => {
     await expect(notice).toBeVisible();
     await expect(list).toBeVisible();
     await app.screenshot("session-watch-manual-retry");
+    // The cached-list fixture changes the list on the server when a watch
+    // opens, and the console shows that change only after the replacement
+    // watch delivers its first response. The retry must reach a live watch.
     await browser.evaluate(() => {
       sessionStorage.removeItem("sandcrew.mock-watch-sessions-error");
+      sessionStorage.setItem("sandcrew.mock-session-refresh", "cached-list");
       return null;
     });
 
@@ -645,6 +649,12 @@ describe("session list", () => {
     await expect(notice).toBeHidden();
     await expect(browser).toHaveURL(new RegExp(`/orgs/${ACME}/sessions$`));
     await expect(list).toBeVisible();
+    await expect(
+      list.getByRole("link", "Updated before registration"),
+    ).toBeVisible();
+    await expect(
+      list.getByRole("link", "Fix the flaky upload test"),
+    ).toHaveCount(0);
   });
 
   test("shows the states and end reasons of my sessions", async ({
@@ -1906,8 +1916,14 @@ describe("chat view", () => {
       return null;
     });
     await screen.getByRole("button", "Send", { exact: true }).tap();
+    // The draft clears only after the retry succeeds, so wait for that signal
+    // before asserting; starting the mutation alone already hides the failure.
+    await expect(composer).toHaveValue("");
     await expect(failure).toHaveCount(0);
     await expect(transcript.getByText(prompt, { exact: true })).toHaveCount(1);
+    await expect(
+      transcript.getByText(`I read your message: ${prompt}`, { exact: true }),
+    ).toHaveCount(1);
     await app.screenshot("paused-send-after-retry");
   });
 
@@ -1995,10 +2011,10 @@ describe("chat view", () => {
     browser,
     screen,
   }) => {
-    await signInAndOpen(
-      { app, screen },
-      `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`,
-    );
+    const sessionPath = `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`;
+    await signInAndOpen({ app, screen }, sessionPath);
+    await expect(browser).toHaveURL(sessionPath);
+    await expect(screen.getByRole("button", "Delete session")).toBeVisible();
     await screen.getByRole("button", "Delete session").tap();
     await screen
       .getByRole("alertdialog")
@@ -2009,6 +2025,21 @@ describe("chat view", () => {
     await expect(screen.getByRole("list", "Sessions")).not.toContainText(
       "Fix the flaky upload test",
     );
+
+    // The mock API lives in the page, so a full page load would seed the
+    // session again. Navigate inside the running console instead.
+    await browser.evaluate((path) => {
+      window.history.pushState(null, "", path);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      return null;
+    }, sessionPath);
+    await expect(browser).toHaveURL(sessionPath);
+    // The deleted session's own URL must now resolve to the not-found state.
+    await expect(
+      screen.getByText(
+        "It was not found, or you no longer have access to it. (not_found)",
+      ),
+    ).toBeVisible();
   });
 
   for (const phase of ["queued", "starting", "resuming"] as const) {
@@ -2682,13 +2713,22 @@ describe("settings", () => {
       await expect(section.getByRole("heading", heading)).toBeVisible();
       const addSecret = section.getByRole("button", action);
       await expect(addSecret).toBeVisible();
-      expect(
-        await browser.evaluate(() => {
-          const header = document.querySelector(".section-header");
-          if (!header) throw new Error("Session secrets header not found");
-          return header.scrollWidth - header.clientWidth;
-        }),
-      ).toBeLessThanOrEqual(0);
+      const overflow = await browser.evaluate(() => {
+        const header = document.querySelector(".section-header");
+        if (!header) throw new Error("Session secrets header not found");
+        return {
+          // Children wider than the header box.
+          inner: header.scrollWidth - header.clientWidth,
+          // The header box itself extending past the viewport.
+          headerRight: header.getBoundingClientRect().right,
+          // Page-level horizontal overflow.
+          page: document.documentElement.scrollWidth - window.innerWidth,
+          viewport: window.innerWidth,
+        };
+      });
+      expect(overflow.inner).toBeLessThanOrEqual(0);
+      expect(overflow.headerRight).toBeLessThanOrEqual(overflow.viewport);
+      expect(overflow.page).toBeLessThanOrEqual(0);
 
       await addSecret.tap();
       await expect(screen.getByRole("dialog", dialog)).toBeVisible();

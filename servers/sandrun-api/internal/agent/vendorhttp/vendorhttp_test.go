@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+	"testing/synctest"
 	"time"
 )
 
@@ -444,70 +445,130 @@ func TestClientSuccessfulJSONAndSSE(t *testing.T) {
 
 func TestStreamErrorBodyDeadline(t *testing.T) {
 	const budget = 150 * time.Millisecond
-	for _, path := range []string{"/diagnostic-timeout", "/parent-cancellation", "/healthy"} {
-		t.Run(path[1:], func(t *testing.T) {
-			requestCanceled := make(chan struct{})
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/healthy" {
-					w.Header().Set("Content-Type", "text/event-stream")
-					w.(http.Flusher).Flush()
-					time.Sleep(2 * budget)
-					fmt.Fprint(w, "data: delayed event\n\n")
-					return
-				}
-				w.Header().Set("Retry-After", "7")
-				w.WriteHeader(http.StatusServiceUnavailable)
-				fmt.Fprint(w, "partial diagnostic")
-				w.(http.Flusher).Flush()
-				<-r.Context().Done()
-				close(requestCanceled)
-			}))
-			t.Cleanup(srv.Close)
-			deadline, stop := context.WithTimeout(t.Context(), 5*time.Second)
-			defer stop()
-			ctx, cancel := context.WithCancel(deadline)
-			defer cancel()
-			c := Client{Vendor: "DEVIN", BaseURL: srv.URL, StreamErrorBodyTimeout: budget}
-			if path == "/parent-cancellation" {
-				c.StreamErrorBodyTimeout = time.Minute
-				c.HTTP = &http.Client{Transport: cancelOnBodyRead{cancel: cancel}}
-			}
-
-			var data string
-			err := c.Stream(ctx, "watch_queue", path, nil, nil, func(e Event) error {
-				data = string(e.Data)
-				return nil
-			})
-			if path == "/healthy" {
-				if err != nil || data != "delayed event" {
-					t.Fatalf("healthy stream: data %q, error %v", data, err)
-				}
-				return
-			}
-			if deadline.Err() != nil || (path == "/diagnostic-timeout" && ctx.Err() != nil) {
-				t.Fatalf("read returned only after caller timeout: %v", err)
-			}
-			want := StatusError{Vendor: "DEVIN", Op: "watch_queue", Status: http.StatusServiceUnavailable, RetryAfter: 7 * time.Second}
-			if got, ok := AsStatus(err); !ok || *got != want {
-				t.Fatalf("status error = %#v, want %+v", err, want)
-			}
-			select {
-			case <-requestCanceled:
-			case <-deadline.Done():
-				t.Fatal("blocked diagnostic read did not cancel the HTTP request")
-			}
+	t.Run("diagnostic-timeout", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			// The diagnostic read stalls, so only the diagnostic budget can end it.
+			// synctest advances its fake clock, so the test never sleeps on wall time.
+			assertStalledDiagnosticRead(t, budget, false)
 		})
-	}
+	})
+	t.Run("parent-cancellation", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			// The budget is far away, so only the parent cancellation can end the read.
+			assertStalledDiagnosticRead(t, time.Minute, true)
+		})
+	})
+	t.Run("healthy", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.(http.Flusher).Flush()
+			time.Sleep(2 * budget)
+			fmt.Fprint(w, "data: delayed event\n\n")
+		}))
+		t.Cleanup(srv.Close)
+		ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
+		defer stop()
+		c := Client{Vendor: "DEVIN", BaseURL: srv.URL, StreamErrorBodyTimeout: budget}
+		var data string
+		err := c.Stream(ctx, "watch_queue", "/healthy", nil, nil, func(e Event) error {
+			data = string(e.Data)
+			return nil
+		})
+		if err != nil || data != "delayed event" {
+			t.Fatalf("healthy stream: data %q, error %v", data, err)
+		}
+	})
 }
 
-type cancelOnBodyRead struct{ cancel context.CancelFunc }
+// diagnosticBody is an error response body whose Read stalls until the HTTP
+// request context ends. It records that Read was entered and why it ended.
+type diagnosticBody struct {
+	reqCtx  context.Context
+	entered chan struct{} // closed when Read is first entered
+	ended   chan struct{} // closed when Read returns
+	closed  bool
+}
 
-func (tr cancelOnBodyRead) RoundTrip(req *http.Request) (*http.Response, error) {
-	resp, err := http.DefaultTransport.RoundTrip(req)
-	if err == nil {
-		resp.Body = cancelingBody{ReadCloser: resp.Body, cancel: tr.cancel}
+func (b *diagnosticBody) Read([]byte) (int, error) {
+	select {
+	case <-b.entered:
+	default:
+		close(b.entered)
 	}
-	return resp, err
+	<-b.reqCtx.Done()
+	close(b.ended)
+	return 0, b.reqCtx.Err()
+}
+
+func (b *diagnosticBody) Close() error {
+	b.closed = true
+	return nil
+}
+
+// assertStalledDiagnosticRead runs Stream against a 503 response whose body
+// stalls, and checks that Stream really read the body and why the read ended.
+// It must run inside a synctest bubble. With cancelParent set, the caller
+// context is canceled after the read starts; otherwise the budget elapses.
+func assertStalledDiagnosticRead(t *testing.T, budget time.Duration, cancelParent bool) {
+	t.Helper()
+	parent, cancelCaller := context.WithCancel(t.Context())
+	defer cancelCaller()
+	body := &diagnosticBody{entered: make(chan struct{}), ended: make(chan struct{})}
+	c := Client{
+		Vendor: "DEVIN", BaseURL: "https://vendor.example", StreamErrorBodyTimeout: budget,
+		HTTP: &http.Client{Transport: streamTransport(func(req *http.Request) (*http.Response, error) {
+			body.reqCtx = req.Context()
+			return &http.Response{
+				StatusCode: http.StatusServiceUnavailable,
+				Header:     http.Header{"Retry-After": {"7"}},
+				Body:       body,
+				Request:    req,
+			}, nil
+		})},
+	}
+
+	start := time.Now()
+	result := make(chan error, 1)
+	go func() {
+		result <- c.Stream(parent, "watch_queue", "/stream", nil, nil, func(e Event) error {
+			t.Errorf("unexpected event: %+v", e)
+			return nil
+		})
+	}()
+
+	select {
+	case <-body.entered:
+	case err := <-result:
+		t.Fatalf("Stream returned %v without reading the diagnostic body", err)
+	}
+	if cancelParent {
+		cancelCaller()
+	}
+	err := <-result
+
+	select {
+	case <-body.ended:
+	default:
+		t.Fatal("Stream returned before the diagnostic body read ended")
+	}
+	elapsed := time.Since(start)
+	if cancelParent {
+		if parent.Err() == nil || elapsed != 0 {
+			t.Errorf("read ended after %v with caller error %v, want an immediate end caused by the caller", elapsed, parent.Err())
+		}
+	} else if parent.Err() != nil || elapsed != budget {
+		t.Errorf("read ended after %v with caller error %v, want the budget %v to end it", elapsed, parent.Err(), budget)
+	}
+	if body.reqCtx.Err() == nil {
+		t.Error("HTTP request context was not canceled")
+	}
+	if !body.closed {
+		t.Error("response body was not closed")
+	}
+	want := StatusError{Vendor: "DEVIN", Op: "watch_queue", Status: http.StatusServiceUnavailable, RetryAfter: 7 * time.Second}
+	if got, ok := AsStatus(err); !ok || *got != want {
+		t.Fatalf("status error = %#v, want %+v", err, want)
+	}
 }
 
 type cancelingBody struct {
@@ -652,5 +713,57 @@ func TestClientErrorsAndLogs(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+func TestReadEventsDecodesInvalidUTF8(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+		want string
+	}{
+		{name: "valid multibyte", body: "data: é€😀\n\n", want: "é€😀"},
+		{name: "lone continuation", body: "data: a\x80b\n\n", want: "a�b"},
+		{name: "invalid lead byte", body: "data: \xC0\xC1\xF5\xFF\n\n", want: "����"},
+		{name: "truncated three-byte prefix", body: "data: \xE2\x82x\n\n", want: "�x"},
+		{name: "truncated four-byte prefix", body: "data: \xF0\x9F\x98x\n\n", want: "�x"},
+		{name: "truncated at end of line", body: "data: \xF0\x9F\n\n", want: "�"},
+		{name: "surrogate", body: "data: \xED\xA0\x80\n\n", want: "���"},
+		{name: "overlong three-byte", body: "data: \xE0\x80\x80\n\n", want: "���"},
+		{name: "above max code point", body: "data: \xF4\x90\x80\x80\n\n", want: "����"},
+		{name: "invalid in later data line", body: "data: ok\ndata: \xE2\x82\n\n", want: "ok\n�"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []Event
+			if err := ReadEvents(strings.NewReader(tc.body), func(e Event) error { got = append(got, e); return nil }); err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 1 || string(got[0].Data) != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	var got []Event
+	body := "\xEF\xBB\xBFevent: a\xE2\x82\nid: i\xFF1\ndata: x\n\n"
+	if err := ReadEvents(strings.NewReader(body), func(e Event) error { got = append(got, e); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Name != "a�" || got[0].ID != "i�1" {
+		t.Fatalf("event and id fields: %+v", got)
+	}
+}
+
+func TestReadEventsPayloadLimitUsesDecodedSize(t *testing.T) {
+	// Each invalid byte is one raw byte but three decoded bytes.
+	const limit = 1 << 20
+	body := "data: " + strings.Repeat("\xFF", limit/3+1) + "\n\n"
+	called := false
+	err := ReadEvents(strings.NewReader(body), func(Event) error { called = true; return nil })
+	if err == nil || err.Error() != fmt.Sprintf("event stream payload exceeds %d bytes", limit) {
+		t.Fatalf("ReadEvents returned %v, want a payload limit error", err)
+	}
+	if called {
+		t.Fatal("event dispatched despite exceeding the decoded limit")
 	}
 }

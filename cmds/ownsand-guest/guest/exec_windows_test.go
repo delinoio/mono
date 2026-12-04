@@ -110,6 +110,251 @@ func TestTerminateEndsTheProcessTree(t *testing.T) {
 	reap()
 }
 
+// fakeTree is a treeOps double: processes are numbered like their handles,
+// and the maps select the failure of each call per process ID.
+type fakeTree struct {
+	tree         []uint32
+	treeErr      error
+	openErr      map[uint32]error
+	assignErr    map[uint32]error
+	terminateErr map[uint32]error
+	ended        map[uint32]bool
+	jobErr       error
+
+	opened        []uint32
+	assigned      []uint32
+	terminated    []uint32
+	closed        []windows.Handle
+	jobTerminated int
+}
+
+const fakeJob = windows.Handle(1 << 20)
+
+func (f *fakeTree) ops() treeOps {
+	return treeOps{
+		createJob:   func() (windows.Handle, error) { return fakeJob, nil },
+		processTree: func(uint32) ([]uint32, error) { return f.tree, f.treeErr },
+		openProcess: func(pid uint32) (windows.Handle, error) {
+			f.opened = append(f.opened, pid)
+			if err := f.openErr[pid]; err != nil {
+				return 0, err
+			}
+			return windows.Handle(pid), nil
+		},
+		assignToJob: func(job, process windows.Handle) error {
+			if job != fakeJob {
+				return errors.New("assigned to an unknown job")
+			}
+			f.assigned = append(f.assigned, uint32(process))
+			return f.assignErr[uint32(process)]
+		},
+		terminateProcess: func(process windows.Handle) error {
+			f.terminated = append(f.terminated, uint32(process))
+			return f.terminateErr[uint32(process)]
+		},
+		processEnded: func(process windows.Handle) bool { return f.ended[uint32(process)] },
+		terminateJob: func(job windows.Handle) error {
+			if job != fakeJob {
+				return errors.New("terminated an unknown job")
+			}
+			f.jobTerminated++
+			return f.jobErr
+		},
+		closeHandle: func(h windows.Handle) { f.closed = append(f.closed, h) },
+	}
+}
+
+// TestTerminateTreeReportsUnresolvedProcesses checks that terminateTree
+// returns an error, which selects the taskkill fallback, for a process that
+// is neither in the job nor ended, also when terminating the job succeeds,
+// and that a process which exited meanwhile is no error.
+func TestTerminateTreeReportsUnresolvedProcesses(t *testing.T) {
+	t.Parallel()
+
+	const root, child, grandchild = 10, 11, 12
+	errAssign := errors.New("assign failed")
+	errTerminate := errors.New("terminate failed")
+	errJob := errors.New("job failed")
+	errEnumerate := errors.New("enumerate failed")
+	for _, tc := range []struct {
+		name string
+		fake fakeTree
+		// wantErrs lists the errors that the result must wrap; none means
+		// that terminateTree must succeed.
+		wantErrs []error
+		// wantJobTerminated is whether the job terminates; the tree
+		// enumeration error returns before.
+		wantJobTerminated bool
+	}{
+		{
+			name:              "every process joins the job",
+			fake:              fakeTree{tree: []uint32{root, child, grandchild}},
+			wantJobTerminated: true,
+		},
+		{
+			name: "process exited before it opened",
+			fake: fakeTree{
+				tree:    []uint32{root, child, grandchild},
+				openErr: map[uint32]error{child: windows.ERROR_INVALID_PARAMETER},
+			},
+			wantJobTerminated: true,
+		},
+		{
+			name: "process not found when it opened",
+			fake: fakeTree{
+				tree:    []uint32{root, child},
+				openErr: map[uint32]error{child: windows.ERROR_NOT_FOUND},
+			},
+			wantJobTerminated: true,
+		},
+		{
+			name: "open fails and the process may run",
+			fake: fakeTree{
+				tree:    []uint32{root, child, grandchild},
+				openErr: map[uint32]error{child: windows.ERROR_ACCESS_DENIED},
+			},
+			wantErrs:          []error{windows.ERROR_ACCESS_DENIED},
+			wantJobTerminated: true,
+		},
+		{
+			name: "job refuses the process and terminate ends it",
+			fake: fakeTree{
+				tree:      []uint32{root, child},
+				assignErr: map[uint32]error{child: errAssign},
+			},
+			wantJobTerminated: true,
+		},
+		{
+			name: "job refuses the process and terminate fails after it exited",
+			fake: fakeTree{
+				tree:         []uint32{root, child},
+				assignErr:    map[uint32]error{child: errAssign},
+				terminateErr: map[uint32]error{child: windows.ERROR_ACCESS_DENIED},
+				ended:        map[uint32]bool{child: true},
+			},
+			wantJobTerminated: true,
+		},
+		{
+			name: "job refuses the process and terminate fails while it runs",
+			fake: fakeTree{
+				tree:         []uint32{root, child, grandchild},
+				assignErr:    map[uint32]error{child: errAssign},
+				terminateErr: map[uint32]error{child: errTerminate},
+			},
+			wantErrs:          []error{errAssign, errTerminate},
+			wantJobTerminated: true,
+		},
+		{
+			name: "job termination fails",
+			fake: fakeTree{
+				tree:   []uint32{root, child},
+				jobErr: errJob,
+			},
+			wantErrs:          []error{errJob},
+			wantJobTerminated: true,
+		},
+		{
+			name: "unresolved process and job termination failure",
+			fake: fakeTree{
+				tree:    []uint32{root, child},
+				openErr: map[uint32]error{child: windows.ERROR_ACCESS_DENIED},
+				jobErr:  errJob,
+			},
+			wantErrs:          []error{windows.ERROR_ACCESS_DENIED, errJob},
+			wantJobTerminated: true,
+		},
+		{
+			name:     "tree enumeration fails",
+			fake:     fakeTree{treeErr: errEnumerate},
+			wantErrs: []error{errEnumerate},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fake := tc.fake
+			err := terminateTreeWith(fake.ops(), root)
+			if len(tc.wantErrs) == 0 && err != nil {
+				t.Fatalf("terminateTree error = %v, want none", err)
+			}
+			for _, want := range tc.wantErrs {
+				if !errors.Is(err, want) {
+					t.Fatalf("terminateTree error = %v, want it to wrap %v", err, want)
+				}
+			}
+			if got := fake.jobTerminated == 1; got != tc.wantJobTerminated {
+				t.Fatalf("job terminated %d times, want terminated = %v", fake.jobTerminated, tc.wantJobTerminated)
+			}
+			// A failure of one process does not stop the walk: every
+			// process of the tree is still opened.
+			if tc.fake.treeErr == nil && !slices.Equal(fake.opened, tc.fake.tree) {
+				t.Fatalf("opened processes %v, want %v", fake.opened, tc.fake.tree)
+			}
+			if !slices.Contains(fake.closed, fakeJob) {
+				t.Fatal("the job handle is not closed")
+			}
+		})
+	}
+}
+
+// TestTerminateTreeWalksNewProcesses checks that a later round picks up a
+// process that an earlier round could not see, within treeRounds, also after
+// an unresolved process in an earlier round.
+func TestTerminateTreeWalksNewProcesses(t *testing.T) {
+	t.Parallel()
+
+	const root, denied, late = 10, 11, 12
+	rounds := 0
+	fake := fakeTree{openErr: map[uint32]error{denied: windows.ERROR_ACCESS_DENIED}}
+	ops := fake.ops()
+	ops.processTree = func(uint32) ([]uint32, error) {
+		rounds++
+		if rounds == 1 {
+			return []uint32{root, denied}, nil
+		}
+		return []uint32{root, denied, late}, nil
+	}
+	err := terminateTreeWith(ops, root)
+	if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		t.Fatalf("terminateTree error = %v, want it to wrap %v", err, windows.ERROR_ACCESS_DENIED)
+	}
+	if want := []uint32{root, late}; !slices.Equal(fake.assigned, want) {
+		t.Fatalf("assigned processes %v, want %v", fake.assigned, want)
+	}
+	if fake.jobTerminated != 1 {
+		t.Fatalf("job terminated %d times, want once", fake.jobTerminated)
+	}
+}
+
+// TestCleanupTreeRunsTaskkillOnError checks which result of the job cleanup
+// selects the taskkill fallback.
+func TestCleanupTreeRunsTaskkillOnError(t *testing.T) {
+	t.Parallel()
+
+	const pid = 4242
+	for _, tc := range []struct {
+		name     string
+		result   error
+		wantKill bool
+	}{
+		{name: "job cleanup succeeded"},
+		{name: "job cleanup left a process", result: errors.New("open process 7: access denied"), wantKill: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var killed []int
+			cleanupTree(pid, func(root uint32) error {
+				if root != pid {
+					t.Fatalf("cleaned up root %d, want %d", root, pid)
+				}
+				return tc.result
+			}, func(p int) { killed = append(killed, p) })
+			if got := len(killed) == 1 && killed[0] == pid; got != tc.wantKill || (!tc.wantKill && len(killed) != 0) {
+				t.Fatalf("taskkill ran for %v, want run = %v", killed, tc.wantKill)
+			}
+		})
+	}
+}
+
 // waitForPidFile waits for a helper to write its pid file.
 func waitForPidFile(t *testing.T, path string) uint32 {
 	t.Helper()
@@ -191,6 +436,23 @@ func TestProcessExited(t *testing.T) {
 		_ = wait()
 		if !processExited(cmd.Process) {
 			t.Fatal("a killed process that Wait reaped does not count as exited")
+		}
+	})
+	// The child has ended but cmd.Wait has not run, so os.Process still holds
+	// its handle and os.Process.Signal reports it as running. The wait on a
+	// second handle only makes the test sure that the child ended; it does
+	// not release anything that processExited reads. Go keeps the process
+	// object, and so the PID, alive while its own handle is open.
+	t.Run("exited and not waited", func(t *testing.T) {
+		cmd, wait := start(t, "exit")
+		if !processEnded(t, uint32(cmd.Process.Pid), 30*time.Second) {
+			t.Fatal("the helper did not exit")
+		}
+		if !processExited(cmd.Process) {
+			t.Fatal("a process that exited before Wait released its handle does not count as exited")
+		}
+		if err := wait(); err != nil {
+			t.Fatalf("the exit status was lost: %v", err)
 		}
 	})
 	t.Run("exited and waited", func(t *testing.T) {

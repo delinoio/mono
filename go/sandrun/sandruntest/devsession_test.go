@@ -1503,6 +1503,15 @@ func TestExecDevSessionTimeoutStartsAfterProcessStart(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	client, ds := createExecTestSession(t, ctx, s, t.TempDir())
+	// The seam records whether the child exists when the timer arms. A timer
+	// armed before the start sees no process, whatever the scheduling is.
+	var armed atomic.Int32
+	var processAtArm atomic.Bool
+	s.guest.armExecTimeout = func(cmd *exec.Cmd, timeout time.Duration, fire func()) func() bool {
+		armed.Add(1)
+		processAtArm.Store(cmd.Process != nil && cmd.Process.Pid > 0 && cmd.ProcessState == nil)
+		return time.AfterFunc(timeout, fire).Stop
+	}
 	// The timeout ends before any process start can finish. It must stop
 	// the started command and must not fail the start.
 	stream, err := client.ExecDevSession(ctx, listTestRequest(&sandrunv1.ExecDevSessionRequest{
@@ -1512,6 +1521,9 @@ func TestExecDevSessionTimeoutStartsAfterProcessStart(t *testing.T) {
 	events := receiveExecEvents(t, stream, err)
 	if len(events) != 2 || events[0].GetStarted() == nil || !events[1].GetExited().GetTimedOut() {
 		t.Fatalf("a timeout shorter than the process start should deliver started and a timed-out exit, got %v", events)
+	}
+	if n := armed.Load(); n != 1 || !processAtArm.Load() {
+		t.Fatalf("timeout armed %d times, process existed at arming = %t; want one arming after the process start", n, processAtArm.Load())
 	}
 }
 
@@ -1792,4 +1804,51 @@ func receiveExecEvents[T any, P interface {
 		t.Fatalf("stream failed: %v", err)
 	}
 	return events
+}
+
+func TestExecRequestsHistoryIsCloned(t *testing.T) {
+	t.Parallel()
+
+	s := New()
+	t.Cleanup(s.Close)
+	if got := s.ExecRequests(); len(got) != 0 {
+		t.Fatalf("empty exec history = %v, want none", got)
+	}
+	first := &sandrunv1.ExecDevSessionRequest{ExecId: "exec-1", Env: map[string]string{"KEY": "value"}}
+	second := &sandrunv1.ExecDevSessionRequest{ExecId: "exec-2"}
+	s.guest.mu.Lock()
+	s.guest.requests = append(s.guest.requests, proto.CloneOf(first), proto.CloneOf(second))
+	s.guest.mu.Unlock()
+
+	got := s.ExecRequests()
+	got[0].ExecId = "mutated"
+	got[0].Env["KEY"] = "mutated"
+	got[1].ExecId = "mutated"
+	again := s.ExecRequests()
+	if len(again) != 2 || !proto.Equal(again[0], first) || !proto.Equal(again[1], second) {
+		t.Errorf("exec history after mutation = %v, want %v then %v", again, first, second)
+	}
+}
+
+func TestReadRequestsHistoryIsCloned(t *testing.T) {
+	t.Parallel()
+
+	s := New()
+	t.Cleanup(s.Close)
+	if got := s.ReadRequests(); len(got) != 0 {
+		t.Fatalf("empty read history = %v, want none", got)
+	}
+	first := &sandrunv1.ReadDevSessionFileRequest{DevSessionId: "session-1", Path: "a.txt"}
+	second := &sandrunv1.ReadDevSessionFileRequest{DevSessionId: "session-2", Path: "b.txt"}
+	s.guest.mu.Lock()
+	s.guest.reads = append(s.guest.reads, proto.CloneOf(first), proto.CloneOf(second))
+	s.guest.mu.Unlock()
+
+	got := s.ReadRequests()
+	got[0].Path = "mutated"
+	got[1].DevSessionId = "mutated"
+	again := s.ReadRequests()
+	if len(again) != 2 || !proto.Equal(again[0], first) || !proto.Equal(again[1], second) {
+		t.Errorf("read history after mutation = %v, want %v then %v", again, first, second)
+	}
 }

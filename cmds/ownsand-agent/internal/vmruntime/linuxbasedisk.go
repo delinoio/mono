@@ -4,6 +4,7 @@ package vmruntime
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 )
 
@@ -11,7 +12,17 @@ import (
 // sparse regions, against the requested capacity.
 func CheckLinuxBaseDiskSize(path string, requestedGiB int64) error {
 	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() {
+	if err != nil {
+		return fmt.Errorf("%w: the Linux base image is missing", ErrUnsupported)
+	}
+	return checkLinuxBaseDiskInfo(info, requestedGiB)
+}
+
+// checkLinuxBaseDiskInfo applies the size check to already-stat'ed file
+// information so tests can cover multi-GiB logical sizes without creating
+// files that could allocate disk space.
+func checkLinuxBaseDiskInfo(info fs.FileInfo, requestedGiB int64) error {
+	if !info.Mode().IsRegular() {
 		return fmt.Errorf("%w: the Linux base image is missing", ErrUnsupported)
 	}
 	const gib = 1 << 30

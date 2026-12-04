@@ -277,7 +277,7 @@ func (s *Service) applyPaddleSubscription(ctx context.Context, tx pgx.Tx, acct *
 // When the payment completes a checkout, an early cancellation takes
 // precedence over activation. While a checkout is open, only its payment
 // can update the subscription.
-func (s *Service) activateFromPayment(ctx context.Context, tx pgx.Tx, acct *accountState, txn paddle.Transaction, now time.Time) error {
+func (s *Service) activateFromPayment(ctx context.Context, tx pgx.Tx, acct *accountState, eventID string, txn paddle.Transaction, now time.Time) error {
 	if txn.SubscriptionID == "" {
 		return nil
 	}
@@ -337,6 +337,22 @@ func (s *Service) activateFromPayment(ctx context.Context, tx pgx.Tx, acct *acco
 			slog.Time("current_period_end", current.CurrentPeriodEnd.UTC()))
 		return nil
 	}
+	// The payment is about to update the subscription. Record that, so that
+	// a repeated completion of the same transaction in a new event does not
+	// update it again. A credit grant alone is no proof of an activation,
+	// because an untrusted custom-data payment adds a grant and no activation.
+	applied, err := markSubscriptionPaymentApplied(ctx, tx, acct.ID, eventID, txn.ID, now)
+	if err != nil {
+		return err
+	}
+	if !applied {
+		s.logger.InfoContext(ctx, "billing_subscription_payment_ignored",
+			slog.String("billing_account_id", acct.ID),
+			slog.String("paddle_subscription_id", txn.SubscriptionID),
+			slog.String("paddle_transaction_id", txn.ID),
+			slog.String("reason", "already_applied"))
+		return nil
+	}
 	next := current
 	next.Status = SubscriptionActive
 	next.PaddleSubscriptionID = txn.SubscriptionID
@@ -369,6 +385,21 @@ func (s *Service) activateFromPayment(ctx context.Context, tx pgx.Tx, acct *acco
 			slog.String("to", string(next.Status)))
 	}
 	return nil
+}
+
+// markSubscriptionPaymentApplied records that the payment of a transaction
+// updated the subscription and reports whether this call recorded it. It
+// reports false when an earlier event of the same transaction did. The event
+// row of eventID exists already, because the handler inserts it before it runs.
+func markSubscriptionPaymentApplied(ctx context.Context, tx pgx.Tx, accountID, eventID, transactionID string, now time.Time) (bool, error) {
+	tag, err := tx.Exec(ctx, `INSERT INTO applied_subscription_payments
+		(paddle_transaction_id, billing_account_id, paddle_event_id, apply_time)
+		VALUES ($1, $2, $3, $4) ON CONFLICT (paddle_transaction_id) DO NOTHING`,
+		transactionID, accountID, eventID, now)
+	if err != nil {
+		return false, fmt.Errorf("record applied subscription payment: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
 }
 
 // paddleError maps a Paddle failure of a user action to a Connect error.
@@ -551,8 +582,8 @@ type AccountClosure struct {
 // CloseAccount runs the billing part of DeleteBillingAccount in tx, which
 // holds the billing account lock. It returns failed_precondition if a
 // top-up awaits payment confirmation. It cancels the Paddle subscription
-// at once (or cancels the unpaid first checkout transaction), forfeits
-// remaining credit with EXPIRY entries, fails queued automatic top-ups
+// at once (or cancels the unpaid first checkout transaction), expires due
+// credit, forfeits the remaining usable credit with EXPIRY entries, fails queued automatic top-ups
 // and turns automatic top-up off. A failed or unconfirmed cancellation
 // leaves the billing account unchanged and returns unavailable (or
 // failed_precondition when Paddle rejects the cancellation). The caller
@@ -597,6 +628,13 @@ func (s *Service) CloseAccount(ctx context.Context, tx pgx.Tx, observations *TxO
 			WHERE billing_account_id = $1`, accountID, now); err != nil {
 			return AccountClosure{}, err
 		}
+	}
+	// Credit that is already due is expired, not forfeited: it writes its
+	// EXPIRY entry and billing_credit_expired log, and it stays out of the
+	// forfeited amount that the closure reports. Rolling back the
+	// transaction rolls back these entries and drops the queued logs.
+	if err := s.expireDue(ctx, tx, observations, acct, now); err != nil {
+		return AccountClosure{}, err
 	}
 	rows, err := tx.Query(ctx, `SELECT credit_grant_id::text, remaining_usd_micros FROM credit_grants
 		WHERE billing_account_id = $1 AND remaining_usd_micros > 0 ORDER BY expire_time, credit_grant_id FOR UPDATE`, accountID)

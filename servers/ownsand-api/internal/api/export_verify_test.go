@@ -680,9 +680,13 @@ func TestExportVerificationAttemptMigrationRearmsPendingRows(t *testing.T) {
 	})
 	waitCtx, stopWaiting := context.WithTimeout(ctx, 10*time.Second)
 	defer stopWaiting()
-	if err := a.Lease.Wait(waitCtx); err != nil {
+	join, err := testenv.WaitLease(waitCtx, a.Lease)
+	if err != nil {
+		// No gate pauses this app, so the wait ends with its context.
+		join()
 		t.Fatal(err)
 	}
+	join()
 
 	deadline := clock.Now().Add(verifyDelay)
 	for _, advance := range []time.Duration{0, verifyDelay - time.Second} {

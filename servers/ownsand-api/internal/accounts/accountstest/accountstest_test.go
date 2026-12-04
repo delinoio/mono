@@ -599,8 +599,18 @@ func TestReportUsageRejectsBalanceUnderflow(t *testing.T) {
 		}
 	}
 	assertState()
-	if _, err := send(secondWindow); connect.CodeOf(err) != connect.CodeInternal {
-		t.Errorf("ReportUsage error = %v, want Internal", err)
+	_, err := send(secondWindow)
+	if connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("ReportUsage error = %v, want FailedPrecondition", err)
+	}
+	var connectErr *connect.Error
+	if !errors.As(err, &connectErr) || len(connectErr.Details()) != 1 {
+		t.Fatalf("ReportUsage error details = %v, want one detail", err)
+	}
+	if value, derr := connectErr.Details()[0].Value(); derr != nil {
+		t.Fatal(derr)
+	} else if rejection, ok := value.(*accountsv1.UsageReportRejection); !ok || rejection.GetReportIndex() != 0 {
+		t.Errorf("ReportUsage error detail = %v, want a rejection at index 0", value)
 	}
 	assertState()
 	assertAccepted(firstWindow, true)
@@ -1533,4 +1543,45 @@ func holdUnlinkGate(t *testing.T, f *Server) *Gate {
 		f.srv.Close()
 	})
 	return gate
+}
+
+func TestAddAccountCopiesMembers(t *testing.T) {
+	t.Parallel()
+	const (
+		owner  = "owner"
+		latest = "latest"
+	)
+	f := New(t, time.Now)
+	members := map[string]accountsv1.BillingAccountRole{owner: accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_OWNER}
+	f.AddAccount("ba-a", "A", members)
+	members[latest] = accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_OWNER
+	f.AddAccount("ba-b", "B", members)
+	// Edits after seeding must not reach either account.
+	members["later"] = accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_OWNER
+	f.AddAccount("ba-nil", "Nil", nil)
+
+	client := f.Client()
+	link := func(accountID, org, user string) error {
+		_, err := client.LinkOrganization(t.Context(), connect.NewRequest(&accountsv1.LinkOrganizationRequest{
+			Service: accountsv1.ServiceId_SERVICE_ID_OWNSAND, BillingAccountId: accountID, OrganizationId: org, UserId: user,
+		}))
+		return err
+	}
+	if err := link("ba-b", "org-1", latest); err != nil {
+		t.Fatalf("new user on account B: %v", err)
+	}
+	if err := link("ba-b", "org-2", owner); err != nil {
+		t.Fatalf("owner on account B: %v", err)
+	}
+	for _, user := range []string{latest, "later"} {
+		if err := link("ba-a", "org-3", user); connect.CodeOf(err) != connect.CodeNotFound {
+			t.Fatalf("user %s on account A error = %v, want NotFound", user, err)
+		}
+	}
+	if err := link("ba-b", "org-4", "later"); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Fatalf("later edit on account B error = %v, want NotFound", err)
+	}
+	if err := link("ba-nil", "org-5", owner); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Fatalf("nil members error = %v, want NotFound", err)
+	}
 }

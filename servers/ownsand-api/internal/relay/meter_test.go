@@ -4,6 +4,7 @@ package relay
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -30,8 +31,44 @@ func waitWrote(t *testing.T, wrote <-chan *ownsandv1.DataFrame, want *ownsandv1.
 	}
 }
 
+// reportSink records the wire writes that a SendMetered report callback
+// receives. Its callback only appends under a mutex, so it never blocks the
+// writer goroutine however often the connection invokes it.
+type reportSink struct {
+	mu     sync.Mutex
+	writes []WireWrite
+}
+
+func (r *reportSink) report(writes []WireWrite) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.writes = append(r.writes, writes...)
+}
+
+func (r *reportSink) snapshot() []WireWrite {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]WireWrite(nil), r.writes...)
+}
+
+// waitReports waits until the sink holds at least n writes and returns them.
+func (r *reportSink) waitReports(t *testing.T, n int, within time.Duration) []WireWrite {
+	t.Helper()
+	deadline := time.Now().Add(within)
+	for {
+		if got := r.snapshot(); len(got) >= n {
+			return got
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the metered frame was not reported (want %d reports)", n)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 // TestSendMeteredReportsWireBytes checks that a metered frame reports the
-// bytes that its send wrote on the connection, and only that frame.
+// bytes that its send wrote on the connection, exactly once, and only that
+// frame.
 func TestSendMeteredReportsWireBytes(t *testing.T) {
 	for _, withMeter := range []bool{true, false} {
 		// The fake recv never delivers a frame. On the system clock, the idle
@@ -61,21 +98,23 @@ func TestSendMeteredReportsWireBytes(t *testing.T) {
 		done := runConn(c, blockingRecv(c), send)
 		s := openStream(t, c)
 		f := acceptedFrame(s)
-		got := make(chan int64, 1)
-		if err := s.SendMetered(context.Background(), f, func(writes []WireWrite) { got <- writes[0].Bytes }); err != nil {
+		var sink reportSink
+		if err := s.SendMetered(context.Background(), f, sink.report); err != nil {
 			t.Fatal(err)
 		}
+		// A report only counts when the writer wrote the metered frame: a
+		// report with the right byte count but no write of f must fail.
+		waitWrote(t, wrote, f, time.Second)
 		want := 7 + int64(proto.Size(f))
 		if !withMeter {
 			want = int64(proto.Size(&ownsandv1.ConnectResponse{Frame: f})) + envelopePrefix
 		}
-		select {
-		case n := <-got:
-			if n != want {
-				t.Fatalf("transport meter %v: metered %d bytes, want %d", withMeter, n, want)
-			}
-		case <-time.After(time.Second):
-			t.Fatal("the metered frame was not reported")
+		reports := sink.waitReports(t, 1, time.Second)
+		if len(reports) != 1 {
+			t.Fatalf("transport meter %v: report has %d samples, want exactly 1", withMeter, len(reports))
+		}
+		if reports[0].Bytes != want {
+			t.Fatalf("transport meter %v: metered %d bytes, want %d", withMeter, reports[0].Bytes, want)
 		}
 		// An unmetered frame reports nothing. Wait until the writer wrote it
 		// before closing: Close cancels the connection context, and a frame
@@ -88,10 +127,48 @@ func TestSendMeteredReportsWireBytes(t *testing.T) {
 		waitWrote(t, wrote, unmetered, time.Second)
 		c.Close(ErrConnClosed)
 		waitRun(t, done, time.Second)
-		select {
-		case n := <-got:
-			t.Fatalf("an unmetered frame reported %d bytes", n)
-		default:
+		if got := sink.snapshot(); len(got) != 1 {
+			t.Fatalf("transport meter %v: %d reports for the metered frame and the unmetered frame, want exactly 1", withMeter, len(got))
 		}
+	}
+}
+
+// TestSendMeteredReportCallbackNeverBlocksWriter checks that the connection
+// still shuts down when the report callback is invoked more often than a
+// small buffered sink could hold. A callback that blocks on a full channel
+// would strand the writer inside the observer, and a context cancellation
+// cannot release a channel send.
+func TestSendMeteredReportCallbackNeverBlocksWriter(t *testing.T) {
+	const reportsPerFrame = 5
+	c, _ := newIdleTestConn(t)
+	var onWritten func([]WireWrite)
+	c.SetWireWriteMeter(func(send func() error, observe func([]WireWrite)) error {
+		onWritten = observe
+		defer func() { onWritten = nil }()
+		return send()
+	})
+	wrote := make(chan *ownsandv1.DataFrame, 16)
+	send := func(f *ownsandv1.DataFrame) error {
+		if onWritten != nil {
+			for range reportsPerFrame {
+				onWritten([]WireWrite{{Bytes: 7 + int64(proto.Size(f)), At: time.Now()}})
+			}
+		}
+		wrote <- f
+		return nil
+	}
+	done := runConn(c, blockingRecv(c), send)
+	s := openStream(t, c)
+	f := acceptedFrame(s)
+	var sink reportSink
+	if err := s.SendMetered(context.Background(), f, sink.report); err != nil {
+		t.Fatal(err)
+	}
+	sink.waitReports(t, reportsPerFrame, time.Second)
+	waitWrote(t, wrote, f, time.Second)
+	c.Close(ErrConnClosed)
+	waitRun(t, done, time.Second)
+	if got := sink.snapshot(); len(got) != reportsPerFrame {
+		t.Fatalf("recorded %d reports, want %d", len(got), reportsPerFrame)
 	}
 }

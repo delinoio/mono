@@ -232,11 +232,7 @@ func openP2PSession(ctx context.Context, c *Client, org, sandboxID string) (*p2p
 		default:
 		}
 	})
-	pc.OnConnectionStateChange(func(st webrtc.PeerConnectionState) {
-		if st == webrtc.PeerConnectionStateFailed || st == webrtc.PeerConnectionStateClosed {
-			s.end(&errP2PFailed{cause: fmt.Errorf("peer connection %s", st)})
-		}
-	})
+	pc.OnConnectionStateChange(s.onConnectionState)
 
 	offer, err := pc.CreateOffer(nil)
 	if err != nil {
@@ -310,6 +306,14 @@ func openP2PSession(ctx context.Context, c *Client, org, sandboxID string) (*p2p
 	return nil, expired(context.Cause(sctx))
 }
 
+// onConnectionState ends the session as a channel failure when the peer
+// connection fails or closes. Other states leave the session running.
+func (s *p2pSession) onConnectionState(st webrtc.PeerConnectionState) {
+	if st == webrtc.PeerConnectionStateFailed || st == webrtc.PeerConnectionStateClosed {
+		s.end(&errP2PFailed{cause: fmt.Errorf("peer connection %s", st)})
+	}
+}
+
 // end ends the session once with err and closes the peer connection.
 func (s *p2pSession) end(err error) {
 	s.endOnce.Do(func() {
@@ -332,7 +336,18 @@ func (s *p2pSession) close() {
 	s.end(&errSessionClosedByCaller{})
 }
 
+// errP2PTextMessage is the fixed diagnostic for a text data channel message.
+// It carries no payload contents.
+var errP2PTextMessage = errors.New("received a text data channel message; the byte stream carries binary messages only")
+
 func (s *p2pSession) onMessage(msg webrtc.DataChannelMessage) {
+	// The frame byte stream uses binary messages only. A text message,
+	// including an empty one, is a peer failure and never reaches the
+	// decoder.
+	if msg.IsString {
+		s.end(&errP2PFailed{cause: errP2PTextMessage})
+		return
+	}
 	s.mu.Lock()
 	frames, err := s.dec.Push(msg.Data)
 	s.mu.Unlock()

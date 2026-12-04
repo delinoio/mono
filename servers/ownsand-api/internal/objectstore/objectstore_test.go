@@ -371,6 +371,7 @@ func TestListPrefixAndDeletePrefixRejectInvalidPages(t *testing.T) {
 	const truncatedPage = pageWithObject + `<IsTruncated>true</IsTruncated>`
 	const nextPage = `<NextContinuationToken>more</NextContinuationToken></ListBucketResult>`
 	const unexpectedToken = "objectstore: continuation token on a list page without IsTruncated=true"
+	const outsidePrefix = "objectstore: listed object key is outside the requested prefix"
 	pageWithToken := func(token string) string {
 		return truncatedPage + "<NextContinuationToken>" + token + "</NextContinuationToken></ListBucketResult>"
 	}
@@ -447,6 +448,19 @@ func TestListPrefixAndDeletePrefixRejectInvalidPages(t *testing.T) {
 			wantTokens: []string{"", "next"}, wantError: "objectstore: listed object has a negative Size",
 		},
 		{
+			name:       "key outside the prefix on first page",
+			pages:      map[string]listPage{"": {body: `<ListBucketResult><Contents><Key>other/1</Key><Size>1</Size></Contents></ListBucketResult>`}},
+			wantTokens: []string{""}, wantError: outsidePrefix,
+		},
+		{
+			name: "key outside the prefix after a valid page",
+			pages: map[string]listPage{
+				"":     {body: pageWithToken("next")},
+				"next": {body: `<ListBucketResult><Contents><Key>p/2</Key><Size>2</Size></Contents><Contents><Key>other/3</Key><Size>3</Size></Contents></ListBucketResult>`},
+			},
+			wantTokens: []string{"", "next"}, wantError: outsidePrefix,
+		},
+		{
 			name: "immediate repeat", pages: map[string]listPage{"": {body: pageWithToken("page-2")}, "page-2": {body: pageWithToken("page-2")}},
 			wantTokens: []string{"", "page-2"}, wantError: "objectstore: repeated list continuation token",
 		},
@@ -476,6 +490,83 @@ func TestListPrefixAndDeletePrefixRejectInvalidPages(t *testing.T) {
 					t.Fatalf("request tokens = %q, want %q", got, tc.wantTokens)
 				}
 			})
+		})
+	}
+}
+
+// TestListPrefixRejectsMalformedValuesAndTrailingContent checks that empty or
+// invalid Size and IsTruncated text, an oversized body and trailing content
+// fail the whole listing without partial objects or deletes.
+func TestListPrefixRejectsMalformedValuesAndTrailingContent(t *testing.T) {
+	const prefix = "p/"
+	const root = `<ListBucketResult><Contents><Key>p/1</Key><Size>1</Size></Contents>`
+	const valid = root + `</ListBucketResult>`
+	const nextToken = `<NextContinuationToken>next</NextContinuationToken>`
+	firstPage := func(extra string) map[string]listPage {
+		return map[string]listPage{"": {body: extra}}
+	}
+	laterPage := func(body string) map[string]listPage {
+		return map[string]listPage{
+			"":     {body: root + `<IsTruncated>true</IsTruncated>` + nextToken + `</ListBucketResult>`},
+			"next": {body: body},
+		}
+	}
+	pad := func(n int) string { return strings.Repeat(" ", n) }
+	for _, tc := range []struct {
+		name       string
+		pages      map[string]listPage
+		wantTokens []string
+		wantError  string
+	}{
+		{"empty Size", firstPage(`<ListBucketResult><Contents><Key>p/1</Key><Size></Size></Contents></ListBucketResult>`), []string{""}, `objectstore: listed object has an invalid Size ""`},
+		{"whitespace Size", firstPage(`<ListBucketResult><Contents><Key>p/1</Key><Size>  </Size></Contents></ListBucketResult>`), []string{""}, `objectstore: listed object has an invalid Size "  "`},
+		{"non-numeric Size", firstPage(`<ListBucketResult><Contents><Key>p/1</Key><Size>abc</Size></Contents></ListBucketResult>`), []string{""}, `objectstore: listed object has an invalid Size "abc"`},
+		{"empty Size on later page", laterPage(`<ListBucketResult><Contents><Key>p/2</Key><Size/></Contents></ListBucketResult>`), []string{"", "next"}, `objectstore: listed object has an invalid Size ""`},
+		{"empty IsTruncated", firstPage(root + `<IsTruncated></IsTruncated></ListBucketResult>`), []string{""}, `objectstore: invalid IsTruncated ""`},
+		{"invalid IsTruncated", firstPage(root + `<IsTruncated>maybe</IsTruncated></ListBucketResult>`), []string{""}, `objectstore: invalid IsTruncated "maybe"`},
+		{"empty IsTruncated on later page", laterPage(root + `<IsTruncated/></ListBucketResult>`), []string{"", "next"}, `objectstore: invalid IsTruncated ""`},
+		{"trailing text", firstPage(valid + `garbage`), []string{""}, "objectstore: unexpected content after the list response"},
+		{"second root", firstPage(valid + valid), []string{""}, "objectstore: unexpected content after the list response"},
+		{"trailing malformed element", firstPage(valid + `<broken`), []string{""}, "XML syntax error on line 1: unexpected EOF"},
+		{"trailing content on later page", laterPage(valid + valid), []string{"", "next"}, "objectstore: unexpected content after the list response"},
+		{"body over the limit", firstPage(valid + pad(maxListBodyBytes-len(valid)+1)), []string{""}, "objectstore: list response exceeds 16777216 bytes"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, tokens := listServer(t, prefix, tc.pages)
+			got, err := r.ListPrefix(t.Context(), prefix)
+			if got != nil || err == nil || err.Error() != tc.wantError {
+				t.Fatalf("ListPrefix = (%v, %v), want nil objects and error %q", got, err, tc.wantError)
+			}
+			if got := tokens(); !slices.Equal(got, tc.wantTokens) {
+				t.Fatalf("request tokens = %q, want %q", got, tc.wantTokens)
+			}
+			r, _ = listServer(t, prefix, tc.pages)
+			if err := r.DeletePrefix(t.Context(), prefix); err == nil || err.Error() != tc.wantError {
+				t.Fatalf("DeletePrefix error = %v, want %q", err, tc.wantError)
+			}
+		})
+	}
+}
+
+// TestListPrefixAcceptsValidDocumentsAtTheEdges checks the valid documents
+// next to the rejected ones: a zero Size, a body of exactly the limit,
+// trailing whitespace and comments, and an absent IsTruncated.
+func TestListPrefixAcceptsValidDocumentsAtTheEdges(t *testing.T) {
+	const prefix = "p/"
+	const valid = `<ListBucketResult><Contents><Key>p/1</Key><Size>0</Size></Contents></ListBucketResult>`
+	for name, body := range map[string]string{
+		"zero size":                valid,
+		"trailing whitespace":      valid + " \n\t\r\n",
+		"trailing comment":         valid + "\n<!-- done -->\n",
+		"body exactly at limit":    valid + strings.Repeat(" ", maxListBodyBytes-len(valid)),
+		"whitespace around values": `<ListBucketResult><Contents><Key>p/1</Key><Size> 0 </Size></Contents><IsTruncated> false </IsTruncated></ListBucketResult>`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, _ := listServer(t, prefix, map[string]listPage{"": {body: body}})
+			want := []Object{{Key: "p/1", Size: 0}}
+			if got, err := r.ListPrefix(t.Context(), prefix); err != nil || !slices.Equal(got, want) {
+				t.Fatalf("ListPrefix = (%v, %v), want (%v, nil)", got, err, want)
+			}
 		})
 	}
 }

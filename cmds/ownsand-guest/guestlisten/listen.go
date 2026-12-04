@@ -24,6 +24,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -60,6 +61,13 @@ var ErrAddressOccupied = errors.New("guestlisten: unix socket path is occupied b
 // The listener never unlinks the socket file of a live listener, so the
 // earlier listener keeps accepting connections. The message omits the path.
 var ErrAddressInUse = errors.New("guestlisten: unix socket path is served by a live listener")
+
+// ErrAddressReserved reports a unix listener path whose final element ends in
+// the reserved sidecar suffix ".lock". The listener keeps the start lock of
+// every unix path in the sidecar "<path>.lock" and never deletes it, so such a
+// path could collide with the sidecar of another listener. The message omits
+// the path.
+var ErrAddressReserved = errors.New("guestlisten: unix socket path ends in the reserved .lock suffix")
 
 // ErrProbeFailed reports that the listener could not tell whether the socket
 // file at its unix path is stale. It leaves the file in place. The message
@@ -106,11 +114,33 @@ func Parse(spec string) (Spec, error) {
 		if err != nil || address.Addr().Zone() != "" || !address.Addr().Unmap().IsLoopback() {
 			return Spec{}, errors.New("guestlisten: TCP test listener requires a loopback IP address and a numeric port")
 		}
-	case SchemeUnix, SchemeHvsock:
+	case SchemeUnix:
+		if hasReservedUnixSuffix(rest) {
+			return Spec{}, ErrAddressReserved
+		}
+	case SchemeHvsock:
 	default:
 		return Spec{}, fmt.Errorf("guestlisten: unknown scheme %q", scheme)
 	}
 	return s, nil
+}
+
+// hasReservedUnixSuffix reports whether the final path element of a unix
+// listener address ends in the sidecar suffix. The comparison ignores ASCII
+// letter case, because the file systems of macOS and Windows hosts fold case
+// and would map "g.LOCK" to the sidecar of "g". A Linux abstract address
+// (leading "@") has no filesystem entry and no sidecar, so it is never
+// reserved.
+func hasReservedUnixSuffix(address string) bool {
+	if runtime.GOOS == "linux" && strings.HasPrefix(address, "@") {
+		return false
+	}
+	// Both separators count on every platform: the Windows build uses
+	// backslashes, and a backslash is an ordinary character elsewhere, so
+	// the check errs towards rejecting.
+	element := address[strings.LastIndexAny(address, `/\`)+1:]
+	return len(element) >= len(unixLockSuffix) &&
+		strings.EqualFold(element[len(element)-len(unixLockSuffix):], unixLockSuffix)
 }
 
 // Listen opens the listener that spec names.
@@ -139,11 +169,80 @@ func Listen(spec string) (net.Listener, error) {
 		if err != nil {
 			return nil, bindError(err)
 		}
-		return l, nil
+		return unlinkingListener(l, s.Address, runtime.GOOS), nil
 	case SchemeTCP:
 		return net.Listen("tcp", s.Address)
 	}
 	return nil, fmt.Errorf("guestlisten: unknown scheme %q", s.Scheme)
+}
+
+// unlinkingListener returns the listener that Listen hands out for a bound
+// unix address. goos selects the platform; the parameter exists so that tests
+// cover both platform branches on any host.
+//
+// Workaround for the standard library: UnixListener.Close never unlinks a
+// path that starts with "@", because Go reads such a path as a Linux abstract
+// address. On macOS a relative address "@name" binds a literal socket file,
+// and Close would leave it behind. For that case only, the returned listener
+// removes the socket file that this listener bound. The wrapper does not apply
+// on Windows: the Go syscall package encodes a leading "@" as an abstract
+// (null-prefixed) address there too, so the bind creates no file named
+// "@name", and removing such a name could delete an unrelated entry. Remove
+// this wrapper when the standard library unlinks a literal "@" path on macOS.
+// Every other address keeps the listener of the standard library and its own
+// unlink.
+func unlinkingListener(l net.Listener, address, goos string) net.Listener {
+	unixListener, ok := l.(*net.UnixListener)
+	if !ok || goos != "darwin" || !strings.HasPrefix(address, "@") {
+		return l
+	}
+	// Record the identity of the bound entry, so that Close removes only
+	// that entry. When the lookup fails, Close leaves the path alone.
+	info, err := os.Lstat(address)
+	if err != nil || info.Mode().Type() != os.ModeSocket {
+		info = nil
+	}
+	return &literalAtListener{UnixListener: unixListener, path: address, bound: info, unlink: true}
+}
+
+// literalAtListener is a unix listener on a socket file whose relative path
+// starts with "@" on macOS (see unlinkingListener). It embeds the listener of the standard library, whose
+// Close skips the unlink for such a path.
+type literalAtListener struct {
+	*net.UnixListener
+	path string
+	// bound is the socket file that the bind created, or nil when its
+	// identity is unknown.
+	bound os.FileInfo
+
+	mu     sync.Mutex
+	unlink bool
+	done   bool
+}
+
+// SetUnlinkOnClose sets whether Close removes the socket file, like
+// UnixListener.SetUnlinkOnClose. The method of the embedded listener would
+// change a flag that Close ignores for a path with a leading "@".
+func (l *literalAtListener) SetUnlinkOnClose(unlink bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.unlink = unlink
+}
+
+// Close removes the socket file that this listener bound, then closes the
+// listener. Only the first call removes the file. It never removes an entry
+// that another process put in place of the bound socket file.
+func (l *literalAtListener) Close() error {
+	l.mu.Lock()
+	remove := l.unlink && !l.done && l.bound != nil
+	l.done = true
+	l.mu.Unlock()
+	if remove {
+		if current, err := os.Lstat(l.path); err == nil && os.SameFile(l.bound, current) {
+			_ = os.Remove(l.path)
+		}
+	}
+	return l.UnixListener.Close()
 }
 
 // prepareUnixAddress clears the filesystem path of a unix listener. It

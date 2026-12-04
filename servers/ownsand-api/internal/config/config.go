@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode"
 
 	pionstun "github.com/pion/stun/v3"
 
@@ -559,7 +560,15 @@ func validateR2Endpoint(value string) error {
 		return fmt.Errorf("%s must be an account endpoint without a query or fragment", EnvR2Endpoint)
 	}
 	// validateURL has already parsed value, so Parse cannot fail here.
-	if u, _ := url.Parse(value); u.Path != "" && u.Path != "/" {
+	u, _ := url.Parse(value)
+	// url.Parse decodes percent-escapes in a host, so a value such as
+	// "r2%C2%A0.example.test" keeps a Unicode space in Hostname. The request
+	// would then fail on every use, so reject the value at startup. The error
+	// omits the value because it can carry the configured host.
+	if strings.IndexFunc(u.Hostname(), func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+		return fmt.Errorf("%s must have a host name without whitespace or control characters", EnvR2Endpoint)
+	}
+	if u.Path != "" && u.Path != "/" {
 		return fmt.Errorf("%s must be an account endpoint without a path such as https://<account>.r2.cloudflarestorage.com", EnvR2Endpoint)
 	}
 	return nil
@@ -569,8 +578,10 @@ func validateR2Endpoint(value string) error {
 // WebRTC accepts and that names a host. A hostless or otherwise malformed URL
 // would be published to agents and make their peer connection setup fail.
 func validSTUNURL(u string) bool {
-	// Pion can treat a slash in an opaque STUN URL as part of the host.
-	if !strings.HasPrefix(u, "stun:") || strings.ContainsRune(u, '/') {
+	// Pion can treat a slash in an opaque STUN URL as part of the host. It also
+	// drops a fragment and ignores an empty query, so a URL with a '?' or '#'
+	// would pass parsing while the original string is still advertised to agents.
+	if !strings.HasPrefix(u, "stun:") || strings.ContainsAny(u, "/?#") {
 		return false
 	}
 	uri, err := pionstun.ParseURI(u)

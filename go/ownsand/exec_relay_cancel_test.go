@@ -34,9 +34,9 @@ func TestExecRelayDeliveryCancel(t *testing.T) {
 			cancelAfter int // Number of frames read before cancellation. Zero keeps the context live.
 			wantOutput  int
 		}{
-			{name: "cancel_second_stdout", cancelAfter: 3, wantOutput: 1},
-			{name: "cancel_exit", cancelAfter: 4, wantOutput: 2},
-			{name: "live", wantOutput: 2},
+			{name: "cancel_second_stdout", cancelAfter: 4, wantOutput: 2},
+			{name: "cancel_exit", cancelAfter: 5, wantOutput: 3},
+			{name: "live", wantOutput: 3},
 		} {
 			t.Run(method.name+"/"+tc.name, func(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
@@ -110,7 +110,8 @@ func TestExecRelayDeliveryCancel(t *testing.T) {
 				if !slices.Equal(requests, wantRequests) {
 					t.Errorf("requests = %v, want %v", requests, wantRequests)
 				}
-				wantOutput := []outputChunk{{ExecEventStdout, 0, "first"}, {ExecEventStdout, 5, "second"}}
+				// The relay stream orders events as accepted, started, output, result.
+				wantOutput := []outputChunk{{ExecEventStarted, 0, ""}, {ExecEventStdout, 0, "first"}, {ExecEventStdout, 5, "second"}}
 				if !slices.Equal(output, wantOutput[:tc.wantOutput]) {
 					t.Errorf("output = %v, want %v", output, wantOutput[:tc.wantOutput])
 				}
@@ -131,6 +132,7 @@ func execRelayResponseBody(t *testing.T, path string, cancelAfter int, cancel co
 	t.Helper()
 	events := []*ownsandv1.ExecEvent{
 		{Event: &ownsandv1.ExecEvent_Accepted{Accepted: &ownsandv1.RequestAccepted{}}},
+		{Event: &ownsandv1.ExecEvent_Started{Started: &ownsandv1.ExecStarted{}}},
 		{Event: &ownsandv1.ExecEvent_Stdout{Stdout: &ownsandv1.ExecOutput{Data: []byte("first")}}},
 		{Event: &ownsandv1.ExecEvent_Stdout{Stdout: &ownsandv1.ExecOutput{Offset: 5, Data: []byte("second")}}},
 		exitedEvent(0),

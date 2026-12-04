@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -394,7 +395,7 @@ func TestSyncFileSelectionAndIncrementalChanges(t *testing.T) {
 			t.Fatalf("%s left behind", leftover)
 		}
 	}
-	matches, _ := filepath.Glob(ds.GetWorkspacePath() + ".sandrun-sync-*")
+	matches := artifactsBeside(t, ds.GetWorkspacePath(), ".sandrun-sync-")
 	if len(matches) != 0 {
 		t.Fatalf("temporary files left: %v", matches)
 	}
@@ -529,6 +530,54 @@ func TestSyncUploadProgress(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("archive and deletion list", func(t *testing.T) {
+		// Track a second file, then change a.txt and delete b.txt in one sync so
+		// the sync uploads an archive plus a temporary .delete list. The list
+		// counts toward the byte totals but emits no Uploading event.
+		if err := os.WriteFile(filepath.Join(dir, "b.txt"), []byte("b"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		params.Progress = nil
+		if _, err := c.Sync(t.Context(), params); err != nil {
+			t.Fatal(err)
+		}
+		recorder.attempts, recorder.acknowledged = 0, nil
+		if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("changed"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(filepath.Join(dir, "b.txt")); err != nil {
+			t.Fatal(err)
+		}
+		var got []TransferProgress
+		params.Progress = func(p TransferProgress) { got = append(got, p) }
+		res, err := c.Sync(t.Context(), params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		acks := recorder.acknowledged
+		if recorder.attempts != 1 || len(acks) != 1 {
+			t.Fatalf("archive attempts = %d, acknowledged offsets = %v, want one archive chunk", recorder.attempts, acks)
+		}
+		archiveBytes := acks[0]
+		listBytes := int64(len(pathList([]string{"b.txt"}, false)))
+		total := archiveBytes + listBytes
+		if res.Uploaded != 1 || res.BytesSent != total {
+			t.Fatalf("sync = %+v, archive bytes = %d, list bytes = %d", res, archiveBytes, listBytes)
+		}
+		want := []TransferProgress{
+			{Phase: TransferPreparing},
+			{Phase: TransferUploading, BytesDone: archiveBytes},
+			{Phase: TransferApplying, BytesDone: total, BytesTotal: total},
+			{Phase: TransferDone, BytesDone: total, BytesTotal: total},
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("progress = %+v, want %+v", got, want)
+		}
+		if readGuest(t, ds, "a.txt") != "changed" {
+			t.Fatal("guest a.txt differs from the changed file")
+		}
+	})
 
 	var got []TransferProgress
 	params.Progress = func(p TransferProgress) { got = append(got, p) }
@@ -922,9 +971,22 @@ func TestSyncSkipsSubmodulesAndNeedsGit(t *testing.T) {
 	}
 }
 
-func TestSyncContextEndsDuringGit(t *testing.T) {
-	needPOSIX(t)
-	dir := newRepo(t, map[string]string{"tracked.txt": "tracked"}, nil, "")
+// gitShimSleep is how long the shimmed Git command would run if the context
+// did not stop it. The compliant fixture must return far sooner than this.
+const gitShimSleep = 30 * time.Second
+
+// gitShimStopLimit bounds how long Sync may take after the context ends. It
+// sits well above the longest context timeout used below and well below
+// gitShimSleep, so a slow CI host does not flake but natural completion fails.
+const gitShimStopLimit = 15 * time.Second
+
+// installGitShim puts a git shim first on PATH. The shim records a start marker
+// and then sleeps instead of running the Git command named by
+// SANDRUN_TEST_GIT_COMMAND. With SANDRUN_TEST_GIT_ORPHAN set, it runs the sleep
+// as a child that outlives the killed shell and keeps the stdout pipe open,
+// which models a command that stays alive after the context ends.
+func installGitShim(t *testing.T) {
+	t.Helper()
 	realGit, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
@@ -938,7 +1000,12 @@ matches() {
 }
 if matches "$@"; then
 	: > "$SANDRUN_TEST_GIT_STARTED"
-	exec sleep 30
+	if [ -n "$SANDRUN_TEST_GIT_ORPHAN" ]; then
+		sleep "$SANDRUN_TEST_GIT_SLEEP" &
+		wait
+		exit 0
+	fi
+	exec sleep "$SANDRUN_TEST_GIT_SLEEP"
 fi
 PATH="$SANDRUN_TEST_GIT_PATH" exec "$SANDRUN_TEST_REAL_GIT" "$@"
 `
@@ -949,6 +1016,64 @@ PATH="$SANDRUN_TEST_GIT_PATH" exec "$SANDRUN_TEST_REAL_GIT" "$@"
 	t.Setenv("SANDRUN_TEST_REAL_GIT", realGit)
 	t.Setenv("SANDRUN_TEST_GIT_PATH", path)
 	t.Setenv("PATH", shimDir+string(os.PathListSeparator)+path)
+}
+
+// syncFailer is the part of testing.TB that checkSyncEndedByContext reports
+// through, so a test can observe a detected failure without failing itself.
+type syncFailer interface {
+	Helper()
+	Fatalf(format string, args ...any)
+}
+
+// checkSyncEndedByContext reports a failure unless Sync stopped promptly with
+// the expected context error, before any guest operation, after the Git
+// command started.
+func checkSyncEndedByContext(tb syncFailer, srv *sandruntest.Server, started string, result *SyncResult, err, want error, elapsed, limit time.Duration) {
+	tb.Helper()
+	if _, statErr := os.Stat(started); statErr != nil {
+		tb.Fatalf("Git command did not signal before Sync returned %v: %v", err, statErr)
+	}
+	if elapsed >= limit {
+		tb.Fatalf("Sync took %v (limit %v): the Git subprocess was not stopped by the context", elapsed, limit)
+	}
+	if result != nil || !errors.Is(err, want) {
+		tb.Fatalf("Sync = (%+v, %v), want (nil, %v)", result, err, want)
+	}
+	if reads, execs, writes := srv.Calls(sandrunv1connect.DevSessionServiceReadDevSessionFileProcedure), srv.Calls(execProc), srv.Calls(writeProc); reads != 0 || execs != 0 || writes != 0 {
+		tb.Fatalf("Sync made %d manifest reads, %d execs and %d writes before returning", reads, execs, writes)
+	}
+}
+
+// recordingFailer captures Fatalf calls instead of failing the test.
+type recordingFailer struct{ failures []string }
+
+func (r *recordingFailer) Helper() {}
+
+func (r *recordingFailer) Fatalf(format string, args ...any) {
+	r.failures = append(r.failures, fmt.Sprintf(format, args...))
+}
+
+// cancelWhenStarted cancels ctx once the start marker exists.
+func cancelWhenStarted(ctx context.Context, cancel context.CancelFunc, started string) {
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if _, err := os.Stat(started); err == nil {
+				cancel()
+				return
+			}
+		}
+	}
+}
+
+func TestSyncContextEndsDuringGit(t *testing.T) {
+	needPOSIX(t)
+	dir := newRepo(t, map[string]string{"tracked.txt": "tracked"}, nil, "")
+	installGitShim(t)
 
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
@@ -960,6 +1085,7 @@ PATH="$SANDRUN_TEST_GIT_PATH" exec "$SANDRUN_TEST_REAL_GIT" "$@"
 	} {
 		t.Run(command, func(t *testing.T) {
 			t.Setenv("SANDRUN_TEST_GIT_COMMAND", command)
+			t.Setenv("SANDRUN_TEST_GIT_SLEEP", fmt.Sprint(int(gitShimSleep.Seconds())))
 			for _, reason := range []struct {
 				name    string
 				timeout time.Duration
@@ -974,35 +1100,55 @@ PATH="$SANDRUN_TEST_GIT_PATH" exec "$SANDRUN_TEST_REAL_GIT" "$@"
 					ctx, cancel := context.WithTimeout(t.Context(), reason.timeout)
 					defer cancel()
 					if reason.err == context.Canceled {
-						go func() {
-							ticker := time.NewTicker(5 * time.Millisecond)
-							defer ticker.Stop()
-							for {
-								select {
-								case <-ctx.Done():
-									return
-								case <-ticker.C:
-									if _, err := os.Stat(started); err == nil {
-										cancel()
-										return
-									}
-								}
-							}
-						}()
+						go cancelWhenStarted(ctx, cancel, started)
 					}
+					begin := time.Now()
 					result, err := c.Sync(ctx, params)
-					if _, statErr := os.Stat(started); statErr != nil {
-						t.Fatalf("Git command did not signal before Sync returned %v: %v", err, statErr)
-					}
-					if result != nil || !errors.Is(err, reason.err) {
-						t.Fatalf("Sync = (%+v, %v), want (nil, %v)", result, err, reason.err)
-					}
-					if reads, execs, writes := srv.Calls(sandrunv1connect.DevSessionServiceReadDevSessionFileProcedure), srv.Calls(execProc), srv.Calls(writeProc); reads != 0 || execs != 0 || writes != 0 {
-						t.Fatalf("Sync made %d manifest reads, %d execs and %d writes before returning", reads, execs, writes)
-					}
+					checkSyncEndedByContext(t, srv, started, result, err, reason.err, time.Since(begin), gitShimStopLimit)
 				})
 			}
 		})
+	}
+}
+
+// TestSyncContextEndsDuringGitDetectsLingeringCommand is the control for the
+// test above: a Git command that stays alive after cancellation must make the
+// same assertions fail.
+func TestSyncContextEndsDuringGitDetectsLingeringCommand(t *testing.T) {
+	needPOSIX(t)
+	dir := newRepo(t, map[string]string{"tracked.txt": "tracked"}, nil, "")
+	installGitShim(t)
+	c, srv, org := newTestClient(t, "")
+	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	params := SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: dir}
+
+	// The orphaned sleep holds the stdout pipe for 4s after the shell is
+	// killed, so Sync returns the context error only after that. The limit is
+	// below it, so slower hosts only make the detection more certain.
+	t.Setenv("SANDRUN_TEST_GIT_COMMAND", "rev-parse --is-inside-work-tree")
+	t.Setenv("SANDRUN_TEST_GIT_ORPHAN", "1")
+	t.Setenv("SANDRUN_TEST_GIT_SLEEP", "4")
+	started := filepath.Join(t.TempDir(), "started")
+	t.Setenv("SANDRUN_TEST_GIT_STARTED", started)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go cancelWhenStarted(ctx, cancel, started)
+	begin := time.Now()
+	result, err := c.Sync(ctx, params)
+	elapsed := time.Since(begin)
+
+	const limit = 2 * time.Second
+	var rec recordingFailer
+	checkSyncEndedByContext(&rec, srv, started, result, err, context.Canceled, elapsed, limit)
+	if len(rec.failures) != 1 || !strings.Contains(rec.failures[0], "not stopped by the context") {
+		t.Fatalf("lingering Git command (Sync = (%+v, %v) after %v) was not detected: %q", result, err, elapsed, rec.failures)
+	}
+
+	// The same helper accepts a prompt stop with the same inputs.
+	rec = recordingFailer{}
+	checkSyncEndedByContext(&rec, srv, started, nil, context.Canceled, context.Canceled, 100*time.Millisecond, limit)
+	if len(rec.failures) != 0 {
+		t.Fatalf("prompt stop rejected: %q", rec.failures)
 	}
 }
 
@@ -1872,6 +2018,36 @@ func TestSyncRetriesDeletionAfterManifestWriteFailure(t *testing.T) {
 	}
 }
 
+// artifactsIn lists the entries of the literal directory dir whose names start
+// with prefix, as paths under dir. Unlike filepath.Glob it never reads
+// metacharacters of dir (a temporary parent such as "work[1]") as a pattern,
+// and it fails the test on a read error other than a missing directory.
+func artifactsIn(t testing.TB, dir, prefix string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		t.Fatalf("list %q: %v", dir, err)
+	}
+	var matches []string
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), prefix) {
+			matches = append(matches, filepath.Join(dir, entry.Name()))
+		}
+	}
+	return matches
+}
+
+// artifactsBeside lists the siblings of path whose names are the base name of
+// path followed by suffixPrefix and anything else, such as the temporary files
+// that a sync leaves next to a workspace.
+func artifactsBeside(t testing.TB, path, suffixPrefix string) []string {
+	t.Helper()
+	return artifactsIn(t, filepath.Dir(path), filepath.Base(path)+suffixPrefix)
+}
+
 func checkPendingUpdates(t *testing.T, ws string, paths ...string) {
 	t.Helper()
 	got, err := os.ReadFile(ws + pendingUpdatesSuffix)
@@ -1985,12 +2161,15 @@ func TestSyncStopsBeforeApplyOnPendingUpdateError(t *testing.T) {
 				// Let the deletion list write succeed, then reject the pending list write.
 				srv.Fail(writeProc, nil, denied)
 			}
-			if tc.name == "write denied" {
-				params.Progress = func(p TransferProgress) {
-					if p.Phase == TransferUploading {
-						// The archive fits in one chunk. The pending update list is the next write.
-						srv.Fail(writeProc, denied)
-					}
+			uploading := false
+			params.Progress = func(p TransferProgress) {
+				if p.Phase != TransferUploading {
+					return
+				}
+				uploading = true
+				if tc.name == "write denied" {
+					// The archive fits in one chunk. The pending update list is the next write.
+					srv.Fail(writeProc, denied)
 				}
 			}
 			srv.BeforeExec = func(req *sandrunv1.ExecDevSessionRequest) {
@@ -2006,6 +2185,17 @@ func TestSyncStopsBeforeApplyOnPendingUpdateError(t *testing.T) {
 			res, err := c.sync(t.Context(), params, 512)
 			if res != nil || connect.CodeOf(err) != tc.code || !strings.Contains(err.Error(), "pending update") {
 				t.Fatalf("sync with pending update error = %+v, %v", res, err)
+			}
+			if tc.name == "oversized union" {
+				// The exact-size list (511 bytes plus the terminator) fits the 512-byte
+				// limit, so the read accepts it and sync reaches the archive upload.
+				// Only the union with the changed path is rejected, at write time.
+				if !uploading {
+					t.Error("sync rejected the exact-size pending list before the upload")
+				}
+				if !strings.Contains(err.Error(), "sync pending updates exceed the size limit of 512 bytes") {
+					t.Errorf("oversized union returned: %v", err)
+				}
 			}
 			if tc.name == "oversized list" && !strings.Contains(err.Error(), "sync pending updates exceed the size limit of 512 bytes") {
 				t.Errorf("oversized guest pending list returned: %v", err)
@@ -2052,6 +2242,37 @@ func TestSyncStopsBeforeApplyOnPendingUpdateError(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSyncAcceptsExactSizePendingListWithoutGrowth(t *testing.T) {
+	needPOSIX(t)
+	c, srv, org := newTestClient(t, "")
+	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	ws := ds.GetWorkspacePath()
+	dir := newRepo(t, map[string]string{"a.txt": "alpha"}, nil, "")
+	params := SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: dir}
+	if _, err := c.Sync(t.Context(), params); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("bravo"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// The list holds exactly 512 bytes and already names the changed path, so
+	// the union does not grow and sync must not rewrite or reject it.
+	// Split the second path into segments below the 255-byte file name limit.
+	other := strings.Join([]string{strings.Repeat("x", 100), strings.Repeat("y", 100), strings.Repeat("z", 100), strings.Repeat("w", 100), strings.Repeat("v", 101)}, "/")
+	list := pathList([]string{"a.txt", other}, false)
+	if len(list) != 512 {
+		t.Fatalf("pending list size = %d, want 512", len(list))
+	}
+	if err := os.WriteFile(ws+pendingUpdatesSuffix, list, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := c.sync(t.Context(), params, 512)
+	if err != nil || res.Uploaded != 1 || readGuest(t, ds, "a.txt") != "bravo" {
+		t.Fatalf("sync with exact-size pending list = %+v, %v", res, err)
+	}
+	checkPendingUpdates(t, ws)
 }
 
 func TestSyncWarnsWhenPendingUpdatesCannotBeRemoved(t *testing.T) {
@@ -2260,14 +2481,14 @@ func testSyncRetryFileToDirectory(t *testing.T, guestOS sandrunv1.GuestOs, forme
 					t.Fatalf("expected lock removal, stat returned %v", err)
 				}
 				checkPendingUpdates(t, ws, wantPending...)
-				matches, err := filepath.Glob(ws + ".sandrun-sync-*")
+				matches := artifactsBeside(t, ws, ".sandrun-sync-")
 				// A failed apply keeps the created-file record of the new files
 				// next to the pending list. Scenarios check it where they expect it.
 				matches = slices.DeleteFunc(matches, func(name string) bool {
 					return name == ws+pendingUpdatesSuffix || name == ws+createdFilesSuffix
 				})
-				if err != nil || len(matches) != 0 {
-					t.Fatalf("temporary files left: %v, glob error: %v", matches, err)
+				if len(matches) != 0 {
+					t.Fatalf("temporary files left: %v", matches)
 				}
 			}
 			if _, err := sync(); err != nil {
@@ -2467,7 +2688,7 @@ func TestSyncReplacesDirectoryWithFile(t *testing.T) {
 		if res.Uploaded != 1 || res.Deleted != 2 || readGuest(t, ds, "a") != "now a file" {
 			t.Fatalf("sync = %+v", res)
 		}
-		if matches, _ := filepath.Glob(ds.GetWorkspacePath() + ".sandrun-sync-*"); len(matches) != 0 {
+		if matches := artifactsBeside(t, ds.GetWorkspacePath(), ".sandrun-sync-"); len(matches) != 0 {
 			t.Fatalf("temporary files left: %v", matches)
 		}
 	}
@@ -3007,8 +3228,8 @@ func TestSyncCleanupAfterCallerCancellation(t *testing.T) {
 					t.Errorf("stat after cleanup of %q = %v, want not exist", path, err)
 				}
 			}
-			if paths, err := filepath.Glob(workspace + ".sandrun-sync-*"); err != nil || len(paths) != 0 {
-				t.Errorf("temporary sync files after cleanup = %v, %v", paths, err)
+			if paths := artifactsBeside(t, workspace, ".sandrun-sync-"); len(paths) != 0 {
+				t.Errorf("temporary sync files after cleanup = %v", paths)
 			}
 			c.devSessions = sandrunv1connect.NewDevSessionServiceClient(http.DefaultClient, srv.URL,
 				connect.WithInterceptors(&authInterceptor{client: c}))
@@ -3184,7 +3405,7 @@ func TestSyncCleanupWarnings(t *testing.T) {
 			ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
 			dir := newRepo(t, map[string]string{"a.txt": "a"}, nil, "")
 			var logs bytes.Buffer
-			c.logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			c.logger = slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 			srv.BeforeExec = func(req *sandrunv1.ExecDevSessionRequest) {
 				env := req.GetEnv()
 				if env[guestEnvWorkspace] != "" && env[guestEnvLock] == "" && scenario == "manifest write fails" {
@@ -3211,9 +3432,7 @@ func TestSyncCleanupWarnings(t *testing.T) {
 				if _, err := os.Stat(ws + manifestSuffix); !errors.Is(err, os.ErrNotExist) {
 					t.Errorf("manifest after failed write: %v", err)
 				}
-				if !strings.Contains(logs.String(), "sandrun sync clean-up failed") {
-					t.Error("missing deferred cleanup debug message")
-				}
+				assertCleanupExitLog(t, logs.String(), "sandrun sync clean-up failed")
 			} else {
 				if err != nil || res == nil || res.Uploaded != 1 {
 					t.Fatalf("sync = %+v, %v", res, err)
@@ -3745,10 +3964,10 @@ func TestDownloadFileAndDirectory(t *testing.T) {
 	if target, err := os.Readlink(filepath.Join(local, "result/current")); err != nil || target != "bin/app" {
 		t.Fatalf("downloaded link %q %v", target, err)
 	}
-	if matches, _ := filepath.Glob(ws + ".sandrun-download-*"); len(matches) != 0 {
+	if matches := artifactsBeside(t, ws, ".sandrun-download-"); len(matches) != 0 {
 		t.Fatalf("guest archive left: %v", matches)
 	}
-	if matches, _ := filepath.Glob(filepath.Join(local, ".sandrun-download-*")); len(matches) != 0 {
+	if matches := artifactsIn(t, local, ".sandrun-download-"); len(matches) != 0 {
 		t.Fatalf("local temporary files left: %v", matches)
 	}
 
@@ -3781,9 +4000,9 @@ func TestDownloadFileAndDirectory(t *testing.T) {
 				phases = append(phases, p.Phase)
 				if p.Phase == TransferDownloading && staged == "" {
 					// Remove the staged file after it receives data and before installation.
-					dirs, err := filepath.Glob(filepath.Join(parent, ".sandrun-download-*"))
-					if err != nil || len(dirs) != 1 {
-						t.Fatalf("staging directories = %v, %v", dirs, err)
+					dirs := artifactsIn(t, parent, ".sandrun-download-")
+					if len(dirs) != 1 {
+						t.Fatalf("staging directories = %v", dirs)
 					}
 					staged = filepath.Join(dirs[0], "result")
 					if err := os.Remove(staged); err != nil {
@@ -3890,8 +4109,8 @@ exit 7
 			if _, err := os.Stat(dest); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("failed download destination stat = %v", err)
 			}
-			if matches, err := filepath.Glob(ws + ".sandrun-download-*"); err != nil || len(matches) != 0 {
-				t.Fatalf("remaining guest archives = %v, %v", matches, err)
+			if matches := artifactsBeside(t, ws, ".sandrun-download-"); len(matches) != 0 {
+				t.Fatalf("remaining guest archives = %v", matches)
 			}
 		})
 	}
@@ -4027,9 +4246,14 @@ func TestDownloadBackupCleanup(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dest, oldDir, "old.txt"), []byte("old"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			var backups []string
+			// The cleanup lists the backup directories itself, so it restores their
+			// permissions even when the test fails before it records them.
 			t.Cleanup(func() {
-				for _, path := range append(backups, dest) {
+				paths := []string{dest}
+				for _, dir := range artifactsIn(t, parent, ".sandrun-old-") {
+					paths = append(paths, filepath.Join(dir, "previous"))
+				}
+				for _, path := range paths {
 					err := os.Chmod(filepath.Join(path, oldDir), 0o755)
 					if err != nil && !errors.Is(err, os.ErrNotExist) {
 						t.Error(err)
@@ -4048,11 +4272,8 @@ func TestDownloadBackupCleanup(t *testing.T) {
 					}
 				},
 			})
-			backupDirs, globErr := filepath.Glob(filepath.Join(parent, ".sandrun-old-*"))
-			if globErr != nil {
-				t.Fatal(globErr)
-			}
-			for _, dir := range backupDirs {
+			var backups []string
+			for _, dir := range artifactsIn(t, parent, ".sandrun-old-") {
 				backups = append(backups, filepath.Join(dir, "previous"))
 			}
 			if err != nil || res == nil || res.LocalPath != dest || !res.Directory ||
@@ -4876,3 +5097,212 @@ func TestGuestCommandsAndPaths(t *testing.T) {
 
 // Keep the fake import used when tests are filtered.
 var _ = sandruntest.DefaultAPIKey
+
+func TestSyncKeepsFilesBelowNewlySkippedDirectory(t *testing.T) {
+	needPOSIX(t)
+	c, srv, org := newTestClient(t, "")
+	ctx := context.Background()
+	dir := newRepo(t, map[string]string{
+		"sub/a.txt":       "a",
+		"sub/deep/c.txt":  "c",
+		"sub-other/b.txt": "b",
+		"keep.txt":        "keep",
+		"gone.txt":        "gone",
+	}, nil, "")
+	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	params := SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: dir}
+	if _, err := c.Sync(ctx, params); err != nil {
+		t.Fatal(err)
+	}
+
+	// Turn sub into an untracked nested repository that keeps its files.
+	git(t, dir, "rm", "-r", "-q", "--cached", "sub")
+	git(t, dir, "init", "-q", "--template=", "--object-format=sha1", filepath.Join(dir, "sub"))
+
+	// A sync that changes nothing else leaves the guest and manifest alone.
+	res, err := c.Sync(ctx, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Deleted != 0 || res.Uploaded != 0 || !slices.Equal(res.Submodules, []string{"sub"}) {
+		t.Fatalf("first sync after skipping = %+v", res)
+	}
+	if got := readGuest(t, ds, "sub/a.txt"); got != "a" {
+		t.Fatalf("sub/a.txt = %q", got)
+	}
+
+	// An unrelated change forces manifest publication.
+	if err := os.Remove(filepath.Join(dir, "gone.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, "sub-other", "b.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "keep.txt"), []byte("changed"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err = c.Sync(ctx, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The files outside the skipped subtree are deleted, including the one
+	// in the sibling directory with the common name prefix.
+	if res.Deleted != 2 || res.Uploaded != 1 {
+		t.Fatalf("second sync = %+v", res)
+	}
+	for _, rel := range []string{"sub/a.txt", "sub/deep/c.txt"} {
+		if _, err := os.Stat(filepath.Join(ds.GetWorkspacePath(), rel)); err != nil {
+			t.Fatalf("guest lost %s: %v", rel, err)
+		}
+	}
+	for _, rel := range []string{"gone.txt", "sub-other/b.txt"} {
+		if _, err := os.Stat(filepath.Join(ds.GetWorkspacePath(), rel)); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("guest kept %s: %v", rel, err)
+		}
+	}
+	m := guestManifest(t, ds)
+	for _, rel := range []string{"sub/a.txt", "sub/deep/c.txt", "keep.txt"} {
+		if _, ok := m.Files[rel]; !ok {
+			t.Fatalf("manifest lost %s: %v", rel, m.Files)
+		}
+	}
+	for _, rel := range []string{"gone.txt", "sub-other/b.txt"} {
+		if _, ok := m.Files[rel]; ok {
+			t.Fatalf("manifest kept %s", rel)
+		}
+	}
+}
+
+func TestPlanSyncBoundaryOfSkippedDirectory(t *testing.T) {
+	t.Parallel()
+	entry := manifestEntry{Mode: modeFile, Size: 1}
+	old := manifest{Files: map[string]manifestEntry{
+		"sub":             entry,
+		"sub/a.txt":       entry,
+		"sub-other/b.txt": entry,
+		"other.txt":       entry,
+	}}
+	plan, err := planSync(&localList{skipped: []string{"sub"}}, old, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"other.txt", "sub-other/b.txt"}; !slices.Equal(plan.deleted, want) {
+		t.Fatalf("deleted = %v, want %v", plan.deleted, want)
+	}
+	if len(plan.kept) != 2 || plan.kept["sub/a.txt"] != entry || plan.kept["sub"] != entry {
+		t.Fatalf("kept = %v", plan.kept)
+	}
+	// The candidate manifest carries the entries and counts them in the size check.
+	next, body, err := candidateManifest(&localList{skipped: []string{"sub"}}, plan.kept, 1<<20)
+	if err != nil || len(next.Files) != 2 {
+		t.Fatalf("candidate = %v, %v", next.Files, err)
+	}
+	if _, _, err := candidateManifest(&localList{}, plan.kept, int64(len(body))-1); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("size check: %v", err)
+	}
+}
+
+// TestArtifactsInLiteralDirectory checks that the artifact listing finds
+// leftovers under a parent whose name holds glob metacharacters, where a
+// filepath.Glob pattern built from the same path matches nothing.
+func TestArtifactsInLiteralDirectory(t *testing.T) {
+	t.Parallel()
+	parent := filepath.Join(t.TempDir(), "work[1]")
+	if err := os.Mkdir(parent, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ws := filepath.Join(parent, "ws")
+	leftovers := []string{
+		ws + ".sandrun-sync-pending",
+		filepath.Join(parent, ".sandrun-download-abc"),
+		filepath.Join(parent, ".sandrun-old-xyz"),
+	}
+	for _, path := range append([]string{ws + ".other"}, leftovers...) {
+		if err := os.Mkdir(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if globbed, err := filepath.Glob(ws + ".sandrun-sync-*"); err != nil || len(globbed) != 0 {
+		t.Fatalf("glob with a bracketed parent = %v, %v, want no match", globbed, err)
+	}
+	for _, tc := range []struct {
+		name string
+		got  []string
+		want string
+	}{
+		{name: "beside", got: artifactsBeside(t, ws, ".sandrun-sync-"), want: leftovers[0]},
+		{name: "download", got: artifactsIn(t, parent, ".sandrun-download-"), want: leftovers[1]},
+		{name: "old", got: artifactsIn(t, parent, ".sandrun-old-"), want: leftovers[2]},
+	} {
+		if !slices.Equal(tc.got, []string{tc.want}) {
+			t.Errorf("%s artifacts = %v, want [%s]", tc.name, tc.got, tc.want)
+		}
+	}
+	if got := artifactsIn(t, filepath.Join(parent, "missing"), "x"); len(got) != 0 {
+		t.Errorf("artifacts in a missing directory = %v", got)
+	}
+}
+
+// errCountingContext reports a caller error from Err once it has been called
+// more than liveCalls times. It makes the caller's cancellation or deadline
+// land after a chosen number of context checks, without timing.
+type errCountingContext struct {
+	context.Context
+	liveCalls int
+	err       error
+	calls     int
+}
+
+func (c *errCountingContext) Err() error {
+	c.calls++
+	if c.calls > c.liveCalls {
+		return c.err
+	}
+	return nil
+}
+
+func TestListLocalFilesCallerContextWinsOverFileError(t *testing.T) {
+	dir := newRepo(t, map[string]string{"tracked.txt": "tracked"}, nil, "")
+
+	// A closed root makes every lookup fail with a local filesystem error.
+	closedRoot := func(t *testing.T) *os.Root {
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := root.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return root
+	}
+
+	// Count the context checks up to the file's lookup. A tracked file that
+	// is missing on disk is skipped without reading it, so a scan of it makes
+	// exactly those checks, the last at the top of the file's iteration.
+	if err := os.Remove(filepath.Join(dir, "tracked.txt")); err != nil {
+		t.Fatal(err)
+	}
+	counting := &errCountingContext{Context: t.Context(), liveCalls: 1 << 30}
+	if list, err := listLocalFiles(counting, openTestSyncRoot(t, dir)); err != nil || len(list.files) != 0 {
+		t.Fatalf("scan with a missing file = (%+v, %v), want no files", list, err)
+	}
+	liveCalls := counting.calls
+
+	t.Run("live context keeps the file error", func(t *testing.T) {
+		_, err := listLocalFiles(t.Context(), closedRoot(t))
+		if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("listLocalFiles error = %v, want the filesystem error", err)
+		}
+	})
+
+	for _, want := range []error{context.Canceled, context.DeadlineExceeded} {
+		t.Run(want.Error(), func(t *testing.T) {
+			ctx := &errCountingContext{Context: t.Context(), liveCalls: liveCalls, err: want}
+			list, err := listLocalFiles(ctx, closedRoot(t))
+			if list != nil || err != want {
+				t.Fatalf("listLocalFiles = (%+v, %v), want (nil, %v)", list, err, want)
+			}
+		})
+	}
+}

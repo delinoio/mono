@@ -75,6 +75,25 @@ func setRowExpiry(t *testing.T, database *db.DB, offset time.Duration) {
 	}
 }
 
+// waitHeldBounded waits for the first acquisition of l with its own deadline,
+// independent of the worker context, and fails with a startup diagnostic when
+// the worker exits early or no acquisition is confirmed in time.
+func waitHeldBounded(t *testing.T, l *Lease, workerDone <-chan struct{}) {
+	t.Helper()
+	waitCtx, cancelWait := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelWait()
+	result := make(chan error, 1)
+	go func() { result <- l.Wait(waitCtx) }()
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatalf("the lease was not acquired at startup: %v", err)
+		}
+	case <-workerDone:
+		t.Fatal("the lease worker exited before the first acquisition")
+	}
+}
+
 func eventually(t *testing.T, what string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
@@ -756,25 +775,63 @@ func TestLeaseRenewalExtendsOwnership(t *testing.T) {
 	a := &Lease{DB: database, InstanceID: "a", DeadlineNow: clock.Now,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), OnLose: func() { lost.Add(1) },
 		renewEvery: 20 * time.Millisecond, poll: 5 * time.Millisecond}
+
+	// The renewal loop is sequential, so a gated call holds every later one.
+	// Call 1 is the acquisition and passes through. Call 2 samples the clock
+	// before the first advance and is held until after it, so it cannot
+	// extend the expiry. Call 3 samples the advanced clock and is held before
+	// it applies, so the test advances the clock again only after the
+	// confirmed expiry has moved.
 	var calls atomic.Int32
+	started2, release2 := make(chan struct{}), make(chan struct{})
+	started3, release3 := make(chan struct{}), make(chan struct{})
+	var once2, once3 sync.Once
+	open2 := func() { once2.Do(func() { close(release2) }) }
+	open3 := func() { once3.Do(func() { close(release3) }) }
+	gate := func(ctx context.Context, started chan<- struct{}, release <-chan struct{}) {
+		close(started)
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+	}
 	a.Renew = func(ctx context.Context, tryAcquire RenewFunc) (bool, error) {
-		calls.Add(1)
+		switch calls.Add(1) {
+		case 2:
+			gate(ctx, started2, release2)
+		case 3:
+			gate(ctx, started3, release3)
+		}
 		return tryAcquire(ctx)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); a.Run(ctx) }()
-	t.Cleanup(func() { cancel(); <-done })
-	if err := a.Wait(ctx); err != nil {
-		t.Fatal(err)
-	}
+	t.Cleanup(func() { cancel(); open2(); open3(); <-done })
+	waitHeldBounded(t, a, done)
+	_, originalExpiry, _ := a.snapshot()
 
-	// Two more calls start after the clock moves; the first of them has
-	// been applied when the second starts.
+	waitFor := func(ch <-chan struct{}, what string) {
+		t.Helper()
+		select {
+		case <-ch:
+		case <-done:
+			t.Fatalf("the lease worker exited while waiting for %s", what)
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for %s", what)
+		}
+	}
+	waitFor(started2, "the renewal that sampled the original clock")
 	clock.Advance(20 * time.Second)
-	n := calls.Load()
-	eventually(t, "two renewals", func() bool { return calls.Load() >= n+2 })
-	// Past the first deadline (30 s after the acquisition).
+	open2()
+	waitFor(started3, "the renewal that sampled the advanced clock")
+	open3()
+	eventually(t, "the confirmed expiry to move past the original deadline", func() bool {
+		_, expireAt, held := a.snapshot()
+		return held && expireAt.After(originalExpiry)
+	})
+	// Past the first deadline (30 s after the acquisition), which only a
+	// confirmed renewal can survive.
 	clock.Advance(15 * time.Second)
 	time.Sleep(50 * time.Millisecond)
 	if !a.Held() || lost.Load() != 0 {
@@ -897,15 +954,17 @@ func TestLeaseReleaseDrain(t *testing.T) {
 	done := make(chan struct{})
 	go func() { defer close(done); a.Run(ctx) }()
 	t.Cleanup(func() { cancel(); <-done })
-	if err := a.Wait(ctx); err != nil {
-		t.Fatal(err)
-	}
+	waitHeldBounded(t, a, done)
 	if held, err := b.TryAcquire(context.Background()); err != nil || held {
 		t.Fatalf("the other instance took a valid lease: %v %v", held, err)
 	}
 	// The drain ends the context of Run, which releases the lease.
 	cancel()
-	<-done
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the drain did not finish: the lease worker did not return after its context ended")
+	}
 	if a.Held() || lost.Load() != 1 {
 		t.Fatalf("held %v, OnLose ran %d times after the drain", a.Held(), lost.Load())
 	}

@@ -266,6 +266,115 @@ func TestCleanupSetupFilesParentDeadline(t *testing.T) {
 	})
 }
 
+// lateGuest wraps the fake guest so that the call that matches stall takes
+// delay on the clock before it answers, like a guest result that arrives after
+// the deadline. The delay ignores the context on purpose.
+func lateGuest(g *fakeGuest, stall string, delay time.Duration, cancel context.CancelFunc) guestExec {
+	return func(ctx context.Context, command []string) (int64, error) {
+		code, err := g.run(ctx, command)
+		if strings.Contains(g.calls[len(g.calls)-1], stall) {
+			if cancel != nil {
+				cancel()
+			} else {
+				time.Sleep(delay)
+			}
+		}
+		return code, err
+	}
+}
+
+// A guest answer that arrives after the deadline is no confirmation, even when
+// it reports that the file is absent.
+func TestCleanupSetupFilesLateAbsence(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		stall   string
+		files   []string
+		parent  time.Duration
+		cancel  bool
+		want    []string
+		notWant string
+		wantIs  []error
+	}{
+		{
+			name: "script probe after the cleanup deadline", stall: "probe " + cleanupScript, files: nil,
+			want:    []string{"wait for the setup script to delete itself", cleanupScript, "no confirmation within 1m0s", "after the deadline"},
+			notWant: "the build ended",
+			wantIs:  []error{ErrSetupCleanup, context.DeadlineExceeded},
+		},
+		{
+			name: "answer probe after the cleanup deadline", stall: "probe " + cleanupAnswer1, files: nil,
+			want:    []string{"remove the answer file", cleanupAnswer1, "no confirmation within 1m0s", "after the deadline"},
+			notWant: "the build ended",
+			wantIs:  []error{ErrSetupCleanup, context.DeadlineExceeded},
+		},
+		{
+			name: "final probe after the cleanup deadline", stall: "probe " + cleanupAnswer1, files: []string{cleanupAnswer1},
+			want:    []string{"remove the answer file", cleanupAnswer1, "no confirmation within 1m0s", "after the deadline"},
+			notWant: "the build ended",
+			wantIs:  []error{ErrSetupCleanup, context.DeadlineExceeded},
+		},
+		{
+			name: "delete after the cleanup deadline", stall: "delete " + cleanupAnswer1, files: []string{cleanupAnswer1},
+			want:    []string{"remove the answer file", cleanupAnswer1, "no confirmation within 1m0s", "after the deadline"},
+			notWant: "the build ended",
+			wantIs:  []error{ErrSetupCleanup, context.DeadlineExceeded},
+		},
+		{
+			name: "script probe after an earlier parent deadline", stall: "probe " + cleanupScript, parent: 5 * time.Second,
+			want:    []string{"wait for the setup script to delete itself", cleanupScript, "the build ended", "after the deadline"},
+			notWant: "no confirmation within",
+			wantIs:  []error{ErrSetupCleanup, context.DeadlineExceeded},
+		},
+		{
+			name: "script probe after the parent canceled", stall: "probe " + cleanupScript, cancel: true,
+			want:    []string{"wait for the setup script to delete itself", cleanupScript, "the build ended", "after the deadline"},
+			notWant: "no confirmation within",
+			wantIs:  []error{ErrSetupCleanup, context.Canceled},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				g := newFakeGuest(tc.files...)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				if tc.parent > 0 {
+					var c context.CancelFunc
+					ctx, c = context.WithTimeout(ctx, tc.parent)
+					defer c()
+				}
+				delay := 2 * time.Minute
+				if tc.parent > 0 {
+					delay = tc.parent + time.Second
+				}
+				var cancelParent context.CancelFunc
+				if tc.cancel {
+					cancelParent = cancel
+				}
+				run := lateGuest(g, tc.stall, delay, cancelParent)
+				err := cleanupSetupFiles(ctx, discardLogger(), run, windowsSetupCleanupTargets, time.Minute, setupCleanupPoll)
+				if err == nil {
+					t.Fatal("cleanup accepted a late result")
+				}
+				for _, want := range tc.wantIs {
+					if !errors.Is(err, want) {
+						t.Errorf("error %v does not wrap %v", err, want)
+					}
+				}
+				for _, want := range tc.want {
+					if !strings.Contains(err.Error(), want) {
+						t.Errorf("error %q lacks %q", err, want)
+					}
+				}
+				if strings.Contains(err.Error(), tc.notWant) {
+					t.Errorf("error %q contains %q", err, tc.notWant)
+				}
+			})
+		})
+	}
+}
+
 func TestSetupProbeCommands(t *testing.T) {
 	t.Parallel()
 	if got := setupProbeCommand(`C:\x\a.cmd`)[2]; got != `if exist C:\x\a.cmd (exit /b 10) else (exit /b 0)` {

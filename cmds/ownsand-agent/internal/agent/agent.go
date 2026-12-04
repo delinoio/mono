@@ -98,15 +98,29 @@ type Agent struct {
 	// the device removal (see stopStatusWriter). It is acquired before mu.
 	statusMu      sync.Mutex
 	statusStopped bool
+	// statusInterval overrides statusRenewInterval; tests set it.
+	statusInterval time.Duration
 	// statusWriteHook, when set by a test, runs inside writeStatus after
 	// statusMu is taken and before the file is written.
 	statusWriteHook func()
+	// statusDrainHook, when set by a test, runs in stopStatusWriter before
+	// it takes statusMu, so a test knows that the removal reached the drain.
+	statusDrainHook func()
+	// installerDrainHook, when set by a test, runs in removeDevice right
+	// before it waits for an admitted installation to finish.
+	installerDrainHook func()
 	// exports tracks the snapshot exports that the device removal drains
 	// before the local wipe.
 	exports exportTracker
+	// commandWorkers counts the command goroutines that dispatch started. Run
+	// waits for them before it returns, so no worker writes the state
+	// directory after Run returned.
+	commandWorkers sync.WaitGroup
 	// beforeSnapshotPublishHook, when set by a test, runs in importSnapshot
 	// after the content was written and before the ready entry is published.
 	beforeSnapshotPublishHook func()
+	// channelAttempt, when set by a test, replaces runChannel in channelLoop.
+	channelAttempt func(context.Context) (time.Duration, error)
 }
 
 // New builds the agent and reconciles its local state.
@@ -242,6 +256,10 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 	defer func() {
 		cancel()
+		// dispatch runs only in channelLoop, which has returned or returns
+		// before this defer runs, so every Add precedes this Wait. Every
+		// worker ends with ctx, which was canceled above.
+		a.commandWorkers.Wait()
 		wg.Wait()
 	}()
 	chCtx, chCancel := context.WithCancel(ctx)
@@ -283,8 +301,23 @@ func (a *Agent) shutdown() {
 // attempts.
 func (a *Agent) channelLoop(ctx context.Context) {
 	b := backoff.Backoff{Min: a.opts.BackoffMin, Max: a.opts.BackoffMax}
+	attempt := a.channelAttempt
+	if attempt == nil {
+		attempt = a.runChannel
+	}
 	for {
-		uptime, err := a.runChannel(ctx)
+		// Check before every attempt: backoff.Sleep picks randomly between a
+		// ready timer and a canceled context, so it can return nil after
+		// cancellation, and an attempt starts with a state read that
+		// shutdown would then wait for.
+		select {
+		case <-a.removal:
+			return
+		case <-ctx.Done():
+			return
+		default:
+		}
+		uptime, err := attempt(ctx)
 		select {
 		case <-a.removal:
 			return

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -176,6 +177,10 @@ func TestLateAuthorizeRelaySuccessIsDiscarded(t *testing.T) {
 			c.timing.recoveryWindow = time.Second
 			c.p2p.settingEngine = loopbackSettingEngine
 			s := cp.handle(t, c)
+			// Release the gate on every exit path so a t.Fatal before the in-line
+			// release cannot leave the Exec goroutine parked in the log handler.
+			release := sync.OnceFunc(func() { close(gate.release) })
+			defer release()
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			done := make(chan error, 1)
@@ -193,7 +198,7 @@ func TestLateAuthorizeRelaySuccessIsDiscarded(t *testing.T) {
 			} else {
 				time.Sleep(c.timing.recoveryWindow + 20*time.Millisecond)
 			}
-			close(gate.release)
+			release()
 			select {
 			case execErr := <-done:
 				if tc.cancelCaller {
@@ -243,6 +248,10 @@ func TestLateAuthorizeRelaySuccessPreservesPreviousGrant(t *testing.T) {
 	priorErr := errors.New("previous retryable failure")
 	rec := newRecovery(c.timing.recoveryWindow)
 	rec.fail(priorErr)
+	// Release the gate on every exit path so a t.Fatal before the in-line
+	// release cannot leave the authorize goroutine parked in the log handler.
+	release := sync.OnceFunc(func() { close(gate.release) })
+	defer release()
 	done := make(chan error, 1)
 	go func() { done <- grant.authorize(context.Background(), rec) }()
 	select {
@@ -260,7 +269,7 @@ func TestLateAuthorizeRelaySuccessPreservesPreviousGrant(t *testing.T) {
 		t.Fatal("attempt timer canceled before the recovery window reached zero")
 	default:
 	}
-	close(gate.release)
+	release()
 	if err := <-done; err != priorErr {
 		t.Fatalf("authorize error = %v, want prior failure %v", err, priorErr)
 	}
@@ -287,6 +296,10 @@ func TestTimelyAuthorizeRelaySuccessStillStartsExec(t *testing.T) {
 	c.timing.recoveryWindow = 5 * time.Second
 	c.logger = slog.New(gate)
 	s := cp.handle(t, c)
+	// Release the gate on every exit path so a t.Fatal before the in-line
+	// release cannot leave the Exec goroutine parked in the log handler.
+	release := sync.OnceFunc(func() { close(gate.release) })
+	defer release()
 	done := make(chan error, 1)
 	go func() {
 		_, err := s.Exec(context.Background(), ExecParams{Command: []string{"run"}})
@@ -297,7 +310,7 @@ func TestTimelyAuthorizeRelaySuccessStillStartsExec(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("AuthorizeRelay success was not logged")
 	}
-	close(gate.release)
+	release()
 	if err := <-done; err != nil {
 		t.Fatalf("timely Exec failed: %v", err)
 	}
@@ -311,17 +324,71 @@ func TestTimelyAuthorizeRelaySuccessStillStartsExec(t *testing.T) {
 
 func checkLines(t *testing.T, res *ExecResult, r *recorder, n int) {
 	t.Helper()
+	if err := verifyLines(res, r, n); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// verifyLines returns the first violated expectation of a completed
+// numbered-lines exec: the exit result, the stdout and stderr bytes, a single
+// started event, and that started precedes every stdout, stderr and
+// output_truncated event (the documented event order). It returns an error
+// instead of failing a test so that TestVerifyLinesStartedOrder can exercise
+// the rejection path.
+func verifyLines(res *ExecResult, r *recorder, n int) error {
 	if res.Kind != ExecResultExited || res.ExitCode == nil || *res.ExitCode != 3 {
-		t.Fatalf("result %+v", res)
+		return fmt.Errorf("result %+v", res)
 	}
 	if got := r.stdout.String(); got != expectedLines(n) {
-		t.Fatalf("stdout %q", got)
+		return fmt.Errorf("stdout %q", got)
 	}
 	if r.stderr.String() != "done\n" {
-		t.Fatalf("stderr %q", r.stderr.String())
+		return fmt.Errorf("stderr %q", r.stderr.String())
 	}
 	if r.count(ExecEventStarted) != 1 {
-		t.Fatalf("%d started events", r.count(ExecEventStarted))
+		return fmt.Errorf("%d started events", r.count(ExecEventStarted))
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	started := false
+	for i, k := range r.kinds {
+		switch k {
+		case ExecEventStarted:
+			started = true
+		case ExecEventStdout, ExecEventStderr, ExecEventOutputTruncated:
+			if !started {
+				return fmt.Errorf("event %d (kind %v) arrived before started; kinds %v", i, k, r.kinds)
+			}
+		}
+	}
+	return nil
+}
+
+func TestVerifyLinesStartedOrder(t *testing.T) {
+	t.Parallel()
+	code := int64(3)
+	res := &ExecResult{Kind: ExecResultExited, ExitCode: &code}
+	build := func(kinds ...ExecEventKind) *recorder {
+		r := &recorder{}
+		r.stdout.WriteString(expectedLines(1))
+		r.stderr.WriteString("done\n")
+		r.kinds = kinds
+		return r
+	}
+	accepted := build(ExecEventStarted, ExecEventStdout, ExecEventStderr)
+	// The count check needs exactly one started event; keep it satisfied in
+	// both recordings so that only the ordering differs.
+	if err := verifyLines(res, accepted, 1); err != nil {
+		t.Fatalf("started before output rejected: %v", err)
+	}
+	for _, kinds := range [][]ExecEventKind{
+		{ExecEventStdout, ExecEventStarted, ExecEventStderr},
+		{ExecEventStderr, ExecEventStarted},
+		{ExecEventOutputTruncated, ExecEventStarted},
+	} {
+		if err := verifyLines(res, build(kinds...), 1); err == nil {
+			t.Fatalf("output before started accepted: %v", kinds)
+		}
 	}
 }
 
@@ -1690,22 +1757,50 @@ func TestElevenOperationsRecoverAtOnce(t *testing.T) {
 	t.Parallel()
 	cp := newFakeCP(t)
 	cp.agent.run = lineRun(4, 10*time.Millisecond)
+	const operations = 11
+	// Overlap barrier: the first `operations` AttachExec calls block until all of
+	// them are in flight at once, so a client that serializes recovery cannot
+	// release the barrier. relayScript runs outside the fake control plane lock,
+	// so blocking here is safe. A bounded timeout records a failure instead of
+	// hanging the test.
+	var (
+		attachArrivals atomic.Int32
+		barrierTimeout atomic.Bool
+		barrierOnce    sync.Once
+		barrierOpen    = make(chan struct{})
+	)
 	cp.relayScript = func(method string, n int) relayAction {
-		if method == "Exec" {
+		switch method {
+		case "Exec":
 			return relayAction{abortAfter: 1}
+		case "AttachExec":
+			if attachArrivals.Add(1) > operations {
+				return relayAction{}
+			}
+			if attachArrivals.Load() >= operations {
+				barrierOnce.Do(func() { close(barrierOpen) })
+			}
+			if barrierTimeout.Load() {
+				return relayAction{}
+			}
+			select {
+			case <-barrierOpen:
+			case <-time.After(7 * time.Second):
+				barrierTimeout.Store(true)
+			}
 		}
 		return relayAction{}
 	}
 	s := cp.handle(t, cp.client(t, TransportRelay))
 	var wg sync.WaitGroup
-	errs := make(chan error, 11)
-	for range 11 {
+	errs := make(chan error, operations)
+	for range operations {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			r := &recorder{}
 			res, err := s.Exec(context.Background(), ExecParams{Command: []string{"run"}, OnEvent: r.on})
-			if err == nil && (res.ExitCode == nil || r.stdout.String() != expectedLines(4)) {
+			if err == nil && (res.ExitCode == nil || *res.ExitCode != 3 || r.stdout.String() != expectedLines(4)) {
 				err = fmt.Errorf("result %+v %q", res, r.stdout.String())
 			}
 			errs <- err
@@ -1713,6 +1808,9 @@ func TestElevenOperationsRecoverAtOnce(t *testing.T) {
 	}
 	wg.Wait()
 	close(errs)
+	if barrierTimeout.Load() {
+		t.Errorf("recovery attempts did not overlap: only %d of %d AttachExec calls were in flight together", attachArrivals.Load(), operations)
+	}
 	for err := range errs {
 		if err != nil {
 			t.Error(err)
@@ -1785,6 +1883,28 @@ func TestGrantLifetimeUsesExpiresInNotCallerClock(t *testing.T) {
 	}
 	res, r := runExec(t, s)
 	checkLines(t, res, r, 4)
+	// The fake accepts renewals, so the output alone cannot show reuse. The
+	// script ends the stream after each output event, so the exec must
+	// continue through AttachExec calls. Those calls reuse the exec's one
+	// grant: the only authorizations are the standalone grant above and the
+	// exec's first grant, and neither replaces another grant.
+	if n := cp.relayCount("AttachExec"); n < 3 {
+		t.Fatalf("AttachExec called %d times, want at least 3 routine continuations", n)
+	}
+	auths := cp.authRequests()
+	if len(auths) != 2 {
+		t.Fatalf("%d AuthorizeRelay requests, want 2 (standalone grant and one exec grant)", len(auths))
+	}
+	for i, a := range auths {
+		if a.ReplacesGrantId != nil {
+			t.Fatalf("AuthorizeRelay request %d replaces grant %q, want a reused grant", i, *a.ReplacesGrantId)
+		}
+	}
+	cp.mu.Lock()
+	defer cp.mu.Unlock()
+	if len(cp.grants) != 2 {
+		t.Fatalf("fake issued %d grants, want 2", len(cp.grants))
+	}
 }
 
 // TestInvalidFrameFailsItsStream checks that a frame that does not follow
@@ -1948,6 +2068,9 @@ func TestBlockedStreamDoesNotBlockOtherStreams(t *testing.T) {
 	// stream queue holds.
 	cp.agent.execChunk = 4
 	const lines = 100
+	// The stream queue holds 64 frames and the blocked callback holds one
+	// more, so a 66th frame cannot be queued.
+	const overrunFrames = 66
 	cp.agent.run = lineRun(lines, 0)
 	want := []byte("file contents")
 	cp.agent.setFile("/f", want)
@@ -1960,8 +2083,17 @@ func TestBlockedStreamDoesNotBlockOtherStreams(t *testing.T) {
 	res, err := s.Exec(ctx, ExecParams{Command: []string{"run"}, OnEvent: func(ev ExecEvent) error {
 		if ev.Kind == ExecEventStdout {
 			once.Do(func() {
-				// Let the agent fill the exec's queue before the read.
-				time.Sleep(100 * time.Millisecond)
+				// Wait until the agent has sent more frames than the
+				// stream queue holds, so the receiver must fail this
+				// stream while the read waits.
+				deadline := time.Now().Add(10 * time.Second)
+				for cp.agent.stdoutFrames.Load() < overrunFrames && time.Now().Before(deadline) {
+					time.Sleep(time.Millisecond)
+				}
+				if got := cp.agent.stdoutFrames.Load(); got < overrunFrames {
+					readErr = fmt.Errorf("agent sent %d stdout frames, want at least %d to overrun the stream queue", got, overrunFrames)
+					return
+				}
 				rctx, rcancel := context.WithTimeout(ctx, 5*time.Second)
 				defer rcancel()
 				got, err := s.ReadFileBytes(rctx, "/f")
@@ -1985,6 +2117,32 @@ func TestBlockedStreamDoesNotBlockOtherStreams(t *testing.T) {
 	}
 	if cp.openSessionCount() != 1 {
 		t.Fatalf("%d sessions, want 1", cp.openSessionCount())
+	}
+	// The overrun failed the stream, so the exec must have continued on a
+	// new stream from offsets it had already delivered.
+	execs := cp.agent.execRequests()
+	cp.mu.Lock()
+	attaches := append([]*ownsandv1.AttachExecRequest(nil), cp.p2pAttaches...)
+	cp.mu.Unlock()
+	if len(execs) != 1 || len(attaches) == 0 {
+		t.Fatalf("recorded %d Exec and %d AttachExec requests, want 1 and at least 1 (the stream was not overrun)", len(execs), len(attaches))
+	}
+	total := int64(len(expectedLines(lines)))
+	for i, req := range attaches {
+		off := req.GetStdoutOffset()
+		if req.GetExecId() != execs[0].GetExecId() || req.GetStderrOffset() != 0 {
+			t.Fatalf("AttachExec %d: exec ID %q and stderr offset %d, want %q and 0", i+1, req.GetExecId(), req.GetStderrOffset(), execs[0].GetExecId())
+		}
+		// Offsets are the ends of delivered chunks; the first one is past the
+		// event that blocked the callback. A chunk is shorter than execChunk
+		// when the stream caught up with the command output, so the chunk
+		// size does not give the boundaries: use the events the agent sent.
+		if !cp.agent.isStdoutEnd(off) || off <= 0 || off >= total || (i == 0 && off < int64(cp.agent.execChunk)) {
+			t.Fatalf("AttachExec %d: stdout offset %d, want a delivered chunk boundary in (0, %d)", i+1, off, total)
+		}
+		if i > 0 && off < attaches[i-1].GetStdoutOffset() {
+			t.Fatalf("AttachExec %d: stdout offset %d went back from %d", i+1, off, attaches[i-1].GetStdoutOffset())
+		}
 	}
 }
 
@@ -2091,13 +2249,14 @@ func recoveryDeadlineClient(t *testing.T, cp *fakeCP, window time.Duration) *Cli
 	return c
 }
 
-// heldDurations returns how long each held relay stream stayed open. It
-// waits briefly for the fake to see the cancellation of every held stream
-// that began, because the server handler ends after the client call returns.
+// heldDurations returns how long each held relay stream that began stayed
+// open, in start order. It waits briefly for the fake to see the cancellation
+// of every held stream, because the server handler ends after the client call
+// returns. A stream that still has not ended is measured up to now.
 func (cp *fakeCP) heldDurations() []time.Duration {
 	for range 100 {
 		cp.mu.Lock()
-		done := len(cp.heldEnds) >= len(cp.heldStarts)
+		done := cp.held.outstanding() == 0
 		cp.mu.Unlock()
 		if done {
 			break
@@ -2106,11 +2265,58 @@ func (cp *fakeCP) heldDurations() []time.Duration {
 	}
 	cp.mu.Lock()
 	defer cp.mu.Unlock()
-	var d []time.Duration
-	for i := range min(len(cp.heldStarts), len(cp.heldEnds)) {
-		d = append(d, cp.heldEnds[i].Sub(cp.heldStarts[i]))
+	return cp.held.durations(time.Now())
+}
+
+func TestHeldRecorderCompletedStream(t *testing.T) {
+	t.Parallel()
+	base := time.Unix(1000, 0)
+	var h heldRecorder
+	id := h.begin(base)
+	h.finish(id, base.Add(3*time.Second))
+	if got := h.outstanding(); got != 0 {
+		t.Fatalf("outstanding = %d, want 0", got)
 	}
-	return d
+	got := h.durations(base.Add(time.Hour))
+	if len(got) != 1 || got[0] != 3*time.Second {
+		t.Fatalf("durations = %v, want [3s]", got)
+	}
+}
+
+func TestHeldRecorderOutstandingStreamIsReported(t *testing.T) {
+	t.Parallel()
+	base := time.Unix(1000, 0)
+	var h heldRecorder
+	first := h.begin(base)
+	h.finish(first, base.Add(2*time.Second))
+	h.begin(base.Add(5 * time.Second))
+	if got := h.outstanding(); got != 1 {
+		t.Fatalf("outstanding = %d, want 1", got)
+	}
+	got := h.durations(base.Add(9 * time.Second))
+	want := []time.Duration{2 * time.Second, 4 * time.Second}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("durations = %v, want %v", got, want)
+	}
+}
+
+func TestHeldRecorderOutOfOrderCompletion(t *testing.T) {
+	t.Parallel()
+	base := time.Unix(1000, 0)
+	var h heldRecorder
+	first := h.begin(base)
+	second := h.begin(base.Add(1 * time.Second))
+	// The second stream ends before the first.
+	h.finish(second, base.Add(2*time.Second))
+	if got := h.outstanding(); got != 1 {
+		t.Fatalf("outstanding = %d, want 1", got)
+	}
+	h.finish(first, base.Add(10*time.Second))
+	got := h.durations(base.Add(time.Hour))
+	want := []time.Duration{10 * time.Second, 1 * time.Second}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("durations = %v, want %v (each from its own start and end)", got, want)
+	}
 }
 
 func TestExecContinuationNotAcceptedEndsAtRecoveryDeadline(t *testing.T) {
@@ -2385,9 +2591,14 @@ func TestDeadlineStatusEndsExecAndReadAtOnceOnP2P(t *testing.T) {
 
 // TestDeadlineStatusNearCallerDeadlineIsTheCallerDeadline checks the race
 // rule: a deadline_exceeded status that arrives within the skew of the
-// caller's own deadline is the caller's deadline, so the caller's context
-// error is authoritative. The skew is far larger than the caller's timeout,
-// so the order does not depend on the speed of the machine.
+// caller's own deadline, while the caller's context still reports no error,
+// is the caller's deadline, so the caller's context error is authoritative.
+// The test keeps the caller's context live until the SDK waits for it in the
+// classifier, so a status that arrived after the caller's context ended (the
+// SDK then returns the context error before it looks at the status) fails the
+// test as well: the wait is never reached. It then ends the context and
+// checks the error. The skew is far larger than the caller's deadline
+// distance, so the order does not depend on the speed of the machine.
 func TestDeadlineStatusNearCallerDeadlineIsTheCallerDeadline(t *testing.T) {
 	t.Parallel()
 	for name, tt := range deadlineOperations(t) {
@@ -2395,8 +2606,10 @@ func TestDeadlineStatusNearCallerDeadlineIsTheCallerDeadline(t *testing.T) {
 			cp := newFakeCP(t)
 			cp.agent.run = lineRun(3, 0)
 			cp.agent.setFile("/f", []byte("data"))
+			var statusSent atomic.Bool
 			cp.relayScript = func(method string, _ int) relayAction {
 				if method == tt.method {
+					statusSent.Store(true)
 					return relayAction{err: deadlineStatus()}
 				}
 				return relayAction{}
@@ -2404,9 +2617,42 @@ func TestDeadlineStatusNearCallerDeadlineIsTheCallerDeadline(t *testing.T) {
 			c := cp.client(t, TransportRelay)
 			c.timing.callerDeadlineSkew = 30 * time.Second
 			s := cp.handle(t, c)
-			ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-			defer cancel()
-			err := tt.run(ctx, s)
+
+			// The deadline is within the skew, and nothing ends the context
+			// until the test expires it.
+			ctx := &setupDeadlineContext{
+				manualDeadlineCtx: newManualDeadlineCtx(t.Context()),
+				deadline:          time.Now().Add(20 * time.Second),
+				waiting:           make(chan struct{}),
+			}
+			defer ctx.cancel()
+			ctx.armed.Store(true)
+			result := make(chan error, 1)
+			go func() { result <- tt.run(ctx, s) }()
+
+			watchdog := time.NewTimer(10 * time.Second)
+			defer watchdog.Stop()
+			select {
+			case <-ctx.waiting:
+			case err := <-result:
+				t.Fatalf("the operation returned before it waited for the caller's deadline: %v", err)
+			case <-watchdog.C:
+				t.Fatal("the SDK did not wait for the caller's deadline: the status did not arrive while the caller's context was live")
+			}
+			if err := ctx.Err(); err != nil {
+				t.Fatalf("the caller's context ended before the wait was observed: %v", err)
+			}
+			if !statusSent.Load() {
+				t.Fatal("the SDK waited for the caller's deadline before the server status")
+			}
+			ctx.expire()
+
+			var err error
+			select {
+			case err = <-result:
+			case <-time.After(20 * time.Second):
+				t.Fatal("the operation did not return after the caller's context ended")
+			}
 			if !errors.Is(err, context.DeadlineExceeded) {
 				t.Fatalf("want the caller's deadline error, got %v", err)
 			}
@@ -2435,6 +2681,24 @@ func retireInstalledSession(s *Sandbox) func() {
 	}
 }
 
+// retireServedExecSession retires the session that the handle uses after the
+// client handled the started event of the attempt, which marks the attempt
+// as served. A fixed sleep cannot prove that: a completed send does not show
+// that the client received the event. started comes from tapStartedEvent.
+func retireServedExecSession(t *testing.T, s *Sandbox, started <-chan struct{}) func() {
+	sess := s.installedSession()
+	return func() {
+		select {
+		case <-started:
+		case <-time.After(10 * time.Second):
+			t.Error("the client did not receive the started event before the timeout")
+		}
+		if sess != nil {
+			sess.end(&errSessionRetired{})
+		}
+	}
+}
+
 // TestExecQuietSessionRetirementsDoNotHitFailureCap checks that a silent exec
 // outlives more session retirements than the failure cap of 5 allows when the
 // agent served the continuation of every retired session: a retirement is not
@@ -2452,9 +2716,13 @@ func TestExecQuietSessionRetirementsDoNotHitFailureCap(t *testing.T) {
 		e.finish(exitedEvent(3))
 	}
 	s := cp.handle(t, cp.client(t, TransportAuto))
-	retire := retireInstalledSession(s)
 	cp.p2pScript = func(n int) p2pAction {
 		if n <= quietRotations {
+			// Delay the client's handling of the started event, so that a
+			// retirement that only sleeps would end the session before the
+			// client received the event and count an unserved retirement as
+			// a failure.
+			retire := retireServedExecSession(t, s, tapStartedEvent(t, s, 60*time.Millisecond))
 			return p2pAction{afterStarted: retire}
 		}
 		if n == quietRotations+1 {
@@ -2504,5 +2772,65 @@ func TestExecRepeatedUnservedSessionRetirementsHitFailureCap(t *testing.T) {
 	}
 	if got := s.Transport(); got != p2pTransport {
 		t.Fatalf("transport %v, want peer-to-peer", got)
+	}
+}
+
+func TestFakeGrantReplayKeepsExpiry(t *testing.T) {
+	t.Parallel()
+	cp := newFakeCP(t)
+	base := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
+	var mu sync.Mutex
+	now := base
+	cp.now = func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return now
+	}
+	advance := func(d time.Duration) {
+		mu.Lock()
+		defer mu.Unlock()
+		now = now.Add(d)
+	}
+	dp := &fakeDataPath{cp: cp}
+	authorize := func(authID string) *ownsandv1.AuthorizeRelayResponse {
+		t.Helper()
+		resp, err := dp.AuthorizeRelay(context.Background(), connect.NewRequest(&ownsandv1.AuthorizeRelayRequest{
+			AuthorizationId: authID,
+			OperationKind:   ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_EXEC,
+			OperationId:     mustID(t),
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.Msg
+	}
+	first := authorize("auth-a")
+	if got := first.GetExpiresIn().AsDuration(); got != cp.expiresIn {
+		t.Fatalf("new grant ExpiresIn = %v, want %v", got, cp.expiresIn)
+	}
+	if got, want := first.GetExpireTime().AsTime(), base.Add(cp.expiresIn); !got.Equal(want) {
+		t.Fatalf("new grant ExpireTime = %v, want %v", got, want)
+	}
+	advance(10 * time.Second)
+	replay := authorize("auth-a")
+	if replay.GetGrantId() != first.GetGrantId() {
+		t.Fatalf("replay GrantId = %q, want %q", replay.GetGrantId(), first.GetGrantId())
+	}
+	if !replay.GetExpireTime().AsTime().Equal(first.GetExpireTime().AsTime()) {
+		t.Fatalf("replay ExpireTime = %v, want the first %v", replay.GetExpireTime().AsTime(), first.GetExpireTime().AsTime())
+	}
+	if got, want := replay.GetExpiresIn().AsDuration(), cp.expiresIn-10*time.Second; got != want {
+		t.Fatalf("replay ExpiresIn = %v, want %v", got, want)
+	}
+	other := authorize("auth-b")
+	if other.GetGrantId() == first.GetGrantId() {
+		t.Fatal("a new authorization must get a new grant")
+	}
+	if got := other.GetExpiresIn().AsDuration(); got != cp.expiresIn {
+		t.Fatalf("new grant after the advance ExpiresIn = %v, want the full %v", got, cp.expiresIn)
+	}
+	advance(time.Hour)
+	if got := authorize("auth-a").GetExpiresIn().AsDuration(); got != 0 {
+		t.Fatalf("expired replay ExpiresIn = %v, want 0", got)
 	}
 }

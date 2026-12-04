@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"net/http"
@@ -730,6 +731,99 @@ func TestDeleteRunnerSecondaryRateLimitBody(t *testing.T) {
 	}
 }
 
+// deadlineOnDelete is an http.RoundTripper that gives each DELETE request a
+// deadline of its own, which covers the response body read, and leaves every
+// other request without one. The deadline ends a derived context, so the
+// context of the caller stays active, like with http.Client.Timeout.
+type deadlineOnDelete struct {
+	base    http.RoundTripper
+	timeout time.Duration
+}
+
+func (d deadlineOnDelete) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Method != http.MethodDelete {
+		return d.base.RoundTrip(req)
+	}
+	ctx, cancel := context.WithTimeout(req.Context(), d.timeout)
+	resp, err := d.base.RoundTrip(req.WithContext(ctx))
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	resp.Body = cancelOnClose{ReadCloser: resp.Body, cancel: cancel}
+	return resp, nil
+}
+
+type cancelOnClose struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (c cancelOnClose) Close() error {
+	defer c.cancel()
+	return c.ReadCloser.Close()
+}
+
+func TestDeleteRunnerUnreadableForbiddenBody(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		// stall holds the body open until the HTTP deadline instead of cutting it short.
+		stall bool
+	}{
+		{name: "stalled body", stall: true},
+		{name: "truncated body"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := githubfake.New(nil)
+			t.Cleanup(fake.Server.Close)
+			fake.AddInstallation(1, "acme", "Organization")
+			release := make(chan struct{})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodDelete {
+					fake.Server.Config.Handler.ServeHTTP(w, r)
+					return
+				}
+				w.Header().Set("X-RateLimit-Remaining", "10")
+				w.Header().Set("Content-Length", "1024")
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = fmt.Fprint(w, `{"message":"`)
+				if tc.stall {
+					w.(http.Flusher).Flush()
+					select {
+					case <-r.Context().Done():
+					case <-release:
+					}
+				}
+			}))
+			t.Cleanup(server.Close)
+			t.Cleanup(func() { close(release) })
+			cfg := fake.Config()
+			cfg.APIOrigin = server.URL
+			// The HTTP deadline is shorter than the test context, which stays active.
+			// It covers only the DELETE request. A client-wide http.Client.Timeout
+			// also bound the installation token request, which a loaded CI runner
+			// can delay beyond a short deadline before the stalled body is reached.
+			httpClient := &http.Client{Transport: deadlineOnDelete{base: http.DefaultTransport, timeout: 300 * time.Millisecond}}
+			c := githubapi.New(cfg, httpClient, slog.New(slog.DiscardHandler), nil)
+			ctx := t.Context()
+			err := c.DeleteRunner(ctx, 1, "acme", 42)
+			if ctx.Err() != nil {
+				t.Fatal("the parent context ended; the test needs an active parent")
+			}
+			if got := githubapi.RunnerDeletionStatus(err); got != http.StatusForbidden {
+				t.Fatalf("runner deletion status = %d (%v), want 403", got, err)
+			}
+			if githubapi.IsRateLimited(err) {
+				t.Error("an unreadable body must not be reported as a rate limit")
+			}
+			if !githubapi.IsUnclassifiedForbidden(err) {
+				t.Error("an unreadable 403 body was not marked as unclassified")
+			}
+		})
+	}
+}
+
 func TestFakeDeleteRunnerOrganization(t *testing.T) {
 	c, f, _ := newClient(t)
 	const ownerID, otherID = 1, 2
@@ -949,8 +1043,30 @@ func TestListDeliveries(t *testing.T) {
 	if list[0].ID < list[1].ID {
 		t.Fatal("not newest first")
 	}
-	if err := c.Redeliver(context.Background(), list[0].ID); err != nil {
+	requested := list[0]
+	if err := c.Redeliver(context.Background(), requested.ID); err != nil {
 		t.Fatal(err)
+	}
+	// The fake answers 202 and sends the redelivery in a goroutine after the
+	// response. Wait for that attempt to be recorded, so it cannot outlive the
+	// test and the cleanup that closes the server.
+	redelivered := func() bool {
+		for _, d := range f.Deliveries() {
+			if d.Redelivery && d.GUID == requested.GUID {
+				if d.StatusCode != http.StatusNotFound {
+					t.Fatalf("redelivery of %s answered %d, want 404 from the /nowhere target", d.GUID, d.StatusCode)
+				}
+				return true
+			}
+		}
+		return false
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for !redelivered() {
+		if time.Now().After(deadline) {
+			t.Fatalf("no completed redelivery of delivery %d (%s) within 10s", requested.ID, requested.GUID)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 	if err := c.Redeliver(context.Background(), 1); githubapi.StatusOf(err) != 404 {
 		t.Fatalf("unknown delivery: %v", err)
@@ -1009,6 +1125,15 @@ func TestListDeliveriesPagination(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
+			// The canceled case owns its deadline: if the caller's cancellation never
+			// reaches the server request, this timer releases the handler and the
+			// bounded client context ends the call, so the subtest fails instead of
+			// hanging until the package timeout.
+			const cancelDeadline = 5 * time.Second
+			release := make(chan struct{})
+			timer := time.AfterFunc(cancelDeadline, func() { close(release) })
+			defer timer.Stop()
+			handlerSawCancel := make(chan struct{})
 			var calls atomic.Int32
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				page := calls.Add(1)
@@ -1057,7 +1182,12 @@ func TestListDeliveriesPagination(t *testing.T) {
 						return
 					case "canceled":
 						cancel()
-						<-r.Context().Done()
+						select {
+						case <-r.Context().Done():
+							close(handlerSawCancel)
+						case <-release:
+							t.Errorf("handler did not see the caller's cancellation within %v", cancelDeadline)
+						}
 						return
 					}
 				}
@@ -1072,7 +1202,14 @@ func TestListDeliveriesPagination(t *testing.T) {
 			cfg := f.Config()
 			cfg.APIOrigin = upstream.URL
 			c := githubapi.New(cfg, upstream.Client(), slog.New(slog.DiscardHandler), nil)
-			list, err := c.ListDeliveries(ctx, since)
+			callCtx := ctx
+			if tt.name == "canceled" {
+				// Outlast the handler deadline so the handler reports first.
+				var stop context.CancelFunc
+				callCtx, stop = context.WithTimeout(ctx, cancelDeadline+2*time.Second)
+				defer stop()
+			}
+			list, err := c.ListDeliveries(callCtx, since)
 
 			switch tt.name {
 			case "cycle":
@@ -1086,6 +1223,15 @@ func TestListDeliveriesPagination(t *testing.T) {
 			case "canceled":
 				if !errors.Is(err, context.Canceled) {
 					t.Errorf("cancellation error = %v", err)
+				}
+				// The client returns as soon as it sees the cancellation, which can be
+				// before the server goroutine observes its request context closing
+				// (observed on Windows runners), so wait for the handler instead of
+				// sampling its state.
+				select {
+				case <-handlerSawCancel:
+				case <-release:
+					// The handler already reported the missed cancellation.
 				}
 			default:
 				if err != nil {
@@ -1107,4 +1253,61 @@ func TestListDeliveriesPagination(t *testing.T) {
 	if calls := foreignCalls.Load(); calls != 0 {
 		t.Errorf("foreign origin received %d requests", calls)
 	}
+}
+
+// blockingBodyTransport answers 200 at once and then serves a partial JSON
+// body that blocks until the request context ends, like a stalled response.
+type blockingBodyTransport struct{}
+
+func (blockingBodyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{},
+		Body:       &blockingBody{ctx: req.Context(), data: []byte(`{"id":1,"account":{"login":"ac`)},
+		Request:    req,
+	}, nil
+}
+
+type blockingBody struct {
+	ctx  context.Context
+	data []byte
+}
+
+func (b *blockingBody) Read(p []byte) (int, error) {
+	if len(b.data) > 0 {
+		n := copy(p, b.data)
+		b.data = b.data[n:]
+		return n, nil
+	}
+	<-b.ctx.Done()
+	return 0, b.ctx.Err()
+}
+
+func (*blockingBody) Close() error { return nil }
+
+func TestResponseBodyReadReturnsContextError(t *testing.T) {
+	_, f, _ := newClient(t)
+	c := githubapi.New(f.Config(), &http.Client{Transport: blockingBodyTransport{}}, slog.New(slog.DiscardHandler), nil)
+	t.Run("canceled", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		time.AfterFunc(20*time.Millisecond, cancel)
+		state, err := c.InstallationState(ctx, 1)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("error = %v, want context.Canceled", err)
+		}
+		if state != (githubapi.InstallationState{}) {
+			t.Fatalf("partial page returned: %+v", state)
+		}
+	})
+	t.Run("deadline", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		defer cancel()
+		state, err := c.InstallationState(ctx, 1)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("error = %v, want context.DeadlineExceeded", err)
+		}
+		if state != (githubapi.InstallationState{}) {
+			t.Fatalf("partial page returned: %+v", state)
+		}
+	})
 }

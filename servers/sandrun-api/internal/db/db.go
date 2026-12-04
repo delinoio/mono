@@ -28,12 +28,16 @@ package db
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"embed"
 	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -70,6 +74,10 @@ var (
 	errPlanetScaleDirectTransactionPooler = errors.New("DIRECT_DATABASE_URL requires a session-preserving PostgreSQL endpoint (use the PlanetScale direct primary endpoint on port 5432)")
 )
 
+// errInvalidHealthCheckPeriod is a fixed message, because the parsed duration
+// and the URL that carried it must not reach the logs.
+var errInvalidHealthCheckPeriod = errors.New("DATABASE_URL pool_health_check_period must be greater than zero")
+
 // DB is the Postgres pool of the control plane.
 type DB struct {
 	// Pool serves requests and background work. Its URL can point to a
@@ -79,6 +87,17 @@ type DB struct {
 	// endpoint. When it is nil, the session connections use the Pool
 	// configuration.
 	direct *pgx.ConnConfig
+	// dials aborts connection attempts that are still in progress when the
+	// pool closes. It is nil for a DB that is not built by OpenWithDirect.
+	dials *dialTracker
+	// session is the untracked connection configuration of the pool
+	// endpoint, used when direct is nil. ConnectSession connections outlive
+	// the pool handshake tracking and belong to their caller.
+	session *pgx.ConnConfig
+	// wrapMigrationConnector, when set, wraps the connector of the migration
+	// connections. Tests use it to inject driver failures; it is nil in
+	// production.
+	wrapMigrationConnector func(driver.Connector) driver.Connector
 }
 
 // Open connects to Postgres and checks the connection. Session advisory locks
@@ -92,11 +111,19 @@ func Open(ctx context.Context, url string) (*DB, error) {
 // uses url. Migrations and the dedicated connections of ConnectSession use
 // directURL when it is not empty, so url can point to a transaction pooler
 // such as PgBouncer. An empty directURL uses url for them too.
+//
+// A pool_health_check_period in url that is zero or negative is rejected,
+// because pgxpool panics in a background goroutine when it starts the health
+// check with such a period. The option has no effect on the connection of
+// directURL, which opens no pool.
 func OpenWithDirect(ctx context.Context, url, directURL string) (*DB, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		// The parser error can contain secrets from the connection string.
 		return nil, errors.New("parse database url: invalid connection string")
+	}
+	if cfg.HealthCheckPeriod <= 0 {
+		return nil, errInvalidHealthCheckPeriod
 	}
 	var direct *pgx.ConnConfig
 	if directURL != "" {
@@ -115,19 +142,22 @@ func OpenWithDirect(ctx context.Context, url, directURL string) (*DB, error) {
 		// transactions, even when startup migrations are disabled.
 		return nil, errPlanetScaleTransactionPooler
 	}
+	session := cfg.ConnConfig.Copy()
+	dials := trackPoolDials(cfg)
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
+		dials.abort()
 		return nil, fmt.Errorf("open database: %w", err)
 	}
+	d := &DB{Pool: pool, direct: direct, dials: dials, session: session}
 	if err := pool.Ping(ctx); err != nil {
-		pool.Close()
+		d.Close()
 		return nil, fmt.Errorf("ping database: %w", err)
 	}
-	d := &DB{Pool: pool, direct: direct}
 	if direct != nil {
 		conn, err := d.ConnectSession(ctx)
 		if err != nil {
-			pool.Close()
+			d.Close()
 			return nil, fmt.Errorf("ping direct database: %w", err)
 		}
 		_ = conn.Close(ctx)
@@ -160,6 +190,9 @@ func (d *DB) sessionConfig() *pgx.ConnConfig {
 	if d.direct != nil {
 		return d.direct
 	}
+	if d.session != nil {
+		return d.session
+	}
 	return d.Pool.Config().ConnConfig
 }
 
@@ -170,8 +203,112 @@ func (d *DB) ConnectSession(ctx context.Context) (*pgx.Conn, error) {
 	return pgx.ConnectConfig(ctx, d.sessionConfig())
 }
 
-// Close closes the pool.
-func (d *DB) Close() { d.Pool.Close() }
+// Close closes the pool. It aborts connection attempts that are still in
+// progress, such as the initial preconnects of a positive pool minimum, so a
+// stalled database endpoint cannot delay Close until the connect timeout.
+func (d *DB) Close() {
+	d.dials.abort()
+	d.Pool.Close()
+}
+
+// dialTracker tracks the connections of a pool that have not finished their
+// PostgreSQL handshake. pgxpool.Close waits for constructors that still run,
+// and pgxpool starts its initial preconnects (pool_min_conns and
+// pool_min_idle_conns) with a context that the caller cannot cancel, so a
+// stalled endpoint would hold Close for the connect timeout. abort closes
+// those connections and refuses new dials; established connections are not
+// touched, so graceful shutdown of in-use connections is unchanged.
+type dialTracker struct {
+	mu      sync.Mutex
+	aborted bool
+	pending map[*trackedConn]struct{}
+}
+
+var errDialAborted = errors.New("database pool closed while connecting")
+
+// trackPoolDials wraps the dial function and the AfterConnect hook of cfg.
+func trackPoolDials(cfg *pgxpool.Config) *dialTracker {
+	t := &dialTracker{pending: make(map[*trackedConn]struct{})}
+	dial := cfg.ConnConfig.DialFunc
+	if dial == nil {
+		dial = (&net.Dialer{}).DialContext
+	}
+	cfg.ConnConfig.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		t.mu.Lock()
+		aborted := t.aborted
+		t.mu.Unlock()
+		if aborted {
+			return nil, errDialAborted
+		}
+		conn, err := dial(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		tc := &trackedConn{Conn: conn, tracker: t}
+		t.mu.Lock()
+		if t.aborted {
+			t.mu.Unlock()
+			_ = conn.Close()
+			return nil, errDialAborted
+		}
+		t.pending[tc] = struct{}{}
+		t.mu.Unlock()
+		return tc, nil
+	}
+	afterConnect := cfg.AfterConnect
+	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+		// The handshake is complete: the connection is no longer aborted.
+		var raw net.Conn = conn.PgConn().Conn()
+		for {
+			if tc, ok := raw.(*trackedConn); ok {
+				t.settle(tc)
+				break
+			}
+			inner, ok := raw.(interface{ NetConn() net.Conn })
+			if !ok {
+				break
+			}
+			raw = inner.NetConn()
+		}
+		if afterConnect != nil {
+			return afterConnect(ctx, conn)
+		}
+		return nil
+	}
+	return t
+}
+
+func (t *dialTracker) settle(tc *trackedConn) {
+	t.mu.Lock()
+	delete(t.pending, tc)
+	t.mu.Unlock()
+}
+
+// abort closes the connections that are still connecting and makes later
+// dials fail. It is safe to call more than once and on a nil tracker.
+func (t *dialTracker) abort() {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	t.aborted = true
+	pending := t.pending
+	t.pending = make(map[*trackedConn]struct{})
+	t.mu.Unlock()
+	for tc := range pending {
+		_ = tc.Conn.Close()
+	}
+}
+
+type trackedConn struct {
+	net.Conn
+	tracker *dialTracker
+}
+
+func (c *trackedConn) Close() error {
+	c.tracker.settle(c)
+	return c.Conn.Close()
+}
 
 // Querier is implemented by the pool and by transactions.
 type Querier interface {
@@ -183,19 +320,25 @@ type Querier interface {
 // InTx runs fn in a read-committed transaction and commits it when fn
 // returns nil.
 func (d *DB) InTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
-	return InTxWithContexts(ctx, ctx, func(ctx context.Context) (pgx.Tx, error) {
+	return inTx(ctx, ctx, func(ctx context.Context) (pgx.Tx, error) {
 		return d.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
-	}, fn)
+	}, poolXIDStatus(d.Pool), fn)
 }
 
 // InTxWithContexts begins a transaction under beginCtx and ends it under
 // endCtx. The callback chooses the context for each statement.
 func InTxWithContexts(beginCtx, endCtx context.Context, begin func(context.Context) (pgx.Tx, error), fn func(pgx.Tx) error) error {
+	return inTx(beginCtx, endCtx, begin, nil, fn)
+}
+
+// inTx is InTxWithContexts with the function that settles an uncertain COMMIT
+// (see AfterCommit); nil leaves such an outcome unknown.
+func inTx(beginCtx, endCtx context.Context, begin func(context.Context) (pgx.Tx, error), status xidStatusFunc, fn func(pgx.Tx) error) error {
 	raw, err := begin(beginCtx)
 	if err != nil {
 		return err
 	}
-	tx := &commitTx{Tx: raw}
+	tx := &commitTx{Tx: raw, status: status}
 	defer func() { _ = tx.Rollback(endCtx) }()
 	if err := fn(tx); err != nil {
 		return err
@@ -254,7 +397,11 @@ func (d *DB) migrate(ctx context.Context, logger *slog.Logger, maxVersion int64,
 	// time zone does not change the sessions that serve requests. They use
 	// the session endpoint, because goose holds a session advisory lock.
 	connConfig := migrationConnConfig(d.sessionConfig())
-	sqlDB := stdlib.OpenDB(*connConfig)
+	connector := driver.Connector(stdlib.GetConnector(*connConfig))
+	if d.wrapMigrationConnector != nil {
+		connector = d.wrapMigrationConnector(connector)
+	}
+	sqlDB := sql.OpenDB(connector)
 	defer func() { _ = sqlDB.Close() }()
 
 	locker, err := lock.NewPostgresSessionLocker(lock.WithLockID(migrationLockID))
@@ -272,31 +419,31 @@ func (d *DB) migrate(ctx context.Context, logger *slog.Logger, maxVersion int64,
 		}
 		locker = watchTransactionLocker{SessionLocker: locker, store: store, logger: logger, quiesced: quiesced}
 	}
+	// Goose reads the final schema version after the last commit and drops
+	// every result when that read fails. Its structured log records each
+	// commit as it happens, so observe those records instead of the results.
+	applied := &appliedMigrationRecorder{}
 	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, Migrations(),
+		goose.WithVerbose(true),
+		goose.WithSlog(slog.New(applied)),
 		goose.WithSessionLocker(locker),
 		goose.WithDisableGlobalRegistry(true),
 	)
 	if err != nil {
 		return fmt.Errorf("load migrations: %w", err)
 	}
-	var results []*goose.MigrationResult
 	if maxVersion == 0 {
-		results, err = provider.Up(ctx)
+		_, err = provider.Up(ctx)
 	} else {
-		results, err = provider.UpTo(ctx, maxVersion)
+		_, err = provider.UpTo(ctx, maxVersion)
 	}
-	var partial *goose.PartialError
-	if errors.As(err, &partial) {
-		results = partial.Applied
-	}
-	for _, r := range results {
-		if r.Error != nil {
-			continue
-		}
+	// Log every migration that this run committed, including those that Goose
+	// did not return because a later step failed.
+	for _, m := range applied.committed() {
 		logger.Info("db_migration_applied",
-			slog.Int64("version", r.Source.Version),
-			slog.String("name", r.Source.Path),
-			slog.Int64("duration_ms", r.Duration.Milliseconds()))
+			slog.Int64("version", m.version),
+			slog.String("name", m.name),
+			slog.Int64("duration_ms", m.duration.Milliseconds()))
 	}
 	if err != nil {
 		return fmt.Errorf("apply migrations: %w", err)
@@ -316,6 +463,62 @@ func (d *DB) migrate(ctx context.Context, logger *slog.Logger, maxVersion int64,
 		}
 	}
 	return nil
+}
+
+// committedMigration is a migration that Goose committed during one run.
+type committedMigration struct {
+	version  int64
+	name     string
+	duration time.Duration
+}
+
+// appliedMigrationRecorder is a slog.Handler that collects the "migration
+// completed" records of Goose, which it emits right after each commit. It
+// drops every other record.
+type appliedMigrationRecorder struct {
+	mu   sync.Mutex
+	list []committedMigration
+}
+
+func (r *appliedMigrationRecorder) Enabled(context.Context, slog.Level) bool { return true }
+
+func (r *appliedMigrationRecorder) Handle(_ context.Context, rec slog.Record) error {
+	if rec.Message != "migration completed" {
+		return nil
+	}
+	var m committedMigration
+	var up, ok bool
+	rec.Attrs(func(a slog.Attr) bool {
+		switch a.Key {
+		case "version":
+			m.version, ok = a.Value.Int64(), true
+		case "source":
+			m.name = a.Value.String()
+		case "duration_seconds":
+			m.duration = time.Duration(a.Value.Float64() * float64(time.Second))
+		case "direction":
+			up = a.Value.String() == "up"
+		}
+		return true
+	})
+	if !ok || !up {
+		return nil
+	}
+	r.mu.Lock()
+	r.list = append(r.list, m)
+	r.mu.Unlock()
+	return nil
+}
+
+// WithAttrs and WithGroup return the recorder itself: Goose passes no
+// handler-level attributes.
+func (r *appliedMigrationRecorder) WithAttrs([]slog.Attr) slog.Handler { return r }
+func (r *appliedMigrationRecorder) WithGroup(string) slog.Handler      { return r }
+
+func (r *appliedMigrationRecorder) committed() []committedMigration {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]committedMigration(nil), r.list...)
 }
 
 type watchTransactionLocker struct {

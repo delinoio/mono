@@ -36,7 +36,10 @@ type SendWindow struct {
 }
 
 // NewSendWindow returns a send window with the initial credit that the
-// receiver granted (for example RelayStreamOpen.initial_window_bytes).
+// receiver granted (for example RelayStreamOpen.initial_window_bytes). The
+// initial credit may be zero: a sender whose peer grants the first window only
+// after it accepts the stream starts with an empty window, and Consume blocks
+// until that first grant arrives.
 func NewSendWindow(initial int64) (*SendWindow, error) {
 	if initial < 0 || initial > MaxWindowSize {
 		return nil, fmt.Errorf("%w: initial window %d", ErrInvalidWindowUpdate, initial)
@@ -67,9 +70,14 @@ func (w *SendWindow) TryConsume(n int64) bool {
 }
 
 // Consume waits until n bytes of credit are available and uses them. It
-// returns the context error when ctx ends first. A frame never needs more
-// than MaxFrameSize bytes, and every window starts at MinWindowSize or more,
-// so a consumer whose peer returns freed credit is never blocked forever.
+// returns the context error when ctx ends first. A send window can start with
+// zero credit, so a payload waits until the receiver's first window update
+// arrives after it accepts the stream; Consume blocks until then or until ctx
+// ends. MinWindowSize is the minimum size of a window that a receiver grants,
+// not the starting balance of this window. A frame never needs more than
+// MaxFrameSize bytes, and a receiver grants windows of at least MinWindowSize,
+// so a consumer whose peer returns freed credit is never blocked forever once
+// the first grant has arrived.
 func (w *SendWindow) Consume(ctx context.Context, n int64) error {
 	if n < 0 || n > MaxWindowSize {
 		return fmt.Errorf("datapath: invalid credit request %d", n)
@@ -179,7 +187,12 @@ func (w *ReceiveWindow) Release(freed int64) (int64, error) {
 	return freed, nil
 }
 
-// Outstanding returns the credit that the sender still holds.
+// Outstanding returns the receiver-local allowance: the bytes that the
+// receiver is still willing to accept. Release adds freed bytes at once, even
+// while the matching window update is queued or in transit, and Receive
+// subtracts a payload only when it arrives. The value can therefore differ
+// from the sender's SendWindow.Available() while window updates or payloads
+// are in flight.
 func (w *ReceiveWindow) Outstanding() int64 {
 	w.mu.Lock()
 	defer w.mu.Unlock()

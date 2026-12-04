@@ -73,8 +73,12 @@ type QueueEvent struct {
 // It checks ctx again after logging a reconnect. If ctx has ended, it
 // returns ctx.Err() and skips the gap callback and reconnect.
 // A callback that has started can finish, and WatchQueue returns its error
-// unchanged.
+// unchanged. An organization ID that is not valid UTF-8 returns an
+// invalid_argument error at once, before any request or gap callback.
 func (c *Client) WatchQueue(ctx context.Context, organizationID string, handle func(QueueEvent) error) error {
+	if err := requireValidUTF8("organization ID", organizationID); err != nil {
+		return err
+	}
 	bo := backoff{min: c.timing.backoffMin, max: c.timing.backoffMax}
 	for attempt := 0; ; attempt++ {
 		healthy, err := c.watchOnce(ctx, organizationID, handle)
@@ -151,4 +155,18 @@ func codeText(err error) string {
 		return "ok"
 	}
 	return connect.CodeOf(err).String()
+}
+
+// logGuestCleanupFailure logs a failed guest clean-up command at debug level
+// and does nothing when the command ran and exited with 0. An RPC failure logs
+// its Connect code as "code" and no exit code, because the command may not have
+// run. A command that ran and exited nonzero logs "exit_code" and no "code",
+// so it never reads as code=ok.
+func (c *Client) logGuestCleanupFailure(ctx context.Context, msg string, s *sandrunv1.DevSession, r *guestResult, err error) {
+	switch {
+	case err != nil:
+		c.logger.DebugContext(ctx, msg, "dev_session_id", s.GetDevSessionId(), "code", codeText(err))
+	case r != nil && r.exitCode != 0:
+		c.logger.DebugContext(ctx, msg, "dev_session_id", s.GetDevSessionId(), "exit_code", r.exitCode)
+	}
 }

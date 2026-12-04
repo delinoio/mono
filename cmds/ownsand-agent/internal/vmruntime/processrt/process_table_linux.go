@@ -42,6 +42,13 @@ func listProcProcesses(ctx context.Context, procDir string) ([]process, error) {
 			// The process exited between the directory listing and the read.
 			continue
 		}
+		if errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EPERM) {
+			// The kernel hides the details of processes of other users
+			// (hidepid mounts). Record the PID without details so that
+			// callers fail only when a process they require is unreadable.
+			procs = append(procs, process{pid: pid, ppid: -1, pgid: -1, unreadable: true})
+			continue
+		}
 		if err != nil {
 			return nil, fmt.Errorf("read stat of PID %d: %w", pid, err)
 		}

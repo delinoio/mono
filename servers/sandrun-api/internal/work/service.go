@@ -179,7 +179,14 @@ func (h *Handler) ListRequests(ctx context.Context, req *connect.Request[sandrun
 			LIMIT $5 OFFSET $6`
 		args = append(args, offset)
 	}
-	rows, err := s.DB.Pool.Query(ctx, query, args...)
+	// Select and decorate in one snapshot: a retention delete between the two
+	// reads must not return a request without its details.
+	tx, err := s.DB.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, s.Internal(ctx, "list requests", err)
+	}
+	defer tx.Rollback(ctx)
+	rows, err := tx.Query(ctx, query, args...)
 	if err != nil {
 		return nil, s.Internal(ctx, "list requests", err)
 	}
@@ -197,7 +204,8 @@ func (h *Handler) ListRequests(ctx context.Context, req *connect.Request[sandrun
 	if err := rows.Err(); err != nil {
 		return nil, s.Internal(ctx, "list requests", err)
 	}
-	h.e.decorateBestEffort(ctx, c.OrganizationID, resp.Requests...)
+	rows.Close()
+	h.e.decorateBestEffort(ctx, tx, c.OrganizationID, resp.Requests...)
 	if len(resp.Requests) == int(limit) {
 		if useQueueToken {
 			resp.NextPageToken = queueToken(last)
@@ -218,12 +226,18 @@ func (h *Handler) GetRequest(ctx context.Context, req *connect.Request[sandrunv1
 	if err != nil {
 		return nil, err
 	}
-	r, err := h.e.GetRequest(ctx, s.DB.Pool, c.OrganizationID, id)
+	// Read and decorate in one snapshot (see ListRequests).
+	tx, err := s.DB.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, s.Internal(ctx, "get request", err)
+	}
+	defer tx.Rollback(ctx)
+	r, err := h.e.GetRequest(ctx, tx, c.OrganizationID, id)
 	if err != nil {
 		return nil, s.Internal(ctx, "get request", err)
 	}
 	out := r.Proto()
-	h.e.decorateBestEffort(ctx, c.OrganizationID, out)
+	h.e.decorateBestEffort(ctx, tx, c.OrganizationID, out)
 	return connect.NewResponse(&sandrunv1.GetRequestResponse{Request: out}), nil
 }
 
@@ -257,6 +271,11 @@ func (h *Handler) CancelRequest(ctx context.Context, req *connect.Request[sandru
 		if cur.State != reqQueued {
 			return api.ErrPrecondition("only a QUEUED request can be canceled")
 		}
+		// A requeue increments the count, so a mismatch means the caller
+		// confirmed an earlier attempt of this request.
+		if req.Msg.ExpectedStartAttempts != nil && cur.StartAttempts != req.Msg.GetExpectedStartAttempts() {
+			return api.ErrPrecondition("the request start attempts changed since the confirmation")
+		}
 		out, _, err = e.endRequestTx(ctx, tx, id, RequestEnd{State: reqCanceled, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_USER})
 		if err != nil {
 			return err
@@ -271,7 +290,7 @@ func (h *Handler) CancelRequest(ctx context.Context, req *connect.Request[sandru
 	}
 	e.releaseClaim(context.WithoutCancel(ctx), out)
 	msg := out.Proto()
-	e.decorateBestEffort(ctx, out.OrganizationID, msg)
+	e.decorateBestEffort(ctx, s.DB.Pool, out.OrganizationID, msg)
 	return connect.NewResponse(&sandrunv1.CancelRequestResponse{Request: msg}), nil
 }
 
@@ -461,6 +480,34 @@ func (h *Handler) GetCapacity(ctx context.Context, req *connect.Request[sandrunv
 
 type watchQueueRotationKey struct{}
 
+type watchQueueSlotHoldKey struct{}
+
+// watchQueueSlotHold carries the admission slot from WatchQueue to the HTTP
+// wrapper. The user ID is known only after Authorize inside the handler, but
+// Connect writes and flushes the final status after the handler returns, so
+// the wrapper releases the slot once the whole response has finished.
+type watchQueueSlotHold struct {
+	mu      sync.Mutex
+	release func()
+}
+
+func (h *watchQueueSlotHold) set(release func()) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.release = release
+}
+
+// done releases the held slot at most once.
+func (h *watchQueueSlotHold) done() {
+	h.mu.Lock()
+	release := h.release
+	h.release = nil
+	h.mu.Unlock()
+	if release != nil {
+		release()
+	}
+}
+
 var (
 	errWatchQueueRotation   = errors.New("watch queue rotation")
 	errWatchMembershipEnded = errors.New("watch queue membership ended")
@@ -476,7 +523,13 @@ func (h *Handler) withWatchQueueDeadline(next http.Handler, errorWriter *connect
 			_ = errorWriter.Write(w, req, h.e.svc.Internal(ctx, "set watch queue response write deadline", err))
 			return
 		}
-		next.ServeHTTP(w, req.WithContext(context.WithValue(ctx, watchQueueRotationKey{}, rotateAt)))
+		// Release the admission slot after the response completes, on a write
+		// failure or on a panic, not when the WatchQueue method returns.
+		hold := &watchQueueSlotHold{}
+		defer hold.done()
+		ctx = context.WithValue(ctx, watchQueueRotationKey{}, rotateAt)
+		ctx = context.WithValue(ctx, watchQueueSlotHoldKey{}, hold)
+		next.ServeHTTP(w, req.WithContext(ctx))
 	})
 }
 
@@ -511,7 +564,11 @@ func (h *Handler) WatchQueue(ctx context.Context, req *connect.Request[sandrunv1
 		}
 		return connect.NewError(connect.CodeResourceExhausted, errors.New("too many open queue watches for this user"))
 	}
-	defer h.watchSlots.release(c.UserID)
+	if hold, ok := ctx.Value(watchQueueSlotHoldKey{}).(*watchQueueSlotHold); ok {
+		hold.set(func() { h.watchSlots.release(c.UserID) })
+	} else {
+		defer h.watchSlots.release(c.UserID)
+	}
 	membershipEnded := func() error {
 		s.Logger.InfoContext(ctx, "watch_queue_membership_ended",
 			slog.String("organization_id", c.OrganizationID), slog.String("membership_id", c.MembershipID))
@@ -520,6 +577,24 @@ func (h *Handler) WatchQueue(ctx context.Context, req *connect.Request[sandrunv1
 	// Only a CREATING runner without a sandbox can disappear without a
 	// terminal state when OwnSand rejects CreateSandbox for capacity.
 	removable := map[string]*sandrunv1.Runner{}
+	// send writes one application event. Once the rotation deadline passed it
+	// refuses to start another write and returns errWatchQueueRotation, so a
+	// batch that spans the deadline stops between events. A write that is
+	// already in progress finishes, or ends at the HTTP write deadline.
+	send := func(msg *sandrunv1.WatchQueueResponse) error {
+		if errors.Is(context.Cause(ctx), errWatchQueueRotation) {
+			return errWatchQueueRotation
+		}
+		return stream.Send(msg)
+	}
+	// finish maps a rotation stop to OK so Connect writes the final status and
+	// the client reconnects; every other error keeps its status.
+	finish := func(err error) error {
+		if errors.Is(err, errWatchQueueRotation) {
+			return nil
+		}
+		return err
+	}
 	emit := func(batch watchBatch) error {
 		for _, row := range batch.rows {
 			if run := row.msg.GetRunner(); run != nil {
@@ -529,7 +604,7 @@ func (h *Handler) WatchQueue(ctx context.Context, req *connect.Request[sandrunv1
 					delete(removable, run.GetRunnerId())
 				}
 			}
-			if err := stream.Send(row.msg); err != nil {
+			if err := send(row.msg); err != nil {
 				return err
 			}
 		}
@@ -539,7 +614,7 @@ func (h *Handler) WatchQueue(ctx context.Context, req *connect.Request[sandrunv1
 			gone := proto.Clone(removable[id]).(*sandrunv1.Runner)
 			gone.State, gone.EndReason, gone.EndedAt = runDeleted, sandrunv1.RunnerEndReason_RUNNER_END_REASON_CLEAN_UP, api.Timestamp(s.NowUTC())
 			delete(removable, id)
-			if err := stream.Send(&sandrunv1.WatchQueueResponse{Event: &sandrunv1.WatchQueueResponse_Runner{Runner: gone}}); err != nil {
+			if err := send(&sandrunv1.WatchQueueResponse{Event: &sandrunv1.WatchQueueResponse_Runner{Runner: gone}}); err != nil {
 				return err
 			}
 		}
@@ -556,10 +631,10 @@ func (h *Handler) WatchQueue(ctx context.Context, req *connect.Request[sandrunv1
 		return s.Internal(ctx, "watch queue", err)
 	}
 	if err := emit(batch); err != nil {
-		return err
+		return finish(err)
 	}
-	if err := stream.Send(&sandrunv1.WatchQueueResponse{Event: &sandrunv1.WatchQueueResponse_SnapshotComplete{SnapshotComplete: &sandrunv1.WatchQueueSnapshotComplete{}}}); err != nil {
-		return err
+	if err := send(&sandrunv1.WatchQueueResponse{Event: &sandrunv1.WatchQueueResponse_SnapshotComplete{SnapshotComplete: &sandrunv1.WatchQueueSnapshotComplete{}}}); err != nil {
+		return finish(err)
 	}
 	checkpoint := batch.snapshot
 	ticker := time.NewTicker(h.watch.Poll)
@@ -615,8 +690,8 @@ func (h *Handler) WatchQueue(ctx context.Context, req *connect.Request[sandrunv1
 				startRead()
 			}
 		case <-keepalive.C:
-			if err := stream.Send(&sandrunv1.WatchQueueResponse{Event: &sandrunv1.WatchQueueResponse_Keepalive{Keepalive: &sandrunv1.WatchQueueKeepalive{}}}); err != nil {
-				return err
+			if err := send(&sandrunv1.WatchQueueResponse{Event: &sandrunv1.WatchQueueResponse_Keepalive{Keepalive: &sandrunv1.WatchQueueKeepalive{}}}); err != nil {
+				return finish(err)
 			}
 			keepalive.Reset(h.watch.Keepalive)
 		case result := <-results:
@@ -631,7 +706,7 @@ func (h *Handler) WatchQueue(ctx context.Context, req *connect.Request[sandrunv1
 				return s.Internal(ctx, "watch queue", result.err)
 			}
 			if err := emit(result.batch); err != nil {
-				return err
+				return finish(err)
 			}
 			checkpoint = result.batch.snapshot
 			if len(result.batch.rows) > 0 || len(result.batch.removed) > 0 {
@@ -739,7 +814,7 @@ func (h *Handler) readWatchBatch(ctx context.Context, orgID, membershipID, check
 	if err := tx.Commit(ctx); err != nil {
 		return watchBatch{}, err
 	}
-	if err := h.e.decorate(ctx, orgID, reqs...); err != nil {
+	if err := h.e.decorate(ctx, s.DB.Pool, orgID, reqs...); err != nil {
 		return watchBatch{}, err
 	}
 	slices.SortFunc(batch.rows, func(a, b watchRow) int { return cmp.Compare(a.seq, b.seq) })

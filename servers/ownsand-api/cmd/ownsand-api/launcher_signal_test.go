@@ -8,8 +8,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/netip"
 	"os"
@@ -47,7 +47,47 @@ const (
 	// launcherTrackInterval is how often the fixture records the launcher's
 	// descendants for the teardown.
 	launcherTrackInterval = 250 * time.Millisecond
+	// launcherProbeTimeout bounds one pgrep or ps probe. The probes normally
+	// return in milliseconds; a stalled probe must not hang the fixture.
+	launcherProbeTimeout = 3 * time.Second
+	// launcherProbeWaitDelay is how long after a timed-out probe is killed that
+	// its output pipes are force-closed, because a child of the probe (for
+	// example a sleeping shim) can keep them open.
+	launcherProbeWaitDelay = 200 * time.Millisecond
+	// launcherScanBudget bounds one whole recursive descendant scan, including
+	// the identity lookups. stop spends at most this long on its snapshot
+	// before the drain wait, and the kill step spends at most this long on its
+	// identity lookups, so the teardown stays within
+	// 2*launcherScanBudget + launcherDrainTimeout + launcherKillTimeout.
+	launcherScanBudget = 10 * time.Second
+	// launcherDescendantExitTimeout bounds the wait, after the teardown sent
+	// SIGKILL, for every recorded descendant to be gone. The test drops its
+	// database after stop returns, so a descendant that is still running at
+	// this deadline is reported instead of being left under a dropped
+	// database.
+	launcherDescendantExitTimeout = 10 * time.Second
+	// launcherDescendantPollInterval is how often the exit wait re-checks the
+	// recorded descendants.
+	launcherDescendantPollInterval = 50 * time.Millisecond
 )
+
+// runProbe runs a system probe with a deadline of launcherProbeTimeout, or
+// the earlier deadline of ctx. A stalled probe is killed and returns an error
+// that wraps the context error.
+func runProbe(ctx context.Context, stderr *bytes.Buffer, name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, launcherProbeTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = launcherProbeWaitDelay
+	if stderr != nil {
+		cmd.Stderr = stderr
+	}
+	out, err := cmd.Output()
+	if err != nil && ctx.Err() != nil {
+		err = fmt.Errorf("%s probe timed out or was canceled: %w: %w", name, ctx.Err(), err)
+	}
+	return out, err
+}
 
 // lockedBuffer collects the launcher output from two pipes.
 type lockedBuffer struct {
@@ -75,22 +115,106 @@ type launcherProc struct {
 	done   chan struct{}
 
 	mu sync.Mutex
-	// seenPIDs and seenPGIDs record every descendant (and its process group)
-	// that the tracker or a stop snapshot saw while it was alive. The launcher
-	// starts `go build` and the server detached, each in its own process group,
-	// and a process that has lost its parent can no longer be found through
-	// pgrep -P, so the ids are recorded while the tree is still connected.
-	seenPIDs  map[int]struct{}
-	seenPGIDs map[int]struct{}
+	// seen records the identity of every descendant that the tracker or a stop
+	// snapshot saw while it was alive. The launcher starts `go build` and the
+	// server detached, each in its own process group, and a process that has
+	// lost its parent can no longer be found through pgrep -P, so the
+	// descendants are recorded while the tree is still connected. The teardown
+	// re-verifies each identity before it signals, so an id that the kernel
+	// reused for an unrelated process is never signalled.
+	seen map[procIdentity]struct{}
+
+	// alive reports whether a recorded descendant is still running. It is
+	// nil for the real system probes (identityAlive); a test sets it to
+	// simulate a survivor.
+	alive func(procIdentity) (bool, error)
+	// descendantExitTimeout overrides launcherDescendantExitTimeout when it
+	// is positive, so a test of the failure report stays fast.
+	descendantExitTimeout time.Duration
+	// errorf reports a teardown failure. It is nil for t.Errorf; a test
+	// replaces it to observe the report without failing itself.
+	errorf func(format string, args ...any)
+}
+
+// procIdentity names one process incarnation. A pid alone is not enough:
+// after the process exits, the kernel can give the same pid, or a process
+// group with the same id, to an unrelated process. The start time tells the
+// incarnations apart.
+type procIdentity struct {
+	pid  int
+	pgid int
+	// start is the `ps -o lstart=` text, the process start time.
+	start string
+}
+
+// lookupProcIdentity reads the current identity of pid through ps, which
+// works on Linux and macOS. It returns false without an error when the
+// process does not exist, and an error when the probe itself failed or timed
+// out.
+func lookupProcIdentity(ctx context.Context, pid int) (procIdentity, bool, error) {
+	var stderr bytes.Buffer
+	out, err := runProbe(ctx, &stderr, "ps", "-o", "pgid=,lstart=", "-p", strconv.Itoa(pid))
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && len(bytes.TrimSpace(out)) == 0 && stderr.Len() == 0 {
+			return procIdentity{}, false, nil
+		}
+		return procIdentity{}, false, fmt.Errorf("ps identity probe for pid %d: %w: %s", pid, err, strings.TrimSpace(stderr.String()))
+	}
+	fields := strings.Fields(string(out))
+	if len(fields) < 2 {
+		return procIdentity{}, false, fmt.Errorf("ps identity probe for pid %d: unexpected output %q", pid, out)
+	}
+	pgid, err := strconv.Atoi(fields[0])
+	if err != nil {
+		return procIdentity{}, false, fmt.Errorf("ps identity probe for pid %d: pgid %q: %w", pid, fields[0], err)
+	}
+	return procIdentity{pid: pid, pgid: pgid, start: strings.Join(fields[1:], " ")}, true, nil
+}
+
+// signalTargets decides what the teardown may kill. A recorded descendant is
+// a target only when lookup shows the same pid with the same start time, so a
+// reused pid is skipped. Its process group is a target only when the verified
+// member is still in that group. The launcher group is a target while the
+// launcher is not reaped, because its pid cannot be reused before the reap;
+// after the reap only a verified member keeps the group in the list.
+func signalTargets(recorded []procIdentity, lookup func(pid int) (procIdentity, bool, error),
+	launcherPID int, launcherReaped bool) (pids, pgids []int, errs []error) {
+	groups := map[int]struct{}{}
+	if !launcherReaped {
+		groups[launcherPID] = struct{}{}
+	}
+	for _, id := range recorded {
+		cur, ok, err := lookup(id.pid)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if !ok || cur.start != id.start {
+			continue
+		}
+		pids = append(pids, id.pid)
+		if cur.pgid == id.pgid {
+			groups[id.pgid] = struct{}{}
+		}
+	}
+	for pgid := range groups {
+		pgids = append(pgids, pgid)
+	}
+	return pids, pgids, errs
 }
 
 // descendantPIDs lists every descendant of pid, found recursively through
 // pgrep -P. The launcher runs the build and the server detached, in their own
 // process groups, so a SIGKILL of the launcher group does not reach them; the
 // test finds them through their parents instead. It is best effort: without
-// pgrep it returns nothing.
-func descendantPIDs(pid int) []int {
-	out, err := exec.Command("pgrep", "-P", strconv.Itoa(pid)).Output()
+// pgrep, or when a probe times out or ctx ends, it returns what it found so
+// far.
+func descendantPIDs(ctx context.Context, pid int) []int {
+	if ctx.Err() != nil {
+		return nil
+	}
+	out, err := runProbe(ctx, nil, "pgrep", "-P", strconv.Itoa(pid))
 	if err != nil {
 		return nil
 	}
@@ -101,23 +225,41 @@ func descendantPIDs(pid int) []int {
 			continue
 		}
 		pids = append(pids, child)
-		pids = append(pids, descendantPIDs(child)...)
+		pids = append(pids, descendantPIDs(ctx, child)...)
 	}
 	return pids
 }
 
-// recordDescendants adds the current descendants of the launcher, and their
-// process groups, to the recorded sets.
+// recordDescendants adds the identities of the current descendants of the
+// launcher to the recorded set. A descendant that exits before its identity is
+// read is not recorded: there is nothing left to kill.
 func (p *launcherProc) recordDescendants() {
-	pids := descendantPIDs(p.cmd.Process.Pid)
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	for _, pid := range pids {
-		p.seenPIDs[pid] = struct{}{}
-		if pgid, err := syscall.Getpgid(pid); err == nil {
-			p.seenPGIDs[pgid] = struct{}{}
+	ctx, cancel := context.WithTimeout(context.Background(), launcherScanBudget)
+	defer cancel()
+	var ids []procIdentity
+	for _, pid := range descendantPIDs(ctx, p.cmd.Process.Pid) {
+		if id, ok, err := lookupProcIdentity(ctx, pid); err == nil && ok {
+			ids = append(ids, id)
 		}
 	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, id := range ids {
+		p.seen[id] = struct{}{}
+	}
+}
+
+// tracked reports whether a descendant with this pid and process group was
+// recorded.
+func (p *launcherProc) tracked(pid, pgid int) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for id := range p.seen {
+		if id.pid == pid && id.pgid == pgid {
+			return true
+		}
+	}
+	return false
 }
 
 // trackDescendants records the descendants until the launcher is reaped.
@@ -156,12 +298,11 @@ func newLauncherProc(t *testing.T, cmd *exec.Cmd) *launcherProc {
 		t.Fatalf("start the launcher: %v", err)
 	}
 	p := &launcherProc{
-		t:         t,
-		cmd:       cmd,
-		output:    output,
-		done:      make(chan struct{}),
-		seenPIDs:  map[int]struct{}{},
-		seenPGIDs: map[int]struct{}{},
+		t:      t,
+		cmd:    cmd,
+		output: output,
+		done:   make(chan struct{}),
+		seen:   map[procIdentity]struct{}{},
 	}
 	go func() {
 		_ = cmd.Wait()
@@ -174,10 +315,10 @@ func newLauncherProc(t *testing.T, cmd *exec.Cmd) *launcherProc {
 // stop ends the launcher and everything that it started, and waits until the
 // launcher is reaped. It first forwards SIGTERM, which drains the server. If
 // the launcher is still running after launcherDrainTimeout, or when it has
-// already exited, it kills every recorded descendant, every recorded
-// descendant process group and the launcher's process group, because an exited
-// launcher or build leader can leave a descendant that still holds the output
-// pipe. The final wait is bounded: a launcher that is not reaped after the
+// already exited, it kills the recorded descendants and their process groups
+// that are still verified as the recorded processes, and the launcher's process
+// group while the launcher is not reaped, because an exited launcher or build
+// leader can leave a descendant that still holds the output pipe. The final wait is bounded: a launcher that is not reaped after the
 // kills fails the test instead of hanging it. It is safe to call more than
 // once.
 func (p *launcherProc) stop() {
@@ -195,31 +336,127 @@ func (p *launcherProc) stop() {
 	select {
 	case <-p.done:
 	case <-time.After(launcherKillTimeout):
-		p.t.Errorf("the launcher was not reaped within %s after SIGKILL:\n%s", launcherKillTimeout, p.output)
+		p.report("the launcher was not reaped within %s after SIGKILL:\n%s", launcherKillTimeout, p.output)
+	}
+	p.awaitDescendantExit()
+}
+
+// report fails the test, or calls the replacement that a test installed.
+func (p *launcherProc) report(format string, args ...any) {
+	p.t.Helper()
+	if p.errorf != nil {
+		p.errorf(format, args...)
+		return
+	}
+	p.t.Errorf(format, args...)
+}
+
+// awaitDescendantExit waits until every recorded descendant has exited, so
+// that the database drop, which runs after stop, never races a server that is
+// still alive. A descendant that is still running at the deadline, or whose
+// liveness cannot be determined, is reported with the launcher output.
+func (p *launcherProc) awaitDescendantExit() {
+	p.mu.Lock()
+	recorded := make([]procIdentity, 0, len(p.seen))
+	for id := range p.seen {
+		recorded = append(recorded, id)
+	}
+	p.mu.Unlock()
+	alive := p.alive
+	if alive == nil {
+		alive = identityAlive
+	}
+	timeout := launcherDescendantExitTimeout
+	if p.descendantExitTimeout > 0 {
+		timeout = p.descendantExitTimeout
+	}
+	survivors := waitForDescendantExit(recorded, alive, timeout, launcherDescendantPollInterval)
+	if len(survivors) > 0 {
+		pids := make([]int, 0, len(survivors))
+		for _, id := range survivors {
+			pids = append(pids, id.pid)
+		}
+		slices.Sort(pids)
+		p.report("recorded descendants %v were not proven to have exited within %s after SIGKILL; the database drop may run under a live process:\n%s",
+			pids, timeout, p.output)
 	}
 }
 
-// killTree sends SIGKILL to every recorded descendant and process group and to
-// the launcher group. Process ids are recorded for the duration of one test,
-// so the chance that an id was reused by an unrelated process is negligible;
-// a process or group that is already gone makes kill fail, which is ignored.
+// waitForDescendantExit polls until alive reports every recorded process as
+// gone, or timeout passes. It returns the processes that were still alive, or
+// whose liveness could not be determined, at the last poll. Every process is
+// polled at least once.
+func waitForDescendantExit(recorded []procIdentity, alive func(procIdentity) (bool, error),
+	timeout, interval time.Duration) []procIdentity {
+	pending := recorded
+	deadline := time.Now().Add(timeout)
+	for {
+		var still []procIdentity
+		for _, id := range pending {
+			if a, err := alive(id); a || err != nil {
+				still = append(still, id)
+			}
+		}
+		pending = still
+		if len(pending) == 0 || !time.Now().Add(interval).Before(deadline) {
+			return pending
+		}
+		time.Sleep(interval)
+	}
+}
+
+// identityAlive reports whether the recorded incarnation of a process is
+// still running. A pid that the kernel gave to another process, a missing
+// pid and an unreaped zombie all count as gone. A failed probe returns an
+// error, which the caller treats as not proven to have exited.
+func identityAlive(id procIdentity) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), launcherProbeTimeout)
+	defer cancel()
+	cur, ok, err := lookupProcIdentity(ctx, id.pid)
+	if err != nil {
+		return false, err
+	}
+	if !ok || cur.start != id.start {
+		return false, nil
+	}
+	return processAliveWith(systemProcessProbe, id.pid)
+}
+
+// killTree sends SIGKILL to the recorded descendants and process groups whose
+// identity is still verified, and to the launcher group while the launcher is
+// not reaped. Every id is re-verified immediately before its signal (see
+// signalTargets), so an id that the kernel reused is skipped. A process that
+// exits between the check and the kill makes kill fail, which is ignored. If
+// the identity probe fails, nothing is signalled for that process and the
+// failure is logged.
 func (p *launcherProc) killTree() {
 	p.mu.Lock()
-	var pids, pgids []int
-	for pid := range p.seenPIDs {
-		pids = append(pids, pid)
-	}
-	for pgid := range p.seenPGIDs {
-		pgids = append(pgids, pgid)
+	recorded := make([]procIdentity, 0, len(p.seen))
+	for id := range p.seen {
+		recorded = append(recorded, id)
 	}
 	p.mu.Unlock()
+	reaped := false
+	select {
+	case <-p.done:
+		reaped = true
+	default:
+	}
+	// The identity lookups share one budget, so a stalled ps delays the kill by
+	// at most launcherScanBudget; the launcher group is still killed.
+	ctx, cancel := context.WithTimeout(context.Background(), launcherScanBudget)
+	defer cancel()
+	lookup := func(pid int) (procIdentity, bool, error) { return lookupProcIdentity(ctx, pid) }
+	pids, pgids, errs := signalTargets(recorded, lookup, p.cmd.Process.Pid, reaped)
+	for _, err := range errs {
+		p.t.Logf("teardown skipped a process: %v", err)
+	}
 	for _, pid := range pids {
 		_ = syscall.Kill(pid, syscall.SIGKILL)
 	}
 	for _, pgid := range pgids {
 		_ = syscall.Kill(-pgid, syscall.SIGKILL)
 	}
-	_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
 }
 
 // startLauncher runs the real Node launcher in the package directory. The
@@ -608,17 +845,59 @@ func checkLauncherSignal(t *testing.T, stopSignal syscall.Signal, exitStatus int
 	t.Logf("loopback health check passed, server logged server_shutdown_completed, launcher exited %d", exitStatus)
 }
 
-// processAlive reports whether pid is a live process. A zombie that nobody has
-// reaped yet counts as gone: it holds no pipe and cannot run.
-func processAlive(pid int) bool {
-	if err := syscall.Kill(pid, 0); err != nil {
-		return false
+// processProbe holds the two system probes that processAliveWith uses, so a
+// test can replace them with fakes.
+type processProbe struct {
+	// signal sends sig to pid, like syscall.Kill.
+	signal func(pid int, sig syscall.Signal) error
+	// state returns the output of `ps -o stat= -p pid`.
+	state func(pid int) ([]byte, error)
+}
+
+var systemProcessProbe = processProbe{
+	signal: func(pid int, sig syscall.Signal) error { return syscall.Kill(pid, sig) },
+	state: func(pid int) ([]byte, error) {
+		var stderr bytes.Buffer
+		out, err := runProbe(context.Background(), &stderr, "ps", "-o", "stat=", "-p", strconv.Itoa(pid))
+		if err != nil && stderr.Len() > 0 {
+			err = fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
+		}
+		return out, err
+	},
+}
+
+// processAliveWith reports whether pid is a live process. A zombie that nobody
+// has reaped yet counts as gone: it holds no pipe and cannot run. Only a
+// confirmed exit counts as gone: ESRCH from the signal probe, or ps exiting
+// with status 1 and no output. Any other probe failure returns an error, so a
+// broken probe cannot pass for a process that exited.
+func processAliveWith(probe processProbe, pid int) (bool, error) {
+	if err := probe.signal(pid, 0); err != nil {
+		if errors.Is(err, syscall.ESRCH) {
+			return false, nil
+		}
+		return false, fmt.Errorf("signal probe for pid %d: %w", pid, err)
 	}
-	out, err := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
+	out, err := probe.state(pid)
 	if err != nil {
-		return false
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && len(bytes.TrimSpace(out)) == 0 {
+			return false, nil
+		}
+		return false, fmt.Errorf("ps probe for pid %d: %w", pid, err)
 	}
-	return !strings.HasPrefix(strings.TrimSpace(string(out)), "Z")
+	return !strings.HasPrefix(strings.TrimSpace(string(out)), "Z"), nil
+}
+
+// processAlive is processAliveWith on the system probes. It fails the test
+// when the probes are inconclusive.
+func processAlive(t *testing.T, pid int) bool {
+	t.Helper()
+	alive, err := processAliveWith(systemProcessProbe, pid)
+	if err != nil {
+		t.Fatalf("cannot tell whether pid %d is alive: %v", pid, err)
+	}
+	return alive
 }
 
 // readPIDFile waits for a pid file that a fixture script writes.
@@ -644,17 +923,12 @@ func waitForTrackedDescendant(t *testing.T, p *launcherProc, pid, pgid int) {
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		p.mu.Lock()
-		_, sawPID := p.seenPIDs[pid]
-		_, sawPGID := p.seenPGIDs[pgid]
-		p.mu.Unlock()
-		if sawPID && sawPGID {
+		if p.tracked(pid, pgid) {
 			return
 		}
 		select {
 		case <-timeout.C:
-			t.Fatalf("the tracker did not record the detached descendant within 10s: PID %d seen=%t, PGID %d seen=%t",
-				pid, sawPID, pgid, sawPGID)
+			t.Fatalf("the tracker did not record the detached descendant within 10s: PID %d, PGID %d", pid, pgid)
 		case <-ticker.C:
 		}
 	}
@@ -683,9 +957,17 @@ func TestLauncherTeardownBoundedWhenLeaderExitedAndDescendantHoldsPipe(t *testin
 		needsSetsid bool
 	}{
 		{
-			// The descendant stays in the leader's process group.
-			name:   "same process group, leader exits at once",
-			script: `sleep 300 & echo $! > "$1"; exit 0`,
+			// The descendant stays in the leader's process group. The leader
+			// waits for the release, so the tracker records the descendant
+			// while the leader still connects to it; after the leader is
+			// reaped, the teardown kills the group only for that recorded
+			// member.
+			name: "same process group, leader exits after the tracker saw the descendant",
+			script: `
+sleep 300 &
+echo $! > "$1"
+IFS= read -r release
+exit 0`,
 		},
 		{
 			// The detached shell publishes its own PID after setsid. Exec
@@ -709,23 +991,14 @@ exit 0`,
 			}
 			pidFile := filepath.Join(t.TempDir(), "descendant.pid")
 			cmd := exec.Command("sh", "-c", tt.script, "sh", pidFile)
-			var release io.WriteCloser
-			if tt.needsSetsid {
-				var err error
-				release, err = cmd.StdinPipe()
-				if err != nil {
-					t.Fatalf("create the fixture release pipe: %v", err)
-				}
+			release, err := cmd.StdinPipe()
+			if err != nil {
+				t.Fatalf("create the fixture release pipe: %v", err)
 			}
 			p := newLauncherProc(t, cmd)
 			var descendant int
 			t.Cleanup(func() {
-				if release != nil {
-					_ = release.Close()
-				} else {
-					// The child can still hold the pipe if PID publication fails.
-					_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
-				}
+				_ = release.Close()
 				if descendant > 1 {
 					_ = syscall.Kill(descendant, syscall.SIGKILL)
 				}
@@ -742,13 +1015,17 @@ exit 0`,
 				}
 			})
 			descendant = readPIDFile(t, pidFile)
-			if release != nil {
+			{
 				pgid, err := syscall.Getpgid(descendant)
 				if err != nil {
 					t.Fatalf("get the process group for descendant %d: %v", descendant, err)
 				}
-				if pgid != descendant {
-					t.Fatalf("descendant %d has process group %d, want its own process group", descendant, pgid)
+				wantPGID := descendant
+				if !tt.needsSetsid {
+					wantPGID = p.cmd.Process.Pid
+				}
+				if pgid != wantPGID {
+					t.Fatalf("descendant %d has process group %d, want %d", descendant, pgid, wantPGID)
 				}
 				// Keep the leader connected to the descendant until both IDs
 				// are recorded. Stop cannot discover it after reparenting.
@@ -763,13 +1040,13 @@ exit 0`,
 			// sets it from another goroutine.
 			leader := p.cmd.Process.Pid
 			deadline := time.Now().Add(10 * time.Second)
-			for processAlive(leader) {
+			for processAlive(t, leader) {
 				if time.Now().After(deadline) {
 					t.Fatal("the fixture leader did not exit")
 				}
 				time.Sleep(20 * time.Millisecond)
 			}
-			if !processAlive(descendant) {
+			if !processAlive(t, descendant) {
 				t.Fatal("the descendant exited with its leader; the fixture does not hold the pipe")
 			}
 
@@ -785,12 +1062,380 @@ exit 0`,
 				t.Error("stop returned before the launcher was reaped")
 			}
 			deadline = time.Now().Add(5 * time.Second)
-			for processAlive(descendant) && time.Now().Before(deadline) {
+			for processAlive(t, descendant) && time.Now().Before(deadline) {
 				time.Sleep(20 * time.Millisecond)
 			}
-			if processAlive(descendant) {
+			if processAlive(t, descendant) {
 				t.Errorf("the descendant %d is still running after stop", descendant)
 			}
 		})
 	}
+}
+
+func TestLauncherProcessAliveWithInconclusiveProbe(t *testing.T) {
+	t.Parallel()
+
+	exit1 := exec.Command("sh", "-c", "exit 1").Run()
+	exit2 := exec.Command("sh", "-c", "exit 2").Run()
+	if exit1 == nil || exit2 == nil {
+		t.Fatal("the fixture commands did not fail")
+	}
+	errPS := errors.New("ps: fork failed")
+
+	tests := []struct {
+		name      string
+		signalErr error
+		out       string
+		stateErr  error
+		wantAlive bool
+		wantErr   bool
+	}{
+		{name: "running", out: "S\n", wantAlive: true},
+		{name: "zombie", out: "Z+\n"},
+		{name: "ESRCH", signalErr: syscall.ESRCH},
+		{name: "ps status 1 and no output", stateErr: exit1},
+		{name: "ps status 1 with output", out: "x", stateErr: exit1, wantErr: true},
+		{name: "ps status 2", stateErr: exit2, wantErr: true},
+		{name: "ps cannot start", stateErr: errPS, wantErr: true},
+		{name: "signal EPERM", signalErr: syscall.EPERM, wantErr: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			probe := processProbe{
+				signal: func(int, syscall.Signal) error { return tc.signalErr },
+				state:  func(int) ([]byte, error) { return []byte(tc.out), tc.stateErr },
+			}
+			alive, err := processAliveWith(probe, 4242)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("error = %v, want error: %t", err, tc.wantErr)
+			}
+			if alive != tc.wantAlive {
+				t.Fatalf("alive = %t, want %t", alive, tc.wantAlive)
+			}
+		})
+	}
+}
+
+func TestLauncherSignalTargets(t *testing.T) {
+	t.Parallel()
+
+	const launcher = 500
+	member := procIdentity{pid: 600, pgid: 600, start: "Thu Dec  3 10:00:00 2026"}
+	table := func(m map[int]procIdentity) func(int) (procIdentity, bool, error) {
+		return func(pid int) (procIdentity, bool, error) {
+			id, ok := m[pid]
+			return id, ok, nil
+		}
+	}
+	probeErr := errors.New("ps: fork failed")
+
+	tests := []struct {
+		name           string
+		recorded       []procIdentity
+		lookup         func(int) (procIdentity, bool, error)
+		launcherReaped bool
+		wantPIDs       []int
+		wantPGIDs      []int
+		wantErrs       int
+	}{
+		{
+			name:      "normal reaping: nothing recorded, launcher not reaped",
+			lookup:    table(nil),
+			wantPGIDs: []int{launcher},
+		},
+		{
+			name:           "normal reaping: launcher reaped and nothing alive",
+			recorded:       []procIdentity{member},
+			lookup:         table(nil),
+			launcherReaped: true,
+		},
+		{
+			name:           "surviving descendant: verified pid and group",
+			recorded:       []procIdentity{member},
+			lookup:         table(map[int]procIdentity{600: member}),
+			launcherReaped: true,
+			wantPIDs:       []int{600},
+			wantPGIDs:      []int{600},
+		},
+		{
+			name:     "reused pid: same pid with another start time",
+			recorded: []procIdentity{member},
+			lookup: table(map[int]procIdentity{
+				600: {pid: 600, pgid: 600, start: "Thu Dec  3 11:30:00 2026"},
+			}),
+			launcherReaped: true,
+		},
+		{
+			name:     "reused group: verified member moved to another group",
+			recorded: []procIdentity{member},
+			lookup: table(map[int]procIdentity{
+				600: {pid: 600, pgid: 77, start: member.start},
+			}),
+			launcherReaped: true,
+			wantPIDs:       []int{600},
+		},
+		{
+			name:           "launcher group member keeps the group after the reap",
+			recorded:       []procIdentity{{pid: 601, pgid: launcher, start: "s"}},
+			lookup:         table(map[int]procIdentity{601: {pid: 601, pgid: launcher, start: "s"}}),
+			launcherReaped: true,
+			wantPIDs:       []int{601},
+			wantPGIDs:      []int{launcher},
+		},
+		{
+			name:           "failed probe signals nothing for that process",
+			recorded:       []procIdentity{member},
+			lookup:         func(int) (procIdentity, bool, error) { return procIdentity{}, false, probeErr },
+			launcherReaped: true,
+			wantErrs:       1,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			pids, pgids, errs := signalTargets(tc.recorded, tc.lookup, launcher, tc.launcherReaped)
+			slices.Sort(pids)
+			slices.Sort(pgids)
+			if !slices.Equal(pids, tc.wantPIDs) || !slices.Equal(pgids, tc.wantPGIDs) || len(errs) != tc.wantErrs {
+				t.Fatalf("pids = %v, pgids = %v, errs = %d; want pids %v, pgids %v, errs %d",
+					pids, pgids, len(errs), tc.wantPIDs, tc.wantPGIDs, tc.wantErrs)
+			}
+		})
+	}
+}
+
+// TestLauncherLookupProcIdentity checks the real identity probe on this
+// process and on a pid that does not exist.
+func TestLauncherLookupProcIdentity(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("ps"); err != nil {
+		t.Skipf("ps is not on the path: %v", err)
+	}
+	id, ok, err := lookupProcIdentity(context.Background(), os.Getpid())
+	if err != nil || !ok {
+		t.Fatalf("lookup of the test process: ok=%t err=%v", ok, err)
+	}
+	if id.pid != os.Getpid() || id.start == "" {
+		t.Fatalf("identity = %+v", id)
+	}
+	again, _, _ := lookupProcIdentity(context.Background(), os.Getpid())
+	if again != id {
+		t.Fatalf("identity changed between lookups: %+v != %+v", id, again)
+	}
+
+	// A reaped child's pid no longer resolves.
+	cmd := exec.Command("sh", "-c", "exit 0")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := lookupProcIdentity(context.Background(), cmd.Process.Pid); err != nil || ok {
+		t.Fatalf("lookup of a reaped pid: ok=%t err=%v, want false and no error", ok, err)
+	}
+}
+
+// TestLauncherTeardownNormalReaping checks that a launcher that exits by
+// itself with no descendant is reaped by stop, which signals only the
+// launcher's own, still unreaped, group.
+func TestLauncherTeardownNormalReaping(t *testing.T) {
+	t.Parallel()
+	for _, tool := range []string{"sh", "pgrep", "ps"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s is not on the path; skipping the teardown test", tool)
+		}
+	}
+	p := newLauncherProc(t, exec.Command("sh", "-c", "echo done"))
+	select {
+	case <-p.done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the fixture launcher did not exit")
+	}
+	p.stop()
+	if got := p.output.String(); !strings.Contains(got, "done") {
+		t.Fatalf("output = %q, want it to contain done", got)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.seen) != 0 {
+		t.Fatalf("recorded descendants of a childless launcher: %v", p.seen)
+	}
+}
+
+// TestLauncherStopReportsSurvivingDescendant checks that stop fails, within
+// its bound, when a recorded descendant cannot be proven to have exited, and
+// that it stays quiet when every recorded descendant is gone.
+func TestLauncherStopReportsSurvivingDescendant(t *testing.T) {
+	t.Parallel()
+	for _, tool := range []string{"sh", "pgrep", "ps"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s is not on the path; skipping the teardown test", tool)
+		}
+	}
+	survivor := procIdentity{pid: 4242, pgid: 4242, start: "Thu Dec  3 10:00:00 2026"}
+	gone := procIdentity{pid: 4243, pgid: 4243, start: "Thu Dec  3 10:00:01 2026"}
+	tests := []struct {
+		name         string
+		alive        func(procIdentity) (bool, error)
+		wantReported bool
+		wantPID      string
+	}{
+		{
+			name:         "descendant stays alive",
+			alive:        func(id procIdentity) (bool, error) { return id == survivor, nil },
+			wantReported: true,
+			wantPID:      "[4242]",
+		},
+		{
+			name:         "liveness probe fails",
+			alive:        func(id procIdentity) (bool, error) { return false, errors.New("ps: fork failed") },
+			wantReported: true,
+			wantPID:      "[4242 4243]",
+		},
+		{
+			name:  "every descendant is gone",
+			alive: func(procIdentity) (bool, error) { return false, nil },
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			p := newLauncherProc(t, exec.Command("sh", "-c", "echo done"))
+			select {
+			case <-p.done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the fixture launcher did not exit")
+			}
+			p.mu.Lock()
+			p.seen[survivor] = struct{}{}
+			p.seen[gone] = struct{}{}
+			p.mu.Unlock()
+			p.alive = tt.alive
+			p.descendantExitTimeout = 300 * time.Millisecond
+			var reports []string
+			p.errorf = func(format string, args ...any) { reports = append(reports, fmt.Sprintf(format, args...)) }
+
+			start := time.Now()
+			p.stop()
+			if elapsed := time.Since(start); elapsed > 5*time.Second {
+				t.Errorf("stop took %s, want a prompt failure report", elapsed)
+			}
+			switch {
+			case tt.wantReported && len(reports) != 1:
+				t.Fatalf("reports = %q, want one report", reports)
+			case tt.wantReported && !strings.Contains(reports[0], tt.wantPID):
+				t.Fatalf("report = %q, want it to name %s", reports[0], tt.wantPID)
+			case !tt.wantReported && len(reports) != 0:
+				t.Fatalf("reports = %q, want none", reports)
+			}
+		})
+	}
+}
+
+// TestLauncherWaitForDescendantExit checks the poll loop: a descendant that
+// exits after a few polls is not reported, and one that stays alive is.
+func TestLauncherWaitForDescendantExit(t *testing.T) {
+	t.Parallel()
+	a := procIdentity{pid: 1001, start: "a"}
+	b := procIdentity{pid: 1002, start: "b"}
+	polls := 0
+	exitsAfterPolls := func(id procIdentity) (bool, error) {
+		if id == a {
+			polls++
+			return polls < 3, nil
+		}
+		return false, nil
+	}
+	if got := waitForDescendantExit([]procIdentity{a, b}, exitsAfterPolls, time.Second, time.Millisecond); len(got) != 0 {
+		t.Fatalf("survivors = %v, want none", got)
+	}
+	always := func(id procIdentity) (bool, error) { return id == b, nil }
+	got := waitForDescendantExit([]procIdentity{a, b}, always, 50*time.Millisecond, time.Millisecond)
+	if len(got) != 1 || got[0] != b {
+		t.Fatalf("survivors = %v, want only %v", got, b)
+	}
+}
+
+// stallProbeTools puts a pgrep and a ps shim that never return first on PATH.
+// The shim execs sleep, so killing the probe kills the stall too.
+func stallProbeTools(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	for _, name := range []string{"pgrep", "ps"} {
+		script := "#!/bin/sh\nexec sleep 60\n"
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o755); err != nil { //nolint:gosec // The shim must be executable.
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// TestLauncherStalledProbesAreBounded checks that a pgrep or ps that never
+// returns fails or ends the fixture step within the probe deadline instead of
+// hanging it, and that the teardown still reaps the launcher.
+//
+// Not parallel: t.Setenv replaces PATH for the whole process, and a parallel
+// test must not see the stalled shims.
+func TestLauncherStalledProbesAreBounded(t *testing.T) { //nolint:paralleltest // Not parallel: t.Setenv, see the comment above.
+	stallProbeTools(t)
+	// A stalled probe is killed at launcherProbeTimeout; allow scheduling slack.
+	bound := launcherProbeTimeout + launcherProbeWaitDelay + 2*time.Second
+
+	t.Run("descendantPIDs", func(t *testing.T) {
+		start := time.Now()
+		pids := descendantPIDs(context.Background(), os.Getpid())
+		if elapsed := time.Since(start); elapsed > bound {
+			t.Fatalf("descendantPIDs took %s, want at most %s", elapsed, bound)
+		}
+		if len(pids) != 0 {
+			t.Fatalf("descendantPIDs = %v, want none from a stalled probe", pids)
+		}
+	})
+
+	t.Run("descendantPIDs honors an earlier context deadline", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		_ = descendantPIDs(ctx, os.Getpid())
+		if elapsed := time.Since(start); elapsed > time.Second {
+			t.Fatalf("descendantPIDs took %s, want the 300ms context deadline", elapsed)
+		}
+	})
+
+	t.Run("lookupProcIdentity", func(t *testing.T) {
+		start := time.Now()
+		_, ok, err := lookupProcIdentity(context.Background(), os.Getpid())
+		if elapsed := time.Since(start); elapsed > bound {
+			t.Fatalf("lookupProcIdentity took %s, want at most %s", elapsed, bound)
+		}
+		if ok || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("lookupProcIdentity ok=%t err=%v, want a deadline error", ok, err)
+		}
+	})
+
+	t.Run("processAliveWith reports an error", func(t *testing.T) {
+		start := time.Now()
+		_, err := processAliveWith(systemProcessProbe, os.Getpid())
+		if elapsed := time.Since(start); elapsed > bound {
+			t.Fatalf("processAliveWith took %s, want at most %s", elapsed, bound)
+		}
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("processAliveWith err = %v, want a deadline error, not an alive or gone answer", err)
+		}
+	})
+
+	t.Run("stop reaps the launcher", func(t *testing.T) {
+		p := newLauncherProc(t, exec.Command("sh", "-c", "exec sleep 60"))
+		start := time.Now()
+		p.stop()
+		// stop scans once and looks up identities once, each within the scan
+		// budget; the launcher itself ends on SIGTERM.
+		if elapsed, limit := time.Since(start), 2*launcherScanBudget; elapsed > limit {
+			t.Fatalf("stop took %s, want at most %s", elapsed, limit)
+		}
+		select {
+		case <-p.done:
+		default:
+			t.Fatal("stop returned before the launcher was reaped")
+		}
+	})
 }

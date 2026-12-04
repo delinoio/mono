@@ -67,8 +67,11 @@ type fakeChannel struct {
 	gen  uint64
 	mu   sync.Mutex
 	sent []*ownsandv1.AgentEnvelope
-	done chan struct{}
-	once sync.Once
+	// closed is guarded by mu so Send decides against Close atomically with
+	// the append.
+	closed   bool
+	closedAt time.Time
+	done     chan struct{}
 }
 
 func newChannel(gen uint64) *fakeChannel {
@@ -77,10 +80,36 @@ func newChannel(gen uint64) *fakeChannel {
 
 func (c *fakeChannel) Generation() uint64    { return c.gen }
 func (c *fakeChannel) Done() <-chan struct{} { return c.done }
-func (c *fakeChannel) Close()                { c.once.Do(func() { close(c.done) }) }
+
+// ClosedAt returns the closure time, which tests may set before Close.
+func (c *fakeChannel) ClosedAt() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.closedAt
+}
+
+// Close is idempotent. Once it returns, Send records nothing.
+func (c *fakeChannel) Close() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return
+	}
+	c.closed = true
+	if c.closedAt.IsZero() {
+		c.closedAt = time.Now()
+	}
+	close(c.done)
+}
+
+// Send follows the agent.Channel contract: it returns false and records
+// nothing once the channel is closed.
 func (c *fakeChannel) Send(env *ownsandv1.AgentEnvelope) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.closed {
+		return false
+	}
 	c.sent = append(c.sent, env)
 	return true
 }
@@ -126,7 +155,7 @@ func newWorld(t *testing.T) *world {
 	t.Cleanup(func() {
 		d.Close()
 		m.Close()
-		rt.Close()
+		closeRuntime(t, rt.Close)
 	})
 	w := &world{t: t, m: m, d: d, sandbox: newID(t)}
 	now := time.Now()
@@ -144,6 +173,23 @@ func newWorld(t *testing.T) *world {
 	return w
 }
 
+// errorReporter is the part of testing.TB that closeRuntime needs. A fake can
+// implement it, which testing.TB does not allow.
+type errorReporter interface {
+	Helper()
+	Errorf(format string, args ...any)
+}
+
+// closeRuntime closes the process runtime and fails the owning test when the
+// close returns an error. processrt.Runtime.Close joins every guest deletion
+// error, so a guest helper that cannot be deleted must not pass silently.
+func closeRuntime(tb errorReporter, closeFn func() error) {
+	tb.Helper()
+	if err := closeFn(); err != nil {
+		tb.Errorf("close process runtime: %v", err)
+	}
+}
+
 func newID(t *testing.T) string {
 	id, err := uuidv7.NewString()
 	if err != nil {
@@ -156,4 +202,30 @@ func (w *world) execReq(cmd ...string) *ownsandv1.ExecRequest {
 	salt := make([]byte, 32)
 	rand.Read(salt)
 	return &ownsandv1.ExecRequest{OrganizationId: orgID, SandboxId: w.sandbox, ExecId: newID(w.t), Command: cmd, BindingSalt: salt}
+}
+
+// A closed fake channel rejects envelopes like the production channel, so a
+// grant release sent after close is not reported as released.
+func TestFakeChannelRejectsSendAfterClose(t *testing.T) {
+	t.Parallel()
+	ch := newChannel(1)
+	release := func(id string) *ownsandv1.AgentEnvelope {
+		return &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_RelayGrantRelease{
+			RelayGrantRelease: &ownsandv1.RelayGrantRelease{GrantId: id},
+		}}
+	}
+	if !ch.Send(release("before")) {
+		t.Fatal("Send on an open channel returned false")
+	}
+	ch.Close()
+	ch.Close()
+	if ch.Send(release("after")) {
+		t.Fatal("Send after Close returned true")
+	}
+	if n := len(ch.sent); n != 1 {
+		t.Fatalf("recorded %d envelopes, want 1", n)
+	}
+	if !ch.released("before") || ch.released("after") {
+		t.Fatal("released reports a post-close envelope")
+	}
 }

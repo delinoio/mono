@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net"
+	"net/url"
 	"reflect"
 	"slices"
 	"strconv"
@@ -69,6 +70,94 @@ func TestOpenRejectsSingleConnectionPool(t *testing.T) {
 	const want = "DATABASE_URL pool_max_conns must be at least 2"
 	if err == nil || err.Error() != want {
 		t.Fatalf("Open error = %v, want %q", err, want)
+	}
+}
+
+// unusedLoopbackAddress returns a loopback address that refuses connections.
+func unusedLoopbackAddress(t *testing.T) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := listener.Addr().String()
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return address
+}
+
+func TestOpenWithDirectRejectsNonPositiveHealthCheckPeriod(t *testing.T) {
+	// Skip service lookup so parsing reaches the health check period check.
+	t.Setenv("PGSERVICE", "")
+
+	address := unusedLoopbackAddress(t)
+	good := "postgres://test:synthetic-password@" + address + "/test?sslmode=disable&connect_timeout=1"
+	for _, tc := range []struct {
+		name   string
+		url    string
+		direct string
+		want   string
+	}{
+		{"pool zero", good + "&pool_health_check_period=0s", "", "DATABASE_URL pool_health_check_period must be greater than zero"},
+		{"pool bare zero", good + "&pool_health_check_period=0", "", "DATABASE_URL pool_health_check_period must be greater than zero"},
+		{"pool negative", good + "&pool_health_check_period=-1s", "", "DATABASE_URL pool_health_check_period must be greater than zero"},
+		{"direct zero", good, good + "&pool_health_check_period=0s", "DIRECT_DATABASE_URL pool_health_check_period must be greater than zero"},
+		{"direct negative", good, good + "&pool_health_check_period=-1m", "DIRECT_DATABASE_URL pool_health_check_period must be greater than zero"},
+		{"both", good + "&pool_health_check_period=0s", good + "&pool_health_check_period=0s", "DATABASE_URL pool_health_check_period must be greater than zero"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// pgxpool panics in a background goroutine when it starts the health
+			// check with such a period, so a regression crashes the test binary.
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			database, err := db.OpenWithDirect(ctx, tc.url, tc.direct)
+			if database != nil {
+				database.Close()
+				t.Fatal("OpenWithDirect returned a pool for a non-positive health check period")
+			}
+			if err == nil || err.Error() != tc.want {
+				t.Fatalf("OpenWithDirect error = %v, want %q", err, tc.want)
+			}
+			if errors.Unwrap(err) != nil {
+				t.Error("OpenWithDirect error wraps the parser error")
+			}
+			if strings.Contains(err.Error(), "synthetic-password") || strings.Contains(err.Error(), address) {
+				t.Errorf("error %q contains the URL", err)
+			}
+		})
+	}
+}
+
+func TestOpenWithDirectKeepsPositiveAndDefaultHealthCheckPeriod(t *testing.T) {
+	t.Setenv("PGSERVICE", "")
+
+	address := unusedLoopbackAddress(t)
+	good := "postgres://test:synthetic-password@" + address + "/test?sslmode=disable&connect_timeout=1"
+	for _, tc := range []struct {
+		name   string
+		url    string
+		direct string
+		want   string
+	}{
+		{"default", good, "", "ping database"},
+		{"positive", good + "&pool_health_check_period=30s", "", "ping database"},
+		{"positive direct", good, good + "&pool_health_check_period=30s", "ping database"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			// No database listens, so a valid period reaches the connection check
+			// after the pool creation that the period must not block.
+			database, err := db.OpenWithDirect(ctx, tc.url, tc.direct)
+			if database != nil {
+				database.Close()
+				t.Fatal("OpenWithDirect returned a pool for an unreachable database")
+			}
+			if err == nil || !strings.HasPrefix(err.Error(), tc.want) {
+				t.Fatalf("OpenWithDirect error = %v, want prefix %q", err, tc.want)
+			}
+		})
 	}
 }
 
@@ -737,15 +826,15 @@ func testLegacyWriterMigrationBackfill(t *testing.T, timezoneKey string) {
 	t.Helper()
 	const requestTimeZone = "Pacific/Kiritimati"
 	ctx := t.Context()
-	databaseURL := dbtest.NewURLAtVersion(t, billingStatusMigration-1)
-	if timezoneKey != "" {
-		databaseURL += "&" + timezoneKey + "=" + requestTimeZone
-	}
+	databaseURL := withSingleTimeZone(t, dbtest.NewURLAtVersion(t, billingStatusMigration-1), timezoneKey, requestTimeZone)
 	d, err := db.Open(ctx, databaseURL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(d.Close)
+	if timezoneKey != "" {
+		requireSessionTimeZone(t, ctx, d, requestTimeZone)
+	}
 	old, linked, legacyOld, legacyNew := "018f0000-0000-7000-8000-0000000000c1", "018f0000-0000-7000-8000-0000000000c2",
 		"018f0000-0000-7000-8000-0000000000c3", "018f0000-0000-7000-8000-0000000000c4"
 	for _, org := range []string{old, linked} {
@@ -809,13 +898,44 @@ func testLegacyWriterMigrationBackfill(t *testing.T, timezoneKey string) {
 	}
 	if timezoneKey != "" {
 		d.Pool.Reset()
-		var got string
-		if err := d.Pool.QueryRow(ctx, "SHOW TimeZone").Scan(&got); err != nil {
-			t.Fatal(err)
+		requireSessionTimeZone(t, ctx, d, requestTimeZone)
+	}
+}
+
+// withSingleTimeZone returns databaseURL with every time zone parameter
+// removed, whatever its spelling, and with exactly one parameter named
+// timezoneKey set to zone. An empty timezoneKey adds none. Without the
+// removal, a base URL that already sets the other spelling makes pgx send
+// both startup parameters in map-iteration order, and the session zone is
+// not deterministic.
+func withSingleTimeZone(t *testing.T, databaseURL, timezoneKey, zone string) string {
+	t.Helper()
+	parsed, err := url.Parse(databaseURL)
+	if err != nil {
+		t.Fatalf("parse test database URL: %v", err)
+	}
+	query := parsed.Query()
+	for key := range query {
+		if strings.EqualFold(key, "timezone") {
+			delete(query, key)
 		}
-		if got != requestTimeZone {
-			t.Errorf("request session time zone = %q, want %q", got, requestTimeZone)
-		}
+	}
+	if timezoneKey != "" {
+		query.Set(timezoneKey, zone)
+	}
+	parsed.RawQuery = query.Encode()
+	return parsed.String()
+}
+
+// requireSessionTimeZone fails the test unless a session of d runs in want.
+func requireSessionTimeZone(t *testing.T, ctx context.Context, d *db.DB, want string) {
+	t.Helper()
+	var got string
+	if err := d.Pool.QueryRow(ctx, "SHOW TimeZone").Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Errorf("request session time zone = %q, want %q", got, want)
 	}
 }
 

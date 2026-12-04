@@ -64,30 +64,51 @@ function DevSessionLimit() {
   const value = draft ? draft.value : stored;
   const hasChanges = draft !== undefined && (draft.invalid || value !== stored);
   const [error, setError] = useState<MessageKey>();
+  const organizationQueryKey = () =>
+    createConnectQueryKey({
+      schema: OrganizationService.method.getOrganization,
+      input: { organizationId },
+      transport,
+      cardinality: "finite",
+    });
   const update = useMutation(
     OrganizationService.method.updateOrganizationSettings,
     {
-      onSuccess: (saved) => {
+      // Remember which cached organization the save started from, so a reply
+      // that arrives after a newer write cannot replace it.
+      onMutate: () => {
+        const query = queryClient
+          .getQueryCache()
+          .find({ queryKey: organizationQueryKey(), exact: true });
+        return query
+          ? { query, dataUpdateCount: query.state.dataUpdateCount }
+          : undefined;
+      },
+      onSuccess: (saved, _variables, started) => {
         const confirmed = saved.organization;
-        if (confirmed) {
-          const queryKey = createConnectQueryKey({
-            schema: OrganizationService.method.getOrganization,
-            input: { organizationId },
-            transport,
-            cardinality: "finite",
-          });
-          // Keep the confirmed settings available if the follow-up read fails.
-          queryClient.setQueryData(queryKey, (current) =>
-            current?.organization
-              ? {
-                  ...current,
-                  organization: {
-                    ...current.organization,
-                    settings: confirmed.settings,
-                  },
-                }
-              : current,
-          );
+        if (confirmed && started) {
+          const queryKey = organizationQueryKey();
+          const query = queryClient
+            .getQueryCache()
+            .find({ queryKey, exact: true });
+          // Keep the confirmed settings available if the follow-up read fails,
+          // but only while the cache still holds what the save started from.
+          if (
+            query === started.query &&
+            query.state.dataUpdateCount === started.dataUpdateCount
+          ) {
+            queryClient.setQueryData(queryKey, (current) =>
+              current?.organization
+                ? {
+                    ...current,
+                    organization: {
+                      ...current.organization,
+                      settings: confirmed.settings,
+                    },
+                  }
+                : current,
+            );
+          }
         }
         return invalidateServices(queryClient, OrganizationService);
       },

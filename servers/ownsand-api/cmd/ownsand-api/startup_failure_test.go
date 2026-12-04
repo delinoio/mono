@@ -179,10 +179,11 @@ func TestStartupCancellationClosesBoundSockets(t *testing.T) {
 			}
 
 			var networks []string
-			var addresses []string
-			bound := func(network string, addr net.Addr) {
+			// requireClosed holds one check per bound socket, in bind order.
+			var requireClosed []func()
+			bound := func(network string, requireSocketClosed func()) {
 				networks = append(networks, network)
-				addresses = append(addresses, addr.String())
+				requireClosed = append(requireClosed, requireSocketClosed)
 				if len(networks) == len(tc.binds) {
 					cancel()
 				}
@@ -191,7 +192,11 @@ func TestStartupCancellationClosesBoundSockets(t *testing.T) {
 				listener, err := net.Listen(network, addr)
 				if err == nil {
 					t.Cleanup(func() { _ = listener.Close() })
-					bound(network, listener.Addr())
+					bound(network, func() {
+						if err := listener.Close(); !errors.Is(err, net.ErrClosed) {
+							t.Errorf("second close of the %s listener after canceled startup = %v, want net.ErrClosed", network, err)
+						}
+					})
 				}
 				return listener, err
 			}
@@ -199,7 +204,11 @@ func TestStartupCancellationClosesBoundSockets(t *testing.T) {
 				conn, err := net.ListenPacket(network, addr)
 				if err == nil {
 					t.Cleanup(func() { _ = conn.Close() })
-					bound(network, conn.LocalAddr())
+					bound(network, func() {
+						if err := conn.Close(); !errors.Is(err, net.ErrClosed) {
+							t.Errorf("second close of the %s socket after canceled startup = %v, want net.ErrClosed", network, err)
+						}
+					})
 				}
 				return conn, err
 			}
@@ -213,23 +222,14 @@ func TestStartupCancellationClosesBoundSockets(t *testing.T) {
 			if !slices.Equal(networks, tc.binds) {
 				t.Errorf("binds = %v, want %v", networks, tc.binds)
 			}
-			for i, network := range networks {
-				switch network {
-				case "tcp":
-					listener, err := net.Listen(network, addresses[i])
-					if err != nil {
-						t.Errorf("rebind closed TCP socket: %v", err)
-						continue
-					}
-					_ = listener.Close()
-				case "udp":
-					conn, err := net.ListenPacket(network, addresses[i])
-					if err != nil {
-						t.Errorf("rebind closed UDP socket: %v", err)
-						continue
-					}
-					_ = conn.Close()
-				}
+			// Do not rebind the address to prove the release: the parallel
+			// tests of this package bind ephemeral ports, and the system can
+			// hand a just-released port to one of them first, which fails the
+			// rebind with "address already in use". Closing a net.Listener or
+			// net.PacketConn a second time reports net.ErrClosed when startup
+			// already closed it, and does not block when it did not.
+			for _, check := range requireClosed {
+				check()
 			}
 		})
 	}

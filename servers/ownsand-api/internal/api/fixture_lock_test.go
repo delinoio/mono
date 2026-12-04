@@ -129,7 +129,10 @@ const (
 	organizationShareLock  = "SELECT 1 FROM organizations WHERE organization_id = $1 FOR KEY SHARE"
 	deviceRemovalLock      = "SELECT d.state FROM devices d WHERE%FOR UPDATE OF d"
 	deviceRemovalUpdate    = "UPDATE devices SET state = $3, remove_time = $4, tombstone_expire_time = $5%"
-	deviceSnapshotLock     = "SELECT snapshot_id FROM snapshots WHERE device_id = $1 ORDER BY snapshot_id FOR UPDATE"
+	// organizationDeviceLock is the statement of an organization deletion
+	// that locks every device row of the organization before any removal.
+	organizationDeviceLock = "SELECT device_id::text FROM devices WHERE organization_id = $1%FOR UPDATE"
+	deviceSnapshotLock     = "SELECT snapshot_id FROM snapshots WHERE device_id = $1 OR snapshot_id = ANY($2::uuid[]) ORDER BY snapshot_id FOR UPDATE"
 	snapshotDeletionLock   = "SELECT % FROM snapshots WHERE organization_id = $1 AND snapshot_id = $2 FOR UPDATE"
 	reportDeviceLock       = "SELECT state, capabilities FROM devices WHERE device_id = $1 FOR UPDATE"
 )
@@ -206,15 +209,35 @@ func awaitFixtureLockWorker[T any](t *testing.T, done <-chan T, cancel context.C
 	}
 }
 
+// errFixtureLockNoObservation reports that the deadline ended
+// pollFixtureLockWait before the observer completed a single query. A deadline
+// after at least one completed observation that found no match wraps
+// context.DeadlineExceeded (or context.Canceled) instead, so a negative fixture
+// can tell "the absent state was observed" from "nothing was observed".
+var errFixtureLockNoObservation = errors.New("no completed observation")
+
+// noObservationError wraps errFixtureLockNoObservation. A cancellation also
+// wraps context.Canceled so callers can still tell the observer was canceled;
+// a deadline is deliberately not wrapped, which is what tells a stalled
+// observer from an observer that saw the absent state.
+func noObservationError(ctx context.Context, what string) error {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return fmt.Errorf("%s: %w: %w", what, errFixtureLockNoObservation, ctx.Err())
+	}
+	return fmt.Errorf("%s: %w (%v)", what, errFixtureLockNoObservation, ctx.Err())
+}
+
 // pollFixtureLockWait uses the same deadline for the connection, queries,
 // results and polling. A separate connection can observe a full application pool.
+// It returns an error that wraps errFixtureLockNoObservation when the context
+// ends before the observer connects and completes one observe call.
 func pollFixtureLockWait(ctx context.Context, t *testing.T, pool *pgxpool.Pool, expected string, observe func(context.Context, *pgx.Conn) (bool, error)) error {
 	t.Helper()
 	conn, err := pgx.ConnectConfig(ctx, pool.Config().ConnConfig)
 	if err != nil {
 		// Connection errors can contain credentials.
 		if ctx.Err() != nil {
-			return fmt.Errorf("connect observer for %s: %w", expected, ctx.Err())
+			return noObservationError(ctx, fmt.Sprintf("connect observer for %s", expected))
 		}
 		return fmt.Errorf("connect observer for %s failed", expected)
 	}
@@ -222,11 +245,13 @@ func pollFixtureLockWait(ctx context.Context, t *testing.T, pool *pgxpool.Pool, 
 
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
+	completed := 0
 	for ctx.Err() == nil {
 		waiting, err := observe(ctx, conn)
 		if ctx.Err() != nil {
 			break
 		}
+		completed++
 		if err != nil {
 			return fmt.Errorf("query observer for %s failed", expected)
 		}
@@ -238,7 +263,10 @@ func pollFixtureLockWait(ctx context.Context, t *testing.T, pool *pgxpool.Pool, 
 		case <-ticker.C:
 		}
 	}
-	return fmt.Errorf("observe %s: %w", expected, ctx.Err())
+	if completed == 0 {
+		return noObservationError(ctx, fmt.Sprintf("observe %s", expected))
+	}
+	return fmt.Errorf("observe %s after %d completed observations: %w", expected, completed, ctx.Err())
 }
 
 func TestFixtureLockObservationWithFullPool(t *testing.T) {
@@ -294,9 +322,11 @@ func TestFixtureLockObservationWithFullPool(t *testing.T) {
 			return id == 1, err
 		})
 		elapsed := time.Since(start)
-		if stalledObserverPID == 0 || !errors.Is(err, context.DeadlineExceeded) ||
+		// The first query never completes, so the deadline is not a completed
+		// observation of an absent waiter.
+		if stalledObserverPID == 0 || !errors.Is(err, errFixtureLockNoObservation) ||
 			!strings.Contains(err.Error(), expected) || elapsed > 3*time.Second {
-			t.Fatalf("stalled query returned after %v with %v, want deadline for %s", elapsed, err, expected)
+			t.Fatalf("stalled query returned after %v with %v, want no completed observation for %s", elapsed, err, expected)
 		}
 		t.Logf("stalled observer returned after %v: %v", elapsed, err)
 		// Leave the transaction open to exercise fixture cleanup.
@@ -329,4 +359,79 @@ func TestFixtureLockObservationWithFullPool(t *testing.T) {
 	if err := checker.QueryRow(ctx, lockRow+" NOWAIT").Scan(&id); err != nil || id != 1 {
 		t.Fatalf("lock probe row after cleanup: id = %d, error = %v", id, err)
 	}
+}
+
+// TestFixtureLockObservationCompletion checks that pollFixtureLockWait
+// reports a deadline as a negative observation only after the observer
+// completed at least one query.
+func TestFixtureLockObservationCompletion(t *testing.T) {
+	t.Parallel()
+	cfg, err := pgxpool.ParseConfig(dbtest.NewURL(t))
+	if err != nil {
+		t.Fatal("parse generated fixture database configuration")
+	}
+	cfg.MaxConns = 2
+	cfg.MinConns = 0
+	cfg.MinIdleConns = 0
+	setupCtx, cancelSetup := context.WithTimeout(t.Context(), fixtureLockTimeout)
+	defer cancelSetup()
+	pool, err := pgxpool.NewWithConfig(setupCtx, cfg)
+	if err != nil {
+		t.Fatal("open fixture pool")
+	}
+	t.Cleanup(pool.Close)
+	if _, err := pool.Exec(setupCtx, "CREATE TABLE fixture_lock_probe AS SELECT 1 AS id"); err != nil {
+		t.Fatal(err)
+	}
+	const lockRow = "SELECT id FROM fixture_lock_probe WHERE id = 1 FOR UPDATE"
+	const expected = "an absent waiter"
+
+	t.Run("live holder without a waiter", func(t *testing.T) {
+		holder := holdFixtureLock(t, pool, lockRow)
+		holderPID := holder.Conn().PgConn().PID()
+		ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+		defer cancel()
+		completed := 0
+		err := pollFixtureLockWait(ctx, t, pool, expected, func(ctx context.Context, conn *pgx.Conn) (bool, error) {
+			var pid uint32
+			err := conn.QueryRow(ctx, `SELECT pid FROM pg_catalog.pg_stat_activity
+				WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid)) LIMIT 1`, int32(holderPID)).Scan(&pid)
+			if errors.Is(err, pgx.ErrNoRows) {
+				completed++
+				return false, nil
+			}
+			return err == nil, err
+		})
+		if completed == 0 || !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errFixtureLockNoObservation) ||
+			!strings.Contains(err.Error(), expected) {
+			t.Fatalf("observation returned %v after %d no-match queries, want a deadline after completed observations", err, completed)
+		}
+	})
+
+	t.Run("observer startup failure", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		called := false
+		err := pollFixtureLockWait(ctx, t, pool, expected, func(context.Context, *pgx.Conn) (bool, error) {
+			called = true
+			return false, nil
+		})
+		if called || !errors.Is(err, errFixtureLockNoObservation) || errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("observation returned %v (observe called = %v), want no completed observation", err, called)
+		}
+	})
+
+	t.Run("stalled first query", func(t *testing.T) {
+		holdFixtureLock(t, pool, lockRow)
+		ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+		defer cancel()
+		err := pollFixtureLockWait(ctx, t, pool, expected, func(ctx context.Context, conn *pgx.Conn) (bool, error) {
+			var id int
+			err := conn.QueryRow(ctx, lockRow).Scan(&id)
+			return id == 1, err
+		})
+		if !errors.Is(err, errFixtureLockNoObservation) || errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("observation returned %v, want no completed observation", err)
+		}
+	})
 }

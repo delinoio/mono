@@ -372,7 +372,15 @@ func TestCallerPauseEnqueueFailureKeepsBillingOwnership(t *testing.T) {
 					cancel()
 				}
 			})
-			if err := f.invokeCallerPause(ctx, id); connect.CodeOf(err) != connect.CodeUnavailable || !faultReached {
+			// The handler is called directly here, so a canceled caller gets
+			// its own cancellation error (the Connect transport maps it to
+			// Canceled); a closed channel is unavailable.
+			err := f.invokeCallerPause(ctx, id)
+			gotWanted := errors.Is(err, context.Canceled)
+			if closeChannel {
+				gotWanted = connect.CodeOf(err) == connect.CodeUnavailable
+			}
+			if !gotWanted || !faultReached {
 				t.Fatalf("PauseSandbox = %v, reached enqueue fault = %v", err, faultReached)
 			}
 			if !pausedByBilling(t, f.env, id) || pendingCallerPause(t, f.env, id) != "" {
@@ -530,6 +538,78 @@ func TestCallerPauseDefinitiveFailureReleasesBilling(t *testing.T) {
 	f.recoverWhileRunning(t, id)
 	sendPauseResult(f.agent, billingPauseID, id)
 	f.resumeLatePause(t, f.org.OwnerClient, id, 1)
+}
+
+// TestCallerPauseRejectionSettlementFailure covers the answer to a waiting
+// caller when the agent rejects the pause. A recorded rejection reaches the
+// caller unchanged and keeps the billing mark. A rejection whose settlement
+// fails with a database error rolls back, so the attempt stays pending and
+// the caller gets internal, as for any other result that the control plane
+// could not record.
+func TestCallerPauseRejectionSettlementFailure(t *testing.T) {
+	t.Parallel()
+	for _, injectFault := range []bool{false, true} {
+		name := "settlement succeeds"
+		if injectFault {
+			name = "settlement fails"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newLateFixture(t, func(o *app.Options) { o.Timing.CommandWait = 30 * time.Second })
+			id := f.create(t)
+			// Billing owns the pause mark of the sandbox before the caller pauses it.
+			if _, err := f.env.DB.Pool.Exec(t.Context(), `UPDATE sandboxes SET paused_by_billing = true WHERE sandbox_id = $1`, id); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() {
+				_, err := pauseRPC(f.org.OwnerClient, f.org.ID, id)
+				done <- err
+			}()
+			pauseID := f.waitPauses(t, 1)[0]
+			if injectFault {
+				// The UPDATE that releases the attempt succeeds. PostgreSQL
+				// runs the trigger at commit, so the transaction rolls back.
+				for _, sql := range []string{
+					`CREATE FUNCTION reject_pause_release() RETURNS trigger LANGUAGE plpgsql AS $$
+						BEGIN
+							RAISE EXCEPTION 'test: the pause settlement commit failed';
+						END $$`,
+					`CREATE CONSTRAINT TRIGGER reject_pause_release AFTER UPDATE ON sandboxes
+						DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+						WHEN (OLD.caller_pause_command_id IS NOT NULL AND NEW.caller_pause_command_id IS NULL)
+						EXECUTE FUNCTION reject_pause_release()`,
+				} {
+					if _, err := f.env.DB.Pool.Exec(t.Context(), sql); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			f.agent.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CommandResult{CommandResult: &ownsandv1.AgentCommandResult{
+				CommandId: pauseID,
+				Error:     &ownsandv1.ErrorDetail{Code: ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION},
+			}}})
+			var err error
+			select {
+			case err = <-done:
+			case <-time.After(20 * time.Second):
+				t.Fatal("the waiting caller did not get an answer")
+			}
+			wantCode, wantPending := connect.CodeFailedPrecondition, ""
+			if injectFault {
+				wantCode, wantPending = connect.CodeInternal, pauseID
+			}
+			if got := connect.CodeOf(err); got != wantCode {
+				t.Fatalf("PauseSandbox = %v, want code %v", err, wantCode)
+			}
+			if got := pendingCallerPause(t, f.env, id); got != wantPending {
+				t.Fatalf("pending attempt = %q, want %q", got, wantPending)
+			}
+			if !pausedByBilling(t, f.env, id) {
+				t.Fatal("the rejected pause changed the billing mark")
+			}
+		})
+	}
 }
 
 func TestCallerPauseReconcilesAfterControlPlaneReplacement(t *testing.T) {

@@ -21,8 +21,10 @@
 # preserves the certificates in the `caddy-data` volume and can interrupt
 # open connections. Obtain the image before removing the old container.
 # Keep a running container if the target image would change a live service
-# route or the route comparison fails. Keep any existing container if its
-# settings cannot be read or the pull fails.
+# route, the route comparison fails, or the target image cannot validate the
+# Caddyfile (`caddy validate` in a temporary container without network,
+# bounded to 25 seconds). Keep any existing container if its settings cannot
+# be read or the pull fails.
 # When both settings match, start a stopped container or reload a running
 # one. A container reads the current Caddyfile when it starts.
 # Before completing a create or start, or reloading a running container,
@@ -112,11 +114,23 @@ run_with_readiness_limit() {
   LC_ALL=C timeout --signal=KILL "$duration" "$@"
 }
 
+# Replaces control characters with spaces, trims the text and keeps at most
+# 300 characters so a probe diagnostic cannot flood or garble the terminal.
+sanitize_diagnostic() {
+  local text="$1"
+  text="$(LC_ALL=C; text="${text//[[:cntrl:]]/ }"; text="${text:0:300}"; printf '%s' "$text")"
+  text="${text#"${text%%[![:space:]]*}"}"
+  printf '%s' "${text%"${text##*[![:space:]]}"}"
+}
+
 # Waits until the selected Caddy container answers its admin API.
 wait_ready() {
   local proxy="$1"
   local deadline=$(( $(readiness_clock) + 10#$ready_timeout * 100 ))
   local remaining probe_budget state last_state=unavailable attempts=0
+  # Latest non-empty probe stderr, sanitized and bounded, so a Docker exec
+  # setup error (for example an OCI runtime error) reaches the final error.
+  local probe_output last_probe_error=
   while readiness_budget; do
     if state="$(run_with_readiness_limit "$remaining" "${docker_command[@]}" inspect --format '{{.State.Status}}' "$proxy" 2>&1)"; then
       last_state="$state"
@@ -133,10 +147,12 @@ wait_ready() {
       running)
         attempts=$((attempts + 1))
         probe_budget=$((remaining < 1000 ? remaining : 1000))
-        if { run_with_readiness_limit "$probe_budget" "${docker_command[@]}" exec "$proxy" wget -q -T 2 -O /dev/null http://127.0.0.1:2019/config/; } > /dev/null 2>&1 &&
+        if probe_output="$({ run_with_readiness_limit "$probe_budget" "${docker_command[@]}" exec "$proxy" wget -q -T 2 -O /dev/null http://127.0.0.1:2019/config/; } 2>&1 > /dev/null)" &&
           readiness_budget; then
           return 0
         fi
+        probe_output="$(sanitize_diagnostic "$probe_output")"
+        if [[ -n "$probe_output" ]]; then last_probe_error="$probe_output"; fi
         ;;
       created) ;;
       *)
@@ -153,6 +169,9 @@ wait_ready() {
   done
 
   echo "error: Caddy did not answer its admin API (http://127.0.0.1:2019/config/) within ${ready_timeout} seconds; the container state is $last_state after $attempts probe attempts." >&2
+  if [[ -n "$last_probe_error" ]]; then
+    echo "Last probe error: $last_probe_error" >&2
+  fi
   echo "Run \`$logs_command\` to see why Caddy is not ready." >&2
   return 1
 }
@@ -294,6 +313,26 @@ check_running_proxy() (
     return 1
   fi
   etag="$(compare_service_routes "$work/candidate.json" "$work/live")" || return 1
+  if [[ "$action" == replace ]]; then
+    # `caddy adapt` only translates the Caddyfile. A Caddyfile can adapt and
+    # keep every service route, yet stop Caddy from starting (for example a
+    # `tls` directive that names a missing file). Provision the same file with
+    # the replacement image before the only running proxy goes away. The
+    # container has no network and reads the same bind mount read-only.
+    # Provisioning can write to the storage directories (for example the
+    # local CA of `tls internal`), so /data and /config are scratch tmpfs
+    # mounts: validation neither fails on a read-only volume nor changes the
+    # certificates and state of the running proxy. Caddy writes the diagnostic
+    # to standard error; the script then exits and the old container keeps
+    # running.
+    if ! timeout --signal=KILL 25s "${docker_command[@]}" run --rm --network none \
+      --volume "$root/caddy:/etc/caddy:ro" \
+      --tmpfs /data --tmpfs /config \
+      "$caddy_image" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile > /dev/null; then
+      echo "error: the replacement Caddy image cannot start with the provisioning Caddyfile; the running caddy container is unchanged. Fix the Caddyfile and rerun provisioning." >&2
+      return 1
+    fi
+  fi
   if [[ "$action" != reload ]]; then return 0; fi
 
   # Load the exact bytes that passed comparison, with the tag from that snapshot.

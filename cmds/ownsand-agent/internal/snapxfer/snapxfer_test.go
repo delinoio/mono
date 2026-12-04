@@ -480,8 +480,9 @@ func storeSnapshot(t *testing.T, content string, partSize int64) (*bucket, []*ow
 }
 
 // TestImportRejectsACorruptDownload checks that a part that is short, longer
-// than its size or different in one byte fails the import, leaves no content
-// and no staging directory, and removes the temporary archive.
+// than its size or different in one byte fails the import during the download
+// of that part, before the extraction starts, leaves no content and no staging
+// directory, and removes the temporary archive.
 func TestImportRejectsACorruptDownload(t *testing.T) {
 	content := strings.Repeat("snapshot-", 2000)
 	cases := []struct {
@@ -496,17 +497,34 @@ func TestImportRejectsACorruptDownload(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			b, parts := storeSnapshot(t, content, 4096)
+			if len(parts) < 2 {
+				t.Fatalf("fixture has %d parts, want at least 2", len(parts))
+			}
 			last := "/snap/" + strconv.Itoa(len(parts))
 			b.mu.Lock()
 			b.objects[last] = tc.mutate(b.objects[last])
 			b.mu.Unlock()
 			tempDir := t.TempDir()
-			tr := &Transfer{HTTP: b.srv.Client(), URLs: b, Logger: quietLogger(), TempDir: tempDir}
+			progress := 0
+			logger := slog.New(recordHandler{
+				Handler: quietLogger().Handler(),
+				handle: func(record slog.Record) {
+					if record.Message == "snapshot import progress" {
+						progress++
+					}
+				},
+			})
+			tr := &Transfer{HTTP: b.srv.Client(), URLs: b, Logger: logger, TempDir: tempDir}
+			extracted := false
+			tr.afterExtract = func() { extracted = true }
 			base := t.TempDir()
 			dst := filepath.Join(base, "content")
 			err := tr.Import(context.Background(), "snap", parts, dst)
 			if err == nil {
 				t.Fatal("corrupt download accepted")
+			}
+			if problem := corruptDownloadStageProblem(err, len(parts), progress, extracted); problem != "" {
+				t.Fatal(problem)
 			}
 			if strings.Contains(err.Error(), "?sig=") || strings.Contains(err.Error(), b.srv.URL) {
 				t.Fatalf("error leaks the signed URL: %v", err)
@@ -519,6 +537,66 @@ func TestImportRejectsACorruptDownload(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestCorruptDownloadStageCheckRejectsAnExtractionFailure is the control of
+// TestImportRejectsACorruptDownload. The last part has the size and SHA-256
+// that the import command names, but it is not a tar archive, so every part
+// downloads and the extraction fails. The stage check must report that
+// failure, so the corrupt-download test cannot pass when the error comes from
+// the extraction.
+func TestCorruptDownloadStageCheckRejectsAnExtractionFailure(t *testing.T) {
+	b, parts := storeSnapshot(t, strings.Repeat("snapshot-", 2000), 4096)
+	last := "/snap/" + strconv.Itoa(len(parts))
+	b.mu.Lock()
+	junk := bytes.Repeat([]byte("x"), len(b.objects[last]))
+	b.objects[last] = junk
+	b.mu.Unlock()
+	sum := sha256.Sum256(junk)
+	parts = slices.Clone(parts)
+	parts[len(parts)-1] = &ownsandv1.SnapshotPart{PartNumber: int32(len(parts)), SizeBytes: int64(len(junk)), Sha256: sum[:]}
+	progress := 0
+	logger := slog.New(recordHandler{
+		Handler: quietLogger().Handler(),
+		handle: func(record slog.Record) {
+			if record.Message == "snapshot import progress" {
+				progress++
+			}
+		},
+	})
+	tr := &Transfer{HTTP: b.srv.Client(), URLs: b, Logger: logger, TempDir: t.TempDir()}
+	extracted := false
+	tr.afterExtract = func() { extracted = true }
+	err := tr.Import(context.Background(), "snap", parts, filepath.Join(t.TempDir(), "content"))
+	if err == nil || !strings.Contains(err.Error(), "extract snapshot") {
+		t.Fatalf("err = %v, want an extraction failure", err)
+	}
+	if problem := corruptDownloadStageProblem(err, len(parts), progress, extracted); problem == "" {
+		t.Fatalf("stage check accepted an extraction failure: %v", err)
+	}
+}
+
+// corruptDownloadStageProblem returns a description of why err does not come
+// from the download of the last of partCount parts, or "" when it does. The
+// download stage wraps its error as "download part N", the extraction stage as
+// "extract snapshot". The import logs one progress record per downloaded part,
+// so a failure in the last part leaves partCount-1 records. extracted tells
+// whether the extraction finished.
+func corruptDownloadStageProblem(err error, partCount, progress int, extracted bool) string {
+	msg := err.Error()
+	if want := "download part " + strconv.Itoa(partCount) + ":"; !strings.Contains(msg, want) {
+		return "error " + strconv.Quote(msg) + " does not name " + strconv.Quote(want)
+	}
+	if strings.Contains(msg, "extract snapshot") {
+		return "error comes from the extraction: " + msg
+	}
+	if extracted {
+		return "extraction finished although a part is corrupt"
+	}
+	if progress != partCount-1 {
+		return "import logged " + strconv.Itoa(progress) + " completed parts, want " + strconv.Itoa(partCount-1)
+	}
+	return ""
 }
 
 // TestImportRejectsATruncatedBody checks a response that promises more bytes
@@ -1049,5 +1127,73 @@ func TestPutSendsAnExactLengthReplayableBody(t *testing.T) {
 	}
 	if got := requests.Load(); got != 3 {
 		t.Fatalf("storage received %d requests, want 3", got)
+	}
+}
+
+// TestExportAndImportReturnTheContextErrorBeforeCreatingTheTempArchive checks
+// that an already ended context returns its own error, unwrapped, before
+// either method touches the temporary directory, even when it is unavailable.
+func TestExportAndImportReturnTheContextErrorBeforeCreatingTheTempArchive(t *testing.T) {
+	t.Parallel()
+	expired, cancelExpired := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancelExpired()
+	canceled, cancelCanceled := context.WithCancel(context.Background())
+	cancelCanceled()
+	parts := []*ownsandv1.SnapshotPart{{PartNumber: 1, SizeBytes: 1, Sha256: make([]byte, sha256.Size)}}
+	cases := []struct {
+		name string
+		ctx  context.Context
+		want error
+	}{
+		{"canceled", canceled, context.Canceled},
+		{"expired", expired, context.DeadlineExceeded},
+	}
+	for _, tc := range cases {
+		for _, unavailable := range []bool{true, false} {
+			name := tc.name + "/writable"
+			if unavailable {
+				name = tc.name + "/unavailable"
+			}
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				tempDir := t.TempDir()
+				if unavailable {
+					tempDir = filepath.Join(tempDir, "missing")
+				}
+				urls := &countingURLs{}
+				tr := &Transfer{HTTP: &http.Client{}, URLs: urls, Logger: quietLogger(), TempDir: tempDir}
+				p, size, err := tr.Export(tc.ctx, "snap", t.TempDir(), 1<<20)
+				if err != tc.want || p != nil || size != 0 {
+					t.Fatalf("Export = %v, %d, %v, want nil, 0, %v", p, size, err, tc.want)
+				}
+				content := filepath.Join(t.TempDir(), "content")
+				if err := tr.Import(tc.ctx, "snap", parts, content); err != tc.want {
+					t.Fatalf("Import err = %v, want %v", err, tc.want)
+				}
+				if urls.calls != 0 {
+					t.Fatalf("URL requests = %d, want 0", urls.calls)
+				}
+				if _, err := os.Stat(content); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("content dir stat err = %v, want not exist", err)
+				}
+				if !unavailable {
+					if names := listDir(t, tempDir); len(names) != 0 {
+						t.Fatalf("temp dir = %v, want empty", names)
+					}
+				}
+			})
+		}
+	}
+}
+
+// TestImportReturnsTheFilesystemErrorWhenTheTempDirIsUnavailable keeps the
+// active-context case: valid parts and a missing temporary directory fail
+// with the filesystem error.
+func TestImportReturnsTheFilesystemErrorWhenTheTempDirIsUnavailable(t *testing.T) {
+	t.Parallel()
+	parts := []*ownsandv1.SnapshotPart{{PartNumber: 1, SizeBytes: 1, Sha256: make([]byte, sha256.Size)}}
+	tr := &Transfer{HTTP: &http.Client{}, URLs: &countingURLs{}, Logger: quietLogger(), TempDir: filepath.Join(t.TempDir(), "missing")}
+	if err := tr.Import(context.Background(), "snap", parts, filepath.Join(t.TempDir(), "content")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("err = %v, want os.ErrNotExist", err)
 	}
 }

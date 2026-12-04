@@ -1033,6 +1033,43 @@ func TestWarmRunnerPerPool(t *testing.T) {
 	stays(t, "the warm runner stays", func() bool { return len(w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)) == 1 })
 }
 
+// TestWarmRunnerCountPerInstallation: the warm count applies to every active
+// installation separately. A reserve shared by all installations of the
+// profile would hold one runner in total and fail the per-installation
+// counts.
+func TestWarmRunnerCountPerInstallation(t *testing.T) {
+	t.Parallel()
+	w := newGHWorld(t, worldOpts{})
+	w.link(t, 501, "acme")
+	w.link(t, 502, "beta")
+	w.createProfile(t, ghProfile("linux", 1))
+	warmByInstallation := func() map[int64]int {
+		pools := map[int64]int{}
+		for _, r := range w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK) {
+			pools[r.GetGithubInstallationId()]++
+		}
+		return pools
+	}
+	hasPools := func(want501, want502 int) bool {
+		pools := warmByInstallation()
+		return pools[501] == want501 && pools[502] == want502 && len(w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)) == want501+want502
+	}
+	eventually(t, "one warm runner per installation", func() bool { return hasPools(1, 1) })
+	stays(t, "one warm runner per installation and two in total", func() bool {
+		return hasPools(1, 1) && len(w.runners(t)) == 2
+	})
+
+	// A job for installation 501 only adds a runner to the pool of 501.
+	w.send(t, "workflow_job", job("queued", 501, 1, sandRunLinux, ""))
+	eventually(t, "an extra runner in pool 501 only", func() bool { return hasPools(2, 1) })
+	stays(t, "pool 502 keeps its single warm runner", func() bool { return hasPools(2, 1) })
+
+	w.send(t, "workflow_job", job("completed", 501, 1, sandRunLinux, ""))
+	w.l.GitHub.Wait()
+	eventually(t, "each pool back to one warm runner", func() bool { return hasPools(1, 1) })
+	stays(t, "each pool keeps one warm runner", func() bool { return hasPools(1, 1) })
+}
+
 func TestWarmPoolCooldownDoesNotDelayGitHubDemand(t *testing.T) {
 	t.Parallel()
 	w := newGHWorld(t, worldOpts{})
@@ -1076,6 +1113,17 @@ func TestWarmRunnerReclaim(t *testing.T) {
 	// GitHub gave the warm runner a job meanwhile: it stays.
 	w.gh.SetBusy("sandrun-"+warm.GetRunnerId(), true)
 	w.send(t, "workflow_job", job("queued", 501, 1, []string{"sandrun-big"}, ""))
+	// Wait until GitHub refused the removal of this runner, so the checks
+	// below observe a refused reclaim and not the state before the job ran.
+	eventually(t, "GitHub runner removal refused for "+warm.GetRunnerId(), func() bool {
+		for line := range strings.Lines(w.env.Logs.String()) {
+			if strings.Contains(line, `"msg":"github_runner_removal_refused"`) &&
+				strings.Contains(line, `"runner_id":"`+warm.GetRunnerId()+`"`) {
+				return true
+			}
+		}
+		return false
+	})
 	stays(t, "the busy warm runner", func() bool {
 		return w.runner(t, warm.GetRunnerId()).GetState() == sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
 	})
@@ -1140,7 +1188,7 @@ func TestRenamedProfile(t *testing.T) {
 // redelivered by the redelivery job and then processed once.
 func TestLostDeliveries(t *testing.T) {
 	t.Parallel()
-	w := newGHWorld(t, worldOpts{})
+	w := newGHWorld(t, worldOpts{manualRedelivery: true})
 	w.link(t, 501, "acme")
 	w.createProfile(t, ghProfile("linux", 0))
 	w.gh.SendLost("workflow_job", job("queued", 501, 7, sandRunLinux, ""))

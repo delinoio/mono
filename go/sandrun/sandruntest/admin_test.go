@@ -77,6 +77,60 @@ func TestAddOrganizationReturnsCopy(t *testing.T) {
 	}
 }
 
+func TestRemoveMemberOwnerLeaveRule(t *testing.T) {
+	t.Parallel()
+
+	s := New()
+	t.Cleanup(s.Close)
+	ctx := t.Context()
+	members := sandrunv1connect.NewMemberServiceClient(http.DefaultClient, s.URL)
+	orgID := s.AddOrganization("owner-leave").GetOrganizationId()
+
+	s.mu.Lock()
+	s.members[orgID] = append(s.members[orgID], &sandrunv1.Member{
+		OrganizationId: orgID, UserId: "member-2", Role: sandrunv1.Role_ROLE_MEMBER,
+	})
+	s.mu.Unlock()
+
+	remove := func(userID string) error {
+		_, err := members.RemoveMember(ctx, listTestRequest(&sandrunv1.RemoveMemberRequest{OrganizationId: orgID, UserId: userID}))
+		return err
+	}
+	listIDs := func() []string {
+		res, err := members.ListMembers(ctx, listTestRequest(&sandrunv1.ListMembersRequest{OrganizationId: orgID}))
+		if err != nil {
+			t.Fatalf("list members: %v", err)
+		}
+		var ids []string
+		for _, m := range res.Msg.GetMembers() {
+			ids = append(ids, m.GetUserId())
+		}
+		return ids
+	}
+
+	err := remove(DefaultUserID)
+	if connect.CodeOf(err) != connect.CodeFailedPrecondition || err.Error() != "failed_precondition: the owner must transfer ownership before leaving" {
+		t.Fatalf("owner self-removal: got %v, want failed_precondition owner-leave error", err)
+	}
+	if got := listIDs(); !slices.Equal(got, []string{DefaultUserID, "member-2"}) {
+		t.Fatalf("members after rejected owner leave = %v", got)
+	}
+
+	if err := remove("absent"); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Fatalf("absent target: got %v, want not_found", err)
+	}
+	if got := listIDs(); !slices.Equal(got, []string{DefaultUserID, "member-2"}) {
+		t.Fatalf("members after absent removal = %v", got)
+	}
+
+	if err := remove("member-2"); err != nil {
+		t.Fatalf("remove non-owner member: %v", err)
+	}
+	if got := listIDs(); !slices.Equal(got, []string{DefaultUserID}) {
+		t.Fatalf("members after non-owner removal = %v", got)
+	}
+}
+
 func TestDeleteOrganizationRemovesProfilesAndOwnSandLink(t *testing.T) {
 	t.Parallel()
 
@@ -260,6 +314,46 @@ func TestDeleteOrganizationRemovesSeededWork(t *testing.T) {
 	canceled, err := work.CancelRequest(ctx, listTestRequest(&sandrunv1.CancelRequestRequest{OrganizationId: control, RequestId: controlRequest}))
 	if err != nil || canceled.Msg.GetRequest().GetState() != sandrunv1.RequestState_REQUEST_STATE_CANCELED {
 		t.Errorf("cancel control request: got %v, %v, want canceled", canceled, err)
+	}
+}
+
+func TestCancelRequestExpectedStartAttempts(t *testing.T) {
+	s := New()
+	t.Cleanup(s.Close)
+	org := s.AddOrganization("first").GetOrganizationId()
+	work := sandrunv1connect.NewWorkServiceClient(http.DefaultClient, s.URL)
+	ctx := t.Context()
+	add := func(id string, attempts int32) {
+		s.AddRequest(&sandrunv1.Request{OrganizationId: org, RequestId: id, State: sandrunv1.RequestState_REQUEST_STATE_QUEUED, StartAttempts: attempts})
+	}
+	cancel := func(id string, expected *int32) (*connect.Response[sandrunv1.CancelRequestResponse], error) {
+		return work.CancelRequest(ctx, listTestRequest(&sandrunv1.CancelRequestRequest{OrganizationId: org, RequestId: id, ExpectedStartAttempts: expected}))
+	}
+	zero, one := int32(0), int32(1)
+
+	stale := "0193b00c-0000-7000-8000-0000000000a1"
+	add(stale, 1)
+	if _, err := cancel(stale, &zero); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("stale cancel: got %v, want failed_precondition", err)
+	}
+	got, err := work.GetRequest(ctx, listTestRequest(&sandrunv1.GetRequestRequest{OrganizationId: org, RequestId: stale}))
+	if err != nil || got.Msg.GetRequest().GetState() != sandrunv1.RequestState_REQUEST_STATE_QUEUED {
+		t.Fatalf("request after stale cancel: got %v, %v, want queued", got, err)
+	}
+	if res, err := cancel(stale, &one); err != nil || res.Msg.GetRequest().GetState() != sandrunv1.RequestState_REQUEST_STATE_CANCELED {
+		t.Fatalf("matching cancel: got %v, %v", res, err)
+	}
+
+	fresh := "0193b00c-0000-7000-8000-0000000000a2"
+	add(fresh, 0)
+	if res, err := cancel(fresh, &zero); err != nil || res.Msg.GetRequest().GetState() != sandrunv1.RequestState_REQUEST_STATE_CANCELED {
+		t.Fatalf("cancel with matching 0: got %v, %v", res, err)
+	}
+
+	omitted := "0193b00c-0000-7000-8000-0000000000a3"
+	add(omitted, 2)
+	if res, err := cancel(omitted, nil); err != nil || res.Msg.GetRequest().GetState() != sandrunv1.RequestState_REQUEST_STATE_CANCELED {
+		t.Fatalf("cancel without count: got %v, %v", res, err)
 	}
 }
 
@@ -1133,4 +1227,112 @@ func TestRevokeApiKeyPreservesTimestamp(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestIntegrationsRequestHistoryIsCloned(t *testing.T) {
+	t.Parallel()
+
+	s := New()
+	t.Cleanup(s.Close)
+	if _, reqs := s.Integrations(); len(reqs) != 0 {
+		t.Fatalf("empty request history = %v, want none", reqs)
+	}
+	first := &sandrunv1.CreateAgentIntegrationRequest{OrganizationId: "org-1", Name: "first"}
+	second := &sandrunv1.CreateAgentIntegrationRequest{OrganizationId: "org-1", Name: "second"}
+	s.mu.Lock()
+	s.integrationReqs = append(s.integrationReqs, proto.CloneOf(first), proto.CloneOf(second))
+	s.mu.Unlock()
+
+	_, got := s.Integrations()
+	got[0].Name = "mutated"
+	got[1].OrganizationId = "mutated"
+	_, again := s.Integrations()
+	if len(again) != 2 || !proto.Equal(again[0], first) || !proto.Equal(again[1], second) {
+		t.Errorf("request history after mutation = %v, want %v then %v", again, first, second)
+	}
+}
+
+func TestDeleteRunnerProfileCancelsQueuedWork(t *testing.T) {
+	t.Parallel()
+	s := New()
+	t.Cleanup(s.Close)
+	s.NewSessionState = sandrunv1.RequestState_REQUEST_STATE_QUEUED
+	s.PromoteAfterGets = 1
+	ctx := t.Context()
+	profiles := sandrunv1connect.NewRunnerProfileServiceClient(http.DefaultClient, s.URL)
+	work := sandrunv1connect.NewWorkServiceClient(http.DefaultClient, s.URL)
+	dev := sandrunv1connect.NewDevSessionServiceClient(http.DefaultClient, s.URL)
+	org := s.AddOrganization("target").GetOrganizationId()
+	doomed := s.AddDevSessionProfile(org, "doomed", sandrunv1.GuestOs_GUEST_OS_LINUX, t.TempDir()).GetRunnerProfileId()
+	kept := s.AddDevSessionProfile(org, "kept", sandrunv1.GuestOs_GUEST_OS_LINUX, t.TempDir()).GetRunnerProfileId()
+	create := func(profileID string) string {
+		t.Helper()
+		res, err := dev.CreateDevSession(ctx, listTestRequest(&sandrunv1.CreateDevSessionRequest{OrganizationId: org, RunnerProfileId: profileID}))
+		if err != nil {
+			t.Fatalf("create dev session: %v", err)
+		}
+		return res.Msg.GetDevSession().GetDevSessionId()
+	}
+	doomedSession, keptSession := create(doomed), create(kept)
+	queued := sandrunv1.RequestState_REQUEST_STATE_QUEUED
+	seed := func(profileID string, state sandrunv1.RequestState) string {
+		id := s.newID()
+		s.AddRequest(&sandrunv1.Request{OrganizationId: org, RequestId: id, RunnerProfileId: profileID, State: state})
+		return id
+	}
+	doomedRequest := seed(doomed, queued)
+	keptRequest := seed(kept, queued)
+	runningRequest := seed(doomed, sandrunv1.RequestState_REQUEST_STATE_RUNNING)
+
+	if _, err := profiles.DeleteRunnerProfile(ctx, listTestRequest(&sandrunv1.DeleteRunnerProfileRequest{OrganizationId: org, RunnerProfileId: doomed})); err != nil {
+		t.Fatal(err)
+	}
+
+	canceled := sandrunv1.RequestState_REQUEST_STATE_CANCELED
+	reason := sandrunv1.RequestEndReason_REQUEST_END_REASON_PROFILE_DELETED
+	for _, id := range []string{doomedSession, doomedRequest} {
+		res, err := work.GetRequest(ctx, listTestRequest(&sandrunv1.GetRequestRequest{OrganizationId: org, RequestId: id}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := res.Msg.GetRequest()
+		if r.GetState() != canceled || r.GetEndReason() != reason || r.GetEndedAt() == nil {
+			t.Errorf("request %s = %v, want canceled by profile deletion", id, r)
+		}
+	}
+	// The list view shows the session as ended by the profile deletion.
+	list, err := dev.ListDevSessions(ctx, listTestRequest(&sandrunv1.ListDevSessionsRequest{OrganizationId: org, RunnerProfileId: doomed, IncludeEnded: true}))
+	if err != nil || len(list.Msg.GetDevSessions()) != 1 {
+		t.Fatalf("list sessions = %v, %v", list, err)
+	}
+	if x := list.Msg.GetDevSessions()[0]; x.GetState() != canceled || x.GetEndReason() != reason || x.GetEndedAt() == nil {
+		t.Errorf("listed session = %v", x)
+	}
+	// Other profiles' queued work and work that already started are untouched.
+	for id, want := range map[string]sandrunv1.RequestState{keptSession: queued, keptRequest: queued, runningRequest: sandrunv1.RequestState_REQUEST_STATE_RUNNING} {
+		res, err := work.GetRequest(ctx, listTestRequest(&sandrunv1.GetRequestRequest{OrganizationId: org, RequestId: id}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Msg.GetRequest().GetState() != want || res.Msg.GetRequest().GetEndedAt() != nil {
+			t.Errorf("request %s = %v, want state %v", id, res.Msg.GetRequest(), want)
+		}
+	}
+
+	// Promote-after-delete boundary: the deleted profile's session stays canceled
+	// after a poll reaches PromoteAfterGets, while the other profile's session is promoted.
+	gone, err := dev.GetDevSession(ctx, listTestRequest(&sandrunv1.GetDevSessionRequest{OrganizationId: org, DevSessionId: doomedSession}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if x := gone.Msg.GetDevSession(); x.GetState() != canceled || x.GetRunnerId() != "" || x.GetStartedAt() != nil {
+		t.Errorf("deleted profile's session was promoted: %v", x)
+	}
+	promoted, err := dev.GetDevSession(ctx, listTestRequest(&sandrunv1.GetDevSessionRequest{OrganizationId: org, DevSessionId: keptSession}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if x := promoted.Msg.GetDevSession(); x.GetState() != sandrunv1.RequestState_REQUEST_STATE_RUNNING {
+		t.Errorf("other profile's session = %v, want running", x)
+	}
 }

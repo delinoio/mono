@@ -341,6 +341,11 @@ func TestLoadR2Endpoint(t *testing.T) {
 		"https://acct.example.test/?",
 		"https://acct.example.test/#copy",
 		"https://acct.example.test/#",
+		"https://r2%C2%A0.example.test",
+		"https://r2%20.example.test",
+		"https://r2%09.example.test",
+		"https://r2%E2%80%83.example.test/",
+		"https://r2%C2%A0.example.test:8443",
 	} {
 		v := minimal()
 		setR2(v, endpoint)
@@ -360,6 +365,8 @@ func TestLoadR2Endpoint(t *testing.T) {
 		"https://acct.example.test/",
 		"http://127.0.0.1:13100",
 		"http://127.0.0.1:13100/",
+		"https://acct.r2.cloudflarestorage.com",
+		"https://r2.example.test",
 	} {
 		v := minimal()
 		setR2(v, endpoint)
@@ -445,6 +452,14 @@ func TestLoadSTUNURLs(t *testing.T) {
 		{"path after port", "stun:stun.example.test:3478/ice", false},
 		{"path in list", "stun:example.com, stun:stun.example.test/ice", false},
 		{"query", "stun:a:3478?transport=udp", false},
+		{"bare query", "stun:a:3478?", false},
+		{"bare query without port", "stun:a?", false},
+		{"fragment", "stun:a:3478#frag", false},
+		{"bare fragment", "stun:a#", false},
+		{"bare fragment with port", "stun:a:3478#", false},
+		{"bracketed IPv6 with fragment", "stun:[::1]:3478#frag", false},
+		{"bracketed IPv6 with bare query", "stun:[::1]?", false},
+		{"fragment after valid", "stun:a:3478, stun:b:3478#frag", false},
 		{"turn", "turn:a:3478", false},
 		{"stuns", "stuns:a:5349", false},
 		{"highest port", "stun:a:65535", true},

@@ -55,16 +55,59 @@ func closeReturnsPromptly(t *testing.T, s *Stream, sendClose bool) {
 	t.Helper()
 	if !runCloseTestWorker(func() { s.Close(sendClose) }, t.Cleanup, func() {
 		t.Error("Stream.Close worker was still running at the cleanup deadline")
-	}) {
+	}, func(stop <-chan struct{}) { releaseBlockedClose(s.conn, stop) }) {
 		t.Fatal("Stream.Close blocked while the outbound queue was full")
 	}
 }
 
-func runCloseTestWorker(closeStream func(), registerCleanup func(func()), reportStuck func()) bool {
+// releaseBlockedClose frees a Stream.Close that waits for outbound queue
+// space by acting as the writer: it takes queued frames until stop is closed,
+// then ends the connection to release its remaining resources. It
+// runs in the cleanup of a test that already failed, so the blocked worker
+// does not outlive the test.
+func releaseBlockedClose(c *Conn, stop <-chan struct{}) {
+	defer c.Close(ErrConnClosed)
+	for {
+		select {
+		case <-stop:
+			return
+		default:
+		}
+		if _, ok := tryTakeOut(c); !ok {
+			time.Sleep(time.Millisecond)
+		}
+	}
+}
+
+// runCloseTestWorker runs closeStream in a worker and reports whether it
+// returned within closeAssertionTimeout. The registered cleanup joins the
+// worker. When the worker is still running at cleanup, it runs release (when
+// not nil) in the background so that a wrongly blocked close ends instead of
+// staying behind; release must return once stop is closed, which happens when
+// the worker finished or relayWorkerCleanupTimeout passed. reportStuck runs
+// when the worker did not finish in that time.
+func runCloseTestWorker(closeStream func(), registerCleanup func(func()), reportStuck func(), release func(stop <-chan struct{})) bool {
 	deadline := time.Now().Add(closeAssertionTimeout)
 	done := make(chan struct{})
 	registerCleanup(func() {
-		if !waitForRelayTestWorker(done, relayWorkerCleanupTimeout) {
+		select {
+		case <-done:
+			return
+		default:
+		}
+		stop := make(chan struct{})
+		released := make(chan struct{})
+		go func() {
+			defer close(released)
+			if release != nil {
+				release(stop)
+			}
+		}()
+		stuck := !waitForRelayTestWorker(done, relayWorkerCleanupTimeout)
+		// Stop and join the releaser, so that nothing outlives the test.
+		close(stop)
+		<-released
+		if stuck {
 			reportStuck()
 		}
 	})
@@ -92,7 +135,7 @@ func TestCloseWorkerSkipsExpiredInvocation(t *testing.T) {
 			time.Sleep(closeAssertionTimeout)
 		}, func() {
 			t.Error("cleanup timed out waiting for the pending close worker")
-		}) {
+		}, nil) {
 			t.Error("close reported success after its deadline")
 		}
 		cleanup()
@@ -127,7 +170,7 @@ func TestCloseWorkerCleanupAfterTimeout(t *testing.T) {
 					close(entered)
 					<-release
 					close(finished)
-				}, func(fn func()) { cleanup = fn }, func() { stuck = true }) {
+				}, func(fn func()) { cleanup = fn }, func() { stuck = true }, nil) {
 					t.Error("close reported success while its callback was blocked")
 				}
 				select {
@@ -158,6 +201,54 @@ func TestCloseWorkerCleanupAfterTimeout(t *testing.T) {
 			})
 		})
 	}
+}
+
+// TestCloseWorkerCleanupReleasesBlockedClose shows that the cleanup of a failed
+// close assertion frees a close that wrongly waits for ordinary queue space,
+// and joins its worker: nothing stays blocked after the test.
+func TestCloseWorkerCleanupReleasesBlockedClose(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c := NewConn(context.Background(), "device", 1, closeTestLimits)
+		s, err := c.Open(context.Background(), "grant-a", "sandbox")
+		if err != nil {
+			t.Fatal(err)
+		}
+		fillOutbound(c)
+
+		entered := make(chan struct{})
+		finished := make(chan error, 1)
+		var cleanup func()
+		stuck := false
+		// This close is wrong on purpose: it waits for ordinary queue space.
+		blockedClose := func() {
+			close(entered)
+			finished <- c.enqueue(context.Background(), datapath.MustNewFrame(s.ID, s.SandboxID, &ownsandv1.RelayStreamClose{}))
+		}
+		if runCloseTestWorker(blockedClose, func(fn func()) { cleanup = fn }, func() { stuck = true },
+			func(stop <-chan struct{}) { releaseBlockedClose(c, stop) }) {
+			t.Fatal("close reported success while it was blocked on the full queue")
+		}
+		select {
+		case <-entered:
+		default:
+			t.Fatal("blocked close did not start")
+		}
+		cleanup()
+		if stuck {
+			t.Error("cleanup reported a stuck worker although it releases the blocked close")
+		}
+		select {
+		case <-finished:
+		default:
+			t.Error("cleanup returned before the blocked close finished")
+		}
+		select {
+		case <-c.ctx.Done():
+		default:
+			t.Error("cleanup did not end the connection")
+		}
+	})
 }
 
 // sentFrames is a send function that records every frame, optionally blocking
@@ -480,8 +571,19 @@ func TestCloseAfterConnectionClosedQueuesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if got := perGrantCount(c, "grant-a"); got != 1 {
+		t.Fatalf("grant slots after open = %d, want 1", got)
+	}
 	c.Close(ErrConnClosed)
+	// Closing the connection only fails the stream; the slot stays held until
+	// the stream's own close releases it.
+	if got := perGrantCount(c, "grant-a"); got != 1 {
+		t.Fatalf("grant slots after connection close = %d, want 1", got)
+	}
 	s.Close(true)
+	if got := perGrantCount(c, "grant-a"); got != 0 {
+		t.Fatalf("grant slots after stream close = %d, want 0", got)
+	}
 	if got := pendingFinals(c); got != 0 {
 		t.Fatalf("pending finals = %d, want 0", got)
 	}

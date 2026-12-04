@@ -483,6 +483,14 @@ func downloadCaseArchive(t *testing.T, parent string, existing bool, entries ...
 
 func downloadCollisionFixture(t *testing.T, parent string, existing bool, body []byte) (string, *DownloadResult, error) {
 	t.Helper()
+	return downloadCollisionFixtureWith(t, parent, existing, body,
+		archiveExtractor{fileLimit: DownloadFileLimit, totalLimit: DownloadTotalLimit, link: (*os.Root).Link})
+}
+
+// downloadCollisionFixtureWith downloads body through extractor, so that a test
+// can replace the local symlink creation.
+func downloadCollisionFixtureWith(t *testing.T, parent string, existing bool, body []byte, extractor archiveExtractor) (string, *DownloadResult, error) {
+	t.Helper()
 	fake := &scriptedDownloadSession{probe: fmt.Sprintf("dir %d", len(body)), chunks: [][]byte{body}, endSize: int64(len(body))}
 	client := newScriptedDownloadClient(t, fake)
 	dest := filepath.Join(parent, "result")
@@ -494,7 +502,8 @@ func downloadCollisionFixture(t *testing.T, parent string, existing bool, body [
 			t.Fatal(err)
 		}
 	}
-	result, err := client.Download(t.Context(), DownloadParams{OrganizationID: "org", DevSessionID: "session", GuestPath: "out", LocalPath: dest})
+	result, err := client.download(t.Context(), DownloadParams{OrganizationID: "org", DevSessionID: "session", GuestPath: "out", LocalPath: dest},
+		downloadLimits{file: DownloadFileLimit, total: DownloadTotalLimit}, extractor)
 	checkDownloadCleanup(t, parent, fake)
 	return dest, result, err
 }
@@ -654,29 +663,68 @@ func TestDownloadDirectorySeparatorCollision(t *testing.T) {
 				}
 				entries = append(entries, children...)
 				entries = append(entries, tc.suffix...)
-				for _, existing := range []bool{false, true} {
-					t.Run(fmt.Sprintf("reversed=%t/existing=%t", reversed, existing), func(t *testing.T) {
-						dest, result, err := downloadCaseArchive(t, t.TempDir(), existing, entries...)
-						if aliases {
-							checkArchiveCollision(t, dest, result, err, existing, first, second)
-							return
-						}
-						wantFiles := len(tc.prefix) + len(children) + len(tc.suffix)
-						if err != nil || result == nil || !result.Directory || result.Files != wantFiles || len(result.Warnings) != 0 {
-							t.Fatalf("separator-distinct directory download = %+v, %v", result, err)
-						}
-						checkDownloadedFiles(t, filepath.Join(dest, filepath.FromSlash(slashDir)), []string{"left.txt"}, []string{"x"})
-						rightDir := filepath.Join(dest, backslashDir)
+				body, err := io.ReadAll(tarOf(t, entries...))
+				if err != nil {
+					t.Fatal(err)
+				}
+				// A symlink entry runs once where the staging filesystem creates
+				// symlinks and once with an injected creation failure, so that the
+				// omitted-link outcome is covered on every host.
+				modes := []bool{false}
+				if tc.right.Typeflag == tar.TypeSymlink {
+					modes = []bool{false, true}
+				}
+				for _, linkUnavailable := range modes {
+					for _, existing := range []bool{false, true} {
+						name := fmt.Sprintf("reversed=%t/existing=%t", reversed, existing)
 						if tc.right.Typeflag == tar.TypeSymlink {
-							got, err := os.Readlink(filepath.Join(rightDir, "right.txt"))
-							if err != nil || got != tc.right.Linkname {
-								t.Fatalf("symlink target = %q, %v, want %q", got, err, tc.right.Linkname)
-							}
-							checkDownloadedFiles(t, rightDir, []string{"right.txt", "target.txt"}, []string{"xx", "xx"})
-							return
+							name = fmt.Sprintf("reversed=%t/existing=%t/link-unavailable=%t", reversed, existing, linkUnavailable)
 						}
-						checkDownloadedFiles(t, rightDir, []string{"right.txt"}, []string{"xx"})
-					})
+						t.Run(name, func(t *testing.T) {
+							extractor := archiveExtractor{fileLimit: DownloadFileLimit, totalLimit: DownloadTotalLimit, link: (*os.Root).Link}
+							if linkUnavailable {
+								extractor.symlink = func(*os.Root, string, string) error { return os.ErrPermission }
+							} else if tc.right.Typeflag == tar.TypeSymlink && !aliases {
+								probe := t.TempDir()
+								if err := os.Symlink("probe", filepath.Join(probe, "link")); err != nil {
+									t.Skipf("a staged symlink is required: %v", err)
+								}
+							}
+							dest, result, err := downloadCollisionFixtureWith(t, t.TempDir(), existing, body, extractor)
+							if aliases {
+								checkArchiveCollision(t, dest, result, err, existing, first, second)
+								return
+							}
+							wantFiles, wantWarnings := len(tc.prefix)+len(children)+len(tc.suffix), 0
+							if linkUnavailable {
+								wantFiles, wantWarnings = wantFiles-1, 1
+							}
+							if err != nil || result == nil || !result.Directory || result.Files != wantFiles || len(result.Warnings) != wantWarnings {
+								t.Fatalf("separator-distinct directory download = %+v, %v", result, err)
+							}
+							checkDownloadedFiles(t, filepath.Join(dest, filepath.FromSlash(slashDir)), []string{"left.txt"}, []string{"x"})
+							rightDir := filepath.Join(dest, backslashDir)
+							switch {
+							case linkUnavailable:
+								wantWarning := backslashDir + "/right.txt: the symbolic link could not be created"
+								if result.Warnings[0] != wantWarning {
+									t.Fatalf("warnings = %q, want %q", result.Warnings, wantWarning)
+								}
+								if _, err := os.Lstat(filepath.Join(rightDir, "right.txt")); !errors.Is(err, os.ErrNotExist) {
+									t.Fatalf("omitted link exists: %v", err)
+								}
+								checkDownloadedFiles(t, rightDir, []string{"target.txt"}, []string{"xx"})
+							case tc.right.Typeflag == tar.TypeSymlink:
+								got, err := os.Readlink(filepath.Join(rightDir, "right.txt"))
+								if err != nil || got != tc.right.Linkname {
+									t.Fatalf("symlink target = %q, %v, want %q", got, err, tc.right.Linkname)
+								}
+								checkDownloadedFiles(t, rightDir, []string{"right.txt", "target.txt"}, []string{"xx", "xx"})
+							default:
+								checkDownloadedFiles(t, rightDir, []string{"right.txt"}, []string{"xx"})
+							}
+						})
+					}
 				}
 			}
 		})
@@ -702,8 +750,8 @@ func TestDownloadArchiveRepeatedDirectoryName(t *testing.T) {
 
 func checkDownloadCleanup(t *testing.T, parent string, fake *scriptedDownloadSession) {
 	t.Helper()
-	if matches, err := filepath.Glob(filepath.Join(parent, ".sandrun-download-*")); err != nil || len(matches) != 0 {
-		t.Fatalf("local staging remains: %v, %v", matches, err)
+	if matches := artifactsIn(t, parent, ".sandrun-download-"); len(matches) != 0 {
+		t.Fatalf("local staging remains: %v", matches)
 	}
 	fake.mu.Lock()
 	guestArchive := fake.path
