@@ -57,6 +57,19 @@ func TestDeleteAfterEmptyCreateSuccess(t *testing.T) {
 			t.Parallel()
 			w := newWorkWorld(t, devsession.Timing{})
 			runnerID, original, _, sessionID := w.lostCreateRunner(t, 0)
+			if _, err := w.env.User(w.org.Member).DevSession.DeleteDevSession(t.Context(), connect.NewRequest(&sandrunv1.DeleteDevSessionRequest{
+				OrganizationId: w.org.ID, DevSessionId: sessionID,
+			})); err != nil {
+				t.Fatal(err)
+			}
+			// The session is still QUEUED, because its runner has no sandbox
+			// yet, so DeleteDevSession cancels it without touching the runner.
+			// The driver marks the runner DELETING afterwards, and until then
+			// it replays the create from the CREATING state. Install the empty
+			// reply only after the runner is DELETING, so that the reply the
+			// test waits for is one that the deleting runner receives. The
+			// lost response keeps the runner pending until then.
+			eventually(t, "runner deleting", func() bool { return w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETING })
 			var replies atomic.Int64
 			w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
 				o.CreateResponseError = nil
@@ -65,11 +78,6 @@ func TestDeleteAfterEmptyCreateSuccess(t *testing.T) {
 					return tc.rewrite(sb)
 				}
 			})
-			if _, err := w.env.User(w.org.Member).DevSession.DeleteDevSession(t.Context(), connect.NewRequest(&sandrunv1.DeleteDevSessionRequest{
-				OrganizationId: w.org.ID, DevSessionId: sessionID,
-			})); err != nil {
-				t.Fatal(err)
-			}
 			eventually(t, "an empty create reply", func() bool { return replies.Load() > 0 })
 			stays(t, "runner deleting after an empty create success", func() bool {
 				r := w.runner(t, runnerID)
