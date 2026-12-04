@@ -254,3 +254,58 @@ func TestApiKeysRequireOrganization(t *testing.T) {
 		t.Errorf("revoke of the other organization's key: %v", err)
 	}
 }
+
+func TestRemoveMemberTargetValidation(t *testing.T) {
+	t.Parallel()
+
+	s := New()
+	t.Cleanup(s.Close)
+	members := sandrunv1connect.NewMemberServiceClient(http.DefaultClient, s.URL)
+	orgID := s.AddOrganization("members").GetOrganizationId()
+	s.AddMember(orgID, "member-2", sandrunv1.Role_ROLE_MEMBER)
+	// A stored member whose ID has a NUL must not make the rejection depend on a lookup.
+	s.AddMember(orgID, "nul\x00member", sandrunv1.Role_ROLE_MEMBER)
+	stored := func() []string {
+		t.Helper()
+		res, err := members.ListMembers(t.Context(), listTestRequest(&sandrunv1.ListMembersRequest{OrganizationId: orgID}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, m := range res.Msg.GetMembers() {
+			ids = append(ids, m.GetUserId())
+		}
+		return ids
+	}
+	remove := func(userID string) error {
+		_, err := members.RemoveMember(t.Context(), listTestRequest(&sandrunv1.RemoveMemberRequest{OrganizationId: orgID, UserId: userID}))
+		return err
+	}
+	want := []string{DefaultUserID, "member-2", "nul\x00member"}
+
+	for _, tc := range []struct{ name, userID, wantErr string }{
+		{"empty", "", "invalid user_id: is required"},
+		{"NUL", "nul\x00member", "invalid user_id: must not contain NUL"},
+		{"leading NUL", "\x00", "invalid user_id: must not contain NUL"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assertInvalidListFilter(t, remove(tc.userID), tc.wantErr)
+			if got := stored(); !slices.Equal(got, want) {
+				t.Errorf("members after rejected removal = %q, want %q", got, want)
+			}
+		})
+	}
+	if err := remove("absent"); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Errorf("valid absent target: %v, want not_found", err)
+	}
+	if err := remove("member-2"); err != nil {
+		t.Fatalf("valid member: %v", err)
+	}
+	if got, want := stored(), []string{DefaultUserID, "nul\x00member"}; !slices.Equal(got, want) {
+		t.Errorf("members after removal = %q, want %q", got, want)
+	}
+	_, err := members.RemoveMember(t.Context(), listTestRequest(&sandrunv1.RemoveMemberRequest{OrganizationId: s.newID(), UserId: ""}))
+	if connect.CodeOf(err) != connect.CodeNotFound {
+		t.Errorf("unknown organization with an empty target: %v, want not_found", err)
+	}
+}

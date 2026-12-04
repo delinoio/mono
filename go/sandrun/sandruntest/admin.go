@@ -427,6 +427,10 @@ func (m *memberService) RemoveMember(_ context.Context, req *connect.Request[san
 	if _, err := m.s.requireOrg(org); err != nil {
 		return nil, err
 	}
+	// sandrun-api validates the target before it looks the membership up.
+	if err := validateMembershipTargetUserID(req.Msg.GetUserId()); err != nil {
+		return nil, err
+	}
 	// sandrun-api denies the leave action to an owner, so the sole seeded owner
 	// cannot remove itself.
 	if req.Msg.GetUserId() == m.s.UserID {
@@ -442,6 +446,18 @@ func (m *memberService) RemoveMember(_ context.Context, req *connect.Request[san
 		return nil, notFound("member")
 	}
 	return connect.NewResponse(&sandrunv1.RemoveMemberResponse{}), nil
+}
+
+// validateMembershipTargetUserID rejects a member user ID that sandrun-api
+// rejects before it looks up the membership: empty or containing NUL.
+func validateMembershipTargetUserID(userID string) error {
+	if userID == "" {
+		return connect.NewError(connect.CodeInvalidArgument, errors.New("invalid user_id: is required"))
+	}
+	if strings.IndexByte(userID, 0) >= 0 {
+		return connect.NewError(connect.CodeInvalidArgument, errors.New("invalid user_id: must not contain NUL"))
+	}
+	return nil
 }
 
 type linkService struct {
