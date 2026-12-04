@@ -213,14 +213,7 @@ func TestDevinClaimRelease(t *testing.T) {
 	canceled := w.requestBySource(t, "ses-cancel")
 	w.cancel(t, canceled.GetRequestId())
 	eventually(t, "release at cancel", func() bool { return w.devin.Releases("ses-cancel") == 1 })
-	stays(t, "no request after the cancel", func() bool {
-		for _, r := range w.requests(t) {
-			if r.GetSourceKey() == "ses-cancel#2" {
-				return false
-			}
-		}
-		return true
-	})
+	w.assertCanceledEntryDeclined(t, "ses-cancel")
 
 	w.devin.AddSession("ses-lost", true)
 	lost := w.requestBySource(t, "ses-lost")
@@ -615,14 +608,43 @@ func TestDevinCancelReleasedByPoller(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, "the poller releases the claim", func() bool { return w.devin.Releases("ses-recover") == 1 })
-	stays(t, "no request after the cancel", func() bool {
-		for _, r := range w.requests(t) {
-			if r.GetSourceKey() == "ses-recover#2" {
-				return false
+	w.assertCanceledEntryDeclined(t, "ses-recover")
+}
+
+// assertCanceledEntryDeclined checks that SandRun declines the entry of a
+// canceled request after its release. The released session is pending again:
+// the vendor announces it once more. A session that is admitted afterwards is
+// the processing barrier. SandRun handles the announcements of one watch in
+// order, so once the barrier request exists, SandRun has handled the repeated
+// announcement of the canceled entry. The entry then has no new claim
+// attempt and no follow-up request.
+func (w *devinWorld) assertCanceledEntryDeclined(t *testing.T, sid string) {
+	t.Helper()
+	countClaims := func() int {
+		n := 0
+		for _, attempted := range w.devin.ClaimAttempts() {
+			if attempted == sid {
+				n++
 			}
 		}
-		return true
-	})
+		return n
+	}
+	if phase, acceptor := w.devin.State(sid); phase != "pending" || acceptor != "" {
+		t.Fatalf("released entry %q = phase %q, acceptor %q, want pending without an acceptor", sid, phase, acceptor)
+	}
+	before := countClaims()
+	w.devin.Announce(sid)
+	barrier := sid + "-barrier"
+	w.devin.AddSession(barrier, true)
+	w.requestBySource(t, barrier)
+	if after := countClaims(); after != before {
+		t.Errorf("claim attempts for the canceled entry %q after the barrier = %d, want the %d from before the announcement", sid, after, before)
+	}
+	for _, r := range w.requests(t) {
+		if r.GetSourceKey() == sid+"#2" {
+			t.Errorf("request %q exists: SandRun claimed the canceled entry again", r.GetSourceKey())
+		}
+	}
 }
 
 func TestDevinLookupFailureReleaseGrace(t *testing.T) {
@@ -1388,61 +1410,89 @@ func TestDevinWatchDefaultPagination(t *testing.T) {
 
 func TestDevinWatchRejectsMaintenancePages(t *testing.T) {
 	t.Parallel()
-	reader := sdkmetric.NewManualReader()
-	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
-	t.Cleanup(func() {
-		if err := provider.Shutdown(context.Background()); err != nil {
-			t.Error(err)
+	// The control holds each maintenance page back for longer than the
+	// backoff of both failures (20 ms and 40 ms), so an immediate retry would
+	// still satisfy a wait that is measured from the previous list call. It
+	// stays below the 200 ms maximum backoff: the watcher treats a longer
+	// session as healthy and restarts the backoff, which this test does not
+	// cover.
+	const failureDelay = 90 * time.Millisecond
+	for _, delayed := range []bool{false, true} {
+		name := "immediate maintenance pages"
+		if delayed {
+			name = "delayed maintenance pages"
 		}
-	})
-	fake := devinfake.New(t, devinAPIToken, "sandrun-outpost")
-	fake.ServeHTMLWatches(2)
-	w := createDevinWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX, fake, func(o *app.Options) {
-		o.Metrics = provider
-	})
-	w.full()
-	eventually(t, "the recovered Devin stream", func() bool { return fake.Streams() == 1 })
-	fake.AddSession("ses-restored-stream", true)
-	w.requestBySource(t, "ses-restored-stream")
-
-	lists := fake.ListTimes()
-	if len(lists) != 3 {
-		t.Fatalf("list calls = %d, want one per watch attempt", len(lists))
-	}
-	backoff := fastAgentTiming().BackoffMin
-	for i := 1; i < len(lists); i++ {
-		elapsed := lists[i].Sub(lists[i-1])
-		if minimum := backoff - backoff/5; elapsed < minimum {
-			t.Errorf("list %d started after %v, want at least %v", i+1, elapsed, minimum)
-		}
-		backoff *= 2
-	}
-
-	logs := w.env.Logs.String()
-	if strings.Count(logs, `"msg":"vendor_watch_reconnect"`) != 2 || strings.Count(logs, `"cause":"error"`) != 2 {
-		t.Error("expected one error reconnect log per maintenance page")
-	}
-
-	var rm metricdata.ResourceMetrics
-	if err := reader.Collect(t.Context(), &rm); err != nil {
-		t.Fatal(err)
-	}
-	var reconnects int64
-	for _, scope := range rm.ScopeMetrics {
-		for _, metric := range scope.Metrics {
-			if metric.Name != "sandrun_vendor_watch_reconnects" {
-				continue
+		t.Run(name, func(t *testing.T) {
+			reader := sdkmetric.NewManualReader()
+			provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+			t.Cleanup(func() {
+				if err := provider.Shutdown(context.Background()); err != nil {
+					t.Error(err)
+				}
+			})
+			fake := devinfake.New(t, devinAPIToken, "sandrun-outpost")
+			fake.ServeHTMLWatches(2)
+			if delayed {
+				fake.DelayFailedWatches(failureDelay)
 			}
-			for _, point := range metric.Data.(metricdata.Sum[int64]).DataPoints {
-				vendor, _ := point.Attributes.Value("vendor")
-				if vendor.AsString() == "DEVIN" {
-					reconnects += point.Value
+			w := createDevinWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX, fake, func(o *app.Options) {
+				o.Metrics = provider
+			})
+			w.full()
+			eventually(t, "the recovered Devin stream", func() bool { return fake.Streams() == 1 })
+			fake.AddSession("ses-restored-stream", true)
+			w.requestBySource(t, "ses-restored-stream")
+
+			lists := fake.ListTimes()
+			if len(lists) != 3 {
+				t.Fatalf("list calls = %d, want one per watch attempt", len(lists))
+			}
+			// The wait is measured from the moment the fake finished serving each
+			// maintenance page, not from the list call that preceded the watch. Time
+			// spent on the failed call must not count toward the backoff.
+			failures := fake.FailedWatchTimes()
+			if len(failures) != 2 {
+				t.Fatalf("recorded maintenance pages = %d, want 2", len(failures))
+			}
+			backoff := fastAgentTiming().BackoffMin
+			for i, served := range failures {
+				if delayed && served.Sub(lists[i]) < failureDelay {
+					t.Fatalf("maintenance page %d was served %v after its list, want at least the %v delay", i+1, served.Sub(lists[i]), failureDelay)
+				}
+				elapsed := lists[i+1].Sub(served)
+				if minimum := backoff - backoff/5; elapsed < minimum {
+					t.Errorf("list %d started %v after maintenance page %d was served, want at least %v", i+2, elapsed, i+1, minimum)
+				}
+				backoff *= 2
+			}
+
+			logs := w.env.Logs.String()
+			if strings.Count(logs, `"msg":"vendor_watch_reconnect"`) != 2 || strings.Count(logs, `"cause":"error"`) != 2 {
+				t.Error("expected one error reconnect log per maintenance page")
+			}
+
+			var rm metricdata.ResourceMetrics
+			if err := reader.Collect(t.Context(), &rm); err != nil {
+				t.Fatal(err)
+			}
+			var reconnects int64
+			for _, scope := range rm.ScopeMetrics {
+				for _, metric := range scope.Metrics {
+					if metric.Name != "sandrun_vendor_watch_reconnects" {
+						continue
+					}
+					for _, point := range metric.Data.(metricdata.Sum[int64]).DataPoints {
+						vendor, _ := point.Attributes.Value("vendor")
+						if vendor.AsString() == "DEVIN" {
+							reconnects += point.Value
+						}
+					}
 				}
 			}
-		}
-	}
-	if reconnects != 2 {
-		t.Errorf("DEVIN error reconnects = %d, want 2", reconnects)
+			if reconnects != 2 {
+				t.Errorf("DEVIN error reconnects = %d, want 2", reconnects)
+			}
+		})
 	}
 }
 
@@ -1708,13 +1758,17 @@ func TestDevinOperatorMessageSurvivesReleaseRetry(t *testing.T) {
 	// Stop background polling so that each Poll below is one retry round.
 	w.env.Stop()
 	ctx := t.Context()
-	for range 3 {
+	// Take the baseline after the stop: background polling can no longer add an
+	// attempt, so each manual round must add exactly its own failed release.
+	attempts := w.devin.ReleaseAttempts(sid)
+	for round := 1; round <= 3; round++ {
 		w.l.Agents.Poll(ctx)
+		attempts++
+		if got := w.devin.ReleaseAttempts(sid); got != attempts {
+			t.Fatalf("release attempts after retry round %d = %d, want %d (one failed attempt per round)", round, got, attempts)
+		}
 	}
 	w.assertClaim(t, req.GetRequestId(), agent.ClaimHeld)
-	if attempts := w.devin.ReleaseAttempts(sid); attempts < 4 {
-		t.Fatalf("release attempts = %d, want at least 4 for the retries", attempts)
-	}
 	if m := w.devin.Messages(sid); len(m) != 1 || !strings.Contains(m[0], "maximum queue wait") {
 		t.Fatalf("operator messages during the release failures = %q, want one", m)
 	}

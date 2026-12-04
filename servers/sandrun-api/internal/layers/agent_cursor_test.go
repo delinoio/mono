@@ -1822,49 +1822,67 @@ func TestCursorWatchPaginationRepeats(t *testing.T) {
 		{name: "same token", want: []string{"", firstToken, "", firstToken}},
 		{name: "cycle", extra: []cursorfake.Page{{NextPageToken: secondToken}}, want: []string{"", firstToken, secondToken, "", firstToken}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			fake := cursorfake.New(t, cursorKey, "sandrun-pool")
-			for _, id := range []string{"earlier", "offending", "recovered"} {
-				fake.AddRequest(id, false)
+		// The control holds the offending page back for longer than the
+		// backoff. The wait is measured from the moment the fake finished
+		// serving that page, so the delay must not count toward it.
+		for _, delayed := range []bool{false, true} {
+			name := tc.name
+			var offendingDelay time.Duration
+			if delayed {
+				name += " delayed offending page"
+				offendingDelay = 4 * backoff
 			}
-			pages := []cursorfake.Page{{Requests: []cursorfake.Request{{ID: "earlier"}}, NextPageToken: firstToken}}
-			pages = append(pages, tc.extra...)
-			pages = append(pages,
-				cursorfake.Page{Requests: []cursorfake.Request{{ID: "offending"}}, NextPageToken: firstToken, StreamCursor: "invalid-cursor"},
-				cursorfake.Page{NextPageToken: firstToken},
-				cursorfake.Page{Requests: []cursorfake.Request{{ID: "recovered"}}, StreamCursor: "recovered-cursor"},
-			)
-			fake.ScriptPages(pages...)
-			timing := fastAgentTiming()
-			timing.BackoffMin = backoff
-			w := startCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX, timing, fake)
-			eventually(t, "the Cursor recovery stream", func() bool { return fake.Streams() == 1 })
-			w.requestBySource(t, "recovered")
+			t.Run(name, func(t *testing.T) {
+				fake := cursorfake.New(t, cursorKey, "sandrun-pool")
+				for _, id := range []string{"earlier", "offending", "recovered"} {
+					fake.AddRequest(id, false)
+				}
+				pages := []cursorfake.Page{{Requests: []cursorfake.Request{{ID: "earlier"}}, NextPageToken: firstToken}}
+				pages = append(pages, tc.extra...)
+				pages = append(pages,
+					cursorfake.Page{Requests: []cursorfake.Request{{ID: "offending"}}, NextPageToken: firstToken, StreamCursor: "invalid-cursor", Delay: offendingDelay},
+					cursorfake.Page{NextPageToken: firstToken},
+					cursorfake.Page{Requests: []cursorfake.Request{{ID: "recovered"}}, StreamCursor: "recovered-cursor"},
+				)
+				fake.ScriptPages(pages...)
+				timing := fastAgentTiming()
+				timing.BackoffMin = backoff
+				w := startCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX, timing, fake)
+				eventually(t, "the Cursor recovery stream", func() bool { return fake.Streams() == 1 })
+				w.requestBySource(t, "recovered")
 
-			lists, claims, streams := fake.WatchCalls()
-			var tokens []string
-			for _, call := range lists {
-				tokens = append(tokens, call.PageToken)
-			}
-			if !slices.Equal(tokens, tc.want) {
-				t.Fatalf("list tokens = %q, want %q", tokens, tc.want)
-			}
-			if !slices.Equal(claims, []string{"earlier", "recovered"}) || !slices.Equal(streams, []string{"recovered-cursor"}) {
-				t.Fatalf("claim calls = %q, stream cursors = %q", claims, streams)
-			}
-			offending := 1 + len(tc.extra)
-			minimum := backoff - backoff/5
-			if elapsed := lists[offending+1].At.Sub(lists[offending].At); elapsed < minimum {
-				t.Errorf("fresh list started after %v, want at least %v", elapsed, minimum)
-			}
-			logs := w.env.Logs.String()
-			if !strings.Contains(logs, `"msg":"vendor_watch_reconnect"`) || !strings.Contains(logs, `"cause":"error"`) {
-				t.Error("the error reconnect was not logged")
-			}
-			if strings.Contains(logs, firstToken) || strings.Contains(logs, secondToken) {
-				t.Error("a page token appeared in the logs")
-			}
-		})
+				lists, claims, streams := fake.WatchCalls()
+				var tokens []string
+				for _, call := range lists {
+					tokens = append(tokens, call.PageToken)
+				}
+				if !slices.Equal(tokens, tc.want) {
+					t.Fatalf("list tokens = %q, want %q", tokens, tc.want)
+				}
+				if !slices.Equal(claims, []string{"earlier", "recovered"}) || !slices.Equal(streams, []string{"recovered-cursor"}) {
+					t.Fatalf("claim calls = %q, stream cursors = %q", claims, streams)
+				}
+				offending := 1 + len(tc.extra)
+				minimum := backoff - backoff/5
+				served := lists[offending].Served
+				if served.IsZero() {
+					t.Fatal("the fake did not record when it finished serving the offending page")
+				}
+				if delayed && served.Sub(lists[offending].At) < offendingDelay {
+					t.Fatalf("the offending page was served after %v, want at least the %v delay", served.Sub(lists[offending].At), offendingDelay)
+				}
+				if elapsed := lists[offending+1].At.Sub(served); elapsed < minimum {
+					t.Errorf("fresh list started %v after the offending page was served, want at least %v", elapsed, minimum)
+				}
+				logs := w.env.Logs.String()
+				if !strings.Contains(logs, `"msg":"vendor_watch_reconnect"`) || !strings.Contains(logs, `"cause":"error"`) {
+					t.Error("the error reconnect was not logged")
+				}
+				if strings.Contains(logs, firstToken) || strings.Contains(logs, secondToken) {
+					t.Error("a page token appeared in the logs")
+				}
+			})
+		}
 	}
 }
 
