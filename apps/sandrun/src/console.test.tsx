@@ -228,6 +228,7 @@ function renderConsole(
     signIn: options.signIn ?? (async () => {}),
     signInFailed: false,
     signOut: async () => {},
+    signOutFailed: false,
     getAccessToken: async () => "token",
   };
   const queryClient = trackQueryClient(
@@ -361,6 +362,7 @@ describe("entry URLs during session restoration", () => {
             signIn: async () => {},
             signInFailed: false,
             signOut: async () => {},
+            signOutFailed: false,
             getAccessToken: async () => "token",
           }}
         >
@@ -875,6 +877,7 @@ describe("leave organization confirmation", () => {
       signIn: async () => {},
       signInFailed: false,
       signOut: async () => {},
+      signOutFailed: false,
       getAccessToken: async () => "token",
     };
     const view = (userId: Auth["userId"]) => (
