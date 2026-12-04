@@ -899,14 +899,18 @@ func compareListRequests(a, b *sandrunv1.Request) int {
 }
 
 // activeRequestTokenPrefix marks a sort-key continuation token for active-only
-// ListRequests pages. The payload is "<priority>,<queued_at unix nanos>,<id>";
-// the queued_at field is empty when the request has no queue time.
-const activeRequestTokenPrefix = "q1:"
+// ListRequests pages. The payload is "<priority>,<seconds>:<nanos>,<id>"; the
+// queued_at field is empty when the request has no queue time. The timestamp
+// travels as Unix seconds plus nanoseconds because a single Unix nanosecond
+// count overflows int64 outside the years 1678 to 2262, which would wrap the
+// boundary and misplace the next page. The prefix names this payload shape, so
+// a token with the earlier nanosecond shape is rejected as invalid.
+const activeRequestTokenPrefix = "q2:"
 
 func activeRequestToken(r *sandrunv1.Request) string {
 	queued := ""
 	if t := r.GetQueuedAt(); t != nil {
-		queued = strconv.FormatInt(t.AsTime().UnixNano(), 10)
+		queued = strconv.FormatInt(t.GetSeconds(), 10) + ":" + strconv.FormatInt(int64(t.GetNanos()), 10)
 	}
 	raw := activeRequestTokenPrefix + strconv.Itoa(int(r.GetPriority())) + "," + queued + "," + r.GetRequestId()
 	return base64.RawURLEncoding.EncodeToString([]byte(raw))
@@ -940,11 +944,20 @@ func parseActiveRequestToken(token string) (boundary *sandrunv1.Request, ok bool
 		Priority:  sandrunv1.Priority(p),
 	}
 	if queued != "" {
-		n, qerr := strconv.ParseInt(queued, 10, 64)
-		if qerr != nil {
+		seconds, nanos, split := strings.Cut(queued, ":")
+		if !split {
 			return nil, true, invalid
 		}
-		boundary.QueuedAt = timestamppb.New(time.Unix(0, n))
+		sec, serr := strconv.ParseInt(seconds, 10, 64)
+		nsec, nerr := strconv.ParseInt(nanos, 10, 32)
+		if serr != nil || nerr != nil {
+			return nil, true, invalid
+		}
+		queuedAt := &timestamppb.Timestamp{Seconds: sec, Nanos: int32(nsec)}
+		if queuedAt.CheckValid() != nil {
+			return nil, true, invalid
+		}
+		boundary.QueuedAt = queuedAt
 	}
 	return boundary, true, nil
 }
