@@ -1685,6 +1685,22 @@ test("link with title containing one backtick followed by a real code span", () 
   assert.equal(localizeLinks(text, "ko", "en"), text);
 });
 
+test("link destination scanning composes with reference definitions", () => {
+  // A reference definition that starts a paragraph keeps being localized,
+  // while a backtick in a later inline link title does not open a code span.
+  const source =
+    '[ref]: /shared "t`x"\n\nSee [a](/shared "has ` tick") and `code` here.';
+  const expected =
+    '[ref]: /ko/shared "t`x"\n\nSee [a](/ko/shared "has ` tick") and `code` here.';
+  assert.equal(localizeLinks(source, "ko", "en"), expected);
+  validateTranslation(source, source.replace("See", "Voir"), true);
+  assert.throws(
+    () =>
+      validateTranslation(source, source.replace("`code`", "`other`"), true),
+    /protected code spans/u,
+  );
+});
+
 test("Markdown frontmatter preserves sequence and mapping shapes", () => {
   const source = `---
 features:
