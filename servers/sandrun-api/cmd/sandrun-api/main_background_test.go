@@ -257,10 +257,13 @@ func TestRunServersShutdown(t *testing.T) {
 				if !strings.Contains(logs.String(), "metrics_server_failed") || !strings.Contains(logs.String(), errMetricsAccept.Error()) {
 					t.Fatalf("missing metrics error in logs: %s", logs.String())
 				}
+				if strings.Contains(logs.String(), "server_shutdown_completed") {
+					t.Fatalf("logged a completed shutdown after the metrics failure: %s", &logs)
+				}
 			} else if err != nil {
 				t.Fatalf("runServers error = %v, want nil", err)
-			} else if strings.Contains(logs.String(), "metrics_server_failed") || !strings.Contains(logs.String(), "server_shutdown_completed") {
-				t.Fatalf("unexpected clean shutdown logs: %s", &logs)
+			} else if strings.Contains(logs.String(), "metrics_server_failed") || strings.Count(logs.String(), "server_shutdown_completed") != 1 {
+				t.Fatalf("want one server_shutdown_completed and no metrics failure on a clean shutdown: %s", &logs)
 			}
 			dialer := net.Dialer{Timeout: listenerProbeTimeout}
 			if refused, err := probeTCPRefusal(public.Addr().String(), dialer.Dial); err != nil {
@@ -370,6 +373,9 @@ func TestRunServersAcceptErrors(t *testing.T) {
 			}
 			if !strings.Contains(logs.String(), "metrics_server_failed") || !strings.Contains(logs.String(), errMetricsAccept.Error()) {
 				t.Fatalf("missing metrics error in logs: %s", &logs)
+			}
+			if strings.Contains(logs.String(), "server_shutdown_completed") {
+				t.Fatalf("logged a completed shutdown after a listener failure: %s", &logs)
 			}
 		})
 	}
