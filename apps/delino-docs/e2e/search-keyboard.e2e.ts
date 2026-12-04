@@ -20,7 +20,7 @@ describe("search keyboard", () => {
 
       const trigger = browser.locator(opener);
       const dialog = screen.getByRole("dialog", "Search", { exact: true });
-      const textbox = screen.getByRole("textbox", "Search", { exact: true });
+      const textbox = screen.getByRole("combobox", "Search", { exact: true });
       await expect(trigger).toBeVisible();
       for (let step = 0; step < 10; step++) {
         await browser.keyboard.press("Tab");
@@ -81,7 +81,7 @@ describe("search keyboard", () => {
 
     const trigger = screen.getByRole("button", "검색", { exact: true });
     const dialog = screen.getByRole("dialog", "검색", { exact: true });
-    const textbox = screen.getByRole("textbox", "검색", { exact: true });
+    const textbox = screen.getByRole("combobox", "검색", { exact: true });
     const clear = screen.getByRole("button", "검색어 지우기", { exact: true });
     const cancel = screen.getByRole("button", "취소", { exact: true });
     await trigger.click();
@@ -194,7 +194,7 @@ describe("search keyboard", () => {
       await browser.setViewport({ width: 1440, height: 800 });
       await app.open("/");
       await browser.locator("button.rp-search-button").click();
-      const textbox = screen.getByRole("textbox", "Search", { exact: true });
+      const textbox = screen.getByRole("combobox", "Search", { exact: true });
       await textbox.fill("placeholder");
       const result = browser.locator(".rp-suggest-item--current a");
       await expect(result).toBeVisible();
@@ -223,7 +223,7 @@ describe("search keyboard", () => {
     await browser.setViewport({ width: 1440, height: 800 });
     await app.open("/");
     await pressSearchShortcut(browser);
-    const textbox = screen.getByRole("textbox", "Search", { exact: true });
+    const textbox = screen.getByRole("combobox", "Search", { exact: true });
     const result = browser.locator(".rp-suggest-item--current a");
     await expect(textbox).toBeFocused();
 
@@ -255,5 +255,84 @@ describe("search keyboard", () => {
     await browser.keyboard.press("Enter");
     await expect(browser).toHaveURL(href);
     await expect(textbox).not.toBeVisible();
+  });
+
+  test("exposes the result Enter opens as the active descendant", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 1440, height: 800 });
+    await app.open("/");
+    await pressSearchShortcut(browser);
+    const textbox = screen.getByRole("combobox", "Search", { exact: true });
+    await expect(textbox).toBeFocused();
+    await expect(textbox).toHaveAttribute("aria-expanded", "false");
+    expect(
+      await browser.evaluate(
+        () =>
+          document
+            .querySelector("dialog input")
+            ?.hasAttribute("aria-activedescendant") ?? null,
+      ),
+    ).toBe(false);
+
+    const readActive = () =>
+      browser.evaluate(() => {
+        const input = document.querySelector("dialog input");
+        const id = input?.getAttribute("aria-activedescendant") ?? null;
+        const target = id ? document.getElementById(id) : null;
+        const current = document.querySelector(".rp-suggest-item--current a");
+        return {
+          id,
+          isCurrentLink: target !== null && target === current,
+          href: target?.getAttribute("href") ?? null,
+          tag: target?.tagName ?? null,
+          resultCount: document.querySelectorAll(".rp-suggest-item a").length,
+          focusInInput: document.activeElement === input,
+        };
+      });
+
+    await textbox.fill("placeholder");
+    await expect(browser.locator(".rp-suggest-item--current a")).toBeVisible();
+    await expect(textbox).toHaveAttribute("aria-expanded", "true");
+    const first = await readActive();
+    expect(first.id).not.toBeNull();
+    expect(first.isCurrentLink).toBe(true);
+    expect(first.tag).toBe("A");
+    expect(first.focusInInput).toBe(true);
+    expect(first.resultCount).toBeGreaterThan(1);
+
+    await browser.keyboard.press("ArrowDown");
+    const second = await readActive();
+    expect(second.isCurrentLink).toBe(true);
+    expect(second.id).not.toBe(first.id);
+    expect(second.focusInInput).toBe(true);
+
+    await browser.keyboard.press("ArrowUp");
+    expect((await readActive()).id).toBe(first.id);
+
+    await browser.keyboard.press("ArrowDown");
+    const selected = await readActive();
+    if (typeof selected.href !== "string") throw new Error("Missing href");
+
+    await textbox.fill("unmatched-search-keyboard-value");
+    await expect(textbox).toHaveAttribute("aria-expanded", "false");
+    expect((await readActive()).id).toBeNull();
+
+    await textbox.fill("placeholder");
+    await expect(browser.locator(".rp-suggest-item--current a")).toBeVisible();
+    await browser.keyboard.press("ArrowDown");
+    await textbox.fill("");
+    await expect(textbox).toHaveAttribute("aria-expanded", "false");
+    expect((await readActive()).id).toBeNull();
+
+    await textbox.fill("placeholder");
+    await expect(browser.locator(".rp-suggest-item--current a")).toBeVisible();
+    await browser.keyboard.press("ArrowDown");
+    const enterTarget = await readActive();
+    if (typeof enterTarget.href !== "string") throw new Error("Missing href");
+    await browser.keyboard.press("Enter");
+    await expect(browser).toHaveURL(enterTarget.href);
   });
 });

@@ -215,7 +215,7 @@ describe("Guide sidebar keyboard navigation", () => {
     await browser.locator(".rp-sidebar-menu__left").click();
     await expect(browser.locator(openSidebar)).toBeVisible();
     await browser.keyboard.press("ControlOrMeta+k");
-    const search = screen.getByRole("textbox", "Search", { exact: true });
+    const search = screen.getByRole("combobox", "Search", { exact: true });
     await expect(search).toBeFocused();
 
     await browser.keyboard.press("Escape");
@@ -271,7 +271,7 @@ describe("search", () => {
 
       await screen.getByRole("button", new RegExp(`^${label}`)).tap();
 
-      const textbox = screen.getByRole("textbox", label, { exact: true });
+      const textbox = screen.getByRole("combobox", label, { exact: true });
       await expect(textbox).toBeFocused();
       await textbox.fill(query);
       await expect(screen.getByRole("link", new RegExp(title))).toBeVisible();
@@ -1396,7 +1396,7 @@ describe("mobile search", () => {
         await app.open(path);
 
         const trigger = screen.getByRole("button", name, { exact: true });
-        const input = screen.getByRole("textbox", name, { exact: true });
+        const input = screen.getByRole("combobox", name, { exact: true });
         await expect(trigger).toBeVisible();
         await expect(input).not.toBeVisible();
 
@@ -1754,7 +1754,7 @@ describe("brand colors", () => {
 
         await browser.keyboard.press(shortcut);
         await expect(
-          screen.getByRole("textbox", "Search", { exact: true }),
+          screen.getByRole("combobox", "Search", { exact: true }),
         ).toBeFocused();
       });
     }
@@ -1805,7 +1805,7 @@ describe("brand colors", () => {
 
       await screen.getByRole("button", /^Search/).tap();
       await screen
-        .getByRole("textbox", "Search", { exact: true })
+        .getByRole("combobox", "Search", { exact: true })
         .fill("placeholder");
       const readResults = () => browser.evaluate(readSearchResults());
       await expect
