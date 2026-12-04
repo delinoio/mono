@@ -8,7 +8,6 @@ import {
   type WatchQueueResponse,
   WatchQueueResponseSchema,
 } from "@delino/sandrun-protos/v1/work_pb";
-import { MAX_BACKOFF_MS } from "./backoff.ts";
 import { SandRunClient } from "./client.ts";
 import { SandRunConfigError } from "./errors.ts";
 import {
@@ -173,15 +172,7 @@ describe("watchQueue", () => {
       abort,
     );
     expect(clock.sleeps).toEqual([
-      1000,
-      2000,
-      4000,
-      8000,
-      16000,
-      MAX_BACKOFF_MS,
-      MAX_BACKOFF_MS,
-      MAX_BACKOFF_MS,
-      1000,
+      1000, 2000, 4000, 8000, 16000, 30_000, 30_000, 30_000, 1000,
     ]);
   });
 
