@@ -95,14 +95,17 @@ diff --git a/dist/components/slider/slider-api.js b/dist/components/slider/slide
 diff --git a/dist/foundation/number/steps.js b/dist/foundation/number/steps.js
 --- a/dist/foundation/number/steps.js
 +++ b/dist/foundation/number/steps.js
-@@ -13,6 +13,11 @@ function roundTo(value, decimals) {
+@@ -13,6 +13,14 @@ function roundTo(value, decimals) {
    return Number(value.toFixed(Math.min(decimals, 100)));
  }
  function stepCount(distance, step) {
-+  // Unit steps already have an exact integer offset. The decimal cleanup
-+  // below rounds 16-digit offsets. Remove this guard when the SDK keeps them.
-+  if (step === 1 && Number.isSafeInteger(distance)) {
-+    return distance;
++  // A safe-integer distance that a safe-integer step divides exactly already
++  // has an exact integer offset. The decimal cleanup below rounds 16-digit
++  // offsets (for example 1000000000000002 becomes 1000000000000000), which
++  // moves NumberInput and Slider values off their step grid. Fractional steps
++  // keep the cleanup. Remove this guard when the SDK keeps exact offsets.
++  if (Number.isSafeInteger(distance) && Number.isSafeInteger(step) && step !== 0 && distance % step === 0) {
++    return distance / step;
 +  }
    return Number((distance / step).toPrecision(15));
  }
