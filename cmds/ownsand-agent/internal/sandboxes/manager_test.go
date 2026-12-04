@@ -4042,6 +4042,29 @@ func TestFailedPauseAndResumeKeepTheRecordedState(t *testing.T) {
 	}
 }
 
+// TestPauseDoesNotPublishPausedWhenTheVMExitsDuringPause checks that a runtime
+// that reports a successful pause for a VM that exited meanwhile does not make
+// the manager publish PAUSED. The exit watcher waits for the command lock that
+// Pause holds, so the manager must check the exit itself.
+func TestPauseDoesNotPublishPausedWhenTheVMExitsDuringPause(t *testing.T) {
+	e := newEnv(t)
+	id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
+	e.rt.beforePauseResume = func() {
+		e.rt.mu.Lock()
+		vm := e.rt.vms[id]
+		e.rt.mu.Unlock()
+		vm.stop()
+	}
+	var ce *CommandError
+	_, err := e.m.Pause(context.Background(), &ownsandv1.PauseSandboxCommand{SandboxId: id})
+	if !errors.As(err, &ce) || ce.Code != ownsandv1.ErrorCode_ERROR_CODE_INTERNAL {
+		t.Fatalf("pause of a VM that exited = %v; want an internal error", err)
+	}
+	if got, _ := e.m.State(id); got == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
+		t.Fatalf("state after the pause of a VM that exited = %v; want it not PAUSED", got)
+	}
+}
+
 func TestPauseResumeRetriesAnUnconfirmedRuntimeMove(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"pause", "resume"} {

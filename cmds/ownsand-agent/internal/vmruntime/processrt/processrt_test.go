@@ -1247,6 +1247,37 @@ func TestWaitHelperStoppedEndsWhenHelperExitsDuringWait(t *testing.T) {
 	}
 }
 
+// TestPauseFailsWhenHelperExitsDuringStopWait checks that Pause rejects a
+// helper that was reaped after the runtime accepted the SIGSTOP and before it
+// confirmed the stop. The wait counts a reaped helper as stopped for Delete,
+// but a pause of a dead helper must fail without a rollback that reports an
+// uncertain state.
+func TestPauseFailsWhenHelperExitsDuringStopWait(t *testing.T) {
+	rt := newRuntime(t)
+	m := createSandbox(t, rt)
+	h, err := rt.lookup(m.SandboxID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kill sync.Once
+	useStopSeams(t, h, func(context.Context, int) (bool, error) {
+		kill.Do(func() { go func() { _ = syscall.Kill(h.helper.pid, syscall.SIGKILL) }() })
+		return false, nil
+	}, 10*time.Second)
+
+	err = rt.Pause(context.Background(), m)
+	if !errors.Is(err, errHelperExited) {
+		t.Fatalf("Pause of a helper that exited during the stop wait = %v; want errHelperExited", err)
+	}
+	if errors.Is(err, vmruntime.ErrStateUncertain) {
+		t.Errorf("Pause = %v; want no uncertain state for a dead helper", err)
+	}
+	// Delete of a reaped helper still cleans up.
+	if err := rt.Delete(context.Background(), m.SandboxID()); err != nil {
+		t.Fatalf("Delete of the reaped helper: %v", err)
+	}
+}
+
 // TestWaitHelperStoppedReportsObservationError checks that an observation
 // that keeps failing ends in a timeout error that names the cause, and that a
 // canceled context ends the wait at once.
