@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -537,5 +538,131 @@ func TestGatedWatchKeepsEveryAnnouncedEventInOrder(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("watch stayed open after EndStreams")
+	}
+}
+
+func openGatedWatch(t *testing.T, fake *Fake, cursor string) (*http.Response, context.CancelFunc) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	target := fake.Server.URL + "/opbeta/outposts/devins?watch=true"
+	if cursor != "" {
+		target += "&cursor=" + url.QueryEscape(cursor)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer token")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cancel()
+		resp.Body.Close()
+	})
+	return resp, cancel
+}
+
+// A gated watch used to hold 64 events in a fixed buffer and drop the rest.
+func TestGatedWatchDeliversEveryAnnouncedEventInOrder(t *testing.T) {
+	t.Parallel()
+
+	const sessions = 65 // One more than the old per-watch buffer of 64.
+	fake := New(t, "token", "outpost")
+	ready := make(chan struct{})
+	fake.GateNextWatch(ready)
+	resp, _ := openGatedWatch(t, fake, "")
+
+	for i := range sessions {
+		fake.AddSession(fmt.Sprintf("ses-%03d", i), true)
+	}
+	close(ready)
+
+	events := readEventSessions(t, resp.Body)
+	for i := range sessions {
+		want := fmt.Sprintf("ses-%03d", i)
+		select {
+		case got, ok := <-events:
+			if !ok {
+				t.Fatalf("watch ended after %d events, want %d", i, sessions)
+			}
+			if got != want {
+				t.Fatalf("event %d = %q, want %q", i, got, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("read %d of %d events before the timeout", i, sessions)
+		}
+	}
+	fake.AddSession("ses-live", true)
+	select {
+	case got := <-events:
+		if got != "ses-live" {
+			t.Fatalf("live event = %q, want ses-live", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no live event after the gated queue drained")
+	}
+}
+
+func TestGatedWatchDeliversReplayBacklogBeforeQueuedEvents(t *testing.T) {
+	t.Parallel()
+
+	fake := New(t, "token", "outpost")
+	// A list cursor carries the event sequence at list time; the session
+	// announced after it is replayed to a watch that opens with it.
+	fake.mu.Lock()
+	cursor := fmt.Sprintf("page-0%s%d", eventSeqSeparator, fake.seq)
+	fake.mu.Unlock()
+	fake.AddSession("ses-replay", true)
+
+	ready := make(chan struct{})
+	fake.GateNextWatch(ready)
+	resp, _ := openGatedWatch(t, fake, cursor)
+	for i := range 3 {
+		fake.AddSession(fmt.Sprintf("ses-queued-%d", i), true)
+	}
+	close(ready)
+
+	events := readEventSessions(t, resp.Body)
+	for _, want := range []string{"ses-replay", "ses-queued-0", "ses-queued-1", "ses-queued-2"} {
+		select {
+		case got := <-events:
+			if got != want {
+				t.Fatalf("event = %q, want %q", got, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no %q event before the timeout", want)
+		}
+	}
+}
+
+func TestEndStreamsUnblocksGatedWatchWithQueuedEvents(t *testing.T) {
+	t.Parallel()
+
+	fake := New(t, "token", "outpost")
+	ready := make(chan struct{}) // Never released: only EndStreams may unblock the handler.
+	fake.GateNextWatch(ready)
+	resp, _ := openGatedWatch(t, fake, "")
+
+	for i := range 65 {
+		fake.AddSession(fmt.Sprintf("ses-%03d", i), true)
+	}
+	fake.EndStreams()
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := io.ReadAll(resp.Body)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("read watch body: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("gated watch with queued events stayed open after EndStreams")
 	}
 }
