@@ -7,6 +7,7 @@ package dataplane
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -91,7 +92,26 @@ func limitedSession(t *testing.T, w *world, limits SessionLimits, timing Timing)
 	return dp, disp, c, s
 }
 
-func requireStreamRejected(t *testing.T, c *caller, id uint64) {
+// fatalReporter is the part of testing.TB that the rejection helpers use, so a
+// control test can run a helper over a stub and observe that it fails.
+type fatalReporter interface {
+	Helper()
+	Fatalf(format string, args ...any)
+}
+
+// frameReader is the caller side of a session: it sends request frames and
+// reads the frames that the session answers with, in the order it wrote them.
+type frameReader interface {
+	send(*ownsandv1.DataFrame)
+	next() *ownsandv1.DataFrame
+}
+
+// probeStreamID is a stream that carries only the completion probe of
+// requireStreamRejectedOnce.
+const probeStreamID = 9
+
+// requireStreamRejected reads the one frame that answers a rejected request.
+func requireStreamRejected(t fatalReporter, c frameReader, id uint64) {
 	t.Helper()
 	f := c.next()
 	if f.GetStreamId() != id {
@@ -102,6 +122,155 @@ func requireStreamRejected(t *testing.T, c *caller, id uint64) {
 	}
 	if f.GetError().GetMessage() != "agent peer-to-peer stream capacity reached" {
 		t.Fatalf("message %q", f.GetError().GetMessage())
+	}
+}
+
+// requireStreamRejectedOnce requires exactly one resource_exhausted frame for
+// the rejected stream. A frame that follows the first one cannot be waited
+// for, so the helper sends a probe frame that the session answers on its own
+// stream; the data channel is ordered and the session reads it after the
+// rejected request, so a second frame for the rejected stream would arrive
+// before the probe answer. sandboxID names the sandbox of the session.
+func requireStreamRejectedOnce(t fatalReporter, c frameReader, id uint64, sandboxID string) {
+	t.Helper()
+	requireStreamRejected(t, c, id)
+	// An error frame is not a request kind, so the session answers it with
+	// one invalid_argument frame on the probe stream and starts nothing.
+	c.send(datapath.MustNewFrame(probeStreamID, sandboxID, &ownsandv1.ErrorDetail{Code: ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, Message: "probe"}))
+	f := c.next()
+	if f.GetStreamId() != probeStreamID {
+		t.Fatalf("frame %v after the rejection of stream %d, want only the answer to the probe on stream %d", f, id, probeStreamID)
+	}
+	if got := f.GetError().GetCode(); got != ownsandv1.ErrorCode_ERROR_CODE_INVALID_ARGUMENT {
+		t.Fatalf("probe answer %v, want an invalid_argument error", f)
+	}
+}
+
+// startedRecorder lists the streams that reached a dispatcher in order.
+type startedRecorder interface {
+	startedStreams() []uint64
+}
+
+// requireStreamNeverDispatched fails when stream id is among the streams that
+// reached the dispatcher. Call it after a point that proves the dispatcher
+// took a later request, such as a valid request entering it, so that a
+// dispatch of the rejected stream that runs in a goroutine has had its turn
+// before the valid one.
+func requireStreamNeverDispatched(t fatalReporter, disp startedRecorder, id uint64) {
+	t.Helper()
+	got := disp.startedStreams()
+	for _, started := range got {
+		if started == id {
+			t.Fatalf("dispatcher saw streams %v, want rejected stream %d never dispatched", got, id)
+		}
+	}
+}
+
+// stubFatal records a helper failure and stops the helper like testing.T does.
+type stubFatal struct{ msg string }
+
+type stubFatalStop struct{}
+
+func (f *stubFatal) Helper() {}
+
+func (f *stubFatal) Fatalf(format string, args ...any) {
+	f.msg = fmt.Sprintf(format, args...)
+	panic(stubFatalStop{})
+}
+
+// failed runs check and reports whether it ended in a Fatalf of the stub.
+func (f *stubFatal) failed(check func()) (failed bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			if _, ok := r.(stubFatalStop); !ok {
+				panic(r)
+			}
+			failed = true
+		}
+	}()
+	check()
+	return false
+}
+
+// stubSession answers like a session: it queues the frames it was given at
+// construction (the rejection and any duplicate of it) and answers a probe
+// frame with an invalid_argument error on the probe stream, after them.
+type stubSession struct {
+	queue     []*ownsandv1.DataFrame
+	sandboxID string
+}
+
+func (s *stubSession) send(f *ownsandv1.DataFrame) {
+	s.queue = append(s.queue, datapath.MustNewFrame(f.GetStreamId(), s.sandboxID, &ownsandv1.ErrorDetail{Code: ownsandv1.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, Message: "answer"}))
+}
+
+func (s *stubSession) next() *ownsandv1.DataFrame {
+	f := s.queue[0]
+	s.queue = s.queue[1:]
+	return f
+}
+
+func stubRejection(sandboxID string, id uint64) *ownsandv1.DataFrame {
+	return datapath.MustNewFrame(id, sandboxID, &ownsandv1.ErrorDetail{Code: ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, Message: "agent peer-to-peer stream capacity reached"})
+}
+
+// The rejection helper accepts exactly one frame for the rejected stream and
+// fails on a second identical frame, which the stream-limit tests would not
+// see without the probe.
+func TestRequireStreamRejectedOnceDetectsDuplicateFrame(t *testing.T) {
+	t.Parallel()
+	const sandboxID = "sandbox"
+	for _, tt := range []struct {
+		name       string
+		frames     int
+		wantFailed bool
+	}{
+		{"one frame", 1, false},
+		{"two frames", 2, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			s := &stubSession{sandboxID: sandboxID}
+			for range tt.frames {
+				s.queue = append(s.queue, stubRejection(sandboxID, 3))
+			}
+			stub := &stubFatal{}
+			if got := stub.failed(func() { requireStreamRejectedOnce(stub, s, 3, sandboxID) }); got != tt.wantFailed {
+				t.Fatalf("helper failed = %v (%s), want %v", got, stub.msg, tt.wantFailed)
+			}
+		})
+	}
+}
+
+// The dispatch helper fails on a rejected stream that reached the dispatcher,
+// including one held back until after the valid stream entered it.
+func TestRequireStreamNeverDispatchedDetectsLateDispatch(t *testing.T) {
+	t.Parallel()
+	disp := newBlockingDispatcher()
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	t.Cleanup(func() { cancel(); wg.Wait() })
+	handle := func(id uint64) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			disp.Handle(ctx, ops.Request{Frame: datapath.MustNewFrame(id, "sandbox", &ownsandv1.ErrorDetail{})}, nil)
+		}()
+	}
+	handle(1)
+	handle(2)
+	waitFor(t, "two streams", func() bool { return len(disp.startedStreams()) == 2 })
+	stub := &stubFatal{}
+	if stub.failed(func() { requireStreamNeverDispatched(stub, disp, 3) }) {
+		t.Fatalf("helper failed without a dispatch of stream 3: %s", stub.msg)
+	}
+	// Stream 3 enters the dispatcher after the valid stream 4 did.
+	handle(4)
+	waitFor(t, "stream 4", func() bool { return len(disp.startedStreams()) == 3 })
+	handle(3)
+	waitFor(t, "stream 3", func() bool { return len(disp.startedStreams()) == 4 })
+	if !stub.failed(func() { requireStreamNeverDispatched(stub, disp, 3) }) {
+		t.Fatal("helper accepted a rejected stream that reached the dispatcher")
 	}
 }
 
@@ -117,12 +286,9 @@ func TestSessionStreamLimit(t *testing.T) {
 	waitFor(t, "two open streams", func() bool { return len(disp.startedStreams()) == 2 })
 
 	c.send(datapath.MustNewFrame(3, w.sandbox, w.execReq("/bin/sh", "-c", ":")))
-	requireStreamRejected(t, c, 3)
+	requireStreamRejectedOnce(t, c, 3, w.sandbox)
 	if n := s.openStreams(); n != 2 {
 		t.Fatalf("%d open streams after a rejection, want 2", n)
-	}
-	if got := disp.startedStreams(); len(got) != 2 {
-		t.Fatalf("dispatcher saw streams %v, want only the two admitted ones", got)
 	}
 	if ended, _ := s.endState(); ended {
 		t.Fatal("a rejected stream ended the session")
@@ -132,9 +298,12 @@ func TestSessionStreamLimit(t *testing.T) {
 	waitFor(t, "one open stream", func() bool { return s.openStreams() == 1 })
 	c.send(datapath.MustNewFrame(4, w.sandbox, w.execReq("/bin/sh", "-c", ":")))
 	waitFor(t, "stream 4 to reach the dispatcher", func() bool { return len(disp.startedStreams()) == 3 })
-	if got := disp.startedStreams(); got[2] != 4 {
-		t.Fatalf("dispatcher saw streams %v, want stream 4 last", got)
+	if got := disp.startedStreams(); len(got) != 3 || got[2] != 4 {
+		t.Fatalf("dispatcher saw streams %v, want streams 1, 2 and 4", got)
 	}
+	// Stream 4 entered the dispatcher after stream 3 was rejected, so a
+	// dispatch of stream 3 would be visible by now.
+	requireStreamNeverDispatched(t, disp, 3)
 }
 
 // A rejected stream holds no slot, so it does not keep the session out of the
@@ -145,8 +314,26 @@ func TestSessionStreamLimitKeepsIdleRule(t *testing.T) {
 	_, disp, c, s := limitedSession(t, w, SessionLimits{MaxStreamsPerSession: 1}, Timing{SessionIdle: time.Hour})
 	c.send(datapath.MustNewFrame(1, w.sandbox, w.execReq("/bin/sh", "-c", ":")))
 	waitFor(t, "one open stream", func() bool { return len(disp.startedStreams()) == 1 })
+	// The rejection frame reaches the peer before the send path records its
+	// activity, so wait for that update; otherwise it can land after the
+	// backdate below and make the session look recently active.
+	touched := make(chan struct{}, 1)
+	s.mu.Lock()
+	s.sendTouchHook = func() {
+		select {
+		case touched <- struct{}{}:
+		default:
+		}
+	}
+	s.mu.Unlock()
 	c.send(datapath.MustNewFrame(2, w.sandbox, w.execReq("/bin/sh", "-c", ":")))
-	requireStreamRejected(t, c, 2)
+	requireStreamRejectedOnce(t, c, 2, w.sandbox)
+	requireStreamNeverDispatched(t, disp, 2)
+	select {
+	case <-touched:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the rejection send never recorded its activity")
+	}
 
 	// The admitted request keeps the quiet session open.
 	s.setActivity(time.Now().Add(-2 * time.Hour))
@@ -167,14 +354,68 @@ func TestSessionStreamLimitKeepsIdleRule(t *testing.T) {
 	c.waitClosed()
 }
 
-func requireSessionCapacityAnswer(t *testing.T, a *ownsandv1.SignalingAnswer, id string) {
-	t.Helper()
+// sessionCapacityAnswerError reports why a is not the session-capacity answer
+// for session id: an error answer without an SDP body, with the
+// resource_exhausted code and the exact session-capacity message.
+func sessionCapacityAnswerError(a *ownsandv1.SignalingAnswer, id string) error {
 	if a.GetSessionId() != id || a.GetSdp() != "" {
-		t.Fatalf("answer %v, want an error answer for session %s without an SDP body", a, id)
+		return fmt.Errorf("answer %v, want an error answer for session %s without an SDP body", a, id)
 	}
 	if got := a.GetError().GetCode(); got != ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED {
-		t.Fatalf("answer error code %v, want resource_exhausted", got)
+		return fmt.Errorf("answer error code %v, want resource_exhausted", got)
 	}
+	if got := a.GetError().GetMessage(); got != "agent peer-to-peer session capacity reached" {
+		return fmt.Errorf("answer message %q, want the session capacity message", got)
+	}
+	return nil
+}
+
+func requireSessionCapacityAnswer(t *testing.T, a *ownsandv1.SignalingAnswer, id string) {
+	t.Helper()
+	if err := sessionCapacityAnswerError(a, id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The session-capacity check must reject an answer whose message is empty or
+// is another capacity message, so a missing message assertion cannot pass.
+func TestSessionCapacityAnswerChecksMessage(t *testing.T) {
+	t.Parallel()
+	const id = "session-1"
+	answer := func(message string) *ownsandv1.SignalingAnswer {
+		return answerError(id, ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, message)
+	}
+	for _, tt := range []struct {
+		name    string
+		answer  *ownsandv1.SignalingAnswer
+		wantErr bool
+	}{
+		{"exact session capacity message", answer("agent peer-to-peer session capacity reached"), false},
+		{"empty message", answer(""), true},
+		{"stream capacity message", answer("agent peer-to-peer stream capacity reached"), true},
+		{"other session", answerError("session-2", ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "agent peer-to-peer session capacity reached"), true},
+		{"other code", answerError(id, ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "agent peer-to-peer session capacity reached"), true},
+		{"SDP body", &ownsandv1.SignalingAnswer{SessionId: id, Sdp: "v=0"}, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if err := sessionCapacityAnswerError(tt.answer, id); (err != nil) != tt.wantErr {
+				t.Fatalf("error %v, want error %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// countPeerConnections replaces the constructor of dp with a spy that
+// delegates to the real one and counts its calls. Install it after the
+// sessions that must exist, so the count covers only the offer under test.
+func countPeerConnections(dp *DataPlane) *atomic.Int32 {
+	var calls atomic.Int32
+	dp.newPeerConnection = func(stun []string) (*webrtc.PeerConnection, error) {
+		calls.Add(1)
+		return dp.createPeerConnection(stun)
+	}
+	return &calls
 }
 
 // An offer beyond the session limit gets a resource_exhausted answer without
@@ -184,11 +425,15 @@ func TestOfferSessionLimit(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	dp, _, c, s := limitedSession(t, w, SessionLimits{MaxSessions: 1}, Timing{})
+	constructed := countPeerConnections(dp)
 	ch := newChannel(1)
 	_, sdp := newCaller(t, DataChannelLabel)
 	id := newID(t)
 	a := dp.Offer(context.Background(), ch, &ownsandv1.SignalingOffer{SessionId: id, SandboxId: w.sandbox, ExpiresIn: durationpb.New(time.Hour), Sdp: sdp})
 	requireSessionCapacityAnswer(t, a, id)
+	if n := constructed.Load(); n != 0 {
+		t.Fatalf("a rejected offer constructed %d peer connections, want none", n)
+	}
 	if n := dp.sessionCount(); n != 1 {
 		t.Fatalf("%d sessions, want 1", n)
 	}
@@ -206,6 +451,9 @@ func TestOfferSessionLimit(t *testing.T) {
 	waitFor(t, "the session slot to free", func() bool { return dp.sessionCount() == 0 })
 	c2, sdp2 := newCaller(t, DataChannelLabel)
 	c2.accept(dp.Offer(context.Background(), ch, &ownsandv1.SignalingOffer{SessionId: newID(t), SandboxId: w.sandbox, ExpiresIn: durationpb.New(time.Hour), Sdp: sdp2}))
+	if n := constructed.Load(); n != 1 {
+		t.Fatalf("a valid offer constructed %d peer connections, want 1", n)
+	}
 }
 
 // A session whose offer still gathers candidates counts against the limit,
@@ -217,19 +465,39 @@ func TestOfferSessionLimitCountsSessionsInSetup(t *testing.T) {
 	dp.Configure([]string{silentSTUN(t)})
 	t.Cleanup(dp.Close)
 	ch := newChannel(1)
-	_, first, answers := w.startOffer(t, dp, ch)
+	// Hold the first offer at its gathering select so it stays in setup for
+	// the whole capacity check, however fast gathering would finish.
+	_, firstSDP := newCaller(t, DataChannelLabel)
+	first := newID(t)
+	selecting, resume := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(resume) })
+	t.Cleanup(release)
+	answers := make(chan *ownsandv1.SignalingAnswer, 1)
+	go func() {
+		answers <- dp.Offer(&gatheringOfferContext{Context: context.Background(), selecting: selecting, resume: resume}, ch, &ownsandv1.SignalingOffer{SessionId: first, SandboxId: w.sandbox, ExpiresIn: durationpb.New(time.Hour), Sdp: firstSDP})
+	}()
 	waitGathering(t, dp, first)
+	select {
+	case <-selecting:
+	case <-time.After(3 * time.Second):
+		t.Fatal("first offer did not wait for gathering")
+	}
+	constructed := countPeerConnections(dp)
 
 	_, sdp := newCaller(t, DataChannelLabel)
 	id := newID(t)
 	a := dp.Offer(context.Background(), ch, &ownsandv1.SignalingOffer{SessionId: id, SandboxId: w.sandbox, ExpiresIn: durationpb.New(time.Hour), Sdp: sdp})
 	requireSessionCapacityAnswer(t, a, id)
+	if n := constructed.Load(); n != 0 {
+		t.Fatalf("a rejected offer constructed %d peer connections, want none", n)
+	}
 	if n := dp.sessionCount(); n != 1 {
 		t.Fatalf("%d sessions, want only the one in setup", n)
 	}
 	// Ending the first offer's session frees the slot; its offer answers
 	// without waiting for the gathering timeout.
 	dp.Close()
+	release()
 	requireEndedAnswer(t, answers, ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE)
 }
 

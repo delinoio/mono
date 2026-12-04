@@ -610,20 +610,21 @@ func TestNewServerSetsBoundedTimeouts(t *testing.T) {
 // loopback listener, with ReadTimeout and IdleTimeout shrunk so the tests can
 // observe the connection being closed. It returns the listen address and the
 // captured logs.
-func startShortTimeoutServer(t *testing.T, timeout time.Duration) (string, *syncBuffer) {
+func startShortTimeoutServer(t *testing.T, timeout time.Duration) (string, *syncBuffer, <-chan struct{}) {
 	t.Helper()
 	logs := &syncBuffer{}
 	logger := slog.New(slog.NewJSONHandler(logs, nil))
 	srv := newServer(server.NewHandler(logger), logger)
 	srv.ReadTimeout = timeout
 	srv.IdleTimeout = timeout
+	terminal := watchConnTerminal(srv)
 
 	listener := newTestListener(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- serve(ctx, noStop, srv, listener, logger, time.Second) }()
 	t.Cleanup(func() { stopServe(t, cancel, done, listener) })
-	return listener.Addr().String(), logs
+	return listener.Addr().String(), logs, terminal
 }
 
 // syncBuffer is a bytes.Buffer that is safe for the concurrent writes of the
@@ -670,6 +671,8 @@ type readDeadlineListener struct {
 	deadlines chan readDeadlineEvent
 	timedOut  chan time.Time
 	closed    chan struct{}
+	// terminal is the watchConnTerminal channel of the server.
+	terminal <-chan struct{}
 }
 
 type readDeadlineEvent struct {
@@ -684,11 +687,12 @@ func startReadDeadlineServer(t *testing.T, headerTimeout, requestTimeout time.Du
 		timedOut:  make(chan time.Time, 1),
 		closed:    make(chan struct{}, 1),
 	}
-	addr, logs, _, _ := startRejectLogServerWithShutdown(t, headerTimeout, time.Minute, func(srv *http.Server, listener net.Listener) net.Listener {
+	addr, logs, _, _, terminal := startRejectLogServerTerminal(t, headerTimeout, time.Minute, func(srv *http.Server, listener net.Listener) net.Listener {
 		srv.ReadTimeout = requestTimeout
 		observed.Listener = listener
 		return observed
 	})
+	observed.terminal = terminal
 	return addr, logs, observed
 }
 

@@ -9,7 +9,15 @@ import { execFile, execFileSync, spawn } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { constants } from "node:os";
-import { dirname, extname, join, resolve } from "node:path";
+import {
+  dirname,
+  extname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
 import { parseArgs } from "node:util";
 import {
   createEmptyTreeCommit,
@@ -248,14 +256,16 @@ function commitExists(cwd, value) {
 // A tracked path is gone when it is missing, when a parent component was
 // replaced by a file (ENOTDIR) or a symlink loop (ELOOP), or when a parent
 // component was replaced by a symlink to a directory that resolves outside the
-// repository (OutsideRepository, a synthetic code raised by
-// `assertInsideRepository`); Git still accepts such working trees. Every other
-// lstat error stays fatal.
+// repository (OutsideRepository) or to another path inside the repository
+// (SymlinkedParent); both are synthetic codes raised by
+// `assertInsideRepository`, and Git still accepts such working trees. Every
+// other lstat error stays fatal.
 const GoneCode = Object.freeze({
   Missing: "ENOENT",
   NotDirectory: "ENOTDIR",
   SymlinkLoop: "ELOOP",
   OutsideRepository: "EOUTSIDEREPO",
+  SymlinkedParent: "ESYMLINKPARENT",
 });
 const goneCodes = new Set(Object.values(GoneCode));
 
@@ -269,8 +279,25 @@ const goneCodes = new Set(Object.values(GoneCode));
 // because it compares against `realpathSync(cwd)`, and a direct test pins that.
 // One `realpath` call covers every parent component.
 export function assertInsideRepository(cwd, name) {
-  if (realpathSync(resolve(cwd, name)) === join(realpathSync(cwd), name)) {
-    return;
+  const root = realpathSync(cwd);
+  const resolved = realpathSync(resolve(cwd, name));
+  if (resolved === join(root, name)) return;
+  // The link target is inside the checkout when the resolved path stays below
+  // the resolved root; the diagnostic then names the symbolic-link parent
+  // instead of claiming that the path leaves the repository.
+  const fromRoot = relative(root, resolved);
+  const inside =
+    fromRoot !== "" &&
+    fromRoot !== ".." &&
+    !fromRoot.startsWith(`..${sep}`) &&
+    !isAbsolute(fromRoot);
+  if (inside) {
+    throw Object.assign(
+      new Error(
+        `A parent directory of ${name} is a symbolic link to another path inside the repository, so the path is treated as missing from the working tree`,
+      ),
+      { code: GoneCode.SymlinkedParent },
+    );
   }
   throw Object.assign(
     new Error(
@@ -471,6 +498,12 @@ function* stagedRegularFile(cwd, name) {
         { cause: error },
       );
     }
+    if (error.code === GoneCode.SymlinkedParent) {
+      throw new Error(
+        `Staged path ${name} cannot be formatted because a parent directory is a symbolic link to another path inside the repository. Restore the parent directory, or unstage the path with "git restore --staged -- <path>" (or "git rm --cached -- <path>" to commit its deletion), then commit again.`,
+        { cause: error },
+      );
+    }
     throw new Error(
       `Staged path is missing from the working tree (${error.code}) and cannot be formatted: ${name}. Restore the file, or unstage it with "git restore --staged -- <path>" (or "git rm --cached -- <path>" to commit its deletion), then commit again.`,
       { cause: error },
@@ -554,6 +587,13 @@ function* explicitRegularFile(cwd, name, unavailable) {
   );
 }
 
+// Appends every entry with a loop. `names.push(...entries)` passes each entry
+// as a call argument, and a listing with roughly 200000 entries (reachable
+// within `GitMaxBuffer`) throws a RangeError.
+function appendAll(target, entries) {
+  for (const entry of entries) target.push(entry);
+}
+
 function* changedFormatSelection(
   cwd,
   base,
@@ -582,10 +622,11 @@ function* changedFormatSelection(
       ["diff", "--name-only", "--no-renames", "-z", head, "--"],
       ["diff", "--cached", "--name-only", "--no-renames", "-z", head, "--"],
     ]) {
-      names.push(...gitPaths(cwd, extra));
+      appendAll(names, gitPaths(cwd, extra));
     }
-    names.push(
-      ...gitPaths(cwd, ["ls-files", "--others", "--exclude-standard", "-z"]),
+    appendAll(
+      names,
+      gitPaths(cwd, ["ls-files", "--others", "--exclude-standard", "-z"]),
     );
   }
   // The checkout may be a PR merge commit. Select paths from the planner range,

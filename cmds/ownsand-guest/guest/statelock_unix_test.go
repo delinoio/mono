@@ -59,11 +59,14 @@ func TestStateLockReleasedWhileChildHoldsDescriptor(t *testing.T) {
 func TestStateLockRestrictiveUmask(t *testing.T) {
 	t.Parallel()
 	const childEnv = "OWNSAND_STATE_LOCK_UMASK_TEST_DIR"
+	// An inherited directory variable alone must not select the child path, so
+	// only the explicit subprocess environment sets the child marker.
+	const childMarkerEnv = "OWNSAND_STATE_LOCK_UMASK_TEST_CHILD"
 	root := os.Getenv(childEnv)
-	if root == "" {
+	if os.Getenv(childMarkerEnv) != "1" {
 		// Isolate the process-wide umask from the other tests.
 		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestStateLockRestrictiveUmask$", "-test.v")
-		cmd.Env = append(os.Environ(), childEnv+"="+t.TempDir())
+		cmd.Env = append(os.Environ(), childEnv+"="+t.TempDir(), childMarkerEnv+"=1")
 		output, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("restrictive umask subprocess: %v\n%s", err, output)
@@ -146,7 +149,7 @@ func TestStateLockRepairsLegacyMode(t *testing.T) {
 			if got, err := os.ReadFile(record); err != nil || !bytes.Equal(got, beforeRecord) {
 				t.Fatalf("restart changed the write recovery record: %v", err)
 			}
-			if !exists(tempPath(target, req.GetWriteId())) {
+			if !exists(t, tempPath(target, req.GetWriteId())) {
 				t.Fatal("restart removed the staged write")
 			}
 
@@ -248,10 +251,13 @@ func requireStateLockMode(t *testing.T, path string, want os.FileMode) os.FileIn
 func TestPrivateStateDirsUnderRestrictiveUmask(t *testing.T) {
 	t.Parallel()
 	const childEnv = "OWNSAND_PRIVATE_DIRS_UMASK_TEST_DIR"
+	// An inherited directory variable alone must not select the child path, so
+	// only the explicit subprocess environment sets the child marker.
+	const childMarkerEnv = "OWNSAND_PRIVATE_DIRS_UMASK_TEST_CHILD"
 	root := os.Getenv(childEnv)
-	if root == "" {
+	if os.Getenv(childMarkerEnv) != "1" {
 		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestPrivateStateDirsUnderRestrictiveUmask$", "-test.v")
-		cmd.Env = append(os.Environ(), childEnv+"="+t.TempDir())
+		cmd.Env = append(os.Environ(), childEnv+"="+t.TempDir(), childMarkerEnv+"=1")
 		output, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("restrictive umask subprocess: %v\n%s", err, output)
@@ -326,4 +332,41 @@ func TestPrivateStateDirsUnderRestrictiveUmask(t *testing.T) {
 			t.Fatal("mkdirPrivateAll on a regular file succeeded")
 		}
 	})
+}
+
+// TestStateDirResolvedOnce starts the server with a state path whose `..`
+// follows a symlink and whose leaf is missing. The operating system resolves
+// the `..` through the link when it creates the directory, so the lock, the
+// read snapshots and the write records must all use that same directory
+// and never the lexically cleaned sibling.
+func TestStateDirResolvedOnce(t *testing.T) {
+	t.Parallel()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(root, "a", "b")
+	if err := os.MkdirAll(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Concatenate the path: filepath.Join would clean `link/..` away.
+	srv, err := New(Config{StateDir: root + string(filepath.Separator) + "link" + string(filepath.Separator) + ".." + string(filepath.Separator) + "state"})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer srv.Close()
+
+	resolved := filepath.Join(root, "a", "state")
+	for _, name := range []string{stateLockName, "reads"} {
+		if _, err := os.Stat(filepath.Join(resolved, name)); err != nil {
+			t.Errorf("%s is missing from the resolved state directory: %v", name, err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(root, "state")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the lexically cleaned directory exists: %v", err)
+	}
 }

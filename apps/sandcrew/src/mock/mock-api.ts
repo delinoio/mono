@@ -1245,7 +1245,19 @@ export function createMockTransport(
     kind: VendorCredentialKind,
     value: Uint8Array,
   ) => {
-    if (!VENDOR_CREDENTIAL_KINDS[vendor].includes(kind)) {
+    // An unspecified or unknown vendor has no entry; reject it as an invalid
+    // argument instead of dereferencing `undefined` (which Connect reports as
+    // Internal).
+    const acceptedKinds = Object.hasOwn(VENDOR_CREDENTIAL_KINDS, vendor)
+      ? VENDOR_CREDENTIAL_KINDS[vendor]
+      : undefined;
+    if (acceptedKinds === undefined) {
+      throw new ConnectError(
+        "vendor is unspecified or unknown",
+        Code.InvalidArgument,
+      );
+    }
+    if (!acceptedKinds.includes(kind)) {
       throw new ConnectError(
         "credential kind is not accepted for the vendor",
         Code.InvalidArgument,
@@ -1687,7 +1699,12 @@ export function createMockTransport(
   /**
    * An async queue for a server stream: listeners push into it, and the
    * handler yields until the client aborts, the stream is closed or the
-   * rotation bound passes. After `keepaliveMs` without output it yields a
+   * rotation bound passes. The rotation deadline starts when the queue is
+   * created, so it covers the replay and the catch-up marker before `drain`
+   * as well as the live part; the handler checks `isRotated` between frames
+   * and calls `release` when it ends. After the deadline `push` drops new
+   * items, and the items that were already queued still drain in order, so a
+   * busy producer cannot keep an old stream open. After `keepaliveMs` without output it yields a
    * keepalive. Queued items keep their order and are delivered before the
    * stream rotates. `close` ends the stream with a NotFound error at once and
    * drops anything still queued.
@@ -1698,7 +1715,13 @@ export function createMockTransport(
     const items: T[] = [];
     let wake: (() => void) | undefined;
     let closed = false;
+    let rotated = false;
+    const rotation = setTimeout(() => {
+      rotated = true;
+      wake?.();
+    }, rotationMs);
     const push = (item: T) => {
+      if (rotated) return;
       items.push(item);
       wake?.();
     };
@@ -1708,11 +1731,6 @@ export function createMockTransport(
       wake?.();
     };
     async function* drain(): AsyncGenerator<T> {
-      let rotated = false;
-      const rotation = setTimeout(() => {
-        rotated = true;
-        wake?.();
-      }, rotationMs);
       try {
         while (!signal.aborted && !closed) {
           if (items.length > 0) {
@@ -1751,6 +1769,10 @@ export function createMockTransport(
       push,
       close,
       drain,
+      /** True once the rotation deadline has passed. */
+      isRotated: () => rotated,
+      /** Clears the rotation timer on every exit, including a replay exit. */
+      release: () => clearTimeout(rotation),
       /** Throws the deleted-session result once the stream was closed. */
       assertOpen: () => {
         if (closed) throw new ConnectError("session not found", Code.NotFound);
@@ -2009,6 +2031,17 @@ export function createMockTransport(
       async setVendorCredential(req) {
         await respond();
         const org = orgFor(req.organizationId);
+        // Only USER and ORGANIZATION name a stored credential scope; any other
+        // value would save a row that no list filter returns.
+        if (
+          req.scope !== CredentialScope.USER &&
+          req.scope !== CredentialScope.ORGANIZATION
+        ) {
+          throw new ConnectError(
+            "scope is unspecified or unknown",
+            Code.InvalidArgument,
+          );
+        }
         if (req.scope === CredentialScope.ORGANIZATION) requireManager(org);
         if (req.value.byteLength === 0) {
           throw new ConnectError("value is empty", Code.InvalidArgument);
@@ -2486,11 +2519,13 @@ export function createMockTransport(
               Code.FailedPrecondition,
             );
           }
+          // Before startup attaches the agent, validate against the catalog
+          // that the hello event will publish.
+          const modeCatalog =
+            record.session.agent ?? mockAgentOptions(record.session.vendor);
           if (
             req.mode.case === "modeId" &&
-            !(record.session.agent?.availableModes ?? []).some(
-              (m) => m.modeId === req.mode.value,
-            )
+            !modeCatalog.availableModes.some((m) => m.modeId === req.mode.value)
           ) {
             throw new ConnectError("unknown mode", Code.InvalidArgument);
           }
@@ -2542,7 +2577,11 @@ export function createMockTransport(
               Code.FailedPrecondition,
             );
           }
-          const current = record.session.agent?.configOptions ?? [];
+          // Before startup attaches the agent, validate against the catalog
+          // that the hello event will publish.
+          const current = (
+            record.session.agent ?? mockAgentOptions(record.session.vendor)
+          ).configOptions;
           const option = current.find(
             (o) => o.configOptionId === req.configOptionId,
           );
@@ -2638,12 +2677,14 @@ export function createMockTransport(
           for (const event of replay) {
             if (ctx.signal.aborted) return;
             queue.assertOpen();
+            if (queue.isRotated()) return;
             yield create(WatchSessionResponseSchema, {
               event: { case: "transcriptEvent", value: event },
             });
           }
           if (ctx.signal.aborted) return;
           queue.assertOpen();
+          if (queue.isRotated()) return;
           yield create(WatchSessionResponseSchema, {
             event: { case: "caughtUp", value: {} },
           });
@@ -2653,6 +2694,7 @@ export function createMockTransport(
           }
           yield* queue.drain();
         } finally {
+          queue.release();
           listeners.delete(push);
           if (listeners.size === 0) transcriptListeners.delete(req.sessionId);
           closers.delete(queue.close);
@@ -2692,22 +2734,33 @@ export function createMockTransport(
             await waitUnlessAborted(listSnapshotCaptured, ctx.signal);
           }
           if (ctx.signal.aborted) return;
-          usedSessionRefreshFixture = true;
-          removeSession(ownSession(req.organizationId, MOCK_IDS.activeSession));
-          // Give the test a visible marker from the post-registration list.
-          const paused = ownSession(req.organizationId, MOCK_IDS.pausedSession);
-          paused.session = {
-            ...paused.session,
-            label: "Updated before registration",
-          };
-          deleteBeforeRegistration();
-          await release;
-          if (ctx.signal.aborted) return;
-          window.addEventListener(
-            "sandcrew:delete-session-after-watch",
-            () => removeSession(paused),
-            { once: true, signal: ctx.signal },
-          );
+          // Another watcher can pass the first check while this one waits for
+          // the snapshot. Claim the fixture synchronously after the wait so
+          // exactly one watcher applies it; the others continue as normal
+          // watches.
+          if (!usedSessionRefreshFixture) {
+            usedSessionRefreshFixture = true;
+            removeSession(
+              ownSession(req.organizationId, MOCK_IDS.activeSession),
+            );
+            // Give the test a visible marker from the post-registration list.
+            const paused = ownSession(
+              req.organizationId,
+              MOCK_IDS.pausedSession,
+            );
+            paused.session = {
+              ...paused.session,
+              label: "Updated before registration",
+            };
+            deleteBeforeRegistration();
+            await release;
+            if (ctx.signal.aborted) return;
+            window.addEventListener(
+              "sandcrew:delete-session-after-watch",
+              () => removeSession(paused),
+              { once: true, signal: ctx.signal },
+            );
+          }
         }
         const queue = streamQueue<WatchSessionsResponse>(ctx.signal, () =>
           create(WatchSessionsResponseSchema, {
@@ -2737,6 +2790,7 @@ export function createMockTransport(
           });
           yield* queue.drain();
         } finally {
+          queue.release();
           sessionListeners.delete(listener);
         }
       },

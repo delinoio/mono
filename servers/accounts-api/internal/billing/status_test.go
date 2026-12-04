@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/delinoio/mono/go/uuidv7"
+	"github.com/delinoio/mono/servers/accounts-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/accounts-api/internal/email"
 	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
 	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
@@ -442,6 +443,43 @@ func TestSuspendDueFiltersStillSelectOnlyMatchingLinks(t *testing.T) {
 	}
 }
 
+// TestSuspendDuePagesByUUIDOrderUnderNumericCollation runs the sweep on a
+// database whose default collation sorts digit runs numerically. A text
+// ORDER BY then disagrees with the uuid cursor comparison and skips accounts.
+func TestSuspendDuePagesByUUIDOrderUnderNumericCollation(t *testing.T) {
+	t.Parallel()
+	const accounts = 2*statusRefreshBatchSize + 50
+	f := newFixtureOn(t, dbtest.NewNumericCollation(t))
+	// Digit runs sort numerically only under the database collation.
+	var numeric bool
+	if err := f.db.Pool.QueryRow(ctx(), `SELECT '9'::text < '10'::text`).Scan(&numeric); err != nil {
+		t.Fatal(err)
+	}
+	if !numeric {
+		t.Fatal("test database does not sort digit runs numerically")
+	}
+	_, orgs := f.dueLinks(accounts)
+	f.clock.Advance(SuspendAfter)
+	logs := f.captureLogs()
+	if err := f.s.SuspendDue(ctx(), SuspendFilter{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.countStatus(StatusBlocked); got != 0 {
+		t.Fatalf("%d links stay blocked after the sweep", got)
+	}
+	if got := f.countStatus(StatusSuspended); got != accounts {
+		t.Fatalf("%d suspended links, want %d", got, accounts)
+	}
+	for _, org := range orgs {
+		f.wantStatus(org, StatusSuspended, ReasonNoActiveSubscription)
+	}
+	for _, want := range []string{`"msg":"billing_suspend_due"`, fmt.Sprintf(`"accounts":%d`, accounts), `"batches":3`} {
+		if !strings.Contains(logs.String(), want) {
+			t.Fatalf("log does not contain %s:\n%s", want, logs)
+		}
+	}
+}
+
 func TestSuspendDueWithoutDueLinksChangesNothing(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -461,5 +499,50 @@ func TestSuspendDueWithoutDueLinksChangesNothing(t *testing.T) {
 	}
 	if got := f.countStatus(StatusBlocked); got != 3 {
 		t.Fatalf("%d blocked links, want 3", got)
+	}
+}
+
+// TestStatusIgnoresLowerClockSamples checks that a clock sample below a
+// recorded decision never undoes a suspension or a block for unchanged
+// billing state, while a real recovery still changes the standing.
+func TestStatusIgnoresLowerClockSamples(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	acct := f.account()
+	f.activate(acct)
+	f.credit(acct, 1000)
+	org := f.link(acct, "Acme")
+	f.wantStatus(org, StatusAllowed, ReasonNone)
+
+	f.clock.Advance(time.Hour)
+	blockedAt := f.s.timestamp()
+	f.deduct(acct, 10*usd)
+	f.wantStatus(org, StatusBlocked, ReasonNonPositiveBalance)
+	f.clock.Set(blockedAt.Add(SuspendAfter))
+	f.s.RunOnce(ctx())
+	suspended := f.wantStatus(org, StatusSuspended, ReasonNonPositiveBalance)
+
+	// A slower instance or a backward clock step reads a time before the
+	// suspension. Neither the status nor the sequence changes.
+	for _, back := range []time.Time{blockedAt.Add(SuspendAfter - time.Second), blockedAt.Add(time.Minute), blockedAt.Add(-time.Hour)} {
+		f.clock.Set(back)
+		if err := f.s.SyncAccount(ctx(), acct); err != nil {
+			t.Fatal(err)
+		}
+		f.s.RunOnce(ctx())
+		st := f.wantStatus(org, StatusSuspended, ReasonNonPositiveBalance)
+		if st.Sequence != suspended.Sequence || !st.SuspendTime.Equal(*suspended.SuspendTime) {
+			t.Fatalf("status at %v = %+v, want unchanged %+v", back, st, suspended)
+		}
+	}
+	if n := len(f.orgEmails()); n != 4 {
+		t.Fatalf("emails after lower clock samples = %v", f.orgEmails())
+	}
+
+	// A real recovery is time independent and still resumes the link.
+	f.credit(acct, 2500)
+	resumed := f.wantStatus(org, StatusAllowed, ReasonNone)
+	if resumed.Sequence <= suspended.Sequence {
+		t.Fatalf("resumed sequence %d, want above %d", resumed.Sequence, suspended.Sequence)
 	}
 }

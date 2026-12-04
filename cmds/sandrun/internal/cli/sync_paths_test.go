@@ -109,16 +109,19 @@ func TestSyncSourcePaths(t *testing.T) {
 					t.Fatalf("sync with a missing component called %s %d times", procedure, calls)
 				}
 			}
+			// Each case directly follows a case that leaves the other repository's
+			// marker in the workspace, so a call that succeeds without syncing fails
+			// the workspace assertion.
 			for _, check := range []struct {
 				source []string
 				marker string
 			}{
 				{[]string{"link/.."}, "b.txt"},
-				{nil, "a.txt"},
 				{[]string{""}, "a.txt"},
 				{[]string{"../B"}, "b.txt"},
-				{[]string{"."}, "a.txt"},
+				{nil, "a.txt"},
 				{[]string{repoB}, "b.txt"},
+				{[]string{"."}, "a.txt"},
 			} {
 				if diagnostic := syncSource(check.source...); diagnostic != "" {
 					t.Fatalf("sync %q: %s", check.source, diagnostic)

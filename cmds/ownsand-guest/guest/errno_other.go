@@ -14,6 +14,12 @@ func isDiskFull(err error) bool {
 	return errors.Is(err, syscall.ENOSPC)
 }
 
+// isDiskQuotaExceeded reports whether err means that a disk quota of the guest
+// user or group is used up. EDQUOT exists on Linux and macOS.
+func isDiskQuotaExceeded(err error) bool {
+	return errors.Is(err, syscall.EDQUOT)
+}
+
 // isNotExecutable reports whether err means that the program file is not in an
 // executable format.
 func isNotExecutable(err error) bool {

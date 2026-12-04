@@ -9,6 +9,9 @@ import (
 	"log/slog"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 )
 
 // nativeCalls counts the fake HCS pause and resume calls of one test.
@@ -22,8 +25,8 @@ func newPauseTestRuntime(t *testing.T, paused bool, flush func(context.Context, 
 	t.Helper()
 	calls := &nativeCalls{}
 	sys := newSystem("fake", 0)
-	sys.pauseFn = func() error { calls.pause.Add(1); return nil }
-	sys.resumeFn = func() error { calls.resume.Add(1); return nil }
+	sys.pauseFn = func(time.Time) error { calls.pause.Add(1); return nil }
+	sys.resumeFn = func(time.Time) error { calls.resume.Add(1); return nil }
 	v := &vm{id: "sb", sys: sys, paused: paused, exited: make(chan struct{}), stopping: make(chan struct{})}
 	r := &Runtime{
 		logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -110,5 +113,313 @@ func TestResumeWithLiveContextResumes(t *testing.T) {
 	}
 	if n := calls.resume.Load(); n != 1 || pausedFlag(v) {
 		t.Fatalf("Resume made %d native calls, paused = %v; want 1 and false", n, pausedFlag(v))
+	}
+}
+
+// TestPauseResumePassContextDeadlineToNativeWait checks that the native HCS
+// wait is bounded by the context: the seam receives the context deadline, or
+// the zero time (the default HCS timeout) when the context has none.
+func TestPauseResumePassContextDeadlineToNativeWait(t *testing.T) {
+	deadline := time.Now().Add(time.Hour)
+	for _, tc := range []struct {
+		name string
+		ctx  func(*testing.T) (context.Context, context.CancelFunc)
+		want time.Time
+	}{
+		{"deadline", func(t *testing.T) (context.Context, context.CancelFunc) {
+			return context.WithDeadline(t.Context(), deadline)
+		}, deadline},
+		{"no deadline", func(t *testing.T) (context.Context, context.CancelFunc) {
+			return t.Context(), func() {}
+		}, time.Time{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, transition := range []string{"pause", "resume"} {
+				r, v, _ := newPauseTestRuntime(t, transition == "resume", func(context.Context, *vm) error { return nil })
+				var got time.Time
+				record := func(d time.Time) error { got = d; return nil }
+				v.sys.pauseFn, v.sys.resumeFn = record, record
+				ctx, cancel := tc.ctx(t)
+				var err error
+				if transition == "pause" {
+					err = r.Pause(ctx, v)
+				} else {
+					err = r.Resume(ctx, v)
+				}
+				cancel()
+				if err != nil {
+					t.Fatalf("%s = %v", transition, err)
+				}
+				if !got.Equal(tc.want) {
+					t.Errorf("%s passed deadline %v to the native wait, want %v", transition, got, tc.want)
+				}
+			}
+		})
+	}
+}
+
+// TestPauseResumeNativeWaitTimeoutKeepsPausedFlag checks that a native wait
+// that ends at the context deadline returns its error and leaves the paused
+// flag as it was: the VM state is unknown, so the runtime does not claim the
+// move. The fake wait ends at the deadline it receives, as hcsRunWithin does.
+func TestPauseResumeNativeWaitTimeoutKeepsPausedFlag(t *testing.T) {
+	for _, transition := range []string{"pause", "resume"} {
+		t.Run(transition, func(t *testing.T) {
+			r, v, _ := newPauseTestRuntime(t, transition == "resume", func(context.Context, *vm) error { return nil })
+			var started time.Time
+			wait := func(deadline time.Time) error {
+				started = time.Now()
+				if deadline.IsZero() {
+					t.Error("native wait has no deadline")
+					return nil
+				}
+				time.Sleep(time.Until(deadline))
+				return context.DeadlineExceeded
+			}
+			v.sys.pauseFn, v.sys.resumeFn = wait, wait
+			ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+			defer cancel()
+			var err error
+			if transition == "pause" {
+				err = r.Pause(ctx, v)
+			} else {
+				err = r.Resume(ctx, v)
+			}
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("%s = %v, want context.DeadlineExceeded", transition, err)
+			}
+			if time.Since(started) > 5*time.Second {
+				t.Fatalf("%s waited %v", transition, time.Since(started))
+			}
+			if pausedFlag(v) != (transition == "resume") {
+				t.Fatalf("%s changed the paused flag to %v", transition, pausedFlag(v))
+			}
+		})
+	}
+}
+
+// TestPauseFlushConsumingBudgetStartsNoNativeCall checks the deadline form of
+// the check after the flush: the flush returns without error after the
+// context deadline passed, and the pause must not reach the native call.
+func TestPauseFlushConsumingBudgetStartsNoNativeCall(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	r, v, calls := newPauseTestRuntime(t, false, func(ctx context.Context, _ *vm) error {
+		<-ctx.Done()
+		return nil
+	})
+	if err := r.Pause(ctx, v); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Pause = %v, want context.DeadlineExceeded", err)
+	}
+	if n := calls.pause.Load(); n != 0 {
+		t.Fatalf("Pause made %d native calls after the deadline, want 0", n)
+	}
+	if pausedFlag(v) {
+		t.Fatal("Pause set the paused flag")
+	}
+}
+
+// uncertainTimeout is the error of an HCS pause or resume whose wait timed
+// out; system.pause and system.resume classify it as uncertain.
+var uncertainTimeout = &hcsError{op: "HcsPauseComputeSystem", hr: hrOperationTimeout, waited: true}
+
+func uncertainFlag(v *vm) bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.stateUncertain
+}
+
+// liveState makes the fake HCS property query report state and count its
+// calls.
+func liveState(v *vm, state string, err error) *atomic.Int32 {
+	var n atomic.Int32
+	v.sys.propertiesFn = func() (systemProperties, error) {
+		n.Add(1)
+		return systemProperties{State: state}, err
+	}
+	return &n
+}
+
+func TestPauseWaitTimeoutIsUncertain(t *testing.T) {
+	r, v, calls := newPauseTestRuntime(t, false, func(context.Context, *vm) error { return nil })
+	v.sys.pauseFn = func(time.Time) error { calls.pause.Add(1); return uncertainTimeout }
+	if err := r.Pause(t.Context(), v); !errors.Is(err, vmruntime.ErrStateUncertain) {
+		t.Fatalf("Pause = %v, want ErrStateUncertain", err)
+	}
+	if pausedFlag(v) || !uncertainFlag(v) {
+		t.Fatalf("paused = %v, uncertain = %v; want the record kept and marked uncertain", pausedFlag(v), uncertainFlag(v))
+	}
+}
+
+func TestPauseDefiniteRejectionIsNotUncertain(t *testing.T) {
+	r, v, calls := newPauseTestRuntime(t, false, func(context.Context, *vm) error { return nil })
+	rejected := &hcsError{op: "HcsPauseComputeSystem", hr: 0x80370105, waited: true}
+	v.sys.pauseFn = func(time.Time) error { calls.pause.Add(1); return rejected }
+	if err := r.Pause(t.Context(), v); err != error(rejected) {
+		t.Fatalf("Pause = %v, want the rejection unchanged", err)
+	}
+	if uncertainFlag(v) {
+		t.Fatal("a definite rejection marked the VM uncertain")
+	}
+}
+
+func TestResumeWaitTimeoutIsUncertain(t *testing.T) {
+	r, v, calls := newPauseTestRuntime(t, true, nil)
+	v.sys.resumeFn = func(time.Time) error { calls.resume.Add(1); return uncertainTimeout }
+	if err := r.Resume(t.Context(), v); !errors.Is(err, vmruntime.ErrStateUncertain) {
+		t.Fatalf("Resume = %v, want ErrStateUncertain", err)
+	}
+	if !pausedFlag(v) || !uncertainFlag(v) {
+		t.Fatalf("paused = %v, uncertain = %v; want the record kept and marked uncertain", pausedFlag(v), uncertainFlag(v))
+	}
+}
+
+// TestPauseReconcilesLiveStateAfterUncertainTransition checks that a Pause
+// after an unconfirmed transition reads the live state first, and that a
+// pause which took effect already is not sent again.
+func TestPauseReconcilesLiveStateAfterUncertainTransition(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		live           string
+		wantPauseCalls int32
+	}{
+		{"pause had applied", hcsStatePaused, 0},
+		{"pause had not applied", hcsStateRunning, 1},
+		{"other state", "Created", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var flushes atomic.Int32
+			r, v, calls := newPauseTestRuntime(t, false, func(context.Context, *vm) error { flushes.Add(1); return nil })
+			v.stateUncertain = true
+			queries := liveState(v, tc.live, nil)
+			if err := r.Pause(t.Context(), v); err != nil {
+				t.Fatalf("Pause = %v", err)
+			}
+			if got := calls.pause.Load(); got != tc.wantPauseCalls {
+				t.Fatalf("native pause calls = %d, want %d", got, tc.wantPauseCalls)
+			}
+			if tc.wantPauseCalls == 0 && flushes.Load() != 0 {
+				t.Fatalf("flushed a guest that is paused already")
+			}
+			if queries.Load() != 1 {
+				t.Fatalf("live state queries = %d, want 1", queries.Load())
+			}
+			if !pausedFlag(v) || uncertainFlag(v) {
+				t.Fatalf("paused = %v, uncertain = %v; want paused and confirmed", pausedFlag(v), uncertainFlag(v))
+			}
+		})
+	}
+}
+
+func TestResumeReconcilesLiveStateAfterUncertainTransition(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		live            string
+		wantResumeCalls int32
+	}{
+		{"resume had applied", hcsStateRunning, 0},
+		{"resume had not applied", hcsStatePaused, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, v, calls := newPauseTestRuntime(t, true, nil)
+			v.stateUncertain = true
+			liveState(v, tc.live, nil)
+			if err := r.Resume(t.Context(), v); err != nil {
+				t.Fatalf("Resume = %v", err)
+			}
+			if got := calls.resume.Load(); got != tc.wantResumeCalls {
+				t.Fatalf("native resume calls = %d, want %d", got, tc.wantResumeCalls)
+			}
+			if pausedFlag(v) || uncertainFlag(v) {
+				t.Fatalf("paused = %v, uncertain = %v; want running and confirmed", pausedFlag(v), uncertainFlag(v))
+			}
+		})
+	}
+}
+
+func TestPauseResumeWithoutUncertaintyDoNotQueryTheLiveState(t *testing.T) {
+	r, v, calls := newPauseTestRuntime(t, false, func(context.Context, *vm) error { return nil })
+	queries := liveState(v, hcsStatePaused, nil)
+	if err := r.Pause(t.Context(), v); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Resume(t.Context(), v); err != nil {
+		t.Fatal(err)
+	}
+	if queries.Load() != 0 || calls.pause.Load() != 1 || calls.resume.Load() != 1 {
+		t.Fatalf("queries = %d, pauses = %d, resumes = %d; want 0, 1, 1", queries.Load(), calls.pause.Load(), calls.resume.Load())
+	}
+}
+
+func TestReconcileReadbackFailure(t *testing.T) {
+	for _, name := range []string{"pause", "resume"} {
+		t.Run("unreadable "+name, func(t *testing.T) {
+			r, v, calls := newPauseTestRuntime(t, name == "resume", func(context.Context, *vm) error { return nil })
+			v.stateUncertain = true
+			liveState(v, "", errors.New("hcs: query failed"))
+			move := r.Pause
+			if name == "resume" {
+				move = r.Resume
+			}
+			err := move(t.Context(), v)
+			if !errors.Is(err, vmruntime.ErrStateUncertain) {
+				t.Fatalf("%s = %v, want ErrStateUncertain so the manager sends it again", name, err)
+			}
+			if calls.pause.Load() != 0 || calls.resume.Load() != 0 || !uncertainFlag(v) {
+				t.Fatalf("native calls = %d/%d, uncertain = %v; want no native call and still uncertain", calls.pause.Load(), calls.resume.Load(), uncertainFlag(v))
+			}
+		})
+	}
+	t.Run("system gone", func(t *testing.T) {
+		r, v, calls := newPauseTestRuntime(t, false, func(context.Context, *vm) error { return nil })
+		v.stateUncertain = true
+		gone := &hcsError{op: "HcsGetComputeSystemProperties", hr: hrSystemNotFound, waited: true}
+		liveState(v, "", gone)
+		err := r.Pause(t.Context(), v)
+		if err != error(gone) || errors.Is(err, vmruntime.ErrStateUncertain) || calls.pause.Load() != 0 {
+			t.Fatalf("Pause = %v with %d native calls, want the not-found error and no native call", err, calls.pause.Load())
+		}
+	})
+}
+
+// TestPauseResumeDeadlineBoundWaitIsUncertain checks that the context deadline
+// that bounds the native wait composes with the uncertain-state handling: a
+// wait that ended at the deadline marks the VM uncertain, so the next pause
+// or resume reads the live state first. The fakes return the errors that
+// hcsRunWithin returns when it ends the wait at the deadline.
+func TestPauseResumeDeadlineBoundWaitIsUncertain(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"wait ended at the deadline", &hcsError{op: "HcsPauseComputeSystem", hr: hrOperationTimeout, waited: true}},
+		{"deadline ended after the call started", &deadlineAfterStartError{op: "HcsPauseComputeSystem"}},
+	} {
+		for _, transition := range []string{"pause", "resume"} {
+			t.Run(tc.name+"/"+transition, func(t *testing.T) {
+				r, v, _ := newPauseTestRuntime(t, transition == "resume", func(context.Context, *vm) error { return nil })
+				ended := func(deadline time.Time) error {
+					if deadline.IsZero() {
+						t.Error("native wait has no deadline")
+					}
+					return tc.err
+				}
+				v.sys.pauseFn, v.sys.resumeFn = ended, ended
+				ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+				defer cancel()
+				var err error
+				if transition == "pause" {
+					err = r.Pause(ctx, v)
+				} else {
+					err = r.Resume(ctx, v)
+				}
+				if !errors.Is(err, vmruntime.ErrStateUncertain) {
+					t.Fatalf("%s = %v, want ErrStateUncertain", transition, err)
+				}
+				if pausedFlag(v) != (transition == "resume") || !uncertainFlag(v) {
+					t.Fatalf("paused = %v, uncertain = %v; want the record kept and marked uncertain", pausedFlag(v), uncertainFlag(v))
+				}
+			})
+		}
 	}
 }

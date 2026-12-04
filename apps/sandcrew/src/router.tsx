@@ -166,12 +166,21 @@ export function RouterProvider({ children }: { children: ReactNode }) {
       }
       if (target.origin !== window.location.origin) return;
       const path = target.pathname + target.search + target.hash;
-      const current =
+      const current = () =>
         window.location.pathname +
         window.location.search +
         window.location.hash;
-      if (path !== current) navigate(path);
-      port?.postMessage({ ok: true });
+      if (port === undefined) return;
+      // Answer ready without navigating. The worker commits only the tab that
+      // it selects in time; a stale tab never gets the commit and stays put.
+      port.onmessage = (commitEvent) => {
+        if ((commitEvent.data as { commit?: unknown } | null)?.commit !== true)
+          return;
+        port.onmessage = null;
+        port.close();
+        if (path !== current()) navigate(path);
+      };
+      port.postMessage({ ready: true });
     };
     container.addEventListener("message", onMessage);
     return () => container.removeEventListener("message", onMessage);

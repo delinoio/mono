@@ -217,6 +217,9 @@ function headingIds(text, start, end, code, codeIndex) {
 export function scanMarkdown(text, bodyStart = 0) {
   const code = [];
   const headings = [];
+  // Offsets of the lines that continue a paragraph. A link reference
+  // definition cannot interrupt a paragraph, so such a line is never one.
+  const continuations = new Set();
   // Frontmatter keeps its existing inline-code masking for route processing.
   let offset = 0;
   for (const [index, part] of text
@@ -232,6 +235,12 @@ export function scanMarkdown(text, bodyStart = 0) {
       code.push({ start: block.start, end: block.end, block: true });
       continue;
     }
+    for (const lineBreak of text
+      .slice(block.start, block.end)
+      .matchAll(/\r\n|[\r\n]/gu)) {
+      const next = block.start + lineBreak.index + lineBreak[0].length;
+      if (next < block.end) continuations.add(next);
+    }
     const codeIndex = code.length;
     scanInlineCode(text, block.start, block.end, code);
     if (block.level) {
@@ -241,5 +250,5 @@ export function scanMarkdown(text, bodyStart = 0) {
       });
     }
   }
-  return { code, headings };
+  return { code, headings, continuations };
 }

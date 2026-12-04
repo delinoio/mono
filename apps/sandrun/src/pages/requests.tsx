@@ -359,7 +359,13 @@ export function RequestsPage() {
           }
           const { requestId, startAttempts } = canceling;
           try {
-            await cancel.mutateAsync({ organizationId, requestId });
+            // Send the confirmed attempt (0 is a value), so the server rejects a
+            // confirmation that a requeue made stale.
+            await cancel.mutateAsync({
+              organizationId,
+              requestId,
+              expectedStartAttempts: startAttempts,
+            });
           } catch (error) {
             if (
               !(error instanceof ConnectError) ||

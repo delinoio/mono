@@ -49,9 +49,15 @@ function skipReason() {
 }
 const skip = skipReason();
 
+// A 64-digit digest whose first and last 12 digits differ: the script names a
+// container after the last 12 digits, so a test that repeats one digit could
+// not tell the suffix from the prefix. `char` makes each image's digest unique.
 const digestImage = (char) =>
-  `ghcr.io/delinoio/mono/api@sha256:${char.repeat(64)}`;
+  `ghcr.io/delinoio/mono/api@sha256:${`${char}1`.repeat(6)}${"0".repeat(40)}${`2${char}`.repeat(6)}`;
+const digestPrefix = (reference) => reference.split(":").at(-1).slice(0, 12);
+const digestSuffix = (reference) => reference.slice(-12);
 const image = digestImage("e");
+const imageSuffix = digestSuffix(image);
 const olderImage = digestImage("c");
 const oldestImage = digestImage("b");
 const frozenSecond = "20261122010101";
@@ -59,6 +65,8 @@ const uuidA = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
 const uuidB = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c";
 const compact = (uuid) => uuid.replaceAll("-", "");
 const udpPorts = "3478,5349";
+assert.notEqual(digestPrefix(image), imageSuffix);
+assert.equal(imageSuffix, "2e2e2e2e2e2e");
 const dnsLabel = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 
 function scratch(t) {
@@ -80,10 +88,13 @@ function shellStub(bin, name, body) {
 // `<id> <name> <service label> <image> [<alias>]`. It supports exactly the commands that
 // the deploy script runs. `docker run` and `docker create` fail with the
 // message of the Docker daemon when the name is taken, and nothing else
-// changes. `STUB_RM_FAIL` lists the targets that a plain `docker rm` fails for.
+// changes. Like Docker, `docker create` leaves a container in the `created`
+// state, and only `docker run` or `docker start` makes it `running`; the ids
+// of the unstarted containers are in `created`. `STUB_RM_FAIL` lists the targets that a plain `docker rm` fails for.
 const dockerBody = `
 containers="$STUB_DIR/containers"
-touch "$containers"
+created="$STUB_DIR/created"
+touch "$containers" "$created"
 find_by() { # <name or id> -> prints the matching line
   awk -v key="$1" '$1 == key || $2 == key' "$containers"
 }
@@ -132,7 +143,9 @@ print(json.dumps(containers))
       exit 0
     fi
     case "$3" in
-      *State.Status*) echo running ;;
+      *State.Status*)
+        id="$(find_by "$4" | awk '{ print $1 }')"
+        if grep -qx "$id" "$created"; then echo created; else echo running; fi ;;
       *Config.Image*) find_by "$4" | awk '{ print $4 }' ;;
       *) echo 172.18.0.5 ;;
     esac ;;
@@ -152,7 +165,14 @@ print(json.dumps(containers))
     count=$(( $(cat "$STUB_DIR/counter" 2> /dev/null || echo 0) + 1 ))
     echo "$count" > "$STUB_DIR/counter"
     echo "new$count $name $service \${args[\${#args[@]}-1]} $alias" >> "$containers"
+    [[ "$1" != create ]] || echo "new$count" >> "$created"
     echo "new$count" ;;
+  start)
+    id="$(find_by "$2" | awk '{ print $1 }')"
+    [[ -n "$id" ]] || exit 1
+    grep -vx "$id" "$created" > "$created.tmp" || true
+    mv "$created.tmp" "$created"
+    echo "$2" ;;
   exec)
     active="$STUB_DIR/active-caddy.json"
     if [[ "$2" == -i ]]; then
@@ -243,6 +263,23 @@ function setup(t, { services = ["api"], serving = false, route, state } = {}) {
   return { dir, bin, deployRoot, read, containers, calls };
 }
 
+// Builds the diagnostic text that every assertion message shows. `result` has
+// the shape of a `spawnSync` result. A child that did not launch or that died
+// from a signal prints nothing, so the reason is appended on its own lines.
+export function formatChildOutput(result) {
+  let output = (result.stdout ?? "") + (result.stderr ?? "");
+  if (result.error) {
+    output += `${output && !output.endsWith("\n") ? "\n" : ""}spawn error: ${result.error.message}\n`;
+  }
+  if (result.signal) {
+    output += `${output && !output.endsWith("\n") ? "\n" : ""}signal: ${result.signal}\n`;
+  }
+  if (result.status === null && (result.error || result.signal)) {
+    output += "status: null\n";
+  }
+  return output;
+}
+
 // Runs the deploy script on its standard input, as `deploy-targets.sh` does.
 // `uuid` is written to the identifier source file; `idSource` replaces its
 // path, and `null` leaves the default (the kernel) in place.
@@ -286,7 +323,7 @@ function deploy(
     ],
     { encoding: "utf8", input: script, env: spawnEnv },
   );
-  return { ...result, output: result.stdout + result.stderr };
+  return { ...result, output: formatChildOutput(result) };
 }
 
 const withCalls = (s, prefix) =>
@@ -323,7 +360,7 @@ for (const [label, udp, createCommand] of [
       const afterFirst = s.containers();
       assert.deepEqual(
         afterFirst.map(({ name }) => name),
-        ["api-serving", `api-${frozenSecond}-eeeeeeeeeeee-${compact(uuidA)}`],
+        ["api-serving", `api-${frozenSecond}-${imageSuffix}-${compact(uuidA)}`],
       );
       // The retry at the same clock second and with the same digest.
       const second = deploy(s, { udp, uuid: uuidB });
@@ -339,9 +376,14 @@ for (const [label, udp, createCommand] of [
       assert.equal(aliases[1], `api-${compact(uuidB)}`);
       assert.equal(
         names[1],
-        `api-${frozenSecond}-eeeeeeeeeeee-${compact(uuidB)}`,
+        `api-${frozenSecond}-${imageSuffix}-${compact(uuidB)}`,
       );
       assert.ok(s.read("caddy/sites/api.caddy").includes(`${aliases[1]}:8080`));
+      // The route selects the replacement of the retry. The UDP flow creates
+      // a replacement unstarted and starts it after it stops the previous
+      // containers; the plain flow starts it with `docker run`.
+      const starts = withCalls(s, "docker start").map((call) => call.slice(13));
+      assert.deepEqual(starts, udp === "none" ? [] : [names[0], names[1]]);
       // The retry removed both old containers and kept only its own.
       assert.deepEqual(
         s.containers().map(({ name }) => name),
@@ -361,11 +403,21 @@ for (const [label, udp, createCommand] of [
     `a repeated identifier fails before any change when the name is taken with ${label}`,
     { skip },
     (t) => {
-      const s = setup(t, { route: "# older route\n" });
+      const s = setup(t, {
+        route: "# older route\n",
+        state: `${olderImage}\n`,
+      });
+      writeFileSync(
+        join(s.deployRoot, "state", "api.previous"),
+        `${oldestImage}\n`,
+      );
       const first = deploy(s, { udp, uuid: uuidA });
       assert.equal(first.status, 0, first.output);
       const route = s.read("caddy/sites/api.caddy");
       const state = s.read("state/api.current");
+      const previous = s.read("state/api.previous");
+      assert.equal(state, `${image}\n`);
+      assert.equal(previous, `${olderImage}\n`);
       const serving = s.containers();
       assert.equal(serving.length, 1);
       const before = s.calls();
@@ -376,7 +428,7 @@ for (const [label, udp, createCommand] of [
       assert.match(
         second.stderr,
         new RegExp(
-          `a container named api-${frozenSecond}-eeeeeeeeeeee-${compact(uuidA)} already exists; nothing was changed`,
+          `a container named api-${frozenSecond}-${imageSuffix}-${compact(uuidA)} already exists; nothing was changed`,
         ),
       );
       const added = s.calls().slice(before.length);
@@ -391,6 +443,7 @@ for (const [label, udp, createCommand] of [
       assert.deepEqual(s.containers(), serving);
       assert.equal(s.read("caddy/sites/api.caddy"), route);
       assert.equal(s.read("state/api.current"), state);
+      assert.equal(s.read("state/api.previous"), previous);
     },
   );
 }
@@ -496,6 +549,10 @@ test("a failure to get the identifier changes nothing", { skip }, (t) => {
     ["not hexadecimal", { uuid: "g".repeat(32) }],
   ]) {
     const s = setup(t, { serving: true, route, state: `${olderImage}\n` });
+    writeFileSync(
+      join(s.deployRoot, "state", "api.previous"),
+      `${oldestImage}\n`,
+    );
     const result = deploy(s, options);
     assert.equal(result.status, 1, `${label}: ${result.output}`);
     assert.match(
@@ -512,6 +569,7 @@ test("a failure to get the identifier changes nothing", { skip }, (t) => {
     );
     assert.equal(s.read("caddy/sites/api.caddy"), route, label);
     assert.equal(s.read("state/api.current"), `${olderImage}\n`, label);
+    assert.equal(s.read("state/api.previous"), `${oldestImage}\n`, label);
   }
 });
 
@@ -546,3 +604,40 @@ test(
     );
   },
 );
+
+test("formatChildOutput keeps the text of an ordinary exit unchanged", () => {
+  assert.equal(
+    formatChildOutput({
+      status: 1,
+      signal: null,
+      stdout: "out\n",
+      stderr: "err\n",
+    }),
+    "out\nerr\n",
+  );
+  assert.equal(
+    formatChildOutput({ status: 0, signal: null, stdout: "", stderr: "" }),
+    "",
+  );
+});
+
+test("formatChildOutput reports a child that did not launch", () => {
+  const output = formatChildOutput({
+    status: null,
+    signal: null,
+    stdout: null,
+    stderr: null,
+    error: new Error("spawnSync bash ENOENT"),
+  });
+  assert.equal(output, "spawn error: spawnSync bash ENOENT\nstatus: null\n");
+});
+
+test("formatChildOutput reports a child that died from a signal", () => {
+  const output = formatChildOutput({
+    status: null,
+    signal: "SIGKILL",
+    stdout: "partial",
+    stderr: "",
+  });
+  assert.equal(output, "partial\nsignal: SIGKILL\nstatus: null\n");
+});
