@@ -1480,8 +1480,14 @@ export function createMockTransport(
     append(record, { case: "turnEnded", value: { stopReason } });
     if (!isCurrent) return;
     // A queued prompt starts at once, so the session never reports idle
-    // between the two turns.
-    if (startNextPrompt(record) || record.pendingInputs[0]?.startsTurn) return;
+    // between the two turns. A held input that starts a turn counts even
+    // when held inputs that do not start one (a mode change) sit before it.
+    if (
+      startNextPrompt(record) ||
+      record.pendingInputs.some((input) => input.startsTurn)
+    ) {
+      return;
+    }
     append(record, {
       case: "sessionState",
       value: { state: AgentActivity.IDLE },
