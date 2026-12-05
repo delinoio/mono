@@ -4576,6 +4576,14 @@ describe("integrations", () => {
     const remove = screen.getByRole("button", "Remove link", { exact: true });
     await remove.tap();
     await expect(dialog).toBeVisible();
+    // The warning names every request state that removal ends, including
+    // requests without a runner, before the operator confirms.
+    await expect(dialog).toContainText(
+      "Removing the link ends every queued, starting and running request of this organization, including requests that have no runner.",
+    );
+    await expect(dialog).toContainText(
+      "SandRun also stops dispatch, deletes every runner of this organization and deletes the stored API key.",
+    );
     await browser.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
     await waitForDialogExit(browser);
