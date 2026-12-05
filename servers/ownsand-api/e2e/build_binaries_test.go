@@ -228,7 +228,12 @@ func TestRunBuildCommandBoundsDescendantThatHoldsOutput(t *testing.T) {
 	env := stalledBuildEnv(helperSpawn, envHelperOutputHoldAddr+"="+listener.Addr().String())
 	done := make(chan error, 1)
 	go func() {
-		done <- runBuildCommand(stalledBuildBudget, t.TempDir(), env, bin, args...)
+		// An empty directory runs the command in the working directory of the
+		// test binary. The descendant outlives this test until the cleanup above
+		// closes its connection and exits asynchronously; a directory under
+		// t.TempDir would still be the working directory of that process when
+		// the test removes it, and Windows cannot remove such a directory.
+		done <- runBuildCommand(stalledBuildBudget, "", env, bin, args...)
 	}()
 	err = waitBuildResult(t, done)
 	if !errors.Is(err, context.DeadlineExceeded) {
