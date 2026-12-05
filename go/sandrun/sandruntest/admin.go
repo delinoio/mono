@@ -929,7 +929,9 @@ func parseActiveRequestToken(token string) (boundary *sandrunv1.Request, ok bool
 		return nil, false, nil
 	}
 	invalid := connect.NewError(connect.CodeInvalidArgument, errors.New("invalid page token"))
-	parts := strings.Split(value, ",")
+	// Split off only the priority and queued_at fields: the request ID is
+	// caller-seeded and may itself contain commas, so the remainder is the ID.
+	parts := strings.SplitN(value, ",", 3)
 	if len(parts) != 3 {
 		return nil, true, invalid
 	}
