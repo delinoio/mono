@@ -528,10 +528,16 @@ func splitList(v string) []string {
 	return out
 }
 
+// validateURL accepts an http or https URL with a hostname that has no Unicode
+// whitespace, also when the whitespace is percent-encoded. The error names the
+// setting and omits the value.
 func validateURL(name, value string) error {
 	u, err := url.Parse(value)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" {
 		return fmt.Errorf("%s must be an http or https URL", name)
+	}
+	if strings.ContainsFunc(u.Hostname(), unicode.IsSpace) {
+		return fmt.Errorf("%s must not contain whitespace in the hostname", name)
 	}
 	return validateURLPort(name, u)
 }

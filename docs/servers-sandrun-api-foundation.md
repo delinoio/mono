@@ -820,7 +820,7 @@ The server reads these environment variables without a service prefix. It remove
 
 The Logto endpoint URLs and the OwnSand, public and GitHub origins require a hostname. An explicit numeric port must be between 0 and 65535. A startup error for these checks names the variable and omits its value.
 
-`PUBLIC_ORIGIN`, `OWNSAND_API_ORIGIN`, `GITHUB_API_ORIGIN` and `GITHUB_WEB_ORIGIN` reject Unicode whitespace in the decoded hostname, including percent-encoded whitespace.
+`LOGTO_ISSUER`, `LOGTO_JWKS_URL`, `PUBLIC_ORIGIN`, `OWNSAND_API_ORIGIN`, `GITHUB_API_ORIGIN` and `GITHUB_WEB_ORIGIN` reject Unicode whitespace in the decoded hostname, including percent-encoded whitespace.
 
 `LOGTO_ISSUER` accepts paths such as `/oidc`. A query or fragment stops startup, including an empty query or fragment introduced by a bare `?` or `#`. The error names `LOGTO_ISSUER` even when a JWKS override is set.
 
