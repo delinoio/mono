@@ -1543,6 +1543,99 @@ func TestWriteRecoveryRetainsUnreadableTempRecord(t *testing.T) { //nolint:paral
 	}
 }
 
+// TestWriteRecoveryKeepsTempRecordWhenSettleLookupFails covers the two lookups
+// of the temporary-record pass that are not reads of the file itself: the
+// directory listing and the canonical record lookup. A failure of either must
+// keep the temporary-only intent and reserve its ID, because loadRecords does
+// not load a temporary file that the pass did not return.
+func TestWriteRecoveryKeepsTempRecordWhenSettleLookupFails(t *testing.T) { //nolint:paralleltest // See the "Not parallel" comment below.
+	// Not parallel: the test replaces readRecordDir and lstatCanonicalRecord,
+	// which other tests read.
+	cases := []struct {
+		name string
+		fail func(temp string)
+	}{
+		{
+			name: "directory listing",
+			fail: func(string) {
+				readRecordDir = func(dir string) ([]os.DirEntry, error) {
+					return nil, &fs.PathError{Op: "readdirent", Path: dir, Err: fs.ErrPermission}
+				}
+			},
+		},
+		{
+			name: "canonical lookup",
+			fail: func(temp string) {
+				canonical := strings.TrimSuffix(temp, ".tmp")
+				lstatCanonicalRecord = func(path string) (fs.FileInfo, error) {
+					if path == canonical {
+						return nil, &fs.PathError{Op: "lstat", Path: path, Err: fs.ErrPermission}
+					}
+					return os.Lstat(path)
+				}
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) { //nolint:paralleltest // Not parallel: see above.
+			readDir, lstat := readRecordDir, lstatCanonicalRecord
+			t.Cleanup(func() { readRecordDir, lstatCanonicalRecord = readDir, lstat })
+			var logs syncBuffer
+			h := newHarness(t, nil)
+			target, req := startPartialWrite(t, h)
+			staging := tempPath(target, req.GetWriteId())
+			canonical, temp := demoteRecordToTemp(t, h, req)
+			valid, err := os.ReadFile(temp)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.fail(temp)
+			h2 := restart(t, h, func(c *Config) { c.Logger = slog.New(slog.NewJSONHandler(&logs, nil)) })
+			readRecordDir, lstatCanonicalRecord = readDir, lstat
+
+			if data, err := os.ReadFile(temp); err != nil || !bytes.Equal(data, valid) || exists(t, canonical) {
+				t.Fatalf("temporary record not retained untouched: %v", recordFiles(t, h2))
+			}
+			if !exists(t, staging) {
+				t.Fatal("staging file removed")
+			}
+			// The retry must not create an entry whose save truncates the intent.
+			if _, errd := h2.write(req); errd.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE ||
+				!strings.Contains(errd.GetMessage(), "write recovery record is unreadable") {
+				t.Fatalf("retry while the record status is unresolved: %v", errd)
+			}
+			if data, err := os.ReadFile(temp); err != nil || !bytes.Equal(data, valid) {
+				t.Fatalf("retry changed the temporary record: %v", err)
+			}
+			if out := logs.String(); strings.Contains(out, filepath.Base(temp)) || !strings.Contains(out, fs.ErrPermission.Error()) {
+				t.Fatalf("expected a sanitized cause without the record name: %s", out)
+			}
+			// Expiry sweeps only records that entries own, so the intent and its
+			// reservation stay.
+			h2.clock.Advance(16 * time.Minute)
+			h2.srv.Sweep()
+			if !exists(t, temp) || !exists(t, staging) {
+				t.Fatal("sweep removed the retained temporary record or its staging file")
+			}
+
+			// Recovery control: after the fault ends, the next startup promotes
+			// the intent and expiry cleans up the reservation.
+			h3 := restart(t, h2, nil)
+			if exists(t, temp) || !exists(t, canonical) {
+				t.Fatalf("record not promoted after the fault ended: %v", recordFiles(t, h3))
+			}
+			if _, errd := h3.write(req); errd.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND || !strings.Contains(errd.GetMessage(), "helper restart") {
+				t.Fatalf("retry for recovered write: %v", errd)
+			}
+			h3.clock.Advance(16 * time.Minute)
+			h3.srv.Sweep()
+			if exists(t, staging) || exists(t, canonical) {
+				t.Fatal("staging file or record survived expiry after promotion")
+			}
+		})
+	}
+}
+
 func TestWriteRecoveryRemovesReadableInvalidTempRecord(t *testing.T) { //nolint:paralleltest // See the "Not parallel" comment below.
 	// Not parallel: the test replaces readWriteRecordFile, which other tests read.
 	h := newHarness(t, nil)
