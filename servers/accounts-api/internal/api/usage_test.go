@@ -445,6 +445,65 @@ func TestReportUsageReplaySuspendsMoreThanOneBatchOfAccounts(t *testing.T) {
 	}
 }
 
+// TestReportUsageReplayLogsSuspendSummary checks that a replay which records
+// an overdue suspension logs the individual transition and the
+// billing_suspend_due summary, and that a replay without a due link logs no
+// summary.
+func TestReportUsageReplayLogsSuspendSummary(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	owner := newPerson(env, "owner")
+	accountID := createAccount(t, owner, "Unpaid").GetBillingAccountId()
+	org := newOrg(t)
+	// An account without a subscription blocks its link at once.
+	if st := link(t, env, accountID, org, owner.ID, "Org").GetStatus(); st.GetStatus() != blocked {
+		t.Fatalf("status after the link = %v, want BLOCKED", st)
+	}
+	env.Clock.Advance(15 * time.Minute)
+	w := window(env.Clock.Now()).Add(-billing.WindowLength)
+	reports := []*accountsv1.UsageReport{report(org, meterEgress, w, 1, usd)}
+
+	offset := len(env.Logs.String())
+	first := reportUsage(t, env.Service(), reports...)
+	if st := first.GetStatuses(); len(st) != 1 || st[0].GetStatus() != blocked {
+		t.Fatalf("statuses before the suspension time = %v, want one BLOCKED", st)
+	}
+	if got := strings.Count(env.Logs.String()[offset:], `"msg":"billing_suspend_due"`); got != 0 {
+		t.Fatalf("report before the suspension time logged %d summaries, want 0", got)
+	}
+
+	env.Clock.Advance(billing.SuspendAfter)
+	offset = len(env.Logs.String())
+	again := reportUsage(t, env.Service(), reports...)
+	if st := again.GetStatuses(); len(st) != 1 || st[0].GetStatus() != accountsv1.BillingStatus_BILLING_STATUS_SUSPENDED {
+		t.Fatalf("statuses after the suspension time = %v, want one SUSPENDED", st)
+	}
+	logs := env.Logs.String()[offset:]
+	if got := strings.Count(logs, `"msg":"billing_organization_suspended"`); got != 1 {
+		t.Errorf("suspension transition logs = %d, want 1", got)
+	}
+	if got := strings.Count(logs, `"msg":"billing_suspend_due"`); got != 1 {
+		t.Fatalf("replay logged %d billing_suspend_due summaries, want 1", got)
+	}
+	for _, line := range strings.Split(logs, "\n") {
+		if !strings.Contains(line, `"msg":"billing_suspend_due"`) {
+			continue
+		}
+		for _, want := range []string{`"service":"ownsand"`, `"accounts":1`, `"batches":1`} {
+			if !strings.Contains(line, want) {
+				t.Errorf("billing_suspend_due log %s lacks %s", line, want)
+			}
+		}
+	}
+
+	// Nothing is due any more: a second replay recomputes nothing.
+	offset = len(env.Logs.String())
+	reportUsage(t, env.Service(), reports...)
+	if got := strings.Count(env.Logs.String()[offset:], `"msg":"billing_suspend_due"`); got != 0 {
+		t.Errorf("replay without a due link logged %d summaries, want 0", got)
+	}
+}
+
 func TestReportUsageReplayRechecksSuspensionAfterLockWait(t *testing.T) {
 	t.Parallel()
 	const suspended = accountsv1.BillingStatus_BILLING_STATUS_SUSPENDED

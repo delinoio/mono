@@ -197,6 +197,10 @@ func (h *UsageHandler) ReportUsage(ctx context.Context, req *connect.Request[acc
 	}
 	resp := &accountsv1.ReportUsageResponse{Results: make([]*accountsv1.UsageReportResult, len(in))}
 	named := map[string][]string{}
+	// attributed holds the billing accounts that the reports of each service
+	// were charged to. A sweep limited to them records the due suspensions
+	// of the replay and logs the billing_suspend_due summary.
+	attributed := map[string][]string{}
 	for i, r := range reports {
 		res, err := h.billing.ReportUsage(ctx, r)
 		if errors.Is(err, billing.ErrBalanceBelowMinimum) {
@@ -218,6 +222,11 @@ func (h *UsageHandler) ReportUsage(ctx context.Context, req *connect.Request[acc
 		if !slices.Contains(named[r.Service], r.OrganizationID) {
 			named[r.Service] = append(named[r.Service], r.OrganizationID)
 		}
+		// An unattributed report has no billing account. An empty filter
+		// would select every account, so it must not reach the sweep.
+		if res.BillingAccountID != "" && !slices.Contains(attributed[r.Service], res.BillingAccountID) {
+			attributed[r.Service] = append(attributed[r.Service], res.BillingAccountID)
+		}
 	}
 	keys := make([]string, 0, len(named))
 	for service := range named {
@@ -225,6 +234,15 @@ func (h *UsageHandler) ReportUsage(ctx context.Context, req *connect.Request[acc
 	}
 	slices.Sort(keys)
 	for _, service := range keys {
+		// Record the due suspensions of the reported billing accounts through
+		// the sweep, so a replay that recomputes an overdue link logs the
+		// billing_suspend_due summary. CurrentStatuses then finds nothing due
+		// for these accounts and reads the persisted statuses.
+		if accounts := attributed[service]; len(accounts) > 0 {
+			if err := h.billing.SuspendDue(ctx, billing.SuspendFilter{Service: service, BillingAccountIDs: accounts}); err != nil {
+				return nil, h.internal(ctx, "report_usage", err)
+			}
+		}
 		statuses, err := h.billing.CurrentStatuses(ctx, service, named[service])
 		if err != nil {
 			return nil, h.internal(ctx, "report_usage", err)
