@@ -15,7 +15,17 @@ tags: postgres, memory, shared_buffers, work_mem, oom, architecture, operations
 
 ## Memory Multiplication Danger
 
-Maximum potential: `work_mem × operations_per_query × (parallel_workers + 1) × connections` (leader participates by default via `parallel_leader_participation = on`; hash operations use up to `hash_mem_multiplier × work_mem`, default 2.0). Example: 128MB work_mem, 3 ops (2 sorts + 1 hash join), 2 parallel workers, 100 connections → 2 sorts at 128MB = 256MB, 1 hash join at 128MB × 2.0 = 256MB, per process = 512MB, × 3 processes (2 workers + leader) = 1536MB/query, × 100 connections = **~150GB** worst case. This case is rare.
+Maximum potential: `(sort_operations × work_mem + hash_operations × hash_mem_multiplier × work_mem) × processes_per_query × connections`. Each sort can use `work_mem`. Each hash operation can use `hash_mem_multiplier × work_mem` (default 2.0). `processes_per_query` is the planned parallel workers plus the leader (`parallel_workers + 1`; the leader participates by default via `parallel_leader_participation = on`). The formula assumes that every process runs every counted operation and that every connection runs such a query at the same time.
+
+Example: `work_mem = 128MB`, `hash_mem_multiplier = 2.0`, a plan with 2 sorts and 1 hash join, 2 parallel workers plus the leader, 100 connections.
+
+- Per-process budget: 2 sorts × 128MB + 1 hash join × (2.0 × 128MB) = 256MB + 256MB = 512MB.
+- Per query: 512MB × 3 processes = 1536MB.
+- All connections: 1536MB × 100 = 153,600MB ≈ **150GB** worst case. This case is rare.
+
+For comparison, a sort-only plan with 3 sorts has a per-process budget of 3 × 128MB = 384MB. It reaches 384MB × 3 × 100 = 115,200MB ≈ 112.5GB. The hash join accounts for the difference: it is budgeted at 256MB instead of 128MB.
+
+A `Parallel Hash` node builds one shared hash table instead of one table per process. The PostgreSQL executor sizes its memory limit as the hash memory limit times the number of participants (planned workers plus the leader), so the per-process multiplication above is still the right upper bound for that table, but the memory is one pool. Operations below a `Gather` node run in every participating process. Operations above it run once in the leader. Count each operation accordingly.
 Not all queries hit limits at once, but high concurrency + large datasets approach it. This is a common cause of OOM in containerized/Kubernetes deployments. Plan capacity with a 1.5–2× safety margin.
 
 ## OS Page Cache (Double Buffering)
