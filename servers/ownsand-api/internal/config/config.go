@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/url"
 	"strconv"
 	"strings"
@@ -597,5 +598,16 @@ func validSTUNURL(u string) bool {
 	// Pion parses the port with strconv.Atoi, so it also accepts -1, 0 and
 	// 65536. None of them is a UDP port that a STUN server can listen on. A
 	// URL without a port has already been rewritten to the default port.
+	// Atoi also accepts a leading sign, so "+3478" gives 3478 while the
+	// original string stays advertised. RFC 3986 allows only ASCII digits in
+	// a port, so check the spelling that Pion has parsed. The split mirrors
+	// Pion: it fails only when the port is missing, which needs no check.
+	if _, rawPort, err := net.SplitHostPort(strings.TrimPrefix(u, "stun:")); err == nil {
+		for _, c := range []byte(rawPort) {
+			if c < '0' || c > '9' {
+				return false
+			}
+		}
+	}
 	return listenaddr.ValidHost(uri.Host) && uri.Port >= 1 && uri.Port <= 65535
 }
