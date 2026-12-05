@@ -4330,6 +4330,46 @@ test("code and paragraph continuations in containers stay prose", () => {
   );
 });
 
+test("adjacent definitions after trailing whitespace localize and stay protected", () => {
+  const uses = "\n[First][one] and [Second][two]\n";
+  for (const [name, gap] of [
+    ["no whitespace", ""],
+    ["spaces", "  "],
+    ["tab", "\t"],
+    ["mixed whitespace", " \t "],
+  ]) {
+    for (const newline of ["\n", "\r\n"]) {
+      const source = `[one]: /guide${gap}${newline}[two]: /other${newline}${newline}${uses}`;
+      assert.equal(
+        localizeLinks(source, "ko", "en"),
+        source.replace("/guide", "/ko/guide").replace("/other", "/ko/other"),
+        `${name} ${JSON.stringify(newline)}`,
+      );
+      assert.throws(
+        () =>
+          validateTranslation(
+            source,
+            source.replace("/other", "/another"),
+            true,
+          ),
+        /Translation changed protected/u,
+        `${name} ${JSON.stringify(newline)}`,
+      );
+    }
+  }
+  // A title-free definition that follows trailing whitespace on a quoted
+  // line keeps the same behavior.
+  const quoted = "> [one]: /guide  \n> [two]: /other\n\n[one] [two]\n";
+  assert.equal(
+    localizeLinks(quoted, "ko", "en"),
+    quoted.replace("/guide", "/ko/guide").replace("/other", "/ko/other"),
+  );
+  // Prose after the destination still makes the line a paragraph, so its
+  // continuation stays prose.
+  const prose = "[one]: /guide text\n[two]: /other\n\n[one] [two]\n";
+  assert.equal(localizeLinks(prose, "ko", "en"), prose);
+});
+
 test("definitions at any list item continuation depth localize and stay protected", () => {
   // Content after a wide marker, an ordered marker of two or more digits, a
   // marker with extra spaces and nested items sits four or more columns in.
