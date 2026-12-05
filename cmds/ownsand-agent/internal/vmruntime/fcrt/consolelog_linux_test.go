@@ -37,8 +37,15 @@ func runFake(t *testing.T, r *Runtime, v *vm) {
 
 func TestStartProcessCapsFirecrackerLog(t *testing.T) {
 	// Each stream writes 2 MB. Create the marker only after every write succeeds.
+	// The launch counter file makes the two launches print distinct first
+	// lines, so the test can tell retained first-boot bytes from rewritten ones.
 	bin := writeFakeFirecracker(t, `set -e
-echo START
+if [ -f launch-count ]; then
+    echo START-2
+else
+    echo START-1
+    : > launch-count
+fi
 cat console-payload
 tr a b < console-payload >&2
 echo UNREACHABLE-TAIL
@@ -64,13 +71,17 @@ echo UNREACHABLE-TAIL
 	if int64(len(got)) != vmruntime.ConsoleLogLimit {
 		t.Fatalf("log size = %d, want the cap %d", len(got), vmruntime.ConsoleLogLimit)
 	}
-	if !bytes.HasPrefix(got, []byte("START\naaaa")) {
+	if !bytes.HasPrefix(got, []byte("START-1\naaaa")) {
 		t.Fatalf("log does not keep the first bytes: %q", got[:16])
 	}
 	if bytes.Contains(got, []byte("UNREACHABLE-TAIL")) {
 		t.Fatal("output beyond the cap was kept")
 	}
-	if st, _ := os.Stat(path); st.Mode().Perm() != 0o600 {
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat the capped log: %v", err)
+	}
+	if st.Mode().Perm() != 0o600 {
 		t.Fatalf("mode = %v, want 0600", st.Mode().Perm())
 	}
 
@@ -83,8 +94,27 @@ echo UNREACHABLE-TAIL
 	// log beyond the cap.
 	v2 := &vm{id: "sbx", dir: dir}
 	runFake(t, r, v2)
-	if st, _ := os.Stat(path); st.Size() != vmruntime.ConsoleLogLimit {
+	st, err = os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat the log after a second launch: %v", err)
+	}
+	if st.Size() != vmruntime.ConsoleLogLimit {
 		t.Fatalf("log size after a second launch = %d, want %d", st.Size(), vmruntime.ConsoleLogLimit)
+	}
+	// The fallback launch must keep the first-boot bytes unchanged: the log is
+	// already at the cap, so nothing the second launch prints may land in it.
+	afterFallback, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read the log after a second launch: %v", err)
+	}
+	if !bytes.Equal(afterFallback, got) {
+		t.Fatal("the second launch changed the retained first-boot log bytes")
+	}
+	if bytes.Contains(afterFallback, []byte("START-2")) {
+		t.Fatal("the second launch output was kept beyond the cap")
+	}
+	if bytes.Contains(afterFallback, []byte("UNREACHABLE-TAIL")) {
+		t.Fatal("output beyond the cap was kept after the second launch")
 	}
 
 	if _, err := os.Stat(marker); err != nil {
@@ -109,7 +139,11 @@ func TestStartProcessTrimsOversizedExistingLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	runFake(t, r, &vm{id: "sbx", dir: dir})
-	if st, _ := os.Stat(path); st.Size() != vmruntime.ConsoleLogLimit {
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat the trimmed log: %v", err)
+	}
+	if st.Size() != vmruntime.ConsoleLogLimit {
 		t.Fatalf("log size = %d, want %d", st.Size(), vmruntime.ConsoleLogLimit)
 	}
 }
