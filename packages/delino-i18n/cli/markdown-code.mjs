@@ -129,12 +129,17 @@ export function readReferenceDefinition(text, prefix) {
     title && text.slice(end + gap.length + title[0].length).match(lineEnd);
   if (trailing) {
     end += gap.length + title[0].length + trailing[0].length;
-  } else if (!lineEnd.test(text.slice(end))) {
+  } else {
+    // A destination-only definition covers the trailing spaces and tabs of
+    // its line too, so that the next definition starts on the line after
+    // `end` as it does after a title.
+    const destinationOnly = text.slice(end).match(lineEnd);
     // Prose after the destination, or after a title that began on the
     // destination line, means the line is a paragraph, not a definition
     // (CommonMark). A title that begins on a later line and fails to end its
     // line is dropped and the destination-only definition stays.
-    return;
+    if (!destinationOnly) return;
+    end += destinationOnly[0].length;
   }
   return {
     labelText,
