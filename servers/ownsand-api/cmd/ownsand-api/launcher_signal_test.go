@@ -496,6 +496,12 @@ func launcherEnv(parent []string, databaseURL string) []string {
 			config.EnvAccountsM2MClientID, config.EnvAccountsM2MClientSecret:
 			// Drop Accounts settings to prevent outbound requests and startup errors from partial credentials.
 			continue
+		case config.EnvR2Endpoint, config.EnvR2Bucket,
+			config.EnvR2AccessKeyID, config.EnvR2SecretAccessKey:
+			// Drop R2 settings: config.Load rejects a partial set, so the server would
+			// exit before the health check, and a complete set would point snapshot
+			// exports at the parent's object storage. The fixture runs with R2 disabled.
+			continue
 		}
 		env = append(env, kv)
 	}
@@ -544,6 +550,7 @@ func TestLauncherEnv(t *testing.T) {
 	cases := []struct {
 		name     string
 		accounts []string
+		r2       []string
 	}{
 		{name: "unset"},
 		{
@@ -562,11 +569,24 @@ func TestLauncherEnv(t *testing.T) {
 				"ACCOUNTS_M2M_CLIENT_ID=synthetic-id",
 			},
 		},
+		{
+			name: "partial R2 settings",
+			r2:   []string{"R2_ENDPOINT=https://synthetic.r2.cloudflarestorage.com"},
+		},
+		{
+			name: "complete R2 settings",
+			r2: []string{
+				"R2_ENDPOINT=https://synthetic.r2.cloudflarestorage.com",
+				"R2_BUCKET=synthetic-bucket",
+				"R2_ACCESS_KEY_ID=synthetic-key-id",
+				"R2_SECRET_ACCESS_KEY=synthetic-key-secret",
+			},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			parent := slices.Concat(base, tc.accounts)
+			parent := slices.Concat(base, tc.accounts, tc.r2)
 			original := slices.Clone(parent)
 			got := launcherEnv(parent, databaseURL)
 			if !slices.Equal(got, want) {
@@ -591,6 +611,9 @@ func TestLauncherEnv(t *testing.T) {
 			if cfg.DatabaseURL != databaseURL || cfg.DirectDatabaseURL != "" {
 				t.Errorf("launcher database configuration = request %q, direct %q, want only request %q",
 					cfg.DatabaseURL, cfg.DirectDatabaseURL, databaseURL)
+			}
+			if cfg.R2.Enabled {
+				t.Error("launcher R2 configuration is enabled, want disabled")
 			}
 		})
 	}
