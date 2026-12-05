@@ -122,6 +122,21 @@ func TestConfigOptionsRequireTypedCurrentValue(t *testing.T) {
 		"select missing":  `{"id":"model","type":"select","options":[]}`,
 		"select null":     `{"id":"model","type":"select","currentValue":null}`,
 		"select boolean":  `{"id":"model","type":"select","currentValue":false}`,
+
+		"select without options":       `{"id":"model","type":"select","currentValue":"opus"}`,
+		"select null options":          `{"id":"model","type":"select","currentValue":"opus","options":null}`,
+		"select options not an array":  `{"id":"model","type":"select","currentValue":"opus","options":{}}`,
+		"typeless without options":     `{"id":"legacy","currentValue":"opus"}`,
+		"typeless null options":        `{"id":"legacy","options":null}`,
+		"null choice":                  `{"id":"model","type":"select","currentValue":"opus","options":[{"value":"opus","name":"Opus"},null]}`,
+		"only null choice":             `{"id":"model","type":"select","currentValue":"opus","options":[null]}`,
+		"typeless null choice":         `{"id":"legacy","options":[null]}`,
+		"null choice in group":         `{"id":"model","type":"select","currentValue":"opus","options":[{"group":"g","name":"G","options":[{"value":"opus","name":"Opus"},null]}]}`,
+		"null choice in unnamed group": `{"id":"model","type":"select","currentValue":"opus","options":[{"options":[null]}]}`,
+		"group without options":        `{"id":"model","type":"select","currentValue":"opus","options":[{"group":"g","name":"G"}]}`,
+		"group with null options":      `{"id":"model","type":"select","currentValue":"opus","options":[{"group":"g","name":"G","options":null}]}`,
+		"null choice in nested group":  `{"id":"model","type":"select","currentValue":"opus","options":[{"group":"a","options":[{"group":"b","options":[null]}]}]}`,
+		"choice that is not an object": `{"id":"model","type":"select","currentValue":"opus","options":["opus"]}`,
 	} {
 		if _, err := ConfigOptions([]json.RawMessage{json.RawMessage(raw)}); err == nil {
 			t.Errorf("%s: ConfigOptions accepted %s", name, raw)
@@ -132,9 +147,17 @@ func TestConfigOptionsRequireTypedCurrentValue(t *testing.T) {
 		json.RawMessage(`{"id":"fast","type":"boolean","currentValue":false}`),
 		json.RawMessage(`{"id":"model","type":"select","currentValue":"opus","options":[{"value":"opus","name":"Opus"}]}`),
 		json.RawMessage(`{"id":"legacy","options":[]}`),
+		json.RawMessage(`{"id":"grouped","type":"select","currentValue":"b","options":[{"group":"g","name":"G","options":[{"value":"a","name":"A"},{"value":"b","name":"B"}]},{"value":"c","name":"C"}]}`),
+		json.RawMessage(`{"id":"empty","type":"select","currentValue":"","options":[]}`),
 	})
-	if err != nil || len(options) != 3 {
+	if err != nil || len(options) != 5 {
 		t.Fatalf("valid options = %v, %v", options, err)
+	}
+	if got := len(options[3].Option.GetValues()); got != 3 {
+		t.Fatalf("grouped values = %d, want 3", got)
+	}
+	if got := len(options[4].Option.GetValues()); got != 0 {
+		t.Fatalf("empty options values = %d, want 0", got)
 	}
 	if got := options[0].Option.GetCurrentValueId(); got != BooleanFalse {
 		t.Fatalf("explicit false = %q", got)

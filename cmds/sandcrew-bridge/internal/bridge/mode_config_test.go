@@ -68,7 +68,10 @@ func TestModeOptionProjection(t *testing.T) {
 	}
 	changed := h.requireProjectedMode(config+1, "quick", 0, permission)
 
-	model := map[string]any{"id": "model", "category": "model", "currentValue": "fixture-model"}
+	model := map[string]any{
+		"id": "model", "category": "model", "currentValue": "fixture-model",
+		"options": []any{map[string]any{"value": "fixture-model", "name": "Fixture"}},
+	}
 	h.agent.update(map[string]any{"sessionUpdate": "config_option_update", "configOptions": []any{modeOption("quiet"), model}})
 	updated := h.requireProjectedMode(changed+1, "quiet", 0, permission)
 	h.agent.update(map[string]any{"sessionUpdate": "config_option_update", "configOptions": []any{modeOption("quiet")}})
@@ -114,6 +117,16 @@ func TestConfigRepliesRequireConfirmedOptions(t *testing.T) {
 					h.agent.reply(id, configSnapshot(map[string]any{"id": "mode", "type": "select", "currentValue": nil}))
 				case "select-wrong-value":
 					h.agent.reply(id, configSnapshot(map[string]any{"id": "mode", "type": "select", "currentValue": false}))
+				case "select-missing-options":
+					h.agent.reply(id, configSnapshot(selectWithoutChoices("select", "quick", false)))
+				case "select-null-options":
+					h.agent.reply(id, configSnapshot(selectWithoutChoices("select", "quick", true)))
+				case "typeless-missing-options":
+					h.agent.reply(id, configSnapshot(selectWithoutChoices("", "quick", false)))
+				case "select-null-choice":
+					h.agent.reply(id, configSnapshot(selectWithNullChoice("quick", false)))
+				case "select-null-grouped-choice":
+					h.agent.reply(id, configSnapshot(selectWithNullChoice("quick", true)))
 				case "wrong-entry":
 					h.agent.reply(id, configSnapshot(map[string]any{"id": "synthetic-adapter-payload", "currentValue": 3}))
 				case "rejected":
@@ -134,7 +147,9 @@ func TestConfigRepliesRequireConfirmedOptions(t *testing.T) {
 			}
 			for _, value := range []string{"null", "missing", "null-list", "wrong-result", "wrong-list", "wrong-entry",
 				"boolean-missing-value", "boolean-null-value", "boolean-wrong-value",
-				"select-missing-value", "select-null-value", "select-wrong-value", "rejected"} {
+				"select-missing-value", "select-null-value", "select-wrong-value",
+				"select-missing-options", "select-null-options", "typeless-missing-options",
+				"select-null-choice", "select-null-grouped-choice", "rejected"} {
 				accepted := h.waitAccepted(last+1, write(value))
 				if accepted != last+1 {
 					t.Fatalf("events after previous error = %v", kinds(h.events()[last+1:accepted]))
@@ -176,6 +191,75 @@ func TestConfigRepliesRequireConfirmedOptions(t *testing.T) {
 			h.checkLog()
 		})
 	}
+}
+
+// selectWithoutChoices returns a MODE option that would switch the mode to
+// current but carries no options array: absent, or JSON null when nullOptions
+// is set. An empty kind is the typeless default-select representation.
+func selectWithoutChoices(kind, current string, nullOptions bool) map[string]any {
+	option := map[string]any{"id": "mode", "name": "Mode", "category": "mode", "currentValue": current}
+	if kind != "" {
+		option["type"] = kind
+	}
+	if nullOptions {
+		option["options"] = nil
+	}
+	return option
+}
+
+// selectWithNullChoice returns a MODE option with a valid choice and a JSON
+// null choice, either directly or inside a group.
+func selectWithNullChoice(current string, grouped bool) map[string]any {
+	choices := []any{map[string]any{"value": "quiet", "name": "Quiet"}, nil}
+	if grouped {
+		choices = []any{map[string]any{"group": "main", "name": "Main", "options": choices}}
+	}
+	return map[string]any{
+		"id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": current,
+		"options": choices,
+	}
+}
+
+func TestMalformedSelectUpdatesPreserveConfigAndMode(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	h.agent.withoutModes = true
+	h.agent.modeOption = "quiet"
+	h.run()
+	idle := h.waitIdle()
+	permission := sandcrewv1.PermissionMode_PERMISSION_MODE_AUTO_APPROVE
+	h.requireProjectedMode(0, "quiet", 0, permission)
+
+	last := idle
+	for name, option := range map[string]map[string]any{
+		"select without options":          selectWithoutChoices("select", "quick", false),
+		"select with null options":        selectWithoutChoices("select", "quick", true),
+		"typeless select without options": selectWithoutChoices("", "quick", false),
+		"null choice":                     selectWithNullChoice("quick", false),
+		"null choice in a group":          selectWithNullChoice("quick", true),
+	} {
+		h.agent.update(map[string]any{"sessionUpdate": "config_option_update", "configOptions": []any{option}})
+		failed := h.waitKind(last+1, "bridge_error")
+		if got := kinds(h.events()[last+1 : failed+1]); !slices.Equal(got, []string{"bridge_error"}) {
+			t.Fatalf("%s: events after the update = %v, want only bridge_error", name, got)
+		}
+		if got := h.events()[failed].GetBridgeError().GetKind(); got != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR {
+			t.Fatalf("%s: error kind = %s, want ACP_PROTOCOL_ERROR", name, got)
+		}
+		last = failed
+	}
+
+	// A later valid update with a grouped choice list applies and projects its mode.
+	grouped := modeOption("quick")
+	grouped["options"] = []any{map[string]any{"group": "main", "name": "Main", "options": grouped["options"]}}
+	h.agent.update(map[string]any{"sessionUpdate": "config_option_update", "configOptions": []any{grouped}})
+	config := h.waitKind(last+1, "config_options")
+	if got := h.events()[config].GetConfigOptions().GetOptions()[0]; got.GetCurrentValueId() != "quick" || len(got.GetValues()) != 2 {
+		t.Fatalf("grouped option after valid update = %v", got)
+	}
+	h.requireProjectedMode(config+1, "quick", 0, permission)
+	h.checkLog()
 }
 
 func TestDedicatedModeFallbackPreservesEffectiveMode(t *testing.T) {
