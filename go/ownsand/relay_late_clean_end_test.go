@@ -137,6 +137,18 @@ func lateEndRoundTrip(t *testing.T, relay *lateEndRelay, kind lateEndKind, stall
 	}
 }
 
+// requireGrantPerStream checks that every relay stream of a scenario that ends
+// at the recovery window ran on a renewed grant. The grant is renewed before
+// the stream starts, and the window can end between the two: the operation
+// then asks for one more grant and starts no stream, so the grant count is
+// the stream count or one more.
+func requireGrantPerStream(t *testing.T, authorizes, streams int) {
+	t.Helper()
+	if streams < 2 || authorizes < streams || authorizes > streams+1 {
+		t.Errorf("streams = %d, AuthorizeRelay calls = %d, want a renewed grant for every stream and at most one grant after the last stream", streams, authorizes)
+	}
+}
+
 // TestReadFileRelayCleanEndAfterIdleCancel checks that a relay read whose body
 // ends cleanly after the idle timer canceled the attempt counts as a stalled
 // stream (the grant is renewed and the recovery window stays), while a timely
@@ -217,9 +229,7 @@ func TestReadFileRelayCleanEndAfterIdleCancel(t *testing.T) {
 			}
 		}
 		authorizes, streams := relay.counts()
-		if streams < 2 || authorizes != streams {
-			t.Errorf("streams = %d, AuthorizeRelay calls = %d, want a renewed grant for every stream", streams, authorizes)
-		}
+		requireGrantPerStream(t, authorizes, streams)
 	})
 
 	t.Run("caller_cancellation", func(t *testing.T) {
@@ -324,9 +334,7 @@ func TestExecRelayCleanEndAfterIdleCancel(t *testing.T) {
 					t.Fatalf("result = %+v, error = %v, want the stall error when the recovery window ends", res, err)
 				}
 				authorizes, streams := relay.counts()
-				if streams < 2 || authorizes != streams {
-					t.Errorf("streams = %d, AuthorizeRelay calls = %d, want a renewed grant for every stream", streams, authorizes)
-				}
+				requireGrantPerStream(t, authorizes, streams)
 			})
 
 			t.Run("caller_cancellation", func(t *testing.T) {
