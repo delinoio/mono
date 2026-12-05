@@ -25,6 +25,7 @@ import (
 	"github.com/delinoio/mono/go/ownsand"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/devsession"
@@ -87,8 +88,9 @@ func TestDevSessionQueueAndDeletion(t *testing.T) {
 
 	// The pool is full: the admin's session waits.
 	s2 := w.createSession(t, w.env.User(w.org.Admin), profileID)
-	stays(t, "queued session", func() bool {
-		return w.session(t, s2.GetDevSessionId()).GetState() == sandrunv1.RequestState_REQUEST_STATE_QUEUED
+	staysCtx(t, "queued session", func(ctx context.Context) (bool, error) {
+		session, err := w.sessionCtx(ctx, s2.GetDevSessionId())
+		return session.GetState() == sandrunv1.RequestState_REQUEST_STATE_QUEUED, err
 	})
 	if n := len(w.fake.Sandboxes(w.osOrg)); n != 1 {
 		t.Fatalf("%d sandboxes", n)
@@ -553,8 +555,9 @@ func TestDevSessionEnds(t *testing.T) {
 		o.CreateError = connect.NewWireError(connect.CodeUnavailable, errors.New("full"))
 	})
 	s = w.createSession(t, member, profileID)
-	stays(t, "queued", func() bool {
-		return w.session(t, s.GetDevSessionId()).GetState() == sandrunv1.RequestState_REQUEST_STATE_QUEUED
+	staysCtx(t, "queued", func(ctx context.Context) (bool, error) {
+		session, err := w.sessionCtx(ctx, s.GetDevSessionId())
+		return session.GetState() == sandrunv1.RequestState_REQUEST_STATE_QUEUED, err
 	})
 	w.env.Clock.Advance(time.Hour)
 	s = w.waitState(t, s.GetDevSessionId(), sandrunv1.RequestState_REQUEST_STATE_EXPIRED)
@@ -1721,19 +1724,35 @@ func (w *workWorld) roleOf(t *testing.T, userID string) sandrunv1.Role {
 
 func (w *workWorld) session(t *testing.T, id string) *sandrunv1.DevSession {
 	t.Helper()
-	resp, err := w.env.User(w.org.Owner).DevSession.GetDevSession(context.Background(), connect.NewRequest(&sandrunv1.GetDevSessionRequest{OrganizationId: w.org.ID, DevSessionId: id}))
+	session, err := w.sessionCtx(context.Background(), id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return resp.Msg.GetDevSession()
+	return session
+}
+
+// sessionCtx reads a dev session under ctx so a stalled GetDevSession returns
+// the RPC error when the observation window ends.
+func (w *workWorld) sessionCtx(ctx context.Context, id string) (*sandrunv1.DevSession, error) {
+	return getDevSession(ctx, w.env.User(w.org.Owner).DevSession, w.org.ID, id)
+}
+
+// getDevSession reads one dev session through client under ctx.
+func getDevSession(ctx context.Context, client sandrunv1connect.DevSessionServiceClient, orgID, id string) (*sandrunv1.DevSession, error) {
+	resp, err := client.GetDevSession(ctx, connect.NewRequest(&sandrunv1.GetDevSessionRequest{OrganizationId: orgID, DevSessionId: id}))
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg.GetDevSession(), nil
 }
 
 func (w *workWorld) waitState(t *testing.T, id string, state sandrunv1.RequestState) *sandrunv1.DevSession {
 	t.Helper()
 	var last *sandrunv1.DevSession
-	eventually(t, "dev session "+state.String(), func() bool {
-		last = w.session(t, id)
-		return last.GetState() == state
+	eventuallyCtx(t, "dev session "+state.String(), func(ctx context.Context) (bool, error) {
+		session, err := w.sessionCtx(ctx, id)
+		last = session
+		return session.GetState() == state, err
 	})
 	return last
 }
