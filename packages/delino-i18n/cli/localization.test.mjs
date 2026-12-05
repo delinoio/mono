@@ -1343,6 +1343,40 @@ test("a bare URL that fills its line keeps its trailing query and fragment chara
   );
 });
 
+test("a standalone URL with Unicode punctuation is compared whole", () => {
+  const rejected = (source, target, markdown = false) =>
+    assert.throws(
+      () => validateTranslation(source, target, markdown),
+      /Translation changed protected bare URLs\./u,
+    );
+  const page = (description, body = "Body") =>
+    `---\ndescription: "${description}"\n---\n\n${body}\n`;
+  const url = "https://example.test/案内。初回?tab=first";
+  for (const changed of [
+    "https://example.test/案内。再訪?tab=first",
+    "https://example.test/案内。初回?tab=second",
+    "https://example.test/案内",
+  ]) {
+    // Catalog value, Markdown line and frontmatter field.
+    rejected(url, changed);
+    rejected(`  ${url}  `, changed);
+    rejected(`Intro\n\n${url}\n`, `Intro\n\n${changed}\n`, true);
+    rejected(page(url), page(changed), true);
+  }
+  validateTranslation(url, url);
+  validateTranslation(`Intro\n\n${url}\n`, `Introduction\n\n${url}\n`, true);
+  validateTranslation(page(url), page(url), true);
+  // A URL followed by prose punctuation or text keeps the prose behavior.
+  validateTranslation(
+    "See https://example.test/a。 now",
+    "Voir https://example.test/a。",
+  );
+  rejected(
+    "See https://example.test/a。 now",
+    "Voir https://example.test/b。 now",
+  );
+});
+
 test("generation and offline check apply the same protected link rules", async (t) => {
   const { root } = await project(t);
   const sourcePage = join(root, "docs/en/guide.md");

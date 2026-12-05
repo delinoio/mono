@@ -583,8 +583,18 @@ function fillsLine(text, start, end) {
   return !before.trim() && !after.trim();
 }
 
-function bareUrls(text) {
+function bareUrls(source) {
   const urls = [];
+  // A line that is one whitespace-free URL is compared whole, so Unicode
+  // punctuation such as `。` inside its path or query cannot end the URL early
+  // and hide a changed remainder. The candidate scan below sees these lines blanked.
+  const text = source.replace(
+    /^[^\S\n]*(https?:\/\/\S+)[^\S\n]*$/gmu,
+    (line, url) => {
+      if (!url.endsWith("://")) urls.push(url);
+      return " ".repeat(line.length);
+    },
+  );
   const candidates =
     /(?<![\w])https?:\/\/[^\s\x00-\x1f<>"`“”‘’«»「」『』（）。，、！？；：…]+/giu;
   for (const match of text.matchAll(candidates)) {
