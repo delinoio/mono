@@ -698,9 +698,11 @@ func (s *Service) startSnapshotImport(conn *hub.Conn, info commandInfo, src *res
 	wait := s.Hub.Commands.Register(importCmd.CommandId)
 	// The assignment is recorded before the command is sent, so the agent's
 	// first download URL request finds it. It is cleared when the import
-	// ends: on a result, a send failure, the wait timeout or a closed channel
-	// (every return below) and as soon as the result arrives.
-	releaseImport := s.imports.register(conn, sn.GetSnapshotId(), importCmd.CommandId)
+	// ends: on a result (handleCommandResult ends it when it accepts the
+	// result), a send failure, the wait timeout or a closed channel (every
+	// return below). It is bound to ctx, so it also stops authorizing URLs
+	// when the wait expires, before the timeout compensation runs.
+	releaseImport := s.imports.register(ctx, conn, sn.GetSnapshotId(), importCmd.CommandId)
 	cleanup := func() {
 		releaseImport()
 		s.Hub.Commands.Cancel(importCmd.CommandId)
