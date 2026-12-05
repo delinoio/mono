@@ -166,6 +166,8 @@
   "signIn.gitHubSetupNotice": "サインインしてから、組織の連携設定で GitHub へのインストールをやり直してください。",
   "signIn.notConfigured": "このビルドではサインインが設定されていません。",
   "auth.storageUnavailable": "ブラウザーがローカルストレージをブロックしているため、サインインできません。",
+  "auth.sharedSignOutFailed": "共通のサインアウト処理を開始できませんでした。Delino セッションがまだ有効な場合があります。",
+  "auth.retrySignOut": "サインアウトを再試行",
   "signIn.signingIn": "サインイン中",
   "invitation.title": "招待を承諾",
   "invitation.description": "管理者から届いた1回限りの招待を使って、SandRun 組織に参加します。招待の有効期間は7日間です。",
