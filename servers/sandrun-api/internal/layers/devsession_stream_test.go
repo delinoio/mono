@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -22,7 +23,9 @@ import (
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/devsession"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 )
@@ -499,4 +502,126 @@ func TestDevSessionRotationBeforeTerminalEvent(t *testing.T) {
 			t.Fatalf("resumed read should complete with the file size: %v", resumed.Err())
 		}
 	})
+}
+
+// logGate is a slog.Handler that blocks the records of one message while
+// armed, so a test can hold a synchronous log call past the relay cutoff.
+type logGate struct {
+	slog.Handler
+	message string
+	armed   *atomic.Bool
+	reached chan struct{}
+	release chan struct{}
+}
+
+func (g *logGate) Handle(ctx context.Context, r slog.Record) error {
+	if r.Message == g.message && g.armed.Load() {
+		g.reached <- struct{}{}
+		<-g.release
+	}
+	return g.Handler.Handle(ctx, r)
+}
+
+func (g *logGate) WithAttrs(attrs []slog.Attr) slog.Handler {
+	c := *g
+	c.Handler = g.Handler.WithAttrs(attrs)
+	return &c
+}
+
+func (g *logGate) WithGroup(name string) slog.Handler {
+	c := *g
+	c.Handler = g.Handler.WithGroup(name)
+	return &c
+}
+
+// TestDevSessionFileReadCutoffAfterCompletionLog holds the completion log of a
+// file read until after the relay cutoff, while the request context and the
+// write grace are still active. OwnSand already succeeded before the cutoff,
+// but the handler must still close with OK and no end message so the client
+// resumes with the same read_id. A completion log released before the cutoff
+// still ends with exactly one end message.
+func TestDevSessionFileReadCutoffAfterCompletionLog(t *testing.T) {
+	t.Parallel()
+	const relayLimit = 200 * time.Millisecond
+	gate := &logGate{
+		message: "dev_session_file_read",
+		armed:   &atomic.Bool{},
+		reached: make(chan struct{}, 1),
+		release: make(chan struct{}),
+	}
+	fake := ownsandfake.New()
+	w := newWorkWorldWithOptions(t, fake,
+		layers.Options{OwnSand: fake, DevSessionTiming: devsession.Timing{StreamLimit: relayLimit, WriteGracePeriod: 5 * time.Second, KeepaliveInterval: time.Minute}},
+		func(o *app.Options) {
+			gate.Handler = o.Logger.Handler()
+			o.Logger = slog.New(gate)
+		})
+	session, sandboxID := w.runningSession(t)
+	httpClient, baseURL := startStreamH2C(t, w.env.App.Handler(), 1<<20)
+	client := sandrunv1connect.NewDevSessionServiceClient(httpClient, baseURL)
+	path := "log-gated.txt"
+	data := make([]byte, 1500)
+	rand.Read(data)
+	w.fake.SetFile(w.osOrg, sandboxID, "/home/dev/work/"+path, data)
+	readID := api.NewID()
+	read := func(offset int64) *connect.ServerStreamForClient[sandrunv1.ReadDevSessionFileResponse] {
+		t.Helper()
+		req := connect.NewRequest(&sandrunv1.ReadDevSessionFileRequest{
+			OrganizationId: w.org.ID, DevSessionId: session.GetDevSessionId(), ReadId: readID, Path: path, Offset: offset,
+		})
+		req.Header().Set("Authorization", "Bearer "+testenv.UserTokenPrefix+w.org.Member)
+		stream, err := client.ReadDevSessionFile(t.Context(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = stream.Close() })
+		return stream
+	}
+	// receiveAll returns the chunk data and the end events of a stream, and
+	// its terminal error.
+	receiveAll := func(stream *connect.ServerStreamForClient[sandrunv1.ReadDevSessionFileResponse]) (got []byte, ends []int64, err error) {
+		for stream.Receive() {
+			switch ev := stream.Msg().GetEvent().(type) {
+			case *sandrunv1.ReadDevSessionFileResponse_Chunk:
+				got = append(got, ev.Chunk.GetData()...)
+			case *sandrunv1.ReadDevSessionFileResponse_End:
+				ends = append(ends, ev.End.GetSizeBytes())
+			}
+		}
+		return got, ends, stream.Err()
+	}
+
+	// Control: the completion log returns before the cutoff.
+	got, ends, err := receiveAll(read(0))
+	if err != nil || !bytes.Equal(got, data) || len(ends) != 1 || ends[0] != int64(len(data)) {
+		t.Fatalf("control read: err=%v bytes=%d ends=%v, want one end with size %d", err, len(got), ends, len(data))
+	}
+
+	// The completion log blocks until after the cutoff.
+	gate.armed.Store(true)
+	stream := read(0)
+	select {
+	case <-gate.reached:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the read did not reach its completion log")
+	}
+	time.Sleep(relayLimit + 100*time.Millisecond)
+	gate.armed.Store(false)
+	close(gate.release)
+	got, ends, err = receiveAll(stream)
+	if err != nil {
+		t.Fatalf("late completion log should close with OK: %v", err)
+	}
+	if len(ends) != 0 {
+		t.Fatalf("late completion log sent end messages %v after the relay cutoff", ends)
+	}
+	if !bytes.Equal(got, data) {
+		t.Fatalf("late read delivered %d bytes, want the full %d", len(got), len(data))
+	}
+
+	// All bytes arrived, so the client resumes at the file size and completes.
+	gotResumed, ends, err := receiveAll(read(int64(len(got))))
+	if err != nil || len(gotResumed) != 0 || len(ends) != 1 || ends[0] != int64(len(data)) {
+		t.Fatalf("resumed read: err=%v bytes=%d ends=%v, want one end with size %d", err, len(gotResumed), ends, len(data))
+	}
 }
