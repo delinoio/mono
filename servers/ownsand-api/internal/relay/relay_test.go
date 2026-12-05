@@ -5,6 +5,7 @@ package relay
 import (
 	"context"
 	"errors"
+	"fmt"
 	"runtime"
 	"strconv"
 	"strings"
@@ -528,12 +529,67 @@ type openResult struct {
 }
 
 func openAsync(ctx context.Context, c *Conn, grant string) <-chan openResult {
+	return (*openWorkers)(nil).openAsync(ctx, c, grant)
+}
+
+// openWorkers joins the Open goroutines that one fixture starts, so cleanup
+// can wait for every worker that started. The zero value is ready to use. A
+// nil *openWorkers starts workers that nothing joins.
+type openWorkers struct {
+	wg sync.WaitGroup
+}
+
+func (w *openWorkers) openAsync(ctx context.Context, c *Conn, grant string) <-chan openResult {
 	ch := make(chan openResult, 1)
+	if w != nil {
+		w.wg.Add(1)
+	}
 	go func() {
+		if w != nil {
+			defer w.wg.Done()
+		}
 		s, err := c.Open(ctx, grant, "sandbox")
 		ch <- openResult{s, err}
 	}()
 	return ch
+}
+
+// openAsyncObserved is the joined form of the package-level openAsyncObserved.
+func (w *openWorkers) openAsyncObserved(ctx context.Context, c *Conn, grant string) (<-chan openResult, <-chan struct{}) {
+	probe := &doneProbeContext{Context: ctx, reached: make(chan struct{})}
+	return w.openAsync(probe, c, grant), probe.reached
+}
+
+// release ends every Open that a fixture started and waits for the workers.
+// It cancels the Open context, closes the connection (which also drains the
+// outbound queue, so no Open waits for room) and waits up to bound for every
+// worker. It returns an error when a worker does not exit within bound.
+func (w *openWorkers) release(c *Conn, cancel context.CancelFunc, bound time.Duration) error {
+	cancel()
+	c.Close(ErrConnClosed)
+	exited := make(chan struct{})
+	go func() {
+		w.wg.Wait()
+		close(exited)
+	}()
+	select {
+	case <-exited:
+		return nil
+	case <-time.After(bound):
+		return fmt.Errorf("Open workers did not exit within %v after the context was canceled and the connection closed", bound)
+	}
+}
+
+// cleanupOpenWorkers registers the release of w with t.Cleanup. Call it
+// before the first worker starts, so every exit path (success, t.Fatal or
+// timeout) cancels the Opens and joins the workers.
+func cleanupOpenWorkers(t *testing.T, w *openWorkers, c *Conn, cancel context.CancelFunc) {
+	t.Helper()
+	t.Cleanup(func() {
+		if err := w.release(c, cancel, time.Second); err != nil {
+			t.Error(err)
+		}
+	})
 }
 
 // doneProbeContext reports the first Done call. Conn.Open evaluates ctx.Done()
@@ -606,9 +662,15 @@ func perGrantCount(c *Conn, grant string) int {
 func TestOpenEnqueuesInStreamIDOrderWhileQueueIsFull(t *testing.T) {
 	c := NewConn(context.Background(), "device", 1, testLimits)
 	filler := fillOutbound(c)
-	first := openAsync(context.Background(), c, "grant-a")
+	// The Opens share one cancelable context. The cleanup is registered before
+	// the first worker starts, so a failed staging assertion cannot leave an
+	// Open blocked on the full queue or the open gate.
+	ctx, cancel := context.WithCancel(context.Background())
+	var workers openWorkers
+	cleanupOpenWorkers(t, &workers, c, cancel)
+	first := workers.openAsync(ctx, c, "grant-a")
 	waitStreams(t, c, 1)
-	second, reached := openAsyncObserved(context.Background(), c, "grant-b")
+	second, reached := workers.openAsyncObserved(ctx, c, "grant-b")
 	// The second Open waits for the gate and holds no stream slot or ID.
 	waitGateReached(t, reached)
 	if got := c.StreamCount(); got != 1 {
@@ -632,6 +694,64 @@ func TestOpenEnqueuesInStreamIDOrderWhileQueueIsFull(t *testing.T) {
 		if f.GetStreamId() != want || f.GetRelayStreamOpen() == nil {
 			t.Fatalf("queued frame = stream %d kind %v, want stream open %d", f.GetStreamId(), datapath.PayloadKind(f), want)
 		}
+	}
+}
+
+// TestOpenWorkersReleaseAfterEarlyFixtureFailure checks the fixture cleanup:
+// when a test stops right after the first worker starts, with the outbound
+// queue full and no writer, the release ends the blocked Open and the second
+// Open that waits for the gate, and joins both workers.
+func TestOpenWorkersReleaseAfterEarlyFixtureFailure(t *testing.T) {
+	c := NewConn(context.Background(), "device", 1, testLimits)
+	fillOutbound(c)
+	ctx, cancel := context.WithCancel(context.Background())
+	var workers openWorkers
+	first := workers.openAsync(ctx, c, "grant-a")
+	waitStreams(t, c, 1)
+	second, reached := workers.openAsyncObserved(ctx, c, "grant-b")
+	waitGateReached(t, reached)
+	// Both workers are blocked: nothing drains the queue and nothing cancels.
+	select {
+	case <-first:
+		t.Fatal("the first Open returned before the release")
+	case <-second:
+		t.Fatal("the second Open returned before the release")
+	default:
+	}
+	if err := workers.release(c, cancel, 2*time.Second); err != nil {
+		t.Fatalf("release = %v, want every worker joined", err)
+	}
+	for name, ch := range map[string]<-chan openResult{"first": first, "second": second} {
+		select {
+		case r := <-ch:
+			if r.err == nil {
+				t.Fatalf("%s Open succeeded after the release", name)
+			}
+		default:
+			t.Fatalf("%s Open worker exited without a result", name)
+		}
+	}
+}
+
+// TestOpenWorkersReleaseReportsStuckWorker checks that the release is bounded
+// and reports a worker that does not exit.
+func TestOpenWorkersReleaseReportsStuckWorker(t *testing.T) {
+	c := NewConn(context.Background(), "device", 1, testLimits)
+	_, cancel := context.WithCancel(context.Background())
+	var workers openWorkers
+	stuck := make(chan struct{})
+	workers.wg.Add(1)
+	go func() {
+		defer workers.wg.Done()
+		<-stuck
+	}()
+	t.Cleanup(func() { close(stuck) })
+	start := time.Now()
+	if err := workers.release(c, cancel, 50*time.Millisecond); err == nil {
+		t.Fatal("release = nil, want an error for the worker that did not exit")
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("release took %v, want a bound near 50ms", elapsed)
 	}
 }
 
