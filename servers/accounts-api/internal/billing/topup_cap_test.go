@@ -54,14 +54,15 @@ func (f *fixture) claimAfterMonthRollover(acct, lockQuery string) {
 	f.t.Helper()
 	ctx, cancel := context.WithTimeout(ctx(), 15*time.Second)
 	defer cancel()
-	tx, err := f.db.Pool.Begin(ctx)
-	if err != nil {
+	// The holder runs outside the pool so that the worker can use a pooled
+	// connection even when pool_max_conns is 1.
+	tx, holderPID := f.beginDedicatedLockHolder(ctx)
+	var lockedPID int
+	if err := tx.QueryRow(ctx, lockQuery, acct).Scan(&lockedPID); err != nil {
 		f.t.Fatal(err)
 	}
-	defer func() { _ = tx.Rollback(context.Background()) }()
-	var holderPID int
-	if err := tx.QueryRow(ctx, lockQuery, acct).Scan(&holderPID); err != nil {
-		f.t.Fatal(err)
+	if lockedPID != holderPID {
+		f.t.Fatalf("lock query ran on backend %d, want the holder backend %d", lockedPID, holderPID)
 	}
 
 	done := make(chan error, 1)

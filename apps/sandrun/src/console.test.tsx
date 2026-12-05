@@ -8719,6 +8719,56 @@ describe("work", () => {
       "shows no commands, output or files",
     );
   });
+
+  test("a member sees Delete only on their own active dev session, not on another member's", async () => {
+    // MOCK_USER is a plain member of Northwind, so only the session they own
+    // may offer Delete. The other member's session is active, so the table
+    // hides nothing and only the ownership check can withhold the action.
+    const ownLabel = "own dev session";
+    const otherLabel = "other member dev session";
+    renderConsole(`/orgs/${MOCK_IDS.northwind}/dev-sessions`, {
+      mock: {
+        workFixtures: [
+          {
+            organizationId: MOCK_IDS.northwind,
+            devSessions: [
+              {
+                devSessionId: "0193b000-0000-7000-8000-0000000000a1",
+                runnerProfileName: "linux-dev",
+                ownerUserId: MOCK_USER,
+                label: ownLabel,
+                guestOs: GuestOs.LINUX,
+                state: RequestState.QUEUED,
+                queuedAt: timestampFromMs(Date.now() - 60_000),
+              },
+              {
+                devSessionId: "0193b000-0000-7000-8000-0000000000a2",
+                runnerProfileName: "linux-dev",
+                ownerUserId: "mock-user-ada",
+                label: otherLabel,
+                guestOs: GuestOs.LINUX,
+                state: RequestState.QUEUED,
+                queuedAt: timestampFromMs(Date.now() - 30_000),
+              },
+            ],
+          },
+        ],
+      },
+    });
+    const table = await screen.findByRole("table", { name: "Dev sessions" });
+    const rowFor = (label: string) =>
+      within(table).getByText(label).closest("tr")!;
+    expect(within(table).getByText(otherLabel)).toBeTruthy();
+    expect(
+      within(rowFor(ownLabel)).getByRole("button", { name: "Delete" }),
+    ).toBeTruthy();
+    expect(
+      within(rowFor(otherLabel)).queryByRole("button", { name: "Delete" }),
+    ).toBeNull();
+    expect(
+      within(table).getAllByRole("button", { name: "Delete" }),
+    ).toHaveLength(1);
+  });
 });
 
 describe("personal API keys", () => {
