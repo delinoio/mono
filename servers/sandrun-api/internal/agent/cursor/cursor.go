@@ -479,6 +479,9 @@ tmp=$(mktemp) || exit 12
 trap 'rm -f "$tmp"' EXIT
 curl -fsS https://cursor.com/install -o "$tmp" || exit 12
 bash "$tmp" || exit 12
+# The first probe makes the shell remember the path of a broken launcher that
+# is later on PATH. Forget it so that the final probe finds the new launcher.
+hash -r 2>/dev/null || true
 agent --version >/dev/null 2>&1 || exit 13
 `
 }
