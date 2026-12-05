@@ -5,6 +5,7 @@
   "sidebar.gettingStarted": "使い始める",
   "nav.menuLabel": "ナビゲーションメニュー",
   "search.clearLabel": "検索語を消去",
+  "llms.hintText": "AI エージェント向け: ドキュメント全体のインデックス: {{llmsTxtUrl}}, ドキュメント全体のバンドル: {{llmsFullTxtUrl}}.",
   "theme.languagesText": "言語",
   "theme.themeText": "テーマ",
   "theme.versionsText": "バージョン",

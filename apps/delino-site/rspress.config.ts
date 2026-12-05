@@ -171,6 +171,11 @@ export default defineConfig({
           messages["home.featuresHeading"],
         ]),
       ),
+      // Markdown discovery line of the `LlmsHint` theme override; the
+      // `{{llmsTxtUrl}}` and `{{llmsFullTxtUrl}}` placeholders take the URLs.
+      llmsHintText: Object.fromEntries(
+        catalogs.map(({ lang, messages }) => [lang, messages["llms.hintText"]]),
+      ),
     };
   },
   title: "Delino",

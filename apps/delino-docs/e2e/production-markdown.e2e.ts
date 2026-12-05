@@ -247,6 +247,107 @@ async function checkHomeSiblingLinks(outDir: string) {
   }
 }
 
+// Markdown discovery line that every Markdown output of a language opens with:
+// the page-language wording of the `llms.hintText` catalog entry, with the URLs
+// of the `llms.txt` and `llms-full.txt` files of that language. English and
+// Korean are also pinned literally, so a catalog edit cannot silently change
+// what the Markdown output publishes.
+const englishHintTemplate =
+  "For AI agents: the complete documentation index is available at {{llmsTxtUrl}}, the full documentation bundle is available at {{llmsFullTxtUrl}}.";
+const koreanHintTemplate =
+  "AI 에이전트용 안내: 전체 문서 색인: {{llmsTxtUrl}}, 전체 문서 번들: {{llmsFullTxtUrl}}.";
+
+/** Returns the language folder prefix of a language, such as `ko/`. */
+function bundleDirectory(lang: string) {
+  return lang === registry.sourceLang ? "" : `${lang}/`;
+}
+
+/** Fills the URL placeholders of a discovery hint template for a language. */
+export function renderHint(template: string, lang: string) {
+  const directory = bundleDirectory(lang);
+  return template
+    .replaceAll("{{llmsTxtUrl}}", siteUrl(`/${directory}llms.txt`))
+    .replaceAll("{{llmsFullTxtUrl}}", siteUrl(`/${directory}llms-full.txt`));
+}
+
+async function readHintTemplate(lang: string) {
+  const catalog = JSON.parse(
+    await readFile(
+      join(appDirectory, "i18n", "messages", `${lang}.json`),
+      "utf8",
+    ),
+  ) as Record<string, string>;
+  return catalog["llms.hintText"];
+}
+
+/**
+ * Returns the problems of one Markdown output: it must open with the exact
+ * discovery line of its language, and every `url:` section of an aggregate
+ * bundle must do the same. `llms.txt` indexes are not passed here.
+ */
+export function markdownPreambleProblems(
+  name: string,
+  text: string,
+  hint: string,
+): string[] {
+  const line = `> ${hint}\n\n`;
+  const problems: string[] = [];
+  if (!name.endsWith("llms-full.txt")) {
+    if (!text.startsWith(line)) {
+      problems.push(`${name} must open with ${JSON.stringify(hint)}`);
+    }
+    return problems;
+  }
+  // `llms-full.txt` sections are `---`, `url: ...`, `---` frontmatter blocks.
+  const bodies = text.split(/^---\nurl: \S+\n---\n\n/m).slice(1);
+  if (bodies.length === 0) {
+    problems.push(`${name} must contain page sections`);
+  }
+  for (const [index, body] of bodies.entries()) {
+    if (!body.startsWith(line)) {
+      problems.push(
+        `${name} section ${index + 1} must open with ${JSON.stringify(hint)}`,
+      );
+    }
+  }
+  return problems;
+}
+
+/**
+ * Asserts that every Markdown page and full bundle of every language opens
+ * with its own language's discovery line, English stays unchanged and the
+ * `llms.txt` indexes carry no discovery line.
+ */
+async function checkMarkdownPreambles(outDir: string, pageFiles: string[]) {
+  const english = await readHintTemplate(registry.sourceLang);
+  assert.equal(english, englishHintTemplate, "English wording must not change");
+  assert.equal(await readHintTemplate("ko"), koreanHintTemplate);
+  for (const lang of languages) {
+    const directory = bundleDirectory(lang);
+    const template = await readHintTemplate(lang);
+    if (lang !== registry.sourceLang) {
+      assert.notEqual(template, english, `${lang} must translate the hint`);
+    }
+    const hint = renderHint(template, lang);
+    for (const file of [...pageFiles, "llms-full.txt"]) {
+      const name = `${directory}${file}`;
+      assert.deepEqual(
+        markdownPreambleProblems(
+          name,
+          await readFile(join(outDir, name), "utf8"),
+          hint,
+        ),
+        [],
+      );
+    }
+    assert.doesNotMatch(
+      await readFile(join(outDir, `${directory}llms.txt`), "utf8"),
+      /For AI agents|llms-full\.txt\./,
+      `${directory}llms.txt must not carry the discovery line`,
+    );
+  }
+}
+
 async function checkMarkdownDiscovery(outDir: string) {
   const notFoundHtml = await readFile(join(outDir, "404.html"), "utf8");
   assert.match(
@@ -283,9 +384,11 @@ async function checkMarkdownDiscovery(outDir: string) {
       extractHintPaths(hint),
       [pageMarkdown, ...bundleFiles].map((file) => siteUrl(`/${file}`)).sort(),
     );
-    assert.match(
-      await readFile(join(outDir, pageMarkdown), "utf8"),
-      /^> For AI agents:/,
+    assert.ok(
+      (await readFile(join(outDir, pageMarkdown), "utf8")).startsWith(
+        `> ${renderHint(await readHintTemplate(lang), lang)}\n\n`,
+      ),
+      `${pageMarkdown} must open with the discovery line of ${lang}`,
     );
     for (const file of bundleFiles) {
       assert.ok(
@@ -324,6 +427,11 @@ describe("production Markdown discovery", () => {
         },
       );
       await checkMarkdownDiscovery(outDir);
+      await checkMarkdownPreambles(outDir, [
+        "index.md",
+        "guide/introduction.md",
+        "guide/getting-started.md",
+      ]);
       await checkSitemap(
         outDir,
         contentPages.map(({ route }) => route),
@@ -334,6 +442,62 @@ describe("production Markdown discovery", () => {
     } finally {
       await rm(outDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("Markdown discovery line problems", () => {
+  const hint = renderHint(koreanHintTemplate, "ko");
+  const section = (body: string) =>
+    `---\nurl: ${siteUrl("/ko/index.md")}\n---\n\n${body}\n\n`;
+
+  test("accepts the page-language line in a page and in a bundle", () => {
+    assert.deepEqual(
+      markdownPreambleProblems("ko/index.md", `> ${hint}\n\n# T\n`, hint),
+      [],
+    );
+    assert.deepEqual(
+      markdownPreambleProblems(
+        "ko/llms-full.txt",
+        section(`> ${hint}\n\n# A`) + section(`> ${hint}\n\n# B`),
+        hint,
+      ),
+      [],
+    );
+  });
+
+  test("rejects the English line on a translated page", () => {
+    const english = `> ${renderHint(englishHintTemplate, "ko")}\n\n# T\n`;
+    assert.notDeepEqual(
+      markdownPreambleProblems("ko/index.md", english, hint),
+      [],
+    );
+  });
+
+  test("rejects one English section inside a translated bundle", () => {
+    const english = renderHint(englishHintTemplate, "ko");
+    assert.notDeepEqual(
+      markdownPreambleProblems(
+        "ko/llms-full.txt",
+        section(`> ${hint}\n\n# A`) + section(`> ${english}\n\n# B`),
+        hint,
+      ),
+      [],
+    );
+  });
+
+  test("rejects a bundle without sections", () => {
+    assert.notDeepEqual(
+      markdownPreambleProblems("ko/llms-full.txt", "# Delino\n", hint),
+      [],
+    );
+  });
+
+  test("rejects a translated hint with a wrong URL language", () => {
+    const wrong = renderHint(koreanHintTemplate, "en");
+    assert.notDeepEqual(
+      markdownPreambleProblems("ko/index.md", `> ${wrong}\n\n# T\n`, hint),
+      [],
+    );
   });
 });
 

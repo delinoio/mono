@@ -5,6 +5,7 @@
   "sidebar.gettingStarted": "Primeiros passos",
   "nav.menuLabel": "Menu de navegação",
   "search.clearLabel": "Limpar pesquisa",
+  "llms.hintText": "Para agentes de IA: o índice completo da documentação está disponível em {{llmsTxtUrl}}, e o pacote completo da documentação está disponível em {{llmsFullTxtUrl}}.",
   "theme.languagesText": "Idiomas",
   "theme.themeText": "Tema",
   "theme.versionsText": "Versões",

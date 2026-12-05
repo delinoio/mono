@@ -12,6 +12,9 @@ import {
   useI18n,
   useLang,
   usePage,
+  useSite,
+  withBase,
+  withSiteOrigin,
 } from "@rspress/core/runtime";
 import {
   HomeLayout as BaseHomeLayout,
@@ -24,12 +27,38 @@ export * from "@rspress/core/theme-original";
 export { NavHamburger } from "./nav-hamburger";
 export { SwitchAppearance } from "./switch-appearance";
 
-// Rspress emits the synthetic 404 page only as HTML, but its default hint
-// advertises a Markdown alternate for every route. Remove this override when
-// the default hint stops advertising Markdown for synthetic 404 pages.
+// Rspress emits the synthetic 404 page only as HTML. Remove this override
+// when the default hint stops advertising Markdown for that page.
+//
+// Workaround: the Rspress 2.1.3 default hint writes its Markdown preamble
+// (`index.md`, every page `.md` file and `llms-full.txt`) in English for every
+// language. In the Markdown build this override writes the same line from the
+// `llmsHintText` theme text of the page language, which `rspress.config.ts`
+// fills from the `llms.hintText` catalog entry, with the same URLs as the
+// default hint (the `llms.txt` and `llms-full.txt` files of the page
+// language). The HTML hint stays the default one. Remove this branch when
+// Rspress localizes the Markdown hint.
 export function LlmsHint() {
   const { page } = usePage();
-  return page?.pageType === "404" ? null : <BaseLlmsHint />;
+  const { site } = useSite();
+  const t = useI18n<{ llmsHintText: string }>();
+  if (page?.pageType === "404") {
+    return null;
+  }
+  if (import.meta.env.SSG_MD && page?.routePath) {
+    const langPrefix = page.lang === site.lang ? "" : `${page.lang}/`;
+    const bundleUrl = (file: string) =>
+      withSiteOrigin(withBase(`/${langPrefix}${file}`));
+    return (
+      <>
+        {`> ${t("llmsHintText", {
+          llmsTxtUrl: bundleUrl("llms.txt"),
+          llmsFullTxtUrl: bundleUrl("llms-full.txt"),
+        })}\n\n`}
+      </>
+    );
+  }
+  return <BaseLlmsHint />;
 }
 
 // Workaround: the Rspress 2.1.3 default `HomeLayout` renders the Markdown of a
