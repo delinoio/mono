@@ -17,4 +17,13 @@ describe("responsive navigation", () => {
     // without a sticky navigation.
     expect(stickyBlock?.[1]).toBe(`not all and ${COMPACT_QUERY}`);
   });
+
+  test("wraps the top bar outside the compact query too", () => {
+    // Long labels (for example German) overflow a non-wrapping bar between the
+    // compact query and wide desktops.
+    const rule = (selector: string) =>
+      new RegExp(`\\n${selector} \\{([^}]*)\\}`).exec(css)?.[1] ?? "";
+    expect(rule("\\.topbar")).toContain("flex-wrap: wrap;");
+    expect(rule("\\.topbar-links")).toContain("flex-wrap: wrap;");
+  });
 });

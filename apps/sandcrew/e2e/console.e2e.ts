@@ -486,6 +486,82 @@ describe("localized account navigation", () => {
   }
 });
 
+describe("account navigation at intermediate widths", () => {
+  // The widths start at the first one above the compact query and cover the
+  // desktop range where the German labels are widest compared to the bar.
+  const WIDTHS = [761, 800, 900, 1024, 1280];
+
+  /** Measures the top bar controls against the viewport. */
+  const measureTopbar = () => {
+    const viewport = window.innerWidth;
+    const controls = Array.from(
+      document.querySelectorAll<HTMLElement>(
+        ".topbar .brand, .topbar .org-switcher, .topbar .language-select, .topbar-links a, .topbar-links button",
+      ),
+    );
+    return {
+      viewport,
+      documentWidth: document.documentElement.scrollWidth,
+      hasControls: controls.length >= 5,
+      outside: controls
+        .filter((control) => {
+          const box = control.getBoundingClientRect();
+          return box.left < 0 || box.right > viewport;
+        })
+        .map((control) => control.className || control.tagName),
+    };
+  };
+
+  for (const [lang, messages] of Object.entries({ en, de })) {
+    test(`keeps every ${lang} top bar control inside the viewport from 761 px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await signInAndOpen({ app, screen }, "/");
+      await browser.evaluate((language) => {
+        localStorage.setItem("delino.language", language);
+        return null;
+      }, lang);
+      await app.open(`/orgs/${ACME}/sessions`);
+      await expect(
+        screen.getByRole("combobox", messages["shell.organization"]),
+      ).toBeVisible();
+
+      for (const width of WIDTHS) {
+        await browser.setViewport({ width, height: 720 });
+        if (width === 761) await app.screenshot(`topbar-${lang}-761`);
+        const measured = await browser.evaluate(measureTopbar);
+        expect(measured).toEqual({
+          viewport: width,
+          documentWidth: width,
+          hasControls: true,
+          outside: [],
+        });
+      }
+
+      await browser.setViewport({ width: 761, height: 720 });
+      const language = screen.getByRole(
+        "combobox",
+        messages["common.language"],
+      );
+      const settings = screen.getByRole(
+        "link",
+        messages["shell.accountSettings"],
+      );
+      const signOut = screen.getByRole("button", messages["shell.signOut"]);
+      await browser.keyboard.press("Tab"); // Brand link
+      await browser.keyboard.press("Tab"); // Organization switcher
+      await browser.keyboard.press("Tab");
+      await expect(language).toBeFocused();
+      await browser.keyboard.press("Tab");
+      await expect(settings).toBeFocused();
+      await browser.keyboard.press("Tab");
+      await expect(signOut).toBeFocused();
+    });
+  }
+});
+
 describe("Web Push language", () => {
   test("stores the effective language for the worker when the console language changes", async ({
     app,
