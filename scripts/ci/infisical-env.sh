@@ -120,10 +120,20 @@ jq -e -s --arg identityId "$identity_id" '
   {identityId: $identityId, jwt: .}
 ' "$scratch/oidc.json" > "$scratch/login-body.json" 2>/dev/null ||
   fail "GitHub returned no OIDC token."
+# The scratch directory comes from RUNNER_TEMP or TMPDIR, so its path can hold a
+# double quote, a backslash or a space. Inside the double quotes of a curl
+# configuration file, a backslash starts an escape sequence and a double quote
+# ends the value. The path is therefore escaped, so curl reads the same file
+# for every scratch path. The other configuration values are checked above
+# and cannot contain these characters.
+backslash='\' quote='"'
+body_file="$scratch/login-body.json"
+body_file="${body_file//"$backslash"/"$backslash$backslash"}"
+body_file="${body_file//"$quote"/"$backslash$quote"}"
 printf '%s\n' \
   "url = \"$api_url/api/v1/auth/oidc-auth/login\"" \
   'header = "Content-Type: application/json"' \
-  "data-binary = \"@$scratch/login-body.json\"" > "$scratch/login.conf"
+  "data-binary = \"@$body_file\"" > "$scratch/login.conf"
 if ! status="$(request "$scratch/login.conf" "$scratch/login.json")" || [[ "$status" != 200 ]]; then
   # Service error responses can include credentials from the request.
   fail "Infisical rejected the OIDC login of identity $identity_id (HTTP status ${status:-none})."

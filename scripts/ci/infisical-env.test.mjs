@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The curl stub records arguments, configuration and scratch permissions,
-// then returns a fixture response. The jq wrapper records arguments before
-// forwarding the call to the real JSON encoder.
+// then returns a fixture response. It reads the configuration with the quote
+// and backslash rules of curl, so a scratch path with such characters reaches
+// it the way it reaches curl. The jq wrapper records arguments before
+// forwarding the call to the real JSON encoder. A separate fixture runs the
+// real curl against a local HTTPS server.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
   mkdirSync,
@@ -16,12 +19,15 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { infisicalHostPrerequisites } from "./fixture-infisical-host.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const helper = join(root, "scripts/ci/infisical-env.sh");
+const configParser = join(root, "scripts/ci/fixture-curl-config.mjs");
+const loopbackServer = join(root, "scripts/ci/fixture-infisical-loopback.mjs");
 const { jq: realJq, skip } = infisicalHostPrerequisites();
 
 const requestToken = "request-token-marker";
@@ -52,16 +58,18 @@ function run(
     loginBody,
     secretsStatus = 200,
     incompleteTransfer,
+    runnerTempName = "runner-temp",
+    dir = mkdtempSync(join(tmpdir(), "infisical-env-")),
+    realCurl,
     env = {},
     args = ["/servers/accounts-api"],
     trace = false,
   } = {},
 ) {
-  const dir = mkdtempSync(join(tmpdir(), "infisical-env-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const bin = join(dir, "bin");
   const responses = join(dir, "responses");
-  const runnerTemp = join(dir, "runner-temp");
+  const runnerTemp = join(dir, runnerTempName);
   mkdirSync(bin);
   mkdirSync(responses);
   mkdirSync(runnerTemp);
@@ -120,11 +128,15 @@ file_mode() {
   stat -c '%a' "$@" 2>/dev/null || stat -f '%Lp' "$@"
 }
 file_mode "\${config%/*}" "$config" > "$STUB_DIR/request-$n.modes"
-url="$(sed -n 's/^url = "\\(.*\\)"$/\\1/p' "$config")"
+parse_config() {
+  "$NODE_BIN" "$CONFIG_PARSER" "$config" "$1"
+}
+url="$(parse_config url)"
 case "$url" in
   https://token.actions.example/*) name=oidc ;;
   */api/v1/auth/oidc-auth/login) name=login
-    body="$(sed -n 's/^data-binary = "@\\(.*\\)"$/\\1/p' "$config")"
+    body="$(parse_config data-binary)"
+    body="\${body#@}"
     file_mode "$body" >> "$STUB_DIR/request-$n.modes"
     cp "$body" "$STUB_DIR/login-request.json" ;;
   */api/v4/secrets\\?*) name=secrets ;;
@@ -139,6 +151,33 @@ if [[ "$name" == "$INCOMPLETE_TRANSFER" ]]; then
 fi
 `,
   );
+  if (realCurl) {
+    // Records the request like the stub, then runs the real curl against the
+    // loopback server. Only the transport is redirected: curl still reads the
+    // configuration file the helper wrote, with the same arguments.
+    writeFileSync(
+      curl,
+      `#!/usr/bin/env bash
+set -euo pipefail
+n=$(ls "$STUB_DIR" | grep -c '^request-.*\\.args$' || true)
+printf '%s\\n' "$*" > "$STUB_DIR/request-$n.args"
+original=("$@")
+config=""
+while (( $# > 0 )); do
+  case "$1" in
+    --config) config="$2"; shift ;;
+  esac
+  shift
+done
+cp "$config" "$STUB_DIR/request-$n.conf"
+printf '600\\n' > "$STUB_DIR/request-$n.modes"
+exec "$REAL_CURL" --cacert "$LOOPBACK_CA" \\
+  --connect-to "infisical.example:443:127.0.0.1:$LOOPBACK_PORT" \\
+  --connect-to "token.actions.example:443:127.0.0.1:$LOOPBACK_PORT" \\
+  "\${original[@]}"
+`,
+    );
+  }
   chmodSync(curl, 0o755);
   const result = spawnSync(
     "bash",
@@ -149,6 +188,13 @@ fi
         PATH: `${bin}${delimiter}${process.env.PATH}`,
         STUB_DIR: dir,
         REAL_JQ: realJq,
+        NODE_BIN: process.execPath,
+        CONFIG_PARSER: configParser,
+        ...(realCurl && {
+          REAL_CURL: realCurl.curl,
+          LOOPBACK_CA: realCurl.ca,
+          LOOPBACK_PORT: String(realCurl.port),
+        }),
         RUNNER_TEMP: runnerTemp,
         INCOMPLETE_TRANSFER: incompleteTransfer ?? "",
         INFISICAL_API_URL: "https://infisical.example/",
@@ -272,6 +318,121 @@ test(
     const result = run(t, { env: { INFISICAL_ENVIRONMENT: "staging" } });
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.requests[2].config, /environment=staging/);
+  },
+);
+
+// A scratch directory path comes from RUNNER_TEMP or TMPDIR. These names hold
+// the characters that a double-quoted value of a curl configuration file
+// treats specially. Windows cannot name a directory with a double quote.
+const scratchNames = [
+  "ordinary",
+  "with space",
+  'with"quote',
+  "with\\backslash",
+  "ends-with-backslash\\",
+  'quote-and-backslash\\"',
+  "literal\\n-and\\t-text",
+  ' "mixed" \\ ',
+].filter((name) => process.platform !== "win32" || !/["\\]/.test(name));
+
+test(
+  "sends the same login body for every scratch directory path",
+  { skip },
+  (t) => {
+    for (const name of scratchNames) {
+      const result = run(t, { runnerTempName: name });
+      assert.equal(result.status, 0, `${name}: ${result.stderr}`);
+      assert.deepEqual(
+        result.loginRequest,
+        { identityId: "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b", jwt },
+        name,
+      );
+      assert.equal(result.requests.length, 3, name);
+      // The body path stays in the configuration file and out of the
+      // process arguments and the diagnostics.
+      for (const request of result.requests) {
+        assert.ok(!request.args.includes("login-body"), name);
+      }
+      assert.ok(!result.stderr.includes("login-body"), name);
+      assertTokensPrivate(result);
+      assert.deepEqual(result.runnerTempEntries, [], name);
+    }
+  },
+);
+
+// Prepares the real curl and a self-signed certificate for the loopback
+// server, or returns undefined when the host has no curl or openssl.
+function loopbackPrerequisites(t) {
+  const lookup = spawnSync("sh", ["-c", "command -v curl"], {
+    encoding: "utf8",
+  });
+  const curl = lookup.status === 0 ? lookup.stdout.trim() : "";
+  if (!curl) return undefined;
+  const dir = mkdtempSync(join(tmpdir(), "infisical-loopback-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const key = join(dir, "key.pem");
+  const cert = join(dir, "cert.pem");
+  const names = "DNS:infisical.example,DNS:token.actions.example";
+  const openssl = spawnSync(
+    "openssl",
+    [
+      ...["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1"],
+      ...["-keyout", key, "-out", cert, "-subj", "/CN=infisical.example"],
+      ...["-addext", `subjectAltName=${names}`],
+    ],
+    { encoding: "utf8" },
+  );
+  return openssl.status === 0 ? { curl, key, cert } : undefined;
+}
+
+// Starts the loopback server for the fixture directory `dir`.
+async function startLoopback(t, { key, cert }, dir) {
+  const server = spawn(process.execPath, [loopbackServer, key, cert, dir], {
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  t.after(() => server.kill());
+  const lines = createInterface({ input: server.stdout });
+  for await (const line of lines) {
+    const match = /^listening (\d+)$/.exec(line);
+    if (match) {
+      lines.close();
+      return Number(match[1]);
+    }
+  }
+  throw new Error("the loopback server did not start");
+}
+
+test(
+  "reads the login body with the real curl for every scratch directory path",
+  { skip },
+  async (t) => {
+    const prerequisites = loopbackPrerequisites(t);
+    if (!prerequisites) {
+      t.skip("curl or openssl is not available");
+      return;
+    }
+    for (const name of scratchNames) {
+      const dir = mkdtempSync(join(tmpdir(), "infisical-env-"));
+      t.after(() => rmSync(dir, { recursive: true, force: true }));
+      const port = await startLoopback(t, prerequisites, dir);
+      const result = run(t, {
+        dir,
+        runnerTempName: name,
+        realCurl: { curl: prerequisites.curl, ca: prerequisites.cert, port },
+      });
+      assert.equal(result.status, 0, `${name}: ${result.stderr}`);
+      assert.equal(
+        result.stdout,
+        "DATABASE_URL=postgres://u:value-marker@db/app?sslmode=require\nLOG_LEVEL=info\n",
+        name,
+      );
+      assert.deepEqual(
+        result.loginRequest,
+        { identityId: "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b", jwt },
+        name,
+      );
+      assert.deepEqual(result.runnerTempEntries, [], name);
+    }
   },
 );
 
