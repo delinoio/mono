@@ -88,6 +88,9 @@ type grant struct {
 	// closed before it carried a request does not set it, so a grant that
 	// no request used keeps its idle time.
 	opened bool
+	// deadline ends the open streams at the stream deadline (see
+	// armDeadlineTimerLocked). relay.mu guards it.
+	deadline stopper
 }
 
 // execGrant reports whether the grant's operation is an exec.
@@ -99,6 +102,15 @@ func (g *grant) execGrant() bool {
 func (g *grant) admittable(now time.Time, tolerance time.Duration) bool {
 	return now.Before(g.received.Add(g.expiresIn+tolerance)) && now.Before(g.received.Add(g.deadlineIn))
 }
+
+// streamDeadline is the instant at which the grant's streams end. It is
+// computed from received, which carries a monotonic reading, so a wall-clock
+// step never moves it.
+func (g *grant) streamDeadline() time.Time { return g.received.Add(g.deadlineIn) }
+
+// deadlineReached reports whether now is at or after the stream deadline.
+// Work is refused at the deadline itself, without tolerance.
+func (g *grant) deadlineReached(now time.Time) bool { return !now.Before(g.streamDeadline()) }
 
 type rstream struct {
 	id      uint64
@@ -210,7 +222,9 @@ type relay struct {
 	// removes the grant, and the grant message can still be queued or in
 	// flight, so the revocation can reach the agent first. grant refuses an
 	// ID with a tombstone. relay.mu guards it.
-	revoked  tombstones
+	revoked tombstones
+	// clock replaces the system clock in tests; nil uses it.
+	clock    relayClock
 	conn     *rconn
 	running  bool
 	idleFrom time.Time
@@ -337,7 +351,7 @@ func (r *relay) hasLiveGrantLocked(now time.Time) bool {
 
 // grant installs a relay grant and makes sure a relay connection runs.
 func (r *relay) grant(ch agent.Channel, pg *ownsandv1.RelayGrant) *ownsandv1.RelayGrantAck {
-	now := time.Now()
+	now := r.now()
 	logger := r.d.logger.With("grant_id", pg.GetGrantId(), "sandbox_id", pg.GetSandboxId())
 	if !uuidv7.Valid(pg.GetGrantId()) || pg.GetOperationKind() == ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_UNSPECIFIED {
 		logger.Warn("ignoring a malformed relay grant")
@@ -369,7 +383,7 @@ func (r *relay) grant(ch agent.Channel, pg *ownsandv1.RelayGrant) *ownsandv1.Rel
 	if old := pg.GetReplacesGrantId(); old != "" {
 		if og, ok := r.grants[old]; ok && og.ch.Generation() == ch.Generation() && now.Before(og.received.Add(og.deadlineIn)) {
 			replaced = og
-			delete(r.grants, old)
+			r.dropGrantLocked(og)
 			ack.ReplacedGrantId = old
 		}
 	}
@@ -379,6 +393,7 @@ func (r *relay) grant(ch agent.Channel, pg *ownsandv1.RelayGrant) *ownsandv1.Rel
 		return &ownsandv1.RelayGrantAck{GrantId: g.id, Result: ownsandv1.RelayGrantResult_RELAY_GRANT_RESULT_REJECTED_GRANT_LIMIT}
 	}
 	r.grants[g.id] = g
+	r.armDeadlineTimerLocked(g)
 	r.ch = ch
 	conn := r.conn
 	start := !r.running

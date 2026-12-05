@@ -113,7 +113,7 @@ func (r *relay) abortStream(c *rconn, id uint64, sandboxID string, code ownsandv
 // grant of the current channel and sends the first receive window.
 func (r *relay) openStream(c *rconn, f *ownsandv1.DataFrame, open *ownsandv1.RelayStreamOpen) {
 	id := f.GetStreamId()
-	now := time.Now()
+	now := r.now()
 	r.mu.Lock()
 	// Check under the same lock as connClosed's stream snapshot so every
 	// admitted stream is visible to cleanup.
@@ -191,7 +191,7 @@ func (r *relay) request(c *rconn, f *ownsandv1.DataFrame) {
 	}
 	r.mu.Lock()
 	_, held := r.grants[g.id]
-	admittable := held && g.admittable(time.Now(), r.d.timing.AdmissionTolerance)
+	admittable := held && g.admittable(r.now(), r.d.timing.AdmissionTolerance)
 	r.mu.Unlock()
 	if !admittable {
 		r.finishStream(st, nil, &ownsandv1.SessionEnd{Reason: ownsandv1.SessionEndReason_SESSION_END_REASON_GRANT_INVALID})
@@ -254,6 +254,15 @@ func (r *relay) enqueueStream(ctx context.Context, st *rstream, f *ownsandv1.Dat
 		if st.terminalQueued {
 			r.mu.Unlock()
 			return context.Canceled
+		}
+		if g := st.g; g.deadlineReached(r.now()) {
+			// Admission stops at the stream deadline itself, also before the
+			// timer or the sweep ended the stream. Ending the grant uses the
+			// nonblocking terminal path, so this sender never waits on the
+			// queue.
+			r.mu.Unlock()
+			r.expireGrant(g, false)
+			return context.DeadlineExceeded
 		}
 		if c.tryEnqueue(f) {
 			st.terminalQueued = final
@@ -323,7 +332,7 @@ func (r *relay) finishStream(st *rstream, out *ops.Outcome, terminal proto.Messa
 		st.conn.credit -= r.limits.StreamReceiveWindow
 	}
 	delete(g.streams, st)
-	g.idleSince = time.Now()
+	g.idleSince = r.now()
 	if out != nil && (out.Finished || out.Terminal) && r.grants[g.id] == g {
 		g.done = true
 	}
@@ -390,7 +399,9 @@ func (r *relay) logTerminalFallback(c *rconn, f *ownsandv1.DataFrame, grantID st
 func (r *relay) revoke(grantID string) {
 	r.mu.Lock()
 	g := r.grants[grantID]
-	delete(r.grants, grantID)
+	if g != nil {
+		r.dropGrantLocked(g)
+	}
 	if grantID != "" {
 		// Remember the revocation also when the grant is installed: a
 		// redelivered grant message must not install it again.
@@ -447,10 +458,10 @@ func (r *relay) channelLost(ch interface{ Generation() uint64 }, lostAt time.Tim
 		c = nil
 	}
 	var lost []*grant
-	for id, g := range r.grants {
+	for _, g := range r.grants {
 		if g.ch.Generation() == gen {
 			lost = append(lost, g)
-			delete(r.grants, id)
+			r.dropGrantLocked(g)
 		}
 	}
 	r.mu.Unlock()
@@ -474,7 +485,7 @@ func (r *relay) housekeeping() {
 		case <-t.C:
 		case <-r.wake:
 		}
-		r.sweep(time.Now())
+		r.sweep(r.now())
 	}
 }
 
@@ -518,16 +529,16 @@ func (r *relay) sweep(now time.Time) {
 
 	var expired, released []*grant
 	r.mu.Lock()
-	for id, g := range r.grants {
+	for _, g := range r.grants {
 		switch {
 		case !now.Before(g.received.Add(g.deadlineIn)):
 			// The stream deadline ends the open streams without tolerance.
-			delete(r.grants, id)
+			r.dropGrantLocked(g)
 			expired = append(expired, g)
 		case len(g.streams) == 0 && (g.done || (g.opened && g.execGrant() && endedExecs[g.opID]) ||
 			now.Sub(g.idleSince) >= r.d.timing.GrantIdle ||
 			expiredGrantReleasable(g, now, r.d.timing.AdmissionTolerance)):
-			delete(r.grants, id)
+			r.dropGrantLocked(g)
 			released = append(released, g)
 		}
 	}
