@@ -534,6 +534,54 @@ func TestWindowsDefinitionRejectsPercentSigns(t *testing.T) {
 	}
 }
 
+func TestWindowsDefinitionRejectsPercentSignsInPaths(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		source   string
+		launcher string
+		role     string
+	}{
+		{"delimited variable in the source", `C:\%TEMP%\ownsand-agent.exe`, `C:\launcher.exe`, "source"},
+		{"delimited variable in the launcher", `C:\a.exe`, `C:\%ProgramFiles%\launcher.exe`, "launcher"},
+		{"two literal percent signs", `C:\100%\50%\a.exe`, `C:\launcher.exe`, "source"},
+		{"substring form in the launcher", `C:\a.exe`, `C:\%PATH:a=b%\launcher.exe`, "launcher"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := WindowsDefinition(tc.source, tc.launcher, nil)
+			if err == nil {
+				t.Fatalf("WindowsDefinition() = %q, want an error", out)
+			}
+			if out != "" {
+				t.Fatalf("definition must be empty on error, got %q", out)
+			}
+			msg := err.Error()
+			if !strings.Contains(msg, "percent") || !strings.Contains(msg, tc.role) || !strings.Contains(msg, "service install") {
+				t.Fatalf("error = %q, want a percent sign error for the %s path that names service install", msg, tc.role)
+			}
+			for _, path := range []string{tc.source, tc.launcher} {
+				if strings.Contains(msg, path) {
+					t.Errorf("error = %q must not contain the path %q", msg, path)
+				}
+			}
+		})
+	}
+}
+
+func TestWindowsDefinitionKeepsASinglePercentSignInPaths(t *testing.T) {
+	// One percent sign per command line cannot delimit a variable name, so the
+	// shell keeps it and the printed commands carry the paths unchanged. The
+	// source and the launcher are on separate command lines.
+	source, launcher := `C:\100% agent\a.exe`, `C:\50% launcher\l.exe`
+	def, err := WindowsDefinition(source, launcher, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(def, "\n"), "\n")
+	if lines[0] != `"`+source+`" service prepare` || lines[1] != WindowsCommand(launcher) {
+		t.Fatalf("definition lines = %q", lines)
+	}
+}
+
 func TestWindowsDefinitionKeepsASinglePercentSign(t *testing.T) {
 	// One percent sign cannot delimit a variable name, so the shell keeps it.
 	def, err := WindowsDefinition(`C:\a.exe`, `C:\launcher.exe`, []string{`A=D:\100% done`, "B=plain"})
