@@ -719,6 +719,14 @@ func TestSnapshotPausedSourceRecovery(t *testing.T) {
 				if e.out.count() != n || len(report) != 1 || !proto.Equal(report[0], running) {
 					t.Fatalf("pause surfaced before persistence: report %v, %d new updates", report, e.out.count()-n)
 				}
+				// The saved RUNNING record is stale while the pause waits for
+				// storage, so the fence must not confirm it.
+				if fenced, known := e.m.PauseResumeFenceEntry(id); fenced != nil || !known {
+					t.Fatalf("pause/resume fence = %v, known = %v during pending pause, want no confirmed entry", fenced, known)
+				}
+				if fenced, known := e.m.PauseResumeFenceEntry("unknown-sandbox"); fenced != nil || known {
+					t.Fatalf("pause/resume fence for unknown sandbox = %v, known = %v, want nil and false", fenced, known)
+				}
 				before := e.resumeCalls()
 				_, err = e.m.Resume(t.Context(), &ownsandv1.ResumeSandboxCommand{SandboxId: id})
 				requireInternal(t, err)
@@ -777,6 +785,9 @@ func TestSnapshotPausedSourceRecovery(t *testing.T) {
 						}
 						if rec := persistedRecord(t, e.st, id); rec.State != paused.GetState() || rec.Revision != paused.GetRevision().GetCounter() {
 							t.Fatalf("saved record %v does not match PAUSED update %v", rec, paused)
+						}
+						if fenced, known := e.m.PauseResumeFenceEntry(id); !known || !proto.Equal(fenced, paused) {
+							t.Fatalf("pause/resume fence = %v, known = %v after recovery, want saved PAUSED entry %v", fenced, known, paused)
 						}
 					}
 					requireResumeReachesRuntime(t, e, id)

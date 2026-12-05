@@ -2079,7 +2079,9 @@ func (m *Manager) StateEntry(id string) *ownsandv1.SandboxStateEntry {
 }
 
 // PauseResumeFenceEntry reports the current record for a completed command.
-// A known sandbox with an uncertain live VM has no state to confirm.
+// A known sandbox with an uncertain live VM has no state to confirm. The same
+// holds while a confirmed snapshot pause waits for its record to be saved: the
+// saved RUNNING record is stale, and the paused revision is not visible yet.
 func (m *Manager) PauseResumeFenceEntry(id string) (*ownsandv1.SandboxStateEntry, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -2087,7 +2089,7 @@ func (m *Manager) PauseResumeFenceEntry(id string) (*ownsandv1.SandboxStateEntry
 	if sb == nil {
 		return nil, false
 	}
-	if sb.runtimeStateUncertain && sb.rec.Live() {
+	if (sb.runtimeStateUncertain || sb.snapshotPausedVM != nil) && sb.rec.Live() {
 		return nil, true
 	}
 	return sb.rec.Entry(m.epoch), true
