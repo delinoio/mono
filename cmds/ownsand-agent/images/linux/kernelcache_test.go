@@ -374,6 +374,39 @@ func TestColdCacheDownloadsAndPublishesOnce(t *testing.T) {
 	}
 }
 
+// A relative cache directory that starts with a hyphen is a directory name, not
+// an option of mkdir, mktemp or mv. The helper runs from the parent of the
+// cache so the path stays relative.
+func TestRelativeCachePathWithLeadingHyphen(t *testing.T) {
+	f := newFill(t)
+	parent := filepath.Dir(f.cache)
+	f.cache = filepath.Join(parent, "-kernel-cache")
+	body := f.body("good", goodBody)
+	run := func() (string, error) {
+		cmd := f.command(body)
+		cmd.Args[len(cmd.Args)-1] = "-kernel-cache"
+		cmd.Dir = parent
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	// The cold run creates the directory and publishes a verified archive.
+	if out, err := run(); err != nil {
+		t.Fatalf("cold fill: %v\n%s", err, out)
+	}
+	f.requirePublishedArchive(goodBody)
+	if got := f.callCount(); got != 1 {
+		t.Fatalf("downloader calls after the cold run = %d, want 1", got)
+	}
+	// The warm run reuses the archive without a download.
+	if out, err := run(); err != nil {
+		t.Fatalf("warm fill: %v\n%s", err, out)
+	}
+	f.requireArchive(goodBody)
+	if got := f.callCount(); got != 1 {
+		t.Fatalf("downloader calls after the warm run = %d, want 1", got)
+	}
+}
+
 func TestValidCachedArchiveIsReusedWithoutDownload(t *testing.T) {
 	f := newFill(t)
 	// A cache hit never rewrites the archive, so it keeps a restrictive mode.
