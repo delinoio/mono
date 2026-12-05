@@ -31,7 +31,7 @@ import {
   localizeDevSessionLimitError,
 } from "../forms.ts";
 import { useI18n } from "../i18n.ts";
-import { memberIdentity, useMembers } from "../members.ts";
+import { currentRoster, memberIdentity, useMembers } from "../members.ts";
 import { can, Permission } from "../roles.ts";
 import { useRouter } from "../router.tsx";
 
@@ -268,9 +268,19 @@ function OwnerActions() {
         confirmLabel={t("settings.transfer.title")}
         onConfirm={async () => {
           if (transferCandidate === undefined) return;
+          // The render that created this callback can be older than the
+          // roster in the cache. Check the target against the cache again.
+          const current = currentRoster(
+            queryClient,
+            roster.queryKey,
+          )?.members.find((m) => m.userId === transferCandidate.userId);
+          if (current === undefined || current.role === Role.OWNER) {
+            setTransferTarget(null);
+            return;
+          }
           await transfer.mutateAsync({
             organizationId,
-            userId: transferCandidate.userId,
+            userId: current.userId,
           });
         }}
       />

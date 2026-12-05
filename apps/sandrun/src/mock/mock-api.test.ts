@@ -861,6 +861,110 @@ test("ends a queue stream with not found before it delivers a queued update afte
   }
 });
 
+test("delivers exactly one terminal removal event for a removed member's queued request to a still valid queue stream", async () => {
+  const organizationId = MOCK_IDS.acme;
+  const removedUser = "mock-user-ada";
+  const requestId = "ada-queued-dev";
+  const transport = createMockTransport({
+    workFixtures: [
+      {
+        organizationId,
+        requests: [
+          {
+            requestId,
+            kind: WorkloadKind.DEV_SESSION,
+            state: RequestState.QUEUED,
+            ownerUserId: removedUser,
+          },
+        ],
+        devSessions: [
+          {
+            devSessionId: requestId,
+            ownerUserId: removedUser,
+            state: RequestState.QUEUED,
+          },
+        ],
+      },
+    ],
+  });
+  const members = createClient(MemberService, transport);
+  const sessions = createClient(DevSessionService, transport);
+  const work = createClient(WorkService, transport);
+
+  // The caller owns the organization, so its membership stays valid while the
+  // member that owns the queued request leaves.
+  const watch = new AbortController();
+  const stream = work
+    .watchQueue({ organizationId }, { signal: watch.signal })
+    [Symbol.asyncIterator]();
+  try {
+    const snapshotRequestIds: string[] = [];
+    for (;;) {
+      const { value, done } = await stream.next();
+      if (done) throw new Error("Expected a complete snapshot");
+      if (value.event.case === "snapshotComplete") break;
+      if (value.event.case === "request")
+        snapshotRequestIds.push(value.event.value.requestId);
+    }
+    expect(snapshotRequestIds).toContain(requestId);
+
+    await members.removeMember({ organizationId, userId: removedUser });
+    // The marker cancellation proves that the stream delivered nothing else
+    // between the removal event and itself, so a missing or a duplicate
+    // removal event fails the test.
+    const { request: marker } = await work.cancelRequest({
+      organizationId,
+      requestId: MOCK_IDS.queuedAgent,
+    });
+
+    const { request: removed } = await work.getRequest({
+      organizationId,
+      requestId,
+    });
+    expect(removed).toMatchObject({
+      requestId,
+      state: RequestState.CANCELED,
+      endReason: RequestEndReason.MEMBER_REMOVED,
+    });
+    expect(removed?.endedAt).toBeDefined();
+    const { devSession } = await sessions.getDevSession({
+      organizationId,
+      devSessionId: requestId,
+    });
+    expect(devSession).toMatchObject({
+      state: RequestState.CANCELED,
+      endReason: RequestEndReason.MEMBER_REMOVED,
+    });
+    expect(devSession?.endedAt).toEqual(removed?.endedAt);
+
+    const removal = await stream.next();
+    expect(removal).toMatchObject({
+      done: false,
+      value: {
+        event: {
+          case: "request",
+          value: {
+            requestId,
+            state: RequestState.CANCELED,
+            endReason: RequestEndReason.MEMBER_REMOVED,
+          },
+        },
+      },
+    });
+    if (removal.done || removal.value.event.case !== "request")
+      throw new Error("Expected the removal event");
+    expect(removal.value.event.value.endedAt).toBeDefined();
+    expect(removal.value.event.value).toEqual(removed);
+    await expect(stream.next()).resolves.toMatchObject({
+      done: false,
+      value: { event: { case: "request", value: marker } },
+    });
+  } finally {
+    watch.abort();
+    await stream.return?.();
+  }
+});
+
 const invalidInstallationState = {
   code: Code.InvalidArgument,
   rawMessage: "the installation state is not valid or has expired",
@@ -5206,6 +5310,48 @@ test.each(membershipTargetCalls)(
     ).toEqual(auditBefore);
   },
 );
+
+test("updateMemberRole audits only a real role change", async () => {
+  const transport = createMockTransport();
+  const members = createClient(MemberService, transport);
+  const audit = createClient(AuditService, transport);
+  const roleEvents = async () =>
+    (
+      await audit.listAuditEvents({ organizationId: MOCK_IDS.acme })
+    ).events.filter(
+      (event) => event.action === AuditAction.MEMBER_ROLE_CHANGED,
+    );
+  const before = (await roleEvents()).length;
+  const userId = "mock-user-lin";
+  const current = (
+    await members.listMembers({ organizationId: MOCK_IDS.acme })
+  ).members.find((member) => member.userId === userId);
+  expect(current?.role).toBe(Role.MEMBER);
+
+  // An unchanged role returns the member and writes no audit event.
+  const same = await members.updateMemberRole({
+    organizationId: MOCK_IDS.acme,
+    userId,
+    role: Role.MEMBER,
+  });
+  expect(same.member).toEqual(current);
+  expect(await roleEvents()).toHaveLength(before);
+
+  // A real change writes exactly one event, and a repeat writes none.
+  const promoted = await members.updateMemberRole({
+    organizationId: MOCK_IDS.acme,
+    userId,
+    role: Role.ADMIN,
+  });
+  expect(promoted.member?.role).toBe(Role.ADMIN);
+  expect(await roleEvents()).toHaveLength(before + 1);
+  await members.updateMemberRole({
+    organizationId: MOCK_IDS.acme,
+    userId,
+    role: Role.ADMIN,
+  });
+  expect(await roleEvents()).toHaveLength(before + 1);
+});
 
 test("authorizes the caller before it validates the membership target", async () => {
   // The mock user is only a member of Northwind.

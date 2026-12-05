@@ -63,6 +63,7 @@ import {
   AcceptInvitationResponseSchema,
   type ListInvitationsRequest,
   type ListMembersRequest,
+  type ListMembersResponse,
   MemberService,
   type RemoveMemberRequest,
   type RevokeInvitationRequest,
@@ -94,7 +95,11 @@ import {
   type WatchQueueResponseSchema,
   WorkService,
 } from "@delino/sandrun-protos/v1/work_pb";
-import { isCancelledError, QueryClient } from "@tanstack/react-query";
+import {
+  type InfiniteData,
+  isCancelledError,
+  QueryClient,
+} from "@tanstack/react-query";
 import { toast } from "delino-ui/toast";
 import { StrictMode } from "react";
 import { completeListFixture } from "../e2e/complete-list-fixture.ts";
@@ -285,6 +290,67 @@ async function refetch(queryClient: QueryClient) {
   await act(async () => {
     await queryClient.refetchQueries({ type: "active" });
   });
+}
+
+/**
+ * Changes the cached organization roster and clicks a confirmation in one
+ * synchronous step. React cannot commit the cache change before the click
+ * handler runs, so the dialog still renders the former roster while the query
+ * cache already holds the new one.
+ */
+type RosterChange =
+  "terminal error" | "absent target" | "owner target" | "no data";
+
+async function confirmAfterRosterChange(
+  queryClient: QueryClient,
+  change: RosterChange,
+  targetUserId: string,
+  confirm: HTMLElement,
+) {
+  const [query, ...others] = queryClient.getQueryCache().findAll({
+    predicate: (candidate) =>
+      (candidate.queryKey[1] as { methodName?: string } | undefined)
+        ?.methodName === "ListMembers",
+  });
+  if (!query || others.length > 0) {
+    throw new Error("expected exactly one cached roster");
+  }
+  await act(async () => {
+    switch (change) {
+      case "terminal error":
+        query.setState({
+          status: "error",
+          error: new ConnectError("access revoked", Code.PermissionDenied),
+        });
+        break;
+      case "no data":
+        query.setState({ status: "pending", data: undefined, error: null });
+        break;
+      case "absent target":
+      case "owner target":
+        queryClient.setQueryData<InfiniteData<ListMembersResponse>>(
+          query.queryKey,
+          (former) =>
+            former && {
+              ...former,
+              pages: former.pages.map((page) => ({
+                ...page,
+                members:
+                  change === "absent target"
+                    ? page.members.filter((m) => m.userId !== targetUserId)
+                    : page.members.map((m) =>
+                        m.userId === targetUserId
+                          ? { ...m, role: Role.OWNER }
+                          : m,
+                      ),
+              })),
+            },
+        );
+        break;
+    }
+    fireEvent.click(confirm);
+  });
+  await settle();
 }
 
 function failingTransport(
@@ -1148,6 +1214,28 @@ describe("member removal confirmation", () => {
     },
   );
 
+  test.each([
+    "terminal error",
+    "absent target",
+    "owner target",
+    "no data",
+  ] as const)(
+    "sends no removal when the cached roster has a %s before the click renders",
+    async (change) => {
+      const { queryClient, remove } = await openRemoval();
+      const dialog = screen.getByRole("alertdialog");
+      await confirmAfterRosterChange(
+        queryClient,
+        change,
+        target.userId,
+        within(dialog).getByRole("button", { name: "Remove member" }),
+      );
+      expect(remove).not.toHaveBeenCalled();
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      expect(remove).not.toHaveBeenCalled();
+    },
+  );
+
   test("waits for the selected member after a partial roster and a failed continuation", async () => {
     const { fixture, queryClient, remove } = await openRemoval();
     fixture.members = [];
@@ -1412,6 +1500,33 @@ describe("organization member pagination", () => {
     );
     expect(tokens(lists)).toEqual(["", "p2", "", "p2"]);
   });
+
+  test.each([
+    "terminal error",
+    "absent target",
+    "owner target",
+    "no data",
+  ] as const)(
+    "sends no ownership transfer when the cached roster has a %s before the click renders",
+    async (change) => {
+      const { transport, transfer } = await rosterFixture();
+      const client = renderConsole(`/orgs/${MOCK_IDS.acme}/settings`, {
+        transport,
+      });
+      await openTransfer();
+      await confirmAfterRosterChange(
+        client,
+        change,
+        laterMemberId,
+        within(transferConfirmation()!).getByRole("button", {
+          name: "Transfer ownership",
+        }),
+      );
+      expect(transfer).not.toHaveBeenCalled();
+      await waitFor(() => expect(transferConfirmation()).toBeNull());
+      expect(transfer).not.toHaveBeenCalled();
+    },
+  );
 
   test.each(["absent", "ineligible", "permission denied"] as const)(
     "requires a new ownership confirmation after the roster recovers from %s",
@@ -2432,6 +2547,86 @@ describe("OwnSand link", () => {
     ]);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(readLink.mock.calls.length).toBeGreaterThan(readsBeforeSubmit);
+  });
+
+  test("never keeps the OwnSand API key in the mutation cache", async () => {
+    const mock = createMockTransport();
+    const rejected = "osk_synthetic_rejected_value";
+    const retried = "osk_synthetic_retried_value";
+    const accepted = "osk_synthetic_accepted_value";
+    const received: string[] = [];
+    const linkTransport = createRouterTransport((router) => {
+      router.service(OwnSandLinkService, {
+        getOwnSandLink: () => ({
+          link: {
+            organizationId: MOCK_IDS.acme,
+            ownsandLinkId: MOCK_IDS.ownsandAcmeLink,
+            ownsandOrganizationId: MOCK_IDS.ownsandAcme,
+            state: OwnSandLinkState.ACTIVE,
+            credentialSet: true,
+            createTime: { seconds: 1_700_000_000n, nanos: 0 },
+          },
+        }),
+        setOwnSandLink(request) {
+          received.push(request.ownsandApiKey);
+          if (request.ownsandApiKey === rejected) {
+            throw new ConnectError("Key rejected", Code.PermissionDenied);
+          }
+          return {};
+        },
+      });
+    });
+    const queryClient = renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, {
+      transport: {
+        ...mock,
+        unary(method, ...args) {
+          return method.parent === OwnSandLinkService
+            ? linkTransport.unary(method, ...args)
+            : mock.unary(method, ...args);
+        },
+      },
+    });
+    // A mutation keeps its variables after it settles, so serialize every
+    // cached mutation and look for the synthetic values.
+    const expectKeysAbsent = () => {
+      const cached = JSON.stringify(
+        queryClient
+          .getMutationCache()
+          .getAll()
+          .map(({ options, state }) => ({
+            key: options.mutationKey,
+            variables: state.variables,
+            context: state.context,
+            data: state.data,
+            error: state.error?.message,
+          })),
+        (_, value: unknown) =>
+          typeof value === "bigint" ? value.toString() : value,
+      );
+      for (const key of [rejected, retried, accepted]) {
+        expect(cached).not.toContain(key);
+      }
+    };
+
+    const first = await openReplacement(rejected);
+    await click(first.submit);
+    // The rejection is shown and the dialog stays open for a retry.
+    expect(await within(first.dialog).findByRole("alert")).toBeTruthy();
+    expect(received).toEqual([rejected]);
+    expect(first.input.value).toBe("");
+    expectKeysAbsent();
+
+    await type(first.input, retried);
+    await click(first.submit);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(received).toEqual([rejected, retried]);
+    expectKeysAbsent();
+
+    const second = await openReplacement(accepted);
+    await click(second.submit);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(received).toEqual([rejected, retried, accepted]);
+    expectKeysAbsent();
   });
 
   test("removing the link needs a confirmation", async () => {

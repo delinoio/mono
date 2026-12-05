@@ -1576,6 +1576,7 @@ func TestFollowDefaultWithdrawsObsoleteUpdate(t *testing.T) {
 			})
 			if tc.reconnect {
 				agent.Close()
+				testenv.Eventually(t, "original channel removed from the hub", func() bool { return env.App.Service.Hub.Get(dev.ID) == nil })
 			}
 			if tc.legacyOffer {
 				if _, err := env.DB.Pool.Exec(ctx, "UPDATE devices SET update_offer_id = NULL WHERE device_id = $1", dev.ID); err != nil {
@@ -1584,17 +1585,49 @@ func TestFollowDefaultWithdrawsObsoleteUpdate(t *testing.T) {
 			}
 			setPolicy(follow, "")
 			if tc.reconnect {
+				// Process the FOLLOW_DEFAULT event while the device is offline.
+				// A pending event could otherwise deliver to the replacement
+				// channel and send the withdrawal that the reconnect trigger
+				// under test has to send: the startup evaluation of the stored
+				// offer, or the heartbeat evaluation of the legacy offer.
+				followEvent, err := events.LatestID(ctx, env.DB.Pool)
+				if err != nil {
+					t.Fatal(err)
+				}
+				testenv.Eventually(t, "FOLLOW_DEFAULT event processed while the device is offline", func() bool {
+					cursor, ok := env.App.Control.ProcessedCursor()
+					return ok && cursor >= followEvent
+				})
 				agent = env.NewFakeAgent(dev)
 				agent.Connect()
 			}
+			isWithdraw := func(e *ownsandv1.AgentEnvelope) bool { return e.GetCommand().GetWithdrawAgentUpdate() != nil }
+			// The agent sends no heartbeat before the withdrawal in the
+			// stored-offer reconnect case, so the startup evaluation of the
+			// reconciled channel has to send it.
+			heartbeatSeq := uint64(1)
 			if tc.legacyOffer {
+				// The channel handler runs the envelopes of a channel in order,
+				// so the acknowledgement of this heartbeat shows that the startup
+				// evaluation returned. The recorded offer is missing, so it sends
+				// nothing. Only the state-reporting heartbeat below can produce
+				// the withdrawal.
+				agent.Heartbeat(heartbeatSeq)
+				agent.WaitFor("barrier heartbeat ack", func(e *ownsandv1.AgentEnvelope) bool {
+					return e.GetHeartbeatAck().GetSequence() == heartbeatSeq
+				})
+				for _, cmd := range agent.Commands() {
+					if cmd.GetWithdrawAgentUpdate() != nil {
+						t.Fatal("received a withdrawal before the state-reporting heartbeat")
+					}
+				}
+				heartbeatSeq++
 				agent.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Heartbeat{Heartbeat: &ownsandv1.Heartbeat{
-					Sequence: 1, UpdateState: ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_PENDING_IDLE, UpdateTargetVersion: "0.8.0",
+					Sequence: heartbeatSeq, UpdateState: ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_PENDING_IDLE, UpdateTargetVersion: "0.8.0",
 				}}})
+				heartbeatSeq++
 			}
-			agent.WaitFor("withdrawal", func(e *ownsandv1.AgentEnvelope) bool {
-				return e.GetCommand().GetWithdrawAgentUpdate() != nil
-			})
+			agent.WaitFor("withdrawal", isWithdraw)
 			eventuallyChannel(t, "successful withdrawal clears the recorded offer", func(ctx context.Context) (bool, error) {
 				var cleared bool
 				err := env.DB.Pool.QueryRow(ctx, "SELECT update_offer_id IS NULL FROM devices WHERE device_id = $1", dev.ID).Scan(&cleared)
@@ -1602,9 +1635,9 @@ func TestFollowDefaultWithdrawsObsoleteUpdate(t *testing.T) {
 			})
 
 			agent.SendStateReport()
-			agent.Heartbeat(2)
+			agent.Heartbeat(heartbeatSeq)
 			agent.WaitFor("heartbeat ack", func(e *ownsandv1.AgentEnvelope) bool {
-				return e.GetHeartbeatAck().GetSequence() == 2
+				return e.GetHeartbeatAck().GetSequence() == heartbeatSeq
 			})
 			var updates, withdrawals int
 			for _, cmd := range agent.Commands() {

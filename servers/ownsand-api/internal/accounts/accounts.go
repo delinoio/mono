@@ -54,7 +54,9 @@ type TokenConfig struct {
 	// Resource and Scope default to Resource and ScopeReportUsage.
 	Resource string
 	Scope    string
-	// HTTPClient defaults to a client with a 30-second timeout.
+	// HTTPClient defaults to a client with a 30-second timeout that follows
+	// only redirects to the origin of Endpoint. A client that the caller
+	// supplies keeps its own redirect policy.
 	HTTPClient *http.Client
 	// Now defaults to time.Now.
 	Now func() time.Time
@@ -108,12 +110,70 @@ func NewTokenSource(cfg TokenConfig) *TokenSource {
 		cfg.Scope = ScopeReportUsage
 	}
 	if cfg.HTTPClient == nil {
-		cfg.HTTPClient = &http.Client{Timeout: 30 * time.Second}
+		cfg.HTTPClient = newDefaultHTTPClient()
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
 	return &TokenSource{cfg: cfg}
+}
+
+// defaultRequestTimeout is the timeout of the HTTP client that the package
+// creates when the caller supplies none.
+const defaultRequestTimeout = 30 * time.Second
+
+// errCrossOriginRedirect is the error of a redirect to another origin. The
+// caller sees it wrapped in the *url.Error of net/http, which names the
+// redirect target without its password; the error holds no credential.
+var errCrossOriginRedirect = errors.New("redirect to a different origin refused")
+
+// newDefaultHTTPClient returns the client that NewTokenSource and
+// NewUsageClient use when the caller supplies none. Both clients send
+// credentials (the client secret and the access token) to one configured
+// origin, so the client refuses a redirect to another origin instead of
+// forwarding the request. Go already drops the Authorization header on a
+// redirect to another host or port, but it keeps the header on a redirect to
+// a subdomain of the host and repeats the request body of a 307 or 308
+// redirect.
+func newDefaultHTTPClient() *http.Client {
+	return &http.Client{Timeout: defaultRequestTimeout, CheckRedirect: sameOriginRedirect}
+}
+
+// sameOriginRedirect allows a redirect only when its URL has the scheme,
+// host and port of the first request of the chain, which is the request to
+// the configured origin. It keeps the limit of 10 redirects of the default
+// policy.
+func sameOriginRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	if len(via) == 0 || !sameOrigin(via[0].URL, req.URL) {
+		return errCrossOriginRedirect
+	}
+	return nil
+}
+
+// sameOrigin reports whether a and b have the same scheme, host name and
+// effective port.
+func sameOrigin(a, b *url.URL) bool {
+	return strings.EqualFold(a.Scheme, b.Scheme) &&
+		strings.EqualFold(a.Hostname(), b.Hostname()) &&
+		effectivePort(a) == effectivePort(b)
+}
+
+// effectivePort returns the explicit port of u, or the default port of its
+// scheme.
+func effectivePort(u *url.URL) string {
+	if port := u.Port(); port != "" {
+		return port
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		return "443"
+	case "http":
+		return "80"
+	}
+	return ""
 }
 
 // TokenError is a failed token request. It never contains the client
@@ -340,10 +400,10 @@ func (c *usageClient) LinkOrganization(ctx context.Context, req *connect.Request
 
 // NewUsageClient returns a UsageService client for the API origin that
 // authenticates with tokens. A nil httpClient selects a client with a
-// 30-second timeout.
+// 30-second timeout that follows only redirects to origin.
 func NewUsageClient(httpClient *http.Client, origin string, tokens *TokenSource) accountsv1connect.UsageServiceClient {
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 30 * time.Second}
+		httpClient = newDefaultHTTPClient()
 	}
 	origin = strings.TrimSuffix(origin, "/")
 	auth := connect.WithInterceptors(bearerInterceptor{tokens: tokens})

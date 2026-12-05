@@ -666,3 +666,32 @@ func TestLockLiveChannelStillSerializes(t *testing.T) {
 	}
 	u()
 }
+
+// TestOnRegisterReportsEveryRegistrationUntilRemoved checks that a register
+// listener sees each channel in generation order, replacements included, and
+// stops seeing channels after its removal.
+func TestOnRegisterReportsEveryRegistrationUntilRemoved(t *testing.T) {
+	h := New()
+	var seen []*Conn
+	remove := h.OnRegister(func(c *Conn) { seen = append(seen, c) })
+
+	first := h.Register(context.Background(), "device", "org")
+	other := h.Register(context.Background(), "other-device", "org")
+	second := h.Register(context.Background(), "device", "org")
+	if len(seen) != 3 || seen[0] != first || seen[1] != other || seen[2] != second {
+		t.Fatalf("listener saw %v, want the first, other and second channels in order", seen)
+	}
+	if seen[0].Generation >= seen[2].Generation {
+		t.Fatalf("generations %d and %d are not in registration order", seen[0].Generation, seen[2].Generation)
+	}
+	if h.Get("device") != second {
+		t.Fatal("the replacement is not current when the listener ran")
+	}
+
+	remove()
+	remove()
+	h.Register(context.Background(), "device", "org")
+	if len(seen) != 3 {
+		t.Fatalf("listener saw %d channels after its removal, want 3", len(seen))
+	}
+}

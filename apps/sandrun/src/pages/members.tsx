@@ -45,7 +45,12 @@ import {
 import { formatTime, labels } from "../format.ts";
 import { type MessageKey, type Translate, useI18n } from "../i18n.ts";
 import { invitationLink } from "../invitation.ts";
-import { displayName, memberIdentity, useMembers } from "../members.ts";
+import {
+  currentRoster,
+  displayName,
+  memberIdentity,
+  useMembers,
+} from "../members.ts";
 import { can, canManageMember, Permission } from "../roles.ts";
 import { useRouter } from "../router.tsx";
 
@@ -233,9 +238,19 @@ export function MembersPage() {
         confirmDisabled={selectedMember === undefined}
         onConfirm={async () => {
           if (!selectedMember || removalInvalid) return;
+          // The render that created this callback can be older than the
+          // roster in the cache. Check the target against the cache again.
+          const cached = currentRoster(queryClient, roster.queryKey);
+          const current = cached?.members.find(
+            (member) => member.userId === selectedMember.userId,
+          );
+          if (!current || !canManageMember(role, userId, current)) {
+            setRemovingUserId(undefined);
+            return;
+          }
           await removeMember.mutateAsync({
             organizationId,
-            userId: selectedMember.userId,
+            userId: current.userId,
           });
           await Promise.all([
             resetOrganizationInfiniteList(

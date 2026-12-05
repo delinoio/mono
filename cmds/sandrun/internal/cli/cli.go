@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -207,9 +208,36 @@ func (a *app) registerGlobals(fs *flag.FlagSet) {
 	fs.StringVar(&a.g.apiURL, "api-url", a.g.apiURL, "API origin (env "+EnvAPIURL+")")
 	fs.StringVar(&a.g.org, "org", a.g.org, "organization ID (env "+EnvOrganization+"; default: the organization of 'sandrun org use')")
 	fs.StringVar(&a.g.output, "output", a.g.output, "output format: text or json")
-	fs.BoolVar(&a.g.noColor, "no-color", a.g.noColor, "disable ANSI color (env "+EnvNoColor+")")
+	fs.Var(&noColorFlag{target: &a.g.noColor}, "no-color", "disable ANSI color (env "+EnvNoColor+")")
 	fs.BoolVar(&a.g.verbose, "verbose", a.g.verbose, "write structured debug logs to standard error")
 }
+
+// noColorFlag is the boolean value of --no-color. Unlike the flag package's
+// own boolean value, it keeps the last good value when a parse fails: the
+// standard value stores false even for an invalid input such as
+// "--no-color=invalid", which would turn the color of the usage error back on.
+type noColorFlag struct {
+	target *bool
+}
+
+func (f *noColorFlag) Set(s string) error {
+	v, err := strconv.ParseBool(s)
+	if err != nil {
+		return errors.New("parse error")
+	}
+	*f.target = v
+	return nil
+}
+
+func (f *noColorFlag) String() string {
+	if f == nil || f.target == nil {
+		return "false"
+	}
+	return strconv.FormatBool(*f.target)
+}
+
+// IsBoolFlag lets "--no-color" stand alone, like a standard boolean flag.
+func (f *noColorFlag) IsBoolFlag() bool { return true }
 
 func (a *app) newFlags(name string) *flag.FlagSet {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
@@ -276,7 +304,7 @@ func (a *app) parseUntil(fs *flag.FlagSet, args []string, stopAfter int) ([]stri
 	}
 	if helpRequested {
 		if len(positional) > 0 {
-			return nil, false, usageErr("usage: sandrun %s [flags]", fs.Name())
+			return nil, false, usageErr("usage: %s", commandUsage(fs.Name(), nil))
 		}
 		if err := a.printFlags(fs); err != nil {
 			return nil, false, err
@@ -331,7 +359,7 @@ func (a *app) printFlags(fs *flag.FlagSet) error {
 	// PrintDefaults has no error return. Capture the first write error
 	// across the header and flag list.
 	w := &stickyWriter{w: a.env.Stdout}
-	fmt.Fprintf(w, "Usage: sandrun %s [flags]\n\n", fs.Name())
+	fmt.Fprintf(w, "Usage: %s\n\n", commandUsage(fs.Name(), nil))
 	if fs.Name() == "github install-url" {
 		fmt.Fprintf(w, "%s\n\n", githubInstallBrowserSignIn)
 	}
@@ -578,6 +606,53 @@ func (a *app) saveSettings(s settings) error {
 		Sync:                true,
 		ReplaceRetryTimeout: settingsReplaceRetryTimeout,
 	})
+}
+
+// updateSettings runs one read-modify-write of config.json under the store
+// lock, so that concurrent commands of the same configuration directory,
+// such as 'sandrun org use' and a leave or delete cleanup, cannot overwrite
+// each other. update receives the current settings (empty when the file is
+// missing or not valid JSON, which a write replaces) and reports whether to
+// save the changed settings.
+func (a *app) updateSettings(update func(*settings) bool) error {
+	st, err := a.store()
+	if err != nil {
+		return err
+	}
+	return st.WithLock(func() error {
+		s, err := a.loadSettings()
+		if err != nil {
+			s = settings{}
+		}
+		if !update(&s) {
+			return nil
+		}
+		return a.saveSettings(s)
+	})
+}
+
+// clearSavedOrganization removes the saved organization of 'sandrun org use'
+// when it is org, compared as UUID text without regard to letter case, as
+// 'sandrun org list' does. A different saved organization stays. It runs
+// after a confirmed leave or deletion of org and reports a failure, which the
+// caller treats as a warning because the operation itself succeeded.
+func (a *app) clearSavedOrganization(org string) error {
+	return a.updateSettings(func(s *settings) bool {
+		if s.OrganizationID == "" || !strings.EqualFold(s.OrganizationID, org) {
+			return false
+		}
+		s.OrganizationID = ""
+		return true
+	})
+}
+
+// forgetOrganization clears the saved selection of org after a successful
+// leave or deletion. A cleanup failure only warns: the server already applied
+// the operation, so a failing exit status would make scripts repeat it.
+func (a *app) forgetOrganization(org string) {
+	if err := a.clearSavedOrganization(org); err != nil {
+		fmt.Fprintf(a.env.Stderr, "Warning: could not clear the saved organization %s: %v\n", org, err)
+	}
 }
 
 // orgID returns the organization of --org, SANDRUN_ORG or 'sandrun org use'.

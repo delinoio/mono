@@ -72,7 +72,7 @@ func TestImportResultWaitsForInFlightDeviceRemoval(t *testing.T) {
 	}
 
 	sendImportResult(agentB, cmdID)
-	waitForBlockedFixtureQuery(t, env, "SELECT state FROM devices WHERE device_id = $1 FOR SHARE", tx.Conn().PgConn().PID())
+	waitForBlockedFixtureQuery(t, env, reportDeviceLock, tx.Conn().PgConn().PID())
 	finishFixtureLock(t, "commit", tx.Commit)
 	testenv.Eventually(t, "import result skipped for the removed device", func() bool {
 		return importResultEventLogged(env, "snapshot_import_result_device_removed", cmdID, "")
@@ -134,7 +134,7 @@ func TestImportResultOnOpenChannelAfterRemovalCommitRegistersNoCopy(t *testing.T
 	// blocked query before letting it read the committed device state.
 	tx := holdFixtureLock(t, env.DB.Pool, "SELECT 1 FROM devices WHERE device_id = $1 FOR UPDATE", devB.ID)
 	sendImportResult(agentB, cmdID)
-	waitForBlockedFixtureQuery(t, env, "SELECT state FROM devices WHERE device_id = $1 FOR SHARE", tx.Conn().PgConn().PID())
+	waitForBlockedFixtureQuery(t, env, reportDeviceLock, tx.Conn().PgConn().PID())
 	finishFixtureLock(t, "roll back", tx.Rollback)
 	testenv.Eventually(t, "import result skipped for the removed device", func() bool {
 		return importResultEventLogged(env, "snapshot_import_result_device_removed", cmdID, "")

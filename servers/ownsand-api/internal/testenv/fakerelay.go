@@ -39,6 +39,10 @@ type FakeRelay struct {
 	window int64
 	// OnRequest serves the first request frame of a stream.
 	OnRequest func(s *RelayStream, f *ownsandv1.DataFrame)
+	// afterReceive is a test seam that read calls once for each received
+	// response, after the receive returns and before the pause check and the
+	// frame admission. It is nil outside the tests of this package.
+	afterReceive func()
 
 	mu         sync.Mutex
 	paused     chan struct{}
@@ -115,6 +119,17 @@ func (r *FakeRelay) Closed() <-chan struct{} { return r.closed }
 
 // PauseReads stops the fake agent from starting new reads or recording the
 // result of a read already in progress.
+//
+// A receive that already returned its frame before PauseReads took r.mu is
+// the only read that PauseReads cannot stop: that frame is already out of the
+// connection, so the fake agent has read it. The pause check and the frame
+// admission share one critical section, so PauseReads is atomic with the
+// admission. A frame that the fake agent receives, or whose admission starts,
+// after PauseReads returns stays unrecorded: it is not in Frames, does not
+// wake a WaitFrame waiter, and does not reach OnRequest, until ResumeReads
+// lets the read loop admit it. ResumeReads then delivers the buffered frame
+// once, before the loop reads the next frame, so frames keep their order.
+//
 // The control plane's writer then blocks once the HTTP/2 flow control window
 // of the stream is full. Sending is not affected. ResumeReads undoes it.
 func (r *FakeRelay) PauseReads() {
@@ -145,8 +160,31 @@ func (r *FakeRelay) waitResumed() {
 	}
 }
 
+// admit records a received frame like observe when reads are not paused. When
+// they are paused, it records nothing and returns the gate that ResumeReads
+// closes, so the caller waits on it and calls admit again. The pause check and
+// the recording share one hold of r.mu, so a PauseReads call cannot take effect
+// between them.
+func (r *FakeRelay) admit(f *ownsandv1.DataFrame) (gate <-chan struct{}, s *RelayStream, opened, first bool, ch chan struct{}) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.paused != nil {
+		return r.paused, nil, false, false, nil
+	}
+	s, opened, first, ch = r.observeLocked(f)
+	return nil, s, opened, first, ch
+}
+
 // observe records one received frame and updates the per-stream bookkeeping.
-// It returns the stream that the frame belongs to (nil when it is unknown or
+// It does not check the pause gate; read goes through admit.
+func (r *FakeRelay) observe(f *ownsandv1.DataFrame) (s *RelayStream, opened, first bool, ch chan struct{}) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.observeLocked(f)
+}
+
+// observeLocked records one received frame and updates the per-stream
+// bookkeeping. The caller holds r.mu. It returns the stream that the frame belongs to (nil when it is unknown or
 // retired), whether the frame opened the stream, whether it is the first
 // request frame of an active stream, and the channel that the caller closes to
 // wake the waiters of WaitFrame.
@@ -155,9 +193,7 @@ func (r *FakeRelay) waitResumed() {
 // which removes a stream when it finishes it. The fake then drops the stream
 // and its first-request bookkeeping, so a request frame that arrives later
 // does not reach OnRequest. The frame itself stays in the history.
-func (r *FakeRelay) observe(f *ownsandv1.DataFrame) (s *RelayStream, opened, first bool, ch chan struct{}) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+func (r *FakeRelay) observeLocked(f *ownsandv1.DataFrame) (s *RelayStream, opened, first bool, ch chan struct{}) {
 	r.frames = append(r.frames, f)
 	ch = r.changed
 	r.changed = make(chan struct{})
@@ -190,9 +226,23 @@ func (r *FakeRelay) read(receive func() (*ownsandv1.ConnectResponse, error)) {
 			r.mu.Unlock()
 			return
 		}
-		r.waitResumed()
+		if r.afterReceive != nil {
+			r.afterReceive()
+		}
 		f := resp.GetFrame()
-		s, opened, first, ch := r.observe(f)
+		var (
+			s             *RelayStream
+			opened, first bool
+			ch            chan struct{}
+		)
+		for {
+			var gate <-chan struct{}
+			gate, s, opened, first, ch = r.admit(f)
+			if gate == nil {
+				break
+			}
+			<-gate
+		}
 		close(ch)
 		switch {
 		case opened && r.window > 0:

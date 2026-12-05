@@ -4,8 +4,8 @@
 // provider, the Go runtime metrics, a Prometheus exposition handler for the
 // internal metrics listener and a structured logger. When the standard
 // OpenTelemetry environment variables configure an OTLP endpoint, it also
-// exports metrics and log records over OTLP/HTTP (for example to Grafana
-// Cloud). Without an OTLP endpoint, nothing leaves the process.
+// exports metrics and log records over OTLP/HTTP (for example to self-hosted
+// Grafana). Without an OTLP endpoint, nothing leaves the process.
 //
 // The rule that metrics, logs and traces use the OpenTelemetry SDK is in
 // docs/repository-defaults.md (Repository-Wide Rules).

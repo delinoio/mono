@@ -297,6 +297,10 @@ type Hub struct {
 	// listeners run when a channel closes (for example to end the relay
 	// connections and grants bound to it).
 	closeListeners []func(*Conn)
+	// registerListeners run when a channel registers; see OnRegister. The
+	// map key is the removal handle of the listener.
+	registerListeners map[uint64]func(*Conn)
+	nextListener      uint64
 	// QueueFullWait is the bounded wait of Send on a full outbound queue
 	// for channels registered later; tests shorten it. Set it before the
 	// first Register.
@@ -356,6 +360,32 @@ func (h *Hub) OnClose(fn func(*Conn)) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.closeListeners = append(h.closeListeners, fn)
+}
+
+// OnRegister adds a listener that runs for every channel the hub registers
+// from now on and returns the function that removes it. A test uses it to tie
+// a connection to the channel that the hub registered for it. Production code
+// does not read it.
+//
+// The listener runs synchronously inside the registration, after the channel
+// is current and before the server handles anything from the channel, and with
+// the device's fence held (RegisterAdmitted also holds the lock of its admit
+// callback). Registrations of one device therefore reach it in generation
+// order. It must return quickly and must not call into the hub or the lease.
+func (h *Hub) OnRegister(fn func(*Conn)) (remove func()) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.registerListeners == nil {
+		h.registerListeners = map[uint64]func(*Conn){}
+	}
+	h.nextListener++
+	id := h.nextListener
+	h.registerListeners[id] = fn
+	return func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		delete(h.registerListeners, id)
+	}
 }
 
 // Register adds a new current channel for the device. It closes the
@@ -425,9 +455,16 @@ func (h *Hub) register(parent context.Context, deviceID, orgID string) (*Conn, e
 	c.Generation = h.gen
 	old := h.conns[deviceID]
 	h.conns[deviceID] = c
+	listeners := make([]func(*Conn), 0, len(h.registerListeners))
+	for _, fn := range h.registerListeners {
+		listeners = append(listeners, fn)
+	}
 	h.mu.Unlock()
 	if old != nil {
 		old.Close(errors.New("replaced by a newer agent channel"))
+	}
+	for _, fn := range listeners {
+		fn(c)
 	}
 	return c, nil
 }

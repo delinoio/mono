@@ -529,7 +529,7 @@
   "integrations.ownSand.dialog.orgLabel": "OwnSand 조직 ID",
   "integrations.ownSand.dialog.keyLabel": "OwnSand API 키",
   "integrations.ownSand.removeDialog.title": "OwnSand 연결을 해제하시겠습니까?",
-  "integrations.ownSand.removeDialog.description": "SandRun은 작업 배정을 중단하고, 대기열의 모든 요청을 ‘취소됨’ 상태로 종료하고, 이 조직의 모든 러너를 삭제한 다음, 저장된 API 키를 삭제합니다.",
+  "integrations.ownSand.removeDialog.description": "링크를 제거하면 이 조직의 대기 중, 시작 중, 실행 중인 모든 요청이 러너가 없는 요청을 포함하여 종료됩니다. SandRun은 또한 작업 배정을 중단하고, 이 조직의 모든 러너를 삭제하고, 저장된 API 키를 삭제합니다.",
   "common.save": "저장",
   "integrations.github.connect": "GitHub 연결",
   "integrations.github.description": "SandRun은 {label} 레이블로 러너 프로필을 지정한 GitHub Actions 작업을 위해 조직 수준의 러너를 등록합니다. GitHub 조직에 SandRun GitHub 앱을 설치하면 GitHub에서 이 콘솔로 돌아옵니다.",

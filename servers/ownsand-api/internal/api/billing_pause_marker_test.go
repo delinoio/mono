@@ -940,6 +940,9 @@ func TestCallerPauseRejectsUnresolvedBillingResume(t *testing.T) {
 			} else {
 				enforceBilling(t, f.env)
 				assertUnresolved(f.env.User(f.org.Owner))
+				// The send only enqueues the fence. The acknowledgement
+				// orders after it, so the history below is complete.
+				waitStreamDrained(t, f.agent, 572, "heartbeat after the legacy billing pass")
 				for _, cmd := range f.agent.Commands() {
 					if cmd.GetFenceResume() != nil {
 						t.Fatal("the API sent a fence to a legacy agent")

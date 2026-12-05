@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -97,9 +98,45 @@ func TestAcceptanceDeadlineStartsAtSendCompletion(t *testing.T) {
 // it can size the frame and update the stream.
 type gatedReceiptClock struct {
 	*stepClock
-	armed    atomic.Bool
-	observed chan struct{}
-	release  chan struct{}
+	armed       atomic.Bool
+	observed    chan struct{}
+	release     chan struct{}
+	releaseOnce sync.Once
+}
+
+// receiptObservationWait bounds the wait for the fixture's wall read. It is
+// local to the fixture, so a missing read fails with a diagnostic at once and
+// not when the package watchdog fires. The gated tests run in a synctest
+// bubble, where this wait is fake time.
+const receiptObservationWait = 5 * time.Second
+
+// open releases the reader held in Now. It is safe to call more than once, so
+// a test body and its cleanup can both call it.
+func (c *gatedReceiptClock) open() { c.releaseOnce.Do(func() { close(c.release) }) }
+
+// awaitObserved waits for the reader to enter the gated wall read. If the
+// read does not happen within within, it reports a diagnostic with Fatalf and
+// returns false.
+func (c *gatedReceiptClock) awaitObserved(t fatalfer, within time.Duration) bool {
+	t.Helper()
+	timer := time.NewTimer(within)
+	defer timer.Stop()
+	select {
+	case <-c.observed:
+		return true
+	case <-timer.C:
+		t.Fatalf("the reader did not read the wall clock within %v; the gated receipt was never observed", within)
+		return false
+	}
+}
+
+// stopGatedConn is the cleanup of a test that gates the reader. It opens the
+// gate first: a reader that is still held in Now cannot finish otherwise, so
+// closing the connection and joining Run would wait for it indefinitely.
+func stopGatedConn(c *Conn, clock *gatedReceiptClock, done <-chan error) {
+	clock.open()
+	c.Close(ErrConnClosed)
+	<-done
 }
 
 func (c *gatedReceiptClock) Now() time.Time {
@@ -288,20 +325,19 @@ func TestAcceptanceDeadlineWhileReceiptBookkeepingWaits(t *testing.T) {
 						return nil, c.Err()
 					}
 				}, func(*ownsandv1.DataFrame) error { return nil })
-				defer func() {
-					c.Close(ErrConnClosed)
-					<-done
-				}()
+				defer stopGatedConn(c, clock, done)
 				clock.advance(tc.receiveAt)
 				wantWall := clock.stepClock.Now()
 				clock.armed.Store(true)
 				in <- f
-				<-clock.observed
+				if !clock.awaitObserved(t, receiptObservationWait) {
+					return
+				}
 				clock.advance(31*time.Second - clock.Elapsed())
 				if got := s.AcceptanceExpired(); got != tc.expired {
 					t.Errorf("pending receipt: AcceptanceExpired = %t, want %t", got, tc.expired)
 				}
-				close(clock.release)
+				clock.open()
 				synctest.Wait()
 				if got := s.AcceptanceExpired(); got != tc.expired {
 					t.Errorf("processed receipt: AcceptanceExpired = %t, want %t", got, tc.expired)
@@ -401,6 +437,8 @@ func TestAcceptanceLargeFrameExtensionSurvivesSourceClose(t *testing.T) {
 					Event: &ownsandv1.ExecEvent_Stdout{Stdout: &ownsandv1.ExecOutput{Data: make([]byte, LargeFrameBytes)}},
 				})
 				writeAcceptanceRequest(t, waiting, func(*ownsandv1.DataFrame) error { return nil })
+				// A failed assertion must not leave the held reader behind.
+				defer clock.open()
 				clock.advance(20 * time.Second)
 				wantWall := clock.stepClock.Now()
 				if tc.closeBeforeRx {
@@ -411,11 +449,13 @@ func TestAcceptanceLargeFrameExtensionSurvivesSourceClose(t *testing.T) {
 				dispatched := make(chan error, 1)
 				go func() { dispatched <- c.dispatch(large) }()
 				if !tc.closeBeforeRx {
-					<-clock.observed
+					if !clock.awaitObserved(t, receiptObservationWait) {
+						return
+					}
 					// The reader sampled the receipt; close the stream before
 					// it runs the stream bookkeeping.
 					source.Close(false)
-					close(clock.release)
+					clock.open()
 				}
 				if err := <-dispatched; err != nil {
 					t.Fatal(err)
@@ -439,4 +479,76 @@ func TestAcceptanceLargeFrameExtensionSurvivesSourceClose(t *testing.T) {
 			})
 		})
 	}
+}
+
+// TestGatedReceiptClockMissingObservationFailsLocally is the missing-signal
+// control: when the reader never reads the wall clock, awaitObserved reports a
+// diagnostic after the fixture-local deadline, in fake time, and not after the
+// package timeout.
+func TestGatedReceiptClockMissingObservationFailsLocally(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		clock := &gatedReceiptClock{
+			stepClock: newStepClock(),
+			observed:  make(chan struct{}),
+			release:   make(chan struct{}),
+		}
+		rec := &recordingFatalfer{}
+		start := time.Now()
+		if clock.awaitObserved(rec, receiptObservationWait) {
+			t.Fatal("awaitObserved reported an observation that never happened")
+		}
+		if got := time.Since(start); got != receiptObservationWait {
+			t.Errorf("the missing observation was reported after %v, want %v", got, receiptObservationWait)
+		}
+		if len(rec.messages) != 1 || !strings.Contains(rec.messages[0], "never observed") {
+			t.Errorf("diagnostics = %q, want one missing-observation diagnostic", rec.messages)
+		}
+
+		// A present observation is reported at once.
+		clock.armed.Store(true)
+		go clock.Now()
+		if !clock.awaitObserved(rec, receiptObservationWait) {
+			t.Error("awaitObserved missed an observation")
+		}
+		clock.open()
+		clock.open() // The gate opens at most once.
+	})
+}
+
+// TestGatedReceiptCleanupReleasesHeldReader covers a test that fails while
+// the reader is held in the gated wall read. The cleanup opens the gate and
+// joins Run, so no worker outlives the test; without the release the join
+// never completes and the bubble ends in a deadlock.
+func TestGatedReceiptCleanupReleasesHeldReader(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		clock := &gatedReceiptClock{
+			stepClock: newStepClock(),
+			observed:  make(chan struct{}),
+			release:   make(chan struct{}),
+		}
+		limits := testLimits
+		limits.Keepalive = time.Minute
+		limits.IdleTimeout = 2 * time.Minute
+		c := NewConnWithClock(t.Context(), "device", 1, limits, clock)
+		s := openStream(t, c)
+		in := make(chan *ownsandv1.DataFrame, 1)
+		done := runConn(c, func() (*ownsandv1.DataFrame, error) {
+			select {
+			case f := <-in:
+				return f, nil
+			case <-c.Done():
+				return nil, c.Err()
+			}
+		}, func(*ownsandv1.DataFrame) error { return nil })
+		clock.armed.Store(true)
+		in <- acceptedFrame(s)
+		if !clock.awaitObserved(t, receiptObservationWait) {
+			return
+		}
+		// The assertion of a real test would fail here. The cleanup must
+		// release the held reader and join the worker.
+		stopGatedConn(c, clock, done)
+	})
 }
