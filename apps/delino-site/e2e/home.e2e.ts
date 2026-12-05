@@ -224,6 +224,9 @@ describe("languages", () => {
     });
     const english = screen.getByRole("link", "English", { exact: true });
 
+    // The dev server renders the page after `app.open` returns, so wait for
+    // the language button before the first Tab.
+    await expect(trigger).toBeVisible();
     for (let step = 0; step < 15; step++) {
       await browser.keyboard.press("Tab");
       if (
@@ -271,6 +274,9 @@ describe("languages", () => {
     });
     const english = screen.getByRole("link", "English", { exact: true });
 
+    // The dev server renders the page after `app.open` returns, so wait for
+    // the language button before the first Tab.
+    await expect(trigger).toBeVisible();
     for (let step = 0; step < 15; step++) {
       await browser.keyboard.press("Tab");
       if (
@@ -327,7 +333,10 @@ describe("languages", () => {
         });
         const english = screen.getByRole("link", "English", { exact: true });
 
-        async function tabTo(selector: string) {
+        async function tabTo(selector: string, target: Locator) {
+          // Wait for the control before the first Tab: the page can still be
+          // rendering, or the disclosure animating, when this runs.
+          await expect(target).toBeVisible();
           for (let step = 0; step < 12; step++) {
             await browser.keyboard.press("Tab");
             if (
@@ -342,7 +351,7 @@ describe("languages", () => {
         }
 
         await expect(navigation).toBeVisible();
-        await tabTo(".rp-nav-hamburger");
+        await tabTo(".rp-nav-hamburger", navigation);
         await expect(navigation).toBeFocused();
         await browser.keyboard.press("Enter");
         await expect(navigation).toHaveAttribute("aria-expanded", "true");
@@ -352,7 +361,7 @@ describe("languages", () => {
           getComputedStyle(document.body).overflowY === "hidden";
         expect(await browser.evaluate(readScrollLock)).toBe(width === 768);
 
-        await tabTo(".rp-nav-screen-langs");
+        await tabTo(".rp-nav-screen-langs", languages);
         await expect(languages).toBeFocused();
         await expect(languages).toHaveAttribute("aria-expanded", "false");
         await expect(english).not.toBeVisible();
@@ -372,7 +381,7 @@ describe("languages", () => {
           ),
         );
         if (!navigationIsOpen) await browser.keyboard.press("Enter");
-        await tabTo(".rp-nav-screen-langs");
+        await tabTo(".rp-nav-screen-langs", languages);
         await expect(languages).toBeFocused();
 
         for (const key of ["Enter", "Space"]) {
@@ -579,7 +588,17 @@ describe("localized header navigation", () => {
   }
 });
 
-async function tabTo(browser: WebFixtures["browser"], selector: string) {
+type Locator = ReturnType<WebFixtures["browser"]["locator"]>;
+
+// Press Tab until the focused element matches `selector`. Await the target
+// first: the dev server renders the page after `app.open` returns, so Tab
+// pressed before the control exists would start from an empty page.
+async function tabTo(
+  browser: WebFixtures["browser"],
+  selector: string,
+  target: Locator,
+) {
+  await expect(target).toBeVisible();
   for (let step = 0; step < 10; step++) {
     await browser.keyboard.press("Tab");
     if (
@@ -873,22 +892,28 @@ describe("compact navigation focus", () => {
       await browser.mouse.move(10, 200);
 
       const trigger = screen.getByRole("button", /^Navigation menu$/);
-      await tabTo(browser, ".rp-nav-hamburger");
+      const appearance = screen.getByRole("button", "Dark mode");
+      const languages = screen.getByRole("button", "English · Languages", {
+        exact: true,
+      });
+      await tabTo(browser, ".rp-nav-hamburger", trigger);
       await expect(trigger).toBeFocused();
       await browser.keyboard.press("Enter");
       await expect(trigger).toHaveAttribute("aria-expanded", "true");
 
-      await tabTo(browser, "button.rp-switch-appearance");
-      await expect(screen.getByRole("button", "Dark mode")).toBeFocused();
-      await tabTo(browser, ".rp-nav-screen-langs");
-      const languages = screen.getByRole("button", "English · Languages", {
-        exact: true,
-      });
+      await tabTo(browser, "button.rp-switch-appearance", appearance);
+      await expect(appearance).toBeFocused();
+      await tabTo(browser, ".rp-nav-screen-langs", languages);
       await expect(languages).toBeFocused();
       await browser.keyboard.press("Enter");
       await expect(languages).toHaveAttribute("aria-expanded", "true");
-      await tabTo(browser, '.rp-nav-screen-langs-group a[hreflang="ko"]');
-      await expect(screen.getByRole("link", "한국어")).toBeFocused();
+      const korean = screen.getByRole("link", "한국어");
+      await tabTo(
+        browser,
+        '.rp-nav-screen-langs-group a[hreflang="ko"]',
+        korean,
+      );
+      await expect(korean).toBeFocused();
       await expect
         .poll(() =>
           browser.evaluate(() => {
@@ -927,6 +952,9 @@ describe("compact navigation focus", () => {
       .toEqual(["none", "none"]);
 
     const header = screen.getByRole("banner");
+    // The poll above only proves the hamburgers are hidden. Wait for the
+    // first header link before the first Tab.
+    await expect(header.getByRole("link", "Delino")).toBeVisible();
     for (const name of ["Delino", /^Docs\b/, /^GitHub\b/]) {
       await browser.keyboard.press("Tab");
       await expect(header.getByRole("link", name)).toBeFocused();
@@ -957,14 +985,12 @@ describe("appearance switch", () => {
       async function tabToToggle() {
         if (width < 1440) {
           const trigger = screen.getByRole("button", /^Navigation menu$/);
-          await expect(trigger).toBeVisible();
-          await tabTo(browser, ".rp-nav-hamburger");
+          await tabTo(browser, ".rp-nav-hamburger", trigger);
           await expect(trigger).toBeFocused();
           await browser.keyboard.press("Enter");
           await expect(trigger).toHaveAttribute("aria-expanded", "true");
         }
-        await expect(toggle).toBeVisible();
-        await tabTo(browser, ".rp-switch-appearance");
+        await tabTo(browser, ".rp-switch-appearance", toggle);
         await expect(toggle).toBeFocused();
       }
 
@@ -1061,8 +1087,7 @@ describe("appearance switch", () => {
     const trigger = screen.getByRole("button", /^Navigation menu$/);
     const toggle = screen.getByRole("button", "Dark mode");
 
-    await expect(trigger).toBeVisible();
-    await tabTo(browser, ".rp-nav-hamburger");
+    await tabTo(browser, ".rp-nav-hamburger", trigger);
     await browser.keyboard.press("Space");
     await expect(toggle).toBeVisible();
     await browser.keyboard.press("Tab");
@@ -1093,7 +1118,7 @@ describe("appearance switch", () => {
     const trigger = screen.getByRole("button", /^Navigation menu$/);
     const toggle = screen.getByRole("button", "Dark mode");
 
-    await tabTo(browser, ".rp-nav-hamburger");
+    await tabTo(browser, ".rp-nav-hamburger", trigger);
     await browser.keyboard.press("Space");
     await expect(trigger).toHaveAttribute("aria-expanded", "true");
     await expect(toggle).toBeVisible();
@@ -1189,6 +1214,9 @@ describe("medium popup in short viewports", () => {
     await browser.setViewport({ width: 800, height });
     await browser.mouse.move(10, 200);
     for (const selector of [".rp-nav-hamburger__md", languages]) {
+      // Wait for the control before the first Tab: the page can still be
+      // rendering after `app.open`, and the popup opens on the first pass.
+      await expect(browser.locator(selector)).toBeVisible();
       for (let step = 0; step < 10; step++) {
         await browser.keyboard.press("Tab");
         if (
