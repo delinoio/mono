@@ -46,15 +46,16 @@ func (h OrganizationHandler) CreateOrganization(ctx context.Context, req *connec
 	orgID := NewID()
 	now := h.NowUTC()
 	SetRPCOrganization(ctx, orgID)
-	// settledCommitted is set when the database proves that the transaction
-	// committed even though COMMIT returned an error.
-	var settledCommitted bool
+	// settled is the status that PostgreSQL reports for the transaction after
+	// an uncertain COMMIT. It stays unknown when COMMIT succeeds or fails
+	// without such a status.
+	var settled db.CommitOutcome
 	// createTime is the stored create_time reported in the response.
 	createTime := now
 	err = h.DB.InTx(ctx, func(tx pgx.Tx) error {
-		// The callback also makes InTx ask PostgreSQL for the final status of
-		// an uncertain COMMIT before it returns.
-		db.AfterCommit(tx, func() { settledCommitted = true })
+		// The callback makes InTx ask PostgreSQL for the final status of an
+		// uncertain COMMIT before it returns.
+		db.OnCommitSettled(tx, func(outcome db.CommitOutcome) { settled = outcome })
 		// PostgreSQL stores timestamptz at microsecond precision, so read the
 		// stored create_time back and report it, like every other RPC does,
 		// instead of the unrounded clock value.
@@ -81,18 +82,24 @@ func (h OrganizationHandler) CreateOrganization(ctx context.Context, req *connec
 		if db.CommitRejected(err) {
 			return nil, h.Internal(ctx, "create organization", err)
 		}
-		created, status := h.resolveOrganizationCreate(ctx, orgID, p.UserID, settledCommitted, err)
-		switch status {
-		case organizationCreateCommitted:
+		settledCommitted := settled == db.CommitOutcomeCommitted
+		created, status := h.resolveOrganizationCreate(ctx, orgID, p.UserID, settled, err)
+		switch {
+		case status == organizationCreateCommitted:
 			createTime = created
-		case organizationCreateAbsent:
+		case settledCommitted:
+			// PostgreSQL reported the transaction as committed, so the
+			// response is correct even when the lookup failed or found no
+			// rows, for example because the owner already deleted the new
+			// organization. createTime holds the stored create_time.
+		case status == organizationCreateAbsent && settled == db.CommitOutcomeAborted:
+			// Only a transaction that PostgreSQL reported as aborted proves
+			// that nothing was or will be created, so a retry is safe.
 			return nil, ErrUnavailable("organization was not created; retry the request")
 		default:
-			// PostgreSQL reported the transaction as committed, so the
-			// response is correct even though the lookup failed.
-			if !settledCommitted {
-				return nil, h.Internal(ctx, "create organization", err)
-			}
+			// The lookup failed, or it found no rows while the transaction
+			// may still commit. A retry could create a duplicate organization.
+			return nil, h.Internal(ctx, "create organization", err)
 		}
 	}
 	return connect.NewResponse(&sandrunv1.CreateOrganizationResponse{
@@ -118,7 +125,7 @@ const organizationCreateLookupTimeout = 5 * time.Second
 // uncertain. The lookup uses the pool and not the failed connection, and it
 // ignores cancellation of the request, because a canceled context is a common
 // cause of the uncertainty. It returns the stored create_time when committed.
-func (s *Service) resolveOrganizationCreate(ctx context.Context, orgID, userID string, settledCommitted bool, commitErr error) (time.Time, organizationCreateStatus) {
+func (s *Service) resolveOrganizationCreate(ctx context.Context, orgID, userID string, settled db.CommitOutcome, commitErr error) (time.Time, organizationCreateStatus) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), organizationCreateLookupTimeout)
 	defer cancel()
 	var created time.Time
@@ -126,7 +133,7 @@ func (s *Service) resolveOrganizationCreate(ctx context.Context, orgID, userID s
 		JOIN memberships m ON m.organization_id = o.organization_id
 		WHERE o.organization_id = $1 AND m.user_id = $2 AND m.role = $3`,
 		orgID, userID, int16(sandrunv1.Role_ROLE_OWNER)).Scan(&created)
-	attrs := []any{slog.String("organization_id", orgID), slog.Bool("settled_committed", settledCommitted), slog.Any("commit_error", commitErr)}
+	attrs := []any{slog.String("organization_id", orgID), slog.Bool("settled_committed", settled == db.CommitOutcomeCommitted), slog.Bool("settled_aborted", settled == db.CommitOutcomeAborted), slog.Any("commit_error", commitErr)}
 	switch {
 	case err == nil:
 		s.Logger.WarnContext(ctx, "organization_create_commit_recovered", attrs...)
