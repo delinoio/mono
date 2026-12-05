@@ -604,7 +604,7 @@ diff --git a/dist/theme/components/Search/SearchPanel.js b/dist/theme/components
 index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..0f9c41f01d7edd0699c661089debf06177353071 100644
 --- a/dist/theme/components/Search/SearchPanel.js
 +++ b/dist/theme/components/Search/SearchPanel.js
-@@ -1,28 +1,40 @@
+@@ -1,28 +1,41 @@
  import { Fragment, jsx, jsxs } from "react/jsx-runtime";
  import { Head, useI18n, useSearchHooks } from "@rspress/core/runtime";
  import { IconClose, IconSearch, SvgWrapper, Tab, Tabs, useLinkNavigate } from "@rspress/core/theme";
@@ -650,10 +650,11 @@ index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..0f9c41f01d7edd0699c661089debf061
      const searchInputRef = useRef(null);
 +    const dialogRef = useRef(null);
 +    const focusOnDismissRef = useRef(null);
++    const composingKeyRef = useRef(false);
      const searchResultRef = useRef(null);
      const searchResultTabRef = useRef(null);
      const mousePositionRef = useRef({
-@@ -51,72 +63,80 @@ function SearchPanel({ focused, setFocused }) {
+@@ -51,72 +64,80 @@ function SearchPanel({ focused, setFocused }) {
          focused,
          searchInputRef
      });
@@ -791,7 +792,7 @@ index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..0f9c41f01d7edd0699c661089debf061
      const renderSearchResult = (result)=>{
          if (1 === result.length) {
              const currentSearchResult = result[0].result;
-@@ -160,6 +180,7 @@ function SearchPanel({ focused, setFocused }) {
+@@ -160,6 +181,7 @@ function SearchPanel({ focused, setFocused }) {
                              const suggestionIndex = accumulateIndex;
                              return /*#__PURE__*/ jsx(SuggestItem, {
                                  suggestion: suggestion,
@@ -799,7 +800,7 @@ index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..0f9c41f01d7edd0699c661089debf061
                                  isCurrent: suggestionIndex === currentSuggestionIndex,
                                  setCurrentSuggestionIndex: (event)=>{
                                      if (mousePositionRef.current.pageX === event.pageX && mousePositionRef.current.pageY === event.pageY) return;
-@@ -192,17 +213,31 @@ function SearchPanel({ focused, setFocused }) {
+@@ -192,17 +214,44 @@ function SearchPanel({ focused, setFocused }) {
                      href: searchIndexURL
                  })
              }),
@@ -812,14 +813,27 @@ index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..0f9c41f01d7edd0699c661089debf061
 +                "aria-label": t('searchPlaceholderText'),
 +                "aria-modal": true,
 +                onCancel: (e)=>{
++                    // Keep the native dialog open: React owns its lifetime.
 +                    e.preventDefault();
-+                    dismissSearch();
++                    // An Escape that belongs to the input method must not dismiss search.
++                    if (!composingKeyRef.current) dismissSearch();
 +                },
 +                onClick: (e)=>{
 +                    if (e.target === e.currentTarget) dismissSearch();
 +                },
 +                onKeyDown: (e)=>{
++                    const composing = e.nativeEvent.isComposing || e.keyCode === 229;
++                    if (composing) {
++                        // The browser may follow a composing Escape with a dialog cancel
++                        // event in the same task. Remember it only until that task ends.
++                        composingKeyRef.current = true;
++                        setTimeout(()=>{
++                            composingKeyRef.current = false;
++                        }, 0);
++                    }
 +                    if (e.key === 'Escape') {
++                        // Leave a composing Escape untouched so the input method handles it.
++                        if (composing) return;
 +                        // Claim Escape here so the window handler that closes the Guide
 +                        // drawer sees a handled key and leaves the drawer open. Dismiss
 +                        // the search ourselves because this also cancels the dialog event.
@@ -838,7 +852,7 @@ index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..0f9c41f01d7edd0699c661089debf061
                      children: [
                          /*#__PURE__*/ jsxs("div", {
                              className: "rp-search-panel__header",
-@@ -210,7 +245,8 @@ function SearchPanel({ focused, setFocused }) {
+@@ -210,7 +259,8 @@ function SearchPanel({ focused, setFocused }) {
                                  /*#__PURE__*/ jsxs("div", {
                                      className: "rp-search-panel__input-form",
                                      children: [
@@ -848,7 +862,7 @@ index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..0f9c41f01d7edd0699c661089debf061
                                              children: /*#__PURE__*/ jsx(SvgWrapper, {
                                                  icon: IconSearch,
                                                  className: `rp-search-panel__search-icon${'initing' === initStatus || isSearching ? ' rp-search-panel__search-icon--loading' : ''}`
-@@ -220,43 +256,54 @@ function SearchPanel({ focused, setFocused }) {
+@@ -220,43 +270,54 @@ function SearchPanel({ focused, setFocused }) {
                                              className: "rp-search-panel__input",
                                              ref: searchInputRef,
                                              placeholder: t('searchPlaceholderText'),
