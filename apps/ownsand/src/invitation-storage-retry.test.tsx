@@ -38,6 +38,7 @@ function authValue(options: {
     signIn: async () => {},
     signInFailed: false,
     signOut: async () => {},
+    signOutFailed: false,
     getAccessToken: async () => "token",
   };
 }

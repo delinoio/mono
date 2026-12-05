@@ -92,6 +92,29 @@ describe("mock invitation expiry", () => {
     expect(res.member?.role).toBe(Role.MEMBER);
   });
 
+  test("derives create and expire time from one clock read even when the clock advances", async () => {
+    const { members } = start();
+    // Every clock read is 1 ms later than the one before, like a clock that
+    // moves between two reads inside one call.
+    let tick = T0;
+    const spy = rs.spyOn(Date, "now").mockImplementation(() => (tick += 1));
+    try {
+      const { invitation } = await members.createInvitation({
+        organizationId: MOCK_IDS.acme,
+        role: Role.MEMBER,
+      });
+      expect(invitation?.createTime).toBeDefined();
+      expect(invitation?.expireTime).toBeDefined();
+      const ms = (t: { seconds: bigint; nanos: number }) =>
+        Number(t.seconds) * 1000 + t.nanos / 1e6;
+      expect(ms(invitation!.expireTime!) - ms(invitation!.createTime!)).toBe(
+        CREATED_TTL_MS,
+      );
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   test("lists a pending invitation only before expiry and keeps the record", async () => {
     const { members } = start();
     const organizationId = MOCK_IDS.acme;
