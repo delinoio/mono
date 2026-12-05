@@ -2959,6 +2959,50 @@ test(
   },
 );
 
+test(
+  "provider reads the same Pages deployment id from every spelling of the path",
+  { skip },
+  (t) => {
+    const dir = scratch(t);
+    const name = "-pages.ndjson";
+    writeFileSync(
+      join(dir, name),
+      '{"type":"pages-deploy","version":1,"deployment_id":"pages-dash"}\n',
+    );
+    // A relative name that starts with `-` must not be read as a jq option.
+    for (const path of ["./-pages.ndjson", "-pages.ndjson", join(dir, name)]) {
+      const result = spawnSync("bash", [provider, "pages-id", path], {
+        cwd: dir,
+        encoding: "utf8",
+        env: baseEnv,
+      });
+      assert.equal(result.status, 0, `${path}: ${result.stderr}`);
+      assert.equal(result.stdout.trim(), "pages-dash", path);
+    }
+    // A name without a dash behaves the same, and a missing file keeps its error.
+    writeFileSync(
+      join(dir, "pages.ndjson"),
+      '{"type":"pages-deploy","version":1,"deployment_id":"pages-plain"}\n',
+    );
+    const plain = spawnSync("bash", [provider, "pages-id", "pages.ndjson"], {
+      cwd: dir,
+      encoding: "utf8",
+      env: baseEnv,
+    });
+    assert.equal(plain.stdout.trim(), "pages-plain", plain.stderr);
+    const missing = spawnSync("bash", [provider, "pages-id", "-missing"], {
+      cwd: dir,
+      encoding: "utf8",
+      env: baseEnv,
+    });
+    assert.equal(missing.status, 1);
+    assert.equal(
+      missing.stderr.trim(),
+      "::error::wrangler pages deploy returned no deployment id.",
+    );
+  },
+);
+
 const providerUsage = /usage: .*pages-id <file> \| wait-pages <project> <id>/;
 
 for (const args of [
@@ -3292,6 +3336,60 @@ test(
       assert.equal(
         result.stderr.trim(),
         "::error::DEPLOY_POLL_ERRORS must be a non-negative decimal integer in range.",
+      );
+    }
+  },
+);
+
+test(
+  "provider rejects out-of-range Pages poll durations before polling",
+  { skip: skipWait },
+  (t) => {
+    const oversized = ["86401", "18446744073709551616", "9".repeat(40)];
+    const invalid = [...oversized, "1+1", "-1", "1.5", "ten"];
+    for (const name of ["DEPLOY_POLL_TIMEOUT", "DEPLOY_POLL_INTERVAL"]) {
+      for (const value of invalid) {
+        const result = runProvider(t, ["wait-pages", "site", "pages-1"], {
+          responses: { curl: [pagesStage("deploy", "success")] },
+          env: { [name]: value },
+          stubTiming: true,
+        });
+        const context = `${name}=${value}`;
+        assert.equal(
+          result.status,
+          2,
+          `${context}\n${result.stdout}${result.stderr}`,
+        );
+        // No status read, timeout, or sleep process ran.
+        assert.equal(result.calls, "", context);
+        assert.equal(result.stdout, "", context);
+        assert.equal(
+          result.stderr.trim(),
+          `::error::${name} must be a non-negative decimal integer of at most 86400 seconds.`,
+          context,
+        );
+      }
+    }
+  },
+);
+
+test(
+  "provider accepts the maximum Pages poll duration with leading zeros",
+  { skip: skipWait },
+  (t) => {
+    for (const value of ["86400", "0086400"]) {
+      const result = runProvider(t, ["wait-pages", "site", "pages-1"], {
+        responses: { curl: [pagesStage("deploy", "success")] },
+        env: { DEPLOY_POLL_TIMEOUT: value, DEPLOY_POLL_INTERVAL: value },
+        stubTiming: true,
+      });
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+      assert.deepEqual(
+        result.calls
+          .split("\n")
+          .filter((call) => /^(timeout|sleep) /.test(call)),
+        ["timeout 86400"],
+        value,
       );
     }
   },

@@ -18,6 +18,11 @@
 #   DEPLOY_POLL_TIMEOUT   seconds before giving up (default 600).
 #   DEPLOY_POLL_ERRORS    failed status reads in a row before giving up
 #                         (default 5).
+# DEPLOY_POLL_INTERVAL and DEPLOY_POLL_TIMEOUT are non-negative decimal
+# integers (leading zeros are decimal) of at most 86400 seconds (24 hours),
+# so `SECONDS + timeout` and the `timeout` argument cannot overflow or wrap.
+# A value outside that range, or one that is not a decimal integer, ends the
+# script with exit status 2 before any status read starts.
 set -euo pipefail
 
 # The other deploy scripts need Bash 4.4, so keep one minimum.
@@ -42,15 +47,38 @@ done
 pages_id() {
   local id=""
   if [[ -f "$1" && -r "$1" ]]; then
+    # jq reads the file from standard input: a relative name that starts with
+    # `-` would be parsed as a jq option when it is passed as an argument.
     # `|| true` keeps errexit/pipefail from ending the script before the
     # error branch below when jq still fails on the file.
-    id="$(jq -R -r 'fromjson? | objects | select(.type == "pages-deploy") | .deployment_id | select(type == "string" and length > 0)' "$1" 2>/dev/null | tail -n 1)" || true
+    id="$(jq -R -r 'fromjson? | objects | select(.type == "pages-deploy") | .deployment_id | select(type == "string" and length > 0)' < "$1" 2>/dev/null | tail -n 1)" || true
   fi
   if [[ -z "$id" ]]; then
     echo "::error::wrangler pages deploy returned no deployment id." >&2
     return 1
   fi
   echo "$id"
+}
+
+# The largest value of DEPLOY_POLL_INTERVAL and DEPLOY_POLL_TIMEOUT, in seconds.
+readonly max_poll_seconds=86400
+
+# Prints the decimal value of a seconds setting. Leading zeros are decimal,
+# not octal. Fails with a field-specific error when the value is not a
+# non-negative decimal integer of at most `max_poll_seconds`. The digit count
+# is checked before the arithmetic comparison, so a huge digit string cannot
+# wrap around in Bash's 64-bit arithmetic.
+# Arguments: setting name, value.
+poll_seconds() {
+  local name="$1" value="$2"
+  if [[ "$value" =~ ^0*([1-9][0-9]*|0)$ ]] &&
+    (( ${#BASH_REMATCH[1]} <= ${#max_poll_seconds} )) &&
+    (( BASH_REMATCH[1] <= max_poll_seconds )); then
+    echo "${BASH_REMATCH[1]}"
+    return 0
+  fi
+  echo "::error::$name must be a non-negative decimal integer of at most $max_poll_seconds seconds." >&2
+  return 2
 }
 
 # Polls the status until `classify` reports success or failure. Each status
@@ -70,13 +98,10 @@ poll() {
     return 2
   fi
   max_errors="${BASH_REMATCH[1]}"
-  # Bash treats a leading zero as octal unless the base is explicit.
-  if [[ "$interval" =~ ^[0-9]+$ ]]; then
-    interval=$((10#$interval))
-  fi
-  if [[ "$timeout" =~ ^[0-9]+$ ]]; then
-    timeout=$((10#$timeout))
-  fi
+  # Validate before any deadline is computed or any status read starts. The
+  # helper removes leading zeros, which Bash would treat as octal.
+  interval="$(poll_seconds DEPLOY_POLL_INTERVAL "$interval")" || return 2
+  timeout="$(poll_seconds DEPLOY_POLL_TIMEOUT "$timeout")" || return 2
   # GNU timeout only: a status process that ignores SIGTERM (for example a hung
   # curl) would keep the command substitution's pipe open and hold the poll
   # past the deadline, so GNU timeout sends SIGKILL, which it delivers to the
