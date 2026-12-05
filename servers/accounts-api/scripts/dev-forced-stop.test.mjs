@@ -464,8 +464,8 @@ async function waitBuild(run) {
   return pids;
 }
 
-const waitGone = (run, pids, what) =>
-  waitFor(run, () => pids.every((pid) => !isRunning(pid)), what);
+const waitGone = (run, pids, what, timeout) =>
+  waitFor(run, () => pids.every((pid) => !isRunning(pid)), what, timeout);
 
 for (const stubborn of [false, true]) {
   test(
