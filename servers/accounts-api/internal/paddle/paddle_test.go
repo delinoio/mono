@@ -157,6 +157,12 @@ func TestClientCancelSubscriptionVerifiesEffectiveDate(t *testing.T) {
 		"null":              {body(period + `,` + cancelAt(`,"effective_at":null`)), true},
 		"later":             {body(period + `,` + cancelAt(`,"effective_at":"`+end.Add(time.Hour).Format(time.RFC3339)+`"`)), true},
 		"no billing period": {body(cancelAt(`,"effective_at":"` + end.Format(time.RFC3339) + `"`)), true},
+		"empty billing period and zero effective date": {body(`"current_billing_period":{},` +
+			cancelAt(`,"effective_at":"0001-01-01T00:00:00Z"`)), true},
+		"empty billing period and real effective date": {body(`"current_billing_period":{},` +
+			cancelAt(`,"effective_at":"`+end.Format(time.RFC3339)+`"`)), true},
+		"real period end and zero effective date": {body(period + `,` +
+			cancelAt(`,"effective_at":"0001-01-01T00:00:00Z"`)), true},
 		"null billing period": {body(`"current_billing_period":null,` +
 			cancelAt(`,"effective_at":"`+end.Format(time.RFC3339)+`"`)), true},
 	} {
