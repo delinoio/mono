@@ -10,6 +10,23 @@ const [, entry, mode, phase] = process.argv;
 const releaseFile = process.env.FIXTURE_RELEASE_GRACE;
 const releasePhaseFile = process.env.FIXTURE_RELEASE_PHASE;
 const traceCleanup = process.env.FIXTURE_TRACE_CLEANUP;
+const leakGroup = process.env.FIXTURE_LEAK_BUILD_GROUP;
+
+if (
+  entry === launcher &&
+  mode === "--supervise" &&
+  phase === "build" &&
+  leakGroup
+) {
+  // Make the build supervisor close with its signal exit status instead of
+  // SIGKILL, and leave the other members of its group running. This is the
+  // state of a supervisor that exits before its group stop has finished.
+  const kill = process.kill;
+  process.kill = function (pid, signal) {
+    if (pid === -process.pid && signal === "SIGKILL") process.exit(143);
+    return kill.call(this, pid, signal);
+  };
+}
 
 if (
   entry === launcher &&
