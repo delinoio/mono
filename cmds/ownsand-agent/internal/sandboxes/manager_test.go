@@ -5739,6 +5739,79 @@ func TestFailedCreateRetriesTerminalSaveBeforeCleanup(t *testing.T) {
 	}
 }
 
+// TestFailedCreateRetriesTerminalSaveAfterRuntimeStops checks a failed create
+// whose RUNNING save failed: the DELETING save and the runtime Delete work, and
+// only the terminal save fails. The saved DELETING record stays visible, and
+// one Tick after the store recovers commits FAILED without a TTL deadline,
+// without another runtime Delete or another exec-end notification.
+func TestFailedCreateRetriesTerminalSaveAfterRuntimeStops(t *testing.T) {
+	e := newEnv(t)
+	e.m.runningAttempts = 1
+	cmd := e.createCmd(1, time.Hour, 2*time.Hour)
+	id := cmd.GetSandboxId()
+	var restoreRunning, restoreEnd func()
+	// The RUNNING save is the first save after the runtime create, and it
+	// is the only one that fails before the end starts.
+	e.rt.onCreate = func(vmruntime.Spec) { restoreRunning = breakFile(t, e.st.Path(store.SandboxesDir, id+".json")) }
+	e.m.onRunningCommitFailed = func(int, bool) { restoreRunning() }
+	started, block := make(chan struct{}), make(chan struct{})
+	e.rt.deleteStarted, e.rt.deleteBlock = started, block
+	type result struct {
+		entry *ownsandv1.SandboxStateEntry
+		err   error
+	}
+	done := make(chan result, 1)
+	go func() {
+		entry, err := e.m.Create(t.Context(), cmd)
+		done <- result{entry: entry, err: err}
+	}()
+	select {
+	case <-started:
+	case got := <-done:
+		t.Fatalf("create returned before the runtime Delete: %v, %v", got.entry, got.err)
+	}
+	deleting := persistedRecord(t, e.st, id)
+	if deleting.State != ownsandv1.SandboxState_SANDBOX_STATE_DELETING || deleting.EndReason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED {
+		t.Fatalf("record before the runtime Delete = %+v, want DELETING with CREATE_FAILED", deleting)
+	}
+	// The terminal save is the first save after the runtime Delete.
+	restoreEnd = breakFile(t, e.st.Path(store.SandboxesDir, id+".json"))
+	close(block)
+	got := <-done
+	requireInternal(t, got.err)
+	if got.entry != nil {
+		t.Fatalf("failed terminal save returned an entry: %v", got.entry)
+	}
+	want := deleting.Entry(e.m.Epoch())
+	if report := e.m.StateReport(1, nil); len(report.GetSandboxes()) != 1 || !proto.Equal(report.GetSandboxes()[0], want) {
+		t.Fatalf("state report after the failed terminal save = %v, want only %v", report.GetSandboxes(), want)
+	}
+	if last := e.out.lastEntry(id); !proto.Equal(last, want) {
+		t.Fatalf("update after the failed terminal save = %v, want %v", last, want)
+	}
+
+	// The deadlines are far away, so only the stopped runtime makes Tick
+	// retry. While the store fails, the retry publishes nothing new.
+	e.tickAndWait()
+	if last := e.out.lastEntry(id); !proto.Equal(last, want) {
+		t.Fatalf("update after a failed retry = %v, want %v", last, want)
+	}
+	restoreEnd()
+	e.tickAndWait()
+	failed := e.out.lastEntry(id)
+	if failed.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_FAILED ||
+		failed.GetEndReason() != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED ||
+		failed.GetRevision().GetCounter() <= deleting.Revision {
+		t.Fatalf("tick after recovery = %v, want a newer FAILED entry with CREATE_FAILED", failed)
+	}
+	if stored := persistedRecord(t, e.st, id); !proto.Equal(stored.Entry(e.m.Epoch()), failed) {
+		t.Fatalf("persisted record = %+v, want entry %v", stored, failed)
+	}
+	if calls, ends := e.rt.deleteCallCount(), e.ex.endedCalls(id); calls != 1 || ends != 1 {
+		t.Fatalf("runtime Delete calls = %d, exec-end notifications = %d, want 1 and 1", calls, ends)
+	}
+}
+
 func TestFailedCreateRetryPreservesEndOwner(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
