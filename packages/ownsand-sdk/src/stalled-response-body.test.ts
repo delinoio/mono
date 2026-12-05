@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code } from "@connectrpc/connect";
 import { describe, expect, test } from "@rstest/core";
+import {
+  ACTIVITY_HEADER,
+  ActivityRegistry,
+  guardedFetch,
+} from "./connection.ts";
 import { DataPathError } from "./errors.ts";
 import { Timing } from "./relay/context.ts";
-import { AttemptDeadlineError } from "./relay/stream.ts";
+import { AttemptDeadlineError, StreamIdleError } from "./relay/stream.ts";
 import type { WriteFileRequest } from "@delino/ownsand-protos/v1/data_frame_pb";
 import { RelayService } from "@delino/ownsand-protos/v1/relay_pb";
 import { SANDBOX, setup } from "./testing/harness.ts";
@@ -127,5 +132,162 @@ describe("a relay response body that stalls after its headers", () => {
     ).resolves.toMatchObject({ sizeBytes: 5n });
     expect(h.api.callsOf("WriteFile")).toHaveLength(1);
     expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(1);
+  });
+});
+
+const ORIGIN = "https://api.example.test";
+
+/**
+ * A stalled response whose source `cancel()` never settles, so a test proves
+ * that the abort neither waits for it nor keeps the original body locked.
+ * `body` is the original body, as the fetch implementation returned it.
+ */
+function stalledStream(contentType: string) {
+  const state = { cancels: 0, reasons: [] as unknown[] };
+  const response = new Response(
+    new ReadableStream<Uint8Array>({
+      pull: () => new Promise<void>(() => {}),
+      cancel: (reason) => {
+        state.cancels++;
+        state.reasons.push(reason);
+        return new Promise<void>(() => {});
+      },
+    }),
+    { status: 200, headers: { "content-type": contentType } },
+  );
+  return { state, response, body: response.body! };
+}
+
+function counted(signal: AbortSignal) {
+  const counts = { added: 0, removed: 0 };
+  const add = signal.addEventListener.bind(signal);
+  const remove = signal.removeEventListener.bind(signal);
+  signal.addEventListener = ((type: string, ...rest: [never, never]) => {
+    if (type === "abort") counts.added++;
+    return (add as Function)(type, ...rest);
+  }) as typeof signal.addEventListener;
+  signal.removeEventListener = ((type: string, ...rest: [never, never]) => {
+    if (type === "abort") counts.removed++;
+    return (remove as Function)(type, ...rest);
+  }) as typeof signal.removeEventListener;
+  return counts;
+}
+
+describe("a relay server stream whose body stalls", () => {
+  function streamingHarness() {
+    const stalled = stalledStream("application/connect+proto");
+    const state = { calls: 0, signals: [] as AbortSignal[] };
+    const h = setup({
+      fetch: (input, init): Promise<Response> => {
+        if (String(input).endsWith("/Exec")) {
+          state.calls++;
+          if (init?.signal) state.signals.push(init.signal);
+          return Promise.resolve(stalled.response);
+        }
+        return h.api.fetch(input, init);
+      },
+    });
+    return { h, state, stalled };
+  }
+
+  test("a caller abort cancels the source once and unlocks the original body", async () => {
+    const { h, state, stalled } = streamingHarness();
+    const controller = new AbortController();
+    const reason = new Error("caller stopped");
+    const outcome = h.client
+      .sandbox(SANDBOX)
+      .exec({ command: ["x"], signal: controller.signal })
+      .wait()
+      .catch((error: unknown) => error);
+    await h.clock.advance(1_000);
+    expect(state.calls).toBe(1);
+    expect(stalled.body.locked).toBe(true);
+
+    controller.abort(reason);
+    expect(await outcome).toBe(reason);
+    expect(stalled.state.cancels).toBe(1);
+    expect(stalled.state.reasons[0]).toBe(reason);
+    expect(stalled.body.locked).toBe(false);
+    expect(state.calls).toBe(1);
+  });
+
+  test("the byte-idle abort cancels the source once and unlocks the original body", async () => {
+    const { h, state, stalled } = streamingHarness();
+    const settled = h.client
+      .sandbox(SANDBOX)
+      .exec({ command: ["x"] })
+      .wait()
+      .catch((error: unknown) => error);
+    await h.clock.advance(Timing.streamIdleMs - 1);
+    expect(stalled.state.cancels).toBe(0);
+    expect(stalled.body.locked).toBe(true);
+
+    await h.clock.advance(1);
+    expect(stalled.state.cancels).toBe(1);
+    expect(stalled.state.reasons[0]).toBeInstanceOf(StreamIdleError);
+    expect(state.signals[0]?.reason).toBeInstanceOf(StreamIdleError);
+    expect(stalled.body.locked).toBe(false);
+    await h.clock.run(settled);
+    expect(stalled.state.cancels).toBe(1);
+  });
+});
+
+describe("guardedFetch body ownership", () => {
+  function connection(fetch: typeof globalThis.fetch) {
+    return { origin: ORIGIN, fetch, activity: new ActivityRegistry() } as never;
+  }
+  const STREAM_URL = `${ORIGIN}/${RelayService.typeName}/Exec`;
+
+  test("releases the abort listener when the body ends normally", async () => {
+    const controller = new AbortController();
+    const counts = counted(controller.signal);
+    const fetch = guardedFetch(
+      connection(async () => new Response("hello", { status: 200 })),
+    );
+    const response = await fetch(STREAM_URL, { signal: controller.signal });
+    // The pre-header race has removed its own listener; the body holds one.
+    expect(counts.added - counts.removed).toBe(1);
+    expect(await response.text()).toBe("hello");
+    expect(counts.added - counts.removed).toBe(0);
+    controller.abort(new Error("after the end"));
+  });
+
+  test("keeps byte activity counting while the body flows", async () => {
+    const registry = new ActivityRegistry();
+    let notified = 0;
+    const { id } = registry.register(() => notified++);
+    const fetch = guardedFetch({
+      origin: ORIGIN,
+      fetch: async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(new Uint8Array([1]));
+              controller.enqueue(new Uint8Array([2]));
+              controller.close();
+            },
+          }),
+        ),
+      activity: registry,
+    } as never);
+    const response = await fetch(STREAM_URL, {
+      signal: new AbortController().signal,
+      headers: { [ACTIVITY_HEADER]: id },
+    });
+    await response.arrayBuffer();
+    expect(notified).toBe(2);
+  });
+
+  test("an abort in the middle of a body settles the read and unlocks the source", async () => {
+    const stalled = stalledStream("application/connect+proto");
+    const controller = new AbortController();
+    const reason = new Error("caller stopped");
+    const fetch = guardedFetch(connection(async () => stalled.response));
+    const response = await fetch(STREAM_URL, { signal: controller.signal });
+    const read = response.arrayBuffer().catch((error: unknown) => error);
+    controller.abort(reason);
+    expect(await read).toBe(reason);
+    expect(stalled.state.cancels).toBe(1);
+    expect(stalled.body.locked).toBe(false);
   });
 });

@@ -170,7 +170,34 @@ export async function* watchedRelayStream<T>(
   let idleFired = false;
   // The last event that the stream yielded was a terminal event.
   let terminalYielded = false;
+  // The idle clock is paused while the consumer holds an event.
+  const isHeld = () => holding && (hold === undefined || hold.active);
+  // Ends the attempt with the idle error. Both the watcher and the activity
+  // callback use it, and it is safe to call more than once.
+  const expireIdle = () => {
+    idleFired = true;
+    call.abort(new StreamIdleError("relay stream idle limit reached"));
+    if (holding) {
+      // The consumer abandoned the iteration, so the generator stays
+      // suspended at its `yield` and its `finally` does not run until
+      // someone resumes it. Release what the stream holds now; the
+      // later `finally` repeats both calls harmlessly.
+      registration.dispose();
+      unlink();
+    }
+  };
   const registration = ctx.activity.register(() => {
+    // Bytes that arrive at or after the cutoff, before the watcher's overdue
+    // timer callback has run, must not extend the stream: the attempt already
+    // reached its idle limit. Activity before the cutoff still extends it.
+    if (
+      !idleFired &&
+      !isHeld() &&
+      clock.now() >= lastActivity + Timing.streamIdleMs
+    ) {
+      expireIdle();
+      return;
+    }
     lastActivity = clock.now();
   });
   // A release wakes the watcher's sleep so that it recomputes its wait.
@@ -181,21 +208,11 @@ export async function* watchedRelayStream<T>(
   });
   const watcher = (async () => {
     for (;;) {
-      const held = holding && (hold === undefined || hold.active);
-      const wait = held
+      const wait = isHeld()
         ? Timing.streamIdleMs
         : lastActivity + Timing.streamIdleMs - clock.now();
       if (wait <= 0) {
-        idleFired = true;
-        call.abort(new StreamIdleError("relay stream idle limit reached"));
-        if (holding) {
-          // The consumer abandoned the iteration, so the generator stays
-          // suspended at its `yield` and its `finally` does not run until
-          // someone resumes it. Release what the stream holds now; the
-          // later `finally` repeats both calls harmlessly.
-          registration.dispose();
-          unlink();
-        }
+        expireIdle();
         return;
       }
       try {
