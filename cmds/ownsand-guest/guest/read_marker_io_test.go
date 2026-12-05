@@ -430,7 +430,7 @@ func TestReadMarkerPublicationFailureKeepsAnExistingMarker(t *testing.T) {
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.writeReadIDMarker("predates", time.Now(), true); !errors.Is(err, errInjected) {
+	if err := m.writeReadIDMarker("predates", time.Now(), true, false); !errors.Is(err, errInjected) {
 		t.Fatalf("writeReadIDMarker: %v, want the injected error", err)
 	}
 	if _, err := os.Stat(path); err != nil {

@@ -158,6 +158,8 @@ type readManager struct {
 type markerUpdate struct {
 	remove bool
 	at     time.Time
+	// active records that a call for the read_id is open.
+	active bool
 }
 
 // open opens the snapshot file at path for one read call.
@@ -233,15 +235,34 @@ func (m *readManager) readIDMarker(readID string) string {
 	return filepath.Join(m.idDir, hex.EncodeToString(sum[:]))
 }
 
-// writeReadIDMarker creates the marker (create) or sets its modification time
-// to at. A marker that this call created is complete only when the create, the
-// close and the time update all succeeded: on a failure after the file exists,
-// the call removes the file it created, so that no marker outlives a
-// preparation that published nothing (a retry of the read_id would otherwise
+// Marker states. The first byte of a marker file records whether a call for
+// the read_id was open when the marker was last written. A marker that the
+// previous helper version wrote is empty and counts as idle: that version only
+// recorded the end of the last call in the modification time.
+const (
+	markerStateActive byte = 'a'
+	markerStateIdle   byte = 'i'
+)
+
+func markerStateOf(active bool) byte {
+	if active {
+		return markerStateActive
+	}
+	return markerStateIdle
+}
+
+// writeReadIDMarker creates the marker (create) or updates it: it records the
+// state (active says that a call is open) and sets the modification time to at.
+// The state is one byte written in place without a truncate, so that a crash
+// never leaves a torn state, and an update never recreates a removed marker. A
+// marker that this call created is complete only when the create, the state
+// write, the close and the time update all succeeded: on a failure after the
+// file exists, the call removes the file it created, so that no marker outlives
+// a preparation that published nothing (a retry of the read_id would otherwise
 // fail with aborted although no snapshot was ever served). A marker that
 // predates the call is never removed. It performs file system calls: never call
 // it with m.mu held.
-func (m *readManager) writeReadIDMarker(readID string, at time.Time, create bool) error {
+func (m *readManager) writeReadIDMarker(readID string, at time.Time, create, active bool) error {
 	if m.touchMarker != nil {
 		return m.touchMarker(m.readIDMarker(readID), at, create)
 	}
@@ -250,24 +271,31 @@ func (m *readManager) writeReadIDMarker(readID string, at time.Time, create bool
 	if chtimes == nil {
 		chtimes = os.Chtimes
 	}
-	if !create {
-		return chtimes(path, at, at)
+	closeMarker := m.closeMarker
+	if closeMarker == nil {
+		closeMarker = (*os.File).Close
 	}
-	// O_EXCL tells a file that this call creates from one that predates it.
-	created := true
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if errors.Is(err, fs.ErrExist) {
-		created = false
+	created := false
+	var f *os.File
+	var err error
+	if create {
+		// O_EXCL tells a file that this call creates from one that predates it.
+		created = true
+		f, err = os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if errors.Is(err, fs.ErrExist) {
+			created = false
+			f, err = os.OpenFile(path, os.O_WRONLY, 0o600)
+		}
+	} else {
 		f, err = os.OpenFile(path, os.O_WRONLY, 0o600)
 	}
 	if err != nil {
 		return err
 	}
-	closeMarker := m.closeMarker
-	if closeMarker == nil {
-		closeMarker = (*os.File).Close
+	_, err = f.WriteAt([]byte{markerStateOf(active)}, 0)
+	if closeErr := closeMarker(f); err == nil {
+		err = closeErr
 	}
-	err = closeMarker(f)
 	if err == nil {
 		err = chtimes(path, at, at)
 	}
@@ -415,8 +443,12 @@ func (m *readManager) runMarkerWorker() {
 		if u.remove {
 			m.deleteReadIDMarker(id)
 		} else {
-			// Best effort: a stale time only makes the marker expire earlier.
-			_ = m.writeReadIDMarker(id, u.at, false)
+			// Best effort: a stale time only makes the marker expire earlier, and a
+			// stale state only makes a restart treat the read as completed. A
+			// marker that expiry already removed is not a failure.
+			if err := m.writeReadIDMarker(id, u.at, false, u.active); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				m.logger.Warn("update read marker failed", "read_id", id, "error", sanitizedError(err))
+			}
 		}
 		m.mu.Lock()
 		delete(m.markerBusy, id)
@@ -425,9 +457,22 @@ func (m *readManager) runMarkerWorker() {
 	}
 }
 
-// pruneReadIDMarkers removes the markers that no call has touched for the
-// retention time. The device agent no longer resumes such a read_id: its
-// snapshot would have expired even without a restart.
+// pruneReadIDMarkers decides the fate of each marker of an earlier helper at
+// start.
+//
+// A marker that no call touched for the retention time is removed: the device
+// agent no longer resumes such a read_id, so its snapshot would have expired
+// even without a restart.
+//
+// A marker that was active when it was last written belongs to a read whose
+// call was open when the helper stopped. A call can stay open for much longer
+// than the retention time, so the age of that marker proves nothing. Removing
+// it would let a retry of the read_id snapshot the file again and return bytes
+// of a newer version after bytes of the older one. The interrupted call ends
+// at this start, so the marker becomes idle with the start time as its last
+// call end, and it expires one retention time later like any completed read.
+// During that time a retry of the read_id fails with aborted. A marker of the
+// previous helper version is empty and counts as idle.
 func pruneReadIDMarkers(dir string, now time.Time, logger *slog.Logger) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -435,14 +480,53 @@ func pruneReadIDMarkers(dir string, now time.Time, logger *slog.Logger) {
 		return
 	}
 	for _, entry := range entries {
+		path := filepath.Join(dir, entry.Name())
+		if readMarkerState(path) == markerStateActive {
+			if err := settleInterruptedMarker(path, now); err != nil {
+				logger.Warn("settle read marker of an interrupted read failed", "error", sanitizedError(err))
+			}
+			continue
+		}
 		info, err := entry.Info()
 		if err != nil || now.Sub(info.ModTime()) < OperationRetention {
 			continue
 		}
-		if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			logger.Warn("remove old read marker failed", "error", sanitizedError(err))
 		}
 	}
+}
+
+// readMarkerState returns the state byte of the marker at path, or zero when
+// the marker is empty (the previous helper version) or cannot be read.
+func readMarkerState(path string) byte {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0
+	}
+	defer f.Close()
+	var b [1]byte
+	if n, _ := f.Read(b[:]); n == 1 {
+		return b[0]
+	}
+	return 0
+}
+
+// settleInterruptedMarker records the end of an interrupted call in the marker
+// at path: it becomes idle with now as its last call end.
+func settleInterruptedMarker(path string, now time.Time) error {
+	f, err := os.OpenFile(path, os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteAt([]byte{markerStateIdle}, 0)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Chtimes(path, now, now)
 }
 
 // begin registers one call for readID. The first call starts a worker to
@@ -474,6 +558,16 @@ func (m *readManager) begin(readID, path string) (*readEntry, error) {
 			m.queueMarkerLocked(readID, markerUpdate{remove: true})
 			m.logger.Info("read expired", "read_id", readID)
 			return nil, errorf(ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "read expired")
+		}
+		if e.open == 0 && e.err == nil {
+			select {
+			case <-e.ready:
+				// A call is open again: record it, so that a restart during the
+				// call keeps the marker whatever its age (see pruneReadIDMarkers).
+				// The marker worker applies it; begin never waits for it.
+				m.queueMarkerLocked(readID, markerUpdate{at: m.now(), active: true})
+			default:
+			}
 		}
 		e.open++
 		return e, nil
@@ -550,8 +644,9 @@ func (m *readManager) end(readID string, e *readEntry) {
 	if e.err == nil {
 		select {
 		case <-e.ready:
-			// The marker worker applies the time; end never waits for it.
-			m.queueMarkerLocked(readID, markerUpdate{at: e.lastEnd})
+			// The marker worker applies the state and the time; end never
+			// waits for it. The marker stays active while another call is open.
+			m.queueMarkerLocked(readID, markerUpdate{at: e.lastEnd, active: e.open > 0})
 		default:
 		}
 	}
@@ -631,6 +726,9 @@ func (m *readManager) prepare(readID string, e *readEntry, removal *readRemoval)
 		// snapshot that succeeds after the last call ended stays available
 		// for a later call of the same read_id for the whole retention time.
 		e.lastEnd = m.now()
+		// The marker was recorded as active at publication and no call ended
+		// after it, so record the end now.
+		m.queueMarkerLocked(readID, markerUpdate{at: e.lastEnd})
 	}
 	close(e.ready)
 	m.mu.Unlock()
@@ -672,7 +770,7 @@ func (m *readManager) prepareSnapshot(readID string, e *readEntry) (kind Snapsho
 		return kind, size, true, errReadsClosed()
 	default:
 	}
-	if markErr := m.writeReadIDMarker(readID, m.now(), true); markErr != nil {
+	if markErr := m.writeReadIDMarker(readID, m.now(), true, true); markErr != nil {
 		return kind, size, true, fsError("read snapshot", markErr)
 	}
 	return kind, size, created, nil
