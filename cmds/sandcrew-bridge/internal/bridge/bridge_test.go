@@ -1594,18 +1594,31 @@ func TestClosedAgentStdoutStopsPromptAdmission(t *testing.T) {
 
 	// The pending prompt returns when the ACP reader observes EOF,
 	// before the agent has had time to complete its stop.
-	ended := h.waitKind(accepted, "turn_ended")
+	h.waitKind(accepted, "turn_ended")
 	laterID := h.write(prompt("after stdout closed"))
 
 	if code := h.wait(); code != ExitAgentExited {
 		t.Fatalf("bridge exit code %d, want %d", code, ExitAgentExited)
 	}
 	events := h.events()
-	failure := h.waitFor(ended, "ACP_PROTOCOL_ERROR", func(e *sandcrewv1.BridgeEvent) bool {
-		return e.GetBridgeError().GetKind() == sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR
-	})
-	exited := h.waitKind(failure+1, "agent_exited")
-	if exited != len(events)-1 || events[exited].GetAgentExited().GetSignal() != "killed" {
+	// The transport error comes from the watcher's own timer and turn_ended
+	// from the pending prompt callback, so either may come first. Require
+	// exactly one of each after the accepted prompt, both before the
+	// terminal agent_exited.
+	var turnEnds, failures int
+	for _, e := range events[accepted:] {
+		if e.GetTurnEnded() != nil {
+			turnEnds++
+		}
+		if e.GetBridgeError().GetKind() == sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR {
+			failures++
+		}
+	}
+	if turnEnds != 1 || failures != 1 {
+		t.Fatalf("expected one ended turn and one protocol error after the accepted prompt: %v", kinds(events))
+	}
+	exited := len(events) - 1
+	if events[exited].GetAgentExited() == nil || events[exited].GetAgentExited().GetSignal() != "killed" {
 		t.Fatalf("expected the agent to stop and agent_exited to be last: %v", kinds(events))
 	}
 	for _, e := range events {
