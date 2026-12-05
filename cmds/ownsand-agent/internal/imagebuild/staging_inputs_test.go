@@ -210,8 +210,8 @@ func TestWindowsStagingProtectsISO(t *testing.T) {
 	}
 }
 
-// Publication removes the installed image and its backup after the exchange,
-// so an explicit --ipsw inside either one must stop the build before staging
+// Publication removes the installed image, its backup and the recovery
+// directory after the exchange, so an explicit --ipsw inside any of them must stop the build before staging
 // changes and before the installed image is replaced.
 func TestMacOSReplacedImageProtectsIPSW(t *testing.T) {
 	const contents = "operator restore image"
@@ -219,7 +219,8 @@ func TestMacOSReplacedImageProtectsIPSW(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		// path returns the --ipsw path from the installed image directory,
-		// its backup directory and a directory outside both.
+		// its backup directory and a directory outside both. The recovery
+		// directory comes from images.InvalidDir(installed).
 		path func(t *testing.T, installed, backup, outside string) string
 		// firstInstall omits the installed image directory.
 		firstInstall bool
@@ -238,6 +239,23 @@ func TestMacOSReplacedImageProtectsIPSW(t *testing.T) {
 		{name: "link to the installed directory", path: func(t *testing.T, installed, _, outside string) string {
 			return filepath.Join(stageTestLink(t, installed, filepath.Join(outside, "installed-link")), "restore.ipsw")
 		}, conflict: func(installed, _ string) string { return installed }},
+		{name: "IPSW inside the recovery directory", path: func(_ *testing.T, installed, _, _ string) string {
+			return filepath.Join(images.InvalidDir(installed), "restore.ipsw")
+		}, conflict: func(installed, _ string) string { return images.InvalidDir(installed) }},
+		{name: "link to the recovery IPSW", path: func(t *testing.T, installed, _, outside string) string {
+			return stageTestLink(t, filepath.Join(images.InvalidDir(installed), "restore.ipsw"), filepath.Join(outside, "alias.ipsw"))
+		}, conflict: func(installed, _ string) string { return images.InvalidDir(installed) }},
+		{name: "dot dot through the recovery directory", path: func(t *testing.T, installed, _, outside string) string {
+			if runtime.GOOS == "windows" {
+				t.Skip("Windows normalizes dot components before traversal")
+			}
+			sub := filepath.Join(images.InvalidDir(installed), "sub")
+			if err := os.Mkdir(sub, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			alias := stageTestLink(t, sub, filepath.Join(outside, "invalid-sub-link"))
+			return alias + "//../restore.ipsw"
+		}, conflict: func(installed, _ string) string { return images.InvalidDir(installed) }},
 		{name: "link chain to the backup IPSW", path: func(t *testing.T, _, backup, outside string) string {
 			hop := stageTestLink(t, filepath.Join(backup, "restore.ipsw"), filepath.Join(outside, "hop"))
 			return stageTestLink(t, hop, filepath.Join(outside, "alias.ipsw"))
@@ -276,9 +294,10 @@ func TestMacOSReplacedImageProtectsIPSW(t *testing.T) {
 			staging := images.BuildDir(dir)
 			marker := filepath.Join(staging, "marker")
 			files := map[string]string{
-				filepath.Join(backup, "restore.ipsw"):  contents,
-				filepath.Join(outside, "restore.ipsw"): contents,
-				marker:                                 stale,
+				filepath.Join(backup, "restore.ipsw"):                 contents,
+				filepath.Join(images.InvalidDir(dir), "restore.ipsw"): contents,
+				filepath.Join(outside, "restore.ipsw"):                contents,
+				marker:                                                stale,
 			}
 			if !tc.firstInstall {
 				files[filepath.Join(dir, "restore.ipsw")] = contents
