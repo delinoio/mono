@@ -139,6 +139,12 @@ export interface Transcript {
   activity: AgentActivity;
   currentModeId: string;
   availableModes: SessionMode[];
+  /**
+   * True once a mode event arrived. An empty `availableModes` list and an
+   * empty `currentModeId` after that event are an explicit clear, not a
+   * missing update, so the session metadata must not supply modes again.
+   */
+  modeSnapshotSeen: boolean;
   configOptions: ConfigOption[];
   /**
    * True once a config options event arrived. An empty `configOptions` list
@@ -209,6 +215,7 @@ export function buildTranscript(
     activity: AgentActivity.UNSPECIFIED,
     currentModeId: "",
     availableModes: [],
+    modeSnapshotSeen: false,
     configOptions: [],
     configOptionsSeen: false,
     permissionMode: undefined,
@@ -377,6 +384,7 @@ export function buildTranscript(
           changed.permissionMode !== result.permissionMode;
         result.currentModeId = changed.currentModeId;
         result.availableModes = changed.availableModes;
+        result.modeSnapshotSeen = true;
         if (changed.permissionMode !== PermissionMode.UNSPECIFIED) {
           result.permissionMode = changed.permissionMode;
         }

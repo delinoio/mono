@@ -713,13 +713,15 @@ function SessionOptionsDialog({
   const changeSession = (action: SessionAction) =>
     runSessionAction(action).catch(() => {});
   // The latest values come from the transcript; the session metadata has
-  // them before the first transcript event of a resumed page.
-  const modes =
-    transcript.availableModes.length > 0
-      ? transcript.availableModes
-      : (session.agent?.availableModes ?? []);
-  const currentModeId =
-    transcript.currentModeId || session.agent?.currentModeId || NO_VALUE;
+  // them before the first transcript event of a resumed page. An empty mode
+  // snapshot from the transcript is an explicit clear, so the metadata
+  // supplies the modes only before the first mode event.
+  const modes = transcript.modeSnapshotSeen
+    ? transcript.availableModes
+    : (session.agent?.availableModes ?? []);
+  const currentModeId = transcript.modeSnapshotSeen
+    ? transcript.currentModeId || NO_VALUE
+    : (session.agent?.currentModeId ?? NO_VALUE);
   // An empty list from a transcript update is an explicit clear; the
   // metadata supplies options only before the first update.
   const configOptions = transcript.configOptionsSeen
