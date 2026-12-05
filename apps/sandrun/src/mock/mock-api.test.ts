@@ -5207,6 +5207,48 @@ test.each(membershipTargetCalls)(
   },
 );
 
+test("updateMemberRole audits only a real role change", async () => {
+  const transport = createMockTransport();
+  const members = createClient(MemberService, transport);
+  const audit = createClient(AuditService, transport);
+  const roleEvents = async () =>
+    (
+      await audit.listAuditEvents({ organizationId: MOCK_IDS.acme })
+    ).events.filter(
+      (event) => event.action === AuditAction.MEMBER_ROLE_CHANGED,
+    );
+  const before = (await roleEvents()).length;
+  const userId = "mock-user-lin";
+  const current = (
+    await members.listMembers({ organizationId: MOCK_IDS.acme })
+  ).members.find((member) => member.userId === userId);
+  expect(current?.role).toBe(Role.MEMBER);
+
+  // An unchanged role returns the member and writes no audit event.
+  const same = await members.updateMemberRole({
+    organizationId: MOCK_IDS.acme,
+    userId,
+    role: Role.MEMBER,
+  });
+  expect(same.member).toEqual(current);
+  expect(await roleEvents()).toHaveLength(before);
+
+  // A real change writes exactly one event, and a repeat writes none.
+  const promoted = await members.updateMemberRole({
+    organizationId: MOCK_IDS.acme,
+    userId,
+    role: Role.ADMIN,
+  });
+  expect(promoted.member?.role).toBe(Role.ADMIN);
+  expect(await roleEvents()).toHaveLength(before + 1);
+  await members.updateMemberRole({
+    organizationId: MOCK_IDS.acme,
+    userId,
+    role: Role.ADMIN,
+  });
+  expect(await roleEvents()).toHaveLength(before + 1);
+});
+
 test("authorizes the caller before it validates the membership target", async () => {
   // The mock user is only a member of Northwind.
   const transport = createMockTransport();
