@@ -1,0 +1,341 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package billing
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// Values of the cancellation reconcile tests. The budget is virtual: stepClock
+// moves a fixed step on every reading, so a budget of 25 seconds with a step of
+// 10 seconds allows exactly two attempts in a pass, whatever the speed of the
+// machine. Only the lock waits of the contended rows use real time.
+const (
+	cancelTestBudget     = 25 * time.Second
+	cancelTestStep       = 10 * time.Second
+	cancelTestRowTimeout = 100 * time.Millisecond
+)
+
+// stepClock is a monotonic clock that moves one step on every reading.
+type stepClock struct {
+	mu    sync.Mutex
+	now   time.Time
+	step  time.Duration
+	reads int
+}
+
+func (c *stepClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	t := c.now
+	c.now = c.now.Add(c.step)
+	c.reads++
+	return t
+}
+
+// cancellationFixture returns a fixture whose cancellation reconcile has a
+// virtual budget that allows two attempts per pass and a short attempt timeout.
+func cancellationFixture(t *testing.T) *fixture {
+	t.Helper()
+	f := newFixture(t)
+	clock := &stepClock{now: time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC), step: cancelTestStep}
+	f.s.elapsed = clock.Now
+	f.s.subscriptionCancellationBudget = cancelTestBudget
+	f.s.subscriptionCancellationTimeout = cancelTestRowTimeout
+	return f
+}
+
+// pendingCancellation creates a billing account whose current subscription is
+// the Paddle subscription id and saves a cancellation of it that a writer did
+// not consume. IDs sort in the order the tests name them.
+func (f *fixture) pendingCancellation(id string) string {
+	f.t.Helper()
+	acct := f.account()
+	f.tx(func(tx pgx.Tx) error {
+		now := f.s.timestamp()
+		if err := recordPaddleSubscription(ctx(), tx, id, acct, now); err != nil {
+			return err
+		}
+		if err := saveSubscription(ctx(), tx, acct, Subscription{Status: SubscriptionActive, PaddleSubscriptionID: id}, "", now); err != nil {
+			return err
+		}
+		eventID := "evt_" + id
+		if _, err := tx.Exec(ctx(), `INSERT INTO paddle_events (paddle_event_id, event_type, result, process_time)
+			VALUES ($1, 'subscription.canceled', 'pending', $2)`, eventID, now); err != nil {
+			return err
+		}
+		return storePendingSubscriptionCancellation(ctx(), tx, id, eventID, now.Add(time.Minute))
+	})
+	return acct
+}
+
+func (f *fixture) cancellationPending(id string) bool {
+	f.t.Helper()
+	return f.count(`SELECT count(*) FROM pending_subscription_cancellations WHERE paddle_subscription_id = $1`, id) == 1
+}
+
+func (f *fixture) wantCanceled(acct string, canceled bool) {
+	f.t.Helper()
+	sub, err := LoadSubscription(ctx(), f.db.Pool, acct, false)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if got := sub.Status == SubscriptionCanceled; got != canceled {
+		f.t.Fatalf("subscription status = %q, canceled = %t, want %t", sub.Status, got, canceled)
+	}
+}
+
+// lockSubscriptions holds the Paddle subscription lock of every id on its own
+// connection, like a slow transaction of another instance, until release.
+func (f *fixture) lockSubscriptions(ids ...string) (release func()) {
+	f.t.Helper()
+	var txs []pgx.Tx
+	var conns []*pgx.Conn
+	release = func() {
+		for _, tx := range txs {
+			_ = tx.Rollback(ctx())
+		}
+		for _, conn := range conns {
+			_ = conn.Close(ctx())
+		}
+		txs, conns = nil, nil
+	}
+	f.t.Cleanup(release)
+	for _, id := range ids {
+		conn, err := pgx.ConnectConfig(ctx(), f.db.Pool.Config().ConnConfig.Copy())
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		conns = append(conns, conn)
+		tx, err := conn.Begin(ctx())
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		txs = append(txs, tx)
+		if err := lockPaddleSubscription(ctx(), tx, id); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+	return release
+}
+
+func (f *fixture) cursor() string {
+	if f.s.subscriptionCancellationCursor == nil {
+		return ""
+	}
+	return *f.s.subscriptionCancellationCursor
+}
+
+// A prefix of cancellations whose locks are held must not use a whole pass:
+// each pass stops when its budget is spent, the later task of the same
+// RunOnce still runs, the next pass continues after the attempted rows and so
+// reaches the healthy row after the prefix, and after the locks are released
+// the earlier rows are tried again after the wrap.
+func TestRunOnceBudgetsCancellationReconcileAcrossAContendedPrefix(t *testing.T) {
+	t.Parallel()
+	f := cancellationFixture(t)
+	contended := []string{"sub_c1", "sub_c2", "sub_c3", "sub_c4"}
+	accounts := map[string]string{}
+	for _, id := range contended {
+		accounts[id] = f.pendingCancellation(id)
+	}
+	accounts["sub_h5"] = f.pendingCancellation("sub_h5")
+	release := f.lockSubscriptions(contended...)
+
+	// Each pass has a due expiry notice for the later delivery task.
+	passes := 0
+	pass := func() {
+		t.Helper()
+		f.queueNotice(f.account())
+		passes++
+		before := len(f.email.Messages())
+		f.s.RunOnce(ctx())
+		if got := len(f.email.Messages()); got <= before {
+			t.Fatalf("emails after pass %d = %d, were %d: a task after the cancellation reconcile did not run", passes, got, before)
+		}
+	}
+
+	pass()
+	if got := f.cursor(); got != "sub_c2" {
+		t.Fatalf("cursor after the first pass = %q, want sub_c2 (two attempts of the budget)", got)
+	}
+	for _, id := range append(contended, "sub_h5") {
+		if !f.cancellationPending(id) {
+			t.Fatalf("cancellation %s is not pending after the first pass", id)
+		}
+	}
+	f.wantCanceled(accounts["sub_h5"], false)
+
+	pass()
+	if got := f.cursor(); got != "sub_c4" {
+		t.Fatalf("cursor after the second pass = %q, want sub_c4", got)
+	}
+
+	// The third pass reaches the healthy row before it wraps.
+	pass()
+	if f.cancellationPending("sub_h5") {
+		t.Fatal("the healthy cancellation is still pending after the third pass")
+	}
+	f.wantCanceled(accounts["sub_h5"], true)
+	for _, id := range contended {
+		if !f.cancellationPending(id) {
+			t.Fatalf("contended cancellation %s was consumed while its lock was held", id)
+		}
+		f.wantCanceled(accounts[id], false)
+	}
+
+	// Earlier rows stay eligible: after release, the next passes finish them.
+	release()
+	for range 3 {
+		if f.count(`SELECT count(*) FROM pending_subscription_cancellations`) == 0 {
+			break
+		}
+		pass()
+	}
+	if n := f.count(`SELECT count(*) FROM pending_subscription_cancellations`); n != 0 {
+		t.Fatalf("%d cancellations are still pending after the locks were released", n)
+	}
+	for id, acct := range accounts {
+		f.wantCanceled(acct, true)
+		if f.cancellationPending(id) {
+			t.Fatalf("cancellation %s is still pending", id)
+		}
+	}
+}
+
+// A pass reports the first failure with the number of failed rows, and a row
+// that failed stays stored and eligible, while a healthy row after it is
+// reconciled in the same pass when the budget allows.
+func TestReconcileCancellationsReportsFailuresAndKeepsFailedRows(t *testing.T) {
+	t.Parallel()
+	f := cancellationFixture(t)
+	locked := f.pendingCancellation("sub_a1")
+	healthy := f.pendingCancellation("sub_b2")
+	f.lockSubscriptions("sub_a1")
+
+	err := f.s.reconcilePendingSubscriptionCancellations(ctx())
+	if err == nil || !strings.Contains(err.Error(), "1 pending subscription cancellations failed") ||
+		!strings.Contains(err.Error(), "sub_a1") {
+		t.Fatalf("pass error = %v, want the failed row and its count", err)
+	}
+	if !f.cancellationPending("sub_a1") {
+		t.Fatal("the failed cancellation was not kept")
+	}
+	f.wantCanceled(locked, false)
+	if f.cancellationPending("sub_b2") {
+		t.Fatal("the healthy cancellation after the failed one is still pending")
+	}
+	f.wantCanceled(healthy, true)
+	if got := f.cursor(); got != "sub_b2" {
+		t.Fatalf("cursor = %q, want sub_b2", got)
+	}
+}
+
+// Control: a short list that fits the budget is reconciled completely in one
+// pass, whatever the cursor of an earlier pass was, and the cursor does not
+// hide rows from the next pass.
+func TestReconcileCancellationsSmallListFinishesInOnePass(t *testing.T) {
+	t.Parallel()
+	f := cancellationFixture(t)
+	f.s.subscriptionCancellationBudget = time.Hour
+	accounts := map[string]string{}
+	for _, id := range []string{"sub_a1", "sub_b2", "sub_c3"} {
+		accounts[id] = f.pendingCancellation(id)
+	}
+	// An earlier pass stopped after the middle row.
+	middle := "sub_b2"
+	f.s.subscriptionCancellationCursor = &middle
+
+	if err := f.s.reconcilePendingSubscriptionCancellations(ctx()); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.count(`SELECT count(*) FROM pending_subscription_cancellations`); n != 0 {
+		t.Fatalf("%d cancellations are pending after one pass over a small list", n)
+	}
+	for _, acct := range accounts {
+		f.wantCanceled(acct, true)
+	}
+	// A later pass without candidates is a no-op that keeps the cursor usable.
+	if err := f.s.reconcilePendingSubscriptionCancellations(ctx()); err != nil {
+		t.Fatal(err)
+	}
+	later := f.pendingCancellation("sub_a0")
+	if err := f.s.reconcilePendingSubscriptionCancellations(ctx()); err != nil {
+		t.Fatal(err)
+	}
+	f.wantCanceled(later, true)
+}
+
+// A new service uses the documented budget and attempt timeout.
+func TestNewServiceCancellationReconcileDefaults(t *testing.T) {
+	t.Parallel()
+	s := New(Config{})
+	if s.subscriptionCancellationBudget != subscriptionCancellationBudget ||
+		s.subscriptionCancellationTimeout != subscriptionCancellationTimeout {
+		t.Fatalf("budget %v and timeout %v, want %v and %v", s.subscriptionCancellationBudget,
+			s.subscriptionCancellationTimeout, subscriptionCancellationBudget, subscriptionCancellationTimeout)
+	}
+	if subscriptionCancellationBudget+subscriptionCancellationTimeout >= workerRunTimeout/2 {
+		t.Fatalf("budget %v plus one attempt leaves too little of the %v pass for later tasks",
+			subscriptionCancellationBudget, workerRunTimeout)
+	}
+}
+
+// When the pass context has a deadline, the budget is a part of the time that
+// remains, so a pass that is short on time still leaves time for later tasks.
+func TestReconcileCancellationsBudgetIsAPartOfTheRemainingPass(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.s.subscriptionCancellationTimeout = 300 * time.Millisecond
+	ids := []string{"sub_c1", "sub_c2", "sub_c3", "sub_c4"}
+	for _, id := range ids {
+		f.pendingCancellation(id)
+	}
+	f.lockSubscriptions(ids...)
+
+	// The budget is a quarter of 2 seconds, 500 ms: the first attempt ends
+	// after 300 ms, the second after 600 ms, and no third attempt starts.
+	passCtx, cancel := context.WithTimeout(ctx(), 2*time.Second)
+	defer cancel()
+	err := f.s.reconcilePendingSubscriptionCancellations(passCtx)
+	if err == nil || !strings.Contains(err.Error(), "2 pending subscription cancellations failed") {
+		t.Fatalf("pass error = %v, want two failed attempts", err)
+	}
+	if got := f.cursor(); got != "sub_c2" {
+		t.Fatalf("cursor = %q, want sub_c2", got)
+	}
+}
+
+// Worker stop ends the pass in the attempt that waits for a lock. The row did
+// not get a result, so the cursor stays before it.
+func TestReconcileCancellationsStopsWithTheWorker(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.pendingCancellation("sub_c1")
+	f.lockSubscriptions("sub_c1")
+	passCtx, cancel := context.WithCancel(ctx())
+	defer cancel()
+	time.AfterFunc(100*time.Millisecond, cancel)
+
+	start := time.Now()
+	err := f.s.reconcilePendingSubscriptionCancellations(passCtx)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("pass error = %v, want context.Canceled", err)
+	}
+	if took := time.Since(start); took > subscriptionCancellationTimeout/2 {
+		t.Fatalf("the pass took %v after the worker stopped, want it to stop at once", took)
+	}
+	if f.s.subscriptionCancellationCursor != nil {
+		t.Fatalf("cursor = %q after an attempt that the worker stopped, want none", f.cursor())
+	}
+	if !f.cancellationPending("sub_c1") {
+		t.Fatal("the cancellation was consumed although its attempt was stopped")
+	}
+}

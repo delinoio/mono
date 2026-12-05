@@ -15,46 +15,123 @@ import (
 const (
 	subscriptionCancellationBatch   = 100
 	subscriptionCancellationTimeout = 5 * time.Second
+	// subscriptionCancellationBudget bounds the time that one worker pass
+	// starts new cancellation attempts. A started attempt can end after the
+	// budget, by at most subscriptionCancellationTimeout. The budget leaves
+	// most of workerRunTimeout to the later tasks of the pass.
+	subscriptionCancellationBudget = 20 * time.Second
+	// subscriptionCancellationPassShare caps the budget of a pass whose
+	// context has a deadline at this part of the time that remains.
+	subscriptionCancellationPassShare = 4
 )
 
 // reconcilePendingSubscriptionCancellations finds checkouts bound by a writer
 // that did not consume the early cancellation. The original event has already
 // been acknowledged, so repair does not depend on redelivery.
+//
+// A pass starts new attempts only while its budget lasts, so a prefix of
+// candidates that are slow to lock cannot use the whole pass of the worker.
+// The service keeps the ID of the last attempted candidate. The next pass
+// continues after it and wraps to the start of the table, so every pass tries
+// each candidate at most once, later candidates get their turn, and an
+// earlier candidate that failed stays stored and is tried again after the wrap.
 func (s *Service) reconcilePendingSubscriptionCancellations(ctx context.Context) error {
-	var firstErr error
-	cursor := ""
-	for {
-		rows, err := s.db.Pool.Query(ctx, `SELECT p.paddle_subscription_id
-			FROM pending_subscription_cancellations p
-			JOIN paddle_subscriptions m ON m.paddle_subscription_id = p.paddle_subscription_id
-			JOIN subscriptions sub ON sub.billing_account_id = m.billing_account_id
-				AND sub.paddle_subscription_id = p.paddle_subscription_id
-			WHERE p.paddle_subscription_id > $1
-			ORDER BY p.paddle_subscription_id LIMIT $2`, cursor, subscriptionCancellationBatch)
-		if err != nil {
-			return errors.Join(firstErr, err)
-		}
-		ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
-		if err != nil {
-			return errors.Join(firstErr, err)
-		}
-		for _, id := range ids {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			if err := s.reconcileBoundSubscriptionCancellation(ctx, id); err != nil && firstErr == nil {
-				firstErr = fmt.Errorf("reconcile pending cancellation of subscription %s: %w", id, err)
-			}
-		}
-		if len(ids) < subscriptionCancellationBatch {
-			return firstErr
-		}
-		cursor = ids[len(ids)-1]
+	select {
+	case s.subscriptionCancellationRun <- struct{}{}:
+		defer func() { <-s.subscriptionCancellationRun }()
+	case <-ctx.Done():
+		return ctx.Err()
 	}
+	budget := s.subscriptionCancellationBudget
+	if deadline, ok := ctx.Deadline(); ok {
+		budget = min(budget, time.Until(deadline)/subscriptionCancellationPassShare)
+	}
+	started := s.elapsed()
+	startCursor := s.subscriptionCancellationCursor
+
+	var firstErr error
+	attempted, failed := 0, 0
+	// The first scan continues after the cursor; the second wraps to the
+	// candidates up to the cursor, which the previous pass tried first.
+	for _, wrap := range []bool{false, true} {
+		if wrap && startCursor == nil {
+			break
+		}
+		after := ""
+		if !wrap && startCursor != nil {
+			after = *startCursor
+		}
+		for {
+			ids, err := s.pendingSubscriptionCancellations(ctx, after, wrap, startCursor)
+			if err != nil {
+				return errors.Join(firstErr, err)
+			}
+			for _, id := range ids {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if spent := s.elapsed().Sub(started); spent >= budget {
+					s.logger.WarnContext(ctx, "billing_subscription_cancellation_budget_spent",
+						slog.Int64("elapsed_ms", spent.Milliseconds()), slog.Int64("budget_ms", budget.Milliseconds()),
+						slog.Int("attempted", attempted), slog.Int("failed", failed))
+					return s.cancellationPassError(firstErr, failed)
+				}
+				attempted++
+				err := s.reconcileBoundSubscriptionCancellation(ctx, id)
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					// The worker stopped this attempt, so it did not
+					// reach a result: the next pass starts at this row.
+					return ctxErr
+				}
+				cursor := id
+				s.subscriptionCancellationCursor = &cursor
+				if err != nil {
+					failed++
+					if firstErr == nil {
+						firstErr = fmt.Errorf("reconcile pending cancellation of subscription %s: %w", id, err)
+					}
+				}
+			}
+			if len(ids) < subscriptionCancellationBatch {
+				break
+			}
+			after = ids[len(ids)-1]
+		}
+	}
+	return s.cancellationPassError(firstErr, failed)
+}
+
+func (s *Service) cancellationPassError(firstErr error, failed int) error {
+	if firstErr == nil {
+		return nil
+	}
+	return fmt.Errorf("%d pending subscription cancellations failed: %w", failed, firstErr)
+}
+
+// pendingSubscriptionCancellations returns the next candidates in ID order
+// after the given ID. A wrapped scan stops at the cursor of the pass, which
+// the unwrapped scan has passed already.
+func (s *Service) pendingSubscriptionCancellations(ctx context.Context, after string, wrap bool, cursor *string) ([]string, error) {
+	query := `SELECT p.paddle_subscription_id
+		FROM pending_subscription_cancellations p
+		JOIN paddle_subscriptions m ON m.paddle_subscription_id = p.paddle_subscription_id
+		JOIN subscriptions sub ON sub.billing_account_id = m.billing_account_id
+			AND sub.paddle_subscription_id = p.paddle_subscription_id
+		WHERE p.paddle_subscription_id > $1`
+	args := []any{after}
+	if wrap {
+		query += " AND p.paddle_subscription_id <= $2"
+		args = append(args, *cursor)
+	}
+	rows, err := s.db.Pool.Query(ctx, query+fmt.Sprintf(" ORDER BY p.paddle_subscription_id LIMIT %d", subscriptionCancellationBatch), args...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 func (s *Service) reconcileBoundSubscriptionCancellation(ctx context.Context, paddleID string) error {
-	ctx, cancel := context.WithTimeout(ctx, subscriptionCancellationTimeout)
+	ctx, cancel := context.WithTimeout(ctx, s.subscriptionCancellationTimeout)
 	defer cancel()
 	return s.InObservedTx(ctx, func(tx pgx.Tx, observations *TxObservations) error {
 		if err := lockPaddleSubscription(ctx, tx, paddleID); err != nil {

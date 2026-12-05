@@ -86,6 +86,15 @@ type Service struct {
 	pendingReconcileRun    chan struct{}
 	pendingReconcileCursor *string
 
+	// subscriptionCancellationRun serializes the reconciliation of saved
+	// subscription cancellations so that its runs share a cursor. The budget
+	// bounds the time that one run starts new attempts, and the timeout bounds
+	// one attempt. They are fields so that tests can shorten them.
+	subscriptionCancellationRun     chan struct{}
+	subscriptionCancellationCursor  *string
+	subscriptionCancellationBudget  time.Duration
+	subscriptionCancellationTimeout time.Duration
+
 	// wake asks the worker to charge queued automatic top-ups at once.
 	wake chan struct{}
 
@@ -129,6 +138,10 @@ func New(cfg Config) *Service {
 		wake:                        make(chan struct{}, 1),
 
 		pendingReconcileRun: make(chan struct{}, 1),
+
+		subscriptionCancellationRun:     make(chan struct{}, 1),
+		subscriptionCancellationBudget:  subscriptionCancellationBudget,
+		subscriptionCancellationTimeout: subscriptionCancellationTimeout,
 	}
 }
 
