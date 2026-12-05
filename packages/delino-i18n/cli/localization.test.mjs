@@ -2015,6 +2015,55 @@ features:
   );
 });
 
+test("Markdown frontmatter compares mapping keys without regard to order", () => {
+  const source = `---
+title: Guide
+description: Read the guide
+hero:
+  name: Start
+  link: /guide
+items:
+  - title: First
+    link: /first
+  - title: Second
+    link: /second
+---
+`;
+  const reordered = `---
+description: 가이드를 읽으세요
+title: 가이드
+items:
+  - link: /first
+    title: 첫째
+  - link: /second
+    title: 둘째
+hero:
+  link: /guide
+  name: 시작
+---
+`;
+  validateTranslation(source, reordered, true);
+  for (const [from, to] of [
+    ["title: 가이드\n", "title: 가이드\nextra: value\n"],
+    ["title: 가이드\n", ""],
+    ["  link: /guide\n", "  link: /guide\n  extra: value\n"],
+    ["  link: /guide\n", "  link: /other\n"],
+    [
+      "  - link: /first\n    title: 첫째\n  - link: /second\n    title: 둘째\n",
+      "  - link: /second\n    title: 둘째\n  - link: /first\n    title: 첫째\n",
+    ],
+    [
+      "  - link: /first\n    title: 첫째\n  - link: /second\n    title: 둘째\n",
+      "  link: /first\n  title: 첫째\n",
+    ],
+  ]) {
+    assert.throws(
+      () => validateTranslation(source, reordered.replace(from, to), true),
+      /protected frontmatter/u,
+    );
+  }
+});
+
 test("Markdown frontmatter preserves timestamps and quoted dates", () => {
   const source = `---
 title: News

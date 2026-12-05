@@ -517,8 +517,18 @@ function validateFrontmatter(source, target, key) {
     throw new Error("Translation changed protected frontmatter fields.");
   if (kind) {
     const keys = Object.keys(source);
-    if (!isDeepStrictEqual(keys, Object.keys(target)))
+    if (kind === "mapping") {
+      // Mapping key order carries no meaning, so compare keys as a set.
+      // Sequence order still matters and is checked by position below.
+      const targetKeys = new Set(Object.keys(target));
+      if (
+        keys.length !== targetKeys.size ||
+        keys.some((child) => !targetKeys.has(child))
+      )
+        throw new Error("Translation changed protected frontmatter fields.");
+    } else if (!isDeepStrictEqual(keys, Object.keys(target))) {
       throw new Error("Translation changed protected frontmatter fields.");
+    }
     for (const child of keys)
       validateFrontmatter(source[child], target[child], child);
   } else if (!isDeepStrictEqual(source, target)) {
