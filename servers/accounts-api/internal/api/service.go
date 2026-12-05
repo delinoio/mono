@@ -89,6 +89,12 @@ func New(deps Deps) *Service {
 // message fails with resource_exhausted.
 const maxRequestBytes = 1 << 20
 
+// mountWrapper is implemented by an interceptor that also needs to see the
+// requests that connect-go rejects before it runs the interceptors.
+type mountWrapper interface {
+	WrapMount(http.Handler) http.Handler
+}
+
 // Mounts returns the Connect handlers of every served service with the
 // interceptors applied in order. A new service adds its handler here.
 func (s *Service) Mounts(interceptors ...connect.Interceptor) []server.Mount {
@@ -98,6 +104,14 @@ func (s *Service) Mounts(interceptors ...connect.Interceptor) []server.Mount {
 	}
 	var mounts []server.Mount
 	add := func(path string, handler http.Handler) {
+		// Apply the interceptors' mount wrappers, the first interceptor
+		// outermost, so that a request that connect-go rejects before it runs
+		// the interceptors is still logged.
+		for i := len(interceptors) - 1; i >= 0; i-- {
+			if w, ok := interceptors[i].(mountWrapper); ok {
+				handler = w.WrapMount(handler)
+			}
+		}
 		mounts = append(mounts, server.Mount{Path: path, Handler: handler})
 	}
 	add(accountsv1connect.NewBillingAccountServiceHandler(&BillingAccountHandler{s}, opts...))
