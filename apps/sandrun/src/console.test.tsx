@@ -3125,6 +3125,60 @@ describe("integrations", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
+  test("translates visible agent integration errors when the language changes", async () => {
+    const initial = await loadInitialLanguage(["en-US"]);
+    let i18n: I18nState | undefined;
+    const { transport, calls } = gatedTransport("CreateAgentIntegration");
+    renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, {
+      transport,
+      i18n: { initial, onState: (state) => (i18n = state) },
+    });
+    await click(
+      await screen.findByRole("button", { name: "Create agent integration" }),
+    );
+    const form = within(
+      await screen.findByRole("dialog", {
+        name: "Create an agent integration",
+      }),
+    );
+    await click(form.getByRole("combobox", { name: "Vendor" }));
+    await click(await screen.findByRole("option", { name: "Cursor" }));
+    // A blank name, pool name and credential: one error with a limit, one with
+    // no value and one that names a credential.
+    await click(form.getByRole("button", { name: "Create integration" }));
+    expect(form.getByText("Enter a name of 1 to 64 characters.")).toBeTruthy();
+    expect(
+      form.getByText("Enter the Cursor self-hosted pool name."),
+    ).toBeTruthy();
+    expect(form.getByText("Enter the service account API key.")).toBeTruthy();
+
+    await act(async () => {
+      await i18n!.setLanguage("ko");
+    });
+    await settle();
+
+    // The dialog stays open with its draft and shows the Korean errors.
+    const korean = within(
+      await screen.findByRole("dialog", { name: "에이전트 연동 만들기" }),
+    );
+    expect(korean.getByText("이름은 1~64자로 입력하세요.")).toBeTruthy();
+    expect(
+      korean.getByText("Cursor 자체 호스팅 풀 이름을 입력하세요."),
+    ).toBeTruthy();
+    expect(korean.getByText("서비스 계정 API 키를 입력하세요.")).toBeTruthy();
+    expect(
+      korean.getByRole("combobox", { name: "공급업체" }).textContent,
+    ).toContain("Cursor");
+    expect(
+      screen.queryByText("Enter a name of 1 to 64 characters."),
+    ).toBeNull();
+    expect(
+      screen.queryByText("Enter the Cursor self-hosted pool name."),
+    ).toBeNull();
+    expect(screen.queryByText("Enter the service account API key.")).toBeNull();
+    expect(calls).toHaveLength(0);
+  });
+
   describe("stale agent integration dialogs", () => {
     const stale = [
       {

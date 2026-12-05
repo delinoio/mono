@@ -75,7 +75,12 @@ import {
 } from "../components/ui.tsx";
 import { ownsandDevicesUrl } from "../config.ts";
 import { formatTime, labels, vendorName } from "../format.ts";
-import { type Localizer, type MessageKey, useI18n } from "../i18n.ts";
+import {
+  type Localizer,
+  type MessageKey,
+  type Translate,
+  useI18n,
+} from "../i18n.ts";
 import {
   AGENT_INTEGRATION_NAME_LIMIT,
   DisplayNameError,
@@ -1191,6 +1196,13 @@ function AgentIntegrationsSection({ admin }: { admin: boolean }) {
   );
 }
 
+/**
+ * A validation error of the agent integration form: a catalog key with its
+ * values, untranslated, so the visible text follows the selected language
+ * without another validation.
+ */
+type IntegrationFormError = Parameters<Translate>;
+
 function IntegrationDialog({
   integration,
   canSubmitExisting,
@@ -1217,7 +1229,14 @@ function IntegrationDialog({
   const [failedReplacementFields, setFailedReplacementFields] = useState<
     CredentialKey[]
   >([]);
-  const [errors, setErrors] = useState<Record<string, string | undefined>>({});
+  const [errors, setErrors] = useState<
+    Record<string, IntegrationFormError | undefined>
+  >({});
+  // Translate at render so an open form follows a language change.
+  const errorText = (field: string): string | undefined => {
+    const error = errors[field];
+    return error === undefined ? undefined : t(...error);
+  };
   const fields = VENDOR_CREDENTIALS[vendor];
   const missingReplacements = failedReplacementFields.filter(
     (key) => (secrets[key] ?? "") === "",
@@ -1254,7 +1273,7 @@ function IntegrationDialog({
           (!creating && !canSubmitExisting(integration))
         )
           return;
-        const found: Record<string, string> = {};
+        const found: Record<string, IntegrationFormError> = {};
         const trimmedName = trimDisplayName(name);
         const nameError = validateDisplayName(
           trimmedName,
@@ -1263,22 +1282,23 @@ function IntegrationDialog({
         if (nameError !== undefined) {
           found.name =
             nameError === DisplayNameError.ControlCharacter
-              ? t("common.nameControlCharacter")
-              : t("integrations.agent.dialog.nameInvalid", {
-                  max: AGENT_INTEGRATION_NAME_LIMIT,
-                });
+              ? ["common.nameControlCharacter"]
+              : [
+                  "integrations.agent.dialog.nameInvalid",
+                  { max: AGENT_INTEGRATION_NAME_LIMIT },
+                ];
         }
         if (label !== undefined && setting.trim() === "") {
-          found.setting = t(
+          found.setting = [
             vendor === AgentVendor.CURSOR
               ? "integrations.agent.cursorPoolRequired"
               : "integrations.agent.devinOutpostRequired",
-          );
+          ];
         }
         if (creating) {
           for (const f of fields) {
             if ((secrets[f.key] ?? "") === "") {
-              found[f.key] = t(f.required);
+              found[f.key] = [f.required];
             }
           }
         }
@@ -1381,7 +1401,7 @@ function IntegrationDialog({
           setName(v);
           setErrors((e) => ({ ...e, name: undefined }));
         }}
-        error={errors.name}
+        error={errorText("name")}
         autoFocus
         autoComplete="off"
       />
@@ -1393,7 +1413,7 @@ function IntegrationDialog({
             setSetting(v);
             setErrors((e) => ({ ...e, setting: undefined }));
           }}
-          error={errors.setting}
+          error={errorText("setting")}
           autoComplete="off"
         />
       ) : null}
@@ -1425,7 +1445,7 @@ function IntegrationDialog({
             error={
               missingReplacements.includes(f.key)
                 ? t("integrations.agent.dialog.reenterCredential")
-                : errors[f.key]
+                : errorText(f.key)
             }
             autoComplete="off"
           />
