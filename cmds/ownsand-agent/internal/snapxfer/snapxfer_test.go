@@ -353,7 +353,8 @@ const urlLifetime = 15 * time.Minute
 // clockedBucket is a fake bucket whose signed URLs expire urlLifetime after
 // they were issued on a fake clock. Every served request advances the clock
 // by step, so a transfer of many parts runs far longer than one lifetime.
-// It records the order of URL requests and transfers.
+// It records the order of URL requests and transfers. A test records other
+// steps of a transfer with record.
 type clockedBucket struct {
 	mu      sync.Mutex
 	now     time.Time
@@ -395,6 +396,13 @@ func newClockedBucket(t *testing.T, step time.Duration) *clockedBucket {
 	return b
 }
 
+// record adds an event to the order of events.
+func (b *clockedBucket) record(event string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.events = append(b.events, event)
+}
+
 func (b *clockedBucket) RequestURLs(_ context.Context, snapshotID string, _ ownsandv1.SignedUrlOperation, parts []int32) ([]*ownsandv1.SignedPartUrl, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -410,10 +418,18 @@ func (b *clockedBucket) RequestURLs(_ context.Context, snapshotID string, _ owns
 // TestTransferRequestsEachPartURLRightBeforeUse checks that a transfer whose
 // parts take three minutes each (far longer than the 15-minute URL lifetime
 // over all parts) succeeds, because each part asks for its own URL right
-// before it uses it, after it prepared the bytes and the hash.
+// before it uses it. An export hashes a part first: the test records a HASH
+// event when the hash of a part is ready, so the order HASH n, URL n, PUT n
+// fails when the URL request moves before the hash.
 func TestTransferRequestsEachPartURLRightBeforeUse(t *testing.T) {
 	b := newClockedBucket(t, 3*time.Minute)
-	tr := &Transfer{HTTP: b.srv.Client(), URLs: b, Logger: quietLogger(), TempDir: t.TempDir()}
+	tr := &Transfer{
+		HTTP:      b.srv.Client(),
+		URLs:      b,
+		Logger:    quietLogger(),
+		TempDir:   t.TempDir(),
+		afterHash: func(part int32) { b.record("HASH " + strconv.Itoa(int(part))) },
+	}
 	src := t.TempDir()
 	content := strings.Repeat("snapshot-", 5000)
 	os.WriteFile(filepath.Join(src, "disk"), []byte(content), 0o600)
@@ -447,11 +463,11 @@ func TestTransferRequestsEachPartURLRightBeforeUse(t *testing.T) {
 			t.Fatalf("a URL request named %d parts, want 1", n)
 		}
 	}
-	// Each URL request is followed by exactly the transfer of its part
-	// before the next URL request.
+	// Each part is hashed, then its URL is requested, then it is
+	// transferred, all before the next part starts.
 	var want []string
 	for p := 1; p <= len(parts); p++ {
-		want = append(want, "URL "+strconv.Itoa(p), "PUT /snap/"+strconv.Itoa(p))
+		want = append(want, "HASH "+strconv.Itoa(p), "URL "+strconv.Itoa(p), "PUT /snap/"+strconv.Itoa(p))
 	}
 	if !slices.Equal(exportEvents, want) {
 		t.Fatalf("export events = %v, want %v", exportEvents, want)
@@ -1005,6 +1021,148 @@ func TestImportStopsWhenTheContextIsDone(t *testing.T) {
 	}
 }
 
+// firstWriteSignal wraps an archive writer and closes seen after the first
+// write of at least one byte, so a test knows that body bytes of a download
+// have arrived at the archive.
+type firstWriteSignal struct {
+	w    io.Writer
+	once sync.Once
+	seen chan struct{}
+}
+
+func (f *firstWriteSignal) Write(p []byte) (int, error) {
+	n, err := f.w.Write(p)
+	if n > 0 {
+		f.once.Do(func() { close(f.seen) })
+	}
+	return n, err
+}
+
+// stallingPartServer serves one part as a chunked body: it writes firstChunk
+// bytes, flushes them and then stalls without serving a byte more, until the
+// client goes away or the test releases it. It reports the first flush on
+// started and the observed disconnect on disconnected.
+type stallingPartServer struct {
+	srv          *httptest.Server
+	firstChunk   int
+	started      chan struct{}
+	disconnected chan struct{}
+	release      chan struct{}
+	served       atomic.Int64
+}
+
+func newStallingPartServer(t *testing.T, firstChunk int) *stallingPartServer {
+	s := &stallingPartServer{
+		firstChunk:   firstChunk,
+		started:      make(chan struct{}),
+		disconnected: make(chan struct{}),
+		release:      make(chan struct{}),
+	}
+	s.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// No Content-Length: the body is chunked and has no declared end.
+		n, err := w.Write(make([]byte, s.firstChunk))
+		s.served.Add(int64(n))
+		if err != nil {
+			return
+		}
+		w.(http.Flusher).Flush()
+		close(s.started)
+		select {
+		case <-r.Context().Done():
+			close(s.disconnected)
+		case <-s.release:
+		}
+	}))
+	// Cleanups run last in, first out: release the stalled handler before
+	// the server waits for its handlers to return.
+	t.Cleanup(s.srv.Close)
+	t.Cleanup(func() { close(s.release) })
+	return s
+}
+
+// TestImportStopsAnActiveDownloadWhenTheContextIsDone cancels an import
+// while the body of a part is open and its server has stalled. The download
+// request must follow the caller's context: the import returns
+// context.Canceled promptly, the server sees the client go away, it serves no
+// byte after the cancellation, and the import leaves no temporary archive and
+// no staging directory. Under a download that ignores the context, the read
+// of the body blocks until the server ends the response.
+func TestImportStopsAnActiveDownloadWhenTheContextIsDone(t *testing.T) {
+	const firstChunk = 2048
+	const wait = 5 * time.Second
+	s := newStallingPartServer(t, firstChunk)
+	// The part is far longer than the bytes that the server sends, and its
+	// hash is never compared: the import must stop before it gets there.
+	parts := []*ownsandv1.SnapshotPart{{PartNumber: 1, SizeBytes: 1 << 20, Sha256: make([]byte, sha256.Size)}}
+	urls := &staticURLs{url: s.srv.URL + "/snap/1"}
+	arrived := &firstWriteSignal{seen: make(chan struct{})}
+	tr := &Transfer{
+		HTTP:    s.srv.Client(),
+		URLs:    urls,
+		Logger:  quietLogger(),
+		TempDir: t.TempDir(),
+		archiveWriter: func(f *os.File) io.Writer {
+			arrived.w = f
+			return arrived
+		},
+	}
+	base := t.TempDir()
+	t.Cleanup(func() { removeTestTree(t, base) })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { result <- tr.Import(ctx, "snap", parts, filepath.Join(base, "content")) }()
+	// Wait until body bytes have reached the archive.
+	for _, ch := range []chan struct{}{s.started, arrived.seen} {
+		select {
+		case <-ch:
+		case err := <-result:
+			t.Fatalf("import returned before the body arrived: %v", err)
+		case <-time.After(wait):
+			t.Fatal("the body bytes did not arrive")
+		}
+	}
+	// Let the import go back into the read of the stalled body, where only
+	// the cancellation of the request can end it. A shorter pause only makes
+	// a download that ignores the context harder to catch; it cannot fail a
+	// correct import.
+	time.Sleep(100 * time.Millisecond)
+	cancel()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+	case <-time.After(wait):
+		t.Fatal("the import did not return after the cancellation")
+	}
+	select {
+	case <-s.disconnected:
+	case <-time.After(wait):
+		t.Fatal("the server did not see the client go away")
+	}
+	if got := s.served.Load(); got != firstChunk {
+		t.Fatalf("server served %d bytes, want only the first %d", got, firstChunk)
+	}
+	if names := listDir(t, base); len(names) != 0 {
+		t.Fatalf("import left %v", names)
+	}
+	if names := listDir(t, tr.TempDir); len(names) != 0 {
+		t.Fatalf("import left temporary files %v", names)
+	}
+}
+
+// staticURLs answers every request with one URL.
+type staticURLs struct{ url string }
+
+func (u *staticURLs) RequestURLs(_ context.Context, _ string, _ ownsandv1.SignedUrlOperation, parts []int32) ([]*ownsandv1.SignedPartUrl, error) {
+	var out []*ownsandv1.SignedPartUrl
+	for _, p := range parts {
+		out = append(out, &ownsandv1.SignedPartUrl{PartNumber: p, Url: u.url})
+	}
+	return out, nil
+}
+
 // diskBucket is a fake bucket that keeps every object in a file, so a test
 // of large parts holds no part in memory on the server side.
 func newDiskBucket(t *testing.T, dir string) *httptest.Server {
@@ -1040,10 +1198,82 @@ func (p pathURLs) RequestURLs(_ context.Context, id string, _ ownsandv1.SignedUr
 	return out, nil
 }
 
+// diskMarker is the value that TestLargePartTransferUsesBoundedMemory writes
+// in the middle of its sparse disk. The test reads it back after the import,
+// so a hash or position error shows up as a missing or displaced marker.
+const diskMarker = "middle"
+
+// writeDiskMarker writes marker at off of f and reports a failed or short
+// write, so a broken setup fails the test instead of weakening its check.
+func writeDiskMarker(f *os.File, off int64, marker string) error {
+	n, err := f.WriteAt([]byte(marker), off)
+	if err != nil {
+		return err
+	}
+	if n != len(marker) {
+		return io.ErrShortWrite
+	}
+	return nil
+}
+
+// readDiskMarker reads len(marker) bytes at off of the file at path with one
+// ReadAt, never the whole file, and reports whether they equal marker.
+func readDiskMarker(path string, off int64, marker string) (bool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	got := make([]byte, len(marker))
+	if _, err := f.ReadAt(got, off); err != nil {
+		return false, err
+	}
+	return string(got) == marker, nil
+}
+
+// TestDiskMarkerHelpersDetectSetupAndContentErrors checks the helpers of the
+// large part test with a small file: a failed marker write is an error, and a
+// missing or displaced marker is not accepted.
+func TestDiskMarkerHelpersDetectSetupAndContentErrors(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "disk")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(1024); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeDiskMarker(f, 512, diskMarker); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := readDiskMarker(path, 512, diskMarker); err != nil || !ok {
+		t.Fatalf("marker at its offset = (%v, %v), want (true, nil)", ok, err)
+	}
+	if ok, err := readDiskMarker(path, 513, diskMarker); err != nil || ok {
+		t.Fatalf("displaced marker = (%v, %v), want (false, nil)", ok, err)
+	}
+	if ok, err := readDiskMarker(path, 0, diskMarker); err != nil || ok {
+		t.Fatalf("missing marker = (%v, %v), want (false, nil)", ok, err)
+	}
+	// A read past the end of the file is an error, not a match.
+	if ok, err := readDiskMarker(path, 1024-int64(len(diskMarker))+1, diskMarker); err == nil || ok {
+		t.Fatalf("marker past the end = (%v, %v), want an error", ok, err)
+	}
+	// A write to a closed file fails, as a broken setup would.
+	if err := writeDiskMarker(f, 512, diskMarker); err == nil {
+		t.Fatal("marker write to a closed file succeeded")
+	}
+}
+
 // TestLargePartTransferUsesBoundedMemory exports and imports one part that is
 // far larger than the memory budget and checks that the allocations of the
 // whole process stay a small fraction of the part size. A transfer that
-// materializes the part allocates at least its size.
+// materializes the part allocates at least its size. After the import it
+// reads the marker in the middle of the imported disk with one ReadAt.
 func TestLargePartTransferUsesBoundedMemory(t *testing.T) {
 	if testing.Short() {
 		t.Skip("writes about 150 MiB of temporary files")
@@ -1059,8 +1289,12 @@ func TestLargePartTransferUsesBoundedMemory(t *testing.T) {
 	if err := f.Truncate(partSize - 4096); err != nil {
 		t.Fatal(err)
 	}
-	f.WriteAt([]byte("middle"), partSize/2)
-	f.Close()
+	if err := writeDiskMarker(f, partSize/2, diskMarker); err != nil {
+		t.Fatalf("setup: write the marker: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("setup: close the disk: %v", err)
+	}
 	srv := newDiskBucket(t, t.TempDir())
 	tr := &Transfer{HTTP: srv.Client(), URLs: pathURLs{base: srv.URL}, Logger: quietLogger(), TempDir: t.TempDir()}
 
@@ -1085,6 +1319,11 @@ func TestLargePartTransferUsesBoundedMemory(t *testing.T) {
 	info, err := os.Stat(filepath.Join(dst, "disk"))
 	if err != nil || info.Size() != partSize-4096 {
 		t.Fatalf("imported file: %v %v", info, err)
+	}
+	// The marker read happens after the allocation measurement and reads
+	// only len(diskMarker) bytes.
+	if ok, err := readDiskMarker(filepath.Join(dst, "disk"), partSize/2, diskMarker); err != nil || !ok {
+		t.Fatalf("imported disk: marker %q at offset %d = (%v, %v), want it present", diskMarker, partSize/2, ok, err)
 	}
 }
 
