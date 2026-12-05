@@ -789,6 +789,71 @@ func TestControlPlaneDeadlineStatusBeforeCallerTimerIsTheCallerDeadline(t *testi
 	}
 }
 
+// Close ends the caller deadline wait of the setup classifier. The caller's
+// context stays live, so the operation returns errHandleClosed at once and not
+// context.DeadlineExceeded after the caller's deadline.
+func TestHandleCloseEndsCallerDeadlineWaitDuringSetup(t *testing.T) {
+	t.Parallel()
+	for _, stage := range []struct {
+		name stalledStage
+		gate string
+	}{
+		{stageGetIceServers, "ice"},
+		{stageOpenSession, "open"},
+	} {
+		t.Run(string(stage.name), func(t *testing.T) {
+			cp := newFakeCP(t)
+			cp.agent.run = lineRun(3, 0)
+			stallSetup(t, cp, stage.name)
+			cp.gateErr = connect.NewError(connect.CodeUnavailable, errors.New("control plane ended the request"))
+			c := cp.client(t, TransportAuto)
+			c.timing.p2pOpenTimeout = 10 * time.Second
+			c.timing.callerDeadlineSkew = 30 * time.Second
+			s := cp.handle(t, c)
+
+			ctx := &setupDeadlineContext{
+				manualDeadlineCtx: newManualDeadlineCtx(t.Context()),
+				deadline:          time.Now().Add(20 * time.Second),
+				waiting:           make(chan struct{}),
+			}
+			defer ctx.cancel()
+			c.p2p.setupDone = func() { ctx.armed.Store(true) }
+			watchdog := time.NewTimer(10 * time.Second)
+			defer watchdog.Stop()
+			result := startExec(ctx, s)
+
+			waitGate(t, cp, stage.gate)
+			select {
+			case <-ctx.waiting:
+			case r := <-result:
+				t.Fatalf("Exec returned before the caller deadline wait: %v", r.err)
+			case <-watchdog.C:
+				t.Fatal("classifier did not reach the caller deadline wait")
+			}
+			if err := s.Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			// The caller's context has not ended and nothing advances it, so
+			// only the close can end the wait.
+			select {
+			case r := <-result:
+				if !errors.Is(r.err, errHandleClosed) || errors.Is(r.err, context.DeadlineExceeded) {
+					t.Fatalf("Exec error = %v, want errHandleClosed", r.err)
+				}
+			case <-watchdog.C:
+				t.Fatal("Exec kept waiting for the caller deadline after Close")
+			}
+			if err := ctx.Err(); err != nil {
+				t.Fatalf("caller context ended: %v", err)
+			}
+			if got := len(cp.authRequests()); got != 0 {
+				t.Fatalf("AuthorizeRelay calls = %d, want 0", got)
+			}
+		})
+	}
+}
+
 // A deadline_exceeded status without a nearby caller deadline is a control
 // plane failure: automatic routing uses the relay.
 func TestControlPlaneDeadlineStatusWithoutCallerDeadlineFallsBackToRelay(t *testing.T) {

@@ -4,7 +4,10 @@ import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import type { Transport } from "@connectrpc/connect";
 import { createConnectQueryKey } from "@connectrpc/connect-query";
 import { QueryClient, type InfiniteData } from "@tanstack/react-query";
-import { InvitationState } from "@delino/ownsand-protos/v1/common_pb";
+import {
+  EnrollmentTokenState,
+  InvitationState,
+} from "@delino/ownsand-protos/v1/common_pb";
 import {
   MemberService,
   type ListInvitationsResponse,
@@ -28,6 +31,85 @@ import {
   TOKEN_PREFIX,
 } from "./mock/revoke-collision-fixture.ts";
 import { renderConsole, settle } from "./test-support.tsx";
+
+describe("revoke collision fixture revocation scope", () => {
+  async function states(
+    transport: Transport,
+    organizationId: string,
+  ): Promise<{ token: EnrollmentTokenState; invitation: InvitationState }> {
+    const { tokens } = await createClient(
+      DeviceService,
+      transport,
+    ).listEnrollmentTokens({ organizationId });
+    const { invitations } = await createClient(
+      MemberService,
+      transport,
+    ).listInvitations({ organizationId });
+    const token = tokens.find(
+      (row) => row.enrollmentTokenId === FIRST_REVOCATION_ID,
+    );
+    const invitation = invitations.find(
+      (row) => row.invitationId === FIRST_REVOCATION_ID,
+    );
+    return { token: token!.state, invitation: invitation!.state };
+  }
+
+  test("revoking a token leaves the invitation with the same ID pending", async () => {
+    const { transport, requests } = revokeCollisionTransport(
+      createMockTransport(),
+    );
+    await createClient(DeviceService, transport).revokeEnrollmentToken({
+      organizationId: MOCK_IDS.acme,
+      enrollmentTokenId: FIRST_REVOCATION_ID,
+    });
+    expect(await states(transport, MOCK_IDS.acme)).toEqual({
+      token: EnrollmentTokenState.REVOKED,
+      invitation: InvitationState.PENDING,
+    });
+    expect(requests).toEqual([
+      {
+        organizationId: MOCK_IDS.acme,
+        enrollmentTokenId: FIRST_REVOCATION_ID,
+      },
+    ]);
+  });
+
+  test("revoking an invitation leaves the token with the same ID pending", async () => {
+    const { transport, requests } = revokeCollisionTransport(
+      createMockTransport(),
+    );
+    await createClient(MemberService, transport).revokeInvitation({
+      organizationId: MOCK_IDS.acme,
+      invitationId: FIRST_REVOCATION_ID,
+    });
+    expect(await states(transport, MOCK_IDS.acme)).toEqual({
+      token: EnrollmentTokenState.PENDING,
+      invitation: InvitationState.REVOKED,
+    });
+    expect(requests).toEqual([
+      { organizationId: MOCK_IDS.acme, invitationId: FIRST_REVOCATION_ID },
+    ]);
+  });
+
+  test("another organization keeps the same ID pending", async () => {
+    const { transport, requests } = revokeCollisionTransport(
+      createMockTransport(),
+    );
+    await createClient(DeviceService, transport).revokeEnrollmentToken({
+      organizationId: MOCK_IDS.acme,
+      enrollmentTokenId: FIRST_REVOCATION_ID,
+    });
+    await createClient(MemberService, transport).revokeInvitation({
+      organizationId: MOCK_IDS.acme,
+      invitationId: SECOND_REVOCATION_ID,
+    });
+    expect(await states(transport, MOCK_IDS.northwind)).toEqual({
+      token: EnrollmentTokenState.PENDING,
+      invitation: InvitationState.PENDING,
+    });
+    expect(requests).toHaveLength(2);
+  });
+});
 
 beforeEach(() => {
   window.sessionStorage.clear();

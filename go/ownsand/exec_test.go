@@ -962,9 +962,16 @@ func TestAuthorizeRelayResourceExhaustedWaitsRetryDelay(t *testing.T) {
 	t.Parallel()
 	cp := newFakeCP(t)
 	cp.agent.run = lineRun(1, 0)
-	var times []time.Time
+	// authScript runs on the fake server's handler goroutine, so a local
+	// mutex guards every append and the final snapshot copy.
+	var (
+		timesMu sync.Mutex
+		times   []time.Time
+	)
 	cp.authScript = func(n int, _ *ownsandv1.AuthorizeRelayRequest) authAction {
+		timesMu.Lock()
 		times = append(times, time.Now())
+		timesMu.Unlock()
 		if n == 1 {
 			return authAction{err: detailErr(connect.CodeResourceExhausted, "grant limit", &ownsandv1.ErrorDetail{Code: ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, RetryAfter: durationpb.New(300 * time.Millisecond)})}
 		}
@@ -973,10 +980,13 @@ func TestAuthorizeRelayResourceExhaustedWaitsRetryDelay(t *testing.T) {
 	s := cp.handle(t, cp.client(t, TransportRelay))
 	res, r := runExec(t, s)
 	checkLines(t, res, r, 1)
-	if len(times) != 2 {
-		t.Fatalf("recorded %d authorization timestamps, want 2", len(times))
+	timesMu.Lock()
+	attempts := slices.Clone(times)
+	timesMu.Unlock()
+	if len(attempts) != 2 {
+		t.Fatalf("recorded %d authorization timestamps, want 2", len(attempts))
 	}
-	if elapsed := times[1].Sub(times[0]); elapsed < 300*time.Millisecond {
+	if elapsed := attempts[1].Sub(attempts[0]); elapsed < 300*time.Millisecond {
 		t.Fatalf("retry after %v, want at least 300ms", elapsed)
 	}
 }
@@ -1107,30 +1117,86 @@ func TestAcceptedSilentContinuationsKeepClockPaused(t *testing.T) {
 	// A silent command: the first stream is interrupted, then accepted
 	// continuations rotate cleanly without data for longer than the window.
 	gate := make(chan struct{})
+	openGate := sync.OnceFunc(func() { close(gate) })
+	defer openGate()
 	cp.agent.run = func(_ []string, e *fakeExec) {
 		<-gate
 		e.write(0, []byte("late\n"))
 		e.finish(exitedEvent(0))
 	}
+	// The silent interval starts when the first AttachExec is accepted and
+	// the gate opens only after two more accepted AttachExec streams (clean
+	// rotations) and the full recovery window. A wall-clock timer started
+	// before Exec could open the gate before the first attach, and the first
+	// attach would then read buffered output instead of staying silent.
+	const wantAttaches = 3
+	firstAccepted := make(chan struct{})
+	rotated := make(chan struct{})
 	cp.relayScript = func(method string, n int) relayAction {
 		if method == "Exec" {
 			return relayAction{abortAfterAccept: true}
 		}
-		return relayAction{endAfterTime: 300 * time.Millisecond}
+		return relayAction{
+			endAfterTime: 300 * time.Millisecond,
+			afterAccepted: func() {
+				if n == 1 {
+					close(firstAccepted)
+				}
+				if n == wantAttaches {
+					close(rotated)
+				}
+			},
+		}
 	}
 	c := cp.client(t, TransportRelay)
-	go func() {
-		time.Sleep(2 * c.timing.recoveryWindow)
-		close(gate)
-	}()
 	s := cp.handle(t, c)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
 	r := &recorder{}
-	res, err := s.Exec(context.Background(), ExecParams{Command: []string{"x"}, OnEvent: r.on})
-	if err != nil {
-		t.Fatal(err)
+	result := make(chan execResult, 1)
+	go func() {
+		res, err := s.Exec(ctx, ExecParams{Command: []string{"x"}, OnEvent: r.on})
+		result <- execResult{res: res, err: err}
+	}()
+	waitFor := func(stage string, done <-chan struct{}) {
+		t.Helper()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			t.Fatalf("waiting for %s: %v", stage, ctx.Err())
+		case got := <-result:
+			t.Fatalf("exec ended while waiting for %s: result %+v, error %v", stage, got.res, got.err)
+		}
 	}
-	if res.ExitCode == nil || *res.ExitCode != 0 || r.stdout.String() != "late\n" {
-		t.Fatalf("result %+v %q", res, r.stdout.String())
+	waitFor("first accepted AttachExec", firstAccepted)
+	silentSince := time.Now()
+	waitFor("two more accepted AttachExec rotations", rotated)
+	// Keep the gate closed past the recovery window, counted from the first
+	// accepted attach, with a margin for scheduling delay.
+	select {
+	case <-time.After(time.Until(silentSince.Add(c.timing.recoveryWindow + 300*time.Millisecond))):
+	case got := <-result:
+		t.Fatalf("exec ended during the silent interval: result %+v, error %v", got.res, got.err)
+	case <-ctx.Done():
+		t.Fatalf("holding the output gate closed: %v", ctx.Err())
+	}
+	openGate()
+
+	var got execResult
+	select {
+	case got = <-result:
+	case <-ctx.Done():
+		t.Fatalf("waiting for exec result: %v", ctx.Err())
+	}
+	if got.err != nil {
+		t.Fatal(got.err)
+	}
+	if got.res.ExitCode == nil || *got.res.ExitCode != 0 || r.stdout.String() != "late\n" {
+		t.Fatalf("result %+v %q", got.res, r.stdout.String())
+	}
+	if n := cp.relayCount("AttachExec"); n < wantAttaches {
+		t.Fatalf("%d AttachExec calls, want at least %d", n, wantAttaches)
 	}
 }
 
@@ -1327,14 +1393,69 @@ func TestExecPausedBeforeStartedResumesAndSends(t *testing.T) {
 	cp := newFakeCP(t)
 	cp.agent.run = lineRun(1, 0)
 	cp.setState(ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
+	// The sandbox stays PAUSED until the SDK has made its first Exec attempt
+	// and then polled the paused sandbox. A wall-clock timer could resume the
+	// sandbox before the first admission on a slow runner and skip the paused
+	// branch under test.
+	execAttempted := make(chan struct{})
+	pausedPolled := make(chan struct{})
+	markExecAttempted := sync.OnceFunc(func() { close(execAttempted) })
+	markPausedPoll := sync.OnceFunc(func() { close(pausedPolled) })
+	cp.relayScript = func(method string, _ int) relayAction {
+		if method == "Exec" {
+			markExecAttempted()
+		}
+		return relayAction{}
+	}
+	cp.onGetSandbox = func(sb *ownsandv1.Sandbox) {
+		select {
+		case <-execAttempted:
+			if isPaused(sb) {
+				markPausedPoll()
+			}
+		default:
+		}
+	}
 	c := cp.client(t, TransportRelay)
-	go func() {
-		time.Sleep(c.timing.recoveryWindow + 200*time.Millisecond)
-		cp.setState(ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
-	}()
 	s := cp.handle(t, c)
-	res, r := runExec(t, s)
-	checkLines(t, res, r, 1)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	r := &recorder{}
+	result := make(chan execResult, 1)
+	go func() {
+		res, err := s.Exec(ctx, ExecParams{Command: []string{"run"}, OnEvent: r.on})
+		result <- execResult{res: res, err: err}
+	}()
+	select {
+	case <-pausedPolled:
+	case got := <-result:
+		t.Fatalf("exec ended before the paused sandbox was polled: result %+v, error %v", got.res, got.err)
+	case <-ctx.Done():
+		t.Fatalf("waiting for a GetSandbox poll while paused: %v", ctx.Err())
+	}
+	cp.setState(ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+
+	var got execResult
+	select {
+	case got = <-result:
+	case <-ctx.Done():
+		t.Fatalf("waiting for exec result: %v", ctx.Err())
+	}
+	if got.err != nil {
+		t.Fatalf("exec: %v", got.err)
+	}
+	checkLines(t, got.res, r, 1)
+	if n := cp.agent.totalRuns(); n != 1 {
+		t.Fatalf("command ran %d times, want 1", n)
+	}
+	reqs := cp.execRequests()
+	if len(reqs) != 2 {
+		t.Fatalf("relay received %d Exec requests, want 2", len(reqs))
+	}
+	if !proto.Equal(reqs[0], reqs[1]) {
+		t.Fatal("resent ExecRequest differs from the initial ExecRequest")
+	}
 }
 
 func TestRelayExecNotFoundOutcome(t *testing.T) {

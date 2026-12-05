@@ -159,4 +159,53 @@ describe("Logto startup storage", () => {
     await expect(screen.getByText(STORAGE_UNAVAILABLE)).toHaveCount(0);
     expect(await browser.evaluate(() => location.pathname)).toBe("/callback");
   });
+
+  test("shows the callback error when sessionStorage is blocked", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.addInitScript((appOrigin) => {
+      if (location.origin !== appOrigin) return;
+      // Save an invitation secret first, then block `sessionStorage` for
+      // the page's own reads, like a browser that denies storage access.
+      sessionStorage.setItem("ownsand.pending-invitation", "osi_pending");
+      const real = sessionStorage;
+      const blocked = {
+        getItem(key: string) {
+          if (key.startsWith("logto:storage-fixture")) {
+            throw new DOMException("Session storage denied", "SecurityError");
+          }
+          return real.getItem(key);
+        },
+        setItem: (key: string, value: string) => real.setItem(key, value),
+        removeItem: (key: string) => real.removeItem(key),
+      };
+      Object.defineProperty(window, "sessionStorage", {
+        configurable: true,
+        get: () => blocked,
+      });
+      window.addEventListener("unhandledrejection", () => {
+        document.documentElement.dataset.unhandledRejection = "true";
+      });
+    }, app.baseUrl);
+
+    await app.open("/auth-storage.html?callback");
+    await expect(
+      screen.getByText("Something went wrong. Try again."),
+    ).toBeVisible();
+    await expect(screen.getByText(STORAGE_UNAVAILABLE)).toHaveCount(0);
+    expect(await browser.evaluate(() => location.pathname)).toBe("/callback");
+    expect(
+      await browser.evaluate(
+        () => sessionStorage.getItem("ownsand.pending-invitation") === null,
+      ),
+    ).toBe(true);
+    expect(
+      await browser.evaluate(() =>
+        document.documentElement.hasAttribute("data-unhandled-rejection"),
+      ),
+    ).toBe(false);
+    await app.screenshot("callback-session-storage-blocked");
+  });
 });

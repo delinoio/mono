@@ -124,7 +124,8 @@ describe("sandbox transitions", () => {
         await openSandbox(sandboxId);
         await screen.getByRole("button", action).tap();
 
-        await expect(screen.getByText(completion)).toBeVisible();
+        const notifications = screen.getByRole("region", "Notifications");
+        await expect(notifications.getByText(completion)).toBeVisible();
         await expect(screen.getByText(finalState)).toBeVisible();
         await expect(screen.getByRole("button", nextAction)).toBeVisible();
         await app.screenshot(`sandbox-${evidence}-confirmed`);
@@ -137,8 +138,11 @@ describe("sandbox transitions", () => {
         await openSandbox(sandboxId, SandboxTransitionOutcome.Missing);
         await screen.getByRole("button", action).tap();
 
-        await expect(screen.getByText(requested)).toBeVisible();
-        await expect(screen.getByText(completion)).toBeHidden();
+        // Scope the notice to the visible Notifications region. A live
+        // announcement of the same text can briefly match a page-wide locator.
+        const notifications = screen.getByRole("region", "Notifications");
+        await expect(notifications.getByText(requested)).toBeVisible();
+        await expect(notifications.getByText(completion)).toBeHidden();
         await expect(screen.getByText(initialState)).toBeVisible();
         await expect(screen.getByRole("button", action)).toBeVisible();
         await app.screenshot(`sandbox-${evidence}-missing`);
@@ -196,14 +200,15 @@ describe("sandbox transitions", () => {
           )
           .toBe("refresh");
         await expect(button).toHaveAttribute("aria-busy", "true");
-        await expect(screen.getByText(requested)).toBeHidden();
+        const notifications = screen.getByRole("region", "Notifications");
+        await expect(notifications.getByText(requested)).toBeHidden();
         await expect(button).toBeFocused();
         await browser.keyboard.press("Space");
         await app.screenshot(`sandbox-${evidence}-refreshing`);
 
         await release("refresh");
-        await expect(screen.getByText(requested)).toBeVisible();
-        await expect(screen.getByText(completion)).toBeHidden();
+        await expect(notifications.getByText(requested)).toBeVisible();
+        await expect(notifications.getByText(completion)).toBeHidden();
         await expect(screen.getByText(initialState)).toBeVisible();
         await expect(button).toBeVisible();
         expect(

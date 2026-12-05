@@ -387,6 +387,67 @@ describe("LogtoCallbackPage", () => {
         expect(unhandled).toEqual([]);
       });
     }
+
+    test("shows the error notice, stays, and drops the invitation secret when the storage read throws", async () => {
+      pendingInvitation.save("osi_pending");
+      // Fail only the read of the SDK's sign-in session so that the rest of
+      // the SDK and the invitation storage still work, like a browser that
+      // fails a single read.
+      const real = window.sessionStorage;
+      const sessionKeys = [SIGN_IN_SESSION_KEY, `logto:${APP_ID}`];
+      const partlyBlocked = {
+        getItem(key: string) {
+          if (sessionKeys.includes(key)) {
+            throw new DOMException("Storage denied", "SecurityError");
+          }
+          return real.getItem(key);
+        },
+        setItem: (key: string, value: string) => real.setItem(key, value),
+        removeItem: (key: string) => real.removeItem(key),
+      };
+      const descriptor = Object.getOwnPropertyDescriptor(
+        window,
+        "sessionStorage",
+      );
+      Object.defineProperty(window, "sessionStorage", {
+        configurable: true,
+        get: () => partlyBlocked,
+      });
+      try {
+        const { navigations } = renderCallback({
+          url: "/callback?code=x&state=y",
+          realClient: true,
+          strict: true,
+        });
+        await settle(100);
+        expect(screen.getByRole("alert").textContent).toContain(
+          "Something went wrong",
+        );
+        expect(window.location.pathname).toBe("/callback");
+        expect(navigations).toEqual([]);
+        expect(pendingInvitation.read()).toBeUndefined();
+        await settle(100);
+        expect(unhandled).toEqual([]);
+      } finally {
+        if (descriptor) {
+          Object.defineProperty(window, "sessionStorage", descriptor);
+        } else {
+          Reflect.deleteProperty(window, "sessionStorage");
+        }
+      }
+    });
+
+    test("still leaves the callback when readable storage has no record", async () => {
+      const { navigations } = renderCallback({
+        url: "/callback",
+        realClient: true,
+        strict: true,
+      });
+      await settle(100);
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(window.location.pathname).toBe("/");
+      expect(navigations).toEqual(["organizations"]);
+    });
   });
 });
 
@@ -476,13 +537,35 @@ describe("logtoSignInSessionState", () => {
     ).toBe(SignInSessionState.None);
   });
 
-  test("is false when the storage throws", () => {
+  test("is invalid when a read of the storage throws", () => {
     const throwing = {
       getItem: () => {
         throw new Error("blocked");
       },
     };
-    expect(state("app", location, throwing)).toBe(SignInSessionState.None);
+    expect(state("app", location, throwing)).toBe(SignInSessionState.Invalid);
+  });
+
+  test("is invalid when the sessionStorage getter throws", () => {
+    const descriptor = Object.getOwnPropertyDescriptor(
+      window,
+      "sessionStorage",
+    );
+    Object.defineProperty(window, "sessionStorage", {
+      configurable: true,
+      get() {
+        throw new DOMException("Storage denied", "SecurityError");
+      },
+    });
+    try {
+      expect(state("app", location)).toBe(SignInSessionState.Invalid);
+    } finally {
+      if (descriptor) {
+        Object.defineProperty(window, "sessionStorage", descriptor);
+      } else {
+        Reflect.deleteProperty(window, "sessionStorage");
+      }
+    }
   });
 });
 
