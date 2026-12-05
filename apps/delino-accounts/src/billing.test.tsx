@@ -16,6 +16,7 @@ import {
   within,
 } from "@testing-library/react";
 import { Code, ConnectError, createRouterTransport } from "@connectrpc/connect";
+import { createConnectQueryKey } from "@connectrpc/connect-query";
 import {
   BillingAccountRole,
   BillingAccountService,
@@ -2124,6 +2125,64 @@ describe("invitation acceptance", () => {
       held.resolve();
       window.removeEventListener("hashchange", holdHashChange);
     }
+  });
+
+  test("a success from an earlier visit of the same page keeps the route, history and stored token", async () => {
+    const api = createFakeApi();
+    api.userId = OUTSIDER;
+    const held = holdAcceptance();
+    api.gates.set(`AcceptInvitation:${INVITATION_TOKEN}`, held.promise);
+    const queryClient = createQueryClient();
+    // A cached list that the accepted invitation must mark stale.
+    const listKey = createConnectQueryKey({
+      schema: BillingAccountService.method.listBillingAccounts,
+      cardinality: undefined,
+    });
+    queryClient.setQueryData([...listKey, "cached"], { billingAccounts: [] });
+    const isListStale = () =>
+      queryClient
+        .getQueryCache()
+        .findAll({ queryKey: listKey, exact: false })
+        .every((query) => query.state.isInvalidated);
+    renderApp(`${INVITATION_PATH}#token=${INVITATION_TOKEN}`, {
+      api,
+      queryClient,
+    });
+    const accept = await screen.findByRole<HTMLButtonElement>("button", {
+      name: "Accept invitation",
+    });
+    await click(accept);
+    expect(accept.hasAttribute("data-pending")).toBe(true);
+    expect(isListStale()).toBe(false);
+
+    // Leave and return inside one batched update: React never renders the
+    // billing route, so the invitation page stays mounted for the new visit.
+    await act(async () => {
+      fireEvent.click(screen.getByRole("link", { name: "Not now" }));
+      window.history.replaceState(null, "", INVITATION_PATH);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    const historyLength = window.history.length;
+    // A stored token of the new visit must survive the earlier result.
+    pendingInvitation.save(EARLIER_INVITATION_TOKEN);
+    expect(window.location.pathname).toBe(INVITATION_PATH);
+    expect(
+      screen.getByRole("heading", { name: "Join the billing account" }),
+    ).toBeTruthy();
+
+    held.resolve();
+    // The request settled and the page handled it: the button is usable again.
+    await waitFor(() =>
+      expect(accept.hasAttribute("data-pending")).toBe(false),
+    );
+    // The joined membership still refreshes the account list.
+    await waitFor(() => expect(isListStale()).toBe(true));
+    expect(window.location.pathname).toBe(INVITATION_PATH);
+    expect(window.history.length).toBe(historyLength);
+    expect(pendingInvitation.read()).toBe(EARLIER_INVITATION_TOKEN);
+    expect(
+      screen.queryByRole("heading", { name: "Acme Robotics", level: 1 }),
+    ).toBeNull();
   });
 
   test.each([false, true])(

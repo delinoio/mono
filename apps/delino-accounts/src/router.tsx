@@ -96,7 +96,7 @@ interface RouterValue {
   navigate: (path: string, options?: { replace?: boolean }) => void;
   /**
    * Returns a function that tells whether no navigation (in-app or a history
-   * traversal) has happened since this call. A delayed result, such as a
+   * traversal to another path or query) has happened since this call. A delayed result, such as a
    * finished sign-in exchange, uses it to leave the selected route alone.
    */
   beginVisit: () => () => boolean;
@@ -122,9 +122,19 @@ export function RouterProvider({
   // Counts every navigation, including history traversals, so a delayed
   // result can tell that the user already moved on.
   const visits = useRef(0);
+  // The path and query of the route entry that the page shows. A traversal
+  // that changes only the fragment (an invitation link opened on the page, or
+  // Back to the entry before it) stays on the same route visit.
+  const shownLocation = useRef(
+    window.location.pathname + window.location.search,
+  );
   useEffect(() => {
     const onPop = () => {
-      visits.current += 1;
+      const location = window.location.pathname + window.location.search;
+      if (location !== shownLocation.current) {
+        visits.current += 1;
+        shownLocation.current = location;
+      }
       const to = window.location.pathname;
       onNavigate?.(parseRoute(pathname), parseRoute(to));
       setPathname(to);
@@ -137,6 +147,7 @@ export function RouterProvider({
       visits.current += 1;
       const from = parseRoute(window.location.pathname);
       const url = new URL(path, window.location.origin);
+      shownLocation.current = url.pathname + url.search;
       onNavigate?.(from, parseRoute(url.pathname));
       const target = url.pathname + url.search + url.hash;
       if (options.replace) {
