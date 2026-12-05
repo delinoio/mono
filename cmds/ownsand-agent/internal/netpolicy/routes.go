@@ -112,6 +112,13 @@ func ParseIPRouteShow(r io.Reader) ([]Route, error) {
 			case "table":
 				i++
 				route.Table = f[i]
+			case "proto":
+				// The value is a configurable iproute2 protocol label
+				// (rt_protos), so it can equal "dev" or "table". Consume
+				// it with its keyword; otherwise the label is re-read as a
+				// structural keyword and the next token overwrites the
+				// interface or the table.
+				i++
 			}
 		}
 		out = append(out, route)
