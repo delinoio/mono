@@ -20,23 +20,24 @@ import (
 
 // pyroscopeServer records the ingest requests that the Pyroscope SDK sends.
 type pyroscopeServer struct {
-	mu       sync.Mutex
-	status   int
-	paths    []string
-	names    []string
-	users    []string
-	password []string
+	mu            sync.Mutex
+	status        int
+	paths         []string
+	names         []string
+	clientIDs     []string
+	clientSecrets []string
+	authorization []string
 }
 
 func (s *pyroscopeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.Copy(io.Discard, r.Body)
-	user, password, _ := r.BasicAuth()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.paths = append(s.paths, r.URL.Path)
 	s.names = append(s.names, r.URL.Query().Get("name"))
-	s.users = append(s.users, user)
-	s.password = append(s.password, password)
+	s.clientIDs = append(s.clientIDs, r.Header.Get("CF-Access-Client-Id"))
+	s.clientSecrets = append(s.clientSecrets, r.Header.Get("CF-Access-Client-Secret"))
+	s.authorization = append(s.authorization, r.Header.Get("Authorization"))
 	if s.status != 0 {
 		http.Error(w, "pyroscope_diagnostic_marker", s.status)
 		return
@@ -100,23 +101,42 @@ func TestNewRejectsInvalidProfilingConfig(t *testing.T) {
 		{
 			name: "credentials in the address",
 			env:  map[string]string{EnvPyroscopeServerAddress: "https://user:" + secret + "@pyroscope.example"},
-			want: "PYROSCOPE_SERVER_ADDRESS must not contain credentials; use PYROSCOPE_BASIC_AUTH_USER and PYROSCOPE_BASIC_AUTH_PASSWORD",
+			want: "PYROSCOPE_SERVER_ADDRESS must not contain credentials",
 		},
 		{
-			name: "user without password",
+			name: "client ID without client secret",
 			env: map[string]string{
-				EnvPyroscopeServerAddress: "https://pyroscope.example",
-				EnvPyroscopeBasicAuthUser: secret,
+				EnvPyroscopeServerAddress:    "https://pyroscope.example",
+				EnvPyroscopeCFAccessClientID: secret,
 			},
-			want: "PYROSCOPE_BASIC_AUTH_USER and PYROSCOPE_BASIC_AUTH_PASSWORD must be set together",
+			want: "PYROSCOPE_CF_ACCESS_CLIENT_ID and PYROSCOPE_CF_ACCESS_CLIENT_SECRET must be set together",
 		},
 		{
-			name: "password without user",
+			name: "client secret without client ID",
 			env: map[string]string{
-				EnvPyroscopeServerAddress:     "https://pyroscope.example",
-				EnvPyroscopeBasicAuthPassword: secret,
+				EnvPyroscopeServerAddress:        "https://pyroscope.example",
+				EnvPyroscopeCFAccessClientID:     " ",
+				EnvPyroscopeCFAccessClientSecret: secret,
 			},
-			want: "PYROSCOPE_BASIC_AUTH_USER and PYROSCOPE_BASIC_AUTH_PASSWORD must be set together",
+			want: "PYROSCOPE_CF_ACCESS_CLIENT_ID and PYROSCOPE_CF_ACCESS_CLIENT_SECRET must be set together",
+		},
+		{
+			name: "control character in the client secret",
+			env: map[string]string{
+				EnvPyroscopeServerAddress:        "https://pyroscope.example",
+				EnvPyroscopeCFAccessClientID:     "client.access",
+				EnvPyroscopeCFAccessClientSecret: secret + "\r\nX-Injected: 1",
+			},
+			want: "PYROSCOPE_CF_ACCESS_CLIENT_ID and PYROSCOPE_CF_ACCESS_CLIENT_SECRET must contain only visible ASCII characters",
+		},
+		{
+			name: "space in the client ID",
+			env: map[string]string{
+				EnvPyroscopeServerAddress:        "https://pyroscope.example",
+				EnvPyroscopeCFAccessClientID:     "client id",
+				EnvPyroscopeCFAccessClientSecret: secret,
+			},
+			want: "PYROSCOPE_CF_ACCESS_CLIENT_ID and PYROSCOPE_CF_ACCESS_CLIENT_SECRET must contain only visible ASCII characters",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -143,9 +163,10 @@ func TestProfilingUploadsProfilesOnShutdown(t *testing.T) {
 	var out bytes.Buffer
 	tel, err := New(t.Context(), Options{ServiceName: "test-api", Stdout: &out, LookupEnv: profilingEnv(map[string]string{
 		// The SDK appends /ingest to the base path.
-		EnvPyroscopeServerAddress:     " " + srv.URL + "/base ",
-		EnvPyroscopeBasicAuthUser:     "profiles-user",
-		EnvPyroscopeBasicAuthPassword: "profiles-password",
+		EnvPyroscopeServerAddress: " " + srv.URL + "/base ",
+		// Surrounding whitespace, such as a trailing line feed, is ignored.
+		EnvPyroscopeCFAccessClientID:     "fixture-client.access\n",
+		EnvPyroscopeCFAccessClientSecret: " fixture-client-secret",
 	})})
 	if err != nil {
 		t.Fatal(err)
@@ -170,8 +191,11 @@ func TestProfilingUploadsProfilesOnShutdown(t *testing.T) {
 		if !strings.HasPrefix(fixture.names[i], "renamed-api{") {
 			t.Errorf("name = %q, want the resolved service name renamed-api", fixture.names[i])
 		}
-		if fixture.users[i] != "profiles-user" || fixture.password[i] != "profiles-password" {
-			t.Errorf("basic auth = %q:%q", fixture.users[i], fixture.password[i])
+		if fixture.clientIDs[i] != "fixture-client.access" || fixture.clientSecrets[i] != "fixture-client-secret" {
+			t.Errorf("service token headers = %q, %q", fixture.clientIDs[i], fixture.clientSecrets[i])
+		}
+		if fixture.authorization[i] != "" {
+			t.Errorf("Authorization = %q, want none", fixture.authorization[i])
 		}
 	}
 	if out.Len() != 0 {

@@ -14,12 +14,20 @@ import (
 )
 
 // Environment variables of continuous profiling. An empty
-// PYROSCOPE_SERVER_ADDRESS turns continuous profiling off. The basic auth
-// credentials are optional, but must be set together.
+// PYROSCOPE_SERVER_ADDRESS turns continuous profiling off. The Cloudflare
+// Access service token is optional, but its client ID and client secret must
+// be set together.
 const (
-	EnvPyroscopeServerAddress     = "PYROSCOPE_SERVER_ADDRESS"
-	EnvPyroscopeBasicAuthUser     = "PYROSCOPE_BASIC_AUTH_USER"
-	EnvPyroscopeBasicAuthPassword = "PYROSCOPE_BASIC_AUTH_PASSWORD"
+	EnvPyroscopeServerAddress        = "PYROSCOPE_SERVER_ADDRESS"
+	EnvPyroscopeCFAccessClientID     = "PYROSCOPE_CF_ACCESS_CLIENT_ID"
+	EnvPyroscopeCFAccessClientSecret = "PYROSCOPE_CF_ACCESS_CLIENT_SECRET"
+)
+
+// Request headers of a Cloudflare Access service token. See
+// https://developers.cloudflare.com/cloudflare-one/identity/service-tokens/.
+const (
+	headerCFAccessClientID     = "CF-Access-Client-Id"
+	headerCFAccessClientSecret = "CF-Access-Client-Secret"
 )
 
 // errProfilerFailure stands for a profiler failure that the SDK reported
@@ -28,14 +36,15 @@ var errProfilerFailure = errors.New("profiler failure")
 
 // profilingConfig is the validated configuration of continuous profiling.
 type profilingConfig struct {
-	address  string
-	user     string
-	password string
+	address string
+	// headers holds the Cloudflare Access service token headers, or nothing
+	// when the service token is not set.
+	headers map[string]string
 }
 
 // readProfilingConfig reads the continuous profiling variables. It returns
 // false when PYROSCOPE_SERVER_ADDRESS is empty. The errors are fixed texts,
-// so that the address and the credentials stay out of the startup error.
+// so that the address and the service token stay out of the startup error.
 func readProfilingConfig(lookup func(string) (string, bool)) (profilingConfig, bool, error) {
 	address, _ := lookup(EnvPyroscopeServerAddress)
 	address = strings.TrimSpace(address)
@@ -47,31 +56,55 @@ func readProfilingConfig(lookup func(string) (string, bool)) (profilingConfig, b
 		return profilingConfig{}, false, errors.New(EnvPyroscopeServerAddress + " is not a valid http or https URL")
 	}
 	if u.User != nil {
-		return profilingConfig{}, false, errors.New(EnvPyroscopeServerAddress + " must not contain credentials; use " +
-			EnvPyroscopeBasicAuthUser + " and " + EnvPyroscopeBasicAuthPassword)
+		return profilingConfig{}, false, errors.New(EnvPyroscopeServerAddress + " must not contain credentials")
 	}
-	user, _ := lookup(EnvPyroscopeBasicAuthUser)
-	password, _ := lookup(EnvPyroscopeBasicAuthPassword)
-	// The SDK sends basic auth only when both values are set. Reject one
-	// value alone, so that a missing credential does not go unnoticed.
-	if (user == "") != (password == "") {
-		return profilingConfig{}, false, errors.New(EnvPyroscopeBasicAuthUser + " and " + EnvPyroscopeBasicAuthPassword +
+	clientID, _ := lookup(EnvPyroscopeCFAccessClientID)
+	clientSecret, _ := lookup(EnvPyroscopeCFAccessClientSecret)
+	clientID = strings.TrimSpace(clientID)
+	clientSecret = strings.TrimSpace(clientSecret)
+	// Cloudflare Access rejects a request with only one of the two headers.
+	// Reject one value alone, so that a missing value does not go unnoticed.
+	if (clientID == "") != (clientSecret == "") {
+		return profilingConfig{}, false, errors.New(EnvPyroscopeCFAccessClientID + " and " + EnvPyroscopeCFAccessClientSecret +
 			" must be set together")
 	}
-	return profilingConfig{address: address, user: user, password: password}, true, nil
+	cfg := profilingConfig{address: address}
+	if clientID != "" {
+		// net/http rejects a header value with control characters only when
+		// it sends the request. Check the values at startup instead.
+		if !visibleASCII(clientID) || !visibleASCII(clientSecret) {
+			return profilingConfig{}, false, errors.New(EnvPyroscopeCFAccessClientID + " and " + EnvPyroscopeCFAccessClientSecret +
+				" must contain only visible ASCII characters")
+		}
+		cfg.headers = map[string]string{
+			headerCFAccessClientID:     clientID,
+			headerCFAccessClientSecret: clientSecret,
+		}
+	}
+	return cfg, true, nil
+}
+
+// visibleASCII tells whether s contains only the visible ASCII characters
+// from '!' to '~'.
+func visibleASCII(s string) bool {
+	for i := range len(s) {
+		if s[i] < '!' || s[i] > '~' {
+			return false
+		}
+	}
+	return true
 }
 
 // startProfiler starts the Pyroscope profiler, which pushes the default
 // profile types of the SDK (CPU, and allocated and in-use heap objects and
 // bytes) every 15 seconds. applicationName becomes the service_name label of
-// the profiles.
+// the profiles. The SDK sends cfg.headers with each upload.
 func startProfiler(cfg profilingConfig, applicationName string, failureLogger *slog.Logger) (*pyroscope.Profiler, error) {
 	profiler, err := pyroscope.Start(pyroscope.Config{
-		ApplicationName:   applicationName,
-		ServerAddress:     cfg.address,
-		BasicAuthUser:     cfg.user,
-		BasicAuthPassword: cfg.password,
-		Logger:            profilerLogger{failureLogger: failureLogger},
+		ApplicationName: applicationName,
+		ServerAddress:   cfg.address,
+		HTTPHeaders:     cfg.headers,
+		Logger:          profilerLogger{failureLogger: failureLogger},
 	})
 	if err != nil {
 		// The address was validated before, so the error does not contain it.
