@@ -464,6 +464,12 @@ func parseOrigin(name, value string) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("%s must hold origins such as https://accounts.delino.io", name)
 	}
+	// A browser sends an internationalized host in Punycode, so an origin in
+	// its Unicode spelling would never match the Origin header. Check it after
+	// Canonical so that an invalid host gets the general error.
+	if weborigin.HasNonASCIIHost(u) {
+		return "", fmt.Errorf("%s must hold internationalized hostnames in Punycode, such as https://xn--bcher-kva.example", name)
+	}
 	return origin, nil
 }
 

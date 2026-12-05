@@ -75,6 +75,24 @@ func Canonical(u *url.URL) (string, bool) {
 	return origin, true
 }
 
+// HasNonASCIIHost reports whether the host of u contains a non-ASCII character.
+// A browser serializes such an internationalized host name in Punycode (for
+// example xn--bcher-kva.example for bücher.example) in the Origin header, and
+// Canonical does not convert it, so an origin that is compared with the Origin
+// header as a string never matches the Unicode spelling. A caller that does
+// this comparison rejects the origin and asks for the Punycode spelling.
+func HasNonASCIIHost(u *url.URL) bool {
+	if u == nil {
+		return false
+	}
+	for _, r := range u.Hostname() {
+		if r > unicode.MaxASCII {
+			return true
+		}
+	}
+	return false
+}
+
 // endsInNumber implements the "ends in a number" check of the WHATWG URL
 // standard: it reports whether the last label of host (ignoring one trailing
 // dot) is a number, in which case the host is parsed as an IPv4 address and not

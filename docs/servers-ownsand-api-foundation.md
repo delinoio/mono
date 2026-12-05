@@ -554,7 +554,7 @@ Add each `planned` variable to `.env.example` (name and placeholder only) and to
 
 `LOGTO_ISSUER` accepts paths such as `/oidc`. A query or fragment stops startup, including an empty query or fragment introduced by a bare `?` or `#`. The error names `LOGTO_ISSUER` even when a JWKS override is set.
 
-At startup, the server rejects decoded hostnames in `CORS_ORIGINS` that contain browser-forbidden domain characters, such as `<`, `>` or `%`. It also rejects Unicode whitespace in decoded hostnames. Use Punycode for internationalized hostnames. Correct affected settings before upgrading.
+At startup, the server rejects decoded hostnames in `CORS_ORIGINS` that contain browser-forbidden domain characters, such as `<`, `>` or `%`. It also rejects Unicode whitespace in decoded hostnames. It also rejects an internationalized hostname in its Unicode spelling (for example `https://bücher.example`) with an error that asks for Punycode, because a browser sends the Punycode form (`https://xn--bcher-kva.example`) in the `Origin` header and the server compares the header as an exact string. Write internationalized hostnames in Punycode. Correct affected settings before upgrading. This rule applies to `CORS_ORIGINS` only; the relay origin setting keeps accepting a Unicode hostname, because the server connects to it and does not compare it with a header.
 
 When the server reads an unset, empty or ASCII-whitespace-only `CORS_ORIGINS` value, it uses the default console origin. An explicit list replaces the default, and the server ignores empty entries. If no entries remain after trimming, the server stops before opening a listener and reports `CORS_ORIGINS must list at least one origin`. This includes a list of only commas and spaces or a value of only U+00A0.
 

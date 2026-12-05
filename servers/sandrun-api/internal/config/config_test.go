@@ -272,6 +272,30 @@ func TestLoadCanonicalizesCORSOrigins(t *testing.T) {
 	}
 }
 
+// TestLoadRejectsUnicodeHostCORSOrigins checks that a CORS origin with an
+// internationalized host in its Unicode spelling stops the server at startup
+// with Punycode guidance, because a browser sends the Punycode form, and that
+// the Punycode spelling loads.
+func TestLoadRejectsUnicodeHostCORSOrigins(t *testing.T) {
+	for _, value := range []string{"https://b\u00fccher.example", "https://b%C3%BCcher.example", "https://sandrun.delino.io, https://B\u00dcCHER.example"} {
+		env := baseEnv(t)
+		env[EnvCORSOrigins] = value
+		_, err := Load(lookup(env))
+		if err == nil || !strings.Contains(err.Error(), EnvCORSOrigins) || !strings.Contains(err.Error(), "Punycode") {
+			t.Errorf("CORS_ORIGINS=%q: err = %v, want an error that names %s and Punycode", value, err, EnvCORSOrigins)
+		}
+	}
+	env := baseEnv(t)
+	env[EnvCORSOrigins] = "https://XN--BCHER-KVA.example:443"
+	cfg, err := Load(lookup(env))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"https://xn--bcher-kva.example"}; !slices.Equal(cfg.CORSOrigins, want) {
+		t.Errorf("CORSOrigins = %q, want %q", cfg.CORSOrigins, want)
+	}
+}
+
 func TestInvalid(t *testing.T) {
 	secretKey := testKey(t)
 	for _, tc := range []struct {
