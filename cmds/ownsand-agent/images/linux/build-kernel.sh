@@ -142,6 +142,10 @@ cleanup() {
     echo "kernel rollback incomplete; recovery files are in $stage" >&2
   elif ! rm -rf -- "$stage" 9>&-; then
     echo "could not remove kernel staging directory: $stage" >&2
+    # Publication is complete and stays, but a leftover stage is a failure.
+    if [ "$status" -eq 0 ]; then
+      status=1
+    fi
   fi
   exit "$status"
 }

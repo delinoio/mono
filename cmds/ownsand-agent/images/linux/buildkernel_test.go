@@ -5,6 +5,7 @@ package linux
 import (
 	"context"
 	"encoding/csv"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -931,6 +932,90 @@ func TestBuildKernelRetainsRecoveryFiles(t *testing.T) {
 		t.Fatalf("saved kernel = %q, %v", saved, err)
 	}
 	b.requireOutputPair("kernel", "old-config")
+}
+
+// stubFailingStageRemoval replaces rm. It fails to remove the kernel staging
+// directory itself and runs the real rm for every other call. The stage is left in
+// place, so the caller can inspect it.
+const stubFailingStageRemoval = `#!/usr/bin/env bash
+for arg in "$@"; do
+  case "$arg" in
+    # Files inside the stage, such as the container record, go through.
+    */.ownsand-kernel-stage.*/*) ;;
+    */.ownsand-kernel-stage.*)
+      if [ "${STUB_FAIL_STAGE_REMOVAL:-}" = yes ]; then
+        exit 1
+      fi
+      ;;
+  esac
+done
+exec "$STUB_REAL_RM" "$@"
+`
+
+// stubFailingStageRemoval installs the failing rm and returns the environment
+// entry that names the real one.
+func (b *kernelBuild) stubFailingStageRemoval() string {
+	b.t.Helper()
+	path := filepath.Join(b.stub, "rm")
+	realRM, err := os.Readlink(path)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		b.t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(stubFailingStageRemoval), 0o755); err != nil {
+		b.t.Fatal(err)
+	}
+	return "STUB_REAL_RM=" + realRM
+}
+
+// A published kernel is complete, but a stage that cannot be removed still
+// makes the build fail, so a caller does not read the leftover as success.
+func TestBuildKernelStageRemovalFailureAfterPublicationExitsNonzero(t *testing.T) {
+	t.Parallel()
+	b := newKernelBuild(t)
+	realRM := b.stubFailingStageRemoval()
+	out, err := b.run(nil, realRM, "STUB_FAIL_STAGE_REMOVAL=yes")
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		t.Fatalf("want exit status 1, got %v\n%s", err, out)
+	}
+	stages := pathsWithPrefix(t, realPath(t, b.work), ".ownsand-kernel-stage.")
+	if len(stages) != 1 {
+		t.Fatalf("want the stage that could not be removed, got %v", stages)
+	}
+	if !strings.Contains(out, "could not remove kernel staging directory: "+stages[0]+"\n") {
+		t.Fatalf("want the staging removal diagnostic, got:\n%s", out)
+	}
+	// Publication finished before the cleanup failed, so the files stay.
+	b.requireOutputPair("kernel", "config")
+}
+
+func TestBuildKernelStageRemovalFailureKeepsEarlierStatus(t *testing.T) {
+	t.Parallel()
+	b := newKernelBuild(t)
+	realRM := b.stubFailingStageRemoval()
+	out, err := b.run(nil, realRM, "STUB_FAIL_STAGE_REMOVAL=yes", "STUB_KERNEL_BUILD_STATUS=23")
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 23 {
+		t.Fatalf("want the build status 23, got %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "could not remove kernel staging directory: ") {
+		t.Fatalf("want the staging removal diagnostic, got:\n%s", out)
+	}
+}
+
+func TestBuildKernelSuccessfulCleanupExitsZero(t *testing.T) {
+	t.Parallel()
+	b := newKernelBuild(t)
+	realRM := b.stubFailingStageRemoval()
+	out, err := b.run(nil, realRM)
+	if err != nil || !strings.Contains(out, "wrote ./vmlinux ("+fixtureKernelSHA256+")") {
+		t.Fatalf("want success, got %v\n%s", err, out)
+	}
+	b.requireOutputPair("kernel", "config")
+	b.requireNoStage()
 }
 
 func TestBuildKernelChecksumTools(t *testing.T) {
