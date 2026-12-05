@@ -1,0 +1,340 @@
+// SPDX-License-Identifier: Apache-2.0
+import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { clone } from "@bufbuild/protobuf";
+import type { Transport } from "@connectrpc/connect";
+import { DeviceState } from "@delino/ownsand-protos/v1/common_pb";
+import {
+  DeviceSchema,
+  type ListDevicesRequest,
+  type ListDevicesResponse,
+} from "@delino/ownsand-protos/v1/device_pb";
+import type {
+  CreateSandboxRequest,
+  ListSandboxesRequest,
+} from "@delino/ownsand-protos/v1/sandbox_pb";
+import { deviceSelectLabels } from "./format.ts";
+import { MOCK_IDS, createMockTransport } from "./mock/mock-api.ts";
+import {
+  DEFAULT_WAIT_MS,
+  TEST_SETUP_MS,
+  renderConsole,
+  settle,
+} from "./test-support.tsx";
+
+const DUPLICATE_ID = "0192f3c4-0000-7000-8000-0000000000d1";
+const WAIT = { timeout: 10_000 };
+const BUILD_BOX_ID_TEXT = `build-box-1 (${MOCK_IDS.buildBox})`;
+const DUPLICATE_ID_TEXT = `build-box-1 (${DUPLICATE_ID})`;
+const TEST_BUDGET_MS = 6 * WAIT.timeout + 2 * DEFAULT_WAIT_MS + TEST_SETUP_MS;
+
+beforeEach(() => {
+  window.sessionStorage.clear();
+  window.localStorage.clear();
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+describe("deviceSelectLabels", () => {
+  test("adds the full ID only to labels that repeat", () => {
+    const labels = deviceSelectLabels([
+      { deviceId: "id-1", label: "build-box-1" },
+      { deviceId: "id-2", label: "build-box-1" },
+      { deviceId: "id-3", label: "Build-Box-1" },
+      { deviceId: "id-4", label: "studio-mac" },
+    ]);
+    expect([...labels]).toEqual([
+      ["id-1", "build-box-1 (id-1)"],
+      ["id-2", "build-box-1 (id-2)"],
+      ["id-3", "Build-Box-1"],
+      ["id-4", "studio-mac"],
+    ]);
+  });
+
+  test("keeps labels that differ in the state text", () => {
+    const labels = deviceSelectLabels([
+      { deviceId: "id-1", label: "build-box-1 (Online)" },
+      { deviceId: "id-2", label: "build-box-1 (Offline)" },
+    ]);
+    expect([...labels.values()]).toEqual([
+      "build-box-1 (Online)",
+      "build-box-1 (Offline)",
+    ]);
+  });
+});
+
+/**
+ * A control plane that lists a second device named like the seeded build box.
+ * With `splitPages`, the second device is on a later page that the test
+ * releases with `releaseLaterPage`. `state` is the state of the second device.
+ */
+function duplicateNameFixture(
+  options: { splitPages?: boolean; state?: DeviceState } = {},
+) {
+  const mock = createMockTransport();
+  let releaseLaterPage!: () => void;
+  const laterPage = new Promise<void>((resolve) => {
+    releaseLaterPage = resolve;
+  });
+  const sandboxRequests: ListSandboxesRequest[] = [];
+  const createRequests: CreateSandboxRequest[] = [];
+  const transport: Transport = {
+    ...mock,
+    async unary(method, ...rest) {
+      if (method.name === "ListSandboxes") {
+        sandboxRequests.push(rest[3] as ListSandboxesRequest);
+      }
+      if (method.name === "CreateSandbox") {
+        createRequests.push(rest[3] as CreateSandboxRequest);
+      }
+      if (method.name !== "ListDevices") return mock.unary(method, ...rest);
+
+      const { pageToken } = rest[3] as ListDevicesRequest;
+      if (options.splitPages && pageToken !== "") await laterPage;
+      // The mock does not know the fixture's cursor, so it always answers
+      // for the first page and the fixture derives the page from it.
+      const request = rest[3] as ListDevicesRequest;
+      const firstPageArgs = [...rest] as typeof rest;
+      firstPageArgs[3] = {
+        ...request,
+        pageToken: "",
+      } as unknown as (typeof rest)[3];
+      const response = await mock.unary(method, ...firstPageArgs);
+      const { devices } = response.message as ListDevicesResponse;
+      const buildBox = devices.find((d) => d.deviceId === MOCK_IDS.buildBox)!;
+      const duplicate = clone(DeviceSchema, buildBox);
+      duplicate.deviceId = DUPLICATE_ID;
+      duplicate.state = options.state ?? buildBox.state;
+      const firstPage = devices.filter((d) => d.deviceId !== DUPLICATE_ID);
+      return {
+        ...response,
+        message: {
+          ...response.message,
+          devices: options.splitPages
+            ? pageToken === ""
+              ? firstPage
+              : [duplicate]
+            : [...firstPage, duplicate],
+          nextPageToken:
+            options.splitPages && pageToken === "" ? "device-page-2" : "",
+        },
+      } as typeof response;
+    },
+  };
+  return { transport, sandboxRequests, createRequests, releaseLaterPage };
+}
+
+async function openOptions(combobox: HTMLElement) {
+  await act(async () => {
+    fireEvent.click(combobox);
+  });
+  return screen.findAllByRole("option", {}, WAIT);
+}
+
+/** Opens a select once and waits until the option with this text is listed. */
+async function openUntil(combobox: HTMLElement, name: string) {
+  await act(async () => {
+    fireEvent.click(combobox);
+  });
+  await screen.findByRole("option", { name }, WAIT);
+}
+
+async function chooseOption(name: string) {
+  await act(async () => {
+    fireEvent.click(await screen.findByRole("option", { name }, WAIT));
+  });
+}
+
+describe("sandbox filter device options", () => {
+  test(
+    "tell same-named devices apart and filter by the chosen ID",
+    async () => {
+      const fixture = duplicateNameFixture();
+      renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes`, {
+        transport: fixture.transport,
+      });
+      const filter = await screen.findByRole(
+        "combobox",
+        { name: "Device" },
+        WAIT,
+      );
+      await openUntil(filter, DUPLICATE_ID_TEXT);
+      expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+        "All devices",
+        BUILD_BOX_ID_TEXT,
+        "studio-mac",
+        DUPLICATE_ID_TEXT,
+      ]);
+
+      await chooseOption(DUPLICATE_ID_TEXT);
+      expect(filter.textContent).toBe(DUPLICATE_ID_TEXT);
+      await waitFor(
+        () =>
+          expect(fixture.sandboxRequests.at(-1)?.deviceId).toBe(DUPLICATE_ID),
+        WAIT,
+      );
+
+      await openOptions(filter);
+      await chooseOption(BUILD_BOX_ID_TEXT);
+      await waitFor(
+        () =>
+          expect(fixture.sandboxRequests.at(-1)?.deviceId).toBe(
+            MOCK_IDS.buildBox,
+          ),
+        WAIT,
+      );
+    },
+    TEST_BUDGET_MS,
+  );
+
+  test(
+    "keeps the selected ID when a later page adds a same-named device",
+    async () => {
+      const fixture = duplicateNameFixture({ splitPages: true });
+      renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes`, {
+        transport: fixture.transport,
+      });
+      const filter = await screen.findByRole(
+        "combobox",
+        { name: "Device" },
+        WAIT,
+      );
+      await openOptions(filter);
+      await chooseOption("build-box-1");
+      await waitFor(
+        () =>
+          expect(fixture.sandboxRequests.at(-1)?.deviceId).toBe(
+            MOCK_IDS.buildBox,
+          ),
+        WAIT,
+      );
+
+      fixture.releaseLaterPage();
+      await waitFor(
+        () => expect(filter.textContent).toBe(BUILD_BOX_ID_TEXT),
+        WAIT,
+      );
+      expect(fixture.sandboxRequests.at(-1)?.deviceId).toBe(MOCK_IDS.buildBox);
+      expect((await openOptions(filter)).map((o) => o.textContent)).toContain(
+        DUPLICATE_ID_TEXT,
+      );
+    },
+    TEST_BUDGET_MS,
+  );
+
+  test(
+    "leaves unique names unchanged",
+    async () => {
+      renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes`, {
+        transport: createMockTransport(),
+      });
+      const filter = await screen.findByRole(
+        "combobox",
+        { name: "Device" },
+        WAIT,
+      );
+      await openUntil(filter, "studio-mac");
+      expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+        "All devices",
+        "build-box-1",
+        "studio-mac",
+      ]);
+    },
+    TEST_BUDGET_MS,
+  );
+});
+
+describe("create sandbox device options", () => {
+  async function openForm(transport: Transport) {
+    renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes`, { transport });
+    await act(async () => {
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Create sandbox" }),
+      );
+    });
+    await settle(60);
+    return screen.findByRole("dialog", { name: "Create a sandbox" });
+  }
+
+  async function create(dialog: HTMLElement) {
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    });
+    await settle(60);
+  }
+
+  test(
+    "tell same-named devices in one state apart and place on the chosen ID",
+    async () => {
+      const fixture = duplicateNameFixture();
+      const dialog = await openForm(fixture.transport);
+      const picker = within(dialog).getByRole("combobox", { name: "Device" });
+      await openUntil(picker, `build-box-1 (Online) (${DUPLICATE_ID})`);
+      expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+        "Any device that fits",
+        `build-box-1 (Online) (${MOCK_IDS.buildBox})`,
+        "studio-mac (Offline)",
+        `build-box-1 (Online) (${DUPLICATE_ID})`,
+      ]);
+
+      await chooseOption(`build-box-1 (Online) (${DUPLICATE_ID})`);
+      expect(picker.textContent).toContain(DUPLICATE_ID);
+      await create(dialog);
+      expect(fixture.createRequests.map((r) => r.placement?.deviceId)).toEqual([
+        DUPLICATE_ID,
+      ]);
+    },
+    TEST_BUDGET_MS,
+  );
+
+  test(
+    "keep the plain text when the states differ",
+    async () => {
+      const fixture = duplicateNameFixture({ state: DeviceState.OFFLINE });
+      const dialog = await openForm(fixture.transport);
+      const picker = within(dialog).getByRole("combobox", { name: "Device" });
+      await openUntil(picker, "build-box-1 (Offline)");
+      expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+        "Any device that fits",
+        "build-box-1 (Online)",
+        "studio-mac (Offline)",
+        "build-box-1 (Offline)",
+      ]);
+    },
+    TEST_BUDGET_MS,
+  );
+
+  test(
+    "keep the selected ID when a later page adds a same-named device",
+    async () => {
+      const fixture = duplicateNameFixture({ splitPages: true });
+      const dialog = await openForm(fixture.transport);
+      const picker = within(dialog).getByRole("combobox", { name: "Device" });
+      await openOptions(picker);
+      await chooseOption("build-box-1 (Online)");
+
+      fixture.releaseLaterPage();
+      await waitFor(
+        () =>
+          expect(picker.textContent).toContain(
+            `build-box-1 (Online) (${MOCK_IDS.buildBox})`,
+          ),
+        WAIT,
+      );
+      await create(dialog);
+      expect(fixture.createRequests.map((r) => r.placement?.deviceId)).toEqual([
+        MOCK_IDS.buildBox,
+      ]);
+    },
+    TEST_BUDGET_MS,
+  );
+});
