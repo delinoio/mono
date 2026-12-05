@@ -27,6 +27,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -125,8 +126,9 @@ type Options struct {
 	// GuestMAC is the MAC address of the guest interface, for the static
 	// DHCP lease.
 	GuestMAC net.HardwareAddr
-	// Filter decides which destinations the guest may reach.
-	Filter *netpolicy.Filter
+	// Filter decides which destinations the guest may reach. A
+	// *netpolicy.Filter is the production policy.
+	Filter Policy
 	Logger *slog.Logger
 	// dial opens host connections; tests replace it.
 	dial func(ctx context.Context, network, address string) (net.Conn, error)
@@ -134,6 +136,19 @@ type Options struct {
 	// production leaves it zero, which selects the defaults.
 	limits flowLimits
 }
+
+// Policy decides which destinations the guest may reach and reports when
+// that decision can have changed for open connections.
+type Policy interface {
+	// Allows reports whether the guest may reach addr.
+	Allows(addr netip.Addr) bool
+	// Changed returns a channel that closes when the answer of Allows can
+	// have changed. The network calls Changed again for the next change and
+	// then re-evaluates its open flows.
+	Changed() <-chan struct{}
+}
+
+var _ Policy = (*netpolicy.Filter)(nil)
 
 // flowLimits holds the admission limits and idle times of one sandbox
 // network. A zero field selects its default.
@@ -256,7 +271,24 @@ func (l *flowLimiter) inUse(t Transport) int {
 type pendingTCP struct {
 	conn      net.Conn
 	release   func()
+	flow      *flow
 	closeOnce sync.Once
+}
+
+// flow is a guest connection or UDP flow that the network tracks from its
+// admission to the end of its relay, so that a policy change can close it
+// when its destination becomes blocked. dst, port and transport never
+// change; the other fields belong to Network.mu.
+type flow struct {
+	transport Transport
+	dst       netip.Addr
+	port      uint16
+	// cancel ends a host dial that is still running.
+	cancel func()
+	// closers are the connections of the flow that exist so far.
+	closers []io.Closer
+	// revoked is set once the network closed the flow because of the policy.
+	revoked bool
 }
 
 func (p *pendingTCP) close() {
@@ -285,6 +317,8 @@ type Network struct {
 	// mu guards TCP dial admission and ownership of sockets pending a handshake.
 	tcpDials   sync.WaitGroup
 	pendingTCP map[*pendingTCP]struct{}
+	// flows holds every admitted flow until its relay ends. mu guards it.
+	flows map[*flow]struct{}
 	// limiter bounds the guest TCP connections and UDP flows.
 	limiter *flowLimiter
 }
@@ -360,8 +394,11 @@ func New(opts Options) (*Network, error) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	n := &Network{opts: opts, logger: opts.Logger.With("sandbox_id", opts.SandboxID), stack: s, sw: sw,
-		ctx: ctx, cancel: cancel, conns: map[io.Closer]bool{}, pendingTCP: make(map[*pendingTCP]struct{})}
+		ctx: ctx, cancel: cancel, conns: map[io.Closer]bool{}, pendingTCP: make(map[*pendingTCP]struct{}),
+		flows: make(map[*flow]struct{})}
 	n.limiter = newFlowLimiter(n.logger, opts.limits, time.Now)
+	n.wg.Add(1)
+	go n.watchPolicy()
 
 	tcpFwd := tcp.NewForwarder(s, 0, maxInFlightTCP, func(r *tcp.ForwarderRequest) { n.forwardTCP(r) })
 	pendingDrops := s.Stats().TCP.ForwardMaxInFlightDrop
@@ -484,8 +521,11 @@ func (n *Network) Serve(ctx context.Context, conn net.Conn, framing Framing) err
 // connection and the goroutine or none of them. If pending is set, the
 // relay takes its host connection and slot under the same lock.
 // If shutdown has started, Close owns pending and startProxy closes the
-// other connections and reports false.
-func (n *Network) startProxy(pending *pendingTCP, relay func(), conns ...io.Closer) bool {
+// other connections and reports false. If f is set and a policy change
+// already revoked it, startProxy closes every connection of the flow,
+// including pending, and reports false. The caller of a refused flow
+// releases the slots that it still holds.
+func (n *Network) startProxy(f *flow, pending *pendingTCP, relay func(), conns ...io.Closer) bool {
 	n.mu.Lock()
 	if n.closed {
 		n.mu.Unlock()
@@ -493,6 +533,23 @@ func (n *Network) startProxy(pending *pendingTCP, relay func(), conns ...io.Clos
 			c.Close()
 		}
 		return false
+	}
+	if f != nil && f.revoked {
+		if pending != nil {
+			delete(n.pendingTCP, pending)
+		}
+		delete(n.flows, f)
+		n.mu.Unlock()
+		for _, c := range conns {
+			c.Close()
+		}
+		if pending != nil {
+			pending.close()
+		}
+		return false
+	}
+	if f != nil {
+		f.closers = append(f.closers, conns...)
 	}
 	if pending != nil {
 		delete(n.pendingTCP, pending)
@@ -510,6 +567,9 @@ func (n *Network) startProxy(pending *pendingTCP, relay func(), conns ...io.Clos
 			for _, c := range conns {
 				delete(n.conns, c)
 			}
+			if f != nil {
+				delete(n.flows, f)
+			}
 			n.mu.Unlock()
 		}()
 		if pending != nil {
@@ -518,6 +578,99 @@ func (n *Network) startProxy(pending *pendingTCP, relay func(), conns ...io.Clos
 		relay()
 	}()
 	return true
+}
+
+// trackFlowLocked admits a flow to the policy re-check, or returns nil if
+// the policy now blocks dst. Admission under Network.mu orders the flow
+// against enforcePolicy: a flow that enforcePolicy did not see is checked
+// against the policy state that signalled the change. The caller holds mu
+// and has checked that the network is open.
+func (n *Network) trackFlowLocked(t Transport, dst netip.Addr, port uint16, cancel func()) *flow {
+	if !n.opts.Filter.Allows(dst) {
+		return nil
+	}
+	f := &flow{transport: t, dst: dst, port: port, cancel: cancel}
+	n.flows[f] = struct{}{}
+	return f
+}
+
+// untrackFlow forgets a flow that ended before its relay started.
+func (n *Network) untrackFlow(f *flow) {
+	n.mu.Lock()
+	delete(n.flows, f)
+	n.mu.Unlock()
+}
+
+// flowRevoked reports whether a policy change closed f.
+func (n *Network) flowRevoked(f *flow) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return f.revoked
+}
+
+// watchPolicy re-evaluates the open flows every time the policy reports a
+// change, until the network closes.
+func (n *Network) watchPolicy() {
+	defer n.wg.Done()
+	for {
+		// Take the channel before the check, so a change that lands during
+		// the check closes the channel that the loop waits on next.
+		changed := n.opts.Filter.Changed()
+		n.enforcePolicy()
+		select {
+		case <-n.ctx.Done():
+			return
+		case <-changed:
+		}
+	}
+}
+
+// enforcePolicy closes every tracked flow whose destination the policy now
+// blocks, including flows whose host dial or guest handshake is pending,
+// and leaves the allowed flows open. It holds Network.mu only to read and
+// mark the flows, never across a policy call or a close. The log record
+// names the transport, the destination address and the port only.
+func (n *Network) enforcePolicy() {
+	n.mu.Lock()
+	if n.closed {
+		n.mu.Unlock()
+		return
+	}
+	candidates := make([]*flow, 0, len(n.flows))
+	for f := range n.flows {
+		if !f.revoked {
+			candidates = append(candidates, f)
+		}
+	}
+	n.mu.Unlock()
+	for _, f := range candidates {
+		if n.opts.Filter.Allows(f.dst) {
+			continue
+		}
+		n.mu.Lock()
+		if f.revoked {
+			n.mu.Unlock()
+			continue
+		}
+		f.revoked = true
+		cancel, closers := f.cancel, slices.Clone(f.closers)
+		n.mu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
+		// Reset the guest side before the host side closes, or the relay
+		// would end the guest connection with an orderly close first.
+		for _, c := range closers {
+			if a, ok := c.(interface{ Abort() }); ok {
+				a.Abort()
+			}
+		}
+		for _, c := range closers {
+			c.Close()
+		}
+		n.logger.Info("closed a relay flow after the network policy changed",
+			"transport", string(f.transport), "destination", f.dst.String(), "port", f.port)
+	}
 }
 
 func destination(addr tcpip.Address) netip.Addr {
@@ -544,8 +697,14 @@ func (n *Network) forwardTCP(r tcpForwarderRequest) {
 		r.Complete(true)
 		return
 	}
-	pending := n.dialTCP(net.JoinHostPort(dst.String(), strconv.Itoa(int(id.LocalPort))))
+	pending := n.dialTCP(dst, id.LocalPort)
 	if pending == nil {
+		r.Complete(true)
+		return
+	}
+	if n.flowRevoked(pending.flow) {
+		// The policy changed during the dial or before the handshake.
+		n.dropPending(pending)
 		r.Complete(true)
 		return
 	}
@@ -553,53 +712,91 @@ func (n *Network) forwardTCP(r tcpForwarderRequest) {
 	ep, terr := r.CreateEndpoint(&wq)
 	r.Complete(false)
 	if terr != nil {
-		// Leave the socket visible to Close until cleanup finishes.
-		pending.close()
-		n.mu.Lock()
-		delete(n.pendingTCP, pending)
-		n.mu.Unlock()
+		n.dropPending(pending)
 		return
 	}
-	in := gonet.NewTCPConn(&wq, ep)
+	in := guestTCPConn{TCPConn: gonet.NewTCPConn(&wq, ep), ep: ep}
 	halfCloseIdle := n.opts.limits.tcpHalfCloseIdle
-	n.startProxy(pending, func() {
+	n.startProxy(pending.flow, pending, func() {
 		proxy(in, pending.conn, halfCloseIdle)
 	}, in)
 }
 
-// dialTCP admits a dial and records its result before the guest handshake.
-// Close waits for this work so a socket that arrives during shutdown
-// closes before Close returns.
-func (n *Network) dialTCP(addr string) *pendingTCP {
+// guestTCPConn is the guest side of a forwarded TCP connection. Abort ends
+// it with a reset, which enforcePolicy uses so that the guest sees an error
+// and not an orderly close of a connection that the policy no longer allows.
+type guestTCPConn struct {
+	*gonet.TCPConn
+	ep tcpip.Endpoint
+}
+
+// Abort resets the guest connection.
+func (c guestTCPConn) Abort() { c.ep.Abort() }
+
+// dropPending closes a host connection that waits for its guest handshake
+// and forgets its flow. It leaves the socket visible to Close until cleanup
+// finishes.
+func (n *Network) dropPending(pending *pendingTCP) {
+	pending.close()
+	n.mu.Lock()
+	delete(n.pendingTCP, pending)
+	delete(n.flows, pending.flow)
+	n.mu.Unlock()
+}
+
+// dialTCP admits a dial to dst and records its result before the guest
+// handshake. The flow is tracked from admission, so a policy change cancels
+// the dial or closes the connection that waits for the handshake. Close
+// waits for this work so a socket that arrives during shutdown closes before
+// Close returns. dialTCP returns nil if the policy blocks dst, the limit is
+// reached, the dial fails or the network closes.
+func (n *Network) dialTCP(dst netip.Addr, port uint16) *pendingTCP {
 	n.mu.Lock()
 	if n.closed {
 		n.mu.Unlock()
 		return nil
 	}
+	ctx, cancel := context.WithTimeout(n.ctx, tcpConnectTimeout)
+	// Allows runs again under the lock: the check of forwardTCP can predate
+	// a policy change that enforcePolicy handled before this flow existed.
+	f := n.trackFlowLocked(TransportTCP, dst, port, cancel)
+	if f == nil {
+		n.mu.Unlock()
+		cancel()
+		return nil
+	}
 	release, ok := n.limiter.acquire(TransportTCP)
 	if !ok {
+		delete(n.flows, f)
 		n.mu.Unlock()
+		cancel()
 		return nil
 	}
 	n.tcpDials.Add(1)
 	n.mu.Unlock()
 	defer n.tcpDials.Done()
 
-	ctx, cancel := context.WithTimeout(n.ctx, tcpConnectTimeout)
-	out, err := n.opts.dial(ctx, "tcp", addr)
+	out, err := n.opts.dial(ctx, "tcp", net.JoinHostPort(dst.String(), strconv.Itoa(int(port))))
 	cancel()
 	if err != nil {
+		n.untrackFlow(f)
 		release()
 		return nil
 	}
-	pending := &pendingTCP{conn: out, release: release}
+	pending := &pendingTCP{conn: out, release: release, flow: f}
 	n.mu.Lock()
 	if n.closed {
 		n.mu.Unlock()
 		pending.close()
 		return nil
 	}
+	f.closers = append(f.closers, out)
 	n.pendingTCP[pending] = struct{}{}
+	if f.revoked {
+		// enforcePolicy closed the dial before the connection existed. Its
+		// caller resets the guest and drops the pending connection.
+		out.Close()
+	}
 	n.mu.Unlock()
 	return pending
 }
@@ -702,24 +899,39 @@ func (n *Network) forwardUDP(r *udp.ForwarderRequest) bool {
 	if !ok {
 		return true
 	}
+	ctx, cancel := context.WithCancel(n.ctx)
+	defer cancel()
+	n.mu.Lock()
+	var f *flow
+	if !n.closed {
+		f = n.trackFlowLocked(TransportUDP, dst, id.LocalPort, cancel)
+	}
+	n.mu.Unlock()
+	if f == nil {
+		release()
+		return true
+	}
 	var wq waiter.Queue
 	ep, terr := r.CreateEndpoint(&wq)
 	if terr != nil {
+		n.untrackFlow(f)
 		release()
 		return true
 	}
 	in := gonet.NewUDPConn(&wq, ep)
-	out, err := n.opts.dial(n.ctx, "udp", net.JoinHostPort(dst.String(), strconv.Itoa(int(id.LocalPort))))
+	out, err := n.opts.dial(ctx, "udp", net.JoinHostPort(dst.String(), strconv.Itoa(int(id.LocalPort))))
 	if err != nil {
 		in.Close()
+		n.untrackFlow(f)
 		release()
 		return true
 	}
 	idle := n.opts.limits.udpIdle
-	if !n.startProxy(nil, func() {
+	if !n.startProxy(f, nil, func() {
 		defer release()
 		proxyUDP(in, out, idle)
 	}, in, out) {
+		n.untrackFlow(f)
 		release()
 	}
 	return true

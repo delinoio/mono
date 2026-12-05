@@ -352,7 +352,7 @@ func TestNetworkCloseEndsEveryFlow(t *testing.T) {
 
 	a, b := &closeRecorder{closed: make(chan struct{})}, &closeRecorder{closed: make(chan struct{})}
 	ran := false
-	if n.startProxy(nil, func() { ran = true }, a, b) {
+	if n.startProxy(nil, nil, func() { ran = true }, a, b) {
 		t.Fatal("startProxy started a flow on a closed network")
 	}
 	for _, r := range []*closeRecorder{a, b} {
