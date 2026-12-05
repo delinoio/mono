@@ -57,6 +57,16 @@ type rawResponse struct {
 	body   string
 }
 
+const (
+	// renewalLockWindow is how long before the next renewal Paddle locks a
+	// subscription for edits.
+	renewalLockWindow = 30 * time.Minute
+	// codeLockedRenewal is the Paddle error code of an edit to a subscription
+	// that is locked for its renewal. The production client does not
+	// distinguish it, so it lives here and not in the paddle package.
+	codeLockedRenewal = "subscription_locked_renewal"
+)
+
 // Server is the fake Paddle API.
 type Server struct {
 	URL string
@@ -607,6 +617,17 @@ func (s *Server) serveSubscription(w http.ResponseWriter, r *http.Request, parts
 	case isChargeRoute(r.Method, r.URL.Path):
 		if sub.Status == paddle.SubscriptionStatusPastDue {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"type": "request_error", "code": paddle.CodeUpdateWhenPastDue}})
+			return
+		}
+		// Paddle locks a subscription for edits, charges included, when the
+		// next renewal is less than 30 minutes away or already due but not
+		// yet processed, and answers 409 subscription_locked_renewal
+		// (https://developer.paddle.com/errors/subscriptions/subscription_locked_renewal/).
+		// Paddle does not document the behavior at exactly 30 minutes, so
+		// the fake treats that boundary as unlocked and tests do not rely
+		// on it.
+		if sub.NextBilledAt != nil && now.Add(renewalLockWindow).After(*sub.NextBilledAt) {
+			writeJSON(w, http.StatusConflict, map[string]any{"error": map[string]any{"type": "request_error", "code": codeLockedRenewal}})
 			return
 		}
 	default:
