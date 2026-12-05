@@ -10386,6 +10386,9 @@ describe("invitations", () => {
     for (let i = 0; i <= MAX_PAGE_SIZE; i++) {
       seeded.push(await client.createInvitation(invite));
     }
+    // The page token is the ID of the last invitation on a full page. Every
+    // read has the same 200th invitation at that position.
+    const pageCursor = seeded[MAX_PAGE_SIZE - 1].invitation!.invitationId;
     renderConsole(`/orgs/${organizationId}/members`, { transport });
     const list = await screen.findByRole("list", {
       name: "Pending invitations",
@@ -10431,7 +10434,7 @@ describe("invitations", () => {
         pageSize,
       })),
     ).toEqual(
-      ["", "200", "", "200", "", "200"].map((pageToken) => ({
+      ["", pageCursor, "", pageCursor, "", pageCursor].map((pageToken) => ({
         organizationId,
         pageToken,
         pageSize: MAX_PAGE_SIZE,
@@ -10444,8 +10447,13 @@ describe("invitations", () => {
       failContinuation: true,
     });
     const organizationId = MOCK_IDS.acme;
+    let lastInvitationId = "";
     for (let i = 0; i < MAX_PAGE_SIZE; i++) {
-      await client.createInvitation({ organizationId, role: Role.MEMBER });
+      const { invitation } = await client.createInvitation({
+        organizationId,
+        role: Role.MEMBER,
+      });
+      lastInvitationId = invitation!.invitationId;
     }
     renderConsole(`/orgs/${organizationId}/members`, { transport });
     const retry = await screen.findByRole("button", { name: "Try again" });
@@ -10458,11 +10466,12 @@ describe("invitations", () => {
       name: "Pending invitations",
     });
     expect(within(list).getAllByRole("listitem").length).toBe(200);
+    // A full page returns the last invitation ID, then an empty terminal page.
     expect(listRequests.map(({ pageToken }) => pageToken)).toEqual([
       "",
-      "200",
+      lastInvitationId,
       "",
-      "200",
+      lastInvitationId,
     ]);
   });
 
