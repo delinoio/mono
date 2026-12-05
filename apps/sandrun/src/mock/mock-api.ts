@@ -1675,14 +1675,19 @@ export function createMockTransport(
         ) {
           revokeInvitationsByCreator(org, m.userId);
         }
-        m.role = req.role;
-        audit(
-          org,
-          AuditAction.MEMBER_ROLE_CHANGED,
-          AuditTargetKind.MEMBERSHIP,
-          membershipId,
-          m.userId,
-        );
+        // Like the API, record an audit event only when the role changes. The
+        // invitation revocation above already needs a role change, because it
+        // requires the role to lose member-management permission.
+        if (m.role !== req.role) {
+          m.role = req.role;
+          audit(
+            org,
+            AuditAction.MEMBER_ROLE_CHANGED,
+            AuditTargetKind.MEMBERSHIP,
+            membershipId,
+            m.userId,
+          );
+        }
         return { member: m };
       },
       removeMember(req) {
