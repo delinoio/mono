@@ -758,13 +758,21 @@ func TestListBillingStatusChangesPersistsDueSuspensionsBeforePaging(t *testing.T
 		}
 	}
 
-	for _, before := range []*accountsv1.OrganizationBillingStatus{blockedA, blockedB} {
+	firstSequence := cursor + 1
+	for i, before := range []*accountsv1.OrganizationBillingStatus{blockedA, blockedB} {
 		page := poll(cursor)
 		if len(page.GetStatuses()) != 1 || page.GetNextSequence() != cursor+1 {
 			t.Fatalf("poll after %d = %v, want one status at sequence %d", cursor, page, cursor+1)
 		}
 		assertSuspendedStatus(t, before, page.GetStatuses()[0], cursor+1)
 		cursor = page.GetNextSequence()
+		if i == 0 {
+			// The first request returned one row, but it must already have persisted
+			// every due suspension, including the organization on the next page.
+			for j, stored := range []*accountsv1.OrganizationBillingStatus{blockedA, blockedB} {
+				assertSuspendedStatus(t, stored, f.Status(stored.GetOrganizationId()), firstSequence+int64(j))
+			}
+		}
 	}
 	if page := poll(cursor); len(page.GetStatuses()) != 0 || page.GetNextSequence() != cursor {
 		t.Fatalf("poll after suspensions = %v, want empty page at cursor %d", page, cursor)
