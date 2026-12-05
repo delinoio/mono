@@ -1070,6 +1070,50 @@ test("listSessions rejects undefined vendor and state enum values", async () => 
 
 const KIB = 1024;
 
+test("rejects a secret value that contains a NUL character without changing rows", async () => {
+  const transport = createMockTransport();
+  const credentials = createClient(CredentialService, transport);
+  const organizationId = MOCK_IDS.acme;
+  const listSecrets = async () =>
+    (await credentials.listSessionSecrets({ organizationId, pageSize: 200 }))
+      .secrets;
+
+  const before = await listSecrets();
+  // A new secret with a NUL, in the middle and at either end, is not created.
+  for (const value of ["ab\u0000cd", "\u0000", "abc\u0000", "\u0000abc"]) {
+    await expect(
+      credentials.setSessionSecret({ organizationId, name: "WITH_NUL", value }),
+    ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  }
+  expect(await listSecrets()).toEqual(before);
+
+  // A replacement with a NUL leaves the stored row, and its value time,
+  // unchanged.
+  await credentials.setSessionSecret({
+    organizationId,
+    name: "REPLACED",
+    value: "first",
+  });
+  const [stored] = (await listSecrets()).filter((r) => r.name === "REPLACED");
+  await expect(
+    credentials.setSessionSecret({
+      organizationId,
+      name: "REPLACED",
+      value: "se\u0000cond",
+    }),
+  ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  expect((await listSecrets()).filter((r) => r.name === "REPLACED")).toEqual([
+    stored,
+  ]);
+
+  // A value without a NUL is still accepted.
+  await credentials.setSessionSecret({
+    organizationId,
+    name: "REPLACED",
+    value: "second",
+  });
+});
+
 test("rejects an oversized secret value and a 101st secret without changing rows", async () => {
   const transport = createMockTransport();
   const credentials = createClient(CredentialService, transport);
@@ -1847,6 +1891,11 @@ test("setVendorCredential rejects invalid input and keeps the saved row", async 
       VendorCredentialKind.CODEX_AUTH_JSON,
       new Uint8Array([0x7b, 0xff, 0x7d]),
     ],
+    [
+      "leading UTF-8 byte order mark",
+      VendorCredentialKind.CODEX_AUTH_JSON,
+      new Uint8Array([0xef, 0xbb, 0xbf, ...encode("{}")]),
+    ],
     ["oversized", VendorCredentialKind.CODEX_AUTH_JSON, oversized],
     ["mismatched kind", VendorCredentialKind.CLAUDE_OAUTH_TOKEN, encode("x")],
     ["unspecified kind", VendorCredentialKind.UNSPECIFIED, encode("x")],
@@ -2179,6 +2228,41 @@ test("drops the queued prompts when CancelTurn ends the active turn", async () =
       "ended:CANCELLED",
       "state:IDLE",
     ]);
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("keeps CancelTurn on the newer turn after the replaced seeded turn gets its permission answer", async () => {
+  rs.useFakeTimers();
+  try {
+    const client = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: 20 }),
+    );
+    const target = {
+      organizationId: MOCK_IDS.acme,
+      sessionId: MOCK_IDS.activeSession,
+    };
+    const after = await lastSequence(client, target);
+    // A prompt replaces the seeded turn that waits for a permission answer.
+    await client.sendMessage({ ...target, clientMessageId: "a", text: "A" });
+    // Answering the replaced turn must not make it the Stop target again.
+    await client.answerPermission({
+      ...target,
+      permissionRequestId: "perm-2",
+      optionId: "allow",
+    });
+    await client.cancelTurn({ ...target, clientMessageId: "stop-a" });
+    // The cancelled turn A never reaches its delayed agent reply.
+    await rs.advanceTimersByTimeAsync(300);
+    const kinds = await transcriptKinds(client, target, after);
+    expect(kinds).toContain("user:A");
+    expect(kinds).not.toContain("agent:I read your message: A");
+    expect(kinds.filter((kind) => kind === "ended:CANCELLED")).toHaveLength(1);
+    expect(kinds.indexOf("ended:CANCELLED")).toBeGreaterThan(
+      kinds.indexOf("user:A"),
+    );
   } finally {
     rs.useRealTimers();
   }

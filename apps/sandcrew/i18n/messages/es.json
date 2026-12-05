@@ -304,7 +304,7 @@
   "orgSettings.cannotUse": "SandCrew no puede usar este perfil",
   "orgSettings.missingProfile": "No se encuentra el perfil {id}",
   "orgSettings.missingProfileHelp": "El perfil se eliminó en SandRun. Quita la referencia al perfil para que deje de aparecer en la lista.",
-  "secrets.error.namePattern": "Usa entre 1 y 128 caracteres: solo letras, dígitos y guiones bajos. El primer carácter debe ser una letra o un guion bajo.",
+  "secrets.error.namePattern": "Usa entre 1 y 128 caracteres: solo letras ASCII (A-Z, a-z), dígitos (0-9) y guiones bajos. El primer carácter debe ser una letra ASCII o un guion bajo.",
   "secrets.error.nameReserved": "Este nombre de variable de entorno está reservado. Elige otro nombre.",
   "secrets.error.nameExists": "Este nombre ya está en uso. Usa Reemplazar en ese secreto para cambiar su valor.",
   "secrets.error.valueTooLarge": "El valor supera los 32 KiB.",
