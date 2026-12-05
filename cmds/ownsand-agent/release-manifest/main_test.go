@@ -625,3 +625,57 @@ func TestCommandsKeepExistingOutputsOnWriteFailure(t *testing.T) {
 		t.Fatalf("signature changed to %q", got)
 	}
 }
+
+// TestVerifySignatureAcceptsBothBase64Paddings checks that the verifier
+// accepts what update.DecodeSignature accepts: the padded and the unpadded
+// standard alphabet, surrounded by whitespace.
+func TestVerifySignatureAcceptsBothBase64Paddings(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherPub, otherPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := []byte(`{"schema":1}`)
+	raw := ed25519.Sign(priv, manifest)
+	otherRaw := ed25519.Sign(otherPriv, manifest)
+	keys := []ed25519.PublicKey{pub}
+	// An Ed25519 signature has 64 bytes, so the padded form ends in "==".
+	padded := base64.StdEncoding.EncodeToString(raw)
+	unpadded := base64.RawStdEncoding.EncodeToString(raw)
+	if !strings.HasSuffix(padded, "==") || strings.Contains(unpadded, "=") {
+		t.Fatalf("unexpected encodings %q and %q", padded, unpadded)
+	}
+
+	tests := []struct {
+		name string
+		sig  string
+		keys []ed25519.PublicKey
+		want error
+	}{
+		{name: "padded", sig: padded, keys: keys},
+		{name: "unpadded", sig: unpadded, keys: keys},
+		{name: "padded with newline", sig: padded + "\n", keys: keys},
+		{name: "unpadded with surrounding whitespace", sig: " \t" + unpadded + "\r\n", keys: keys},
+		{name: "empty", sig: "", keys: keys, want: errUnverified},
+		{name: "malformed base64", sig: "not base64!!", keys: keys, want: errUnverified},
+		{name: "URL alphabet", sig: base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0xfb}, ed25519.SignatureSize)), keys: keys, want: errUnverified},
+		{name: "63 bytes padded", sig: base64.StdEncoding.EncodeToString(raw[:63]), keys: keys, want: errUnverified},
+		{name: "63 bytes unpadded", sig: base64.RawStdEncoding.EncodeToString(raw[:63]), keys: keys, want: errUnverified},
+		{name: "65 bytes unpadded", sig: base64.RawStdEncoding.EncodeToString(append(append([]byte{}, raw...), 0)), keys: keys, want: errUnverified},
+		{name: "signature of a non-built-in key, padded", sig: base64.StdEncoding.EncodeToString(otherRaw), keys: keys, want: errUnverified},
+		{name: "signature of a non-built-in key, unpadded", sig: base64.RawStdEncoding.EncodeToString(otherRaw), keys: keys, want: errUnverified},
+		{name: "second built-in key, unpadded", sig: base64.RawStdEncoding.EncodeToString(otherRaw), keys: []ed25519.PublicKey{pub, otherPub}},
+		{name: "no built-in keys", sig: padded, want: errNoBuiltinKeys},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := verifySignature(manifest, []byte(tc.sig), tc.keys)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("verifySignature error %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
