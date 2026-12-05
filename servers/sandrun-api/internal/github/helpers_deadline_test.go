@@ -4,6 +4,7 @@ package github_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -186,4 +187,51 @@ func TestObservationDeadlineStaysKeepsUnchangedConditionToWindowEnd(t *testing.T
 	if last.Sub(start) < window {
 		t.Fatalf("last sample at %v, want one at or after the %v window end", last.Sub(start), window)
 	}
+}
+
+// TestAwaitUnlinkWithDispatchNamesStalledPhase pins the local bound on the wait
+// that follows the opened deletion gate of the unlink tests.
+func TestAwaitUnlinkWithDispatchNamesStalledPhase(t *testing.T) {
+	t.Parallel()
+	run := func(t *testing.T, finalWindow, passWindow time.Duration, done <-chan error, pass func(context.Context)) (error, string) {
+		t.Helper()
+		rt := &recordT{ctx: t.Context(), failed: make(chan string, 1)}
+		var got error
+		msg, _ := runPoll(t, rt, 5*time.Second, func() {
+			got = awaitUnlinkWithDispatch(rt, t.Context(), finalWindow, passWindow, done, pass)
+		})
+		return got, msg
+	}
+	t.Run("returns the unlink result while passes keep running", func(t *testing.T) {
+		t.Parallel()
+		done := make(chan error, 1)
+		want := errors.New("unlink result")
+		passes := 0
+		got, msg := run(t, time.Second, time.Second, done, func(context.Context) {
+			if passes++; passes == 3 {
+				done <- want
+			}
+		})
+		if msg != "" || !errors.Is(got, want) || passes != 3 {
+			t.Fatalf("got %v, failure %q after %d passes", got, msg, passes)
+		}
+	})
+	t.Run("names the final unlink result when passes return and unlink does not", func(t *testing.T) {
+		t.Parallel()
+		_, msg := run(t, 100*time.Millisecond, time.Second, make(chan error), func(context.Context) {
+			time.Sleep(5 * time.Millisecond)
+		})
+		if !strings.Contains(msg, "final unlink result") {
+			t.Fatalf("failure = %q, want the final unlink result phase", msg)
+		}
+	})
+	t.Run("names the dispatch pass when a pass blocks until its context ends", func(t *testing.T) {
+		t.Parallel()
+		_, msg := run(t, time.Minute, 100*time.Millisecond, make(chan error), func(ctx context.Context) {
+			<-ctx.Done()
+		})
+		if !strings.Contains(msg, "dispatch pass") {
+			t.Fatalf("failure = %q, want the dispatch pass phase", msg)
+		}
+	})
 }

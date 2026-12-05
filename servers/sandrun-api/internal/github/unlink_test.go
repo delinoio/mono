@@ -234,16 +234,13 @@ func TestJITRegistrationWaitsForUnlink(t *testing.T) {
 	releaseDelete()
 	// Job 1 stays queued while unlink runs. Repeated passes dispatch its
 	// replacement runner at every point of the unlink, until the unlink returns.
-	var unlinkErr error
-unlinking:
-	for {
-		select {
-		case unlinkErr = <-done:
-			break unlinking
-		default:
-			w.l.Engine.Pass(ctx, w.org.ID)
-		}
-	}
+	//
+	// The wait is bounded locally. A stalled unlink or dispatch pass fails here
+	// with the stalled phase, so the test goroutine returns and cleanup can
+	// cancel the reconciler and wait for the earlier pass.
+	unlinkErr := awaitUnlinkWithDispatch(t, ctx, unlinkFinalWindow, unlinkPassWindow, done, func(passCtx context.Context) {
+		w.l.Engine.Pass(passCtx, w.org.ID)
+	})
 	if unlinkErr != nil {
 		t.Fatal(unlinkErr)
 	}
@@ -611,6 +608,50 @@ func awaitUnlinkStep[T any](t *testing.T, step string, ch <-chan T) T {
 		t.Fatalf("timed out waiting for %s", step)
 		var zero T
 		return zero
+	}
+}
+
+const (
+	// unlinkFinalWindow bounds the wait for the final unlink result once the
+	// GitHub deletion gate is open.
+	unlinkFinalWindow = 15 * time.Second
+	// unlinkPassWindow bounds one dispatch pass in that wait. A pass takes
+	// milliseconds, so a longer pass is stalled.
+	unlinkPassWindow = 10 * time.Second
+)
+
+// awaitUnlinkWithDispatch runs dispatch passes until the unlink result arrives
+// on done, and returns that result. Each pass gets a context that expires after
+// passWindow, so a blocked pass returns instead of holding the test goroutine.
+// The wait fails with a message that names the stalled phase: one dispatch
+// pass, or the final unlink result when passes keep returning but the unlink
+// does not finish within finalWindow.
+func awaitUnlinkWithDispatch(t pollT, parent context.Context, finalWindow, passWindow time.Duration, done <-chan error, pass func(context.Context)) error {
+	t.Helper()
+	deadline := time.Now().Add(finalWindow)
+	for {
+		select {
+		case err := <-done:
+			return err
+		default:
+		}
+		if !time.Now().Before(deadline) {
+			t.Fatalf("timed out after %s waiting for the final unlink result", finalWindow)
+			return nil
+		}
+		passCtx, cancelPass := context.WithTimeout(parent, passWindow)
+		pass(passCtx)
+		stalled := passCtx.Err() != nil && parent.Err() == nil
+		cancelPass()
+		if stalled {
+			select {
+			case err := <-done:
+				return err
+			default:
+			}
+			t.Fatalf("timed out after %s waiting for a dispatch pass during unlink to return", passWindow)
+			return nil
+		}
 	}
 }
 
