@@ -481,7 +481,7 @@ func (a *fakeAuth) check(h http.Header) error {
 	if echo {
 		return connect.NewError(connect.CodeUnauthenticated, errors.New("rejected credential "+got))
 	}
-	if revoked || got != "Bearer "+testAPIKey {
+	if revoked || strings.TrimSpace(got) != "Bearer "+testAPIKey {
 		return connect.NewError(connect.CodeUnauthenticated, errors.New("invalid credential"))
 	}
 	return nil
