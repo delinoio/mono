@@ -20,11 +20,25 @@ import (
 // snapshot is READY and EXPORT_FAILED, and only the copy on B holds it.
 type copyExportFixture struct {
 	*exportVerifyFixture
+	devA   *testenv.Device
+	agentA *testenv.FakeAgent
 	devB   *testenv.Device
 	agentB *testenv.FakeAgent
+	// localOnly is a READY snapshot that only A holds (no export, no copy).
+	// It is set only when the original device A is kept.
+	localOnly string
 }
 
 func newCopyExportFixture(t *testing.T) *copyExportFixture {
+	t.Helper()
+	return newCopyExportFixtureWith(t, false)
+}
+
+// newCopyExportFixtureWith builds the copy export fixture. With keepOriginal
+// the original device A is not removed: it stays the original of the snapshot
+// (and a template references the snapshot) when the verification fails, so
+// the caller decides how A is lost afterwards.
+func newCopyExportFixtureWith(t *testing.T, keepOriginal bool) *copyExportFixture {
 	t.Helper()
 	ctx := context.Background()
 	ticks := make(chan time.Time)
@@ -33,7 +47,7 @@ func newCopyExportFixture(t *testing.T) *copyExportFixture {
 		opts.Timing.ExportVerifyPoll = 0
 	})
 	org := env.NewOrg("alice")
-	devA, _ := setupAgent(t, env, org, nil)
+	devA, agentA := setupAgent(t, env, org, nil)
 	snapID := exportedSnapshot(t, org)
 	command, _ := exportColumns(t, env, snapID)
 	prefix := attemptPrefixOf(org.ID, snapID, command)
@@ -50,23 +64,41 @@ func newCopyExportFixture(t *testing.T) *copyExportFixture {
 		t.Fatalf("copy rows of B = %d, want 1", n)
 	}
 
-	// Removing A detaches the exported original and keeps B's copy.
-	if _, err := org.OwnerClient.Device.RemoveDevice(ctx, connect.NewRequest(&ownsandv1.RemoveDeviceRequest{OrganizationId: org.ID, DeviceId: devA.ID})); err != nil {
-		t.Fatal(err)
-	}
-	var original *string
-	if err := env.DB.Pool.QueryRow(ctx, "SELECT device_id::text FROM snapshots WHERE snapshot_id = $1", snapID).Scan(&original); err != nil {
-		t.Fatal(err)
-	}
-	if original != nil {
-		t.Fatalf("the original device of the snapshot = %s after its removal, want none", *original)
+	localOnly := ""
+	if keepOriginal {
+		// A keeps the original. A template references the snapshot, and a
+		// second snapshot exists only on A.
+		if _, err := org.OwnerClient.Snapshot.CreateTemplate(ctx, connect.NewRequest(&ownsandv1.CreateTemplateRequest{OrganizationId: org.ID, SnapshotId: snapID, Name: "base"})); err != nil {
+			t.Fatal(err)
+		}
+		placement := devA.ID
+		request := createReq(org.ID)
+		request.Placement = &ownsandv1.Placement{DeviceId: &placement}
+		sandbox, err := org.OwnerClient.Sandbox.CreateSandbox(ctx, connect.NewRequest(request))
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitState(t, org.OwnerClient, org.ID, sandbox.Msg.GetSandbox().GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+		localOnly = plainSnapshot(t, org, sandbox.Msg.GetSandbox().GetSandboxId())
+	} else {
+		// Removing A detaches the exported original and keeps B's copy.
+		if _, err := org.OwnerClient.Device.RemoveDevice(ctx, connect.NewRequest(&ownsandv1.RemoveDeviceRequest{OrganizationId: org.ID, DeviceId: devA.ID})); err != nil {
+			t.Fatal(err)
+		}
+		var original *string
+		if err := env.DB.Pool.QueryRow(ctx, "SELECT device_id::text FROM snapshots WHERE snapshot_id = $1", snapID).Scan(&original); err != nil {
+			t.Fatal(err)
+		}
+		if original != nil {
+			t.Fatalf("the original device of the snapshot = %s after its removal, want none", *original)
+		}
 	}
 
 	// The verification of the export fails: the snapshot stays READY on B.
 	env.Objects.RemoveObject(f.part2)
 	f.run(verifyDelay)
 	f.wantFailed(t, "missing_part", f.part2)
-	return &copyExportFixture{exportVerifyFixture: f, devB: devB, agentB: agentB}
+	return &copyExportFixture{exportVerifyFixture: f, devA: devA, agentA: agentA, devB: devB, agentB: agentB, localOnly: localOnly}
 }
 
 // ownerDevice returns the export owner device of the snapshot row.
@@ -252,5 +284,124 @@ func TestRemovingCopyDeviceFailsItsExport(t *testing.T) {
 	f.wantLog(t, `"reason":"owner_device_removed"`)
 	if got := connect.CodeOf(exportErr(t, f)); got != connect.CodeNotFound {
 		t.Fatalf("retry code for the deleted snapshot = %v, want not found", got)
+	}
+}
+
+// completeCopyExport lets B finish the retry that it owns: it signs URLs for
+// the current attempt, uploads the parts, reports them and waits for EXPORTED
+// and then for the verification.
+func (f *copyExportFixture) completeCopyExport(t *testing.T, attempt string) {
+	t.Helper()
+	requestUploadURLs(f.agentB, f.snapID, "complete")
+	grant := waitGrant(f.agentB, "complete")
+	if grant.GetError() != nil || len(grant.GetPartUrls()) != 2 {
+		t.Fatalf("grant for the owner = %v, want two URLs", grant)
+	}
+	prefix := attemptPrefixOf(f.org.ID, f.snapID, attempt)
+	f.env.Objects.PutSized(prefix+"1", 1<<20)
+	f.env.Objects.PutSized(prefix+"2", 1<<20)
+	sendExportResult(f.agentB, attempt, partsFor(grant))
+	waitExportState(t, f.org.OwnerClient, f.org.ID, f.snapID, ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED)
+	f.run(verifyDelay)
+	f.wantExported(t, true)
+}
+
+// TestSurvivingCopyExportSurvivesOriginalLoss checks that losing the original
+// device A does not delete a snapshot while the retry of its failed export
+// runs on B's imported copy. The verification fails while A is still the
+// original, A goes offline and B owns the retry. A is then lost either when
+// it reports an inventory that omits the snapshot or when an administrator
+// removes it. In both cases the snapshot, its template, B's copy row and the
+// active export (owner B) stay, the missing original is detached, nothing is
+// queued for clean-up and B's result completes the retry. A snapshot that
+// only A holds follows the existing rule and is deleted without clean-up.
+func TestSurvivingCopyExportSurvivesOriginalLoss(t *testing.T) {
+	t.Parallel()
+	for _, loss := range []string{"inventory omission", "device removal"} {
+		t.Run(loss, func(t *testing.T) {
+			t.Parallel()
+			f := newCopyExportFixtureWith(t, true)
+			ctx := context.Background()
+			c := f.org.OwnerClient
+
+			f.agentA.Close()
+			testenv.Eventually(t, "the channel of A closed", func() bool { return f.env.App.Service.Hub.Live(f.devA.ID) == nil })
+			holdExports(f.agentB)
+			if got := exportSnapshotRPC(t, c, f.org.ID, f.snapID); got != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING {
+				t.Fatalf("retry state = %v, want EXPORTING", got)
+			}
+			attempt := waitExportCommands(t, f.agentB, 1)[0]
+			var original *string
+			if err := f.env.DB.Pool.QueryRow(ctx, "SELECT device_id::text FROM snapshots WHERE snapshot_id = $1", f.snapID).Scan(&original); err != nil {
+				t.Fatal(err)
+			}
+			if original == nil || *original != f.devA.ID || f.ownerDevice(t) != f.devB.ID {
+				t.Fatalf("original = %v, export owner = %q, want A (%s) and B (%s)", original, f.ownerDevice(t), f.devA.ID, f.devB.ID)
+			}
+			jobsBefore := cleanupJobs(t, f.env)
+
+			switch loss {
+			case "inventory omission":
+				// A reconnects and reports neither snapshot.
+				f.agentA.ForgetSnapshot(f.snapID)
+				f.agentA.ForgetSnapshot(f.localOnly)
+				before := len(stateReportLogs(t, f.env, f.devA.ID))
+				f.agentA.Connect()
+				testenv.Eventually(t, "state report of A applied", func() bool { return len(stateReportLogs(t, f.env, f.devA.ID)) > before })
+			case "device removal":
+				if err := removeDevice(f.org, f.devA.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			if n := snapshotRowCount(t, f.env, f.snapID); n != 1 {
+				t.Fatalf("snapshot rows after losing the original = %d, want 1", n)
+			}
+			original = nil
+			if err := f.env.DB.Pool.QueryRow(ctx, "SELECT device_id::text FROM snapshots WHERE snapshot_id = $1", f.snapID).Scan(&original); err != nil {
+				t.Fatal(err)
+			}
+			if original != nil {
+				t.Fatalf("original device = %s after it was lost, want none", *original)
+			}
+			if got := snapshotExportState(t, c, f.org.ID, f.snapID); got != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING {
+				t.Fatalf("export state = %v, want the active EXPORTING", got)
+			}
+			if got := f.ownerDevice(t); got != f.devB.ID {
+				t.Fatalf("export owner device = %q, want B (%s)", got, f.devB.ID)
+			}
+			if command, _ := exportColumns(t, f.env, f.snapID); command != attempt {
+				t.Fatalf("export command = %q, want the unchanged attempt %q", command, attempt)
+			}
+			if n := copyRowCount(t, f.env, f.snapID, f.devB.ID); n != 1 {
+				t.Fatalf("copy rows of B = %d, want 1", n)
+			}
+			var templates int
+			if err := f.env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM templates WHERE snapshot_id = $1", f.snapID).Scan(&templates); err != nil {
+				t.Fatal(err)
+			}
+			if templates != 1 {
+				t.Fatalf("templates = %d, want 1", templates)
+			}
+			// The snapshot that only A held follows the existing rule.
+			if n := snapshotRowCount(t, f.env, f.localOnly); n != 0 {
+				t.Fatalf("snapshot rows of the snapshot that only A held = %d, want 0", n)
+			}
+			jobsAfter := cleanupJobs(t, f.env)
+			if len(jobsAfter) != len(jobsBefore) {
+				t.Fatalf("clean-up jobs = %v, want the unchanged %v", jobsAfter, jobsBefore)
+			}
+			for prefix := range jobsAfter {
+				if _, ok := jobsBefore[prefix]; !ok {
+					t.Fatalf("new clean-up job %s after losing the original", prefix)
+				}
+			}
+			syncAgentChannel(f.agentB, 1)
+			if n := deleteSnapshotCommands(f.agentB, f.snapID); n != 0 {
+				t.Fatalf("delete commands for B = %d, want 0", n)
+			}
+
+			f.completeCopyExport(t, attempt)
+		})
 	}
 }
