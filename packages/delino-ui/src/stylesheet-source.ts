@@ -53,7 +53,15 @@ function mapUnquoted(
     .join("");
 }
 
-// Replaces comments with a space. Comment markers inside strings are text.
+// Private-use marker that stands for one comment between `stripComments` and
+// the point where the context of the comment is known. A comment is not
+// whitespace in a selector (`.a/**/.b` is the compound `.a.b`) but it
+// separates tokens in a declaration value (`1px/**/2px` is two lengths), so
+// the right replacement depends on where the comment sits.
+const COMMENT_MARKER = "\uE000";
+
+// Replaces comments with `COMMENT_MARKER`. Comment markers inside strings are
+// text.
 function stripComments(text: string): string {
   let result = "";
   let index = 0;
@@ -65,7 +73,7 @@ function stripComments(text: string): string {
       index += end;
     } else if (char === "/" && text[index + 1] === "*") {
       const close = text.indexOf("*/", index + 2);
-      result += " ";
+      result += COMMENT_MARKER;
       index = close === -1 ? text.length : close + 2;
     } else {
       result += char;
@@ -73,6 +81,56 @@ function stripComments(text: string): string {
     }
   }
   return result;
+}
+
+// Characters that continue a CSS identifier or number, including escapes and
+// non-ASCII code points.
+const IDENTIFIER_CHARACTER = /[\w\-\\\u0080-\uFFFF]/;
+
+// Resolves comments in a selector prelude. A comment adds no whitespace, so
+// `.a/**/.b` stays compound and `.a/**/ .b` stays a descendant. A comment
+// between two identifier characters still separates two tokens, so it is kept
+// as a literal comment that no requested selector matches.
+function resolveSelectorComments(text: string): string {
+  return mapUnquoted(text, (part) =>
+    part.replace(
+      new RegExp(`(.?)${COMMENT_MARKER}+(.?)`, "gs"),
+      (_match, before: string, after: string) =>
+        before !== "" &&
+        after !== "" &&
+        before !== COMMENT_MARKER &&
+        IDENTIFIER_CHARACTER.test(before) &&
+        IDENTIFIER_CHARACTER.test(after)
+          ? `${before}/**/${after}`
+          : `${before}${after}`,
+    ),
+  );
+}
+
+// Resolves comments in declarations. A comment separates tokens like a space.
+function resolveDeclarationComments(text: string): string {
+  return mapUnquoted(text, (part) => part.replaceAll(COMMENT_MARKER, " "));
+}
+
+// Resolves the comments of a block body that can hold nested rules: text that
+// ends in `{` is a prelude, all other text is declarations.
+function resolveBodyComments(text: string): string {
+  let result = "";
+  let segmentStart = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    if (char === '"' || char === "'") {
+      index += (splitStrings(text.slice(index))[0]?.text.length ?? 1) - 1;
+    } else if (char === "{") {
+      result += resolveSelectorComments(text.slice(segmentStart, index)) + char;
+      segmentStart = index + 1;
+    } else if (char === "}" || char === ";") {
+      result +=
+        resolveDeclarationComments(text.slice(segmentStart, index)) + char;
+      segmentStart = index + 1;
+    }
+  }
+  return result + resolveDeclarationComments(text.slice(segmentStart));
 }
 
 // Collapse formatter line wraps (including wrapped selectors and values) so
@@ -110,7 +168,9 @@ function findBlock(
         parent.hasChild = true;
       }
       open.push({
-        prelude: text.slice(preludeStart, index).trim(),
+        prelude: resolveSelectorComments(
+          text.slice(preludeStart, index),
+        ).trim(),
         bodyStart: index + 1,
         hasChild: false,
       });
@@ -118,7 +178,7 @@ function findBlock(
     } else if (char === "}") {
       const closed = open.pop();
       if (closed && matches(closed)) {
-        return text.slice(closed.bodyStart, index);
+        return resolveBodyComments(text.slice(closed.bodyStart, index));
       }
       preludeStart = index + 1;
     } else if (char === ";") {
