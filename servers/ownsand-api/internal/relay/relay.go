@@ -890,6 +890,11 @@ func (s *Stream) enqueueFrame(ctx context.Context, of outFrame) error {
 	}
 	select {
 	case c.slots <- struct{}{}:
+	case <-s.closedCh:
+		// The stream closed while it waited for a token. Without this case
+		// the wait would last until unrelated outbound progress frees a
+		// token or the caller's context ends.
+		return ErrStreamClosed
 	case <-c.ctx.Done():
 		return ErrConnClosed
 	case <-ctx.Done():
