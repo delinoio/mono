@@ -461,6 +461,75 @@ test("flow and block YAML frontmatter links are localized and validated", async 
   );
 });
 
+// Every block scalar style holds a `link:` line as prose; the real link fields
+// around them are the controls.
+const BLOCK_SCALAR_FRONTMATTER = [
+  "---",
+  "pageType: home",
+  "literal: |",
+  "  Intro",
+  "  link: /literal",
+  "  # link: /literal-comment",
+  "folded: >",
+  "  link: /folded",
+  "strip: |-",
+  "  link: /strip",
+  "keep: |+",
+  "  link: /keep",
+  "",
+  "indent: |2",
+  "    link: /indent",
+  "foldedStrip: >-",
+  "  link: /folded-strip",
+  "commented: | # trailing comment",
+  "  link: /commented",
+  "tagged: !!str |",
+  "  link: /tagged",
+  "hero:",
+  "  actions:",
+  "    - text: Mapping",
+  "      description: |",
+  "        link: /sequence-mapping",
+  "      link: /guide",
+  "    - |",
+  "      link: /sequence-scalar",
+  "    - { text: Flow, link: /guide }",
+  '    - { "link": "/guide" }',
+  "  link: /guide # control after the scalars",
+  "---",
+  "# Home",
+  "",
+].join("\n");
+
+test("YAML block scalar prose is not a route, while real link fields still are", async (t) => {
+  const { root } = await fixture(t);
+  await writeFile(join(root, "docs/en/guide.md"), "# Guide\n");
+  const sourcePath = join(root, "docs/en/home.md");
+  await writeFile(sourcePath, BLOCK_SCALAR_FRONTMATTER);
+
+  // None of the link-shaped scalar lines is an unknown route.
+  await generate(await loadProject(root), async (_locale, input) => input);
+  const localized = await readFile(join(root, "docs/ko/home.md"), "utf8");
+  assert.equal(
+    localized,
+    BLOCK_SCALAR_FRONTMATTER.replaceAll("/guide", "/ko/guide"),
+  );
+  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
+
+  // A real link field after every scalar style is still validated.
+  await writeFile(
+    sourcePath,
+    BLOCK_SCALAR_FRONTMATTER.replace(
+      "  link: /guide # control",
+      "  link: /missing # control",
+    ),
+  );
+  await assert.rejects(
+    loadProject(root),
+    /Unknown document route in home\.md: \/missing/u,
+  );
+});
+
 test("angle-enclosed reference definitions localize with their query, fragment and title", async (t) => {
   const { root } = await fixture(t);
   await writeFile(join(root, "docs/en/guide.md"), "# Guide\n");

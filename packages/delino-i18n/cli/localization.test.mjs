@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import yaml from "js-yaml";
 import {
   generateKeyPair,
   SignJWT,
@@ -1745,6 +1746,83 @@ test("link destination scanning composes with reference definitions", () => {
       validateTranslation(source, source.replace("`code`", "`other`"), true),
     /protected code spans/u,
   );
+});
+
+// Every block scalar style holds a `link:` line as prose; the real link fields
+// around them are the controls.
+const BLOCK_SCALAR_FRONTMATTER = [
+  "---",
+  "pageType: home",
+  "literal: |",
+  "  Intro",
+  "  link: /literal",
+  "  # link: /literal-comment",
+  "folded: >",
+  "  link: /folded",
+  "strip: |-",
+  "  link: /strip",
+  "keep: |+",
+  "  link: /keep",
+  "",
+  "indent: |2",
+  "    link: /indent",
+  "foldedStrip: >-",
+  "  link: /folded-strip",
+  "commented: | # trailing comment",
+  "  link: /commented",
+  "tagged: !!str |",
+  "  link: /tagged",
+  "hero:",
+  "  actions:",
+  "    - text: Mapping",
+  "      description: |",
+  "        link: /sequence-mapping",
+  "      link: /guide",
+  "    - |",
+  "      link: /sequence-scalar",
+  "    - { text: Flow, link: /guide }",
+  '    - { "link": "/guide" }',
+  "  link: /guide # control after the scalars",
+  "---",
+  "# Home",
+  "",
+].join("\n");
+
+test("YAML block scalar prose is not rewritten or validated as a link field", () => {
+  const source = BLOCK_SCALAR_FRONTMATTER;
+  const localized = localizeLinks(source, "ko", "en");
+  // Only the real fields change, and the parsed prose is identical.
+  assert.equal(
+    localized,
+    source
+      .replace("      link: /guide\n", "      link: /ko/guide\n")
+      .replace(
+        "{ text: Flow, link: /guide }",
+        "{ text: Flow, link: /ko/guide }",
+      )
+      .replace('{ "link": "/guide" }', '{ "link": "/ko/guide" }')
+      .replace("link: /guide # control", "link: /ko/guide # control"),
+  );
+  const before = yaml.load(source.split("---\n")[1]);
+  const after = yaml.load(localized.split("---\n")[1]);
+  for (const key of [
+    "literal",
+    "folded",
+    "strip",
+    "keep",
+    "indent",
+    "foldedStrip",
+    "commented",
+    "tagged",
+  ])
+    assert.equal(after[key], before[key], key);
+  assert.equal(after.hero.actions[0].description, "link: /sequence-mapping\n");
+  assert.equal(after.hero.actions[1], "link: /sequence-scalar\n");
+  assert.equal(after.hero.actions[0].link, "/ko/guide");
+  assert.equal(after.hero.actions[2].link, "/ko/guide");
+  assert.equal(after.hero.actions[3].link, "/ko/guide");
+  assert.equal(after.hero.link, "/ko/guide");
+  validateTranslation(localized, localized, true);
 });
 
 test("Markdown frontmatter preserves sequence and mapping shapes", () => {
