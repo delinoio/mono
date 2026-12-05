@@ -4,13 +4,16 @@ package guest
 
 import (
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 )
 
 func pauseWriteOperation(t *testing.T) (entered <-chan struct{}, wait func(), release func()) {
@@ -24,13 +27,69 @@ func pauseWriteOperation(t *testing.T) (entered <-chan struct{}, wait func(), re
 	}, release
 }
 
-func sendWriteAsync(h *harness, req *ownsandv1.WriteFileRequest) <-chan *ownsandv1.ErrorDetail {
-	result := make(chan *ownsandv1.ErrorDetail, 1)
+// asyncWriteTimeout bounds how long a test waits for an asynchronous write.
+// It is a fixture backstop, not a product timeout: a healthy write finishes in
+// milliseconds, and a transport error arrives through the result at once.
+const asyncWriteTimeout = 10 * time.Second
+
+// writeResult is the outcome of one asynchronous write.
+type writeResult struct {
+	resp   *ownsandv1.WriteFileResponse
+	detail *ownsandv1.ErrorDetail
+	err    error // Transport error; the write produced no response.
+}
+
+// sendWriteAsync sends req on a new stream from a goroutine. The goroutine
+// reports a transport error through the result and never calls t.Fatal, which
+// would end it before it sends the result.
+func sendWriteAsync(h *harness, req *ownsandv1.WriteFileRequest) <-chan writeResult {
+	result := make(chan writeResult, 1)
 	go func() {
-		_, err := h.write(req)
-		result <- err
+		resp, detail, err := h.tryWrite(req)
+		result <- writeResult{resp: resp, detail: detail, err: err}
 	}()
 	return result
+}
+
+// waitWrite waits for an asynchronous write within asyncWriteTimeout. It fails
+// the test on a transport error or a timeout and returns the application error.
+func waitWrite(t *testing.T, result <-chan writeResult) *ownsandv1.ErrorDetail {
+	t.Helper()
+	select {
+	case r := <-result:
+		if r.err != nil {
+			t.Fatalf("asynchronous write: %v", r.err)
+		}
+		return r.detail
+	case <-time.After(asyncWriteTimeout):
+		t.Fatal("timed out waiting for the asynchronous write")
+		return nil
+	}
+}
+
+func TestSendWriteAsyncReportsStreamError(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, nil)
+	// An unreachable server makes the send or receive fail at the transport.
+	h.client = ownsandv1connect.NewGuestServiceClient(&http.Client{Transport: failingTransport{}}, "http://guest")
+	start := time.Now()
+	select {
+	case r := <-sendWriteAsync(h, &ownsandv1.WriteFileRequest{SandboxId: testSandbox, WriteId: newID(t)}):
+		if r.err == nil || r.resp != nil || r.detail != nil {
+			t.Fatalf("result = %+v, want a transport error only", r)
+		}
+	case <-time.After(asyncWriteTimeout):
+		t.Fatal("a stream error did not end the wait")
+	}
+	if elapsed := time.Since(start); elapsed > asyncWriteTimeout/2 {
+		t.Fatalf("stream error took %v to surface", elapsed)
+	}
+}
+
+type failingTransport struct{}
+
+func (failingTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("injected transport failure")
 }
 
 func TestWriteAdmissionDuringStagingSetup(t *testing.T) { //nolint:paralleltest // Replaces stageLink during a Connect request.
@@ -71,12 +130,12 @@ func TestWriteAdmissionDuringStagingSetup(t *testing.T) { //nolint:paralleltest 
 			if !fail {
 				replay := sendWriteAsync(h, blocked)
 				release()
-				if err := <-replay; err != nil {
+				if err := waitWrite(t, replay); err != nil {
 					t.Fatal(err)
 				}
 			}
 			release()
-			if err := <-first; (err != nil) != fail {
+			if err := waitWrite(t, first); (err != nil) != fail {
 				t.Fatalf("first upload result = %v, expected failure = %v", err, fail)
 			}
 			if got := setups.Load(); got != 1 {
@@ -128,7 +187,7 @@ func TestWriteAdmissionDuringExpiryCleanup(t *testing.T) {
 	}
 	release()
 	waitClosed(t, swept)
-	if err := <-retry; err.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND {
+	if err := waitWrite(t, retry); err.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND {
 		t.Fatalf("retry during expiry = %v", err)
 	}
 	if !exists(t, stage) {

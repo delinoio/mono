@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -132,19 +133,35 @@ func (h *harness) open(ctx context.Context) *stream {
 
 func (s *stream) send(id uint64, payload proto.Message) {
 	s.t.Helper()
-	f := datapath.MustNewFrame(id, testSandbox, payload)
-	if err := s.s.Send(&ownsandv1.ServeRequest{Frame: f}); err != nil {
+	if err := s.trySend(id, payload); err != nil {
 		s.t.Fatal(err)
 	}
 }
 
+// trySend reports a transport error instead of failing the test. A helper that
+// runs outside the test goroutine uses it, because t.Fatal there ends only
+// that goroutine and leaves the test waiting for a result that never arrives.
+func (s *stream) trySend(id uint64, payload proto.Message) error {
+	f := datapath.MustNewFrame(id, testSandbox, payload)
+	return s.s.Send(&ownsandv1.ServeRequest{Frame: f})
+}
+
 func (s *stream) recv() *ownsandv1.DataFrame {
 	s.t.Helper()
+	f, err := s.tryRecv()
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return f
+}
+
+// tryRecv is the non-fatal variant of recv. See trySend.
+func (s *stream) tryRecv() (*ownsandv1.DataFrame, error) {
 	resp, err := s.s.Receive()
 	if err != nil {
-		s.t.Fatalf("receive: %v", err)
+		return nil, fmt.Errorf("receive: %w", err)
 	}
-	return resp.GetFrame()
+	return resp.GetFrame(), nil
 }
 
 func newID(t *testing.T) string {
