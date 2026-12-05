@@ -151,6 +151,12 @@ const LONG_RESOURCE_TITLE = "r".repeat(300);
 const LONG_UPLOAD_TEST_PATH =
   "uploader/internal/integration/storage/retry/scenarios/concurrentmultipartuploadretrytiming_test.go";
 
+/**
+ * A thought line without a break opportunity: the end-to-end suite expands the
+ * seeded thought at 320 px and checks that the token wraps inside the chat.
+ */
+const LONG_THOUGHT_TOKEN = "W".repeat(256);
+
 /** The message of the SandRun session limit (control plane contract). */
 export const SESSION_LIMIT_MESSAGE =
   "You have reached the session limit of this organization. Delete a session or ask an administrator.";
@@ -806,7 +812,9 @@ export function createMockTransport(
       { case: "sessionState", value: { state: AgentActivity.WORKING } },
       {
         case: "agentThoughtChunk",
-        value: text("The test probably races with the retry timer."),
+        value: text(
+          `The test probably races with the retry timer.\n\n${LONG_THOUGHT_TOKEN}`,
+        ),
       },
       {
         case: "plan",
