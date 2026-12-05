@@ -302,6 +302,11 @@ function deploy(
     STUB_DIR: s.dir,
     VPS_ROOT: s.deployRoot,
     VPS_HEALTH_TIMEOUT: "3",
+    // The Docker stub reports every endpoint under the network `delino`, so
+    // pin the script to it. Without this, a VPS_NETWORK exported by the
+    // parent shell would make the endpoint lookups fail. A test can still
+    // override it through `env`.
+    VPS_NETWORK: "delino",
     ...env,
   };
   if (idSource === null) {
