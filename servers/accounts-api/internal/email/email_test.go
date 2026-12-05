@@ -185,6 +185,124 @@ func TestResendUnusableAcknowledgement(t *testing.T) {
 	}
 }
 
+// TestResendAcknowledgementValidation checks that a 2xx body counts as an
+// acknowledgement only when the transport reads it to a clean EOF within the
+// bound and finds exactly one JSON object with a nonblank ID. The SDK decodes
+// only the first JSON value, so each unconfirmed case below would otherwise
+// look like success.
+func TestResendAcknowledgementValidation(t *testing.T) {
+	const providerText = "provider-only-text"
+	for _, tc := range []struct {
+		name string
+		// handler writes the response.
+		handler   http.HandlerFunc
+		confirmed bool
+		// wantKind is the logged error_kind of an unconfirmed send.
+		wantKind string
+	}{
+		{
+			name: "clean acknowledgement",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{"id":"email-1"}`))
+			},
+			confirmed: true,
+		},
+		{
+			name: "clean acknowledgement with trailing whitespace and extra fields",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(" {\"id\":\"email-1\",\"extra\":true}\n\n"))
+			},
+			confirmed: true,
+		},
+		{
+			name: "complete JSON then read error",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Length", "200")
+				_, _ = w.Write([]byte(`{"id":"email-1"}`))
+				w.(http.Flusher).Flush()
+				panic(http.ErrAbortHandler)
+			},
+			wantKind: "network",
+		},
+		{
+			name: "partial JSON",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{"id":"email-1","` + providerText + `":"x`))
+			},
+			wantKind: "provider",
+		},
+		{
+			name: "trailing non-JSON data",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{"id":"email-1"} ` + providerText))
+			},
+			wantKind: "provider",
+		},
+		{
+			name: "second JSON document",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{"id":"email-1"}{"id":"email-2"}`))
+			},
+			wantKind: "provider",
+		},
+		{
+			name: "oversized body",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{"id":"email-1","pad":"` + strings.Repeat("x", 128<<10) + `"}`))
+			},
+			wantKind: "provider",
+		},
+		{
+			name: "not an object",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`["email-1"]`))
+			},
+			wantKind: "provider",
+		},
+		{
+			name: "non-string ID",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{"id":1}`))
+			},
+			wantKind: "provider",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(tc.handler)
+			defer srv.Close()
+			var logs bytes.Buffer
+			sender, err := email.NewResend(email.ResendConfig{
+				APIKey: "k", From: "billing@example.com", BaseURL: srv.URL,
+				Logger: slog.New(slog.NewJSONHandler(&logs, nil)),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = sender.Send(context.Background(), email.Message{
+				Kind: email.KindInvitation, To: "recipient@example.com", Text: "private-body",
+			})
+			log := logs.String()
+			if tc.confirmed {
+				if err != nil || !strings.Contains(log, `"msg":"billing_email_sent"`) {
+					t.Fatalf("Send() = %v, log = %s", err, log)
+				}
+				return
+			}
+			if !errors.Is(err, email.ErrAcceptanceUnknown) || strings.Contains(err.Error(), providerText) {
+				t.Fatalf("Send() error = %v", err)
+			}
+			if !strings.Contains(log, `"msg":"billing_email_failed"`) || !strings.Contains(log, `"error_kind":"`+tc.wantKind+`"`) {
+				t.Fatalf("want billing_email_failed with error_kind %q: %s", tc.wantKind, log)
+			}
+			for _, excluded := range []string{"billing_email_sent", "resend_email_id", providerText, "recipient@example.com", "private-body", "email-1"} {
+				if strings.Contains(log, excluded) {
+					t.Errorf("unexpected %q in log: %s", excluded, log)
+				}
+			}
+		})
+	}
+}
+
 func TestResendIdempotencyConflict(t *testing.T) {
 	const code = "invalid_idempotent_request"
 	for _, tc := range []struct {
