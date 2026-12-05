@@ -5629,6 +5629,26 @@ describe("notification click routing in the router", () => {
     expect(window.history.length).toBe(before + 1);
   });
 
+  test("a tab on the sign-in callback declines and keeps its route and history", async () => {
+    window.history.replaceState(null, "", "/callback?code=abc&state=xyz");
+    render(
+      <RouterProvider>
+        <Probe />
+      </RouterProvider>,
+    );
+    const before = window.history.length;
+    const { port, events } = deliver(CHAT);
+    await tick();
+    expect(events).toEqual([{ ready: false }]);
+    // A late commit must not navigate the callback tab either.
+    port.postMessage({ commit: true });
+    await tick();
+    expect(window.location.pathname).toBe("/callback");
+    expect(window.location.search).toBe("?code=abc&state=xyz");
+    expect(window.history.length).toBe(before);
+    expect(screen.getByTestId("route").textContent).toBe("SIGN_IN_CALLBACK");
+  });
+
   test("a stale tab whose port the worker closed keeps its route and history", async () => {
     window.history.replaceState(null, "", SETTINGS);
     render(

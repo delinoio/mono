@@ -125,6 +125,27 @@ describe("openNotifiedChat", () => {
     expect(silent.calls.focused + refusing.calls.focused).toBe(0);
   });
 
+  it("offers the chat to the next tab when a tab declines, such as one on the sign-in callback", async () => {
+    const declining = fakeClient(`${origin}/callback`, "refuse");
+    const healthy = fakeClient(`${origin}/orgs/o1/settings`, "ready");
+    const { clients, opened } = fakeClients([declining.client, healthy.client]);
+    await openNotifiedChat(clients, origin, chatA, 200);
+    await settle();
+    expect(declining.calls.focused).toBe(0);
+    expect(declining.calls.commits).toBe(0);
+    expect(healthy.calls.commits).toBe(1);
+    expect(opened).toEqual([]);
+  });
+
+  it("opens one window when the only tab declines", async () => {
+    const declining = fakeClient(`${origin}/callback`, "refuse");
+    const { clients, opened } = fakeClients([declining.client]);
+    await openNotifiedChat(clients, origin, chatA, 200);
+    await settle();
+    expect(declining.calls.commits).toBe(0);
+    expect(opened).toEqual([`${origin}${chatA}`]);
+  });
+
   it("does not commit a tab that becomes ready after the worker timed out", async () => {
     const late = fakeClient(`${origin}/orgs/o1/settings`, "hold");
     const healthy = fakeClient(`${origin}/`, "ready");
