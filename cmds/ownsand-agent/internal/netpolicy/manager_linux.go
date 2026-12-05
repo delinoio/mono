@@ -199,7 +199,14 @@ const errNoSuchInterface = "no such network interface"
 // unknown lookup failure counts as "may exist", so that the caller keeps the
 // reservation.
 func tapDeviceExists(tap string) bool {
-	_, err := net.InterfaceByName(tap)
+	return tapDeviceExistsWith(net.InterfaceByName, tap)
+}
+
+// tapDeviceExistsWith is tapDeviceExists with an injectable interface lookup,
+// so that the absent, present and unknown-failure outcomes are testable
+// without depending on the interfaces of the host.
+func tapDeviceExistsWith(lookup func(string) (*net.Interface, error), tap string) bool {
+	_, err := lookup(tap)
 	return err == nil || !strings.Contains(err.Error(), errNoSuchInterface)
 }
 
