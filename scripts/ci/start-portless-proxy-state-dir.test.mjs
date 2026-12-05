@@ -628,10 +628,9 @@ test(
   },
 );
 
-test("root dev keeps the pinned startup path for unrelated listeners and overrides", async (t) => {
+test("root dev keeps the pinned startup path for unrelated listeners and default-state overrides", async (t) => {
   for (const [name, config] of [
     ["unrelated listener", { probe: "unrelated" }],
-    ["state override", { stateDir: "override", probe: "portless" }],
     ["plain HTTP", { mode: { PORTLESS_HTTPS: "0" }, probe: "portless" }],
     [
       "unprivileged HTTP",
@@ -649,6 +648,259 @@ test("root dev keeps the pinned startup path for unrelated listeners and overrid
       ]);
     });
   }
+});
+
+// A custom state directory without PORTLESS_PORT: Portless 0.18.1 checks the
+// recorded `proxy.port` (1355 without a record) and then the mode default
+// (443, or 80 for plain HTTP). These tests cover that order with fake probes.
+const customStateModes = [
+  { name: "default HTTPS", mode: {}, modePort: 443 },
+  { name: "PORTLESS_HTTPS=0", mode: { PORTLESS_HTTPS: "0" }, modePort: 80 },
+  {
+    name: "PORTLESS_UNPRIVILEGED=1",
+    mode: { PORTLESS_UNPRIVILEGED: "1" },
+    modePort: 80,
+  },
+];
+
+// Records a live proxy process in the state directory, as Portless does.
+function recordLiveProxy(t, stateDir, port, startOverride) {
+  const pid = process.platform === "linux" ? startLiveProcess(t) : stubProxyPid;
+  const start = fixtureStartTime(pid);
+  writeProxyPid(stateDir, pid);
+  writeFileSync(join(stateDir, "proxy.port"), String(port), { mode: 0o600 });
+  writeFileSync(join(stateDir, "proxy.start"), startOverride ?? start, {
+    mode: 0o600,
+  });
+  return { pid, start };
+}
+
+function assertCustomStateRejection(result, { port, stateDir }) {
+  assert.equal(result.status, 1, result.stderr);
+  // Neither the proxy command nor a Turbo task runs.
+  assert.deepEqual(result.calls, []);
+  const error = JSON.parse(result.stderr);
+  assert.equal(error.event, "portless_proxy_state_mismatch");
+  assert.equal(error.port, port);
+  assert.equal(error.expectedStateDir, stateDir);
+  return error;
+}
+
+test(
+  "root dev rejects a Portless proxy that the custom state does not record",
+  { skip: psSkip },
+  async (t) => {
+    for (const { name, mode, modePort } of customStateModes) {
+      for (const record of ["no state", "other port", "stale start time"]) {
+        await t.test(`${name}, ${record}`, (t) => {
+          const { dir } = fixture(t);
+          const stateDir = join(dir, "state");
+          let pid = null;
+          if (record === "no state") {
+            mkdirSync(stateDir, { mode: 0o700 });
+          } else {
+            ({ pid } = recordLiveProxy(
+              t,
+              stateDir,
+              record === "other port" ? 15443 : modePort,
+              record === "stale start time" ? "stale" : undefined,
+            ));
+          }
+          const before =
+            pid === null
+              ? null
+              : readFileSync(join(stateDir, "proxy.pid"), "utf8");
+          const result = run(dir, {
+            script: launcher,
+            stateDir,
+            mode,
+            probe: { [modePort]: "portless" },
+            psOptions: pid === null ? undefined : { pid },
+          });
+          const error = assertCustomStateRejection(result, {
+            port: modePort,
+            stateDir,
+          });
+          assert.match(error.reason, /does not match the state directory/);
+          // The listener and its recorded state stay untouched.
+          if (pid !== null) {
+            assert.equal(
+              readFileSync(join(stateDir, "proxy.pid"), "utf8"),
+              before,
+            );
+            assert.doesNotThrow(() => process.kill(pid, 0));
+          }
+        });
+      }
+    }
+  },
+);
+
+test(
+  "root dev reuses a Portless proxy that the custom state records",
+  { skip: psSkip },
+  async (t) => {
+    for (const { name, mode, modePort } of customStateModes) {
+      await t.test(name, (t) => {
+        const { dir, appDir, siblingDir } = fixture(t);
+        const stateDir = join(dir, "state");
+        const { pid, start } = recordLiveProxy(t, stateDir, modePort);
+        const result = run(dir, {
+          script: launcher,
+          stateDir,
+          mode,
+          probe: { [modePort]: "portless" },
+          psOptions: { pid, startTime: start },
+        });
+        assert.equal(result.status, 0, result.stderr);
+        assert.doesNotMatch(result.stderr, /portless_proxy_state_mismatch/);
+        assert.deepEqual(result.calls, [
+          ...startOnly(appDir, stateDir),
+          ...appCalls(appDir, siblingDir, stateDir),
+        ]);
+      });
+    }
+  },
+);
+
+test("root dev starts the proxy when the custom-state ports are free", async (t) => {
+  for (const { name, mode } of customStateModes) {
+    await t.test(name, (t) => {
+      const { dir, appDir, siblingDir } = fixture(t);
+      const stateDir = join(dir, "state");
+      const result = run(dir, { script: launcher, stateDir, mode });
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(result.calls, [
+        ...startOnly(appDir, stateDir),
+        ...appCalls(appDir, siblingDir, stateDir),
+      ]);
+    });
+  }
+});
+
+test(
+  "root dev ignores an unrelated listener on the unused mode default of a verified custom state",
+  { skip: psSkip },
+  async (t) => {
+    for (const { name, mode, modePort } of customStateModes) {
+      for (const listener of ["unrelated", "silent", "portless"]) {
+        await t.test(
+          `${name}, ${listener} listener on port ${modePort}`,
+          (t) => {
+            const { dir, appDir, siblingDir } = fixture(t);
+            const stateDir = join(dir, "state");
+            const { pid, start } = recordLiveProxy(t, stateDir, 15443);
+            const result = run(dir, {
+              script: launcher,
+              stateDir,
+              mode,
+              probe: {
+                15443: "portless",
+                [modePort]: listener,
+                1355: "unrelated",
+              },
+              psOptions: { pid, startTime: start },
+            });
+            assert.equal(result.status, 0, result.stderr);
+            assert.doesNotMatch(result.stderr, /portless_proxy_state_mismatch/);
+            assert.deepEqual(result.calls, [
+              ...startOnly(appDir, stateDir),
+              ...appCalls(appDir, siblingDir, stateDir),
+            ]);
+          },
+        );
+      }
+    }
+  },
+);
+
+test("root dev rejects an unrelated listener on the discovery port of fresh custom state", async (t) => {
+  for (const [listener, reason] of [
+    ["unrelated", /does not answer as Portless/],
+    ["silent", /does not answer as Portless/],
+    ["portless", /does not match the state directory/],
+  ]) {
+    await t.test(`${listener} listener on port 1355`, (t) => {
+      const { dir } = fixture(t);
+      const stateDir = join(dir, "state");
+      // The mode default is free: only Portless discovery reaches port 1355.
+      const result = run(dir, {
+        script: launcher,
+        stateDir,
+        probe: { 443: "refused", 1355: listener },
+      });
+      const error = assertCustomStateRejection(result, {
+        port: 1355,
+        stateDir,
+      });
+      assert.match(error.reason, reason);
+    });
+  }
+});
+
+test("root dev rejects an unrelated listener on a stale recorded port", async (t) => {
+  for (const listener of ["unrelated", "portless"]) {
+    await t.test(`${listener} listener on the recorded port`, (t) => {
+      const { dir } = fixture(t);
+      const stateDir = join(dir, "state");
+      mkdirSync(stateDir, { mode: 0o700 });
+      writeFileSync(join(stateDir, "proxy.port"), "15443", { mode: 0o600 });
+      writeFileSync(join(stateDir, "proxy.pid"), "999999", { mode: 0o600 });
+      const result = run(dir, {
+        script: launcher,
+        stateDir,
+        probe: { 15443: listener },
+      });
+      assertCustomStateRejection(result, { port: 15443, stateDir });
+      assert.equal(readFileSync(join(stateDir, "proxy.port"), "utf8"), "15443");
+    });
+  }
+});
+
+test("root dev falls back to the mode default for stale custom state", async (t) => {
+  await t.test("free mode default", (t) => {
+    const { dir, appDir, siblingDir } = fixture(t);
+    const stateDir = join(dir, "state");
+    mkdirSync(stateDir, { mode: 0o700 });
+    writeFileSync(join(stateDir, "proxy.port"), "15443", { mode: 0o600 });
+    writeFileSync(join(stateDir, "proxy.start"), "stale", { mode: 0o600 });
+    const result = run(dir, { script: launcher, stateDir });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.calls, [
+      ...startOnly(appDir, stateDir),
+      ...appCalls(appDir, siblingDir, stateDir),
+    ]);
+  });
+  await t.test("unrelated mode default", (t) => {
+    const { dir } = fixture(t);
+    const stateDir = join(dir, "state");
+    mkdirSync(stateDir, { mode: 0o700 });
+    writeFileSync(join(stateDir, "proxy.port"), "15443", { mode: 0o600 });
+    const result = run(dir, {
+      script: launcher,
+      stateDir,
+      probe: { 443: "unrelated" },
+    });
+    assertCustomStateRejection(result, { port: 443, stateDir });
+  });
+});
+
+test("root dev keeps the requested port check with a custom state", (t) => {
+  const { dir, appDir, siblingDir } = fixture(t);
+  const stateDir = join(dir, "state");
+  // The requested port is free, so the unrelated mode default and 1355 are not
+  // part of the decision.
+  const result = run(dir, {
+    script: launcher,
+    stateDir,
+    mode: { PORTLESS_PORT: "15443" },
+    probe: { 443: "unrelated", 1355: "unrelated" },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.calls, [
+    { args: ["proxy", "start", "--port", "15443"], cwd: appDir, stateDir },
+    ...appCalls(appDir, siblingDir, stateDir),
+  ]);
 });
 
 test("root dev rejects an unrelated listener on the effective port", async (t) => {
