@@ -20,6 +20,7 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+	"unicode/utf8"
 
 	"connectrpc.com/connect"
 	"golang.org/x/text/unicode/norm"
@@ -59,9 +60,14 @@ type manifestEntry struct {
 }
 
 // parseManifest returns the manifest in b, or an empty manifest when b is
-// not a valid manifest: an unreadable manifest counts as empty.
+// not a valid manifest: an unreadable manifest counts as empty. A manifest
+// that is not valid UTF-8 is unreadable, because json.Unmarshal would
+// silently replace each invalid byte with U+FFFD and so alias distinct paths.
 func parseManifest(b []byte) manifest {
 	var m manifest
+	if !utf8.Valid(b) {
+		return manifest{Version: manifestVersion, Files: map[string]manifestEntry{}}
+	}
 	if err := json.Unmarshal(b, &m); err != nil || m.Version != manifestVersion || m.Files == nil {
 		return manifest{Version: manifestVersion, Files: map[string]manifestEntry{}}
 	}

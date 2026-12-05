@@ -1343,6 +1343,40 @@ test("a bare URL that fills its line keeps its trailing query and fragment chara
   );
 });
 
+test("a standalone URL with Unicode punctuation is compared whole", () => {
+  const rejected = (source, target, markdown = false) =>
+    assert.throws(
+      () => validateTranslation(source, target, markdown),
+      /Translation changed protected bare URLs\./u,
+    );
+  const page = (description, body = "Body") =>
+    `---\ndescription: "${description}"\n---\n\n${body}\n`;
+  const url = "https://example.test/案内。初回?tab=first";
+  for (const changed of [
+    "https://example.test/案内。再訪?tab=first",
+    "https://example.test/案内。初回?tab=second",
+    "https://example.test/案内",
+  ]) {
+    // Catalog value, Markdown line and frontmatter field.
+    rejected(url, changed);
+    rejected(`  ${url}  `, changed);
+    rejected(`Intro\n\n${url}\n`, `Intro\n\n${changed}\n`, true);
+    rejected(page(url), page(changed), true);
+  }
+  validateTranslation(url, url);
+  validateTranslation(`Intro\n\n${url}\n`, `Introduction\n\n${url}\n`, true);
+  validateTranslation(page(url), page(url), true);
+  // A URL followed by prose punctuation or text keeps the prose behavior.
+  validateTranslation(
+    "See https://example.test/a。 now",
+    "Voir https://example.test/a。",
+  );
+  rejected(
+    "See https://example.test/a。 now",
+    "Voir https://example.test/b。 now",
+  );
+});
+
 test("generation and offline check apply the same protected link rules", async (t) => {
   const { root } = await project(t);
   const sourcePage = join(root, "docs/en/guide.md");
@@ -2171,6 +2205,81 @@ test("a backtick in an inline HTML tag never pairs with a code span delimiter", 
     () => validateTranslation(mixed, mixed.replace("/shared", "/other"), true),
     /protected links/u,
   );
+});
+
+test("a backtick in an autolink destination never pairs with a code span delimiter", () => {
+  // The autolink destination holds a raw backtick that is part of the link, so
+  // the code span after it stays protected: changing its code or the
+  // destination fails and translating prose passes.
+  const source = "<https://example.com/`x> Use `flag` here.";
+  validateTranslation(source, source.replace("Use", "Utilisez"), true);
+  validateTranslation(source, source.replace("here", "ici"), true);
+  assert.throws(
+    () =>
+      validateTranslation(source, source.replace("`flag`", "`other`"), true),
+    /protected code spans/u,
+  );
+  assert.throws(
+    () =>
+      validateTranslation(
+        source,
+        source.replace("example.com", "example.org"),
+        true,
+      ),
+    /protected links/u,
+  );
+  // A backtick in an email or other URI autolink is skipped the same way.
+  for (const autolink of ["<a`b@example.com>", "<mailto:a`b@example.com>"]) {
+    const paragraph = `${autolink} Use \`flag\` here.`;
+    validateTranslation(paragraph, paragraph.replace("Use", "Utilisez"), true);
+    assert.throws(
+      () =>
+        validateTranslation(
+          paragraph,
+          paragraph.replace("`flag`", "`other`"),
+          true,
+        ),
+      /protected code spans/u,
+      autolink,
+    );
+  }
+  // Control: an encoded backtick is not a delimiter either way.
+  const encoded = "<https://example.com/%60x> Use `flag` here.";
+  validateTranslation(encoded, encoded.replace("Use", "Utilisez"), true);
+  assert.throws(
+    () =>
+      validateTranslation(encoded, encoded.replace("`flag`", "`other`"), true),
+    /protected code spans/u,
+  );
+  // Angle-bracket text that is not an autolink (a space) is prose, so its
+  // backtick still pairs with the next delimiter.
+  const notAutolink = "<https://example.com/ `x> Use `flag` here.";
+  assert.throws(
+    () =>
+      validateTranslation(
+        notAutolink,
+        notAutolink.replace("Use", "Utilisez"),
+        true,
+      ),
+    /protected code spans/u,
+  );
+  // A span that opens before the autolink keeps its precedence, so the
+  // autolink-like text inside it is code.
+  const spanFirst = "Use `<https://example.com/` and `x`.";
+  assert.throws(
+    () => validateTranslation(spanFirst, spanFirst.replace("`x`", "`y`"), true),
+    /protected code spans/u,
+  );
+  assert.throws(
+    () =>
+      validateTranslation(
+        spanFirst,
+        spanFirst.replace("example.com", "example.org"),
+        true,
+      ),
+    /protected code spans/u,
+  );
+  validateTranslation(spanFirst, spanFirst.replace("Use", "Utilisez"), true);
 });
 
 // Every block scalar style holds a `link:` line as prose; the real link fields

@@ -15,6 +15,7 @@ import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import yaml from "js-yaml";
 import {
+  ANGLE_AUTOLINK,
   LINK_WHITESPACE,
   definitionPrefixAt,
   readReferenceDefinition,
@@ -177,22 +178,6 @@ function scanReferenceDefinitions(
   }
   return definitions;
 }
-
-// CommonMark angle-bracket autolinks. A URI autolink is a scheme of 2 to 32
-// characters (a letter, then letters, digits, `+`, `.` or `-`), a colon and
-// any characters except whitespace, control characters, `<` and `>`. An email
-// autolink is the HTML5 email address grammar. The scanner treats both forms
-// as one protected destination whatever the scheme, so a translation cannot
-// change, drop or duplicate an address or a `mailto:` or other URI target.
-const ANGLE_AUTOLINK = new RegExp(
-  "<(?:" +
-    "[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\\s\\x00-\\x1f<>]*" +
-    "|[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9]" +
-    "(?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?" +
-    "(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*" +
-    ")>",
-  "u",
-);
 
 // Walks the inline syntax once and returns every link node in document order.
 // Both the protected-link comparison and the route localizer use it, so they
@@ -598,8 +583,18 @@ function fillsLine(text, start, end) {
   return !before.trim() && !after.trim();
 }
 
-function bareUrls(text) {
+function bareUrls(source) {
   const urls = [];
+  // A line that is one whitespace-free URL is compared whole, so Unicode
+  // punctuation such as `。` inside its path or query cannot end the URL early
+  // and hide a changed remainder. The candidate scan below sees these lines blanked.
+  const text = source.replace(
+    /^[^\S\n]*(https?:\/\/\S+)[^\S\n]*$/gmu,
+    (line, url) => {
+      if (!url.endsWith("://")) urls.push(url);
+      return " ".repeat(line.length);
+    },
+  );
   const candidates =
     /(?<![\w])https?:\/\/[^\s\x00-\x1f<>"`“”‘’«»「」『』（）。，、！？；：…]+/giu;
   for (const match of text.matchAll(candidates)) {
