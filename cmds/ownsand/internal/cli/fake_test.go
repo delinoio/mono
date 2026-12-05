@@ -93,13 +93,18 @@ type fakeServer struct {
 	// the relay RPCs, as billing enforcement returns it.
 	reject error
 	// relayArrived receives "exec" when a relay Exec request arrives and
-	// "authorize" when AuthorizeRelay is held, so that a test cancels a
-	// command at a known point. The sends never block.
+	// "write-final" when the relay holds back the reply of a final WriteFile
+	// request, so that a test cancels a command at a known point. The sends
+	// never block.
 	relayArrived chan string
 	// authorizeHold, when set before a command, makes AuthorizeRelay report
 	// "authorize" on relayArrived and then wait until the request ends, so the
 	// command stays in data path routing and sends no relay request.
 	authorizeHold bool
+	// holdFinalReplyPath, when set before a command, makes the relay WriteFile
+	// fake apply the final chunk for that path and then hold the reply until
+	// the request ends, as a relay does when the acknowledgement is lost.
+	holdFinalReplyPath string
 }
 
 func newFakeServer(t testing.TB) *fakeServer {
@@ -501,7 +506,28 @@ type fakeRelayWrite struct {
 	finishDigest [sha256.Size]byte
 }
 
-func (h *fakeRelay) WriteFile(_ context.Context, r *connect.Request[ownsandv1.WriteFileRequest]) (*connect.Response[ownsandv1.WriteFileResponse], error) {
+func (h *fakeRelay) WriteFile(ctx context.Context, r *connect.Request[ownsandv1.WriteFileRequest]) (*connect.Response[ownsandv1.WriteFileResponse], error) {
+	resp, err := h.writeFile(r)
+	if err == nil && resp.Msg.GetFinished() && h.holdsFinalReply(r.Msg.GetWriteId()) {
+		// The final chunk is applied and the file is published; the reply
+		// stays back until the client ends the request.
+		h.f.signalRelay("write-final")
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return resp, err
+}
+
+// holdsFinalReply reports whether the test asked to hold the reply of the
+// final request of the write with this ID.
+func (h *fakeRelay) holdsFinalReply(writeID string) bool {
+	h.f.mu.Lock()
+	defer h.f.mu.Unlock()
+	write := h.f.fileWrites[writeID]
+	return write != nil && h.f.holdFinalReplyPath != "" && write.path == h.f.holdFinalReplyPath
+}
+
+func (h *fakeRelay) writeFile(r *connect.Request[ownsandv1.WriteFileRequest]) (*connect.Response[ownsandv1.WriteFileResponse], error) {
 	h.f.mu.Lock()
 	defer h.f.mu.Unlock()
 	h.f.writes++

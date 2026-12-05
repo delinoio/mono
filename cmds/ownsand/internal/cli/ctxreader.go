@@ -5,6 +5,7 @@ package cli
 import (
 	"context"
 	"io"
+	"sync/atomic"
 )
 
 // ctxReader is an io.Reader whose Read returns when ctx is done, even while
@@ -59,3 +60,23 @@ func (c *ctxReader) Read(p []byte) (int, error) {
 		return 0, c.ctx.Err()
 	}
 }
+
+// eofReader wraps a reader and records whether it returned io.EOF. The SDK
+// can send the final chunk of an upload only after the source reports the
+// end, so an interrupt that arrives after EOF cannot rule out that the guest
+// has already published the file.
+type eofReader struct {
+	r   io.Reader
+	eof atomic.Bool
+}
+
+func (e *eofReader) Read(p []byte) (int, error) {
+	n, err := e.r.Read(p)
+	if err == io.EOF {
+		e.eof.Store(true)
+	}
+	return n, err
+}
+
+// sawEOF reports whether a Read has returned io.EOF.
+func (e *eofReader) sawEOF() bool { return e.eof.Load() }

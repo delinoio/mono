@@ -990,12 +990,19 @@ func (a *app) fileWrite(ctx context.Context, name string, args []string) error {
 			return err
 		}
 	}
-	n, err := s.WriteFile(ctx, rest[1], r, ownsand.WriteOptions{Mode: uint32(m)})
+	// Once the source reader returned io.EOF, the SDK may already have sent
+	// the final chunk, which the guest publishes before it acknowledges. An
+	// interrupt after that point cannot rule out a completed write.
+	eof := &eofReader{r: r}
+	n, err := s.WriteFile(ctx, rest[1], eof, ownsand.WriteOptions{Mode: uint32(m)})
 	if err != nil {
 		if validate.IsValidationError(err) {
 			return usageErr("%v", err)
 		}
 		if ctx.Err() != nil {
+			if eof.sawEOF() {
+				return &exitError{code: ExitInterrupted, msg: "interrupted; the write may have been completed in the sandbox: check the file before retrying"}
+			}
 			return &exitError{code: ExitInterrupted, msg: "interrupted; the write was not finished"}
 		}
 		return err
