@@ -4,11 +4,15 @@ package logtojwt
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"time"
@@ -29,6 +33,85 @@ var (
 	errUnknownKeyID = errors.New("unknown key id")
 	errJWKSTooLarge = errors.New("jwks response too large")
 )
+
+// fetchErrorKind is the stable classification that the JWKS fetch failure
+// record logs instead of the error text. Request errors carry the configured
+// key set URL, including any query values, and file errors carry the path, so
+// the record never contains the error text.
+type fetchErrorKind string
+
+const (
+	fetchErrorTimeout  fetchErrorKind = "timeout"
+	fetchErrorCanceled fetchErrorKind = "canceled"
+	fetchErrorDial     fetchErrorKind = "dial"
+	fetchErrorTLS      fetchErrorKind = "tls"
+	fetchErrorStatus   fetchErrorKind = "status"
+	fetchErrorRead     fetchErrorKind = "read"
+	fetchErrorRequest  fetchErrorKind = "request"
+	fetchErrorTooLarge fetchErrorKind = "too_large"
+	fetchErrorFile     fetchErrorKind = "file"
+	fetchErrorOther    fetchErrorKind = "other"
+)
+
+// jwksStatusError reports an HTTP response status other than 200.
+type jwksStatusError struct{ Status int }
+
+func (e *jwksStatusError) Error() string { return fmt.Sprintf("jwks status %d", e.Status) }
+
+// stageError marks the fetch stage that failed without changing the error
+// text or the error chain that callers inspect.
+type stageError struct {
+	kind fetchErrorKind
+	err  error
+}
+
+func (e *stageError) Error() string { return e.err.Error() }
+func (e *stageError) Unwrap() error { return e.err }
+
+// classifyFetchError returns the classification and the HTTP status, which
+// is zero when the failure has no status.
+func classifyFetchError(err error) (fetchErrorKind, int) {
+	var statusErr *jwksStatusError
+	if errors.As(err, &statusErr) {
+		return fetchErrorStatus, statusErr.Status
+	}
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return fetchErrorTimeout, 0
+	case errors.Is(err, context.Canceled):
+		return fetchErrorCanceled, 0
+	case errors.Is(err, errJWKSTooLarge):
+		return fetchErrorTooLarge, 0
+	}
+	var (
+		pathErr    *fs.PathError
+		dnsErr     *net.DNSError
+		opErr      *net.OpError
+		netErr     net.Error
+		verifyErr  *tls.CertificateVerificationError
+		unknownCA  x509.UnknownAuthorityError
+		hostErr    x509.HostnameError
+		invalidErr x509.CertificateInvalidError
+		recordErr  tls.RecordHeaderError
+		stageErr   *stageError
+	)
+	switch {
+	case errors.As(err, &pathErr):
+		return fetchErrorFile, 0
+	case errors.As(err, &verifyErr), errors.As(err, &unknownCA), errors.As(err, &hostErr),
+		errors.As(err, &invalidErr), errors.As(err, &recordErr):
+		return fetchErrorTLS, 0
+	case errors.As(err, &netErr) && netErr.Timeout():
+		return fetchErrorTimeout, 0
+	case errors.As(err, &dnsErr):
+		return fetchErrorDial, 0
+	case errors.As(err, &opErr) && opErr.Op == "dial":
+		return fetchErrorDial, 0
+	case errors.As(err, &stageErr):
+		return stageErr.kind, 0
+	}
+	return fetchErrorOther, 0
+}
 
 // key returns cached keys immediately. Callers with an uncached key can stop
 // waiting for the shared fetch when their own context ends.
@@ -121,7 +204,14 @@ func (v *Validator) load(ctx context.Context) (jose.JSONWebKeySet, error) {
 		body, err = v.fetch(ctx)
 	}
 	if err != nil {
-		v.cfg.Logger.Warn("logto_jwks_fetch_failed", slog.Any("error", err))
+		// Log only the classification and the HTTP status. The error text can
+		// contain the configured URL with its query values or the file path.
+		kind, status := classifyFetchError(err)
+		attrs := []any{slog.String("kind", string(kind))}
+		if status != 0 {
+			attrs = append(attrs, slog.Int("status", status))
+		}
+		v.cfg.Logger.Warn("logto_jwks_fetch_failed", attrs...)
 		return jose.JSONWebKeySet{}, err
 	}
 
@@ -148,7 +238,7 @@ func (v *Validator) fetch(ctx context.Context) ([]byte, error) {
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, v.cfg.JWKSURL, nil)
 	if err != nil {
-		return nil, err
+		return nil, &stageError{kind: fetchErrorRequest, err: err}
 	}
 	resp, err := v.cfg.Client.Do(req)
 	if err != nil {
@@ -156,13 +246,13 @@ func (v *Validator) fetch(ctx context.Context) ([]byte, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("jwks status %d", resp.StatusCode)
+		return nil, &jwksStatusError{Status: resp.StatusCode}
 	}
 	// Read one byte past the cap so an oversized body fails instead of being
 	// silently truncated into a document that can still parse.
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxJWKSBytes+1))
 	if err != nil {
-		return nil, err
+		return nil, &stageError{kind: fetchErrorRead, err: err}
 	}
 	if len(body) > maxJWKSBytes {
 		return nil, errJWKSTooLarge
