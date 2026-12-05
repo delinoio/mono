@@ -947,12 +947,57 @@ func TestConnRejectsEnvelopesMixingMethodAndOutcome(t *testing.T) {
 	})
 }
 
-// blockingMalformedHandler holds HandleMalformed until release is closed.
+// blockingMalformedHandler holds HandleMalformed until Release is called.
 type blockingMalformedHandler struct {
 	recordingHandler
-	started chan struct{}
-	release chan struct{}
-	once    sync.Once
+	started     chan struct{}
+	release     chan struct{}
+	once        sync.Once
+	releaseOnce sync.Once
+}
+
+func newBlockingMalformedHandler() *blockingMalformedHandler {
+	return &blockingMalformedHandler{started: make(chan struct{}), release: make(chan struct{})}
+}
+
+// Release unblocks HandleMalformed. It is idempotent, so a test can release
+// on its success path and again from a deferred call that also covers early
+// failures.
+func (h *blockingMalformedHandler) Release() {
+	h.releaseOnce.Do(func() { close(h.release) })
+}
+
+// waitStarted waits a bounded time until HandleMalformed has been entered.
+func (h *blockingMalformedHandler) waitStarted(t *testing.T) {
+	t.Helper()
+	select {
+	case <-h.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("malformed reply was not reported")
+	}
+}
+
+// writeReply writes data to the pipe writer in a goroutine. io.Pipe has no
+// write deadline and blocks until the reader consumes the data, so a reader
+// that stops reading would otherwise hang the test. On timeout the pipe is
+// closed, which also releases the pending write, and the test fails.
+func writeReply(t *testing.T, w *io.PipeWriter, data string) {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() {
+		_, err := w.Write([]byte(data))
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		w.Close()
+		<-done
+		t.Fatal("timed out writing the reply to the connection")
+	}
 }
 
 func (h *blockingMalformedHandler) HandleMalformed(err error) {
@@ -997,9 +1042,12 @@ func TestCallReleasedWhenClosureOverlapsMalformedReplyReport(t *testing.T) {
 			reader, agentOut := io.Pipe()
 			defer reader.Close()
 			defer agentOut.Close()
-			handler := &blockingMalformedHandler{started: make(chan struct{}), release: make(chan struct{})}
+			handler := newBlockingMalformedHandler()
 			conn := NewConn(reader, &failSecondWrite{}, handler)
 			defer conn.Close()
+			// Registered last so it runs first: a failing assertion must not
+			// leave the reader goroutine blocked in the callback.
+			defer handler.Release()
 
 			returned := make(chan error, 1)
 			go func() { returned <- conn.Call(t.Context(), "session/prompt", nil, nil) }()
@@ -1007,14 +1055,8 @@ func TestCallReleasedWhenClosureOverlapsMalformedReplyReport(t *testing.T) {
 			// reader reports it to the blocked handler after removing the call
 			// from the pending set.
 			waitForPending(t, conn, "1")
-			if _, err := agentOut.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{},"error":{"code":1,"message":"x"}}` + "\n")); err != nil {
-				t.Fatal(err)
-			}
-			select {
-			case <-handler.started:
-			case <-time.After(5 * time.Second):
-				t.Fatal("malformed reply was not reported")
-			}
+			writeReply(t, agentOut, `{"jsonrpc":"2.0","id":1,"result":{},"error":{"code":1,"message":"x"}}`+"\n")
+			handler.waitStarted(t)
 			tc.close(t, conn)
 			select {
 			case err := <-returned:
@@ -1024,7 +1066,7 @@ func TestCallReleasedWhenClosureOverlapsMalformedReplyReport(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("Call still waits for the malformed-reply callback after closure")
 			}
-			close(handler.release)
+			handler.Release()
 			agentOut.Close()
 			select {
 			case <-conn.Drained():
@@ -1061,22 +1103,23 @@ func TestCallKeepsMalformedReplyErrorWithoutClosure(t *testing.T) {
 	reader, agentOut := io.Pipe()
 	defer reader.Close()
 	defer agentOut.Close()
-	handler := &blockingMalformedHandler{started: make(chan struct{}), release: make(chan struct{})}
+	handler := newBlockingMalformedHandler()
 	conn := NewConn(reader, io.Discard, handler)
 	defer conn.Close()
+	// Registered last so it runs first: a failing assertion must not leave the
+	// reader goroutine blocked in the callback.
+	defer handler.Release()
 	returned := make(chan error, 1)
 	go func() { returned <- conn.Call(t.Context(), "session/prompt", nil, nil) }()
 	waitForPending(t, conn, "1")
-	if _, err := agentOut.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{},"error":{"code":1,"message":"x"}}` + "\n")); err != nil {
-		t.Fatal(err)
-	}
-	<-handler.started
+	writeReply(t, agentOut, `{"jsonrpc":"2.0","id":1,"result":{},"error":{"code":1,"message":"x"}}`+"\n")
+	handler.waitStarted(t)
 	select {
 	case err := <-returned:
 		t.Fatalf("Call() returned %v before the callback finished", err)
 	case <-time.After(50 * time.Millisecond):
 	}
-	close(handler.release)
+	handler.Release()
 	select {
 	case err := <-returned:
 		if err == nil || !strings.Contains(err.Error(), "both result and error") {

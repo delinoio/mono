@@ -126,11 +126,7 @@ type Process interface {
 // ExecProcess starts name with args as a child process in its own process
 // group.
 func ExecProcess(name string, args []string, dir string, env []string, stderr io.Writer) (Process, error) {
-	cmd := exec.Command(name, args...)
-	cmd.Dir = dir
-	cmd.Env = env
-	cmd.Stderr = stderr
-	procgroup.Set(cmd)
+	cmd := newCommand(name, args, dir, env, stderr)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -160,6 +156,25 @@ func ExecProcess(name string, args []string, dir string, env []string, stderr io
 		stdin:       stdin,
 		stdout:      stdout,
 	}, nil
+}
+
+// newCommand builds the command of the adapter process, with its own process
+// group.
+func newCommand(name string, args []string, dir string, env []string, stderr io.Writer) *exec.Cmd {
+	cmd := exec.Command(name, args...)
+	cmd.Dir = dir
+	cmd.Env = env
+	// A nil writer and io.Discard both drop the stderr. Only a nil
+	// Cmd.Stderr lets Go connect the child to the null device. Any other
+	// writer, io.Discard included, makes Go copy the stderr through a pipe,
+	// and Cmd.Wait then waits up to waitDelay for that copy when a child of
+	// the adapter keeps the pipe open. The exit notification of the adapter
+	// must not wait for a copy that nobody reads.
+	if stderr != nil && stderr != io.Discard {
+		cmd.Stderr = stderr
+	}
+	procgroup.Set(cmd)
+	return cmd
 }
 
 // execHandle adds the standard streams to the lifecycle of the child.

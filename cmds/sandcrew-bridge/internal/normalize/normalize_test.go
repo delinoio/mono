@@ -155,6 +155,41 @@ func TestResourceLinkRequiresURIAndName(t *testing.T) {
 	}
 }
 
+func TestToolCallTerminalRequiresTerminalID(t *testing.T) {
+	t.Parallel()
+	for _, terminal := range []string{
+		`{"type":"terminal"}`,
+		`{"type":"terminal","terminalId":null}`,
+		`{"type":"terminal","terminalId":42}`,
+		`{"type":"terminal","terminalId":{}}`,
+	} {
+		for _, variant := range []string{"tool_call", "tool_call_update"} {
+			for name, content := range map[string]string{
+				"alone":  `[` + terminal + `]`,
+				"after":  `[{"type":"terminal","terminalId":"term-1"},` + terminal + `]`,
+				"before": `[` + terminal + `,{"type":"terminal","terminalId":"term-1"}]`,
+			} {
+				update := `{"sessionUpdate":"` + variant + `","toolCallId":"t1","content":` + content + `}`
+				if got, err := SessionUpdate(json.RawMessage(update)); err == nil {
+					t.Fatalf("SessionUpdate(%s) %s = %v, want error", update, name, got)
+				}
+			}
+		}
+	}
+
+	// An empty terminalId string is well-formed, and an unknown content type
+	// that carries a null terminalId keeps its JSON.
+	update, err := SessionUpdate(json.RawMessage(`{"sessionUpdate":"tool_call","toolCallId":"t1","content":[{"type":"terminal","terminalId":""},{"type":"terminal","terminalId":"term-2"},{"type":"future","terminalId":null}]}`))
+	if err != nil {
+		t.Fatalf("SessionUpdate(valid terminals): %v", err)
+	}
+	content := update.Event.GetToolCall().GetContent()
+	if len(content) != 3 || content[0].GetTerminal() == nil || content[0].GetTerminal().GetTerminalId() != "" ||
+		content[1].GetTerminal().GetTerminalId() != "term-2" || content[2].GetBlock().GetUnsupported() != `{"type":"future","terminalId":null}` {
+		t.Fatalf("content = %v, want empty and term-2 terminals and one unsupported block", content)
+	}
+}
+
 func TestPlanRequiresEveryEntryField(t *testing.T) {
 	t.Parallel()
 	const complete = `{"content":"Step","priority":"high","status":"pending"}`

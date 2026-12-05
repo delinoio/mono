@@ -1158,6 +1158,56 @@ func TestResourceLinkUpdatesRejectMissingURIAndName(t *testing.T) {
 	h.checkLog()
 }
 
+func TestToolCallUpdatesRejectMissingTerminalID(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	h.run()
+	idle := h.waitIdle()
+	h.agent.update(map[string]any{
+		"sessionUpdate": "tool_call",
+		"toolCallId":    "tool-1",
+		"content":       []any{map[string]any{"type": "terminal", "terminalId": "term-1"}},
+	})
+	for _, content := range []any{
+		[]any{map[string]any{"type": "terminal"}},
+		[]any{map[string]any{"type": "terminal", "terminalId": nil}},
+		[]any{map[string]any{"type": "terminal", "terminalId": 42}},
+		[]any{map[string]any{"type": "terminal", "terminalId": "term-2"}, map[string]any{"type": "terminal", "terminalId": nil}},
+	} {
+		h.agent.update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "tool-2", "content": content})
+		h.agent.update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "tool-1", "content": content})
+	}
+	h.agent.update(map[string]any{
+		"sessionUpdate": "tool_call_update",
+		"toolCallId":    "tool-1",
+		"content":       []any{map[string]any{"type": "terminal", "terminalId": "term-3"}},
+	})
+	last := h.waitKind(idle+1, "tool_call_update")
+
+	events := h.events()[idle+1 : last+1]
+	wantKinds := []string{"tool_call"}
+	for range 8 {
+		wantKinds = append(wantKinds, "bridge_error")
+	}
+	wantKinds = append(wantKinds, "tool_call_update")
+	if got := kinds(events); !slices.Equal(got, wantKinds) {
+		t.Fatalf("terminal update events %v, want %v", got, wantKinds)
+	}
+	if got := events[0].GetToolCall().GetContent()[0].GetTerminal().GetTerminalId(); got != "term-1" {
+		t.Fatalf("initial terminal id %q, want term-1", got)
+	}
+	for _, event := range events[1:9] {
+		if got := event.GetBridgeError().GetKind(); got != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR {
+			t.Fatalf("bridge error kind %s, want ACP_PROTOCOL_ERROR", got)
+		}
+	}
+	if got := events[9].GetToolCallUpdate().GetContent().GetItems()[0].GetTerminal().GetTerminalId(); got != "term-3" {
+		t.Fatalf("final terminal id %q, want term-3", got)
+	}
+	h.checkLog()
+}
+
 func TestConfigOptionUpdatesPreserveOptionsWhenMalformed(t *testing.T) {
 	t.Parallel()
 
