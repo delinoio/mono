@@ -1241,7 +1241,13 @@ func (b *Bridge) SessionUpdate(raw json.RawMessage, sequence acp.Sequence) {
 		b.currentModeID = *update.CurrentModeID
 		b.sessionModeUpdate = sequence
 		b.modeFromConfig = false
-		b.emitModeChangedLocked()
+		// Before startup completes, the advertised modes and the permission
+		// mode are not set, and agent_ready is not written yet. The startup
+		// sequence publishes the newer mode, like replaceConfigOptionsLocked
+		// defers its snapshot.
+		if b.configReady {
+			b.emitModeChangedLocked()
+		}
 	case update.ConfigOptions != nil:
 		b.replaceConfigOptionsLocked(update.ConfigOptions, sequence, true)
 	}
