@@ -2958,6 +2958,117 @@ func TestCreateRejectsVMExitBeforeRunningRecordRetry(t *testing.T) {
 	})
 }
 
+// TestCreateFailsWhenVMExitsDuringRunningSave closes the VM exit signal while
+// a successful RUNNING save completes. The exit watcher waits for the create
+// command lock, so only the create can account for the exit. It must report a
+// failure, never queue RUNNING, and run the create-failure lifecycle with
+// consistent record revisions.
+func TestCreateFailsWhenVMExitsDuringRunningSave(t *testing.T) {
+	t.Parallel()
+	const (
+		creating = ownsandv1.SandboxState_SANDBOX_STATE_CREATING
+		deleting = ownsandv1.SandboxState_SANDBOX_STATE_DELETING
+		failed   = ownsandv1.SandboxState_SANDBOX_STATE_FAILED
+	)
+	e := newEnv(t)
+	cmd := e.createCmd(1, time.Hour, time.Hour)
+	id := cmd.GetSandboxId()
+	var savedRevision uint64
+	e.m.afterRunningSave = func() {
+		e.m.afterRunningSave = nil
+		// The hook runs under m.mu right after the RUNNING save succeeded.
+		savedRevision = persistedRecord(t, e.st, id).Revision
+		e.rt.mu.Lock()
+		e.rt.vms[id].stop()
+		e.rt.mu.Unlock()
+	}
+
+	entry, err := e.m.Create(t.Context(), cmd)
+	requireInternal(t, err)
+	if savedRevision == 0 {
+		t.Fatal("the running save hook did not run")
+	}
+	rec := persistedRecord(t, e.st, id)
+	if rec.State != failed || rec.EndReason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED {
+		t.Fatalf("saved state = %v, reason = %v, want FAILED / CREATE_FAILED", rec.State, rec.EndReason)
+	}
+	if !proto.Equal(rec.Entry(e.m.Epoch()), entry) {
+		t.Fatalf("saved entry = %v, want create result %v", rec.Entry(e.m.Epoch()), entry)
+	}
+	if got := entry.GetRevision().GetCounter(); got <= savedRevision {
+		t.Fatalf("failed revision %d, want above the unpublished RUNNING revision %d", got, savedRevision)
+	}
+	if e.rt.hasFiles(id) {
+		t.Fatal("VM files remain after failed-create cleanup")
+	}
+	if ids, _ := e.rt.Running(t.Context()); len(ids) != 0 {
+		t.Fatalf("running VMs %v, want none", ids)
+	}
+	requireStates(t, e.out.states(id), []ownsandv1.SandboxState{creating, deleting, failed})
+}
+
+// TestCreateRestoresPublishedRecordWhenExitedVMEndFails fails the first end
+// commit after a VM exit during the RUNNING save. The unpublished RUNNING
+// record must not stay on disk: the durable record must equal the published
+// CREATING record, and a later Tick must still end the sandbox.
+func TestCreateRestoresPublishedRecordWhenExitedVMEndFails(t *testing.T) {
+	t.Parallel()
+	const creating = ownsandv1.SandboxState_SANDBOX_STATE_CREATING
+	e := newEnv(t)
+	cmd := e.createCmd(1, time.Hour, time.Hour)
+	id := cmd.GetSandboxId()
+	var restore func()
+	var savedRevision uint64
+	e.m.afterRunningSave = func() {
+		e.m.afterRunningSave = nil
+		savedRevision = persistedRecord(t, e.st, id).Revision
+		e.rt.mu.Lock()
+		e.rt.vms[id].stop()
+		e.rt.mu.Unlock()
+		// The next revision write, the first end commit, fails.
+		restore = failRevisions(t, e.st)
+	}
+
+	entry, err := e.m.Create(t.Context(), cmd)
+	requireInternal(t, err)
+	if entry != nil || restore == nil {
+		t.Fatalf("create entry = %v (hook ran %v), want none after a failed end", entry, restore != nil)
+	}
+	published := e.out.states(id)
+	requireStates(t, published, []ownsandv1.SandboxState{creating})
+	rec := persistedRecord(t, e.st, id)
+	if rec.State != creating || rec.Revision >= savedRevision {
+		t.Fatalf("saved record = state %v revision %d, want the published CREATING record below revision %d", rec.State, rec.Revision, savedRevision)
+	}
+
+	restore()
+	e.tickAndWait()
+	if got := persistedState(t, e.st, id); got == creating || got == ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+		t.Fatalf("saved state after retry = %v, want the sandbox ended", got)
+	}
+}
+
+// TestCreatePublishesRunningWhenVMLivesDuringRunningSave keeps the normal
+// path: a live VM publishes the saved revision.
+func TestCreatePublishesRunningWhenVMLivesDuringRunningSave(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	cmd := e.createCmd(1, time.Hour, time.Hour)
+	id := cmd.GetSandboxId()
+	ran := false
+	e.m.afterRunningSave = func() { e.m.afterRunningSave = nil; ran = true }
+
+	entry, err := e.m.Create(t.Context(), cmd)
+	if err != nil || entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING || !ran {
+		t.Fatalf("create = %v, %v (hook ran %v), want RUNNING", entry, err, ran)
+	}
+	rec := persistedRecord(t, e.st, id)
+	if rec.State != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING || rec.Revision != entry.GetRevision().GetCounter() {
+		t.Fatalf("saved record = %v, want RUNNING at the reply revision of %v", rec, entry)
+	}
+	requireStates(t, e.out.states(id), []ownsandv1.SandboxState{ownsandv1.SandboxState_SANDBOX_STATE_CREATING, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING})
+}
+
 func TestCreateStopsRetryingRunningRecordAfterCancellation(t *testing.T) {
 	e := newEnv(t)
 	e.m.runningBackoff = time.Hour
