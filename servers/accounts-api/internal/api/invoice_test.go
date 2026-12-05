@@ -144,6 +144,20 @@ func TestZeroCreditSubscriptionInvoices(t *testing.T) {
 	}
 	// Give the paid and zero-credit renewals the same date to test the ID tie-breaker.
 	exec(`UPDATE credit_grants SET create_time = $1 WHERE paddle_transaction_id = $2`, renewalTime, paidID)
+	// Invoice IDs are UUID v7 values that grow with time, so the generated IDs
+	// hide a query that orders by ID alone. Give the zero-credit invoices the
+	// lowest and the highest UUID so that the descending ID order (checkout,
+	// paid, renewal) differs from the time order (paid and renewal tie, then
+	// checkout). The paid grant ID, a v7 UUID, lies between both values and
+	// still wins the tie against the renewal.
+	const (
+		renewalInvoiceID  = "00000000-0000-7000-8000-000000000001"
+		checkoutInvoiceID = "ffffffff-ffff-7fff-bfff-ffffffffffff"
+	)
+	exec(`UPDATE zero_credit_subscription_invoices SET invoice_id = $1::uuid WHERE paddle_transaction_id = $2`,
+		renewalInvoiceID, renewalID)
+	exec(`UPDATE zero_credit_subscription_invoices SET invoice_id = $1::uuid WHERE paddle_transaction_id = $2`,
+		checkoutInvoiceID, checkoutID)
 	const subscriptionCredit = accountsv1.LedgerEntryKind_LEDGER_ENTRY_KIND_SUBSCRIPTION_CREDIT
 	token := ""
 	for _, want := range []struct {
@@ -170,6 +184,9 @@ func TestZeroCreditSubscriptionInvoices(t *testing.T) {
 	if err := env.DB.Pool.QueryRow(ctx(), `SELECT credit_grant_id::text FROM credit_grants WHERE paddle_transaction_id = $1`,
 		paidID).Scan(&grantID); err != nil {
 		t.Fatal(err)
+	}
+	if grantID <= renewalInvoiceID || grantID >= checkoutInvoiceID {
+		t.Fatalf("paid grant ID %s is not between %s and %s", grantID, renewalInvoiceID, checkoutInvoiceID)
 	}
 	oldToken := forgedPageToken(t, "ListInvoices", f.AccountID, grantID, renewalTime.UnixMicro())
 	got := list(oldToken, 10).GetInvoices()
