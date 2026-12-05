@@ -93,38 +93,106 @@ func (g *fakeGuest) Serve(_ context.Context, s *connect.BidiStream[ownsandv1.Ser
 	}
 }
 
+// fixtureHandshakeTimeout bounds how long the fixture waits for the CONNECT
+// line of one accepted socket.
+const fixtureHandshakeTimeout = 5 * time.Second
+
 // vsockListener does the host side of the Firecracker vsock handshake
 // before it hands a connection to the guest server.
-type vsockListener struct{ net.Listener }
+//
+// http.Server tracks a connection only after Accept returns it, so
+// Server.Close cannot close a socket whose handshake is still incomplete. The
+// listener therefore tracks those pending sockets itself and closes them in
+// Close.
+type vsockListener struct {
+	net.Listener
+	timeout time.Duration
 
-func (l vsockListener) Accept() (net.Conn, error) {
+	mu      sync.Mutex
+	closed  bool
+	pending map[net.Conn]struct{}
+}
+
+func newVsockListener(l net.Listener) *vsockListener {
+	return newVsockListenerWithTimeout(l, fixtureHandshakeTimeout)
+}
+
+func newVsockListenerWithTimeout(l net.Listener, timeout time.Duration) *vsockListener {
+	return &vsockListener{Listener: l, timeout: timeout, pending: map[net.Conn]struct{}{}}
+}
+
+// track registers a socket whose handshake is in progress. It reports false
+// when the listener is closed already; the caller then closes the socket.
+func (l *vsockListener) track(c net.Conn) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed {
+		return false
+	}
+	l.pending[c] = struct{}{}
+	return true
+}
+
+func (l *vsockListener) untrack(c net.Conn) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.pending, c)
+}
+
+func (l *vsockListener) Accept() (net.Conn, error) {
 	for {
 		c, err := l.Listener.Accept()
 		if err != nil {
 			return nil, err
 		}
-		// Read the CONNECT line byte by byte so no stream byte is lost.
-		var b [1]byte
-		ok := true
-		for {
-			if _, err := c.Read(b[:]); err != nil {
-				ok = false
-				break
-			}
-			if b[0] == '\n' {
-				break
-			}
-		}
-		if !ok {
+		if !l.track(c) {
 			c.Close()
-			continue
+			return nil, net.ErrClosed
 		}
-		if _, err := c.Write([]byte("OK 1\n")); err != nil {
+		err = l.handshake(c)
+		l.untrack(c)
+		if err != nil {
 			c.Close()
 			continue
 		}
 		return c, nil
 	}
+}
+
+// handshake reads the CONNECT line and answers it. The deadline bounds both
+// directions and is cleared before the socket goes to net/http.
+func (l *vsockListener) handshake(c net.Conn) error {
+	if err := c.SetDeadline(time.Now().Add(l.timeout)); err != nil {
+		return err
+	}
+	// Read the CONNECT line byte by byte so no stream byte is lost.
+	var b [1]byte
+	for {
+		if _, err := c.Read(b[:]); err != nil {
+			return err
+		}
+		if b[0] == '\n' {
+			break
+		}
+	}
+	if _, err := c.Write([]byte("OK 1\n")); err != nil {
+		return err
+	}
+	return c.SetDeadline(time.Time{})
+}
+
+// Close closes the listener and every socket with an incomplete handshake.
+func (l *vsockListener) Close() error {
+	l.mu.Lock()
+	l.closed = true
+	pending := l.pending
+	l.pending = map[net.Conn]struct{}{}
+	l.mu.Unlock()
+	err := l.Listener.Close()
+	for c := range pending {
+		c.Close()
+	}
+	return err
 }
 
 // startFakeVM serves a fake guest helper on the vsock socket and a fake
@@ -148,12 +216,15 @@ func startFakeVM(t *testing.T, r *Runtime, id string, rec *recorder) *vm {
 	var protocols http.Protocols
 	protocols.SetUnencryptedHTTP2(true)
 	guest := &http.Server{Handler: mux, Protocols: &protocols}
-	go guest.Serve(vsockListener{gl})
+	vl := newVsockListener(gl)
+	go guest.Serve(vl)
 	t.Cleanup(func() {
 		guest.Close()
-		// Close the listener even if Serve has yet to register it. The
-		// socket must be unlinked before the directory descriptor is reused.
-		gl.Close()
+		// Close the listener even if Serve has yet to register it, and close
+		// the sockets with an incomplete handshake, which the server does not
+		// track. The socket must be unlinked before the directory descriptor
+		// is reused.
+		vl.Close()
 	})
 
 	al, err := net.Listen("unix", v.path(apiSocket))
@@ -894,5 +965,166 @@ func TestExplicitResumeAfterSnapshotResumeFailure(t *testing.T) {
 	v.mu.Unlock()
 	if paused {
 		t.Fatal("the runtime tracks the VM as paused after the explicit resume")
+	}
+}
+
+// newHandshakeListener serves a vsockListener on a unix socket in a new
+// directory and returns the listener with the socket path.
+func newHandshakeListener(t *testing.T, timeout time.Duration) (*vsockListener, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "v.sock")
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vl := newVsockListenerWithTimeout(l, timeout)
+	t.Cleanup(func() { vl.Close() })
+	return vl, path
+}
+
+// readUntilClosed reports whether the peer closes c within wait.
+func readUntilClosed(t *testing.T, c net.Conn, wait time.Duration) bool {
+	t.Helper()
+	if err := c.SetReadDeadline(time.Now().Add(wait)); err != nil {
+		t.Fatal(err)
+	}
+	var b [1]byte
+	_, err := c.Read(b[:])
+	return errors.Is(err, io.EOF)
+}
+
+// Close of the fixture listener closes an accepted socket whose CONNECT line
+// is incomplete, and does not wait for the handshake deadline.
+func TestVsockListenerCloseClosesIncompleteHandshake(t *testing.T) {
+	t.Parallel()
+	vl, path := newHandshakeListener(t, time.Minute)
+	accepted := make(chan error, 1)
+	go func() {
+		_, err := vl.Accept()
+		accepted <- err
+	}()
+
+	c, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	// Send part of the CONNECT line and hold the socket open.
+	if _, err := c.Write([]byte("CONNECT 1")); err != nil {
+		t.Fatal(err)
+	}
+	// Wait until Accept has tracked the socket.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		vl.mu.Lock()
+		n := len(vl.pending)
+		vl.mu.Unlock()
+		if n == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the listener did not track the pending socket")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	closed := make(chan struct{})
+	go func() {
+		vl.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close did not complete with an incomplete handshake held open")
+	}
+	if !readUntilClosed(t, c, 5*time.Second) {
+		t.Fatal("Close left the incomplete handshake socket open")
+	}
+	select {
+	case err := <-accepted:
+		if err == nil {
+			t.Fatal("Accept returned a connection after the handshake failed")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Accept did not return after Close")
+	}
+}
+
+// A handshake that does not complete before the deadline fails, and the
+// listener closes the socket instead of leaving it open.
+func TestVsockListenerClosesSocketOnHandshakeTimeout(t *testing.T) {
+	t.Parallel()
+	vl, path := newHandshakeListener(t, 50*time.Millisecond)
+	go vl.Accept() // Returns when the test cleanup closes the listener.
+
+	c, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if _, err := c.Write([]byte("CONNECT 1")); err != nil {
+		t.Fatal(err)
+	}
+	if !readUntilClosed(t, c, 5*time.Second) {
+		t.Fatal("the listener kept a socket open after the handshake deadline")
+	}
+	vl.mu.Lock()
+	defer vl.mu.Unlock()
+	if len(vl.pending) != 0 {
+		t.Fatalf("the listener still tracks %d socket(s) after the handshake failed", len(vl.pending))
+	}
+}
+
+// Control: a complete handshake reaches the caller of Accept, and the
+// handshake deadline does not apply to the connection afterwards.
+func TestVsockListenerCompleteHandshakeReachesHandler(t *testing.T) {
+	t.Parallel()
+	const timeout = 100 * time.Millisecond
+	vl, path := newHandshakeListener(t, timeout)
+	got := make(chan string, 1)
+	go func() {
+		c, err := vl.Accept()
+		if err != nil {
+			got <- "accept: " + err.Error()
+			return
+		}
+		defer c.Close()
+		// Read after the handshake deadline has passed. A deadline left on
+		// the connection would fail this read.
+		time.Sleep(2 * timeout)
+		buf := make([]byte, 4)
+		if _, err := io.ReadFull(c, buf); err != nil {
+			got <- "read: " + err.Error()
+			return
+		}
+		got <- string(buf)
+	}()
+
+	c, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if _, err := c.Write([]byte("CONNECT 1\n")); err != nil {
+		t.Fatal(err)
+	}
+	reply := make([]byte, len("OK 1\n"))
+	if _, err := io.ReadFull(c, reply); err != nil {
+		t.Fatal(err)
+	}
+	if string(reply) != "OK 1\n" {
+		t.Fatalf("handshake reply = %q", reply)
+	}
+	if _, err := c.Write([]byte("ping")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case v := <-got:
+		if v != "ping" {
+			t.Fatalf("handler read %q, want ping", v)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the handler did not receive the connection")
 	}
 }

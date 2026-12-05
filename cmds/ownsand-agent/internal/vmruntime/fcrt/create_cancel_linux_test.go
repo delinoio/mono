@@ -150,7 +150,7 @@ func init() {
 			var protocols http.Protocols
 			protocols.SetUnencryptedHTTP2(true)
 			guest := &http.Server{Handler: mux, Protocols: &protocols}
-			go guest.Serve(vsockListener{guestListener})
+			go guest.Serve(newVsockListener(guestListener))
 			w.WriteHeader(http.StatusNoContent)
 		case req.Method == http.MethodPut && req.URL.Path == "/snapshot/load":
 			fault(w, "cannot load the snapshot")
