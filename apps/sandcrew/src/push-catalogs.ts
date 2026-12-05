@@ -33,20 +33,35 @@ export function loadPushCatalogs(
 }
 
 /**
+ * Reads the locale registry (`i18n/locales.json`) and returns its locales.
+ * It throws when the file is absent, is not valid JSON or has no `locales`
+ * array.
+ */
+export function loadLocaleRegistry(registryUrl: URL): { lang: string }[] {
+  const registry = JSON.parse(readFileSync(registryUrl, "utf8"));
+  if (!Array.isArray(registry?.locales)) {
+    throw new Error(`Invalid locale registry: ${registryUrl.pathname}`);
+  }
+  return registry.locales;
+}
+
+/**
  * Builds the `PUSH_CATALOGS` define of the push worker. `rsbuild preview`
- * only serves the output of an earlier build, so it must not read the
- * current source catalogs: an unrelated edit to them would otherwise stop
- * the preview of an already compiled worker.
+ * only serves the output of an earlier build, so it must read neither the
+ * current locale registry nor the source catalogs: an unrelated edit to
+ * them would otherwise stop the preview of an already compiled worker.
  */
 export function pushCatalogsDefine(
   command: string,
-  locales: readonly { lang: string }[],
+  registryUrl: URL,
   messagesDir: URL,
 ): Record<string, string> {
   if (command === "preview") {
     return {};
   }
   return {
-    PUSH_CATALOGS: JSON.stringify(loadPushCatalogs(locales, messagesDir)),
+    PUSH_CATALOGS: JSON.stringify(
+      loadPushCatalogs(loadLocaleRegistry(registryUrl), messagesDir),
+    ),
   };
 }

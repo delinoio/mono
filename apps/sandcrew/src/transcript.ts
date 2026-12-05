@@ -139,6 +139,12 @@ export interface Transcript {
   activity: AgentActivity;
   currentModeId: string;
   availableModes: SessionMode[];
+  /**
+   * True once a mode event arrived. An empty `availableModes` list and an
+   * empty `currentModeId` after that event are an explicit clear, not a
+   * missing update, so the session metadata must not supply modes again.
+   */
+  modeSnapshotSeen: boolean;
   configOptions: ConfigOption[];
   /**
    * True once a config options event arrived. An empty `configOptions` list
@@ -209,6 +215,7 @@ export function buildTranscript(
     activity: AgentActivity.UNSPECIFIED,
     currentModeId: "",
     availableModes: [],
+    modeSnapshotSeen: false,
     configOptions: [],
     configOptionsSeen: false,
     permissionMode: undefined,
@@ -304,10 +311,17 @@ export function buildTranscript(
         applyToolCallUpdate(e.value, key);
         break;
       case "plan": {
-        // A plan replaces the previous plan: show only the latest one.
+        // A plan replaces the previous plan: show only the latest one. An
+        // empty entry list clears the plan, so it leaves no Plan item.
         const old = items.findIndex((i) => i.kind === ChatItemKind.Plan);
         if (old !== -1) items.splice(old, 1);
-        items.push({ kind: ChatItemKind.Plan, key, entries: e.value.entries });
+        if (e.value.entries.length > 0) {
+          items.push({
+            kind: ChatItemKind.Plan,
+            key,
+            entries: e.value.entries,
+          });
+        }
         break;
       }
       case "permissionRequest": {
@@ -377,6 +391,7 @@ export function buildTranscript(
           changed.permissionMode !== result.permissionMode;
         result.currentModeId = changed.currentModeId;
         result.availableModes = changed.availableModes;
+        result.modeSnapshotSeen = true;
         if (changed.permissionMode !== PermissionMode.UNSPECIFIED) {
           result.permissionMode = changed.permissionMode;
         }

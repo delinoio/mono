@@ -2434,6 +2434,155 @@ describe("Select", () => {
       );
     });
 
+    describe("one-shot iterable option children", () => {
+      // A fresh generator per call: it yields its items once, so a second read
+      // of the same object returns nothing.
+      function* yielded(...items: React.ReactNode[]) {
+        yield* items;
+      }
+
+      function picker(
+        children: () => React.ReactNode,
+        props: { label?: string } = {},
+      ) {
+        return (
+          <Select label="Quantity" value="value-id">
+            <SelectOption value="value-id" label={props.label}>
+              {children()}
+            </SelectOption>
+          </Select>
+        );
+      }
+
+      async function expectTriggerAndRow(
+        element: React.ReactElement,
+        text: string,
+      ) {
+        const markup = document.createElement("div");
+        markup.innerHTML = renderToStaticMarkup(element);
+        expect(markup.querySelector(".dui-select-value")?.textContent).toBe(
+          text,
+        );
+        render(element);
+        const trigger = screen.getByRole("combobox", { name: "Quantity" });
+        expect(trigger.textContent).toBe(text);
+        await act(async () => {
+          fireEvent.click(trigger);
+        });
+        expect(screen.getByRole("option", { name: text }).textContent).toBe(
+          text,
+        );
+      }
+
+      test("shows string items like array and Set children", async () => {
+        const items = ["Displayed ", "name"];
+        await expectTriggerAndRow(
+          picker(() => items),
+          "Displayed name",
+        );
+        cleanup();
+        await expectTriggerAndRow(
+          picker(() => new Set(items)),
+          "Displayed name",
+        );
+        cleanup();
+        await expectTriggerAndRow(
+          picker(() => yielded(...items)),
+          "Displayed name",
+        );
+      });
+
+      test("keeps every digit of a bigint item and the text around it", async () => {
+        await expectTriggerAndRow(
+          picker(() => yielded(4n, " GiB")),
+          "4 GiB",
+        );
+        cleanup();
+        await expectTriggerAndRow(
+          picker(() => yielded(12345678901234567890n)),
+          "12345678901234567890",
+        );
+      });
+
+      test("reads nested one-shot iterables and skips hidden elements", async () => {
+        await expectTriggerAndRow(
+          picker(() =>
+            yielded(
+              "Plan ",
+              <span key="visible">{yielded("one", 2n)}</span>,
+              <span key="hidden" hidden>
+                secret
+              </span>,
+              <span key="aria" aria-hidden="true">
+                {yielded(9n)}
+              </span>,
+              yielded(" end"),
+            ),
+          ),
+          "Plan one2 end",
+        );
+      });
+
+      test("keeps the text when the select renders again with the same generator", async () => {
+        const children = yielded("Displayed ", "name");
+        const element = picker(() => children);
+        const { rerender } = render(element);
+        rerender(<>{element}</>);
+        const trigger = screen.getByRole("combobox", { name: "Quantity" });
+        expect(trigger.textContent).toBe("Displayed name");
+        await act(async () => {
+          fireEvent.click(trigger);
+        });
+        expect(
+          screen.getByRole("option", { name: "Displayed name" }).textContent,
+        ).toBe("Displayed name");
+      });
+
+      test("keeps the explicit label and the value fallbacks", async () => {
+        await expectTriggerAndRow(
+          picker(() => yielded("Displayed ", "name"), { label: "Explicit" }),
+          "Explicit",
+        );
+        cleanup();
+        await expectTriggerAndRow(
+          picker(() => yielded("  ", false, null)),
+          "value-id",
+        );
+        cleanup();
+        await expectTriggerAndRow(
+          picker(() =>
+            yielded(
+              <span key="h" aria-hidden="true">
+                {4n}
+              </span>,
+            ),
+          ),
+          "value-id",
+        );
+      });
+
+      test("reports the string value on selection", async () => {
+        const values: (string | null)[] = [];
+        render(
+          <Select
+            label="Quantity"
+            onValueChange={(value) => values.push(value)}
+          >
+            <SelectOption value="value-id">{yielded(4n, " GiB")}</SelectOption>
+          </Select>,
+        );
+        const trigger = screen.getByRole("combobox", { name: "Quantity" });
+        await act(async () => {
+          fireEvent.click(trigger);
+        });
+        await act(async () => {
+          fireEvent.click(screen.getByRole("option", { name: "4 GiB" }));
+        });
+        expect(trigger.textContent).toBe("4 GiB");
+        expect(values).toEqual(["value-id"]);
+      });
+    });
+
     test("drops the old label when a closed empty-value option loses its text", () => {
       const onValueChange = rs.fn();
       function picker(children: React.ReactNode, label?: string) {
@@ -3134,6 +3283,23 @@ describe("Tabs", () => {
     );
   });
 
+  // The selection marker is the 2px border, so the focus ring must start
+  // 1px past it (-5px = -(2px border + 1px gap + 2px ring)) instead of
+  // covering it. The ring does not touch the border, so the sizes stay.
+  test("keeps the selected tab marker visible beside the focus ring", () => {
+    const focus = block(".dui-tabs-tab:focus-visible");
+    expect(focus).toContain("outline: 2px solid var(--dui-color-focus-ring)");
+    expect(focus).toContain("outline-offset: -5px");
+    expect(block(".dui-tabs-tab")).toContain("border-bottom: 2px solid");
+    expect(block('.dui-tabs-tab[data-orientation="vertical"]')).toContain(
+      "border-inline-end: 2px solid transparent",
+    );
+    // The vertical rule only rounds the corners, so it keeps the offset.
+    expect(
+      block('.dui-tabs-tab[data-orientation="vertical"]:focus-visible'),
+    ).not.toContain("outline-offset");
+  });
+
   test("lays vertical tabs out as a column beside the panel", () => {
     expect(block('.dui-tabs[data-orientation="vertical"]')).toContain(
       "display: flex",
@@ -3262,24 +3428,35 @@ function declaresFullOpacity(rule: string): boolean {
   return /(^|[;\s{])opacity:\s*1\s*(;|$)/.test(rule);
 }
 
-// Reads one opaque `#rrggbb` custom property from the given rule bodies, the
-// last body winning. It returns undefined only when no body declares the
-// property. A declaration whose whole value is not an opaque 6-digit hex (for
-// example an 8-digit or zero-alpha value) throws, so that a scoped override the
-// helper cannot read never falls through to the root token via `??`.
+// Reads one opaque `#rrggbb` custom property from the given rule bodies. Within
+// a body the last declaration wins, and a later body wins over an earlier one,
+// as in the cascade. It returns undefined only when no body declares the
+// property. A winning declaration whose whole value is not an opaque 6-digit
+// hex (for example an 8-digit or zero-alpha value) throws, so that a scoped
+// override the helper cannot read never falls through to the root token via
+// `??`. Any `!important` declaration of the property also throws, because the
+// helper does not model importance and the last declaration may not win.
 function property(declarations: string[], name: string): string | undefined {
-  const pattern = new RegExp(`(?:^|[ ;{])${name}: ([^;}]*)`);
-  for (const text of [...declarations].reverse()) {
-    const value = pattern.exec(text)?.[1]?.trim();
-    if (value === undefined) continue;
-    if (!/^#[0-9a-fA-F]{6}$/.test(value)) {
-      throw new Error(
-        `${name} must be an opaque 6-digit hex value, received "${value}"`,
-      );
+  const pattern = new RegExp(`(?:^|[ ;{])${name}: ([^;}]*)`, "g");
+  let winner: string | undefined;
+  for (const text of declarations) {
+    for (const match of text.matchAll(pattern)) {
+      const value = match[1]!.trim();
+      if (/!\s*important\s*$/i.test(value)) {
+        throw new Error(
+          `${name} must not be declared !important, received "${value}"`,
+        );
+      }
+      winner = value;
     }
-    return value;
   }
-  return undefined;
+  if (winner === undefined) return undefined;
+  if (!/^#[0-9a-fA-F]{6}$/.test(winner)) {
+    throw new Error(
+      `${name} must be an opaque 6-digit hex value, received "${winner}"`,
+    );
+  }
+  return winner;
 }
 
 describe("stylesheet hex token helper", () => {
@@ -3292,6 +3469,41 @@ describe("stylesheet hex token helper", () => {
     expect(
       contrast(muted!, property(dark, "--dui-color-surface")!),
     ).toBeGreaterThanOrEqual(4.5);
+  });
+
+  test("reads the last declaration of a property in one rule body", () => {
+    const dark = [
+      ":root { --dui-color-text-muted: #b0b8c1; --dui-color-text-muted: #1e1e24; --dui-color-surface: #1e1e24; }",
+    ];
+    const muted = property(dark, "--dui-color-text-muted");
+    expect(muted).toBe("#1e1e24");
+    expect(contrast(muted!, property(dark, "--dui-color-surface")!)).toBe(1);
+  });
+
+  test("rejects a non-hex later declaration that shadows an opaque one", () => {
+    const dark = [
+      ":root { --dui-color-text-muted: #b0b8c1; --dui-color-text-muted: #1e1e2400; }",
+    ];
+    expect(() => property(dark, "--dui-color-text-muted")).toThrow(
+      /opaque 6-digit hex/,
+    );
+  });
+
+  test("rejects an important declaration instead of guessing the winner", () => {
+    expect(() =>
+      property(
+        [":root { --dui-color-text-muted: #b0b8c1 !important; }"],
+        "--dui-color-text-muted",
+      ),
+    ).toThrow(/!important/);
+    expect(() =>
+      property(
+        [
+          ":root { --dui-color-text-muted: #b0b8c1 !important; --dui-color-text-muted: #1e1e24; }",
+        ],
+        "--dui-color-text-muted",
+      ),
+    ).toThrow(/!important/);
   });
 
   test("rejects a zero-alpha placeholder token instead of dropping its alpha", () => {

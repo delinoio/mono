@@ -27,6 +27,12 @@ func TestCodeString(t *testing.T) {
 		{context.DeadlineExceeded, "deadline_exceeded"},
 		{connect.NewError(connect.CodeNotFound, errors.New("x")), "not_found"},
 		{errors.New("plain"), "unknown"},
+		{connect.NewError(connect.CodeCanceled, context.DeadlineExceeded), "canceled"},
+		{connect.NewError(connect.CodeDeadlineExceeded, context.Canceled), "deadline_exceeded"},
+		{connect.NewError(connect.CodeUnknown, context.Canceled), "unknown"},
+		{connect.NewError(connect.CodeUnavailable, context.DeadlineExceeded), "unavailable"},
+		{fmt.Errorf("relay: %w", connect.NewError(connect.CodeCanceled, context.DeadlineExceeded)), "canceled"},
+		{fmt.Errorf("relay: %w", context.DeadlineExceeded), "deadline_exceeded"},
 	} {
 		if got := codeString(tc.err); got != tc.want {
 			t.Errorf("codeString(%v) = %q, want %q", tc.err, got, tc.want)

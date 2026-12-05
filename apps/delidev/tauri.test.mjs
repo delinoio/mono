@@ -28,8 +28,17 @@ import {
 } from "./mobile-icons.mjs";
 import { patchCefLinuxDependencies } from "./tauri-debian-cli.mjs";
 
-function fixture(t, platform = process.platform) {
-  const workspace = mkdtempSync(join(tmpdir(), "delidev-tauri-test-"));
+// `workspacePrefix` names the temporary workspace directory. `preloads` lists
+// files (relative to the fixture root) that the launched CLI loads with
+// `--require`. Pass them as separate arguments instead of through
+// `NODE_OPTIONS`: Node splits that variable on spaces, so it cannot load a
+// file from a path that contains one.
+function fixture(
+  t,
+  platform = process.platform,
+  { workspacePrefix = "delidev-tauri-test-", preloads = [] } = {},
+) {
+  const workspace = mkdtempSync(join(tmpdir(), workspacePrefix));
   const root = join(workspace, "apps", "delidev");
   t.after(() => rmSync(workspace, { recursive: true, force: true }));
   const configDir = join(root, "src-tauri");
@@ -173,7 +182,13 @@ console.log(JSON.stringify(result));
   const launch = (spawner, args, env, options) =>
     spawner(
       process.execPath,
-      ["--require", "./platform.cjs", "tauri.mjs", ...args],
+      [
+        "--require",
+        "./platform.cjs",
+        ...preloads.flatMap((file) => ["--require", join(root, file)]),
+        "tauri.mjs",
+        ...args,
+      ],
       {
         cwd: root,
         encoding: "utf8",
@@ -262,7 +277,7 @@ test("passes leading help and version flags directly to the stock CLI", (t) => {
   ]) {
     const { run, staging } = fixture(t, platform);
     for (const command of ["build", "bundle"]) {
-      for (const flag of ["--help", "-h", "--version", "-V", "-vh"]) {
+      for (const flag of ["--help", "-h", "--version", "-V", "-vh", "-dV"]) {
         const args = [flag, command, "--config", embedCef, "--bundles", format];
         assert.deepEqual(run(...args), { cli: "stock", args });
         assert.deepEqual(readdirSync(staging), []);
@@ -278,7 +293,7 @@ test("passes subcommand version queries directly to the stock CLI", (t) => {
   ]) {
     const { run, staging } = fixture(t, platform);
     for (const command of ["build", "bundle"]) {
-      for (const version of ["--version", "-V"]) {
+      for (const version of ["--version", "-V", "-dV", "-vV"]) {
         const args = [
           command,
           "--config",
@@ -804,22 +819,25 @@ test("recovers a cached Windows license for every target arch", (t) => {
   const cache = join(localAppData, "tauri-cef", "4.5.6");
   const noticeDir = join(root, "notices");
   mkdirSync(noticeDir);
-  const archiveStem = "cef_binary_fixture_windows64_minimal";
-  const member = `${archiveStem}/LICENSE.txt`;
-  mkdirSync(join(root, archiveStem));
-  const license = Buffer.from("archived license\r\n");
-  writeFileSync(join(root, member), license);
   mkdirSync(cache, { recursive: true });
-  const archive = join(cache, `${archiveStem}.tar.bz2`);
-  execFileSync("tar", ["-cjf", archive, member], { cwd: root });
-  const contents = readFileSync(archive);
-  const credits = Buffer.from("<p>cached credits</p>\n");
-  for (const [triple, directory] of [
-    [windowsTriple, "cef_windows_x86_64"],
-    ["aarch64-pc-windows-msvc", "cef_windows_aarch64"],
+  // Every arch has its own distribution directory, archive and notices, all
+  // present in the cache together, so a helper that resolves the wrong arch
+  // stages the wrong bytes (or fails) instead of passing by accident.
+  const fixtures = [
+    [windowsTriple, "x86_64", "cef_windows_x86_64"],
+    ["aarch64-pc-windows-msvc", "aarch64", "cef_windows_aarch64"],
     // download-cef names the 32-bit directory x86.
-    ["i686-pc-windows-msvc", "cef_windows_x86"],
-  ]) {
+    ["i686-pc-windows-msvc", "x86", "cef_windows_x86"],
+  ].map(([triple, label, directory]) => {
+    const archiveStem = `cef_binary_fixture_${label}_windows_minimal`;
+    const member = `${archiveStem}/LICENSE.txt`;
+    mkdirSync(join(root, archiveStem));
+    const license = Buffer.from(`archived ${label} license\r\n`);
+    writeFileSync(join(root, member), license);
+    const archive = join(cache, `${archiveStem}.tar.bz2`);
+    execFileSync("tar", ["-cjf", archive, member], { cwd: root });
+    const contents = readFileSync(archive);
+    const credits = Buffer.from(`<p>cached ${label} credits</p>\n`);
     const distribution = join(cache, directory);
     mkdirSync(distribution);
     writeFileSync(join(distribution, "libcef.dll"), "");
@@ -831,6 +849,9 @@ test("recovers a cached Windows license for every target arch", (t) => {
         sha1: createHash("sha1").update(contents).digest("hex"),
       }),
     );
+    return { triple, archive, contents, credits, distribution, license };
+  });
+  for (const { triple, credits, license } of fixtures) {
     const env = { LOCALAPPDATA: localAppData, TAURI_ENV_TARGET_TRIPLE: triple };
     const result = runWindowsHelper(root, noticeDir, env);
     assert.equal(result.status, 0, result.stderr);
@@ -839,11 +860,11 @@ test("recovers a cached Windows license for every target arch", (t) => {
     rmSync(join(noticeDir, "LICENSE.txt"));
     rmSync(join(noticeDir, "CREDITS.html"));
   }
+  const [{ archive, contents, distribution }] = fixtures;
 
   // Every invalid input stops the helper, and so the CLI hook, with a
   // diagnostic that names the input.
   const env = { LOCALAPPDATA: localAppData };
-  const distribution = join(cache, "cef_windows_x86_64");
   writeFileSync(archive, "corrupt");
   const corrupt = runWindowsHelper(root, noticeDir, env);
   assert.equal(corrupt.status, 1);
@@ -1733,7 +1754,12 @@ test(
 // The fixture crates carry the pinned patch targets. Their checksums replace
 // the published ones, so the builder runs unchanged without the network.
 function coldCacheFixture(t) {
-  const base = fixture(t);
+  // The space in the workspace path keeps the fixture honest: every path the
+  // builder and the stubs receive must survive whitespace.
+  const base = fixture(t, process.platform, {
+    workspacePrefix: "delidev tauri test-",
+    preloads: ["fetch-stub.cjs"],
+  });
   const { root, workspace } = base;
   const source = readFileSync(
     new URL("./tauri-debian-cli.mjs", import.meta.url),
@@ -1837,7 +1863,6 @@ if (FIXTURE_CARGO_MODE === "block") {
   const env = (mode) => ({
     PATH: `${bin}:${process.env.PATH}`,
     XDG_CACHE_HOME: cache,
-    NODE_OPTIONS: `--require ${join(root, "fetch-stub.cjs")}`,
     DELIDEV_TEST_CRATES: crateDir,
     FIXTURE_CARGO_MODE: mode,
     FIXTURE_CARGO_RUNS: join(workspace, "cargo-runs"),

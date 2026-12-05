@@ -43,6 +43,7 @@ import {
   validateTranslation,
   writeJson,
 } from "./catalog.mjs";
+import { scanMarkdown } from "./markdown-code.mjs";
 
 async function temporary(t) {
   const directory = await mkdtemp(join(tmpdir(), "delino-localization-"));
@@ -761,6 +762,58 @@ test("Markdown protects code, placeholders, links, heading structure and YAML se
   );
 });
 
+test("code spans pair within one GFM table cell and never across cells or rows", () => {
+  const spans = (text) =>
+    scanMarkdown(text).code.map((range) => text.slice(range.start, range.end));
+
+  // An unmatched backtick in one cell never pairs with the next cell's span.
+  const split = "| Text | Code |\n| --- | --- |\n| Prefix ` | `one` |\n";
+  assert.deepEqual(spans(split), ["`one`"]);
+  validateTranslation(split, split.replace("Prefix", "Translated"), true);
+  assert.throws(
+    () => validateTranslation(split, split.replace("one", "two"), true),
+    /protected code spans/u,
+  );
+  // A link-like text inside the real code span keeps its literal destination.
+  const literal =
+    "| Text | Code |\n| --- | --- |\n| Prefix ` | `[code](/example)` |\n";
+  assert.equal(localizeLinks(literal, "ko", "en"), literal);
+
+  // Three cells: backticks that straddle two cells stay prose, an escaped
+  // pipe stays inside its cell and its span stays code.
+  const three =
+    "| a | b | c |\n| --- | --- | --- |\n| x ` | y ` | `a \\| b` |\n";
+  assert.deepEqual(spans(three), ["`a \\| b`"]);
+  validateTranslation(three, three.replace("y", "w"), true);
+  assert.throws(
+    () => validateTranslation(three, three.replace("a \\|", "c \\|"), true),
+    /protected code spans/u,
+  );
+
+  // Adjacent rows never pair across the row boundary, and a header or a row
+  // without outer pipes splits the same way.
+  const rows = "a | b\n--|--\nx ` | y\n`p` | z `\n";
+  assert.deepEqual(spans(rows), ["`p`"]);
+  assert.deepEqual(spans("| a |\n| - |\n| `x |\n| y` |\n"), []);
+
+  // A table inside a block quote or list item and after paragraph lines.
+  assert.deepEqual(spans("> | a | b |\n> | - | - |\n> | ` | `x` |\n"), ["`x`"]);
+  assert.deepEqual(spans("- | a | b |\n  | - | - |\n  | ` | `x` |\n"), ["`x`"]);
+  assert.deepEqual(spans("intro `one\n| a | b |\n| - | - |\n| ` | `x` |\n"), [
+    "`x`",
+  ]);
+  assert.deepEqual(spans("intro `one`\n| a | b |\n| - | - |\n| ` | `x` |\n"), [
+    "`one`",
+    "`x`",
+  ]);
+
+  // Controls: a multi-line paragraph pairs across lines, and a header with a
+  // different cell count from its delimiter row is a paragraph, not a table.
+  assert.deepEqual(spans("| a ` | b |\n| x ` | y |\n"), ["` | b |\n| x `"]);
+  assert.deepEqual(spans("| a | b |\n| - |\n| x ` | y ` |\n"), ["` | y `"]);
+  assert.deepEqual(spans("one ` two\n\nthree ` four"), []);
+});
+
 test("Markdown protects full inline destinations, definitions and autolinks", () => {
   for (const link of [
     "[Guide](https://example.test/guide_(notes)/original)",
@@ -786,6 +839,59 @@ test("Markdown protects full inline destinations, definitions and autolinks", ()
       link,
     );
   }
+});
+
+test("Markdown protects email and URI autolink destinations of any scheme", () => {
+  for (const [link, changed] of [
+    ["<support@example.test>", "<other@example.test>"],
+    ["<mailto:support@example.test>", "<mailto:other@example.test>"],
+    ["<ftp://example.test/file>", "<ftp://example.test/other>"],
+    ["<tel:+15550100>", "<tel:+15550199>"],
+    ["<urn:isbn:0451450523>", "<urn:isbn:0451450524>"],
+    ["<HTTPS://example.test/a>", "<HTTPS://example.test/b>"],
+  ]) {
+    const source = `Contact ${link} today.`;
+    const translated = `오늘 ${link}에 연락하세요.`;
+    validateTranslation(source, translated, true);
+    // Substitution, removal and duplication fail.
+    for (const target of [
+      `오늘 ${changed}에 연락하세요.`,
+      "오늘 연락하세요.",
+      `오늘 ${link} ${link}에 연락하세요.`,
+    ])
+      assert.throws(
+        () => validateTranslation(source, target, true),
+        /protected links/u,
+        target,
+      );
+  }
+});
+
+test("Markdown autolink scanning leaves HTML markup, comments, code and prose alone", () => {
+  for (const source of [
+    // Ordinary HTML markup and a comment with angle-bracket text.
+    'Use <span class="note">text</span> and <br> here.',
+    "Text <!-- <not a link> --> more.",
+    // Not an autolink: a space, no scheme, no colon or no address.
+    "Write <a b> or <x:> or <1:abc> or <@example.test> or <a@> here.",
+    "Compare 1 < 2 and 3 > 2.",
+    // Protected code spans stay protected.
+    "Write `<support@example.test>` literally.",
+  ]) {
+    validateTranslation(source, source.replace("Write", "Schreibe"), true);
+  }
+  // An angle-bracket address inside a code span is code, so it stays unchanged.
+  assert.throws(
+    () =>
+      validateTranslation(
+        "Write `<support@example.test>` here.",
+        "Write `<other@example.test>` here.",
+        true,
+      ),
+    /code spans/u,
+  );
+  // Text that is not an autolink can change freely.
+  validateTranslation("Use <a b> here.", "Use <c d> here.", true);
 });
 
 function assertLinksProtected(source, target, changed) {
@@ -3564,6 +3670,51 @@ test("a reference-like line that continues a paragraph is prose, not a definitio
     "Setext heading\n[guide]: /guide\n---\n",
   ])
     assert.equal(localizeLinks(prose, "ko", "en"), prose, prose);
+});
+
+test("a footnote definition is prose, not a link reference definition", () => {
+  const source = "Read the guide[^1].\n\n[^1]: See the guide.\n";
+  // The first word of the footnote text is no destination, so nothing is
+  // protected and the translated text can change.
+  validateTranslation(
+    source,
+    "가이드를 읽으세요[^1].\n\n[^1]: 가이드를 참고하세요.\n",
+    true,
+  );
+  const route = "Route example[^1].\n\n[^1]: /guide is the page.\n";
+  assert.equal(localizeLinks(route, "ko", "en"), route);
+  validateTranslation(
+    route,
+    "경로 예시[^1].\n\n[^1]: /ko/guide 페이지입니다.\n",
+    true,
+  );
+  // The same holds in a block quote and in a list item.
+  for (const prose of [
+    "> [^1]: /guide is the page.\n",
+    "- [^1]: /guide is the page.\n",
+  ])
+    assert.equal(localizeLinks(prose, "ko", "en"), prose, prose);
+  // A label with whitespace is not a footnote label, so it stays a definition.
+  assert.equal(
+    localizeLinks("[^a b]: /guide\n", "ko", "en"),
+    "[^a b]: /ko/guide\n",
+  );
+  // Genuine links inside a footnote still protect and localize.
+  assertLinksProtected(
+    "Note[^1].\n\n[^1]: See [the guide](/guide/original.md).\n",
+    "주석[^1].\n\n[^1]: [가이드](/guide/original.md)를 참고하세요.\n",
+    "주석[^1].\n\n[^1]: [가이드](/guide/changed.md)를 참고하세요.\n",
+  );
+  assert.equal(
+    localizeLinks("Note[^1].\n\n[^1]: See [the guide](/guide).\n", "ko", "en"),
+    "Note[^1].\n\n[^1]: See [the guide](/ko/guide).\n",
+  );
+  // An ordinary definition next to a footnote keeps its protection.
+  assertLinksProtected(
+    "[Guide][ref][^1]\n\n[^1]: Prose.\n\n[ref]: /guide/original.md\n",
+    "[가이드][ref][^1]\n\n[^1]: 본문.\n\n[ref]: /guide/original.md\n",
+    "[가이드][ref][^1]\n\n[^1]: 본문.\n\n[ref]: /guide/changed.md\n",
+  );
 });
 
 test("definitions that start a paragraph keep route prefixing and destination protection", () => {

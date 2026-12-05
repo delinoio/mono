@@ -200,7 +200,11 @@ func TestRPCMetering(t *testing.T) {
 		agent.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Heartbeat{Heartbeat: &ownsandv1.Heartbeat{Sequence: seq}}})
 		agent.WaitFor("heartbeat ack", func(e *ownsandv1.AgentEnvelope) bool { return e.GetHeartbeatAck().GetSequence() == seq })
 	}
-	agent.SendStateReport()
+	// Wait for the acknowledgement of this follow-up report, which carries a
+	// sequence that differs from the initial report that Connect already
+	// acknowledged, so the server finished handling the report before the
+	// channel closes and the usage assertion below covers it.
+	sendReportApplied(t, agent)
 	agent.Close()
 	testenv.Eventually(t, "channel closed", func() bool { return env.App.Service.Hub.Live(agent.Device.ID) == nil })
 

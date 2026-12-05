@@ -82,11 +82,18 @@ function definitionPatternsFor(depth) {
   return patterns;
 }
 
+// A GFM footnote label: `^` followed by text without whitespace.
+const footnoteLabel = /^\^\S+$/u;
+
 // Reads one link reference definition whose prefix match is `prefix` (a
 // match of DEFINITION_PREFIX). The result keeps original offsets: `start` is
 // the line start of the definition, including its container markers, `end`
 // follows the title (or the destination) and `labelText` is normalized across
-// the label's lines. Returns undefined when the text is not a definition.
+// the label's lines. Returns undefined when the text is not a definition. A
+// GFM footnote definition (`[^label]: text`, a label that starts with `^` and
+// holds no whitespace) is not a link reference definition: its text is
+// paragraph prose, so the first word is no destination, and the inline links
+// in its text are scanned as in any paragraph.
 export function readReferenceDefinition(text, prefix) {
   const depth = prefix[0].split(">").length - 1;
   const { label, lineBreak, gap: gapPattern } = definitionPatternsFor(depth);
@@ -94,7 +101,7 @@ export function readReferenceDefinition(text, prefix) {
   const match = label.exec(text);
   if (!match) return;
   const labelText = match[1].replace(lineBreak, " ");
-  if (!labelText.trim()) return;
+  if (!labelText.trim() || footnoteLabel.test(labelText)) return;
   const bodyStart = label.lastIndex;
   const rest = text.slice(bodyStart);
   const enclosed = rest.match(ANGLE_DESTINATION);
@@ -410,6 +417,81 @@ function scanInlineCode(text, start, end, ranges) {
   }
 }
 
+// GFM tables. A table is a paragraph's header row, a delimiter row with the
+// same number of cells and the rows after them. A table can interrupt a
+// paragraph, and its rows run to the end of the block. A code span never spans
+// two cells or two rows, so the inline scan runs once per cell. The cells of a
+// row split at each `|` that no odd run of backslashes escapes, also inside
+// backticks; the outer pipes of a row are optional and their lines can start
+// with block quote markers or a list item marker.
+const tableLinePrefix =
+  /(?: {0,3}>[ \t]?| {0,3}(?:[-+*]|[0-9]{1,9}[.)])[ \t]+)* */uy;
+
+function isEscaped(text, offset) {
+  let escapeStart = offset;
+  while (text[escapeStart - 1] === "\\") escapeStart--;
+  return (offset - escapeStart) % 2 === 1;
+}
+
+// The original offsets of each cell of the line, without the pipes.
+function tableCells(text, lineStart, lineEnd) {
+  tableLinePrefix.lastIndex = lineStart;
+  let start = lineStart + tableLinePrefix.exec(text)[0].length;
+  let end = lineEnd;
+  while (end > start && /[ \t]/u.test(text[end - 1])) end--;
+  if (text[start] === "|") start++;
+  if (end > start && text[end - 1] === "|" && !isEscaped(text, end - 1)) end--;
+  const cells = [];
+  let cellStart = start;
+  for (let position = start; position < end; position++) {
+    if (text[position] === "|" && !isEscaped(text, position)) {
+      cells.push({ start: cellStart, end: position });
+      cellStart = position + 1;
+    }
+  }
+  cells.push({ start: cellStart, end });
+  return cells;
+}
+
+function isDelimiterRow(text, line, headerCellCount) {
+  if (!text.slice(line.start, line.end).includes("|")) return false;
+  const cells = tableCells(text, line.start, line.end);
+  return (
+    cells.length === headerCellCount &&
+    cells.every((cell) =>
+      /^:?-+:?$/u.test(text.slice(cell.start, cell.end).trim()),
+    )
+  );
+}
+
+// Scans the inline content of a paragraph or heading for code spans. The
+// lines before a table form an ordinary paragraph.
+function scanBlockCode(text, start, end, ranges) {
+  const lines = [];
+  for (const { 0: line, index } of text
+    .slice(start, end)
+    .matchAll(/[^\r\n]+/gu))
+    lines.push({ start: start + index, end: start + index + line.length });
+  for (let index = 0; index + 1 < lines.length; index++) {
+    if (
+      !text.slice(lines[index].start, lines[index].end).includes("|") ||
+      !isDelimiterRow(
+        text,
+        lines[index + 1],
+        tableCells(text, lines[index].start, lines[index].end).length,
+      )
+    )
+      continue;
+    if (index > 0) scanInlineCode(text, start, lines[index - 1].end, ranges);
+    // The delimiter row holds no backtick; the rows after it do.
+    for (const row of [lines[index], ...lines.slice(index + 2)])
+      for (const cell of tableCells(text, row.start, row.end))
+        scanInlineCode(text, cell.start, cell.end, ranges);
+    return;
+  }
+  scanInlineCode(text, start, end, ranges);
+}
+
 // A paragraph starts with zero or more reference definitions, each on its own
 // lines. Returns the offset of the first line after them, which is `end` when
 // the whole block consists of definitions.
@@ -477,7 +559,8 @@ export function scanMarkdown(text, bodyStart = 0) {
     blocks.push({ start: block.start, end: block.end });
     const inlineStart = skipReferenceDefinitions(text, block.start, block.end);
     const codeIndex = code.length;
-    scanInlineCode(text, inlineStart, block.end, code);
+    // A setext heading is never a table: its underline has no pipe.
+    scanBlockCode(text, inlineStart, block.end, code);
     if (block.level) {
       headings.push({
         level: block.level,

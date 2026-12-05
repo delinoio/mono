@@ -159,6 +159,22 @@ function scanReferenceDefinitions(text, continuations) {
   return definitions;
 }
 
+// CommonMark angle-bracket autolinks. A URI autolink is a scheme of 2 to 32
+// characters (a letter, then letters, digits, `+`, `.` or `-`), a colon and
+// any characters except whitespace, control characters, `<` and `>`. An email
+// autolink is the HTML5 email address grammar. The scanner treats both forms
+// as one protected destination whatever the scheme, so a translation cannot
+// change, drop or duplicate an address or a `mailto:` or other URI target.
+const ANGLE_AUTOLINK = new RegExp(
+  "<(?:" +
+    "[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\\s\\x00-\\x1f<>]*" +
+    "|[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9]" +
+    "(?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?" +
+    "(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*" +
+    ")>",
+  "u",
+);
+
 // Walks the inline syntax once and returns every link node in document order.
 // Both the protected-link comparison and the route localizer use it, so they
 // agree on which brackets form a link. A `]` pairs with the nearest unclosed
@@ -181,7 +197,10 @@ function markdownLinkNodes(text, { continuations, blocks }) {
   for (const { label, destinationStart, destinationEnd } of definitions)
     if (!labels.has(label))
       labels.set(label, text.slice(destinationStart, destinationEnd));
-  const tokens = /\\[!-\/:-@[-`{-~]|<https?:\/\/[^>]+>|!?\[|\]/gu;
+  const tokens = new RegExp(
+    `\\\\[!-/:-@[-\`{-~]|${ANGLE_AUTOLINK.source}|!?\\[|\\]`,
+    "gu",
+  );
   let openers = [];
   let next = 0;
   let blockIndex = 0;

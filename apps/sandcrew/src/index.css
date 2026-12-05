@@ -664,6 +664,12 @@ h2 {
   align-self: flex-start;
 }
 
+.chat-thought {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 .chat-tool,
 .chat-permission,
 .chat-plan {

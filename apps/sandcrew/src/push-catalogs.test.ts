@@ -4,7 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
-import { loadPushCatalogs, pushCatalogsDefine } from "./push-catalogs.ts";
+import {
+  loadLocaleRegistry,
+  loadPushCatalogs,
+  pushCatalogsDefine,
+} from "./push-catalogs.ts";
 import { pushKeys } from "./push-copy.ts";
 
 const locales = [{ lang: "en" }];
@@ -12,10 +16,12 @@ const locales = [{ lang: "en" }];
 describe("push catalogs", () => {
   let dir: string;
   let dirUrl: URL;
+  let registryUrl: URL;
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "push-catalogs-"));
     dirUrl = pathToFileURL(`${dir}/`);
+    registryUrl = new URL("locales.json", dirUrl);
   });
 
   afterEach(() => {
@@ -29,10 +35,15 @@ describe("push catalogs", () => {
     writeFileSync(join(dir, "en.json"), JSON.stringify(messages));
   }
 
+  function writeRegistry(content: string = JSON.stringify({ locales })) {
+    writeFileSync(join(dir, "locales.json"), content);
+  }
+
   it("defines the catalogs for build and dev", () => {
     writeMessages();
+    writeRegistry();
     for (const command of ["build", "dev"]) {
-      const define = pushCatalogsDefine(command, locales, dirUrl);
+      const define = pushCatalogsDefine(command, registryUrl, dirUrl);
       expect(Object.keys(define)).toEqual(["PUSH_CATALOGS"]);
       expect(JSON.parse(define.PUSH_CATALOGS).en["push.attention"]).toBe(
         "t:push.attention",
@@ -42,20 +53,39 @@ describe("push catalogs", () => {
 
   it("rejects a missing push key for build and dev", () => {
     writeMessages("push.attention");
+    writeRegistry();
     for (const command of ["build", "dev"]) {
-      expect(() => pushCatalogsDefine(command, locales, dirUrl)).toThrow(
+      expect(() => pushCatalogsDefine(command, registryUrl, dirUrl)).toThrow(
         "Missing push notification message en: push.attention",
       );
     }
     expect(() => loadPushCatalogs(locales, dirUrl)).toThrow();
   });
 
-  it("does not read the catalogs for preview", () => {
+  it("rejects an absent or malformed locale registry for build and dev", () => {
+    writeMessages();
+    for (const command of ["build", "dev"]) {
+      expect(() => pushCatalogsDefine(command, registryUrl, dirUrl)).toThrow();
+    }
+    writeRegistry("{ not json");
+    for (const command of ["build", "dev"]) {
+      expect(() => pushCatalogsDefine(command, registryUrl, dirUrl)).toThrow();
+    }
+    writeRegistry(JSON.stringify({ locales: "en" }));
+    expect(() => loadLocaleRegistry(registryUrl)).toThrow(
+      "Invalid locale registry",
+    );
+  });
+
+  it("does not read the registry or the catalogs for preview", () => {
     writeMessages("push.attention");
-    expect(pushCatalogsDefine("preview", locales, dirUrl)).toEqual({});
+    // An absent registry must not matter.
+    expect(pushCatalogsDefine("preview", registryUrl, dirUrl)).toEqual({});
+    // Neither must a malformed one.
+    writeRegistry("{ not json");
+    expect(pushCatalogsDefine("preview", registryUrl, dirUrl)).toEqual({});
     // No catalog file at all must not matter either.
-    expect(
-      pushCatalogsDefine("preview", [{ lang: "missing" }], dirUrl),
-    ).toEqual({});
+    writeRegistry(JSON.stringify({ locales: [{ lang: "missing" }] }));
+    expect(pushCatalogsDefine("preview", registryUrl, dirUrl)).toEqual({});
   });
 });

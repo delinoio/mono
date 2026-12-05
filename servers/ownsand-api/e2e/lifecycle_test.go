@@ -84,8 +84,12 @@ func workDir(ctx context.Context, t *testing.T, sb *ownsand.Sandbox) string {
 	return strings.TrimSuffix(dir, "/")
 }
 
+// exitCode returns the exit code of a command that ended on its own, or -1
+// for any other outcome. A command the exec timeout stopped did not exit
+// ordinarily, so a timed-out result reports -1 even when the guest shell
+// surfaces an exit code, which keeps it from passing an exit-code assertion.
 func exitCode(r *ownsand.ExecResult) int64 {
-	if r == nil || r.Kind != ownsand.ExecResultExited || r.ExitCode == nil {
+	if r == nil || r.Kind != ownsand.ExecResultExited || r.ExitCode == nil || r.TimedOut {
 		return -1
 	}
 	return *r.ExitCode
@@ -390,6 +394,9 @@ func sdkLifecycle(t *testing.T, s *stack, tr ownsand.Transport, wantRestore ...o
 	}
 	requireSandboxDeleted(ctx, t, c, restored.ID())
 
+	// The local copy must exist right before the delete. Otherwise a copy that
+	// vanished earlier would satisfy the absence check below.
+	s.requireLocalSnapshot(t, s.agents[0], snap.GetSnapshotId())
 	if _, err := c.Snapshots().Delete(ctx, &ownsandv1.DeleteSnapshotRequest{SnapshotId: snap.GetSnapshotId()}); err != nil {
 		t.Fatalf("DeleteSnapshot: %v", err)
 	}
@@ -535,6 +542,7 @@ func checkCLIExecJSON(output []byte, tr ownsand.Transport, wantStdout string) er
 		ExitCode  *int64  `json:"exit_code"`
 		Signal    *int64  `json:"signal"`
 		Transport string  `json:"transport"`
+		TimedOut  *bool   `json:"timed_out"`
 	}
 	var stdout strings.Builder
 	var result *event
@@ -568,6 +576,9 @@ func checkCLIExecJSON(output []byte, tr ownsand.Transport, wantStdout string) er
 	}
 	if result.ExitCode != nil && result.Signal != nil {
 		return fmt.Errorf("terminal exited event has both exit code %d and signal %d, want exactly one outcome", *result.ExitCode, *result.Signal)
+	}
+	if result.TimedOut != nil && *result.TimedOut {
+		return errors.New("terminal exited event is timed out, want an ordinary exit")
 	}
 	if result.ExitCode == nil {
 		return errors.New("terminal exited event has no exit code")
@@ -630,6 +641,33 @@ func TestCLISandboxStateJSON(t *testing.T) {
 	}
 }
 
+// TestExitCode checks that only an ordinary exit reports its exit code.
+func TestExitCode(t *testing.T) {
+	t.Parallel()
+	ptr := func(v int64) *int64 { return &v }
+	signal := int32(9)
+	for _, tc := range []struct {
+		name string
+		res  *ownsand.ExecResult
+		want int64
+	}{
+		{name: "ordinary zero exit", res: &ownsand.ExecResult{Kind: ownsand.ExecResultExited, ExitCode: ptr(0)}, want: 0},
+		{name: "ordinary exit 7", res: &ownsand.ExecResult{Kind: ownsand.ExecResultExited, ExitCode: ptr(7)}, want: 7},
+		{name: "ordinary exit 3", res: &ownsand.ExecResult{Kind: ownsand.ExecResultExited, ExitCode: ptr(3)}, want: 3},
+		{name: "timed out with exit code 0", res: &ownsand.ExecResult{Kind: ownsand.ExecResultExited, ExitCode: ptr(0), TimedOut: true}, want: -1},
+		{name: "timed out with exit code 7", res: &ownsand.ExecResult{Kind: ownsand.ExecResultExited, ExitCode: ptr(7), TimedOut: true}, want: -1},
+		{name: "killed by a signal", res: &ownsand.ExecResult{Kind: ownsand.ExecResultExited, Signal: &signal}, want: -1},
+		{name: "nil result", res: nil, want: -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := exitCode(tc.res); got != tc.want {
+				t.Fatalf("exitCode = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestCLIExecJSON(t *testing.T) {
 	t.Parallel()
 	const (
@@ -653,6 +691,9 @@ func TestCLIExecJSON(t *testing.T) {
 		{name: "missing exit code", output: output + `{"event":"exited","transport":"relay"}`, wantErr: "has no exit code"},
 		{name: "zero exit code only", output: output + `{"event":"exited","exit_code":0,"transport":"relay"}`},
 		{name: "exit code and signal", output: output + `{"event":"exited","exit_code":0,"signal":9,"transport":"relay"}`, wantErr: "both exit code 0 and signal 9"},
+		{name: "timed out with exit code 0", output: output + `{"event":"exited","exit_code":0,"timed_out":true,"transport":"relay"}`, wantErr: "timed out"},
+		{name: "timed out with a signal", output: output + `{"event":"exited","signal":9,"timed_out":true,"transport":"relay"}`, wantErr: "timed out"},
+		{name: "timed out false", output: output + `{"event":"exited","exit_code":0,"timed_out":false,"transport":"relay"}`},
 		{name: "wrong result kind", output: output + `{"event":"failed","exit_code":0,"transport":"relay"}`, wantErr: `unexpected exec event "failed"`},
 		{name: "wrong transport", output: output + `{"event":"exited","exit_code":0,"transport":"peer-to-peer"}`, wantErr: "exec transport"},
 		{name: "missing stdout data", output: `{"event":"stdout"}` + "\n" + exited, wantErr: "stdout event on line 1 has no data"},
@@ -769,6 +810,9 @@ func cliLifecycle(t *testing.T, s *stack, tr ownsand.Transport) {
 	ctx := s.ctx(2 * time.Minute)
 	c := s.apiKeyClient(tr)
 	waitSnapshotReady(ctx, t, c, snap.SnapshotID)
+	// The local copy must exist right before the delete. Otherwise a copy that
+	// vanished earlier would satisfy the absence check below.
+	s.requireLocalSnapshot(t, s.agents[0], snap.SnapshotID)
 	if r = s.cli(t, tr, nil, "snapshot", "delete", snap.SnapshotID); r.code != 0 {
 		t.Fatalf("snapshot delete = (%d, %q)", r.code, r.stderr)
 	}

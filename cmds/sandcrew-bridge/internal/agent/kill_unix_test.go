@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"syscall"
 	"testing"
@@ -60,8 +61,19 @@ func TestKillEndsAToolThatIgnoresSIGTERM(t *testing.T) {
 			output := process.Stdout().(*os.File)
 			t.Cleanup(func() {
 				_ = output.Close()
-				<-process.Kill()
-				<-reaped
+				// Bound the waits: a stalled shutdown or a missing reap
+				// must fail the test instead of hanging until the package
+				// timeout after an earlier t.Fatal.
+				select {
+				case <-process.Kill():
+				case <-time.After(5 * time.Second):
+					t.Error("process group shutdown did not complete during cleanup")
+				}
+				select {
+				case <-reaped:
+				case <-time.After(5 * time.Second):
+					t.Error("process was not reaped during cleanup")
+				}
 			})
 			if err := output.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
 				t.Fatal(err)
@@ -113,5 +125,29 @@ func TestKillEndsAToolThatIgnoresSIGTERM(t *testing.T) {
 				t.Fatalf("tool liveness pipe still open after escalation: %v", err)
 			}
 		})
+	}
+}
+
+// TestReapExitDoesNotWaitForInheritedStderr checks that the exit of the
+// adapter is reported without the stderr copy delay when a surviving child
+// keeps the stderr of the adapter.
+func TestReapExitDoesNotWaitForInheritedStderr(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	cmd := newCommand("sh", []string{"-c", "sleep 30 & exit 3"}, t.TempDir(), nil, io.Discard)
+	cmd.WaitDelay = waitDelay
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }()
+	start := time.Now()
+	exit := reapExit(cmd)
+	if elapsed := time.Since(start); elapsed >= waitDelay/2 {
+		t.Fatalf("reapExit took %v, want well under waitDelay %v", elapsed, waitDelay)
+	}
+	if exit.Code != 3 {
+		t.Fatalf("exit %+v, want code 3", exit)
 	}
 }

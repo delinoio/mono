@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,6 +17,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db/dbtest"
@@ -69,11 +71,12 @@ func newOrderFixture(t *testing.T, poolConns string) *orderFixture {
 }
 
 // holdLock takes the ordering lock of the sandbox from a test connection and
-// returns the function that releases it.
-func holdLock(t *testing.T, url, sandboxID string) (unlock func()) {
+// returns the function that releases it. The connection is dedicated, not one
+// of the pool, and uses the settings of the session pool that the service
+// takes its lock connections from, so both reach the same server and database.
+func holdLock(t *testing.T, pool *pgxpool.Pool, sandboxID string) (unlock func()) {
 	t.Helper()
-	url, _, _ = strings.Cut(url, "&pool_max_conns=")
-	conn, err := pgx.Connect(t.Context(), url)
+	conn, err := pgx.ConnectConfig(t.Context(), holderConnConfig(pool.Config()))
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
@@ -81,6 +84,14 @@ func holdLock(t *testing.T, url, sandboxID string) (unlock func()) {
 		t.Fatalf("hold lock: %v", err)
 	}
 	return func() { _ = conn.Close(context.Background()) }
+}
+
+// holderConnConfig returns the connection settings of a pool for a dedicated
+// connection outside it. The pool already parsed its URL, so every setting,
+// including those that follow a pool_max_conns parameter, is kept; pool-only
+// parameters are not part of the connection settings.
+func holderConnConfig(cfg *pgxpool.Config) *pgx.ConnConfig {
+	return cfg.ConnConfig.Copy()
 }
 
 // settled fails the test unless every slot returned, no organization count
@@ -126,10 +137,71 @@ func expectDone(t *testing.T, ch <-chan error, within time.Duration, what string
 	}
 }
 
+// orderFixtureBudget bounds every wait of the tests that hold callbacks open:
+// the wait for a callback to start and the time a callback blocks. It also
+// bounds the context of their requests, so a failed assertion cannot hang the
+// test or the pool teardown behind it.
+const orderFixtureBudget = 10 * time.Second
+
+// callbackGate blocks the callbacks of a test until release. release is
+// idempotent and registered as a cleanup, so a fatal assertion before the
+// normal release still unblocks every started callback. The cleanup runs
+// before the database pool closes, because newOrderFixture registers that
+// close first and cleanups run in reverse order; Close waits for checked-out
+// connections, which the blocked callbacks would otherwise keep forever.
+type callbackGate struct {
+	entered chan struct{}
+	done    chan struct{}
+	once    sync.Once
+}
+
+// newCallbackGate must be called after newOrderFixture. enteredCap is the
+// number of callback starts that can be buffered.
+func newCallbackGate(t *testing.T, enteredCap int) *callbackGate {
+	t.Helper()
+	g := &callbackGate{entered: make(chan struct{}, enteredCap), done: make(chan struct{})}
+	t.Cleanup(g.release)
+	return g
+}
+
+func (g *callbackGate) release() { g.once.Do(func() { close(g.done) }) }
+
+// block is the callback that reports its start and then waits for release or
+// the fixture budget.
+func (g *callbackGate) block(*pgx.Conn) error {
+	g.entered <- struct{}{}
+	select {
+	case <-g.done:
+		return nil
+	case <-time.After(orderFixtureBudget):
+		return errors.New("callback was not released within the fixture budget")
+	}
+}
+
+// waitEntered fails the test unless a callback starts within the fixture
+// budget; what names the callback that was expected.
+func (g *callbackGate) waitEntered(t *testing.T, what string) {
+	t.Helper()
+	select {
+	case <-g.entered:
+	case <-time.After(orderFixtureBudget):
+		t.Fatalf("callback of %s did not start within %s", what, orderFixtureBudget)
+	}
+}
+
+// requestContext is the context of the requests of a test that holds
+// callbacks open: it ends with the fixture budget or with the test.
+func requestContext(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), orderFixtureBudget)
+	t.Cleanup(cancel)
+	return ctx
+}
+
 func TestSandboxOrderWaitersHoldNoCapacity(t *testing.T) {
 	t.Parallel()
 	f := newOrderFixture(t, "4") // slot limit 2
-	unlock := holdLock(t, f.url, "sandbox-busy")
+	unlock := holdLock(t, f.s.DB.SessionPool(), "sandbox-busy")
 
 	// More waiters than slots, all for the busy sandbox.
 	const waiters = 6
@@ -181,19 +253,17 @@ func TestSandboxOrderWaitersHoldNoCapacity(t *testing.T) {
 func TestSandboxOrderOrganizationBound(t *testing.T) {
 	t.Parallel()
 	f := newOrderFixture(t, "8") // slot limit 4, caller slots 3, organization bound 1
-	release := make(chan struct{})
-	entered := make(chan struct{}, 4)
-	block := func(*pgx.Conn) error {
-		entered <- struct{}{}
-		<-release
-		return nil
-	}
+	gate := newCallbackGate(t, 4)
+	ctx := requestContext(t)
 	first := make(chan error, 1)
-	go func() { first <- f.s.withSandboxOrderCaller(t.Context(), "org-a", "sandbox-1", block) }()
-	<-entered
+	go func() { first <- f.s.withSandboxOrderCaller(ctx, "org-a", "sandbox-1", gate.block) }()
+	gate.waitEntered(t, "the first request of org-a")
 
+	// The probe runs synchronously, so its callback does not block: if the
+	// request is admitted after all, it returns at once and the assertion
+	// below reports the missing rejection instead of hanging the test.
 	start := time.Now()
-	err := f.s.withSandboxOrderCaller(t.Context(), "org-a", "sandbox-2", block)
+	err := f.s.withSandboxOrderCaller(ctx, "org-a", "sandbox-2", func(*pgx.Conn) error { return nil })
 	if connect.CodeOf(err) != connect.CodeUnavailable || !strings.Contains(err.Error(), "too many concurrent pause or resume requests for the organization; retry") {
 		t.Fatalf("second request of the organization = %v, want unavailable", err)
 	}
@@ -203,9 +273,9 @@ func TestSandboxOrderOrganizationBound(t *testing.T) {
 
 	// Another organization is not affected.
 	other := make(chan error, 1)
-	go func() { other <- f.s.withSandboxOrderCaller(t.Context(), "org-b", "sandbox-3", block) }()
-	<-entered
-	close(release)
+	go func() { other <- f.s.withSandboxOrderCaller(ctx, "org-b", "sandbox-3", gate.block) }()
+	gate.waitEntered(t, "the request of org-b")
+	gate.release()
 	if err := expectDone(t, first, 5*time.Second, "first request"); err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +283,7 @@ func TestSandboxOrderOrganizationBound(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The allowance is available again.
-	if err := f.s.withSandboxOrderCaller(t.Context(), "org-a", "sandbox-2", func(*pgx.Conn) error { return nil }); err != nil {
+	if err := f.s.withSandboxOrderCaller(ctx, "org-a", "sandbox-2", func(*pgx.Conn) error { return nil }); err != nil {
 		t.Fatalf("request after release: %v", err)
 	}
 	f.settled(t)
@@ -222,36 +292,31 @@ func TestSandboxOrderOrganizationBound(t *testing.T) {
 func TestSandboxOrderEnforcerReserve(t *testing.T) {
 	t.Parallel()
 	f := newOrderFixture(t, "8") // slot limit 4, caller slots 3
-	release := make(chan struct{})
-	entered := make(chan struct{}, 8)
-	block := func(*pgx.Conn) error {
-		entered <- struct{}{}
-		<-release
-		return nil
-	}
+	gate := newCallbackGate(t, 8)
+	ctx := requestContext(t)
 	// Four organizations fill the caller slots; the fourth waits for one.
 	results := make(chan error, 4)
 	for _, org := range []string{"org-a", "org-b", "org-c", "org-d"} {
-		go func() { results <- f.s.withSandboxOrderCaller(t.Context(), org, "sandbox-"+org, block) }()
+		go func() { results <- f.s.withSandboxOrderCaller(ctx, org, "sandbox-"+org, gate.block) }()
 	}
-	for range 3 {
-		<-entered
+	for i := range 3 {
+		gate.waitEntered(t, "caller "+strconv.Itoa(i+1)+" of 3")
 	}
 	time.Sleep(200 * time.Millisecond)
 	select {
-	case <-entered:
+	case <-gate.entered:
 		t.Fatal("a fourth caller took a slot that the enforcer reserves")
 	default:
 	}
 
 	enforcer := make(chan error, 1)
 	go func() {
-		enforcer <- f.s.withSandboxOrder(t.Context(), "sandbox-suspended", func(*pgx.Conn) error { return nil })
+		enforcer <- f.s.withSandboxOrder(ctx, "sandbox-suspended", func(*pgx.Conn) error { return nil })
 	}()
 	if err := expectDone(t, enforcer, 5*time.Second, "enforcer request"); err != nil {
 		t.Fatalf("enforcer: %v", err)
 	}
-	close(release)
+	gate.release()
 	for range 4 {
 		if err := expectDone(t, results, 10*time.Second, "caller"); err != nil {
 			t.Fatal(err)
@@ -263,7 +328,7 @@ func TestSandboxOrderEnforcerReserve(t *testing.T) {
 func TestSandboxOrderCanceledWaitersReleaseEverything(t *testing.T) {
 	t.Parallel()
 	f := newOrderFixture(t, "4")
-	unlock := holdLock(t, f.url, "sandbox-busy")
+	unlock := holdLock(t, f.s.DB.SessionPool(), "sandbox-busy")
 	ctx, cancel := context.WithCancel(t.Context())
 	results := make(chan error, 3)
 	for _, org := range []string{"org-a", "org-b", "org-c"} {
@@ -351,5 +416,32 @@ func TestSandboxOrderPollWait(t *testing.T) {
 				t.Fatalf("wait %d = %s, want %s to %s", n, got, base, base+base/4)
 			}
 		}
+	}
+}
+
+func TestHolderConnConfigKeepsSettingsAfterPoolMaxConns(t *testing.T) {
+	t.Parallel()
+	// The settings that follow pool_max_conns must reach the holder: the
+	// socket host, the generated database and the runtime parameters.
+	const url = "postgres://tester@/earlier?pool_max_conns=4&host=/tmp/ownsand-sock&dbname=generated&application_name=ownsand-order-test"
+	poolCfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		t.Fatalf("parse pool url: %v", err)
+	}
+	got := holderConnConfig(poolCfg)
+	if got.Host != "/tmp/ownsand-sock" {
+		t.Errorf("host = %q, want /tmp/ownsand-sock", got.Host)
+	}
+	if got.Database != "generated" {
+		t.Errorf("database = %q, want generated", got.Database)
+	}
+	if got.RuntimeParams["application_name"] != "ownsand-order-test" {
+		t.Errorf("application_name = %q, want ownsand-order-test", got.RuntimeParams["application_name"])
+	}
+	if _, ok := got.RuntimeParams["pool_max_conns"]; ok {
+		t.Error("pool_max_conns is a pool parameter, not a runtime parameter")
+	}
+	if got == poolCfg.ConnConfig {
+		t.Error("holder shares the pool's connection config")
 	}
 }

@@ -85,8 +85,15 @@ export function InvoicesSection() {
     return () => controller.abort();
   }, [billingAccountId]);
 
+  // Orders the opens: the request of the latest click decides whether the
+  // sign-in notice stays. Requests settle in any order, and a slow success of
+  // an older click must not hide the notice that a newer click's failure
+  // showed.
+  const latestOpen = useRef(0);
+
   const open = async (invoice: Invoice) => {
     const initiatingView = viewSignal.current;
+    const request = ++latestOpen.current;
     const target = invoiceWindow.prepare();
     try {
       const res = await client.getInvoiceUrl({
@@ -94,7 +101,7 @@ export function InvoicesSection() {
         paddleTransactionId: invoice.paddleTransactionId,
       });
       target.navigate(res.invoiceUrl, initiatingView?.aborted === false);
-      actionFailure.clear();
+      if (request === latestOpen.current) actionFailure.clear();
     } catch (error) {
       target.close();
       actionFailure.report(error);

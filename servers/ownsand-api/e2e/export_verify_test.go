@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -42,6 +41,19 @@ func directTestDatabaseConfig(databaseURL string) (*pgx.ConnConfig, error) {
 		return nil, errors.New("invalid test database configuration")
 	}
 	return config.ConnConfig, nil
+}
+
+// testDatabaseName returns the database that a test database URL selects. It
+// reads the name from the same pgx configuration that connectTestDatabase
+// connects with, so every URL form that pgx accepts (for example an escaped
+// Unix socket authority, which net/url rejects) yields the name pgx connects
+// to.
+func testDatabaseName(databaseURL string) (string, error) {
+	config, err := directTestDatabaseConfig(databaseURL)
+	if err != nil {
+		return "", err
+	}
+	return config.Database, nil
 }
 
 func connectTestDatabase(ctx context.Context, databaseURL string) (*pgx.Conn, error) {
@@ -279,6 +291,44 @@ func TestDirectTestDatabaseConfig(t *testing.T) { //nolint:paralleltest // See t
 	})
 }
 
+func TestTestDatabaseName(t *testing.T) { //nolint:paralleltest // See the "Not parallel" comment below.
+	// Not parallel: the test clears PGSERVICE, which t.Setenv forbids in a
+	// parallel test, so synthetic URLs never read the caller's service file.
+	t.Setenv("PGSERVICE", "")
+
+	for _, test := range []struct {
+		name string
+		url  string
+		want string
+	}{
+		{"tcp", "postgresql://fixture@127.0.0.1:5432/ownsand_test_fixture?sslmode=disable", "ownsand_test_fixture"},
+		{"tcp with dbname override", "postgresql://fixture@127.0.0.1:5432/postgres?sslmode=disable&dbname=ownsand_test_fixture", "ownsand_test_fixture"},
+		{"escaped unix socket", "postgresql://fixture@%2Fvar%2Frun%2Fpostgresql/ownsand_test_fixture?sslmode=disable", "ownsand_test_fixture"},
+		{"bracketed unix socket", "postgresql://fixture@[/var/run/postgresql]/ownsand_test_fixture?sslmode=disable", "ownsand_test_fixture"},
+		{"unix socket with dbname override", "postgresql://fixture@[/var/run/postgresql]/postgres?sslmode=disable&dbname=ownsand_test_fixture", "ownsand_test_fixture"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := testDatabaseName(test.url)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != test.want {
+				t.Errorf("database name = %q, want %q", got, test.want)
+			}
+		})
+	}
+
+	t.Run("invalid url", func(t *testing.T) {
+		t.Parallel()
+
+		if got, err := testDatabaseName("postgresql://fixture@127.0.0.1:5432/postgres?pool_max_conns=invalid"); err == nil || got != "" {
+			t.Fatalf("testDatabaseName = (%q, %v), want a configuration error", got, err)
+		}
+	})
+}
+
 func TestWaitForExportVerificationCancelsPostgresQuery(t *testing.T) {
 	t.Parallel()
 	parent, cancel := context.WithTimeout(t.Context(), 15*time.Second)
@@ -286,11 +336,10 @@ func TestWaitForExportVerificationCancelsPostgresQuery(t *testing.T) {
 	// Use a generated, migrated database so the test takes the shared database
 	// slot budget. The drop runs in t.Cleanup, after this deferred Close.
 	databaseURL := dbtest.NewURL(t)
-	parsedURL, err := url.Parse(databaseURL)
+	generatedName, err := testDatabaseName(databaseURL)
 	if err != nil {
-		t.Fatal("parse the generated test database URL")
+		t.Fatalf("read the generated test database name: %v", err)
 	}
-	generatedName := strings.TrimPrefix(parsedURL.Path, "/")
 	conn, err := connectTestDatabase(parent, databaseURL)
 	if err != nil {
 		t.Fatalf("connect to the test database: %v", err)

@@ -1123,6 +1123,56 @@ func TestChunkUpdatesRejectMissingContentType(t *testing.T) {
 	h.checkLog()
 }
 
+func TestToolCallUpdatesRejectMissingTerminalID(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	h.run()
+	idle := h.waitIdle()
+	h.agent.update(map[string]any{
+		"sessionUpdate": "tool_call",
+		"toolCallId":    "tool-1",
+		"content":       []any{map[string]any{"type": "terminal", "terminalId": "term-1"}},
+	})
+	for _, content := range []any{
+		[]any{map[string]any{"type": "terminal"}},
+		[]any{map[string]any{"type": "terminal", "terminalId": nil}},
+		[]any{map[string]any{"type": "terminal", "terminalId": 42}},
+		[]any{map[string]any{"type": "terminal", "terminalId": "term-2"}, map[string]any{"type": "terminal", "terminalId": nil}},
+	} {
+		h.agent.update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "tool-2", "content": content})
+		h.agent.update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "tool-1", "content": content})
+	}
+	h.agent.update(map[string]any{
+		"sessionUpdate": "tool_call_update",
+		"toolCallId":    "tool-1",
+		"content":       []any{map[string]any{"type": "terminal", "terminalId": "term-3"}},
+	})
+	last := h.waitKind(idle+1, "tool_call_update")
+
+	events := h.events()[idle+1 : last+1]
+	wantKinds := []string{"tool_call"}
+	for range 8 {
+		wantKinds = append(wantKinds, "bridge_error")
+	}
+	wantKinds = append(wantKinds, "tool_call_update")
+	if got := kinds(events); !slices.Equal(got, wantKinds) {
+		t.Fatalf("terminal update events %v, want %v", got, wantKinds)
+	}
+	if got := events[0].GetToolCall().GetContent()[0].GetTerminal().GetTerminalId(); got != "term-1" {
+		t.Fatalf("initial terminal id %q, want term-1", got)
+	}
+	for _, event := range events[1:9] {
+		if got := event.GetBridgeError().GetKind(); got != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR {
+			t.Fatalf("bridge error kind %s, want ACP_PROTOCOL_ERROR", got)
+		}
+	}
+	if got := events[9].GetToolCallUpdate().GetContent().GetItems()[0].GetTerminal().GetTerminalId(); got != "term-3" {
+		t.Fatalf("final terminal id %q, want term-3", got)
+	}
+	h.checkLog()
+}
+
 func TestConfigOptionUpdatesPreserveOptionsWhenMalformed(t *testing.T) {
 	t.Parallel()
 
@@ -1279,6 +1329,26 @@ func TestBridgeAnswersPermissionsWhenTheAgentHasNoModes(t *testing.T) {
 	if _, _, setModes, _, _ := h.agent.snapshot(); len(setModes) != 0 {
 		t.Fatalf("set_mode without modes: %v", setModes)
 	}
+
+	h.write(prompt("permission"))
+	request := h.waitKind(idle, "permission_request")
+	response := h.waitKind(request, "permission_response")
+	h.waitKind(response, "turn_ended")
+	events := h.events()
+	want := &sandcrewv1.PermissionResponse{
+		PermissionRequestId: events[request].GetPermissionRequest().GetPermissionRequestId(),
+		Outcome:             sandcrewv1.PermissionOutcome_PERMISSION_OUTCOME_SELECTED,
+		OptionId:            "once",
+		AutoApproved:        true,
+	}
+	if resp := events[response].GetPermissionResponse(); !proto.Equal(resp, want) {
+		t.Fatalf("permission_response %v, want %v", resp, want)
+	}
+	_, _, _, _, permissions := h.agent.snapshot()
+	if fmt.Sprint(permissions) != "[map[outcome:map[optionId:once outcome:selected]]]" {
+		t.Fatalf("agent received %v", permissions)
+	}
+	h.checkLog()
 }
 
 func TestInputsAreDeliveredAtMostOnce(t *testing.T) {
@@ -1517,6 +1587,42 @@ func TestInboxNotificationsDeliverInputs(t *testing.T) {
 		return e.GetAgentMessageChunk().GetContent().GetText() == "echo: notified"
 	})
 	h.waitState(h.waitKind(answer, "turn_ended"), sandcrewv1.AgentActivity_AGENT_ACTIVITY_IDLE)
+	h.checkLog()
+}
+
+func TestInboxRecoversAfterTheWatchedDirectoryIsReplaced(t *testing.T) {
+	// Workaround scope: Windows only. The directory watch there follows the
+	// renamed directory and reports no event, so only the regular scan
+	// finds the input in the new directory (see
+	// inbox.skipWhereRenamingTheWatchedDirectoryIsSilent). Remove the skip
+	// when fsnotify reports the rename of a watched directory on Windows.
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows keeps the directory watch after a rename and reports no event")
+	}
+	h := newHarness(t)
+	var logs syncBuffer
+	h.cfg.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	// Neither the fallback scan nor the initial scan can deliver the
+	// input: only the recovery after the loss of the watch does.
+	h.cfg.PollInterval = 20 * time.Millisecond
+	h.cfg.FallbackPollInterval = time.Hour
+	scanned := awaitInitialInboxScan(h)
+	inboxDir := filepath.Join(h.stateDir, InboxDirName)
+	if err := os.Rename(inboxDir, filepath.Join(h.stateDir, "inbox-replaced")); err != nil {
+		t.Fatal(err)
+	}
+	// writeRaw creates the new inbox directory.
+	id := h.write(prompt("after the replacement"))
+	accepted := h.waitAccepted(scanned, id)
+	// A file written after the recovery reaches the bridge as well.
+	second := h.write(prompt("second"))
+	h.waitAccepted(accepted, second)
+	h.waitFor(accepted, "answer", func(e *sandcrewv1.BridgeEvent) bool {
+		return e.GetAgentMessageChunk().GetContent().GetText() == "echo: after the replacement"
+	})
+	if !strings.Contains(logs.String(), "inbox notifications were lost") {
+		t.Errorf("no warning for the lost watch in the log:\n%s", logs.String())
+	}
 	h.checkLog()
 }
 

@@ -117,6 +117,10 @@ function SessionSecretsSection() {
         </div>
         <Button
           variant={ButtonVariant.Secondary}
+          // Add checks the new name against the listed names, so it waits
+          // for a complete first list. The list below shows the loading or
+          // retry state; a refresh keeps the last complete list.
+          disabled={secrets.data === undefined}
           onClick={() => setEditing(null)}
         >
           {t("secrets.add")}
@@ -180,6 +184,10 @@ function SessionSecretsSection() {
         description={t("secrets.dialogDescription")}
         submitLabel={t("secrets.save")}
         onSubmit={async (opening) => {
+          // The list can be gone while an Add dialog is open (for example
+          // after an organization change). Without it the duplicate check
+          // cannot run and the service would replace an existing secret.
+          if (editing === null && secrets.data === undefined) return;
           const trimmedName = name.trim();
           const nextErrors = {
             name: secretNameError(trimmedName),
@@ -197,7 +205,7 @@ function SessionSecretsSection() {
           if (
             editing === null &&
             !nextErrors.name &&
-            secrets.data?.some((s) => s.name === trimmedName)
+            secrets.data!.some((s) => s.name === trimmedName)
           ) {
             nextErrors.name = "secrets.error.nameExists";
           }
