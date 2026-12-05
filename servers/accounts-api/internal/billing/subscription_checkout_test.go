@@ -22,7 +22,7 @@ func (f *fixture) startCheckout(acct string) (string, error) {
 	var txnID string
 	err := f.db.InTx(ctx(), func(tx pgx.Tx) error {
 		var err error
-		txnID, _, _, err = f.s.StartSubscription(ctx(), tx, acct)
+		txnID, _, _, err = f.s.StartSubscription(ctx(), tx, &TxObservations{}, acct)
 		return err
 	})
 	return txnID, err

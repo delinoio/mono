@@ -517,10 +517,15 @@ func (s *Service) afterDecrease(ctx context.Context, tx pgx.Tx, observations *Tx
 		WHERE billing_account_id = $1 RETURNING low_balance_alert_count`, acct.ID, now).Scan(&count); err != nil {
 		return nil, err
 	}
-	s.logger.InfoContext(ctx, "billing_low_balance",
-		slog.String("billing_account_id", acct.ID),
-		slog.Int64("balance_usd_micros", acct.Balance),
-		slog.Int64("threshold_usd_micros", settings.LowBalanceThreshold))
+	// Capture the committed values now: the event describes state that
+	// exists only after the commit, so it is emitted from the observations.
+	accountID, balance, threshold := acct.ID, acct.Balance, settings.LowBalanceThreshold
+	observations.pending = append(observations.pending, func() {
+		s.logger.InfoContext(ctx, "billing_low_balance",
+			slog.String("billing_account_id", accountID),
+			slog.Int64("balance_usd_micros", balance),
+			slog.Int64("threshold_usd_micros", threshold))
+	})
 	return nil, s.enqueue(ctx, tx, observations, acct.ID, NotifyLowBalance, fmt.Sprintf("low_balance/%s/%d", acct.ID, count),
 		map[string]string{
 			notifyDetailBalance:   fmt.Sprint(acct.Balance),

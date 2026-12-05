@@ -36,7 +36,7 @@ func (f *fixture) checkout(accountID string) string {
 	var txnID string
 	f.tx(func(tx pgx.Tx) error {
 		var err error
-		txnID, _, _, err = f.s.StartSubscription(ctx(), tx, accountID)
+		txnID, _, _, err = f.s.StartSubscription(ctx(), tx, &TxObservations{}, accountID)
 		return err
 	})
 	return txnID

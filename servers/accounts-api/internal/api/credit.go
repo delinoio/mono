@@ -167,8 +167,8 @@ func (h *CreditHandler) GetSubscription(ctx context.Context, req *connect.Reques
 // subscription. Owner and admin only.
 func (h *CreditHandler) StartSubscription(ctx context.Context, req *connect.Request[accountsv1.StartSubscriptionRequest]) (*connect.Response[accountsv1.StartSubscriptionResponse], error) {
 	resp := &accountsv1.StartSubscriptionResponse{}
-	err := h.change(ctx, "start_subscription", req.Msg.GetBillingAccountId(), func(tx pgx.Tx, _ *billing.TxObservations, audit *auditLog, accountID, userID string, now time.Time) error {
-		txnID, sub, created, err := h.billing.StartSubscription(ctx, tx, accountID)
+	err := h.change(ctx, "start_subscription", req.Msg.GetBillingAccountId(), func(tx pgx.Tx, observations *billing.TxObservations, audit *auditLog, accountID, userID string, now time.Time) error {
+		txnID, sub, created, err := h.billing.StartSubscription(ctx, tx, observations, accountID)
 		if err != nil {
 			return err
 		}
