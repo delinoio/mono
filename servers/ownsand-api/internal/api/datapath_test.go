@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -1376,6 +1377,18 @@ func TestRelayStreamTimers(t *testing.T) {
 	// and no final event before the rotation limit (3 s in tests).
 	modeV.Store("long")
 	events, err, took = run()
+	requireRotation(t, events, err, took)
+}
+
+// requireRotation asserts the result of a relay call that the rotation limit
+// ended: no error, the full rotation time, keepalives as the last event and at
+// least five keepalives. It checks for an empty event list first so that a
+// call that ended early reports its error instead of an index panic.
+func requireRotation(t fixtureT, events []*ownsandv1.ExecEvent, err error, took time.Duration) {
+	t.Helper()
+	if len(events) == 0 {
+		t.Fatalf("rotation: no events after %v, stream error: %v", took, err)
+	}
 	if err != nil || took < 2900*time.Millisecond || events[len(events)-1].GetKeepalive() == nil {
 		t.Fatalf("rotation: %v after %v", err, took)
 	}
@@ -1387,6 +1400,61 @@ func TestRelayStreamTimers(t *testing.T) {
 	}
 	if keepalives < 5 {
 		t.Fatalf("keepalives = %d", keepalives)
+	}
+}
+
+// exitingT is a fixtureT whose Fatalf records the message and ends the
+// calling goroutine, as testing.T does. Unlike recordingT it never lets the
+// helper continue past a failed check.
+type exitingT struct {
+	failed  bool
+	message string
+}
+
+func (r *exitingT) Helper() {}
+
+func (r *exitingT) Fatalf(format string, args ...any) {
+	r.failed = true
+	r.message = fmt.Sprintf(format, args...)
+	runtime.Goexit()
+}
+
+// runRequireRotation runs requireRotation on its own goroutine, because a
+// failed Fatalf ends that goroutine.
+func runRequireRotation(events []*ownsandv1.ExecEvent, err error, took time.Duration) *exitingT {
+	rec := &exitingT{}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		requireRotation(rec, events, err, took)
+	}()
+	<-done
+	return rec
+}
+
+func TestRequireRotation(t *testing.T) {
+	t.Parallel()
+	keepalive := &ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Keepalive{Keepalive: &ownsandv1.Keepalive{}}}
+	var normal []*ownsandv1.ExecEvent
+	for range 5 {
+		normal = append(normal, keepalive)
+	}
+	if rec := runRequireRotation(normal, nil, 3*time.Second); rec.failed {
+		t.Fatalf("normal result failed: %s", rec.message)
+	}
+	// A clean, long call without events is the case that indexed an empty
+	// slice before the guard: it must fail through the test handle.
+	if rec := runRequireRotation(nil, nil, 3*time.Second); !rec.failed || !strings.Contains(rec.message, "no events after 3s") {
+		t.Fatalf("empty clean result: failed=%t message=%q", rec.failed, rec.message)
+	}
+	rec := runRequireRotation(nil, connect.NewError(connect.CodeUnavailable, errors.New("stream gone")), 120*time.Millisecond)
+	if !rec.failed {
+		t.Fatal("empty result passed")
+	}
+	for _, want := range []string{"no events", "120ms", "stream gone"} {
+		if !strings.Contains(rec.message, want) {
+			t.Fatalf("message %q lacks %q", rec.message, want)
+		}
 	}
 }
 
