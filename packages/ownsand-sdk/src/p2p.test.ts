@@ -4776,7 +4776,21 @@ describe("peer-to-peer data path", () => {
 
       for (const close of ["close", "delete"] as const) {
         test(`${close} releases a pending iterator after a peer write acknowledgement`, async () => {
-          const { h, rtc } = p2pSetup(hanging);
+          // Hold the acknowledgement of the first chunk so that the test
+          // controls when the SDK may read ahead from the source.
+          const firstChunk = Promise.withResolvers<void>();
+          let releaseAck: (() => void) | undefined;
+          const { h, rtc } = p2pSetup((frame, peer) => {
+            if (
+              frame.payload.case === "fileWriteChunk" &&
+              frame.payload.value.offset === 0n
+            ) {
+              releaseAck = () => hanging(frame, peer);
+              firstChunk.resolve();
+              return;
+            }
+            hanging(frame, peer);
+          });
           h.api.unary(SandboxService, "DeleteSandbox", (request) => ({
             sandbox: { sandboxId: request.sandboxId },
           }));
@@ -4803,7 +4817,14 @@ describe("peer-to-peer data path", () => {
             },
           };
           const write = sandbox.writeFile("/a", source).catch((error) => error);
+          await h.clock.run(firstChunk.promise);
+          await h.clock.settle();
+          // The first chunk is sent but not acknowledged: no read-ahead yet.
+          expect(reads).toBe(1);
+          expect(releaseAck).toBeDefined();
+          releaseAck!();
           await h.clock.run(reading.promise);
+          expect(reads).toBe(2);
           if (close === "close") {
             sandbox.close();
           } else {
