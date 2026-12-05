@@ -2568,6 +2568,49 @@ describe("chat view", () => {
     }
   });
 
+  test("returns each Markdown footnote link to its own reference", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const path = `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`;
+    await signInAndOpen({ app, screen }, path);
+    // The second reference to `note` and the first reference to `note-2`
+    // would share one generated ID without unique reference IDs.
+    await screen
+      .getByLabel("Message")
+      .fill(
+        "Collide first[^note] second[^note] third[^note-2].\n\n[^note]: Plain note.\n[^note-2]: Suffixed note.",
+      );
+    await screen.getByRole("button", "Send", { exact: true }).tap();
+    const message = '.chat-user .markdown:has-text("Collide first")';
+    await expect(
+      browser.locator(`${message} .footnotes li`).first(),
+    ).toBeVisible();
+
+    const references = browser.locator(`${message} a[data-footnote-ref]`);
+    const returns = browser.locator(`${message} a[data-footnote-backref]`);
+    // `:has-text` is not CSS, so read the DOM by text for the ID checks.
+    const ids = await browser.evaluate(() => {
+      const root = [...document.querySelectorAll(".chat-user .markdown")].find(
+        (element) => element.textContent?.includes("Collide first"),
+      );
+      const all = [...(root?.querySelectorAll("[id]") ?? [])].map(
+        ({ id }) => id,
+      );
+      return { total: all.length, unique: new Set(all).size };
+    });
+    expect(ids.unique).toBe(ids.total);
+
+    // Follow every return link in order. Each one must focus its own
+    // reference, which is the reference with the same position in the text.
+    for (const index of [0, 1, 2]) {
+      await references.nth(index).tap();
+      await returns.nth(index).tap();
+      await expect(references.nth(index)).toBeFocused();
+    }
+  });
+
   test("localizes Markdown footnote labels when the language changes", async ({
     app,
     browser,
