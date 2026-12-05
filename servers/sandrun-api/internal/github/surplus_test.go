@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -694,6 +695,101 @@ func TestSurplusAcknowledgmentBoundsLockedRow(t *testing.T) {
 	w.l.GitHub.CheckSurplusOnce(t.Context())
 	if got := pending(); got != 0 {
 		t.Fatalf("pending checks after the lock was released = %d, want 0", got)
+	}
+}
+
+// surplusPendingProfiles returns the profile IDs with a pending check.
+func surplusPendingProfiles(t *testing.T, w *ghWorld) map[string]bool {
+	t.Helper()
+	rows, err := w.env.DB.Pool.Query(t.Context(), "SELECT runner_profile_id::text FROM github_surplus_checks WHERE organization_id = $1", w.org.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending := map[string]bool{}
+	for _, id := range ids {
+		pending[id] = true
+	}
+	return pending
+}
+
+// TestSurplusLockedChecksDoNotStarveLaterPools fills a whole batch with older
+// checks whose worker lock another session holds. A healthy pool that became
+// due later must still get its turn, and a held pool must be tried again once
+// its lock is free.
+func TestSurplusLockedChecksDoNotStarveLaterPools(t *testing.T) {
+	t.Parallel()
+	const held = 16 // the size of one batch
+	w := newGHWorld(t, worldOpts{manualDispatch: true})
+	w.link(t, 501, "acme")
+	var heldProfiles []string
+	for i := 0; i <= held; i++ {
+		name := "pool" + string(rune('a'+i))
+		id := w.createProfile(t, ghProfile(name, 0))
+		w.send(t, "workflow_job", job("completed", 501, int64(i+1), []string{"self-hosted", "sandrun-" + name}, ""))
+		if i < held {
+			heldProfiles = append(heldProfiles, id)
+		}
+	}
+	healthy := ""
+	for id := range surplusPendingProfiles(t, w) {
+		if !slices.Contains(heldProfiles, id) {
+			healthy = id
+		}
+	}
+	pending := surplusPendingProfiles(t, w)
+	if len(pending) != held+1 || healthy == "" {
+		t.Fatalf("pending pools = %d, healthy %q; want %d pools and one healthy", len(pending), healthy, held+1)
+	}
+
+	// Another session holds the worker locks, like a worker of a previous
+	// lease holder that is still checking those pools.
+	holder, err := w.env.DB.ConnectSession(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = holder.Close(context.Background()) })
+	var installationID string
+	if err := holder.QueryRow(t.Context(), "SELECT installation_id::text FROM github_surplus_checks WHERE organization_id = $1 LIMIT 1", w.org.ID).Scan(&installationID); err != nil {
+		t.Fatal(err)
+	}
+	lock := func(id string) bool {
+		var ok bool
+		if err := holder.QueryRow(t.Context(), `SELECT pg_try_advisory_lock(
+			hashtextextended('sandrun.github-surplus-worker:' || $1::text || ':' || $2::text, 0))`, installationID, id).Scan(&ok); err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	for _, id := range heldProfiles {
+		if !lock(id) {
+			t.Fatalf("could not lock the worker of pool %s", id)
+		}
+	}
+
+	// The first batch holds only locked pools. The next pass must reach the
+	// healthy pool before it tries any of them again.
+	w.l.GitHub.CheckSurplusOnce(t.Context())
+	w.l.GitHub.CheckSurplusOnce(t.Context())
+	pending = surplusPendingProfiles(t, w)
+	if pending[healthy] {
+		t.Fatal("the healthy pool still waits behind the locked pools after two passes")
+	}
+	if len(pending) != held {
+		t.Fatalf("pending pools after two passes = %d, want only the %d locked pools", len(pending), held)
+	}
+
+	// Keeping a locked check is not an acknowledgment, and the check is tried
+	// again as soon as its lock is free.
+	if _, err := holder.Exec(t.Context(), "SELECT pg_advisory_unlock_all()"); err != nil {
+		t.Fatal(err)
+	}
+	w.l.GitHub.CheckSurplusOnce(t.Context())
+	if got := surplusPendingProfiles(t, w); len(got) != 0 {
+		t.Fatalf("pending pools after the locks were released = %d, want 0", len(got))
 	}
 }
 
