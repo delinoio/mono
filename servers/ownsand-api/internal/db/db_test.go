@@ -308,13 +308,42 @@ func TestOpenWithDirectClosesPoolWhenDirectPingFails(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	database, err := db.OpenWithDirect(ctx, url, "postgres://test@"+address+"/test?sslmode=disable&connect_timeout=2")
+	// A name that only this test's request pool uses lets an independent
+	// connection count the sessions that the failed open leaves behind.
+	const applicationName = "ownsand_direct_ping_failure_pool"
+	database, err := db.OpenWithDirect(ctx, withApplicationName(url, applicationName), "postgres://test@"+address+"/test?sslmode=disable&connect_timeout=2")
 	if database != nil {
 		database.Close()
 		t.Fatal("OpenWithDirect returned a database with an unreachable direct URL")
 	}
 	if err == nil || !strings.HasPrefix(err.Error(), "ping direct database: ") {
 		t.Fatalf("OpenWithDirect error = %v, want a direct ping error", err)
+	}
+
+	observer, err := pgx.Connect(ctx, dbtest.URL(t))
+	if err != nil {
+		t.Fatalf("connect observer: %v", err)
+	}
+	defer func() {
+		if err := observer.Close(context.Background()); err != nil {
+			t.Errorf("close observer: %v", err)
+		}
+	}()
+	// The server ends a session shortly after the client closes its
+	// connection, so poll for a bounded time instead of reading once.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var sessions int
+		if err := observer.QueryRow(ctx, "SELECT count(*) FROM pg_stat_activity WHERE application_name = $1", applicationName).Scan(&sessions); err != nil {
+			t.Fatalf("count request pool sessions: %v", err)
+		}
+		if sessions == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("request pool left %d sessions with application_name %q after the direct ping failed, want 0", sessions, applicationName)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }
 
