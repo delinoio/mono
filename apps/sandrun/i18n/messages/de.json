@@ -529,7 +529,7 @@
   "integrations.ownSand.dialog.orgLabel": "OwnSand-Organisations-ID",
   "integrations.ownSand.dialog.keyLabel": "OwnSand-API-Schlüssel",
   "integrations.ownSand.removeDialog.title": "OwnSand-Verknüpfung entfernen?",
-  "integrations.ownSand.removeDialog.description": "SandRun stellt die Aufgabenzuweisung ein, setzt alle Anfragen in der Warteschlange auf „Abgebrochen“, löscht alle Runner dieser Organisation und löscht anschließend den gespeicherten API-Schlüssel.",
+  "integrations.ownSand.removeDialog.description": "Beim Entfernen der Verknüpfung werden alle wartenden, startenden und laufenden Anfragen dieser Organisation beendet, auch Anfragen ohne Runner. SandRun stellt außerdem die Aufgabenzuweisung ein, löscht alle Runner dieser Organisation und löscht den gespeicherten API-Schlüssel.",
   "common.save": "Speichern",
   "integrations.github.connect": "GitHub verbinden",
   "integrations.github.description": "SandRun registriert Runner auf Organisationsebene für GitHub Actions-Jobs, deren Label {label} ein Runner-Profil angibt. Installieren Sie die SandRun GitHub App für eine GitHub-Organisation. GitHub leitet Sie anschließend zu dieser Konsole zurück.",
