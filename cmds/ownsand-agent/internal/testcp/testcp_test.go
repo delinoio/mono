@@ -232,3 +232,103 @@ func (w *gatedResponseWriter) SetWriteDeadline(deadline time.Time) error {
 	close(w.released)
 	return nil
 }
+
+// appendWithoutSignal records env at the given time without waking waiters. It
+// reproduces the interleaving in which a waiter resumes through its timer
+// although a matching envelope was recorded since its last scan.
+func appendWithoutSignal(s *Server, env *ownsandv1.AgentEnvelope, at time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.received = append(s.received, env)
+	s.receivedAt = append(s.receivedAt, at)
+}
+
+func commandResultMatcher(id string) func(*ownsandv1.AgentEnvelope) bool {
+	return func(e *ownsandv1.AgentEnvelope) bool { return e.GetCommandResult().GetCommandId() == id }
+}
+
+func commandResultEnvelope(id string) *ownsandv1.AgentEnvelope {
+	return &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CommandResult{
+		CommandResult: &ownsandv1.AgentCommandResult{CommandId: id},
+	}}
+}
+
+func TestWaitForRescansAtDeadline(t *testing.T) {
+	const timeout = 10 * time.Second
+	tests := []struct {
+		name      string
+		offset    time.Duration // recorded time relative to the cutoff
+		record    bool
+		wantFound bool
+	}{
+		{name: "recorded before the cutoff", offset: -time.Nanosecond, record: true, wantFound: true},
+		{name: "recorded at the cutoff", offset: 0, record: true, wantFound: true},
+		{name: "recorded after the cutoff", offset: time.Nanosecond, record: true, wantFound: false},
+		{name: "absent", record: false, wantFound: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := &Server{notify: make(chan struct{})}
+				cutoff := time.Now().Add(timeout)
+				// An earlier envelope that does not match keeps the original index meaningful.
+				s.record(nil, commandResultEnvelope("other"))
+				type result struct {
+					env *ownsandv1.AgentEnvelope
+					idx int
+				}
+				done := make(chan result, 1)
+				go func() {
+					env, idx := s.WaitFor(timeout, 0, commandResultMatcher("want"))
+					done <- result{env, idx}
+				}()
+				synctest.Wait()
+				if tc.record {
+					appendWithoutSignal(s, commandResultEnvelope("want"), cutoff.Add(tc.offset))
+				}
+				time.Sleep(timeout)
+				synctest.Wait()
+				select {
+				case got := <-done:
+					if tc.wantFound {
+						if got.env == nil || got.idx != 1 || got.env.GetCommandResult().GetCommandId() != "want" {
+							t.Fatalf("WaitFor = (%v, %d), want the recorded envelope at index 1", got.env, got.idx)
+						}
+					} else if got.env != nil || got.idx != -1 {
+						t.Fatalf("WaitFor = (%v, %d), want a timeout", got.env, got.idx)
+					}
+				default:
+					t.Fatal("WaitFor did not return at its timeout")
+				}
+			})
+		})
+	}
+}
+
+func TestWaitForReturnsMatchRecordedWhileWaiting(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &Server{notify: make(chan struct{})}
+		done := make(chan *ownsandv1.AgentCommandResult, 1)
+		go func() { done <- s.CommandResult(time.Minute, "want") }()
+		synctest.Wait()
+		s.record(nil, commandResultEnvelope("want"))
+		synctest.Wait()
+		select {
+		case got := <-done:
+			if got.GetCommandId() != "want" {
+				t.Fatalf("CommandResult = %v, want command id want", got)
+			}
+		default:
+			t.Fatal("CommandResult did not return after the result was recorded")
+		}
+	})
+}
+
+func TestCommandResultTimesOutWithoutResult(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &Server{notify: make(chan struct{})}
+		if got := s.CommandResult(time.Second, "missing"); got != nil {
+			t.Fatalf("CommandResult = %v, want nil", got)
+		}
+	})
+}
