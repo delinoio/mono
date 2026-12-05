@@ -423,6 +423,9 @@ func (s *Service) onTransactionCompleted(ctx context.Context, tx pgx.Tx, observa
 		}, now); err != nil {
 			return out, err
 		}
+		// addGrant reports telemetry only for a grant that this event added,
+		// so a grant ID without telemetry names a grant of an earlier event.
+		grantExisted := grantID != "" && out.Grant == nil
 		if amountErr == nil && txn.Details.Totals.Subtotal != "" && paid == 0 && grantID == "" &&
 			(source == accountSourceCheckout || source == accountSourceSubscription) {
 			invoiceID, err := newID()
@@ -462,7 +465,7 @@ func (s *Service) onTransactionCompleted(ctx context.Context, tx pgx.Tx, observa
 				slog.String("paddle_event_id", ev.EventID), slog.String("billing_account_id", accountID),
 				slog.String("paddle_subscription_id", txn.SubscriptionID),
 				slog.String("paddle_transaction_id", txn.ID))
-		} else if err := s.activateFromPayment(ctx, tx, observations, acct, ev.EventID, txn, now); err != nil {
+		} else if err := s.activateFromPayment(ctx, tx, observations, acct, ev.EventID, txn, grantExisted, now); err != nil {
 			return out, err
 		}
 	default:
