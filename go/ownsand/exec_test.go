@@ -1393,14 +1393,69 @@ func TestExecPausedBeforeStartedResumesAndSends(t *testing.T) {
 	cp := newFakeCP(t)
 	cp.agent.run = lineRun(1, 0)
 	cp.setState(ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
+	// The sandbox stays PAUSED until the SDK has made its first Exec attempt
+	// and then polled the paused sandbox. A wall-clock timer could resume the
+	// sandbox before the first admission on a slow runner and skip the paused
+	// branch under test.
+	execAttempted := make(chan struct{})
+	pausedPolled := make(chan struct{})
+	markExecAttempted := sync.OnceFunc(func() { close(execAttempted) })
+	markPausedPoll := sync.OnceFunc(func() { close(pausedPolled) })
+	cp.relayScript = func(method string, _ int) relayAction {
+		if method == "Exec" {
+			markExecAttempted()
+		}
+		return relayAction{}
+	}
+	cp.onGetSandbox = func(sb *ownsandv1.Sandbox) {
+		select {
+		case <-execAttempted:
+			if isPaused(sb) {
+				markPausedPoll()
+			}
+		default:
+		}
+	}
 	c := cp.client(t, TransportRelay)
-	go func() {
-		time.Sleep(c.timing.recoveryWindow + 200*time.Millisecond)
-		cp.setState(ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
-	}()
 	s := cp.handle(t, c)
-	res, r := runExec(t, s)
-	checkLines(t, res, r, 1)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	r := &recorder{}
+	result := make(chan execResult, 1)
+	go func() {
+		res, err := s.Exec(ctx, ExecParams{Command: []string{"run"}, OnEvent: r.on})
+		result <- execResult{res: res, err: err}
+	}()
+	select {
+	case <-pausedPolled:
+	case got := <-result:
+		t.Fatalf("exec ended before the paused sandbox was polled: result %+v, error %v", got.res, got.err)
+	case <-ctx.Done():
+		t.Fatalf("waiting for a GetSandbox poll while paused: %v", ctx.Err())
+	}
+	cp.setState(ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+
+	var got execResult
+	select {
+	case got = <-result:
+	case <-ctx.Done():
+		t.Fatalf("waiting for exec result: %v", ctx.Err())
+	}
+	if got.err != nil {
+		t.Fatalf("exec: %v", got.err)
+	}
+	checkLines(t, got.res, r, 1)
+	if n := cp.agent.totalRuns(); n != 1 {
+		t.Fatalf("command ran %d times, want 1", n)
+	}
+	reqs := cp.execRequests()
+	if len(reqs) != 2 {
+		t.Fatalf("relay received %d Exec requests, want 2", len(reqs))
+	}
+	if !proto.Equal(reqs[0], reqs[1]) {
+		t.Fatal("resent ExecRequest differs from the initial ExecRequest")
+	}
 }
 
 func TestRelayExecNotFoundOutcome(t *testing.T) {
