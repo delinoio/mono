@@ -50,6 +50,9 @@ export function Switch({
         <FieldDescription
           className="dui-switch-description"
           hidden={!hasDescription}
+          // A description can hold block content such as lists, which a paragraph
+          // cannot contain in parsed HTML.
+          render={<div />}
         >
           {hasDescription ? description : null}
         </FieldDescription>
