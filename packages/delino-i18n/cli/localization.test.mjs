@@ -583,6 +583,9 @@ test("registry rejects case-equivalent language tags before reading catalogs", a
     ["pt-BR", "pt-br"],
     ["pt-br", "pt-BR"],
     ["pt-BR", "pt-BR"],
+    ["PT-BR", "pt-br"],
+    ["pt-br", "PT-BR"],
+    ["PT-BR", "Pt-Br"],
   ]) {
     const root = await temporary(t);
     // No catalogs exist: the registry check must fail before any read.
@@ -611,6 +614,49 @@ test("registry keeps the written spelling of one mixed-case tag", async (t) => {
   );
   await readFile(join(data.root, "i18n/messages/pt-br.json"), "utf8");
   assert.deepEqual((await inspect(await loadProject(data.root))).issues, []);
+});
+
+test("registry accepts an uppercase primary subtag and keeps its spelling", async (t) => {
+  const root = await temporary(t);
+  await writeJson(join(root, "i18n/locales.json"), {
+    sourceLang: "en",
+    locales: [
+      { lang: "en", label: "English" },
+      { lang: "PT-BR", label: "Portuguese" },
+    ],
+  });
+  await writeJson(join(root, "i18n/messages/en.json"), { greeting: "Hello" });
+  const data = await loadProject(root);
+  assert.deepEqual(
+    data.locales.map((locale) => locale.lang),
+    ["en", "PT-BR"],
+  );
+  assert.equal(
+    await generate(data, async (_locale, input) => input, "PT-BR"),
+    1,
+  );
+  await readFile(join(root, "i18n/messages/PT-BR.json"), "utf8");
+  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
+});
+
+test("registry still rejects malformed primary subtags and non-en source", async (t) => {
+  for (const lang of ["P", "PTBR", "P1-BR", "PT_BR", "PT-", "../PT", "en/PT"]) {
+    const root = await temporary(t);
+    await writeJson(join(root, "i18n/locales.json"), {
+      sourceLang: "en",
+      locales: [
+        { lang: "en", label: "English" },
+        { lang, label: "Invalid" },
+      ],
+    });
+    await assert.rejects(loadProject(root), /Invalid|Unknown/u, lang);
+  }
+  const root = await temporary(t);
+  await writeJson(join(root, "i18n/locales.json"), {
+    sourceLang: "EN",
+    locales: [{ lang: "EN", label: "English" }],
+  });
+  await assert.rejects(loadProject(root), /source language must be en/u);
 });
 
 test("registry rejects fr-FR-fr before reading catalogs", async (t) => {
