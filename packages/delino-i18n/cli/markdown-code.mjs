@@ -52,6 +52,74 @@ export function scanInlineLinkDestination(text, offset) {
     : null;
 }
 
+// A reference definition starts at the beginning of a line or after block
+// quote markers and list item markers, each indented by up to three spaces.
+// The prefix match ends before the opening bracket of the label.
+export const DEFINITION_PREFIX =
+  /^(?: {0,3}>[ \t]?| {0,3}(?:[-+*]|[0-9]{1,9}[.)])[ \t]+)* {0,3}(?=\[)/gmu;
+
+// A definition inside block quotes repeats each quote marker (or omits it, as
+// a lazy continuation) on the lines that continue its label, destination and
+// title. The patterns depend on the quote depth of the definition's first
+// line, and each stays unanchored for a sticky or anchored use.
+const definitionPatterns = new Map();
+function definitionPatternsFor(depth) {
+  let patterns = definitionPatterns.get(depth);
+  if (!patterns) {
+    // The prefix of a continuation line after its line break.
+    const lineStart = `[ \\t]*(?:>[ \\t]*){0,${depth}}`;
+    patterns = {
+      // A label spans lines but never a blank line.
+      label: new RegExp(
+        `\\[((?:\\\\[\\s\\S]|[^\\[\\]\\\\\\r\\n]|\\r?\\n(?![ \\t]*(?:>[ \\t]*)*(?:[\\r\\n]|$))${lineStart})+)\\]:[ \\t]*(?:\\r?\\n${lineStart})?`,
+        "uy",
+      ),
+      lineBreak: new RegExp(`\\r?\\n${lineStart}`, "gu"),
+      gap: new RegExp(`^[ \\t]*(?:\\r?\\n${lineStart})?`, "u"),
+    };
+    definitionPatterns.set(depth, patterns);
+  }
+  return patterns;
+}
+
+// Reads one link reference definition whose prefix match is `prefix` (a
+// match of DEFINITION_PREFIX). The result keeps original offsets: `start` is
+// the line start of the definition, including its container markers, `end`
+// follows the title (or the destination) and `labelText` is normalized across
+// the label's lines. Returns undefined when the text is not a definition.
+export function readReferenceDefinition(text, prefix) {
+  const depth = prefix[0].split(">").length - 1;
+  const { label, lineBreak, gap: gapPattern } = definitionPatternsFor(depth);
+  label.lastIndex = prefix.index + prefix[0].length;
+  const match = label.exec(text);
+  if (!match) return;
+  const labelText = match[1].replace(lineBreak, " ");
+  if (!labelText.trim()) return;
+  const bodyStart = label.lastIndex;
+  const rest = text.slice(bodyStart);
+  const enclosed = rest.match(ANGLE_DESTINATION);
+  const bare = enclosed ?? rest.match(/^\S+/u);
+  if (!bare) return;
+  const destinationStart = bodyStart + (enclosed ? 1 : 0);
+  const destinationEnd = bodyStart + bare[0].length - (enclosed ? 1 : 0);
+  let end = destinationEnd + (enclosed ? 1 : 0);
+  const gap = text.slice(end).match(gapPattern)[0];
+  const title = gap && text.slice(end + gap.length).match(LINK_TITLE);
+  if (title) {
+    const titleEnd = end + gap.length + title[0].length;
+    const trailing = text.slice(titleEnd).match(/^[ \t]*(?=\r?\n|$)/u);
+    if (trailing) end = titleEnd + trailing[0].length;
+  }
+  return {
+    labelText,
+    start: prefix.index,
+    end,
+    destinationStart,
+    destinationEnd,
+    angle: Boolean(enclosed),
+  };
+}
+
 const quoteMarker = /^ {0,3}> ?/u;
 const listMarker = /^ {0,3}([-+*]|[0-9]{1,9}[.)])(?: {1,4}(?! )| |$)/u;
 const thematicBreak = /^ {0,3}(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})$/u;
@@ -224,11 +292,28 @@ function* markdownBlocks(text, bodyStart) {
   if (block && block.kind !== "comment") yield block;
 }
 
+// An inline HTML open or closing tag as CommonMark defines it. Attribute
+// values may be quoted and may contain backticks. Whitespace between the parts
+// may include one line ending, and a paragraph never holds a blank line.
+const HTML_WHITESPACE = "[ \\t\\r\\n]";
+const HTML_ATTRIBUTE = [
+  `${HTML_WHITESPACE}+[A-Za-z_:][A-Za-z0-9_.:-]*`,
+  `(?:${HTML_WHITESPACE}*=${HTML_WHITESPACE}*`,
+  `(?:[^ \\t\\r\\n"'=<>\`]+|'[^']*'|"[^"]*"))?`,
+].join("");
+const HTML_TAG = new RegExp(
+  `<(?:[A-Za-z][A-Za-z0-9-]*(?:${HTML_ATTRIBUTE})*${HTML_WHITESPACE}*/?>|/[A-Za-z][A-Za-z0-9-]*${HTML_WHITESPACE}*>)`,
+  "uy",
+);
+
 // Backtick runs pair as CommonMark code spans, which bind tighter than link
-// syntax. Between runs, a `](` that closes a bracket pair and forms a valid
-// inline link skips its destination and title, so a backtick there never
-// opens or closes a span. The bracket depth ignores escaped brackets, and
-// brackets inside spans are never scanned.
+// syntax. Raw HTML tags bind just as tightly. Between runs, an HTML tag is
+// skipped whole, and so is a `](` that closes a bracket pair and forms a valid
+// inline link (its destination and title), so a backtick there never opens or
+// closes a span. A run that follows a skipped region still pairs normally; a
+// span that starts before such a region keeps its precedence, as in CommonMark.
+// The bracket depth ignores escaped brackets, and brackets inside spans are
+// never scanned.
 function scanInlineCode(text, start, end, ranges) {
   const paragraph = text.slice(start, end);
   const runs = [...paragraph.matchAll(/`+/gu)];
@@ -256,8 +341,8 @@ function scanInlineCode(text, start, end, ranges) {
       index++;
       continue;
     }
-    let linkEnd;
-    for (let position = cursor; position < offset && linkEnd === undefined;) {
+    let skipEnd;
+    for (let position = cursor; position < offset && skipEnd === undefined;) {
       const char = paragraph[position];
       if (char === "\\") {
         position += 2;
@@ -266,13 +351,19 @@ function scanInlineCode(text, start, end, ranges) {
       if (char === "[") depth++;
       else if (char === "]" && depth > 0) {
         depth--;
-        if (paragraph[position + 1] === "(")
-          linkEnd = scanInlineLinkDestination(paragraph, position + 2)?.close;
+        if (paragraph[position + 1] === "(") {
+          const link = scanInlineLinkDestination(paragraph, position + 2);
+          if (link) skipEnd = link.close + 1;
+        }
+      } else if (char === "<") {
+        HTML_TAG.lastIndex = position;
+        const tag = HTML_TAG.exec(paragraph);
+        if (tag) skipEnd = position + tag[0].length;
       }
       position++;
     }
-    if (linkEnd !== undefined) {
-      cursor = linkEnd + 1;
+    if (skipEnd !== undefined) {
+      cursor = skipEnd;
       continue;
     }
     const span = spans[index];
@@ -290,6 +381,26 @@ function scanInlineCode(text, start, end, ranges) {
     cursor = close.index + close[0].length;
     index = span.closeIndex + 1;
   }
+}
+
+// A paragraph starts with zero or more reference definitions, each on its own
+// lines. Returns the offset of the first line after them, which is `end` when
+// the whole block consists of definitions.
+const leadingDefinitionPrefix = new RegExp(DEFINITION_PREFIX.source, "muy");
+function skipReferenceDefinitions(text, start, end) {
+  let position = start;
+  while (position < end) {
+    leadingDefinitionPrefix.lastIndex = position;
+    const prefix = leadingDefinitionPrefix.exec(text);
+    const definition = prefix && readReferenceDefinition(text, prefix);
+    if (!definition || definition.end > end) break;
+    position = definition.end;
+    // The next definition starts on the line after this one.
+    const lineBreak = text.slice(position, end).match(/^\r\n|^[\r\n]/u);
+    if (!lineBreak) break;
+    position += lineBreak[0].length;
+  }
+  return position;
 }
 
 function headingIds(text, start, end, code, codeIndex) {
@@ -330,12 +441,16 @@ export function scanMarkdown(text, bodyStart = 0) {
       const next = block.start + lineBreak.index + lineBreak[0].length;
       if (next < block.end) continuations.add(next);
     }
+    // Leading reference definitions are block syntax, not inline content, so
+    // a backtick in a definition label, destination or title is literal and
+    // never pairs with a delimiter in the text after it.
+    const inlineStart = skipReferenceDefinitions(text, block.start, block.end);
     const codeIndex = code.length;
-    scanInlineCode(text, block.start, block.end, code);
+    scanInlineCode(text, inlineStart, block.end, code);
     if (block.level) {
       headings.push({
         level: block.level,
-        ids: headingIds(text, block.start, block.end, code, codeIndex),
+        ids: headingIds(text, inlineStart, block.end, code, codeIndex),
       });
     }
   }
