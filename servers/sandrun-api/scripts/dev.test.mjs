@@ -609,9 +609,22 @@ const lingeringDescendant = [
   'echo "$!" > "$PIDS_FILE"',
 ];
 const failingBuildScript = [...lingeringDescendant, "exit 37"].join("\n");
+// The built server records that it started and whether the descendant the
+// build published was still running at that moment, so a launcher that skips
+// the server or starts it before the drain fails the test. A zombie counts as
+// ended because it has exited and holds no output pipe.
+const startRecordSuffix = ".server";
+const recordingServerScript = [
+  "#!/bin/sh",
+  'pid=$(cat "$PIDS_FILE")',
+  'state=$(ps -o stat= -p "$pid" 2>/dev/null | tr -d " ")',
+  'case "$state" in ""|Z*) alive=0 ;; *) alive=1 ;; esac',
+  `echo "started alive=$alive" > "$PIDS_FILE${startRecordSuffix}"`,
+  "exit 0",
+].join("\n");
 const succeedingBuildScript = [
   'while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; fi; shift; done',
-  `printf '#!/bin/sh\\nexit 0\\n' > "$out"`,
+  `cat > "$out" <<'SERVER'\n${recordingServerScript}\nSERVER`,
   'chmod 755 "$out"',
   ...lingeringDescendant,
   "exit 0",
@@ -636,6 +649,34 @@ function descendantPidsFile(t) {
 }
 
 const descendantPid = (file) => Number(readFileSync(file, "utf8").trim());
+
+// Returns why the record proves the server did not start with the build's
+// descendant still running, or an empty string when it does.
+function serverStartRecordProblem(record) {
+  if (record === undefined) return "the server never recorded its startup";
+  const match = /^started alive=([01])\s*$/.exec(record);
+  if (!match) return `the startup record is invalid: ${JSON.stringify(record)}`;
+  return match[1] === "0"
+    ? ""
+    : "the server started while a build descendant was still running";
+}
+
+const readServerStartRecord = (pidsFile) => {
+  try {
+    return readFileSync(`${pidsFile}${startRecordSuffix}`, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return undefined;
+    throw error;
+  }
+};
+
+test("the startup record check accepts only a server that saw no descendant", () => {
+  assert.equal(serverStartRecordProblem("started alive=0\n"), "");
+  assert.match(serverStartRecordProblem(undefined), /never recorded/);
+  assert.match(serverStartRecordProblem("started alive=1\n"), /still running/);
+  assert.match(serverStartRecordProblem(""), /invalid/);
+  assert.match(serverStartRecordProblem("started alive=x\n"), /invalid/);
+});
 
 test(
   "a build that exits on its own ends its remaining descendants first",
@@ -676,6 +717,11 @@ test(
     });
 
     assert.equal(code, 0, output);
+    assert.equal(
+      serverStartRecordProblem(readServerStartRecord(pidsFile)),
+      "",
+      output,
+    );
     const pid = descendantPid(pidsFile);
     assert.ok(pid > 1, "the fake build did not publish its descendant");
     assert.equal(
