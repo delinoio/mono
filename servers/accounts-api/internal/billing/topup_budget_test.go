@@ -189,14 +189,15 @@ func TestAutoTopUpClaimDeadlineKeepsPending(t *testing.T) {
 
 			waitCtx, stopWaiting := context.WithTimeout(t.Context(), 10*time.Second)
 			defer stopWaiting()
-			holder, err := f.db.Pool.Begin(waitCtx)
-			if err != nil {
+			// The holder runs outside the pool so that the worker can use a
+			// pooled connection even when pool_max_conns is 1.
+			holder, holderPID := f.beginDedicatedLockHolder(waitCtx)
+			var lockedPID int
+			if err := holder.QueryRow(waitCtx, scenario.lock, acct).Scan(&lockedPID); err != nil {
 				t.Fatal(err)
 			}
-			defer func() { _ = holder.Rollback(context.Background()) }()
-			var holderPID int
-			if err := holder.QueryRow(waitCtx, scenario.lock, acct).Scan(&holderPID); err != nil {
-				t.Fatal(err)
+			if lockedPID != holderPID {
+				t.Fatalf("lock query ran on backend %d, want the holder backend %d", lockedPID, holderPID)
 			}
 
 			runCtx, cancel := context.WithCancel(t.Context())

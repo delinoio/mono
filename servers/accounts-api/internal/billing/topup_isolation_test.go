@@ -42,14 +42,16 @@ func (f *fixture) claimAfterSettingsUpdate(acct string, enabled bool) {
 	f.t.Helper()
 	ctx, cancel := context.WithTimeout(ctx(), isolationFixtureTimeout)
 	defer cancel()
-	tx, err := f.db.Pool.Begin(ctx)
-	if err != nil {
+	// The holder runs outside the pool so that the worker can use a pooled
+	// connection even when pool_max_conns is 1. The settings update below
+	// runs on the holder transaction, not on the pool.
+	tx, holderPID := f.beginDedicatedLockHolder(ctx)
+	var lockedPID int
+	if err := tx.QueryRow(ctx, lockCapAccount, acct).Scan(&lockedPID); err != nil {
 		f.t.Fatal(err)
 	}
-	defer func() { _ = tx.Rollback(context.Background()) }()
-	var holderPID int
-	if err := tx.QueryRow(ctx, lockCapAccount, acct).Scan(&holderPID); err != nil {
-		f.t.Fatal(err)
+	if lockedPID != holderPID {
+		f.t.Fatalf("lock query ran on backend %d, want the holder backend %d", lockedPID, holderPID)
 	}
 	if _, err := UpdateAutoTopUp(ctx, tx, acct, autoSettings(enabled, 10*usd, 25*usd, 100*usd), f.s.timestamp()); err != nil {
 		f.t.Fatal(err)
