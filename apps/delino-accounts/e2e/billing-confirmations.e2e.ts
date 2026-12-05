@@ -988,6 +988,10 @@ describe("cancellation confirmation after a subscription refresh", () => {
     );
     await expect(activeWarning).toBeVisible();
     await expect(pastDueWarning).toBeHidden();
+    const inactiveNotice = screen.getByText(
+      "Your subscription is paused or a renewal payment is overdue.",
+    );
+    await expect(inactiveNotice).toBeHidden();
 
     await browser.evaluate(() =>
       window.billingConfirmations.failSubscriptionRefresh().then(() => null),
@@ -1003,6 +1007,7 @@ describe("cancellation confirmation after a subscription refresh", () => {
       { status: SubscriptionStatus.PAST_DUE, cancelAtPeriodEnd: false },
     );
     await expect(screen.getByText("Subscription inactive")).toBeVisible();
+    await expect(inactiveNotice).toBeVisible();
     await expect(retryNotice).toBeHidden();
     await expect(dialog).toBeVisible();
     // The open dialog follows the refreshed status and drops the promise
