@@ -190,7 +190,7 @@ func TestRunReportsPublicBindErrorWithoutSignal(t *testing.T) { //nolint:paralle
 		t.Fatalf("run did not return within %s", runBindErrorTimeout)
 	}
 	var opErr *net.OpError
-	if !errors.As(err, &opErr) || opErr.Op != "listen" || !errors.Is(err, syscall.EADDRINUSE) {
+	if !errors.As(err, &opErr) || opErr.Op != "listen" || !isAddrInUse(err) {
 		t.Errorf("run error = %v, want a listen address-in-use error", err)
 	}
 }
