@@ -56,16 +56,75 @@ keep_scratch=0
 # checkout. It is empty until this process creates it, so the EXIT trap never
 # removes a lock that another run owns.
 lock_dir=""
+# Publication state of `generate`. publication_active is 1 from the first
+# deletion of a committed binding until the last staged file is written or a
+# rollback has finished, so the EXIT trap knows that the working files are
+# only partly published and must be restored. publication_backup is the
+# backup tree, publication_stage is the directory with the staged files, and
+# publication_targets lists the targets whose replacement has started.
+publication_active=0
+publication_backup=""
+publication_stage=""
+publication_targets=()
+
+# Restores every target whose replacement has started from the backup tree,
+# including the target that was only partly written. It tries every target
+# even after an error, prints a diagnostic for each target that it cannot
+# restore, and returns nonzero when any restore failed.
+rollback_publication() {
+  local schemas status=0
+  # The expansion form keeps an empty array valid under `set -u` in Bash 3.2.
+  for schemas in ${publication_targets[@]+"${publication_targets[@]}"}; do
+    if ! restore_bindings "$publication_stage/$schemas" "$publication_backup"; then
+      echo "protos: cannot restore every committed binding of $schemas; run git status in protos/" >&2
+      status=1
+    fi
+  done
+  return "$status"
+}
+
+# Keeps the scratch directory after a failed rollback: the backup tree in it
+# is the only copy of the committed bindings that could not be restored, and a
+# Git checkout cannot bring back local edits.
+retain_publication_backup() {
+  keep_scratch=1
+  echo "protos: recovery files kept at: $publication_backup (copy the files below it into protos/ with the same relative paths)" >&2
+}
 
 cleanup() {
+  local status=$?
+  if [[ "$publication_active" -eq 1 ]]; then
+    # The script stops while it writes the bindings: a signal that the traps
+    # below turn into an exit, or an exit that a failed command causes. The
+    # working files are partly replaced, so restore them before the scratch
+    # directory with the backup goes. Ignore further signals, because an
+    # interrupted restore would leave the same partly replaced files.
+    trap '' HUP INT TERM
+    publication_active=0
+    echo "protos: stopped while writing the generated bindings; restoring the committed bindings" >&2
+    if ! rollback_publication; then
+      retain_publication_backup
+    fi
+    # A stopped publication never counts as a success.
+    if [[ "$status" -eq 0 ]]; then
+      status=1
+    fi
+  fi
   if [[ -n "$scratch_dir" && "$keep_scratch" -eq 0 ]]; then
     rm -rf -- "$scratch_dir"
   fi
   if [[ -n "$lock_dir" ]]; then
     rm -rf -- "$lock_dir"
   fi
+  exit "$status"
 }
 trap cleanup EXIT
+# Turn the termination signals into an orderly exit so that the EXIT trap runs
+# its restore while the shell still decides what happens. Bash runs these traps
+# only after the foreground command returns.
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # Takes the per-checkout lock for `generate`. Two overlapping runs would
 # otherwise delete and restore the same bindings, so the run that fails could
@@ -252,10 +311,12 @@ generate() {
   done
 
   # Publish transactionally: keep a copy of every existing binding, and when
-  # any write fails, restore all targets (including the ones already replaced)
-  # so that the committed bindings and local edits survive. The failed command
-  # has already reported the original write error on stderr.
-  local backup="$tmp/backup" targets=("go") published=() restore_failed=0
+  # any write fails, or the script is stopped while it writes, restore all
+  # targets (including the ones already replaced) so that the committed
+  # bindings and local edits survive. The failed command has already reported
+  # the original write error on stderr. The EXIT trap does the restore for a
+  # stop (see cleanup), because the explicit branch below cannot run then.
+  local backup="$tmp/backup" targets=("go")
   targets+=("${ts_targets[@]}")
   for schemas in "${targets[@]}"; do
     reject_non_file_targets "$tmp/$schemas" || exit 1
@@ -267,26 +328,22 @@ generate() {
       exit 1
     fi
   done
+  publication_backup="$backup"
+  publication_stage="$tmp"
+  publication_active=1
   for schemas in "${targets[@]}"; do
-    published+=("$schemas")
+    publication_targets+=("$schemas")
     if ! replace_bindings "$tmp/$schemas"; then
       echo "protos: cannot write the generated bindings; restoring the committed bindings" >&2
-      for schemas in "${published[@]}"; do
-        if ! restore_bindings "$tmp/$schemas" "$backup"; then
-          echo "protos: cannot restore every committed binding of $schemas; run git status in protos/" >&2
-          restore_failed=1
-        fi
-      done
-      if [[ "$restore_failed" -ne 0 ]]; then
-        # Keep the backup: it is the only copy of the committed bindings that
-        # could not be restored, and a Git checkout cannot bring back local
-        # edits.
-        keep_scratch=1
-        echo "protos: recovery files kept at: $backup (copy the files below it into protos/ with the same relative paths)" >&2
+      # The rollback below is the restore, so the EXIT trap must not repeat it.
+      publication_active=0
+      if ! rollback_publication; then
+        retain_publication_backup
       fi
       exit 1
     fi
   done
+  publication_active=0
   echo "protos: regenerated Go and TypeScript bindings with buf ${BUF_VERSION}"
 }
 
