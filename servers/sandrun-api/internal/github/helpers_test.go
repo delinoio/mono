@@ -303,12 +303,25 @@ func eventually(t *testing.T, what string, cond func() bool) {
 	eventuallyWithin(t, eventuallyWindow, what, cond)
 }
 
+// eventuallyWithin polls cond until it reports true within window. A true
+// observation that finishes after the deadline does not count: the fixture
+// condition must hold inside the budget, so a late success is reported as the
+// same timeout as a condition that never held.
 func eventuallyWithin(t pollT, window time.Duration, what string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(window)
-	for !poll(t, what, deadline, cond) {
-		if time.Now().After(deadline) {
+	for {
+		var observedAt time.Time
+		ok := poll(t, what, deadline, func() bool {
+			held := cond()
+			observedAt = time.Now()
+			return held
+		})
+		if observedAt.After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)
+		}
+		if ok {
+			return
 		}
 		time.Sleep(20 * time.Millisecond)
 	}

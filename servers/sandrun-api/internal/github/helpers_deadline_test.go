@@ -120,3 +120,33 @@ func TestObservationDeadlineNormalResponseKept(t *testing.T) {
 		t.Fatalf("control run failed: msg %q, calls %d", msg, calls)
 	}
 }
+
+func TestObservationDeadlineEventuallyRejectsLateTrueObservation(t *testing.T) {
+	t.Parallel()
+	rt := &recordT{ctx: t.Context(), failed: make(chan string, 1)}
+	msg, _ := runPoll(t, rt, 10*time.Second, func() {
+		eventuallyWithin(rt, 100*time.Millisecond, "runner to register", func() bool {
+			// The condition becomes true only after the budget has ended.
+			time.Sleep(250 * time.Millisecond)
+			return true
+		})
+	})
+	if !strings.Contains(msg, "timed out waiting for runner to register") {
+		t.Fatalf("late true observation was accepted or misreported: %q", msg)
+	}
+}
+
+func TestObservationDeadlineEventuallyAcceptsInBudgetTrueObservation(t *testing.T) {
+	t.Parallel()
+	rt := &recordT{ctx: t.Context(), failed: make(chan string, 1)}
+	calls := 0
+	msg, _ := runPoll(t, rt, 10*time.Second, func() {
+		eventuallyWithin(rt, 5*time.Second, "runner to register", func() bool {
+			calls++
+			return calls >= 2
+		})
+	})
+	if msg != "" || calls != 2 {
+		t.Fatalf("in-budget true observation failed: msg %q, calls %d", msg, calls)
+	}
+}
