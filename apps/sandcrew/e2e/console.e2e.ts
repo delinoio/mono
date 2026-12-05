@@ -1295,6 +1295,25 @@ describe("new-session form", () => {
     await app.screenshot("chat-default-starting-options");
   });
 
+  test("shows the mode and model controls only when a session advertised options", async ({
+    app,
+    screen,
+  }) => {
+    // The seeded active Claude session of Acme advertised modes and models.
+    await signInAndOpen({ app, screen }, `/orgs/${ACME}/sessions/new`);
+    await expect(screen.getByRole("combobox", "Mode")).toBeVisible();
+    await expect(screen.getByRole("combobox", "Model")).toBeVisible();
+    await app.screenshot("new-session-form-with-agent-options");
+
+    // Globex has a Claude credential and an allowed profile, but no session.
+    await app.open(`/orgs/${GLOBEX}/sessions/new`);
+    await expect(screen.getByLabel("First message")).toBeFocused();
+    await expect(screen.getByRole("combobox", "Runner profile")).toBeVisible();
+    await expect(screen.getByRole("combobox", "Mode")).toHaveCount(0);
+    await expect(screen.getByRole("combobox", "Model")).toHaveCount(0);
+    await app.screenshot("new-session-form-without-agent-options");
+  });
+
   test("shows the SandRun session limit message", async ({
     app,
     browser,

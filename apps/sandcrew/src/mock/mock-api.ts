@@ -2735,13 +2735,39 @@ export function createMockTransport(
         if (options.failAgentOptions?.()) {
           throw new ConnectError("agent options unavailable", Code.Unavailable);
         }
-        const { availableModes, configOptions } = mockAgentOptions(req.vendor);
+        // The options are what the latest session of the vendor in the
+        // organization advertised, like the server. A session whose agent has
+        // not advertised anything yet (queued, starting or ended before the
+        // hello event) is skipped, and no such session means no options.
+        // Newest first by `createdAt`; the later-created session wins a tie.
+        const createdKey = (r: SessionRecord) => ({
+          seconds: r.session.createdAt?.seconds ?? 0n,
+          nanos: r.session.createdAt?.nanos ?? 0,
+          listOrder: 0,
+        });
+        const latest = [...sessions.values()]
+          .filter(
+            (r) =>
+              r.session.organizationId === req.organizationId &&
+              r.session.vendor === req.vendor &&
+              r.session.agent !== undefined &&
+              (r.session.agent.availableModes.length > 0 ||
+                r.session.agent.configOptions.length > 0),
+          )
+          .sort(
+            (a, b) =>
+              compareSessionListKeys(createdKey(a), createdKey(b)) ||
+              b.listOrder - a.listOrder,
+          )[0];
+        const agent = latest?.session.agent;
         const removedModeId = options.removedAgentMode?.();
         return {
-          availableModes: availableModes.filter(
+          availableModes: (agent?.availableModes ?? []).filter(
             (mode) => mode.modeId !== removedModeId,
           ),
-          configOptions,
+          configOptions: (agent?.configOptions ?? []).map((option) =>
+            clone(ConfigOptionSchema, option),
+          ),
         };
       },
       async listSessionEvents(req) {

@@ -2665,3 +2665,154 @@ test("accepts catalog modes and config options before the agent starts", async (
     rs.useRealTimers();
   }
 });
+
+test("getAgentOptions returns what the latest session of the vendor in the organization advertised", async () => {
+  rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  try {
+    const transport = createMockTransport({ agentStepMs: 10 });
+    const sessions = createClient(SessionService, transport);
+    const credentials = createClient(CredentialService, transport);
+    const optionsOf = async (organizationId: string, vendor: AgentVendor) => {
+      const { availableModes, configOptions } = await sessions.getAgentOptions({
+        organizationId,
+        vendor,
+      });
+      return {
+        modes: availableModes.map((mode) => mode.modeId),
+        modelValue: configOptions.find(
+          (option) => option.configOptionId === "model",
+        )?.currentValueId,
+        optionCount: configOptions.length,
+      };
+    };
+    const claude = AgentVendor.CLAUDE_CODE;
+    const codex = AgentVendor.OPENAI_CODEX;
+    const seeded = {
+      modes: ["default", "plan"],
+      modelValue: "sonnet",
+      optionCount: 1,
+    };
+    const none = { modes: [], modelValue: undefined, optionCount: 0 };
+
+    // Only the seeded active Claude session of Acme advertises options.
+    expect(await optionsOf(MOCK_IDS.acme, claude)).toEqual(seeded);
+    expect(await optionsOf(MOCK_IDS.acme, codex)).toEqual(none);
+    // Other organizations have no session, whatever the credentials say.
+    expect(await optionsOf(MOCK_IDS.northwind, claude)).toEqual(none);
+    expect(await optionsOf(MOCK_IDS.globex, claude)).toEqual(none);
+    expect(await optionsOf(MOCK_IDS.northwind, codex)).toEqual(none);
+
+    const request = {
+      organizationId: MOCK_IDS.acme,
+      runnerProfileId: MOCK_IDS.linuxProfile,
+      firstMessage: "Advertise options",
+    };
+    const modelOption = (valueId: string) => [
+      { configOptionId: "model", valueId },
+    ];
+
+    // A session that has not started has advertised nothing yet.
+    await sessions.createSession({
+      ...request,
+      vendor: claude,
+      configOptions: modelOption("opus"),
+    });
+    expect(await optionsOf(MOCK_IDS.acme, claude)).toEqual(seeded);
+    // Once it started, it is the latest session of the vendor.
+    await rs.advanceTimersByTimeAsync(40);
+    expect(await optionsOf(MOCK_IDS.acme, claude)).toEqual({
+      ...seeded,
+      modelValue: "opus",
+    });
+
+    // Sessions created in the same millisecond keep creation order: the later
+    // one is the latest.
+    await sessions.createSession({
+      ...request,
+      vendor: claude,
+      configOptions: modelOption("sonnet"),
+    });
+    await sessions.createSession({
+      ...request,
+      vendor: claude,
+      configOptions: modelOption("opus"),
+    });
+    await rs.advanceTimersByTimeAsync(40);
+    expect((await optionsOf(MOCK_IDS.acme, claude)).modelValue).toBe("opus");
+    await sessions.createSession({
+      ...request,
+      vendor: claude,
+      configOptions: modelOption("opus"),
+    });
+    await sessions.createSession({
+      ...request,
+      vendor: claude,
+      configOptions: modelOption("sonnet"),
+    });
+    await rs.advanceTimersByTimeAsync(40);
+    expect((await optionsOf(MOCK_IDS.acme, claude)).modelValue).toBe("sonnet");
+
+    // A newer session of another vendor, whose agent advertises nothing,
+    // changes neither vendor's result.
+    await credentials.setVendorCredential({
+      organizationId: MOCK_IDS.acme,
+      scope: CredentialScope.USER,
+      vendor: codex,
+      kind: VendorCredentialKind.CODEX_AUTH_JSON,
+      value: new TextEncoder().encode("{}"),
+    });
+    await rs.advanceTimersByTimeAsync(1);
+    await sessions.createSession({ ...request, vendor: codex });
+    await rs.advanceTimersByTimeAsync(40);
+    expect((await optionsOf(MOCK_IDS.acme, claude)).modelValue).toBe("sonnet");
+    expect(await optionsOf(MOCK_IDS.acme, codex)).toEqual(none);
+    // Sessions of Acme never reach other organizations.
+    expect(await optionsOf(MOCK_IDS.northwind, claude)).toEqual(none);
+    expect(await optionsOf(MOCK_IDS.globex, claude)).toEqual(none);
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("getAgentOptions keeps its validation and fixture hooks", async () => {
+  let fail = false;
+  let removedMode: string | null = null;
+  const client = createClient(
+    SessionService,
+    createMockTransport({
+      failAgentOptions: () => fail,
+      removedAgentMode: () => removedMode,
+    }),
+  );
+  const request = {
+    organizationId: MOCK_IDS.acme,
+    vendor: AgentVendor.CLAUDE_CODE,
+  };
+
+  await expect(
+    client.getAgentOptions({
+      ...request,
+      organizationId: "0194c000-0000-7000-8000-0000000000ff",
+    }),
+  ).rejects.toMatchObject({ code: Code.NotFound });
+
+  removedMode = "plan";
+  const withoutPlan = await client.getAgentOptions(request);
+  expect(withoutPlan.availableModes.map((mode) => mode.modeId)).toEqual([
+    "default",
+  ]);
+  expect(withoutPlan.configOptions).toHaveLength(1);
+  // The removed mode never leaves the options of the session itself.
+  const { session } = await client.getSession({
+    organizationId: MOCK_IDS.acme,
+    sessionId: MOCK_IDS.activeSession,
+  });
+  expect(session?.agent?.availableModes.map((mode) => mode.modeId)).toContain(
+    "plan",
+  );
+
+  fail = true;
+  await expect(client.getAgentOptions(request)).rejects.toMatchObject({
+    code: Code.Unavailable,
+  });
+});
