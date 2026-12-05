@@ -2794,3 +2794,95 @@ func TestFileWriteKeepsFirstFieldsAfterRejectedAck(t *testing.T) {
 		})
 	}
 }
+
+func TestFakeAgentRejectsNegativeOffsetBeforeReservingState(t *testing.T) {
+	t.Parallel()
+	salt := randomBytes(t, relaybinding.SaltSize)
+	wantInvalidArgument := func(t *testing.T, err error) {
+		t.Helper()
+		var connectErr *connect.Error
+		if !errors.As(err, &connectErr) || connectErr.Code() != connect.CodeInvalidArgument {
+			t.Fatalf("got %v, want invalid_argument", err)
+		}
+	}
+
+	t.Run("read", func(t *testing.T) {
+		t.Parallel()
+		a := newFakeAgent()
+		a.setFile("/a", []byte("abcde"))
+		read := func(offset int64) ([]*ownsandv1.FileReadEvent, error) {
+			var events []*ownsandv1.FileReadEvent
+			err := a.serveRead(&ownsandv1.ReadFileRequest{
+				SandboxId: "sandbox", ReadId: "read", Path: "/a", Offset: offset, BindingSalt: salt,
+			}, func(ev *ownsandv1.FileReadEvent) error {
+				events = append(events, ev)
+				return nil
+			})
+			return events, err
+		}
+		events, err := read(-1)
+		wantInvalidArgument(t, err)
+		if len(events) != 0 {
+			t.Errorf("negative offset sent %d events, want none", len(events))
+		}
+		a.mu.Lock()
+		reserved := len(a.reads)
+		a.mu.Unlock()
+		if reserved != 0 {
+			t.Fatalf("negative offset reserved %d read snapshots, want none", reserved)
+		}
+
+		// The rejected ID is still free, and valid first-chunk and boundary offsets keep their results.
+		for _, offset := range []int64{0, 5, 0} {
+			events, err := read(offset)
+			if err != nil {
+				t.Fatalf("read at offset %d: %v", offset, err)
+			}
+			wantEvents := 2
+			if offset == 5 {
+				wantEvents = 1
+			}
+			if len(events) != wantEvents || events[len(events)-1].GetEnd().GetSizeBytes() != 5 {
+				t.Fatalf("read at offset %d: got %v, want %d events ending with size 5", offset, events, wantEvents)
+			}
+		}
+		// A negative offset on an existing snapshot is rejected the same way.
+		_, err = read(-1)
+		wantInvalidArgument(t, err)
+	})
+
+	t.Run("write", func(t *testing.T) {
+		t.Parallel()
+		a := newFakeAgent()
+		id := mustID(t)
+		const path = "/out"
+		_, err := a.write(&ownsandv1.WriteFileRequest{WriteId: id, Path: path, Offset: -1, Data: []byte("abc")}, nil)
+		wantInvalidArgument(t, err)
+		a.mu.Lock()
+		reserved := len(a.writes)
+		a.mu.Unlock()
+		if reserved != 0 {
+			t.Fatalf("negative offset reserved %d write operations, want none", reserved)
+		}
+
+		// The rejected ID is still free, and the first-chunk offset 0 keeps its result and retry stability.
+		chunk := &ownsandv1.WriteFileRequest{
+			WriteId: id, Path: path, Offset: 0, Data: []byte("abc"),
+			Finish: &ownsandv1.WriteFileFinish{SizeBytes: 3, Mode: 0o600},
+		}
+		first, err := a.write(chunk, nil)
+		if err != nil || !first.GetFinished() || first.GetSizeBytes() != 3 {
+			t.Fatalf("write at offset 0 = (%v, %v), want a completed write of 3 bytes", first, err)
+		}
+		replay, err := a.write(chunk, nil)
+		if err != nil || !proto.Equal(first, replay) {
+			t.Fatalf("replay = (%v, %v), want %v", replay, err, first)
+		}
+		if got, ok := a.file(path); !ok || string(got) != "abc" {
+			t.Fatalf("file = (%q, %t), want (abc, true)", got, ok)
+		}
+		// A negative offset on an existing operation is rejected the same way.
+		_, err = a.write(&ownsandv1.WriteFileRequest{WriteId: id, Offset: -1}, nil)
+		wantInvalidArgument(t, err)
+	})
+}

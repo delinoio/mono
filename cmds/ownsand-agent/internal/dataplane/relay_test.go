@@ -53,31 +53,64 @@ func (rc *relayConn) send(f *ownsandv1.DataFrame) {
 	}
 }
 
-// next returns the next frame other than connection keepalives.
-func (rc *relayConn) next() *ownsandv1.DataFrame {
-	rc.t.Helper()
+// relayFrameWait bounds how long next and nextOn wait for one frame.
+const relayFrameWait = 20 * time.Second
+
+// recv returns the next frame other than connection keepalives, or false when
+// deadline fires first. The caller owns the deadline, so frames that recv
+// skips never restart it.
+func (rc *relayConn) recv(deadline <-chan time.Time) (*ownsandv1.DataFrame, bool) {
 	for {
 		select {
 		case f := <-rc.frames:
 			if f.GetKind() == ownsandv1.DataFrameKind_DATA_FRAME_KIND_RELAY_KEEPALIVE && !f.GetRelayKeepalive().GetEchoRequested() {
 				continue
 			}
-			return f
-		case <-time.After(20 * time.Second):
-			rc.t.Fatal("no relay frame from the agent")
+			return f, true
+		case <-deadline:
+			return nil, false
 		}
 	}
 }
 
-// nextOn returns the next frame of stream id, skipping exec keepalives.
-func (rc *relayConn) nextOn(id uint64) *ownsandv1.DataFrame {
-	rc.t.Helper()
+// recvOn returns the next frame of stream id, skipping exec keepalives, or
+// false when deadline fires first. Frames of other streams are discarded.
+func (rc *relayConn) recvOn(deadline <-chan time.Time, id uint64) (*ownsandv1.DataFrame, bool) {
 	for {
-		f := rc.next()
+		f, ok := rc.recv(deadline)
+		if !ok {
+			return nil, false
+		}
 		if f.GetStreamId() == id && f.GetExecEvent().GetKeepalive() == nil {
-			return f
+			return f, true
 		}
 	}
+}
+
+// next returns the next frame other than connection keepalives. One call
+// waits at most relayFrameWait in total, however many keepalives it skips.
+func (rc *relayConn) next() *ownsandv1.DataFrame {
+	rc.t.Helper()
+	timer := time.NewTimer(relayFrameWait)
+	defer timer.Stop()
+	f, ok := rc.recv(timer.C)
+	if !ok {
+		rc.t.Fatal("no relay frame from the agent")
+	}
+	return f
+}
+
+// nextOn returns the next frame of stream id, skipping exec keepalives. One
+// call waits at most relayFrameWait in total, however many frames it skips.
+func (rc *relayConn) nextOn(id uint64) *ownsandv1.DataFrame {
+	rc.t.Helper()
+	timer := time.NewTimer(relayFrameWait)
+	defer timer.Stop()
+	f, ok := rc.recvOn(timer.C, id)
+	if !ok {
+		rc.t.Fatalf("no relay frame on stream %d from the agent", id)
+	}
+	return f
 }
 
 type relayEnv struct {

@@ -31,6 +31,7 @@ import {
   useActionSignInNotice,
 } from "../components/ui.tsx";
 import { formatBytes, formatTime, labels } from "../format.ts";
+import { isDisplayNameTooLong, MAX_DISPLAY_NAME_BYTES } from "../forms.ts";
 import { useI18n } from "../i18n.ts";
 import { cancelUncachedList } from "../pagination.ts";
 import { Link, RouteId, routePath } from "../router.tsx";
@@ -99,6 +100,7 @@ export function SnapshotsPage() {
     unavailable: boolean;
   }>();
   const [templateName, setTemplateName] = useState("");
+  const [templateNameTooLong, setTemplateNameTooLong] = useState(false);
   const [deletingSnapshot, setDeletingSnapshot] = useState<Snapshot>();
   const [deletingTemplate, setDeletingTemplate] = useState<Template>();
 
@@ -132,6 +134,7 @@ export function SnapshotsPage() {
     if (templateFrom) {
       setTemplateFrom(undefined);
       setTemplateName("");
+      setTemplateNameTooLong(false);
     }
     if (deletingSnapshot) setDeletingSnapshot(undefined);
   } else if (templateFrom && templateFrom.unavailable !== sourceUnavailable) {
@@ -319,6 +322,7 @@ export function SnapshotsPage() {
           if (!open) {
             setTemplateFrom(undefined);
             setTemplateName("");
+            setTemplateNameTooLong(false);
           }
         }}
         title={t("templates.createDialog.title")}
@@ -333,25 +337,43 @@ export function SnapshotsPage() {
         submitDisabled={sourceUnavailable}
         onSubmit={async (opening) => {
           if (!templateFrom || sourceUnavailable) return;
+          // The API limit counts UTF-8 bytes of the trimmed name, so a native
+          // `maxLength` (UTF-16 units, untrimmed) would reject or truncate
+          // valid input. Reject an oversized name instead of truncating it.
+          const trimmedName = templateName.trim();
+          if (isDisplayNameTooLong(trimmedName)) {
+            setTemplateNameTooLong(true);
+            return;
+          }
           await createTemplate.mutateAsync({
             organizationId,
             snapshotId: templateFrom.snapshotId,
-            name: templateName.trim(),
+            name: trimmedName,
           });
           // The list refreshes either way (`onSuccess`). A request of a
           // dismissed opening does not close the form of a later opening.
           if (!opening.isCurrent()) return;
           setTemplateFrom(undefined);
           setTemplateName("");
+          setTemplateNameTooLong(false);
         }}
       >
         <TextField
           label={t("templates.createDialog.name")}
           value={templateName}
-          onValueChange={setTemplateName}
+          onValueChange={(value) => {
+            setTemplateName(value);
+            setTemplateNameTooLong(false);
+          }}
+          error={
+            templateNameTooLong
+              ? t("organizations.createDialog.nameTooLong", {
+                  max: MAX_DISPLAY_NAME_BYTES,
+                })
+              : undefined
+          }
           autoFocus
           required
-          maxLength={100}
         />
       </FormDialog>
       <ConfirmDialog
