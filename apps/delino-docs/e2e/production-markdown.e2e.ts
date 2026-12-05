@@ -348,17 +348,41 @@ async function checkMarkdownPreambles(outDir: string, pageFiles: string[]) {
   }
 }
 
+/**
+ * Asserts that the build emits one synthetic 404 page per registered language,
+ * `404.html` for English and `<lang>/404.html` for the others, each in its own
+ * language with its own language home link and without Markdown discovery or
+ * hreflang alternates, and that no 404 page enters a sitemap or an index.
+ */
+async function checkNotFoundPages(outDir: string) {
+  for (const lang of languages) {
+    const directory = bundleDirectory(lang);
+    const file = `${directory}404.html`;
+    const html = await readFile(join(outDir, file), "utf8");
+    assert.match(html, new RegExp(`<html\\b[^>]*\\slang="${lang}"`), file);
+    assert.match(
+      html,
+      new RegExp(
+        `<a\\b(?=[^>]*\\shref="/${directory}")(?=[^>]*\\sclass="[^"]*\\brp-not-found__home-link\\b)[^>]*>`,
+      ),
+      `${file} must retain its home link to /${directory}`,
+    );
+    assert.deepEqual(html.match(markdownAlternate) ?? [], [], file);
+    assert.deepEqual(languageAlternates(html), [], file);
+    assert.doesNotMatch(html, /\brp-llms-hint\b/, file);
+    assert.ok(!html.includes("/404.md"), `${file} must omit /404.md`);
+  }
+  for (const file of ["sitemap.xml", "llms.txt", "llms-full.txt"]) {
+    assert.doesNotMatch(
+      await readFile(join(outDir, file), "utf8"),
+      /\/404(?:\.md|\.html)?\b/,
+      `${file} must not list a 404 page`,
+    );
+  }
+}
+
 async function checkMarkdownDiscovery(outDir: string) {
-  const notFoundHtml = await readFile(join(outDir, "404.html"), "utf8");
-  assert.match(
-    notFoundHtml,
-    /<a\b(?=[^>]*\shref="\/")(?=[^>]*\sclass="[^"]*\brp-not-found__home-link\b)[^>]*>/,
-    "404.html must retain its home link",
-  );
-  assert.deepEqual(notFoundHtml.match(markdownAlternate) ?? [], []);
-  assert.deepEqual(languageAlternates(notFoundHtml), []);
-  assert.doesNotMatch(notFoundHtml, /\brp-llms-hint\b/);
-  assert.ok(!notFoundHtml.includes("/404.md"), "404.html must omit /404.md");
+  await checkNotFoundPages(outDir);
 
   for (const { route, bundleDir, lang } of contentPages) {
     const html = await readFile(join(outDir, `${route}.html`), "utf8");

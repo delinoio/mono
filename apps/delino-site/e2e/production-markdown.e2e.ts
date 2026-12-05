@@ -294,27 +294,41 @@ async function checkMarkdownPreambles(outDir: string, pageFiles: string[]) {
   }
 }
 
-async function checkMarkdownDiscovery(outDir: string) {
-  const notFoundHtml = await readFile(join(outDir, "404.html"), "utf8");
+/**
+ * Asserts that the build emits one synthetic 404 page per registered language,
+ * `404.html` for English and `<lang>/404.html` for the others, each in its own
+ * language with its own language home link and without Markdown discovery or
+ * hreflang alternates, and that no 404 page enters a sitemap or an index.
+ */
+async function checkNotFoundPages(outDir: string) {
+  for (const lang of languages) {
+    const directory = bundleDirectory(lang);
+    const file = `${directory}404.html`;
+    const html = await readFile(join(outDir, file), "utf8");
+    assert.match(html, new RegExp(`<html\\b[^>]*\\slang="${lang}"`), file);
+    assert.match(
+      html,
+      new RegExp(
+        `<a\\b(?=[^>]*\\shref="/${directory}")(?=[^>]*\\sclass="[^"]*\\brp-not-found__home-link\\b)[^>]*>`,
+      ),
+      `${file} must retain its home link to /${directory}`,
+    );
+    assert.deepEqual(html.match(markdownAlternate) ?? [], [], file);
+    assert.deepEqual(languageAlternates(html), [], file);
+    assert.doesNotMatch(html, /\brp-llms-hint\b/, file);
+    assert.ok(!html.includes("/404.md"), `${file} must omit /404.md`);
+  }
+  for (const file of ["sitemap.xml", "llms.txt", "llms-full.txt"]) {
+    assert.doesNotMatch(
+      await readFile(join(outDir, file), "utf8"),
+      /\/404(?:\.md|\.html)?\b/,
+      `${file} must not list a 404 page`,
+    );
+  }
+}
 
-  assert.ok(
-    /<a\b(?=[^>]*\shref="\/")(?=[^>]*\sclass="[^"]*\brp-not-found__home-link\b)[^>]*>/.test(
-      notFoundHtml,
-    ),
-    "404.html must retain its home link",
-  );
-  assert.deepEqual(
-    {
-      alternates: notFoundHtml.match(markdownAlternate) ?? [],
-      advertises404Markdown: notFoundHtml
-        .replace(markdownAlternate, "")
-        .includes("/404.md"),
-    },
-    { alternates: [], advertises404Markdown: false },
-    "404.html must omit Markdown discovery for the error page",
-  );
-  assert.doesNotMatch(notFoundHtml, /\brp-llms-hint\b/);
-  assert.deepEqual(languageAlternates(notFoundHtml), []);
+async function checkMarkdownDiscovery(outDir: string) {
+  await checkNotFoundPages(outDir);
 
   for (const { lang, bundleDir } of [
     { lang: "en", bundleDir: "" },
