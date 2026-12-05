@@ -287,7 +287,7 @@ Billing errors:
 
 `BillingService` messages:
 
-- Access: every RPC takes an `organization_id` and needs a membership in the organization; a caller without one gets `not_found`. A role that the [authorization matrix](servers-ownsand-api-foundation.md#authorization) does not allow, and an API key on any RPC other than `GetBillingStatus`, get `permission_denied`. An RPC that needs `delino-accounts` fails with `unavailable` while it cannot be reached. The RPCs are never billed and never rejected by billing enforcement.
+- Access: every RPC takes an `organization_id` and needs a membership in the organization, except that `GetBillingStatus` also accepts an API key of the organization; a caller without access gets `not_found`. Every other RPC keeps its own member-role requirement, and an API key on any RPC other than `GetBillingStatus` gets `permission_denied`. A role that the [authorization matrix](servers-ownsand-api-foundation.md#authorization) does not allow also gets `permission_denied`. An RPC that needs `delino-accounts` fails with `unavailable` while it cannot be reached. The RPCs are never billed and never rejected by billing enforcement.
 - `GetBillingStatus` returns `OrganizationBilling` and reads only the control plane’s [billing status cache](servers-ownsand-api-foundation.md#billing-status-cache):
   - `phase` (`BillingPhase`): the phase that enforcement applies now. When the cached status of a linked organization is older than 1 hour, the control plane fails open and reports `ALLOWED`.
   - `reason` (`BillingReason`): the reason that a rejected RPC carries: `UNSPECIFIED` for `ALLOWED`, `ACCOUNT_REQUIRED` for a `BLOCKED` organization without a link, `BLOCKED` for a `BLOCKED` organization with a link and `SUSPENDED` for `SUSPENDED`.
