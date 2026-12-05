@@ -348,7 +348,9 @@ func (l *Lease) expireIfDue(period *Period) {
 // result from an earlier period (the instance lost or released the lease
 // while the call was in flight) is dropped, so a late success cannot
 // reactivate it, and a result that arrives after the expiry does not extend
-// it. A fresh acquisition starts a new period. The OnAcquire callback runs
+// it. A result that arrives after ctx ended is dropped as well, whether it
+// would acquire, extend or end the ownership; Run releases the lease when the
+// workers stop. A fresh acquisition starts a new period. The OnAcquire callback runs
 // under ctx, the run context of the lease workers, so that stopping them
 // cancels an acquisition callback that is still in progress.
 func (l *Lease) applyRenewal(ctx context.Context, epoch uint64, ok bool, reason string, expireAt time.Time) {
@@ -356,7 +358,12 @@ func (l *Lease) applyRenewal(ctx context.Context, epoch uint64, ok bool, reason 
 	l.transitionMu.Lock()
 	defer l.transitionMu.Unlock()
 	l.mu.Lock()
-	if l.epoch != epoch {
+	// Recheck the worker context under both locks. Stopping the workers can
+	// cancel ctx after renewOnce checked it and before this call took the
+	// locks, and a result that applies then would extend or acquire the lease
+	// after shutdown began. Run releases the lease after the workers stop, so
+	// a discarded result does not leave a stale row.
+	if ctx.Err() != nil || l.epoch != epoch {
 		l.mu.Unlock()
 		return
 	}
