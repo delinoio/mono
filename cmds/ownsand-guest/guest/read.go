@@ -187,6 +187,12 @@ func newReadManager(root string, now func() time.Time, logger *slog.Logger) (*re
 	if err != nil {
 		return nil, fmt.Errorf("guest: create read snapshot directory: %w", pathFree(err))
 	}
+	// MkdirTemp applies the umask and never repairs owner bits, unlike
+	// mkdirPrivateAll. Under a restrictive umask such as 0200 the directory
+	// would reject the snapshot file of every read.
+	if err := repairPrivateDir(dir); err != nil {
+		return nil, fmt.Errorf("guest: create read snapshot directory: %w", pathFree(err))
+	}
 	idDir := filepath.Join(filepath.Dir(root), readIDDirName)
 	if err := mkdirPrivateAll(idDir); err != nil {
 		return nil, fmt.Errorf("guest: create read marker directory: %w", pathFree(err))
@@ -723,6 +729,11 @@ func (m *readManager) makeSnapshot(src, dst string) (kind SnapshotKind, size int
 			err = fsError("read snapshot", closeErr)
 		}
 	}()
+	// The create applied the umask. Under a restrictive umask such as 0400 the
+	// file would be write-only, and the chunk reads could not reopen it.
+	if err := repairPrivateFile(out); err != nil {
+		return 0, 0, true, fsError("read snapshot", err)
+	}
 	select {
 	case <-m.stop:
 		return 0, 0, true, errReadsClosed()
