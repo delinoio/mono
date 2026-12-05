@@ -46,6 +46,8 @@ function controlPlane() {
   const state = {
     failReadback: false,
     failSaves: false,
+    // While set, a save response is held after the server applied the save.
+    holdSaves: undefined as Promise<void> | undefined,
     saves: [] as UpdateAgentVersionPolicyRequest[],
   };
   const transport: Transport = {
@@ -60,7 +62,11 @@ function controlPlane() {
           throw new ConnectError("the save failed", Code.Unavailable);
         }
       }
-      return mock.unary(method, ...rest);
+      const response = await mock.unary(method, ...rest);
+      if (method.name === "UpdateAgentVersionPolicy" && state.holdSaves) {
+        await state.holdSaves;
+      }
+      return response;
     },
   };
   const queryClient = new QueryClient({
@@ -256,6 +262,46 @@ describe("agent version policy during a refresh", () => {
       expect(saveButton().disabled).toBe(false);
     },
     2 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
+    "keeps a newer cached policy when a delayed save response arrives",
+    async () => {
+      const { render, refresh, serverChange, state } = controlPlane();
+      render();
+      await screen.findByRole("radio", { name: DEFAULT }, WAIT);
+      await selectMode(PIN);
+      await editVersion("1.4.2");
+
+      let release: () => void = () => {};
+      state.holdSaves = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await save();
+      await waitFor(() => expect(state.saves).toHaveLength(1), WAIT);
+
+      // Another admin changes the policy after the held save. The timestamps
+      // have millisecond precision, so wait until the later change is newer.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await serverChange(AgentVersionPolicyMode.HOLD);
+      await refresh();
+      await waitFor(
+        () => expect(screen.queryByText(/^Last changed /)).not.toBeNull(),
+        WAIT,
+      );
+
+      // The readback after the save fails, so the form shows the cached
+      // policy. It must be the newer HOLD policy, not the delayed PIN reply.
+      state.failReadback = true;
+      await act(async () => {
+        release();
+      });
+      await screen.findByText("The agent version policy is saved.", {}, WAIT);
+      expect(screen.getByText(/The last refresh failed/)).toBeTruthy();
+      expect(selected(HOLD)).toBe("true");
+      expect(screen.queryByLabelText("Pinned version")).toBeNull();
+    },
+    5 * WAIT.timeout + TEST_SETUP_MS,
   );
 
   test(
