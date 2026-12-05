@@ -4,6 +4,9 @@ package janitor_test
 
 import (
 	"context"
+	"fmt"
+	"slices"
+	"sort"
 	"testing"
 	"time"
 
@@ -214,6 +217,137 @@ func TestFlushReceiptRetentionUsesElapsedHours(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// dstTransitions are the 2026 America/New_York transitions. Each run time is
+// 12 hours after the transition, so a calendar interval that reaches back over
+// the transition in a New York session would shift the cutoff by one hour.
+var dstTransitions = []struct {
+	name string
+	now  time.Time
+}{
+	{"spring forward", time.Date(2026, time.March, 8, 7, 0, 0, 0, time.UTC).Add(12 * time.Hour)},
+	{"fall back", time.Date(2026, time.November, 1, 6, 0, 0, 0, time.UTC).Add(12 * time.Hour)},
+}
+
+// cutoffOffsets place a row 30 minutes before, exactly at and 30 minutes
+// after a retention cutoff. Only the first is older than the retention.
+var cutoffOffsets = []struct {
+	name   string
+	offset time.Duration
+	keep   bool
+}{
+	{"before", -30 * time.Minute, false},
+	{"at", 0, true},
+	{"after", 30 * time.Minute, true},
+}
+
+// TestRetentionCutoffsUseElapsedDurations checks that the audit event (90
+// days), ended sandbox (30 days), reported outbox (35 days) and storage sample
+// (1 day) cutoffs are elapsed durations in a UTC and a DST session, with rows
+// on either side of each cutoff around both New York transitions.
+func TestRetentionCutoffsUseElapsedDurations(t *testing.T) {
+	t.Parallel()
+	const org = "01900000-0000-7000-8000-000000000000"
+	const device = "01900000-0000-7000-8000-0000000000d2"
+	for _, zone := range []string{"America/New_York", "UTC"} {
+		for _, transition := range dstTransitions {
+			t.Run(zone+"/"+transition.name, func(t *testing.T) {
+				t.Parallel()
+				d := openInZone(t, zone)
+				ctx := t.Context()
+				now := transition.now
+				exec := func(sql string, args ...any) {
+					t.Helper()
+					if _, err := d.Pool.Exec(ctx, sql, args...); err != nil {
+						t.Fatal(err)
+					}
+				}
+				exec("INSERT INTO organizations (organization_id, name, create_time) VALUES ($1, 'org', $2)", org, now)
+				exec(`INSERT INTO devices (device_id, organization_id, public_key, name, host_os, arch, agent_version, state, create_time)
+					VALUES ($1, $2, '\x00', 'host', 2, 2, '1.0.0', 1, $3)`, device, org, now)
+
+				// want maps a table to the row keys that must survive.
+				want := map[string][]string{}
+				audit := func(i int) string { return fmt.Sprintf("01900000-0000-7000-8000-%012x", 0xa00+i) }
+				sandbox := func(i int) string { return fmt.Sprintf("01900000-0000-7000-8000-%012x", 0xb00+i) }
+				for i, c := range cutoffOffsets {
+					at := now.Add(-90 * 24 * time.Hour).Add(c.offset)
+					exec(`INSERT INTO audit_events (audit_event_id, organization_id, action, actor_kind, actor_id, target_kind, target_id, request_id, create_time)
+						VALUES ($1, $2, 1, 1, 'a', 1, 'x', 'r', $3)`, audit(i), org, at)
+					if c.keep {
+						want["audit_events"] = append(want["audit_events"], audit(i))
+					}
+
+					at = now.Add(-35 * 24 * time.Hour).Add(c.offset)
+					exec(`INSERT INTO usage_outbox (organization_id, meter, window_start, quantity, amount_usd_micros, seal_time, next_attempt_time, report_time)
+						VALUES ($1, 1, $2, 1, 1, $2, $2, $2)`, org, at.Add(-time.Duration(i+1)*time.Hour))
+					// Reported rows are keyed by window start; move report_time to the cutoff offset.
+					exec("UPDATE usage_outbox SET report_time = $2 WHERE window_start = $1", at.Add(-time.Duration(i+1)*time.Hour), at)
+					if c.keep {
+						want["usage_outbox"] = append(want["usage_outbox"], at.Add(-time.Duration(i+1)*time.Hour).UTC().Format(time.RFC3339))
+					}
+
+					at = now.Add(-24 * time.Hour).Add(c.offset)
+					exec("INSERT INTO usage_storage_samples VALUES ($1, $1)", at)
+					if c.keep {
+						want["usage_storage_samples"] = append(want["usage_storage_samples"], at.UTC().Format(time.RFC3339))
+					}
+
+					at = now.Add(-30 * 24 * time.Hour).Add(c.offset)
+					exec(`INSERT INTO sandboxes (sandbox_id, organization_id, device_id, agent_state, vcpu_count, memory_mib, disk_gib,
+						guest_os, host_os, arch, network_mode, idle_ttl_ms, max_ttl_ms, max_deadline, created_by_kind, created_by_id, create_time, end_time)
+						VALUES ($1, $2, $3, 5, 1, 512, 1, 2, 2, 2, 1, 90000, 3600000, $4, 1, 'alice', $4, $4)`, sandbox(i), org, device, at)
+					if c.keep {
+						want["sandboxes"] = append(want["sandboxes"], sandbox(i))
+					}
+				}
+				// Rows that stay at any age: an unreported outbox row and a
+				// sandbox that still reserves its machine lineage.
+				ancient := now.Add(-400 * 24 * time.Hour)
+				exec(`INSERT INTO usage_outbox (organization_id, meter, window_start, quantity, amount_usd_micros, seal_time, next_attempt_time, report_time)
+					VALUES ($1, 2, $2, 1, 1, $2, $2, NULL)`, org, ancient)
+				want["usage_outbox"] = append(want["usage_outbox"], ancient.UTC().Format(time.RFC3339))
+				reserved := sandbox(9)
+				exec(`INSERT INTO sandboxes (sandbox_id, organization_id, device_id, agent_state, vcpu_count, memory_mib, disk_gib,
+					guest_os, host_os, arch, network_mode, idle_ttl_ms, max_ttl_ms, max_deadline, machine_lineage, created_by_kind, created_by_id, create_time, end_time)
+					VALUES ($1, $2, $3, 5, 1, 512, 1, 2, 2, 2, 1, 90000, 3600000, $4, $1, 1, 'alice', $5, $5)`,
+					reserved, org, device, now.Add(time.Hour), ancient)
+				want["sandboxes"] = append(want["sandboxes"], reserved)
+
+				janitor.RunOnce(ctx, d, testenv.Discard(), now, nil)
+
+				for table, key := range map[string]string{
+					"audit_events":          "audit_event_id::text",
+					"usage_outbox":          "to_char(window_start AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')",
+					"usage_storage_samples": "to_char(window_start AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')",
+					"sandboxes":             "sandbox_id::text",
+				} {
+					rows, err := d.Pool.Query(ctx, "SELECT "+key+" FROM "+table+" ORDER BY 1")
+					if err != nil {
+						t.Fatal(err)
+					}
+					var got []string
+					for rows.Next() {
+						var k string
+						if err := rows.Scan(&k); err != nil {
+							t.Fatal(err)
+						}
+						got = append(got, k)
+					}
+					rows.Close()
+					if err := rows.Err(); err != nil {
+						t.Fatal(err)
+					}
+					wantKeys := append([]string(nil), want[table]...)
+					sort.Strings(wantKeys)
+					if !slices.Equal(got, wantKeys) {
+						t.Errorf("%s survivors = %v, want %v", table, got, wantKeys)
+					}
+				}
+			})
+		}
 	}
 }
 
