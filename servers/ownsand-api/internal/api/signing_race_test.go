@@ -23,11 +23,22 @@ import (
 
 const signerRaceMinPoolConns = 2 // signer and deletion
 
+// requireRacePoolCapacity fails a fixture that needs want simultaneous
+// application SQL operations before it stages a wait that a smaller pool
+// could never reach. Lock holders and observers use dedicated connections,
+// so want counts only the operations of the schedule under test.
 func requireRacePoolCapacity(t *testing.T, pool *pgxpool.Pool, want int32) {
 	t.Helper()
-	if got := pool.Config().MaxConns; got < want {
-		t.Fatalf("configured pool_max_conns = %d, fixture requires at least %d connections", got, want)
+	if err := racePoolCapacityError(pool, want); err != nil {
+		t.Fatal(err)
 	}
+}
+
+func racePoolCapacityError(pool *pgxpool.Pool, want int32) error {
+	if got := pool.Config().MaxConns; got < want {
+		return fmt.Errorf("configured pool_max_conns = %d, fixture requires at least %d connections", got, want)
+	}
+	return nil
 }
 
 // gateStore wraps an in-memory object store and, while armed, holds
