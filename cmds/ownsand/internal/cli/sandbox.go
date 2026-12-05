@@ -136,7 +136,7 @@ func (a *app) sandboxCreate(ctx context.Context, name string, args []string) err
 	p.OrganizationID = org
 	sb, err := a.client.CreateSandbox(ctx, p)
 	if err != nil {
-		if err == context.Canceled && ctx.Err() == context.Canceled {
+		if isCallerInterrupt(ctx, err) {
 			return &exitError{code: ExitInterrupted, msg: "interrupted"}
 		}
 		if validate.IsValidationError(err) {
@@ -145,9 +145,15 @@ func (a *app) sandboxCreate(ctx context.Context, name string, args []string) err
 		return err
 	}
 	info := sb.Info()
-	if *wait {
+	// A create reply that is already FAILED or DELETED, as an idempotent replay
+	// of an ended sandbox returns it, is final: waiting would only add a read
+	// that can fail before the record is printed.
+	if *wait && !ownsand.IsTerminal(info.GetState()) {
 		fmt.Fprintf(a.env.Stderr, "Created sandbox %s; waiting until it is ready...\n", safeText(sb.ID()))
 		if info, err = sb.WaitStable(ctx); err != nil {
+			if isCallerInterrupt(ctx, err) {
+				return &exitError{code: ExitInterrupted, msg: "interrupted"}
+			}
 			return err
 		}
 	}
@@ -158,6 +164,14 @@ func (a *app) sandboxCreate(ctx context.Context, name string, args []string) err
 		return &exitError{code: ExitError, msg: fmt.Sprintf("sandbox %s failed (%s)", sb.ID(), enumName(info.GetEndReason()))}
 	}
 	return nil
+}
+
+// isCallerInterrupt reports whether err is the cancellation of the command
+// context itself, as an interrupt causes it. A cancellation that the server
+// reports while the command context is still live, or a deadline, is not an
+// interrupt.
+func isCallerInterrupt(ctx context.Context, err error) bool {
+	return errors.Is(err, context.Canceled) && ctx.Err() == context.Canceled
 }
 
 func (a *app) sandboxByArg(fs *flag.FlagSet, args []string) (*ownsand.Sandbox, error) {

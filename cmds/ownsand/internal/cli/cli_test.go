@@ -1404,6 +1404,75 @@ func TestSandboxCreateProgressEscapesServerID(t *testing.T) {
 	}
 }
 
+// TestSandboxCreateTerminalReplySkipsWait checks that `sandbox create` prints
+// the sandbox record that CreateSandbox returned, without a progress line and
+// without a GetSandbox request, when that reply is already FAILED or DELETED,
+// as an idempotent replay of an ended sandbox returns it. A CREATING reply
+// still polls.
+func TestSandboxCreateTerminalReplySkipsWait(t *testing.T) {
+	t.Parallel()
+	createArgs := []string{"--format", "json", "sandbox", "create", "--image", "linux", "--idle-ttl", "30m", "--max-ttl", "7d",
+		"--vcpu", "1", "--memory", "512", "--disk", "5"}
+	for _, tc := range []struct {
+		name       string
+		state      ownsandv1.SandboxState
+		endReason  ownsandv1.SandboxEndReason
+		wantCode   int
+		wantStdout []string
+		wantStderr string
+		wantPolls  int
+	}{
+		{
+			name: "failed", state: ownsandv1.SandboxState_SANDBOX_STATE_FAILED,
+			endReason:  ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED,
+			wantCode:   ExitError,
+			wantStdout: []string{`"state":"SANDBOX_STATE_FAILED"`, `"end_reason":"SANDBOX_END_REASON_CREATE_FAILED"`},
+			wantStderr: "error: sandbox %s failed (create-failed)\n",
+		},
+		{
+			name: "deleted", state: ownsandv1.SandboxState_SANDBOX_STATE_DELETED,
+			endReason:  ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER,
+			wantCode:   ExitOK,
+			wantStdout: []string{`"state":"SANDBOX_STATE_DELETED"`, `"end_reason":"SANDBOX_END_REASON_DELETED_BY_CALLER"`},
+		},
+		{
+			name: "creating still polls", state: ownsandv1.SandboxState_SANDBOX_STATE_CREATING,
+			wantCode:   ExitOK,
+			wantStdout: []string{`"state":"SANDBOX_STATE_RUNNING"`},
+			wantStderr: "Created sandbox %s; waiting until it is ready...\n",
+			wantPolls:  1,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := newRunner(t)
+			r.f.createState = tc.state
+			r.f.createEndReason = tc.endReason
+			res := r.run(append([]string{"--no-color"}, createArgs...)...)
+			wantStderr := tc.wantStderr
+			if strings.Contains(wantStderr, "%s") {
+				wantStderr = fmt.Sprintf(wantStderr, r.f.sb)
+			}
+			if res.code != tc.wantCode || res.stderr != wantStderr {
+				t.Fatalf("exit %d, stderr %q; want exit %d, stderr %q", res.code, res.stderr, tc.wantCode, wantStderr)
+			}
+			for _, want := range tc.wantStdout {
+				if !strings.Contains(res.stdout, want) {
+					t.Fatalf("stdout %q does not contain %s", res.stdout, want)
+				}
+			}
+			r.f.mu.Lock()
+			defer r.f.mu.Unlock()
+			if len(r.f.creat) != 1 {
+				t.Fatalf("captured %d CreateSandbox requests, want 1", len(r.f.creat))
+			}
+			if len(r.f.getSandboxIDs) != tc.wantPolls {
+				t.Fatalf("GetSandbox requests %v, want %d", r.f.getSandboxIDs, tc.wantPolls)
+			}
+		})
+	}
+}
+
 func TestFileReadWrite(t *testing.T) {
 	r := newRunner(t)
 	r.stdin = "file contents"
