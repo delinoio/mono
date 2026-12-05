@@ -198,6 +198,13 @@ var createRPCs = []createRPC{
 	},
 }
 
+// createDeletionRaceMinPoolConns counts the create RPC and DeleteOrganization.
+// The fixture lock holder and the observer use dedicated connections.
+const createDeletionRaceMinPoolConns = 2
+
+// placementRaceMinPoolConns counts the two creates that wait for a device row.
+const placementRaceMinPoolConns = 2
+
 // TestCreateRPCCommitsBeforeOrganizationDeletion holds the child row lock that
 // the RPC takes first, so that the RPC stays in flight, starts
 // DeleteOrganization and releases the child row. The deletion locks the
@@ -211,6 +218,8 @@ func TestCreateRPCCommitsBeforeOrganizationDeletion(t *testing.T) {
 	for _, rpc := range createRPCs {
 		t.Run(rpc.name, func(t *testing.T) {
 			env := testenv.New(t)
+			// The create RPC and DeleteOrganization wait on the lock together.
+			requireRacePoolCapacity(t, env.DB.Pool, createDeletionRaceMinPoolConns)
 			f := newCreateOrgLockFixture(t, env)
 
 			auditsBefore := countCreateAudits(t, env, rpc, f.org.ID)
@@ -479,10 +488,11 @@ func TestPlacementLocksDevicesInAscendingIDOrder(t *testing.T) {
 func TestConcurrentPlacementReservesCapacityAcrossDevices(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
+	requireRacePoolCapacity(t, env.DB.Pool, placementRaceMinPoolConns)
 	org := env.NewOrg("alice")
 	limits := &ownsandv1.DeviceLimits{VcpuCount: 2, MemoryMib: 1024, DiskGib: 10, VcpuOvercommitPercent: 100}
 	lower, higher := setupPlacementDevices(t, env, org, limits)
-	// Keep both app connections available so both requests can reach placement.
+	// The holder is a dedicated connection, so both requests can reach placement.
 	holder := holdFixtureLock(t, env.DB.Pool, "SELECT 1 FROM devices WHERE device_id = $1 FOR UPDATE", lower)
 	automatic, explicit := createReq(org.ID), createReq(org.ID)
 	explicit.Placement = &ownsandv1.Placement{DeviceId: &higher}
@@ -544,15 +554,9 @@ func setupPlacementDevices(t *testing.T, env *testenv.Env, org *testenv.Org, lim
 	return min(a.ID, b.ID), max(a.ID, b.ID)
 }
 
+// holdPlacementDevice locks the device row on a dedicated connection, so the
+// application pool still serves the placement request under test.
 func holdPlacementDevice(t *testing.T, env *testenv.Env, deviceID string) pgx.Tx {
 	t.Helper()
-	tx, err := env.DB.Pool.Begin(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
-	if _, err := tx.Exec(t.Context(), "SELECT 1 FROM devices WHERE device_id = $1 FOR UPDATE", deviceID); err != nil {
-		t.Fatal(err)
-	}
-	return tx
+	return holdFixtureLock(t, env.DB.Pool, "SELECT 1 FROM devices WHERE device_id = $1 FOR UPDATE", deviceID)
 }

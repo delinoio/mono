@@ -901,6 +901,78 @@ func TestUsageClientLateRejectionKeepsTheReplacementRefreshInProgress(t *testing
 	}
 }
 
+// sendRejection hands the rejection to the fake API's held call. The send
+// blocks until the handler receives it, so it is bounded: if the call already
+// returned (for example because the request failed after it signalled its
+// arrival), the early result is reported at once, and a handler that never
+// receives fails the fixture after timeout instead of hanging the test.
+func sendRejection(h *gatedUsageHandler, report <-chan error, timeout time.Duration) error {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+
+	select {
+	case h.reject <- struct{}{}:
+		return nil
+	case err := <-report:
+		return fmt.Errorf("ReportUsage returned before the rejection was sent: %v", err)
+	case <-timer.C:
+		return errors.New("timed out sending the rejection to the fake API")
+	}
+}
+
+func TestSendRejectionFixtureBounds(t *testing.T) {
+	const timeout = 20 * time.Millisecond
+
+	t.Run("receiver holds the call", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			h := &gatedUsageHandler{reject: make(chan struct{})}
+			got := make(chan struct{})
+			go func() {
+				<-h.reject
+				close(got)
+			}()
+			if err := sendRejection(h, make(chan error, 1), timeout); err != nil {
+				t.Fatalf("sendRejection: %v", err)
+			}
+			<-got
+		})
+	})
+
+	t.Run("worker already returned", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			h := &gatedUsageHandler{reject: make(chan struct{})}
+			report := make(chan error, 1)
+			report <- errors.New("early worker result")
+
+			start := time.Now()
+			err := sendRejection(h, report, timeout)
+			if err == nil || !strings.Contains(err.Error(), "early worker result") {
+				t.Fatalf("sendRejection = %v, want the early worker result", err)
+			}
+			if elapsed := time.Since(start); elapsed != 0 {
+				t.Fatalf("early result wait = %v, want none", elapsed)
+			}
+			// The cleanup of newGatedUsageClient still runs.
+			close(h.reject)
+		})
+	})
+
+	t.Run("no receiver and no result", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			h := &gatedUsageHandler{reject: make(chan struct{})}
+
+			start := time.Now()
+			err := sendRejection(h, make(chan error, 1), timeout)
+			if err == nil || err.Error() != "timed out sending the rejection to the fake API" {
+				t.Fatalf("sendRejection = %v", err)
+			}
+			if elapsed := time.Since(start); elapsed != timeout {
+				t.Fatalf("send wait = %v, want %v", elapsed, timeout)
+			}
+		})
+	})
+}
+
 func TestUsageClientRejectionKeepsTheTimeBasedRefreshInProgress(t *testing.T) {
 	c := &clock{now: time.Now()}
 	ts := &tokenServer{t: t, expires: 3600}
@@ -925,7 +997,9 @@ func TestUsageClientRejectionKeepsTheTimeBasedRefreshInProgress(t *testing.T) {
 	refresh := tokenAsync(src, ctx)
 	awaitEntry(t, ts.entered, refresh, "the time-based refresh")
 
-	h.reject <- struct{}{}
+	if err := sendRejection(h, report, entryTimeout); err != nil {
+		t.Fatal(err)
+	}
 	select {
 	case err := <-report:
 		if connect.CodeOf(err) != connect.CodeUnauthenticated {

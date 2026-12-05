@@ -578,6 +578,11 @@ type guestStderrCapture struct {
 	// discardedText is true when a discarded byte range contained
 	// non-whitespace text. Whitespace-only discards do not set it.
 	discardedText bool
+	// carry holds the bytes of an incomplete trailing UTF-8 character from
+	// the previous discard. A character can span several discards, so
+	// noteDiscard classifies it only after the next discard completes it.
+	// A carry that the stream never completes stays undecided.
+	carry []byte
 }
 
 func (c *guestStderrCapture) append(chunk []byte) {
@@ -595,9 +600,32 @@ func (c *guestStderrCapture) append(chunk []byte) {
 	c.tail = append(c.tail, chunk...)
 }
 
+// noteDiscard records whether dropped, the next bytes the capture discards
+// in stream order, contain non-whitespace text. It classifies only complete
+// UTF-8 characters, so a whitespace character split across discards does not
+// count as text. Bytes that are not valid UTF-8 count as text.
 func (c *guestStderrCapture) noteDiscard(dropped []byte) {
-	if !c.discardedText && len(bytes.TrimSpace(dropped)) > 0 {
+	if c.discardedText {
+		return
+	}
+	if len(c.carry) > 0 {
+		dropped = append(append(make([]byte, 0, len(c.carry)+len(dropped)), c.carry...), dropped...)
+		c.carry = c.carry[:0]
+	}
+	// An incomplete character can only be the last utf8.UTFMax-1 bytes.
+	for i := len(dropped) - 1; i >= max(len(dropped)-(utf8.UTFMax-1), 0); i-- {
+		if !utf8.RuneStart(dropped[i]) {
+			continue
+		}
+		if !utf8.FullRune(dropped[i:]) {
+			c.carry = append(c.carry, dropped[i:]...)
+			dropped = dropped[:i]
+		}
+		break
+	}
+	if len(bytes.TrimSpace(dropped)) > 0 {
 		c.discardedText = true
+		c.carry = nil
 	}
 }
 

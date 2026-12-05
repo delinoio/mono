@@ -832,6 +832,12 @@ func (s *Service) handleCommandResult(ctx context.Context, conn *hub.Conn, res *
 		log.WarnContext(ctx, "agent_command_result_wrong_device")
 		return
 	}
+	if info.kind == cmdImportSnapshot {
+		// The import result is terminal, so the import ends when the server
+		// accepts it: a download URL request that arrives while the result is
+		// applied or delivered must no longer be signed.
+		s.imports.end(conn, info.snapshotID, res.GetCommandId())
+	}
 	var handled bool
 	var err error
 	switch {

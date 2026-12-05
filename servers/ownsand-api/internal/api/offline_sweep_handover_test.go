@@ -6,13 +6,17 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/lease"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
@@ -49,11 +53,49 @@ func seedSweepSandbox(t *testing.T, env *testenv.Env, org *testenv.Org, deviceID
 	return id
 }
 
+// sweepSelectTracer counts the device row selections of the offline sweep
+// that PostgreSQL completed. The sweep issues this statement first on every
+// pass, so each completion marks one more pass that has read the ONLINE
+// candidates. The sweep has no completion hook in production code.
+type sweepSelectTracer struct {
+	completed atomic.Int64
+}
+
+type sweepSelectKey struct{}
+
+func (tr *sweepSelectTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if strings.Contains(data.SQL, "FROM devices WHERE state = $1") && strings.HasSuffix(data.SQL, "ORDER BY devices.device_id FOR UPDATE") {
+		return context.WithValue(ctx, sweepSelectKey{}, true)
+	}
+	return ctx
+}
+
+func (tr *sweepSelectTracer) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
+	if marked, _ := ctx.Value(sweepSelectKey{}).(bool); marked && data.Err == nil {
+		tr.completed.Add(1)
+	}
+}
+
+func newSweepSelectEnv(t *testing.T, tracer *sweepSelectTracer) *testenv.Env {
+	t.Helper()
+	return testenv.New(t, func(o *app.Options) {
+		cfg := o.DB.Pool.Config()
+		cfg.ConnConfig.Tracer = tracer
+		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		o.DB = &db.DB{Pool: pool}
+	})
+}
+
 func TestOfflineSweepEligibility(t *testing.T) {
 	t.Parallel()
 	for _, registry := range []string{"empty", "populated"} {
 		t.Run(registry, func(t *testing.T) {
-			env := testenv.New(t)
+			tracer := &sweepSelectTracer{}
+			env := newSweepSelectEnv(t, tracer)
 			org := env.NewOrg("alice")
 			now := env.Clock.Now()
 			old := now.Add(-time.Hour)
@@ -91,6 +133,20 @@ func TestOfflineSweepEligibility(t *testing.T) {
 					}
 					return false
 				})
+			}
+			// A transitioned device is OFFLINE, so the sweep must not select
+			// or log it again. The pass that logged the transition has already
+			// read its candidates. The first later completion belongs to a
+			// pass that began after the commit, and the second shows that
+			// pass is over.
+			seen := tracer.completed.Load()
+			testenv.Eventually(t, "two completed sweeps after the transitions", func() bool {
+				return tracer.completed.Load() >= seen+2
+			})
+			for _, id := range []string{stale, unheard} {
+				if records := deviceOfflineLogs(t, env, id); len(records) != 1 {
+					t.Errorf("device %s logged %d device transitions, want exactly 1: %v", id, len(records), records)
+				}
 			}
 			for id, want := range wantDevices {
 				if got := deviceState(t, org, id); got != want {

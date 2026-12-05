@@ -1958,8 +1958,15 @@ function mobileIconFixture(t) {
   const marketing = encodeRgbaPng(2, 2, pixels);
   write(join(icons, "ios", "AppIcon-512@2x.png"), marketing);
   write(join(icons, "ios", "AppIcon-60x60@3x.png"), "ios launcher");
-  write(join(icons, "android", "mipmap-hdpi", "ic_launcher.png"), "launcher");
-  write(join(icons, "android", "mipmap-xhdpi", "ic_launcher.png"), "launcher");
+  for (const density of ["hdpi", "xhdpi"]) {
+    for (const file of [
+      "ic_launcher.png",
+      "ic_launcher_foreground.png",
+      "ic_launcher_round.png",
+    ]) {
+      write(join(icons, "android", `mipmap-${density}`, file), "launcher");
+    }
+  }
   write(
     join(icons, "android", "mipmap-anydpi-v26", "ic_launcher.xml"),
     "<adaptive-icon/>",
@@ -2144,6 +2151,29 @@ test("fails Android init when a tracked density launcher is missing", (t) => {
   assert.doesNotMatch(result.stderr, /Applied/);
 });
 
+for (const [name, relative] of [
+  ["foreground icon", join("mipmap-xhdpi", "ic_launcher_foreground.png")],
+  ["round icon", join("mipmap-hdpi", "ic_launcher_round.png")],
+  ["background color resource", join("values", "ic_launcher_background.xml")],
+]) {
+  test(`fails Android init when the tracked ${name} is missing`, (t) => {
+    const { invoke, root, icons } = mobileIconFixture(t);
+    const tracked = join(icons, "android", relative);
+    rmSync(tracked);
+    const result = invoke(["android", "init"]);
+    assert.equal(result.status, 1);
+    assert.ok(result.stderr.includes(tracked), result.stderr);
+    assert.doesNotMatch(result.stderr, /Applied/);
+    // The pending marker stays so the next init retries.
+    assert.equal(
+      existsSync(
+        join(root, "src-tauri", "gen", ".delidev-pending-icons-android"),
+      ),
+      true,
+    );
+  });
+}
+
 test("fails Android init when the tracked adaptive launcher is missing", (t) => {
   const { invoke, icons } = mobileIconFixture(t);
   rmSync(join(icons, "android", "mipmap-anydpi-v26", "ic_launcher.xml"));
@@ -2302,7 +2332,8 @@ test("makes the iOS marketing icon opaque after tauri icon", (t) => {
   assert.equal(result.status, 0, result.stderr);
   assert.equal(hasAlphaChannel(readFileSync(tracked)), false);
 
-  // Once the iOS project exists, `tauri icon` writes there instead.
+  // Once the iOS project exists, `tauri icon` writes only there. The tracked
+  // icon is not a destination of that run, so it stays untouched.
   mkdirSync(appiconset, { recursive: true });
   writeFileSync(join(appiconset, "AppIcon-512@2x.png"), marketing);
   writeFileSync(tracked, marketing);
@@ -2312,6 +2343,32 @@ test("makes the iOS marketing icon opaque after tauri icon", (t) => {
     hasAlphaChannel(readFileSync(join(appiconset, "AppIcon-512@2x.png"))),
     false,
   );
+  assert.deepEqual(readFileSync(tracked), marketing);
+
+  // A malformed file at the unused location cannot fail the run.
+  writeFileSync(join(appiconset, "AppIcon-512@2x.png"), marketing);
+  writeFileSync(tracked, "not a png");
+  result = invoke(["icon", "--output=src-tauri/icons"]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    hasAlphaChannel(readFileSync(join(appiconset, "AppIcon-512@2x.png"))),
+    false,
+  );
+  assert.equal(readFileSync(tracked, "utf8"), "not a png");
+
+  // A generated project without the marketing icon is still the only
+  // destination: the tracked icon is not flattened in its place.
+  rmSync(join(appiconset, "AppIcon-512@2x.png"));
+  writeFileSync(tracked, marketing);
+  result = invoke(["icon", "--output=src-tauri/icons"]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(existsSync(join(appiconset, "AppIcon-512@2x.png")), false);
+  assert.deepEqual(readFileSync(tracked), marketing);
+
+  // Without the generated project, the output directory's `ios` is flattened.
+  rmSync(join(root, "src-tauri", "gen"), { recursive: true });
+  result = invoke(["icon", "--output=src-tauri/icons"]);
+  assert.equal(result.status, 0, result.stderr);
   assert.equal(hasAlphaChannel(readFileSync(tracked)), false);
 
   // Another output directory is flattened without touching the project.
@@ -2412,7 +2469,11 @@ test("tracks DeliDev mobile icons with an opaque iOS marketing icon", () => {
   assert.equal(header.height, 1024);
   assert.equal(hasAlphaChannel(marketing), false);
   for (const density of ["mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"]) {
-    for (const file of ["ic_launcher", "ic_launcher_round"]) {
+    for (const file of [
+      "ic_launcher",
+      "ic_launcher_foreground",
+      "ic_launcher_round",
+    ]) {
       assert.ok(
         existsSync(new URL(`android/mipmap-${density}/${file}.png`, icons)),
       );
@@ -2420,5 +2481,8 @@ test("tracks DeliDev mobile icons with an opaque iOS marketing icon", () => {
   }
   assert.ok(
     existsSync(new URL("android/mipmap-anydpi-v26/ic_launcher.xml", icons)),
+  );
+  assert.ok(
+    existsSync(new URL("android/values/ic_launcher_background.xml", icons)),
   );
 });
