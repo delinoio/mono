@@ -42,6 +42,8 @@ describe("sandrun-sdk lint module specifiers", () => {
     'import "node:fs";',
     'export { readFile } from "node:fs";',
     'type Stats = import("node:fs").Stats;',
+    'import fs = require("node:fs");',
+    "export import fs = require('node:fs');",
     "void import('node:fs');",
     "void import(`node:fs`);",
     'void import("node:fs", { with: { type: "json" } });',
@@ -59,6 +61,8 @@ describe("sandrun-sdk lint module specifiers", () => {
     "import '../../../servers/fake';",
     'export { fake } from "../../../servers/fake";',
     'type Fake = import("../../../servers/fake").Fake;',
+    'import fake = require("../../../servers/fake");',
+    'export import fake = require("../../../servers/fake");',
     "type Fake = import(`../../../servers/fake`).Fake;",
     'void import("../../../servers/fake");',
     "void import(`../../../servers/fake`);",
@@ -100,6 +104,16 @@ describe("sandrun-sdk lint module specifiers", () => {
         lint(header + 'type Stats = import("node:fs").Stats;', name),
       ).toEqual(success);
       expect(lint(header + "void import(`node:fs`);", name)).toEqual(success);
+      expect(lint(header + 'import fs = require("node:fs");', name)).toEqual(
+        success,
+      );
+      expect(
+        lint(header + `import fake = require("${specifier}");`, name),
+      ).toEqual({
+        status: 1,
+        stdout: "",
+        stderr: `${name}: ${serverDiagnostic}\n`,
+      });
       expect(lint(header + `void import("${specifier}");`, name)).toEqual({
         status: 1,
         stdout: "",
@@ -144,6 +158,9 @@ describe("sandrun-sdk lint module specifiers", () => {
   test("allows local imports, import-like text and computed specifiers", () => {
     const source = [
       'import "./local";',
+      'import local = require("./local");',
+      "namespace Alias { export const value = 1; }",
+      "import alias = Alias;",
       'void import("./local");',
       'type Client = import("./index").SandRunClientOptions;',
       "// import { readFile } from 'node:fs';",
@@ -218,6 +235,11 @@ describe("sandrun-sdk lint module extensions", () => {
         status: 1,
         stdout: "",
         stderr: `${name}: ${serverDiagnostic}\n`,
+      });
+      expect(lint(header + 'import fs = require("node:fs");\n', name)).toEqual({
+        status: 1,
+        stdout: "",
+        stderr: `${name}: ${nodeDiagnostic}\n`,
       });
     },
   );
