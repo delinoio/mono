@@ -8604,7 +8604,13 @@ test(
       "unreadable",
       "ambiguous alias",
       "stale ETag",
+      "unrelated damaged snapshots",
+      "ambiguous env with damaged snapshot",
+      "damaged snapshots only",
+      "damaged snapshots with manual env",
     ]) {
+      const damagedSecret = "DAMAGED_SECRET=hunter2";
+      const damaged = scenario.includes("damaged");
       const current = `${vpsImage}\n`;
       const previous = `${oldestImage}\n`;
       const oldEnv = "LOG_LEVEL=warn\n";
@@ -8619,10 +8625,38 @@ test(
         prepare(root) {
           const snapshots = join(root, "env/api");
           mkdirSync(snapshots);
-          writeFileSync(join(snapshots, `${digest}.env`), oldEnv);
-          if (scenario === "ambiguous env") {
+          if (
+            scenario !== "damaged snapshots only" &&
+            scenario !== "damaged snapshots with manual env"
+          ) {
+            writeFileSync(join(snapshots, `${digest}.env`), oldEnv);
+          }
+          if (
+            scenario === "ambiguous env" ||
+            scenario === "ambiguous env with damaged snapshot"
+          ) {
             const duplicate = oldEnv.trimEnd();
             writeFileSync(join(snapshots, `${hash(duplicate)}.env`), duplicate);
+          }
+          if (scenario === "damaged snapshots with manual env") {
+            writeFileSync(
+              join(root, "env/api.env"),
+              "# manual\n LOG_LEVEL=warn\n",
+            );
+          }
+          if (damaged) {
+            // Hash mismatch, malformed content with a matching hash (CRLF and
+            // the reserved ADDR key) and an unreadable entry. None of them may
+            // establish an identity or hide an intact snapshot.
+            writeFileSync(
+              join(snapshots, `${hash("other")}.env`),
+              damagedSecret,
+            );
+            const crlf = `${damagedSecret}\r\n`;
+            writeFileSync(join(snapshots, `${hash(crlf)}.env`), crlf);
+            const addr = `${damagedSecret}\nADDR=:1\n`;
+            writeFileSync(join(snapshots, `${hash(addr)}.env`), addr);
+            mkdirSync(join(snapshots, `${hash("directory")}.env`));
           }
         },
       });
@@ -8654,12 +8688,33 @@ test(
         STUB_ATTACHED_IDS: scenario === "ambiguous alias" ? "external" : "",
         STUB_CADDY_STALE: scenario === "stale ETag" ? "1" : "",
       });
-      if (scenario === "verified") {
-        assert.equal(result.status, 0, result.stderr);
+      if (damaged) {
+        // The report names the damaged files, never their content.
+        assert.match(
+          result.stderr,
+          /::warning::ignored 4 damaged env snapshot/,
+        );
+        assert.ok(!result.stderr.includes(damagedSecret), scenario);
+        assert.ok(!result.stderr.includes("hunter2"), scenario);
+      } else {
+        assert.ok(!result.stderr.includes("damaged env snapshot"), scenario);
+      }
+      if (
+        scenario === "verified" ||
+        scenario === "unrelated damaged snapshots"
+      ) {
+        assert.equal(result.status, 0, `${scenario}: ${result.stderr}`);
         assert.equal(
           result.read("state/api.previous"),
           `${olderImage}\nsha256:${digest}\n`,
+          scenario,
         );
+        continue;
+      }
+      if (scenario === "damaged snapshots with manual env") {
+        // No intact snapshot matches, so the manual env file decides.
+        assert.equal(result.status, 0, `${scenario}: ${result.stderr}`);
+        assert.equal(result.read("state/api.previous"), `${olderImage}\n`);
         continue;
       }
       assert.equal(result.status, 1, scenario);
