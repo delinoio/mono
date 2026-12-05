@@ -110,6 +110,7 @@ function ForwardMessageDialog() {
   )
 }
 
+// React 19 syntax. In React 18, use `useContext(Composer.Context)` instead.
 function ForwardButton() {
   const context = use(Composer.Context)
   if (context === null) {

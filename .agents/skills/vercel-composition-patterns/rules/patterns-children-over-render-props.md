@@ -59,19 +59,32 @@ function ComposerFooter({ children }: { children: React.ReactNode }) {
   return <footer className='flex'>{children}</footer>
 }
 
-// Usage is flexible
-return (
-  <Composer.Frame>
-    <CustomHeader />
-    <Composer.Input />
-    <Composer.Footer>
-      <Composer.Formatting />
-      <Composer.Emojis />
-      <SubmitButton />
-    </Composer.Footer>
-  </Composer.Frame>
-)
+// Usage is flexible. The provider supplies the context that
+// Composer.Input and the other subcomponents read.
+function MessageComposer({
+  state,
+  actions,
+  meta,
+}: Pick<ProviderProps, 'state' | 'actions' | 'meta'>) {
+  return (
+    <Composer.Provider state={state} actions={actions} meta={meta}>
+      <Composer.Frame>
+        <CustomHeader />
+        <Composer.Input />
+        <Composer.Footer>
+          <Composer.Formatting />
+          <Composer.Emojis />
+          <SubmitButton />
+        </Composer.Footer>
+      </Composer.Frame>
+    </Composer.Provider>
+  )
+}
 ```
+
+`Composer.Provider` and `ProviderProps` come from the compound components rule
+(`architecture-compound-components`). Without a provider, the subcomponents that
+read the context throw an error.
 
 **When render props are appropriate:**
 

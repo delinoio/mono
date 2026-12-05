@@ -19,6 +19,13 @@ boolean prop proliferation by using compound components, lifting state, and
 composing internals. These patterns make codebases easier for both humans and AI
 agents to work with as they scale.
 
+## React Version
+
+The context examples in the rules use React 19 syntax: `use(Context)` and
+`<Context value={...}>`. React 18 and earlier need `useContext(Context)` and
+`<Context.Provider value={...}>`. The rules that use this syntax label it and
+show the React 18 equivalent. The `react19-` rules are React 19+ only.
+
 ## When to Apply
 
 Reference these guidelines when:
