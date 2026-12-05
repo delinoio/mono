@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -215,13 +216,27 @@ func startCancelableFixtureLockWorker[T any](t *testing.T, name string, run func
 // phase that did not finish.
 func awaitFixtureLockWorker[T any](t *testing.T, done <-chan T, cancel context.CancelFunc, phase string) T {
 	t.Helper()
+	out, err := awaitFixtureLockWorkerWithin(fixtureLockTimeout, done, cancel, phase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// awaitFixtureLockWorkerWithin waits up to limit for a worker result. When the
+// worker stays pending it cancels the worker, so the cleanup of
+// startCancelableFixtureLockWorker can join it, and returns an error that
+// names the phase that did not finish.
+func awaitFixtureLockWorkerWithin[T any](limit time.Duration, done <-chan T, cancel context.CancelFunc, phase string) (T, error) {
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
 	select {
 	case out := <-done:
-		return out
-	case <-time.After(fixtureLockTimeout):
+		return out, nil
+	case <-timer.C:
 		cancel()
-		t.Fatalf("%s did not finish within %s", phase, fixtureLockTimeout)
-		panic("unreachable")
+		var zero T
+		return zero, fmt.Errorf("%s did not finish within %s; its worker was canceled", phase, limit)
 	}
 }
 
@@ -450,4 +465,46 @@ func TestFixtureLockObservationCompletion(t *testing.T) {
 			t.Fatalf("observation returned %v, want no completed observation", err)
 		}
 	})
+}
+
+// TestFixtureLockWorkerDeadline checks the bounded wait for a worker RPC: a
+// worker that stays pending after the staged release is canceled through its
+// context, the wait fails with an error that names the stalled operation, and
+// the cleanup of the worker has nothing left to join.
+func TestFixtureLockWorkerDeadline(t *testing.T) {
+	t.Parallel()
+	var finished atomic.Bool
+	done, cancel := startCancelableFixtureLockWorker(t, "stalled fixture RPC", func(ctx context.Context) error {
+		// The worker never returns on its own, like an RPC that ignores the
+		// staged lock release.
+		<-ctx.Done()
+		finished.Store(true)
+		return ctx.Err()
+	})
+	start := time.Now()
+	_, err := awaitFixtureLockWorkerWithin(200*time.Millisecond, done, cancel, "stalled fixture RPC after the lock release")
+	if err == nil || !strings.Contains(err.Error(), "stalled fixture RPC after the lock release did not finish within 200ms") {
+		t.Fatalf("wait for a stalled worker returned %v, want an error that names the operation and the deadline", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("wait for a stalled worker took %v, want about 200ms", elapsed)
+	}
+	// The cancellation reaches the worker, which then returns its result.
+	testenv.Eventually(t, "the canceled worker to finish", finished.Load)
+	if got := <-done; !errors.Is(got, context.Canceled) {
+		t.Fatalf("stalled worker result = %v, want a cancellation", got)
+	}
+}
+
+// TestFixtureLockWorkerResult checks that a worker that finishes in time
+// returns its result and that the wait does not cancel it.
+func TestFixtureLockWorkerResult(t *testing.T) {
+	t.Parallel()
+	done, cancel := startCancelableFixtureLockWorker(t, "prompt fixture RPC", func(ctx context.Context) error {
+		return errors.New("worker result")
+	})
+	got, err := awaitFixtureLockWorkerWithin(fixtureLockTimeout, done, cancel, "prompt fixture RPC")
+	if err != nil || got == nil || got.Error() != "worker result" {
+		t.Fatalf("wait for a prompt worker returned %v, %v, want the worker result", got, err)
+	}
 }
