@@ -434,6 +434,17 @@ func TestMigrateLogsCommittedVersionsOnPartialFailure(t *testing.T) {
 	}
 }
 
+// wrapConnAfterNetConnect installs wrap on every connection that cfg opens,
+// after pgx has negotiated TLS. The wrapper therefore sees the plaintext
+// PostgreSQL protocol bytes whether the test database uses TLS or not. Setting
+// DialFunc instead wraps the raw socket below the TLS layer, so a wrapper that
+// matches query text never matches over TLS.
+func wrapConnAfterNetConnect(cfg *pgxpool.Config, wrap func(net.Conn) net.Conn) {
+	cfg.ConnConfig.AfterNetConnect = func(_ context.Context, _ *pgconn.Config, conn net.Conn) (net.Conn, error) {
+		return wrap(conn), nil
+	}
+}
+
 // finalReadFailureConn drops the connection when goose sends the final
 // max(version_id) readback while armed. The migrations before that query have
 // already committed, so it models a readback failure after a committed run.
@@ -465,13 +476,9 @@ func TestMigrateLogsCommittedVersionsWhenFinalVersionReadFails(t *testing.T) {
 				t.Fatal("parse fixture URL: invalid database configuration")
 			}
 			var armed atomic.Bool
-			cfg.ConnConfig.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
-				conn, err := (&net.Dialer{}).DialContext(ctx, network, addr)
-				if err != nil {
-					return nil, err
-				}
-				return &finalReadFailureConn{Conn: conn, armed: &armed}, nil
-			}
+			wrapConnAfterNetConnect(cfg, func(conn net.Conn) net.Conn {
+				return &finalReadFailureConn{Conn: conn, armed: &armed}
+			})
 			pool, err := pgxpool.NewWithConfig(ctx, cfg)
 			if err != nil {
 				t.Fatal(err)
@@ -563,13 +570,9 @@ func TestMigrateDoesNotAttributeConcurrentCommitsWhenFinalVersionReadFails(t *te
 	var armed atomic.Bool
 	dropped := make(chan struct{})
 	resume := make(chan struct{})
-	cfg.ConnConfig.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		conn, err := (&net.Dialer{}).DialContext(ctx, network, addr)
-		if err != nil {
-			return nil, err
-		}
-		return &gatedFinalReadFailureConn{Conn: conn, armed: &armed, dropped: dropped, resume: resume}, nil
-	}
+	wrapConnAfterNetConnect(cfg, func(conn net.Conn) net.Conn {
+		return &gatedFinalReadFailureConn{Conn: conn, armed: &armed, dropped: dropped, resume: resume}
+	})
 	poolA, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -651,13 +654,9 @@ func TestMigrateLogsEachVersionOnceWhenUnlockFails(t *testing.T) {
 			// Send the SQL text with every statement, so that a cached
 			// prepared statement cannot hide the unlock query.
 			cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeExec
-			cfg.ConnConfig.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
-				conn, err := (&net.Dialer{}).DialContext(ctx, network, addr)
-				if err != nil {
-					return nil, err
-				}
-				return &unlockFailureConn{Conn: conn, armed: &armed, readVersion: &readVersion}, nil
-			}
+			wrapConnAfterNetConnect(cfg, func(conn net.Conn) net.Conn {
+				return &unlockFailureConn{Conn: conn, armed: &armed, readVersion: &readVersion}
+			})
 			pool, err := pgxpool.NewWithConfig(ctx, cfg)
 			if err != nil {
 				t.Fatal(err)
