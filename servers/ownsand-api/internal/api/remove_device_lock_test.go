@@ -103,6 +103,56 @@ func TestRemoveDeviceRepeatKeepsTombstone(t *testing.T) {
 	}
 }
 
+// TestRemoveDeviceTombstoneStartsAfterCleanupLockWait holds the row lock of a
+// snapshot of the device, starts the removal and advances the clock while the
+// removal waits for the lock. The tombstone's remove_time must be the clock
+// after the wait, and its expiry one tombstone lifetime later, so that the
+// wait does not shorten the tombstone's life after the removal commits. A
+// repeated removal keeps the committed timestamps.
+func TestRemoveDeviceTombstoneStartsAfterCleanupLockWait(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	org := env.NewOrg("alice")
+	dev, _ := setupAgent(t, env, org, nil)
+	snapshotID := snapshotOnDevice(t, org)
+
+	holder := holdFixtureLock(t, env.DB.Pool, "SELECT 1 FROM snapshots WHERE snapshot_id = $1 FOR UPDATE", snapshotID)
+	done := startFixtureLockWorker(t, "RemoveDevice", func(ctx context.Context) error {
+		return removeDeviceWithContext(ctx, org, dev.ID)
+	})
+	waitForBlockedFixtureQuery(t, env, deviceSnapshotLock, holder.Conn().PgConn().PID())
+	// The removal holds the device row, in state REMOVED, and waits for the
+	// snapshot row. The clock moves while it waits.
+	env.Clock.Advance(2 * time.Minute)
+	afterWait := env.Clock.Now()
+	finishFixtureLock(t, "roll back", holder.Rollback)
+	if err := <-done; err != nil {
+		requireNoDeadlock(t, "RemoveDevice", err)
+		t.Fatalf("RemoveDevice failed: %v", err)
+	}
+
+	r := readRemovalRecords(t, env, org.ID, dev.ID)
+	if !r.removeTime.Equal(afterWait) {
+		t.Fatalf("remove_time = %v, want the clock after the lock wait %v", r.removeTime, afterWait)
+	}
+	// tombstoneLifetime is unexported in package api, so the test repeats its
+	// 365-day value.
+	if want := afterWait.Add(365 * 24 * time.Hour); !r.tombstoneExpireTime.Equal(want) {
+		t.Fatalf("tombstone_expire_time = %v, want %v (365 days after the wait)", r.tombstoneExpireTime, want)
+	}
+	if r.removeAudits != 1 || r.removeEvents != 1 {
+		t.Fatalf("removal records = %+v, want one audit event and one control event", r)
+	}
+
+	env.Clock.Advance(time.Hour)
+	if err := removeDevice(org, dev.ID); err != nil {
+		t.Fatalf("repeated RemoveDevice: %v", err)
+	}
+	if again := readRemovalRecords(t, env, org.ID, dev.ID); again != r {
+		t.Fatalf("records after the repeat = %+v, want the committed %+v", again, r)
+	}
+}
+
 // TestRemoveDeviceAfterOrganizationDeletion holds the device row lock so
 // that DeleteOrganization stops after it took the organization lock, starts
 // RemoveDevice for the same device, and lets the deletion commit. RemoveDevice
