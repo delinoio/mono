@@ -1368,6 +1368,20 @@ func TestPublicationRejectsSymbolicLinkAtLockPath(t *testing.T) {
 	}
 }
 
+// The wrapper stops before docker runs when the stage itself needs an alias,
+// because the alias would live in that stage.
+func TestRootfsFailsBeforeDockerWhenOutputDirectoryHasCarriageReturn(t *testing.T) {
+	t.Parallel()
+	b := newImageBuildIn(t, "out\rdir")
+	out, err := b.run("amd64")
+	if err == nil || !strings.Contains(out, "cannot bind the path to Docker") {
+		t.Fatalf("build with a carriage return in the output path: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(b.logs, "docker.args")); !os.IsNotExist(err) {
+		t.Fatalf("docker ran: %v", err)
+	}
+}
+
 // Docker must receive literal host paths: a colon would split a -v value, and
 // a comma or double quote would split a --mount value unless it is quoted.
 func TestRootfsContainerMountsHostPathsWithSpecialCharacters(t *testing.T) {
