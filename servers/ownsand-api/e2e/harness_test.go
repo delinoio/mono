@@ -206,6 +206,14 @@ var goBuildBudget = buildBudget{timeout: 15 * time.Minute, waitDelay: 10 * time.
 func runBuildCommand(budget buildBudget, dir string, env []string, name string, args ...string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), budget.timeout)
 	defer cancel()
+	return runBuildCommandContext(ctx, budget, dir, env, name, args...)
+}
+
+// runBuildCommandContext is runBuildCommand with the context that ends the
+// command. The error reports budget.timeout when ctx ends. A test passes a
+// context it ends itself to fire the timeout at a chosen moment instead of
+// racing a wall-clock timer against the start of the command.
+func runBuildCommandContext(ctx context.Context, budget buildBudget, dir string, env []string, name string, args ...string) error {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
 	cmd.Env = env

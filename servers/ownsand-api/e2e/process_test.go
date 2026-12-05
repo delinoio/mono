@@ -98,6 +98,15 @@ func TestHelperProcess(t *testing.T) {
 		t.Fatalf("write helper stderr: %v", err)
 	}
 	if mode == helperBlock {
+		if addr := os.Getenv(envHelperOutputHoldAddr); addr != "" {
+			// Dialing after the writes signals that the output is in the
+			// pipes. Keep the connection open until the process ends.
+			conn, err := net.DialTimeout("tcp4", addr, 10*time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+		}
 		time.Sleep(time.Minute)
 	}
 	if mode == helperHoldOutput {
