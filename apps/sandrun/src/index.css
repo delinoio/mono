@@ -255,7 +255,8 @@ h2 {
   overflow-wrap: anywhere;
 }
 
-.profile-workspace-path {
+.profile-workspace-path,
+.profile-integration {
   overflow-wrap: anywhere;
 }
 

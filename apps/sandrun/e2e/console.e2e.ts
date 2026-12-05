@@ -6601,6 +6601,145 @@ describe("runner profiles", () => {
   });
 });
 
+function measureProfileIntegration(integrationName: string) {
+  const list = document.querySelector('ul[aria-label="Runner profiles"]');
+  const note = Array.from(
+    list?.querySelectorAll(".profile-integration") ?? [],
+  ).find((element) => element.textContent?.includes(integrationName));
+  const column = note?.closest(".list-main");
+  const row = note?.closest("li");
+  if (!list || !note || !column || !row) {
+    throw new Error("Missing runner profile integration " + integrationName);
+  }
+
+  const range = document.createRange();
+  range.selectNodeContents(note);
+  const fragments = Array.from(range.getClientRects()).filter(
+    (rect) => rect.width > 0 && rect.height > 0,
+  );
+  const fits = (bounds: DOMRect) =>
+    fragments.every(
+      (rect) =>
+        rect.left >= bounds.left &&
+        rect.right <= bounds.right &&
+        rect.top >= bounds.top &&
+        rect.bottom <= bounds.bottom,
+    );
+  const actions = Array.from(row.querySelectorAll("button"), (button) =>
+    button.getBoundingClientRect(),
+  );
+  const listBounds = list.getBoundingClientRect();
+  const root = document.documentElement;
+
+  return {
+    lines: new Set(fragments.map((rect) => rect.top)).size,
+    fitsTextColumn: fits(column.getBoundingClientRect()),
+    fitsList: fits(listBounds),
+    actionCount: actions.length,
+    actionsFit: actions.every(
+      (action) =>
+        action.width > 0 &&
+        action.right <= listBounds.right &&
+        action.left >= listBounds.left,
+    ),
+    clearsActions: fragments.every((rect) =>
+      actions.every(
+        (action) =>
+          rect.right <= action.left ||
+          rect.left >= action.right ||
+          rect.bottom <= action.top ||
+          rect.top >= action.bottom,
+      ),
+    ),
+    documentFits: root.scrollWidth === root.clientWidth,
+  };
+}
+
+describe("runner profile integration names", () => {
+  test("wrap a 64-character agent integration name inside the profile row", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const integrationName = "W".repeat(64);
+    await browser.setViewport({ width: 1024, height: 844 });
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await app.open(`/orgs/${GLOBEX}/integrations`);
+    await screen.getByRole("button", "Create agent integration").tap();
+    const integration = screen.getByRole(
+      "dialog",
+      "Create an agent integration",
+    );
+    await integration.getByLabel("Name", { exact: true }).fill(integrationName);
+    await integration
+      .getByLabel("Environment key", { exact: true })
+      .fill("fixture-key");
+    await integration.getByRole("button", "Create integration").tap();
+    await expect(integration).toBeHidden();
+    await waitForDialogExit(browser);
+
+    await screen.getByRole("link", "Runner profiles").tap();
+    await screen.getByRole("button", "Create runner profile").tap();
+    const profile = screen.getByRole("dialog", "Create a runner profile");
+    await profile.getByLabel("Name", { exact: true }).fill("agent-wide-name");
+    await profile.getByRole("combobox", "Workload kind").tap();
+    await screen.getByRole("option", "Agent session").tap();
+    await profile.getByRole("combobox", "Agent integration").tap();
+    await screen.getByRole("option", `${integrationName} (Claude Code)`).tap();
+    await profile.getByRole("combobox", "Guest OS").tap();
+    await screen.getByRole("option", "Linux").tap();
+    await profile.getByRole("button", "Create profile").tap();
+    await expect(profile).toBeHidden();
+    await waitForDialogExit(browser);
+
+    const row = screen
+      .getByRole("list", "Runner profiles")
+      .getByRole("listitem")
+      .filter({ hasText: "agent-wide-name ·" });
+    await expect(row).toContainText(`Integration: ${integrationName}`);
+
+    const wide = await browser.evaluate(
+      measureProfileIntegration,
+      integrationName,
+    );
+    expect(wide.fitsTextColumn, "1024px: integration fits column").toBe(true);
+    expect(wide.documentFits, "1024px: document fits").toBe(true);
+    await app.screenshot("runner-profile-integration-1024");
+
+    await browser.setViewport({ width: 320, height: 844 });
+    await expect(row.getByRole("button", "Edit")).toBeVisible();
+    await expect(row.getByRole("button", "Delete")).toBeVisible();
+    const narrow = await browser.evaluate(
+      measureProfileIntegration,
+      integrationName,
+    );
+    expect(narrow.lines, "320px: integration wraps").toBeGreaterThan(1);
+    expect(narrow.fitsTextColumn, "320px: integration fits column").toBe(true);
+    expect(narrow.fitsList, "320px: integration fits list").toBe(true);
+    expect(narrow.actionCount).toBe(2);
+    expect(narrow.actionsFit, "320px: actions fit").toBe(true);
+    expect(narrow.clearsActions, "320px: integration clears actions").toBe(
+      true,
+    );
+    expect(narrow.documentFits, "320px: document fits").toBe(true);
+    await browser.evaluate(() => {
+      document
+        .querySelector(".profile-integration")
+        ?.scrollIntoView({ block: "center" });
+      return null;
+    });
+    await app.screenshot("runner-profile-integration-320");
+
+    // The row actions stay reachable.
+    const edit = screen.getByRole("dialog", "Edit agent-wide-name");
+    await row.getByRole("button", "Edit").tap();
+    await expect(edit).toBeVisible();
+    await browser.keyboard.press("Escape");
+    await expect(edit).toBeHidden();
+  });
+});
+
 function measureApiKeyTitle(keyName: string) {
   const list = document.querySelector('ul[aria-label="Personal API keys"]');
   const title = Array.from(list?.querySelectorAll(".list-title") ?? []).find(
