@@ -37,9 +37,11 @@ import (
 )
 
 // TestDevSessionQueueAndDeletion: a session waits in the queue while the
-// device pool is full and starts when capacity is free; the owner (with a
-// personal API key) and an admin delete sessions, a member cannot delete
-// another member's session.
+// device pool is full and starts when capacity is free; the session owner
+// (with a personal API key), an owner and a non-owner administrator delete
+// sessions, a member cannot delete another user's session. The audit events
+// name the exact session, owner, actor and API key of every creation and
+// deletion.
 func TestDevSessionQueueAndDeletion(t *testing.T) {
 	t.Parallel()
 	w := newWorkWorld(t, devsession.Timing{})
@@ -121,6 +123,28 @@ func TestDevSessionQueueAndDeletion(t *testing.T) {
 	if err != nil || del.Msg.GetDevSession().GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_SESSION_DELETED {
 		t.Fatalf("owner deletes: %v %v", del, err)
 	}
+	// A non-owner administrator deletes a member's running session. The
+	// capacity is free again, so the member's session starts.
+	if got := w.roleOf(t, w.org.Admin); got != sandrunv1.Role_ROLE_ADMIN {
+		t.Fatalf("role of %s = %v, want ADMIN (not OWNER)", w.org.Admin, got)
+	}
+	s4 := w.createSession(t, w.env.User(w.org.Member), profileID)
+	s4 = w.waitState(t, s4.GetDevSessionId(), sandrunv1.RequestState_REQUEST_STATE_RUNNING)
+	if s4.GetOwnerUserId() != w.org.Member {
+		t.Fatalf("fourth session owner = %q, want %q", s4.GetOwnerUserId(), w.org.Member)
+	}
+	r4 := w.runner(t, s4.GetRunnerId())
+	del, err = w.env.User(w.org.Admin).DevSession.DeleteDevSession(ctx, connect.NewRequest(&sandrunv1.DeleteDevSessionRequest{OrganizationId: w.org.ID, DevSessionId: s4.GetDevSessionId()}))
+	if err != nil {
+		t.Fatalf("administrator deletes the member's session: %v", err)
+	}
+	if st := del.Msg.GetDevSession(); st.GetState() != sandrunv1.RequestState_REQUEST_STATE_ENDED ||
+		st.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_SESSION_DELETED || st.GetOwnerUserId() != w.org.Member {
+		t.Fatalf("administrator deletion = %v / %v owner %q, want ENDED / SESSION_DELETED owner %q", st.GetState(), st.GetEndReason(), st.GetOwnerUserId(), w.org.Member)
+	}
+	if r := w.runner(t, r4.GetRunnerId()); r.GetState() != sandrunv1.RunnerState_RUNNER_STATE_DELETED || r.GetEndReason() != sandrunv1.RunnerEndReason_RUNNER_END_REASON_DELETED_BY_USER {
+		t.Fatalf("runner after administrator deletion %v", r)
+	}
 	// Keep the third session queued even if the dispatcher picks it up immediately.
 	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
 		o.CreateError = connect.NewWireError(connect.CodeUnavailable, errors.New("full"))
@@ -141,18 +165,53 @@ func TestDevSessionQueueAndDeletion(t *testing.T) {
 	if got := len(w.fake.Sandboxes(w.osOrg)); got != sandboxCount {
 		t.Fatalf("sandbox count after canceling third session = %d, want %d", got, sandboxCount)
 	}
-	// Audit: creations and deletions name the owner and the actor key.
-	var created, deleted, byKey int
-	_ = w.env.DB.Pool.QueryRow(ctx, "SELECT count(*) FILTER (WHERE action = $2), count(*) FILTER (WHERE action = $3), count(*) FILTER (WHERE actor_api_key_id IS NOT NULL) FROM audit_events WHERE organization_id = $1",
-		w.org.ID, int16(sandrunv1.AuditAction_AUDIT_ACTION_DEV_SESSION_CREATED), int16(sandrunv1.AuditAction_AUDIT_ACTION_DEV_SESSION_DELETED)).Scan(&created, &deleted, &byKey)
-	if created != 3 || deleted != 3 || byKey < 4 {
-		t.Fatalf("audit: created %d deleted %d by key %d", created, deleted, byKey)
+	// Audit: every creation and deletion names the exact session, its owner,
+	// the actor and the actor API key. The events are compared as a set
+	// because the fixture clock does not order events of one instant.
+	type auditRow struct {
+		action                 sandrunv1.AuditAction
+		sessionID, owner, user string
+		apiKeyID               string
+	}
+	rows, err := w.env.DB.Pool.Query(ctx, "SELECT action, target_id, subject_user_id, actor_user_id, COALESCE(actor_api_key_id::text, '') FROM audit_events WHERE organization_id = $1 AND action IN ($2, $3)",
+		w.org.ID, int16(sandrunv1.AuditAction_AUDIT_ACTION_DEV_SESSION_CREATED), int16(sandrunv1.AuditAction_AUDIT_ACTION_DEV_SESSION_DELETED))
+	if err != nil {
+		t.Fatalf("query audit events: %v", err)
+	}
+	gotAudit, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (auditRow, error) {
+		var r auditRow
+		var action int16
+		err := row.Scan(&action, &r.sessionID, &r.owner, &r.user, &r.apiKeyID)
+		r.action = sandrunv1.AuditAction(action)
+		return r, err
+	})
+	if err != nil {
+		t.Fatalf("read audit events: %v", err)
+	}
+	created, deleted := sandrunv1.AuditAction_AUDIT_ACTION_DEV_SESSION_CREATED, sandrunv1.AuditAction_AUDIT_ACTION_DEV_SESSION_DELETED
+	wantAudit := []auditRow{
+		{created, s1.GetDevSessionId(), w.org.Member, w.org.Member, memberKeyID},
+		{created, s2.GetDevSessionId(), w.org.Admin, w.org.Admin, ""},
+		{created, s4.GetDevSessionId(), w.org.Member, w.org.Member, ""},
+		{created, s3.GetDevSessionId(), w.org.Member, w.org.Member, memberKeyID},
+		{deleted, s1.GetDevSessionId(), w.org.Member, w.org.Member, memberKeyID},
+		{deleted, s2.GetDevSessionId(), w.org.Admin, w.org.Owner, ""},
+		{deleted, s4.GetDevSessionId(), w.org.Member, w.org.Admin, ""},
+		{deleted, s3.GetDevSessionId(), w.org.Member, w.org.Member, memberKeyID},
+	}
+	compareAuditRows := func(a, b auditRow) int {
+		return strings.Compare(fmt.Sprintf("%d/%s/%s/%s/%s", a.action, a.sessionID, a.owner, a.user, a.apiKeyID), fmt.Sprintf("%d/%s/%s/%s/%s", b.action, b.sessionID, b.owner, b.user, b.apiKeyID))
+	}
+	slices.SortFunc(gotAudit, compareAuditRows)
+	slices.SortFunc(wantAudit, compareAuditRows)
+	if !slices.Equal(gotAudit, wantAudit) {
+		t.Fatalf("audit events (action, session, owner, actor, key) = %v, want %v", gotAudit, wantAudit)
 	}
 	// Listing: by owner and with ended sessions.
 	list, err := w.env.User(w.org.Member).DevSession.ListDevSessions(ctx, connect.NewRequest(&sandrunv1.ListDevSessionsRequest{OrganizationId: w.org.ID,
 		Owner: &sandrunv1.ListDevSessionsRequest_OwnedByCaller{OwnedByCaller: true}, IncludeEnded: true}))
-	if err != nil || len(list.Msg.GetDevSessions()) != 2 {
-		t.Fatalf("own sessions %v %v", list, err)
+	if err != nil || len(list.Msg.GetDevSessions()) != 3 {
+		t.Fatalf("own sessions %v %v, want s1, s3 and s4", list, err)
 	}
 	ended, err := memberByKey.DevSession.ListDevSessions(ctx, connect.NewRequest(&sandrunv1.ListDevSessionsRequest{OrganizationId: w.org.ID,
 		States: []sandrunv1.RequestState{sandrunv1.RequestState_REQUEST_STATE_ENDED}}))
@@ -168,11 +227,11 @@ func TestDevSessionQueueAndDeletion(t *testing.T) {
 		}
 		gotEnded = append(gotEnded, session.GetDevSessionId())
 	}
-	wantEnded := []string{s1.GetDevSessionId(), s2.GetDevSessionId()}
+	wantEnded := []string{s1.GetDevSessionId(), s2.GetDevSessionId(), s4.GetDevSessionId()}
 	slices.Sort(gotEnded)
 	slices.Sort(wantEnded)
 	if !slices.Equal(gotEnded, wantEnded) {
-		t.Fatalf("ended sessions = %v, want exactly s1 and s2 %v (s3 %s is CANCELED)", gotEnded, wantEnded, s3.GetDevSessionId())
+		t.Fatalf("ended sessions = %v, want exactly s1, s2 and s4 %v (s3 %s is CANCELED)", gotEnded, wantEnded, s3.GetDevSessionId())
 	}
 	unspecified, err := memberByKey.DevSession.ListDevSessions(ctx, connect.NewRequest(&sandrunv1.ListDevSessionsRequest{OrganizationId: w.org.ID,
 		States: []sandrunv1.RequestState{sandrunv1.RequestState_REQUEST_STATE_UNSPECIFIED}, IncludeEnded: true}))
@@ -1623,6 +1682,22 @@ func (w *workWorld) createSessionContext(ctx context.Context, t *testing.T, c *t
 		t.Fatal(err)
 	}
 	return resp.Msg.GetDevSession()
+}
+
+// roleOf returns the role of the member userID of the organization.
+func (w *workWorld) roleOf(t *testing.T, userID string) sandrunv1.Role {
+	t.Helper()
+	resp, err := w.env.User(w.org.Owner).Member.ListMembers(context.Background(), connect.NewRequest(&sandrunv1.ListMembersRequest{OrganizationId: w.org.ID}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range resp.Msg.GetMembers() {
+		if m.GetUserId() == userID {
+			return m.GetRole()
+		}
+	}
+	t.Fatalf("%s is not a member of %s", userID, w.org.ID)
+	return sandrunv1.Role_ROLE_UNSPECIFIED
 }
 
 func (w *workWorld) session(t *testing.T, id string) *sandrunv1.DevSession {
