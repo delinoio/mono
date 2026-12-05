@@ -632,7 +632,7 @@ func (a *app) githubUnlink(ctx context.Context, name string, args []string) erro
 
 type integrationFlags struct {
 	vendor, name, poolName, outpostName stringFlag
-	credentialsFile                     string
+	credentialsFile                     stringFlag
 	credentialsStdin                    bool
 }
 
@@ -644,7 +644,7 @@ func addIntegrationFlags(fs *flag.FlagSet, create bool) *integrationFlags {
 	fs.Var(&f.name, "name", "integration name")
 	fs.Var(&f.poolName, "pool-name", "Cursor self-hosted pool name")
 	fs.Var(&f.outpostName, "outpost-name", "Devin outpost name")
-	fs.StringVar(&f.credentialsFile, "credentials-file", "", "file with the vendor credentials as a JSON object (create: default standard input)")
+	fs.Var(&f.credentialsFile, "credentials-file", "file with the vendor credentials as a JSON object (create: default standard input)")
 	if !create {
 		fs.BoolVar(&f.credentialsStdin, "credentials-stdin", false, "read new credentials as a JSON object from standard input")
 	}
@@ -737,7 +737,7 @@ func (a *app) integrationCreate(ctx context.Context, name string, args []string)
 	if err != nil {
 		return err
 	}
-	creds, err := a.readIntegrationCredentials(vendor, f.credentialsFile)
+	creds, err := a.readIntegrationCredentials(vendor, f.credentialsFile.v)
 	if err != nil {
 		return err
 	}
@@ -819,7 +819,12 @@ func (a *app) integrationUpdate(ctx context.Context, name string, args []string)
 	if err != nil {
 		return err
 	}
-	if f.credentialsFile != "" && f.credentialsStdin {
+	// An explicitly empty --credentials-file would otherwise look omitted, so a
+	// name-only update succeeds and the empty value bypasses the exclusion below.
+	if f.credentialsFile.set && f.credentialsFile.v == "" {
+		return usageErr("--credentials-file requires a nonempty path")
+	}
+	if f.credentialsFile.set && f.credentialsStdin {
 		return usageErr("pass only one of --credentials-file and --credentials-stdin")
 	}
 	org, c, err := a.orgSetup()
@@ -850,8 +855,8 @@ func (a *app) integrationUpdate(ctx context.Context, name string, args []string)
 		}
 		req.UpdateMask.Paths = append(req.UpdateMask.Paths, "settings")
 	}
-	if f.credentialsFile != "" || f.credentialsStdin {
-		creds, err := a.readIntegrationCredentials(vendor, f.credentialsFile)
+	if f.credentialsFile.set || f.credentialsStdin {
+		creds, err := a.readIntegrationCredentials(vendor, f.credentialsFile.v)
 		if err != nil {
 			return err
 		}
