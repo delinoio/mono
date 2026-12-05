@@ -3,7 +3,12 @@ import { BillingAccountRole } from "@delino/accounts-protos/v1/billing_account_p
 import { SubscriptionStatus } from "@delino/accounts-protos/v1/credit_pb";
 import { describe, test, type WebFixtures } from "@e2e-dev/web";
 import { expect, type TestFixtures } from "e2e";
-import { ACCOUNT_ID, ADMIN, OWNER } from "../src/testing/fake-api.ts";
+import {
+  ACCOUNT_ID,
+  ADMIN,
+  checkoutTransactionId,
+  OWNER,
+} from "../src/testing/fake-api.ts";
 import de from "../i18n/messages/de.json";
 import fr from "../i18n/messages/fr.json";
 import ptBR from "../i18n/messages/pt-BR.json";
@@ -12,6 +17,10 @@ import type {} from "./billing-confirmations.fixture.tsx";
 const FIXTURE = "/billing-confirmations";
 const UUID_V7 =
   /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+// The first generated account, which `?second-account` adds to the fixture.
+const SECOND_ACCOUNT_ID = "0193a1b2-0001-7000-8000-000000000001";
+const FIRST_CHECKOUT = checkoutTransactionId(ACCOUNT_ID);
+const SECOND_CHECKOUT = checkoutTransactionId(SECOND_ACCOUNT_ID);
 const toViewer = { [ADMIN]: BillingAccountRole.VIEWER };
 const toAdmin = { [ADMIN]: BillingAccountRole.ADMIN };
 const transferToAdmin = {
@@ -1311,12 +1320,15 @@ describe("subscription checkout launch", () => {
     );
     await expect
       .poll(async () => (await readState()).openedTransactions)
-      .toEqual(["txn_checkout1"]);
+      .toEqual([FIRST_CHECKOUT]);
     await screen.getByRole("link", "Billing accounts", { exact: true }).click();
     await screen.getByRole("link", "Account 0001 Owner").click();
     await start.click();
     await expect(continuation).toBeDisabled();
-    expect((await readState()).openedTransactions).toEqual(["txn_checkout1"]);
+    // The selected account's checkout has its own transaction, so a launch
+    // that reused the previous account's ID would differ from it.
+    expect(SECOND_CHECKOUT).not.toBe(FIRST_CHECKOUT);
+    expect((await readState()).openedTransactions).toEqual([FIRST_CHECKOUT]);
 
     await browser.evaluate(() => {
       window.billingConfirmations.failCheckout();
@@ -1325,7 +1337,7 @@ describe("subscription checkout launch", () => {
     await expect(continuation).toBeEnabled();
     await expect(error).toHaveCount(0);
     expect(await readState()).toMatchObject({
-      openedTransactions: ["txn_checkout1", "txn_checkout1"],
+      openedTransactions: [FIRST_CHECKOUT, SECOND_CHECKOUT],
       paddleInitializations: 1,
     });
     await app.screenshot("checkout-abandoned-error-isolated");
@@ -1431,7 +1443,7 @@ describe("subscription checkout launch", () => {
       window.billingConfirmations.loadPaddle().then(() => null),
     );
     await expect(continuation).toBeEnabled();
-    expect((await readState()).openedTransactions).toEqual(["txn_checkout1"]);
+    expect((await readState()).openedTransactions).toEqual([SECOND_CHECKOUT]);
   });
 });
 

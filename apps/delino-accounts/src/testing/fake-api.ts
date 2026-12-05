@@ -318,6 +318,19 @@ function seedAccount(): FakeAccount {
   };
 }
 
+/**
+ * The transaction ID that `StartSubscription` returns for the account. Each
+ * account gets its own stable ID, so that a test can tell whether checkout
+ * opened the transaction of the selected account or of another account. The
+ * seeded account keeps `txn_checkout1`; every other account derives its ID
+ * from the last group of its own account ID.
+ */
+export function checkoutTransactionId(accountId: string): string {
+  return accountId === ACCOUNT_ID
+    ? "txn_checkout1"
+    : `txn_checkout_${accountId.slice(-12)}`;
+}
+
 const PAYMENT_ROLES = new Set([
   BillingAccountRole.OWNER,
   BillingAccountRole.ADMIN,
@@ -807,7 +820,7 @@ export function createFakeApi({
           cancelAtPeriodEnd: false,
         };
         return {
-          paddleTransactionId: "txn_checkout1",
+          paddleTransactionId: checkoutTransactionId(account.id),
           subscription: subscription(account),
         };
       },

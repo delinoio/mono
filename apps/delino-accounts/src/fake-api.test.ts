@@ -11,10 +11,12 @@ import {
 } from "@delino/accounts-protos/v1/usage_pb";
 import {
   ACCOUNT_ID,
+  addBillingAccounts,
   addInvoices,
   addLedgerEntries,
   addUsageRows,
   ADMIN,
+  checkoutTransactionId,
   createFakeApi,
   OUTSIDER,
   VIEWER,
@@ -619,5 +621,31 @@ describe("fake billing history pagination", () => {
       usage.listUsageSummary({ ...request, pageToken: first.nextPageToken }),
     );
     expect(denied.code).toBe(Code.NotFound);
+  });
+});
+
+describe("fake subscription checkout", () => {
+  const SECOND_ID = "0193a1b2-0001-7000-8000-000000000001";
+
+  /** Two billing accounts that the same caller owns. */
+  function twoAccounts() {
+    const api = createFakeApi();
+    addBillingAccounts(api, 1);
+    return { api, credit: createClient(CreditService, api.transport) };
+  }
+
+  test("StartSubscription returns a distinct stable transaction ID for each account", async () => {
+    const { api, credit } = twoAccounts();
+    const start = async (billingAccountId: string) =>
+      (await credit.startSubscription({ billingAccountId }))
+        .paddleTransactionId;
+    const first = await start(ACCOUNT_ID);
+    const second = await start(SECOND_ID);
+    expect(first).toBe(checkoutTransactionId(ACCOUNT_ID));
+    expect(second).toBe(checkoutTransactionId(SECOND_ID));
+    expect(second).not.toBe(first);
+    expect(await start(SECOND_ID)).toBe(second);
+    expect(await start(ACCOUNT_ID)).toBe(first);
+    expect(api.accounts.size).toBe(2);
   });
 });
