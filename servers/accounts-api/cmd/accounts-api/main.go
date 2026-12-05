@@ -132,8 +132,14 @@ func run(dispatchWorker workerDispatcher) (runErr error) {
 		stop()
 		return nil
 	}
-	listener, err := net.Listen("tcp", cfg.Addr)
+	// Bind with the startup context, so a signal interrupts a pending address
+	// resolution instead of waiting for it. See listenTCP.
+	listener, err := listenTCP(ctx, cfg.Addr)
 	if err != nil {
+		if listenStopped(ctx, err) {
+			stop()
+			return nil
+		}
 		return err
 	}
 	defer func() { _ = listener.Close() }()
@@ -143,8 +149,13 @@ func run(dispatchWorker workerDispatcher) (runErr error) {
 	// returns while a worker, and the Paddle call it may start, still runs.
 	var metricsListener net.Listener
 	if cfg.MetricsAddr != "" {
-		metricsListener, err = net.Listen("tcp", cfg.MetricsAddr)
+		metricsListener, err = listenTCP(ctx, cfg.MetricsAddr)
 		if err != nil {
+			// The deferred close releases the public listener.
+			if listenStopped(ctx, err) {
+				stop()
+				return nil
+			}
 			return err
 		}
 		defer func() { _ = metricsListener.Close() }()
@@ -171,6 +182,23 @@ func run(dispatchWorker workerDispatcher) (runErr error) {
 		return nil
 	}
 	return runServers(ctx, stop, srv, listener, logger, shutdownTimeout, onStart, worker, dispatchWorker, serveMetrics)
+}
+
+// listenTCP binds a TCP listener on addr. ctx bounds only the address
+// resolution: net.Listen resolves a host name with a background context, so a
+// shutdown signal could not interrupt a resolution that is still pending. The
+// returned listener does not depend on ctx after listenTCP returns.
+func listenTCP(ctx context.Context, addr string) (net.Listener, error) {
+	var config net.ListenConfig
+	return config.Listen(ctx, "tcp", addr)
+}
+
+// listenStopped reports whether err is the result of the shutdown signal that
+// cancelled ctx while listenTCP was resolving an address. A bind failure that
+// completed on its own, for example an address in use, does not wrap
+// context.Canceled and stays an error even when a signal arrives later.
+func listenStopped(ctx context.Context, err error) bool {
+	return ctx.Err() != nil && errors.Is(err, context.Canceled)
 }
 
 // runServers serves the public srv on listener together with the background
