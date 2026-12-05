@@ -223,12 +223,17 @@ func TestMutationConfirmation(t *testing.T) {
 		args         []string
 		procedure    string
 		confirmation string
+		// wantBody is a value that the request body must carry unchanged.
+		wantBody string
 	}{
-		{[]string{"org", "delete"}, ownsandv1connect.OrganizationServiceDeleteOrganizationProcedure, "Deleted organization " + org + ".\n"},
-		{[]string{"org", "transfer", "fixture-user"}, ownsandv1connect.OrganizationServiceTransferOwnershipProcedure, "Transferred ownership.\n"},
-		{[]string{"member", "remove", "fixture-user"}, ownsandv1connect.MemberServiceRemoveMemberProcedure, "Removed member fixture-user.\n"},
-		{[]string{"snapshot", "delete", resource}, ownsandv1connect.SnapshotServiceDeleteSnapshotProcedure, "Deleted snapshot " + resource + ".\n"},
-		{[]string{"template", "delete", resource}, ownsandv1connect.SnapshotServiceDeleteTemplateProcedure, "Deleted template " + resource + ".\n"},
+		{[]string{"org", "delete"}, ownsandv1connect.OrganizationServiceDeleteOrganizationProcedure, "Deleted organization " + org + ".\n", org},
+		{[]string{"org", "transfer", "fixture-user"}, ownsandv1connect.OrganizationServiceTransferOwnershipProcedure, "Transferred ownership.\n", "fixture-user"},
+		{[]string{"member", "remove", "fixture-user"}, ownsandv1connect.MemberServiceRemoveMemberProcedure, "Removed member fixture-user.\n", "fixture-user"},
+		// A line feed in the ID must not forge a second confirmation line. The
+		// request keeps the exact ID; only the confirmation escapes it.
+		{[]string{"member", "remove", "ABC\nforged"}, ownsandv1connect.MemberServiceRemoveMemberProcedure, "Removed member ABC\\nforged.\n", "ABC\nforged"},
+		{[]string{"snapshot", "delete", resource}, ownsandv1connect.SnapshotServiceDeleteSnapshotProcedure, "Deleted snapshot " + resource + ".\n", resource},
+		{[]string{"template", "delete", resource}, ownsandv1connect.SnapshotServiceDeleteTemplateProcedure, "Deleted template " + resource + ".\n", resource},
 	} {
 		writeDiagnostic := "error: " + errDiskFull.Error() + "\n"
 		const rpcDiagnostic = "error: permission_denied: fixture rejection\n"
@@ -247,10 +252,20 @@ func TestMutationConfirmation(t *testing.T) {
 			{"JSON stdout write error", "json", 0, true, false, ExitError, "", []string{writeDiagnostic}},
 			{"RPC rejected", "text", 0, false, true, ExitError, "", []string{rpcDiagnostic}},
 		} {
-			t.Run(strings.Join(command.args[:2], " ")+"/"+scenario.name, func(t *testing.T) {
+			name := strings.Join(command.args[:2], " ")
+			if strings.Contains(command.wantBody, "\n") {
+				name += " with a line feed in the ID"
+			}
+			t.Run(name+"/"+scenario.name, func(t *testing.T) {
 				var requests, stderrWrites []string
+				var bodies [][]byte
 				transport := confirmationTransport(func(req *http.Request) (*http.Response, error) {
+					body, err := io.ReadAll(req.Body)
 					req.Body.Close()
+					if err != nil {
+						return nil, err
+					}
+					bodies = append(bodies, body)
 					requests = append(requests, req.Method+" "+req.URL.Path)
 					if scenario.rejectRPC {
 						return &http.Response{
@@ -299,6 +314,9 @@ func TestMutationConfirmation(t *testing.T) {
 				}
 				if want := []string{"POST " + command.procedure}; !slices.Equal(requests, want) {
 					t.Errorf("requests = %v, want %v", requests, want)
+				}
+				if len(bodies) != 1 || !bytes.Contains(bodies[0], []byte(command.wantBody)) {
+					t.Errorf("request bodies = %q, want one that carries %q unchanged", bodies, command.wantBody)
 				}
 			})
 		}

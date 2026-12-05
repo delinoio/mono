@@ -309,12 +309,15 @@ func (a *app) orgTransfer(ctx context.Context, name string, args []string) error
 	return a.printDone(res, "Transferred ownership.")
 }
 
-// printDone prints an empty response: {} in JSON, a sentence in text.
+// printDone prints an empty response: {} in JSON, a sentence in text. The
+// callers pass raw values (an ID from argv or the organization), so the text
+// branch escapes the sentence with the text output escape rule. The request
+// itself keeps the exact values, and the JSON branch prints no caller value.
 func (a *app) printDone(res proto.Message, text string) error {
 	if a.fmt == FormatJSON {
 		return a.printMessage(res)
 	}
-	_, err := fmt.Fprintln(a.env.Stderr, text)
+	_, err := fmt.Fprintln(a.env.Stderr, safeText(text))
 	return err
 }
 
