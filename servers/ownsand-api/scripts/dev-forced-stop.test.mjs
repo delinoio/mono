@@ -221,9 +221,44 @@ if (process.argv[1] === ${JSON.stringify(launcher)} &&
   return `--import=${pathToFileURL(file)}`;
 }
 
+// Records, in the launcher process only, every liveness probe of a process
+// group (`kill(-group, 0)`) and every removal of a build directory, in the
+// order in which the launcher makes them. The supervisors are not affected.
+function cleanupTracePreload(markerDir) {
+  const file = join(markerDir, "trace-cleanup.mjs");
+  writeFileSync(
+    file,
+    `import { writeFileSync } from "node:fs";
+import fsPromises from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+
+if (process.argv[1] === ${JSON.stringify(launcher)} &&
+    process.argv[2] !== "--supervise") {
+  const report = (record) => writeFileSync(2, JSON.stringify(record) + "\\n");
+  const kill = process.kill;
+  process.kill = (pid, signal) => {
+    if (pid < 0 && signal === 0) {
+      report({ event: "fixture_group_probe", group: -pid });
+    }
+    return kill(pid, signal);
+  };
+  const rm = fsPromises.rm;
+  fsPromises.rm = (path, ...rest) => {
+    report({ event: "fixture_rm", path });
+    return rm(path, ...rest);
+  };
+  // The launcher imports \`rm\` by name, so the named export must follow.
+  syncBuiltinESMExports();
+}
+`,
+  );
+  return `--import=${pathToFileURL(file)}`;
+}
+
 // Starts the launcher as the leader of a process group of its own, as a task
-// runner does, so a test can signal the group.
-function startLauncher(t, { env = {}, holdGraceFor } = {}) {
+// runner does, so a test can signal the group. `traceCleanup` records the
+// group probes and the build directory removals of the launcher on stderr.
+function startLauncher(t, { env = {}, holdGraceFor, traceCleanup } = {}) {
   const tmp = mkdtempSync(join(tmpdir(), "ownsand-api-forced-stop-"));
   const markerDir = join(tmp, "markers");
   const buildTmp = join(tmp, "tmp");
@@ -240,11 +275,11 @@ function startLauncher(t, { env = {}, holdGraceFor } = {}) {
     ...env,
   };
   delete childEnv.LOG_LEVEL;
-  if (holdGraceFor) {
-    childEnv.NODE_OPTIONS = [
-      childEnv.NODE_OPTIONS,
-      graceTimerPreload(markerDir, holdGraceFor),
-    ]
+  const preloads = [];
+  if (holdGraceFor) preloads.push(graceTimerPreload(markerDir, holdGraceFor));
+  if (traceCleanup) preloads.push(cleanupTracePreload(markerDir));
+  if (preloads.length > 0) {
+    childEnv.NODE_OPTIONS = [childEnv.NODE_OPTIONS, ...preloads]
       .filter(Boolean)
       .join(" ");
   }
@@ -704,6 +739,50 @@ test(
     assert.deepEqual(await run.exited, { code: 143, signal: null });
     await run.closed;
     assertCanceledBuild(run, ["SIGTERM"], 0);
+  },
+);
+
+test(
+  "a build group that the supervisor killed without a build status is awaited before cleanup",
+  { skip, timeout: Timeout },
+  async (t) => {
+    // The direct build ignores SIGTERM, so the supervisor ends its group (and
+    // itself) with SIGKILL at the deadline, before it can report a build
+    // status. The launcher must still check that the group is gone before it
+    // removes the build directory.
+    const run = startLauncher(t, {
+      traceCleanup: true,
+      env: { FAKE_PHASE: "build", FAKE_BUILD_STOP: "ignore-term" },
+    });
+    const build = await waitBuild(run);
+    const group = run.supervisor;
+    assert.equal(readdirSync(run.buildTmp).length, 1);
+
+    process.kill(run.child.pid, "SIGTERM");
+    assert.deepEqual(await run.exited, { code: 143, signal: null });
+    await run.closed;
+
+    const trace = run.stderr
+      .split("\n")
+      .filter((line) => /"event":"fixture_(group_probe|rm)"/.test(line))
+      .map((line) => JSON.parse(line));
+    const removal = trace.findIndex(({ event }) => event === "fixture_rm");
+    assert.ok(removal > 0, `no probe before the removal: ${run.stderr}`);
+    assert.ok(
+      trace
+        .slice(0, removal)
+        .some(
+          ({ event, group: probed }) =>
+            event === "fixture_group_probe" && probed === group,
+        ),
+      `the launcher did not probe the build group before removing output: ${run.stderr}`,
+    );
+    assert.equal(
+      [build.go, build.descendant, run.supervisor].some(isRunning),
+      false,
+      "a build process survived the launcher",
+    );
+    assert.deepEqual(readdirSync(run.buildTmp), []);
   },
 );
 

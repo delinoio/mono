@@ -408,6 +408,25 @@ func admissionContextError(ctx context.Context) error {
 	}
 }
 
+// lostGateError maps the failure of the handler to claim the request gate.
+// The release of the gate (releaseGate) claims it when the RPC context ends
+// before the handler runs; it closes the stream, without a request frame,
+// and logs the call with the context error, or deadline_exceeded once the
+// call deadline passed. The handler returns the same status, so that the
+// response and the RPC log record agree. A claim that fails while the
+// context is live is a second claim by the handler, which is a bug: it
+// returns internal.
+func lostGateError(ctx context.Context, g *relayGate) error {
+	cerr := ctx.Err()
+	if cerr == nil {
+		return connect.NewError(connect.CodeInternal, errors.New("the relay call is already taken"))
+	}
+	if !time.Now().Before(g.deadline) || errors.Is(cerr, context.DeadlineExceeded) {
+		return connect.NewError(connect.CodeDeadlineExceeded, errors.New("the request deadline passed before the relay handler took the call"))
+	}
+	return connect.NewError(connect.CodeCanceled, errors.New("the request was canceled before the relay handler took the call"))
+}
+
 // begin takes over the call that the request gate opened for a relay RPC,
 // lifts the body read deadline, and checks the decoded request: validation
 // (verr) and its organization, sandbox, kind and operation ID against the
@@ -426,7 +445,7 @@ func (p *DataPlane) begin(ctx context.Context, procedure string, header http.Hea
 		g = &relayGate{call: c, deadline: c.stream.Started.Add(p.Timing.RequestDeadline), clearRead: func() {}}
 		g.claimed.Store(true)
 	} else if !g.claimed.CompareAndSwap(false, true) {
-		return nil, time.Time{}, connect.NewError(connect.CodeInternal, errors.New("the relay call is already taken"))
+		return nil, time.Time{}, lostGateError(ctx, g)
 	}
 	g.clearRead()
 	c := g.call

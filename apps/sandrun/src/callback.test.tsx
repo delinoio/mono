@@ -11,7 +11,7 @@ import {
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { StrictMode } from "react";
 import { LogtoCallbackPage } from "./pages/callback.tsx";
-import { RouterProvider } from "./router.tsx";
+import { RouteId, RouterProvider, useRouter } from "./router.tsx";
 
 const LOGTO_CONFIG = { endpoint: "https://logto.test", appId: "app" };
 const SIGN_IN_SESSION_KEY = "logto:app:signInSession";
@@ -28,6 +28,13 @@ function storeSignInSession(path = "/callback", key = SIGN_IN_SESSION_KEY) {
       state: "y",
     }),
   );
+}
+
+/** Like the app's router, show the callback only while its route is current. */
+function CallbackRoute() {
+  const { route } = useRouter();
+  if (route.id !== RouteId.Callback) return null;
+  return <LogtoCallbackPage appId={LOGTO_CONFIG.appId} />;
 }
 
 async function renderCallback({
@@ -64,7 +71,7 @@ async function renderCallback({
           LogtoClientClass={FakeLogtoClient as never}
         >
           <RouterProvider>
-            <LogtoCallbackPage appId={LOGTO_CONFIG.appId} />
+            <CallbackRoute />
           </RouterProvider>
         </LogtoProvider>
       </StrictMode>,
@@ -136,6 +143,35 @@ describe("Logto callback", () => {
       expect(push).not.toHaveBeenCalled();
     },
   );
+
+  test("completes sign-in but keeps the route after the user left the callback", async () => {
+    storeSignInSession();
+    let finish!: () => void;
+    const completion = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const { replace, push, complete } = await renderCallback({
+      onCallback: () => completion,
+    });
+    expect(complete).toHaveBeenCalledTimes(1);
+
+    // Leave the callback for an organization route while the exchange waits.
+    await act(async () => {
+      window.history.pushState(null, "", "/orgs/org-1");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    const historyLength = window.history.length;
+    replace.mockClear();
+    push.mockClear();
+    await act(async () => finish());
+
+    // The exchange finished: it removed the stored sign-in session.
+    expect(window.sessionStorage.getItem(SIGN_IN_SESSION_KEY)).toBeNull();
+    expect(window.location.pathname).toBe("/orgs/org-1");
+    expect(window.history.length).toBe(historyLength);
+    expect(replace).not.toHaveBeenCalled();
+    expect(push).not.toHaveBeenCalled();
+  });
 
   test("shows the error notice and stays on a failed callback", async () => {
     storeSignInSession();

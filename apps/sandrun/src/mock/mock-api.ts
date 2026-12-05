@@ -1542,7 +1542,7 @@ export function createMockTransport(
         const invitation = Object.assign(
           create(InvitationSchema, {
             invitationId: uuidV7(),
-            organizationId: req.organizationId,
+            organizationId: org.organization.organizationId,
             role: req.role,
             state: InvitationState.PENDING,
             createdByUserId: userId,
@@ -1638,7 +1638,7 @@ export function createMockTransport(
         // A full page can be followed by an empty terminal page.
         const { items, nextPageToken } = membershipPage(org.members, req);
         if (
-          req.organizationId === MOCK_IDS.acme &&
+          org.organization.organizationId === MOCK_IDS.acme &&
           req.pageToken !== "" &&
           failAcmeContinuation
         ) {
@@ -1817,7 +1817,7 @@ export function createMockTransport(
             );
         }
         org.link = create(OwnSandLinkSchema, {
-          organizationId: req.organizationId,
+          organizationId: org.organization.organizationId,
           ownsandOrganizationId,
           state: OwnSandLinkState.ACTIVE,
           credentialSet: true,
@@ -1905,12 +1905,14 @@ export function createMockTransport(
 
     router.service(GitHubService, {
       createGitHubInstallUrl(req) {
-        const { role } = membership(req.organizationId);
+        const { org, role } = membership(req.organizationId);
         requireAdmin(role);
         const state = secret("state");
         const expiresAtMs = now() + 600_000;
+        // Store the canonical ID so either spelling of the organization can
+        // redeem the state.
         issuedStates.set(state, {
-          organizationId: req.organizationId,
+          organizationId: org.organization.organizationId,
           expiresAtMs,
         });
         return {
@@ -1927,15 +1929,18 @@ export function createMockTransport(
             Code.InvalidArgument,
           );
         // The development server and the e2e suite can use the fixed
-        // "mock-state" fixture. Issued states are single-use.
+        // "mock-state" fixture. Issued states are single-use. Like the
+        // control plane, every rejected state fails with invalid_argument and
+        // stays unconsumed; only the issuer who can still manage integrations
+        // receives the typed organization-mismatch detail.
         const issued = issuedStates.get(req.state);
         if (req.state !== "mock-state") {
           const invalidState =
             "the installation state is not valid or has expired";
           if (issued === undefined || now() >= issued.expiresAtMs) {
-            throw new ConnectError(invalidState, Code.FailedPrecondition);
+            throw new ConnectError(invalidState, Code.InvalidArgument);
           }
-          if (issued.organizationId !== req.organizationId) {
+          if (issued.organizationId !== org.organization.organizationId) {
             const issuerRole = orgs
               .get(issued.organizationId)
               ?.members.find((x) => x.member.userId === userId)?.member.role;
@@ -1947,7 +1952,7 @@ export function createMockTransport(
                 [{ desc: GitHubInstallOrganizationMismatchSchema, value: {} }],
               );
             }
-            throw new ConnectError(invalidState, Code.FailedPrecondition);
+            throw new ConnectError(invalidState, Code.InvalidArgument);
           }
         }
         issuedStates.delete(req.state);
@@ -1964,7 +1969,7 @@ export function createMockTransport(
         }
         const installation = create(GitHubInstallationSchema, {
           installationId: uuidV7(),
-          organizationId: req.organizationId,
+          organizationId: org.organization.organizationId,
           githubInstallationId: req.githubInstallationId,
           githubAccountLogin: `github-org-${req.githubInstallationId}`,
           githubAccountId: req.githubInstallationId + 1000n,
@@ -2104,7 +2109,7 @@ export function createMockTransport(
         const id = uuidV7();
         const integration = create(AgentIntegrationSchema, {
           agentIntegrationId: id,
-          organizationId: req.organizationId,
+          organizationId: org.organization.organizationId,
           vendor: req.vendor,
           name,
           settings: req.settings,
@@ -2283,7 +2288,7 @@ export function createMockTransport(
           );
         if (input.workloadKind === WorkloadKind.AGENT_SESSION)
           findIntegration(org, input.agentIntegrationId);
-        const p = profile(req.organizationId, {
+        const p = profile(org.organization.organizationId, {
           ...input,
           source,
           runnerProfileId: uuidV7(),
@@ -2772,7 +2777,7 @@ export function createMockTransport(
         const key = Object.assign(
           create(ApiKeySchema, {
             apiKeyId: uuidV7(),
-            organizationId: req.organizationId,
+            organizationId: org.organization.organizationId,
             name,
             displayPrefix: value.slice(0, 9),
             state: ApiKeyState.ACTIVE,

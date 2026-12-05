@@ -3,9 +3,11 @@
 package mcpserver
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"strconv"
 	"strings"
@@ -20,6 +22,9 @@ type toolArgumentValidation struct {
 	entered       bool
 	durationField string
 	durationErr   error
+	// exactOutput is the handler output marshaled without a float64 round
+	// trip. addTool sets it for a successful call.
+	exactOutput json.RawMessage
 }
 
 func validateToolArguments(next mcp.MethodHandler) mcp.MethodHandler {
@@ -34,8 +39,14 @@ func validateToolArguments(next mcp.MethodHandler) mcp.MethodHandler {
 		field, durationErr := validateDurationArguments(call.Params)
 		validation := &toolArgumentValidation{durationField: field, durationErr: durationErr}
 		result, err := next(context.WithValue(ctx, toolArgumentValidationKey{}, validation), method, req)
-		if err != nil || validation.entered {
+		if err != nil {
 			return result, err
+		}
+		if res, ok := result.(*mcp.CallToolResult); ok && res != nil && !res.IsError {
+			restoreExactOutput(res, validation.exactOutput)
+		}
+		if validation.entered {
+			return result, nil
 		}
 		if res, ok := result.(*mcp.CallToolResult); ok && res != nil && res.GetError() != nil {
 			diagnostic := res.GetError().Error()
@@ -59,8 +70,66 @@ func addTool[In, Out any](server *mcp.Server, tool *mcp.Tool, handler mcp.ToolHa
 				return nil, zero, invalid("%v", validation.durationErr)
 			}
 		}
-		return handler(ctx, req, in)
+		res, out, err := handler(ctx, req, in)
+		if err == nil {
+			if validation, ok := ctx.Value(toolArgumentValidationKey{}).(*toolArgumentValidation); ok {
+				validation.exactOutput = exactJSON(out)
+			}
+		}
+		return res, out, err
 	})
+}
+
+// exactJSON marshals v as the SDK does for structured content, except that it
+// keeps every number as written. The SDK decodes the marshaled output into
+// float64 values to validate it and applies defaults to the result, which
+// rounds an integer above 2^53 (9007199254740993 becomes 9007199254740992).
+// Decoding with json.Number and encoding the generic value again gives the
+// same document as the SDK, with the same sorted keys, and exact integers.
+// It returns nil when v does not marshal to one JSON value.
+func exactJSON(v any) json.RawMessage {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var generic any
+	if err := dec.Decode(&generic); err != nil {
+		return nil
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil
+	}
+	exact, err := json.Marshal(generic)
+	if err != nil {
+		return nil
+	}
+	return exact
+}
+
+// restoreExactOutput replaces the structured content of a tool result, and
+// the text fallback that the SDK builds from it, with the exact output that
+// addTool recorded. The SDK has already validated the output, so this only
+// changes how large integers are written. The text of a handler that set its
+// own content stays as it is.
+//
+// Workaround scope: every tool added with addTool. Remove it when the MCP Go
+// SDK keeps integer precision when it applies the output schema.
+func restoreExactOutput(res *mcp.CallToolResult, exact json.RawMessage) {
+	if exact == nil {
+		return
+	}
+	sdk, ok := res.StructuredContent.(json.RawMessage)
+	if !ok || sdk == nil {
+		return
+	}
+	for _, c := range res.Content {
+		if text, ok := c.(*mcp.TextContent); ok && text.Text == string(sdk) {
+			text.Text = string(exact)
+		}
+	}
+	res.StructuredContent = exact
 }
 
 func validateDurationArguments(params *mcp.CallToolParamsRaw) (string, error) {

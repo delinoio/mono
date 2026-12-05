@@ -22,6 +22,30 @@ func removeDeviceRPCForCopyTest(t *testing.T, org *testenv.Org, deviceID string)
 	}
 }
 
+// requireNoDeleteSnapshotAfterSync checks that the application of an import
+// result for a removed device queued no delete_snapshot command for the agent.
+// The caller has seen the result handled. The fixture then synchronizes the
+// fake channel with a fresh heartbeat acknowledgement, which the server writes
+// after every command that the result handling queued, and counts afterwards.
+//
+// The devices are marked removed in the database only. Their channel stays
+// open, but the server closes it as soon as the heartbeat of a removed device
+// updates the device row. A separate fixture transaction therefore holds the
+// device row FOR UPDATE across the acknowledgement: the server sends the
+// acknowledgement before that update and then waits on the lock, so the
+// removal cannot close the channel before the agent got the acknowledgement.
+// The lock is released after the count. The result handling is over before
+// the lock is taken, so the lock order of the result handler is not changed.
+func requireNoDeleteSnapshotAfterSync(t *testing.T, env *testenv.Env, agent *testenv.FakeAgent, deviceID, snapID string) {
+	t.Helper()
+	tx := holdFixtureLock(t, env.DB.Pool, "SELECT 1 FROM devices WHERE device_id = $1 FOR UPDATE", deviceID)
+	syncAgentChannel(agent, 1)
+	if n := deleteSnapshotCommands(agent, snapID); n != 0 {
+		t.Fatalf("delete commands for the removed device = %d, want 0", n)
+	}
+	finishFixtureLock(t, "roll back", tx.Rollback)
+}
+
 // TestImportResultWaitsForInFlightDeviceRemoval checks the lock order: a
 // result that arrives while a removal holds the device row FOR UPDATE and has
 // already deleted the copy rows of the device waits for it and, when the
@@ -56,9 +80,7 @@ func TestImportResultWaitsForInFlightDeviceRemoval(t *testing.T) {
 	if n := copyRowCount(t, env, snapID, devB.ID); n != 0 {
 		t.Fatalf("copy rows after the removal committed = %d, want 0", n)
 	}
-	if n := deleteSnapshotCommands(agentB, snapID); n != 0 {
-		t.Fatalf("delete commands for the removed device = %d, want 0", n)
-	}
+	requireNoDeleteSnapshotAfterSync(t, env, agentB, devB.ID, snapID)
 	if strings.Contains(env.Logs.String(), "agent_command_result_apply_failed") {
 		t.Fatalf("the result was logged as an apply failure:\n%s", env.Logs.String())
 	}
@@ -120,9 +142,7 @@ func TestImportResultOnOpenChannelAfterRemovalCommitRegistersNoCopy(t *testing.T
 	if n := copyRowCount(t, env, snapID, devB.ID); n != 0 {
 		t.Fatalf("copy rows for a removed device = %d, want 0", n)
 	}
-	if n := deleteSnapshotCommands(agentB, snapID); n != 0 {
-		t.Fatalf("delete commands for the removed device = %d, want 0", n)
-	}
+	requireNoDeleteSnapshotAfterSync(t, env, agentB, devB.ID, snapID)
 }
 
 // TestCopyRowRegisteredBeforeDeviceRemovalIsCleared checks that a copy row
