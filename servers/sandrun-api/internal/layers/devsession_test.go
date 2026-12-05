@@ -1559,10 +1559,17 @@ func TestDevSessionFilesOwnSandErrors(t *testing.T) {
 		code    connect.Code
 		message string
 		want    string
+		// guestDetail attaches the ErrorDetail that the guest helper sends for
+		// a file system permission denial; wantCode defaults to failed_precondition.
+		guestDetail bool
+		wantCode    connect.Code
 	}{
-		{"operation mismatch", connect.CodePermissionDenied, "request does not match the recorded operation", "Restart the file transfer from the beginning with a new operation ID."},
-		{"other permission error", connect.CodePermissionDenied, "access denied", keyDiagnostic},
-		{"rejected API key", connect.CodeUnauthenticated, "invalid API key", keyDiagnostic},
+		{name: "operation mismatch", code: connect.CodePermissionDenied, message: "request does not match the recorded operation", want: "Restart the file transfer from the beginning with a new operation ID."},
+		{name: "other permission error", code: connect.CodePermissionDenied, message: "access denied", want: keyDiagnostic},
+		{name: "guest permission denial", code: connect.CodePermissionDenied, message: "write file: permission denied",
+			want: "the guest denied access to the file or directory; check its permissions", guestDetail: true, wantCode: connect.CodePermissionDenied},
+		// Keep this case last: it invalidates the OwnSand link, which later cases need ACTIVE.
+		{name: "rejected API key", code: connect.CodeUnauthenticated, message: "invalid API key", want: keyDiagnostic},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// Record both writes upstream so SandRun's first call reopens each write.
@@ -1577,12 +1584,24 @@ func TestDevSessionFilesOwnSandErrors(t *testing.T) {
 				}
 			}
 			w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
-				o.FileError = &ownsand.DataPathError{Err: connect.NewWireError(tc.code, errors.New(tc.message))}
+				fileErr := connect.NewWireError(tc.code, errors.New(tc.message))
+				if tc.guestDetail {
+					detail, err := connect.NewErrorDetail(&ownsandv1.ErrorDetail{Code: ownsandv1.ErrorCode_ERROR_CODE_PERMISSION_DENIED, Message: tc.message})
+					if err != nil {
+						t.Fatal(err)
+					}
+					fileErr.AddDetail(detail)
+				}
+				o.FileError = &ownsand.DataPathError{Err: fileErr}
 			})
 			t.Cleanup(func() { w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.FileError = nil }) })
 			wantError := func(operation string, err error) {
 				t.Helper()
-				wantCode(t, operation, err, connect.CodeFailedPrecondition)
+				code := tc.wantCode
+				if code == 0 {
+					code = connect.CodeFailedPrecondition
+				}
+				wantCode(t, operation, err, code)
 				var ce *connect.Error
 				if !errors.As(err, &ce) || ce.Message() != tc.want {
 					t.Fatalf("%s: got %v, want %q", operation, err, tc.want)
