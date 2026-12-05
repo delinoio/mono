@@ -281,8 +281,10 @@ message WriteDevSessionFileRequest {
   int64 offset = 5;
   // At most 1 MiB. Never logged.
   bytes data = 6;
-  // Unix permission bits of the file, read with the final chunk; 0 means
-  // 0644. Windows guests ignore it.
+  // Unix permission bits of the file, applied with the final chunk; 0 means
+  // 0644. Windows guests ignore it. The server validates mode on every
+  // chunk and returns invalid_argument if it is above 07777, even for a
+  // non-final chunk.
   uint32 mode = 7;
   // True for the last chunk. The written chunks must then cover exactly
   // [0, offset + len(data)).
