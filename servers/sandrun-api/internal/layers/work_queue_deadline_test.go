@@ -183,6 +183,10 @@ func TestWarmBindingSamePass(t *testing.T) {
 			w.env = w.env.NewReplica(t, testenv.WithLayers(w.fake, &replica), func(o *app.Options) {
 				cfg := o.DB.Pool.Config()
 				cfg.ConnConfig.Tracer = g
+				// The manual pass holds its connection at the gate while the
+				// canceled case cancels the request through this replica, so a
+				// one-connection URL must not apply to the traced replica.
+				cfg.MaxConns = max(cfg.MaxConns, 2)
 				pool, err := pgxpool.NewWithConfig(ctx, cfg)
 				if err != nil {
 					t.Fatal(err)
