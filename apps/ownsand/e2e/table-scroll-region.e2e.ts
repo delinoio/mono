@@ -6,6 +6,61 @@ import { expect } from "e2e";
 // fake API (see e2e.config.ts).
 const ACME = "0193a000-0000-7000-8000-000000000001";
 
+type OutlineSample = {
+  style: string;
+  width: string;
+  color: string;
+  alpha: number;
+};
+
+/**
+ * Samples the focus outline of the focused element. Evaluated in the page, so
+ * it cannot capture local variables.
+ */
+function sampleFocusOutline(): OutlineSample {
+  const style = getComputedStyle(document.activeElement as Element);
+  // Sample the color without relying on a specific CSS color syntax.
+  const canvas = document.createElement("canvas");
+  canvas.width = 1;
+  canvas.height = 1;
+  const context = canvas.getContext("2d");
+  if (context === null) {
+    throw new Error("Could not create a canvas to measure outline alpha");
+  }
+  context.fillStyle = style.outlineColor;
+  context.fillRect(0, 0, 1, 1);
+
+  return {
+    style: style.outlineStyle,
+    width: style.outlineWidth,
+    color: style.outlineColor,
+    alpha: context.getImageData(0, 0, 1, 1).data[3],
+  };
+}
+
+/**
+ * Lists how a focus outline differs from the region ring: a solid 2 px
+ * outline with nonzero alpha and the same color. An empty list means a match.
+ */
+function outlineProblems(sample: OutlineSample, ring: OutlineSample): string[] {
+  const problems: string[] = [];
+  if (sample.style !== "solid") {
+    problems.push(`outline style is ${sample.style}, not solid`);
+  }
+  if (sample.width !== "2px") {
+    problems.push(`outline width is ${sample.width}, not 2px`);
+  }
+  if (sample.alpha <= 0) {
+    problems.push("outline alpha is zero");
+  }
+  if (sample.color !== ring.color) {
+    problems.push(
+      `outline color ${sample.color} differs from ring ${ring.color}`,
+    );
+  }
+  return problems;
+}
+
 describe("table scroll regions", () => {
   test("the sandbox list takes keyboard focus with a visible ring and scrolls with the arrow keys", async ({
     app,
@@ -39,26 +94,7 @@ describe("table scroll regions", () => {
     }
     expect(reached, "Tab reaches the Sandbox list region").toBe(true);
 
-    const ring = await browser.evaluate(() => {
-      const style = getComputedStyle(document.activeElement as Element);
-      // Sample the color without relying on a specific CSS color syntax.
-      const canvas = document.createElement("canvas");
-      canvas.width = 1;
-      canvas.height = 1;
-      const context = canvas.getContext("2d");
-      if (context === null) {
-        throw new Error("Could not create a canvas to measure outline alpha");
-      }
-      context.fillStyle = style.outlineColor;
-      context.fillRect(0, 0, 1, 1);
-
-      return {
-        style: style.outlineStyle,
-        width: style.outlineWidth,
-        color: style.outlineColor,
-        alpha: context.getImageData(0, 0, 1, 1).data[3],
-      };
-    });
+    const ring = await browser.evaluate(sampleFocusOutline);
     expect(ring.style).toBe("solid");
     expect(ring.width).toBe("2px");
     expect(ring.alpha, "The region outline has nonzero alpha").toBeGreaterThan(
@@ -91,17 +127,40 @@ describe("table scroll regions", () => {
     await browser.keyboard.press("Tab");
     const link = await browser.evaluate(() => {
       const active = document.activeElement;
-      return {
-        inside:
-          active?.tagName === "A" &&
-          active.closest('[aria-label="Sandbox list"]') !== null,
-        color: active && getComputedStyle(active).outlineColor,
-      };
+      return (
+        active?.tagName === "A" &&
+        active.closest('[aria-label="Sandbox list"]') !== null
+      );
     });
-    expect(link.inside).toBe(true);
-    expect(link.color, "The link outline matches the region outline").toBe(
+    expect(link, "Tab reaches a link inside the Sandbox list").toBe(true);
+    const linkOutline = await browser.evaluate(sampleFocusOutline);
+    expect(
+      outlineProblems(linkOutline, ring),
+      "The link outline matches the region outline",
+    ).toEqual([]);
+
+    // Control: the same check must fail when the link outline keeps its color
+    // but loses its style. A check that compares only the color would pass.
+    await browser.evaluate(() => {
+      const control = document.createElement("style");
+      control.id = "outline-control";
+      control.textContent =
+        "a:focus-visible { outline-style: none !important; }";
+      document.head.append(control);
+      return true;
+    });
+    const controlOutline = await browser.evaluate(sampleFocusOutline);
+    await browser.evaluate(() => {
+      document.getElementById("outline-control")?.remove();
+      return true;
+    });
+    expect(controlOutline.color, "The control keeps the original color").toBe(
       ring.color,
     );
+    expect(
+      outlineProblems(controlOutline, ring),
+      "The outline check rejects a link whose outline style is none",
+    ).toContain("outline style is none, not solid");
   });
 
   test("a mouse click inside the sandbox list shows no focus ring", async ({
