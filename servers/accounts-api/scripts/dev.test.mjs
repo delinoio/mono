@@ -31,6 +31,9 @@ const Timeout = 60_000;
 // starts with the test. An equal deadline could let the runner time out before
 // waitFor prints stdout and stderr.
 const WaitTimeout = 45_000;
+// The deadline of the tests that use a 10 s per-test timeout. It leaves time
+// for the launcher to build before waitFor reports its output.
+const EarlyExitWaitTimeout = 5_000;
 
 // Binds a port and keeps it occupied until the test closes the listener.
 async function occupy() {
@@ -208,8 +211,15 @@ function startLauncher(t, { port = 0, env = {}, pathPrefix } = {}) {
   return run;
 }
 
-async function waitFor(run, predicate, what, { allowExit = false } = {}) {
-  const deadline = Date.now() + WaitTimeout;
+// timeoutMs lets a test with a short per-test timeout shorten the deadline so
+// that waitFor still prints stdout and stderr before the runner times out.
+async function waitFor(
+  run,
+  predicate,
+  what,
+  { allowExit = false, timeoutMs = WaitTimeout } = {},
+) {
+  const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (predicate()) return;
     if (!allowExit && run.exit) {
@@ -226,7 +236,7 @@ async function waitFor(run, predicate, what, { allowExit = false } = {}) {
 
 // Waits for the server to run and records the launcher's children while the
 // launcher is alive, so cleanup can still find the server after a kill.
-async function waitReady(run) {
+async function waitReady(run, { timeoutMs } = {}) {
   let started;
   await waitFor(
     run,
@@ -240,6 +250,7 @@ async function waitReady(run) {
       return true;
     },
     "server_started",
+    { timeoutMs },
   );
   recordChildren(run);
   assert.match(started.addr, /^127\.0\.0\.1:[1-9]\d*$/);
@@ -712,8 +723,32 @@ process.exitCode = 7;
       ),
     });
     await assert.rejects(
-      waitReady(run),
+      waitReady(run, { timeoutMs: EarlyExitWaitTimeout }),
       /launcher exited before server_started \(7\)\nstdout: fixture stdout before exit\n\nstderr: [\s\S]*fixture stderr before exit/,
+    );
+  },
+);
+
+test(
+  "waiting for server_started reports a stalled server with its output",
+  { skip, timeout: 10_000 },
+  async (t) => {
+    const run = startLauncher(t, {
+      pathPrefix: fakeGo(
+        t,
+        [
+          'while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; fi; shift; done',
+          buildNodeFixture(`
+console.log("fixture stdout before stall");
+console.error("fixture stderr before stall");
+setInterval(() => {}, 1000);
+`),
+        ].join("\n"),
+      ),
+    });
+    await assert.rejects(
+      waitReady(run, { timeoutMs: 2_000 }),
+      /timed out waiting for server_started\nstdout: fixture stdout before stall\n\nstderr: [\s\S]*fixture stderr before stall/,
     );
   },
 );
