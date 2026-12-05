@@ -179,7 +179,10 @@ func TestDevSessionQueueAndDeletion(t *testing.T) {
 	if err != nil || len(unspecified.Msg.GetDevSessions()) != 0 {
 		t.Fatalf("sessions with unspecified state %v %v", unspecified, err)
 	}
-	open, _ := w.env.User(w.org.Member).DevSession.ListDevSessions(ctx, connect.NewRequest(&sandrunv1.ListDevSessionsRequest{OrganizationId: w.org.ID}))
+	open, err := w.env.User(w.org.Member).DevSession.ListDevSessions(ctx, connect.NewRequest(&sandrunv1.ListDevSessionsRequest{OrganizationId: w.org.ID}))
+	if err != nil {
+		t.Fatalf("list open sessions: %v", err)
+	}
 	if len(open.Msg.GetDevSessions()) != 0 {
 		t.Fatalf("open sessions %v", open)
 	}
@@ -877,8 +880,11 @@ func TestDevSessionExec(t *testing.T) {
 
 	// Only the owner runs commands, also an organization owner cannot.
 	otherKeyID, otherKey := w.env.NewAPIKey(w.org.ID, w.org.Owner)
-	stream, _ = w.env.Bearer(otherKey).DevSession.ExecDevSession(ctx, connect.NewRequest(&sandrunv1.ExecDevSessionRequest{OrganizationId: w.org.ID, DevSessionId: s.GetDevSessionId(),
+	stream, err = w.env.Bearer(otherKey).DevSession.ExecDevSession(ctx, connect.NewRequest(&sandrunv1.ExecDevSessionRequest{OrganizationId: w.org.ID, DevSessionId: s.GetDevSessionId(),
 		ExecId: api.NewID(), Command: []string{"id"}}))
+	if err != nil {
+		t.Fatalf("exec as organization owner: %v", err)
+	}
 	_, err = collectExec(t, stream, func() *sandrunv1.DevSessionExecEvent { return nil })
 	wantCode(t, "organization owner execs", err, connect.CodePermissionDenied)
 	if got := keyLastUsed(t, w.env, otherKeyID); got != nil {
@@ -889,7 +895,10 @@ func TestDevSessionExec(t *testing.T) {
 		"empty command": {ExecId: api.NewID()},
 	} {
 		req.OrganizationId, req.DevSessionId = w.org.ID, s.GetDevSessionId()
-		stream, _ = owner.DevSession.ExecDevSession(ctx, connect.NewRequest(req))
+		stream, err = owner.DevSession.ExecDevSession(ctx, connect.NewRequest(req))
+		if err != nil {
+			t.Fatalf("exec %s: %v", name, err)
+		}
 		_, err = collectExec(t, stream, func() *sandrunv1.DevSessionExecEvent { return nil })
 		wantCode(t, name, err, connect.CodeInvalidArgument)
 	}
@@ -897,8 +906,11 @@ func TestDevSessionExec(t *testing.T) {
 	if _, err := owner.DevSession.DeleteDevSession(ctx, connect.NewRequest(&sandrunv1.DeleteDevSessionRequest{OrganizationId: w.org.ID, DevSessionId: s.GetDevSessionId()})); err != nil {
 		t.Fatal(err)
 	}
-	stream, _ = owner.DevSession.ExecDevSession(ctx, connect.NewRequest(&sandrunv1.ExecDevSessionRequest{OrganizationId: w.org.ID, DevSessionId: s.GetDevSessionId(),
+	stream, err = owner.DevSession.ExecDevSession(ctx, connect.NewRequest(&sandrunv1.ExecDevSessionRequest{OrganizationId: w.org.ID, DevSessionId: s.GetDevSessionId(),
 		ExecId: api.NewID(), Command: []string{"id"}}))
+	if err != nil {
+		t.Fatalf("exec in ended session: %v", err)
+	}
 	_, err = collectExec(t, stream, func() *sandrunv1.DevSessionExecEvent { return nil })
 	wantCode(t, "ended session", err, connect.CodeFailedPrecondition)
 }
