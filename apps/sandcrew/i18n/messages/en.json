@@ -215,7 +215,7 @@
   "newSession.firstMessage": "First message",
   "newSession.firstMessageHelp": "The first prompt of the session.",
   "newSession.agent": "Agent",
-  "newSession.noCredential": "You have no {vendor} credential, and the organization has none either. Add an API key or a token before you start a session.",
+  "newSession.noCredential": "You have no {vendor} credential, and the organization has none either. Add a credential before you start a session.",
   "newSession.addCredential": "Add a credential in your settings",
   "newSession.runnerProfile": "Runner profile",
   "newSession.error.runnerProfile": "The runner profile is no longer available. Choose another profile.",

@@ -212,7 +212,7 @@
   "newSession.firstMessage": "Premier message",
   "newSession.firstMessageHelp": "La première consigne de la session.",
   "newSession.agent": "Agent",
-  "newSession.noCredential": "Ni vous ni l’organisation ne disposez d’identifiants pour {vendor}. Ajoutez une clé API ou un jeton avant de démarrer une session.",
+  "newSession.noCredential": "Ni vous ni l’organisation ne disposez d’identifiants pour {vendor}. Ajoutez des identifiants avant de démarrer une session.",
   "newSession.addCredential": "Ajouter un identifiant dans vos paramètres",
   "newSession.runnerProfile": "Profil d’exécution",
   "newSession.error.runnerProfile": "Le profil d’exécution n’est plus disponible. Choisissez un autre profil.",

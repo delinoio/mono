@@ -212,7 +212,7 @@
   "newSession.firstMessage": "最初のメッセージ",
   "newSession.firstMessageHelp": "セッションの最初のプロンプトです。",
   "newSession.agent": "エージェント",
-  "newSession.noCredential": "{vendor} の認証情報が、あなたにも組織にもありません。セッションを開始する前に、API キーまたはトークンを追加してください。",
+  "newSession.noCredential": "{vendor} の認証情報が、あなたにも組織にもありません。セッションを開始する前に、認証情報を追加してください。",
   "newSession.addCredential": "個人設定で認証情報を追加",
   "newSession.runnerProfile": "ランナープロファイル",
   "newSession.error.runnerProfile": "このランナープロファイルは利用できなくなりました。別のプロファイルを選択してください。",
