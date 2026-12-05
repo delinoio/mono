@@ -2132,7 +2132,8 @@ test("planner CLI ignores GIT_* variables set after the suite loaded", (t) => {
 });
 
 // Splits CI.yml into its jobs, keyed by job ID, in file order. A job body is
-// every following line that is empty or indented by at least four spaces. A
+// every following line that is empty, indented by at least four spaces, or a
+// standalone comment at job-key indentation (two or more spaces, then `#`). A
 // header may carry trailing whitespace or an inline comment after the colon.
 function workflowJobs(
   workflowText = readFileSync(join(root, ".github/workflows/CI.yml"), "utf8"),
@@ -2144,7 +2145,7 @@ function workflowJobs(
   for (const match of workflow
     .slice(jobsStart)
     .matchAll(
-      /^ {2}([a-z][a-z0-9-]*):[ \t]*(?:#.*)?\n((?:(?: {4}.*)?\n)*)/gm,
+      /^ {2}([a-z][a-z0-9-]*):[ \t]*(?:#.*)?\n((?:(?: {4}.*| {2,}#.*)?\n)*)/gm,
     )) {
     jobs.set(match[1], match[2]);
   }
@@ -2193,6 +2194,64 @@ test("CI workflow preserves job order and bodies with LF and CRLF", () => {
       code: "ERR_ASSERTION",
       message: "CI.yml has no jobs section",
     });
+  }
+});
+
+test("CI workflow keeps a job body across two-space standalone comments with LF and CRLF", () => {
+  const withoutComment = [
+    "name: CI",
+    "jobs:",
+    "  first-job:",
+    "    runs-on: ubuntu-latest",
+    "    needs: setup",
+    "  second-job:",
+    "    runs-on: macos-latest",
+    "top-level: value",
+    "",
+  ];
+  // Two-space comments sit at job-key indentation. They must not end the job
+  // body, neither before the first field, between fields nor after the last
+  // one. A real job header and a top-level line still end the body.
+  const withComment = [
+    "name: CI",
+    "jobs:",
+    "  first-job:",
+    "  # leading comment",
+    "    runs-on: ubuntu-latest",
+    "  # middle comment",
+    "",
+    "    needs: setup",
+    "  # trailing comment",
+    "  second-job:",
+    "    runs-on: macos-latest",
+    "  # last comment",
+    "top-level: value",
+    "",
+  ];
+  const isStandaloneComment = (line) => /^ {2,}#/.test(line);
+  for (const lineEnding of ["\n", "\r\n"]) {
+    const expected = [...workflowJobs(withoutComment.join(lineEnding))];
+    assert.deepEqual(expected, [
+      ["first-job", "    runs-on: ubuntu-latest\n    needs: setup\n"],
+      ["second-job", "    runs-on: macos-latest\n"],
+    ]);
+    const actual = [...workflowJobs(withComment.join(lineEnding))];
+    assert.deepEqual(
+      actual.map(([id]) => id),
+      expected.map(([id]) => id),
+    );
+    // Dropping the comment and blank lines leaves the parsed fields identical.
+    const fields = actual.map(([id, body]) => [
+      id,
+      body
+        .split("\n")
+        .filter((line) => line !== "" && !isStandaloneComment(line))
+        .join("\n") + "\n",
+    ]);
+    assert.deepEqual(fields, expected);
+    assert.ok(actual[0][1].includes("  # leading comment\n"));
+    assert.ok(actual[0][1].includes("  # trailing comment\n"));
+    assert.ok(actual[1][1].includes("  # last comment\n"));
   }
 });
 
