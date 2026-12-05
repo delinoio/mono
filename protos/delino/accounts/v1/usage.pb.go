@@ -532,7 +532,11 @@ type UsageReportResult struct {
 	// True when an earlier report with the same key exists; the other fields
 	// then describe that first result.
 	Duplicate bool `protobuf:"varint,5,opt,name=duplicate,proto3" json:"duplicate,omitempty"`
-	// True when no link overlapped the window, so nothing was deducted.
+	// True when no link overlapped the window when the server first applied
+	// the report, so nothing was deducted. The server evaluates the links
+	// once; a retry returns the stored result, so a report that was stored
+	// as unattributed stays unattributed (duplicate is true, with no ledger
+	// entry) even when a link that was created later overlaps the window.
 	Unattributed bool `protobuf:"varint,6,opt,name=unattributed,proto3" json:"unattributed,omitempty"`
 	// Billing account that the report was charged to. Empty when
 	// unattributed.
