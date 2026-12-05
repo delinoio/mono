@@ -219,6 +219,16 @@ func fileExists(p string) bool {
 	return err == nil && st.Mode().IsRegular()
 }
 
+// isPinnedVersionBanner reports whether the first line of `firecracker
+// --version` names exactly the pinned release: the line must read
+// "Firecracker <PinnedVersion>" and the version must be a whole token, so that
+// "v1.17.0-rc.1", "v1.17.01" and text that merely quotes the pinned version
+// ("unknown (expected v1.17.0)") do not count as a match.
+func isPinnedVersionBanner(line string) bool {
+	fields := strings.Fields(line)
+	return len(fields) >= 2 && fields[0] == "Firecracker" && fields[1] == PinnedVersion
+}
+
 // Capabilities runs the hypervisor checks.
 func (r *Runtime) Capabilities(ctx context.Context) vmruntime.Capabilities {
 	var caps vmruntime.Capabilities
@@ -243,7 +253,7 @@ func (r *Runtime) Capabilities(ctx context.Context) vmruntime.Capabilities {
 		v := strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0])
 		fc = true
 		detail := v
-		if !strings.Contains(v, PinnedVersion) {
+		if !isPinnedVersionBanner(v) {
 			detail += "; this agent is tested with Firecracker " + PinnedVersion
 		}
 		check("firecracker-binary", true, detail)
