@@ -11,11 +11,13 @@
 //
 // Every retention cutoff is an elapsed duration that the janitor computes in
 // Go and binds as a parameter, so the database session time zone and daylight
-// saving transitions never move a cutoff.
+// saving transitions never move a cutoff. Each job runs under its own
+// deadline, so one stalled statement cannot block the later jobs.
 package janitor
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -25,6 +27,11 @@ import (
 
 // DefaultInterval is the interval of the retention jobs.
 const DefaultInterval = time.Hour
+
+// JobTimeout bounds one retention job, from the acquisition of a pool
+// connection to the end of its statement. A job that exceeds it is logged and
+// the pass continues with the next job.
+const JobTimeout = 5 * time.Minute
 
 // Retention periods. Each is an elapsed duration (24 hours per day), not a
 // calendar interval, because a calendar day in a DST session time zone can be
@@ -88,11 +95,33 @@ func jobs(now time.Time) []job {
 	}
 }
 
+// execFunc runs one statement and reports the rows it affected. The pool is
+// the production implementation; tests substitute a synthetic one.
+type execFunc func(ctx context.Context, sql string, args ...any) (rowsAffected int64, err error)
+
+func poolExec(d *db.DB) execFunc {
+	return func(ctx context.Context, sql string, args ...any) (int64, error) {
+		tag, err := d.Pool.Exec(ctx, sql, args...)
+		if err != nil {
+			return 0, err
+		}
+		return tag.RowsAffected(), nil
+	}
+}
+
 // RunOnce runs every job once at now. The control event job runs only when
 // cursor reports a processed cursor; the other jobs run on every instance.
+// A job that exceeds JobTimeout is logged and the pass continues; a canceled
+// ctx stops the dispatch of the remaining jobs.
 func RunOnce(ctx context.Context, d *db.DB, logger *slog.Logger, now time.Time, cursor ControlCursor) {
+	runOnce(ctx, poolExec(d), logger, now, cursor, JobTimeout)
+}
+
+func runOnce(ctx context.Context, exec execFunc, logger *slog.Logger, now time.Time, cursor ControlCursor, timeout time.Duration) {
 	for _, j := range jobs(now) {
-		run(ctx, d, logger, j)
+		if !run(ctx, exec, logger, timeout, j) {
+			return
+		}
 	}
 	if cursor == nil {
 		return
@@ -101,18 +130,29 @@ func RunOnce(ctx context.Context, d *db.DB, logger *slog.Logger, now time.Time, 
 	if !ok {
 		return
 	}
-	run(ctx, d, logger, job{"control_events", controlEventsJob, []any{now, id}})
+	run(ctx, exec, logger, timeout, job{"control_events", controlEventsJob, []any{now, id}})
 }
 
-func run(ctx context.Context, d *db.DB, logger *slog.Logger, j job) {
-	tag, err := d.Pool.Exec(ctx, j.sql, j.args...)
-	if err != nil {
+// run executes one job under a fresh deadline derived from ctx. It reports
+// false when ctx ended, so the caller stops dispatching later jobs.
+func run(ctx context.Context, exec execFunc, logger *slog.Logger, timeout time.Duration, j job) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	jobCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	n, err := exec(jobCtx, j.sql, j.args...)
+	switch {
+	case err == nil:
+		if n > 0 {
+			logger.InfoContext(ctx, "janitor_job_deleted", slog.String("job", j.name), slog.Int64("rows", n))
+		}
+	case ctx.Err() == nil && errors.Is(jobCtx.Err(), context.DeadlineExceeded):
+		logger.WarnContext(ctx, "janitor_job_timed_out", slog.String("job", j.name), slog.Duration("timeout", timeout), slog.Any("error", err))
+	default:
 		logger.WarnContext(ctx, "janitor_job_failed", slog.String("job", j.name), slog.Any("error", err))
-		return
 	}
-	if n := tag.RowsAffected(); n > 0 {
-		logger.InfoContext(ctx, "janitor_job_deleted", slog.String("job", j.name), slog.Int64("rows", n))
-	}
+	return ctx.Err() == nil
 }
 
 // Run runs the jobs every interval until ctx ends.
