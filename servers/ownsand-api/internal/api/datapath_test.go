@@ -395,7 +395,7 @@ func TestRelayExecReadWrite(t *testing.T) {
 	for len(armed) > 0 {
 		procedures = append(procedures, <-armed)
 	}
-	wantArmed := []string{ownsandv1connect.RelayServiceExecProcedure, ownsandv1connect.RelayServiceAttachExecProcedure, ownsandv1connect.RelayServiceReadFileProcedure}
+	wantArmed := []string{ownsandv1connect.RelayServiceExecProcedure, ownsandv1connect.RelayServiceAttachExecProcedure, ownsandv1connect.RelayServiceReadFileProcedure, ownsandv1connect.RelayServiceWriteFileProcedure}
 	if !slices.Equal(procedures, wantArmed) {
 		t.Fatalf("responses with write deadlines: %v, want %v", procedures, wantArmed)
 	}

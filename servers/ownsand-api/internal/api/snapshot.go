@@ -901,7 +901,12 @@ func (h SnapshotHandler) ExportSnapshot(ctx context.Context, req *connect.Reques
 		if err != nil {
 			return err
 		}
-		sn, err = scanSnapshot(tx.QueryRow(ctx, `UPDATE snapshots SET export_state = $2, export_part_size_bytes = $3, export_command_id = $4, export_channel_id = $5, export_device_id = $6
+		// export_owner_command_id marks the owner as assigned for this attempt.
+		// Without it, a trigger resets the owner to the device that holds the
+		// original, which is what a claim of a release from before
+		// export_device_id needs (migration 0026). The same value as the
+		// command ID keeps the owner when the claim re-selects the same device.
+		sn, err = scanSnapshot(tx.QueryRow(ctx, `UPDATE snapshots SET export_state = $2, export_part_size_bytes = $3, export_command_id = $4, export_channel_id = $5, export_device_id = $6, export_owner_command_id = $4
 			WHERE snapshot_id = $1 RETURNING `+snapshotColumns,
 			sn.pb.GetSnapshotId(), int16(ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING), h.SnapshotPartSizeBytes, commandID, conn.ID, conn.DeviceID))
 		claimed = err == nil

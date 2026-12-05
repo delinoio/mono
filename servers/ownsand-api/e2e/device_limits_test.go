@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -71,7 +70,7 @@ func TestReplaceDeviceLimitsAgainstTheRealControlPlane(t *testing.T) {
 		}
 	}
 	// Connect JSON on the wire: an omitted field is absent from the object.
-	post := func(token string, body map[string]any) (int, string) {
+	post := func(token string, body map[string]any) (int, []byte) {
 		t.Helper()
 		raw, _ := json.Marshal(body)
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, s.apiURL+"/delino.ownsand.v1.DeviceService/ReplaceDeviceLimits", bytes.NewReader(raw))
@@ -82,8 +81,11 @@ func TestReplaceDeviceLimitsAgainstTheRealControlPlane(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer res.Body.Close()
-		out, _ := io.ReadAll(res.Body)
-		return res.StatusCode, string(out)
+		out, err := readResponseBody(res)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.StatusCode, out
 	}
 	jsonLimits := func(omit string) map[string]any {
 		l := map[string]any{"vcpuCount": 2, "memoryMib": "2048", "diskGib": "20", "vcpuOvercommitPercent": 150}
@@ -93,8 +95,8 @@ func TestReplaceDeviceLimitsAgainstTheRealControlPlane(t *testing.T) {
 	}
 	for field := range omitters {
 		status, body := post(s.userToken(), jsonLimits(field))
-		if status != http.StatusBadRequest || !strings.Contains(body, "invalid_argument") || !strings.Contains(body, "limits."+field) {
-			t.Errorf("json: omit %s: %d %s", field, status, body)
+		if err := checkReplaceLimitsRejection(status, body, field); err != nil {
+			t.Errorf("json: omit %s: %v", field, err)
 		}
 	}
 	if got := stored(); !proto.Equal(got, want) {
@@ -103,8 +105,9 @@ func TestReplaceDeviceLimitsAgainstTheRealControlPlane(t *testing.T) {
 	// Explicit zeros on the wire as JSON (a present 0) are stored.
 	status, body := post(s.userToken(), map[string]any{"organizationId": s.orgID, "deviceId": s.deviceID,
 		"limits": map[string]any{"vcpuCount": 0, "memoryMib": "0", "diskGib": "0", "vcpuOvercommitPercent": 100}})
-	if status != http.StatusOK {
-		t.Fatalf("json explicit zeros: %d %s", status, body)
+	zeros := &ownsandv1.DeviceLimits{VcpuOvercommitPercent: 100}
+	if err := checkReplaceLimitsSuccess(status, body, zeros); err != nil {
+		t.Fatalf("json explicit zeros: %v", err)
 	}
 	if got := stored(); got.GetVcpuCount() != 0 || got.GetMemoryMib() != 0 || got.GetDiskGib() != 0 || got.GetVcpuOvercommitPercent() != 100 {
 		t.Fatalf("limits after explicit zeros = %v", got)

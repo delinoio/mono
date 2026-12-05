@@ -21,6 +21,7 @@
         "EMAIL_FROM",
         "METRICS_ADDR",
         "OTEL_*",
+        "SENTRY_*",
         "PADDLE_ENVIRONMENT",
         "PADDLE_API_KEY",
         "PADDLE_WEBHOOK_SECRET",

@@ -150,8 +150,9 @@ type Conn struct {
 	// first one); see LargeFrameBytes.
 	lastLarge atomic.Int64
 
-	// receiptMu orders receipt publication against acceptance timeout checks.
-	// The reader releases it before dispatch takes mu.
+	// receiptMu orders receipt publication against acceptance timeout checks
+	// and idle checks (it also guards the lastRecv store of dispatch against
+	// the idle check's read). The reader releases it before dispatch takes mu.
 	receiptMu      sync.Mutex
 	pendingReceipt bool
 	receiptElapsed time.Duration
@@ -582,6 +583,8 @@ func (c *Conn) Run(recv func() (*ownsandv1.DataFrame, error), send func(*ownsand
 // reaches lastRecv+IdleTimeout. It sleeps on one timer until that deadline.
 // When the timer fires, it reads lastRecv again: a frame that arrived in the
 // meantime moved the deadline, so the timer restarts for the remaining time.
+// The check takes receiptMu, so a receipt that dispatch is publishing is
+// never missed.
 // The receive path therefore does not touch the timer, and a blocked writer
 // cannot delay the closure.
 func (c *Conn) watchIdle() {
@@ -590,7 +593,13 @@ func (c *Conn) watchIdle() {
 	for {
 		select {
 		case <-timer.C:
+			// Sample the clock and read lastRecv under receiptMu, the lock
+			// under which dispatch samples a receipt and stores lastRecv. A
+			// frame that dispatch sampled before this check's clock reading
+			// is then always visible here.
+			c.receiptMu.Lock()
 			idle := c.clk.Elapsed() - time.Duration(c.lastRecv.Load())
+			c.receiptMu.Unlock()
 			if idle >= c.limits.IdleTimeout {
 				c.Close(ErrIdle)
 				return
@@ -619,9 +628,13 @@ func (c *Conn) dispatch(f *ownsandv1.DataFrame) error {
 	elapsed := c.clk.Elapsed()
 	c.pendingReceipt = f.GetStreamId() != 0
 	c.receiptElapsed = elapsed
+	// Publish lastRecv in the same critical section as the sample. watchIdle
+	// reads it under receiptMu, so it either sees this receipt or runs
+	// entirely before the sample. A reader that pauses after it sampled the
+	// clock cannot let the idle check judge the previous receipt.
+	c.lastRecv.Store(int64(elapsed))
 	c.receiptMu.Unlock()
 	c.mu.Unlock()
-	c.lastRecv.Store(int64(elapsed))
 	wall := c.clk.Now().UnixNano()
 	c.lastRecvWall.Store(wall)
 
@@ -712,10 +725,13 @@ type Stream struct {
 	recv      *datapath.ReceiveWindow
 	send      *datapath.SendWindow
 
-	acceptance   streamAcceptance // guarded by conn.mu
-	mu           sync.Mutex
-	queue        []*ownsandv1.DataFrame
-	queuedFrames int // queued frames that consume credit
+	acceptance streamAcceptance // guarded by conn.mu
+	// pendingAcceptance is the window start that the writer recorded at
+	// transport completion and has not yet applied to acceptance.
+	pendingAcceptance atomic.Pointer[acceptanceStart]
+	mu                sync.Mutex
+	queue             []*ownsandv1.DataFrame
+	queuedFrames      int // queued frames that consume credit
 	// controlFrames and controlBytes count the queued frames without credit.
 	controlFrames int
 	controlBytes  int64
@@ -890,6 +906,11 @@ func (s *Stream) enqueueFrame(ctx context.Context, of outFrame) error {
 	}
 	select {
 	case c.slots <- struct{}{}:
+	case <-s.closedCh:
+		// The stream closed while it waited for a token. Without this case
+		// the wait would last until unrelated outbound progress frees a
+		// token or the caller's context ends.
+		return ErrStreamClosed
 	case <-c.ctx.Done():
 		return ErrConnClosed
 	case <-ctx.Done():

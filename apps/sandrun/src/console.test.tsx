@@ -63,6 +63,7 @@ import {
   AcceptInvitationResponseSchema,
   type ListInvitationsRequest,
   type ListMembersRequest,
+  type ListMembersResponse,
   MemberService,
   type RemoveMemberRequest,
   type RevokeInvitationRequest,
@@ -94,7 +95,11 @@ import {
   type WatchQueueResponseSchema,
   WorkService,
 } from "@delino/sandrun-protos/v1/work_pb";
-import { isCancelledError, QueryClient } from "@tanstack/react-query";
+import {
+  type InfiniteData,
+  isCancelledError,
+  QueryClient,
+} from "@tanstack/react-query";
 import { toast } from "delino-ui/toast";
 import { StrictMode } from "react";
 import { completeListFixture } from "../e2e/complete-list-fixture.ts";
@@ -285,6 +290,67 @@ async function refetch(queryClient: QueryClient) {
   await act(async () => {
     await queryClient.refetchQueries({ type: "active" });
   });
+}
+
+/**
+ * Changes the cached organization roster and clicks a confirmation in one
+ * synchronous step. React cannot commit the cache change before the click
+ * handler runs, so the dialog still renders the former roster while the query
+ * cache already holds the new one.
+ */
+type RosterChange =
+  "terminal error" | "absent target" | "owner target" | "no data";
+
+async function confirmAfterRosterChange(
+  queryClient: QueryClient,
+  change: RosterChange,
+  targetUserId: string,
+  confirm: HTMLElement,
+) {
+  const [query, ...others] = queryClient.getQueryCache().findAll({
+    predicate: (candidate) =>
+      (candidate.queryKey[1] as { methodName?: string } | undefined)
+        ?.methodName === "ListMembers",
+  });
+  if (!query || others.length > 0) {
+    throw new Error("expected exactly one cached roster");
+  }
+  await act(async () => {
+    switch (change) {
+      case "terminal error":
+        query.setState({
+          status: "error",
+          error: new ConnectError("access revoked", Code.PermissionDenied),
+        });
+        break;
+      case "no data":
+        query.setState({ status: "pending", data: undefined, error: null });
+        break;
+      case "absent target":
+      case "owner target":
+        queryClient.setQueryData<InfiniteData<ListMembersResponse>>(
+          query.queryKey,
+          (former) =>
+            former && {
+              ...former,
+              pages: former.pages.map((page) => ({
+                ...page,
+                members:
+                  change === "absent target"
+                    ? page.members.filter((m) => m.userId !== targetUserId)
+                    : page.members.map((m) =>
+                        m.userId === targetUserId
+                          ? { ...m, role: Role.OWNER }
+                          : m,
+                      ),
+              })),
+            },
+        );
+        break;
+    }
+    fireEvent.click(confirm);
+  });
+  await settle();
 }
 
 function failingTransport(
@@ -1148,6 +1214,28 @@ describe("member removal confirmation", () => {
     },
   );
 
+  test.each([
+    "terminal error",
+    "absent target",
+    "owner target",
+    "no data",
+  ] as const)(
+    "sends no removal when the cached roster has a %s before the click renders",
+    async (change) => {
+      const { queryClient, remove } = await openRemoval();
+      const dialog = screen.getByRole("alertdialog");
+      await confirmAfterRosterChange(
+        queryClient,
+        change,
+        target.userId,
+        within(dialog).getByRole("button", { name: "Remove member" }),
+      );
+      expect(remove).not.toHaveBeenCalled();
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      expect(remove).not.toHaveBeenCalled();
+    },
+  );
+
   test("waits for the selected member after a partial roster and a failed continuation", async () => {
     const { fixture, queryClient, remove } = await openRemoval();
     fixture.members = [];
@@ -1412,6 +1500,33 @@ describe("organization member pagination", () => {
     );
     expect(tokens(lists)).toEqual(["", "p2", "", "p2"]);
   });
+
+  test.each([
+    "terminal error",
+    "absent target",
+    "owner target",
+    "no data",
+  ] as const)(
+    "sends no ownership transfer when the cached roster has a %s before the click renders",
+    async (change) => {
+      const { transport, transfer } = await rosterFixture();
+      const client = renderConsole(`/orgs/${MOCK_IDS.acme}/settings`, {
+        transport,
+      });
+      await openTransfer();
+      await confirmAfterRosterChange(
+        client,
+        change,
+        laterMemberId,
+        within(transferConfirmation()!).getByRole("button", {
+          name: "Transfer ownership",
+        }),
+      );
+      expect(transfer).not.toHaveBeenCalled();
+      await waitFor(() => expect(transferConfirmation()).toBeNull());
+      expect(transfer).not.toHaveBeenCalled();
+    },
+  );
 
   test.each(["absent", "ineligible", "permission denied"] as const)(
     "requires a new ownership confirmation after the roster recovers from %s",
@@ -8873,6 +8988,56 @@ describe("form dialog openings", () => {
 });
 
 describe("personal API key pages", () => {
+  test("adds the key ID to an open revoke confirmation when a refresh brings a colliding key", async () => {
+    const organizationId = MOCK_IDS.acme;
+    // Every created key gets the same display prefix, so same-named keys collide.
+    const mock = createMockTransport({
+      createCredentialSecret: () => "sandrun_collide0000000000000000",
+    });
+    const revoked: string[] = [];
+    const transport: Transport = {
+      ...mock,
+      unary(method, ...args) {
+        if (method.name === "RevokeApiKey") {
+          revoked.push((args[3] as { apiKeyId: string }).apiKeyId);
+        }
+        return mock.unary(method, ...args);
+      },
+    };
+    const apiKeys = createClient(ApiKeyService, transport);
+    const original = (
+      await apiKeys.createApiKey({ organizationId, name: "twin-key" })
+    ).apiKey!;
+    const queryClient = renderConsole(`/orgs/${organizationId}/api-keys`, {
+      transport,
+    });
+
+    await click(
+      await screen.findByRole("button", {
+        name: "Revoke twin-key (sandrun_c…)",
+      }),
+    );
+    const unique = await screen.findByRole("alertdialog", {
+      name: "Revoke twin-key (sandrun_c…)?",
+    });
+    expect(unique.textContent).not.toContain("Key ID");
+
+    // A refresh now returns a second key with the same name and prefix.
+    const colliding = (
+      await apiKeys.createApiKey({ organizationId, name: "twin-key" })
+    ).apiKey!;
+    expect(colliding.apiKeyId).not.toBe(original.apiKeyId);
+    await act(async () => {
+      await queryClient.invalidateQueries();
+    });
+
+    const named = await screen.findByRole("alertdialog", {
+      name: `Revoke twin-key (sandrun_c… · Key ID: ${original.apiKeyId})?`,
+    });
+    await click(within(named).getByRole("button", { name: "Revoke key" }));
+    await waitFor(() => expect(revoked).toEqual([original.apiKeyId]));
+  });
+
   test.each([true, false])(
     "refreshes a pending, uncached first page only after a successful create: %s",
     async (succeeds) => {
@@ -10221,6 +10386,9 @@ describe("invitations", () => {
     for (let i = 0; i <= MAX_PAGE_SIZE; i++) {
       seeded.push(await client.createInvitation(invite));
     }
+    // The page token is the ID of the last invitation on a full page. Every
+    // read has the same 200th invitation at that position.
+    const pageCursor = seeded[MAX_PAGE_SIZE - 1].invitation!.invitationId;
     renderConsole(`/orgs/${organizationId}/members`, { transport });
     const list = await screen.findByRole("list", {
       name: "Pending invitations",
@@ -10266,7 +10434,7 @@ describe("invitations", () => {
         pageSize,
       })),
     ).toEqual(
-      ["", "200", "", "200", "", "200"].map((pageToken) => ({
+      ["", pageCursor, "", pageCursor, "", pageCursor].map((pageToken) => ({
         organizationId,
         pageToken,
         pageSize: MAX_PAGE_SIZE,
@@ -10279,8 +10447,13 @@ describe("invitations", () => {
       failContinuation: true,
     });
     const organizationId = MOCK_IDS.acme;
+    let lastInvitationId = "";
     for (let i = 0; i < MAX_PAGE_SIZE; i++) {
-      await client.createInvitation({ organizationId, role: Role.MEMBER });
+      const { invitation } = await client.createInvitation({
+        organizationId,
+        role: Role.MEMBER,
+      });
+      lastInvitationId = invitation!.invitationId;
     }
     renderConsole(`/orgs/${organizationId}/members`, { transport });
     const retry = await screen.findByRole("button", { name: "Try again" });
@@ -10293,11 +10466,12 @@ describe("invitations", () => {
       name: "Pending invitations",
     });
     expect(within(list).getAllByRole("listitem").length).toBe(200);
+    // A full page returns the last invitation ID, then an empty terminal page.
     expect(listRequests.map(({ pageToken }) => pageToken)).toEqual([
       "",
-      "200",
+      lastInvitationId,
       "",
-      "200",
+      lastInvitationId,
     ]);
   });
 

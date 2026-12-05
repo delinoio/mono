@@ -28,6 +28,7 @@ export default mergeRsbuildConfig(consoleConfig, {
       "direct-action-fixture": "./e2e/direct-action-fixture.tsx",
       "ownsand-replacement-fixture": "./e2e/ownsand-replacement-fixture.tsx",
       "leave-organization-fixture": "./e2e/leave-organization-fixture.tsx",
+      "roster-recheck-fixture": "./e2e/roster-recheck-fixture.tsx",
       "runner-group-fixture": "./e2e/runner-group-fixture.tsx",
       "cached-list-actions-fixture": "./e2e/cached-list-actions-fixture.tsx",
       "runner-profile-update-mask-fixture":

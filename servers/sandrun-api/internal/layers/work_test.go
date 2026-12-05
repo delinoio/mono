@@ -2152,6 +2152,99 @@ func TestDeleteSandboxAttemptTimeout(t *testing.T) {
 	assertRunner(w.runner(t, runnerID), sandrunv1.RunnerState_RUNNER_STATE_DELETED)
 }
 
+// awaitSandboxDeleteAttempt waits for the fake provider's delete hook to report
+// entry and returns the context of that attempt. The hook and the teardown
+// goroutine both send on buffered channels, so the observer can resume after
+// both are ready, and a plain select may then pick the teardown result even
+// though the provider entry happened first. When the result is read first, the
+// helper re-checks arrived without blocking. If the entry is already queued, it
+// accepts the entry and puts the result back on the channel for the caller to
+// read. If no entry is queued, teardown returned without a provider attempt and
+// the helper reports that. The caller must be the only reader of result, and
+// result must be a channel of capacity one that receives a single value, so the
+// helper can put the value back without blocking.
+func awaitSandboxDeleteAttempt(parent context.Context, arrived <-chan context.Context, result chan error) (context.Context, error) {
+	select {
+	case attempt := <-arrived:
+		return attempt, nil
+	case err := <-result:
+		select {
+		case attempt := <-arrived:
+			result <- err
+			return attempt, nil
+		default:
+		}
+		return nil, fmt.Errorf("teardown returned before attempting sandbox deletion: %w", err)
+	case <-parent.Done():
+		return nil, fmt.Errorf("waiting for the OwnSand call: %w", parent.Err())
+	}
+}
+
+func TestAwaitSandboxDeleteAttempt(t *testing.T) {
+	t.Parallel()
+	errTeardown := errors.New("teardown result")
+	type attemptKey struct{}
+	newAttempt := func() context.Context { return context.WithValue(t.Context(), attemptKey{}, true) }
+
+	t.Run("arrival_first", func(t *testing.T) {
+		t.Parallel()
+		arrived, result := make(chan context.Context, 1), make(chan error, 1)
+		want := newAttempt()
+		arrived <- want
+		got, err := awaitSandboxDeleteAttempt(t.Context(), arrived, result)
+		if err != nil || got != want {
+			t.Fatalf("attempt = %v, err = %v, want the queued attempt", got, err)
+		}
+		if len(result) != 0 {
+			t.Fatal("the helper queued a result that teardown never sent")
+		}
+	})
+
+	t.Run("both_ready", func(t *testing.T) {
+		t.Parallel()
+		// A select over two ready channels chooses at random, so repeat the
+		// observation until both branches are very likely to have run.
+		for i := range 200 {
+			arrived, result := make(chan context.Context, 1), make(chan error, 1)
+			want := newAttempt()
+			arrived <- want
+			result <- errTeardown
+			got, err := awaitSandboxDeleteAttempt(t.Context(), arrived, result)
+			if err != nil || got != want {
+				t.Fatalf("iteration %d: attempt = %v, err = %v, want the queued attempt", i, got, err)
+			}
+			select {
+			case kept := <-result:
+				if !errors.Is(kept, errTeardown) {
+					t.Fatalf("iteration %d: kept result = %v, want %v", i, kept, errTeardown)
+				}
+			default:
+				t.Fatalf("iteration %d: the helper dropped the teardown result", i)
+			}
+		}
+	})
+
+	t.Run("result_without_arrival", func(t *testing.T) {
+		t.Parallel()
+		arrived, result := make(chan context.Context, 1), make(chan error, 1)
+		result <- errTeardown
+		got, err := awaitSandboxDeleteAttempt(t.Context(), arrived, result)
+		if got != nil || !errors.Is(err, errTeardown) || !strings.Contains(err.Error(), "before attempting sandbox deletion") {
+			t.Fatalf("attempt = %v, err = %v, want a failure for a teardown without a provider attempt", got, err)
+		}
+	})
+
+	t.Run("caller_context_done", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		got, err := awaitSandboxDeleteAttempt(ctx, make(chan context.Context, 1), make(chan error, 1))
+		if got != nil || !errors.Is(err, context.Canceled) {
+			t.Fatalf("attempt = %v, err = %v, want a cancellation failure", got, err)
+		}
+	})
+}
+
 func TestTeardownSandboxDeleteAttemptTimeout(t *testing.T) {
 	t.Parallel()
 	for _, rpc := range []string{"DeleteRunnerProfile", "RemoveOwnSandLink", "DeleteOrganization"} {
@@ -2227,13 +2320,9 @@ func TestTeardownSandboxDeleteAttemptTimeout(t *testing.T) {
 				result := make(chan error, 1)
 				go func() { result <- teardown(parent) }()
 
-				var attempt context.Context
-				select {
-				case attempt = <-arrived:
-				case err := <-result:
-					t.Fatalf("teardown returned before attempting sandbox deletion: %v", err)
-				case <-parent.Done():
-					t.Fatalf("waiting for the OwnSand call: %v", parent.Err())
+				attempt, err := awaitSandboxDeleteAttempt(parent, arrived, result)
+				if err != nil {
+					t.Fatal(err)
 				}
 				deadline, ok := attempt.Deadline()
 				remaining := time.Until(deadline)
@@ -3751,8 +3840,15 @@ VALUES ($1, $2, $3, $4, $5, $10, $6, $7, $8, $8::timestamptz + interval '1 hour'
 
 	// A terminal response lets the retry finish the runner's deletion.
 	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.DeletePending = false })
-	err := deleteProfile()
-	t.Logf("profile deletion after the terminal response: %v", err)
+	if err := deleteProfile(); err != nil {
+		t.Fatalf("profile deletion after the terminal response = %v, want success", err)
+	}
+	// The runner cleanup runs in a Prepare hook before the profile transaction,
+	// so a runner in DELETED does not prove that the profile row is gone.
+	var exists bool
+	if err := w.env.DB.Pool.QueryRow(ctx, "SELECT EXISTS (SELECT FROM runner_profiles WHERE runner_profile_id = $1)", profileID).Scan(&exists); err != nil || exists {
+		t.Fatalf("profile row after the terminal response: present = %v (%v), want absent", exists, err)
+	}
 	assertState(waitingID, sandrunv1.RunnerState_RUNNER_STATE_DELETED)
 	mu.Lock()
 	if len(deleted) != 1 || deleted[0] != waitingSandbox {

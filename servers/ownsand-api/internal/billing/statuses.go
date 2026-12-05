@@ -575,13 +575,20 @@ func (s *Statuses) unlinkBackoff(attempt int) time.Duration {
 }
 
 // RetryPendingUnlinks sends every pending unlink that is due, oldest
-// next_attempt_time first, one at a time. It stops at the next row when
-// this instance no longer holds the instance lease, so a batch that a lease
-// handover overtook does not keep sending: the new holder retries the
-// remaining rows, which stay due.
+// next_attempt_time first, one at a time. A batch works within the lease
+// period (the lease epoch) that it captures when it starts. It selects and
+// sends rows only while this instance holds the lease in that same period,
+// and a row in progress finishes. When the lease is lost, or lost and
+// reacquired in a new period, the batch returns before the next row, so it
+// does not keep sending from a stale row list: the rows that it did not reach
+// stay due, and the next batch in the current period selects them.
 func (s *Statuses) RetryPendingUnlinks(ctx context.Context) error {
 	if s.client == nil {
 		return ErrReportingDisabled
+	}
+	epoch, held := s.ownership()
+	if !held {
+		return nil
 	}
 	rows, err := s.db.Pool.Query(ctx, `SELECT organization_id::text FROM (
 		SELECT organization_id, next_attempt_time FROM billing_pending_unlinks p
@@ -597,7 +604,7 @@ func (s *Statuses) RetryPendingUnlinks(ctx context.Context) error {
 		return err
 	}
 	for _, orgID := range orgs {
-		if _, held := s.ownership(); !held {
+		if current, held := s.ownership(); !held || current != epoch {
 			return nil
 		}
 		if err := s.UnlinkPending(ctx, orgID); err != nil {

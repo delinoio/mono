@@ -278,3 +278,97 @@ func TestObserveTerminalFrameLeavesOtherStreamsActive(t *testing.T) {
 		t.Fatal("closing stream 1 retired stream 2")
 	}
 }
+
+// TestFakeRelayPauseReadsHoldsBackAFrameReceivedBeforeTheAdmission pauses the
+// relay in the window between a receive and the admission of its frame. The
+// frame must stay unrecorded, wake no WaitFrame waiter and not reach OnRequest
+// until ResumeReads, which then delivers the buffered frames once and in order.
+func TestFakeRelayPauseReadsHoldsBackAFrameReceivedBeforeTheAdmission(t *testing.T) {
+	t.Parallel()
+
+	r := newObserveRelay()
+	open := datapath.MustNewFrame(1, "sandbox", &ownsandv1.RelayStreamOpen{GrantId: "grant"})
+	request := datapath.MustNewFrame(1, "sandbox", &ownsandv1.ExecRequest{})
+	queue := []*ownsandv1.DataFrame{open, request}
+	end := make(chan struct{})
+	t.Cleanup(func() { close(end) })
+	requests := make(chan *ownsandv1.DataFrame, 4)
+	r.OnRequest = func(_ *RelayStream, f *ownsandv1.DataFrame) { requests <- f }
+
+	// The hook pauses on the first receive only: the frame was already read
+	// from the connection but is not admitted yet.
+	var once sync.Once
+	paused := make(chan struct{})
+	r.afterReceive = func() {
+		once.Do(func() {
+			r.PauseReads()
+			close(paused)
+		})
+	}
+	go r.read(func() (*ownsandv1.ConnectResponse, error) {
+		if len(queue) == 0 {
+			<-end
+			return nil, errors.New("receive stopped")
+		}
+		f := queue[0]
+		queue = queue[1:]
+		return &ownsandv1.ConnectResponse{Frame: f}, nil
+	})
+	<-paused
+
+	// A waiter that starts while the relay is paused must not wake for the
+	// frames that the paused loop holds back.
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if got, err := r.waitFrame(ctx, "any frame", func(*ownsandv1.DataFrame) bool { return true }); got != nil || err == nil {
+		t.Fatalf("WaitFrame returned %v, %v while reads are paused, want a timeout", got, err)
+	}
+	if frames := r.Frames(); len(frames) != 0 {
+		t.Fatalf("history has %d frames while reads are paused, want none", len(frames))
+	}
+	select {
+	case f := <-requests:
+		t.Fatalf("OnRequest ran for %v while reads are paused", f)
+	default:
+	}
+
+	// A waiter that is already blocked wakes up only after the resume.
+	woken := make(chan *ownsandv1.DataFrame, 1)
+	go func() {
+		wctx, wcancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer wcancel()
+		f, _ := r.waitFrame(wctx, "request", func(f *ownsandv1.DataFrame) bool { return datapath.IsRequestKind(f.GetKind()) })
+		woken <- f
+	}()
+	select {
+	case f := <-woken:
+		t.Fatalf("a blocked WaitFrame woke with %v while reads are paused", f)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	r.ResumeReads()
+	select {
+	case f := <-woken:
+		if f != request {
+			t.Fatalf("WaitFrame woke with %v, want the request frame", f)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("WaitFrame did not wake after ResumeReads")
+	}
+	select {
+	case f := <-requests:
+		if f != request {
+			t.Fatalf("OnRequest received %v, want the request frame", f)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("OnRequest did not run after ResumeReads")
+	}
+	if frames := r.Frames(); len(frames) != 2 || frames[0] != open || frames[1] != request {
+		t.Fatalf("history after resume is %v, want the open and request frames once, in order", frames)
+	}
+	select {
+	case f := <-requests:
+		t.Fatalf("OnRequest ran a second time for %v", f)
+	case <-time.After(50 * time.Millisecond):
+	}
+}

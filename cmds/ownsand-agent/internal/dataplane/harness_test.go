@@ -7,6 +7,7 @@ package dataplane
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -34,10 +35,24 @@ func TestMain(m *testing.M) {
 	os.Exit(run(m))
 }
 
+const (
+	// guestBuildTimeout bounds the nested go build of the guest helper. The
+	// bootstrap runs before m.Run, so the test alarm and the outer go test
+	// timeout do not cover it.
+	guestBuildTimeout = 10 * time.Minute
+	// guestBuildWaitDelay bounds how long a killed build may keep its output
+	// pipes open through a surviving child process.
+	guestBuildWaitDelay = 5 * time.Second
+	// guestBuildTimeoutEnv overrides guestBuildTimeout with a Go duration, so
+	// that the stalled-build path can be exercised in a standalone test binary
+	// with a PATH-shimmed go command.
+	guestBuildTimeoutEnv = "OWNSAND_TEST_GUEST_BUILD_TIMEOUT"
+)
+
 // run builds the guest helper into a scratch directory, runs the tests and
 // returns the process exit code. The scratch directory is removed on every
-// path, including a failed build, because the deferred cleanup runs before
-// TestMain calls os.Exit.
+// path, including a failed or timed-out build, because the deferred cleanup
+// runs before TestMain calls os.Exit.
 func run(m *testing.M) int {
 	dir, err := os.MkdirTemp("", "ownsand-dataplane-test-")
 	if err != nil {
@@ -46,11 +61,40 @@ func run(m *testing.M) int {
 	}
 	defer os.RemoveAll(dir)
 	guestBinary = filepath.Join(dir, "ownsand-guest")
-	if out, err := exec.Command("go", "build", "-o", guestBinary, "github.com/delinoio/mono/cmds/ownsand-guest").CombinedOutput(); err != nil {
-		fmt.Fprintf(os.Stderr, "build guest helper: %v\n%s", err, out)
+	timeout := guestBuildTimeout
+	if v := os.Getenv(guestBuildTimeoutEnv); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d <= 0 {
+			fmt.Fprintf(os.Stderr, "invalid %s %q\n", guestBuildTimeoutEnv, v)
+			return 1
+		}
+		timeout = d
+	}
+	if err := buildGuestHelper("go", guestBinary, timeout, guestBuildWaitDelay); err != nil {
+		fmt.Fprintf(os.Stderr, "build guest helper: %v\n", err)
 		return 1
 	}
 	return m.Run()
+}
+
+// buildGuestHelper runs goCommand build to produce the guest helper at output.
+// The build is killed when timeout passes, and waitDelay bounds the wait for
+// output pipes that a surviving child process keeps open. A failure returns
+// the error followed by the combined output; a timeout reports "timed out
+// after" with the output collected so far.
+func buildGuestHelper(goCommand, output string, timeout, waitDelay time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, goCommand, "build", "-o", output, "github.com/delinoio/mono/cmds/ownsand-guest")
+	cmd.WaitDelay = waitDelay
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		return nil
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return fmt.Errorf("timed out after %s (%v)\n%s", timeout, err, out)
+	}
+	return fmt.Errorf("%w\n%s", err, out)
 }
 
 const orgID = "0192f4b6-7c3a-7def-8abc-0123456789ab"

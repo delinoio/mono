@@ -30,6 +30,25 @@ func (a *streamAcceptance) begin(window, now time.Duration) {
 	a.deadline = now + window
 }
 
+// acceptanceStart is an acceptance window that the writer recorded at
+// transport completion but has not yet applied under Conn.mu.
+type acceptanceStart struct {
+	window time.Duration
+	start  time.Duration
+}
+
+// applyPendingAcceptance opens the window that the writer recorded at
+// transport completion, if it is still pending. The caller holds Conn.mu.
+// The writer applies it after it publishes the send result, and every
+// receipt or expiry judgement of the connection applies it first, so the
+// window is visible in order and starts at the completion reading, however
+// long the writer waited for the lock.
+func (s *Stream) applyPendingAcceptance() {
+	if p := s.pendingAcceptance.Swap(nil); p != nil {
+		s.acceptance.begin(p.window, p.start)
+	}
+}
+
 // extend moves the deadline to receivedAt plus the window. The reader samples
 // receivedAt before it takes Conn.mu, so the writer can open a newer window
 // in between. A receipt from before the window started says nothing about
@@ -50,6 +69,11 @@ func (a *streamAcceptance) extend(receivedAt time.Duration) {
 func (c *Conn) recordStreamReceipt(f *ownsandv1.DataFrame, size int, receivedAt time.Duration, receivedWall int64, openAtReceipt bool) *Stream {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	// A writer that completed a send but still waits for c.mu has recorded
+	// its window start; open it before any receipt is judged.
+	for _, stream := range c.streams {
+		stream.applyPendingAcceptance()
+	}
 	if openAtReceipt && size >= LargeFrameBytes {
 		c.lastLarge.Store(receivedWall)
 		for _, stream := range c.streams {
@@ -82,6 +106,7 @@ func (s *Stream) AcceptanceExpired() bool {
 	defer c.mu.Unlock()
 	c.receiptMu.Lock()
 	defer c.receiptMu.Unlock()
+	s.applyPendingAcceptance()
 	// An earlier stream receipt may resolve this stream or extend its
 	// window. Let the reader finish processing it before reporting expiry.
 	return s.acceptance.expired(c.clk.Elapsed()) &&

@@ -861,6 +861,110 @@ test("ends a queue stream with not found before it delivers a queued update afte
   }
 });
 
+test("delivers exactly one terminal removal event for a removed member's queued request to a still valid queue stream", async () => {
+  const organizationId = MOCK_IDS.acme;
+  const removedUser = "mock-user-ada";
+  const requestId = "ada-queued-dev";
+  const transport = createMockTransport({
+    workFixtures: [
+      {
+        organizationId,
+        requests: [
+          {
+            requestId,
+            kind: WorkloadKind.DEV_SESSION,
+            state: RequestState.QUEUED,
+            ownerUserId: removedUser,
+          },
+        ],
+        devSessions: [
+          {
+            devSessionId: requestId,
+            ownerUserId: removedUser,
+            state: RequestState.QUEUED,
+          },
+        ],
+      },
+    ],
+  });
+  const members = createClient(MemberService, transport);
+  const sessions = createClient(DevSessionService, transport);
+  const work = createClient(WorkService, transport);
+
+  // The caller owns the organization, so its membership stays valid while the
+  // member that owns the queued request leaves.
+  const watch = new AbortController();
+  const stream = work
+    .watchQueue({ organizationId }, { signal: watch.signal })
+    [Symbol.asyncIterator]();
+  try {
+    const snapshotRequestIds: string[] = [];
+    for (;;) {
+      const { value, done } = await stream.next();
+      if (done) throw new Error("Expected a complete snapshot");
+      if (value.event.case === "snapshotComplete") break;
+      if (value.event.case === "request")
+        snapshotRequestIds.push(value.event.value.requestId);
+    }
+    expect(snapshotRequestIds).toContain(requestId);
+
+    await members.removeMember({ organizationId, userId: removedUser });
+    // The marker cancellation proves that the stream delivered nothing else
+    // between the removal event and itself, so a missing or a duplicate
+    // removal event fails the test.
+    const { request: marker } = await work.cancelRequest({
+      organizationId,
+      requestId: MOCK_IDS.queuedAgent,
+    });
+
+    const { request: removed } = await work.getRequest({
+      organizationId,
+      requestId,
+    });
+    expect(removed).toMatchObject({
+      requestId,
+      state: RequestState.CANCELED,
+      endReason: RequestEndReason.MEMBER_REMOVED,
+    });
+    expect(removed?.endedAt).toBeDefined();
+    const { devSession } = await sessions.getDevSession({
+      organizationId,
+      devSessionId: requestId,
+    });
+    expect(devSession).toMatchObject({
+      state: RequestState.CANCELED,
+      endReason: RequestEndReason.MEMBER_REMOVED,
+    });
+    expect(devSession?.endedAt).toEqual(removed?.endedAt);
+
+    const removal = await stream.next();
+    expect(removal).toMatchObject({
+      done: false,
+      value: {
+        event: {
+          case: "request",
+          value: {
+            requestId,
+            state: RequestState.CANCELED,
+            endReason: RequestEndReason.MEMBER_REMOVED,
+          },
+        },
+      },
+    });
+    if (removal.done || removal.value.event.case !== "request")
+      throw new Error("Expected the removal event");
+    expect(removal.value.event.value.endedAt).toBeDefined();
+    expect(removal.value.event.value).toEqual(removed);
+    await expect(stream.next()).resolves.toMatchObject({
+      done: false,
+      value: { event: { case: "request", value: marker } },
+    });
+  } finally {
+    watch.abort();
+    await stream.return?.();
+  }
+});
+
 const invalidInstallationState = {
   code: Code.InvalidArgument,
   rawMessage: "the installation state is not valid or has expired",

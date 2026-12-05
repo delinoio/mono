@@ -199,6 +199,113 @@ func TestRetryPendingUnlinksStopsWithoutLease(t *testing.T) {
 	}
 }
 
+// leaseControl is a controllable Ownership function for retry batch tests.
+type leaseControl struct {
+	mu    sync.Mutex
+	epoch uint64
+	held  bool
+}
+
+func (l *leaseControl) set(epoch uint64, held bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.epoch, l.held = epoch, held
+}
+
+func (l *leaseControl) ownership() (uint64, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.epoch, l.held
+}
+
+// newTwoRowUnlinkFixture adds two linked organizations with pending unlinks,
+// org1 due earlier than org2, and returns a Statuses that follows lease.
+func newTwoRowUnlinkFixture(t *testing.T, lease *leaseControl) (*statusFixture, *billing.Statuses) {
+	t.Helper()
+	f := newStatusFixture(t, time.Date(2026, 11, 7, 9, 0, 0, 0, time.UTC))
+	f.addOrg(t, org1)
+	f.addOrg(t, org2)
+	f.link(t, org1, accountA)
+	f.link(t, org2, accountA)
+	f.addPendingUnlink(t, org1)
+	f.clock.Advance(time.Second)
+	f.addPendingUnlink(t, org2)
+	f.clock.Advance(time.Second)
+	statuses := billing.NewStatuses(billing.StatusOptions{DB: f.db, Logger: f.logger, Now: f.clock.Now, Client: f.fake.Client(), Ownership: lease.ownership})
+	return f, statuses
+}
+
+// TestRetryPendingUnlinksStopsAfterLeaseEpochChange checks that a retry batch
+// that a lease loss and reacquisition in a new lease period overtook finishes
+// its row in progress, starts no further row from its stale list and leaves
+// the unvisited row due for a batch of the new period.
+func TestRetryPendingUnlinksStopsAfterLeaseEpochChange(t *testing.T) {
+	t.Parallel()
+	lease := &leaseControl{}
+	f, statuses := newTwoRowUnlinkFixture(t, lease)
+
+	lease.set(1, true)
+	gate := f.fake.Hold(accountstest.MethodUnlinkOrganization)
+	worker := startStatusWorker(t, "RetryPendingUnlinks", gate, statuses.RetryPendingUnlinks)
+	gate.WaitForEntry(t, worker.results)
+	// Lose the lease and reacquire it in a new period while org1 is in flight.
+	lease.set(1, false)
+	lease.set(2, true)
+	gate.Release()
+	if err := gate.WaitForResult(t, worker.results); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.fake.Calls(accountstest.MethodUnlinkOrganization); n != 1 {
+		t.Fatalf("UnlinkOrganization calls = %d, want 1: the batch went on in a new lease period", n)
+	}
+	if _, _, ok := f.pendingUnlink(t, org1); ok {
+		t.Fatal("the row in progress stayed after a success")
+	}
+	if _, next, ok := f.pendingUnlink(t, org2); !ok || next.After(f.clock.Now()) {
+		t.Fatalf("the unvisited row: next=%v ok=%v, want it present and still due", next, ok)
+	}
+
+	// A fresh batch under the new epoch processes the left-over row.
+	if err := statuses.RetryPendingUnlinks(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.fake.Calls(accountstest.MethodUnlinkOrganization); n != 2 {
+		t.Fatalf("UnlinkOrganization calls = %d after the fresh batch, want 2", n)
+	}
+	if _, _, ok := f.pendingUnlink(t, org2); ok {
+		t.Fatal("the second pending unlink stayed after the fresh batch")
+	}
+}
+
+// TestRetryPendingUnlinksSteadyEpochHandlesAllRows checks that a batch in an
+// unchanged lease period keeps the oldest-first order and sends every row.
+func TestRetryPendingUnlinksSteadyEpochHandlesAllRows(t *testing.T) {
+	t.Parallel()
+	lease := &leaseControl{}
+	f, statuses := newTwoRowUnlinkFixture(t, lease)
+
+	lease.set(7, true)
+	gate := f.fake.Hold(accountstest.MethodUnlinkOrganization)
+	worker := startStatusWorker(t, "RetryPendingUnlinks", gate, statuses.RetryPendingUnlinks)
+	gate.WaitForEntry(t, worker.results)
+	// The oldest row is first: the other row waits while it is in flight.
+	if _, _, ok := f.pendingUnlink(t, org2); !ok {
+		t.Fatal("the second row was handled before the first call returned")
+	}
+	gate.Release()
+	if err := gate.WaitForResult(t, worker.results); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.fake.Calls(accountstest.MethodUnlinkOrganization); n != 2 {
+		t.Fatalf("UnlinkOrganization calls = %d, want 2", n)
+	}
+	for _, org := range []string{org1, org2} {
+		if _, _, ok := f.pendingUnlink(t, org); ok {
+			t.Fatalf("the pending unlink of %s stayed after a steady-epoch batch", org)
+		}
+	}
+}
+
 // TestPendingUnlinkGateWaitFailure covers a pending unlink that cannot reach
 // the gate because its next attempt is still in the future.
 func TestPendingUnlinkGateWaitFailure(t *testing.T) {
