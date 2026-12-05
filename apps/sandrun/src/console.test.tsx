@@ -228,6 +228,7 @@ function renderConsole(
     signIn: options.signIn ?? (async () => {}),
     signInFailed: false,
     signOut: async () => {},
+    signOutFailed: false,
     getAccessToken: async () => "token",
   };
   const queryClient = trackQueryClient(
@@ -361,6 +362,7 @@ describe("entry URLs during session restoration", () => {
             signIn: async () => {},
             signInFailed: false,
             signOut: async () => {},
+            signOutFailed: false,
             getAccessToken: async () => "token",
           }}
         >
@@ -875,6 +877,7 @@ describe("leave organization confirmation", () => {
       signIn: async () => {},
       signInFailed: false,
       signOut: async () => {},
+      signOutFailed: false,
       getAccessToken: async () => "token",
     };
     const view = (userId: Auth["userId"]) => (
@@ -5147,7 +5150,7 @@ describe("runner profiles", () => {
     // One error with an example value and one with a limit.
     expect(
       form.getByText(
-        "Use 1 to 40 lowercase letters, digits and single hyphens, for example linux-build.",
+        "Use 1 to 40 lowercase letters (a–z), digits and single hyphens. The name must start and end with a letter or digit, for example linux-build.",
       ),
     ).toBeTruthy();
     expect(
@@ -5165,7 +5168,7 @@ describe("runner profiles", () => {
     );
     expect(
       korean.getByText(
-        "소문자, 숫자, 연속되지 않는 하이픈으로 1~40자를 입력하세요. 예: linux-build",
+        "소문자(a~z), 숫자, 연속되지 않는 하이픈으로 1~40자를 입력하세요. 첫 글자와 마지막 글자는 소문자 또는 숫자여야 합니다. 예: linux-build",
       ),
     ).toBeTruthy();
     expect(
@@ -10870,7 +10873,7 @@ describe("invitations", () => {
 describe("settings", () => {
   const limitPath = "max_dev_sessions_per_user";
   const limitError =
-    "Enter a whole number of at least 1, or clear the field for no limit.";
+    "Enter a whole number from 1 to 2,147,483,647, or clear the field for no limit.";
 
   async function openLimitForm(initial: number | null) {
     const organizationId = MOCK_IDS.globex;

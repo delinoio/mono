@@ -1,0 +1,288 @@
+// SPDX-License-Identifier: Apache-2.0
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  rstest,
+  test,
+} from "@rstest/core";
+import { act, screen, waitFor } from "@testing-library/react";
+import { createI18n } from "delino-i18n/react";
+import registry from "../i18n/locales.json";
+import source from "../i18n/messages/en.json";
+import { bootstrap } from "./bootstrap.tsx";
+import { AuthMode } from "./config.ts";
+import { loadInitialLanguage as loadSourceLanguage } from "./i18n.ts";
+import {
+  createMockQueryClient,
+  createMockTransport,
+  MOCK_INVITATION_SECRET,
+} from "./mock/mock-api.ts";
+
+const STORAGE_KEY = "delino.language";
+const SESSION_KEY = "sandrun.mock-session";
+
+const config = {
+  apiOrigin: "https://api.test",
+  authMode: AuthMode.Mock,
+  logto: undefined,
+};
+
+const invitationPath = "/invitations/accept?source=fixture";
+const setupPath = "/github/setup#return";
+const setupUrl =
+  "/github/setup?installation_id=51000001&code=gh_code&state=mock-state#return";
+
+/** A catalog request that the test releases or rejects. */
+function heldCatalog() {
+  let release!: () => void;
+  let fail!: (error: Error) => void;
+  const gate = new Promise<void>((resolve, reject) => {
+    release = resolve;
+    fail = reject;
+  });
+  const requests: string[] = [];
+  const { loadInitialLanguage } = createI18n({
+    registry,
+    source,
+    storageKey: STORAGE_KEY,
+    load: async (lang) => {
+      requests.push(lang);
+      await gate;
+      return (await import(`../i18n/messages/${lang}.json`)).default;
+    },
+  });
+  return { loadInitialLanguage, requests, release, fail };
+}
+
+let roots: { unmount: () => void }[] = [];
+let containers: HTMLElement[] = [];
+
+function startConsole(
+  url: string,
+  loadInitialLanguage: () => Promise<{
+    lang: string;
+    messages: Record<string, string>;
+  }>,
+  signedIn = true,
+) {
+  window.history.replaceState(null, "", url);
+  if (signedIn) window.sessionStorage.setItem(SESSION_KEY, "signed-in");
+  const root = document.createElement("div");
+  document.body.append(root);
+  containers.push(root);
+  const started = bootstrap({
+    root,
+    config,
+    loadMock: async () => ({
+      transport: createMockTransport(),
+      queryClient: createMockQueryClient(),
+    }),
+    loadInitialLanguage,
+  }).then((reactRoot) => {
+    roots.push(reactRoot);
+  });
+  return { root, started };
+}
+
+const address = () =>
+  window.location.pathname + window.location.search + window.location.hash;
+
+/** Lets the bootstrap run until it waits for the language catalog. */
+async function waitForCatalogRequest(requests: string[]) {
+  await waitFor(() => expect(requests.length).toBeGreaterThan(0));
+}
+
+beforeEach(() => {
+  window.sessionStorage.clear();
+  window.localStorage.clear();
+});
+
+afterEach(() => {
+  for (const root of roots) act(() => root.unmount());
+  for (const container of containers) container.remove();
+  roots = [];
+  containers = [];
+  window.sessionStorage.clear();
+  window.localStorage.clear();
+  rstest.restoreAllMocks();
+});
+
+describe("bootstrap entry address", () => {
+  test("cleans the invitation fragment while the catalog is pending and keeps the secret", async () => {
+    window.localStorage.setItem(STORAGE_KEY, "ko");
+    const catalog = heldCatalog();
+    const { root, started } = startConsole(
+      `${invitationPath}#secret=${MOCK_INVITATION_SECRET}`,
+      catalog.loadInitialLanguage,
+    );
+    await waitForCatalogRequest(catalog.requests);
+
+    // The catalog is still pending: nothing is rendered, the address is clean.
+    expect(root.childElementCount).toBe(0);
+    expect(address()).toBe(invitationPath);
+
+    await act(async () => {
+      catalog.release();
+      await started;
+    });
+
+    // The first screen is in the selected language and has the secret.
+    const heading = await screen.findByRole("heading", {
+      name: (await import("../i18n/messages/ko.json")).default[
+        "invitation.title"
+      ],
+    });
+    expect(heading).toBeTruthy();
+    expect(address()).toBe(invitationPath);
+    const input = screen.getByLabelText<HTMLInputElement>(
+      (await import("../i18n/messages/ko.json")).default[
+        "invitation.inputLabel"
+      ],
+    );
+    expect(input.value).toBe(MOCK_INVITATION_SECRET);
+  });
+
+  test("cleans the GitHub setup query while the catalog is pending and keeps the callback", async () => {
+    window.localStorage.setItem(STORAGE_KEY, "ko");
+    const catalog = heldCatalog();
+    const { root, started } = startConsole(
+      setupUrl,
+      catalog.loadInitialLanguage,
+    );
+    await waitForCatalogRequest(catalog.requests);
+
+    expect(root.childElementCount).toBe(0);
+    expect(address()).toBe(setupPath);
+
+    await act(async () => {
+      catalog.release();
+      await started;
+    });
+
+    // The captured callback reaches the setup page in the selected language:
+    // several organizations are eligible, so it offers the picker with the
+    // link action, and it does not show the invalid-address alert.
+    const korean = (await import("../i18n/messages/ko.json")).default;
+    await screen.findByRole("combobox", {
+      name: korean["githubSetup.organization"],
+    });
+    expect(
+      screen.getByRole("button", { name: korean["githubSetup.link"] }),
+    ).toBeTruthy();
+    expect(screen.queryByText(korean["githubSetup.missingDetails"])).toBeNull();
+    expect(address()).toBe(setupPath);
+  });
+
+  test.each([
+    {
+      name: "invitation",
+      url: `${invitationPath}#secret=${MOCK_INVITATION_SECRET}`,
+      clean: invitationPath,
+    },
+    { name: "GitHub setup", url: setupUrl, clean: setupPath },
+  ])(
+    "starts the $name route in the source language after the catalog request fails",
+    async ({ url, clean }) => {
+      window.localStorage.setItem(STORAGE_KEY, "ko");
+      const catalog = heldCatalog();
+      rstest.spyOn(console, "error").mockImplementation(() => {});
+      const { root, started } = startConsole(url, catalog.loadInitialLanguage);
+      await waitForCatalogRequest(catalog.requests);
+      expect(address()).toBe(clean);
+
+      await act(async () => {
+        catalog.fail(new Error("catalog unavailable"));
+        await started;
+      });
+
+      // The source language shows the entry page of the route.
+      await screen.findByText(
+        url.startsWith("/github")
+          ? source["githubSetup.organization"]
+          : source["invitation.title"],
+      );
+      expect(root.childElementCount).toBeGreaterThan(0);
+      expect(address()).toBe(clean);
+    },
+  );
+
+  test("gives the captured secret to the first invitation visit only", async () => {
+    const { started } = startConsole(
+      `${invitationPath}#secret=${MOCK_INVITATION_SECRET}`,
+      () => loadSourceLanguage(["en-US"]),
+    );
+    await act(async () => {
+      await started;
+    });
+    const heading = await screen.findByRole("heading", {
+      name: source["invitation.title"],
+    });
+    expect(heading).toBeTruthy();
+    expect(
+      screen.getByLabelText<HTMLInputElement>(source["invitation.inputLabel"])
+        .value,
+    ).toBe(MOCK_INVITATION_SECRET);
+
+    // Leaving and opening the route again must not bring the secret back.
+    const visit = async (path: string) => {
+      await act(async () => {
+        window.history.pushState(null, "", path);
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
+    };
+    await visit("/");
+    await screen.findByRole("link", { name: /Acme Robotics/ });
+    await visit("/invitations/accept");
+    expect(
+      screen.getByLabelText<HTMLInputElement>(source["invitation.inputLabel"])
+        .value,
+    ).toBe("");
+  });
+
+  test("leaves an ordinary route address and startup unchanged", async () => {
+    const replace = rstest.spyOn(window.history, "replaceState");
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { root, started } = startConsole(
+      "/?source=fixture#section",
+      async () => {
+        await gate;
+        return loadSourceLanguage(["en-US"]);
+      },
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(replace.mock.calls).toEqual([
+      [null, "", "/?source=fixture#section"],
+    ]);
+    expect(root.childElementCount).toBe(0);
+
+    await act(async () => {
+      release();
+      await started;
+    });
+    await screen.findByRole("link", { name: /Acme Robotics/ });
+    expect(address()).toBe("/?source=fixture#section");
+  });
+
+  test("discards the captured entry when the user is signed out", async () => {
+    const { root, started } = startConsole(
+      `${invitationPath}#secret=${MOCK_INVITATION_SECRET}`,
+      () => loadSourceLanguage(["en-US"]),
+      false,
+    );
+    await act(async () => {
+      await started;
+    });
+    await screen.findByText("Sign in, then open the invitation link again.");
+    expect(root.querySelector('input[type="password"]')).toBeNull();
+    expect(screen.queryByLabelText(source["invitation.inputLabel"])).toBeNull();
+    expect(address()).toBe(invitationPath);
+    expect(document.body.textContent).not.toContain(MOCK_INVITATION_SECRET);
+  });
+});

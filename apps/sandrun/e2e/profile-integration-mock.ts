@@ -131,6 +131,9 @@ declare global {
       typeof profileDeletionFixture
     >["fixture"];
     sandrunDevSessionReads?: boolean[];
+    sandrunDevSessionRefresh?: ReturnType<
+      typeof devSessionRefreshFixture
+    >["control"];
     sandrunProfileUpdates?: {
       paths: string[];
       source: { case: string; value: string | number } | null;
@@ -387,14 +390,17 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
   if (
     refreshMode === "success" ||
     refreshMode === "fail-cancel" ||
-    refreshMode === "fail-delete"
+    refreshMode === "fail-delete" ||
+    refreshMode === "hold-read" ||
+    refreshMode === "fail-read"
   ) {
-    const { transport, reads } = devSessionRefreshFixture(
+    const { transport, reads, control } = devSessionRefreshFixture(
       createSettingsMock,
       refreshMode,
       options,
     );
     window.sandrunDevSessionReads = reads;
+    window.sandrunDevSessionRefresh = control;
     return transport;
   }
 
