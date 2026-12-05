@@ -154,6 +154,7 @@
   "subscription.cancelDialog.title": "Cancelar a assinatura?",
   "subscription.cancelDialog.descriptionWithDate": "A assinatura fica ativa até {date}. Depois disso, as organizações vinculadas não poderão usar os recursos pagos. Você pode retomar a assinatura antes dessa data.",
   "subscription.cancelDialog.description": "A assinatura fica ativa até o fim do período pago. Depois disso, as organizações vinculadas não poderão usar os recursos pagos.",
+  "subscription.cancelDialog.descriptionPastDue": "Isso envia uma solicitação para cancelar a assinatura ao fim do período pago. Depois disso, as organizações vinculadas não poderão usar os recursos pagos.",
   "credit.title": "Crédito",
   "credit.description": "O crédito expira 12 meses após a compra. Os créditos com vencimento mais próximo são usados primeiro.",
   "credit.loading": "Carregando créditos",

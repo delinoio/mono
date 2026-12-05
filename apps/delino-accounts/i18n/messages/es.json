@@ -154,6 +154,7 @@
   "subscription.cancelDialog.title": "¿Cancelar la suscripción?",
   "subscription.cancelDialog.descriptionWithDate": "La suscripción seguirá activa hasta el {date}. Después, las organizaciones vinculadas no podrán usar las funciones de pago. Puedes reanudarla antes de esa fecha.",
   "subscription.cancelDialog.description": "La suscripción seguirá activa hasta el final del período pagado. Después, las organizaciones vinculadas no podrán usar las funciones de pago.",
+  "subscription.cancelDialog.descriptionPastDue": "Se enviará una solicitud para cancelar la suscripción al final del período pagado. Después, las organizaciones vinculadas no podrán usar las funciones de pago.",
   "credit.title": "Crédito",
   "credit.description": "El crédito caduca 12 meses después de la compra. El consumo se descuenta primero del crédito que caduca antes.",
   "credit.loading": "Cargando el crédito",

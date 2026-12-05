@@ -154,6 +154,7 @@
   "subscription.cancelDialog.title": "Résilier l’abonnement ?",
   "subscription.cancelDialog.descriptionWithDate": "L’abonnement reste actif jusqu’au {date}. Après cette date, les organisations associées ne pourront plus utiliser les fonctionnalités payantes. Vous pouvez reprendre l’abonnement d’ici là.",
   "subscription.cancelDialog.description": "L’abonnement reste actif jusqu’à la fin de la période payée. Ensuite, les organisations associées ne pourront plus utiliser les fonctionnalités payantes.",
+  "subscription.cancelDialog.descriptionPastDue": "Une demande d’annulation de l’abonnement sera envoyée pour la fin de la période payée. Ensuite, les organisations associées ne pourront plus utiliser les fonctionnalités payantes.",
   "credit.title": "Crédit",
   "credit.description": "Le crédit expire 12 mois après son achat. Le crédit qui expire le plus tôt est utilisé en priorité.",
   "credit.loading": "Chargement du crédit",

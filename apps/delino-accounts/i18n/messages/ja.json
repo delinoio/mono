@@ -154,6 +154,7 @@
   "subscription.cancelDialog.title": "サブスクリプションを解約しますか？",
   "subscription.cancelDialog.descriptionWithDate": "サブスクリプションは{date}まで有効です。それ以降、紐づけられた組織は有料機能を利用できなくなります。終了前であれば、サブスクリプションを再開できます。",
   "subscription.cancelDialog.description": "サブスクリプションはお支払い済みの期間が終了するまで有効です。それ以降、紐づけられた組織は有料機能を利用できなくなります。",
+  "subscription.cancelDialog.descriptionPastDue": "お支払い済みの期間の終了時にサブスクリプションを解約するリクエストを送信します。それ以降、紐づけられた組織は有料機能を利用できなくなります。",
   "credit.title": "クレジット",
   "credit.description": "クレジットは購入から12か月で失効します。有効期限が近いクレジットから先に消費されます。",
   "credit.loading": "クレジットを読み込み中",

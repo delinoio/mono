@@ -154,6 +154,7 @@
   "subscription.cancelDialog.title": "取消订阅？",
   "subscription.cancelDialog.descriptionWithDate": "订阅在 {date} 前仍然有效。到期后，关联的组织将无法使用付费功能。你可以在到期前恢复订阅。",
   "subscription.cancelDialog.description": "订阅在当前已付费周期结束前仍然有效。到期后，关联的组织将无法使用付费功能。",
+  "subscription.cancelDialog.descriptionPastDue": "此操作会发送请求，在当前已付费周期结束时取消订阅。之后，关联的组织将无法使用付费功能。",
   "credit.title": "额度",
   "credit.description": "额度在购买 12 个月后到期。用量优先从最早到期的额度中扣除。",
   "credit.loading": "正在加载额度",

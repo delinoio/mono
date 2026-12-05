@@ -154,6 +154,7 @@
   "subscription.cancelDialog.title": "Abonnement kündigen?",
   "subscription.cancelDialog.descriptionWithDate": "Das Abonnement bleibt bis zum {date} aktiv. Danach können verknüpfte Organisationen keine kostenpflichtigen Funktionen mehr nutzen. Bis dahin kannst du die Kündigung rückgängig machen.",
   "subscription.cancelDialog.description": "Das Abonnement bleibt bis zum Ende des bezahlten Zeitraums aktiv. Danach können verknüpfte Organisationen keine kostenpflichtigen Funktionen mehr nutzen.",
+  "subscription.cancelDialog.descriptionPastDue": "Damit wird eine Anfrage gesendet, das Abonnement zum Ende des bezahlten Zeitraums zu kündigen. Danach können verknüpfte Organisationen keine kostenpflichtigen Funktionen mehr nutzen.",
   "credit.title": "Guthaben",
   "credit.description": "Guthaben verfällt 12 Monate nach dem Kauf. Bei der Nutzung wird zuerst das Guthaben verbraucht, das am frühesten verfällt.",
   "credit.loading": "Guthaben wird geladen",

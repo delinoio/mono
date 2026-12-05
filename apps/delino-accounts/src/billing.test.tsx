@@ -791,6 +791,58 @@ describe("subscription", () => {
     expect(await screen.findByText(/Renews on Dec 1, 2026/)).toBeTruthy();
   });
 
+  test.each([
+    {
+      scenario: "an active subscription with a period end",
+      status: SubscriptionStatus.ACTIVE,
+      periodEnd: new Date("2026-12-01T00:00:00Z"),
+      description:
+        "It stays active until Dec 1, 2026. After that, linked organizations cannot use paid features. You can resume it before then.",
+    },
+    {
+      scenario: "an active subscription without a period end",
+      status: SubscriptionStatus.ACTIVE,
+      periodEnd: undefined,
+      description:
+        "It stays active until the end of the paid period. After that, linked organizations cannot use paid features.",
+    },
+    {
+      scenario: "a past-due subscription with a period end",
+      status: SubscriptionStatus.PAST_DUE,
+      periodEnd: new Date("2026-12-01T00:00:00Z"),
+      description:
+        "This sends a request to cancel the subscription at the end of the paid period. After that, linked organizations cannot use paid features.",
+    },
+    {
+      scenario: "a past-due subscription without a period end",
+      status: SubscriptionStatus.PAST_DUE,
+      periodEnd: undefined,
+      description:
+        "This sends a request to cancel the subscription at the end of the paid period. After that, linked organizations cannot use paid features.",
+    },
+  ])(
+    "describes the cancellation of $scenario",
+    async ({ status, periodEnd, description }) => {
+      const api = createFakeApi();
+      api.accounts.get(ACCOUNT_ID)!.subscription = {
+        status,
+        cancelAtPeriodEnd: false,
+        periodEnd,
+      };
+      await renderAccount(ADMIN, { api });
+      await click(
+        await screen.findByRole("button", { name: "Cancel subscription" }),
+      );
+      const dialog = await screen.findByRole("alertdialog");
+      expect(dialog.textContent).toContain(description);
+      // A past-due subscription lacks active standing, so only an active
+      // subscription may promise that it stays active.
+      expect(dialog.textContent?.includes("stays active")).toBe(
+        status === SubscriptionStatus.ACTIVE,
+      );
+    },
+  );
+
   test("a viewer sees the subscription without actions", async () => {
     await renderAccount(VIEWER);
     expect(await screen.findByText(/Renews on/)).toBeTruthy();

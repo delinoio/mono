@@ -156,6 +156,7 @@
   "subscription.cancelDialog.title": "Cancel the subscription?",
   "subscription.cancelDialog.descriptionWithDate": "It stays active until {date}. After that, linked organizations cannot use paid features. You can resume it before then.",
   "subscription.cancelDialog.description": "It stays active until the end of the paid period. After that, linked organizations cannot use paid features.",
+  "subscription.cancelDialog.descriptionPastDue": "This sends a request to cancel the subscription at the end of the paid period. After that, linked organizations cannot use paid features.",
   "credit.title": "Credit",
   "credit.description": "Credit expires 12 months after purchase. Usage takes the credit that expires first.",
   "credit.loading": "Loading credit",
