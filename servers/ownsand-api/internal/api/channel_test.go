@@ -2775,10 +2775,14 @@ func TestAggregateVCPUAllocationAboveInt32(t *testing.T) {
 		t.Fatalf("create with room: %v", err)
 	}
 	// A limit below the exact allocation is a capacity outcome, not an SQL
-	// integer overflow.
+	// integer overflow. The 150% limit is 3221225470 vCPUs. It sits between the
+	// capped placement total (2147483647 + 2 = 2147483649, accepted) and the
+	// exact total (4294967294 + 2 = 4294967296, rejected), so the rejection
+	// only happens when placement uses the exact 64-bit sum. A 100% limit
+	// (2147483647) would reject both totals and could not tell them apart.
 	if _, err := c.Device.UpdateDeviceLimits(ctx, connect.NewRequest(&ownsandv1.UpdateDeviceLimitsRequest{
 		OrganizationId: org.ID, DeviceId: dev.ID,
-		Limits: &ownsandv1.DeviceLimits{VcpuCount: math.MaxInt32, MemoryMib: 8192, DiskGib: 100, VcpuOvercommitPercent: 100},
+		Limits: &ownsandv1.DeviceLimits{VcpuCount: math.MaxInt32, MemoryMib: 8192, DiskGib: 100, VcpuOvercommitPercent: 150},
 	})); err != nil {
 		t.Fatal(err)
 	}
