@@ -157,7 +157,7 @@ func (d *dataPath) route(ctx context.Context) (*p2pSession, error) {
 		c.logger.DebugContext(ctx, "ownsand data path setup ended by a local credential failure", "sandbox_id", d.s.id)
 		return nil, err
 	}
-	if cerr := callerDeadlineEnded(ctx, err, c.timing.callerDeadlineSkew); cerr != nil {
+	if cerr := callerDeadlineEnded(ctx, err, c.timing.callerDeadlineSkew, d.done); cerr != nil {
 		// The caller's context ended first; it stays authoritative and
 		// starts no relay recovery.
 		return nil, cerr
@@ -240,7 +240,13 @@ func (d *dataPath) route(ctx context.Context) (*p2pSession, error) {
 // error is authoritative. Authorization and argument errors keep their own
 // handling, and so does a recovery window that ended first while the
 // context still reported no error.
-func callerDeadlineEnded(ctx context.Context, err error, skew time.Duration) error {
+//
+// closed is an optional signal that the sandbox handle closed (nil never
+// fires). When it fires during the wait while the context is still live, the
+// call returns errHandleClosed at once instead of waiting for the caller's
+// deadline, because nobody can use the result of the operation any more. A
+// context that has ended keeps priority and its own error is returned.
+func callerDeadlineEnded(ctx context.Context, err error, skew time.Duration, closed <-chan struct{}) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -275,6 +281,8 @@ func callerDeadlineEnded(ctx context.Context, err error, skew time.Duration) err
 	select {
 	case <-ctx.Done():
 	case <-timer.C:
+	case <-closed:
+		return closedHandleError(ctx)
 	}
 	if cerr := ctx.Err(); cerr != nil {
 		return cerr

@@ -27,6 +27,7 @@ import {
 } from "@delino/ownsand-protos/v1/common_pb";
 import { DataPathService } from "@delino/ownsand-protos/v1/data_path_pb";
 import {
+  type AttachExecRequest,
   type DataFrame,
   DataFrameKind,
   DataFrameSchema,
@@ -773,6 +774,8 @@ describe("peer-to-peer data path", () => {
 
   test("a late session end from a retired session keeps the replacement session", async () => {
     const peers: FakeAgentPeer[] = [];
+    // Every attach request that any fake peer received, with its peer index.
+    const attaches: { peerIndex: number; request: AttachExecRequest }[] = [];
     const { h, rtc } = p2pSetup((frame, peer) => {
       if (frame.kind === DataFrameKind.EXEC_REQUEST) {
         const request = (frame as DataFrame & { payload: { value: any } })
@@ -787,6 +790,14 @@ describe("peer-to-peer data path", () => {
         }
       }
       if (frame.kind === DataFrameKind.EXEC_ATTACH_REQUEST) {
+        attaches.push({
+          peerIndex: rtc.peers.indexOf(peer),
+          request: (
+            frame as DataFrame & {
+              payload: { value: AttachExecRequest };
+            }
+          ).payload.value,
+        });
         execEvent(peer, frame.streamId, ev.started());
         execEvent(peer, frame.streamId, ev.exited(0));
       }
@@ -795,7 +806,10 @@ describe("peer-to-peer data path", () => {
     // Consumer one starts on session one and then stops reading.
     const first = sandbox.exec({ command: ["a"] });
     const events = first[Symbol.asyncIterator]();
-    expect((await h.clock.run(events.next())).done).toBe(false);
+    const firstEvent = await h.clock.run(events.next());
+    expect(firstEvent.done).toBe(false);
+    expect(firstEvent.value).toMatchObject({ type: ExecEventType.Started });
+    const execId = (firstEvent.value as { execId: string }).execId;
     expect(peers).toHaveLength(1);
     expect(h.api.callsOf("OpenSession")).toHaveLength(1);
     // The agent ends session one while consumer one is not reading.
@@ -806,17 +820,33 @@ describe("peer-to-peer data path", () => {
     expect(h.api.callsOf("OpenSession")).toHaveLength(2);
     // Consumer one resumes and reports the end of the retired session. It
     // continues on the replacement and opens no third session.
+    const resumedStdout: string[] = [];
     await h.clock.run(
       (async () => {
         for (;;) {
           const next = await events.next();
           if (next.done) return;
+          if (next.value.type === ExecEventType.Stdout) {
+            resumedStdout.push(new TextDecoder().decode(next.value.data));
+          }
         }
       })(),
     );
     expect(h.api.callsOf("OpenSession")).toHaveLength(2);
     expect(rtc.connections).toHaveLength(2);
     expect(rtc.channels[1]!.readyState).toBe("open");
+    // The replacement peer received exactly one attach for the original exec,
+    // resuming after the one stdout byte that consumer one already saw.
+    expect(attaches).toHaveLength(1);
+    expect(attaches[0]!.peerIndex).toBe(1);
+    expect(attaches[0]!.request.execId).toBe(execId);
+    expect(attaches[0]!.request.stdoutOffset).toBe(1n);
+    expect(attaches[0]!.request.stderrOffset).toBe(0n);
+    expect(resumedStdout.join("")).toBe("a");
+    expect(await h.clock.run(first.wait())).toMatchObject({
+      kind: ExecResultKind.Exited,
+      exitCode: 0n,
+    });
     // A third operation still uses the replacement.
     await h.clock.run(sandbox.run({ command: ["c"] }));
     expect(h.api.callsOf("OpenSession")).toHaveLength(2);
@@ -4746,7 +4776,21 @@ describe("peer-to-peer data path", () => {
 
       for (const close of ["close", "delete"] as const) {
         test(`${close} releases a pending iterator after a peer write acknowledgement`, async () => {
-          const { h, rtc } = p2pSetup(hanging);
+          // Hold the acknowledgement of the first chunk so that the test
+          // controls when the SDK may read ahead from the source.
+          const firstChunk = Promise.withResolvers<void>();
+          let releaseAck: (() => void) | undefined;
+          const { h, rtc } = p2pSetup((frame, peer) => {
+            if (
+              frame.payload.case === "fileWriteChunk" &&
+              frame.payload.value.offset === 0n
+            ) {
+              releaseAck = () => hanging(frame, peer);
+              firstChunk.resolve();
+              return;
+            }
+            hanging(frame, peer);
+          });
           h.api.unary(SandboxService, "DeleteSandbox", (request) => ({
             sandbox: { sandboxId: request.sandboxId },
           }));
@@ -4773,7 +4817,14 @@ describe("peer-to-peer data path", () => {
             },
           };
           const write = sandbox.writeFile("/a", source).catch((error) => error);
+          await h.clock.run(firstChunk.promise);
+          await h.clock.settle();
+          // The first chunk is sent but not acknowledged: no read-ahead yet.
+          expect(reads).toBe(1);
+          expect(releaseAck).toBeDefined();
+          releaseAck!();
           await h.clock.run(reading.promise);
+          expect(reads).toBe(2);
           if (close === "close") {
             sandbox.close();
           } else {

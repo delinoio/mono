@@ -378,6 +378,22 @@ printf '%s\n' "$$" > "$LEADER_FILE"`, "sh"}, helperCommand()...)...)
 // firstExecExchangeTimeout bounds the first exec exchange of a test stream.
 const firstExecExchangeTimeout = 10 * time.Second
 
+// execFixtureLifetime is the request timeout of a fixture child that waits for
+// a release file. It outlasts the stream deadlines of those tests, so a child
+// that nobody released still ends within a bound, and cleanup that waits for
+// the exec returns, instead of waiting for the package timeout.
+const execFixtureLifetime = 30 * time.Second
+
+// releaseFixtureChild creates the release file that ends a fixture child and
+// reports a failed write, because a child that is not released stays alive
+// until its lifetime ends.
+func releaseFixtureChild(t *testing.T, release string) {
+	t.Helper()
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Errorf("release fixture child: %v", err)
+	}
+}
+
 // awaitStarted receives the first frame of the stream and reports an error
 // when it is not an exec started event, or when the stream context ends first.
 func (s *stream) awaitStarted() error {
@@ -428,7 +444,10 @@ func TestAwaitStartedFailsOnUnexpectedFirstEvent(t *testing.T) {
 
 func TestExecRunsIndependentlyAndAttach(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, nil)
+	// serveEnded receives one value for each Serve call that has returned on
+	// the server side.
+	serveEnded := make(chan struct{}, 4)
+	h := newHarness(t, func(c *Config) { c.serveDone = func() { serveEnded <- struct{}{} } })
 	markerPath := filepath.Join(t.TempDir(), "starts")
 	req := execReq(t, "/bin/sh", "-c", `printf 'started\n' >> "$EXEC_MARKER" || exit 1
 printf hello
@@ -455,7 +474,19 @@ printf world`)
 	if err := s.awaitStarted(); err != nil {
 		t.Fatal(err)
 	}
-	cancel() // The stream ends; the command keeps running.
+	// End the first stream the way the production client does: close the
+	// request body, then cancel the call. The command keeps running. Attach
+	// only after the server finished the first Serve call, so that the attach
+	// cannot overlap a handler that still serves the first stream.
+	if err := s.s.CloseRequest(); err != nil {
+		t.Fatalf("close first request body: %v", err)
+	}
+	cancel()
+	select {
+	case <-serveEnded:
+	case <-time.After(firstExecExchangeTimeout):
+		t.Fatal("the first Serve call did not return after the stream ended")
+	}
 
 	ctx2, cancel2 := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel2()
@@ -515,9 +546,10 @@ func TestExecKeepalive(t *testing.T) {
 	release := filepath.Join(t.TempDir(), "release")
 	// Registered after newHarness, so it runs before the harness cleanup that
 	// waits for the exec: a failing test never leaves the fixture running.
-	t.Cleanup(func() { _ = os.WriteFile(release, nil, 0o600) })
+	t.Cleanup(func() { releaseFixtureChild(t, release) })
 	req := execReq(t, "/bin/sh", "-c", `while [ ! -e "$RELEASE" ]; do sleep 0.02; done`)
 	req.Env = map[string]string{"RELEASE": release}
+	req.Timeout = durationpb.New(execFixtureLifetime)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -612,7 +644,8 @@ func TestServeOversizeFrameEndsStreamWhileExecRuns(t *testing.T) {
 	// within the deadline below.
 	req := execReq(t, "/bin/sh", "-c", `printf ready; while [ ! -e "$RELEASE" ]; do sleep 0.02; done; printf done`)
 	req.Env = map[string]string{"RELEASE": release}
-	t.Cleanup(func() { _ = os.WriteFile(release, nil, 0o600) })
+	req.Timeout = durationpb.New(execFixtureLifetime)
+	t.Cleanup(func() { releaseFixtureChild(t, release) })
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

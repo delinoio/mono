@@ -331,7 +331,7 @@
   "device.details.lastSeen": "Última atividade",
   "device.details.capacity": "Capacidade do host",
   "device.capacityValue": "{cpus} CPUs · {memory} de memória · {disk} de espaço livre em disco",
-  "device.details.guests": "Convidados",
+  "device.details.guests": "Sistemas operacionais convidados compatíveis",
   "device.details.allocated": "Alocado",
   "device.limits.title": "Limites",
   "device.limits.description": "Os sandboxes deste dispositivo compartilham estes limites. A sobrealocação de vCPUs permite que o agendador aloque mais vCPUs do que o limite. A memória e o disco nunca são sobrealocados.",
@@ -479,7 +479,7 @@
   "agentPolicy.pinnedVersion": "Versão fixada",
   "agentPolicy.lastChanged": "Última alteração: {time}",
   "agentPolicy.save": "Salvar política",
-  "agentPolicy.adminsOnly": "Somente administradores podem alterar a política.",
+  "agentPolicy.adminsOnly": "Somente um proprietário ou administrador pode alterar a política.",
   "ownership.title": "Transferir propriedade",
   "ownership.description": "O novo proprietário recebe todas as permissões. Você passa a ter a função de administrador.",
   "ownership.newOwner": "Novo proprietário",
@@ -531,6 +531,7 @@
   "invitation.joinDescription": "Você entra na organização com a conta em que fez login. O convite só pode ser usado uma vez.",
   "invitation.accept": "Aceitar convite",
   "invitation.notNow": "Agora não",
+  "invitation.reopenLink": "Seu navegador também bloqueia a cópia temporária deste convite. Permita o armazenamento local e abra novamente o link de convite original.",
   "callback.signingIn": "Fazendo login",
   "organizations.createDialog.nameTooLong": "Digite um nome de até {max} bytes."
 }

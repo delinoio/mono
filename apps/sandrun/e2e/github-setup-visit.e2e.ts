@@ -203,4 +203,71 @@ describe("GitHub setup visit", () => {
       ).toBe(1);
     });
   }
+  for (const outcome of ["fresh list", "failed refresh"] as const) {
+    test(`links only after the visit's own list loads with ${outcome}`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      const list = () =>
+        browser.evaluate(() => window.githubSetupVisit.listCalls);
+      const links = () =>
+        browser.evaluate(() => window.githubSetupVisit.linkCalls);
+      await app.open("/");
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      await expect(screen.getByRole("heading", "Organizations")).toBeVisible();
+      await app.open("/github-setup-visit-fixture.html");
+      await expect(screen.getByRole("button", "Connect GitHub")).toBeVisible();
+
+      // The cached list shows only Acme Robotics as eligible. The list that the
+      // setup visit requests shows only Globex, the organization that started
+      // setup. The shared cache stays fresh, so the visit must refresh it.
+      await browser.evaluate(async (acme) => {
+        window.history.pushState(null, "", "/");
+        window.dispatchEvent(new PopStateEvent("popstate"));
+        window.githubSetupVisit.showOnlyOrganizations([acme]);
+        await window.githubSetupVisit.refreshOrganizations();
+        return null;
+      }, MOCK_IDS.acme);
+      await expect(screen.getByRole("heading", "Organizations")).toBeVisible();
+      const callsBeforeVisit = await list();
+      await browser.evaluate(async (globex) => {
+        window.githubSetupVisit.showOnlyOrganizations([globex]);
+        window.githubSetupVisit.holdOrganizationList();
+        await window.githubSetupVisit.openIssuedCallback();
+        return null;
+      }, MOCK_IDS.globex);
+      // React strict mode can start the request twice, so require at least one.
+      await expect.poll(list).toBeGreaterThan(callsBeforeVisit);
+      await expect(
+        screen.getByRole("status", "Loading your organizations"),
+      ).toBeVisible();
+      await expect(
+        screen.getByText("Only an owner or admin", { exact: false }),
+      ).toBeHidden();
+      expect(await links()).toBe(0);
+      await app.screenshot(
+        `github-setup-fresh-list-held-${outcome.replace(" ", "-")}`,
+      );
+
+      await browser.evaluate((fail) => {
+        window.githubSetupVisit.release(false);
+        window.githubSetupVisit.releaseOrganizationList(fail);
+        return null;
+      }, outcome === "failed refresh");
+      if (outcome === "failed refresh") {
+        await expect(
+          screen.getByText("The last refresh failed", { exact: false }),
+        ).toBeVisible();
+        expect(await links()).toBe(0);
+        await app.screenshot("github-setup-fresh-list-failed");
+        await screen.getByRole("button", "Try again").tap();
+      }
+      await expect(browser).toHaveURL(`/orgs/${MOCK_IDS.globex}/integrations`);
+      await expect(
+        screen.getByText("github-org-51000001", { exact: false }),
+      ).toBeVisible();
+      expect(await links()).toBe(1);
+    });
+  }
 });

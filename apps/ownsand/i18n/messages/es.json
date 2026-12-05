@@ -331,7 +331,7 @@
   "device.details.lastSeen": "Última conexión",
   "device.details.capacity": "Capacidad del host",
   "device.capacityValue": "{cpus} CPU · {memory} de memoria · {disk} de espacio libre en disco",
-  "device.details.guests": "Invitados",
+  "device.details.guests": "Sistemas operativos invitados compatibles",
   "device.details.allocated": "Asignado",
   "device.limits.title": "Límites",
   "device.limits.description": "Los sandboxes de este dispositivo comparten estos límites. La sobreasignación de vCPU permite al planificador asignar más vCPU de las que marca el límite. La memoria y el disco nunca se sobreasignan.",
@@ -479,7 +479,7 @@
   "agentPolicy.pinnedVersion": "Versión fijada",
   "agentPolicy.lastChanged": "Último cambio: {time}",
   "agentPolicy.save": "Guardar política",
-  "agentPolicy.adminsOnly": "Solo los administradores pueden cambiar la política.",
+  "agentPolicy.adminsOnly": "Solo un propietario o un administrador puede cambiar la política.",
   "ownership.title": "Transferir la propiedad",
   "ownership.description": "El nuevo propietario recibe todos los permisos. Tu rol cambia a administrador.",
   "ownership.newOwner": "Nuevo propietario",
@@ -531,6 +531,7 @@
   "invitation.joinDescription": "Te unirás con la cuenta con la que hayas iniciado sesión. La invitación solo se puede usar una vez.",
   "invitation.accept": "Aceptar invitación",
   "invitation.notNow": "Ahora no",
+  "invitation.reopenLink": "Tu navegador también bloquea la copia temporal de esta invitación. Permite el almacenamiento local y abre de nuevo el enlace de invitación original.",
   "callback.signingIn": "Iniciando sesión",
   "organizations.createDialog.nameTooLong": "Introduce un nombre de como máximo {max} bytes."
 }

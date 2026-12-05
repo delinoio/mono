@@ -1,0 +1,412 @@
+# sandrun-api
+
+## 0.1.0
+
+### Minor Changes
+
+- b5de67b: Add the optional `DIRECT_DATABASE_URL` setting. When it is set, startup migrations and the dedicated connections for organization deletion, GitHub surplus checks and GitHub unlink retirement connect to it, and `DATABASE_URL` can point to a transaction pooler such as PgBouncer. The `ownsand-rollback` command reads it too. Startup rejects a PlanetScale PgBouncer endpoint in `DIRECT_DATABASE_URL`, and in `DATABASE_URL` only when `DIRECT_DATABASE_URL` is unset. Without `DIRECT_DATABASE_URL`, the server uses `DATABASE_URL` for everything, as before. The deployment rollback guard also compares `DIRECT_DATABASE_URL` between the SandRun containers.
+- 3f4a823: Send each log record at error level or above to GlitchTip as an error report when `SENTRY_DSN` is set. An empty `SENTRY_DSN` keeps error reports off. `SENTRY_ENVIRONMENT` and `SENTRY_RELEASE` name the environment and release of the reports, and `server_started` records `error_reports`.
+
+### Patch Changes
+
+- b511ced: Abort stalled initial database pool connections when the database closes, so shutdown and `ownsand-rollback` return promptly.
+- e1cbf9e: Exit successfully when a stop cancels automatic database migration after the migration transaction was already rolled back. The service no longer reports this shutdown as a startup failure.
+- e8dcde6: Decide from the locked installation state whether a GitHub `workflow_job` delivery is admitted. A queued job that arrives while a verified unsuspend commits now creates its request instead of being ignored.
+- a002ae8: Apply the create recovery RPC budget to each OwnSand sandbox list page so a long listing no longer fails on one shared deadline.
+- 38f8b28: Bind OwnSand key replacement to the link selected when the form opens. If the link changes, ask the admin to reopen the form.
+- 293ff22: Bind OwnSand unlink confirmation to the selected link. Deploy the API before the console.
+- 31a0968: Label the image as supporting Cursor start reservations and reject a VPS rollback to an image without that label before it starts, so a lease handoff cannot start a second program for the same claim.
+- 637c484: Bound the output drain after the Claude Code orchestrator exits so inherited output pipes cannot block watcher shutdown or restart.
+- aa9cb3d: Bound terminal Claude runner startup updates so a blocked request row cannot hold up lease shutdown indefinitely.
+- 4df04a8: Bound the handling of a Devin watch event by the scheduled watch rotation. A slow admission no longer delays the next list, and the next list or the queued-claim reconciliation resolves the canceled admission.
+- 6e4a9a0: Bound the release of the startup migration advisory lock to 10 seconds, so a stalled database connection no longer blocks startup shutdown. A failed release discards the connection, which frees the lock.
+- 14d061c: Stop claim release when the dispatcher loses its lease. Keep expired requests and retry unsettled claims on the lease holder.
+- c25e81d: Limit each SandRun API instance to four concurrent organization deletion sessions. If all sessions are in use, owners can retry later.
+- 7828eb0: End each OwnSand sandbox status read of an active runner after 15 seconds. An unresponsive OwnSand no longer blocks the driver from reloading its runner or processing a deletion while it holds the lease.
+- ecc1ff8: Cancel a pending OwnSand status lookup at the runner startup deadline so SandRun can fail the runner, clean up the sandbox and retry the request.
+- 249b270: Apply the sandbox deletion timeout when deleting a runner profile, removing an OwnSand link, or deleting an organization. A timed-out deletion keeps its runner, teardown target, and OwnSand credential available for retry.
+- 0c671b2: Ignore vendor retry delays that exceed the supported duration range in JSON requests and event-stream handshakes.
+- f4c84c8: End an organization's dispatch pass when a template lookup reaches its timeout, so stalled templates delay the next organization by at most one budget.
+- be6e43e: Bound the surplus-check acknowledgment statement so a locked row no longer stalls the check pass.
+- c105270: Limit each Cursor and Devin watch event to 1 MiB of data and reconnect if an event exceeds the limit.
+- bf36834: Build Go binaries with Go 1.26.11 to include the latest Go 1.26 standard library security fixes.
+- aa1826a: Cancel the lease components before the `lease_lost` log record, so a blocked log sink cannot keep them running after the lease is lost.
+- c48a2fa: Cap open dev session file writes at 64 per sandbox on each SandRun API instance.
+- 20338cb: Check the exact worker binding before retrying an unconfirmed agent claim release, so a retry cannot release a later assignment of the same vendor entry.
+- 7158b99: Check the GitHub Actions runner launcher and listener before reusing a cached installation. Reinstall when either path is a directory or either Unix file lacks execute permission.
+- 69b023d: Treat a failing `claude --version` as an unusable Claude Code in the guest install script, even when it prints a supported version.
+- b7f2444: Report failed Cursor installer downloads on Linux and macOS before running the installer.
+- 27419a1: Check STARTING agent session requests on every poll interval while a vendor release of an ended claim is slow. The claim poller now runs the release of ended claims next to the startup check.
+- 4d8a64a: Clear the deletion intent of a cancelled organization deletion through its own session, so a busy connection pool no longer leaves the intent in place.
+- 7551ed8: Confirm the outcome of the final organization deletion transaction on a new session when its COMMIT reply is lost. A committed deletion now runs the after-commit steps and returns success, and an unconfirmed outcome no longer runs the abort steps.
+- c29c655: Show the billing banner of blocked and suspended organizations to every member, the linked billing account, balance and this month's usage to owners and admins, and let the owner link and unlink a billing account from the organization settings. The OwnSand CLI shows billing, the SDK stops retrying billing errors, and the sandrun API ships with them.
+- 5c36b85: Continue checking Cursor workers in the same poll when an earlier status batch fails.
+- 8c64943: Count an alternate OwnSand client template lookup in `sandrun_ownsand_calls_total` as one `ListTemplates` call with its result code.
+- 2542420: Stop a waiting GitHub runner that registered under the former profile label from covering queued jobs after a profile rename, so the dispatcher starts a runner with the current label even while the removal of the old runner is pending or refused.
+- 112865f: Count each OwnSand device listing page in the SandRun RPC metrics.
+- 4135758: Store the newest observed Cursor demand marker when a newer observation of a queued request ID arrives before its admission.
+- 1a387f0: Recover pending Cursor runner starts after a lease handoff. Confirm sandbox retirement before retrying a claim whose original exec is unavailable.
+- b401f0d: Keep Cursor pending-request relists on schedule while a claim is in progress.
+- 9d97f3c: Decode vendor event stream lines as WHATWG UTF-8, so event names, IDs and data are always valid UTF-8, and count the decoded bytes against the event payload limit.
+- 231c953: Keep the sandbox and the job of a GitHub runner whose registration GitHub refuses to remove during a start retry because the runner took a job. The retry no longer fails the start, deletes the sandbox or sends a second runner program, and the delayed `in_progress` and `completed` events settle the existing runner. Cleanup after a failed start keeps the sandbox of a busy runner until the registration disappears or the give-up time passes.
+- 7d37098: Defer a GitHub runner start retry quietly when a webhook already bound the runner to its job, instead of logging a start failure.
+- ec4b62e: Create a sandbox for a missing runner profile template only when OwnSand confirms the absence. A not_found that OwnSand did not send now defers the request to a later pass.
+- a3bf2c4: Wait for the sandbox poll interval or a runner wake when a write to enter PREPARING or WARM fails.
+- 6b265c5: Wait for the sandbox poll interval between runner retries when OwnSand creates a sandbox but SandRun cannot store its ID.
+- e2c2c74: Wait one poll interval before retrying after a rejected start-timeout write.
+- bb77df7: Delete the sandbox of a runner whose bound request retention already purged when OwnSand unlink, organization deletion or another runner deletion runs. Teardown no longer mistakes the missing request for a missing runner and skips the sandbox.
+- 0ce1d50: Deploy `sandrun-api` to the shared VPS at `https://sandrun.api.delino.io`. The Caddy route proxies HTTP/2 without TLS (h2c) to the container. A deployment run that also deploys `ownsand-api` deploys it before `sandrun-api`, because `sandrun-api` calls the OwnSand API.
+- 572d822: Name the deleted runner profile and the removed OwnSand link in the Devin operator message of a session that SandRun gave up. Before this change, both cases showed the generic stop message.
+- 52f6c0f: Keep processing the queue while the claim poller releases expired requests' vendor claims.
+- 3d359a1: Preserve queued GitHub Actions capacity during surplus runner cleanup and reconcile interrupted registration removals.
+- 1718b95: End a queue watch with OK when its rotation deadline fires during the initial membership lookup.
+- 952f1a1: Finish deleting a runner when OwnSand rejects its API key. Keep the runner's end reason and let OwnSand expire the sandbox at its idle TTL.
+- 8e90c61: End a request with the profile-deleted reason when its runner fails to start after the runner profile was deleted, instead of requeueing it without a profile.
+- e26723e: Evict the cached OwnSand client after an unlink or organization deletion whose final COMMIT reply was lost, while a rollback or a newer link keeps its client.
+- bfe652d: Stop counting a GitHub runner whose removal GitHub refused as spare capacity during a surplus check. A refusal no longer causes removal of the last idle runner that the warm reserve or queued requests need.
+- 35a54e5: Stop dispatch from counting an idle GitHub runner as capacity after GitHub removed its registration during unlink and the retirement commit failed.
+- 2e254bd: Expire bound Claude Code work orders before guest preparation when they reach their spawn deadline. SandRun clears the expired work order and cleans up the sandbox.
+- 39e96e1: Expire queued dev sessions and agent sessions at their deadline before reserving a cold runner.
+- c01eea0: Release idle dev-session upload handles after 20 minutes without waiting for another write request.
+- 69ddfb2: End a queued request with `EXPIRED` and `MAX_QUEUE_WAIT` when GitHub reports that its job started at or after the queue deadline, even if the `in_progress` event is processed before the expiry sweep. The runner that serves the job still changes to `BUSY` and is cleaned up as usual. A job that started before the deadline is unchanged.
+- 3c1d331: Return an error when a database read fails partway through loading dev sessions. Roll back member removal if it cannot read the member's open sessions. After a successful removal, log cleanup read errors and still delete the sandboxes already found.
+- 8f4f515: Fail SandRun agent runner preparation when an OwnSand step times out, even if the command exits with code zero.
+- e8a5b34: Fail GitHub Actions runner preparation when OwnSand reports a timeout, even if the installer exits with code zero.
+- 40cd0a1: Find an open request of a pushed vendor demand among all its claims, so that a backwards clock step cannot admit a second open request for the same OpenAI Codex session.
+- f3057a6: Report the correct SandRun organization ownership when GitHub installation link requests contend.
+- 68a56a9: Recover pending Cursor and Devin claims after a restart. Prevent claim renewal during organization deletion.
+- 861113d: Flush the OTLP log export in parallel with the metrics export at shutdown. A metrics collector that does not answer no longer uses up the shutdown deadline before the queued log records are sent.
+- fec3df1: Forward a Windows guest path that starts with `\??\` (a root local device path such as `\??\C:\docs\readme.txt`) to OwnSand unchanged for dev session file reads and writes. Before, SandRun joined it to the workspace directory.
+- 0fb43d6: Keep the current SandRun API route when unfinished OwnSand removals make a rollback to a pre-lease image unsafe.
+- 3a742d0: Reject a SandRun rollback to an image that cannot recover a pending Cursor program start or a retained GitHub surplus claim, before the target starts.
+- 83fe9c4: Keep the queue watch admission slot until the response, including its final status, has finished. A replacement watch is rejected with `resource_exhausted` while an earlier response is still ending, and is admitted afterwards.
+- e8dcde6: Stop storing the account login from the payload of installation actions other than a verified suspension action. A redelivered old `created` or `new_permissions_accepted` payload no longer overwrites the login after an organization rename.
+- 5a85bdd: Ignore a repeated GitHub `in_progress` delivery for a running request before it looks up or locks the bound runner, so it cannot wait on a runner that teardown holds.
+- fb8c4f6: Ship `THIRD-PARTY-LICENSES.txt`, the license files of every third-party Go module that the server binary links, in `/usr/share/licenses/<service>/` of the container image. The image build fails when a linked module has no license file.
+- 17fd29b: Wait for program followers before a runner driver returns. Reconciler shutdown and the lease release now wait until each follower leaves AttachExec.
+- 79cac70: Keep the former GitHub label reserved when a runner start retry cannot confirm its earlier registration attempt and the profile label changed. The start fails instead of releasing the label.
+- a9c6b37: Fail organization deletion with a retryable error when a late GitHub registration leaves runner cleanup pending, so the registration removal can still be retried.
+- 653cca2: Send queue watch keepalives on their own timer so a slow database read no longer delays them.
+- 60f3121: Keep a reserved Cursor or Devin program start pending when the initial exec reports a start without a guest start time. The pending follower promotes the same exec ID after a timestamped start, and no second program starts.
+- 5b5e7d1: Keep a deleting runner pending when a create replay succeeds without a sandbox ID, so the original sandbox is deleted by a later attempt.
+- 17873a8: Keep sandbox cleanup pending and the OwnSand key valid when an intermediary answers with a plain HTTP 401; only an OwnSand wire rejection ends cleanup through the sandbox idle TTL.
+- 9c73cdb: Delete audit events and ended requests and runners at a cutoff of 2160 and 720 elapsed hours. The cutoff no longer shifts by an hour when the database session time zone has a daylight-saving transition.
+- 0c7105e: Return an error from OwnSand unlink and runner profile deletion when ending a deleted runner fails, so the link or profile stays and a retry finishes the runner. A runner that is already being deleted keeps its original end reason.
+- 4c0b4af: Keep a GitHub label reserved while a failed runner's registration is unresolved, so another profile cannot claim the label until GitHub confirms the deletion or no JIT attempt exists.
+- 16b9915: Keep a warm runner available for the next queued request when cancellation wins the race to bind it.
+- 76d0bb2: Keep an idle GitHub runner during a warm reclaim when queued jobs of its own pool now need it.
+- cc08485: Keep the agent watcher sync running while one watcher drains, so unrelated Cursor and Devin watchers start and update on the ordinary cadence.
+- 9f99d23: Discard Go SDK relay grants returned after the authorization window expires.
+- d68a296: Keep Claude Code spawn hooks within the orchestrator shutdown budget.
+- dcee0ad: Lock the sponsor request before the runner when SandRun records a definitive no-device result for an unbound sponsored runner. This removes the deadlock with the deactivation of a GitHub installation.
+- 75e788a: Log `ownsand_link_removal_claim_lost` when an OwnSand link removal claim loses its link to a deletion or replacement, not only when the claim expires.
+- 908cab4: Log every migration that a run committed, even when Goose fails to read the final schema version. The run still returns the original error.
+- b7d5ef8: Log `server_shutdown_completed` only after the public and metrics listeners both end without an error. A metrics listener failure or a failed drain no longer produces the completion record.
+- 893ec53: Make the migration startup time zone consistently UTC for any casing of the configured time zone option.
+- 8288a99: Trim ASCII whitespace around OTLP log endpoints and use the generic endpoint when the log override contains only ASCII whitespace.
+- 71d7b18: Order an agent claim renewal with the end of its request in the database. A cancellation on another replica can no longer leave a vendor claim active while the stored claim is released.
+- fc69382: Reject a finished OwnSand write when the reported file size differs from the requested total. The SDK returns a data path error on either transport without retrying.
+- a06afaf: The OwnSand Go SDK bounds sandbox state lookups during relay recovery for `Exec` and `AttachExec`. If the recovery window expires, the SDK cancels the lookup and returns the last relay failure in a data path error. An earlier caller cancellation takes precedence.
+- 73c0d04: The Go OwnSand SDK sends the relay requests of each grant to the `relay_origin` that `AuthorizeRelay` returns, or to the API origin when the field is empty. It rejects a relay origin with another scheme than the API origin, a path, a query, a fragment or user information.
+- 46ca9cf: Record OwnSand credential timestamps in link write order so concurrent key updates cannot move the timestamp backwards.
+- 43860a8: Update the OwnSand Go SDK file read path used by SandRun. On local request validation failure, `ReadFileFrom` returns the requested nonnegative offset with the validation error. It sends no request and calls no writer.
+- 9c1228f: Reject successful relay authorization responses with an empty grant ID in the Go and TypeScript SDKs.
+- 17323be: Wait one poll interval after a rejected runner startup failure write, and bound each status read of a creating runner by its per-call limit instead of the whole remaining startup time.
+- 7d61134: Mark a runner `BUSY` as soon as its agent session is confirmed, without waiting for the lookups of later requests in the same agent integration. A stalled or failed later lookup no longer delays the earlier transition.
+- 617c967: Refuse an organization deletion for a pending vendor claim before the work layer deletes any runner sandbox.
+- bd287e5: Preserve Cursor and Devin claims while SandRun confirms whether the admission transaction committed.
+- fd5a3c2: Return the caller's cancellation or deadline error when it interrupts reading a successful GitHub API response body. The partial response is discarded, and other invalid bodies keep the generic error.
+- e567f9d: Prevent a delayed link request from saving an active GitHub installation after GitHub suspends or removes it.
+- abd7f27: Keep idle GitHub runners when the profile read for surplus cleanup fails after a job completes.
+- f4dca9d: Preserve cached Logto signing keys when the issuer sends a key set with missing or null keys.
+- cc655fc: Return `canceled` or `deadline_exceeded` when the caller's request ends while it waits for a Logto signing key, instead of `unauthenticated`. Invalid tokens still return `unauthenticated`.
+- f9c84c4: Preserve permanent public and metrics listener errors during shutdown so SandRun reports the cause and exits with a failure status.
+- 8788a78: Read agent credentials inside the admission recovery transaction so recovery completes with a one-connection database pool.
+- ffb9f49: Read agent integration settings and credential state from one database snapshot in Get and List responses.
+- f2a75a4: Read the agent credential of a cross-integration renewal inside the admission transaction so the vendor claim completes with a one-connection database pool.
+- 2ba99d1: Read the request rows and their GitHub job details of ListRequests and GetRequest in one snapshot, so a retention delete between the two reads no longer returns a GitHub request without its job.
+- 9d11a8e: Recheck the caller's membership under a row lock when a runner profile is created, updated or deleted. A member who was removed or demoted at the same time can no longer write a profile. Each update retry uses the current membership.
+- 9d11a8e: Recheck the caller's membership under a row lock when an invitation is revoked. A member who was removed or demoted at the same time can no longer revoke an invitation.
+- 8688a4b: Recheck invitation expiry after the row-lock wait when a membership change revokes the creator's pending invitations, so an invitation that expired during the wait is no longer revoked or audited.
+- a277402: Reconcile queued Devin claims after a watch disconnect. Cancel a request when Devin confirms that its claim is gone, and check current ownership before dispatch.
+- 50cc2a7: Hand a pending agent admission to recovery when PostgreSQL no longer retains its transaction status. Before, the poller kept the local entry for the whole lease and deferred recovery of the durable pending row.
+- c06a9c3: Return the created organization when the COMMIT reply of `CreateOrganization` is lost after PostgreSQL committed, and report a retryable failure when the lookup proves that nothing was created, so a client retry no longer creates a duplicate organization.
+- a31d9d7: Reject explicit CORS origin lists that contain no origins before OwnSand API or SandRun API starts listening.
+- 5b72882: Reject empty vendor responses when the operation requires JSON. Retry Devin claim release after an empty queue-entry lookup and continue checking other sessions for startup.
+- ac009ce: Reject Logto endpoints and OwnSand, public and GitHub origins that have no hostname during startup.
+- d51b37b: Reject configured browser origins with forbidden hostname characters during API startup.
+- 457f44d: Reject invalid Claude Code spawn identities before reading the work order file.
+- 62dc748: Reject malformed Codex webhook secrets when creating an integration or rotating its credentials. Keep the previous secret when rotation fails.
+- ea693d2: Stop startup when an `OTEL_RESOURCE_ATTRIBUTES` value contains invalid percent encoding. The startup error names the variable and omits its contents.
+- 6abb292: Return the caller's context error, and do not advance progress, when a write acknowledgement arrives after the caller's context ended.
+- 5dba95a: Reject a Linux dev session workspace path with a parent component over 255 UTF-8 bytes when a runner profile is created or updated. Preparing such a workspace failed with a file name error after dispatch. Windows paths and the final component limit do not change.
+- a3631db: Reject a macOS dev session workspace path with a parent component over 255 UTF-16 code units when a runner profile is created or updated. Preparing such a workspace failed with a file name error after dispatch. Linux and Windows paths and the final component limit do not change.
+- f947944: Reject malformed dotted-decimal IPv4 hosts in listen settings at startup. The error names the setting and quotes the host.
+- f4b7187: Reject a `pool_health_check_period` of zero or less in the database URL at startup with a clear error. Before, the pool panicked in a background goroutine.
+- 149a744: Reject Unicode whitespace in decoded hostnames in `CORS_ORIGINS` and in Accounts API's `WEB_ORIGIN`. Correct affected settings before upgrading. Use Punycode for internationalized hostnames.
+- 13191c1: Reject Logto JWKS responses larger than 1 MiB instead of truncating them, so an oversized response keeps the cached keys and starts the refresh cooldown.
+- c719ad6: Reject configured browser origins with a percent sign in the decoded hostname at startup.
+- c84a34c: Label the image with `io.delino.sandrun.renewal-recovery=durable-v1` and add the `ownsand-rollback pending-renewal-recovery` probe, so the VPS rollback rejects a target without durable vendor renewal recovery while a persisted renewal marker exists.
+- b6120ba: Reject surplus Base64 padding in `SANDRUN_SECRET_KEYS` at startup.
+- 17d9414: Reject whitespace in the hostname of `GITHUB_WEB_ORIGIN`, `GITHUB_API_ORIGIN` and `OWNSAND_API_ORIGIN` at startup, as `PUBLIC_ORIGIN` already did. Before, a value such as `https://github%C2%A0.example.test` was accepted.
+- be1ecc0: Reject Windows base-image runner profiles on create and update. OwnSand requires no networking for Windows guests, and SandRun requires outbound access. Select a Linux or macOS guest and its matching source.
+- 853408b: Reject a runner profile whose OwnSand template has a Windows guest OS when the organization has an ACTIVE OwnSand link. OwnSand creates Windows guests only with NONE networking, so SandRun could never provision a runner for these profiles.
+- 91500b2: Reject a Windows dev session workspace path that points to a file. Preserve the file and use the existing runner start-failure path.
+- b01ef55: Release vendor claims for each OwnSand unlink after its cancellation transaction commits, even when another unlink is in progress.
+- e9fa715: Treat a Devin request that ended `COMPLETED` without a recorded start as served work. Release now waits for the session status or the release grace and sends no unused-session operator message.
+- ccf17c4: Rename the tide project to SandRun. The server, console, CLI, SDKs and Connect RPC package (`delino.sandrun.v1`) use the `sandrun` name, the `SANDRUN_` environment variable prefix, the `sandrun_` API key prefix and the `sandrun.delino.io` and `sandrun.api.delino.io` origins.
+- 4c0575d: Replay announced events after the list cursor in the Cursor and Devin test fakes.
+- eb1bc6b: Let the final chunk of a finished dev session file write replay its retained result while the sandbox has the maximum number of open writes. A new write at the limit is still rejected.
+- 5521bc9: Return `deadline_exceeded` or `canceled` when the caller's own deadline or cancellation ends the OwnSand template lookup in `CreateRunnerProfile` and `UpdateRunnerProfile`. A provider deadline while the request is still live keeps returning `unavailable`.
+- 9a89cff: Report Devin installer download failures on Linux and macOS and run the installer only after the download succeeds.
+- b48cc37: Report a metrics listener bind failure even when startup is canceled at the same time.
+- 7d1a610: Name the terminating signal in the error of a runner guest step that a signal ended without an exit code.
+- ebd835b: Report missing Windows runner executables as runner failures. Preserve exit codes and log output from runner programs that start.
+- 5b70223: Cancel a queued request only when its start-attempt count still matches the count that the user confirmed. A stale confirmation of an earlier attempt no longer cancels a request that returned to the queue.
+- f0ae732: Retire a runner sandbox only on an OwnSand wire not_found. A not_found that an intermediary such as a gateway returned no longer ends the runner or clears its sandbox cleanup, and the driver retries it.
+- 9fe8c7a: Delay a GitHub surplus check through the connection pool when its claim session closes, so a timed-out check no longer stays first in line and starves healthy due checks.
+- 1c7a133: Reserve the exec ID of a GitHub runner program before it starts. A successor can follow the original exec after the first holder stops, even when the `in_progress` webhook already moved the runner to `BUSY`, and the program starts once.
+- 0e70f0a: End the warm-fill rejection streak when OwnSand reports no capacity, so alternating rejections and no-capacity replies no longer stop warm fill.
+- f9b83e9: Resolve the POSIX guest user's home from the account database when HOME is unset or empty. An explicit HOME stays authoritative.
+- 46e827f: Resume the sandbox deletion of a bound runner that an earlier runner-profile deletion attempt moved to DELETING, so a retry after a nonterminal OwnSand response targets the same sandbox.
+- 3ee59ab: Resume dev session uploads after an administrator replaces the linked OwnSand API key.
+- e5891c7: Keep expired requests while their vendor claims are held so SandRun can retry release.
+- 88dd0ab: Keep Cursor and Devin credentials available while a vendor claim is pending. Any replica can refuse integration or organization deletion until the admission settles or the original lease holder confirms release.
+- b2ebb2c: Retire a pending program start when OwnSand confirms that its sandbox ended during a billing block, so the request is retried instead of staying in STARTING.
+- 5ee6a61: Retire idle runners as SandRun removes their GitHub registrations so dispatch can replace lost capacity if unlink fails.
+- c096a33: Clean up starting runners when retention has removed their bound requests. Preserve sandbox IDs returned by in-flight creates so cleanup can delete the correct sandbox.
+- ee1ed92: Retry Claude Code hook socket accept errors so the integration can answer spawn requests after the socket recovers.
+- 71ee448: Keep sandbox cleanup pending when OwnSand rejects an OwnSand key that an admin replaced during the call, so the next attempt deletes the sandbox with the replacement key. A rejection of the current key still ends cleanup through the sandbox idle TTL.
+- a5d893c: Keep a Devin claim held when the operator message of a given-up session fails with a 429 or 5xx answer, so a later claim poll retries the message before the release. The retry ends after the release grace.
+- f048170: Keep a Devin claim held and retry the release when the release call ends in a redirect that no client can resolve.
+- 7a99750: Offer a Cursor pending request again during continued admission queue overflow when its earlier admission failed with a retryable error, instead of bypassing it until the overflow ends.
+- f7cff89: Keep GitHub runner registration cleanup pending when the body of a 403 answer cannot be read to the end. The sandbox stays available and the removal is retried, because the answer may be a secondary rate limit.
+- 67c7e63: Retry GitHub runner registration cleanup when GitHub returns a rate-limited HTTP 403.
+- a58756d: Retry old-label GitHub runner cleanup after a queued job, including after worker restart.
+- f0e1420: Keep the current GitHub runner reserve available when removing an old-label runner fails. Retry the same surplus check without waiting for another webhook.
+- 610e0be: Keep following an established runner exec when an intermediary's HTTP 404 outlasts the OwnSand SDK recovery window. Only a `not_found` answer from OwnSand ends the follower, so the saved exec ID is attached again and its exit is recorded without starting a replacement program.
+- 8b875c4: Retry saving the original runner exec ID after a database error. This avoids launching a second GitHub runner and allows SandRun to follow the original program through sandbox cleanup.
+- 675448e: Return a route assembly error from startup when an extension mounts a reserved or conflicting route, such as `GET /healthz`. Before, the server panicked while it built the HTTP handler.
+- 9b510e1: Return the stored `create_time` from CreateOrganization so it matches Get, List and UpdateOrganizationSettings at the database's microsecond precision.
+- 4e6d7ad: Return `unavailable` when the GitHub label cleanup budget expires while a runner profile create or rename caller is still waiting. Caller cancellation and deadlines keep their own codes.
+- c244b76: Sample the request and runner gauges independently, each with its own query deadline. A pending query for one gauge no longer delays the other gauge, which keeps updating on the normal cadence.
+- 5f7de2d: Add an organization-scoped OwnSand lookup for a committed sandbox. SandRun uses it to clean up a sandbox whose create response was lost before billing became restricted.
+- c0a8ca5: Return the Codex session-failure webhook response after the database commit while the runner reconciler handles sandbox cleanup.
+- 171ae83: Continue active request lists in queue order when earlier requests end between page reads.
+- eec55ff: Keep the runner group unchanged when a GitHub installation is suspended, deleted, or unlinked during an update.
+- a3cfd1a: Accept concrete Protobuf field mask paths for agent integration settings and credentials. Keep the legacy aliases working.
+- 7f88e17: Send one Devin operator message when SandRun retries a failed claim release. SandRun stores the confirmed message on the claim, so a retry does not send it again.
+- aa82ad9: Exit cleanly when a shutdown signal cancels the initial database connection or automatic migrations. Keep reporting independent database failures.
+- bb23b19: Cancel queued requests with the integration removal reason when an administrator removes the OwnSand link, including requests whose runner is still being created. Release their vendor claims after the unlink commits.
+- 4f2433d: Exit successfully when a termination signal cancels startup before SandRun begins serving. Close any listeners that already bound and skip lease worker startup when cancellation occurs before the workers start.
+- 1b6c0a1: Store configured CORS origins in the form browsers send. Reject invalid origins at startup.
+- f267659: Reject invitations that expire while acceptance waits for a database lock. Use the time of the expiry check for the membership join and invitation acceptance timestamps.
+- 24d3573: Expire Claude Code work orders that reach their deadline during runner preparation. Delete the prepared sandbox and skip the runner launch.
+- 2913c71: Finish retiring deregistered GitHub runners after a lease handover, even when the profile returns to the previous label.
+- b64c15e: Expire queued dev and agent sessions that reach their queue deadline before a runner starts. Keep idle warm runners available, delete unused cold sandboxes, and release vendor claims after expiry.
+- 6d31c90: Evict the cached OwnSand client after an organization deletion commits. Lookups that overlap eviction cannot restore the cached client.
+- 581f2fe: Report exact allocated vCPU counts in `GetCapacity` when OwnSand provides them, including counts above the legacy 32-bit limit.
+- ccf17c4: Log a fixed diagnostic when SandRun cannot parse its database connection string.
+- 62ecea5: Export the final server error to the configured OTLP log collector before telemetry shuts down.
+- 89c2a21: Record Devin claim loss and queued cancellation together. Preserve the request and runner association when dispatch already started the request.
+- f4d7381: Install the Codex native package in SandRun guests even when npm is configured to omit optional dependencies.
+- af48e63: Reject personal API keys whose expiry passes while the creation request waits for database locks.
+- 9581a5f: Use the stored microsecond precision to validate personal API key expiry at creation.
+- bbe70f6: Let a lease renewal that is in flight finish (for at most 2 seconds) before a draining instance releases the lease. Before, the abandoned renewal could write the lease row again after the release, and the next instance waited up to 30 seconds for the lease.
+- 25f3d51: Use one expiry cutoff for each invitation list page. Every invitation on the page is pending as of that cutoff, even if it expires while the server reads the page.
+- ccf17c4: Shut down SandRun API when its configured metrics listener fails permanently. Stop the lease workers and release the lease before draining public HTTP.
+- cbff860: Omit free-form text from vendor HTTP status warnings and errors. Keep the HTTP status, typed retry delay and the allowlisted Codex error code.
+- 2d665f9: Preserve absolute Windows UNC paths with forward or mixed separators in dev session commands and file transfers.
+- b9af997: Keep the last complete request or runner gauge values when a grouped query fails.
+- ccf17c4: Restrict access to the Windows runner directory before writing the GitHub Actions JIT configuration, including when SandRun reuses an installed runner.
+- cc39ca2: Skip a GitHub pool runner reservation if the job that prompted it has left the queue or no longer exists.
+- bf4bdc6: Recheck that the GitHub installation is still active, under a row lock, before reserving a warm runner, so unlink and suspension no longer race with warm reservation.
+- e4057ea: Recover Devin queue watches after early stream closes and stalled HTTP responses. Rotate healthy watches before Devin's stream limit and relist pending sessions immediately.
+- fa69a1b: Keep requests with cached Logto signing keys responsive during a key set refresh. Requests that need a new key stop waiting when canceled.
+- fc72a0c: Reject endpoint settings with a port above 65535 at startup. The error names the setting without printing its value.
+- 204e3cc: Reject reserved Windows device names in dev-session workspace paths when saving runner profiles.
+- 095b84e: Reject Windows runner profiles until OwnSand supports Windows guests with outbound networking. Create and update reject a Windows guest for both source types. A profile that an earlier release saved stays visible, but it cannot route work: a dev session on it fails with `failed_precondition`, GitHub jobs and agent demand skip it, it creates no warm runner, and its queued requests end without an OwnSand create.
+- cfee1bb: Report the malformed path error when a dev session file read path contains a NUL byte.
+- 8598301: Reserve the Devin worker exec before it starts, so a successor driver attaches to the original exec instead of starting a second worker after a lease handoff.
+- 5557e4a: Retire stale GitHub runner registrations before a different profile can reuse their label. Reserve the label while an old runner is busy or a registration is still pending.
+- af79f77: Retry a GitHub runner registration removal that GitHub answers with `401`. A `401` means that GitHub rejected the installation token, for example because the token expired after SandRun checked it. SandRun now keeps the sandbox and the cleanup mark and retries with a new token. Before, it treated the `401` as a permanent answer and deleted the sandbox while the runner registration still existed on GitHub.
+- 6b7c172: Retry GitHub runner deregistration when a secondary rate limit is reported only in the response message.
+- cf77d4a: Apply the first sandbox creation result before the runner can retry so a duplicate rejection cannot leave a dev or agent session stuck starting.
+- d88af1b: Skip lease acquisition and renewal when the lease worker is already stopping.
+- 6792ba0: Skip the lease worker when a termination signal cancels startup after the last listener check and before the worker is admitted. SandRun now checks the startup context before it launches the worker and again before the first lease acquisition, so a canceled startup no longer starts an acquisition. Admitted workers still stop before the HTTP drain.
+- b9af997: Omit request and runner gauges after the instance loses its work lease.
+- 23b4e21: Report a database failure while recording a removed GitHub runner registration during unlink as an internal error. Only a GitHub removal failure keeps the unavailable response.
+- 9420734: Fix vendor event streams that use carriage return line endings or start with a UTF-8 byte order mark.
+- c7a3e78: Continue filling later runner profiles when OwnSand rejects a warm runner for an earlier profile.
+- f9b3aaa: Back off failed warm runner starts and pause warm fill after three permanent OwnSand creation rejections until the runner profile or OwnSand link changes.
+- 1be7d7a: End a queue watch with an error if SandRun cannot read GitHub job details. A reconnect can deliver the complete request after the read recovers.
+- 975554a: End a queue watch when reading its requests fails, before sending any events from the incomplete batch.
+- 131c96c: List audit events by creation time, newest first, across all pages. Restart the list if pagination began before this update.
+- 1ae2d9a: Authorize organization deletion before runner and provider cleanup. Block competing deletions and ownership transfers during cleanup, and let the current owner retry an interrupted deletion.
+- e2bac6d: Record personal API key use after the request passes authorization. Requests denied access leave the Last used timestamp unchanged.
+- e96c53a: Back off SandRun warm fills when OwnSand reports no eligible device. Warm fill resumes after the cooldown when a device becomes eligible.
+- 522841a: Bound each OwnSand sandbox deletion attempt for a deleting runner. After a timeout, the reconciler retries deletion of the same sandbox.
+- f81b57f: Report which request used the rejected OwnSand API key in capacity errors.
+- f3a43c7: Return an internal error from GetCapacity if the database fails while reading runner counts.
+- 111a851: Check the current GitHub App installation state before applying a suspension or restoration. Delayed webhooks no longer cancel runner work after GitHub has restored an installation.
+- e2879d7: Use the sandbox's creation-time TTL to set when a Claude Code runner retires, even after the runner profile changes or is deleted.
+- 24ea8e0: Release sandbox capacity reserved while a runner profile is being deleted.
+- 778ac0c: Delete a dev session's sandbox when dispatch assigns its runner during membership removal. Keep session cleanup and API key revocation in the same transaction as membership removal.
+- ccf17c4: Clean up pending terminal runner sandboxes before unlinking OwnSand or deleting a SandRun organization. Keep the stored key when cleanup fails so an administrator can retry.
+- 9328283: Clear the matching organization deletion intent when the initial transaction returns an error. This lets the owner transfer ownership after a lost commit response.
+- 56537ab: Prevent delayed Codex connection deliveries from queuing compute for a session whose failure SandRun already confirmed.
+- 2b2116d: Release the assigned sandbox when a Codex session fails during SandRun dispatch.
+- 4f2bc8a: Ignore signed Codex connection requests with a malformed or hostless HTTPS remote URL before queueing a runner.
+- a1882a4: Publish request and runner transition logs and metrics after the database transaction commits.
+- 8346a0c: Preserve the verified SandRun runner in GitHub job history when the completion webhook arrives before the in-progress webhook.
+- f870d69: Confirm current Devin ownership before clearing a claim. Clear a matching lost claim after its request ends and preserve the request outcome.
+- ccf17c4: Return `deadline_exceeded` when a SandRun API operation times out.
+- d0e9ab9: Recover deferred Cursor requests on the next relist when earlier entries move or disappear.
+- 9143c0c: Count each dev session command completion once per SandRun API process when clients reattach to the command stream.
+- acefa20: Delete runners even when they change to another active state while `DeleteRunner` waits for the runner lock.
+- 18abceb: Return `invalid_argument` when OwnSand rejects invalid dev session commands or file requests during SDK validation. Reject file chunks whose end offset exceeds the signed 64-bit range.
+- 88cf5b1: Bound response writes for dev session exec, attach and file read streams so stalled clients cannot delay stream rotation past the write deadline.
+- 500791c: Stop Devin pagination when a continuation repeats. Start the queue watch from the last advancing cursor and retry unmatched outpost lookups after backoff.
+- acf1b4d: Release Devin claims after the grace period when the queue entry lookup fails.
+- 6bbf78b: Open the Devin queue watch when a list page has an empty or unchanged continuation cursor. Skip repeated claim requests for pending sessions on that page.
+- 38b6b66: Prevent concurrent Claude Code hooks for one order or OpenAI Codex webhooks for one session from creating duplicate requests.
+- ccf17c4: Let active SandRun API requests finish within the shutdown timeout after a permanent public listener failure. Close any connections still active at the deadline and report the original listener error.
+- 687f999: Return promptly when a dev session file write request is canceled or its deadline expires while another chunk is still running.
+- 7fba433: Preserve both resume offsets in dev session exec truncation events when only one stream loses output.
+- dfa7b3a: Expire overdue queued requests when OwnSand rejects a cold sandbox create because no device can run the profile.
+- ccf17c4: Make SandRun API lease waits require current ownership. After expiry, wait for a fresh acquisition or return the context error.
+- 2aafaed: Handle an OwnSand sandbox end before a GitHub Actions runner starts as a start failure. SandRun removes the GitHub registration and applies the runner pool's retry rules.
+- ccf17c4: Cancel stalled cleanup when SandRun loses its lease and apply a deadline to each attempt. Retry GitHub registration removal after a failed runner start before deleting the sandbox.
+- 0c2e892: Use go-jose to sign GitHub App JWTs. Preserve the token header and claims.
+- f44e748: Return `unavailable` when the GitHub HTTP client times out while the SandRun RPC is still active. Preserve caller cancellation and deadline errors.
+- 4394046: End a queued GitHub job request with `NO_ELIGIBLE_DEVICE` when OwnSand reports that no device can run its profile. This stops repeated sandbox creation attempts for that request.
+- 8824cea: Resume GitHub surplus runner cleanup after SandRun restarts. Retry failed checks while preserving queued demand, the warm reserve, and busy runners.
+- c33ab4c: Coordinate GitHub installation unlink with runner registration. Remove an idle runner's registration before deleting its sandbox, and keep the sandbox if GitHub reports the runner is busy.
+- ccf17c4: Preserve guest start and end timestamps when SandRun streams or replays dev session exec events.
+- 79bc257: Wait for a complete list of IDs before dispatching organizations, expiring queued requests, or starting runner drivers. If the read fails, the scheduler logs the error and retries on a later scheduled pass.
+- 1e7d5ee: Check GitHub installation state expiry after acquiring the database row lock.
+- ac82d0e: Use the same lock order for GitHub installation webhooks and SandRun organization deletion to prevent deadlocks.
+- 8b0e601: Honor lease wait cancellation while an expired lease is pending cleanup.
+- e2605b2: Limit each user to 16 open queue watches across all organizations.
+- d67dc75: Let OwnSand unlink and SandRun organization deletion finish under the caller’s deadline after the database verifies the removal claim.
+- 4898e23: Reject undefined enum numbers in runner profile, request, runner and dev session list filters.
+- 890ad3e: Recheck the caller's locked membership before changing another member's role or removing that member.
+- 3ee6f82: Prevent GitHub jobs and agent demand from queuing requests for deleted runner profiles. Return vendor claims when profile deletion prevents a request from being queued.
+- 541e0a2: Log each committed database migration when a later migration fails.
+- 1e0716c: Verify that the session returned by OpenAI matches the signed Codex webhook before queuing work or releasing a runner. A missing or different session ID leaves the delivery eligible for retry.
+- b8ae3a2: Return an invalid argument error when a membership operation receives a target user ID containing NUL.
+- 1407b87: Omit oversized Claude orchestrator diagnostics so only complete lines go through masking.
+- ccf17c4: Return HTTP 500 when SandRun cannot read or decrypt a stored OpenAI webhook secret so OpenAI can retry the delivery. Keep HTTP 401 for missing secrets and invalid signatures.
+- 91a1079: Prevent deadlocks between GitHub installation deactivation and runner profile deletion by locking requests and idle runners in the same order.
+- 5a27b6e: Retry runner dispatch with the current OwnSand client when the link changes before reservation.
+- ccf17c4: Keep dispatch blocked while an OwnSand link is removed or its SandRun organization is deleted. Reject competing teardown attempts before runner cleanup.
+- 9905bc2: Preserve apostrophes and typographic single quotes in Windows workspace paths and runner arguments.
+- 913246b: Preserve idle GitHub runners when their registered label matches the current profile during rename cleanup.
+- fa27ec5: Keep the current GitHub organization login when GitHub redelivers an obsolete suspension event. Use the verified login for runner-group requests and runner registration after a rename.
+- 8b4f8b7: Preserve the effective vCPU limit in SandRun Overview when an older OwnSand server sends only the legacy limit.
+- d288ed3: Keep a replacement GitHub installation token cached when a delayed HTTP 401 rejects an older token.
+- c0f0acb: Keep an older request first in the dispatch pass when its selected warm runner becomes unavailable.
+- a688ef7: Accept `base_image` and `ownsand_template_id` in runner profile update masks and keep support for the legacy `source` path.
+- 10d8aff: Emit only new queue changes after the initial snapshot. Keep delivering updates that commit late within the watch window.
+- ccf17c4: Deliver late-committing SandRun queue updates on the active watch so requests and runners leave the live view when they end.
+- 04f68a0: Keep concurrent admissions for the same request working when PostgreSQL defaults to Repeatable Read. Use Read Committed for ordinary SandRun transactions.
+- 80e19ac: Keep Codex webhooks from queuing requests after the OwnSand link starts removal or changes to a different link.
+- 050c470: Recover runner sandboxes through the OwnSand sandbox list after the create key replay window ends.
+- 87a21ff: Let users correct their SandRun organization choice during GitHub setup with the original callback. Deploy the API before the console so the console can recognize the mismatch.
+- 49e6ec6: Recover failed GitHub webhook deliveries beyond page 100. Stop with a listing error if GitHub repeats a pagination URL.
+- 855ca11: Let administrators retry OwnSand unlinking and owners retry organization deletion after an abandoned link removal lease expires. Keep runner dispatch and key replacement blocked until teardown succeeds or the active attempt releases its claim.
+- dfa7b3a: Resolve the originating queued GitHub job when OwnSand rejects a sandbox create retry because no device can run the profile.
+- 33a1c70: Stop a dispatch pass when demand uses an outdated runner profile. The next pass uses the current profile for new runners.
+- 6307022: Use the active OwnSand credential when retrying a runner program attach so SandRun can record the program exit and delete the sandbox after key rotation.
+- 0ee0e88: Reject query and fragment components in the Logto issuer at startup.
+- cb0fe81: Reject Unicode whitespace in the public origin hostname at startup so webhook URLs use a valid hostname.
+- 21f640c: Release an agent claim after sandbox loss ends a request whose runner was waiting for work. Retry failed releases through the claim poller.
+- bd36ee4: Release held vendor claims for open and ended requests before deleting an organization. Keep the organization, its credentials, and unreleased claims available for retry if a claim lookup or release fails.
+- a1552a8: Release an OwnSand removal claim when PostgreSQL commits it but SandRun loses the reply. Keep newer claims in place.
+- 723ad4c: Release GitHub label reservations when unlink happens before runner registration. Keep labels reserved when the GitHub outcome is unknown.
+- ccf17c4: Remove unused GitHub runner registrations when SandRun rolls back the write that stores their runner IDs.
+- 8bc1e6c: Stop agent runner startup when the temporary credential file cannot be removed.
+- ed1683e: Reject PlanetScale transaction-pooled database endpoints at startup, but only for the effective session endpoint: `DIRECT_DATABASE_URL` when it is set, otherwise `DATABASE_URL`. Use a direct primary endpoint there to keep the PostgreSQL session that holds the organization deletion lock.
+- d6bd42b: Require GitHub to return the configured app ID before linking a SandRun installation.
+- 0b1fcf3: Reserve a client address token before personal API key validation so concurrent invalid requests respect the burst limit. Return the token for valid keys and storage errors.
+- 5adc504: Tell callers to restart a dev-session file transfer with a new operation ID when OwnSand rejects the recorded operation binding.
+- 214a8c0: Resume Cursor and Devin watchers when organization deletion fails during agent cleanup, so the organization can accept new vendor requests.
+- ad85205: Keep the worker lease during a healthy shutdown until components finish draining. Skip component retries after cancellation.
+- 208fa32: Keep the runner and OwnSand link available for cleanup retries when OwnSand reports that sandbox deletion is still in progress.
+- 6c96586: Keep expired runner records and their GitHub registration IDs while sandbox cleanup is pending. After cleanup clears the marker, the next daily retention pass can delete the runner using its original end time.
+- 56da951: Retry database reads during agent runner preparation and startup without consuming a start attempt.
+- 25185c7: Let a later authorized request record personal API key use after a failed timestamp update.
+- 89acdcd: Retry GitHub runner registration removal when a JIT response arrives during or after runner deletion.
+- ccf17c4: Retry recording runner program exits after transient database errors so SandRun can finish the request and delete its sandbox.
+- 0ba6e26: Retry runner startup when OwnSand confirms that the runner command could not spawn. Keep the request's original queue time and start-attempt limit.
+- 8907721: Retry GitHub runner cleanup when SandRun cannot obtain an installation token.
+- cc422e4: Retry unused Cursor and Devin claim releases after SandRun admission rolls back.
+- 7d49949: Reuse an idle warm runner for the next queued request after PostgreSQL confirms the earlier assignment rolled back.
+- 4db0b07: Revoke pending invitations when their creator leaves an organization, is removed from it, or loses permission to manage members.
+- 5dbdb82: Reject double quotes in Cursor pool names and Windows runner program arguments.
+- c363a35: Return `not_found` when the selected agent integration is deleted during runner profile creation.
+- 9801b2a: Return `failed_precondition` when OwnSand rejects the organization's API key during runner profile template validation. Map other OwnSand errors to documented SandRun RPC responses.
+- 6563ec9: Report the runner profile resource field and limit that caused validation to fail.
+- c9c2e18: Preserve omitted runner profile resources during partial updates. Deploy the API with support for individual resource paths before publishing the CLI that sends them.
+- 16a16a1: Fail and clean up a starting runner when OwnSand status checks keep failing past the startup deadline. A bound request keeps its original queue time on retry and ends when it reaches the start attempt limit.
+- 4f4c6f9: Recheck organization settings authorization after acquiring the organization lock.
+- 3496545: Skip GitHub webhook redelivery when any attempt for the same GUID succeeded within the scan window.
+- fff90ce: Prevent profile deletion from deadlocking when OwnSand reports that no device can run a sponsored GitHub job runner.
+- 0ad6c2e: Stop dispatching buffered Cursor and Devin events when the watch stream context ends.
+- 103761b: Stop OwnSand device and template scans when a continuation token repeats.
+- 3fb49fa: Use PostgreSQL time to renew the supervisor lease and decide when another instance can take it.
+- db5a3d4: Count each OwnSand template-list page and snapshot request under its own RPC and result code during runner profile validation.
+- b3c6d80: Use the current GitHub runner label when a runner starts during a profile rename. Retire stale idle runners so jobs that require the new label get matching capacity.
+- f706b1e: Reject incomplete, oversized, and malformed successful GitHub API responses that expect JSON.
+- e88937e: Keep Devin claims eligible for retry when a queue-entry lookup returns null or incomplete data.
+- 61abe13: Accept valid personal API keys when their display prefix has reached its failure limit.
+- 5e3c481: Check OwnSand template and sandbox guest operating systems before SandRun prepares runners.
+- 9f2dd81: Reject invalid media types on Cursor and Devin watch responses so SandRun applies the error reconnect backoff.
+- 4020a1f: Verify that Codex runs after npm installation so SandRun fails runner preparation when the launcher is missing or unusable.
+- 9466b5e: Wait for active and draining vendor watchers to finish before deleting their organization's credentials.
+- 61ae65a: Stop warm runner assignment when the OwnSand link is being removed.
+- 1f02ce1: Stop SandRun background components at the latest confirmed lease deadline, including when acquisition completes during an expiry poll or a renewal is pending.
+- 4de87d2: End WatchQueue with OK when scheduled rotation interrupts the first queue snapshot read, so clients can reconnect.
+- a3083e4: Enforce the WatchQueue response deadline when a client stops reading. Clients that keep reading receive OK at normal rotation and can reconnect.
+- 99d207c: Require a quiesced maintenance upgrade when SandRun first applies migration v9 to an initialized database. This prevents migration locks from deadlocking with older dispatch workers.
+- a18858e: Check the selected OwnSand link before queuing Claude Code, Cursor or Devin work. Release unused claims when unlink wins and restart watchers when a replacement link appears.
+- e5d2f44: Follow the next page of GitHub webhook deliveries when its cursor appears on a separate `Link` field line.
+- 4a6b34e: Limit the final component of a dev session workspace path to 191 UTF-8 bytes, so that the sync file names next to it fit the 255-byte file name limit of the guest. Sync and download of an older profile with a longer component now fail early with a clear error.
+- 02fa34c: Send queue watch keepalives while the initial snapshot read is in progress. A stalled first database read no longer leaves an admitted watch silent until a proxy or client idle timeout closes it.
+- 6ef9bd4: Send `Vary: Origin` on every response, including responses to requests without an allowed origin, so shared caches no longer reuse a response without CORS headers for an allowed origin.
+- a47f5e6: Serialize GitHub queued-request insertion with the surplus runner check so an insertion cannot commit between the locked demand read and the runner retirement.
+- 2a59f2a: Add jitter to OwnSand database retries, SandRun vendor reconnects, and Claude hook accept retries.
+- 02a7adf: Settle the pending GitHub registration of an unbound deleting runner before unlink removes the installation link. A retryable GitHub failure now fails the unlink and keeps the cleanup retry instead of deleting the sandbox.
+- 7654c48: Record request and runner transition telemetry once when a commit succeeds but its reply is lost. SandRun now reads the transaction status after an uncertain commit and drops the telemetry only when the transaction aborted or its status stays unknown.
+- 236bfba: Normalize `DATABASE_URL` and `DIRECT_DATABASE_URL` the same way in the server and in `ownsand-rollback`, so the helper connects to the same database target as the running service. The helper no longer trims Unicode white space such as U+00A0 that the server keeps.
+- eb5f185: Share Logto token validation and signing key refresh across the three APIs. Cached keys remain available while the key set refreshes.
+- 347cd7b: Stop a queued request that a bound runner already covers from also consuming a waiting runner of its pool, so another queued request no longer triggers a spurious runner reservation.
+- c333e8f: Stop a lease acquisition that waits for an ownership transition from starting a new period after shutdown began.
+- bceb525: Skip starting lease workers when the lease_acquired log returns after the confirmed lease deadline.
+- 29c135d: Apply no member display name when the display name source returns an error, so ListMembers returns a roster without display names as documented.
+- d11779a: Hold queued GitHub job requests back from runner provisioning while the GitHub App is not configured. They still expire at their maximum queue wait.
+- c353a1b: Close a dev session exec, attach or file read stream with OK and no terminal event when the upstream result arrives after the relay rotation time. The client resumes with the same exec or read ID.
+- a4fd820: Skip Cursor list rows and Devin queue entries that have no request or session ID before admission. SandRun no longer creates an admission record or sends a claim for them, and valid entries on the same and later pages are still admitted.
+- 3cf289b: Accept vendor event stream data lines at the 1 MiB payload limit.
+- 8d70319: Record a rejected cold sandbox create and its start attempt in one transaction. If the transaction rolls back, retry with the stored runner and idempotency key.
+- 650115f: Restart the Cursor pending-request watch after backoff when a list page points to a page token that SandRun already used in that list.
+- 984fcdd: Stop dispatching the remaining daily jobs once the context ends, so a shutdown does not start new jobs.
+- 097e0e0: Stop new provider requests during OwnSand link removal after a failed claim renewal, also when cleanup runs on a detached context.
+- 2942493: Stop the inline sandbox deletion and registration removal of a lease-scoped task (the surplus check, retirement of an old-label runner and warm reclamation) when its lease or check ends. The runner stays `DELETING` and a successor driver retries the deletion. Request-scoped deletions still finish after the caller cancels.
+- 6043524: Stop a waiting GitHub runner that registered under the former runner group from covering queued jobs after the installation's runner group changes, so the dispatcher starts a runner in the new group.
+- 628ef89: Stop the inline sandbox deletions of a runner profile deletion when its request ends. The committed deletion stays and the reconciler finishes the `DELETING` runners.
+- 259dfb9: Stop sending `CreateSandbox` on every poll while OwnSand billing rejects a runner's create. The runner waits with a growing backoff, recovers a sandbox that an earlier uncertain call committed with the read-only lookup, and creates normally once billing clears.
+- cbc237d: End a `WatchQueue` stream with an OK status at its rotation deadline without starting another event write, so a batch that spans the deadline no longer keeps sending until the write deadline.
+- 42c01e3: Stop the Windows runner launch with exit code 21 when changing to the profile directory fails.
+- c5c854f: Store that a sandbox create may have an unknown result before the first replay after a billing rejection. A later billing rejection then looks up the committed sandbox by its create key instead of hiding it. A failed write sends no replay.
+- 3146d43: Keep collector response text out of telemetry failure logs. Report export and shutdown failures with a fixed error class on standard output.
+- d942c43: Send OTLP logs to the generic collector when its URL has surrounding whitespace and the logs-specific override is malformed.
+- 1bfdc87: Trim only ASCII white space around `CORS_ORIGINS` entries. The server now rejects an entry that has U+00A0 or other Unicode white space, and the error names `CORS_ORIGINS`.
+- 7e24d24: Delete webhook delivery IDs older than 168 elapsed hours. A database session time zone with a daylight-saving change no longer moves the retention cutoff.
+- b4e7917: Use google/uuid to generate UUID v7 identifiers. Within a process, new identifiers still sort in generation order.
+- 8a3c9a3: Keep Codex runners waiting until OpenAI returns a matching session with a non-failed status and no pending environment connection action.
+- 5101b09: Return an invalid argument error before querying dev sessions when an explicit owner filter contains a NUL character.
+- 9cd61d2: Verify the Windows GitHub runner directory permissions before requesting its JIT configuration. Repair and verify noncompliant permissions on fresh and cached installations.
+- 94f75e7: Read the queued demand after the warm profile lock is held, so a request that commits while a warm reservation waits for that lock gets capacity before a warm runner.
+- a37040f: End a WatchQueue stream when the membership used to open it ends.
+- b120eac: Recheck queued demand in the warm reservation transaction, so a request that was queued after the dispatcher read the queue gets capacity before a warm runner.

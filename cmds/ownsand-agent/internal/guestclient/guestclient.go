@@ -126,6 +126,12 @@ func (c *Client) WaitReady(ctx context.Context, interval time.Duration) (*ownsan
 			return nil, errors.Join(ctx.Err(), lastErr)
 		case <-time.After(interval):
 		}
+		// When the caller context ends together with the retry timer, select
+		// picks either case at random. Report the failed attempt instead of
+		// probing again, so the probe error is not replaced by a context error.
+		if err := ctx.Err(); err != nil {
+			return nil, errors.Join(err, lastErr)
+		}
 	}
 }
 

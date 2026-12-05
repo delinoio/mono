@@ -4,6 +4,7 @@ package guest
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"sync"
 	"testing"
@@ -50,6 +51,23 @@ func deliverExecTimeout(t *testing.T, armed <-chan func() bool) {
 // event. The test can observe readiness and deliver the timeout in between.
 func (h *harness) startExecWithin(req *ownsandv1.ExecRequest) func() []*ownsandv1.ExecEvent {
 	h.t.Helper()
+	wait := h.startExecResult(req)
+	return func() []*ownsandv1.ExecEvent {
+		h.t.Helper()
+		evs, err := wait()
+		if err != nil {
+			h.t.Fatal(err)
+		}
+		return evs
+	}
+}
+
+// startExecResult is the non-fatal variant of startExecWithin: the returned
+// wait reports a rejected request, a receive error or a missed terminal event
+// as an error. A rejected request fails at once with the code and message of
+// its error frame, and not when the bound ends.
+func (h *harness) startExecResult(req *ownsandv1.ExecRequest) func() ([]*ownsandv1.ExecEvent, error) {
+	h.t.Helper()
 	ctx, cancel := context.WithTimeout(h.t.Context(), execFixtureBound)
 	h.t.Cleanup(cancel)
 	s := h.open(ctx)
@@ -65,7 +83,13 @@ func (h *harness) startExecWithin(req *ownsandv1.ExecRequest) func() []*ownsandv
 		for {
 			resp, err := s.s.Receive()
 			if err != nil {
-				done <- result{evs, err}
+				done <- result{evs, fmt.Errorf("receive exec events: %w", err)}
+				return
+			}
+			// The server ends the worker after an error frame without closing
+			// the stream, so this frame is the only diagnostic of a rejection.
+			if detail := resp.GetFrame().GetError(); detail != nil {
+				done <- result{evs, fmt.Errorf("exec request rejected: %s: %s", detail.GetCode(), detail.GetMessage())}
 				return
 			}
 			ev := resp.GetFrame().GetExecEvent()
@@ -80,19 +104,36 @@ func (h *harness) startExecWithin(req *ownsandv1.ExecRequest) func() []*ownsandv
 			}
 		}
 	}()
-	return func() []*ownsandv1.ExecEvent {
+	return func() ([]*ownsandv1.ExecEvent, error) {
 		h.t.Helper()
 		defer cancel()
 		select {
 		case r := <-done:
-			if r.err != nil {
-				h.t.Fatalf("receive exec events: %v", r.err)
-			}
-			return r.evs
+			return r.evs, r.err
 		case <-ctx.Done():
-			h.t.Fatalf("no terminal event within %v: %v", execFixtureBound, ctx.Err())
-			return nil
+			return nil, fmt.Errorf("no terminal event within %v: %w", execFixtureBound, ctx.Err())
 		}
+	}
+}
+
+func TestStartExecResultReportsRejectedRequest(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, nil)
+	// An exec request without a program is invalid, so the server answers with
+	// an error frame and starts nothing.
+	req := &ownsandv1.ExecRequest{SandboxId: testSandbox, ExecId: newID(t)}
+	start := time.Now()
+	evs, err := h.startExecResult(req)()
+	if err == nil {
+		t.Fatalf("a rejected exec request returned events %v and no error", evs)
+	}
+	const want = "exec request rejected: ERROR_CODE_INVALID_ARGUMENT: exec request needs an exec_id and a program"
+	if err.Error() != want {
+		t.Fatalf("error %q, want %q", err, want)
+	}
+	// The diagnostic comes from the error frame, not from the end of the bound.
+	if elapsed := time.Since(start); elapsed >= execFixtureBound/2 {
+		t.Fatalf("rejection reported after %v, want it to fail fast", elapsed)
 	}
 }
 

@@ -1,0 +1,38 @@
+# delino-site
+
+## 0.1.0
+
+### Minor Changes
+
+- 7e05aea: Show the apps in Korean, Japanese, Simplified Chinese, Spanish, French, German and Brazilian Portuguese in addition to English. Delino Site and Delino Docs serve each language under `/<lang>/` and keep English at the existing routes. Delino Accounts, the OwnSand console and the SandRun console select the stored language or the best match for the browser languages, and show a language menu on every page.
+
+### Patch Changes
+
+- ca77d18: Keep compact navigation and its language and appearance controls reachable at fractional viewport widths.
+- 6adce8d: Close the hover-opened desktop language menu on the first Enter or Space press.
+- 47a89d8: Escape now closes a hover-opened medium navigation in the site header while focus stays on a page link, and leaves focus on that link.
+- 9897780: Close the small navigation screen only when the viewport is wider than 768 CSS pixels.
+- fca7765: Make the compact language selector operable with the keyboard. Escape closes the language selector first and returns focus to its button.
+- 506b4e0: Remove the Markdown alternate and hint from the Delino Site 404 page.
+- 9d42b94: Make the Dark mode toggle reachable and operable by keyboard in the desktop navbar and both compact menus.
+- 02c2ea8: Make the desktop language selector accessible with a keyboard.
+- 0e79294: Keep the Guide drawer open with its scroll lock when the compact header screen closes above it, and move focus to the Menu button when Escape closes the drawer from a drawer link.
+- 53374ac: Return focus to the visible Search button when search closes and its opener is hidden or removed.
+- 10bdf2d: Improve the contrast of unselected search result titles in light mode on Delino Docs. Keep the two Rspress theme stylesheets identical.
+- 10aaa2c: Expose the active search result to assistive technology in the Docs search dialog. The search box is now a combobox whose `aria-activedescendant` points at the result that Enter opens, and it clears when the results are not valid.
+- a465384: Make the brand contrast e2e checks fail when a checked Rspress custom property is undefined, and pin the dark `--rp-c-brand-light` and `--rp-c-brand-lighter` values. An undefined variable no longer passes the contrast check through the inherited text color.
+- 2a6bfc4: Hide the agent-only Markdown discovery hint from assistive technology and keep it available in the HTML for automated readers.
+- 9cd716a: Keep the home hero action label and gradient fully opaque on hover in both color modes. Use the shadow for hover feedback.
+- 9bf0321: Keep the raw query string, including encoded `?`, `#` and `%` and URL values, when a visitor switches language from the small, medium or desktop menu.
+- b1fd9ac: Keep the page language in the sibling-site links of the generated Markdown home pages and `llms-full.txt`.
+- 87db9a4: List the home page of each language in `llms.txt`, so the index links to the Markdown file that `llms-full.txt` contains.
+- 05eb544: Use the visible localized text as the accessible name of the 404 home link.
+- 87db9a4: Label the feature cards in the home page Markdown and `llms-full.txt` with a translated heading instead of the English `Features`.
+- 9f02e45: Localize the accessible name of the responsive header navigation buttons.
+- 84f7051: Keep the primary action label readable when hovering over the light home hero button.
+- 205be34: Publish absolute hreflang alternates, Markdown discovery links and `llms.txt` links on the production origin, so they match the sitemap locations.
+- d317498: Close the medium navigation popup when the viewport leaves the medium range, so that it returns collapsed.
+- 86e58ba: Fix low-contrast Rspress theme colors: the hovered 404 home link in dark mode, the hovered overview group title in light mode, the white hero button label along the gradient and the hero wordmark gradient in dark and light mode. The site feature cards also get distinct placeholder titles, so Rspress no longer reports duplicate keys.
+- 8592ca9: Bound the medium navigation popup to the viewport under the sticky header and scroll its content, so every language choice stays reachable in short viewports.
+- 126a100: Show a visible keyboard focus outline on both compact navigation buttons in light and dark mode.
+- 5c1d849: Remove the mobile navigation resize listener when the menu closes or unmounts.
