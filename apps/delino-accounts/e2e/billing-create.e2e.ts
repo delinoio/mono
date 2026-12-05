@@ -22,6 +22,16 @@ const newAccount = {
   callerRole: BillingAccountRole.OWNER,
 };
 
+/** Waits two animation frames so the app processes a delivered response. */
+function nextFrames(browser: Browser) {
+  return browser.evaluate(
+    () =>
+      new Promise<number>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(resolve));
+      }),
+  );
+}
+
 async function deferBillingCreate(
   browser: Browser,
   holdList: "initial" | "refresh" | "none",
@@ -31,11 +41,17 @@ async function deferBillingCreate(
   let markHeldListStarted!: () => void;
   let releaseCreate!: () => void;
   let releaseList!: () => void;
+  let markHeldListSettled!: () => void;
   const createStarted = new Promise<void>((resolve) => {
     markCreateStarted = resolve;
   });
   const heldListStarted = new Promise<void>((resolve) => {
     markHeldListStarted = resolve;
+  });
+  // Settles when the browser request of the held list read has been answered
+  // or aborted, so a test can tell that its late response is out of the way.
+  const heldListSettled = new Promise<void>((resolve) => {
+    markHeldListSettled = resolve;
   });
   const createGate = new Promise<void>((resolve) => {
     releaseCreate = resolve;
@@ -46,6 +62,7 @@ async function deferBillingCreate(
   let creates = 0;
   let reads = 0;
   let created = false;
+  let heldList = false;
   await browser.route(API_ORIGIN + "/**", async (route) => {
     const headers = {
       "access-control-allow-origin": "*",
@@ -91,6 +108,7 @@ async function deferBillingCreate(
           }),
         );
         if (holdList === (reads === 1 ? "initial" : "refresh")) {
+          heldList = true;
           markHeldListStarted();
           await listGate;
         }
@@ -121,11 +139,18 @@ async function deferBillingCreate(
         break;
       }
     }
-    await route.fulfill({ contentType: "application/proto", headers, body });
+    try {
+      await route.fulfill({ contentType: "application/proto", headers, body });
+    } finally {
+      // A list read that the app cancelled cannot be fulfilled; its settlement
+      // is still the end of that request.
+      if (heldList) markHeldListSettled();
+    }
   });
   return {
     createStarted,
     heldListStarted,
+    heldListSettled,
     releaseCreate,
     releaseList,
     counts() {
@@ -174,12 +199,7 @@ describe("billing account creation", () => {
 
           if (leave) {
             // Let the app process the completed response before checking navigation.
-            await browser.evaluate(
-              () =>
-                new Promise<number>((resolve) => {
-                  requestAnimationFrame(() => requestAnimationFrame(resolve));
-                }),
-            );
+            await nextFrames(browser);
             await expect(browser).toHaveURL(app.baseUrl + "/");
             expect(await browser.evaluate(() => window.history.length)).toBe(
               historyLength,
@@ -248,7 +268,13 @@ describe("billing account creation", () => {
             await expect(name).toHaveValue(newAccount.name);
           }
 
+          // Let the held first read answer before the final checks: its body
+          // holds only the old rows, so a late response must not replace the
+          // refreshed rows. Without this barrier the rows asserted below are
+          // already on screen before the held response arrives.
           billing.releaseList();
+          await billing.heldListSettled;
+          await nextFrames(browser);
           await expect(screen.getByText(existingAccount.name)).toBeVisible();
           if (succeeds) {
             await expect(created).toBeVisible();
