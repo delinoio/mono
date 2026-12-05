@@ -109,11 +109,17 @@ export const CALLBACK_PATH = "/callback";
 
 /** What the stored Logto sign-in session says about the visit of the callback. */
 export enum LogtoSignInRedirect {
-  /** No sign-in redirect for this address: nothing for the SDK to complete. */
+  /**
+   * No sign-in redirect for this address: nothing for the SDK to complete.
+   * Only a readable store without a session for this address is `None`.
+   */
   None = "none",
   /** A readable session names this address: the SDK completes the redirect. */
   Pending = "pending",
-  /** A stored session cannot be read: malformed JSON or an invalid shape. */
+  /**
+   * The stored session cannot be read: the storage accessor or a read throws,
+   * or the session is malformed JSON or has an invalid shape.
+   */
   Unreadable = "unreadable",
 }
 
@@ -133,27 +139,33 @@ export enum LogtoSignInRedirect {
  * address.
  *
  * A stored session that is not valid JSON, or whose `redirectUri`,
- * `codeVerifier` or `state` is not a string, is `Unreadable`. The SDK throws
- * for it before the hook starts its error handling, so the rejection never
+ * `codeVerifier` or `state` is not a string, is `Unreadable`. So is a session
+ * storage that cannot be read: the SDK reads the same store and throws for
+ * it, and a failed read does not show that no redirect is pending. The SDK
+ * throws before the hook starts its error handling, so the rejection never
  * reaches the hook's `error` and the page would render nothing; the caller
- * must show the failure itself and must not mount the hook. Remove this check
- * when `@logto/react` exposes the client or the pending state, or reports
- * this failure through the hook.
+ * must show the failure itself and must not mount the hook. Only a readable
+ * store without a session for this address is `None`. Remove this check when
+ * `@logto/react` exposes the client or the pending state, or reports this
+ * failure through the hook.
+ *
+ * `storage` is `null` when the browser denies the `sessionStorage` accessor.
  */
 export function readLogtoSignInRedirect(
   appId: string,
   location: Pick<Location, "origin" | "pathname">,
-  storage: Pick<Storage, "getItem"> | undefined = browserSessionStorage(),
+  storage: Pick<Storage, "getItem"> | null = browserSessionStorage(),
 ): LogtoSignInRedirect {
+  if (storage === null) return LogtoSignInRedirect.Unreadable;
   let stored: string | null;
   try {
     const key = `logto:${appId}`;
     stored =
-      storage?.getItem(`${key}:${PersistKey.SignInSession}`) ??
-      storage?.getItem(key) ??
+      storage.getItem(`${key}:${PersistKey.SignInSession}`) ??
+      storage.getItem(key) ??
       null;
   } catch {
-    return LogtoSignInRedirect.None;
+    return LogtoSignInRedirect.Unreadable;
   }
   if (stored === null || stored === "") return LogtoSignInRedirect.None;
   let session: unknown;
@@ -181,11 +193,12 @@ function isSignInSession(
   );
 }
 
-function browserSessionStorage(): Storage | undefined {
+/** The session storage of the page, or `null` when the browser denies it. */
+function browserSessionStorage(): Storage | null {
   try {
     return window.sessionStorage;
   } catch {
-    return undefined;
+    return null;
   }
 }
 
