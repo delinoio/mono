@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: Apache-2.0
+import type { Timestamp } from "@bufbuild/protobuf/wkt";
+import type { Transport } from "@connectrpc/connect";
+import { createConnectQueryKey } from "@connectrpc/connect-query";
+import {
+  RequestEndReason,
+  RequestState,
+  RunnerState,
+  WorkloadKind,
+} from "@delino/sandrun-protos/v1/common_pb";
+import {
+  DevSessionService,
+  type DevSession,
+  type ListDevSessionsResponse,
+} from "@delino/sandrun-protos/v1/dev_session_pb";
+import type { InfiniteData, QueryClient } from "@tanstack/react-query";
+import { TERMINAL_REQUEST_STATES } from "./format.ts";
+
+/** The terminal result that a work mutation reports for one dev session. */
+export interface EndedDevSession {
+  /** The ID of the dev session, which is the ID of its request. */
+  devSessionId: string;
+  state: RequestState;
+  endReason: RequestEndReason;
+  endedAt?: Timestamp;
+}
+
+/**
+ * The terminal result of the dev session whose request a successful
+ * `CancelRequest` returned, or `undefined` when the response ends no dev
+ * session. The request keeps the ID of the dev session.
+ */
+export function canceledDevSession(request?: {
+  requestId: string;
+  kind: WorkloadKind;
+  state: RequestState;
+  endReason: RequestEndReason;
+  endedAt?: Timestamp;
+}): EndedDevSession | undefined {
+  if (
+    request === undefined ||
+    request.kind !== WorkloadKind.DEV_SESSION ||
+    !TERMINAL_REQUEST_STATES.has(request.state)
+  ) {
+    return undefined;
+  }
+  return {
+    devSessionId: request.requestId,
+    state: request.state,
+    endReason: request.endReason,
+    endedAt: request.endedAt,
+  };
+}
+
+/**
+ * The terminal result of the dev session that a successful `DeleteRunner`
+ * ended, or `undefined` when the response ends no dev session. Deleting the
+ * runner of an active dev session ends the session with `ENDED` and
+ * `SESSION_DELETED`. The control plane answers `DELETING` until the sandbox is
+ * gone and the runner is already `DELETING` when the session has ended, so
+ * either state tells that the session cannot be active.
+ */
+export function deletedRunnerDevSession(runner?: {
+  requestId: string;
+  kind: WorkloadKind;
+  state: RunnerState;
+  endedAt?: Timestamp;
+}): EndedDevSession | undefined {
+  if (
+    runner === undefined ||
+    runner.kind !== WorkloadKind.DEV_SESSION ||
+    runner.requestId === "" ||
+    (runner.state !== RunnerState.DELETING &&
+      runner.state !== RunnerState.DELETED)
+  ) {
+    return undefined;
+  }
+  return {
+    devSessionId: runner.requestId,
+    state: RequestState.ENDED,
+    endReason: RequestEndReason.SESSION_DELETED,
+    endedAt: runner.endedAt,
+  };
+}
+
+/** The part of a Dev Sessions list key that tells which sessions it lists. */
+interface DevSessionListInput {
+  includeEnded?: unknown;
+  states?: unknown;
+}
+
+function listsEndedSessions(key: readonly unknown[]): boolean {
+  const options = key[1];
+  const input: DevSessionListInput | undefined =
+    typeof options === "object" && options !== null && "input" in options
+      ? (options.input as DevSessionListInput | undefined)
+      : undefined;
+  // A state filter overrides include_ended, so a row that changes state may
+  // stay in that list. Keeping it as a terminal row is the safe choice.
+  return (
+    input?.includeEnded === true ||
+    (Array.isArray(input?.states) && input.states.length > 0)
+  );
+}
+
+function endDevSession(
+  data: InfiniteData<ListDevSessionsResponse>,
+  ended: EndedDevSession,
+  keepEnded: boolean,
+): InfiniteData<ListDevSessionsResponse> {
+  let changed = false;
+  const pages = data.pages.map((page) => {
+    const match = (session: DevSession) =>
+      session.devSessionId === ended.devSessionId &&
+      !TERMINAL_REQUEST_STATES.has(session.state);
+    if (!page.devSessions.some(match)) return page;
+    changed = true;
+    const devSessions = keepEnded
+      ? page.devSessions.map((session) =>
+          match(session)
+            ? {
+                ...session,
+                state: ended.state,
+                endReason: ended.endReason,
+                endedAt: ended.endedAt ?? session.endedAt,
+              }
+            : session,
+        )
+      : page.devSessions.filter((session) => !match(session));
+    return { ...page, devSessions };
+  });
+  return changed ? { ...data, pages } : data;
+}
+
+/**
+ * Applies the terminal result of a successful work mutation to the cached
+ * Dev Sessions lists of an organization, before the lists refetch. A list that
+ * shows ended sessions marks the session terminal, so it shows no active state
+ * and no Delete action. A list that omits ended sessions drops that row. Other
+ * rows, filters and pages stay as they are, and a list that does not hold the
+ * session is untouched. An error or a pending read of the lists keeps this
+ * result on screen until a refetch replaces it.
+ */
+export async function endCachedDevSession(
+  queryClient: QueryClient,
+  transport: Transport,
+  organizationId: string,
+  ended: EndedDevSession | undefined,
+): Promise<void> {
+  if (ended === undefined) return;
+  const queryKey = createConnectQueryKey({
+    schema: DevSessionService.method.listDevSessions,
+    input: { organizationId },
+    transport,
+    cardinality: "infinite",
+  });
+  // A read that started before the mutation can finish with the old state
+  // after the update below. Cancel it; invalidation restarts the active lists.
+  await queryClient.cancelQueries({ queryKey, fetchStatus: "fetching" });
+  for (const query of queryClient.getQueryCache().findAll({ queryKey })) {
+    queryClient.setQueryData<InfiniteData<ListDevSessionsResponse>>(
+      query.queryKey,
+      (data) =>
+        data === undefined
+          ? data
+          : endDevSession(data, ended, listsEndedSessions(query.queryKey)),
+    );
+  }
+}

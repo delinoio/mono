@@ -75,6 +75,7 @@ func (b *gatedExecBody) Close() error {
 
 type acceptanceCall struct {
 	relay         *testenv.FakeRelay
+	conn          *relay.Conn
 	execID        string
 	streamID      uint64
 	releaseBody   func()
@@ -96,9 +97,15 @@ type acceptanceResult struct {
 // with the body and writer gates closed to traffic.
 func startStalledExec(t *testing.T, requestDeadline time.Duration, serve func(s *testenv.RelayStream, f *ownsandv1.DataFrame)) *acceptanceCall {
 	t.Helper()
+	return startStalledExecWithTiming(t, api.RelayTiming{Rotation: 10 * time.Second, Keepalive: 200 * time.Millisecond, Acceptance: relayAcceptanceWindow,
+		RequestDeadline: requestDeadline, GrantAck: time.Second, Signaling: 2 * time.Second}, serve)
+}
+
+// startStalledExecWithTiming is startStalledExec with explicit relay timing.
+func startStalledExecWithTiming(t *testing.T, timing api.RelayTiming, serve func(s *testenv.RelayStream, f *ownsandv1.DataFrame)) *acceptanceCall {
+	t.Helper()
 	env := testenv.New(t, func(o *app.Options) {
-		o.RelayTiming = &api.RelayTiming{Rotation: 10 * time.Second, Keepalive: 200 * time.Millisecond, Acceptance: relayAcceptanceWindow,
-			RequestDeadline: requestDeadline, GrantAck: time.Second, Signaling: 2 * time.Second}
+		o.RelayTiming = &timing
 	})
 	org, agent, sandboxID := runningSandbox(t, env)
 	req := newExec(org.ID, sandboxID)
@@ -120,6 +127,7 @@ func startStalledExec(t *testing.T, requestDeadline time.Duration, serve func(s 
 	if conn == nil {
 		t.Fatal("the agent relay connection is gone")
 	}
+	c.conn = conn
 	setupCtx, stopSetup := context.WithTimeout(t.Context(), stalledExecPhaseLimit)
 	defer stopSetup()
 	filler, err := conn.Open(setupCtx, "filler-grant", g.SandboxID)
@@ -290,6 +298,44 @@ func TestRelayForwardingDeadlineHoldsBehindBlockedWriter(t *testing.T) {
 	case <-c.sent:
 		t.Fatal("the writer sent the Exec frame before the gate was released")
 	default:
+	}
+	c.releaseWriter()
+	c.waitStreamClose()
+}
+
+// TestRelayForwardingDeadlineWakesIdleStream sets the first wake tick of the
+// stream handler (a quarter of the keepalive interval) far after the request
+// deadline. The RPC must end with deadline_exceeded, and the relay must close
+// its stream, at the deadline: before the first tick and while the writer is
+// still blocked, so the handler cannot have waited for the tick.
+func TestRelayForwardingDeadlineWakesIdleStream(t *testing.T) {
+	t.Parallel()
+	const (
+		requestDeadline = time.Second
+		keepalive       = 40 * time.Second // The first tick is keepalive/4: 10 s.
+		firstTick       = keepalive / 4
+	)
+	started := time.Now()
+	c := startStalledExecWithTiming(t, api.RelayTiming{Rotation: 40 * time.Second, Keepalive: keepalive, Acceptance: keepalive,
+		RequestDeadline: requestDeadline, GrantAck: time.Second, Signaling: 2 * time.Second}, serveExec)
+	c.releaseBodyAndWaitForEnqueue(t)
+	r := c.waitResult(t)
+	requireStalledExecError(t, r.err, connect.CodeDeadlineExceeded, "the request was not forwarded within the request deadline")
+	if ended := r.completedAt.Sub(started); ended >= firstTick {
+		t.Fatalf("the RPC ended %v after the fixture started, want before the first tick at %v", ended, firstTick)
+	}
+	select {
+	case <-c.sent:
+		t.Fatal("the writer sent the Exec frame before the gate was released")
+	default:
+	}
+	// The fixture's filler stream stays open; only the Exec stream closed.
+	deadline := time.Now().Add(stalledExecPhaseLimit)
+	for c.conn.StreamCount() != 1 {
+		if time.Now().After(deadline) {
+			t.Fatalf("the relay still holds %d streams after the RPC ended, want only the filler stream", c.conn.StreamCount())
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	c.releaseWriter()
 	c.waitStreamClose()

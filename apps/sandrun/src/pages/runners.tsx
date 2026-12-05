@@ -22,6 +22,10 @@ import {
 } from "@delino/sandrun-protos/v1/work_pb";
 import { useMemo, useState } from "react";
 import { invalidateServices, PAGE_SIZE } from "../api.ts";
+import {
+  deletedRunnerDevSession,
+  endCachedDevSession,
+} from "../dev-session-cache.ts";
 import { SetupEmpty } from "../components/setup.tsx";
 import {
   RunnerProfileFilter,
@@ -114,8 +118,18 @@ export function RunnersPage() {
   );
   const list = useInfiniteQuery(listOptions);
   const remove = useMutation(WorkService.method.deleteRunner, {
-    onSuccess: () =>
-      invalidateServices(queryClient, WorkService, DevSessionService),
+    onSuccess: async (response) => {
+      // Hide the dev session of the deleted runner in the cached Dev Sessions
+      // lists before they refetch, so a pending or failed read cannot show it
+      // as active.
+      await endCachedDevSession(
+        queryClient,
+        transport,
+        organizationId,
+        deletedRunnerDevSession(response.runner),
+      );
+      await invalidateServices(queryClient, WorkService, DevSessionService);
+    },
   });
   const admin = can(role, Permission.DeleteRunners);
   function canDeleteSelection(

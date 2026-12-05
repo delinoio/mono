@@ -4226,9 +4226,13 @@ const sandrunArgs = ["sandrun-api", ...httpArgs.slice(1)];
 //   STUB_NO_SURPLUS_CLAIM_IMAGES space-separated image references that carry
 //                 the rollback guard label but not the surplus claim
 //                 recovery label.
-//   STUB_SANDRUN_PENDING_CURSOR and STUB_SANDRUN_PENDING_SURPLUS set the
-//                 result of the `pending-cursor-start` and
-//                 `pending-surplus-claims` guard probes (default `clear`).
+//   STUB_NO_RENEWAL_RECOVERY_IMAGES space-separated image references that
+//                 carry the rollback guard label but not the durable renewal
+//                 recovery label.
+//   STUB_SANDRUN_PENDING_CURSOR, STUB_SANDRUN_PENDING_SURPLUS and
+//                 STUB_SANDRUN_PENDING_RENEWAL set the result of the
+//                 `pending-cursor-start`, `pending-surplus-claims` and
+//                 `pending-renewal-recovery` guard probes (default `clear`).
 //   STUB_IMAGE_ID overrides the installed image ID resolved by a digest.
 //   STUB_INVENTORY_REMAINS 1 leaves removed IDs in the inventory.
 //   STUB_RUN_EXIT   exit code of `docker run` (default 0), printed with a
@@ -4530,9 +4534,11 @@ case "$1" in
             exit 1
           fi ;;
         cancel|resume) echo ready ;;
-        pending-cursor-start|pending-surplus-claims)
+        pending-cursor-start|pending-surplus-claims|pending-renewal-recovery)
           if [[ "$5" == pending-cursor-start ]]; then
             result="\${STUB_SANDRUN_PENDING_CURSOR:-clear}"
+          elif [[ "$5" == pending-renewal-recovery ]]; then
+            result="\${STUB_SANDRUN_PENDING_RENEWAL:-clear}"
           else
             result="\${STUB_SANDRUN_PENDING_SURPLUS:-clear}"
           fi
@@ -4643,6 +4649,8 @@ case "$1" in
               [[ " \${STUB_NO_CURSOR_START_IMAGES:-} " == *" $5 "* ]] || echo reservation-v1 ;;
             *sandrun.surplus-claims*)
               [[ " \${STUB_NO_SURPLUS_CLAIM_IMAGES:-} " == *" $5 "* ]] || echo recovery-v1 ;;
+            *sandrun.renewal-recovery*)
+              [[ " \${STUB_NO_RENEWAL_RECOVERY_IMAGES:-} " == *" $5 "* ]] || echo durable-v1 ;;
             *sandrun.*) echo rollback-guard-v1 ;;
             *) echo claim-time ;;
           esac
@@ -5682,6 +5690,22 @@ for (const legacyClass of ["pre-lease", "lease"]) {
       );
     },
   );
+
+  test(
+    `SandRun rejects a ${legacyClass} target before it starts while a vendor renewal marker is persisted`,
+    { skip: skipVps },
+    (t) => {
+      const rejected = runSandrunPendingRollback(t, {
+        legacyClass,
+        env: { STUB_SANDRUN_PENDING_RENEWAL: "pending" },
+      });
+      assertSandrunPendingRejected(
+        rejected,
+        /cannot recover a persisted vendor renewal marker.*io\.delino\.sandrun\.renewal-recovery=durable-v1.*still holds one/,
+        "pending-renewal-recovery",
+      );
+    },
+  );
 }
 
 test(
@@ -5698,6 +5722,11 @@ test(
         "lease",
         { STUB_SANDRUN_PENDING_SURPLUS: "database-error" },
         "pending-surplus-claims",
+      ],
+      [
+        "lease",
+        { STUB_SANDRUN_PENDING_RENEWAL: "invalid-command" },
+        "pending-renewal-recovery",
       ],
     ]) {
       assertSandrunPendingRejected(
@@ -5766,6 +5795,69 @@ test(
 );
 
 test(
+  "SandRun rejects a guard image without durable renewal recovery while a renewal marker is persisted",
+  { skip: skipVps },
+  (t) => {
+    const noRenewal = { STUB_NO_RENEWAL_RECOVERY_IMAGES: olderImage };
+    const rejected = runSandrunPendingRollback(t, {
+      env: { ...noRenewal, STUB_SANDRUN_PENDING_RENEWAL: "pending" },
+    });
+    assertSandrunPendingRejected(
+      rejected,
+      /cannot recover a persisted vendor renewal marker/,
+      "pending-renewal-recovery",
+    );
+    // The marker belongs to the database and the deployer only reads it, so a
+    // rejection runs the probe and no other guard command: nothing fences,
+    // cancels or resumes teardown admission.
+    assert.deepEqual(
+      rejected.calls.filter((call) => call.includes("ownsand-rollback")),
+      [
+        "docker exec old1 /usr/local/bin/sandrun-api ownsand-rollback pending-renewal-recovery",
+      ],
+    );
+    // The other two labels are present, so no other probe runs.
+    // Without a persisted marker, the otherwise compatible rollback succeeds.
+    // The probe runs in the running container because the target cannot run it.
+    const clear = runSandrunPendingRollback(t, { env: noRenewal });
+    assert.equal(clear.status, 0, clear.stderr);
+    assert.equal(clear.read("state/sandrun-api.current"), `${olderImage}\n`);
+    assert.ok(
+      clear.calls.some((call) =>
+        call.endsWith(
+          "docker exec old1 /usr/local/bin/sandrun-api ownsand-rollback pending-renewal-recovery",
+        ),
+      ),
+      clear.calls.join("\n"),
+    );
+    assert.ok(
+      !clear.calls.some(
+        (call) =>
+          call.endsWith("ownsand-rollback pending-cursor-start") ||
+          call.endsWith("ownsand-rollback pending-surplus-claims"),
+      ),
+    );
+  },
+);
+
+test(
+  "SandRun lets a renewal-recovering image take over a persisted renewal marker without probing",
+  { skip: skipVps },
+  (t) => {
+    const result = runSandrunPendingRollback(t, {
+      env: { STUB_SANDRUN_PENDING_RENEWAL: "pending" },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.read("state/sandrun-api.current"), `${olderImage}\n`);
+    assert.ok(
+      !result.calls.some((call) => call.includes("ownsand-rollback pending-")),
+      result.calls.join("\n"),
+    );
+    assert.ok(result.calls.some((call) => call.startsWith("docker run ")));
+  },
+);
+
+test(
   "SandRun lets a claim-aware image resume recovery without probing the pending state",
   { skip: skipVps },
   (t) => {
@@ -5773,6 +5865,7 @@ test(
       env: {
         STUB_SANDRUN_PENDING_SURPLUS: "pending",
         STUB_SANDRUN_PENDING_CURSOR: "pending",
+        STUB_SANDRUN_PENDING_RENEWAL: "pending",
       },
     });
     assert.equal(result.status, 0, result.stderr);

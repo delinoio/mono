@@ -470,6 +470,13 @@ func (h *Handler) CreateRunnerProfile(ctx context.Context, req *connect.Request[
 		if err := api.LockOrganizationShare(ctx, tx, c.OrganizationID); err != nil {
 			return err
 		}
+		// Authorize read the membership without a lock. Recheck it under
+		// FOR SHARE before any profile or work row is locked, and keep the
+		// lock until commit, so a removal or demotion that commits first
+		// denies the write and its audit event.
+		if err := s.RecheckMembershipLocked(ctx, tx, c, authz.ActionManageRunnerProfiles); err != nil {
+			return err
+		}
 		if err := insert(ctx, tx, p); err != nil {
 			return err
 		}
@@ -597,6 +604,16 @@ func (h *Handler) UpdateRunnerProfile(ctx context.Context, req *connect.Request[
 	// new row, so the update does not undo the other one.
 	var p *Profile
 	for attempt := 1; ; attempt++ {
+		if attempt > 1 {
+			// A retry repeats the preparatory template and label work, so
+			// it needs a current authorization decision like the first
+			// attempt. The transaction of the attempt rechecks it again
+			// under a lock.
+			c, err = s.Authorize(ctx, s.DB.Pool, req.Msg.GetOrganizationId(), authz.ActionManageRunnerProfiles)
+			if err != nil {
+				return nil, err
+			}
+		}
 		p, err = ps.applyUpdate(ctx, c, id, in, paths)
 		if !errors.Is(err, errProfileChanged) {
 			break
@@ -666,6 +683,13 @@ func (ps *Profiles) applyUpdate(ctx context.Context, c api.Caller, id string, in
 	p.UpdateTime = s.NowUTC()
 	err = s.DB.InTx(ctx, func(tx pgx.Tx) error {
 		if err := api.LockOrganizationShare(ctx, tx, c.OrganizationID); err != nil {
+			return err
+		}
+		// Authorize read the membership without a lock. Recheck it under
+		// FOR SHARE before any profile or work row is locked, and keep the
+		// lock until commit, so a removal or demotion that commits first
+		// denies the write and its audit event.
+		if err := s.RecheckMembershipLocked(ctx, tx, c, authz.ActionManageRunnerProfiles); err != nil {
 			return err
 		}
 		current, err := Scan(tx.QueryRow(ctx, "SELECT "+profileColumns+" FROM runner_profiles WHERE organization_id = $1 AND runner_profile_id = $2 FOR UPDATE", c.OrganizationID, id))
@@ -743,6 +767,13 @@ func (h *Handler) DeleteRunnerProfile(ctx context.Context, req *connect.Request[
 	var afterCommit []func(context.Context)
 	err = s.DB.InTx(ctx, func(tx pgx.Tx) error {
 		if err := api.LockOrganizationShare(ctx, tx, c.OrganizationID); err != nil {
+			return err
+		}
+		// Authorize read the membership without a lock. Recheck it under
+		// FOR SHARE before any profile or work row is locked, and keep the
+		// lock until commit, so a removal or demotion that commits first
+		// denies the write and its audit event.
+		if err := s.RecheckMembershipLocked(ctx, tx, c, authz.ActionManageRunnerProfiles); err != nil {
 			return err
 		}
 		var locked int
