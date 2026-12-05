@@ -156,12 +156,13 @@
   "subscription.cancelDialog.title": "Cancel the subscription?",
   "subscription.cancelDialog.descriptionWithDate": "It stays active until {date}. After that, linked organizations cannot use paid features. You can resume it before then.",
   "subscription.cancelDialog.description": "It stays active until the end of the paid period. After that, linked organizations cannot use paid features.",
+  "subscription.cancelDialog.descriptionPastDue": "This sends a request to cancel the subscription at the end of the paid period. After that, linked organizations cannot use paid features.",
   "credit.title": "Credit",
   "credit.description": "Credit expires 12 months after purchase. Usage takes the credit that expires first.",
   "credit.loading": "Loading credit",
   "credit.empty": "No credit left",
   "credit.list": "Credit grants",
-  "credit.dates": "Bought {bought} · Expires {expires}",
+  "credit.dates": "Credit added {bought} · Expires {expires}",
   "credit.remainingOf": "{remaining} of {original}",
   "usage.title": "Usage",
   "usage.previousMonth": "Previous month",
@@ -258,7 +259,7 @@
   "alert.thresholdHint": "At least {min}. The default is {default}.",
   "alert.saved": "The alert is saved.",
   "deleteAccount.title": "Delete billing account",
-  "deleteAccount.description": "You can delete the billing account only when its balance is {zero} or more and no organization is linked. Deletion cancels the subscription at once, and the remaining credit is not refunded.",
+  "deleteAccount.description": "You can delete the billing account only when its balance is {zero} or more, no organization is linked, and no top-up payment is awaiting confirmation. Deletion cancels the subscription at once, and the remaining credit is not refunded.",
   "deleteAccount.dialog.title": "Delete {name}?",
   "deleteAccount.dialog.description": "The subscription ends now, the remaining credit is lost and every member loses access. This cannot be undone."
 }

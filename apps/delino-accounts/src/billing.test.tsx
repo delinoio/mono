@@ -15,6 +15,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError, createRouterTransport } from "@connectrpc/connect";
 import { createConnectQueryKey } from "@connectrpc/connect-query";
 import {
@@ -284,6 +285,16 @@ describe("billing accounts", () => {
   test("only the owner can delete; a failure shows in the dialog", async () => {
     const { api } = await renderAccount();
     await openTab("Settings");
+    // The owner reads all three conditions before the confirmation opens.
+    const requirements = screen.getByText(/You can delete the billing account/);
+    expect(requirements.textContent).toContain("balance is $0.00 or more");
+    expect(requirements.textContent).toContain("no organization is linked");
+    expect(requirements.textContent).toContain(
+      "no top-up payment is awaiting confirmation",
+    );
+    expect(requirements.textContent).toContain(
+      "Deletion cancels the subscription at once, and the remaining credit is not refunded.",
+    );
     await click(screen.getByRole("button", { name: "Delete billing account" }));
     const dialog = await screen.findByRole("alertdialog");
     expect(document.activeElement?.textContent).toBe("Cancel");
@@ -525,6 +536,23 @@ describe("overview", () => {
     expect(grants.textContent).toContain("$2.35 of $10.00");
     expect(grants.textContent).toContain("Expires Nov 1, 2027");
     expect(grants.textContent).toContain("$10.00 of $25.00");
+  });
+
+  test("labels the first credit grant date as the date the credit was added", async () => {
+    const api = createFakeApi();
+    // A payment captured on Oct 1 can be processed on Oct 3. The grant keeps
+    // the processing time as its creation time, so the label must not call
+    // that date the purchase date.
+    const [grant] = api.accounts.get(ACCOUNT_ID)!.grants;
+    grant!.createTime = timestampFromDate(new Date("2026-10-03T00:00:00Z"));
+    grant!.expireTime = timestampFromDate(new Date("2027-10-01T00:00:00Z"));
+    await renderAccount(undefined, { api });
+    const grants = await screen.findByRole("list", { name: "Credit grants" });
+    const rows = within(grants).getAllByRole("listitem");
+    expect(rows[0]!.textContent).toContain(
+      "Credit added Oct 3, 2026 · Expires Oct 1, 2027",
+    );
+    expect(grants.textContent).not.toContain("Bought");
   });
 
   test("shows a negative balance as debt", async () => {
@@ -790,6 +818,58 @@ describe("subscription", () => {
     expect(calls(api, "ResumeSubscription")).toHaveLength(1);
     expect(await screen.findByText(/Renews on Dec 1, 2026/)).toBeTruthy();
   });
+
+  test.each([
+    {
+      scenario: "an active subscription with a period end",
+      status: SubscriptionStatus.ACTIVE,
+      periodEnd: new Date("2026-12-01T00:00:00Z"),
+      description:
+        "It stays active until Dec 1, 2026. After that, linked organizations cannot use paid features. You can resume it before then.",
+    },
+    {
+      scenario: "an active subscription without a period end",
+      status: SubscriptionStatus.ACTIVE,
+      periodEnd: undefined,
+      description:
+        "It stays active until the end of the paid period. After that, linked organizations cannot use paid features.",
+    },
+    {
+      scenario: "a past-due subscription with a period end",
+      status: SubscriptionStatus.PAST_DUE,
+      periodEnd: new Date("2026-12-01T00:00:00Z"),
+      description:
+        "This sends a request to cancel the subscription at the end of the paid period. After that, linked organizations cannot use paid features.",
+    },
+    {
+      scenario: "a past-due subscription without a period end",
+      status: SubscriptionStatus.PAST_DUE,
+      periodEnd: undefined,
+      description:
+        "This sends a request to cancel the subscription at the end of the paid period. After that, linked organizations cannot use paid features.",
+    },
+  ])(
+    "describes the cancellation of $scenario",
+    async ({ status, periodEnd, description }) => {
+      const api = createFakeApi();
+      api.accounts.get(ACCOUNT_ID)!.subscription = {
+        status,
+        cancelAtPeriodEnd: false,
+        periodEnd,
+      };
+      await renderAccount(ADMIN, { api });
+      await click(
+        await screen.findByRole("button", { name: "Cancel subscription" }),
+      );
+      const dialog = await screen.findByRole("alertdialog");
+      expect(dialog.textContent).toContain(description);
+      // A past-due subscription lacks active standing, so only an active
+      // subscription may promise that it stays active.
+      expect(dialog.textContent?.includes("stays active")).toBe(
+        status === SubscriptionStatus.ACTIVE,
+      );
+    },
+  );
 
   test("a viewer sees the subscription without actions", async () => {
     await renderAccount(VIEWER);

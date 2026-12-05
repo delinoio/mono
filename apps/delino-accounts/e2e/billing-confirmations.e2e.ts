@@ -918,6 +918,14 @@ describe("cancellation confirmation after a subscription refresh", () => {
     await screen.getByRole("button", "Cancel subscription").click();
     const dialog = screen.getByRole("alertdialog", "Cancel the subscription?");
     await expect(dialog).toBeVisible();
+    const activeWarning = dialog.getByText(
+      "It stays active until Dec 1, 2026. After that, linked organizations cannot use paid features. You can resume it before then.",
+    );
+    const pastDueWarning = dialog.getByText(
+      "This sends a request to cancel the subscription at the end of the paid period. After that, linked organizations cannot use paid features.",
+    );
+    await expect(activeWarning).toBeVisible();
+    await expect(pastDueWarning).toBeHidden();
 
     await browser.evaluate(() =>
       window.billingConfirmations.failSubscriptionRefresh().then(() => null),
@@ -935,6 +943,11 @@ describe("cancellation confirmation after a subscription refresh", () => {
     await expect(screen.getByText("Payment overdue")).toBeVisible();
     await expect(retryNotice).toBeHidden();
     await expect(dialog).toBeVisible();
+    // The open dialog follows the refreshed status and drops the promise
+    // that a past-due subscription stays active.
+    await expect(pastDueWarning).toBeVisible();
+    await expect(activeWarning).toBeHidden();
+    await app.screenshot("cancellation-past-due-warning");
     await dialog.getByRole("button", "Cancel subscription").click();
     await expect(dialog).toBeHidden();
     await expect(screen.getByText(/Ends on/)).toBeVisible();

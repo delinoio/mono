@@ -372,11 +372,15 @@ function SubscriptionCard() {
         onOpenChange={setCanceling}
         title={t("subscription.cancelDialog.title")}
         description={
-          sub?.currentPeriodEnd !== undefined
-            ? t("subscription.cancelDialog.descriptionWithDate", {
-                date: formatDate(sub.currentPeriodEnd, lang),
-              })
-            : t("subscription.cancelDialog.description")
+          // A past-due subscription lacks active standing, so its wording
+          // must not promise that it stays active, with or without a date.
+          status === SubscriptionStatus.PAST_DUE
+            ? t("subscription.cancelDialog.descriptionPastDue")
+            : sub?.currentPeriodEnd !== undefined
+              ? t("subscription.cancelDialog.descriptionWithDate", {
+                  date: formatDate(sub.currentPeriodEnd, lang),
+                })
+              : t("subscription.cancelDialog.description")
         }
         confirmLabel={t("subscription.cancel")}
         onConfirm={async () => {
