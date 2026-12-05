@@ -1015,12 +1015,17 @@ func (b *Bridge) modeConfigOptionLocked() (normalize.ConfigOption, bool) {
 
 // setAgentMode switches the agent mode with session/set_mode, or with the
 // configuration option of category MODE when the agent has no session
-// modes. Without emitMode, the caller publishes mode and permission together.
+// modes or advertises id only as a value of that option. A dedicated mode id
+// always uses session/set_mode. An id that neither list advertises goes to
+// the dedicated path when the agent has session modes, so the agent rejects
+// it there. Without emitMode, the caller publishes mode and permission together.
 func (b *Bridge) setAgentMode(id string, emitMode bool) error {
 	b.mu.Lock()
-	useModes := len(b.availableModes) > 0
-	lastModeUpdate := b.sessionModeUpdate
 	modeOption, hasModeOption := b.modeConfigOptionLocked()
+	dedicated := slices.ContainsFunc(b.availableModes, func(m acp.SessionMode) bool { return m.ID == id })
+	configOnly := hasModeOption && !dedicated && slices.ContainsFunc(modeOption.Option.GetValues(), func(v *sandcrewv1.ConfigOptionValue) bool { return v.GetValueId() == id })
+	useModes := len(b.availableModes) > 0 && !configOnly
+	lastModeUpdate := b.sessionModeUpdate
 	b.mu.Unlock()
 	ctx, cancel := context.WithTimeout(b.ctx, callTimeout)
 	defer cancel()
