@@ -65,7 +65,7 @@ func TestRunReportsReadyOnceTheListenerIsOwned(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Fatal("ready did not fire")
 	}
-	waitServing(t, sock)
+	waitServing(t, sock, code, nil)
 	cancel()
 	select {
 	case c := <-code:
@@ -127,7 +127,7 @@ func TestRunStopsAndWaitsForDiskGrowth(t *testing.T) {
 		released.Store(true)
 	}}
 	sock, cancel, code := lifecycleRun(t, hooks, true)
-	waitServing(t, sock)
+	waitServing(t, sock, code, nil)
 	select {
 	case <-started:
 	case <-time.After(20 * time.Second):
@@ -156,8 +156,8 @@ func TestRunLetsDiskGrowthFinishWhileServing(t *testing.T) {
 		time.Sleep(300 * time.Millisecond)
 		finished <- ctx.Err()
 	}}
-	sock, _, _ := lifecycleRun(t, hooks, true)
-	waitServing(t, sock)
+	sock, _, code := lifecycleRun(t, hooks, true)
+	waitServing(t, sock, code, nil)
 	select {
 	case err := <-finished:
 		if err != nil {
@@ -171,7 +171,7 @@ func TestRunLetsDiskGrowthFinishWhileServing(t *testing.T) {
 func TestRunWithoutGrowDiskStartsNoGrowth(t *testing.T) {
 	var calls atomic.Int32
 	sock, cancel, code := lifecycleRun(t, runHooks{growDisk: func(context.Context, *slog.Logger) { calls.Add(1) }}, false)
-	waitServing(t, sock)
+	waitServing(t, sock, code, nil)
 	cancel()
 	<-code
 	if calls.Load() != 0 {

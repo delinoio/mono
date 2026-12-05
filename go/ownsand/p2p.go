@@ -606,7 +606,7 @@ func (st *p2pStream) recvNext(ctx context.Context, handleDone <-chan struct{}) (
 			return f, nil
 		default:
 		}
-		return nil, postDrainSessionEnd(st.failed, st.failErr, st.s.endErr)
+		return nil, postDrainSessionEnd(st.failed, func() error { return st.failErr }, st.s.endErr)
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-handleDone:
@@ -620,15 +620,25 @@ func (st *p2pStream) recvNext(ctx context.Context, handleDone <-chan struct{}) (
 // normal session end or a data channel closure that follows the bad frame must
 // not turn it into a transport failure that triggers recovery. Without a
 // recorded invalid frame, the session end error is returned unchanged.
-func postDrainSessionEnd(failed <-chan struct{}, failErr, endErr error) error {
+//
+// failErr is a function, not a value, because the stream writes its failure
+// error before it closes failed: only a receive from failed orders a read of
+// that error after the write. The function runs only after failed is observed
+// closed, so a concurrent fail never races with this read.
+func postDrainSessionEnd(failed <-chan struct{}, failErr func() error, endErr error) error {
 	select {
 	case <-failed:
-		if _, invalid := failErr.(*errInvalidFrame); invalid {
-			return failErr
+		if err := failErr(); isInvalidFrame(err) {
+			return err
 		}
 	default:
 	}
 	return endErr
+}
+
+func isInvalidFrame(err error) bool {
+	_, invalid := err.(*errInvalidFrame)
+	return invalid
 }
 
 func (st *p2pStream) close() {

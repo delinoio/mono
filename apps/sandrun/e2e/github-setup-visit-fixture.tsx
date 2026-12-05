@@ -32,6 +32,11 @@ declare global {
       linkCacheSize: () => number;
       openIssuedCallback: () => Promise<void>;
       changeEligibility: (ineligibleId: string | null) => Promise<void>;
+      listCalls: number;
+      showOnlyOrganizations: (ids: string[]) => void;
+      refreshOrganizations: () => Promise<void>;
+      holdOrganizationList: () => void;
+      releaseOrganizationList: (fail: boolean) => void;
     };
   }
 }
@@ -45,6 +50,11 @@ const held = new Promise<boolean>((resolve) => {
   release = resolve;
 });
 let ineligibleOrganization: string | null = null;
+// Limits the listed organizations, so that the cached list can differ from the
+// list that a later request returns.
+let visibleOrganizations: string[] | null = null;
+let organizationListGate: Promise<boolean> | null = null;
+let releaseOrganizationList: ((fail: boolean) => void) | null = null;
 // The link mutation leaves the shared cache as soon as it has settled while no
 // page observes it, so reading the cache can miss the settled state. Record the
 // last status that the cache published for the link mutation instead.
@@ -56,6 +66,7 @@ queryClient.getMutationCache().subscribe((event) => {
 });
 const fixture = {
   linkCalls: 0,
+  listCalls: 0,
   release,
   linkStatus: () => recordedLinkStatus,
   linkCacheSize: () => queryClient.getMutationCache().getAll().length,
@@ -73,6 +84,26 @@ const fixture = {
     });
     window.history.pushState(null, "", `/github/setup?${query}`);
     window.dispatchEvent(new PopStateEvent("popstate"));
+  },
+  showOnlyOrganizations(ids: string[]) {
+    visibleOrganizations = ids;
+  },
+  async refreshOrganizations() {
+    // Replace the cached list now, even with the fixture's infinite stale time.
+    await queryClient.refetchQueries({
+      queryKey: createConnectQueryKey({
+        schema: OrganizationService.method.listOrganizations,
+        cardinality: undefined,
+      }),
+    });
+  },
+  holdOrganizationList() {
+    organizationListGate = new Promise<boolean>((resolve) => {
+      releaseOrganizationList = resolve;
+    });
+  },
+  releaseOrganizationList(fail: boolean) {
+    releaseOrganizationList?.(fail);
   },
   async changeEligibility(ineligibleId: string | null) {
     ineligibleOrganization = ineligibleId;
@@ -100,8 +131,23 @@ const transport: Transport = {
         );
       }
     }
+    if (method.name === "ListOrganizations") {
+      fixture.listCalls += 1;
+      const gate = organizationListGate;
+      if (gate !== null && (await gate)) {
+        organizationListGate = null;
+        throw new ConnectError("List failed", Code.Internal);
+      }
+      organizationListGate = null;
+    }
     const response = await mock.unary(method, ...args);
     if (isMessage(response.message, ListOrganizationsResponseSchema)) {
+      if (visibleOrganizations !== null) {
+        const visible = visibleOrganizations;
+        response.message.organizations = response.message.organizations.filter(
+          (org) => visible.includes(org.organizationId),
+        );
+      }
       response.message.organizations = response.message.organizations.map(
         (org) =>
           org.organizationId === ineligibleOrganization

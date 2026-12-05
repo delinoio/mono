@@ -130,6 +130,9 @@ type Server struct {
 	gates         map[string]*Gate
 	linkReplyGate *Gate
 	calls         map[string]int
+	// pageTokens holds the page token of the last ListManageableBillingAccounts
+	// call as the fake received it.
+	pageTokens map[string]string
 }
 
 // Gate holds calls of one method until Release.
@@ -179,7 +182,7 @@ func New(t testing.TB, now func() time.Time) *Server {
 	}
 	f := &Server{now: now, accounts: map[string]*account{}, links: map[string]*link{}, usage: map[usageKey][2]int64{},
 		linkHistory: map[string][]*link{},
-		reported:    map[usageReportKey]usageAttribution{}, failures: map[string]error{}, replyFailures: map[string]error{}, gates: map[string]*Gate{}, calls: map[string]int{}}
+		reported:    map[usageReportKey]usageAttribution{}, failures: map[string]error{}, replyFailures: map[string]error{}, gates: map[string]*Gate{}, calls: map[string]int{}, pageTokens: map[string]string{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /oidc/token", f.token)
 	path, h := accountsv1connect.NewUsageServiceHandler(handler{f}, connect.WithInterceptors(authCheck{}))
@@ -370,6 +373,14 @@ func (f *Server) Calls(method string) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.calls[method]
+}
+
+// LastPageToken returns the page token that the last call of method received,
+// byte for byte, or an empty string when the call had none.
+func (f *Server) LastPageToken(method string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.pageTokens[method]
 }
 
 // Link returns the billing account that the organization is linked to and
@@ -729,6 +740,9 @@ func (h handler) ListManageableBillingAccounts(_ context.Context, req *connect.R
 	}
 	size := int(pageSize)
 	userID := req.Msg.GetUserId()
+	f.mu.Lock()
+	f.pageTokens[MethodListManageableBillingAccounts] = req.Msg.GetPageToken()
+	f.mu.Unlock()
 	token, err := decodeManageablePageToken(userID, req.Msg.GetPageToken())
 	if err != nil {
 		return nil, err

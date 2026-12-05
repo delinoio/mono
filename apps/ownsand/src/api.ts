@@ -20,6 +20,7 @@ import {
 import { GetDeviceResponseSchema } from "@delino/ownsand-protos/v1/device_pb";
 import { GetOrganizationResponseSchema } from "@delino/ownsand-protos/v1/organization_pb";
 import { GetSandboxResponseSchema } from "@delino/ownsand-protos/v1/sandbox_pb";
+import { TokenRefreshError } from "./auth.tsx";
 
 /**
  * The ListOrganizations request of the console. The control plane returns 50
@@ -69,7 +70,23 @@ export function createApiTransport(
         Code.PermissionDenied,
       );
     }
-    const token = await getAccessToken();
+    let token: string | undefined;
+    try {
+      token = await getAccessToken();
+    } catch (error) {
+      if (error instanceof TokenRefreshError) {
+        // The session may still be valid, so report a transient failure that
+        // the query retry policy retries and that keeps cached data.
+        throw new ConnectError(
+          "could not refresh the access token",
+          Code.Unavailable,
+          undefined,
+          undefined,
+          error,
+        );
+      }
+      throw error;
+    }
     if (token === undefined) {
       throw new ConnectError("not signed in", Code.Unauthenticated);
     }

@@ -11,6 +11,10 @@ import { createMockTransport } from "../src/mock/mock-api.ts";
 
 const params = new URLSearchParams(location.search);
 if (params.has("callback")) history.replaceState(null, "", "/callback");
+// The invitation link keeps its fragment: the page under test removes it.
+if (params.has("invitation")) {
+  history.replaceState(null, "", `/invitations/accept${location.hash}`);
+}
 
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing #root element");

@@ -2343,13 +2343,24 @@ function artifactPages(field, entries, count = entries.length) {
   ];
 }
 
-function buildJob(name, attempt, conclusion = "success") {
+function buildJob(name, attempt, conclusion = "success", execution = attempt) {
+  // The execution fields identify the run of the job. A failed-jobs rerun
+  // lists a copy of each job that it did not run again under the new
+  // attempt, with the execution fields of the original job.
   return {
     name: `Build server ${name}`,
     run_attempt: attempt,
     status: "completed",
     conclusion,
+    started_at: `2026-01-01T00:0${execution}:00Z`,
+    completed_at: `2026-01-01T00:0${execution}:30Z`,
+    runner_id: 1000 + execution,
   };
+}
+
+// The copy of a build job that a failed-jobs rerun lists under `attempt`.
+function copiedBuildJob(name, attempt, original = 1) {
+  return buildJob(name, attempt, "success", original);
 }
 
 function buildArtifact(
@@ -2441,9 +2452,39 @@ test(
         siteId: 103,
       },
       {
+        title: "failed-jobs rerun reuses the builds behind the listed copies",
+        builds: [],
+        jobs: [
+          copiedBuildJob("accounts-api", 2),
+          copiedBuildJob("ownsand-api", 2),
+        ],
+        servers: "101,102",
+        siteId: 103,
+      },
+      {
         title: "mixed retry combines a rebuilt server and an unchanged sibling",
         builds: [buildArtifact(201, "accounts-api", { attempt: 2 })],
         jobs: [buildJob("accounts-api", 2)],
+        servers: "201,102",
+        siteId: 103,
+      },
+      {
+        title: "mixed failed-jobs rerun combines a rebuild and a copy",
+        builds: [buildArtifact(201, "accounts-api", { attempt: 2 })],
+        jobs: [buildJob("accounts-api", 2), copiedBuildJob("ownsand-api", 2)],
+        servers: "201,102",
+        siteId: 103,
+      },
+      {
+        title: "a second failed-jobs rerun follows copies to the first build",
+        attempt: 3,
+        builds: [buildArtifact(201, "accounts-api", { attempt: 2 })],
+        jobs: [
+          buildJob("accounts-api", 2),
+          copiedBuildJob("ownsand-api", 2),
+          copiedBuildJob("accounts-api", 3, 2),
+          copiedBuildJob("ownsand-api", 3),
+        ],
         servers: "201,102",
         siteId: 103,
       },
@@ -2451,6 +2492,7 @@ test(
       await t.test(scenario.title, (t) => {
         const data = {
           plan: scenario.plan,
+          attempt: scenario.attempt,
           jobs: [...oldJobs, ...scenario.jobs],
           artifacts: [...oldArtifacts, ...scenario.builds],
           siteId: scenario.siteId,
@@ -2530,6 +2572,15 @@ test(
           ],
         },
         /Latest build of accounts-api did not succeed/,
+      ],
+      [
+        "copied build missing the original upload",
+        "servers",
+        {
+          jobs: [...jobs, copiedBuildJob("accounts-api", 2)],
+          artifacts: [ownsand, sites],
+        },
+        /artifact named server-20-1-accounts-api, found 0/,
       ],
       [
         "rebuilt server missing an upload",
@@ -4219,7 +4270,7 @@ const sandrunArgs = ["sandrun-api", ...httpArgs.slice(1)];
 //   STUB_IMAGE_RM_FAIL space-separated image references that `docker image rm`
 //                 fails for.
 //   STUB_UNLABELLED_IMAGES space-separated image references and IDs without
-//                 the claim-time cap capability label.
+//                 capability labels.
 //   STUB_NO_CURSOR_START_IMAGES space-separated image references that carry
 //                 the rollback guard label but not the Cursor start
 //                 reservation label.
@@ -4493,9 +4544,6 @@ case "$1" in
         echo "\${STUB_ADDRESS:-172.18.0.5}" ;;
     esac ;;
   run|create)
-    if [[ "\${STUB_REQUIRE_CAP_ACTIVE:-0}" == 1 ]]; then
-      [[ "$(cat "$VPS_ROOT/state/accounts-api.cap-accounting")" == active ]] || exit 1
-    fi
     code="\${STUB_RUN_EXIT:-0}"
     [[ "\$1" == run ]] || code="\${STUB_CREATE_EXIT:-0}"
     [[ "\$code" == 0 ]] || echo "docker: Error response from daemon: OCI runtime create failed" >&2
@@ -4652,7 +4700,6 @@ case "$1" in
             *sandrun.renewal-recovery*)
               [[ " \${STUB_NO_RENEWAL_RECOVERY_IMAGES:-} " == *" $5 "* ]] || echo durable-v1 ;;
             *sandrun.*) echo rollback-guard-v1 ;;
-            *) echo claim-time ;;
           esac
         fi ;;
       rm) [[ " \${STUB_IMAGE_RM_FAIL:-} " != *" $3 "* ]] || exit 1 ;;
@@ -4912,291 +4959,25 @@ test(
   },
 );
 
-const accountsCapState = "state/accounts-api.cap-accounting";
-const accountsCapDate = {
-  date: 'if [[ "$*" == "-u +%Y-%m" ]]; then echo "$STUB_CAP_MONTH"; else exec /bin/date "$@"; fi',
-};
-
 test(
-  "Accounts cap cutover drains every old container before the new UTC month and rejects legacy rollback",
+  "Accounts first deployment on a clean host starts the replacement",
   { skip: skipVps },
   (t) => {
-    const legacyID = oldestImage.split("@")[1];
-    const route =
-      "api.example.com {\n reverse_proxy accounts-api-old:8080\n}\n";
-    const setup = setupVps(t, accountsArgs, {
-      old: ["old1", "legacy"],
-      state: `${oldestImage}\n`,
-      route,
-      stubs: accountsCapDate,
-    });
-    const december = {
-      STUB_CAP_MONTH: "2026-12",
-      STUB_OLD_IMAGES: `legacy=${oldestImage}`,
-      STUB_UNLABELLED_IMAGES: `${legacyID} ${oldestImage}`,
-      STUB_REQUIRE_CAP_ACTIVE: "1",
-    };
-    const drainEnv = { ...december, VPS_ACCOUNTS_CAP_CUTOVER: "drain" };
-    const rejected = executeVps(setup, accountsArgs, december);
-    assert.equal(rejected.status, 1, rejected.stderr);
-    assert.match(
-      rejected.stderr,
-      /container legacy has no verified claim-time/,
-    );
-    assert.ok(!rejected.calls.some((call) => /^docker (run|stop) /.test(call)));
-    assert.equal(rejected.read(accountsCapState), undefined);
-
-    const stopFailed = executeVps(setup, accountsArgs, {
-      ...drainEnv,
-      STUB_STOP_FAIL: "legacy",
-    });
-    assert.equal(stopFailed.status, 1, stopFailed.stderr);
-    assert.match(
-      stopFailed.stderr,
-      /could not confirm.*container legacy stopped/,
-    );
-    assert.equal(stopFailed.read(accountsCapState), "draining\n");
-    assert.ok(
-      !stopFailed.calls.some((call) => /^docker (run|start) /.test(call)),
-    );
-
-    const unconfirmed = executeVps(setup, accountsArgs, {
-      ...drainEnv,
-      STUB_INVENTORY_REMAINS: "1",
-    });
-    assert.equal(unconfirmed.status, 1, unconfirmed.stderr);
-    assert.match(
-      unconfirmed.stderr,
-      /could not confirm.*all Accounts API containers/,
-    );
-    assert.equal(unconfirmed.read(accountsCapState), "draining\n");
-    assert.ok(
-      !unconfirmed.calls.some((call) => /^docker (run|start) /.test(call)),
-    );
-
-    const drained = executeVps(setup, accountsArgs, drainEnv);
-    assert.equal(drained.status, 0, drained.stderr);
-    assert.equal(drained.read(accountsCapState), "drained 2026-12\n");
-    assert.equal(drained.read("caddy/sites/accounts-api.caddy"), route);
-
-    const tooEarly = executeVps(setup, accountsArgs, {
-      ...december,
-      VPS_ACCOUNTS_CAP_SAFE_MONTH: "2026-11",
-    });
-    assert.equal(tooEarly.status, 1, tooEarly.stderr);
-    assert.match(tooEarly.stderr, /wait for a new UTC month/);
-    assert.ok(!tooEarly.calls.some((call) => call.startsWith("docker run ")));
-    assert.equal(tooEarly.read(accountsCapState), "drained 2026-12\n");
-
-    const january = { ...december, STUB_CAP_MONTH: "2027-01" };
-    const startupFailed = executeVps(setup, accountsArgs, {
-      ...january,
-      STUB_RUN_EXIT: "1",
-    });
-    assert.equal(startupFailed.status, 1, startupFailed.stderr);
-    assert.match(
-      startupFailed.stderr,
-      /awaits a healthy compatible replacement/,
-    );
-    assert.equal(startupFailed.read(accountsCapState), "active\n");
-    assert.equal(
-      startupFailed.read("state/accounts-api.current"),
-      `${oldestImage}\n`,
-    );
-
-    const rollback = executeVps(
-      setup,
-      ["accounts-api", oldestImage, ...accountsArgs.slice(2)],
-      january,
-    );
-    assert.equal(rollback.status, 1, rollback.stderr);
-    assert.match(rollback.stderr, /image .* has no verified claim-time/);
-    assert.ok(
-      !rollback.calls.some((call) => /^docker (run|start) /.test(call)),
-    );
-    assert.equal(rollback.read(accountsCapState), "active\n");
-
-    const activated = executeVps(setup, accountsArgs, january);
-    assert.equal(activated.status, 0, activated.stderr);
-    assert.equal(activated.read("state/accounts-api.current"), `${vpsImage}\n`);
+    const result = runVps(t, accountsArgs);
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(result.calls.some((call) => call.startsWith("docker run ")));
+    assert.equal(result.read("state/accounts-api.current"), `${vpsImage}\n`);
+    assert.equal(result.read("state/accounts-api.cap-accounting"), undefined);
   },
 );
 
 test(
-  "Accounts cap cutover accepts a reviewed UTC month only after the drain",
-  { skip: skipVps },
-  (t) => {
-    const setup = setupVps(t, accountsArgs, { stubs: accountsCapDate });
-    const env = { STUB_CAP_MONTH: "2027-01" };
-    const reviewed = { ...env, VPS_ACCOUNTS_CAP_SAFE_MONTH: "2027-01" };
-    const beforeDrain = executeVps(setup, accountsArgs, reviewed);
-    assert.equal(beforeDrain.status, 1, beforeDrain.stderr);
-    assert.match(beforeDrain.stderr, /run the Accounts API drain/);
-
-    const drain = { ...env, VPS_ACCOUNTS_CAP_CUTOVER: "drain" };
-    const drained = executeVps(setup, accountsArgs, drain);
-    assert.equal(drained.status, 0, drained.stderr);
-    const nextMonth = executeVps(setup, accountsArgs, {
-      ...drain,
-      STUB_CAP_MONTH: "2027-02",
-    });
-    assert.equal(nextMonth.status, 0, nextMonth.stderr);
-    assert.equal(nextMonth.read(accountsCapState), "drained 2027-01\n");
-
-    const activated = executeVps(setup, accountsArgs, reviewed);
-    assert.equal(activated.status, 0, activated.stderr);
-    assert.equal(activated.read(accountsCapState), "active\n");
-  },
-);
-
-test(
-  "Accounts cap drain on a clean host needs no env file and starts nothing",
-  { skip: skipVps },
-  (t) => {
-    const setup = setupVps(t, accountsArgs, {
-      envFile: null,
-      stubs: accountsCapDate,
-    });
-    const env = { STUB_CAP_MONTH: "2026-12" };
-    const envPath = join(setup.deployRoot, "env/accounts-api.env");
-
-    // Without the drain, a missing env file still stops the deployment.
-    const beforeDrain = executeVps(setup, accountsArgs, {
-      ...env,
-      VPS_ACCOUNTS_CAP_SAFE_MONTH: "2026-12",
-    });
-    assert.equal(beforeDrain.status, 1, beforeDrain.stderr);
-    assert.match(beforeDrain.stderr, /accounts-api\.env does not exist/);
-    assert.equal(beforeDrain.read(accountsCapState), undefined);
-
-    const drained = executeVps(setup, accountsArgs, {
-      ...env,
-      VPS_ACCOUNTS_CAP_CUTOVER: "drain",
-    });
-    assert.equal(drained.status, 0, drained.stdout + drained.stderr);
-    assert.equal(drained.read(accountsCapState), "drained 2026-12\n");
-    assert.ok(
-      !drained.calls.some((call) =>
-        /^docker (run|create|start|stop|rm) /.test(call),
-      ),
-      drained.calls.join("\n"),
-    );
-    assert.equal(drained.read("caddy/sites/accounts-api.caddy"), undefined);
-    assert.equal(drained.read("state/accounts-api.current"), undefined);
-    assert.equal(existsSync(envPath), false);
-
-    // The drain does not replace the env file that a deployment needs.
-    const noEnvFile = executeVps(setup, accountsArgs, {
-      ...env,
-      VPS_ACCOUNTS_CAP_SAFE_MONTH: "2026-12",
-    });
-    assert.equal(noEnvFile.status, 1, noEnvFile.stderr);
-    assert.match(noEnvFile.stderr, /accounts-api\.env does not exist/);
-    assert.equal(noEnvFile.read(accountsCapState), "drained 2026-12\n");
-
-    writeFileSync(envPath, "LOG_LEVEL=info\n");
-    const tooEarly = executeVps(setup, accountsArgs, env);
-    assert.equal(tooEarly.status, 1, tooEarly.stderr);
-    assert.match(tooEarly.stderr, /wait for a new UTC month/);
-    const activated = executeVps(setup, accountsArgs, {
-      ...env,
-      VPS_ACCOUNTS_CAP_SAFE_MONTH: "2026-12",
-    });
-    assert.equal(activated.status, 0, activated.stdout + activated.stderr);
-    assert.equal(activated.read(accountsCapState), "active\n");
-    assert.equal(activated.read("state/accounts-api.current"), `${vpsImage}\n`);
-  },
-);
-
-test(
-  "Accounts cap drain without an env file still fails for an existing host",
-  { skip: skipVps },
-  (t) => {
-    const drain = {
-      STUB_CAP_MONTH: "2026-12",
-      VPS_ACCOUNTS_CAP_CUTOVER: "drain",
-    };
-    const envMissing = /accounts-api\.env does not exist/;
-
-    // A container needs the env file, so the drain stops before it removes
-    // anything.
-    const running = runVps(t, accountsArgs, {
-      envFile: null,
-      old: ["old1"],
-      stubs: accountsCapDate,
-      env: drain,
-    });
-    assert.equal(running.status, 1, running.stderr);
-    assert.match(running.stderr, envMissing);
-    assert.ok(
-      !running.calls.some((call) => /^docker (run|stop|rm) /.test(call)),
-    );
-    assert.equal(running.read(accountsCapState), undefined);
-
-    // A deployment record shows that the host is not clean.
-    const recorded = runVps(t, accountsArgs, {
-      envFile: null,
-      state: `${vpsImage}\n`,
-      stubs: accountsCapDate,
-      env: drain,
-    });
-    assert.equal(recorded.status, 1, recorded.stderr);
-    assert.match(recorded.stderr, envMissing);
-    assert.equal(recorded.read(accountsCapState), undefined);
-
-    // Other services keep requiring the env file for every invocation.
-    const other = runVps(t, httpArgs, {
-      envFile: null,
-      stubs: accountsCapDate,
-      env: drain,
-    });
-    assert.equal(other.status, 1, other.stderr);
-    assert.match(other.stderr, /api\.env does not exist/);
-
-    // A drain with an env snapshot validates the snapshot, even on a clean
-    // host: a missing snapshot and a corrupt one both fail.
-    const hex = "ab".repeat(32);
-    const missingSnapshot = runVps(t, [...accountsArgs, `sha256:${hex}`], {
-      envFile: null,
-      stubs: accountsCapDate,
-      env: drain,
-    });
-    assert.equal(missingSnapshot.status, 1, missingSnapshot.stderr);
-    assert.match(missingSnapshot.stderr, /snapshot/);
-    assert.equal(missingSnapshot.read(accountsCapState), undefined);
-
-    const corruptSnapshot = runVps(t, [...accountsArgs, `sha256:${hex}`], {
-      envFile: null,
-      stubs: accountsCapDate,
-      env: drain,
-      prepare(deployRoot) {
-        mkdirSync(join(deployRoot, "env/accounts-api"), { recursive: true });
-        writeFileSync(
-          join(deployRoot, `env/accounts-api/${hex}.env`),
-          "LOG_LEVEL=info\n",
-        );
-      },
-    });
-    assert.equal(corruptSnapshot.status, 1, corruptSnapshot.stderr);
-    assert.match(corruptSnapshot.stderr, /snapshot/);
-    assert.equal(corruptSnapshot.read(accountsCapState), undefined);
-  },
-);
-
-test(
-  "Accounts deploys and rolls back verified compatible images with the normal route order",
+  "Accounts deploys and rolls back with the normal route order",
   { skip: skipVps },
   (t) => {
     const first = runVps(t, accountsArgs, {
       old: ["old1"],
       state: `${olderImage}\n`,
-      env: { STUB_UNLABELLED_IMAGES: olderImage.split("@")[1] },
-      prepare(deployRoot) {
-        writeFileSync(
-          join(deployRoot, "state/accounts-api.cap-compatible-images"),
-          `${olderImage}\n`,
-        );
-      },
     });
     assert.equal(first.status, 0, first.stderr);
     assert.ok(first.calls.includes("docker stop --time 60 old1"));
@@ -5207,7 +4988,6 @@ test(
       first.calls.indexOf("docker stop --time 60 old1"),
     ];
     assert.ok(order.every((index, step) => index > (order[step - 1] ?? -1)));
-    assert.equal(first.read(accountsCapState), "active\n");
     assert.equal(first.read("state/accounts-api.previous"), `${olderImage}\n`);
 
     const rollback = runVps(

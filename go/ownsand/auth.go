@@ -156,14 +156,33 @@ func (r *redactingConn) Send(m any) error {
 
 func (r *redactingConn) Receive(m any) error {
 	err := r.StreamingClientConn.Receive(m)
-	if err != nil && r.logged.CompareAndSwap(false, true) {
+	if err != nil {
 		logErr := err
 		if errors.Is(err, io.EOF) {
 			logErr = nil
 		}
-		r.client.logRPC(r.ctx, r.Spec().Procedure, r.start, logErr)
+		r.logOnce(logErr)
 	}
 	return r.client.redact(err, r.token)
+}
+
+// CloseResponse logs a stream that the caller stops at its terminal event
+// without another Receive call: the relay Exec, AttachExec and ReadFile loops
+// return at the terminal event and close the stream, so Receive never sees
+// the end of the stream. The record has no error because the stream did not
+// fail before the caller stopped it. A stream that already logged an error or
+// the end of the stream in Receive logs nothing more.
+func (r *redactingConn) CloseResponse() error {
+	err := r.StreamingClientConn.CloseResponse()
+	r.logOnce(nil)
+	return r.client.redact(err, r.token)
+}
+
+// logOnce logs the RPC of the stream for its first outcome only.
+func (r *redactingConn) logOnce(err error) {
+	if r.logged.CompareAndSwap(false, true) {
+		r.client.logRPC(r.ctx, r.Spec().Procedure, r.start, err)
+	}
 }
 
 // redact removes the credential from an error message while keeping the

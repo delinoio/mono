@@ -19,6 +19,7 @@ import { toast } from "delino-ui/toast";
 import {
   BillingMeter,
   type BillingMeterUsage,
+  type GetBillingStatusResponse,
   BillingService,
 } from "@delino/ownsand-protos/v1/billing_pb";
 import { SandboxService } from "@delino/ownsand-protos/v1/sandbox_pb";
@@ -173,6 +174,13 @@ export function BillingSection() {
   // The cache can report a terminal error before the dialog has rerendered.
   const canSubmit = () =>
     hasUsableBillingStatus(queryClient.getQueryState(statusOptions.queryKey));
+  // The cache can also report a link before the dialog has rerendered. A
+  // second link request would then fail or replace the link that just landed,
+  // so the link dialog reads the latest cached status at submit time.
+  const canSubmitLink = () =>
+    canSubmit() &&
+    queryClient.getQueryData<GetBillingStatusResponse>(statusOptions.queryKey)
+      ?.billing?.linked !== true;
 
   if (linking && !linkOpen) setLinking(false);
   if (unlinkTarget !== undefined && !unlinkOpen) setUnlinkTarget(undefined);
@@ -301,7 +309,7 @@ export function BillingSection() {
         <>
           <LinkBillingDialog
             open={linkOpen}
-            canSubmit={canSubmit}
+            canSubmit={canSubmitLink}
             onOpenChange={setLinking}
           />
           <ConfirmDialog

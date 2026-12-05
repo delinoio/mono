@@ -2,7 +2,7 @@
 import type { Transport } from "@connectrpc/connect";
 import { TransportProvider } from "@connectrpc/connect-query";
 import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { Button } from "delino-ui/button";
+import { Button, ButtonVariant } from "delino-ui/button";
 import { ToastRegion } from "delino-ui/toast";
 import {
   type ReactNode,
@@ -257,6 +257,22 @@ function SignIn({ configured }: { configured: boolean }) {
       <main className="sign-in">
         <h1>OwnSand</h1>
         <p className="muted">{t("signIn.tagline")}</p>
+        {/* The SDK clears the local session before it contacts the provider,
+            so a failed shared sign-out lands here, where the user has no
+            sign-out control. Keep the failure and its retry visible. */}
+        {auth.signOutFailed ? (
+          <div className="notice notice-error" role="alert">
+            <p>{t("auth.sharedSignOutFailed")}</p>
+            <Button
+              type="button"
+              variant={ButtonVariant.Secondary}
+              pendingAnnouncement={t("common.loading")}
+              onClick={() => auth.signOut()}
+            >
+              {t("auth.retrySignOut")}
+            </Button>
+          </div>
+        ) : null}
         {auth.storageUnavailable ? (
           <SignInStorageNotice />
         ) : configured ? (

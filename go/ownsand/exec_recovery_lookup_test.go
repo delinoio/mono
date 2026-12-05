@@ -343,7 +343,7 @@ func TestExecRecoveryLookupExpiredOrInactive(t *testing.T) {
 	op := execOp{s: cp.handle(t, c), rec: newRecovery(0)}
 	last := errors.New(recoveryLookupFailure)
 	op.rec.fail(last)
-	sb, err := op.lookupSandbox(context.Background())
+	sb, err := op.lookupSandbox(context.Background(), nil)
 	if sb != nil || !errors.Is(err, errRecoveryDeadline) || !errors.Is(err, last) || lookup.calls != 0 {
 		t.Fatalf("expired lookup = (%v, %v), calls = %d", sb, err, lookup.calls)
 	}
@@ -351,8 +351,147 @@ func TestExecRecoveryLookupExpiredOrInactive(t *testing.T) {
 	op.rec.reset()
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	sb, err = op.lookupSandbox(ctx)
+	sb, err = op.lookupSandbox(ctx, nil)
 	if sb != nil || err != context.DeadlineExceeded || lookup.calls != 1 {
 		t.Fatalf("lookup outside recovery = (%v, %v), calls = %d", sb, err, lookup.calls)
 	}
+}
+
+// heldLookupReply holds the first GetSandbox of a peer exec until the test
+// releases it, and then answers even though the lookup context ended. It
+// models a reply that arrives after Sandbox.Close.
+type heldLookupReply struct {
+	ownsandv1connect.SandboxServiceClient
+	t        *testing.T
+	state    ownsandv1.SandboxState
+	calls    atomic.Int32
+	entered  chan struct{}
+	canceled chan struct{}
+	release  chan struct{}
+}
+
+func (r *heldLookupReply) GetSandbox(ctx context.Context, _ *connect.Request[ownsandv1.GetSandboxRequest]) (*connect.Response[ownsandv1.GetSandboxResponse], error) {
+	r.t.Helper()
+	if r.calls.Add(1) != 1 {
+		r.t.Errorf("GetSandbox call %d, want only the first lookup", r.calls.Load())
+		return nil, errors.New("unexpected GetSandbox call")
+	}
+	close(r.entered)
+	// Bound each wait independently of the lookup context under test.
+	limit := time.NewTimer(5 * time.Second)
+	defer limit.Stop()
+	select {
+	case <-ctx.Done():
+		close(r.canceled)
+	case <-limit.C:
+		r.t.Error("lookup context was not canceled by Close")
+		return nil, errors.New("lookup context was not canceled")
+	}
+	select {
+	case <-r.release:
+	case <-limit.C:
+		r.t.Error("GetSandbox reply was not released")
+		return nil, errors.New("reply was not released")
+	}
+	sb := &ownsandv1.Sandbox{State: r.state}
+	return connect.NewResponse(&ownsandv1.GetSandboxResponse{Sandbox: sb}), nil
+}
+
+// TestPeerExecLookupDiscardsReplyAfterClose closes the handle while the
+// advisory lookup after failed_precondition is in flight. The lookup context
+// ends with the close, a late terminal or paused reply is discarded, and the
+// exec returns the handle-closed error with no retry.
+func TestPeerExecLookupDiscardsReplyAfterClose(t *testing.T) {
+	t.Parallel()
+	for _, state := range []ownsandv1.SandboxState{
+		ownsandv1.SandboxState_SANDBOX_STATE_DELETED,
+		ownsandv1.SandboxState_SANDBOX_STATE_PAUSED,
+	} {
+		t.Run(state.String(), func(t *testing.T) {
+			t.Parallel()
+			cp := newFakeCP(t)
+			cp.p2pScript = func(int) p2pAction {
+				return peerExecReply(&ownsandv1.ErrorDetail{Code: ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION})
+			}
+			c := cp.client(t, TransportPeerToPeer)
+			lookup := &heldLookupReply{
+				t:        t,
+				state:    state,
+				entered:  make(chan struct{}),
+				canceled: make(chan struct{}),
+				release:  make(chan struct{}),
+			}
+			c.sandboxes = lookup
+			s := cp.handle(t, c)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			done := make(chan execResult, 1)
+			go func() {
+				result, err := s.Exec(ctx, ExecParams{Command: []string{"x"}})
+				done <- execResult{res: result, err: err}
+			}()
+			select {
+			case <-lookup.entered:
+			case got := <-done:
+				t.Fatalf("Exec ended before the lookup: %+v", got)
+			case <-ctx.Done():
+				t.Fatal("lookup did not start")
+			}
+			_ = s.Close()
+			select {
+			case <-lookup.canceled:
+			case <-time.After(3 * time.Second):
+				t.Fatal("Close did not cancel the lookup context")
+			}
+			// Deliver the reply after the close.
+			close(lookup.release)
+			select {
+			case got := <-done:
+				if got.res != nil || got.err != errHandleClosed {
+					t.Fatalf("Exec = (%+v, %v), want the handle-closed error", got.res, got.err)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("Exec did not return after Close")
+			}
+			cp.mu.Lock()
+			defer cp.mu.Unlock()
+			if lookup.calls.Load() != 1 || cp.p2pRequests != 1 || len(cp.relayLog) != 0 {
+				t.Errorf("after Close: %d GetSandbox calls, %d peer requests, relay calls %v", lookup.calls.Load(), cp.p2pRequests, cp.relayLog)
+			}
+		})
+	}
+}
+
+// TestExecLookupSandboxHandleDone covers lookupSandbox directly: a closed
+// handle ends a peer lookup, the caller's cancellation keeps precedence, and
+// a nil handleDone (the relay) leaves the lookup unchanged.
+func TestExecLookupSandboxHandleDone(t *testing.T) {
+	t.Parallel()
+	closed := make(chan struct{})
+	close(closed)
+	t.Run("closed before the lookup", func(t *testing.T) {
+		t.Parallel()
+		cp := newFakeCP(t)
+		lookup := &recoveryLookupReply{t: t, state: ownsandv1.SandboxState_SANDBOX_STATE_RUNNING}
+		c := cp.client(t, TransportPeerToPeer)
+		c.sandboxes = lookup
+		op := execOp{s: cp.handle(t, c), rec: newRecovery(0)}
+		sb, err := op.lookupSandbox(t.Context(), closed)
+		if sb != nil || err != errHandleClosed || lookup.calls != 0 {
+			t.Fatalf("lookup = (%v, %v), calls = %d, want errHandleClosed and no call", sb, err, lookup.calls)
+		}
+	})
+	t.Run("caller cancellation wins over close", func(t *testing.T) {
+		t.Parallel()
+		cp := newFakeCP(t)
+		c := cp.client(t, TransportPeerToPeer)
+		c.sandboxes = &recoveryLookupReply{t: t, state: ownsandv1.SandboxState_SANDBOX_STATE_RUNNING}
+		op := execOp{s: cp.handle(t, c), rec: newRecovery(0)}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		sb, err := op.lookupSandbox(ctx, closed)
+		if sb != nil || !errors.Is(err, context.Canceled) {
+			t.Fatalf("lookup = (%v, %v), want context.Canceled", sb, err)
+		}
+	})
 }

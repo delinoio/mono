@@ -5965,7 +5965,7 @@ func TestTickRestoresTheRecordedStateAfterAFailedRollback(t *testing.T) {
 				t.Fatalf("failed command error = %v; want both errors", err)
 			}
 			// The runtime still fails: the tick keeps the uncertainty.
-			e.m.Tick(ctx, false)
+			e.tickAndWait()
 			if paused, _, _ := e.rt.vmState(id); paused == wantPaused {
 				t.Fatalf("VM matches the record while the runtime fails: paused=%v", paused)
 			}
@@ -5973,7 +5973,8 @@ func TestTickRestoresTheRecordedStateAfterAFailedRollback(t *testing.T) {
 				t.Fatalf("fence = %v; want no state while the runtime is uncertain", entry)
 			}
 			*undoFault = nil
-			e.m.Tick(ctx, false)
+			// The recovery runs in the background, so wait for it.
+			e.tickAndWait()
 			paused, pauseCalls, resumeCalls := e.rt.vmState(id)
 			if paused != wantPaused {
 				t.Fatalf("VM paused=%v after the recovery tick; want %v", paused, wantPaused)
@@ -5984,7 +5985,7 @@ func TestTickRestoresTheRecordedStateAfterAFailedRollback(t *testing.T) {
 			if entry, known := e.m.PauseResumeFenceEntry(id); !known || !proto.Equal(entry, before) {
 				t.Fatalf("fence after recovery = %v, known=%v; want %v", entry, known, before)
 			}
-			e.m.Tick(ctx, false)
+			e.tickAndWait()
 			if _, p, r := e.rt.vmState(id); p != pauseCalls || r != resumeCalls {
 				t.Fatalf("calls after a settled tick = %d/%d; want %d/%d", p, r, pauseCalls, resumeCalls)
 			}
@@ -6025,7 +6026,7 @@ func TestTickDoesNotRestoreAfterDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, p0, r0 := e.rt.vmState(id)
-	e.m.Tick(ctx, false)
+	e.tickAndWait()
 	if _, p, r := e.rt.vmState(id); p != p0 || r != r0 {
 		t.Fatalf("tick moved the runtime after delete: %d/%d, want %d/%d", p, r, p0, r0)
 	}

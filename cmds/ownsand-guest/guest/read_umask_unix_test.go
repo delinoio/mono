@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+//go:build linux || darwin
+
+package guest
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"testing"
+
+	"golang.org/x/sys/unix"
+)
+
+// TestReadSnapshotUnderRestrictiveUmask runs a read under umask 0200 and 0400
+// and under an ordinary umask. Under 0200 the snapshot directory would lose
+// owner write access, and under 0400 the snapshot file would lose owner read
+// access, so the read could not create or reopen its snapshot. The subprocess
+// isolates the process-wide umask from the other tests; it runs as the user of
+// the test process (an unprivileged user in CI, where the missing owner bits
+// would fail the read; the mode checks hold for any user).
+func TestReadSnapshotUnderRestrictiveUmask(t *testing.T) {
+	t.Parallel()
+	const (
+		umaskEnv = "OWNSAND_READ_UMASK_TEST_UMASK"
+		rootEnv  = "OWNSAND_READ_UMASK_TEST_ROOT"
+		// An inherited variable alone must not select the child path.
+		childEnv = "OWNSAND_READ_UMASK_TEST_CHILD"
+	)
+	if os.Getenv(childEnv) != "1" {
+		for _, umask := range []string{"0022", "0200", "0400"} {
+			t.Run("umask "+umask, func(t *testing.T) {
+				t.Parallel()
+				cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestReadSnapshotUnderRestrictiveUmask$", "-test.v")
+				cmd.Env = append(os.Environ(), umaskEnv+"="+umask, rootEnv+"="+t.TempDir(), childEnv+"=1")
+				output, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("read under umask %s: %v\n%s", umask, err, output)
+				}
+				t.Logf("%s", output)
+			})
+		}
+		return
+	}
+
+	umask, err := strconv.ParseUint(os.Getenv(umaskEnv), 8, 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := os.Getenv(rootEnv)
+	// Create every path that the test itself needs before the umask applies.
+	src := filepath.Join(root, "data")
+	const content = "restrictive umask payload"
+	if err := os.WriteFile(src, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	state := filepath.Join(root, "missing", "state")
+	h := func() *harness {
+		defer unix.Umask(unix.Umask(int(umask)))
+		return newHarness(t, func(cfg *Config) { cfg.StateDir = state })
+	}()
+	// Keep the umask for the read as well: the snapshot file is created lazily.
+	defer unix.Umask(unix.Umask(int(umask)))
+	req := readReq(t, src)
+	requireReadPayload(t, h, req, content)
+
+	requireMode := func(path string, want os.FileMode) {
+		t.Helper()
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != want {
+			t.Fatalf("%s mode = %04o, want %04o", filepath.Base(path), got, want)
+		}
+	}
+	requireMode(h.srv.reads.dir, 0o700)
+	files := filesUnder(t, h.srv.reads.dir)
+	if len(files) != 1 {
+		t.Fatalf("snapshot files: %v, want exactly one", files)
+	}
+	requireMode(files[0], 0o600)
+	// A retry of the read_id reopens the retained snapshot.
+	h.waitReadCallsEnded(req.GetReadId())
+	requireReadPayload(t, h, req, content)
+}

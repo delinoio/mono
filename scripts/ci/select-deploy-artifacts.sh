@@ -17,6 +17,11 @@ jobs='[]'
 if [[ "$target" == servers ]]; then
   # Include previous executions for matrix jobs that a failed-jobs rerun
   # did not rebuild. The latest execution of each job must have succeeded.
+  # A failed-jobs rerun lists every job that it did not run again under the
+  # new attempt too: a copy with a new job ID and the new run_attempt, but
+  # with the start time, completion time and runner of the original
+  # execution. A copy uploads nothing, so its artifact keeps the attempt
+  # number of the original execution.
   jobs="$(gh api "$run/jobs?filter=all&per_page=100" --paginate --slurp)"
 fi
 artifacts="$(gh api "$run/artifacts?per_page=100" --paginate --slurp)"
@@ -42,14 +47,25 @@ ids="$(printf '%s\n' "$jobs" "$artifacts" | jq -ers \
     | only("artifact named \($name)")
     | if .expired == false and (.id | positive_integer) then .id
       else error("Unusable artifact \($name)") end;
+  # The execution of a job: its start time, completion time and runner. A
+  # copy that a failed-jobs rerun lists under a later attempt has the same
+  # execution as the original job. Null when a field is missing.
+  def execution:
+    [.started_at, .completed_at, .runner_id]
+    | if all(.[]; . != null) then . else null end;
   def server_attempt($jobs; $name):
     [$jobs[] | select(.name == "Build server " + $name)]
     | if all(.[]; .run_attempt | run_attempt) then .
       else error("Invalid build attempt for \($name)") end
+    | . as $builds
     | group_by(.run_attempt) | last // []
     | only("latest build job for \($name)")
-    | if .status == "completed" and .conclusion == "success" then .run_attempt
-      else error("Latest build of \($name) did not succeed") end;
+    | if .status == "completed" and .conclusion == "success" then .
+      else error("Latest build of \($name) did not succeed") end
+    | execution as $execution
+    | if $execution == null then .run_attempt
+      else [$builds[] | select(execution == $execution) | .run_attempt] | min
+      end;
   def verify_sites($artifacts):
     if ($site_id | test("^[1-9][0-9]*$")) then .
     else error("No valid static-site build artifact ID") end
