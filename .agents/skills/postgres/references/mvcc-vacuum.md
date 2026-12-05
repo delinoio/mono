@@ -8,7 +8,7 @@ tags: postgres, mvcc, vacuum, autovacuum, xid, bloat, dead-tuples
 
 ## MVCC
 
-Every `UPDATE` creates a new tuple and marks the old one dead; `DELETE` marks tuples dead. Dead tuples accumulate until `VACUUM` reclaims space. Each transaction gets a 32-bit XID (2^32 ≈ 4B values, but modular comparison means the effective danger zone is 2^31 ≈ 2B). VACUUM must freeze old XIDs to prevent wraparound.
+Every `UPDATE` creates a new tuple and marks the old one dead; `DELETE` marks tuples dead. Dead tuples accumulate until `VACUUM` reclaims space. Every transaction has a virtual transaction ID. A permanent 32-bit XID is normally allocated only when the transaction first modifies data, or when a function such as `pg_current_xact_id()` forces an assignment, so a read-only transaction can finish without one (`pg_current_xact_id_if_assigned()` returns NULL in that case). XIDs come from a 32-bit counter (2^32 ≈ 4B values, but modular comparison means the effective danger zone is 2^31 ≈ 2B). VACUUM must freeze old XIDs to prevent wraparound.
 
 ## VACUUM vs VACUUM FULL
 
