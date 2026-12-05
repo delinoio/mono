@@ -3,6 +3,7 @@
 package layers_test
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -36,8 +37,9 @@ func TestStartupSandboxIgnoresIntermediaryNotFound(t *testing.T) {
 	sandboxID := w.runner(t, runnerID).GetOwnsandSandboxId()
 
 	eventually(t, "repeated status reads", func() bool { return w.fake.Calls("GetSandbox") >= 3 })
-	stays(t, "the runner keeps starting", func() bool {
-		return w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_CREATING
+	staysCtx(t, "the runner keeps starting", func(ctx context.Context) (bool, error) {
+		runner, err := w.runnerCtx(ctx, runnerID)
+		return runner.GetState() == sandrunv1.RunnerState_RUNNER_STATE_CREATING, err
 	})
 	w.fake.SetRunning(w.osOrg, sandboxID)
 	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.GetError = nil })
@@ -60,8 +62,9 @@ func TestActiveSandboxIgnoresIntermediaryNotFound(t *testing.T) {
 	calls := w.fake.Calls("GetSandbox")
 	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.GetError = intermediaryNotFound() })
 	eventually(t, "status reads that fail with the gateway 404", func() bool { return w.fake.Calls("GetSandbox") >= calls+3 })
-	stays(t, "the runner keeps running", func() bool {
-		return w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_BUSY
+	staysCtx(t, "the runner keeps running", func(ctx context.Context) (bool, error) {
+		runner, err := w.runnerCtx(ctx, runnerID)
+		return runner.GetState() == sandrunv1.RunnerState_RUNNER_STATE_BUSY, err
 	})
 	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.GetError = nil })
 	calls = w.fake.Calls("GetSandbox")
@@ -90,12 +93,14 @@ func TestDeleteFinalizeIgnoresIntermediaryNotFound(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, "repeated DeleteSandbox attempts", func() bool { return w.fake.Calls("DeleteSandbox") >= 3 })
-	stays(t, "the runner stays DELETING with its sandbox", func() bool {
-		return w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETING && w.fake.Active(w.osOrg) == 1
+	staysCtx(t, "the runner stays DELETING with its sandbox", func(ctx context.Context) (bool, error) {
+		runner, err := w.runnerCtx(ctx, runnerID)
+		return runner.GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETING && w.fake.Active(w.osOrg) == 1, err
 	})
 	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.DeleteError = nil })
-	eventually(t, "the retry deletes the sandbox", func() bool {
-		return w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
+	eventuallyCtx(t, "the retry deletes the sandbox", func(ctx context.Context) (bool, error) {
+		runner, err := w.runnerCtx(ctx, runnerID)
+		return runner.GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED, err
 	})
 	if got := w.fake.Active(w.osOrg); got != 0 {
 		t.Fatalf("active sandboxes after the retry = %d, want 0", got)
