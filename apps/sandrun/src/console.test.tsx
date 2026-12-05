@@ -7610,6 +7610,147 @@ describe("setup guidance", () => {
     },
   );
 
+  /** Fails one method from the moment a test calls `fail`. */
+  function failingAfterLoad(base: Transport, methodName: string) {
+    let code: Code | undefined;
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...args) {
+        if (code !== undefined && method.name === methodName) {
+          throw new ConnectError("Refresh failed", code);
+        }
+        return base.unary(method, ...args);
+      },
+    };
+    return {
+      transport,
+      fail(next: Code | undefined) {
+        code = next;
+      },
+    };
+  }
+
+  const createProfile = "Create a runner profile";
+  const connectWorkSource = "Connect GitHub or create an agent integration";
+
+  test.each([
+    {
+      failed: "ListRunnerProfiles",
+      options: { firstState: GitHubInstallationState.ACTIVE },
+      step: createProfile,
+    },
+    {
+      failed: "ListGitHubInstallations",
+      options: { firstState: GitHubInstallationState.ACTIVE },
+      step: createProfile,
+    },
+    {
+      failed: "ListAgentIntegrations",
+      options: { firstState: GitHubInstallationState.SUSPENDED },
+      step: connectWorkSource,
+    },
+  ])(
+    "hides $step after a terminal $failed refresh and restores it after recovery",
+    async ({ failed, options, step }) => {
+      const { transport, fail } = failingAfterLoad(
+        setupWithGitHubInstallations(createMockTransport(), options),
+        failed,
+      );
+      const client = renderConsole(acmePath, { transport });
+      const checklist = await screen.findByRole("region", {
+        name: "Set up SandRun",
+      });
+      expect(within(checklist).getByRole("link", { name: step })).toBeTruthy();
+
+      fail(Code.PermissionDenied);
+      await refetch(client);
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("region", { name: "Set up SandRun" }),
+        ).toBeNull(),
+      );
+      await click(screen.getByRole("link", { name: "Runners" }));
+      expect(
+        await screen.findByText(/Runners start for waiting requests/),
+      ).toBeTruthy();
+      expect(screen.queryByRole("link", { name: step })).toBeNull();
+
+      fail(undefined);
+      await refetch(client);
+      expect(await screen.findByRole("link", { name: step })).toBeTruthy();
+    },
+  );
+
+  test.each([
+    {
+      failed: "ListRunnerProfiles",
+      options: { firstState: GitHubInstallationState.ACTIVE },
+    },
+    {
+      failed: "ListGitHubInstallations",
+      options: { firstState: GitHubInstallationState.ACTIVE },
+    },
+    {
+      failed: "ListAgentIntegrations",
+      options: { firstState: GitHubInstallationState.ACTIVE },
+    },
+  ])(
+    "keeps $failed guidance after a transient refresh error",
+    async ({ failed, options }) => {
+      const { transport, fail } = failingAfterLoad(
+        setupWithGitHubInstallations(createMockTransport(), options),
+        failed,
+      );
+      const client = renderConsole(acmePath, { transport });
+      await screen.findByRole("region", { name: "Set up SandRun" });
+
+      fail(Code.Unavailable);
+      await refetch(client);
+
+      const checklist = screen.getByRole("region", { name: "Set up SandRun" });
+      expect(
+        within(checklist).getByRole("link", { name: createProfile }),
+      ).toBeTruthy();
+      await click(screen.getByRole("link", { name: "Runners" }));
+      expect(await screen.findByText("No runners match")).toBeTruthy();
+      expect(
+        (await screen.findByRole("link", { name: createProfile })).getAttribute(
+          "href",
+        ),
+      ).toBe(`${acmePath}/profiles`);
+    },
+  );
+
+  test.each(["ListGitHubInstallations", "ListAgentIntegrations"])(
+    "keeps the work source that another lookup confirms after a terminal %s refresh",
+    async (failed) => {
+      const existingAgentIntegration = failed === "ListGitHubInstallations";
+      const { transport, fail } = failingAfterLoad(
+        setupWithGitHubInstallations(createMockTransport(), {
+          firstState: existingAgentIntegration
+            ? GitHubInstallationState.SUSPENDED
+            : GitHubInstallationState.ACTIVE,
+          existingAgentIntegration,
+        }),
+        failed,
+      );
+      const client = renderConsole(acmePath, { transport });
+      await screen.findByRole("link", { name: createProfile });
+
+      fail(Code.PermissionDenied);
+      await refetch(client);
+
+      const checklist = await screen.findByRole("region", {
+        name: "Set up SandRun",
+      });
+      expect(
+        within(checklist)
+          .getByRole("link", { name: createProfile })
+          .getAttribute("href"),
+      ).toBe(`${acmePath}/profiles`);
+    },
+  );
+
   test("offers a work source when both lists are empty and profiles fail", async () => {
     const mock = linkedSetupTransport(createMockTransport(), [
       "ListGitHubInstallations",

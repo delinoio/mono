@@ -18,7 +18,7 @@ import { paginate } from "sandrun-sdk";
 import { MAX_PAGE_SIZE } from "../api.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
 import { Link, orgPath, RouteId } from "../router.tsx";
-import { Empty, showsFullError } from "./ui.tsx";
+import { Empty, showsFullError, usableQueryData } from "./ui.tsx";
 
 /** The steps of the first setup, in the order of the console contract. */
 export enum SetupStep {
@@ -101,7 +101,7 @@ const listGitHubInstallations = GitHubService.method.listGitHubInstallations;
 
 function useActiveGitHubInstallation(organizationId: string) {
   const transport = useTransport();
-  const { data, isError } = useReactQuery({
+  const query = useReactQuery({
     queryKey: [
       ...createConnectQueryKey({
         schema: listGitHubInstallations,
@@ -127,7 +127,9 @@ function useActiveGitHubInstallation(organizationId: string) {
       return false;
     },
   });
-  return isError ? undefined : data;
+  // A transient refresh error keeps the last complete scan. A terminal error
+  // or a first-load error makes the prerequisite unknown.
+  return usableQueryData(query);
 }
 
 function useSetupGuidance(organizationId: string) {
@@ -144,13 +146,16 @@ function useSetupGuidance(organizationId: string) {
     pageSize: 1,
   });
   if (showsFullError(link)) return undefined;
+  // A terminal refresh error makes a cached lookup unknown, like the link.
+  const integrationsData = usableQueryData(integrations);
+  const profilesData = usableQueryData(profiles);
   const linkState = link.data && (link.data.link?.state ?? null);
   const step = nextSetupStep({
     linkState,
     hasGitHubInstallation,
     hasAgentIntegration:
-      integrations.data && integrations.data.integrations.length > 0,
-    hasRunnerProfile: profiles.data && profiles.data.profiles.length > 0,
+      integrationsData && integrationsData.integrations.length > 0,
+    hasRunnerProfile: profilesData && profilesData.profiles.length > 0,
   });
   if (step === undefined || step === SetupStep.Done) return undefined;
   const text: StepText =

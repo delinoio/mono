@@ -64,24 +64,28 @@ export enum SetupGitHubRefresh {
   Agent = "refresh-github-with-agent",
 }
 
+/** The lookups of the setup guidance that the refresh fixture can fail. */
+export type SetupRefreshMethod =
+  "ListGitHubInstallations" | "ListAgentIntegrations" | "ListRunnerProfiles";
+
 export function setupWithGitHubRefresh(
   mock: Transport,
   mode: SetupGitHubRefresh,
 ) {
-  let fail = false;
+  let failure: { method: SetupRefreshMethod; code: Code } | undefined;
   let failedScans = 0;
   const empty: Parameters<typeof linkedSetupTransport>[1] = [
     "ListRunnerProfiles",
   ];
   if (mode !== SetupGitHubRefresh.Agent) empty.push("ListAgentIntegrations");
-  const transport = linkedSetupTransport(
+  const fixture = linkedSetupTransport(
     mock,
     empty,
     OwnSandLinkState.ACTIVE,
     ({ organizationId }) => {
-      if (fail) {
+      if (failure?.method === "ListGitHubInstallations") {
         failedScans++;
-        throw new ConnectError("GitHub setup scan failed", Code.Internal);
+        throw new ConnectError("GitHub setup scan failed", failure.code);
       }
       if (mode !== SetupGitHubRefresh.Active) return {};
       return {
@@ -95,13 +99,34 @@ export function setupWithGitHubRefresh(
       };
     },
   );
+  const transport: Transport = {
+    ...fixture,
+    async unary(method, ...args) {
+      if (
+        failure !== undefined &&
+        failure.method !== "ListGitHubInstallations" &&
+        method.name === failure.method
+      ) {
+        failedScans++;
+        throw new ConnectError("Setup lookup failed", failure.code);
+      }
+      return fixture.unary(method, ...args);
+    },
+  };
 
   return {
     transport,
     failedScans: () => failedScans,
-    refresh(shouldFail: boolean) {
-      fail = shouldFail;
-      // Age the cached result and simulate returning to the tab.
+    /**
+     * Fails or restores one lookup, then ages the cache and simulates a return
+     * to the tab so that React Query refreshes the loaded data.
+     */
+    refresh(
+      shouldFail: boolean,
+      code = Code.Internal,
+      method: SetupRefreshMethod = "ListGitHubInstallations",
+    ) {
+      failure = shouldFail ? { method, code } : undefined;
       const now = Date.now;
       Date.now = () => now() + 10_001;
       Object.defineProperty(document, "visibilityState", {

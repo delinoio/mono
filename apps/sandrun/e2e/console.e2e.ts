@@ -2243,75 +2243,119 @@ describe("setup with inactive GitHub installations", () => {
   }
 });
 
-describe("setup after a GitHub scan fails to refresh", () => {
+describe("setup after a lookup fails to refresh", () => {
+  const lookups = [
+    { method: "ListGitHubInstallations", name: "github" },
+    { method: "ListAgentIntegrations", name: "agents" },
+    { method: "ListRunnerProfiles", name: "profiles" },
+  ] as const;
+  const failures = [
+    { code: Code.Internal, name: "transient" },
+    { code: Code.PermissionDenied, name: "terminal" },
+  ] as const;
+
   for (const mode of Object.values(SetupGitHubRefresh)) {
-    test(`uses current work-source evidence for ${mode}`, async ({
-      app,
-      browser,
-      screen,
-    }) => {
-      await app.open("/");
-      await browser.evaluate(
-        ({ key, mode }) => {
-          sessionStorage.setItem(key, mode);
-          return null;
-        },
-        { key: SETUP_GUIDANCE_FIXTURE, mode },
-      );
-      await screen.getByRole("button", "Sign in with Delino").tap();
-      await app.open(`/orgs/${ACME}`);
+    for (const lookup of lookups) {
+      for (const failure of failures) {
+        const action =
+          mode === SetupGitHubRefresh.Empty
+            ? "Connect GitHub or create an agent integration"
+            : "Create a runner profile";
+        // A terminal error makes its lookup unknown. The guidance stays only
+        // when another lookup still confirms the work source and the profile
+        // lookup is known. A transient error keeps the last result.
+        const hidden =
+          failure.name === "terminal" &&
+          // The work-source step in Empty mode does not depend on profiles.
+          ((lookup.method === "ListRunnerProfiles" &&
+            mode !== SetupGitHubRefresh.Empty) ||
+            (lookup.method === "ListGitHubInstallations" &&
+              mode !== SetupGitHubRefresh.Agent) ||
+            (lookup.method === "ListAgentIntegrations" &&
+              mode !== SetupGitHubRefresh.Active));
+        test(`${hidden ? "hides" : "keeps"} guidance after a ${failure.name} ${lookup.name} refresh error for ${mode}`, async ({
+          app,
+          browser,
+          screen,
+        }) => {
+          await app.open("/");
+          await browser.evaluate(
+            ({ key, mode }) => {
+              sessionStorage.setItem(key, mode);
+              return null;
+            },
+            { key: SETUP_GUIDANCE_FIXTURE, mode },
+          );
+          await screen.getByRole("button", "Sign in with Delino").tap();
+          await app.open(`/orgs/${ACME}`);
 
-      const checklist = screen.getByRole("region", "Set up SandRun");
-      const action =
-        mode === SetupGitHubRefresh.Empty
-          ? "Connect GitHub or create an agent integration"
-          : "Create a runner profile";
-      await expect(checklist.getByRole("link", action)).toBeVisible();
-      await app.screenshot(`setup-${mode}-before`);
+          const checklist = screen.getByRole("region", "Set up SandRun");
+          await expect(checklist.getByRole("link", action)).toBeVisible();
+          await app.screenshot(`setup-${mode}-${lookup.name}-before`);
 
-      await browser.evaluate(() => {
-        window.sandrunSetupGitHubRefreshFixture!.refresh(true);
-        return null;
-      });
-      await expect
-        .poll(() =>
-          browser.evaluate(() =>
-            window.sandrunSetupGitHubRefreshFixture!.failedScans(),
-          ),
-        )
-        .toBeGreaterThan(0);
-      if (mode === SetupGitHubRefresh.Agent) {
-        await expect(checklist.getByRole("link", action)).toBeVisible();
-      } else {
-        await expect(checklist).toBeHidden();
-      }
-      await app.screenshot(`setup-${mode}-failed-overview`);
+          await browser.evaluate(
+            ({ code, method }) => {
+              window.sandrunSetupGitHubRefreshFixture!.refresh(
+                true,
+                code,
+                method,
+              );
+              return null;
+            },
+            { code: failure.code, method: lookup.method },
+          );
+          await expect
+            .poll(() =>
+              browser.evaluate(() =>
+                window.sandrunSetupGitHubRefreshFixture!.failedScans(),
+              ),
+            )
+            .toBeGreaterThan(0);
+          if (hidden) {
+            await expect(checklist).toBeHidden();
+          } else {
+            await expect(checklist.getByRole("link", action)).toBeVisible();
+          }
+          await app.screenshot(
+            `setup-${mode}-${lookup.name}-${failure.name}-overview`,
+          );
 
-      await screen.getByRole("link", "Runners").tap();
-      const emptyAction = screen.getByRole("link", action);
-      if (mode === SetupGitHubRefresh.Agent) {
-        await expect(emptyAction).toBeVisible();
-      } else {
-        await expect(
-          screen.getByText("Runners start for waiting requests", {
-            exact: false,
-          }),
-        ).toBeVisible();
-        await expect(emptyAction).toBeHidden();
-      }
-      await app.screenshot(`setup-${mode}-failed-runners`);
+          await screen.getByRole("link", "Runners").tap();
+          const emptyAction = screen.getByRole("link", action);
+          if (hidden) {
+            await expect(
+              screen.getByText("Runners start for waiting requests", {
+                exact: false,
+              }),
+            ).toBeVisible();
+            await expect(emptyAction).toBeHidden();
+          } else {
+            await expect(emptyAction).toBeVisible();
+          }
+          await app.screenshot(
+            `setup-${mode}-${lookup.name}-${failure.name}-runners`,
+          );
 
-      if (mode !== SetupGitHubRefresh.Agent) {
-        await browser.evaluate(() => {
-          window.sandrunSetupGitHubRefreshFixture!.refresh(false);
-          return null;
+          if (hidden) {
+            await browser.evaluate(
+              ({ method }) => {
+                window.sandrunSetupGitHubRefreshFixture!.refresh(
+                  false,
+                  undefined,
+                  method,
+                );
+                return null;
+              },
+              { method: lookup.method },
+            );
+            await expect(emptyAction).toBeVisible();
+            await screen.getByRole("link", "Overview").tap();
+            await expect(checklist.getByRole("link", action)).toBeVisible();
+            await app.screenshot(`setup-${mode}-${lookup.name}-recovered`);
+          }
         });
-        await expect(emptyAction).toBeVisible();
-        await screen.getByRole("link", "Overview").tap();
-        await expect(checklist.getByRole("link", action)).toBeVisible();
-        await app.screenshot(`setup-${mode}-recovered`);
       }
-    });
+    }
   }
 });
 
