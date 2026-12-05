@@ -3841,6 +3841,97 @@ test("a reference-like line that continues a paragraph is prose, not a definitio
     assert.equal(localizeLinks(prose, "ko", "en"), prose, prose);
 });
 
+test("a reference-like line with trailing prose is prose, not a definition", () => {
+  // CommonMark: only horizontal whitespace may follow the destination or the
+  // title, so these lines are paragraphs. Nothing is localized or protected.
+  for (const prose of [
+    "[guide]: /guide incidental prose\n",
+    "[guide]: </guide> incidental prose\n",
+    '[guide]: /guide "Title" incidental prose\n',
+    "[guide]: /guide 'Title' (note)\n",
+    "> [guide]: /guide incidental prose\n",
+    "- [guide]: /guide incidental prose\n",
+  ])
+    assert.equal(localizeLinks(prose, "ko", "en"), prose, prose);
+  validateTranslation(
+    "[guide]: /guide incidental prose\n",
+    "[guide]: /ko/guide 부수적인 설명\n",
+    true,
+  );
+  // A line with trailing prose does not hide the definition below it, and
+  // valid definitions keep localizing, protecting and ignoring trailing blanks.
+  assert.equal(
+    localizeLinks(
+      [
+        "[a]: /guide incidental prose",
+        "",
+        "[b]: /guide",
+        '[d]: /guide "Title"  ',
+        "[e]: </guide>\t",
+        "",
+      ].join("\n"),
+      "ko",
+      "en",
+    ),
+    [
+      "[a]: /guide incidental prose",
+      "",
+      "[b]: /ko/guide",
+      '[d]: /ko/guide "Title"  ',
+      "[e]: </ko/guide>\t",
+      "",
+    ].join("\n"),
+  );
+  assert.throws(
+    () =>
+      validateTranslation(
+        '[guide]: /guide "Title"\n',
+        '[guide]: /ko/guide "제목"\n',
+        true,
+      ),
+    /Translation changed protected links\./u,
+  );
+  // A title that starts on a later line and does not end its line is dropped:
+  // the destination alone stays a definition, and the title line is prose.
+  assert.equal(
+    localizeLinks('[guide]: /guide\n"Title" extra\n', "ko", "en"),
+    '[guide]: /ko/guide\n"Title" extra\n',
+  );
+  assert.equal(
+    localizeLinks('[guide]: /guide\n"Title"\n', "ko", "en"),
+    '[guide]: /ko/guide\n"Title"\n',
+  );
+});
+
+test("the offline check does not route-check a reference-like line with trailing prose", async (t) => {
+  const { root } = await project(t);
+  await writeJson(join(root, "i18n/locales.json"), {
+    sourceLang: "en",
+    locales: [
+      { lang: "en", label: "English" },
+      { lang: "ko", label: "Korean" },
+    ],
+    sourceOnly: {},
+  });
+  await mkdir(join(root, "docs/en"), { recursive: true });
+  const source = [
+    "# Setup",
+    "",
+    "[guide]: /missing-route incidental prose",
+    "",
+    "[Visible](/#setup)",
+    "",
+  ].join("\n");
+  await writeFile(join(root, "docs/en/index.md"), source);
+  const data = await loadProject(root);
+  assert.equal(await generate(data, async (_locale, input) => input), 1);
+  assert.equal(
+    await readFile(join(root, "docs/ko/index.md"), "utf8"),
+    source.replace("](/#setup)", "](/ko/#setup)"),
+  );
+  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
+});
+
 test("a footnote definition is prose, not a link reference definition", () => {
   const source = "Read the guide[^1].\n\n[^1]: See the guide.\n";
   // The first word of the footnote text is no destination, so nothing is
