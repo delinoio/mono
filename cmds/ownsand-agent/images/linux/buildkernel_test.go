@@ -1018,6 +1018,21 @@ func TestBuildKernelSuccessfulCleanupExitsZero(t *testing.T) {
 	b.requireNoStage()
 }
 
+// The image builder asks the nested kernel builder to stay quiet; a standalone
+// run keeps its success line.
+func TestBuildKernelQuietSwitchSuppressesOnlyTheSuccessLine(t *testing.T) {
+	t.Parallel()
+	b := newKernelBuild(t)
+	out, err := b.run(nil, "OWNSAND_KERNEL_QUIET=yes")
+	if err != nil || strings.Contains(out, "wrote ") {
+		t.Fatalf("want a quiet success, got %v\n%s", err, out)
+	}
+	b.requireOutputPair("kernel", "config")
+	b = newKernelBuild(t)
+	out, err = b.run(nil, "OWNSAND_KERNEL_QUIET=yes", "STUB_KERNEL_BUILD_STATUS=23")
+	requireBuildFailure(t, out, err, "kernel build failed for ./vmlinux")
+}
+
 func TestBuildKernelChecksumTools(t *testing.T) {
 	for _, tc := range []struct {
 		name     string

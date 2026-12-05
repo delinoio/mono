@@ -14,6 +14,9 @@
 # release process replaces it before the first release.
 #
 # Usage: build-kernel.sh <amd64|arm64> <output-kernel>
+#
+# Set OWNSAND_KERNEL_QUIET=yes to leave out the final `wrote` line. Failure
+# diagnostics on standard error do not change.
 set -euo pipefail
 
 if [ "$#" -ne 2 ]; then
@@ -291,4 +294,8 @@ for name in "${outputs[@]}"; do
   fi
 done
 publishing=false
-echo "wrote $out (${checksum%% *})"
+# build-image.sh sets OWNSAND_KERNEL_QUIET=yes: its own summary follows the
+# publication of every image file, so the staged kernel is not reported here.
+if [ "${OWNSAND_KERNEL_QUIET:-}" != yes ]; then
+  echo "wrote $out (${checksum%% *})"
+fi
