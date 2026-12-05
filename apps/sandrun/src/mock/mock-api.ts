@@ -217,6 +217,21 @@ const dur = (seconds: number): Duration =>
 
 type PersonalApiKey = ApiKey & { userId: string };
 
+const INT64_MAX = 9_223_372_036_854_775_807n;
+const MOCK_GITHUB_ACCOUNT_ID_OFFSET = 1000n;
+
+/**
+ * Derive a deterministic GitHub account ID for a linked installation. The
+ * account ID is an int64 field, so an installation ID near the int64 maximum
+ * must not overflow when the offset is added: it subtracts the offset instead.
+ * The result stays positive and differs from the installation ID.
+ */
+function mockGitHubAccountId(githubInstallationId: bigint): bigint {
+  return githubInstallationId > INT64_MAX - MOCK_GITHUB_ACCOUNT_ID_OFFSET
+    ? githubInstallationId - MOCK_GITHUB_ACCOUNT_ID_OFFSET
+    : githubInstallationId + MOCK_GITHUB_ACCOUNT_ID_OFFSET;
+}
+
 interface MockMembership {
   readonly membershipId: string;
   member: Member;
@@ -1980,7 +1995,7 @@ export function createMockTransport(
           organizationId: org.organization.organizationId,
           githubInstallationId: req.githubInstallationId,
           githubAccountLogin: `github-org-${req.githubInstallationId}`,
-          githubAccountId: req.githubInstallationId + 1000n,
+          githubAccountId: mockGitHubAccountId(req.githubInstallationId),
           state: GitHubInstallationState.ACTIVE,
           githubRunnerGroupId: 1n,
           runnerGroupName: "Default",
