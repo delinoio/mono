@@ -78,6 +78,23 @@ func TestChild(t *testing.T) {
 			wantApp: "fixture#test",
 		},
 		{
+			label: "bracketed socket", authority: "postgres://u:p@[/var/run/postgresql]",
+			path: "/postgres", query: "sslmode=disable", wantHost: "/var/run/postgresql",
+		},
+		{
+			label: "bracketed socket without credentials", authority: "postgres://[/var/run/postgresql]",
+			path: "/postgres", query: "application_name=a%20b", wantHost: "/var/run/postgresql",
+			wantApp: "a b",
+		},
+		{
+			label: "bracketed socket with a port and without a path", authority: "postgresql://u@[/var/run/postgresql]:5433",
+			wantHost: "/var/run/postgresql", wantPort: 5433,
+		},
+		{
+			label: "bracketed socket with a question mark", authority: "postgresql://u@[/run/pg?dir]",
+			path: "/postgres", query: "sslmode=disable", wantHost: "/run/pg?dir",
+		},
+		{
 			label: "socket with credentials and port", authority: "postgres://fixture:secret%2Fvalue@%2frun%2fpostgresql:5433",
 			wantHost: "/run/postgresql", wantPort: 5433,
 		},
@@ -114,6 +131,48 @@ func TestChild(t *testing.T) {
 				t.Errorf("pgx selects application_name %q, want %q", cfg.RuntimeParams["application_name"], tc.wantApp)
 			}
 		})
+	}
+}
+
+// TestChildBracketedSocket checks that the original socket host, the generated
+// database and the original sslmode all reach pgx. It opens no connection.
+func TestChildBracketedSocket(t *testing.T) {
+	isolatePGServiceEnv(t)
+	const name = "fixture_test_0011223344556677"
+	got, err := Child("postgres://u:p@[/var/run/postgresql]/postgres?sslmode=disable", name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "postgres://u:p@[/var/run/postgresql]/" + name + "?sslmode=disable&dbname=" + name
+	if got != want {
+		t.Fatalf("Child() = %q, want %q", got, want)
+	}
+	cfg, err := pgconn.ParseConfig(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Host != "/var/run/postgresql" || cfg.Database != name || cfg.TLSConfig != nil {
+		t.Fatalf("pgx selects host %q, database %q and TLS %v, want /var/run/postgresql, %q and no TLS", cfg.Host, cfg.Database, cfg.TLSConfig != nil, name)
+	}
+}
+
+func TestChildBracketedHostList(t *testing.T) {
+	isolatePGServiceEnv(t)
+	const name = "fixture_test_0011223344556677"
+	got, err := Child("postgresql://u:p@[/var/run/postgresql]:5433,standby.invalid:5434/postgres?sslmode=disable", name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "postgresql://u:p@[/var/run/postgresql]:5433,standby.invalid:5434/" + name + "?sslmode=disable&dbname=" + name
+	if got != want {
+		t.Fatalf("Child() = %q, want %q", got, want)
+	}
+	cfg, err := pgconn.ParseConfig(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Host != "/var/run/postgresql" || cfg.Port != 5433 || len(cfg.Fallbacks) != 1 || cfg.Fallbacks[0].Host != "standby.invalid" || cfg.Database != name {
+		t.Fatalf("pgx selects %s:%d with %d fallbacks and database %q", cfg.Host, cfg.Port, len(cfg.Fallbacks), cfg.Database)
 	}
 }
 
@@ -233,6 +292,7 @@ func TestChildErrorOmitsCredentials(t *testing.T) {
 	isolatePGServiceEnv(t)
 	for _, admin := range []string{
 		"postgresql://fixture:secret-pw@[::1",
+		"postgresql://fixture:secret-pw@[/var/run/postgresql/postgres",
 		"postgresql://fixture:secret-pw@%6Cocal%ZZhost/postgres",
 		"mysql://fixture:secret-pw@localhost/postgres",
 		"postgresql://fixture:secret-pw@primary.invalid:bad,standby.invalid/postgres",
@@ -256,6 +316,10 @@ func TestAppendParams(t *testing.T) {
 		{"empty query", "postgres://h/db?", "postgres://h/db?a=1"},
 		{"populated query", "postgres://h/db?x=y", "postgres://h/db?x=y&a=1"},
 		{"trailing ampersand", "postgres://h/db?x=y&", "postgres://h/db?x=y&a=1"},
+		{"bracketed socket without a query", "postgres://u:p@[/var/run/postgresql]/db", "postgres://u:p@[/var/run/postgresql]/db?a=1"},
+		{"bracketed socket without a path", "postgres://[/var/run/postgresql]", "postgres://[/var/run/postgresql]?a=1"},
+		{"bracketed socket with a question mark", "postgres://[/run/pg?dir]/db", "postgres://[/run/pg?dir]/db?a=1"},
+		{"bracketed socket with a query", "postgres://[/run/pg]/db?x=y", "postgres://[/run/pg]/db?x=y&a=1"},
 		{
 			"userinfo question mark without a query",
 			"postgres://fixture_user:fake?fixture@localhost:5432/fixture_db",
