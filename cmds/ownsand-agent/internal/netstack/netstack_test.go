@@ -291,21 +291,14 @@ func TestNetworkCloseEndsEveryFlow(t *testing.T) {
 	if err := filter.Refresh(); err != nil {
 		t.Fatal(err)
 	}
-	// The host side accepts and never writes or closes.
+	// The host side accepts and never writes or closes. The test takes the
+	// accepted connection to confirm that the relay is active.
 	silent, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer silent.Close()
-	go func() {
-		for {
-			c, err := silent.Accept()
-			if err != nil {
-				return
-			}
-			defer c.Close()
-		}
-	}()
+	accepted, stopSilent := serveSilentTCP(silent, 16)
+	t.Cleanup(stopSilent)
 	link, _ := netpolicy.LinkFor(1)
 	mac, _ := RandomMAC()
 	n, err := New(Options{SandboxID: "test", Link: link, GuestMAC: mac, Filter: filter, Logger: logger,
@@ -327,6 +320,27 @@ func TestNetworkCloseEndsEveryFlow(t *testing.T) {
 		t.Fatalf("dial: %v", err)
 	}
 	defer c.Close()
+
+	// The guest handshake can finish before the TCP relay registers with the
+	// network. Move one byte across the relay, then leave the peer idle, so
+	// that Close runs while a relay is active.
+	var hostConn net.Conn
+	select {
+	case hostConn = <-accepted:
+	case <-ctx.Done():
+		t.Fatalf("host did not accept the TCP connection: %v", ctx.Err())
+	}
+	deadline, _ := ctx.Deadline()
+	_ = c.SetWriteDeadline(deadline)
+	_ = hostConn.SetReadDeadline(deadline)
+	if _, err := c.Write([]byte("x")); err != nil {
+		t.Fatalf("write to TCP relay: %v", err)
+	}
+	var buf [1]byte
+	if _, err := io.ReadFull(hostConn, buf[:]); err != nil || buf[0] != 'x' {
+		t.Fatalf("read from TCP relay = %q, %v, want x", buf[:], err)
+	}
+	_ = hostConn.SetReadDeadline(time.Time{})
 
 	done := make(chan struct{})
 	go func() { n.Close(); close(done) }()
