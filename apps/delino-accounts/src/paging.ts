@@ -195,6 +195,7 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
   );
   const {
     data,
+    dataUpdatedAt,
     hasNextPage,
     fetchStatus,
     isFetchNextPageError,
@@ -215,6 +216,12 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
   // Wait for an offline refresh to resume and settle. A refresh can also
   // start after render, so the continuation call must preserve that fetch.
   // A fast response can update the data without a render in the fetching state.
+  // A refresh that cancels an active continuation can also settle with a page
+  // identical to the cached one. Structural sharing then keeps `data` and every
+  // other input unchanged, so `dataUpdatedAt` reruns the effect to resume the
+  // continuation from the token that the refresh returned. Failures set
+  // `isRefetchError` or `isFetchNextPageError`, which stop the loop, so this
+  // input cannot start a retry loop.
   useEffect(() => {
     if (
       hasNextPage &&
@@ -227,6 +234,7 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
     }
   }, [
     data,
+    dataUpdatedAt,
     hasNextPage,
     repeatedToken,
     fetchStatus,
