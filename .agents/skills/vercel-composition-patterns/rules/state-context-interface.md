@@ -27,6 +27,12 @@ function ComposerInput() {
 
 **Correct (generic interface enables dependency injection):**
 
+> **React 19 syntax.** The examples in this rule read the context with `use()`
+> and render `<ComposerContext value={...}>` directly. Both need React 19. For
+> React 18, read the context with `useContext(ComposerContext)` and render
+> `<ComposerContext.Provider value={...}>`. The React 18 equivalent follows the
+> provider examples below.
+
 ```tsx
 // Define a GENERIC interface that any provider can implement
 interface ComposerState {
@@ -38,9 +44,12 @@ interface ComposerState {
 interface ComposerActions {
   update: (updater: (state: ComposerState) => ComposerState) => void
   submit: () => void
+  // Optional. Edit providers supply it for `Composer.CancelEdit`.
+  cancel?: () => void
 }
 
 interface ComposerMeta {
+  // With `@types/react` 18, type this as `React.RefObject<TextInput>`.
   inputRef: React.RefObject<TextInput | null>
 }
 
@@ -121,6 +130,37 @@ function ChannelProvider({ channelId, children }: Props) {
     >
       {children}
     </ComposerContext>
+  )
+}
+```
+
+**React 18 equivalent (context read and provider):**
+
+```tsx
+function useComposerContext() {
+  const context = useContext(ComposerContext)
+  if (context === null) {
+    throw new Error('Composer components must be rendered inside a composer provider')
+  }
+  return context
+}
+
+// Provider A, React 18
+function ForwardMessageProvider({ children }: { children: React.ReactNode }) {
+  const [state, setState] = useState(initialState)
+  const inputRef = useRef<TextInput>(null)
+  const submit = useForwardMessage()
+
+  return (
+    <ComposerContext.Provider
+      value={{
+        state,
+        actions: { update: setState, submit },
+        meta: { inputRef },
+      }}
+    >
+      {children}
+    </ComposerContext.Provider>
   )
 }
 ```

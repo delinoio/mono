@@ -16,6 +16,8 @@ January 2026
 
 Composition patterns for building flexible, maintainable React components. Avoid boolean prop proliferation by using compound components, lifting state, and composing internals. These patterns make codebases easier for both humans and AI agents to work with as they scale.
 
+**React version:** The context examples use React 19 syntax: `use(Context)` and `<Context value={...}>`. React 18 and earlier need `useContext(Context)` and `<Context.Provider value={...}>`. The rules that use this syntax label it and show the React 18 equivalent. The React 19 APIs section applies to React 19+ only.
+
 ---
 
 ## Table of Contents
@@ -199,7 +201,18 @@ function Composer({
 
 **Correct: compound components with shared context**
 
+The `ComposerState`, `ComposerActions`, `ComposerMeta` and `ComposerContextValue` types come from the context interface rule (`state-context-interface`).
+
+> **React 19 syntax.** This example reads the context with `use()` and renders `<ComposerContext value={...}>` directly. Both need React 19. For React 18, use the equivalents in the block after this example.
+
 ```tsx
+interface ProviderProps {
+  children: React.ReactNode
+  state: ComposerState
+  actions: ComposerActions
+  meta: ComposerMeta
+}
+
 const ComposerContext = createContext<ComposerContextValue | null>(null)
 
 function useComposerContext() {
@@ -245,6 +258,31 @@ function ComposerSubmit() {
   return <Button onPress={submit}>Send</Button>
 }
 
+function ComposerCancelEdit() {
+  const {
+    actions: { cancel },
+  } = useComposerContext()
+  return <Button onPress={cancel}>Cancel</Button>
+}
+
+function ComposerSaveEdit() {
+  const {
+    actions: { submit },
+  } = useComposerContext()
+  return <Button onPress={submit}>Save</Button>
+}
+
+function ComposerMentions() {
+  const {
+    actions: { update },
+  } = useComposerContext()
+  return (
+    <Button onPress={() => update((s) => ({ ...s, input: s.input + '@' }))}>
+      Mention
+    </Button>
+  )
+}
+
 // Export as compound component
 const Composer = {
   Provider: ComposerProvider,
@@ -257,6 +295,29 @@ const Composer = {
   Attachments: ComposerAttachments,
   Formatting: ComposerFormatting,
   Emojis: ComposerEmojis,
+  CancelEdit: ComposerCancelEdit,
+  SaveEdit: ComposerSaveEdit,
+  Mentions: ComposerMentions,
+}
+```
+
+**React 18 equivalent: context read and provider**
+
+```tsx
+function useComposerContext() {
+  const context = useContext(ComposerContext)
+  if (context === null) {
+    throw new Error('Composer components must be rendered inside <Composer.Provider>')
+  }
+  return context
+}
+
+function ComposerProvider({ children, state, actions, meta }: ProviderProps) {
+  return (
+    <ComposerContext.Provider value={{ state, actions, meta }}>
+      {children}
+    </ComposerContext.Provider>
+  )
 }
 ```
 
@@ -439,6 +500,8 @@ function ComposerInput() {
 
 **Correct: generic interface enables dependency injection**
 
+> **React 19 syntax.** The examples in this rule read the context with `use()` and render `<ComposerContext value={...}>` directly. Both need React 19. For React 18, read the context with `useContext(ComposerContext)` and render `<ComposerContext.Provider value={...}>`. The React 18 equivalent follows the provider examples below.
+
 ```tsx
 // Define a GENERIC interface that any provider can implement
 interface ComposerState {
@@ -450,9 +513,12 @@ interface ComposerState {
 interface ComposerActions {
   update: (updater: (state: ComposerState) => ComposerState) => void
   submit: () => void
+  // Optional. Edit providers supply it for `Composer.CancelEdit`.
+  cancel?: () => void
 }
 
 interface ComposerMeta {
+  // With `@types/react` 18, type this as `React.RefObject<TextInput>`.
   inputRef: React.RefObject<TextInput | null>
 }
 
@@ -533,6 +599,37 @@ function ChannelProvider({ channelId, children }: Props) {
     >
       {children}
     </ComposerContext>
+  )
+}
+```
+
+**React 18 equivalent: context read and provider**
+
+```tsx
+function useComposerContext() {
+  const context = useContext(ComposerContext)
+  if (context === null) {
+    throw new Error('Composer components must be rendered inside a composer provider')
+  }
+  return context
+}
+
+// Provider A, React 18
+function ForwardMessageProvider({ children }: { children: React.ReactNode }) {
+  const [state, setState] = useState(initialState)
+  const inputRef = useRef<TextInput>(null)
+  const submit = useForwardMessage()
+
+  return (
+    <ComposerContext.Provider
+      value={{
+        state,
+        actions: { update: setState, submit },
+        meta: { inputRef },
+      }}
+    >
+      {children}
+    </ComposerContext.Provider>
   )
 }
 ```
@@ -726,6 +823,7 @@ function ForwardMessageDialog() {
   )
 }
 
+// React 19 syntax. In React 18, use `useContext(Composer.Context)` instead.
 function ForwardButton() {
   const context = use(Composer.Context)
   if (context === null) {
@@ -915,19 +1013,32 @@ function ComposerFooter({ children }: { children: React.ReactNode }) {
   return <footer className='flex'>{children}</footer>
 }
 
-// Usage is flexible
-return (
-  <Composer.Frame>
-    <CustomHeader />
-    <Composer.Input />
-    <Composer.Footer>
-      <Composer.Formatting />
-      <Composer.Emojis />
-      <SubmitButton />
-    </Composer.Footer>
-  </Composer.Frame>
-)
+// Usage is flexible. The provider supplies the context that
+// Composer.Input and the other subcomponents read.
+function MessageComposer({
+  state,
+  actions,
+  meta,
+}: Pick<ProviderProps, 'state' | 'actions' | 'meta'>) {
+  return (
+    <Composer.Provider state={state} actions={actions} meta={meta}>
+      <Composer.Frame>
+        <CustomHeader />
+        <Composer.Input />
+        <Composer.Footer>
+          <Composer.Formatting />
+          <Composer.Emojis />
+          <SubmitButton />
+        </Composer.Footer>
+      </Composer.Frame>
+    </Composer.Provider>
+  )
+}
 ```
+
+`Composer.Provider` and `ProviderProps` come from the compound components rule (`architecture-compound-components`).
+
+Without a provider, the subcomponents that read the context throw an error.
 
 **When render props are appropriate:**
 

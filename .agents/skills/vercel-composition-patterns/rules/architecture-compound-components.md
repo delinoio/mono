@@ -43,7 +43,22 @@ function Composer({
 
 **Correct (compound components with shared context):**
 
+The `ComposerState`, `ComposerActions`, `ComposerMeta` and
+`ComposerContextValue` types come from the context interface rule
+(`state-context-interface`).
+
+> **React 19 syntax.** This example reads the context with `use()` and renders
+> `<ComposerContext value={...}>` directly. Both need React 19. For React 18,
+> use the equivalents in the block after this example.
+
 ```tsx
+interface ProviderProps {
+  children: React.ReactNode
+  state: ComposerState
+  actions: ComposerActions
+  meta: ComposerMeta
+}
+
 const ComposerContext = createContext<ComposerContextValue | null>(null)
 
 function useComposerContext() {
@@ -89,6 +104,31 @@ function ComposerSubmit() {
   return <Button onPress={submit}>Send</Button>
 }
 
+function ComposerCancelEdit() {
+  const {
+    actions: { cancel },
+  } = useComposerContext()
+  return <Button onPress={cancel}>Cancel</Button>
+}
+
+function ComposerSaveEdit() {
+  const {
+    actions: { submit },
+  } = useComposerContext()
+  return <Button onPress={submit}>Save</Button>
+}
+
+function ComposerMentions() {
+  const {
+    actions: { update },
+  } = useComposerContext()
+  return (
+    <Button onPress={() => update((s) => ({ ...s, input: s.input + '@' }))}>
+      Mention
+    </Button>
+  )
+}
+
 // Export as compound component
 const Composer = {
   Provider: ComposerProvider,
@@ -101,6 +141,29 @@ const Composer = {
   Attachments: ComposerAttachments,
   Formatting: ComposerFormatting,
   Emojis: ComposerEmojis,
+  CancelEdit: ComposerCancelEdit,
+  SaveEdit: ComposerSaveEdit,
+  Mentions: ComposerMentions,
+}
+```
+
+**React 18 equivalent (context read and provider):**
+
+```tsx
+function useComposerContext() {
+  const context = useContext(ComposerContext)
+  if (context === null) {
+    throw new Error('Composer components must be rendered inside <Composer.Provider>')
+  }
+  return context
+}
+
+function ComposerProvider({ children, state, actions, meta }: ProviderProps) {
+  return (
+    <ComposerContext.Provider value={{ state, actions, meta }}>
+      {children}
+    </ComposerContext.Provider>
+  )
 }
 ```
 
