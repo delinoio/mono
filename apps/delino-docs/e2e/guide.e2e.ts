@@ -1593,10 +1593,66 @@ describe("brand colors", () => {
         b: foreground.b * foreground.a + background.b * (1 - foreground.a),
         a: 1,
       });
-      // Reads the color stops of a computed `linear-gradient(...)`.
+      // Reads the color stops of a computed `linear-gradient(...)`. It splits
+      // the gradient into its top-level arguments and returns one color per
+      // color stop. It skips the optional leading direction and the bare
+      // interpolation hints, and ignores the optional stop positions. It
+      // throws when a stop uses a syntax that `parse` cannot read, such as
+      // `oklab()`, `oklch()` or `hsl()`. A regex scan for known color
+      // functions would drop such a stop and check the remaining colors only.
       const stops = (image: string): Rgba[] => {
-        const found =
-          image.match(/rgba?\([^)]*\)|color\(srgb [^)]*\)/g)?.map(parse) ?? [];
+        const prefix = "linear-gradient(";
+        if (!image.startsWith(prefix) || !image.endsWith(")")) {
+          throw new Error(`Expected a linear-gradient(), got ${image}`);
+        }
+        const args: string[] = [];
+        let depth = 0;
+        let start = prefix.length;
+        for (let i = start; i < image.length - 1; i += 1) {
+          const char = image[i];
+          if (char === "(") {
+            depth += 1;
+          } else if (char === ")") {
+            depth -= 1;
+            if (depth < 0) {
+              throw new Error(`Unbalanced parentheses in ${image}`);
+            }
+          } else if (char === "," && depth === 0) {
+            args.push(image.slice(start, i).trim());
+            start = i + 1;
+          }
+        }
+        if (depth !== 0) {
+          throw new Error(`Unbalanced parentheses in ${image}`);
+        }
+        args.push(image.slice(start, image.length - 1).trim());
+
+        const length = "-?(?:\\d*\\.)?\\d+(?:%|[a-z]+)?";
+        const direction = new RegExp(
+          `^(?:to\\s|in\\s|-?(?:\\d*\\.)?\\d+(?:deg|grad|rad|turn)$)`,
+        );
+        const hint = new RegExp(`^${length}$`);
+        const stop = new RegExp(
+          `^(rgba?\\([^()]*\\)|color\\(srgb [^()]*\\))((?:\\s+${length}){0,2})$`,
+        );
+        const candidates = args.filter(
+          (arg, index) =>
+            !(index === 0 && direction.test(arg)) && !hint.test(arg),
+        );
+        const unsupported = candidates.filter((arg) => !stop.test(arg));
+        if (unsupported.length > 0) {
+          throw new Error(
+            `Unsupported gradient color stop ${unsupported
+              .map((arg) => `"${arg}"`)
+              .join(", ")} in ${image}`,
+          );
+        }
+        const found = candidates.map((arg) => parse(stop.exec(arg)![1]!));
+        if (found.length !== candidates.length) {
+          throw new Error(
+            `Parsed ${found.length} of ${candidates.length} gradient color stops in ${image}`,
+          );
+        }
         if (found.length < 2) {
           throw new Error(`Expected a gradient with color stops, got ${image}`);
         }
@@ -2297,6 +2353,120 @@ describe("brand colors", () => {
       await rejects(browser.evaluate(readBrandContrast(), true), diagnostic);
     });
   }
+
+  describe("gradient stop reader", () => {
+    const mixed =
+      "linear-gradient(rgb(44, 71, 216), oklab(1 0 0) 50%, rgb(91, 104, 230))";
+    const readStops = (browser: WebFixtures["browser"], image: string) =>
+      browser.evaluate((image) => {
+        const { colorKit: kit } = window as unknown as { colorKit: ColorKit };
+        return kit.stops(image);
+      }, image);
+
+    test("returns one color per stop and skips directions, positions and hints", async ({
+      app,
+      browser,
+    }) => {
+      await app.open("/");
+      await browser.evaluate(installColorKit());
+
+      expect(
+        await readStops(
+          browser,
+          "linear-gradient(rgb(44, 71, 216), rgba(91, 104, 230, 0.5))",
+        ),
+      ).toEqual([
+        { r: 44, g: 71, b: 216, a: 1 },
+        { r: 91, g: 104, b: 230, a: 0.5 },
+      ]);
+      expect(
+        await readStops(
+          browser,
+          "linear-gradient(135deg, rgb(44, 71, 216) 0%, 30%, color(srgb 0.2 0.4 0.6 / 0.5) 20% 80%, rgb(91, 104, 230) 100%)",
+        ),
+      ).toEqual([
+        { r: 44, g: 71, b: 216, a: 1 },
+        { r: 0.2 * 255, g: 0.4 * 255, b: 0.6 * 255, a: 0.5 },
+        { r: 91, g: 104, b: 230, a: 1 },
+      ]);
+    });
+
+    for (const [image, stop] of [
+      [mixed, "oklab(1 0 0) 50%"],
+      [
+        "linear-gradient(to right, rgb(44, 71, 216), oklch(0.5 0.2 260))",
+        "oklch(0.5 0.2 260)",
+      ],
+      [
+        "linear-gradient(hsl(230 70% 50%), rgb(91, 104, 230))",
+        "hsl(230 70% 50%)",
+      ],
+      [
+        "linear-gradient(rgb(44, 71, 216), rgb(91, 104, 230) calc(50% + 1px))",
+        "rgb(91, 104, 230) calc(50% + 1px)",
+      ],
+    ] as const) {
+      test(`rejects the unsupported gradient stop ${stop}`, async ({
+        app,
+        browser,
+      }) => {
+        await app.open("/");
+        await browser.evaluate(installColorKit());
+
+        await rejects(
+          readStops(browser, image),
+          (error: Error) =>
+            error.message.includes("Unsupported gradient color stop") &&
+            error.message.includes(stop),
+        );
+      });
+    }
+
+    test("rejects a mixed-syntax hero button gradient", async ({
+      app,
+      browser,
+    }) => {
+      await app.open("/");
+      await browser.evaluate(installColorKit());
+      await browser.evaluate(
+        ({ selector, image }) => {
+          const style = document.createElement("style");
+          style.textContent = `${selector} { background-image: ${image} !important; }`;
+          document.head.append(style);
+          return true;
+        },
+        { selector: heroButtonSelector, image: mixed },
+      );
+
+      await rejects(
+        readHeroButtonContrast({ app, browser }),
+        /Unsupported gradient color stop "oklab\(/,
+      );
+    });
+
+    test("rejects a mixed-syntax hero wordmark gradient", async ({
+      app,
+      browser,
+    }) => {
+      await app.open("/");
+      await browser.evaluate(installColorKit());
+      await expect(browser.locator(wordmarkSelector)).toBeVisible();
+      await browser.evaluate(
+        ({ selector, image }) => {
+          const style = document.createElement("style");
+          style.textContent = `${selector} { background-image: ${image} !important; }`;
+          document.head.append(style);
+          return true;
+        },
+        { selector: wordmarkSelector, image: mixed },
+      );
+
+      await rejects(
+        readWordmarkContrast({ app, browser }, "wordmark-mixed-syntax"),
+        /Unsupported gradient color stop "oklab\(/,
+      );
+    });
+  });
 
   // Rspress uses the dark brand blue in light mode. Our dark theme uses the
   // light brand blue to keep the text and border visible on the dark page.
