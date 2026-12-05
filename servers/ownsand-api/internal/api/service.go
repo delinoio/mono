@@ -156,6 +156,12 @@ type Service struct {
 	// afterInitialReportCommit is a test hook before the first report acknowledgement.
 	afterInitialReportCommit atomic.Pointer[func(*hub.Conn)]
 
+	// beforeCommandMarkClosed is a test hook that the channel teardown calls
+	// after it closed the channel and before it marks the commands of the
+	// channel for expiry. It lets a test stage a command of a replacement
+	// channel before the mark runs. It is nil in production.
+	beforeCommandMarkClosed atomic.Pointer[func(*hub.Conn)]
+
 	// importContext is a test hook that startSnapshotImport calls to build the
 	// context that bounds the whole import flow instead of the
 	// Timing.ImportWait deadline. It lets a test decide when the deadline
