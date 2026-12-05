@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"unicode/utf8"
 
 	ownsand "github.com/delinoio/mono/go/ownsand"
@@ -373,7 +374,14 @@ func (a *app) sandboxExec(ctx context.Context, name string, args []string) error
 
 	jsonMode := a.fmt == FormatJSON
 	jw := &execJSONWriter{a: a, binary: *binary}
+	// started records that the guest confirmed the exec with a started
+	// event. An interrupt before that event leaves the exec unconfirmed: the
+	// request may never have been sent, or may be running without a reply.
+	var started atomic.Bool
 	onEvent := func(ev ownsand.ExecEvent) error {
+		if ev.Kind == ownsand.ExecEventStarted {
+			started.Store(true)
+		}
 		if jsonMode {
 			if err := jw.event(ev); err != nil {
 				return &localWriteError{err: err}
@@ -422,6 +430,9 @@ func (a *app) sandboxExec(ctx context.Context, name string, args []string) error
 				if werr := jw.flushAll(); werr != nil {
 					return werr
 				}
+			}
+			if !started.Load() {
+				return &exitError{code: ExitInterrupted, msg: "interrupted; the command start is unconfirmed: it may or may not be running in the sandbox"}
 			}
 			return &exitError{code: ExitInterrupted, msg: "interrupted; the command keeps running in the sandbox"}
 		}
@@ -979,12 +990,19 @@ func (a *app) fileWrite(ctx context.Context, name string, args []string) error {
 			return err
 		}
 	}
-	n, err := s.WriteFile(ctx, rest[1], r, ownsand.WriteOptions{Mode: uint32(m)})
+	// Once the source reader returned io.EOF, the SDK may already have sent
+	// the final chunk, which the guest publishes before it acknowledges. An
+	// interrupt after that point cannot rule out a completed write.
+	eof := &eofReader{r: r}
+	n, err := s.WriteFile(ctx, rest[1], eof, ownsand.WriteOptions{Mode: uint32(m)})
 	if err != nil {
 		if validate.IsValidationError(err) {
 			return usageErr("%v", err)
 		}
 		if ctx.Err() != nil {
+			if eof.sawEOF() {
+				return &exitError{code: ExitInterrupted, msg: "interrupted; the write may have been completed in the sandbox: check the file before retrying"}
+			}
 			return &exitError{code: ExitInterrupted, msg: "interrupted; the write was not finished"}
 		}
 		return err

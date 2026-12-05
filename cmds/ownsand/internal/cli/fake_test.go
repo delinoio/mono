@@ -92,6 +92,19 @@ type fakeServer struct {
 	// reject, when set, is the error of CreateSandbox, AuthorizeRelay and
 	// the relay RPCs, as billing enforcement returns it.
 	reject error
+	// relayArrived receives "exec" when a relay Exec request arrives and
+	// "write-final" when the relay holds back the reply of a final WriteFile
+	// request, so that a test cancels a command at a known point. The sends
+	// never block.
+	relayArrived chan string
+	// authorizeHold, when set before a command, makes AuthorizeRelay report
+	// "authorize" on relayArrived and then wait until the request ends, so the
+	// command stays in data path routing and sends no relay request.
+	authorizeHold bool
+	// holdFinalReplyPath, when set before a command, makes the relay WriteFile
+	// fake apply the final chunk for that path and then hold the reply until
+	// the request ends, as a relay does when the acknowledgement is lost.
+	holdFinalReplyPath string
 }
 
 func newFakeServer(t testing.TB) *fakeServer {
@@ -100,6 +113,7 @@ func newFakeServer(t testing.TB) *fakeServer {
 		files:        map[string][]byte{},
 		deviceLimits: &ownsandv1.DeviceLimits{VcpuCount: 4, MemoryMib: 1, DiskGib: 1, VcpuOvercommitPercent: 150},
 		fileWrites:   make(map[string]*fakeRelayWrite),
+		relayArrived: make(chan string, 16),
 	}
 	mux := http.NewServeMux()
 	mux.Handle(ownsandv1connect.NewOrganizationServiceHandler(&fakeOrg{f: f}))
@@ -289,9 +303,17 @@ type fakeDataPath struct {
 	f *fakeServer
 }
 
-func (h *fakeDataPath) AuthorizeRelay(context.Context, *connect.Request[ownsandv1.AuthorizeRelayRequest]) (*connect.Response[ownsandv1.AuthorizeRelayResponse], error) {
+func (h *fakeDataPath) AuthorizeRelay(ctx context.Context, _ *connect.Request[ownsandv1.AuthorizeRelayRequest]) (*connect.Response[ownsandv1.AuthorizeRelayResponse], error) {
 	if err := h.f.rejected(); err != nil {
 		return nil, err
+	}
+	h.f.mu.Lock()
+	hold := h.f.authorizeHold
+	h.f.mu.Unlock()
+	if hold {
+		h.f.signalRelay("authorize")
+		<-ctx.Done()
+		return nil, ctx.Err()
 	}
 	return connect.NewResponse(&ownsandv1.AuthorizeRelayResponse{GrantId: newID(h.f.t), ExpireTime: timestamppb.New(time.Now().Add(15 * time.Minute)), ExpiresIn: durationpb.New(15 * time.Minute)}), nil
 }
@@ -299,6 +321,14 @@ func (h *fakeDataPath) AuthorizeRelay(context.Context, *connect.Request[ownsandv
 type fakeRelay struct {
 	ownsandv1connect.UnimplementedRelayServiceHandler
 	f *fakeServer
+}
+
+// signalRelay reports an event on relayArrived without blocking.
+func (f *fakeServer) signalRelay(event string) {
+	select {
+	case f.relayArrived <- event:
+	default:
+	}
 }
 
 func ev(e *ownsandv1.ExecEvent) *ownsandv1.ExecResponse { return &ownsandv1.ExecResponse{Event: e} }
@@ -331,6 +361,7 @@ func (h *fakeRelay) Exec(ctx context.Context, r *connect.Request[ownsandv1.ExecR
 	h.f.execIDs = append(h.f.execIDs, r.Msg.GetExecId())
 	h.f.execRequests = append(h.f.execRequests, r.Msg)
 	h.f.mu.Unlock()
+	h.f.signalRelay("exec")
 	cmd := r.Msg.GetCommand()
 	switch cmd[0] {
 	case "denied-control":
@@ -340,7 +371,11 @@ func (h *fakeRelay) Exec(ctx context.Context, r *connect.Request[ownsandv1.ExecR
 	}
 	events := []*ownsandv1.ExecEvent{
 		{Event: &ownsandv1.ExecEvent_Accepted{Accepted: &ownsandv1.RequestAccepted{}}},
-		{Event: &ownsandv1.ExecEvent_Started{Started: &ownsandv1.ExecStarted{ExecId: r.Msg.GetExecId()}}},
+	}
+	// stall-unstarted holds the exec back before the started event, as a guest
+	// that has not confirmed the start does.
+	if cmd[0] != "stall-unstarted" {
+		events = append(events, &ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Started{Started: &ownsandv1.ExecStarted{ExecId: r.Msg.GetExecId()}}})
 	}
 	switch cmd[0] {
 	case "echo":
@@ -471,7 +506,28 @@ type fakeRelayWrite struct {
 	finishDigest [sha256.Size]byte
 }
 
-func (h *fakeRelay) WriteFile(_ context.Context, r *connect.Request[ownsandv1.WriteFileRequest]) (*connect.Response[ownsandv1.WriteFileResponse], error) {
+func (h *fakeRelay) WriteFile(ctx context.Context, r *connect.Request[ownsandv1.WriteFileRequest]) (*connect.Response[ownsandv1.WriteFileResponse], error) {
+	resp, err := h.writeFile(r)
+	if err == nil && resp.Msg.GetFinished() && h.holdsFinalReply(r.Msg.GetWriteId()) {
+		// The final chunk is applied and the file is published; the reply
+		// stays back until the client ends the request.
+		h.f.signalRelay("write-final")
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return resp, err
+}
+
+// holdsFinalReply reports whether the test asked to hold the reply of the
+// final request of the write with this ID.
+func (h *fakeRelay) holdsFinalReply(writeID string) bool {
+	h.f.mu.Lock()
+	defer h.f.mu.Unlock()
+	write := h.f.fileWrites[writeID]
+	return write != nil && h.f.holdFinalReplyPath != "" && write.path == h.f.holdFinalReplyPath
+}
+
+func (h *fakeRelay) writeFile(r *connect.Request[ownsandv1.WriteFileRequest]) (*connect.Response[ownsandv1.WriteFileResponse], error) {
 	h.f.mu.Lock()
 	defer h.f.mu.Unlock()
 	h.f.writes++
