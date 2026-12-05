@@ -237,7 +237,7 @@
   "settings.name.saved": "Le nom a été enregistré.",
   "autoTopUp.title": "Recharge automatique",
   "autoTopUp.loading": "Chargement des paramètres de recharge automatique",
-  "autoTopUp.description": "Achetez automatiquement du crédit lorsque des frais d’utilisation font passer le solde sous le seuil. Le plafond mensuel limite le montant des recharges automatiques sur un mois civil (UTC). Les recharges automatiques en cours sont prises en compte dans ce plafond. Après deux échecs consécutifs de recharge, la recharge automatique se désactive.",
+  "autoTopUp.description": "Achetez automatiquement du crédit lorsque, après des frais d’utilisation, le solde reste sous le seuil, même s’il l’était déjà. Le plafond mensuel limite le montant des recharges automatiques sur un mois civil (UTC). Les recharges automatiques en cours sont prises en compte dans ce plafond. Après deux échecs consécutifs de recharge, la recharge automatique se désactive.",
   "autoTopUp.disabledHint": "Saisissez des montants d’au moins {zero}, en centimes entiers. Les champs vides sont enregistrés avec la valeur {zero}. Les valeurs enregistrées seront disponibles lorsque vous activerez la recharge automatique.",
   "autoTopUp.threshold": "Seuil (USD)",
   "autoTopUp.thresholdHint": "Au moins {amount}.",

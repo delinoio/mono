@@ -212,9 +212,10 @@ message Subscription {
 }
 
 // Automatic top-up settings of a billing account. A top-up runs when a usage
-// deduction makes the balance fall below threshold_usd_micros, with at most
-// one automatic top-up in flight per billing account and the monthly cap
-// counting only automatic top-ups of the current UTC calendar month. A
+// deduction with a positive amount leaves the balance below
+// threshold_usd_micros, whether or not the balance was already below it, with
+// at most one automatic top-up in flight per billing account and the monthly
+// cap counting only automatic top-ups of the current UTC calendar month. A
 // rejected Paddle charge, also for a PAST_DUE subscription, counts as a
 // failure.
 message AutoTopUpSettings {

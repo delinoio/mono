@@ -237,7 +237,7 @@
   "settings.name.saved": "Der Name wurde gespeichert.",
   "autoTopUp.title": "Automatische Aufladung",
   "autoTopUp.loading": "Einstellungen zur automatischen Aufladung werden geladen",
-  "autoTopUp.description": "Kaufe automatisch Guthaben, wenn es durch die Abbuchung von Nutzungsgebühren unter den Schwellenwert fällt. Das Monatslimit begrenzt automatische Aufladungen pro Kalendermonat (UTC). Laufende automatische Aufladungen zählen zum Limit. Nach 2 fehlgeschlagenen Aufladungen in Folge wird die automatische Aufladung deaktiviert.",
+  "autoTopUp.description": "Kaufe automatisch Guthaben, wenn das Guthaben nach der Abbuchung von Nutzungsgebühren unter dem Schwellenwert liegt, auch wenn es zuvor schon darunter lag. Das Monatslimit begrenzt automatische Aufladungen pro Kalendermonat (UTC). Laufende automatische Aufladungen zählen zum Limit. Nach 2 fehlgeschlagenen Aufladungen in Folge wird die automatische Aufladung deaktiviert.",
   "autoTopUp.disabledHint": "Gib Beträge ab {zero} in ganzen Cent ein. Leere Felder werden als {zero} gespeichert. Gespeicherte Werte stehen beim Aktivieren der automatischen Aufladung zur Verfügung.",
   "autoTopUp.threshold": "Schwellenwert (USD)",
   "autoTopUp.thresholdHint": "Mindestens {amount}.",
