@@ -103,10 +103,37 @@ const tabbableSelector = [
   "[tabindex]",
 ].join(",");
 
+const editingHostSelector = "[contenteditable]:not([contenteditable='false'])";
+
+/**
+ * Report whether the element takes part in sequential focus. DOM `tabIndex` is
+ * -1 for an editing host without a `tabindex` attribute in Chromium, although
+ * the host accepts focus and Tab reaches it. Read the attribute so only an
+ * explicit negative value removes the host. A host nested in another editing
+ * host is not a separate focus target, so it stays ineligible.
+ */
+function isSequentiallyFocusable(element: HTMLElement) {
+  if (element.tabIndex >= 0) {
+    return true;
+  }
+  if (
+    !Number.isNaN(Number.parseInt(element.getAttribute("tabindex") ?? "", 10))
+  ) {
+    return false;
+  }
+  if (!element.matches(editingHostSelector)) {
+    return false;
+  }
+  // The nearest ancestor with the attribute decides: a `false` one makes this
+  // element its own editing host again.
+  const ancestor = element.parentElement?.closest("[contenteditable]");
+  return !ancestor || ancestor.matches("[contenteditable='false']");
+}
+
 function isTabbable(element: Element): element is HTMLElement {
   if (
     !(element instanceof HTMLElement) ||
-    element.tabIndex < 0 ||
+    !isSequentiallyFocusable(element) ||
     element.matches(":disabled") ||
     element.closest("[inert]")
   ) {
