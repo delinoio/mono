@@ -132,6 +132,10 @@ type Config struct {
 	// NewID returns a new UUID v7 for permission requests. Defaults to
 	// uuidv7.NewString.
 	NewID func() string
+	// StopTimer starts the timer that bounds the wait for the adapter exit
+	// after a stop request. Defaults to time.After. Tests replace it to run
+	// the wait on virtual time.
+	StopTimer func(d time.Duration) <-chan time.Time
 	// OpenEventLog opens the event log file for appending. Defaults to the
 	// eventlog default (tests inject failures).
 	OpenEventLog func(path string) (eventlog.File, error)
@@ -188,6 +192,9 @@ func (c *Config) defaults() error {
 	}
 	if c.Now == nil {
 		c.Now = time.Now
+	}
+	if c.StopTimer == nil {
+		c.StopTimer = time.After
 	}
 	if c.NewID == nil {
 		c.NewID = func() string {
@@ -246,6 +253,11 @@ type Bridge struct {
 	// stopOnce makes the Stop call to the adapter happen exactly once across
 	// the fatal path, the start path and the shutdown path.
 	stopOnce sync.Once
+	// stopWaitOnce and stopWaited memoize the first stop-and-wait of the
+	// run, so the stop budget (stopTimeout) is spent once: a later
+	// stopAndWait reuses the result instead of waiting again.
+	stopWaitOnce sync.Once
+	stopWaited   bool
 
 	// credMu guards the credential watch that watchCredential started, so
 	// the exit path can stop it and run a final check.
@@ -433,8 +445,8 @@ func (b *Bridge) startAgent(ctx context.Context, startErr error) (ExitCode, bool
 	fatal := b.failed()
 	b.agentMu.Unlock()
 	if fatal {
-		b.stopAdapter(a)
-		b.waitAgentDone(a)
+		// The deferred stopAndWait of run reuses this wait.
+		b.stopAndWait()
 		return ExitEventLogFailed, false
 	}
 	startCtx, cancel := context.WithTimeout(ctx, startTimeout)
@@ -633,12 +645,13 @@ func (b *Bridge) stopAgent() {
 }
 
 // waitAgentDone waits until a's process ended, at most stopTimeout. It
-// reports whether the agent ended.
+// reports whether the agent ended. Callers go through stopAndWait, which
+// runs it once.
 func (b *Bridge) waitAgentDone(a agent.Agent) bool {
 	select {
 	case <-a.Done():
 		return true
-	case <-time.After(stopTimeout):
+	case <-b.cfg.StopTimer(stopTimeout):
 		b.logger.Warn("the agent did not stop in time")
 		return false
 	}
@@ -646,13 +659,22 @@ func (b *Bridge) waitAgentDone(a agent.Agent) bool {
 
 // stopAndWait stops the agent and waits until its process ended, at most
 // stopTimeout. It reports whether the stopped agent's exit is available.
+//
+// The wait runs once per Run: the explicit stop of the loop or the start
+// path and the deferred cleanup of run share one stopTimeout budget, so a
+// hung adapter costs 15 seconds, not 30. Later calls return the first
+// result, also a timeout, without a new wait. A call before the adapter is
+// published does nothing and does not use up the budget.
 func (b *Bridge) stopAndWait() bool {
 	a := b.currentAgent()
 	if a == nil {
 		return false
 	}
-	b.stopAdapter(a)
-	return b.waitAgentDone(a)
+	b.stopWaitOnce.Do(func() {
+		b.stopAdapter(a)
+		b.stopWaited = b.waitAgentDone(a)
+	})
+	return b.stopWaited
 }
 
 // emit appends event to the log and stdout. It returns false and stops the
