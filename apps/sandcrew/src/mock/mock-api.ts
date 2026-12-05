@@ -1100,6 +1100,10 @@ export function createMockTransport(
     ],
   );
 
+  // An ended session must have been created, and started, before it ended. The
+  // `addSession` defaults put creation three hours ago, so the ended seeds set
+  // their own creation and start times relative to their end time.
+  const endedSessionEndMs = now() - DAY_MS;
   addSession(
     {
       sessionId: MOCK_IDS.endedSession,
@@ -1110,7 +1114,9 @@ export function createMockTransport(
       runnerProfileId: MOCK_IDS.linuxProfile,
       state: SessionState.ENDED,
       endReason: SessionEndReason.AGENT_EXITED,
-      endedAt: timestampFromMs(now() - DAY_MS),
+      createdAt: timestampFromMs(endedSessionEndMs - 2 * 3600_000),
+      startedAt: timestampFromMs(endedSessionEndMs - 2 * 3600_000 + MINUTE_MS),
+      endedAt: timestampFromMs(endedSessionEndMs),
     },
     [
       hello(AgentVendor.CLAUDE_CODE, GuestOs.LINUX),
@@ -1124,6 +1130,7 @@ export function createMockTransport(
     ],
   );
 
+  const installFailedEndMs = now() - 2 * DAY_MS;
   addSession(
     {
       sessionId: MOCK_IDS.installFailedSession,
@@ -1135,7 +1142,10 @@ export function createMockTransport(
       guestOs: GuestOs.MACOS,
       state: SessionState.ENDED,
       endReason: SessionEndReason.START_FAILED,
-      endedAt: timestampFromMs(now() - 2 * DAY_MS),
+      createdAt: timestampFromMs(installFailedEndMs - 5 * MINUTE_MS),
+      // The agent install failed, so the session never started.
+      startedAt: undefined,
+      endedAt: timestampFromMs(installFailedEndMs),
     },
     [
       hello(AgentVendor.OPENAI_CODEX, GuestOs.MACOS),

@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import { durationFromMs, timestampFromMs } from "@bufbuild/protobuf/wkt";
+import {
+  durationFromMs,
+  timestampFromMs,
+  timestampMs,
+} from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import {
   AgentActivity,
@@ -1748,6 +1752,34 @@ test("seeded transcripts report the session guest OS in hello", async () => {
     }
   }
   expect(reported).toEqual(new Set([GuestOs.LINUX, GuestOs.MACOS]));
+});
+
+test("seeded ended sessions were created and started before they ended", async () => {
+  const client = createClient(SessionService, createMockTransport());
+  const { sessions } = await client.listSessions({
+    organizationId: MOCK_IDS.acme,
+    pageSize: 200,
+  });
+  const seededEnded = [MOCK_IDS.endedSession, MOCK_IDS.installFailedSession];
+  for (const sessionId of seededEnded) {
+    const session = sessions.find((row) => row.sessionId === sessionId);
+    if (!session?.createdAt || !session.endedAt) {
+      throw new Error(`Expected ${sessionId} to have createdAt and endedAt`);
+    }
+    const created = timestampMs(session.createdAt);
+    const ended = timestampMs(session.endedAt);
+    expect(created).toBeLessThan(ended);
+    // A session that never started (START_FAILED) has no `startedAt`.
+    if (session.startedAt !== undefined) {
+      const started = timestampMs(session.startedAt);
+      expect(created).toBeLessThan(started);
+      expect(started).toBeLessThan(ended);
+    }
+  }
+  const failed = sessions.find(
+    (row) => row.sessionId === MOCK_IDS.installFailedSession,
+  );
+  expect(failed?.startedAt).toBeUndefined();
 });
 
 test.each([
