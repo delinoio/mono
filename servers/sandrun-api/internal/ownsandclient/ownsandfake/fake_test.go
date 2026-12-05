@@ -280,6 +280,51 @@ func TestReadFileCancellationAtEndOfFile(t *testing.T) {
 	}
 }
 
+func TestCanceledReadLeavesNoSnapshot(t *testing.T) {
+	t.Parallel()
+	const org, key, path = "org", "key", "/work/fixture.txt"
+	for _, tc := range []struct {
+		name   string
+		offset int64
+	}{
+		{name: "start of file", offset: 0},
+		{name: "end of file", offset: 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fake := ownsandfake.New()
+			fake.AddOrg(org, key)
+			client, err := fake.New(org, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sb, err := client.CreateSandbox(t.Context(), &ownsandv1.CreateSandboxRequest{IdempotencyKey: "sandbox"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sandboxID := sb.GetSandboxId()
+			fake.SetFile(org, sandboxID, path, []byte("abc"))
+			p := ownsand.FileReadParams{ReadID: api.NewID(), Path: path, BindingSalt: []byte("salt"), Offset: tc.offset}
+			canceled, cancel := context.WithCancel(t.Context())
+			cancel()
+			var buf bytes.Buffer
+			offset, err := client.ReadFile(canceled, sandboxID, p, &buf)
+			if offset != tc.offset || !errors.Is(err, context.Canceled) || buf.Len() != 0 {
+				t.Fatalf("canceled read = (%d, %v) with %q, want (%d, context canceled) and nothing written", offset, err, buf.String(), tc.offset)
+			}
+			// The canceled read must leave no snapshot: even a replaced file and a
+			// different salt bind afresh under the same read ID.
+			fake.SetFile(org, sandboxID, path, []byte("newer"))
+			p.Offset = 0
+			p.BindingSalt = []byte("other")
+			size, err := client.ReadFile(t.Context(), sandboxID, p, &buf)
+			if err != nil || size != 5 || buf.String() != "newer" {
+				t.Fatalf("retry returned %d, %q, %v", size, buf.String(), err)
+			}
+		})
+	}
+}
+
 func TestActiveWriteBinding(t *testing.T) {
 	t.Parallel()
 

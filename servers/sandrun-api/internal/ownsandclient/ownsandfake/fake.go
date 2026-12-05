@@ -666,6 +666,12 @@ func (c *client) ReadFile(ctx context.Context, sandboxID string, p ownsand.FileR
 	if p.Offset < 0 {
 		return 0, connect.NewWireError(connect.CodeInvalidArgument, errors.New("offset must not be negative"))
 	}
+	// A canceled read must not bind a snapshot, like the real client, which
+	// checks cancellation before routing: a retry with a fresh salt or a
+	// replaced file would otherwise hit the stale binding.
+	if err := ctx.Err(); err != nil {
+		return p.Offset, err
+	}
 	c.f.mu.Lock()
 	org := c.f.orgs[c.org]
 	if err := org.FileError; err != nil {
@@ -690,8 +696,9 @@ func (c *client) ReadFile(ctx context.Context, sandboxID string, p ownsand.FileR
 	onRead := org.OnFileRead
 	onReadDone := org.OnFileReadDone
 	c.f.mu.Unlock()
-	// Honor cancellation before any read work, including for empty files and
-	// reads at the end of the file, which never enter the chunk loop below.
+	// Cancellation may have arrived while binding the snapshot; honor it before
+	// any read work, including for empty files and reads at the end of the file,
+	// which never enter the chunk loop below.
 	if err := ctx.Err(); err != nil {
 		return p.Offset, err
 	}
