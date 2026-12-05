@@ -1,0 +1,168 @@
+# sandcrew-console
+
+## 0.0.1
+
+### Patch Changes
+
+- 42e27ae: Clarify in the French catalog that code in a session sandbox can read the vendor authentication credential of its session, not the session identifier.
+- 97bfcaf: The SandCrew notification settings text now says that SandCrew suppresses notifications only for a session that you are actively viewing in a visible browser tab. A chat that is open only in a background or hidden tab does not stop notifications. The text is updated in all eight languages.
+- 199a696: Clear old sign-in session data after a successful Logto return so revisiting the callback takes users to the intended page.
+- 635945a: The session options dialog no longer shows stale controls after the agent clears its config options. An empty update from the transcript now removes the controls even when the session metadata still lists older options. The metadata supplies the options only before the first update.
+- 44cc353: Close the vendor credential delete confirmation when the credential list fails and cannot be shown. The user retries the list and confirms the delete again.
+- e5b7a95: Navigate only the console tab that the notification click selects, and continue with the next tab or one new window when focusing a tab fails.
+- 62dc982: Show a localized sign-in message and a retry button when the browser blocks local storage during startup.
+- 6cf2774: Say that the device of an ended session was lost, not that a connection was lost, in the Spanish, French, Japanese, Korean and Simplified Chinese translations of the device-lost end reason.
+- 9de8e8c: Add a retry identity (`client_message_id`) to permission answers. The console reuses it when a failed answer is retried, so a repeated answer returns the first result without applying twice. An answer under a new ID for an answered or settled permission request fails with `failed_precondition`.
+- cb7aa19: Describe that sessions of other members show their metadata and only the owner reads the chat.
+- 83e2586: The SandCrew settings introduction now says that notifications belong to the signed-in user and apply to this browser in every organization, while credentials and secrets stay scoped to the current organization. The text is updated in all eight languages.
+- 4ad7a93: Emit the mock input rejection for a cancel request that arrives while no turn is active.
+- 77473d3: Keep wide Markdown images within SandCrew chat messages while preserving their aspect ratio.
+- ad5e57e: Keep the session secrets heading and Add secret button within the Settings panel on narrow screens.
+- 20e507b: Move focus to the auth.json file input when the credential kind changes to Codex auth.json.
+- 0c49df1: Focus the first eligible `autoFocus` field when an AlertDialog, Drawer or Popover opens. An inert marked field no longer hides a later eligible field, and a close button that comes first no longer takes focus from a marked field in a Popover.
+- 93796e0: Name Chrome, Firefox and Edge on iOS in push subscription labels instead of Safari.
+- ad07078: Label push subscriptions from Opera and Samsung Internet with their own browser names instead of "Chrome". Subscriptions that are already stored keep their label until the browser registers again.
+- b69c66f: Tool call diffs that exceed the line comparison limit now show the line-ending change notice when a matching line changes between LF and CRLF, even when other lines have text edits. The lines shown stay the same.
+- c8fcacd: Keep a pending "Show more" page when a live session update or a replacement change stream reloads the session list.
+- 6d3ff75: Return to the organization picker when the session list watch reports lost access.
+- e00e3db: Announce when an async button is still pending in the selected app language.
+- ca4fdf5: Localize the toast landmark in OwnSand, SandRun, and SandCrew.
+- f18fc96: Localize the Markdown footnote heading and return-link accessible names in the selected language.
+- 87ff2ae: Format the pause delay limits in validation messages for the selected language.
+- a50482d: Show SandCrew Web Push notifications in the console language, even when the console is closed.
+- 0852ed2: A push notification for a session without a label now shows the untitled-session text of the receiving language. The push payload omits `label` for such a session, and a user label equal to `Untitled session` stays unchanged.
+- dc0c7d9: Disable the other options of a permission request while one answer is in flight, so a request receives one answer at a time. The options are enabled again when the call fails.
+- a8b765b: Open organization pages whose route UUID differs from the API id only in hex case, and use the API id for links, requests and the saved selection.
+- 7ddaf4b: Exclude removed session secrets when starting a session and keep the remaining selections.
+- 0e5bfd3: Open the chat of a clicked push notification in an existing console tab even after the tab navigated inside the console, and open a new window only when no tab confirms within a bounded time.
+- 1995dfe: Keep a newer language selection of another tab when a slow startup persists the effective language for push notifications.
+- a69e9d3: Keep the last-used organization first in the picker after opening an unavailable organization link if the last-used organization is still accessible.
+- c00fd52: Preserve the original text and numeric values in raw transcript disclosures.
+- 400b5b7: Keep newer session state and deletions when a refresh finishes during live updates.
+- 998b815: Queue messages that the mock accepts while a turn runs or while a session starts or resumes, and run them one turn at a time in acceptance order without an idle state between turns.
+- 043659e: Keep unsaved organization settings when the console refreshes. Update the saved values as soon as the server confirms a save.
+- 08b78cc: Read the organization list again before leaving an organization route that a cached list lacks, so a newly joined member keeps a direct link. A failed read shows an error with a retry and keeps the route.
+- 5da464e: Show eligible sessions created while the first list request is in progress.
+- 26e9bf9: Refresh the selected session list after the watch connects, even when the first list request is still pending.
+- 29ae182: Update the selected option label when its text changes while the Select list is closed.
+- 84ed395: Read the page visibility again when the console subscribes to visibility changes, so a tab that changes visibility during mount no longer keeps a hidden watch open or leaves a visible one closed.
+- fa6b64e: Reload the selected session list when a live update adds a session that only another filter's cached list contains.
+- 9819b26: Reject Codex credential files that contain invalid UTF-8 and show the existing file validation error.
+- 7bd72f7: Fail a complete-list read when the server repeats a nonempty continuation token. Before, the console treated the rows read so far as the whole list, which could send the user to the organization picker and clear the saved organization. The console now shows the error with a retry and keeps the route and the saved organization.
+- f1ca4ed: Reject a repeated session list continuation token with an internal error before the page is committed, so a failed Show more keeps the loaded pages and a failed refresh keeps the previous list.
+- 0f5be31: Reject reserved environment variable names when saving SandCrew session secrets.
+- 7044ef8: Report a changed line ending on repeated lines in a large diff when both sides have the same line count, so the line ending notice no longer disappears when the first and last lines also change.
+- 46cfe67: Keep the draft and require an available runner profile when an explicit choice becomes unavailable.
+- 02093cc: Restore SandCrew browser notification opt-in after the VAPID public key changes.
+- 9634f51: Restore footnote navigation within each chat message.
+- d16a501: Show an inline error and retry when the new-session form cannot load agent options. Users can keep editing the draft and start a session with the agent defaults.
+- 7a291b8: Return to the organization picker when an organization-scoped read on New session or Settings reports that the caller lost access. A missing session or a push subscription read keeps the organization selected.
+- 86c62f7: Label new push subscriptions from Microsoft Edge on Android as "Edge on Android" in notification settings.
+- acc61c6: Keep newer chat session updates when an action finishes late. Clear the sign-in notice after a successful retry and show action errors only on the visit that started the request.
+- 37cfedc: Check the Codex auth file size before reading it, show read errors in the credential dialog, and clear the file-selection prompt when the selected file loads.
+- d48d326: Open the session list after a confirmed delete succeeds even when a metadata read reported the session as not found and unmounted the chat meanwhile.
+- 8525451: Keep followed transcript output visible above the composer, including when a multiline draft makes the composer taller.
+- c89775a: Show raw output from initial tool calls in the SandCrew transcript.
+- 5a92cdc: Translate the accessible names of the pause delay and retention stepper buttons in organization settings.
+- e1f6554: Clear unavailable mode and model choices when the new-session form refreshes agent options. Keep the remaining choices and draft, and use agent defaults for cleared choices.
+- e0d314e: The SandCrew console build and development server now reject a `PUBLIC_API_ORIGIN` or `PUBLIC_LOGTO_ENDPOINT` that has a colon with no port, such as `https://example.invalid:`. Before, the URL parser dropped the colon and the console silently used the default port of the scheme. Remove the colon or add the intended port.
+- 45abcc3: Show a retryable notice when the shared Logto sign-out fails after the local session cleared, instead of reporting a silent sign-out.
+- d4ae513: Focus the first-message field when the restart form opens for an ended session.
+- a03b68a: Return to the session chat after signing in from a SandCrew notification.
+- 2d2f16a: Reject an Add session secret name that a listed secret already uses, so Add no longer overwrites the stored value. Use Replace to change a value.
+- 2860387: Keep a session snapshot that a reconnect refetched while a session action was waiting, instead of overwriting it with the late action reply.
+- e008854: Show one recovery notice when an organization page cannot load or refresh the organization list.
+- 9bf9ee1: Keep the sandcrew console side navigation sticky at fractional viewport widths between 760 and 761 CSS pixels.
+- d979f8a: Show the notifications and organization settings success toasts in the language that is active when the request completes, not the language that was active when it started.
+- 30f30c0: Show when a tool edit adds or removes the final newline in a file.
+- 4a71a2e: Trim surrounding whitespace from the API origin before validating it. Use the default origin for a blank setting.
+- 0140391: Wrap long session titles in the chat header so the full title fits on narrow screens.
+- 96daa8c: Wrap long session labels and secret names so users can read them and use the adjacent controls.
+- 4f1704c: Wrap long tool locations and plan entries on narrow screens so the full text stays readable.
+- 063984b: Serve a built preview without reading the current push catalogs, so an unrelated catalog edit no longer stops `rsbuild preview`.
+- 6f030b6: Show the stable Connect status code beside the message of a failed SandCrew query or action.
+- 5c25f98: Show the full unsigned exit code of an agent that ended on Windows, such as 3221225477 for `0xC0000005`, instead of the wrapped negative number. The chat view falls back to the previous exit code for events that the bridge wrote without the new field.
+- e5ee47f: The SandCrew console now shows the language menu when the sign-in callback fails, both for an unreadable saved sign-in session and for an error from the Logto SDK. Before, these error views had no top bar, so a signed-out user could not change the language.
+- 6e15e23: Show when line endings switch between LF and CRLF in chat tool diffs.
+- 3b11160: Show the sign-in action below the error notice when the sign-in callback fails or its saved session is unreadable, so users can start a new attempt.
+- b7c7d75: Skip inert autofocus fields when a dialog opens so the first eligible marked field receives focus.
+- c64aa03: Show a field error when an organization duration is fractional or outside its allowed range. Keep the entered value visible for correction.
+- c659ddf: Wrap long unbroken filenames in tool diff captions inside the chat card on narrow screens.
+- 71d96b6: Keep the localized language menu, account settings link, and sign-out button reachable at 320 pixels.
+- f6e8ff1: Wrap long resource link labels inside the expanded tool details instead of clipping them.
+- Updated dependencies [b6a690e]
+- Updated dependencies [fcf4ad0]
+- Updated dependencies [cd8c04d]
+- Updated dependencies [abc65e1]
+- Updated dependencies [db22787]
+- Updated dependencies [37202d5]
+- Updated dependencies [86e0e4d]
+- Updated dependencies [d3ee340]
+- Updated dependencies [848d701]
+- Updated dependencies [75df024]
+- Updated dependencies [d49a1b2]
+- Updated dependencies [5d0a37d]
+- Updated dependencies [17ccc0f]
+- Updated dependencies [5c1bb3e]
+- Updated dependencies [f044103]
+- Updated dependencies [04632d9]
+- Updated dependencies [037d54c]
+- Updated dependencies [e2f9c30]
+- Updated dependencies [afdc7d5]
+- Updated dependencies [ce02d58]
+- Updated dependencies [226eb29]
+- Updated dependencies [8532015]
+- Updated dependencies [63d1a0c]
+- Updated dependencies [0c49df1]
+- Updated dependencies [816fa92]
+- Updated dependencies [b07cb6b]
+- Updated dependencies [a4463aa]
+- Updated dependencies [4b762f0]
+- Updated dependencies [f07b249]
+- Updated dependencies [1cba492]
+- Updated dependencies [e4cab82]
+- Updated dependencies [2b5afb0]
+- Updated dependencies [cc28a9a]
+- Updated dependencies [cc28a9a]
+- Updated dependencies [0781d1f]
+- Updated dependencies [7e05aea]
+- Updated dependencies [a50482d]
+- Updated dependencies [5d29abd]
+- Updated dependencies [18cbeab]
+- Updated dependencies [3150fa7]
+- Updated dependencies [68d3d02]
+- Updated dependencies [bb2fa89]
+- Updated dependencies [c6d1bb6]
+- Updated dependencies [1995dfe]
+- Updated dependencies [c0e133b]
+- Updated dependencies [e351466]
+- Updated dependencies [37b154b]
+- Updated dependencies [29ae182]
+- Updated dependencies [d02ecd8]
+- Updated dependencies [d559fd3]
+- Updated dependencies [5403c60]
+- Updated dependencies [2b92665]
+- Updated dependencies [7df2911]
+- Updated dependencies [190e47e]
+- Updated dependencies [238bcb3]
+- Updated dependencies [d340948]
+- Updated dependencies [9c5d293]
+- Updated dependencies [21efea9]
+- Updated dependencies [767c9fb]
+- Updated dependencies [bbe6397]
+- Updated dependencies [507a5c6]
+- Updated dependencies [5f88a90]
+- Updated dependencies [d0a3339]
+- Updated dependencies [9bbafe7]
+- Updated dependencies [b7c7d75]
+- Updated dependencies [0f44eeb]
+- Updated dependencies [a21ee78]
+- Updated dependencies [75027d4]
+- Updated dependencies [d86d255]
+- Updated dependencies [524e7bd]
+- Updated dependencies [bd8c142]
+- Updated dependencies [ce6371f]
+- Updated dependencies [cfaa094]
+- Updated dependencies [5bdb3d9]
+  - delino-ui@0.0.1
+  - delino-i18n@0.1.0
