@@ -32,7 +32,7 @@ import {
 } from "@delino/accounts-protos/v1/credit_pb";
 import { BillingUsageService } from "@delino/accounts-protos/v1/usage_pb";
 import { formatUsageCost, formatUsd } from "../../money.ts";
-import { isReadOnBlocked } from "../../paging.ts";
+import { getNextUnusedPageParam, isReadOnBlocked } from "../../paging.ts";
 
 /** The usage tab: the monthly usage summary and the ledger. */
 export function UsageSection() {
@@ -64,7 +64,7 @@ function UsageSummary() {
     },
     {
       pageParamKey: "pageToken",
-      getNextPageParam: (last) => last.nextPageToken || undefined,
+      getNextPageParam: getNextUnusedPageParam,
     },
   );
   // Distinct legacy meters can share the same exposed service, organization and meter.
@@ -230,7 +230,7 @@ function Ledger() {
     { billingAccountId, pageSize: 50, pageToken: "" },
     {
       pageParamKey: "pageToken",
-      getNextPageParam: (last) => last.nextPageToken || undefined,
+      getNextPageParam: getNextUnusedPageParam,
     },
   );
   const entries =

@@ -97,7 +97,7 @@ type PageTokenInfiniteQuery = <I extends DescMessage, O extends DescMessage>(
  * `DataLoss` keeps the generic error text and is not an ended session, so the
  * notice offers a retry.
  */
-const REPEATED_TOKEN_ERROR = new ConnectError(
+export const REPEATED_TOKEN_ERROR = new ConnectError(
   "The server returned a page token that the list already used.",
   Code.DataLoss,
 );
@@ -109,6 +109,42 @@ const REPEATED_TOKEN_ERROR = new ConnectError(
  */
 function isRepeatedToken(token: string, usedParams: readonly unknown[]) {
   return token !== "" && usedParams.includes(token);
+}
+
+/**
+ * The `getNextPageParam` of a list that reads on with a button. Like
+ * `useAllPages`, it returns no next page for a token that the chain has
+ * already used, so the button never requests that cursor again. `hasRepeatedToken`
+ * reports the same chain to the notice.
+ */
+export function getNextUnusedPageParam(
+  last: { nextPageToken: string },
+  _pages: unknown[],
+  _lastParam: unknown,
+  usedParams: unknown[],
+): string | undefined {
+  const token = last.nextPageToken;
+  return token === "" || isRepeatedToken(token, usedParams) ? undefined : token;
+}
+
+/**
+ * Whether the last loaded page of a list returned a token that the chain has
+ * already used. The chain cannot finish, so the list shows a pagination
+ * failure and the retry reads it again from the first page.
+ */
+export function hasRepeatedToken(
+  data:
+    | {
+        pages: readonly { nextPageToken: string }[];
+        pageParams: readonly unknown[];
+      }
+    | undefined,
+): boolean {
+  if (data === undefined) return false;
+  const last = data.pages.at(-1);
+  return (
+    last !== undefined && isRepeatedToken(last.nextPageToken, data.pageParams)
+  );
 }
 
 /**
@@ -159,6 +195,7 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
   );
   const {
     data,
+    dataUpdatedAt,
     hasNextPage,
     fetchStatus,
     isFetchNextPageError,
@@ -179,6 +216,12 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
   // Wait for an offline refresh to resume and settle. A refresh can also
   // start after render, so the continuation call must preserve that fetch.
   // A fast response can update the data without a render in the fetching state.
+  // A refresh that cancels an active continuation can also settle with a page
+  // identical to the cached one. Structural sharing then keeps `data` and every
+  // other input unchanged, so `dataUpdatedAt` reruns the effect to resume the
+  // continuation from the token that the refresh returned. Failures set
+  // `isRefetchError` or `isFetchNextPageError`, which stop the loop, so this
+  // input cannot start a retry loop.
   useEffect(() => {
     if (
       hasNextPage &&
@@ -191,6 +234,7 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
     }
   }, [
     data,
+    dataUpdatedAt,
     hasNextPage,
     repeatedToken,
     fetchStatus,

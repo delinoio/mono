@@ -29,7 +29,11 @@ import {
 import { useAuth } from "../auth.tsx";
 import { errorMessage } from "../format.ts";
 import { useI18n } from "../i18n.ts";
-import type { AllPages } from "../paging.ts";
+import {
+  type AllPages,
+  hasRepeatedToken,
+  REPEATED_TOKEN_ERROR,
+} from "../paging.ts";
 
 export function PageHeader({
   title,
@@ -137,6 +141,12 @@ export function RefetchNotice({
  * reads. Any `useInfiniteQuery` result satisfies it.
  */
 export interface InfiniteListState {
+  data:
+    | {
+        pages: readonly { nextPageToken: string }[];
+        pageParams: readonly unknown[];
+      }
+    | undefined;
   error: unknown;
   isRefetchError: boolean;
   isFetchNextPageError: boolean;
@@ -155,6 +165,12 @@ export interface InfiniteListState {
  *   rows once. TanStack Query excludes this failure from `isRefetchError`,
  *   so the notice has to read it separately.
  *
+ * - A chain whose last page returns a token that an earlier request already
+ *   used (`getNextUnusedPageParam` stops it, so the show-more button is gone)
+ *   shows a pagination failure like `useAllPages`. The retry reads the list
+ *   again from the first page with `refetch`, because the used cursor cannot be
+ *   requested again. A refresh failure takes precedence.
+ *
  * A failed first request is not handled here: it replaces the section with
  * an `ErrorNotice`. An `Unauthenticated` failure offers the sign-in action
  * in both cases, like `ErrorNotice`. Render it in the same tree position in
@@ -171,7 +187,13 @@ export function InfiniteListNotice({ list }: { list: InfiniteListState }) {
   }
   return (
     <RefetchNotice
-      error={list.isRefetchError ? list.error : undefined}
+      error={
+        list.isRefetchError
+          ? list.error
+          : hasRepeatedToken(list.data)
+            ? REPEATED_TOKEN_ERROR
+            : undefined
+      }
       onRetry={() => list.refetch({ cancelRefetch: false })}
     />
   );
