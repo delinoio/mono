@@ -267,16 +267,22 @@ function resolveConfig(platformName) {
   }
 }
 
+// Whether an option makes the stock CLI print help or the version and exit
+// before it reads any configuration: the long forms, or a group of the short
+// flags the build commands accept (`-d`, `-v`, `-h`, `-V`) that contains `-h`
+// or `-V` (for example `-dV` or `-vh`).
+function isHelpOrVersionOption(option) {
+  return (
+    option === "--help" ||
+    option === "--version" ||
+    /^-[dvhV]*[hV][dvhV]*$/.test(option)
+  );
+}
+
 function resolveBundleConfig() {
   if (
     (command !== "build" && command !== "bundle") ||
-    [...leadingOptions, ...tauriOptions].some(
-      (option) =>
-        option === "--help" ||
-        /^-[dv]*h$/.test(option) ||
-        option === "--version" ||
-        option === "-V",
-    ) ||
+    [...leadingOptions, ...tauriOptions].some(isHelpOrVersionOption) ||
     tauriOptions.includes("--no-bundle")
   ) {
     return;
