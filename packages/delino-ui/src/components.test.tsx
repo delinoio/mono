@@ -3254,6 +3254,14 @@ function darkRule(selector: string): string[] {
   );
 }
 
+// Reports whether a rule body declares the complete `opacity: 1` declaration.
+// The property name must start the body or follow `;`, `{` or whitespace, so a
+// custom property such as `--x-opacity` does not match. The value must end at
+// `;` or the end of the body, so `10%` and `1e-1` do not match.
+function declaresFullOpacity(rule: string): boolean {
+  return /(^|[;\s{])opacity:\s*1\s*(;|$)/.test(rule);
+}
+
 // Reads one opaque `#rrggbb` custom property from the given rule bodies, the
 // last body winning. It returns undefined only when no body declares the
 // property. A declaration whose whole value is not an opaque 6-digit hex (for
@@ -4187,7 +4195,29 @@ describe("Field placeholder", () => {
     expect(rule).not.toBeNull();
     expect(rule).toContain("color: var(--dui-color-text-muted)");
     // Firefox lowers the placeholder opacity by default.
-    expect(rule).toContain("opacity: 1");
+    expect(declaresFullOpacity(rule ?? "")).toBe(true);
+  });
+
+  test("accepts only a complete full-opacity declaration", () => {
+    // A complete declaration, with or without the trailing semicolon.
+    expect(declaresFullOpacity("opacity: 1;")).toBe(true);
+    expect(declaresFullOpacity("opacity: 1")).toBe(true);
+    expect(
+      declaresFullOpacity("color: var(--dui-color-text-muted); opacity: 1;"),
+    ).toBe(true);
+    expect(
+      declaresFullOpacity("color: var(--dui-color-text-muted); opacity: 1"),
+    ).toBe(true);
+    // Reduced or longer values that merely start with `opacity: 1` fail.
+    expect(declaresFullOpacity("opacity: 10%;")).toBe(false);
+    expect(declaresFullOpacity("opacity: 10%")).toBe(false);
+    expect(declaresFullOpacity("opacity: 1e-1;")).toBe(false);
+    expect(declaresFullOpacity("opacity: 1e-1")).toBe(false);
+    // A custom property whose name ends in `opacity` is not the property.
+    expect(declaresFullOpacity("--x-opacity: 1;")).toBe(false);
+    expect(declaresFullOpacity("color: red; --x-opacity: 1")).toBe(false);
+    // A missing declaration fails.
+    expect(declaresFullOpacity("color: red;")).toBe(false);
   });
 
   test("leaves the Select placeholder on its own rule", () => {
