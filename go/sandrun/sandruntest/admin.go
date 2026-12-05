@@ -546,6 +546,8 @@ func (l *linkService) RemoveOwnSandLink(_ context.Context, req *connect.Request[
 		return nil, notFound("link")
 	}
 	delete(l.s.links, orgID)
+	// Drop the key together with the link so the fake does not keep a key for a removed link.
+	delete(l.s.linkKeys, orgID)
 	return connect.NewResponse(&sandrunv1.RemoveOwnSandLinkResponse{}), nil
 }
 
