@@ -478,7 +478,7 @@
   "agentPolicy.pinnedVersion": "Pinned version",
   "agentPolicy.lastChanged": "Last changed {time}",
   "agentPolicy.save": "Save policy",
-  "agentPolicy.adminsOnly": "Only admins can change the policy.",
+  "agentPolicy.adminsOnly": "Only an owner or admin can change the policy.",
   "ownership.title": "Transfer ownership",
   "ownership.description": "The new owner gets every permission. You become an admin.",
   "ownership.newOwner": "New owner",

@@ -477,7 +477,7 @@
   "agentPolicy.pinnedVersion": "Versão fixada",
   "agentPolicy.lastChanged": "Última alteração: {time}",
   "agentPolicy.save": "Salvar política",
-  "agentPolicy.adminsOnly": "Somente administradores podem alterar a política.",
+  "agentPolicy.adminsOnly": "Somente um proprietário ou administrador pode alterar a política.",
   "ownership.title": "Transferir propriedade",
   "ownership.description": "O novo proprietário recebe todas as permissões. Você passa a ter a função de administrador.",
   "ownership.newOwner": "Novo proprietário",

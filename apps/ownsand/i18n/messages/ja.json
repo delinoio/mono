@@ -477,7 +477,7 @@
   "agentPolicy.pinnedVersion": "固定バージョン",
   "agentPolicy.lastChanged": "最終変更: {time}",
   "agentPolicy.save": "ポリシーを保存",
-  "agentPolicy.adminsOnly": "ポリシーを変更できるのは管理者のみです。",
+  "agentPolicy.adminsOnly": "ポリシーを変更できるのはオーナーまたは管理者のみです。",
   "ownership.title": "所有権の移譲",
   "ownership.description": "新しいオーナーにはすべての権限が付与されます。あなたは管理者になります。",
   "ownership.newOwner": "新しいオーナー",

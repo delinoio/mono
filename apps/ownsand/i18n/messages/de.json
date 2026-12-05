@@ -477,7 +477,7 @@
   "agentPolicy.pinnedVersion": "Festgelegte Version",
   "agentPolicy.lastChanged": "Zuletzt geändert: {time}",
   "agentPolicy.save": "Richtlinie speichern",
-  "agentPolicy.adminsOnly": "Nur Admins können die Richtlinie ändern.",
+  "agentPolicy.adminsOnly": "Nur Inhaber oder Admins können die Richtlinie ändern.",
   "ownership.title": "Inhaberschaft übertragen",
   "ownership.description": "Das neue Inhabermitglied erhält alle Berechtigungen. Du wirst Admin.",
   "ownership.newOwner": "Neuer Inhaber",
