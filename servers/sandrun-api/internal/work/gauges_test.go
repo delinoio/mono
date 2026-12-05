@@ -3,11 +3,14 @@
 package work
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"log/slog"
 	"maps"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -249,6 +252,88 @@ func TestRunGaugeCollectorsLeaseLossEndsPendingQuery(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestRunGaugeCollectorsDiscardsLateSample checks that a query that returns
+// complete rows without an error after its own deadline does not replace the
+// last complete counts, and that the failed sample is logged.
+func TestRunGaugeCollectorsDiscardsLateSample(t *testing.T) {
+	kind := int16(sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION)
+	normal := int16(sandrunv1.Priority_PRIORITY_NORMAL)
+	linux := int16(sandrunv1.GuestOs_GUEST_OS_LINUX)
+	request := [3]string{"DEV_SESSION", "NORMAL", "QUEUED"}
+	runner := [3]string{"DEV_SESSION", "LINUX", "WARM"}
+	const interval = 20 * time.Millisecond
+
+	for _, late := range []string{requestGaugeQuery, runnerGaugeQuery} {
+		t.Run(map[string]string{requestGaugeQuery: "requests late", runnerGaugeQuery: "runners late"}[late], func(t *testing.T) {
+			var lateCalls, lateEnded atomic.Int64
+			query := func(ctx context.Context, sql string, _ ...any) (pgx.Rows, error) {
+				if sql == late {
+					if lateCalls.Add(1) == 1 {
+						return gaugeFixtureRows(sql, kind, normal, linux, 1), nil
+					}
+					// Finish after the deadline but report success.
+					<-ctx.Done()
+					lateEnded.Add(1)
+					return gaugeFixtureRows(sql, kind, normal, linux, 99), nil
+				}
+				return gaugeFixtureRows(sql, kind, normal, linux, 5), nil
+			}
+
+			var logs syncBuffer
+			var published atomic.Pointer[workGaugeSnapshot]
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan error, 1)
+			go func() {
+				done <- runGaugeCollectors(ctx, query, slog.New(slog.NewTextHandler(&logs, nil)), interval, &published)
+			}()
+
+			deadline := time.Now().Add(10 * time.Second)
+			for lateEnded.Load() < 2 || !strings.Contains(logs.String(), "work_gauge_sample_failed") {
+				if time.Now().After(deadline) {
+					t.Fatalf("late queries ended = %d, logs = %q; want two ended late queries and a failed-sample log", lateEnded.Load(), logs.String())
+				}
+				time.Sleep(time.Millisecond)
+			}
+			snapshot := published.Load()
+			got := snapshot.runners[runner]
+			if late == requestGaugeQuery {
+				got = snapshot.requests[request]
+			}
+			if got != 1 {
+				t.Fatalf("late gauge = %d, want last complete count 1", got)
+			}
+			cancel()
+			select {
+			case err := <-done:
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("runGaugeCollectors() = %v, want context.Canceled", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("collectors did not retire on lease loss")
+			}
+		})
+	}
+}
+
+// syncBuffer is a log sink that the collector goroutines and the test can use
+// concurrently.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 func gaugeFixtureRows(sql string, kind, priority, guest int16, count int64) *gaugeRows {
