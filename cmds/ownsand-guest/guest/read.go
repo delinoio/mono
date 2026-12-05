@@ -141,6 +141,10 @@ type readManager struct {
 	statMarker   func(path string) error
 	touchMarker  func(path string, at time.Time, create bool) error
 	removeMarker func(path string) error
+	// Tests replace these steps of the default marker touch to fail them after
+	// the marker file exists. Nil uses (*os.File).Close or os.Chtimes.
+	closeMarker   func(*os.File) error
+	chtimesMarker func(path string, atime, mtime time.Time) error
 	// markerQueue holds the marker updates that the marker worker has not run
 	// yet, by read_id. Guarded by mu. markerWorker says that the worker runs.
 	markerQueue  map[string]markerUpdate
@@ -224,22 +228,47 @@ func (m *readManager) readIDMarker(readID string) string {
 }
 
 // writeReadIDMarker creates the marker (create) or sets its modification time
-// to at. It performs file system calls: never call it with m.mu held.
+// to at. A marker that this call created is complete only when the create, the
+// close and the time update all succeeded: on a failure after the file exists,
+// the call removes the file it created, so that no marker outlives a
+// preparation that published nothing (a retry of the read_id would otherwise
+// fail with aborted although no snapshot was ever served). A marker that
+// predates the call is never removed. It performs file system calls: never call
+// it with m.mu held.
 func (m *readManager) writeReadIDMarker(readID string, at time.Time, create bool) error {
 	if m.touchMarker != nil {
 		return m.touchMarker(m.readIDMarker(readID), at, create)
 	}
 	path := m.readIDMarker(readID)
-	if create {
-		f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600)
-		if err != nil {
-			return err
-		}
-		if err := f.Close(); err != nil {
-			return err
-		}
+	chtimes := m.chtimesMarker
+	if chtimes == nil {
+		chtimes = os.Chtimes
 	}
-	return os.Chtimes(path, at, at)
+	if !create {
+		return chtimes(path, at, at)
+	}
+	// O_EXCL tells a file that this call creates from one that predates it.
+	created := true
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		created = false
+		f, err = os.OpenFile(path, os.O_WRONLY, 0o600)
+	}
+	if err != nil {
+		return err
+	}
+	closeMarker := m.closeMarker
+	if closeMarker == nil {
+		closeMarker = (*os.File).Close
+	}
+	err = closeMarker(f)
+	if err == nil {
+		err = chtimes(path, at, at)
+	}
+	if err != nil && created {
+		m.deleteReadIDMarker(readID)
+	}
+	return err
 }
 
 // settleMarkerRemoval finishes the marker removal that expiry queued for
