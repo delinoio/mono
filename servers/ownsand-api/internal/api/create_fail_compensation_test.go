@@ -45,7 +45,25 @@ func newInsertFault(t *testing.T, env *testenv.Env, name, table, when string) *u
 	return newTableFault(t, env, name, table, "INSERT", when)
 }
 
+// newCommitFault installs a deferred constraint trigger on table, so the
+// updates that satisfy when (a predicate over OLD and NEW) fail at COMMIT
+// instead of when the statement runs. The statement succeeds, as it does when
+// a commit loses its reply or a deferred constraint rejects the transaction.
+func newCommitFault(t *testing.T, env *testenv.Env, name, table, when string) *updateFault {
+	t.Helper()
+	return newFault(t, env, name, fmt.Sprintf(
+		"CREATE CONSTRAINT TRIGGER %s_fault AFTER UPDATE ON %s DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (%s) EXECUTE FUNCTION %s_raise()", name, table, when, name))
+}
+
 func newTableFault(t *testing.T, env *testenv.Env, name, table, event, when string) *updateFault {
+	t.Helper()
+	return newFault(t, env, name, fmt.Sprintf(
+		"CREATE TRIGGER %s_fault BEFORE %s ON %s FOR EACH ROW WHEN (%s) EXECUTE FUNCTION %s_raise()", name, event, table, when, name))
+}
+
+// newFault creates the state table, the call counter and the raising function
+// of a fault named name and then runs the DDL of its trigger.
+func newFault(t *testing.T, env *testenv.Env, name, createTrigger string) *updateFault {
 	t.Helper()
 	for _, stmt := range []string{
 		fmt.Sprintf("CREATE TABLE %s_state (code text, max_failures int)", name),
@@ -60,7 +78,7 @@ func newTableFault(t *testing.T, env *testenv.Env, name, table, event, when stri
 				END IF;
 				RETURN NEW;
 			END $$`, name, name, name),
-		fmt.Sprintf("CREATE TRIGGER %s_fault BEFORE %s ON %s FOR EACH ROW WHEN (%s) EXECUTE FUNCTION %s_raise()", name, event, table, when, name),
+		createTrigger,
 	} {
 		if _, err := env.DB.Pool.Exec(context.Background(), stmt); err != nil {
 			t.Fatal(err)
