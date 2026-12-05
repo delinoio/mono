@@ -1329,6 +1329,26 @@ func TestBridgeAnswersPermissionsWhenTheAgentHasNoModes(t *testing.T) {
 	if _, _, setModes, _, _ := h.agent.snapshot(); len(setModes) != 0 {
 		t.Fatalf("set_mode without modes: %v", setModes)
 	}
+
+	h.write(prompt("permission"))
+	request := h.waitKind(idle, "permission_request")
+	response := h.waitKind(request, "permission_response")
+	h.waitKind(response, "turn_ended")
+	events := h.events()
+	want := &sandcrewv1.PermissionResponse{
+		PermissionRequestId: events[request].GetPermissionRequest().GetPermissionRequestId(),
+		Outcome:             sandcrewv1.PermissionOutcome_PERMISSION_OUTCOME_SELECTED,
+		OptionId:            "once",
+		AutoApproved:        true,
+	}
+	if resp := events[response].GetPermissionResponse(); !proto.Equal(resp, want) {
+		t.Fatalf("permission_response %v, want %v", resp, want)
+	}
+	_, _, _, _, permissions := h.agent.snapshot()
+	if fmt.Sprint(permissions) != "[map[outcome:map[optionId:once outcome:selected]]]" {
+		t.Fatalf("agent received %v", permissions)
+	}
+	h.checkLog()
 }
 
 func TestInputsAreDeliveredAtMostOnce(t *testing.T) {
