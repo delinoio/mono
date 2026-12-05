@@ -61,6 +61,10 @@ LABEL io.delino.sandrun.cursor-start="reservation-v1"
 # and recovers the claim. The VPS rollback rejects a target without this label
 # while any claim is retained.
 LABEL io.delino.sandrun.surplus-claims="recovery-v1"
+# The build keeps a pending vendor renewal marker (pending_agent_claims.renewal,
+# migration 00022) durable and settles it through lease recovery. The VPS
+# rollback rejects a target without this label while any marker is retained.
+LABEL io.delino.sandrun.renewal-recovery="durable-v1"
 COPY dist/sandrun-api /usr/local/bin/sandrun-api
 COPY --from=claude /claude/claude /usr/local/bin/claude
 # FSL-1.1-ALv2 terms and copyright notice (servers/LICENSE).

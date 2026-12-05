@@ -69,6 +69,17 @@ func (s *Service) SetAfterInitialReportCommitForTest(fn func(*hub.Conn)) {
 	s.afterInitialReportCommit.Store(&fn)
 }
 
+// SetBeforeCommandMarkClosedForTest sets a hook that the channel teardown
+// calls after it closed the channel and before it marks the commands of the
+// channel for expiry. Passing nil clears the hook.
+func (s *Service) SetBeforeCommandMarkClosedForTest(fn func(*hub.Conn)) {
+	if fn == nil {
+		s.beforeCommandMarkClosed.Store(nil)
+		return
+	}
+	s.beforeCommandMarkClosed.Store(&fn)
+}
+
 // SendConfigurationForTest runs the configuration send that the channel
 // handler runs when the channel opens.
 func (s *Service) SendConfigurationForTest(ctx context.Context, conn *hub.Conn) error {
