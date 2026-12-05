@@ -1258,3 +1258,75 @@ func TestRenewalErrorWhileNotHeldChangesNothing(t *testing.T) {
 		t.Fatalf("unexpected lease_lost log: %s", logs.String())
 	}
 }
+
+// TestWatcherWakesOnAcquisitionWithShortRemainingTenure checks that the expiry
+// watcher, which sleeps for a whole poll interval while the lease is not
+// held, ends a new ownership period at its confirmed deadline instead of
+// after that sleep. Renewal never advances the period, as when a renewal
+// call stays blocked or fails.
+func TestWatcherWakesOnAcquisitionWithShortRemainingTenure(t *testing.T) {
+	l, lost := newTestLease()
+	// A poll interval far beyond the test: only the wake can end the period in
+	// time.
+	l.poll = time.Hour
+	var periodCtx context.Context
+	ctx, cancel := context.WithCancel(context.Background())
+	var watcher sync.WaitGroup
+	watcher.Add(1)
+	go func() { defer watcher.Done(); l.watch(ctx) }()
+	defer func() { cancel(); watcher.Wait() }()
+	// Let the watcher plan its first sleep without a deadline.
+	time.Sleep(50 * time.Millisecond)
+
+	acquiredAt := time.Now()
+	acquireFor(t, l, acquiredAt.Add(200*time.Millisecond))
+	if !l.WhileHeld(func(p *Period) { periodCtx = p.ctx }) {
+		t.Fatal("the lease was not held after the acquisition")
+	}
+	eventually(t, "the loss callback at the confirmed deadline", func() bool { return lost.Load() == 1 })
+	if elapsed := time.Since(acquiredAt); elapsed > 3*time.Second {
+		t.Fatalf("the period ended after %v, want about its 200ms deadline and long before the %v poll", elapsed, l.poll)
+	}
+	if periodCtx.Err() == nil {
+		t.Fatal("the expired period was not canceled")
+	}
+	if l.Held() {
+		t.Fatal("the lease is still held after the expiry")
+	}
+}
+
+// TestWatcherStaleWakeDoesNotExpireNewerPeriod checks that a wake left over
+// from an earlier period only makes the watcher recompute its sleep: the
+// deadline of the newer period decides, so the newer period stays intact.
+func TestWatcherStaleWakeDoesNotExpireNewerPeriod(t *testing.T) {
+	l, lost := newTestLease()
+	l.poll = time.Hour
+	l.init()
+	// The first acquisition leaves a wake that nobody consumed, and ends before
+	// the watcher runs. The second acquisition finds the wake already pending.
+	acquireFor(t, l, time.Now().Add(time.Hour))
+	l.lose(reasonReleased)
+	acquireFor(t, l, time.Now().Add(time.Hour))
+	if got := lost.Load(); got != 1 {
+		t.Fatalf("OnLose ran %d times before the watcher started, want 1", got)
+	}
+	epoch, _ := l.Ownership()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var watcher sync.WaitGroup
+	watcher.Add(1)
+	go func() { defer watcher.Done(); l.watch(ctx) }()
+	defer func() { cancel(); watcher.Wait() }()
+	// The wake is consumed when the watcher has recomputed its sleep.
+	eventually(t, "the watcher to consume the stale wake", func() bool { return len(l.wake) == 0 })
+	time.Sleep(50 * time.Millisecond)
+	if gotEpoch, held := l.Ownership(); !held || gotEpoch != epoch || lost.Load() != 1 {
+		t.Fatalf("a stale wake ended the newer period: epoch %d (was %d), held %v, OnLose %d", gotEpoch, epoch, held, lost.Load())
+	}
+
+	// A later acquisition with a short deadline still ends at its own deadline,
+	// while an earlier period's wake has no effect on it.
+	l.lose(reasonReleased)
+	acquireFor(t, l, time.Now().Add(150*time.Millisecond))
+	eventually(t, "the short period to expire", func() bool { return lost.Load() == 3 })
+}
