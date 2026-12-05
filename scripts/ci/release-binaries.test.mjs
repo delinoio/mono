@@ -241,6 +241,11 @@ echo "security $*" >> "$STUB_LOG"
 if [[ "$1" == list-keychains ]]; then
   if [[ " $* " == *" -s "* ]]; then
     { printf 'security-args'; printf ' [%s]' "$@"; echo; } >> "$STUB_LOG"
+    # Fail only the restore call, which does not name the job keychain.
+    if [[ -n "\${STUB_KEYCHAIN_RESTORE_FAILURE:-}" && " $* " != *"release.keychain-db "* ]]; then
+      echo "security: restore-secret-diagnostic" >&2
+      exit 12
+    fi
   elif [[ -n "\${STUB_KEYCHAIN_LIST_FAILURE:-}" ]]; then
     if [[ "$STUB_KEYCHAIN_LIST_FAILURE" == partial ]]; then
       printf '    "%s"\\n' "/Users/runner/Library/Keychains/login.keychain-db"
@@ -256,6 +261,10 @@ fi
 `,
   codesign: `#!/usr/bin/env bash
 echo "codesign $*" >> "$STUB_LOG"
+if [[ "$1" == --force && -n "\${STUB_CODESIGN_SIGN_STATUS:-}" ]]; then
+  echo "codesign: signing failed" >&2
+  exit "$STUB_CODESIGN_SIGN_STATUS"
+fi
 if [[ "$1" == --display ]]; then
   if [[ -n "\${STUB_ENTITLEMENT_BINARY:-}" ]]; then
     exec /usr/bin/codesign --display --entitlements - --xml "$STUB_ENTITLEMENT_BINARY"
@@ -1013,6 +1022,58 @@ test(
       ],
     );
     assert.match(result.log, /xcrun notarytool submit/);
+    assert.equal(existsSync(work), false);
+  },
+);
+
+test(
+  "sign-macos fails an otherwise successful run when the search list restore fails",
+  { skip: macSkip },
+  (t) => {
+    const f = fixture(t, { bash: macBash });
+    const work = join(f.runnerTemp, "macos-signing");
+    const result = f.run(
+      ["sign-macos", darwinBuilds(f), join(f.dir, "signed")],
+      {
+        ...appleEnv,
+        STUB_KEYCHAIN_RESTORE_FAILURE: "1",
+      },
+    );
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(
+      result.stderr,
+      /^::error::Cannot restore the user keychain search list \(security exit status 12\)\.$/m,
+    );
+    // Neither the tool output nor the keychain password reaches the log.
+    assert.doesNotMatch(result.stderr, /restore-secret-diagnostic/);
+    assert.doesNotMatch(result.stderr, /0123456789abcdef/);
+    assert.match(result.log, /^security delete-keychain /m);
+    assert.equal(existsSync(work), false);
+  },
+);
+
+test(
+  "sign-macos keeps the original failure when the search list restore also fails",
+  { skip: macSkip },
+  (t) => {
+    const f = fixture(t, { bash: macBash });
+    const work = join(f.runnerTemp, "macos-signing");
+    const result = f.run(
+      ["sign-macos", darwinBuilds(f), join(f.dir, "signed")],
+      {
+        ...appleEnv,
+        STUB_CODESIGN_SIGN_STATUS: "7",
+        STUB_KEYCHAIN_RESTORE_FAILURE: "1",
+      },
+    );
+    // The signing failure keeps its own exit status and diagnostic.
+    assert.equal(result.status, 7, result.stderr);
+    assert.match(result.stderr, /codesign: signing failed/);
+    assert.match(
+      result.stderr,
+      /^::error::Cannot restore the user keychain search list \(security exit status 12\)\.$/m,
+    );
+    assert.match(result.log, /^security delete-keychain /m);
     assert.equal(existsSync(work), false);
   },
 );

@@ -314,14 +314,27 @@ signing_work=""
 keychain_search_list=()
 keychain_search_list_saved=""
 cleanup_signing() {
+  # The exit status of the step that triggered the EXIT trap. Read it first.
+  local status=$? restore_status=0
   if [[ -n "$keychain_search_list_saved" ]]; then
-    security list-keychains -d user -s ${keychain_search_list[@]+"${keychain_search_list[@]}"} > /dev/null 2>&1 || true
+    # A failed restore leaves the runner with the wrong search list, so report
+    # it. The message carries only the exit status: the tool output and the
+    # keychain password stay out of the log. The cleanup below still runs.
+    security list-keychains -d user -s ${keychain_search_list[@]+"${keychain_search_list[@]}"} > /dev/null 2>&1 || restore_status=$?
+    if (( restore_status != 0 )); then
+      echo "::error::Cannot restore the user keychain search list (security exit status $restore_status)." >&2
+    fi
   fi
   if [[ -n "$keychain" ]]; then
     security delete-keychain "$keychain" > /dev/null 2>&1 || true
   fi
   if [[ -n "$signing_work" ]]; then
     rm -rf -- "$signing_work"
+  fi
+  # A restore failure fails an otherwise successful step. A step that already
+  # failed keeps its own exit status, which `exit` in a trap would replace.
+  if (( status == 0 && restore_status != 0 )); then
+    exit 1
   fi
 }
 
