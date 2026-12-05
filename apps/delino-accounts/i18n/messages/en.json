@@ -259,7 +259,7 @@
   "alert.thresholdHint": "At least {min}. The default is {default}.",
   "alert.saved": "The alert is saved.",
   "deleteAccount.title": "Delete billing account",
-  "deleteAccount.description": "You can delete the billing account only when its balance is {zero} or more and no organization is linked. Deletion cancels the subscription at once, and the remaining credit is not refunded.",
+  "deleteAccount.description": "You can delete the billing account only when its balance is {zero} or more, no organization is linked, and no top-up payment is awaiting confirmation. Deletion cancels the subscription at once, and the remaining credit is not refunded.",
   "deleteAccount.dialog.title": "Delete {name}?",
   "deleteAccount.dialog.description": "The subscription ends now, the remaining credit is lost and every member loses access. This cannot be undone."
 }

@@ -257,7 +257,7 @@
   "alert.thresholdHint": "Como mínimo, {min}. El valor predeterminado es {default}.",
   "alert.saved": "Se ha guardado la alerta.",
   "deleteAccount.title": "Eliminar cuenta de facturación",
-  "deleteAccount.description": "Solo puedes eliminar la cuenta de facturación si su saldo es igual o superior a {zero} y no tiene ninguna organización vinculada. Al eliminarla, la suscripción se cancela de inmediato y no se reembolsa el crédito restante.",
+  "deleteAccount.description": "Solo puedes eliminar la cuenta de facturación si su saldo es igual o superior a {zero}, no tiene ninguna organización vinculada y no hay ningún pago de recarga pendiente de confirmación. Al eliminarla, la suscripción se cancela de inmediato y no se reembolsa el crédito restante.",
   "deleteAccount.dialog.title": "¿Eliminar {name}?",
   "deleteAccount.dialog.description": "La suscripción finalizará de inmediato, se perderá el crédito restante y todos los miembros perderán el acceso. Esta acción no se puede deshacer.",
   "auth.sharedSignOutFailed": "No se pudo iniciar el cierre de sesión compartido. Es posible que tu sesión de Delino siga activa.",

@@ -293,6 +293,31 @@ async function installCapUsageClock(
   }, msBeforeRollover);
 }
 
+describe("billing account deletion requirements", () => {
+  test("lists all three conditions before the confirmation opens", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/billing-settings?owner");
+    await screen.getByRole("tab", "Settings").click();
+    const section = screen.getByRole("region", "Delete billing account");
+    await expect(
+      section.getByText(
+        "You can delete the billing account only when its balance is $0.00 or more, no organization is linked, and no top-up payment is awaiting confirmation. Deletion cancels the subscription at once, and the remaining credit is not refunded.",
+      ),
+    ).toBeVisible();
+    await expect(
+      screen.getByRole("alertdialog", "Delete Acme Robotics?"),
+    ).toBeHidden();
+    await browser.evaluate(() => {
+      document.querySelector(".danger-zone")!.scrollIntoView({ block: "end" });
+      return null;
+    });
+    await app.screenshot("billing-deletion-requirements");
+  });
+});
+
 describe("billing settings language changes", () => {
   test("translates the visible field errors and preserves the drafts", async ({
     app,

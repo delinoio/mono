@@ -285,6 +285,16 @@ describe("billing accounts", () => {
   test("only the owner can delete; a failure shows in the dialog", async () => {
     const { api } = await renderAccount();
     await openTab("Settings");
+    // The owner reads all three conditions before the confirmation opens.
+    const requirements = screen.getByText(/You can delete the billing account/);
+    expect(requirements.textContent).toContain("balance is $0.00 or more");
+    expect(requirements.textContent).toContain("no organization is linked");
+    expect(requirements.textContent).toContain(
+      "no top-up payment is awaiting confirmation",
+    );
+    expect(requirements.textContent).toContain(
+      "Deletion cancels the subscription at once, and the remaining credit is not refunded.",
+    );
     await click(screen.getByRole("button", { name: "Delete billing account" }));
     const dialog = await screen.findByRole("alertdialog");
     expect(document.activeElement?.textContent).toBe("Cancel");

@@ -257,7 +257,7 @@
   "alert.thresholdHint": "{min}以上を指定してください。デフォルトは{default}です。",
   "alert.saved": "アラートを保存しました。",
   "deleteAccount.title": "請求先アカウントを削除",
-  "deleteAccount.description": "請求先アカウントを削除できるのは、残高が{zero}以上で、組織が一つも紐づいていない場合に限ります。削除するとサブスクリプションは直ちに終了し、残りのクレジットは返金されません。",
+  "deleteAccount.description": "請求先アカウントを削除できるのは、残高が{zero}以上で、組織が一つも紐づいておらず、確認待ちのチャージ決済がない場合に限ります。削除するとサブスクリプションは直ちに終了し、残りのクレジットは返金されません。",
   "deleteAccount.dialog.title": "{name}を削除しますか？",
   "deleteAccount.dialog.description": "サブスクリプションは直ちに終了し、残りのクレジットは失効します。すべてのメンバーがアクセスできなくなります。この操作は取り消せません。",
   "auth.sharedSignOutFailed": "共通のサインアウト処理を開始できませんでした。Delino セッションがまだ有効な場合があります。",
