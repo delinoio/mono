@@ -79,6 +79,7 @@ function fixture(t, platform = process.platform) {
     `const { existsSync, mkdirSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 exports.run = (args) => {
+  if (process.env.DELIDEV_TEST_CLI_FAIL) throw new Error("stock CLI failed");
   // The pinned CLI's mobile init writes the Tauri template artwork into a new
   // host project and leaves an existing one alone.
   const [platform, subcommand] = args;
@@ -2298,6 +2299,52 @@ test("makes the iOS marketing icon opaque after tauri icon", (t) => {
     hasAlphaChannel(readFileSync(join(other, "ios", "AppIcon-512@2x.png"))),
     false,
   );
+});
+
+test("keeps an existing marketing icon when icon selects custom sizes", (t) => {
+  const { invoke, marketing, appiconset, icons } = mobileIconFixture(t);
+  mkdirSync(appiconset, { recursive: true });
+  const slot = join(appiconset, "AppIcon-512@2x.png");
+  const tracked = join(icons, "ios", "AppIcon-512@2x.png");
+  for (const sizes of [
+    ["--png", "128"],
+    ["--png=128"],
+    ["-p", "128"],
+    ["-p=128"],
+    ["-p128"],
+    ["-vp", "128"],
+    ["-vp128"],
+    ["-o", "src-tauri/icons", "--png", "128", "--png", "256"],
+    // Only options before `--` belong to the wrapper's own parsing.
+    ["--png", "128", "--", "--output", "x"],
+  ]) {
+    writeFileSync(slot, marketing);
+    writeFileSync(tracked, marketing);
+    const result = invoke(["icon", "public/icon.svg", ...sizes]);
+    assert.equal(result.status, 0, `${sizes.join(" ")}: ${result.stderr}`);
+    assert.deepEqual(readFileSync(slot), marketing, sizes.join(" "));
+    assert.deepEqual(readFileSync(tracked), marketing, sizes.join(" "));
+  }
+  // A plain `icon` run still flattens the generated marketing icon.
+  for (const extra of [[], ["-v"], ["--", "--png", "128"]]) {
+    writeFileSync(slot, marketing);
+    const result = invoke(["icon", "public/icon.svg", ...extra]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(hasAlphaChannel(readFileSync(slot)), false, extra.join(" "));
+  }
+});
+
+test("does not flatten the marketing icon when the icon CLI fails", (t) => {
+  const { invoke, marketing, appiconset } = mobileIconFixture(t);
+  mkdirSync(appiconset, { recursive: true });
+  const slot = join(appiconset, "AppIcon-512@2x.png");
+  writeFileSync(slot, marketing);
+  const result = invoke(["icon", "public/icon.svg"], {
+    DELIDEV_TEST_CLI_FAIL: "1",
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /stock CLI failed/);
+  assert.deepEqual(readFileSync(slot), marketing);
 });
 
 test("flattens translucent pixels over white without an alpha channel", () => {
