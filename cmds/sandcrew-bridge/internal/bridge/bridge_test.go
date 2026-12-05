@@ -761,6 +761,66 @@ func TestAutoApproveAnswersAndRecordsPermissionRequests(t *testing.T) {
 	h.checkLog()
 }
 
+// A permission request without a valid tool call or without options gets the
+// JSON-RPC error invalid params and one ACP_PROTOCOL_ERROR. It starts no
+// pending request and publishes no permission event, so the turn does not wait
+// on a request that nobody can answer. A valid request after it works as usual.
+func TestMalformedPermissionRequestsAreRejectedWithoutPendingState(t *testing.T) {
+	for name, mode := range map[string]harnessOption{"auto-approve": nil, "ask": askMode} {
+		t.Run(name, func(t *testing.T) {
+			var options []harnessOption
+			if mode != nil {
+				options = append(options, mode)
+			}
+			h := newHarness(t, options...)
+			h.run()
+			idle := h.waitIdle()
+			h.write(prompt("malformed permission requests"))
+			// The valid request of the fake agent waits in ASK mode.
+			if name == "ask" {
+				request := h.waitKind(idle, "permission_request")
+				requestID := h.events()[request].GetPermissionRequest().GetPermissionRequestId()
+				h.write(&sandcrewv1.BridgeInput{Input: &sandcrewv1.BridgeInput_PermissionAnswer{PermissionAnswer: &sandcrewv1.PermissionAnswerInput{
+					PermissionRequestId: requestID, OptionId: "once",
+				}}})
+			}
+			h.waitKind(idle, "turn_ended")
+			h.waitIdle()
+			events := h.events()[idle:]
+			requests, protocolErrors := 0, 0
+			for _, event := range events {
+				if event.GetPermissionRequest() != nil {
+					requests++
+					if got := event.GetPermissionRequest().GetToolCallId(); got != "call-3" {
+						t.Fatalf("permission_request for tool call %q, want call-3", got)
+					}
+				}
+				if event.GetBridgeError().GetKind() == sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR {
+					protocolErrors++
+				}
+			}
+			const malformed = 8
+			if requests != 1 || protocolErrors != malformed {
+				t.Fatalf("%d permission_request events and %d protocol errors, want 1 and %d: %v", requests, protocolErrors, malformed, kinds(events))
+			}
+			codes := h.agent.requestErrors()
+			if len(codes) != malformed {
+				t.Fatalf("the agent received %d error responses, want %d: %v", len(codes), malformed, codes)
+			}
+			for _, code := range codes {
+				if code != acp.CodeInvalidParams {
+					t.Fatalf("error codes %v, want only %d", codes, acp.CodeInvalidParams)
+				}
+			}
+			_, _, _, _, permissions := h.agent.snapshot()
+			if fmt.Sprint(permissions) != "[map[outcome:map[optionId:once outcome:selected]]]" {
+				t.Fatalf("agent received %v", permissions)
+			}
+			h.checkLog()
+		})
+	}
+}
+
 func askMode(_ *harness, start *sandcrewv1.BridgeStartConfig) {
 	start.PermissionMode = sandcrewv1.PermissionMode_PERMISSION_MODE_ASK
 }
