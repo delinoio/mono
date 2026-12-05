@@ -27,6 +27,19 @@ type stateReportAssembly struct {
 	nextPage uint32
 }
 
+// invalidStateEpochError reports a first state report page whose state_epoch
+// is not a canonical UUID v7. It wraps the invalid-argument wire error and
+// carries the value length, so that the channel loop emits the same rejection
+// diagnostics as for an unpaged report without the raw epoch.
+type invalidStateEpochError struct{ valueBytes int }
+
+func (e *invalidStateEpochError) Error() string {
+	return "invalid state_epoch: must be a canonical UUID v7"
+}
+
+// Unwrap keeps the wire status invalid argument.
+func (e *invalidStateEpochError) Unwrap() error { return errInvalidf("%s", e.Error()) }
+
 // receive returns a normal envelope to dispatch, or nil while it collects pages.
 func (a *stateReportAssembly) receive(env *ownsandv1.AgentEnvelope, reconciled bool) (*ownsandv1.AgentEnvelope, error) {
 	wrapped, isPage := env.GetMessage().(*ownsandv1.AgentEnvelope_StateReportPage)
@@ -54,7 +67,7 @@ func (a *stateReportAssembly) receive(env *ownsandv1.AgentEnvelope, reconciled b
 
 	if a.report == nil {
 		if !uuidv7.Valid(report.GetStateEpoch()) {
-			return nil, errInvalidf("invalid state_epoch: must be a canonical UUID v7")
+			return nil, &invalidStateEpochError{valueBytes: len(report.GetStateEpoch())}
 		}
 		a.report = report
 	} else {

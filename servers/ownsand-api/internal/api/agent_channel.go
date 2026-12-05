@@ -349,7 +349,17 @@ func (h AgentHandler) Channel(ctx context.Context, stream *connect.BidiStream[ow
 		case env := <-inbound:
 			env, err := stateReport.receive(env, conn.Reconciled())
 			if err != nil {
-				conn.Close(err)
+				var epochErr *invalidStateEpochError
+				if errors.As(err, &epochErr) {
+					// The first page of an initial report cannot be reconciled
+					// yet, so the channel closes with the same cause and
+					// diagnostics as an unpaged report. The handler still
+					// returns the invalid-argument wire error.
+					h.warnRejectedStateEpoch(conn.Context(), conn, epochErr.valueBytes)
+					conn.Close(errInitialStateReportFailed)
+				} else {
+					conn.Close(err)
+				}
 				return err
 			}
 			if env == nil {
@@ -706,11 +716,18 @@ func (s *Service) handleCapabilityReport(ctx context.Context, conn *hub.Conn, r 
 	return s.evaluateUpdate(ctx, conn, updateEvaluationRequired)
 }
 
+// warnRejectedStateEpoch logs the rejection of an invalid state_epoch of a
+// full or first-page state report. It records the field and the value length
+// and never the value.
+func (s *Service) warnRejectedStateEpoch(ctx context.Context, conn *hub.Conn, valueBytes int) {
+	s.Logger.WarnContext(ctx, "agent_state_report_rejected", slog.String("device_id", conn.DeviceID),
+		slog.String("channel_id", conn.ID), slog.String("field", "state_epoch"), slog.Int("value_bytes", valueBytes))
+}
+
 func (s *Service) handleStateReport(ctx context.Context, conn *hub.Conn, r *ownsandv1.StateReport) error {
 	epoch := r.GetStateEpoch()
 	if !uuidv7.Valid(epoch) {
-		s.Logger.WarnContext(ctx, "agent_state_report_rejected", slog.String("device_id", conn.DeviceID),
-			slog.String("channel_id", conn.ID), slog.String("field", "state_epoch"), slog.Int("value_bytes", len(epoch)))
+		s.warnRejectedStateEpoch(ctx, conn, len(epoch))
 		if !conn.Reconciled() {
 			conn.Close(errInitialStateReportFailed)
 		}
