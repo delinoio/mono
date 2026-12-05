@@ -8988,6 +8988,56 @@ describe("form dialog openings", () => {
 });
 
 describe("personal API key pages", () => {
+  test("adds the key ID to an open revoke confirmation when a refresh brings a colliding key", async () => {
+    const organizationId = MOCK_IDS.acme;
+    // Every created key gets the same display prefix, so same-named keys collide.
+    const mock = createMockTransport({
+      createCredentialSecret: () => "sandrun_collide0000000000000000",
+    });
+    const revoked: string[] = [];
+    const transport: Transport = {
+      ...mock,
+      unary(method, ...args) {
+        if (method.name === "RevokeApiKey") {
+          revoked.push((args[3] as { apiKeyId: string }).apiKeyId);
+        }
+        return mock.unary(method, ...args);
+      },
+    };
+    const apiKeys = createClient(ApiKeyService, transport);
+    const original = (
+      await apiKeys.createApiKey({ organizationId, name: "twin-key" })
+    ).apiKey!;
+    const queryClient = renderConsole(`/orgs/${organizationId}/api-keys`, {
+      transport,
+    });
+
+    await click(
+      await screen.findByRole("button", {
+        name: "Revoke twin-key (sandrun_c…)",
+      }),
+    );
+    const unique = await screen.findByRole("alertdialog", {
+      name: "Revoke twin-key (sandrun_c…)?",
+    });
+    expect(unique.textContent).not.toContain("Key ID");
+
+    // A refresh now returns a second key with the same name and prefix.
+    const colliding = (
+      await apiKeys.createApiKey({ organizationId, name: "twin-key" })
+    ).apiKey!;
+    expect(colliding.apiKeyId).not.toBe(original.apiKeyId);
+    await act(async () => {
+      await queryClient.invalidateQueries();
+    });
+
+    const named = await screen.findByRole("alertdialog", {
+      name: `Revoke twin-key (sandrun_c… · Key ID: ${original.apiKeyId})?`,
+    });
+    await click(within(named).getByRole("button", { name: "Revoke key" }));
+    await waitFor(() => expect(revoked).toEqual([original.apiKeyId]));
+  });
+
   test.each([true, false])(
     "refreshes a pending, uncached first page only after a successful create: %s",
     async (succeeds) => {

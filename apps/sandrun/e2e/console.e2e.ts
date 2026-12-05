@@ -8,6 +8,7 @@ import {
 } from "@e2e-dev/web";
 import { expect, type TestFixtures } from "e2e";
 import {
+  API_KEY_COLLISION_FIXTURE,
   API_KEY_FIXTURE_TIME,
   API_KEY_REVOKE_FIXTURE,
   DISTINCT_KEY_ID,
@@ -7080,6 +7081,76 @@ describe("API key revocation", () => {
     await dialog.getByRole("button", "Cancel").tap();
     await expect(dialog).toBeHidden();
     await expect(screen.getByText("claude-on-laptop · Active")).toBeVisible();
+  });
+
+  test("adds the key ID to an open confirmation when a refresh brings a colliding key", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await expect(screen.getByRole("list", "Your organizations")).toBeVisible();
+    await browser.evaluate((key) => {
+      sessionStorage.setItem(key, "enabled");
+      return null;
+    }, API_KEY_REVOKE_FIXTURE);
+    await app.open(`/orgs/${ACME}/api-keys`);
+
+    const list = screen.getByRole("list", "Personal API keys");
+    const uniqueLabel = "deploy-bot (sandrun_2aBc…)";
+    const collidingLabel = `deploy-bot (sandrun_2aBc… · Key ID: ${DISTINCT_KEY_ID})`;
+    await list
+      .getByRole("button", `Revoke ${uniqueLabel}`, { exact: true })
+      .tap();
+    const uniqueDialog = screen.getByRole(
+      "alertdialog",
+      `Revoke ${uniqueLabel}?`,
+      {
+        exact: true,
+      },
+    );
+    await expect(uniqueDialog).toBeVisible();
+
+    await browser.evaluate((key) => {
+      sessionStorage.setItem(key, "armed");
+      // Age the cached list and trigger the normal tab-focus refresh.
+      const now = Date.now;
+      Date.now = () => now() + 10_001;
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        value: "hidden",
+      });
+      window.dispatchEvent(new Event("visibilitychange"));
+      Reflect.deleteProperty(document, "visibilityState");
+      window.dispatchEvent(new Event("visibilitychange"));
+      return null;
+    }, API_KEY_COLLISION_FIXTURE);
+
+    const dialog = screen.getByRole(
+      "alertdialog",
+      `Revoke ${collidingLabel}?`,
+      {
+        exact: true,
+      },
+    );
+    await expect(dialog).toBeVisible();
+    await app.screenshot("personal-key-revoke-confirmation-gains-key-id");
+    await dialog.getByRole("button", "Revoke key").tap();
+    await expect(dialog).toBeHidden();
+    await waitForDialogExit(browser);
+
+    await screen.getByRole("link", "Audit events").tap();
+    const revocations = screen
+      .getByRole("table", "Audit events")
+      .getByRole("row")
+      .filter({ hasText: "API key revoked" });
+    await expect(revocations).toHaveCount(1);
+    await expect(
+      revocations.filter({
+        has: browser.locator(`code[title="${DISTINCT_KEY_ID}"]`),
+      }),
+    ).toBeVisible();
   });
 
   test("revoking a key refreshes the already loaded Audit events", async ({

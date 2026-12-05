@@ -23,6 +23,7 @@ import { MOCK_IDS, type MockTransportOptions } from "../src/mock/mock-api.ts";
 import {
   API_KEY_REVOKE_FIXTURE,
   apiKeyRevokeFixtures,
+  withApiKeyCollision,
 } from "./api-key-revoke-fixture.ts";
 import {
   COMPLETE_LIST_FIXTURE,
@@ -195,10 +196,12 @@ export function createMockQueryClient() {
 
 export function createMockTransport(options?: MockTransportOptions): Transport {
   if (sessionStorage.getItem(API_KEY_REVOKE_FIXTURE) === "enabled") {
-    return createSettingsMock({
-      ...options,
-      apiKeyFixtures: apiKeyRevokeFixtures,
-    });
+    return withApiKeyCollision(
+      createSettingsMock({
+        ...options,
+        apiKeyFixtures: apiKeyRevokeFixtures,
+      }),
+    );
   }
 
   if (sessionStorage.getItem(CREDENTIAL_REENTRY_FIXTURE) === "enabled") {
