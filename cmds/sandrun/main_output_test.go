@@ -24,6 +24,7 @@ import (
 	"github.com/delinoio/mono/go/sandrun"
 	"github.com/delinoio/mono/go/sandrun/sandruntest"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 )
 
 func TestClosedOutputPipeForHelpAndVersion(t *testing.T) {
@@ -43,7 +44,7 @@ func TestClosedOutputPipeForHelpAndVersion(t *testing.T) {
 			if err != nil || !strings.HasPrefix(string(out), tc.want) {
 				t.Fatalf("writable stdout = %q, error = %v, want %q and exit 0", out, err, tc.want)
 			}
-			checkClosedOutputPipe(t, sandRunCommand(t, "", tc.args...), false)
+			checkClosedOutputPipe(t, sandRunCommand(t, "", tc.args...), false, "")
 		})
 	}
 
@@ -81,7 +82,7 @@ func TestClosedOutputPipeForGitHubInstallURL(t *testing.T) {
 				cli.EnvLogtoAppID+"="+creds.AppID,
 				cli.EnvLogtoResource+"="+creds.Resource,
 			)
-			checkClosedOutputPipe(t, cmd, false)
+			checkClosedOutputPipe(t, cmd, false, "")
 		})
 	}
 }
@@ -119,19 +120,23 @@ func TestClosedOutputPipeForSession(t *testing.T) {
 	for _, tc := range []struct {
 		name, format, script string
 		closeStderr          bool
+		// wantStdout is what the CLI must still write to the open standard
+		// output before the closed standard error ends it. Requiring it proves
+		// the command ran; an early RPC rejection also exits 1 with no output.
+		wantStdout string
 	}{
 		{name: "stdout", format: "text", script: "printf out"},
-		{name: "stderr", format: "text", script: "printf err >&2", closeStderr: true},
+		{name: "stderr", format: "text", script: closedStderrScript, closeStderr: true, wantStdout: closedStderrMarker},
 		{name: "json", format: "json", script: "printf out; printf err >&2"},
 	} {
 		t.Run("exec/"+tc.name, func(t *testing.T) {
 			cmd := sandRunCommand(t, srv.URL, "--org", org, "--output", tc.format, "session", "exec", session, "--", "sh", "-c", tc.script)
-			checkClosedOutputPipe(t, cmd, tc.closeStderr)
+			checkClosedOutputPipe(t, cmd, tc.closeStderr, tc.wantStdout)
 		})
 		t.Run("attach/"+tc.name, func(t *testing.T) {
 			execID := runExec(t, tc.script)
 			cmd := sandRunCommand(t, srv.URL, "--org", org, "--output", tc.format, "session", "attach", session, execID)
-			checkClosedOutputPipe(t, cmd, tc.closeStderr)
+			checkClosedOutputPipe(t, cmd, tc.closeStderr, tc.wantStdout)
 		})
 	}
 
@@ -142,20 +147,39 @@ func TestClosedOutputPipeForSession(t *testing.T) {
 		if err != nil || bytes.Count(out, []byte("\n")) != 1 || !bytes.Contains(out, []byte(`"event":"exited"`)) {
 			t.Fatalf("silent attach wrote %q, error = %v, want one terminal JSON event", out, err)
 		}
-		checkClosedOutputPipe(t, sandRunCommand(t, srv.URL, args...), false)
+		checkClosedOutputPipe(t, sandRunCommand(t, srv.URL, args...), false, "")
 	})
 }
 
-func checkClosedOutputPipe(t *testing.T, cmd *exec.Cmd, closeStderr bool) {
+// closedStderrMarker is written to standard output before the script writes to
+// the closed standard error.
+const closedStderrMarker = "marker"
+
+// closedStderrScript writes the marker, waits so the fixture reads it from the
+// separate standard output pipe before the standard error write, and then
+// writes to the closed standard error. Without the wait, a live exec can see
+// the standard error frame first and end before it writes the marker.
+const closedStderrScript = "printf " + closedStderrMarker + "; sleep 0.3; printf err >&2"
+
+func checkClosedOutputPipe(t *testing.T, cmd *exec.Cmd, closeStderr bool, wantStdout string) {
 	t.Helper()
+	if err := closedOutputPipeError(cmd, closeStderr, wantStdout); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// closedOutputPipeError runs cmd with one closed output pipe and returns why
+// its behavior differs from a clean exit 1 after the failed write. When
+// closeStderr is set, the open standard output must hold exactly wantStdout.
+func closedOutputPipeError(cmd *exec.Cmd, closeStderr bool, wantStdout string) error {
 	reader, writer, err := os.Pipe()
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
 	defer writer.Close()
 	// Close the reader before starting the CLI so the first write fails.
 	if err := reader.Close(); err != nil {
-		t.Fatal(err)
+		return err
 	}
 
 	var captured bytes.Buffer
@@ -164,26 +188,85 @@ func checkClosedOutputPipe(t *testing.T, cmd *exec.Cmd, closeStderr bool) {
 	} else {
 		cmd.Stdout, cmd.Stderr = writer, &captured
 	}
-	checkNormalExit(t, cmd, cli.ExitError)
+	if err := runNormalExit(cmd, cli.ExitError); err != nil {
+		return err
+	}
 	if closeStderr {
-		if captured.Len() != 0 {
-			t.Fatalf("stdout = %q, want no output", captured.String())
+		if captured.String() != wantStdout {
+			return fmt.Errorf("stdout = %q, want %q", captured.String(), wantStdout)
 		}
 	} else {
 		want := fmt.Sprintf("error: write %s: %s\n", os.Stdout.Name(), syscall.EPIPE)
 		if captured.String() != want {
-			t.Fatalf("stderr = %q, want only %q", captured.String(), want)
+			return fmt.Errorf("stderr = %q, want only %q", captured.String(), want)
 		}
 	}
+	return nil
 }
 
 func checkNormalExit(t *testing.T, cmd *exec.Cmd, want int) {
 	t.Helper()
+	if err := runNormalExit(cmd, want); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func runNormalExit(cmd *exec.Cmd, want int) error {
 	var exit *exec.ExitError
 	if err := cmd.Run(); !errors.As(err, &exit) || exit.ExitCode() != want {
-		t.Fatalf("%v exited with %v, want normal exit %d (stdout %v, stderr %v)",
+		return fmt.Errorf("%v exited with %v, want normal exit %d (stdout %v, stderr %v)",
 			cmd.Args[1:], err, want, cmd.Stdout, cmd.Stderr)
 	}
+	return nil
+}
+
+// TestClosedOutputPipeRejectsEarlyFailure proves that the closed-stderr check
+// fails when the RPC is rejected before any output, which also exits 1 with
+// empty standard output.
+func TestClosedOutputPipeRejectsEarlyFailure(t *testing.T) {
+	srv := sandruntest.New()
+	t.Cleanup(srv.Close)
+	org := srv.AddOrganization("fixture-org").GetOrganizationId()
+	profile := srv.AddDevSessionProfile(org, "linux", sandrunv1.GuestOs_GUEST_OS_LINUX, t.TempDir())
+	client, err := sandrun.New(sandrun.Options{BaseURL: srv.URL, APIKey: srv.APIKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := client.DevSessions().CreateDevSession(t.Context(), connect.NewRequest(&sandrunv1.CreateDevSessionRequest{
+		OrganizationId: org, RunnerProfileId: profile.GetRunnerProfileId(),
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := res.Msg.GetDevSession().GetDevSessionId()
+	script := closedStderrScript
+
+	t.Run("exec", func(t *testing.T) {
+		srv.Fail(sandrunv1connect.DevSessionServiceExecDevSessionProcedure,
+			connect.NewError(connect.CodePermissionDenied, errors.New("denied")))
+		cmd := sandRunCommand(t, srv.URL, "--org", org, "session", "exec", session, "--", "sh", "-c", script)
+		if err := closedOutputPipeError(cmd, true, closedStderrMarker); err == nil {
+			t.Fatal("check passed although exec was rejected before any output")
+		}
+	})
+
+	t.Run("attach", func(t *testing.T) {
+		reqs := len(srv.ExecRequests())
+		prepare := sandRunCommand(t, srv.URL, "--org", org, "session", "exec", session, "--", "sh", "-c", script)
+		if out, err := prepare.CombinedOutput(); err != nil {
+			t.Fatalf("prepare attach: %v, output %q", err, out)
+		}
+		requests := srv.ExecRequests()
+		if len(requests) != reqs+1 {
+			t.Fatalf("exec added %d requests, want 1", len(requests)-reqs)
+		}
+		srv.Fail(sandrunv1connect.DevSessionServiceAttachDevSessionExecProcedure,
+			connect.NewError(connect.CodePermissionDenied, errors.New("denied")))
+		cmd := sandRunCommand(t, srv.URL, "--org", org, "session", "attach", session, requests[reqs].GetExecId())
+		if err := closedOutputPipeError(cmd, true, closedStderrMarker); err == nil {
+			t.Fatal("check passed although attach was rejected before any output")
+		}
+	})
 }
 
 func TestClosedOutputPipeForMCP(t *testing.T) {
