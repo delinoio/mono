@@ -400,6 +400,10 @@ func TestClientOneTimeChargeResponseIdentity(t *testing.T) {
 func TestClientInvoiceAndAuth(t *testing.T) {
 	client, fake := newClient(t)
 	ctx := context.Background()
+	if _, err := client.InvoiceURL(ctx, "txn_1"); paddle.Classify(err) != paddle.OutcomeNotFound {
+		t.Fatalf("InvoiceURL of an unknown transaction = %v, want a not found outcome", err)
+	}
+	fake.SetTransaction(paddletest.InvoiceableTransaction("txn_1"))
 	link, err := client.InvoiceURL(ctx, "txn_1")
 	if err != nil || !strings.Contains(link, "txn_1") {
 		t.Fatalf("InvoiceURL = %q, %v", link, err)
