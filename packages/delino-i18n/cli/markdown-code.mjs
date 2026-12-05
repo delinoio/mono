@@ -52,11 +52,23 @@ export function scanInlineLinkDestination(text, offset) {
     : null;
 }
 
-// A reference definition starts at the beginning of a line or after block
-// quote markers and list item markers, each indented by up to three spaces.
-// The prefix match ends before the opening bracket of the label.
-export const DEFINITION_PREFIX =
-  /^(?: {0,3}>[ \t]?| {0,3}(?:[-+*]|[0-9]{1,9}[.)])[ \t]+)* {0,3}(?=\[)/gmu;
+// The container markers and indentation in front of a reference definition's
+// label. The block scan decides which lines can start a definition, so the
+// prefix itself accepts any indentation: a list item's continuation lines are
+// indented by the item's content offset (`10. ` is four columns wide, `1.  `
+// four, a nested item adds its parent's indentation). The prefix match ends
+// before the opening bracket of the label.
+const DEFINITION_PREFIX =
+  /(?:[ \t]*>[ \t]?|[ \t]*(?:[-+*]|[0-9]{1,9}[.)])[ \t]+)*[ \t]*(?=\[)/uy;
+
+// The prefix match of a definition candidate that starts at `offset`, the
+// start of a line that `scanMarkdown` reports in `definitionStarts`.
+export function definitionPrefixAt(text, offset) {
+  DEFINITION_PREFIX.lastIndex = offset;
+  const prefix = DEFINITION_PREFIX.exec(text);
+  if (prefix) prefix.index = offset;
+  return prefix;
+}
 
 // A definition inside block quotes repeats each quote marker (or omits it, as
 // a lazy continuation) on the lines that continue its label, destination and
@@ -140,6 +152,11 @@ const thematicBreak = /^ {0,3}(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})$/u;
 const atxHeading = /^ {0,3}(#{1,6})(?= |$)/u;
 const setextUnderline = /^ {0,3}(=+|-+) *$/u;
 const blankLine = /^ *$/u;
+// A line of a paragraph, after its container markers and list item indentation,
+// that opens a link label. With four or more columns left it is indented code
+// (or paragraph text), never a reference definition. The paragraph
+// records these line starts as the places where a definition can begin.
+const definitionLine = /^ {0,3}\[/u;
 const commentStart = /^ {0,3}<!--/u;
 // CommonMark HTML block type 1: the block starts at a `pre`, `script`, `style`
 // or `textarea` open tag and ends at the line that contains any of their
@@ -273,7 +290,12 @@ function* markdownBlocks(text, bodyStart) {
     let underline = inParagraph && content.match(setextUnderline);
     if (
       underline &&
-      skipReferenceDefinitions(text, block.start, block.end) >= block.end
+      skipReferenceDefinitions(
+        text,
+        block.start,
+        block.end,
+        block.definitions,
+      ) >= block.end
     )
       underline = null;
     if (underline) {
@@ -296,6 +318,7 @@ function* markdownBlocks(text, bodyStart) {
       // A paragraph can continue on an indented line or without all of its
       // container markers. Keep its original container for the next line.
       block.end = end;
+      if (definitionLine.test(content)) block.definitions.push(start);
       continue;
     }
 
@@ -340,7 +363,12 @@ function* markdownBlocks(text, bodyStart) {
       yield { kind: "heading", level: heading[1].length, start, end };
       continue;
     }
-    block = { kind: "paragraph", start, end };
+    block = {
+      kind: "paragraph",
+      start,
+      end,
+      definitions: definitionLine.test(content) ? [start] : [],
+    };
   }
   if (block && !IGNORED_BLOCKS.has(block.kind)) yield block;
 }
@@ -516,14 +544,15 @@ function scanBlockCode(text, start, end, ranges) {
 }
 
 // A paragraph starts with zero or more reference definitions, each on its own
-// lines. Returns the offset of the first line after them, which is `end` when
-// the whole block consists of definitions.
-const leadingDefinitionPrefix = new RegExp(DEFINITION_PREFIX.source, "muy");
-function skipReferenceDefinitions(text, start, end) {
+// lines. `starts` holds the offsets of the paragraph lines that can begin a
+// definition. Returns the offset of the first line after the definitions, which
+// is `end` when the whole block consists of definitions.
+function skipReferenceDefinitions(text, start, end, starts) {
   let position = start;
   while (position < end) {
-    leadingDefinitionPrefix.lastIndex = position;
-    const prefix = leadingDefinitionPrefix.exec(text);
+    const prefix = starts.includes(position)
+      ? definitionPrefixAt(text, position)
+      : null;
     const definition = prefix && readReferenceDefinition(text, prefix);
     if (!definition || definition.end > end) break;
     position = definition.end;
@@ -579,6 +608,11 @@ export function scanMarkdown(text, bodyStart = 0) {
   // The ranges of the paragraphs and headings, in document order. Inline
   // syntax never spans two of them.
   const blocks = [];
+  // The offsets of the lines where a reference definition can begin, in
+  // document order: the paragraph lines whose text, after the container
+  // markers and list item indentation, has at most three leading spaces and
+  // opens a label. Indented code, fences and comments hold none.
+  const definitionStarts = [];
   // Frontmatter keeps its existing inline-code masking for route processing.
   let offset = 0;
   for (const [index, part] of text
@@ -608,7 +642,13 @@ export function scanMarkdown(text, bodyStart = 0) {
     // a backtick in a definition label, destination or title is literal and
     // never pairs with a delimiter in the text after it.
     blocks.push({ start: block.start, end: block.end });
-    const inlineStart = skipReferenceDefinitions(text, block.start, block.end);
+    definitionStarts.push(...(block.definitions ?? []));
+    const inlineStart = skipReferenceDefinitions(
+      text,
+      block.start,
+      block.end,
+      block.definitions ?? [],
+    );
     const codeIndex = code.length;
     // A setext heading is never a table: its underline has no pipe.
     scanBlockCode(text, inlineStart, block.end, code);
@@ -620,5 +660,5 @@ export function scanMarkdown(text, bodyStart = 0) {
       });
     }
   }
-  return { code, comments, headings, continuations, blocks };
+  return { code, comments, headings, continuations, blocks, definitionStarts };
 }
