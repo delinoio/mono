@@ -103,7 +103,18 @@ export function ApiKeysPage() {
   const [expiry, setExpiry] = useState(String(EXPIRY_DAYS[1]));
   const [nameError, setNameError] = useState<MessageKey>();
   const [secret, setSecret] = useState<string>();
-  const [revoking, setRevoking] = useState<{ key: ApiKey; showId: boolean }>();
+  // Keep only the selected key; the nonsecret key ID display is derived from
+  // the latest loaded pages so a refresh that adds a colliding key updates an
+  // open confirmation.
+  const [revoking, setRevoking] = useState<ApiKey>();
+  const keys = list.data?.pages.flatMap((p) => p.apiKeys) ?? [];
+  const labelCounts = new Map<string, number>();
+  for (const key of keys) {
+    const label = keyNameAndPrefix(key);
+    labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
+  }
+  const hasCollision = (key: ApiKey) =>
+    (labelCounts.get(keyNameAndPrefix(key)) ?? 0) > 1;
   const keyReference = (key: ApiKey, showId: boolean) =>
     showId
       ? `${key.displayPrefix}… · ${t("apiKeys.keyId", { id: key.apiKeyId })}`
@@ -121,21 +132,15 @@ export function ApiKeysPage() {
         }
       />
       <QueryBoundary query={list} loading={t("apiKeys.loading")}>
-        {(data) => {
-          const keys = data.pages.flatMap((p) => p.apiKeys);
-          const labelCounts = new Map<string, number>();
-          for (const key of keys) {
-            const label = keyNameAndPrefix(key);
-            labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
-          }
-          return keys.length === 0 ? (
+        {() =>
+          keys.length === 0 ? (
             <Empty title={t("apiKeys.empty.title")}>
               {t("apiKeys.empty.description")}
             </Empty>
           ) : (
             <ul className="list" aria-label={t("apiKeys.title")}>
               {keys.map((k) => {
-                const showId = (labelCounts.get(keyNameAndPrefix(k)) ?? 0) > 1;
+                const showId = hasCollision(k);
                 return (
                   <li key={k.apiKeyId} className="list-row">
                     <div className="list-main">
@@ -175,7 +180,7 @@ export function ApiKeysPage() {
                         })}
                         variant={ButtonVariant.Danger}
                         size={ButtonSize.Small}
-                        onClick={() => setRevoking({ key: k, showId })}
+                        onClick={() => setRevoking(k)}
                       >
                         {t("apiKeys.revoke")}
                       </Button>
@@ -184,8 +189,8 @@ export function ApiKeysPage() {
                 );
               })}
             </ul>
-          );
-        }}
+          )
+        }
       </QueryBoundary>
       <ListPagination query={list} />
       <FormDialog
@@ -274,8 +279,8 @@ export function ApiKeysPage() {
           revoking === undefined
             ? t("apiKeys.revokeDialog.titleUnnamed")
             : t("apiKeys.revokeDialog.title", {
-                name: revoking.key.name,
-                reference: keyReference(revoking.key, revoking.showId),
+                name: revoking.name,
+                reference: keyReference(revoking, hasCollision(revoking)),
               })
         }
         description={t("apiKeys.revokeDialog.description")}
@@ -283,7 +288,7 @@ export function ApiKeysPage() {
         onConfirm={() =>
           revoke.mutateAsync({
             organizationId,
-            apiKeyId: revoking!.key.apiKeyId,
+            apiKeyId: revoking!.apiKeyId,
           })
         }
       />
