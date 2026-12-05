@@ -837,9 +837,16 @@ func newPoolReservationGate(t *testing.T, match func(string) bool) *poolReservat
 	return gate
 }
 
+// poolReservationGateConns is the application pool capacity that the gate
+// fixtures need. The paused dispatch pass keeps one connection while the
+// completion webhook and the surplus check each need another one, and the
+// test URL can set pool_max_conns=1.
+const poolReservationGateConns = 3
+
 func (g *poolReservationGate) option(t *testing.T) testenv.Option {
 	return func(o *app.Options) {
 		cfg := o.DB.Pool.Config()
+		cfg.MaxConns = max(cfg.MaxConns, poolReservationGateConns)
 		cfg.ConnConfig.Tracer = g
 		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
 		if err != nil {
@@ -1544,10 +1551,9 @@ func TestJobWaitsForDeactivation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	observer := newGitHubLockObserver(t, ctx, w)
-	tx, err := w.env.DB.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// The barrier runs on its own connection, so a pool_max_conns=1 test URL
+	// leaves the only application connection to the delivery under test.
+	tx := beginGitHubTestBarrier(t, ctx, w, "installation barrier")
 	defer rollbackGitHubTestBarrier(t, tx)
 	if _, err := tx.Exec(ctx, "SELECT 1 FROM github_installations WHERE github_installation_id = 501 FOR UPDATE"); err != nil {
 		t.Fatal(err)
@@ -1591,10 +1597,7 @@ func TestJobWaitsForProfileChange(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			observer := newGitHubLockObserver(t, ctx, w)
-			tx, err := w.env.DB.Pool.Begin(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
+			tx := beginGitHubTestBarrier(t, ctx, w, "profile barrier")
 			defer rollbackGitHubTestBarrier(t, tx)
 			if _, err := tx.Exec(ctx, "SELECT 1 FROM runner_profiles WHERE runner_profile_id = $1 FOR UPDATE", profileID); err != nil {
 				t.Fatal(err)
@@ -1662,11 +1665,10 @@ func TestQueuedJobsShareProfileLock(t *testing.T) {
 	w.link(t, 501, "acme")
 	profileID := w.createProfile(t, ghProfile("linux", 0))
 	ctx := t.Context()
-	tx, err := w.env.DB.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback(context.Background()) }()
+	// Hold the shared lock on a dedicated connection: both deliveries need the
+	// application pool, which can have a single connection.
+	tx := beginGitHubTestBarrier(t, ctx, w, "profile share barrier")
+	defer rollbackGitHubTestBarrier(t, tx)
 	if _, err := tx.Exec(ctx, "SELECT 1 FROM runner_profiles WHERE runner_profile_id = $1 FOR SHARE", profileID); err != nil {
 		t.Fatal(err)
 	}
@@ -2306,11 +2308,10 @@ func TestLinkGitHubInstallationStateExpiry(t *testing.T) {
 	waiting := w.installState(t, w.org.Admin)
 	hash := sha256.Sum256([]byte(waiting))
 	observer := newGitHubLockObserver(t, ctx, w)
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback(context.Background()) }()
+	// The row lock runs on a dedicated connection, so the waiting link keeps
+	// the only application connection when the test URL sets pool_max_conns=1.
+	tx := beginGitHubTestBarrier(t, ctx, w, "install state barrier")
+	defer rollbackGitHubTestBarrier(t, tx)
 	var blocker int32
 	if err := tx.QueryRow(ctx, "SELECT pg_backend_pid() FROM github_install_states WHERE state_hash = $1 FOR UPDATE", hash[:]).Scan(&blocker); err != nil {
 		t.Fatal(err)
@@ -2345,7 +2346,9 @@ func TestLinkGitHubInstallationContention(t *testing.T) {
 		{name: "winning link removed", remove: true, message: "the installation was linked by a concurrent request; start the installation again"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			w := newGHWorld(t, worldOpts{manualDispatch: true})
+			// Both links wait at INSERT at the same time, and each holds an
+			// application connection while it waits.
+			w := newGHWorld(t, worldOpts{manualDispatch: true}, testenv.WithPoolCapacityAtLeast(t, 2))
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
 			pool := w.env.DB.Pool
