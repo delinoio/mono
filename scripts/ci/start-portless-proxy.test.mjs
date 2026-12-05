@@ -15,6 +15,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import {
+  installProbeStub,
+  probeImportArgs,
+} from "./fixture-portless-probe.mjs";
 import { createPsFixture } from "./fixture-portless-ps.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -59,6 +63,10 @@ function fixture(t, apps, prefix = "portless-preflight-") {
     preflight,
     join(dir, "scripts", "dev", "start-portless-proxy.mjs"),
   );
+  // The fixture state directory selects a proxy port that the preflight
+  // probes. Without a stub, a listener of the developer's machine on port 443,
+  // 80 or 1355 would change the outcome.
+  installProbeStub(dir);
   for (const app of apps) {
     const appDir = join(dir, "apps", app.name);
     mkdirSync(appDir, { recursive: true });
@@ -132,7 +140,10 @@ function run(dir, env = {}, psOptions) {
   };
   const result = spawnSync(
     process.execPath,
-    [join(dir, "scripts", "dev", "start-portless-proxy.mjs")],
+    [
+      ...probeImportArgs(dir),
+      join(dir, "scripts", "dev", "start-portless-proxy.mjs"),
+    ],
     { encoding: "utf8", env: childEnv },
   );
   const calls = existsSync(record)
@@ -256,6 +267,28 @@ test("exits with the status of a failed proxy start", (t) => {
   assert.equal(result.status, 3);
   assert.equal(result.calls.length, 1);
   assert.match(result.stderr, /portless_proxy_start_failed/);
+});
+
+test("probes only through the fixture stub", async (t) => {
+  const apps = [
+    { name: "web", dev: "portless run --prefix=", installed: true },
+  ];
+  const dir = fixture(t, apps);
+  // Every port refuses the connection by default, so a listener of the
+  // developer's machine on port 443 cannot change the outcome.
+  const free = run(dir);
+  assert.equal(free.status, 0, free.stderr);
+  assert.deepEqual(free.calls, [
+    { args: ["proxy", "start"], cwd: join(dir, "apps", "web") },
+  ]);
+  // The stub answers for the fixture, and the preflight reports that answer.
+  const answered = fixture(t, apps);
+  const result = run(answered, {
+    FAKE_PORTLESS_PROBE: JSON.stringify({ 443: "unrelated" }),
+  });
+  assert.equal(result.status, 1, result.stderr);
+  assert.deepEqual(result.calls, []);
+  assert.equal(JSON.parse(result.stderr).port, 443);
 });
 
 // The version check reads the proxy command with `ps`, which Windows lacks.

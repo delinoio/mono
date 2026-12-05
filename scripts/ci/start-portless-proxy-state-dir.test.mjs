@@ -19,7 +19,12 @@ import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { createInterface } from "node:readline";
 import test from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import {
+  fakeProbe,
+  installProbeStub,
+  probeImportArgs,
+} from "./fixture-portless-probe.mjs";
 import { createPsFixture } from "./fixture-portless-ps.mjs";
 import { spawnProcessGroup } from "./fixture-process.mjs";
 
@@ -98,51 +103,6 @@ console.log("ready");
 
 const recordTurboArgs = "console.log(JSON.stringify(process.argv.slice(2)));";
 
-// Keep launcher fixtures independent of the developer's listener on port 443.
-const fakeProbe = `
-import assert from "node:assert/strict";
-import { EventEmitter } from "node:events";
-import fs from "node:fs";
-import http from "node:http";
-import { syncBuiltinESMExports } from "node:module";
-import { dirname, sep } from "node:path";
-import { fileURLToPath } from "node:url";
-const fixtureRoot = dirname(fileURLToPath(import.meta.url));
-const lstat = fs.lstatSync;
-fs.lstatSync = (path) => {
-  const stat = lstat(path);
-  // TMPDIR can live in a group-writable checkout. Only fixture-owned paths
-  // use their actual permissions in these tests.
-  if (fixtureRoot.startsWith(path + sep)) stat.mode &= ~0o022;
-  return stat;
-};
-http.request = (options, onResponse) => {
-  if (process.env.FAKE_PORTLESS_PROBE_PORT) {
-    assert.equal(options.port, Number(process.env.FAKE_PORTLESS_PROBE_PORT));
-  }
-  assert.equal(options.hostname, "127.0.0.1");
-  assert.equal(options.method, "HEAD");
-  const socket = new EventEmitter();
-  socket.destroy = () => {};
-  socket.end = () => queueMicrotask(() => {
-    const probe = JSON.parse(process.env.FAKE_PORTLESS_PROBE)[options.port] ?? "refused";
-    if (probe === "refused") {
-      socket.emit("error", new Error("ECONNREFUSED"));
-    } else if (probe === "silent") {
-      // Accept the TCP connection and never send response headers.
-      const tcp = new EventEmitter();
-      tcp.connecting = true;
-      socket.emit("socket", tcp);
-      tcp.emit("connect");
-    } else {
-      onResponse({ headers: probe === "portless" ? { "x-portless": "1" } : {} });
-    }
-  });
-  return socket;
-};
-syncBuiltinESMExports();
-`;
-
 // Creates a repository fixture with two Portless apps and a Turbo CLI.
 function fixture(t, turboCli = fakeTurbo) {
   // The real path keeps working directories comparable where the temporary
@@ -161,7 +121,7 @@ function fixture(t, turboCli = fakeTurbo) {
       join(dir, "scripts", "dev", script),
     );
   }
-  writeFileSync(join(dir, "probe.mjs"), fakeProbe);
+  installProbeStub(dir);
   const turboDir = join(dir, "node_modules", "turbo");
   mkdirSync(turboDir, { recursive: true });
   writeFileSync(
@@ -303,12 +263,7 @@ function run(
   if (stateDir !== undefined) env.PORTLESS_STATE_DIR = stateDir;
   const result = spawnSync(
     process.execPath,
-    [
-      "--import",
-      pathToFileURL(join(dir, "probe.mjs")).href,
-      join(dir, "scripts", "dev", script),
-      ...args,
-    ],
+    [...probeImportArgs(dir), join(dir, "scripts", "dev", script), ...args],
     { encoding: "utf8", env, cwd: dir },
   );
   const calls = existsSync(record)
@@ -977,11 +932,7 @@ test(
     const { done } = spawnProcessGroup(
       t,
       process.execPath,
-      [
-        "--import",
-        pathToFileURL(join(dir, "probe.mjs")).href,
-        join(dir, "scripts", "dev", launcher),
-      ],
+      [...probeImportArgs(dir), join(dir, "scripts", "dev", launcher)],
       {
         cwd: dir,
         env: {
@@ -1019,7 +970,7 @@ test(
     const { done } = spawnProcessGroup(
       t,
       process.execPath,
-      [join(dir, "scripts", "dev", launcher)],
+      [...probeImportArgs(dir), join(dir, "scripts", "dev", launcher)],
       {
         cwd: dir,
         env: {
@@ -1070,7 +1021,7 @@ for (const { command, signal, group, status } of [
       const { child, done, signalGroup } = spawnProcessGroup(
         t,
         process.execPath,
-        [join(dir, "scripts", "dev", launcher)],
+        [...probeImportArgs(dir), join(dir, "scripts", "dev", launcher)],
         {
           cwd: dir,
           env: {
