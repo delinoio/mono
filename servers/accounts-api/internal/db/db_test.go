@@ -1115,30 +1115,135 @@ func TestInvoiceMigrationKeepsExistingGrant(t *testing.T) {
 	}
 }
 
+// stalledListener is a TCP server that accepts every connection and never
+// replies. The first accepted connection is signalled once on Accepted; later
+// accepts never block on that signal. Cleanup closes the listener, joins the
+// accept goroutine and closes every accepted socket.
+type stalledListener struct {
+	Addr     string
+	Accepted <-chan struct{}
+
+	listener net.Listener
+	done     chan struct{}
+	mu       sync.Mutex
+	conns    []net.Conn
+	closed   bool
+}
+
+func newStalledListener(t *testing.T) *stalledListener {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepted := make(chan struct{}, 1)
+	s := &stalledListener{
+		Addr:     listener.Addr().String(),
+		Accepted: accepted,
+		listener: listener,
+		done:     make(chan struct{}),
+	}
+	go func() {
+		defer close(s.done)
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			s.mu.Lock()
+			s.conns = append(s.conns, conn)
+			s.mu.Unlock()
+			// Non-blocking: only the first readiness signal fits in the
+			// buffer, so a burst of accepts never stalls the loop.
+			select {
+			case accepted <- struct{}{}:
+			default:
+			}
+		}
+	}()
+	t.Cleanup(s.close)
+	return s
+}
+
+// close is idempotent. It closes the listener, waits for the accept loop to
+// return and closes every accepted socket.
+func (s *stalledListener) close() {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.closed = true
+	s.mu.Unlock()
+	_ = s.listener.Close()
+	<-s.done
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, conn := range s.conns {
+		_ = conn.Close()
+	}
+}
+
+// TestStalledListenerCleanupHandlesManyConnections dials more connections than
+// any fixed buffer holds and requires cleanup to return and close every socket.
+func TestStalledListenerCleanupHandlesManyConnections(t *testing.T) {
+	const dials = 20
+	s := newStalledListener(t)
+	clients := make([]net.Conn, 0, dials)
+	for range dials {
+		conn, err := net.Dial("tcp", s.Addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		clients = append(clients, conn)
+	}
+	// Wait until the server side has accepted every connection.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		s.mu.Lock()
+		n := len(s.conns)
+		s.mu.Unlock()
+		if n == dials {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("accepted %d connections, want %d", n, dials)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	cleaned := make(chan struct{})
+	go func() {
+		s.close()
+		close(cleaned)
+	}()
+	select {
+	case <-cleaned:
+	case <-time.After(10 * time.Second):
+		t.Fatal("cleanup blocked after many accepts")
+	}
+	// Every accepted socket is closed, so each client sees EOF.
+	for i, conn := range clients {
+		if err := conn.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+			t.Fatalf("client %d read error = %v, want EOF after server cleanup", i, err)
+		}
+	}
+}
+
 // TestCloseDoesNotWaitForStalledPreconnect uses a TCP server that accepts
 // connections and never replies. A positive pool_min_conns starts background
 // connection attempts, and Close must cut them instead of waiting for
 // connect_timeout.
 func TestCloseDoesNotWaitForStalledPreconnect(t *testing.T) {
 	t.Setenv("PGSERVICE", "")
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close()
-	accepted := make(chan struct{}, 8)
-	go func() {
-		for {
-			conn, err := listener.Accept()
-			if err != nil {
-				return
-			}
-			defer conn.Close()
-			accepted <- struct{}{}
-		}
-	}()
+	stalled := newStalledListener(t)
+	accepted := stalled.Accepted
 
-	url := "postgres://user@" + listener.Addr().String() +
+	url := "postgres://user@" + stalled.Addr +
 		"/none?sslmode=disable&connect_timeout=20&pool_min_conns=1&pool_max_conns=2"
 	d, err := db.Open(context.Background(), url)
 	if err != nil {
