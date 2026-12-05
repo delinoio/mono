@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package relay
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/delinoio/mono/go/ownsand/datapath"
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+)
+
+// idleDeadlineLimits uses the production keepalive and idle intervals, so a
+// test shows the ten-second gap that a keepalive-sized idle ticker would add.
+var idleDeadlineLimits = Limits{
+	StreamBuffer:       datapath.MinWindowSize,
+	MaxStreamsPerConn:  4,
+	MaxStreamsPerGrant: 4,
+	Keepalive:          30 * time.Second,
+	IdleTimeout:        90 * time.Second,
+}
+
+// idleDeadlineConn runs a connection on the system clock inside a synctest
+// bubble, where that clock is fake and moves only when every goroutine
+// blocks. It returns the connection, the feed for received frames and a
+// function that reports when the connection closed, relative to start.
+func idleDeadlineConn(t *testing.T) (c *Conn, deliver func(), closedAfter func() time.Duration) {
+	t.Helper()
+	start := time.Now()
+	c = NewConn(context.Background(), "device", 1, idleDeadlineLimits)
+	recvCh := make(chan *ownsandv1.DataFrame)
+	recv := func() (*ownsandv1.DataFrame, error) {
+		select {
+		case f := <-recvCh:
+			return f, nil
+		case <-c.Done():
+			return nil, c.Err()
+		}
+	}
+	// The send never blocks, so only the receive deadline can close the
+	// connection.
+	send := func(*ownsandv1.DataFrame) error { return nil }
+	runDone := make(chan struct{})
+	go func() {
+		defer close(runDone)
+		_ = c.Run(recv, send)
+	}()
+	var closedAt time.Duration
+	closed := make(chan struct{})
+	go func() {
+		<-c.Done()
+		closedAt = time.Since(start)
+		close(closed)
+	}()
+	t.Cleanup(func() {
+		c.Close(errors.New("test done"))
+		<-runDone
+		<-closed
+	})
+	deliver = func() {
+		recvCh <- datapath.MustNewFrame(0, "", &ownsandv1.RelayKeepalive{})
+		synctest.Wait()
+	}
+	closedAfter = func() time.Duration {
+		synctest.Wait()
+		select {
+		case <-closed:
+			return closedAt
+		default:
+			t.Fatal("the connection is still open")
+			return 0
+		}
+	}
+	return c, deliver, closedAfter
+}
+
+// requireOpenFor sleeps for d and fails the test if the connection closed.
+func requireOpenFor(t *testing.T, c *Conn, d time.Duration) {
+	t.Helper()
+	time.Sleep(d)
+	synctest.Wait()
+	if err := c.Err(); err != nil {
+		t.Fatalf("connection closed with %v after a %v wait, want it open", err, d)
+	}
+}
+
+func TestIdleClosesAtLastReceivePlusIdleTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, deliver, closedAfter := idleDeadlineConn(t)
+		time.Sleep(time.Second)
+		deliver() // a complete frame at t=1s
+		// One nanosecond before t=91s the connection is still open.
+		requireOpenFor(t, c, idleDeadlineLimits.IdleTimeout-time.Nanosecond)
+		time.Sleep(time.Nanosecond)
+		synctest.Wait()
+		if got, want := closedAfter(), time.Second+idleDeadlineLimits.IdleTimeout; got != want {
+			t.Fatalf("closed at %v, want %v", got, want)
+		}
+		if err := c.Err(); !errors.Is(err, ErrIdle) {
+			t.Fatalf("close cause = %v, want ErrIdle", err)
+		}
+	})
+}
+
+func TestIdleDeadlineRenewedByTimelyFrame(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, deliver, closedAfter := idleDeadlineConn(t)
+		time.Sleep(time.Second)
+		deliver() // t=1s
+		time.Sleep(60 * time.Second)
+		deliver() // t=61s, before the first deadline of t=91s
+		// The old deadline passes and the connection stays open.
+		requireOpenFor(t, c, 40*time.Second) // t=101s
+		// The renewed deadline is t=61s+90s=151s.
+		requireOpenFor(t, c, 50*time.Second-time.Nanosecond)
+		time.Sleep(time.Nanosecond)
+		if got, want := closedAfter(), 61*time.Second+idleDeadlineLimits.IdleTimeout; got != want {
+			t.Fatalf("closed at %v, want %v", got, want)
+		}
+		if err := c.Err(); !errors.Is(err, ErrIdle) {
+			t.Fatalf("close cause = %v, want ErrIdle", err)
+		}
+	})
+}
