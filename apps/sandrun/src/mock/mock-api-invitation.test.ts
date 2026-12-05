@@ -69,17 +69,25 @@ describe("mock invitation lifecycle", () => {
     expect(fullPage.invitations.map((i) => i.invitationId)).toEqual([
       first!.invitationId,
     ]);
+    // A short page ends the list.
     expect(fullPage.nextPageToken).toBe("");
 
     const { invitation: second } = await invite();
     const page = await members.listInvitations({ organizationId, pageSize: 1 });
-    expect(page.nextPageToken).not.toBe("");
+    expect(page.nextPageToken).toBe(first!.invitationId);
     const nextPage = await members.listInvitations({
       organizationId,
       pageSize: 1,
       pageToken: page.nextPageToken,
     });
-    expect(nextPage.nextPageToken).toBe("");
+    // A full page keeps the cursor, so the list ends with an empty page.
+    expect(nextPage.nextPageToken).toBe(second!.invitationId);
+    const terminal = await members.listInvitations({
+      organizationId,
+      pageSize: 1,
+      pageToken: nextPage.nextPageToken,
+    });
+    expect(terminal).toMatchObject({ invitations: [], nextPageToken: "" });
     expect(
       [page, nextPage].map((p) => p.invitations.map((i) => i.invitationId)),
     ).toEqual([[first!.invitationId], [second!.invitationId]]);
@@ -87,6 +95,107 @@ describe("mock invitation lifecycle", () => {
       expect(response).not.toHaveProperty("invitationSecret");
       expect(response.invitations[0]).not.toHaveProperty("secret");
     }
+  });
+
+  describe("invitation page cursor", () => {
+    // Fixed UUID v7 IDs with A < B, inserted in reversed order.
+    const ID_A = "01900000-0000-7000-8000-00000000000a";
+    const ID_B = "01900000-0000-7000-8000-00000000000b";
+    const organizationId = MOCK_IDS.acme;
+    const fixture = (invitationId: string) => ({
+      invitationId,
+      organizationId,
+      role: Role.MEMBER,
+      state: InvitationState.PENDING,
+      createdByUserId: "00000000-0000-7000-8000-000000000999",
+      expireTime: timestampFromMs(START_TIME + 1000),
+      secret: `sri_secret_${invitationId}`,
+    });
+    const connectWithFixtures = () =>
+      connectToMock({ invitationFixtures: [fixture(ID_B), fixture(ID_A)] });
+    const ids = (response: { invitations: { invitationId: string }[] }) =>
+      response.invitations.map((i) => i.invitationId);
+
+    test("pages in ascending ID order regardless of insertion order", async () => {
+      const { members } = connectWithFixtures();
+      const first = await members.listInvitations({
+        organizationId,
+        pageSize: 1,
+      });
+      expect(ids(first)).toEqual([ID_A]);
+      expect(first.nextPageToken).toBe(ID_A);
+      const second = await members.listInvitations({
+        organizationId,
+        pageSize: 1,
+        pageToken: first.nextPageToken,
+      });
+      expect(ids(second)).toEqual([ID_B]);
+      expect(second.nextPageToken).toBe(ID_B);
+      const terminal = await members.listInvitations({
+        organizationId,
+        pageSize: 1,
+        pageToken: second.nextPageToken,
+      });
+      expect(terminal).toMatchObject({ invitations: [], nextPageToken: "" });
+    });
+
+    test("returns no token for a short page", async () => {
+      const { members } = connectWithFixtures();
+      const response = await members.listInvitations({
+        organizationId,
+        pageSize: 3,
+      });
+      expect(ids(response)).toEqual([ID_A, ID_B]);
+      expect(response.nextPageToken).toBe("");
+    });
+
+    test("keeps the position when the returned invitation expires", async () => {
+      const { members } = connectToMock({
+        invitationFixtures: [
+          fixture(ID_B),
+          { ...fixture(ID_A), expireTime: timestampFromMs(START_TIME + 1) },
+        ],
+      });
+      const first = await members.listInvitations({
+        organizationId,
+        pageSize: 1,
+      });
+      expect(ids(first)).toEqual([ID_A]);
+      rs.setSystemTime(START_TIME + 1);
+      const second = await members.listInvitations({
+        organizationId,
+        pageSize: 1,
+        pageToken: first.nextPageToken,
+      });
+      expect(ids(second)).toEqual([ID_B]);
+    });
+
+    test("keeps the position when the returned invitation is revoked", async () => {
+      const { members } = connectWithFixtures();
+      const first = await members.listInvitations({
+        organizationId,
+        pageSize: 1,
+      });
+      expect(ids(first)).toEqual([ID_A]);
+      await members.revokeInvitation({ organizationId, invitationId: ID_A });
+      const second = await members.listInvitations({
+        organizationId,
+        pageSize: 1,
+        pageToken: first.nextPageToken,
+      });
+      expect(ids(second)).toEqual([ID_B]);
+      expect(second).not.toHaveProperty("invitationSecret");
+      expect(second.invitations[0]).not.toHaveProperty("secret");
+    });
+
+    test("rejects an invalid token", async () => {
+      const { members } = connectWithFixtures();
+      for (const pageToken of ["1", "not-a-token", `${ID_A}x`]) {
+        await expect(
+          members.listInvitations({ organizationId, pageToken }),
+        ).rejects.toMatchObject({ code: Code.InvalidArgument });
+      }
+    });
   });
 
   test("revokes a pending invitation once and preserves audit on rejected revokes", async () => {
@@ -214,10 +323,10 @@ describe("mock invitation lifecycle", () => {
       }
 
       rs.setSystemTime(START_TIME);
-      expect(await listIds()).toEqual([
-        expired.invitationId,
-        otherCreator!.invitationId,
-      ]);
+      // The list is in ascending ID order, not insertion order.
+      expect(await listIds()).toEqual(
+        [expired.invitationId, otherCreator!.invitationId].sort(),
+      );
       expect(await revocationEvents()).toEqual(events);
     },
   );

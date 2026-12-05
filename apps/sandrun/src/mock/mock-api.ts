@@ -900,40 +900,36 @@ function page<T>(
   return { items: slice, nextPageToken: next };
 }
 
-const MEMBERSHIP_ID_PATTERN =
+const ID_CURSOR_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /**
- * Serves one roster page. The page token is the membership ID of the last
- * returned member, as in the production API, so removing a member that the
- * client already saw (including the cursor row) cannot skip a surviving one.
- * Membership IDs are UUID v7 values from a monotonic generator, so ascending
- * ID order equals insertion order. A full page is always followed by a
- * continuation, which can end in an empty terminal page.
+ * Serves one page of a list whose page token is the ID of the last returned
+ * item, as in the production API, so removing an item that the client already
+ * saw (including the cursor row) cannot skip a surviving one. Items are served
+ * in ascending ID order. IDs are UUID v7 values from a monotonic generator, so
+ * ascending ID order equals insertion order for generated IDs. A full page is
+ * always followed by a continuation, which can end in an empty terminal page.
  */
-function membershipPage(
-  memberships: readonly MockMembership[],
+function idCursorPage<T>(
+  items: readonly T[],
   req: PageRequest,
-): { items: MockMembership[]; nextPageToken: string } {
+  idOf: (item: T) => string,
+): { items: T[]; nextPageToken: string } {
   const size = listPageSize(req.pageSize);
-  if (req.pageToken !== "" && !MEMBERSHIP_ID_PATTERN.test(req.pageToken))
+  if (req.pageToken !== "" && !ID_CURSOR_PATTERN.test(req.pageToken))
     throw invalidPageToken();
-  const ordered = [...memberships].sort((a, b) =>
-    a.membershipId < b.membershipId
-      ? -1
-      : a.membershipId > b.membershipId
-        ? 1
-        : 0,
+  const ordered = [...items].sort((a, b) =>
+    idOf(a) < idOf(b) ? -1 : idOf(a) > idOf(b) ? 1 : 0,
   );
   const unseen =
     req.pageToken === ""
       ? ordered
-      : ordered.filter(({ membershipId }) => membershipId > req.pageToken);
-  const items = unseen.slice(0, size);
+      : ordered.filter((item) => idOf(item) > req.pageToken);
+  const page = unseen.slice(0, size);
   return {
-    items,
-    nextPageToken:
-      items.length === size ? items[items.length - 1].membershipId : "",
+    items: page,
+    nextPageToken: page.length === size ? idOf(page[page.length - 1]) : "",
   };
 }
 
@@ -1572,7 +1568,7 @@ export function createMockTransport(
         const eligible = org.invitations.filter((i) =>
           isEligibleInvitation(i, at),
         );
-        const p = page(eligible, req);
+        const p = idCursorPage(eligible, req, (i) => i.invitationId);
         return {
           invitations: p.items.map(({ secret: _s, ...rest }) => rest),
           nextPageToken: p.nextPageToken,
@@ -1639,7 +1635,11 @@ export function createMockTransport(
       listMembers(req) {
         const { org } = membership(req.organizationId);
         // A full page can be followed by an empty terminal page.
-        const { items, nextPageToken } = membershipPage(org.members, req);
+        const { items, nextPageToken } = idCursorPage(
+          org.members,
+          req,
+          (m) => m.membershipId,
+        );
         if (
           org.organization.organizationId === MOCK_IDS.acme &&
           req.pageToken !== "" &&
