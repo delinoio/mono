@@ -1748,6 +1748,88 @@ test("link destination scanning composes with reference definitions", () => {
   );
 });
 
+test("a reference definition title never pairs with a code span delimiter after it", () => {
+  // The title backtick is literal text, so the span in the next line stays
+  // protected: changing its code fails and translating the prose passes.
+  const source = '[help]: /filename "tick ` example"\nRun `first.exe`.';
+  assert.throws(
+    () =>
+      validateTranslation(
+        source,
+        source.replace("first.exe", "second.exe"),
+        true,
+      ),
+    /protected code spans/u,
+  );
+  validateTranslation(source, source.replace("Run", "Lance"), true);
+  // Every title form behaves the same, also after a blank line and after a
+  // run of definitions.
+  for (const definition of [
+    '[help]: /filename "tick ` example"',
+    "[help]: /filename 'tick ` example'",
+    "[help]: /filename (tick ` example)",
+    '[help]: </file name> "tick ` example"',
+    '[help]:\n  /filename\n  "tick ` example"',
+    '[other]: /other\n[help]: /filename "tick ` example"',
+    '> [help]: /filename "tick ` example"\n> Run `first.exe`.',
+  ]) {
+    const paragraph = definition.includes("Run `first.exe`")
+      ? definition
+      : `${definition}\nRun \`first.exe\`.`;
+    assert.throws(
+      () =>
+        validateTranslation(
+          paragraph,
+          paragraph.replace("first.exe", "second.exe"),
+          true,
+        ),
+      /protected code spans/u,
+      definition,
+    );
+    validateTranslation(paragraph, paragraph.replace("Run", "Lance"), true);
+  }
+  // A line that is not a definition stays inline content, so its backtick
+  // still pairs with the delimiter that follows it.
+  const prose = 'Text\n[help]: /filename "tick ` example"\nRun `first.exe`.';
+  validateTranslation(prose, prose.replace("first.exe", "second.exe"), true);
+});
+
+test("backticks in a reference definition title are literal text", () => {
+  // The title text belongs to the definition, so a translated title with
+  // other backtick content is accepted for every title delimiter.
+  for (const [open, close] of [
+    ['"', '"'],
+    ["'", "'"],
+    ["(", ")"],
+  ]) {
+    const source = `[help]: /help ${open}Call \`Settings\` now${close}\n\n[Help][help]`;
+    const target = source.replace(
+      "Call `Settings` now",
+      "Abre `Configuración`",
+    );
+    validateTranslation(source, target, true);
+    validateTranslation(source, source.replace("[Help]", "[Ayuda]"), true);
+    assert.throws(
+      () =>
+        validateTranslation(source, source.replace("/help", "/other"), true),
+      /protected links/u,
+    );
+  }
+  // Code after the definition keeps its protection next to a translated title.
+  const source = '[help]: /help "Call `Settings` now"\nRun `first.exe`.';
+  const target = source.replace("Call `Settings` now", "Abre `Configuración`");
+  validateTranslation(source, target, true);
+  assert.throws(
+    () =>
+      validateTranslation(
+        source,
+        target.replace("first.exe", "second.exe"),
+        true,
+      ),
+    /protected code spans/u,
+  );
+});
+
 // Every block scalar style holds a `link:` line as prose; the real link fields
 // around them are the controls.
 const BLOCK_SCALAR_FRONTMATTER = [

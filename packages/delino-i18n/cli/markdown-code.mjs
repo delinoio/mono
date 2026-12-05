@@ -360,6 +360,26 @@ function scanInlineCode(text, start, end, ranges) {
   }
 }
 
+// A paragraph starts with zero or more reference definitions, each on its own
+// lines. Returns the offset of the first line after them, which is `end` when
+// the whole block consists of definitions.
+const leadingDefinitionPrefix = new RegExp(DEFINITION_PREFIX.source, "muy");
+function skipReferenceDefinitions(text, start, end) {
+  let position = start;
+  while (position < end) {
+    leadingDefinitionPrefix.lastIndex = position;
+    const prefix = leadingDefinitionPrefix.exec(text);
+    const definition = prefix && readReferenceDefinition(text, prefix);
+    if (!definition || definition.end > end) break;
+    position = definition.end;
+    // The next definition starts on the line after this one.
+    const lineBreak = text.slice(position, end).match(/^\r\n|^[\r\n]/u);
+    if (!lineBreak) break;
+    position += lineBreak[0].length;
+  }
+  return position;
+}
+
 function headingIds(text, start, end, code, codeIndex) {
   const ids = [];
   for (const match of text.slice(start, end).matchAll(/\{#[^{}\r\n]+\}/gu)) {
@@ -398,12 +418,16 @@ export function scanMarkdown(text, bodyStart = 0) {
       const next = block.start + lineBreak.index + lineBreak[0].length;
       if (next < block.end) continuations.add(next);
     }
+    // Leading reference definitions are block syntax, not inline content, so
+    // a backtick in a definition label, destination or title is literal and
+    // never pairs with a delimiter in the text after it.
+    const inlineStart = skipReferenceDefinitions(text, block.start, block.end);
     const codeIndex = code.length;
-    scanInlineCode(text, block.start, block.end, code);
+    scanInlineCode(text, inlineStart, block.end, code);
     if (block.level) {
       headings.push({
         level: block.level,
-        ids: headingIds(text, block.start, block.end, code, codeIndex),
+        ids: headingIds(text, inlineStart, block.end, code, codeIndex),
       });
     }
   }
