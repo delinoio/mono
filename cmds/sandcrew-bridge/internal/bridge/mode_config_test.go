@@ -352,3 +352,160 @@ func TestFakeAgentFastOptionStoresOnlyValidValues(t *testing.T) {
 		t.Fatalf("valid clearing setter: error %q, fast %v, want no error and false", msg, fast)
 	}
 }
+
+// configModeCalls returns the session/set_config_option requests that name
+// the MODE option.
+func configModeCalls(h *harness) []map[string]any {
+	_, _, _, setOptions, _ := h.agent.snapshot()
+	return slices.DeleteFunc(setOptions, func(params map[string]any) bool { return params["configId"] != "mode" })
+}
+
+// TestModeRoutingFollowsAdvertisement covers an agent that advertises
+// dedicated session modes and a MODE option with disjoint ids: a dedicated id
+// uses session/set_mode, an id of the option alone uses
+// session/set_config_option, and an unadvertised id keeps the rejection of
+// the dedicated path.
+func TestModeRoutingFollowsAdvertisement(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	h.agent.modeOption = "quiet"
+	h.agent.configReply = func(id json.RawMessage, params map[string]any) {
+		value, _ := params["value"].(string)
+		h.agent.reply(id, configSnapshot(modeOption(value)))
+	}
+	h.run()
+	idle := h.waitIdle()
+	permission := sandcrewv1.PermissionMode_PERMISSION_MODE_AUTO_APPROVE
+
+	// An id of the option alone reaches session/set_config_option, and the
+	// dedicated modes keep the mode projection.
+	accepted := h.waitAccepted(idle+1, h.write(modeInput("quick")))
+	config := h.waitKind(accepted+1, "config_options")
+	if got := h.events()[config].GetConfigOptions().GetOptions()[0].GetCurrentValueId(); got != "quick" {
+		t.Fatalf("mode option after set = %q, want quick", got)
+	}
+	calls := configModeCalls(h)
+	if len(calls) != 1 || calls[0]["value"] != "quick" {
+		t.Fatalf("mode option calls = %v, want one call with quick", calls)
+	}
+	if _, _, setModes, _, _ := h.agent.snapshot(); !slices.Equal(setModes, []string{"bypassPermissions"}) {
+		t.Fatalf("set_mode calls after an option id = %v, want only the start switch", setModes)
+	}
+
+	// A dedicated id keeps session/set_mode.
+	accepted = h.waitAccepted(config+1, h.write(modeInput("plan")))
+	h.requireProjectedMode(accepted+1, "plan", 3, permission)
+	if _, _, setModes, _, _ := h.agent.snapshot(); !slices.Equal(setModes, []string{"bypassPermissions", "plan"}) {
+		t.Fatalf("set_mode calls = %v, want the start switch and plan", setModes)
+	}
+	if calls := configModeCalls(h); len(calls) != 1 {
+		t.Fatalf("mode option calls after a dedicated id = %v, want the earlier one only", calls)
+	}
+
+	// An unadvertised id is rejected by the dedicated path, and the option
+	// is not called.
+	last := h.waitKind(accepted+1, "mode_changed")
+	accepted = h.waitAccepted(last+1, h.write(modeInput("unknown")))
+	failed := h.waitKind(accepted+1, "bridge_error")
+	if kind := h.events()[failed].GetBridgeError().GetKind(); kind != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_OPTION_REJECTED {
+		t.Fatalf("unadvertised id error = %s, want OPTION_REJECTED", kind)
+	}
+	if _, _, setModes, _, _ := h.agent.snapshot(); !slices.Equal(setModes, []string{"bypassPermissions", "plan", "unknown"}) {
+		t.Fatalf("set_mode calls = %v, want the unadvertised id sent to session/set_mode", setModes)
+	}
+	if calls := configModeCalls(h); len(calls) != 1 {
+		t.Fatalf("mode option calls after an unadvertised id = %v, want the earlier one only", calls)
+	}
+	h.checkLog()
+}
+
+// TestPermissionModeUsesConfigOnlyVendorMode covers a vendor mode that the
+// agent advertises only as a MODE option value while it offers other
+// dedicated modes: the permission switch must call the option for it and
+// session/set_mode for the dedicated one.
+func TestPermissionModeUsesConfigOnlyVendorMode(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	h.agent.modes = []string{"default", "plan"}
+	h.agent.currentMode = "plan"
+	h.agent.modeOption = "quiet"
+	h.agent.modeValues = []string{"quiet", "bypassPermissions"}
+	h.agent.configReply = func(id json.RawMessage, params map[string]any) {
+		value, _ := params["value"].(string)
+		h.agent.reply(id, configSnapshot(modeOptionWith(value, "quiet", "bypassPermissions")))
+	}
+	h.run()
+	idle := h.waitIdle()
+
+	// The start switch to the auto-approve mode uses the option.
+	calls := configModeCalls(h)
+	if len(calls) != 1 || calls[0]["value"] != "bypassPermissions" {
+		t.Fatalf("mode option calls at start = %v, want bypassPermissions", calls)
+	}
+	if _, _, setModes, _, _ := h.agent.snapshot(); len(setModes) != 0 {
+		t.Fatalf("set_mode calls at start = %v, want none", setModes)
+	}
+
+	// The ask mode is dedicated.
+	accepted := h.waitAccepted(idle+1, h.write(permissionInput(sandcrewv1.PermissionMode_PERMISSION_MODE_ASK)))
+	h.requireProjectedMode(accepted+1, "default", 2, sandcrewv1.PermissionMode_PERMISSION_MODE_ASK)
+	if _, _, setModes, _, _ := h.agent.snapshot(); !slices.Equal(setModes, []string{"default"}) {
+		t.Fatalf("set_mode calls for ask = %v, want default", setModes)
+	}
+
+	// Back to auto-approve uses the option again.
+	last := len(h.events())
+	h.waitAccepted(last, h.write(permissionInput(sandcrewv1.PermissionMode_PERMISSION_MODE_AUTO_APPROVE)))
+	h.requireProjectedMode(last, "default", 2, sandcrewv1.PermissionMode_PERMISSION_MODE_AUTO_APPROVE)
+	if calls := configModeCalls(h); len(calls) != 2 || calls[1]["value"] != "bypassPermissions" {
+		t.Fatalf("mode option calls = %v, want a second bypassPermissions call", calls)
+	}
+	if _, _, setModes, _, _ := h.agent.snapshot(); !slices.Equal(setModes, []string{"default"}) {
+		t.Fatalf("set_mode calls = %v, want only default", setModes)
+	}
+	h.checkLog()
+}
+
+func permissionInput(mode sandcrewv1.PermissionMode) *sandcrewv1.BridgeInput {
+	return &sandcrewv1.BridgeInput{Input: &sandcrewv1.BridgeInput_SetMode{SetMode: &sandcrewv1.SetModeInput{
+		Target: &sandcrewv1.SetModeInput_PermissionMode{PermissionMode: mode},
+	}}}
+}
+
+// TestBooleanModeOptionUsesACPBoolean covers an agent whose MODE option is a
+// boolean and that offers no dedicated modes: both choices sent as modes use
+// the typed ACP boolean of the direct option path.
+func TestBooleanModeOptionUsesACPBoolean(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	h.agent.withoutModes = true
+	h.agent.booleanMode = true
+	h.agent.configReply = func(id json.RawMessage, params map[string]any) {
+		value, _ := params["value"].(bool)
+		h.agent.reply(id, configSnapshot(booleanModeOption(value)))
+	}
+	h.run()
+	last := h.waitIdle()
+	for _, value := range []string{"true", "false"} {
+		for _, route := range []struct {
+			name  string
+			input *sandcrewv1.BridgeInput
+		}{{"direct", configInput("mode", value)}, {"mode", modeInput(value)}} {
+			before := len(configModeCalls(h))
+			accepted := h.waitAccepted(last+1, h.write(route.input))
+			last = h.waitKind(accepted+1, "config_options")
+			calls := configModeCalls(h)
+			if len(calls) != before+1 {
+				t.Fatalf("%s %s: mode option calls = %v, want one more", route.name, value, calls)
+			}
+			call := calls[before]
+			if call["type"] != "boolean" || call["value"] != (value == "true") {
+				t.Fatalf("%s %s: set_config_option params = %v, want type boolean and a JSON boolean", route.name, value, call)
+			}
+		}
+	}
+	h.checkLog()
+}

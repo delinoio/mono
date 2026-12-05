@@ -72,6 +72,10 @@ type fakeAgent struct {
 	exitSignal   string
 	withoutModes bool
 	modeOption   string
+	// modeValues replaces the quiet and quick values of the MODE option.
+	modeValues []string
+	// booleanMode makes modeOption a boolean option instead of a select.
+	booleanMode bool
 	// killDelay delays the process exit after Kill.
 	killDelay time.Duration
 	// holdMethod is observed on methodHeld without sending a reply.
@@ -255,17 +259,35 @@ func (f *fakeAgent) configOptions() []map[string]any {
 		},
 		{"id": "fast", "name": "Fast", "category": "speed", "type": "boolean", "currentValue": f.fast},
 	}
-	if f.modeOption != "" {
-		options = append(options, modeOption(f.modeOption))
+	switch {
+	case f.booleanMode:
+		options = append(options, booleanModeOption(f.modeOption == "true"))
+	case f.modeOption != "":
+		options = append(options, modeOptionWith(f.modeOption, f.modeValues...))
 	}
 	return options
 }
 
-func modeOption(current string) map[string]any {
+func modeOption(current string) map[string]any { return modeOptionWith(current) }
+
+// modeOptionWith returns the MODE select option with the given values, or
+// quiet and quick when there are none.
+func modeOptionWith(current string, values ...string) map[string]any {
+	if len(values) == 0 {
+		values = []string{"quiet", "quick"}
+	}
+	var choices []map[string]any
+	for _, value := range values {
+		choices = append(choices, map[string]any{"value": value, "name": strings.ToUpper(value[:1]) + value[1:]})
+	}
 	return map[string]any{
 		"id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": current,
-		"options": []map[string]any{{"value": "quiet", "name": "Quiet"}, {"value": "quick", "name": "Quick"}},
+		"options": choices,
 	}
+}
+
+func booleanModeOption(current bool) map[string]any {
+	return map[string]any{"id": "mode", "name": "Mode", "category": "mode", "type": "boolean", "currentValue": current}
 }
 
 func (f *fakeAgent) modeState() map[string]any {
