@@ -71,7 +71,7 @@ The full menu screen applies at widths up to 768 CSS pixels. The compact popup a
 
 ### Guide sidebar
 
-At widths up to 768 CSS pixels, the Guide sidebar is a drawer. Tab reaches its links only while the drawer is open. Escape closes the open drawer, removes the backdrop and releases the body scroll lock. A disclosure that already handled Escape takes priority. On wide pages, Tab continues to reach the sidebar links. Remove the corresponding changes from the version-pinned Rspress patch when upstream provides these keyboard behaviors.
+At widths up to 768 CSS pixels, the Guide sidebar is a drawer. Tab reaches its links only while the drawer is open. The backdrop covers the page at every drawer width, through exactly 768 CSS pixels; Rspress 2.1.3 hides it above 767 pixels, so `theme/index.css` shows it through 768 and leaves wider widths unchanged. The e2e suite checks the backdrop at 375 and 768 pixels and checks that it stays hidden at 769 pixels. Remove the override when Rspress shows the backdrop at the drawer breakpoint. Escape closes the open drawer, removes the backdrop and releases the body scroll lock. A disclosure that already handled Escape takes priority. On wide pages, Tab continues to reach the sidebar links. Remove the corresponding changes from the version-pinned Rspress patch when upstream provides these keyboard behaviors.
 
 ### Appearance control
 
