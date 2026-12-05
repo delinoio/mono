@@ -417,6 +417,10 @@ test("invalid VPS service names, host names and ports fail", () => {
       /deploy\.upstreamProtocol must be one of http1, h2c/,
     ],
     [{ upstreamProtocol: "" }, /deploy\.upstreamProtocol must be/],
+    [
+      { upstreamProtocol: null },
+      /deploy\.upstreamProtocol must be one of http1, h2c/,
+    ],
     [{ upstreamProtocol: ["h2c"] }, /deploy\.upstreamProtocol must be/],
     [{ udpPorts: [] }, /deploy\.udpPorts must be a nonempty list/],
     [{ udpPorts: 3478 }, /deploy\.udpPorts must be/],
