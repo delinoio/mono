@@ -1005,7 +1005,8 @@ export enum LedgerEntryKind {
   USAGE = 4,
 
   /**
-   * Removal of the unused rest of an expired credit grant. Negative amount.
+   * Removal of a grant's remaining credit when the grant expires or the
+   * billing account is deleted. Negative amount.
    *
    * @generated from enum value: LEDGER_ENTRY_KIND_EXPIRY = 5;
    */
