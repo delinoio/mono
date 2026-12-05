@@ -663,28 +663,86 @@ func expectClosedWithin(t *testing.T, conn net.Conn, limit time.Duration) (time.
 	return elapsed, string(received)
 }
 
-// readDeadlineListener observes one loopback connection. Its buffers let the
+// readDeadlinePhase names which server read deadline a SetReadDeadline call
+// programs. net/http arms the header deadline when it sets up the connection
+// and the whole-request deadline after it parsed the request head.
+type readDeadlinePhase int
+
+const (
+	readDeadlinePhaseHeader readDeadlinePhase = iota
+	readDeadlinePhaseWholeRequest
+	// readDeadlinePhaseLater covers every deadline armed after the
+	// whole-request deadline, for example an idle timeout.
+	readDeadlinePhaseLater
+	// readDeadlinePhaseCleared marks a SetReadDeadline call with the zero time,
+	// which removes the deadline instead of programming a timeout.
+	readDeadlinePhaseCleared
+)
+
+func (p readDeadlinePhase) String() string {
+	switch p {
+	case readDeadlinePhaseHeader:
+		return "header"
+	case readDeadlinePhaseWholeRequest:
+		return "whole-request"
+	case readDeadlinePhaseLater:
+		return "later"
+	case readDeadlinePhaseCleared:
+		return "cleared"
+	default:
+		return fmt.Sprintf("unknown(%d)", int(p))
+	}
+}
+
+// readDeadlineListener observes one loopback connection. It records every
+// deadline the server programs, whenever the observer runs. Its buffers let the
 // server finish before the test reads any events or drains the client socket.
 type readDeadlineListener struct {
 	net.Listener
-	deadlines chan readDeadlineEvent
-	timedOut  chan time.Time
-	closed    chan struct{}
+	timedOut chan readDeadlineTimeout
+	closed   chan struct{}
 	// terminal is the watchConnTerminal channel of the server.
 	terminal <-chan struct{}
+
+	mu sync.Mutex
+	// events holds every SetReadDeadline call in call order. The tests consume
+	// the events that program a deadline through next.
+	events []readDeadlineEvent
+	next   int
+	// armed counts the events that programmed a deadline. It assigns phases.
+	armed int
+	// current is the last deadline programmed on the connection.
+	current time.Time
+	// pauseAfterInstall simulates a scheduler pause of the observer between the
+	// moment the TCP setter installed a deadline and the moment the observer
+	// records it. It is nil outside the tests of the fixture itself.
+	pauseAfterInstall map[readDeadlinePhase]time.Duration
 }
 
+// readDeadlineEvent is one SetReadDeadline call.
 type readDeadlineEvent struct {
-	installedAt time.Time
-	deadline    time.Time
+	// requestedAt is sampled before the TCP setter runs, so a late observer
+	// cannot move it.
+	requestedAt time.Time
+	// deadline is the deadline the server programmed.
+	deadline time.Time
+	phase    readDeadlinePhase
+}
+
+// readDeadlineTimeout is a server read that ended with a deadline error.
+type readDeadlineTimeout struct {
+	// at is when the observer saw the timeout. A late observer can only move it
+	// later, never earlier.
+	at time.Time
+	// deadline is the deadline that applied to the read.
+	deadline time.Time
 }
 
 func startReadDeadlineServer(t *testing.T, headerTimeout, requestTimeout time.Duration) (string, *syncBuffer, *readDeadlineListener) {
 	t.Helper()
 	observed := &readDeadlineListener{
-		deadlines: make(chan readDeadlineEvent, 2),
-		timedOut:  make(chan time.Time, 1),
-		closed:    make(chan struct{}, 1),
+		timedOut: make(chan readDeadlineTimeout, 1),
+		closed:   make(chan struct{}, 1),
 	}
 	addr, logs, _, _, terminal := startRejectLogServerTerminal(t, headerTimeout, time.Minute, func(srv *http.Server, listener net.Listener) net.Listener {
 		srv.ReadTimeout = requestTimeout
@@ -693,6 +751,18 @@ func startReadDeadlineServer(t *testing.T, headerTimeout, requestTimeout time.Du
 	})
 	observed.terminal = terminal
 	return addr, logs, observed
+}
+
+// pauseObserverAfterInstall makes the observer stall for d after the TCP setter
+// installed the deadline of phase and before the observer records it. Call it
+// before the client dials.
+func (l *readDeadlineListener) pauseObserverAfterInstall(phase readDeadlinePhase, d time.Duration) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.pauseAfterInstall == nil {
+		l.pauseAfterInstall = make(map[readDeadlinePhase]time.Duration)
+	}
+	l.pauseAfterInstall[phase] = d
 }
 
 func (l *readDeadlineListener) Accept() (net.Conn, error) {
@@ -704,20 +774,68 @@ func (l *readDeadlineListener) Accept() (net.Conn, error) {
 	return &readDeadlineConn{TCPConn: conn.(*net.TCPConn), listener: l}, nil
 }
 
+// record stores a SetReadDeadline call. It never drops an event: whether the
+// deadline is still in the future by now depends on how late the observer runs,
+// and the programmed deadline does not.
+func (l *readDeadlineListener) record(requestedAt, deadline time.Time) readDeadlineEvent {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	event := readDeadlineEvent{requestedAt: requestedAt, deadline: deadline, phase: readDeadlinePhaseCleared}
+	if !deadline.IsZero() {
+		switch l.armed {
+		case 0:
+			event.phase = readDeadlinePhaseHeader
+		case 1:
+			event.phase = readDeadlinePhaseWholeRequest
+		default:
+			event.phase = readDeadlinePhaseLater
+		}
+		l.armed++
+	}
+	l.current = deadline
+	l.events = append(l.events, event)
+	return event
+}
+
+// pauseFor returns the observer pause that applies to the next programmed
+// deadline.
+func (l *readDeadlineListener) pauseFor(deadline time.Time) time.Duration {
+	if deadline.IsZero() {
+		return 0
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	switch l.armed {
+	case 0:
+		return l.pauseAfterInstall[readDeadlinePhaseHeader]
+	case 1:
+		return l.pauseAfterInstall[readDeadlinePhaseWholeRequest]
+	default:
+		return l.pauseAfterInstall[readDeadlinePhaseLater]
+	}
+}
+
+func (l *readDeadlineListener) currentDeadline() time.Time {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.current
+}
+
 type readDeadlineConn struct {
 	*net.TCPConn
 	listener *readDeadlineListener
 }
 
 func (c *readDeadlineConn) SetReadDeadline(deadline time.Time) error {
-	err := c.TCPConn.SetReadDeadline(deadline)
-	if now := time.Now(); err == nil && deadline.After(now) {
-		select {
-		case c.listener.deadlines <- readDeadlineEvent{installedAt: now, deadline: deadline}:
-		default:
-		}
+	requestedAt := time.Now()
+	if err := c.TCPConn.SetReadDeadline(deadline); err != nil {
+		return err
 	}
-	return err
+	if pause := c.listener.pauseFor(deadline); pause > 0 {
+		time.Sleep(pause)
+	}
+	c.listener.record(requestedAt, deadline)
+	return nil
 }
 
 func (c *readDeadlineConn) Read(p []byte) (int, error) {
@@ -725,7 +843,7 @@ func (c *readDeadlineConn) Read(p []byte) (int, error) {
 	at := time.Now()
 	if errors.Is(err, os.ErrDeadlineExceeded) {
 		select {
-		case c.listener.timedOut <- at:
+		case c.listener.timedOut <- readDeadlineTimeout{at: at, deadline: c.listener.currentDeadline()}:
 		default:
 		}
 	}
@@ -742,50 +860,82 @@ func (c *readDeadlineConn) Close() error {
 
 var errClosedWithoutReadTimeout = errors.New("server closed the connection without a read timeout")
 
-func (l *readDeadlineListener) readTimeoutAfterClose(limit time.Duration) (time.Time, error) {
+func (l *readDeadlineListener) readTimeoutAfterClose(limit time.Duration) (readDeadlineTimeout, error) {
 	select {
 	case <-l.closed:
 	case <-time.After(limit):
-		return time.Time{}, fmt.Errorf("server did not close the connection within %v", limit)
+		return readDeadlineTimeout{}, fmt.Errorf("server did not close the connection within %v", limit)
 	}
 	// Read publishes its timeout before returning control to the server.
 	select {
-	case at := <-l.timedOut:
-		return at, nil
+	case timeout := <-l.timedOut:
+		return timeout, nil
 	default:
-		return time.Time{}, errClosedWithoutReadTimeout
+		return readDeadlineTimeout{}, errClosedWithoutReadTimeout
 	}
 }
 
-func (l *readDeadlineListener) nextDeadline(t *testing.T, phase string) readDeadlineEvent {
+// nextDeadline returns the next deadline the server programmed and fails the
+// test unless it belongs to phase. Calls that clear the deadline are skipped.
+func (l *readDeadlineListener) nextDeadline(t *testing.T, phase readDeadlinePhase) readDeadlineEvent {
 	t.Helper()
-	select {
-	case event := <-l.deadlines:
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for l.next < len(l.events) {
+		event := l.events[l.next]
+		l.next++
+		if event.phase == readDeadlinePhaseCleared {
+			continue
+		}
+		if event.phase != phase {
+			t.Fatalf("server programmed a %s read deadline, want the %s read deadline", event.phase, phase)
+		}
 		return event
-	default:
-		t.Fatalf("server did not install a future %s read deadline", phase)
-		return readDeadlineEvent{}
 	}
+	t.Fatalf("server did not program a %s read deadline", phase)
+	return readDeadlineEvent{}
 }
 
-func (l *readDeadlineListener) assertReadTimeout(t *testing.T, limit, minimum time.Duration) (readDeadlineEvent, time.Time) {
+// readTimeoutViolation reports why a server read timeout does not match the
+// deadline programmed for it. The timeout must not end before that deadline,
+// and the header deadline must have been programmed at least minimum ahead of
+// its request. Both comparisons use values fixed when the server acted, so a
+// late observer cannot change the result.
+func readTimeoutViolation(initial readDeadlineEvent, timeout readDeadlineTimeout, minimum time.Duration) error {
+	if timeout.at.Before(timeout.deadline) {
+		return fmt.Errorf("server read timed out %v before its programmed deadline", timeout.deadline.Sub(timeout.at))
+	}
+	if programmed := initial.deadline.Sub(initial.requestedAt); programmed < minimum {
+		return fmt.Errorf("server programmed the header deadline only %v ahead of its request, want at least %v", programmed, minimum)
+	}
+	return nil
+}
+
+func (l *readDeadlineListener) assertReadTimeout(t *testing.T, limit, minimum time.Duration) (readDeadlineEvent, readDeadlineTimeout) {
 	t.Helper()
-	timedOutAt, err := l.readTimeoutAfterClose(limit)
+	timeout, err := l.readTimeoutAfterClose(limit)
 	if err != nil {
 		t.Fatal(err)
 	}
-	initial := l.nextDeadline(t, "header")
-	if elapsed := timedOutAt.Sub(initial.installedAt); elapsed < minimum {
-		t.Errorf("server read timed out after %v, want at least %v after it armed the header deadline", elapsed, minimum)
+	initial := l.nextDeadline(t, readDeadlinePhaseHeader)
+	if err := readTimeoutViolation(initial, timeout, minimum); err != nil {
+		t.Error(err)
 	}
-	return initial, timedOutAt
+	return initial, timeout
 }
 
-func TestNewServerClosesConnectionWithStalledRequestBody(t *testing.T) {
+// stalledRequestBodyCase starts a server with a stalled request body and checks
+// the header and whole-request deadlines. pauses stalls the observer after the
+// TCP setter installed the deadline of each phase listed.
+func stalledRequestBodyCase(t *testing.T, pauses map[readDeadlinePhase]time.Duration) {
+	t.Helper()
 	const headerTimeout = 200 * time.Millisecond
 	const requestTimeout = 300 * time.Millisecond
 	const waitLimit = 10 * requestTimeout
 	addr, _, observed := startReadDeadlineServer(t, headerTimeout, requestTimeout)
+	for phase, pause := range pauses {
+		observed.pauseObserverAfterInstall(phase, pause)
+	}
 
 	conn := dialRaw(t, addr)
 	// Full headers with a declared body, then no body bytes.
@@ -793,18 +943,86 @@ func TestNewServerClosesConnectionWithStalledRequestBody(t *testing.T) {
 		t.Fatalf("write: %v", err)
 	}
 
-	initial, timedOutAt := observed.assertReadTimeout(t, waitLimit, requestTimeout/2)
-	body := observed.nextDeadline(t, "whole-request")
+	initial, timeout := observed.assertReadTimeout(t, waitLimit, requestTimeout/2)
+	body := observed.nextDeadline(t, readDeadlinePhaseWholeRequest)
 	// The whole-request deadline follows header parsing. net/http can anchor
 	// the header deadline earlier, when it sets up the connection.
 	const minimumShift = (requestTimeout - headerTimeout) / 2
 	if shift := body.deadline.Sub(initial.deadline); shift < minimumShift {
 		t.Errorf("whole-request deadline shifted by %v, want at least %v", shift, minimumShift)
 	}
-	if timedOutAt.Before(body.deadline) {
+	if !timeout.deadline.Equal(body.deadline) {
+		t.Errorf("server read timed out against deadline %v, want the whole-request deadline %v", timeout.deadline, body.deadline)
+	}
+	if timeout.at.Before(body.deadline) {
 		t.Error("server read timed out before the whole-request deadline")
 	}
 	expectClosedWithin(t, conn, waitLimit)
+}
+
+func TestNewServerClosesConnectionWithStalledRequestBody(t *testing.T) {
+	stalledRequestBodyCase(t, nil)
+}
+
+// TestReadDeadlineObserverPausedAfterInstallKeepsDeadlines stalls the observer
+// for longer than the deadline it just installed. The fixture must still keep
+// the deadline with its phase and must not report an early timeout.
+func TestReadDeadlineObserverPausedAfterInstallKeepsDeadlines(t *testing.T) {
+	const headerTimeout = 200 * time.Millisecond
+	const requestTimeout = 300 * time.Millisecond
+	const pastDeadline = 100 * time.Millisecond
+
+	t.Run("header deadline", func(t *testing.T) {
+		const waitLimit = 10 * headerTimeout
+		addr, _, observed := startReadDeadlineServer(t, headerTimeout, time.Minute)
+		observed.pauseObserverAfterInstall(readDeadlinePhaseHeader, headerTimeout+pastDeadline)
+		conn := dialRaw(t, addr)
+
+		initial, timeout := observed.assertReadTimeout(t, waitLimit, headerTimeout/2)
+		if !timeout.deadline.Equal(initial.deadline) {
+			t.Errorf("server read timed out against deadline %v, want the header deadline %v", timeout.deadline, initial.deadline)
+		}
+		expectClosedWithin(t, conn, waitLimit)
+	})
+
+	t.Run("whole-request deadline", func(t *testing.T) {
+		stalledRequestBodyCase(t, map[readDeadlinePhase]time.Duration{
+			readDeadlinePhaseHeader:       0,
+			readDeadlinePhaseWholeRequest: requestTimeout + pastDeadline,
+		})
+	})
+}
+
+func TestReadTimeoutViolationDetectsReadEndingBeforeItsDeadline(t *testing.T) {
+	t.Parallel()
+	const minimum = 100 * time.Millisecond
+	requestedAt := time.Now()
+	deadline := requestedAt.Add(200 * time.Millisecond)
+	initial := readDeadlineEvent{requestedAt: requestedAt, deadline: deadline, phase: readDeadlinePhaseHeader}
+	for _, tc := range []struct {
+		name    string
+		initial readDeadlineEvent
+		timeout readDeadlineTimeout
+		wantErr bool
+	}{
+		{"timeout at the deadline", initial, readDeadlineTimeout{at: deadline, deadline: deadline}, false},
+		{"timeout long after the deadline", initial, readDeadlineTimeout{at: deadline.Add(time.Hour), deadline: deadline}, false},
+		{"timeout just before the deadline", initial, readDeadlineTimeout{at: deadline.Add(-time.Millisecond), deadline: deadline}, true},
+		{"timeout right after the request", initial, readDeadlineTimeout{at: requestedAt, deadline: deadline}, true},
+		{
+			"deadline programmed too close to its request",
+			readDeadlineEvent{requestedAt: requestedAt, deadline: requestedAt.Add(minimum / 2), phase: readDeadlinePhaseHeader},
+			readDeadlineTimeout{at: requestedAt.Add(minimum), deadline: requestedAt.Add(minimum / 2)},
+			true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if err := readTimeoutViolation(tc.initial, tc.timeout, minimum); (err != nil) != tc.wantErr {
+				t.Errorf("readTimeoutViolation error = %v, want error: %t", err, tc.wantErr)
+			}
+		})
+	}
 }
 
 func TestReadDeadlineListenerDetectsEarlyClose(t *testing.T) {
@@ -820,7 +1038,7 @@ func TestReadDeadlineListenerDetectsEarlyClose(t *testing.T) {
 	if _, err := observed.readTimeoutAfterClose(waitLimit); !errors.Is(err, errClosedWithoutReadTimeout) {
 		t.Fatalf("wait for server timeout and close: got %v, want %v", err, errClosedWithoutReadTimeout)
 	}
-	observed.nextDeadline(t, "header")
+	observed.nextDeadline(t, readDeadlinePhaseHeader)
 	expectClosedWithin(t, conn, waitLimit)
 }
 

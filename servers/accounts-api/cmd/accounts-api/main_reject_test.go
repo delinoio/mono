@@ -272,7 +272,10 @@ func TestNewServerLogsHeaderReadTimeout(t *testing.T) {
 					t.Fatalf("write: %v", err)
 				}
 			}
-			observed.assertReadTimeout(t, waitLimit, headerTimeout/2)
+			initial, timeout := observed.assertReadTimeout(t, waitLimit, headerTimeout/2)
+			if !timeout.deadline.Equal(initial.deadline) {
+				t.Errorf("server read timed out against deadline %v, want the header deadline %v", timeout.deadline, initial.deadline)
+			}
 			_, response := expectClosedWithin(t, conn, waitLimit)
 			if response != "" {
 				t.Errorf("response = %q, want none: net/http closes without a response", response)
