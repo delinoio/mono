@@ -692,3 +692,86 @@ func requireGrantRetrySurvivesRelease(t *testing.T, r *Registry, request Request
 		t.Fatalf("retry after releasing the original: grant = %v, existing = %t, error = %v", g, existing, err)
 	}
 }
+
+// TestAcceptedAdmittable covers the check that AuthorizeRelay makes at its
+// success decision: the accepted outcome stays published after the grant ends,
+// so the registry state decides.
+func TestAcceptedAdmittable(t *testing.T) {
+	t.Parallel()
+	setup := func(t *testing.T, authID string) (*Registry, *clock, *Grant) {
+		t.Helper()
+		c := &clock{t: time.Unix(1000, 0)}
+		r := New(c.now)
+		g, _, err := r.Reserve(req(authID, "u", "op"), func() string { return authID + "-grant" })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r, c, g
+	}
+	accept := func(t *testing.T, r *Registry, g *Grant) {
+		t.Helper()
+		r.Ack(g.ID, accepted, "")
+		if got := r.OutcomeBefore(g, time.Now().Add(time.Hour)); got != OutcomeAccepted {
+			t.Fatalf("outcome = %v, want accepted", got)
+		}
+	}
+	tests := []struct {
+		name string
+		end  func(r *Registry, c *clock, g *Grant)
+		want bool
+	}{
+		{name: "installed", end: func(*Registry, *clock, *Grant) {}, want: true},
+		{name: "within the admission tolerance", end: func(_ *Registry, c *clock, _ *Grant) {
+			c.t = c.t.Add(Lifetime + AdmissionTolerance - time.Second)
+		}, want: true},
+		{name: "past the admission tolerance", end: func(_ *Registry, c *clock, _ *Grant) {
+			c.t = c.t.Add(Lifetime + AdmissionTolerance)
+		}},
+		{name: "released", end: func(r *Registry, _ *clock, g *Grant) { r.Release(g.ID, g.DeviceID) }},
+		{name: "revoked", end: func(r *Registry, _ *clock, g *Grant) {
+			r.RemoveMatching(func(x *Grant) bool { return x.ID == g.ID })
+		}},
+		{name: "channel closed", end: func(r *Registry, _ *clock, g *Grant) { r.RemoveChannel(g.DeviceID, g.ChannelGen) }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			r, c, g := setup(t, "accepted")
+			accept(t, r, g)
+			tt.end(r, c, g)
+			if got := r.AcceptedAdmittable(g); got != tt.want {
+				t.Fatalf("AcceptedAdmittable = %t, want %t", got, tt.want)
+			}
+			// The published outcome does not change when the grant ends.
+			if got := r.OutcomeBefore(g, time.Now().Add(time.Hour)); got != OutcomeAccepted {
+				t.Fatalf("outcome after the change = %v, want accepted", got)
+			}
+		})
+	}
+	t.Run("pending", func(t *testing.T) {
+		t.Parallel()
+		r, _, g := setup(t, "pending")
+		if r.AcceptedAdmittable(g) {
+			t.Fatal("a pending grant is admittable")
+		}
+	})
+	t.Run("replaced registration", func(t *testing.T) {
+		t.Parallel()
+		r, _, g := setup(t, "replaced")
+		accept(t, r, g)
+		r.Release(g.ID, g.DeviceID)
+		// A later grant with the same ID is another grant: the old pointer
+		// must not count as admittable.
+		fresh, _, err := r.Reserve(req("replaced-again", "u", "op"), func() string { return g.ID })
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Ack(fresh.ID, accepted, "")
+		if r.AcceptedAdmittable(g) {
+			t.Fatal("a removed grant counted through a newer grant with the same ID")
+		}
+		if !r.AcceptedAdmittable(fresh) {
+			t.Fatal("the registered grant is not admittable")
+		}
+	})
+}

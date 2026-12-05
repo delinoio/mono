@@ -376,6 +376,18 @@ func (r *Registry) Admittable(grantID string) *Grant {
 	return g
 }
 
+// AcceptedAdmittable reports whether g is still the registered grant and a
+// new relay stream may start under it now. AuthorizeRelay uses it at its
+// success decision: an accepted grant that a release, a revocation, a channel
+// close or the expiry ended after its outcome was published must not be
+// returned to the caller, because relay admission would reject it. The
+// registry mutex keeps the check in sync with every state change.
+func (r *Registry) AcceptedAdmittable(g *Grant) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.byID[g.ID] == g && admittable(g, r.Now())
+}
+
 // ReplacesOf returns the predecessor ID that g currently replaces, or "" when
 // g replaces no grant or the predecessor is already gone. The registry changes
 // the field under its mutex (Ack, Release and every removal), so callers must
