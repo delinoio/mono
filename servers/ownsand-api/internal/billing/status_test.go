@@ -338,6 +338,9 @@ func TestStatusPollPagination(t *testing.T) {
 					if got, want := req.Msg.GetAfterSequence(), requestCursors[i]; got != want {
 						return nil, fmt.Errorf("poll request %d cursor = %d, want %d", i+1, got, want)
 					}
+					if got, want := req.Msg.GetPageSize(), int32(billing.StatusPageSize); got != want {
+						return nil, fmt.Errorf("poll request %d page_size = %d, want %d", i+1, got, want)
+					}
 					return connect.NewResponse(pages[i]), nil
 				})
 			server := httptest.NewServer(handler)
