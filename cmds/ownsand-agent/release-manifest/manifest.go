@@ -31,6 +31,10 @@ const manifestSchema = 1
 // (update.maxManifestBytes). A larger manifest would stop every update.
 const maxManifestBytes = 1 << 20
 
+// maxSignatureBytes must equal update.MaxSignatureBytes, the largest signature
+// file that the agent downloads. The tests check it.
+const maxSignatureBytes = 4096
+
 // maxArtifactBytes must equal update.MaxArtifactBytes. The tests check it.
 const maxArtifactBytes = 512 << 20
 
@@ -133,6 +137,7 @@ var (
 	errKeyNotBuiltin             = errors.New("the signing key is not a built-in release key of the agent")
 	errManifestNoSequence        = errors.New("the manifest has no positive sequence")
 	errManifestSequenceExhausted = errors.New("the manifest sequence has reached its maximum")
+	errSignatureTooLong          = fmt.Errorf("the signature file is larger than %d bytes, the most that the agent downloads", maxSignatureBytes)
 	errManifestTooLong           = fmt.Errorf("the manifest is larger than %d bytes, the most that the agent downloads", maxManifestBytes)
 )
 

@@ -32,6 +32,10 @@ const maxManifestBytes = 1 << 20
 // MaxArtifactBytes is the inclusive size limit for an update executable.
 const MaxArtifactBytes = 512 << 20
 
+// MaxSignatureBytes is the inclusive size limit for the downloaded manifest
+// signature file. The release-manifest tool applies the same limit.
+const MaxSignatureBytes = 4096
+
 const artifactRetryDelay = time.Second
 
 // Per-request time limits. Each limit covers the whole request: connecting,
@@ -1017,7 +1021,7 @@ func (u *Updater) download(ctx context.Context, target string, order uint64) (ve
 	if err != nil {
 		return verifiedDownload{}, fmt.Errorf("update: download manifest: %w", err)
 	}
-	sigText, err := u.fetch(ctx, u.opts.ManifestURL+".sig", 4096, manifestTimeout)
+	sigText, err := u.fetch(ctx, u.opts.ManifestURL+".sig", MaxSignatureBytes, manifestTimeout)
 	if err != nil {
 		return verifiedDownload{}, fmt.Errorf("update: download manifest signature: %w", err)
 	}
