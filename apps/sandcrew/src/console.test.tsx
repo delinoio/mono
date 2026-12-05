@@ -3159,6 +3159,302 @@ describe("chat view", () => {
     },
   );
 
+  test.each([{ streamUpdate: false }, { streamUpdate: true }])(
+    "keeps the resume reply over a stale session lookup in flight (stream update: $streamUpdate)",
+    async ({ streamUpdate }) => {
+      const base = createMockTransport();
+      const reply = holdResponse();
+      const catchUp = holdResponse();
+      const watchUpdate = holdResponse();
+      const lookup = holdResponse();
+      const target = {
+        organizationId: ACME,
+        sessionId: MOCK_IDS.pausedSession,
+      };
+      const { session: paused } = await createClient(
+        SessionService,
+        base,
+      ).getSession(target);
+      const resumed: Session = {
+        ...paused!,
+        state: SessionState.RESUME_QUEUED,
+        resumeWaitExpired: false,
+        scheduledDeletionTime: undefined,
+      };
+      const running: Session = {
+        ...resumed,
+        state: SessionState.RUNNING,
+      };
+      let reads = 0;
+      const fixture = createRouterTransport((router) =>
+        router.service(SessionService, {
+          async getSession() {
+            // The first read is the chat load. Every later read is a lookup
+            // that the test holds, so that it resolves with an older state.
+            if (++reads === 1) return { session: paused };
+            await lookup.promise;
+            return { session: streamUpdate && reads > 2 ? running : paused };
+          },
+          async resumeSession() {
+            await reply.promise;
+            return { session: resumed };
+          },
+          async *watchSession(_request, { signal }) {
+            await catchUp.promise;
+            if (signal.aborted) return;
+            // The first stream after the load starts the catch-up lookup.
+            yield create(WatchSessionResponseSchema, {
+              event: { case: "caughtUp", value: {} },
+            });
+            if (streamUpdate) {
+              await watchUpdate.promise;
+              if (signal.aborted) return;
+              yield create(WatchSessionResponseSchema, {
+                event: { case: "session", value: running },
+              });
+            }
+            if (!signal.aborted) {
+              await new Promise<void>((resolve) =>
+                signal.addEventListener("abort", () => resolve(), {
+                  once: true,
+                }),
+              );
+            }
+          },
+        }),
+      );
+      const queryClient = testQueryClient();
+      const transport: Transport = {
+        unary(method, ...args) {
+          return method.name === "ResumeSession" || method.name === "GetSession"
+            ? fixture.unary(method, ...args)
+            : base.unary(method, ...args);
+        },
+        stream(method, ...args) {
+          return method.name === "WatchSession"
+            ? fixture.stream(method, ...args)
+            : base.stream(method, ...args);
+        },
+      };
+      const key = createConnectQueryKey({
+        schema: SessionService.method.getSession,
+        input: target,
+        transport,
+        cardinality: "finite",
+      });
+      const state = () =>
+        queryClient.getQueryData<GetSessionResponse>(key)?.session?.state;
+      const settled = () =>
+        waitFor(() =>
+          expect(queryClient.getQueryState(key)?.fetchStatus).toBe("idle"),
+        );
+
+      try {
+        renderConsole(`/orgs/${ACME}/sessions/${target.sessionId}`, {
+          transport,
+          queryClient,
+        });
+        await click(
+          await screen.findByRole("button", { name: "Resume again" }),
+        );
+        // The catch-up lookup starts while the resume action is pending.
+        await act(async () => catchUp.resolve());
+        await waitFor(() => expect(reads).toBe(2));
+        expect(queryClient.getQueryState(key)?.fetchStatus).toBe("fetching");
+        if (streamUpdate) {
+          await act(async () => watchUpdate.resolve());
+          await waitFor(() => expect(state()).toBe(SessionState.RUNNING));
+        }
+        await act(async () => reply.resolve());
+        if (streamUpdate) {
+          // The older reply keeps the stream snapshot and asks for a lookup.
+          await waitFor(() => expect(reads).toBe(3));
+        } else {
+          // The reply is newer than the lookup in flight: it cancels it.
+          await screen.findByText(/resume waits in the SandRun queue/);
+          expect(state()).toBe(SessionState.RESUME_QUEUED);
+        }
+        await act(async () => lookup.resolve());
+        await settled();
+        await settle();
+        expect(reads).toBe(streamUpdate ? 3 : 2);
+        if (streamUpdate) {
+          expect(state()).toBe(SessionState.RUNNING);
+          expect(
+            screen.queryByRole("button", { name: "Resume again" }),
+          ).toBeNull();
+        } else {
+          // The stale lookup did not overwrite the reply.
+          expect(state()).toBe(SessionState.RESUME_QUEUED);
+          expect(
+            screen.getByText(/resume waits in the SandRun queue/),
+          ).toBeTruthy();
+        }
+      } finally {
+        reply.resolve();
+        catchUp.resolve();
+        watchUpdate.resolve();
+        lookup.resolve();
+      }
+    },
+  );
+
+  test.each([
+    { kind: "mode", intervening: true },
+    { kind: "option", intervening: true },
+    { kind: "mode", intervening: false },
+    { kind: "option", intervening: false },
+  ] as const)(
+    "applies a late $kind reply only without a newer session update (newer update: $intervening)",
+    async ({ kind, intervening }) => {
+      const base = createMockTransport({ agentStepMs: 5 });
+      const reply = holdResponse();
+      const watchUpdate = holdResponse();
+      const target = {
+        organizationId: ACME,
+        sessionId: MOCK_IDS.activeSession,
+      };
+      const { session: running } = await createClient(
+        SessionService,
+        base,
+      ).getSession(target);
+      const nextPermission =
+        running!.permissionMode === PermissionMode.ASK
+          ? PermissionMode.AUTO_APPROVE
+          : PermissionMode.ASK;
+      const changed: Session = { ...running!, label: "Changed by the reply" };
+      const ended: Session = {
+        ...running!,
+        state: SessionState.ENDED,
+        endReason: SessionEndReason.AGENT_EXITED,
+      };
+      let reads = 0;
+      let watchedEnd = false;
+      const fixture = createRouterTransport((router) =>
+        router.service(SessionService, {
+          async getSession() {
+            reads++;
+            return { session: watchedEnd ? ended : running };
+          },
+          async setSessionMode() {
+            await reply.promise;
+            return { session: { ...changed, permissionMode: nextPermission } };
+          },
+          async setSessionConfigOption() {
+            await reply.promise;
+            return { session: changed };
+          },
+          async *watchSession(_request, { signal }) {
+            yield create(WatchSessionResponseSchema, {
+              event: { case: "caughtUp", value: {} },
+            });
+            await watchUpdate.promise;
+            if (signal.aborted) return;
+            watchedEnd = true;
+            yield create(WatchSessionResponseSchema, {
+              event: { case: "session", value: ended },
+            });
+            if (!signal.aborted) {
+              await new Promise<void>((resolve) =>
+                signal.addEventListener("abort", () => resolve(), {
+                  once: true,
+                }),
+              );
+            }
+          },
+        }),
+      );
+      const queryClient = testQueryClient();
+      const fixtureMethods = [
+        "GetSession",
+        "SetSessionMode",
+        "SetSessionConfigOption",
+      ];
+      const transport: Transport = {
+        unary(method, ...args) {
+          return fixtureMethods.includes(method.name)
+            ? fixture.unary(method, ...args)
+            : base.unary(method, ...args);
+        },
+        stream(method, ...args) {
+          return method.name === "WatchSession"
+            ? fixture.stream(method, ...args)
+            : base.stream(method, ...args);
+        },
+      };
+      const key = createConnectQueryKey({
+        schema: SessionService.method.getSession,
+        input: target,
+        transport,
+        cardinality: "finite",
+      });
+      const cached = () =>
+        queryClient.getQueryData<GetSessionResponse>(key)?.session;
+      const settled = () =>
+        waitFor(() =>
+          expect(queryClient.getQueryState(key)?.fetchStatus).toBe("idle"),
+        );
+
+      try {
+        renderConsole(
+          `/orgs/${target.organizationId}/sessions/${target.sessionId}`,
+          {
+            transport,
+            queryClient,
+          },
+        );
+        await click(
+          await screen.findByRole("button", { name: "Mode and model" }),
+        );
+        const dialog = await screen.findByRole("dialog", {
+          name: "Mode and model",
+        });
+        await settled();
+        const readsBeforeReply = reads;
+        if (kind === "mode") {
+          await choose(
+            within(dialog).getByRole("combobox", { name: "Permissions" }),
+            nextPermission === PermissionMode.ASK
+              ? "Ask before tools run"
+              : "Auto-approve",
+          );
+        } else {
+          await choose(
+            within(dialog).getByRole("combobox", { name: "Model" }),
+            "Opus",
+          );
+        }
+        if (intervening) {
+          await act(async () => watchUpdate.resolve());
+          await screen.findByRole("region", { name: "Session ended" });
+        }
+        await act(async () => reply.resolve());
+        if (intervening) {
+          // The older reply keeps the ended snapshot and asks for a lookup.
+          await waitFor(() => expect(reads).toBe(readsBeforeReply + 1));
+          await settled();
+          await settle();
+          expect(cached()?.state).toBe(SessionState.ENDED);
+          expect(cached()?.label).toBe(running!.label);
+          expect(
+            screen.getByRole("region", { name: "Session ended" }),
+          ).toBeTruthy();
+          expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+        } else {
+          // Nothing wrote to the cache meanwhile: the reply applies at once.
+          await waitFor(() =>
+            expect(cached()?.label).toBe("Changed by the reply"),
+          );
+          expect(cached()?.state).toBe(running!.state);
+          expect(reads).toBe(readsBeforeReply);
+        }
+      } finally {
+        reply.resolve();
+        watchUpdate.resolve();
+      }
+    },
+  );
+
   test("shows the device-offline banner", async () => {
     renderConsole(`/orgs/${ACME}/sessions/${MOCK_IDS.disconnectedSession}`);
     expect(

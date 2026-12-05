@@ -124,12 +124,20 @@ export function useSessionTranscript(
     const { session } = await action();
     if (!session) return;
 
-    if (
+    const unchanged = () =>
       cache.find(filters) === query &&
-      updateCount === query?.state.dataUpdateCount
-    ) {
-      updateSession(session);
-      return;
+      updateCount === query?.state.dataUpdateCount;
+    if (unchanged()) {
+      // A lookup in flight, such as the one the caughtUp case starts, began
+      // before this reply and can resolve with an older state. Cancel it
+      // first, as the stream's session case does, so it cannot overwrite the
+      // reply later. Cancelling yields, so a newer write can land meanwhile:
+      // check the query again before applying the reply.
+      await queryClient.cancelQueries(filters);
+      if (unchanged()) {
+        updateSession(session);
+        return;
+      }
     }
     // The action reply has no server revision. Keep the current snapshot and
     // start a fresh lookup, which a later WatchSession update can supersede.

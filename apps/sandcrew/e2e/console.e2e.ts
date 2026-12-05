@@ -94,6 +94,7 @@ async function setChatActionFixture(
   browser: WebFixtures["browser"],
   fixture:
     | "hold-resume"
+    | "hold-option-reply"
     | "hold-permission-denied"
     | "permission-expired"
     | "permission-without-session",
@@ -2103,6 +2104,40 @@ describe("chat view", () => {
     await expect(banner).toHaveCount(0);
     await app.screenshot("running-chat-after-stale-resume-reply");
   });
+
+  for (const { control, name } of [
+    { control: "Model", name: "model option" },
+    { control: "Permissions", name: "permission mode" },
+  ]) {
+    test(`keeps the ended session after a late ${name} reply`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await signInAndOpen(
+        { app, screen },
+        `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`,
+      );
+      await setChatActionFixture(browser, "hold-option-reply");
+      await screen.getByRole("button", "Mode and model").tap();
+      const options = screen.getByRole("dialog", "Mode and model");
+      await options.getByRole("combobox", control).tap();
+      // The reply to this change still shows the running session. The mock
+      // ends the session first and holds the reply.
+      await screen
+        .getByRole("option", control === "Model" ? "Opus" : "Auto-approve")
+        .tap();
+
+      const ended = screen.getByRole("region", "Session ended");
+      await expect(ended).toBeVisible();
+      await releaseChatAction(browser);
+      await expect(ended).toBeVisible();
+      await expect(screen.getByRole("textbox", "Message")).toHaveCount(0);
+      await app.screenshot(
+        `ended-chat-after-late-${name.replace(" ", "-")}-reply`,
+      );
+    });
+  }
 
   test("retries a paused send after its response is lost", async ({
     app,
