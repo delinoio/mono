@@ -1966,6 +1966,127 @@ func TestStopDuringStartupRPC(t *testing.T) {
 	}
 }
 
+// TestStopDuringStartOptionChange stops the bridge while the adapter holds
+// the reply to a start configuration call. The canceled call is no rejection
+// by the agent: the bridge takes the normal stop path with no OPTION_REJECTED
+// and no IDLE.
+func TestStopDuringStartOptionChange(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		method string
+		setup  func(h *harness, start *sandcrewv1.BridgeStartConfig)
+		want   []string
+	}{
+		{
+			name:   "vendor mode of the permission mode",
+			method: acp.MethodSessionSetMode,
+			// AUTO_APPROVE switches the fake from "default" to the vendor
+			// auto-approve mode with session/set_mode.
+			setup: func(*harness, *sandcrewv1.BridgeStartConfig) {},
+			want:  []string{"hello", "session_state", "agent_ready", "config_options", "agent_exited"},
+		},
+		{
+			name:   "requested mode",
+			method: acp.MethodSessionSetMode,
+			setup: func(_ *harness, start *sandcrewv1.BridgeStartConfig) {
+				// ASK keeps the initial mode, so only the requested mode switches.
+				start.PermissionMode = sandcrewv1.PermissionMode_PERMISSION_MODE_ASK
+				start.ModeId = "plan"
+			},
+			want: []string{"hello", "session_state", "agent_ready", "config_options", "mode_changed", "agent_exited"},
+		},
+		{
+			name:   "requested mode through the mode option",
+			method: acp.MethodSessionSetConfig,
+			setup: func(h *harness, start *sandcrewv1.BridgeStartConfig) {
+				h.agent.withoutModes = true
+				h.agent.modeOption = "quiet"
+				start.PermissionMode = sandcrewv1.PermissionMode_PERMISSION_MODE_ASK
+				start.ModeId = "quick"
+			},
+			want: []string{"hello", "session_state", "agent_ready", "config_options", "mode_changed", "agent_exited"},
+		},
+		{
+			name:   "configuration option",
+			method: acp.MethodSessionSetConfig,
+			setup: func(_ *harness, start *sandcrewv1.BridgeStartConfig) {
+				start.PermissionMode = sandcrewv1.PermissionMode_PERMISSION_MODE_ASK
+				start.ConfigOptions = []*sandcrewv1.ConfigOptionSelection{{ConfigOptionId: "model", ValueId: "opus"}}
+			},
+			want: []string{"hello", "session_state", "agent_ready", "config_options", "mode_changed", "agent_exited"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newHarness(t, func(h *harness, start *sandcrewv1.BridgeStartConfig) { tt.setup(h, start) })
+			h.agent.holdMethod = tt.method
+			h.agent.methodHeld = make(chan struct{})
+			h.agent.killDelay = 10 * time.Millisecond
+			h.run()
+			select {
+			case <-h.agent.methodHeld:
+			case <-time.After(5 * time.Second):
+				t.Fatalf("the agent did not receive %s", tt.method)
+			}
+			if code := h.stop(); code != ExitAgentExited {
+				t.Fatalf("exit code %d, want %d", code, ExitAgentExited)
+			}
+			select {
+			case <-h.agent.exited:
+			default:
+				t.Fatal("Run returned before the agent process ended")
+			}
+			events := h.events()
+			if got := kinds(events); !slices.Equal(got, tt.want) {
+				t.Fatalf("events %v, want %v", got, tt.want)
+			}
+			if signal := events[len(events)-1].GetAgentExited().GetSignal(); signal != "killed" {
+				t.Fatalf("agent_exited signal %q, want killed", signal)
+			}
+			h.checkLog()
+		})
+	}
+}
+
+// TestCanceledByStop checks which option change errors count as a bridge
+// stop: only a cancellation while the Run context is canceled.
+func TestCanceledByStop(t *testing.T) {
+	t.Parallel()
+
+	live, liveCancel := context.WithCancel(context.Background())
+	// Cleanup runs after the parallel subtests; a defer would cancel live first.
+	t.Cleanup(liveCancel)
+	stopped, stop := context.WithCancel(context.Background())
+	stop()
+	adapterError := errors.New("adapter rejected")
+	tests := []struct {
+		name string
+		ctx  context.Context
+		err  error
+		want bool
+	}{
+		{"cancellation by a stop", stopped, fmt.Errorf("call: %w", context.Canceled), true},
+		{"cancellation without a stop", live, context.Canceled, false},
+		{"call deadline", live, context.DeadlineExceeded, false},
+		{"call deadline during a stop", stopped, context.DeadlineExceeded, false},
+		{"adapter rejection during a stop", stopped, adapterError, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			b := &Bridge{ctx: tt.ctx}
+			if got := b.canceledByStop(tt.err); got != tt.want {
+				t.Fatalf("canceledByStop(%v) = %v, want %v", tt.err, got, tt.want)
+			}
+		})
+	}
+}
+
 // exitCallbackBarrier holds the unsupported-method callback until after EOF.
 type exitCallbackBarrier struct {
 	agent.Handler

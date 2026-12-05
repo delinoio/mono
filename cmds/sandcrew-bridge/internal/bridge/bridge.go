@@ -132,6 +132,10 @@ type Config struct {
 	// NewID returns a new UUID v7 for permission requests. Defaults to
 	// uuidv7.NewString.
 	NewID func() string
+	// StopTimer starts the timer that bounds the wait for the adapter exit
+	// after a stop request. Defaults to time.After. Tests replace it to run
+	// the wait on virtual time.
+	StopTimer func(d time.Duration) <-chan time.Time
 	// OpenEventLog opens the event log file for appending. Defaults to the
 	// eventlog default (tests inject failures).
 	OpenEventLog func(path string) (eventlog.File, error)
@@ -188,6 +192,9 @@ func (c *Config) defaults() error {
 	}
 	if c.Now == nil {
 		c.Now = time.Now
+	}
+	if c.StopTimer == nil {
+		c.StopTimer = time.After
 	}
 	if c.NewID == nil {
 		c.NewID = func() string {
@@ -246,6 +253,11 @@ type Bridge struct {
 	// stopOnce makes the Stop call to the adapter happen exactly once across
 	// the fatal path, the start path and the shutdown path.
 	stopOnce sync.Once
+	// stopWaitOnce and stopWaited memoize the first stop-and-wait of the
+	// run, so the stop budget (stopTimeout) is spent once: a later
+	// stopAndWait reuses the result instead of waiting again.
+	stopWaitOnce sync.Once
+	stopWaited   bool
 
 	// credMu guards the credential watch that watchCredential started, so
 	// the exit path can stop it and run a final check.
@@ -433,8 +445,8 @@ func (b *Bridge) startAgent(ctx context.Context, startErr error) (ExitCode, bool
 	fatal := b.failed()
 	b.agentMu.Unlock()
 	if fatal {
-		b.stopAdapter(a)
-		b.waitAgentDone(a)
+		// The deferred stopAndWait of run reuses this wait.
+		b.stopAndWait()
 		return ExitEventLogFailed, false
 	}
 	startCtx, cancel := context.WithTimeout(ctx, startTimeout)
@@ -484,12 +496,21 @@ func (b *Bridge) startAgent(ctx context.Context, startErr error) (ExitCode, bool
 
 	// Apply the start configuration: the permission mode first, then the
 	// requested agent mode and the configuration options.
-	b.applyPermissionMode(permissionMode, false)
+	// A bridge stop that cancels one of these calls takes the normal stop
+	// path, as a stop during initialize or session/new does: it is no
+	// rejection by the agent and no IDLE follows it.
+	if b.applyPermissionMode(permissionMode, false) {
+		return b.stopAndReportExit(), false
+	}
 	if modeID := b.start.GetModeId(); modeID != "" {
-		b.applyModeID(modeID)
+		if b.applyModeID(modeID) {
+			return b.stopAndReportExit(), false
+		}
 	}
 	for _, option := range b.start.GetConfigOptions() {
-		b.applyConfigOption(option.GetConfigOptionId(), option.GetValueId())
+		if b.applyConfigOption(option.GetConfigOptionId(), option.GetValueId()) {
+			return b.stopAndReportExit(), false
+		}
 	}
 	if launch.CredentialFile != "" {
 		b.watchCredential(ctx, credWatcher, credWatchErr)
@@ -624,12 +645,13 @@ func (b *Bridge) stopAgent() {
 }
 
 // waitAgentDone waits until a's process ended, at most stopTimeout. It
-// reports whether the agent ended.
+// reports whether the agent ended. Callers go through stopAndWait, which
+// runs it once.
 func (b *Bridge) waitAgentDone(a agent.Agent) bool {
 	select {
 	case <-a.Done():
 		return true
-	case <-time.After(stopTimeout):
+	case <-b.cfg.StopTimer(stopTimeout):
 		b.logger.Warn("the agent did not stop in time")
 		return false
 	}
@@ -637,13 +659,22 @@ func (b *Bridge) waitAgentDone(a agent.Agent) bool {
 
 // stopAndWait stops the agent and waits until its process ended, at most
 // stopTimeout. It reports whether the stopped agent's exit is available.
+//
+// The wait runs once per Run: the explicit stop of the loop or the start
+// path and the deferred cleanup of run share one stopTimeout budget, so a
+// hung adapter costs 15 seconds, not 30. Later calls return the first
+// result, also a timeout, without a new wait. A call before the adapter is
+// published does nothing and does not use up the budget.
 func (b *Bridge) stopAndWait() bool {
 	a := b.currentAgent()
 	if a == nil {
 		return false
 	}
-	b.stopAdapter(a)
-	return b.waitAgentDone(a)
+	b.stopWaitOnce.Do(func() {
+		b.stopAdapter(a)
+		b.stopWaited = b.waitAgentDone(a)
+	})
+	return b.stopWaited
 }
 
 // emit appends event to the log and stdout. It returns false and stops the
@@ -1068,10 +1099,13 @@ func (b *Bridge) setAgentMode(id string, emitMode bool) error {
 	}
 }
 
-func (b *Bridge) applyModeID(id string) {
+// applyModeID switches the agent mode. It reports true when a bridge stop
+// canceled the call, which is no rejection by the agent.
+func (b *Bridge) applyModeID(id string) (stopped bool) {
 	if err := b.setAgentMode(id, true); err != nil {
-		b.optionChangeError(err, fmt.Sprintf("the agent rejected mode %q: %s", id, rpcSummary(err)))
+		return b.optionChangeError(err, fmt.Sprintf("the agent rejected mode %q: %s", id, rpcSummary(err)))
 	}
+	return false
 }
 
 // applyPermissionMode switches between AUTO_APPROVE and ASK: it switches
@@ -1084,7 +1118,10 @@ func (b *Bridge) applyModeID(id string) {
 // start (keepOnReject false) there is no previous mode; the agent then
 // stays in its initial mode, and the bridge answers the requests that the
 // agent sends according to the requested mode.
-func (b *Bridge) applyPermissionMode(mode sandcrewv1.PermissionMode, keepOnReject bool) {
+//
+// It reports true, before it changes or publishes the permission mode, when a
+// bridge stop canceled the vendor mode call.
+func (b *Bridge) applyPermissionMode(mode sandcrewv1.PermissionMode, keepOnReject bool) (stopped bool) {
 	target := b.spec.AskModeID
 	if mode == sandcrewv1.PermissionMode_PERMISSION_MODE_AUTO_APPROVE {
 		target = b.spec.AutoApproveModeID
@@ -1102,9 +1139,11 @@ func (b *Bridge) applyPermissionMode(mode sandcrewv1.PermissionMode, keepOnRejec
 	}
 	if switchMode {
 		if err := b.setAgentMode(target, false); err != nil {
-			b.optionChangeError(err, fmt.Sprintf("the agent rejected mode %q: %s", target, rpcSummary(err)))
+			if b.optionChangeError(err, fmt.Sprintf("the agent rejected mode %q: %s", target, rpcSummary(err))) {
+				return true
+			}
 			if keepOnReject {
-				return
+				return false
 			}
 		}
 	}
@@ -1124,9 +1163,12 @@ func (b *Bridge) applyPermissionMode(mode sandcrewv1.PermissionMode, keepOnRejec
 		}
 	}
 	b.emitModeChangedLocked()
+	return false
 }
 
-func (b *Bridge) applyConfigOption(configID, valueID string) {
+// applyConfigOption sets a configuration option. It reports true when a
+// bridge stop canceled the call, which is no rejection by the agent.
+func (b *Bridge) applyConfigOption(configID, valueID string) (stopped bool) {
 	b.mu.Lock()
 	var value any = valueID
 	for _, option := range b.configOptions {
@@ -1138,8 +1180,9 @@ func (b *Bridge) applyConfigOption(configID, valueID string) {
 	ctx, cancel := context.WithTimeout(b.ctx, callTimeout)
 	defer cancel()
 	if err := b.setConfigOption(ctx, configID, value, true); err != nil {
-		b.optionChangeError(err, fmt.Sprintf("the agent rejected value %q of option %q: %s", valueID, configID, rpcSummary(err)))
+		return b.optionChangeError(err, fmt.Sprintf("the agent rejected value %q of option %q: %s", valueID, configID, rpcSummary(err)))
 	}
+	return false
 }
 
 // configValue returns the ACP value of a configuration choice: a JSON boolean
@@ -1205,13 +1248,28 @@ func (b *Bridge) projectConfigModeLocked() bool {
 	return b.currentModeID != previous
 }
 
-func (b *Bridge) optionChangeError(err error, rejection string) {
+// optionChangeError reports a failed option change. It reports true, and
+// writes no event, when the bridge stop canceled the call: the cancellation
+// is the bridge's own, not a rejection by the agent. A deadline error of the
+// call (callTimeout) and every adapter error stay reported.
+func (b *Bridge) optionChangeError(err error, rejection string) (stopped bool) {
+	if b.canceledByStop(err) {
+		b.logger.Info("option change canceled by the stop", "error", err)
+		return true
+	}
 	if errors.Is(err, agent.ErrMalformedConfigOptionsReply) {
 		b.ProtocolError(err)
-		return
+		return false
 	}
 	b.logger.Warn("option rejected", "error_kind", "OPTION_REJECTED", "error", rejection)
 	b.emitError(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_OPTION_REJECTED, rejection)
+	return false
+}
+
+// canceledByStop reports whether err is the cancellation of a call that a
+// bridge stop (the cancellation of the Run context) caused.
+func (b *Bridge) canceledByStop(err error) bool {
+	return errors.Is(err, context.Canceled) && b.ctx.Err() == context.Canceled
 }
 
 // watchCredential runs watcher, which was created with err before the
