@@ -2266,6 +2266,100 @@ async function expectNarrowLayout(
   expect(m.navListLinksReachable, `${where}: section links`).toBe(true);
 }
 
+// Measures the organization list at the current viewport once its seeded row
+// is visible. The heading renders before the list resolves, so waiting only for
+// it would sample the width of the loading state.
+async function expectOrganizationListFits(
+  browser: LayoutBrowser,
+  screen: Screen,
+): Promise<void> {
+  await expect(
+    screen.getByRole("heading", "Organizations", { level: 1 }),
+  ).toBeVisible();
+  await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
+  const m = await measureLayout(browser);
+  expect(
+    m.scrollWidth,
+    "organization list: document scrolls sideways",
+  ).toBeLessThanOrEqual(m.clientWidth);
+}
+
+// What a wheel scroll over the section list did: the list moved, the Settings
+// link (the last one, clipped before the scroll) now fits inside the list, and
+// the document itself neither moved nor scrolls sideways.
+interface SectionListScroll {
+  listMoved: boolean;
+  settingsFits: boolean;
+  documentMoved: boolean;
+  documentScrollsSideways: boolean;
+}
+
+function sectionListScrolled(scroll: SectionListScroll): boolean {
+  return (
+    scroll.listMoved &&
+    scroll.settingsFits &&
+    !scroll.documentMoved &&
+    !scroll.documentScrollsSideways
+  );
+}
+
+// Wheels over the section list at the current viewport and reports the result
+// once the list reached Settings, or after `timeoutMs` when it never does.
+async function wheelSectionListToSettings(
+  browser: Browser,
+  settingsPath: string,
+  timeoutMs: number,
+): Promise<{
+  clippedBefore: boolean;
+  scroll: SectionListScroll;
+}> {
+  const measure = () =>
+    browser.evaluate((path) => {
+      const list = document.querySelector(".sidenav ul");
+      const settings = list?.querySelector(`a[href="${path}"]`);
+      if (!list || !settings) return null;
+
+      const doc = document.documentElement;
+      const listBox = list.getBoundingClientRect();
+      const settingsBox = settings.getBoundingClientRect();
+      const left = listBox.left + list.clientLeft;
+      const right = left + list.clientWidth;
+      return {
+        pointerX: left + list.clientWidth / 2,
+        pointerY: listBox.top + list.clientTop + list.clientHeight / 2,
+        listScrollWidth: list.scrollWidth,
+        scrollLeft: list.scrollLeft,
+        documentX: window.scrollX,
+        documentScrollsSideways: doc.scrollWidth > doc.clientWidth,
+        settingsClippedOnRight: settingsBox.right > right + 0.5,
+        settingsFits:
+          settingsBox.left >= left - 0.5 && settingsBox.right <= right + 0.5,
+      };
+    }, settingsPath);
+
+  const before = await measure();
+  if (!before)
+    throw new Error("The section list must contain the Settings link");
+  await browser.mouse.move(before.pointerX, before.pointerY);
+  await browser.mouse.wheel(before.listScrollWidth, 0);
+
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const after = await measure();
+    if (!after) throw new Error("The section list lost the Settings link");
+    const scroll: SectionListScroll = {
+      listMoved: after.scrollLeft > before.scrollLeft,
+      settingsFits: after.settingsFits,
+      documentMoved: after.documentX !== before.documentX,
+      documentScrollsSideways: after.documentScrollsSideways,
+    };
+    if (sectionListScrolled(scroll) || Date.now() >= deadline) {
+      return { clippedBefore: before.settingsClippedOnRight, scroll };
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
 describe("narrow screens", () => {
   test("fits every organization page of an owner in 320 to 760 px", async ({
     app,
@@ -2506,76 +2600,82 @@ describe("narrow screens", () => {
     });
   }
 
-  test("scrolls the section list inside itself at 390 px", async ({
+  for (const width of [390, 320]) {
+    test(`scrolls the section list inside itself at ${width} px`, async ({
+      app,
+      screen,
+      browser,
+    }) => {
+      await app.open("/");
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      await browser.setViewport({ width, height: 844 });
+      await app.open(`/orgs/${ACME}/members`);
+      await expect(
+        screen.getByRole("heading", "Members", { level: 1 }),
+      ).toBeVisible();
+
+      const m = await measureLayout(browser);
+      expect(m.navListScrollWidth).toBeGreaterThan(m.navListClientWidth);
+      expect(m.navListClientWidth).toBeLessThanOrEqual(m.clientWidth);
+
+      const settingsPath = `/orgs/${ACME}/settings`;
+      const result = await wheelSectionListToSettings(
+        browser,
+        settingsPath,
+        5_000,
+      );
+      expect(result.clippedBefore, "Settings starts clipped").toBe(true);
+      expect(result.scroll).toEqual({
+        listMoved: true,
+        settingsFits: true,
+        documentMoved: false,
+        documentScrollsSideways: false,
+      });
+
+      await screen
+        .getByRole("navigation", "Organization")
+        .getByRole("link", "Settings")
+        .tap();
+      await expect(browser).toHaveURL(settingsPath);
+      await expect(
+        screen.getByRole("heading", "Settings", { level: 1 }),
+      ).toBeVisible();
+    });
+  }
+
+  test("fails the section list scroll check when the list cannot scroll at 320 px", async ({
     app,
     screen,
     browser,
   }) => {
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();
-    await browser.setViewport({ width: 390, height: 844 });
+    await browser.setViewport({ width: 320, height: 844 });
     await app.open(`/orgs/${ACME}/members`);
     await expect(
       screen.getByRole("heading", "Members", { level: 1 }),
     ).toBeVisible();
 
-    const m = await measureLayout(browser);
-    expect(m.navListScrollWidth).toBeGreaterThan(m.navListClientWidth);
-    expect(m.navListClientWidth).toBeLessThanOrEqual(m.clientWidth);
+    // Control: a list that clips its overflow instead of scrolling it keeps
+    // every link inside `scrollWidth`, so only a real wheel scroll can tell
+    // the two apart. Remove this style from the page, not from the app.
+    await browser.evaluate(() => {
+      const style = document.createElement("style");
+      style.dataset.control = "section-list-no-scroll";
+      style.textContent = ".sidenav ul { overflow: hidden !important; }";
+      document.head.append(style);
+      return true;
+    });
 
-    const settingsPath = `/orgs/${ACME}/settings`;
-    const measureSectionScroll = () =>
-      browser.evaluate((path) => {
-        const list = document.querySelector(".sidenav ul");
-        const settings = list?.querySelector(`a[href="${path}"]`);
-        if (!list || !settings) return null;
-
-        const listBox = list.getBoundingClientRect();
-        const settingsBox = settings.getBoundingClientRect();
-        const left = listBox.left + list.clientLeft;
-        const right = left + list.clientWidth;
-        return {
-          pointerX: left + list.clientWidth / 2,
-          pointerY: listBox.top + list.clientTop + list.clientHeight / 2,
-          scrollLeft: list.scrollLeft,
-          documentX: window.scrollX,
-          settingsClippedOnRight: settingsBox.right > right + 0.5,
-          settingsFits:
-            settingsBox.left >= left - 0.5 && settingsBox.right <= right + 0.5,
-        };
-      }, settingsPath);
-
-    const before = await measureSectionScroll();
-    if (!before)
-      throw new Error("The section list must contain the Settings link");
-    expect(before.settingsClippedOnRight).toBe(true);
-    await browser.mouse.move(before.pointerX, before.pointerY);
-    await browser.mouse.wheel(m.navListScrollWidth, 0);
-
-    await expect
-      .poll(async () => {
-        const after = await measureSectionScroll();
-        if (!after) return null;
-        return {
-          listMoved: after.scrollLeft > before.scrollLeft,
-          settingsFits: after.settingsFits,
-          documentX: after.documentX,
-        };
-      })
-      .toEqual({
-        listMoved: true,
-        settingsFits: true,
-        documentX: before.documentX,
-      });
-
-    await screen
-      .getByRole("navigation", "Organization")
-      .getByRole("link", "Settings")
-      .tap();
-    await expect(browser).toHaveURL(settingsPath);
-    await expect(
-      screen.getByRole("heading", "Settings", { level: 1 }),
-    ).toBeVisible();
+    const result = await wheelSectionListToSettings(
+      browser,
+      `/orgs/${ACME}/settings`,
+      1_000,
+    );
+    expect(result.clippedBefore, "Settings starts clipped").toBe(true);
+    expect(sectionListScrolled(result.scroll)).toBe(false);
+    expect(result.scroll.listMoved).toBe(false);
+    expect(result.scroll.settingsFits).toBe(false);
   });
 
   test("keeps the side column and the vertical list from 761 px", async ({
@@ -2608,11 +2708,59 @@ describe("narrow screens", () => {
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();
     await browser.setViewport({ width: 320, height: 640 });
-    await expect(
-      screen.getByRole("heading", "Organizations", { level: 1 }),
-    ).toBeVisible();
-    const m = await measureLayout(browser);
-    expect(m.scrollWidth).toBeLessThanOrEqual(m.clientWidth);
+    await expectOrganizationListFits(browser, screen);
+  });
+
+  test("waits for the initial ListOrganizations row before measuring at 320 px", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await browser.setViewport({ width: 320, height: 640 });
+    await app.open("/");
+    const key = "ownsand-e2e-hold-initial-ListOrganizations";
+    await browser.evaluate((key) => {
+      sessionStorage.setItem(key, "hold");
+      return null;
+    }, key);
+    await screen.getByRole("button", "Sign in with Delino").tap();
+
+    let releasing = false;
+    const measurement: LayoutBrowser = {
+      evaluate(fn) {
+        expect(
+          releasing,
+          "layout measured while ListOrganizations was held",
+        ).toBe(true);
+        return browser.evaluate(fn);
+      },
+    };
+    await Promise.all([
+      expectOrganizationListFits(measurement, screen),
+      (async () => {
+        try {
+          await expect(
+            screen.getByRole("heading", "Organizations", { level: 1 }),
+          ).toBeVisible();
+          await expect
+            .poll(() =>
+              browser.evaluate((key) => sessionStorage.getItem(key), key),
+            )
+            .toBe("held");
+          // The heading is up, but the seeded row is not: this is the state
+          // in which a measurement that only waits for the heading is wrong.
+          await expect(
+            screen.getByRole("link", "Acme Robotics Owner"),
+          ).toBeHidden();
+        } finally {
+          releasing = true;
+          await browser.evaluate((key) => {
+            window.dispatchEvent(new Event(`${key}-release`));
+            return null;
+          }, key);
+        }
+      })(),
+    ]);
   });
 
   test("fits the invitation page at 320 px", async ({
