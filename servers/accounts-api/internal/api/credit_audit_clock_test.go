@@ -75,9 +75,18 @@ func TestCreditMutationsTimestampAfterLockWait(t *testing.T) {
 				WHERE s.billing_account_id = $1 AND a.kind = $2`, accountID, tc.kind).Scan(&settingsTime, &auditTime); err != nil {
 				t.Fatal(err)
 			}
-			if settingsTime.Before(holderTime) || auditTime.Before(holderTime) {
-				t.Fatalf("settings time = %s, audit time = %s, want both at or after the earlier holder time %s",
+			// The holder already wrote holderTime to update_time, so a mutation that
+			// does not write update_time leaves settingsTime equal to holderTime.
+			// The test clock advances on every read: a sample taken after the lock
+			// wait is strictly later, and the settings row and the audit event
+			// share that one sample.
+			if !settingsTime.After(holderTime) || !auditTime.After(holderTime) {
+				t.Fatalf("settings time = %s, audit time = %s, want both strictly after the earlier holder time %s",
 					settingsTime.UTC(), auditTime.UTC(), holderTime.UTC())
+			}
+			if !settingsTime.Equal(auditTime) {
+				t.Fatalf("settings time = %s, audit time = %s, want the same post-lock clock sample",
+					settingsTime.UTC(), auditTime.UTC())
 			}
 		})
 	}
