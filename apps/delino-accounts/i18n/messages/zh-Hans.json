@@ -48,6 +48,7 @@
   "validation.amountMin": "请输入不低于 {amount} 的金额。",
   "validation.amountMax": "请输入不超过 {amount} 的金额。",
   "validation.monthlyCapBelowAmount": "请输入不低于充值金额（{amount}）的金额。",
+  "amount.inputSyntax": "输入金额时，小数点使用句点，千位分隔符使用逗号，金额须为整美分，例如 {example}。应用中显示的金额遵循所选语言的格式，因此看起来可能不同。",
   "role.unknown": "未知",
   "role.owner": "所有者",
   "role.admin": "管理员",

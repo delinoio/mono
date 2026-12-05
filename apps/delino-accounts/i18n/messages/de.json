@@ -48,6 +48,7 @@
   "validation.amountMin": "Gib mindestens {amount} ein.",
   "validation.amountMax": "Gib höchstens {amount} ein.",
   "validation.monthlyCapBelowAmount": "Gib mindestens den Aufladebetrag ({amount}) ein.",
+  "amount.inputSyntax": "Gib den Betrag mit einem Punkt als Dezimaltrennzeichen, Kommas für Tausender und nur in ganzen Cent ein, zum Beispiel {example}. Angezeigte Beträge folgen dem Format deiner Sprache und können anders aussehen.",
   "role.unknown": "Unbekannt",
   "role.owner": "Inhaber",
   "role.admin": "Administrator",

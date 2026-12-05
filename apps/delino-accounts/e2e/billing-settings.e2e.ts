@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { type Browser, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
-import { formatUsd } from "../src/money.ts";
+import { formatUsdInputSyntax } from "../src/money.ts";
 
 describe("subscription credit", () => {
   for (const [scenario, path] of [
@@ -362,7 +362,7 @@ describe("billing settings language changes", () => {
         form: screen.getByRole("form", "Recarga automática"),
         label: "Importe de la recarga (USD)",
         value: "1",
-        message: `Introduce un importe de al menos ${formatUsd(25_000_000n, "es")}.`,
+        message: `Introduce un importe de al menos ${formatUsdInputSyntax(25_000_000n)}.`,
       },
       {
         form: screen.getByRole("form", "Alerta de saldo bajo"),

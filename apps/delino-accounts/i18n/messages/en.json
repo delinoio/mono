@@ -50,6 +50,7 @@
   "validation.amountMin": "Enter at least {amount}.",
   "validation.amountMax": "Enter at most {amount}.",
   "validation.monthlyCapBelowAmount": "Enter at least the top-up amount ({amount}).",
+  "amount.inputSyntax": "Type an amount with a period as the decimal separator, commas for thousands and whole cents only, for example {example}. Amounts shown in this app follow your language's format and can look different.",
   "role.unknown": "Unknown",
   "role.owner": "Owner",
   "role.admin": "Admin",

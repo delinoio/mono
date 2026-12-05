@@ -48,6 +48,7 @@
   "validation.amountMin": "{amount} 以上の金額を入力してください。",
   "validation.amountMax": "{amount} 以下の金額を入力してください。",
   "validation.monthlyCapBelowAmount": "チャージ額（{amount}）以上の金額を入力してください。",
+  "amount.inputSyntax": "金額は、小数点にピリオド、桁区切りにカンマを使い、1セント単位で入力してください。例: {example}。アプリ内に表示される金額は言語ごとの形式のため、異なって見える場合があります。",
   "role.unknown": "不明",
   "role.owner": "オーナー",
   "role.admin": "管理者",

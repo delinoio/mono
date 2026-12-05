@@ -48,6 +48,7 @@
   "validation.amountMin": "{amount} 이상 입력하세요.",
   "validation.amountMax": "{amount} 이하로 입력하세요.",
   "validation.monthlyCapBelowAmount": "충전 금액({amount}) 이상 입력하세요.",
+  "amount.inputSyntax": "금액은 소수점에 마침표를, 천 단위 구분에 쉼표를 사용해 센트 단위로만 입력하세요. 예: {example}. 앱에 표시되는 금액은 언어 형식을 따르므로 다르게 보일 수 있습니다.",
   "role.unknown": "알 수 없음",
   "role.owner": "소유자",
   "role.admin": "관리자",

@@ -48,6 +48,7 @@
   "validation.amountMin": "Saisissez un montant d’au moins {amount}.",
   "validation.amountMax": "Saisissez un montant de {amount} au maximum.",
   "validation.monthlyCapBelowAmount": "Saisissez un montant au moins égal à celui de la recharge ({amount}).",
+  "amount.inputSyntax": "Saisissez le montant avec un point comme séparateur décimal, des virgules pour les milliers et uniquement des cents entiers, par exemple {example}. Les montants affichés dans l’application suivent le format de votre langue et peuvent donc différer.",
   "role.unknown": "Inconnu",
   "role.owner": "Propriétaire",
   "role.admin": "Administrateur",

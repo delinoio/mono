@@ -181,6 +181,36 @@ export function formatUsd(micros: bigint, lang = englishText.lang): string {
 }
 
 /**
+ * Formats an amount in the syntax that `parseUsd` accepts, whatever the
+ * display language: a leading `$`, comma-grouped thousands, a period as the
+ * decimal separator and 2 decimals, for example `$1,000.00`. Input examples
+ * and validation messages show amounts this way so that each one can be typed
+ * back into the field. `formatUsd` shows the same amount in the language's own
+ * format (for example `1.000,00 $` in German), which `parseUsd` rejects or
+ * reads as a different value.
+ */
+export function formatUsdInputSyntax(micros: bigint): string {
+  return formatUsd(micros, "en-US");
+}
+
+/**
+ * Appends the amount input guidance to a field hint: the accepted syntax
+ * (period decimal separator, comma thousands, whole cents) with an example
+ * that the field's validator accepts. Hints show limits in the language's
+ * display format, so the guidance says that the typed syntax differs.
+ */
+export function withAmountInputGuidance(
+  hint: string | undefined,
+  exampleUsdMicros: bigint,
+  text: Text = englishText,
+): string {
+  const guidance = text.t("amount.inputSyntax", {
+    example: formatUsdInputSyntax(exampleUsdMicros),
+  });
+  return hint === undefined ? guidance : `${hint} ${guidance}`;
+}
+
+/**
  * Formats a usage cost. A nonzero cost below $0.01 (in absolute value) shows
  * with up to 6 decimals without trailing zeros (at least 2), for example
  * `$0.000123` or `$0.005` in English; every other cost shows with 2 decimals

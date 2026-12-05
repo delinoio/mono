@@ -31,6 +31,13 @@ describe("localized billing amount examples", () => {
       const invalid = "25,00";
       const message = messages["validation.amountInvalid"];
       expect(message).toContain(example);
+      // Every amount field also shows the accepted input syntax with an
+      // example that its validator accepts, next to limits that stay in the
+      // language's own display format.
+      const topUpExample = "1,000.00";
+      const capExample = "10,000.00";
+      const syntax = (typed: string) =>
+        messages["amount.inputSyntax"].replace("{example}", `$${typed}`);
       // The UI SDK copies each field error and toast into a hidden live region
       // ([data-ui-sdk-announcer]) 100 ms after it shows them, and the e2e
       // engine counts that copy as on screen. Query each message inside the
@@ -49,11 +56,15 @@ describe("localized billing amount examples", () => {
         messages["topUp.amount"],
       );
       const topUp = dialog.getByRole("button", messages["topUp.submit"]);
+      await expect(
+        dialog.getByText(syntax(topUpExample), { exact: false }),
+      ).toBeVisible();
+      await app.screenshot("manual-top-up-hint");
       await manualAmount.fill(invalid);
       await topUp.click();
       await expect(manualError).toBeVisible();
       await app.screenshot("manual-top-up-invalid");
-      await manualAmount.fill(example);
+      await manualAmount.fill(topUpExample);
       await topUp.click();
       await expect(dialog).toBeHidden();
       await waitForDialogExit(browser);
@@ -72,18 +83,25 @@ describe("localized billing amount examples", () => {
         messages["common.save"],
       );
       const automaticError = automatic.getByText(message, { exact: true });
+      await expect(
+        automatic.getByText(syntax(capExample), { exact: false }),
+      ).toBeVisible();
       await automatic.getByRole("switch", messages["autoTopUp.title"]).click();
+      await expect(
+        automatic.getByText(syntax(topUpExample), { exact: false }).first(),
+      ).toBeVisible();
+      await app.screenshot("automatic-top-up-hints");
       await automatic
         .getByRole("textbox", messages["autoTopUp.threshold"])
-        .fill("10.00");
+        .fill(topUpExample);
       await automatic
         .getByRole("textbox", messages["autoTopUp.monthlyCap"])
-        .fill("100.00");
+        .fill(capExample);
       await automaticAmount.fill(invalid);
       await saveAutomatic.click();
       await expect(automaticError).toBeVisible();
       await app.screenshot("automatic-top-up-invalid");
-      await automaticAmount.fill(example);
+      await automaticAmount.fill(topUpExample);
       await saveAutomatic.click();
       await expect(automaticError).toBeHidden();
       await expect(
@@ -97,11 +115,14 @@ describe("localized billing amount examples", () => {
       );
       const saveAlert = alert.getByRole("button", messages["common.save"]);
       const alertError = alert.getByText(message, { exact: true });
+      await expect(
+        alert.getByText(syntax(topUpExample), { exact: false }),
+      ).toBeVisible();
       await alertAmount.fill(invalid);
       await saveAlert.click();
       await expect(alertError).toBeVisible();
       await app.screenshot("low-balance-alert-invalid");
-      await alertAmount.fill(example);
+      await alertAmount.fill(topUpExample);
       await saveAlert.click();
       await expect(alertError).toBeHidden();
       await expect(

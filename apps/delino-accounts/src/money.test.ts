@@ -4,10 +4,12 @@ import {
   AmountError,
   formatUsageCost,
   formatUsd,
+  formatUsdInputSyntax,
   parseUsd,
   parseUsdCents,
   toAmountInput,
   usd,
+  withAmountInputGuidance,
 } from "./money.ts";
 
 describe("formatUsd", () => {
@@ -133,5 +135,48 @@ describe("toAmountInput", () => {
     for (const micros of [0n, 1n, 10_000n, 25_000_000n, 123_456_789n]) {
       expect(parseUsd(toAmountInput(micros))).toEqual({ ok: true, micros });
     }
+  });
+});
+
+describe("formatUsdInputSyntax", () => {
+  test.each([
+    [usd(25n), "$25.00"],
+    [usd(1_000n), "$1,000.00"],
+    [usd(10_000n), "$10,000.00"],
+    [25_500_000n, "$25.50"],
+    [0n, "$0.00"],
+  ])("writes %s micro-USD as %j in every language", (micros, text) => {
+    expect(formatUsdInputSyntax(micros)).toBe(text);
+    // The text is exactly what the parser accepts, and it keeps the value.
+    expect(parseUsdCents(text)).toEqual({ ok: true, micros });
+  });
+
+  test("differs from the localized display where the languages differ", () => {
+    expect(formatUsd(usd(1_000n), "de")).not.toBe(
+      formatUsdInputSyntax(usd(1_000n)),
+    );
+    // A display amount is not the input syntax: `1.000,00` is rejected, and
+    // `1.000` reads as one dollar.
+    expect(parseUsd("1.000,00").ok).toBe(false);
+    expect(parseUsd("1.000")).toEqual({ ok: true, micros: usd(1n) });
+  });
+
+  test("keeps 25.00 and 1,000.00 exact", () => {
+    expect(parseUsdCents("25.00")).toEqual({ ok: true, micros: 25_000_000n });
+    expect(parseUsdCents("1,000.00")).toEqual({
+      ok: true,
+      micros: 1_000_000_000n,
+    });
+  });
+});
+
+describe("withAmountInputGuidance", () => {
+  test("appends the guidance with the example to a hint", () => {
+    const guidance = withAmountInputGuidance(undefined, usd(1_000n));
+    expect(guidance).toContain("period as the decimal separator");
+    expect(guidance).toContain("for example $1,000.00.");
+    expect(withAmountInputGuidance("At least $10.00.", usd(1_000n))).toBe(
+      `At least $10.00. ${guidance}`,
+    );
   });
 });
