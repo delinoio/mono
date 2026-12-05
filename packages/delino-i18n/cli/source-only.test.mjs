@@ -653,3 +653,171 @@ test("quoted, listed and multi-line definitions are checked as document routes",
     );
   }
 });
+
+// A line-based classifier for the block kinds that a removed source-only
+// section can change: paragraph, setext heading, ATX heading, thematic break
+// and HTML comment. It is a CommonMark subset that is enough for the
+// fixtures below, and it adds no Markdown parser dependency.
+function blockKinds(markdown) {
+  const kinds = [];
+  let paragraph = false;
+  for (const line of markdown.split(/\r?\n/u)) {
+    if (!line.trim()) {
+      paragraph = false;
+    } else if (/^ {0,3}<!--/u.test(line)) {
+      // An HTML comment line interrupts a paragraph and ends on its own line.
+      kinds.push("html");
+      paragraph = false;
+    } else if (paragraph && /^ {0,3}(?:=+|-+)\s*$/u.test(line)) {
+      kinds[kinds.length - 1] = "setext-heading";
+      paragraph = false;
+    } else if (
+      /^ {0,3}(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$/u.test(line)
+    ) {
+      kinds.push("thematic-break");
+      paragraph = false;
+    } else if (/^ {0,3}#{1,6}(?:\s|$)/u.test(line)) {
+      kinds.push("heading");
+      paragraph = false;
+    } else if (!paragraph) {
+      kinds.push("paragraph");
+      paragraph = true;
+    }
+  }
+  return kinds;
+}
+
+// The roles of the shared blocks in the source: each source-only section
+// counts as one HTML block, which is left out of the result.
+function sharedBlockKinds(source) {
+  return blockKinds(
+    source.replace(
+      /^<!-- i18n:source-only [a-z][a-z0-9-]* -->\r?\n[\s\S]*?^<!-- i18n:end -->(?:\r?\n|$)/gmu,
+      "<!-- section -->\n",
+    ),
+  ).filter((kind) => kind !== "html");
+}
+
+async function projectionOf(t, source, sections = ["perfine"]) {
+  const { root, registry } = await fixture(t);
+  registry.sourceOnly.sections = { "index.md": sections };
+  await writeJson(join(root, "i18n/locales.json"), registry);
+  await writeFile(join(root, "docs/en/index.md"), source);
+  const project = await loadProject(root);
+  return project.units.find((unit) => unit.originalText === source).text;
+}
+
+const SECTION =
+  "<!-- i18n:source-only perfine -->\nSecret text\n<!-- i18n:end -->";
+
+test("removing a source-only section keeps the block boundary between shared blocks", async (t) => {
+  const cases = [
+    {
+      name: "paragraph, section, thematic break",
+      source: `Shared paragraph\n${SECTION}\n---\n\nTail\n`,
+      projection: "Shared paragraph\n\n---\n\nTail\n",
+      kinds: ["paragraph", "thematic-break", "paragraph"],
+    },
+    {
+      name: "paragraph, section, blank line, thematic break",
+      source: `Shared paragraph\n${SECTION}\n\n---\n\nTail\n`,
+      projection: "Shared paragraph\n\n---\n\nTail\n",
+      kinds: ["paragraph", "thematic-break", "paragraph"],
+    },
+    {
+      name: "two paragraphs around a section",
+      source: `First paragraph\n${SECTION}\nSecond paragraph\n`,
+      projection: "First paragraph\n\nSecond paragraph\n",
+      kinds: ["paragraph", "paragraph"],
+    },
+    {
+      name: "CRLF line endings",
+      source: `First paragraph\r\n${SECTION.replaceAll("\n", "\r\n")}\r\n---\r\n`,
+      projection: "First paragraph\r\n\r\n---\r\n",
+      kinds: ["paragraph", "thematic-break"],
+    },
+    {
+      name: "consecutive sections between shared blocks",
+      source: `First paragraph\n<!-- i18n:source-only a -->\nOne\n<!-- i18n:end -->\n${SECTION}\n---\n`,
+      projection: "First paragraph\n\n---\n",
+      kinds: ["paragraph", "thematic-break"],
+      sections: ["a", "perfine"],
+    },
+  ];
+  for (const { name, source, projection, kinds, sections } of cases) {
+    const text = await projectionOf(t, source, sections);
+    assert.equal(text, projection, name);
+    assert.equal(text.includes("Secret"), false, name);
+    assert.deepEqual(sharedBlockKinds(source), kinds, `${name}: source`);
+    assert.deepEqual(blockKinds(text), kinds, `${name}: projection`);
+  }
+});
+
+test("plain removal of the section would have turned the shared blocks into a setext heading", () => {
+  assert.deepEqual(blockKinds("Shared paragraph\n---\n\nTail\n"), [
+    "setext-heading",
+    "paragraph",
+  ]);
+  assert.deepEqual(blockKinds("Shared paragraph\n\n---\n\nTail\n"), [
+    "paragraph",
+    "thematic-break",
+    "paragraph",
+  ]);
+});
+
+test("a source-only section next to a blank line or a document edge projects unchanged", async (t) => {
+  const cases = [
+    [
+      "blank line before",
+      `Shared paragraph\n\n${SECTION}\n---\n`,
+      "Shared paragraph\n\n---\n",
+    ],
+    [
+      "blank lines on both sides",
+      `Shared paragraph\n\n${SECTION}\n\n---\n`,
+      "Shared paragraph\n\n---\n",
+    ],
+    [
+      "start of the document",
+      `${SECTION}\nShared paragraph\n`,
+      "Shared paragraph\n",
+    ],
+    [
+      "start, then blank line",
+      `${SECTION}\n\nShared paragraph\n`,
+      "Shared paragraph\n",
+    ],
+    [
+      "end of the document",
+      `Shared paragraph\n${SECTION}\n`,
+      "Shared paragraph\n",
+    ],
+    [
+      "end without a trailing newline",
+      `Shared paragraph\n\n${SECTION}`,
+      "Shared paragraph\n\n",
+    ],
+    [
+      "blank line after only",
+      `Shared paragraph\n\n${SECTION}\n\nTail\n`,
+      "Shared paragraph\n\nTail\n",
+    ],
+  ];
+  for (const [name, source, projection] of cases) {
+    const text = await projectionOf(t, source);
+    assert.equal(text, projection, name);
+    assert.deepEqual(blockKinds(text), sharedBlockKinds(source), name);
+  }
+});
+
+test("the boundary does not change the fingerprint of a page without adjacent shared blocks", async (t) => {
+  // The fixture page has its section at the end of the document.
+  const { root, english } = await fixture(t);
+  const project = await loadProject(root);
+  const unit = project.units.find(
+    (candidate) => candidate.originalText === english,
+  );
+  assert.equal(unit.text, "# Home\n\nShared text.\n");
+  assert.equal(fingerprint(unit.text), fingerprint("# Home\n\nShared text.\n"));
+  assert.deepEqual((await inspect(project)).issues, []);
+});
