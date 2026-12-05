@@ -2194,6 +2194,130 @@ describe("NumberInput", () => {
     expect(draftRef.current?.isInvalid()).toBe(false);
   });
 
+  describe("typed minus sign at a nonnegative minimum with bounds validation", () => {
+    // Type each character the way a browser does: a cancelable `beforeinput`
+    // first, then the input event only when nothing canceled the insertion.
+    const typeText = async (input: HTMLInputElement, text: string) => {
+      await act(async () => {
+        input.focus();
+        input.setSelectionRange(0, input.value.length);
+      });
+      for (const char of text) {
+        await act(async () => {
+          const event = new InputEvent("beforeinput", {
+            data: char,
+            inputType: "insertText",
+            bubbles: true,
+            cancelable: true,
+          });
+          input.dispatchEvent(event);
+          if (event.defaultPrevented) return;
+          const start = input.selectionStart ?? input.value.length;
+          const end = input.selectionEnd ?? start;
+          const next =
+            input.value.slice(0, start) + char + input.value.slice(end);
+          fireEvent.input(input, { target: { value: next } });
+          input.setSelectionRange(next.length, next.length);
+        });
+      }
+    };
+
+    test("keeps a negative draft without a draft ref and reports it invalid", async () => {
+      const onDraftChange = rs.fn();
+      const onValueCommit = rs.fn();
+      render(
+        <NumberInput
+          label="Tickets"
+          min={0}
+          locale="en-US"
+          validateDraftBounds
+          onDraftChange={onDraftChange}
+          onValueCommit={onValueCommit}
+        />,
+      );
+      const input = screen.getByRole<HTMLInputElement>("textbox", {
+        name: "Tickets",
+      });
+      await typeText(input, "-1");
+      expect(input.value).toBe("-1");
+      expect(onDraftChange).toHaveBeenLastCalledWith(true);
+      await act(async () => fireEvent.keyDown(input, { key: "Enter" }));
+      expect(input.value).toBe("-1");
+      await act(async () => input.blur());
+      expect(input.value).toBe("-1");
+      expect(onDraftChange).toHaveBeenLastCalledWith(true);
+      expect(onValueCommit).not.toHaveBeenCalled();
+    });
+
+    test("still commits a valid positive draft without a draft ref", async () => {
+      const onDraftChange = rs.fn();
+      const onValueCommit = rs.fn();
+      render(
+        <NumberInput
+          label="Tickets"
+          min={0}
+          locale="en-US"
+          validateDraftBounds
+          onDraftChange={onDraftChange}
+          onValueCommit={onValueCommit}
+        />,
+      );
+      const input = screen.getByRole<HTMLInputElement>("textbox", {
+        name: "Tickets",
+      });
+      await typeText(input, "12");
+      expect(input.value).toBe("12");
+      expect(onDraftChange).toHaveBeenLastCalledWith(false);
+      await act(async () => input.blur());
+      expect(input.value).toBe("12");
+      expect(onValueCommit).toHaveBeenLastCalledWith(12, expect.anything());
+    });
+
+    test("keeps the negative draft with a draft ref as before", async () => {
+      const draftRef = createRef<NumberInputDraft>();
+      render(
+        <NumberInput
+          label="Tickets"
+          min={0}
+          locale="en-US"
+          validateDraftBounds
+          draftRef={draftRef}
+        />,
+      );
+      const input = screen.getByRole<HTMLInputElement>("textbox", {
+        name: "Tickets",
+      });
+      await typeText(input, "-1");
+      expect(input.value).toBe("-1");
+      expect(draftRef.current?.isInvalid()).toBe(true);
+      await act(async () => input.blur());
+      expect(input.value).toBe("-1");
+    });
+
+    test.each([
+      { name: "max-only validation", props: { validateDraftBounds: "max" } },
+      { name: "an ordinary input", props: {} },
+    ] as const)(
+      "drops the minus sign for $name without a draft ref",
+      async ({ props }) => {
+        render(
+          <NumberInput
+            label="Tickets"
+            min={0}
+            locale="en-US"
+            onDraftChange={rs.fn()}
+            {...props}
+          />,
+        );
+        const input = screen.getByRole<HTMLInputElement>("textbox", {
+          name: "Tickets",
+        });
+        await typeText(input, "-1");
+        expect(input.value).toBe("1");
+      },
+    );
+  });
+
   test.each([
     { text: "0", outside: 0, displayed: "0" },
     { text: "169", outside: 169, displayed: "169" },

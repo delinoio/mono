@@ -232,7 +232,10 @@ export function NumberInput({
     draftRef && (preserveBelowMin || validateDraftMin) ? min : undefined;
   const negativeDraftMin =
     integerBoundsDraftRef ||
-    (draftRef && (preserveBelowMin || validateDraftMin))
+    (draftRef && (preserveBelowMin || validateDraftMin)) ||
+    // Full draft validation reports through the callback too, so the
+    // callback-only field must keep the minus sign for it to see `-1`.
+    (onDraftChange && validateDraftMin)
       ? min
       : undefined;
   const valueBelowMin = useCallback(
