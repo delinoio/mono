@@ -543,17 +543,30 @@ func (b *Bridge) notifyInbox() (*inbox.Notifier, error) {
 func (b *Bridge) loop(ctx context.Context) ExitCode {
 	// Notifications start before the first read of the inbox, so a file
 	// that arrives between them is not missed.
-	interval := b.cfg.PollInterval
-	var notified <-chan struct{}
-	if notifier, err := b.notifyInbox(); err != nil {
-		b.logger.Warn("inbox notifications are not available; polling only", "error", err, "poll_interval", interval.String())
-	} else {
-		defer notifier.Close()
-		notified = notifier.C()
-		interval = b.cfg.FallbackPollInterval
-	}
-	ticker := time.NewTicker(interval)
+	var notifier *inbox.Notifier
+	var notified, lost <-chan struct{}
+	ticker := time.NewTicker(b.cfg.PollInterval)
 	defer ticker.Stop()
+	defer func() {
+		if notifier != nil {
+			notifier.Close()
+		}
+	}()
+	// watch starts the notifications and sets the poll interval to match:
+	// the fallback interval while notifications work, the poll interval
+	// while they do not.
+	watch := func() {
+		n, err := b.notifyInbox()
+		if err != nil {
+			notifier, notified, lost = nil, nil, nil
+			b.logger.Warn("inbox notifications are not available; polling only", "error", err, "poll_interval", b.cfg.PollInterval.String())
+			ticker.Reset(b.cfg.PollInterval)
+			return
+		}
+		notifier, notified, lost = n, n.C(), n.Lost()
+		ticker.Reset(b.cfg.FallbackPollInterval)
+	}
+	watch()
 	b.processInbox()
 	for {
 		select {
@@ -566,6 +579,22 @@ func (b *Bridge) loop(ctx context.Context) ExitCode {
 		case result := <-b.turnDone:
 			b.finishTurn(result, true)
 		case <-notified:
+			b.processInbox()
+		case <-lost:
+			// The platform dropped the watch (the inbox directory was
+			// removed or renamed), so no notification follows. Poll at the
+			// short interval until a new watch runs, and read the
+			// directory now for files that arrived before the loss.
+			b.logger.Warn("inbox notifications were lost; polling and restarting them", "poll_interval", b.cfg.PollInterval.String())
+			notifier.Close()
+			ticker.Reset(b.cfg.PollInterval)
+			notifier, notified, lost = nil, nil, nil
+			if err := b.inbox.Ensure(); err != nil {
+				b.logger.Error("inbox directory cannot be created", "error", err)
+			} else {
+				// Watch before the read, as at the start.
+				watch()
+			}
 			b.processInbox()
 		case <-ticker.C:
 			b.processInbox()
