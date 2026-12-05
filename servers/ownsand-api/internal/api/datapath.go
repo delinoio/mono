@@ -893,6 +893,12 @@ func (h DataPathHandler) waitForRelayGrant(ctx context.Context, g *grants.Grant,
 	}
 	switch outcome {
 	case grants.OutcomeAccepted:
+		// The outcome stays Accepted after the grant ends. Check the registry
+		// again, so the caller never receives a grant that relay admission
+		// rejects. The caller retries with the same authorization_id.
+		if !h.Grants.AcceptedAdmittable(g) {
+			return errUnavailable("the relay grant ended before the response was sent")
+		}
 		return nil
 	case grants.OutcomeNone:
 		// The pending grant stays until it stops being admittable: a late
