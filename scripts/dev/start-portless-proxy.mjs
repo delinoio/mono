@@ -527,14 +527,22 @@ async function checkProxyState(stateDir, guardPort, requestedPort, signal) {
     recordedPort !== null &&
     recordedPort !== requestedPort
   ) {
-    // A responding proxy at the recorded port is enough to leave the
-    // state alone. The start time also protects a temporarily silent proxy.
+    // A Portless that answers at the recorded port leaves the state alone
+    // only when this state owns it. A stale record can point at a port that
+    // an unrelated Portless now serves, and that instance must not block a
+    // free requested port. Windows has no process lookup, so an answering
+    // proxy stays unverifiable and keeps blocking. The start time also
+    // protects a temporarily silent proxy.
     const responding = await probePortless(recordedPort, signal);
+    if (signal?.aborted) return null;
+    const owned =
+      responding &&
+      (process.platform === "win32" ||
+        (await matchesRecordedProxy(readState, recordedPort, pid, signal)));
     if (signal?.aborted) return null;
     const start = readState("proxy.start");
     const live =
-      responding ||
-      (start && pid !== null && start === (await proxyStartTime(pid)));
+      owned || (start && pid !== null && start === (await proxyStartTime(pid)));
     if (signal?.aborted) return null;
     if (live) {
       log({
