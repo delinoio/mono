@@ -501,6 +501,82 @@ func TestOfferSessionLimitCountsSessionsInSetup(t *testing.T) {
 	requireEndedAnswer(t, answers, ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE)
 }
 
+// cancelActionTimeout bounds a cancel action that runs while a peer
+// construction is gated.
+const cancelActionTimeout = 10 * time.Second
+
+// requireReturnsWithin runs fn in a worker goroutine and fails t with a
+// diagnostic that names action when fn has not returned after timeout. The
+// worker is not stopped: the caller must register a cleanup that releases
+// whatever fn waits for. A panic in fn crashes the test binary, as it would on
+// the test goroutine.
+func requireReturnsWithin(t fatalReporter, action string, timeout time.Duration, fn func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		fn()
+	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+		t.Fatalf("%s did not return within %s", action, timeout)
+	}
+}
+
+// TestRequireReturnsWithinFailsFastOnWaitingAction is the waiting-close
+// control: an action that waits, as a Close that waits for the gated
+// constructor would, fails promptly with a diagnostic that names the action.
+func TestRequireReturnsWithinFailsFastOnWaitingAction(t *testing.T) {
+	t.Parallel()
+	gate := make(chan struct{})
+	released := sync.OnceFunc(func() { close(gate) })
+	t.Cleanup(released)
+	returned := make(chan struct{})
+	stub := &stubFatal{}
+	start := time.Now()
+	failed := stub.failed(func() {
+		requireReturnsWithin(stub, "cancel action shutdown", 50*time.Millisecond, func() {
+			defer close(returned)
+			<-gate
+		})
+	})
+	if !failed {
+		t.Fatal("a waiting action was not reported")
+	}
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Errorf("failure took %s, want it bound by the timeout", elapsed)
+	}
+	if want := "cancel action shutdown did not return within 50ms"; stub.msg != want {
+		t.Errorf("diagnostic %q, want %q", stub.msg, want)
+	}
+	select {
+	case <-returned:
+		t.Fatal("the action returned before its gate was released")
+	default:
+	}
+	// Releasing the gate, as the registered cleanup does, ends the worker.
+	released()
+	select {
+	case <-returned:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the worker did not end after the gate was released")
+	}
+}
+
+// TestRequireReturnsWithinPassesReturningAction proves that an action that
+// returns in time reports nothing.
+func TestRequireReturnsWithinPassesReturningAction(t *testing.T) {
+	t.Parallel()
+	ran := false
+	requireReturnsWithin(t, "returning action", time.Minute, func() { ran = true })
+	if !ran {
+		t.Fatal("the action did not run")
+	}
+}
+
 func TestOfferSessionReservationDuringConstruction(t *testing.T) {
 	t.Parallel()
 	revoke := func(dp *DataPlane, ch *fakeChannel, id string) {
@@ -579,7 +655,10 @@ func TestOfferSessionReservationDuringConstruction(t *testing.T) {
 			}
 
 			if tt.cancel != nil {
-				tt.cancel(dp, ch, id)
+				// The constructor is still gated, so a cancel action that waits
+				// for it would block this goroutine and its own timers. The
+				// registered cleanup releases the gate if the bound fails.
+				requireReturnsWithin(t, "cancel action "+tt.name, cancelActionTimeout, func() { tt.cancel(dp, ch, id) })
 			}
 			if shutdown {
 				if a := dp.Offer(context.Background(), nextChannel, next); a.GetError().GetCode() != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE || a.GetSdp() != "" {
