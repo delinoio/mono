@@ -52,6 +52,7 @@ import {
   AgentVendor,
   GitHubInstallationState,
   GuestOs,
+  InvitationState,
   OwnSandLinkState,
   RequestEndReason,
   RequestState,
@@ -9283,6 +9284,236 @@ describe("personal API keys", () => {
       );
       if (success) expect(await events.findByText(action)).toBeTruthy();
       else expect(events.queryByText(action)).toBeNull();
+    },
+  );
+});
+
+describe("member changes refresh dependent reads", () => {
+  const organizationId = MOCK_IDS.acme;
+  const membersPath = `/orgs/${organizationId}/members`;
+  const ADA = "mock-user-ada";
+  const futureExpiry = () => timestampFromMs(Date.now() + 6 * 24 * 3600 * 1000);
+  const invitationFixtures = [
+    {
+      organizationId,
+      invitationId: "0193b000-0000-7000-8000-0000000000d1",
+      secret: "sri_secret_ada",
+      secretPrefix: "sri_ada",
+      createdByUserId: ADA,
+      role: Role.MEMBER,
+      state: InvitationState.PENDING,
+      expireTime: futureExpiry(),
+    },
+    {
+      organizationId,
+      invitationId: "0193b000-0000-7000-8000-0000000000d2",
+      secret: "sri_secret_owner",
+      secretPrefix: "sri_own",
+      createdByUserId: MOCK_USER,
+      role: Role.MEMBER,
+      state: InvitationState.PENDING,
+      expireTime: futureExpiry(),
+    },
+  ];
+  const memberMock = () =>
+    createMockTransport({
+      failFirstAcmeMemberContinuation: false,
+      invitationFixtures,
+    });
+
+  // Real toasts outlive a test and would appear in later tests.
+  let success: ReturnType<typeof rs.spyOn>;
+  let failure: ReturnType<typeof rs.spyOn>;
+  beforeEach(() => {
+    success = rs.spyOn(toast, "success").mockReturnValue("fixture-toast");
+    failure = rs.spyOn(toast, "error").mockReturnValue("fixture-toast");
+  });
+  afterEach(() => {
+    success.mockRestore();
+    failure.mockRestore();
+  });
+
+  /** Opens the role select or the removal dialog of Ada Park and confirms. */
+  async function changeAda(change: "role" | "remove") {
+    const roleSelect = await screen.findByRole("combobox", {
+      name: "Role of Ada Park",
+    });
+    if (change === "role") {
+      await click(roleSelect);
+      await click(await screen.findByRole("option", { name: "Member" }));
+      return;
+    }
+    await click(
+      within(roleSelect.closest("li")!).getByRole("button", { name: "Remove" }),
+    );
+    const dialog = await screen.findByRole("alertdialog", {
+      name: `Remove Ada Park (${ADA})?`,
+    });
+    await click(within(dialog).getByRole("button", { name: "Remove member" }));
+  }
+
+  test.each([
+    ["UpdateMemberRole", "role", "Member role changed", true],
+    ["UpdateMemberRole", "role", "Member role changed", false],
+    ["RemoveMember", "remove", "Member removed", true],
+    ["RemoveMember", "remove", "Member removed", false],
+  ] as const)(
+    "refreshes only the changed organization's cached Audit after %s (success: %s)",
+    async (method, change, action, succeeds) => {
+      const { transport, calls } = gatedTransport(method, memberMock());
+      const queryClient = renderConsole(`/orgs/${organizationId}/audit`, {
+        transport,
+        staleTime: Infinity,
+      });
+      const auditTable = () =>
+        screen.findByRole("table", { name: "Audit events" });
+      const before = within(await auditTable());
+      expect(before.queryByText(action)).toBeNull();
+      expect(before.queryByText("Invitation revoked")).toBeNull();
+      const otherAudit = createInfiniteQueryOptions(
+        AuditService.method.listAuditEvents,
+        { organizationId: MOCK_IDS.globex, pageSize: PAGE_SIZE, pageToken: "" },
+        {
+          transport,
+          pageParamKey: "pageToken",
+          getNextPageParam: (last) => last.nextPageToken || undefined,
+        },
+      );
+      const otherEvents = await queryClient.fetchInfiniteQuery(otherAudit);
+      const issuingAudit = createConnectQueryKey({
+        schema: AuditService.method.listAuditEvents,
+        input: { organizationId, pageSize: PAGE_SIZE, pageToken: "" },
+        transport,
+        cardinality: "infinite",
+      });
+      expect(queryClient.getQueryState(issuingAudit)?.isInvalidated).toBe(
+        false,
+      );
+
+      await click(screen.getByRole("link", { name: "Members" }));
+      await changeAda(change);
+      expect(calls).toHaveLength(1);
+      expect(queryClient.getQueryState(issuingAudit)?.isInvalidated).toBe(
+        false,
+      );
+      await act(async () =>
+        calls[0].settle(
+          succeeds
+            ? undefined
+            : new ConnectError("Member fixture rejected", Code.Internal),
+        ),
+      );
+      if (succeeds) {
+        await waitFor(() =>
+          expect(queryClient.getQueryState(issuingAudit)?.isInvalidated).toBe(
+            true,
+          ),
+        );
+      } else {
+        await settle();
+      }
+      expect(queryClient.getQueryState(issuingAudit)?.isInvalidated).toBe(
+        succeeds,
+      );
+      expect(
+        queryClient.getQueryState(otherAudit.queryKey)?.isInvalidated,
+      ).toBe(false);
+      expect(await queryClient.fetchInfiniteQuery(otherAudit)).toBe(
+        otherEvents,
+      );
+
+      if (!succeeds && change === "remove") {
+        await click(screen.getByRole("button", { name: "Cancel" }));
+      }
+      await click(screen.getByRole("link", { name: "Audit events" }));
+      const events = within(await auditTable());
+      if (succeeds) {
+        expect(await events.findByText(action)).toBeTruthy();
+        expect(await events.findByText("Invitation revoked")).toBeTruthy();
+      } else {
+        expect(events.queryByText(action)).toBeNull();
+        expect(events.queryByText("Invitation revoked")).toBeNull();
+      }
+    },
+  );
+
+  /**
+   * A transport whose ListInvitations responses reflect the server at the
+   * time of the request but arrive only when the test releases them, like a
+   * slow read that started before the member change.
+   */
+  function heldInvitationReads(mock: Transport) {
+    const reads: { release(): void }[] = [];
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...args) {
+        const response = await mock.unary(method, ...args);
+        if (method.name === "ListInvitations") {
+          await new Promise<void>((release) => reads.push({ release }));
+        }
+        return response;
+      },
+    };
+    return { reads, transport };
+  }
+
+  test.each([
+    ["UpdateMemberRole", "role"],
+    ["RemoveMember", "remove"],
+  ] as const)(
+    "restarts the unfinished first invitation read after %s revokes the invitations of the member",
+    async (method, change) => {
+      const { transport: held, reads } = heldInvitationReads(memberMock());
+      const { transport, calls } = gatedTransport(method, held);
+      renderConsole(membersPath, { transport });
+      await screen.findByRole("combobox", { name: "Role of Ada Park" });
+      await waitFor(() => expect(reads).toHaveLength(1));
+
+      await changeAda(change);
+      await act(async () => calls[0].settle());
+      // The stale read is cancelled and a fresh one starts.
+      await waitFor(() => expect(reads).toHaveLength(2));
+      await act(async () => {
+        for (const read of reads) read.release();
+      });
+
+      const list = await screen.findByRole("list", {
+        name: "Pending invitations",
+      });
+      expect(within(list).getByText("sri_own…")).toBeTruthy();
+      expect(within(list).queryByText("sri_ada…")).toBeNull();
+      expect(reads).toHaveLength(2);
+    },
+  );
+
+  test.each([
+    ["UpdateMemberRole", "role"],
+    ["RemoveMember", "remove"],
+  ] as const)(
+    "keeps the unfinished invitation read when %s fails",
+    async (method, change) => {
+      const { transport: held, reads } = heldInvitationReads(memberMock());
+      const { transport, calls } = gatedTransport(method, held);
+      renderConsole(membersPath, { transport });
+      await screen.findByRole("combobox", { name: "Role of Ada Park" });
+      await waitFor(() => expect(reads).toHaveLength(1));
+
+      await changeAda(change);
+      await act(async () =>
+        calls[0].settle(
+          new ConnectError("Member fixture rejected", Code.Internal),
+        ),
+      );
+      await settle();
+      expect(reads).toHaveLength(1);
+
+      await act(async () => reads[0].release());
+      const list = await screen.findByRole("list", {
+        name: "Pending invitations",
+      });
+      expect(within(list).getByText("sri_ada…")).toBeTruthy();
+      expect(within(list).getByText("sri_own…")).toBeTruthy();
+      expect(reads).toHaveLength(1);
     },
   );
 });

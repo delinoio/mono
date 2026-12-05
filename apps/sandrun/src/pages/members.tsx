@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { create } from "@bufbuild/protobuf";
-import { Code, ConnectError } from "@connectrpc/connect";
+import { Code, ConnectError, type Transport } from "@connectrpc/connect";
 import {
   callUnaryMethod,
   createQueryOptions,
@@ -22,7 +22,12 @@ import {
 import { OrganizationService } from "@delino/sandrun-protos/v1/organization_pb";
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { collect, paginate } from "sandrun-sdk";
-import { invalidateServices, MAX_PAGE_SIZE, resetWorkLists } from "../api.ts";
+import {
+  invalidateAuditEvents,
+  invalidateServices,
+  MAX_PAGE_SIZE,
+  resetWorkLists,
+} from "../api.ts";
 import { useAuth } from "../auth.tsx";
 import { MemberListStatus } from "../components/member-list-status.tsx";
 import { useOrg } from "../components/shell.tsx";
@@ -57,6 +62,21 @@ function useSuccessToast(t: Translate) {
   return (key: MessageKey) => toast.success(translateOnCompletion.current(key));
 }
 
+const LIST_INVITATIONS = MemberService.method.listInvitations;
+
+/** The request of the pending invitation list of one organization. */
+function invitationListInput(organizationId: string) {
+  return { organizationId, pageSize: MAX_PAGE_SIZE };
+}
+
+function invitationListQueryKey(transport: Transport, organizationId: string) {
+  return createQueryOptions(
+    LIST_INVITATIONS,
+    invitationListInput(organizationId),
+    { transport },
+  ).queryKey;
+}
+
 /** Route `members`: members, roles, leaving and invitations. */
 export function MembersPage() {
   const { lang, t } = useI18n();
@@ -67,8 +87,23 @@ export function MembersPage() {
   const { signInError, startAction } = useActionSignInNotice();
   const queryClient = useQueryClient();
   const transport = useTransport();
-  const refresh = () =>
-    invalidateServices(queryClient, MemberService, OrganizationService);
+  const refresh = async () => {
+    // A member removal or demotion revokes the pending invitations of that
+    // member. Cancel a first invitation load that is still in flight because
+    // it can return the list from before the change, and invalidation would
+    // reuse that fetch. A removal and a demotion also add audit events, so
+    // the cached Audit pages of this organization are stale.
+    await queryClient.cancelQueries({
+      queryKey: invitationListQueryKey(transport, organizationId),
+      exact: true,
+      fetchStatus: "fetching",
+      predicate: (query) => query.state.data === undefined,
+    });
+    await Promise.all([
+      invalidateServices(queryClient, MemberService, OrganizationService),
+      invalidateAuditEvents(queryClient, transport, organizationId),
+    ]);
+  };
   const roster = useMembers(organizationId);
   const rosterLabelId = useId();
   const repeatedNames = useMemo(() => {
@@ -284,8 +319,8 @@ function Invitations({
   const { organizationId } = useOrg();
   const transport = useTransport();
   const queryClient = useQueryClient();
-  const method = MemberService.method.listInvitations;
-  const input = { organizationId, pageSize: MAX_PAGE_SIZE };
+  const method = LIST_INVITATIONS;
+  const input = invitationListInput(organizationId);
   const query = createQueryOptions(method, input, { transport });
   const list = useReactQuery({
     ...query,

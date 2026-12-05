@@ -3,7 +3,6 @@ import { timestampFromMs } from "@bufbuild/protobuf/wkt";
 import type { Transport } from "@connectrpc/connect";
 import {
   callUnaryMethod,
-  createConnectQueryKey,
   createInfiniteQueryOptions,
   useMutation,
   useTransport,
@@ -16,10 +15,9 @@ import {
   type ApiKey,
   ApiKeyService,
 } from "@delino/sandrun-protos/v1/api_key_pb";
-import { AuditService } from "@delino/sandrun-protos/v1/audit_pb";
 import { ApiKeyState } from "@delino/sandrun-protos/v1/common_pb";
 import { useState } from "react";
-import { PAGE_SIZE } from "../api.ts";
+import { invalidateAuditEvents, PAGE_SIZE } from "../api.ts";
 import { useOrg } from "../components/shell.tsx";
 import {
   ConfirmDialog,
@@ -85,14 +83,7 @@ export function ApiKeysPage() {
     }
     await Promise.all([
       queryClient.invalidateQueries(listFilter),
-      queryClient.invalidateQueries({
-        queryKey: createConnectQueryKey({
-          schema: AuditService.method.listAuditEvents,
-          input: { organizationId },
-          transport,
-          cardinality: "infinite",
-        }),
-      }),
+      invalidateAuditEvents(queryClient, transport, organizationId),
     ]);
   };
   const revoke = useMutation(ApiKeyService.method.revokeApiKey, {
