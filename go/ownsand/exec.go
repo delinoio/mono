@@ -396,7 +396,7 @@ func (op *execOp) run(ctx context.Context) (*ExecResult, error) {
 				}
 				return nil, op.dpErr(err, true)
 			case connect.CodeFailedPrecondition:
-				sb, gerr := op.lookupSandbox(ctx)
+				sb, gerr := op.lookupSandbox(ctx, handleDone)
 				if gerr != nil {
 					return nil, op.dpErr(gerr, false)
 				}
@@ -440,27 +440,46 @@ func (op *execOp) run(ctx context.Context) (*ExecResult, error) {
 }
 
 // lookupSandbox checks the sandbox after failed_precondition. A lookup
-// failure leaves the original status in effect unless the caller or the
-// recovery window ends the lookup.
-func (op *execOp) lookupSandbox(ctx context.Context) (*ownsandv1.Sandbox, error) {
-	if err := ctx.Err(); err != nil {
+// failure leaves the original status in effect unless the caller, the
+// recovery window or (for a peer-to-peer attempt, whose handleDone is not nil)
+// the close of the handle ends the lookup. A reply that arrives after the
+// handle closed is discarded and the lookup returns errHandleClosed, so the
+// operation neither ends with the late sandbox state nor retries. The caller's
+// context stays authoritative over the close. The relay passes a nil handleDone
+// and is unchanged.
+func (op *execOp) lookupSandbox(ctx context.Context, handleDone <-chan struct{}) (*ownsandv1.Sandbox, error) {
+	if err := peerReceiveError(ctx, handleDone); err != nil {
 		return nil, err
 	}
 	s := op.s
 	lookupCtx := ctx
 	var deadline time.Time
-	if op.rec.inRecovery() {
-		deadline = time.Now().Add(op.rec.remaining())
+	if op.rec.inRecovery() || handleDone != nil {
 		// Cancel locally so Connect sends only the caller's timeout.
 		var cancel context.CancelCauseFunc
 		lookupCtx, cancel = context.WithCancelCause(ctx)
 		defer cancel(nil)
-		left := time.Until(deadline)
-		if left <= 0 {
-			return nil, op.rec.deadlineErr()
+		if op.rec.inRecovery() {
+			deadline = time.Now().Add(op.rec.remaining())
+			left := time.Until(deadline)
+			if left <= 0 {
+				return nil, op.rec.deadlineErr()
+			}
+			timer := time.AfterFunc(left, func() { cancel(errRecoveryDeadline) })
+			defer timer.Stop()
 		}
-		timer := time.AfterFunc(left, func() { cancel(errRecoveryDeadline) })
-		defer timer.Stop()
+		if handleDone != nil {
+			stop := make(chan struct{})
+			defer close(stop)
+			go func() {
+				select {
+				case <-handleDone:
+					cancel(errHandleClosed)
+				case <-stop:
+				case <-lookupCtx.Done():
+				}
+			}()
+		}
 	}
 	sb, err := s.getSandbox(lookupCtx)
 	callerDeadline, hasCallerDeadline := ctx.Deadline()
@@ -468,7 +487,8 @@ func (op *execOp) lookupSandbox(ctx context.Context) (*ownsandv1.Sandbox, error)
 	if context.Cause(lookupCtx) == errRecoveryDeadline && !callerDeadlineFirst {
 		return nil, op.rec.deadlineErr()
 	}
-	if cerr := ctx.Err(); cerr != nil {
+	// A decoded reply can return after the handle closed. Discard it.
+	if cerr := peerReceiveError(ctx, handleDone); cerr != nil {
 		return nil, cerr
 	}
 	// A reply can arrive after a deadline before its timer runs.
