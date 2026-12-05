@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"runtime"
 	"syscall"
+	"time"
 
 	"github.com/delinoio/mono/internal/procgroup"
 	"golang.org/x/sys/unix"
@@ -45,7 +46,7 @@ func init() {
 	// particular, the guest must not inherit the supervisor's reply writer.
 	unix.CloseOnExec(controlFD)
 	unix.CloseOnExec(replyFD)
-	if err := superviseGuest(os.Args[2:], control, replies); err != nil {
+	if err := superviseGuest(os.Args[2:], control, replies, defaultGuestCleanup()); err != nil {
 		_ = json.NewEncoder(replies).Encode(supervisorReply{Error: err.Error()})
 		os.Exit(1)
 	}
@@ -100,7 +101,7 @@ func startHelper(ctx context.Context, cmd *exec.Cmd, _ *slog.Logger) (helperProc
 		// supervisor kill the helper, and SIGKILL covers a stuck one. Either
 		// way wait reaps it and the runtime sees the helper exit, so Delete
 		// only has to remove the sandbox files.
-		go reapUnresponsiveSupervisor(func() { controlWrite.Close() }, func() { _ = supervisor.Process.Kill() }, supervisorExited, helperStopTimeout)
+		go reapUnresponsiveSupervisor(func() { controlWrite.Close() }, func() { _ = supervisor.Process.Kill() }, supervisorExited, supervisorReapGrace)
 	})
 	ready, err := awaitSupervisorReply(ctx, supervisorStartTimeout, func() (supervisorReply, error) {
 		var reply supervisorReply
@@ -114,7 +115,7 @@ func startHelper(ctx context.Context, cmd *exec.Cmd, _ *slog.Logger) (helperProc
 			// supervisor kill the helper, and SIGKILL covers a stuck one.
 			// wait closes replyRead, which also ends the blocked decode.
 			go wait()
-			go reapUnresponsiveSupervisor(func() { controlWrite.Close() }, func() { _ = supervisor.Process.Kill() }, supervisorExited, helperStopTimeout)
+			go reapUnresponsiveSupervisor(func() { controlWrite.Close() }, func() { _ = supervisor.Process.Kill() }, supervisorExited, supervisorReapGrace)
 			return helperProcess{}, nil, err
 		}
 		controlWrite.Close()
@@ -160,7 +161,7 @@ type guestWatch interface {
 	close()
 }
 
-func superviseGuest(args []string, control, replies *os.File) error {
+func superviseGuest(args []string, control, replies *os.File, cleanup guestCleanup) error {
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	procgroup.Set(cmd)
@@ -172,7 +173,7 @@ func superviseGuest(args []string, control, replies *os.File) error {
 	defer func() {
 		var workerErr error
 		if !exited {
-			workerErr = killGuestWorkers(cmd.Process.Pid)
+			workerErr = cleanup.killWorkers(cmd.Process.Pid)
 			// SIGKILL also ends a paused helper. Keep the child PID reserved
 			// until all signals to its process group have finished.
 			_ = procgroup.Signal(cmd.Process, syscall.SIGKILL)
@@ -233,11 +234,31 @@ func superviseGuest(args []string, control, replies *os.File) error {
 	}
 }
 
-// killGuestWorkers runs while the supervisor still owns the unreaped helper.
+// guestCleanup configures the supervisor's cleanup of the helper's exec
+// workers. Production uses defaultGuestCleanup; tests inject slow or failing
+// steps to check that the helper is killed whatever happens to the workers.
+type guestCleanup struct {
+	// budget bounds the stop confirmations and the process listing together.
+	// The agent's reaper (supervisorReapGrace) gives the supervisor longer
+	// than this budget before it kills the supervisor.
+	budget time.Duration
+	// observeStopped reports whether the process is stopped (processStopped).
+	observeStopped func(ctx context.Context, pid int) (bool, error)
+	// list lists the process table (listProcesses).
+	list func(context.Context) ([]process, error)
+}
+
+func defaultGuestCleanup() guestCleanup {
+	return guestCleanup{budget: supervisorCleanupBudget, observeStopped: processStopped, list: listProcesses}
+}
+
+// killWorkers runs while the supervisor still owns the unreaped helper.
 // Stop the helper before listing its descendants so it cannot start an exec
-// between the listing and its death.
-func killGuestWorkers(pid int) error {
-	ctx, cancel := context.WithTimeout(context.Background(), helperStopTimeout)
+// between the listing and its death. Every step runs under one deadline of
+// c.budget, so the cleanup ends within that budget (plus the signals, which
+// do not block) and the caller always reaches the helper-group SIGKILL.
+func (c guestCleanup) killWorkers(pid int) error {
+	ctx, cancel := context.WithTimeout(context.Background(), c.budget)
 	defer cancel()
 	if runtime.GOOS == "linux" {
 		// A group-wide SIGSTOP can deadlock a helper that is inside a
@@ -247,17 +268,17 @@ func killGuestWorkers(pid int) error {
 		if err := syscall.Kill(pid, sigStop); err != nil {
 			return fmt.Errorf("stop guest helper: %w", err)
 		}
-		if stopped, err := pollProcessStopped(ctx, pid, nil, processStopped); !stopped {
+		if stopped, err := pollProcessStopped(ctx, pid, nil, c.observeStopped); !stopped {
 			return fmt.Errorf("confirm guest helper stopped: %w", errors.Join(context.DeadlineExceeded, err))
 		}
 	}
 	if err := signalGroupID(pid, sigStop); err != nil {
 		return fmt.Errorf("stop guest helper: %w", err)
 	}
-	if stopped, err := pollProcessStopped(ctx, pid, nil, processStopped); !stopped {
+	if stopped, err := pollProcessStopped(ctx, pid, nil, c.observeStopped); !stopped {
 		return fmt.Errorf("confirm guest helper stopped: %w", errors.Join(context.DeadlineExceeded, err))
 	}
-	groups, err := descendantGroups(context.Background(), pid, listProcesses)
+	groups, err := descendantGroups(ctx, pid, c.list)
 	if err != nil {
 		return fmt.Errorf("list guest exec process groups: %w", err)
 	}
