@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -323,6 +324,55 @@ func TestEnrollOnTimeReplyCompletes(t *testing.T) {
 	}
 	if id.DeviceID != "late-device" || id.OrganizationID != "late-org" {
 		t.Fatalf("identity: %+v", id)
+	}
+	state, err := st.LoadAgent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.APIURL != client.APIURL {
+		t.Fatalf("APIURL = %q, want %q", state.APIURL, client.APIURL)
+	}
+}
+
+// TestEnrollRejectsReplyWithoutOrganizationID checks that a success reply
+// that has a device ID and no organization ID completes nothing, ends with a
+// readable error, keeps the pending key, and that a retry with a complete
+// reply enrolls with the same key and stores both IDs.
+func TestEnrollRejectsReplyWithoutOrganizationID(t *testing.T) {
+	cp, st, client := newEnrollFixture(t)
+	cp.ConsumeEnrollToken()
+	cp.OmitNextEnrollOrganizationID()
+
+	id, err := Enroll(t.Context(), st, client, testcp.Token, "host", quietLogger())
+	if err == nil || !strings.Contains(err.Error(), "missing organization ID") || id != nil {
+		t.Fatalf("enroll = %+v, %v; want a missing organization ID error", id, err)
+	}
+	pending, err := st.LoadIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pending.DeviceID != "" || pending.OrganizationID != "" || pending.PrivateKeySeed == nil {
+		t.Fatalf("incomplete reply changed the pending identity: %+v", pending)
+	}
+	pubKey := requireNothingPersisted(t, st)
+
+	id, err = Enroll(t.Context(), st, client, testcp.Token, "host", quietLogger())
+	if err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if id.DeviceID == "" || id.OrganizationID != testcp.OrganizationID {
+		t.Fatalf("retry identity: %+v", id)
+	}
+	stored, err := st.LoadIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.DeviceID != id.DeviceID || stored.OrganizationID != testcp.OrganizationID || !bytes.Equal(stored.PrivateKeySeed, pending.PrivateKeySeed) {
+		t.Fatalf("stored identity after retry: %+v", stored)
+	}
+	keys := cp.EnrollPublicKeys()
+	if len(keys) != 2 || !bytes.Equal(keys[0], pubKey) || !bytes.Equal(keys[1], pubKey) {
+		t.Fatalf("public keys sent: %x, want twice %x", keys, pubKey)
 	}
 	state, err := st.LoadAgent()
 	if err != nil {

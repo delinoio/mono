@@ -150,6 +150,15 @@ func Enroll(ctx context.Context, st *store.Store, cp *cpclient.Client, token, na
 		logger.Error("enrollment response missing device ID")
 		return nil, errors.New("agent: enroll: control plane response is missing device ID")
 	}
+	// An identity without an organization ID would be saved as enrolled and
+	// ends every later command with an unusable identity. Treat the reply as
+	// incomplete like a missing device ID: nothing is written, the pending
+	// key stays and a retry with a complete reply enrolls.
+	organizationID := resp.Msg.GetOrganizationId()
+	if organizationID == "" {
+		logger.Error("enrollment response missing organization ID")
+		return nil, errors.New("agent: enroll: control plane response is missing organization ID")
+	}
 	// The identity with a device ID is the "enrolled" marker, so persist the
 	// origin that run needs first. A failure at either write leaves the
 	// pending-key identity, and a retry enrolls again with the same key.
@@ -161,7 +170,7 @@ func Enroll(ctx context.Context, st *store.Store, cp *cpclient.Client, token, na
 		return nil, err
 	}
 	id.DeviceID = deviceID
-	id.OrganizationID = resp.Msg.GetOrganizationId()
+	id.OrganizationID = organizationID
 	if err := st.SaveIdentity(id); err != nil {
 		return nil, err
 	}
