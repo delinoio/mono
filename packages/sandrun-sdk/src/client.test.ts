@@ -694,6 +694,33 @@ describe("response body abort", () => {
     expect(source.locked).toBe(false);
   });
 
+  test("returning from a queue watch with a pending body read cancels the source once and does not reconnect", async () => {
+    const { source, state } = stalledBody();
+    let requests = 0;
+    const client = new SandRunClient({
+      origin: FAKE_ORIGIN,
+      token: "test-token",
+      fetch: async () => {
+        requests++;
+        return new Response(source, {
+          headers: { "content-type": "application/connect+proto" },
+        });
+      },
+    });
+    const stream = client.watchQueue({ organizationId: ORG });
+    const next = stream.next();
+    await state.reading;
+    expect(await stream.return()).toEqual({ done: true, value: undefined });
+    // The pending read settles as done and delivers no late event.
+    expect(await next).toEqual({ done: true, value: undefined });
+    await nextMacrotask();
+    await nextMacrotask();
+    expect(state.cancels).toBe(1);
+    expect(source.locked).toBe(false);
+    // Closing skips the reconnect, gap and retry work.
+    expect(requests).toBe(1);
+  });
+
   test("a call after an aborted call still succeeds", async () => {
     const server = fakeServer((router) => {
       router.service(OrganizationService, {

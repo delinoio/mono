@@ -240,7 +240,11 @@ type AuditEvent struct {
 	TargetKind    AuditTargetKind `protobuf:"varint,6,opt,name=target_kind,json=targetKind,proto3,enum=delino.sandrun.v1.AuditTargetKind" json:"target_kind,omitempty"`
 	TargetId      string          `protobuf:"bytes,7,opt,name=target_id,json=targetId,proto3" json:"target_id,omitempty"`
 	// The dev session owner for dev session events, and the affected member for
-	// membership events.
+	// membership events. For API_KEY_CREATED and API_KEY_REVOKED it is the Logto
+	// `sub` of the user who owns the personal API key. Direct key changes have
+	// the same actor and owner. Cleanup (member removal or organization
+	// deletion) revokes keys of other users, so its actor can differ from the
+	// owner. `target_id` is the API key ID, not a user ID.
 	SubjectUserId string                 `protobuf:"bytes,8,opt,name=subject_user_id,json=subjectUserId,proto3" json:"subject_user_id,omitempty"`
 	CreateTime    *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
 	unknownFields protoimpl.UnknownFields

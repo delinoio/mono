@@ -50,6 +50,14 @@ const confirmationGrace = 10 * time.Second
 
 const transferHistoryLimit = 64
 
+// transferDrainTimeout bounds how long Run waits for canceled transfer
+// workers at shutdown. A canceled sync or download releases its guest sync
+// lock and removes its staging directory with a few cleanup RPCs on a
+// context that outlives the cancellation, so the workers need a short grace
+// period before the process exits. A worker that cannot finish (for example,
+// the cleanup RPC hangs) never delays the exit beyond this bound.
+const transferDrainTimeout = 10 * time.Second
+
 var errToolDeadline = errors.New("tool deadline exceeded")
 
 // responseMargin leaves time for the MCP handler to serialize its response
@@ -76,6 +84,8 @@ type Config struct {
 	Logger *slog.Logger
 	// maxWait overrides MaxWait in tests.
 	maxWait time.Duration
+	// drainTimeout overrides transferDrainTimeout in tests.
+	drainTimeout time.Duration
 	// afterTransferWait runs in awaitTransfer right after the wait ends and
 	// before any other post-wait work. Tests use it to stage the registry
 	// state that the waiter observes when it resumes; production leaves it nil.
@@ -89,7 +99,16 @@ type Server struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
+	// transferWorkers counts the running transfer workers. startTransfer adds
+	// to it under mu until closed is set, so the drain in Run never races an
+	// Add with Wait.
+	transferWorkers sync.WaitGroup
+	// handlers counts the tool handlers that run behind withToolDeadline,
+	// including those that outlive their tool deadline. Tests join on it.
+	handlers sync.WaitGroup
+
 	mu               sync.Mutex
+	closed           bool
 	transfers        map[string]*transfer
 	completeIDs      [transferHistoryLimit]string
 	nextCompleteSlot int
@@ -102,6 +121,9 @@ func New(cfg Config) *Server {
 	}
 	if cfg.maxWait == 0 {
 		cfg.maxWait = MaxWait
+	}
+	if cfg.drainTimeout == 0 {
+		cfg.drainTimeout = transferDrainTimeout
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Server{cfg: cfg, ctx: ctx, cancel: cancel, transfers: map[string]*transfer{}}
@@ -119,13 +141,41 @@ func New(cfg Config) *Server {
 }
 
 // Run serves MCP on t until the client disconnects or ctx ends. Background
-// transfers are canceled on either event.
+// transfers are canceled on either event. After the transport ends, Run
+// waits up to the drain timeout for the canceled transfer workers, so a sync
+// releases its guest lock and a download removes its staging directory
+// before the caller exits the process. The wait never forces termination:
+// when a worker does not finish in time, Run logs it and returns.
 func (s *Server) Run(ctx context.Context, t mcp.Transport) error {
 	defer s.cancel()
 	// The SDK waits for active handlers during graceful shutdown.
 	stop := context.AfterFunc(ctx, s.cancel)
 	defer stop()
-	return s.mcp.Run(ctx, t)
+	err := s.mcp.Run(ctx, t)
+	s.drainTransfers()
+	return err
+}
+
+// drainTransfers cancels the transfers, rejects new ones and waits up to the
+// drain timeout for the running workers to return.
+func (s *Server) drainTransfers() {
+	s.cancel()
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
+
+	drained := make(chan struct{})
+	go func() {
+		s.transferWorkers.Wait()
+		close(drained)
+	}()
+	timer := time.NewTimer(s.cfg.drainTimeout)
+	defer timer.Stop()
+	select {
+	case <-drained:
+	case <-timer.C:
+		s.cfg.Logger.Warn("sandrun mcp transfers did not stop before the shutdown drain ended", "drain_timeout", s.cfg.drainTimeout.String())
+	}
 }
 
 // Connect connects the server to one transport without blocking (tests).
@@ -278,20 +328,20 @@ type listSessionsResult struct {
 }
 
 func (s *Server) register() {
-	addTool(s.mcp, &mcp.Tool{Name: "list_profiles", Description: "List the dev session profiles: name, guest OS, resources, workspace path, TTLs and maximum queue wait."}, withToolDeadline(s.cfg.maxWait, s.listProfiles))
-	addTool(s.mcp, &mcp.Tool{Name: "create_session", Description: "Create a dev session of a profile. Returns at once with the session ID and state; a session without free capacity is QUEUED. Call wait_session until it is RUNNING."}, withToolDeadline(s.cfg.maxWait, s.createSession))
+	addTool(s.mcp, &mcp.Tool{Name: "list_profiles", Description: "List the dev session profiles: name, guest OS, resources, workspace path, TTLs and maximum queue wait."}, withToolDeadline(s.cfg.maxWait, trackHandler(&s.handlers, s.listProfiles)))
+	addTool(s.mcp, &mcp.Tool{Name: "create_session", Description: "Create a dev session of a profile. Returns at once with the session ID and state; a session without free capacity is QUEUED. Call wait_session until it is RUNNING."}, withToolDeadline(s.cfg.maxWait, trackHandler(&s.handlers, s.createSession)))
 	addTool(s.mcp, &mcp.Tool{Name: "wait_session", Description: "Wait until a dev session is RUNNING or ended, or the wait passes, and return its state. Call it again while the state is QUEUED or STARTING."}, s.waitSession)
-	addTool(s.mcp, &mcp.Tool{Name: "list_sessions", Description: "List your own dev sessions with ID, profile, guest OS, state, label and times."}, withToolDeadline(s.cfg.maxWait, s.listSessions))
-	addTool(s.mcp, &mcp.Tool{Name: "get_session", Description: "Read one dev session."}, withToolDeadline(s.cfg.maxWait, s.getSession))
-	addTool(s.mcp, &mcp.Tool{Name: "delete_session", Description: "Delete a dev session (cancel it when queued) and return its final state."}, withToolDeadline(s.cfg.maxWait, s.deleteSession))
+	addTool(s.mcp, &mcp.Tool{Name: "list_sessions", Description: "List your own dev sessions with ID, profile, guest OS, state, label and times."}, withToolDeadline(s.cfg.maxWait, trackHandler(&s.handlers, s.listSessions)))
+	addTool(s.mcp, &mcp.Tool{Name: "get_session", Description: "Read one dev session."}, withToolDeadline(s.cfg.maxWait, trackHandler(&s.handlers, s.getSession)))
+	addTool(s.mcp, &mcp.Tool{Name: "delete_session", Description: "Delete a dev session (cancel it when queued) and return its final state."}, withToolDeadline(s.cfg.maxWait, trackHandler(&s.handlers, s.deleteSession)))
 	addTool(s.mcp, &mcp.Tool{Name: "exec", Description: "Run a command (an argument array, no shell unless you call one) in a running dev session. " +
 		"When it ends within the wait: the exit code or signal, timed_out and the output. Otherwise: the exec_id, running true, the output so far and the next offsets for exec_output; the command keeps running. " +
-		"Each stream returns at most the first 8 KiB and the last 24 KiB of new output, with the omitted byte range. Standard input is not supported."}, withToolDeadline(s.cfg.maxWait, s.exec))
-	addTool(s.mcp, &mcp.Tool{Name: "exec_output", Description: "Read the output of an exec from the given offsets and its result when it ended within the wait. The guest keeps the last 8 MiB of each stream until 10 minutes after the command ends."}, withToolDeadline(s.cfg.maxWait, s.execOutput))
+		"Each stream returns at most the first 8 KiB and the last 24 KiB of new output, with the omitted byte range. Standard input is not supported."}, withToolDeadline(s.cfg.maxWait, trackHandler(&s.handlers, s.exec)))
+	addTool(s.mcp, &mcp.Tool{Name: "exec_output", Description: "Read the output of an exec from the given offsets and its result when it ended within the wait. The guest keeps the last 8 MiB of each stream until 10 minutes after the command ends."}, withToolDeadline(s.cfg.maxWait, trackHandler(&s.handlers, s.execOutput)))
 	addTool(s.mcp, &mcp.Tool{Name: "sync", Description: "Copy the local Git working tree (tracked and untracked files that are not ignored) into the workspace of a running dev session, incrementally. " +
-		"When it ends within the wait: the uploaded, deleted and skipped file counts, the bytes sent and the warnings. Otherwise: a transfer_id for transfer_status."}, withToolDeadline(s.cfg.maxWait, s.sync))
+		"When it ends within the wait: the uploaded, deleted and skipped file counts, the bytes sent and the warnings. Otherwise: a transfer_id for transfer_status."}, withToolDeadline(s.cfg.maxWait, trackHandler(&s.handlers, s.sync)))
 	addTool(s.mcp, &mcp.Tool{Name: "download", Description: "Copy a guest file or directory to a local path; an existing local path is replaced. " +
-		"When it ends within the wait: the local path, the file count and the bytes. Otherwise: a transfer_id for transfer_status."}, withToolDeadline(s.cfg.maxWait, s.download))
+		"When it ends within the wait: the local path, the file count and the bytes. Otherwise: a transfer_id for transfer_status."}, withToolDeadline(s.cfg.maxWait, trackHandler(&s.handlers, s.download)))
 	addTool(s.mcp, &mcp.Tool{Name: "transfer_status", Description: fmt.Sprintf("Return the progress or outcome of a sync or download in this server process. The process keeps all active transfers and the %d most recent outcomes, including failures. Older IDs return not_found. Active transfers stop when the process exits.", transferHistoryLimit)}, s.transferStatus)
 }
 
@@ -370,6 +420,17 @@ func withToolDeadline[In, Out any](wait time.Duration, handler mcp.ToolHandlerFo
 			return nil, zero, toolError(err)
 		}
 		return result.result, result.output, result.err
+	}
+}
+
+// trackHandler counts the running calls of handler in wg. withToolDeadline
+// returns at the deadline while its handler can still be running, so the
+// count is the only signal that the handler has settled.
+func trackHandler[In, Out any](wg *sync.WaitGroup, handler mcp.ToolHandlerFor[In, Out]) mcp.ToolHandlerFor[In, Out] {
+	return func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
+		wg.Add(1)
+		defer wg.Done()
+		return handler(ctx, req, in)
 	}
 }
 
@@ -1108,9 +1169,16 @@ func (s *Server) startTransfer(kind string, run func(ctx context.Context, t *tra
 	}
 	t := &transfer{id: id, kind: kind, done: make(chan struct{})}
 	s.mu.Lock()
+	if s.closed || s.ctx.Err() != nil {
+		s.mu.Unlock()
+		// Shutdown cancels the context before it closes admission.
+		return nil, context.Canceled
+	}
 	s.transfers[id] = t
+	s.transferWorkers.Add(1)
 	s.mu.Unlock()
 	go func() {
+		defer s.transferWorkers.Done()
 		defer s.finishTransfer(t)
 		// The transfer runs on the server context, not the tool call, so
 		// it continues after the call returns.
@@ -1239,7 +1307,7 @@ func (s *Server) transferStatus(ctx context.Context, _ *mcp.CallToolRequest, in 
 	s.mu.Unlock()
 	if t == nil {
 		// wait_seconds controls polling. The local credential check uses the tool cap.
-		return withToolDeadline(s.cfg.maxWait, s.missingTransferStatus)(ctx, nil, noArgs{})
+		return withToolDeadline(s.cfg.maxWait, trackHandler(&s.handlers, s.missingTransferStatus))(ctx, nil, noArgs{})
 	}
 	r, err := s.awaitTransfer(ctx, t, wait)
 	if err != nil {

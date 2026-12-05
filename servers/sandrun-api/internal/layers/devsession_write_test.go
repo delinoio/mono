@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/delinoio/mono/go/ownsand"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -411,7 +412,8 @@ func TestDevSessionFileWriteRefreshesCredential(t *testing.T) {
 
 func TestDevSessionReplaysLostWriteFinish(t *testing.T) {
 	t.Parallel()
-	w := newWorkWorld(t, devsession.Timing{})
+	provider := &gatedWriteProvider{Fake: ownsandfake.New()}
+	w := newWorkWorldWithProvider(t, devsession.Timing{}, provider.Fake, provider)
 	session, sandboxID := w.runningSession(t)
 	owner := w.env.User(w.org.Member)
 	ctx := t.Context()
@@ -449,14 +451,110 @@ func TestDevSessionReplaysLostWriteFinish(t *testing.T) {
 	})); err != nil {
 		t.Fatal(err)
 	}
-	got, err := owner.DevSession.WriteDevSessionFile(ctx, connect.NewRequest(final))
-	if err != nil {
-		t.Fatal(err)
+
+	// Fill every other slot of the sandbox with an open write. The finished
+	// write is not an open write, so the sandbox is exactly at its limit.
+	const limit = 64
+	open := make([]string, limit)
+	for i := range open {
+		open[i] = api.NewID()
+		if _, err := owner.DevSession.WriteDevSessionFile(ctx, connect.NewRequest(&sandrunv1.WriteDevSessionFileRequest{
+			OrganizationId: w.org.ID, DevSessionId: session.GetDevSessionId(), WriteId: open[i],
+			Path: "open.txt", Data: []byte("a"),
+		})); err != nil {
+			t.Fatalf("open write %d: %v", i, err)
+		}
 	}
-	if r := got.Msg; r.GetWriteId() != writeID || r.GetOffset() != 3 || r.GetLength() != 3 || !r.GetFinished() || r.GetSizeBytes() != 6 {
-		t.Fatalf("replayed finish = %v, want write %s finished at offset 3 with length 3 and size 6", r, writeID)
+	write := func(req *sandrunv1.WriteDevSessionFileRequest) (*sandrunv1.WriteDevSessionFileResponse, error) {
+		res, err := owner.DevSession.WriteDevSessionFile(ctx, connect.NewRequest(req))
+		if err != nil {
+			return nil, err
+		}
+		return res.Msg, nil
+	}
+	type counts struct{ opens, chunks, finishes int }
+	snapshot := func() counts {
+		return counts{len(provider.writeOpens()), int(provider.chunks.Load()), int(provider.finishes.Load())}
+	}
+
+	// A new write ID is rejected before OwnSand, with a first or a final chunk.
+	atCap := snapshot()
+	for _, final := range []bool{false, true} {
+		_, err := write(&sandrunv1.WriteDevSessionFileRequest{
+			OrganizationId: w.org.ID, DevSessionId: session.GetDevSessionId(), WriteId: api.NewID(),
+			Path: path, Data: []byte("new"), Final: final,
+		})
+		var rpcErr *connect.Error
+		if !errors.As(err, &rpcErr) || rpcErr.Code() != connect.CodeResourceExhausted ||
+			rpcErr.Message() != "too many open file writes for this sandbox" {
+			t.Fatalf("new write at capacity (final=%t): %v", final, err)
+		}
+	}
+	if got := snapshot(); got != atCap {
+		t.Fatalf("a rejected write reached OwnSand: %+v, want %+v", got, atCap)
+	}
+
+	// A different operation under the finished write ID is still rejected,
+	// by the relay for another path and by OwnSand for other finish fields.
+	changedPath := proto.CloneOf(final)
+	changedPath.Path = "other.txt"
+	_, err = write(changedPath)
+	wantCode(t, "replay with another path", err, connect.CodeInvalidArgument)
+	changedData := proto.CloneOf(final)
+	changedData.Data = []byte("xyz")
+	_, err = write(changedData)
+	wantCode(t, "replay with other finish fields", err, connect.CodeFailedPrecondition)
+	if got := snapshot(); got.chunks != atCap.chunks || got.finishes != atCap.finishes+1 {
+		t.Fatalf("unexpected OwnSand calls after the rejected operations: %+v, want one finish more than %+v", got, atCap)
 	}
 	checkFile("newer")
+
+	// The original final request replays the retained result at the limit.
+	// The replay neither rewrites the file nor takes a slot.
+	for range 2 {
+		got, err := write(final)
+		if err != nil {
+			t.Fatalf("replay at capacity: %v", err)
+		}
+		if got.GetWriteId() != writeID || got.GetOffset() != 3 || got.GetLength() != 3 || !got.GetFinished() || got.GetSizeBytes() != 6 {
+			t.Fatalf("replayed finish = %v, want write %s finished at offset 3 with length 3 and size 6", got, writeID)
+		}
+		checkFile("newer")
+		_, err = write(&sandrunv1.WriteDevSessionFileRequest{
+			OrganizationId: w.org.ID, DevSessionId: session.GetDevSessionId(), WriteId: api.NewID(),
+			Path: path, Data: []byte("new"),
+		})
+		wantCode(t, "new write after the replay", err, connect.CodeResourceExhausted)
+	}
+	if got := snapshot(); got.chunks != atCap.chunks {
+		t.Fatalf("a replay sent a chunk: %+v, want %d chunks", got, atCap.chunks)
+	}
+	// All 64 writes are still open: each continues without a new handle.
+	opens := len(provider.writeOpens())
+	for _, id := range open {
+		if _, err := write(&sandrunv1.WriteDevSessionFileRequest{
+			OrganizationId: w.org.ID, DevSessionId: session.GetDevSessionId(), WriteId: id,
+			Path: "open.txt", Offset: 1, Data: []byte("b"),
+		}); err != nil {
+			t.Fatalf("open write after the replays: %v", err)
+		}
+	}
+	if got := len(provider.writeOpens()); got != opens {
+		t.Fatalf("continuing the open writes opened %d new handles", got-opens)
+	}
+
+	// After OwnSand drops the retained result, the replay fails with
+	// not_found and the relay stops admitting it at the limit.
+	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
+		o.FileError = connect.NewWireError(connect.CodeNotFound, errors.New("write expired"))
+	})
+	_, err = write(final)
+	wantCode(t, "replay after the retained result expired", err, connect.CodeNotFound)
+	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.FileError = nil })
+	_, err = write(final)
+	wantCode(t, "replay at capacity after expiry", err, connect.CodeResourceExhausted)
+	checkFile("newer")
+	t.Logf("With %d other writes open, the lost final request of a finished write replayed its retained result twice. A new write ID, another path and other finish fields were rejected. After the retained result expired, the same request failed with not_found and then resource_exhausted.", limit)
 }
 
 type dropWriteResponse struct{ client *http.Client }

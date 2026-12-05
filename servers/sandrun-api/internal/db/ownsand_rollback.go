@@ -121,3 +121,15 @@ func (d *DB) PendingGitHubSurplusClaims(ctx context.Context) (bool, error) {
 	err := d.Pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM github_surplus_checks WHERE claimed_runner_id IS NOT NULL)").Scan(&pending)
 	return pending, err
 }
+
+// PendingRenewalRecoveries reports whether any pending agent claim is a vendor
+// renewal that the process may not have settled (migration 00022 added
+// pending_agent_claims.renewal). Only a build with durable renewal recovery
+// settles such a marker after a restart or a lease handoff. An older worker
+// reconciles only its in-memory admission map, so it would take over with a
+// marker that it cannot settle, and organization teardown stays blocked on it.
+func (d *DB) PendingRenewalRecoveries(ctx context.Context) (bool, error) {
+	var pending bool
+	err := d.Pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pending_agent_claims WHERE renewal)").Scan(&pending)
+	return pending, err
+}

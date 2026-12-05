@@ -24,6 +24,7 @@ import {
 } from "./dev-session-deletion-fixture.ts";
 import {
   DEV_SESSION_REFRESH_CASES,
+  DEV_SESSION_READ_MODES,
   DEV_SESSION_REFRESH_FIXTURE,
   type DevSessionRefreshMode,
 } from "./dev-session-refresh-fixture.ts";
@@ -1632,7 +1633,7 @@ describe("organization settings", () => {
       const error = screen
         .getByRole("region", "Dev sessions per user")
         .getByText(
-          "Enter a whole number of at least 1, or clear the field for no limit.",
+          "Enter a whole number from 1 to 2,147,483,647, or clear the field for no limit.",
         );
       const updates = () =>
         browser.evaluate(() => window.sandrunSettingsUpdates ?? null);
@@ -3159,6 +3160,144 @@ describe("Dev session refresh from work", () => {
         await expect(row.getByRole("button", "Delete")).toHaveCount(0);
         expect((await reads()).slice(defaultRefresh.length)).toContain(true);
         await app.screenshot(`${scenario.screenshot}-ended`);
+      });
+    }
+  }
+});
+
+describe("Dev session actions while the refresh from work is pending or failing", () => {
+  for (const scenario of DEV_SESSION_REFRESH_CASES) {
+    for (const mode of DEV_SESSION_READ_MODES) {
+      test(`hides the ended session in every warmed filter after ${scenario.page} while the read is ${
+        mode === "hold-read" ? "pending" : "failing"
+      }`, async ({ app, browser, screen }) => {
+        await app.open("/");
+        await browser.evaluate(
+          ([key, mode]: [string, DevSessionRefreshMode]) => {
+            sessionStorage.setItem(key, mode);
+            return null;
+          },
+          [DEV_SESSION_REFRESH_FIXTURE, mode],
+        );
+        await screen.getByRole("button", "Sign in with Delino").tap();
+        await screen.getByRole("link", "Acme Robotics Owner").tap();
+        const devSessions = screen.getByRole("link", "Dev sessions");
+        const showEnded = screen.getByRole(
+          "checkbox",
+          "Show ended dev sessions",
+        );
+        const owner = screen.getByRole("combobox", "Owner");
+        const table = screen.getByRole("table", "Dev sessions");
+        const row = table
+          .getByRole("row")
+          .filter({ hasText: scenario.session });
+        // The other seeded dev session of the case list that the work
+        // mutation does not touch.
+        const other = DEV_SESSION_REFRESH_CASES.find(
+          (candidate) => candidate !== scenario,
+        )!;
+        const otherRow = table
+          .getByRole("row")
+          .filter({ hasText: other.session });
+        const pendingReads = () =>
+          browser.evaluate(
+            () => window.sandrunDevSessionRefresh!.pendingReads().length,
+          );
+        const selectOwner = async (name: "Everyone" | "Only mine") => {
+          await owner.tap();
+          await screen.getByRole("option", name, { exact: true }).tap();
+        };
+
+        // Warm Everyone and Only mine, each with and without ended sessions.
+        await devSessions.tap();
+        await expect(row.getByRole("cell", scenario.activeState)).toBeVisible();
+        await showEnded.tap();
+        await expect(table).toContainText("compiler check");
+        await selectOwner("Only mine");
+        await expect(row.getByRole("cell", scenario.activeState)).toBeVisible();
+        await showEnded.tap();
+        await expect(row.getByRole("cell", scenario.activeState)).toBeVisible();
+        await expect(row.getByRole("button", "Delete")).toBeVisible();
+
+        await screen.getByRole("link", scenario.page).tap();
+        const workRow = screen
+          .getByRole("table", scenario.page)
+          .getByRole("row")
+          .filter({ hasText: scenario.workRow });
+        await workRow.getByRole("button", scenario.action).tap();
+        const dialog = screen.getByRole("alertdialog", scenario.dialog);
+        await dialog.getByRole("button", scenario.confirm).tap();
+        await expect(dialog).toBeHidden();
+        await waitForDialogExit(browser);
+        await expect(workRow).toBeHidden();
+
+        // Everyone, without ended sessions: the read is pending or failing,
+        // and the cache has dropped the ended session but not the other one.
+        await devSessions.tap();
+        await expect(
+          otherRow.getByRole("cell", other.activeState),
+        ).toBeVisible();
+        await expect(row).toHaveCount(0);
+        await expect(table.getByRole("button", "Delete")).toHaveCount(1);
+        if (mode === "hold-read") {
+          await expect.poll(pendingReads).toBeGreaterThan(0);
+        } else {
+          await expect(
+            screen.getByRole("button", "Try again", { exact: true }),
+          ).toBeVisible();
+          await expect(row).toHaveCount(0);
+        }
+        await app.screenshot(`${scenario.screenshot}-${mode}-everyone-default`);
+
+        // Everyone, with ended sessions: terminal and without Delete, while
+        // the other cached rows stay.
+        await showEnded.tap();
+        await expect(row.getByRole("cell", scenario.endedState)).toBeVisible();
+        await expect(row.getByRole("cell", scenario.reason)).toBeVisible();
+        await expect(row.getByRole("cell", scenario.activeState)).toHaveCount(
+          0,
+        );
+        await expect(row.getByRole("button", "Delete")).toHaveCount(0);
+        await expect(table).toContainText("compiler check");
+        await expect(
+          otherRow.getByRole("cell", other.activeState),
+        ).toBeVisible();
+        await app.screenshot(`${scenario.screenshot}-${mode}-everyone-ended`);
+
+        // Only mine, with ended sessions.
+        await selectOwner("Only mine");
+        await expect(row.getByRole("cell", scenario.endedState)).toBeVisible();
+        await expect(row.getByRole("button", "Delete")).toHaveCount(0);
+        await app.screenshot(`${scenario.screenshot}-${mode}-mine-ended`);
+
+        // Only mine, without ended sessions.
+        await showEnded.tap();
+        await expect(row).toHaveCount(0);
+        await expect(
+          otherRow.getByRole("cell", other.activeState),
+        ).toBeVisible();
+        await app.screenshot(`${scenario.screenshot}-${mode}-mine-default`);
+
+        // The replacement reads succeed: the lists show the terminal result.
+        await browser.evaluate(() => {
+          window.sandrunDevSessionRefresh!.settleReads();
+          return null;
+        });
+        // Opening a list that failed to refresh reads it again.
+        await showEnded.tap();
+        await expect(row.getByRole("cell", scenario.endedState)).toBeVisible();
+        await expect(row.getByRole("cell", scenario.reason)).toBeVisible();
+        await expect(row.getByRole("button", "Delete")).toHaveCount(0);
+        await selectOwner("Everyone");
+        await expect(row.getByRole("cell", scenario.endedState)).toBeVisible();
+        await expect(row.getByRole("cell", scenario.reason)).toBeVisible();
+        await expect(row.getByRole("button", "Delete")).toHaveCount(0);
+        await showEnded.tap();
+        await expect(row).toHaveCount(0);
+        await expect(
+          otherRow.getByRole("cell", other.activeState),
+        ).toBeVisible();
+        await app.screenshot(`${scenario.screenshot}-${mode}-settled`);
       });
     }
   }
