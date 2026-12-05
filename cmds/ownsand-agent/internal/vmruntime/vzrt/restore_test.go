@@ -58,18 +58,24 @@ func TestFailedRestoreAfterTerminalNotification(t *testing.T) {
 	}
 }
 
-func TestWaitGuestResultRechecksExitAfterReadiness(t *testing.T) {
+func TestWaitGuestResult(t *testing.T) {
 	t.Parallel()
 
 	probeErr := errors.New("probe failed")
 	for _, tc := range []struct {
 		name     string
 		readyErr error
-		exit     bool
-		wantErr  string
-		wantIs   error
+		// exitBefore closes the exit channel before the wait starts, so both
+		// select cases are ready.
+		exitBefore bool
+		// exitAfterReady closes the exit channel only after the readiness
+		// result was received. Only the recheck after readiness can see it.
+		exitAfterReady bool
+		wantErr        string
+		wantIs         error
 	}{
-		{name: "closed exit with successful readiness", exit: true, wantErr: "vzrt: the VM stopped during boot"},
+		{name: "closed exit with successful readiness", exitBefore: true, wantErr: "vzrt: the VM stopped during boot"},
+		{name: "exit after successful readiness", exitAfterReady: true, wantErr: "vzrt: the VM stopped during boot"},
 		{name: "open exit with successful readiness"},
 		{name: "probe error", readyErr: probeErr, wantErr: "vzrt: guest helper not ready", wantIs: probeErr},
 	} {
@@ -78,21 +84,35 @@ func TestWaitGuestResultRechecksExitAfterReadiness(t *testing.T) {
 			ready := make(chan error, 1)
 			ready <- tc.readyErr
 			exited := make(chan struct{})
-			if tc.exit {
+			if tc.exitBefore {
 				close(exited)
 			}
+			var afterReady func()
+			if tc.exitAfterReady {
+				afterReady = func() { close(exited) }
+			}
 
-			err := waitGuestResult(ready, exited)
+			err := waitGuestResultWith(ready, exited, afterReady)
 			if tc.wantErr == "" {
 				if err != nil {
-					t.Fatalf("waitGuestResult() = %v, want nil", err)
+					t.Fatalf("waitGuestResultWith() = %v, want nil", err)
 				}
 				return
 			}
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) || (tc.wantIs != nil && !errors.Is(err, tc.wantIs)) {
-				t.Fatalf("waitGuestResult() = %v, want error containing %q and wrapping %v", err, tc.wantErr, tc.wantIs)
+				t.Fatalf("waitGuestResultWith() = %v, want error containing %q and wrapping %v", err, tc.wantErr, tc.wantIs)
 			}
 		})
+	}
+}
+
+func TestWaitGuestResultDelegatesToSeamWithoutHook(t *testing.T) {
+	t.Parallel()
+
+	ready := make(chan error, 1)
+	ready <- nil
+	if err := waitGuestResult(ready, make(chan struct{})); err != nil {
+		t.Fatalf("waitGuestResult() = %v, want nil", err)
 	}
 }
 

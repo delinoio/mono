@@ -390,9 +390,27 @@ const HTML_TAG = new RegExp(
   "uy",
 );
 
+// CommonMark angle-bracket autolinks. A URI autolink is a scheme of 2 to 32
+// characters (a letter, then letters, digits, `+`, `.` or `-`), a colon and
+// any characters except whitespace, control characters, `<` and `>`. An email
+// autolink is the HTML5 email address grammar. The scanner treats both forms
+// as one protected destination whatever the scheme, so a translation cannot
+// change, drop or duplicate an address or a `mailto:` or other URI target.
+export const ANGLE_AUTOLINK = new RegExp(
+  "<(?:" +
+    "[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\\s\\x00-\\x1f<>]*" +
+    "|[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9]" +
+    "(?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?" +
+    "(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*" +
+    ")>",
+  "u",
+);
+const ANGLE_AUTOLINK_AT = new RegExp(ANGLE_AUTOLINK.source, "uy");
+
 // Backtick runs pair as CommonMark code spans, which bind tighter than link
-// syntax. Raw HTML tags bind just as tightly. Between runs, an HTML tag is
-// skipped whole, and so is a `](` that closes a bracket pair and forms a valid
+// syntax. Raw HTML tags and angle-bracket autolinks bind just as tightly (an
+// autolink destination can hold a backtick). Between runs, an HTML tag or an
+// autolink is skipped whole, and so is a `](` that closes a bracket pair and forms a valid
 // inline link (its destination and title), so a backtick there never opens or
 // closes a span. A run that follows a skipped region still pairs normally; a
 // span that starts before such a region keeps its precedence, as in CommonMark.
@@ -442,7 +460,11 @@ function scanInlineCode(text, start, end, ranges) {
       } else if (char === "<") {
         HTML_COMMENT.lastIndex = position;
         HTML_TAG.lastIndex = position;
-        const tag = HTML_COMMENT.exec(paragraph) ?? HTML_TAG.exec(paragraph);
+        ANGLE_AUTOLINK_AT.lastIndex = position;
+        const tag =
+          HTML_COMMENT.exec(paragraph) ??
+          HTML_TAG.exec(paragraph) ??
+          ANGLE_AUTOLINK_AT.exec(paragraph);
         if (tag) skipEnd = position + tag[0].length;
       }
       position++;

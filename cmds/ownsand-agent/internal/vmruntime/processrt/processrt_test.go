@@ -47,12 +47,87 @@ func run(m *testing.M) int {
 	}
 	defer os.RemoveAll(dir)
 	guestBinary = filepath.Join(dir, "ownsand-guest")
-	out, err := exec.Command("go", "build", "-o", guestBinary, "github.com/delinoio/mono/cmds/ownsand-guest").CombinedOutput()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "build guest helper: %v\n%s", err, out)
+	if err := buildGuestHelper(context.Background(), "go", guestBinary, guestBuildTimeout); err != nil {
+		fmt.Fprintf(os.Stderr, "build guest helper: %v\n", err)
 		return 1
 	}
 	return m.Run()
+}
+
+// guestBuildTimeout bounds the helper build in TestMain. The `go test`
+// timeout only starts when m.Run does, so a stalled build would otherwise
+// hang until an outer watchdog kills the process and skips the deferred
+// removal of the scratch directory.
+const guestBuildTimeout = 5 * time.Minute
+
+// guestBuildWaitDelay bounds how long a build waits for its output pipes after
+// the deadline kills the build command. A descendant of the command can keep
+// the pipes open, which would otherwise block the wait past the deadline.
+const guestBuildWaitDelay = 2 * time.Second
+
+// buildGuestHelper builds the guest helper into output with the given go
+// command. It stops the build when timeout elapses and returns an error that
+// names the timeout and includes the captured build output.
+func buildGuestHelper(ctx context.Context, goCommand, output string, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, goCommand, "build", "-o", output, "github.com/delinoio/mono/cmds/ownsand-guest")
+	cmd.WaitDelay = guestBuildWaitDelay
+	out, err := cmd.CombinedOutput()
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return fmt.Errorf("timed out after %s: %w\n%s", timeout, ctx.Err(), out)
+	}
+	if err != nil {
+		return fmt.Errorf("%w\n%s", err, out)
+	}
+	return nil
+}
+
+// writeFakeGo writes an executable shell script that stands in for the go
+// command and returns its path.
+func writeFakeGo(t *testing.T, script string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "go")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestBuildGuestHelperTimeout(t *testing.T) {
+	t.Parallel()
+	// The sleep child inherits the output pipes, so the build only returns in
+	// time when the wait delay stops waiting for them.
+	fakeGo := writeFakeGo(t, "echo stalled-build-output\nsleep 30")
+	start := time.Now()
+	err := buildGuestHelper(t.Context(), fakeGo, filepath.Join(t.TempDir(), "out"), 200*time.Millisecond)
+	if err == nil {
+		t.Fatal("buildGuestHelper succeeded; want a timeout error")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("buildGuestHelper error = %v; want context.DeadlineExceeded", err)
+	}
+	for _, want := range []string{"timed out after 200ms", "stalled-build-output"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("buildGuestHelper error = %q; want it to contain %q", err, want)
+		}
+	}
+	if elapsed := time.Since(start); elapsed > 15*time.Second {
+		t.Errorf("buildGuestHelper took %s; want it to stop shortly after the deadline", elapsed)
+	}
+}
+
+func TestBuildGuestHelperFailureAndSuccess(t *testing.T) {
+	t.Parallel()
+	failing := writeFakeGo(t, "echo compile-error >&2\nexit 2")
+	err := buildGuestHelper(t.Context(), failing, filepath.Join(t.TempDir(), "out"), time.Minute)
+	if err == nil || !strings.Contains(err.Error(), "compile-error") || errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("buildGuestHelper failing build error = %v; want a non-timeout error with the build output", err)
+	}
+	succeeding := writeFakeGo(t, "exit 0")
+	if err := buildGuestHelper(t.Context(), succeeding, filepath.Join(t.TempDir(), "out"), time.Minute); err != nil {
+		t.Errorf("buildGuestHelper successful build: %v", err)
+	}
 }
 
 func TestParseProcessList(t *testing.T) {

@@ -20,6 +20,7 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+	"unicode/utf8"
 
 	"connectrpc.com/connect"
 	"golang.org/x/text/unicode/norm"
@@ -59,9 +60,14 @@ type manifestEntry struct {
 }
 
 // parseManifest returns the manifest in b, or an empty manifest when b is
-// not a valid manifest: an unreadable manifest counts as empty.
+// not a valid manifest: an unreadable manifest counts as empty. A manifest
+// that is not valid UTF-8 is unreadable, because json.Unmarshal would
+// silently replace each invalid byte with U+FFFD and so alias distinct paths.
 func parseManifest(b []byte) manifest {
 	var m manifest
+	if !utf8.Valid(b) {
+		return manifest{Version: manifestVersion, Files: map[string]manifestEntry{}}
+	}
 	if err := json.Unmarshal(b, &m); err != nil || m.Version != manifestVersion || m.Files == nil {
 		return manifest{Version: manifestVersion, Files: map[string]manifestEntry{}}
 	}
@@ -159,6 +165,7 @@ func listLocalFiles(ctx context.Context, root *os.Root) (*localList, error) {
 	}
 	out := &localList{}
 	seen := map[string]bool{}
+	nested := newNestedWorktrees(root)
 	for _, p := range splitNUL(listed) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -181,6 +188,16 @@ func listLocalFiles(ctx context.Context, root *os.Root) (*localList, error) {
 		if !validRelPath(p) {
 			return nil, localError(connect.CodeFailedPrecondition, fmt.Errorf("sandrun: git listed a path that is not a local relative path: %q", p))
 		}
+		// The outer index can still track a path below a nested repository or
+		// linked worktree, and then git lists that path without a directory
+		// marker. Sync does not enter a nested worktree, so skip such a path.
+		if top := nested.topRoot(path.Dir(p)); top != "" {
+			if !nested.reported[top] {
+				nested.reported[top] = true
+				out.skipped = append(out.skipped, top)
+			}
+			continue
+		}
 		f, ok, err := readLocalFile(ctx, root, p, entry.mode, symlinkPlaceholders && entry.isSymlink())
 		if err != nil {
 			// A caller cancellation or deadline that ended before the lookup,
@@ -197,6 +214,68 @@ func listLocalFiles(ctx context.Context, root *os.Root) (*localList, error) {
 	sort.Slice(out.files, func(i, j int) bool { return out.files[i].rel < out.files[j].rel })
 	sort.Strings(out.skipped)
 	return out, nil
+}
+
+// nestedWorktrees finds directories below the sync root that are the root of
+// another Git working tree. A directory is such a root when it holds a ".git"
+// directory (a nested repository) or a ".git" file that starts with "gitdir:"
+// (a linked worktree or a submodule checkout).
+type nestedWorktrees struct {
+	root *os.Root
+	// tops memoizes the outermost nested worktree root of a directory, or ""
+	// when the directory is not inside one.
+	tops map[string]string
+	// reported records the roots already added to the skipped list.
+	reported map[string]bool
+}
+
+func newNestedWorktrees(root *os.Root) *nestedWorktrees {
+	return &nestedWorktrees{root: root, tops: map[string]string{}, reported: map[string]bool{}}
+}
+
+// topRoot returns the outermost nested worktree root that is dir or one of its
+// parents, or "" when there is none. The sync root itself never counts. dir is
+// a slash-separated path relative to the sync root; "." is the sync root.
+func (n *nestedWorktrees) topRoot(dir string) string {
+	if dir == "." || dir == "" {
+		return ""
+	}
+	if top, ok := n.tops[dir]; ok {
+		return top
+	}
+	top := n.topRoot(path.Dir(dir))
+	if top == "" && n.isRoot(dir) {
+		top = dir
+	}
+	n.tops[dir] = top
+	return top
+}
+
+// isRoot reports whether dir holds a Git directory or gitfile. It does not
+// follow a symbolic link at the final component and treats a lookup failure as
+// "not a nested worktree": the file read that follows reports real errors.
+func (n *nestedWorktrees) isRoot(dir string) bool {
+	name := filepath.FromSlash(dir + "/.git")
+	info, err := n.root.Lstat(name)
+	if err != nil {
+		return false
+	}
+	if info.IsDir() {
+		return true
+	}
+	if !info.Mode().IsRegular() {
+		return false
+	}
+	f, err := n.root.Open(name)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var head [len("gitdir:")]byte
+	if _, err := io.ReadFull(f, head[:]); err != nil {
+		return false
+	}
+	return string(head[:]) == "gitdir:"
 }
 
 // lookupLocalFile returns the entry at rel, or nil for an absent path or a

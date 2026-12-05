@@ -103,6 +103,13 @@ func createStateRoot(dir string) error {
 	return err
 }
 
+// recreateStateSubdir creates an emptied state subdirectory again. It inherits
+// the access control list of the protected state root, so no further
+// permission change is needed on Windows.
+func recreateStateSubdir(path string) error {
+	return os.MkdirAll(path, 0o700)
+}
+
 func prepareStateSubdir(path string) error {
 	if err := os.Mkdir(path, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err

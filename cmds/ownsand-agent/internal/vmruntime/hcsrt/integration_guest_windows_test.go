@@ -161,7 +161,7 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 	small := windowsCommand(id, "", vcpus, mem, ownsandv1.NetworkMode_NETWORK_MODE_NONE)
 	small.Resources.DiskGib = 1
 	sb, err := m.Create(context.Background(), small)
-	if err := checkUndersizedDiskRejection(sb, err); err != nil {
+	if err := checkUndersizedDiskRejection(sb, err, small.Resources.DiskGib, 0); err != nil {
 		t.Fatalf("a create below the image disk size: entry %v: %v", sb, err)
 	}
 	// The directory of the failed sandbox itself must be gone; a count alone
@@ -248,7 +248,7 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 	// probe command and the acceptance of an answer share one deadline.
 	pollCtx, cancelPoll := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancelPoll()
-	poll, err := waitForPartitionSize(pollCtx, (windowsDiskGiB-2)<<30, 5*time.Second, func(ctx context.Context) (string, error) {
+	poll, err := waitForPartitionSize(pollCtx, (windowsDiskGiB-2)<<30, 5*time.Second, time.Now, func(ctx context.Context) (string, error) {
 		out, ex, err := e.tryExec(ctx, sb.GetSandboxId(), "powershell.exe", "-NoProfile", "-Command", "(Get-Partition -DriveLetter C).Size")
 		if err == nil && !execSucceeded(ex) {
 			err = fmt.Errorf("probe exited %v", ex)
