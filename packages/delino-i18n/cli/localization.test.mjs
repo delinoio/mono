@@ -4529,6 +4529,121 @@ test("backtick lines in a raw HTML block never open a Markdown fence", () => {
   );
 });
 
+// Each block holds a literal fence marker line that CommonMark treats as HTML
+// text: types 3 to 7 end at a delimiter or a blank line, not at the marker.
+const HTML_BLOCKS_WITH_FENCE_MARKER = [
+  ["processing instruction", "<?php\n```\n?>\n"],
+  ["processing instruction with tildes", "<?php\n~~~\n?>\n"],
+  ["declaration", "<!DOCTYPE html\n```\n>\n"],
+  ["CDATA section", "<![CDATA[\n```\n]]>\n"],
+  ["block-level tag", "<div>\n```\n</div>\n"],
+  ["block-level tag with tildes", "<div>\n~~~\n</div>\n"],
+  ["closing block-level tag", "</div>\n```\n"],
+  ["details", "<details>\n```\n</details>\n"],
+  ["uppercase tag name", "<DIV>\n```\n</DIV>\n"],
+  ["tag with an attribute", '<div class="a">\n```\n</div>\n'],
+  ["standalone inline tag", "<span>\n```\n</span>\n"],
+  ["standalone custom element", "<custom-el>\n```\n</custom-el>\n"],
+  ["standalone closing tag", "</span>\n```\n"],
+  ["standalone tag with attributes", '<a href="/x" class=y>\n```\n</a>\n'],
+  ["standalone tag, trailing space", "<span> \n```\n</span>\n"],
+  ["block quote", "> <div>\n> ```\n> </div>\n"],
+  ["list item", "- <div>\n  ```\n  </div>\n"],
+  ["list item with a standalone tag", "1. <span>\n   ```\n   </span>\n"],
+  ["after paragraph text", "Text\n<div>\n```\n</div>\n"],
+];
+
+test("fence markers in an HTML block of types 3 to 7 are HTML text", () => {
+  const code = "```\ncode\n```\n";
+  const other = "```\nother\n```\n";
+  for (const [name, html] of HTML_BLOCKS_WITH_FENCE_MARKER) {
+    for (const newline of ["\n", "\r\n"]) {
+      const eol = (text) => text.replaceAll("\n", newline);
+      // The block ends at its delimiter or blank line, so the fence after it
+      // is a real code block: its text cannot change.
+      assert.throws(
+        () =>
+          validateTranslation(
+            eol(`${html}\n${code}`),
+            eol(`${html}\n${other}`),
+            true,
+          ),
+        /Translation changed protected code blocks/u,
+        name,
+      );
+      // Prose after the block is ordinary text: its heading text can change
+      // while the level and the ID stay checked.
+      validateTranslation(
+        eol(`${html}\n# Heading {#id}\n`),
+        eol(`${html}\n# Titre {#id}\n`),
+        true,
+      );
+      assert.throws(
+        () =>
+          validateTranslation(
+            eol(`${html}\n# Heading\n`),
+            eol(`${html}\n## Titre\n`),
+            true,
+          ),
+        /Translation changed protected heading structure/u,
+        name,
+      );
+    }
+    // Link localization leaves the real fence alone and still localizes the
+    // prose link after it.
+    const source = `${html}\n\`\`\`\n[a](/example)\n\`\`\`\n\n[b](/example)\n`;
+    assert.equal(
+      localizeLinks(source, "ko", "en"),
+      source.replace("\n[b](/example)", "\n[b](/ko/example)"),
+      name,
+    );
+  }
+});
+
+test("HTML block of types 3 to 7 boundaries follow CommonMark", () => {
+  const code = "```\ncode\n```\n";
+  const other = "```\nother\n```\n";
+  const rejected = (source) => {
+    try {
+      // Change the last fence, which is the one a case expects to be code.
+      const at = source.lastIndexOf(code);
+      validateTranslation(
+        source,
+        source.slice(0, at) + other + source.slice(at + code.length),
+        true,
+      );
+      return false;
+    } catch (error) {
+      assert.match(error.message, /Translation changed protected code blocks/u);
+      return true;
+    }
+  };
+  // With no blank line the fence marker and the code stay inside the block,
+  // so the text between the markers is HTML and can change.
+  for (const html of ["<div>\n", "<?php\n", "<span>\n", "<!A\n", "<![CDATA[\n"])
+    assert.equal(rejected(`${html}${code}`), false, html);
+  // A type 7 block cannot interrupt a paragraph, so the fence after it is a
+  // real fence, while a type 6 block interrupts the paragraph.
+  assert.equal(rejected(`Text\n<span>\n${code}`), true);
+  assert.equal(rejected(`Text\n<div>\n\`\`\`\n</div>\n\n${code}`), true);
+  // A tag followed by text or split across lines is no type 7 start.
+  assert.equal(rejected(`<span>x\n${code}`), true);
+  assert.equal(rejected(`<span\nclass="a">\n${code}`), true);
+  // A tag name that only starts like a block-level name is no type 6 start
+  // (here text follows the tag, so it is no type 7 start either).
+  assert.equal(rejected(`<divx> text\n${code}`), true);
+  assert.equal(rejected(`<div-x y> text\n${code}`), true);
+  // `<?>` already holds `?>`, so the block ends on its own line.
+  assert.equal(rejected(`<?>\n${code}`), true);
+  // An end delimiter that comes only later does not close the block early.
+  assert.equal(rejected(`<?php\n${code}?>\n\n${code}`), true);
+  assert.equal(rejected(`<div>\n\n${code}`), true);
+  // Comments, inline HTML and prose stay as before.
+  assert.equal(rejected(`<!-- c\n${code}-->\n\n${code}`), true);
+  assert.equal(rejected(`Text <span>\n${code}`), true);
+  assert.equal(rejected(`<pre>\n\`\`\`\n</pre>\n\n${code}`), true);
+});
+
 test("Markdown fences outside raw HTML blocks stay protected", () => {
   assert.throws(
     () =>
@@ -4554,8 +4669,8 @@ test("Markdown fences outside raw HTML blocks stay protected", () => {
   assert.throws(
     () =>
       validateTranslation(
-        "<prefix>\n```\ncode\n```\n",
-        "<prefix>\n```\nother\n```\n",
+        "<prefix> text\n```\ncode\n```\n",
+        "<prefix> text\n```\nother\n```\n",
         true,
       ),
     /Translation changed protected code blocks/u,
