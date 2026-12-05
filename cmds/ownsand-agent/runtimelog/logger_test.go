@@ -152,9 +152,14 @@ func TestBatchShutdownDeadlinePreservesLocalJSON(t *testing.T) {
 	var local bytes.Buffer
 	exporter := &blockingExporter{deadline: make(chan time.Time, 1)}
 	// Override inherited SDK settings and let the runtime deadline expire first.
+	// OTEL_BLRP_MAX_EXPORT_BATCH_SIZE and OTEL_BLRP_MAX_QUEUE_SIZE can set the
+	// batch size or queue size to one record. The processor would then export
+	// the record before shutdown, so set both limits above one record.
 	processor := sdklog.NewBatchProcessor(exporter,
 		sdklog.WithExportInterval(time.Hour),
 		sdklog.WithExportTimeout(2*testTimeout),
+		sdklog.WithExportMaxBatchSize(512),
+		sdklog.WithMaxQueueSize(2048),
 	)
 	logger, shutdown := New(&local, slog.LevelInfo, Guest, processor)
 	logger.Error("listen failed")
