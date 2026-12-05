@@ -120,3 +120,62 @@ func TestPollTokenPreservesIntervalAndExplicitDeadline(t *testing.T) {
 		})
 	}
 }
+
+// lateNotifyContext declares a deadline but never publishes it: Err stays nil
+// (or err when set) and Done never closes, like a context whose deadline timer
+// notification lags behind the clock.
+type lateNotifyContext struct {
+	context.Context
+	deadline time.Time
+	err      error
+}
+
+func (c lateNotifyContext) Deadline() (time.Time, bool) { return c.deadline, true }
+
+func (c lateNotifyContext) Err() error { return c.err }
+
+func TestPollTokenEnforcesDeclaredCallerDeadline(t *testing.T) {
+	tokenBody := `{"access_token":"access","refresh_token":"refresh"}`
+	for _, tc := range []struct {
+		name string
+		// callerAfter and grantAfter are the deadlines relative to the start.
+		callerAfter time.Duration
+		grantAfter  time.Duration
+		published   error
+		// responseDelay is how long the token endpoint takes to answer.
+		responseDelay time.Duration
+		wantErr       error
+		wantRequests  int
+	}{
+		{"backoff past the caller deadline sends no request", 3 * time.Second, time.Minute, nil, 0, context.DeadlineExceeded, 0},
+		{"token that arrives after the caller deadline is rejected", 7 * time.Second, time.Minute, nil, 5 * time.Second, context.DeadlineExceeded, 1},
+		{"equal deadlines return the caller deadline error", 7 * time.Second, 7 * time.Second, nil, 5 * time.Second, context.DeadlineExceeded, 1},
+		{"equal deadlines during the backoff return the caller deadline error", 3 * time.Second, 3 * time.Second, nil, 0, context.DeadlineExceeded, 0},
+		{"earlier grant expiry still returns the expiry", time.Minute, 3 * time.Second, nil, 0, ErrExpired, 0},
+		{"earlier grant expiry rejects a late token", time.Minute, 7 * time.Second, nil, 5 * time.Second, ErrExpired, 1},
+		{"published cancellation wins over the due deadline", 3 * time.Second, time.Minute, context.Canceled, 0, context.Canceled, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				requests := 0
+				cfg := Config{Endpoint: "https://issuer.example", AppID: "app", HTTPClient: &http.Client{
+					Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+						requests++
+						time.Sleep(tc.responseDelay)
+						return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(tokenBody))}, nil
+					}),
+				}}
+				da := &DeviceAuthorization{DeviceCode: "device", ExpiresIn: 60, Interval: 5, ExpiresAt: start.Add(tc.grantAfter)}
+				ctx := lateNotifyContext{Context: context.Background(), deadline: start.Add(tc.callerAfter), err: tc.published}
+				token, err := cfg.PollToken(ctx, da, 0)
+				if token != nil || err != tc.wantErr {
+					t.Fatalf("got (%v, %v), want no token and %v", token, err, tc.wantErr)
+				}
+				if requests != tc.wantRequests {
+					t.Fatalf("sent %d token requests, want %d", requests, tc.wantRequests)
+				}
+			})
+		})
+	}
+}
