@@ -1579,6 +1579,61 @@ func TestCleanupHostListFailure(t *testing.T) {
 	}
 }
 
+// A command that hangs fails only its own resource at its deadline: the
+// clean-up still attempts the next tap and the table, and the error names the
+// timed-out tap with the deadline error. A deadline never counts as "already
+// absent", even when the tap is gone afterwards.
+func TestCleanupHostBoundsEachCommand(t *testing.T) {
+	var cmds []string
+	ops := hostCleanupOps{
+		listTaps: func() ([]string, error) { return []string{"osb-00000000001", "osb-00000000002"}, nil },
+		run: func(ctx context.Context, name string, args ...string) error {
+			line := name + " " + strings.Join(args, " ")
+			cmds = append(cmds, line)
+			if line == "ip link del osb-00000000001" {
+				<-ctx.Done()
+				return ctx.Err()
+			}
+			return nil
+		},
+		tapExists: func(string) bool { return false },
+		timeout:   20 * time.Millisecond,
+	}
+	err := cleanupHost(discardLogger(), ops)
+	if err == nil {
+		t.Fatal("cleanupHost reported no error for the timed-out tap")
+	}
+	if !strings.Contains(err.Error(), "delete tap device osb-00000000001") || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("error %q does not name the timed-out tap with the deadline error", err)
+	}
+	if strings.Contains(err.Error(), "osb-00000000002") {
+		t.Fatalf("error %q names a tap that was deleted", err)
+	}
+	want := []string{"ip link del osb-00000000001", "ip link del osb-00000000002", "nft delete table inet ownsand"}
+	if !slices.Equal(cmds, want) {
+		t.Fatalf("commands %q, want %q: later resources must be attempted", cmds, want)
+	}
+}
+
+// A table deletion that hangs fails with the deadline error and does not
+// count as an absent table.
+func TestCleanupHostTableTimeout(t *testing.T) {
+	ops := hostCleanupOps{
+		listTaps: func() ([]string, error) { return nil, nil },
+		run: func(ctx context.Context, _ string, _ ...string) error {
+			<-ctx.Done()
+			// The message matches the "absent" patterns on purpose.
+			return fmt.Errorf("table does not exist: %w", ctx.Err())
+		},
+		tapExists: func(string) bool { return true },
+		timeout:   20 * time.Millisecond,
+	}
+	err := cleanupHost(discardLogger(), ops)
+	if err == nil || !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "delete nftables table inet ownsand") {
+		t.Fatalf("error %v", err)
+	}
+}
+
 // A retry after a partial failure succeeds once the remaining resource is
 // removable.
 func TestCleanupHostRetryAfterPartialFailure(t *testing.T) {
