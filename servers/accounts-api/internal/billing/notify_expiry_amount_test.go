@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/servers/accounts-api/internal/directory"
+	"github.com/delinoio/mono/servers/accounts-api/internal/email"
 )
 
 func expiryAmountFixture(t *testing.T) (f *fixture, acct, grant, id string) {
@@ -175,6 +176,74 @@ func TestCreditExpiryNotificationKeepsAttemptedAmount(t *testing.T) {
 				t.Fatal("accepted amounts did not match the balance at the first attempt for each key")
 			}
 		})
+	}
+}
+
+// TestCreditExpiryNotificationSavesAmountAtFirstEligibleSend covers a recipient
+// that is skipped before any provider call. It must get the remainder at its
+// first eligible send, while a recipient whose send was attempted keeps the
+// amount that was saved before that send.
+func TestCreditExpiryNotificationSavesAmountAtFirstEligibleSend(t *testing.T) {
+	t.Parallel()
+	f, acct, _, id := expiryAmountFixture(t)
+	first, second := f.resendRecipients(acct)
+	firstUser, err := f.dir.User(ctx(), first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var demoted, failFirst atomic.Bool
+	demoted.Store(true)
+	failFirst.Store(true)
+	f.s.directory = notificationDirectoryFunc(func(ctx context.Context, userID string) (directory.User, error) {
+		if userID == second && demoted.Load() {
+			// The profile lookup is the last step before the eligibility
+			// check, so the recipient loses its role in between.
+			f.execResendSQL(`UPDATE billing_account_members SET role = 'viewer'
+				WHERE billing_account_id = $1 AND user_id = $2`, acct, second)
+		}
+		return f.dir.User(ctx, userID)
+	})
+	f.s.email = &hookSender{next: f.email, before: func(_ context.Context, msg email.Message) error {
+		if msg.To == firstUser.PrimaryEmail && failFirst.Load() {
+			return errors.New("send failed")
+		}
+		return nil
+	}}
+
+	if err := f.s.DeliverNotifications(ctx()); err != nil {
+		t.Fatal(err)
+	}
+	if st := f.noticeState(id); st.Sent || st.Abandoned || st.Attempts != 1 || len(st.Recipients) != 0 ||
+		len(f.email.Messages()) != 0 {
+		t.Fatalf("first attempt did not leave the notice pending: %+v", st)
+	}
+	saved := `SELECT count(*) FROM billing_notification_expiry_amounts WHERE notification_id = $1 AND user_id = $2`
+	if f.count(saved, id, first) != 1 || f.count(saved, id, second) != 0 {
+		t.Fatal("only the recipient whose send was attempted should have a saved amount")
+	}
+
+	demoted.Store(false)
+	failFirst.Store(false)
+	f.execResendSQL(`UPDATE billing_account_members SET role = 'admin'
+		WHERE billing_account_id = $1 AND user_id = $2`, acct, second)
+	f.deduct(acct, 4*usd)
+	f.clock.Advance(time.Minute)
+	if err := f.s.DeliverNotifications(ctx()); err != nil {
+		t.Fatal(err)
+	}
+	st, msgs := f.noticeState(id), f.email.Messages()
+	if !st.Sent || st.Abandoned || len(msgs) != 2 || len(st.Recipients) != 2 {
+		t.Fatalf("retry did not deliver to both recipients: state %+v, got %d sends", st, len(msgs))
+	}
+	secondUser, err := f.dir.User(ctx(), second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, msg := range msgs {
+		want := map[string]string{firstUser.PrimaryEmail: "$10.00", secondUser.PrimaryEmail: "$6.00"}[msg.To]
+		if want == "" || !strings.Contains(msg.Text, want+" of credit expires") {
+			t.Fatalf("email to %q should show %q: %s", msg.To, want, msg.Text)
+		}
 	}
 }
 
