@@ -179,7 +179,10 @@ var osFileOps = fileOps{
 // previous file (a manifest or a signature of an earlier run) with its old
 // bytes. os.Rename replaces an existing file on Windows too.
 func writeFileAtomic(path string, data []byte, perm os.FileMode, ops fileOps) (err error) {
-	f, err := ops.createTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
+	// The temporary name is fixed and short: deriving it from the destination
+	// basename would exceed the file name limit (255 bytes on common
+	// filesystems) for a valid destination whose basename is already long.
+	f, err := ops.createTemp(filepath.Dir(path), ".release-manifest-*.tmp")
 	if err != nil {
 		return err
 	}

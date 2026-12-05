@@ -585,6 +585,47 @@ func TestWriteFileAtomicCreatesAndReplaces(t *testing.T) {
 	}
 }
 
+// A destination whose basename is at the 255-byte file name limit can be
+// written and replaced: the temporary name does not derive from the basename.
+func TestWriteFileAtomicLongBasename(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, strings.Repeat("a", 255))
+	if err := os.WriteFile(path, []byte("old bytes"), 0o644); err != nil {
+		t.Skipf("the filesystem rejects a 255-byte file name: %v", err)
+	}
+	for _, content := range []string{"first replacement", "second, replaced"} {
+		if err := writeFileAtomic(path, []byte(content), 0o600, osFileOps); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(path)
+		if err != nil || string(got) != content {
+			t.Fatalf("output %q (%v), want %q", got, err, content)
+		}
+		if runtime.GOOS != "windows" {
+			if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {
+				t.Fatalf("mode %v, want 0600", info.Mode().Perm())
+			}
+		}
+		if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+			t.Fatalf("directory holds %d entries, want only the output", len(entries))
+		}
+	}
+
+	errInjected := errors.New("injected failure")
+	ops := osFileOps
+	ops.rename = func(string, string) error { return errInjected }
+	if err := writeFileAtomic(path, []byte("failed write"), 0o600, ops); !errors.Is(err, errInjected) {
+		t.Fatalf("error %v, want the injected failure", err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != "second, replaced" {
+		t.Fatalf("output %q (%v), want the earlier bytes", got, err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Fatalf("directory holds %d entries, want only the output (temporary file left behind)", len(entries))
+	}
+}
+
 // The commands keep an existing manifest and signature when the replacement
 // fails: the output directory is read-only, so no temporary file can be made.
 func TestCommandsKeepExistingOutputsOnWriteFailure(t *testing.T) {
