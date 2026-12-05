@@ -5,6 +5,7 @@ package billing
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -196,9 +197,13 @@ func TestCloseAccountPendingCheckoutAlreadyClosedAtPaddle(t *testing.T) {
 		name         string
 		cancelStatus int
 		cancelCode   string
+		// wantRequests is the exact sequence of Paddle requests that the
+		// closure sends. A not_found cancellation confirms closure at once, so
+		// a lookup there is redundant; a rejected cancellation needs the lookup.
+		wantRequests []string
 	}{
-		{"missing at cancellation", http.StatusNotFound, paddle.CodeNotFound},
-		{"missing at lookup", http.StatusConflict, "transaction_immutable"},
+		{"missing at cancellation", http.StatusNotFound, paddle.CodeNotFound, []string{"PATCH"}},
+		{"missing at lookup", http.StatusConflict, "transaction_immutable", []string{"PATCH", "GET"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -207,12 +212,25 @@ func TestCloseAccountPendingCheckoutAlreadyClosedAtPaddle(t *testing.T) {
 			path := "/transactions/" + txnID
 			f.paddle.Fail("PATCH "+path, &paddletest.Failure{Status: tc.cancelStatus, Code: tc.cancelCode})
 			f.paddle.Fail("GET "+path, &paddletest.Failure{Status: http.StatusNotFound, Code: paddle.CodeNotFound})
+			// Only the requests that the closure sends count; the checkout
+			// setup above already recorded its own requests.
+			before := len(f.paddle.Requests())
 			if err := f.closeAccount(acct); err != nil {
 				t.Fatal(err)
 			}
 			stored, err := LoadSubscription(ctx(), f.db.Pool, acct, false)
 			if err != nil || stored.Status != SubscriptionCanceled || stored.CheckoutTransactionID != "" {
 				t.Fatalf("stored subscription = %+v, %v, want canceled with no checkout reference", stored, err)
+			}
+			var got []string
+			for _, r := range f.paddle.Requests()[before:] {
+				if r.Path != path {
+					t.Fatalf("closure request %s %s, want only requests for %s", r.Method, r.Path, path)
+				}
+				got = append(got, r.Method)
+			}
+			if !slices.Equal(got, tc.wantRequests) {
+				t.Fatalf("closure requests for %s = %v, want %v", path, got, tc.wantRequests)
 			}
 		})
 	}
