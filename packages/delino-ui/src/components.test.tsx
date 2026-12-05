@@ -3262,24 +3262,35 @@ function declaresFullOpacity(rule: string): boolean {
   return /(^|[;\s{])opacity:\s*1\s*(;|$)/.test(rule);
 }
 
-// Reads one opaque `#rrggbb` custom property from the given rule bodies, the
-// last body winning. It returns undefined only when no body declares the
-// property. A declaration whose whole value is not an opaque 6-digit hex (for
-// example an 8-digit or zero-alpha value) throws, so that a scoped override the
-// helper cannot read never falls through to the root token via `??`.
+// Reads one opaque `#rrggbb` custom property from the given rule bodies. Within
+// a body the last declaration wins, and a later body wins over an earlier one,
+// as in the cascade. It returns undefined only when no body declares the
+// property. A winning declaration whose whole value is not an opaque 6-digit
+// hex (for example an 8-digit or zero-alpha value) throws, so that a scoped
+// override the helper cannot read never falls through to the root token via
+// `??`. Any `!important` declaration of the property also throws, because the
+// helper does not model importance and the last declaration may not win.
 function property(declarations: string[], name: string): string | undefined {
-  const pattern = new RegExp(`(?:^|[ ;{])${name}: ([^;}]*)`);
-  for (const text of [...declarations].reverse()) {
-    const value = pattern.exec(text)?.[1]?.trim();
-    if (value === undefined) continue;
-    if (!/^#[0-9a-fA-F]{6}$/.test(value)) {
-      throw new Error(
-        `${name} must be an opaque 6-digit hex value, received "${value}"`,
-      );
+  const pattern = new RegExp(`(?:^|[ ;{])${name}: ([^;}]*)`, "g");
+  let winner: string | undefined;
+  for (const text of declarations) {
+    for (const match of text.matchAll(pattern)) {
+      const value = match[1]!.trim();
+      if (/!\s*important\s*$/i.test(value)) {
+        throw new Error(
+          `${name} must not be declared !important, received "${value}"`,
+        );
+      }
+      winner = value;
     }
-    return value;
   }
-  return undefined;
+  if (winner === undefined) return undefined;
+  if (!/^#[0-9a-fA-F]{6}$/.test(winner)) {
+    throw new Error(
+      `${name} must be an opaque 6-digit hex value, received "${winner}"`,
+    );
+  }
+  return winner;
 }
 
 describe("stylesheet hex token helper", () => {
@@ -3292,6 +3303,41 @@ describe("stylesheet hex token helper", () => {
     expect(
       contrast(muted!, property(dark, "--dui-color-surface")!),
     ).toBeGreaterThanOrEqual(4.5);
+  });
+
+  test("reads the last declaration of a property in one rule body", () => {
+    const dark = [
+      ":root { --dui-color-text-muted: #b0b8c1; --dui-color-text-muted: #1e1e24; --dui-color-surface: #1e1e24; }",
+    ];
+    const muted = property(dark, "--dui-color-text-muted");
+    expect(muted).toBe("#1e1e24");
+    expect(contrast(muted!, property(dark, "--dui-color-surface")!)).toBe(1);
+  });
+
+  test("rejects a non-hex later declaration that shadows an opaque one", () => {
+    const dark = [
+      ":root { --dui-color-text-muted: #b0b8c1; --dui-color-text-muted: #1e1e2400; }",
+    ];
+    expect(() => property(dark, "--dui-color-text-muted")).toThrow(
+      /opaque 6-digit hex/,
+    );
+  });
+
+  test("rejects an important declaration instead of guessing the winner", () => {
+    expect(() =>
+      property(
+        [":root { --dui-color-text-muted: #b0b8c1 !important; }"],
+        "--dui-color-text-muted",
+      ),
+    ).toThrow(/!important/);
+    expect(() =>
+      property(
+        [
+          ":root { --dui-color-text-muted: #b0b8c1 !important; --dui-color-text-muted: #1e1e24; }",
+        ],
+        "--dui-color-text-muted",
+      ),
+    ).toThrow(/!important/);
   });
 
   test("rejects a zero-alpha placeholder token instead of dropping its alpha", () => {
