@@ -2123,7 +2123,7 @@ test("keeps a follow-up sent during startup behind hello and the first turn", as
   }
 });
 
-test("starts the next queued prompt when CancelTurn ends the active turn", async () => {
+test("drops the queued prompts when CancelTurn ends the active turn", async () => {
   rs.useFakeTimers();
   try {
     const client = createClient(
@@ -2137,8 +2137,9 @@ test("starts the next queued prompt when CancelTurn ends the active turn", async
     const after = await lastSequence(client, target);
     await client.sendMessage({ ...target, clientMessageId: "a", text: "A" });
     await client.sendMessage({ ...target, clientMessageId: "b", text: "B" });
+    await client.sendMessage({ ...target, clientMessageId: "c", text: "C" });
     await rs.advanceTimersByTimeAsync(200);
-    // The held turn A keeps B pending.
+    // The held turn A keeps B and C pending.
     expect(await transcriptKinds(client, target, after)).toEqual([
       "user:A",
       "state:WORKING",
@@ -2146,22 +2147,35 @@ test("starts the next queued prompt when CancelTurn ends the active turn", async
     ]);
 
     await client.cancelTurn({ ...target, clientMessageId: "stop-a" });
-    expect(await transcriptKinds(client, target, after)).toEqual([
+    // The turn ends as cancelled and the session goes idle: neither queued
+    // prompt appears, now or later.
+    const cancelled = [
       "user:A",
       "state:WORKING",
       "agent:I read your message: A",
       "ended:CANCELLED",
-      "user:B",
+      "state:IDLE",
+    ];
+    expect(await transcriptKinds(client, target, after)).toEqual(cancelled);
+    expect((await client.getSession(target)).session?.state).toBe(
+      SessionState.WAITING_FOR_INPUT,
+    );
+    await rs.advanceTimersByTimeAsync(500);
+    expect(await transcriptKinds(client, target, after)).toEqual(cancelled);
+
+    // A prompt sent afterwards starts a new turn as usual.
+    await client.sendMessage({ ...target, clientMessageId: "d", text: "D" });
+    await rs.advanceTimersByTimeAsync(200);
+    expect((await transcriptKinds(client, target, after)).slice(5)).toEqual([
+      "user:D",
       "state:WORKING",
+      "agent:I read your message: D",
     ]);
     expect((await client.getSession(target)).session?.state).toBe(
       SessionState.RUNNING,
     );
-
-    await rs.advanceTimersByTimeAsync(200);
-    await client.cancelTurn({ ...target, clientMessageId: "stop-b" });
-    expect((await transcriptKinds(client, target, after)).slice(-3)).toEqual([
-      "agent:I read your message: B",
+    await client.cancelTurn({ ...target, clientMessageId: "stop-d" });
+    expect((await transcriptKinds(client, target, after)).slice(-2)).toEqual([
       "ended:CANCELLED",
       "state:IDLE",
     ]);

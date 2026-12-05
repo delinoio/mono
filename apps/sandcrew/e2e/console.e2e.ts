@@ -2013,6 +2013,60 @@ describe("chat view", () => {
     await expect(rejectOnly).toContainText("Answer: Reject");
   });
 
+  test("drops the prompt queued behind a stopped turn", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await signInAndOpen(
+      { app, screen },
+      `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`,
+    );
+    // Resolve the seeded turn before sending new prompts.
+    await screen
+      .getByRole("article", "Permission request for go test ./...")
+      .getByRole("button", "Allow once")
+      .tap();
+    const send = screen.getByRole("button", "Send");
+    const message = screen.getByLabel("Message");
+    const normalEnds = screen.getByText("Turn ended", { exact: true });
+    await expect(normalEnds).toHaveCount(2);
+
+    await holdMockAgentStep(browser);
+    await message.tap();
+    await browser.keyboard.type("First held prompt");
+    await send.tap();
+    await expect(screen.getByRole("button", "Stop")).toBeVisible();
+    await message.tap();
+    await browser.keyboard.type("Queued prompt");
+    await send.tap();
+    await expect(
+      screen.getByText("Queued prompt", { exact: true }),
+    ).toHaveCount(0);
+
+    await screen.getByRole("button", "Stop").tap();
+    await expect(screen.getByText("Turn stopped", { exact: true })).toHaveCount(
+      1,
+    );
+    await releaseMockAgentStep(browser);
+    await expect(screen.getByRole("button", "Stop")).toHaveCount(0);
+    await expect(
+      screen.getByText("Queued prompt", { exact: true }),
+    ).toHaveCount(0);
+    await expect(normalEnds).toHaveCount(2);
+    await app.screenshot("stopped-turn-drops-queued-prompt");
+
+    await message.tap();
+    await browser.keyboard.type("Next prompt");
+    await send.tap();
+    await expect(
+      screen.getByText("I read your message: Next prompt", { exact: true }),
+    ).toHaveCount(1);
+    await expect(
+      screen.getByText("I read your message: Queued prompt", { exact: true }),
+    ).toHaveCount(0);
+  });
+
   test("resumes a paused session whose resume waited too long", async ({
     app,
     screen,

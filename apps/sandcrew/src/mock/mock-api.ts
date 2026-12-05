@@ -2558,6 +2558,14 @@ export function createMockTransport(
           }
           const turn = record.activeTurn;
           if (turn !== undefined) {
+            // Like the bridge, CancelTurn drops the prompts that wait behind
+            // the turn, so none of them starts when the turn ends.
+            record.pendingPrompts.length = 0;
+            for (let i = record.pendingInputs.length - 1; i >= 0; i--) {
+              if (record.pendingInputs[i].startsTurn) {
+                record.pendingInputs.splice(i, 1);
+              }
+            }
             endTurn(record, turn, StopReason.CANCELLED);
             return;
           }
