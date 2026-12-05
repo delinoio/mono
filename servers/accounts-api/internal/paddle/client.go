@@ -578,9 +578,14 @@ func (c *Client) CancelSubscription(ctx context.Context, id string, when Effecti
 
 // confirmsCancellationAtPeriodEnd reports whether sub carries a scheduled
 // cancellation whose effective date equals the end of the current billing
-// period, as a cancellation with EffectiveNextBillingPeriod requires.
+// period, as a cancellation with EffectiveNextBillingPeriod requires. Both
+// dates must be usable: an omitted period end decodes to the zero time, and
+// two zero times are equal but confirm nothing.
 func confirmsCancellationAtPeriodEnd(sub Subscription) bool {
 	if !sub.CancelsAtPeriodEnd() || sub.ScheduledChange.EffectiveAt == nil || sub.CurrentBillingPeriod == nil {
+		return false
+	}
+	if sub.ScheduledChange.EffectiveAt.IsZero() || sub.CurrentBillingPeriod.EndsAt.IsZero() {
 		return false
 	}
 	return sub.ScheduledChange.EffectiveAt.Equal(sub.CurrentBillingPeriod.EndsAt)
