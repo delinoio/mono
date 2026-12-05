@@ -464,11 +464,13 @@ func TestTerminationDuringFormattingReapsTheFormatterBeforeCleanup(t *testing.T)
 // matches the pattern in TEST_SIGNAL_AT, waits for TEST_WAIT_FILE so that the
 // formatter stub has installed its handler, and then signals the shell itself.
 // The trap acts only in the top-level shell that matches, so the stubs, which
-// also read BASH_ENV, are unaffected.
+// also read BASH_ENV, are unaffected. It tells the top-level shell from its
+// subshells with BASH_SUBSHELL, not BASHPID, because macOS ships Bash 3.2,
+// which has no BASHPID and fails under set -u.
 const debugSignalEnv = `if [ -n "${TEST_SIGNAL_AT:-}" ]; then
   test_signal_pid="$$"
   trap '
-    if [[ "$BASH_COMMAND" == $TEST_SIGNAL_AT && "$BASHPID" == "$test_signal_pid" ]]; then
+    if [[ "$BASH_COMMAND" == $TEST_SIGNAL_AT && "$BASH_SUBSHELL" == 0 ]]; then
       test_wait=0
       while [ -n "${TEST_WAIT_FILE:-}" ] && [ ! -e "$TEST_WAIT_FILE" ] && [ "$test_wait" -lt 2000 ]; do
         sleep 0.01
