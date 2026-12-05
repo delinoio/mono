@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-// Package guestsync flushes the page cache of a sandbox guest through its
-// guest helper, for the pause and snapshot rules of the runtimes.
+// Package guestsync flushes and quiesces the file system of a sandbox guest
+// through its guest helper, for the pause and snapshot rules of the
+// runtimes.
 package guestsync
 
 import (
@@ -30,6 +31,53 @@ func Sync(ctx context.Context, sandboxID string, dial guestclient.Dialer) error 
 	}
 	if code != 0 {
 		return fmt.Errorf("sync exited with %d", code)
+	}
+	return nil
+}
+
+// FreezeCommand and ThawCommand are the guest commands that Freeze and Thaw
+// run. The Linux base image provides them as busybox applets. The root file
+// system holds the only disk of a guest, because every other mount of the
+// base image is a kernel or memory file system.
+var (
+	FreezeCommand = []string{"fsfreeze", "--freeze", "/"}
+	ThawCommand   = []string{"fsfreeze", "--unfreeze", "/"}
+)
+
+// freezeTimeout bounds one Freeze or Thaw. The guest helper answers an exec
+// from memory, so a command that outlasts it means the guest is not running.
+const freezeTimeout = 30 * time.Second
+
+// Freeze flushes the root file system of the guest and blocks every later
+// write to it until Thaw. The kernel flushes the page cache and the journal
+// before `fsfreeze --freeze` returns, and a write that starts afterwards
+// waits, so a disk copy taken while the file system stays frozen holds every
+// write that completed before the freeze and a consistent journal. The freeze
+// outlives the command, so the caller must thaw on every path that does not
+// end the VM, also after a failed Freeze, which can leave the file system
+// frozen when the reply is lost.
+func Freeze(ctx context.Context, sandboxID string, dial guestclient.Dialer) error {
+	return runChecked(ctx, sandboxID, dial, FreezeCommand)
+}
+
+// Thaw releases the freeze of Freeze. Thawing a file system that is not
+// frozen fails, so a caller that is unsure whether a freeze applied ignores
+// the error of that thaw. A running guest answers the exec without a write to
+// the frozen disk: the guest helper keeps exec results in memory, and the
+// command binary is in the page cache from the freeze.
+func Thaw(ctx context.Context, sandboxID string, dial guestclient.Dialer) error {
+	return runChecked(ctx, sandboxID, dial, ThawCommand)
+}
+
+func runChecked(ctx context.Context, sandboxID string, dial guestclient.Dialer, command []string) error {
+	ctx, cancel := context.WithTimeout(ctx, freezeTimeout)
+	defer cancel()
+	code, err := Run(ctx, sandboxID, dial, command)
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		return fmt.Errorf("%s exited with %d", command[0], code)
 	}
 	return nil
 }

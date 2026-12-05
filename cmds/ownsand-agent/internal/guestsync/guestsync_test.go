@@ -26,6 +26,8 @@ type fakeGuest struct {
 	ownsandv1connect.UnimplementedGuestServiceHandler
 	exited *ownsandv1.ExecExited
 	err    error
+	// commands receives the command of each exec when it is not nil.
+	commands chan<- []string
 }
 
 func (g *fakeGuest) Serve(_ context.Context, s *connect.BidiStream[ownsandv1.ServeRequest, ownsandv1.ServeResponse]) error {
@@ -40,6 +42,9 @@ func (g *fakeGuest) Serve(_ context.Context, s *connect.BidiStream[ownsandv1.Ser
 		exec := req.GetFrame().GetExecRequest()
 		if exec == nil {
 			continue
+		}
+		if g.commands != nil {
+			g.commands <- exec.GetCommand()
 		}
 		if err := s.Send(&ownsandv1.ServeResponse{Frame: datapath.MustNewFrame(req.GetFrame().GetStreamId(), exec.GetSandboxId(),
 			&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Exited{Exited: g.exited}})}); err != nil {
@@ -72,6 +77,53 @@ func TestSyncExitStatus(t *testing.T) {
 			}
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("Sync() = %v, want error containing %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+// Freeze and Thaw run the fsfreeze command of the guest on the root file
+// system and fail on every exit that is not a normal zero exit.
+func TestFreezeAndThawCommandAndExitStatus(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		run     func(context.Context, string, guestclient.Dialer) error
+		want    []string
+		failure string
+	}{
+		{"freeze", Freeze, []string{"fsfreeze", "--freeze", "/"}, "fsfreeze exited with 1"},
+		{"thaw", Thaw, []string{"fsfreeze", "--unfreeze", "/"}, "fsfreeze exited with 1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			commands := make(chan []string, 1)
+			dial := startGuest(t, &fakeGuest{
+				exited:   &ownsandv1.ExecExited{Status: &ownsandv1.ExecExited_ExitCode{ExitCode: 0}},
+				commands: commands,
+			})
+			if err := tc.run(context.Background(), "sandbox", dial); err != nil {
+				t.Fatalf("%s = %v, want nil", tc.name, err)
+			}
+			if got := <-commands; strings.Join(got, " ") != strings.Join(tc.want, " ") {
+				t.Fatalf("%s ran %q, want %q", tc.name, got, tc.want)
+			}
+
+			for name, exited := range map[string]*ownsandv1.ExecExited{
+				"nonzero exit":   {Status: &ownsandv1.ExecExited_ExitCode{ExitCode: 1}},
+				"signal":         {Status: &ownsandv1.ExecExited_Signal{Signal: 9}},
+				"missing status": {},
+			} {
+				dial := startGuest(t, &fakeGuest{exited: exited})
+				if err := tc.run(context.Background(), "sandbox", dial); err == nil {
+					t.Errorf("%s with %s = nil, want an error", tc.name, name)
+				}
+			}
+			dial = startGuest(t, &fakeGuest{exited: &ownsandv1.ExecExited{Status: &ownsandv1.ExecExited_ExitCode{ExitCode: 1}}})
+			if err := tc.run(context.Background(), "sandbox", dial); err == nil || !strings.Contains(err.Error(), tc.failure) {
+				t.Errorf("%s = %v, want error containing %q", tc.name, err, tc.failure)
 			}
 		})
 	}
