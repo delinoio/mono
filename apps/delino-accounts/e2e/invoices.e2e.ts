@@ -105,7 +105,10 @@ async function installInvoiceFixture(
 
   let failNextInvoiceRequest = unauthenticatedFirst;
   let invoiceRequests = 0;
-  const requestedTransactionIds: string[] = [];
+  const requestedInvoices: {
+    billingAccountId: string;
+    paddleTransactionId: string;
+  }[] = [];
   await browser.route(`${API_ORIGIN}/**`, async (route) => {
     const path = new URL(route.request.url).pathname;
     if (path === INVOICE_PATH) {
@@ -127,11 +130,11 @@ async function installInvoiceFixture(
     }
     const method = path.split("/").pop()!;
     if (method === "GetInvoiceUrl") {
-      const { paddleTransactionId } = fromBinary(
+      const { billingAccountId, paddleTransactionId } = fromBinary(
         GetInvoiceUrlRequestSchema,
         Buffer.from(route.request.postData ?? ""),
       );
-      requestedTransactionIds.push(paddleTransactionId);
+      requestedInvoices.push({ billingAccountId, paddleTransactionId });
       if (failNextInvoiceRequest) {
         failNextInvoiceRequest = false;
         await route.fulfill({
@@ -139,6 +142,20 @@ async function installInvoiceFixture(
           contentType: "application/json",
           headers,
           body: JSON.stringify({ code: "unauthenticated" }),
+        });
+        return;
+      }
+      // Like the production lookup, reject a pair that the account does not
+      // hold before it waits for delivery.
+      if (
+        billingAccountId !== ACCOUNT_ID ||
+        !transactionIds.includes(paddleTransactionId)
+      ) {
+        await route.fulfill({
+          status: 404,
+          contentType: "application/json",
+          headers,
+          body: JSON.stringify({ code: "not_found" }),
         });
         return;
       }
@@ -177,7 +194,7 @@ async function installInvoiceFixture(
     get invoiceRequests() {
       return invoiceRequests;
     },
-    requestedTransactionIds,
+    requestedInvoices,
     async refetchAs(role: BillingAccountRole) {
       account.callerRole = role;
       await browser.evaluate(async () => {
@@ -287,7 +304,13 @@ describe("invoice navigation", () => {
       await popup.close();
       await billingTab!.activate();
     }
-    expect(invoice.requestedTransactionIds).toEqual(transactionIds);
+    // Each click sends the open account and its own transaction, in order.
+    expect(invoice.requestedInvoices).toEqual(
+      transactionIds.map((paddleTransactionId) => ({
+        billingAccountId: ACCOUNT_ID,
+        paddleTransactionId,
+      })),
+    );
   });
 
   for (const reopen of [false, true]) {

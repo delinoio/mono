@@ -318,6 +318,19 @@ function seedAccount(): FakeAccount {
   };
 }
 
+/**
+ * The transaction ID that `StartSubscription` returns for the account. Each
+ * account gets its own stable ID, so that a test can tell whether checkout
+ * opened the transaction of the selected account or of another account. The
+ * seeded account keeps `txn_checkout1`; every other account derives its ID
+ * from the last group of its own account ID.
+ */
+export function checkoutTransactionId(accountId: string): string {
+  return accountId === ACCOUNT_ID
+    ? "txn_checkout1"
+    : `txn_checkout_${accountId.slice(-12)}`;
+}
+
 const PAYMENT_ROLES = new Set([
   BillingAccountRole.OWNER,
   BillingAccountRole.ADMIN,
@@ -807,7 +820,7 @@ export function createFakeApi({
           cancelAtPeriodEnd: false,
         };
         return {
-          paddleTransactionId: "txn_checkout1",
+          paddleTransactionId: checkoutTransactionId(account.id),
           subscription: subscription(account),
         };
       },
@@ -890,7 +903,19 @@ export function createFakeApi({
       },
       async getInvoiceUrl(req) {
         record("GetInvoiceUrl", req);
-        load(req.billingAccountId, PAYMENT_ROLES);
+        const { account } = load(req.billingAccountId, PAYMENT_ROLES);
+        // Like the production lookup, answer not_found for a transaction
+        // that the requested account does not hold, even when the caller
+        // also manages the account that holds it. Check before the gate so
+        // that a wrong pair never waits for delivery.
+        if (
+          !account.invoices.some(
+            (invoice) =>
+              invoice.paddleTransactionId === req.paddleTransactionId,
+          )
+        ) {
+          throw new ConnectError("invoice not found", Code.NotFound);
+        }
         // Hold the authorized response so access can change before delivery.
         await api.gates.get("GetInvoiceUrl");
         return {
