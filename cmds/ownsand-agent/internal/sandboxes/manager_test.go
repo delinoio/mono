@@ -6294,3 +6294,69 @@ func TestTickDoesNotRestoreAfterDelete(t *testing.T) {
 		t.Fatalf("tick moved the runtime after delete: %d/%d, want %d/%d", p, r, p0, r0)
 	}
 }
+
+// TestResumeAbortsWhenTheVMExitedBeforeTheCommit checks that a resume whose VM
+// exits after the runtime reports success does not publish RUNNING or reset
+// the idle deadline of a lost sandbox. The exit watcher waits for the command
+// lock that Resume holds, so the manager must check the exit itself. The live
+// VM is the control: the guest clock failure after a resume stays a warning.
+func TestResumeAbortsWhenTheVMExitedBeforeTheCommit(t *testing.T) {
+	for _, exited := range []bool{true, false} {
+		name := "live VM"
+		if exited {
+			name = "VM exited during resume"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			e := newEnv(t)
+			id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
+			paused, err := e.m.Pause(ctx, &ownsandv1.PauseSandboxCommand{SandboxId: id})
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.clk.Advance(time.Minute)
+			sentBefore := e.out.outboxLen()
+			if exited {
+				e.rt.beforePauseResume = func() {
+					e.rt.mu.Lock()
+					vm := e.rt.vms[id]
+					e.rt.mu.Unlock()
+					vm.stop()
+				}
+			}
+
+			entry, err := e.m.Resume(ctx, &ownsandv1.ResumeSandboxCommand{SandboxId: id})
+			if !exited {
+				// The fake VM has no guest, so the guest clock fails too.
+				if err != nil || entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+					t.Fatalf("resume of a live VM = %v, %v; want RUNNING", entry, err)
+				}
+				if !entry.GetIdleDeadline().AsTime().After(paused.GetIdleDeadline().AsTime()) {
+					t.Fatalf("idle deadline %v was not reset from %v", entry.GetIdleDeadline().AsTime(), paused.GetIdleDeadline().AsTime())
+				}
+				if sent := e.out.outboxLen(); sent != sentBefore+1 {
+					t.Fatalf("outbox holds %d updates, want %d", sent, sentBefore+1)
+				}
+				return
+			}
+
+			var ce *CommandError
+			if !errors.As(err, &ce) || ce.Code != ownsandv1.ErrorCode_ERROR_CODE_ABORTED || entry != nil {
+				t.Fatalf("resume of an exited VM = %v, %v; want ABORTED without an entry", entry, err)
+			}
+			if sent := e.out.outboxLen(); sent != sentBefore {
+				t.Fatalf("outbox gained %d updates for the exited VM", sent-sentBefore)
+			}
+			stored := loadStoredSandbox(t, e, id)
+			if stored.State != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED || stored.Revision != paused.GetRevision().GetCounter() || !stored.IdleDeadline.Equal(paused.GetIdleDeadline().AsTime()) {
+				t.Fatalf("stored record %v revision %d idle deadline %v; want the paused record with revision %d and idle deadline %v",
+					stored.State, stored.Revision, stored.IdleDeadline, paused.GetRevision().GetCounter(), paused.GetIdleDeadline().AsTime())
+			}
+			// The exit watcher takes the command lock once Resume returns.
+			waitState(t, e.m, id, ownsandv1.SandboxState_SANDBOX_STATE_FAILED)
+			if reason := endReason(e.m, id); reason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE {
+				t.Fatalf("end reason %v, want LOST_ON_DEVICE", reason)
+			}
+		})
+	}
+}
