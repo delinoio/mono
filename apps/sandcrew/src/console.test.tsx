@@ -4434,7 +4434,9 @@ describe("settings", () => {
   test("adds a session secret and shows only its name", async () => {
     const { transport, calls } = recording(createMockTransport());
     renderConsole(`/orgs/${ACME}/settings`, { transport });
-    await click(await screen.findByRole("button", { name: "Add secret" }));
+    const add = await screen.findByRole("button", { name: "Add secret" });
+    await waitFor(() => expect(isDisabled(add)).toBe(false));
+    await click(add);
     const dialog = await screen.findByRole("dialog");
     const name = within(dialog).getByRole("textbox", { name: "Name" });
     await waitFor(() => expect(document.activeElement).toBe(name));
@@ -4509,6 +4511,74 @@ describe("settings", () => {
     expect(
       calls.filter((call) => call.method === "SetSessionSecret"),
     ).toHaveLength(2);
+  });
+
+  test("keeps Add unavailable until the first secret list is complete", async () => {
+    const base = createMockTransport();
+    const held = holdResponse();
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "ListSessionSecrets") await held.promise;
+        return base.unary(method, ...rest);
+      },
+    };
+    const { transport: recorded, calls } = recording(transport);
+    renderConsole(`/orgs/${ACME}/settings`, { transport: recorded });
+    const add = await screen.findByRole("button", { name: "Add secret" });
+    await settle();
+    expect(isDisabled(add)).toBe(true);
+    await click(add);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await act(async () => held.resolve());
+    const list = await screen.findByRole("list", { name: "Session secrets" });
+    await within(list).findByText("GITHUB_TOKEN");
+    expect(isDisabled(add)).toBe(false);
+    await click(add);
+    const dialog = await screen.findByRole("dialog");
+    await type(
+      within(dialog).getByRole("textbox", { name: "Name" }),
+      "GITHUB_TOKEN",
+    );
+    await type(within(dialog).getByLabelText("Value"), "new-value");
+    await click(within(dialog).getByRole("button", { name: "Save secret" }));
+    expect(
+      await within(dialog).findByText(
+        "This name is already in use. Use Replace on that secret to change its value.",
+      ),
+    ).toBeTruthy();
+    expect(
+      calls.filter((call) => call.method === "SetSessionSecret"),
+    ).toHaveLength(0);
+  });
+
+  test("keeps Add unavailable after a failed first secret list until a retry succeeds", async () => {
+    const base = createMockTransport();
+    let failing = true;
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "ListSessionSecrets" && failing) {
+          throw new ConnectError("unavailable", Code.Unavailable);
+        }
+        return base.unary(method, ...rest);
+      },
+    };
+    const { transport: recorded, calls } = recording(transport);
+    renderConsole(`/orgs/${ACME}/settings`, { transport: recorded });
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    const add = screen.getByRole("button", { name: "Add secret" });
+    expect(isDisabled(add)).toBe(true);
+    await click(add);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    failing = false;
+    await click(retry);
+    const list = await screen.findByRole("list", { name: "Session secrets" });
+    await within(list).findByText("GITHUB_TOKEN");
+    expect(isDisabled(add)).toBe(false);
+    expect(
+      calls.filter((call) => call.method === "SetSessionSecret"),
+    ).toHaveLength(0);
   });
 
   test.each([
@@ -4588,7 +4658,9 @@ describe("settings", () => {
       },
     };
     renderConsole(`/orgs/${ACME}/settings`, { transport });
-    await click(await screen.findByRole("button", { name: "Add secret" }));
+    const add = await screen.findByRole("button", { name: "Add secret" });
+    await waitFor(() => expect(isDisabled(add)).toBe(false));
+    await click(add);
     const dialog = await screen.findByRole("dialog");
     await type(
       within(dialog).getByRole("textbox", { name: "Name" }),
