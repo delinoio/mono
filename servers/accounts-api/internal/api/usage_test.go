@@ -1699,6 +1699,7 @@ func TestGetOrganizationBillingAndUsageViews(t *testing.T) {
 	var rows []string
 	token := ""
 	const pageLimit = 2 // Three summary rows, two per page.
+	wantPageLens := [pageLimit]int{2, 1}
 	for pageNumber := 1; pageNumber <= pageLimit; pageNumber++ {
 		page, err := summary(f.Viewer, token, 2)
 		if err != nil {
@@ -1706,6 +1707,14 @@ func TestGetOrganizationBillingAndUsageViews(t *testing.T) {
 		}
 		nextToken := page.GetNextPageToken()
 		checkUsagePageToken(t, "ListUsageSummary", pageNumber, pageLimit, token, nextToken)
+		if got, want := len(page.GetRows()), wantPageLens[pageNumber-1]; got != want {
+			t.Fatalf("page %d has %d rows, want %d: %v", pageNumber, got, want, rowKeys(page))
+		}
+		if last := pageNumber == pageLimit; last && nextToken != "" {
+			t.Fatalf("last page %d continues with token %q", pageNumber, nextToken)
+		} else if !last && nextToken == "" {
+			t.Fatalf("page %d has no continuation token", pageNumber)
+		}
 		if page.GetTotalAmountUsdMicros() != wantTotal {
 			t.Fatalf("page %d total = %d, want %d", pageNumber, page.GetTotalAmountUsdMicros(), wantTotal)
 		}
