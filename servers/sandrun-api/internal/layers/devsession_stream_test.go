@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -379,10 +380,26 @@ func TestDevSessionRotationBeforeTerminalEvent(t *testing.T) {
 			t.Fatalf("control stream should end with OK: %v", stream.Err())
 		}
 
+		// The delayed execution has its own ID, distinct from the control
+		// execution. The resumed attach must target that ID, and the fake
+		// rejects any other, so a resume with the control ID cannot pass.
+		delayedID := api.NewID()
+		w.fake.SetExec(func(ctx context.Context, _ string, _ ownsand.ExecParams) (*ownsand.ExecResult, error) {
+			if lateExec.Load() {
+				// Ignore ctx on purpose: a successful return can arrive after the cutoff.
+				time.Sleep(lateReturn)
+			}
+			return &ownsand.ExecResult{Kind: ownsand.ExecResultExited, ExitCode: &code}, nil
+		}, func(_ context.Context, _, id string, _ ownsand.AttachParams) (*ownsand.ExecResult, error) {
+			if id != delayedID {
+				return nil, fmt.Errorf("attach resumed exec %q, want the delayed exec %q", id, delayedID)
+			}
+			return &ownsand.ExecResult{Kind: ownsand.ExecResultExited, ExitCode: &code}, nil
+		})
 		lateExec.Store(true)
 		defer lateExec.Store(false)
 		req = connect.NewRequest(&sandrunv1.ExecDevSessionRequest{
-			OrganizationId: w.org.ID, DevSessionId: session.GetDevSessionId(), ExecId: api.NewID(), Command: []string{"test-command"},
+			OrganizationId: w.org.ID, DevSessionId: session.GetDevSessionId(), ExecId: delayedID, Command: []string{"test-command"},
 		})
 		req.Header().Set("Authorization", auth)
 		late, err := client.ExecDevSession(t.Context(), req)
@@ -396,9 +413,9 @@ func TestDevSessionRotationBeforeTerminalEvent(t *testing.T) {
 		if err := late.Err(); err != nil {
 			t.Fatalf("rotation should end with OK: %v", err)
 		}
-		// Resume with the same exec_id.
+		// Resume with the same exec_id as the delayed request.
 		attachReq := connect.NewRequest(&sandrunv1.AttachDevSessionExecRequest{
-			OrganizationId: w.org.ID, DevSessionId: session.GetDevSessionId(), ExecId: execID,
+			OrganizationId: w.org.ID, DevSessionId: session.GetDevSessionId(), ExecId: delayedID,
 		})
 		attachReq.Header().Set("Authorization", auth)
 		resumed, err := client.AttachDevSessionExec(t.Context(), attachReq)
