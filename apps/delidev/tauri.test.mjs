@@ -2222,6 +2222,21 @@ test("changes no mobile project for commands other than init", (t) => {
   assert.equal(existsSync(res), false);
 });
 
+for (const platform of ["android", "ios"]) {
+  for (const flag of ["--help", "-h", "-vh", "--version", "-V", "-dV"]) {
+    test(`leaves no mobile state for ${flag} before ${platform} init`, (t) => {
+      const { invoke, root } = mobileIconFixture(t);
+      const args = [flag, platform, "init"];
+      const result = invoke(args);
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(JSON.parse(result.stdout), { cli: "stock", args });
+      // No pending marker, host project or post-init icon work.
+      assert.equal(existsSync(join(root, "src-tauri", "gen")), false);
+      assert.doesNotMatch(result.stderr, /Applied|Kept the icons/);
+    });
+  }
+}
+
 test("fails mobile init when the tracked icons are missing", (t) => {
   const { invoke, icons } = mobileIconFixture(t);
   rmSync(join(icons, "android"), { recursive: true });
