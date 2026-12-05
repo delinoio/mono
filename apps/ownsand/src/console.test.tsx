@@ -433,20 +433,43 @@ describe("organizations", () => {
     expect(nav.textContent).not.toContain("API keys");
   });
 
-  test("stops at a final empty page after a full page", async () => {
-    const { transport, state } = await pagedOrganizations([
-      [MOCK_IDS.acme, MOCK_IDS.northwind],
-      [],
-    ]);
-    renderConsole("/", { transport });
-    expect(
-      await screen.findByRole("link", { name: /Northwind Labs/ }),
-    ).toBeTruthy();
-    await settle(60);
-    expect(state.tokens).toEqual(["", "page-2"]);
-    expect(screen.queryByText("Loading more organizations")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
-  });
+  test(
+    "stops at a final empty page after a full page",
+    async () => {
+      // The 2 seeded organizations and 198 created ones make a full page of
+      // 200 distinct organizations, which the terminal page follows empty.
+      const mock = createMockTransport();
+      const client = createClient(OrganizationService, mock);
+      for (let i = 0; i < 198; i++) {
+        await client.createOrganization({ name: `Extra ${i}` });
+      }
+      const all = await client.listOrganizations({ pageSize: 200 });
+      expect(all.organizations).toHaveLength(200);
+      const ids = all.organizations.map((o) => o.organizationId);
+      expect(new Set(ids).size).toBe(200);
+      const { transport, state } = await pagedOrganizations([ids, []], mock);
+      renderConsole("/", { transport });
+      expect(
+        await screen.findByRole("link", { name: /Extra 197/ }, LONG_LIST_WAIT),
+      ).toBeTruthy();
+      await waitFor(
+        () => expect(state.tokens).toEqual(["", "page-2"]),
+        LONG_LIST_WAIT,
+      );
+      await settle(60);
+      expect(state.tokens).toEqual(["", "page-2"]);
+      // The console keeps every row of the full page and stops.
+      const hrefs = screen
+        .getAllByRole("link")
+        .map((link) => link.getAttribute("href"))
+        .filter((href) => href?.startsWith("/orgs/"));
+      expect(hrefs).toHaveLength(200);
+      expect(new Set(hrefs).size).toBe(200);
+      expect(screen.queryByText("Loading more organizations")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    },
+    LONG_LIST_TEST_TIMEOUT_MS,
+  );
 
   test("requests no second page when the first response has no token", async () => {
     const { transport, state } = await pagedOrganizations([
