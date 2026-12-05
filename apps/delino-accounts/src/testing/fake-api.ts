@@ -84,6 +84,12 @@ function isPendingInvitation(
 export interface FakeAccount {
   id: string;
   name: string;
+  /**
+   * The stored creation time, returned as `create_time`. `ListBillingAccounts`
+   * orders by it and then by account ID, like the server. Every seeded
+   * account defaults to the seed time.
+   */
+  createTime: Timestamp;
   deleted: boolean;
   members: Init<BillingAccountMember>[];
   invitations: Init<BillingAccountInvitation>[];
@@ -183,6 +189,7 @@ function seedAccount(): FakeAccount {
   return {
     id: ACCOUNT_ID,
     name: "Acme Robotics",
+    createTime: ts(),
     deleted: false,
     members: [
       {
@@ -341,6 +348,18 @@ export function checkoutTransactionId(accountId: string): string {
     : `txn_checkout_${accountId.slice(-12)}`;
 }
 
+/** Orders accounts like `ListBillingAccounts`: creation time, then ID, ascending. */
+function compareAccountsForList(left: FakeAccount, right: FakeAccount): number {
+  if (left.createTime.seconds !== right.createTime.seconds) {
+    return left.createTime.seconds < right.createTime.seconds ? -1 : 1;
+  }
+  if (left.createTime.nanos !== right.createTime.nanos) {
+    return left.createTime.nanos - right.createTime.nanos;
+  }
+  if (left.id === right.id) return 0;
+  return left.id < right.id ? -1 : 1;
+}
+
 const PAYMENT_ROLES = new Set([
   BillingAccountRole.OWNER,
   BillingAccountRole.ADMIN,
@@ -489,7 +508,7 @@ export function createFakeApi({
     billingAccountId: account.id,
     name: account.name,
     callerRole: member(account)?.role ?? BillingAccountRole.UNSPECIFIED,
-    createTime: ts(),
+    createTime: account.createTime,
   });
   const subscription = (account: FakeAccount) => ({
     status: account.subscription.status,
@@ -550,9 +569,13 @@ export function createFakeApi({
       async listBillingAccounts(req) {
         record("ListBillingAccounts", req);
         await api.gates.get("ListBillingAccounts");
+        // Like the server, order by the stored creation time ascending and
+        // then by account ID ascending before paging, whatever the order in
+        // which the fixture inserted the accounts.
         const { page, nextPageToken } = paginate(
           [...api.accounts.values()]
             .filter((a) => !a.deleted && member(a) !== undefined)
+            .sort(compareAccountsForList)
             .map(view),
           req,
         );
