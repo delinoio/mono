@@ -255,6 +255,12 @@ func (s *Service) deliver(ctx context.Context, n notification) error {
 		}
 		recipientLines := lines
 		recipientExpiry := expiry
+		// grantRemaining is the committed remainder that this recipient's
+		// grant read returned. The worker saves it only after the eligibility
+		// check below, so a recipient that is skipped before any send keeps
+		// no saved amount and gets the then-current remainder at its first
+		// eligible send.
+		var grantRemaining int64
 		if grantID != "" {
 			grant, err := s.readCreditExpiryGrant(ctx, n, grantID, expiry)
 			if err == nil {
@@ -262,21 +268,17 @@ func (s *Service) deliver(ctx context.Context, n notification) error {
 					return s.abandonCreditExpiryNotice(ctx, n, reason)
 				}
 				recipientExpiry = grant.expiry
-				// Legacy notices may have reached Resend before a receipt
-				// or retry was recorded. Reuse their queued amount for all
-				// recipients until those notices drain.
-				if n.SaveExpiryAmount && lookupErr == nil && user.PrimaryEmail != "" {
-					var amount int64
-					amount, err = s.saveCreditExpiryAmount(ctx, n.ID, userID, grant.remaining)
-					if err == nil {
-						recipientLines = creditExpiryLines(n.Details[notifyDetailExpireTime], FormatUSD(amount))
-					}
-				}
+				grantRemaining = grant.remaining
 			}
 			if recipientErr == nil {
 				recipientErr = err
 			}
 		}
+		// Only notices that the updated worker queued save an amount. A notice
+		// queued by an older worker keeps its queued amount for all
+		// recipients until it drains, because the older worker could have
+		// called Resend before it recorded a receipt or retry.
+		saveExpiryAmount := grantID != "" && n.SaveExpiryAmount && lookupErr == nil && user.PrimaryEmail != ""
 		if recipientErr == nil {
 			if user.PrimaryEmail != "" {
 				if stop, err := s.checkSubscriptionFailure(ctx, n, lastStarted); stop {
@@ -297,6 +299,15 @@ func (s *Service) deliver(ctx context.Context, n notification) error {
 				return s.abandonNotification(ctx, n)
 			case !eligible:
 				continue
+			}
+		}
+		if recipientErr == nil && saveExpiryAmount {
+			// Commit the amount before the provider call. A retry after a
+			// possibly accepted send reuses it with the same Resend key.
+			var amount int64
+			amount, recipientErr = s.saveCreditExpiryAmount(ctx, n.ID, userID, grantRemaining)
+			if recipientErr == nil {
+				recipientLines = creditExpiryLines(n.Details[notifyDetailExpireTime], FormatUSD(amount))
 			}
 		}
 		if recipientErr != nil {
