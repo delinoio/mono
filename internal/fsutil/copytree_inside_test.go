@@ -5,6 +5,7 @@ package fsutil
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -168,7 +169,9 @@ func TestRejectDestinationInsideSourceErrorNamesPaths(t *testing.T) {
 	src := buildInsideTree(t, root)
 	dst := filepath.Join(src, "copy")
 	err := CopyTree(src, dst)
-	if err == nil || !strings.Contains(err.Error(), dst) || !strings.Contains(err.Error(), src) {
+	// The error formats both paths with %q, which escapes Windows path
+	// separators, so compare against the quoted form instead of the raw path.
+	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("%q", dst)) || !strings.Contains(err.Error(), fmt.Sprintf("%q", src)) {
 		t.Fatalf("error = %v, want it to name both paths", err)
 	}
 }
