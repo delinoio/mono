@@ -39,14 +39,15 @@ func TestManualTopUpRetryBeforeLockStaysOnOriginalWindow(t *testing.T) {
 
 			runCtx, cancel := context.WithTimeout(ctx(), isolationFixtureTimeout)
 			defer cancel()
-			holder, err := f.db.Pool.Begin(runCtx)
-			if err != nil {
+			// The holder runs outside the pool so that the retry can use a
+			// pooled connection even when pool_max_conns is 1.
+			holder, holderPID := f.beginDedicatedLockHolder(runCtx)
+			var lockedPID int
+			if err := holder.QueryRow(runCtx, lockCapAccount, acct).Scan(&lockedPID); err != nil {
 				t.Fatal(err)
 			}
-			defer func() { _ = holder.Rollback(context.Background()) }()
-			var holderPID int
-			if err := holder.QueryRow(runCtx, lockCapAccount, acct).Scan(&holderPID); err != nil {
-				t.Fatal(err)
+			if lockedPID != holderPID {
+				t.Fatalf("lock query ran on backend %d, want the holder backend %d", lockedPID, holderPID)
 			}
 
 			done := make(chan error, 1)
