@@ -484,12 +484,21 @@ func (b *Bridge) startAgent(ctx context.Context, startErr error) (ExitCode, bool
 
 	// Apply the start configuration: the permission mode first, then the
 	// requested agent mode and the configuration options.
-	b.applyPermissionMode(permissionMode, false)
+	// A bridge stop that cancels one of these calls takes the normal stop
+	// path, as a stop during initialize or session/new does: it is no
+	// rejection by the agent and no IDLE follows it.
+	if b.applyPermissionMode(permissionMode, false) {
+		return b.stopAndReportExit(), false
+	}
 	if modeID := b.start.GetModeId(); modeID != "" {
-		b.applyModeID(modeID)
+		if b.applyModeID(modeID) {
+			return b.stopAndReportExit(), false
+		}
 	}
 	for _, option := range b.start.GetConfigOptions() {
-		b.applyConfigOption(option.GetConfigOptionId(), option.GetValueId())
+		if b.applyConfigOption(option.GetConfigOptionId(), option.GetValueId()) {
+			return b.stopAndReportExit(), false
+		}
 	}
 	if launch.CredentialFile != "" {
 		b.watchCredential(ctx, credWatcher, credWatchErr)
@@ -1068,10 +1077,13 @@ func (b *Bridge) setAgentMode(id string, emitMode bool) error {
 	}
 }
 
-func (b *Bridge) applyModeID(id string) {
+// applyModeID switches the agent mode. It reports true when a bridge stop
+// canceled the call, which is no rejection by the agent.
+func (b *Bridge) applyModeID(id string) (stopped bool) {
 	if err := b.setAgentMode(id, true); err != nil {
-		b.optionChangeError(err, fmt.Sprintf("the agent rejected mode %q: %s", id, rpcSummary(err)))
+		return b.optionChangeError(err, fmt.Sprintf("the agent rejected mode %q: %s", id, rpcSummary(err)))
 	}
+	return false
 }
 
 // applyPermissionMode switches between AUTO_APPROVE and ASK: it switches
@@ -1084,7 +1096,10 @@ func (b *Bridge) applyModeID(id string) {
 // start (keepOnReject false) there is no previous mode; the agent then
 // stays in its initial mode, and the bridge answers the requests that the
 // agent sends according to the requested mode.
-func (b *Bridge) applyPermissionMode(mode sandcrewv1.PermissionMode, keepOnReject bool) {
+//
+// It reports true, before it changes or publishes the permission mode, when a
+// bridge stop canceled the vendor mode call.
+func (b *Bridge) applyPermissionMode(mode sandcrewv1.PermissionMode, keepOnReject bool) (stopped bool) {
 	target := b.spec.AskModeID
 	if mode == sandcrewv1.PermissionMode_PERMISSION_MODE_AUTO_APPROVE {
 		target = b.spec.AutoApproveModeID
@@ -1102,9 +1117,11 @@ func (b *Bridge) applyPermissionMode(mode sandcrewv1.PermissionMode, keepOnRejec
 	}
 	if switchMode {
 		if err := b.setAgentMode(target, false); err != nil {
-			b.optionChangeError(err, fmt.Sprintf("the agent rejected mode %q: %s", target, rpcSummary(err)))
+			if b.optionChangeError(err, fmt.Sprintf("the agent rejected mode %q: %s", target, rpcSummary(err))) {
+				return true
+			}
 			if keepOnReject {
-				return
+				return false
 			}
 		}
 	}
@@ -1124,9 +1141,12 @@ func (b *Bridge) applyPermissionMode(mode sandcrewv1.PermissionMode, keepOnRejec
 		}
 	}
 	b.emitModeChangedLocked()
+	return false
 }
 
-func (b *Bridge) applyConfigOption(configID, valueID string) {
+// applyConfigOption sets a configuration option. It reports true when a
+// bridge stop canceled the call, which is no rejection by the agent.
+func (b *Bridge) applyConfigOption(configID, valueID string) (stopped bool) {
 	b.mu.Lock()
 	var value any = valueID
 	for _, option := range b.configOptions {
@@ -1138,8 +1158,9 @@ func (b *Bridge) applyConfigOption(configID, valueID string) {
 	ctx, cancel := context.WithTimeout(b.ctx, callTimeout)
 	defer cancel()
 	if err := b.setConfigOption(ctx, configID, value, true); err != nil {
-		b.optionChangeError(err, fmt.Sprintf("the agent rejected value %q of option %q: %s", valueID, configID, rpcSummary(err)))
+		return b.optionChangeError(err, fmt.Sprintf("the agent rejected value %q of option %q: %s", valueID, configID, rpcSummary(err)))
 	}
+	return false
 }
 
 // configValue returns the ACP value of a configuration choice: a JSON boolean
@@ -1205,13 +1226,28 @@ func (b *Bridge) projectConfigModeLocked() bool {
 	return b.currentModeID != previous
 }
 
-func (b *Bridge) optionChangeError(err error, rejection string) {
+// optionChangeError reports a failed option change. It reports true, and
+// writes no event, when the bridge stop canceled the call: the cancellation
+// is the bridge's own, not a rejection by the agent. A deadline error of the
+// call (callTimeout) and every adapter error stay reported.
+func (b *Bridge) optionChangeError(err error, rejection string) (stopped bool) {
+	if b.canceledByStop(err) {
+		b.logger.Info("option change canceled by the stop", "error", err)
+		return true
+	}
 	if errors.Is(err, agent.ErrMalformedConfigOptionsReply) {
 		b.ProtocolError(err)
-		return
+		return false
 	}
 	b.logger.Warn("option rejected", "error_kind", "OPTION_REJECTED", "error", rejection)
 	b.emitError(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_OPTION_REJECTED, rejection)
+	return false
+}
+
+// canceledByStop reports whether err is the cancellation of a call that a
+// bridge stop (the cancellation of the Run context) caused.
+func (b *Bridge) canceledByStop(err error) bool {
+	return errors.Is(err, context.Canceled) && b.ctx.Err() == context.Canceled
 }
 
 // watchCredential runs watcher, which was created with err before the
