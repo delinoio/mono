@@ -962,9 +962,16 @@ func TestAuthorizeRelayResourceExhaustedWaitsRetryDelay(t *testing.T) {
 	t.Parallel()
 	cp := newFakeCP(t)
 	cp.agent.run = lineRun(1, 0)
-	var times []time.Time
+	// authScript runs on the fake server's handler goroutine, so a local
+	// mutex guards every append and the final snapshot copy.
+	var (
+		timesMu sync.Mutex
+		times   []time.Time
+	)
 	cp.authScript = func(n int, _ *ownsandv1.AuthorizeRelayRequest) authAction {
+		timesMu.Lock()
 		times = append(times, time.Now())
+		timesMu.Unlock()
 		if n == 1 {
 			return authAction{err: detailErr(connect.CodeResourceExhausted, "grant limit", &ownsandv1.ErrorDetail{Code: ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, RetryAfter: durationpb.New(300 * time.Millisecond)})}
 		}
@@ -973,10 +980,13 @@ func TestAuthorizeRelayResourceExhaustedWaitsRetryDelay(t *testing.T) {
 	s := cp.handle(t, cp.client(t, TransportRelay))
 	res, r := runExec(t, s)
 	checkLines(t, res, r, 1)
-	if len(times) != 2 {
-		t.Fatalf("recorded %d authorization timestamps, want 2", len(times))
+	timesMu.Lock()
+	attempts := slices.Clone(times)
+	timesMu.Unlock()
+	if len(attempts) != 2 {
+		t.Fatalf("recorded %d authorization timestamps, want 2", len(attempts))
 	}
-	if elapsed := times[1].Sub(times[0]); elapsed < 300*time.Millisecond {
+	if elapsed := attempts[1].Sub(attempts[0]); elapsed < 300*time.Millisecond {
 		t.Fatalf("retry after %v, want at least 300ms", elapsed)
 	}
 }

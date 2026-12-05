@@ -122,6 +122,10 @@ type relayAction struct {
 	execAbortGate <-chan struct{}
 	// afterPaused runs after the relay successfully sends a Paused event.
 	afterPaused func()
+	// afterAccepted runs after the relay successfully sends the Accepted
+	// event of an Exec or AttachExec stream, before any later scripted
+	// action of that stream.
+	afterAccepted func()
 }
 
 // p2pAction scripts one data channel request.
@@ -1121,6 +1125,9 @@ func (f *fakeRelay) execLike(ctx context.Context, method string, h http.Header, 
 			return err
 		}
 		outOff, errOff = attach.GetStdoutOffset(), attach.GetStderrOffset()
+	}
+	if act.afterAccepted != nil {
+		act.afterAccepted()
 	}
 	if act.abortAfterAccept {
 		panic(http.ErrAbortHandler)
