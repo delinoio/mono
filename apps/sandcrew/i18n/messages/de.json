@@ -218,6 +218,7 @@
   "newSession.error.runnerProfile": "Das Runner-Profil ist nicht mehr verfügbar. Wähle ein anderes Profil aus.",
   "newSession.loadingOptions": "Agentenoptionen werden geladen",
   "newSession.error.options": "Die Agentenoptionen konnten nicht geladen werden.",
+  "newSession.error.incompleteReply": "Der Dienst hat ohne die neue Sitzung geantwortet. Prüfen Sie die Sitzungsliste und versuchen Sie es erneut.",
   "newSession.mode": "Modus",
   "newSession.label": "Bezeichnung (optional)",
   "newSession.labelHelp": "Damit findest du die Sitzung leichter in der Liste.",
