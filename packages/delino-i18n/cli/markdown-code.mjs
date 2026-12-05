@@ -82,11 +82,18 @@ function definitionPatternsFor(depth) {
   return patterns;
 }
 
+// A GFM footnote label: `^` followed by text without whitespace.
+const footnoteLabel = /^\^\S+$/u;
+
 // Reads one link reference definition whose prefix match is `prefix` (a
 // match of DEFINITION_PREFIX). The result keeps original offsets: `start` is
 // the line start of the definition, including its container markers, `end`
 // follows the title (or the destination) and `labelText` is normalized across
-// the label's lines. Returns undefined when the text is not a definition.
+// the label's lines. Returns undefined when the text is not a definition. A
+// GFM footnote definition (`[^label]: text`, a label that starts with `^` and
+// holds no whitespace) is not a link reference definition: its text is
+// paragraph prose, so the first word is no destination, and the inline links
+// in its text are scanned as in any paragraph.
 export function readReferenceDefinition(text, prefix) {
   const depth = prefix[0].split(">").length - 1;
   const { label, lineBreak, gap: gapPattern } = definitionPatternsFor(depth);
@@ -94,7 +101,7 @@ export function readReferenceDefinition(text, prefix) {
   const match = label.exec(text);
   if (!match) return;
   const labelText = match[1].replace(lineBreak, " ");
-  if (!labelText.trim()) return;
+  if (!labelText.trim() || footnoteLabel.test(labelText)) return;
   const bodyStart = label.lastIndex;
   const rest = text.slice(bodyStart);
   const enclosed = rest.match(ANGLE_DESTINATION);
