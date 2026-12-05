@@ -99,3 +99,65 @@ func TestCreateRetriesCleanupAfterMaximumDeadline(t *testing.T) {
 		t.Fatalf("after retry = %v, want DELETED with MAX_TTL_EXPIRED and no runtime files", rec)
 	}
 }
+
+// TestCreateCrossingMaximumDeadlineDuringRunningSaveKeepsRecordsConsistent
+// crosses the maximum deadline while the RUNNING save completes and fails the
+// first DELETING commit. The unpublished RUNNING record must not stay on disk:
+// the durable record, the state report and the create reply must agree, a
+// restart before the retry must keep the MAX_TTL_EXPIRED outcome, and the
+// retry must still end the sandbox.
+func TestCreateCrossingMaximumDeadlineDuringRunningSaveKeepsRecordsConsistent(t *testing.T) {
+	t.Parallel()
+	const (
+		creating = ownsandv1.SandboxState_SANDBOX_STATE_CREATING
+		deleted  = ownsandv1.SandboxState_SANDBOX_STATE_DELETED
+		maxTTL   = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED
+	)
+	for _, restart := range []bool{false, true} {
+		name := "tick retry"
+		if restart {
+			name = "restart before retry"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t)
+			cmd := e.createCmd(1, time.Hour, time.Hour)
+			id := cmd.GetSandboxId()
+			var restore func()
+			e.m.afterRunningSave = func() {
+				e.m.afterRunningSave = nil
+				e.clk.Advance(time.Hour)
+				// The next revision write, the first DELETING commit, fails.
+				restore = failRevisions(e.t, e.st)
+			}
+			entry, err := e.m.Create(t.Context(), cmd)
+			if err != nil || entry.GetState() != creating {
+				t.Fatalf("create = %v, %v, want the recoverable CREATING entry", entry, err)
+			}
+			if restore == nil {
+				t.Fatal("the running save hook did not run")
+			}
+			rec := persistedRecord(t, e.st, id)
+			if rec.State != creating || rec.Revision != entry.GetRevision().GetCounter() {
+				t.Fatalf("saved record = state %v revision %d, want the reply %v", rec.State, rec.Revision, entry)
+			}
+			if got, ok := e.m.State(id); !ok || got != creating {
+				t.Fatalf("manager state = %v, %v, want CREATING", got, ok)
+			}
+			requireStates(t, e.out.states(id), []ownsandv1.SandboxState{creating})
+
+			restore()
+			if restart {
+				e.restart()
+			}
+			e.tickAndWait()
+			if restart {
+				e.tickAndWait()
+			}
+			rec = persistedRecord(t, e.st, id)
+			if rec.State != deleted || rec.EndReason != maxTTL || e.rt.hasFiles(id) {
+				t.Fatalf("after retry = %v, want DELETED with MAX_TTL_EXPIRED and no runtime files", rec)
+			}
+		})
+	}
+}
