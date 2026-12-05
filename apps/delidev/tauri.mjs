@@ -74,6 +74,14 @@ function requestedOutput(options) {
   }
 }
 
+// `tauri icon --png <sizes>` writes only PNG files of the requested sizes and
+// leaves the platform icon sets, including the iOS marketing icon, untouched.
+function requestsCustomPngSizes(options) {
+  return options.some((option) =>
+    /^(?:--png(?:=.*)?|-[dv]*p(?:=?.*)?)$/.test(option),
+  );
+}
+
 // The pinned CLI's mobile init leaves the Tauri template artwork in the
 // generated projects, and its `icon` command writes an iOS marketing icon with
 // an alpha channel that Apple rejects. Apply the tracked DeliDev icons after a
@@ -81,7 +89,7 @@ function requestedOutput(options) {
 // finish installing them (a pending marker, set before the CLI creates the host
 // and cleared after the verified install), or of any host with
 // DELIDEV_REFRESH_LAUNCHER_ICONS=1, and make the marketing icon opaque after
-// `icon`.
+// `icon` that writes it (not `icon --png`, which only writes custom sizes).
 // Remove this when the pinned CLI does both itself.
 function isHelpRequest() {
   return tauriOptions.some(
@@ -119,6 +127,11 @@ function afterTauriCommand(mobileHostExisted, iconInstallPending) {
       );
     }
   } else if (command === "icon") {
+    // A custom-size run does not write the marketing icon; flattening here
+    // would rewrite an existing one that the run did not produce.
+    if (requestsCustomPngSizes(tauriOptions)) {
+      return;
+    }
     const output = requestedOutput(tauriOptions);
     flattenGeneratedIosIcons(
       output === undefined ? join(tauriDir, "icons") : resolve(output),

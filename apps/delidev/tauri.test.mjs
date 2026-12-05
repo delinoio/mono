@@ -79,6 +79,7 @@ function fixture(t, platform = process.platform) {
     `const { existsSync, mkdirSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 exports.run = (args) => {
+  if (process.env.DELIDEV_TEST_CLI_FAIL) throw new Error("stock CLI failed");
   // The pinned CLI's mobile init writes the Tauri template artwork into a new
   // host project and leaves an existing one alone.
   const [platform, subcommand] = args;
@@ -95,6 +96,14 @@ exports.run = (args) => {
         join(icons, platform === "ios" ? "AppIcon-512@2x.png" : "ic_launcher.png"),
         "template",
       );
+      if (platform === "ios") {
+        // The template also fills the non-marketing slots.
+        writeFileSync(join(icons, "AppIcon-60x60@3x.png"), "template");
+      } else {
+        const xhdpi = join(host, "app", "src", "main", "res", "mipmap-xhdpi");
+        mkdirSync(xhdpi, { recursive: true });
+        writeFileSync(join(xhdpi, "ic_launcher.png"), "template");
+      }
       if (platform === "ios") {
         writeFileSync(
           join(icons, "Contents.json"),
@@ -1925,6 +1934,7 @@ function mobileIconFixture(t) {
   write(join(icons, "ios", "AppIcon-512@2x.png"), marketing);
   write(join(icons, "ios", "AppIcon-60x60@3x.png"), "ios launcher");
   write(join(icons, "android", "mipmap-hdpi", "ic_launcher.png"), "launcher");
+  write(join(icons, "android", "mipmap-xhdpi", "ic_launcher.png"), "launcher");
   write(
     join(icons, "android", "mipmap-anydpi-v26", "ic_launcher.xml"),
     "<adaptive-icon/>",
@@ -2061,6 +2071,82 @@ test("fails iOS init when the generated catalog names an icon that is not tracke
   assert.match(
     result.stderr,
     /still lacks the launcher icons AppIcon-1024\.png/,
+  );
+});
+
+test("fails iOS init when the tracked marketing icon is missing", (t) => {
+  const { invoke, icons, appiconset } = mobileIconFixture(t);
+  const tracked = join(icons, "ios", "AppIcon-512@2x.png");
+  rmSync(tracked);
+  const result = invoke(["ios", "init"]);
+  assert.equal(result.status, 1);
+  // The template slot holds a PNG-named file, but the source is missing.
+  assert.equal(
+    readFileSync(join(appiconset, "AppIcon-512@2x.png"), "utf8"),
+    "template",
+  );
+  assert.ok(result.stderr.includes(tracked), result.stderr);
+  assert.doesNotMatch(result.stderr, /Applied/);
+});
+
+test("fails iOS init when a tracked non-marketing icon is missing", (t) => {
+  const { invoke, root, icons } = mobileIconFixture(t);
+  const tracked = join(icons, "ios", "AppIcon-60x60@3x.png");
+  rmSync(tracked);
+  const result = invoke(["ios", "init"]);
+  assert.equal(result.status, 1);
+  assert.ok(result.stderr.includes(tracked), result.stderr);
+  assert.doesNotMatch(result.stderr, /Applied/);
+  // The failed install stays retryable.
+  assert.equal(
+    existsSync(join(root, "src-tauri", "gen", ".delidev-pending-icons-ios")),
+    true,
+  );
+});
+
+test("fails Android init when a tracked density launcher is missing", (t) => {
+  const { invoke, icons, res } = mobileIconFixture(t);
+  const tracked = join(icons, "android", "mipmap-xhdpi", "ic_launcher.png");
+  rmSync(tracked);
+  const result = invoke(["android", "init"]);
+  assert.equal(result.status, 1);
+  // The template's xhdpi launcher satisfies the destination check.
+  assert.equal(
+    readFileSync(join(res, "mipmap-xhdpi", "ic_launcher.png"), "utf8"),
+    "template",
+  );
+  assert.ok(result.stderr.includes(tracked), result.stderr);
+  assert.doesNotMatch(result.stderr, /Applied/);
+});
+
+test("fails Android init when the tracked adaptive launcher is missing", (t) => {
+  const { invoke, icons } = mobileIconFixture(t);
+  rmSync(join(icons, "android", "mipmap-anydpi-v26", "ic_launcher.xml"));
+  const result = invoke(["android", "init"]);
+  assert.equal(result.status, 1);
+  assert.match(
+    result.stderr,
+    /still lacks the launcher icons mipmap-anydpi-v26[\\/]ic_launcher\.xml/,
+  );
+});
+
+test("replaces every template launcher when the tracked set is complete", (t) => {
+  const { invoke, res, appiconset } = mobileIconFixture(t);
+  for (const platform of ["android", "ios"]) {
+    const result = invoke([platform, "init"]);
+    assert.equal(result.status, 0, result.stderr);
+  }
+  for (const file of ["mipmap-hdpi", "mipmap-xhdpi"]) {
+    assert.equal(
+      readFileSync(join(res, file, "ic_launcher.png"), "utf8"),
+      "launcher",
+    );
+  }
+  const marketing = readFileSync(join(appiconset, "AppIcon-512@2x.png"));
+  assert.equal(hasAlphaChannel(marketing), false);
+  assert.equal(
+    readFileSync(join(appiconset, "AppIcon-60x60@3x.png"), "utf8"),
+    "ios launcher",
   );
 });
 
@@ -2213,6 +2299,52 @@ test("makes the iOS marketing icon opaque after tauri icon", (t) => {
     hasAlphaChannel(readFileSync(join(other, "ios", "AppIcon-512@2x.png"))),
     false,
   );
+});
+
+test("keeps an existing marketing icon when icon selects custom sizes", (t) => {
+  const { invoke, marketing, appiconset, icons } = mobileIconFixture(t);
+  mkdirSync(appiconset, { recursive: true });
+  const slot = join(appiconset, "AppIcon-512@2x.png");
+  const tracked = join(icons, "ios", "AppIcon-512@2x.png");
+  for (const sizes of [
+    ["--png", "128"],
+    ["--png=128"],
+    ["-p", "128"],
+    ["-p=128"],
+    ["-p128"],
+    ["-vp", "128"],
+    ["-vp128"],
+    ["-o", "src-tauri/icons", "--png", "128", "--png", "256"],
+    // Only options before `--` belong to the wrapper's own parsing.
+    ["--png", "128", "--", "--output", "x"],
+  ]) {
+    writeFileSync(slot, marketing);
+    writeFileSync(tracked, marketing);
+    const result = invoke(["icon", "public/icon.svg", ...sizes]);
+    assert.equal(result.status, 0, `${sizes.join(" ")}: ${result.stderr}`);
+    assert.deepEqual(readFileSync(slot), marketing, sizes.join(" "));
+    assert.deepEqual(readFileSync(tracked), marketing, sizes.join(" "));
+  }
+  // A plain `icon` run still flattens the generated marketing icon.
+  for (const extra of [[], ["-v"], ["--", "--png", "128"]]) {
+    writeFileSync(slot, marketing);
+    const result = invoke(["icon", "public/icon.svg", ...extra]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(hasAlphaChannel(readFileSync(slot)), false, extra.join(" "));
+  }
+});
+
+test("does not flatten the marketing icon when the icon CLI fails", (t) => {
+  const { invoke, marketing, appiconset } = mobileIconFixture(t);
+  mkdirSync(appiconset, { recursive: true });
+  const slot = join(appiconset, "AppIcon-512@2x.png");
+  writeFileSync(slot, marketing);
+  const result = invoke(["icon", "public/icon.svg"], {
+    DELIDEV_TEST_CLI_FAIL: "1",
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /stock CLI failed/);
+  assert.deepEqual(readFileSync(slot), marketing);
 });
 
 test("flattens translucent pixels over white without an alpha channel", () => {
