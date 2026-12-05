@@ -1002,7 +1002,7 @@ describe("cancellation confirmation after a subscription refresh", () => {
         window.billingConfirmations.setSubscription(next).then(() => null),
       { status: SubscriptionStatus.PAST_DUE, cancelAtPeriodEnd: false },
     );
-    await expect(screen.getByText("Payment overdue")).toBeVisible();
+    await expect(screen.getByText("Subscription inactive")).toBeVisible();
     await expect(retryNotice).toBeHidden();
     await expect(dialog).toBeVisible();
     // The open dialog follows the refreshed status and drops the promise
