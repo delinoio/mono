@@ -90,6 +90,14 @@ func OpenWithDirect(ctx context.Context, url, directURL string) (*DB, error) {
 // function of the pool. A nil dial keeps the one that the URL configures, or
 // the default net.Dialer. Tests use it to stall a dial without a socket.
 func openWithDial(ctx context.Context, url, directURL string, dial func(ctx context.Context, network, addr string) (net.Conn, error)) (*DB, error) {
+	return openWithHooks(ctx, url, directURL, dial, nil)
+}
+
+// openWithHooks is openWithDial with an optional replacement for the host
+// lookup function of the pool as well. A nil lookup keeps the one that the
+// URL configures, or the default resolver. Tests use it to stall a hostname
+// lookup without a resolver.
+func openWithHooks(ctx context.Context, url, directURL string, dial func(ctx context.Context, network, addr string) (net.Conn, error), lookup pgconn.LookupFunc) (*DB, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, errors.New("parse database url: invalid connection string")
@@ -110,8 +118,12 @@ func openWithDial(ctx context.Context, url, directURL string, dial func(ctx cont
 	if dial != nil {
 		cfg.ConnConfig.DialFunc = dial
 	}
-	dialer := newTrackingDialer(cfg.ConnConfig.DialFunc)
+	if lookup != nil {
+		cfg.ConnConfig.LookupFunc = lookup
+	}
+	dialer := newTrackingDialer(cfg.ConnConfig.DialFunc, cfg.ConnConfig.LookupFunc)
 	cfg.ConnConfig.DialFunc = dialer.dial
+	cfg.ConnConfig.LookupFunc = dialer.lookup
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		dialer.closeAll()
@@ -120,11 +132,12 @@ func openWithDial(ctx context.Context, url, directURL string, dial func(ctx cont
 	return &DB{Pool: pool, direct: direct, dialer: dialer}, nil
 }
 
-// Close closes the pool. It first cancels every dial that is in flight and
-// closes every connection that is in its startup handshake, because Pool.Close waits for the
-// background connection attempts that a positive pool_min_conns starts, and a
-// server that accepts a connection and never replies would otherwise hold the
-// shutdown until connect_timeout.
+// Close closes the pool. It first cancels the shutdown context of the pool,
+// which ends every hostname lookup and dial that is in flight, and closes
+// every connection that is in its startup handshake, because Pool.Close waits
+// for the background connection attempts that a positive pool_min_conns
+// starts, and a resolver, an address or a server that never answers would
+// otherwise hold the shutdown until connect_timeout.
 func (d *DB) Close() {
 	if d.dialer != nil {
 		d.dialer.closeAll()
@@ -132,66 +145,100 @@ func (d *DB) Close() {
 	d.Pool.Close()
 }
 
-// trackingDialer wraps the pgx dial function. After closeAll, it refuses new
-// dials, cancels the dials that are still in flight and closes the
-// connections it already returned, which unblocks any dial, handshake read or
-// handshake write that waits for a stalled server.
+// trackingDialer wraps the pgx dial and lookup functions. It owns the
+// shutdown context of the pool. After closeAll, it cancels that context,
+// refuses new lookups and dials, and closes the connections it already
+// returned, which unblocks any lookup, dial, handshake read or handshake write
+// that waits for a stalled resolver or server.
 //
 // This is a workaround: pgxpool.Pool has no way to cancel the background
 // connection attempts that it starts at creation, and its Close blocks until
 // they end. It stays until pgxpool offers a cancelable close. Its scope is
 // the pool of DB; migration connections of a direct URL do not use it.
 type trackingDialer struct {
-	inner  func(ctx context.Context, network, addr string) (net.Conn, error)
-	mu     sync.Mutex
-	closed bool
-	conns  map[*trackedConn]struct{}
-	// dials holds every dial that has not returned yet. A key is unique to
-	// one dial call.
-	dials map[*pendingDial]struct{}
+	inner       func(ctx context.Context, network, addr string) (net.Conn, error)
+	innerLookup pgconn.LookupFunc
+	// shutdown ends when closeAll starts. Every lookup and dial context
+	// derives from it in addition to the context of its caller.
+	shutdown       context.Context
+	cancelShutdown context.CancelFunc
+	mu             sync.Mutex
+	closed         bool
+	conns          map[*trackedConn]struct{}
 }
 
-// pendingDial is the registration of one in-flight dial.
-type pendingDial struct {
-	cancel context.CancelFunc
-}
-
-func newTrackingDialer(inner func(ctx context.Context, network, addr string) (net.Conn, error)) *trackingDialer {
+func newTrackingDialer(inner func(ctx context.Context, network, addr string) (net.Conn, error), lookup pgconn.LookupFunc) *trackingDialer {
 	if inner == nil {
 		dialer := &net.Dialer{KeepAlive: 5 * time.Minute}
 		inner = dialer.DialContext
 	}
+	if lookup == nil {
+		lookup = net.DefaultResolver.LookupHost
+	}
+	shutdown, cancel := context.WithCancel(context.Background())
 	return &trackingDialer{
-		inner: inner,
-		conns: make(map[*trackedConn]struct{}),
-		dials: make(map[*pendingDial]struct{}),
+		inner:          inner,
+		innerLookup:    lookup,
+		shutdown:       shutdown,
+		cancelShutdown: cancel,
+		conns:          make(map[*trackedConn]struct{}),
 	}
 }
 
-func (t *trackingDialer) dial(ctx context.Context, network, addr string) (net.Conn, error) {
-	// The derived context keeps the deadline and cancellation of the caller
-	// and adds the cancellation of closeAll.
-	dialCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	pending := &pendingDial{cancel: cancel}
-	// Check closed and register the dial under one lock. Otherwise closeAll
-	// could run between the check and the registration and miss this dial.
+// withShutdown returns a context that keeps the deadline, values and
+// cancellation of ctx and also ends when the shutdown context ends. The
+// returned function releases it. It reports false when closeAll already ran.
+func (t *trackingDialer) withShutdown(ctx context.Context) (context.Context, context.CancelFunc, bool) {
 	t.mu.Lock()
-	if t.closed {
-		t.mu.Unlock()
+	closed := t.closed
+	t.mu.Unlock()
+	if closed {
+		return nil, nil, false
+	}
+	derived, cancel := context.WithCancel(ctx)
+	// AfterFunc runs cancel at once when the shutdown context has ended
+	// already, so a closeAll between the check above and this call still
+	// reaches this context.
+	stop := context.AfterFunc(t.shutdown, cancel)
+	return derived, func() {
+		stop()
+		cancel()
+	}, true
+}
+
+func (t *trackingDialer) lookup(ctx context.Context, host string) ([]string, error) {
+	lookupCtx, release, ok := t.withShutdown(ctx)
+	if !ok {
 		return nil, net.ErrClosed
 	}
-	t.dials[pending] = struct{}{}
-	t.mu.Unlock()
-
-	conn, err := t.inner(dialCtx, network, addr)
-
-	t.mu.Lock()
-	delete(t.dials, pending)
+	defer release()
+	addrs, err := t.innerLookup(lookupCtx, host)
 	if err != nil {
-		t.mu.Unlock()
 		return nil, err
 	}
+	if t.shutdown.Err() != nil {
+		// closeAll ran while the lookup was in flight, and the lookup returned
+		// anyway (it may ignore the context). Do not continue to a dial.
+		return nil, net.ErrClosed
+	}
+	return addrs, nil
+}
+
+func (t *trackingDialer) dial(ctx context.Context, network, addr string) (net.Conn, error) {
+	dialCtx, release, ok := t.withShutdown(ctx)
+	if !ok {
+		return nil, net.ErrClosed
+	}
+	defer release()
+
+	conn, err := t.inner(dialCtx, network, addr)
+	if err != nil {
+		return nil, err
+	}
+	// Check closed and register the connection under one lock. Otherwise
+	// closeAll could run between the check and the registration and miss this
+	// connection.
+	t.mu.Lock()
 	if t.closed {
 		// closeAll ran while the dial was in flight, and the dial returned a
 		// socket anyway (it may ignore the context). Do not hand it out.
@@ -208,12 +255,9 @@ func (t *trackingDialer) dial(ctx context.Context, network, addr string) (net.Co
 func (t *trackingDialer) closeAll() {
 	t.mu.Lock()
 	t.closed = true
-	dials := slices.Collect(maps.Keys(t.dials))
 	conns := slices.Collect(maps.Keys(t.conns))
 	t.mu.Unlock()
-	for _, d := range dials {
-		d.cancel()
-	}
+	t.cancelShutdown()
 	for _, c := range conns {
 		_ = c.Conn.Close()
 	}
