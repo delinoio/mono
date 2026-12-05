@@ -3840,8 +3840,15 @@ VALUES ($1, $2, $3, $4, $5, $10, $6, $7, $8, $8::timestamptz + interval '1 hour'
 
 	// A terminal response lets the retry finish the runner's deletion.
 	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.DeletePending = false })
-	err := deleteProfile()
-	t.Logf("profile deletion after the terminal response: %v", err)
+	if err := deleteProfile(); err != nil {
+		t.Fatalf("profile deletion after the terminal response = %v, want success", err)
+	}
+	// The runner cleanup runs in a Prepare hook before the profile transaction,
+	// so a runner in DELETED does not prove that the profile row is gone.
+	var exists bool
+	if err := w.env.DB.Pool.QueryRow(ctx, "SELECT EXISTS (SELECT FROM runner_profiles WHERE runner_profile_id = $1)", profileID).Scan(&exists); err != nil || exists {
+		t.Fatalf("profile row after the terminal response: present = %v (%v), want absent", exists, err)
+	}
 	assertState(waitingID, sandrunv1.RunnerState_RUNNER_STATE_DELETED)
 	mu.Lock()
 	if len(deleted) != 1 || deleted[0] != waitingSandbox {
