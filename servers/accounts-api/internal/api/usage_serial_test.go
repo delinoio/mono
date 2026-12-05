@@ -5,6 +5,7 @@ package api_test
 import (
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -369,39 +370,66 @@ func TestLinkRenameAuditTimeFollowsConcurrentCreation(t *testing.T) {
 	}
 	waitLink(t, created, false)
 	waitLink(t, renamed, false)
-	if err := callLink("Renamed"); err != nil {
-		t.Fatalf("repeat LinkOrganization: %v", err)
-	}
 
-	var name string
-	var linkTime time.Time
-	if err := env.DB.Pool.QueryRow(rpcCtx, `SELECT organization_name, link_time FROM organization_links
-		WHERE service = 'ownsand' AND organization_id = $1 AND unlink_time IS NULL`, org).Scan(&name, &linkTime); err != nil {
-		t.Fatal(err)
+	// Read the state right after the two contended calls and before any retry,
+	// so a rename that did nothing cannot be masked by a later repeat call.
+	type linkState struct {
+		Name     string
+		LinkTime time.Time
 	}
-	if name != "Renamed" {
-		t.Errorf("organization_name = %q, want Renamed", name)
-	}
-
-	rows, err := env.DB.Pool.Query(rpcCtx, `SELECT kind, create_time FROM billing_audit_events
-		WHERE billing_account_id = $1 AND kind IN ('organization_linked', 'organization_link_renamed')
-		ORDER BY create_time, audit_event_id`, f.AccountID)
-	if err != nil {
-		t.Fatal(err)
+	readLink := func() linkState {
+		t.Helper()
+		var st linkState
+		if err := env.DB.Pool.QueryRow(rpcCtx, `SELECT organization_name, link_time FROM organization_links
+			WHERE service = 'ownsand' AND organization_id = $1 AND unlink_time IS NULL`, org).Scan(&st.Name, &st.LinkTime); err != nil {
+			t.Fatal(err)
+		}
+		return st
 	}
 	type auditEvent struct {
 		Kind string
 		Time time.Time
 	}
-	events, err := pgx.CollectRows(rows, pgx.RowToStructByPos[auditEvent])
-	if err != nil {
-		t.Fatal(err)
+	readEvents := func() []auditEvent {
+		t.Helper()
+		rows, err := env.DB.Pool.Query(rpcCtx, `SELECT kind, create_time FROM billing_audit_events
+			WHERE billing_account_id = $1 AND kind IN ('organization_linked', 'organization_link_renamed')
+			ORDER BY create_time, audit_event_id`, f.AccountID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		events, err := pgx.CollectRows(rows, pgx.RowToStructByPos[auditEvent])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return events
 	}
+
+	link := readLink()
+	if link.Name != "Renamed" {
+		t.Fatalf("organization_name = %q after the contended calls, want Renamed", link.Name)
+	}
+	events := readEvents()
 	if len(events) != 2 || events[0].Kind != "organization_linked" || events[1].Kind != "organization_link_renamed" {
 		t.Fatalf("link audit events = %+v, want creation followed by one rename", events)
 	}
-	if !events[0].Time.Equal(linkTime) {
-		t.Errorf("create audit time = %s, want link_time %s", events[0].Time, linkTime)
+	if !events[0].Time.Equal(link.LinkTime) {
+		t.Errorf("create audit time = %s, want link_time %s", events[0].Time, link.LinkTime)
+	}
+	if !events[1].Time.After(link.LinkTime) {
+		t.Errorf("rename audit time = %s, want strictly after link_time %s", events[1].Time, link.LinkTime)
+	}
+
+	// Repeating the same-name request is a no-op: it leaves the link time and
+	// the audit rows unchanged.
+	if err := callLink("Renamed"); err != nil {
+		t.Fatalf("repeat LinkOrganization: %v", err)
+	}
+	if again := readLink(); again.Name != link.Name || !again.LinkTime.Equal(link.LinkTime) {
+		t.Errorf("link after repeat = %+v, want unchanged %+v", again, link)
+	}
+	if again := readEvents(); !slices.EqualFunc(again, events, func(a, b auditEvent) bool { return a.Kind == b.Kind && a.Time.Equal(b.Time) }) {
+		t.Errorf("link audit events after repeat = %+v, want unchanged %+v", again, events)
 	}
 }
 
