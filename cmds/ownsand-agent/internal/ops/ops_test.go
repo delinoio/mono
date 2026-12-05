@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"os"
@@ -2166,50 +2167,122 @@ type cutConn struct {
 // ten seconds so that a failed fixture cannot hang the test.
 const gatedCommand = `echo run >> "$1"; i=0; while [ ! -e "$2" ] && [ "$i" -lt 500 ]; do sleep 0.02; i=$((i+1)); done; `
 
-// cutFirstAfterStart closes the first guest connection after the command wrote
-// its start marker to count and before the command may finish: the command
-// waits for the gate file, which this goroutine creates only after the cut, so
-// a late poll cannot let the command complete before the cut. The returned
-// function waits for the goroutine and reports a failed cut through t; the
-// gate is created on every path so that the command never waits for its own
-// timeout. It returns the gate path to pass to the command.
-func cutFirstAfterStart(t *testing.T, count string, first func() *cutConn) (gate string, wait func()) {
-	t.Helper()
-	gate = filepath.Join(t.TempDir(), "gate")
-	problems := make(chan string, 3)
-	started := func() bool {
-		data, err := os.ReadFile(count)
-		return err == nil && strings.Count(string(data), "\n") >= 1
-	}
+// cutPollInterval is the delay between two reads of the start marker.
+const cutPollInterval = 10 * time.Millisecond
+
+// cutDeadline bounds how long the worker of cutFirstAfterStart waits for the
+// start marker, so that a command that never starts cannot hang the test.
+const cutDeadline = 10 * time.Second
+
+// cutWorker is the goroutine of cutFirstAfterStart. It polls count until the
+// command wrote its start marker, then closes the first connection and creates
+// the gate file.
+//
+// The worker ends when ctx ends, at the next poll and without a cut: a test
+// that returns early no longer waits for the deadline. A marker that cannot be
+// read for a reason other than a missing file ends the worker at once. Every
+// failure is sent on the returned channel, which the worker closes when it
+// has exited. The worker creates the gate file on every path so that the
+// command never waits for its own timeout. cut reports whether the worker
+// closed the connection.
+func cutWorker(ctx context.Context, count, gate string, first func() *cutConn) (problems <-chan string, cut *atomic.Bool) {
+	out := make(chan string, 3)
+	didCut := new(atomic.Bool)
 	go func() {
-		defer close(problems)
+		defer close(out)
 		defer func() {
 			if err := os.WriteFile(gate, nil, 0o600); err != nil {
-				problems <- fmt.Sprintf("create the gate file: %v", err)
+				out <- fmt.Sprintf("create the gate file: %v", err)
 			}
 		}()
-		deadline := time.Now().Add(10 * time.Second)
-		for !started() && time.Now().Before(deadline) {
-			time.Sleep(10 * time.Millisecond)
+		// started reports whether the command wrote its marker. An error is a
+		// read failure other than a missing file: a missing file only means that
+		// the command has not started yet.
+		started := func() (bool, error) {
+			data, err := os.ReadFile(count)
+			if errors.Is(err, fs.ErrNotExist) {
+				return false, nil
+			}
+			if err != nil {
+				return false, err
+			}
+			return strings.Count(string(data), "\n") >= 1, nil
 		}
-		if !started() {
-			problems <- "the command did not start before the deadline"
-			return
+		deadline := time.NewTimer(cutDeadline)
+		defer deadline.Stop()
+		ticker := time.NewTicker(cutPollInterval)
+		defer ticker.Stop()
+		for {
+			ok, err := started()
+			if err != nil {
+				out <- fmt.Sprintf("read the start marker %s: %v", count, err)
+				return
+			}
+			if ok {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-deadline.C:
+				out <- "the command did not start before the deadline"
+				return
+			case <-ticker.C:
+			}
 		}
 		cutPollHook()
 		conn := first()
 		if conn == nil {
-			problems <- "no first connection to cut"
+			out <- "no first connection to cut"
 			return
 		}
+		didCut.Store(true)
 		if err := conn.Close(); err != nil {
-			problems <- fmt.Sprintf("cut the first connection: %v", err)
+			out <- fmt.Sprintf("cut the first connection: %v", err)
 		}
 	}()
+	return out, didCut
+}
+
+// cutFirstAfterStart closes the first guest connection after the command wrote
+// its start marker to count and before the command may finish: the command
+// waits for the gate file, which the worker creates only after the cut, so a
+// late poll cannot let the command complete before the cut. It returns the
+// gate path to pass to the command.
+//
+// The worker stops and is joined by t.Cleanup, which runs before the cleanup
+// of the temporary directory that holds the gate, so the worker never
+// outlives the directory even when the test ends early through t.Fatalf. The
+// returned function ends the polling, waits for the worker and reports its
+// problems through t; call it after the dispatch returned. It also reports a
+// dispatch that returned before the connection was cut.
+func cutFirstAfterStart(t *testing.T, count string, first func() *cutConn) (gate string, wait func()) {
+	t.Helper()
+	// The gate directory comes first: cleanups run in reverse order, so the
+	// join below runs before the directory is removed.
+	gate = filepath.Join(t.TempDir(), "gate")
+	ctx, cancel := context.WithCancel(context.Background())
+	var (
+		problems <-chan string
+		cut      *atomic.Bool
+	)
+	// join ends the polling and drains the channel until the worker closes it.
+	join := func() (reported int) {
+		cancel()
+		for msg := range problems {
+			reported++
+			t.Error(msg)
+		}
+		return reported
+	}
+	// Register the join before the worker starts, so that no path leaves a
+	// running worker without it.
+	t.Cleanup(func() { join() })
+	problems, cut = cutWorker(ctx, count, gate, first)
 	return gate, func() {
 		t.Helper()
-		for msg := range problems {
-			t.Error(msg)
+		if join() == 0 && !cut.Load() {
+			t.Error("the dispatch returned before the helper cut the first connection")
 		}
 	}
 }
@@ -2217,6 +2290,132 @@ func cutFirstAfterStart(t *testing.T, count string, first func() *cutConn) (gate
 // cutPollHook runs between the start marker and the cut. It is a no-op and
 // exists so that a scratch run can delay the cut to prove the gate.
 func cutPollHook() {}
+
+// drainCutProblems returns the problems that a cutWorker reported once it has
+// exited. It fails the test when the worker does not exit within limit, which
+// is far below the deadline of the worker.
+func drainCutProblems(t *testing.T, problems <-chan string, limit time.Duration) []string {
+	t.Helper()
+	var got []string
+	timeout := time.After(limit)
+	for {
+		select {
+		case msg, ok := <-problems:
+			if !ok {
+				return got
+			}
+			got = append(got, msg)
+		case <-timeout:
+			t.Fatalf("the worker did not exit within %v", limit)
+		}
+	}
+}
+
+// TestCutWorkerStopsWhenTheScopeEndsBeforeTheStart checks that ending the
+// context of the worker before the command wrote a marker ends the polling at
+// once: the worker neither cuts the connection nor reports a problem, and it
+// still creates the gate file so that the command never waits for it.
+func TestCutWorkerStopsWhenTheScopeEndsBeforeTheStart(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	gate := filepath.Join(dir, "gate")
+	var asked atomic.Bool
+	ctx, cancel := context.WithCancel(context.Background())
+	problems, cut := cutWorker(ctx, filepath.Join(dir, "never written"), gate, func() *cutConn {
+		asked.Store(true)
+		return nil
+	})
+	cancel()
+	if got := drainCutProblems(t, problems, 5*time.Second); len(got) != 0 {
+		t.Fatalf("problems %v, want none after the scope ended", got)
+	}
+	if asked.Load() || cut.Load() {
+		t.Fatal("the worker cut the connection after its scope ended")
+	}
+	if _, err := os.Stat(gate); err != nil {
+		t.Fatalf("gate file: %v, want it created on every path", err)
+	}
+}
+
+// TestCutWorkerReportsAMarkerReadError checks that a start marker that cannot
+// be read for a reason other than a missing file is reported at once with its
+// cause, not as a command that did not start before the deadline. A directory
+// at the marker path stands for such a marker on every platform.
+func TestCutWorkerReportsAMarkerReadError(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "marker")
+	if err := os.Mkdir(marker, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gate := filepath.Join(dir, "gate")
+	var asked atomic.Bool
+	problems, cut := cutWorker(context.Background(), marker, gate, func() *cutConn {
+		asked.Store(true)
+		return nil
+	})
+	got := drainCutProblems(t, problems, 5*time.Second)
+	if len(got) != 1 || !strings.Contains(got[0], "read the start marker") || !strings.Contains(got[0], marker) {
+		t.Fatalf("problems %q, want one read error for %s", got, marker)
+	}
+	if asked.Load() || cut.Load() {
+		t.Fatal("the worker cut the connection although it could not read the marker")
+	}
+	if _, err := os.Stat(gate); err != nil {
+		t.Fatalf("gate file: %v, want it created on every path", err)
+	}
+}
+
+// TestCutFirstAfterStartEndsPollingWhenTheTestEnds checks that a test that
+// returns before the command started does not wait for the ten second
+// deadline of the worker: the cleanup of the fixture ends the polling and
+// joins the worker, and reports nothing for a worker that was only stopped.
+func TestCutFirstAfterStartEndsPollingWhenTheTestEnds(t *testing.T) {
+	t.Parallel()
+	begin := time.Now()
+	t.Run("returns before the command started", func(t *testing.T) {
+		count := filepath.Join(t.TempDir(), "run count")
+		cutFirstAfterStart(t, count, func() *cutConn {
+			t.Error("cut the connection of a command that never started")
+			return nil
+		})
+	})
+	if elapsed := time.Since(begin); elapsed > 5*time.Second {
+		t.Fatalf("the test took %v to end, want the polling to stop at once", elapsed)
+	}
+}
+
+// TestCutFirstAfterStartJoinsTheWorkerOnCleanup checks that the cleanup of the
+// fixture waits for a worker that is in the middle of the cut, so that the
+// worker never outlives the test or its temporary directory. The subtest
+// returns without calling wait, as a test does after a t.Fatalf.
+func TestCutFirstAfterStartJoinsTheWorkerOnCleanup(t *testing.T) {
+	t.Parallel()
+	var reached, finished atomic.Bool
+	t.Run("returns while the worker cuts", func(t *testing.T) {
+		count := filepath.Join(t.TempDir(), "run count")
+		if err := os.WriteFile(count, []byte("run\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cutFirstAfterStart(t, count, func() *cutConn {
+			reached.Store(true)
+			time.Sleep(200 * time.Millisecond)
+			finished.Store(true)
+			return &cutConn{Conn: nopConn{}}
+		})
+		for !reached.Load() {
+			time.Sleep(time.Millisecond)
+		}
+	})
+	if !finished.Load() {
+		t.Fatal("the subtest ended while the worker was still running")
+	}
+}
+
+// nopConn is a connection that accepts a close and nothing else.
+type nopConn struct{ net.Conn }
+
+func (nopConn) Close() error { return nil }
 
 // readCount returns the number of lines that commands appended to path.
 func readCount(t *testing.T, path string) int {
