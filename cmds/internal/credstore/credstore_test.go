@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -199,21 +200,42 @@ func TestLockExcludesOtherHolders(t *testing.T) {
 	if err := s.Save(&Credentials{RefreshToken: "r"}); err != nil {
 		t.Fatal(err)
 	}
-	unlock, err := s.lock()
+	rawUnlock, err := s.lock()
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Release the lock at most once, from the explicit release point below
+	// or from cleanup, whichever runs first. Registering the cleanup right
+	// after the acquisition releases the lock and its file handle when an
+	// assertion fails early; an open handle would also block the temporary
+	// directory removal on Windows.
+	var unlockOnce sync.Once
+	unlock := func() { unlockOnce.Do(rawUnlock) }
+	t.Cleanup(unlock)
 	// A second open file description of the lock file must not get it.
 	f, err := os.OpenFile(filepath.Join(s.Dir, LockFileName), os.O_RDWR, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	// Cleanups run last-in first-out, so this handle closes before the
+	// lock is released.
+	t.Cleanup(func() { _ = f.Close() })
 	if ok, err := tryLockFile(f); err != nil || ok {
 		t.Fatalf("a held lock was granted again: %v %v", ok, err)
 	}
 	deleted := make(chan error, 1)
-	go func() { deleted <- s.Delete() }()
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		deleted <- s.Delete()
+	}()
+	// Release the lock before waiting for the Delete goroutine, so an early
+	// failure cannot leave that goroutine blocked on the held lock. This
+	// cleanup runs before the two registered above.
+	t.Cleanup(func() {
+		unlock()
+		<-finished
+	})
 	select {
 	case err := <-deleted:
 		t.Fatalf("Delete ran while the lock was held: %v", err)
