@@ -630,13 +630,17 @@ func (f *fixture) deliverWithFinalReceiptBlocked(lastAddress string, cancelPass,
 		}
 	})
 	defer f.email.SetOnSend(nil)
-	newPass := context.WithCancel
+	// An expiring pass uses a deadline that the test triggers itself, so a slow
+	// observation of the blocked receipt cannot end the pass early.
+	var passCtx context.Context
+	var expire func()
+	var cancel context.CancelFunc
 	if expirePass {
-		newPass = func(parent context.Context) (context.Context, context.CancelFunc) {
-			return context.WithTimeout(parent, 2*time.Second)
-		}
+		manual := &manualDeadlineContext{Context: t.Context(), done: make(chan struct{})}
+		passCtx, expire, cancel = manual, func() { close(manual.done) }, func() {}
+	} else {
+		passCtx, cancel = context.WithCancel(t.Context())
 	}
-	passCtx, cancel := newPass(t.Context())
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- f.s.deliver(passCtx, n) }()
@@ -658,7 +662,10 @@ func (f *fixture) deliverWithFinalReceiptBlocked(lastAddress string, cancelPass,
 		cancel()
 	}
 	if expirePass {
-		<-passCtx.Done()
+		expire()
+		if !errors.Is(passCtx.Err(), context.DeadlineExceeded) {
+			t.Fatalf("pass error after the deadline: %v, want %v", passCtx.Err(), context.DeadlineExceeded)
+		}
 	}
 	if err := tx.Commit(waitCtx); err != nil {
 		t.Fatal(err)
