@@ -84,8 +84,62 @@ function loadPaddleScript(
 /** Creates the checkout that loads Paddle.js on first use. */
 export function createPaddleCheckout(settings: PaddleSettings): Checkout {
   // Paddle.js reports checkout events through the one callback that it gets
-  // at initialization, so the callback of the open checkout lives here.
-  let onEvent: ((event: PaddleEventData) => void) | undefined;
+  // at initialization, so the checkout routes them from here.
+  //
+  // Terminal callbacks live by transaction ID until Paddle reports that the
+  // checkout closed or completed. A later launch must not replace them: Paddle
+  // sends `checkout.loaded` before the terminal event, and the user can start
+  // the next transaction in between.
+  const terminalCallbacks = new Map<string, () => void>();
+  // The launch that still waits for Paddle to open its checkout. Launches are
+  // serialized through `opening`, so at most one launch waits at a time.
+  let launching:
+    | {
+        transactionId: string;
+        resolve: () => void;
+        reject: (error: Error) => void;
+      }
+    | undefined;
+  function handleEvent({ name, data }: PaddleEventData) {
+    const eventTransactionId = data?.transaction_id;
+    const waiting =
+      launching !== undefined &&
+      (eventTransactionId === undefined ||
+        eventTransactionId === launching.transactionId)
+        ? launching
+        : undefined;
+    if (name === "checkout.error") {
+      // Fatal errors carry no transaction ID. They only fail a launch that
+      // still waits to open; an error after the load is not terminal.
+      if (waiting !== undefined) {
+        launching = undefined;
+        terminalCallbacks.delete(waiting.transactionId);
+        waiting.reject(new Error("Paddle checkout could not open"));
+      }
+      return;
+    }
+    if (
+      name !== "checkout.loaded" &&
+      name !== "checkout.closed" &&
+      name !== "checkout.completed"
+    ) {
+      return;
+    }
+    if (waiting !== undefined) {
+      launching = undefined;
+      waiting.resolve();
+    }
+    if (name === "checkout.loaded") return;
+    // Without a transaction ID, route the terminal event to the checkout that
+    // opened last, as before the callbacks were keyed.
+    const target =
+      eventTransactionId ?? Array.from(terminalCallbacks.keys()).at(-1);
+    if (target === undefined) return;
+    const onClosed = terminalCallbacks.get(target);
+    if (onClosed === undefined) return;
+    terminalCallbacks.delete(target);
+    onClosed();
+  }
   // Fatal errors have no checkout or transaction ID. Let Paddle settle each
   // launch before calling open again, even when the initiating view is gone.
   let opening = Promise.resolve();
@@ -99,7 +153,7 @@ export function createPaddleCheckout(settings: PaddleSettings): Checkout {
     paddle.Environment.set(settings.environment);
     paddle.Initialize({
       token: settings.clientToken,
-      eventCallback: (event) => onEvent?.(event),
+      eventCallback: handleEvent,
     });
     return paddle;
   }
@@ -118,31 +172,10 @@ export function createPaddleCheckout(settings: PaddleSettings): Checkout {
       const launch = opening.then(() => {
         if (signal?.aborted) return;
         return new Promise<void>((resolve, reject) => {
-          let awaitingLoad = true;
-          onEvent = ({ name, data }) => {
-            if (
-              data?.transaction_id !== undefined &&
-              data.transaction_id !== transactionId
-            ) {
-              return;
-            }
-            if (name === "checkout.error" && awaitingLoad) {
-              onEvent = undefined;
-              reject(new Error("Paddle checkout could not open"));
-              return;
-            }
-            if (
-              name === "checkout.loaded" ||
-              name === "checkout.closed" ||
-              name === "checkout.completed"
-            ) {
-              awaitingLoad = false;
-              resolve();
-            }
-            if (name === "checkout.closed" || name === "checkout.completed") {
-              onClosed();
-            }
-          };
+          // Reopening a transaction replaces its earlier callback.
+          terminalCallbacks.delete(transactionId);
+          terminalCallbacks.set(transactionId, onClosed);
+          launching = { transactionId, resolve, reject };
           try {
             const openLocale = typeof locale === "function" ? locale() : locale;
             paddle.Checkout.open(
@@ -151,7 +184,8 @@ export function createPaddleCheckout(settings: PaddleSettings): Checkout {
                 : { transactionId, settings: { locale: openLocale } },
             );
           } catch (error) {
-            onEvent = undefined;
+            launching = undefined;
+            terminalCallbacks.delete(transactionId);
             reject(error);
           }
         });

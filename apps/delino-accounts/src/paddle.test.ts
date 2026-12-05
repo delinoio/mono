@@ -252,6 +252,199 @@ describe("createPaddleCheckout", () => {
     expect(paddle.options).toHaveLength(1);
   });
 
+  describe("routes terminal events by transaction", () => {
+    type Event = { name: string; data?: { transaction_id: string } };
+    function eventCallback() {
+      return paddle.options[0]!.eventCallback as (event: Event) => void;
+    }
+    function send(name: string, transactionId?: string) {
+      eventCallback()({
+        name,
+        data:
+          transactionId === undefined
+            ? undefined
+            : { transaction_id: transactionId },
+      });
+    }
+    async function openTwo() {
+      installPaddleGlobal();
+      const checkout = newCheckout();
+      const closed = { a: 0, b: 0 };
+      await checkout.open("txn_a", () => closed.a++);
+      await checkout.open("txn_b", () => closed.b++);
+      expect(paddle.opened).toEqual([
+        { transactionId: "txn_a" },
+        { transactionId: "txn_b" },
+      ]);
+      return { checkout, closed };
+    }
+
+    for (const terminal of ["checkout.closed", "checkout.completed"]) {
+      test(`calls only the callback of A for a late ${terminal} after B opened`, async () => {
+        const { closed } = await openTwo();
+        send(terminal, "txn_a");
+        expect(closed).toEqual({ a: 1, b: 0 });
+        send(terminal, "txn_b");
+        expect(closed).toEqual({ a: 1, b: 1 });
+      });
+
+      test(`calls only the callback of B for ${terminal} of B before A`, async () => {
+        const { closed } = await openTwo();
+        send(terminal, "txn_b");
+        expect(closed).toEqual({ a: 0, b: 1 });
+        send(terminal, "txn_a");
+        expect(closed).toEqual({ a: 1, b: 1 });
+      });
+    }
+
+    test("removes the entry on the terminal event", async () => {
+      const { closed } = await openTwo();
+      send("checkout.completed", "txn_a");
+      // A later close of the same transaction finds no callback.
+      send("checkout.closed", "txn_a");
+      expect(closed).toEqual({ a: 1, b: 0 });
+      // An event for a transaction that never opened calls nothing.
+      send("checkout.closed", "txn_unknown");
+      expect(closed).toEqual({ a: 1, b: 0 });
+    });
+
+    test("keeps the callback through loaded events and warnings", async () => {
+      const { closed } = await openTwo();
+      send("checkout.loaded", "txn_a");
+      send("checkout.error", "txn_a");
+      send("checkout.warning", "txn_a");
+      expect(closed).toEqual({ a: 0, b: 0 });
+      send("checkout.closed", "txn_a");
+      expect(closed).toEqual({ a: 1, b: 0 });
+    });
+
+    test("routes an unscoped terminal event to the checkout that opened last", async () => {
+      const { closed } = await openTwo();
+      send("checkout.closed");
+      expect(closed).toEqual({ a: 0, b: 1 });
+    });
+
+    test("replaces the callback when the same transaction opens again", async () => {
+      installPaddleGlobal();
+      const checkout = newCheckout();
+      let first = 0;
+      let second = 0;
+      await checkout.open("txn_a", () => first++);
+      await checkout.open("txn_a", () => second++);
+      send("checkout.closed", "txn_a");
+      expect([first, second]).toEqual([0, 1]);
+    });
+
+    test("settles the opening wait when a terminal event ends the launch", async () => {
+      // The SDK reports a close without a load, and the launch resolves.
+      installPaddleGlobal();
+      const open = (window as unknown as Record<string, any>).PaddleBillingV1
+        .Checkout;
+      open.open = (input: { transactionId: string }) => {
+        paddle.opened.push(input);
+        queueMicrotask(() => send("checkout.closed", input.transactionId));
+      };
+      const checkout = newCheckout();
+      let closed = 0;
+      await checkout.open("txn_a", () => closed++);
+      expect(closed).toBe(1);
+    });
+
+    describe("opening errors", () => {
+      function installSilentGlobal() {
+        installPaddleGlobal();
+        const open = (window as unknown as Record<string, any>).PaddleBillingV1
+          .Checkout;
+        open.open = (input: { transactionId: string }) => {
+          paddle.opened.push(input);
+        };
+      }
+
+      test("rejects the launch on an unscoped fatal error and drops its callback", async () => {
+        installSilentGlobal();
+        const checkout = newCheckout();
+        let closed = 0;
+        const opening = checkout.open("txn_a", () => closed++);
+        const assertion = expect(opening).rejects.toThrow(
+          "Paddle checkout could not open",
+        );
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        send("checkout.error");
+        await assertion;
+        send("checkout.closed", "txn_a");
+        expect(closed).toBe(0);
+      });
+
+      test("keeps a loaded checkout of A when B fails to open", async () => {
+        installPaddleGlobal();
+        const checkout = newCheckout();
+        let closedA = 0;
+        let closedB = 0;
+        await checkout.open("txn_a", () => closedA++);
+        const sdk = (window as unknown as Record<string, any>).PaddleBillingV1
+          .Checkout;
+        sdk.open = (input: { transactionId: string }) => {
+          paddle.opened.push(input);
+        };
+        const opening = checkout.open("txn_b", () => closedB++);
+        const assertion = expect(opening).rejects.toThrow(
+          "Paddle checkout could not open",
+        );
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        send("checkout.error");
+        await assertion;
+        send("checkout.closed", "txn_b");
+        send("checkout.closed", "txn_a");
+        expect([closedA, closedB]).toEqual([1, 0]);
+      });
+
+      test("ignores a fatal error of another transaction while B opens", async () => {
+        installSilentGlobal();
+        const checkout = newCheckout();
+        let closed = 0;
+        const opening = checkout.open("txn_b", () => closed++);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        send("checkout.error", "txn_other");
+        send("checkout.loaded", "txn_b");
+        await opening;
+        send("checkout.completed", "txn_b");
+        expect(closed).toBe(1);
+      });
+
+      test("rejects and drops the callback when the SDK throws", async () => {
+        installPaddleGlobal();
+        (
+          window as unknown as Record<string, any>
+        ).PaddleBillingV1.Checkout.open = () => {
+          throw new Error("open failed");
+        };
+        const checkout = newCheckout();
+        let closed = 0;
+        await expect(checkout.open("txn_a", () => closed++)).rejects.toThrow(
+          "open failed",
+        );
+        send("checkout.closed", "txn_a");
+        expect(closed).toBe(0);
+      });
+    });
+
+    test("never registers the callback of an aborted queued launch", async () => {
+      installPaddleGlobal();
+      const checkout = newCheckout();
+      let closedA = 0;
+      let closedB = 0;
+      await checkout.open("txn_a", () => closedA++);
+      const controller = new AbortController();
+      controller.abort();
+      await checkout.open("txn_b", () => closedB++, controller.signal);
+      expect(paddle.opened).toEqual([{ transactionId: "txn_a" }]);
+      send("checkout.closed", "txn_b");
+      expect([closedA, closedB]).toEqual([0, 0]);
+      send("checkout.closed", "txn_a");
+      expect([closedA, closedB]).toEqual([1, 0]);
+    });
+  });
+
   describe("when the caller aborts", () => {
     function eventCallback() {
       return paddle.options[0]!.eventCallback as (event: {
