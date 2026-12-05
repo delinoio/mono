@@ -154,7 +154,7 @@ func run(dispatchWorker workerDispatcher) (runErr error) {
 
 	onStart := func() {
 		logger.Info("server_started", slog.String("addr", listener.Addr().String()), slog.String("log_level", string(cfg.LogLevel)),
-			slog.Bool("otlp_metrics_export", tel.MetricsExport), slog.Bool("otlp_logs_export", tel.LogsExport))
+			slog.Bool("otlp_metrics_export", tel.MetricsExport), slog.Bool("otlp_logs_export", tel.LogsExport), slog.Bool("error_reports", tel.ErrorReports))
 	}
 	worker := func(background context.Context) {
 		billingService.RunWorker(background, billing.DefaultWorkerInterval)

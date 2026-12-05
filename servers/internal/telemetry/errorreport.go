@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package telemetry
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"regexp"
+	"strings"
+
+	"github.com/getsentry/sentry-go"
+)
+
+// reportAttributesContext is the event context that holds the attributes of
+// the log record.
+const reportAttributesContext = "log_attributes"
+
+// errReportRejected stands for an error report that GlitchTip did not accept.
+// The response body stays out of the failure record.
+var errReportRejected = errors.New("error report rejected")
+
+// newReportClient creates the Sentry SDK client that sends error reports to
+// the GlitchTip project of dsn. The SDK reads SENTRY_ENVIRONMENT and
+// SENTRY_RELEASE itself. Delivery failures go to failureLogger, which writes
+// to standard output only, so a failed report cannot cause another report.
+func newReportClient(dsn string, failureLogger *slog.Logger) (*sentry.Client, error) {
+	client, err := sentry.NewClient(sentry.ClientOptions{
+		Dsn:           dsn,
+		HTTPTransport: &reportTransport{base: http.DefaultTransport, failureLogger: failureLogger},
+	})
+	if err != nil {
+		// The SDK error can contain the DSN. Keep it out of the startup error.
+		return nil, errors.New(EnvSentryDSN + " is not a valid DSN")
+	}
+	return client, nil
+}
+
+// closeReportClient sends the queued error reports and stops the client. It
+// returns when ctx is done at the latest.
+func closeReportClient(ctx context.Context, client *sentry.Client) error {
+	if !client.FlushWithContext(ctx) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return context.DeadlineExceeded
+	}
+	client.Close()
+	return nil
+}
+
+// reportTransport records failed deliveries of error reports at error level
+// on standard output.
+type reportTransport struct {
+	base          http.RoundTripper
+	failureLogger *slog.Logger
+}
+
+func (rt *reportTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := rt.base.RoundTrip(req)
+	if err != nil {
+		logFailure(rt.failureLogger, "telemetry_export_failed", err)
+		return nil, err
+	}
+	if resp.StatusCode >= http.StatusBadRequest {
+		logFailure(rt.failureLogger, "telemetry_export_failed", errReportRejected)
+	}
+	return resp, nil
+}
+
+// errorReportHandler sends each log record at error level or above as one
+// event to GlitchTip. The event message is the record message, which is the
+// event name in the servers' structured logs, and events with the same
+// message are grouped into one issue (see reportFingerprint). The record attributes go to the
+// log_attributes event context. The first attribute that holds an error also
+// becomes the event exception; attributes bound with WithAttrs come before the
+// attributes of the record, as in the JSON output.
+type errorReportHandler struct {
+	client *sentry.Client
+	logger string
+	level  slog.Leveler
+	attrs  map[string]any
+	// err is the first error of the attributes bound with WithAttrs.
+	err    error
+	prefix string
+}
+
+func newErrorReportHandler(client *sentry.Client, logger string, level slog.Leveler) *errorReportHandler {
+	return &errorReportHandler{client: client, logger: logger, level: level, attrs: map[string]any{}}
+}
+
+func (h *errorReportHandler) Enabled(_ context.Context, l slog.Level) bool {
+	return l >= slog.LevelError && l >= h.level.Level()
+}
+
+func (h *errorReportHandler) Handle(_ context.Context, r slog.Record) error {
+	attrs := make(map[string]any, len(h.attrs)+r.NumAttrs())
+	for k, v := range h.attrs {
+		attrs[k] = v
+	}
+	exception := h.err
+	r.Attrs(func(a slog.Attr) bool {
+		if err := collectAttr(attrs, h.prefix, a); err != nil && exception == nil {
+			exception = err
+		}
+		return true
+	})
+
+	event := sentry.NewEvent()
+	event.Level = sentry.LevelError
+	if r.Level > slog.LevelError {
+		event.Level = sentry.LevelFatal
+	}
+	event.Message = r.Message
+	event.Logger = h.logger
+	event.Fingerprint = []string{reportFingerprint(r.Message)}
+	if !r.Time.IsZero() {
+		event.Timestamp = r.Time
+	}
+	if len(attrs) > 0 {
+		event.Contexts[reportAttributesContext] = attrs
+	}
+	if exception != nil {
+		event.SetException(exception, h.client.Options().MaxErrorDepth)
+	}
+	h.client.CaptureEvent(event, nil, nil)
+	return nil
+}
+
+func (h *errorReportHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	next := h.clone()
+	for _, a := range attrs {
+		if err := collectAttr(next.attrs, next.prefix, a); err != nil && next.err == nil {
+			next.err = err
+		}
+	}
+	return next
+}
+
+func (h *errorReportHandler) WithGroup(name string) slog.Handler {
+	if name == "" {
+		return h
+	}
+	next := h.clone()
+	next.prefix = h.prefix + name + "."
+	return next
+}
+
+func (h *errorReportHandler) clone() *errorReportHandler {
+	attrs := make(map[string]any, len(h.attrs))
+	for k, v := range h.attrs {
+		attrs[k] = v
+	}
+	return &errorReportHandler{client: h.client, logger: h.logger, level: h.level, attrs: attrs, err: h.err, prefix: h.prefix}
+}
+
+// networkAddress matches an IPv4 or bracketed IPv6 address with a port, such
+// as the remote address in the net/http server error log.
+var networkAddress = regexp.MustCompile(`(\[[0-9A-Fa-f:.%]+\]|\b\d{1,3}(\.\d{1,3}){3}):\d+`)
+
+// reportFingerprint returns the grouping key of a record message. The
+// structured records of the servers use a fixed event name as the message.
+// The server error log of net/http writes free text instead: a recovered
+// handler panic is "http: panic serving <remote address>: <panic value>"
+// followed by a stack dump with goroutine IDs. Only the first line counts,
+// with each address and port replaced by "<addr>", so the same failure from
+// different connections stays one issue. The event message keeps the full
+// text.
+func reportFingerprint(message string) string {
+	first, _, _ := strings.Cut(message, "\n")
+	return networkAddress.ReplaceAllString(first, "<addr>")
+}
+
+// collectAttr adds a to attrs under its dotted group path and returns the
+// first error that a or its group members hold.
+func collectAttr(attrs map[string]any, prefix string, a slog.Attr) error {
+	a.Value = a.Value.Resolve()
+	if a.Equal(slog.Attr{}) {
+		return nil
+	}
+	if a.Value.Kind() == slog.KindGroup {
+		groupPrefix := prefix
+		if a.Key != "" {
+			groupPrefix = prefix + a.Key + "."
+		}
+		var first error
+		for _, member := range a.Value.Group() {
+			if err := collectAttr(attrs, groupPrefix, member); err != nil && first == nil {
+				first = err
+			}
+		}
+		return first
+	}
+	attrs[prefix+a.Key] = reportValue(a.Value)
+	if a.Value.Kind() == slog.KindAny {
+		if err, ok := a.Value.Any().(error); ok {
+			return err
+		}
+	}
+	return nil
+}
+
+// reportValue keeps the JSON scalar kinds and formats the other kinds as text,
+// like the JSON handler of standard output.
+func reportValue(v slog.Value) any {
+	switch v.Kind() {
+	case slog.KindString:
+		return v.String()
+	case slog.KindInt64:
+		return v.Int64()
+	case slog.KindUint64:
+		return v.Uint64()
+	case slog.KindFloat64:
+		return v.Float64()
+	case slog.KindBool:
+		return v.Bool()
+	default:
+		return v.String()
+	}
+}
