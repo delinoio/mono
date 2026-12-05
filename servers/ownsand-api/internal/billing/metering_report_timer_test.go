@@ -381,3 +381,67 @@ func TestReportRecordsCommittedAcknowledgementsAcrossLeaseHandover(t *testing.T)
 	}
 	t.Logf("acknowledgement logs: %+v", logs)
 }
+
+// TestRunSchedulesNextPassAtEarliestDeadline covers the wait that the lease
+// holder arms after a report pass. A retry deadline in the future wakes the
+// reporter at that deadline, because the persisted deadline already includes
+// the back-off. A due-now or overdue row that the pass could not advance keeps
+// the BackoffMin pacing. Without an earlier eligible row the Report interval
+// applies.
+func TestRunSchedulesNextPassAtEarliestDeadline(t *testing.T) {
+	t.Parallel()
+	timing := billing.Timing{Flush: time.Hour, Tick: time.Hour, Report: 2 * time.Hour, BackoffMin: time.Second, BackoffMax: time.Minute}
+	tests := []struct {
+		name string
+		// rows are the offsets of the next attempt time from the fixture
+		// time, one unreported outbox row each. No offset means no row.
+		rows []time.Duration
+		// leaseEpochChanges makes the report pass skip its due rows, as a
+		// lease handover in the middle of a pass does, so the rows stay due.
+		leaseEpochChanges bool
+		want              time.Duration
+	}{
+		{name: "future deadline below BackoffMin", rows: []time.Duration{750 * time.Millisecond}, want: 750 * time.Millisecond},
+		{name: "future deadline above BackoffMin", rows: []time.Duration{30 * time.Second}, want: 30 * time.Second},
+		{name: "earliest of several future deadlines", rows: []time.Duration{time.Minute, 750 * time.Millisecond, 10 * time.Second}, want: 750 * time.Millisecond},
+		{name: "future deadline after the Report interval", rows: []time.Duration{3 * time.Hour}, want: timing.Report},
+		{name: "future deadline at the Report interval", rows: []time.Duration{timing.Report}, want: timing.Report},
+		{name: "due now", rows: []time.Duration{0}, leaseEpochChanges: true, want: timing.BackoffMin},
+		{name: "overdue", rows: []time.Duration{-5 * time.Minute}, leaseEpochChanges: true, want: timing.BackoffMin},
+		{name: "overdue before a future deadline", rows: []time.Duration{-time.Second, 750 * time.Millisecond}, leaseEpochChanges: true, want: timing.BackoffMin},
+		{name: "idle without rows", want: timing.Report},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, t0.Add(time.Hour))
+			accounts, client := newFakeAccounts(t)
+			ctx := t.Context()
+			for i, offset := range tc.rows {
+				// One window per row; the next attempt time sets the deadline.
+				if _, err := f.db.Pool.Exec(ctx, `INSERT INTO usage_outbox (organization_id, meter, window_start, quantity, amount_usd_micros, seal_time, next_attempt_time)
+					VALUES ($1, $2, $3, 1, 1, $4, $5)`,
+					org1, int16(classA), t0.Add(time.Duration(i)*5*time.Minute), f.clock.Now(), f.clock.Now().Add(offset)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			m := f.metering(client, func(o *billing.Options) {
+				o.Timing = &timing
+				if tc.leaseEpochChanges {
+					// Every sample returns another epoch, so the lease
+					// check before the batch fails and the pass sends nothing.
+					var epoch atomic.Uint64
+					o.Ownership = func() (uint64, bool) { return epoch.Add(1), true }
+				}
+			})
+			timer, _ := runWithFakeReportTimer(t, m)
+			timer.Fire(t)
+			if d := timer.NextReset(t); d != tc.want {
+				t.Fatalf("reset after the pass = %s, want %s", d, tc.want)
+			}
+			if _, reports := accounts.count(); reports != 0 {
+				t.Fatalf("the pass reported %d rows, want 0 (no row is both due and eligible to send)", reports)
+			}
+		})
+	}
+}
