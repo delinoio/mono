@@ -1084,7 +1084,8 @@ func (m *Manager) commitCreateFailureLocked(sb *sandbox) (*ownsandv1.SandboxStat
 // Device removal, a delete or a TTL end that took over keeps control of
 // teardown. The create releases sb.cmdMu without publishing RUNNING.
 // If the maximum deadline passes, the create ends the sandbox as expired.
-// If the VM has exited before an attempt, the attempts run out, or the
+// If the VM has exited before an attempt or during a successful save (the
+// saved RUNNING record then stays unpublished), the attempts run out, or the
 // context ends before a retry, the create claims teardown if it still owns
 // the sandbox and cleans it up as CREATE_FAILED. If teardown fails, the manager
 // clears sb.ending and keeps tracking the sandbox and its VM so that a TTL
@@ -1097,6 +1098,10 @@ func (m *Manager) publishRunning(ctx context.Context, sb *sandbox, vm vmruntime.
 			sb.rec.State == ownsandv1.SandboxState_SANDBOX_STATE_CREATING
 	}
 	var lastErr error
+	// savedUnpublished reports that a RUNNING record was saved but never
+	// published because the VM exited during the save.
+	savedUnpublished := false
+	publishedRevision := sb.rec.Revision
 publish:
 	for attempt := 1; attempt <= attempts; attempt++ {
 		m.mu.Lock()
@@ -1147,6 +1152,20 @@ publish:
 				m.mu.Unlock()
 				return m.endExpiredCreate(sb, true)
 			}
+			// The exit watcher waits for sb.cmdMu, which Create holds, so a
+			// VM that exited during the save is still unreported. Do not
+			// publish RUNNING for it: fail the create through the normal
+			// create-failure path below. The saved RUNNING record stays
+			// unpublished, and a failed teardown restores the published
+			// CREATING record.
+			select {
+			case <-vm.Exited():
+				m.mu.Unlock()
+				lastErr = errors.New("sandbox VM exited while the running record was saved")
+				savedUnpublished = true
+				break publish
+			default:
+			}
 			sb.rec.State, sb.rec.RestorePath, sb.rec.IdleDeadline = rec.State, rec.RestorePath, rec.IdleDeadline
 			sb.rec.InitialIdleDeadline = rec.InitialIdleDeadline
 			sb.rec.Revision, sb.rec.Acked = rec.Revision, rec.Acked
@@ -1191,6 +1210,13 @@ publish:
 	if err != nil {
 		// endLocked cleared sb.ending: the sandbox and its VM stay tracked.
 		m.logger.Error("end of the sandbox after a failed running record failed; the sandbox stays tracked for a retry", "sandbox_id", id, "error", err)
+		if savedUnpublished {
+			// Keep the durable record equal to the published CREATING record,
+			// so a restart cannot use the unpublished RUNNING revision.
+			m.mu.Lock()
+			m.restorePublishedCreatingLocked(sb, publishedRevision)
+			m.mu.Unlock()
+		}
 		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "agent could not record the sandbox")
 	}
 	return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "agent could not record the sandbox; the sandbox was stopped")
