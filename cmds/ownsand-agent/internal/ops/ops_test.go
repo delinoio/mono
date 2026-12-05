@@ -2262,7 +2262,10 @@ func cutFirstAfterStart(t *testing.T, count string, first func() *cutConn) (gate
 	// join below runs before the directory is removed.
 	gate = filepath.Join(t.TempDir(), "gate")
 	ctx, cancel := context.WithCancel(context.Background())
-	problems, cut := cutWorker(ctx, count, gate, first)
+	var (
+		problems <-chan string
+		cut      *atomic.Bool
+	)
 	// join ends the polling and drains the channel until the worker closes it.
 	join := func() (reported int) {
 		cancel()
@@ -2272,7 +2275,10 @@ func cutFirstAfterStart(t *testing.T, count string, first func() *cutConn) (gate
 		}
 		return reported
 	}
+	// Register the join before the worker starts, so that no path leaves a
+	// running worker without it.
 	t.Cleanup(func() { join() })
+	problems, cut = cutWorker(ctx, count, gate, first)
 	return gate, func() {
 		t.Helper()
 		if join() == 0 && !cut.Load() {
