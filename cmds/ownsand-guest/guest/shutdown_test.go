@@ -281,7 +281,7 @@ func TestRunClosesConnectionsOnAcceptError(t *testing.T) { //nolint:paralleltest
 	target := filepath.Join(t.TempDir(), "target")
 	gate := holdWriteRename(t)
 	s, ctx := openWriteStream(t, rig)
-	sendHeldWrite(t, s, target, gate)
+	req := sendHeldWrite(t, s, target, gate)
 
 	listener.fail()
 	select {
@@ -298,6 +298,32 @@ func TestRunClosesConnectionsOnAcceptError(t *testing.T) { //nolint:paralleltest
 		t.Fatalf("receive after the accept error: %v, %v, context: %v", resp, err, ctx.Err())
 	}
 	gate.release()
+	waitForHeldWrite(t, rig.srv.writes, req.GetWriteId())
+}
+
+// waitForHeldWrite waits until the handler of a write that the test held at
+// its rename returned. Run does not wait for such a handler after an accept
+// error, and the handler keeps saving its publication record in the state
+// directory after the rename. Without this wait the test can end while the
+// handler still writes there, and the removal of the temporary state
+// directory then fails with "directory not empty". The handler holds the
+// lock of the write entry until it returns, so the lock marks its end.
+func waitForHeldWrite(t *testing.T, m *writeManager, id string) {
+	t.Helper()
+	e := requireWriteEntry(t, m, id)
+	returned := make(chan struct{})
+	go func() {
+		e.mu.Lock()
+		e.mu.Unlock() //nolint:staticcheck // Taking the lock is the wait.
+		close(returned)
+	}()
+	waitClosed(t, returned)
+	e.mu.Lock()
+	finished := e.finished
+	e.mu.Unlock()
+	if !finished {
+		t.Fatal("the held write did not finish after the gate was released")
+	}
 }
 
 func waitForRun(t *testing.T, rig *shutdownRig) {
