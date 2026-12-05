@@ -181,6 +181,97 @@ func TestLogtoRedirectKeepsCallerPolicy(t *testing.T) {
 	}
 }
 
+// TestLogtoRedirectUseLastResponse covers a caller policy that returns
+// http.ErrUseLastResponse: the 3xx response is kept and reported as a
+// *Error, not as a redirect policy failure.
+func TestLogtoRedirectUseLastResponse(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		body     string
+		wantCode ErrorCode
+	}{
+		{name: "empty body"},
+		{name: "oauth code body", body: `{"error":"invalid_grant"}`, wantCode: InvalidGrant},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var requests atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				w.Header().Set("Location", "/same")
+				w.WriteHeader(http.StatusTemporaryRedirect)
+				_, _ = io.WriteString(w, tt.body)
+			}))
+			defer server.Close()
+			policyCalls := 0
+			caller := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+				policyCalls++
+				return http.ErrUseLastResponse
+			}}
+			cfg := Config{Endpoint: server.URL, AppID: "test-app", HTTPClient: caller}
+			_, err := cfg.Refresh(context.Background(), "placeholder")
+			var apiErr *Error
+			if !errors.As(err, &apiErr) {
+				t.Fatalf("got %v, want a *Error for the kept response", err)
+			}
+			var policy *redirectPolicyError
+			if errors.As(err, &policy) {
+				t.Fatalf("got %v, want no redirect policy error", err)
+			}
+			if apiErr.Status != http.StatusTemporaryRedirect || apiErr.code != tt.wantCode {
+				t.Fatalf("got status %d code %q, want status %d code %q",
+					apiErr.Status, apiErr.code, http.StatusTemporaryRedirect, tt.wantCode)
+			}
+			if requests.Load() != 1 || policyCalls != 1 {
+				t.Fatalf("got %d requests and %d policy calls, want one of each", requests.Load(), policyCalls)
+			}
+		})
+	}
+}
+
+// TestLogtoRedirectUseLastResponseKeepsChecks verifies that the origin checks
+// still run when the caller policy returns http.ErrUseLastResponse. The hop
+// limit runs before the policy and has its own test.
+func TestLogtoRedirectUseLastResponseKeepsChecks(t *testing.T) {
+	t.Parallel()
+	redirect := func(location string) http.RoundTripper {
+		return roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusTemporaryRedirect,
+				Header:     http.Header{"Location": {location}},
+				Body:       http.NoBody,
+			}, nil
+		})
+	}
+	t.Run("cross-origin destination", func(t *testing.T) {
+		t.Parallel()
+		caller := &http.Client{
+			Transport:     redirect("https://other.example/x"),
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}
+		cfg := Config{Endpoint: "https://issuer.example", AppID: "test-app", HTTPClient: caller}
+		if _, err := cfg.Refresh(context.Background(), "placeholder"); err != errRedirectOrigin {
+			t.Fatalf("got %v, want origin rejection", err)
+		}
+	})
+	t.Run("policy rewrites the destination", func(t *testing.T) {
+		t.Parallel()
+		caller := &http.Client{
+			Transport: redirect("/same"),
+			CheckRedirect: func(next *http.Request, _ []*http.Request) error {
+				next.URL.Host = "other.example"
+				return http.ErrUseLastResponse
+			},
+		}
+		cfg := Config{Endpoint: "https://issuer.example", AppID: "test-app", HTTPClient: caller}
+		if _, err := cfg.Refresh(context.Background(), "placeholder"); err != errRedirectOrigin {
+			t.Fatalf("got %v, want origin rejection", err)
+		}
+	})
+}
+
 func TestLogtoRequestOrigin(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

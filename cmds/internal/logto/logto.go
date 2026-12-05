@@ -278,15 +278,24 @@ func (c Config) post(ctx context.Context, path string, form url.Values, out any)
 			return errRedirectLimit
 		}
 		if checkRedirect != nil {
-			if err := checkRedirect(next, via); err != nil {
-				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-					return err
+			policyErr := checkRedirect(next, via)
+			// http.ErrUseLastResponse is not a failure: net/http compares it
+			// by identity and returns the 3xx response instead of following
+			// it. Wrapping it would turn that response into an error, so it
+			// passes through unwrapped once the origin check below succeeds.
+			keepResponse := policyErr == http.ErrUseLastResponse
+			if policyErr != nil && !keepResponse {
+				if errors.Is(policyErr, context.Canceled) || errors.Is(policyErr, context.DeadlineExceeded) {
+					return policyErr
 				}
-				return &redirectPolicyError{err: err}
+				return &redirectPolicyError{err: policyErr}
 			}
 			// A caller policy can edit the proposed request.
 			if next.URL == nil || requestOrigin(next.URL) != tenant {
 				return errRedirectOrigin
+			}
+			if keepResponse {
+				return http.ErrUseLastResponse
 			}
 		}
 		return nil
