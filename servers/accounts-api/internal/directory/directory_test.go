@@ -465,6 +465,10 @@ func TestLogtoCanceledLeaderDoesNotAbortSharedRefresh(t *testing.T) {
 	leader := startUser(leaderCtx, l)
 	s.waitStarted(t)
 	waiter := startUser(context.Background(), l)
+	// Cancel only after both callers wait on the same pending refresh;
+	// otherwise the waiter could start a second refresh after the leader's
+	// cancellation and the test would not exercise the shared refresh.
+	waitWaiters(t, l, 2)
 
 	cancelLeader()
 	if r := receive(t, leader, "canceled leader"); !errors.Is(r.err, context.Canceled) {
