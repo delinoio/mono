@@ -633,9 +633,11 @@ func (x *UsageReportResult) GetLedgerEntryId() string {
 type MeterUsage struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Meter Meter                  `protobuf:"varint,1,opt,name=meter,proto3,enum=delino.accounts.v1.Meter" json:"meter,omitempty"`
-	// Sum of the reported quantities, in the unit of the meter.
+	// Sum of the reported quantities, in the unit of the meter. A sum above
+	// 9223372036854775807 is returned as 9223372036854775807.
 	Quantity int64 `protobuf:"varint,2,opt,name=quantity,proto3" json:"quantity,omitempty"`
-	// Sum of the reported amounts.
+	// Sum of the reported amounts. A sum above 9223372036854775807 is returned
+	// as 9223372036854775807.
 	AmountUsdMicros int64 `protobuf:"varint,3,opt,name=amount_usd_micros,json=amountUsdMicros,proto3" json:"amount_usd_micros,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
@@ -778,9 +780,11 @@ type UsageSummaryRow struct {
 	Service        ServiceId              `protobuf:"varint,1,opt,name=service,proto3,enum=delino.accounts.v1.ServiceId" json:"service,omitempty"`
 	OrganizationId string                 `protobuf:"bytes,2,opt,name=organization_id,json=organizationId,proto3" json:"organization_id,omitempty"`
 	Meter          Meter                  `protobuf:"varint,3,opt,name=meter,proto3,enum=delino.accounts.v1.Meter" json:"meter,omitempty"`
-	// Sum of the quantities, in the unit of the meter.
+	// Sum of the quantities, in the unit of the meter. A sum above
+	// 9223372036854775807 is returned as 9223372036854775807.
 	Quantity int64 `protobuf:"varint,4,opt,name=quantity,proto3" json:"quantity,omitempty"`
-	// Sum of the amounts.
+	// Sum of the amounts. A sum above 9223372036854775807 is returned as
+	// 9223372036854775807.
 	AmountUsdMicros int64 `protobuf:"varint,5,opt,name=amount_usd_micros,json=amountUsdMicros,proto3" json:"amount_usd_micros,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
@@ -1810,7 +1814,8 @@ type ListUsageSummaryResponse struct {
 	Rows          []*UsageSummaryRow `protobuf:"bytes,1,rep,name=rows,proto3" json:"rows,omitempty"`
 	NextPageToken string             `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
 	// Sum of amount_usd_micros of every row of the month, also of rows on
-	// other pages.
+	// other pages. A sum above 9223372036854775807 is returned as
+	// 9223372036854775807.
 	TotalAmountUsdMicros int64 `protobuf:"varint,3,opt,name=total_amount_usd_micros,json=totalAmountUsdMicros,proto3" json:"total_amount_usd_micros,omitempty"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache

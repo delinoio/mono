@@ -244,9 +244,11 @@ message UsageReportResult {
 // Usage of one meter in a period.
 message MeterUsage {
   Meter meter = 1;
-  // Sum of the reported quantities, in the unit of the meter.
+  // Sum of the reported quantities, in the unit of the meter. A sum above
+  // 9223372036854775807 is returned as 9223372036854775807.
   int64 quantity = 2;
-  // Sum of the reported amounts.
+  // Sum of the reported amounts. A sum above 9223372036854775807 is returned
+  // as 9223372036854775807.
   int64 amount_usd_micros = 3;
 }
 
@@ -267,9 +269,11 @@ message UsageSummaryRow {
   ServiceId service = 1;
   string organization_id = 2;
   Meter meter = 3;
-  // Sum of the quantities, in the unit of the meter.
+  // Sum of the quantities, in the unit of the meter. A sum above
+  // 9223372036854775807 is returned as 9223372036854775807.
   int64 quantity = 4;
-  // Sum of the amounts.
+  // Sum of the amounts. A sum above 9223372036854775807 is returned as
+  // 9223372036854775807.
   int64 amount_usd_micros = 5;
 }
 
@@ -416,6 +420,7 @@ message ListUsageSummaryResponse {
   repeated UsageSummaryRow rows = 1;
   string next_page_token = 2;
   // Sum of amount_usd_micros of every row of the month, also of rows on
-  // other pages.
+  // other pages. A sum above 9223372036854775807 is returned as
+  // 9223372036854775807.
   int64 total_amount_usd_micros = 3;
 }
