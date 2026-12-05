@@ -84,16 +84,33 @@ func (s *Service) recordAudit(ctx context.Context, tx pgx.Tx, audit *auditLog, a
 	return nil
 }
 
+// auditLogReason returns the reason that the log record of ev carries. Only
+// the delivery_failed compensation revocation of an invitation has one, so an
+// ordinary revocation and every other kind keep the same log fields. The
+// stored row keeps all of Details.
+func auditLogReason(ev auditEvent) (string, bool) {
+	if ev.Kind != AuditInvitationRevoked {
+		return "", false
+	}
+	reason := ev.Details["reason"]
+	return reason, reason == revokeReasonDeliveryFailed
+}
+
 // flushAudit logs the events that audit collected and empties it. Call it
 // only after the transaction that inserted the events committed.
 func (s *Service) flushAudit(ctx context.Context, audit *auditLog) {
 	for _, ev := range audit.events {
-		s.logger.LogAttrs(ctx, slog.LevelInfo, "billing_audit_event",
+		attrs := []slog.Attr{
 			slog.String("kind", string(ev.Kind)),
 			slog.String("billing_account_id", ev.BillingAccountID),
 			slog.String("actor_user_id", ev.ActorUserID),
 			slog.String("target_user_id", ev.TargetUserID),
-			slog.String("invitation_id", ev.InvitationID))
+			slog.String("invitation_id", ev.InvitationID),
+		}
+		if reason, ok := auditLogReason(ev); ok {
+			attrs = append(attrs, slog.String("reason", reason))
+		}
+		s.logger.LogAttrs(ctx, slog.LevelInfo, "billing_audit_event", attrs...)
 	}
 	audit.events = nil
 }

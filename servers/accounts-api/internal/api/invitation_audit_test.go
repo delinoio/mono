@@ -244,6 +244,16 @@ func TestInvitationDeliveryFailureWithRevocationCommitFailure(t *testing.T) {
 		t.Errorf("manual revocation audit rows for invitation %s = %d, %v, want 1", originalID, manualAudits, err)
 	}
 
+	// The rolled-back compensation logged no revocation, so the only
+	// invitation_revoked record is the manual one, and it has no reason.
+	revokedLogs := auditLogRecords(t, env.Logs.String(), api.AuditInvitationRevoked)
+	if len(revokedLogs) != 1 || revokedLogs[0]["invitation_id"] != originalID {
+		t.Fatalf("invitation_revoked log records = %v, want one for invitation %s", revokedLogs, originalID)
+	}
+	if reason, ok := revokedLogs[0]["reason"]; ok {
+		t.Errorf("manual revocation log record has reason %v, want none", reason)
+	}
+
 	newID := invite(t, owner, accountID, address, roleViewer).GetInvitationId()
 	if id := pendingID(); id != newID || id == originalID {
 		t.Errorf("pending invitation after reinvite = %s, want new invitation %s distinct from %s", id, newID, originalID)

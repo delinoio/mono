@@ -735,6 +735,26 @@ func auditRecordCount(logs string, kind api.AuditKind) int {
 	return strings.Count(logs, `"msg":"billing_audit_event","kind":"`+string(kind)+`"`)
 }
 
+// auditLogRecords returns the billing_audit_event log records of kind in logs,
+// decoded to their attributes, in log order.
+func auditLogRecords(t *testing.T, logs string, kind api.AuditKind) []map[string]any {
+	t.Helper()
+	var records []map[string]any
+	for line := range strings.SplitSeq(logs, "\n") {
+		if line == "" {
+			continue
+		}
+		var record map[string]any
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatalf("decode log record: %v", err)
+		}
+		if record["msg"] == "billing_audit_event" && record["kind"] == string(kind) {
+			records = append(records, record)
+		}
+	}
+	return records
+}
+
 // auditRowCount counts the stored audit events of kind for the billing
 // account.
 func auditRowCount(t *testing.T, env *testenv.Env, accountID string, kind api.AuditKind) int {
@@ -827,6 +847,9 @@ func TestInvitationCreateFailureAuditsCreationThenRevocation(t *testing.T) {
 	}
 	if n := auditRowCount(t, env, accountID, api.AuditInvitationRevoked); n != 1 {
 		t.Errorf("%d invitation_revoked audit rows after a failed send, want 1", n)
+	}
+	if revoked := auditLogRecords(t, logs, api.AuditInvitationRevoked); len(revoked) != 1 || revoked[0]["reason"] != "delivery_failed" {
+		t.Errorf("invitation_revoked log records after a failed send = %v, want one with reason delivery_failed", revoked)
 	}
 	var reason string
 	if err := env.DB.Pool.QueryRow(ctx(), `SELECT details->>'reason' FROM billing_audit_events
