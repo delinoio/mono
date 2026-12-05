@@ -60,6 +60,18 @@ import {
   MOCK_INVITATION_SECRET,
   MOCK_USER,
 } from "./mock-api.ts";
+import { getVerifiedCodexGuestOses } from "../verified-codex-guest-oses.ts";
+import * as actualCodexGuestOses from "../verified-codex-guest-oses.ts" with {
+  rstest: "importActual",
+};
+
+// The mock reads the verified Codex guest OSes through the same getter as the
+// forms, so a test can override the list of the control plane.
+rs.mock(import("../verified-codex-guest-oses.ts"), () => ({
+  getVerifiedCodexGuestOses: rs.fn(
+    actualCodexGuestOses.getVerifiedCodexGuestOses,
+  ),
+}));
 
 const rejoinInvitation = {
   organizationId: MOCK_IDS.acme,
@@ -2358,6 +2370,262 @@ test.each([
     expect(await audit.listAuditEvents(auditRequest)).toEqual(auditsBefore);
   },
 );
+
+/** The profile list and the audit log, to prove that a rejection changes neither. */
+async function snapshotProfiles(
+  transport: ReturnType<typeof createMockTransport>,
+) {
+  const profiles = createClient(RunnerProfileService, transport);
+  const audit = createClient(AuditService, transport);
+  return {
+    list: structuredClone(
+      await profiles.listRunnerProfiles(profileOrganization),
+    ),
+    audit: structuredClone(await audit.listAuditEvents(profileOrganization)),
+  };
+}
+
+test.each([
+  {
+    label: "workload kind 999",
+    override: { workloadKind: 999 as WorkloadKind },
+    message:
+      "invalid workload_kind: must be GITHUB_JOB, AGENT_SESSION or DEV_SESSION",
+  },
+  {
+    label: "guest OS 999",
+    override: { guestOs: 999 as GuestOs },
+    message: "invalid guest_os: must be LINUX, MACOS or WINDOWS",
+  },
+  {
+    label: "guest OS 999 on a dev session",
+    override: {
+      workloadKind: WorkloadKind.DEV_SESSION,
+      workspacePath: "/work",
+      guestOs: 999 as GuestOs,
+    },
+    message: "invalid guest_os: must be LINUX, MACOS or WINDOWS",
+  },
+  {
+    label: "unspecified workload kind",
+    override: { workloadKind: WorkloadKind.UNSPECIFIED },
+    message: "workload_kind is required",
+  },
+  {
+    label: "unspecified guest OS",
+    override: { guestOs: GuestOs.UNSPECIFIED },
+    message: "guest_os is required",
+  },
+])(
+  "rejects $label on create without storing or auditing it",
+  async ({ override, message }) => {
+    const transport = createMockTransport();
+    const profiles = createClient(RunnerProfileService, transport);
+    const before = await snapshotProfiles(transport);
+
+    await expect(
+      profiles.createRunnerProfile({
+        ...profileOrganization,
+        profile: {
+          ...validProfileInput,
+          workloadKind: WorkloadKind.GITHUB_JOB,
+          ...override,
+        },
+      }),
+    ).rejects.toMatchObject({
+      code: Code.InvalidArgument,
+      rawMessage: message,
+    });
+
+    expect(await snapshotProfiles(transport)).toEqual(before);
+  },
+);
+
+test("rejects updating a profile into guest OS 999 and keeps the profile and audit log", async () => {
+  const transport = createMockTransport();
+  const profiles = createClient(RunnerProfileService, transport);
+  const stored = structuredClone(await profiles.getRunnerProfile(linuxProfile));
+  const before = await snapshotProfiles(transport);
+
+  await expect(
+    profiles.updateRunnerProfile({
+      ...linuxProfile,
+      profile: { guestOs: 999 as GuestOs },
+      updateMask: { paths: ["guest_os"] },
+    }),
+  ).rejects.toMatchObject({
+    code: Code.InvalidArgument,
+    rawMessage: "invalid guest_os: must be LINUX, MACOS or WINDOWS",
+  });
+
+  expect(await profiles.getRunnerProfile(linuxProfile)).toEqual(stored);
+  expect(await snapshotProfiles(transport)).toEqual(before);
+});
+
+const agentProfile = (agentIntegrationId: string, guestOs: GuestOs) => ({
+  ...validProfileInput,
+  name: "agent-new",
+  workloadKind: WorkloadKind.AGENT_SESSION,
+  agentIntegrationId,
+  guestOs,
+  source: { case: "baseImage", value: guestOs } as const,
+});
+
+test.each([
+  {
+    integration: MOCK_IDS.claudeIntegration,
+    vendor: "Claude Code",
+    guestOs: GuestOs.LINUX,
+  },
+  {
+    integration: MOCK_IDS.claudeIntegration,
+    vendor: "Claude Code",
+    guestOs: GuestOs.MACOS,
+  },
+])(
+  "creates an AGENT_SESSION profile of $vendor with the supported guest OS $guestOs",
+  async ({ integration, guestOs }) => {
+    const profiles = createClient(RunnerProfileService, createMockTransport());
+
+    const { profile } = await profiles.createRunnerProfile({
+      ...profileOrganization,
+      profile: agentProfile(integration, guestOs),
+    });
+
+    expect(profile?.guestOs).toBe(guestOs);
+  },
+);
+
+test("rejects an AGENT_SESSION profile of every Codex guest OS while none is verified", async () => {
+  const transport = createMockTransport();
+  const profiles = createClient(RunnerProfileService, transport);
+  const before = await snapshotProfiles(transport);
+
+  for (const guestOs of [GuestOs.LINUX, GuestOs.MACOS]) {
+    await expect(
+      profiles.createRunnerProfile({
+        ...profileOrganization,
+        profile: agentProfile(MOCK_IDS.codexIntegration, guestOs),
+      }),
+    ).rejects.toMatchObject({
+      code: Code.InvalidArgument,
+      rawMessage:
+        "invalid guest_os: no guest OS is verified for OPENAI_CODEX yet",
+    });
+  }
+
+  expect(await snapshotProfiles(transport)).toEqual(before);
+});
+
+test("accepts only the verified Codex guest OSes and names the rejected one", async () => {
+  await rs.mocked(getVerifiedCodexGuestOses).withImplementation(
+    () => [GuestOs.LINUX],
+    async () => {
+      const transport = createMockTransport();
+      const profiles = createClient(RunnerProfileService, transport);
+      const before = await snapshotProfiles(transport);
+
+      await expect(
+        profiles.createRunnerProfile({
+          ...profileOrganization,
+          profile: agentProfile(MOCK_IDS.codexIntegration, GuestOs.MACOS),
+        }),
+      ).rejects.toMatchObject({
+        code: Code.InvalidArgument,
+        rawMessage:
+          "invalid guest_os: GUEST_OS_MACOS is not verified for OPENAI_CODEX",
+      });
+      expect(await snapshotProfiles(transport)).toEqual(before);
+
+      const { profile } = await profiles.createRunnerProfile({
+        ...profileOrganization,
+        profile: agentProfile(MOCK_IDS.codexIntegration, GuestOs.LINUX),
+      });
+      expect(profile?.guestOs).toBe(GuestOs.LINUX);
+    },
+  );
+});
+
+test("creates an AGENT_SESSION profile of Cursor on Linux", async () => {
+  const transport = createMockTransport();
+  const integrations = createClient(AgentIntegrationService, transport);
+  const profiles = createClient(RunnerProfileService, transport);
+  const { integration } = await integrations.createAgentIntegration({
+    ...profileOrganization,
+    vendor: AgentVendor.CURSOR,
+    name: "cursor-linux",
+    settings: { case: "cursor", value: { poolName: "valid-pool" } },
+    credentials: {
+      case: "cursorCredentials",
+      value: { serviceAccountApiKey: "synthetic-cursor-key" },
+    },
+  });
+
+  const { profile } = await profiles.createRunnerProfile({
+    ...profileOrganization,
+    profile: agentProfile(integration!.agentIntegrationId, GuestOs.LINUX),
+  });
+
+  expect(profile?.guestOs).toBe(GuestOs.LINUX);
+});
+
+test("updates an AGENT_SESSION profile of Claude Code between its supported guest OSes", async () => {
+  const profiles = createClient(RunnerProfileService, createMockTransport());
+  const { profile } = await profiles.createRunnerProfile({
+    ...profileOrganization,
+    profile: agentProfile(MOCK_IDS.claudeIntegration, GuestOs.LINUX),
+  });
+
+  const updated = await profiles.updateRunnerProfile({
+    ...profileOrganization,
+    runnerProfileId: profile!.runnerProfileId,
+    profile: {
+      guestOs: GuestOs.MACOS,
+      source: { case: "baseImage", value: GuestOs.MACOS },
+    },
+    updateMask: { paths: ["guest_os", "base_image"] },
+  });
+
+  expect(updated.profile?.guestOs).toBe(GuestOs.MACOS);
+});
+
+test("keeps the vendor guest OS rules for an edit that changes only another field", async () => {
+  await rs.mocked(getVerifiedCodexGuestOses).withImplementation(
+    () => [GuestOs.LINUX],
+    async () => {
+      const transport = createMockTransport();
+      const profiles = createClient(RunnerProfileService, transport);
+      const { profile } = await profiles.createRunnerProfile({
+        ...profileOrganization,
+        profile: agentProfile(MOCK_IDS.codexIntegration, GuestOs.LINUX),
+      });
+      const id = {
+        ...profileOrganization,
+        runnerProfileId: profile!.runnerProfileId,
+      };
+
+      // The verified list shrinks, so the stored guest OS is no longer valid.
+      await rs.mocked(getVerifiedCodexGuestOses).withImplementation(
+        () => [],
+        async () => {
+          const before = await snapshotProfiles(transport);
+          await expect(
+            profiles.updateRunnerProfile({
+              ...id,
+              profile: { warmCount: 1 },
+              updateMask: { paths: ["warm_count"] },
+            }),
+          ).rejects.toMatchObject({
+            code: Code.InvalidArgument,
+            rawMessage:
+              "invalid guest_os: no guest OS is verified for OPENAI_CODEX yet",
+          });
+          expect(await snapshotProfiles(transport)).toEqual(before);
+        },
+      );
+    },
+  );
+});
 
 test("keeps a legacy Windows profile visible, repairable and deletable", async () => {
   const transport = createMockTransport();
