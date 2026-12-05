@@ -61,6 +61,37 @@ func TestEmbeddedPinsAreComplete(t *testing.T) {
 	}
 }
 
+// npmLockfile is the part of an npm lockfile (version 3) that the pin checks
+// read.
+type npmLockfile struct {
+	LockfileVersion int                         `json:"lockfileVersion"`
+	Packages        map[string]npmLockedPackage `json:"packages"`
+}
+
+type npmLockedPackage struct {
+	Version   string `json:"version"`
+	Resolved  string `json:"resolved"`
+	Integrity string `json:"integrity"`
+	Link      bool   `json:"link"`
+}
+
+// resolvedVersion returns the locked version of the package agent as the
+// adapter package resolves it, and the lockfile path of that entry. Node.js
+// resolves a copy nested in node_modules/<adapter>/node_modules first and
+// the hoisted copy in node_modules second, which is the order of
+// install.resolvedVersion. It returns "" when neither entry exists.
+func (l npmLockfile) resolvedVersion(adapter, agent string) (version, path string) {
+	for _, candidate := range []string{
+		"node_modules/" + adapter + "/node_modules/" + agent,
+		"node_modules/" + agent,
+	} {
+		if pkg, ok := l.Packages[candidate]; ok {
+			return pkg.Version, candidate
+		}
+	}
+	return "", ""
+}
+
 // The adapter and agent versions of pins.json equal the committed npm
 // package and lockfile, and every locked package has an integrity hash.
 func TestNpmLockfilesMatchPins(t *testing.T) {
@@ -82,15 +113,7 @@ func TestNpmLockfilesMatchPins(t *testing.T) {
 		if got := manifest.Dependencies[vendor.Adapter.Name]; got != vendor.Adapter.Version || len(manifest.Dependencies) != 1 {
 			t.Errorf("%s: package.json depends on %v, want only %s %s", name, manifest.Dependencies, vendor.Adapter.Name, vendor.Adapter.Version)
 		}
-		var lock struct {
-			LockfileVersion int `json:"lockfileVersion"`
-			Packages        map[string]struct {
-				Version   string `json:"version"`
-				Resolved  string `json:"resolved"`
-				Integrity string `json:"integrity"`
-				Link      bool   `json:"link"`
-			} `json:"packages"`
-		}
+		var lock npmLockfile
 		if err := json.Unmarshal(packageLock, &lock); err != nil {
 			t.Fatalf("%s: package-lock.json: %v", name, err)
 		}
@@ -100,8 +123,8 @@ func TestNpmLockfilesMatchPins(t *testing.T) {
 		if got := lock.Packages["node_modules/"+vendor.Adapter.Name].Version; got != vendor.Adapter.Version {
 			t.Errorf("%s: lockfile has adapter %s, want %s", name, got, vendor.Adapter.Version)
 		}
-		if got := lock.Packages["node_modules/"+vendor.Agent.Name].Version; got != vendor.Agent.Version {
-			t.Errorf("%s: lockfile has agent %s, want %s", name, got, vendor.Agent.Version)
+		if got, where := lock.resolvedVersion(vendor.Adapter.Name, vendor.Agent.Name); got != vendor.Agent.Version {
+			t.Errorf("%s: lockfile resolves agent to %q at %q, want %s", name, got, where, vendor.Agent.Version)
 		}
 		for path, pkg := range lock.Packages {
 			if path == "" || pkg.Link {
@@ -114,6 +137,70 @@ func TestNpmLockfilesMatchPins(t *testing.T) {
 				t.Errorf("%s: %s resolves outside the npm registry: %s", name, path, pkg.Resolved)
 			}
 		}
+	}
+}
+
+func TestNpmLockfileResolvesAgentLikeInstall(t *testing.T) {
+	t.Parallel()
+	const (
+		adapter = "@example/adapter"
+		agent   = "@example/agent"
+	)
+	nested := "node_modules/" + adapter + "/node_modules/" + agent
+	hoisted := "node_modules/" + agent
+	tests := []struct {
+		name        string
+		packages    map[string]npmLockedPackage
+		wantVersion string
+		wantPath    string
+		// wantMatch is whether the resolved version equals the pin.
+		wantMatch bool
+	}{
+		{
+			name: "nested mismatch with matching hoisted resolves the nested version",
+			packages: map[string]npmLockedPackage{
+				nested:  {Version: "1.0.0"},
+				hoisted: {Version: "2.0.0"},
+			},
+			wantVersion: "1.0.0",
+			wantPath:    nested,
+			wantMatch:   false,
+		},
+		{
+			name: "nested match resolves the nested version",
+			packages: map[string]npmLockedPackage{
+				nested:  {Version: "2.0.0"},
+				hoisted: {Version: "1.0.0"},
+			},
+			wantVersion: "2.0.0",
+			wantPath:    nested,
+			wantMatch:   true,
+		},
+		{
+			name:        "hoisted only resolves the hoisted version",
+			packages:    map[string]npmLockedPackage{hoisted: {Version: "2.0.0"}},
+			wantVersion: "2.0.0",
+			wantPath:    hoisted,
+			wantMatch:   true,
+		},
+		{
+			name:     "no entry resolves to nothing",
+			packages: map[string]npmLockedPackage{"node_modules/" + adapter: {Version: "1.0.0"}},
+		},
+	}
+	const pinned = "2.0.0"
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			lock := npmLockfile{Packages: tc.packages}
+			version, path := lock.resolvedVersion(adapter, agent)
+			if version != tc.wantVersion || path != tc.wantPath {
+				t.Fatalf("resolvedVersion = %q at %q, want %q at %q", version, path, tc.wantVersion, tc.wantPath)
+			}
+			if got := version == pinned; got != tc.wantMatch {
+				t.Fatalf("version %q equals pin %s = %v, want %v", version, pinned, got, tc.wantMatch)
+			}
+		})
 	}
 }
 
