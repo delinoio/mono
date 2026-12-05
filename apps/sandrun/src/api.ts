@@ -189,7 +189,10 @@ export function invalidateServices(
   ).then(() => undefined);
 }
 
-/** Restarts the first work-source reads after a successful setup mutation. */
+/**
+ * Restarts the first work-source reads of the submitting organization after a
+ * successful setup mutation. Queries of other organizations stay untouched.
+ */
 export async function refreshWorkSource(
   queryClient: QueryClient,
   schema: DescMethodUnary,
@@ -208,7 +211,36 @@ export async function refreshWorkSource(
       predicate: (query) => query.state.data === undefined,
     });
   }
-  await invalidateServices(queryClient, schema.parent);
+  if (organizationId === undefined) {
+    await invalidateServices(queryClient, schema.parent);
+    return;
+  }
+  // Invalidate only the submitting organization's queries. An active list of
+  // another organization, such as an installations list with a pending "Show
+  // more" request, must keep its fetch: invalidation cancels pending refetches
+  // of queries that already hold data.
+  await queryClient.invalidateQueries({
+    queryKey: createConnectQueryKey({
+      schema: schema.parent,
+      cardinality: undefined,
+    }),
+    predicate: (query) =>
+      queryKeyOrganizationId(query.queryKey) === organizationId,
+  });
+}
+
+/** Reads the organization ID that a Connect query key carries in its input. */
+function queryKeyOrganizationId(queryKey: readonly unknown[]): unknown {
+  const props = queryKey[1];
+  if (typeof props !== "object" || props === null || !("input" in props)) {
+    return undefined;
+  }
+  const { input } = props;
+  return typeof input === "object" &&
+    input !== null &&
+    "organizationId" in input
+    ? input.organizationId
+    : undefined;
 }
 
 /** Clears every filter and loaded page of an organization's list. */
