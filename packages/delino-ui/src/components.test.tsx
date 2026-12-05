@@ -2428,6 +2428,59 @@ describe("Select", () => {
         "12345678901234567890",
       );
     });
+
+    test("drops the old label when a closed empty-value option loses its text", () => {
+      const onValueChange = rs.fn();
+      function picker(children: React.ReactNode, label?: string) {
+        return (
+          <Select
+            label="Filter"
+            name="filter"
+            value=""
+            onValueChange={onValueChange}
+          >
+            <SelectOption value="" label={label}>
+              {children}
+            </SelectOption>
+            <SelectOption value="mine">Mine</SelectOption>
+          </Select>
+        );
+      }
+
+      const { container, rerender } = render(picker("Everything"));
+      const trigger = screen.getByRole("combobox", { name: "Filter" });
+      expect(trigger.textContent).toBe("Everything");
+
+      rerender(picker(null));
+
+      expect(trigger.textContent).toBe("");
+      expect(trigger.getAttribute("aria-expanded")).toBe("false");
+      expect(
+        container.querySelector<HTMLInputElement>("input[name='filter']")
+          ?.value,
+      ).toBe("");
+      expect(onValueChange).not.toHaveBeenCalled();
+
+      // An explicit label keeps its own text, and an unselected select keeps
+      // its placeholder.
+      rerender(picker(null, "Explicit label"));
+      expect(trigger.textContent).toBe("Explicit label");
+    });
+
+    test("keeps the placeholder for a null selection after an option loses its text", () => {
+      function picker(children: React.ReactNode) {
+        return (
+          <Select label="Filter" value={null} placeholder="Pick one">
+            <SelectOption value="">{children}</SelectOption>
+          </Select>
+        );
+      }
+      const { rerender } = render(picker("Everything"));
+      const trigger = screen.getByRole("combobox", { name: "Filter" });
+      expect(trigger.textContent).toBe("Pick one");
+      rerender(picker(null));
+      expect(trigger.textContent).toBe("Pick one");
+    });
   });
 
   describe("option text", () => {

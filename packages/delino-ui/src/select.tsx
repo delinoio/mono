@@ -112,7 +112,10 @@ export function Select({
                     rootProps.isItemEqualToValue,
                   );
                   if (option) {
-                    return getOptionText(option).label || state.label;
+                    // A derived empty label (an empty-string value without
+                    // text) is a real label, so only `undefined` falls back to
+                    // the SDK label.
+                    return optionTriggerText(option) ?? state.label;
                   }
                   // No declared option matches. When every option is a plain
                   // `SelectOption` element, the SDK's remembered label belongs to
@@ -350,6 +353,19 @@ function getOptionText({
   const fallback =
     childText?.trim() === "" && typeof value === "string" ? value : undefined;
   return { label: label ?? fallback ?? (childText || undefined), fallback };
+}
+
+/**
+ * The text that the trigger shows for a selected option. `undefined` means the
+ * option has no text of its own (an explicit empty label), so the trigger keeps
+ * the UI SDK label. A derived empty text is not `undefined`: an empty-string
+ * value without text shows nothing.
+ */
+function optionTriggerText(
+  option: Pick<SelectOptionProps, "children" | "label" | "value">,
+): string | undefined {
+  const { label } = getOptionText(option);
+  return label === "" && option.label != null ? undefined : label;
 }
 
 /** One option of a `Select`. A check marks the selected option. */
