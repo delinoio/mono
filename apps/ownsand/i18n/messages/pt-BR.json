@@ -198,6 +198,8 @@
   "billingBanner.manageBilling": "Gerenciar faturamento em {site}",
   "signIn.notConfigured": "O login não está configurado nesta compilação.",
   "auth.storageUnavailable": "Não é possível entrar porque seu navegador bloqueia o armazenamento local.",
+  "auth.sharedSignOutFailed": "Não foi possível iniciar a saída compartilhada. Sua sessão do Delino talvez ainda esteja ativa.",
+  "auth.retrySignOut": "Tentar sair novamente",
   "signIn.tagline": "Execute sandboxes nos dispositivos que sua equipe já possui.",
   "notFound.title": "Página não encontrada",
   "common.create": "Criar",

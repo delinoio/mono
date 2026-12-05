@@ -39,6 +39,7 @@ export default mergeRsbuildConfig(consoleConfig, {
       "member-row-identity": "./e2e/member-row-identity-fixture.tsx",
       "sandbox-idempotency": "./e2e/sandbox-idempotency-fixture.ts",
       "sandbox-offline": "./e2e/sandbox-offline-fixture.ts",
+      "sign-out-failure": "./e2e/sign-out-failure-fixture.tsx",
     },
   },
   resolve: {

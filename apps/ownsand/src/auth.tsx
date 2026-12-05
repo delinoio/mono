@@ -33,9 +33,60 @@ export interface Auth {
    * token request or the callback) never sets it.
    */
   signInFailed: boolean;
+  /** Starts shared sign-out, or returns the active attempt. It resolves on failure. */
   signOut(): Promise<void>;
-  /** A current access token for the control plane API resource. */
+  /**
+   * Whether the latest shared sign-out failed before the redirect started.
+   * The SDK clears the local session first, so the console can already show
+   * the signed-out screen while this is true. The next `signOut` call clears
+   * it.
+   */
+  signOutFailed: boolean;
+  /**
+   * A current access token for the control plane API resource. It resolves
+   * to `undefined` when there is no usable session and rejects with
+   * `TokenRefreshError` when a refresh failed for a transient reason.
+   */
   getAccessToken(): Promise<string | undefined>;
+}
+
+/**
+ * The access token could not be refreshed because of a transient failure,
+ * such as a network error or an unavailable identity provider. The session
+ * itself may still be valid, so a later request can succeed.
+ */
+export class TokenRefreshError extends Error {
+  constructor(cause: unknown) {
+    super("access token refresh failed", { cause });
+    this.name = "TokenRefreshError";
+  }
+}
+
+/**
+ * Tells a transient token refresh failure from an ended session. The SDK
+ * rejects with a `TypeError` when `fetch` cannot reach the provider, with an
+ * `AbortError` or `TimeoutError` when the request times out, and with a
+ * `LogtoRequestError` whose code is `http_error_<status>` or `rate_limited`
+ * for a response without an OAuth error body. Server errors and rate limits
+ * are transient. A missing refresh token (`LogtoClientError`) and an OAuth
+ * rejection such as `invalid_grant` mean that the session ended.
+ */
+export function isTransientTokenError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  // `@logto/react` does not export the SDK's error guard, so match the
+  // documented error name. Replace this with the guard when it is exported.
+  if (error.name === "LogtoRequestError") {
+    const { code } = error as Error & { code?: unknown };
+    return (
+      code === "rate_limited" ||
+      (typeof code === "string" && /^http_error_5\d\d$/.test(code))
+    );
+  }
+  return (
+    error instanceof TypeError ||
+    error.name === "AbortError" ||
+    error.name === "TimeoutError"
+  );
 }
 
 const AuthContext = createContext<Auth | undefined>(undefined);
@@ -154,6 +205,7 @@ export const NOT_CONFIGURED: Auth = {
   signIn: async () => {},
   signInFailed: false,
   signOut: async () => {},
+  signOutFailed: false,
   getAccessToken: async () => undefined,
 };
 
@@ -223,12 +275,33 @@ export function LogtoBridge({ children }: { children: ReactNode }) {
     isAuthenticated,
     isLoading: sdkLoading,
     getIdTokenClaims,
-    getAccessToken,
+    getAccessTokenOrThrow,
     signInOrThrow,
-    signOut,
+    signOutOrThrow,
   } = useLogto();
   const attemptCount = useRef(0);
   const [signInFailed, setSignInFailed] = useState(false);
+  const activeSignOut = useRef<Promise<void> | undefined>(undefined);
+  const [signOutFailed, setSignOutFailed] = useState(false);
+  const startSignOut = useCallback(() => {
+    // Keep sign-out attempts from overlapping.
+    if (activeSignOut.current) return activeSignOut.current;
+    // A pending invitation secret must not outlive the session.
+    pendingInvitation.clear();
+    setSignOutFailed(false);
+    // The pinned React SDK patch gives sign-out its own rejection. The plain
+    // `signOut` swallows the error after it cleared the local session, which
+    // leaves the user on the signed-out screen with no sign of the failure.
+    // Remove the patch use when the SDK exposes an operation-specific
+    // sign-out result.
+    const attempt = signOutOrThrow(window.location.origin)
+      .catch(() => setSignOutFailed(true))
+      .finally(() => {
+        activeSignOut.current = undefined;
+      });
+    activeSignOut.current = attempt;
+    return attempt;
+  }, [signOutOrThrow]);
   // The SDK sets `isLoading` for every token request, not only while it
   // restores the session. The console unmounts its pages while `isLoading`
   // is true, so each page that requested a token unmounted itself, mounted
@@ -265,13 +338,23 @@ export function LogtoBridge({ children }: { children: ReactNode }) {
         }
       },
       signInFailed,
-      signOut: async () => {
-        // A pending invitation secret must not outlive the session.
-        pendingInvitation.clear();
-        await signOut(window.location.origin);
+      signOut: startSignOut,
+      signOutFailed,
+      getAccessToken: async () => {
+        try {
+          // The pinned SDK patch exposes the refresh rejection. The plain
+          // `getAccessToken` hides it and returns `undefined`, which the API
+          // transport reads as an ended session even while the SDK still
+          // reports the user as signed in. Remove the patch use when the SDK
+          // exposes an operation-specific token result.
+          return (await getAccessTokenOrThrow(API_RESOURCE)) ?? undefined;
+        } catch (error) {
+          if (isTransientTokenError(error)) {
+            throw new TokenRefreshError(error);
+          }
+          return undefined;
+        }
       },
-      getAccessToken: async () =>
-        (await getAccessToken(API_RESOURCE)) ?? undefined,
     }),
     [
       sdkLoading,
@@ -280,8 +363,9 @@ export function LogtoBridge({ children }: { children: ReactNode }) {
       userId,
       signInFailed,
       signInOrThrow,
-      signOut,
-      getAccessToken,
+      startSignOut,
+      signOutFailed,
+      getAccessTokenOrThrow,
     ],
   );
   return <AuthContextProvider value={value}>{children}</AuthContextProvider>;
@@ -332,6 +416,7 @@ export function MockAuthProvider({ children }: { children: ReactNode }) {
       signIn,
       signInFailed: false,
       signOut,
+      signOutFailed: false,
       getAccessToken: async () => (signedIn ? "mock-access-token" : undefined),
     }),
     [signedIn, signIn, signOut],
