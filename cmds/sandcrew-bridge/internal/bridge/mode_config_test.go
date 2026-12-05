@@ -352,3 +352,46 @@ func TestFakeAgentFastOptionStoresOnlyValidValues(t *testing.T) {
 		t.Fatalf("valid clearing setter: error %q, fast %v, want no error and false", msg, fast)
 	}
 }
+
+// configModeCalls returns the session/set_config_option requests that name
+// the MODE option.
+func configModeCalls(h *harness) []map[string]any {
+	_, _, _, setOptions, _ := h.agent.snapshot()
+	return slices.DeleteFunc(setOptions, func(params map[string]any) bool { return params["configId"] != "mode" })
+}
+
+// TestBooleanModeOptionUsesACPBoolean covers an agent whose MODE option is a
+// boolean and that offers no dedicated modes: both choices sent as modes use
+// the typed ACP boolean of the direct option path.
+func TestBooleanModeOptionUsesACPBoolean(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	h.agent.withoutModes = true
+	h.agent.booleanMode = true
+	h.agent.configReply = func(id json.RawMessage, params map[string]any) {
+		value, _ := params["value"].(bool)
+		h.agent.reply(id, configSnapshot(booleanModeOption(value)))
+	}
+	h.run()
+	last := h.waitIdle()
+	for _, value := range []string{"true", "false"} {
+		for _, route := range []struct {
+			name  string
+			input *sandcrewv1.BridgeInput
+		}{{"direct", configInput("mode", value)}, {"mode", modeInput(value)}} {
+			before := len(configModeCalls(h))
+			accepted := h.waitAccepted(last+1, h.write(route.input))
+			last = h.waitKind(accepted+1, "config_options")
+			calls := configModeCalls(h)
+			if len(calls) != before+1 {
+				t.Fatalf("%s %s: mode option calls = %v, want one more", route.name, value, calls)
+			}
+			call := calls[before]
+			if call["type"] != "boolean" || call["value"] != (value == "true") {
+				t.Fatalf("%s %s: set_config_option params = %v, want type boolean and a JSON boolean", route.name, value, call)
+			}
+		}
+	}
+	h.checkLog()
+}

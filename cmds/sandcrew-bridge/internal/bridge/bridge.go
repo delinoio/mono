@@ -1040,7 +1040,7 @@ func (b *Bridge) setAgentMode(id string, emitMode bool) error {
 		}
 		return nil
 	case hasModeOption:
-		return b.setConfigOption(ctx, modeOption.Option.GetConfigOptionId(), id, emitMode)
+		return b.setConfigOption(ctx, modeOption.Option.GetConfigOptionId(), configValue(modeOption, id), emitMode)
 	default:
 		return errors.New("the agent offers no modes")
 	}
@@ -1108,13 +1108,8 @@ func (b *Bridge) applyConfigOption(configID, valueID string) {
 	b.mu.Lock()
 	var value any = valueID
 	for _, option := range b.configOptions {
-		if option.Option.GetConfigOptionId() == configID && option.Boolean {
-			switch valueID {
-			case normalize.BooleanTrue:
-				value = true
-			case normalize.BooleanFalse:
-				value = false
-			}
+		if option.Option.GetConfigOptionId() == configID {
+			value = configValue(option, valueID)
 		}
 	}
 	b.mu.Unlock()
@@ -1123,6 +1118,20 @@ func (b *Bridge) applyConfigOption(configID, valueID string) {
 	if err := b.setConfigOption(ctx, configID, value, true); err != nil {
 		b.optionChangeError(err, fmt.Sprintf("the agent rejected value %q of option %q: %s", valueID, configID, rpcSummary(err)))
 	}
+}
+
+// configValue returns the ACP value of a configuration choice: a JSON boolean
+// for the choices of a boolean option, otherwise the value ID.
+func configValue(option normalize.ConfigOption, valueID string) any {
+	if option.Boolean {
+		switch valueID {
+		case normalize.BooleanTrue:
+			return true
+		case normalize.BooleanFalse:
+			return false
+		}
+	}
+	return valueID
 }
 
 func (b *Bridge) setConfigOption(ctx context.Context, configID string, value any, emitMode bool) error {
