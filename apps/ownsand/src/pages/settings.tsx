@@ -21,7 +21,9 @@ import {
   Role,
 } from "@delino/ownsand-protos/v1/common_pb";
 import {
+  type AgentVersionPolicy,
   DeviceService,
+  type GetAgentVersionPolicyResponse,
   GetAgentVersionPolicyResponseSchema,
 } from "@delino/ownsand-protos/v1/device_pb";
 import { MemberService } from "@delino/ownsand-protos/v1/member_pb";
@@ -130,6 +132,25 @@ export function SettingsPage() {
   );
 }
 
+/**
+ * Whether `cached` was updated after `response`. A policy without an update
+ * time is never newer, so a response still seeds an empty or timeless cache.
+ */
+function isNewerPolicy(
+  cached: AgentVersionPolicy | undefined,
+  response: AgentVersionPolicy,
+): boolean {
+  if (cached?.updateTime === undefined || response.updateTime === undefined) {
+    return false;
+  }
+  const { seconds: cachedSeconds, nanos: cachedNanos } = cached.updateTime;
+  const { seconds, nanos } = response.updateTime;
+  return (
+    cachedSeconds > seconds ||
+    (cachedSeconds === seconds && cachedNanos > nanos)
+  );
+}
+
 function AgentPolicy() {
   const { organizationId, role } = useOrg();
   const { signInError, startAction } = useActionSignInNotice();
@@ -143,15 +164,21 @@ function AgentPolicy() {
   const update = useMutation(DeviceService.method.updateAgentVersionPolicy, {
     onSuccess: ({ policy }, { organizationId }) => {
       if (policy !== undefined) {
-        // Use the confirmed policy if the readback fails.
-        queryClient.setQueryData(
-          createConnectQueryKey({
-            schema: DeviceService.method.getAgentVersionPolicy,
-            input: { organizationId },
-            transport,
-            cardinality: "finite",
-          }),
-          create(GetAgentVersionPolicyResponseSchema, { policy }),
+        // Use the confirmed policy if the readback fails, unless the cache
+        // already holds a newer one. A delayed response must not replace a
+        // policy that a refresh or another save has cached since.
+        const key = createConnectQueryKey({
+          schema: DeviceService.method.getAgentVersionPolicy,
+          input: { organizationId },
+          transport,
+          cardinality: "finite",
+        });
+        queryClient.setQueryData<GetAgentVersionPolicyResponse>(
+          key,
+          (cached) =>
+            isNewerPolicy(cached?.policy, policy)
+              ? cached
+              : create(GetAgentVersionPolicyResponseSchema, { policy }),
         );
       }
       return invalidateServices(queryClient, DeviceService);
