@@ -148,7 +148,7 @@ func TestExportFailUpdateRetriesTransientError(t *testing.T) {
 	fault.on("40001", 2) // serialization_failure for the first two calls
 	org, snapID, agent, conn := prepareSaturatedExport(t, env)
 	c := org.OwnerClient
-	exportFailsAfterClaim(t, c, org.ID, snapID)
+	exportFailsAfterClaim(t, env, c, org.ID, snapID)
 
 	waitExportState(t, c, org.ID, snapID, ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORT_FAILED)
 	waitLog(t, env, `"reason":"send_failed"`)
@@ -206,7 +206,7 @@ func TestExportFailUpdateUnresolvedClosesChannel(t *testing.T) {
 			// The HTTP client can return cancellation while compensation is
 			// still running. Call the handler to observe its final status.
 			handler := api.SnapshotHandler{Service: env.App.Service}
-			err := exportErrorAfterClaim(t, c, org.ID, snapID, func(ctx context.Context) error {
+			err := exportErrorAfterClaim(t, env, c, org.ID, snapID, func(ctx context.Context) error {
 				ctx = auth.WithPrincipal(ctx, auth.Principal{Kind: ownsandv1.PrincipalKind_PRINCIPAL_KIND_USER, ID: org.Owner})
 				_, err := handler.ExportSnapshot(ctx, connect.NewRequest(&ownsandv1.ExportSnapshotRequest{OrganizationId: org.ID, SnapshotId: snapID}))
 				return err
@@ -346,7 +346,7 @@ func TestExportFailUpdateZeroRowsIsResolved(t *testing.T) {
 				t.Fatal("the device has no channel")
 			}
 			saturate(t, env, agent)
-			exportFailsAfterClaim(t, c, org.ID, snapID)
+			exportFailsAfterClaim(t, env, c, org.ID, snapID)
 			waitLog(t, env, `"msg":"export_fail_transition_retry"`)
 
 			stay := sc.act(t, env, org, snapID, agent)

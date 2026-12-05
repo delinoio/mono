@@ -67,20 +67,33 @@ func failRPCAfterCommit(t *testing.T, what string, rpc func(ctx context.Context)
 }
 
 // exportFailsAfterClaim calls ExportSnapshot on a saturated channel, waits
-// for the committed EXPORTING claim, then cancels the request, so the
-// command send fails before enqueue and the handler reaches its compensation.
-func exportFailsAfterClaim(t *testing.T, c *testenv.Clients, orgID, snapshotID string) {
+// until the handler dispatches the export command, then cancels the request,
+// so the command send fails before enqueue and the handler reaches its
+// send-failure compensation.
+func exportFailsAfterClaim(t *testing.T, env *testenv.Env, c *testenv.Clients, orgID, snapshotID string) {
 	t.Helper()
-	exportErrorAfterClaim(t, c, orgID, snapshotID, func(ctx context.Context) error {
+	exportErrorAfterClaim(t, env, c, orgID, snapshotID, func(ctx context.Context) error {
 		_, err := c.Snapshot.ExportSnapshot(ctx, connect.NewRequest(&ownsandv1.ExportSnapshotRequest{OrganizationId: orgID, SnapshotId: snapshotID}))
 		return err
 	})
 }
 
-func exportErrorAfterClaim(t *testing.T, c *testenv.Clients, orgID, snapshotID string, export func(context.Context) error) error {
+// exportErrorAfterClaim runs export on a saturated channel and cancels its
+// request only after the handler entered the dispatch phase of the new
+// attempt: the claim is visible as EXPORTING and the handler logged
+// export_started for the snapshot, which it does only after the claim
+// transaction committed and before the command send. A cancellation any
+// earlier could hit the claim transaction instead, which takes the
+// claim-commit recovery path (exportClaimCommitFailed) and not the
+// send-failure path that the callers assert. The snapshot may have earlier
+// attempts, so the wait is for one more export_started record than the
+// logs held when the request started.
+func exportErrorAfterClaim(t *testing.T, env *testenv.Env, c *testenv.Clients, orgID, snapshotID string, export func(context.Context) error) error {
 	t.Helper()
+	startedBefore := len(snapshotExportLogs(env, snapshotID, "export_started"))
 	return failRPCAfterCommit(t, "ExportSnapshot", export, func() bool {
-		return snapshotExportState(t, c, orgID, snapshotID) == ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING
+		return snapshotExportState(t, c, orgID, snapshotID) == ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING &&
+			len(snapshotExportLogs(env, snapshotID, "export_started")) > startedBefore
 	})
 }
 
