@@ -1447,6 +1447,136 @@ describe("panel autofocus boundaries", () => {
       );
     });
 
+    function ControlledPopoverFixture({
+      autoFocus,
+      explicitFocus = false,
+      initialFocus,
+      renderChildren = false,
+    }: {
+      autoFocus?: boolean;
+      explicitFocus?: boolean;
+      initialFocus?: React.ComponentProps<
+        typeof PopoverContent
+      >["initialFocus"];
+      renderChildren?: boolean;
+    }) {
+      const [open, setOpen] = React.useState(false);
+      const [opener, setOpener] = React.useState<HTMLButtonElement | null>(
+        null,
+      );
+      const returnRef = React.useRef<HTMLButtonElement>(null);
+      const field = <TextField label="Critical" autoFocus={autoFocus} />;
+      return (
+        <>
+          <button type="button" ref={setOpener} onClick={() => setOpen(true)}>
+            Open
+          </button>
+          <button type="button" ref={returnRef}>
+            Return here
+          </button>
+          <Popover open={open} onOpenChange={setOpen}>
+            <PopoverContent
+              anchor={opener}
+              initialFocus={initialFocus}
+              finalFocus={explicitFocus ? () => returnRef.current : undefined}
+            >
+              {renderChildren ? (
+                () => field
+              ) : (
+                <>
+                  <PopoverTitle>Rename</PopoverTitle>
+                  {field}
+                </>
+              )}
+            </PopoverContent>
+          </Popover>
+        </>
+      );
+    }
+
+    test("focuses the marked field and restores a controlled ordinary opener after Escape", async () => {
+      render(<ControlledPopoverFixture autoFocus />);
+      const opener = await openPanel();
+      await waitFor(() => {
+        expect(document.activeElement).toBe(screen.getByLabelText("Critical"));
+      });
+
+      await closePanel("Escape");
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(document.activeElement).toBe(opener);
+      });
+    });
+
+    test("restores a controlled ordinary opener with render-function children", async () => {
+      render(<ControlledPopoverFixture autoFocus renderChildren />);
+      const opener = await openPanel();
+      await waitFor(() => {
+        expect(document.activeElement).toBe(screen.getByLabelText("Critical"));
+      });
+
+      await closePanel("Escape");
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(document.activeElement).toBe(opener);
+      });
+    });
+
+    test("restores a controlled ordinary opener when the field has no autoFocus", async () => {
+      render(<ControlledPopoverFixture />);
+      const opener = await openPanel();
+      await waitFor(() => {
+        expect(document.activeElement).toBe(screen.getByLabelText("Critical"));
+      });
+
+      await closePanel("Escape");
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(document.activeElement).toBe(opener);
+      });
+    });
+
+    test("honors explicit final focus for a controlled ordinary opener", async () => {
+      render(<ControlledPopoverFixture autoFocus explicitFocus />);
+      await openPanel();
+      await waitFor(() => {
+        expect(document.activeElement).toBe(screen.getByLabelText("Critical"));
+      });
+
+      await closePanel("Escape");
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(document.activeElement).toBe(
+          screen.getByRole("button", { name: "Return here" }),
+        );
+      });
+    });
+
+    test('leaves focus on a controlled ordinary opener with initialFocus="none"', async () => {
+      render(<ControlledPopoverFixture autoFocus initialFocus="none" />);
+      const opener = await openPanel();
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+      expect(screen.getByRole("dialog")).not.toBeNull();
+      expect(document.activeElement).toBe(opener);
+    });
+
+    test("restores the SDK trigger after Escape", async () => {
+      render(
+        <PopoverFixture>
+          <TextField label="Critical" autoFocus />
+        </PopoverFixture>,
+      );
+      const opener = await openPanel();
+      await waitFor(() => {
+        expect(document.activeElement).toBe(screen.getByLabelText("Critical"));
+      });
+
+      await closePanel("Escape");
+      await waitFor(() => expect(document.activeElement).toBe(opener));
+    });
+
     test("keeps the caller ref on the content", async () => {
       const ref = React.createRef<HTMLDivElement>();
       render(
