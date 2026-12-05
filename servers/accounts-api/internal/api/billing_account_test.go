@@ -1013,6 +1013,10 @@ func TestInvitationCommitFailureSendsNoEmail(t *testing.T) {
 	if n := auditRowCount(t, env, accountID, api.AuditInvitationCreated); n != 0 {
 		t.Errorf("%d invitation_created rows after a failed commit, want 0", n)
 	}
+	// The handler logs the audit event only after the commit succeeds.
+	if n := auditRecordCount(env.Logs.String(), api.AuditInvitationCreated); n != 0 {
+		t.Errorf("%d invitation_created audit log records after a failed commit, want 0", n)
+	}
 }
 
 // Handlers that commit write one billing_audit_event record per change, and
