@@ -2446,10 +2446,12 @@ export function createMockTransport(
           (fixture === SessionRefreshFixture.SnapshotFirst ||
             fixture === SessionRefreshFixture.WatchFirst)
         ) {
+          // Both waits end when this request is canceled, so a canceled list
+          // does not stay pending until the fixture event arrives.
           const release =
             fixture === SessionRefreshFixture.WatchFirst
               ? waitForSnapshotRelease(signal)
-              : deletedBeforeRegistration;
+              : waitUnlessAborted(deletedBeforeRegistration, signal);
           captureListSnapshot();
           await release;
         }
