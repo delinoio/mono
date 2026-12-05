@@ -23,6 +23,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -2859,95 +2860,192 @@ func rejectedRecords(t *testing.T, logs *lockedBuffer) []rejectedRecord {
 	return records
 }
 
+// virtualListener hands the server ends of net.Pipe connections to the real
+// http.Server, so that a test inside a testing/synctest bubble controls every
+// byte and every virtual timer of the connection.
+type virtualListener struct {
+	conns     chan net.Conn
+	closed    chan struct{}
+	closeOnce sync.Once
+}
+
+func (l *virtualListener) Accept() (net.Conn, error) {
+	select {
+	case conn := <-l.conns:
+		return conn, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
+	}
+}
+
+func (l *virtualListener) Close() error {
+	l.closeOnce.Do(func() { close(l.closed) })
+	return nil
+}
+
+func (l *virtualListener) Addr() net.Addr {
+	return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)}
+}
+
+// virtualClient is the client end of a connection that virtualObservedServer
+// accepted. A goroutine reads every response byte, because net.Pipe writes block
+// until the peer reads them.
+type virtualClient struct {
+	conn net.Conn
+	// eof is closed when the server closed the connection.
+	eof chan struct{}
+}
+
+func (c *virtualClient) write(t *testing.T, s string) {
+	t.Helper()
+	if _, err := io.WriteString(c.conn, s); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+}
+
+// virtualObservedServer serves handler behind the request logger on a real
+// net/http server whose listener, a channel of net.Pipe connections, is
+// observed, configured like newServer in cmd/accounts-api. It must run inside a
+// synctest bubble: every deadline and duration it measures is virtual time. It
+// returns a dial function, the logs and a channel that receives each connection
+// once its real ConnState(StateClosed) hook has returned.
+func virtualObservedServer(t *testing.T, handler http.HandlerFunc, configure func(*http.Server)) (func() *virtualClient, *lockedBuffer, <-chan struct{}) {
+	t.Helper()
+	logs := &lockedBuffer{}
+	logger := slog.New(slog.NewJSONHandler(logs, nil))
+	listener := &virtualListener{conns: make(chan net.Conn), closed: make(chan struct{})}
+	closedHooks := make(chan struct{}, 16)
+	srv := &http.Server{
+		Handler:     logRequests(logger, handler),
+		ConnContext: ConnContext,
+		ConnState: func(c net.Conn, state http.ConnState) {
+			ConnState(c, state)
+			if state == http.StateClosed {
+				closedHooks <- struct{}{}
+			}
+		},
+		MaxHeaderBytes:               MaxHeaderBytes,
+		DisableGeneralOptionsHandler: true,
+	}
+	if configure != nil {
+		configure(srv)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = srv.Serve(ObserveListener(listener, logger))
+	}()
+	t.Cleanup(func() {
+		_ = srv.Close()
+		<-done
+	})
+	dial := func() *virtualClient {
+		client, serverSide := net.Pipe()
+		listener.conns <- serverSide
+		c := &virtualClient{conn: client, eof: make(chan struct{})}
+		go func() {
+			defer close(c.eof)
+			_, _ = io.Copy(io.Discard, client)
+		}()
+		t.Cleanup(func() { _ = client.Close() })
+		return c
+	}
+	return dial, logs, closedHooks
+}
+
 // TestDrainedRequestBodyDoesNotMoveRejectionStart sends a request whose handler
 // never reads the body, so net/http drains the body when it arrives, and then
 // rejects the next request. The logged duration is the time since the first
 // byte of the rejected request, not since the drained body.
+//
+// Both cases run on the real http.Server, handler and observer inside a
+// testing/synctest bubble over net.Pipe connections, so every gap, deadline and
+// duration is virtual time and the assertions are exact.
 func TestDrainedRequestBodyDoesNotMoveRejectionStart(t *testing.T) {
 	const (
+		// gap separates the head of the POST, its body and the rejected
+		// request. A duration that counts the drained body is at least gap
+		// longer than one that starts at the first byte of the rejected request.
 		gap           = 300 * time.Millisecond
 		headerTimeout = 400 * time.Millisecond
-		postHead      = "POST /post HTTP/1.1\r\nHost: t\r\nContent-Length: 5\r\n\r\n"
-		// timeoutGap is the gap of the header read timeout case, whose
-		// duration check needs more headroom than the malformed case.
-		timeoutGap = 800 * time.Millisecond
+		// rejectedHeadGap is the virtual time between the first and the last
+		// bytes of the malformed request line.
+		rejectedHeadGap = 20 * time.Millisecond
+		postHead        = "POST /post HTTP/1.1\r\nHost: t\r\nContent-Length: 5\r\n\r\n"
 	)
 	handler := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Length", "0")
 	}
-	dial := func(t *testing.T, addr string) net.Conn {
-		t.Helper()
-		conn, err := net.Dial("tcp", addr)
-		if err != nil {
-			t.Fatalf("dial: %v", err)
-		}
-		t.Cleanup(func() { _ = conn.Close() })
-		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
-		return conn
-	}
-	write := func(t *testing.T, conn net.Conn, s string) {
-		t.Helper()
-		if _, err := io.WriteString(conn, s); err != nil {
-			t.Fatalf("write: %v", err)
-		}
-	}
-	waitForRejection := func(t *testing.T, logs *lockedBuffer) []rejectedRecord {
-		t.Helper()
-		deadline := time.Now().Add(3 * time.Second)
-		for countRecords(logs, "http_request_rejected") == 0 && time.Now().Before(deadline) {
-			time.Sleep(10 * time.Millisecond)
-		}
-		return rejectedRecords(t, logs)
-	}
 
 	t.Run("malformed request", func(t *testing.T) {
-		addr, logs := serveObserved(t, handler)
-		conn := dial(t, addr)
-		write(t, conn, postHead)
-		time.Sleep(gap)
-		write(t, conn, "hello")
-		time.Sleep(gap)
-		write(t, conn, "GARBAGE\r\n\r\n")
-		_, _ = io.ReadAll(conn)
-		records := waitForRejection(t, logs)
-		if len(records) != 1 || records[0].Status != http.StatusBadRequest || records[0].Reason != string(RejectionMalformedRequest) {
-			t.Fatalf("rejected records = %+v, want one malformed_request 400: %s", records, logs.String())
-		}
-		if records[0].DurationMS > 50 {
-			t.Errorf("duration_ms = %d, want at most 50: the rejected request started when its own bytes arrived, not %v earlier with the drained body", records[0].DurationMS, gap)
-		}
-		// The answered POST is logged too, so the body was drained on a
-		// keep-alive connection.
-		if got := countRecords(logs, "http_request"); got != 1 {
-			t.Errorf("http_request records = %d, want 1: %s", got, logs.String())
-		}
+		synctest.Test(t, func(t *testing.T) {
+			dial, logs, closedHooks := virtualObservedServer(t, handler, nil)
+			conn := dial()
+			conn.write(t, postHead)
+			time.Sleep(gap)
+			conn.write(t, "hello")
+			time.Sleep(gap)
+			// The rejected request starts with its first byte and is answered
+			// when its line is complete rejectedHeadGap later.
+			started := time.Now()
+			conn.write(t, "GARB")
+			time.Sleep(rejectedHeadGap)
+			conn.write(t, "AGE\r\n\r\n")
+			<-conn.eof
+			<-closedHooks
+			synctest.Wait()
+			want := time.Since(started)
+			if want != rejectedHeadGap {
+				t.Fatalf("virtual time from the rejected request to its response = %v, want %v", want, rejectedHeadGap)
+			}
+			records := rejectedRecords(t, logs)
+			if len(records) != 1 || records[0].Status != http.StatusBadRequest || records[0].Reason != string(RejectionMalformedRequest) {
+				t.Fatalf("rejected records = %+v, want one malformed_request 400: %s", records, logs.String())
+			}
+			if got := time.Duration(records[0].DurationMS) * time.Millisecond; got != want {
+				t.Errorf("duration_ms = %d, want exactly %d: the rejected request started when its own bytes arrived, not %v earlier with the drained body", records[0].DurationMS, want.Milliseconds(), gap)
+			}
+			// The answered POST is logged too, so the body was drained on a
+			// keep-alive connection.
+			if got := countRecords(logs, "http_request"); got != 1 {
+				t.Errorf("http_request records = %d, want 1: %s", got, logs.String())
+			}
+		})
 	})
 
 	t.Run("header read timeout", func(t *testing.T) {
-		addr, logs := serveObservedWith(t, handler, func(srv *http.Server) {
-			srv.ReadHeaderTimeout = headerTimeout
+		synctest.Test(t, func(t *testing.T) {
+			dial, logs, closedHooks := virtualObservedServer(t, handler, func(srv *http.Server) {
+				srv.ReadHeaderTimeout = headerTimeout
+			})
+			conn := dial()
+			conn.write(t, postHead)
+			time.Sleep(gap)
+			conn.write(t, "hello")
+			time.Sleep(gap)
+			// The valid incomplete head closes silently when the timeout expires.
+			started := time.Now()
+			conn.write(t, "GET /next HTTP/1.1\r\nHost: t\r\n")
+			<-conn.eof
+			<-closedHooks
+			synctest.Wait()
+			if got := time.Since(started); got != headerTimeout {
+				t.Fatalf("virtual time from the partial head to the close = %v, want %v", got, headerTimeout)
+			}
+			records := rejectedRecords(t, logs)
+			if len(records) != 1 || records[0].Status != 0 || records[0].Reason != string(RejectionHeaderReadTimeout) {
+				t.Fatalf("rejected records = %+v, want one header_read_timeout: %s", records, logs.String())
+			}
+			// The timeout runs from the first byte of the partial head, and the
+			// drained body arrived gap before it. If the body counted, the
+			// duration would be headerTimeout+gap.
+			if ms := records[0].DurationMS; ms != headerTimeout.Milliseconds() {
+				t.Errorf("duration_ms = %d, want exactly %d: the drained body must not count", ms, headerTimeout.Milliseconds())
+			}
+			if got := countRecords(logs, "http_request"); got != 1 {
+				t.Errorf("http_request records = %d, want 1: %s", got, logs.String())
+			}
 		})
-		conn := dial(t, addr)
-		write(t, conn, postHead)
-		time.Sleep(timeoutGap)
-		write(t, conn, "hello")
-		time.Sleep(timeoutGap)
-		// The valid incomplete head closes silently when the timeout expires.
-		write(t, conn, "GET /next HTTP/1.1\r\nHost: t\r\n")
-		readUntilServerClose(t, conn)
-		records := waitForRejection(t, logs)
-		if len(records) != 1 || records[0].Status != 0 || records[0].Reason != string(RejectionHeaderReadTimeout) {
-			t.Fatalf("rejected records = %+v, want one header_read_timeout: %s", records, logs.String())
-		}
-		// The timeout runs from the first byte of the partial head, and the
-		// drained body arrived timeoutGap before it. If the body counted, the
-		// duration would be at least headerTimeout+timeoutGap, so the upper
-		// bound leaves timeoutGap/2 for the timer and scheduler delay of a
-		// loaded CI runner. A smaller gap failed there with 655 ms for a
-		// 400 ms timeout.
-		if ms := records[0].DurationMS; ms < headerTimeout.Milliseconds()-50 || ms > (headerTimeout+timeoutGap/2).Milliseconds() {
-			t.Errorf("duration_ms = %d, want about %d: the drained body must not count", ms, headerTimeout.Milliseconds())
-		}
 	})
 }
 
