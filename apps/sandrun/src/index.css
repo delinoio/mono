@@ -532,6 +532,11 @@ h2 {
   background: var(--dui-color-surface);
 }
 
+.sign-in .notice {
+  align-self: stretch;
+  padding: 0;
+}
+
 .sign-in h1 {
   font-size: 2rem;
 }
