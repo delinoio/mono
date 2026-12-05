@@ -458,3 +458,99 @@ func TestOpenPermissionErrorStillFails(t *testing.T) {
 		t.Fatalf("errors reported %d times, want once", errorsSeen)
 	}
 }
+
+// A change that Run still holds in its quiet period when its context ends is
+// not recorded, so the next Check reports it once with the next revision.
+func TestCheckReportsAChangeThatRunDiscardedAtStop(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auth.json")
+	if err := os.WriteFile(path, []byte("one"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w, err := New(path, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The quiet period outlasts the test, so Run never publishes the change.
+	w.debounce = time.Hour
+	ready := make(chan struct{})
+	w.started = func() { close(ready) }
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		w.Run(ctx, Handlers{
+			Change:      func(uint64) { t.Error("Run published a change inside the quiet period") },
+			Error:       func(err error) { t.Errorf("check failed: %v", err) },
+			PollingOnly: func(err error) { t.Errorf("no file system notifications: %v", err) },
+		})
+	}()
+	select {
+	case <-ready:
+	case <-time.After(5 * time.Second):
+		cancel()
+		<-done
+		t.Fatal("watcher did not finish starting")
+	}
+	if err := os.WriteFile(path, []byte("two"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	<-done
+	changed, revision, err := w.Check()
+	if err != nil || !changed || revision != 1 {
+		t.Fatalf("Check = %v, %d, %v; want a change with revision 1", changed, revision, err)
+	}
+	// The change is reported once.
+	changed, revision, err = w.Check()
+	if err != nil || changed || revision != 1 {
+		t.Fatalf("second Check = %v, %d, %v; want no change at revision 1", changed, revision, err)
+	}
+}
+
+// Check is safe while Run is active: the race detector finds an unguarded
+// access, and every content change gets one revision.
+func TestCheckRunsSafelyWhileRunIsActive(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auth.json")
+	if err := os.WriteFile(path, []byte("zero"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w, err := New(path, time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.debounce = time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	var published atomic.Uint64
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		w.Run(ctx, Handlers{
+			Change:      func(revision uint64) { published.Store(revision) },
+			Error:       func(err error) { t.Errorf("check failed: %v", err) },
+			PollingOnly: func(error) {},
+		})
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	var last uint64
+	for i := 1; i <= 20; i++ {
+		if err := os.WriteFile(path, []byte{byte('a' + i)}, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, revision, err := w.Check(); err != nil {
+			t.Fatal(err)
+		} else if revision < last {
+			t.Fatalf("revision went from %d to %d", last, revision)
+		} else {
+			last = revision
+		}
+	}
+	if last != 20 {
+		t.Fatalf("revision %d after 20 distinct contents, want 20", last)
+	}
+	if got := published.Load(); got > last {
+		t.Fatalf("published revision %d is above the checked revision %d", got, last)
+	}
+}
