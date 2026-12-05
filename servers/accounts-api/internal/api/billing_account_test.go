@@ -258,8 +258,11 @@ func TestListBillingAccountsCreationTimePagination(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	seed(a, alice.ID, later, nil)
-	seed(b, alice.ID, earlier, nil)
+	// Creation order is a, c (tied on time, ordered by ID), then b. The legacy
+	// ID-only cursor After=a must resume in ID order (b, c), which differs from
+	// creation order, so a time-sorted legacy query fails the test.
+	seed(a, alice.ID, earlier, nil)
+	seed(b, alice.ID, later, nil)
 	seed(c, alice.ID, earlier, nil)
 	seed(deleted, alice.ID, earlier, &later)
 	seed(other, bob.ID, earlier, nil)
@@ -289,7 +292,7 @@ func TestListBillingAccountsCreationTimePagination(t *testing.T) {
 		want     []string
 		wantTime int64
 	}{
-		{"fresh", "", []string{b, c, a}, earlier.UnixMicro()},
+		{"fresh", "", []string{a, c, b}, earlier.UnixMicro()},
 		{"legacy", encode(cursor{RPC: rpc, Scope: alice.ID, ID: a}), []string{b, c}, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
