@@ -213,15 +213,79 @@ func (h *replaceHarness) next() streamEnvelope {
 	return got
 }
 
-func gatedResultAgent(t *testing.T, gate <-chan struct{}) *FakeAgent {
+// gateT is the part of testing.T that resultGate uses, so a test can drive the
+// gate cleanup with a fake.
+type gateT interface {
+	Helper()
+	Cleanup(func())
+	Errorf(format string, args ...any)
+}
+
+// resultGate holds command, grant and offer replies of a fake agent behind a
+// test-owned gate and joins the workers that wait on it. The cleanup that
+// newResultGate registers releases the gate and joins the workers on any exit,
+// so a failed setup, such as a fatal in open, leaves no goroutine blocked. t.Cleanup
+// runs in reverse order: register the gate after the cleanups of the agent and
+// the harness that the workers use, and the release runs before them.
+type resultGate struct {
+	ch          chan struct{}
+	once        sync.Once
+	wg          sync.WaitGroup
+	joinTimeout time.Duration
+}
+
+func newResultGate(t gateT) *resultGate {
+	t.Helper()
+	g := &resultGate{ch: make(chan struct{}), joinTimeout: 10 * time.Second}
+	t.Cleanup(func() {
+		g.release()
+		joined := make(chan struct{})
+		go func() { g.wg.Wait(); close(joined) }()
+		select {
+		case <-joined:
+		case <-time.After(g.joinTimeout):
+			t.Errorf("the result workers did not finish after the gate was released")
+		}
+	})
+	return g
+}
+
+// release opens the gate. It is idempotent.
+func (g *resultGate) release() { g.once.Do(func() { close(g.ch) }) }
+
+// wait blocks until the gate is open.
+func (g *resultGate) wait() { <-g.ch }
+
+// run starts f as a worker that the gate cleanup joins.
+func (g *resultGate) run(f func()) {
+	g.wg.Add(1)
+	go func() {
+		defer g.wg.Done()
+		f()
+	}()
+}
+
+// runDone is run for a worker that the test also waits on; the returned channel
+// closes when f returns.
+func (g *resultGate) runDone(f func()) <-chan struct{} {
+	done := make(chan struct{})
+	g.run(func() {
+		defer close(done)
+		f()
+	})
+	return done
+}
+
+func gatedResultAgent(t *testing.T) (*FakeAgent, *resultGate) {
 	t.Helper()
 	a := (&Env{T: t}).NewFakeAgent(&Device{Epoch: "test-epoch"})
+	t.Cleanup(a.Close)
+	gate := newResultGate(t)
 	a.OnCommand = func(_ *FakeAgent, _ *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
-		<-gate
+		gate.wait()
 		return &ownsandv1.AgentCommandResult{}
 	}
-	t.Cleanup(a.Close)
-	return a
+	return a, gate
 }
 
 // commandAnswer returns the answer of a held command hook for tests.
@@ -234,21 +298,18 @@ func TestFakeAgentLateResultOfClosedStreamIsDropped(t *testing.T) {
 	t.Parallel()
 
 	h := newReplaceHarness(t)
-	gate := make(chan struct{})
-	a := gatedResultAgent(t, gate)
+	a, gate := gatedResultAgent(t)
 	h.open(a)
 	first := a.channel()
 
 	// Hold the callback across the reconnect.
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
+	done := gate.runDone(func() {
 		a.answerOn(first, commandAnswer("late"), a.commandHook())
-	}()
+	})
 	h.open(a)
 	first.cancel()
 	<-first.closed
-	close(gate)
+	gate.release()
 	<-done
 
 	// The replacement answers a command of its own, and that is the only
@@ -277,17 +338,17 @@ func TestFakeAgentReadLoopBindsReplyToReceivingStream(t *testing.T) {
 	t.Parallel()
 
 	h := newReplaceHarness(t)
-	gate := make(chan struct{})
 	held := make(chan struct{})
 	a := (&Env{T: t}).NewFakeAgent(&Device{Epoch: "test-epoch"})
+	t.Cleanup(a.Close)
+	gate := newResultGate(t)
 	a.OnCommand = func(_ *FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
 		if cmd.GetCommandId() == "late" {
 			close(held)
-			<-gate
+			gate.wait()
 		}
 		return &ownsandv1.AgentCommandResult{}
 	}
-	t.Cleanup(a.Close)
 	h.open(a)
 	first := a.channel()
 
@@ -296,7 +357,7 @@ func TestFakeAgentReadLoopBindsReplyToReceivingStream(t *testing.T) {
 
 	h.open(a)
 	h.closeClient(a, first)
-	close(gate)
+	gate.release()
 
 	h.deliver(2, &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Command{Command: commandAnswer("fresh")}})
 	got := h.next()
@@ -314,18 +375,15 @@ func TestFakeAgentLateResultOfSupersededOpenStreamStaysOnItsStream(t *testing.T)
 	t.Parallel()
 
 	h := newReplaceHarness(t)
-	gate := make(chan struct{})
-	a := gatedResultAgent(t, gate)
+	a, gate := gatedResultAgent(t)
 	h.open(a)
 	first := a.channel()
 
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
+	done := gate.runDone(func() {
 		a.answerOn(first, commandAnswer("late"), a.commandHook())
-	}()
+	})
 	h.open(a)
-	close(gate)
+	gate.release()
 	<-done
 
 	got := h.next()
@@ -340,33 +398,30 @@ func TestFakeAgentGrantAndOfferRepliesOfClosedStreamAreDropped(t *testing.T) {
 	t.Parallel()
 
 	h := newReplaceHarness(t)
-	gate := make(chan struct{})
 	a := (&Env{T: t}).NewFakeAgent(&Device{Epoch: "test-epoch"})
 	t.Cleanup(a.Close)
+	gate := newResultGate(t)
 	h.open(a)
 	first := a.channel()
 
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
+	grantDone := gate.runDone(func() {
 		a.ackGrantOn(first, &ownsandv1.RelayGrant{GrantId: "g"}, func(*ownsandv1.RelayGrant) *ownsandv1.RelayGrantAck {
-			<-gate
+			gate.wait()
 			return &ownsandv1.RelayGrantAck{GrantId: "g"}
 		})
-	}()
-	go func() {
-		defer wg.Done()
+	})
+	offerDone := gate.runDone(func() {
 		a.answerOfferOn(first, &ownsandv1.SignalingOffer{SessionId: "s"}, func(*ownsandv1.SignalingOffer) *ownsandv1.SignalingAnswer {
-			<-gate
+			gate.wait()
 			return &ownsandv1.SignalingAnswer{SessionId: "s"}
 		})
-	}()
+	})
 	h.open(a)
 	first.cancel()
 	<-first.closed
-	close(gate)
-	wg.Wait()
+	gate.release()
+	<-grantDone
+	<-offerDone
 
 	a.Heartbeat(99)
 	got := h.next()
@@ -381,18 +436,15 @@ func TestFakeAgentLateResultAfterCloseIsDropped(t *testing.T) {
 	t.Parallel()
 
 	h := newReplaceHarness(t)
-	gate := make(chan struct{})
-	a := gatedResultAgent(t, gate)
+	a, gate := gatedResultAgent(t)
 	h.open(a)
 	first := a.channel()
 
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
+	done := gate.runDone(func() {
 		a.answerOn(first, commandAnswer("late"), a.commandHook())
-	}()
+	})
 	a.Close()
-	close(gate)
+	gate.release()
 	<-done
 	if a.sendOn(first, &ownsandv1.AgentEnvelope{}) {
 		t.Fatal("sendOn handed an envelope to a closed stream")
@@ -409,8 +461,7 @@ func TestFakeAgentReplacementRacesWithLateResult(t *testing.T) {
 	t.Parallel()
 
 	h := newReplaceHarness(t)
-	gate := make(chan struct{})
-	a := gatedResultAgent(t, gate)
+	a, gate := gatedResultAgent(t)
 	h.open(a)
 	first := a.channel()
 
@@ -418,21 +469,21 @@ func TestFakeAgentReplacementRacesWithLateResult(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := range commands {
 		wg.Add(1)
-		go func() {
+		gate.run(func() {
 			defer wg.Done()
 			// Each result has its own ID, so a lost or duplicated result is visible.
 			a.answerOn(first, commandAnswer(fmt.Sprintf("late-%d", i)), a.commandHook())
-		}()
+		})
 	}
 	wg.Add(1)
-	go func() {
+	gate.run(func() {
 		defer wg.Done()
 		for seq := uint64(1); seq <= heartbeats; seq++ {
 			a.Heartbeat(seq)
 			_ = a.Closed()
 		}
-	}()
-	close(gate)
+	})
+	gate.release()
 	h.open(a)
 	wg.Wait()
 
