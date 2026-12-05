@@ -193,7 +193,7 @@ The console stores nothing except the Logto SDK session state in the browser (in
 ## Security
 
 - Credential inputs use password-type fields and are cleared after submission.
-- Personal API key and invitation creation, invitation acceptance, and agent integration credential writes call the Connect transport directly. The console keeps credential inputs and one-time results out of the shared query and mutation caches.
+- Personal API key and invitation creation, invitation acceptance, OwnSand link and key replacement submissions, and agent integration credential writes call the Connect transport directly. The console keeps credential inputs and one-time results out of the shared query and mutation caches.
 - Destructive actions (OwnSand link removal, GitHub installation unlink, integration deletion, profile deletion, runner deletion, dev session deletion, API key revocation, organization deletion, ownership transfer) need an explicit confirmation step.
 - The GitHub unlink confirmation explains that SandRun cancels queued requests, deletes waiting runners, and ends tracking for requests that are starting or running. Jobs on busy runners can still finish in GitHub. The GitHub App stays installed until an administrator uninstalls it in GitHub.
 - An open runner or dev session deletion confirmation follows the selected row in the current list. A successful refresh closes the confirmation if the row has ended or is missing. Runners in the deleting state also lose their confirmation. The console checks the latest list data again before sending the delete request. A transient refresh failure keeps a confirmation available when the last successful list still shows eligible work.
