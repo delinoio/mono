@@ -10,7 +10,7 @@ import {
 import type * as React from "react";
 import { ButtonSize, ButtonVariant } from "./button.tsx";
 import { mergeClassName } from "./class-name.ts";
-import { usePanelInitialFocus } from "./panel-autofocus.ts";
+import { KeepFocusOnOpen, usePanelInitialFocus } from "./panel-autofocus.ts";
 
 export { createPopoverController } from "@ui-sdk/react/popover";
 export type { PopoverController } from "@ui-sdk/react/popover";
@@ -75,16 +75,31 @@ export type PopoverContentProps = React.ComponentProps<
 /**
  * The popover panel. It opens 8px from the trigger by default. When no
  * initial focus target is set, it focuses the first tabbable field marked
- * with `autoFocus`, else the first tabbable element.
+ * with `autoFocus`, else the first tabbable element. With
+ * `initialFocus="none"`, focus stays on the element that had it, even when a
+ * field inside has `autoFocus`.
  */
 export function PopoverContent({
   className,
   sideOffset = 8,
   initialFocus,
   ref,
+  children,
   ...props
 }: PopoverContentProps) {
   const focus = usePanelInitialFocus(initialFocus, ref);
+  let content = children;
+  if (initialFocus === "none") {
+    // The children may be a render function of the content state.
+    content =
+      typeof children === "function" ? (
+        (state: Parameters<typeof children>[0]) => (
+          <KeepFocusOnOpen>{children(state)}</KeepFocusOnOpen>
+        )
+      ) : (
+        <KeepFocusOnOpen>{children}</KeepFocusOnOpen>
+      );
+  }
   return (
     <PopoverContentPart
       className={mergeClassName("dui-popover", className)}
@@ -92,7 +107,9 @@ export function PopoverContent({
       {...props}
       ref={focus.ref}
       initialFocus={focus.initialFocus}
-    />
+    >
+      {content}
+    </PopoverContentPart>
   );
 }
 

@@ -1269,16 +1269,23 @@ describe("panel autofocus boundaries", () => {
     function PopoverFixture({
       children,
       explicitFocus = false,
+      initialFocus,
     }: {
       children?: React.ReactNode;
       explicitFocus?: boolean;
+      initialFocus?: React.ComponentProps<
+        typeof PopoverContent
+      >["initialFocus"];
     }) {
       const doneRef = React.useRef<HTMLButtonElement>(null);
       return (
         <Popover>
           <PopoverTrigger>Open</PopoverTrigger>
           <PopoverContent
-            initialFocus={explicitFocus ? () => doneRef.current : undefined}
+            initialFocus={
+              initialFocus ??
+              (explicitFocus ? () => doneRef.current : undefined)
+            }
           >
             <PopoverTitle>Rename</PopoverTitle>
             <PopoverClose ref={doneRef}>Cancel</PopoverClose>
@@ -1347,6 +1354,92 @@ describe("panel autofocus boundaries", () => {
           screen.getByRole("button", { name: "Cancel" }),
         );
       });
+    });
+
+    test('leaves focus on the trigger with initialFocus="none" and an autoFocus TextField', async () => {
+      render(
+        <PopoverFixture initialFocus="none">
+          <TextField label="Critical" autoFocus />
+        </PopoverFixture>,
+      );
+      const opener = await openPanel();
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+      expect(screen.getByRole("dialog")).not.toBeNull();
+      expect(document.activeElement).toBe(opener);
+    });
+
+    test('leaves focus on the trigger with initialFocus="none" and a native autoFocus input', async () => {
+      render(
+        <PopoverFixture initialFocus="none">
+          <input aria-label="Native" autoFocus />
+        </PopoverFixture>,
+      );
+      const opener = await openPanel();
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+      expect(screen.getByRole("dialog")).not.toBeNull();
+      expect(document.activeElement).toBe(opener);
+    });
+
+    test('leaves focus on the trigger with initialFocus="none" and no autoFocus field', async () => {
+      render(
+        <PopoverFixture initialFocus="none">
+          <TextField label="Plain" />
+        </PopoverFixture>,
+      );
+      const opener = await openPanel();
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+      expect(screen.getByRole("dialog")).not.toBeNull();
+      expect(document.activeElement).toBe(opener);
+    });
+
+    test('leaves focus on the trigger with initialFocus="none" and render-function children', async () => {
+      render(
+        <Popover>
+          <PopoverTrigger>Open</PopoverTrigger>
+          <PopoverContent initialFocus="none">
+            {() => <TextField label="Critical" autoFocus />}
+          </PopoverContent>
+        </Popover>,
+      );
+      const opener = await openPanel();
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+      expect(screen.getByLabelText("Critical")).not.toBeNull();
+      expect(document.activeElement).toBe(opener);
+    });
+
+    test('focuses an autoFocus TextField with initialFocus="auto"', async () => {
+      render(
+        <PopoverFixture initialFocus="auto">
+          <TextField label="Critical" autoFocus />
+        </PopoverFixture>,
+      );
+      await openPanel();
+      await waitFor(() => {
+        expect(document.activeElement).toBe(screen.getByLabelText("Critical"));
+      });
+    });
+
+    test("focuses the caller target element instead of an autoFocus TextField", async () => {
+      render(
+        <PopoverFixture explicitFocus>
+          <TextField label="Critical" autoFocus />
+        </PopoverFixture>,
+      );
+      await openPanel();
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Cancel" }),
+      );
     });
 
     test("keeps the caller ref on the content", async () => {

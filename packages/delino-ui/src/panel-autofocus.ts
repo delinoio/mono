@@ -41,6 +41,51 @@ export function useFieldAutoFocus(
   };
 }
 
+/**
+ * Keep focus where it was while a panel opens with `initialFocus="none"`.
+ * The SDK leaves focus alone for `"none"`, but React focuses a mounting field
+ * with `autoFocus` itself. Delino fields defer to the SDK in the `Deferred`
+ * mode, which `PanelAutoFocusContext` selects here. A native control with
+ * `autoFocus` is outside that context, so the layout effect puts focus back on
+ * the element that had it before the content mounted. Children run their
+ * layout effects first, so the effect sees the focus that React moved. The
+ * panel ref is not set yet at that point, so the effect does not check that
+ * focus moved into the panel.
+ * Remove this workaround when the SDK keeps focus in place for `"none"`
+ * regardless of React autofocus.
+ */
+export function KeepFocusOnOpen({ children }: { children?: React.ReactNode }) {
+  const [previous] = React.useState(() =>
+    typeof document === "undefined" ? null : document.activeElement,
+  );
+
+  React.useLayoutEffect(() => {
+    const active = document.activeElement;
+    if (
+      !(active instanceof HTMLElement) ||
+      active === document.body ||
+      active === previous
+    ) {
+      return;
+    }
+    if (
+      previous instanceof HTMLElement &&
+      previous !== document.body &&
+      previous.isConnected
+    ) {
+      previous.focus({ preventScroll: true });
+    } else {
+      active.blur();
+    }
+  }, [previous]);
+
+  return React.createElement(
+    PanelAutoFocusContext,
+    { value: PanelAutoFocus.Deferred },
+    children,
+  );
+}
+
 // Match the SDK's fallback candidates, including controls with a positive
 // tabindex. Initial focus uses DOM order, unlike sequential keyboard focus.
 const tabbableSelector = [
