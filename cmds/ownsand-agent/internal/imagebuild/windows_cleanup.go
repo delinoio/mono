@@ -74,27 +74,66 @@ func setupRemoveCommand(path string) []string {
 func cleanupSetupFiles(ctx context.Context, logger *slog.Logger, run guestExec, targets setupCleanupTargets, timeout, poll time.Duration) error {
 	cctx, cancel := context.WithTimeoutCause(ctx, timeout, errSetupCleanupTimer)
 	defer cancel()
+	// deadline is the earlier of the cleanup timeout and the deadline of ctx.
+	deadline, _ := cctx.Deadline()
+	parentDeadline, hasParentDeadline := ctx.Deadline()
+	// A context timer can lag behind the clock, so a check of Err alone lets a
+	// command start, or an answer count, at the instant of the deadline. The
+	// boundary itself is expired.
+	reached := func(limit time.Time) bool { return !time.Now().Before(limit) }
+	// expired returns why no command may start or confirm now, or nil.
+	expired := func() error {
+		if err := cctx.Err(); err != nil {
+			return err
+		}
+		if reached(deadline) {
+			return context.DeadlineExceeded
+		}
+		return nil
+	}
 	fail := func(phase, path string, err error) error {
+		parentEnded := ctx.Err() != nil || (hasParentDeadline && reached(parentDeadline))
 		switch {
 		case errors.Is(context.Cause(cctx), errSetupCleanupTimer):
 			err = fmt.Errorf("no confirmation within %v: %w", timeout, errors.Join(cctx.Err(), err))
-		case ctx.Err() != nil:
-			err = fmt.Errorf("the build ended: %w", errors.Join(ctx.Err(), err))
+		case parentEnded:
+			ctxErr := ctx.Err()
+			if ctxErr == nil {
+				// The parent deadline came before its timer fired.
+				ctxErr = context.DeadlineExceeded
+			}
+			err = fmt.Errorf("the build ended: %w", errors.Join(ctxErr, err))
+		case cctx.Err() == nil && reached(deadline):
+			// The cleanup deadline came before its timer fired.
+			err = fmt.Errorf("no confirmation within %v: %w", timeout, errors.Join(context.DeadlineExceeded, err))
 		}
 		return fmt.Errorf("%w: %s %s: %w", ErrSetupCleanup, phase, path, err)
 	}
+	// guarded runs one guest command unless the deadline has come or the
+	// context has ended: a command that starts at the boundary could delete a
+	// file or answer after the cleanup is over. started is false when the
+	// guard stopped the command.
+	guarded := func(phase, path string, command []string) (code int64, started bool, err error) {
+		if err := expired(); err != nil {
+			return 0, false, fail(phase, path, fmt.Errorf("the guest command did not start after the deadline: %w", err))
+		}
+		code, err = run(cctx, command)
+		return code, true, err
+	}
 	// probe returns whether path exists; a guest failure is a lookup failure.
 	probe := func(phase, path string) (bool, error) {
-		code, err := run(cctx, setupProbeCommand(path))
+		code, started, err := guarded(phase, path, setupProbeCommand(path))
 		switch {
+		case !started:
+			return false, err
 		case err != nil:
 			return false, fail(phase, path, fmt.Errorf("look up the file: %w", err))
 		case code == setupProbePresent:
 			// A late "present" needs no check: the caller's sleep fails at once.
 			return true, nil
-		case code == setupProbeAbsent && cctx.Err() != nil:
-			// An absence that arrives after the cleanup deadline, an earlier
-			// build deadline or a cancellation is not confirmation.
+		case code == setupProbeAbsent && expired() != nil:
+			// An absence that arrives at or after the cleanup deadline, an
+			// earlier build deadline or a cancellation is not confirmation.
 			return false, fail(phase, path, fmt.Errorf("the lookup answered after the deadline (exit code %d)", code))
 		case code == setupProbeAbsent:
 			return false, nil
@@ -108,6 +147,10 @@ func cleanupSetupFiles(ctx context.Context, logger *slog.Logger, run guestExec, 
 		case <-cctx.Done():
 			return fail(phase, path, errors.Join(context.Cause(cctx), stillPresent))
 		case <-timer.C:
+			// The poll timer and the deadline can come at the same instant.
+			if err := expired(); err != nil {
+				return fail(phase, path, errors.Join(err, stillPresent))
+			}
 			return nil
 		}
 	}
@@ -137,7 +180,10 @@ func cleanupSetupFiles(ctx context.Context, logger *slog.Logger, run guestExec, 
 			if !present {
 				break
 			}
-			code, err := run(cctx, setupRemoveCommand(path))
+			code, started, err := guarded(removePhase, path, setupRemoveCommand(path))
+			if !started {
+				return err
+			}
 			if err != nil {
 				return fail(removePhase, path, fmt.Errorf("delete the file: %w", err))
 			}
