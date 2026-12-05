@@ -135,6 +135,77 @@ type Options struct {
 	// limits override the admission limits and idle times; tests set it and
 	// production leaves it zero, which selects the defaults.
 	limits flowLimits
+	// resolver answers the gateway DNS server's lookups; tests replace it
+	// and production leaves it nil, which selects the host resolver.
+	resolver upstreamResolver
+}
+
+// upstreamResolver is the lookup surface of the gateway DNS server. It
+// mirrors the unexported interface of gvisor-tap-vsock's DNS package, which
+// *net.Resolver satisfies.
+type upstreamResolver interface {
+	LookupIPAddr(ctx context.Context, host string) ([]net.IPAddr, error)
+	LookupCNAME(ctx context.Context, host string) (string, error)
+	LookupMX(ctx context.Context, name string) ([]*net.MX, error)
+	LookupNS(ctx context.Context, name string) ([]*net.NS, error)
+	LookupSRV(ctx context.Context, service, proto, name string) (string, []*net.SRV, error)
+	LookupTXT(ctx context.Context, name string) ([]string, error)
+}
+
+// cancelOnClose wraps the resolver of the gateway DNS server so that every
+// lookup ends when the network closes. The DNS package calls its resolver
+// with a context that never ends, so a lookup that waits for a slow or
+// unreachable host resolver would otherwise hold a handler goroutine and
+// make Close wait for the resolver's own timeout.
+type cancelOnClose struct {
+	// closing ends when the network closes.
+	closing  context.Context
+	upstream upstreamResolver
+}
+
+// lookupContext derives the context of one lookup: it ends with the
+// caller's context or when the network closes. The returned function
+// releases the derived context and must be called when the lookup ends.
+func (c cancelOnClose) lookupContext(ctx context.Context) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(c.closing, cancel)
+	return ctx, func() { stop(); cancel() }
+}
+
+func (c cancelOnClose) LookupIPAddr(ctx context.Context, host string) ([]net.IPAddr, error) {
+	ctx, done := c.lookupContext(ctx)
+	defer done()
+	return c.upstream.LookupIPAddr(ctx, host)
+}
+
+func (c cancelOnClose) LookupCNAME(ctx context.Context, host string) (string, error) {
+	ctx, done := c.lookupContext(ctx)
+	defer done()
+	return c.upstream.LookupCNAME(ctx, host)
+}
+
+func (c cancelOnClose) LookupMX(ctx context.Context, name string) ([]*net.MX, error) {
+	ctx, done := c.lookupContext(ctx)
+	defer done()
+	return c.upstream.LookupMX(ctx, name)
+}
+
+func (c cancelOnClose) LookupNS(ctx context.Context, name string) ([]*net.NS, error) {
+	ctx, done := c.lookupContext(ctx)
+	defer done()
+	return c.upstream.LookupNS(ctx, name)
+}
+
+func (c cancelOnClose) LookupSRV(ctx context.Context, service, proto, name string) (string, []*net.SRV, error) {
+	ctx, done := c.lookupContext(ctx)
+	defer done()
+	return c.upstream.LookupSRV(ctx, service, proto, name)
+}
+
+func (c cancelOnClose) LookupTXT(ctx context.Context, name string) ([]string, error) {
+	ctx, done := c.lookupContext(ctx)
+	defer done()
+	return c.upstream.LookupTXT(ctx, name)
 }
 
 // Policy decides which destinations the guest may reach and reports when
@@ -453,7 +524,12 @@ func (n *Network) startServices(gw tcpip.Address, pool *tap.IPPool) error {
 		return fmt.Errorf("netstack: DNS TCP listener: %w", err)
 	}
 	n.udpLn, n.tcpLn = udpLn, tcpLn
-	server, err := dns.New(udpLn, tcpLn, nil)
+	// dns.New would use a resolver whose lookups cannot be canceled.
+	upstream := n.opts.resolver
+	if upstream == nil {
+		upstream = &net.Resolver{}
+	}
+	server, err := dns.NewWithUpstreamResolver(udpLn, tcpLn, nil, cancelOnClose{closing: n.ctx, upstream: upstream})
 	if err != nil {
 		return fmt.Errorf("netstack: DNS server: %w", err)
 	}
