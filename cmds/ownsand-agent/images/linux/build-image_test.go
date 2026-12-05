@@ -802,7 +802,11 @@ func TestStalledPublicationContenderIsBounded(t *testing.T) {
 	t.Cleanup(func() {
 		if data, err := os.ReadFile(stalledPID); err == nil {
 			if pid, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil && pid > 1 {
-				_ = syscall.Kill(pid, syscall.SIGKILL)
+				// os.Process.Kill is portable: syscall.Kill does not exist on Windows.
+				if proc, err := os.FindProcess(pid); err == nil {
+					_ = proc.Kill()
+					_ = proc.Release()
+				}
 			}
 		}
 	})
