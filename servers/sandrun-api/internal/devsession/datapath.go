@@ -421,6 +421,13 @@ func (h *Handler) ReadDevSessionFile(ctx context.Context, req *connect.Request[s
 		return nil
 	}
 	log.InfoContext(ctx, "dev_session_file_read", slog.Int64("bytes", w.bytes), slog.Int64("size_bytes", size), slog.Int64("duration_ms", time.Since(start).Milliseconds()))
+	// The log call is synchronous and can return after the relay cutoff.
+	// Recheck so the end message is not sent past the cutoff; the client
+	// resumes with the same read_id from its next offset instead.
+	if rotationDue(ctx, streamCtx) {
+		log.InfoContext(ctx, "dev_session_read_stream_rotated", slog.Int64("bytes", w.bytes), slog.Int64("duration_ms", time.Since(start).Milliseconds()))
+		return nil
+	}
 	return stream.Send(&sandrunv1.ReadDevSessionFileResponse{Event: &sandrunv1.ReadDevSessionFileResponse_End{End: &sandrunv1.DevSessionFileEnd{SizeBytes: size}}})
 }
 
