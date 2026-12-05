@@ -3,8 +3,11 @@
 package billing
 
 import (
+	"context"
+	"errors"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -15,19 +18,28 @@ import (
 	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
 )
 
-// refusePaddleConnections points the service at a loopback port with no
-// listener, so every charge fails to connect and no request byte is written.
-func (f *fixture) refusePaddleConnections(t *testing.T) {
-	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := listener.Addr().String()
-	if err := listener.Close(); err != nil {
-		t.Fatal(err)
-	}
-	f.s.paddle = paddle.New(paddle.Config{BaseURL: "http://" + addr, APIKey: paddletest.APIKey})
+// errPaddleDialRefused is the dial failure that refusePaddleConnections
+// injects.
+var errPaddleDialRefused = errors.New("injected paddle dial failure")
+
+// refusePaddleConnections makes every charge fail to connect and write no
+// request byte. The fixture owns the transport: its dialer reports the failed
+// connect through the httptrace ConnectDone hook, as the real dialer does,
+// and returns without a socket, so the outcome never depends on a loopback
+// port or on a local listener.
+func (f *fixture) refusePaddleConnections() {
+	f.s.paddle = paddle.New(paddle.Config{
+		BaseURL: "http://paddle.invalid",
+		APIKey:  paddletest.APIKey,
+		Client: &http.Client{Transport: &http.Transport{
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				if trace := httptrace.ContextClientTrace(ctx); trace != nil && trace.ConnectDone != nil {
+					trace.ConnectDone(network, addr, errPaddleDialRefused)
+				}
+				return nil, errPaddleDialRefused
+			},
+		}},
+	})
 }
 
 // A charge that failed to connect was never sent: the manual top-up is
@@ -43,7 +55,7 @@ func TestManualTopUpRefusedConnectionCanBeRetried(t *testing.T) {
 		t.Fatal(err)
 	}
 	working := f.s.paddle
-	f.refusePaddleConnections(t)
+	f.refusePaddleConnections()
 
 	err = f.s.CreateTopUp(ctx(), acct, "owner-1", key, 25*usd, authorize, nil, nil)
 	if connect.CodeOf(err) != connect.CodeUnavailable {
@@ -70,7 +82,7 @@ func TestAutoTopUpRefusedConnectionDoesNotCountTowardShutoff(t *testing.T) {
 	acct := f.account()
 	f.activate(acct)
 	f.enableAutoTopUp(acct, 10*usd, 25*usd, 100*usd)
-	f.refusePaddleConnections(t)
+	f.refusePaddleConnections()
 
 	for i := 0; i < 3; i++ {
 		f.deduct(acct, usd)
