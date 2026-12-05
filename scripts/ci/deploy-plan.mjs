@@ -469,7 +469,12 @@ function deployable(pkg) {
         `${name}: deploy.port must be an integer from ${minimumVpsPort} to ${maximumVpsPort}`,
       );
     }
-    const upstreamProtocol = deploy.upstreamProtocol ?? UpstreamProtocol.Http1;
+    // Default only an omitted field. An explicit `null` is not a protocol, so
+    // it must fail the enum check below like any other unsupported value.
+    const upstreamProtocol =
+      deploy.upstreamProtocol === undefined
+        ? UpstreamProtocol.Http1
+        : deploy.upstreamProtocol;
     if (!Object.values(UpstreamProtocol).includes(upstreamProtocol)) {
       throw new DeployPlanError(
         `${name}: deploy.upstreamProtocol must be one of ${Object.values(UpstreamProtocol).join(", ")}`,
