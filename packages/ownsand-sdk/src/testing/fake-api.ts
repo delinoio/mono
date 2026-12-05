@@ -31,13 +31,25 @@ export class Sleep {
 export class Disconnect {}
 /** Ends the response body cleanly but without the end-of-stream message. */
 export class Eof {}
-/** Sends one message in byte pieces with a delay between pieces. */
+/**
+ * Sends one message in byte pieces with a delay between pieces. The piece
+ * count must be a positive safe integer: a zero, negative, fractional or
+ * non-finite count would make the piece size non-positive or `NaN`, and the
+ * synchronous piece loop would never end. The constructor rejects such a count
+ * with a `RangeError` before the stream starts.
+ */
 export class Trickle {
   constructor(
     readonly message: Message,
     readonly pieces: number,
     readonly gapMs: number,
-  ) {}
+  ) {
+    if (!Number.isSafeInteger(pieces) || pieces < 1) {
+      throw new RangeError(
+        `Trickle pieces must be a positive integer, received ${String(pieces)}`,
+      );
+    }
+  }
 }
 /** Hangs until the request is aborted or the reader cancels. */
 export class Hang {}
@@ -347,7 +359,22 @@ export class FakeApi {
       : (async function* (): AsyncGenerator<StreamStep> {
           throw new ConnectError(`no fake for ${path}`, Code.Unimplemented);
         })();
+    // pull() observes an abort only while it runs, and a full queue (the
+    // default high-water mark is one frame) stops the stream from calling it.
+    // Observe the caller's abort here too, so an undrained stream errors with
+    // the reason, drops its buffered frames and starts handler cleanup like a
+    // real fetch body. Reader cancellation is handled by cancel().
+    let detachAbort = () => {};
     const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const onAbort = () => {
+          controller.error(signal.reason);
+          // return() can wait for a pending next() before it runs cleanup.
+          void steps.return(undefined).catch(() => {});
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+        detachAbort = () => signal.removeEventListener("abort", onAbort);
+      },
       async pull(controller) {
         try {
           for (;;) {
@@ -367,12 +394,14 @@ export class FakeApi {
                   ),
                 ),
               );
+              detachAbort();
               controller.close();
               return;
             }
             bodySignal.throwIfAborted();
             if (next.done) {
               controller.enqueue(envelope(2, new TextEncoder().encode("{}")));
+              detachAbort();
               controller.close();
               return;
             }
@@ -384,6 +413,7 @@ export class FakeApi {
               continue;
             }
             if (step instanceof Eof || step instanceof Disconnect) {
+              detachAbort();
               if (step instanceof Eof) {
                 controller.close();
               } else {
@@ -431,6 +461,7 @@ export class FakeApi {
         }
       },
       cancel(reason) {
+        detachAbort();
         readerCancellation.abort(reason);
         // Async generators queue return() behind a pending next().
         void steps.return(undefined).catch(() => {});
