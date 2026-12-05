@@ -11171,6 +11171,77 @@ describe("invitations", () => {
     },
   );
 
+  test.each([
+    { outcome: "success", error: undefined },
+    {
+      outcome: "failure",
+      error: new ConnectError("Earlier acceptance failed", Code.NotFound),
+    },
+  ])(
+    "mounts a fresh invitation form for a batched return when the earlier acceptance settles with $outcome",
+    async ({ error }) => {
+      const { transport, calls } = gatedTransport("AcceptInvitation");
+      const queryClient = renderConsole(
+        `/invitations/accept#secret=${MOCK_INVITATION_SECRET}`,
+        { transport, staleTime: Infinity },
+      );
+      // An inactive cached list is marked invalid by the success refresh.
+      const organizations = createQueryOptions(
+        OrganizationService.method.listOrganizations,
+        { pageSize: MAX_PAGE_SIZE },
+        { transport },
+      );
+      await queryClient.fetchQuery(organizations);
+      const earlierJoin = screen.getByRole<HTMLButtonElement>("button", {
+        name: "Join organization",
+      });
+      await click(earlierJoin);
+      expect(calls).toHaveLength(1);
+      expect(earlierJoin.disabled).toBe(true);
+
+      // Leave and return in one React update so that the route never renders
+      // as another page. The returned link carries the same secret.
+      await act(async () => {
+        window.history.pushState(null, "", "/");
+        window.dispatchEvent(new PopStateEvent("popstate"));
+        window.history.pushState(
+          null,
+          "",
+          `/invitations/accept#secret=${MOCK_INVITATION_SECRET}`,
+        );
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
+
+      // A fresh mount has none of the earlier visit's pending state. Its
+      // hashchange effect consumes the returned fragment on mount.
+      const join = screen.getByRole<HTMLButtonElement>("button", {
+        name: "Join organization",
+      });
+      expect(join).not.toBe(earlierJoin);
+      expect(join.disabled).toBe(false);
+      expect(invitationInput().value).toBe(MOCK_INVITATION_SECRET);
+      expect(window.location.hash).toBe("");
+
+      expect(
+        queryClient.getQueryState(organizations.queryKey)?.isInvalidated,
+      ).toBe(false);
+      await act(async () => calls[0].settle(error));
+
+      // The earlier acceptance neither navigates nor changes the new form.
+      expect(window.location.pathname).toBe("/invitations/accept");
+      expect(join.disabled).toBe(false);
+      expect(invitationInput().value).toBe(MOCK_INVITATION_SECRET);
+      expect(screen.queryByText("Earlier acceptance failed")).toBeNull();
+      expect(screen.queryByText(invitationRecoveryNotice)).toBeNull();
+      expect(calls).toHaveLength(1);
+      expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
+      // A successful acceptance still refreshes the organization list.
+      expect(
+        queryClient.getQueryState(organizations.queryKey)?.isInvalidated,
+      ).toBe(error === undefined);
+    },
+  );
+
   test("removes the invitation hash listener when the route unmounts", async () => {
     const addListener = rs.spyOn(window, "addEventListener");
     const removeListener = rs.spyOn(window, "removeEventListener");

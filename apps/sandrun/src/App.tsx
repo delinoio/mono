@@ -171,7 +171,7 @@ function Routes({
   if (route.id === RouteId.Invitation || route.id === RouteId.GitHubSetup) {
     return (
       <EntryRoute
-        key={route.id === RouteId.GitHubSetup ? visitId : route.id}
+        key={visitId}
         id={route.id}
         configured={configured}
         initialEntry={visitId === 0 ? initialEntry : undefined}
