@@ -423,9 +423,15 @@ func TestTransferStatusKnownIDWaitTimeoutSnapshot(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// The synctest clock only advances while every goroutine is blocked, so
+		// the elapsed fake time is exactly the wait that transfer_status honored.
+		start := time.Now()
 		_, r, err := s.transferStatus(t.Context(), nil, transferStatusArgs{TransferID: tr.id, WaitSeconds: new(1)})
 		if err != nil || !r.Running || r.Progress == nil {
 			t.Fatalf("status after wait timeout = %+v, %v", r, err)
+		}
+		if got := time.Since(start); got != time.Second {
+			t.Fatalf("transfer_status waited %v, want exactly %v", got, time.Second)
 		}
 	})
 }
