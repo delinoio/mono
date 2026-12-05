@@ -22,6 +22,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -132,8 +133,9 @@ type launcherProc struct {
 
 	// alive reports whether a recorded descendant is still running. It is
 	// nil for the real system probes (identityAlive); a test sets it to
-	// simulate a survivor.
-	alive func(procIdentity) (bool, error)
+	// simulate a survivor. A probe must honor ctx, which carries the
+	// remaining descendant-exit budget.
+	alive func(ctx context.Context, id procIdentity) (bool, error)
 	// descendantExitTimeout overrides launcherDescendantExitTimeout when it
 	// is positive, so a test of the failure report stays fast.
 	descendantExitTimeout time.Duration
@@ -389,17 +391,30 @@ func (p *launcherProc) awaitDescendantExit() {
 }
 
 // waitForDescendantExit polls until alive reports every recorded process as
-// gone, or timeout passes. It returns the processes that were still alive, or
-// whose liveness could not be determined, at the last poll. Every process is
-// polled at least once.
-func waitForDescendantExit(recorded []procIdentity, alive func(procIdentity) (bool, error),
+// gone, or timeout passes. timeout is one budget for the whole wait: every
+// probe runs under a context that ends at the wait deadline, so the probes of
+// all processes together never take longer than timeout, and once the budget
+// has expired no further process is probed. It returns the processes that
+// were still alive, whose liveness could not be determined, or that were not
+// probed before the budget ended, at the last poll. A process that a probe
+// verified as gone is never returned. Every process is probed at least once
+// unless the budget has expired before its turn.
+func waitForDescendantExit(recorded []procIdentity, alive func(context.Context, procIdentity) (bool, error),
 	timeout, interval time.Duration) []procIdentity {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
 	pending := recorded
-	deadline := time.Now().Add(timeout)
 	for {
 		var still []procIdentity
-		for _, id := range pending {
-			if a, err := alive(id); a || err != nil {
+		for i, id := range pending {
+			if ctx.Err() != nil {
+				// The budget is spent: report the unchecked identities
+				// instead of probing them past the deadline.
+				still = append(still, pending[i:]...)
+				break
+			}
+			if a, err := alive(ctx, id); a || err != nil {
 				still = append(still, id)
 			}
 		}
@@ -414,18 +429,26 @@ func waitForDescendantExit(recorded []procIdentity, alive func(procIdentity) (bo
 // identityAlive reports whether the recorded incarnation of a process is
 // still running. A pid that the kernel gave to another process, a missing
 // pid and an unreaped zombie all count as gone. A failed probe returns an
-// error, which the caller treats as not proven to have exited.
-func identityAlive(id procIdentity) (bool, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), launcherProbeTimeout)
-	defer cancel()
-	cur, ok, err := lookupProcIdentity(ctx, id.pid)
+// error, which the caller treats as not proven to have exited. The identity
+// lookup and the state probe share ctx, so together they stay within the
+// remaining budget of the caller; each probe is also capped at
+// launcherProbeTimeout.
+func identityAlive(ctx context.Context, id procIdentity) (bool, error) {
+	return identityAliveWith(ctx, id, lookupProcIdentity, systemProcessProbe)
+}
+
+// identityAliveWith is identityAlive with replaceable lookup and state
+// probes, so a test can run it without system processes.
+func identityAliveWith(ctx context.Context, id procIdentity,
+	lookup func(context.Context, int) (procIdentity, bool, error), probe processProbe) (bool, error) {
+	cur, ok, err := lookup(ctx, id.pid)
 	if err != nil {
 		return false, err
 	}
 	if !ok || cur.start != id.start {
 		return false, nil
 	}
-	return processAliveWith(systemProcessProbe, id.pid)
+	return processAliveWith(ctx, probe, id.pid)
 }
 
 // killTree sends SIGKILL to the recorded descendants and process groups whose
@@ -977,15 +1000,16 @@ func checkLauncherSignal(t *testing.T, stopSignal syscall.Signal, exitStatus int
 type processProbe struct {
 	// signal sends sig to pid, like syscall.Kill.
 	signal func(pid int, sig syscall.Signal) error
-	// state returns the output of `ps -o stat= -p pid`.
-	state func(pid int) ([]byte, error)
+	// state returns the output of `ps -o stat= -p pid`. It must stop when ctx
+	// ends.
+	state func(ctx context.Context, pid int) ([]byte, error)
 }
 
 var systemProcessProbe = processProbe{
 	signal: func(pid int, sig syscall.Signal) error { return syscall.Kill(pid, sig) },
-	state: func(pid int) ([]byte, error) {
+	state: func(ctx context.Context, pid int) ([]byte, error) {
 		var stderr bytes.Buffer
-		out, err := runProbe(context.Background(), &stderr, "ps", "-o", "stat=", "-p", strconv.Itoa(pid))
+		out, err := runProbe(ctx, &stderr, "ps", "-o", "stat=", "-p", strconv.Itoa(pid))
 		if err != nil && stderr.Len() > 0 {
 			err = fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
 		}
@@ -997,15 +1021,16 @@ var systemProcessProbe = processProbe{
 // has reaped yet counts as gone: it holds no pipe and cannot run. Only a
 // confirmed exit counts as gone: ESRCH from the signal probe, or ps exiting
 // with status 1 and no output. Any other probe failure returns an error, so a
-// broken probe cannot pass for a process that exited.
-func processAliveWith(probe processProbe, pid int) (bool, error) {
+// broken probe cannot pass for a process that exited. The state probe stops
+// when ctx ends.
+func processAliveWith(ctx context.Context, probe processProbe, pid int) (bool, error) {
 	if err := probe.signal(pid, 0); err != nil {
 		if errors.Is(err, syscall.ESRCH) {
 			return false, nil
 		}
 		return false, fmt.Errorf("signal probe for pid %d: %w", pid, err)
 	}
-	out, err := probe.state(pid)
+	out, err := probe.state(ctx, pid)
 	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && len(bytes.TrimSpace(out)) == 0 {
@@ -1020,7 +1045,7 @@ func processAliveWith(probe processProbe, pid int) (bool, error) {
 // when the probes are inconclusive.
 func processAlive(t *testing.T, pid int) bool {
 	t.Helper()
-	alive, err := processAliveWith(systemProcessProbe, pid)
+	alive, err := processAliveWith(context.Background(), systemProcessProbe, pid)
 	if err != nil {
 		t.Fatalf("cannot tell whether pid %d is alive: %v", pid, err)
 	}
@@ -1231,9 +1256,9 @@ func TestLauncherProcessAliveWithInconclusiveProbe(t *testing.T) {
 			t.Parallel()
 			probe := processProbe{
 				signal: func(int, syscall.Signal) error { return tc.signalErr },
-				state:  func(int) ([]byte, error) { return []byte(tc.out), tc.stateErr },
+				state:  func(context.Context, int) ([]byte, error) { return []byte(tc.out), tc.stateErr },
 			}
-			alive, err := processAliveWith(probe, 4242)
+			alive, err := processAliveWith(context.Background(), probe, 4242)
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("error = %v, want error: %t", err, tc.wantErr)
 			}
@@ -1402,25 +1427,25 @@ func TestLauncherStopReportsSurvivingDescendant(t *testing.T) {
 	gone := procIdentity{pid: 4243, pgid: 4243, start: "Thu Dec  3 10:00:01 2026"}
 	tests := []struct {
 		name         string
-		alive        func(procIdentity) (bool, error)
+		alive        func(context.Context, procIdentity) (bool, error)
 		wantReported bool
 		wantPID      string
 	}{
 		{
 			name:         "descendant stays alive",
-			alive:        func(id procIdentity) (bool, error) { return id == survivor, nil },
+			alive:        func(_ context.Context, id procIdentity) (bool, error) { return id == survivor, nil },
 			wantReported: true,
 			wantPID:      "[4242]",
 		},
 		{
 			name:         "liveness probe fails",
-			alive:        func(id procIdentity) (bool, error) { return false, errors.New("ps: fork failed") },
+			alive:        func(context.Context, procIdentity) (bool, error) { return false, errors.New("ps: fork failed") },
 			wantReported: true,
 			wantPID:      "[4242 4243]",
 		},
 		{
 			name:  "every descendant is gone",
-			alive: func(procIdentity) (bool, error) { return false, nil },
+			alive: func(context.Context, procIdentity) (bool, error) { return false, nil },
 		},
 	}
 	for _, tt := range tests {
@@ -1465,7 +1490,7 @@ func TestLauncherWaitForDescendantExit(t *testing.T) {
 	a := procIdentity{pid: 1001, start: "a"}
 	b := procIdentity{pid: 1002, start: "b"}
 	polls := 0
-	exitsAfterPolls := func(id procIdentity) (bool, error) {
+	exitsAfterPolls := func(_ context.Context, id procIdentity) (bool, error) {
 		if id == a {
 			polls++
 			return polls < 3, nil
@@ -1475,10 +1500,155 @@ func TestLauncherWaitForDescendantExit(t *testing.T) {
 	if got := waitForDescendantExit([]procIdentity{a, b}, exitsAfterPolls, time.Second, time.Millisecond); len(got) != 0 {
 		t.Fatalf("survivors = %v, want none", got)
 	}
-	always := func(id procIdentity) (bool, error) { return id == b, nil }
+	always := func(_ context.Context, id procIdentity) (bool, error) { return id == b, nil }
 	got := waitForDescendantExit([]procIdentity{a, b}, always, 50*time.Millisecond, time.Millisecond)
 	if len(got) != 1 || got[0] != b {
 		t.Fatalf("survivors = %v, want only %v", got, b)
+	}
+}
+
+// stallingProbe returns a probe stand-in for the system probes: it blocks on
+// the fake clock until its context ends or perProbe has passed, like runProbe
+// with launcherProbeTimeout, and then fails with the context error.
+func stallingProbe(ctx context.Context, perProbe time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, perProbe)
+	defer cancel()
+	<-ctx.Done()
+	return fmt.Errorf("probe stalled: %w", ctx.Err())
+}
+
+// TestLauncherWaitForDescendantExitSharesOneBudget checks that the budget of
+// the wait bounds every probe together, on the fake clock of synctest.
+func TestLauncherWaitForDescendantExitSharesOneBudget(t *testing.T) {
+	t.Parallel()
+	const (
+		budget   = 10 * time.Second
+		perProbe = launcherProbeTimeout
+	)
+	ids := []procIdentity{
+		{pid: 2001, start: "a"}, {pid: 2002, start: "b"}, {pid: 2003, start: "c"}, {pid: 2004, start: "d"},
+	}
+
+	t.Run("four stalled probes end with the budget", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			start := time.Now()
+			alive := func(ctx context.Context, _ procIdentity) (bool, error) {
+				return false, stallingProbe(ctx, perProbe)
+			}
+			got := waitForDescendantExit(ids, alive, budget, 50*time.Millisecond)
+			// Per-identity budgets would take 4*perProbe = 12s here.
+			if elapsed := time.Since(start); elapsed != budget {
+				t.Fatalf("wait took %s, want exactly the budget %s", elapsed, budget)
+			}
+			if !slices.Equal(got, ids) {
+				t.Fatalf("survivors = %v, want all four %v", got, ids)
+			}
+		})
+	})
+
+	t.Run("lookup finishes and the state probe stalls", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			start := time.Now()
+			lookup := func(ctx context.Context, pid int) (procIdentity, bool, error) {
+				// The lookup answers after 2s and verifies the incarnation.
+				select {
+				case <-time.After(2 * time.Second):
+				case <-ctx.Done():
+					return procIdentity{}, false, ctx.Err()
+				}
+				for _, id := range ids {
+					if id.pid == pid {
+						return id, true, nil
+					}
+				}
+				return procIdentity{}, false, nil
+			}
+			probe := processProbe{
+				signal: func(int, syscall.Signal) error { return nil },
+				state: func(ctx context.Context, _ int) ([]byte, error) {
+					return nil, stallingProbe(ctx, perProbe)
+				},
+			}
+			alive := func(ctx context.Context, id procIdentity) (bool, error) {
+				return identityAliveWith(ctx, id, lookup, probe)
+			}
+			got := waitForDescendantExit(ids, alive, budget, 50*time.Millisecond)
+			// Each identity needs 2s + 3s, so a per-probe 3s cap and a fresh
+			// lookup budget would run 4*5s = 20s; the shared budget stops at 10s.
+			if elapsed := time.Since(start); elapsed != budget {
+				t.Fatalf("wait took %s, want exactly the budget %s", elapsed, budget)
+			}
+			if !slices.Equal(got, ids) {
+				t.Fatalf("survivors = %v, want all four %v", got, ids)
+			}
+		})
+	})
+
+	t.Run("verified exit, canceled probe and unvisited identity", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			const shortBudget = 5 * time.Second
+			gone, stalls, unvisited := ids[0], ids[1], ids[2]
+			var probed []procIdentity
+			alive := func(ctx context.Context, id procIdentity) (bool, error) {
+				probed = append(probed, id)
+				if id == gone {
+					return false, nil
+				}
+				// No per-probe cap: only the wait budget ends the probe.
+				<-ctx.Done()
+				return false, ctx.Err()
+			}
+			start := time.Now()
+			got := waitForDescendantExit([]procIdentity{gone, stalls, unvisited}, alive, shortBudget, 50*time.Millisecond)
+			if elapsed := time.Since(start); elapsed != shortBudget {
+				t.Fatalf("wait took %s, want exactly the budget %s", elapsed, shortBudget)
+			}
+			if want := []procIdentity{stalls, unvisited}; !slices.Equal(got, want) {
+				t.Fatalf("survivors = %v, want %v: the verified exit is excluded, the canceled probe and the unchecked identity are listed", got, want)
+			}
+			if want := []procIdentity{gone, stalls}; !slices.Equal(probed, want) {
+				t.Fatalf("probed = %v, want %v: nothing is probed after the budget ended", probed, want)
+			}
+		})
+	})
+}
+
+// TestLauncherIdentityAliveWith checks that the exited and reused-pid
+// interpretation of identityAlive does not depend on the budget.
+func TestLauncherIdentityAliveWith(t *testing.T) {
+	t.Parallel()
+	id := procIdentity{pid: 4242, pgid: 4242, start: "Thu Dec  3 10:00:00 2026"}
+	running := processProbe{
+		signal: func(int, syscall.Signal) error { return nil },
+		state:  func(context.Context, int) ([]byte, error) { return []byte("S\n"), nil },
+	}
+	lookupErr := errors.New("ps: fork failed")
+	tests := []struct {
+		name      string
+		lookup    func(context.Context, int) (procIdentity, bool, error)
+		wantAlive bool
+		wantErr   bool
+	}{
+		{name: "same incarnation is alive", lookup: func(context.Context, int) (procIdentity, bool, error) { return id, true, nil }, wantAlive: true},
+		{name: "missing pid is gone", lookup: func(context.Context, int) (procIdentity, bool, error) { return procIdentity{}, false, nil }},
+		{name: "reused pid is gone", lookup: func(context.Context, int) (procIdentity, bool, error) {
+			return procIdentity{pid: 4242, start: "Thu Dec  3 11:30:00 2026"}, true, nil
+		}},
+		{name: "failed lookup is an error", lookup: func(context.Context, int) (procIdentity, bool, error) {
+			return procIdentity{}, false, lookupErr
+		}, wantErr: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			alive, err := identityAliveWith(context.Background(), id, tc.lookup, running)
+			if (err != nil) != tc.wantErr || alive != tc.wantAlive {
+				t.Fatalf("alive = %t, err = %v; want alive %t, error %t", alive, err, tc.wantAlive, tc.wantErr)
+			}
+		})
 	}
 }
 
@@ -1541,7 +1711,7 @@ func TestLauncherStalledProbesAreBounded(t *testing.T) { //nolint:paralleltest /
 
 	t.Run("processAliveWith reports an error", func(t *testing.T) {
 		start := time.Now()
-		_, err := processAliveWith(systemProcessProbe, os.Getpid())
+		_, err := processAliveWith(context.Background(), systemProcessProbe, os.Getpid())
 		if elapsed := time.Since(start); elapsed > bound {
 			t.Fatalf("processAliveWith took %s, want at most %s", elapsed, bound)
 		}
