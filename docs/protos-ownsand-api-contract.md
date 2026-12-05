@@ -345,7 +345,7 @@ Billing errors:
 
 A sandbox that is `UNREACHABLE` also reports its last known state in `last_known_state`. `DELETED` and `FAILED` sandboxes report a `SandboxEndReason`. `LOST_ON_DEVICE` means that the sandbox's VM or its record no longer exists on the device, for example after a host reboot.
 
-A deleted snapshot has no terminal state: its record is removed. A snapshot whose local copy was removed with its device keeps its record only while it is exported or another device holds a registered imported copy of it; its location then names no device. Removing the last holder of a snapshot that has no usable export deletes its record and the templates that reference it.
+A deleted snapshot has no terminal state: its record is removed. A snapshot whose local copy was removed with its device keeps its record only while it is exported or another device holds a registered imported copy of it; its `device_id` (the source device reference) is then empty. An empty `device_id` does not mean that no device holds a copy: imported copies can remain on other devices. The control plane also clears `device_id` of an exported snapshot when the state report of the source device no longer lists the original. Removing a device that only holds an imported copy keeps `device_id`. Removing the last holder of a snapshot that has no usable export deletes its record and the templates that reference it.
 
 ## Storage
 
