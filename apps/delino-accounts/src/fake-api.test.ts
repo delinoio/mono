@@ -2,7 +2,10 @@
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { afterEach, describe, expect, rs, test } from "@rstest/core";
 import { Code, ConnectError, createClient } from "@connectrpc/connect";
-import { BillingAccountService } from "@delino/accounts-protos/v1/billing_account_pb";
+import {
+  BillingAccountRole,
+  BillingAccountService,
+} from "@delino/accounts-protos/v1/billing_account_pb";
 import { CreditService } from "@delino/accounts-protos/v1/credit_pb";
 import {
   BillingUsageService,
@@ -647,5 +650,68 @@ describe("fake subscription checkout", () => {
     expect(await start(SECOND_ID)).toBe(second);
     expect(await start(ACCOUNT_ID)).toBe(first);
     expect(api.accounts.size).toBe(2);
+  });
+});
+
+describe("fake invoice URL lookup", () => {
+  const SECOND_ID = "0193a1b2-0001-7000-8000-000000000001";
+
+  /** Two accounts that the same caller owns; only the first holds an invoice. */
+  function twoAccounts() {
+    const api = createFakeApi();
+    addBillingAccounts(api, 1);
+    api.accounts.get(SECOND_ID)!.invoices = [];
+    return { api, credit: createClient(CreditService, api.transport) };
+  }
+
+  test("GetInvoiceUrl returns the synthetic URL for the account that holds the transaction", async () => {
+    const { credit } = twoAccounts();
+    const response = await credit.getInvoiceUrl({
+      billingAccountId: ACCOUNT_ID,
+      paddleTransactionId: "txn_top1",
+    });
+    expect(response.invoiceUrl).toBe(
+      "https://sandbox-invoice.paddle.test/txn_top1.pdf",
+    );
+  });
+
+  test("GetInvoiceUrl rejects a transaction that another account holds even when the caller owns both", async () => {
+    const { api, credit } = twoAccounts();
+    const caller = api.accounts
+      .get(SECOND_ID)!
+      .members.find((member) => member.userId === api.userId);
+    expect(caller?.role).toBe(BillingAccountRole.OWNER);
+    const error = await rejection(
+      credit.getInvoiceUrl({
+        billingAccountId: SECOND_ID,
+        paddleTransactionId: "txn_top1",
+      }),
+    );
+    expect(error.code).toBe(Code.NotFound);
+  });
+
+  test("GetInvoiceUrl rejects an unknown transaction before it waits on the response gate", async () => {
+    const { api, credit } = twoAccounts();
+    // A gate that never settles would hang the call if the lookup ran after it.
+    api.gates.set("GetInvoiceUrl", new Promise(() => {}));
+    const error = await rejection(
+      credit.getInvoiceUrl({
+        billingAccountId: ACCOUNT_ID,
+        paddleTransactionId: "txn_missing",
+      }),
+    );
+    expect(error.code).toBe(Code.NotFound);
+  });
+
+  test("GetInvoiceUrl keeps the role check ahead of the lookup", async () => {
+    const { api, credit } = twoAccounts();
+    api.userId = VIEWER;
+    const error = await rejection(
+      credit.getInvoiceUrl({
+        billingAccountId: ACCOUNT_ID,
+        paddleTransactionId: "txn_top1",
+      }),
+    );
+    expect(error.code).toBe(Code.PermissionDenied);
   });
 });

@@ -903,7 +903,19 @@ export function createFakeApi({
       },
       async getInvoiceUrl(req) {
         record("GetInvoiceUrl", req);
-        load(req.billingAccountId, PAYMENT_ROLES);
+        const { account } = load(req.billingAccountId, PAYMENT_ROLES);
+        // Like the production lookup, answer not_found for a transaction
+        // that the requested account does not hold, even when the caller
+        // also manages the account that holds it. Check before the gate so
+        // that a wrong pair never waits for delivery.
+        if (
+          !account.invoices.some(
+            (invoice) =>
+              invoice.paddleTransactionId === req.paddleTransactionId,
+          )
+        ) {
+          throw new ConnectError("invoice not found", Code.NotFound);
+        }
         // Hold the authorized response so access can change before delivery.
         await api.gates.get("GetInvoiceUrl");
         return {
