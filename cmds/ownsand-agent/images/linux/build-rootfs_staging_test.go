@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-const stubApplets = "STUB_APPLETS=sh\nls\nbusybox\ninit"
+const stubApplets = "STUB_APPLETS=sh\nls\nfsfreeze\nbusybox\ninit"
 
 // runSized runs the script with an explicit image size argument.
 func (b *rootfsBuild) runSized(size string) (string, error) {

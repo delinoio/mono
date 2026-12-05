@@ -152,6 +152,7 @@ func TestFailedAppletListingFailsTheBuildAndKeepsTheOutput(t *testing.T) {
 		{"list exits non-zero", []string{"STUB_APPLETS=sh\nls", "STUB_LIST_STATUS=42"}, "busybox --list failed"},
 		{"list prints nothing", []string{"STUB_LIST_STATUS=0"}, "printed no applets"},
 		{"list has no sh", []string{"STUB_APPLETS=ls\ncat"}, "does not provide the sh applet"},
+		{"list has no fsfreeze", []string{"STUB_APPLETS=sh\nls"}, "does not provide the fsfreeze applet"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -193,7 +194,7 @@ func TestWorkingAppletListingBuildsTheImage(t *testing.T) {
 		}
 	}
 	b := newRootfsBuild(t)
-	out, err := b.run("STUB_APPLETS=sh\nls\nbusybox\ninit")
+	out, err := b.run("STUB_APPLETS=sh\nls\nfsfreeze\nbusybox\ninit")
 	if err != nil {
 		t.Fatalf("the build failed: %v\n%s", err, out)
 	}
@@ -213,7 +214,7 @@ func TestBusyboxLinkageCheck(t *testing.T) {
 			t.Skip("mkfs.ext4 is not available")
 		}
 	}
-	const applets = "STUB_APPLETS=sh\nls\nbusybox\ninit"
+	const applets = "STUB_APPLETS=sh\nls\nfsfreeze\nbusybox\ninit"
 	const dynamic = "dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2"
 	cases := []struct {
 		name          string

@@ -138,6 +138,13 @@ if [ ! -L "$rootfs/bin/sh" ]; then
   echo "busybox does not provide the sh applet: $busybox" >&2
   exit 1
 fi
+# The agent freezes the root file system with fsfreeze before it pauses a
+# sandbox for a disk-only snapshot, so an image without the applet could not
+# publish such a snapshot.
+if [ ! -L "$rootfs/bin/fsfreeze" ]; then
+  echo "busybox does not provide the fsfreeze applet: $busybox" >&2
+  exit 1
+fi
 printf 'root:x:0:0:root:/root:/bin/sh\n' > "$rootfs/etc/passwd"
 printf 'root:x:0:\n' > "$rootfs/etc/group"
 printf 'sandbox\n' > "$rootfs/etc/hostname"
