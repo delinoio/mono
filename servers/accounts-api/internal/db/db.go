@@ -289,6 +289,17 @@ func (d *DB) InTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
 	return pgx.BeginTxFunc(ctx, d.Pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, fn)
 }
 
+// InReadSnapshot runs fn in a read-only Repeatable Read transaction, so every
+// statement of fn reads one snapshot of the database. Use it when a read RPC
+// must pair rows from separate statements, for example the account access
+// check and the balance, so that a commit between the statements cannot
+// produce a mix of the state before and after it. The transaction takes no
+// row locks and fn cannot write. It ends with a commit when fn returns nil
+// and with a rollback otherwise.
+func (d *DB) InReadSnapshot(ctx context.Context, fn func(tx pgx.Tx) error) error {
+	return pgx.BeginTxFunc(ctx, d.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, fn)
+}
+
 // Migrations returns the embedded migration files, rooted at the migrations
 // directory.
 func Migrations() fs.FS {
