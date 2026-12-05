@@ -8,22 +8,30 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/sandboxes"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
 // checkUndersizedDiskRejection returns nil only when a create failed as the
-// typed FAILED_PRECONDITION command error and left a FAILED record with the
-// CREATE_FAILED end reason. A different create failure (for example an
-// INTERNAL one) is not the rejection of an undersized disk.
-func checkUndersizedDiskRejection(entry *ownsandv1.SandboxStateEntry, err error) error {
+// typed FAILED_PRECONDITION command error with the disk-size reason and left a
+// FAILED record with the CREATE_FAILED end reason. The sandbox manager reports
+// the same code for any unsupported-runtime failure, so the code alone does
+// not identify the disk-size rejection: the message must be the disk-size
+// message for requestedGiB. requiredGiB is the minimum the message must name;
+// 0 means the minimum is not known and any whole-GiB minimum is accepted.
+func checkUndersizedDiskRejection(entry *ownsandv1.SandboxStateEntry, err error, requestedGiB, requiredGiB int64) error {
 	var commandErr *sandboxes.CommandError
 	if !errors.As(err, &commandErr) {
 		return fmt.Errorf("create error %v is not a command error", err)
 	}
 	if commandErr.Code != ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION {
 		return fmt.Errorf("create failed with %v, want %v: %w", commandErr.Code, ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, err)
+	}
+	if !diskSizeMessage(requestedGiB, requiredGiB).MatchString(commandErr.Message) {
+		return fmt.Errorf("create failed with message %q, want the disk-size rejection for a requested %d GiB (minimum %d GiB, 0 means unknown): %w",
+			commandErr.Message, requestedGiB, requiredGiB, err)
 	}
 	if entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_FAILED ||
 		entry.GetEndReason() != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED {
@@ -32,6 +40,17 @@ func checkUndersizedDiskRejection(entry *ownsandv1.SandboxStateEntry, err error)
 			ownsandv1.SandboxState_SANDBOX_STATE_FAILED, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED)
 	}
 	return nil
+}
+
+// diskSizeMessage matches the whole message that the sandbox manager reports
+// for a *vmruntime.DiskSizeError ("the sandbox disk needs at least %d GiB, not
+// the requested %d GiB"). A zero requiredGiB matches any whole-GiB minimum.
+func diskSizeMessage(requestedGiB, requiredGiB int64) *regexp.Regexp {
+	required := `\d+`
+	if requiredGiB > 0 {
+		required = fmt.Sprintf("%d", requiredGiB)
+	}
+	return regexp.MustCompile(fmt.Sprintf(`^the sandbox disk needs at least %s GiB, not the requested %d GiB$`, required, requestedGiB))
 }
 
 // checkVMDirAbsent returns nil only when the stat of the VM directory of

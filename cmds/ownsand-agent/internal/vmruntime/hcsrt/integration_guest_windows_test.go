@@ -161,7 +161,7 @@ func TestHyperVWindowsIntegration(t *testing.T) {
 	small := windowsCommand(id, "", vcpus, mem, ownsandv1.NetworkMode_NETWORK_MODE_NONE)
 	small.Resources.DiskGib = 1
 	sb, err := m.Create(context.Background(), small)
-	if err := checkUndersizedDiskRejection(sb, err); err != nil {
+	if err := checkUndersizedDiskRejection(sb, err, small.Resources.DiskGib, 0); err != nil {
 		t.Fatalf("a create below the image disk size: entry %v: %v", sb, err)
 	}
 	// The directory of the failed sandbox itself must be gone; a count alone
