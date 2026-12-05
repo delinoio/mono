@@ -228,11 +228,15 @@ func TestZeroCreditSubscriptionInvoices(t *testing.T) {
 	env.Paddle.Fail("GET "+path, &paddletest.Failure{Status: http.StatusServiceUnavailable, Code: "unavailable"})
 	_, err = lookup(f.Admin.ID, f.AccountID)
 	wantCode(t, err, connect.CodeUnavailable)
+	// A request timeout is transient, so it is unavailable and not a missing invoice.
+	env.Paddle.Fail("GET "+path, &paddletest.Failure{Status: http.StatusRequestTimeout, Code: "request_timeout"})
+	_, err = lookup(f.Owner.ID, f.AccountID)
+	wantCode(t, err, connect.CodeUnavailable)
 	requests := env.Paddle.Requests()[before:]
-	if len(requests) != 4 || slices.ContainsFunc(requests, func(r paddletest.Request) bool {
+	if len(requests) != 5 || slices.ContainsFunc(requests, func(r paddletest.Request) bool {
 		return r.Method != http.MethodGet || r.Path != path
 	}) {
-		t.Fatal("expected four requests to the Paddle invoice endpoint")
+		t.Fatal("expected five requests to the Paddle invoice endpoint")
 	}
 
 	// A transaction that is not yet completed has no invoice.

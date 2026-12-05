@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -923,6 +924,14 @@ func (s *Service) InvoiceURL(ctx context.Context, q db.Querier, accountID, trans
 			slog.String("paddle_transaction_id", transactionID),
 			slog.String("paddle_error_code", paddle.ErrorCode(err)),
 			slog.Any("error", err))
+		// A request timeout (408) is a transient provider condition, not a
+		// statement that the invoice does not exist. paddle.Classify keeps
+		// treating it as a rejection because write recovery depends on that,
+		// so only this read maps it to unavailable.
+		var apiErr *paddle.APIError
+		if errors.As(err, &apiErr) && apiErr.Status == http.StatusRequestTimeout {
+			return "", unavailable("the payment provider is unavailable; try again later")
+		}
 		switch paddle.Classify(err) {
 		case paddle.OutcomeRejected, paddle.OutcomeNotFound:
 			return "", failedPrecondition("the transaction has no invoice yet")
