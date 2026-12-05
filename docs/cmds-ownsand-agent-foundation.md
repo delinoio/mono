@@ -208,7 +208,7 @@ The agent stores the idle and maximum deadlines of each sandbox in its state dir
 
 The agent checks the maximum deadline before it starts the runtime and each time it tries to publish `RUNNING`. At or after the deadline, a create ends as `DELETED` with `MAX_TTL_EXPIRED`. If startup has already begun, the agent uses the TTL teardown path and retries failed cleanup on a later tick. A slow save can cross the maximum deadline after the agent saved the `RUNNING` record and before it published it. The agent never publishes that record. If the first `DELETING` commit then fails, the agent saves the published `CREATING` record again at its published revision. The saved record, the state report and the create reply then agree, and a retry on a later tick or after an agent restart keeps `MAX_TTL_EXPIRED` and never uses the unpublished revision or idle deadline.
 
-After the runtime confirms a pause or resume, the agent checks that the sandbox still owns a live record before it saves the new state. If a TTL has expired or teardown has already claimed the sandbox, the command returns `ABORTED` without a new pause or resume revision.
+After the runtime confirms a pause or resume, the agent checks that the sandbox still owns a live record before it saves the new state. If a TTL has expired or teardown has already claimed the sandbox, the command returns `ABORTED` without a new pause or resume revision. The agent checks the deadlines again after it saved the new record. If the maximum TTL passed during the save, the command returns `ABORTED` with the same message and sends no `PAUSED` or `RUNNING` update. The next tick ends the sandbox with `MAX_TTL_EXPIRED`, and its `DELETING` record replaces the saved record.
 
 ### Images
 
