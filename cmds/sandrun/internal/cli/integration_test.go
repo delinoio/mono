@@ -91,6 +91,51 @@ func TestIntegrationCreateVendorSettingsFlags(t *testing.T) {
 	}
 }
 
+func TestIntegrationUpdateCredentialsFileFlag(t *testing.T) {
+	vendor := sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX
+	const secret = "synthetic-environment-key"
+	path := filepath.Join(t.TempDir(), "credentials.json")
+	if err := os.WriteFile(path, []byte(`{"environment_key":"`+secret+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	read := &sandrunv1.GetAgentIntegrationRequest{OrganizationId: integrationTestOrg, AgentIntegrationId: integrationTestID}
+	for _, tc := range []struct {
+		name    string
+		flags   []string
+		wantErr string
+		// want is the update request after the read, or nil when the command sends only the read.
+		want *sandrunv1.UpdateAgentIntegrationRequest
+		// noRPC marks a usage error that the CLI reports before any RPC.
+		noRPC bool
+	}{
+		{name: "empty value with name", flags: []string{"--credentials-file=", "--name", "x"}, wantErr: "--credentials-file requires a nonempty path", noRPC: true},
+		{name: "empty value alone", flags: []string{"--credentials-file="}, wantErr: "--credentials-file requires a nonempty path", noRPC: true},
+		{name: "empty separate value", flags: []string{"--credentials-file", ""}, wantErr: "--credentials-file requires a nonempty path", noRPC: true},
+		{name: "empty value with stdin", flags: []string{"--credentials-file=", "--credentials-stdin"}, wantErr: "--credentials-file requires a nonempty path", noRPC: true},
+		{name: "omitted", flags: []string{"--name", "x"}, want: &sandrunv1.UpdateAgentIntegrationRequest{
+			Name: "x", UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"name"}},
+		}},
+		{name: "nonempty with stdin", flags: []string{"--credentials-file", path, "--credentials-stdin"}, wantErr: "pass only one of --credentials-file and --credentials-stdin", noRPC: true},
+		{name: "nonempty", flags: []string{"--credentials-file", path}, want: &sandrunv1.UpdateAgentIntegrationRequest{
+			UpdateMask:  &fieldmaskpb.FieldMask{Paths: []string{"credentials"}},
+			Credentials: &sandrunv1.UpdateAgentIntegrationRequest_OpenaiCodexCredentials{OpenaiCodexCredentials: &sandrunv1.OpenAiCodexCredentials{EnvironmentKey: secret}},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newIntegrationFixture(t, vendor)
+			args := append([]string{"integration", "update", integrationTestID}, tc.flags...)
+			r := f.run(t, args, unreadIntegrationCredentials{t})
+			checkIntegrationResult(t, r, tc.wantErr)
+			if tc.noRPC {
+				f.checkRequests(t)
+				return
+			}
+			tc.want.OrganizationId, tc.want.AgentIntegrationId = integrationTestOrg, integrationTestID
+			f.checkRequests(t, read, tc.want)
+		})
+	}
+}
+
 func TestIntegrationCredentialInputSize(t *testing.T) {
 	const limit = 1 << 20
 	const secret = "synthetic-environment-key"
