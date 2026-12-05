@@ -12,3 +12,11 @@ import "os"
 func mkdirPrivateAll(dir string) error {
 	return os.MkdirAll(dir, 0o700)
 }
+
+// repairPrivateDir does nothing: Windows has no umask, and directory access
+// comes from inherited ACLs.
+func repairPrivateDir(string) error { return nil }
+
+// repairPrivateFile does nothing: Windows has no umask, and (*os.File).Chmod
+// there only toggles the read-only attribute.
+func repairPrivateFile(*os.File) error { return nil }

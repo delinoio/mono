@@ -3,8 +3,10 @@
 package guest
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -101,4 +103,89 @@ func TestReadMarkersArePrunedAtStartAfterRetention(t *testing.T) {
 		cfg.Now = func() time.Time { return time.Now().Add(OperationRetention + time.Minute) }
 	})
 	requireReadPayload(t, second, req, "version-b")
+}
+
+// A marker lookup that fails for a reason other than absence leaves the
+// marker state unknown. The read fails with the mapped file system error and
+// serves no bytes of a newer file version, and neither a snapshot nor a marker
+// change comes out of it. A retry after the fault clears sees the retained
+// marker and aborts.
+func TestReadMarkerLookupErrorFailsInsteadOfSnapshotting(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		err  error
+		want ownsandv1.ErrorCode
+	}{
+		{"io error", syscall.EIO, ownsandv1.ErrorCode_ERROR_CODE_INTERNAL},
+		{"permission denied", fmt.Errorf("stat marker: %w", syscall.EACCES), ownsandv1.ErrorCode_ERROR_CODE_PERMISSION_DENIED},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			src := filepath.Join(t.TempDir(), "data")
+			const versionA, versionB = "AAAAAAAAAA", "BBBBBBBBBB"
+			if err := os.WriteFile(src, []byte(versionA), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			first := newHarness(t, func(cfg *Config) { cfg.StateDir = dir })
+			req := readReq(t, src)
+			requireReadPayload(t, first, req, versionA)
+			first.waitReadCallsEnded(req.GetReadId())
+			if err := first.srv.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(src, []byte(versionB), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			second := newHarness(t, func(cfg *Config) { cfg.StateDir = dir })
+			marker := second.srv.reads.readIDMarker(req.GetReadId())
+			before, err := os.Stat(marker)
+			if err != nil {
+				t.Fatalf("marker before the restart read: %v", err)
+			}
+			second.srv.reads.statMarker = func(string) error { return tc.err }
+			resume := &ownsandv1.ReadFileRequest{
+				SandboxId: req.GetSandboxId(), ReadId: req.GetReadId(), Path: src,
+				BindingSalt: req.GetBindingSalt(), Offset: 4,
+			}
+			data, _, got := second.readAll(resume)
+			if got.GetCode() != tc.want || len(data) != 0 {
+				t.Fatalf("resume during a lookup fault: data %q, error %v, want %v and no bytes", data, got, tc.want)
+			}
+			second.waitReadCallsEnded(req.GetReadId())
+			if files := filesUnder(t, second.srv.reads.dir); len(files) != 0 {
+				t.Fatalf("snapshot files after a failed lookup: %v", files)
+			}
+			after, err := os.Stat(marker)
+			if err != nil || !after.ModTime().Equal(before.ModTime()) {
+				t.Fatalf("marker after a failed lookup: %v, mtime %v, want %v", err, after, before.ModTime())
+			}
+
+			// The fault clears: the retained marker aborts the retry, still with
+			// no replacement bytes.
+			second.srv.reads.statMarker = nil
+			data, _, got = second.readAll(resume)
+			if got.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_ABORTED || len(data) != 0 {
+				t.Fatalf("resume after the fault cleared: data %q, error %v, want aborted", data, got)
+			}
+		})
+	}
+}
+
+// A lookup that reports absence, wrapped or not, is the control: the read
+// snapshots the current file.
+func TestReadMarkerLookupAbsenceSnapshots(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, nil)
+	src := filepath.Join(t.TempDir(), "data")
+	if err := os.WriteFile(src, []byte("version-a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.srv.reads.statMarker = func(path string) error {
+		return &os.PathError{Op: "stat", Path: path, Err: syscall.ENOENT}
+	}
+	requireReadPayload(t, h, readReq(t, src), "version-a")
 }

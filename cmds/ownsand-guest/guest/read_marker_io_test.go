@@ -347,3 +347,93 @@ func TestReadMarkerWithoutEntryAbortsAndKeepsMarker(t *testing.T) {
 	}
 	second.reads.end("lost", e3)
 }
+
+// A marker whose publication fails after the file exists is removed, so the
+// failed preparation serves nothing and leaves nothing behind. A retry of the
+// same read_id then snapshots, and the marker that the retry publishes still
+// makes a restarted helper abort the read_id.
+func TestReadMarkerPublicationFailureRemovesTheNewMarker(t *testing.T) {
+	t.Parallel()
+	errInjected := errors.New("injected marker failure")
+	cases := []struct {
+		name   string
+		inject func(m *readManager)
+	}{
+		{"close", func(m *readManager) {
+			m.closeMarker = func(f *os.File) error {
+				_ = f.Close()
+				return errInjected
+			}
+		}},
+		{"chtimes", func(m *readManager) {
+			m.chtimesMarker = func(string, time.Time, time.Time) error { return errInjected }
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			src := writeMarkerSource(t)
+			first := newCloseTestServer(t, dir)
+			tc.inject(first.reads)
+			e, err := first.reads.begin("publish-fails", src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitClosed(t, e.ready)
+			var op *opError
+			if !errors.As(e.err, &op) || op.code != ownsandv1.ErrorCode_ERROR_CODE_INTERNAL {
+				t.Fatalf("failed publication: %v, want an internal error", e.err)
+			}
+			first.reads.end("publish-fails", e)
+			if _, err := os.Stat(first.reads.readIDMarker("publish-fails")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("marker of the failed preparation: %v, want it removed", err)
+			}
+
+			// The hooks clear, and the retry snapshots instead of aborting.
+			first.reads.closeMarker, first.reads.chtimesMarker = nil, nil
+			e2, err := first.reads.begin("publish-fails", src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitClosed(t, e2.ready)
+			if e2.err != nil {
+				t.Fatalf("retry after a failed publication: %v", e2.err)
+			}
+			first.reads.end("publish-fails", e2)
+			if err := first.Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			// Control: the marker that was published completely survives a restart.
+			second := newCloseTestServer(t, dir)
+			e3, err := second.reads.begin("publish-fails", src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitClosed(t, e3.ready)
+			if !errors.As(e3.err, &op) || op.code != ownsandv1.ErrorCode_ERROR_CODE_ABORTED {
+				t.Fatalf("resume after restart: %v, want aborted", e3.err)
+			}
+			second.reads.end("publish-fails", e3)
+		})
+	}
+}
+
+// A marker that predates the failing call is not the call's to remove.
+func TestReadMarkerPublicationFailureKeepsAnExistingMarker(t *testing.T) {
+	t.Parallel()
+	m := newPreparationTestReadManager(t, time.Now)
+	errInjected := errors.New("injected marker failure")
+	m.chtimesMarker = func(string, time.Time, time.Time) error { return errInjected }
+	path := m.readIDMarker("predates")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.writeReadIDMarker("predates", time.Now(), true, false); !errors.Is(err, errInjected) {
+		t.Fatalf("writeReadIDMarker: %v, want the injected error", err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("pre-existing marker after the failed call: %v", err)
+	}
+}
