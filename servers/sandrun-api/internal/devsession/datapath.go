@@ -17,6 +17,7 @@ import (
 
 	"github.com/delinoio/mono/go/ownsand"
 	"github.com/delinoio/mono/go/uuidv7"
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
@@ -429,7 +430,33 @@ func fileTransferError(err error) error {
 		ce.Message() == "request does not match the recorded operation" {
 		return api.ErrPrecondition("Restart the file transfer from the beginning with a new operation ID.")
 	}
+	if guestPermissionDenied(err) {
+		return api.ErrPermission("the guest denied access to the file or directory; check its permissions")
+	}
 	return ownsandError(err)
+}
+
+// guestPermissionDenied reports whether err is a file system permission
+// denial that the guest helper reported in an ErrorDetail. The control plane
+// rejects the OwnSand API key of the organization with the same Connect code
+// but without an ErrorDetail, so only the detail tells the two apart.
+// ownsandError keeps the key rejection mapping for every other
+// permission_denied error. The returned message never names the path.
+func guestPermissionDenied(err error) bool {
+	var ce *connect.Error
+	if !errors.As(err, &ce) || ce.Code() != connect.CodePermissionDenied {
+		return false
+	}
+	for _, d := range ce.Details() {
+		v, derr := d.Value()
+		if derr != nil {
+			continue
+		}
+		if ed, ok := v.(*ownsandv1.ErrorDetail); ok && ed.GetCode() == ownsandv1.ErrorCode_ERROR_CODE_PERMISSION_DENIED {
+			return true
+		}
+	}
+	return false
 }
 
 // writes keeps the OwnSand FileWrite of each write_id on this instance
