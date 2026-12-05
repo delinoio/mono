@@ -1438,6 +1438,9 @@ func TestManualTopUp(t *testing.T) {
 		next.Msg.GetInvoices()[0].GetKind() != accountsv1.LedgerEntryKind_LEDGER_ENTRY_KIND_SUBSCRIPTION_CREDIT || next.Msg.GetNextPageToken() != "" {
 		t.Fatalf("second page = %v, %v", next, err)
 	}
+	// The fake Paddle API gives an invoice link only for a stored, completed
+	// transaction with a total.
+	env.Paddle.SetTransaction(paddletest.InvoiceableTransaction(txnID))
 	link, err := owner.GetInvoiceUrl(ctx(), connect.NewRequest(&accountsv1.GetInvoiceUrlRequest{BillingAccountId: f.AccountID, PaddleTransactionId: txnID}))
 	if err != nil || !strings.Contains(link.Msg.GetInvoiceUrl(), txnID) {
 		t.Fatalf("GetInvoiceUrl = %v, %v", link, err)

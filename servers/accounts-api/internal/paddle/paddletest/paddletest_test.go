@@ -55,6 +55,7 @@ func TestOverlappingRules(t *testing.T) {
 
 			t.Run("Respond", func(t *testing.T) {
 				fake := New(t)
+				fake.SetTransaction(InvoiceableTransaction("txn_demo"))
 				responses := map[string]rawResponse{
 					broadKey:  {status: http.StatusOK, body: `{"rule":"broad"}`},
 					narrowKey: {status: http.StatusAccepted, body: `{"rule":"specific"}`},
@@ -80,6 +81,72 @@ func TestOverlappingRules(t *testing.T) {
 		})
 	}
 }
+
+// TestInvoiceEligibility checks that the invoice route answers like Paddle:
+// only a stored transaction with an eligible status and a nonzero total gets
+// a link, and an explicit rule still wins over the eligibility check.
+func TestInvoiceEligibility(t *testing.T) {
+	const id = "txn_demo"
+	const path = "/transactions/" + id + "/invoice"
+	const notFound = "{\"error\":{\"code\":\"not_found\",\"type\":\"request_error\"}}\n"
+	const link = "{\"data\":{\"url\":\"https://paddle.example.test/invoices/txn_demo.pdf?token=secret\"}}\n"
+	transaction := func(mode, status, total string) paddle.Transaction {
+		txn := InvoiceableTransaction(id)
+		txn.CollectionMode, txn.Status, txn.Details.Totals.Total = mode, status, total
+		return txn
+	}
+	for _, tc := range []struct {
+		name string
+		txn  *paddle.Transaction
+		want bool
+	}{
+		{name: "missing ID"},
+		{name: "automatic completed", txn: ptr(transaction("automatic", "completed", "1000")), want: true},
+		{name: "default mode completed", txn: ptr(transaction("", "completed", "1000")), want: true},
+		{name: "manual billed", txn: ptr(transaction("manual", "billed", "1000")), want: true},
+		{name: "manual completed", txn: ptr(transaction("manual", "completed", "1000")), want: true},
+		{name: "automatic draft", txn: ptr(transaction("automatic", "draft", "1000"))},
+		{name: "automatic ready", txn: ptr(transaction("automatic", "ready", "1000"))},
+		{name: "automatic billed", txn: ptr(transaction("automatic", "billed", "1000"))},
+		{name: "automatic canceled", txn: ptr(transaction("automatic", "canceled", "1000"))},
+		{name: "manual draft", txn: ptr(transaction("manual", "draft", "1000"))},
+		{name: "manual canceled", txn: ptr(transaction("manual", "canceled", "1000"))},
+		{name: "unknown mode", txn: ptr(transaction("other", "completed", "1000"))},
+		{name: "zero total", txn: ptr(transaction("automatic", "completed", "0"))},
+		{name: "missing total", txn: ptr(transaction("automatic", "completed", ""))},
+		{name: "unparsable total", txn: ptr(transaction("automatic", "completed", "free"))},
+		{name: "negative total", txn: ptr(transaction("automatic", "completed", "-5"))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := New(t)
+			if tc.txn != nil {
+				fake.SetTransaction(*tc.txn)
+			}
+			if tc.want {
+				assertRuleResponse(t, fake, http.MethodGet, path, "", http.StatusOK, link)
+			} else {
+				assertRuleResponse(t, fake, http.MethodGet, path, "", http.StatusNotFound, notFound)
+			}
+			// Explicit rules keep precedence over the eligibility check.
+			fake.Respond("GET "+path, http.StatusAccepted, `{"rule":"response"}`)
+			assertRuleResponse(t, fake, http.MethodGet, path, "", http.StatusAccepted, `{"rule":"response"}`)
+			fake.Respond("GET "+path, 0, "")
+			fake.Fail("GET "+path, &Failure{Status: http.StatusServiceUnavailable, Code: "explicit_failure"})
+			assertRuleResponse(t, fake, http.MethodGet, path, "", http.StatusServiceUnavailable, failureBody("explicit_failure"))
+		})
+	}
+
+	t.Run("status change", func(t *testing.T) {
+		fake := New(t)
+		txn := transaction("automatic", "draft", "1000")
+		fake.SetTransaction(txn)
+		assertRuleResponse(t, fake, http.MethodGet, path, "", http.StatusNotFound, notFound)
+		fake.SetTransactionStatus(id, paddle.TransactionStatusCompleted)
+		assertRuleResponse(t, fake, http.MethodGet, path, "", http.StatusOK, link)
+	})
+}
+
+func ptr[T any](v T) *T { return &v }
 
 func TestRulePrecedenceAndRecording(t *testing.T) {
 	const path = "/subscriptions/sub_demo/charge"
