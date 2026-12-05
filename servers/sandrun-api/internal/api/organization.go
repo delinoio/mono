@@ -356,11 +356,20 @@ func (s *Service) revokeAPIKeysTx(ctx context.Context, tx pgx.Tx, orgID, userID 
 
 func (h OrganizationHandler) TransferOwnership(ctx context.Context, req *connect.Request[sandrunv1.TransferOwnershipRequest]) (*connect.Response[sandrunv1.TransferOwnershipResponse], error) {
 	target := req.Msg.GetUserId()
+	// The audit event ID identifies this attempt after an uncertain COMMIT:
+	// roles alone cannot, because another transfer can produce or change them.
+	auditID := NewID()
+	// orgID is the canonical organization ID that the transaction locked.
+	var orgID string
+	// bodyDone is true once every statement of the transaction succeeded, so
+	// an error afterwards comes from COMMIT.
+	bodyDone := false
 	err := h.DB.InTx(ctx, func(tx pgx.Tx) error {
 		c, err := h.authorizeOwnerLocked(ctx, tx, req.Msg.GetOrganizationId())
 		if err != nil {
 			return err
 		}
+		orgID = c.OrganizationID
 		var deleting bool
 		if err := tx.QueryRow(ctx, "SELECT deletion_attempt_id IS NOT NULL FROM organizations WHERE organization_id = $1", c.OrganizationID).Scan(&deleting); err != nil {
 			return err
@@ -386,12 +395,33 @@ func (h OrganizationHandler) TransferOwnership(ctx context.Context, req *connect
 		if _, err := tx.Exec(ctx, "UPDATE memberships SET role = $3 WHERE organization_id = $1 AND user_id = $2", c.OrganizationID, target, int16(sandrunv1.Role_ROLE_OWNER)); err != nil {
 			return err
 		}
-		return h.WriteAudit(ctx, tx, AuditEvent{
-			OrganizationID: c.OrganizationID, Action: sandrunv1.AuditAction_AUDIT_ACTION_OWNERSHIP_TRANSFERRED, Actor: c.Principal,
+		if err := h.WriteAudit(ctx, tx, AuditEvent{
+			ID: auditID, OrganizationID: c.OrganizationID, Action: sandrunv1.AuditAction_AUDIT_ACTION_OWNERSHIP_TRANSFERRED, Actor: c.Principal,
 			TargetKind: sandrunv1.AuditTargetKind_AUDIT_TARGET_KIND_MEMBERSHIP, TargetID: membershipID, SubjectUserID: target,
-		})
+		}); err != nil {
+			return err
+		}
+		bodyDone = true
+		return nil
 	})
 	if err != nil {
+		// COMMIT can fail after PostgreSQL committed, for example when the
+		// connection drops before the reply. The caller is now an admin, so a
+		// retry would fail with permission_denied. Confirm this attempt by its
+		// own audit event. Any other outcome keeps the original error.
+		if bodyDone && !db.CommitRejected(err) {
+			committed, lookupErr := h.ConfirmAuditEvent(ctx, auditID, orgID, sandrunv1.AuditAction_AUDIT_ACTION_OWNERSHIP_TRANSFERRED)
+			attrs := []any{slog.String("organization_id", orgID), slog.String("audit_event_id", auditID), slog.Any("commit_error", err)}
+			switch {
+			case lookupErr != nil:
+				h.Logger.ErrorContext(ctx, "ownership_transfer_commit_lookup_failed", append(attrs, slog.Any("error", lookupErr))...)
+			case committed:
+				h.Logger.WarnContext(ctx, "ownership_transfer_commit_recovered", attrs...)
+				return connect.NewResponse(&sandrunv1.TransferOwnershipResponse{}), nil
+			default:
+				h.Logger.WarnContext(ctx, "ownership_transfer_commit_not_found", attrs...)
+			}
+		}
 		return nil, h.Internal(ctx, "transfer ownership", err)
 	}
 	return connect.NewResponse(&sandrunv1.TransferOwnershipResponse{}), nil
