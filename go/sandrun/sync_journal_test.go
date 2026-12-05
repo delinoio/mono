@@ -156,6 +156,14 @@ func TestSyncPendingCaseAliasOfTrackedFile(t *testing.T) {
 		{"Linux", sandrunv1.GuestOs_GUEST_OS_LINUX, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			// The fake guest is the host file system. A Linux guest keeps the two
+			// spellings apart only when the host does too: on a case-insensitive
+			// host (macOS, Windows) the retry's removal of the alias spelling
+			// would remove the tracked file itself. TestStalePendingCaseAliases
+			// covers the Linux planning decision on every host.
+			if tc.wantDelete && !caseSensitiveDir(t, t.TempDir()) {
+				t.Skip("the local file system ignores case; the fake Linux guest cannot keep the spellings apart")
+			}
 			c, srv, org := newTestClient(t, "")
 			ds := newSession(t, c, srv, org, tc.osys)
 			ws := ds.GetWorkspacePath()
