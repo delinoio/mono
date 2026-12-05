@@ -361,7 +361,9 @@ func TestVsockHandshakeRefused(t *testing.T) {
 // TestVsockHandshakeClearsDeadline covers the Dial branch that installs its
 // own socket deadline (a ctx without a deadline) and checks that Dial clears
 // that deadline once the handshake succeeds. The test never sets a deadline on
-// the returned connection, so a leftover deadline makes the write time out.
+// the returned connection, so a leftover deadline makes the write or the read
+// time out. Dial installs one deadline for both directions, so the test checks
+// each direction: a regression that clears only one of them still fails.
 func TestVsockHandshakeClearsDeadline(t *testing.T) {
 	old := vsockHandshakeTimeout
 	vsockHandshakeTimeout = 100 * time.Millisecond
@@ -379,6 +381,12 @@ func TestVsockHandshakeClearsDeadline(t *testing.T) {
 	time.Sleep(3 * vsockHandshakeTimeout)
 	if _, err := c.Write([]byte("x")); err != nil {
 		t.Fatalf("write after the handshake timeout: %v", err)
+	}
+	// The peer closes its end after it reads the byte, so the read ends with
+	// io.EOF unless a leftover read deadline has expired (an i/o timeout). The
+	// peer's own five-second read deadline bounds the wait.
+	if _, err := c.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Fatalf("read after the handshake timeout: %v, want io.EOF", err)
 	}
 }
 
