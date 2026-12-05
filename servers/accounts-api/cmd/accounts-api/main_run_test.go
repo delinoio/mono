@@ -8,14 +8,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -29,6 +32,7 @@ import (
 	"github.com/delinoio/mono/servers/accounts-api/internal/db"
 	"github.com/delinoio/mono/servers/accounts-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/internal/telemetry"
+	"github.com/jackc/pgx/v5/pgconn"
 	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
 	collectorpb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
 	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
@@ -71,10 +75,120 @@ func runEnv(metricsAddr string) map[string]string {
 	}
 }
 
+// Environment variables that make pgx read a connection service profile. The
+// run fixtures use a literal DATABASE_URL, so an inherited profile can only
+// break them.
+const (
+	envPGService     = "PGSERVICE"
+	envPGServiceFile = "PGSERVICEFILE"
+)
+
 func setRunEnv(t *testing.T, metricsAddr string) {
 	t.Helper()
+	// pgx merges the profile that PGSERVICE names into every connection
+	// setting. A stale name or file from the caller would make db.OpenWithDirect
+	// fail on the missing service before run binds the metrics listener.
+	t.Setenv(envPGService, "")
+	t.Setenv(envPGServiceFile, "")
 	for name, value := range runEnv(metricsAddr) {
 		t.Setenv(name, value)
+	}
+}
+
+// TestSetRunEnvIgnoresInheritedServiceProfile verifies that a caller's service
+// profile, even one that cannot be resolved, does not affect the run fixtures.
+func TestSetRunEnvIgnoresInheritedServiceProfile(t *testing.T) {
+	t.Setenv(envPGService, "missing_run_test_profile")
+	t.Setenv(envPGServiceFile, filepath.Join(t.TempDir(), "missing_pg_service.conf"))
+	if _, err := pgconn.ParseConfig(runEnv("127.0.0.1:0")["DATABASE_URL"]); err == nil {
+		t.Fatal("fixture URL parsed with a missing service profile; the check cannot detect inheritance")
+	}
+
+	setRunEnv(t, "127.0.0.1:0")
+	for _, name := range []string{envPGService, envPGServiceFile} {
+		if got := os.Getenv(name); got != "" {
+			t.Errorf("%s = %q after setRunEnv; want empty", name, got)
+		}
+	}
+	if _, err := pgconn.ParseConfig(runEnv("127.0.0.1:0")["DATABASE_URL"]); err != nil {
+		t.Errorf("parse fixture URL after setRunEnv: %v", err)
+	}
+}
+
+// writeChildDatabaseService writes a pg_service.conf under t.TempDir() that
+// describes the database url resolves to in this process, and returns the
+// DATABASE_URL and the environment for a subprocess that starts with an empty
+// PG* environment. pgx resolves url here, with the parent's PGSERVICE,
+// PGSERVICEFILE, PGPORT and so on, so a fixture URL that depends on a service
+// profile reaches the same database from the child. The generated file keeps
+// the credentials out of the child's command line and environment values.
+func writeChildDatabaseService(t *testing.T, url string) (databaseURL string, env map[string]string) {
+	t.Helper()
+	cfg, err := pgconn.ParseConfig(url)
+	if err != nil {
+		t.Fatal("parse fixture URL: invalid database configuration")
+	}
+	file := filepath.Join(t.TempDir(), "pg_service.conf")
+	content := fmt.Sprintf("[accounts_run_child]\nhost=%s\nport=%d\ndbname=%s\nuser=%s\npassword=%s\nsslmode=%s\n",
+		cfg.Host, cfg.Port, cfg.Database, cfg.User, cfg.Password, serviceSSLMode(cfg))
+	if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+		t.Fatalf("write child service file: %v", err)
+	}
+	return "postgres:///?service=accounts_run_child", map[string]string{envPGServiceFile: file}
+}
+
+// serviceSSLMode returns the sslmode that makes pgx rebuild the TLS settings
+// of a parsed connection configuration.
+func serviceSSLMode(cfg *pgconn.Config) string {
+	switch {
+	case cfg.TLSConfig == nil:
+		return "disable"
+	case slices.ContainsFunc(cfg.Fallbacks, func(f *pgconn.FallbackConfig) bool { return f.TLSConfig == nil }):
+		return "prefer"
+	case cfg.TLSConfig.InsecureSkipVerify:
+		return "require"
+	default:
+		return "verify-full"
+	}
+}
+
+// TestWriteChildDatabaseServiceResolvesParentProfile verifies that the child
+// configuration reaches the database that a profile-dependent URL selects in
+// the parent, on a port that differs from the PostgreSQL default, and that it
+// does not need the parent's profile selectors.
+func TestWriteChildDatabaseServiceResolvesParentProfile(t *testing.T) {
+	const profile = "accounts_run_parent_profile"
+	parentFile := filepath.Join(t.TempDir(), "parent_pg_service.conf")
+	parentProfile := "[" + profile + "]\nhost=127.0.0.1\nport=54329\nuser=profile_user\npassword=profile_password\ndbname=profile_database\nsslmode=disable\n"
+	if err := os.WriteFile(parentFile, []byte(parentProfile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(envPGServiceFile, parentFile)
+	t.Setenv(envPGService, "")
+	parentURL := "postgres:///?service=" + profile + "&dbname=generated_database"
+
+	want, err := pgconn.ParseConfig(parentURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want.Port != 54329 || want.Database != "generated_database" {
+		t.Fatalf("parent resolved port %d database %q; want 54329 and generated_database", want.Port, want.Database)
+	}
+
+	childURL, childEnv := writeChildDatabaseService(t, parentURL)
+	// Parse as the child does: no parent profile selectors, only childEnv.
+	t.Setenv(envPGServiceFile, childEnv[envPGServiceFile])
+	got, err := pgconn.ParseConfig(childURL)
+	if err != nil {
+		t.Fatalf("parse child URL: %v", err)
+	}
+	if got.Host != want.Host || got.Port != want.Port || got.Database != want.Database ||
+		got.User != want.User || got.Password != want.Password {
+		t.Errorf("child resolved %s@%s:%d/%s; want %s@%s:%d/%s",
+			got.User, got.Host, got.Port, got.Database, want.User, want.Host, want.Port, want.Database)
+	}
+	if got.TLSConfig != nil {
+		t.Error("child resolved a TLS configuration; want sslmode=disable like the parent")
 	}
 }
 
@@ -274,7 +388,12 @@ func TestMainExitDuringStartupMigration(t *testing.T) {
 			}
 			cmd := exec.CommandContext(ctx, executable, "-test.run=^TestMainExitDuringStartupMigration$")
 			env := runEnv("127.0.0.1:0")
-			env["DATABASE_URL"] = url
+			// The child starts with only this environment, so it cannot read the
+			// parent's service profile. Give it a profile-free configuration of
+			// the same database.
+			var childDatabaseEnv map[string]string
+			env["DATABASE_URL"], childDatabaseEnv = writeChildDatabaseService(t, url)
+			maps.Copy(env, childDatabaseEnv)
 			env["RUN_MIGRATIONS"] = "true"
 			env[config.EnvLogLevel] = "info"
 			env[childEnv] = "1"
