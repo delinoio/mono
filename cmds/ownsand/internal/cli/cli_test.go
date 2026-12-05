@@ -1396,6 +1396,17 @@ func TestSandboxCreateWaitsAndSendsFlags(t *testing.T) {
 	if got := req.GetPlacement().GetArch(); got != ownsandv1.Arch_ARCH_AMD64 {
 		t.Fatalf("placement.arch %v, want %v (placement %v)", got, ownsandv1.Arch_ARCH_AMD64, req.GetPlacement())
 	}
+	// The resource getters are nil-safe, so a dropped resources message fails
+	// here with a message instead of a panic.
+	if got := req.GetResources().GetVcpuCount(); got != 2 {
+		t.Fatalf("resources.vcpu_count %d, want 2 (resources %v)", got, req.GetResources())
+	}
+	if got := req.GetResources().GetMemoryMib(); got != 2048 {
+		t.Fatalf("resources.memory_mib %d, want 2048 (resources %v)", got, req.GetResources())
+	}
+	if got := req.GetResources().GetDiskGib(); got != 20 {
+		t.Fatalf("resources.disk_gib %d, want 20 (resources %v)", got, req.GetResources())
+	}
 	if req.GetMaxTtl().AsDuration() != 7*24*time.Hour || req.GetNetwork().GetMode().String() != "NETWORK_MODE_NONE" || req.GetLabels()["team"] != "ci" || len(req.GetIdempotencyKey()) != 36 {
 		t.Fatalf("request %v", req)
 	}
