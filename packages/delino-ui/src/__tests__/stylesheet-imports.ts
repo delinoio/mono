@@ -44,11 +44,15 @@ const cssSimpleEscape = String.raw`[^0-9a-fA-F\r\n\f]`;
 const cssEscape = String.raw`\\(?:${cssHexEscape}|${cssSimpleEscape})`;
 // An identifier may contain escapes, so `@\69mport` is the `@import` keyword.
 const cssIdentifier = String.raw`(?:[-\w\u0080-￿]|${cssEscape})+`;
+const cssUnquotedUrl = String.raw`(?:${cssEscape}|[^\s"'()\\])+`;
+// A complete unquoted url token is one token: its body may contain `[` or
+// `]`, which must not change the block depth. The function name must not
+// continue an identifier, so `foo-url(...)` is not matched.
+const cssUnquotedUrlToken = String.raw`(?<![-\w\u0080-\uFFFF\\])[uU][rR][lL]\(\s*${cssUnquotedUrl}\s*\)`;
 const cssToken = new RegExp(
-  String.raw`${cssComment}|${cssString}|@${cssIdentifier}|\\[\s\S]|\s+|.`,
+  String.raw`${cssComment}|${cssString}|${cssUnquotedUrlToken}|@${cssIdentifier}|\\[\s\S]|\s+|.`,
   "gs",
 );
-const cssUnquotedUrl = String.raw`(?:${cssEscape}|[^\s"'()\\])+`;
 // The import target is either a string or a function; the function name may
 // contain escapes, so it is decoded and checked before its body is parsed.
 const cssImportTarget = new RegExp(
