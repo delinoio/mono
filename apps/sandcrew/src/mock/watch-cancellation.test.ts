@@ -17,6 +17,7 @@ import {
 } from "@delino/sandcrew-protos/v1/common_pb";
 import {
   ListSessionsRequestSchema,
+  ResumeSessionRequestSchema,
   SessionService,
   WatchSessionRequestSchema,
   WatchSessionsRequestSchema,
@@ -896,7 +897,9 @@ test("watchSession releases a caught-up watch when its session is deleted", asyn
 });
 
 // Call a unary handler directly so the test owns its abort signal.
-function unaryContext(method: "listSessions" | "answerPermission") {
+function unaryContext(
+  method: "listSessions" | "answerPermission" | "resumeSession",
+) {
   return createHandlerContext({
     service: SessionService,
     method: SessionService.method[method],
@@ -951,6 +954,45 @@ test.each([
     }
   },
 );
+
+test("a held resume canceled before the paused chat is watched leaves it paused", async () => {
+  const fixture = createSessionFixture(0, {
+    chatActionFixture: () => "hold-resume",
+  });
+  const pausedTarget = { ...organization, sessionId: MOCK_IDS.pausedSession };
+  const context = unaryContext("resumeSession");
+  const pending = Promise.resolve(
+    fixture.service.resumeSession(
+      create(ResumeSessionRequestSchema, pausedTarget),
+      context,
+    ),
+  ).catch((error: unknown) => error);
+  // Abort while the held resume still waits for the chat to be watched.
+  context.abort();
+  expect(await pending).toMatchObject({ code: Code.Canceled });
+
+  // Watching the chat afterwards must not release a resume that was canceled.
+  const { stream, context: watchContext } = openWatch(
+    "watchSession",
+    0n,
+    fixture,
+    pausedTarget,
+  );
+  try {
+    let caughtUp = false;
+    while (!caughtUp) {
+      const next = await stream.next();
+      if (next.done) break;
+      caughtUp = next.value?.event?.case === "caughtUp";
+    }
+    expect(caughtUp).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const { session: current } = await fixture.client.getSession(pausedTarget);
+    expect(current?.state).toBe(SessionState.PAUSED);
+  } finally {
+    watchContext.abort();
+  }
+});
 
 // The snapshot-first list waits for a watcher to remove the session, not for a
 // browser event, so it needs its own cancellation coverage.

@@ -2546,7 +2546,11 @@ export function createMockTransport(
           options.chatActionFixture?.() === ChatActionFixture.HoldResume &&
           req.sessionId === MOCK_IDS.pausedSession
         ) {
-          await pausedSessionWatched;
+          await waitUnlessAborted(pausedSessionWatched, signal);
+          // A canceled resume must not start the session or change its state.
+          if (signal.aborted) {
+            throw new ConnectError("the request was canceled", Code.Canceled);
+          }
           const release = waitForActionRelease(signal);
           void resume(record, async () => {
             startTurn(record);
