@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -79,7 +80,10 @@ func TestProcessRuntimeEnvPinsGuestLogLevel(t *testing.T) { //nolint:paralleltes
 	if got, _ := lastEnvValue(env, "OWNSAND_AGENT_RUNTIME"); got != "process" {
 		t.Errorf("OWNSAND_AGENT_RUNTIME = %q, want process", got)
 	}
-	if got, _ := lastEnvValue(env, "OWNSAND_AGENT_GUEST_BINARY"); got != "/bins/ownsand-guest" {
-		t.Errorf("OWNSAND_AGENT_GUEST_BINARY = %q, want /bins/ownsand-guest", got)
+	// filepath.Join uses the path separator of the host, so build the
+	// expected path the same way instead of hard-coding "/".
+	wantGuest := filepath.Join("/bins", "ownsand-guest")
+	if got, _ := lastEnvValue(env, "OWNSAND_AGENT_GUEST_BINARY"); got != wantGuest {
+		t.Errorf("OWNSAND_AGENT_GUEST_BINARY = %q, want %q", got, wantGuest)
 	}
 }
