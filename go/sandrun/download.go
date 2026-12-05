@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"connectrpc.com/connect"
 
@@ -163,6 +164,20 @@ func (c *Client) download(ctx context.Context, p DownloadParams, limits download
 		return nil, limits.exceeded(dir, guestPath, probeSize)
 	}
 
+	// Reserve the destination before anything is created beside it, and keep
+	// the reservation through publication, rollback and staging cleanup. A
+	// download to a nested destination then neither creates directories nor
+	// stages inside a tree that another download is about to replace, and no
+	// download removes a staging directory that another one still uses.
+	reserveStart := time.Now()
+	reservation, err := reserveDownloadDestination(ctx, p.LocalPath)
+	if err != nil {
+		return nil, err
+	}
+	// Deferred first, so it runs after the staging directory is removed.
+	defer reservation.release()
+	c.logger.DebugContext(ctx, "sandrun download reserved the local destination",
+		slog.String("reservation_path", reservation.path), slog.Duration("wait", time.Since(reserveStart)))
 	dest, err := prepareDownloadDestination(p.LocalPath)
 	if err != nil {
 		return nil, err
@@ -236,7 +251,7 @@ func (c *Client) download(ctx context.Context, p DownloadParams, limits download
 		}
 		res.Files, res.Bytes = 1, wireBytes
 	}
-	warning, err := replacePath(ctx, staged, dest, os.Rename)
+	warning, err := replacePathReserved(ctx, staged, dest, os.Rename)
 	if err != nil {
 		return nil, err
 	}
@@ -314,17 +329,53 @@ func wrapLimit(err error) error {
 	return err
 }
 
+// downloadPublication is the reservation of one download destination.
 type downloadPublication struct {
+	// parent is the identity of the destination's parent directory. It is nil
+	// when the directory did not exist yet at reservation time, because a
+	// download creates it only after the reservation.
 	parent os.FileInfo
-	name   string
-	// path is the destination with its parent directory fully resolved. It
-	// detects publications whose destinations contain one another.
+	// parentDir is the resolved parent directory; it is empty when parent is nil.
+	parentDir string
+	name      string
+	// path is the destination with the deepest existing ancestor of its parent
+	// directory fully resolved and the missing components appended. It detects
+	// publications whose destinations contain one another.
 	path string
-	// distinctNames reports that the parent directory's volume provably keeps
-	// names that differ in case or Unicode normalization as separate entries.
-	// Only then can a different basename address a different entry.
-	distinctNames bool
-	done          chan struct{}
+
+	// distinct reports, once probed, that the parent directory's volume
+	// provably keeps names that differ in case or Unicode normalization as
+	// separate entries. Only then can a different basename address a different
+	// entry. The probe runs lazily, because it creates a temporary directory in
+	// the parent, which a download that waits for another one must not do
+	// unless the wait depends on it.
+	probeOnce sync.Once
+	distinct  bool
+
+	releaseOnce sync.Once
+	done        chan struct{}
+}
+
+// distinctNames reports whether the volume of the parent directory provably
+// keeps names that differ in case or normalization apart. A parent that does
+// not exist yet is never provable.
+func (p *downloadPublication) distinctNames() bool {
+	if p.parent == nil {
+		return false
+	}
+	p.probeOnce.Do(func() { p.distinct = probeDistinctNames(p.parentDir) })
+	return p.distinct
+}
+
+// release ends the reservation and wakes the downloads that wait for it.
+func (p *downloadPublication) release() {
+	p.releaseOnce.Do(func() {
+		downloadPublications.Lock()
+		delete(downloadPublications.active, p)
+		downloadPublications.version++
+		downloadPublications.Unlock()
+		close(p.done)
+	})
 }
 
 // probeDistinctNames is a variable only so that tests can simulate a volume
@@ -357,59 +408,151 @@ func namesProvablyDistinct(dir string) bool {
 var downloadPublications = struct {
 	sync.Mutex
 	active map[*downloadPublication]struct{}
+	// version changes whenever a reservation starts or ends.
+	version uint64
 }{active: make(map[*downloadPublication]struct{})}
 
-func lockDownloadDestination(ctx context.Context, dest string) (func(), error) {
-	parent, err := os.Stat(filepath.Dir(dest))
-	if err != nil {
-		return nil, err
-	}
-	resolvedParent, err := filepath.EvalSymlinks(filepath.Dir(dest))
-	if err != nil {
-		return nil, err
-	}
-	publication := &downloadPublication{
-		parent: parent,
-		name:   filepath.Base(dest),
-		path:   filepath.Join(resolvedParent, filepath.Base(dest)),
-		done:   make(chan struct{}),
-	}
-	publication.distinctNames = probeDistinctNames(filepath.Dir(dest))
+// reserveDownloadDestination reserves the destination local against every
+// other download whose destination is the same entry, an alias of it, or
+// contains or lies below it, and waits until no such reservation is active.
+// It creates nothing, not even missing parent directories, so a download that
+// waits leaves no trace in a tree that another download is about to replace.
+// After each wait it resolves the destination again, because the other
+// download can have replaced the directories that the path went through.
+func reserveDownloadDestination(ctx context.Context, local string) (*downloadPublication, error) {
 	for {
-		downloadPublications.Lock()
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		publication, err := newDownloadPublication(local)
+		if err != nil {
+			return nil, err
+		}
 		var wait <-chan struct{}
-		for active := range downloadPublications.active {
-			// Compare the parent directories by identity. The final entry
-			// can be absent during replacement, or itself be a symlink, so
-			// entries are matched by name. A case-insensitive or normalizing
-			// volume can address one entry by different spellings. Unless both
-			// probes proved that names stay distinct, names that match after
-			// case folding and canonical decomposition share one entry.
-			sameEntry := active.name == publication.name ||
-				!(active.distinctNames && publication.distinctNames) &&
-					foldNormalizedCase(active.name) == foldNormalizedCase(publication.name)
-			if sameEntry && os.SameFile(active.parent, publication.parent) || pathsNest(active.path, publication.path) {
-				wait = active.done
+		for wait == nil {
+			downloadPublications.Lock()
+			version := downloadPublications.version
+			active := make([]*downloadPublication, 0, len(downloadPublications.active))
+			for a := range downloadPublications.active {
+				active = append(active, a)
+			}
+			downloadPublications.Unlock()
+
+			// Compare outside the lock, because a comparison can probe a
+			// volume. Register only if no reservation changed meanwhile.
+			for _, a := range active {
+				if downloadDestinationsConflict(a, publication) {
+					wait = a.done
+					break
+				}
+			}
+			if wait != nil {
 				break
 			}
-		}
-		if wait == nil {
-			downloadPublications.active[publication] = struct{}{}
-			downloadPublications.Unlock()
-			return func() {
-				downloadPublications.Lock()
-				delete(downloadPublications.active, publication)
-				close(publication.done)
+			downloadPublications.Lock()
+			if downloadPublications.version == version {
+				downloadPublications.active[publication] = struct{}{}
+				downloadPublications.version++
 				downloadPublications.Unlock()
-			}, nil
+				return publication, nil
+			}
+			downloadPublications.Unlock()
 		}
-		downloadPublications.Unlock()
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-wait:
 		}
 	}
+}
+
+// newDownloadPublication resolves local without creating anything. It
+// resolves the deepest existing ancestor of the parent directory in
+// filesystem order, so a ".." after a symbolic link behaves as it does when
+// the download creates the parents, and keeps the missing components as
+// written.
+func newDownloadPublication(local string) (*downloadPublication, error) {
+	var parent, name string
+	if runtime.GOOS == "windows" {
+		dest, err := filepath.Abs(local)
+		if err != nil {
+			return nil, err
+		}
+		parent, name = filepath.Dir(dest), filepath.Base(dest)
+	} else {
+		if !filepath.IsAbs(local) {
+			wd, err := os.Getwd()
+			if err != nil {
+				return nil, err
+			}
+			local = wd + "/" + local
+		}
+		parent, name = filepath.Split(strings.TrimRight(local, "/"))
+		if parent == "" {
+			parent, name = "/", "."
+		}
+	}
+	resolved, err := resolveExistingPrefix(parent)
+	if err != nil {
+		return nil, err
+	}
+	// Joining cleans a final "." or ".." against the resolved directories,
+	// as prepareDownloadDestination does.
+	path := filepath.Join(resolved, name)
+	publication := &downloadPublication{name: filepath.Base(path), path: path, done: make(chan struct{})}
+	parentDir := filepath.Dir(path)
+	info, err := os.Stat(parentDir)
+	switch {
+	case err == nil:
+		publication.parent, publication.parentDir = info, parentDir
+	case errors.Is(err, os.ErrNotExist):
+	default:
+		return nil, err
+	}
+	return publication, nil
+}
+
+// resolveExistingPrefix resolves symbolic links in the deepest existing
+// ancestor of path and appends the remaining components.
+func resolveExistingPrefix(path string) (string, error) {
+	var missing []string
+	for {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err == nil {
+			return filepath.Join(append([]string{resolved}, missing...)...), nil
+		}
+		next := filepath.Dir(path)
+		if !errors.Is(err, os.ErrNotExist) || next == path {
+			return "", err
+		}
+		missing = append([]string{filepath.Base(path)}, missing...)
+		path = next
+	}
+}
+
+// downloadDestinationsConflict reports whether two reservations cannot be
+// active together.
+func downloadDestinationsConflict(active, publication *downloadPublication) bool {
+	if pathsNest(active.path, publication.path) {
+		return true
+	}
+	if active.parent == nil || publication.parent == nil {
+		// A parent that does not exist yet has no identity to compare, so
+		// compare the resolved paths. A false match only serializes.
+		return foldNormalizedCase(active.path) == foldNormalizedCase(publication.path)
+	}
+	// Compare the parent directories by identity. The final entry can be
+	// absent during replacement, or itself be a symlink, so entries are
+	// matched by name. A case-insensitive or normalizing volume can address
+	// one entry by different spellings. Unless both probes proved that names
+	// stay distinct, names that match after case folding and canonical
+	// decomposition share one entry.
+	if !os.SameFile(active.parent, publication.parent) {
+		return false
+	}
+	return active.name == publication.name ||
+		foldNormalizedCase(active.name) == foldNormalizedCase(publication.name) &&
+			!(active.distinctNames() && publication.distinctNames())
 }
 
 // pathsNest reports whether one path strictly contains the other. Equal
@@ -427,22 +570,30 @@ func isPathBelow(outer, inner string) bool {
 	return strings.HasPrefix(inner, strings.TrimRight(outer, string(filepath.Separator))+string(filepath.Separator))
 }
 
-// replacePath moves staged to dest. It keeps the previous destination in a
-// short, separate backup path so that staging cleanup cannot delete it.
-// After installation succeeds, a failure to remove the backup is a warning.
+// replacePath reserves dest, moves staged to it and releases the
+// reservation. A caller that already holds the reservation of the destination
+// uses replacePathReserved.
 func replacePath(ctx context.Context, staged, dest string, rename func(string, string) error) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	unlock, err := lockDownloadDestination(ctx, dest)
+	reservation, err := reserveDownloadDestination(ctx, dest)
 	if err != nil {
 		return "", err
 	}
-	defer unlock()
+	defer reservation.release()
+	return replacePathReserved(ctx, staged, dest, rename)
+}
+
+// replacePathReserved moves staged to dest while the caller holds the
+// reservation of dest. It keeps the previous destination in a
+// short, separate backup path so that staging cleanup cannot delete it.
+// After installation succeeds, a failure to remove the backup is a warning.
+func replacePathReserved(ctx context.Context, staged, dest string, rename func(string, string) error) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	_, err = os.Lstat(dest)
+	_, err := os.Lstat(dest)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", rename(staged, dest)
 	}
