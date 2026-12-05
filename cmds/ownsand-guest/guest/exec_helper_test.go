@@ -5,6 +5,7 @@ package guest
 import (
 	"context"
 	"flag"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,6 +23,9 @@ const (
 	helperPidFileEnv  = "OWNSAND_GUEST_TEST_HELPER_PID_FILE"
 	helperStopFileEnv = "OWNSAND_GUEST_TEST_HELPER_STOP_FILE"
 	helperLifetimeEnv = "OWNSAND_GUEST_TEST_HELPER_LIFETIME"
+	// helperWaitFileEnv names a file where the "sleep" mode records how long
+	// its wait lasted, measured by the child around the wait only.
+	helperWaitFileEnv = "OWNSAND_GUEST_TEST_HELPER_WAIT_FILE"
 	helperLifetime    = 60 * time.Second
 	// helperChildMarker is a positional test-binary argument, placed after
 	// "--", that only helper children receive. The environment is not a safe
@@ -66,7 +70,18 @@ func TestHelperProcess(t *testing.T) {
 				os.Exit(5)
 			}
 		}
-		if err := waitForExecHelperStop(os.Getenv(helperStopFileEnv), lifetime); err != nil {
+		waitStart := time.Now()
+		err := waitForExecHelperStop(os.Getenv(helperStopFileEnv), lifetime)
+		// Measure at the wait boundary, in the child: process startup and
+		// teardown are outside this interval, so they cannot hide a wait
+		// that returned early.
+		waited := time.Since(waitStart)
+		if waitFile := os.Getenv(helperWaitFileEnv); waitFile != "" {
+			if werr := os.WriteFile(waitFile, []byte(waited.String()), 0o600); werr != nil {
+				os.Exit(7)
+			}
+		}
+		if err != nil {
 			os.Exit(6)
 		}
 		os.Exit(0)
@@ -160,24 +175,66 @@ func execSurvivorFiles(t *testing.T) (pidFile, stopFile string) {
 	return filepath.Join(dir, "descendant.pid"), stopFile
 }
 
-func TestExecHelperExitsAtDeadline(t *testing.T) {
-	t.Parallel()
-	const lifetime = 100 * time.Millisecond
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+// runExecHelperWait runs a "sleep" helper child with the given lifetime and
+// stop file and returns the wait duration that the child recorded around its
+// own wait. The parent context only bounds the child, so a failing wait cannot
+// hang cleanup.
+func runExecHelperWait(t *testing.T, lifetime time.Duration, stopFile string) time.Duration {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
+	waitFile := filepath.Join(t.TempDir(), "wait")
 	cmd := exec.CommandContext(ctx, helperCommand()[0], helperCommand()[1:]...)
 	cmd.Env = append(os.Environ(),
 		helperModeEnv+"=sleep",
 		helperPidFileEnv+"=",
-		helperStopFileEnv+"="+filepath.Join(t.TempDir(), "stop"),
+		helperStopFileEnv+"="+stopFile,
 		helperLifetimeEnv+"="+lifetime.String(),
+		helperWaitFileEnv+"="+waitFile,
 	)
-	start := time.Now()
 	if err := cmd.Run(); err != nil {
-		t.Fatalf("helper did not exit successfully at its deadline: %v", err)
+		t.Fatalf("helper did not exit successfully: %v", err)
 	}
-	if elapsed := time.Since(start); elapsed < lifetime {
-		t.Fatalf("helper exited after %v, before its %v deadline", elapsed, lifetime)
+	raw, err := os.ReadFile(waitFile)
+	if err != nil {
+		t.Fatalf("read the wait duration that the helper recorded: %v", err)
+	}
+	waited, err := time.ParseDuration(string(raw))
+	if err != nil {
+		t.Fatalf("parse recorded wait duration %q: %v", raw, err)
+	}
+	return waited
+}
+
+// requireExecHelperWaitedFor reports a wait that ended before the lifetime.
+func requireExecHelperWaitedFor(waited, lifetime time.Duration) error {
+	if waited < lifetime {
+		return fmt.Errorf("helper waited %v, before its %v deadline", waited, lifetime)
+	}
+	return nil
+}
+
+func TestExecHelperExitsAtDeadline(t *testing.T) {
+	t.Parallel()
+	const lifetime = 100 * time.Millisecond
+	waited := runExecHelperWait(t, lifetime, filepath.Join(t.TempDir(), "stop"))
+	if err := requireExecHelperWaitedFor(waited, lifetime); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A helper whose stop file exists at the start returns from its wait at once.
+// The lifetime check must reject that wait, whatever the startup time was.
+func TestExecHelperWaitCheckRejectsImmediateReturn(t *testing.T) {
+	t.Parallel()
+	const lifetime = 2 * time.Second
+	stopFile := filepath.Join(t.TempDir(), "stop")
+	if err := os.WriteFile(stopFile, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waited := runExecHelperWait(t, lifetime, stopFile)
+	if err := requireExecHelperWaitedFor(waited, lifetime); err == nil {
+		t.Fatalf("a helper that returned after %v passed the %v lifetime check", waited, lifetime)
 	}
 }
 

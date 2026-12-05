@@ -81,7 +81,20 @@ export function sandboxDeleteTransport(
   const { deleteSandbox, getSandbox, listSandboxes } = SandboxService.method;
   const { getDevice, listDevices } = DeviceService.method;
   const fixture = createRouterTransport((router) => {
-    router.rpc(deleteSandbox, async () => {
+    router.rpc(deleteSandbox, async (request) => {
+      // Like the control plane, select the target by the request IDs. A wrong
+      // or empty ID must not count as a delete or change the pending state,
+      // so the browser assertions cannot pass for the wrong target. UUIDs
+      // match case-insensitively, as in the base mock and on the server.
+      if (
+        request.organizationId.toLowerCase() !== ids.organizationId ||
+        request.sandboxId.toLowerCase() !== ids.sandboxId
+      ) {
+        throw new ConnectError(
+          "organization_id and sandbox_id must select the fixture sandbox",
+          Code.InvalidArgument,
+        );
+      }
       deletes++;
       if (outcome === SandboxDeleteOutcome.Immediate) {
         await settle();

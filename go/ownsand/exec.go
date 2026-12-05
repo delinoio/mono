@@ -371,7 +371,7 @@ func (op *execOp) run(ctx context.Context) (*ExecResult, error) {
 		// timeout header, and the server's timer can fire first) or the
 		// stream reset of the cancellation. classify would take such an
 		// error for a terminal failure of the operation.
-		if cerr := callerDeadlineEnded(ctx, err, s.c.timing.callerDeadlineSkew); cerr != nil {
+		if cerr := callerDeadlineEnded(ctx, err, s.c.timing.callerDeadlineSkew, nil); cerr != nil {
 			return nil, cerr
 		}
 		if at.authErr && connect.CodeOf(err) != connect.CodeFailedPrecondition {
@@ -501,7 +501,7 @@ func (op *execOp) lookupSandbox(ctx context.Context, handleDone <-chan struct{})
 	}
 	if err != nil {
 		if callerDeadlineFirst {
-			return nil, callerDeadlineEnded(ctx, err, s.c.timing.callerDeadlineSkew)
+			return nil, callerDeadlineEnded(ctx, err, s.c.timing.callerDeadlineSkew, nil)
 		}
 		return nil, nil
 	}
