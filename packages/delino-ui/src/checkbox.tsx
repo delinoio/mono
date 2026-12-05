@@ -19,6 +19,51 @@ export type CheckboxProps = Omit<
   description?: React.ReactNode;
 };
 
+function activateCustomCheckbox(event: React.MouseEvent<HTMLLabelElement>) {
+  const label = event.currentTarget;
+  const target = event.target;
+  if (
+    event.defaultPrevented ||
+    !(target instanceof Element) ||
+    !label.control?.matches('[data-slot="checkbox-input"]')
+  ) {
+    return;
+  }
+
+  const checkbox = label.querySelector<HTMLElement>('[data-slot="checkbox"]');
+  const interactive = target.closest(
+    "a[href], audio[controls], button, details, embed, iframe, img[usemap], input, label, select, textarea, video[controls]",
+  );
+  if (!checkbox || checkbox.contains(target) || interactive !== label) {
+    return;
+  }
+
+  // The SDK cancels clicks forwarded to the hidden input for non-labelable
+  // checkboxes. That makes the browser restore the previous checked state of
+  // the input after the SDK has toggled it, so a form would read the old
+  // value. Forward the label click to the visible checkbox instead. Remove
+  // this when the SDK keeps the input in sync after label clicks.
+  event.preventDefault();
+  if (checkbox.getAttribute("aria-disabled") !== "true") {
+    checkbox.focus();
+    checkbox.click();
+  }
+}
+
+function withCheckboxLabel(
+  checkbox: React.ReactElement<React.AriaAttributes>,
+  labelId: string,
+  itemProps?: React.AriaAttributes,
+) {
+  const {
+    "aria-label": ariaLabel = itemProps?.["aria-label"],
+    "aria-labelledby": ariaLabelledBy = itemProps?.["aria-labelledby"],
+  } = checkbox.props;
+  return ariaLabel?.trim() || ariaLabelledBy?.trim()
+    ? checkbox
+    : React.cloneElement(checkbox, { "aria-labelledby": labelId });
+}
+
 /**
  * A labeled checkbox built from UI SDK `Checkbox`. Pressing the label
  * toggles it, and the description describes it. It shows a dash while
@@ -33,9 +78,23 @@ export function Checkbox({
   description,
   className,
   "aria-describedby": ariaDescribedBy,
+  render,
   ...props
 }: CheckboxProps) {
   const descriptionId = React.useId();
+  const labelId = React.useId();
+  // The SDK names a non-labelable custom checkbox from its hidden input after
+  // mount. Supply the visible label during render until the SDK can do so
+  // before hydration. Check the composed element for any caller name first.
+  const renderCheckbox: CheckboxProps["render"] =
+    typeof render === "function"
+      ? (checkboxProps, state) => {
+          const checkbox = render(checkboxProps, state);
+          return React.isValidElement<React.AriaAttributes>(checkbox)
+            ? withCheckboxLabel(checkbox, labelId, props)
+            : checkbox;
+        }
+      : render && withCheckboxLabel(render, labelId, props);
   const hasDescription =
     description !== undefined &&
     description !== null &&
@@ -52,10 +111,14 @@ export function Checkbox({
 
   return (
     <div className="dui-checkbox-field">
-      <label className="dui-checkbox-item">
+      <label
+        className="dui-checkbox-item"
+        onClick={render ? activateCustomCheckbox : undefined}
+      >
         <CheckboxPart
           className={mergeClassName("dui-checkbox", className)}
           aria-describedby={describedBy || undefined}
+          render={renderCheckbox}
           {...props}
         >
           <CheckboxIndicator className="dui-checkbox-indicator">
@@ -72,7 +135,9 @@ export function Checkbox({
             )}
           </CheckboxIndicator>
         </CheckboxPart>
-        <span className="dui-checkbox-label">{label}</span>
+        <span className="dui-checkbox-label" id={render ? labelId : undefined}>
+          {label}
+        </span>
       </label>
       {hasDescription ? (
         <p id={descriptionId} className="dui-checkbox-description">
