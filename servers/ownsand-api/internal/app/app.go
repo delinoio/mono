@@ -202,7 +202,7 @@ func New(opts Options) (*App, error) {
 	enforcer := api.NewBillingEnforcer(svc, opts.BillingEnforceInterval)
 	statuses.OnChange(enforcer.Kick)
 	metering := billing.New(billing.Options{
-		DB: opts.DB, Logger: opts.Logger, Now: opts.Now, Held: l.Held, Client: opts.UsageClient,
+		DB: opts.DB, Logger: opts.Logger, Now: opts.Now, Ownership: l.Ownership, Client: opts.UsageClient,
 		Statuses: statuses, Metrics: opts.Metrics, Timing: opts.BillingTiming,
 	})
 	l.OnAcquire = func(ctx context.Context) {

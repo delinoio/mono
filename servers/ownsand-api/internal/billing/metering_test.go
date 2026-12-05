@@ -697,11 +697,29 @@ func TestReportBatchesAndRejectsMismatchedResults(t *testing.T) {
 }
 
 // TestReportStopsAfterTheLeaseIsLost covers a pass that loses the lease while
-// a batch RPC is in flight: that RPC finishes and is acknowledged, no later
+// a batch RPC is in flight, whether or not the same instance acquires it again
+// before the RPC returns: that RPC finishes and is acknowledged, no later
 // batch is sent, and the unsent row stays due and unchanged for the next
-// holder.
+// pass. A new acquisition starts a new epoch, so the old pass does not
+// continue in it.
 func TestReportStopsAfterTheLeaseIsLost(t *testing.T) {
 	t.Parallel()
+	for _, scenario := range []struct {
+		name string
+		// change moves the lease while the first batch RPC is in flight.
+		change func(set func(epoch uint64, held bool))
+	}{
+		{name: "lost", change: func(set func(uint64, bool)) { set(1, false) }},
+		{name: "lost and reacquired", change: func(set func(uint64, bool)) { set(1, false); set(2, true) }},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			t.Parallel()
+			testReportStopsAfterTheLeaseIsLost(t, scenario.change)
+		})
+	}
+}
+
+func testReportStopsAfterTheLeaseIsLost(t *testing.T, change func(set func(epoch uint64, held bool))) {
 	f := newFixture(t, t0.Add(24*time.Hour))
 	accounts, client := newFakeAccounts(t)
 	ctx := context.Background()
@@ -712,8 +730,9 @@ func TestReportStopsAfterTheLeaseIsLost(t *testing.T) {
 		t.Fatalf("seeded last row: %+v %v", before, ok)
 	}
 
-	var held atomic.Bool
-	held.Store(true)
+	var ownershipMu sync.Mutex
+	epoch, held := uint64(1), true
+	setOwnership := func(e uint64, h bool) { ownershipMu.Lock(); epoch, held = e, h; ownershipMu.Unlock() }
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	releaseFirstRequest := sync.OnceFunc(func() { close(release) })
@@ -724,7 +743,9 @@ func TestReportStopsAfterTheLeaseIsLost(t *testing.T) {
 			<-release
 		}
 	}
-	m := f.metering(client, func(o *billing.Options) { o.Held = held.Load })
+	m := f.metering(client, func(o *billing.Options) {
+		o.Ownership = func() (uint64, bool) { ownershipMu.Lock(); defer ownershipMu.Unlock(); return epoch, held }
+	})
 
 	reportCtx, cancelReport := context.WithCancel(ctx)
 	reportDone := make(chan struct{})
@@ -748,7 +769,7 @@ func TestReportStopsAfterTheLeaseIsLost(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the first batch RPC did not start")
 	}
-	held.Store(false)
+	change(setOwnership)
 	releaseFirstRequest()
 	select {
 	case <-reportDone:
@@ -776,7 +797,7 @@ func TestReportStopsAfterTheLeaseIsLost(t *testing.T) {
 		t.Fatalf("missing lease-lost log: %s", f.logText())
 	}
 
-	// A new holder reports the remaining row.
+	// The next pass reports the remaining row.
 	next := f.metering(client)
 	if err := next.Report(ctx); err != nil {
 		t.Fatal(err)
