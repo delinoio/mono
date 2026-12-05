@@ -317,6 +317,7 @@ func (b *Bridge) run(ctx context.Context) ExitCode {
 
 	log, err := eventlog.Open(filepath.Join(b.cfg.StateDir, EventsFileName), eventlog.Options{
 		Stdout:   b.cfg.Stdout,
+		Context:  ctx,
 		Logger:   b.logger,
 		Now:      b.cfg.Now,
 		OpenFile: b.cfg.OpenEventLog,
