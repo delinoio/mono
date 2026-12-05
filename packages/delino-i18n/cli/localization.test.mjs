@@ -4595,3 +4595,90 @@ test("a generation in one app does not block another app", async (t) => {
   first.release();
   assert.equal(await running, 1);
 });
+
+test("a reference definition that only images use keeps its asset path", () => {
+  const imageOnly = "![Site logo][logo]\n\n[logo]: /icon.svg\n";
+  assert.equal(localizeLinks(imageOnly, "ko", "en"), imageOnly);
+  // Full, collapsed and shortcut image references all mark the definition.
+  const forms = [
+    "![Logo][logo]\n\n[logo]: /icon.svg\n",
+    "![logo][]\n\n[logo]: /icon.svg\n",
+    "![logo]\n\n[logo]: </icon.svg>\n",
+  ];
+  for (const form of forms) assert.equal(localizeLinks(form, "ko", "en"), form);
+  // The reference that uses the label can still change its text.
+  validateTranslation(
+    imageOnly,
+    "![사이트 로고][logo]\n\n[logo]: /icon.svg\n",
+    true,
+  );
+  assert.throws(() =>
+    validateTranslation(
+      imageOnly,
+      "![사이트 로고][logo]\n\n[logo]: /ko/icon.svg\n",
+      true,
+    ),
+  );
+});
+
+test("a reference definition that any link uses still localizes", () => {
+  const link = "[Guide][page]\n\n[page]: /guide\n";
+  assert.equal(
+    localizeLinks(link, "ko", "en"),
+    "[Guide][page]\n\n[page]: /ko/guide\n",
+  );
+  // One label shared by an image and a link is a route, because the link
+  // needs the localized destination.
+  const shared = "![Logo][shared] and [Logo][shared]\n\n[shared]: /guide\n";
+  assert.equal(
+    localizeLinks(shared, "ko", "en"),
+    "![Logo][shared] and [Logo][shared]\n\n[shared]: /ko/guide\n",
+  );
+  // An unused definition keeps its previous behavior.
+  assert.equal(
+    localizeLinks("[unused]: /guide\n", "ko", "en"),
+    "[unused]: /ko/guide\n",
+  );
+  // Definitions are matched by label, so an image-only definition next to a
+  // link definition does not change the link definition.
+  assert.equal(
+    localizeLinks(
+      "![Logo][logo] [Guide][page]\n\n[logo]: /icon.svg\n[page]: /guide\n",
+      "ko",
+      "en",
+    ),
+    "![Logo][logo] [Guide][page]\n\n[logo]: /icon.svg\n[page]: /ko/guide\n",
+  );
+});
+
+test("the offline check does not route-check an image-only reference definition", async (t) => {
+  const { root } = await project(t);
+  await writeJson(join(root, "i18n/locales.json"), {
+    sourceLang: "en",
+    locales: [
+      { lang: "en", label: "English" },
+      { lang: "ko", label: "Korean" },
+    ],
+    sourceOnly: {},
+  });
+  await mkdir(join(root, "docs/en"), { recursive: true });
+  const source = [
+    "# Setup",
+    "",
+    "![Site logo][logo]",
+    "",
+    "[Visible][page]",
+    "",
+    "[logo]: /icon.svg",
+    "[page]: /#setup",
+    "",
+  ].join("\n");
+  await writeFile(join(root, "docs/en/index.md"), source);
+  const data = await loadProject(root);
+  assert.equal(await generate(data, async (_locale, input) => input), 1);
+  assert.equal(
+    await readFile(join(root, "docs/ko/index.md"), "utf8"),
+    source.replace("[page]: /#setup", "[page]: /ko/#setup"),
+  );
+  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
+});
