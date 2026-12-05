@@ -694,6 +694,52 @@ describe("transcript", () => {
     ]);
   });
 
+  test("keeps an explicit empty mode snapshot apart from no snapshot", () => {
+    const none = buildTranscript(events({ case: "hello", value: {} }));
+    expect(none.modeSnapshotSeen).toBe(false);
+    expect(none.availableModes).toEqual([]);
+    expect(none.currentModeId).toBe("");
+    const cleared = buildTranscript(
+      events(
+        {
+          case: "modeChanged",
+          value: {
+            currentModeId: "plan",
+            availableModes: [{ modeId: "plan", name: "Plan" }],
+            permissionMode: PermissionMode.ASK,
+          },
+        },
+        {
+          case: "modeChanged",
+          value: { currentModeId: "", availableModes: [] },
+        },
+      ),
+    );
+    expect(cleared.modeSnapshotSeen).toBe(true);
+    expect(cleared.availableModes).toEqual([]);
+    expect(cleared.currentModeId).toBe("");
+    // An unspecified permission mode in the snapshot keeps the earlier one.
+    expect(cleared.permissionMode).toBe(PermissionMode.ASK);
+    const replaced = buildTranscript(
+      events(
+        {
+          case: "modeChanged",
+          value: { currentModeId: "", availableModes: [] },
+        },
+        {
+          case: "modeChanged",
+          value: {
+            currentModeId: "plan",
+            availableModes: [{ modeId: "plan", name: "Plan" }],
+          },
+        },
+      ),
+    );
+    expect(replaced.modeSnapshotSeen).toBe(true);
+    expect(replaced.currentModeId).toBe("plan");
+    expect(replaced.availableModes.map((m) => m.modeId)).toEqual(["plan"]);
+  });
+
   test("merges events once, in sequence order", () => {
     const [a, b, c] = events(
       { case: "agentMessageChunk", value: text("a") },
