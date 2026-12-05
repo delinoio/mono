@@ -63,6 +63,7 @@ import {
   AcceptInvitationResponseSchema,
   type ListInvitationsRequest,
   type ListMembersRequest,
+  type ListMembersResponse,
   MemberService,
   type RemoveMemberRequest,
   type RevokeInvitationRequest,
@@ -94,7 +95,11 @@ import {
   type WatchQueueResponseSchema,
   WorkService,
 } from "@delino/sandrun-protos/v1/work_pb";
-import { isCancelledError, QueryClient } from "@tanstack/react-query";
+import {
+  type InfiniteData,
+  isCancelledError,
+  QueryClient,
+} from "@tanstack/react-query";
 import { toast } from "delino-ui/toast";
 import { StrictMode } from "react";
 import { completeListFixture } from "../e2e/complete-list-fixture.ts";
@@ -285,6 +290,67 @@ async function refetch(queryClient: QueryClient) {
   await act(async () => {
     await queryClient.refetchQueries({ type: "active" });
   });
+}
+
+/**
+ * Changes the cached organization roster and clicks a confirmation in one
+ * synchronous step. React cannot commit the cache change before the click
+ * handler runs, so the dialog still renders the former roster while the query
+ * cache already holds the new one.
+ */
+type RosterChange =
+  "terminal error" | "absent target" | "owner target" | "no data";
+
+async function confirmAfterRosterChange(
+  queryClient: QueryClient,
+  change: RosterChange,
+  targetUserId: string,
+  confirm: HTMLElement,
+) {
+  const [query, ...others] = queryClient.getQueryCache().findAll({
+    predicate: (candidate) =>
+      (candidate.queryKey[1] as { methodName?: string } | undefined)
+        ?.methodName === "ListMembers",
+  });
+  if (!query || others.length > 0) {
+    throw new Error("expected exactly one cached roster");
+  }
+  await act(async () => {
+    switch (change) {
+      case "terminal error":
+        query.setState({
+          status: "error",
+          error: new ConnectError("access revoked", Code.PermissionDenied),
+        });
+        break;
+      case "no data":
+        query.setState({ status: "pending", data: undefined, error: null });
+        break;
+      case "absent target":
+      case "owner target":
+        queryClient.setQueryData<InfiniteData<ListMembersResponse>>(
+          query.queryKey,
+          (former) =>
+            former && {
+              ...former,
+              pages: former.pages.map((page) => ({
+                ...page,
+                members:
+                  change === "absent target"
+                    ? page.members.filter((m) => m.userId !== targetUserId)
+                    : page.members.map((m) =>
+                        m.userId === targetUserId
+                          ? { ...m, role: Role.OWNER }
+                          : m,
+                      ),
+              })),
+            },
+        );
+        break;
+    }
+    fireEvent.click(confirm);
+  });
+  await settle();
 }
 
 function failingTransport(
@@ -1148,6 +1214,28 @@ describe("member removal confirmation", () => {
     },
   );
 
+  test.each([
+    "terminal error",
+    "absent target",
+    "owner target",
+    "no data",
+  ] as const)(
+    "sends no removal when the cached roster has a %s before the click renders",
+    async (change) => {
+      const { queryClient, remove } = await openRemoval();
+      const dialog = screen.getByRole("alertdialog");
+      await confirmAfterRosterChange(
+        queryClient,
+        change,
+        target.userId,
+        within(dialog).getByRole("button", { name: "Remove member" }),
+      );
+      expect(remove).not.toHaveBeenCalled();
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      expect(remove).not.toHaveBeenCalled();
+    },
+  );
+
   test("waits for the selected member after a partial roster and a failed continuation", async () => {
     const { fixture, queryClient, remove } = await openRemoval();
     fixture.members = [];
@@ -1412,6 +1500,33 @@ describe("organization member pagination", () => {
     );
     expect(tokens(lists)).toEqual(["", "p2", "", "p2"]);
   });
+
+  test.each([
+    "terminal error",
+    "absent target",
+    "owner target",
+    "no data",
+  ] as const)(
+    "sends no ownership transfer when the cached roster has a %s before the click renders",
+    async (change) => {
+      const { transport, transfer } = await rosterFixture();
+      const client = renderConsole(`/orgs/${MOCK_IDS.acme}/settings`, {
+        transport,
+      });
+      await openTransfer();
+      await confirmAfterRosterChange(
+        client,
+        change,
+        laterMemberId,
+        within(transferConfirmation()!).getByRole("button", {
+          name: "Transfer ownership",
+        }),
+      );
+      expect(transfer).not.toHaveBeenCalled();
+      await waitFor(() => expect(transferConfirmation()).toBeNull());
+      expect(transfer).not.toHaveBeenCalled();
+    },
+  );
 
   test.each(["absent", "ineligible", "permission denied"] as const)(
     "requires a new ownership confirmation after the roster recovers from %s",
