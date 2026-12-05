@@ -253,6 +253,9 @@ type Bridge struct {
 	mu         sync.Mutex
 	activity   sandcrewv1.AgentActivity
 	turnActive bool
+	// turnSeq numbers the turns. It is the value of the active turn while
+	// turnActive is true and stays at the last turn after it ended.
+	turnSeq uint64
 	// promptSent is closed when the session/prompt of the active turn is
 	// written, so cancel_turn sends session/cancel after it.
 	promptSent        chan struct{}
@@ -857,6 +860,7 @@ func (b *Bridge) startTurnLocked(text string) {
 		Content: &sandcrewv1.ContentBlock{Block: &sandcrewv1.ContentBlock_Text{Text: text}},
 	}}})
 	b.turnActive = true
+	b.turnSeq++
 	sent := make(chan struct{})
 	b.promptSent = sent
 	b.setActivityLocked(sandcrewv1.AgentActivity_AGENT_ACTIVITY_WORKING)
@@ -1253,9 +1257,33 @@ func (b *Bridge) SessionUpdate(raw json.RawMessage, sequence acp.Sequence) {
 	}
 }
 
+// permissionTurnKey is the context key of the turn that was active when the
+// agent sent a permission request.
+type permissionTurnKey struct{}
+
+// AdmitPermissionRequest implements agent.Handler. It binds the request to
+// the active turn on the ACP reader goroutine. The turn cannot end before this
+// returns, because the reader handles the session/prompt response after it.
+// The handler goroutine of RequestPermission may run after the turn ended, and
+// the binding tells it so. A request that the agent sends while no turn is
+// active binds to turn zero, which never is active, so it settles without
+// events too. That case happens when a failed write ended the turn before
+// the reader read the request.
+func (b *Bridge) AdmitPermissionRequest(ctx context.Context) context.Context {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	turn := uint64(0)
+	if b.turnActive {
+		turn = b.turnSeq
+	}
+	return context.WithValue(ctx, permissionTurnKey{}, turn)
+}
+
 // RequestPermission implements agent.Handler. In AUTO_APPROVE it allows
 // the request at once and records both events. Otherwise it waits for a
-// permission_answer, a cancel or a switch to AUTO_APPROVE.
+// permission_answer, a cancel or a switch to AUTO_APPROVE. A request whose
+// turn already ended is answered cancelled without any event, because the
+// events of that turn are complete.
 func (b *Bridge) RequestPermission(ctx context.Context, request acp.RequestPermissionRequest) (acp.PermissionOutcome, error) {
 	requestID := b.cfg.NewID()
 	toolCall, err := normalize.ToolCallUpdate(request.ToolCall)
@@ -1269,6 +1297,11 @@ func (b *Bridge) RequestPermission(ctx context.Context, request acp.RequestPermi
 		ToolCall:            toolCall,
 	}}}
 	b.mu.Lock()
+	if turn, bound := ctx.Value(permissionTurnKey{}).(uint64); bound && (!b.turnActive || b.turnSeq != turn) {
+		b.mu.Unlock()
+		b.logger.Info("permission request of an ended turn was settled without events", "permission_request_id", requestID, "turn", turn)
+		return acp.PermissionOutcome{Outcome: acp.OutcomeCancelled}, nil
+	}
 	if b.permissionMode == sandcrewv1.PermissionMode_PERMISSION_MODE_AUTO_APPROVE {
 		if optionID, ok := allowOption(request.Options); ok {
 			outcome := acp.PermissionOutcome{Outcome: acp.OutcomeSelected, OptionID: optionID}

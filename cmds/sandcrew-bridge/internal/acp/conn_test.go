@@ -1132,6 +1132,59 @@ func (h *requestRecordingHandler) HandleRequest(ctx context.Context, method stri
 	return h.recordingHandler.HandleRequest(ctx, method, params)
 }
 
+// admittingHandler binds each request to the number of notifications that the
+// reader handled before it.
+type admittingHandler struct {
+	recordingHandler
+	got chan string
+}
+
+type admittedKey struct{}
+
+func (h *admittingHandler) AdmitRequest(ctx context.Context, method string) context.Context {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return context.WithValue(ctx, admittedKey{}, fmt.Sprintf("%s after %d notifications", method, len(h.notifications)))
+}
+
+func (h *admittingHandler) HandleRequest(ctx context.Context, _ string, _ json.RawMessage) (any, error) {
+	h.got <- ctx.Value(admittedKey{}).(string)
+	return struct{}{}, nil
+}
+
+func TestConnAdmitsRequestsOnTheReaderInMessageOrder(t *testing.T) {
+	t.Parallel()
+	agentOut, connIn := net.Pipe()
+	t.Cleanup(func() { _ = agentOut.Close() })
+	t.Cleanup(func() { _ = connIn.Close() })
+	connOut, agentIn := net.Pipe()
+	t.Cleanup(func() { _ = connOut.Close() })
+	t.Cleanup(func() { _ = agentIn.Close() })
+	handler := &admittingHandler{got: make(chan string, 2)}
+	conn := NewConn(agentOut, agentIn, handler)
+	t.Cleanup(conn.Close)
+	go func() { _, _ = io.Copy(io.Discard, connOut) }()
+	for _, line := range []string{
+		`{"jsonrpc":"2.0","id":1,"method":"first"}`,
+		`{"jsonrpc":"2.0","method":"note"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"second"}`,
+	} {
+		if _, err := connIn.Write([]byte(line + "\n")); err != nil {
+			t.Fatalf("send %s: %v", line, err)
+		}
+	}
+	for _, want := range []string{"first after 0 notifications", "second after 1 notifications"} {
+		select {
+		case got := <-handler.got:
+			if got != want {
+				t.Fatalf("admitted request = %q, want %q", got, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no request for %q", want)
+		}
+	}
+}
+
 func TestConnRejectsMethodMessagesWithInvalidIDTypes(t *testing.T) {
 	t.Parallel()
 	const exchangeTimeout = 5 * time.Second

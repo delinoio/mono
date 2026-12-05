@@ -32,6 +32,13 @@ type Handler interface {
 	// SessionUpdate receives the `update` object of each ACP
 	// `session/update`, in order.
 	SessionUpdate(update json.RawMessage, sequence acp.Sequence)
+	// AdmitPermissionRequest runs on the ACP reader goroutine when the
+	// agent sends a `session/request_permission`, in message order and
+	// before RequestPermission starts on its own goroutine. The context it
+	// returns is the ctx of RequestPermission, so the handler can bind the
+	// request to the turn that was active when the agent sent it. It must
+	// not block for long.
+	AdmitPermissionRequest(ctx context.Context) context.Context
 	// RequestPermission answers an ACP `session/request_permission`. It
 	// blocks until the bridge or the user answers or ctx ends.
 	RequestPermission(ctx context.Context, request acp.RequestPermissionRequest) (acp.PermissionOutcome, error)
@@ -499,6 +506,14 @@ func (h connHandler) HandleNotification(method string, params json.RawMessage, s
 		return
 	}
 	h.a.handler.SessionUpdate(notification.Update, sequence)
+}
+
+// AdmitRequest implements acp.RequestAdmitter.
+func (h connHandler) AdmitRequest(ctx context.Context, method string) context.Context {
+	if method != acp.MethodRequestPermission {
+		return ctx
+	}
+	return h.a.handler.AdmitPermissionRequest(ctx)
 }
 
 func (h connHandler) HandleRequest(ctx context.Context, method string, params json.RawMessage) (any, error) {
