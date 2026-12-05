@@ -62,6 +62,32 @@ func (f *fixture) holdLockOnDedicatedConn(lockSQL string, args ...any) (release 
 	return release
 }
 
+// beginDedicatedLockHolder opens a transaction on a connection that the
+// fixture owns, outside the application pool, and returns it with the backend
+// PID of that connection. The caller takes its row lock on the transaction and
+// commits it at the point that the scenario needs. The holder does not take one
+// of the pooled connections, so the worker under test can reach the lock even
+// when pool_max_conns is 1. Cleanup closes the connection, which rolls back a
+// transaction that the test left open.
+func (f *fixture) beginDedicatedLockHolder(setupCtx context.Context) (tx pgx.Tx, holderPID int) {
+	f.t.Helper()
+	conn, err := pgx.ConnectConfig(setupCtx, f.db.Pool.Config().ConnConfig)
+	if err != nil {
+		f.t.Fatalf("connect lock holder: %v", err)
+	}
+	f.t.Cleanup(func() {
+		// A failed observation can already have used all of its time.
+		cleanupCtx, cancel := context.WithTimeout(ctx(), 5*time.Second)
+		defer cancel()
+		_ = conn.Close(cleanupCtx) // closing the connection rolls the transaction back
+	})
+	tx, err = conn.Begin(setupCtx)
+	if err != nil {
+		f.t.Fatalf("begin lock holder: %v", err)
+	}
+	return tx, int(conn.PgConn().PID())
+}
+
 // waitForLockWaiters blocks until exactly n sessions of the fixture database
 // wait for a lock, which proves that n transactions are open at the same time.
 // It queries over its own connection because the waiters can occupy every

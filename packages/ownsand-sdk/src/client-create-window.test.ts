@@ -462,3 +462,110 @@ describe("an initial create with a custom fetch that ignores abort", () => {
     },
   );
 });
+
+describe("createSandbox response body ownership", () => {
+  /**
+   * A response body that stays pending after its headers, ignores the request
+   * signal and counts how often the SDK cancels it. Its `cancel()` never
+   * settles, so a test proves that the SDK does not wait for it.
+   */
+  function pendingBody(headers: Headers) {
+    const state = { cancels: 0, reasons: [] as unknown[] };
+    const response = new Response(
+      new ReadableStream<Uint8Array>({
+        pull: () => new Promise<void>(() => {}),
+        cancel: (reason) => {
+          state.cancels++;
+          state.reasons.push(reason);
+          return new Promise<void>(() => {});
+        },
+      }),
+      { headers },
+    );
+    return { state, body: response.body!, response };
+  }
+
+  function setupBody(failFirst: boolean) {
+    const clock = new VirtualClock();
+    const api = new FakeApi(clock);
+    const held: Array<ReturnType<typeof pendingBody>> = [];
+    const requests: RequestInit[] = [];
+    api.unary(SandboxService, "CreateSandbox", (_, call) => {
+      if (failFirst && call.index === 0) throw firstFailure();
+      return {
+        sandbox: { sandboxId: SANDBOX, state: SandboxState.CREATING },
+      };
+    });
+    const client = new OwnSandClient({
+      origin: api.origin,
+      apiKey: API_KEY,
+      organizationId: ORG,
+      clock,
+      env: {},
+      async fetch(url, options) {
+        const index = requests.push(options!) - 1;
+        const response = await api.fetch(url, options);
+        if (index !== (failFirst ? 1 : 0)) return response;
+        const entry = pendingBody(response.headers);
+        held.push(entry);
+        return entry.response;
+      },
+    });
+    return { client, clock, held, requests };
+  }
+
+  test("a caller abort cancels the pending body read once and returns the caller's reason", async () => {
+    const { client, clock, held, requests } = setupBody(false);
+    const abort = new AbortController();
+    const reason = new Error("caller canceled creation");
+    const outcome = client
+      .createSandbox({ ...validCreate, signal: abort.signal })
+      .catch((error: unknown) => error);
+
+    await clock.advance(1);
+    expect(requests).toHaveLength(1);
+    expect(held[0]!.body.locked).toBe(true);
+    abort.abort(reason);
+    expect(await clock.run(outcome)).toBe(reason);
+    expect(held[0]!.state.cancels).toBe(1);
+    expect(held[0]!.state.reasons[0]).toBe(reason);
+    expect(held[0]!.body.locked).toBe(false);
+    await clock.settle();
+    expect(held[0]!.state.cancels).toBe(1);
+    expect(requests).toHaveLength(1);
+  });
+
+  test("the end of the retry window cancels the held retry body and keeps the first failure", async () => {
+    const { client, clock, held, requests } = setupBody(true);
+    const outcome = client
+      .createSandbox(validCreate)
+      .catch((error: unknown) => error);
+
+    await clock.advance(WINDOW_MS - 1);
+    expect(requests).toHaveLength(2);
+    expect(held[0]!.state.cancels).toBe(0);
+    await clock.advance(1);
+    const failure = await clock.run(outcome);
+    expectFirstFailure(failure);
+    expect(held[0]!.state.cancels).toBe(1);
+    expect(held[0]!.body.locked).toBe(false);
+    await clock.settle();
+    expect(held[0]!.state.cancels).toBe(1);
+    expect(requests).toHaveLength(2);
+  });
+
+  test("a create whose body arrives normally is unchanged", async () => {
+    const h = setup();
+    h.api.unary(SandboxService, "CreateSandbox", () => ({
+      sandbox: { sandboxId: SANDBOX, state: SandboxState.CREATING },
+    }));
+    const sandbox = await h.clock.run(
+      h.client.createSandbox({
+        ...validCreate,
+        signal: new AbortController().signal,
+      }),
+    );
+    expect(sandbox.sandboxId).toBe(SANDBOX);
+    expect(h.api.callsOf("CreateSandbox")).toHaveLength(1);
+  });
+});

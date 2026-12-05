@@ -16,6 +16,7 @@ import {
   ReadFileResponseSchema,
   RelayService,
 } from "@delino/ownsand-protos/v1/relay_pb";
+import { SandboxService } from "@delino/ownsand-protos/v1/sandbox_pb";
 import {
   OwnSandConfigError,
   OwnSandCredentialError,
@@ -661,6 +662,11 @@ function loggingInterceptor(
  * that body does not react to the request signal (for example, the body of
  * a custom fetch that stays pending after its headers). The listener is
  * removed when the body ends, fails or is canceled.
+ *
+ * The wrapper owns the lock of the original body. It releases that lock as
+ * soon as it has asked the source to cancel, and it never waits for the
+ * `cancel()` promise: a source whose cancellation never settles must neither
+ * delay the abort nor keep the original body locked.
  */
 function abortableBody(
   body: ReadableStream<Uint8Array>,
@@ -677,6 +683,16 @@ function abortableBody(
     detach();
     return true;
   };
+  // Releasing the lock rejects a read that is still pending, which the
+  // `pull` below ignores after `finish()`. Some runtimes throw instead when a
+  // read is pending, and the lock then stays until the read settles.
+  const release = (): void => {
+    try {
+      reader.releaseLock();
+    } catch {
+      // The reader is released by the end of the pending read.
+    }
+  };
   return new ReadableStream<Uint8Array>(
     {
       start(controller) {
@@ -684,6 +700,7 @@ function abortableBody(
           if (finish()) {
             controller.error(signal.reason);
             void reader.cancel(signal.reason).catch(() => {});
+            release();
           }
         };
         detach = () => signal.removeEventListener("abort", onAbort);
@@ -712,7 +729,9 @@ function abortableBody(
       },
       cancel(reason) {
         finish();
-        return reader.cancel(reason);
+        const canceled = reader.cancel(reason);
+        release();
+        return canceled;
       },
     },
     { highWaterMark: 0 },
@@ -736,13 +755,17 @@ export function guardedFetch(
     const headers = new Headers(init?.headers);
     const activityId = headers.get(ACTIVITY_HEADER);
     headers.delete(ACTIVITY_HEADER);
-    // Bound relay waits here so their existing deadline and retry handlers
-    // can run even when a custom fetch ignores the signal.
-    const relayCall =
+    // Bound relay waits and the create call here so their existing deadline
+    // and retry handlers can run even when a custom fetch ignores the signal.
+    // A create attempt is abandoned by a caller abort or by the end of its
+    // retry window, and its response body must not stay open after that.
+    const boundedCall =
       pathname.startsWith(`/${RelayService.typeName}/`) ||
       pathname ===
-        `/${DataPathService.typeName}/${DataPathService.method.authorizeRelay.name}`;
-    const signal = relayCall ? init?.signal : undefined;
+        `/${DataPathService.typeName}/${DataPathService.method.authorizeRelay.name}` ||
+      pathname ===
+        `/${SandboxService.typeName}/${SandboxService.method.createSandbox.name}`;
+    const signal = boundedCall ? init?.signal : undefined;
     signal?.throwIfAborted();
     const pending = options.fetch(url, { ...init, headers });
     const response = await (signal
