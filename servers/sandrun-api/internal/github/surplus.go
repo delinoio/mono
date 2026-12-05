@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect"
@@ -21,7 +23,52 @@ import (
 const (
 	surplusBatchSize    = 16
 	surplusCheckTimeout = 30 * time.Second
+	// surplusDeferredLimit bounds the memory of unacknowledged checks. A
+	// check that falls off the oldest end only loses its place at the back
+	// of the queue.
+	surplusDeferredLimit = 1024
 )
+
+// surplusDeferrals remembers the checks that a pass could neither process nor
+// acknowledge, such as a pool whose worker lock another session holds or whose
+// acknowledgment timed out on a locked row. Those rows stay due, so with
+// the plain due order the same earliest rows would fill every batch and starve
+// later due pools. A deferred check keeps its row and is only tried after
+// every check that is not deferred, the least recently attempted one first.
+// The state lives in memory: a lease holder that starts without it only repeats
+// the attempts. The key includes the generation, so a new delivery makes the
+// check ordinary again.
+type surplusDeferrals struct {
+	mu   sync.Mutex
+	keys []string
+}
+
+func surplusDeferralKey(check surplusCheck) string {
+	return check.installationID + ":" + check.profileID + ":" + check.generation
+}
+
+// order returns the deferred keys, least recently attempted first.
+func (d *surplusDeferrals) order() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.keys)
+}
+
+// record moves the check to the back of the queue when it was deferred and
+// forgets it otherwise.
+func (d *surplusDeferrals) record(check surplusCheck, deferred bool) {
+	key := surplusDeferralKey(check)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.keys = slices.DeleteFunc(d.keys, func(k string) bool { return k == key })
+	if !deferred {
+		return
+	}
+	d.keys = append(d.keys, key)
+	if extra := len(d.keys) - surplusDeferredLimit; extra > 0 {
+		d.keys = slices.Delete(d.keys, 0, extra)
+	}
+}
 
 type surplusCheck struct {
 	installationID string
@@ -57,11 +104,14 @@ func (l *Layer) runSurplusChecks(ctx context.Context) error {
 	}
 }
 
-// CheckSurplusOnce processes a bounded batch of due pool checks. Only the
-// lease component calls it in production.
+// CheckSurplusOnce processes a bounded batch of due pool checks. Checks that an
+// earlier pass could not settle come after all other due checks, so they
+// cannot fill every batch. Only the lease component calls it in production.
 func (l *Layer) CheckSurplusOnce(ctx context.Context) {
 	rows, err := l.svc.DB.Pool.Query(ctx, `SELECT installation_id::text, runner_profile_id::text, organization_id::text, generation::text, trim_surplus
-		FROM github_surplus_checks WHERE check_after <= now() ORDER BY check_after, generation LIMIT $1`, surplusBatchSize)
+		FROM github_surplus_checks WHERE check_after <= now()
+		ORDER BY array_position($2::text[], installation_id::text || ':' || runner_profile_id::text || ':' || generation::text) NULLS FIRST,
+			check_after, generation LIMIT $1`, surplusBatchSize, l.surplusDeferred.order())
 	if err == nil {
 		var checks []surplusCheck
 		checks, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (surplusCheck, error) {
@@ -97,7 +147,17 @@ func lockSurplusPool(ctx context.Context, tx pgx.Tx, installationID, profileID s
 	return err
 }
 
+// processSurplusCheck records whether the pass settled the check: acknowledged
+// it, or moved or removed its row. An unsettled check goes behind the other due
+// checks of the next pass.
 func (l *Layer) processSurplusCheck(ctx context.Context, check surplusCheck) {
+	settled := l.checkSurplus(ctx, check)
+	if ctx.Err() == nil {
+		l.surplusDeferred.record(check, !settled)
+	}
+}
+
+func (l *Layer) checkSurplus(ctx context.Context, check surplusCheck) bool {
 	checkCtx, cancel := context.WithTimeout(ctx, surplusCheckTimeout)
 	defer cancel()
 
@@ -110,7 +170,7 @@ func (l *Layer) processSurplusCheck(ctx context.Context, check surplusCheck) {
 	conn, err := l.svc.DB.ConnectSession(checkCtx)
 	if err != nil {
 		l.logSurplusError(checkCtx, check, "github_surplus_failed", "", err)
-		return
+		return false
 	}
 	defer func() { _ = conn.Close(context.Background()) }()
 	var locked bool
@@ -118,10 +178,12 @@ func (l *Layer) processSurplusCheck(ctx context.Context, check surplusCheck) {
 		hashtextextended('sandrun.github-surplus-worker:' || $1::text || ':' || $2::text, 0))`, check.installationID, check.profileID).Scan(&locked)
 	if err != nil {
 		l.logSurplusError(checkCtx, check, "github_surplus_failed", "", err)
-		return
+		return false
 	}
 	if !locked {
-		return
+		// Another session holds the claim and acknowledges it. Keep the row,
+		// which this pass must not change, but try it after the other checks.
+		return false
 	}
 	complete := l.removeSurplus(checkCtx, conn, check) && checkCtx.Err() == nil
 
@@ -144,7 +206,9 @@ func (l *Layer) processSurplusCheck(ctx context.Context, check surplusCheck) {
 	defer ackCancel()
 	if err := l.acknowledgeSurplus(ackCtx, conn, query, args); err != nil {
 		l.logSurplusError(ctx, check, "github_surplus_update_failed", "", err)
+		return false
 	}
+	return true
 }
 
 // acknowledgeSurplus runs the generation-checked statement on the claim
