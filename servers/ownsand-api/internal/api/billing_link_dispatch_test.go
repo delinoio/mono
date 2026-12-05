@@ -379,10 +379,12 @@ func linkDispatchDB(t *testing.T, database *db.DB, trace *linkDispatchTrace) *db
 // newLinkAttemptFixtureAdvancingAfterInsert returns a fixture and a function
 // that arms a one-shot clock advance. The clock moves right after the next
 // link attempt row is inserted, that is after the attempt deadline is
-// computed and before the call is dispatched.
-func newLinkAttemptFixtureAdvancingAfterInsert(t *testing.T, owner string) (*linkAttemptFixture, func(time.Duration)) {
+// computed and before the call is dispatched. The recorder observes the
+// context budget of each LinkOrganization call at the Accounts client.
+func newLinkAttemptFixtureAdvancingAfterInsert(t *testing.T, owner string) (*linkAttemptFixture, func(time.Duration), *linkDispatchRecorder) {
 	t.Helper()
 	var f *linkAttemptFixture
+	recorder := &linkDispatchRecorder{}
 	var pending atomic.Int64
 	trace := &linkDispatchTrace{
 		insert: func() {
@@ -394,8 +396,11 @@ func newLinkAttemptFixtureAdvancingAfterInsert(t *testing.T, owner string) (*lin
 	}
 	f = newLinkAttemptFixture(t, owner, func(o *app.Options) {
 		o.DB = linkDispatchDB(t, o.DB, trace)
+		// A nil observations channel drops the observation; the tests read
+		// the recorder.
+		o.UsageClient = linkDispatchClient{UsageServiceClient: o.UsageClient, recorder: recorder}
 	})
-	return f, func(d time.Duration) { pending.Store(int64(d)) }
+	return f, func(d time.Duration) { pending.Store(int64(d)) }, recorder
 }
 
 // TestBillingLinkDeadlineStartsAfterPendingUnlinkCleanup checks that a slow
