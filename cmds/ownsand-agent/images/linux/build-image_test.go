@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -14,9 +15,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/delinoio/mono/internal/procgroup"
 )
 
 // stubGo replaces only the guest build so publication uses the real lock helper.
@@ -31,6 +35,13 @@ for arg in "$@"; do
   if [ "$prev" = "-o" ]; then out="$arg"; fi
   prev="$arg"
 done
+if [ -n "${STUB_STALL_GUEST:-}" ]; then
+  # Stall like a contender that never returns. The background sleep keeps the
+  # inherited output pipes open, so the fixture must bound the output drain too.
+  sleep 300 &
+  printf '%s\n' "$!" >"$STUB_LOG_DIR/stalled.pid"
+  wait
+fi
 printf '%s\n' "$GOARCH" >"$STUB_LOG_DIR/go.goarch"
 printf 'built' >"$out"
 exit "${STUB_GO_STATUS:-0}"
@@ -217,6 +228,53 @@ func (b *imageBuild) command(arch string, extra ...string) *exec.Cmd {
 func (b *imageBuild) run(arch string, extra ...string) (string, error) {
 	out, err := b.command(arch, extra...).CombinedOutput()
 	return string(out), err
+}
+
+const (
+	// imageContenderTimeout bounds a competing publisher. A normal contender
+	// fails fast on the held lock, so the deadline is far above its runtime and
+	// a loaded machine does not trip it, and far below the Go test timeout.
+	imageContenderTimeout = 60 * time.Second
+	// imageContenderWaitDelay bounds the output drain after a contender exits
+	// or is killed while a descendant still holds its output pipes.
+	imageContenderWaitDelay = 2 * time.Second
+)
+
+// errImageContenderStalled marks a contender that the fixture had to kill
+// because it did not finish before its deadline.
+var errImageContenderStalled = errors.New("contender did not finish before its deadline")
+
+// runImageContender runs a competing publisher with its own execution
+// deadline and output drain bound, independent of the holder. A contender
+// that outlives timeout is killed with its process group. The result then
+// wraps errImageContenderStalled and the output ends with a fixture
+// diagnostic, so the caller can release and reap the holder and report.
+func runImageContender(cmd *exec.Cmd, timeout, waitDelay time.Duration) (string, error) {
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	cmd.WaitDelay = waitDelay
+	procgroup.Set(cmd)
+	if err := cmd.Start(); err != nil {
+		return "", err
+	}
+	var stalled atomic.Bool
+	timer := time.AfterFunc(timeout, func() {
+		stalled.Store(true)
+		_ = procgroup.Signal(cmd.Process, syscall.SIGKILL)
+	})
+	err := cmd.Wait()
+	timer.Stop()
+	if err != nil && stalled.Load() {
+		return out.String() + fmt.Sprintf("\nfixture: contender %v did not finish within %v; killed its process group\n",
+			cmd.Args, timeout), fmt.Errorf("%w: %w", errImageContenderStalled, err)
+	}
+	return out.String(), err
+}
+
+// runContender runs a competing build of the same destination with the
+// default contender deadline.
+func (b *imageBuild) runContender(arch string, extra ...string) (string, error) {
+	return runImageContender(b.command(arch, extra...), imageContenderTimeout, imageContenderWaitDelay)
 }
 
 // seedGuest puts a file at <output-dir>/ownsand-guest that the build must not
@@ -616,6 +674,20 @@ func TestSuccessfulBuildWithKernelPublicationInPrivateStage(t *testing.T) {
 	b.requireNoStage()
 }
 
+// stubPauseConfigMove replaces mv. While $STUB_PAUSE_CONFIG is yes, the
+// publication of the kernel config into $STUB_FINAL_DIR reports ready, waits
+// for "go" on stdin and then fails when $STUB_FAIL_CONFIG is yes.
+const stubPauseConfigMove = `#!/usr/bin/env bash
+if [[ "$3" == */out/vmlinux.config && "$4" -ef "$STUB_FINAL_DIR" && "${STUB_PAUSE_CONFIG:-}" == yes ]]; then
+  printf 'ready\n'
+  read -r release && [ "$release" = go ] || exit 89
+  if [ "${STUB_FAIL_CONFIG:-}" = yes ]; then
+    exit 87
+  fi
+fi
+exec "$STUB_REAL_MV" "$@"
+`
+
 func TestFullAndStandaloneKernelPublicationsShareLock(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -646,17 +718,7 @@ func TestFullAndStandaloneKernelPublicationsShareLock(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			const pause = `#!/usr/bin/env bash
-if [[ "$3" == */out/vmlinux.config && "$4" -ef "$STUB_FINAL_DIR" && "${STUB_PAUSE_CONFIG:-}" == yes ]]; then
-  printf 'ready\n'
-  read -r release && [ "$release" = go ] || exit 89
-  if [ "${STUB_FAIL_CONFIG:-}" = yes ]; then
-    exit 87
-  fi
-fi
-exec "$STUB_REAL_MV" "$@"
-`
-			if err := os.WriteFile(filepath.Join(b.dir, "bin", "mv"), []byte(pause), 0o755); err != nil {
+			if err := os.WriteFile(filepath.Join(b.dir, "bin", "mv"), []byte(stubPauseConfigMove), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			b.env = append(b.env, "STUB_REAL_MV="+realMV, "STUB_FINAL_DIR="+b.out,
@@ -682,8 +744,8 @@ exec "$STUB_REAL_MV" "$@"
 			intermediate["vmlinux"] = "kernel-" + holderGeneration
 			b.requireImageContents(intermediate)
 
-			out, err := contender.CombinedOutput()
-			if err == nil || !strings.Contains(string(out), lock+": another publisher holds the lock") {
+			out, err := runImageContender(contender, imageContenderTimeout, imageContenderWaitDelay)
+			if err == nil || !strings.Contains(out, lock+": another publisher holds the lock") {
 				t.Fatalf("want contention while the config rename is paused, got %v\n%s", err, out)
 			}
 			b.requireImageContents(intermediate)
@@ -711,6 +773,86 @@ exec "$STUB_REAL_MV" "$@"
 			}
 			b.requireNoStage()
 		})
+	}
+}
+
+// TestStalledPublicationContenderIsBounded stalls a contender through the
+// command seam while a holder owns the lock. The contender must end at its own
+// deadline with a fixture diagnostic and a bounded output drain, and the
+// holder must then release, publish and be reaped.
+func TestStalledPublicationContenderIsBounded(t *testing.T) {
+	b := newImageBuild(t)
+	b.installKernelBuilder()
+	b.seedImage("amd64")
+	realMV, err := exec.LookPath("mv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(b.dir, "bin", "mv"), []byte(stubPauseConfigMove), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b.env = append(b.env, "STUB_REAL_MV="+realMV, "STUB_FINAL_DIR="+b.out,
+		"OWNSAND_KERNEL_CACHE="+filepath.Join(b.tmp, "cache"))
+	holder := b.command("arm64", "STUB_KERNEL_GENERATION=-full", "STUB_PAUSE_CONFIG=yes")
+	release, _ := startPublicationMutator(t, holder, filepath.Join(b.logs, "publisher.log"))
+
+	// The stalled stub go leaves a background sleep that holds the contender's
+	// output pipes outside the killed process group.
+	stalledPID := filepath.Join(b.logs, "stalled.pid")
+	t.Cleanup(func() {
+		if data, err := os.ReadFile(stalledPID); err == nil {
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil && pid > 1 {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	})
+	const timeout, waitDelay = 500 * time.Millisecond, 500 * time.Millisecond
+	contender := b.command("arm64", "STUB_KERNEL_GENERATION=-full", "STUB_STALL_GUEST=yes")
+	started := time.Now()
+	out, err := runImageContender(contender, timeout, waitDelay)
+	elapsed := time.Since(started)
+
+	if !errors.Is(err, errImageContenderStalled) {
+		t.Fatalf("want a stalled contender error, got %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "fixture: contender") || !strings.Contains(out, "did not finish within "+timeout.String()) {
+		t.Fatalf("want a fixture diagnostic, got:\n%s", out)
+	}
+	if limit := timeout + waitDelay + 10*time.Second; elapsed > limit {
+		t.Fatalf("stalled contender took %v, want at most %v", elapsed, limit)
+	}
+	if contender.ProcessState == nil {
+		t.Fatal("the stalled contender was not reaped")
+	}
+	if _, err := os.Stat(stalledPID); err != nil {
+		t.Fatalf("the contender never reached the stall: %v\n%s", err, out)
+	}
+
+	// The holder is still paused with the lock. Release and reap it.
+	if _, err := io.WriteString(release, "go\n"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- holder.Wait() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("holder failed after release: %v\n%s", err, b.readLog("publisher.log"))
+		}
+	case <-time.After(30 * time.Second):
+		_ = holder.Process.Kill()
+		<-done
+		t.Fatalf("holder did not exit after release\n%s", b.readLog("publisher.log"))
+	}
+	final := imageOutputs("amd64")
+	final["vmlinux"] = "kernel-full"
+	final["vmlinux.config"] = "config-full"
+	final["rootfs.ext4"] = "rootfs-arm64"
+	b.requireImageContents(final)
+	// The holder removed its stage. SIGKILL gives the contender no chance to
+	// remove its own, so exactly that one stage remains.
+	if stages := pathsWithPrefix(t, b.out, ".ownsand-image-stage."); len(stages) != 1 {
+		t.Fatalf("want only the killed contender's stage, got %v", stages)
 	}
 }
 
@@ -905,7 +1047,7 @@ exec "$STUB_REAL_CP" "$@"
 	lock := b.requireRegularLock()
 	holderStage := filepath.Dir(b.readLog("stage.path"))
 
-	if out, err := b.run("arm64", "STUB_REAL_CP="+realCP); err == nil ||
+	if out, err := b.runContender("arm64", "STUB_REAL_CP="+realCP); err == nil ||
 		!strings.Contains(out, b.lockPath()+": another publisher holds the lock") {
 		t.Fatalf("want a publication lock contention error, got %v\n%s", err, out)
 	}
@@ -991,7 +1133,7 @@ exec "$STUB_REAL_RM" "$@"
 				t.Fatalf("first rename should precede %s: got %q, %v", operation, got, err)
 			}
 
-			if out, err := b.run("arm64"); err == nil ||
+			if out, err := b.runContender("arm64"); err == nil ||
 				!strings.Contains(out, b.lockPath()+": another publisher holds the lock") {
 				t.Fatalf("want contention after wrapper exit while %s is paused, got %v\n%s", operation, err, out)
 			}
@@ -1106,6 +1248,8 @@ func startPublicationMutator(t *testing.T, holder *exec.Cmd, logPath string) (*o
 			_ = holder.Process.Kill()
 			_ = holder.Wait()
 		}
+		// A surviving descendant can keep the notify pipe open. Bound the drain.
+		_ = notifyRead.SetReadDeadline(time.Now().Add(5 * time.Second))
 		_, _ = io.Copy(io.Discard, notifyRead)
 	})
 	if err := notifyRead.SetReadDeadline(time.Now().Add(30 * time.Second)); err != nil {
