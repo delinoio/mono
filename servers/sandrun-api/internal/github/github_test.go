@@ -85,7 +85,7 @@ func TestJobLifecycle(t *testing.T) {
 		t.Fatalf("runner %v", r)
 	}
 	reg, ok := w.gh.RunnerByName("sandrun-" + r.GetRunnerId())
-	if !ok || reg.RunnerGroupID != 1 || !strings.Contains(strings.Join(reg.Labels, ","), "sandrun-linux") || reg.Org != "acme" {
+	if !ok || reg.RunnerGroupID != 1 || !slices.Contains(reg.Labels, "sandrun-linux") || reg.Org != "acme" {
 		t.Fatalf("registration %+v", reg)
 	}
 	jit, ok := w.os.File(w.osOrg, r.GetOwnsandSandboxId(), github.JITFilePath(sandrunv1.GuestOs_GUEST_OS_LINUX))
@@ -1211,7 +1211,7 @@ func TestRenamedProfile(t *testing.T) {
 	eventually(t, "runners with the new label", func() bool { return len(w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)) == 2 })
 	for _, r := range w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK) {
 		reg, ok := w.gh.RunnerByName("sandrun-" + r.GetRunnerId())
-		if !ok || !strings.Contains(strings.Join(reg.Labels, ","), "sandrun-linux2") {
+		if !ok || !slices.Contains(reg.Labels, "sandrun-linux2") {
 			t.Fatalf("registration %+v", reg)
 		}
 	}
