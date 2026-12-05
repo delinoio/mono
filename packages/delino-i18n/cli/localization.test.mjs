@@ -43,6 +43,7 @@ import {
   validateTranslation,
   writeJson,
 } from "./catalog.mjs";
+import { scanMarkdown } from "./markdown-code.mjs";
 
 async function temporary(t) {
   const directory = await mkdtemp(join(tmpdir(), "delino-localization-"));
@@ -759,6 +760,58 @@ test("Markdown protects code, placeholders, links, heading structure and YAML se
     ),
     "`[Literal](/path/)`\n\n```md\n[Literal](/path/)\n```\n",
   );
+});
+
+test("code spans pair within one GFM table cell and never across cells or rows", () => {
+  const spans = (text) =>
+    scanMarkdown(text).code.map((range) => text.slice(range.start, range.end));
+
+  // An unmatched backtick in one cell never pairs with the next cell's span.
+  const split = "| Text | Code |\n| --- | --- |\n| Prefix ` | `one` |\n";
+  assert.deepEqual(spans(split), ["`one`"]);
+  validateTranslation(split, split.replace("Prefix", "Translated"), true);
+  assert.throws(
+    () => validateTranslation(split, split.replace("one", "two"), true),
+    /protected code spans/u,
+  );
+  // A link-like text inside the real code span keeps its literal destination.
+  const literal =
+    "| Text | Code |\n| --- | --- |\n| Prefix ` | `[code](/example)` |\n";
+  assert.equal(localizeLinks(literal, "ko", "en"), literal);
+
+  // Three cells: backticks that straddle two cells stay prose, an escaped
+  // pipe stays inside its cell and its span stays code.
+  const three =
+    "| a | b | c |\n| --- | --- | --- |\n| x ` | y ` | `a \\| b` |\n";
+  assert.deepEqual(spans(three), ["`a \\| b`"]);
+  validateTranslation(three, three.replace("y", "w"), true);
+  assert.throws(
+    () => validateTranslation(three, three.replace("a \\|", "c \\|"), true),
+    /protected code spans/u,
+  );
+
+  // Adjacent rows never pair across the row boundary, and a header or a row
+  // without outer pipes splits the same way.
+  const rows = "a | b\n--|--\nx ` | y\n`p` | z `\n";
+  assert.deepEqual(spans(rows), ["`p`"]);
+  assert.deepEqual(spans("| a |\n| - |\n| `x |\n| y` |\n"), []);
+
+  // A table inside a block quote or list item and after paragraph lines.
+  assert.deepEqual(spans("> | a | b |\n> | - | - |\n> | ` | `x` |\n"), ["`x`"]);
+  assert.deepEqual(spans("- | a | b |\n  | - | - |\n  | ` | `x` |\n"), ["`x`"]);
+  assert.deepEqual(spans("intro `one\n| a | b |\n| - | - |\n| ` | `x` |\n"), [
+    "`x`",
+  ]);
+  assert.deepEqual(spans("intro `one`\n| a | b |\n| - | - |\n| ` | `x` |\n"), [
+    "`one`",
+    "`x`",
+  ]);
+
+  // Controls: a multi-line paragraph pairs across lines, and a header with a
+  // different cell count from its delimiter row is a paragraph, not a table.
+  assert.deepEqual(spans("| a ` | b |\n| x ` | y |\n"), ["` | b |\n| x `"]);
+  assert.deepEqual(spans("| a | b |\n| - |\n| x ` | y ` |\n"), ["` | y `"]);
+  assert.deepEqual(spans("one ` two\n\nthree ` four"), []);
 });
 
 test("Markdown protects full inline destinations, definitions and autolinks", () => {
