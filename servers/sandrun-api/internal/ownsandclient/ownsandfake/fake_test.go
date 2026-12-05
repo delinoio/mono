@@ -76,6 +76,92 @@ func TestCreateSandboxDetachesStoredRequest(t *testing.T) {
 	}
 }
 
+// TestCreateRequestOrganizationForms checks that an omitted organization_id and
+// the explicit organization of the client are the same create request.
+func TestCreateRequestOrganizationForms(t *testing.T) {
+	t.Parallel()
+
+	const org, key = "org", "key"
+	newRequest := func(idempotencyKey, organizationID string) *ownsandv1.CreateSandboxRequest {
+		return &ownsandv1.CreateSandboxRequest{
+			OrganizationId: organizationID,
+			IdempotencyKey: idempotencyKey,
+			Source:         &ownsandv1.SandboxSource{Source: &ownsandv1.SandboxSource_BaseImage{BaseImage: ownsandv1.BaseImage_BASE_IMAGE_LINUX}},
+		}
+	}
+	newClient := func(t *testing.T) ownsandclient.Client {
+		t.Helper()
+		fake := ownsandfake.New()
+		fake.AddOrg(org, key)
+		client, err := fake.New(org, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return client
+	}
+
+	for _, test := range []struct {
+		name          string
+		first, second string
+	}{
+		{name: "explicit then omitted", first: org, second: ""},
+		{name: "omitted then explicit", first: "", second: org},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			client := newClient(t)
+			ctx := t.Context()
+			first := newRequest("sandbox", test.first)
+			created, err := client.CreateSandbox(ctx, first)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := first.GetOrganizationId(); got != test.first {
+				t.Errorf("caller request organization_id = %q, want %q", got, test.first)
+			}
+			second := newRequest("sandbox", test.second)
+			replayed, err := client.CreateSandbox(ctx, second)
+			if err != nil {
+				t.Fatalf("replay with the other organization form: %v", err)
+			}
+			if !proto.Equal(replayed, created) {
+				t.Errorf("replay returned %v, want %v", replayed, created)
+			}
+			if got := second.GetOrganizationId(); got != test.second {
+				t.Errorf("caller replay organization_id = %q, want %q", got, test.second)
+			}
+			for _, req := range []*ownsandv1.CreateSandboxRequest{first, second} {
+				found, err := client.GetSandboxByCreateRequest(ctx, req)
+				if err != nil {
+					t.Fatalf("get by create request with organization_id %q: %v", req.GetOrganizationId(), err)
+				}
+				if !proto.Equal(found, created) {
+					t.Errorf("get by create request returned %v, want %v", found, created)
+				}
+			}
+		})
+	}
+
+	t.Run("distinct parameters conflict", func(t *testing.T) {
+		t.Parallel()
+
+		client := newClient(t)
+		ctx := t.Context()
+		if _, err := client.CreateSandbox(ctx, newRequest("sandbox", "")); err != nil {
+			t.Fatal(err)
+		}
+		changed := newRequest("sandbox", org)
+		changed.Labels = map[string]string{"runner": "changed"}
+		if _, err := client.CreateSandbox(ctx, changed); connect.CodeOf(err) != connect.CodeAlreadyExists {
+			t.Errorf("create with changed parameters returned %v, want already_exists", err)
+		}
+		if _, err := client.GetSandboxByCreateRequest(ctx, changed); connect.CodeOf(err) != connect.CodeAlreadyExists {
+			t.Errorf("get by create request with changed parameters returned %v, want already_exists", err)
+		}
+	})
+}
+
 type writerFunc func([]byte) (int, error)
 
 func (f writerFunc) Write(p []byte) (int, error) {
