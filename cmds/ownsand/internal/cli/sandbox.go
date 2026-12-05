@@ -145,7 +145,10 @@ func (a *app) sandboxCreate(ctx context.Context, name string, args []string) err
 		return err
 	}
 	info := sb.Info()
-	if *wait {
+	// A create reply that is already FAILED or DELETED, as an idempotent replay
+	// of an ended sandbox returns it, is final: waiting would only add a read
+	// that can fail before the record is printed.
+	if *wait && !ownsand.IsTerminal(info.GetState()) {
 		fmt.Fprintf(a.env.Stderr, "Created sandbox %s; waiting until it is ready...\n", safeText(sb.ID()))
 		if info, err = sb.WaitStable(ctx); err != nil {
 			if isCallerInterrupt(ctx, err) {

@@ -65,6 +65,11 @@ type fakeServer struct {
 	legacyLimitsAPI bool
 	deviceLimits    *ownsandv1.DeviceLimits
 	creat           []*ownsandv1.CreateSandboxRequest
+	// createState and createEndReason, when set before a command, are the state
+	// and end reason of the CreateSandbox reply, as an idempotent replay of an
+	// ended sandbox returns them. The default state is CREATING.
+	createState     ownsandv1.SandboxState
+	createEndReason ownsandv1.SandboxEndReason
 	// getSandboxIDs are the sandbox IDs of the GetSandbox requests, in order.
 	getSandboxIDs []string
 	// listOrgPageSizes are the page sizes of the ListOrganizations requests,
@@ -252,11 +257,17 @@ func (h *fakeSandbox) CreateSandbox(_ context.Context, r *connect.Request[ownsan
 	h.f.mu.Lock()
 	h.f.creat = append(h.f.creat, r.Msg)
 	reject := h.f.reject
+	state := cmp.Or(h.f.createState, ownsandv1.SandboxState_SANDBOX_STATE_CREATING)
+	endReason := h.f.createEndReason
 	h.f.mu.Unlock()
 	if reject != nil {
 		return nil, reject
 	}
-	return connect.NewResponse(&ownsandv1.CreateSandboxResponse{Sandbox: &ownsandv1.Sandbox{SandboxId: h.f.sb, OrganizationId: r.Msg.GetOrganizationId(), State: ownsandv1.SandboxState_SANDBOX_STATE_CREATING}}), nil
+	sb := &ownsandv1.Sandbox{SandboxId: h.f.sb, OrganizationId: r.Msg.GetOrganizationId(), State: state}
+	if endReason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED {
+		sb.EndReason = &endReason
+	}
+	return connect.NewResponse(&ownsandv1.CreateSandboxResponse{Sandbox: sb}), nil
 }
 
 func (h *fakeSandbox) GetSandbox(_ context.Context, r *connect.Request[ownsandv1.GetSandboxRequest]) (*connect.Response[ownsandv1.GetSandboxResponse], error) {
