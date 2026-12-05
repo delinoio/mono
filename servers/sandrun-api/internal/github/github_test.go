@@ -2103,10 +2103,15 @@ func runUpstreamTimeoutFixture(t *testing.T, clientTimeout, limit time.Duration)
 		case <-release:
 		}
 	}))
-	// The independent release does not depend on the RPC returning.
-	releaseTimer := time.AfterFunc(limit+releaseGrace, releaseFn)
+	// releaseTimer is armed only after the environment is set up, so that the
+	// release is measured from the same point as the outer deadline. Cleanups
+	// run on the test goroutine after the test body, so the plain variable is
+	// safe here.
+	var releaseTimer *time.Timer
 	t.Cleanup(func() {
-		releaseTimer.Stop()
+		if releaseTimer != nil {
+			releaseTimer.Stop()
+		}
 		releaseFn()
 		upstream.Close()
 	})
@@ -2125,6 +2130,14 @@ func runUpstreamTimeoutFixture(t *testing.T, clientTimeout, limit time.Duration)
 	w := &ghWorld{env: env, org: env.NewOrg("alice")}
 	state := w.installState(t, w.org.Admin)
 
+	// Arm the independent release and the outer deadline together, after all
+	// setup. The setup creates a database environment and takes an unbounded
+	// amount of time when other tests of the package run in parallel; a timer
+	// armed before it could release the handler before the RPC even started,
+	// or before the outer deadline expired, and the fixture would then measure
+	// its own setup instead of the client timeout. The release does not depend
+	// on the RPC returning.
+	releaseTimer = time.AfterFunc(limit+releaseGrace, releaseFn)
 	ctx, cancel := context.WithTimeout(t.Context(), limit)
 	defer cancel()
 	start := time.Now()
@@ -2132,6 +2145,14 @@ func runUpstreamTimeoutFixture(t *testing.T, clientTimeout, limit time.Duration)
 		OrganizationId: w.org.ID, GithubInstallationId: 501, Code: "test-code", State: state,
 	}))
 	out := upstreamTimeoutOutcome{err: err, outerErr: ctx.Err(), elapsed: time.Since(start), reached: reached.Load()}
+	// The deadline travels to the server as a timeout, and the server can
+	// answer deadline_exceeded a moment before the local context timer
+	// publishes ctx.Err() when the process is loaded. A deadline_exceeded
+	// reply is the expiry of the outer deadline: the GitHub client timeout
+	// maps to unavailable, never to deadline_exceeded.
+	if out.outerErr == nil && testenv.Code(err) == connect.CodeDeadlineExceeded {
+		out.outerErr = context.DeadlineExceeded
+	}
 	// When the RPC outlived the limit, release the handler now instead of
 	// waiting for the timer, and wait for it to exit within a bound.
 	if out.outerErr != nil {
