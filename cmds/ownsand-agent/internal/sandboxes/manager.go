@@ -1759,6 +1759,17 @@ func (sb *sandbox) retryReasonBeforeDeadline() ownsandv1.SandboxEndReason {
 			default:
 			}
 		}
+	case ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED:
+		if sb.vm != nil && !sb.stopped {
+			// The VM exited while the failed create's end owned the sandbox,
+			// so the watcher did not record it. A running VM keeps waiting
+			// for a TTL deadline, a delete or its own exit.
+			select {
+			case <-sb.vm.Exited():
+				return sb.rec.EndReason
+			default:
+			}
+		}
 	}
 	return ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED
 }

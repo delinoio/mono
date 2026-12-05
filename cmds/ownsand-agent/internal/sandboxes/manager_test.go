@@ -3524,6 +3524,88 @@ func TestCreateFailureEndRetry(t *testing.T) {
 	}
 }
 
+// TestCreateFailureEndRetriesAfterConfirmedVMExit checks that a failed
+// runtime delete of a CREATE_FAILED end does not lose a confirmed VM exit:
+// the next Tick before any TTL retries the cleanup and publishes the terminal
+// FAILED / CREATE_FAILED entry. A VM that still runs is not retried before
+// the deadline.
+func TestCreateFailureEndRetriesAfterConfirmedVMExit(t *testing.T) {
+	const (
+		deleting = ownsandv1.SandboxState_SANDBOX_STATE_DELETING
+		failed   = ownsandv1.SandboxState_SANDBOX_STATE_FAILED
+		reason   = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED
+	)
+	for _, exited := range []bool{true, false} {
+		name := "vm still running"
+		if exited {
+			name = "vm exited during the failed delete"
+		}
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.m.runningBackoff = time.Millisecond
+			cmd := e.createCmd(1, time.Hour, 2*time.Hour)
+			id := cmd.GetSandboxId()
+			var restore func()
+			e.rt.onCreate = func(vmruntime.Spec) { restore = failRevisions(t, e.st) }
+			e.m.onRunningCommitFailed = func(_ int, willRetry bool) {
+				if willRetry {
+					return
+				}
+				restore()
+				e.rt.mu.Lock()
+				e.rt.deleteFails = 1
+				e.rt.mu.Unlock()
+				if exited {
+					// The VM exits while the first runtime delete runs and fails.
+					e.rt.onDelete = func() {
+						e.rt.onDelete = nil
+						e.stopVM(id)
+					}
+				}
+			}
+			entry, err := e.m.Create(context.Background(), cmd)
+			requireInternal(t, err)
+			if entry != nil {
+				t.Fatalf("create returned entry %v after cleanup failed", entry)
+			}
+			if got := persistedState(t, e.st, id); got != deleting {
+				t.Fatalf("saved state after failed cleanup = %v, want DELETING", got)
+			}
+			if calls := e.rt.deleteCallCount(); calls != 1 {
+				t.Fatalf("runtime Delete called %d times by the create, want 1", calls)
+			}
+
+			e.tickAndWait()
+			if !exited {
+				// The VM runs and no deadline passed, so Tick leaves the end alone.
+				if calls := e.rt.deleteCallCount(); calls != 1 {
+					t.Fatalf("runtime Delete called %d times before the deadline, want 1", calls)
+				}
+				if got := persistedState(t, e.st, id); got != deleting {
+					t.Fatalf("saved state = %v, want DELETING until the deadline", got)
+				}
+				return
+			}
+			if calls := e.rt.deleteCallCount(); calls != 2 {
+				t.Fatalf("runtime Delete called %d times after the next Tick, want 2", calls)
+			}
+			rec := persistedRecord(t, e.st, id)
+			if rec.State != failed || rec.EndReason != reason {
+				t.Fatalf("saved record state = %v, reason = %v, want FAILED / CREATE_FAILED", rec.State, rec.EndReason)
+			}
+			if last := e.out.lastEntry(id); last.GetState() != failed || last.GetEndReason() != reason {
+				t.Fatalf("last published entry = %v, want FAILED / CREATE_FAILED", last)
+			}
+			if e.rt.hasFiles(id) {
+				t.Fatal("runtime files remain after the retried cleanup")
+			}
+			if calls := e.ex.endedCalls(id); calls != 1 || e.ex.ended[id] != reason {
+				t.Fatalf("exec tracker received %d notifications with reason %v, want one CREATE_FAILED", calls, e.ex.ended[id])
+			}
+		})
+	}
+}
+
 // TestCreateKeepsSandboxTrackedWhenTheEndFails checks that, when neither the
 // RUNNING record nor the end of the sandbox can be recorded, the sandbox and
 // its VM stay tracked, and that a delete or a TTL tick ends them later.
