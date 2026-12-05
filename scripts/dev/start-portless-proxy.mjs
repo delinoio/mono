@@ -64,6 +64,9 @@ const PortlessSkipValues = Object.freeze(new Set(["0", "false", "skip"]));
 const DefaultProxyAddress = "127.0.0.1";
 const DefaultProxyPort = 443;
 const DefaultHttpProxyPort = 80;
+// The port that Portless 0.18.1 checks first, for a state directory without a
+// recorded `proxy.port`, when no port is requested.
+const FallbackProxyPort = 1355;
 const ProbeTimeoutMs = 1000;
 const execFileAsync = promisify(execFile);
 
@@ -564,6 +567,80 @@ async function checkProxyState(stateDir, guardPort, requestedPort, signal) {
   return null;
 }
 
+// Reads `proxy.port` the way the pinned Portless does: no ownership checks and
+// `parseInt` semantics. Returns the port that `portless proxy start` checks
+// first for a custom state directory, or null when that value is unusable.
+function discoveryPortOf(stateDir) {
+  let recorded = Number.NaN;
+  try {
+    recorded = Number.parseInt(
+      readFileSync(join(stateDir, "proxy.port"), "utf8").trim(),
+      10,
+    );
+  } catch {
+    // A missing record selects the fallback port.
+  }
+  if (Number.isNaN(recorded)) return FallbackProxyPort;
+  return recorded >= 1 && recorded <= 65535 ? recorded : null;
+}
+
+// Workaround for Portless 0.18.1 with a custom `PORTLESS_STATE_DIR` and no
+// valid `PORTLESS_PORT`. `portless proxy start` first checks the port in the
+// state directory's `proxy.port` (1355 without that record) and treats any
+// listening socket there as the running proxy. Otherwise it starts at the mode
+// default (443, or 80 for plain HTTP), where it treats any listener as the
+// running proxy too. This check follows the same order and fails closed:
+//   - A Portless proxy that answers on a checked port is reused only when this
+//     state directory records it (port, then process start time, listening
+//     PID or CA). An unused listener on the mode default does not matter then.
+//   - A Portless proxy that this state does not record, or a listener that
+//     does not answer as Portless, stops the preflight before Turbo. It does
+//     not select the mode default for Portless: the user chooses a free port
+//     with `PORTLESS_PORT` or a different state directory.
+//   - Free ports start the proxy with the pinned CLI as before.
+// Remove this check once the pinned CLI verifies listener ownership.
+async function checkCustomStateProxy(stateDir, modeDefaultPort, signal) {
+  const readState = readTrustedState(stateDir);
+  const pid = recordedProxyPid(stateDir, readState);
+  const discoveryPort = discoveryPortOf(stateDir);
+  const ports = [discoveryPort, modeDefaultPort].filter(
+    (port, index, all) => port !== null && all.indexOf(port) === index,
+  );
+  for (const port of ports) {
+    const listener = await probeListener(port, signal);
+    if (signal?.aborted) return null;
+    if (listener === ListenerKind.Free) continue;
+    if (listener === ListenerKind.Portless) {
+      const recorded = parsePort(readState("proxy.port")) === port;
+      const matches =
+        recorded &&
+        (process.platform === "win32" ||
+          (await matchesRecordedProxy(readState, port, pid, signal)));
+      if (signal?.aborted) return null;
+      if (matches) return { pid };
+      log({
+        event: PreflightEvent.StateMismatch,
+        address: DefaultProxyAddress,
+        port,
+        expectedStateDir: stateDir,
+        reason: "the Portless proxy does not match the state directory",
+        hint: "Stop the proxy with `portless proxy stop` from the Portless installation that started it, set PORTLESS_PORT to a free port, or set PORTLESS_STATE_DIR to the directory that the proxy uses, then rerun `pnpm dev`.",
+      });
+      return null;
+    }
+    log({
+      event: PreflightEvent.StateMismatch,
+      address: DefaultProxyAddress,
+      port,
+      expectedStateDir: stateDir,
+      reason: "the listener does not answer as Portless",
+      hint: "Stop the program that listens on this port, set PORTLESS_PORT to a free port, or set PORTLESS=0 to run the apps on their fixed ports, then rerun `pnpm dev`.",
+    });
+    return null;
+  }
+  return { pid: recordedProxyPid(stateDir) };
+}
+
 export async function startPortlessProxy({ signal } = {}) {
   if (signal?.aborted) return 1;
   const portlessSetting = process.env.PORTLESS;
@@ -609,19 +686,15 @@ export async function startPortlessProxy({ signal } = {}) {
     (!stateOverride && process.platform !== "win32" && defaultHttpsMode()
       ? DefaultProxyPort
       : null);
-  // With a custom state directory or a requested port, Portless 0.18.1 treats
-  // any listening socket on the effective port as an existing proxy, so Turbo
-  // would start behind an unrelated server. Reject a listener that does not
-  // answer as Portless before the start. Without either override, the pinned
-  // start path and the default HTTPS guard below keep their behavior.
-  // Remove this probe once the pinned CLI verifies listener ownership.
-  const effectivePort =
-    requestedPort ??
-    (stateOverride
-      ? defaultHttpsMode()
-        ? DefaultProxyPort
-        : DefaultHttpProxyPort
-      : null);
+  // With a requested port, Portless 0.18.1 treats any listening socket on that
+  // port as an existing proxy, so Turbo would start behind an unrelated
+  // server. Reject a listener that does not answer as Portless before the
+  // start. A custom state directory without a requested port needs the
+  // discovery check in `checkCustomStateProxy` instead. Without either
+  // override, the pinned start path and the default HTTPS guard keep their
+  // behavior. Remove this probe once the pinned CLI verifies listener
+  // ownership.
+  const effectivePort = requestedPort;
   if (effectivePort !== null) {
     const listener = await probeListener(effectivePort, signal);
     if (signal?.aborted) return 1;
@@ -637,12 +710,14 @@ export async function startPortlessProxy({ signal } = {}) {
       return 1;
     }
   }
-  const state = await checkProxyState(
-    stateDir,
-    guardPort,
-    requestedPort,
-    signal,
-  );
+  const state =
+    stateOverride && requestedPort === null
+      ? await checkCustomStateProxy(
+          stateDir,
+          defaultHttpsMode() ? DefaultProxyPort : DefaultHttpProxyPort,
+          signal,
+        )
+      : await checkProxyState(stateDir, guardPort, requestedPort, signal);
   if (signal?.aborted || state === null) return 1;
 
   const stopStatus = await stopOutdatedProxy(
