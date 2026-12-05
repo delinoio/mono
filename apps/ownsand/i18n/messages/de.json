@@ -198,6 +198,8 @@
   "billingBanner.manageBilling": "Abrechnung auf {site} verwalten",
   "signIn.notConfigured": "Die Anmeldung ist für diesen Build nicht konfiguriert.",
   "auth.storageUnavailable": "Die Anmeldung ist nicht verfügbar, da dein Browser den lokalen Speicher blockiert.",
+  "auth.sharedSignOutFailed": "Die gemeinsame Abmeldung konnte nicht gestartet werden. Ihre Delino-Sitzung ist möglicherweise noch aktiv.",
+  "auth.retrySignOut": "Abmeldung erneut versuchen",
   "signIn.tagline": "Betreiben Sie Sandboxes auf Geräten, die Ihrem Team bereits gehören.",
   "notFound.title": "Seite nicht gefunden",
   "common.create": "Erstellen",

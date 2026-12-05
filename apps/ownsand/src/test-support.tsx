@@ -41,6 +41,7 @@ export function renderConsole(
     signIn: async () => {},
     signInFailed: false,
     signOut: async () => {},
+    signOutFailed: false,
     getAccessToken: async () => "token",
   };
   const queryClient =

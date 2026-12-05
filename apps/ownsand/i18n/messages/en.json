@@ -198,6 +198,8 @@
   "billingBanner.manageBilling": "Manage billing at {site}",
   "signIn.notConfigured": "Sign-in is not configured for this build.",
   "auth.storageUnavailable": "Sign-in is unavailable because your browser blocks local storage.",
+  "auth.sharedSignOutFailed": "Shared sign-out did not start. Your Delino session may still be active.",
+  "auth.retrySignOut": "Retry sign-out",
   "signIn.tagline": "Run sandboxes on the devices your team already owns.",
   "notFound.title": "Page not found",
   "common.create": "Create",

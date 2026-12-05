@@ -152,6 +152,7 @@ function renderConsole(
     },
     signInFailed: options.signInFailed ?? false,
     signOut: async () => {},
+    signOutFailed: false,
     getAccessToken: async () => "token",
   };
   const queryClient =

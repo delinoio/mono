@@ -198,6 +198,8 @@
   "billingBanner.manageBilling": "{site} で請求を管理",
   "signIn.notConfigured": "このビルドではサインインが設定されていません。",
   "auth.storageUnavailable": "ブラウザーがローカルストレージをブロックしているため、サインインできません。",
+  "auth.sharedSignOutFailed": "共通のサインアウト処理を開始できませんでした。Delino セッションがまだ有効な場合があります。",
+  "auth.retrySignOut": "サインアウトを再試行",
   "signIn.tagline": "チームがすでに所有しているデバイスでサンドボックスを実行できます。",
   "notFound.title": "ページが見つかりません",
   "common.create": "作成",

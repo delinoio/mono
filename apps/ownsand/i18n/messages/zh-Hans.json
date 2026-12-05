@@ -198,6 +198,8 @@
   "billingBanner.manageBilling": "前往 {site} 管理结算",
   "signIn.notConfigured": "此构建版本未配置登录功能。",
   "auth.storageUnavailable": "浏览器阻止了本地存储，因此无法登录。",
+  "auth.sharedSignOutFailed": "未能启动统一退出流程。您的 Delino 会话可能仍然有效。",
+  "auth.retrySignOut": "重试退出登录",
   "signIn.tagline": "在团队现有的设备上运行沙盒。",
   "notFound.title": "找不到页面",
   "common.create": "创建",

@@ -222,3 +222,95 @@ describe("token acquisition failures under the console", () => {
     }
   });
 });
+
+describe("shared sign-out failure under the console", () => {
+  let signOutCalls: Array<string | undefined>;
+  let discoveryFails: boolean;
+  let signedIn: boolean;
+
+  /** Like `@logto/client`: tokens are cleared before the discovery request. */
+  class DiscoveryClient extends FakeLogtoClient {
+    override isAuthenticated = async () => signedIn;
+    override signOut = async (postLogoutRedirectUri?: string) => {
+      signOutCalls.push(postLogoutRedirectUri);
+      signedIn = false;
+      if (discoveryFails) {
+        throw new TypeError("discovery failed");
+      }
+    };
+  }
+
+  function renderConsole() {
+    serveOrganizations();
+    render(
+      <LogtoProvider
+        config={{ endpoint: "https://logto.test", appId: "app" }}
+        LogtoClientClass={DiscoveryClient as never}
+      >
+        <LogtoBridge>
+          <Console config={config} queryClient={testQueryClient()} />
+        </LogtoBridge>
+      </LogtoProvider>,
+    );
+  }
+
+  beforeEach(() => {
+    signOutCalls = [];
+    discoveryFails = false;
+    signedIn = true;
+  });
+
+  test("shows the failure and a retry on the sign-in screen, and a retry starts the redirect", async () => {
+    discoveryFails = true;
+    renderConsole();
+    expect(await screen.findByText("Acme Robotics")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+
+    // The local session is gone, so the signed-out screen shows the failure.
+    const alert = await screen.findByText(/Shared sign-out did not start/);
+    expect(alert.closest('[role="alert"]')).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Sign in with Delino" }),
+    ).toBeTruthy();
+    expect(signOutCalls).toEqual([window.location.origin]);
+
+    discoveryFails = false;
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Retry sign-out" }));
+    });
+    // The retry went to the shared redirect with the console origin.
+    expect(signOutCalls).toEqual([
+      window.location.origin,
+      window.location.origin,
+    ]);
+    await waitFor(() => {
+      expect(screen.queryByText(/Shared sign-out did not start/)).toBeNull();
+    });
+    expect(screen.queryByRole("button", { name: "Retry sign-out" })).toBeNull();
+  });
+
+  test("a failed retry keeps the failure notice", async () => {
+    discoveryFails = true;
+    renderConsole();
+    expect(await screen.findByText("Acme Robotics")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    await screen.findByText(/Shared sign-out did not start/);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Retry sign-out" }));
+    });
+    expect(signOutCalls.length).toBe(2);
+    expect(screen.getByText(/Shared sign-out did not start/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retry sign-out" })).toBeTruthy();
+  });
+
+  test("a normal sign-out returns to the console origin without a notice", async () => {
+    renderConsole();
+    expect(await screen.findByText("Acme Robotics")).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    });
+    expect(signOutCalls).toEqual([window.location.origin]);
+    expect(screen.queryByText(/Shared sign-out did not start/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry sign-out" })).toBeNull();
+  });
+});

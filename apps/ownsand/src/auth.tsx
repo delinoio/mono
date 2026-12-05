@@ -33,7 +33,15 @@ export interface Auth {
    * token request or the callback) never sets it.
    */
   signInFailed: boolean;
+  /** Starts shared sign-out, or returns the active attempt. It resolves on failure. */
   signOut(): Promise<void>;
+  /**
+   * Whether the latest shared sign-out failed before the redirect started.
+   * The SDK clears the local session first, so the console can already show
+   * the signed-out screen while this is true. The next `signOut` call clears
+   * it.
+   */
+  signOutFailed: boolean;
   /**
    * A current access token for the control plane API resource. It resolves
    * to `undefined` when there is no usable session and rejects with
@@ -197,6 +205,7 @@ export const NOT_CONFIGURED: Auth = {
   signIn: async () => {},
   signInFailed: false,
   signOut: async () => {},
+  signOutFailed: false,
   getAccessToken: async () => undefined,
 };
 
@@ -268,10 +277,31 @@ export function LogtoBridge({ children }: { children: ReactNode }) {
     getIdTokenClaims,
     getAccessTokenOrThrow,
     signInOrThrow,
-    signOut,
+    signOutOrThrow,
   } = useLogto();
   const attemptCount = useRef(0);
   const [signInFailed, setSignInFailed] = useState(false);
+  const activeSignOut = useRef<Promise<void> | undefined>(undefined);
+  const [signOutFailed, setSignOutFailed] = useState(false);
+  const startSignOut = useCallback(() => {
+    // Keep sign-out attempts from overlapping.
+    if (activeSignOut.current) return activeSignOut.current;
+    // A pending invitation secret must not outlive the session.
+    pendingInvitation.clear();
+    setSignOutFailed(false);
+    // The pinned React SDK patch gives sign-out its own rejection. The plain
+    // `signOut` swallows the error after it cleared the local session, which
+    // leaves the user on the signed-out screen with no sign of the failure.
+    // Remove the patch use when the SDK exposes an operation-specific
+    // sign-out result.
+    const attempt = signOutOrThrow(window.location.origin)
+      .catch(() => setSignOutFailed(true))
+      .finally(() => {
+        activeSignOut.current = undefined;
+      });
+    activeSignOut.current = attempt;
+    return attempt;
+  }, [signOutOrThrow]);
   // The SDK sets `isLoading` for every token request, not only while it
   // restores the session. The console unmounts its pages while `isLoading`
   // is true, so each page that requested a token unmounted itself, mounted
@@ -308,11 +338,8 @@ export function LogtoBridge({ children }: { children: ReactNode }) {
         }
       },
       signInFailed,
-      signOut: async () => {
-        // A pending invitation secret must not outlive the session.
-        pendingInvitation.clear();
-        await signOut(window.location.origin);
-      },
+      signOut: startSignOut,
+      signOutFailed,
       getAccessToken: async () => {
         try {
           // The pinned SDK patch exposes the refresh rejection. The plain
@@ -336,7 +363,8 @@ export function LogtoBridge({ children }: { children: ReactNode }) {
       userId,
       signInFailed,
       signInOrThrow,
-      signOut,
+      startSignOut,
+      signOutFailed,
       getAccessTokenOrThrow,
     ],
   );
@@ -388,6 +416,7 @@ export function MockAuthProvider({ children }: { children: ReactNode }) {
       signIn,
       signInFailed: false,
       signOut,
+      signOutFailed: false,
       getAccessToken: async () => (signedIn ? "mock-access-token" : undefined),
     }),
     [signedIn, signIn, signOut],
