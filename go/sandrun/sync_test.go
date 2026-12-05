@@ -5022,21 +5022,6 @@ func TestExtractRejectsPathTraversal(t *testing.T) {
 		t.Fatalf("links inside: %v", err)
 	}
 
-	dir := t.TempDir()
-	st, err := extractor.extractArchive(ctx, tarOf(t,
-		&tar.Header{Typeflag: tar.TypeDir, Name: "./", Mode: 0o755},
-		&tar.Header{Typeflag: tar.TypeReg, Name: "./a/f", Size: 3, Mode: 0o644},
-		&tar.Header{Typeflag: tar.TypeLink, Name: "./a/g", Linkname: "./a/f"},
-		&tar.Header{Typeflag: tar.TypeSymlink, Name: "./a/l", Linkname: "f"},
-		&tar.Header{Typeflag: tar.TypeFifo, Name: "./fifo"},
-	), dir)
-	if err != nil || st.files != 3 || len(st.warnings) != 1 {
-		t.Fatalf("valid archive: %+v %v", st, err)
-	}
-	if b, _ := os.ReadFile(filepath.Join(dir, "a/g")); string(b) != "xxx" {
-		t.Fatal("hard link content")
-	}
-
 	// Entry limits are checked during extraction.
 	extractor.fileLimit, extractor.totalLimit = 10, 15
 	var le *LimitError
@@ -5049,6 +5034,70 @@ func TestExtractRejectsPathTraversal(t *testing.T) {
 	), t.TempDir()); !errors.As(err, &le) || le.Total != 16 {
 		t.Fatalf("total limit: %v", err)
 	}
+}
+
+// TestExtractValidArchive extracts an archive of a directory, a regular file,
+// a hard link, a symbolic link and a FIFO. The symbolic link is created only
+// when the destination supports it; a host that denies symbolic links must
+// keep the other entries and report one warning for the link.
+func TestExtractValidArchive(t *testing.T) {
+	t.Parallel()
+
+	entries := func() io.Reader {
+		return tarOf(t,
+			&tar.Header{Typeflag: tar.TypeDir, Name: "./", Mode: 0o755},
+			&tar.Header{Typeflag: tar.TypeReg, Name: "./a/f", Size: 3, Mode: 0o644},
+			&tar.Header{Typeflag: tar.TypeLink, Name: "./a/g", Linkname: "./a/f"},
+			&tar.Header{Typeflag: tar.TypeSymlink, Name: "./a/l", Linkname: "f"},
+			&tar.Header{Typeflag: tar.TypeFifo, Name: "./fifo"},
+		)
+	}
+	const fifoWarning = "fifo: skipped an archive entry of an unsupported type"
+
+	t.Run("symlinks available", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		if err := os.Symlink("probe-target", filepath.Join(dir, "probe")); err != nil {
+			t.Skipf("this destination does not support symbolic links: %v", err)
+		}
+		if err := os.Remove(filepath.Join(dir, "probe")); err != nil {
+			t.Fatal(err)
+		}
+		extractor := archiveExtractor{fileLimit: 100, totalLimit: 1000, link: (*os.Root).Link}
+		st, err := extractor.extractArchive(t.Context(), entries(), dir)
+		if err != nil || st.files != 3 || !slices.Equal(st.warnings, []string{fifoWarning}) {
+			t.Fatalf("valid archive: %+v %v", st, err)
+		}
+		if b, _ := os.ReadFile(filepath.Join(dir, "a/g")); string(b) != "xxx" {
+			t.Fatal("hard link content")
+		}
+		if target, err := os.Readlink(filepath.Join(dir, "a/l")); err != nil || target != "f" {
+			t.Fatalf("symbolic link = %q, %v", target, err)
+		}
+	})
+
+	t.Run("symlinks unavailable", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		extractor := archiveExtractor{
+			fileLimit: 100, totalLimit: 1000, link: (*os.Root).Link,
+			symlink: func(*os.Root, string, string) error { return os.ErrPermission },
+		}
+		st, err := extractor.extractArchive(t.Context(), entries(), dir)
+		// The denied symbolic link is the only entry that is not counted.
+		if err != nil || st.files != 2 ||
+			!slices.Equal(st.warnings, []string{"a/l: the symbolic link could not be created", fifoWarning}) {
+			t.Fatalf("valid archive without symbolic links: %+v %v", st, err)
+		}
+		if b, _ := os.ReadFile(filepath.Join(dir, "a/g")); string(b) != "xxx" {
+			t.Fatal("hard link content")
+		}
+		if _, err := os.Lstat(filepath.Join(dir, "a/l")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("failed symbolic link creation left an entry: %v", err)
+		}
+	})
 }
 
 func TestExtractHardLinkLimits(t *testing.T) {
