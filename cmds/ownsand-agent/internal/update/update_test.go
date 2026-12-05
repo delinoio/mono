@@ -352,6 +352,46 @@ func readString(t *testing.T, path string) string {
 	return string(b)
 }
 
+// pendingUpdateError reports why the agent state does not show a clean "no
+// pending update" result: a read or decode error, or a recorded update. A
+// discarded read error would let an unreadable agent.json pass as clean.
+func pendingUpdateError(s *store.Store) error {
+	st, err := s.LoadAgent()
+	if err != nil {
+		return fmt.Errorf("load agent state: %w", err)
+	}
+	if st.PendingUpdate != nil {
+		return fmt.Errorf("pending update recorded: %+v", st.PendingUpdate)
+	}
+	return nil
+}
+
+// requireNoPendingUpdate fails the test unless the agent state reads cleanly
+// and records no pending update.
+func requireNoPendingUpdate(t *testing.T, s *store.Store) {
+	t.Helper()
+	if err := pendingUpdateError(s); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestPendingUpdateErrorRejectsUnreadableState proves that an agent.json that
+// cannot be decoded fails the pending-update assertion instead of passing as
+// "nothing pending".
+func TestPendingUpdateErrorRejectsUnreadableState(t *testing.T) {
+	t.Parallel()
+	st, err := store.Open(filepath.Join(t.TempDir(), "a[b"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(st.Path(store.AgentFile), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := pendingUpdateError(st); err == nil || !strings.Contains(err.Error(), "load agent state") {
+		t.Fatalf("an unreadable agent.json passed the assertion: %v", err)
+	}
+}
+
 // TestExecutableInstallerWindowsRenames drives the Windows rename sequence
 // through the rename seam. The seam performs the real rename unless a case
 // makes that call fail, so the files on disk show the outcome on any host.
@@ -575,9 +615,7 @@ func TestFailedWindowsRenameRestoresExecutableAndSkipsRestart(t *testing.T) {
 	if restarts.Load() != 0 {
 		t.Fatal("restarted after a failed install")
 	}
-	if st, _ := u.opts.Store.LoadAgent(); st != nil && st.PendingUpdate != nil {
-		t.Fatalf("pending update recorded: %+v", st.PendingUpdate)
-	}
+	requireNoPendingUpdate(t, u.opts.Store)
 	if s, _ := u.State(); s != ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_FAILED {
 		t.Fatalf("state %v", s)
 	}
@@ -810,9 +848,7 @@ func TestSupersedingCommandClearsQueuedArtifact(t *testing.T) {
 			if ok, err := u.TryInstall(); ok || err != nil || inst.installed.Load() != 0 || restarts.Load() != 0 {
 				t.Fatalf("installed a superseded artifact: %v %v", ok, err)
 			}
-			if st, _ := u.opts.Store.LoadAgent(); st != nil && st.PendingUpdate != nil {
-				t.Fatalf("pending update recorded: %+v", st.PendingUpdate)
-			}
+			requireNoPendingUpdate(t, u.opts.Store)
 			// Control: a valid later target still installs.
 			if err := update(u, "1.1.0", false); err != nil {
 				t.Fatal(err)
@@ -919,9 +955,7 @@ func TestWithdrawWhilePendingIdleNeverInstalls(t *testing.T) {
 	if ok, err := u.TryInstall(); ok || err != nil || inst.installed.Load() != 0 || restarts.Load() != 0 {
 		t.Fatalf("installed a withdrawn update: %v %v", ok, err)
 	}
-	if st, _ := u.opts.Store.LoadAgent(); st != nil && st.PendingUpdate != nil {
-		t.Fatalf("pending update recorded: %+v", st.PendingUpdate)
-	}
+	requireNoPendingUpdate(t, u.opts.Store)
 	// A repeated withdrawal with nothing queued succeeds.
 	if err := u.Withdraw(); err != nil {
 		t.Fatal(err)
