@@ -94,29 +94,44 @@ describe("Guide sidebar keyboard navigation", () => {
     });
   }
 
-  test("Escape dismisses the drawer and releases the body scroll lock", async ({
+  for (const width of [375, 768]) {
+    test(`Escape dismisses the drawer, its backdrop and the body scroll lock at ${width}px`, async ({
+      app,
+      browser,
+    }) => {
+      await browser.setViewport({ width, height: 800 });
+      await app.open("/guide/introduction");
+
+      const menu = browser.locator(".rp-sidebar-menu__left");
+      await expect(menu).toBeVisible();
+      await focusMenu(browser);
+      await expect(menu).toBeFocused();
+      await browser.keyboard.press("Enter");
+      await expect(browser.locator(openSidebar)).toBeVisible();
+      await expect(browser.locator(backdrop)).toBeVisible();
+      const bodyOverflow = () =>
+        browser.evaluate(() => document.body.style.overflow);
+      await expect.poll(bodyOverflow).toBe("hidden");
+
+      await browser.keyboard.press("Escape");
+
+      await expect(browser.locator(openSidebar)).not.toBeVisible();
+      await expect(browser.locator(backdrop)).not.toBeVisible();
+      await expect.poll(bodyOverflow).toBe("");
+    });
+  }
+
+  test("does not show the drawer backdrop above 768px", async ({
     app,
     browser,
   }) => {
-    await browser.setViewport({ width: 375, height: 800 });
+    await browser.setViewport({ width: 769, height: 800 });
     await app.open("/guide/introduction");
 
-    const menu = browser.locator(".rp-sidebar-menu__left");
-    await expect(menu).toBeVisible();
-    await focusMenu(browser);
-    await expect(menu).toBeFocused();
-    await browser.keyboard.press("Enter");
-    await expect(browser.locator(openSidebar)).toBeVisible();
-    await expect(browser.locator(backdrop)).toBeVisible();
-    const bodyOverflow = () =>
-      browser.evaluate(() => document.body.style.overflow);
-    await expect.poll(bodyOverflow).toBe("hidden");
-
-    await browser.keyboard.press("Escape");
-
-    await expect(browser.locator(openSidebar)).not.toBeVisible();
-    await expect(browser.locator(backdrop)).not.toBeVisible();
-    await expect.poll(bodyOverflow).toBe("");
+    // The Guide sidebar is not a drawer here, so Menu opens no drawer and
+    // the backdrop stays hidden. The compact header keeps its own behavior.
+    await expect(browser.locator(backdrop)).toHaveCount(0);
+    await expect(browser.locator(sidebar)).not.toHaveAttribute("inert", "");
   });
 
   test("keeps the drawer and its scroll lock when the header screen closes above it", async ({

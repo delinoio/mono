@@ -154,3 +154,21 @@ button.rp-switch-appearance:focus-visible {
   outline: 2px solid var(--rp-c-brand);
   outline-offset: 2px;
 }
+
+/*
+ * Workaround: Rspress 2.1.3 shows the sidebar backdrop only at widths up to
+ * 767px, while the Guide sidebar becomes a drawer, and the body scroll lock
+ * applies, at widths up to 768px (DocLayout/index.css and the version-pinned
+ * Rspress patch). At exactly 768px the open drawer therefore had no backdrop.
+ * Show the backdrop through 768px. The theme stylesheet loads before the
+ * Rspress component styles, so the selector adds the modal container that the
+ * backdrop renders in to win over the Rspress rule at equal specificity.
+ * Scope: the backdrop display only; wide widths keep the Rspress behavior.
+ * Remove it once Rspress shows the sidebar backdrop at the same breakpoint as
+ * the drawer.
+ */
+@media (width <= 768px) {
+  #__rspress_modal_container .rp-sidebar-menu__mask {
+    display: block;
+  }
+}
