@@ -438,13 +438,19 @@ sign_macos() {
   done 3< <(binary_rows)
 }
 
-# Copies one artifact file after checking that it is a regular file.
-take() {
-  local source="$1" target="$2"
+# Fails unless the path is a regular file and not a symbolic link.
+require_regular_file() {
+  local source="$1"
   if [[ ! -f "$source" || -L "$source" ]]; then
     echo "::error::Missing or not a regular file: $source" >&2
     exit 1
   fi
+}
+
+# Copies one artifact file after checking that it is a regular file.
+take() {
+  local source="$1" target="$2"
+  require_regular_file "$source"
   cp -- "$source" "$target"
 }
 
@@ -531,6 +537,20 @@ assemble() {
       fi
     done < "$inventory"
     rm -f -- "$inventory"
+
+    # The inventory rejects extra entries only. Check that every planned
+    # input is a regular file before the output receives any file, so a
+    # missing or linked executable, notice or license file leaves a fresh
+    # output absent and an existing output unchanged.
+    for file in "${executables[@]}"; do
+      require_regular_file "$artifacts/$file"
+    done
+    for file in "${notices[@]}"; do
+      require_regular_file "$artifacts/release/$name/$file"
+    done
+    for file in "${licenses[@]}"; do
+      require_regular_file "$repo_root/$file"
+    done
 
     mkdir -p -- "$output"
     for file in "${executables[@]}"; do

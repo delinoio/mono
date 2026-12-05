@@ -17,6 +17,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -1457,6 +1458,152 @@ test(
         assert.match(result.stderr, message);
       });
     }
+  },
+);
+
+// Maps every entry of a directory to its bytes and permission bits.
+function snapshotOf(dir) {
+  return Object.fromEntries(
+    readdirSync(dir)
+      .sort()
+      .map((name) => [
+        name,
+        {
+          content: readFileSync(join(dir, name), "utf8"),
+          mode: statSync(join(dir, name)).mode & 0o777,
+        },
+      ]),
+  );
+}
+
+// A checkout copy of the script whose root holds the planned license files,
+// except the ones in `omit`.
+function licenseCheckout(f, omit) {
+  const checkout = join(f.dir, "checkout");
+  const copy = join(checkout, "scripts/ci/release-binaries.sh");
+  write(copy, readFileSync(script), 0o755);
+  for (const file of cli.licenseFiles) {
+    if (!omit.includes(file)) write(join(checkout, file), `${file}\n`);
+  }
+  return copy;
+}
+
+test(
+  "assemble checks every planned input before the output receives any file",
+  { skip },
+  async (t) => {
+    const notice = "release/ownsand-cli/THIRD-PARTY-LICENSES.txt";
+    const goLicense = "release/ownsand-cli/GO-LICENSE";
+    const link = (path) => (dir) => {
+      rmSync(join(dir, path));
+      symlinkSync(
+        join(dir, "release/ownsand-cli/ownsand-linux-arm64"),
+        join(dir, path),
+      );
+    };
+    const omit = (path) => (dir) => rmSync(join(dir, path));
+    for (const [label, change, message, omitted = []] of [
+      [
+        "omitted GO-LICENSE",
+        omit(goLicense),
+        /Missing or not a regular file: .*GO-LICENSE/,
+      ],
+      [
+        "symlinked GO-LICENSE",
+        link(goLicense),
+        /Missing or not a regular file: .*GO-LICENSE/,
+      ],
+      [
+        "omitted THIRD-PARTY-LICENSES.txt",
+        omit(notice),
+        /Missing or not a regular file: .*THIRD-PARTY-LICENSES\.txt/,
+      ],
+      [
+        "symlinked THIRD-PARTY-LICENSES.txt",
+        link(notice),
+        /Missing or not a regular file: .*THIRD-PARTY-LICENSES\.txt/,
+      ],
+      [
+        "omitted signed darwin executable",
+        omit("signed/ownsand-cli/ownsand-darwin-amd64"),
+        /Missing or not a regular file: .*ownsand-darwin-amd64/,
+      ],
+      [
+        "omitted unsigned linux executable",
+        omit("release/ownsand-cli/ownsand-linux-arm64"),
+        /Missing or not a regular file: .*ownsand-linux-arm64/,
+      ],
+      [
+        "omitted checkout license file",
+        () => {},
+        /Missing or not a regular file: .*LICENSE-APACHE/,
+        ["LICENSE-APACHE"],
+      ],
+    ]) {
+      for (const seeded of [false, true]) {
+        await t.test(
+          `${label}, ${seeded ? "pre-seeded" : "fresh"} output`,
+          (t) => {
+            const f = fixture(t);
+            const dir = artifacts(f);
+            change(dir);
+            const assets = join(f.dir, "assets");
+            const output = join(assets, cli.name);
+            let before;
+            if (seeded) {
+              // Every planned name holds old bytes and a mode that the
+              // assembly would change when it copies.
+              for (const name of [
+                "GO-LICENSE",
+                "LICENSE-APACHE",
+                "NOTICE",
+                "SHA256SUMS",
+                "THIRD-PARTY-LICENSES.txt",
+                "ownsand-darwin-amd64",
+                "ownsand-linux-arm64",
+              ]) {
+                write(join(output, name), `old ${name}\n`, 0o640);
+              }
+              before = snapshotOf(output);
+            }
+            const result = f.run(
+              ["assemble", dir, assets],
+              {},
+              [cli],
+              omitted.length > 0 ? licenseCheckout(f, omitted) : undefined,
+            );
+            assert.notEqual(result.status, 0);
+            assert.match(result.stderr, message);
+            if (seeded) {
+              assert.deepEqual(snapshotOf(output), before);
+            } else {
+              assert.equal(existsSync(output), false);
+            }
+          },
+        );
+      }
+    }
+    await t.test("valid inputs replace a pre-seeded output", (t) => {
+      const f = fixture(t);
+      const dir = artifacts(f);
+      const assets = join(f.dir, "assets");
+      const output = join(assets, cli.name);
+      write(join(output, "ownsand-linux-arm64"), "old\n", 0o640);
+      write(join(output, "THIRD-PARTY-LICENSES.txt"), "old\n", 0o640);
+      const result = f.run(["assemble", dir, assets], {}, [cli]);
+      assert.equal(result.status, 0, result.stderr);
+      const after = snapshotOf(output);
+      assert.equal(
+        after["ownsand-linux-arm64"].content,
+        "ownsand-linux-arm64\n",
+      );
+      assert.equal(after["ownsand-linux-arm64"].mode, 0o755);
+      assert.equal(
+        after["THIRD-PARTY-LICENSES.txt"].content,
+        "THIRD-PARTY-LICENSES.txt\n",
+      );
+      assert.ok(after.SHA256SUMS);
+    });
   },
 );
 
