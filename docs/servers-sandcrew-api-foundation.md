@@ -231,7 +231,7 @@ Postgres tables (UUID v7 primary keys unless stated):
 - `sessions`: organization ID, owner user ID, label, vendor, runner profile ID, guest OS, dev session ID, state, end reason, permission mode, selected credential ID and its `value_set_at`, previous session ID, `client_request_id` and request fingerprint (unique per organization, owner and `client_request_id`), bridge version, protocol version, agent version, last sequence, `log_end_offset`, bridge exec ID, stdout offset, the times of creation, start, the last pause, the scheduled deletion and the end, and the last agent options (modes and configuration options, without content).
 - `session_creation_intents` (key: session ID): organization ID, owner user ID, `client_request_id`, request fingerprint, the validated request, the encoded first `BridgeInput`, phase (`PENDING` or `CLEANUP`), `attempted_at`, dev session ID (set in `CLEANUP`), `created_at`. Unique per organization, owner and `client_request_id`. The row exists only between the intent and the commit or the cleanup of a creation.
 - `session_secret_selections`: session ID and session secret ID.
-- `pending_inputs`: input ID, session ID, encoded `BridgeInput`, `created_at`, `written_at`.
+- `pending_inputs`: input ID, session ID, encoded `BridgeInput`, `created_at`, `written_at`. The encoded `BridgeInput` holds the prompt text, so this table stores prompt text temporarily: a row exists from the input RPC (or, for the first message, from the commit of the creation) until the bridge reports `input_accepted` or `input_rejected` for its `input_id`, `DeleteSession` deletes the session, or the paused-session retention expires and ends the session. This retention is separate from the 24-hour retention of `input_idempotency`, which holds only the result of an input RPC and never its prompt.
 - `input_idempotency`: session ID, `client_message_id`, result, `created_at` (deleted after 24 hours).
 - `transcript_tail`: session ID, sequence, encoded event, size. Primary key: session ID and sequence.
 - `transcript_chunks`: session ID, first and last sequence, object key, size.
@@ -240,7 +240,7 @@ Postgres tables (UUID v7 primary keys unless stated):
 - `session_viewers`: instance ID, stream ID, session ID, user ID, heartbeat time.
 - `lease`: the lease row, like `sandrun-api`.
 - R2: one bucket with the chunk objects of [Transcripts](#transcripts). No other content is stored in R2.
-- No table stores prompts or output outside `transcript_tail`, `pending_inputs` and the first input of `session_creation_intents`, and no table stores a credential or secret value in plain text.
+- Prompt text and agent output are retained only in the transcript (`transcript_tail` and the R2 chunks that `transcript_chunks` indexes). The only other tables that hold prompt text are `pending_inputs` and the first input of `session_creation_intents`, and both hold it only until the rules of their rows above remove it. No table stores a credential or secret value in plain text.
 
 ## Security
 
