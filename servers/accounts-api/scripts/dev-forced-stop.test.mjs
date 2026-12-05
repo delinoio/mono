@@ -162,6 +162,33 @@ if (process.argv[1] === ${JSON.stringify(launcher)} && process.argv[2] === "--su
 }
 `;
 
+// Records, in the launcher process only, every liveness probe of a process
+// group (`kill(-group, 0)`) and every removal of a build directory, in the
+// order in which the launcher makes them. The supervisors are not affected.
+const cleanupTracePreload = `
+import { writeFileSync } from "node:fs";
+import fsPromises from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+
+if (process.argv[1] === ${JSON.stringify(launcher)} && process.argv[2] !== "--supervise") {
+  const report = (record) => writeFileSync(2, JSON.stringify(record) + "\\n");
+  const kill = process.kill;
+  process.kill = (pid, signal) => {
+    if (pid < 0 && signal === 0) {
+      report({ event: "fixture_group_probe", group: -pid });
+    }
+    return kill(pid, signal);
+  };
+  const rm = fsPromises.rm;
+  fsPromises.rm = (path, ...rest) => {
+    report({ event: "fixture_rm", path });
+    return rm(path, ...rest);
+  };
+  // The launcher imports \`rm\` by name, so the named export must follow.
+  syncBuiltinESMExports();
+}
+`;
+
 // The fake go: records its pid, then either builds the fake server (mode
 // "server") or stays in a build that runs a descendant (mode "build").
 // The "cancel-build" fixture records SIGTERM. With FAKE_STUBBORN, both the
@@ -216,7 +243,12 @@ fi
 
 // Starts the launcher as the leader of a process group of its own, as a task
 // runner does, so a test can signal the group.
-function startLauncher(t, { env = {}, holdGrace = false } = {}) {
+// `traceCleanup` records the group probes and the build directory removals of
+// the launcher on stderr.
+function startLauncher(
+  t,
+  { env = {}, holdGrace = false, traceCleanup = false } = {},
+) {
   const tmp = mkdtempSync(join(tmpdir(), "accounts-api-forced-stop-"));
   const markerDir = join(tmp, "markers");
   const buildTmp = join(tmp, "tmp");
@@ -233,14 +265,20 @@ function startLauncher(t, { env = {}, holdGrace = false } = {}) {
   };
   delete childEnv.LOG_LEVEL;
   const releaseGrace = join(markerDir, "release-grace");
+  const preloads = [];
   if (holdGrace) {
     const preload = join(tmp, "hold-grace.mjs");
     writeFileSync(preload, holdGracePreload);
     childEnv.FIXTURE_RELEASE_GRACE = releaseGrace;
-    childEnv.NODE_OPTIONS = [
-      childEnv.NODE_OPTIONS,
-      `--import=${pathToFileURL(preload)}`,
-    ]
+    preloads.push(`--import=${pathToFileURL(preload)}`);
+  }
+  if (traceCleanup) {
+    const preload = join(tmp, "trace-cleanup.mjs");
+    writeFileSync(preload, cleanupTracePreload);
+    preloads.push(`--import=${pathToFileURL(preload)}`);
+  }
+  if (preloads.length > 0) {
+    childEnv.NODE_OPTIONS = [childEnv.NODE_OPTIONS, ...preloads]
       .filter(Boolean)
       .join(" ");
   }
@@ -723,6 +761,52 @@ for (const [phase, label] of [
     },
   );
 }
+
+test(
+  "a build group that the supervisor killed without a build status is awaited before cleanup",
+  { skip, timeout: Timeout },
+  async (t) => {
+    // The direct build ignores SIGTERM, so the supervisor ends its group (and
+    // itself) with SIGKILL at the deadline, before it can report a build
+    // status. The launcher must still check that the group is gone before it
+    // removes the build directory.
+    const run = startLauncher(t, {
+      traceCleanup: true,
+      env: { FAKE_PHASE: "cancel-build", FAKE_STUBBORN: "1" },
+    });
+    const build = await waitBuild(run);
+    const pids = [build.go, build.descendant, run.supervisor];
+    const group = run.supervisor;
+    assert.equal(readdirSync(run.buildTmp).length, 1);
+
+    process.kill(run.child.pid, "SIGTERM");
+    await waitFor(run, () => run.exit !== null, "the launcher to exit");
+    await waitForClose(run);
+
+    assert.deepEqual(run.exit, { code: 143, signal: null }, run.stderr);
+    const trace = run.stderr
+      .split("\n")
+      .filter((line) => /"event":"fixture_(group_probe|rm)"/.test(line))
+      .map((line) => JSON.parse(line));
+    const removal = trace.findIndex(({ event }) => event === "fixture_rm");
+    assert.ok(removal > 0, `no probe before the removal: ${run.stderr}`);
+    assert.ok(
+      trace
+        .slice(0, removal)
+        .some(
+          ({ event, group: probed }) =>
+            event === "fixture_group_probe" && probed === group,
+        ),
+      `the launcher did not probe the build group before removing output: ${run.stderr}`,
+    );
+    assert.ok(
+      pids.every((pid) => !isRunning(pid)),
+      "a build process survived the launcher",
+    );
+    assert.equal(events(run.stdout, "fake_server").length, 0, "server started");
+    assert.deepEqual(readdirSync(run.buildTmp), []);
+  },
+);
 
 test(
   "SIGHUP to the launcher ends the server as well",

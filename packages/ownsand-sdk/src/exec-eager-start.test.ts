@@ -220,11 +220,22 @@ describe("an exec starts when exec() returns", () => {
     expect(seen.signal?.aborted).toBe(false);
     await h.clock.advance(2_000);
     expect(seen.signal?.aborted).toBe(true);
+    // The idle abort ends the unread stream. It must not attach by itself.
+    await h.clock.settle();
+    expect(h.api.callsOf("AttachExec")).toHaveLength(0);
     const result = await h.clock.run(handle.wait());
     expect(result).toMatchObject({ kind: ExecResultKind.Exited, exitCode: 0n });
+    // The original Exec is sent once. The later wait() continues it with one
+    // AttachExec for the same exec ID. The stream delivered no output before
+    // the idle abort, so both resume offsets are zero.
     expect(h.api.callsOf("Exec")).toHaveLength(1);
-    expect(h.api.callsOf("AttachExec")).toHaveLength(1);
-    expect(h.api.callsOf("AttachExec")).toHaveLength(1);
+    const attaches = h.api.callsOf("AttachExec");
+    expect(attaches).toHaveLength(1);
+    expect(attaches[0]!.request).toMatchObject({
+      execId: handle.execId,
+      stdoutOffset: 0n,
+      stderrOffset: 0n,
+    });
   });
 
   test("a reader that holds the first event keeps the idle clock paused", async () => {

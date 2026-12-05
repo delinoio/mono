@@ -2426,7 +2426,7 @@ func TestLeadingCRLFAfterAPostThenStallIsAHeaderReadTimeout(t *testing.T) {
 // assertion that waits on it sees the exact count.
 func TestCloseCheckpointWaitsForADelayedCloseHook(t *testing.T) {
 	const post = "POST /post HTTP/1.1\r\nHost: t\r\nContent-Length: 0\r\n\r\n"
-	hold := make(chan struct{})
+	hold, release := newCloseHold(t)
 	addr, logs, closed := serveObservedClosing(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "ok")
 	}, func(srv *http.Server) {
@@ -2456,11 +2456,51 @@ func TestCloseCheckpointWaitsForADelayedCloseHook(t *testing.T) {
 	if got := countRecords(logs, "http_request_rejected"); got != 0 {
 		t.Fatalf("records before the close hook ran = %d, want 0: %s", got, logs.String())
 	}
-	close(hold)
+	release()
 	closed.wait(t)
 	if got := countRecords(logs, "http_request_rejected"); got != 1 {
 		t.Fatalf("records after the close hook returned = %d, want 1: %s", got, logs.String())
 	}
+}
+
+// newCloseHold returns a gate for serveObservedClosing and an idempotent
+// release for it. The release also runs from t.Cleanup, so a test that fails or
+// returns before it releases the gate does not leave the held close hook
+// goroutine of net/http blocked after the test ended.
+func newCloseHold(t *testing.T) (<-chan struct{}, func()) {
+	t.Helper()
+	hold := make(chan struct{})
+	release := sync.OnceFunc(func() { close(hold) })
+	t.Cleanup(release)
+	return hold, release
+}
+
+// TestCloseHoldIsReleasedWhenTheTestEndsEarly proves that a test that returns
+// before it releases the gate, as an early t.Fatal does, still releases it, and
+// that releasing it again is safe.
+func TestCloseHoldIsReleasedWhenTheTestEndsEarly(t *testing.T) {
+	t.Parallel()
+	var (
+		hold    <-chan struct{}
+		release func()
+	)
+	t.Run("ends early", func(t *testing.T) {
+		hold, release = newCloseHold(t)
+		select {
+		case <-hold:
+			t.Fatal("the gate was released at creation")
+		default:
+		}
+		// Return without releasing, like a test that stopped at an early failure.
+	})
+	select {
+	case <-hold:
+	default:
+		t.Fatal("the gate stayed closed after the test and its cleanup ended")
+	}
+	// The explicit release of the normal path and the cleanup both run, so a
+	// second call must not panic on a double close.
+	release()
 }
 
 // TestStallWithFewerThanFourHeadBytesIsNotAHeaderReadTimeout stalls a real

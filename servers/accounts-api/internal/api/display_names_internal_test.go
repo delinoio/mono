@@ -101,13 +101,14 @@ func TestDisplayNamesBoundedAndIndependent(t *testing.T) {
 		}
 	}
 	var event struct {
+		Level    string `json:"level"`
 		Message  string `json:"msg"`
 		Failures int64  `json:"failures"`
 	}
 	if err := json.Unmarshal(logs.Bytes(), &event); err != nil {
 		t.Fatalf("expected exactly one warning record, got %q: %v", &logs, err)
 	}
-	if event.Message != "logto_display_names_unavailable" || event.Failures != 1 {
+	if event.Level != slog.LevelWarn.String() || event.Message != "logto_display_names_unavailable" || event.Failures != 1 {
 		t.Errorf("unexpected warning record: %s", &logs)
 	}
 }
