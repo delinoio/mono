@@ -4547,6 +4547,16 @@ const skipVps =
   (!realFlock && "flock is not installed") ||
   (!hasPython && "python3 is not installed") ||
   deadlineSkipReason();
+// configure-docker-logs.sh edits the Docker daemon configuration with python3
+// and exits 1 with "needs python3" without it, so its fixtures need python3.
+const skipLogs = skip || (!hasPython && "python3 is not installed");
+// start-caddy.sh readiness needs the Linux deadline helpers (/proc/uptime and
+// GNU timeout), and its reload path needs python3. Provisioning fixtures that
+// run the real script share these gates with the start-caddy fixtures.
+const caddyReadiness = { skip: skip || deadlineSkipReason() };
+const caddyReloadFixture = {
+  skip: caddyReadiness.skip || (!hasPython && "python3 is not installed"),
+};
 const vpsDeploymentUuid = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
 const vpsImage = `ghcr.io/delinoio/mono/api@sha256:${"e".repeat(64)}`;
 const httpArgs = ["api", vpsImage, "8080", "api.example.com", "http1", "none"];
@@ -9921,10 +9931,7 @@ test(
 test(
   "provision checks the live Caddy address and protocol before restarting Docker",
   {
-    skip:
-      skipProvision ||
-      deadlineSkipReason() ||
-      (!hasPython && "python3 is not installed"),
+    skip: skipProvision || caddyReloadFixture.skip,
   },
   (t) => {
     const hostname = "api.example.com";
@@ -10055,10 +10062,7 @@ test(
 test(
   "provision permits a first restart when Docker has no managed proxy",
   {
-    skip:
-      skipProvision ||
-      deadlineSkipReason() ||
-      (!hasPython && "python3 is not installed"),
+    skip: skipProvision || caddyReloadFixture.skip,
   },
   (t) => {
     for (const options of [
@@ -10386,10 +10390,6 @@ function runCaddy(t, options) {
   return setupCaddy(t, options)();
 }
 
-const caddyReadiness = { skip: skip || deadlineSkipReason() };
-const caddyReloadFixture = {
-  skip: caddyReadiness.skip || (!hasPython && "python3 is not installed"),
-};
 const caddyZeroDeadline = {
   skip: skip || deadlineSkipReason({ needsTimeout: false }),
 };
@@ -11374,17 +11374,21 @@ const queryEngineVersion = "dockerd --version";
 const queryLogDriver =
   "docker --host unix:///var/run/docker.sock info --format {{.LoggingDriver}}";
 
-test("configure-docker-logs creates a missing file", { skip }, (t) => {
-  const result = logsFixture(t).run();
-  assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(JSON.parse(result.read()), { "log-driver": "local" });
-  assert.deepEqual(result.calls, [restartDocker, queryLogDriver]);
-  assert.deepEqual(result.leftovers(), []);
-});
+test(
+  "configure-docker-logs creates a missing file",
+  { skip: skipLogs },
+  (t) => {
+    const result = logsFixture(t).run();
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.read()), { "log-driver": "local" });
+    assert.deepEqual(result.calls, [restartDocker, queryLogDriver]);
+    assert.deepEqual(result.leftovers(), []);
+  },
+);
 
 test(
   "configure-docker-logs keeps the other settings and is idempotent",
-  { skip },
+  { skip: skipLogs },
   (t) => {
     const original = {
       "data-root": "/mnt/docker",
@@ -11432,7 +11436,7 @@ test(
 
 test(
   "configure-docker-logs rejects version-dependent options before switching on an older or unverified Engine",
-  { skip },
+  { skip: skipLogs },
   (t) => {
     for (const [engineVersion, option, reason] of [
       ["28.5.2", "labels", "found Docker Engine 28.5.2"],
@@ -11463,7 +11467,7 @@ test(
 
 test(
   "configure-docker-logs compares Engine version components numerically",
-  { skip },
+  { skip: skipLogs },
   (t) => {
     const original = {
       "log-driver": "json-file",
@@ -11488,7 +11492,7 @@ test(
 
 test(
   "configure-docker-logs switches with baseline options without an Engine probe",
-  { skip },
+  { skip: skipLogs },
   (t) => {
     const original = {
       "log-driver": "json-file",
@@ -11509,7 +11513,7 @@ test(
 
 test(
   "configure-docker-logs keeps a single log file valid for the local driver",
-  { skip },
+  { skip: skipLogs },
   (t) => {
     const migrated = logsFixture(t, {
       content: JSON.stringify({
@@ -11556,7 +11560,7 @@ test(
 
 test(
   "configure-docker-logs refuses unsupported logging options before switching",
-  { skip },
+  { skip: skipLogs },
   (t) => {
     for (const [original, driver, option] of [
       [
@@ -11602,7 +11606,7 @@ test(
 test(
   "configure-docker-logs adds the key to an object without it",
   {
-    skip,
+    skip: skipLogs,
   },
   (t) => {
     const result = logsFixture(t, {
@@ -11619,7 +11623,7 @@ test(
 
 test(
   "configure-docker-logs leaves a correct file byte for byte",
-  { skip },
+  { skip: skipLogs },
   (t) => {
     // Unusual formatting, key order and an extra setting must all stay.
     const content =
@@ -11633,7 +11637,7 @@ test(
 
 test(
   "configure-docker-logs applies an unchanged file after an interruption",
-  { skip },
+  { skip: skipLogs },
   (t) => {
     const content = '{"data-root":"/x",   "log-driver":"local"}\n\n';
     for (const driver of ["json-file", ""]) {
@@ -11657,7 +11661,7 @@ test(
 
 test(
   "configure-docker-logs recovers on a rerun after a failed restart",
-  { skip },
+  { skip: skipLogs },
   (t) => {
     const fixture = logsFixture(t, {
       content: '{"log-driver":"json-file","data-root":"/srv/docker"}',
@@ -11686,7 +11690,7 @@ test(
 
 test(
   "configure-docker-logs fails if a restart does not confirm local",
-  { skip },
+  { skip: skipLogs },
   (t) => {
     const content = '{"log-driver":"local"}\n';
     for (const [restartedDriver, diagnostic] of [
@@ -11712,7 +11716,7 @@ test(
 
 test(
   "configure-docker-logs rejects invalid input before any change",
-  { skip },
+  { skip: skipLogs },
   (t) => {
     for (const content of [
       "{ not json",
@@ -11737,7 +11741,7 @@ test(
 
 test(
   "configure-docker-logs rejects unquoted non-finite literals",
-  { skip },
+  { skip: skipLogs },
   (t) => {
     for (const driver of ["json-file", "local"]) {
       for (const literal of ["NaN", "Infinity", "-Infinity"]) {
@@ -11765,7 +11769,7 @@ test(
 
 test(
   "configure-docker-logs keeps the file and Docker when the write fails",
-  { skip },
+  { skip: skipLogs },
   (t) => {
     // The directory of a missing configuration directory makes the write
     // fail for every user, root included.
@@ -11784,6 +11788,97 @@ test(
     assert.match(result.stderr, /was not changed and Docker was not restarted/);
     assert.equal(result.read(), content);
     assert.deepEqual(result.calls, []);
+  },
+);
+
+// Run a selection of this file's fixtures as a child `node --test` whose PATH
+// has the tools the fixtures need but no python3. The python3-dependent
+// fixtures must skip with a dependency diagnostic and the others must run.
+test(
+  "fixtures that need python3 skip without it and the others still run",
+  { skip: skipProvision },
+  (t) => {
+    const dir = scratch(t);
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    const find = (name) =>
+      spawnSync("sh", ["-c", 'command -v "$1"', "sh", name], {
+        encoding: "utf8",
+      }).stdout.trim();
+    for (const name of [
+      "bash",
+      "cat",
+      "chmod",
+      "cp",
+      "cut",
+      "dirname",
+      "env",
+      "flock",
+      "jq",
+      "mkdir",
+      "mktemp",
+      "rm",
+      "sh",
+      "ssh-keygen",
+      "timeout",
+      "touch",
+    ]) {
+      const executable = find(name);
+      if (executable) symlinkSync(executable, join(bin, name));
+    }
+    // `git` may be a wrapper that looks for the real git later in PATH, so
+    // keep the caller's PATH for it. The scratch PATH still hides python3
+    // from the fixtures.
+    const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
+    writeFileSync(
+      join(bin, "git"),
+      `#!/bin/sh\nPATH=${quote(process.env.PATH)} exec ${quote(find("git"))} "$@"\n`,
+      { mode: 0o755 },
+    );
+
+    const needPython = [
+      "configure-docker-logs creates a missing file",
+      "provision permits a first restart when Docker has no managed proxy",
+      "vps deploy accepts only a 2xx health status",
+    ];
+    const independent = [
+      "provision installs the validated deployment SSH key with its restriction",
+    ];
+    // A child that inherits NODE_TEST_CONTEXT reports to its parent runner
+    // instead of printing TAP.
+    const { NODE_TEST_CONTEXT: _context, ...inherited } = process.env;
+    const env = { ...inherited, PATH: bin };
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--test",
+        "--test-reporter=tap",
+        ...[...needPython, ...independent].flatMap((name) => [
+          "--test-name-pattern",
+          `^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
+        ]),
+        fileURLToPath(import.meta.url),
+      ],
+      { encoding: "utf8", env },
+    );
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    const outcomes = new Map();
+    for (const line of result.stdout.split("\n")) {
+      const match = /^\s*(ok|not ok) \d+ - (.+?)(?: # (SKIP.*))?$/.exec(line);
+      if (match) outcomes.set(match[2], { status: match[1], skip: match[3] });
+    }
+    for (const name of needPython) {
+      const outcome = outcomes.get(name);
+      assert.ok(outcome, `${name} was not reported`);
+      assert.equal(outcome.status, "ok", name);
+      assert.match(outcome.skip ?? "", /python3 is not installed/, name);
+    }
+    for (const name of independent) {
+      const outcome = outcomes.get(name);
+      assert.ok(outcome, `${name} was not reported`);
+      assert.equal(outcome.status, "ok", name);
+      assert.equal(outcome.skip, undefined, name);
+    }
   },
 );
 
