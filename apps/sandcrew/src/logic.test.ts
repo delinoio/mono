@@ -847,6 +847,65 @@ describe("diff", () => {
     ).toBe(false);
   });
 
+  test("reports a changed ending on a repeated line when the line counts differ", () => {
+    const count = Math.floor(Math.sqrt(MAX_DIFF_CELLS)) + 1;
+    const make = (
+      edge: string,
+      middleEnding: string,
+      length: number,
+    ): string[] =>
+      Array.from({ length }, (_, i) => {
+        if (i === 0 || i === length - 1) return `${edge} ${i}\n`;
+        return `repeated line${i === Math.floor(count / 2) ? middleEnding : "\n"}`;
+      });
+    for (const [oldLength, newLength] of [
+      [count, count + 1],
+      [count + 1, count],
+    ] as const) {
+      const oldLines = make("old edge", "\n", oldLength);
+      const newLines = make("new edge", "\r\n", newLength);
+      expect(oldLines.length * newLines.length).toBeGreaterThan(MAX_DIFF_CELLS);
+      expect(
+        diffLines(oldLines.join(""), newLines.join("")).lineEndingsChanged,
+      ).toBe(true);
+      // LF on both sides is the control.
+      const lfNew = make("new edge", "\n", newLength);
+      expect(
+        diffLines(oldLines.join(""), lfNew.join("")).lineEndingsChanged,
+      ).toBe(false);
+    }
+  });
+
+  test("compares endings on swapped mixed endings and a deleted line in a large diff", () => {
+    const count = Math.floor(Math.sqrt(MAX_DIFF_CELLS)) + 1;
+    const body = (endingAt: (i: number) => string): string[] =>
+      Array.from({ length: count }, (_, i) => `repeated line${endingAt(i)}`);
+    const mixed = (i: number) => (i % 2 ? "\r\n" : "\n");
+    const swapped = (i: number) => (i % 2 ? "\n" : "\r\n");
+    const oldLines = ["old edge\n", ...body(mixed), "old tail\n"];
+    // One repeated line fewer, different edge lines and swapped endings.
+    const newLines = [
+      "new edge\n",
+      ...body(swapped).filter((_, i) => i !== 100),
+      "new tail\n",
+    ];
+    expect(oldLines.length).not.toBe(newLines.length);
+    expect(oldLines.length * newLines.length).toBeGreaterThan(MAX_DIFF_CELLS);
+    expect(
+      diffLines(oldLines.join(""), newLines.join("")).lineEndingsChanged,
+    ).toBe(true);
+    // LF on both sides is the control for a deleted repeated line.
+    const lfOld = ["old edge\n", ...body(() => "\n"), "old tail\n"];
+    const lfNew = [
+      "new edge\n",
+      ...body(() => "\n").filter((_, i) => i !== 100),
+      "new tail\n",
+    ];
+    expect(diffLines(lfOld.join(""), lfNew.join("")).lineEndingsChanged).toBe(
+      false,
+    );
+  });
+
   test("keeps the line ending comparison at the cell limit boundary", () => {
     const count = Math.floor(Math.sqrt(MAX_DIFF_CELLS));
     const make = (edge: string, middleEnding: string) =>
@@ -997,6 +1056,10 @@ describe("credentials and secrets", () => {
     expect(authJsonError(encode('{"tokens":{}}'))).toBeUndefined();
     expect(authJsonError(encode("[]"))).toBe("credentials.error.notObject");
     expect(authJsonError(encode("{"))).toBe("credentials.error.notJson");
+    const bom = [0xef, 0xbb, 0xbf];
+    expect(authJsonError(new Uint8Array([...bom, ...encode("{}")]))).toBe(
+      "credentials.error.notJson",
+    );
     expect(authJsonError(new Uint8Array(MAX_AUTH_JSON_BYTES + 1))).toBe(
       "credentials.error.fileTooLarge",
     );
