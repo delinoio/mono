@@ -13,6 +13,7 @@ import de from "../i18n/messages/de.json";
 import fr from "../i18n/messages/fr.json";
 import ptBR from "../i18n/messages/pt-BR.json";
 import type {} from "./billing-confirmations.fixture.tsx";
+import { waitForDialogExit } from "./dialog-exit.ts";
 
 const FIXTURE = "/billing-confirmations";
 const UUID_V7 =
@@ -319,6 +320,7 @@ describe("manual top-up recovery", () => {
     ).toBeVisible();
     await browser.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
+    await waitForDialogExit(browser);
     await launch.click();
     await expect(dialog.getByText("Submitted top-up: $30.00.")).toBeVisible();
     await expect(retry).toBeDisabled();
@@ -407,6 +409,7 @@ describe("manual top-up recovery", () => {
     ).toBeVisible();
     await browser.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
+    await waitForDialogExit(browser);
     await launch.click();
     await dialog.getByRole("button", "Make another top-up").click();
     await expect(input).toHaveValue("25.00");
@@ -489,6 +492,7 @@ describe("manual top-up recovery", () => {
 
     await browser.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
+    await waitForDialogExit(browser);
     await screen.getByRole("link", "Billing accounts", { exact: true }).click();
     await screen.getByRole("link", "Account 0001 Owner").click();
     await expect(
@@ -567,6 +571,7 @@ describe("dialog and drawer action rows", () => {
         .click();
       await browser.keyboard.press("Escape");
       await expect(dialog).toBeHidden();
+      await waitForDialogExit(browser);
       await screen.getByRole("button", messages["balance.topUp"]).click();
 
       const labels = [
@@ -770,6 +775,7 @@ describe("top-up retry window on the monotonic clock", () => {
 
     await browser.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
+    await waitForDialogExit(browser);
     await screen.getByRole("button", "Top up", { exact: true }).click();
     await expect(dialog.getByText(EXPIRED, { exact: false })).toBeVisible();
     await expect(retry).toBeHidden();

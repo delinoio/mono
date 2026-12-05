@@ -11,6 +11,7 @@ import {
 } from "@delino/accounts-protos/v1/billing_account_pb";
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
+import { waitForDialogExit } from "./dialog-exit.ts";
 import {
   API_ORIGIN,
   captureFixtureRequestBytes,
@@ -211,6 +212,7 @@ describe("sending a billing invitation", () => {
           await expect.poll(() => writes).toBe(1);
           await browser.keyboard.press("Escape");
           await expect(dialog).toBeHidden();
+          await waitForDialogExit(browser);
           await invite.click();
           await email.fill("new-draft@example.test");
           releaseCreate();

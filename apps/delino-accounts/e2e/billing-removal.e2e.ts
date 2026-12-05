@@ -9,6 +9,7 @@ import {
 } from "@delino/accounts-protos/v1/billing_account_pb";
 import { type Browser, type WebRoute, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
+import { waitForDialogExit } from "./dialog-exit.ts";
 import {
   API_ORIGIN,
   captureFixtureRequestBytes,
@@ -223,6 +224,7 @@ describe("billing account removal navigation", () => {
           await removal.waitForStart();
           await browser.keyboard.press("Escape");
           await expect(dialog).toBeHidden();
+          await waitForDialogExit(browser);
 
           if (staysOnAccount) {
             await screen.getByRole("tab", "Overview").click();
@@ -366,6 +368,7 @@ describe("billing account removal navigation", () => {
         await removal.waitForStart();
         await browser.keyboard.press("Escape");
         await expect(dialog).toBeHidden();
+        await waitForDialogExit(browser);
 
         expect(removal.listReads()).toBe(0);
         await screen.getByRole("link", "Billing", { exact: true }).click();
