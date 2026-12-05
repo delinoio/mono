@@ -32,7 +32,10 @@ type RelayLimits struct {
 	// MaxStreamsPerGrant and MaxStreamsPerConnection cap open streams.
 	MaxStreamsPerGrant      int
 	MaxStreamsPerConnection int
-	// StreamReceiveWindow is the receive buffer of each stream.
+	// StreamReceiveWindow is the receive buffer of each stream. It must lie
+	// in [datapath.MinWindowSize, datapath.MaxWindowSize], the range that
+	// datapath.NewReceiveWindow accepts; a value outside it (including
+	// zero) resolves to the default.
 	StreamReceiveWindow int64
 	// MaxConnectionCredit caps the receive credit of all streams of a
 	// connection.
@@ -61,7 +64,7 @@ func (l RelayLimits) withDefaults() RelayLimits {
 	if l.MaxStreamsPerConnection <= 0 {
 		l.MaxStreamsPerConnection = d.MaxStreamsPerConnection
 	}
-	if l.StreamReceiveWindow < datapath.MinWindowSize {
+	if l.StreamReceiveWindow < datapath.MinWindowSize || l.StreamReceiveWindow > datapath.MaxWindowSize {
 		l.StreamReceiveWindow = d.StreamReceiveWindow
 	}
 	if l.MaxConnectionCredit <= 0 {
@@ -224,13 +227,20 @@ type relay struct {
 	// ID with a tombstone. relay.mu guards it.
 	revoked tombstones
 	// clock replaces the system clock in tests; nil uses it.
-	clock    relayClock
-	conn     *rconn
-	running  bool
-	idleFrom time.Time
-	wake     chan struct{}
-	ctx      context.Context
-	cancel   context.CancelFunc
+	clock relayClock
+	// connLived and retryWait replace the lifetime measurement of a closed
+	// relay connection and the wait before the next dial in tests, so a test
+	// controls both and reads the selected delay without waiting for it. They
+	// are set before the loop starts and never change; nil uses the system
+	// clock and a timer.
+	connLived func(openedAt time.Time) time.Duration
+	retryWait func(ctx context.Context, d time.Duration) error
+	conn      *rconn
+	running   bool
+	idleFrom  time.Time
+	wake      chan struct{}
+	ctx       context.Context
+	cancel    context.CancelFunc
 }
 
 // outboundDequeued wakes stream senders to recheck admission and capacity.
@@ -481,7 +491,7 @@ func (r *relay) loop(ch agent.Channel) {
 		// has no open time and keeps the back-off.
 		var lived time.Duration
 		if !openedAt.IsZero() {
-			lived = time.Since(openedAt)
+			lived = r.connectionLived(openedAt)
 			if lived >= r.d.timing.ReconnectReset {
 				b.Reset()
 			}
@@ -493,7 +503,7 @@ func (r *relay) loop(ch agent.Channel) {
 			delay := b.Next()
 			r.d.logger.Warn("relay connection ended", "error", err,
 				"open_ms", lived.Milliseconds(), "retry_in_ms", delay.Milliseconds())
-			if backoff.Sleep(r.ctx, delay) != nil {
+			if r.waitBeforeRetry(delay) != nil {
 				r.mu.Lock()
 				r.running = false
 				r.mu.Unlock()
@@ -504,6 +514,23 @@ func (r *relay) loop(ch agent.Channel) {
 			b.Reset()
 		}
 	}
+}
+
+// connectionLived returns how long the connection that opened at openedAt
+// stayed open.
+func (r *relay) connectionLived(openedAt time.Time) time.Duration {
+	if r.connLived != nil {
+		return r.connLived(openedAt)
+	}
+	return time.Since(openedAt)
+}
+
+// waitBeforeRetry waits d before the next dial or until the relay closes.
+func (r *relay) waitBeforeRetry(d time.Duration) error {
+	if r.retryWait != nil {
+		return r.retryWait(r.ctx, d)
+	}
+	return backoff.Sleep(r.ctx, d)
 }
 
 var (

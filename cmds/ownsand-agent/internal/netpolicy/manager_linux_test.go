@@ -554,13 +554,68 @@ func TestAttachCancellationRollsBack(t *testing.T) {
 	}
 }
 
-// tapDeviceExists confirms an absent device without root.
-func TestTapDeviceExistsAbsent(t *testing.T) {
-	if tapDeviceExists(TapName(1<<14 - 1)) {
-		t.Fatal("a device that does not exist is reported as present")
+// tapDeviceExistsWith treats only a confirmed "no such network interface"
+// lookup error as absent; presence and unknown lookup failures keep the
+// reservation. The lookup is controlled, so the outcome does not depend on
+// the interfaces of the host.
+func TestTapDeviceExistsWith(t *testing.T) {
+	t.Parallel()
+	tap := TapName(1<<14 - 1)
+	tests := []struct {
+		name   string
+		lookup func(string) (*net.Interface, error)
+		want   bool
+	}{
+		{
+			name:   "absent",
+			lookup: func(string) (*net.Interface, error) { return nil, errors.New(errNoSuchInterface) },
+			want:   false,
+		},
+		{
+			name: "absent wrapped in a lookup error",
+			lookup: func(string) (*net.Interface, error) {
+				return nil, &net.OpError{Op: "route", Net: "ip+net", Err: errors.New(errNoSuchInterface)}
+			},
+			want: false,
+		},
+		{
+			name:   "present",
+			lookup: func(name string) (*net.Interface, error) { return &net.Interface{Name: name}, nil },
+			want:   true,
+		},
+		{
+			name:   "unexpected lookup error",
+			lookup: func(string) (*net.Interface, error) { return nil, errors.New("permission denied") },
+			want:   true,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var asked string
+			lookup := func(name string) (*net.Interface, error) {
+				asked = name
+				return tc.lookup(name)
+			}
+			if got := tapDeviceExistsWith(lookup, tap); got != tc.want {
+				t.Fatalf("tapDeviceExistsWith = %t, want %t", got, tc.want)
+			}
+			if asked != tap {
+				t.Fatalf("looked up %q, want %q", asked, tap)
+			}
+		})
+	}
+}
+
+// tapDeviceExists reports the loopback interface, which every Linux host
+// has, as present through the real lookup.
+func TestTapDeviceExistsLoopbackPresent(t *testing.T) {
+	t.Parallel()
+	if _, err := net.InterfaceByName("lo"); err != nil {
+		t.Skipf("no loopback interface in this environment: %v", err)
 	}
 	if !tapDeviceExists("lo") {
-		t.Skip("no loopback interface in this environment")
+		t.Fatal("the loopback interface is reported as absent")
 	}
 }
 

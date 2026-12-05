@@ -2173,6 +2173,81 @@ test("a backtick in an inline HTML tag never pairs with a code span delimiter", 
   );
 });
 
+test("a backtick in an autolink destination never pairs with a code span delimiter", () => {
+  // The autolink destination holds a raw backtick that is part of the link, so
+  // the code span after it stays protected: changing its code or the
+  // destination fails and translating prose passes.
+  const source = "<https://example.com/`x> Use `flag` here.";
+  validateTranslation(source, source.replace("Use", "Utilisez"), true);
+  validateTranslation(source, source.replace("here", "ici"), true);
+  assert.throws(
+    () =>
+      validateTranslation(source, source.replace("`flag`", "`other`"), true),
+    /protected code spans/u,
+  );
+  assert.throws(
+    () =>
+      validateTranslation(
+        source,
+        source.replace("example.com", "example.org"),
+        true,
+      ),
+    /protected links/u,
+  );
+  // A backtick in an email or other URI autolink is skipped the same way.
+  for (const autolink of ["<a`b@example.com>", "<mailto:a`b@example.com>"]) {
+    const paragraph = `${autolink} Use \`flag\` here.`;
+    validateTranslation(paragraph, paragraph.replace("Use", "Utilisez"), true);
+    assert.throws(
+      () =>
+        validateTranslation(
+          paragraph,
+          paragraph.replace("`flag`", "`other`"),
+          true,
+        ),
+      /protected code spans/u,
+      autolink,
+    );
+  }
+  // Control: an encoded backtick is not a delimiter either way.
+  const encoded = "<https://example.com/%60x> Use `flag` here.";
+  validateTranslation(encoded, encoded.replace("Use", "Utilisez"), true);
+  assert.throws(
+    () =>
+      validateTranslation(encoded, encoded.replace("`flag`", "`other`"), true),
+    /protected code spans/u,
+  );
+  // Angle-bracket text that is not an autolink (a space) is prose, so its
+  // backtick still pairs with the next delimiter.
+  const notAutolink = "<https://example.com/ `x> Use `flag` here.";
+  assert.throws(
+    () =>
+      validateTranslation(
+        notAutolink,
+        notAutolink.replace("Use", "Utilisez"),
+        true,
+      ),
+    /protected code spans/u,
+  );
+  // A span that opens before the autolink keeps its precedence, so the
+  // autolink-like text inside it is code.
+  const spanFirst = "Use `<https://example.com/` and `x`.";
+  assert.throws(
+    () => validateTranslation(spanFirst, spanFirst.replace("`x`", "`y`"), true),
+    /protected code spans/u,
+  );
+  assert.throws(
+    () =>
+      validateTranslation(
+        spanFirst,
+        spanFirst.replace("example.com", "example.org"),
+        true,
+      ),
+    /protected code spans/u,
+  );
+  validateTranslation(spanFirst, spanFirst.replace("Use", "Utilisez"), true);
+});
+
 // Every block scalar style holds a `link:` line as prose; the real link fields
 // around them are the controls.
 const BLOCK_SCALAR_FRONTMATTER = [
