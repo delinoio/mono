@@ -645,7 +645,10 @@ func TestConcurrentOpensReachTheAgentInIDOrder(t *testing.T) {
 	limits.MaxStreamsPerConn = opens
 	limits.IdleTimeout = time.Minute
 	limits.Keepalive = time.Minute
-	c := NewConn(context.Background(), "device", 1, limits)
+	// The connection and every Open share one cancelable context, so cleanup
+	// can release a worker that is still waiting on a failed run.
+	ctx, cancel := context.WithCancel(t.Context())
+	c := NewConn(ctx, "device", 1, limits)
 	var mu sync.Mutex
 	var highest uint64
 	var accepted, dropped int
@@ -665,16 +668,42 @@ func TestConcurrentOpensReachTheAgentInIDOrder(t *testing.T) {
 	}
 	done := runConn(c, blockingRecv(c), send)
 	var wg sync.WaitGroup
+	workersDone := make(chan struct{})
+	// Registered before the workers start, so that every exit path (success,
+	// early failure or timeout) closes the connection and joins the run
+	// goroutine and the workers within a local bound.
+	t.Cleanup(func() {
+		c.Close(ErrConnClosed)
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Error("Run did not return after the connection closed")
+		}
+		select {
+		case <-workersDone:
+		case <-time.After(time.Second):
+			t.Error("Open workers did not return after the connection closed")
+		}
+	})
 	errs := make(chan error, opens)
 	for i := 0; i < opens; i++ {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			_, err := c.Open(context.Background(), "grant-"+string(rune('a'+i%26))+string(rune('a'+i/26)), "sandbox")
+			_, err := c.Open(ctx, "grant-"+string(rune('a'+i%26))+string(rune('a'+i/26)), "sandbox")
 			errs <- err
 		}(i)
 	}
-	wg.Wait()
+	go func() {
+		wg.Wait()
+		close(workersDone)
+	}()
+	select {
+	case <-workersDone:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("%d Open calls did not return in time", opens)
+	}
 	close(errs)
 	for err := range errs {
 		if err != nil {
@@ -699,8 +728,6 @@ func TestConcurrentOpensReachTheAgentInIDOrder(t *testing.T) {
 	if dropped != 0 || accepted != opens {
 		t.Fatalf("agent accepted %d and dropped %d stream open frames, want %d and 0", accepted, dropped, opens)
 	}
-	c.Close(ErrConnClosed)
-	waitRun(t, done, time.Second)
 }
 
 func TestOpenRejectsEndedContextBeforeAllocation(t *testing.T) {

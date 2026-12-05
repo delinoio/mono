@@ -172,3 +172,30 @@ func (s *Service) AllowOwnSandLinkValidation(ctx context.Context, userID string)
 	}
 	return nil
 }
+
+// RecheckMembershipLocked repeats the role check of Authorize inside the
+// write transaction of an RPC, and keeps the caller's membership row locked
+// FOR SHARE until the transaction ends. Call it after the organization lock
+// and before locking the target rows.
+//
+// Authorize reads the membership without a lock, so under READ COMMITTED a
+// removal or demotion can commit between that read and the write. The share
+// lock makes the write wait for a membership change that has already started,
+// and makes a later membership change wait for this transaction and then act
+// on its result. An ended membership gets not_found. A role that the matrix
+// does not allow gets permission_denied. In both cases the caller's
+// transaction rolls back, so it leaves no state and no audit event.
+func (s *Service) RecheckMembershipLocked(ctx context.Context, tx pgx.Tx, c Caller, action authz.Action) error {
+	var role int16
+	err := tx.QueryRow(ctx, "SELECT role FROM memberships WHERE organization_id = $1 AND user_id = $2 FOR SHARE", c.OrganizationID, c.UserID).Scan(&role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound("organization")
+	}
+	if err != nil {
+		return err
+	}
+	if !authz.RoleAllowed(sandrunv1.Role(role), action) {
+		return ErrPermission("the caller's role does not allow this action")
+	}
+	return nil
+}

@@ -113,3 +113,69 @@ describe("first work-source setup", () => {
     }
   }
 });
+
+describe("work-source refresh scope", () => {
+  test("keeps another organization's pending Show more and refreshes the submitter", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const state = () =>
+      browser.evaluate(() => window.workSourceRefresh.state());
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await expect(screen.getByRole("heading", "Organizations")).toBeVisible();
+    await app.open("/work-source-refresh-fixture.html?mode=github-pagination");
+
+    // Organization A caches its installations list before the setup write.
+    await browser.evaluate(() => window.workSourceRefresh.seedSubmitterList());
+    await expect.poll(async () => (await state()).submitterReads).toBe(1);
+
+    // Hold the setup write for organization A (Globex).
+    await screen.getByRole("combobox", "SandRun organization").tap();
+    await screen.getByRole("option", "Globex (admin)").tap();
+    await screen.getByRole("button", "Link installation").tap();
+    await expect.poll(async () => (await state()).writeStarted).toBe(true);
+
+    // Open organization B (Acme), load its first page and hold Show more.
+    await screen.getByRole("link", "SandRun").tap();
+    await screen.getByRole("link", "Acme Robotics Owner").tap();
+    await screen.getByRole("link", "Integrations", { exact: true }).tap();
+    await screen.getByRole("button", "Show more").tap();
+    await expect.poll(async () => (await state()).nextPageStarted).toBe(true);
+
+    // The delayed setup for A completes while B's next page is pending.
+    await browser.evaluate(() => {
+      window.workSourceRefresh.finishWrite(false);
+      return null;
+    });
+    await expect.poll(async () => (await state()).writeStatus).toBe("success");
+    expect(await state()).toMatchObject({
+      nextPageAborted: false,
+      nextPageReleased: false,
+    });
+    expect((await state()).invalidated).toMatchObject({
+      [MOCK_IDS.globex]: true,
+      [MOCK_IDS.acme]: false,
+    });
+
+    await browser.evaluate(() => {
+      window.workSourceRefresh.releaseNextPage();
+      return null;
+    });
+    await expect(
+      screen.getByText("fixture-second-page-org", { exact: false }),
+    ).toBeVisible();
+    await app.screenshot("work-source-refresh-other-organization-next-page");
+    expect(await state()).toMatchObject({ nextPageAborted: false });
+
+    // Organization A's data refreshed: its list now shows the new link.
+    await screen.getByRole("link", "SandRun").tap();
+    await screen.getByRole("link", "Globex Admin").tap();
+    await screen.getByRole("link", "Integrations", { exact: true }).tap();
+    await expect(
+      screen.getByText("github-org-51000001", { exact: false }),
+    ).toBeVisible();
+    await app.screenshot("work-source-refresh-submitter-organization");
+  });
+});

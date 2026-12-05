@@ -723,18 +723,30 @@ sandrun_surplus_claims_image() {
   docker image inspect --format '{{index .Config.Labels "io.delino.sandrun.surplus-claims"}}' "$1" 2>/dev/null
 }
 
+# The fourth immutable label proves that the build keeps a pending vendor
+# renewal marker (pending_agent_claims.renewal, migration 00022) durable and
+# settles it through lease recovery. An older guard build reconciles only its
+# in-memory admission map, so it cannot settle a persisted marker.
+sandrun_renewal_recovery_image() {
+  docker image inspect --format '{{index .Config.Labels "io.delino.sandrun.renewal-recovery"}}' "$1" 2>/dev/null
+}
+
 # Print the rollback guard probes that a target needs, one per line: one for
 # each retained database state that the target cannot recover. A build without
-# durable Cursor start reservations ignores a saved exec ID, and a build
-# without surplus claim recovery deletes a check that retains a claim. Every
-# pre-guard (allowlisted) build lacks both labels. The probes run through a
-# running guard-capable container, because the target cannot run them.
+# durable Cursor start reservations ignores a saved exec ID, a build without
+# surplus claim recovery deletes a check that retains a claim, and a build
+# without durable renewal recovery cannot settle a persisted vendor renewal
+# marker. Every pre-guard (allowlisted) build lacks all three labels. The
+# probes run through a running guard-capable container, because the target
+# cannot run them.
 sandrun_pending_probes() {
-  local image="$1" cursor_start surplus_claims
+  local image="$1" cursor_start surplus_claims renewal_recovery
   cursor_start="$(sandrun_cursor_start_image "$image")" || return 1
   surplus_claims="$(sandrun_surplus_claims_image "$image")" || return 1
+  renewal_recovery="$(sandrun_renewal_recovery_image "$image")" || return 1
   if [[ "$cursor_start" != reservation-v1 ]]; then echo pending-cursor-start; fi
   if [[ "$surplus_claims" != recovery-v1 ]]; then echo pending-surplus-claims; fi
+  if [[ "$renewal_recovery" != durable-v1 ]]; then echo pending-renewal-recovery; fi
 }
 
 # Describe a failed probe on stdout. "pending" proves retained state. Any other
@@ -744,6 +756,8 @@ sandrun_pending_failure() {
   case "$probe" in
     pending-cursor-start)
       state="a pending Cursor program start" label="io.delino.sandrun.cursor-start=reservation-v1" ;;
+    pending-renewal-recovery)
+      state="a persisted vendor renewal marker" label="io.delino.sandrun.renewal-recovery=durable-v1" ;;
     *)
       state="a retained GitHub surplus claim" label="io.delino.sandrun.surplus-claims=recovery-v1" ;;
   esac

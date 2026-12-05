@@ -321,3 +321,81 @@ func assertInvitationRevocationEvents(t *testing.T, env *testenv.Env, org testen
 		t.Fatalf("missing invitation revocation audit events: %v", want)
 	}
 }
+
+// TestRevokeInvitationRechecksCallerMembership holds an uncommitted removal or
+// demotion of the caller's membership. RevokeInvitation passes the unlocked
+// Authorize read, because that read still sees the committed role, and then
+// waits on the FOR SHARE recheck of the membership. After the change commits,
+// the revocation must be denied and must leave the invitation pending with no
+// revocation audit event.
+func TestRevokeInvitationRechecksCallerMembership(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		change   string
+		wantCode connect.Code
+	}{
+		{name: "removed", change: "DELETE FROM memberships WHERE organization_id = $1 AND user_id = $2", wantCode: connect.CodeNotFound},
+		{name: "demoted", change: "UPDATE memberships SET role = 3 WHERE organization_id = $1 AND user_id = $2", wantCode: connect.CodePermissionDenied},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := testenv.New(t, testenv.WithPoolCapacityAtLeast(t, lockHolderPoolCapacity))
+			org := env.NewOrg("owner")
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			target := newMembershipInvitation(t, env, org.ID, org.Owner, sandrunv1.Role_ROLE_MEMBER).GetInvitation()
+
+			holder := holdTx(t, env, tc.change, org.ID, org.Admin)
+			done := make(chan error, 1)
+			go func() {
+				_, err := env.User(org.Admin).Member.RevokeInvitation(ctx, connect.NewRequest(&sandrunv1.RevokeInvitationRequest{
+					OrganizationId: org.ID, InvitationId: target.GetInvitationId(),
+				}))
+				done <- err
+			}()
+			waitForLockWaiter(t, ctx, env, lockWait{blockerPID: holder.pid, queryPrefix: "SELECT role FROM memberships WHERE organization_id = $1 AND user_id = $2 FOR SHARE"})
+			holder.commit()
+			wantCode(t, "revoke after membership change", <-done, tc.wantCode)
+
+			assertPendingInvitationIDs(t, env, org, target.GetInvitationId())
+			assertInvitationRevocationEvents(t, env, org, map[string]string{})
+		})
+	}
+}
+
+// TestRevokeInvitationHoldsCallerMembershipShared checks the other order: the
+// revocation locks the caller's membership first, so a role change waits for it
+// and applies after the revocation committed.
+func TestRevokeInvitationHoldsCallerMembershipShared(t *testing.T) {
+	env := testenv.New(t, testenv.WithPoolCapacityAtLeast(t, lockHolderPoolCapacity))
+	org := env.NewOrg("owner")
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	target := newMembershipInvitation(t, env, org.ID, org.Owner, sandrunv1.Role_ROLE_MEMBER).GetInvitation()
+
+	holder := holdTx(t, env, "SELECT 1 FROM invitations WHERE invitation_id = $1 FOR UPDATE", target.GetInvitationId())
+	revoked := make(chan error, 1)
+	go func() {
+		_, err := env.User(org.Admin).Member.RevokeInvitation(ctx, connect.NewRequest(&sandrunv1.RevokeInvitationRequest{
+			OrganizationId: org.ID, InvitationId: target.GetInvitationId(),
+		}))
+		revoked <- err
+	}()
+	revokePID := waitForLockWaiter(t, ctx, env, lockWait{blockerPID: holder.pid, queryPrefix: "SELECT invitation_id::text"})
+	changed := make(chan error, 1)
+	go func() {
+		_, err := env.User(org.Owner).Member.UpdateMemberRole(ctx, connect.NewRequest(&sandrunv1.UpdateMemberRoleRequest{
+			OrganizationId: org.ID, UserId: org.Admin, Role: sandrunv1.Role_ROLE_MEMBER,
+		}))
+		changed <- err
+	}()
+	waitForLockWaiter(t, ctx, env, lockWait{blockerPID: revokePID, queryPrefix: "SELECT user_id, membership_id::text, role FROM memberships"})
+	holder.commit()
+	if err := <-revoked; err != nil {
+		t.Fatalf("authorized revocation: %v", err)
+	}
+	if err := <-changed; err != nil {
+		t.Fatal(err)
+	}
+	assertPendingInvitationIDs(t, env, org)
+	assertInvitationRevocationEvents(t, env, org, map[string]string{target.GetInvitationId(): org.Admin})
+}

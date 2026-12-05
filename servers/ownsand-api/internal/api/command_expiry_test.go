@@ -5,6 +5,7 @@ package api_test
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/api"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/hub"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
 
@@ -97,6 +99,12 @@ func TestUnansweredCommandsExpireAfterChannelClose(t *testing.T) {
 // an older channel marks only its own commands: a command of the
 // replacement channel stays eligible for its result after the grace period
 // of the older commands passed.
+//
+// The teardown of channel A is held before it marks its commands, so the
+// commands of both channels are pending when the mark runs. A mark that
+// covered every pending command of the device would then expire B's record
+// together with A's. The assertions read the pending store directly, because
+// the durable fallback can settle B's result even after its record expired.
 func TestClosingOldGenerationKeepsReplacementCommands(t *testing.T) {
 	t.Parallel()
 	timing := commandExpiryTiming()
@@ -118,6 +126,29 @@ func TestClosingOldGenerationKeepsReplacementCommands(t *testing.T) {
 		t.Fatalf("pending commands after the pause = %d, want 1", got)
 	}
 
+	// Hold the teardown of the replaced channel A before it marks its
+	// commands. Only the first teardown is held: the hook removes itself, so
+	// the teardown of channel B at the end of the test passes it.
+	var holdOnce sync.Once
+	held := make(chan struct{})
+	release := make(chan struct{})
+	svc.SetBeforeCommandMarkClosedForTest(func(*hub.Conn) {
+		holdOnce.Do(func() {
+			svc.SetBeforeCommandMarkClosedForTest(nil)
+			close(held)
+			<-release
+		})
+	})
+	t.Cleanup(func() {
+		// Never leave the teardown held, also when the test fails early.
+		svc.SetBeforeCommandMarkClosedForTest(nil)
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+
 	// Replacement channel B closes A.
 	agentB := env.NewFakeAgent(dev)
 	agentB.SetSandbox(sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED)
@@ -125,35 +156,64 @@ func TestClosingOldGenerationKeepsReplacementCommands(t *testing.T) {
 	withholdAll(agentB)
 	agentB.Connect()
 	select {
-	case <-agentA.Closed():
+	case <-held:
 	case <-time.After(5 * time.Second):
-		t.Fatal("the replaced channel stayed open")
+		t.Fatal("the teardown of the replaced channel never reached the expiry mark")
 	}
-	testenv.Eventually(t, "the close of A marked its command", func() bool { return countLogs(env, `"commands_marked_for_expiry":1`) == 1 })
 	// Connect can return on the live channel A before B registered, so wait
 	// for the acknowledgement of B's state report.
 	agentB.WaitFor("state report ack", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateAck().GetStateReport() != nil })
 
-	// A command of channel B.
+	// A command of channel B, stored while A's teardown has not marked
+	// anything yet.
 	if _, err := c.Sandbox.PauseSandbox(ctx, connect.NewRequest(&ownsandv1.PauseSandboxRequest{OrganizationId: org.ID, SandboxId: secondID})); connect.CodeOf(err) != connect.CodeUnavailable {
 		t.Fatalf("sandbox command = %v, want unavailable", err)
 	}
-	if got := svc.PendingCommands(); got != 2 {
-		t.Fatalf("pending commands with both channels = %d, want 2", got)
-	}
 	commandB := waitPauseCommandID(t, agentB, secondID)
+	if got := svc.PendingCommands(); got != 2 {
+		t.Fatalf("pending commands with both channels before the mark = %d, want 2", got)
+	}
+	if got := countLogs(env, `"commands_marked_for_expiry"`); got != 0 {
+		t.Fatalf("the teardown marked its commands while it was held: %d disconnect logs", got)
+	}
 
-	// A's command expires; B's stays.
+	// Release the mark of A. It must mark A's one record and not B's.
+	close(release)
+	testenv.Eventually(t, "the close of A marked only its own command", func() bool { return countLogs(env, `"commands_marked_for_expiry":1`) == 1 })
+	if got := countLogs(env, `"commands_marked_for_expiry":2`); got != 0 {
+		t.Fatal("the close of A marked two records, want only its own")
+	}
+	select {
+	case <-agentA.Closed():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the replaced channel stayed open")
+	}
+
+	// A's command expires; B's stays. The pending store is the observation:
+	// B's pause result below can settle through the durable fallback even
+	// when B's record expired.
 	env.Clock.Advance(api.DefaultCommandGrace + time.Second)
 	testenv.Eventually(t, "the command of A expired", func() bool { return svc.PendingCommands() == 1 })
 	svc.ExpireCommandsForTest(ctx)
 	if got := svc.PendingCommands(); got != 1 {
-		t.Fatalf("pending commands after the expiry = %d, want 1", got)
+		t.Fatalf("pending commands after the expiry = %d, want 1 (the command of B)", got)
 	}
-	// B's result is applied.
+	// B's result is applied through B's retained record, not through an
+	// unknown command.
 	sendPauseResult(agentB, commandB, secondID)
 	waitState(t, c, org.ID, secondID, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
 	testenv.Eventually(t, "the result removed the record", func() bool { return svc.PendingCommands() == 0 })
+	testenv.Eventually(t, "the result of B was applied to its record", func() bool {
+		for _, line := range strings.Split(env.Logs.String(), "\n") {
+			if strings.Contains(line, `"msg":"agent_command_result"`) && strings.Contains(line, commandB) {
+				return true
+			}
+		}
+		return false
+	})
+	if got := countLogs(env, `"msg":"agent_command_result_unknown"`); got != 0 {
+		t.Fatalf("results of unknown commands = %d, want 0", got)
+	}
 }
 
 // resumeWithLostResult resumes a paused sandbox on a channel whose agent
