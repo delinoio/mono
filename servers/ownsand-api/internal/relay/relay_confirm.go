@@ -124,6 +124,15 @@ func recordExecSendTime(ch chan<- time.Time, at time.Time) {
 
 // sendMeasured publishes the result of a confirmed send before accounting.
 // Only an on-time send starts the acceptance window.
+//
+// The writer reads the wall completion time and the connection's monotonic
+// reading once, right after the transport send and before it takes any lock.
+// It records the acceptance start on the stream without a lock, publishes the
+// result, and only then takes c.mu to open the window. Waiting for c.mu can
+// therefore neither delay the result nor move the start of the window. A
+// receipt that dispatch judges between the publication and the lock applies
+// the recorded start first (see applyPendingAcceptance), so it is never
+// evaluated against an unset window.
 func (c *Conn) sendMeasured(of outFrame, send func(*ownsandv1.DataFrame) error) error {
 	probe := c.execSend.Load()
 	matchesProbe := probe.matches(of.frame)
@@ -134,6 +143,7 @@ func (c *Conn) sendMeasured(of outFrame, send func(*ownsandv1.DataFrame) error) 
 	w, _ := v.(*confirmedWrite)
 	return c.sendCounted(of, func(f *ownsandv1.DataFrame) error {
 		result := writeResult{transportErr: send(f)}
+		beginAcceptance := false
 		if result.transportErr == nil {
 			// Use the same monotonic time domain as context deadlines.
 			result.completedAt = time.Now()
@@ -141,13 +151,19 @@ func (c *Conn) sendMeasured(of outFrame, send func(*ownsandv1.DataFrame) error) 
 				recordExecSendTime(probe.sent, result.completedAt)
 			}
 			if w != nil && w.acceptance > 0 && result.requestError(w.deadline) == nil {
-				c.mu.Lock()
-				w.stream.acceptance.begin(w.acceptance, c.clk.Elapsed())
-				c.mu.Unlock()
+				// Read the acceptance clock at completion, not after the
+				// lock wait below.
+				w.stream.pendingAcceptance.Store(&acceptanceStart{window: w.acceptance, start: c.clk.Elapsed()})
+				beginAcceptance = true
 			}
 		}
 		if w != nil {
 			w.done <- result
+		}
+		if beginAcceptance {
+			c.mu.Lock()
+			w.stream.applyPendingAcceptance()
+			c.mu.Unlock()
 		}
 		return result.transportErr
 	})

@@ -552,3 +552,124 @@ func TestGatedReceiptCleanupReleasesHeldReader(t *testing.T) {
 		stopGatedConn(c, clock, done)
 	})
 }
+
+// lockedCompletionFixture runs one confirmed send whose bookkeeping waits for
+// Conn.mu, which the test holds. The send itself completes on the controlled
+// clock at completedAt, and the fixture returns once the writer published the
+// result. The test must call release to let the bookkeeping continue.
+type lockedCompletionFixture struct {
+	clock       *stepClock
+	conn        *Conn
+	stream      *Stream
+	waiter      *confirmedWrite
+	completedAt time.Duration
+	writerDone  chan error
+	release     func()
+}
+
+func startLockedCompletion(t *testing.T, completedAt time.Duration) *lockedCompletionFixture {
+	t.Helper()
+	clock := newStepClock()
+	c := NewConnWithClock(context.Background(), "device", 1, testLimits, clock)
+	s := openStream(t, c)
+	clock.advance(completedAt)
+	f := datapath.MustNewFrame(s.ID, s.SandboxID, &ownsandv1.ExecRequest{})
+	w := &confirmedWrite{stream: s, acceptance: testAcceptanceWindow, done: make(chan writeResult, 1)}
+	c.writeWaiters.Store(f, w)
+	t.Cleanup(func() { c.writeWaiters.Delete(f) })
+
+	c.mu.Lock()
+	release := sync.OnceFunc(c.mu.Unlock)
+	t.Cleanup(release)
+	fixture := &lockedCompletionFixture{
+		clock: clock, conn: c, stream: s, waiter: w, completedAt: completedAt,
+		writerDone: make(chan error, 1), release: release,
+	}
+	go func() {
+		fixture.writerDone <- c.sendMeasured(outFrame{frame: f}, func(*ownsandv1.DataFrame) error { return nil })
+	}()
+	// The result must be visible while the writer still waits for Conn.mu.
+	deadline := time.Now().Add(confirmTimeout)
+	for len(w.done) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the writer did not publish the send result while Conn.mu was held")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return fixture
+}
+
+func (f *lockedCompletionFixture) awaitWriter(t *testing.T) {
+	t.Helper()
+	select {
+	case err := <-f.writerDone:
+		if err != nil {
+			t.Fatalf("transport send = %v, want success", err)
+		}
+	case <-time.After(confirmTimeout):
+		t.Fatal("the writer did not finish after Conn.mu was released")
+	}
+}
+
+func TestAcceptanceStartsAtCompletionNotAtLockAcquisition(t *testing.T) {
+	t.Parallel()
+	const completedAt = 5 * time.Second
+	const lockDelay = 20 * time.Second
+	f := startLockedCompletion(t, completedAt)
+	if p := f.stream.pendingAcceptance.Load(); p == nil || p.start != completedAt || p.window != testAcceptanceWindow {
+		t.Fatalf("recorded acceptance start = %+v, want window %v at %v", p, testAcceptanceWindow, completedAt)
+	}
+	// The writer waits for the lock while time passes.
+	f.clock.advance(lockDelay)
+	f.release()
+	f.awaitWriter(t)
+
+	f.conn.mu.Lock()
+	acc := f.stream.acceptance
+	f.conn.mu.Unlock()
+	if acc.start != completedAt || acc.deadline != completedAt+testAcceptanceWindow {
+		t.Fatalf("acceptance start/deadline = %v/%v, want %v/%v (the later lock acquisition was %v)",
+			acc.start, acc.deadline, completedAt, completedAt+testAcceptanceWindow, completedAt+lockDelay)
+	}
+	f.clock.advance(testAcceptanceWindow - lockDelay - time.Nanosecond)
+	if f.stream.AcceptanceExpired() {
+		t.Fatal("acceptance expired before the deadline that follows the completion")
+	}
+	f.clock.advance(time.Nanosecond)
+	if !f.stream.AcceptanceExpired() {
+		t.Fatal("acceptance stayed open past the deadline that follows the completion")
+	}
+}
+
+// A receipt that the reader judges after the writer published the result but
+// before the writer opened the window sees the window that starts at the
+// completion. A reply at the deadline is late; it must not resolve admission
+// against an unset window.
+func TestReceiptBetweenPublicationAndBeginSeesTheWindow(t *testing.T) {
+	t.Parallel()
+	const completedAt = 5 * time.Second
+	f := startLockedCompletion(t, completedAt)
+	f.clock.advance(testAcceptanceWindow)
+	receiptAt := f.completedAt + testAcceptanceWindow
+	judged := make(chan *Stream, 1)
+	go func() {
+		judged <- f.conn.recordStreamReceipt(acceptedFrame(f.stream), 1, receiptAt, 0, true)
+	}()
+	// Either goroutine can take the lock first once it is released.
+	f.release()
+	f.awaitWriter(t)
+	select {
+	case <-judged:
+	case <-time.After(confirmTimeout):
+		t.Fatal("the receipt was not judged after Conn.mu was released")
+	}
+	f.conn.mu.Lock()
+	resolved := f.stream.acceptance.resolved
+	f.conn.mu.Unlock()
+	if resolved {
+		t.Fatal("a receipt at the deadline resolved admission before the window opened")
+	}
+	if !f.stream.AcceptanceExpired() {
+		t.Fatal("acceptance did not expire for the missing timely notice")
+	}
+}

@@ -307,3 +307,49 @@ func TestSendConfirmedContextTakesPrecedenceOverStreamClose(t *testing.T) {
 		f.requireResult(t, context.Canceled)
 	})
 }
+
+// A confirmed send that completes before the forwarding deadline stays
+// successful when the connection lock delays the acceptance bookkeeping past
+// that deadline: the writer publishes the result before it takes the lock.
+func TestSendConfirmedSucceedsWhenBookkeepingWaitsPastTheDeadline(t *testing.T) {
+	t.Parallel()
+	const forwardingBudget = 50 * time.Millisecond
+	deadline := time.Now().Add(forwardingBudget)
+	ctx, cancel := context.WithDeadline(t.Context(), deadline)
+	defer cancel()
+	c := NewConn(t.Context(), "device", 1, testLimits)
+	s := openStream(t, c)
+	frame := datapath.MustNewFrame(s.ID, s.SandboxID, &ownsandv1.ExecRequest{})
+	w := &confirmedWrite{stream: s, deadline: deadline, acceptance: testAcceptanceWindow, done: make(chan writeResult, 1)}
+	c.writeWaiters.Store(frame, w)
+	defer c.writeWaiters.Delete(frame)
+
+	c.mu.Lock()
+	release := sync.OnceFunc(c.mu.Unlock)
+	defer release()
+	writerDone := make(chan error, 1)
+	go func() {
+		writerDone <- c.sendMeasured(outFrame{frame: frame}, func(*ownsandv1.DataFrame) error { return nil })
+	}()
+	// The transport finished before the deadline, while the lock is held.
+	for len(w.done) == 0 {
+		if !time.Now().Before(deadline) {
+			t.Fatal("the writer did not publish the send result before the forwarding deadline")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	<-ctx.Done()
+	if err := w.wait(ctx); err != nil {
+		t.Fatalf("SendConfirmed wait = %v, want success after an on-time send", err)
+	}
+	release()
+	if err := <-writerDone; err != nil {
+		t.Fatalf("transport send = %v, want success", err)
+	}
+	c.mu.Lock()
+	window := s.acceptance.window
+	c.mu.Unlock()
+	if window != testAcceptanceWindow {
+		t.Fatalf("acceptance window = %v, want %v after the bookkeeping finished", window, testAcceptanceWindow)
+	}
+}

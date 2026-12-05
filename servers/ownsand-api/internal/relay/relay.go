@@ -725,10 +725,13 @@ type Stream struct {
 	recv      *datapath.ReceiveWindow
 	send      *datapath.SendWindow
 
-	acceptance   streamAcceptance // guarded by conn.mu
-	mu           sync.Mutex
-	queue        []*ownsandv1.DataFrame
-	queuedFrames int // queued frames that consume credit
+	acceptance streamAcceptance // guarded by conn.mu
+	// pendingAcceptance is the window start that the writer recorded at
+	// transport completion and has not yet applied to acceptance.
+	pendingAcceptance atomic.Pointer[acceptanceStart]
+	mu                sync.Mutex
+	queue             []*ownsandv1.DataFrame
+	queuedFrames      int // queued frames that consume credit
 	// controlFrames and controlBytes count the queued frames without credit.
 	controlFrames int
 	controlBytes  int64
