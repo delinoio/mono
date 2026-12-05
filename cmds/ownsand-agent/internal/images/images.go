@@ -151,6 +151,17 @@ func Complete(dir string, guestOS ownsandv1.GuestOs) bool {
 }
 
 func readMetadataForGuestOS(dir string, guestOS ownsandv1.GuestOs) (Metadata, error) {
+	// Lstat, not Stat: metadata that links to another generation (for example
+	// the current one) must not count as proof that this generation is
+	// complete, because the link would dangle or change meaning after the
+	// directories are exchanged.
+	info, err := os.Lstat(filepath.Join(dir, MetadataFile))
+	if err != nil {
+		return Metadata{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return Metadata{}, fmt.Errorf("%s is not a regular file", MetadataFile)
+	}
 	m, err := ReadMetadata(dir)
 	if err != nil {
 		return Metadata{}, err
