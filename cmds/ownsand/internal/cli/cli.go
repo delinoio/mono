@@ -280,6 +280,13 @@ func (a *app) parseUntil(fs *flag.FlagSet, args []string, stopAfter int) ([]stri
 		positional = append(positional, rest[0])
 		args = rest[1:]
 		if stopAfter >= 0 && len(positional) >= stopAfter {
+			if helpRequested {
+				// The stop leaves the tokens after the group unparsed, but
+				// the help is written only after the later arguments parse.
+				if err := a.validateHelpTail(fs, positional, args); err != nil {
+					return nil, false, err
+				}
+			}
 			positional = append(positional, args...)
 			break
 		}
@@ -298,6 +305,64 @@ func (a *app) parseUntil(fs *flag.FlagSet, args []string, stopAfter int) ([]stri
 		return nil, false, &exitError{code: ExitOK}
 	}
 	return positional, terminated, nil
+}
+
+// execGroup and execSubcommand name the command whose arguments after the
+// sandbox ID belong to the guest command.
+const (
+	execGroup      = "sandbox"
+	execSubcommand = "exec"
+)
+
+// validateHelpTail applies the global flags that fs knows in tail, the tokens
+// that parseUntil left unparsed after the group when a help alias was seen at
+// the root, so an invalid value after the group (`--help org --format yaml`)
+// is a usage error as it is before the group. positional holds the tokens
+// parseUntil stopped at. It ignores a flag that fs does not define and every
+// positional token, because the subcommand owns them. It stops at a "--" and,
+// for sandbox exec, after the sandbox ID and the first word of the guest
+// command, so the guest command's own flags stay unparsed.
+func (a *app) validateHelpTail(fs *flag.FlagSet, positional, tail []string) error {
+	positionals := len(positional)
+	isExec := len(positional) > 0 && positional[0] == execGroup
+	for i := 0; i < len(tail); i++ {
+		tok := tail[i]
+		if tok == optionTerminator {
+			return nil
+		}
+		if !strings.HasPrefix(tok, "-") || tok == "-" {
+			if isExec && positionals == 1 && tok != execSubcommand {
+				isExec = false
+			}
+			positionals++
+			// sandbox exec reads the ID and the first command word after
+			// the subcommand; the rest is the guest command's.
+			if isExec && positionals >= 4 {
+				return nil
+			}
+			continue
+		}
+		name, value, hasValue := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(tok, "-"), "-"), "=")
+		f := fs.Lookup(name)
+		if f == nil {
+			continue
+		}
+		if bf, ok := f.Value.(interface{ IsBoolFlag() bool }); ok && bf.IsBoolFlag() {
+			if !hasValue {
+				value = "true"
+			}
+		} else if !hasValue {
+			if i+1 >= len(tail) {
+				return a.flagUsageErr(fs, "%s: flag needs an argument: -%s", fs.Name(), name)
+			}
+			i++
+			value = tail[i]
+		}
+		if err := fs.Set(name, value); err != nil {
+			return a.flagUsageErr(fs, "%s: invalid value %q for flag -%s: %v", fs.Name(), value, name, err)
+		}
+	}
+	return nil
 }
 
 func (a *app) flagUsageErr(fs *flag.FlagSet, format string, args ...any) error {

@@ -333,6 +333,15 @@ func TestImplicitHelpValidatesLaterArguments(t *testing.T) {
 		{[]string{"org", "list", "--bogus", "--help"}, "flag provided but not defined: -bogus"},
 		{[]string{"org", "list", "--help", "-h", "--bogus"}, "flag provided but not defined: -bogus"},
 		{[]string{"sandbox", "exec", "--help", "--bogus", "id", "--", "ls"}, "flag provided but not defined: -bogus"},
+		// The alias at the root stops the parse at the group; the global
+		// flags after the group still validate.
+		{[]string{"--help", "org", "--format", "yaml"}, `unknown format "yaml"`},
+		{[]string{"-h", "org", "--format=yaml"}, `unknown format "yaml"`},
+		{[]string{"-h", "org", "--format", "yaml"}, `unknown format "yaml"`},
+		{[]string{"--help", "org", "list", "--format", "yaml"}, `unknown format "yaml"`},
+		{[]string{"--help", "sandbox", "exec", "--format=yaml", "id", "ls"}, `unknown format "yaml"`},
+		{[]string{"--help", "org", "--format"}, "flag needs an argument: -format"},
+		{[]string{"--help", "org", "--no-color=maybe"}, "invalid value"},
 	} {
 		res := r.run(tc.args...)
 		if res.code != ExitUsage || res.stdout != "" || !strings.Contains(res.stderr, tc.want) {
@@ -354,6 +363,15 @@ func TestImplicitHelpControls(t *testing.T) {
 		{"org", "list", "--help", "--", "--bogus"},
 		{"sandbox", "exec", "--help", "id", "--", "ls", "--bogus"},
 		{"sandbox", "exec", "--help", "id", "ls", "--bogus"},
+		{"--help", "org", "list"},
+		{"--help", "org", "--format", "json"},
+		{"-h", "org", "--bogus"},
+		{"--help", "org", "--", "--format", "yaml"},
+		{"--help", "org", "list", "--", "--format=yaml"},
+		{"--help", "sandbox", "exec", "id", "ls", "--bogus"},
+		{"--help", "sandbox", "exec", "id", "--", "ls", "--format", "yaml"},
+		{"--help", "sandbox", "exec", "id", "ls", "--format", "yaml"},
+		{"-h", "sandbox", "exec", "id", "ls", "--format=yaml"},
 	} {
 		res := r.run(args...)
 		if res.code != ExitOK || !strings.HasPrefix(res.stdout, "Usage: ownsand") || res.stderr != "" {
