@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/delinoio/mono/go/ownsand"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
@@ -24,6 +25,9 @@ func TestUnlinkWaitsForJITRegistration(t *testing.T) {
 			w := newGHWorld(t, worldOpts{})
 			inst := w.link(t, 501, "acme")
 			w.createProfile(t, ghProfile("linux", 0))
+			// While the JIT request and the unlink are staged they can hold
+			// every pool connection, so observe on a dedicated connection.
+			observer := newGitHubLockObserver(t, t.Context(), w)
 
 			jitEntered, jitRelease := make(chan struct{}), make(chan struct{})
 			releaseJIT := sync.OnceFunc(func() { close(jitRelease) })
@@ -80,13 +84,13 @@ func TestUnlinkWaitsForJITRegistration(t *testing.T) {
 			}
 			assertRetained := func() {
 				t.Helper()
-				if !installationPresent(t, w, inst.GetInstallationId()) || w.os.Active(w.osOrg) != 1 || w.os.Calls("DeleteSandbox") != 0 {
+				if !installationPresentOn(t, observer, inst.GetInstallationId()) || w.os.Active(w.osOrg) != 1 || w.os.Calls("DeleteSandbox") != 0 {
 					t.Fatal("the link or sandbox was removed before GitHub accepted the deletion")
 				}
 			}
 			done := make(chan error, 1)
 			go func() { done <- unlink() }()
-			w.waitInstallationLock(t, "UPDATE")
+			waitInstallationLock(t, observer, "UPDATE")
 			assertRetained()
 			if calls := w.gh.Calls("delete_runner"); calls != 0 {
 				t.Fatalf("GitHub deletions while JIT was paused = %d, want 0", calls)
@@ -160,6 +164,9 @@ func TestJITRegistrationWaitsForUnlink(t *testing.T) {
 	})
 	inst := w.link(t, 501, "acme")
 	w.createProfile(t, ghProfile("linux", 0))
+	// The staged unlink and JIT preparation can hold every pool connection,
+	// so observe the lock wait on a dedicated connection.
+	observer := newGitHubLockObserver(t, ctx, w)
 	w.send(t, "workflow_job", job("queued", 501, 1, sandRunLinux, ""))
 	w.l.Engine.Pass(ctx, w.org.ID)
 	eventually(t, "one registered waiting runner", func() bool {
@@ -222,7 +229,7 @@ func TestJITRegistrationWaitsForUnlink(t *testing.T) {
 	}()
 	awaitUnlinkStep(t, "unlink's GitHub deletion", deleteEntered)
 	releasePrepare()
-	w.waitInstallationLock(t, "SHARE")
+	waitInstallationLock(t, observer, "SHARE")
 	w.gh.Update(func() { w.gh.DeleteGate = nil })
 	releaseDelete()
 	// Job 1 stays queued while unlink runs. Repeated passes dispatch its
@@ -607,24 +614,51 @@ func awaitUnlinkStep[T any](t *testing.T, step string, ch <-chan T) T {
 	}
 }
 
-func (w *ghWorld) waitInstallationLock(t *testing.T, mode string) {
+// waitInstallationLock waits until a statement waits for the row lock of a
+// GitHub installation in the given mode. It queries on the observer connection,
+// not the application pool, and its deadline covers every query.
+func waitInstallationLock(t *testing.T, observer *pgx.Conn, mode string) {
 	t.Helper()
-	eventually(t, "an installation row lock wait for "+mode, func() bool {
+	ctx, cancel := context.WithTimeout(t.Context(), eventuallyWindow)
+	defer cancel()
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+	pattern := "SELECT % FROM github_installations WHERE github_installation_id = $1 FOR " + mode
+	for {
 		var waiting bool
-		if err := w.env.DB.Pool.QueryRow(t.Context(), `SELECT EXISTS (
+		if err := observer.QueryRow(ctx, `SELECT EXISTS (
 			SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
 			AND wait_event_type = 'Lock' AND query LIKE $1
-		)`, "SELECT % FROM github_installations WHERE github_installation_id = $1 FOR "+mode).Scan(&waiting); err != nil {
-			t.Fatal(err)
+		)`, pattern).Scan(&waiting); err != nil {
+			t.Fatalf("observe an installation row lock wait for %s: %v", mode, err)
 		}
-		return waiting
-	})
+		if waiting {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("timed out waiting for an installation row lock wait for %s: %v", mode, ctx.Err())
+		case <-ticker.C:
+		}
+	}
 }
 
 func installationPresent(t *testing.T, w *ghWorld, installationID string) bool {
 	t.Helper()
+	return installationPresentOn(t, w.env.DB.Pool, installationID)
+}
+
+// installationPresentOn reads the installation link on the given connection.
+// A fixture that stages operations on every pool connection passes its
+// dedicated observer connection. The read has a deadline that covers the query.
+func installationPresentOn(t *testing.T, conn interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, installationID string) bool {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
 	var present bool
-	if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT EXISTS (SELECT 1 FROM github_installations WHERE installation_id = $1)", installationID).
+	if err := conn.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM github_installations WHERE installation_id = $1)", installationID).
 		Scan(&present); err != nil {
 		t.Fatal(err)
 	}
