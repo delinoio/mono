@@ -49,8 +49,11 @@ function CallbackError({ error }: { error: unknown }) {
 
 function CompleteSignIn() {
   const { t } = useI18n();
-  const { navigate } = useRouter();
+  const { navigate, isCurrentVisit } = useRouter();
   const { isLoading, error } = useHandleSignInCallback(() => {
+    // The code exchange can finish after the user has left the callback route.
+    // Sign-in still completes, but it must not move the user to the list.
+    if (!isCurrentVisit()) return;
     navigate(routePath({ id: RouteId.Organizations }), { replace: true });
   });
   if (error) return <CallbackError error={error} />;
