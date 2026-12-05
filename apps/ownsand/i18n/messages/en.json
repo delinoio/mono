@@ -530,5 +530,6 @@
   "invitation.joinDescription": "You join as the signed-in user. The invitation works only once.",
   "invitation.accept": "Accept invitation",
   "invitation.notNow": "Not now",
+  "invitation.reopenLink": "Your browser also blocks the temporary copy of this invitation. Allow local storage, then open the original invitation link again.",
   "callback.signingIn": "Signing in"
 }

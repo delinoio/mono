@@ -529,6 +529,7 @@
   "invitation.joinDescription": "你将以当前登录的账号加入。此邀请仅可使用一次。",
   "invitation.accept": "接受邀请",
   "invitation.notNow": "暂不",
+  "invitation.reopenLink": "浏览器也阻止了此邀请的临时副本。请允许本地存储，然后重新打开原始邀请链接。",
   "callback.signingIn": "正在登录",
   "organizations.createDialog.nameTooLong": "请输入不超过 {max} 字节的名称。"
 }

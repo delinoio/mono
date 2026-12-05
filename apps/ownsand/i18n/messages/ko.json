@@ -529,6 +529,7 @@
   "invitation.joinDescription": "로그인한 계정으로 조직에 가입합니다. 초대는 한 번만 사용할 수 있습니다.",
   "invitation.accept": "초대 수락",
   "invitation.notNow": "나중에",
+  "invitation.reopenLink": "브라우저가 이 초대의 임시 사본도 차단하고 있습니다. 로컬 저장소를 허용한 다음 원래 초대 링크를 다시 여세요.",
   "callback.signingIn": "로그인 중",
   "organizations.createDialog.nameTooLong": "{max}바이트 이하의 이름을 입력하세요."
 }

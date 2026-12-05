@@ -529,6 +529,7 @@
   "invitation.joinDescription": "Vous rejoignez l’organisation avec le compte connecté. L’invitation ne peut être utilisée qu’une seule fois.",
   "invitation.accept": "Accepter l’invitation",
   "invitation.notNow": "Pas maintenant",
+  "invitation.reopenLink": "Votre navigateur bloque aussi la copie temporaire de cette invitation. Autorisez le stockage local, puis rouvrez le lien d'invitation d'origine.",
   "callback.signingIn": "Connexion en cours",
   "organizations.createDialog.nameTooLong": "Saisissez un nom de {max} octets maximum."
 }
