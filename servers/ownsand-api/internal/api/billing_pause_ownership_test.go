@@ -664,6 +664,9 @@ func TestCallerPauseReconcilesAfterControlPlaneReplacement(t *testing.T) {
 					}},
 				}}})
 			} else {
+				// The send only enqueues the fence. The acknowledgement
+				// orders after it, so the history below is complete.
+				waitStreamDrained(t, f.agent, 573, "heartbeat after the legacy billing pass")
 				for _, cmd := range f.agent.Commands() {
 					if cmd.GetFenceResume().GetResumeCommandId() == pauseID {
 						t.Fatal("the control plane sent a pause fence to a legacy agent")
