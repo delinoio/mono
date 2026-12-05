@@ -200,12 +200,17 @@ function SignInButton({ onSignIn }: { onSignIn?: () => void | Promise<void> }) {
   );
 }
 
-export function SignInStorageNotice() {
+/**
+ * The alert for a browser that blocks local storage. "Try again" reloads the
+ * page. A page that holds state which the reload would lose (the invitation
+ * secret) passes `onRetry` to keep that state first and reload itself.
+ */
+export function SignInStorageNotice({ onRetry }: { onRetry?: () => void }) {
   const { t } = useI18n();
   return (
     <>
       <p role="alert">{t("auth.storageUnavailable")}</p>
-      <Button onClick={() => window.location.reload()}>
+      <Button onClick={onRetry ?? (() => window.location.reload())}>
         {t("common.tryAgain")}
       </Button>
     </>

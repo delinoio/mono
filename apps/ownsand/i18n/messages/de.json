@@ -531,6 +531,7 @@
   "invitation.joinDescription": "Sie treten mit dem Konto bei, mit dem Sie angemeldet sind. Die Einladung kann nur einmal verwendet werden.",
   "invitation.accept": "Einladung annehmen",
   "invitation.notNow": "Nicht jetzt",
+  "invitation.reopenLink": "Dein Browser blockiert auch die temporäre Kopie dieser Einladung. Erlaube den lokalen Speicher und öffne dann den ursprünglichen Einladungslink erneut.",
   "callback.signingIn": "Anmeldung läuft",
   "organizations.createDialog.nameTooLong": "Gib einen Namen mit höchstens {max} Bytes ein."
 }

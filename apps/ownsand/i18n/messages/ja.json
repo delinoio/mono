@@ -531,6 +531,7 @@
   "invitation.joinDescription": "サインイン中のアカウントで参加します。この招待は1回のみ使用できます。",
   "invitation.accept": "招待を承諾",
   "invitation.notNow": "今はしない",
+  "invitation.reopenLink": "ブラウザーがこの招待の一時コピーもブロックしています。ローカルストレージを許可してから、元の招待リンクをもう一度開いてください。",
   "callback.signingIn": "サインイン中",
   "organizations.createDialog.nameTooLong": "{max}バイト以内の名前を入力してください。"
 }
