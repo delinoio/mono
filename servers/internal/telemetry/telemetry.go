@@ -25,6 +25,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -346,10 +347,20 @@ func normalizedLogEndpointOptions() []otlploghttp.Option {
 	return []otlploghttp.Option{otlploghttp.WithEndpointURL(resolved.String())}
 }
 
+// parseLogEndpoint returns the parsed endpoint, or nil when it is not a usable
+// http or https URL. An explicit port must be in 1-65535: port 0 is invalid
+// because no collector listens on it. An empty port (a trailing colon) means
+// the scheme default and stays valid.
 func parseLogEndpoint(endpoint string) *url.URL {
 	u, err := url.Parse(endpoint)
 	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return nil
+	}
+	if port := u.Port(); port != "" {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			return nil
+		}
 	}
 	return u
 }
