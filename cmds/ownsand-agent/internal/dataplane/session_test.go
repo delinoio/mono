@@ -646,26 +646,61 @@ func newGatheringPlane(w *world, stunURL string) *DataPlane {
 	return dp
 }
 
-// startOffer starts an offer on ch in a goroutine and returns its session ID
-// and the channel of its answer.
+// startOffer starts an offer with a one hour lifetime on ch in a goroutine
+// and returns its caller, its session ID and the channel of its answer.
 func (w *world) startOffer(t *testing.T, dp *DataPlane, ch *fakeChannel) (*caller, string, <-chan *ownsandv1.SignalingAnswer) {
 	t.Helper()
-	return w.startOfferWith(t, dp, ch, func(o *ownsandv1.SignalingOffer) { o.ExpiresIn = durationpb.New(time.Hour) })
+	run := w.startTimedOffer(t, dp, ch, 0, offerLifetimeSetters[0].set(time.Hour))
+	answers := make(chan *ownsandv1.SignalingAnswer, 1)
+	go func() { answers <- (<-run.results).answer }()
+	return run.caller, run.id, answers
 }
 
-// startOfferWith is startOffer with a caller-chosen lifetime: setLifetime
-// sets expires_in or expire_time on the offer before the agent receives it.
-func (w *world) startOfferWith(t *testing.T, dp *DataPlane, ch *fakeChannel, setLifetime func(*ownsandv1.SignalingOffer)) (*caller, string, <-chan *ownsandv1.SignalingAnswer) {
+// timedOfferResult is the answer of an offer with the instants that the
+// producer goroutine stamped around the dp.Offer call.
+type timedOfferResult struct {
+	answer *ownsandv1.SignalingAnswer
+	// delivered is the instant just before dp.Offer ran. The absolute
+	// expire_time of the offer derives from it.
+	delivered time.Time
+	// answeredAt is the instant dp.Offer returned, stamped by the producer
+	// goroutine and so independent of the scheduling of the test goroutine
+	// that receives the result.
+	answeredAt time.Time
+}
+
+// elapsed is the time that the agent took to return its answer, measured on
+// the producer goroutine alone.
+func (r timedOfferResult) elapsed() time.Duration { return r.answeredAt.Sub(r.delivered) }
+
+// timedOffer is an offer in flight whose clocks start at its delivery.
+type timedOffer struct {
+	caller  *caller
+	id      string
+	results <-chan timedOfferResult
+}
+
+// startTimedOffer builds the offer and its caller first. The local gathering
+// of the caller, and the optional preDelivery pause that a test uses to prove
+// its insensitivity to setup time, therefore happen before the lifetime
+// clocks start. The producer goroutine then stamps the delivery instant, calls
+// setLifetime with it so that an absolute expire_time derives from it, and
+// delivers the offer to dp.Offer. The goroutine stamps the answer on arrival,
+// so a slow consumer cannot make the measured time longer.
+func (w *world) startTimedOffer(t *testing.T, dp *DataPlane, ch *fakeChannel, preDelivery time.Duration, setLifetime func(o *ownsandv1.SignalingOffer, delivered time.Time)) *timedOffer {
 	t.Helper()
 	c, sdp := newCaller(t, DataChannelLabel)
 	id := newID(t)
 	offer := &ownsandv1.SignalingOffer{SessionId: id, SandboxId: w.sandbox, Sdp: sdp}
-	setLifetime(offer)
-	answers := make(chan *ownsandv1.SignalingAnswer, 1)
+	results := make(chan timedOfferResult, 1)
 	go func() {
-		answers <- dp.Offer(context.Background(), ch, offer)
+		time.Sleep(preDelivery)
+		delivered := time.Now()
+		setLifetime(offer, delivered)
+		answer := dp.Offer(context.Background(), ch, offer)
+		results <- timedOfferResult{answer: answer, delivered: delivered, answeredAt: time.Now()}
 	}()
-	return c, id, answers
+	return &timedOffer{caller: c, id: id, results: results}
 }
 
 // waitGathering waits until the offer of the session ID gathers candidates
@@ -1056,17 +1091,18 @@ func TestFailedOfferLeavesNoSession(t *testing.T) {
 // requireExpiredDuringSetup fails unless the offer returns the "session
 // already expired" error answer at its deadline, long before the silent STUN
 // server times out the gathering, and leaves no session with an open peer
-// connection.
-func requireExpiredDuringSetup(t *testing.T, dp *DataPlane, id string, started time.Time, answers <-chan *ownsandv1.SignalingAnswer, lifetime time.Duration) {
+// connection. The deadline is measured from the delivery of the offer to the
+// answer arrival, both stamped by the producer goroutine.
+func requireExpiredDuringSetup(t *testing.T, dp *DataPlane, run *timedOffer, lifetime time.Duration) {
 	t.Helper()
-	s := waitGathering(t, dp, id)
+	s := waitGathering(t, dp, run.id)
 	select {
-	case a := <-answers:
-		if a.GetError().GetCode() != ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION || a.GetSdp() != "" {
-			t.Fatalf("answer %v, want a failed-precondition error answer without an SDP body", a)
+	case r := <-run.results:
+		if r.answer.GetError().GetCode() != ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION || r.answer.GetSdp() != "" {
+			t.Fatalf("answer %v, want a failed-precondition error answer without an SDP body", r.answer)
 		}
-		if got := time.Since(started); got < lifetime-100*time.Millisecond || got > lifetime+1500*time.Millisecond {
-			t.Fatalf("offer returned %v after its start, want about its lifetime %v", got, lifetime)
+		if got := r.elapsed(); got < lifetime-100*time.Millisecond || got > lifetime+1500*time.Millisecond {
+			t.Fatalf("offer returned %v after its delivery, want about its lifetime %v", got, lifetime)
 		}
 	case <-time.After(lifetime + 3*time.Second):
 		t.Fatal("offer outlived its lifetime")
@@ -1083,6 +1119,22 @@ func requireExpiredDuringSetup(t *testing.T, dp *DataPlane, id string, started t
 	}
 }
 
+// offerLifetimeSetters are the two ways that an offer carries its lifetime.
+// The absolute expire_time derives from the delivery instant of the offer.
+var offerLifetimeSetters = []struct {
+	name string
+	set  func(lifetime time.Duration) func(o *ownsandv1.SignalingOffer, delivered time.Time)
+}{
+	{"expires_in", func(lifetime time.Duration) func(*ownsandv1.SignalingOffer, time.Time) {
+		return func(o *ownsandv1.SignalingOffer, _ time.Time) { o.ExpiresIn = durationpb.New(lifetime) }
+	}},
+	{"expire_time", func(lifetime time.Duration) func(*ownsandv1.SignalingOffer, time.Time) {
+		return func(o *ownsandv1.SignalingOffer, delivered time.Time) {
+			o.ExpireTime = timestamppb.New(delivered.Add(lifetime))
+		}
+	}},
+}
+
 // An offer whose lifetime runs out while the agent gathers candidates gets an
 // error answer at its deadline, closes its peer connection and registers no
 // live session. The gathering takes the 5 seconds of the silent STUN server.
@@ -1093,9 +1145,8 @@ func TestOfferExpiresDuringGathering(t *testing.T) {
 	dp := newGatheringPlane(w, silentSTUN(t))
 	ch := newChannel(1)
 	dp.ChannelOpened(ch)
-	started := time.Now()
-	_, id, answers := w.startOfferWith(t, dp, ch, func(o *ownsandv1.SignalingOffer) { o.ExpiresIn = durationpb.New(lifetime) })
-	requireExpiredDuringSetup(t, dp, id, started, answers, lifetime)
+	run := w.startTimedOffer(t, dp, ch, 0, offerLifetimeSetters[0].set(lifetime))
+	requireExpiredDuringSetup(t, dp, run, lifetime)
 }
 
 // The absolute expire_time fallback has the same deadline as expires_in.
@@ -1106,9 +1157,33 @@ func TestOfferExpireTimeExpiresDuringGathering(t *testing.T) {
 	dp := newGatheringPlane(w, silentSTUN(t))
 	ch := newChannel(1)
 	dp.ChannelOpened(ch)
-	started := time.Now()
-	_, id, answers := w.startOfferWith(t, dp, ch, func(o *ownsandv1.SignalingOffer) { o.ExpireTime = timestamppb.New(started.Add(lifetime)) })
-	requireExpiredDuringSetup(t, dp, id, started, answers, lifetime)
+	run := w.startTimedOffer(t, dp, ch, 0, offerLifetimeSetters[1].set(lifetime))
+	requireExpiredDuringSetup(t, dp, run, lifetime)
+}
+
+// The expiry fixtures start their clocks at the delivery of the offer, so a
+// controlled pause between building the offer and delivering it, as slow
+// caller gathering or a busy scheduler causes, cannot change whether a valid
+// agent timeout passes. The pause is as long as most of the lifetime: a clock
+// that started before it would give the agent an expire_time that is nearly
+// over on arrival.
+func TestOfferExpiryFixtureIgnoresPreDeliveryDelay(t *testing.T) {
+	t.Parallel()
+	const (
+		lifetime    = 2 * time.Second
+		preDelivery = 1500 * time.Millisecond
+	)
+	for _, tc := range offerLifetimeSetters {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			dp := newGatheringPlane(w, silentSTUN(t))
+			ch := newChannel(1)
+			dp.ChannelOpened(ch)
+			run := w.startTimedOffer(t, dp, ch, preDelivery, tc.set(lifetime))
+			requireExpiredDuringSetup(t, dp, run, lifetime)
+		})
+	}
 }
 
 // The session lifetime includes the time that the agent needs to answer: with
@@ -1119,27 +1194,22 @@ func TestOfferExpireTimeExpiresDuringGathering(t *testing.T) {
 func TestSessionLifetimeIncludesSetup(t *testing.T) {
 	t.Parallel()
 	const lifetime = 7 * time.Second
-	for _, tc := range []struct {
-		name        string
-		setLifetime func(o *ownsandv1.SignalingOffer)
-	}{
-		{"expires_in", func(o *ownsandv1.SignalingOffer) { o.ExpiresIn = durationpb.New(lifetime) }},
-		{"expire_time", func(o *ownsandv1.SignalingOffer) { o.ExpireTime = timestamppb.New(time.Now().Add(lifetime)) }},
-	} {
+	for _, tc := range offerLifetimeSetters {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newWorld(t)
 			dp := newGatheringPlane(w, silentSTUN(t))
 			ch := newChannel(1)
 			dp.ChannelOpened(ch)
-			started := time.Now()
-			c, _, answers := w.startOfferWith(t, dp, ch, tc.setLifetime)
-			var answer *ownsandv1.SignalingAnswer
+			run := w.startTimedOffer(t, dp, ch, 0, tc.set(lifetime))
+			c := run.caller
+			var result timedOfferResult
 			select {
-			case answer = <-answers:
+			case result = <-run.results:
 			case <-time.After(lifetime):
 				t.Fatal("offer did not answer")
 			}
-			answered := time.Since(started)
+			answer, started := result.answer, result.delivered
+			answered := result.elapsed()
 			if answered < 3*time.Second {
 				t.Fatalf("answered after %v; the test needs a gathering that takes seconds", answered)
 			}
