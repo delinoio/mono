@@ -3566,6 +3566,51 @@ test("a reference-like line that continues a paragraph is prose, not a definitio
     assert.equal(localizeLinks(prose, "ko", "en"), prose, prose);
 });
 
+test("a footnote definition is prose, not a link reference definition", () => {
+  const source = "Read the guide[^1].\n\n[^1]: See the guide.\n";
+  // The first word of the footnote text is no destination, so nothing is
+  // protected and the translated text can change.
+  validateTranslation(
+    source,
+    "가이드를 읽으세요[^1].\n\n[^1]: 가이드를 참고하세요.\n",
+    true,
+  );
+  const route = "Route example[^1].\n\n[^1]: /guide is the page.\n";
+  assert.equal(localizeLinks(route, "ko", "en"), route);
+  validateTranslation(
+    route,
+    "경로 예시[^1].\n\n[^1]: /ko/guide 페이지입니다.\n",
+    true,
+  );
+  // The same holds in a block quote and in a list item.
+  for (const prose of [
+    "> [^1]: /guide is the page.\n",
+    "- [^1]: /guide is the page.\n",
+  ])
+    assert.equal(localizeLinks(prose, "ko", "en"), prose, prose);
+  // A label with whitespace is not a footnote label, so it stays a definition.
+  assert.equal(
+    localizeLinks("[^a b]: /guide\n", "ko", "en"),
+    "[^a b]: /ko/guide\n",
+  );
+  // Genuine links inside a footnote still protect and localize.
+  assertLinksProtected(
+    "Note[^1].\n\n[^1]: See [the guide](/guide/original.md).\n",
+    "주석[^1].\n\n[^1]: [가이드](/guide/original.md)를 참고하세요.\n",
+    "주석[^1].\n\n[^1]: [가이드](/guide/changed.md)를 참고하세요.\n",
+  );
+  assert.equal(
+    localizeLinks("Note[^1].\n\n[^1]: See [the guide](/guide).\n", "ko", "en"),
+    "Note[^1].\n\n[^1]: See [the guide](/ko/guide).\n",
+  );
+  // An ordinary definition next to a footnote keeps its protection.
+  assertLinksProtected(
+    "[Guide][ref][^1]\n\n[^1]: Prose.\n\n[ref]: /guide/original.md\n",
+    "[가이드][ref][^1]\n\n[^1]: 본문.\n\n[ref]: /guide/original.md\n",
+    "[가이드][ref][^1]\n\n[^1]: 본문.\n\n[ref]: /guide/changed.md\n",
+  );
+});
+
 test("definitions that start a paragraph keep route prefixing and destination protection", () => {
   const prefixed = (destination) => destination.replace("/guide", "/ko/guide");
   for (const [name, source] of [
