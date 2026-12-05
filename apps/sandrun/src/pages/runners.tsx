@@ -21,7 +21,11 @@ import {
   WorkService,
 } from "@delino/sandrun-protos/v1/work_pb";
 import { useMemo, useState } from "react";
-import { invalidateServices, PAGE_SIZE } from "../api.ts";
+import {
+  invalidateOrganizationAudit,
+  invalidateServices,
+  PAGE_SIZE,
+} from "../api.ts";
 import {
   deletedRunnerDevSession,
   endCachedDevSession,
@@ -128,7 +132,10 @@ export function RunnersPage() {
         organizationId,
         deletedRunnerDevSession(response.runner),
       );
-      await invalidateServices(queryClient, WorkService, DevSessionService);
+      await Promise.all([
+        invalidateServices(queryClient, WorkService, DevSessionService),
+        invalidateOrganizationAudit(queryClient, organizationId, transport),
+      ]);
     },
   });
   const admin = can(role, Permission.DeleteRunners);

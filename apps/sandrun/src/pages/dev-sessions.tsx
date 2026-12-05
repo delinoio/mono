@@ -19,7 +19,11 @@ import {
 } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
 import { useMemo, useState } from "react";
-import { invalidateServices, PAGE_SIZE } from "../api.ts";
+import {
+  invalidateOrganizationAudit,
+  invalidateServices,
+  PAGE_SIZE,
+} from "../api.ts";
 import { SetupEmpty } from "../components/setup.tsx";
 import { useOrg } from "../components/shell.tsx";
 import {
@@ -89,8 +93,12 @@ export function DevSessionsPage() {
   );
   const list = useInfiniteQuery(listOptions);
   const remove = useMutation(DevSessionService.method.deleteDevSession, {
-    onSuccess: () =>
-      invalidateServices(queryClient, DevSessionService, WorkService),
+    onSuccess: async () => {
+      await Promise.all([
+        invalidateServices(queryClient, DevSessionService, WorkService),
+        invalidateOrganizationAudit(queryClient, organizationId, transport),
+      ]);
+    },
   });
   function canDeleteSession(session: DevSession) {
     return (

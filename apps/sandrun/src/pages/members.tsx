@@ -15,7 +15,6 @@ import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { Select, SelectOption } from "delino-ui/select";
 import { toast } from "delino-ui/toast";
 import { InvitationState, Role } from "@delino/sandrun-protos/v1/common_pb";
-import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import {
   ListInvitationsResponseSchema,
   MemberService,
@@ -23,11 +22,7 @@ import {
 import { OrganizationService } from "@delino/sandrun-protos/v1/organization_pb";
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { collect, paginate } from "sandrun-sdk";
-import {
-  invalidateServices,
-  MAX_PAGE_SIZE,
-  resetOrganizationInfiniteList,
-} from "../api.ts";
+import { invalidateServices, MAX_PAGE_SIZE, resetWorkLists } from "../api.ts";
 import { useAuth } from "../auth.tsx";
 import { MemberListStatus } from "../components/member-list-status.tsx";
 import { useOrg } from "../components/shell.tsx";
@@ -253,12 +248,10 @@ export function MembersPage() {
             userId: current.userId,
           });
           await Promise.all([
-            resetOrganizationInfiniteList(
-              queryClient,
-              DevSessionService.method.listDevSessions,
-              organizationId,
-              transport,
-            ),
+            // The control plane ends the removed member's queued and started
+            // work, so the cached Requests, Runners and Dev Sessions pages of
+            // this organization no longer match the server.
+            resetWorkLists(queryClient, transport, organizationId),
             refresh(),
           ]);
         }}
