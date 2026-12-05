@@ -5938,6 +5938,8 @@ describe("notification click routing in the router", () => {
     await tick();
     expect(window.location.pathname).toBe(CHAT);
     expect(window.history.length).toBe(before + 1);
+    // The tab confirms the navigation so the worker does not open a window.
+    expect(events).toEqual([{ ready: true }, { committed: true }]);
   });
 
   test("a tab on the sign-in callback declines and keeps its route and history", async () => {
@@ -5985,11 +5987,12 @@ describe("notification click routing in the router", () => {
       </RouterProvider>,
     );
     const before = window.history.length;
-    const { port } = deliver(CHAT);
+    const { port, events } = deliver(CHAT);
     await tick();
     port.postMessage({ commit: true });
     await tick();
     expect(window.location.pathname).toBe(CHAT);
     expect(window.history.length).toBe(before);
+    expect(events).toEqual([{ ready: true }, { committed: true }]);
   });
 });

@@ -14,11 +14,13 @@ type Reaction = "ready" | "refuse" | "silent" | "hold";
 
 interface FakeOptions {
   focusFails?: boolean;
+  /** The tab closes after it answered ready: it never acknowledges a commit. */
+  dropsCommit?: boolean;
 }
 
 /**
- * A tab that follows the two-phase protocol: it answers ready, navigates only
- * on a commit message and records what it received. "hold" delays the ready
+ * A tab that follows the protocol: it answers ready, navigates only on a commit
+ * message, acknowledges the commit and records what it received. "hold" delays the ready
  * answer until `release()`, like a throttled background tab.
  */
 function fakeClient(
@@ -38,6 +40,7 @@ function fakeClient(
       if ((event.data as { commit?: unknown } | null)?.commit === true) {
         calls.commits += 1;
         calls.log.push(`commit:${url}`);
+        if (options.dropsCommit !== true) port.postMessage({ committed: true });
       }
     };
     port.postMessage({ ready: true });
@@ -102,14 +105,14 @@ describe("openNotifiedChat", () => {
     expect(opened).toEqual([]);
   });
 
-  it("commits only the first ready tab", async () => {
+  it("commits only the first ready tab and closes the channel of the others", async () => {
     const same = fakeClient(`${origin}${chatA}`, "ready");
     const other = fakeClient(`${origin}/orgs/o1/sessions/b`, "ready");
     const { clients, opened } = fakeClients([same.client, other.client]);
     await openNotifiedChat(clients, origin, chatA, 200);
     await settle();
     expect(same.calls.commits).toBe(1);
-    expect(other.calls.messages).toEqual([]);
+    expect(other.calls.focused).toBe(0);
     expect(other.calls.commits).toBe(0);
     expect(opened).toEqual([]);
   });
@@ -213,6 +216,74 @@ describe("openNotifiedChat", () => {
     await openNotifiedChat(clients, origin, chatA, 50);
     expect(foreign.calls.messages).toEqual([]);
     expect(opened).toEqual([`${origin}${chatA}`]);
+  });
+});
+
+describe("openNotifiedChat with a tab that closes or stalls", () => {
+  it("continues with the next tab when a ready tab never acknowledges the commit", async () => {
+    const dying = fakeClient(`${origin}/a`, "ready", { dropsCommit: true });
+    const healthy = fakeClient(`${origin}/b`, "ready");
+    const { clients, opened } = fakeClients([dying.client, healthy.client]);
+    await openNotifiedChat(clients, origin, chatA, 100);
+    await settle();
+    expect(dying.calls.commits).toBe(1);
+    expect(healthy.calls.commits).toBe(1);
+    expect(opened).toEqual([]);
+  });
+
+  it("opens exactly one window when the only ready tab never acknowledges the commit", async () => {
+    const dying = fakeClient(`${origin}/a`, "ready", { dropsCommit: true });
+    const { clients, opened } = fakeClients([dying.client]);
+    await openNotifiedChat(clients, origin, chatA, 50);
+    await settle();
+    expect(dying.calls.commits).toBe(1);
+    expect(opened).toEqual([`${origin}${chatA}`]);
+  });
+
+  it("does not open a window after the tab acknowledged the commit", async () => {
+    const healthy = fakeClient(`${origin}/a`, "ready");
+    const { clients, opened } = fakeClients([healthy.client]);
+    await openNotifiedChat(clients, origin, chatA, 50);
+    expect(healthy.calls.commits).toBe(1);
+    expect(opened).toEqual([]);
+  });
+
+  it("shares one discovery budget across silent tabs", async () => {
+    const tabs = Array.from({ length: 6 }, (_, index) =>
+      fakeClient(`${origin}/${index}`, "silent"),
+    );
+    const { clients, opened } = fakeClients(tabs.map((tab) => tab.client));
+    const started = Date.now();
+    await openNotifiedChat(clients, origin, chatA, 150);
+    // Sequential waits would take 6 * 150 ms.
+    expect(Date.now() - started).toBeLessThan(450);
+    expect(opened).toEqual([`${origin}${chatA}`]);
+    for (const tab of tabs) expect(tab.calls.messages).toHaveLength(1);
+  });
+
+  it("commits a responsive tab without waiting for silent tabs before it", async () => {
+    const silent = fakeClient(`${origin}/a`, "silent");
+    const healthy = fakeClient(`${origin}/b`, "ready");
+    const { clients, opened } = fakeClients([silent.client, healthy.client]);
+    const started = Date.now();
+    await openNotifiedChat(clients, origin, chatA, 400);
+    expect(Date.now() - started).toBeLessThan(300);
+    expect(healthy.calls.commits).toBe(1);
+    expect(silent.calls.commits).toBe(0);
+    expect(opened).toEqual([]);
+  });
+
+  it("never commits a tab that answers ready after the worker committed another tab", async () => {
+    const late = fakeClient(`${origin}/a`, "hold");
+    const healthy = fakeClient(`${origin}/b`, "ready");
+    const { clients, opened } = fakeClients([late.client, healthy.client]);
+    await openNotifiedChat(clients, origin, chatA, 400);
+    late.release();
+    await settle();
+    expect(healthy.calls.commits).toBe(1);
+    expect(late.calls.commits).toBe(0);
+    expect(late.calls.focused).toBe(0);
+    expect(opened).toEqual([]);
   });
 });
 
