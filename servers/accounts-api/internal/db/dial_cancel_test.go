@@ -11,48 +11,60 @@ import (
 
 // TestCloseCancelsInFlightDial uses a dial function that blocks until its
 // context ends and never returns a socket, like a connect to an address that
-// never completes the TCP handshake. A positive pool_min_conns starts that
-// dial during pool creation, and Close must cancel it instead of waiting for
-// connect_timeout.
+// never completes the TCP handshake. A positive pool_min_conns or
+// pool_min_idle_conns starts that dial during pool creation, and Close must
+// cancel it instead of waiting for connect_timeout. Each minimum runs on its
+// own, because pgxpool starts the background dial through a different path
+// for each of them.
 func TestCloseCancelsInFlightDial(t *testing.T) {
-	t.Setenv("PGSERVICE", "")
-	entered := make(chan struct{}, 8)
-	canceled := make(chan struct{}, 8)
-	dial := func(ctx context.Context, _, _ string) (net.Conn, error) {
-		entered <- struct{}{}
-		<-ctx.Done()
-		canceled <- struct{}{}
-		return nil, ctx.Err()
-	}
-	// connect_timeout is far above the test bounds, so only the Close cancel
-	// can end the dial in time.
-	url := "postgres://user@127.0.0.1:1/none?sslmode=disable&connect_timeout=300&pool_min_conns=1&pool_max_conns=2"
-	d, err := openWithDial(context.Background(), url, "", dial)
-	if err != nil {
-		t.Fatalf("openWithDial() error = %v", err)
-	}
-	select {
-	case <-entered:
-	case <-time.After(10 * time.Second):
-		d.Close()
-		t.Fatal("pool did not start a preconnect dial")
-	}
+	for _, tc := range []struct {
+		name  string
+		query string
+	}{
+		{name: "pool_min_conns", query: "pool_min_conns=1"},
+		{name: "pool_min_idle_conns", query: "pool_min_idle_conns=1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("PGSERVICE", "")
+			entered := make(chan struct{}, 8)
+			canceled := make(chan struct{}, 8)
+			dial := func(ctx context.Context, _, _ string) (net.Conn, error) {
+				entered <- struct{}{}
+				<-ctx.Done()
+				canceled <- struct{}{}
+				return nil, ctx.Err()
+			}
+			// connect_timeout is far above the test bounds, so only the Close
+			// cancel can end the dial in time.
+			url := "postgres://user@127.0.0.1:1/none?sslmode=disable&connect_timeout=300&pool_max_conns=2&" + tc.query
+			d, err := openWithDial(context.Background(), url, "", dial)
+			if err != nil {
+				t.Fatalf("openWithDial() error = %v", err)
+			}
+			select {
+			case <-entered:
+			case <-time.After(10 * time.Second):
+				d.Close()
+				t.Fatal("pool did not start a preconnect dial")
+			}
 
-	start := time.Now()
-	closed := make(chan struct{})
-	go func() {
-		d.Close()
-		close(closed)
-	}()
-	select {
-	case <-closed:
-	case <-time.After(10 * time.Second):
-		t.Fatalf("Close still blocked %v after it started, want it to cancel the in-flight dial", time.Since(start))
-	}
-	select {
-	case <-canceled:
-	default:
-		t.Fatal("the in-flight dial did not observe cancellation")
+			start := time.Now()
+			closed := make(chan struct{})
+			go func() {
+				d.Close()
+				close(closed)
+			}()
+			select {
+			case <-closed:
+			case <-time.After(10 * time.Second):
+				t.Fatalf("Close still blocked %v after it started, want it to cancel the in-flight dial", time.Since(start))
+			}
+			select {
+			case <-canceled:
+			default:
+				t.Fatal("the in-flight dial did not observe cancellation")
+			}
+		})
 	}
 }
 
