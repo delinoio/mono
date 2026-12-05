@@ -47,6 +47,12 @@ type snapshot struct {
 	// Manager.snapshots only after removal succeeds. A failed removal stays
 	// visible in the state report and a repeated delete can retry it.
 	deleting bool
+	// unpublished marks the cleanup entry of a create whose capture failed
+	// before it published a record. It holds no content that a reader can
+	// use, and a create that a delete canceled returns ABORTED instead of
+	// the entry's conflict error. It is set when the entry is made and
+	// never changes.
+	unpublished bool
 	// removeMu serializes the removals of this snapshot: an explicit delete,
 	// the release of the last reader and the removal that an import runs
 	// before it replaces the copy. It is taken before Manager.mu, never while
@@ -205,7 +211,7 @@ func (m *Manager) CreateClaimedSnapshot(ctx context.Context, cmd *ownsandv1.Crea
 	}
 	id := cmd.GetSnapshotId()
 	m.mu.Lock()
-	if snap := m.snapshots[id]; snap != nil && (!claim.deleted || !snap.usable()) {
+	if snap := m.snapshots[id]; claimYieldsToSnapshot(claim, snap) {
 		// Read the snapshot before the unlock: a delete writes
 		// snap.deleting under m.mu.
 		entry, err := existingSnapshotEntry(snap)
@@ -243,7 +249,7 @@ func (m *Manager) CreateClaimedSnapshot(ctx context.Context, cmd *ownsandv1.Crea
 	// snapshot that the first create published. A canceled claim can still
 	// see the old entry marked for deletion. It cannot return a ready copy
 	// that a later command published.
-	if snap := m.snapshots[id]; snap != nil && (!claim.deleted || !snap.usable()) {
+	if snap := m.snapshots[id]; claimYieldsToSnapshot(claim, snap) {
 		// Read the snapshot before the unlock: a delete writes
 		// snap.deleting under m.mu.
 		entry, err := existingSnapshotEntry(snap)
@@ -511,6 +517,22 @@ func existingSnapshotEntry(snap *snapshot) (*ownsandv1.SnapshotStateEntry, error
 	return snap.entry(), nil
 }
 
+// claimYieldsToSnapshot reports whether a create returns the answer of the
+// existing entry snap instead of continuing. A canceled claim does not yield
+// to the cleanup entry of an unpublished create: it holds no copy, so the
+// claim keeps its ABORTED result, and the entry stays for a later delete. A
+// published copy marked for deletion still answers a canceled claim with its
+// conflict error. The caller holds Manager.mu.
+func claimYieldsToSnapshot(claim *SnapshotCreateClaim, snap *snapshot) bool {
+	if snap == nil {
+		return false
+	}
+	if claim.deleted && snap.unpublished {
+		return false
+	}
+	return !claim.deleted || !snap.usable()
+}
+
 // snapshotDeletedDuringCreate reports whether a delete arrived after the
 // create of claim was received.
 func (m *Manager) snapshotDeletedDuringCreate(claim *SnapshotCreateClaim) bool {
@@ -528,7 +550,7 @@ func (m *Manager) removeUnpublishedSnapshot(claim *SnapshotCreateClaim) {
 	if claim.deleted {
 		state = ownsandv1.SnapshotState_SNAPSHOT_STATE_DELETING
 	}
-	snap := &snapshot{rec: SnapshotRecord{SnapshotID: claim.id, State: state}, deleting: true}
+	snap := &snapshot{rec: SnapshotRecord{SnapshotID: claim.id, State: state}, deleting: true, unpublished: true}
 	m.snapshots[claim.id] = snap
 	m.mu.Unlock()
 
