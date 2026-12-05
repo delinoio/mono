@@ -206,6 +206,14 @@ var promoteWriteRecord = os.Rename
 // readWriteRecordFile reads a record's bytes. Tests replace it to fail reads.
 var readWriteRecordFile = os.ReadFile
 
+// readRecordDir lists the record directory for the temporary-record pass;
+// tests replace it to fail that pass while loadRecords' own listing succeeds.
+var readRecordDir = os.ReadDir
+
+// lstatCanonicalRecord looks up the canonical record of a temporary record;
+// tests replace it to fail the lookup.
+var lstatCanonicalRecord = os.Lstat
+
 // loadRecords registers the writes of an earlier helper process. It loads a
 // validated first record from its temporary path if promotion fails. It keeps
 // canonical records that it cannot read for the next startup. If staging is
@@ -221,7 +229,7 @@ func (m *writeManager) loadRecords() error {
 	// Settle the temporary records first: ReadDir sorts "<hash>.json" before
 	// "<hash>.json.tmp", so a record that this pass promotes would be missed by
 	// a single pass over the directory.
-	unpromoted := m.settleTempRecords()
+	unpromoted, listed := m.settleTempRecords()
 	items, err := os.ReadDir(m.dir)
 	if err != nil {
 		return fmt.Errorf("guest: read write record directory: %w", pathFree(err))
@@ -236,6 +244,15 @@ func (m *writeManager) loadRecords() error {
 			var ok bool
 			rec, ok = unpromoted[name]
 			if !ok {
+				if !listed {
+					// The temporary pass could not list the directory, so it did
+					// not look at this file. It might be the only copy of a
+					// creation intent. Keep it and reserve its canonical name,
+					// so a new write with the same ID fails with unavailable
+					// instead of truncating it. The next startup settles it.
+					m.unreadableRecords[strings.TrimSuffix(name, ".tmp")] = struct{}{}
+					m.logger.Warn("write record temporary file kept: directory listing failed before settling")
+				}
 				continue
 			}
 		case strings.HasSuffix(name, writeRecordSuffix):
@@ -305,13 +322,18 @@ func (m *writeManager) loadRecords() error {
 // name. If promotion fails, return the validated record for loading from the
 // temporary path. If the file cannot be read, keep it for the next startup.
 // When discarding an invalid file, touch only the record.
-func (m *writeManager) settleTempRecords() map[string]writeRecord {
-	items, err := os.ReadDir(m.dir)
+//
+// listed is false if the directory listing failed. Then no file was settled,
+// and loadRecords must keep every temporary file it sees and reserve its name.
+// Its own listing can succeed after a transient fault, so it cannot report
+// this failure.
+func (m *writeManager) settleTempRecords() (unpromoted map[string]writeRecord, listed bool) {
+	items, err := readRecordDir(m.dir)
 	if err != nil {
-		// loadRecords reports the same failure for its own read.
-		return nil
+		m.logger.Warn("list write record directory for temporary files failed", "error", sanitizedError(err))
+		return nil, false
 	}
-	unpromoted := make(map[string]writeRecord)
+	unpromoted = make(map[string]writeRecord)
 	for _, item := range items {
 		name := item.Name()
 		if !strings.HasSuffix(name, writeRecordTempSuffix) {
@@ -320,13 +342,17 @@ func (m *writeManager) settleTempRecords() map[string]writeRecord {
 		tempPath := filepath.Join(m.dir, name)
 		canonical := strings.TrimSuffix(name, ".tmp")
 		canonicalPath := filepath.Join(m.dir, canonical)
-		if _, err := os.Lstat(canonicalPath); err == nil {
+		if _, err := lstatCanonicalRecord(canonicalPath); err == nil {
 			// A canonical record keeps precedence over a stale temporary file.
 			m.removeTempRecord(tempPath)
 			continue
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			// The canonical record may exist; keep the temporary file and let
-			// the next start decide.
+			// the next start decide. Reserve the canonical name, so a new write
+			// with the same ID fails with unavailable instead of truncating the
+			// temporary file, which might be the only copy of the creation
+			// intent.
+			m.unreadableRecords[canonical] = struct{}{}
 			m.logger.Warn("write record temporary file kept: canonical lookup failed", "error", sanitizedError(err))
 			continue
 		}
@@ -355,7 +381,7 @@ func (m *writeManager) settleTempRecords() map[string]writeRecord {
 		}
 		m.logger.Info("promoted write record temporary file", "write_id", rec.WriteID)
 	}
-	return unpromoted
+	return unpromoted, true
 }
 
 func (m *writeManager) removeTempRecord(path string) {
