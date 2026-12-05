@@ -2910,8 +2910,17 @@ func TestOrganizationDeletion(t *testing.T) {
 	if err := w.env.DB.Pool.QueryRow(context.Background(), "SELECT count(*) FROM github_installations").Scan(&n); err != nil || n != 0 {
 		t.Fatalf("%d links left, %v", n, err)
 	}
-	// Deliveries of the installation are ignored now.
+	// Deliveries of the installation are ignored now: the delivery is recorded
+	// as ignored, not processed.
+	before := w.webhookCounts(t)
 	w.send(t, "workflow_job", job("queued", 501, 2, sandRunLinux, ""))
+	after := w.webhookCounts(t)
+	if got := after[string(webhook.ResultIgnored)] - before[string(webhook.ResultIgnored)]; got != 1 {
+		t.Fatalf("ignored deliveries grew by %d after the organization was deleted, want 1", got)
+	}
+	if got := after[string(webhook.ResultProcessed)] - before[string(webhook.ResultProcessed)]; got != 0 {
+		t.Fatalf("processed deliveries grew by %d after the organization was deleted, want 0", got)
+	}
 }
 
 // TestRepeatedInProgressIgnoresRunningRequestWithoutRunnerLock: a repeated
