@@ -3397,6 +3397,31 @@ const targetsServerEnv = (dir) => `LOG_LEVEL=info\nSERVICE_DIR=/${dir}\n`;
 const targetsEnvDigest = (dir) =>
   `sha256:${createHash("sha256").update(targetsServerEnv(dir)).digest("hex")}`;
 
+// Installs a `jq` wrapper that runs the real `jq` for every program except the
+// target enumeration (a program with `@tsv`). Enumeration prints the first
+// `rows` rows of the real output and then exits with `status`, as a producer
+// that crashes or is killed after a partial list. It is not logged to
+// `calls.log`, so the log keeps only the deploy commands.
+function targetsJqWrapper(bin, rows, status) {
+  const realJq = spawnSync("sh", ["-c", "command -v jq"], {
+    encoding: "utf8",
+  }).stdout.trim();
+  const file = join(bin, "jq");
+  writeFileSync(
+    file,
+    `#!/usr/bin/env bash
+for arg in "$@"; do
+  if [[ "$arg" == *@tsv* ]]; then
+    "${realJq}" "$@" | head -n ${rows}
+    exit ${status}
+  fi
+done
+exec "${realJq}" "$@"
+`,
+  );
+  chmodSync(file, 0o755);
+}
+
 // Runs deploy-targets.sh with stubbed `pnpm`, `docker`, `ssh`, server env
 // command, guard and provider. The provider stub runs the local Pages ID
 // parser and skips polling. The guard fails once `withdrawn` exists, as when a
@@ -3416,6 +3441,8 @@ function runTargets(
     serverEnvBody = 'printf "LOG_LEVEL=info\\nSERVICE_DIR=%s\\n" "$1"',
     relativeCdpath,
     guardResponses,
+    jqRows,
+    jqExit = 23,
   } = {},
 ) {
   const dir = scratch(t);
@@ -3423,6 +3450,7 @@ function runTargets(
   const bin = join(dir, "bin");
   mkdirSync(bin);
   writeFileSync(join(dir, "calls.log"), "");
+  if (jqRows !== undefined) targetsJqWrapper(bin, jqRows, jqExit);
   shellStub(
     bin,
     "pnpm",
@@ -4216,6 +4244,112 @@ test("targets reject an empty or malformed target list", { skip }, (t) => {
     assert.deepEqual(result.calls, [""]);
   }
 });
+
+// A jq producer that fails after no row or after a partial list must stop the
+// run before any build or upload, even though the failing command runs inside
+// the loop input and not in the loop itself.
+test(
+  "targets run no build or upload when the target listing fails",
+  { skip },
+  (t) => {
+    const deployCall = /^(docker|pnpm|ssh|guard|provider)\b/;
+    for (const command of ["servers", "build-static-sites", "static-sites"]) {
+      for (const jqRows of [0, 1]) {
+        const result = runTargets(t, command, { jqRows });
+        const label = `${command} after ${jqRows} rows`;
+        assert.equal(result.status, 1, label + result.stdout + result.stderr);
+        assert.match(
+          result.stderr,
+          /::error::jq failed to list the deployables of (SERVERS|SITES)/,
+          label,
+        );
+        assert.deepEqual(
+          result.calls.filter((call) => deployCall.test(call)),
+          [],
+          label,
+        );
+      }
+    }
+  },
+);
+
+test(
+  "targets run no build or upload when the target listing is truncated",
+  { skip },
+  (t) => {
+    // A producer that exits 0 after a partial list still fails the row count.
+    for (const command of ["servers", "build-static-sites", "static-sites"]) {
+      const result = runTargets(t, command, { jqRows: 1, jqExit: 0 });
+      assert.equal(result.status, 1, command + result.stdout + result.stderr);
+      assert.match(
+        result.stderr,
+        /::error::jq listed 1 of 2 deployables of (SERVERS|SITES)/,
+        command,
+      );
+      assert.deepEqual(
+        result.calls.filter((call) => /^(docker|pnpm|ssh|guard) /.test(call)),
+        [],
+        command,
+      );
+    }
+  },
+);
+
+test(
+  "targets keep the plan order and stop at a failing target when the listing is intact",
+  { skip },
+  (t) => {
+    // Controls: the wrapper emits the full listing and exits 0.
+    const built = runTargets(t, "build-static-sites", {
+      jqRows: 2,
+      jqExit: 0,
+    });
+    assert.equal(built.status, 0, built.stdout + built.stderr);
+    assert.deepEqual(built.calls, [
+      "pnpm exec turbo run build --filter=docs",
+      "pnpm exec turbo run build --filter=site",
+    ]);
+    const deployed = runTargets(t, "static-sites", { jqRows: 2, jqExit: 0 });
+    assert.equal(deployed.status, 0, deployed.stdout + deployed.stderr);
+    assert.deepEqual(
+      deployed.calls
+        .filter((call) => call.startsWith("pnpm exec wrangler "))
+        .map((call) => call.match(/ --project-name (\S+)/)?.[1]),
+      ["docs", "site"],
+    );
+    const servers = runTargets(t, "servers", { jqRows: 2, jqExit: 0 });
+    assert.equal(servers.status, 0, servers.stdout + servers.stderr);
+    assert.deepEqual(
+      servers.calls
+        .filter((call) => call.startsWith("docker push "))
+        .map((call) => call.split("/").at(-1).split(":")[0]),
+      ["api", "worker-svc"],
+    );
+
+    // A downstream failure of the first target still stops the loop.
+    const failedBuild = runTargets(t, "build-static-sites", {
+      jqRows: 2,
+      jqExit: 0,
+      pnpmBody: '[[ "$*" != *--filter=docs* ]] || exit 1',
+    });
+    assert.equal(failedBuild.status, 1);
+    assert.deepEqual(failedBuild.calls, [
+      "pnpm exec turbo run build --filter=docs",
+    ]);
+    const failedDeploy = runTargets(t, "servers", {
+      jqRows: 2,
+      jqExit: 0,
+      dockerBody: '[[ "$1" != push ]] || exit 1',
+    });
+    assert.equal(failedDeploy.status, 1);
+    assert.ok(!failedDeploy.calls.some((call) => call.startsWith("ssh ")));
+    assert.equal(
+      failedDeploy.calls.filter((call) => call.startsWith("docker push "))
+        .length,
+      1,
+    );
+  },
+);
 
 // --- vps-deploy.sh -----------------------------------------------------
 
