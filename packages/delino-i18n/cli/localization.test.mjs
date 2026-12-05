@@ -1830,6 +1830,74 @@ test("backticks in a reference definition title are literal text", () => {
   );
 });
 
+test("a backtick in an inline HTML tag never pairs with a code span delimiter", () => {
+  // The quoted attribute backtick is part of the tag, so the span after the
+  // tag stays protected: changing its code fails and translating prose passes.
+  const source = 'x <a title="`">then</a> `a.exe`';
+  assert.throws(
+    () => validateTranslation(source, source.replace("a.exe", "b.exe"), true),
+    /protected code spans/u,
+  );
+  validateTranslation(source, source.replace("then", "puis"), true);
+  validateTranslation(source, source.replace("x <a", "y <a"), true);
+  for (const tag of [
+    '<a title="`">',
+    "<a title='`'>",
+    '<img alt="`" src="/a.png" />',
+    '<span\n  data-x="`">',
+    '<br class="a`b" data-y>',
+    "<a data-x=y title='`'>",
+    "</a >",
+  ]) {
+    const paragraph = `Before ${tag} then \`a.exe\` after.`;
+    validateTranslation(paragraph, paragraph.replace("then", "puis"), true);
+    if (tag.includes("`")) {
+      assert.throws(
+        () =>
+          validateTranslation(
+            paragraph,
+            paragraph.replace("a.exe", "b.exe"),
+            true,
+          ),
+        /protected code spans/u,
+        tag,
+      );
+    }
+  }
+  // A closing tag takes no attributes, and a lone `<` is not a tag, so the
+  // backtick pairs with the next delimiter as before.
+  for (const [text, from, to] of [
+    ['x </a title="`"> `a.exe`', '">', '"!>'],
+    ["x <3 `a.exe` y", "a.exe", "b.exe"],
+  ]) {
+    assert.throws(
+      () => validateTranslation(text, text.replace(from, to), true),
+      /protected code spans/u,
+      text,
+    );
+  }
+  // A span that opens before the tag keeps its precedence over the tag.
+  const spanFirst = 'Use `<a title="` and `x`.';
+  assert.throws(
+    () => validateTranslation(spanFirst, spanFirst.replace("`x`", "`y`"), true),
+    /protected code spans/u,
+  );
+  validateTranslation(spanFirst, spanFirst.replace("Use", "Utilisez"), true);
+  // Inline links and reference definitions keep their destination and title
+  // protection next to an HTML tag.
+  const mixed =
+    'See <b title="`">[a](/shared "t`")</b> and `code`.\n\n[ref]: /shared "t`x"\n';
+  validateTranslation(mixed, mixed.replace("See", "Voir"), true);
+  assert.throws(
+    () => validateTranslation(mixed, mixed.replace("`code`", "`other`"), true),
+    /protected code spans/u,
+  );
+  assert.throws(
+    () => validateTranslation(mixed, mixed.replace("/shared", "/other"), true),
+    /protected links/u,
+  );
+});
+
 // Every block scalar style holds a `link:` line as prose; the real link fields
 // around them are the controls.
 const BLOCK_SCALAR_FRONTMATTER = [

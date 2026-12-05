@@ -292,11 +292,28 @@ function* markdownBlocks(text, bodyStart) {
   if (block && block.kind !== "comment") yield block;
 }
 
+// An inline HTML open or closing tag as CommonMark defines it. Attribute
+// values may be quoted and may contain backticks. Whitespace between the parts
+// may include one line ending, and a paragraph never holds a blank line.
+const HTML_WHITESPACE = "[ \\t\\r\\n]";
+const HTML_ATTRIBUTE = [
+  `${HTML_WHITESPACE}+[A-Za-z_:][A-Za-z0-9_.:-]*`,
+  `(?:${HTML_WHITESPACE}*=${HTML_WHITESPACE}*`,
+  `(?:[^ \\t\\r\\n"'=<>\`]+|'[^']*'|"[^"]*"))?`,
+].join("");
+const HTML_TAG = new RegExp(
+  `<(?:[A-Za-z][A-Za-z0-9-]*(?:${HTML_ATTRIBUTE})*${HTML_WHITESPACE}*/?>|/[A-Za-z][A-Za-z0-9-]*${HTML_WHITESPACE}*>)`,
+  "uy",
+);
+
 // Backtick runs pair as CommonMark code spans, which bind tighter than link
-// syntax. Between runs, a `](` that closes a bracket pair and forms a valid
-// inline link skips its destination and title, so a backtick there never
-// opens or closes a span. The bracket depth ignores escaped brackets, and
-// brackets inside spans are never scanned.
+// syntax. Raw HTML tags bind just as tightly. Between runs, an HTML tag is
+// skipped whole, and so is a `](` that closes a bracket pair and forms a valid
+// inline link (its destination and title), so a backtick there never opens or
+// closes a span. A run that follows a skipped region still pairs normally; a
+// span that starts before such a region keeps its precedence, as in CommonMark.
+// The bracket depth ignores escaped brackets, and brackets inside spans are
+// never scanned.
 function scanInlineCode(text, start, end, ranges) {
   const paragraph = text.slice(start, end);
   const runs = [...paragraph.matchAll(/`+/gu)];
@@ -324,8 +341,8 @@ function scanInlineCode(text, start, end, ranges) {
       index++;
       continue;
     }
-    let linkEnd;
-    for (let position = cursor; position < offset && linkEnd === undefined;) {
+    let skipEnd;
+    for (let position = cursor; position < offset && skipEnd === undefined;) {
       const char = paragraph[position];
       if (char === "\\") {
         position += 2;
@@ -334,13 +351,19 @@ function scanInlineCode(text, start, end, ranges) {
       if (char === "[") depth++;
       else if (char === "]" && depth > 0) {
         depth--;
-        if (paragraph[position + 1] === "(")
-          linkEnd = scanInlineLinkDestination(paragraph, position + 2)?.close;
+        if (paragraph[position + 1] === "(") {
+          const link = scanInlineLinkDestination(paragraph, position + 2);
+          if (link) skipEnd = link.close + 1;
+        }
+      } else if (char === "<") {
+        HTML_TAG.lastIndex = position;
+        const tag = HTML_TAG.exec(paragraph);
+        if (tag) skipEnd = position + tag[0].length;
       }
       position++;
     }
-    if (linkEnd !== undefined) {
-      cursor = linkEnd + 1;
+    if (skipEnd !== undefined) {
+      cursor = skipEnd;
       continue;
     }
     const span = spans[index];
