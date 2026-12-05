@@ -1103,6 +1103,7 @@ func TestChunkUpdatesRejectMissingContentType(t *testing.T) {
 	h.agent.update(map[string]any{
 		"sessionUpdate": "tool_call",
 		"toolCallId":    "t1",
+		"title":         "nested",
 		"content":       []any{map[string]any{"type": "content", "content": map[string]any{"type": "", "text": "nested"}}},
 	})
 	h.agent.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "image", "data": "AA==", "mimeType": "image/png"}})
