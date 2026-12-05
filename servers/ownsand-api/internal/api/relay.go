@@ -397,9 +397,25 @@ func (p *DataPlane) open(ctx context.Context, procedure string, header http.Head
 		}
 		return nil, errUnavailable("the device has no relay connection")
 	}
-	s, err := conn.Open(ctx, g.ID, g.SandboxID)
+	// The billing check above can be many seconds old when the stream open
+	// frame is published: Open waits for its turn and for room in the
+	// outbound queue. The final admission check applies the same gate again
+	// at the last moment before publication, so a suspension that became
+	// effective in the meantime rejects the stream. A stream that is already
+	// open is not ended.
+	s, err := conn.Open(ctx, g.ID, g.SandboxID, relay.WithAdmission(func(ctx context.Context) error {
+		if hook := p.beforeRelayAdmission.Load(); hook != nil {
+			(*hook)(ctx)
+		}
+		return p.S.checkBilling(ctx, p.S.DB.Pool, g.OrgID, restrictWhenSuspended)
+	}))
 	if errors.Is(err, relay.ErrTooManyStreams) {
 		return nil, errRateLimited(time.Second)
+	}
+	if ae := new(relay.AdmissionError); errors.As(err, &ae) {
+		// The check's error is already a Connect error (billing, not found,
+		// internal, or the RPC context ending).
+		return nil, ae.Err
 	}
 	if err != nil {
 		// Open returns the context error while it waits for its turn or for

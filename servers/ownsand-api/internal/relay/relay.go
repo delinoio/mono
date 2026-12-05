@@ -395,11 +395,17 @@ func (c *Conn) LastLargeReceive() time.Time {
 // enqueue queues an ordinary frame. It waits for one of the outboundQueue
 // tokens, and returns when ctx ends or the connection closes.
 func (c *Conn) enqueue(ctx context.Context, f *ownsandv1.DataFrame) error {
-	return c.enqueueFrame(ctx, outFrame{frame: f})
+	return c.enqueueFrame(ctx, outFrame{frame: f}, nil)
 }
 
 // enqueueFrame queues an ordinary outFrame; see enqueue.
-func (c *Conn) enqueueFrame(ctx context.Context, of outFrame) error {
+//
+// A non-nil admit is an admission check. It runs
+// after the wait for an outbound queue token, which is the last wait before
+// the frame is published, and before the connection lock is taken, so a check
+// that reads a database never runs under c.mu. A failed check returns its
+// error wrapped in an AdmissionError, gives the token back and queues nothing.
+func (c *Conn) enqueueFrame(ctx context.Context, of outFrame, admit AdmitFunc) error {
 	select {
 	case c.slots <- struct{}{}:
 	case <-c.ctx.Done():
@@ -410,6 +416,12 @@ func (c *Conn) enqueueFrame(ctx context.Context, of outFrame) error {
 	if err := ctx.Err(); err != nil {
 		<-c.slots
 		return err
+	}
+	if admit != nil {
+		if err := admit(ctx); err != nil {
+			<-c.slots
+			return &AdmissionError{Err: err}
+		}
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -747,6 +759,36 @@ type Stream struct {
 	Started time.Time
 }
 
+// AdmitFunc is the final admission check of Open (see WithAdmission). It
+// returns nil to admit the stream; any error rejects it.
+type AdmitFunc func(ctx context.Context) error
+
+// AdmissionError is the error of an Open whose AdmitFunc rejected the
+// stream. Err is the check's error.
+type AdmissionError struct{ Err error }
+
+func (e *AdmissionError) Error() string { return "relay stream admission rejected: " + e.Err.Error() }
+
+func (e *AdmissionError) Unwrap() error { return e.Err }
+
+// OpenOption changes how Open admits a stream.
+type OpenOption func(*openOptions)
+
+type openOptions struct{ admit AdmitFunc }
+
+// WithAdmission adds a final admission check to Open. admit runs after Open
+// has its place in the open order, a stream slot and room in the outbound
+// queue, immediately before the stream open frame is queued, so a decision
+// that changed while Open waited is seen at publication. It runs with the open
+// gate held but without the connection lock. A rejected stream queues no
+// stream open frame and sends no stream close frame, because the agent never
+// saw the stream; it releases its stream and grant slots like a canceled
+// Open, and Open returns an AdmissionError. Streams that are already open are
+// not affected.
+func WithAdmission(admit AdmitFunc) OpenOption {
+	return func(o *openOptions) { o.admit = admit }
+}
+
 // Open allocates a new stream_id (increasing from 1, never reused) and
 // sends the stream open frame with the first credit window.
 //
@@ -761,7 +803,11 @@ type Stream struct {
 // Open that allocated one is not reused. Only Open waits on the gate: frames
 // of existing streams, including a sender that waits for the agent's
 // credit, never do.
-func (c *Conn) Open(ctx context.Context, grantID, sandboxID string) (*Stream, error) {
+func (c *Conn) Open(ctx context.Context, grantID, sandboxID string, opts ...OpenOption) (*Stream, error) {
+	var o openOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
 	recv, err := datapath.NewReceiveWindow(c.limits.StreamBuffer)
 	if err != nil {
 		return nil, err
@@ -795,7 +841,7 @@ func (c *Conn) Open(ctx context.Context, grantID, sandboxID string) (*Stream, er
 	c.streams[s.ID] = s
 	c.perGrant[grantID]++
 	c.mu.Unlock()
-	if err := c.enqueue(ctx, datapath.MustNewFrame(s.ID, sandboxID, &ownsandv1.RelayStreamOpen{GrantId: grantID, InitialWindowBytes: recv.InitialWindow()})); err != nil {
+	if err := c.enqueueFrame(ctx, outFrame{frame: datapath.MustNewFrame(s.ID, sandboxID, &ownsandv1.RelayStreamOpen{GrantId: grantID, InitialWindowBytes: recv.InitialWindow()})}, o.admit); err != nil {
 		// The agent never saw the stream open frame, so no stream close
 		// frame is sent; the stream_id stays used.
 		s.Close(false)
