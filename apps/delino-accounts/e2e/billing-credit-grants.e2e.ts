@@ -40,6 +40,15 @@ describe("credit grant amounts", () => {
       await expect(list.getByRole("listitem")).toBeVisible();
       const amount = formatUsd(10_000_000_000n, lang);
       await expect(list).toContainText(amount);
+      // The first date is the date the credit was added, in every language.
+      await expect(list).toContainText(
+        catalogs[lang]["credit.dates"].split("{bought}")[0]!,
+      );
+      if (lang === "en") {
+        await expect(list).toContainText(
+          "Credit added Nov 1, 2026 · Expires Nov 1, 2027",
+        );
+      }
 
       // Every line box of the message and the page itself stay inside the
       // list, which clips its overflow. The formatted amount appears twice.

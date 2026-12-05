@@ -15,6 +15,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError, createRouterTransport } from "@connectrpc/connect";
 import { createConnectQueryKey } from "@connectrpc/connect-query";
 import {
@@ -525,6 +526,23 @@ describe("overview", () => {
     expect(grants.textContent).toContain("$2.35 of $10.00");
     expect(grants.textContent).toContain("Expires Nov 1, 2027");
     expect(grants.textContent).toContain("$10.00 of $25.00");
+  });
+
+  test("labels the first credit grant date as the date the credit was added", async () => {
+    const api = createFakeApi();
+    // A payment captured on Oct 1 can be processed on Oct 3. The grant keeps
+    // the processing time as its creation time, so the label must not call
+    // that date the purchase date.
+    const [grant] = api.accounts.get(ACCOUNT_ID)!.grants;
+    grant!.createTime = timestampFromDate(new Date("2026-10-03T00:00:00Z"));
+    grant!.expireTime = timestampFromDate(new Date("2027-10-01T00:00:00Z"));
+    await renderAccount(undefined, { api });
+    const grants = await screen.findByRole("list", { name: "Credit grants" });
+    const rows = within(grants).getAllByRole("listitem");
+    expect(rows[0]!.textContent).toContain(
+      "Credit added Oct 3, 2026 · Expires Oct 1, 2027",
+    );
+    expect(grants.textContent).not.toContain("Bought");
   });
 
   test("shows a negative balance as debt", async () => {

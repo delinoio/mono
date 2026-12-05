@@ -160,7 +160,7 @@
   "credit.loading": "正在加载额度",
   "credit.empty": "没有剩余额度",
   "credit.list": "额度发放记录",
-  "credit.dates": "购买于 {bought} · 到期于 {expires}",
+  "credit.dates": "额度添加于 {bought} · 到期于 {expires}",
   "credit.remainingOf": "剩余 {remaining} / 原始额度 {original}",
   "usage.title": "用量",
   "usage.previousMonth": "上个月",

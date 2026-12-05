@@ -160,7 +160,7 @@
   "credit.loading": "Cargando el crédito",
   "credit.empty": "No queda crédito",
   "credit.list": "Abonos de crédito",
-  "credit.dates": "Comprado el {bought} · Caduca el {expires}",
+  "credit.dates": "Crédito añadido el {bought} · Caduca el {expires}",
   "credit.remainingOf": "{remaining} de {original}",
   "usage.title": "Consumo",
   "usage.previousMonth": "Mes anterior",

@@ -160,7 +160,7 @@
   "credit.loading": "크레딧 불러오는 중",
   "credit.empty": "남은 크레딧 없음",
   "credit.list": "크레딧 지급 내역",
-  "credit.dates": "구매일 {bought} · 만료일 {expires}",
+  "credit.dates": "크레딧 추가일 {bought} · 만료일 {expires}",
   "credit.remainingOf": "{original} 중 {remaining} 남음",
   "usage.title": "사용량",
   "usage.previousMonth": "이전 달",

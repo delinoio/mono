@@ -160,7 +160,7 @@
   "credit.loading": "Carregando créditos",
   "credit.empty": "Não há créditos disponíveis",
   "credit.list": "Créditos concedidos",
-  "credit.dates": "Compra: {bought} · Vencimento: {expires}",
+  "credit.dates": "Crédito adicionado em {bought} · Vencimento: {expires}",
   "credit.remainingOf": "{remaining} de {original}",
   "usage.title": "Uso",
   "usage.previousMonth": "Mês anterior",

@@ -160,7 +160,7 @@
   "credit.loading": "クレジットを読み込み中",
   "credit.empty": "クレジット残高がありません",
   "credit.list": "クレジット付与一覧",
-  "credit.dates": "購入日：{bought} · 有効期限：{expires}",
+  "credit.dates": "クレジット追加日：{bought} · 有効期限：{expires}",
   "credit.remainingOf": "残り{remaining}（付与時：{original}）",
   "usage.title": "利用状況",
   "usage.previousMonth": "前月",

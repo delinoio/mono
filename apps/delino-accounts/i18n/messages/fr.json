@@ -160,7 +160,7 @@
   "credit.loading": "Chargement du crédit",
   "credit.empty": "Crédit épuisé",
   "credit.list": "Attributions de crédit",
-  "credit.dates": "Acheté le {bought} · Expire le {expires}",
+  "credit.dates": "Crédit ajouté le {bought} · Expire le {expires}",
   "credit.remainingOf": "{remaining} sur {original}",
   "usage.title": "Consommation",
   "usage.previousMonth": "Mois précédent",

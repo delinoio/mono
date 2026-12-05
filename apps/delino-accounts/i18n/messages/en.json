@@ -162,7 +162,7 @@
   "credit.loading": "Loading credit",
   "credit.empty": "No credit left",
   "credit.list": "Credit grants",
-  "credit.dates": "Bought {bought} · Expires {expires}",
+  "credit.dates": "Credit added {bought} · Expires {expires}",
   "credit.remainingOf": "{remaining} of {original}",
   "usage.title": "Usage",
   "usage.previousMonth": "Previous month",

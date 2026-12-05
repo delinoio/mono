@@ -160,7 +160,7 @@
   "credit.loading": "Guthaben wird geladen",
   "credit.empty": "Kein Guthaben mehr verfügbar",
   "credit.list": "Gutschriften",
-  "credit.dates": "Gekauft am {bought} · Verfällt am {expires}",
+  "credit.dates": "Guthaben hinzugefügt am {bought} · Verfällt am {expires}",
   "credit.remainingOf": "{remaining} von {original}",
   "usage.title": "Nutzung",
   "usage.previousMonth": "Vorheriger Monat",
