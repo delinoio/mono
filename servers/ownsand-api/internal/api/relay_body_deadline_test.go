@@ -201,8 +201,11 @@ func TestRelayBodyDeadline(t *testing.T) {
 
 	for _, tc := range relayCases() {
 		t.Run(tc.name+"/stalled upload", func(t *testing.T) {
+			// Authorize first and start the stopwatch after the grant setup, so
+			// that the measured time covers the upload call alone.
+			grant, invoke := tc.prepare(t, env, org, sandboxID, 5*time.Second)
 			start := time.Now()
-			grant, err := tc.call(t, env, org, sandboxID, 5*time.Second)
+			err := invoke(context.Background())
 			took := time.Since(start)
 			if testenv.Code(err) != connect.CodeDeadlineExceeded {
 				t.Fatalf("stalled upload: %v after %v, want deadline_exceeded", err, took)
