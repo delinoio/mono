@@ -333,6 +333,49 @@ func TestSubscriptionUpdatesAdvanceWithFixedClock(t *testing.T) {
 	}
 }
 
+func TestChargeRejectsLockedRenewal(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.November, 27, 8, 15, 48, 0, time.UTC)
+	at := func(d time.Duration) *time.Time {
+		next := now.Add(d)
+		return &next
+	}
+	const path = "/subscriptions/sub_locked/charge"
+	lockedBody := "{\"error\":{\"code\":\"subscription_locked_renewal\",\"type\":\"request_error\"}}\n"
+	pastDueBody := "{\"error\":{\"code\":\"subscription_update_when_past_due\",\"type\":\"request_error\"}}\n"
+	for _, timing := range []paddle.EffectiveFrom{paddle.EffectiveImmediately, paddle.EffectiveNextBillingPeriod} {
+		requestBody := `{"effective_from":"` + string(timing) + `","items":[]}`
+		for _, tc := range []struct {
+			name       string
+			status     string
+			nextBilled *time.Time
+			wantStatus int
+			wantBody   string
+		}{
+			{"29 minutes before renewal", paddle.SubscriptionStatusActive, at(29 * time.Minute), http.StatusConflict, lockedBody},
+			{"renewal already due", paddle.SubscriptionStatusActive, at(-time.Minute), http.StatusConflict, lockedBody},
+			{"31 minutes before renewal", paddle.SubscriptionStatusActive, at(31 * time.Minute), http.StatusOK, ""},
+			{"no renewal date", paddle.SubscriptionStatusActive, nil, http.StatusOK, ""},
+			{"past due inside the window", paddle.SubscriptionStatusPastDue, at(29 * time.Minute), http.StatusBadRequest, pastDueBody},
+		} {
+			t.Run(string(timing)+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				fake := newServer(t, func() time.Time { return now })
+				fake.SetSubscription(paddle.Subscription{ID: "sub_locked", Status: tc.status, NextBilledAt: tc.nextBilled})
+				status, body := sendRequest(t, fake, http.MethodPost, path, requestBody)
+				if status != tc.wantStatus {
+					t.Fatalf("charge status = %d, body %q, want %d", status, body, tc.wantStatus)
+				}
+				if tc.wantBody != "" && string(body) != tc.wantBody {
+					t.Errorf("charge body = %q, want %q", body, tc.wantBody)
+				}
+			})
+		}
+	}
+}
+
 func TestCancelRejectsMissingOrUnknownTiming(t *testing.T) {
 	t.Parallel()
 
