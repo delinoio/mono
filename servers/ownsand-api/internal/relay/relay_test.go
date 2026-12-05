@@ -1340,6 +1340,115 @@ func TestUnknownKindOnStreamZeroIsIgnored(t *testing.T) {
 	}
 }
 
+func TestRejectedControlFramesOnStreamZeroChangeNothing(t *testing.T) {
+	t.Parallel()
+	pending := func(c *Conn) int { return len(c.pendingEcho) }
+	// Each rejected frame would queue an echo or replace the peer kinds if
+	// dispatch acted on its payload before validating it.
+	rejected := map[string]*ownsandv1.DataFrame{
+		"keepalive with an unset kind": {
+			Payload: &ownsandv1.DataFrame_RelayKeepalive{RelayKeepalive: &ownsandv1.RelayKeepalive{EchoRequested: true}},
+		},
+		"keepalive with a mismatched kind": {
+			Kind:    ownsandv1.DataFrameKind_DATA_FRAME_KIND_SUPPORTED_FRAME_KINDS,
+			Payload: &ownsandv1.DataFrame_RelayKeepalive{RelayKeepalive: &ownsandv1.RelayKeepalive{EchoRequested: true}},
+		},
+		"keepalive with a sandbox_id": {
+			SandboxId: "sandbox",
+			Kind:      ownsandv1.DataFrameKind_DATA_FRAME_KIND_RELAY_KEEPALIVE,
+			Payload:   &ownsandv1.DataFrame_RelayKeepalive{RelayKeepalive: &ownsandv1.RelayKeepalive{EchoRequested: true}},
+		},
+		"keepalive with an unknown kind": {
+			Kind:    ownsandv1.DataFrameKind(99),
+			Payload: &ownsandv1.DataFrame_RelayKeepalive{RelayKeepalive: &ownsandv1.RelayKeepalive{EchoRequested: true}},
+		},
+		"capability update with an unset kind": {
+			Payload: &ownsandv1.DataFrame_SupportedFrameKinds{SupportedFrameKinds: &ownsandv1.SupportedFrameKinds{
+				Kinds: []ownsandv1.DataFrameKind{ownsandv1.DataFrameKind_DATA_FRAME_KIND_RELAY_KEEPALIVE},
+			}},
+		},
+		"capability update with a mismatched kind": {
+			Kind: ownsandv1.DataFrameKind_DATA_FRAME_KIND_RELAY_KEEPALIVE,
+			Payload: &ownsandv1.DataFrame_SupportedFrameKinds{SupportedFrameKinds: &ownsandv1.SupportedFrameKinds{
+				Kinds: []ownsandv1.DataFrameKind{ownsandv1.DataFrameKind_DATA_FRAME_KIND_RELAY_KEEPALIVE},
+			}},
+		},
+		"capability update with a sandbox_id": {
+			SandboxId: "sandbox",
+			Kind:      ownsandv1.DataFrameKind_DATA_FRAME_KIND_SUPPORTED_FRAME_KINDS,
+			Payload: &ownsandv1.DataFrame_SupportedFrameKinds{SupportedFrameKinds: &ownsandv1.SupportedFrameKinds{
+				Kinds: []ownsandv1.DataFrameKind{ownsandv1.DataFrameKind_DATA_FRAME_KIND_RELAY_KEEPALIVE},
+			}},
+		},
+	}
+	for name, f := range rejected {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := NewConn(context.Background(), "device", 1, testLimits)
+			if err := c.dispatch(f); err != nil {
+				t.Fatalf("dispatch closed the connection: %v", err)
+			}
+			if got := pending(c); got != 0 {
+				t.Fatalf("pending echoes = %d, want 0", got)
+			}
+			c.mu.Lock()
+			kinds := c.peerKinds
+			c.mu.Unlock()
+			if kinds != nil {
+				t.Fatalf("peerKinds = %v, want unchanged (nil)", kinds)
+			}
+			select {
+			case <-c.Done():
+				t.Fatal("the connection closed")
+			default:
+			}
+		})
+	}
+
+	t.Run("peer kinds stay negotiated", func(t *testing.T) {
+		t.Parallel()
+		c := NewConn(context.Background(), "device", 1, testLimits)
+		valid := datapath.MustNewFrame(0, "", &ownsandv1.SupportedFrameKinds{
+			Kinds: []ownsandv1.DataFrameKind{ownsandv1.DataFrameKind_DATA_FRAME_KIND_RELAY_KEEPALIVE},
+		})
+		if err := c.dispatch(valid); err != nil {
+			t.Fatal(err)
+		}
+		bad := &ownsandv1.DataFrame{
+			Kind: ownsandv1.DataFrameKind_DATA_FRAME_KIND_RELAY_KEEPALIVE,
+			Payload: &ownsandv1.DataFrame_SupportedFrameKinds{SupportedFrameKinds: &ownsandv1.SupportedFrameKinds{
+				Kinds: []ownsandv1.DataFrameKind{ownsandv1.DataFrameKind_DATA_FRAME_KIND_EXEC_EVENT},
+			}},
+		}
+		if err := c.dispatch(bad); err != nil {
+			t.Fatal(err)
+		}
+		if !c.Supports(ownsandv1.DataFrameKind_DATA_FRAME_KIND_RELAY_KEEPALIVE) || c.Supports(ownsandv1.DataFrameKind_DATA_FRAME_KIND_EXEC_EVENT) {
+			t.Fatal("a rejected capability update changed the negotiated kinds")
+		}
+	})
+
+	t.Run("valid controls keep working", func(t *testing.T) {
+		t.Parallel()
+		c := NewConn(context.Background(), "device", 1, testLimits)
+		if err := c.dispatch(echoRequest()); err != nil {
+			t.Fatal(err)
+		}
+		if got := pending(c); got != 1 {
+			t.Fatalf("pending echoes = %d, want 1", got)
+		}
+		update := datapath.MustNewFrame(0, "", &ownsandv1.SupportedFrameKinds{
+			Kinds: []ownsandv1.DataFrameKind{ownsandv1.DataFrameKind_DATA_FRAME_KIND_RELAY_KEEPALIVE},
+		})
+		if err := c.dispatch(update); err != nil {
+			t.Fatal(err)
+		}
+		if c.Supports(ownsandv1.DataFrameKind_DATA_FRAME_KIND_EXEC_EVENT) {
+			t.Fatal("a valid capability update was not applied")
+		}
+	})
+}
+
 func TestRegistryRejectsStaleChannelWithoutClosingCurrent(t *testing.T) {
 	r := NewRegistry()
 	current := NewConn(context.Background(), "device", 2, testLimits)

@@ -663,6 +663,15 @@ func (c *Conn) dispatchFrame(f *ownsandv1.DataFrame, receivedAt time.Duration, r
 		return errMalformedFrame
 	}
 	if f.GetStreamId() == 0 {
+		// Validate before the frame can change connection state: a keepalive
+		// that requests an echo queues a reply and a capability update
+		// replaces the negotiated kinds. A connection-level frame that fails
+		// validation (unknown, unset or mismatched kind, or a sandbox_id on
+		// stream 0) is discarded like an unknown kind, without closing the
+		// connection, as the agent does.
+		if err := datapath.ValidateFrame(f); err != nil {
+			return nil
+		}
 		switch p := f.GetPayload().(type) {
 		case *ownsandv1.DataFrame_RelayKeepalive:
 			if p.RelayKeepalive.GetEchoRequested() {
