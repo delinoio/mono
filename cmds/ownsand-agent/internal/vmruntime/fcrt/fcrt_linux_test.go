@@ -583,7 +583,13 @@ func TestGrowDiskErrors(t *testing.T) {
 }
 
 func TestFirecrackerExecutablePath(t *testing.T) {
-	agentDir := t.TempDir()
+	// The fixture prints its physical working directory (pwd -P), so resolve
+	// symlinks in the temporary root once. A temp root behind a symlink (for
+	// example a TMPDIR below a linked directory) would otherwise never match.
+	agentDir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Chdir(agentDir)
 	toolsDir := filepath.Join(agentDir, "tools")
 	if err := os.Mkdir(toolsDir, 0o700); err != nil {
@@ -644,7 +650,12 @@ done
 
 			for _, mode := range []string{"cold", "restore"} {
 				t.Run(mode, func(t *testing.T) {
-					dir := t.TempDir()
+					// Resolve the per-mode directory for the same reason as agentDir:
+					// the fixture logs its physical working directory.
+					dir, err := filepath.EvalSymlinks(t.TempDir())
+					if err != nil {
+						t.Fatal(err)
+					}
 					dirFile, err := os.Open(dir)
 					if err != nil {
 						t.Fatal(err)
