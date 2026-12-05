@@ -1874,10 +1874,38 @@ func testFailedCreateSocketDirectoryCleanup(t *testing.T, cancelRestore, blockRe
 	}
 }
 
+// gatedHelperScript is a test-owned stand-in for the guest binary. It records
+// that it started in the file that $GATED_HELPER_STARTED_FILE names, waits until
+// the file that $GATED_HELPER_GATE_FILE names exists, and then replaces itself
+// with the real guest helper that $OWNSAND_TEST_REAL_GUEST names. The helper
+// listens on the socket, and so answers the readiness probe of the runtime,
+// only after the gate opens.
+const gatedHelperScript = `#!/bin/sh
+: > "$GATED_HELPER_STARTED_FILE"
+while [ ! -e "$GATED_HELPER_GATE_FILE" ]; do
+	sleep 0.02
+done
+exec "$OWNSAND_TEST_REAL_GUEST" "$@"
+`
+
 // TestSnapshotRestoreStartsAndWaitsForGuest checks that an uncanceled restore
-// copies the snapshot disk, starts the helper and returns when it is ready.
+// copies the snapshot disk, starts the helper and returns only when the helper
+// is ready: Create stays blocked while the helper has started but does not
+// answer readiness, and succeeds after it does.
 func TestSnapshotRestoreStartsAndWaitsForGuest(t *testing.T) {
+	workDir := t.TempDir()
+	startedFile := filepath.Join(workDir, "started")
+	gateFile := filepath.Join(workDir, "gate")
+	wrapper := filepath.Join(workDir, "guest")
+	t.Setenv("OWNSAND_TEST_REAL_GUEST", guestBinary)
+	t.Setenv("GATED_HELPER_STARTED_FILE", startedFile)
+	t.Setenv("GATED_HELPER_GATE_FILE", gateFile)
+	if err := os.WriteFile(wrapper, []byte(gatedHelperScript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
 	rt := newRuntime(t)
+	rt.guestBinary = wrapper
 	id, err := uuidv7.NewString()
 	if err != nil {
 		t.Fatal(err)
@@ -1889,9 +1917,59 @@ func TestSnapshotRestoreStartsAndWaitsForGuest(t *testing.T) {
 		BaseImage: hostBaseImage,
 		Snapshot:  snapshotSource(t, 5),
 	}
-	if _, err := rt.Create(context.Background(), spec); err != nil {
-		t.Fatal(err)
+	// Open the gate when the test ends, so that a failed test does not leave
+	// a helper stand-in that waits for it. The runtime cleanup that newRuntime
+	// registered stops the helper itself.
+	openGate := sync.OnceFunc(func() {
+		if err := os.WriteFile(gateFile, nil, 0o600); err != nil {
+			t.Error(err)
+		}
+	})
+	t.Cleanup(openGate)
+
+	type createResult struct {
+		vm  vmruntime.VM
+		err error
 	}
+	done := make(chan createResult, 1)
+	go func() {
+		m, err := rt.Create(context.Background(), spec)
+		done <- createResult{m, err}
+	}()
+
+	// The helper stand-in started, so the readiness wait of Create is pending.
+	startDeadline := time.After(10 * time.Second)
+	for {
+		if _, err := os.Stat(startedFile); err == nil {
+			break
+		}
+		select {
+		case res := <-done:
+			t.Fatalf("Create returned before the helper started: %v", res.err)
+		case <-startDeadline:
+			t.Fatal("the helper did not start within 10s")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	// Create must not complete while the helper holds readiness. This bounded
+	// wait can only miss a Create that returns later than the window, so it
+	// never fails a correct Create.
+	select {
+	case res := <-done:
+		t.Fatalf("Create returned (%v) while the helper had not answered readiness", res.err)
+	case <-time.After(500 * time.Millisecond):
+	}
+
+	openGate()
+	select {
+	case res := <-done:
+		if res.err != nil {
+			t.Fatalf("Create after the helper became ready: %v", res.err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("Create did not return within 30s after the helper became ready")
+	}
+
 	if _, err := os.Stat(filepath.Join(spec.Dir, rootDir, "f4")); err != nil {
 		t.Errorf("snapshot file missing from the restored root: %v", err)
 	}
