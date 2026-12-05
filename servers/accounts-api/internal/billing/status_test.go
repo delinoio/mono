@@ -383,7 +383,12 @@ func TestListStatusChangesSuspendsMoreThanOneBatchOfAccounts(t *testing.T) {
 	t.Parallel()
 	// 101 accounts take two batches, 100 exactly one full batch and a second
 	// empty query, and 250 three batches.
-	for _, n := range []int{100, statusRefreshBatchSize + 1, 250} {
+	for _, tc := range []struct{ n, batches int }{
+		{100, 2},
+		{statusRefreshBatchSize + 1, 2},
+		{250, 3},
+	} {
+		n, wantBatches := tc.n, tc.batches
 		t.Run(fmt.Sprintf("%d accounts", n), func(t *testing.T) {
 			f := newFixture(t)
 			_, orgs := f.dueLinks(n)
@@ -410,8 +415,16 @@ func TestListStatusChangesSuspendsMoreThanOneBatchOfAccounts(t *testing.T) {
 			for _, org := range orgs {
 				f.wantStatus(org, StatusSuspended, ReasonNoActiveSubscription)
 			}
-			if want := fmt.Sprintf(`"accounts":%d`, n); !strings.Contains(logs.String(), `"msg":"billing_suspend_due"`) || !strings.Contains(logs.String(), want) {
-				t.Fatalf("log does not record %d processed accounts:\n%s", n, logs)
+			events := loggedEvents(t, logs, "billing_suspend_due")
+			if len(events) != 1 {
+				t.Fatalf("%d billing_suspend_due records, want 1:\n%s", len(events), logs)
+			}
+			// JSON numbers decode as float64.
+			if got, ok := events[0]["accounts"].(float64); !ok || got != float64(n) {
+				t.Fatalf("billing_suspend_due records accounts %v, want %d:\n%s", events[0]["accounts"], n, logs)
+			}
+			if got, ok := events[0]["batches"].(float64); !ok || got != float64(wantBatches) {
+				t.Fatalf("billing_suspend_due records batches %v, want %d:\n%s", events[0]["batches"], wantBatches, logs)
 			}
 		})
 	}
