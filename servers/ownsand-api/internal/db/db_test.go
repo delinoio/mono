@@ -230,13 +230,53 @@ func TestInTxUsesReadCommitted(t *testing.T) {
 	}
 }
 
-// withApplicationName returns databaseURL with the application_name option.
-func withApplicationName(databaseURL, name string) string {
-	separator := "?"
-	if strings.Contains(databaseURL, "?") {
-		separator = "&"
+// withApplicationName returns databaseURL with application_name set to name.
+// It edits the parsed query, so a URL without a query, with a populated query
+// or with a trailing "?" or "&" stays parseable, and the parameter appears
+// once.
+func withApplicationName(t testing.TB, databaseURL, name string) string {
+	t.Helper()
+	u, err := url.Parse(databaseURL)
+	if err != nil {
+		t.Fatalf("parse database URL: %v", err)
 	}
-	return databaseURL + separator + "application_name=" + name
+	query := u.Query()
+	query.Set("application_name", name)
+	u.RawQuery = query.Encode()
+	return u.String()
+}
+
+func TestWithApplicationNameStaysParseable(t *testing.T) {
+	// Skip service lookup so parsing does not read the shell defaults.
+	t.Setenv("PGSERVICE", "")
+
+	const base = "postgres://test:synthetic-password@127.0.0.1:5432/test"
+	const name = "ownsand_parse_probe"
+	for _, tc := range []struct {
+		name string
+		url  string
+	}{
+		{"no query", base},
+		{"populated query", base + "?sslmode=disable&connect_timeout=1"},
+		{"trailing ampersand", base + "?sslmode=disable&"},
+		{"trailing question mark", base + "?"},
+		{"existing application name", base + "?application_name=other&sslmode=disable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := withApplicationName(t, tc.url, name)
+			cfg, err := pgxpool.ParseConfig(got)
+			if err != nil {
+				t.Fatalf("pgxpool.ParseConfig(%q) error = %v", got, err)
+			}
+			if param := cfg.ConnConfig.RuntimeParams["application_name"]; param != name {
+				t.Errorf("RuntimeParams[application_name] = %q, want %q", param, name)
+			}
+			if count := strings.Count(got, "application_name="); count != 1 {
+				t.Errorf("%q has %d application_name parameters, want 1", got, count)
+			}
+		})
+	}
 }
 
 func TestOpenWithDirectUsesSessionPoolForMigrations(t *testing.T) {
@@ -247,7 +287,7 @@ func TestOpenWithDirectUsesSessionPoolForMigrations(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 
-	d, err := db.OpenWithDirect(ctx, withApplicationName(requestURL, "ownsand_pool"), withApplicationName(url, "ownsand_direct"))
+	d, err := db.OpenWithDirect(ctx, withApplicationName(t, requestURL, "ownsand_pool"), withApplicationName(t, url, "ownsand_direct"))
 	if err != nil {
 		t.Fatalf("OpenWithDirect() error = %v", err)
 	}
@@ -311,7 +351,7 @@ func TestOpenWithDirectClosesPoolWhenDirectPingFails(t *testing.T) {
 	// A name that only this test's request pool uses lets an independent
 	// connection count the sessions that the failed open leaves behind.
 	const applicationName = "ownsand_direct_ping_failure_pool"
-	database, err := db.OpenWithDirect(ctx, withApplicationName(url, applicationName), "postgres://test@"+address+"/test?sslmode=disable&connect_timeout=2")
+	database, err := db.OpenWithDirect(ctx, withApplicationName(t, url, applicationName), "postgres://test@"+address+"/test?sslmode=disable&connect_timeout=2")
 	if database != nil {
 		database.Close()
 		t.Fatal("OpenWithDirect returned a database with an unreachable direct URL")
