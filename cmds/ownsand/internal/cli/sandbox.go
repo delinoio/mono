@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"unicode/utf8"
 
 	ownsand "github.com/delinoio/mono/go/ownsand"
@@ -373,7 +374,14 @@ func (a *app) sandboxExec(ctx context.Context, name string, args []string) error
 
 	jsonMode := a.fmt == FormatJSON
 	jw := &execJSONWriter{a: a, binary: *binary}
+	// started records that the guest confirmed the exec with a started
+	// event. An interrupt before that event leaves the exec unconfirmed: the
+	// request may never have been sent, or may be running without a reply.
+	var started atomic.Bool
 	onEvent := func(ev ownsand.ExecEvent) error {
+		if ev.Kind == ownsand.ExecEventStarted {
+			started.Store(true)
+		}
 		if jsonMode {
 			if err := jw.event(ev); err != nil {
 				return &localWriteError{err: err}
@@ -422,6 +430,9 @@ func (a *app) sandboxExec(ctx context.Context, name string, args []string) error
 				if werr := jw.flushAll(); werr != nil {
 					return werr
 				}
+			}
+			if !started.Load() {
+				return &exitError{code: ExitInterrupted, msg: "interrupted; the command start is unconfirmed: it may or may not be running in the sandbox"}
 			}
 			return &exitError{code: ExitInterrupted, msg: "interrupted; the command keeps running in the sandbox"}
 		}
