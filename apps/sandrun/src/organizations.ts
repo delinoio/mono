@@ -11,8 +11,12 @@ import { MAX_PAGE_SIZE } from "./api.ts";
 
 const listOrganizations = OrganizationService.method.listOrganizations;
 
-/** Shares a complete list and includes it in OrganizationService invalidation. */
-export function useOrganizations(enabled = true) {
+/**
+ * Shares a complete list and includes it in OrganizationService invalidation.
+ * A caller that must not act on a cached list passes `refetchOnMount` as
+ * `"always"` and checks `isFetchedAfterMount` before it uses the data.
+ */
+export function useOrganizations(enabled = true, refetchOnMount?: "always") {
   const transport = useTransport();
   return useQuery({
     queryKey: [
@@ -24,6 +28,7 @@ export function useOrganizations(enabled = true) {
       "all-pages",
     ],
     enabled,
+    refetchOnMount,
     queryFn: ({ signal }) =>
       collect(
         paginate(
