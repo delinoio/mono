@@ -5,6 +5,7 @@ package github_test
 import (
 	"context"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -187,10 +188,23 @@ func TestBusyRegistrationKeepsFailedStartSandbox(t *testing.T) {
 			w.link(t, 501, "acme")
 			w.createProfile(t, ghProfile("linux", 0))
 			var first atomic.Bool
+			// firstStartSandbox is the sandbox that the first failing jitconfig
+			// exec ran in. The test checks this sandbox itself, and not the
+			// sandbox ID on the failed runner row: a row that lost its sandbox
+			// reference must not make the cleanup checks pass for nothing.
+			var (
+				observedMu        sync.Mutex
+				firstStartSandbox string
+			)
 			w.os.SetExec(func(ctx context.Context, sandboxID string, p ownsand.ExecParams) (*ownsand.ExecResult, error) {
 				if !strings.Contains(strings.Join(p.Command, " "), "--jitconfig") {
 					return w.progs.exec(ctx, sandboxID, p)
 				}
+				observedMu.Lock()
+				if firstStartSandbox == "" {
+					firstStartSandbox = sandboxID
+				}
+				observedMu.Unlock()
 				// Only the first start gets a job: GitHub assigned one to its
 				// runner before the start failed. Replacement runners stay idle.
 				if tc.busy && first.CompareAndSwap(false, true) {
@@ -202,15 +216,21 @@ func TestBusyRegistrationKeepsFailedStartSandbox(t *testing.T) {
 			}, w.progs.attach)
 			w.send(t, "workflow_job", job("queued", 501, 1, sandRunLinux, ""))
 
-			var runnerID, sandboxID string
+			var runnerID string
 			eventually(t, "the first start failed", func() bool {
 				failed := w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_FAILED)
 				if len(failed) == 0 {
 					return false
 				}
-				runnerID, sandboxID = failed[0].GetRunnerId(), failed[0].GetOwnsandSandboxId()
+				runnerID = failed[0].GetRunnerId()
 				return true
 			})
+			observedMu.Lock()
+			sandboxID := firstStartSandbox
+			observedMu.Unlock()
+			if sandboxID == "" {
+				t.Fatal("the first failing jitconfig exec reported no sandbox ID")
+			}
 			name := "sandrun-" + runnerID
 			live := func() bool {
 				for _, sb := range w.os.Sandboxes(w.osOrg) {
