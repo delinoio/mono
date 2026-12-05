@@ -79,24 +79,35 @@ func TestExecSendProbeEnqueuedAnchorsWhileWriterIsGated(t *testing.T) {
 func TestExecSendProbeEnqueuedNeverFollowsSent(t *testing.T) {
 	t.Parallel()
 	for i := range 200 {
-		c := newExecProbeConn()
-		s := openStream(t, c)
-		if err := s.send.Add(1 << 20); err != nil {
-			t.Fatalf("grant send credit: %v", err)
-		}
-		exec := datapath.MustNewFrame(s.ID, s.SandboxID, &ownsandv1.ExecRequest{ExecId: "exec"})
-		enqueued, sent := c.WatchExecSendForTest(s.ID, "exec")
-		runDone := runConn(c, blockingRecv(c), func(*ownsandv1.DataFrame) error { return nil })
-		if err := s.Send(context.Background(), exec); err != nil {
-			t.Fatalf("iteration %d: queue the Exec frame: %v", i, err)
-		}
-		sentAt := receiveProbeTime(t, sent, "send")
-		enqueuedAt := receiveProbeTime(t, enqueued, "enqueue")
-		if enqueuedAt.After(sentAt) {
-			t.Fatalf("iteration %d: enqueued %v follows sent %v", i, enqueuedAt, sentAt)
-		}
+		probeEnqueuedNeverFollowsSent(t, i)
+	}
+}
+
+// probeEnqueuedNeverFollowsSent runs one iteration. The deferred cleanup is
+// registered as soon as Run starts, so a failing assertion (t.Fatalf unwinds
+// through deferred calls) still closes the connection and waits for Run to
+// return, within the fixture timeout, instead of leaking the Run goroutine.
+func probeEnqueuedNeverFollowsSent(t *testing.T, i int) {
+	t.Helper()
+	c := newExecProbeConn()
+	s := openStream(t, c)
+	if err := s.send.Add(1 << 20); err != nil {
+		t.Fatalf("iteration %d: grant send credit: %v", i, err)
+	}
+	exec := datapath.MustNewFrame(s.ID, s.SandboxID, &ownsandv1.ExecRequest{ExecId: "exec"})
+	enqueued, sent := c.WatchExecSendForTest(s.ID, "exec")
+	runDone := runConn(c, blockingRecv(c), func(*ownsandv1.DataFrame) error { return nil })
+	defer func() {
 		c.Close(ErrConnClosed)
 		waitRun(t, runDone, execProbeTimeout)
+	}()
+	if err := s.Send(context.Background(), exec); err != nil {
+		t.Fatalf("iteration %d: queue the Exec frame: %v", i, err)
+	}
+	sentAt := receiveProbeTime(t, sent, "send")
+	enqueuedAt := receiveProbeTime(t, enqueued, "enqueue")
+	if enqueuedAt.After(sentAt) {
+		t.Fatalf("iteration %d: enqueued %v follows sent %v", i, enqueuedAt, sentAt)
 	}
 }
 
