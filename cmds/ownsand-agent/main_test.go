@@ -244,6 +244,50 @@ func TestCLIEnrollRejectsMissingDeviceIDAndRetries(t *testing.T) {
 	}
 }
 
+func TestCLIEnrollRejectsMissingOrganizationIDAndRetries(t *testing.T) {
+	clearAgentEnv(t)
+	t.Setenv("NO_COLOR", "1")
+	dir := t.TempDir()
+	t.Setenv(config.EnvStateDir, dir)
+	cp := testcp.New(t)
+	cp.ConsumeEnrollToken()
+	cp.OmitNextEnrollOrganizationID()
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var out, errb bytes.Buffer
+	args := []string{"enroll", "--api-url", cp.URL}
+	code := run(args, strings.NewReader(testcp.Token+"\n"), &out, &errb)
+	if code != exitError || strings.Contains(out.String(), "Enrolled") || !strings.Contains(errb.String(), "missing organization ID") {
+		t.Fatalf("incomplete enroll: exit %d, stdout %q, stderr %q", code, out.String(), errb.String())
+	}
+	pending, err := st.LoadIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pending.DeviceID != "" || pending.OrganizationID != "" || pending.PrivateKeySeed == nil {
+		t.Fatalf("incomplete response changed the pending identity: %+v", pending)
+	}
+	if saved, err := st.LoadAgent(); err == nil && saved.APIURL != "" {
+		t.Fatalf("incomplete response saved the control plane origin %q", saved.APIURL)
+	}
+
+	out.Reset()
+	errb.Reset()
+	if code := run(args, strings.NewReader(testcp.Token+"\n"), &out, &errb); code != exitOK || !strings.Contains(out.String(), "Enrolled device") || !strings.Contains(out.String(), "in organization "+testcp.OrganizationID) {
+		t.Fatalf("retry enroll: exit %d, stdout %q, stderr %q", code, out.String(), errb.String())
+	}
+	enrolled, err := st.LoadIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if enrolled.DeviceID == "" || enrolled.OrganizationID != testcp.OrganizationID || !bytes.Equal(enrolled.PrivateKeySeed, pending.PrivateKeySeed) {
+		t.Fatal("retry did not finalize the pending identity")
+	}
+}
+
 func TestCLIEnrollRejectsInvalidURLBeforeCreatingIdentity(t *testing.T) {
 	clearAgentEnv(t)
 	cp := testcp.New(t)
