@@ -48,6 +48,34 @@ func requireSnapshotFailedClean(t *testing.T, e *env, snapID string, entry *owns
 	requireNoSnapshot(t, e, snapID)
 }
 
+// requireSnapshotFailedLog checks the "snapshot failed" record in the text
+// log: its error attribute must lead with the capture error. The manager joins
+// a later resume error after the capture error, so the resume error may follow
+// as a secondary cause but must not come first.
+func requireSnapshotFailedLog(t *testing.T, logText, wantCause, secondaryCause string) {
+	t.Helper()
+	var failed []string
+	for _, line := range strings.Split(logText, "\n") {
+		if strings.Contains(line, `msg="snapshot failed"`) {
+			failed = append(failed, line)
+		}
+	}
+	if len(failed) != 1 {
+		t.Fatalf("%d snapshot failed log records, want 1; log:\n%s", len(failed), logText)
+	}
+	_, errAttr, ok := strings.Cut(failed[0], " error=")
+	if !ok {
+		t.Fatalf("snapshot failed record %q has no error attribute", failed[0])
+	}
+	errAttr = strings.TrimPrefix(errAttr, `"`)
+	if !strings.HasPrefix(errAttr, wantCause) {
+		t.Errorf("snapshot failed error %q does not lead with the capture error %q", errAttr, wantCause)
+	}
+	if i := strings.Index(errAttr, secondaryCause); i >= 0 && i < len(wantCause) {
+		t.Errorf("snapshot failed error %q names the resume error %q as the primary cause", errAttr, secondaryCause)
+	}
+}
+
 func requireNoSnapshot(t *testing.T, e *env, snapID string) {
 	t.Helper()
 	if e.m.HasSnapshot(snapID) {
@@ -139,9 +167,11 @@ func TestSnapshotResumeFailureRecordsSourcePaused(t *testing.T) {
 
 // TestSnapshotCaptureAndResumeFailureRecordsSourcePaused checks that a
 // capture error stays the command result while the paused source is still
-// recorded.
+// recorded, and that the manager log names the capture error as the cause of
+// the failure and not the later resume error.
 func TestSnapshotCaptureAndResumeFailureRecordsSourcePaused(t *testing.T) {
-	e := newEnv(t)
+	logs := &lockedBuffer{}
+	e := newEnvWithLogger(t, slog.New(slog.NewTextHandler(logs, nil)))
 	e.rt.snapshotViaHelper = true
 	id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
 	snapID, _ := uuidv7.NewString()
@@ -154,6 +184,7 @@ func TestSnapshotCaptureAndResumeFailureRecordsSourcePaused(t *testing.T) {
 	if got := e.sandboxState(id); got != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
 		t.Fatalf("source state %v, want PAUSED", got)
 	}
+	requireSnapshotFailedLog(t, logs.String(), "disk copy failed", "hcs: resume rejected")
 	e.rt.mu.Lock()
 	e.rt.resumeErr = nil
 	e.rt.mu.Unlock()
