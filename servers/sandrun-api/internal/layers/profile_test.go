@@ -456,8 +456,22 @@ func TestRunnerProfileRejectsWindowsBaseImage(t *testing.T) {
 		t.Fatal(err)
 	}
 	repaired, err := update(linux)
-	if err != nil || repaired.Msg.GetProfile().GetBaseImage() != linux.GetBaseImage() {
-		t.Fatalf("repair Windows base-image profile: %v (%v)", repaired, err)
+	if err != nil {
+		t.Fatalf("repair Windows base-image profile: %v", err)
+	}
+	// The repair must replace the guest OS, the image source and the workspace
+	// path together, in the response and in what is stored afterwards.
+	got := repaired.Msg.GetProfile()
+	if got.GetGuestOs() != sandrunv1.GuestOs_GUEST_OS_LINUX ||
+		got.GetBaseImage() != linux.GetBaseImage() ||
+		got.GetWorkspacePath() != linux.GetWorkspacePath() {
+		t.Fatalf("repaired profile: guest_os %v, base_image %v, workspace_path %q; want %v, %v, %q",
+			got.GetGuestOs(), got.GetBaseImage(), got.GetWorkspacePath(),
+			sandrunv1.GuestOs_GUEST_OS_LINUX, linux.GetBaseImage(), linux.GetWorkspacePath())
+	}
+	readBack, err := admin.GetRunnerProfile(ctx, connect.NewRequest(&sandrunv1.GetRunnerProfileRequest{OrganizationId: orgID, RunnerProfileId: id}))
+	if err != nil || !proto.Equal(readBack.Msg.GetProfile(), got) {
+		t.Fatalf("profile after repair: %v (%v), want %v", readBack, err, got)
 	}
 	if countAudit(t, w.env, orgID, sandrunv1.AuditAction_AUDIT_ACTION_RUNNER_PROFILE_CREATED) != 1 ||
 		countAudit(t, w.env, orgID, sandrunv1.AuditAction_AUDIT_ACTION_RUNNER_PROFILE_UPDATED) != 1 {
