@@ -232,6 +232,46 @@ func TestReportUsageValidation(t *testing.T) {
 	reportUsage(t, c, many[:500]...)
 }
 
+// TestReportUsageWindowStartValidation separates a missing window_start from
+// a present one that is not a valid timestamp, and keeps the whole batch
+// unapplied for both.
+func TestReportUsageWindowStartValidation(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	c := env.Service()
+	org := newOrg(t)
+	aligned := window(env.Clock.Now()).Add(-time.Hour)
+	good := report(org, meterEgress, aligned, 10, 5)
+	for name, tc := range map[string]struct {
+		windowStart *timestamppb.Timestamp
+		want        string
+	}{
+		"missing":           {windowStart: nil, want: "reports[1]: window_start is required"},
+		"nanos too large":   {windowStart: &timestamppb.Timestamp{Seconds: aligned.Unix(), Nanos: 1_000_000_000}, want: "reports[1]: window_start must be a valid timestamp"},
+		"negative nanos":    {windowStart: &timestamppb.Timestamp{Seconds: aligned.Unix(), Nanos: -1}, want: "reports[1]: window_start must be a valid timestamp"},
+		"seconds too large": {windowStart: &timestamppb.Timestamp{Seconds: 253402300800}, want: "reports[1]: window_start must be a valid timestamp"},
+		"seconds too small": {windowStart: &timestamppb.Timestamp{Seconds: -62135596801}, want: "reports[1]: window_start must be a valid timestamp"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := &accountsv1.UsageReport{Service: ownsand, OrganizationId: org, Meter: meterEgress, WindowStart: tc.windowStart}
+			_, err := c.ReportUsage(ctx(), connect.NewRequest(&accountsv1.ReportUsageRequest{Reports: []*accountsv1.UsageReport{good, bad}}))
+			wantCode(t, err, connect.CodeInvalidArgument)
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error %q does not contain %q", err, tc.want)
+			}
+		})
+	}
+	// The valid report of every failed request was not applied.
+	if n := usageReportCount(t, env); n != 0 {
+		t.Fatalf("%d usage reports stored after invalid requests", n)
+	}
+	// A valid aligned window_start is accepted.
+	reportUsage(t, c, good)
+	if n := usageReportCount(t, env); n != 1 {
+		t.Fatalf("%d usage reports stored after the valid request, want 1", n)
+	}
+}
+
 // TestZeroAmountReportExpiringGrantQueuesLowBalance reports usage of zero
 // after the only grant of the billing account is due. The report expires the
 // grant inline, which takes the balance below the alert threshold, so the

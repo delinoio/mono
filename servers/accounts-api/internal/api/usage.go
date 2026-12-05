@@ -124,8 +124,11 @@ func validateReport(r *accountsv1.UsageReport, now time.Time) (billing.UsageRepo
 		return billing.UsageReport{}, errors.New("meter must belong to the service")
 	}
 	ws := r.GetWindowStart()
-	if ws == nil || ws.CheckValid() != nil {
+	if ws == nil {
 		return billing.UsageReport{}, errors.New("window_start is required")
+	}
+	if ws.CheckValid() != nil {
+		return billing.UsageReport{}, errors.New("window_start must be a valid timestamp")
 	}
 	if ws.GetNanos() != 0 || ws.GetSeconds()%int64(billing.WindowLength/time.Second) != 0 {
 		return billing.UsageReport{}, errors.New("window_start must be aligned to 5 minutes")
@@ -443,15 +446,24 @@ func (h *UsageHandler) UnlinkOrganization(ctx context.Context, req *connect.Requ
 		// unlink takes its time (and the time of its audit event) after it
 		// holds the lock.
 		now := h.timestamp()
-		tag, err := tx.Exec(ctx, `UPDATE organization_links SET unlink_time = GREATEST($2, link_time)
-			WHERE organization_link_id = $1 AND unlink_time IS NULL`, current.LinkID, now)
-		if err != nil || tag.RowsAffected() == 0 {
+		// The stored unlink time is floored at the link time, so a clock that
+		// reads earlier than the link time still ends the link at the link
+		// time. Read the effective time back and use it for the audit event,
+		// so the event and the link row carry the same time.
+		var unlinkedAt time.Time
+		err := tx.QueryRow(ctx, `UPDATE organization_links SET unlink_time = GREATEST($2, link_time)
+			WHERE organization_link_id = $1 AND unlink_time IS NULL
+			RETURNING unlink_time`, current.LinkID, now).Scan(&unlinkedAt)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
 			return err
 		}
 		removed = true
 		// The calling service names no user; the actor is its
 		// machine-to-machine application.
-		return h.recordAudit(ctx, tx, audit, now, auditEvent{
+		return h.recordAudit(ctx, tx, audit, unlinkedAt, auditEvent{
 			BillingAccountID: current.BillingAccountID, Kind: AuditOrganizationUnlinked, ActorUserID: clientID,
 			Details: map[string]string{"service": service, "organization_id": orgID, "actor_kind": "machine_to_machine"},
 		})
