@@ -1317,6 +1317,10 @@ describe("web push", () => {
     expect(calls).toEqual([]);
     worker.state = "installed";
     worker.dispatchEvent(new Event("statechange"));
+    // Let any early-resolving readiness continue: a subscription made while
+    // the worker is only installed would be recorded here.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(calls).toEqual([]);
     worker.state = "activated";
     worker.dispatchEvent(new Event("statechange"));
     await subscribing;
