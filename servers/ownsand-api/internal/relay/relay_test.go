@@ -1062,9 +1062,17 @@ func TestOpenCancelWhileQueueIsFull(t *testing.T) {
 func TestOpenReturnsWhenConnectionClosesWhileWaitingForGate(t *testing.T) {
 	c := NewConn(context.Background(), "device", 1, testLimits)
 	fillOutbound(c)
-	first := openAsync(context.Background(), c, "grant-a")
+	// The cleanup is registered before the first worker starts, so a failed
+	// staging assertion cannot leave an Open blocked on the full queue or the
+	// open gate of a connection that stays open. The passing path closes the
+	// connection explicitly below; the cleanup then closes it again, which
+	// Close allows.
+	ctx, cancel := context.WithCancel(context.Background())
+	var workers openWorkers
+	cleanupOpenWorkers(t, &workers, c, cancel)
+	first := workers.openAsync(ctx, c, "grant-a")
 	waitStreams(t, c, 1)
-	second, reached := openAsyncObserved(context.Background(), c, "grant-b")
+	second, reached := workers.openAsyncObserved(ctx, c, "grant-b")
 	waitGateReached(t, reached)
 	c.Close(ErrConnClosed)
 	for _, ch := range []<-chan openResult{first, second} {
