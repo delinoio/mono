@@ -1936,7 +1936,6 @@ function landedRelease(t, { moved = false, land = true, mixed = false } = {}) {
   }
   const sha = addChangeset(work, "one", { [name]: "patch" });
   const blobs = changesetBlobs(work, sha);
-  const tag = `${name}@0.0.1`;
   const plan = mixed
     ? planRelease(work)
     : {
@@ -1945,6 +1944,11 @@ function landedRelease(t, { moved = false, land = true, mixed = false } = {}) {
         consumedBlobs: blobs,
         file: writeChangesetPlan(dir, sha, blobs),
       };
+  // The real SandRun version moves with every release, so derive the tag from
+  // the planned release instead of hardcoding a version.
+  const release = plan.releases.find((candidate) => candidate.name === name);
+  assert.ok(release, `the plan releases ${name}`);
+  const tag = `${name}@${release.version}`;
   if (moved) moveMain(dir, remote, "moved.txt", "moved\n");
   if (land) {
     const result = runRelease(work, sha, plan.releases, {
@@ -2050,8 +2054,13 @@ for (const moved of [false, true]) {
       assert.deepEqual(blobs, planned);
       assert.deepEqual(consumedBlobs, consumed);
       assert.equal(state.hasBinaries, "true");
+      // The patch changeset advances the current SandRun version by one patch.
+      const current = JSON.parse(
+        readFileSync(join(state.work, "cmds/sandrun/package.json"), "utf8"),
+      ).version;
+      const [major, minor, patch] = current.split(".").map(Number);
       assert.deepEqual(state.releases, [
-        { name: "sandrun-cli", version: "0.0.1" },
+        { name: "sandrun-cli", version: `${major}.${minor}.${patch + 1}` },
       ]);
       for (const id of Object.keys(consumed)) {
         assert.equal(
