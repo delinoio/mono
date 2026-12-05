@@ -65,6 +65,10 @@ type Options struct {
 	AckTimeout        time.Duration
 	// BackoffMin and BackoffMax bound the reconnect delays.
 	BackoffMin, BackoffMax time.Duration
+	// Now is the clock of the exec dispatcher (record retention). A nil
+	// value uses time.Now. Tests set it to cross a retention boundary
+	// without waiting for real time to pass.
+	Now func() time.Time
 }
 
 // Agent is the running device agent.
@@ -160,7 +164,7 @@ func New(ctx context.Context, opts Options) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	a.Ops, err = ops.New(a.Sandboxes, opts.Store, ops.Options{Logger: opts.Logger})
+	a.Ops, err = ops.New(a.Sandboxes, opts.Store, ops.Options{Logger: opts.Logger, Now: opts.Now})
 	if err != nil {
 		return nil, err
 	}
