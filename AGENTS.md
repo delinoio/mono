@@ -104,6 +104,7 @@
 - Product analytics should default to PostHog Cloud unless a project contract documents another product analytics service.
 - Observability data (metrics, logs and traces), dashboards and alerts should default to self-hosted Grafana unless a project contract documents another observability backend. Servers read the OTLP endpoint address from the standard `OTEL_EXPORTER_OTLP_ENDPOINT` variable; do not hard-code it.
 - Error tracking should default to GlitchTip through the Sentry SDK, with the DSN in `SENTRY_DSN`, unless a project contract documents another error tracking service.
+- Continuous profiling should default to self-hosted Grafana Pyroscope, with the server address in `PYROSCOPE_SERVER_ADDRESS`, unless a project contract documents another profiling backend.
 
 ## Documentation-First Policy
 

@@ -30,7 +30,8 @@
         "GITHUB_API_ORIGIN",
         "GITHUB_WEB_ORIGIN",
         "OTEL_*",
-        "SENTRY_*"
+        "SENTRY_*",
+        "PYROSCOPE_*"
       ]
     },
     "build": {

@@ -174,7 +174,11 @@ function startLauncher(t, { port = 0, env = {}, pathPrefix } = {}) {
   delete childEnv.DIRECT_DATABASE_URL;
   // Keep the fixture independent of the host's telemetry configuration.
   for (const name of Object.keys(childEnv)) {
-    if (name.startsWith("OTEL_") || name.startsWith("SENTRY_")) {
+    if (
+      name.startsWith("OTEL_") ||
+      name.startsWith("SENTRY_") ||
+      name.startsWith("PYROSCOPE_")
+    ) {
       delete childEnv[name];
     }
   }
@@ -673,6 +677,7 @@ test(
     assert.equal(started.otlp_metrics_export, false);
     assert.equal(started.otlp_logs_export, false);
     assert.equal(started.error_reports, false);
+    assert.equal(started.continuous_profiling, false);
     const health = await fetch(`http://${started.addr}/healthz`);
     assert.equal(health.status, 200);
     assert.deepEqual(await health.json(), { status: "ok" });
