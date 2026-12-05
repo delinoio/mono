@@ -1059,7 +1059,11 @@ export const CreditService: GenService<{
     output: typeof GetBalanceResponseSchema;
   },
   /**
-   * List ledger entries, newest first. Every member may call it.
+   * List ledger entries, newest first. Fresh traversals and time-bearing
+   * continuations order by create_time descending, then ledger entry ID
+   * descending. An ID-only page token, issued before this order, continues in
+   * descending ledger entry ID order to the end of its traversal. Every
+   * member may call it.
    *
    * @generated from rpc delino.accounts.v1.CreditService.ListLedgerEntries
    */
