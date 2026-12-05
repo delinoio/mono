@@ -215,6 +215,24 @@ func TestConfigOptionsRequireTypedCurrentValue(t *testing.T) {
 		"group with null options":      `{"id":"model","type":"select","currentValue":"opus","options":[{"group":"g","name":"G","options":null}]}`,
 		"null choice in nested group":  `{"id":"model","type":"select","currentValue":"opus","options":[{"group":"a","options":[{"group":"b","options":[null]}]}]}`,
 		"choice that is not an object": `{"id":"model","type":"select","currentValue":"opus","options":["opus"]}`,
+
+		"option without name":              `{"id":"model","type":"select","currentValue":"opus","options":[]}`,
+		"option with null name":            `{"id":"model","name":null,"type":"select","currentValue":"opus","options":[]}`,
+		"option with non-string name":      `{"id":"model","name":3,"type":"select","currentValue":"opus","options":[]}`,
+		"boolean option without name":      `{"id":"fast","type":"boolean","currentValue":true}`,
+		"boolean option with null name":    `{"id":"fast","name":null,"type":"boolean","currentValue":true}`,
+		"typeless option without name":     `{"id":"legacy","options":[]}`,
+		"choice without name":              `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{"value":"opus"}]}`,
+		"choice with null name":            `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{"value":"opus","name":null}]}`,
+		"choice with non-string name":      `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{"value":"opus","name":1}]}`,
+		"choice without value":             `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{"name":"Opus"}]}`,
+		"choice with null value":           `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{"value":null,"name":"Opus"}]}`,
+		"choice with non-string value":     `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{"value":true,"name":"Opus"}]}`,
+		"choice without both":              `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{}]}`,
+		"later choice without name":        `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{"value":"opus","name":"Opus"},{"value":"b"}]}`,
+		"grouped choice without name":      `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{"group":"g","name":"G","options":[{"value":"opus"}]}]}`,
+		"grouped choice without value":     `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{"group":"g","name":"G","options":[{"name":"Opus"}]}]}`,
+		"nested grouped choice null value": `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{"group":"a","options":[{"group":"b","options":[{"value":null,"name":"Opus"}]}]}]}`,
 	} {
 		if _, err := ConfigOptions([]json.RawMessage{json.RawMessage(raw)}); err == nil {
 			t.Errorf("%s: ConfigOptions accepted %s", name, raw)
@@ -222,13 +240,15 @@ func TestConfigOptionsRequireTypedCurrentValue(t *testing.T) {
 	}
 
 	options, err := ConfigOptions([]json.RawMessage{
-		json.RawMessage(`{"id":"fast","type":"boolean","currentValue":false}`),
-		json.RawMessage(`{"id":"model","type":"select","currentValue":"opus","options":[{"value":"opus","name":"Opus"}]}`),
-		json.RawMessage(`{"id":"legacy","options":[]}`),
-		json.RawMessage(`{"id":"grouped","type":"select","currentValue":"b","options":[{"group":"g","name":"G","options":[{"value":"a","name":"A"},{"value":"b","name":"B"}]},{"value":"c","name":"C"}]}`),
-		json.RawMessage(`{"id":"empty","type":"select","currentValue":"","options":[]}`),
+		json.RawMessage(`{"id":"fast","name":"Fast","type":"boolean","currentValue":false}`),
+		json.RawMessage(`{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{"value":"opus","name":"Opus"}]}`),
+		json.RawMessage(`{"id":"legacy","name":"Legacy","options":[]}`),
+		json.RawMessage(`{"id":"grouped","name":"Grouped","type":"select","currentValue":"b","options":[{"group":"g","name":"G","options":[{"value":"a","name":"A"},{"value":"b","name":"B"}]},{"value":"c","name":"C"}]}`),
+		json.RawMessage(`{"id":"empty","name":"Empty","type":"select","currentValue":"","options":[]}`),
+		// An explicit empty string is a valid label and value.
+		json.RawMessage(`{"id":"blank","name":"","type":"select","currentValue":"","options":[{"value":"","name":""},{"group":"g","options":[{"value":"x","name":""}]}]}`),
 	})
-	if err != nil || len(options) != 5 {
+	if err != nil || len(options) != 6 {
 		t.Fatalf("valid options = %v, %v", options, err)
 	}
 	if got := len(options[3].Option.GetValues()); got != 3 {

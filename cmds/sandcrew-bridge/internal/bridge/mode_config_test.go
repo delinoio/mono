@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -69,7 +70,7 @@ func TestModeOptionProjection(t *testing.T) {
 	changed := h.requireProjectedMode(config+1, "quick", 0, permission)
 
 	model := map[string]any{
-		"id": "model", "category": "model", "currentValue": "fixture-model",
+		"id": "model", "name": "Model", "category": "model", "currentValue": "fixture-model",
 		"options": []any{map[string]any{"value": "fixture-model", "name": "Fixture"}},
 	}
 	h.agent.update(map[string]any{"sessionUpdate": "config_option_update", "configOptions": []any{modeOption("quiet"), model}})
@@ -135,6 +136,11 @@ func TestConfigRepliesRequireConfirmedOptions(t *testing.T) {
 					h.agent.reply(id, configSnapshot(modeOption("quick")))
 				case "empty":
 					h.agent.reply(id, map[string]any{"configOptions": []any{}})
+				default:
+					value, _ := params["value"].(string)
+					if name, ok := strings.CutPrefix(value, "labels:"); ok {
+						h.agent.reply(id, configSnapshot(optionsMissingLabels()[name]))
+					}
 				}
 			}
 			h.run()
@@ -145,11 +151,15 @@ func TestConfigRepliesRequireConfirmedOptions(t *testing.T) {
 				}
 				return h.write(modeInput(value))
 			}
-			for _, value := range []string{"null", "missing", "null-list", "wrong-result", "wrong-list", "wrong-entry",
+			values := []string{"null", "missing", "null-list", "wrong-result", "wrong-list", "wrong-entry",
 				"boolean-missing-value", "boolean-null-value", "boolean-wrong-value",
 				"select-missing-value", "select-null-value", "select-wrong-value",
 				"select-missing-options", "select-null-options", "typeless-missing-options",
-				"select-null-choice", "select-null-grouped-choice", "rejected"} {
+				"select-null-choice", "select-null-grouped-choice"}
+			for _, name := range slices.Sorted(maps.Keys(optionsMissingLabels())) {
+				values = append(values, "labels:"+name)
+			}
+			for _, value := range append(values, "rejected") {
 				accepted := h.waitAccepted(last+1, write(value))
 				if accepted != last+1 {
 					t.Fatalf("events after previous error = %v", kinds(h.events()[last+1:accepted]))
@@ -207,6 +217,35 @@ func selectWithoutChoices(kind, current string, nullOptions bool) map[string]any
 	return option
 }
 
+// optionsMissingLabels returns select options that each lack or null one
+// required label field, directly or inside a group: the option name, and the
+// value or name of a choice.
+func optionsMissingLabels() map[string]map[string]any {
+	option := func(mutate func(option map[string]any), choice map[string]any) map[string]any {
+		out := map[string]any{
+			"id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": "quick",
+			"options": []any{map[string]any{"value": "quiet", "name": "Quiet"}, choice},
+		}
+		mutate(out)
+		return out
+	}
+	none := func(map[string]any) {}
+	grouped := func(choice map[string]any) map[string]any {
+		return map[string]any{"group": "main", "name": "Main", "options": []any{choice}}
+	}
+	return map[string]map[string]any{
+		"option without name":       option(func(o map[string]any) { delete(o, "name") }, map[string]any{"value": "quick", "name": "Quick"}),
+		"option with null name":     option(func(o map[string]any) { o["name"] = nil }, map[string]any{"value": "quick", "name": "Quick"}),
+		"option with numeric name":  option(func(o map[string]any) { o["name"] = 3 }, map[string]any{"value": "quick", "name": "Quick"}),
+		"choice without name":       option(none, map[string]any{"value": "quick"}),
+		"choice with null name":     option(none, map[string]any{"value": "quick", "name": nil}),
+		"choice without value":      option(none, map[string]any{"name": "Quick"}),
+		"choice with null value":    option(none, map[string]any{"value": nil, "name": "Quick"}),
+		"grouped choice no name":    option(none, grouped(map[string]any{"value": "quick"})),
+		"grouped choice null value": option(none, grouped(map[string]any{"value": nil, "name": "Quick"})),
+	}
+}
+
 // selectWithNullChoice returns a MODE option with a valid choice and a JSON
 // null choice, either directly or inside a group.
 func selectWithNullChoice(current string, grouped bool) map[string]any {
@@ -232,13 +271,15 @@ func TestMalformedSelectUpdatesPreserveConfigAndMode(t *testing.T) {
 	h.requireProjectedMode(0, "quiet", 0, permission)
 
 	last := idle
-	for name, option := range map[string]map[string]any{
+	malformed := map[string]map[string]any{
 		"select without options":          selectWithoutChoices("select", "quick", false),
 		"select with null options":        selectWithoutChoices("select", "quick", true),
 		"typeless select without options": selectWithoutChoices("", "quick", false),
 		"null choice":                     selectWithNullChoice("quick", false),
 		"null choice in a group":          selectWithNullChoice("quick", true),
-	} {
+	}
+	maps.Copy(malformed, optionsMissingLabels())
+	for name, option := range malformed {
 		h.agent.update(map[string]any{"sessionUpdate": "config_option_update", "configOptions": []any{option}})
 		failed := h.waitKind(last+1, "bridge_error")
 		if got := kinds(h.events()[last+1 : failed+1]); !slices.Equal(got, []string{"bridge_error"}) {
@@ -260,6 +301,33 @@ func TestMalformedSelectUpdatesPreserveConfigAndMode(t *testing.T) {
 	}
 	h.requireProjectedMode(config+1, "quick", 0, permission)
 	h.checkLog()
+}
+
+func TestSessionNewMissingLabelsKeepModeProjection(t *testing.T) {
+	t.Parallel()
+
+	for name, option := range optionsMissingLabels() {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newHarness(t)
+			h.agent.sessionConfigOptions = []map[string]any{option}
+			h.run()
+			h.waitIdle()
+			failed := h.waitKind(0, "bridge_error")
+			if got := h.events()[failed].GetBridgeError().GetKind(); got != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR {
+				t.Fatalf("error kind = %s, want ACP_PROTOCOL_ERROR", got)
+			}
+			for i, event := range h.events() {
+				if event.GetConfigOptions() != nil {
+					t.Fatalf("event %d is config_options after a malformed session/new snapshot", i)
+				}
+			}
+			// The session modes still project, and the session reaches IDLE.
+			h.requireProjectedMode(0, "default", 3, sandcrewv1.PermissionMode_PERMISSION_MODE_AUTO_APPROVE)
+			h.checkLog()
+		})
+	}
 }
 
 func TestDedicatedModeFallbackPreservesEffectiveMode(t *testing.T) {

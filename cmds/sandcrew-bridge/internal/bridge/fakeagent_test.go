@@ -98,6 +98,9 @@ type fakeAgent struct {
 	sessionNewError     string
 	fallbackModes       map[string]string
 	configReply         func(id json.RawMessage, params map[string]any)
+	// sessionConfigOptions replaces the options of the session/new answer
+	// when set.
+	sessionConfigOptions []map[string]any
 }
 
 func newFakeAgent(t *testing.T) *fakeAgent {
@@ -343,6 +346,9 @@ func (f *fakeAgent) handle(m rpc, promptCancel chan struct{}) {
 			return
 		}
 		result := map[string]any{"sessionId": "fake-session", "configOptions": f.configOptions()}
+		if f.sessionConfigOptions != nil {
+			result["configOptions"] = f.sessionConfigOptions
+		}
 		if !f.withoutModes {
 			result["modes"] = f.modeState()
 		}
