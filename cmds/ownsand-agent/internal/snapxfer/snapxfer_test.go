@@ -1005,6 +1005,148 @@ func TestImportStopsWhenTheContextIsDone(t *testing.T) {
 	}
 }
 
+// firstWriteSignal wraps an archive writer and closes seen after the first
+// write of at least one byte, so a test knows that body bytes of a download
+// have arrived at the archive.
+type firstWriteSignal struct {
+	w    io.Writer
+	once sync.Once
+	seen chan struct{}
+}
+
+func (f *firstWriteSignal) Write(p []byte) (int, error) {
+	n, err := f.w.Write(p)
+	if n > 0 {
+		f.once.Do(func() { close(f.seen) })
+	}
+	return n, err
+}
+
+// stallingPartServer serves one part as a chunked body: it writes firstChunk
+// bytes, flushes them and then stalls without serving a byte more, until the
+// client goes away or the test releases it. It reports the first flush on
+// started and the observed disconnect on disconnected.
+type stallingPartServer struct {
+	srv          *httptest.Server
+	firstChunk   int
+	started      chan struct{}
+	disconnected chan struct{}
+	release      chan struct{}
+	served       atomic.Int64
+}
+
+func newStallingPartServer(t *testing.T, firstChunk int) *stallingPartServer {
+	s := &stallingPartServer{
+		firstChunk:   firstChunk,
+		started:      make(chan struct{}),
+		disconnected: make(chan struct{}),
+		release:      make(chan struct{}),
+	}
+	s.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// No Content-Length: the body is chunked and has no declared end.
+		n, err := w.Write(make([]byte, s.firstChunk))
+		s.served.Add(int64(n))
+		if err != nil {
+			return
+		}
+		w.(http.Flusher).Flush()
+		close(s.started)
+		select {
+		case <-r.Context().Done():
+			close(s.disconnected)
+		case <-s.release:
+		}
+	}))
+	// Cleanups run last in, first out: release the stalled handler before
+	// the server waits for its handlers to return.
+	t.Cleanup(s.srv.Close)
+	t.Cleanup(func() { close(s.release) })
+	return s
+}
+
+// TestImportStopsAnActiveDownloadWhenTheContextIsDone cancels an import
+// while the body of a part is open and its server has stalled. The download
+// request must follow the caller's context: the import returns
+// context.Canceled promptly, the server sees the client go away, it serves no
+// byte after the cancellation, and the import leaves no temporary archive and
+// no staging directory. Under a download that ignores the context, the read
+// of the body blocks until the server ends the response.
+func TestImportStopsAnActiveDownloadWhenTheContextIsDone(t *testing.T) {
+	const firstChunk = 2048
+	const wait = 5 * time.Second
+	s := newStallingPartServer(t, firstChunk)
+	// The part is far longer than the bytes that the server sends, and its
+	// hash is never compared: the import must stop before it gets there.
+	parts := []*ownsandv1.SnapshotPart{{PartNumber: 1, SizeBytes: 1 << 20, Sha256: make([]byte, sha256.Size)}}
+	urls := &staticURLs{url: s.srv.URL + "/snap/1"}
+	arrived := &firstWriteSignal{seen: make(chan struct{})}
+	tr := &Transfer{
+		HTTP:    s.srv.Client(),
+		URLs:    urls,
+		Logger:  quietLogger(),
+		TempDir: t.TempDir(),
+		archiveWriter: func(f *os.File) io.Writer {
+			arrived.w = f
+			return arrived
+		},
+	}
+	base := t.TempDir()
+	t.Cleanup(func() { removeTestTree(t, base) })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { result <- tr.Import(ctx, "snap", parts, filepath.Join(base, "content")) }()
+	// Wait until body bytes have reached the archive.
+	for _, ch := range []chan struct{}{s.started, arrived.seen} {
+		select {
+		case <-ch:
+		case err := <-result:
+			t.Fatalf("import returned before the body arrived: %v", err)
+		case <-time.After(wait):
+			t.Fatal("the body bytes did not arrive")
+		}
+	}
+	// Let the import go back into the read of the stalled body, where only
+	// the cancellation of the request can end it. A shorter pause only makes
+	// a download that ignores the context harder to catch; it cannot fail a
+	// correct import.
+	time.Sleep(100 * time.Millisecond)
+	cancel()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+	case <-time.After(wait):
+		t.Fatal("the import did not return after the cancellation")
+	}
+	select {
+	case <-s.disconnected:
+	case <-time.After(wait):
+		t.Fatal("the server did not see the client go away")
+	}
+	if got := s.served.Load(); got != firstChunk {
+		t.Fatalf("server served %d bytes, want only the first %d", got, firstChunk)
+	}
+	if names := listDir(t, base); len(names) != 0 {
+		t.Fatalf("import left %v", names)
+	}
+	if names := listDir(t, tr.TempDir); len(names) != 0 {
+		t.Fatalf("import left temporary files %v", names)
+	}
+}
+
+// staticURLs answers every request with one URL.
+type staticURLs struct{ url string }
+
+func (u *staticURLs) RequestURLs(_ context.Context, _ string, _ ownsandv1.SignedUrlOperation, parts []int32) ([]*ownsandv1.SignedPartUrl, error) {
+	var out []*ownsandv1.SignedPartUrl
+	for _, p := range parts {
+		out = append(out, &ownsandv1.SignedPartUrl{PartNumber: p, Url: u.url})
+	}
+	return out, nil
+}
+
 // diskBucket is a fake bucket that keeps every object in a file, so a test
 // of large parts holds no part in memory on the server side.
 func newDiskBucket(t *testing.T, dir string) *httptest.Server {
