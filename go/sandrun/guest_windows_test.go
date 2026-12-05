@@ -710,7 +710,11 @@ func TestWindowsGuestCleanupDownloadResult(t *testing.T) {
 	res, err := c.Download(context.Background(), DownloadParams{
 		OrganizationID: org, DevSessionID: ds.GetDevSessionId(), GuestPath: ".", LocalPath: dest,
 		Progress: func(p TransferProgress) {
-			if p.Phase == TransferApplying {
+			// The SDK removes the guest archive right after it has read the
+			// archive completely, before it reports the applying phase. Hold
+			// the archive while it is still being read, on the first downloading
+			// report.
+			if p.Phase == TransferDownloading && archive == "" {
 				archive = srv.ExecRequests()[0].GetEnv()[guestEnvDLArchive]
 				holdWithoutDeleteSharing(t, archive)
 			}
