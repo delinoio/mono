@@ -28,8 +28,17 @@ import {
 } from "./mobile-icons.mjs";
 import { patchCefLinuxDependencies } from "./tauri-debian-cli.mjs";
 
-function fixture(t, platform = process.platform) {
-  const workspace = mkdtempSync(join(tmpdir(), "delidev-tauri-test-"));
+// `workspacePrefix` names the temporary workspace directory. `preloads` lists
+// files (relative to the fixture root) that the launched CLI loads with
+// `--require`. Pass them as separate arguments instead of through
+// `NODE_OPTIONS`: Node splits that variable on spaces, so it cannot load a
+// file from a path that contains one.
+function fixture(
+  t,
+  platform = process.platform,
+  { workspacePrefix = "delidev-tauri-test-", preloads = [] } = {},
+) {
+  const workspace = mkdtempSync(join(tmpdir(), workspacePrefix));
   const root = join(workspace, "apps", "delidev");
   t.after(() => rmSync(workspace, { recursive: true, force: true }));
   const configDir = join(root, "src-tauri");
@@ -173,7 +182,13 @@ console.log(JSON.stringify(result));
   const launch = (spawner, args, env, options) =>
     spawner(
       process.execPath,
-      ["--require", "./platform.cjs", "tauri.mjs", ...args],
+      [
+        "--require",
+        "./platform.cjs",
+        ...preloads.flatMap((file) => ["--require", join(root, file)]),
+        "tauri.mjs",
+        ...args,
+      ],
       {
         cwd: root,
         encoding: "utf8",
@@ -1739,7 +1754,12 @@ test(
 // The fixture crates carry the pinned patch targets. Their checksums replace
 // the published ones, so the builder runs unchanged without the network.
 function coldCacheFixture(t) {
-  const base = fixture(t);
+  // The space in the workspace path keeps the fixture honest: every path the
+  // builder and the stubs receive must survive whitespace.
+  const base = fixture(t, process.platform, {
+    workspacePrefix: "delidev tauri test-",
+    preloads: ["fetch-stub.cjs"],
+  });
   const { root, workspace } = base;
   const source = readFileSync(
     new URL("./tauri-debian-cli.mjs", import.meta.url),
@@ -1843,7 +1863,6 @@ if (FIXTURE_CARGO_MODE === "block") {
   const env = (mode) => ({
     PATH: `${bin}:${process.env.PATH}`,
     XDG_CACHE_HOME: cache,
-    NODE_OPTIONS: `--require ${join(root, "fetch-stub.cjs")}`,
     DELIDEV_TEST_CRATES: crateDir,
     FIXTURE_CARGO_MODE: mode,
     FIXTURE_CARGO_RUNS: join(workspace, "cargo-runs"),
