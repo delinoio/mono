@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net"
@@ -264,23 +265,62 @@ func unixClient(sock string) ownsandv1connect.GuestServiceClient {
 	return ownsandv1connect.NewGuestServiceClient(hc, "http://guest")
 }
 
-// waitServing blocks until the helper on sock answers CheckReady. A dial
+// servingTimeout bounds how long waitServing waits for a helper that is still
+// starting.
+const servingTimeout = 20 * time.Second
+
+// waitServing blocks until the helper on sock answers CheckReady and fails
+// the test when it does not. See awaitServing for the arguments.
+func waitServing(t *testing.T, sock string, code <-chan int, diagnostic func() string) {
+	t.Helper()
+	if err := awaitServing(sock, code, diagnostic, servingTimeout); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// awaitServing waits until the helper on sock answers CheckReady. A dial
 // alone is not enough: the listener accepts connections before the helper
 // owns its state directory.
-func waitServing(t *testing.T, sock string) {
-	t.Helper()
+//
+// code is the exit status channel of the helper run. A helper that exits
+// before it serves ends the wait at once with its exit status, instead of
+// leaving the test to wait for timeout; the failed wait consumes the status,
+// so a caller that reads code later must not read it after an error.
+// diagnostic returns the captured diagnostic of the helper (its log) and may
+// be nil when the fixture captures none. timeout bounds the wait for a helper
+// that is still starting.
+func awaitServing(sock string, code <-chan int, diagnostic func() string, timeout time.Duration) error {
 	client := unixClient(sock)
-	deadline := time.Now().Add(20 * time.Second)
+	deadline := time.Now().Add(timeout)
+	var lastErr error
 	for time.Now().Before(deadline) {
+		select {
+		case c := <-code:
+			return fmt.Errorf("helper exited with status %d before it started serving%s", c, diagnosticSuffix(diagnostic))
+		default:
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		_, err := client.CheckReady(ctx, connectrpc.NewRequest(&ownsandv1.CheckReadyRequest{}))
 		cancel()
 		if err == nil {
-			return
+			return nil
 		}
-		time.Sleep(20 * time.Millisecond)
+		lastErr = err
+		select {
+		case c := <-code:
+			return fmt.Errorf("helper exited with status %d before it started serving%s", c, diagnosticSuffix(diagnostic))
+		case <-time.After(20 * time.Millisecond):
+		}
 	}
-	t.Fatal("helper did not start serving")
+	return fmt.Errorf("helper did not start serving within %v (last CheckReady error: %v)%s", timeout, lastErr, diagnosticSuffix(diagnostic))
+}
+
+// diagnosticSuffix formats the captured diagnostic for a failure message.
+func diagnosticSuffix(diagnostic func() string) string {
+	if diagnostic == nil {
+		return ""
+	}
+	return "; log " + diagnostic()
 }
 
 func waitExit(t *testing.T, h *helperProcess) int {
@@ -351,7 +391,7 @@ func TestSecondHelperDoesNotTouchStateOfRunningHelper(t *testing.T) {
 	sock2 := filepath.Join(sockDir, "b.sock")
 
 	first := startHelper(t, sock1, stateDir)
-	waitServing(t, sock1)
+	waitServing(t, sock1, first.code, first.log.String)
 	// A retained read snapshot of the running helper.
 	snapshot := filepath.Join(stateDir, "reads", "snapshot")
 	if err := os.WriteFile(snapshot, []byte("kept"), 0o600); err != nil {
@@ -373,7 +413,7 @@ func TestSecondHelperDoesNotTouchStateOfRunningHelper(t *testing.T) {
 		t.Fatalf("duplicate helper log %q does not report the listen failure", dup.log)
 	}
 	assertSnapshot("after the duplicate launch")
-	waitServing(t, sock1) // The first helper still answers on its socket.
+	waitServing(t, sock1, first.code, first.log.String) // The first helper still answers on its socket.
 
 	// Another listener, same state directory: the state directory lock
 	// fails the start, and the helper gives up its listener.
@@ -393,7 +433,7 @@ func TestSecondHelperDoesNotTouchStateOfRunningHelper(t *testing.T) {
 		t.Fatalf("the failed helper left its socket: %v", err)
 	}
 	assertSnapshot("after the start on another listener")
-	waitServing(t, sock1)
+	waitServing(t, sock1, first.code, first.log.String)
 
 	// After the first helper stopped, a replacement starts and reclaims
 	// the obsolete snapshot.
@@ -402,13 +442,56 @@ func TestSecondHelperDoesNotTouchStateOfRunningHelper(t *testing.T) {
 		t.Fatalf("first helper exit code %d, want 0; log %s", code, first.log)
 	}
 	replacement := startHelper(t, sock2, stateDir)
-	waitServing(t, sock2)
+	waitServing(t, sock2, replacement.code, replacement.log.String)
 	if _, err := os.Stat(snapshot); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("obsolete snapshot survived the replacement: %v", err)
 	}
 	replacement.stop()
 	if code := waitExit(t, replacement); code != 0 {
 		t.Fatalf("replacement exit code %d, want 0; log %s", code, replacement.log)
+	}
+}
+
+// TestAwaitServingReportsAnEarlyHelperExit checks that a helper that exits
+// during the readiness wait ends the wait at once with its exit status and
+// its captured log, not after the timeout for a helper that is still starting.
+func TestAwaitServingReportsAnEarlyHelperExit(t *testing.T) {
+	// A state directory that is a file makes the helper exit with status 1
+	// before it serves.
+	state := filepath.Join(t.TempDir(), "occupied")
+	writeFile(t, state, "a file, not a directory")
+	sock := filepath.Join(shortSocketDir(t), "g.sock")
+	h := startHelper(t, sock, state)
+
+	// The timeout is far above the time that the early exit needs.
+	const timeout = 30 * time.Second
+	start := time.Now()
+	err := awaitServing(sock, h.code, h.log.String, timeout)
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("awaitServing succeeded for a helper that exited")
+	}
+	if !strings.Contains(err.Error(), "exited with status 1") {
+		t.Fatalf("error %q does not report the exit status", err)
+	}
+	if !strings.Contains(err.Error(), "; log ") || h.log.String() == "" || !strings.Contains(err.Error(), h.log.String()) {
+		t.Fatalf("error %q does not carry the captured log %q", err, h.log)
+	}
+	if strings.Contains(err.Error(), "did not start serving") {
+		t.Fatalf("error %q reports a timeout", err)
+	}
+	if elapsed >= timeout/2 {
+		t.Fatalf("the early exit took %v to report", elapsed)
+	}
+}
+
+// TestAwaitServingTimesOutForAHelperThatIsStillStarting checks that the
+// timeout still applies when no helper exit arrives.
+func TestAwaitServingTimesOutForAHelperThatIsStillStarting(t *testing.T) {
+	sock := filepath.Join(shortSocketDir(t), "g.sock") // nothing listens here
+	err := awaitServing(sock, make(chan int), nil, 200*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "did not start serving") {
+		t.Fatalf("error %v, want the start timeout", err)
 	}
 }
 
