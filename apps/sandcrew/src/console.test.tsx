@@ -3159,6 +3159,146 @@ describe("chat view", () => {
     },
   );
 
+  test.each([{ streamUpdate: false }, { streamUpdate: true }])(
+    "keeps the resume reply over a stale session lookup in flight (stream update: $streamUpdate)",
+    async ({ streamUpdate }) => {
+      const base = createMockTransport();
+      const reply = holdResponse();
+      const catchUp = holdResponse();
+      const watchUpdate = holdResponse();
+      const lookup = holdResponse();
+      const target = {
+        organizationId: ACME,
+        sessionId: MOCK_IDS.pausedSession,
+      };
+      const { session: paused } = await createClient(
+        SessionService,
+        base,
+      ).getSession(target);
+      const resumed: Session = {
+        ...paused!,
+        state: SessionState.RESUME_QUEUED,
+        resumeWaitExpired: false,
+        scheduledDeletionTime: undefined,
+      };
+      const running: Session = {
+        ...resumed,
+        state: SessionState.RUNNING,
+      };
+      let reads = 0;
+      const fixture = createRouterTransport((router) =>
+        router.service(SessionService, {
+          async getSession() {
+            // The first read is the chat load. Every later read is a lookup
+            // that the test holds, so that it resolves with an older state.
+            if (++reads === 1) return { session: paused };
+            await lookup.promise;
+            return { session: streamUpdate && reads > 2 ? running : paused };
+          },
+          async resumeSession() {
+            await reply.promise;
+            return { session: resumed };
+          },
+          async *watchSession(_request, { signal }) {
+            await catchUp.promise;
+            if (signal.aborted) return;
+            // The first stream after the load starts the catch-up lookup.
+            yield create(WatchSessionResponseSchema, {
+              event: { case: "caughtUp", value: {} },
+            });
+            if (streamUpdate) {
+              await watchUpdate.promise;
+              if (signal.aborted) return;
+              yield create(WatchSessionResponseSchema, {
+                event: { case: "session", value: running },
+              });
+            }
+            if (!signal.aborted) {
+              await new Promise<void>((resolve) =>
+                signal.addEventListener("abort", () => resolve(), {
+                  once: true,
+                }),
+              );
+            }
+          },
+        }),
+      );
+      const queryClient = testQueryClient();
+      const transport: Transport = {
+        unary(method, ...args) {
+          return method.name === "ResumeSession" || method.name === "GetSession"
+            ? fixture.unary(method, ...args)
+            : base.unary(method, ...args);
+        },
+        stream(method, ...args) {
+          return method.name === "WatchSession"
+            ? fixture.stream(method, ...args)
+            : base.stream(method, ...args);
+        },
+      };
+      const key = createConnectQueryKey({
+        schema: SessionService.method.getSession,
+        input: target,
+        transport,
+        cardinality: "finite",
+      });
+      const state = () =>
+        queryClient.getQueryData<GetSessionResponse>(key)?.session?.state;
+      const settled = () =>
+        waitFor(() =>
+          expect(queryClient.getQueryState(key)?.fetchStatus).toBe("idle"),
+        );
+
+      try {
+        renderConsole(`/orgs/${ACME}/sessions/${target.sessionId}`, {
+          transport,
+          queryClient,
+        });
+        await click(
+          await screen.findByRole("button", { name: "Resume again" }),
+        );
+        // The catch-up lookup starts while the resume action is pending.
+        await act(async () => catchUp.resolve());
+        await waitFor(() => expect(reads).toBe(2));
+        expect(queryClient.getQueryState(key)?.fetchStatus).toBe("fetching");
+        if (streamUpdate) {
+          await act(async () => watchUpdate.resolve());
+          await waitFor(() => expect(state()).toBe(SessionState.RUNNING));
+        }
+        await act(async () => reply.resolve());
+        if (streamUpdate) {
+          // The older reply keeps the stream snapshot and asks for a lookup.
+          await waitFor(() => expect(reads).toBe(3));
+        } else {
+          // The reply is newer than the lookup in flight: it cancels it.
+          await screen.findByText(/resume waits in the SandRun queue/);
+          expect(state()).toBe(SessionState.RESUME_QUEUED);
+        }
+        await act(async () => lookup.resolve());
+        await settled();
+        await settle();
+        expect(reads).toBe(streamUpdate ? 3 : 2);
+        if (streamUpdate) {
+          expect(state()).toBe(SessionState.RUNNING);
+          expect(
+            screen.queryByRole("button", { name: "Resume again" }),
+          ).toBeNull();
+        } else {
+          // The stale lookup did not overwrite the reply.
+          expect(state()).toBe(SessionState.RESUME_QUEUED);
+          expect(
+            screen.getByText(/resume waits in the SandRun queue/),
+          ).toBeTruthy();
+        }
+      } finally {
+        reply.resolve();
+        catchUp.resolve();
+        watchUpdate.resolve();
+        lookup.resolve();
+      }
+    },
+  );
+
   test("shows the device-offline banner", async () => {
     renderConsole(`/orgs/${ACME}/sessions/${MOCK_IDS.disconnectedSession}`);
     expect(
