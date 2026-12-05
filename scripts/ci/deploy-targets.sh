@@ -65,6 +65,34 @@ require_targets() {
   fi
 }
 
+# Prints the tab-separated rows of a validated plan, one per deployable, from
+# a jq program that ends in `@tsv`. The rows are materialized before any
+# deploy loop starts, so a jq failure cannot end a loop early with a zero
+# status, which a process substitution (`done < <(jq ...)`) would allow
+# because its exit status is lost. The row count must equal the plan length,
+# so a producer that exits 0 after a truncated list also stops the run.
+plan_rows() {
+  local label="$1" json="$2" program="$3" expected rows count
+  if ! expected="$(jq -e 'length' <<< "$json" 2> /dev/null)" || [[ ! "$expected" =~ ^[1-9][0-9]*$ ]]; then
+    echo "::error::$label is not a nonempty list of deployables: ${json:-<empty>}" >&2
+    return 1
+  fi
+  if ! rows="$(jq -r "$program" <<< "$json")"; then
+    echo "::error::jq failed to list the deployables of $label; nothing was built or deployed." >&2
+    return 1
+  fi
+  count=0
+  if [[ -n "$rows" ]]; then
+    count="$(printf '%s\n' "$rows" | wc -l)"
+    count="${count//[[:space:]]/}"
+  fi
+  if (( count != expected )); then
+    echo "::error::jq listed $count of $expected deployables of $label; nothing was built or deployed." >&2
+    return 1
+  fi
+  printf '%s\n' "$rows"
+}
+
 check_plan() {
   CHANGESET_PLAN_FILE="${CHANGESET_PLAN_FILE:-}" "$guard" < /dev/null
 }
@@ -96,7 +124,8 @@ deploy_servers() {
   validate_changeset_plan
   echo "## Servers" >> "$summary"
   local name dir version service hostnames port protocol udp_ports ref digest image origins
-  local env_content env_digest env_payload
+  local env_content env_digest env_payload rows
+  rows="$(plan_rows SERVERS "$SERVERS" '.[] | [.name, .dir, .version, .service, .hostnames, .port, .upstreamProtocol, .udpPorts] | @tsv')" || exit 1
   while IFS=$'\t' read -r -u 3 name dir version service hostnames port protocol udp_ports; do
     echo "::group::Deploy $name@$version to VPS service $service"
     # Read the configuration first, so that a missing or invalid secret stops
@@ -131,7 +160,7 @@ deploy_servers() {
     # `hostnames` is the comma-separated list of the plan, the primary first.
     origins="\`https://${hostnames//,/\`, \`https://}\`"
     echo "- $name@$version: VPS service \`$service\` at $origins, image \`$image\`, env snapshot \`$env_digest\`" >> "$summary"
-  done 3< <(jq -r '.[] | [.name, .dir, .version, .service, .hostnames, .port, .upstreamProtocol, .udpPorts] | @tsv' <<< "$SERVERS")
+  done 3<<< "$rows"
 }
 
 # Prints the build environment of one site as NUL-terminated `NAME=value`
@@ -171,8 +200,9 @@ build_static_sites() {
     echo "::error::BUILD_VARIABLES is not a JSON object of strings." >&2
     exit 1
   fi
-  local name version project output build_env
+  local name version project output build_env rows
   local -a env_args
+  rows="$(plan_rows SITES "$SITES" '.[] | [.name, .version, .project, .output] | @tsv')" || exit 1
   while IFS=$'\t' read -r -u 3 name version project output; do
     echo "::group::Build $name@$version"
     build_env="$RUNNER_TEMP/build-env-$name"
@@ -190,14 +220,15 @@ build_static_sites() {
       exit 1
     fi
     echo "::endgroup::"
-  done 3< <(jq -r '.[] | [.name, .version, .project, .output] | @tsv' <<< "$SITES")
+  done 3<<< "$rows"
 }
 
 deploy_static_sites() {
   require_targets SITES "${SITES:-}" name version project output
   echo "## Static sites" >> "$summary"
-  local name version project output result id
+  local name version project output result id rows
   local sites_root="${SITES_ROOT:-.}"
+  rows="$(plan_rows SITES "$SITES" '.[] | [.name, .version, .project, .output] | @tsv')" || exit 1
   while IFS=$'\t' read -r -u 3 name version project output; do
     echo "::group::Deploy $name@$version to Cloudflare Pages project $project"
     output="$sites_root/$output"
@@ -216,7 +247,7 @@ deploy_static_sites() {
     DEPLOY_POLL_INTERVAL="${DEPLOY_POLL_INTERVAL:-5}" "$provider" wait-pages "$project" "$id"
     echo "::endgroup::"
     echo "- $name@$version: Cloudflare Pages project \`$project\`, deployment \`$id\`" >> "$summary"
-  done 3< <(jq -r '.[] | [.name, .version, .project, .output] | @tsv' <<< "$SITES")
+  done 3<<< "$rows"
 }
 
 case "${1:-}" in
