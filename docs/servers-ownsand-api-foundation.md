@@ -555,6 +555,8 @@ Add each `planned` variable to `.env.example` (name and placeholder only) and to
 
 `LOGTO_ISSUER`, `LOGTO_JWKS_URL`, `LOGTO_TOKEN_ENDPOINT`, `R2_ENDPOINT` and `ACCOUNTS_API_ORIGIN` accept explicit decimal ports from 0 to 65535. A port above 65535 stops startup. The error names the variable and omits its value. Correct any out-of-range port before upgrading.
 
+The same five settings reject a decoded host name that contains Unicode whitespace or a control character, for example a literal U+3000 or `%C2%A0` in the host. Startup fails with an error that names the variable and omits the value. Correct any such host before upgrading.
+
 `LOGTO_ISSUER` accepts paths such as `/oidc`. A query or fragment stops startup, including an empty query or fragment introduced by a bare `?` or `#`. The error names `LOGTO_ISSUER` even when a JWKS override is set.
 
 At startup, the server rejects decoded hostnames in `CORS_ORIGINS` that contain browser-forbidden domain characters, such as `<`, `>` or `%`. It also rejects Unicode whitespace in decoded hostnames. It also rejects an internationalized hostname in its Unicode spelling (for example `https://bücher.example`) with an error that asks for Punycode, because a browser sends the Punycode form (`https://xn--bcher-kva.example`) in the `Origin` header and the server compares the header as an exact string. Write internationalized hostnames in Punycode. Correct affected settings before upgrading. This rule applies to `CORS_ORIGINS` only; the relay origin setting keeps accepting a Unicode hostname, because the server connects to it and does not compare it with a header.
