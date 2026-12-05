@@ -19,6 +19,8 @@ const ISSUER = "https://auth.openai.com";
 const RESOURCE = "https://api.openai.com/v1";
 const USAGE = "https://chatgpt.com/settings/usage";
 const SCOPE = "chatgpt.tokens.use.direct";
+// How long a waiting operation retries a held account lock before it gives up.
+const LOCK_WAIT_MS = 30_000;
 const jwks = createRemoteJWKSet(new URL(`${ISSUER}/.well-known/jwks.json`));
 
 export async function verifyIdentity(token, clientId, nonce, keys = jwks) {
@@ -173,7 +175,9 @@ export class ChatGPT {
     directory = join(homedir(), ".config", "delino-translations"),
     fetcher = fetch,
     verify = verifyIdentity,
+    lockWaitMs = LOCK_WAIT_MS,
   } = {}) {
+    this.lockWaitMs = lockWaitMs;
     this.directory = directory;
     this.fetcher = fetcher;
     this.verify = verify;
@@ -183,14 +187,16 @@ export class ChatGPT {
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
     await chmod(this.directory, 0o700);
     const lock = join(this.directory, "operation.lock");
-    const deadline = Date.now() + 30_000;
+    // Measure the wait on the monotonic clock: a wall-clock step (NTP, manual
+    // change, resume from suspend) must not shorten or extend the bound.
+    const deadline = performance.now() + this.lockWaitMs;
     for (;;) {
       try {
         await mkdir(lock);
         break;
       } catch (error) {
         if (error.code !== "EEXIST") throw error;
-        if (!wait || Date.now() >= deadline)
+        if (!wait || performance.now() >= deadline)
           throw new Error(
             "Another translation authentication operation is running. If it stopped unexpectedly, remove ~/.config/delino-translations/operation.lock and retry.",
           );

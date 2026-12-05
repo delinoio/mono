@@ -2710,6 +2710,84 @@ test("the logout command exits 0 with one warning after a failed revocation and 
   assert.deepEqual((await readAuth(directory)).profiles.id, clearedProfile);
 });
 
+const LOCK_CONFLICT = /Another translation authentication operation/u;
+
+async function heldLock(t) {
+  const directory = await temporary(t);
+  await mkdir(join(directory, "operation.lock"));
+  return directory;
+}
+
+// Fails with the elapsed time when the lock wait gives up, so tests can bound it.
+async function timeLockWait(directory, options, run = {}) {
+  const started = performance.now();
+  let error;
+  try {
+    await new ChatGPT({ directory, ...options }).run(() => "acquired", run);
+  } catch (caught) {
+    error = caught;
+  }
+  return { error, elapsed: performance.now() - started };
+}
+
+for (const [direction, offset] of [
+  ["backward", -3_600_000],
+  ["forward", 3_600_000],
+]) {
+  test(
+    `lock wait keeps its bound when the wall clock jumps ${direction} while it waits`,
+    { timeout: 20_000 },
+    async (t) => {
+      const directory = await heldLock(t);
+      const realNow = Date.now;
+      let jump = 0;
+      // The wall clock steps by one hour in the middle of the wait, as after an
+      // NTP step or a resume from suspend. The wait must not notice it.
+      t.mock.method(Date, "now", () => realNow() + jump);
+      setTimeout(() => (jump = offset), 100);
+      const { error, elapsed } = await timeLockWait(
+        directory,
+        { lockWaitMs: 500 },
+        { wait: true },
+      );
+      assert.match(error?.message ?? "", LOCK_CONFLICT);
+      assert.ok(elapsed >= 500, `gave up early after ${elapsed} ms`);
+      assert.ok(elapsed < 5_000, `waited too long: ${elapsed} ms`);
+    },
+  );
+}
+
+test("lock wait succeeds when the held lock clears within the budget", async (t) => {
+  const directory = await heldLock(t);
+  setTimeout(
+    () => rm(join(directory, "operation.lock"), { recursive: true }),
+    150,
+  );
+  const { error, elapsed } = await timeLockWait(
+    directory,
+    { lockWaitMs: 10_000 },
+    { wait: true },
+  );
+  assert.equal(error, undefined);
+  assert.ok(elapsed < 5_000, `waited too long: ${elapsed} ms`);
+  await assert.rejects(
+    stat(join(directory, "operation.lock")),
+    { code: "ENOENT" },
+    "the operation releases its own lock",
+  );
+});
+
+test("operations that do not wait report a held lock immediately", async (t) => {
+  const directory = await heldLock(t);
+  const { error, elapsed } = await timeLockWait(
+    directory,
+    { lockWaitMs: 10_000 },
+    { wait: false },
+  );
+  assert.match(error?.message ?? "", LOCK_CONFLICT);
+  assert.ok(elapsed < 1_000, `did not fail immediately: ${elapsed} ms`);
+});
+
 function events(items, { split = 3, lineEnding = "\r\n" } = {}) {
   const body = items
     .map((item) => `data: ${JSON.stringify(item)}${lineEnding.repeat(2)}`)
