@@ -42,9 +42,11 @@ done
 pages_id() {
   local id=""
   if [[ -f "$1" && -r "$1" ]]; then
+    # jq reads the file from standard input: a relative name that starts with
+    # `-` would be parsed as a jq option when it is passed as an argument.
     # `|| true` keeps errexit/pipefail from ending the script before the
     # error branch below when jq still fails on the file.
-    id="$(jq -R -r 'fromjson? | objects | select(.type == "pages-deploy") | .deployment_id | select(type == "string" and length > 0)' "$1" 2>/dev/null | tail -n 1)" || true
+    id="$(jq -R -r 'fromjson? | objects | select(.type == "pages-deploy") | .deployment_id | select(type == "string" and length > 0)' < "$1" 2>/dev/null | tail -n 1)" || true
   fi
   if [[ -z "$id" ]]; then
     echo "::error::wrangler pages deploy returned no deployment id." >&2

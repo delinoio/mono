@@ -2959,6 +2959,50 @@ test(
   },
 );
 
+test(
+  "provider reads the same Pages deployment id from every spelling of the path",
+  { skip },
+  (t) => {
+    const dir = scratch(t);
+    const name = "-pages.ndjson";
+    writeFileSync(
+      join(dir, name),
+      '{"type":"pages-deploy","version":1,"deployment_id":"pages-dash"}\n',
+    );
+    // A relative name that starts with `-` must not be read as a jq option.
+    for (const path of ["./-pages.ndjson", "-pages.ndjson", join(dir, name)]) {
+      const result = spawnSync("bash", [provider, "pages-id", path], {
+        cwd: dir,
+        encoding: "utf8",
+        env: baseEnv,
+      });
+      assert.equal(result.status, 0, `${path}: ${result.stderr}`);
+      assert.equal(result.stdout.trim(), "pages-dash", path);
+    }
+    // A name without a dash behaves the same, and a missing file keeps its error.
+    writeFileSync(
+      join(dir, "pages.ndjson"),
+      '{"type":"pages-deploy","version":1,"deployment_id":"pages-plain"}\n',
+    );
+    const plain = spawnSync("bash", [provider, "pages-id", "pages.ndjson"], {
+      cwd: dir,
+      encoding: "utf8",
+      env: baseEnv,
+    });
+    assert.equal(plain.stdout.trim(), "pages-plain", plain.stderr);
+    const missing = spawnSync("bash", [provider, "pages-id", "-missing"], {
+      cwd: dir,
+      encoding: "utf8",
+      env: baseEnv,
+    });
+    assert.equal(missing.status, 1);
+    assert.equal(
+      missing.stderr.trim(),
+      "::error::wrangler pages deploy returned no deployment id.",
+    );
+  },
+);
+
 const providerUsage = /usage: .*pages-id <file> \| wait-pages <project> <id>/;
 
 for (const args of [
