@@ -110,7 +110,8 @@ const (
 	LedgerEntryKind_LEDGER_ENTRY_KIND_AUTO_TOP_UP LedgerEntryKind = 3
 	// Deduction for one usage report of a service. Negative or zero amount.
 	LedgerEntryKind_LEDGER_ENTRY_KIND_USAGE LedgerEntryKind = 4
-	// Removal of the unused rest of an expired credit grant. Negative amount.
+	// Removal of a grant's remaining credit when the grant expires or the
+	// billing account is deleted. Negative amount.
 	LedgerEntryKind_LEDGER_ENTRY_KIND_EXPIRY LedgerEntryKind = 5
 	// Removal of refunded credit after a refund in the Paddle dashboard.
 	// Negative amount; the balance can become negative.
