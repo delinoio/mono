@@ -820,6 +820,9 @@ func TestLowBalanceEmailDescribesRecordedEvent(t *testing.T) {
 			continue
 		}
 		low++
+		if m.Subject != "Your Delino credit balance fell below its alert threshold" {
+			t.Fatalf("low-balance subject = %q", m.Subject)
+		}
 		if !strings.Contains(m.Text, "When your balance was last recorded, it fell to $5.00, below the alert threshold of $10.00.") ||
 			!strings.Contains(m.Text, "Check your current balance and add credit with a top-up if you still need it.") ||
 			strings.Contains(m.Text, "The credit balance is") || strings.Contains(m.Text, "keep running") {
