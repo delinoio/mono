@@ -75,6 +75,8 @@ func ownSandRollback(ctx context.Context, args []string, databaseURL, directURL 
 		return pendingResult(ctx, args, database.PendingCursorStarts)
 	case "pending-surplus-claims":
 		return pendingResult(ctx, args, database.PendingGitHubSurplusClaims)
+	case "pending-renewal-recovery":
+		return pendingResult(ctx, args, database.PendingRenewalRecoveries)
 	case "cancel":
 		if len(args) != 2 {
 			return "invalid-command"
