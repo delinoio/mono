@@ -438,6 +438,61 @@ func TestCompliantExchangeStaysWithinDefaultLimits(t *testing.T) {
 	if err := c.dispatch(end); err != nil {
 		t.Fatalf("terminal frame: %v", err)
 	}
+	// An overflow closes only this stream and still returns nil from dispatch,
+	// so reading the exchange back is the only way to see a dropped frame.
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	next := func(what string) *ownsandv1.DataFrame {
+		t.Helper()
+		f, err := s.Next(ctx, nil)
+		if err != nil || f == nil {
+			t.Fatalf("Next for %s = %v, %v, want the queued frame (the stream closed or a frame was dropped)", what, f, err)
+		}
+		return f
+	}
+	if f := next("the acceptance frame"); f.GetRequestAccepted() == nil {
+		t.Fatalf("first frame = %v, want the request-accepted frame", f)
+	}
+	for i := 0; i < 1000; i++ {
+		f := next(fmt.Sprintf("stdout frame %d", i))
+		if f.GetExecEvent().GetStdout() == nil {
+			t.Fatalf("frame %d = %v, want a stdout frame", i, f)
+		}
+	}
+	if f := next("the terminal frame"); f.GetSessionEnd() == nil {
+		t.Fatalf("last frame = %v, want the session end", f)
+	}
+	if c.Err() != nil || c.StreamCount() != 1 {
+		t.Fatalf("connection: error = %v, open streams = %d, want the stream still open", c.Err(), c.StreamCount())
+	}
+}
+
+// TestCompliantExchangeReadControl proves that the read-back above detects an
+// overflow: the same exchange with a queue limit below its frame count loses
+// the exchange to ErrQueueLimit while an unrelated stream stays open.
+func TestCompliantExchangeReadControl(t *testing.T) {
+	limits := DefaultLimits()
+	limits.MaxQueuedFrames = 999
+	c := NewConn(context.Background(), "device", 1, limits)
+	s, unrelated := openStream(t, c), openStream(t, c)
+	drainOut(c)
+	if err := c.dispatch(acceptedFrame(s)); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 1000; i++ {
+		f := datapath.MustNewFrame(s.ID, s.SandboxID, &ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Stdout{Stdout: &ownsandv1.ExecOutput{Data: []byte("x")}}})
+		if err := c.dispatch(f); err != nil {
+			t.Fatalf("credit frame %d: %v", i, err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if f, err := s.Next(ctx, nil); f != nil || !errors.Is(err, ErrQueueLimit) {
+		t.Fatalf("Next = %v, %v, want only ErrQueueLimit", f, err)
+	}
+	if unrelated.isClosed() || c.Err() != nil {
+		t.Fatalf("unrelated stream closed = %v, connection error = %v, want both open", unrelated.isClosed(), c.Err())
+	}
 }
 
 func TestDefaultLimitsApplyToZeroValues(t *testing.T) {
