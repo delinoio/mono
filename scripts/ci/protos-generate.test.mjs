@@ -13,8 +13,12 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
+  lstatSync,
+  readlinkSync,
+  existsSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -120,12 +124,14 @@ exec find "$@"
 
 // Fake `cp` that fails once with an out-of-space error when the destination
 // ends with $FAKE_CP_FAIL and lies under protos/. The marker file makes the
-// failure one-shot so the rollback copies can succeed. Other copies run the
-// real cp.
+// failure one-shot so the rollback copies can succeed. When
+// $FAKE_CP_FAIL_STICKY is set, every matching copy fails, which also fails the
+// rollback copies. Other copies run the real cp.
 const fakeCp = `#!/usr/bin/env bash
 set -euo pipefail
 dest="\${@: -1}"
-if [[ -n "\${FAKE_CP_FAIL:-}" && "$dest" == "$FAKE_PROTOS_DIR"/*"$FAKE_CP_FAIL" && ! -e "$FAKE_CP_MARKER" ]]; then
+if [[ -n "\${FAKE_CP_FAIL:-}" && "$dest" == "$FAKE_PROTOS_DIR"/*"$FAKE_CP_FAIL" ]] &&
+  [[ -n "\${FAKE_CP_FAIL_STICKY:-}" || ! -e "$FAKE_CP_MARKER" ]]; then
   : > "$FAKE_CP_MARKER"
   echo "cp: error writing '$dest': No space left on device" >&2
   exit 1
@@ -178,6 +184,7 @@ function fixture(t, { parent = tmpdir(), plugin = true } = {}) {
   delete env.FAKE_FIND_FAIL;
   delete env.FAKE_GO_EMPTY_TARGET;
   delete env.FAKE_CP_FAIL;
+  delete env.FAKE_CP_FAIL_STICKY;
 
   mkdirSync(repo);
   execFileSync("git", ["init", "--quiet", repo], { env });
@@ -239,7 +246,9 @@ function listFiles(dir) {
   const walk = (current) => {
     for (const entry of readdirSync(current)) {
       const path = join(current, entry);
-      if (statSync(path).isDirectory()) {
+      // Do not follow links: a dangling link has no referent to stat, and a
+      // linked directory is listed as the link itself.
+      if (lstatSync(path).isDirectory()) {
         walk(path);
       } else {
         files.push(path);
@@ -256,7 +265,12 @@ function bindings(repo) {
   const add = (dir, accept) => {
     for (const file of listFiles(dir)) {
       if (accept(file)) {
-        result.set(relative(repo, file), readFileSync(file, "utf8"));
+        result.set(
+          relative(repo, file),
+          lstatSync(file).isSymbolicLink()
+            ? `symlink to ${readlinkSync(file)}`
+            : readFileSync(file, "utf8"),
+        );
       }
     }
   };
@@ -278,6 +292,11 @@ function run({ repo, env }, command, extraEnv = {}) {
     env: { ...env, ...extraEnv },
     encoding: "utf8",
   });
+}
+
+// The lock directory of `generate` in the fixture repository.
+function lockPath(f) {
+  return join(f.repo, ".git", "protos-generate.lock");
 }
 
 function assertPreserved(f, result, diagnostic) {
@@ -423,6 +442,214 @@ test(
     ),
 );
 
+// Puts a symbolic link at the staged binding path `target` (relative to the
+// repository). `kind` picks its referent: a regular file, a directory with a
+// sentinel file, or nothing (a dangling link). The referent lies outside the
+// bindings. Checks that generate refuses with a diagnostic naming the link,
+// leaves the link, its referent and every other binding unchanged, and
+// removes the scratch directory and the lock. Then removes the link and
+// checks that a rerun publishes.
+function assertSymlinkTargetRefused(t, target, kind) {
+  const f = fixture(t);
+  const edited = join(f.repo, "protos", "delino", "sandcrew", "v1", "a_pb.ts");
+  write(edited, "local edit\n");
+  const referent = join(dirname(f.repo), `referent-${kind}`);
+  const sentinel =
+    kind === "directory" ? join(referent, "sentinel.txt") : referent;
+  if (kind === "file") {
+    write(referent, "keep me\n");
+  } else if (kind === "directory") {
+    write(sentinel, "keep me\n");
+  }
+  const link = join(f.repo, target);
+  symlinkSync(referent, link);
+  const before = bindings(f.repo);
+
+  const refused = run(f, "generate");
+  assert.equal(refused.status, 1, refused.stderr);
+  assert.ok(
+    refused.stderr.includes(
+      `symlink at protos/${target.split(sep).slice(1).join("/")}`,
+    ),
+    refused.stderr,
+  );
+  assert.match(refused.stderr, /refusing to write through the symlink/);
+  assert.equal(lstatSync(link).isSymbolicLink(), true);
+  assert.equal(readlinkSync(link), referent);
+  if (kind !== "dangling") {
+    assert.equal(readFileSync(sentinel, "utf8"), "keep me\n");
+  } else {
+    assert.equal(existsSync(referent), false);
+  }
+  assert.deepEqual(bindings(f.repo), before);
+  assert.equal(readFileSync(edited, "utf8"), "local edit\n");
+  assert.deepEqual(readdirSync(f.scratch), []);
+  assert.equal(existsSync(lockPath(f)), false);
+
+  rmSync(link);
+  const rerun = run(f, "generate");
+  assert.equal(rerun.status, 0, rerun.stderr);
+  assert.equal(
+    bindings(f.repo).get(
+      join("protos", "delino", "ownsand", "v1", "new.pb.go"),
+    ),
+    "new go\n",
+  );
+}
+
+for (const kind of ["file", "directory", "dangling"]) {
+  test(
+    `a ${kind} symlink at a staged Go binding path is refused and left unchanged`,
+    { skip },
+    (t) =>
+      assertSymlinkTargetRefused(
+        t,
+        join("protos", "delino", "ownsand", "v1", "new.pb.go"),
+        kind,
+      ),
+  );
+
+  test(
+    `a ${kind} symlink at a staged later TypeScript binding path is refused and left unchanged`,
+    { skip },
+    (t) =>
+      assertSymlinkTargetRefused(
+        t,
+        join("protos", "delino", "sandcrew", "v1", "new_pb.ts"),
+        kind,
+      ),
+  );
+}
+
+test(
+  "a symlinked directory above a staged TypeScript binding is refused and left unchanged",
+  { skip },
+  (t) => {
+    const f = fixture(t);
+    const directory = join(f.repo, "protos", "delino", "sandcrew", "v1");
+    const referent = join(dirname(f.repo), "moved-v1");
+    renameSync(directory, referent);
+    symlinkSync(referent, directory);
+    const before = bindings(f.repo);
+
+    const refused = run(f, "generate");
+    assert.equal(refused.status, 1, refused.stderr);
+    assert.ok(
+      refused.stderr.includes("symlink at protos/delino/sandcrew/v1"),
+      refused.stderr,
+    );
+    assert.equal(lstatSync(directory).isSymbolicLink(), true);
+    assert.equal(readlinkSync(directory), referent);
+    assert.deepEqual(readdirSync(referent).sort(), [
+      "a.proto",
+      "a_pb.ts",
+      "stale_pb.ts",
+    ]);
+    assert.deepEqual(bindings(f.repo), before);
+    assert.deepEqual(readdirSync(f.scratch), []);
+  },
+);
+
+// A failed write whose rollback also fails must keep the backup of the
+// original bindings and report where it is, and must not remove the scratch
+// directory that holds it.
+test(
+  "a failed rollback keeps the backup and reports its location",
+  { skip },
+  (t) => {
+    const f = fixture(t);
+    const failed = run(f, "generate", {
+      FAKE_CP_FAIL: ".pb.go",
+      FAKE_CP_FAIL_STICKY: "1",
+    });
+    assert.equal(failed.status, 1, failed.stderr);
+    assert.match(failed.stderr, /No space left on device/);
+    assert.match(failed.stderr, /cannot restore every committed binding of go/);
+    const reported = /recovery files kept at: (.+?) \(copy the files/.exec(
+      failed.stderr,
+    );
+    assert.ok(reported, failed.stderr);
+    const backup = reported[1];
+    // The scratch directory holds the backup and nothing outside the report.
+    assert.equal(dirname(backup).startsWith(realpathSync(f.scratch)), true);
+    assert.equal(
+      readFileSync(join(backup, "delino", "ownsand", "v1", "a.pb.go"), "utf8"),
+      "old go a\n",
+    );
+    assert.equal(
+      readFileSync(
+        join(backup, "delino", "ownsand", "v1", "stale.pb.go"),
+        "utf8",
+      ),
+      "old go stale\n",
+    );
+    assert.equal(
+      readFileSync(join(backup, "delino", "sandcrew", "v1", "a_pb.ts"), "utf8"),
+      "old ts a sandcrew\n",
+    );
+    assert.equal(existsSync(lockPath(f)), false);
+  },
+);
+
+test(
+  "a successful rollback removes the backup and the scratch directory",
+  { skip },
+  (t) => {
+    const f = fixture(t);
+    const failed = run(f, "generate", { FAKE_CP_FAIL: "new.pb.go" });
+    assert.equal(failed.status, 1, failed.stderr);
+    assert.doesNotMatch(failed.stderr, /recovery files kept/);
+    assert.deepEqual(readdirSync(f.scratch), []);
+    assert.equal(existsSync(lockPath(f)), false);
+  },
+);
+
+test(
+  "a generate run refuses to start while another run holds the lock",
+  { skip },
+  (t) => {
+    const f = fixture(t);
+    const lock = lockPath(f);
+    // The owner is this test process, which is running.
+    write(join(lock, "pid"), `${process.pid}\n`);
+    const before = bindings(f.repo);
+
+    const refused = run(f, "generate");
+    assert.equal(refused.status, 1, refused.stderr);
+    assert.match(
+      refused.stderr,
+      /another scripts\/protos\.sh generate is running/,
+    );
+    assert.ok(refused.stderr.includes(`pid ${process.pid}`), refused.stderr);
+    assert.deepEqual(bindings(f.repo), before);
+    assert.deepEqual(readdirSync(f.scratch), []);
+    // The refused run must not remove the lock that it does not own.
+    assert.equal(readFileSync(join(lock, "pid"), "utf8"), `${process.pid}\n`);
+  },
+);
+
+test(
+  "a generate run takes over a stale lock and releases it",
+  { skip },
+  (t) => {
+    const f = fixture(t);
+    const lock = lockPath(f);
+    // No process has this ID: it exceeds the Linux and macOS PID limits.
+    write(join(lock, "pid"), "999999999\n");
+
+    const result = run(f, "generate");
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(existsSync(lock), false);
+  },
+);
+
+test("a failed run releases the lock", { skip }, (t) => {
+  const f = fixture(t);
+  const failed = run(f, "generate", { FAKE_GO_FAIL: "go" });
+  assert.equal(failed.status, 1, failed.stderr);
+  assert.equal(existsSync(lockPath(f)), false);
+});
+
 test(
   "a failing Go generator preserves the Go and TypeScript bindings",
   { skip },
@@ -539,6 +766,18 @@ test(
       ].sort(),
     );
     assert.deepEqual(readdirSync(f.scratch), []);
+    assert.equal(existsSync(lockPath(f)), false);
+    // The stale bindings of the old set are gone from every target.
+    for (const stale of [
+      join("protos", "delino", "ownsand", "v1", "stale.pb.go"),
+      join("protos", "delino", "ownsand", "v1", "a.pb.go"),
+      ...tsPackages.flatMap((pkg) => [
+        join("protos", "delino", pkg, "v1", "stale_pb.ts"),
+        join("protos", "delino", pkg, "v1", "a_pb.ts"),
+      ]),
+    ]) {
+      assert.equal(existsSync(join(f.repo, stale)), false, stale);
+    }
   },
 );
 
