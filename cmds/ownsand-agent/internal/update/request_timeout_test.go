@@ -31,6 +31,31 @@ func setRequestTimeouts(t *testing.T, manifest, artifact time.Duration) {
 	t.Cleanup(func() { manifestTimeout, artifactTimeout = oldManifest, oldArtifact })
 }
 
+// stalledCallTimeout is the caller deadline of each stalled subtest. It
+// replaces an unbounded context, so a bug that ignores the request limits
+// fails the subtest instead of hanging it until the package timeout.
+const stalledCallTimeout = 5 * time.Second
+
+// newCallerContext returns the bounded caller context of one stalled subtest.
+// The context is cancelled when the subtest ends.
+func newCallerContext(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), stalledCallTimeout)
+	t.Cleanup(cancel)
+	return ctx
+}
+
+// requireCallerLive fails the subtest with a fixture-specific message when the
+// caller deadline has expired. A deadline error from the caller context looks
+// like a deadline error from the request limit, so call it before the result
+// of the call under test is interpreted.
+func requireCallerLive(t *testing.T, ctx context.Context) {
+	t.Helper()
+	if err := ctx.Err(); err != nil {
+		t.Fatalf("stalled fixture: the %v caller context expired before the request limit applied (%v)", stalledCallTimeout, err)
+	}
+}
+
 // newStalledRelease builds a release whose manifest points at the stalling
 // server, because the signed manifest fixes the artifact URL.
 func newStalledRelease(t *testing.T, stalled string, mode int, firstOnly int32) (*release, *httptest.Server, *atomic.Int32) {
@@ -99,8 +124,10 @@ func TestFetchTimesOutOnStalledRequest(t *testing.T) { //nolint:paralleltest // 
 			r, srv, _ := newStalledRelease(t, "/manifest.json", tc.mode, 0)
 			u, _, _ := newUpdater(t, r, "1.0.0", &atomic.Bool{})
 			u.opts.HTTP = srv.Client()
+			ctx := newCallerContext(t)
 			start := time.Now()
-			_, err := u.fetch(context.Background(), srv.URL+"/manifest.json", maxManifestBytes, 100*time.Millisecond)
+			_, err := u.fetch(ctx, srv.URL+"/manifest.json", maxManifestBytes, 100*time.Millisecond)
+			requireCallerLive(t, ctx)
 			if !errors.Is(err, context.DeadlineExceeded) || !transientArtifactError(err) {
 				t.Fatalf("fetch error = %v, want a transient deadline error", err)
 			}
@@ -122,8 +149,10 @@ func TestManifestAndSignatureRequestsAreBounded(t *testing.T) { //nolint:paralle
 				r, srv, gets := newStalledRelease(t, path, tc.mode, 0)
 				u, _, _ := newUpdater(t, r, "1.0.0", &atomic.Bool{})
 				u.opts.HTTP, u.opts.ManifestURL = srv.Client(), srv.URL+"/manifest.json"
+				ctx := newCallerContext(t)
 				start := time.Now()
-				err := update(u, "1.1.0", false)
+				err := u.Handle(ctx, &ownsandv1.UpdateAgentCommand{TargetVersion: "1.1.0"})
+				requireCallerLive(t, ctx)
 				if !errors.Is(err, context.DeadlineExceeded) {
 					t.Fatalf("update error = %v, want a deadline error", err)
 				}
@@ -163,7 +192,9 @@ func TestArtifactTimeoutUsesTheSingleRetry(t *testing.T) { //nolint:paralleltest
 			r, srv, gets := newStalledRelease(t, "/agent", tc.mode, tc.firstOnly)
 			u, _, _ := newUpdater(t, r, "1.0.0", &atomic.Bool{})
 			u.opts.HTTP, u.opts.ManifestURL = srv.Client(), srv.URL+"/manifest.json"
-			err := update(u, "1.1.0", false)
+			ctx := newCallerContext(t)
+			err := u.Handle(ctx, &ownsandv1.UpdateAgentCommand{TargetVersion: "1.1.0"})
+			requireCallerLive(t, ctx)
 			if tc.wantErr != (err != nil) || (tc.wantErr && !errors.Is(err, context.DeadlineExceeded)) {
 				t.Fatalf("update error = %v, want error %t", err, tc.wantErr)
 			}

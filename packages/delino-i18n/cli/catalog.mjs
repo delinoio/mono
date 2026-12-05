@@ -15,8 +15,8 @@ import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import yaml from "js-yaml";
 import {
-  DEFINITION_PREFIX,
   LINK_WHITESPACE,
+  definitionPrefixAt,
   readReferenceDefinition,
   scanInlineLinkDestination,
   scanMarkdown,
@@ -138,24 +138,31 @@ function referenceLabel(label) {
     .toUpperCase();
 }
 
-// A definition cannot interrupt a paragraph: a reference-like line in
-// `continuations` (the offsets of paragraph continuation lines) is prose,
-// unless the previous definition ends on the line before it. The result keeps
-// original offsets. `start` is the line start of the definition, including its
-// container markers, and `label` is normalized across the label's lines.
-function scanReferenceDefinitions(text, continuations, comments) {
+// `definitionStarts` holds the offsets of the lines that the block scan found
+// at a definition position: paragraph lines that open a label with at most
+// three spaces after their container markers and list item indentation. A
+// line in a fenced or indented code block, or under a list item's content
+// indentation by four or more columns, is no candidate. A definition cannot
+// interrupt a paragraph: a reference-like line in `continuations` (the
+// offsets of paragraph continuation lines) is prose, unless the previous
+// definition ends on the line before it. The result keeps original offsets.
+// `start` is the line start of the definition, including its container
+// markers, and `label` is normalized across the label's lines.
+function scanReferenceDefinitions(
+  text,
+  continuations,
+  comments,
+  definitionStarts,
+) {
   const definitions = [];
   let covered = 0;
-  for (const prefix of text.matchAll(DEFINITION_PREFIX)) {
-    if (prefix.index < covered) continue;
+  for (const offset of definitionStarts) {
+    if (offset < covered) continue;
     // A comment holds no definitions.
-    if (
-      comments.some(
-        ({ start, end }) => start <= prefix.index && prefix.index < end,
-      )
-    )
+    if (comments.some(({ start, end }) => start <= offset && offset < end))
       continue;
-    const definition = readReferenceDefinition(text, prefix);
+    const prefix = definitionPrefixAt(text, offset);
+    const definition = prefix && readReferenceDefinition(text, prefix);
     if (!definition) continue;
     if (
       continuations.has(prefix.index) &&
@@ -198,8 +205,16 @@ const ANGLE_AUTOLINK = new RegExp(
 // block) is one segment per gap, so it never pairs with the blocks around it.
 // An HTML comment is not Markdown: its text holds no links, definitions or
 // autolinks, whatever it looks like.
-function markdownLinkNodes(text, { continuations, blocks, comments }) {
-  const definitions = scanReferenceDefinitions(text, continuations, comments);
+function markdownLinkNodes(
+  text,
+  { continuations, blocks, comments, definitionStarts },
+) {
+  const definitions = scanReferenceDefinitions(
+    text,
+    continuations,
+    comments,
+    definitionStarts,
+  );
   const nodes = definitions.map(({ destinationStart, destinationEnd }) => ({
     type: "definition",
     start: destinationStart,
@@ -390,12 +405,52 @@ function blockScalarEnd(yamlText, index) {
   return end;
 }
 
+// When a block `link:` key has no value on its own line (only whitespace or a
+// comment follows the colon), YAML reads the value from the next non-blank,
+// non-comment line if that line is indented deeper than the key. Returns the
+// offset where that scalar starts when it is a quoted or plain absolute route
+// candidate, and -1 otherwise. A mapping key (`link:\n  key: v`, `"key": v`), a
+// sequence entry and a block scalar header never start with `/`, `"` or `'`
+// followed by a plain scalar, so they stay a nested structure that the main
+// loop keeps scanning. `cursor` is the offset after the key's colon and
+// whitespace.
+function continuedLinkValueStart(yamlText, keyIndex, cursor) {
+  const lineStart = yamlText.lastIndexOf("\n", keyIndex - 1) + 1;
+  // Only a key that owns its line, after optional sequence markers, takes a
+  // value from the lines below it.
+  if (!/^[ \t]*(?:-[ \t]+)*$/u.test(yamlText.slice(lineStart, keyIndex)))
+    return -1;
+  const keyColumn = keyIndex - lineStart;
+  let position = cursor;
+  if (yamlText[position] === "#") {
+    // A comment starts after whitespace; `link:#c` is a plain scalar.
+    if (!/[ \t]/u.test(yamlText[position - 1] ?? "")) return -1;
+    const lineEnd = yamlText.indexOf("\n", position);
+    if (lineEnd === -1) return -1;
+    position = lineEnd;
+  } else if (yamlText[position] === "\r") position++;
+  if (yamlText[position] !== "\n") return -1;
+  while (position < yamlText.length) {
+    const next = yamlText.indexOf("\n", position + 1);
+    const lineEnd = next === -1 ? yamlText.length : next;
+    const line = yamlText.slice(position + 1, lineEnd).replace(/\r$/u, "");
+    position = lineEnd;
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const indent = line.match(/^ */u)[0].length;
+    if (indent <= keyColumn || !/^["'/]/u.test(trimmed)) return -1;
+    return lineEnd - line.length + indent;
+  }
+  return -1;
+}
+
 // Finds absolute `link` values in the YAML frontmatter slice. It reads block
 // and flow mappings, quoted keys and quoted values, and skips quoted strings,
 // comments and block scalar bodies so that prose containing `link:` is not a
 // field. A quoted value keeps its quotes and a plain value inside a flow
-// collection stops before `,`, `]` or `}`. The offsets are relative to the
-// slice.
+// collection stops before `,`, `]` or `}`. A block value can continue on the
+// next line after the key and an optional comment. The offsets are relative to
+// the slice.
 const FRONTMATTER_LINK_KEY = /(?:"link"|'link'|link)[ \t]*:/uy;
 
 function* frontmatterLinkValues(yamlText) {
@@ -420,6 +475,10 @@ function* frontmatterLinkValues(yamlText) {
     if (key && (quotedKey || /^[ \t\r\n]?$/u.test(afterKey))) {
       let cursor = index + key[0].length;
       cursor += yamlText.slice(cursor).match(/^[ \t]*/u)[0].length;
+      const valueCursor = cursor;
+      const continued =
+        flowDepth === 0 ? continuedLinkValueStart(yamlText, index, cursor) : -1;
+      if (continued !== -1) cursor = continued;
       const quote = yamlText[cursor];
       if (flowDepth === 0 && blockScalarEnd(yamlText, cursor) !== -1) {
         // A block scalar value is not a route; the loop skips its body.
@@ -443,6 +502,17 @@ function* frontmatterLinkValues(yamlText) {
         while (end < yamlText.length && !stop.test(yamlText[end])) end++;
       }
       const destination = yamlText.slice(start, end);
+      if (
+        continued !== -1 &&
+        // A scalar on the next line that is itself a mapping key, such as
+        // `"/a": v` or `/a:`, makes the value a nested mapping, not a route.
+        (quote === '"' || quote === "'"
+          ? /^[ \t]*:(?:[ \t\r\n]|$)/u.test(yamlText.slice(end + 1))
+          : destination.endsWith(":"))
+      ) {
+        index = Math.max(valueCursor, index + key[0].length);
+        continue;
+      }
       if (/^\/(?!\/)/u.test(destination)) yield { start, end, destination };
       index = Math.max(end, index + key[0].length);
       continue;
