@@ -22,18 +22,26 @@ func TestListManageableBillingAccountsOrder(t *testing.T) {
 		a      = "019b76da-a800-7000-8000-000000000001"
 		b      = "019b76da-a800-7001-8000-000000000001"
 		c      = "019b76da-a800-7002-8000-000000000001"
+		// d has the highest ID of the eligible accounts and the earliest
+		// creation time, so the ID order and the creation order conflict for
+		// the pair (b, d) and for the pair (c, d).
+		d = "019b76da-a800-7006-8000-000000000001"
 	)
 	earlier := time.Date(2026, 1, 1, 0, 0, 0, 2_000, time.UTC)
 	later := earlier.Add(time.Microsecond)
+	earliest := earlier.Add(-time.Microsecond)
+	// createMicro is the creation time that the cursor of each account carries.
+	createMicro := map[string]int64{a: later.UnixMicro(), b: earlier.UnixMicro(), c: earlier.UnixMicro(), d: earliest.UnixMicro()}
 	env := testenv.New(t)
 	_, err := env.DB.Pool.Exec(ctx(), `INSERT INTO billing_accounts
 		(billing_account_id, name, create_time, update_time, delete_time) VALUES
 		($1, 'A', $4, $4, NULL),
 		($3, 'C', $5, $5, NULL),
 		($2, 'B', $5, $5, NULL),
+		($6, 'D', $7, $7, NULL),
 		('019b76da-a800-7003-8000-000000000001', 'Viewer', $5, $5, NULL),
 		('019b76da-a800-7004-8000-000000000001', 'Deleted', $5, $5, $4),
-		('019b76da-a800-7005-8000-000000000001', 'Unrelated', $5, $5, NULL)`, a, b, c, later, earlier)
+		('019b76da-a800-7005-8000-000000000001', 'Unrelated', $5, $5, NULL)`, a, b, c, later, earlier, d, earliest)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,10 +51,11 @@ func TestListManageableBillingAccountsOrder(t *testing.T) {
 		($2, $4, 'admin', $5),
 		($2, 'fixture-other', 'owner', $5),
 		($3, $4, 'owner', $5),
+		($6, $4, 'owner', $5),
 		('019b76da-a800-7003-8000-000000000001', $4, 'viewer', $5),
 		('019b76da-a800-7003-8000-000000000001', 'fixture-other', 'owner', $5),
 		('019b76da-a800-7004-8000-000000000001', $4, 'owner', $5),
-		('019b76da-a800-7005-8000-000000000001', 'fixture-other', 'owner', $5)`, a, b, c, userID, later)
+		('019b76da-a800-7005-8000-000000000001', 'fixture-other', 'owner', $5)`, a, b, c, userID, later, d)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,8 +84,9 @@ func TestListManageableBillingAccountsOrder(t *testing.T) {
 		name, initialToken string
 		wantIDs            []string
 	}{
-		{"creation order", "", []string{b, c, a}},
-		{"legacy ID order", legacyToken, []string{b, c}},
+		{"creation order", "", []string{d, b, c, a}},
+		// The creation order of the same accounts would be d, b, c.
+		{"legacy ID order", legacyToken, []string{b, c, d}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			token := tc.initialToken
@@ -112,8 +122,8 @@ func TestListManageableBillingAccountsOrder(t *testing.T) {
 					t.Fatalf("page %d cursor = %+v, want %s bound to the RPC and user", i+1, got, wantID)
 				}
 				if tc.initialToken == "" {
-					if got.Micro == nil || *got.Micro != earlier.UnixMicro() {
-						t.Fatalf("page %d cursor = %s, want timestamp %d", i+1, raw, earlier.UnixMicro())
+					if got.Micro == nil || *got.Micro != createMicro[wantID] {
+						t.Fatalf("page %d cursor = %s, want timestamp %d", i+1, raw, createMicro[wantID])
 					}
 				} else if got.Micro != nil {
 					t.Fatalf("legacy traversal returned a timestamp token: %s", raw)
