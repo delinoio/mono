@@ -1144,6 +1144,54 @@ test("Markdown validates the destination that each reference link resolves to", 
   rejected("[a][b][guide]" + definitions, "[c][d][other]" + definitions);
 });
 
+test("Markdown matches reference labels with CommonMark case folding", () => {
+  const rejected = (source, target) =>
+    assert.throws(
+      () => validateTranslation(source, target, true),
+      /Translation changed protected links\./u,
+      target,
+    );
+  const definition = "\n\n[Straße]: /guide\n";
+  // `STRASSE` resolves to the `Straße` definition in every reference form.
+  for (const use of [
+    "Read [STRASSE].",
+    "Read [guide][STRASSE].",
+    "Read [STRASSE][].",
+    "Read ![STRASSE].",
+  ]) {
+    rejected(use + definition, "Lire strasse." + definition);
+    validateTranslation(
+      use + definition,
+      use.replace("STRASSE", "Straße") + definition,
+      true,
+    );
+  }
+  // The destination still has to match.
+  rejected(
+    "Read [STRASSE].\n\n[Straße]: /guide\n",
+    "Lire [Straße].\n\n[Straße]: /other\n",
+  );
+  // Whitespace runs and the capital sharp s fold to the same identifier.
+  validateTranslation(
+    "Read [ẞ  a\tb].\n\n[ss a b]: /guide\n",
+    "Lire [SS A\nB].\n\n[ss a b]: /guide\n",
+    true,
+  );
+  rejected(
+    "Read [ẞ  a\tb].\n\n[ss a b]: /guide\n",
+    "Lire ẞ a b.\n\n[ss a b]: /guide\n",
+  );
+  // The first of several equivalent definitions wins.
+  const twice = "\n\n[Straße]: /first\n[STRASSE]: /second\n";
+  validateTranslation("[strasse]" + twice, "[Straße]" + twice, true);
+  rejected(
+    "[strasse]" + twice,
+    "[strasse]" + twice.replace("/first", "/second"),
+  );
+  // Labels that differ after folding stay different.
+  rejected("[guide]\n\n[guide]: /guide\n", "[guide]\n\n[guidf]: /guide\n");
+});
+
 test("generation and offline check preserve bare URLs in messages, Markdown and frontmatter", async (t) => {
   const { root } = await project(t);
   const url = "https://example.test/guide?q=1#start";
@@ -1353,6 +1401,45 @@ test("generation and offline check apply the same protected link rules", async (
     assert.equal(failed.status, 1, output);
     assert.match(failed.stderr, /Translation changed protected links/u, output);
   }
+});
+
+test("generation and offline check match reference labels with CommonMark case folding", async (t) => {
+  const { root } = await project(t);
+  const sourcePage = join(root, "docs/en/guide.md");
+  const targetPage = join(root, "docs/ko/guide.md");
+  const cli = fileURLToPath(new URL("./cli.mjs", import.meta.url));
+  const check = () =>
+    spawnSync(process.execPath, [cli, "check"], {
+      cwd: root,
+      encoding: "utf8",
+    });
+  const page = (use) =>
+    ["# Guide", "", use, "", "[Straße]: /guide", ""].join("\n");
+  const source = page("Read [STRASSE].");
+  // The same link under another spelling is accepted; dropping it is not.
+  const translated = page("안내 [Straße] 읽기.");
+  const invalid = page("안내 STRASSE 읽기.");
+  await mkdir(join(root, "docs/en"), { recursive: true });
+  await writeFile(sourcePage, source);
+  const translate = (output) => async (_locale, input) =>
+    "docs/guide.md" in input || !("messages/greeting" in input)
+      ? { "docs/guide.md": output }
+      : { "messages/greeting": "Translated {name}" };
+  await assert.rejects(
+    generate(await loadProject(root), translate(invalid)),
+    /Translation changed protected links\./u,
+  );
+  await assert.rejects(stat(targetPage), { code: "ENOENT" });
+  assert.equal(
+    await generate(await loadProject(root), translate(translated)),
+    1,
+  );
+  const current = check();
+  assert.equal(current.status, 0, current.stderr);
+  await writeFile(targetPage, invalid.replace("/guide", "/ko/guide"));
+  const failed = check();
+  assert.equal(failed.status, 1);
+  assert.match(failed.stderr, /Translation changed protected links/u);
 });
 
 test("offline check preserves the sequence of Markdown heading levels", async (t) => {
