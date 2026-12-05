@@ -66,6 +66,17 @@ type Handler interface {
 	HandleMalformed(err error)
 }
 
+// RequestAdmitter is an optional extension of Handler. AdmitRequest runs on
+// the reader goroutine, in message order, after the connection accepts an
+// incoming request and before the goroutine of HandleRequest starts. The
+// context it returns is the one HandleRequest receives, so a handler can bind
+// the request to the state that was current when the agent sent it. Every
+// response that the agent wrote earlier is already handled at that point, and
+// no later response is. AdmitRequest must not block for long.
+type RequestAdmitter interface {
+	AdmitRequest(ctx context.Context, method string) context.Context
+}
+
 type message struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id,omitempty"`
@@ -427,7 +438,11 @@ func (c *Conn) dispatch(line []byte, sequence Sequence) {
 	}
 	switch {
 	case m.Method != "" && hasID:
-		c.requests.Go(func() { c.serve(m.message) })
+		ctx := c.ctx
+		if admitter, ok := c.handler.(RequestAdmitter); ok {
+			ctx = admitter.AdmitRequest(ctx, m.Method)
+		}
+		c.requests.Go(func() { c.serve(ctx, m.message) })
 	case m.Method != "":
 		c.handler.HandleNotification(m.Method, m.Params, sequence)
 	case hasID:
@@ -527,8 +542,8 @@ func (m incomingMessage) outcome(id string) (response, error) {
 	return response{err: &RPCError{Code: *fields.Code, Message: *fields.Message, Data: fields.Data}}, nil
 }
 
-func (c *Conn) serve(m message) {
-	result, err := c.handler.HandleRequest(c.ctx, m.Method, m.Params)
+func (c *Conn) serve(ctx context.Context, m message) {
+	result, err := c.handler.HandleRequest(ctx, m.Method, m.Params)
 	reply := outgoingReply{message: message{JSONRPC: "2.0", ID: m.ID}}
 	if err != nil {
 		var rpcErr *RPCError

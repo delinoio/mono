@@ -29,6 +29,8 @@ func (h *countingHandler) SessionUpdate(json.RawMessage, acp.Sequence) {
 	h.mu.Unlock()
 }
 
+func (h *countingHandler) AdmitPermissionRequest(ctx context.Context) context.Context { return ctx }
+
 func (h *countingHandler) RequestPermission(context.Context, acp.RequestPermissionRequest) (acp.PermissionOutcome, error) {
 	return acp.PermissionOutcome{Outcome: acp.OutcomeCancelled}, nil
 }

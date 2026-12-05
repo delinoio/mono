@@ -2170,6 +2170,100 @@ exit 7
 	}
 }
 
+// heldPermissionStart holds a permission callback before the bridge sees it,
+// so the callback can run after the turn of its request ended.
+type heldPermissionStart struct {
+	agent.Handler
+	gate <-chan struct{}
+	done chan<- acp.PermissionOutcome
+}
+
+func (h heldPermissionStart) RequestPermission(ctx context.Context, request acp.RequestPermissionRequest) (acp.PermissionOutcome, error) {
+	<-h.gate
+	outcome, err := h.Handler.RequestPermission(ctx, request)
+	h.done <- outcome
+	return outcome, err
+}
+
+// TestBridgeSettlesPermissionRequestOfEndedTurnWithoutEvents covers an
+// accepted permission request whose handler runs after adapter EOF ended the
+// turn. The request must resolve as cancelled and publish no permission or
+// waiting event after turn_ended.
+func TestBridgeSettlesPermissionRequestOfEndedTurnWithoutEvents(t *testing.T) {
+	t.Parallel()
+
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("adapter fixture needs sh")
+	}
+	const adapter = `
+IFS= read -r line || exit 1
+echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+IFS= read -r line || exit 1
+echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"fixture"}}'
+IFS= read -r line || exit 1
+echo '{"jsonrpc":"2.0","id":"ask","method":"session/request_permission","params":{"toolCall":{"toolCallId":"fixture"},"options":[{"optionId":"once","name":"Allow once","kind":"allow_once"}]}}'
+exit 7
+`
+	modes := map[string]harnessOption{
+		"ask": askMode,
+		"auto-approve": func(_ *harness, start *sandcrewv1.BridgeStartConfig) {
+			start.PermissionMode = sandcrewv1.PermissionMode_PERMISSION_MODE_AUTO_APPROVE
+		},
+	}
+	for name, mode := range modes {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newHarness(t, mode)
+			gate := make(chan struct{})
+			release := sync.OnceFunc(func() { close(gate) })
+			defer release()
+			done := make(chan acp.PermissionOutcome, 1)
+			h.cfg.StartAgent = func(ctx context.Context, launch Launch) (agent.Agent, error) {
+				launch.Name = sh
+				launch.Args = []string{"-c", adapter, "adapter"}
+				launch.Handler = heldPermissionStart{Handler: launch.Handler, gate: gate, done: done}
+				return startProcessAgent(ctx, launch)
+			}
+			h.run()
+			idle := h.waitIdle()
+			h.write(prompt("exit"))
+			turnEnded := h.waitKind(idle, "turn_ended")
+			select {
+			case code := <-h.done:
+				h.done <- code
+				t.Fatal("the bridge exited while the accepted permission callback was held")
+			case <-time.After(50 * time.Millisecond):
+			}
+			release()
+			select {
+			case outcome := <-done:
+				if want := (acp.PermissionOutcome{Outcome: acp.OutcomeCancelled}); outcome != want {
+					t.Fatalf("permission callback outcome = %+v, want %+v", outcome, want)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the held permission callback did not settle")
+			}
+			if code := h.wait(); code != ExitAgentExited {
+				t.Fatalf("bridge exit code %d", code)
+			}
+			events := h.events()
+			if got := events[len(events)-1].GetAgentExited(); got == nil || got.GetExitCode() != 7 {
+				t.Fatalf("expected a final agent_exited with exit code 7: %v", kinds(events))
+			}
+			for i, event := range events[turnEnded:] {
+				if event.GetPermissionRequest() != nil || event.GetPermissionResponse() != nil ||
+					event.GetSessionState().GetState() == sandcrewv1.AgentActivity_AGENT_ACTIVITY_WAITING_FOR_PERMISSION {
+					t.Fatalf("permission activity at %d after turn_ended: %v", turnEnded+i, kinds(events))
+				}
+			}
+			h.checkLog()
+			t.Logf("event order: %v", kinds(events[idle:]))
+		})
+	}
+}
+
 func TestStartFailures(t *testing.T) {
 	cases := []struct {
 		name   string
