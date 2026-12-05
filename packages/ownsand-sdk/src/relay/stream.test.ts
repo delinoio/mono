@@ -721,3 +721,144 @@ describe("watchedRelayStream idle cutoff after the hold is released", () => {
     expect(await resumed).toBeInstanceOf(StreamIdleError);
   });
 });
+
+describe("watchedRelayStream activity at the idle cutoff", () => {
+  /**
+   * A context whose monotonic time runs ahead of the virtual timers by
+   * `skew.ms`. Timers fire only when the virtual clock advances, so a skewed
+   * moment models bytes that arrive after the cutoff but before the overdue
+   * watcher callback runs.
+   */
+  function skewed() {
+    const { clock, ctx } = setup();
+    const skew = { ms: 0 };
+    const skewedCtx: OperationContext = {
+      ...ctx,
+      clock: {
+        now: () => clock.now() + skew.ms,
+        wallNow: () => clock.wallNow() + skew.ms,
+        sleep: (ms, signal) => clock.sleep(ms, signal),
+      },
+    };
+    return { clock, ctx: skewedCtx, skew };
+  }
+
+  /** Yields one item, then stays silent until the call aborts. */
+  function silentAfterFirst() {
+    const seen: { signal?: AbortSignal; activityId?: string } = {};
+    const open = (options: CallOptions) => {
+      seen.signal = options.signal;
+      seen.activityId = new Headers(options.headers).get(ACTIVITY_HEADER) ?? "";
+      return (async function* () {
+        yield 0;
+        await new Promise<never>((_, reject) => {
+          // The call can already be aborted when the consumer resumes.
+          if (options.signal?.aborted) {
+            reject(options.signal.reason);
+            return;
+          }
+          options.signal?.addEventListener("abort", () =>
+            reject(options.signal?.reason),
+          );
+        });
+      })();
+    };
+    return { seen, open };
+  }
+
+  /** Starts the stream waiting for the next frame after the first item. */
+  async function waiting(
+    ctx: OperationContext,
+    clock: VirtualClock,
+    hold?: ConsumerHold,
+  ) {
+    const { seen, open } = silentAfterFirst();
+    const stream = watchedRelayStream(
+      ctx,
+      "g",
+      undefined,
+      open,
+      undefined,
+      hold,
+    );
+    expect((await stream.next()).value).toBe(0);
+    const resumed = stream.next().catch((error) => error);
+    await clock.settle();
+    return { seen, stream, resumed };
+  }
+
+  test.each([{ late: 0 }, { late: 1 }, { late: 5_000 }])(
+    "bytes $late ms past the cutoff end the attempt instead of extending it",
+    async ({ late }) => {
+      const { clock, ctx, skew } = skewed();
+      const { seen, resumed } = await waiting(ctx, clock);
+      skew.ms = Timing.streamIdleMs + late;
+      ctx.activity.notify(seen.activityId!);
+      // The attempt ends at the notification, before any timer callback runs.
+      expect(seen.signal?.aborted).toBe(true);
+      expect(seen.signal?.reason).toBeInstanceOf(StreamIdleError);
+      expect(await resumed).toBeInstanceOf(StreamIdleError);
+    },
+  );
+
+  test("bytes one millisecond before the cutoff still extend the stream", async () => {
+    const { clock, ctx, skew } = skewed();
+    const { seen, resumed } = await waiting(ctx, clock);
+    skew.ms = Timing.streamIdleMs - 1;
+    ctx.activity.notify(seen.activityId!);
+    expect(seen.signal?.aborted).toBe(false);
+    // The new cutoff is one idle period after the extending byte.
+    skew.ms += Timing.streamIdleMs - 1;
+    ctx.activity.notify(seen.activityId!);
+    expect(seen.signal?.aborted).toBe(false);
+    skew.ms += Timing.streamIdleMs;
+    ctx.activity.notify(seen.activityId!);
+    expect(seen.signal?.aborted).toBe(true);
+    expect(await resumed).toBeInstanceOf(StreamIdleError);
+  });
+
+  test("bytes while the consumer holds an event never end the attempt", async () => {
+    const { clock, ctx, skew } = skewed();
+    const { seen, open } = silentAfterFirst();
+    const stream = watchedRelayStream(ctx, "g", undefined, open);
+    expect((await stream.next()).value).toBe(0);
+    skew.ms = 10 * Timing.streamIdleMs;
+    ctx.activity.notify(seen.activityId!);
+    expect(seen.signal?.aborted).toBe(false);
+    // Resuming restarts the idle clock; the late bytes did not end the call.
+    const resumed = stream.next().catch((error) => error);
+    await clock.settle();
+    skew.ms += Timing.streamIdleMs - 1;
+    ctx.activity.notify(seen.activityId!);
+    expect(seen.signal?.aborted).toBe(false);
+    skew.ms += Timing.streamIdleMs;
+    ctx.activity.notify(seen.activityId!);
+    expect(seen.signal?.aborted).toBe(true);
+    expect(await resumed).toBeInstanceOf(StreamIdleError);
+  });
+
+  test("bytes past the cutoff after the hold is released end the attempt", async () => {
+    const { clock, ctx, skew } = skewed();
+    const { seen, open } = silentAfterFirst();
+    const hold = new ConsumerHold();
+    const stream = watchedRelayStream(
+      ctx,
+      "g",
+      undefined,
+      open,
+      undefined,
+      hold,
+    );
+    expect((await stream.next()).value).toBe(0);
+    hold.release();
+    skew.ms = Timing.streamIdleMs;
+    ctx.activity.notify(seen.activityId!);
+    expect(seen.signal?.aborted).toBe(true);
+    expect(seen.signal?.reason).toBeInstanceOf(StreamIdleError);
+    // The consumer left the iteration, so resuming reports the idle end.
+    expect(await stream.next().catch((error) => error)).toBeInstanceOf(
+      StreamIdleError,
+    );
+    await clock.settle();
+  });
+});

@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -66,12 +68,35 @@ func raceMembershipChange(t *testing.T, env *testenv.Env, accountID string, chan
 // observation, the holder commit and the wait for the RPC result.
 const lockRPCTimeout = 3 * lockObservationTimeout
 
+// fixtureStopTimeout bounds how long stop waits for the call to return after
+// it cancels the RPC context.
+const fixtureStopTimeout = 5 * time.Second
+
+// fixtureReporter is the part of *testing.T that stop uses to report a call
+// that ignores cancellation. A test double lets a test observe that failure
+// without failing itself.
+type fixtureReporter interface {
+	Helper()
+	Errorf(format string, args ...any)
+}
+
 // startFixtureRPC runs call in a goroutine with a context that the fixture
 // owns: it ends after timeout, when stop runs or when the test finishes.
 // stop cancels the context and waits for call to return, so a stalled RPC
 // releases its HTTP handler and connection instead of leaking past the test.
+// The wait is bounded by fixtureStopTimeout: a call that ignores the
+// cancellation fails the test with a fixture diagnostic instead of hanging
+// the package until the test binary times out.
 // It returns the channel that receives the result of call.
 func startFixtureRPC(t *testing.T, timeout time.Duration, call func(ctx context.Context) error) (done <-chan error, stop func()) {
+	t.Helper()
+	return startFixtureRPCWithStopTimeout(t, t, timeout, fixtureStopTimeout, call)
+}
+
+// startFixtureRPCWithStopTimeout is startFixtureRPC with a configurable stop
+// timeout and reporter. stop reports through report, and may run more than
+// once: a later call waits again for the call to return.
+func startFixtureRPCWithStopTimeout(t *testing.T, report fixtureReporter, timeout, stopTimeout time.Duration, call func(ctx context.Context) error) (done <-chan error, stop func()) {
 	t.Helper()
 	rpcCtx, cancel := context.WithTimeout(t.Context(), timeout)
 	result := make(chan error, 1)
@@ -81,8 +106,15 @@ func startFixtureRPC(t *testing.T, timeout time.Duration, call func(ctx context.
 		result <- call(rpcCtx)
 	}()
 	return result, func() {
+		report.Helper()
 		cancel()
-		<-finished
+		timer := time.NewTimer(stopTimeout)
+		defer timer.Stop()
+		select {
+		case <-finished:
+		case <-timer.C:
+			report.Errorf("fixture RPC: the call did not return within %s after stop canceled its context; the call must pass its context to the RPC", stopTimeout)
+		}
 	}
 }
 
@@ -333,19 +365,110 @@ func TestStartFixtureRPCCancelsStalledHandler(t *testing.T) {
 func TestStartFixtureRPCStopCancelsStalledCall(t *testing.T) {
 	t.Parallel()
 	started := make(chan struct{})
+	// escape releases the call if cancellation regresses, so that the failure
+	// below ends the test instead of leaking a blocked goroutine.
+	escape := make(chan struct{})
+	t.Cleanup(func() { close(escape) })
 	var canceled atomic.Bool
 	done, stop := startFixtureRPC(t, time.Hour, func(ctx context.Context) error {
 		close(started)
-		<-ctx.Done()
-		canceled.Store(true)
-		return ctx.Err()
+		select {
+		case <-ctx.Done():
+			canceled.Store(true)
+			return ctx.Err()
+		case <-escape:
+			return nil
+		}
 	})
 	<-started
 	stop()
 	if !canceled.Load() {
 		t.Fatal("stop returned before the call observed the cancellation")
 	}
-	if err := <-done; !errors.Is(err, context.Canceled) {
-		t.Fatalf("the call returned %v, want context.Canceled", err)
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("the call returned %v, want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the call did not report a result after stop")
+	}
+}
+
+// recordingReporter is a fixtureReporter that records failures instead of
+// failing the test.
+type recordingReporter struct {
+	mu       sync.Mutex
+	failures []string
+}
+
+func (r *recordingReporter) Helper() {}
+
+func (r *recordingReporter) Errorf(format string, args ...any) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.failures = append(r.failures, fmt.Sprintf(format, args...))
+}
+
+func (r *recordingReporter) recorded() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.failures...)
+}
+
+// TestStartFixtureRPCStopBoundsCallThatIgnoresCancellation covers a call that
+// suppresses the cancellation of its context: stop must report a fixture
+// failure within its bound instead of waiting forever, and the call must
+// still be releasable so that cleanup completes.
+func TestStartFixtureRPCStopBoundsCallThatIgnoresCancellation(t *testing.T) {
+	t.Parallel()
+	const stopTimeout = 50 * time.Millisecond
+	started := make(chan struct{})
+	// escape releases the suppressed call once the bounded failure is seen.
+	escape := make(chan struct{})
+	var released sync.Once
+	release := func() { released.Do(func() { close(escape) }) }
+	t.Cleanup(release)
+	report := &recordingReporter{}
+	done, stop := startFixtureRPCWithStopTimeout(t, report, time.Hour, stopTimeout, func(context.Context) error {
+		close(started)
+		// The context is ignored on purpose: this call suppresses the cancel.
+		<-escape
+		return errors.New("released through the escape channel")
+	})
+	<-started
+
+	stopReturned := make(chan struct{})
+	begin := time.Now()
+	go func() {
+		defer close(stopReturned)
+		stop()
+	}()
+	select {
+	case <-stopReturned:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stop did not return although its wait is bounded")
+	}
+	if elapsed := time.Since(begin); elapsed < stopTimeout {
+		t.Fatalf("stop returned after %s, before its %s bound", elapsed, stopTimeout)
+	}
+	failures := report.recorded()
+	if len(failures) != 1 || !strings.Contains(failures[0], "fixture RPC: the call did not return within") {
+		t.Fatalf("stop reported %q, want one fixture diagnostic", failures)
+	}
+
+	// Cleanup: release the call; stop must now return without a new failure.
+	release()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("the released call returned no error")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the released call did not finish")
+	}
+	stop()
+	if got := report.recorded(); len(got) != 1 {
+		t.Fatalf("stop reported %q after the call was released, want no new failure", got)
 	}
 }
