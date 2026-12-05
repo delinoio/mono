@@ -1,0 +1,212 @@
+# delino-accounts
+
+## 0.1.0
+
+### Minor Changes
+
+- 9bed02d: Add the billing account management pages: sign in with Logto, create, rename and delete billing accounts, manage members and email invitations, accept an invitation, start the $10/month subscription with the Paddle checkout, cancel or resume it, see the balance, credit grants, ledger and monthly usage, top up credit, set automatic top-up and the low-balance alert, see linked organizations and open invoices.
+- 7e05aea: Show the apps in Korean, Japanese, Simplified Chinese, Spanish, French, German and Brazilian Portuguese in addition to English. Delino Site and Delino Docs serve each language under `/<lang>/` and keep English at the existing routes. Delino Accounts, the OwnSand console and the SandRun console select the stored language or the best match for the browser languages, and show a language menu on every page.
+
+### Patch Changes
+
+- 9eb7652: Let users accept a replacement invitation link that opens while the acceptance of an earlier link is still pending. The new link now gets a usable "Accept invitation" button that sends only the new token once.
+- ab154ce: Keep the loaded rows of the invoices, usage summary and ledger lists and show an error notice when a request for a later page fails. "Try again" requests the failed page again and appends its rows once, and an ended session offers "Sign in with Delino" instead.
+- 0301c74: The "Show more usage", "Show older entries" and "Show older invoices" buttons no longer cancel a refresh of the list that is in flight or read on with the continuation token of the cached last page. The button stays disabled while the list refreshes, and after a failed refresh it stays disabled until "Try again" succeeds.
+- a2d4263: Opening `/callback` without a sign-in redirect in progress (a typed address, a bookmark or a reload after the sign-in finished) now leaves the route for `billing`, or for the pending invitation page, and replaces the history entry. Before, the page stayed on an empty `/callback`.
+- 868fdb4: Keep the manual top-up dialog closed when payment access returns.
+- 939c8c1: Close the create billing account dialog and open the new account as soon as the create request succeeds, instead of waiting for the refresh of the billing account list. The list refreshes in the background, and a failed create still keeps the dialog and the entered name.
+- e2da0d3: Close the Leave billing account confirmation when a role refresh shows that the caller is the owner. If the caller later becomes an admin or viewer, they can open a new confirmation.
+- 3011e49: Start each invoice button’s accessible name with its visible label and include the transaction ID so users can distinguish invoices that share a date and amount.
+- 60ba220: A subscription start whose response arrives after the user left that billing account no longer opens the Paddle checkout. The page still reads its own account data again, and the checkout adapter returns without installing the Paddle event callback or opening the overlay when the request is stale, including while Paddle.js loads. A response for the account the user still views opens its checkout once.
+- ed9d4f5: Opening a billing account invitation link now deletes any invitation token that an earlier link left in `sessionStorage`, both on the first load and while the page is shown. Before, a later load without a fragment could accept the earlier invitation. A sign-in return and an address without a token keep the stored token.
+- ab154ce: Stop showing "Loading more" for the billing accounts, members, invitations and linked organizations lists after a refresh of a partly loaded list failed. The list keeps its rows and the "Try again" notice, sends no further page request until the retry, and shows "Loading more" again while a page loads after a successful retry.
+- 2529262: Keep the selected billing page when a blocked invoice pop-up receives its link after the user leaves Invoices.
+- 93ba45f: Keep separate legacy usage rows with the same displayed meter across pages and refreshes.
+- 8b72450: Keep a replacement billing invitation link through its sign-in redirect when the acceptance of an earlier link settles meanwhile. The late result of the earlier request no longer deletes the stored token of the new link, so the sign-in return opens the invitation page and the next acceptance sends the new token.
+- d5e0c19: Keep one retry in progress when a later page of billing accounts, members, invitations, or linked organizations fails to load. The loaded rows stay visible, and the retry continues from the failed page.
+- 99dd5cb: Share session recovery across sign-in controls. Show a retry when shared sign-out fails to start.
+- eb10246: Refresh monthly cap usage in open billing settings when a new UTC month starts.
+- 58a5ad8: Show the automatic top-up total as monthly cap usage in billing settings. Clarify in the UI and API documentation that automatic top-ups in progress count toward the monthly cap.
+- e1cf6be: Keep Billing, the language menu, and Sign out within the screen on narrow layouts.
+- 1ec97e8: Open the subscription checkout without waiting for credit reads to refresh, and open it in the language that is selected when the overlay opens. A slow balance read no longer holds Start subscription and Continue checkout pending, and a language switch while the request or Paddle.js load is pending now reaches the checkout.
+- 24f90dc: Reject empty credentials in Accounts API and Logto origins. Reject backslashes in the Logto endpoint scheme separator.
+- e94c348: Preserve the current page when a billing account deletion or leave completes in the background.
+- 1c57683: Keep billing list refreshes active during automatic pagination. Load the next page after the refresh succeeds.
+- b23ff79: Show the current billing account name after a successful refresh, including when another member renames the account while you save.
+- 429878d: Show the new pending invitation when an invite is sent while the invitation list is still loading.
+- 8ec1122: Offer a new sign-in when the sign-in callback fails.
+- bcbace0: Show a retryable error when a billing account reply omits the account details. If the page has loaded, keep its selected tab and open dialog during the failed refresh.
+- b9ab0aa: The billing sign-in view now shows an alert when sign-in fails before the redirect starts, for example when the Logto tenant is unreachable. Before, "Sign in with Delino" showed nothing. The button stays usable and the next attempt clears the alert. A build without a Logto registration still shows that sign-in is not configured.
+- e146e34: The invitation form now shows the server message `too many invitations; try again later` when `CreateInvitation` fails with `resource_exhausted` because the inviter or the address reached its 24-hour invitation limit. The dialog stays open with the entered address. Other `resource_exhausted` errors still show "Too many requests. Wait a moment and try again."
+- b9ab0aa: The invitation page now shows an alert when sign-in fails before the redirect starts, for example when the Logto tenant is unreachable. Before, "Sign in to accept" and the sign-in button of an ended session showed nothing. The buttons stay usable, the pending invitation is kept for the retry, and the next attempt clears the alert.
+- ab154ce: Offer "Sign in with Delino" instead of "Try again" when a later page of the billing accounts, members, invitations or linked organizations list fails because the session ended. The loaded rows stay, and any other page failure still offers "Try again" for the failed page.
+- 7742a96: Keep the Accounts home usable when the browser blocks local storage. Explain why sign-in is unavailable on billing and invitation routes.
+- 9241b0a: Show localized Unknown labels for unrecognized billing enum values.
+- 1c7b0e2: Show a sign-in failure with a way to sign in again on the callback route when the stored Logto sign-in session is malformed or has an invalid shape, and delete the pending invitation token, instead of rendering nothing.
+- 135fe41: Refresh the Usage month picker within one minute of a forward clock correction across a UTC month boundary while the tab is visible.
+- 8995768: Make the billing Usage table focusable with Tab so keyboard users can scroll to the Cost column.
+- de48f39: Keep billing member names and roles visible while Delino Accounts identifies the signed-in user. Role changes, removal, ownership transfer and Leave become available according to the user's role once Accounts knows their ID.
+- 42c637b: A complete list (billing accounts, members, invitations and linked organizations) whose later page failed now waits for "Try again" when the tab regains focus. Before, the focus refetch cleared the failure and requested the failed page again without the user's retry. A list without a failed later page still refetches on focus.
+- 1130e5d: The billing account name check now removes the same leading and trailing white space as the API server (the set of Go's `strings.TrimSpace`). Before, it used `String.prototype.trim`, which keeps U+0085 and removes U+FEFF. A name with a leading U+0085 is now trimmed and accepted like the server does, and a leading or trailing U+FEFF is kept and counted in the 100-character limit.
+- 1130e5d: The billing settings now reject an amount above $9,223,372,036,854.77 (the largest whole-cent value of the signed 64-bit API field) with the inline message `Enter at most $9,223,372,036,854.77.` before they send a request. This covers the alert threshold and the automatic top-up threshold, amount and monthly cap, also when automatic top-up is off. Before, such a value reached the server and showed a generic error. The $10,000 maximum of a top-up amount still applies.
+- 98d2751: Delete a pending billing account invitation token from `sessionStorage` when the app loads outside the invitation flow (an abandoned sign-in redirect or the reload after sign-out) and when the sign-in callback fails, so a later sign-in no longer lands on an old invitation.
+- 5ad9e12: Fix the confirmation and form dialogs of the web app. A confirmation dialog disables its confirm button while the action runs, so a double click runs a destructive action once. A form dialog that closes during a submission and opens again starts with an enabled submit button and without the failure of the earlier submission. A failure that arrives after the dialog closed or opened again no longer shows.
+- 09db6d8: A failed background refetch (a window-focus refetch, a poll, or the refetch after a change) no longer replaces the billing account page or one of its sections with an error. The loaded data, the selected tab, the open dialogs and the typed input stay, and a retryable error notice shows above them. A refetch of the account that fails with `NotFound` or `PermissionDenied` still replaces the page.
+- eb11472: Refresh a pending subscription on the billing Overview without a reload. While the subscription is `PENDING` and the tab is in the foreground, the page reads it every 2 seconds. When it leaves `PENDING`, the page reads the balance and the credit grants again, so the Top up action and the new credit appear as soon as Paddle confirms the payment.
+- 664fe80: Read every page of the billing account, member, invitation and linked organization lists, so that an item after the first 200 shows and works. A failed later page keeps the loaded rows and offers a retry that resumes at the failed page.
+- 11e39e5: A billing request that fails with `Unauthenticated`, for example after the Logto access token could not be refreshed, now shows a "Sign in with Delino" button in place of "Try again". Before, the user could only retry a request that could not succeed. On the invitation page, the button also saves the invitation token again so that the sign-in redirect returns to it.
+- 2c4ea8a: Select the Overview tab of a billing account page when a role change hides the selected tab.
+- a9a8f19: Distinguish billing members who share a name and keep member role controls usable while a change is pending. Refresh stale invitation lists, show send confirmation promptly, and use the current language for billing success notices and Settings validation.
+- dcc3c85: Show a valid USD amount example in French, German, Spanish, and Brazilian Portuguese billing forms.
+- 14bb2d4: Preserve replacement billing invitation links, show recovery when a successful response omits the account ID, and refresh billing accounts after acceptance.
+- da4d36f: Prevent overlapping sign-in attempts from billing session and callback recovery.
+- c69c9fc: The global link rules (`a`, `a:hover`, `a:focus-visible`) now skip anchors that render a `delino-ui` Button (`a:where(:not(.dui-button))`, which keeps the specificity of the plain rules, so one-class link rules such as `.list-link` and `.button-link` still win). Before, the "Open billing" toast action in the OwnSand console took the link color on the accent background, so its text was unreadable (the same color in light mode). It now shows white text on the accent background in light and dark mode, and other links keep the link color and the hover underline. The `delino-accounts` stylesheet has the same fix, but it has no Button rendered as a link at this commit, so its effect there is covered by a stylesheet test only.
+- abc65e1: Cap the Select popup at the viewport width minus 16px, even when the trigger is wider.
+- 8997df6: Explain the limits for automatic top-up when it is on and how blank fields are saved when it is off.
+- 199a696: Clear old sign-in session data after a successful Logto return so revisiting the callback takes users to the intended page.
+- 2e54d82: Clear a settled subscription checkout error when the view loses payment access or changes billing account. The error does not return when access returns, and a new checkout can still show its own failure.
+- 681f6f3: Close open subscription cancellation, member removal, and ownership transfer confirmations when a refresh shows the action is no longer available.
+- 90c6f79: Update the pristine low-balance alert field after a successful confirming read, even when it returns the previous threshold in the same clock tick.
+- 40c06a9: Keep loading billing list pages when a fast response arrives before the app renders the loading state.
+- 157d5c4: Reject an enabled automatic top-up amount above $10,000 in the settings form with "Enter at most $10,000.00." before it sends a request, like the API server does. A disabled setting still keeps any whole-cent amount.
+- 88c4c06: Stop an invoice link from navigating the billing page when the user closes the blank invoice tab before the link arrives. The link is now discarded in that case, while a blocked pop-up still opens the invoice in the billing tab and an open tab still receives it.
+- ed7af49: Keep the unsaved inputs of the automatic top-up settings form when a refresh changes only the read-only counters (charged this month and failed top-ups in a row). The counters still update, and a change to a saved value or a save still resets the form to the server values.
+- e93a6f1: Open the billing account list before refreshing the cached queries when a viewer or admin leaves a billing account, so the page no longer flashes the not-found notice and the left account is not listed.
+- 34ae599: Show the saved values in the automatic top-up settings form after a successful save, so that an equivalent entry such as `50` becomes `50.00`. A rejected save keeps the draft and shows the error.
+- 3e754fa: Keep the upper limit of the usage month picker current while the billing page stays open. When the UTC month changes, or the tab becomes visible again after a rollover whose timers were delayed, "Next month" becomes available without a reload and the selected month stays. Selecting the new current month requests that month and disables "Next month" again.
+- bc62556: Wrap long billing account names in the billing account list and the account heading instead of overflowing the page, keep the role badge visible and scroll the account section tabs on narrow screens instead of the whole page.
+- cffa867: Keep the usage, ledger and invoices "show more" buttons disabled while a refresh of the list is paused offline, so the next page uses the token that the refresh returns.
+- 876c5ee: Close the subscription cancellation confirmation when a refresh shows that cancellation is already scheduled or complete.
+- ace34f3: Stop offering a manual top-up retry once 24 hours of monotonic time have passed since the first submission, even if the browser wall clock moved backward.
+- ca8f6d6: Clarify that each subscription payment adds up to $10.00 in credit based on the amount paid after discounts and before tax.
+- 8532015: Focus the enabled autofocus field when a disabled field comes before it in a dialog. An autofocus field also receives focus when a form reveals it inside an open dialog.
+- 0c49df1: Focus the first eligible `autoFocus` field when an AlertDialog, Drawer or Popover opens. An inert marked field no longer hides a later eligible field, and a close button that comes first no longer takes focus from a marked field in a Popover.
+- 0b41d4e: Show the subscription price in the create-account dialog formatted for the selected language, from the same default price as the billing overview.
+- 8fb917f: Show a notice instead of navigating to an invalid route when a create billing account response has no account ID.
+- cc6b3ac: Keep loaded billing rows and the continuation notice when the connection returns or the user reopens the cached list. Retry resumes at the failed page.
+- 5e7f4a2: Keep billing list refresh retries active until the request settles, even if the user presses Try again repeatedly.
+- bc0cd40: Keep Overview selected when invoice access returns on an open billing account. Users can select Invoices again when it becomes available.
+- d749491: Stop pending subscription checkout when the billing view loses payment access.
+- 1cba492: Keep the latest language choice when a catalog is still loading.
+- 3823fe8: Keep billing invitation acceptance pending when the same link reopens. Open the joined billing account when the original request succeeds.
+- 0a40407: A top-up, invitation or billing account creation request that succeeds after its dialog was closed no longer closes or resets the dialog that the user opened again, clears the new draft, opens the new billing account or shows its success toast. The billing data still refreshes, and a success in the current dialog behaves as before.
+- ca5213a: Keep the route the user selected when a sign-in exchange finishes after they left the callback page.
+- e00e3db: Announce when an async button is still pending in the selected app language.
+- 4e60650: Show billing action failure toasts in the current language when a request fails after a language switch.
+- 347b8dc: Offer the sign-in button when opening an invoice, resuming the subscription, changing a member role or revoking an invitation fails because the session ended.
+- cd0f355: Preserve newer automatic top-up edits when a settings refresh confirms a save before its response arrives.
+- 46e90fc: Keep edits made during an automatic top-up save and its confirming refresh so they remain available for the next save.
+- 3dbb778: Keep newer billing account name edits when a save finishes.
+- 68f6ab6: Keep the selected page when billing account creation succeeds after the user leaves the billing page. The new account appears on the next billing list visit.
+- 808254d: Preserve repeated leading slashes when clearing invitation fragments and SandRun GitHub setup queries.
+- ba83763: Preserve new low-balance alert edits while a previous save and its refresh finish.
+- 4ba33d5: Keep unresolved manual top-ups available after closing the dialog. Retry with the original amount and payment key, or explicitly start a separate payment.
+- c0e133b: Restore focus to the button that opened an alert dialog or drawer containing an autofocus field. Autofocus also works for fields beside a closed dialog.
+- f74c6ff: Keep the latest billing invitation when another invitation link opens in the same tab during sign-in.
+- 5250de6: Keep the subscription checkout action disabled while a checkout opens, even if a status refresh hides and shows the action again.
+- 91b8798: Show the saved automatic top-up settings when the confirming refresh follows an independent refresh during the save. Preserve edits made after the independent refresh.
+- 87c10cf: Retry the Paddle.js script load on the next checkout attempt after a transient script error.
+- 63e42e7: Return to the billing list after a billing account is deleted or left from a URL that spells the account ID in a different letter case.
+- e7a42e0: Refresh automatic top-up cap usage when Billing Settings reopens in a new UTC month.
+- 192ebd3: Show the new balance after a manual top-up when the first balance read was still loading. The accepted top-up now cancels that read, so a response from before the payment can no longer count as fresh.
+- b982d17: Refresh the billing list after a user deletes or leaves an account, even when the first list request is still in progress.
+- 29ae182: Update the selected option label when its text changes while the Select list is closed.
+- 4e18f3d: Refresh the open billing account list after creating an account or accepting an invitation, even while the first list request is still pending.
+- 5a07f86: Refresh the pending invitation list when a revoke fails because the invitation is no longer pending.
+- 512cfb3: Refresh an uncached balance after a subscription leaves pending. The Overview cancels a first balance read that predates the payment before it refreshes the credit reads.
+- 4fe719d: Update the monthly usage total when the next page of usage loads.
+- e01c686: Reject a `PUBLIC_LOGTO_ENDPOINT` whose path the URL parser collapses to `/`, such as `/tenant/..`, `/%2e` or a backslash path, so the build fails instead of silently using the origin of a value that was not a bare origin.
+- 99360ce: Remove the failed Paddle.js script when it loads without the Paddle global. Continue checkout can then load a fresh script and open the pending transaction.
+- edb64f6: Keep a billing invitation pending when users open another invitation and then return to the first one.
+- 767c9fb: Return focus to the opener when a dialog with an autofocused input closes.
+- 5f88a90: `SelectOption` now shows the text of interpolated children (for example `{os} base image`) in the trigger and in the option list instead of the raw option value, and accepts an explicit `label` that overrides the children text. An option without text still shows its value. The OwnSand Create sandbox Source select shows the readable names on every open.
+- d0a3339: Show a nonempty `SelectOption` label in both the list and the selected trigger. When the label is omitted and the child text is blank, show the option value in both places.
+- b7c7d75: Skip inert autofocus fields when a dialog opens so the first eligible marked field receives focus.
+- 62b5481: Stop reading a list when the server returns a continuation token that the list already used. The loaded rows stay with the retryable "Some items did not load" notice, and "Try again" reads the list again from the first page instead of looping forever.
+- 34c91ca: Make the billing account name field follow the refetched account name until the user edits it.
+- 524e7bd: Use English plural rules when a translated plural group falls back to English.
+- b90967c: Show an inline Email error for malformed billing invitation addresses before sending an invitation request.
+- de7871f: Show an error when Paddle cannot open subscription checkout and let users retry with Continue checkout.
+- 6bb56a1: Wrap large billing balances on narrow screens so the full amount fits inside the Balance card.
+- cfaa094: Wrap a dialog title that has a word without spaces (for example a 100-character organization, template or API key name) inside the dialog panel instead of widening the panel, and keep the select option list inside the viewport by capping its width at the viewport minus 16px and wrapping long option names.
+- 5bdb3d9: Keep toast messages and controls visible on narrow screens. Long labels wrap within the toast, and controls move to later rows when they need more room.
+- Updated dependencies [ec0f296]
+- Updated dependencies [58a5ad8]
+- Updated dependencies [b6a690e]
+- Updated dependencies [fcf4ad0]
+- Updated dependencies [cd8c04d]
+- Updated dependencies [abc65e1]
+- Updated dependencies [db22787]
+- Updated dependencies [37202d5]
+- Updated dependencies [86e0e4d]
+- Updated dependencies [d3ee340]
+- Updated dependencies [848d701]
+- Updated dependencies [75df024]
+- Updated dependencies [d49a1b2]
+- Updated dependencies [5d0a37d]
+- Updated dependencies [17ccc0f]
+- Updated dependencies [5c1bb3e]
+- Updated dependencies [f044103]
+- Updated dependencies [04632d9]
+- Updated dependencies [037d54c]
+- Updated dependencies [e2f9c30]
+- Updated dependencies [afdc7d5]
+- Updated dependencies [ce02d58]
+- Updated dependencies [226eb29]
+- Updated dependencies [8532015]
+- Updated dependencies [63d1a0c]
+- Updated dependencies [0c49df1]
+- Updated dependencies [816fa92]
+- Updated dependencies [b07cb6b]
+- Updated dependencies [a4463aa]
+- Updated dependencies [4b762f0]
+- Updated dependencies [f07b249]
+- Updated dependencies [1cba492]
+- Updated dependencies [e4cab82]
+- Updated dependencies [2b5afb0]
+- Updated dependencies [cc28a9a]
+- Updated dependencies [cc28a9a]
+- Updated dependencies [0781d1f]
+- Updated dependencies [7e05aea]
+- Updated dependencies [a50482d]
+- Updated dependencies [5d29abd]
+- Updated dependencies [18cbeab]
+- Updated dependencies [3150fa7]
+- Updated dependencies [68d3d02]
+- Updated dependencies [bb2fa89]
+- Updated dependencies [c6d1bb6]
+- Updated dependencies [1995dfe]
+- Updated dependencies [c0e133b]
+- Updated dependencies [e351466]
+- Updated dependencies [37b154b]
+- Updated dependencies [29ae182]
+- Updated dependencies [d02ecd8]
+- Updated dependencies [d559fd3]
+- Updated dependencies [5403c60]
+- Updated dependencies [2b92665]
+- Updated dependencies [7df2911]
+- Updated dependencies [190e47e]
+- Updated dependencies [238bcb3]
+- Updated dependencies [d340948]
+- Updated dependencies [9c5d293]
+- Updated dependencies [37f8eab]
+- Updated dependencies [21efea9]
+- Updated dependencies [767c9fb]
+- Updated dependencies [bbe6397]
+- Updated dependencies [507a5c6]
+- Updated dependencies [5f88a90]
+- Updated dependencies [d0a3339]
+- Updated dependencies [9bbafe7]
+- Updated dependencies [b7c7d75]
+- Updated dependencies [0f44eeb]
+- Updated dependencies [a21ee78]
+- Updated dependencies [75027d4]
+- Updated dependencies [d86d255]
+- Updated dependencies [524e7bd]
+- Updated dependencies [bd8c142]
+- Updated dependencies [ce6371f]
+- Updated dependencies [cfaa094]
+- Updated dependencies [5bdb3d9]
+  - @delino/accounts-protos@0.0.1
+  - delino-ui@0.0.1
+  - delino-i18n@0.1.0
