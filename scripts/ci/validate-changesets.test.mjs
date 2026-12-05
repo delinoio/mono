@@ -160,13 +160,30 @@ const release = (newVersion, type = "patch") => ({
 const statusCall = "exec changeset status\n";
 const versionCall = "exec changeset version\n";
 
-test("passes without running changeset when none is pending", { skip }, (t) => {
-  const result = run(t, base, { pnpmExit: 1 });
-  assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.match(result.stdout, /No pending changesets/);
-  assert.equal(result.calls, "");
-  assert.equal(result.branches, "");
-});
+test(
+  "validates the configuration without versioning when none is pending",
+  { skip },
+  (t) => {
+    const result = run(t, base, { pnpmExit: 1 });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(result.stdout, /No pending changesets/);
+    assert.equal(result.calls, statusCall);
+    assert.equal(result.branches, `main ${result.head}`);
+    assert.doesNotMatch(result.stdout, /"event":"deploy_plan"/);
+  },
+);
+
+test(
+  "fails when the configuration is invalid and none is pending",
+  { skip },
+  (t) => {
+    const result = run(t, base, { statusExit: 1 });
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.equal(result.calls, statusCall);
+    assert.doesNotMatch(result.stdout, /No pending changesets/);
+    assert.doesNotMatch(result.stdout, /"event":"deploy_plan"/);
+  },
+);
 
 test(
   "checks deploy manifests even with no pending changesets",
@@ -210,7 +227,7 @@ test("ignores the files that Changesets ignores", { skip }, (t) => {
   );
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.stdout, /No pending changesets/);
-  assert.equal(result.calls, "");
+  assert.equal(result.calls, statusCall);
 });
 
 test(

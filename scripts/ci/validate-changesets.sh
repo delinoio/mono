@@ -6,6 +6,9 @@
 # its own pull request:
 # - `deploy-plan.mjs --check` applies the deploy planner's rules that need no
 #   release: changeset file names and the `deploy` manifest fields.
+# - `changeset status` reads and validates `.changeset/config.json`, with or
+#   without pending changesets, as the release workflow does. An invalid
+#   configuration then fails here and not in the deployment.
 # - With pending changesets, the deploy planner checks the proposed releases
 #   before `changeset version` exercises versioning. Versioning rewrites files,
 #   so run this only in a throwaway checkout.
@@ -31,16 +34,9 @@ for file in .changeset/*.md .changeset/pre/*.md; do
   pending+=("$file")
 done
 
-if (( ${#pending[@]} == 0 )); then
-  echo "No pending changesets to validate."
-  exit 0
-fi
-
-echo "Validating ${#pending[@]} pending changeset(s): ${pending[*]}"
-
 # Changesets CLI 3.0.3 resolves its configured base branch even when reading
-# all pending changesets. A detached CI checkout may have only origin/main.
-# Create the missing local branch at HEAD. Passing --since would limit the
+# all pending changesets, and also when none is pending. A detached CI
+# checkout may have only origin/main. Create the missing local branch at HEAD. Passing --since would limit the
 # plan to changed files and miss changesets already committed on the base.
 base_branch="$(node --print 'require("./.changeset/config.json").baseBranch ?? "main"')"
 if ! git show-ref --verify --quiet "refs/heads/$base_branch"; then
@@ -50,5 +46,14 @@ fi
 status_file="$(mktemp -t changeset-status.XXXXXXXX)"
 trap 'rm -f -- "$status_file"' EXIT
 pnpm exec changeset status --output "$status_file"
+
+# With no pending changesets, the status call above has validated the
+# configuration. There is no release to plan or to version.
+if (( ${#pending[@]} == 0 )); then
+  echo "No pending changesets to validate."
+  exit 0
+fi
+
+echo "Validating ${#pending[@]} pending changeset(s): ${pending[*]}"
 env -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY node "$here/deploy-plan.mjs" "$status_file"
 pnpm exec changeset version
