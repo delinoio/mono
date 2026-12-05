@@ -14,40 +14,60 @@ import (
 const exitInterrupted = 130
 
 func main() {
-	os.Exit(run(runCLI, nil))
+	os.Exit(run(runCLI, interruptHooks{}))
 }
 
-// run calls afterFirstInterrupt after it restores the default interrupt action.
-// The Linux subprocess test uses this callback to synchronize its two signals.
-func run(command func(context.Context, []string) int, afterFirstInterrupt func()) int {
+// interruptHooks lets the Linux subprocess test synchronize its two signals.
+// Both fields may be nil.
+type interruptHooks struct {
+	// afterCancel runs after the first interrupt cancelled the command context
+	// and before run reads again from the interrupt channel. A second interrupt
+	// that arrives while it runs stays queued on that channel.
+	afterCancel func()
+	// afterFirstInterrupt runs after the first interrupt, once run waits for
+	// the second one.
+	afterFirstInterrupt func()
+}
+
+// run passes a context to the command that the first interrupt cancels. It
+// owns the one interrupt registration for the whole process lifetime, so no
+// interrupt falls into a gap between two registrations: a second interrupt
+// stays queued on the channel until run decides how to end the process.
+func run(command func(context.Context, []string) int, hooks interruptHooks) int {
 	// A parent such as `nohup` or a shell trap can start the process with
-	// SIGINT ignored. After signal.Stop, Go then restores that ignore
-	// disposition, so the default action that ends the process never returns.
+	// SIGINT ignored. Go restores that ignore disposition when the last
+	// registration ends, so the default action that ends the process never
+	// returns. Keep the registration and end the process ourselves instead.
 	inheritedIgnore := signal.Ignored(os.Interrupt)
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	// The first interrupt cancels ctx. Stop catching the signal at that point
-	// so that a second interrupt takes the default action and ends a command
-	// that does not return after the cancellation, for example one that is
-	// blocked in a call that cannot observe ctx.
+	interrupts := make(chan os.Signal, 1)
+	signal.Notify(interrupts, os.Interrupt)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
 	go func() {
-		<-ctx.Done()
-		stop()
-		if inheritedIgnore {
-			// Workaround for the inherited ignore: catch the second interrupt
-			// ourselves and exit with the documented interrupt status.
-			// Remove it if Go stops restoring an inherited ignore.
-			second := make(chan os.Signal, 1)
-			signal.Notify(second, os.Interrupt)
-			go func() {
-				<-second
-				os.Exit(exitInterrupted)
-			}()
+		select {
+		case <-interrupts:
+		case <-done:
+			return
 		}
-		if afterFirstInterrupt != nil {
-			afterFirstInterrupt()
+		cancel()
+		if hooks.afterCancel != nil {
+			hooks.afterCancel()
+		}
+		if hooks.afterFirstInterrupt != nil {
+			hooks.afterFirstInterrupt()
+		}
+		// A second interrupt ends a command that does not return after the
+		// cancellation, for example one that is blocked in a call that cannot
+		// observe ctx.
+		select {
+		case <-interrupts:
+			endAfterSecondInterrupt(inheritedIgnore)
+		case <-done:
 		}
 	}()
 	code := command(ctx, os.Args[1:])
-	stop()
+	close(done)
+	signal.Stop(interrupts)
+	cancel()
 	return code
 }
