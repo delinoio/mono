@@ -1555,11 +1555,24 @@ def legacy_snapshot(container):
         saved = list(Path(snapshots).iterdir())
     except FileNotFoundError:
         saved = []
+    damaged = []
     for path in saved:
         if path.suffix != ".env" or not re.fullmatch(r"[0-9a-f]{64}", path.stem):
             continue
-        if (base | snapshot_env(path, path.stem)) == actual:
+        # A damaged snapshot (hash mismatch, unreadable or malformed content)
+        # is ineligible: it can never establish the identity of the live
+        # container, and it must not hide one intact matching snapshot.
+        try:
+            values = snapshot_env(path, path.stem)
+        except (OSError, ValueError):
+            damaged.append(path.stem)
+            continue
+        if (base | values) == actual:
             matches.append(f"sha256:{path.stem}")
+    if damaged:
+        # Only the digest-derived file names are reported, never any value.
+        names = ", ".join(f"{name}.env" for name in sorted(damaged))
+        print(f"::warning::ignored {len(damaged)} damaged env snapshot(s) of {service} that cannot identify a deployment: {names}", file=sys.stderr)
     if len(matches) == 1:
         return matches[0]
     if not matches:
