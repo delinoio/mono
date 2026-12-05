@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/tracelog"
@@ -269,13 +270,27 @@ type outboxState struct {
 	reported         bool
 }
 
+// outbox reads one usage_outbox row. It reports found=false only when the row
+// does not exist. Any other lookup error fails the test, so a broken query,
+// canceled context or lost connection cannot pass as "no outbox row".
 func (f *fixture) outbox(t *testing.T, org string, meter ownsandv1.BillingMeter, window time.Time) (outboxState, bool) {
+	t.Helper()
+	return f.outboxContext(context.Background(), t, org, meter, window)
+}
+
+// outboxContext is outbox with a caller-supplied context and testing.TB, so a
+// helper-level test can inject a query error and record the failure.
+func (f *fixture) outboxContext(ctx context.Context, t testing.TB, org string, meter ownsandv1.BillingMeter, window time.Time) (outboxState, bool) {
 	t.Helper()
 	var s outboxState
 	var reported *time.Time
-	err := f.db.Pool.QueryRow(context.Background(), `SELECT quantity, amount_usd_micros, attempts, next_attempt_time, report_time FROM usage_outbox
+	err := f.db.Pool.QueryRow(ctx, `SELECT quantity, amount_usd_micros, attempts, next_attempt_time, report_time FROM usage_outbox
 		WHERE organization_id = $1 AND meter = $2 AND window_start = $3`, org, int16(meter), window).Scan(&s.quantity, &s.amount, &s.attempts, &s.next, &reported)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return s, false
+	}
 	if err != nil {
+		t.Fatalf("read usage_outbox row for organization %s, meter %v, window %s failed: %v", org, meter, window.Format(time.RFC3339), err)
 		return s, false
 	}
 	s.reported = reported != nil
