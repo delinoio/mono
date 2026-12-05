@@ -1269,16 +1269,23 @@ describe("panel autofocus boundaries", () => {
     function PopoverFixture({
       children,
       explicitFocus = false,
+      initialFocus,
     }: {
       children?: React.ReactNode;
       explicitFocus?: boolean;
+      initialFocus?: React.ComponentProps<
+        typeof PopoverContent
+      >["initialFocus"];
     }) {
       const doneRef = React.useRef<HTMLButtonElement>(null);
       return (
         <Popover>
           <PopoverTrigger>Open</PopoverTrigger>
           <PopoverContent
-            initialFocus={explicitFocus ? () => doneRef.current : undefined}
+            initialFocus={
+              initialFocus ??
+              (explicitFocus ? () => doneRef.current : undefined)
+            }
           >
             <PopoverTitle>Rename</PopoverTitle>
             <PopoverClose ref={doneRef}>Cancel</PopoverClose>
@@ -1349,6 +1356,92 @@ describe("panel autofocus boundaries", () => {
       });
     });
 
+    test('leaves focus on the trigger with initialFocus="none" and an autoFocus TextField', async () => {
+      render(
+        <PopoverFixture initialFocus="none">
+          <TextField label="Critical" autoFocus />
+        </PopoverFixture>,
+      );
+      const opener = await openPanel();
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+      expect(screen.getByRole("dialog")).not.toBeNull();
+      expect(document.activeElement).toBe(opener);
+    });
+
+    test('leaves focus on the trigger with initialFocus="none" and a native autoFocus input', async () => {
+      render(
+        <PopoverFixture initialFocus="none">
+          <input aria-label="Native" autoFocus />
+        </PopoverFixture>,
+      );
+      const opener = await openPanel();
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+      expect(screen.getByRole("dialog")).not.toBeNull();
+      expect(document.activeElement).toBe(opener);
+    });
+
+    test('leaves focus on the trigger with initialFocus="none" and no autoFocus field', async () => {
+      render(
+        <PopoverFixture initialFocus="none">
+          <TextField label="Plain" />
+        </PopoverFixture>,
+      );
+      const opener = await openPanel();
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+      expect(screen.getByRole("dialog")).not.toBeNull();
+      expect(document.activeElement).toBe(opener);
+    });
+
+    test('leaves focus on the trigger with initialFocus="none" and render-function children', async () => {
+      render(
+        <Popover>
+          <PopoverTrigger>Open</PopoverTrigger>
+          <PopoverContent initialFocus="none">
+            {() => <TextField label="Critical" autoFocus />}
+          </PopoverContent>
+        </Popover>,
+      );
+      const opener = await openPanel();
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+      expect(screen.getByLabelText("Critical")).not.toBeNull();
+      expect(document.activeElement).toBe(opener);
+    });
+
+    test('focuses an autoFocus TextField with initialFocus="auto"', async () => {
+      render(
+        <PopoverFixture initialFocus="auto">
+          <TextField label="Critical" autoFocus />
+        </PopoverFixture>,
+      );
+      await openPanel();
+      await waitFor(() => {
+        expect(document.activeElement).toBe(screen.getByLabelText("Critical"));
+      });
+    });
+
+    test("focuses the caller target element instead of an autoFocus TextField", async () => {
+      render(
+        <PopoverFixture explicitFocus>
+          <TextField label="Critical" autoFocus />
+        </PopoverFixture>,
+      );
+      await openPanel();
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Cancel" }),
+      );
+    });
+
     test("keeps the caller ref on the content", async () => {
       const ref = React.createRef<HTMLDivElement>();
       render(
@@ -1362,6 +1455,185 @@ describe("panel autofocus boundaries", () => {
       await openPanel();
       expect(ref.current).toBe(screen.getByRole("dialog"));
     });
+  });
+
+  describe("implicitly focusable editing host", () => {
+    const popoverPanel = {
+      Root: Popover,
+      Content: PopoverContent,
+      Title: PopoverTitle,
+      Close: PopoverClose,
+      Trigger: PopoverTrigger,
+      role: "dialog",
+    } as const;
+    const editorPanels = [...panels, popoverPanel] as const;
+
+    // Chromium reports a DOM tabIndex of -1 for an editing host without a
+    // tabindex attribute, although the host accepts focus and Tab reaches it.
+    // Happy DOM does not model that, so the ref mirrors it.
+    function chromiumTabIndex(element: HTMLElement | null) {
+      if (element && !element.hasAttribute("tabindex")) {
+        Object.defineProperty(element, "tabIndex", {
+          configurable: true,
+          get: () => -1,
+        });
+      }
+    }
+
+    function EditorFixture({
+      panel: { Root, Content, Title, Close, Trigger },
+      children,
+      explicitFocus = false,
+    }: {
+      panel: (typeof editorPanels)[number];
+      children: React.ReactNode;
+      explicitFocus?: boolean;
+    }) {
+      const cancelRef = React.useRef<HTMLButtonElement>(null);
+      return (
+        <Root>
+          <Trigger>Open</Trigger>
+          <Content
+            initialFocus={explicitFocus ? () => cancelRef.current : undefined}
+          >
+            <Title>Edit</Title>
+            <Close ref={cancelRef}>Cancel</Close>
+            {children}
+          </Content>
+        </Root>
+      );
+    }
+
+    for (const panel of editorPanels) {
+      describe(panel.Root.name, () => {
+        test("focuses a marked top-level editing host without a tabindex attribute after the close button", async () => {
+          render(
+            <EditorFixture panel={panel}>
+              <div
+                ref={chromiumTabIndex}
+                contentEditable
+                suppressContentEditableWarning
+                role="textbox"
+                aria-label="Editor"
+                data-autofocus=""
+              >
+                Text
+              </div>
+            </EditorFixture>,
+          );
+          await openPanel();
+          await waitFor(() => {
+            expect(document.activeElement).toBe(
+              screen.getByRole("textbox", { name: "Editor" }),
+            );
+          });
+        });
+
+        test("keeps the close button for an editing host with an explicit negative tabindex", async () => {
+          render(
+            <EditorFixture panel={panel}>
+              <div
+                ref={chromiumTabIndex}
+                contentEditable
+                suppressContentEditableWarning
+                tabIndex={-1}
+                role="textbox"
+                aria-label="Editor"
+                data-autofocus=""
+              >
+                Text
+              </div>
+            </EditorFixture>,
+          );
+          await openPanel();
+          await waitFor(() => {
+            expect(document.activeElement).toBe(
+              screen.getByRole("button", { name: "Cancel" }),
+            );
+          });
+        });
+
+        test("keeps the close button for an editing host in an inert subtree", async () => {
+          render(
+            <EditorFixture panel={panel}>
+              <div inert>
+                <div
+                  ref={chromiumTabIndex}
+                  contentEditable
+                  suppressContentEditableWarning
+                  role="textbox"
+                  aria-label="Editor"
+                  data-autofocus=""
+                >
+                  Text
+                </div>
+              </div>
+            </EditorFixture>,
+          );
+          await openPanel();
+          await waitFor(() => {
+            expect(document.activeElement).toBe(
+              screen.getByRole("button", { name: "Cancel" }),
+            );
+          });
+        });
+
+        test("keeps the close button for an editing host nested in another editing host", async () => {
+          render(
+            <EditorFixture panel={panel}>
+              <div
+                ref={chromiumTabIndex}
+                contentEditable
+                suppressContentEditableWarning
+                role="textbox"
+                aria-label="Outer"
+              >
+                <div
+                  ref={chromiumTabIndex}
+                  contentEditable
+                  suppressContentEditableWarning
+                  role="textbox"
+                  aria-label="Inner"
+                  data-autofocus=""
+                >
+                  Text
+                </div>
+              </div>
+            </EditorFixture>,
+          );
+          await openPanel();
+          await waitFor(() => {
+            expect(document.activeElement).toBe(
+              screen.getByRole("button", { name: "Cancel" }),
+            );
+          });
+        });
+
+        test("honors explicit initial focus over a marked editing host", async () => {
+          render(
+            <EditorFixture panel={panel} explicitFocus>
+              <div
+                ref={chromiumTabIndex}
+                contentEditable
+                suppressContentEditableWarning
+                role="textbox"
+                aria-label="Editor"
+                data-autofocus=""
+              >
+                Text
+              </div>
+            </EditorFixture>,
+          );
+          await openPanel();
+          await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 50));
+          });
+          expect(document.activeElement).toBe(
+            screen.getByRole("button", { name: "Cancel" }),
+          );
+        });
+      });
+    }
   });
 
   describe("Dialog autofocus across opens", () => {
