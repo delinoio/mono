@@ -4,11 +4,13 @@ package janitor_test
 
 import (
 	"context"
-	"net/url"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/internal/dbtesturl"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db/dbtest"
@@ -16,6 +18,73 @@ import (
 	"github.com/delinoio/mono/servers/ownsand-api/internal/janitor"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
+
+// zoneURL sets the session time zone of a test database URL. It appends the
+// parameter to the raw string, because net/url rejects the escaped Unix-socket
+// authority that the fixture keeps for pgx, and it preserves every other
+// setting such as the child database and pool options. pgx lets the last
+// duplicate parameter win, so the zone also overrides one that the fixture
+// URL already carries.
+func zoneURL(rawURL, zone string) string {
+	return dbtesturl.AppendParams(rawURL, "timezone="+zone)
+}
+
+// openInZone opens a fresh test database whose sessions use the given time
+// zone.
+func openInZone(t *testing.T, zone string) *db.DB {
+	t.Helper()
+	d, err := db.Open(t.Context(), zoneURL(dbtest.NewURL(t), zone))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Close)
+	var sessionZone string
+	if err := d.Pool.QueryRow(t.Context(), "SHOW TimeZone").Scan(&sessionZone); err != nil {
+		t.Fatal(err)
+	}
+	if sessionZone != zone {
+		t.Fatalf("session time zone = %q, want %q", sessionZone, zone)
+	}
+	return d
+}
+
+// TestZoneURLKeepsPgxSettings checks the helper without a database for a TCP
+// URL and for an escaped Unix-socket URL.
+func TestZoneURLKeepsPgxSettings(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		admin string
+		host  string
+	}{
+		{"tcp", "postgres://user:pw@127.0.0.1:5432/postgres?pool_max_conns=3&timezone=Asia/Tokyo", "127.0.0.1"},
+		{"unix socket", "postgres://user:pw@%2Ftmp%2Fpgsock/postgres?pool_max_conns=3&timezone=Asia/Tokyo", "/tmp/pgsock"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			child, err := dbtesturl.Child(tc.admin, "ownsand_test_child")
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := pgxpool.ParseConfig(zoneURL(child, "America/New_York"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := cfg.ConnConfig.RuntimeParams["timezone"]; got != "America/New_York" {
+				t.Errorf("timezone = %q, want America/New_York", got)
+			}
+			if cfg.ConnConfig.Database != "ownsand_test_child" {
+				t.Errorf("database = %q, want ownsand_test_child", cfg.ConnConfig.Database)
+			}
+			if cfg.MaxConns != 3 {
+				t.Errorf("pool_max_conns = %d, want 3", cfg.MaxConns)
+			}
+			if cfg.ConnConfig.Host != tc.host {
+				t.Errorf("host = %q, want %q", cfg.ConnConfig.Host, tc.host)
+			}
+		})
+	}
+}
 
 func TestRetentionJobs(t *testing.T) {
 	d := dbtest.New(t)
@@ -116,26 +185,7 @@ func TestFlushReceiptRetentionUsesElapsedHours(t *testing.T) {
 	for _, zone := range []string{"America/New_York", "UTC"} {
 		t.Run(zone, func(t *testing.T) {
 			ctx := t.Context()
-			testURL, err := url.Parse(dbtest.NewURL(t))
-			if err != nil {
-				t.Fatal("parse test database URL")
-			}
-			query := testURL.Query()
-			query.Set("timezone", zone)
-			testURL.RawQuery = query.Encode()
-			d, err := db.Open(ctx, testURL.String())
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(d.Close)
-
-			var sessionZone string
-			if err := d.Pool.QueryRow(ctx, "SHOW TimeZone").Scan(&sessionZone); err != nil {
-				t.Fatal(err)
-			}
-			if sessionZone != zone {
-				t.Fatalf("session time zone = %q, want %q", sessionZone, zone)
-			}
+			d := openInZone(t, zone)
 
 			receipts := []struct {
 				id   string
