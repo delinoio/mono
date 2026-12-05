@@ -285,6 +285,13 @@ type vm struct {
 	mu       sync.Mutex
 	paused   bool
 	attached bool
+	// frozen is true while the guest root file system may be frozen by
+	// guestsync.Freeze, so a thaw is owed. It is the durable boundary of a
+	// disk-only capture: set with the pause that the freeze preceded and
+	// cleared by the thaw that follows the resume (or after a pause that did
+	// not happen). A paused disk-only VM without it has no confirmed
+	// boundary.
+	frozen bool
 }
 
 func (v *vm) SandboxID() string                         { return v.id }
@@ -767,17 +774,95 @@ func (v *vm) transitionState(ctx context.Context, requested, target vmAPIState) 
 	return err
 }
 
-// Pause flushes the guest page cache and then stops the vCPUs and keeps the
-// memory. The flush makes a later disk copy of the paused VM (Snapshot of
-// an already paused sandbox) hold every write completed before the pause.
+// thawAttempts and thawRetryDelay bound the retries of a thaw: a guest that
+// stays frozen after its vCPUs run is stuck, so one failed exec is not final.
+const (
+	thawAttempts   = 3
+	thawRetryDelay = 250 * time.Millisecond
+)
+
+// diskOnly reports whether a capture of the VM holds the disk and no memory,
+// so the disk alone must hold every completed write.
+func (v *vm) diskOnly() bool { return v.network != ownsandv1.NetworkMode_NETWORK_MODE_NONE }
+
+func (v *vm) isPaused() bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.paused
+}
+
+func (v *vm) isFrozen() bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.frozen
+}
+
+func (v *vm) setFrozen(frozen bool) {
+	v.mu.Lock()
+	v.frozen = frozen
+	v.mu.Unlock()
+}
+
+// Pause quiesces the guest and then stops the vCPUs and keeps the memory.
+// For a disk-only (non-NONE) sandbox the quiescence is a freeze of the guest
+// root file system that lasts until Resume: the flush happens inside the
+// freeze, and no write can complete between the flush and the pause, so a
+// later disk copy of the paused VM (Snapshot of an already paused sandbox)
+// holds every write completed before the pause. If the freeze fails, the
+// guest gets a best-effort `sync` and the pause continues without a confirmed
+// durable boundary; Snapshot then refuses a disk-only capture of that pause.
 func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 	v, err := r.lookup(m.SandboxID())
 	if err != nil {
 		return err
 	}
-	r.syncBeforePause(ctx, v)
-	return v.transitionState(ctx, vmStatePaused, vmStatePaused)
+	// A paused guest cannot answer an exec, and its boundary, if any, still
+	// holds.
+	frozen := !v.isPaused() && r.quiesceBeforePause(ctx, v)
+	err = v.transitionState(ctx, vmStatePaused, vmStatePaused)
+	if frozen {
+		r.settleFrozenPause(ctx, v, err)
+	}
+	return err
 }
+
+// settleFrozenPause records the freeze of a pause attempt, or releases it
+// when the pause did not happen. A pause error with a possibly paused VM
+// keeps the thaw owed, because an exec cannot reach a paused guest.
+func (r *Runtime) settleFrozenPause(ctx context.Context, v *vm, pauseErr error) {
+	v.setFrozen(true)
+	if pauseErr == nil || v.isPaused() || errors.Is(pauseErr, vmruntime.ErrStateUncertain) || v.hasExited() {
+		return
+	}
+	_ = r.thaw(ctx, v)
+}
+
+// quiesceBeforePause flushes the guest before a pause and, for a disk-only
+// VM, keeps the disk quiesced with a freeze. It returns true when the guest
+// file system is frozen, which the caller must settle with the pause result.
+func (r *Runtime) quiesceBeforePause(ctx context.Context, v *vm) bool {
+	if !v.diskOnly() {
+		r.syncBeforePause(ctx, v)
+		return false
+	}
+	err := guestsync.Freeze(ctx, v.id, v.Dial)
+	if err == nil {
+		return true
+	}
+	r.logger.Warn("guest freeze before pause failed", "sandbox_id", v.id, "error", err)
+	// A lost reply can hide a freeze that applied. Thawing a file system that
+	// is not frozen fails, so this thaw ignores its error.
+	thawCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), bestEffortThawTimeout)
+	if guestsync.Thaw(thawCtx, v.id, v.Dial) == nil {
+		v.setFrozen(false)
+	}
+	cancel()
+	r.syncBeforePause(ctx, v)
+	return false
+}
+
+// bestEffortThawTimeout bounds the thaw after a failed freeze.
+const bestEffortThawTimeout = 10 * time.Second
 
 func (r *Runtime) syncBeforePause(ctx context.Context, v *vm) {
 	if err := guestsync.Sync(ctx, v.id, v.Dial); err != nil {
@@ -785,13 +870,55 @@ func (r *Runtime) syncBeforePause(ctx context.Context, v *vm) {
 	}
 }
 
-// Resume continues the vCPUs.
+// thaw releases the guest freeze and clears the frozen mark on success. It
+// runs on a context that ignores the cancellation of the caller, because a
+// canceled command must still release the guest. It returns the error of the
+// last attempt.
+func (r *Runtime) thaw(ctx context.Context, v *vm) error {
+	ctx = context.WithoutCancel(ctx)
+	var err error
+	for attempt := 1; attempt <= thawAttempts; attempt++ {
+		if err = guestsync.Thaw(ctx, v.id, v.Dial); err == nil {
+			v.setFrozen(false)
+			return nil
+		}
+		r.logger.Error("guest thaw failed", "sandbox_id", v.id, "attempt", attempt, "error", err)
+		if v.hasExited() {
+			return err
+		}
+		if attempt < thawAttempts {
+			time.Sleep(thawRetryDelay)
+		}
+	}
+	return err
+}
+
+// Resume continues the vCPUs and then thaws the guest file system that the
+// pause froze.
 func (r *Runtime) Resume(ctx context.Context, m vmruntime.VM) error {
 	v, err := r.lookup(m.SandboxID())
 	if err != nil {
 		return err
 	}
-	return v.transitionState(ctx, vmStateResumed, vmStateRunning)
+	if v.isFrozen() && !v.isPaused() {
+		// A resume that ran the vCPUs but failed to thaw left the guest
+		// frozen. The vCPUs run, so only the thaw is left; when the guest
+		// cannot answer, the pause state is stale and the resume below
+		// continues the vCPUs and thaws.
+		if r.thaw(ctx, v) == nil {
+			return nil
+		}
+	}
+	if err := v.transitionState(ctx, vmStateResumed, vmStateRunning); err != nil {
+		return err
+	}
+	if !v.isFrozen() {
+		return nil
+	}
+	if err := r.thaw(ctx, v); err != nil {
+		return fmt.Errorf("fcrt: thaw after resume: %w", err)
+	}
+	return nil
 }
 
 // recoverSnapshotPause reconciles a pause for which Firecracker did not
@@ -846,13 +973,29 @@ func (r *Runtime) Snapshot(ctx context.Context, m vmruntime.VM, dir string) (inf
 		return vmruntime.SnapshotInfo{}, err
 	}
 	v.mu.Lock()
-	wasPaused := v.paused
+	wasPaused, wasFrozen := v.paused, v.frozen
 	v.mu.Unlock()
-	// An already paused VM was flushed before it paused.
+	diskOnly := v.diskOnly()
+	// An already paused VM was quiesced before it paused. A disk-only copy
+	// of a pause without a confirmed freeze can miss completed writes.
+	if wasPaused && diskOnly && !wasFrozen {
+		return vmruntime.SnapshotInfo{}, fmt.Errorf("%w: the VM is paused without a confirmed freeze; resume it and pause it again", vmruntime.ErrNoDurableBoundary)
+	}
 	if !wasPaused {
-		r.syncBeforePause(ctx, v)
 		if err := ctx.Err(); err != nil {
 			return vmruntime.SnapshotInfo{}, err
+		}
+		frozen := r.quiesceBeforePause(ctx, v)
+		// A cancellation reports itself, not the failed freeze that it caused.
+		if err := ctx.Err(); err != nil {
+			if frozen {
+				v.setFrozen(true)
+				_ = r.thaw(ctx, v)
+			}
+			return vmruntime.SnapshotInfo{}, err
+		}
+		if diskOnly && !frozen {
+			return vmruntime.SnapshotInfo{}, fmt.Errorf("%w: the guest file system could not be frozen", vmruntime.ErrNoDurableBoundary)
 		}
 		// Firecracker can pause the VM before it replies. Let the request
 		// finish within the API client timeout so cancellation cannot hide
@@ -861,13 +1004,42 @@ func (r *Runtime) Snapshot(ctx context.Context, m vmruntime.VM, dir string) (inf
 			// Client.Do returns a URL error when the request fails to get
 			// an HTTP response. Firecracker may already have paused the VM.
 			if _, uncertain := errors.AsType[*url.Error](err); uncertain {
-				return r.recoverSnapshotPause(ctx, v), err
+				info := r.recoverSnapshotPause(ctx, v)
+				if frozen {
+					// A source that runs again or exited needs the thaw (the
+					// exit makes it moot). A source that stays paused keeps
+					// the freeze, which its resume releases.
+					v.setFrozen(true)
+					if info.SourceState == ownsandv1.SandboxState_SANDBOX_STATE_UNSPECIFIED && !info.SourceStateUncertain && !v.hasExited() {
+						_ = r.thaw(ctx, v)
+					}
+				}
+				return info, err
+			}
+			if frozen {
+				v.setFrozen(true)
+				_ = r.thaw(ctx, v)
 			}
 			return vmruntime.SnapshotInfo{}, err
 		}
+		v.setFrozen(frozen)
 		defer func() {
 			rerr := v.transitionState(context.WithoutCancel(ctx), vmStateResumed, vmStateRunning)
 			if rerr == nil {
+				// The vCPUs run again: release the quiescence.
+				if !v.isFrozen() {
+					return
+				}
+				terr := r.thaw(ctx, v)
+				if terr == nil {
+					return
+				}
+				// The source runs but its disk stays frozen. Its next pause or
+				// resume thaws it, so that state is not a paused source.
+				info = vmruntime.SnapshotInfo{SourceStateUncertain: true}
+				if err == nil {
+					err = fmt.Errorf("fcrt: thaw after snapshot: %w", terr)
+				}
 				return
 			}
 			r.logger.Error("resume after snapshot failed", "sandbox_id", v.id, "error", rerr)

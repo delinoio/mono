@@ -13,6 +13,10 @@ import (
 // flush before a pause does not complete with a zero exit.
 const guestSyncFailedMessage = "guest sync before pause failed"
 
+// guestFreezeFailedMessage is the warning the runtime logs when the guest
+// freeze before a disk-only pause does not complete with a zero exit.
+const guestFreezeFailedMessage = "guest freeze before pause failed"
+
 // captureHandler is a slog.Handler that keeps every record in memory. Tests
 // match records by level and message, never by their formatted text.
 type captureHandler struct {
@@ -60,13 +64,16 @@ func newCapturingRuntime(t *testing.T) (*Runtime, *captureHandler) {
 
 // newFlushCheckedRuntime returns a runtime for a test that expects every
 // guest flush to succeed: the test fails at cleanup if the runtime logged
-// that a guest sync failed, because Pause only logs that failure and goes on.
+// that a guest sync or freeze failed, because Pause only logs that failure
+// and goes on.
 func newFlushCheckedRuntime(t *testing.T) *Runtime {
 	t.Helper()
 	r, h := newCapturingRuntime(t)
 	t.Cleanup(func() {
-		if n := h.count(slog.LevelWarn, guestSyncFailedMessage); n != 0 {
-			t.Errorf("the runtime logged %q %d time(s), want none", guestSyncFailedMessage, n)
+		for _, msg := range []string{guestSyncFailedMessage, guestFreezeFailedMessage} {
+			if n := h.count(slog.LevelWarn, msg); n != 0 {
+				t.Errorf("the runtime logged %q %d time(s), want none", msg, n)
+			}
 		}
 	})
 	return r

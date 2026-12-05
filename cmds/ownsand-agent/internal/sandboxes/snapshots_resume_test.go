@@ -160,6 +160,28 @@ func TestSnapshotCaptureAndResumeFailureRecordsSourcePaused(t *testing.T) {
 	requireResumeReachesRuntime(t, e, id)
 }
 
+// A runtime that refuses a disk-only capture without a durable boundary fails
+// the snapshot with a FAILED_PRECONDITION error and leaves no READY record,
+// and the source stays as it was.
+func TestSnapshotWithoutDurableBoundaryFailsPrecondition(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
+	e.rt.mu.Lock()
+	e.rt.snapshotErr = fmt.Errorf("fcrt: refused: %w", vmruntime.ErrNoDurableBoundary)
+	e.rt.mu.Unlock()
+	snapID, _ := uuidv7.NewString()
+	entry, err := e.m.CreateSnapshot(t.Context(), &ownsandv1.CreateSnapshotCommand{SnapshotId: snapID, SandboxId: id})
+	var ce *CommandError
+	if entry != nil || !errors.As(err, &ce) || ce.Code != ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION {
+		t.Fatalf("snapshot = %v, %v, want FAILED_PRECONDITION and no entry", entry, err)
+	}
+	requireNoSnapshot(t, e, snapID)
+	if got := e.sandboxState(id); got != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+		t.Fatalf("source state %v, want RUNNING", got)
+	}
+}
+
 // TestSnapshotUncertainTransitionBypassesRecordedStateShortcut checks the
 // outcome that vmruntime.SnapshotWithPause derives from a pause or resume
 // error that wraps vmruntime.ErrStateUncertain, like the Hyper-V runtime

@@ -37,6 +37,9 @@ type recorder struct {
 	rejectResume bool
 	// omitExitStatus makes the fake guest end an exec without an exit status.
 	omitExitStatus bool
+	// handleExec, when set, runs for every guest exec before the fake guest
+	// answers. A non-nil result replaces the default zero exit.
+	handleExec func(command string) *ownsandv1.ExecExited
 }
 
 func (r *recorder) add(e string) {
@@ -85,6 +88,11 @@ func (g *fakeGuest) Serve(_ context.Context, s *connect.BidiStream[ownsandv1.Ser
 		exited := &ownsandv1.ExecExited{Status: &ownsandv1.ExecExited_ExitCode{ExitCode: 0}}
 		if g.rec.omitExitStatus {
 			exited = &ownsandv1.ExecExited{}
+		}
+		if g.rec.handleExec != nil {
+			if e := g.rec.handleExec(strings.Join(exec.GetCommand(), " ")); e != nil {
+				exited = e
+			}
 		}
 		if err := s.Send(&ownsandv1.ServeResponse{Frame: datapath.MustNewFrame(req.GetFrame().GetStreamId(), exec.GetSandboxId(),
 			&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Exited{Exited: exited}})}); err != nil {
@@ -270,7 +278,7 @@ func TestPauseFlushesGuestBeforeFreezing(t *testing.T) {
 	if err := r.Pause(ctx, v); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"exec sync", `api PATCH /vm {"state":"Paused"}`}
+	want := []string{"exec fsfreeze --freeze /", `api PATCH /vm {"state":"Paused"}`}
 	if got := rec.list(); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("pause events %q, want %q", got, want)
 	}
@@ -293,7 +301,8 @@ func TestPauseFlushesGuestBeforeFreezing(t *testing.T) {
 	}
 }
 
-// A snapshot of a running VM flushes, pauses, copies and resumes it.
+// A snapshot of a running disk-only VM freezes the guest, pauses, copies,
+// resumes and thaws it.
 func TestSnapshotOfRunningVMFlushesOnce(t *testing.T) {
 	r := newFlushCheckedRuntime(t)
 	rec := &recorder{}
@@ -305,7 +314,7 @@ func TestSnapshotOfRunningVMFlushesOnce(t *testing.T) {
 	if _, err := r.Snapshot(context.Background(), v, filepath.Join(t.TempDir(), "snap")); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"exec sync", `api PATCH /vm {"state":"Paused"}`, `api PATCH /vm {"state":"Resumed"}`}
+	want := []string{"exec fsfreeze --freeze /", `api PATCH /vm {"state":"Paused"}`, `api PATCH /vm {"state":"Resumed"}`, "exec fsfreeze --unfreeze /"}
 	if got := rec.list(); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("snapshot events %q, want %q", got, want)
 	}
@@ -421,17 +430,28 @@ func TestSnapshotCanceledBeforePauseSendsNoPatch(t *testing.T) {
 func TestSnapshotCanceledWhileAwaitingPauseReply(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
+		network      ownsandv1.NetworkMode
 		rejectResume bool
 		sourceState  ownsandv1.SandboxState
+		wantEvents   []string
+		wantFrozen   bool
 	}{
-		{"resume succeeds", false, ownsandv1.SandboxState_SANDBOX_STATE_UNSPECIFIED},
-		{"resume rejected", true, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED},
+		{"memory resume succeeds", ownsandv1.NetworkMode_NETWORK_MODE_NONE, false, ownsandv1.SandboxState_SANDBOX_STATE_UNSPECIFIED,
+			[]string{"exec sync", `api PATCH /vm {"state":"Paused"}`, `api PATCH /vm {"state":"Resumed"}`}, false},
+		{"memory resume rejected", ownsandv1.NetworkMode_NETWORK_MODE_NONE, true, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED,
+			[]string{"exec sync", `api PATCH /vm {"state":"Paused"}`, `api PATCH /vm {"state":"Resumed"}`}, false},
+		// The freeze of a disk-only source ends with the resume; a source that
+		// stays paused keeps it, because its later resume thaws the guest.
+		{"disk resume succeeds", ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND, false, ownsandv1.SandboxState_SANDBOX_STATE_UNSPECIFIED,
+			[]string{"exec fsfreeze --freeze /", `api PATCH /vm {"state":"Paused"}`, `api PATCH /vm {"state":"Resumed"}`, "exec fsfreeze --unfreeze /"}, false},
+		{"disk resume rejected", ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND, true, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED,
+			[]string{"exec fsfreeze --freeze /", `api PATCH /vm {"state":"Paused"}`, `api PATCH /vm {"state":"Resumed"}`}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newFlushCheckedRuntime(t)
 			rec := &recorder{rejectResume: tc.rejectResume}
 			v := startFakeVM(t, r, "s1", rec)
-			v.network = ownsandv1.NetworkMode_NETWORK_MODE_NONE
+			v.network = tc.network
 			snapDir := filepath.Join(t.TempDir(), "snap")
 			applied := make(chan context.Context, 1)
 			release := make(chan struct{})
@@ -491,13 +511,15 @@ func TestSnapshotCanceledWhileAwaitingPauseReply(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("snapshot did not return after the pause reply")
 			}
-			want := []string{"exec sync", `api PATCH /vm {"state":"Paused"}`, `api PATCH /vm {"state":"Resumed"}`}
-			if got := rec.list(); !slices.Equal(got, want) {
-				t.Fatalf("snapshot events %q, want %q", got, want)
+			if got := rec.list(); !slices.Equal(got, tc.wantEvents) {
+				t.Fatalf("snapshot events %q, want %q", got, tc.wantEvents)
 			}
 			v.mu.Lock()
-			paused := v.paused
+			paused, frozen := v.paused, v.frozen
 			v.mu.Unlock()
+			if frozen != tc.wantFrozen {
+				t.Fatalf("runtime frozen = %v, want %v", frozen, tc.wantFrozen)
+			}
 			if paused != tc.rejectResume {
 				t.Fatalf("runtime paused = %v, want %v", paused, tc.rejectResume)
 			}
@@ -809,7 +831,7 @@ func TestSnapshotReconcilesLostResumeReply(t *testing.T) {
 				if _, err := r.Snapshot(t.Context(), v, filepath.Join(t.TempDir(), "next")); err != nil {
 					t.Fatal(err)
 				}
-				want := []string{"exec sync", `api PATCH /vm {"state":"Paused"}`, `api PATCH /vm {"state":"Resumed"}`}
+				want := []string{"exec fsfreeze --freeze /", `api PATCH /vm {"state":"Paused"}`, `api PATCH /vm {"state":"Resumed"}`, "exec fsfreeze --unfreeze /"}
 				if got := rec.list()[before:]; !slices.Equal(got, want) {
 					t.Errorf("follow-up capture = %q, want %q", got, want)
 				}
@@ -848,7 +870,7 @@ func TestPauseAndExplicitResumeReconcileLostReplies(t *testing.T) {
 	if err := r.Resume(t.Context(), v); err != nil || v.paused || paused.Load() {
 		t.Fatalf("resume = %v, cached paused = %v, live paused = %v", err, v.paused, paused.Load())
 	}
-	want := []string{"exec sync", `api PATCH /vm {"state":"Paused"}`, "api GET / ", `api PATCH /vm {"state":"Resumed"}`, "api GET / "}
+	want := []string{"exec fsfreeze --freeze /", `api PATCH /vm {"state":"Paused"}`, "api GET / ", `api PATCH /vm {"state":"Resumed"}`, "api GET / ", "exec fsfreeze --unfreeze /"}
 	if got := rec.list(); !slices.Equal(got, want) {
 		t.Errorf("transition events = %q, want %q", got, want)
 	}

@@ -23,6 +23,12 @@ var ErrUnsupported = errors.New("vmruntime: not supported")
 // even when the requested state matches its record.
 var ErrStateUncertain = errors.New("vmruntime: VM state could not be confirmed")
 
+// ErrNoDurableBoundary reports a disk-only snapshot that the runtime refused
+// because the paused guest has no confirmed durable boundary: its disk was not
+// quiesced from a final flush through the vCPU pause, so a disk copy could
+// miss writes that completed before the pause. The runtime captured nothing.
+var ErrNoDurableBoundary = errors.New("vmruntime: the sandbox has no confirmed durable boundary for a disk-only snapshot")
+
 // EffectiveMemoryMiB returns the configured memory for a VM. Hyper-V rounds
 // up to whole 2 MiB pages. A rounded size can exceed math.MaxInt64.
 func EffectiveMemoryMiB(kind config.RuntimeKind, requestedMiB int64) uint64 {
