@@ -162,6 +162,70 @@ func delayedJWKS(t *testing.T, f tokenFactory) (url string, arrived <-chan struc
 	return srv.URL, seen, rel
 }
 
+// keyLookupTimeout bounds every wait on a test signal so a regression fails the
+// test instead of hanging it.
+const keyLookupTimeout = 10 * time.Second
+
+// receive returns the next value from ch or fails the test when none arrives
+// within keyLookupTimeout.
+func receive[T any](t *testing.T, ch <-chan T, what string) T {
+	t.Helper()
+	select {
+	case value := <-ch:
+		return value
+	case <-time.After(keyLookupTimeout):
+		t.Fatalf("timed out waiting for %s", what)
+		var zero T
+		return zero
+	}
+}
+
+// observedContext reports on waiting once Validate selects on the context's
+// Done channel, which happens after the caller registered with the shared key
+// fetch. A context that has not ended yet reports no error.
+type observedContext struct {
+	context.Context
+	waiting chan struct{}
+	once    sync.Once
+}
+
+func (c *observedContext) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.waiting) })
+	return c.Context.Done()
+}
+
+// expiringContext behaves like a context whose deadline elapses when the test
+// calls expire. The test controls the moment so the deadline cannot pass before
+// the caller reaches the shared key fetch, which a wall-clock timeout cannot
+// guarantee.
+type expiringContext struct {
+	observedContext
+	done chan struct{}
+}
+
+func newExpiringContext() *expiringContext {
+	return &expiringContext{
+		observedContext: observedContext{Context: context.Background(), waiting: make(chan struct{})},
+		done:            make(chan struct{}),
+	}
+}
+
+func (c *expiringContext) Done() <-chan struct{} {
+	c.observedContext.once.Do(func() { close(c.waiting) })
+	return c.done
+}
+
+func (c *expiringContext) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+func (c *expiringContext) expire() { close(c.done) }
+
 func TestLogtoValidatorCallerContextEndsDuringKeyLookup(t *testing.T) {
 	t.Parallel()
 	key, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
@@ -174,9 +238,10 @@ func TestLogtoValidatorCallerContextEndsDuringKeyLookup(t *testing.T) {
 	url, arrived, release := delayedJWKS(t, f)
 	v := NewLogtoValidator(LogtoConfig{Issuer: f.issuer, Audience: "https://sandrun.api.delino.io", JWKSURL: url, Now: func() time.Time { return now }})
 
-	canceled, cancel := context.WithCancel(context.Background())
-	expired, cancelExpired := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancelExpired()
+	cancelCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	canceled := &observedContext{Context: cancelCtx, waiting: make(chan struct{})}
+	expired := newExpiringContext()
 	live := make(chan error, 1)
 	go func() {
 		sub, err := v.Validate(context.Background(), token)
@@ -185,26 +250,42 @@ func TestLogtoValidatorCallerContextEndsDuringKeyLookup(t *testing.T) {
 		}
 		live <- err
 	}()
-	<-arrived // The shared fetch is now in flight.
+	// The shared fetch is now in flight. The live waiter must not finish first.
+	select {
+	case <-arrived:
+	case err := <-live:
+		t.Fatalf("live waiter finished before the key fetch started: %v", err)
+	case <-time.After(keyLookupTimeout):
+		t.Fatal("timed out waiting for the key fetch to start")
+	}
 	canceledResult := make(chan error, 1)
 	go func() { _, err := v.Validate(canceled, token); canceledResult <- err }()
 	expiredResult := make(chan error, 1)
 	go func() { _, err := v.Validate(expired, token); expiredResult <- err }()
-	time.Sleep(50 * time.Millisecond)
+	// End each caller context only after its caller waits on the shared fetch.
+	receive(t, canceled.waiting, "the canceled caller to wait for the key fetch")
+	receive(t, expired.waiting, "the expiring caller to wait for the key fetch")
 	cancel()
-	if err := <-canceledResult; !errors.Is(err, context.Canceled) || errors.Is(err, ErrInvalidToken) {
+	if err := receive(t, canceledResult, "the canceled caller"); !errors.Is(err, context.Canceled) || errors.Is(err, ErrInvalidToken) {
 		t.Fatalf("canceled caller: error = %v, want context.Canceled", err)
 	}
-	if err := <-expiredResult; !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrInvalidToken) {
+	expired.expire()
+	if err := receive(t, expiredResult, "the expiring caller"); !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrInvalidToken) {
 		t.Fatalf("expired caller: error = %v, want context.DeadlineExceeded", err)
 	}
 	// A caller that is already canceled never starts a fetch of its own.
-	if _, err := v.Validate(canceled, token); !errors.Is(err, context.Canceled) {
+	if _, err := v.Validate(cancelCtx, token); !errors.Is(err, context.Canceled) {
 		t.Fatalf("already canceled caller: error = %v", err)
 	}
-	// The third waiter still gets its answer from the shared fetch.
+	// The live waiter is still waiting for the shared fetch.
+	select {
+	case err := <-live:
+		t.Fatalf("live waiter finished before the key fetch was released: %v", err)
+	default:
+	}
+	// The live waiter still gets its answer from the shared fetch.
 	release()
-	if err := <-live; err != nil {
+	if err := receive(t, live, "the live waiter"); err != nil {
 		t.Fatalf("live waiter: %v", err)
 	}
 }
