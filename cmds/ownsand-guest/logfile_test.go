@@ -188,7 +188,8 @@ func TestOpenLogFileAtExactlyRotateLimitWarnsNothing(t *testing.T) {
 	if _, err := f.WriteAt([]byte{'\n'}, logRotateBytes-1); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Close(); err != nil {
+	// The open below needs the file released; report a failed close.
+	if err := closeSeed(); err != nil {
 		t.Fatal(err)
 	}
 	out := openLogForTest(t, dir, logRotateBytes)
@@ -426,7 +427,7 @@ func TestRunReportsFailedLogRotationInTheActiveLog(t *testing.T) {
 					return openLogFile(dir, smallLogLimit)
 				}, processor)
 			}()
-			waitServing(t, sock)
+			waitServing(t, sock, code, nil)
 			cancel()
 			select {
 			case c := <-code:
