@@ -430,14 +430,17 @@ func stableKey(key string) bool {
 
 // httpURL checks that value is an absolute http or https URL with a host name
 // (a port alone such as https://:443 has none). The decoded host name must
-// contain no whitespace. The URL must have no query or fragment. The
-// returned value has no trailing slash. A port, when present,
+// contain no whitespace, and neither may the raw value: a literal Unicode
+// space such as U+00A0 in the path would otherwise stay in the configured URL
+// (a percent-encoded space is kept as written). The URL must have no query or
+// fragment. The returned value has no trailing slash. A port, when present,
 // must fit in 16 bits: url.Parse accepts any digit string, so a value such as
 // https://127.0.0.1:65536 would otherwise only fail on the first request.
 func httpURL(name, value string) (string, error) {
 	u, err := url.Parse(value)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" ||
-		strings.ContainsFunc(u.Hostname(), unicode.IsSpace) || u.User != nil ||
+		strings.ContainsFunc(u.Hostname(), unicode.IsSpace) || strings.ContainsFunc(value, unicode.IsSpace) ||
+		u.User != nil ||
 		u.RawQuery != "" || u.Fragment != "" || strings.Contains(value, "#") || strings.Contains(value, "?") {
 		return "", fmt.Errorf("%s must be an http or https URL", name)
 	}
