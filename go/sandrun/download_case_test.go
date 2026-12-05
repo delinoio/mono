@@ -1012,6 +1012,9 @@ func TestReplacePathSerializesAliasedSpellings(t *testing.T) {
 				if err := <-otherDone; err != nil {
 					t.Errorf("separate parent publication error = %v", err)
 				}
+				if err := <-unrelatedDone; err != nil {
+					t.Errorf("unrelated publication error = %v", err)
+				}
 				if err := <-aliasDone; err != nil {
 					t.Errorf("aliased publication error = %v", err)
 				}
@@ -1026,6 +1029,9 @@ func TestReplacePathSerializesAliasedSpellings(t *testing.T) {
 			}
 			if content, err := os.ReadFile(otherDest); err != nil || string(content) != "other" {
 				t.Errorf("separate destination = %q, %v, want other", content, err)
+			}
+			if content, err := os.ReadFile(unrelatedDest); err != nil || string(content) != "unrelated" {
+				t.Errorf("unrelated destination = %q, %v, want unrelated", content, err)
 			}
 		})
 	}
