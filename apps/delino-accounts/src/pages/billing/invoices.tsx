@@ -19,7 +19,7 @@ import {
 } from "@delino/accounts-protos/v1/credit_pb";
 import { useI18n } from "../../i18n.ts";
 import { formatUsd } from "../../money.ts";
-import { isReadOnBlocked } from "../../paging.ts";
+import { getNextUnusedPageParam, isReadOnBlocked } from "../../paging.ts";
 
 /**
  * Opens an empty tab synchronously, inside the click, so that pop-up
@@ -71,7 +71,7 @@ export function InvoicesSection() {
     { billingAccountId, pageSize: LIST_PAGE_SIZE, pageToken: "" },
     {
       pageParamKey: "pageToken",
-      getNextPageParam: (last) => last.nextPageToken || undefined,
+      getNextPageParam: getNextUnusedPageParam,
     },
   );
   const list = invoices.data?.pages.flatMap((page) => page.invoices) ?? [];

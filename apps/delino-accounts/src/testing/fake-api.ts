@@ -158,6 +158,16 @@ export interface FakeApi {
   billingAccountsNextToken:
     ((requestToken: string, token: string) => string) | undefined;
   /**
+   * Replaces the `next_page_token` of a `ListUsageSummary`,
+   * `ListLedgerEntries` or `ListInvoices` response, like
+   * `billingAccountsNextToken`, so that a test can serve a chain of the
+   * show-more lists whose tokens repeat.
+   */
+  listNextToken: Map<
+    "ListUsageSummary" | "ListLedgerEntries" | "ListInvoices",
+    (requestToken: string, token: string) => string
+  >;
+  /**
    * Holds every call of a method until the promise settles, so that a test
    * can observe what the page does while a request is still in flight. Only
    * `GetBillingAccount`, `GetInvoiceUrl`, `ListBillingAccounts`,
@@ -368,6 +378,7 @@ export function createFakeApi({
     failNext: new Map<string, ConnectError>(),
     failContinuation: new Map<string, ConnectError>(),
     billingAccountsNextToken: undefined,
+    listNextToken: new Map(),
     gates: new Map<string, Promise<unknown>>(),
   } as FakeApi;
   let nextId = 100;
@@ -791,7 +802,14 @@ export function createFakeApi({
           return left.ledgerEntryId > right.ledgerEntryId ? -1 : 1;
         });
         const { page, nextPageToken } = paginate(ledger, req);
-        return { ledgerEntries: page, nextPageToken };
+        return {
+          ledgerEntries: page,
+          nextPageToken:
+            api.listNextToken.get("ListLedgerEntries")?.(
+              req.pageToken,
+              nextPageToken,
+            ) ?? nextPageToken,
+        };
       },
       getSubscription(req) {
         record("GetSubscription", req);
@@ -886,7 +904,14 @@ export function createFakeApi({
           },
         );
         const { page, nextPageToken } = paginate(invoices, req);
-        return { invoices: page, nextPageToken };
+        return {
+          invoices: page,
+          nextPageToken:
+            api.listNextToken.get("ListInvoices")?.(
+              req.pageToken,
+              nextPageToken,
+            ) ?? nextPageToken,
+        };
       },
       async getInvoiceUrl(req) {
         record("GetInvoiceUrl", req);
@@ -934,7 +959,15 @@ export function createFakeApi({
         const totalAmountUsdMicros =
           monthlyTotal > MAX_INT64 ? MAX_INT64 : monthlyTotal;
         const { page, nextPageToken } = paginate(rows, req);
-        return { rows: page, totalAmountUsdMicros, nextPageToken };
+        return {
+          rows: page,
+          totalAmountUsdMicros,
+          nextPageToken:
+            api.listNextToken.get("ListUsageSummary")?.(
+              req.pageToken,
+              nextPageToken,
+            ) ?? nextPageToken,
+        };
       },
     });
   });
