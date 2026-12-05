@@ -143,3 +143,66 @@ func TestUnlinkOfClosedLinkAfterLockWaitChangesNothing(t *testing.T) {
 		t.Fatalf("organization_unlinked audit times = %v, want none", got)
 	}
 }
+
+func linkTimeOf(t *testing.T, env *testenv.Env, org string) time.Time {
+	t.Helper()
+	var at time.Time
+	if err := env.DB.Pool.QueryRow(ctx(), `SELECT link_time FROM organization_links WHERE service = 'ownsand' AND organization_id = $1`,
+		org).Scan(&at); err != nil {
+		t.Fatal(err)
+	}
+	return at.UTC()
+}
+
+// TestUnlinkAuditTimeMatchesStoredUnlinkTime compares the create time of the
+// organization_unlinked audit event with the stored unlink_time. The stored
+// unlink time is floored at the link time, so a clock that reads earlier than
+// the link time must give both the link time, and a later clock gives both
+// the unlink time. A repeated unlink adds no audit event.
+func TestUnlinkAuditTimeMatchesStoredUnlinkTime(t *testing.T) {
+	t.Parallel()
+	t.Run("clock before link time", func(t *testing.T) {
+		t.Parallel()
+		env := testenv.New(t)
+		f := newFixture(t, env)
+		org := newOrg(t)
+		link(t, env, f.AccountID, org, f.Owner.ID, "org")
+		linkedAt := linkTimeOf(t, env, org)
+		env.Clock.Set(linkedAt.Add(-time.Hour))
+		unlink(t, env, org)
+		if got := unlinkTime(t, env, org); !got.Equal(linkedAt) {
+			t.Fatalf("unlink_time = %s, want the link time %s", got, linkedAt)
+		}
+		if audit := unlinkAuditTimes(t, env, f.AccountID); len(audit) != 1 || !audit[0].Equal(linkedAt) {
+			t.Fatalf("organization_unlinked audit times = %v, want one at the link time %s", audit, linkedAt)
+		}
+		// A repeated unlink changes nothing, whatever the clock reads.
+		env.Clock.Set(linkedAt.Add(time.Hour))
+		unlink(t, env, org)
+		if got := unlinkTime(t, env, org); !got.Equal(linkedAt) {
+			t.Fatalf("unlink_time after a repeated unlink = %s, want %s", got, linkedAt)
+		}
+		if audit := unlinkAuditTimes(t, env, f.AccountID); len(audit) != 1 {
+			t.Fatalf("organization_unlinked audit times after a repeated unlink = %v, want one", audit)
+		}
+	})
+
+	t.Run("clock after link time", func(t *testing.T) {
+		t.Parallel()
+		env := testenv.New(t)
+		f := newFixture(t, env)
+		org := newOrg(t)
+		link(t, env, f.AccountID, org, f.Owner.ID, "org")
+		linkedAt := linkTimeOf(t, env, org)
+		env.Clock.Set(linkedAt.Add(time.Hour))
+		unlink(t, env, org)
+		got := unlinkTime(t, env, org)
+		if !got.After(linkedAt) {
+			t.Fatalf("unlink_time = %s, want a time after the link time %s", got, linkedAt)
+		}
+		audit := unlinkAuditTimes(t, env, f.AccountID)
+		if len(audit) != 1 || !audit[0].Equal(got) {
+			t.Fatalf("organization_unlinked audit times = %v, want one at the unlink time %s", audit, got)
+		}
+	})
+}
