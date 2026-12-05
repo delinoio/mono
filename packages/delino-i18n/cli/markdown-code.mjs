@@ -179,8 +179,10 @@ function fenceMarker(content) {
 }
 
 // Blocks that the scan tracks only to find where they end. They are never
-// yielded, because their text is neither code nor a paragraph.
-const IGNORED_BLOCKS = new Set(["comment", "rawHtml"]);
+// yielded, because their text is neither code nor a paragraph. An HTML comment
+// block is yielded with its range, because its text is not Markdown either: the
+// link scan must skip it.
+const IGNORED_BLOCKS = new Set(["rawHtml"]);
 
 function* markdownBlocks(text, bodyStart) {
   const containers = [];
@@ -234,7 +236,11 @@ function* markdownBlocks(text, bodyStart) {
       continue;
     }
     if (sameContainer && block?.kind === "comment") {
-      if (content.includes("-->")) block = undefined;
+      block.end = end;
+      if (content.includes("-->")) {
+        yield block;
+        block = undefined;
+      }
       continue;
     }
     if (sameContainer && block?.kind === "rawHtml") {
@@ -304,7 +310,13 @@ function* markdownBlocks(text, bodyStart) {
       continue;
     }
     if (commentStart.test(content)) {
-      if (!content.includes("-->")) block = { kind: "comment" };
+      // The block runs to the end of the line that holds `-->`, including any
+      // text after the closing delimiter on that line.
+      block = { kind: "comment", start, end };
+      if (content.includes("-->")) {
+        yield block;
+        block = undefined;
+      }
       continue;
     }
     if (rawHtmlStart.test(content)) {
@@ -335,6 +347,9 @@ const HTML_ATTRIBUTE = [
   `(?:${HTML_WHITESPACE}*=${HTML_WHITESPACE}*`,
   `(?:[^ \\t\\r\\n"'=<>\`]+|'[^']*'|"[^"]*"))?`,
 ].join("");
+// An inline HTML comment as CommonMark defines it: `<!-->`, `<!--->` or
+// `<!--`, any text without `-->` and `-->`.
+const HTML_COMMENT = /<!--(?:-?>|[\s\S]*?-->)/uy;
 const HTML_TAG = new RegExp(
   `<(?:[A-Za-z][A-Za-z0-9-]*(?:${HTML_ATTRIBUTE})*${HTML_WHITESPACE}*/?>|/[A-Za-z][A-Za-z0-9-]*${HTML_WHITESPACE}*>)`,
   "uy",
@@ -390,8 +405,9 @@ function scanInlineCode(text, start, end, ranges) {
           if (link) skipEnd = link.close + 1;
         }
       } else if (char === "<") {
+        HTML_COMMENT.lastIndex = position;
         HTML_TAG.lastIndex = position;
-        const tag = HTML_TAG.exec(paragraph);
+        const tag = HTML_COMMENT.exec(paragraph) ?? HTML_TAG.exec(paragraph);
         if (tag) skipEnd = position + tag[0].length;
       }
       position++;
@@ -523,8 +539,32 @@ function headingIds(text, start, end, code, codeIndex) {
   return ids;
 }
 
+// Appends the inline HTML comments of a paragraph or heading. A comment that
+// starts inside a code span of the same block is code text, not a comment.
+function scanInlineComments(text, start, end, code, codeIndex, comments) {
+  let cursor = start;
+  for (const match of text.slice(start, end).matchAll(/<!--/gu)) {
+    const position = start + match.index;
+    if (position < cursor) continue;
+    if (
+      code
+        .slice(codeIndex)
+        .some((range) => range.start <= position && position < range.end)
+    )
+      continue;
+    HTML_COMMENT.lastIndex = position;
+    const comment = HTML_COMMENT.exec(text);
+    if (!comment || position + comment[0].length > end) continue;
+    cursor = position + comment[0].length;
+    comments.push({ start: position, end: cursor });
+  }
+}
+
+// `comments` holds the ranges of the HTML comments, as blocks and inline. Their
+// text is not Markdown, so link scanning and route localization skip it.
 export function scanMarkdown(text, bodyStart = 0) {
   const code = [];
+  const comments = [];
   const headings = [];
   // Offsets of the lines that continue a paragraph. A link reference
   // definition cannot interrupt a paragraph, so such a line is never one.
@@ -547,6 +587,10 @@ export function scanMarkdown(text, bodyStart = 0) {
       code.push({ start: block.start, end: block.end, block: true });
       continue;
     }
+    if (block.kind === "comment") {
+      comments.push({ start: block.start, end: block.end });
+      continue;
+    }
     for (const lineBreak of text
       .slice(block.start, block.end)
       .matchAll(/\r\n|[\r\n]/gu)) {
@@ -561,6 +605,7 @@ export function scanMarkdown(text, bodyStart = 0) {
     const codeIndex = code.length;
     // A setext heading is never a table: its underline has no pipe.
     scanBlockCode(text, inlineStart, block.end, code);
+    scanInlineComments(text, inlineStart, block.end, code, codeIndex, comments);
     if (block.level) {
       headings.push({
         level: block.level,
@@ -568,5 +613,5 @@ export function scanMarkdown(text, bodyStart = 0) {
       });
     }
   }
-  return { code, headings, continuations, blocks };
+  return { code, comments, headings, continuations, blocks };
 }
