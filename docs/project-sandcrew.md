@@ -82,7 +82,7 @@ SandCrew : ACP sessions, transcripts, chat UI
 ### Pause and resume
 
 - When the agent waits for user input, SandCrew pauses the session after the organization's pause delay (default 10 minutes). A paused session holds no vCPU or memory on its device, only disk, and its agent process continues with its state after the resume.
-- A message or a permission answer to a paused session starts the resume. The resume waits in the SandRun queue with the priority of the session's runner profile, for capacity on the device that holds the sandbox.
+- A message or a permission answer to a paused session starts the resume. One that arrives while the session is still pausing is saved at once, and the resume starts when the pause completes. The resume waits in the SandRun queue with the priority of the session's runner profile, for capacity on the device that holds the sandbox.
 - A paused session survives an agent restart, an agent update and a host reboot of its device.
 - Device temporarily offline: the session shows `DISCONNECTED` and waits for the device. Device lost or restore failed: the session ends with `DEVICE_LOST` or `RESTORE_FAILED`.
 - Paused-session retention: an organization setting, default 30 days, with "unlimited" as an allowed value. When it ends, SandCrew deletes the sandbox and ends the session with `PAUSED_RETENTION_EXPIRED`.
