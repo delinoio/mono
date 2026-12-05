@@ -629,7 +629,7 @@ func (s *Service) failCreateSendNotQueued(ctx context.Context, conn *hub.Conn, i
 	}
 	attrs := []any{slog.String("sandbox_id", info.sandboxID), slog.String("channel_id", conn.ID), slog.Any("send_error", sendErr)}
 	attempts, channelClosed, err := s.failUnsentCreate(ctx, conn, "create_fail_transition_retry", attrs[:2],
-		func(dbCtx context.Context) error { return s.failCreateRejected(dbCtx, info.sandboxID) })
+		func(dbCtx context.Context) error { return s.failCreateUnsent(dbCtx, info.sandboxID) })
 	attrs = append(attrs, slog.Int("attempts", attempts))
 	if err != nil {
 		s.Logger.ErrorContext(ctx, "create_send_fail_transition_failed", append(attrs, slog.Bool("channel_closed", channelClosed), slog.Any("error", err))...)
@@ -712,7 +712,7 @@ func (s *Service) finishSnapshotImport(ctx context.Context, conn *hub.Conn, info
 			// report of the replacement channel settles the sandbox.
 			attempts, channelClosed, err := s.failUnsentCreate(ctx, conn, "create_fail_transition_retry",
 				[]any{slog.String("sandbox_id", info.sandboxID), slog.String("channel_id", conn.ID)},
-				func(dbCtx context.Context) error { return s.failCreateRejected(dbCtx, info.sandboxID) })
+				func(dbCtx context.Context) error { return s.failCreateUnsent(dbCtx, info.sandboxID) })
 			if err != nil {
 				s.Logger.ErrorContext(ctx, "import_rejected_fail_create_failed", slog.String("sandbox_id", info.sandboxID), slog.String("channel_id", conn.ID),
 					slog.Int("attempts", attempts), slog.Bool("channel_closed", channelClosed), slog.Any("error", err))
@@ -762,7 +762,7 @@ func (s *Service) failImportTimeout(ctx context.Context, conn *hub.Conn, info co
 		slog.Duration("import_wait", s.Timing.ImportWait),
 	}
 	attempts, channelClosed, err := s.failUnsentCreate(ctx, conn, "create_fail_transition_retry", []any{slog.String("sandbox_id", info.sandboxID), slog.String("channel_id", conn.ID)},
-		func(dbCtx context.Context) error { return s.failCreateRejected(dbCtx, info.sandboxID) })
+		func(dbCtx context.Context) error { return s.failCreateUnsent(dbCtx, info.sandboxID) })
 	attrs = append(attrs, slog.Int("attempts", attempts))
 	if err != nil {
 		s.Logger.ErrorContext(ctx, "import_timeout_fail_create_failed", append(attrs, slog.Bool("channel_closed", channelClosed), slog.Any("error", err))...)
