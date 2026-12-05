@@ -3,6 +3,7 @@
 package testenv
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"fmt"
@@ -949,13 +950,15 @@ func (a *FakeAgent) defaultAnswerOn(ch agentStream, cmd *ownsandv1.AgentCommand)
 		}
 		var parts []*ownsandv1.SnapshotPart
 		for _, u := range grant.GetPartUrls() {
-			if err := a.uploadPart(u.GetUrl(), 1<<20); err != nil {
+			if err := a.uploadPart(u.GetUrl(), ExportPartSize); err != nil {
 				return &ownsandv1.AgentCommandResult{Error: &ownsandv1.ErrorDetail{
 					Code: ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, Message: "failed to parse snapshot part upload URL",
 				}}
 			}
-			sum := sha256.Sum256([]byte(u.GetUrl()))
-			parts = append(parts, &ownsandv1.SnapshotPart{PartNumber: u.GetPartNumber(), SizeBytes: 1 << 20, Sha256: sum[:]})
+			// The digest covers the bytes that a fixture serves for the part, so
+			// an import that downloads those bytes can verify them against the
+			// manifest.
+			parts = append(parts, &ownsandv1.SnapshotPart{PartNumber: u.GetPartNumber(), SizeBytes: ExportPartSize, Sha256: ExportPartDigest(u.GetPartNumber())})
 		}
 		return &ownsandv1.AgentCommandResult{Result: &ownsandv1.AgentCommandResult_ExportSnapshot{ExportSnapshot: &ownsandv1.ExportSnapshotResult{Parts: parts, SizeBytes: 2 << 20}}}
 	case *ownsandv1.AgentCommand_ImportSnapshot:
@@ -1063,6 +1066,25 @@ func Eventually(t testing.TB, what string, cond func() bool) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// ExportPartSize is the size in bytes of every part that the fake agent
+// exports.
+const ExportPartSize = 1 << 20
+
+// ExportPartBody returns the bytes that a fixture serves for an exported part:
+// ExportPartSize bytes of a repeated ASCII line that names the part. The body
+// is deterministic and differs for every part number.
+func ExportPartBody(partNumber int32) []byte {
+	line := []byte(fmt.Sprintf("fake-export-part-%d\n", partNumber))
+	return bytes.Repeat(line, ExportPartSize/len(line)+1)[:ExportPartSize]
+}
+
+// ExportPartDigest returns the SHA-256 digest of ExportPartBody(partNumber),
+// the digest that the fake agent reports in the export manifest.
+func ExportPartDigest(partNumber int32) []byte {
+	sum := sha256.Sum256(ExportPartBody(partNumber))
+	return sum[:]
 }
 
 // uploadPart stores an object of size bytes under the key of a signed

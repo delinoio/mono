@@ -5,6 +5,7 @@ package api_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -268,7 +269,8 @@ func TestLegacySnapshotExport(t *testing.T) {
 				f.run(0)
 				f.wantExported(t, false)
 			}
-			bodies := []string{strings.Repeat("1", 1<<20), strings.Repeat("2", 1<<20)}
+			// The fixture serves the bytes that the fake agent hashed at export.
+			bodies := []string{string(testenv.ExportPartBody(1)), string(testenv.ExportPartBody(2))}
 			mu.Lock()
 			objects[f.prefix+"1"] = bodies[0]
 			if !tc.missing {
@@ -301,10 +303,14 @@ func TestLegacySnapshotExport(t *testing.T) {
 				t.Fatal(err)
 			}
 			commandID := importCommandID()
+			importParts := agent.WaitFor("import command", func(e *ownsandv1.AgentEnvelope) bool {
+				return e.GetCommand().GetCommandId() == commandID
+			}).GetCommand().GetImportSnapshot().GetParts()
 			grant := requestDownloadURLs(agent, f.snapID, "read-export")
 			if grant.GetError() != nil || len(grant.GetPartUrls()) != 2 {
 				t.Fatal("expected a successful grant with two download URLs")
 			}
+			downloaded := make([][]byte, 0, len(grant.GetPartUrls()))
 			for i, part := range grant.GetPartUrls() {
 				req, err := http.NewRequestWithContext(ctx, http.MethodGet, part.GetUrl(), nil)
 				if err != nil {
@@ -322,9 +328,82 @@ func TestLegacySnapshotExport(t *testing.T) {
 				if resp.StatusCode != http.StatusOK || err != nil || string(data) != bodies[i] {
 					t.Fatalf("download of part %d returned status %d and %d bytes, read error: %v", part.GetPartNumber(), resp.StatusCode, len(data), err)
 				}
+				downloaded = append(downloaded, data)
+			}
+			// The agent never trusts the hashes in R2, so the downloaded bytes
+			// must match the digests that the control plane dispatched.
+			if err := checkPartDigests(importParts, downloaded); err != nil {
+				t.Fatal(err)
 			}
 			sendImportResult(agent, commandID)
 			waitState(t, f.org.OwnerClient, f.org.ID, created.Msg.GetSandbox().GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+		})
+	}
+}
+
+// checkPartDigests checks that the downloaded bytes of every part hash to the
+// digest of the same part in the manifest that an ImportSnapshot command
+// carries, and that the manifest covers exactly the downloaded parts. It
+// stands in for the digest check of the real agent.
+func checkPartDigests(manifest []*ownsandv1.SnapshotPart, downloaded [][]byte) error {
+	if len(manifest) != len(downloaded) {
+		return fmt.Errorf("import manifest has %d parts, downloaded %d", len(manifest), len(downloaded))
+	}
+	for i, part := range manifest {
+		if want := int32(i + 1); part.GetPartNumber() != want {
+			return fmt.Errorf("import manifest part %d has part number %d", want, part.GetPartNumber())
+		}
+		if got := sha256.Sum256(downloaded[i]); !bytes.Equal(got[:], part.GetSha256()) {
+			return fmt.Errorf("sha256 of downloaded part %d is %x, import manifest has %x", part.GetPartNumber(), got, part.GetSha256())
+		}
+	}
+	return nil
+}
+
+// TestCheckPartDigestsDetectsTamperedBody is the mutation check of the export
+// round trip: a served body that changed without its manifest entry, a
+// manifest entry that changed without its body and a manifest that lacks a
+// part must each fail the digest check.
+func TestCheckPartDigestsDetectsTamperedBody(t *testing.T) {
+	t.Parallel()
+	manifest := func() []*ownsandv1.SnapshotPart {
+		return []*ownsandv1.SnapshotPart{
+			{PartNumber: 1, SizeBytes: testenv.ExportPartSize, Sha256: testenv.ExportPartDigest(1)},
+			{PartNumber: 2, SizeBytes: testenv.ExportPartSize, Sha256: testenv.ExportPartDigest(2)},
+		}
+	}
+	bodies := func() [][]byte { return [][]byte{testenv.ExportPartBody(1), testenv.ExportPartBody(2)} }
+
+	if err := checkPartDigests(manifest(), bodies()); err != nil {
+		t.Fatalf("matching bodies failed the digest check: %v", err)
+	}
+	for _, tc := range []struct {
+		name   string
+		mutate func(manifest []*ownsandv1.SnapshotPart, bodies [][]byte) ([]*ownsandv1.SnapshotPart, [][]byte)
+	}{
+		{"served body changed", func(m []*ownsandv1.SnapshotPart, b [][]byte) ([]*ownsandv1.SnapshotPart, [][]byte) {
+			b[1][0] ^= 1
+			return m, b
+		}},
+		{"manifest digest changed", func(m []*ownsandv1.SnapshotPart, b [][]byte) ([]*ownsandv1.SnapshotPart, [][]byte) {
+			m[0].Sha256 = testenv.ExportPartDigest(2)
+			return m, b
+		}},
+		{"digest of the signed URL", func(m []*ownsandv1.SnapshotPart, b [][]byte) ([]*ownsandv1.SnapshotPart, [][]byte) {
+			sum := sha256.Sum256([]byte("memory://PUT/part-1"))
+			m[0].Sha256 = sum[:]
+			return m, b
+		}},
+		{"missing manifest part", func(m []*ownsandv1.SnapshotPart, b [][]byte) ([]*ownsandv1.SnapshotPart, [][]byte) {
+			return m[:1], b
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m, b := tc.mutate(manifest(), bodies())
+			if err := checkPartDigests(m, b); err == nil {
+				t.Fatal("the digest check passed for a mutated fixture")
+			}
 		})
 	}
 }
