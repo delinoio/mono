@@ -525,3 +525,62 @@ test("a reference-like paragraph continuation is not checked as a document route
     /Unknown document route in examples\.md: \/missing/u,
   );
 });
+
+test("quoted, listed and multi-line definitions are checked as document routes", async (t) => {
+  const { root } = await fixture(t);
+  await writeFile(join(root, "docs/en/guide.md"), "# Guide\n");
+  const sourcePath = join(root, "docs/en/examples.md");
+  await writeFile(
+    sourcePath,
+    [
+      "# Examples",
+      "",
+      "> [quoted]: /guide?x=1#y",
+      "",
+      "- [listed]: /guide",
+      "",
+      "[multi\nline]: /guide",
+      "",
+      "> ```",
+      "> [code]: /missing",
+      "> ```",
+      "",
+      "[quoted] [listed] [multi line]",
+      "",
+    ].join("\n"),
+  );
+  await generate(await loadProject(root), async (_locale, input) => input);
+  assert.equal(
+    await readFile(join(root, "docs/ko/examples.md"), "utf8"),
+    [
+      "# Examples",
+      "",
+      "> [quoted]: /ko/guide?x=1#y",
+      "",
+      "- [listed]: /ko/guide",
+      "",
+      "[multi\nline]: /ko/guide",
+      "",
+      "> ```",
+      "> [code]: /missing",
+      "> ```",
+      "",
+      "[quoted] [listed] [multi line]",
+      "",
+    ].join("\n"),
+  );
+  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
+
+  for (const definition of [
+    "> [missing]: /missing\n",
+    "- [missing]: /missing\n",
+    "[miss\ning]: /missing\n",
+  ]) {
+    await writeFile(sourcePath, `# Examples\n\n${definition}`);
+    await assert.rejects(
+      loadProject(root),
+      /Unknown document route in examples\.md: \/missing/u,
+      definition,
+    );
+  }
+});

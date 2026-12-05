@@ -3082,6 +3082,188 @@ test("consecutive definitions keep their destinations when prose follows", () =>
   validateTranslation(source, source.replace("/guide/four", "/x"), true);
 });
 
+test("definitions in block quotes, list items and multi-line labels localize and stay protected", () => {
+  const rejects = (source, target, name) =>
+    assert.throws(
+      () => validateTranslation(source, target, true),
+      /Translation changed protected links\./u,
+      name,
+    );
+  for (const [name, source, localized] of [
+    [
+      "multi-line label",
+      "[Guide][setup guide]\n\n[setup\nguide]: /guide\n",
+      "[Guide][setup guide]\n\n[setup\nguide]: /ko/guide\n",
+    ],
+    [
+      "multi-line label indented by the second line",
+      "[Guide][setup guide]\n\n[setup\n   guide]: /guide 'Title'\n",
+      "[Guide][setup guide]\n\n[setup\n   guide]: /ko/guide 'Title'\n",
+    ],
+    [
+      "block quote",
+      "[Guide][setup guide]\n\n> [setup guide]: /guide\n",
+      "[Guide][setup guide]\n\n> [setup guide]: /ko/guide\n",
+    ],
+    [
+      "block quote with a query and fragment",
+      "> [a]: /guide?x=1#y\n\n[a]\n",
+      "> [a]: /ko/guide?x=1#y\n\n[a]\n",
+    ],
+    [
+      "block quote without a space after the marker",
+      ">[a]: </guide/a b> 'Title'\n\n[a]\n",
+      ">[a]: </ko/guide/a b> 'Title'\n\n[a]\n",
+    ],
+    [
+      "nested block quotes",
+      "> > [a]: /guide\n\n[a]\n",
+      "> > [a]: /ko/guide\n\n[a]\n",
+    ],
+    [
+      "multi-line label in a block quote",
+      "> [setup\n> guide]: /guide\n\n[setup guide]\n",
+      "> [setup\n> guide]: /ko/guide\n\n[setup guide]\n",
+    ],
+    [
+      "destination and title on quoted lines",
+      "> [a]:\n> /guide\n> 'Title'\n\n[a]\n",
+      "> [a]:\n> /ko/guide\n> 'Title'\n\n[a]\n",
+    ],
+    [
+      "list item",
+      "- [guide]: /guide/getting-started\n\nSee [guide].\n",
+      "- [guide]: /ko/guide/getting-started\n\nSee [guide].\n",
+    ],
+    [
+      "ordered list item",
+      "1. [guide]: /guide\n\nSee [guide].\n",
+      "1. [guide]: /ko/guide\n\nSee [guide].\n",
+    ],
+    [
+      "list item in a block quote",
+      "> - [guide]: /guide\n\nSee [guide].\n",
+      "> - [guide]: /ko/guide\n\nSee [guide].\n",
+    ],
+    [
+      "list item after a paragraph",
+      "Text.\n- [guide]: /guide\n\nSee [guide].\n",
+      "Text.\n- [guide]: /ko/guide\n\nSee [guide].\n",
+    ],
+    [
+      "block quote after a paragraph",
+      "Text.\n> [guide]: /guide\n\nSee [guide].\n",
+      "Text.\n> [guide]: /ko/guide\n\nSee [guide].\n",
+    ],
+    [
+      "top-level control",
+      "[Guide][setup guide]\n\n[setup guide]: /guide\n",
+      "[Guide][setup guide]\n\n[setup guide]: /ko/guide\n",
+    ],
+  ]) {
+    assert.equal(localizeLinks(source, "ko", "en"), localized, name);
+    rejects(source, source.replace("/guide", "/another"), name);
+    // The label text and the case or spacing of the label can change.
+    validateTranslation(source, source.replace("Guide", "안내"), true);
+    // The localized output keeps the container marker, label and destination.
+    validateTranslation(source, localized.replace("/ko/guide", "/guide"), true);
+  }
+});
+
+test("quoted, listed and unquoted definitions resolve to the first definition of a label", () => {
+  const source = [
+    "[quoted]: /guide?x=1#y",
+    "",
+    "> [quoted]: /other",
+    "",
+    "> [only]: /guide/only",
+    "",
+    "[plain]: /guide/plain",
+    "",
+    "[quoted] [only] [plain]",
+    "",
+  ].join("\n");
+  assert.equal(
+    localizeLinks(source, "ko", "en"),
+    [
+      "[quoted]: /ko/guide?x=1#y",
+      "",
+      "> [quoted]: /ko/other",
+      "",
+      "> [only]: /ko/guide/only",
+      "",
+      "[plain]: /ko/guide/plain",
+      "",
+      "[quoted] [only] [plain]",
+      "",
+    ].join("\n"),
+  );
+  for (const [from, to] of [
+    ["/guide?x=1#y", "/guide?x=2#y"],
+    ["/guide/only", "/guide/changed"],
+    ["/guide/plain", "/guide/changed"],
+  ])
+    assert.throws(
+      () => validateTranslation(source, source.replace(from, to), true),
+      /Translation changed protected links\./u,
+      from,
+    );
+  // Both quoted definitions are definitions, so the shadowed one is protected.
+  assert.throws(
+    () => validateTranslation(source, source.replace("/other", "/x"), true),
+    /Translation changed protected links\./u,
+  );
+  // Locale-excluded routes and explicit locale links keep their paths.
+  const excluded = "> [a]: /source-only\n> [b]: /ko/guide\n\n[a] [b]\n";
+  assert.equal(
+    localizeLinks(excluded, "ko", "en", new Set(["/source-only", "/ko/guide"])),
+    excluded,
+  );
+});
+
+test("code and paragraph continuations in containers stay prose", () => {
+  // Code is not a definition: the route stays and the code stays protected.
+  for (const [name, code] of [
+    ["fence in a block quote", "> ```\n> [a]: /guide\n> ```\n\n[a]\n"],
+    ["tilde fence in a block quote", "> ~~~\n> [a]: /guide\n> ~~~\n\n[a]\n"],
+    ["fence in a list item", "- ```\n  [a]: /guide\n  ```\n\n[a]\n"],
+    ["top-level fence", "```\n[a]: /guide\n```\n\n[a]\n"],
+    ["indented code", "Text.\n\n    [a]: /guide\n\n[a]\n"],
+    ["indented code in a block quote", ">     [a]: /guide\n\n[a]\n"],
+    ["inline code", "> `[a]: /guide`\n\n[a]\n"],
+  ]) {
+    assert.equal(localizeLinks(code, "ko", "en"), code, name);
+    assert.throws(
+      () => validateTranslation(code, code.replace("/guide", "/another"), true),
+      /Translation changed protected code/u,
+      name,
+    );
+  }
+  // A continuation line or a broken label is prose: nothing is protected.
+  for (const [name, prose] of [
+    [
+      "quoted paragraph continuation",
+      "> Quoted route.\n> [a]: /guide\n\n[a]\n",
+    ],
+    ["lazy quoted continuation", "> Quoted route.\n[a]: /guide\n\n[a]\n"],
+    ["list item continuation", "- Item route.\n  [a]: /guide\n\n[a]\n"],
+    ["multi-line label ends at a blank line", "[a\n\nb]: /guide\n"],
+    ["multi-line label ends at a quoted blank line", "> [a\n>\n> b]: /guide\n"],
+  ]) {
+    assert.equal(localizeLinks(prose, "ko", "en"), prose, name);
+    validateTranslation(prose, prose.replace("/guide", "/another"), true);
+  }
+  // A definition inside a quote keeps being found after a quoted fence.
+  assert.equal(
+    localizeLinks(
+      "> ```\n> [a]: /guide\n> ```\n>\n> [b]: /guide\n",
+      "ko",
+      "en",
+    ),
+    "> ```\n> [a]: /guide\n> ```\n>\n> [b]: /ko/guide\n",
+  );
+});
+
 async function lockProject(t) {
   const root = await temporary(t);
   await writeJson(join(root, "i18n/locales.json"), {
