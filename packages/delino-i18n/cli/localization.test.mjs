@@ -3881,6 +3881,94 @@ test("a definition that continues a paragraph stays prose before an underline", 
   );
 });
 
+test("backtick lines in a raw HTML block never open a Markdown fence", () => {
+  const block = "<pre>\n```\n</pre>\n\n";
+  // The block closes at `</pre>`, so the heading after it is ordinary text.
+  validateTranslation(`${block}# Heading\n`, `${block}# Titre\n`, true);
+  validateTranslation(
+    `${block}# Heading {#intro}\n`,
+    `${block}# Titre {#intro}\n`,
+    true,
+  );
+  // The ordinary scan resumes after the block: the level and ID stay checked.
+  assert.throws(
+    () =>
+      validateTranslation(`${block}# Heading\n`, `${block}## Titre\n`, true),
+    /Translation changed protected heading structure/u,
+  );
+  assert.throws(
+    () =>
+      validateTranslation(
+        `${block}# Heading {#intro}\n`,
+        `${block}# Titre {#other}\n`,
+        true,
+      ),
+    /Translation changed protected heading IDs/u,
+  );
+  // The other type 1 tags, uppercase tags, a one-line block and a block
+  // inside a block quote behave the same.
+  for (const [name, html] of [
+    ["script", "<script>\n```\n</script>\n"],
+    ["style", "<style>\n```\n</style>\n"],
+    ["textarea", "<textarea>\n```\n</textarea>\n"],
+    ["uppercase", "<PRE>\n```\n</Pre>\n"],
+    ["one line", "<pre>```</pre>\n"],
+    ["with attributes", '<pre class="x">\n```\n</pre>\n'],
+    ["in a block quote", "> <pre>\n> ```\n> </pre>\n"],
+  ]) {
+    validateTranslation(`${html}\n# Heading\n`, `${html}\n# Titre\n`, true);
+    assert.throws(
+      () =>
+        validateTranslation(
+          `${html}\n# Heading\n`,
+          `${html}\n## Titre\n`,
+          true,
+        ),
+      /Translation changed protected heading structure/u,
+      name,
+    );
+  }
+  // The block can follow paragraph text without a blank line.
+  validateTranslation(
+    "Text\n<pre>\n```\n</pre>\n\n# Heading\n",
+    "Texte\n<pre>\n```\n</pre>\n\n# Titre\n",
+    true,
+  );
+});
+
+test("Markdown fences outside raw HTML blocks stay protected", () => {
+  assert.throws(
+    () =>
+      validateTranslation(
+        "```\ncode\n```\n\n# Heading\n",
+        "```\nother\n```\n\n# Titre\n",
+        true,
+      ),
+    /Translation changed protected code blocks/u,
+  );
+  // A real fence after a closed raw HTML block is still code.
+  const html = "<pre>\n```\n</pre>\n\n";
+  assert.throws(
+    () =>
+      validateTranslation(
+        `${html}\`\`\`\ncode\n\`\`\`\n`,
+        `${html}\`\`\`\nother\n\`\`\`\n`,
+        true,
+      ),
+    /Translation changed protected code blocks/u,
+  );
+  // Text that only starts with the tag name is not a raw HTML block.
+  assert.throws(
+    () =>
+      validateTranslation(
+        "<prefix>\n```\ncode\n```\n",
+        "<prefix>\n```\nother\n```\n",
+        true,
+      ),
+    /Translation changed protected code blocks/u,
+  );
+});
+
 async function lockProject(t) {
   const root = await temporary(t);
   await writeJson(join(root, "i18n/locales.json"), {

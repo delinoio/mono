@@ -127,6 +127,11 @@ const atxHeading = /^ {0,3}(#{1,6})(?= |$)/u;
 const setextUnderline = /^ {0,3}(=+|-+) *$/u;
 const blankLine = /^ *$/u;
 const commentStart = /^ {0,3}<!--/u;
+// CommonMark HTML block type 1: the block starts at a `pre`, `script`, `style`
+// or `textarea` open tag and ends at the line that contains any of their
+// closing tags, so a backtick line inside it is raw text, not a fence.
+const rawHtmlStart = /^ {0,3}<(?:pre|script|style|textarea)(?:[ \t>]|$)/iu;
+const rawHtmlEnd = /<\/(?:pre|script|style|textarea)>/iu;
 const openingFence = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)$/u;
 const closingFence = /^ {0,3}(`{3,}|~{3,}) *$/u;
 
@@ -165,6 +170,10 @@ function fenceMarker(content) {
   const [, marker, info] = match;
   if (marker[0] !== "`" || !info.includes("`")) return marker;
 }
+
+// Blocks that the scan tracks only to find where they end. They are never
+// yielded, because their text is neither code nor a paragraph.
+const IGNORED_BLOCKS = new Set(["comment", "rawHtml"]);
 
 function* markdownBlocks(text, bodyStart) {
   const containers = [];
@@ -221,6 +230,10 @@ function* markdownBlocks(text, bodyStart) {
       if (content.includes("-->")) block = undefined;
       continue;
     }
+    if (sameContainer && block?.kind === "rawHtml") {
+      if (rawHtmlEnd.test(content)) block = undefined;
+      continue;
+    }
     if (
       sameContainer &&
       block?.kind === "indentedCode" &&
@@ -257,6 +270,7 @@ function* markdownBlocks(text, bodyStart) {
       !atxHeading.test(content) &&
       !fenceMarker(content) &&
       !commentStart.test(content) &&
+      !rawHtmlStart.test(content) &&
       !thematicBreak.test(content)
     ) {
       // A paragraph can continue on an indented line or without all of its
@@ -265,7 +279,7 @@ function* markdownBlocks(text, bodyStart) {
       continue;
     }
 
-    if (block && block.kind !== "comment") yield block;
+    if (block && !IGNORED_BLOCKS.has(block.kind)) yield block;
     block = undefined;
     containers.length = depth;
 
@@ -286,6 +300,10 @@ function* markdownBlocks(text, bodyStart) {
       if (!content.includes("-->")) block = { kind: "comment" };
       continue;
     }
+    if (rawHtmlStart.test(content)) {
+      if (!rawHtmlEnd.test(content)) block = { kind: "rawHtml" };
+      continue;
+    }
     const marker = fenceMarker(content);
     if (marker) {
       block = { kind: "fence", marker, start, end };
@@ -298,7 +316,7 @@ function* markdownBlocks(text, bodyStart) {
     }
     block = { kind: "paragraph", start, end };
   }
-  if (block && block.kind !== "comment") yield block;
+  if (block && !IGNORED_BLOCKS.has(block.kind)) yield block;
 }
 
 // An inline HTML open or closing tag as CommonMark defines it. Attribute
