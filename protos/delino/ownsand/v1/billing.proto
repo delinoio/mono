@@ -46,8 +46,10 @@ enum BillingAccountRole {
 
 // BillingService shows the billing of an organization and links it to a
 // delino-accounts billing account. Every RPC takes an organization_id and
-// needs a membership in the organization (`not_found` otherwise). These RPCs
-// are never billed and never rejected by billing enforcement, so that an
+// needs a membership in the organization (`not_found` otherwise), except that
+// GetBillingStatus also accepts an API key of the organization. Every other
+// RPC keeps its own member-role requirement below, and an API key gets
+// `permission_denied` on it. These RPCs are never billed and never rejected by billing enforcement, so that an
 // organization can always recover. Payments, top-ups and billing account
 // management stay on `https://accounts.delino.io`. An RPC that needs
 // delino-accounts fails with `unavailable` while it cannot be reached.

@@ -287,7 +287,7 @@ Billing errors:
 
 `BillingService` messages:
 
-- Access: every RPC takes an `organization_id` and needs a membership in the organization; a caller without one gets `not_found`. A role that the [authorization matrix](servers-ownsand-api-foundation.md#authorization) does not allow, and an API key on any RPC other than `GetBillingStatus`, get `permission_denied`. An RPC that needs `delino-accounts` fails with `unavailable` while it cannot be reached. The RPCs are never billed and never rejected by billing enforcement.
+- Access: every RPC takes an `organization_id` and needs a membership in the organization, except that `GetBillingStatus` also accepts an API key of the organization; a caller without access gets `not_found`. Every other RPC keeps its own member-role requirement, and an API key on any RPC other than `GetBillingStatus` gets `permission_denied`. A role that the [authorization matrix](servers-ownsand-api-foundation.md#authorization) does not allow also gets `permission_denied`. An RPC that needs `delino-accounts` fails with `unavailable` while it cannot be reached. The RPCs are never billed and never rejected by billing enforcement.
 - `GetBillingStatus` returns `OrganizationBilling` and reads only the control plane’s [billing status cache](servers-ownsand-api-foundation.md#billing-status-cache):
   - `phase` (`BillingPhase`): the phase that enforcement applies now. When the cached status of a linked organization is older than 1 hour, the control plane fails open and reports `ALLOWED`.
   - `reason` (`BillingReason`): the reason that a rejected RPC carries: `UNSPECIFIED` for `ALLOWED`, `ACCOUNT_REQUIRED` for a `BLOCKED` organization without a link, `BLOCKED` for a `BLOCKED` organization with a link and `SUSPENDED` for `SUSPENDED`.
@@ -345,7 +345,7 @@ Billing errors:
 
 A sandbox that is `UNREACHABLE` also reports its last known state in `last_known_state`. `DELETED` and `FAILED` sandboxes report a `SandboxEndReason`. `LOST_ON_DEVICE` means that the sandbox's VM or its record no longer exists on the device, for example after a host reboot.
 
-A deleted snapshot has no terminal state: its record is removed. A snapshot whose local copy was removed with its device keeps its record only while it is exported or another device holds a registered imported copy of it; its location then names no device. Removing the last holder of a snapshot that has no usable export deletes its record and the templates that reference it.
+A deleted snapshot has no terminal state: its record is removed. A snapshot whose local copy was removed with its device keeps its record only while it is exported or another device holds a registered imported copy of it; its `device_id` (the source device reference) is then empty. An empty `device_id` does not mean that no device holds a copy: imported copies can remain on other devices. The control plane also clears `device_id` of an exported snapshot when the state report of the source device no longer lists the original. Removing a device that only holds an imported copy keeps `device_id`. Removing the last holder of a snapshot that has no usable export deletes its record and the templates that reference it.
 
 ## Storage
 
