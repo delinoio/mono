@@ -620,7 +620,10 @@ func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 }
 
 // waitWorkersStopped uses one deadline for process listings and observations
-// after the worker group signals have been sent.
+// after the worker group signals have been sent. The deadline is the earlier of
+// the caller's deadline and the worker stop budget. A scan that finishes after
+// that instant does not confirm the stop, even when the context's timer has not
+// published the cancellation yet.
 func (v *vm) waitWorkersStopped(ctx context.Context, groups []int) error {
 	timeout := workerStopTimeout
 	if v.workerStopWait > 0 {
@@ -628,13 +631,18 @@ func (v *vm) waitWorkersStopped(ctx context.Context, groups []int) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	deadline, _ := ctx.Deadline()
 	groupIDs := make(map[int]bool, len(groups))
 	for _, pgid := range groups {
 		groupIDs[pgid] = true
 	}
 	var pending process
+	// deadlinePassed records that the clock reached the deadline before the
+	// context reported it. It names the last unconfirmed worker like a context
+	// deadline error does.
+	deadlinePassed := false
 	confirmationError := func(err error) error {
-		if pending.pid != 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		if pending.pid != 0 && (deadlinePassed || errors.Is(ctx.Err(), context.DeadlineExceeded)) {
 			err = fmt.Errorf("worker PID %d in group %d: %w", pending.pid, pending.pgid, err)
 		}
 		return fmt.Errorf("processrt: confirm exec workers of sandbox %s stopped: %w", v.id, err)
@@ -648,6 +656,11 @@ func (v *vm) waitWorkersStopped(ctx context.Context, groups []int) error {
 		}
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			err = ctxErr
+		} else if !time.Now().Before(deadline) {
+			// The deadline can pass before the context's timer has run, as
+			// in pollProcessStopped. Discard the scan result.
+			deadlinePassed = true
+			err = context.DeadlineExceeded
 		}
 		if err != nil {
 			return confirmationError(err)
