@@ -27,7 +27,25 @@ import (
 // RunDispatcher is the dispatcher lease component. It runs a pass for an
 // organization when Kick names it and a pass for every organization with
 // queued requests or warm runner profiles at least every PassInterval.
+//
+// A separate loop ends the QUEUED requests whose maximum queue wait ended, on
+// its own PassInterval ticker. A pass creates sandboxes synchronously, so one
+// organization's long creates delay the passes of every later organization;
+// the expiry loop keeps expiry at its PassInterval cadence regardless. Each
+// pass still expires first, which is safe to repeat: expiry locks and rechecks
+// each request.
 func (e *Engine) RunDispatcher(ctx context.Context) error {
+	expiryCtx, stopExpiry := context.WithCancel(ctx)
+	expiryDone := make(chan struct{})
+	go func() {
+		defer close(expiryDone)
+		e.runExpiry(expiryCtx)
+	}()
+	// Wait for the expiry loop so no database work outlives the component.
+	defer func() {
+		stopExpiry()
+		<-expiryDone
+	}()
 	t := time.NewTicker(e.timing.PassInterval)
 	defer t.Stop()
 	e.passAll(ctx)
@@ -39,6 +57,47 @@ func (e *Engine) RunDispatcher(ctx context.Context) error {
 			e.Pass(ctx, orgID)
 		case <-t.C:
 			e.passAll(ctx)
+		}
+	}
+}
+
+// runExpiry ends the QUEUED requests past their maximum queue wait at least
+// every PassInterval until ctx ends, independent of the dispatcher passes.
+func (e *Engine) runExpiry(ctx context.Context) {
+	t := time.NewTicker(e.timing.PassInterval)
+	defer t.Stop()
+	e.expireAll(ctx)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			e.expireAll(ctx)
+		}
+	}
+}
+
+// expireAll expires the overdue QUEUED requests of every organization that has
+// one. A failure in one organization does not stop the others.
+func (e *Engine) expireAll(ctx context.Context) {
+	rows, err := e.queryWorkIDs(ctx, "SELECT DISTINCT organization_id::text FROM requests WHERE state = $1 AND queue_deadline <= $2",
+		int16(reqQueued), e.svc.NowUTC())
+	var orgs []string
+	if err == nil {
+		orgs, err = pgx.CollectRows(rows, pgx.RowTo[string])
+	}
+	if err != nil {
+		if ctx.Err() == nil {
+			e.svc.Logger.WarnContext(ctx, "dispatcher_expiry_list_failed", slog.Any("error", err))
+		}
+		return
+	}
+	for _, org := range orgs {
+		if ctx.Err() != nil {
+			return
+		}
+		if err := e.expire(ctx, org); err != nil && ctx.Err() == nil {
+			e.svc.Logger.WarnContext(ctx, "dispatcher_expiry_failed", slog.String("organization_id", org), slog.Any("error", err))
 		}
 	}
 }
