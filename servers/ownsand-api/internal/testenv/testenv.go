@@ -553,15 +553,24 @@ func (e *Env) Authenticate(d *Device) (*ownsandv1.AuthenticateResponse, error) {
 }
 
 // SessionCredential authenticates the device and returns its `osd_`
-// credential.
+// credential. A failure ends the test of the environment.
 func (e *Env) SessionCredential(d *Device) string {
 	e.T.Helper()
+	return e.SessionCredentialT(e.T, d)
+}
+
+// SessionCredentialT is SessionCredential that reports a failure on t. A
+// fake agent that connects on its own goroutine passes its own handle, so
+// the failure ends that goroutine through the handle and is not raised on the
+// test handle away from the test goroutine.
+func (e *Env) SessionCredentialT(t testing.TB, d *Device) string {
+	t.Helper()
 	resp, err := e.Authenticate(d)
 	if err != nil {
-		e.T.Fatalf("authenticate device: %v", err)
+		t.Fatalf("authenticate device: %v", err)
 	}
 	if resp.GetSession() == nil {
-		e.T.Fatalf("authenticate device: got a removal notice")
+		t.Fatalf("authenticate device: got a removal notice")
 	}
 	return resp.GetSession().GetDeviceSessionCredential()
 }

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
@@ -57,6 +58,36 @@ func awaitDone(t *testing.T, what string, done <-chan struct{}) {
 	case <-done:
 	case <-time.After(30 * time.Second):
 		t.Fatalf("timed out waiting for %s", what)
+	}
+}
+
+// TestConnectReportsAuthenticateFailureToItsOwnHandle checks that a failed
+// authentication while a fake agent connects in the background is recorded
+// on the handle of the agent, with the actual error, and ends only the
+// background goroutine. The test handle is never failed from that goroutine.
+func TestConnectReportsAuthenticateFailureToItsOwnHandle(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	org := env.NewOrg("alice")
+	dev := env.EnrollDevice(org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_AMD64)
+	// The server has no device with this ID, so CreateChallenge fails.
+	unknownID, err := uuidv7.NewString()
+	if err != nil {
+		t.Fatal(err)
+	}
+	unknown := *dev
+	unknown.ID = unknownID
+	agent := env.NewFakeAgent(&unknown)
+
+	done, rec := connectInBackground(agent, t)
+	awaitDone(t, "Connect of an agent that cannot authenticate", done)
+
+	got := rec.failure()
+	if !strings.HasPrefix(got, "authenticate device: ") {
+		t.Fatalf("recorded failure = %q, want an authenticate device failure", got)
+	}
+	if !strings.Contains(strings.ToLower(got), "not_found") && !strings.Contains(strings.ToLower(got), "not found") {
+		t.Fatalf("recorded failure = %q, want the cause of the server error", got)
 	}
 }
 
