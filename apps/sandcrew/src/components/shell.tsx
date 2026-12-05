@@ -257,6 +257,11 @@ export function OrgShell({
   // that this mount observed confirms that the organization is missing.
   const confirmed = isSuccess && isFetchedAfterMount && !isFetching;
   const refetchRequested = useRef(false);
+  // Set when an error reported that the caller lost this organization. Effects
+  // of children run before the effects of this component in the same commit,
+  // so a loss that a child reports while it mounts (from a cached error) is
+  // known before the selection effect below runs.
+  const lostOrganization = useRef(false);
   // UUID spellings differ only in hex case, so the route's spelling can differ
   // from the API row's. Everything below uses the row's API id.
   const organization = organizations?.find((o) =>
@@ -271,6 +276,7 @@ export function OrgShell({
   const leaveOnNotFound = useCallback(
     (error: unknown) => {
       if (error instanceof ConnectError && error.code === Code.NotFound) {
+        lostOrganization.current = true;
         const saved = readSelectedOrganization();
         if (saved !== undefined && sameOrganizationId(saved, organizationId)) {
           writeSelectedOrganization(undefined);
@@ -318,7 +324,9 @@ export function OrgShell({
     refetch,
   ]);
   useEffect(() => {
-    if (organization !== undefined) {
+    // A lost organization stays cleared: the loss watcher already cleared the
+    // selection, and this route is leaving.
+    if (organization !== undefined && !lostOrganization.current) {
       writeSelectedOrganization(organization.organizationId);
     }
   }, [organization]);

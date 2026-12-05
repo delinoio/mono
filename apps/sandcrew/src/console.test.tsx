@@ -694,6 +694,95 @@ describe("organization route with a differently cased id", () => {
     expect(await screen.findByText(lossNotice)).toBeTruthy();
     expect(readSelectedOrganization()).toBeUndefined();
   });
+
+  describe("with a cached NotFound on remount", () => {
+    /**
+     * Visits the session list once, so the query cache keeps the organization
+     * list and the session list data, and unmounts the console. With
+     * `notFound`, the cached session list then carries a NotFound error next
+     * to its data. The remount reads that cache while the refetches of both
+     * lists stay held, so only the cached state can decide the route.
+     */
+    async function remountWithCache(
+      options: { notFound: boolean; saved: string | undefined },
+      route: string,
+    ) {
+      const mock = createMockTransport({ agentStepMs: 5 });
+      const held = holdResponse();
+      let hold = false;
+      const transport: Transport = {
+        ...mock,
+        async unary(method, ...args) {
+          if (
+            hold &&
+            (method.name === "ListSessions" ||
+              method.name === "ListOrganizations")
+          ) {
+            await held.promise;
+          }
+          return mock.unary(method, ...args);
+        },
+      };
+      const queryClient = testQueryClient();
+      renderConsole(`/orgs/${ACME}/sessions`, { transport, queryClient });
+      await screen.findByRole("list", { name: "Sessions" });
+      cleanup();
+      if (options.notFound) {
+        const queries = queryClient.getQueryCache().findAll({
+          queryKey: createConnectQueryKey({
+            schema: SessionService.method.listSessions,
+            cardinality: undefined,
+          }),
+        });
+        expect(queries.length).toBeGreaterThan(0);
+        for (const query of queries) {
+          query.setState({
+            ...query.state,
+            status: "error",
+            error: new ConnectError("gone", Code.NotFound),
+            fetchStatus: "idle",
+          });
+        }
+      }
+      hold = true;
+      writeSelectedOrganization(options.saved);
+      renderConsole(route, { transport, queryClient });
+      await settle(80);
+      return held;
+    }
+
+    test("returns to the picker and leaves the stored organization cleared", async () => {
+      await remountWithCache(
+        { notFound: true, saved: ACME },
+        `/orgs/${upper(ACME)}/sessions`,
+      );
+      expect(await screen.findByText(lossNotice)).toBeTruthy();
+      expect(window.location.pathname).toBe("/");
+      expect(readSelectedOrganization()).toBeUndefined();
+    });
+
+    test("keeps an unrelated stored selection", async () => {
+      await remountWithCache(
+        { notFound: true, saved: MOCK_IDS.northwind },
+        `/orgs/${ACME}/sessions`,
+      );
+      expect(await screen.findByText(lossNotice)).toBeTruthy();
+      expect(window.location.pathname).toBe("/");
+      expect(readSelectedOrganization()).toBe(MOCK_IDS.northwind);
+    });
+
+    test("still saves the organization on a visit without an error", async () => {
+      const held = await remountWithCache(
+        { notFound: false, saved: undefined },
+        `/orgs/${ACME}/sessions`,
+      );
+      expect(screen.getByRole("list", { name: "Sessions" })).toBeTruthy();
+      await act(async () => held.resolve());
+      expect(window.location.pathname).toBe(`/orgs/${ACME}/sessions`);
+      expect(screen.queryByText(lossNotice)).toBeNull();
+      expect(readSelectedOrganization()).toBe(ACME);
+    });
+  });
 });
 
 describe("organization shell", () => {
