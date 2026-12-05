@@ -1467,7 +1467,7 @@ func TestStopServeReturnsPromptlyOnNormalTeardown(t *testing.T) {
 
 func TestStopServeFailsAndClosesListenerWhenServeStalls(t *testing.T) {
 	t.Parallel()
-	listener := newTestListener(t)
+	listener := &closeNotifyingListener{Listener: newTestListener(t), closed: make(chan struct{})}
 	done := make(chan error) // never receives: serve is stalled
 	var messages []string
 	cancelled := false
@@ -1482,7 +1482,11 @@ func TestStopServeFailsAndClosesListenerWhenServeStalls(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > 5*time.Second {
 		t.Fatalf("stopServe took %v, want it bounded by the deadline", elapsed)
 	}
-	if _, err := listener.Accept(); err == nil {
-		t.Fatal("listener still accepts after a stalled serve; want it closed")
+	// Check closure without blocking: Accept on a listener that is still open
+	// would hang until the package timeout instead of failing the test.
+	select {
+	case <-listener.closed:
+	default:
+		t.Fatal("listener was not closed after a stalled serve; want it closed")
 	}
 }
