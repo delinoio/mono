@@ -388,19 +388,22 @@ function raceAbort<T>(
 }
 
 /**
- * Sets the Authorization header. A token that cannot be a header value (a
- * line break or NUL inside it, or a character that no header value can
- * hold) ends the call with a terminal credential error without a request.
- * The error never holds the token: the `TypeError` of `Headers.set` quotes
- * the whole value, so it is neither passed on nor kept as a cause. Only edge
- * whitespace is allowed; it is trimmed before the header is built, so the
- * header holds exactly the bare token.
+ * Sets the Authorization header. A token that cannot be one bearer token
+ * (whitespace or a control character inside it, or a character that no
+ * header value can hold) ends the call with a terminal credential error
+ * without a request. The error never holds the token: the `TypeError` of
+ * `Headers.set` quotes the whole value, so it is neither passed on nor kept
+ * as a cause. Only edge whitespace is allowed; it is trimmed before the
+ * header is built, so the header holds exactly the bare token.
  */
 function setAuthorization(headers: Headers, secret: string): void {
   const invalid = () =>
     new OwnSandCredentialError("accessToken returned an invalid token");
   const token = secret.trim();
-  if (/[\r\n\0]/.test(token)) {
+  // `Headers.set` keeps an interior space, a tab and some control characters,
+  // but a bearer token is one run of characters without whitespace or
+  // controls, so a value like that is a malformed token and not a header.
+  if (/[\p{Cc}\s]/u.test(token)) {
     throw invalid();
   }
   try {
