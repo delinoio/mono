@@ -207,6 +207,12 @@ func TestFinishMacOSImageSkipsFirstBootWhenCanceled(t *testing.T) {
 // on independent cleanup contexts and can succeed after the build ended, so
 // the first boot must still be skipped.
 func TestFinishMacOSImageAfterCancelDuringDiskCleanup(t *testing.T) {
+	// The build deadline plus the one-second overshoot used by the fixture must
+	// stay inside both cleanup timeouts, or the cleanup contexts would expire
+	// together with the build context and the test would stop covering them.
+	const buildDeadline = 10 * time.Second
+	const _ = uint(unmountTimeout - buildDeadline - time.Second - 1)
+	const _ = uint(detachTimeout - buildDeadline - time.Second - 1)
 	const data = "disk5s1"
 	for _, tc := range []struct {
 		name         string
@@ -237,17 +243,25 @@ func TestFinishMacOSImageAfterCancelDuringDiskCleanup(t *testing.T) {
 				var ctx context.Context
 				var cancel context.CancelFunc
 				if tc.deadline {
-					ctx, cancel = context.WithTimeout(context.Background(), time.Minute)
+					ctx, cancel = context.WithTimeout(context.Background(), buildDeadline)
 				} else {
 					ctx, cancel = context.WithCancel(context.Background())
 				}
 				defer cancel()
-				end := func() {
+				end := func(toolCtx context.Context) {
 					if tc.deadline {
-						// Sleep past the deadline; the fake clock makes this instant.
-						time.Sleep(2 * time.Minute)
+						// Sleep just past the build deadline; the fake clock makes this
+						// instant. The sleep stays below the cleanup timeouts so the
+						// cleanup command context is still live afterwards.
+						time.Sleep(buildDeadline + time.Second)
 					} else {
 						cancel()
+					}
+					if ctx.Err() == nil {
+						t.Errorf("build context error = nil, want it to have ended")
+					}
+					if err := toolCtx.Err(); err != nil {
+						t.Errorf("cleanup command context = %v after the build ended, want it live", err)
 					}
 				}
 				disk := stagedDisk(t)
@@ -261,7 +275,7 @@ func TestFinishMacOSImageAfterCancelDuringDiskCleanup(t *testing.T) {
 								t.Errorf("detach context = %v, want a live bounded context", toolCtx.Err())
 							}
 							if tc.cancelIn == "detach" {
-								end()
+								end(toolCtx)
 							}
 						}
 						return f.run(toolCtx, name, args...)
@@ -272,7 +286,7 @@ func TestFinishMacOSImageAfterCancelDuringDiskCleanup(t *testing.T) {
 							t.Errorf("unmount context = %v, want a live bounded context", toolCtx.Err())
 						}
 						if tc.cancelIn == "unmount" {
-							end()
+							end(toolCtx)
 						}
 						return nil, tc.unmountErr
 					}

@@ -970,6 +970,52 @@ func (g *blockingGate) waitResult(t *testing.T, stage string) gateCreateResult {
 	}
 }
 
+type gateOperationResult[T any] struct {
+	value T
+	err   error
+}
+
+// runGateOperation runs fn, a call that competes with a create held at the gate,
+// in a worker that the gate cleanup joins, and waits for it for at most timeout.
+// The context that fn receives expires with the wait, so an operation that
+// honors its context stops when the wait gives up. The returned error reports
+// only a wait that expired; fn's own error is in the result.
+func runGateOperation[T any](ctx context.Context, g *blockingGate, stage string, timeout time.Duration, fn func(context.Context) (T, error)) (gateOperationResult[T], error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	stopped := make(chan struct{})
+	g.workers = append(g.workers, stopped)
+	done := make(chan gateOperationResult[T], 1)
+	go func() {
+		defer close(stopped)
+		value, err := fn(ctx)
+		done <- gateOperationResult[T]{value, err}
+	}()
+	select {
+	case res := <-done:
+		return res, nil
+	case <-ctx.Done():
+		// Report the operation result if it arrived by the time the wait expired.
+		select {
+		case res := <-done:
+			return res, nil
+		default:
+			return gateOperationResult[T]{}, fmt.Errorf("%s: operation did not return within %s: %w", stage, timeout, ctx.Err())
+		}
+	}
+}
+
+// requireGateOperation fails the test when the competing operation does not
+// return within createGateTimeout.
+func requireGateOperation[T any](t *testing.T, g *blockingGate, stage string, fn func(context.Context) (T, error)) gateOperationResult[T] {
+	t.Helper()
+	res, err := runGateOperation(t.Context(), g, stage, createGateTimeout, fn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
 func TestCreateGateRecheckAfterConcurrentDelete(t *testing.T) {
 	e := newEnv(t)
 	gate := newBlockingGate(t, 1)
@@ -977,7 +1023,10 @@ func TestCreateGateRecheckAfterConcurrentDelete(t *testing.T) {
 	cmd := e.createCmd(1, time.Hour, time.Hour)
 	gate.startCreate(t.Context(), e.m, cmd)
 	gate.requireEntry(t, "create before concurrent delete")
-	del, err := e.m.Delete(t.Context(), &ownsandv1.DeleteSandboxCommand{SandboxId: cmd.GetSandboxId()})
+	deleted := requireGateOperation(t, gate, "concurrent delete", func(ctx context.Context) (*ownsandv1.SandboxStateEntry, error) {
+		return e.m.Delete(ctx, &ownsandv1.DeleteSandboxCommand{SandboxId: cmd.GetSandboxId()})
+	})
+	del, err := deleted.value, deleted.err
 	if err != nil || del.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
 		t.Fatalf("delete %v %v", del, err)
 	}
@@ -1036,8 +1085,11 @@ func TestCreateGateRecheckAfterRemoval(t *testing.T) {
 	cmd := e.createCmd(1, time.Hour, time.Hour)
 	gate.startCreate(t.Context(), e.m, cmd)
 	gate.requireEntry(t, "create before removal")
-	if err := e.m.RemoveAll(t.Context()); err != nil {
-		t.Fatal(err)
+	removed := requireGateOperation(t, gate, "removal", func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, e.m.RemoveAll(ctx)
+	})
+	if removed.err != nil {
+		t.Fatal(removed.err)
 	}
 	if entries := e.m.StateReport(1, nil).GetSandboxes(); len(entries) != 0 {
 		t.Fatalf("state report during removal = %v, want no receipts", entries)
@@ -1126,6 +1178,22 @@ func TestCreateGateControlEntryWait(t *testing.T) {
 	})
 }
 
+func TestCreateGateControlOperationWait(t *testing.T) {
+	gate := newBlockingGate(t, 1)
+	// The operation waits for the gate release, as a delete that the held create
+	// blocks would, so only the wait can end it and the gate cleanup joins the worker.
+	_, err := runGateOperation(t.Context(), gate, "blocked operation", time.Millisecond, func(context.Context) (struct{}, error) {
+		<-gate.released
+		return struct{}{}, nil
+	})
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "blocked operation: operation did not return within") {
+		t.Fatalf("operation wait = %v, want a stage-named deadline", err)
+	}
+	if len(gate.workers) != 1 {
+		t.Fatalf("tracked workers = %d, want 1", len(gate.workers))
+	}
+}
+
 func TestCreateGateControlCleanupAfterDeleteFailure(t *testing.T) {
 	var gate *blockingGate
 	if !t.Run("failed delete", func(t *testing.T) {
@@ -1137,8 +1205,10 @@ func TestCreateGateControlCleanupAfterDeleteFailure(t *testing.T) {
 		gate.requireEntry(t, "create before failed delete")
 		id := cmd.GetSandboxId()
 		blockRecord(t, e.st, id)
-		_, err := e.m.Delete(t.Context(), &ownsandv1.DeleteSandboxCommand{SandboxId: id})
-		requireInternal(t, err)
+		deleted := requireGateOperation(t, gate, "failed delete", func(ctx context.Context) (*ownsandv1.SandboxStateEntry, error) {
+			return e.m.Delete(ctx, &ownsandv1.DeleteSandboxCommand{SandboxId: id})
+		})
+		requireInternal(t, deleted.err)
 		// Exit with the gate held, as the delete test does on failure.
 	}) {
 		return
@@ -3449,6 +3519,88 @@ func TestCreateFailureEndRetry(t *testing.T) {
 			}
 			if got := persistedState(t, e.st, id); got != failed {
 				t.Fatalf("saved state after retry = %v, want FAILED", got)
+			}
+		})
+	}
+}
+
+// TestCreateFailureEndRetriesAfterConfirmedVMExit checks that a failed
+// runtime delete of a CREATE_FAILED end does not lose a confirmed VM exit:
+// the next Tick before any TTL retries the cleanup and publishes the terminal
+// FAILED / CREATE_FAILED entry. A VM that still runs is not retried before
+// the deadline.
+func TestCreateFailureEndRetriesAfterConfirmedVMExit(t *testing.T) {
+	const (
+		deleting = ownsandv1.SandboxState_SANDBOX_STATE_DELETING
+		failed   = ownsandv1.SandboxState_SANDBOX_STATE_FAILED
+		reason   = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED
+	)
+	for _, exited := range []bool{true, false} {
+		name := "vm still running"
+		if exited {
+			name = "vm exited during the failed delete"
+		}
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.m.runningBackoff = time.Millisecond
+			cmd := e.createCmd(1, time.Hour, 2*time.Hour)
+			id := cmd.GetSandboxId()
+			var restore func()
+			e.rt.onCreate = func(vmruntime.Spec) { restore = failRevisions(t, e.st) }
+			e.m.onRunningCommitFailed = func(_ int, willRetry bool) {
+				if willRetry {
+					return
+				}
+				restore()
+				e.rt.mu.Lock()
+				e.rt.deleteFails = 1
+				e.rt.mu.Unlock()
+				if exited {
+					// The VM exits while the first runtime delete runs and fails.
+					e.rt.onDelete = func() {
+						e.rt.onDelete = nil
+						e.stopVM(id)
+					}
+				}
+			}
+			entry, err := e.m.Create(context.Background(), cmd)
+			requireInternal(t, err)
+			if entry != nil {
+				t.Fatalf("create returned entry %v after cleanup failed", entry)
+			}
+			if got := persistedState(t, e.st, id); got != deleting {
+				t.Fatalf("saved state after failed cleanup = %v, want DELETING", got)
+			}
+			if calls := e.rt.deleteCallCount(); calls != 1 {
+				t.Fatalf("runtime Delete called %d times by the create, want 1", calls)
+			}
+
+			e.tickAndWait()
+			if !exited {
+				// The VM runs and no deadline passed, so Tick leaves the end alone.
+				if calls := e.rt.deleteCallCount(); calls != 1 {
+					t.Fatalf("runtime Delete called %d times before the deadline, want 1", calls)
+				}
+				if got := persistedState(t, e.st, id); got != deleting {
+					t.Fatalf("saved state = %v, want DELETING until the deadline", got)
+				}
+				return
+			}
+			if calls := e.rt.deleteCallCount(); calls != 2 {
+				t.Fatalf("runtime Delete called %d times after the next Tick, want 2", calls)
+			}
+			rec := persistedRecord(t, e.st, id)
+			if rec.State != failed || rec.EndReason != reason {
+				t.Fatalf("saved record state = %v, reason = %v, want FAILED / CREATE_FAILED", rec.State, rec.EndReason)
+			}
+			if last := e.out.lastEntry(id); last.GetState() != failed || last.GetEndReason() != reason {
+				t.Fatalf("last published entry = %v, want FAILED / CREATE_FAILED", last)
+			}
+			if e.rt.hasFiles(id) {
+				t.Fatal("runtime files remain after the retried cleanup")
+			}
+			if calls := e.ex.endedCalls(id); calls != 1 || e.ex.ended[id] != reason {
+				t.Fatalf("exec tracker received %d notifications with reason %v, want one CREATE_FAILED", calls, e.ex.ended[id])
 			}
 		})
 	}

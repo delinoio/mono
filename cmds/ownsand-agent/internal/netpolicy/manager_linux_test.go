@@ -879,18 +879,24 @@ func TestTableStateMapsNftErrors(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		script     string
+		raw        string // executable content written as is, without the argument guard
 		state      nftTableState
 		diagnostic string
 	}{
 		{name: "present", script: "exit 0", state: nftTablePresent},
 		{name: "missing table", script: "echo 'Error: No such file or directory' >&2; exit 1", state: nftTableAbsent},
 		{name: "missing executable", state: nftTableAbsent},
+		{name: "start failure", raw: "#!/nonexistent/interpreter-ownsand-test\n", state: nftTableUnknown, diagnostic: "no such file or directory"},
 		{name: "unknown", script: "echo 'operation not permitted' >&2; exit 1", state: nftTableUnknown, diagnostic: "operation not permitted"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			t.Setenv("PATH", dir)
-			if tc.script != "" {
+			if tc.raw != "" {
+				if err := os.WriteFile(filepath.Join(dir, "nft"), []byte(tc.raw), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			} else if tc.script != "" {
 				script := "#!/bin/sh\n[ \"$*\" = 'list table inet ownsand' ] || exit 2\n" + tc.script + "\n"
 				if err := os.WriteFile(filepath.Join(dir, "nft"), []byte(script), 0o755); err != nil {
 					t.Fatal(err)
@@ -1549,9 +1555,9 @@ func TestCleanupHostReportsFailuresAndAttemptsEverything(t *testing.T) {
 // during the deletion, and a table that nft reports as missing.
 func TestCleanupHostAbsentResourcesAreClean(t *testing.T) {
 	for _, tableErr := range []error{
-		errors.New("netpolicy: nft delete table inet ownsand: exit status 1: Error: Could not process rule: No such file or directory"),
-		fmt.Errorf("netpolicy: nft: %w", exec.ErrNotFound),
-		errors.New("table does not exist"),
+		&commandError{command: "nft delete table inet ownsand", exited: true, stderr: "Error: Could not process rule: No such file or directory"},
+		&commandError{command: "nft delete table inet ownsand", err: &exec.Error{Name: "nft", Err: exec.ErrNotFound}},
+		&commandError{command: "nft delete table inet ownsand", exited: true, stderr: "table does not exist"},
 	} {
 		f := &fakeCleanupHost{
 			taps: []string{"osb-00000000001"},
@@ -1622,8 +1628,8 @@ func TestCleanupHostTableTimeout(t *testing.T) {
 		listTaps: func() ([]string, error) { return nil, nil },
 		run: func(ctx context.Context, _ string, _ ...string) error {
 			<-ctx.Done()
-			// The message matches the "absent" patterns on purpose.
-			return fmt.Errorf("table does not exist: %w", ctx.Err())
+			// The diagnostic matches the "absent" patterns on purpose.
+			return fmt.Errorf("deadline: %w", errors.Join(ctx.Err(), &commandError{exited: true, stderr: "table does not exist"}))
 		},
 		tapExists: func(string) bool { return true },
 		timeout:   20 * time.Millisecond,
@@ -1648,5 +1654,44 @@ func TestCleanupHostRetryAfterPartialFailure(t *testing.T) {
 	f.cmds = nil
 	if err := cleanupHost(discardLogger(), f.ops()); err != nil {
 		t.Fatalf("retry: %v", err)
+	}
+}
+
+// A start failure of nft (here a script whose interpreter is missing, which
+// os/exec reports as "no such file or directory") is not an absent table:
+// the clean-up reports it, while a missing-table diagnostic of a running nft
+// and a missing nft executable still count as clean.
+func TestCleanupHostReportsNftStartFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		content string // executable content of nft; empty means no nft
+		wantErr bool
+	}{
+		{name: "missing executable"},
+		{name: "missing table diagnostic", content: "#!/bin/sh\necho 'Error: No such file or directory' >&2\nexit 1\n"},
+		{name: "start failure", content: "#!/nonexistent/interpreter-ownsand-test\n", wantErr: true},
+		{name: "other failure", content: "#!/bin/sh\necho 'operation not permitted' >&2\nexit 1\n", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("PATH", dir)
+			if tc.content != "" {
+				if err := os.WriteFile(filepath.Join(dir, "nft"), []byte(tc.content), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ops := hostCleanupOps{
+				listTaps:  func() ([]string, error) { return nil, nil },
+				run:       run,
+				tapExists: func(string) bool { return true },
+			}
+			err := cleanupHost(discardLogger(), ops)
+			if tc.wantErr != (err != nil) {
+				t.Fatalf("cleanupHost error = %v, want error: %v", err, tc.wantErr)
+			}
+			if err != nil && !strings.Contains(err.Error(), "delete nftables table inet ownsand") {
+				t.Fatalf("error %q does not name the table", err)
+			}
+		})
 	}
 }

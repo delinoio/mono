@@ -151,6 +151,17 @@ func Complete(dir string, guestOS ownsandv1.GuestOs) bool {
 }
 
 func readMetadataForGuestOS(dir string, guestOS ownsandv1.GuestOs) (Metadata, error) {
+	// Lstat, not Stat: metadata that links to another generation (for example
+	// the current one) must not count as proof that this generation is
+	// complete, because the link would dangle or change meaning after the
+	// directories are exchanged.
+	info, err := os.Lstat(filepath.Join(dir, MetadataFile))
+	if err != nil {
+		return Metadata{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return Metadata{}, fmt.Errorf("%s is not a regular file", MetadataFile)
+	}
 	m, err := ReadMetadata(dir)
 	if err != nil {
 		return Metadata{}, err
@@ -387,6 +398,11 @@ func ProbeBaseImageRead(ctx context.Context, dir string, guestOS ownsandv1.Guest
 			return deferred(err)
 		}
 		if err != nil {
+			// A lock failure that coincides with a canceled ctx says nothing
+			// about the image, so it must not become a confirmed absence.
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return deferred(ctxErr)
+			}
 			return ProbeResult{State: ProbeAbsent, Err: fmt.Errorf("images: probe %s: %w", dir, err)}
 		}
 		m, validationErr := readCompleteMetadata(dir, guestOS)
@@ -413,6 +429,11 @@ func ProbeBaseImageRead(ctx context.Context, dir string, guestOS ownsandv1.Guest
 		if _, err := recoverWithLocks(dir, guestOS, tryLock); err != nil {
 			if errors.Is(err, ErrLocked) {
 				return deferred(err)
+			}
+			// Same as the lock failure above: a recovery that fails while ctx
+			// ended is not a confirmed failure of the image.
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return deferred(ctxErr)
 			}
 			return ProbeResult{State: ProbeAbsent, Err: err}
 		}

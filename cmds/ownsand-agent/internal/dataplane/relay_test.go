@@ -1062,6 +1062,114 @@ func newManualConn(t *testing.T, timing Timing, queue int) (*relay, *rconn) {
 	return r, c
 }
 
+// Bounds for runBoundedTick. A healthy tick returns at once, so the deadline
+// only limits how long a regression can stall a test, and the join wait only
+// limits how long the test waits for a released worker.
+const (
+	tickDeadline = 5 * time.Second
+	tickJoinWait = 5 * time.Second
+)
+
+var (
+	errTickDeadline   = errors.New("watchdog tick did not return before the deadline")
+	errTickJoinExpiry = errors.New("watchdog tick worker did not exit after release")
+)
+
+// runBoundedTick runs tick on its own goroutine and returns its result. When
+// the tick has not returned after deadline, it calls release to unblock the
+// worker, joins the worker for at most joinWait, and returns errTickDeadline,
+// plus errTickJoinExpiry when the worker is still running after the join
+// wait. A test therefore never leaves a worker goroutine behind that outlives
+// the test unless the worker ignores release.
+func runBoundedTick(tick func() bool, release func(), deadline, joinWait time.Duration) (bool, error) {
+	result := make(chan bool, 1)
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		result <- tick()
+	}()
+	join := func() bool {
+		timer := time.NewTimer(joinWait)
+		defer timer.Stop()
+		select {
+		case <-finished:
+			return true
+		case <-timer.C:
+			return false
+		}
+	}
+	timer := time.NewTimer(deadline)
+	defer timer.Stop()
+	select {
+	case timedOut := <-result:
+		if !join() {
+			return timedOut, errTickJoinExpiry
+		}
+		return timedOut, nil
+	case <-timer.C:
+		release()
+		if !join() {
+			return false, errors.Join(errTickDeadline, errTickJoinExpiry)
+		}
+		return false, errTickDeadline
+	}
+}
+
+// boundedWatchdogTick runs one watchdog tick under runBoundedTick. On a
+// deadline it releases the worker by cancelling the connection, which ends a
+// context-aware enqueue, and by freeing one outbound slot, which ends a
+// direct send. The test fails when the tick misses the deadline or its worker
+// does not exit.
+func boundedWatchdogTick(t *testing.T, r *relay, c *rconn) bool {
+	t.Helper()
+	release := func() {
+		c.cancel()
+		select {
+		case <-c.out:
+		default:
+		}
+	}
+	timedOut, err := runBoundedTick(func() bool { return r.watchdogTick(c) }, release, tickDeadline, tickJoinWait)
+	if errors.Is(err, errTickDeadline) {
+		t.Error("watchdog waited on the full outbound queue")
+	}
+	if errors.Is(err, errTickJoinExpiry) {
+		t.Error(errTickJoinExpiry)
+	}
+	if err != nil {
+		t.FailNow()
+	}
+	return timedOut
+}
+
+// TestRunBoundedTickReleasesAndJoinsWorker is a fixture-only control for
+// runBoundedTick: a tick that returns is joined without an error, a stalled
+// tick is released and joined and reports the deadline, and a stalled tick
+// that ignores the release reports the join expiry.
+func TestRunBoundedTickReleasesAndJoinsWorker(t *testing.T) {
+	t.Parallel()
+	const short = 50 * time.Millisecond
+
+	timedOut, err := runBoundedTick(func() bool { return true }, func() { t.Error("released a tick that returned") }, short, short)
+	if err != nil || !timedOut {
+		t.Fatalf("returning tick: timedOut %v, err %v; want true, nil", timedOut, err)
+	}
+
+	stalled := make(chan struct{})
+	released := 0
+	_, err = runBoundedTick(func() bool { <-stalled; return false }, func() { released++; close(stalled) }, short, time.Second)
+	if !errors.Is(err, errTickDeadline) || errors.Is(err, errTickJoinExpiry) || released != 1 {
+		t.Fatalf("released tick: err %v, releases %d; want only the deadline error after one release", err, released)
+	}
+
+	ignored := make(chan struct{})
+	t.Cleanup(func() { close(ignored) })
+	_, err = runBoundedTick(func() bool { <-ignored; return false }, func() {}, short, short)
+	if !errors.Is(err, errTickDeadline) || !errors.Is(err, errTickJoinExpiry) {
+		t.Fatalf("unreleased tick: err %v; want the deadline and join expiry errors", err)
+	}
+}
+
 // TestRelayWatchdogSkipsKeepaliveOnFullQueue checks that the watchdog never
 // waits on the outbound queue: a full queue skips the periodic keepalive
 // while recent inbound bytes keep the connection, and a free slot gets the
@@ -1079,15 +1187,8 @@ func TestRelayWatchdogSkipsKeepaliveOnFullQueue(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	done := make(chan bool, 1)
-	go func() { done <- r.watchdogTick(c) }()
-	select {
-	case timedOut := <-done:
-		if timedOut {
-			t.Fatal("watchdog timed out a connection with recent inbound bytes")
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("watchdog waited on the full outbound queue")
+	if boundedWatchdogTick(t, r, c) {
+		t.Fatal("watchdog timed out a connection with recent inbound bytes")
 	}
 	if c.ctx.Err() != nil || len(c.out) != cap(c.out) {
 		t.Fatalf("skipped keepalive changed the connection: ctx %v, queued %d", c.ctx.Err(), len(c.out))
@@ -1121,20 +1222,8 @@ func TestRelayWatchdogSkipsKeepaliveOnFullQueue(t *testing.T) {
 	}
 	c.lastSend.Store(0)
 	c.lastRecv.Store(int64(mono - 2*time.Minute))
-	go func() { done <- r.watchdogTick(c) }()
-	select {
-	case timedOut := <-done:
-		if !timedOut {
-			t.Fatal("watchdog did not report the receive timeout with a full queue")
-		}
-	case <-time.After(5 * time.Second):
-		// Cancel a context-aware enqueue and free a slot for a direct send.
-		c.cancel()
-		select {
-		case <-c.out:
-		default:
-		}
-		t.Fatal("watchdog waited on the full outbound queue after the receive timeout")
+	if !boundedWatchdogTick(t, r, c) {
+		t.Fatal("watchdog did not report the receive timeout with a full queue")
 	}
 }
 

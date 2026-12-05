@@ -31,17 +31,51 @@ func openStore(t *testing.T, dir string) *Store {
 	return &Store{dir: dir}
 }
 
-// requireBusy checks that the enrollment lock of s is held elsewhere: a
-// lock attempt that waits for the deadline fails with ErrEnrollmentBusy and
-// the deadline error.
+// expiringContext ends with context.DeadlineExceeded when expire is called, so
+// a test chooses the moment at which a lock attempt runs out of time.
+type expiringContext struct {
+	context.Context
+	expired chan struct{}
+	once    sync.Once
+}
+
+func newExpiringContext(parent context.Context) *expiringContext {
+	return &expiringContext{Context: parent, expired: make(chan struct{})}
+}
+
+func (c *expiringContext) expire() { c.once.Do(func() { close(c.expired) }) }
+
+func (c *expiringContext) Done() <-chan struct{} { return c.expired }
+
+func (c *expiringContext) Err() error {
+	select {
+	case <-c.expired:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+// requireBusy checks that the enrollment lock of s is held elsewhere. The
+// contender attempts the lock while it still has time left, and its context
+// expires only after the attempt has observed the held lock. A lock attempt
+// that starts with an ended context therefore cannot satisfy it. The attempt
+// then fails with ErrEnrollmentBusy and the deadline error.
 func requireBusy(t *testing.T, s *Store) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
+	expiring := newExpiringContext(t.Context())
+	observed := false
+	ctx := WithEnrollmentLockBusyObserver(expiring, func() {
+		observed = true
+		expiring.expire()
+	})
 	unlock, err := s.LockEnrollment(ctx)
 	if err == nil {
 		unlock()
 		t.Fatal("the enrollment lock was free; want it held")
+	}
+	if !observed {
+		t.Fatalf("the lock attempt ended before it observed the held lock: %v", err)
 	}
 	if !errors.Is(err, ErrEnrollmentBusy) || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("busy error = %v, want ErrEnrollmentBusy and DeadlineExceeded", err)
@@ -77,6 +111,29 @@ func TestEnrollmentLockRejectsEndedContext(t *testing.T) {
 			}
 			lockEnrollment(t, s)()
 		})
+	}
+}
+
+// TestEnrollmentLockEndedContextSkipsBusyObserver is the control for
+// requireBusy: an attempt with an ended context fails before it tries the
+// held lock, so the busy observer never runs and requireBusy cannot pass on it.
+func TestEnrollmentLockEndedContextSkipsBusyObserver(t *testing.T) {
+	s := openStore(t, t.TempDir())
+	defer lockEnrollment(t, s)()
+	expiring := newExpiringContext(t.Context())
+	expiring.expire()
+	observed := false
+	ctx := WithEnrollmentLockBusyObserver(expiring, func() { observed = true })
+	unlock, err := openStore(t, s.Dir()).LockEnrollment(ctx)
+	if unlock != nil {
+		unlock()
+		t.Fatal("acquired the held lock with an ended context")
+	}
+	if !errors.Is(err, ErrEnrollmentBusy) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("lock error = %v, want ErrEnrollmentBusy and DeadlineExceeded", err)
+	}
+	if observed {
+		t.Fatal("an ended context observed the held lock")
 	}
 }
 
