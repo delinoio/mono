@@ -970,6 +970,52 @@ func (g *blockingGate) waitResult(t *testing.T, stage string) gateCreateResult {
 	}
 }
 
+type gateOperationResult[T any] struct {
+	value T
+	err   error
+}
+
+// runGateOperation runs fn, a call that competes with a create held at the gate,
+// in a worker that the gate cleanup joins, and waits for it for at most timeout.
+// The context that fn receives expires with the wait, so an operation that
+// honors its context stops when the wait gives up. The returned error reports
+// only a wait that expired; fn's own error is in the result.
+func runGateOperation[T any](ctx context.Context, g *blockingGate, stage string, timeout time.Duration, fn func(context.Context) (T, error)) (gateOperationResult[T], error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	stopped := make(chan struct{})
+	g.workers = append(g.workers, stopped)
+	done := make(chan gateOperationResult[T], 1)
+	go func() {
+		defer close(stopped)
+		value, err := fn(ctx)
+		done <- gateOperationResult[T]{value, err}
+	}()
+	select {
+	case res := <-done:
+		return res, nil
+	case <-ctx.Done():
+		// Report the operation result if it arrived by the time the wait expired.
+		select {
+		case res := <-done:
+			return res, nil
+		default:
+			return gateOperationResult[T]{}, fmt.Errorf("%s: operation did not return within %s: %w", stage, timeout, ctx.Err())
+		}
+	}
+}
+
+// requireGateOperation fails the test when the competing operation does not
+// return within createGateTimeout.
+func requireGateOperation[T any](t *testing.T, g *blockingGate, stage string, fn func(context.Context) (T, error)) gateOperationResult[T] {
+	t.Helper()
+	res, err := runGateOperation(t.Context(), g, stage, createGateTimeout, fn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
 func TestCreateGateRecheckAfterConcurrentDelete(t *testing.T) {
 	e := newEnv(t)
 	gate := newBlockingGate(t, 1)
@@ -977,7 +1023,10 @@ func TestCreateGateRecheckAfterConcurrentDelete(t *testing.T) {
 	cmd := e.createCmd(1, time.Hour, time.Hour)
 	gate.startCreate(t.Context(), e.m, cmd)
 	gate.requireEntry(t, "create before concurrent delete")
-	del, err := e.m.Delete(t.Context(), &ownsandv1.DeleteSandboxCommand{SandboxId: cmd.GetSandboxId()})
+	deleted := requireGateOperation(t, gate, "concurrent delete", func(ctx context.Context) (*ownsandv1.SandboxStateEntry, error) {
+		return e.m.Delete(ctx, &ownsandv1.DeleteSandboxCommand{SandboxId: cmd.GetSandboxId()})
+	})
+	del, err := deleted.value, deleted.err
 	if err != nil || del.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
 		t.Fatalf("delete %v %v", del, err)
 	}
@@ -1036,8 +1085,11 @@ func TestCreateGateRecheckAfterRemoval(t *testing.T) {
 	cmd := e.createCmd(1, time.Hour, time.Hour)
 	gate.startCreate(t.Context(), e.m, cmd)
 	gate.requireEntry(t, "create before removal")
-	if err := e.m.RemoveAll(t.Context()); err != nil {
-		t.Fatal(err)
+	removed := requireGateOperation(t, gate, "removal", func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, e.m.RemoveAll(ctx)
+	})
+	if removed.err != nil {
+		t.Fatal(removed.err)
 	}
 	if entries := e.m.StateReport(1, nil).GetSandboxes(); len(entries) != 0 {
 		t.Fatalf("state report during removal = %v, want no receipts", entries)
@@ -1126,6 +1178,22 @@ func TestCreateGateControlEntryWait(t *testing.T) {
 	})
 }
 
+func TestCreateGateControlOperationWait(t *testing.T) {
+	gate := newBlockingGate(t, 1)
+	// The operation waits for the gate release, as a delete that the held create
+	// blocks would, so only the wait can end it and the gate cleanup joins the worker.
+	_, err := runGateOperation(t.Context(), gate, "blocked operation", time.Millisecond, func(context.Context) (struct{}, error) {
+		<-gate.released
+		return struct{}{}, nil
+	})
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "blocked operation: operation did not return within") {
+		t.Fatalf("operation wait = %v, want a stage-named deadline", err)
+	}
+	if len(gate.workers) != 1 {
+		t.Fatalf("tracked workers = %d, want 1", len(gate.workers))
+	}
+}
+
 func TestCreateGateControlCleanupAfterDeleteFailure(t *testing.T) {
 	var gate *blockingGate
 	if !t.Run("failed delete", func(t *testing.T) {
@@ -1137,8 +1205,10 @@ func TestCreateGateControlCleanupAfterDeleteFailure(t *testing.T) {
 		gate.requireEntry(t, "create before failed delete")
 		id := cmd.GetSandboxId()
 		blockRecord(t, e.st, id)
-		_, err := e.m.Delete(t.Context(), &ownsandv1.DeleteSandboxCommand{SandboxId: id})
-		requireInternal(t, err)
+		deleted := requireGateOperation(t, gate, "failed delete", func(ctx context.Context) (*ownsandv1.SandboxStateEntry, error) {
+			return e.m.Delete(ctx, &ownsandv1.DeleteSandboxCommand{SandboxId: id})
+		})
+		requireInternal(t, deleted.err)
 		// Exit with the gate held, as the delete test does on failure.
 	}) {
 		return
