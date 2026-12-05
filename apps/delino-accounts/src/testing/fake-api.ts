@@ -9,6 +9,7 @@
 import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import {
   type Timestamp,
+  TimestampSchema,
   timestampFromDate,
   timestampFromMs,
 } from "@bufbuild/protobuf/wkt";
@@ -360,6 +361,171 @@ function compareAccountsForList(left: FakeAccount, right: FakeAccount): number {
   return left.id < right.id ? -1 : 1;
 }
 
+/** The RPCs whose page tokens are opaque `(create_time, ID)` tuple cursors. */
+enum TupleCursorMethod {
+  ListInvitations = "ListInvitations",
+  ListLedgerEntries = "ListLedgerEntries",
+}
+
+/** The sort key of a row that a tuple cursor lists newest first. */
+interface TupleKey {
+  createTime: Timestamp | undefined;
+  id: string;
+}
+
+/**
+ * Orders keys like the server's descending `(create_time, ID)` listing: the
+ * later second, then the later nanosecond, then the greater ID comes first.
+ * A row without a time comes last. A negative result means `left` is listed
+ * before `right`.
+ */
+function compareTupleKeys(left: TupleKey, right: TupleKey): number {
+  const leftTime = left.createTime;
+  const rightTime = right.createTime;
+  if (leftTime === undefined && rightTime !== undefined) return 1;
+  if (leftTime !== undefined && rightTime === undefined) return -1;
+  if (leftTime !== undefined && rightTime !== undefined) {
+    if (leftTime.seconds !== rightTime.seconds) {
+      return leftTime.seconds > rightTime.seconds ? -1 : 1;
+    }
+    if (leftTime.nanos !== rightTime.nanos) {
+      return rightTime.nanos - leftTime.nanos;
+    }
+  }
+  if (left.id === right.id) return 0;
+  return left.id > right.id ? -1 : 1;
+}
+
+/** The decoded content of a tuple cursor, bound to its RPC and account. */
+interface TupleCursor {
+  method: TupleCursorMethod;
+  billingAccountId: string;
+  /** Decimal Unix seconds, or `null` for a row without a time. */
+  seconds: string | null;
+  nanos: number;
+  id: string;
+}
+
+const invalidPageToken = () =>
+  new ConnectError("invalid page token", Code.InvalidArgument);
+
+const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
+
+/** Encodes a cursor as unsigned base64url JSON, like the server tokens. */
+function encodeTupleCursor(cursor: TupleCursor): string {
+  const bytes = new TextEncoder().encode(JSON.stringify(cursor));
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary)
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+}
+
+/**
+ * Decodes a tuple cursor and checks that it belongs to the RPC and the
+ * billing account of the request. Any value that does not decode, and a
+ * token of another RPC or account, is `InvalidArgument`.
+ */
+function decodeTupleCursor(
+  token: string,
+  method: TupleCursorMethod,
+  billingAccountId: string,
+): TupleKey {
+  let value: unknown;
+  try {
+    if (!/^[A-Za-z0-9_-]+$/.test(token)) throw invalidPageToken();
+    const binary = atob(token.replace(/-/g, "+").replace(/_/g, "/"));
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+    value = JSON.parse(utf8Decoder.decode(bytes));
+  } catch {
+    throw invalidPageToken();
+  }
+  if (typeof value !== "object" || value === null) throw invalidPageToken();
+  const cursor = value as Partial<Record<keyof TupleCursor, unknown>>;
+  if (
+    cursor.method !== method ||
+    cursor.billingAccountId !== billingAccountId ||
+    typeof cursor.id !== "string" ||
+    cursor.id === "" ||
+    cursor.id.includes("\u0000") ||
+    typeof cursor.nanos !== "number" ||
+    !Number.isInteger(cursor.nanos) ||
+    cursor.nanos < 0 ||
+    cursor.nanos > 999_999_999 ||
+    (cursor.seconds !== null &&
+      (typeof cursor.seconds !== "string" ||
+        !/^\d{1,18}$/.test(cursor.seconds)))
+  ) {
+    throw invalidPageToken();
+  }
+  return {
+    createTime:
+      cursor.seconds === null
+        ? undefined
+        : create(TimestampSchema, {
+            seconds: BigInt(cursor.seconds as string),
+            nanos: cursor.nanos,
+          }),
+    id: cursor.id,
+  };
+}
+
+/** Resolves the requested page size like the server: 50 by default, 200 at most. */
+function pageSizeOf(req: { pageSize: number }): number {
+  if (req.pageSize < 0) {
+    throw new ConnectError(
+      "page_size must not be negative",
+      Code.InvalidArgument,
+    );
+  }
+  return req.pageSize > 0 ? Math.min(req.pageSize, 200) : 50;
+}
+
+/**
+ * Lists `rows` newest first by `(create_time, ID)` and returns one page. The
+ * token names the last returned row's key, bound to the RPC and billing
+ * account, and the next page holds the rows strictly after that key in the
+ * order of this request. A change to the rows between requests (an insertion
+ * ahead of the key, or a removal of the key's own row) therefore neither
+ * repeats nor skips a row, and a new page size continues at the next row.
+ * The last page has an empty token. The caller passes only the rows that the
+ * request may see, so eligibility is decided per request.
+ */
+function paginateByTuple<T>(
+  rows: readonly T[],
+  keyOf: (row: T) => TupleKey,
+  req: { pageSize: number; pageToken: string },
+  method: TupleCursorMethod,
+  billingAccountId: string,
+): { page: T[]; nextPageToken: string } {
+  const size = pageSizeOf(req);
+  const anchor =
+    req.pageToken === ""
+      ? undefined
+      : decodeTupleCursor(req.pageToken, method, billingAccountId);
+  const ordered = rows.toSorted((left, right) =>
+    compareTupleKeys(keyOf(left), keyOf(right)),
+  );
+  const rest =
+    anchor === undefined
+      ? ordered
+      : ordered.filter((row) => compareTupleKeys(keyOf(row), anchor) > 0);
+  const page = rest.slice(0, size);
+  if (rest.length <= size) return { page, nextPageToken: "" };
+  const { createTime, id } = keyOf(page[page.length - 1]);
+  return {
+    page,
+    nextPageToken: encodeTupleCursor({
+      method,
+      billingAccountId,
+      seconds: createTime === undefined ? null : createTime.seconds.toString(),
+      nanos: createTime?.nanos ?? 0,
+      id,
+    }),
+  };
+}
+
 const PAYMENT_ROLES = new Set([
   BillingAccountRole.OWNER,
   BillingAccountRole.ADMIN,
@@ -467,20 +633,15 @@ export function createFakeApi({
    * Returns at most `pageSize` items. The last page has an empty token.
    * Each nonempty token stores the next unread row's offset independently
    * of the requested page size.
-   * ListBillingAccounts, ListMembers, ListInvitations, ListLinkedOrganizations,
-   * ListLedgerEntries, ListInvoices and ListUsageSummary use this helper.
+   * ListBillingAccounts, ListMembers, ListLinkedOrganizations, ListInvoices
+   * and ListUsageSummary use this helper. ListInvitations and
+   * ListLedgerEntries use `paginateByTuple` instead.
    */
   const paginate = <T>(
     items: T[],
     req: { pageSize: number; pageToken: string },
   ): { page: T[]; nextPageToken: string } => {
-    if (req.pageSize < 0) {
-      throw new ConnectError(
-        "page_size must not be negative",
-        Code.InvalidArgument,
-      );
-    }
-    const size = req.pageSize > 0 ? Math.min(req.pageSize, 200) : 50;
+    const size = pageSizeOf(req);
     if (!/^(|p\d+)$/.test(req.pageToken)) {
       throw new ConnectError("invalid page token", Code.InvalidArgument);
     }
@@ -640,23 +801,18 @@ export function createFakeApi({
         const pending = account.invitations.filter((invitation) =>
           isPendingInvitation(invitation, now),
         );
-        pending.sort((left, right) => {
-          const leftTime = left.createTime;
-          const rightTime = right.createTime;
-          if (leftTime !== rightTime) {
-            if (leftTime === undefined) return 1;
-            if (rightTime === undefined) return -1;
-            if (leftTime.seconds !== rightTime.seconds) {
-              return leftTime.seconds > rightTime.seconds ? -1 : 1;
-            }
-            if (leftTime.nanos !== rightTime.nanos) {
-              return rightTime.nanos - leftTime.nanos;
-            }
-          }
-          if (left.invitationId === right.invitationId) return 0;
-          return left.invitationId > right.invitationId ? -1 : 1;
-        });
-        const { page, nextPageToken } = paginate(pending, req);
+        // Eligibility is per request: the cursor names the last returned
+        // row, which need not stay pending for the next page.
+        const { page, nextPageToken } = paginateByTuple(
+          pending,
+          (invitation) => ({
+            createTime: invitation.createTime,
+            id: invitation.invitationId,
+          }),
+          req,
+          TupleCursorMethod.ListInvitations,
+          account.id,
+        );
         return { invitations: page, nextPageToken };
       },
       revokeInvitation(req) {
@@ -821,23 +977,16 @@ export function createFakeApi({
         record("ListLedgerEntries", req);
         await api.gates.get("ListLedgerEntries");
         const { account } = load(req.billingAccountId);
-        const ledger = account.ledger.toSorted((left, right) => {
-          const leftTime = left.createTime;
-          const rightTime = right.createTime;
-          if (leftTime !== rightTime) {
-            if (leftTime === undefined) return 1;
-            if (rightTime === undefined) return -1;
-            if (leftTime.seconds !== rightTime.seconds) {
-              return leftTime.seconds > rightTime.seconds ? -1 : 1;
-            }
-            if (leftTime.nanos !== rightTime.nanos) {
-              return rightTime.nanos - leftTime.nanos;
-            }
-          }
-          if (left.ledgerEntryId === right.ledgerEntryId) return 0;
-          return left.ledgerEntryId > right.ledgerEntryId ? -1 : 1;
-        });
-        const { page, nextPageToken } = paginate(ledger, req);
+        const { page, nextPageToken } = paginateByTuple(
+          account.ledger,
+          (entry) => ({
+            createTime: entry.createTime,
+            id: entry.ledgerEntryId,
+          }),
+          req,
+          TupleCursorMethod.ListLedgerEntries,
+          account.id,
+        );
         return {
           ledgerEntries: page,
           nextPageToken:

@@ -7,6 +7,7 @@ import {
   BillingAccountService,
   InvitationState,
 } from "@delino/accounts-protos/v1/billing_account_pb";
+import { CreditService } from "@delino/accounts-protos/v1/credit_pb";
 import {
   ACCOUNT_ID,
   addBillingAccounts,
@@ -18,6 +19,7 @@ import {
   OUTSIDER,
   OUTSIDER_EMAIL,
   OWNER,
+  VIEWER,
 } from "./testing/fake-api.ts";
 
 const rejection = async (promise: Promise<unknown>) => {
@@ -74,9 +76,8 @@ describe("fake ListInvitations", () => {
         email,
       ]);
       pageToken = page.nextPageToken;
-      expect(pageToken).toBe(
-        index < expectedEmails.length - 1 ? `p${index + 1}` : "",
-      );
+      // The token is opaque, so check only whether the traversal continues.
+      expect(pageToken === "").toBe(index === expectedEmails.length - 1);
     }
     expect(account.invitations.map(({ invitationId }) => invitationId)).toEqual(
       storedOrder,
@@ -101,6 +102,266 @@ describe("fake ListInvitations", () => {
       "later@example.com",
       "pending@example.com",
     ]);
+  });
+});
+
+describe("fake ListInvitations cursors", () => {
+  /** Seeds the original invitation plus `count - 1` more at one shared time. */
+  function seedTied(count: number) {
+    const api = createFakeApi();
+    const client = createClient(BillingAccountService, api.transport);
+    const account = api.accounts.get(ACCOUNT_ID)!;
+    addInvitations(account, count - 1);
+    // Listing order is descending ID at the shared time: invitee-0002,
+    // invitee-0001, then the original invitation.
+    return { api, client, account };
+  }
+  const emails = (page: { invitations: { email: string }[] }) =>
+    page.invitations.map((invitation) => invitation.email);
+
+  test("continues after the unchanged list, with equal times ordered by descending ID", async () => {
+    const { client } = seedTied(4);
+    const seen: string[] = [];
+    let pageToken = "";
+    let pages = 0;
+    do {
+      const page = await client.listInvitations({
+        ...accountRequest,
+        pageSize: 1,
+        pageToken,
+      });
+      seen.push(...emails(page));
+      pageToken = page.nextPageToken;
+      pages++;
+    } while (pageToken !== "");
+    expect(pages).toBe(4);
+    expect(seen).toEqual([
+      "invitee-0003@example.com",
+      "invitee-0002@example.com",
+      "invitee-0001@example.com",
+      "pending@example.com",
+    ]);
+  });
+
+  test("does not repeat the returned row when a newer invitation is inserted", async () => {
+    const { client, account } = seedTied(3);
+    const first = await client.listInvitations({
+      ...accountRequest,
+      pageSize: 1,
+    });
+    expect(emails(first)).toEqual(["invitee-0002@example.com"]);
+    account.invitations.push({
+      ...account.invitations[0],
+      invitationId: "0193a1b2-0000-7000-8000-0000000000ff",
+      email: "newer@example.com",
+      createTime: timestampFromDate(new Date("2026-11-02T00:00:00Z")),
+    });
+    const second = await client.listInvitations({
+      ...accountRequest,
+      pageSize: 1,
+      pageToken: first.nextPageToken,
+    });
+    expect(emails(second)).toEqual(["invitee-0001@example.com"]);
+  });
+
+  test("does not skip the next row when the returned invitation is revoked", async () => {
+    const { client, account } = seedTied(3);
+    const first = await client.listInvitations({
+      ...accountRequest,
+      pageSize: 1,
+    });
+    expect(emails(first)).toEqual(["invitee-0002@example.com"]);
+    await client.revokeInvitation({
+      ...accountRequest,
+      invitationId: first.invitations[0].invitationId,
+    });
+    expect(
+      account.invitations.find(
+        (invitation) =>
+          invitation.invitationId === first.invitations[0].invitationId,
+      )?.state,
+    ).toBe(InvitationState.REVOKED);
+    const second = await client.listInvitations({
+      ...accountRequest,
+      pageSize: 1,
+      pageToken: first.nextPageToken,
+    });
+    expect(emails(second)).toEqual(["invitee-0001@example.com"]);
+  });
+
+  test("decides eligibility again for each request", async () => {
+    const { client, account } = seedTied(3);
+    const first = await client.listInvitations({
+      ...accountRequest,
+      pageSize: 1,
+    });
+    // Revoke the row that the next page would return first.
+    await client.revokeInvitation({
+      ...accountRequest,
+      invitationId: account.invitations.find(
+        (invitation) => invitation.email === "invitee-0001@example.com",
+      )!.invitationId,
+    });
+    const second = await client.listInvitations({
+      ...accountRequest,
+      pageSize: 1,
+      pageToken: first.nextPageToken,
+    });
+    expect(emails(second)).toEqual(["pending@example.com"]);
+    expect(second.nextPageToken).toBe("");
+  });
+
+  test("continues at the next row with a new page size", async () => {
+    const { client } = seedTied(4);
+    const first = await client.listInvitations({
+      ...accountRequest,
+      pageSize: 1,
+    });
+    const rest = await client.listInvitations({
+      ...accountRequest,
+      pageSize: 2,
+      pageToken: first.nextPageToken,
+    });
+    expect(emails(rest)).toEqual([
+      "invitee-0002@example.com",
+      "invitee-0001@example.com",
+    ]);
+    expect(rest.nextPageToken).not.toBe("");
+    const last = await client.listInvitations({
+      ...accountRequest,
+      pageSize: 50,
+      pageToken: rest.nextPageToken,
+    });
+    expect(emails(last)).toEqual(["pending@example.com"]);
+    expect(last.nextPageToken).toBe("");
+  });
+
+  test("keeps nanosecond precision in the cursor", async () => {
+    const { client, account } = seedTied(1);
+    const original = account.invitations[0];
+    const base = original.createTime!;
+    account.invitations.push(
+      {
+        ...original,
+        invitationId: "0193a1b2-0000-7000-8000-0000000000b1",
+        email: "nanos-2@example.com",
+        createTime: { ...base, nanos: 2 },
+      },
+      {
+        ...original,
+        invitationId: "0193a1b2-0000-7000-8000-0000000000b2",
+        email: "nanos-1@example.com",
+        createTime: { ...base, nanos: 1 },
+      },
+    );
+    const first = await client.listInvitations({
+      ...accountRequest,
+      pageSize: 1,
+    });
+    const second = await client.listInvitations({
+      ...accountRequest,
+      pageSize: 1,
+      pageToken: first.nextPageToken,
+    });
+    const third = await client.listInvitations({
+      ...accountRequest,
+      pageSize: 1,
+      pageToken: second.nextPageToken,
+    });
+    expect([emails(first), emails(second), emails(third)]).toEqual([
+      ["nanos-2@example.com"],
+      ["nanos-1@example.com"],
+      ["pending@example.com"],
+    ]);
+    expect(third.nextPageToken).toBe("");
+  });
+
+  test("rejects a token of another RPC or billing account", async () => {
+    const { api, client } = seedTied(3);
+    addBillingAccounts(api, 1);
+    const other = [...api.accounts.values()].find(
+      (account) => account.name === "Account 0001",
+    )!;
+    addInvitations(other, 3);
+    const credit = createClient(CreditService, api.transport);
+    const { nextPageToken: invitationToken } = await client.listInvitations({
+      ...accountRequest,
+      pageSize: 1,
+    });
+    const { nextPageToken: ledgerToken } = await credit.listLedgerEntries({
+      ...accountRequest,
+      pageSize: 1,
+    });
+    expect(invitationToken).not.toBe("");
+    expect(ledgerToken).not.toBe("");
+
+    const errors = await Promise.all([
+      rejection(
+        client.listInvitations({
+          billingAccountId: other.id,
+          pageSize: 1,
+          pageToken: invitationToken,
+        }),
+      ),
+      rejection(
+        client.listInvitations({
+          ...accountRequest,
+          pageSize: 1,
+          pageToken: ledgerToken,
+        }),
+      ),
+      rejection(
+        credit.listLedgerEntries({
+          ...accountRequest,
+          pageSize: 1,
+          pageToken: invitationToken,
+        }),
+      ),
+    ]);
+    for (const error of errors) {
+      expect(error.code).toBe(Code.InvalidArgument);
+      expect(error.rawMessage).toBe("invalid page token");
+    }
+  });
+
+  test.each([
+    ["not base64url", "not a token!"],
+    ["an offset token", "p1"],
+    ["base64url of text that is not JSON", "bm90IGpzb24"],
+    ["base64url of a JSON array", "W10"],
+    ["base64url of an empty object", "e30"],
+  ])("rejects a malformed token: %s", async (_name, pageToken) => {
+    const { client } = seedTied(2);
+    const error = await rejection(
+      client.listInvitations({ ...accountRequest, pageSize: 1, pageToken }),
+    );
+    expect(error.code).toBe(Code.InvalidArgument);
+    expect(error.rawMessage).toBe("invalid page token");
+  });
+
+  test("keeps the permission check ahead of the token and ends with an empty token", async () => {
+    const { api, client } = seedTied(2);
+    const first = await client.listInvitations({
+      ...accountRequest,
+      pageSize: 1,
+    });
+    const last = await client.listInvitations({
+      ...accountRequest,
+      pageSize: 1,
+      pageToken: first.nextPageToken,
+    });
+    expect(emails(last)).toEqual(["pending@example.com"]);
+    expect(last.nextPageToken).toBe("");
+
+    api.userId = VIEWER;
+    const denied = await rejection(
+      client.listInvitations({
+        ...accountRequest,
+        pageSize: 1,
+        pageToken: first.nextPageToken,
+      }),
+    );
+    expect(denied.code).toBe(Code.PermissionDenied);
   });
 });
 

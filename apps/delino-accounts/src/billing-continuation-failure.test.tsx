@@ -364,7 +364,9 @@ for (const entry of lists) {
         expect(rowCount(entry.list)).toBe(expectedRows.length),
       );
       const tokens = pageTokens(api, entry.method);
-      expect(tokens.at(-1)).toMatch(/^p\d+$/);
+      // The token is opaque; a continuation sends a nonempty one.
+      expect(tokens.at(-1)).toEqual(expect.any(String));
+      expect(tokens.at(-1)).not.toBe("");
       expect(entry.readRowIdentities()).toEqual(expectedRows);
     });
   });

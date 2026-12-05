@@ -715,3 +715,162 @@ describe("fake invoice URL lookup", () => {
     expect(error.code).toBe(Code.PermissionDenied);
   });
 });
+
+describe("fake ListLedgerEntries cursors", () => {
+  /** Seeds `count` entries at one shared time; they list in descending ID order. */
+  function seedTied(count: number) {
+    const api = createFakeApi();
+    const account = api.accounts.get(ACCOUNT_ID)!;
+    account.ledger = [];
+    addLedgerEntries(account, count);
+    return { api, account, credit: createClient(CreditService, api.transport) };
+  }
+  const orgs = (page: { ledgerEntries: { organizationId: string }[] }) =>
+    page.ledgerEntries.map((entry) => entry.organizationId);
+  const request = { billingAccountId: ACCOUNT_ID, pageSize: 1 };
+
+  test("continues after the unchanged list, with equal times ordered by descending ID", async () => {
+    const { credit } = seedTied(4);
+    const seen: string[] = [];
+    let pageToken = "";
+    let pages = 0;
+    do {
+      const page = await credit.listLedgerEntries({ ...request, pageToken });
+      seen.push(...orgs(page));
+      pageToken = page.nextPageToken;
+      pages++;
+    } while (pageToken !== "");
+    expect(pages).toBe(4);
+    expect(seen).toEqual(["org-0004", "org-0003", "org-0002", "org-0001"]);
+  });
+
+  test("does not repeat the returned row when a newer entry is inserted", async () => {
+    const { account, credit } = seedTied(3);
+    const first = await credit.listLedgerEntries(request);
+    expect(orgs(first)).toEqual(["org-0003"]);
+    account.ledger.push({
+      ...account.ledger[0],
+      ledgerEntryId: "0193a1b2-0003-7000-8000-0000000000ff",
+      organizationId: "org-newer",
+      createTime: timestampFromDate(new Date("2026-11-04T00:00:00Z")),
+    });
+    const second = await credit.listLedgerEntries({
+      ...request,
+      pageToken: first.nextPageToken,
+    });
+    expect(orgs(second)).toEqual(["org-0002"]);
+  });
+
+  test("does not skip the next row when an older entry is inserted ahead of it", async () => {
+    const { account, credit } = seedTied(3);
+    const first = await credit.listLedgerEntries(request);
+    account.ledger.unshift({
+      ...account.ledger[0],
+      ledgerEntryId: "0193a1b2-0003-7000-8000-000000000000",
+      organizationId: "org-oldest",
+      createTime: timestampFromDate(new Date("2026-10-01T00:00:00Z")),
+    });
+    const rest = await credit.listLedgerEntries({
+      billingAccountId: ACCOUNT_ID,
+      pageSize: 10,
+      pageToken: first.nextPageToken,
+    });
+    expect(orgs(rest)).toEqual(["org-0002", "org-0001", "org-oldest"]);
+    expect(rest.nextPageToken).toBe("");
+  });
+
+  test("continues at the next row with a new page size and ends with an empty token", async () => {
+    const { credit } = seedTied(4);
+    const first = await credit.listLedgerEntries(request);
+    const second = await credit.listLedgerEntries({
+      ...request,
+      pageSize: 2,
+      pageToken: first.nextPageToken,
+    });
+    expect(orgs(second)).toEqual(["org-0003", "org-0002"]);
+    expect(second.nextPageToken).not.toBe("");
+    const last = await credit.listLedgerEntries({
+      ...request,
+      pageSize: 200,
+      pageToken: second.nextPageToken,
+    });
+    expect(orgs(last)).toEqual(["org-0001"]);
+    expect(last.nextPageToken).toBe("");
+  });
+
+  test("keeps nanosecond precision in the cursor", async () => {
+    const { account, credit } = seedTied(3);
+    const [one, two, three] = account.ledger;
+    one.createTime = { ...one.createTime!, nanos: 1 };
+    two.createTime = { ...two.createTime!, nanos: 2 };
+    three.createTime = { ...three.createTime!, nanos: 2 };
+    const seen: string[] = [];
+    let pageToken = "";
+    do {
+      const page = await credit.listLedgerEntries({ ...request, pageToken });
+      seen.push(...orgs(page));
+      pageToken = page.nextPageToken;
+    } while (pageToken !== "");
+    // Nanosecond 2 comes before 1, and the two rows tied at 2 follow in
+    // descending ID order.
+    expect(seen).toEqual(["org-0003", "org-0002", "org-0001"]);
+  });
+
+  test("rejects a token of another RPC or billing account", async () => {
+    const { api, credit } = seedTied(3);
+    addBillingAccounts(api, 1);
+    const other = [...api.accounts.values()].find(
+      (account) => account.name === "Account 0001",
+    )!;
+    const billing = createClient(BillingAccountService, api.transport);
+    const { nextPageToken: ledgerToken } =
+      await credit.listLedgerEntries(request);
+    expect(ledgerToken).not.toBe("");
+
+    const errors = await Promise.all([
+      rejection(
+        credit.listLedgerEntries({
+          billingAccountId: other.id,
+          pageSize: 1,
+          pageToken: ledgerToken,
+        }),
+      ),
+      rejection(
+        billing.listInvitations({
+          billingAccountId: ACCOUNT_ID,
+          pageSize: 1,
+          pageToken: ledgerToken,
+        }),
+      ),
+    ]);
+    for (const error of errors) {
+      expect(error.code).toBe(Code.InvalidArgument);
+      expect(error.rawMessage).toBe("invalid page token");
+    }
+  });
+
+  test.each([
+    ["not base64url", "not a token!"],
+    ["an offset token", "p1"],
+    ["base64url of text that is not JSON", "bm90IGpzb24"],
+    ["base64url of a JSON array", "W10"],
+    ["base64url of an empty object", "e30"],
+  ])("rejects a malformed token: %s", async (_name, pageToken) => {
+    const { credit } = seedTied(2);
+    const error = await rejection(
+      credit.listLedgerEntries({ ...request, pageToken }),
+    );
+    expect(error.code).toBe(Code.InvalidArgument);
+    expect(error.rawMessage).toBe("invalid page token");
+  });
+
+  test("keeps the account lookup ahead of the token", async () => {
+    const { api, credit } = seedTied(2);
+    const { nextPageToken } = await credit.listLedgerEntries(request);
+    api.userId = OUTSIDER;
+    const error = await rejection(
+      credit.listLedgerEntries({ ...request, pageToken: nextPageToken }),
+    );
+    expect(error.code).toBe(Code.NotFound);
+  });
+});
