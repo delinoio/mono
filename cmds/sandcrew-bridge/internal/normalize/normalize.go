@@ -348,13 +348,18 @@ func toolCallContents(raw json.RawMessage) ([]*sandcrewv1.ToolCallContent, error
 				NewText: content.NewText,
 			}}})
 		case "terminal":
+			// ACP requires a terminalId string; a pointer separates a missing
+			// or null field from an empty string, which stays valid.
 			var content struct {
-				TerminalID string `json:"terminalId"`
+				TerminalID *string `json:"terminalId"`
 			}
 			if err := json.Unmarshal(item, &content); err != nil {
-				return nil, fmt.Errorf("normalize: tool call content: %w", err)
+				return nil, fmt.Errorf("normalize: tool call content: terminal requires a terminalId string: %w", err)
 			}
-			out = append(out, &sandcrewv1.ToolCallContent{Content: &sandcrewv1.ToolCallContent_Terminal{Terminal: &sandcrewv1.Terminal{TerminalId: content.TerminalID}}})
+			if content.TerminalID == nil {
+				return nil, errors.New("normalize: tool call content: terminal requires a terminalId string")
+			}
+			out = append(out, &sandcrewv1.ToolCallContent{Content: &sandcrewv1.ToolCallContent_Terminal{Terminal: &sandcrewv1.Terminal{TerminalId: *content.TerminalID}}})
 		default:
 			// A content type of a later ACP version keeps its JSON as an
 			// unsupported content block.

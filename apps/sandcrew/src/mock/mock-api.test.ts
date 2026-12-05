@@ -1776,6 +1776,88 @@ test("applies startup inputs in creation order after the mock hello", async () =
   }
 });
 
+test("skips the idle between the first turn and a follow-up held behind a mode change", async () => {
+  rs.useFakeTimers();
+  try {
+    const client = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: 20 }),
+    );
+    const startSession = async (firstMessage: string) => {
+      const { session } = await client.createSession({
+        organizationId: MOCK_IDS.acme,
+        vendor: AgentVendor.CLAUDE_CODE,
+        runnerProfileId: MOCK_IDS.linuxProfile,
+        firstMessage,
+      });
+      if (!session) throw new Error("Expected a created session");
+      return {
+        organizationId: MOCK_IDS.acme,
+        sessionId: session.sessionId,
+      };
+    };
+    const setAsk = (target: { organizationId: string; sessionId: string }) =>
+      client.setSessionMode({
+        ...target,
+        clientMessageId: "ask",
+        mode: { case: "permissionMode", value: PermissionMode.ASK },
+      });
+    const send = (
+      target: { organizationId: string; sessionId: string },
+      text: string,
+    ) => client.sendMessage({ ...target, clientMessageId: text, text });
+    const settledState = async (target: {
+      organizationId: string;
+      sessionId: string;
+    }) => (await client.getSession(target)).session?.state;
+
+    // A mode change first, then a follow-up: no idle between the two turns.
+    const modeThenPrompt = await startSession("First prompt");
+    await setAsk(modeThenPrompt);
+    await send(modeThenPrompt, "Follow-up prompt");
+    await rs.advanceTimersByTimeAsync(600);
+    const modeThenPromptLog = await transcriptKinds(client, modeThenPrompt);
+    const firstEnd = modeThenPromptLog.indexOf("ended:END_TURN");
+    const secondUser = modeThenPromptLog.indexOf("user:Follow-up prompt");
+    expect(firstEnd).toBeGreaterThanOrEqual(0);
+    expect(secondUser).toBeGreaterThan(firstEnd);
+    expect(modeThenPromptLog.slice(firstEnd, secondUser)).not.toContain(
+      "state:IDLE",
+    );
+    expect(modeThenPromptLog.at(-1)).toBe("state:IDLE");
+    expect(await settledState(modeThenPrompt)).toBe(
+      SessionState.WAITING_FOR_INPUT,
+    );
+
+    // A follow-up first, then a mode change: unchanged, still no idle between.
+    const promptThenMode = await startSession("First prompt");
+    await send(promptThenMode, "Follow-up prompt");
+    await setAsk(promptThenMode);
+    await rs.advanceTimersByTimeAsync(600);
+    const promptThenModeLog = await transcriptKinds(client, promptThenMode);
+    const end = promptThenModeLog.indexOf("ended:END_TURN");
+    const user = promptThenModeLog.indexOf("user:Follow-up prompt");
+    expect(user).toBeGreaterThan(end);
+    expect(promptThenModeLog.slice(end, user)).not.toContain("state:IDLE");
+    expect(await settledState(promptThenMode)).toBe(
+      SessionState.WAITING_FOR_INPUT,
+    );
+
+    // A mode change alone starts no turn, so the session reports idle.
+    const modeOnly = await startSession("First prompt");
+    await setAsk(modeOnly);
+    await rs.advanceTimersByTimeAsync(600);
+    const modeOnlyLog = await transcriptKinds(client, modeOnly);
+    expect(modeOnlyLog.filter((kind) => kind === "state:IDLE")).toHaveLength(1);
+    expect(
+      modeOnlyLog.filter((kind) => kind === "ended:END_TURN"),
+    ).toHaveLength(1);
+    expect(await settledState(modeOnly)).toBe(SessionState.WAITING_FOR_INPUT);
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
 test("seeded transcripts report the session guest OS in hello", async () => {
   const client = createClient(SessionService, createMockTransport());
   const organizationId = MOCK_IDS.acme;
