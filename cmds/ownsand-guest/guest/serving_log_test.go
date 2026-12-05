@@ -5,6 +5,7 @@ package guest
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -136,5 +137,63 @@ func TestServingEventReportsTCPNetwork(t *testing.T) {
 	}
 	if _, ok := ev["address"]; ok {
 		t.Fatalf("serving event has an address field: %v", ev)
+	}
+}
+
+// failingAcceptListener returns err from Accept at once.
+type failingAcceptListener struct {
+	fakeUnixListener
+	err error
+}
+
+func (l *failingAcceptListener) Accept() (net.Conn, error) { return nil, l.err }
+
+// TestServeFailureOmitsUnixSocketPath checks that the error of a failed
+// accept names the operation and the cause but not the socket path.
+func TestServeFailureOmitsUnixSocketPath(t *testing.T) {
+	t.Parallel()
+	const socketPath = "/fixture/guest-secret.sock"
+	cause := errors.New("accept4: synthetic failure")
+	l := &failingAcceptListener{
+		fakeUnixListener: *newFakeUnixListener(socketPath),
+		err: &net.OpError{
+			Op:   "accept",
+			Net:  "unix",
+			Addr: &net.UnixAddr{Name: socketPath, Net: "unix"},
+			Err:  cause,
+		},
+	}
+	srv, err := New(Config{
+		StateDir:          t.TempDir(),
+		Version:           "test",
+		Clock:             ClockModeIgnore,
+		KeepaliveInterval: time.Hour,
+		SweepInterval:     time.Hour,
+		Logger:            slog.New(slog.NewJSONHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { srv.Close() })
+	result := make(chan error, 1)
+	go func() { result <- srv.Run(context.Background(), l) }()
+	var runErr error
+	select {
+	case runErr = <-result:
+	case <-time.After(30 * time.Second):
+		t.Fatal("Run did not return after the accept failure")
+	}
+	if runErr == nil {
+		t.Fatal("Run returned nil after the accept failure")
+	}
+	msg := runErr.Error()
+	if !strings.Contains(msg, "accept") || !strings.Contains(msg, cause.Error()) {
+		t.Fatalf("error %q does not name the operation and the cause", msg)
+	}
+	if strings.Contains(msg, "/fixture") || strings.Contains(msg, "guest-secret") {
+		t.Fatalf("error leaks the socket path: %q", msg)
+	}
+	if !errors.Is(runErr, cause) {
+		t.Fatalf("error %v does not match the cause", runErr)
 	}
 }
