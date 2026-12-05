@@ -2519,6 +2519,197 @@ test("refresh rotates tokens atomically and lock excludes concurrent operations"
   });
 });
 
+const REVOCATION_WARNING =
+  "Signed out locally. Remote revocation was not confirmed. Disconnect the app in ChatGPT Settings: https://chatgpt.com/settings/usage";
+
+async function seedSignedInProfile(directory) {
+  await new ChatGPT({ directory }).run(async (auth) => {
+    auth.state.active = "id";
+    auth.state.profiles.id = {
+      clientId: "issued",
+      subject: "s",
+      email: "user@example.test",
+      accessToken: "access",
+      refreshToken: "refresh",
+      expiresAt: Date.now() + 3_600_000,
+      scopes: ["chatgpt.tokens.use.direct"],
+    };
+    await auth.save();
+  });
+}
+
+const readAuth = async (directory) =>
+  JSON.parse(await readFile(join(directory, "auth.json"), "utf8"));
+
+const clearedProfile = {
+  clientId: "issued",
+  subject: "s",
+  email: "user@example.test",
+};
+
+const isDiscovery = (url) =>
+  String(url).endsWith("/.well-known/openid-configuration");
+const discoveryResponse = () =>
+  Response.json({
+    revocation_endpoint: "https://auth.openai.com/oauth/revoke",
+  });
+
+test("logout still succeeds with one warning when revocation fails on every attempt", async (t) => {
+  const directory = await temporary(t);
+  await seedSignedInProfile(directory);
+  const hostId = (await readAuth(directory)).hostId;
+  let revocations = 0;
+  const warnings = t.mock.method(console, "error", () => {});
+  await new ChatGPT({
+    directory,
+    fetcher: async (url) => {
+      if (isDiscovery(url)) return discoveryResponse();
+      revocations++;
+      return new Response("unavailable", { status: 503 });
+    },
+  }).run((auth) => auth.logout());
+  assert.equal(revocations, 3);
+  assert.deepEqual(
+    warnings.mock.calls.map((call) => call.arguments),
+    [[REVOCATION_WARNING]],
+  );
+  const saved = await readAuth(directory);
+  assert.equal(saved.hostId, hostId);
+  assert.equal(saved.active, "id");
+  assert.deepEqual(saved.profiles.id, clearedProfile);
+});
+
+test("logout reports one warning when discovery fails or names a foreign endpoint", async (t) => {
+  for (const discovery of [
+    async () => new Response("unavailable", { status: 503 }),
+    async () =>
+      Response.json({ revocation_endpoint: "https://evil.example/revoke" }),
+  ]) {
+    const directory = await temporary(t);
+    await seedSignedInProfile(directory);
+    let revocations = 0;
+    const warnings = t.mock.method(console, "error", () => {});
+    await new ChatGPT({
+      directory,
+      fetcher: async (url) => {
+        if (isDiscovery(url)) return discovery();
+        revocations++;
+        return new Response(null, { status: 200 });
+      },
+    }).run((auth) => auth.logout());
+    assert.equal(revocations, 0);
+    assert.deepEqual(
+      warnings.mock.calls.map((call) => call.arguments),
+      [[REVOCATION_WARNING]],
+    );
+    assert.deepEqual((await readAuth(directory)).profiles.id, clearedProfile);
+    warnings.mock.restore();
+  }
+});
+
+test("logout prints nothing when revocation is confirmed", async (t) => {
+  const directory = await temporary(t);
+  await seedSignedInProfile(directory);
+  const bodies = [];
+  const warnings = t.mock.method(console, "error", () => {});
+  await new ChatGPT({
+    directory,
+    fetcher: async (url, options) => {
+      if (isDiscovery(url)) return discoveryResponse();
+      bodies.push(Object.fromEntries(options.body));
+      return new Response(null, { status: 200 });
+    },
+  }).run((auth) => auth.logout());
+  assert.deepEqual(bodies, [
+    {
+      token: "refresh",
+      token_type_hint: "refresh_token",
+      client_id: "issued",
+    },
+  ]);
+  assert.equal(warnings.mock.callCount(), 0);
+  assert.deepEqual((await readAuth(directory)).profiles.id, clearedProfile);
+});
+
+test("logout still rejects when the cleared profile cannot be saved", async (t) => {
+  const directory = await temporary(t);
+  await seedSignedInProfile(directory);
+  const before = await readFile(join(directory, "auth.json"), "utf8");
+  const warnings = t.mock.method(console, "error", () => {});
+  const rename = fs.rename;
+  const injected = t.mock.method(fs, "rename", async (from, to) => {
+    if (to === join(directory, "auth.json"))
+      throw new Error("Injected save failure");
+    await rename(from, to);
+  });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(
+      new ChatGPT({
+        directory,
+        fetcher: async (url) =>
+          isDiscovery(url)
+            ? discoveryResponse()
+            : new Response("unavailable", { status: 503 }),
+      }).run((auth) => auth.logout()),
+      /Injected save failure/u,
+    );
+  } finally {
+    injected.mock.restore();
+    syncBuiltinESMExports();
+  }
+  // The credentials stay on disk and no sign-out warning claims otherwise.
+  assert.equal(warnings.mock.callCount(), 0);
+  assert.equal(await readFile(join(directory, "auth.json"), "utf8"), before);
+});
+
+test("the logout command exits 0 with one warning after a failed revocation and 1 after a failed local save", async (t) => {
+  const home = await temporary(t);
+  const cwd = await temporary(t);
+  const directory = join(home, ".config", "delino-translations");
+  await seedSignedInProfile(directory);
+  const seeded = await readFile(join(directory, "auth.json"), "utf8");
+  const cli = fileURLToPath(new URL("./cli.mjs", import.meta.url));
+  const fetcher =
+    'globalThis.fetch=async(url)=>String(url).endsWith("/.well-known/openid-configuration")?Response.json({revocation_endpoint:"https://auth.openai.com/oauth/revoke"}):new Response("unavailable",{status:503});';
+  const failSave =
+    'import fs from "node:fs/promises";import{syncBuiltinESMExports}from"node:module";const rename=fs.rename;fs.rename=async(from,to)=>{if(String(to).endsWith("auth.json"))throw new Error("Injected save failure");return rename(from,to)};syncBuiltinESMExports();';
+  const run = (preload) =>
+    spawnSync(
+      process.execPath,
+      [
+        "--import",
+        `data:text/javascript,${encodeURIComponent(preload)}`,
+        cli,
+        "logout",
+      ],
+      {
+        cwd,
+        encoding: "utf8",
+        env: {
+          HOME: home,
+          USERPROFILE: home,
+          XDG_CONFIG_HOME: join(home, "xdg"),
+        },
+      },
+    );
+
+  const failedSave = run(failSave + fetcher);
+  assert.equal(failedSave.status, 1);
+  assert.equal(failedSave.stdout, "");
+  assert.deepEqual(JSON.parse(failedSave.stderr), {
+    event: "localization_failed",
+    message: "Injected save failure",
+  });
+  assert.equal(await readFile(join(directory, "auth.json"), "utf8"), seeded);
+
+  const result = run(fetcher);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, "");
+  assert.equal(result.stderr, `${REVOCATION_WARNING}\n`);
+  assert.deepEqual((await readAuth(directory)).profiles.id, clearedProfile);
+});
+
 function events(items, { split = 3, lineEnding = "\r\n" } = {}) {
   const body = items
     .map((item) => `data: ${JSON.stringify(item)}${lineEnding.repeat(2)}`)
