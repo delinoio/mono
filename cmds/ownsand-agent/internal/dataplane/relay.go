@@ -202,9 +202,15 @@ type relay struct {
 	limits RelayLimits
 	client ownsandv1connect.RelayAgentServiceClient
 
-	mu       sync.Mutex
-	ch       agent.Channel
-	grants   map[string]*grant
+	mu     sync.Mutex
+	ch     agent.Channel
+	grants map[string]*grant
+	// revoked holds the IDs of relay grants that a revocation named. The
+	// control plane sends the revocation of a pending grant right after it
+	// removes the grant, and the grant message can still be queued or in
+	// flight, so the revocation can reach the agent first. grant refuses an
+	// ID with a tombstone. relay.mu guards it.
+	revoked  tombstones
 	conn     *rconn
 	running  bool
 	idleFrom time.Time
@@ -344,6 +350,15 @@ func (r *relay) grant(ch agent.Channel, pg *ownsandv1.RelayGrant) *ownsandv1.Rel
 		streams: map[*rstream]bool{}, idleSince: now}
 	ack := &ownsandv1.RelayGrantAck{GrantId: g.id, Result: ownsandv1.RelayGrantResult_RELAY_GRANT_RESULT_ACCEPTED}
 	r.mu.Lock()
+	if r.revoked.has(g.id, now) {
+		// The revocation arrived before this grant message. Drop the grant
+		// without an acknowledgement, like a malformed grant: the control
+		// plane removed the pending grant and no longer waits for the ack.
+		// The tombstone stays, so a redelivered message is refused too.
+		r.mu.Unlock()
+		logger.Info("ignoring a relay grant that was revoked before it arrived")
+		return nil
+	}
 	if existing, ok := r.grants[g.id]; ok {
 		// A repeated grant message: acknowledge the installed grant.
 		_ = existing

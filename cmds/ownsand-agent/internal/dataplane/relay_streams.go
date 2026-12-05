@@ -389,10 +389,17 @@ func (r *relay) revoke(grantID string) {
 	r.mu.Lock()
 	g := r.grants[grantID]
 	delete(r.grants, grantID)
+	if grantID != "" {
+		// Remember the revocation also when the grant is installed: a
+		// redelivered grant message must not install it again.
+		r.revoked.add(grantID, time.Now())
+	}
 	r.mu.Unlock()
 	if g != nil {
 		r.endGrantStreams(g, ownsandv1.SessionEndReason_SESSION_END_REASON_REVOKED)
 		r.d.logger.Info("relay grant revoked", "grant_id", grantID)
+	} else if grantID != "" {
+		r.d.logger.Info("revocation of a relay grant that is not installed; remembered until its grant message or expiry", "grant_id", grantID)
 	}
 }
 
