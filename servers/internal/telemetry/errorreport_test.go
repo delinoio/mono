@@ -279,3 +279,64 @@ func TestErrorReportFailuresStayOnStdout(t *testing.T) {
 		t.Errorf("events = %d, want only the application record", len(collector.events))
 	}
 }
+
+func TestReportFingerprint(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		message, want string
+	}{
+		{"request_failed", "request_failed"},
+		{
+			"http: panic serving 192.0.2.7:51234: runtime error: index out of range [3] with length 2\ngoroutine 42 [running]:\nnet/http.(*conn).serve.func1()",
+			"http: panic serving <addr>: runtime error: index out of range [3] with length 2",
+		},
+		{
+			"http: panic serving [2001:db8::1]:443: boom\ngoroutine 7 [running]:",
+			"http: panic serving <addr>: boom",
+		},
+		{"http: TLS handshake error from 198.51.100.4:6000: EOF", "http: TLS handshake error from <addr>: EOF"},
+	} {
+		if got := reportFingerprint(tc.message); got != tc.want {
+			t.Errorf("reportFingerprint(%q) = %q, want %q", tc.message, got, tc.want)
+		}
+	}
+}
+
+// TestErrorReportsGroupHTTPPanics checks that two recovered handler panics
+// from different connections get the same fingerprint and keep the full
+// message.
+func TestErrorReportsGroupHTTPPanics(t *testing.T) {
+	clearResourceEnv(t)
+	clearOTLPEnv(t)
+	clearSentryEnv(t)
+	collector := &glitchTipServer{}
+	srv := httptest.NewServer(collector)
+	defer srv.Close()
+
+	tel, err := New(t.Context(), Options{ServiceName: "test-api", Stdout: io.Discard, LookupEnv: dsnEnv(fixtureDSN(srv))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	errorLog := slog.NewLogLogger(tel.Logger.Handler(), slog.LevelError)
+	errorLog.Printf("http: panic serving %v: %v\n%s", "192.0.2.7:51234", "boom", "goroutine 42 [running]:")
+	errorLog.Printf("http: panic serving %v: %v\n%s", "192.0.2.8:40000", "boom", "goroutine 43 [running]:")
+	ctx, cancel := context.WithTimeout(t.Context(), ShutdownTimeout)
+	defer cancel()
+	if err := tel.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	collector.mu.Lock()
+	defer collector.mu.Unlock()
+	if len(collector.events) != 2 {
+		t.Fatalf("events = %d, want 2", len(collector.events))
+	}
+	for _, e := range collector.events {
+		if fp, _ := json.Marshal(e["fingerprint"]); string(fp) != `["http: panic serving \u003caddr\u003e: boom"]` {
+			t.Errorf("fingerprint = %s", fp)
+		}
+		if msg, _ := e["message"].(string); !strings.Contains(msg, "goroutine") {
+			t.Errorf("message lost the stack: %q", msg)
+		}
+	}
+}

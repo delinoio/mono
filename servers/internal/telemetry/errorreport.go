@@ -7,6 +7,8 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"regexp"
+	"strings"
 
 	"github.com/getsentry/sentry-go"
 )
@@ -70,7 +72,7 @@ func (rt *reportTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 // errorReportHandler sends each log record at error level or above as one
 // event to GlitchTip. The event message is the record message, which is the
 // event name in the servers' structured logs, and events with the same
-// message are grouped into one issue. The record attributes go to the
+// message are grouped into one issue (see reportFingerprint). The record attributes go to the
 // log_attributes event context. The first attribute that holds an error also
 // becomes the event exception; attributes bound with WithAttrs come before the
 // attributes of the record, as in the JSON output.
@@ -112,7 +114,7 @@ func (h *errorReportHandler) Handle(_ context.Context, r slog.Record) error {
 	}
 	event.Message = r.Message
 	event.Logger = h.logger
-	event.Fingerprint = []string{r.Message}
+	event.Fingerprint = []string{reportFingerprint(r.Message)}
 	if !r.Time.IsZero() {
 		event.Timestamp = r.Time
 	}
@@ -151,6 +153,23 @@ func (h *errorReportHandler) clone() *errorReportHandler {
 		attrs[k] = v
 	}
 	return &errorReportHandler{client: h.client, logger: h.logger, level: h.level, attrs: attrs, err: h.err, prefix: h.prefix}
+}
+
+// networkAddress matches an IPv4 or bracketed IPv6 address with a port, such
+// as the remote address in the net/http server error log.
+var networkAddress = regexp.MustCompile(`(\[[0-9A-Fa-f:.%]+\]|\b\d{1,3}(\.\d{1,3}){3}):\d+`)
+
+// reportFingerprint returns the grouping key of a record message. The
+// structured records of the servers use a fixed event name as the message.
+// The server error log of net/http writes free text instead: a recovered
+// handler panic is "http: panic serving <remote address>: <panic value>"
+// followed by a stack dump with goroutine IDs. Only the first line counts,
+// with each address and port replaced by "<addr>", so the same failure from
+// different connections stays one issue. The event message keeps the full
+// text.
+func reportFingerprint(message string) string {
+	first, _, _ := strings.Cut(message, "\n")
+	return networkAddress.ReplaceAllString(first, "<addr>")
 }
 
 // collectAttr adds a to attrs under its dotted group path and returns the
