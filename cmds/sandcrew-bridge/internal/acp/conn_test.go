@@ -1136,7 +1136,13 @@ func (h *requestRecordingHandler) HandleRequest(ctx context.Context, method stri
 // reader handled before it.
 type admittingHandler struct {
 	recordingHandler
-	got chan string
+	got chan admission
+}
+
+// admission is the notification count that AdmitRequest bound to one request.
+type admission struct {
+	method        string
+	notifications int
 }
 
 type admittedKey struct{}
@@ -1144,11 +1150,11 @@ type admittedKey struct{}
 func (h *admittingHandler) AdmitRequest(ctx context.Context, method string) context.Context {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return context.WithValue(ctx, admittedKey{}, fmt.Sprintf("%s after %d notifications", method, len(h.notifications)))
+	return context.WithValue(ctx, admittedKey{}, admission{method: method, notifications: len(h.notifications)})
 }
 
 func (h *admittingHandler) HandleRequest(ctx context.Context, _ string, _ json.RawMessage) (any, error) {
-	h.got <- ctx.Value(admittedKey{}).(string)
+	h.got <- ctx.Value(admittedKey{}).(admission)
 	return struct{}{}, nil
 }
 
@@ -1160,7 +1166,7 @@ func TestConnAdmitsRequestsOnTheReaderInMessageOrder(t *testing.T) {
 	connOut, agentIn := net.Pipe()
 	t.Cleanup(func() { _ = connOut.Close() })
 	t.Cleanup(func() { _ = agentIn.Close() })
-	handler := &admittingHandler{got: make(chan string, 2)}
+	handler := &admittingHandler{got: make(chan admission, 2)}
 	conn := NewConn(agentOut, agentIn, handler)
 	t.Cleanup(conn.Close)
 	go func() { _, _ = io.Copy(io.Discard, connOut) }()
@@ -1173,14 +1179,23 @@ func TestConnAdmitsRequestsOnTheReaderInMessageOrder(t *testing.T) {
 			t.Fatalf("send %s: %v", line, err)
 		}
 	}
-	for _, want := range []string{"first after 0 notifications", "second after 1 notifications"} {
+	// HandleRequest runs on one goroutine per request, so the two requests
+	// reach the channel in scheduler order. Key the results by method: the
+	// property under test is the count that AdmitRequest bound on the reader,
+	// not the order in which the handler goroutines finish.
+	want := map[string]int{"first": 0, "second": 1}
+	got := make(map[string]int, len(want))
+	for range want {
 		select {
-		case got := <-handler.got:
-			if got != want {
-				t.Fatalf("admitted request = %q, want %q", got, want)
-			}
+		case a := <-handler.got:
+			got[a.method] = a.notifications
 		case <-time.After(5 * time.Second):
-			t.Fatalf("no request for %q", want)
+			t.Fatalf("admitted %v, want %v", got, want)
+		}
+	}
+	for method, notifications := range want {
+		if got[method] != notifications {
+			t.Errorf("request %q admitted after %d notifications, want %d", method, got[method], notifications)
 		}
 	}
 }
