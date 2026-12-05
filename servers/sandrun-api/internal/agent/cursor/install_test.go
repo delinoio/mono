@@ -26,6 +26,7 @@ func TestInstallScriptPOSIX(t *testing.T) {
 		downloadCode   int
 		installer      string
 		preinstalled   bool
+		staleCLI       bool
 		wantCode       int
 		wantBashCalled bool
 	}{
@@ -36,6 +37,12 @@ func TestInstallScriptPOSIX(t *testing.T) {
 		{name: "missing CLI", installer: "exit 0", wantCode: 13, wantBashCalled: true},
 		{name: "installed CLI", installer: `printf '#!/bin/sh\nexit 0\n' > "$HOME/.local/bin/agent"
 chmod +x "$HOME/.local/bin/agent"`, wantBashCalled: true},
+		// A broken `agent` later on PATH is remembered by the shell's command
+		// hash when the first probe runs it. The final probe must still reach
+		// the working launcher the installer put earlier on PATH.
+		{name: "installed CLI before a broken CLI on PATH", staleCLI: true, installer: `printf '#!/bin/sh\nexit 0\n' > "$HOME/.local/bin/agent"
+chmod +x "$HOME/.local/bin/agent"`, wantBashCalled: true},
+		{name: "broken CLI on PATH without a new CLI", staleCLI: true, installer: "exit 0", wantCode: 13, wantBashCalled: true},
 		{name: "preinstalled CLI", preinstalled: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -67,6 +74,17 @@ exec /bin/sh "$@"`)
 			if tc.preinstalled {
 				stub("agent", "exit 0")
 			}
+			path := bin
+			if tc.staleCLI {
+				stale := filepath.Join(home, "stale bin")
+				if err := os.MkdirAll(stale, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(stale, "agent"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				path = bin + string(os.PathListSeparator) + stale
+			}
 			commands := []string{"rm", "chmod"}
 			if tc.stagingFails {
 				stub("mktemp", "exit 1")
@@ -74,11 +92,11 @@ exec /bin/sh "$@"`)
 				commands = append(commands, "mktemp")
 			}
 			for _, name := range commands {
-				path, err := exec.LookPath(name)
+				target, err := exec.LookPath(name)
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := os.Symlink(path, filepath.Join(bin, name)); err != nil {
+				if err := os.Symlink(target, filepath.Join(bin, name)); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -88,7 +106,7 @@ exec /bin/sh "$@"`)
 			cmd := exec.Command(command[0], command[1:]...)
 			cmd.Env = []string{
 				"HOME=" + home,
-				"PATH=" + bin,
+				"PATH=" + path,
 				"TMPDIR=" + tmp,
 				"INSTALLER=" + tc.installer,
 				"DOWNLOAD_CODE=" + strconv.Itoa(tc.downloadCode),
