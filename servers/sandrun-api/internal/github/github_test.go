@@ -324,9 +324,16 @@ func TestJobSandboxCreateRejected(t *testing.T) {
 	}
 }
 
+// heldCreateTimeout is the CreateSandbox budget of the fixtures that hold the
+// fake create call open. It exceeds each fixture's own deadline, so the held
+// call ends only when the test releases it or the fixture context ends.
+const heldCreateTimeout = time.Minute
+
 func TestJobCanceledDuringNoEligibleDeviceCreate(t *testing.T) {
 	t.Parallel()
-	w := newGHWorld(t, worldOpts{manualDispatch: true})
+	// The held create outlasts the engine's default one-second CreateSandbox
+	// budget, so the configured rejection, not the call deadline, ends it.
+	w := newGHWorld(t, worldOpts{manualDispatch: true, createTimeout: heldCreateTimeout})
 	w.link(t, 501, "acme")
 	// Keep the in-flight runner through the completion webhook's surplus check.
 	w.createProfile(t, ghProfile("linux", 1))
@@ -367,6 +374,11 @@ func TestJobCanceledDuringNoEligibleDeviceCreate(t *testing.T) {
 		t.Fatalf("job after completion webhook: %v", canceled)
 	}
 	w.env.Clock.Advance(time.Minute)
+	select {
+	case <-passed:
+		t.Fatal("dispatcher pass ended before the test released the held create")
+	default:
+	}
 	close(release)
 	<-passed
 	if req := w.requestOfJob(t, 9001); req.GetState() != canceled.GetState() || req.GetEndReason() != canceled.GetEndReason() ||
@@ -752,7 +764,9 @@ func TestJobSponsorLeavesQueueBeforeReservation(t *testing.T) {
 func TestJobSponsorCancellationWaitsForReservation(t *testing.T) {
 	t.Parallel()
 	gate := newPoolReservationGate(t, func(sql string) bool { return strings.HasPrefix(sql, "INSERT INTO runners") })
-	w := newGHWorld(t, worldOpts{manualDispatch: true}, gate.option(t))
+	// The first create stays held through the surplus check; the engine's
+	// default one-second CreateSandbox budget must not end it first.
+	w := newGHWorld(t, worldOpts{manualDispatch: true, createTimeout: heldCreateTimeout}, gate.option(t))
 	w.link(t, 501, "acme")
 	w.createProfile(t, ghProfile("linux", 0))
 	w.send(t, "workflow_job", job("queued", 501, 1, sandRunLinux, ""))
@@ -811,6 +825,11 @@ func TestJobSponsorCancellationWaitsForReservation(t *testing.T) {
 	}
 	if got := pendingSurplusGeneration(t, w); got != "" {
 		t.Fatalf("surplus check did not clear generation %q", got)
+	}
+	select {
+	case <-done:
+		t.Fatal("dispatch pass ended before the test released the first create")
+	default:
 	}
 	unblock()
 	awaitUnlinkStep(t, "dispatch completion", done)
