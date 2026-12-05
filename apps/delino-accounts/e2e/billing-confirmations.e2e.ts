@@ -1118,14 +1118,9 @@ describe("subscription checkout launch", () => {
       screen,
     }) => {
       await app.open(`${FIXTURE}?checkout=response`);
-      await browser.evaluate(() => {
-        [...document.querySelectorAll("button")]
-          .find(
-            (button) => button.textContent?.trim() === "Start subscription",
-          )!
-          .click();
-        return null;
-      });
+      const action = screen.getByRole("button", "Start subscription");
+      await expect(action).toBeEnabled();
+      await action.click();
       await browser.evaluate(async () => {
         await window.billingConfirmations.waitForStartResponse();
         return null;
@@ -1133,6 +1128,11 @@ describe("subscription checkout launch", () => {
       if (locale === "ko") {
         await screen.getByRole("combobox", "Language").click();
         await screen.getByRole("option", language).click();
+        // The language select shows the pending language while the catalog
+        // chunk loads, and checkout reads the committed language. Wait for
+        // the committed Korean catalog before releasing the start response.
+        await expect(browser.locator("html")).toHaveAttribute("lang", "ko");
+        await expect(screen.getByRole("combobox", "언어")).toBeVisible();
       }
       await browser.evaluate(async () => {
         window.billingConfirmations.releaseStartResponse();
