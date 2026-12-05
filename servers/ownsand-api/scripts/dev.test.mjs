@@ -457,9 +457,27 @@ const lingeringDescendant = [
   'echo "$!" > "$PIDS_FILE"',
 ];
 const failingBuildScript = [...lingeringDescendant, "exit 37"].join("\n");
+// The built "server" records, as its first action, whether the build
+// descendant is still running, and then exits. A zombie has ended, so it counts
+// as gone like in `runningPids`. The record is the only evidence of the order
+// of events: after the launcher exits, the descendant is gone in either order.
+const ServerStartRecord = Object.freeze({
+  Ended: "descendant-ended",
+  Alive: "descendant-alive",
+});
+const serverStartRecordFile = (pidsFile) => `${pidsFile}.server-start`;
+const recordingServerProgram = `#!/bin/sh
+pid=$(cat "$PIDS_FILE")
+state=$(ps -o stat= -p "$pid" 2>/dev/null)
+case "$state" in
+  ""|Z*) echo ${ServerStartRecord.Ended} > "$PIDS_FILE.server-start" ;;
+  *) echo ${ServerStartRecord.Alive} > "$PIDS_FILE.server-start" ;;
+esac
+exit 0
+`;
 const succeedingBuildScript = [
   'while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; fi; shift; done',
-  `printf '#!/bin/sh\\nexit 0\\n' > "$out"`,
+  `cat > "$out" <<'PROGRAM'\n${recordingServerProgram}PROGRAM`,
   'chmod 755 "$out"',
   ...lingeringDescendant,
   "exit 0",
@@ -526,6 +544,16 @@ test(
     assert.equal(code, 0, output);
     const pid = descendantPid(pidsFile);
     assert.ok(pid > 1, "the fake build did not publish its descendant");
+    const startRecord = serverStartRecordFile(pidsFile);
+    assert.ok(
+      existsSync(startRecord),
+      `the fake server did not start\n${output}`,
+    );
+    assert.equal(
+      readFileSync(startRecord, "utf8").trim(),
+      ServerStartRecord.Ended,
+      "the server started while a build descendant was still running",
+    );
     assert.equal(
       runningPids([pid]).length > 0,
       false,

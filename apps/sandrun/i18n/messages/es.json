@@ -166,6 +166,8 @@
   "signIn.gitHubSetupNotice": "Inicia sesión y vuelve a iniciar la instalación de GitHub desde las integraciones de tu organización.",
   "signIn.notConfigured": "El inicio de sesión no está configurado en esta compilación.",
   "auth.storageUnavailable": "No puedes iniciar sesión porque tu navegador bloquea el almacenamiento local.",
+  "auth.sharedSignOutFailed": "No se pudo iniciar el cierre de sesión compartido. Es posible que tu sesión de Delino siga activa.",
+  "auth.retrySignOut": "Volver a intentar cerrar sesión",
   "signIn.signingIn": "Iniciando sesión",
   "invitation.title": "Aceptar una invitación",
   "invitation.description": "Únete a una organización de SandRun con la invitación de un solo uso que te envió un administrador. La invitación es válida durante 7 días.",

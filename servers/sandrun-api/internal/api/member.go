@@ -69,16 +69,8 @@ func (h MemberHandler) CreateInvitation(ctx context.Context, req *connect.Reques
 		// FOR SHARE makes creation wait for removal or a role change.
 		// If creation locks the membership first, the membership change
 		// waits and revokes this invitation after it commits.
-		var lockedRole int16
-		err = tx.QueryRow(ctx, "SELECT role FROM memberships WHERE organization_id = $1 AND user_id = $2 FOR SHARE", c.OrganizationID, c.UserID).Scan(&lockedRole)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound("organization")
-		}
-		if err != nil {
+		if err := h.RecheckMembershipLocked(ctx, tx, c, authz.ActionManageMembers); err != nil {
 			return err
-		}
-		if !authz.RoleAllowed(sandrunv1.Role(lockedRole), authz.ActionManageMembers) {
-			return ErrPermission("the caller's role does not allow this action")
 		}
 		secret, err := auth.NewSecret(auth.SecretInvitation)
 		if err != nil {
@@ -150,6 +142,12 @@ func (h MemberHandler) RevokeInvitation(ctx context.Context, req *connect.Reques
 			return err
 		}
 		if err := LockOrganizationShare(ctx, tx, c.OrganizationID); err != nil {
+			return err
+		}
+		// Authorize read the membership without a lock. Recheck it under
+		// FOR SHARE before the invitation row is locked, so a removal or
+		// demotion that commits first denies the revocation.
+		if err := h.RecheckMembershipLocked(ctx, tx, c, authz.ActionManageMembers); err != nil {
 			return err
 		}
 		inv, err := scanInvitation(tx.QueryRow(ctx, "SELECT "+invitationColumns+" FROM invitations WHERE organization_id = $1 AND invitation_id = $2 FOR UPDATE", c.OrganizationID, invID), h.NowUTC)
