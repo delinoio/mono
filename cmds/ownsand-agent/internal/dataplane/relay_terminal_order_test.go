@@ -207,8 +207,10 @@ func TestRelayFileGrantCompletion(t *testing.T) {
 		{name: "final write outcome first", kind: write, outcome: ops.Outcome{Finished: true}, release: true},
 		{name: "final write close first", kind: write, outcome: ops.Outcome{Finished: true}, closeFirst: true, release: true},
 		{name: "intermediate write", kind: write, closeFirst: true},
-		{name: "late terminal error", kind: read, outcome: ops.Outcome{Terminal: true}, closeFirst: true},
+		{name: "late terminal error", kind: read, outcome: ops.Outcome{Terminal: true}, closeFirst: true, release: true},
+		{name: "late retryable error", kind: read, outcome: ops.Outcome{}, closeFirst: true},
 		{name: "superseded grant", kind: read, outcome: ops.Outcome{Finished: true}, closeFirst: true, replace: true},
+		{name: "superseded grant terminal error", kind: read, outcome: ops.Outcome{Terminal: true}, closeFirst: true, replace: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newRevokeFixture(t, 2)

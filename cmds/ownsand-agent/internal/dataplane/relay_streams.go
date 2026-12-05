@@ -291,9 +291,11 @@ func (r *relay) finishStream(st *rstream, out *ops.Outcome, terminal proto.Messa
 	if st.ended {
 		// The control plane can close the stream after receiving the final
 		// file response, while the dispatcher is still returning its outcome.
+		// A terminal error outcome completes the grant like a finished one;
+		// a retryable error leaves the grant available.
 		fileGrant := g.kind == ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_READ_FILE ||
 			g.kind == ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_WRITE_FILE
-		completed := fileGrant && out != nil && out.Finished && r.grants[g.id] == g && !g.done
+		completed := fileGrant && out != nil && (out.Finished || out.Terminal) && r.grants[g.id] == g && !g.done
 		if completed {
 			g.done = true
 		}
