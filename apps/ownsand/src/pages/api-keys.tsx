@@ -268,7 +268,18 @@ export function ApiKeysPage() {
         }
         confirmLabel={t("apiKeys.revokeDialog.confirm")}
         onConfirm={async () => {
-          if (!revoking) return;
+          if (!revoking) return false;
+          // A list response can update the cache before this handler re-renders.
+          // A terminal error retires the confirmation and drops the selection.
+          if (
+            isTerminalError(
+              queryClient.getQueryState(listOptions(organizationId).queryKey)
+                ?.error,
+            )
+          ) {
+            setRevoking(undefined);
+            return false;
+          }
           await revoke.mutateAsync({
             organizationId,
             apiKeyId: revoking.apiKeyId,
