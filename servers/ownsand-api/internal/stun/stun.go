@@ -217,8 +217,12 @@ func (s *Server) Serve(ctx context.Context, pc net.PacketConn) error {
 	// Read the full UDP datagram before applying the STUN limit. Some
 	// platforms return a read error when the datagram exceeds the buffer.
 	buf := make([]byte, 1<<16)
+	// A wildcard UDP listener replies from the address that the request was
+	// sent to (RFC 8489 section 6.3.1.2); every other listener replies as
+	// the operating system chooses.
+	conn := newPacketIO(pc, s.Logger)
 	for {
-		n, addr, err := pc.ReadFrom(buf)
+		n, addr, path, err := conn.read(buf)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil
@@ -243,7 +247,7 @@ func (s *Server) Serve(ctx context.Context, pc net.PacketConn) error {
 			s.limited.Add(1)
 			continue
 		}
-		if _, err := pc.WriteTo(resp, src); err != nil {
+		if err := conn.write(resp, src, path); err != nil {
 			// Keep serving: one failed write must not stop the listener. The
 			// error is logged at debug level only, because a failing socket
 			// can fail on every request; stun_stats reports the count.

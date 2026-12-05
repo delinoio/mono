@@ -64,7 +64,11 @@ export type AuditEvent = Message<"delino.sandrun.v1.AuditEvent"> & {
 
   /**
    * The dev session owner for dev session events, and the affected member for
-   * membership events.
+   * membership events. For API_KEY_CREATED and API_KEY_REVOKED it is the Logto
+   * `sub` of the user who owns the personal API key. Direct key changes have
+   * the same actor and owner. Cleanup (member removal or organization
+   * deletion) revokes keys of other users, so its actor can differ from the
+   * owner. `target_id` is the API key ID, not a user ID.
    *
    * @generated from field: string subject_user_id = 8;
    */

@@ -107,8 +107,11 @@ func TestExportRetryRunsOnSurvivingCopy(t *testing.T) {
 	if got := exportSnapshotRPC(t, c, f.org.ID, f.snapID); got != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING {
 		t.Fatalf("repeat state = %v, want EXPORTING", got)
 	}
-	if got := exportCommandIDs(f.agentB); len(got) != 1 {
-		t.Fatalf("export commands on B = %v, want one", got)
+	// The RPC returns once the hub queued a command, so wait for the fake
+	// to process everything queued before the count is final.
+	syncAgentChannel(f.agentB, 1)
+	if got := exportCommandIDs(f.agentB); len(got) != 1 || got[0] != ids[0] {
+		t.Fatalf("export commands on B = %v, want only %s", got, ids[0])
 	}
 
 	// Only the owning channel signs upload URLs: another device that is
@@ -208,10 +211,13 @@ func TestCopyExportFailsOnChannelReplacementAndRetries(t *testing.T) {
 	// new attempt's channel signs URLs.
 	holdExports(f.agentB)
 	exportSnapshotRPC(t, c, f.org.ID, f.snapID)
+	waitExportCommands(t, f.agentB, 2)
+	// Wait for everything queued by the retry, so a third command cannot be
+	// in flight when the history is compared.
+	syncAgentChannel(f.agentB, 1)
 	ids := exportCommandIDs(f.agentB)
-	testenv.Eventually(t, "second export command", func() bool { ids = exportCommandIDs(f.agentB); return len(ids) >= 2 })
-	if ids[len(ids)-1] == first {
-		t.Fatalf("the retry reused the command %s", first)
+	if len(ids) != 2 || ids[0] != first || ids[1] == first {
+		t.Fatalf("export commands on B = %v, want %s and one new attempt", ids, first)
 	}
 	requestUploadURLs(f.agentB, f.snapID, "second")
 	if grant := waitGrant(f.agentB, "second"); grant.GetError() != nil {

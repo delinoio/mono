@@ -20,6 +20,7 @@ import {
   MOCK_USER,
   type MockTransportOptions,
 } from "../src/mock/mock-api.ts";
+import { createRequestHolds } from "./request-holds.ts";
 
 export const DEV_SESSION_REFRESH_FIXTURE = "sandrun-e2e-dev-session-refresh";
 export const DEV_SESSION_REFRESH_CASES = [
@@ -52,7 +53,19 @@ export const DEV_SESSION_REFRESH_CASES = [
     screenshot: "deleted-runner",
   },
 ] as const;
-export type DevSessionRefreshMode = "success" | "fail-cancel" | "fail-delete";
+/**
+ * `hold-read` and `fail-read` let the work mutation succeed and then hold or
+ * fail (with a transient `Unavailable` error) every Dev Sessions read of the
+ * organization until the test settles them,
+ * so the lists show what the console caches while the replacement read is
+ * pending or has failed.
+ */
+export const DEV_SESSION_READ_MODES = ["hold-read", "fail-read"] as const;
+export type DevSessionRefreshMode =
+  | "success"
+  | "fail-cancel"
+  | "fail-delete"
+  | (typeof DEV_SESSION_READ_MODES)[number];
 
 const devSessionId = "0193b000-0000-7000-8000-0000000000e6";
 const runnerId = "0193b000-0000-7000-8000-0000000000f4";
@@ -117,16 +130,29 @@ export function devSessionRefreshFixture(
   const work = createClient(WorkService, mock);
   const sessions = createClient(DevSessionService, mock);
   const reads: boolean[] = [];
+  const pending = createRequestHolds();
+  // Set when the work mutation succeeded; only then do reads hold or fail.
+  let mutated = false;
+  // Set by `settleReads`; `fail-read` reads succeed again from then on.
+  let recovered = false;
   const fixture = createRouterTransport((router) => {
-    router.service(DevSessionService, {
-      async listDevSessions(req) {
-        const response = await sessions.listDevSessions(req);
+    router.rpc(
+      DevSessionService.method.listDevSessions,
+      async (req, { signal }) => {
         if (req.organizationId === MOCK_IDS.acme) {
           reads.push(req.includeEnded);
+          if (mutated && mode === "fail-read" && !recovered) {
+            throw new ConnectError(
+              "Fixture rejected the Dev Sessions read.",
+              Code.Unavailable,
+            );
+          } else if (mutated && mode === "hold-read" && !recovered) {
+            await pending.hold("hold-read", signal);
+          }
         }
-        return response;
+        return sessions.listDevSessions(req, { signal });
       },
-    });
+    );
     router.service(WorkService, {
       cancelRequest(req) {
         if (mode === "fail-cancel" && req.requestId === MOCK_IDS.queuedDev) {
@@ -135,7 +161,10 @@ export function devSessionRefreshFixture(
             Code.Unavailable,
           );
         }
-        return work.cancelRequest(req);
+        return work.cancelRequest(req).then((response) => {
+          mutated = true;
+          return response;
+        });
       },
       deleteRunner(req) {
         if (mode === "fail-delete" && req.runnerId === runnerId) {
@@ -144,7 +173,10 @@ export function devSessionRefreshFixture(
             Code.FailedPrecondition,
           );
         }
-        return work.deleteRunner(req);
+        return work.deleteRunner(req).then((response) => {
+          mutated = true;
+          return response;
+        });
       },
     });
   });
@@ -158,5 +190,20 @@ export function devSessionRefreshFixture(
     unary: (method, ...args) =>
       (methods.has(method.name) ? fixture : mock).unary(method, ...args),
   };
-  return { transport, reads };
+  return {
+    transport,
+    reads,
+    control: {
+      /** Dev Sessions reads that wait for the test to settle them. */
+      pendingReads: pending.active,
+      /**
+       * Lets the Dev Sessions reads succeed: it completes every held read and
+       * stops failing the reads of `fail-read` mode.
+       */
+      settleReads() {
+        recovered = true;
+        for (const { id } of pending.active()) pending.release(id);
+      },
+    },
+  };
 }

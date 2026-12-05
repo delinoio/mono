@@ -20,6 +20,7 @@ import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
 import { QueryClient, useInfiniteQuery } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
+import { TokenRefreshError } from "./auth.tsx";
 import {
   refetchUnlessContinuationFailed,
   rejectRepeatedPageToken,
@@ -119,7 +120,23 @@ export function createApiTransport(
         Code.PermissionDenied,
       );
     }
-    const token = await getAccessToken();
+    let token: string | undefined;
+    try {
+      token = await getAccessToken();
+    } catch (error) {
+      if (error instanceof TokenRefreshError) {
+        // The session may still be valid, so report a transient failure that
+        // the query retry policy retries and that keeps cached data.
+        throw new ConnectError(
+          "could not refresh the access token",
+          Code.Unavailable,
+          undefined,
+          undefined,
+          error,
+        );
+      }
+      throw error;
+    }
     if (token === undefined) {
       throw new ConnectError("not signed in", Code.Unauthenticated);
     }
