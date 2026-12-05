@@ -4,8 +4,14 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync/atomic"
 	"time"
 
 	"connectrpc.com/connect"
@@ -18,6 +24,12 @@ import (
 // requests or responses, which can hold invitation tokens and email
 // addresses. It must run before the authentication interceptor so that it
 // also logs rejected calls.
+//
+// connect-go runs interceptors only after it has read and decoded the request
+// message, so a request that fails earlier (an undecodable body or a message
+// over the read limit) never reaches the interceptor. WrapMount closes that
+// gap: Mounts wraps every Connect handler with it, and it writes the record
+// of a request that the interceptor did not see.
 type LogInterceptor struct {
 	logger *slog.Logger
 }
@@ -87,6 +99,7 @@ func codeString(err error) string {
 func (l *LogInterceptor) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
 	return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
 		start := time.Now()
+		markIntercepted(ctx)
 		slot := &callerSlot{}
 		resp, err := next(context.WithValue(ctx, callerSlotKey{}, slot), req)
 		l.log(ctx, req.Spec().Procedure, slot, start, err)
@@ -101,9 +114,176 @@ func (l *LogInterceptor) WrapStreamingClient(next connect.StreamingClientFunc) c
 func (l *LogInterceptor) WrapStreamingHandler(next connect.StreamingHandlerFunc) connect.StreamingHandlerFunc {
 	return func(ctx context.Context, conn connect.StreamingHandlerConn) error {
 		start := time.Now()
+		markIntercepted(ctx)
 		slot := &callerSlot{}
 		err := next(context.WithValue(ctx, callerSlotKey{}, slot), conn)
 		l.log(ctx, conn.Spec().Procedure, slot, start, err)
 		return err
 	}
+}
+
+// requestState is the per-request state that WrapMount shares with the
+// interceptor methods through the request context.
+type requestState struct {
+	// intercepted is set when the request reached the interceptor, which then
+	// writes the `rpc` record itself.
+	intercepted atomic.Bool
+}
+
+type requestStateKey struct{}
+
+// markIntercepted tells WrapMount that the interceptor logs this request.
+func markIntercepted(ctx context.Context) {
+	if st, ok := ctx.Value(requestStateKey{}).(*requestState); ok {
+		st.intercepted.Store(true)
+	}
+}
+
+// maxCapturedErrorBytes bounds how much of an early-failure response body
+// WrapMount keeps to read the error code from. A Connect error body is a
+// small JSON object whose message is a short fixed text.
+const maxCapturedErrorBytes = 4 << 10
+
+// WrapMount wraps a Connect handler so that a request which fails inside
+// connect-go before the interceptors run still writes one `rpc` record. The
+// record has the procedure, the Connect code read from the error response,
+// an empty `user_id` (no caller was authenticated) and the duration. A
+// request that reaches the interceptor is logged there and never here, so no
+// request is logged twice. WrapMount never reads the request body, and it
+// keeps only the error code of the response, never its message.
+func (l *LogInterceptor) WrapMount(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		st := &requestState{}
+		rw := &statusRecorder{ResponseWriter: w, state: st}
+		next.ServeHTTP(rw, r.WithContext(context.WithValue(r.Context(), requestStateKey{}, st)))
+		if st.intercepted.Load() {
+			return
+		}
+		code, ok := rw.errorCode()
+		if !ok {
+			return
+		}
+		l.logger.LogAttrs(r.Context(), slog.LevelInfo, "rpc",
+			slog.String("procedure", r.URL.Path),
+			slog.String("code", code),
+			slog.String("user_id", ""),
+			slog.Int64("duration_ms", time.Since(start).Milliseconds()))
+	})
+}
+
+// statusRecorder records the status and the first bytes of the body of a
+// response that the interceptor did not see. It reads the code headers when
+// the handler returns, because connect-go answers a gRPC error without an
+// explicit WriteHeader call and net/http then sends the header map as it is.
+type statusRecorder struct {
+	http.ResponseWriter
+	state  *requestState
+	status int
+	body   []byte
+}
+
+func (r *statusRecorder) WriteHeader(status int) {
+	if r.status == 0 {
+		r.status = status
+	}
+	r.ResponseWriter.WriteHeader(status)
+}
+
+func (r *statusRecorder) Write(p []byte) (int, error) {
+	if r.status == 0 {
+		r.WriteHeader(http.StatusOK)
+	}
+	// The interceptor runs before the response is written, so a handler that
+	// reached it is already marked and its body is not captured.
+	if !r.state.intercepted.Load() && len(r.body) < maxCapturedErrorBytes {
+		room := maxCapturedErrorBytes - len(r.body)
+		r.body = append(r.body, p[:min(len(p), room)]...)
+	}
+	return r.ResponseWriter.Write(p)
+}
+
+// Flush keeps streaming responses working through the wrapper.
+func (r *statusRecorder) Flush() {
+	if f, ok := r.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+// Unwrap lets http.ResponseController reach the underlying writer.
+func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
+
+var grpcWebStatus = regexp.MustCompile(`(?i)grpc-status:\s*(\d+)`)
+
+// errorCode returns the Connect code of the response and whether the request
+// is an RPC at all. A 404 without a Connect error is an unknown path under
+// the service prefix, which is not a procedure and gets no `rpc` record.
+func (r *statusRecorder) errorCode() (string, bool) {
+	status := r.status
+	if status == 0 {
+		status = http.StatusOK
+	}
+	if code, ok := parseCode(r.Header().Get("Grpc-Status")); ok {
+		return code, true
+	}
+	contentType := strings.ToLower(r.Header().Get("Content-Type"))
+	switch {
+	case strings.HasPrefix(contentType, "application/json"):
+		var body struct {
+			Code string `json:"code"`
+		}
+		if json.Unmarshal(r.body, &body) == nil && isConnectCode(body.Code) {
+			return body.Code, true
+		}
+	case strings.HasPrefix(contentType, "application/grpc-web"):
+		// A grpc-web error is a trailers frame in the body.
+		if m := grpcWebStatus.FindSubmatch(r.body); m != nil {
+			if code, ok := parseCode(string(m[1])); ok {
+				return code, true
+			}
+		}
+	}
+	if status == http.StatusNotFound {
+		return "", false
+	}
+	return httpStatusCode(status).String(), true
+}
+
+func parseCode(s string) (string, bool) {
+	n, err := strconv.ParseUint(strings.TrimSpace(s), 10, 32)
+	if err != nil {
+		return "", false
+	}
+	code := connect.Code(n)
+	if code == 0 {
+		return "ok", true
+	}
+	if !isConnectCode(code.String()) {
+		return "", false
+	}
+	return code.String(), true
+}
+
+func isConnectCode(s string) bool {
+	var c connect.Code
+	return c.UnmarshalText([]byte(s)) == nil && c != 0
+}
+
+// httpStatusCode maps the status of a response that has no Connect error
+// body, such as a 405 or 415 that connect-go answers itself, to the code that
+// the Connect protocol assigns to that status.
+func httpStatusCode(status int) connect.Code {
+	switch status {
+	case http.StatusBadRequest:
+		return connect.CodeInternal
+	case http.StatusUnauthorized:
+		return connect.CodeUnauthenticated
+	case http.StatusForbidden:
+		return connect.CodePermissionDenied
+	case http.StatusNotFound:
+		return connect.CodeUnimplemented
+	case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return connect.CodeUnavailable
+	}
+	return connect.CodeUnknown
 }

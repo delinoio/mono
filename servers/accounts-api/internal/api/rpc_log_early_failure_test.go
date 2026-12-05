@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package api_test
+
+import (
+	"bytes"
+	"encoding/binary"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+
+	"connectrpc.com/connect"
+
+	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
+	"github.com/delinoio/mono/servers/accounts-api/internal/testenv"
+)
+
+// rpcRecord is one `rpc` log record.
+type rpcRecord struct {
+	Procedure  string `json:"procedure"`
+	Code       string `json:"code"`
+	UserID     string `json:"user_id"`
+	DurationMS *int64 `json:"duration_ms"`
+}
+
+// rpcRecords returns the `rpc` records of one procedure from the JSON logs.
+func rpcRecords(t *testing.T, env *testenv.Env, procedure string) []rpcRecord {
+	t.Helper()
+	var out []rpcRecord
+	for _, line := range strings.Split(env.Logs.String(), "\n") {
+		if line == "" {
+			continue
+		}
+		var rec struct {
+			Msg string `json:"msg"`
+			rpcRecord
+		}
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("log line is not JSON: %q: %v", line, err)
+		}
+		if rec.Msg == "rpc" && rec.Procedure == procedure {
+			out = append(out, rec.rpcRecord)
+		}
+	}
+	return out
+}
+
+// wantOneRPCRecord checks that a procedure wrote exactly one `rpc` record with
+// the code, an empty user_id and a duration.
+func wantOneRPCRecord(t *testing.T, env *testenv.Env, label, procedure, code string) {
+	t.Helper()
+	records := rpcRecords(t, env, procedure)
+	if len(records) != 1 {
+		t.Errorf("%s: %d rpc records for %s, want 1:\n%s", label, len(records), procedure, env.Logs.String())
+		return
+	}
+	if got := records[0]; got.Code != code || got.UserID != "" || got.DurationMS == nil {
+		t.Errorf("%s: rpc record %+v, want code %q, empty user_id and a duration_ms", label, got, code)
+	}
+}
+
+// grpcWebFrame is a gRPC-Web message frame header that announces length bytes
+// of message without sending them.
+func grpcWebFrameHeader(length uint32) []byte {
+	header := make([]byte, 5)
+	binary.BigEndian.PutUint32(header[1:], length)
+	return header
+}
+
+// TestRPCRecordForEarlyFailures checks that a request which connect-go rejects
+// before it runs the interceptors (an undecodable message, a message over the
+// read limit) writes exactly one `rpc` record, without an authentication
+// rejection record, for every procedure.
+func TestRPCRecordForEarlyFailures(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	oversized := make([]byte, 2*requestLimit)
+	// Field 1 with the wire type 7 does not exist, so the message is invalid.
+	garbage := []byte{0x0f, 0xff, 0xff, 0xff}
+
+	for _, procedure := range procedures(t) {
+		status, body := post(t, env, procedure, "application/proto", "", oversized, int64(len(oversized)))
+		wantResourceExhausted(t, procedure+" oversized", status, body)
+		wantOneRPCRecord(t, env, procedure+" oversized", procedure, "resource_exhausted")
+	}
+	// An invalid message is a second request to the same procedure, so
+	// count the records of a procedure that no request above used twice.
+	invalidProcedure := "/delino.accounts.v1.UsageService/ListBillingStatusChanges"
+	before := len(rpcRecords(t, env, invalidProcedure))
+	status, body := post(t, env, invalidProcedure, "application/proto", "", garbage, int64(len(garbage)))
+	if status != http.StatusBadRequest || !strings.Contains(body, `"code":"invalid_argument"`) {
+		t.Errorf("invalid message: status %d body %q, want 400 invalid_argument", status, body)
+	}
+	records := rpcRecords(t, env, invalidProcedure)
+	if len(records) != before+1 {
+		t.Fatalf("invalid message: %d rpc records, want %d:\n%s", len(records), before+1, env.Logs.String())
+	}
+	if got := records[len(records)-1]; got.Code != "invalid_argument" || got.UserID != "" || got.DurationMS == nil {
+		t.Errorf("invalid message: rpc record %+v, want invalid_argument, empty user_id and a duration_ms", got)
+	}
+
+	// The protocol of the request does not change the logged code.
+	grpcWebProcedure := "/delino.accounts.v1.CreditService/GetBalance"
+	before = len(rpcRecords(t, env, grpcWebProcedure))
+	frame := grpcWebFrameHeader(2 * requestLimit)
+	post(t, env, grpcWebProcedure, "application/grpc-web+proto", "", frame, int64(len(frame)))
+	records = rpcRecords(t, env, grpcWebProcedure)
+	if len(records) != before+1 || records[len(records)-1].Code != "resource_exhausted" {
+		t.Errorf("grpc-web oversized message: rpc records %+v, want one more resource_exhausted record", records)
+	}
+
+	// An unknown path under a service prefix is not a procedure.
+	unknown := "/delino.accounts.v1.CreditService/NoSuchProcedure"
+	if status, _ := post(t, env, unknown, "application/proto", "", garbage, int64(len(garbage))); status != http.StatusNotFound {
+		t.Errorf("unknown procedure: status %d, want 404", status)
+	}
+	if records := rpcRecords(t, env, unknown); len(records) != 0 {
+		t.Errorf("unknown procedure wrote rpc records: %+v", records)
+	}
+
+	// The requests were rejected before authentication, and the log holds no
+	// request body.
+	logs := env.Logs.String()
+	if strings.Contains(logs, "auth_rejected") {
+		t.Errorf("an early failure reached the authentication interceptor:\n%s", logs)
+	}
+	if bytes.Contains([]byte(logs), garbage) {
+		t.Error("the log holds a request body")
+	}
+}
+
+// TestRPCRecordIsWrittenOnce checks that a request which reaches the
+// interceptors still writes one `rpc` record: a rejected call, a successful
+// call and an application error.
+func TestRPCRecordIsWrittenOnce(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	const listProcedure = "/delino.accounts.v1.BillingAccountService/ListBillingAccounts"
+	const getProcedure = "/delino.accounts.v1.BillingAccountService/GetBillingAccount"
+
+	// Rejected by the authentication interceptor: no token.
+	_, err := env.Client("").ListBillingAccounts(ctx(), connect.NewRequest(&accountsv1.ListBillingAccountsRequest{}))
+	wantCode(t, err, connect.CodeUnauthenticated)
+	wantOneRPCRecord(t, env, "unauthenticated", listProcedure, "unauthenticated")
+
+	// Success.
+	client := env.Client(env.Issuer.UserToken(t, "user-once"))
+	if _, err := client.ListBillingAccounts(ctx(), connect.NewRequest(&accountsv1.ListBillingAccountsRequest{})); err != nil {
+		t.Fatalf("ListBillingAccounts: %v", err)
+	}
+	records := rpcRecords(t, env, listProcedure)
+	if len(records) != 2 || records[1].Code != "ok" || records[1].UserID != "user-once" {
+		t.Errorf("rpc records %+v, want the unauthenticated record and one ok record for user-once", records)
+	}
+
+	// Application error from the handler.
+	_, err = client.GetBillingAccount(ctx(), connect.NewRequest(&accountsv1.GetBillingAccountRequest{BillingAccountId: "no-such-account"}))
+	if err == nil {
+		t.Fatal("GetBillingAccount of an unknown account succeeded")
+	}
+	records = rpcRecords(t, env, getProcedure)
+	if len(records) != 1 || records[0].Code != connect.CodeOf(err).String() || records[0].UserID != "user-once" {
+		t.Errorf("rpc records %+v, want one %s record for user-once", records, connect.CodeOf(err))
+	}
+}
