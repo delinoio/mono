@@ -532,6 +532,111 @@ test("flow and block YAML frontmatter links are localized and validated", async 
   );
 });
 
+// A block `link:` key can take its scalar from the next indented line, after
+// an optional comment. The same-line, block scalar and nested mapping forms
+// around it are the controls.
+const CONTINUED_LINK_FRONTMATTER = [
+  "---",
+  "pageType: home",
+  "hero:",
+  "  actions:",
+  "    - text: Plain",
+  "      link:",
+  "        /guide",
+  "    - text: Quoted",
+  "      link:",
+  '        "/guide?tab=one#start"',
+  "    - text: Comment",
+  "      link: # trailing comment",
+  "        # comment line",
+  "",
+  "        '/guide' # tail",
+  "    - text: Source only",
+  "      link:",
+  "        /services/perfine/?q=1",
+  "    - text: Same line",
+  "      link: /guide",
+  "    - text: Block scalar",
+  "      link: |",
+  "        /not-a-route",
+  "    - text: Nested mapping",
+  "      link:",
+  "        key: /not-a-route",
+  '        "/quoted": /not-a-route',
+  "        /plain: /not-a-route",
+  "    - text: Not indented",
+  "      link:",
+  "      /not-a-route: value",
+  "---",
+  "# Home",
+  "",
+].join("\n");
+
+test("a block link value on the next line is localized and validated", async (t) => {
+  const { root } = await fixture(t);
+  await writeFile(join(root, "docs/en/guide.md"), "# Guide\n");
+  const localizedSource = CONTINUED_LINK_FRONTMATTER.replace(
+    "        /guide\n",
+    "        /ko/guide\n",
+  )
+    .replace('"/guide?tab=one#start"', '"/ko/guide?tab=one#start"')
+    .replace("'/guide' # tail", "'/ko/guide' # tail")
+    .replace("      link: /guide\n", "      link: /ko/guide\n");
+  assert.equal(
+    localizeLinks(
+      CONTINUED_LINK_FRONTMATTER,
+      "ko",
+      "en",
+      new Set(["/services/perfine"]),
+    ),
+    localizedSource,
+  );
+  // Explicit locale routes keep their path, as on one line.
+  assert.equal(
+    localizeLinks(
+      "---\nlink:\n  /ko/guide\n---\n",
+      "ko",
+      "en",
+      new Set(["/ko/guide"]),
+    ),
+    "---\nlink:\n  /ko/guide\n---\n",
+  );
+  // A CRLF source keeps its line endings.
+  assert.equal(
+    localizeLinks("---\r\nlink:\r\n  /guide\r\n---\r\n", "ko", "en"),
+    "---\r\nlink:\r\n  /ko/guide\r\n---\r\n",
+  );
+
+  const sourcePath = join(root, "docs/en/home.md");
+  await writeFile(sourcePath, CONTINUED_LINK_FRONTMATTER);
+  await generate(await loadProject(root), async (_locale, input) => input);
+  assert.equal(
+    await readFile(join(root, "docs/ko/home.md"), "utf8"),
+    localizedSource,
+  );
+  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
+
+  // An unknown route on the next line fails like the same-line form.
+  for (const unknown of [
+    "      link:\n        /missing",
+    '      link:\n        "/missing?q=1#top"',
+    "      link: # comment\n        '/missing'",
+  ]) {
+    await writeFile(
+      sourcePath,
+      CONTINUED_LINK_FRONTMATTER.replace(
+        "---\n# Home",
+        `    - text: Bad\n${unknown}\n---\n# Home`,
+      ),
+    );
+    await assert.rejects(
+      loadProject(root),
+      /Unknown document route in home\.md: \/missing/u,
+      unknown,
+    );
+  }
+});
+
 // Every block scalar style holds a `link:` line as prose; the real link fields
 // around them are the controls.
 const BLOCK_SCALAR_FRONTMATTER = [
@@ -712,6 +817,10 @@ test("quoted, listed and multi-line definitions are checked as document routes",
   assert.deepEqual((await inspect(await loadProject(root))).issues, []);
 
   for (const definition of [
+    "10. [use][missing]\n\n    [missing]: /missing\n",
+    "1.  [use][missing]\n\n    [missing]: /missing\n",
+    "- one\n  - two\n\n    [missing]: /missing\n",
+    "1. one\n   1. two\n\n      [missing]: /missing\n",
     "> [missing]: /missing\n",
     "- [missing]: /missing\n",
     "[miss\ning]: /missing\n",
@@ -780,6 +889,58 @@ async function projectionOf(t, source, sections = ["perfine"]) {
 
 const SECTION =
   "<!-- i18n:source-only perfine -->\nSecret text\n<!-- i18n:end -->";
+
+test("deeply indented list definitions are routes and indented code is not", async (t) => {
+  const { root } = await fixture(t);
+  await writeFile(join(root, "docs/en/guide.md"), "# Guide\n");
+  const sourcePath = join(root, "docs/en/examples.md");
+  await writeFile(
+    sourcePath,
+    [
+      "# Examples",
+      "",
+      "10. [use][deep]",
+      "",
+      "    [deep]: /guide",
+      "",
+      "- one",
+      "  - two",
+      "",
+      "    [nested]: /guide",
+      "",
+      "- code",
+      "",
+      "      [code]: /missing",
+      "",
+      "[use][deep] [nested]",
+      "",
+    ].join("\n"),
+  );
+  await generate(await loadProject(root), async (_locale, input) => input);
+  assert.equal(
+    await readFile(join(root, "docs/ko/examples.md"), "utf8"),
+    [
+      "# Examples",
+      "",
+      "10. [use][deep]",
+      "",
+      "    [deep]: /ko/guide",
+      "",
+      "- one",
+      "  - two",
+      "",
+      "    [nested]: /ko/guide",
+      "",
+      "- code",
+      "",
+      "      [code]: /missing",
+      "",
+      "[use][deep] [nested]",
+      "",
+    ].join("\n"),
+  );
+  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
+});
 
 test("removing a source-only section keeps the block boundary between shared blocks", async (t) => {
   const cases = [

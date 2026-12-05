@@ -21,6 +21,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/delinoio/mono/internal/backoff"
 )
 
 func TestDNSForwarder(t *testing.T) {
@@ -1351,17 +1353,79 @@ func TestDNSForwarderCloseDuringBackoff(t *testing.T) {
 	waitForSocketError(t, logs, DNSTransportTCP, 10*time.Second, isCappedDNSRetry)
 	waitForSocketError(t, logs, DNSTransportUDP, 10*time.Second, isCappedDNSRetry)
 
-	// Both loops now sleep for about a second. Close must not wait for it.
-	start := time.Now()
+	// Both loops now sleep for about a second. Close must end them within
+	// its bound. TestDNSForwarderRetryServeCancelsPendingWait checks on a
+	// virtual clock that cancellation ends the pending wait itself.
 	requireClosedWithin(t, "Close during back-off", startClose(), 2*time.Second)
-	if elapsed := time.Since(start); elapsed > dnsServeBackoffMax/2 {
-		t.Fatalf("Close waited %v for a loop in back-off", elapsed)
-	}
 	// No retry record after Close, even after a full back-off period.
 	n := len(logs.socketErrorRecords(DNSTransportTCP)) + len(logs.socketErrorRecords(DNSTransportUDP))
 	time.Sleep(dnsServeBackoffMax + 200*time.Millisecond)
 	if m := len(logs.socketErrorRecords(DNSTransportTCP)) + len(logs.socketErrorRecords(DNSTransportUDP)); m != n {
 		t.Fatalf("retry records after Close: %d before, %d after", n, m)
+	}
+}
+
+// retryServe must end a pending back-off wait as soon as the forwarder context
+// ends, not when the delay has run out. The test runs on a virtual clock, so a
+// wait that ignores cancellation either stays pending or ends only after the
+// capped delay has passed on that clock. Both fail it.
+func TestDNSForwarderRetryServeCancelsPendingWait(t *testing.T) {
+	for _, transport := range []DNSTransport{DNSTransportTCP, DNSTransportUDP} {
+		t.Run(string(transport), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				logs := &syncBuffer{}
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				f := &DNSForwarder{
+					logger: slog.New(slog.NewJSONHandler(logs, nil)),
+					closed: make(chan struct{}),
+					ctx:    ctx,
+					cancel: cancel,
+				}
+				// Advance the back-off to its cap, so the pending wait is the
+				// longest one (at least 800 ms with jitter).
+				r := &dnsServeRetry{b: backoff.Backoff{Min: dnsServeBackoffMin, Max: dnsServeBackoffMax}}
+				for !r.b.AtMax() {
+					r.b.Next()
+				}
+
+				result := make(chan bool, 1)
+				go func() {
+					result <- f.retryServe(transport, errors.New("synthetic transient error"), r)
+				}()
+				synctest.Wait()
+
+				// The loop logged the error and now waits for the delay.
+				records := logs.socketErrorRecords(transport)
+				if len(records) != 1 {
+					t.Fatalf("%s retry records before cancellation: %v, want 1", transport, records)
+				}
+				if !isCappedDNSRetry(records[0]) {
+					t.Fatalf("%s retry record is not at the capped delay: %v", transport, records[0])
+				}
+				select {
+				case ok := <-result:
+					t.Fatalf("retryServe returned %v before cancellation", ok)
+				default:
+				}
+
+				// Cancellation ends the wait with no virtual time passing.
+				before := time.Now()
+				cancel()
+				synctest.Wait()
+				select {
+				case ok := <-result:
+					if ok {
+						t.Fatal("retryServe asked to continue after the forwarder context ended")
+					}
+				default:
+					t.Fatal("retryServe is still waiting after the forwarder context ended")
+				}
+				if elapsed := time.Since(before); elapsed != 0 {
+					t.Fatalf("retryServe ended %v of virtual time after cancellation, want 0", elapsed)
+				}
+			})
+		})
 	}
 }
 

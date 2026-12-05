@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -332,6 +333,26 @@ printf '%s' "$$" > "$STUB_PID"
 while :; do sleep 0.05; done
 `
 
+// lockedOutput collects a child's output. The os/exec copy goroutine writes to
+// it while a test reads it, for example to report a readiness timeout before
+// the child has exited, so every access takes the lock.
+type lockedOutput struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (o *lockedOutput) Write(p []byte) (int, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.buf.Write(p)
+}
+
+func (o *lockedOutput) String() string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.buf.String()
+}
+
 func TestTerminationDuringFormattingReapsTheFormatterBeforeCleanup(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("requires Unix signals")
@@ -351,9 +372,10 @@ func TestTerminationDuringFormattingReapsTheFormatterBeforeCleanup(t *testing.T)
 	cmd := exec.Command("bash", b.script, b.out, "8")
 	cmd.Env = append(append(os.Environ(), b.env...), stubApplets,
 		"STUB_READY="+ready, "STUB_RECORD="+record, "STUB_PID="+pidFile)
-	var output bytes.Buffer
-	cmd.Stdout = &output
-	cmd.Stderr = &output
+	// One writer for both streams keeps os/exec to a single copy goroutine.
+	output := &lockedOutput{}
+	cmd.Stdout = output
+	cmd.Stderr = output
 	// A formatter that outlives the script keeps the output pipe open.
 	cmd.WaitDelay = 5 * time.Second
 	if err := cmd.Start(); err != nil {

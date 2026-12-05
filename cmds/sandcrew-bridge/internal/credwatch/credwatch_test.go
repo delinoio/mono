@@ -509,9 +509,15 @@ func TestCheckReportsAChangeThatRunDiscardedAtStop(t *testing.T) {
 
 // Check is safe while Run is active: the race detector finds an unguarded
 // access, and every content change gets one revision.
+//
+// The test rewrites the file in place with one write of the same size and
+// no truncation. os.WriteFile truncates the file first, so the running
+// watcher can read the empty file between the truncation and the write and
+// report it as an extra content change (revision 21 after 20 contents).
+// A one-byte write replaces the content in one step for every reader.
 func TestCheckRunsSafelyWhileRunIsActive(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "auth.json")
-	if err := os.WriteFile(path, []byte("zero"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte{'a'}, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	w, err := New(path, time.Millisecond)
@@ -536,7 +542,7 @@ func TestCheckRunsSafelyWhileRunIsActive(t *testing.T) {
 	}()
 	var last uint64
 	for i := 1; i <= 20; i++ {
-		if err := os.WriteFile(path, []byte{byte('a' + i)}, 0o600); err != nil {
+		if err := overwriteInPlace(path, []byte{byte('a' + i)}); err != nil {
 			t.Fatal(err)
 		}
 		if _, revision, err := w.Check(); err != nil {
@@ -553,4 +559,20 @@ func TestCheckRunsSafelyWhileRunIsActive(t *testing.T) {
 	if got := published.Load(); got > last {
 		t.Fatalf("published revision %d is above the checked revision %d", got, last)
 	}
+}
+
+// overwriteInPlace replaces the content of an existing file without
+// truncating it. With content of the same size as the old content, a
+// concurrent reader sees either the old or the new content, never an empty
+// file.
+func overwriteInPlace(path string, content []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(content); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }

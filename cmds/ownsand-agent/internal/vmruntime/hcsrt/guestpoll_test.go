@@ -28,24 +28,41 @@ func (p partitionPoll) String() string {
 	return fmt.Sprintf("%d probes, last size %d, last output %q, last error %v", p.Attempts, p.Size, p.Output, p.Err)
 }
 
+// partitionDeadline reports whether the poll's deadline has passed. It reads
+// the clock instead of waiting for ctx.Err(), because a context publishes its
+// error only when its timer goroutine runs, which can be after the deadline
+// has passed. The returned error wraps the context error when the context
+// already published one and context.DeadlineExceeded otherwise.
+func partitionDeadline(ctx context.Context, now func() time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if deadline, ok := ctx.Deadline(); ok && !now().Before(deadline) {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
 // waitForPartitionSize polls probe until it reports a partition size above
 // minSize. The context carries the only deadline: probe receives it, so a
-// command cannot outlive the poll. The helper checks the context before it
-// starts a probe and again before it accepts a probe's answer, so an answer
-// that arrives after the deadline fails the poll even when it is large
-// enough, and no probe starts after the deadline. A probe error or an
-// unparsable answer is retried after interval until the deadline. The
-// returned poll holds the last observation on success and on failure.
-func waitForPartitionSize(ctx context.Context, minSize int64, interval time.Duration, probe func(context.Context) (string, error)) (partitionPoll, error) {
+// command cannot outlive the poll. The helper compares now() with the
+// deadline, and not only ctx.Err(), before it starts each probe and again
+// before it accepts a probe's answer. An answer that arrives at or after the
+// deadline therefore fails the poll even when it is large enough and the
+// context has not yet published its error, and no probe starts at or after
+// the deadline. A probe error, an unparsable answer or an undersized answer is
+// retried after interval until the deadline. The returned poll holds the last
+// observation on success and on failure, including a late answer.
+func waitForPartitionSize(ctx context.Context, minSize int64, interval time.Duration, now func() time.Time, probe func(context.Context) (string, error)) (partitionPoll, error) {
 	var last partitionPoll
 	for {
-		if err := ctx.Err(); err != nil {
+		if err := partitionDeadline(ctx, now); err != nil {
 			return last, fmt.Errorf("partition did not exceed %d bytes before the deadline (%v): %w", minSize, last, err)
 		}
 		last.Attempts++
 		out, err := probe(ctx)
 		last.Output, last.Err = out, err
-		if err := ctx.Err(); err != nil {
+		if err := partitionDeadline(ctx, now); err != nil {
 			// A late answer is not accepted, however large it is.
 			return last, fmt.Errorf("partition probe answered after the deadline (%v): %w", last, err)
 		}
