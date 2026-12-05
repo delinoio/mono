@@ -2722,23 +2722,44 @@ async function waitFor(predicate, what, ms = StandInDeadlineMs.Ready) {
 }
 
 // A zombie still answers `kill(pid, 0)`; Linux reports it as state Z, which
-// counts as dead here because nothing can signal or reap it further.
-function isAlive(pid) {
+// counts as dead here because nothing can signal or reap it further. `readStat`
+// replaces the /proc read for the fixture that covers its error codes.
+function isAlive(pid, readStat = readFileSync) {
   try {
     process.kill(pid, 0);
   } catch (error) {
     return error.code !== "ESRCH";
   }
   try {
-    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    const stat = readStat(`/proc/${pid}/stat`, "utf8");
     return (
       stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3) !== "Z"
     );
   } catch (error) {
-    // The process can disappear between kill(pid, 0) and the /proc read.
-    return process.platform !== "linux" || error.code !== "ENOENT";
+    // The process can disappear between kill(pid, 0) and the /proc read: its
+    // zombie is reaped by its new parent. The kernel reports that as ENOENT
+    // when the open fails and as ESRCH when the task is gone by the read (about
+    // half of the disappearances on a loaded host). Both mean it is dead.
+    return (
+      process.platform !== "linux" ||
+      (error.code !== "ENOENT" && error.code !== "ESRCH")
+    );
   }
 }
+
+test(
+  "a process that disappears while its stat is read counts as dead",
+  { skip: process.platform !== "linux" },
+  () => {
+    const failRead = (code) => () => {
+      throw Object.assign(new Error(code), { code });
+    };
+    assert.equal(isAlive(process.pid, failRead("ENOENT")), false);
+    assert.equal(isAlive(process.pid, failRead("ESRCH")), false);
+    assert.equal(isAlive(process.pid, failRead("EACCES")), true);
+    assert.equal(isAlive(process.pid), true);
+  },
+);
 
 // The stand-in environment for one explicit mode. Every inherited STANDIN_*
 // variable is dropped first, so only the variables a caller passes in `extra`
