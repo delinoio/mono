@@ -850,7 +850,7 @@ test("ends a queue stream with not found before it delivers a queued update afte
 });
 
 const invalidInstallationState = {
-  code: Code.FailedPrecondition,
+  code: Code.InvalidArgument,
   rawMessage: "the installation state is not valid or has expired",
   details: [],
 };
@@ -5024,4 +5024,188 @@ test("audits a transfer on the new owner's membership ID with that user as subje
   );
   expect(roles.get("mock-user-ada")).toBe(Role.OWNER);
   expect(roles.get(MOCK_USER)).toBe(Role.ADMIN);
+});
+
+test("GitHub installation state issued for an uppercase organization ID links with the lowercase one", async () => {
+  const github = createClient(GitHubService, createMockTransport());
+  const organizationId = MOCK_IDS.globex;
+  const upper = organizationId.toUpperCase();
+  expect(upper).not.toBe(organizationId);
+  const { url } = await github.createGitHubInstallUrl({
+    organizationId: upper,
+  });
+  const state = new URL(url).searchParams.get("state");
+  if (!state) throw new Error("Expected an issued installation state");
+
+  const callback = {
+    organizationId,
+    githubInstallationId: 51_000_002n,
+    code: "fixture-code",
+    state,
+  };
+  const { installation } = await github.linkGitHubInstallation(callback);
+  expect(installation).toMatchObject({
+    organizationId,
+    githubInstallationId: callback.githubInstallationId,
+  });
+  // A consumed state cannot be reused in either spelling.
+  for (const id of [organizationId, upper]) {
+    await expect(
+      github.linkGitHubInstallation({
+        ...callback,
+        organizationId: id,
+        githubInstallationId: 51_000_003n,
+      }),
+    ).rejects.toMatchObject(invalidInstallationState);
+  }
+});
+
+test("GitHub installation state issued for the lowercase organization ID links with an uppercase one", async () => {
+  const github = createClient(GitHubService, createMockTransport());
+  const organizationId = MOCK_IDS.globex;
+  const upper = organizationId.toUpperCase();
+  const { url } = await github.createGitHubInstallUrl({ organizationId });
+  const state = new URL(url).searchParams.get("state");
+  if (!state) throw new Error("Expected an issued installation state");
+
+  const { installation } = await github.linkGitHubInstallation({
+    organizationId: upper,
+    githubInstallationId: 51_000_002n,
+    code: "fixture-code",
+    state,
+  });
+  expect(installation?.organizationId).toBe(organizationId);
+  const { installations } = await github.listGitHubInstallations({
+    organizationId,
+  });
+  expect(installations.map((i) => i.organizationId)).toEqual([organizationId]);
+});
+
+test("GitHub installation state issued for an uppercase organization ID still rejects another organization", async () => {
+  const github = createClient(GitHubService, createMockTransport());
+  const { url } = await github.createGitHubInstallUrl({
+    organizationId: MOCK_IDS.globex.toUpperCase(),
+  });
+  const state = new URL(url).searchParams.get("state");
+  if (!state) throw new Error("Expected an issued installation state");
+
+  for (const organizationId of [MOCK_IDS.acme, MOCK_IDS.acme.toUpperCase()]) {
+    const mismatch = await github
+      .linkGitHubInstallation({
+        organizationId,
+        githubInstallationId: 51_000_002n,
+        code: "fixture-code",
+        state,
+      })
+      .catch(ConnectError.from);
+    expect(mismatch).toBeInstanceOf(ConnectError);
+    if (!(mismatch instanceof ConnectError))
+      throw new Error("Expected a mismatch");
+    expect(mismatch.code).toBe(Code.InvalidArgument);
+    expect(
+      mismatch.findDetails(GitHubInstallOrganizationMismatchSchema),
+    ).toEqual([create(GitHubInstallOrganizationMismatchSchema)]);
+  }
+  // The rejected attempts keep the state usable by the issuing organization.
+  await expect(
+    github.linkGitHubInstallation({
+      organizationId: MOCK_IDS.globex,
+      githubInstallationId: 51_000_002n,
+      code: "fixture-code",
+      state,
+    }),
+  ).resolves.toMatchObject({
+    installation: { organizationId: MOCK_IDS.globex },
+  });
+});
+
+test("records created with an uppercase organization ID carry the canonical lowercase ID", async () => {
+  const transport = createMockTransport();
+  const organizationId = MOCK_IDS.acme;
+  const upper = organizationId.toUpperCase();
+  expect(upper).not.toBe(organizationId);
+  const request = { organizationId: upper };
+
+  const members = createClient(MemberService, transport);
+  const { invitation } = await members.createInvitation({
+    ...request,
+    role: Role.MEMBER,
+  });
+  expect(invitation?.organizationId).toBe(organizationId);
+
+  const links = createClient(OwnSandLinkService, transport);
+  const { link } = await links.setOwnSandLink({
+    ...request,
+    ownsandOrganizationId: MOCK_IDS.ownsandAcme,
+    ownsandApiKey: "osk_fixture",
+  });
+  expect(link?.organizationId).toBe(organizationId);
+  expect((await links.getOwnSandLink({ organizationId })).link).toEqual(link);
+
+  const github = createClient(GitHubService, transport);
+  const { installation } = await github.linkGitHubInstallation({
+    ...request,
+    githubInstallationId: 51_000_002n,
+    code: "fixture-code",
+    state: "mock-state",
+  });
+  expect(installation?.organizationId).toBe(organizationId);
+
+  const integrations = createClient(AgentIntegrationService, transport);
+  const { integration } = await integrations.createAgentIntegration({
+    ...request,
+    vendor: AgentVendor.CLAUDE_CODE,
+    name: "uppercase-created",
+    settings: { case: "claudeCode", value: {} },
+    credentials: {
+      case: "claudeCodeCredentials",
+      value: { environmentKey: "synthetic-claude-key" },
+    },
+  });
+  expect(integration?.organizationId).toBe(organizationId);
+
+  const profiles = createClient(RunnerProfileService, transport);
+  const { profile } = await profiles.createRunnerProfile({
+    ...request,
+    profile: {
+      ...validProfileInput,
+      name: "uppercase-created",
+      workloadKind: WorkloadKind.GITHUB_JOB,
+    },
+  });
+  expect(profile?.organizationId).toBe(organizationId);
+
+  const apiKeys = createClient(ApiKeyService, transport);
+  const { apiKey } = await apiKeys.createApiKey({
+    ...request,
+    name: "uppercase-created",
+  });
+  expect(apiKey?.organizationId).toBe(organizationId);
+
+  // Reads in the canonical spelling return the same records.
+  expect(
+    (await members.listInvitations({ organizationId })).invitations.find(
+      (i) => i.invitationId === invitation?.invitationId,
+    )?.organizationId,
+  ).toBe(organizationId);
+  expect(
+    (
+      await github.listGitHubInstallations({ organizationId })
+    ).installations.map((i) => i.organizationId),
+  ).toContain(organizationId);
+  expect(
+    (await integrations.listAgentIntegrations({ organizationId })).integrations
+      .filter((i) => i.name === "uppercase-created")
+      .map((i) => i.organizationId),
+  ).toEqual([organizationId]);
+  expect(
+    (await profiles.listRunnerProfiles({ organizationId })).profiles
+      .filter((p) => p.name === "uppercase-created")
+      .map((p) => p.organizationId),
+  ).toEqual([organizationId]);
+  expect(
+    (await apiKeys.listApiKeys({ organizationId })).apiKeys
+      .filter((k) => k.name === "uppercase-created")
+      .map((k) => k.organizationId),
+  ).toEqual([organizationId]);
 });

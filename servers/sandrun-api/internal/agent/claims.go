@@ -505,7 +505,12 @@ func (h *Hub) callAdmission(ctx context.Context, p pendingAdmission, claim func(
 				return deletePendingAdmission(ctx, tx, p.claim.RequestID)
 			}
 		}
-		if err := claim(ctx, p.integration, p.claim.WorkerID); err != nil {
+		// The transaction holds a pool connection and the marker row lock. A
+		// renewal can use another integration than the watcher, whose Claim
+		// then reads that integration's credential. Read it through this
+		// transaction: a second pool connection waits forever when the pool
+		// has one connection (pool_max_conns=1).
+		if err := claim(integration.WithQuerier(ctx, tx), p.integration, p.claim.WorkerID); err != nil {
 			if errors.Is(err, ErrClaimTaken) {
 				// A conflict can be the provider's response to an earlier
 				// accepted call. Recovery checks the exact worker identity.

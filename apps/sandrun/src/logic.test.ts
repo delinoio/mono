@@ -36,6 +36,8 @@ import {
   parseProfileResourceDraft,
   type ProfileFormValues,
   localizeProfileErrors,
+  devSessionLimitError,
+  localizeDevSessionLimitError,
   profileErrors as profileErrorDescriptors,
   profileFromForm,
   profileUpdateMask,
@@ -339,6 +341,39 @@ describe("roles", () => {
   });
 });
 
+describe("dev session limit", () => {
+  test.each([1, 2_147_483_647])("accepts %s and a cleared field", (value) => {
+    expect(devSessionLimitError(value)).toBeUndefined();
+    expect(devSessionLimitError(null)).toBeUndefined();
+  });
+
+  test.each([0, -1, 1.5, 2_147_483_648, Number.NaN])(
+    "rejects %s with the inclusive range",
+    (value) => {
+      const error = devSessionLimitError(value);
+      expect(error).toEqual([
+        "settings.devSessionLimit.invalid",
+        { max: 2_147_483_647 },
+      ]);
+      expect(localizeDevSessionLimitError(error!, sourceLocalizer)).toBe(
+        "Enter a whole number from 1 to 2,147,483,647, or clear the field for no limit.",
+      );
+    },
+  );
+
+  test("formats the maximum for the selected language", () => {
+    const error = devSessionLimitError(0)!;
+    const t = (_key: string, values?: Record<string, string | number>) =>
+      String(values?.max);
+    expect(
+      localizeDevSessionLimitError(error, { lang: "de", t: t as never }),
+    ).toBe("2.147.483.647");
+    expect(
+      localizeDevSessionLimitError(error, { lang: "ko", t: t as never }),
+    ).toBe("2,147,483,647");
+  });
+});
+
 describe("runner profile form", () => {
   const windowsTemplateId = "0193a000-0000-7000-8000-0000000000ca";
   /**
@@ -455,6 +490,27 @@ describe("runner profile form", () => {
           {},
         );
       }
+    },
+  );
+
+  test.each([
+    ["linux-build", true],
+    ["a", true],
+    ["a".repeat(40), true],
+    ["-linux", false],
+    ["linux-", false],
+    ["linux--build", false],
+    ["Linux", false],
+    ["", false],
+    ["a".repeat(41), false],
+  ])(
+    "checks the runner profile name %j against the stated rule",
+    (name, ok) => {
+      const message =
+        "Use 1 to 40 lowercase letters (a–z), digits and single hyphens. The name must start and end with a letter or digit, for example linux-build.";
+      expect(profileErrors({ ...emptyProfileForm(), name }, undefined)).toEqual(
+        ok ? {} : { name: message },
+      );
     },
   );
 

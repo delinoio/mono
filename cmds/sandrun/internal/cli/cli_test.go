@@ -1561,6 +1561,11 @@ func TestStatus(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			f.srv.AddRequest(&sandrunv1.Request{RequestId: "r1", OrganizationId: f.org, State: sandrunv1.RequestState_REQUEST_STATE_QUEUED, Kind: sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB})
+			// Non-queued requests are open too. The status queue must list only the
+			// queued request, so dropping the QUEUED state filter fails this test.
+			notQueued := []string{"r-starting", "r-running"}
+			f.srv.AddRequest(&sandrunv1.Request{RequestId: notQueued[0], OrganizationId: f.org, State: sandrunv1.RequestState_REQUEST_STATE_STARTING, Kind: sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB})
+			f.srv.AddRequest(&sandrunv1.Request{RequestId: notQueued[1], OrganizationId: f.org, State: sandrunv1.RequestState_REQUEST_STATE_RUNNING, Kind: sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB})
 			f.srv.AddRunner(&sandrunv1.Runner{RunnerId: "n1", OrganizationId: f.org, State: sandrunv1.RunnerState_RUNNER_STATE_BUSY})
 			switch tc.state {
 			case active:
@@ -1595,6 +1600,11 @@ func TestStatus(t *testing.T) {
 			for _, want := range []string{"1 queued", "busy: 1", "r1", "github-job", tc.wantText} {
 				if !strings.Contains(text.stdout, want) {
 					t.Errorf("status lacks %q: %s", want, text.stdout)
+				}
+			}
+			for _, id := range notQueued {
+				if strings.Contains(text.stdout, id) {
+					t.Errorf("status lists non-queued request %q: %s", id, text.stdout)
 				}
 			}
 			if tc.state == active && strings.Contains(text.stdout, "An admin") {
