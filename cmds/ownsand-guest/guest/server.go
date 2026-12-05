@@ -67,6 +67,10 @@ type Config struct {
 	// SweepInterval is how often expired operations are removed; it
 	// defaults to 30 seconds.
 	SweepInterval time.Duration
+	// serveDone, when set, runs after each Serve call has returned and its
+	// response goroutines have ended. It exists only for tests, which use it
+	// to wait for the server side of a stream to end; nil means no hook.
+	serveDone func()
 }
 
 // Server serves the GuestService.
@@ -295,6 +299,9 @@ func (s *Server) Serve(ctx context.Context, stream *connect.BidiStream[ownsandv1
 	defer func() {
 		wg.Wait()
 		cancel()
+		if s.cfg.serveDone != nil {
+			s.cfg.serveDone()
+		}
 	}()
 	for {
 		req, err := stream.Receive()

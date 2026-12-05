@@ -428,7 +428,10 @@ func TestAwaitStartedFailsOnUnexpectedFirstEvent(t *testing.T) {
 
 func TestExecRunsIndependentlyAndAttach(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, nil)
+	// serveEnded receives one value for each Serve call that has returned on
+	// the server side.
+	serveEnded := make(chan struct{}, 4)
+	h := newHarness(t, func(c *Config) { c.serveDone = func() { serveEnded <- struct{}{} } })
 	markerPath := filepath.Join(t.TempDir(), "starts")
 	req := execReq(t, "/bin/sh", "-c", `printf 'started\n' >> "$EXEC_MARKER" || exit 1
 printf hello
@@ -455,7 +458,19 @@ printf world`)
 	if err := s.awaitStarted(); err != nil {
 		t.Fatal(err)
 	}
-	cancel() // The stream ends; the command keeps running.
+	// End the first stream the way the production client does: close the
+	// request body, then cancel the call. The command keeps running. Attach
+	// only after the server finished the first Serve call, so that the attach
+	// cannot overlap a handler that still serves the first stream.
+	if err := s.s.CloseRequest(); err != nil {
+		t.Fatalf("close first request body: %v", err)
+	}
+	cancel()
+	select {
+	case <-serveEnded:
+	case <-time.After(firstExecExchangeTimeout):
+		t.Fatal("the first Serve call did not return after the stream ended")
+	}
 
 	ctx2, cancel2 := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel2()
