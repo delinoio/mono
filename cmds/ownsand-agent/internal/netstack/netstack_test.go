@@ -1864,23 +1864,91 @@ func TestFlowSlotReleaseIsIdempotent(t *testing.T) {
 // tcpLoopbackPair returns the two ends of one loopback TCP connection.
 func tcpLoopbackPair(t *testing.T) (client, server *net.TCPConn) {
 	t.Helper()
-	ln, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	client, server, err := dialTCPLoopbackPair(func(ln *net.TCPListener) (*net.TCPConn, error) {
+		return ln.AcceptTCP()
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { client.Close(); server.Close() })
+	return client, server
+}
+
+// dialTCPLoopbackPair dials one loopback TCP connection and accepts it with
+// the injectable accept step. When the dial or the accept fails, it closes
+// every connection it opened, so none leaks, and returns the error with nil
+// connections.
+func dialTCPLoopbackPair(
+	accept func(*net.TCPListener) (*net.TCPConn, error),
+) (client, server *net.TCPConn, err error) {
+	ln, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		return nil, nil, err
+	}
 	defer ln.Close()
-	accepted := make(chan *net.TCPConn, 1)
+	type acceptResult struct {
+		conn *net.TCPConn
+		err  error
+	}
+	accepted := make(chan acceptResult, 1)
 	go func() {
-		c, _ := ln.AcceptTCP()
-		accepted <- c
+		c, err := accept(ln)
+		accepted <- acceptResult{conn: c, err: err}
 	}()
 	client, err = net.DialTCP("tcp", nil, ln.Addr().(*net.TCPAddr))
 	if err != nil {
+		// Unblock the accept goroutine before waiting for it, then release a
+		// connection it may have accepted anyway.
+		ln.Close()
+		if result := <-accepted; result.conn != nil {
+			result.conn.Close()
+		}
+		return nil, nil, err
+	}
+	result := <-accepted
+	if result.err != nil {
+		client.Close()
+		if result.conn != nil {
+			result.conn.Close()
+		}
+		return nil, nil, fmt.Errorf("accept loopback TCP connection: %w", result.err)
+	}
+	return client, result.conn, nil
+}
+
+// A failed accept is reported with its error and closes the dialed client end,
+// so the fixture neither hands a nil server end to its caller nor leaks the
+// connection.
+func TestDialTCPLoopbackPairAcceptErrorClosesClient(t *testing.T) {
+	t.Parallel()
+	acceptErr := errors.New("injected accept failure")
+	var peer *net.TCPConn
+	client, server, err := dialTCPLoopbackPair(func(ln *net.TCPListener) (*net.TCPConn, error) {
+		// Accept for real so the test can observe whether the client closes,
+		// then report a failure.
+		c, err := ln.AcceptTCP()
+		if err != nil {
+			return nil, err
+		}
+		peer = c
+		return nil, acceptErr
+	})
+	if !errors.Is(err, acceptErr) {
+		t.Fatalf("error = %v, want it to wrap %v", err, acceptErr)
+	}
+	if client != nil || server != nil {
+		t.Fatalf("connections = %v, %v, want both nil on an accept error", client, server)
+	}
+	if peer == nil {
+		t.Fatal("the injected accept did not receive the dialed connection")
+	}
+	defer peer.Close()
+	if err := peer.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	server = <-accepted
-	t.Cleanup(func() { client.Close(); server.Close() })
-	return client, server
+	if n, err := peer.Read(make([]byte, 1)); n != 0 || !errors.Is(err, io.EOF) {
+		t.Fatalf("read on the accepted end = %d, %v, want 0, io.EOF after the client closed", n, err)
+	}
 }
 
 // After one direction ended, proxy ends the flow once the other direction is
