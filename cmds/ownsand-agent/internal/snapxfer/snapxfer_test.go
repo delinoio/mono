@@ -1040,10 +1040,82 @@ func (p pathURLs) RequestURLs(_ context.Context, id string, _ ownsandv1.SignedUr
 	return out, nil
 }
 
+// diskMarker is the value that TestLargePartTransferUsesBoundedMemory writes
+// in the middle of its sparse disk. The test reads it back after the import,
+// so a hash or position error shows up as a missing or displaced marker.
+const diskMarker = "middle"
+
+// writeDiskMarker writes marker at off of f and reports a failed or short
+// write, so a broken setup fails the test instead of weakening its check.
+func writeDiskMarker(f *os.File, off int64, marker string) error {
+	n, err := f.WriteAt([]byte(marker), off)
+	if err != nil {
+		return err
+	}
+	if n != len(marker) {
+		return io.ErrShortWrite
+	}
+	return nil
+}
+
+// readDiskMarker reads len(marker) bytes at off of the file at path with one
+// ReadAt, never the whole file, and reports whether they equal marker.
+func readDiskMarker(path string, off int64, marker string) (bool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	got := make([]byte, len(marker))
+	if _, err := f.ReadAt(got, off); err != nil {
+		return false, err
+	}
+	return string(got) == marker, nil
+}
+
+// TestDiskMarkerHelpersDetectSetupAndContentErrors checks the helpers of the
+// large part test with a small file: a failed marker write is an error, and a
+// missing or displaced marker is not accepted.
+func TestDiskMarkerHelpersDetectSetupAndContentErrors(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "disk")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(1024); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeDiskMarker(f, 512, diskMarker); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := readDiskMarker(path, 512, diskMarker); err != nil || !ok {
+		t.Fatalf("marker at its offset = (%v, %v), want (true, nil)", ok, err)
+	}
+	if ok, err := readDiskMarker(path, 513, diskMarker); err != nil || ok {
+		t.Fatalf("displaced marker = (%v, %v), want (false, nil)", ok, err)
+	}
+	if ok, err := readDiskMarker(path, 0, diskMarker); err != nil || ok {
+		t.Fatalf("missing marker = (%v, %v), want (false, nil)", ok, err)
+	}
+	// A read past the end of the file is an error, not a match.
+	if ok, err := readDiskMarker(path, 1024-int64(len(diskMarker))+1, diskMarker); err == nil || ok {
+		t.Fatalf("marker past the end = (%v, %v), want an error", ok, err)
+	}
+	// A write to a closed file fails, as a broken setup would.
+	if err := writeDiskMarker(f, 512, diskMarker); err == nil {
+		t.Fatal("marker write to a closed file succeeded")
+	}
+}
+
 // TestLargePartTransferUsesBoundedMemory exports and imports one part that is
 // far larger than the memory budget and checks that the allocations of the
 // whole process stay a small fraction of the part size. A transfer that
-// materializes the part allocates at least its size.
+// materializes the part allocates at least its size. After the import it
+// reads the marker in the middle of the imported disk with one ReadAt.
 func TestLargePartTransferUsesBoundedMemory(t *testing.T) {
 	if testing.Short() {
 		t.Skip("writes about 150 MiB of temporary files")
@@ -1059,8 +1131,12 @@ func TestLargePartTransferUsesBoundedMemory(t *testing.T) {
 	if err := f.Truncate(partSize - 4096); err != nil {
 		t.Fatal(err)
 	}
-	f.WriteAt([]byte("middle"), partSize/2)
-	f.Close()
+	if err := writeDiskMarker(f, partSize/2, diskMarker); err != nil {
+		t.Fatalf("setup: write the marker: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("setup: close the disk: %v", err)
+	}
 	srv := newDiskBucket(t, t.TempDir())
 	tr := &Transfer{HTTP: srv.Client(), URLs: pathURLs{base: srv.URL}, Logger: quietLogger(), TempDir: t.TempDir()}
 
@@ -1085,6 +1161,11 @@ func TestLargePartTransferUsesBoundedMemory(t *testing.T) {
 	info, err := os.Stat(filepath.Join(dst, "disk"))
 	if err != nil || info.Size() != partSize-4096 {
 		t.Fatalf("imported file: %v %v", info, err)
+	}
+	// The marker read happens after the allocation measurement and reads
+	// only len(diskMarker) bytes.
+	if ok, err := readDiskMarker(filepath.Join(dst, "disk"), partSize/2, diskMarker); err != nil || !ok {
+		t.Fatalf("imported disk: marker %q at offset %d = (%v, %v), want it present", diskMarker, partSize/2, ok, err)
 	}
 }
 
