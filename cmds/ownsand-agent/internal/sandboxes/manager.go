@@ -224,6 +224,10 @@ type Manager struct {
 	// beforeSnapshotCapture is a test hook called before the manager marks
 	// a capture as started, while the source sandbox command lock is held.
 	beforeSnapshotCapture func()
+	// afterSnapshotPauseSave is a test hook called with m.mu held after the
+	// record of a snapshot-induced pause was saved and before the manager
+	// rechecks the deadlines and publishes it.
+	afterSnapshotPauseSave func()
 	// Snapshot tests can pause admission or publication, fail removal, or
 	// observe import lock contention.
 	hookMu                sync.Mutex

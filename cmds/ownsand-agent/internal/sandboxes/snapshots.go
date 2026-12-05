@@ -490,6 +490,9 @@ func (m *Manager) reconcileSnapshotPauseLocked(sb *sandbox) (*ownsandv1.SandboxS
 	}); err != nil {
 		return nil, err
 	}
+	if m.afterSnapshotPauseSave != nil {
+		m.afterSnapshotPauseSave()
+	}
 	// The exit watcher waits for the command lock, but the VM can exit
 	// while the store writes. Let the watcher publish the terminal update.
 	select {
@@ -497,6 +500,14 @@ func (m *Manager) reconcileSnapshotPauseLocked(sb *sandbox) (*ownsandv1.SandboxS
 		sb.snapshotPausedVM = nil
 		return nil, errSandboxGone
 	default:
+	}
+	// The maximum TTL can pass while the store writes, and it takes
+	// precedence over a pending pause. Keep the pending pause, so that the
+	// next Tick ends the sandbox on the normal TTL path with the right end
+	// reason. That end saves a DELETING record with a newer revision, which
+	// replaces the PAUSED record saved above. No PAUSED update is sent.
+	if sb.endReasonAt(m.now()) != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED {
+		return nil, errSandboxGone
 	}
 	sb.rec.State, sb.rec.Revision, sb.rec.Acked = rec.State, rec.Revision, rec.Acked
 	sb.snapshotPausedVM = nil
