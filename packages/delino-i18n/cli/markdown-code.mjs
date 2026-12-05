@@ -112,10 +112,17 @@ export function readReferenceDefinition(text, prefix) {
   let end = destinationEnd + (enclosed ? 1 : 0);
   const gap = text.slice(end).match(gapPattern)[0];
   const title = gap && text.slice(end + gap.length).match(LINK_TITLE);
-  if (title) {
-    const titleEnd = end + gap.length + title[0].length;
-    const trailing = text.slice(titleEnd).match(/^[ \t]*(?=\r?\n|$)/u);
-    if (trailing) end = titleEnd + trailing[0].length;
+  const lineEnd = /^[ \t]*(?=\r?\n|$)/u;
+  const trailing =
+    title && text.slice(end + gap.length + title[0].length).match(lineEnd);
+  if (trailing) {
+    end += gap.length + title[0].length + trailing[0].length;
+  } else if (!lineEnd.test(text.slice(end))) {
+    // Prose after the destination, or after a title that began on the
+    // destination line, means the line is a paragraph, not a definition
+    // (CommonMark). A title that begins on a later line and fails to end its
+    // line is dropped and the destination-only definition stays.
+    return;
   }
   return {
     labelText,
