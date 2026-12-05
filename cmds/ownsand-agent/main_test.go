@@ -1336,6 +1336,88 @@ func TestReadOnlyCommandOperands(t *testing.T) {
 	}
 }
 
+// TestStatefulCommandOperands covers `enroll`, `service install`, `run` and
+// `service launch run`: a stray operand before flags, after flags or after `--`
+// is a usage error before the handler touches the state directory, the
+// enrollment token or the service manager, and a flag after the operand is not
+// silently ignored.
+func TestStatefulCommandOperands(t *testing.T) {
+	clearAgentEnv(t)
+	for _, cmd := range [][]string{{"enroll"}, {"service", "install"}, {"run"}, {"service", "launch", "run"}} {
+		name := strings.Join(cmd, " ")
+		wantName := name
+		if len(cmd) == 3 {
+			// The launcher form shares the handler of `run`.
+			wantName = "run"
+		}
+		for _, tc := range []struct {
+			name  string
+			args  []string
+			first string
+		}{
+			{"leading operand", []string{"stray", "--state-dir=ignored"}, "stray"},
+			{"trailing operand", []string{"--no-color", "extra", "another"}, "extra"},
+			{"operand after terminator", []string{"--", "extra"}, "extra"},
+		} {
+			t.Run(name+"/"+tc.name, func(t *testing.T) {
+				state := filepath.Join(t.TempDir(), "state")
+				t.Setenv(config.EnvStateDir, state)
+				var stdout, stderr bytes.Buffer
+				var reported error
+				var reportedDir string
+				report := func(err error, dir string, w io.Writer) int {
+					reported, reportedDir = err, dir
+					printConfigError(w, err)
+					return exitUsage
+				}
+				args := append(append([]string{}, cmd...), tc.args...)
+				// A token on standard input proves that enroll rejects the operand
+				// before it reads the token.
+				stdin := strings.NewReader("token-that-must-stay-unread\n")
+				want := fmt.Sprintf("ownsand-agent: %s: unexpected argument %q\n", wantName, tc.first)
+				code := runWithConfigErrorHandler(args, stdin, &stdout, &stderr, report)
+				if code != exitUsage || stdout.Len() != 0 || stderr.String() != want {
+					t.Errorf("run(%v) = %d, stdout = %q, stderr = %q; want exit %d, empty stdout, stderr = %q", args, code, stdout.String(), stderr.String(), exitUsage, want)
+				}
+				if stdin.Len() == 0 {
+					t.Error("the command read standard input")
+				}
+				if _, err := os.Stat(state); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("state directory %q exists or is unreadable: %v", state, err)
+				}
+				if wantName == "run" {
+					if reported == nil || reportedDir != "" {
+						t.Fatalf("run reported %v in %q, want a usage error with no explicit state directory", reported, reportedDir)
+					}
+					const wantDiag = "invalid run arguments: unexpected argument"
+					if got := redactedConfigError(reported); got != wantDiag {
+						t.Errorf("diagnostic = %q, want %q", got, wantDiag)
+					}
+				} else if reported != nil {
+					t.Errorf("handler reported %v for %q", reported, name)
+				}
+			})
+		}
+	}
+	t.Run("run keeps the explicit state directory", func(t *testing.T) {
+		var reportedDir string
+		report := func(_ error, dir string, _ io.Writer) int { reportedDir = dir; return exitUsage }
+		args := []string{"run", "--state-dir=Agent State", "stray"}
+		if code := runWithConfigErrorHandler(args, nil, io.Discard, io.Discard, report); code != exitUsage || reportedDir != "Agent State" {
+			t.Fatalf("run = %d in %q, want %d in %q", code, reportedDir, exitUsage, "Agent State")
+		}
+	})
+	t.Run("final terminator", func(t *testing.T) {
+		state := filepath.Join(t.TempDir(), "state")
+		t.Setenv(config.EnvStateDir, state)
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"enroll", "--no-color", "--"}, strings.NewReader("\n"), &stdout, &stderr)
+		if strings.Contains(stderr.String(), "unexpected argument") || !strings.Contains(stderr.String(), "the enrollment token is empty") {
+			t.Errorf("enroll = %d, stderr = %q; want the command to run", code, stderr.String())
+		}
+	})
+}
+
 func TestImageBuildArguments(t *testing.T) {
 	clearAgentEnv(t)
 	const invalidResource = "ownsand-agent: imagebuild: --disk-gib, --cpus and --memory-mib must not be negative\n"

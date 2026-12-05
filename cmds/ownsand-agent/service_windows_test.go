@@ -303,6 +303,9 @@ func TestStartupDiagnosticForInvalidRunArguments(t *testing.T) {
 		{"unknown flag", func(dir string) []string { return []string{"run", "--state-dir=" + dir, "--" + rawFlag} }, true, "invalid run arguments: unknown flag"},
 		{"launcher unknown flag", func(string) []string { return []string{"service", "launch", "run", "--" + rawFlag} }, true, "invalid run arguments: unknown flag"},
 		{"service manager", func(dir string) []string { return []string{"run", "--state-dir", dir, "--service-manager=" + rawFlag} }, false, "invalid run arguments: unknown service manager"},
+		{"operand", func(dir string) []string { return []string{"run", "--state-dir", dir, rawFlag} }, false, "invalid run arguments: unexpected argument"},
+		{"operand before flags", func(dir string) []string { return []string{"run", rawFlag, "--state-dir", dir} }, true, "invalid run arguments: unexpected argument"},
+		{"launcher operand", func(dir string) []string { return []string{"service", "launch", "run", "--state-dir=" + dir, rawFlag} }, false, "invalid run arguments: unexpected argument"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			requireElevatedServiceLogTest(t)
