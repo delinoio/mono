@@ -184,22 +184,78 @@ func waitBuildResult(t *testing.T, done <-chan error) error {
 	}
 }
 
+// firedDeadline is a context that a test ends itself with
+// context.DeadlineExceeded, like the timeout of runBuildCommand.
+type firedDeadline struct {
+	context.Context
+	fired chan struct{}
+}
+
+func newFiredDeadline() *firedDeadline {
+	return &firedDeadline{Context: context.Background(), fired: make(chan struct{})}
+}
+
+func (d *firedDeadline) Done() <-chan struct{} { return d.fired }
+
+func (d *firedDeadline) Err() error {
+	select {
+	case <-d.fired:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
 func TestRunBuildCommandKillsStalledCommand(t *testing.T) {
 	t.Parallel()
-	bin, args := helperArgs()
-	done := make(chan error, 1)
-	start := time.Now()
+	// The timeout fires only after the helper reports that its output is in the
+	// pipes. A wall-clock budget counted from the start of the command raced the
+	// start of the test binary, which can take longer than the budget on a loaded
+	// Windows runner, so the error could miss the output.
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	ready := make(chan net.Conn, 1)
 	go func() {
-		done <- runBuildCommand(stalledBuildBudget, t.TempDir(), stalledBuildEnv(helperBlock), bin, args...)
+		if conn, err := listener.Accept(); err == nil {
+			ready <- conn
+		}
 	}()
-	err := waitBuildResult(t, done)
+	t.Cleanup(func() {
+		select {
+		case conn := <-ready:
+			conn.Close()
+		default:
+		}
+	})
+	bin, args := helperArgs()
+	env := stalledBuildEnv(helperBlock, envHelperOutputHoldAddr+"="+listener.Addr().String())
+	ctx := newFiredDeadline()
+	done := make(chan error, 1)
+	go func() {
+		done <- runBuildCommandContext(ctx, stalledBuildBudget, t.TempDir(), env, bin, args...)
+	}()
+	var conn net.Conn
+	select {
+	case conn = <-ready:
+	case err := <-done:
+		t.Fatalf("the command ended before it wrote its output: %v", err)
+	case <-time.After(stalledBuildSlack):
+		t.Fatalf("the command did not report its output within %s", stalledBuildSlack)
+	}
+	defer conn.Close()
+	start := time.Now()
+	close(ctx.fired)
+	err = waitBuildResult(t, done)
 	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "timed out after") {
 		t.Fatalf("err = %v, want a timeout error that wraps context.DeadlineExceeded", err)
 	}
 	if !strings.Contains(err.Error(), "out-final") {
 		t.Errorf("err = %v, want it to keep the output of the command", err)
 	}
-	t.Logf("a stalled command ended after %s", time.Since(start))
+	t.Logf("a stalled command ended %s after the timeout", time.Since(start))
 }
 
 func TestRunBuildCommandBoundsDescendantThatHoldsOutput(t *testing.T) {
