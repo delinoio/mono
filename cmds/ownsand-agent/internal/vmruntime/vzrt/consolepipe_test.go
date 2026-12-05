@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 	"time"
 
@@ -203,6 +204,191 @@ func TestConsoleDrainEndsWhenReaderClosesEarly(t *testing.T) {
 	}
 	if drain.finish(5 * time.Second) {
 		t.Fatal("drain timed out after its reader closed")
+	}
+}
+
+// blockingLog is a log destination whose Write blocks until release is
+// called, like a capped log on a stalled file system. It records every chunk
+// that its Write accepts.
+type blockingLog struct {
+	entered     chan struct{} // closed when the first Write starts
+	released    chan struct{}
+	enterOnce   sync.Once
+	releaseOnce sync.Once
+
+	mu     sync.Mutex
+	chunks []string
+}
+
+func newBlockingLog() *blockingLog {
+	return &blockingLog{entered: make(chan struct{}), released: make(chan struct{})}
+}
+
+func (l *blockingLog) Write(p []byte) (int, error) {
+	l.enterOnce.Do(func() { close(l.entered) })
+	<-l.released
+	l.mu.Lock()
+	l.chunks = append(l.chunks, string(p))
+	l.mu.Unlock()
+	return len(p), nil
+}
+
+func (l *blockingLog) release() { l.releaseOnce.Do(func() { close(l.released) }) }
+
+func (l *blockingLog) written() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]string(nil), l.chunks...)
+}
+
+// TestConsoleDrainFinishIsBoundedWhenTheLogWriteBlocks blocks the destination
+// Write, so closing the reader cannot interrupt the drain. finish must still
+// return, report the timeout and mark the drain abandoned. The fixture
+// releases the Write at cleanup, and the abandoned goroutine then ends
+// without writing the output that it never read.
+func TestConsoleDrainFinishIsBoundedWhenTheLogWriteBlocks(t *testing.T) {
+	log := newBlockingLog()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	drain := startConsoleDrain(r, log)
+	t.Cleanup(func() {
+		log.release()
+		cleanupConsolePipe(t, r, w, nil, drain.done)
+	})
+	if _, err := io.WriteString(w, "first"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-log.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the drain never reached the log Write")
+	}
+	// Output that the blocked drain has not read yet.
+	if _, err := io.WriteString(w, "second"); err != nil {
+		t.Fatal(err)
+	}
+
+	finished := make(chan bool, 1)
+	start := time.Now()
+	go func() { finished <- drain.finish(20 * time.Millisecond) }()
+	select {
+	case timedOut := <-finished:
+		if !timedOut {
+			t.Fatal("finish reported EOF while the log Write was blocked")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("finish did not return while the log Write was blocked")
+	}
+	if elapsed := time.Since(start); elapsed > 20*time.Millisecond+abortJoinTimeout+2*time.Second {
+		t.Fatalf("finish took %s, want a bounded wait", elapsed)
+	}
+	if !drain.wasAbandoned() {
+		t.Fatal("the drain was not marked abandoned")
+	}
+	select {
+	case <-drain.done:
+		t.Fatal("the drain exited while its log Write was still blocked")
+	default:
+	}
+
+	log.release()
+	select {
+	case <-drain.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the abandoned drain did not exit after the log Write returned")
+	}
+	if got := log.written(); len(got) != 1 || got[0] != "first" {
+		t.Fatalf("log writes = %q, want only the chunk that was in flight", got)
+	}
+}
+
+// TestConsoleDrainAbortIsBoundedWhenTheLogWriteBlocks covers the abort of an
+// attach that the caller does not use after all.
+func TestConsoleDrainAbortIsBoundedWhenTheLogWriteBlocks(t *testing.T) {
+	log := newBlockingLog()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	drain := startConsoleDrain(r, log)
+	t.Cleanup(func() {
+		log.release()
+		cleanupConsolePipe(t, r, w, nil, drain.done)
+	})
+	if _, err := io.WriteString(w, "x"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-log.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the drain never reached the log Write")
+	}
+	aborted := make(chan struct{})
+	go func() {
+		defer close(aborted)
+		drain.abort()
+	}()
+	select {
+	case <-aborted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("abort did not return while the log Write was blocked")
+	}
+	if !drain.wasAbandoned() {
+		t.Fatal("the drain was not marked abandoned")
+	}
+}
+
+// TestAttemptWriterDiscardsWritesAfterDetach checks the gate that keeps an
+// abandoned drain out of the log of a later attempt.
+func TestAttemptWriterDiscardsWritesAfterDetach(t *testing.T) {
+	var log bytes.Buffer
+	w := &attemptWriter{log: &log}
+	if n, err := w.Write([]byte("before")); n != 6 || err != nil {
+		t.Fatalf("Write before detach = (%d, %v), want (6, nil)", n, err)
+	}
+	w.detach()
+	if n, err := w.Write([]byte("after")); n != 5 || err != nil {
+		t.Fatalf("Write after detach = (%d, %v), want (5, nil)", n, err)
+	}
+	if got := log.String(); got != "before" {
+		t.Fatalf("log = %q, want %q", got, "before")
+	}
+}
+
+// TestConsoleDrainDrainsToEOFThroughAnUnblockedSlowLog is the control for the
+// blocked-writer tests: a log that stalls for a short time and then accepts
+// writes still drains to EOF, with no timeout and no abandonment.
+func TestConsoleDrainDrainsToEOFThroughAnUnblockedSlowLog(t *testing.T) {
+	log := newBlockingLog()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	drain := startConsoleDrain(r, log)
+	t.Cleanup(func() {
+		log.release()
+		cleanupConsolePipe(t, r, w, nil, drain.done)
+	})
+	if _, err := io.WriteString(w, "all output"); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		log.release()
+	}()
+	if drain.finish(5 * time.Second) {
+		t.Fatal("a log that accepts writes timed out before EOF")
+	}
+	if drain.wasAbandoned() {
+		t.Fatal("a drained console was marked abandoned")
+	}
+	if got := log.written(); len(got) != 1 || got[0] != "all output" {
+		t.Fatalf("log writes = %q, want the whole output", got)
 	}
 }
 
