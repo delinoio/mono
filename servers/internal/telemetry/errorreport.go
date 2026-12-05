@@ -72,12 +72,15 @@ func (rt *reportTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 // event name in the servers' structured logs, and events with the same
 // message are grouped into one issue. The record attributes go to the
 // log_attributes event context. The first attribute that holds an error also
-// becomes the event exception.
+// becomes the event exception; attributes bound with WithAttrs come before the
+// attributes of the record, as in the JSON output.
 type errorReportHandler struct {
 	client *sentry.Client
 	logger string
 	level  slog.Leveler
 	attrs  map[string]any
+	// err is the first error of the attributes bound with WithAttrs.
+	err    error
 	prefix string
 }
 
@@ -94,7 +97,7 @@ func (h *errorReportHandler) Handle(_ context.Context, r slog.Record) error {
 	for k, v := range h.attrs {
 		attrs[k] = v
 	}
-	var exception error
+	exception := h.err
 	r.Attrs(func(a slog.Attr) bool {
 		if err := collectAttr(attrs, h.prefix, a); err != nil && exception == nil {
 			exception = err
@@ -126,7 +129,9 @@ func (h *errorReportHandler) Handle(_ context.Context, r slog.Record) error {
 func (h *errorReportHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	next := h.clone()
 	for _, a := range attrs {
-		_ = collectAttr(next.attrs, next.prefix, a)
+		if err := collectAttr(next.attrs, next.prefix, a); err != nil && next.err == nil {
+			next.err = err
+		}
 	}
 	return next
 }
@@ -145,7 +150,7 @@ func (h *errorReportHandler) clone() *errorReportHandler {
 	for k, v := range h.attrs {
 		attrs[k] = v
 	}
-	return &errorReportHandler{client: h.client, logger: h.logger, level: h.level, attrs: attrs, prefix: h.prefix}
+	return &errorReportHandler{client: h.client, logger: h.logger, level: h.level, attrs: attrs, err: h.err, prefix: h.prefix}
 }
 
 // collectAttr adds a to attrs under its dotted group path and returns the

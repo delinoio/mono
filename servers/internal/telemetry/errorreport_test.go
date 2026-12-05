@@ -141,6 +141,7 @@ func TestErrorReportsSendErrorRecords(t *testing.T) {
 		slog.Any("error", errors.New("database unavailable")),
 		slog.Group("peer", slog.String("region", "eu")),
 	)
+	tel.Logger.With(slog.Any("error", errors.New("bound failure"))).WithGroup("job").Error("job_failed", slog.Any("cause", errors.New("record failure")))
 	tel.Logger.Log(t.Context(), slog.LevelError+4, "server_exited")
 	ctx, cancel := context.WithTimeout(t.Context(), ShutdownTimeout)
 	defer cancel()
@@ -155,8 +156,8 @@ func TestErrorReportsSendErrorRecords(t *testing.T) {
 			t.Errorf("request path = %q", p)
 		}
 	}
-	if len(collector.events) != 2 {
-		t.Fatalf("events = %v, want 2", collector.events)
+	if len(collector.events) != 3 {
+		t.Fatalf("events = %v, want 3", collector.events)
 	}
 	byMessage := map[string]map[string]any{}
 	for _, e := range collector.events {
@@ -182,6 +183,13 @@ func TestErrorReportsSendErrorRecords(t *testing.T) {
 	exception, _ := json.Marshal(failed["exception"])
 	if !strings.Contains(string(exception), `"value":"database unavailable"`) {
 		t.Errorf("exception = %s", exception)
+	}
+
+	// An error bound with Logger.With comes before the record attributes,
+	// so it is the exception.
+	jobFailed, _ := json.Marshal(byMessage["job_failed"]["exception"])
+	if !strings.Contains(string(jobFailed), `"value":"bound failure"`) {
+		t.Errorf("job_failed exception = %s", jobFailed)
 	}
 
 	exited := byMessage["server_exited"]
