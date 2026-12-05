@@ -49,6 +49,15 @@ type transactionCommitFault struct {
 	release      func()
 }
 
+// commitFaultMinPoolConns is the smallest application pool of a commit fault
+// fixture. The intercepted transaction keeps its checkout until the fixture
+// releases the reply, and the fixture schedules RPCs that overlap with it,
+// such as a replay of the same request, a GetSnapshot observation and the
+// recovery of the claim. A caller with a smaller pool_max_conns would starve
+// those RPCs behind the held checkout and the fixture would wait for the
+// overlap that only the held checkout can end. A larger caller limit is kept.
+const commitFaultMinPoolConns = 4
+
 func newTransactionCommitFault(t *testing.T, early, rollback bool, matches func(string) bool) *transactionCommitFault {
 	t.Helper()
 	gate := make(chan struct{})
@@ -82,10 +91,16 @@ func (f *transactionCommitFault) install(t *testing.T, opts *app.Options) {
 		}
 	})
 	t.Cleanup(func() {
+		// A fixture that fails during setup must not leave the proxy holding
+		// the reply while the cleanup waits for its connections.
+		f.release()
 		_ = listener.Close()
 		connections.Wait()
 	})
 
+	if cfg.MaxConns < commitFaultMinPoolConns {
+		cfg.MaxConns = commitFaultMinPoolConns
+	}
 	cfg.ConnConfig.TLSConfig = nil
 	cfg.ConnConfig.Fallbacks = nil
 	// The proxy identifies the claim at Bind. The default extended mode also
