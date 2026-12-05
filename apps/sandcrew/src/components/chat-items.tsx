@@ -398,7 +398,7 @@ export function ChatItemView({
     case ChatItemKind.TurnEnded:
       return (
         <p className="chat-divider" role="note">
-          {t(labels.stopReason[item.stopReason] ?? "enum.stopReason.endTurn")}
+          {t(labels.stopReason[item.stopReason] ?? "enum.unknown")}
         </p>
       );
     case ChatItemKind.ModeChanged:

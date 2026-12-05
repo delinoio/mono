@@ -1,0 +1,271 @@
+// SPDX-License-Identifier: Apache-2.0
+import {
+  create,
+  fromBinary,
+  toBinary,
+  type DescMessage,
+} from "@bufbuild/protobuf";
+import type { MessageShape } from "@bufbuild/protobuf";
+import { type Transport } from "@connectrpc/connect";
+import { QueryClient } from "@tanstack/react-query";
+import { StopReason } from "@delino/sandcrew-protos/v1/bridge_pb";
+import {
+  AgentVendor,
+  CredentialScope,
+  Role,
+} from "@delino/sandcrew-protos/v1/common_pb";
+import { VendorCredentialSchema } from "@delino/sandcrew-protos/v1/credential_pb";
+import { OrganizationSchema } from "@delino/sandcrew-protos/v1/organization_pb";
+import { TranscriptEventSchema } from "@delino/sandcrew-protos/v1/session_pb";
+import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import korean from "../i18n/messages/ko.json";
+import { Console } from "./App.tsx";
+import { type Auth, AuthContextProvider } from "./auth.tsx";
+import { AuthMode } from "./config.ts";
+import { I18nProvider, loadInitialLanguage } from "./i18n.ts";
+import { createMockTransport, MOCK_IDS, MOCK_USER } from "./mock/mock-api.ts";
+import { TranscriptView } from "./pages/session-chat.tsx";
+import { buildTranscript } from "./transcript.ts";
+
+// A value that no generated enum of this console declares, as a newer server
+// sends it. The fixtures decode it from the wire, as the console receives it.
+const UNDECLARED = 99;
+
+const ACME = MOCK_IDS.acme;
+const NORTHWIND = MOCK_IDS.northwind;
+
+const config = {
+  apiOrigin: "https://api.test",
+  authMode: AuthMode.Mock,
+  logto: undefined,
+};
+
+const KO_TITLE = korean["organizations.title"];
+
+const LANGUAGES = [
+  {
+    lang: "en",
+    title: "Organizations",
+    member: "Member",
+    unknown: "Unknown",
+    ended: "Turn ended",
+  },
+  {
+    lang: "ko",
+    title: KO_TITLE,
+    member: "멤버",
+    unknown: "알 수 없음",
+    ended: "턴 종료",
+  },
+] as const;
+
+const auth: Auth = {
+  isLoading: false,
+  isAuthenticated: true,
+  userId: MOCK_USER,
+  signIn: async () => {},
+  signInFailed: false,
+  signOutFailed: false,
+  signOut: async () => {},
+  getAccessToken: async () => "token",
+};
+
+/** Encodes a message with an enum value and decodes it, as the wire does. */
+function wire<Desc extends DescMessage>(
+  schema: Desc,
+  init: Record<string, unknown>,
+): MessageShape<Desc> {
+  return fromBinary(schema, toBinary(schema, create(schema, init as never)));
+}
+
+/** A response of one RPC, built like the Connect transport does. */
+function response(method: { parent: unknown }, message: unknown) {
+  return {
+    method,
+    header: new Headers(),
+    trailer: new Headers(),
+    stream: false,
+    service: method.parent,
+    message,
+  } as never;
+}
+
+function organization(
+  organizationId: string,
+  name: string,
+  callerRole: number,
+) {
+  return wire(OrganizationSchema, { organizationId, name, callerRole });
+}
+
+/** Replaces the response of one unary RPC and forwards the others. */
+function override(
+  base: Transport,
+  rpc: string,
+  message: (method: { parent: unknown }) => unknown,
+): Transport {
+  return {
+    ...base,
+    async unary(method, ...rest) {
+      if (method.name === rpc) return response(method, message(method));
+      return base.unary(method, ...rest);
+    },
+  };
+}
+
+let errors: unknown[][] = [];
+let consoleError: typeof console.error;
+
+beforeEach(() => {
+  window.localStorage.clear();
+  window.sessionStorage.clear();
+  errors = [];
+  consoleError = console.error;
+  console.error = (...args: unknown[]) => {
+    errors.push(args);
+  };
+});
+
+afterEach(() => {
+  console.error = consoleError;
+  cleanup();
+  window.localStorage.clear();
+  document.documentElement.lang = "en";
+});
+
+function missingTranslations() {
+  return errors.filter(([event]) => event === "i18n_missing_key");
+}
+
+async function renderConsole(path: string, lang: string, transport: Transport) {
+  window.history.replaceState(null, "", path);
+  const initial = await loadInitialLanguage([lang]);
+  render(
+    <I18nProvider initial={initial}>
+      <AuthContextProvider value={auth}>
+        <Console
+          config={config}
+          transport={transport}
+          queryClient={
+            new QueryClient({
+              defaultOptions: {
+                queries: { retry: false },
+                mutations: { retry: false },
+              },
+            })
+          }
+        />
+      </AuthContextProvider>
+    </I18nProvider>,
+  );
+}
+
+function organizationsTransport() {
+  return override(createMockTransport(), "ListOrganizations", () => ({
+    $typeName: "delino.sandcrew.v1.ListOrganizationsResponse",
+    organizations: [
+      organization(ACME, "Acme Robotics", UNDECLARED),
+      organization(NORTHWIND, "Northwind Labs", Role.MEMBER),
+    ],
+    nextPageToken: "",
+  }));
+}
+
+describe.each(LANGUAGES)(
+  "unknown enum values in $lang",
+  ({ lang, title, member, unknown, ended }) => {
+    test("shows an unknown organization role in the organization list", async () => {
+      await renderConsole("/", lang, organizationsTransport());
+      const list = await screen.findByRole("list", { name: title });
+      const acme = within(list).getByText("Acme Robotics").closest("li")!;
+      expect(acme.textContent).toContain(unknown);
+      // A known role keeps its own label.
+      const northwind = within(list).getByText("Northwind Labs").closest("li")!;
+      expect(northwind.textContent).toContain(member);
+      expect(northwind.textContent).not.toContain(unknown);
+      expect(missingTranslations()).toEqual([]);
+    });
+
+    test("shows an unknown caller role in the sidenav and blocks the organization settings", async () => {
+      await renderConsole(
+        `/orgs/${ACME}/settings/organization`,
+        lang,
+        organizationsTransport(),
+      );
+      await waitFor(() =>
+        expect(document.querySelector(".sidenav-org")).not.toBeNull(),
+      );
+      const org = document.querySelector(".sidenav-org")!;
+      expect(org.textContent).toContain("Acme Robotics");
+      expect(org.textContent).toContain(unknown);
+      // An unknown caller role is not an owner or an admin.
+      expect(
+        document.querySelector('a[href$="/settings/organization"]'),
+      ).toBeNull();
+      expect(document.body.textContent).not.toContain("Acme Robotics Settings");
+      expect(missingTranslations()).toEqual([]);
+    });
+
+    test("shows an unknown credential kind in the credential summary", async () => {
+      const base = createMockTransport();
+      const transport = override(base, "ListVendorCredentials", () => ({
+        $typeName: "delino.sandcrew.v1.ListVendorCredentialsResponse",
+        credentials: [
+          wire(VendorCredentialSchema, {
+            vendorCredentialId: "0194c000-0000-7000-8000-0000000000a1",
+            scope: CredentialScope.USER,
+            vendor: AgentVendor.CLAUDE_CODE,
+            kind: UNDECLARED,
+            ownerUserId: MOCK_USER,
+          }),
+        ],
+        nextPageToken: "",
+      }));
+      await renderConsole(`/orgs/${ACME}/settings`, lang, transport);
+      await waitFor(() => expect(document.body.textContent).toContain(unknown));
+      const rows = [...document.querySelectorAll(".list-row")].filter((row) =>
+        row.textContent?.includes(unknown),
+      );
+      expect(rows.length).toBeGreaterThan(0);
+      expect(missingTranslations()).toEqual([]);
+    });
+
+    test("shows an unknown stop reason in the turn-end divider and keeps known ones", async () => {
+      const unknownEvent = wire(TranscriptEventSchema, {
+        sequence: 1n,
+        event: { case: "turnEnded", value: { stopReason: UNDECLARED } },
+      });
+      const knownEvent = wire(TranscriptEventSchema, {
+        sequence: 2n,
+        event: {
+          case: "turnEnded",
+          value: { stopReason: StopReason.END_TURN },
+        },
+      });
+      const initial = await loadInitialLanguage([lang]);
+      render(
+        <I18nProvider initial={initial}>
+          <TranscriptView
+            transcript={buildTranscript([unknownEvent, knownEvent])}
+            loaded
+            loadError={undefined}
+            onRetry={() => {}}
+          />
+        </I18nProvider>,
+      );
+      const dividers = screen.getAllByRole("note");
+      expect(dividers.map((divider) => divider.textContent)).toEqual([
+        unknown,
+        ended,
+      ]);
+      expect(missingTranslations()).toEqual([]);
+    });
+  },
+);

@@ -147,7 +147,10 @@ export function VendorCredentialSection({ scope }: { scope: CredentialScope }) {
                               ? "credentials.setByAgentRefresh"
                               : "credentials.set",
                             {
-                              kind: t(labels.credentialKind[own.kind]),
+                              kind: t(
+                                labels.credentialKind[own.kind] ??
+                                  "enum.unknown",
+                              ),
                               time: formatTime(own.valueSetAt, lang),
                             },
                           )}

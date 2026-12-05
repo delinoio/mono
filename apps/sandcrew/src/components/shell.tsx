@@ -367,7 +367,10 @@ export function OrgShell({
           <nav className="sidenav" aria-label={t("shell.organization")}>
             <p className="sidenav-org">
               {value.organization.name}
-              <span className="muted"> · {t(labels.role[value.role])}</span>
+              <span className="muted">
+                {" "}
+                · {t(labels.role[value.role] ?? "enum.unknown")}
+              </span>
             </p>
             <ul>
               {visibleSections(value.role).map((s) => {

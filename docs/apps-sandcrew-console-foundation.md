@@ -95,6 +95,7 @@ Members of SandRun organizations who sign in with Logto. `owner` and `admin` mem
 
 - The console follows the [localization contract](repository-localization-contract.md#react-apps) with the [`delino-i18n`](packages-delino-i18n-foundation.md) runtime. The source catalog is `apps/sandcrew/i18n/messages/en.json`, the registry is `apps/sandcrew/i18n/locales.json`, and `src/i18n.ts` creates the provider. `src/index.tsx` loads the selected catalog before the first render and wraps the whole console, so the sign-in and callback pages are translated too.
 - The language menu is in the top bar: at the start of the account links on signed-in pages, and alone in the top bar of the signed-out sign-in page.
+- An enum value that the console does not know, such as a role, credential kind or stop reason that a newer server sends, shows the localized unknown label (`enum.unknown`) wherever the console shows an enum label. This includes the organization role in the organization list and the organization sidenav, the credential kind in the credential summary and the stop reason of a turn end. The console never shows a known label, such as a normal turn end, for an unknown value. Permission checks and input rules keep the raw enum value: an unknown caller role cannot open the organization settings.
 - Product, vendor and guest OS names, identifiers, commands, file names, user messages, agent output and server error text stay unchanged. Dates, numbers and lists use `Intl` with the selected language.
 
 ## Storage
