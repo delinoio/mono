@@ -458,11 +458,20 @@ func TestLedgerExpiry(t *testing.T) {
 	if len(msgs) != 2 {
 		t.Fatalf("expiry notices = %+v", msgs)
 	}
+	// The owner and the admin each get exactly one notice and the viewer gets
+	// none, whatever the send order.
+	var recipients []string
 	for _, m := range msgs {
-		if m.To == "" || strings.HasPrefix(m.To, "viewer-") {
-			t.Fatalf("expiry notice to %q", m.To)
-		}
+		recipients = append(recipients, m.To)
 		assertCreditExpiryMessage(t, m, "$6.00 of credit expires on May 10, 2027 12:00 UTC.")
+	}
+	slices.Sort(recipients)
+	wantRecipients := []string{
+		fmt.Sprintf("admin-%d@example.com", f.lastAccountSeq),
+		fmt.Sprintf("owner-%d@example.com", f.lastAccountSeq),
+	}
+	if !slices.Equal(recipients, wantRecipients) {
+		t.Fatalf("expiry notice recipients = %v, want %v", recipients, wantRecipients)
 	}
 
 	// At the expiry the rest leaves the balance as an EXPIRY entry.
