@@ -587,8 +587,11 @@ func TestRelayConnectBindsResponseBodyToConnection(t *testing.T) {
 // only after the 60-second idle time.
 func TestRelayGrantReleasedWhenDetachedExecEnds(t *testing.T) {
 	t.Parallel()
+	// The exec runs until the test creates the gate file, so no timing decides
+	// whether the grant is still held when the first assertion runs.
+	gate := filepath.Join(t.TempDir(), "release")
 	e := newRelayEnv(t, Timing{}, RelayLimits{})
-	req := e.execReq("/bin/sh", "-c", "sleep 1; echo done")
+	req := e.execReq("/bin/sh", "-c", `until [ -f "$1" ]; do sleep 0.05; done; echo done`, "sh", gate)
 	g := e.execGrant(req)
 	rc := e.conn()
 	e.openOK(rc, 1, g.GetGrantId())
@@ -596,12 +599,26 @@ func TestRelayGrantReleasedWhenDetachedExecEnds(t *testing.T) {
 	if f := rc.nextOn(1); f.GetKind() != ownsandv1.DataFrameKind_DATA_FRAME_KIND_REQUEST_ACCEPTED {
 		t.Fatalf("expected the accepted notice, got %v", f)
 	}
+	if f := rc.nextOn(1); f.GetExecEvent().GetStarted() == nil {
+		t.Fatalf("expected the exec start, got %v", f)
+	}
 	rc.send(datapath.MustNewFrame(1, e.sandbox, &ownsandv1.RelayStreamClose{}))
-	time.Sleep(200 * time.Millisecond)
+	waitFor(t, "the stream close to end the stream", func() bool {
+		r := e.dp.relay
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return r.conn != nil && r.conn.streams[1] == nil
+	})
 	if e.ch.released(g.GetGrantId()) {
 		t.Fatal("the grant was released while the exec still ran")
 	}
+	if err := os.WriteFile(gate, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	waitFor(t, "grant release after the exec ended", func() bool { return e.ch.released(g.GetGrantId()) })
+	if !e.d.ExecEnded(req.GetExecId()) {
+		t.Fatal("the grant was released before the exec ended")
+	}
 }
 
 // TestRelayEmptyStreamKeepsAttachGrantOfEndedExec checks that a stream that
