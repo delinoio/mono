@@ -553,6 +553,12 @@ func TestPrintTableAlignment(t *testing.T) {
 			want:    "NAME  ROLE\n👍🏽    owner\n漢字  owner\n✈️    owner\nabcd  owner\n",
 		},
 		{
+			name:    "keycaps",
+			headers: []string{"NAME", "ROLE"},
+			rows:    [][]string{{"1\ufe0f\u20e3", "owner"}, {"ab", "owner"}, {"#\ufe0f\u20e3", "owner"}, {"1", "owner"}},
+			want:    "NAME  ROLE\n1\ufe0f\u20e3    owner\nab    owner\n#\ufe0f\u20e3    owner\n1     owner\n",
+		},
+		{
 			name:    "ragged ASCII rows",
 			headers: []string{"ID", "NAME", "ROLE"},
 			rows:    [][]string{{"1", "one", "owner"}, {"22", "two"}, {"333", "three", "admin"}, {"solo"}, {"4444", "four", ""}},
@@ -601,6 +607,18 @@ func TestDisplayWidth(t *testing.T) {
 		{"lone regional indicator", "🇰", 2},
 		{"lone ZWJ", "a\u200db", 2},
 		{"emoji then text", "👍🏽ab", 4},
+		{"keycap digit", "1\ufe0f\u20e3", 2},
+		{"keycap zero", "0\ufe0f\u20e3", 2},
+		{"keycap number sign", "#\ufe0f\u20e3", 2},
+		{"keycap asterisk", "*\ufe0f\u20e3", 2},
+		{"keycap then text", "1\ufe0f\u20e3ab", 4},
+		{"two keycaps", "1\ufe0f\u20e32\ufe0f\u20e3", 4},
+		{"plain digit", "1", 1},
+		{"plain digits", "123", 3},
+		{"unqualified keycap", "1\u20e3", 1},
+		{"digit with selector stays narrow", "1\ufe0f", 1},
+		{"letter keycap lookalike stays narrow", "a\ufe0f\u20e3", 1},
+		{"keycap needs adjacent selector", "1a\ufe0f\u20e3", 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := displayWidth(tc.in); got != tc.want {

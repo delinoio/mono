@@ -257,8 +257,10 @@ func ts(t *timestamppb.Timestamp) string {
 // two-cell emoji model that current terminals use, without a grapheme library:
 // a base character with an emoji presentation selector (U+FE0F) or an emoji
 // modifier (U+1F3FB..U+1F3FF) is one two-cell cluster, characters that a zero
-// width joiner (U+200D) joins to an emoji extend that cluster at no cost, and
-// two regional indicators form one two-cell flag.
+// width joiner (U+200D) joins to an emoji extend that cluster at no cost, two
+// regional indicators form one two-cell flag, and a fully qualified keycap (a
+// digit, "#" or "*" followed by U+FE0F and U+20E3) is one two-cell cluster. An
+// unqualified keycap (without U+FE0F) keeps the width of its base character.
 func displayWidth(s string) int {
 	cells := 0
 	// clusterWidth is the width of the emoji cluster that the previous runes
@@ -266,10 +268,23 @@ func displayWidth(s string) int {
 	clusterWidth := 0
 	joined := false   // the previous rune was a ZWJ that followed an emoji
 	openFlag := false // the previous rune was an unpaired regional indicator
+	// keycap tracks a possible keycap sequence: the previous rune was a keycap
+	// base, or a keycap base followed by the presentation selector.
+	keycap := keycapNone
 	for _, r := range s {
-		wasJoined, wasOpenFlag := joined, openFlag
-		joined, openFlag = false, false
+		wasJoined, wasOpenFlag, wasKeycap := joined, openFlag, keycap
+		joined, openFlag, keycap = false, false, keycapNone
 		switch {
+		case r == emojiPresentationSelector && wasKeycap == keycapBase:
+			// Wait for U+20E3 before widening: a base and a lone selector
+			// stay one cell wide.
+			keycap = keycapSelected
+			continue
+		case r == keycapEnclosure && wasKeycap == keycapSelected:
+			// The base already counted one cell; the enclosing keycap makes
+			// the whole cluster two cells wide.
+			cells++
+			continue
 		case r == zeroWidthJoiner:
 			joined = clusterWidth > 0
 			continue
@@ -311,6 +326,9 @@ func displayWidth(s string) int {
 		} else {
 			clusterWidth = 0
 		}
+		if isKeycapBase(r) {
+			keycap = keycapBase
+		}
 	}
 	return cells
 }
@@ -318,7 +336,20 @@ func displayWidth(s string) int {
 const (
 	zeroWidthJoiner           = '\u200d'
 	emojiPresentationSelector = '\ufe0f'
+	keycapEnclosure           = '\u20e3'
 )
+
+// keycapState is the progress through a keycap sequence in displayWidth.
+type keycapState int
+
+const (
+	keycapNone     keycapState = iota // the previous rune is not part of a keycap
+	keycapBase                        // the previous rune is a keycap base
+	keycapSelected                    // the previous runes are a keycap base and U+FE0F
+)
+
+// isKeycapBase reports whether r can start a keycap sequence.
+func isKeycapBase(r rune) bool { return (r >= '0' && r <= '9') || r == '#' || r == '*' }
 
 func isEmojiModifier(r rune) bool { return r >= 0x1f3fb && r <= 0x1f3ff }
 
