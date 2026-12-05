@@ -109,3 +109,98 @@ func TestAdmissionQueueCoalescesByIDKeepingNewestObservation(t *testing.T) {
 		t.Fatal("a later observation after admission was not queued")
 	}
 }
+
+// TestAdmissionQueueAdmitsObservationOfferedDuringAdmission checks that a
+// newer observation offered while an older one of the same ID is being
+// admitted is admitted afterwards instead of being dropped.
+func TestAdmissionQueueAdmitsObservationOfferedDuringAdmission(t *testing.T) {
+	t.Parallel()
+	q := newAdmissionQueue(4)
+	if !q.offer(nil, PendingRequest{ID: "turn", CreatedAtMs: 1}) {
+		t.Fatal("offer of the first observation = false")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	started := make(chan struct{})
+	release := make(chan struct{})
+	seen := make(chan PendingRequest, 4)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		q.run(ctx, func(a pendingAdmission) bool {
+			seen <- a.request
+			if a.request.CreatedAtMs == 1 {
+				close(started)
+				<-release
+			}
+			return true
+		})
+	}()
+	<-started
+	// The older observation is mid-admission; the watcher is told that this
+	// newer one is accepted, so nothing offers it again.
+	if !q.offer(nil, PendingRequest{ID: "turn", CreatedAtMs: 2}) {
+		t.Fatal("offer of the newer observation = false")
+	}
+	close(release)
+	got := []PendingRequest{<-seen, <-seen}
+	cancel()
+	<-done
+	if got[0].CreatedAtMs != 1 || got[1] != (PendingRequest{ID: "turn", CreatedAtMs: 2}) {
+		t.Fatalf("admitted = %+v, want turn@1 then turn@2", got)
+	}
+	if len(q.active) != 0 || len(q.failed) != 0 {
+		t.Fatalf("active = %v, failed = %v, want both empty", q.active, q.failed)
+	}
+}
+
+// TestAdmissionQueueReportsNewerObservationWhenQueueFilled checks that a
+// newer observation offered during admission is reported as failed, so the
+// watcher offers it again, when other offers filled the queue meanwhile.
+func TestAdmissionQueueReportsNewerObservationWhenQueueFilled(t *testing.T) {
+	t.Parallel()
+	q := newAdmissionQueue(1)
+	if !q.offer(nil, PendingRequest{ID: "turn", CreatedAtMs: 1}) {
+		t.Fatal("offer of the first observation = false")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	started := make(chan struct{})
+	release := make(chan struct{})
+	seen := make(chan PendingRequest, 4)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		q.run(ctx, func(a pendingAdmission) bool {
+			seen <- a.request
+			if a.request.CreatedAtMs == 1 {
+				close(started)
+				<-release
+			}
+			return true
+		})
+	}()
+	<-started
+	newer := PendingRequest{ID: "turn", CreatedAtMs: 2}
+	if !q.offer(nil, newer) {
+		t.Fatal("offer of the newer observation = false")
+	}
+	// Fill the slot that the admission in progress freed.
+	if !q.offer(nil, PendingRequest{ID: "other", CreatedAtMs: 3}) {
+		t.Fatal("offer of another request = false")
+	}
+	close(release)
+	got := []PendingRequest{<-seen, <-seen}
+	cancel()
+	<-done
+	if got[0].CreatedAtMs != 1 || got[1].ID != "other" {
+		t.Fatalf("admitted = %+v, want turn@1 then other@3", got)
+	}
+	failed := q.takeFailed()
+	if _, has := failed[newer.key()]; !has || len(failed) != 1 {
+		t.Fatalf("failed = %v, want only %v", failed, newer.key())
+	}
+	if !q.offer(nil, newer) {
+		t.Fatal("the newer observation was not offered again")
+	}
+}

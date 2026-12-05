@@ -100,8 +100,33 @@ func (q *admissionQueue) run(ctx context.Context, admit func(pendingAdmission) b
 			} else {
 				q.failed[key] = struct{}{}
 			}
-			delete(q.active, a.request.ID)
+			q.finish(a)
 			q.mu.Unlock()
 		}
+	}
+}
+
+// finish releases the active entry of an admitted observation. The caller
+// holds q.mu. offer replaces the active entry of an ID with a newer
+// observation while its older one is being admitted and reports that offer as
+// accepted, so the watcher never offers it again. Deleting the entry would
+// drop that newer observation, so it is queued again instead.
+func (q *admissionQueue) finish(admitted pendingAdmission) {
+	id := admitted.request.ID
+	newer, exists := q.active[id]
+	if !exists || newer.request.CreatedAtMs <= admitted.request.CreatedAtMs {
+		delete(q.active, id)
+		return
+	}
+	// The receive that started this admission freed a slot, but offers made
+	// since then can have filled the queue again. Never block here: run is
+	// the only consumer.
+	select {
+	case q.pending <- newer:
+	default:
+		// Report the newer observation as failed so that the watcher drops
+		// it from its bypass set and offers it again on the next list.
+		q.failed[newer.request.key()] = struct{}{}
+		delete(q.active, id)
 	}
 }
