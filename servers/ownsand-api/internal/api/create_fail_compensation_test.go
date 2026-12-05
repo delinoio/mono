@@ -521,6 +521,79 @@ func TestImportFailureCompensationRetriesAndCloses(t *testing.T) {
 	}
 }
 
+// snapshotCreateFailsAfterCommandPending cancels a CreateSnapshot request only
+// after the handler registered its create command and entered the send on the
+// saturated agent channel. The shared snapshotCreateFailsAfterCommit cancels as
+// soon as a second RPC sees the committed CREATING row, which can be before the
+// handler read the reply to its COMMIT: a cancellation that wins that race
+// makes the commit outcome unknown and the handler settles the record through
+// recoverSnapshotCreateCommit instead of the send-failure path. The command
+// registry is empty before the call (the caller finished the sandbox setup), and
+// sendAgentCommand registers the command only after the handler saw a
+// successful commit and before it waits for queue room, so one pending command
+// proves that the cancellation can only fail the send.
+func snapshotCreateFailsAfterCommandPending(t *testing.T, env *testenv.Env, c *testenv.Clients, orgID, sandboxID string) string {
+	t.Helper()
+	testenv.Eventually(t, "no pending command before CreateSnapshot", func() bool { return env.App.Service.PendingCommands() == 0 })
+	var snapID string
+	failRPCAfterCommit(t, "CreateSnapshot",
+		func(ctx context.Context) error {
+			_, err := c.Snapshot.CreateSnapshot(ctx, connect.NewRequest(&ownsandv1.CreateSnapshotRequest{OrganizationId: orgID, SandboxId: sandboxID}))
+			return err
+		},
+		func() bool {
+			if env.App.Service.PendingCommands() != 1 {
+				return false
+			}
+			list, err := c.Snapshot.ListSnapshots(t.Context(), connect.NewRequest(&ownsandv1.ListSnapshotsRequest{OrganizationId: orgID}))
+			if err != nil || len(list.Msg.GetSnapshots()) != 1 || list.Msg.GetSnapshots()[0].GetState() != ownsandv1.SnapshotState_SNAPSHOT_STATE_CREATING {
+				return false
+			}
+			snapID = list.Msg.GetSnapshots()[0].GetSnapshotId()
+			return true
+		})
+	return snapID
+}
+
+// snapshotLogLine returns the first log line of the message that names the
+// snapshot, or "" when the log has none.
+func snapshotLogLine(env *testenv.Env, msg, snapshotID string) string {
+	for _, line := range strings.Split(env.Logs.String(), "\n") {
+		if strings.Contains(line, `"msg":"`+msg+`"`) && strings.Contains(line, `"snapshot_id":"`+snapshotID+`"`) {
+			return line
+		}
+	}
+	return ""
+}
+
+// requireSendFailureLogs checks that the compensation of the snapshot ran
+// through the send-failure path: the log line of the expected message carries
+// the send error and no commit error, and the commit recovery never logged for
+// the snapshot.
+func requireSendFailureLogs(t *testing.T, env *testenv.Env, msg, snapshotID string) {
+	t.Helper()
+	testenv.Eventually(t, msg+" of the snapshot", func() bool { return snapshotLogLine(env, msg, snapshotID) != "" })
+	line := snapshotLogLine(env, msg, snapshotID)
+	if !strings.Contains(line, `"send_error":`) || strings.Contains(line, `"commit_error":`) {
+		t.Fatalf("%s is not a send-failure record:\n%s", msg, line)
+	}
+	if got := snapshotLogLine(env, "snapshot_create_commit_failed", snapshotID); got != "" {
+		t.Fatalf("commit recovery ran for the snapshot:\n%s", got)
+	}
+}
+
+// requireNoCreateSnapshotCommand checks that the agent never received a
+// CreateSnapshot command for the snapshot: the send failed before the
+// command was queued.
+func requireNoCreateSnapshotCommand(t *testing.T, agent *testenv.FakeAgent, snapshotID string) {
+	t.Helper()
+	for _, cmd := range agent.Commands() {
+		if cmd.GetCreateSnapshot().GetSnapshotId() == snapshotID {
+			t.Fatalf("the agent received the create command of snapshot %s", snapshotID)
+		}
+	}
+}
+
 // TestCreateSnapshotSendFailCompensation checks the transition that fails an
 // unsent CreateSnapshot: a transient error is retried and leaves FAILED with
 // the channel open and the unavailable response; an unresolved transition
@@ -557,24 +630,16 @@ func TestCreateSnapshotSendFailCompensation(t *testing.T) {
 			fault.on(tc.code, tc.max)
 
 			saturate(t, env, agent)
-			snapID := snapshotCreateFailsAfterCommit(t, c, org.ID, sandboxID)
+			// The cancellation must hit the command send, not the commit
+			// reply, so that the send-failure path (and not the commit
+			// recovery) runs the compensation under test.
+			snapID := snapshotCreateFailsAfterCommandPending(t, env, c, org.ID, sandboxID)
 
 			if tc.resolve {
 				testenv.Eventually(t, "snapshot FAILED", func() bool {
 					return snapshotStateOf(t, c, org.ID, snapID) == ownsandv1.SnapshotState_SNAPSHOT_STATE_FAILED
 				})
-				// The test cancels the request as soon as the CREATING row is
-				// visible, which can be before the handler reads the reply to
-				// its COMMIT. A cancellation that wins that race makes the
-				// commit outcome unknown, and the handler settles the record
-				// through recoverSnapshotCreateCommit
-				// (snapshot_create_commit_failed) instead of the send failure
-				// path (snapshot_create_send_failed). Both run the same retried
-				// transition, so either log ends the compensation.
-				testenv.Eventually(t, "log of the snapshot create compensation", func() bool {
-					logs := env.Logs.String()
-					return strings.Contains(logs, `"msg":"snapshot_create_send_failed"`) || strings.Contains(logs, `"msg":"snapshot_create_commit_failed"`)
-				})
+				requireSendFailureLogs(t, env, "snapshot_create_send_failed", snapID)
 				logs := env.Logs.String()
 				for _, want := range []string{`"msg":"snapshot_create_fail_transition_retry"`, `"attempts":3`} {
 					if !strings.Contains(logs, want) {
@@ -582,9 +647,11 @@ func TestCreateSnapshotSendFailCompensation(t *testing.T) {
 					}
 				}
 				connStaysOpen(t, conn)
+				requireNoCreateSnapshotCommand(t, agent, snapID)
 				return
 			}
 			requireClaimNotReleased(t, env, conn, "snapshot_create_fail_transition_failed", tc.name == "budget ends")
+			requireSendFailureLogs(t, env, "snapshot_create_fail_transition_failed", snapID)
 			if got := snapshotStateOf(t, c, org.ID, snapID); got != ownsandv1.SnapshotState_SNAPSHOT_STATE_CREATING {
 				t.Fatalf("state while the compensation failed = %v", got)
 			}
@@ -594,6 +661,7 @@ func TestCreateSnapshotSendFailCompensation(t *testing.T) {
 			testenv.Eventually(t, "snapshot FAILED by the replacement report", func() bool {
 				return snapshotStateOf(t, c, org.ID, snapID) == ownsandv1.SnapshotState_SNAPSHOT_STATE_FAILED
 			})
+			requireNoCreateSnapshotCommand(t, agent, snapID)
 		})
 	}
 }
