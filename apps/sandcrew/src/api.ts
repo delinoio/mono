@@ -24,6 +24,7 @@ import {
   useQuery,
   type UseQueryResult,
 } from "@tanstack/react-query";
+import { TokenRefreshError } from "./auth.tsx";
 
 /** The largest page that the control plane returns. */
 export const MAX_PAGE_SIZE = 200;
@@ -47,7 +48,23 @@ export function createApiTransport(
         Code.PermissionDenied,
       );
     }
-    const token = await getAccessToken();
+    let token: string | undefined;
+    try {
+      token = await getAccessToken();
+    } catch (error) {
+      if (error instanceof TokenRefreshError) {
+        // The session may still be valid, so report a transient failure that
+        // the query retry policy retries and that keeps cached data.
+        throw new ConnectError(
+          "could not refresh the access token",
+          Code.Unavailable,
+          undefined,
+          undefined,
+          error,
+        );
+      }
+      throw error;
+    }
     if (token === undefined) {
       throw new ConnectError("not signed in", Code.Unauthenticated);
     }
