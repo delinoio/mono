@@ -29,7 +29,7 @@ import { Link, parseRoute, RouteId, routePath, useRouter } from "../router.tsx";
  */
 export function InvitationPage({ configured }: { configured: boolean }) {
   const auth = useAuth();
-  const { navigate } = useRouter();
+  const { navigate, beginVisit } = useRouter();
   const { t } = useI18n();
   const queryClient = useQueryClient();
   const [token, setToken] = useState<string | undefined>(() => {
@@ -83,6 +83,10 @@ export function InvitationPage({ configured }: { configured: boolean }) {
   }, []);
 
   async function acceptInvitation(invitationToken: string) {
+    // The route visit that sent the request. The same page can stay mounted
+    // while the user leaves and returns, so a later visit must not receive
+    // this result.
+    const isCurrentVisit = beginVisit();
     setPendingTokens((tokens) => [...tokens, invitationToken]);
     setAcceptError(undefined);
     const result = await mutateAsync({ invitationToken }).then(
@@ -106,6 +110,7 @@ export function InvitationPage({ configured }: { configured: boolean }) {
     const { pathname, hash } = window.location;
     const addressToken = tokenFromFragment(hash);
     if (
+      !isCurrentVisit() ||
       activeToken.current !== invitationToken ||
       parseRoute(pathname).id !== RouteId.BillingInvitation ||
       (addressToken !== undefined && addressToken !== invitationToken)

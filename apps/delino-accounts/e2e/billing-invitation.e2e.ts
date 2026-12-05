@@ -160,6 +160,11 @@ async function captureAcceptances(
   let listReads = 0;
   let markFirstStarted!: () => void;
   let releaseFirst!: () => void;
+  let markFirstDelivered!: () => void;
+  // Resolves once the browser received the first response.
+  const firstDelivered = new Promise<void>((resolve) => {
+    markFirstDelivered = resolve;
+  });
   const firstStarted = new Promise<void>((resolve) => {
     markFirstStarted = resolve;
   });
@@ -230,10 +235,14 @@ async function captureAcceptances(
       }
     }
     await route.fulfill({ contentType: "application/proto", headers, body });
+    if (method === "AcceptInvitation" && accepted.at(-1) === FIRST_TOKEN) {
+      markFirstDelivered();
+    }
   });
   return {
     accepted,
     firstStarted,
+    firstDelivered,
     releaseFirst,
     firstListStarted,
     releaseFirstList,
@@ -247,6 +256,28 @@ async function openInvitationLink(browser: Browser, token: string) {
     return null;
   }, token);
   await expect.poll(() => browser.evaluate(() => location.hash)).toBe("");
+}
+
+/**
+ * Waits until the console has handled the first acceptance response: the
+ * browser received it, and the rendering turns that follow have run. A result
+ * that the console wrongly applies navigates in the same turn.
+ */
+async function firstAcceptanceHandled(
+  browser: Browser,
+  fixture: { firstDelivered: Promise<void> },
+) {
+  await fixture.firstDelivered;
+  await browser.evaluate(
+    () =>
+      new Promise<null>((resolve) => {
+        setTimeout(() => {
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => resolve(null)),
+          );
+        }, 0);
+      }),
+  );
 }
 
 function storedToken(browser: Browser) {
@@ -590,10 +621,17 @@ describe("billing invitation acceptance", () => {
             return null;
           });
         if (eventFirst) await dispatchHashChange();
+        const historyLength = await browser.evaluate(() => history.length);
         fixture.releaseFirst();
+        // Prove that the console handled the first success before any
+        // assertion on the address: a late navigation cannot pass unseen.
+        await firstAcceptanceHandled(browser, fixture);
         await expect(accept).toBeEnabled();
         expect(await browser.evaluate(() => location.pathname)).toBe(
           INVITATION_PATH,
+        );
+        expect(await browser.evaluate(() => history.length)).toBe(
+          historyLength,
         );
         if (!eventFirst) {
           expect(await browser.evaluate(() => location.hash)).toBe(
@@ -602,6 +640,9 @@ describe("billing invitation acceptance", () => {
           await dispatchHashChange();
         }
         await expect.poll(() => browser.evaluate(() => location.hash)).toBe("");
+        expect(await browser.evaluate(() => location.pathname)).toBe(
+          INVITATION_PATH,
+        );
         await expect(accept).toBeEnabled();
         if (!eventFirst) await app.screenshot("replacement-invitation-ready");
         await accept.click();
@@ -614,6 +655,54 @@ describe("billing invitation acceptance", () => {
       }
     });
   }
+
+  test("keeps the invitation page when the success belongs to an earlier visit", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await seedFixtureSession(browser, app.baseUrl);
+    const fixture = await captureAcceptances(browser, { holdFirst: true });
+    const accept = screen.getByRole("button", "Accept invitation");
+    try {
+      await app.open(`${INVITATION_PATH}#token=${FIRST_TOKEN}`);
+      await accept.click();
+      await fixture.firstStarted;
+      await expect(accept).toBeDisabled();
+
+      // Leave and return in one task. The router handles `popstate` outside
+      // React's event system, so React batches both updates and the invitation
+      // page stays mounted for a later route visit.
+      await browser.evaluate((invitationPath) => {
+        history.pushState(null, "", "/billing");
+        window.dispatchEvent(new PopStateEvent("popstate"));
+        history.pushState(null, "", invitationPath);
+        window.dispatchEvent(new PopStateEvent("popstate"));
+        return null;
+      }, INVITATION_PATH);
+      await app.screenshot("invitation-after-leave-and-return");
+      const historyLength = await browser.evaluate(() => history.length);
+
+      fixture.releaseFirst();
+      await firstAcceptanceHandled(browser, fixture);
+      await expect(accept).toBeEnabled();
+      expect(await browser.evaluate(() => location.pathname)).toBe(
+        INVITATION_PATH,
+      );
+      expect(await browser.evaluate(() => location.hash)).toBe("");
+      expect(await browser.evaluate(() => history.length)).toBe(historyLength);
+      expect(fixture.accepted).toEqual([FIRST_TOKEN]);
+      await app.screenshot("earlier-visit-success-ignored");
+
+      // The membership change still reaches the account list.
+      await screen.getByRole("link", "Not now").click();
+      await expect(
+        screen.getByRole("link", ACCOUNT.name, { exact: false }),
+      ).toBeVisible();
+    } finally {
+      fixture.releaseFirst();
+    }
+  });
 
   for (const [description, hash] of [
     ["empty fragment", ""],
