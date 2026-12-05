@@ -200,8 +200,11 @@ func waitForQueueExpiryOutsidePool(t *testing.T, env *testenv.Env, requestID str
 
 func TestCursorCanceledRPCCleansUpCommittedClaim(t *testing.T) {
 	t.Parallel()
-	// The scenario deadline starts after the fixture world, which can wait on
-	// a database slot, so setup time does not consume it.
+	// The scenario deadline starts after the fixture world and the initial
+	// claim, which wait on a database slot and the dispatcher under their own
+	// bounds, so setup time does not consume it. The tracer gate follows the
+	// test context, so cleanup releases the held handler if the scenario
+	// fails.
 	tracer := &cancelRequestCommitTracer{reached: make(chan struct{}), testDone: t.Context().Done()}
 	w := newQueuedCursorWorld(t, func(o *app.Options) {
 		cfg := o.DB.Pool.Config()
@@ -213,11 +216,11 @@ func TestCursorCanceledRPCCleansUpCommittedClaim(t *testing.T) {
 		t.Cleanup(pool.Close)
 		o.DB = &db.DB{Pool: pool}
 	})
-	ctx, cancel := context.WithTimeout(t.Context(), lockWaitTimeout)
-	defer cancel()
 	const vendorID = "cancel-rpc-after-commit"
 	requestID := w.queueCursorClaim(t, vendorID)
 
+	ctx, cancel := context.WithTimeout(t.Context(), lockWaitTimeout)
+	defer cancel()
 	rpcCtx, cancelRPC := context.WithCancel(ctx)
 	defer cancelRPC()
 	result := make(chan error, 1)
