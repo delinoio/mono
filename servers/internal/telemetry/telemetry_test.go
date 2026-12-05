@@ -393,6 +393,30 @@ func TestOTLPLogEndpointWhitespace(t *testing.T) {
 			logsEnv:     padding + "http://%" + padding,
 			genericLogs: "/ingest/v1/logs",
 		},
+		{
+			name:        "out of range port override falls back to generic",
+			genericEnv:  "{generic}/ingest",
+			logsEnv:     "http://127.0.0.1:65536/v1/logs",
+			genericLogs: "/ingest/v1/logs",
+		},
+		{
+			name:        "padded out of range port override falls back to generic",
+			genericEnv:  "{generic}/ingest",
+			logsEnv:     padding + "http://127.0.0.1:65536/v1/logs" + padding,
+			genericLogs: "/ingest/v1/logs",
+		},
+		{
+			name:        "port zero override falls back to generic",
+			genericEnv:  "{generic}/ingest",
+			logsEnv:     "http://127.0.0.1:0/v1/logs",
+			genericLogs: "/ingest/v1/logs",
+		},
+		{
+			name:        "padded port zero override falls back to padded generic",
+			genericEnv:  padding + "{generic}/ingest/" + padding,
+			logsEnv:     padding + "https://127.0.0.1:0" + padding,
+			genericLogs: "/ingest/v1/logs",
+		},
 		{name: "empty endpoints"},
 		{name: "blank endpoints", genericEnv: padding, logsEnv: padding},
 	} {
@@ -924,4 +948,32 @@ func TestOTLPExportIgnoresInheritedSettings(t *testing.T) {
 		}
 	}
 	collector.assertTestCounter(t)
+}
+
+func TestParseLogEndpointPort(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		endpoint string
+		valid    bool
+	}{
+		{"http://collector:1/v1/logs", true},
+		{"http://collector:4318/v1/logs", true},
+		{"https://collector:65535", true},
+		{"http://collector:00080", true},
+		{"http://collector:/v1/logs", true},
+		{"http://collector/v1/logs", true},
+		{"http://[::1]:4318/v1/logs", true},
+		{"http://collector:0/v1/logs", false},
+		{"http://collector:00000", false},
+		{"http://collector:65536/v1/logs", false},
+		{"http://[::1]:65536/v1/logs", false},
+		{"http://collector:99999999999999999999", false},
+		{"http://collector:abc", false},
+		{"ftp://collector:4318", false},
+		{"http://:4318", false},
+	} {
+		if got := parseLogEndpoint(tc.endpoint) != nil; got != tc.valid {
+			t.Errorf("parseLogEndpoint(%q) valid = %v, want %v", tc.endpoint, got, tc.valid)
+		}
+	}
 }
