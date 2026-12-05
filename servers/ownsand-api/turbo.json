@@ -35,7 +35,8 @@
         "BILLING_WRITE_OWNER_UNLINKS",
         "METRICS_ADDR",
         "OTEL_*",
-        "SENTRY_*"
+        "SENTRY_*",
+        "PYROSCOPE_*"
       ]
     },
     "build": {

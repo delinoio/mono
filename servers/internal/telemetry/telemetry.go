@@ -6,8 +6,10 @@
 // OpenTelemetry environment variables configure an OTLP endpoint, it also
 // exports metrics and log records over OTLP/HTTP (for example to self-hosted
 // Grafana). When SENTRY_DSN is set, it also sends error-level log records to
-// GlitchTip through the Sentry SDK (errorreport.go). Without an OTLP endpoint
-// and a DSN, nothing leaves the process.
+// GlitchTip through the Sentry SDK (errorreport.go). When
+// PYROSCOPE_SERVER_ADDRESS is set, it also pushes continuous profiles to
+// Grafana Pyroscope (profiling.go). Without an OTLP endpoint, a DSN and a
+// Pyroscope address, nothing leaves the process.
 //
 // The rule that metrics, logs and traces use the OpenTelemetry SDK is in
 // docs/repository-defaults.md (Repository-Wide Rules).
@@ -28,6 +30,7 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go"
+	"github.com/grafana/pyroscope-go"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.opentelemetry.io/contrib/bridges/otelslog"
@@ -70,8 +73,8 @@ type Options struct {
 	Level slog.Leveler
 	// Stdout receives the JSON log records. Nil selects os.Stdout.
 	Stdout io.Writer
-	// LookupEnv reads the variables that turn on OTLP export and error
-	// reports. Nil selects os.LookupEnv.
+	// LookupEnv reads the variables that turn on OTLP export, error reports
+	// and continuous profiling. Nil selects os.LookupEnv.
 	LookupEnv func(string) (string, bool)
 }
 
@@ -87,11 +90,14 @@ type Telemetry struct {
 	LogsExport    bool
 	// ErrorReports tells whether error-level log records go to GlitchTip.
 	ErrorReports bool
+	// Profiling tells whether continuous profiles go to Grafana Pyroscope.
+	Profiling bool
 
 	registry       *prometheus.Registry
 	meterProvider  *sdkmetric.MeterProvider
 	loggerProvider *sdklog.LoggerProvider
 	reportClient   *sentry.Client
+	profiler       *pyroscope.Profiler
 	failureLogger  *slog.Logger
 }
 
@@ -109,6 +115,12 @@ func New(ctx context.Context, opts Options) (*Telemetry, error) {
 	level := opts.Level
 	if level == nil {
 		level = slog.LevelInfo
+	}
+	// Validate the profiling variables before anything starts, so that an
+	// invalid value needs no cleanup.
+	profiling, profilingOn, err := readProfilingConfig(lookup)
+	if err != nil {
+		return nil, err
 	}
 
 	// The SDK retains values with invalid escapes and reports the decode error
@@ -202,6 +214,28 @@ func New(ctx context.Context, opts Options) (*Telemetry, error) {
 		handler = slog.NewMultiHandler(handler, newErrorReportHandler(client, opts.ServiceName, level))
 	}
 	t.Logger = slog.New(handler)
+
+	if profilingOn {
+		// Use the resolved service.name, so that OTEL_SERVICE_NAME and
+		// OTEL_RESOURCE_ATTRIBUTES name the profiles like the other signals.
+		serviceName := opts.ServiceName
+		if v, ok := res.Set().Value(semconv.ServiceNameKey); ok {
+			serviceName = v.AsString()
+		}
+		profiler, err := startProfiler(profiling, serviceName, failureLogger)
+		if err != nil {
+			_ = t.meterProvider.Shutdown(ctx)
+			if t.loggerProvider != nil {
+				_ = t.loggerProvider.Shutdown(ctx)
+			}
+			if t.reportClient != nil {
+				t.reportClient.Close()
+			}
+			return nil, err
+		}
+		t.profiler = profiler
+		t.Profiling = true
+	}
 	return t, nil
 }
 
@@ -213,14 +247,15 @@ func (t *Telemetry) MetricsHandler(errorLog *log.Logger) http.Handler {
 	return mux
 }
 
-// Shutdown flushes and stops OTLP export and the error reports. It returns
-// when ctx is done at the latest. The metrics, the log export and the error
-// reports shut down in parallel under the same ctx: run one after the other,
+// Shutdown flushes and stops OTLP export, the error reports and continuous
+// profiling. It returns when ctx is done at the latest. The metrics, the log
+// export, the error reports and the profiles shut down in parallel under the
+// same ctx: run one after the other,
 // a collector that does not answer would use up the whole deadline and the
 // queued records of the others would never be sent. Shutdown reports failures
 // on stdout and returns the joined errors.
 func (t *Telemetry) Shutdown(ctx context.Context) error {
-	var metricsErr, logsErr, reportsErr error
+	var metricsErr, logsErr, reportsErr, profilesErr error
 	var wg sync.WaitGroup
 	wg.Go(func() { metricsErr = t.meterProvider.Shutdown(ctx) })
 	if t.loggerProvider != nil {
@@ -229,8 +264,11 @@ func (t *Telemetry) Shutdown(ctx context.Context) error {
 	if t.reportClient != nil {
 		wg.Go(func() { reportsErr = closeReportClient(ctx, t.reportClient) })
 	}
+	if t.profiler != nil {
+		wg.Go(func() { profilesErr = stopProfiler(ctx, t.profiler) })
+	}
 	wg.Wait()
-	err := errors.Join(metricsErr, logsErr, reportsErr)
+	err := errors.Join(metricsErr, logsErr, reportsErr, profilesErr)
 	logFailure(t.failureLogger, "telemetry_shutdown_failed", err)
 	return err
 }

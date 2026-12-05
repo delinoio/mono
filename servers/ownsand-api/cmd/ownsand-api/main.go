@@ -282,7 +282,7 @@ func serveBoundSockets(ctx context.Context, stop func(), cfg config.Config, tel 
 
 	logger.Info("server_started", slog.String("addr", listener.Addr().String()), slog.String("stun_addr", udp.LocalAddr().String()), slog.String("relay_origin", cfg.RelayOrigin), slog.String("log_level", string(cfg.LogLevel)),
 		slog.String("client_address_mode", string(cfg.ClientAddressMode)), slog.String("metrics_addr", metricsAddr), slog.Bool("usage_reporting", cfg.Accounts.Enabled),
-		slog.Bool("otlp_metrics_export", tel.MetricsExport), slog.Bool("otlp_logs_export", tel.LogsExport), slog.Bool("error_reports", tel.ErrorReports))
+		slog.Bool("otlp_metrics_export", tel.MetricsExport), slog.Bool("otlp_logs_export", tel.LogsExport), slog.Bool("error_reports", tel.ErrorReports), slog.Bool("continuous_profiling", tel.Profiling))
 	return runServers(ctx, stop, srv, listener, logger, shutdownTimeout, stopAndWait, stopBillingUnlinks, a, metricsSrv, metricsListener)
 }
 
