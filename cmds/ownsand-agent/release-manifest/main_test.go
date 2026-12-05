@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -382,7 +383,9 @@ func TestSignatureFileSizeLimit(t *testing.T) {
 			if !errors.Is(err, c.want) {
 				t.Errorf("%s, %s: error %v, want %v", c.name, command, err, c.want)
 			}
-			if c.want != nil && err != nil && (!strings.Contains(err.Error(), current+".sig") || !strings.Contains(err.Error(), "4096")) {
+			// The error quotes the path with %q, which doubles the backslashes of a
+			// Windows path, so look for the quoted form of the path.
+			if c.want != nil && err != nil && (!strings.Contains(err.Error(), strconv.Quote(current+".sig")) || !strings.Contains(err.Error(), "4096")) {
 				t.Errorf("%s, %s: error %q does not name the file and the limit", c.name, command, err)
 			}
 		}
