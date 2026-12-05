@@ -20,28 +20,48 @@ func TestCheckUndersizedDiskRejection(t *testing.T) {
 		State:     ownsandv1.SandboxState_SANDBOX_STATE_FAILED,
 		EndReason: ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED,
 	}
-	precondition := &sandboxes.CommandError{Code: ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, Message: "the sandbox disk needs at least 32 GiB, not the requested 1 GiB"}
+	const diskMessage = "the sandbox disk needs at least 32 GiB, not the requested 1 GiB"
+	precondition := &sandboxes.CommandError{Code: ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, Message: diskMessage}
+	// The manager reports FAILED_PRECONDITION for any unsupported-runtime
+	// failure, so a precondition without the disk-size reason must not pass.
+	unrelatedPrecondition := &sandboxes.CommandError{Code: ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, Message: "sandbox VM could not start"}
 	for _, tc := range []struct {
-		name  string
-		entry *ownsandv1.SandboxStateEntry
-		err   error
-		ok    bool
+		name      string
+		entry     *ownsandv1.SandboxStateEntry
+		err       error
+		requested int64
+		required  int64
+		ok        bool
 	}{
-		{name: "typed precondition with a failed record", entry: failed, err: precondition, ok: true},
-		{name: "wrapped precondition", entry: failed, err: errors.Join(errors.New("context"), precondition), ok: true},
-		{name: "unrelated create failure", entry: failed, err: &sandboxes.CommandError{Code: ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, Message: "sandbox VM could not start"}},
-		{name: "plain error with a failed record", entry: failed, err: errors.New("disk too small")},
-		{name: "no error", entry: failed},
-		{name: "running record", entry: &ownsandv1.SandboxStateEntry{State: ownsandv1.SandboxState_SANDBOX_STATE_RUNNING}, err: precondition},
+		{name: "typed precondition with a failed record and unknown minimum", entry: failed, err: precondition, requested: 1, ok: true},
+		{name: "typed precondition with the known minimum", entry: failed, err: precondition, requested: 1, required: 32, ok: true},
+		{name: "wrapped precondition", entry: failed, err: errors.Join(errors.New("context"), precondition), requested: 1, ok: true},
+		{name: "unrelated precondition with a failed record", entry: failed, err: unrelatedPrecondition, requested: 1},
+		{name: "unrelated precondition with a known minimum", entry: failed, err: unrelatedPrecondition, requested: 1, required: 32},
+		{name: "disk-size message for another requested size", entry: failed, err: precondition, requested: 2},
+		{name: "disk-size message for another minimum", entry: failed, err: precondition, requested: 1, required: 13},
+		{name: "disk-size message with extra text", entry: failed, err: &sandboxes.CommandError{
+			Code: ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, Message: diskMessage + " at C:\\vms",
+		}, requested: 1},
+		{name: "disk-size message without a minimum", entry: failed, err: &sandboxes.CommandError{
+			Code: ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, Message: "the sandbox disk needs at least  GiB, not the requested 1 GiB",
+		}, requested: 1},
+		{name: "disk-size message with another code", entry: failed, err: &sandboxes.CommandError{
+			Code: ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, Message: diskMessage,
+		}, requested: 1},
+		{name: "unrelated create failure", entry: failed, err: &sandboxes.CommandError{Code: ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, Message: "sandbox VM could not start"}, requested: 1},
+		{name: "plain error with a failed record", entry: failed, err: errors.New("disk too small"), requested: 1},
+		{name: "no error", entry: failed, requested: 1},
+		{name: "running record", entry: &ownsandv1.SandboxStateEntry{State: ownsandv1.SandboxState_SANDBOX_STATE_RUNNING}, err: precondition, requested: 1},
 		{name: "another end reason", entry: &ownsandv1.SandboxStateEntry{
 			State:     ownsandv1.SandboxState_SANDBOX_STATE_FAILED,
 			EndReason: ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED,
-		}, err: precondition},
-		{name: "no record", err: precondition},
+		}, err: precondition, requested: 1},
+		{name: "no record", err: precondition, requested: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if err := checkUndersizedDiskRejection(tc.entry, tc.err); (err == nil) != tc.ok {
+			if err := checkUndersizedDiskRejection(tc.entry, tc.err, tc.requested, tc.required); (err == nil) != tc.ok {
 				t.Fatalf("checkUndersizedDiskRejection() = %v, want success %v", err, tc.ok)
 			}
 		})
