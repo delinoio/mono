@@ -15,8 +15,8 @@ import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import yaml from "js-yaml";
 import {
-  DEFINITION_PREFIX,
   LINK_WHITESPACE,
+  definitionPrefixAt,
   readReferenceDefinition,
   scanInlineLinkDestination,
   scanMarkdown,
@@ -138,24 +138,31 @@ function referenceLabel(label) {
     .toUpperCase();
 }
 
-// A definition cannot interrupt a paragraph: a reference-like line in
-// `continuations` (the offsets of paragraph continuation lines) is prose,
-// unless the previous definition ends on the line before it. The result keeps
-// original offsets. `start` is the line start of the definition, including its
-// container markers, and `label` is normalized across the label's lines.
-function scanReferenceDefinitions(text, continuations, comments) {
+// `definitionStarts` holds the offsets of the lines that the block scan found
+// at a definition position: paragraph lines that open a label with at most
+// three spaces after their container markers and list item indentation. A
+// line in a fenced or indented code block, or under a list item's content
+// indentation by four or more columns, is no candidate. A definition cannot
+// interrupt a paragraph: a reference-like line in `continuations` (the
+// offsets of paragraph continuation lines) is prose, unless the previous
+// definition ends on the line before it. The result keeps original offsets.
+// `start` is the line start of the definition, including its container
+// markers, and `label` is normalized across the label's lines.
+function scanReferenceDefinitions(
+  text,
+  continuations,
+  comments,
+  definitionStarts,
+) {
   const definitions = [];
   let covered = 0;
-  for (const prefix of text.matchAll(DEFINITION_PREFIX)) {
-    if (prefix.index < covered) continue;
+  for (const offset of definitionStarts) {
+    if (offset < covered) continue;
     // A comment holds no definitions.
-    if (
-      comments.some(
-        ({ start, end }) => start <= prefix.index && prefix.index < end,
-      )
-    )
+    if (comments.some(({ start, end }) => start <= offset && offset < end))
       continue;
-    const definition = readReferenceDefinition(text, prefix);
+    const prefix = definitionPrefixAt(text, offset);
+    const definition = prefix && readReferenceDefinition(text, prefix);
     if (!definition) continue;
     if (
       continuations.has(prefix.index) &&
@@ -198,8 +205,16 @@ const ANGLE_AUTOLINK = new RegExp(
 // block) is one segment per gap, so it never pairs with the blocks around it.
 // An HTML comment is not Markdown: its text holds no links, definitions or
 // autolinks, whatever it looks like.
-function markdownLinkNodes(text, { continuations, blocks, comments }) {
-  const definitions = scanReferenceDefinitions(text, continuations, comments);
+function markdownLinkNodes(
+  text,
+  { continuations, blocks, comments, definitionStarts },
+) {
+  const definitions = scanReferenceDefinitions(
+    text,
+    continuations,
+    comments,
+    definitionStarts,
+  );
   const nodes = definitions.map(({ destinationStart, destinationEnd }) => ({
     type: "definition",
     start: destinationStart,

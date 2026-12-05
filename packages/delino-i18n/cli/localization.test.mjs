@@ -4221,6 +4221,79 @@ test("code and paragraph continuations in containers stay prose", () => {
   );
 });
 
+test("definitions at any list item continuation depth localize and stay protected", () => {
+  // Content after a wide marker, an ordered marker of two or more digits, a
+  // marker with extra spaces and nested items sits four or more columns in.
+  // CommonMark strips the item's content offset, so each is a definition.
+  for (const [name, source] of [
+    ["two-digit ordered marker", "10. [read][a]\n\n    [a]: /guide\n"],
+    ["wide ordered marker", "1.  [read][a]\n\n    [a]: /guide\n"],
+    ["wide bullet marker", "-   [read][a]\n\n    [a]: /guide\n"],
+    ["nested bullets", "- one\n  - two\n\n    [a]: /guide\n\n[a]\n"],
+    ["nested ordered items", "1. one\n   1. two\n\n      [a]: /guide\n\n[a]\n"],
+    ["definition on the marker line", "10. [a]: /guide\n\n[a]\n"],
+    [
+      "second definition of the same item",
+      "10. [a]: /guide\n    [b]: /guide\n\n[a] [b]\n",
+    ],
+    ["list item in a block quote", "> 10. one\n>\n>     [a]: /guide\n\n[a]\n"],
+  ]) {
+    const localized = localizeLinks(source, "ko", "en");
+    assert.equal(
+      localized,
+      source.replaceAll("/guide", "/ko/guide"),
+      `${name} localizes`,
+    );
+    assert.throws(
+      () =>
+        validateTranslation(
+          source,
+          source.replaceAll("/guide", "/another"),
+          true,
+        ),
+      /Translation changed protected links\./u,
+      `${name} protects the destination`,
+    );
+    validateTranslation(source, source, true);
+  }
+  // A resolved reference use cannot be removed from the translation.
+  const used = "10. [read][a]\n\n    [a]: /guide\n";
+  assert.throws(
+    () => validateTranslation(used, "10. read\n\n    [a]: /guide\n", true),
+    /Translation changed protected links\./u,
+  );
+  validateTranslation(used, "10. [lire][a]\n\n    [a]: /guide\n", true);
+
+  // Indented code is no definition: 5 or more columns after a marker, 4 or
+  // more at the top level, and one more column than a list item's content.
+  for (const [name, code] of [
+    ["marker line", "-     [a]: /guide\n\n[a]\n"],
+    ["ordered marker line", "1.     [a]: /guide\n\n[a]\n"],
+    ["top level", "Text.\n\n    [a]: /guide\n\n[a]\n"],
+    ["bullet item continuation", "- one\n\n      [a]: /guide\n\n[a]\n"],
+    [
+      "two-digit ordered item continuation",
+      "10. one\n\n        [a]: /guide\n\n[a]\n",
+    ],
+    [
+      "nested item continuation",
+      "- one\n  - two\n\n        [a]: /guide\n\n[a]\n",
+    ],
+  ]) {
+    assert.equal(localizeLinks(code, "ko", "en"), code, name);
+    assert.throws(
+      () => validateTranslation(code, code.replace("/guide", "/another"), true),
+      /Translation changed protected code/u,
+      name,
+    );
+  }
+
+  // A continuation of a paragraph in a deep item stays prose.
+  const prose = "10. Item route.\n    [a]: /guide\n\n[a]\n";
+  assert.equal(localizeLinks(prose, "ko", "en"), prose);
+  validateTranslation(prose, prose.replace("/guide", "/another"), true);
+});
+
 test("a thematic break after a reference definition is not a Setext underline", () => {
   const withBreak = "[a]: /x\n---\n\nprose\n";
   const withBlank = "[a]: /x\n\n---\n\nother prose\n";
