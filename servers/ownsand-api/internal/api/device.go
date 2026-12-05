@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -663,7 +664,11 @@ func (s *Service) removeDeviceTx(ctx context.Context, tx pgx.Tx, orgID, deviceID
 		return nil, err
 	}
 	for _, id := range snaps {
-		if err := s.deleteSnapshotRecordTx(ctx, tx, orgID, id); err != nil {
+		// The copy rows of the removed device are already deleted, so a
+		// detached snapshot whose last copy was on it lists no holder: the
+		// device is passed as an extra recipient so that it still gets the
+		// snapshot-deleted event.
+		if err := s.deleteSnapshotRecordTx(ctx, tx, orgID, id, deviceID); err != nil {
 			return nil, err
 		}
 	}
@@ -709,7 +714,13 @@ func (s *Service) stampTombstoneTx(ctx context.Context, tx pgx.Tx, orgID, device
 // computed after the last URL that can exist for the prefix was signed and
 // is never earlier than its expiry. The export state comes from the
 // deleted row (RETURNING), which is current even when the DELETE waited.
-func (s *Service) deleteSnapshotRecordTx(ctx context.Context, tx pgx.Tx, orgID, snapshotID string) error {
+//
+// extraRecipients lists device IDs that get the snapshot-deleted event in
+// addition to the holders that the database lists (the device of the
+// snapshot row and the devices of its copy rows). A caller passes a device
+// whose copy row it already deleted, as device removal does for the last
+// holder of a detached snapshot. Devices that appear twice get one event.
+func (s *Service) deleteSnapshotRecordTx(ctx context.Context, tx pgx.Tx, orgID, snapshotID string, extraRecipients ...string) error {
 	// Lock the row before the holders are listed: an import result registers
 	// its copy under FOR SHARE on this row (registerImportedCopy), so a copy
 	// row that commits before the lock is listed below, and a result that
@@ -735,6 +746,11 @@ func (s *Service) deleteSnapshotRecordTx(ctx context.Context, tx pgx.Tx, orgID, 
 	devices, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
 		return err
+	}
+	for _, d := range extraRecipients {
+		if !slices.Contains(devices, d) {
+			devices = append(devices, d)
+		}
 	}
 	var export int16
 	err = tx.QueryRow(ctx, "DELETE FROM snapshots WHERE organization_id = $1 AND snapshot_id = $2 RETURNING export_state", orgID, snapshotID).Scan(&export)
