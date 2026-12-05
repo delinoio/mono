@@ -570,16 +570,18 @@ func TestFlushLostCommitResponseCountsOnce(t *testing.T) {
 	}
 }
 
-// TestFlushRolledBackBatchAppliesOnce: the first attempt writes the counters
-// and fails before the commit, so nothing and no receipt stays; the retry
-// applies the whole batch once, together with the counts of the meantime.
+// TestFlushRolledBackBatchAppliesOnce: the first attempt fails in the counter
+// statement, so nothing and no receipt stays; the retry applies the whole
+// batch once, together with the counts of the meantime. The failing statement
+// never writes its rows: TestFlushCommitFailureRollsBackBatchAppliesOnce
+// covers the failure after both writes succeeded.
 func TestFlushRolledBackBatchAppliesOnce(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, t0.Add(time.Minute))
 	m := f.metering(nil)
 	ctx := context.Background()
-	// A trigger fails the counter write after its rows were written, so the
-	// transaction rolls back, receipt included.
+	// A row trigger fails the counter statement, so the transaction rolls
+	// back, receipt included.
 	for _, stmt := range []string{
 		`CREATE FUNCTION fail_usage_write() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected failure'; END $$`,
 		`CREATE TRIGGER fail_usage_write BEFORE INSERT OR UPDATE ON usage_counters FOR EACH ROW EXECUTE FUNCTION fail_usage_write()`,
@@ -609,6 +611,72 @@ func TestFlushRolledBackBatchAppliesOnce(t *testing.T) {
 	}
 	if a, b := f.counter(t, org1, classA, t0), f.counter(t, org1, classB, t0); a != 7 || b != 5 {
 		t.Fatalf("counters after the retry = %d %d, want 7 5", a, b)
+	}
+	if m.Pending() != 0 {
+		t.Fatalf("pending = %d", m.Pending())
+	}
+}
+
+// TestFlushCommitFailureRollsBackBatchAppliesOnce: the receipt statement and
+// the counter statement both succeed and the transaction fails when it
+// commits, so the rollback undoes both writes; the retry applies the whole
+// batch once, together with the counts of the meantime.
+func TestFlushCommitFailureRollsBackBatchAppliesOnce(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, t0.Add(time.Minute))
+	m := f.metering(nil)
+	ctx := context.Background()
+	// A deferred constraint trigger runs at the commit, after every statement
+	// of the transaction succeeded. It reports the rows that this transaction
+	// sees at that point, which shows that both writes ran before the failure.
+	for _, stmt := range []string{
+		`CREATE FUNCTION fail_usage_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+		DECLARE receipts bigint; counters bigint;
+		BEGIN
+			SELECT count(*) INTO receipts FROM usage_flush_receipts;
+			SELECT count(*) INTO counters FROM usage_counters;
+			RAISE EXCEPTION 'injected commit failure: receipts=% counters=%', receipts, counters;
+		END $$`,
+		`CREATE CONSTRAINT TRIGGER fail_usage_commit AFTER INSERT OR UPDATE ON usage_counters DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fail_usage_commit()`,
+	} {
+		if _, err := f.db.Pool.Exec(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.Add(org1, classA, t0.Add(time.Minute), 3)
+	m.Add(org1, classB, t0.Add(time.Minute), 5)
+	err := m.Flush(ctx)
+	if err == nil {
+		t.Fatal("flush with a failing commit succeeded")
+	}
+	// One receipt and two counter rows were visible inside the transaction
+	// when the commit failed: both statements had succeeded before it.
+	if !strings.Contains(err.Error(), "injected commit failure: receipts=1 counters=2") {
+		t.Fatalf("flush error = %v, want the injected commit failure after the receipt and both counter rows were written", err)
+	}
+	if got := f.counter(t, org1, classA, t0) + f.counter(t, org1, classB, t0); got != 0 {
+		t.Fatalf("counters after the failed commit = %d, want 0", got)
+	}
+	var receipts int
+	if err := f.db.Pool.QueryRow(ctx, "SELECT count(*) FROM usage_flush_receipts").Scan(&receipts); err != nil || receipts != 0 {
+		t.Fatalf("receipts after the failed commit = %d, %v", receipts, err)
+	}
+	if m.Pending() != 2 {
+		t.Fatalf("pending = %d, want the 2 counters of the rolled back batch", m.Pending())
+	}
+	m.Add(org1, classA, t0.Add(2*time.Minute), 4) // recorded while the batch is pending
+	if _, err := f.db.Pool.Exec(ctx, "DROP TRIGGER fail_usage_commit ON usage_counters"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if a, b := f.counter(t, org1, classA, t0), f.counter(t, org1, classB, t0); a != 7 || b != 5 {
+		t.Fatalf("counters after the retry = %d %d, want 7 5", a, b)
+	}
+	// The retried batch and the batch of the meantime each left one receipt.
+	if err := f.db.Pool.QueryRow(ctx, "SELECT count(*) FROM usage_flush_receipts").Scan(&receipts); err != nil || receipts != 2 {
+		t.Fatalf("receipts after the retry = %d, %v, want 2", receipts, err)
 	}
 	if m.Pending() != 0 {
 		t.Fatalf("pending = %d", m.Pending())
