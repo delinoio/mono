@@ -237,6 +237,10 @@ type Manager struct {
 	// record of a snapshot-induced pause was saved and before the manager
 	// rechecks the deadlines and publishes it.
 	afterSnapshotPauseSave func()
+	// afterPauseResumeSave is a test hook called with m.mu held after the
+	// record of a pause or resume was saved and before the manager rechecks
+	// the deadlines and publishes it. It must not call the Manager.
+	afterPauseResumeSave func()
 	// Snapshot tests can pause admission or publication, fail removal, or
 	// observe import lock contention.
 	hookMu                sync.Mutex
@@ -514,6 +518,20 @@ var errSandboxGone = errors.New("sandboxes: sandbox is gone or no longer live")
 // errSandboxGone. A caller can use the guard to verify that the sandbox is
 // still the one in m.sandboxes, so it cannot recreate a dropped record.
 func (m *Manager) updateIf(sb *sandbox, guard func() bool, change func(*Record)) (*ownsandv1.SandboxStateEntry, error) {
+	return m.updateIfRecheck(sb, guard, false, change)
+}
+
+// updateIfRechecked is updateIf for a change that must not publish after the
+// guard stopped holding while the record was saved. The guard depends on the
+// clock, which moves while the store writes under m.mu. When the guard no
+// longer accepts after a successful save, updateIfRechecked sends no update
+// and returns errSandboxGone. The saved record stays unpublished, so that the
+// end that took precedence supersedes it with a newer revision.
+func (m *Manager) updateIfRechecked(sb *sandbox, guard func() bool, change func(*Record)) (*ownsandv1.SandboxStateEntry, error) {
+	return m.updateIfRecheck(sb, guard, true, change)
+}
+
+func (m *Manager) updateIfRecheck(sb *sandbox, guard func() bool, recheck bool, change func(*Record)) (*ownsandv1.SandboxStateEntry, error) {
 	m.mu.Lock()
 	if !guard() {
 		m.mu.Unlock()
@@ -522,6 +540,18 @@ func (m *Manager) updateIf(sb *sandbox, guard func() bool, change func(*Record))
 	before := sb.rec.State
 	err := m.commitLocked(&sb.rec, change)
 	if err == nil {
+		if recheck {
+			if m.afterPauseResumeSave != nil {
+				m.afterPauseResumeSave()
+			}
+			if !guard() {
+				// Keep pauseResumeSavePending as the change set it: the
+				// saved record is not published, and the Tick that ends the
+				// sandbox does not save it again.
+				m.mu.Unlock()
+				return nil, errSandboxGone
+			}
+		}
 		sb.pauseResumeSavePending = false
 	}
 	entry := sb.rec.Entry(m.epoch)
@@ -1553,7 +1583,7 @@ func (m *Manager) pauseResume(ctx context.Context, id string, pause bool) (*owns
 		}
 		cancel()
 	}
-	updated, err := m.updateIf(sb, func() bool {
+	updated, err := m.updateIfRechecked(sb, func() bool {
 		return m.canPublishPauseResumeLocked(sb, m.now())
 	}, func(r *Record) {
 		r.State = to
