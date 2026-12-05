@@ -3134,6 +3134,23 @@ describe("Tabs", () => {
     );
   });
 
+  // The selection marker is the 2px border, so the focus ring must start
+  // 1px past it (-5px = -(2px border + 1px gap + 2px ring)) instead of
+  // covering it. The ring does not touch the border, so the sizes stay.
+  test("keeps the selected tab marker visible beside the focus ring", () => {
+    const focus = block(".dui-tabs-tab:focus-visible");
+    expect(focus).toContain("outline: 2px solid var(--dui-color-focus-ring)");
+    expect(focus).toContain("outline-offset: -5px");
+    expect(block(".dui-tabs-tab")).toContain("border-bottom: 2px solid");
+    expect(block('.dui-tabs-tab[data-orientation="vertical"]')).toContain(
+      "border-inline-end: 2px solid transparent",
+    );
+    // The vertical rule only rounds the corners, so it keeps the offset.
+    expect(
+      block('.dui-tabs-tab[data-orientation="vertical"]:focus-visible'),
+    ).not.toContain("outline-offset");
+  });
+
   test("lays vertical tabs out as a column beside the panel", () => {
     expect(block('.dui-tabs[data-orientation="vertical"]')).toContain(
       "display: flex",
