@@ -1561,11 +1561,20 @@ describe("brand colors", () => {
       return true;
     }, dark);
 
+  const heroButtonSelector = ".rp-home-hero__action.rp-button--brand";
+  const wordmarkSelector = ".rp-home-hero__title-brand";
+
   const openBrandHome = async ({
     app,
     browser,
   }: Pick<WebFixtures, "app" | "browser">) => {
     await app.open("/");
+    // Open returns before the home page finishes rendering. Wait for the hero
+    // controls that every brand-color test reads or restyles. Otherwise a
+    // slow page leaves the hero button missing when the test reads it, or
+    // replaces an injected style.
+    await expect(browser.locator(heroButtonSelector)).toBeVisible();
+    await expect(browser.locator(wordmarkSelector)).toBeVisible();
     await browser.evaluate(installColorKit());
   };
 
@@ -1615,9 +1624,6 @@ describe("brand colors", () => {
         ratioOverBgSoft: ratioOverSurface("--rp-c-bg-soft"),
       };
     };
-
-  const heroButtonSelector = ".rp-home-hero__action.rp-button--brand";
-  const wordmarkSelector = ".rp-home-hero__title-brand";
 
   const readHeroButtonContrast = async (fixtures: WebFixtures) => {
     const { stops, label, buttonLabelLowest, ...state } =
