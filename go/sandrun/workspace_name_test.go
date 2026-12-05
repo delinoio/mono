@@ -87,8 +87,9 @@ func TestSyncAndDownloadWorkspaceNameLimit(t *testing.T) {
 			dir := newRepo(t, map[string]string{"a.txt": "a"}, nil, "")
 
 			sync, syncErr := c.Sync(t.Context(), SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: dir})
+			localPath := filepath.Join(t.TempDir(), "out.txt")
 			_, downloadErr := c.Download(t.Context(), DownloadParams{
-				OrganizationID: org, DevSessionID: ds.GetDevSessionId(), GuestPath: "out.txt", LocalPath: filepath.Join(t.TempDir(), "out.txt"),
+				OrganizationID: org, DevSessionID: ds.GetDevSessionId(), GuestPath: "out.txt", LocalPath: localPath,
 			})
 			if tc.ok {
 				if syncErr != nil || sync.Uploaded != 1 {
@@ -96,6 +97,9 @@ func TestSyncAndDownloadWorkspaceNameLimit(t *testing.T) {
 				}
 				if downloadErr != nil {
 					t.Fatalf("download = %v", downloadErr)
+				}
+				if got, err := os.ReadFile(localPath); err != nil || string(got) != "out" {
+					t.Fatalf("the downloaded file = %q, %v; want %q", got, err, "out")
 				}
 				if _, err := os.Stat(ws + manifestSuffix); err != nil {
 					t.Fatalf("the manifest was not written: %v", err)
