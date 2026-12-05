@@ -334,3 +334,116 @@ func TestCappedLogOpenWriteBeyondLimitReportsCap(t *testing.T) {
 		t.Fatalf("file = %q, want the first 64 bytes", got)
 	}
 }
+
+// capRecords returns the cap events of the records.
+func capRecords(records []map[string]any) []map[string]any {
+	var out []map[string]any
+	for _, r := range records {
+		if msg, _ := r["msg"].(string); strings.HasSuffix(msg, "reached the cap; discarding further output") {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// A restore writer that reaches the cap and the cold-boot fallback writer on
+// the same file log the cap event once, and the kept prefix does not change.
+func TestCappedLogCapEventIsLoggedOncePerFileAcrossOpenings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "firecracker.log")
+	rec := &logRecords{}
+	logger := newTestLogger(rec)
+
+	restore, err := OpenCappedLog(path, 64, logger, "sbx", ConsoleLogKindFirecracker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restore.Write(bytes.Repeat([]byte("r"), 100))
+	restore.Close()
+
+	fallback, err := OpenCappedLog(path, 64, logger, "sbx", ConsoleLogKindFirecracker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := fallback.Write(bytes.Repeat([]byte("f"), 100)); n != 100 || err != nil {
+		t.Fatalf("fallback write = %d, %v", n, err)
+	}
+	fallback.Close()
+
+	if caps := capRecords(rec.records(t)); len(caps) != 1 {
+		t.Fatalf("got %d cap events, want 1: %v", len(caps), caps)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := strings.Repeat("r", 64); string(got) != want {
+		t.Fatalf("file = %q, want the prefix of the first writer", got)
+	}
+}
+
+// A first launch that fills the file exactly to the cap drops nothing and logs
+// no event; the first overflow on the second launch logs the event once.
+func TestCappedLogFirstOverflowOnSecondOpeningWarnsOnce(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "console.log")
+	rec := &logRecords{}
+	logger := newTestLogger(rec)
+
+	first, err := OpenCappedLog(path, 64, logger, "sbx", ConsoleLogKindConsole)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.Write(bytes.Repeat([]byte("1"), 64))
+	first.Close()
+	if caps := capRecords(rec.records(t)); len(caps) != 0 {
+		t.Fatalf("got %d cap events after an exact fill, want 0", len(caps))
+	}
+
+	second, err := OpenCappedLog(path, 64, logger, "sbx", ConsoleLogKindConsole)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second.Write([]byte("overflow"))
+	second.Write([]byte("overflow"))
+	second.Close()
+	if caps := capRecords(rec.records(t)); len(caps) != 1 {
+		t.Fatalf("got %d cap events, want 1: %v", len(caps), caps)
+	}
+
+	third, err := OpenCappedLog(path, 64, logger, "sbx", ConsoleLogKindConsole)
+	if err != nil {
+		t.Fatal(err)
+	}
+	third.Write([]byte("overflow"))
+	third.Close()
+	if caps := capRecords(rec.records(t)); len(caps) != 1 {
+		t.Fatalf("got %d cap events after a third opening, want 1", len(caps))
+	}
+}
+
+// A file that is recreated below the cap is a new file: its cap event is not
+// hidden by the entry of the file that was at the path before.
+func TestCappedLogRecreatedFileWarnsAgain(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "console.log")
+	rec := &logRecords{}
+	logger := newTestLogger(rec)
+
+	old, err := OpenCappedLog(path, 64, logger, "sbx", ConsoleLogKindConsole)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old.Write(bytes.Repeat([]byte("a"), 100))
+	old.Close()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+
+	fresh, err := OpenCappedLog(path, 64, logger, "sbx", ConsoleLogKindConsole)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh.Write(bytes.Repeat([]byte("b"), 100))
+	fresh.Close()
+	if caps := capRecords(rec.records(t)); len(caps) != 2 {
+		t.Fatalf("got %d cap events for two files, want 2", len(caps))
+	}
+}
