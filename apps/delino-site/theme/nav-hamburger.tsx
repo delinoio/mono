@@ -19,6 +19,24 @@ import "@rspress/core/dist/theme/components/NavHamburger/index.css";
 import "@rspress/core/dist/theme/components/HoverGroup/index.css";
 import "./compact-nav.css";
 
+// The patched `NavScreenLangs` handles Escape only for focus inside its own
+// disclosure. When focus is on another control of the compact menu, the panel
+// handler would close the whole menu first, so it collapses an expanded
+// Languages disclosure through its own toggle instead. The selector matches
+// the trigger class from the Rspress patch. Remove this helper when the
+// disclosure handles Escape for the whole panel upstream.
+const EXPANDED_LANGUAGES_TRIGGER = '.rp-nav-screen-langs[aria-expanded="true"]';
+
+function collapseExpandedLanguages(panel: Element): boolean {
+  const languages = panel.querySelector<HTMLButtonElement>(
+    EXPANDED_LANGUAGES_TRIGGER,
+  );
+  if (!languages) return false;
+  languages.click();
+  languages.focus();
+  return true;
+}
+
 // Keep these bounds equal to the medium range in `compact-nav.css`.
 const MEDIUM_NAV_QUERY = "(768px < width <= 1280px)";
 
@@ -46,6 +64,7 @@ export function NavHamburger(props: ComponentProps<typeof BaseNavHamburger>) {
         onKeyDown={(event) => {
           if (event.key === "Escape" && isScreenOpen) {
             event.preventDefault();
+            if (collapseExpandedLanguages(event.currentTarget)) return;
             closeScreen();
             trigger.current?.focus();
           }
@@ -155,6 +174,7 @@ function MediumNav({ label }: { label: string }) {
       onKeyDown={(event) => {
         if (event.key === "Escape" && open) {
           event.preventDefault();
+          if (collapseExpandedLanguages(event.currentTarget)) return;
           setOpen(false);
           trigger.current?.focus();
         }

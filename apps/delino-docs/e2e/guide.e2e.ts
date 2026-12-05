@@ -628,6 +628,69 @@ describe("languages", () => {
     }
   }
 
+  // Focus can sit on a control other than the Languages disclosure while it is
+  // expanded. The first Escape must still collapse the disclosure first.
+  for (const width of [768, 769]) {
+    test(`collapses expanded languages before closing compact navigation at ${width}px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width, height: 800 });
+      await app.open("/ko/");
+      await browser.mouse.move(10, 200);
+
+      const navigation = screen.getByRole("button", "탐색 메뉴", {
+        exact: true,
+      });
+      const panel =
+        width === 768 ? ".rp-nav-screen--open" : ".docs-nav-popover";
+      const languages = browser.locator(`${panel} button.rp-nav-screen-langs`);
+      const appearance = browser.locator(
+        `${panel} button.rp-switch-appearance`,
+      );
+      const english = screen.getByRole("link", "English", { exact: true });
+
+      async function tabTo(selector: string, target: Locator) {
+        await expect(target).toBeVisible();
+        for (let step = 0; step < 12; step++) {
+          await browser.keyboard.press("Tab");
+          if (
+            await browser.evaluate(
+              (target) => document.activeElement?.matches(target) ?? false,
+              selector,
+            )
+          )
+            return;
+        }
+        throw new Error(`Tab did not reach ${selector}`);
+      }
+
+      await tabTo(".rp-nav-hamburger", navigation);
+      await browser.keyboard.press("Enter");
+      await expect(navigation).toHaveAttribute("aria-expanded", "true");
+
+      await tabTo(`${panel} button.rp-nav-screen-langs`, languages);
+      await browser.keyboard.press("Enter");
+      await expect(languages).toHaveAttribute("aria-expanded", "true");
+      await expect(english).toBeVisible();
+
+      // Move focus to a control outside the disclosure but inside the panel.
+      await appearance.focus();
+      await expect(appearance).toBeFocused();
+
+      await browser.keyboard.press("Escape");
+      await expect(languages).toHaveAttribute("aria-expanded", "false");
+      await expect(languages).toBeFocused();
+      await expect(navigation).toHaveAttribute("aria-expanded", "true");
+      await expect(english).not.toBeVisible();
+
+      await browser.keyboard.press("Escape");
+      await expect(navigation).toHaveAttribute("aria-expanded", "false");
+      await expect(navigation).toBeFocused();
+    });
+  }
+
   test("keeps unopened compact language navigation hidden", async ({
     app,
     browser,
