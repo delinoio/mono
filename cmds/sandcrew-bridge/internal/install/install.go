@@ -233,7 +233,10 @@ func resolvedVersion(pkgDir, globalModules, name string) string {
 }
 
 // findRuntime returns the root of a preinstalled runtime whose reported
-// version equals the pin and that has npm at the archive layout.
+// version equals the pin and that has regular Node.js and npm CLI files at the
+// archive layout. The Node.js executable is checked at the reconstructed
+// layout path too, because the installer runs that path later: a PATH entry
+// that resolves to another basename or layout must not select the runtime.
 func (i *Installer) findRuntime(ctx context.Context, runtimePins pins.Runtime, archive pins.RuntimeArchive) (string, bool) {
 	name := strings.TrimSuffix(filepath.Base(filepath.FromSlash(archive.Executable)), ".exe")
 	path, err := i.LookPath(name)
@@ -254,8 +257,10 @@ func (i *Installer) findRuntime(ctx context.Context, runtimePins pins.Runtime, a
 	for range strings.Split(archive.Executable, "/") {
 		root = filepath.Dir(root)
 	}
-	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(archive.NpmCli))); err != nil {
-		i.Logger.Info("preinstalled runtime has no npm at the pinned layout")
+	node := filepath.Join(root, filepath.FromSlash(archive.Executable))
+	npm := filepath.Join(root, filepath.FromSlash(archive.NpmCli))
+	if !regularFile(node) || !regularFile(npm) {
+		i.Logger.Info("preinstalled runtime has no regular node executable or npm CLI at the pinned layout", "node", node, "npm", npm)
 		return "", false
 	}
 	return root, true
@@ -294,6 +299,14 @@ func (i *Installer) installRuntime(ctx context.Context, name pins.RuntimeName, r
 	defer fsutil.RemoveAll(staging)
 	if err := extract(ctx, archive.Format, download, staging); err != nil {
 		return "", installFailed("extract %s: %w", archive.URL, err)
+	}
+	// A digest-matching archive can still lack the files that the installer
+	// runs later. Fail before the marker, so no complete cache is published.
+	stagedRoot := filepath.Join(staging, filepath.FromSlash(archive.Root))
+	stagedNode := filepath.Join(stagedRoot, filepath.FromSlash(archive.Executable))
+	stagedNpm := filepath.Join(stagedRoot, filepath.FromSlash(archive.NpmCli))
+	if !regularFile(stagedNode) || !regularFile(stagedNpm) {
+		return "", installFailed("archive %s has no regular node executable %s or npm CLI %s", archive.URL, archive.Executable, archive.NpmCli)
 	}
 	if err := writeMarker(staging, archive.SHA256); err != nil {
 		return "", installFailed("mark %s: %w", final, err)
