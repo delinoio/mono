@@ -298,13 +298,22 @@ func writeProtectiveMBR(f io.WriterAt, sectors uint64) error {
 // checks that each header is valid, that each entry array matches the
 // checksum of its header and that both arrays hold exactly the entries of t,
 // so a write that damaged an entry array fails instead of leaving a table
-// that a tool or the guest rejects.
+// that a tool or the guest rejects. It also checks that the two headers
+// describe one disk: both carry the disk GUID of t, and each header points at
+// its own entry array (the primary array where t has it and the backup array
+// at the location that Write uses), so a backup header that points at the
+// primary array does not pass as an independent copy.
 func (t *Table) verify(r io.ReaderAt) error {
 	last := t.sectors - 1
+	backupEntries, err := t.backupEntriesLBA()
+	if err != nil {
+		return err
+	}
 	for _, c := range []struct {
-		name      string
-		headerLBA uint64
-	}{{"primary", 1}, {"backup", last}} {
+		name       string
+		headerLBA  uint64
+		entriesLBA uint64
+	}{{"primary", 1, t.hdr.EntriesLBA}, {"backup", last, backupEntries}} {
 		buf := make([]byte, SectorSize)
 		if _, err := r.ReadAt(buf, int64(c.headerLBA)*SectorSize); err != nil {
 			return fmt.Errorf("gpt: verify the %s header: %w", c.name, err)
@@ -315,6 +324,14 @@ func (t *Table) verify(r io.ReaderAt) error {
 		}
 		if h.CurrentLBA != c.headerLBA {
 			return fmt.Errorf("gpt: the %s header is at sector %d but claims sector %d", c.name, c.headerLBA, h.CurrentLBA)
+		}
+		if h.DiskGUID != t.hdr.DiskGUID {
+			return fmt.Errorf("gpt: the %s header has disk GUID %s but the partition table has %s",
+				c.name, guidString(h.DiskGUID[:]), guidString(t.hdr.DiskGUID[:]))
+		}
+		if h.EntriesLBA != c.entriesLBA {
+			return fmt.Errorf("gpt: the %s header places its entry array at sector %d, not at sector %d",
+				c.name, h.EntriesLBA, c.entriesLBA)
 		}
 		entries := make([]byte, len(t.entries))
 		if _, err := r.ReadAt(entries, int64(h.EntriesLBA)*SectorSize); err != nil {
