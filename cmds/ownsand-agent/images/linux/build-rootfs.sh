@@ -189,6 +189,14 @@ terminate_formatter() {
     kill -TERM "$mkfs_pid" 2>/dev/null || true
     wait "$mkfs_pid" 2>/dev/null || true
     mkfs_pid=""
+  else
+    # A signal can arrive after Bash started the formatter but before
+    # mkfs_pid=$! ran, so the PID is not saved yet. The formatter is then the
+    # sole background job of this script: signal and reap it through the job
+    # table, which also avoids signaling a recycled PID. Both commands do
+    # nothing when no job exists, before the launch and after the reap.
+    kill -TERM %+ 2>/dev/null || true
+    wait 2>/dev/null || true
   fi
   exit "$status"
 }
