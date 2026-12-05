@@ -319,11 +319,62 @@ function* inlineDocumentLinks(text, continuations) {
   }
 }
 
+// A literal (`|`) or folded (`>`) block scalar header: the indicator, optional
+// indentation and chomping indicators in either order, and an optional comment.
+const BLOCK_SCALAR_HEADER =
+  /([|>])(?:([1-9])[+-]?|[+-]([1-9])?)?[ \t]*(?:#[^\n]*)?(?=\r?\n|$)/uy;
+// What can precede a block scalar indicator on its line: sequence entry
+// markers, an optional `key:` and optional tags or anchors.
+const BLOCK_SCALAR_PREFIX =
+  /^[ \t]*(?:-[ \t]+)*(?:[^\n]*?:[ \t]+)?(?:[!&]\S*[ \t]+)*$/u;
+
+// When a block scalar header starts at `index`, returns the offset where the
+// scalar body ends: the line break that ends its last nonblank line. Returns
+// -1 when no block scalar header starts there. The body is prose, because YAML
+// reads `link:` and `#` inside it as text, so the caller skips it. The scalar
+// belongs to the entry that owns the header line, and its text must be
+// indented deeper than that entry: the key column for `key: |` and
+// `- key: |`, and the dash column for `- |`.
+function blockScalarEnd(yamlText, index) {
+  const lineStart = yamlText.lastIndexOf("\n", index - 1) + 1;
+  const prefix = yamlText.slice(lineStart, index);
+  if (!BLOCK_SCALAR_PREFIX.test(prefix)) return -1;
+  BLOCK_SCALAR_HEADER.lastIndex = index;
+  const header = BLOCK_SCALAR_HEADER.exec(yamlText);
+  if (!header) return -1;
+  const entry = prefix.match(/^[ \t]*(?:-[ \t]+)*/u)[0];
+  const lastDash = entry.match(/^[ \t]*(?:-[ \t]+)*(?=-[ \t]+$)/u);
+  const parentIndent =
+    prefix.length === entry.length && lastDash
+      ? lastDash[0].length
+      : entry.length;
+  const explicit = Number(header[2] ?? header[3] ?? 0);
+  // An explicit indentation indicator is relative to the owning entry.
+  let contentIndent = explicit ? parentIndent + explicit : 0;
+  let position = index + header[0].length;
+  let end = position;
+  while (position < yamlText.length) {
+    const next = yamlText.indexOf("\n", position + 1);
+    const lineEnd = next === -1 ? yamlText.length : next;
+    const line = yamlText.slice(position + 1, lineEnd).replace(/\r$/u, "");
+    if (line.trim()) {
+      const indent = line.match(/^ */u)[0].length;
+      // Without an indicator, the first nonblank line sets the indentation.
+      if (!contentIndent && indent > parentIndent) contentIndent = indent;
+      if (indent <= parentIndent || indent < contentIndent) break;
+      end = lineEnd;
+    }
+    position = lineEnd;
+  }
+  return end;
+}
+
 // Finds absolute `link` values in the YAML frontmatter slice. It reads block
-// and flow mappings, quoted keys and quoted values, and skips quoted strings
-// and comments so that prose containing `link:` is not a field. A quoted value
-// keeps its quotes and a plain value inside a flow collection stops before
-// `,`, `]` or `}`. The offsets are relative to the slice.
+// and flow mappings, quoted keys and quoted values, and skips quoted strings,
+// comments and block scalar bodies so that prose containing `link:` is not a
+// field. A quoted value keeps its quotes and a plain value inside a flow
+// collection stops before `,`, `]` or `}`. The offsets are relative to the
+// slice.
 const FRONTMATTER_LINK_KEY = /(?:"link"|'link'|link)[ \t]*:/uy;
 
 function* frontmatterLinkValues(yamlText) {
@@ -349,6 +400,11 @@ function* frontmatterLinkValues(yamlText) {
       let cursor = index + key[0].length;
       cursor += yamlText.slice(cursor).match(/^[ \t]*/u)[0].length;
       const quote = yamlText[cursor];
+      if (flowDepth === 0 && blockScalarEnd(yamlText, cursor) !== -1) {
+        // A block scalar value is not a route; the loop skips its body.
+        index = cursor;
+        continue;
+      }
       let start = cursor;
       let end = cursor;
       if (quote === '"' || quote === "'") {
@@ -382,6 +438,13 @@ function* frontmatterLinkValues(yamlText) {
       }
       index = end + 1;
       continue;
+    }
+    if ((char === "|" || char === ">") && flowDepth === 0) {
+      const end = blockScalarEnd(yamlText, index);
+      if (end !== -1) {
+        index = Math.max(end, index + 1);
+        continue;
+      }
     }
     if (char === "[" || char === "{") flowDepth++;
     else if ((char === "]" || char === "}") && flowDepth > 0) flowDepth--;
