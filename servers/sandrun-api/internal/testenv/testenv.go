@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
@@ -199,6 +200,32 @@ func WithCommitFault(t testing.TB, fault *dbtest.CommitFault) Option {
 		t.Helper()
 		cfg := o.DB.Pool.Config()
 		fault.Install(cfg)
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		pool, err := pgxpool.NewWithConfig(ctx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		if err := pool.Ping(ctx); err != nil {
+			t.Fatal(err)
+		}
+		o.DB = &db.DB{Pool: pool}
+	}
+}
+
+// WithQueryTracer attaches tracer to every connection of the application pool,
+// so that a test can observe or briefly hold a statement that the server sends
+// (pgx calls TraceQueryStart in the request's goroutine with the request
+// context, before it sends the statement). The application gets its own pool
+// on the same database; Env.DB keeps the unmodified pool, so the fixture
+// connections that copy its configuration do not run the tracer.
+func WithQueryTracer(t testing.TB, tracer pgx.QueryTracer) Option {
+	t.Helper()
+	return func(o *app.Options) {
+		t.Helper()
+		cfg := o.DB.Pool.Config()
+		cfg.ConnConfig.Tracer = tracer
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 		defer cancel()
 		pool, err := pgxpool.NewWithConfig(ctx, cfg)
