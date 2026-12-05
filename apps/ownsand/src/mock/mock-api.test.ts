@@ -2744,6 +2744,17 @@ describe("mock timed billing suspension", () => {
   const stateOf = async (sandboxes: ReturnType<typeof setup>["sandboxes"]) =>
     (await sandboxes.getSandbox({ organizationId, sandboxId })).sandbox?.state;
 
+  // The seeded sandbox that is PAUSED independently of billing.
+  const pausedStateOf = async (
+    sandboxes: ReturnType<typeof setup>["sandboxes"],
+  ) =>
+    (
+      await sandboxes.getSandbox({
+        organizationId,
+        sandboxId: MOCK_IDS.pausedSandbox,
+      })
+    ).sandbox?.state;
+
   test("keeps sandboxes running until the suspension deadline", async () => {
     const { billing, sandboxes } = setup();
     await billing.unlinkBillingAccount({ organizationId });
@@ -2772,6 +2783,9 @@ describe("mock timed billing suspension", () => {
 
   test("pauses on a sandbox read alone and resumes only billing-paused sandboxes on payment", async () => {
     const { billing, sandboxes } = setup();
+    // The seeded paused sandbox is not billing-paused: it must stay PAUSED
+    // before suspension and after payment resumes billing-paused sandboxes.
+    expect(await pausedStateOf(sandboxes)).toBe(SandboxState.PAUSED);
     await billing.unlinkBillingAccount({ organizationId });
     rs.setSystemTime(startTime + 3 * dayMs + 60_000);
     // No billing read first: the sandbox read triggers the transition.
@@ -2789,6 +2803,7 @@ describe("mock timed billing suspension", () => {
       billingAccountId: account.billingAccountId,
     });
     expect(await stateOf(sandboxes)).toBe(SandboxState.RUNNING);
+    expect(await pausedStateOf(sandboxes)).toBe(SandboxState.PAUSED);
   });
 
   test("keeps a seeded suspension paused", async () => {
