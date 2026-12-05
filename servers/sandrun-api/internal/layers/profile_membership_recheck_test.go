@@ -4,12 +4,17 @@ package layers_test
 
 import (
 	"context"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/auth"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 )
 
@@ -151,9 +156,69 @@ func TestRunnerProfileWritesByRole(t *testing.T) {
 	}
 }
 
+// authorizeMembershipQuery is the unlocked membership read of Authorize.
+const authorizeMembershipQuery = "SELECT membership_id::text, role FROM memberships WHERE organization_id = $1 AND user_id = $2"
+
+// authorizeGate holds the next unlocked membership read that a user's RPC
+// sends after arm, until open. It is a pgx query tracer (see
+// testenv.WithQueryTracer) that runs in the request's goroutine before pgx
+// sends the statement.
+//
+// It exists because of a race that the lock fixtures alone cannot close. The
+// first update attempt holds the caller's membership row FOR SHARE until it
+// rolls back, so a membership change can only commit after that rollback. The
+// retry then starts at once, and its recheck takes FOR SHARE on the same row.
+// The membership change is queued for FOR UPDATE on that row, but PostgreSQL
+// grants a FOR SHARE to a new caller as long as no transaction holds the row at
+// that moment, even while a FOR UPDATE waits. On a loaded host the retry can
+// therefore win against the woken waiter, commit with the old role and
+// serialize before the membership change. That order is valid, but it is not
+// the order that the test asserts. Holding the retry at its Authorize read
+// until the change has committed makes the asserted order the only possible one.
+// Remove the gate if the update path ever locks the membership in a way that
+// queues a later FOR SHARE behind a waiting FOR UPDATE.
+type authorizeGate struct {
+	// holdFor is the user whose next read the gate holds; nil when unarmed.
+	holdFor atomic.Pointer[string]
+	reached chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func newAuthorizeGate() *authorizeGate {
+	return &authorizeGate{reached: make(chan struct{}), release: make(chan struct{})}
+}
+
+// arm makes the gate hold the next read of userID's RPCs.
+func (g *authorizeGate) arm(userID string) { g.holdFor.Store(&userID) }
+
+func (g *authorizeGate) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if !strings.Contains(data.SQL, authorizeMembershipQuery) {
+		return ctx
+	}
+	target := g.holdFor.Load()
+	if p, ok := auth.PrincipalFrom(ctx); target == nil || !ok || p.UserID != *target || !g.holdFor.CompareAndSwap(target, nil) {
+		return ctx
+	}
+	close(g.reached)
+	select {
+	case <-g.release:
+	case <-ctx.Done():
+	}
+	return ctx
+}
+
+func (g *authorizeGate) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// open lets the held read, and every later one, go on.
+func (g *authorizeGate) open() { g.once.Do(func() { close(g.release) }) }
+
 // TestRunnerProfileUpdateRetryUsesCurrentMembership makes the first update
 // attempt lose the profile race, and ends or demotes the caller's membership
-// while it waits. The retry must use the current membership and be denied.
+// while it waits. The membership change commits after the first attempt rolls
+// back and before the retry authorizes, so the retry must use the current
+// membership and be denied. The retry is held at its Authorize read until the
+// change has committed (see authorizeGate).
 func TestRunnerProfileUpdateRetryUsesCurrentMembership(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -173,7 +238,9 @@ func TestRunnerProfileUpdateRetryUsesCurrentMembership(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			w := newWorld(t)
+			gate := newAuthorizeGate()
+			w := newWorld(t, testenv.WithQueryTracer(t, gate))
+			defer gate.open()
 			id := createBaselineProfile(t, w)
 			_, auditsBefore := profileState(t, w)
 
@@ -190,10 +257,19 @@ func TestRunnerProfileUpdateRetryUsesCurrentMembership(t *testing.T) {
 			changeErr := make(chan error, 1)
 			go func() { changeErr <- tc.change(w) }()
 			waitForLockWaiter(t, w.env, lockWait{blockerPID: updatePID, query: "FROM memberships"})
+			gate.arm(w.org.Admin)
 			holder.commit()
+			// The first attempt rolled back and the update started its retry,
+			// which asks for the membership again. Let the change commit first.
+			select {
+			case <-gate.reached:
+			case err := <-updateErr:
+				t.Fatalf("update ended without a retry that reads the membership: %v", err)
+			}
 			if err := <-changeErr; err != nil {
 				t.Fatal(err)
 			}
+			gate.open()
 			wantCode(t, "update retry after membership change", <-updateErr, tc.wantCode)
 
 			names, audits := profileState(t, w)
