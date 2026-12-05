@@ -290,8 +290,9 @@ func (l *Lease) expireIfDue(request <-chan struct{}) {
 // it. A fresh acquisition starts a new period. ctx is the context of the
 // caller that confirmed the renewal. The call can wait on transitionMu while
 // an earlier transition runs its callback, so applyRenewal checks ctx again
-// under the lock: a canceled caller (Run is shutting down) starts no period
-// and runs no OnAcquire, and Release then deletes the row.
+// under the lock and again after the synchronous acquisition log: a canceled
+// caller (Run is shutting down) starts no period and runs no OnAcquire, and
+// Release then deletes the row. The context of OnAcquire derives from ctx.
 func (l *Lease) applyRenewal(ctx context.Context, epoch uint64, ok bool, reason string, expireAt time.Time) {
 	l.init()
 	l.transitionMu.Lock()
@@ -322,8 +323,9 @@ func (l *Lease) applyRenewal(ctx context.Context, epoch uint64, ok bool, reason 
 		// OnAcquire holds transitionMu, which the expiry transition needs
 		// before it can run OnLose. Bound it by the confirmed expiry, so
 		// that its I/O cannot keep work of this ownership period running
-		// past it.
-		acquireCtx, cancel := context.WithTimeout(context.Background(), expireAt.Sub(now))
+		// past it. It also ends with the worker context, so a Run that is
+		// shutting down cancels the components that OnAcquire starts.
+		acquireCtx, cancel := context.WithTimeout(ctx, expireAt.Sub(now))
 		defer cancel()
 		l.mu.Unlock()
 		l.Logger.Info("lease_acquired", slog.String("instance_id", l.InstanceID))
@@ -332,8 +334,10 @@ func (l *Lease) applyRenewal(ctx context.Context, epoch uint64, ok bool, reason 
 		// held, but it must not start work: OnAcquire would start components
 		// that nothing stops until the pending expiry transition runs OnLose.
 		// acquireCtx follows the real-time clock and DeadlineNow can differ
-		// from it, so check both.
-		if acquireCtx.Err() != nil || !l.deadlineNow().Before(expireAt) {
+		// from it, so check both. The worker context can also end while the
+		// record is written (Run is shutting down); OnAcquire must not start
+		// components then either, and Release still deletes the row.
+		if ctx.Err() != nil || acquireCtx.Err() != nil || !l.deadlineNow().Before(expireAt) {
 			return
 		}
 		if l.OnAcquire != nil {
