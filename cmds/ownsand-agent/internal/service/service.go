@@ -106,7 +106,25 @@ const (
 // VM process with the agent, so max_ttl holds when the agent stops. The
 // agent runs as root because the Firecracker runtime needs /dev/kvm, tap
 // devices and nftables (CAP_NET_ADMIN).
-func SystemdUnit(exe string, env []string) string {
+//
+// systemd.syntax(7) text is UTF-8. strconv.Quote writes invalid UTF-8 as \xNN
+// escapes that systemd decodes to bytes it then drops from the value, so a
+// value with invalid UTF-8 would reach the agent changed. SystemdUnit
+// therefore returns an error and no unit for an executable path or an
+// environment entry that is not valid UTF-8, like LaunchdDaemon does.
+func SystemdUnit(exe string, env []string) (string, error) {
+	if !utf8.ValidString(exe) {
+		return "", errors.New("systemd executable path is not valid UTF-8")
+	}
+	for _, e := range env {
+		if !utf8.ValidString(e) {
+			name, _, _ := strings.Cut(e, "=")
+			if !utf8.ValidString(name) {
+				return "", errors.New("systemd environment variable name is not valid UTF-8")
+			}
+			return "", fmt.Errorf("systemd environment variable %s is not valid UTF-8", name)
+		}
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, `[Unit]
 Description=OwnSand device agent
@@ -131,7 +149,7 @@ StateDirectoryMode=0700
 [Install]
 WantedBy=multi-user.target
 `)
-	return b.String()
+	return b.String(), nil
 }
 
 // systemdQuote quotes s as one double-quoted systemd.syntax(7) word. systemd
