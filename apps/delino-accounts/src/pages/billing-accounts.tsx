@@ -61,7 +61,11 @@ export function BillingAccountsPage() {
         </Empty>
       ) : (
         <>
-          <ul className="list" aria-label={t("billingAccounts.title")}>
+          <ul
+            className="list"
+            role="list"
+            aria-label={t("billingAccounts.title")}
+          >
             {accounts.items.map((account) => (
               <li key={account.billingAccountId} className="list-row">
                 <Link

@@ -170,8 +170,8 @@ h2 {
 }
 
 /* WebKit drops list semantics from a list with `list-style: none`, so the
-   element in pages/home.tsx keeps an explicit role="list". Keep both
-   together. */
+   element in pages/home.tsx and every `ul.list` in the billing pages keep an
+   explicit role="list". Keep both together. */
 .home-sections {
   display: grid;
   gap: 12px;
@@ -243,6 +243,15 @@ h2 {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+/* The credit grant row renders the remaining and the original amount in one
+   localized sentence, such as "$10,000.00 of $10,000.00". The sentence is
+   wider than the 320 px list in several languages and the list clips its
+   overflow, so let this message wrap at its spaces. A plain `.amount` stays on
+   one line. */
+.amount.amount-message {
+  white-space: normal;
 }
 
 .list {

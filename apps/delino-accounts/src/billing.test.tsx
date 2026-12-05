@@ -535,6 +535,63 @@ describe("overview", () => {
   });
 });
 
+describe("list semantics", () => {
+  /**
+   * WebKit drops the implicit list role of a `list-style: none` list, so each
+   * populated list keeps an explicit `role="list"`. Check the attribute and
+   * that the named list still exposes its items as list items.
+   */
+  function expectExplicitList(list: HTMLElement) {
+    expect(list.tagName).toBe("UL");
+    expect(list.getAttribute("role")).toBe("list");
+    const items = within(list).getAllByRole("listitem");
+    expect(items.length).toBeGreaterThan(0);
+  }
+
+  test("billing accounts", async () => {
+    renderApp("/billing");
+    await screen.findByRole("link", { name: /Acme Robotics/ });
+    expectExplicitList(screen.getByRole("list", { name: "Billing accounts" }));
+  });
+
+  test("credit grants", async () => {
+    await renderAccount();
+    expectExplicitList(
+      await screen.findByRole("list", { name: "Credit grants" }),
+    );
+  });
+
+  test("ledger entries", async () => {
+    await renderAccount(VIEWER);
+    await openTab("Usage");
+    await screen.findByRole("table");
+    expectExplicitList(screen.getByRole("list", { name: "Ledger entries" }));
+  });
+
+  test("invoices", async () => {
+    await renderAccount(ADMIN);
+    await openTab("Invoices");
+    expectExplicitList(await screen.findByRole("list", { name: "Invoices" }));
+  });
+
+  test("members and pending invitations", async () => {
+    await renderAccount();
+    await openTab("Members");
+    expectExplicitList(await screen.findByRole("list", { name: "Members" }));
+    expectExplicitList(
+      await screen.findByRole("list", { name: "Pending invitations" }),
+    );
+  });
+
+  test("linked organizations", async () => {
+    await renderAccount(VIEWER);
+    await openTab("Organizations");
+    expectExplicitList(
+      await screen.findByRole("list", { name: "Linked organizations" }),
+    );
+  });
+});
+
 describe("billing confirmations after a role refresh", () => {
   test.each([
     {

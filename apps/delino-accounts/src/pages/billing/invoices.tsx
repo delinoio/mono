@@ -117,7 +117,7 @@ export function InvoicesSection() {
         <Empty title={t("invoices.empty")} />
       ) : (
         <>
-          <ul className="list" aria-label={t("invoices.title")}>
+          <ul className="list" role="list" aria-label={t("invoices.title")}>
             {list.map((invoice) => (
               <li key={invoice.paddleTransactionId} className="list-row">
                 <div className="list-main">
