@@ -78,13 +78,11 @@ func TestOwnSandUnlinkRacesWarmDispatch(t *testing.T) {
 		{"dispatch locks first", "FROM requests WHERE request_id = $1 FOR UPDATE", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-			defer cancel()
 			tracedPool := func(gate *ownSandWarmDispatchGate) testenv.Option {
 				return func(o *app.Options) {
 					cfg := o.DB.Pool.Config()
 					cfg.ConnConfig.Tracer = gate
-					pool, err := pgxpool.NewWithConfig(ctx, cfg)
+					pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -97,6 +95,8 @@ func TestOwnSandUnlinkRacesWarmDispatch(t *testing.T) {
 			}
 			fake := ownsandfake.New()
 			w := newWorkWorldWithOptions(t, fake, layers.Options{OwnSand: fake}, tracedPool(dispatchGate))
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
 			profileID := w.createProfile(t, devProfileProto("warm", 1, 0))
 			var runnerID string
 			eventually(t, "warm runner", func() bool {

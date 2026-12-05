@@ -77,9 +77,9 @@ func TestMembershipRemovalRacesWarmDispatch(t *testing.T) {
 		{name: "self-leave retries failed sandbox deletion", dispatchFirst: true, failDeletion: true, selfLeave: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			w := newWorkWorld(t, devsession.Timing{})
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 			defer cancel()
-			w := newWorkWorld(t, devsession.Timing{})
 			profileID := w.createProfile(t, devProfileProto("warm", 1, 0))
 			var runnerID string
 			eventually(t, "warm runner", func() bool {
