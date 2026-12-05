@@ -1506,8 +1506,11 @@ function createMockTransportFor(
     device.effectiveVcpuLimit = Math.min(effective, MAX_INT32);
     return device;
   };
+  // Snapshot IDs are stored in canonical lowercase; like the server, match a
+  // caller's spelling case-insensitively.
   const findSnapshot = (org: OrgState, id: string) => {
-    const s = org.snapshots.find((x) => x.snapshotId === id);
+    const lowered = id.toLowerCase();
+    const s = org.snapshots.find((x) => x.snapshotId === lowered);
     if (s === undefined)
       throw new ConnectError("snapshot not found", Code.NotFound);
     return s;
@@ -2313,7 +2316,7 @@ function createMockTransportFor(
         }
         const snapshot = create(SnapshotSchema, {
           snapshotId: newMockId(),
-          organizationId: req.organizationId,
+          organizationId: org.organization.organizationId,
           sourceSandboxId: s.sandboxId,
           deviceId: s.deviceId,
           state: SnapshotState.READY,
@@ -2334,14 +2337,17 @@ function createMockTransportFor(
       },
       listSnapshots(req) {
         const { org } = membership(req.organizationId);
+        // Stored IDs are canonical lowercase; match filters case-insensitively.
+        const sandboxFilter = req.sandboxId?.toLowerCase();
+        const deviceFilter = req.deviceId?.toLowerCase();
         const filtered = org.snapshots
           .filter(
             (s) =>
-              req.sandboxId === undefined ||
-              s.sourceSandboxId === req.sandboxId,
+              sandboxFilter === undefined ||
+              s.sourceSandboxId === sandboxFilter,
           )
           .filter(
-            (s) => req.deviceId === undefined || s.deviceId === req.deviceId,
+            (s) => deviceFilter === undefined || s.deviceId === deviceFilter,
           );
         const { page, nextPageToken } = pageOf(
           filtered,
@@ -2352,15 +2358,15 @@ function createMockTransportFor(
       },
       deleteSnapshot(req) {
         const { org } = membership(req.organizationId);
-        findSnapshot(org, req.snapshotId);
-        if (org.templates.some((t) => t.snapshotId === req.snapshotId)) {
+        const { snapshotId } = findSnapshot(org, req.snapshotId);
+        if (org.templates.some((t) => t.snapshotId === snapshotId)) {
           throw new ConnectError(
             "a template references this snapshot; delete the template first",
             Code.FailedPrecondition,
           );
         }
         org.snapshots = org.snapshots.filter(
-          (s) => s.snapshotId !== req.snapshotId,
+          (s) => s.snapshotId !== snapshotId,
         );
         return {};
       },
@@ -2385,7 +2391,7 @@ function createMockTransportFor(
       createTemplate(req) {
         const { org } = membership(req.organizationId);
         requireBillingAllowed(org);
-        findSnapshot(org, req.snapshotId);
+        const { snapshotId } = findSnapshot(org, req.snapshotId);
         const name = requireDisplayName(req.name);
         if (org.templates.some((template) => template.name === name)) {
           throw new ConnectError(
@@ -2395,9 +2401,9 @@ function createMockTransportFor(
         }
         const template = create(TemplateSchema, {
           templateId: newMockId(),
-          organizationId: req.organizationId,
+          organizationId: org.organization.organizationId,
           name,
-          snapshotId: req.snapshotId,
+          snapshotId,
           createdBy: { kind: PrincipalKind.USER, id: userId },
           createTime: ts(),
         });
@@ -2415,8 +2421,9 @@ function createMockTransportFor(
       },
       deleteTemplate(req) {
         const { org } = membership(req.organizationId);
+        const templateId = req.templateId.toLowerCase();
         const remaining = org.templates.filter(
-          (t) => t.templateId !== req.templateId,
+          (t) => t.templateId !== templateId,
         );
         if (remaining.length === org.templates.length) {
           throw new ConnectError("template not found", Code.NotFound);
