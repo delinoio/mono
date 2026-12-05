@@ -172,12 +172,26 @@ func TestMigrateUsesDirectURL(t *testing.T) {
 	}
 }
 
-// sslMode reports the TLS mode of a parsed fixture connection.
+// sslMode reports the sslmode of a parsed fixture connection. pgx expresses
+// "prefer" as a TLS attempt followed by a plaintext fallback and "allow" as the
+// reverse, so the mode comes from the primary configuration and every
+// fallback. Inspecting only the primary configuration turns "prefer" into
+// "require", which a server without TLS refuses.
 func sslMode(cfg *pgconn.Config) string {
-	if cfg.TLSConfig == nil {
-		return "disable"
+	attempts := []bool{cfg.TLSConfig != nil}
+	for _, fallback := range cfg.Fallbacks {
+		attempts = append(attempts, fallback.TLSConfig != nil)
 	}
-	return "require"
+	switch {
+	case !slices.Contains(attempts, true):
+		return "disable"
+	case !slices.Contains(attempts, false):
+		return "require"
+	case attempts[0]:
+		return "prefer"
+	default:
+		return "allow"
+	}
 }
 
 // writeFixtureService writes a temporary pg_service.conf that describes the
@@ -203,6 +217,59 @@ func writeFixtureService(t *testing.T, fixtureURL string) string {
 	}
 	t.Setenv("PGSERVICEFILE", file)
 	return "postgres:///?service=accounts_direct"
+}
+
+func TestFixtureServicePreservesSSLMode(t *testing.T) {
+	// Not parallel: writeFixtureService sets PGSERVICEFILE through t.Setenv.
+	// Neutralize the ambient connection environment, so the omitted-mode case
+	// sees pgx's own default and the service lookup stays local.
+	t.Setenv("PGSSLMODE", "")
+	t.Setenv("PGSERVICE", "")
+
+	base := "postgres://fixture:secret@127.0.0.1:5432/accounts_fixture"
+	for _, tc := range []struct {
+		name    string
+		query   string
+		want    string
+		tlsOnly bool
+	}{
+		{name: "prefer keeps the plaintext fallback", query: "?sslmode=prefer", want: "prefer"},
+		{name: "omitted mode keeps the prefer default", query: "", want: "prefer"},
+		{name: "allow keeps the TLS fallback", query: "?sslmode=allow", want: "allow"},
+		{name: "disable stays plaintext", query: "?sslmode=disable", want: "disable"},
+		{name: "require stays TLS only", query: "?sslmode=require", want: "require", tlsOnly: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			explicit, err := pgconn.ParseConfig(base + tc.query)
+			if err != nil {
+				t.Fatal("parse explicit fixture URL: invalid database configuration")
+			}
+			if got := sslMode(explicit); got != tc.want {
+				t.Fatalf("sslMode(explicit URL) = %q, want %q", got, tc.want)
+			}
+
+			service, err := pgconn.ParseConfig(writeFixtureService(t, base+tc.query))
+			if err != nil {
+				t.Fatal("parse service-backed fixture URL: invalid database configuration")
+			}
+			// Both forms must make the same connection attempts to the same database.
+			if service.Host != explicit.Host || service.Port != explicit.Port ||
+				service.Database != explicit.Database || service.User != explicit.User {
+				t.Fatalf("service target = %s:%d/%s as %s, want %s:%d/%s as %s",
+					service.Host, service.Port, service.Database, service.User,
+					explicit.Host, explicit.Port, explicit.Database, explicit.User)
+			}
+			if got := sslMode(service); got != tc.want {
+				t.Fatalf("service-backed sslmode = %q, want %q", got, tc.want)
+			}
+			if len(service.Fallbacks) != len(explicit.Fallbacks) {
+				t.Fatalf("service-backed fallbacks = %d, want %d", len(service.Fallbacks), len(explicit.Fallbacks))
+			}
+			if tc.tlsOnly && (service.TLSConfig == nil || len(service.Fallbacks) != 0) {
+				t.Fatal("service-backed URL allows a plaintext connection, want TLS required")
+			}
+		})
+	}
 }
 
 // The accounts-api storage contract specifies this advisory lock key.
