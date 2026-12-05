@@ -412,7 +412,7 @@ function CreditGrants() {
       ) : balance.data.creditGrants.length === 0 ? (
         <Empty title={t("credit.empty")} />
       ) : (
-        <ul className="list" aria-label={t("credit.list")}>
+        <ul className="list" role="list" aria-label={t("credit.list")}>
           {balance.data.creditGrants.map((grant) => (
             <li key={grant.creditGrantId} className="list-row">
               <div className="list-main">

@@ -253,7 +253,7 @@ function Ledger() {
         <Empty title={t("ledger.empty")} />
       ) : (
         <>
-          <ul className="list" aria-label={t("ledger.list")}>
+          <ul className="list" role="list" aria-label={t("ledger.list")}>
             {entries.map((entry) => {
               const details = ledgerDetails(entry, i18n);
               return (

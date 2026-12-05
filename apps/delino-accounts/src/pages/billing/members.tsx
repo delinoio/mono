@@ -154,7 +154,7 @@ export function MembersSection() {
           <ErrorNotice error={members.error} onRetry={members.refetch} />
         ) : (
           <>
-            <ul className="list" aria-label={t("members.title")}>
+            <ul className="list" role="list" aria-label={t("members.title")}>
               {members.items.map((m, index) => {
                 const self = hasCallerId && m.userId === userId;
                 const collision = hasNameCollision(m);
@@ -391,7 +391,7 @@ function Invitations() {
         <Empty title={t("invitations.empty")} />
       ) : (
         <>
-          <ul className="list" aria-label={t("invitations.list")}>
+          <ul className="list" role="list" aria-label={t("invitations.list")}>
             {list.items.map((i) => (
               <li key={i.invitationId} className="list-row">
                 <div className="list-main">

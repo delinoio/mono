@@ -73,7 +73,11 @@ export function OrganizationsSection() {
         <Empty title={t("organizations.empty")} />
       ) : (
         <>
-          <ul className="list" aria-label={t("organizations.title")}>
+          <ul
+            className="list"
+            role="list"
+            aria-label={t("organizations.title")}
+          >
             {orgs.items.map((org) => (
               <li
                 key={`${org.service}/${org.organizationId}`}

@@ -170,8 +170,8 @@ h2 {
 }
 
 /* WebKit drops list semantics from a list with `list-style: none`, so the
-   element in pages/home.tsx keeps an explicit role="list". Keep both
-   together. */
+   element in pages/home.tsx and every `ul.list` in the billing pages keep an
+   explicit role="list". Keep both together. */
 .home-sections {
   display: grid;
   gap: 12px;
