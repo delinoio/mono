@@ -127,6 +127,11 @@ const atxHeading = /^ {0,3}(#{1,6})(?= |$)/u;
 const setextUnderline = /^ {0,3}(=+|-+) *$/u;
 const blankLine = /^ *$/u;
 const commentStart = /^ {0,3}<!--/u;
+// CommonMark HTML block type 1: the block starts at a `pre`, `script`, `style`
+// or `textarea` open tag and ends at the line that contains any of their
+// closing tags, so a backtick line inside it is raw text, not a fence.
+const rawHtmlStart = /^ {0,3}<(?:pre|script|style|textarea)(?:[ \t>]|$)/iu;
+const rawHtmlEnd = /<\/(?:pre|script|style|textarea)>/iu;
 const openingFence = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)$/u;
 const closingFence = /^ {0,3}(`{3,}|~{3,}) *$/u;
 
@@ -165,6 +170,10 @@ function fenceMarker(content) {
   const [, marker, info] = match;
   if (marker[0] !== "`" || !info.includes("`")) return marker;
 }
+
+// Blocks that the scan tracks only to find where they end. They are never
+// yielded, because their text is neither code nor a paragraph.
+const IGNORED_BLOCKS = new Set(["comment", "rawHtml"]);
 
 function* markdownBlocks(text, bodyStart) {
   const containers = [];
@@ -221,6 +230,10 @@ function* markdownBlocks(text, bodyStart) {
       if (content.includes("-->")) block = undefined;
       continue;
     }
+    if (sameContainer && block?.kind === "rawHtml") {
+      if (rawHtmlEnd.test(content)) block = undefined;
+      continue;
+    }
     if (
       sameContainer &&
       block?.kind === "indentedCode" &&
@@ -233,7 +246,16 @@ function* markdownBlocks(text, bodyStart) {
 
     // An underline belongs to a paragraph only within the same container.
     // It takes precedence over a list marker or thematic break there.
-    const underline = inParagraph && content.match(setextUnderline);
+    // A paragraph that holds only reference definitions has no text for an
+    // underline to turn into a heading: the definitions are consumed as block
+    // syntax, so `---` after them is a thematic break and `===` is a new
+    // paragraph.
+    let underline = inParagraph && content.match(setextUnderline);
+    if (
+      underline &&
+      skipReferenceDefinitions(text, block.start, block.end) >= block.end
+    )
+      underline = null;
     if (underline) {
       yield { ...block, level: underline[1][0] === "=" ? 1 : 2 };
       block = undefined;
@@ -248,6 +270,7 @@ function* markdownBlocks(text, bodyStart) {
       !atxHeading.test(content) &&
       !fenceMarker(content) &&
       !commentStart.test(content) &&
+      !rawHtmlStart.test(content) &&
       !thematicBreak.test(content)
     ) {
       // A paragraph can continue on an indented line or without all of its
@@ -256,7 +279,7 @@ function* markdownBlocks(text, bodyStart) {
       continue;
     }
 
-    if (block && block.kind !== "comment") yield block;
+    if (block && !IGNORED_BLOCKS.has(block.kind)) yield block;
     block = undefined;
     containers.length = depth;
 
@@ -277,6 +300,10 @@ function* markdownBlocks(text, bodyStart) {
       if (!content.includes("-->")) block = { kind: "comment" };
       continue;
     }
+    if (rawHtmlStart.test(content)) {
+      if (!rawHtmlEnd.test(content)) block = { kind: "rawHtml" };
+      continue;
+    }
     const marker = fenceMarker(content);
     if (marker) {
       block = { kind: "fence", marker, start, end };
@@ -289,7 +316,7 @@ function* markdownBlocks(text, bodyStart) {
     }
     block = { kind: "paragraph", start, end };
   }
-  if (block && block.kind !== "comment") yield block;
+  if (block && !IGNORED_BLOCKS.has(block.kind)) yield block;
 }
 
 // An inline HTML open or closing tag as CommonMark defines it. Attribute
@@ -420,6 +447,9 @@ export function scanMarkdown(text, bodyStart = 0) {
   // Offsets of the lines that continue a paragraph. A link reference
   // definition cannot interrupt a paragraph, so such a line is never one.
   const continuations = new Set();
+  // The ranges of the paragraphs and headings, in document order. Inline
+  // syntax never spans two of them.
+  const blocks = [];
   // Frontmatter keeps its existing inline-code masking for route processing.
   let offset = 0;
   for (const [index, part] of text
@@ -444,6 +474,7 @@ export function scanMarkdown(text, bodyStart = 0) {
     // Leading reference definitions are block syntax, not inline content, so
     // a backtick in a definition label, destination or title is literal and
     // never pairs with a delimiter in the text after it.
+    blocks.push({ start: block.start, end: block.end });
     const inlineStart = skipReferenceDefinitions(text, block.start, block.end);
     const codeIndex = code.length;
     scanInlineCode(text, inlineStart, block.end, code);
@@ -454,5 +485,5 @@ export function scanMarkdown(text, bodyStart = 0) {
       });
     }
   }
-  return { code, headings, continuations };
+  return { code, headings, continuations, blocks };
 }

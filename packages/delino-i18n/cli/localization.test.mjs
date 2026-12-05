@@ -3810,6 +3810,251 @@ test("code and paragraph continuations in containers stay prose", () => {
   );
 });
 
+test("a thematic break after a reference definition is not a Setext underline", () => {
+  const withBreak = "[a]: /x\n---\n\nprose\n";
+  const withBlank = "[a]: /x\n\n---\n\nother prose\n";
+  // Both layouts are a definition, a thematic break and a paragraph.
+  validateTranslation(withBreak, withBlank, true);
+  validateTranslation(withBlank, withBreak, true);
+  validateTranslation(withBreak, "[a]: /x\n---\n\nautre prose\n", true);
+  // Several definitions and a titled definition are consumed the same way.
+  validateTranslation(
+    '[a]: /x\n[b]: /y "Title"\n---\n\nprose\n',
+    '[a]: /x\n[b]: /y "Titre"\n\n---\n\nprose\n',
+    true,
+  );
+  // A definition in a block quote followed by a break is no heading either.
+  validateTranslation("> [a]: /x\n> ---\n", "> [a]: /x\n>\n> ---\n", true);
+  // The definition-only paragraph yields no heading, so a heading that a
+  // translation adds still changes the signature.
+  assert.throws(
+    () =>
+      validateTranslation(
+        withBreak,
+        "[a]: /x\n\n---\n\n# Titre\n\nprose\n",
+        true,
+      ),
+    /Translation changed protected heading structure/u,
+  );
+  // `===` cannot be a break, so a definition plus `===` stays one paragraph.
+  validateTranslation("[a]: /x\n===\n", "[a]: /x\n===\n", true);
+});
+
+test("a real Setext heading keeps its level and ID validation", () => {
+  validateTranslation("Title\n---\n", "Titre\n---\n", true);
+  validateTranslation("Title\n===\n", "Titre\n===\n", true);
+  assert.throws(
+    () => validateTranslation("Title\n---\n", "Titre\n===\n", true),
+    /Translation changed protected heading structure/u,
+  );
+  assert.throws(
+    () => validateTranslation("Title\n---\n", "Titre\n\n---\n", true),
+    /Translation changed protected heading structure/u,
+  );
+  assert.throws(
+    () =>
+      validateTranslation("Title {#id}\n---\n", "Titre {#other}\n---\n", true),
+    /Translation changed protected heading IDs/u,
+  );
+  // A definition before the paragraph does not stop the underline.
+  validateTranslation("[a]: /x\nTitle\n---\n", "[a]: /x\nTitre\n---\n", true);
+  assert.throws(
+    () =>
+      validateTranslation(
+        "[a]: /x\nTitle\n---\n",
+        "[a]: /x\nTitre\n===\n",
+        true,
+      ),
+    /Translation changed protected heading structure/u,
+  );
+});
+
+test("a definition that continues a paragraph stays prose before an underline", () => {
+  // The reference-like line continues the paragraph, so it is the Setext
+  // heading text, not a definition.
+  const source = "Intro text\n[a]: /x\n---\n";
+  assert.equal(localizeLinks(source, "ko", "en"), source);
+  validateTranslation(source, "Intro\n[a]: /y\n---\n", true);
+  assert.throws(
+    () => validateTranslation(source, "Intro text\n[a]: /x\n\n---\n", true),
+    /Translation changed protected heading structure/u,
+  );
+});
+
+test("backtick lines in a raw HTML block never open a Markdown fence", () => {
+  const block = "<pre>\n```\n</pre>\n\n";
+  // The block closes at `</pre>`, so the heading after it is ordinary text.
+  validateTranslation(`${block}# Heading\n`, `${block}# Titre\n`, true);
+  validateTranslation(
+    `${block}# Heading {#intro}\n`,
+    `${block}# Titre {#intro}\n`,
+    true,
+  );
+  // The ordinary scan resumes after the block: the level and ID stay checked.
+  assert.throws(
+    () =>
+      validateTranslation(`${block}# Heading\n`, `${block}## Titre\n`, true),
+    /Translation changed protected heading structure/u,
+  );
+  assert.throws(
+    () =>
+      validateTranslation(
+        `${block}# Heading {#intro}\n`,
+        `${block}# Titre {#other}\n`,
+        true,
+      ),
+    /Translation changed protected heading IDs/u,
+  );
+  // The other type 1 tags, uppercase tags, a one-line block and a block
+  // inside a block quote behave the same.
+  for (const [name, html] of [
+    ["script", "<script>\n```\n</script>\n"],
+    ["style", "<style>\n```\n</style>\n"],
+    ["textarea", "<textarea>\n```\n</textarea>\n"],
+    ["uppercase", "<PRE>\n```\n</Pre>\n"],
+    ["one line", "<pre>```</pre>\n"],
+    ["with attributes", '<pre class="x">\n```\n</pre>\n'],
+    ["in a block quote", "> <pre>\n> ```\n> </pre>\n"],
+  ]) {
+    validateTranslation(`${html}\n# Heading\n`, `${html}\n# Titre\n`, true);
+    assert.throws(
+      () =>
+        validateTranslation(
+          `${html}\n# Heading\n`,
+          `${html}\n## Titre\n`,
+          true,
+        ),
+      /Translation changed protected heading structure/u,
+      name,
+    );
+  }
+  // The block can follow paragraph text without a blank line.
+  validateTranslation(
+    "Text\n<pre>\n```\n</pre>\n\n# Heading\n",
+    "Texte\n<pre>\n```\n</pre>\n\n# Titre\n",
+    true,
+  );
+});
+
+test("Markdown fences outside raw HTML blocks stay protected", () => {
+  assert.throws(
+    () =>
+      validateTranslation(
+        "```\ncode\n```\n\n# Heading\n",
+        "```\nother\n```\n\n# Titre\n",
+        true,
+      ),
+    /Translation changed protected code blocks/u,
+  );
+  // A real fence after a closed raw HTML block is still code.
+  const html = "<pre>\n```\n</pre>\n\n";
+  assert.throws(
+    () =>
+      validateTranslation(
+        `${html}\`\`\`\ncode\n\`\`\`\n`,
+        `${html}\`\`\`\nother\n\`\`\`\n`,
+        true,
+      ),
+    /Translation changed protected code blocks/u,
+  );
+  // Text that only starts with the tag name is not a raw HTML block.
+  assert.throws(
+    () =>
+      validateTranslation(
+        "<prefix>\n```\ncode\n```\n",
+        "<prefix>\n```\nother\n```\n",
+        true,
+      ),
+    /Translation changed protected code blocks/u,
+  );
+});
+
+// An opening bracket in one block and a closing `](/example)` in another are
+// two pieces of plain text, so nothing pairs them.
+const SEPARATED_BRACKETS = [
+  ["blank line", "para [unmatched\n\nplain ](/example) text\n"],
+  ["blank line with whitespace", "para [unmatched\n \t\nplain ](/example)\n"],
+  ["heading", "para [unmatched\n# Heading\n](/example) text\n"],
+  ["heading text", "# Heading [unmatched\n\nplain ](/example)\n"],
+  ["list item", "- item [unmatched\n- plain ](/example)\n"],
+  ["block quote", "> quoted [unmatched\n\nplain ](/example)\n"],
+  ["fence", "para [unmatched\n```\ncode\n```\n](/example) text\n"],
+  ["thematic break", "para [unmatched\n\n***\n\nplain ](/example)\n"],
+  ["comment", "para [unmatched\n<!-- note -->\nplain ](/example)\n"],
+  ["comment text", "<!-- [ -->\n\nplain ](/example)\n"],
+  ["image opener", "para ![unmatched\n\nplain ](/example) text\n"],
+];
+
+test("bracket openers do not pair across Markdown blocks", () => {
+  for (const [name, text] of SEPARATED_BRACKETS) {
+    assert.equal(localizeLinks(text, "ko", "en"), text, name);
+    // The closing notation is prose, so a translation can change it.
+    validateTranslation(text, text.replace("/example", "/other"), true);
+    validateTranslation(text, text.replace("](/example)", ""), true);
+  }
+});
+
+test("inline links inside one block still localize and stay protected", () => {
+  for (const [name, text, localized] of [
+    ["one line", "para [a](/example) text\n", "para [a](/ko/example) text\n"],
+    [
+      "multiline text",
+      "para [unmatched\nstill text](/example) text\n",
+      "para [unmatched\nstill text](/ko/example) text\n",
+    ],
+    [
+      "multiline destination",
+      "para [a](\n/example) text\n",
+      "para [a](\n/ko/example) text\n",
+    ],
+    [
+      "block quote lines",
+      "> quoted [unmatched\n> still text](/example)\n",
+      "> quoted [unmatched\n> still text](/ko/example)\n",
+    ],
+    [
+      "list item lines",
+      "- item [unmatched\n  still text](/example)\n",
+      "- item [unmatched\n  still text](/ko/example)\n",
+    ],
+    ["heading", "# Heading [a](/example)\n", "# Heading [a](/ko/example)\n"],
+    [
+      "second block",
+      "para [unmatched\n\nplain [a](/example) text\n",
+      "para [unmatched\n\nplain [a](/ko/example) text\n",
+    ],
+    [
+      "image beside literal opener",
+      "para [unmatched\n\n![a](/example) text [b](/example)\n",
+      "para [unmatched\n\n![a](/example) text [b](/ko/example)\n",
+    ],
+  ]) {
+    assert.equal(localizeLinks(text, "ko", "en"), localized, name);
+    validateTranslation(text, text, true);
+    assert.throws(
+      () => validateTranslation(text, localized, true),
+      /Translation changed protected links/u,
+      name,
+    );
+    assert.throws(
+      () => validateTranslation(text, text.replace("/example", "/other"), true),
+      /Translation changed protected links/u,
+      name,
+    );
+  }
+  // A link opener in one block cannot be kept by a translation that moves
+  // its closing bracket into another block.
+  assert.throws(
+    () =>
+      validateTranslation(
+        "para [a](/example) text\n",
+        "para [a\n\n](/example) text\n",
+        true,
+      ),
+    /Translation changed protected links/u,
+  );
+});
+
 async function lockProject(t) {
   const root = await temporary(t);
   await writeJson(join(root, "i18n/locales.json"), {
