@@ -57,11 +57,22 @@ type supervisorReply struct {
 // decode returns, ctx ends or timeout expires, whichever comes first. A
 // decode call that is still blocked afterwards keeps running in its
 // goroutine, so the caller must unblock it by closing the reply reader.
+//
+// A reply that decode returns after the timeout has expired is rejected with
+// the timeout error, even when the result and the timer become ready together
+// and select picks the result: the deadline is one instant, not a race.
 func awaitSupervisorReply(ctx context.Context, timeout time.Duration, decode func() (supervisorReply, error)) (supervisorReply, error) {
+	return awaitSupervisorReplyAt(ctx, timeout, decode, time.Now)
+}
+
+// awaitSupervisorReplyAt is awaitSupervisorReply with an injectable clock, so
+// that tests can decide whether a reply arrived before or after the deadline.
+func awaitSupervisorReplyAt(ctx context.Context, timeout time.Duration, decode func() (supervisorReply, error), now func() time.Time) (supervisorReply, error) {
 	type result struct {
 		reply supervisorReply
 		err   error
 	}
+	deadline := now().Add(timeout)
 	// Buffered so an abandoned decode goroutine can still finish and exit.
 	done := make(chan result, 1)
 	go func() {
@@ -72,7 +83,15 @@ func awaitSupervisorReply(ctx context.Context, timeout time.Duration, decode fun
 	defer timer.Stop()
 	select {
 	case r := <-done:
-		return r.reply, r.err
+		if now().Before(deadline) {
+			return r.reply, r.err
+		}
+		// The reply was decoded after the deadline. A canceled context keeps
+		// precedence over the timeout, as it does when the timer fires.
+		if ctx.Err() != nil {
+			return supervisorReply{}, fmt.Errorf("guest supervisor did not reply before the start was canceled: %w", context.Cause(ctx))
+		}
+		return supervisorReply{}, fmt.Errorf("guest supervisor did not reply within %s: %w", timeout, context.DeadlineExceeded)
 	case <-ctx.Done():
 		return supervisorReply{}, fmt.Errorf("guest supervisor did not reply before the start was canceled: %w", context.Cause(ctx))
 	case <-timer.C:
