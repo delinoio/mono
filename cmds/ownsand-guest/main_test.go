@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -464,5 +465,43 @@ func TestRunLogsInvalidClockModeThroughTheServiceLog(t *testing.T) {
 		if strings.Contains(lines[0], "sentinel") {
 			t.Errorf("level %s: record %q leaks a rejected value or path", level, lines[0])
 		}
+	}
+}
+
+// failingWriter fails every write with err.
+type failingWriter struct{ err error }
+
+func (w failingWriter) Write([]byte) (int, error) { return 0, w.err }
+
+func TestRunPrintsTheVersionOnceAndExitsWithZero(t *testing.T) {
+	t.Parallel()
+	var stdout, stderr bytes.Buffer
+	code := runWithHooks(context.Background(), []string{"-version"}, nil, runHooks{stdout: &stdout, stderr: &stderr})
+	if code != 0 {
+		t.Fatalf("exit code %d, want 0; stderr %q", code, stderr.String())
+	}
+	if want := version + "\n"; stdout.String() != want {
+		t.Fatalf("stdout %q, want %q", stdout.String(), want)
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("stderr %q, want empty", stderr.String())
+	}
+}
+
+func TestRunVersionWriteFailureExitsWithOneAndReportsOnStderr(t *testing.T) {
+	t.Parallel()
+	var stderr bytes.Buffer
+	// The path of an os.File write error is not reported; the cause is.
+	writeErr := &fs.PathError{Op: "write", Path: "/private-sentinel/stdout", Err: syscall.ENOSPC}
+	code := runWithHooks(context.Background(), []string{"-version"}, nil, runHooks{stdout: failingWriter{err: writeErr}, stderr: &stderr})
+	if code != 1 {
+		t.Fatalf("exit code %d, want 1", code)
+	}
+	got := stderr.String()
+	if !strings.HasPrefix(got, "ownsand-guest: write version: write: ") || !strings.Contains(got, syscall.ENOSPC.Error()) {
+		t.Fatalf("stderr %q does not report the write failure", got)
+	}
+	if strings.Contains(got, "private-sentinel") {
+		t.Fatalf("stderr leaks the path: %q", got)
 	}
 }
