@@ -2343,13 +2343,24 @@ function artifactPages(field, entries, count = entries.length) {
   ];
 }
 
-function buildJob(name, attempt, conclusion = "success") {
+function buildJob(name, attempt, conclusion = "success", execution = attempt) {
+  // The execution fields identify the run of the job. A failed-jobs rerun
+  // lists a copy of each job that it did not run again under the new
+  // attempt, with the execution fields of the original job.
   return {
     name: `Build server ${name}`,
     run_attempt: attempt,
     status: "completed",
     conclusion,
+    started_at: `2026-01-01T00:0${execution}:00Z`,
+    completed_at: `2026-01-01T00:0${execution}:30Z`,
+    runner_id: 1000 + execution,
   };
+}
+
+// The copy of a build job that a failed-jobs rerun lists under `attempt`.
+function copiedBuildJob(name, attempt, original = 1) {
+  return buildJob(name, attempt, "success", original);
 }
 
 function buildArtifact(
@@ -2441,9 +2452,39 @@ test(
         siteId: 103,
       },
       {
+        title: "failed-jobs rerun reuses the builds behind the listed copies",
+        builds: [],
+        jobs: [
+          copiedBuildJob("accounts-api", 2),
+          copiedBuildJob("ownsand-api", 2),
+        ],
+        servers: "101,102",
+        siteId: 103,
+      },
+      {
         title: "mixed retry combines a rebuilt server and an unchanged sibling",
         builds: [buildArtifact(201, "accounts-api", { attempt: 2 })],
         jobs: [buildJob("accounts-api", 2)],
+        servers: "201,102",
+        siteId: 103,
+      },
+      {
+        title: "mixed failed-jobs rerun combines a rebuild and a copy",
+        builds: [buildArtifact(201, "accounts-api", { attempt: 2 })],
+        jobs: [buildJob("accounts-api", 2), copiedBuildJob("ownsand-api", 2)],
+        servers: "201,102",
+        siteId: 103,
+      },
+      {
+        title: "a second failed-jobs rerun follows copies to the first build",
+        attempt: 3,
+        builds: [buildArtifact(201, "accounts-api", { attempt: 2 })],
+        jobs: [
+          buildJob("accounts-api", 2),
+          copiedBuildJob("ownsand-api", 2),
+          copiedBuildJob("accounts-api", 3, 2),
+          copiedBuildJob("ownsand-api", 3),
+        ],
         servers: "201,102",
         siteId: 103,
       },
@@ -2451,6 +2492,7 @@ test(
       await t.test(scenario.title, (t) => {
         const data = {
           plan: scenario.plan,
+          attempt: scenario.attempt,
           jobs: [...oldJobs, ...scenario.jobs],
           artifacts: [...oldArtifacts, ...scenario.builds],
           siteId: scenario.siteId,
@@ -2530,6 +2572,15 @@ test(
           ],
         },
         /Latest build of accounts-api did not succeed/,
+      ],
+      [
+        "copied build missing the original upload",
+        "servers",
+        {
+          jobs: [...jobs, copiedBuildJob("accounts-api", 2)],
+          artifacts: [ownsand, sites],
+        },
+        /artifact named server-20-1-accounts-api, found 0/,
       ],
       [
         "rebuilt server missing an upload",
