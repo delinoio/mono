@@ -32,10 +32,14 @@ import (
 // matching statement. By default, the proxy holds the reply until release.
 // An early drop closes the API connection first and holds COMMIT until release,
 // so the original transaction keeps its locks after the API sees the error.
+// In autocommit mode the proxy intercepts the reply of the first matching
+// statement that runs outside an explicit transaction: the server applies the
+// statement, and the API gets a closed connection instead of the reply.
 type transactionCommitFault struct {
 	ctx          context.Context
 	early        bool
 	rollback     bool
+	autocommit   bool
 	deliverReply bool
 	matches      func(string) bool
 	triggered    atomic.Bool
@@ -183,6 +187,10 @@ func (f *transactionCommitFault) serve(client net.Conn, upstream *pgconn.Config)
 			name, _, _ := strings.Cut(rest, "\x00")
 			if f.matches(statements[name]) {
 				claim = true
+				if f.autocommit && f.triggered.CompareAndSwap(false, true) {
+					intercepting.Store(true)
+					close(f.intercepted)
+				}
 			}
 		case 'Q': // Query
 			query := string(bytes.TrimRight(pkt[5:], "\x00"))
