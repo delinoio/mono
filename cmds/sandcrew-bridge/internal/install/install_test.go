@@ -171,6 +171,8 @@ type fakeRunner struct {
 	npmRuns     [][]string
 	npmEnv      [][]string
 	versionRuns int
+	// versionNames records the executable of each `--version` run.
+	versionNames []string
 	// skipEntry makes a successful npm run leave no adapter entry script.
 	skipEntry bool
 	// requireFile, when set, must exist as a file before an npm run starts.
@@ -182,6 +184,7 @@ func (r *fakeRunner) Run(_ context.Context, dir string, env []string, name strin
 	defer r.mu.Unlock()
 	if slices.Equal(args, []string{"--version"}) {
 		r.versionRuns++
+		r.versionNames = append(r.versionNames, name)
 		if r.version == "" {
 			return nil, errors.New("not found")
 		}
@@ -711,7 +714,15 @@ func TestLastLine(t *testing.T) {
 // the adapter). An empty version leaves the package out.
 func preinstalledNode(t *testing.T, installer *Installer, adapterVersion, agentVersion string) string {
 	t.Helper()
-	prefix := t.TempDir()
+	// The installer resolves symbolic links in the PATH entry before it probes
+	// it. Return the real prefix so that tests compare the paths the installer
+	// reports with paths that are already resolved: temporary directories sit
+	// behind /var -> /private/var on macOS and behind 8.3 short names on
+	// Windows.
+	prefix, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	archive := installer.Pins.Runtimes[pins.RuntimeNode].Targets[installer.Target]
 	for _, file := range []string{archive.Executable, archive.NpmCli} {
 		path := filepath.Join(prefix, filepath.FromSlash(file))
@@ -1039,6 +1050,68 @@ func TestPreinstalledRuntimeWithoutTheLayoutExecutableIsNotUsed(t *testing.T) {
 	}
 	if srv.requests.Load() != 1 || len(runner.npmRuns) != 1 || runner.npmRuns[0][0] != result.RuntimePath {
 		t.Fatalf("%d downloads, npm runs %v", srv.requests.Load(), runner.npmRuns)
+	}
+}
+
+func TestPreinstalledRuntimeThatDiffersFromTheLayoutExecutableIsNotUsed(t *testing.T) {
+	t.Parallel()
+
+	archive := nodeTarGz(t, "node-linux")
+	srv := newServer(t, archive, 0)
+	runner := &fakeRunner{version: "v" + testVersion}
+	installer := newInstaller(t, testPins(t, srv.URL+"/node", digest(archive)), pins.TargetLinuxAMD64, runner)
+	prefix := preinstalledNode(t, installer, "0.113.0", "0.3.331")
+	// PATH resolves to sbin/node, which reports the pinned version. The
+	// reconstructed layout path bin/node is a different regular file that was
+	// never probed, and npm is present.
+	probed := filepath.Join(prefix, "sbin", "node")
+	if err := os.MkdirAll(filepath.Dir(probed), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(probed, []byte("probed"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	installer.LookPath = func(string) (string, error) { return probed, nil }
+
+	result, err := installer.Install(context.Background(), claude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archiveRoot := filepath.Join(installer.AgentsDir, "node", testVersion, "node-linux")
+	if result.RuntimePreinstalled || result.AdapterPreinstalled || result.RuntimePath != filepath.Join(archiveRoot, "bin", "node") || !regularFile(result.RuntimePath) {
+		t.Fatalf("result %+v is not the archive runtime", result)
+	}
+	if !slices.Equal(runner.versionNames, []string{probed}) {
+		t.Fatalf("version probes %v", runner.versionNames)
+	}
+	if srv.requests.Load() != 1 || len(runner.npmRuns) != 1 || runner.npmRuns[0][0] != result.RuntimePath {
+		t.Fatalf("%d downloads, npm runs %v", srv.requests.Load(), runner.npmRuns)
+	}
+}
+
+func TestPreinstalledRuntimeThroughASymlinkToTheLayoutExecutableIsUsed(t *testing.T) {
+	t.Parallel()
+
+	if !symlinksSupported(t) {
+		t.Skip("symbolic links are not supported")
+	}
+	srv := newServer(t, nil, 100)
+	runner := &fakeRunner{version: "v" + testVersion}
+	installer := newInstaller(t, testPins(t, srv.URL+"/node", strings.Repeat("0", 64)), pins.TargetLinuxAMD64, runner)
+	prefix := preinstalledNode(t, installer, "0.113.0", "0.3.331")
+	layoutNode := filepath.Join(prefix, "bin", "node")
+	link := filepath.Join(t.TempDir(), "node")
+	if err := os.Symlink(layoutNode, link); err != nil {
+		t.Fatal(err)
+	}
+	installer.LookPath = func(string) (string, error) { return link, nil }
+
+	result, err := installer.Install(context.Background(), claude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.RuntimePreinstalled || result.RuntimePath != layoutNode || srv.requests.Load() != 0 {
+		t.Fatalf("result %+v, %d downloads", result, srv.requests.Load())
 	}
 }
 
