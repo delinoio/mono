@@ -76,11 +76,16 @@ function readStoredLanguage(storageKey: string): string | null {
   }
 }
 
-function storeLanguage(storageKey: string, lang: string) {
+/** Returns true when the selection is kept in `localStorage`. */
+function storeLanguage(storageKey: string, lang: string): boolean {
   try {
-    globalThis.localStorage?.setItem(storageKey, lang);
+    const storage = globalThis.localStorage;
+    if (!storage) return false;
+    storage.setItem(storageKey, lang);
+    return true;
   } catch {
     // The selection still applies to this page; it is not kept.
+    return false;
   }
 }
 
@@ -219,7 +224,7 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
         // promise then resolves without throwing, because the caller did not
         // fail; its selection was superseded by the unmount.
         if (request !== latest.current || !mounted.current) return;
-        storeLanguage(storageKey, lang);
+        const kept = storeLanguage(storageKey, lang);
         applyDocumentLanguage(lang);
         setCurrent({ lang, messages });
         if (persistEffectiveLanguage) {
@@ -232,7 +237,17 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
               // The queue can wait on a slow earlier write; an unmount in
               // the meantime cancels this write.
               if (request !== latest.current || !mounted.current) return;
-              return persist(lang);
+              // A slow earlier write can delay this one while another tab
+              // stores a newer explicit selection. Writing the captured
+              // language then would overwrite it in the shared persistence,
+              // for example the push worker preference, so the write re-reads
+              // the shared storage like `loadInitialLanguage`. Without a kept
+              // selection or a registered stored language, it writes the
+              // language of this call.
+              const stored = kept ? readStoredLanguage(storageKey) : null;
+              return persist(
+                stored && isRegistered(registry, stored) ? stored : lang,
+              );
             });
           persistQueue.current = write;
           await write;
