@@ -22,6 +22,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -928,16 +929,29 @@ func TestAttachOffsetsAndPaused(t *testing.T) {
 // hang it until the test binary times out.
 const waitBound = 15 * time.Second
 
+// waitPollInterval is the longest pause between two polls of waitUntil.
+const waitPollInterval = 10 * time.Millisecond
+
 // waitUntil polls cond until it holds and reports whether it held within bound.
+// A poll that returns true after the deadline does not count as success, and a
+// pause never runs past the deadline.
 func waitUntil(bound time.Duration, cond func() bool) bool {
 	deadline := time.Now().Add(bound)
-	for !cond() {
-		if time.Now().After(deadline) {
+	for {
+		held := cond()
+		now := time.Now()
+		if now.After(deadline) {
 			return false
 		}
-		time.Sleep(10 * time.Millisecond)
+		if held {
+			return true
+		}
+		remaining := deadline.Sub(now)
+		if remaining <= 0 {
+			return false
+		}
+		time.Sleep(min(waitPollInterval, remaining))
 	}
-	return true
 }
 
 // awaitOutcome receives the outcome of an exec and reports whether it arrived
@@ -974,6 +988,36 @@ func TestWaitHelpersAreBounded(t *testing.T) {
 	if out, ok := awaitOutcome(done, bound); !ok || !out.Finished {
 		t.Fatalf("awaitOutcome: %+v %v", out, ok)
 	}
+}
+
+func TestWaitUntilRejectsLateSuccess(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		// The condition takes 2ms to answer, so its true answer arrives after
+		// the 1ms deadline and must not count as success.
+		if waitUntil(time.Millisecond, func() bool {
+			time.Sleep(2 * time.Millisecond)
+			return true
+		}) {
+			t.Fatal("waitUntil accepted a condition that held only after the deadline")
+		}
+
+		// A condition that holds at the deadline is still timely.
+		begin := time.Now()
+		if !waitUntil(25*time.Millisecond, func() bool { return time.Since(begin) >= 20*time.Millisecond }) {
+			t.Fatal("waitUntil missed a condition that holds before the deadline")
+		}
+
+		// The pause is capped to the time left, so the wait never ends later
+		// than the bound.
+		begin = time.Now()
+		if waitUntil(15*time.Millisecond, func() bool { return false }) {
+			t.Fatal("waitUntil reported a condition that never holds")
+		}
+		if elapsed := time.Since(begin); elapsed != 15*time.Millisecond {
+			t.Fatalf("waitUntil took %v for a 15ms bound", elapsed)
+		}
+	})
 }
 
 func TestExecSandboxEnded(t *testing.T) {
