@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -982,7 +983,10 @@ func newHandshakeListener(t *testing.T, timeout time.Duration) (*vsockListener, 
 	return vl, path
 }
 
-// readUntilClosed reports whether the peer closes c within wait.
+// readUntilClosed reports whether the peer closes c within wait. A close that
+// finds unread bytes in the peer's receive queue (a CONNECT line that the
+// handshake goroutine has not read yet) resets the unix socket, so the read
+// ends with ECONNRESET instead of EOF. Both mean the peer closed the socket.
 func readUntilClosed(t *testing.T, c net.Conn, wait time.Duration) bool {
 	t.Helper()
 	if err := c.SetReadDeadline(time.Now().Add(wait)); err != nil {
@@ -990,7 +994,7 @@ func readUntilClosed(t *testing.T, c net.Conn, wait time.Duration) bool {
 	}
 	var b [1]byte
 	_, err := c.Read(b[:])
-	return errors.Is(err, io.EOF)
+	return errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET)
 }
 
 // Close of the fixture listener closes an accepted socket whose CONNECT line
