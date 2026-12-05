@@ -19,8 +19,12 @@ func TestWaitGuestResultRechecksExitAfterReadiness(t *testing.T) {
 		exit     bool
 		wantErr  string
 		wantIs   error
+		// exitAfterReady keeps exited open when the wait starts and closes it
+		// after the readiness receive, so only the recheck can observe it.
+		exitAfterReady bool
 	}{
 		{name: "closed exit with successful readiness", exit: true, wantErr: "hcsrt: the VM stopped during boot"},
+		{name: "exit confirmed after successful readiness", exitAfterReady: true, wantErr: "hcsrt: the VM stopped during boot"},
 		{name: "open exit with successful readiness"},
 		{name: "probe error", readyErr: probeErr, wantErr: "hcsrt: guest helper not ready", wantIs: probeErr},
 	} {
@@ -33,7 +37,11 @@ func TestWaitGuestResultRechecksExitAfterReadiness(t *testing.T) {
 				close(exited)
 			}
 
-			err := waitGuestResult(ready, exited)
+			var afterReady func()
+			if tc.exitAfterReady {
+				afterReady = func() { close(exited) }
+			}
+			err := waitGuestResultWith(ready, exited, afterReady)
 			if tc.wantErr == "" {
 				if err != nil {
 					t.Fatalf("waitGuestResult() = %v, want nil", err)
