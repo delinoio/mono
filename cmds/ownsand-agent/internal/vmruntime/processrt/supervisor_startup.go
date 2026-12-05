@@ -24,6 +24,22 @@ const supervisorStartTimeout = 10 * time.Second
 // It is a variable only so that the launcher tests can shorten it.
 var supervisorSignalTimeout = 5 * time.Second
 
+// supervisorCleanupBudget bounds the supervisor's cleanup of the helper's exec
+// workers: the stop confirmations and the process listing share it. When it
+// ends, the supervisor still kills and reaps the helper.
+const supervisorCleanupBudget = helperStopTimeout
+
+// supervisorReapMargin is the time that the supervisor gets after its cleanup
+// budget to send the final signals, reap the helper and exit.
+const supervisorReapMargin = 3 * time.Second
+
+// supervisorReapGrace is how long reapUnresponsiveSupervisor lets a supervisor
+// exit after the control pipe closed, before it kills the supervisor. It must
+// exceed supervisorCleanupBudget: a supervisor killed during its cleanup never
+// reaches the SIGKILL of the helper's group. It must also stay below
+// stopTimeout, the wait of Delete and of a failed start for the exit.
+const supervisorReapGrace = supervisorCleanupBudget + supervisorReapMargin
+
 // Control bytes carry a signal number. The leaderOnly flag asks the
 // supervisor to signal the helper process alone, not its process group.
 const leaderOnly = 0x80
@@ -68,7 +84,8 @@ func awaitSupervisorReply(ctx context.Context, timeout time.Duration, decode fun
 // blocks, so run it in a goroutine that owns the supervisor until it is
 // reaped. Closing the control pipe asks a live supervisor to kill the helper
 // and exit; kill is the fallback when it does not exit within grace (for
-// example because it is stuck before it reads the control pipe).
+// example because it is stuck before it reads the control pipe). Pass
+// supervisorReapGrace so that a live supervisor can finish its cleanup.
 func reapUnresponsiveSupervisor(closeControl, kill func(), exited <-chan struct{}, grace time.Duration) {
 	closeControl()
 	timer := time.NewTimer(grace)
