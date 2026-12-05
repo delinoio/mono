@@ -1,0 +1,290 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package cli
+
+import (
+	"encoding/base64"
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+
+	"github.com/delinoio/mono/cmds/internal/credstore"
+	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
+)
+
+// savedOrganization returns the organization ID in config.json, or "" when
+// the file or the field is missing.
+func savedOrganization(t *testing.T, f *fixture) string {
+	t.Helper()
+	s, err := (&app{env: Env{LookupEnv: func(k string) (string, bool) { v, ok := f.env[k]; return v, ok }}}).loadSettings()
+	if err != nil {
+		t.Fatalf("load settings: %v", err)
+	}
+	return s.OrganizationID
+}
+
+// seedSavedOrganization writes config.json directly, so that a test can save
+// an ID spelling that the fake server would not accept for 'org use'.
+func seedSavedOrganization(t *testing.T, f *fixture, org string) {
+	t.Helper()
+	b := []byte(`{"organization_id":"` + org + `"}`)
+	if err := os.WriteFile(filepath.Join(f.cfg, configFile), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// becomeMember makes the stored Logto access token belong to a plain member of
+// org, so that 'member leave' can remove the caller. The seeded owner cannot
+// leave.
+func becomeMember(t *testing.T, f *fixture, org string) {
+	t.Helper()
+	const memberID = "member-2"
+	if !f.srv.AddMember(org, memberID, sandrunv1.Role_ROLE_MEMBER) {
+		t.Fatalf("AddMember: unknown organization %s", org)
+	}
+	jwt := "e30." + base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"`+memberID+`"}`)) + ".sig"
+	f.srv.AccessToken = jwt
+	st := credstore.Store{Dir: f.cfg, Program: "sandrun"}
+	if err := st.Save(&credstore.Credentials{
+		LogtoEndpoint: "https://logto.example.com", AppID: "app", Resource: DefaultLogtoResource,
+		RefreshToken: "refresh", AccessToken: jwt, AccessTokenExpiry: time.Now().Add(time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// requireNoSelection checks that an organization-scoped command without an
+// override no longer selects any organization.
+func requireNoSelection(t *testing.T, f *fixture) {
+	t.Helper()
+	delete(f.env, EnvOrganization)
+	r := f.run("", "member", "list")
+	if r.code != ExitUsage || !strings.Contains(r.stderr, "needs an organization") {
+		t.Fatalf("member list after cleanup = %d, stdout %q, stderr %q; want the missing organization usage error", r.code, r.stdout, r.stderr)
+	}
+}
+
+// 'org delete' of the saved organization clears the saved selection, however
+// the UUID letter case differs, and a later command without an override does
+// not select the removed ID.
+func TestOrgDeleteClearsSavedOrganization(t *testing.T) {
+	for name, spell := range map[string]func(string) string{
+		"same spelling":  func(s string) string { return s },
+		"saved in upper": strings.ToUpper,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			seedSavedOrganization(t, f, spell(f.org))
+			r := f.ok("", "org", "delete", f.org)
+			if !strings.Contains(r.stderr, "Deleted the organization") {
+				t.Fatalf("stderr = %q", r.stderr)
+			}
+			if got := savedOrganization(t, f); got != "" {
+				t.Fatalf("saved organization = %q, want it cleared", got)
+			}
+			requireNoSelection(t, f)
+		})
+	}
+}
+
+// 'member leave' of the saved organization clears the saved selection. An
+// explicit --org that equals the saved ID, in any letter case, clears it too.
+func TestMemberLeaveClearsSavedOrganization(t *testing.T) {
+	for name, tc := range map[string]struct {
+		saved func(string) string
+		args  func(org string) []string
+	}{
+		"saved organization": {func(s string) string { return s }, func(string) []string { return []string{"member", "leave"} }},
+		"matching --org":     {func(s string) string { return s }, func(org string) []string { return []string{"--org", org, "member", "leave"} }},
+		"saved in upper":     {strings.ToUpper, func(org string) []string { return []string{"--org", org, "member", "leave"} }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			becomeMember(t, f, f.org)
+			seedSavedOrganization(t, f, tc.saved(f.org))
+			f.ok("", tc.args(f.org)...)
+			if got := savedOrganization(t, f); got != "" {
+				t.Fatalf("saved organization = %q, want it cleared", got)
+			}
+			requireNoSelection(t, f)
+		})
+	}
+	t.Run("matching SANDRUN_ORG", func(t *testing.T) {
+		f := newFixture(t)
+		becomeMember(t, f, f.org)
+		f.ok("", "org", "use", f.org)
+		f.env[EnvOrganization] = f.org
+		f.ok("", "member", "leave")
+		if got := savedOrganization(t, f); got != "" {
+			t.Fatalf("saved organization = %q, want it cleared", got)
+		}
+		requireNoSelection(t, f)
+	})
+}
+
+// A successful operation on a different organization, with or without an
+// explicit override, leaves the saved default in place.
+func TestLeaveAndDeleteKeepDifferentSavedOrganization(t *testing.T) {
+	t.Run("org delete", func(t *testing.T) {
+		f := newFixture(t)
+		other := f.srv.AddOrganization("other").GetOrganizationId()
+		f.ok("", "org", "use", f.org)
+		f.ok("", "org", "delete", other)
+		if got := savedOrganization(t, f); got != f.org {
+			t.Fatalf("saved organization = %q, want %q", got, f.org)
+		}
+	})
+	t.Run("member leave with --org", func(t *testing.T) {
+		f := newFixture(t)
+		other := f.srv.AddOrganization("other").GetOrganizationId()
+		becomeMember(t, f, other)
+		f.ok("", "org", "use", f.org)
+		f.ok("", "--org", other, "member", "leave")
+		if got := savedOrganization(t, f); got != f.org {
+			t.Fatalf("saved organization = %q, want %q", got, f.org)
+		}
+	})
+	t.Run("member leave with SANDRUN_ORG", func(t *testing.T) {
+		f := newFixture(t)
+		other := f.srv.AddOrganization("other").GetOrganizationId()
+		becomeMember(t, f, other)
+		f.ok("", "org", "use", f.org)
+		f.env[EnvOrganization] = other
+		f.ok("", "member", "leave")
+		if got := savedOrganization(t, f); got != f.org {
+			t.Fatalf("saved organization = %q, want %q", got, f.org)
+		}
+	})
+}
+
+// A failed RPC preserves the saved selection.
+func TestFailedLeaveAndDeleteKeepSavedOrganization(t *testing.T) {
+	t.Run("org delete", func(t *testing.T) {
+		f := newFixture(t)
+		f.ok("", "org", "use", f.org)
+		f.srv.Fail(sandrunv1connect.OrganizationServiceDeleteOrganizationProcedure,
+			connect.NewError(connect.CodePermissionDenied, errors.New("denied")))
+		if r := f.run("", "org", "delete", f.org); r.code != ExitError {
+			t.Fatalf("org delete = %d, want %d: %s", r.code, ExitError, r.stderr)
+		}
+		if got := savedOrganization(t, f); got != f.org {
+			t.Fatalf("saved organization = %q, want %q", got, f.org)
+		}
+	})
+	t.Run("member leave", func(t *testing.T) {
+		f := newFixture(t)
+		becomeMember(t, f, f.org)
+		f.ok("", "org", "use", f.org)
+		f.srv.Fail(sandrunv1connect.MemberServiceRemoveMemberProcedure,
+			connect.NewError(connect.CodeFailedPrecondition, errors.New("last owner")))
+		if r := f.run("", "member", "leave"); r.code != ExitError {
+			t.Fatalf("member leave = %d, want %d: %s", r.code, ExitError, r.stderr)
+		}
+		if got := savedOrganization(t, f); got != f.org {
+			t.Fatalf("saved organization = %q, want %q", got, f.org)
+		}
+	})
+}
+
+// With no saved organization, a successful delete leaves no settings file
+// behind and still succeeds.
+func TestOrgDeleteWithoutSavedOrganizationWritesNothing(t *testing.T) {
+	f := newFixture(t)
+	f.ok("", "org", "delete", f.org)
+	if _, err := os.Stat(filepath.Join(f.cfg, configFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("config.json stat error = %v, want not exist", err)
+	}
+}
+
+// The cleanup and 'org use' take the same cross-process lock for their
+// read-modify-write. While another process holds the lock, neither command
+// touches config.json, so a cleanup cannot clear a newer selection that it
+// did not read under the lock.
+func TestSavedOrganizationUpdatesWaitForSettingsLock(t *testing.T) {
+	f := newFixture(t)
+	other := f.srv.AddOrganization("other").GetOrganizationId()
+	f.ok("", "org", "use", f.org)
+	st := credstore.Store{Dir: f.cfg, Program: "sandrun"}
+
+	locked := make(chan struct{})
+	release := make(chan struct{})
+	lockDone := make(chan error, 1)
+	go func() {
+		lockDone <- st.WithLock(func() error {
+			close(locked)
+			<-release
+			return nil
+		})
+	}()
+	<-locked
+
+	type outcome struct{ r result }
+	deleted := make(chan outcome, 1)
+	go func() { deleted <- outcome{f.run("", "org", "delete", f.org)} }()
+	used := make(chan outcome, 1)
+	go func() { used <- outcome{f.run("", "org", "use", other)} }()
+
+	select {
+	case o := <-deleted:
+		t.Fatalf("org delete finished while the settings lock was held: %+v", o.r)
+	case o := <-used:
+		t.Fatalf("org use finished while the settings lock was held: %+v", o.r)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if got := savedOrganization(t, f); got != f.org {
+		t.Fatalf("saved organization changed to %q while the lock was held", got)
+	}
+
+	close(release)
+	if err := <-lockDone; err != nil {
+		t.Fatal(err)
+	}
+	for _, ch := range []chan outcome{deleted, used} {
+		if o := <-ch; o.r.code != 0 {
+			t.Fatalf("command exited %d: %s", o.r.code, o.r.stderr)
+		}
+	}
+	// Whichever command took the lock first, the final state is one of the
+	// two serialized results: cleared (delete last) or the other ID (use last).
+	if got := savedOrganization(t, f); got != "" && got != other {
+		t.Fatalf("saved organization = %q, want empty or %q", got, other)
+	}
+}
+
+// A cleanup that cannot take the settings lock warns but does not fail the
+// command, because the server already applied the operation.
+func TestOrgDeleteCleanupFailureWarns(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// Not run on Windows: the credential load there also takes the lock,
+		// so the fixture could not reach the cleanup with a broken lock path.
+		t.Skip("the credential load takes the store lock on Windows")
+	}
+	f := newFixture(t)
+	f.ok("", "org", "use", f.org)
+	// A directory in place of the lock file makes the lock fail to open while
+	// the credential load, which does not lock on Linux and macOS, still works.
+	lock := filepath.Join(f.cfg, credstore.LockFileName)
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(lock, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r := f.run("", "org", "delete", f.org)
+	if r.code != 0 {
+		t.Fatalf("org delete = %d, want 0: %s", r.code, r.stderr)
+	}
+	if !strings.Contains(r.stderr, "Deleted the organization") || !strings.Contains(r.stderr, "Warning: could not clear the saved organization "+f.org) {
+		t.Fatalf("stderr = %q, want the delete message and the cleanup warning", r.stderr)
+	}
+	if got := savedOrganization(t, f); got != f.org {
+		t.Fatalf("saved organization = %q, want %q kept after the failed cleanup", got, f.org)
+	}
+}

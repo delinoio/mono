@@ -275,12 +275,12 @@ func (a *app) orgUse(ctx context.Context, name string, args []string) error {
 			return err
 		}
 	}
-	s, err := a.loadSettings()
-	if err != nil {
-		s = settings{}
-	}
-	s.OrganizationID = rest[0]
-	if err := a.saveSettings(s); err != nil {
+	// Save under the settings lock so that it cannot interleave with the
+	// cleanup of a concurrent leave or delete.
+	if err := a.updateSettings(func(s *settings) bool {
+		s.OrganizationID = rest[0]
+		return true
+	}); err != nil {
 		return err
 	}
 	fmt.Fprintf(a.env.Stderr, "Commands now use the organization %s.\n", rest[0])
@@ -301,6 +301,7 @@ func (a *app) orgDelete(ctx context.Context, name string, args []string) error {
 		return err
 	}
 	fmt.Fprintf(a.env.Stderr, "Deleted the organization %s.\n", rest[0])
+	a.forgetOrganization(rest[0])
 	return nil
 }
 
@@ -420,6 +421,7 @@ func (a *app) memberLeave(ctx context.Context, name string, args []string) error
 		return err
 	}
 	fmt.Fprintf(a.env.Stderr, "Left the organization %s.\n", org)
+	a.forgetOrganization(org)
 	return nil
 }
 
