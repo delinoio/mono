@@ -129,7 +129,9 @@ func waitObserved(budget time.Duration, what string, cond observeCondition) erro
 	for {
 		ok, err := cond(ctx)
 		if err != nil {
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			// Connect propagates the deadline to the server, which may report
+			// DeadlineExceeded just before the client context itself expires.
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) || connect.CodeOf(err) == connect.CodeDeadlineExceeded {
 				return fmt.Errorf("timed out waiting for %s: %w", what, err)
 			}
 			return fmt.Errorf("observing %s: %w", what, err)

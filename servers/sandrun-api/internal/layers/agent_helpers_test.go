@@ -221,20 +221,45 @@ func (w *agentWorld) requestBySource(t *testing.T, key string) *sandrunv1.Reques
 
 func (w *agentWorld) request(t *testing.T, id string) *sandrunv1.Request {
 	t.Helper()
-	resp, err := w.env.User(w.org.Owner).Work.GetRequest(context.Background(), connect.NewRequest(&sandrunv1.GetRequestRequest{OrganizationId: w.org.ID, RequestId: id}))
+	r, err := getRequest(context.Background(), w.env.User(w.org.Owner).Work, w.org.ID, id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return resp.Msg.GetRequest()
+	return r
+}
+
+// getRequest reads one request. The caller context bounds the RPC, so a stalled
+// server cannot outlive the deadline of a wait.
+func getRequest(ctx context.Context, work sandrunv1connect.WorkServiceClient, organizationID, id string) (*sandrunv1.Request, error) {
+	resp, err := work.GetRequest(ctx, connect.NewRequest(&sandrunv1.GetRequestRequest{OrganizationId: organizationID, RequestId: id}))
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg.GetRequest(), nil
+}
+
+// waitRequestState polls a request until it reaches state. Every read runs under
+// the shared budget deadline, so a stalled GetRequest ends the wait with the
+// expected-state timeout report instead of hanging the test.
+func waitRequestState(budget time.Duration, work sandrunv1connect.WorkServiceClient, organizationID, id string, state sandrunv1.RequestState) (*sandrunv1.Request, error) {
+	var r *sandrunv1.Request
+	err := waitObserved(budget, "request "+state.String(), func(ctx context.Context) (bool, error) {
+		got, err := getRequest(ctx, work, organizationID, id)
+		if err != nil {
+			return false, err
+		}
+		r = got
+		return r.GetState() == state, nil
+	})
+	return r, err
 }
 
 func (w *agentWorld) waitRequest(t *testing.T, id string, state sandrunv1.RequestState) *sandrunv1.Request {
 	t.Helper()
-	var r *sandrunv1.Request
-	eventually(t, "request "+state.String(), func() bool {
-		r = w.request(t, id)
-		return r.GetState() == state
-	})
+	r, err := waitRequestState(observeBudget, w.env.User(w.org.Owner).Work, w.org.ID, id, state)
+	if err != nil {
+		t.Fatal(err)
+	}
 	return r
 }
 
