@@ -1586,7 +1586,26 @@ func (m *Manager) pauseResume(ctx context.Context, id string, pause bool) (*owns
 		}
 		cancel()
 	}
+	// A resumed VM can exit after the runtime reported the resume, while the
+	// exit watcher still waits for the command lock that this command holds.
+	// Publishing RUNNING for such a VM would reset the idle deadline of a
+	// sandbox that is already lost. The exit is checked only when the guard
+	// first runs, before the record is committed: the exit watcher cannot
+	// record the loss until this command returns, and an exit that the
+	// recheck after the save observes would leave a saved revision that is
+	// never published. An exit after the first check is left to the exit
+	// watcher, as for any exit after the commit.
+	exitChecked := pause
 	updated, err := m.updateIfRechecked(sb, func() bool {
+		if !exitChecked {
+			exitChecked = true
+			select {
+			case <-vm.Exited():
+				m.logger.Error("sandbox VM exited during resume", "sandbox_id", id)
+				return false
+			default:
+			}
+		}
 		return m.canPublishPauseResumeLocked(sb, m.now())
 	}, func(r *Record) {
 		r.State = to
