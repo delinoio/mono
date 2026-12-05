@@ -136,7 +136,7 @@ func TestSignalHelperProcess(t *testing.T) {
 			http.Error(w, "request cancelled", http.StatusServiceUnavailable)
 			return
 		}
-		_, _ = io.WriteString(w, "completed")
+		_, _ = io.WriteString(w, heldResponseBody)
 	})
 
 	serveMetrics := func(ctx context.Context) error {
@@ -411,29 +411,162 @@ func (h *helperProcess) waitForListenerClosure() {
 	}
 }
 
-// getAsync starts a GET and delivers the status code, or -1 on a client error.
-func getAsync(url string) <-chan int {
+// heldResponseBody is the exact body the /hold handler writes when the test
+// releases it with a live request context.
+const heldResponseBody = "completed"
+
+// asyncResponse is the outcome of a getAsync request. A client or body read
+// failure sets err; status and body then hold whatever arrived before it.
+type asyncResponse struct {
+	status int
+	body   string
+	err    error
+}
+
+// checkHeld reports why the response is not the completed /hold response:
+// a request or body read error, a status other than 200, or a body that is
+// empty, truncated or otherwise not heldResponseBody.
+func (r asyncResponse) checkHeld() error {
+	switch {
+	case r.err != nil:
+		return fmt.Errorf("held request failed with status %d and body %q: %w", r.status, r.body, r.err)
+	case r.status != http.StatusOK:
+		return fmt.Errorf("held request status = %d, want %d (body %q)", r.status, http.StatusOK, r.body)
+	case r.body != heldResponseBody:
+		return fmt.Errorf("held request body = %q, want %q", r.body, heldResponseBody)
+	}
+	return nil
+}
+
+// getAsync starts a GET and delivers the status code and the whole body, or
+// the client or body read error.
+func getAsync(url string) <-chan asyncResponse {
 	return getAsyncContext(context.Background(), url)
 }
 
-// getAsyncContext is getAsync with a request that ctx can cancel.
-func getAsyncContext(ctx context.Context, url string) <-chan int {
-	status := make(chan int, 1)
+// getAsyncContext is getAsync with a request that ctx can cancel. It reads the
+// body to completion so that a handler that fails after it wrote the headers
+// cannot pass as a clean response.
+func getAsyncContext(ctx context.Context, url string) <-chan asyncResponse {
+	result := make(chan asyncResponse, 1)
 	go func() {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		if err != nil {
-			status <- -1
+			result <- asyncResponse{err: err}
 			return
 		}
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
-			status <- -1
+			result <- asyncResponse{err: err}
 			return
 		}
-		_ = resp.Body.Close()
-		status <- resp.StatusCode
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		result <- asyncResponse{status: resp.StatusCode, body: string(body), err: err}
 	}()
-	return status
+	return result
+}
+
+// TestHeldResponseCheckRejectsIncompleteBodies is the negative control for the
+// held-response assertions: a synthetic empty or truncated body, a body read
+// error, a wrong status and a client error must each fail with a diagnostic.
+func TestHeldResponseCheckRejectsIncompleteBodies(t *testing.T) {
+	t.Parallel()
+
+	readErr := io.ErrUnexpectedEOF
+	for _, tc := range []struct {
+		name string
+		resp asyncResponse
+		want string
+	}{
+		{name: "complete", resp: asyncResponse{status: http.StatusOK, body: heldResponseBody}},
+		{name: "empty body", resp: asyncResponse{status: http.StatusOK}, want: `body = ""`},
+		{name: "truncated body", resp: asyncResponse{status: http.StatusOK, body: "complet"}, want: `body = "complet"`},
+		{name: "body read error", resp: asyncResponse{status: http.StatusOK, body: "comp", err: readErr}, want: "unexpected EOF"},
+		{name: "client error", resp: asyncResponse{err: errors.New("dial failed")}, want: "dial failed"},
+		{name: "wrong status", resp: asyncResponse{status: http.StatusServiceUnavailable, body: "request cancelled"}, want: "status = 503"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := tc.resp.checkHeld()
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("checkHeld() = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("checkHeld() = %v, want an error containing %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// TestGetAsyncReadsHeldBodyToCompletion drives getAsync against servers that
+// deliver the full, an empty and a cut-short body, so the helper itself
+// surfaces what a status-only helper discarded.
+func TestGetAsyncReadsHeldBodyToCompletion(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		handler http.HandlerFunc
+		wantErr bool
+		want    string
+	}{
+		{
+			name: "complete",
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.WriteString(w, heldResponseBody)
+			},
+		},
+		{
+			name:    "empty body",
+			handler: func(w http.ResponseWriter, r *http.Request) {},
+			want:    `body = ""`,
+		},
+		{
+			// The declared length exceeds what is written. The flush sends the
+			// headers and the prefix before the abort closes the connection,
+			// so the client reads a prefix and then an unexpected EOF.
+			name: "truncated body",
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Length", strconv.Itoa(len(heldResponseBody)))
+				_, _ = io.WriteString(w, heldResponseBody[:4])
+				w.(http.Flusher).Flush()
+				panic(http.ErrAbortHandler)
+			},
+			wantErr: true,
+			want:    "unexpected EOF",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			server := httptest.NewServer(tc.handler)
+			t.Cleanup(server.Close)
+
+			select {
+			case resp := <-getAsync(server.URL):
+				if tc.wantErr && resp.err == nil {
+					t.Errorf("getAsync error = nil, want a body read error; response %+v", resp)
+				}
+				err := resp.checkHeld()
+				if tc.want == "" {
+					if err != nil {
+						t.Fatalf("checkHeld() = %v, want nil", err)
+					}
+					return
+				}
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("checkHeld() = %v, want an error containing %q", err, tc.want)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("getAsync did not deliver a response within 5s")
+			}
+		})
+	}
 }
 
 func TestSecondTerminationSignalTerminatesProcessDuringDrain(t *testing.T) {
@@ -477,7 +610,7 @@ func TestSingleTerminationSignalDrainsInFlightRequestAndExitsZero(t *testing.T) 
 		t.Helper()
 		select {
 		case got := <-status:
-			t.Fatalf("held request finished with status %d %s; output:\n%s", got, stage, h.out.String())
+			t.Fatalf("held request finished with status %d body %q err %v %s; output:\n%s", got.status, got.body, got.err, stage, h.out.String())
 		default:
 		}
 		if h.finished() {
@@ -497,8 +630,8 @@ func TestSingleTerminationSignalDrainsInFlightRequestAndExitsZero(t *testing.T) 
 	h.release()
 	select {
 	case got := <-status:
-		if got != http.StatusOK {
-			t.Errorf("in-flight request status = %d, want %d; output:\n%s", got, http.StatusOK, h.out.String())
+		if err := got.checkHeld(); err != nil {
+			t.Errorf("in-flight request: %v; output:\n%s", err, h.out.String())
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatalf("held request did not finish within 5s of the release; output:\n%s", h.out.String())
@@ -598,8 +731,8 @@ func TestFirstTerminationSignalPreservesMetricsFailureDrain(t *testing.T) {
 			h.release() // Let the request finish.
 			select {
 			case got := <-status:
-				if got != http.StatusOK {
-					t.Errorf("in-flight request status = %d, want %d; output:\n%s", got, http.StatusOK, h.out.String())
+				if err := got.checkHeld(); err != nil {
+					t.Errorf("in-flight request: %v; output:\n%s", err, h.out.String())
 				}
 			case <-time.After(5 * time.Second):
 				t.Fatalf("held request did not finish after release; output:\n%s", h.out.String())
@@ -644,8 +777,8 @@ func TestServePublicListenerFailureDrainsProcess(t *testing.T) {
 			h.release() // Let the held request finish with a live context.
 			select {
 			case got := <-status:
-				if got != http.StatusOK {
-					t.Fatalf("in-flight response status = %d, want 200; output:\n%s", got, h.out.String())
+				if err := got.checkHeld(); err != nil {
+					t.Fatalf("in-flight response: %v; output:\n%s", err, h.out.String())
 				}
 			case <-time.After(5 * time.Second):
 				t.Fatalf("held request did not finish after release; output:\n%s", h.out.String())
