@@ -254,6 +254,22 @@ function fixtureStartTime(pid) {
   )[1];
 }
 
+// Returns the inherited shell environment without the Portless variables that
+// select the proxy mode, port and state directory. A developer shell with
+// PORTLESS_HTTPS=0 or PORTLESS_PORT set would otherwise change which port the
+// launcher probes and break fixtures that assume the default HTTPS proxy.
+function shellEnvWithoutPortless() {
+  const {
+    PORTLESS: _shellPortless,
+    PORTLESS_HTTPS: _shellHttps,
+    PORTLESS_PORT: _shellPort,
+    PORTLESS_STATE_DIR: _shellStateDir,
+    PORTLESS_UNPRIVILEGED: _shellUnprivileged,
+    ...shellEnv
+  } = process.env;
+  return shellEnv;
+}
+
 // Runs the requested entry point from the fixture root.
 function run(
   dir,
@@ -271,16 +287,8 @@ function run(
 ) {
   const record = join(dir, "record.jsonl");
   const ps = createPsFixture(dir, psOptions);
-  const {
-    PORTLESS: _shellPortless,
-    PORTLESS_HTTPS: _shellHttps,
-    PORTLESS_PORT: _shellPort,
-    PORTLESS_STATE_DIR: _shellStateDir,
-    PORTLESS_UNPRIVILEGED: _shellUnprivileged,
-    ...shellEnv
-  } = process.env;
   const env = {
-    ...shellEnv,
+    ...shellEnvWithoutPortless(),
     HOME: home,
     USERPROFILE: home,
     FAKE_PORTLESS_RECORD: record,
@@ -498,7 +506,11 @@ test("root dev concurrency covers the workspace's persistent tasks", (t) => {
   const dryRun = spawnSync(
     process.execPath,
     [join(root, "scripts", "dev", launcher), "--dry=json"],
-    { cwd: root, env: { ...process.env, PORTLESS: "0" }, encoding: "utf8" },
+    {
+      cwd: root,
+      env: { ...shellEnvWithoutPortless(), PORTLESS: "0" },
+      encoding: "utf8",
+    },
   );
   assert.equal(dryRun.status, 0, dryRun.stderr);
   // Turbo can print warnings before the JSON graph.
@@ -973,7 +985,7 @@ test(
       {
         cwd: dir,
         env: {
-          ...process.env,
+          ...shellEnvWithoutPortless(),
           HOME: dir,
           USERPROFILE: dir,
           PORTLESS: "1",
@@ -1011,7 +1023,7 @@ test(
       {
         cwd: dir,
         env: {
-          ...process.env,
+          ...shellEnvWithoutPortless(),
           PORTLESS: "1",
           PORTLESS_STATE_DIR: stateDir,
           FAKE_PORTLESS_RECORD: record,
@@ -1062,7 +1074,7 @@ for (const { command, signal, group, status } of [
         {
           cwd: dir,
           env: {
-            ...process.env,
+            ...shellEnvWithoutPortless(),
             PORTLESS: "1",
             PORTLESS_STATE_DIR: "state",
             FAKE_PORTLESS_RECORD: record,
@@ -1122,7 +1134,11 @@ for (const { signal, group } of [
         [join(dir, "scripts", "dev", launcher), "--filter=web"],
         {
           cwd: dir,
-          env: { ...process.env, PORTLESS: "0", ...createPsFixture(dir).env },
+          env: {
+            ...shellEnvWithoutPortless(),
+            PORTLESS: "0",
+            ...createPsFixture(dir).env,
+          },
         },
       );
       const lines = createInterface({ input: child.stdout });
