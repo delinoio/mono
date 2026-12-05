@@ -28,6 +28,47 @@ import (
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 )
 
+// Operand names of the commands whose help shows their operands.
+var (
+	sessionDownloadOperands = []string{"session-id", "guest-path", "local-path"}
+	// sessionExecSynopsis is not a plain operand list: the guest command
+	// follows a "--" separator and takes its own arguments.
+	sessionExecSynopsis = "<session-id> -- <command> [arguments]"
+)
+
+// operandSynopses is the single source of the operand synopsis of each
+// command that documents its operands in its help. The help text and the
+// usage errors of the command both read it through commandUsage. A command
+// that is not listed shows only "[flags]".
+var operandSynopses = map[string]string{
+	"session exec":     sessionExecSynopsis,
+	"session download": operandList(sessionDownloadOperands),
+}
+
+func operandList(names []string) string {
+	parts := make([]string, len(names))
+	for i, n := range names {
+		parts[i] = "<" + n + ">"
+	}
+	return strings.Join(parts, " ")
+}
+
+// commandUsage returns the usage synopsis of the named command, such as
+// "sandrun session exec [flags] <session-id> -- <command> [arguments]". The
+// operands of a command that has a recorded synopsis come from operandSynopses;
+// otherwise names list the required operands.
+func commandUsage(name string, names []string) string {
+	synopsis, ok := operandSynopses[name]
+	if !ok {
+		synopsis = operandList(names)
+	}
+	usage := "sandrun " + name + " [flags]"
+	if synopsis != "" {
+		usage += " " + synopsis
+	}
+	return usage
+}
+
 // positional parses fs and requires exactly the named positional arguments.
 func (a *app) positional(fs *flag.FlagSet, args []string, names ...string) ([]string, error) {
 	rest, err := a.parse(fs, args)
@@ -35,11 +76,7 @@ func (a *app) positional(fs *flag.FlagSet, args []string, names ...string) ([]st
 		return nil, err
 	}
 	if len(rest) != len(names) {
-		want := ""
-		for _, n := range names {
-			want += " <" + n + ">"
-		}
-		return nil, usageErr("usage: sandrun %s [flags]%s", fs.Name(), want)
+		return nil, usageErr("usage: %s", commandUsage(fs.Name(), names))
 	}
 	return rest, nil
 }

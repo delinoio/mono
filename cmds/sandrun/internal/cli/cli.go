@@ -304,7 +304,7 @@ func (a *app) parseUntil(fs *flag.FlagSet, args []string, stopAfter int) ([]stri
 	}
 	if helpRequested {
 		if len(positional) > 0 {
-			return nil, false, usageErr("usage: sandrun %s [flags]", fs.Name())
+			return nil, false, usageErr("usage: %s", commandUsage(fs.Name(), nil))
 		}
 		if err := a.printFlags(fs); err != nil {
 			return nil, false, err
@@ -359,7 +359,7 @@ func (a *app) printFlags(fs *flag.FlagSet) error {
 	// PrintDefaults has no error return. Capture the first write error
 	// across the header and flag list.
 	w := &stickyWriter{w: a.env.Stdout}
-	fmt.Fprintf(w, "Usage: sandrun %s [flags]\n\n", fs.Name())
+	fmt.Fprintf(w, "Usage: %s\n\n", commandUsage(fs.Name(), nil))
 	if fs.Name() == "github install-url" {
 		fmt.Fprintf(w, "%s\n\n", githubInstallBrowserSignIn)
 	}
