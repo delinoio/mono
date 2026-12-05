@@ -205,10 +205,39 @@ func TestRestartRemovesFailedCreateFilesWithoutRuntimeInventory(t *testing.T) {
 				}
 				return m
 			}
+			// assertCleaned checks the complete cleanup result at the current
+			// point of the test, so a missing designated attempt fails here and
+			// a later Tick cannot hide it.
+			assertCleaned := func(m *Manager, wantDeletes int) {
+				t.Helper()
+				m.bg.Wait()
+				if rt.deleteCalls != wantDeletes {
+					t.Fatalf("Delete calls = %d, want %d", rt.deleteCalls, wantDeletes)
+				}
+				if _, err := os.Stat(dir); !os.IsNotExist(err) {
+					t.Fatalf("sandbox directory after cleanup = %v, want absent", err)
+				}
+				if _, err := os.Stat(filepath.Join(unrelated, "sentinel")); err != nil {
+					t.Fatalf("unrelated sandbox file removed: %v", err)
+				}
+				if ids, err := e.st.LoadSandboxCleanups(); err != nil || len(ids) != 0 {
+					t.Fatalf("markers after cleanup = %v, %v", ids, err)
+				}
+				state, found := m.State(id)
+				if tc.acknowledged {
+					if found {
+						t.Fatal("the acknowledged report reappeared")
+					}
+				} else if state != ownsandv1.SandboxState_SANDBOX_STATE_FAILED || endReason(m, id) != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED {
+					t.Fatalf("terminal report after cleanup = %v/%v", state, endReason(m, id))
+				}
+			}
 			e.m.Close()
 			m := restart()
 			defer func() { m.Close() }()
+			m.bg.Wait()
 			if tc.failStartupDelete {
+				// The startup attempt fails and must leave the files and the marker.
 				if _, err := os.Stat(filepath.Join(dir, "sentinel")); err != nil {
 					t.Fatalf("failed Delete lost the sentinel: %v", err)
 				}
@@ -216,36 +245,20 @@ func TestRestartRemovesFailedCreateFilesWithoutRuntimeInventory(t *testing.T) {
 				if err != nil || len(ids) != 1 || ids[0] != id || rt.deleteCalls != 1 {
 					t.Fatalf("after first attempt, markers = %v, error = %v, calls = %d", ids, err, rt.deleteCalls)
 				}
+				// The designated retry must finish the cleanup right after its own
+				// action: a second restart, or the first Tick.
 				if tc.retryByRestart {
 					m.Close()
 					m = restart()
 				} else {
 					m.Tick(t.Context(), false)
-					m.bg.Wait()
 				}
 			}
+			// Startup cleanup for the no-failure cases, or the designated retry.
+			assertCleaned(m, 1+rt.failDeletes)
+			// A later Tick only proves that the cleanup is idempotent.
 			m.Tick(t.Context(), false)
-			m.bg.Wait()
-			if want := 1 + rt.failDeletes; rt.deleteCalls != want {
-				t.Fatalf("Delete calls = %d, want %d", rt.deleteCalls, want)
-			}
-			if _, err := os.Stat(dir); !os.IsNotExist(err) {
-				t.Fatalf("sandbox directory after cleanup = %v, want absent", err)
-			}
-			if _, err := os.Stat(filepath.Join(unrelated, "sentinel")); err != nil {
-				t.Fatalf("unrelated sandbox file removed: %v", err)
-			}
-			if ids, err := e.st.LoadSandboxCleanups(); err != nil || len(ids) != 0 {
-				t.Fatalf("markers after cleanup = %v, %v", ids, err)
-			}
-			state, found := m.State(id)
-			if tc.acknowledged {
-				if found {
-					t.Fatal("the acknowledged report reappeared")
-				}
-			} else if state != ownsandv1.SandboxState_SANDBOX_STATE_FAILED || endReason(m, id) != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED {
-				t.Fatalf("terminal report after cleanup = %v/%v", state, endReason(m, id))
-			}
+			assertCleaned(m, 1+rt.failDeletes)
 		})
 	}
 }
