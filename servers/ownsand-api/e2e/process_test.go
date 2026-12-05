@@ -40,6 +40,11 @@ const (
 	helperSpawn helperMode = "spawn"
 	// helperHoldOutput writes the output and waits for the test to close its connection.
 	helperHoldOutput helperMode = "hold-output"
+	// helperLeak starts a descendant that holds the output descriptors, then
+	// exits with status 0 without waiting for it.
+	helperLeak helperMode = "leak"
+	// helperLeakFail is helperLeak with exit status 1.
+	helperLeakFail helperMode = "leak-fail"
 	// helperTerminate waits for SIGTERM and logs that it received the signal.
 	helperTerminate helperMode = "terminate"
 )
@@ -59,6 +64,19 @@ func TestHelperProcess(t *testing.T) {
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 		if err := cmd.Run(); err != nil {
 			t.Fatal(err)
+		}
+		os.Exit(0)
+	}
+	if mode == helperLeak || mode == helperLeakFail {
+		bin, args := helperArgs()
+		cmd := exec.Command(bin, args...)
+		cmd.Env = append(os.Environ(), envHelperMode+"="+string(helperHoldOutput))
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		if mode == helperLeakFail {
+			os.Exit(1)
 		}
 		os.Exit(0)
 	}
@@ -131,6 +149,117 @@ func TestTypeScriptSDKLauncherExit(t *testing.T) {
 				t.Fatalf("combined output = %q, want %q", got, want)
 			}
 		})
+	}
+}
+
+// TestTypeScriptSDKLauncherTeardown checks that the launcher exiting while a
+// descendant holds the output pipe returns within the drain delay, kills the
+// descendant, and keeps the launcher result distinguishable.
+func TestTypeScriptSDKLauncherTeardown(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows cannot signal a process group; the descendant outlives the launcher")
+	}
+	for _, tc := range []struct {
+		mode helperMode
+		// wantExitCode is the launcher exit status, or -1 for exec.ErrWaitDelay.
+		wantExitCode int
+	}{
+		{mode: helperLeak, wantExitCode: -1},
+		{mode: helperLeakFail, wantExitCode: 1},
+	} {
+		t.Run(string(tc.mode), func(t *testing.T) {
+			t.Parallel()
+			listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+			if err := listener.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			// The context is never canceled, so only the teardown after the
+			// launcher exit can stop the descendant.
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			bin, args := helperArgs()
+			cmd := exec.CommandContext(ctx, bin, args...)
+			cmd.Env = append(os.Environ(), envHelperMode+"="+string(tc.mode),
+				envHelperOutputHoldAddr+"="+listener.Addr().String())
+			type result struct {
+				out     []byte
+				err     error
+				elapsed time.Duration
+			}
+			done := make(chan result, 1)
+			go func() {
+				start := time.Now()
+				out, err := runTypeScriptSDKCommand(cmd)
+				done <- result{out, err, time.Since(start)}
+			}()
+
+			conn, err := listener.Accept()
+			if err != nil {
+				t.Fatalf("descendant did not signal readiness: %v", err)
+			}
+			defer conn.Close()
+
+			const schedulingTolerance = 5 * time.Second
+			var got result
+			select {
+			case got = <-done:
+			case <-time.After(typeScriptSDKPipeDrainDelay + schedulingTolerance):
+				t.Fatal("launcher did not return within the pipe-drain delay and scheduling tolerance")
+			}
+			if got.elapsed > typeScriptSDKPipeDrainDelay+schedulingTolerance {
+				t.Errorf("launcher returned after %s, want within %s", got.elapsed, typeScriptSDKPipeDrainDelay+schedulingTolerance)
+			}
+			var exitErr *exec.ExitError
+			switch {
+			case tc.wantExitCode < 0:
+				if !errors.Is(got.err, exec.ErrWaitDelay) {
+					t.Errorf("launcher error = %v, want exec.ErrWaitDelay", got.err)
+				}
+			case !errors.As(got.err, &exitErr) || exitErr.ExitCode() != tc.wantExitCode:
+				t.Errorf("launcher error = %v, want exit status %d", got.err, tc.wantExitCode)
+			case errors.Is(got.err, exec.ErrWaitDelay):
+				t.Errorf("launcher error = %v, must not report exec.ErrWaitDelay for a failed launcher", got.err)
+			}
+			for _, want := range []string{"out-final", "err-final"} {
+				if !strings.Contains(string(got.out), want) {
+					t.Errorf("missing %q in combined output %q", want, got.out)
+				}
+			}
+
+			// The killed descendant closes its connection; a living one keeps
+			// it open until the fixture closes it.
+			if err := conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			var probe [1]byte
+			if _, err := conn.Read(probe[:]); !errors.Is(err, io.EOF) {
+				t.Fatalf("descendant connection read = %v, want %v (descendant is still alive)", err, io.EOF)
+			}
+		})
+	}
+}
+
+func TestTypeScriptSDKOutputIsBounded(t *testing.T) {
+	t.Parallel()
+	b := &tailBuffer{max: 8}
+	for _, chunk := range []string{"0123", "4567", "89", "abcdefghij"} {
+		if n, err := b.Write([]byte(chunk)); err != nil || n != len(chunk) {
+			t.Fatalf("Write(%q) = %d, %v", chunk, n, err)
+		}
+	}
+	if got, want := string(b.Bytes()), "[12 earlier output bytes dropped]\n"+"cdefghij"; got != want {
+		// 0123456789 plus abcdefghij is 20 bytes; the last 8 are kept.
+		t.Fatalf("Bytes() = %q, want %q", got, want)
+	}
+	small := &tailBuffer{max: 8}
+	_, _ = small.Write([]byte("abc"))
+	if got := string(small.Bytes()); got != "abc" {
+		t.Fatalf("Bytes() = %q, want %q", got, "abc")
 	}
 }
 

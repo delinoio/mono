@@ -12,7 +12,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -58,6 +60,60 @@ func TestTypeScriptSDKRelay(t *testing.T) {
 	s.requireAPILogMessages(t.Context(), t, "billing_sandbox_paused", "billing_sandbox_resumed")
 }
 
+// typeScriptSDKMaxOutput is the most launcher output that
+// runTypeScriptSDKCommand keeps. A longer output keeps its tail, where
+// test failures print.
+const typeScriptSDKMaxOutput = 1 << 20
+
+// tailBuffer is an io.Writer that keeps the last max bytes written to it
+// and counts the bytes that it dropped. The stdout and stderr copiers of
+// one command may write to it at the same time.
+type tailBuffer struct {
+	mu      sync.Mutex
+	max     int
+	buf     []byte
+	dropped int
+}
+
+func (b *tailBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	n := len(p)
+	b.buf = append(b.buf, p...)
+	if over := len(b.buf) - b.max; over > 0 {
+		b.buf = append(b.buf[:0], b.buf[over:]...)
+		b.dropped += over
+	}
+	return n, nil
+}
+
+// Bytes returns the kept output, after a marker line when output was dropped.
+func (b *tailBuffer) Bytes() []byte {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.dropped == 0 {
+		return slices.Clone(b.buf)
+	}
+	return append([]byte(fmt.Sprintf("[%d earlier output bytes dropped]\n", b.dropped)), b.buf...)
+}
+
+// runTypeScriptSDKCommand runs cmd and returns its combined output, capped
+// at typeScriptSDKMaxOutput bytes. On Linux and macOS it starts cmd in its
+// own process group and, once cmd.Run returns for any reason, kills that
+// group so that no descendant of the launcher outlives the call. The
+// result stays distinguishable:
+//
+//   - nil: the launcher exited with status 0 and released its output pipes.
+//   - *exec.ExitError: the launcher failed or was killed. os/exec reports
+//     this error, not exec.ErrWaitDelay, even when a descendant still held
+//     an output pipe at the drain deadline.
+//   - exec.ErrWaitDelay: the launcher exited with status 0 but a descendant
+//     held an output pipe until the drain deadline.
+//   - the context error or an error that wraps it: the context ended and
+//     cmd.Cancel killed the group.
+//
+// A failure of the final group kill other than ESRCH (the group is already
+// gone) is joined to that result.
 func runTypeScriptSDKCommand(cmd *exec.Cmd) ([]byte, error) {
 	if runtime.GOOS != "windows" {
 		procgroup.Set(cmd)
@@ -72,7 +128,20 @@ func runTypeScriptSDKCommand(cmd *exec.Cmd) ([]byte, error) {
 	}
 	// Bound draining even if a descendant still holds an output pipe.
 	cmd.WaitDelay = typeScriptSDKPipeDrainDelay
-	return cmd.CombinedOutput()
+	out := &tailBuffer{max: typeScriptSDKMaxOutput}
+	// The same writer for both streams keeps their output in write order.
+	cmd.Stdout, cmd.Stderr = out, out
+	err := cmd.Run()
+	if runtime.GOOS != "windows" && cmd.Process != nil {
+		// The launcher can exit and leave a descendant, for example pnpm
+		// leaving rstest, that keeps running and holds the output pipes. Kill
+		// the whole group now. The group still exists while any member runs,
+		// so its ID cannot name another process.
+		if killErr := procgroup.Signal(cmd.Process, syscall.SIGKILL); killErr != nil && !errors.Is(killErr, syscall.ESRCH) {
+			err = errors.Join(err, fmt.Errorf("kill the launcher process group: %w", killErr))
+		}
+	}
+	return out.Bytes(), err
 }
 
 // billingControlPath is the path prefix of the billing control endpoint.
