@@ -241,11 +241,37 @@ func run(ctx context.Context, name string, args ...string) error {
 	return err
 }
 
+// commandError is a failed host command. It separates the failure kinds,
+// so that a caller classifies only what the command itself reported:
+// exited is true when the command ran and ended with a non-zero status (or a
+// signal), and stderr is then the diagnostic of that command. A command that
+// never ran (lookup failure, or a start failure such as a missing
+// interpreter of a script) has exited false and no diagnostic. The wrapped
+// error is the *exec.Error, *fs.PathError or *exec.ExitError of os/exec.
+type commandError struct {
+	command string
+	err     error
+	exited  bool
+	stderr  string
+}
+
+func (e *commandError) Error() string {
+	return fmt.Sprintf("netpolicy: %s: %v: %s", e.command, e.err, e.stderr)
+}
+
+func (e *commandError) Unwrap() error { return e.err }
+
 func runCommand(cmd *exec.Cmd) error {
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("netpolicy: %s %s: %w: %s", cmd.Args[0], strings.Join(cmd.Args[1:], " "), err, strings.TrimSpace(stderr.String()))
+		var exitErr *exec.ExitError
+		return &commandError{
+			command: strings.TrimSpace(cmd.Args[0] + " " + strings.Join(cmd.Args[1:], " ")),
+			err:     err,
+			exited:  errors.As(err, &exitErr),
+			stderr:  strings.TrimSpace(stderr.String()),
+		}
 	}
 	return nil
 }
@@ -640,12 +666,22 @@ func listTapDevices() ([]string, error) {
 }
 
 // isNftTableAbsent reports whether a table command failed because the table
-// is missing or nft is not installed.
+// is missing or nft is not installed. Only two failures count: the lookup of
+// the nft executable failed (exec.ErrNotFound), or nft ran, exited with a
+// failure and printed a missing-table diagnostic on standard error. Any
+// other failure is not "absent", in particular a start failure such as a
+// script whose interpreter is missing, which os/exec reports with the same
+// "no such file or directory" text; an unknown failure keeps the table state
+// unknown and is reported by the caller.
 func isNftTableAbsent(err error) bool {
 	if errors.Is(err, exec.ErrNotFound) {
 		return true
 	}
-	msg := strings.ToLower(err.Error())
+	var cmdErr *commandError
+	if !errors.As(err, &cmdErr) || !cmdErr.exited {
+		return false
+	}
+	msg := strings.ToLower(cmdErr.stderr)
 	return strings.Contains(msg, "no such file or directory") || strings.Contains(msg, "does not exist")
 }
 

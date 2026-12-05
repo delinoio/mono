@@ -206,11 +206,18 @@ function markdownLinkNodes(text, { continuations, blocks, comments }) {
     end: destinationEnd,
     destination: text.slice(destinationStart, destinationEnd),
   }));
-  // The first definition of a label wins, as in CommonMark.
+  // The first definition of a label wins, as in CommonMark. The winning
+  // definition node also records how its label is used, so that a definition
+  // that only images use can keep its path.
   const labels = new Map();
-  for (const { label, destinationStart, destinationEnd } of definitions)
+  definitions.forEach(({ label, destinationStart, destinationEnd }, index) => {
     if (!labels.has(label))
-      labels.set(label, text.slice(destinationStart, destinationEnd));
+      labels.set(label, {
+        destination: text.slice(destinationStart, destinationEnd),
+        node: nodes[index],
+      });
+  });
+  const labelUses = new Map();
   const tokens = new RegExp(
     `\\\\[!-/:-@[-\`{-~]|${ANGLE_AUTOLINK.source}|!?\\[|\\]`,
     "gu",
@@ -283,15 +290,24 @@ function markdownLinkNodes(text, { continuations, blocks, comments }) {
         tokens.lastIndex = written.lastIndex;
       }
       if (!labels.has(identifier)) continue;
+      const uses = labelUses.get(identifier) ?? new Set();
+      uses.add(kind);
+      labelUses.set(identifier, uses);
       nodes.push({
         type: "reference",
         kind,
         start: opener.start,
         end: opener.start,
-        destination: labels.get(identifier),
+        destination: labels.get(identifier).destination,
       });
     }
   }
+  // An image destination is an asset, not a document route. A definition that
+  // images use and no link uses is image-only; an unused definition and a
+  // definition that any link uses stay routes.
+  for (const [identifier, uses] of labelUses)
+    if (uses.size === 1 && uses.has("image"))
+      labels.get(identifier).node.imageOnly = true;
   return nodes.sort((left, right) => left.start - right.start);
 }
 
@@ -304,14 +320,20 @@ function markdownLinkRanges(text, scan) {
 
 // Absolute document routes in inline links and reference definitions. A
 // definition destination is a route whether the definition is plain or
-// angle-enclosed; the node scanner owns both boundaries.
+// angle-enclosed; the node scanner owns both boundaries. A definition that
+// only image references use is an asset path, not a route.
 function* inlineDocumentLinks(text, scan) {
-  for (const { type, kind, start, end, destination } of markdownLinkNodes(
-    text,
-    scan,
-  )) {
+  for (const {
+    type,
+    kind,
+    imageOnly,
+    start,
+    end,
+    destination,
+  } of markdownLinkNodes(text, scan)) {
     if (
-      (type === "definition" || (type === "inline" && kind === "link")) &&
+      ((type === "definition" && !imageOnly) ||
+        (type === "inline" && kind === "link")) &&
       /^\/(?!\/)/u.test(destination)
     )
       yield { start, end, destination };

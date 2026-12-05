@@ -7,11 +7,13 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/netip"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -524,6 +526,73 @@ func awaitTCPShutdownStep(t *testing.T, done <-chan struct{}, step string) {
 	}
 }
 
+// tcpShutdownJoinTimeout bounds how long the cleanup of a shutdown test waits
+// for one worker goroutine after it released every fixture gate.
+const tcpShutdownJoinTimeout = 5 * time.Second
+
+// tcpShutdownWorkers tracks the goroutines a shutdown test starts. Those tests
+// leave through t.Fatalf in awaitTCPShutdownStep when a step times out, which
+// skips the joins on the success path. The cleanup registered by
+// newTCPShutdownWorkers runs on every exit: it releases every fixture gate and
+// then waits, with a bounded timeout, for each started worker, so no worker
+// outlives the test and reports to a finished testing.T.
+type tcpShutdownWorkers struct {
+	tb      testing.TB
+	timeout time.Duration
+	names   []string
+	done    []chan struct{}
+}
+
+// newTCPShutdownWorkers registers the cleanup right away. A test must create it
+// after newLimitedNetwork, because cleanups run last-in first-out and the
+// workers have to end before the network cleanup runs. release must be safe to
+// call more than once and must unblock every worker the test started.
+func newTCPShutdownWorkers(tb testing.TB, release func()) *tcpShutdownWorkers {
+	tb.Helper()
+	w := &tcpShutdownWorkers{tb: tb, timeout: tcpShutdownJoinTimeout}
+	tb.Cleanup(func() {
+		release()
+		w.join()
+	})
+	return w
+}
+
+// start runs fn in a goroutine that the cleanup waits for. It returns a channel
+// that closes when fn returns.
+func (w *tcpShutdownWorkers) start(name string, fn func()) <-chan struct{} {
+	done := make(chan struct{})
+	w.names = append(w.names, name)
+	w.done = append(w.done, done)
+	go func() {
+		defer close(done)
+		fn()
+	}()
+	return done
+}
+
+func (w *tcpShutdownWorkers) join() {
+	w.tb.Helper()
+	timer := time.NewTimer(w.timeout)
+	defer timer.Stop()
+	for i, done := range w.done {
+		select {
+		case <-done:
+		case <-timer.C:
+			// The shared deadline already expired; check the remaining workers
+			// without waiting so that the report names every stuck one.
+			w.tb.Errorf("worker goroutine %q did not finish within %s after the fixture gates were released", w.names[i], w.timeout)
+			for j := i + 1; j < len(w.done); j++ {
+				select {
+				case <-w.done[j]:
+				default:
+					w.tb.Errorf("worker goroutine %q did not finish within %s after the fixture gates were released", w.names[j], w.timeout)
+				}
+			}
+			return
+		}
+	}
+}
+
 func assertPendingTCPClosed(t *testing.T, n *Network, host *trackedTCPConn, peer *net.TCPConn) {
 	t.Helper()
 	if got := host.closes.Load(); got != 1 {
@@ -557,23 +626,19 @@ func TestNetworkCloseWaitsForTCPDialResult(t *testing.T) {
 		})
 	warmUp(t, g)
 	ctx, cancel := context.WithCancel(context.Background())
-	guestDone := make(chan struct{})
-	go func() {
-		defer close(guestDone)
+	workers := newTCPShutdownWorkers(t, func() {
+		returnDial()
+		cancel()
+	})
+	workers.start("guest dial", func() {
 		if c, err := g.dial(ctx, "203.0.113.10:80"); err == nil {
 			c.Close()
 			t.Error("guest connected despite shutdown during the dial")
 		}
-	}()
-	defer func() {
-		returnDial()
-		cancel()
-		<-guestDone
-	}()
+	})
 	awaitTCPShutdownStep(t, started, "host dial")
 
-	closed := make(chan struct{})
-	go func() { n.Close(); close(closed) }()
+	closed := workers.start("network Close", n.Close)
 	awaitTCPShutdownStep(t, canceled, "host dial cancellation")
 	select {
 	case <-closed:
@@ -583,6 +648,74 @@ func TestNetworkCloseWaitsForTCPDialResult(t *testing.T) {
 	returnDial()
 	awaitTCPShutdownStep(t, closed, "network shutdown")
 	assertPendingTCPClosed(t, n, out, peer)
+}
+
+// cleanupRecorder stands in for testing.T so a test can run the cleanup of
+// tcpShutdownWorkers, as an early t.Fatalf exit would, and inspect its report.
+// Embedding testing.TB satisfies the interface; only the methods the helper
+// uses are implemented.
+type cleanupRecorder struct {
+	testing.TB
+	cleanups []func()
+	errs     []string
+}
+
+func (*cleanupRecorder) Helper() {}
+
+func (r *cleanupRecorder) Cleanup(f func()) { r.cleanups = append(r.cleanups, f) }
+
+func (r *cleanupRecorder) Errorf(format string, args ...any) {
+	r.errs = append(r.errs, fmt.Sprintf(format, args...))
+}
+
+func (r *cleanupRecorder) runCleanups() {
+	for i := len(r.cleanups) - 1; i >= 0; i-- {
+		r.cleanups[i]()
+	}
+}
+
+func TestTCPShutdownWorkersJoinOnEarlyExit(t *testing.T) {
+	t.Parallel()
+	rec := &cleanupRecorder{TB: t}
+	gate := make(chan struct{})
+	released := atomic.Bool{}
+	workers := newTCPShutdownWorkers(rec, func() {
+		released.Store(true)
+		close(gate)
+	})
+	var finished atomic.Int32
+	for _, name := range []string{"first", "second"} {
+		workers.start(name, func() {
+			<-gate
+			finished.Add(1)
+		})
+	}
+	// The test body "exits early" here without joining anything.
+	rec.runCleanups()
+	if !released.Load() {
+		t.Fatal("cleanup did not release the fixture gates")
+	}
+	if got := finished.Load(); got != 2 {
+		t.Fatalf("workers finished before cleanup returned = %d, want 2", got)
+	}
+	if len(rec.errs) != 0 {
+		t.Fatalf("cleanup reported %v for workers that finished", rec.errs)
+	}
+}
+
+func TestTCPShutdownWorkersReportStuckWorker(t *testing.T) {
+	t.Parallel()
+	rec := &cleanupRecorder{TB: t}
+	stuck := make(chan struct{})
+	t.Cleanup(func() { close(stuck) })
+	workers := newTCPShutdownWorkers(rec, func() {})
+	workers.timeout = 50 * time.Millisecond
+	workers.start("stuck worker", func() { <-stuck })
+	workers.start("quick worker", func() {})
+	rec.runCleanups()
+	if len(rec.errs) != 1 || !strings.Contains(rec.errs[0], `"stuck worker"`) {
+		t.Fatalf("cleanup report = %v, want one diagnostic naming the stuck worker", rec.errs)
+	}
 }
 
 type gatedTCPRequest struct {
@@ -615,17 +748,15 @@ func TestNetworkCloseReleasesTCPAwaitingHandshake(t *testing.T) {
 	handshakeStarted := make(chan struct{})
 	handshakeResult := make(chan struct{})
 	resumeHandshake := sync.OnceFunc(func() { close(handshakeResult) })
-	defer resumeHandshake()
+	workers := newTCPShutdownWorkers(t, resumeHandshake)
 	r := &gatedTCPRequest{create: func() {
 		close(handshakeStarted)
 		<-handshakeResult
 	}}
-	forwarded := make(chan struct{})
-	go func() { n.forwardTCP(r); close(forwarded) }()
+	forwarded := workers.start("guest handshake forwardTCP", func() { n.forwardTCP(r) })
 	awaitTCPShutdownStep(t, handshakeStarted, "guest handshake")
 
-	closed := make(chan struct{})
-	go func() { n.Close(); close(closed) }()
+	closed := workers.start("network Close", n.Close)
 	awaitTCPShutdownStep(t, closed, "network shutdown while the handshake is blocked")
 	assertPendingTCPClosed(t, n, out, peer)
 
@@ -1733,23 +1864,91 @@ func TestFlowSlotReleaseIsIdempotent(t *testing.T) {
 // tcpLoopbackPair returns the two ends of one loopback TCP connection.
 func tcpLoopbackPair(t *testing.T) (client, server *net.TCPConn) {
 	t.Helper()
-	ln, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	client, server, err := dialTCPLoopbackPair(func(ln *net.TCPListener) (*net.TCPConn, error) {
+		return ln.AcceptTCP()
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { client.Close(); server.Close() })
+	return client, server
+}
+
+// dialTCPLoopbackPair dials one loopback TCP connection and accepts it with
+// the injectable accept step. When the dial or the accept fails, it closes
+// every connection it opened, so none leaks, and returns the error with nil
+// connections.
+func dialTCPLoopbackPair(
+	accept func(*net.TCPListener) (*net.TCPConn, error),
+) (client, server *net.TCPConn, err error) {
+	ln, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		return nil, nil, err
+	}
 	defer ln.Close()
-	accepted := make(chan *net.TCPConn, 1)
+	type acceptResult struct {
+		conn *net.TCPConn
+		err  error
+	}
+	accepted := make(chan acceptResult, 1)
 	go func() {
-		c, _ := ln.AcceptTCP()
-		accepted <- c
+		c, err := accept(ln)
+		accepted <- acceptResult{conn: c, err: err}
 	}()
 	client, err = net.DialTCP("tcp", nil, ln.Addr().(*net.TCPAddr))
 	if err != nil {
+		// Unblock the accept goroutine before waiting for it, then release a
+		// connection it may have accepted anyway.
+		ln.Close()
+		if result := <-accepted; result.conn != nil {
+			result.conn.Close()
+		}
+		return nil, nil, err
+	}
+	result := <-accepted
+	if result.err != nil {
+		client.Close()
+		if result.conn != nil {
+			result.conn.Close()
+		}
+		return nil, nil, fmt.Errorf("accept loopback TCP connection: %w", result.err)
+	}
+	return client, result.conn, nil
+}
+
+// A failed accept is reported with its error and closes the dialed client end,
+// so the fixture neither hands a nil server end to its caller nor leaks the
+// connection.
+func TestDialTCPLoopbackPairAcceptErrorClosesClient(t *testing.T) {
+	t.Parallel()
+	acceptErr := errors.New("injected accept failure")
+	var peer *net.TCPConn
+	client, server, err := dialTCPLoopbackPair(func(ln *net.TCPListener) (*net.TCPConn, error) {
+		// Accept for real so the test can observe whether the client closes,
+		// then report a failure.
+		c, err := ln.AcceptTCP()
+		if err != nil {
+			return nil, err
+		}
+		peer = c
+		return nil, acceptErr
+	})
+	if !errors.Is(err, acceptErr) {
+		t.Fatalf("error = %v, want it to wrap %v", err, acceptErr)
+	}
+	if client != nil || server != nil {
+		t.Fatalf("connections = %v, %v, want both nil on an accept error", client, server)
+	}
+	if peer == nil {
+		t.Fatal("the injected accept did not receive the dialed connection")
+	}
+	defer peer.Close()
+	if err := peer.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	server = <-accepted
-	t.Cleanup(func() { client.Close(); server.Close() })
-	return client, server
+	if n, err := peer.Read(make([]byte, 1)); n != 0 || !errors.Is(err, io.EOF) {
+		t.Fatalf("read on the accepted end = %d, %v, want 0, io.EOF after the client closed", n, err)
+	}
 }
 
 // After one direction ended, proxy ends the flow once the other direction is

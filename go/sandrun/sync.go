@@ -220,7 +220,7 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 	}
 	// Check the encoded manifest before taking the lock or uploading anything.
 	// Apply can only make it smaller by leaving out failed Windows links.
-	next, body, err := candidateManifest(local, plan.kept, metadataLimit)
+	next, body, err := candidateManifest(local, plan.kept, plan.keptAmbiguous, metadataLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -282,7 +282,7 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 			return nil, err
 		}
 		// The carried entries come from the manifest read under the lock.
-		if next, body, err = candidateManifest(local, plan.kept, metadataLimit); err != nil {
+		if next, body, err = candidateManifest(local, plan.kept, plan.keptAmbiguous, metadataLimit); err != nil {
 			return nil, err
 		}
 	}
@@ -766,7 +766,13 @@ type syncPlan struct {
 	// kept holds the previous manifest entries at or below skipped
 	// directories. The sync leaves their guest files alone and carries the
 	// entries into the published manifest.
-	kept             map[string]manifestEntry
+	kept map[string]manifestEntry
+	// keptAmbiguous reports that kept holds a path that the previous
+	// manifest cannot vouch for: the manifest lacks the validation marker
+	// and the path contains U+FFFD. The published manifest then stays
+	// unvalidated so that the path is still treated as ambiguous when its
+	// directory is selected again.
+	keptAmbiguous    bool
 	ambiguousDeletes []string
 	changedTotal     int64
 }
@@ -801,8 +807,18 @@ func (m manifest) ambiguousPath(rel string) bool {
 // The sync does not manage these paths, so the new manifest carries them over
 // and a later sync that selects the directory again still knows the files.
 // The size check covers the carried entries.
-func candidateManifest(local *localList, kept map[string]manifestEntry, metadataLimit int64) (manifest, []byte, error) {
-	next := manifest{Version: manifestVersion, Files: make(map[string]manifestEntry, len(local.files)+len(kept)), PathsValidated: true}
+//
+// The new manifest carries the validation marker unless keptAmbiguous is set.
+// A carried entry that the previous manifest could not vouch for must not
+// become validated by publication: the SDK never checked its bytes, so a
+// later sync that selects the directory again must still treat it as
+// ambiguous and must not plan its deletion. Every other entry of the same
+// manifest stays safe because an unvalidated manifest only makes the SDK
+// reupload selected paths and warn instead of delete for a missing path
+// that contains U+FFFD. The next publication without an ambiguous carried
+// entry records the marker again.
+func candidateManifest(local *localList, kept map[string]manifestEntry, keptAmbiguous bool, metadataLimit int64) (manifest, []byte, error) {
+	next := manifest{Version: manifestVersion, Files: make(map[string]manifestEntry, len(local.files)+len(kept)), PathsValidated: !keptAmbiguous}
 	maps.Copy(next.Files, kept)
 	for _, f := range local.files {
 		next.Files[f.rel] = f.entry
@@ -852,6 +868,9 @@ func planSync(local *localList, old manifest, pending map[string]struct{}) (*syn
 				plan.kept = map[string]manifestEntry{}
 			}
 			plan.kept[rel] = entry
+			if old.ambiguousPath(rel) {
+				plan.keptAmbiguous = true
+			}
 			continue
 		}
 		if old.ambiguousPath(rel) {

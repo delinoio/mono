@@ -47,13 +47,14 @@ printf 'built' >"$out"
 exit "${STUB_GO_STATUS:-0}"
 `
 
-// stubDocker replaces docker. It records its arguments, one per line, and
+// stubDocker replaces docker. It records its arguments, each followed by a
+// NUL byte so that an argument holding a line feed keeps its boundary, and
 // reads what the container would see: the guest helper behind the
 // read-only /stage mount. When $STUB_DOCKER_STATUS is 0, it also writes the
 // root file system into the /out mount, like build-rootfs.sh does; otherwise
 // it fails with that status.
 const stubDocker = `#!/usr/bin/env bash
-printf '%s\n' "$@" >"$STUB_LOG_DIR/docker.args"
+printf '%s\0' "$@" >"$STUB_LOG_DIR/docker.args"
 stage=""
 out=""
 arch=""
@@ -298,6 +299,41 @@ func (b *imageBuild) readLog(name string) string {
 	return string(data)
 }
 
+// dockerArgs returns the arguments of the recorded docker call, or nil when
+// docker did not run. The stub ends each argument with a NUL byte, so an
+// argument that holds a line feed keeps its boundary.
+func (b *imageBuild) dockerArgs() []string {
+	b.t.Helper()
+	data, err := os.ReadFile(filepath.Join(b.logs, "docker.args"))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	return splitNULArgs(string(data))
+}
+
+// splitNULArgs splits a log of NUL-terminated arguments.
+func splitNULArgs(log string) []string {
+	if log == "" {
+		return nil
+	}
+	return strings.Split(strings.TrimSuffix(log, "\x00"), "\x00")
+}
+
+func TestSplitNULArgsKeepsLineFeedsAndEmptyArguments(t *testing.T) {
+	t.Parallel()
+	got := splitNULArgs("a\nb\x00\x00--flag\x00")
+	want := []string{"a\nb", "", "--flag"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("splitNULArgs = %q, want %q", got, want)
+	}
+	if got := splitNULArgs(""); got != nil {
+		t.Fatalf("splitNULArgs of an empty log = %q, want nil", got)
+	}
+}
+
 // requireGuest checks that <output-dir>/ownsand-guest holds want, or does not
 // exist when want is nil.
 func (b *imageBuild) requireGuest(want []byte) {
@@ -527,7 +563,7 @@ func TestRootfsContainerReadsTheGuestFromAReadOnlyStage(t *testing.T) {
 	if out, err := b.run("arm64"); err != nil {
 		t.Fatalf("build failed: %v\n%s", err, out)
 	}
-	args := strings.Split(strings.TrimSpace(b.readLog("docker.args")), "\n")
+	args := b.dockerArgs()
 	if !slices.Contains(args, "GOARCH=arm64") {
 		t.Fatalf("docker run did not receive the guest architecture:\n%s", strings.Join(args, "\n"))
 	}
@@ -558,7 +594,7 @@ func TestRootfsContainerReceivesTheGuestLicense(t *testing.T) {
 	if out, err := b.run("amd64"); err != nil {
 		t.Fatalf("build failed: %v\n%s", err, out)
 	}
-	args := strings.Split(strings.TrimSpace(b.readLog("docker.args")), "\n")
+	args := b.dockerArgs()
 	var licenseEnv bool
 	for _, arg := range args {
 		if strings.Contains(arg, "GUEST_LICENSE=/stage/LICENSE") {
@@ -1368,23 +1404,48 @@ func TestPublicationRejectsSymbolicLinkAtLockPath(t *testing.T) {
 	}
 }
 
+// The wrapper stops before docker runs when the stage itself needs an alias,
+// because the alias would live in that stage.
+func TestRootfsFailsBeforeDockerWhenOutputDirectoryHasCarriageReturn(t *testing.T) {
+	t.Parallel()
+	b := newImageBuildIn(t, "out\rdir")
+	out, err := b.run("amd64")
+	if err == nil || !strings.Contains(out, "cannot bind the path to Docker") {
+		t.Fatalf("build with a carriage return in the output path: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(b.logs, "docker.args")); !os.IsNotExist(err) {
+		t.Fatalf("docker ran: %v", err)
+	}
+}
+
 // Docker must receive literal host paths: a colon would split a -v value, and
 // a comma or double quote would split a --mount value unless it is quoted.
 func TestRootfsContainerMountsHostPathsWithSpecialCharacters(t *testing.T) {
-	for _, tc := range []struct{ name, dir string }{
-		{"plain", "plain"},
-		{"colon", "with:colon"},
-		{"comma and quote", `a:b,c"d`},
+	for _, tc := range []struct {
+		name, dir string
+		// outParent, when set, is a directory name below the fixture
+		// directory that holds the output directory instead of dir. The Go
+		// tool rejects a line feed in the directory of the checkout, so a line
+		// feed is exercised in the output path only.
+		outParent string
+	}{
+		{name: "plain", dir: "plain"},
+		{name: "colon", dir: "with:colon"},
+		{name: "comma and quote", dir: `a:b,c"d`},
+		{name: "line feed", outParent: "line\nfeed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			b := newImageBuildIn(t, tc.dir)
+			if tc.outParent != "" {
+				b.out = filepath.Join(b.dir, tc.outParent, "out")
+			}
 			if out, err := b.run("amd64"); err != nil {
 				t.Fatalf("build failed: %v\n%s", err, out)
 			}
-			args := strings.Split(strings.TrimSpace(b.readLog("docker.args")), "\n")
+			args := b.dockerArgs()
 			scripts := mountAt(t, args, "/scripts")
-			if want := filepath.Join(filepath.Dir(b.out), "repo", "cmds", "ownsand-agent", "images", "linux"); scripts.source != want || !scripts.readOnly {
+			if want := filepath.Dir(b.script); scripts.source != want || !scripts.readOnly {
 				t.Fatalf("scripts mount = %+v, want read-only %q", scripts, want)
 			}
 			stage := mountAt(t, args, "/stage")

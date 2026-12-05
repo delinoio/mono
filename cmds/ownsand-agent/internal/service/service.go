@@ -339,6 +339,23 @@ func windowsPercentError(env []string) error {
 	return fmt.Errorf("percent signs in the environment (%s) would be expanded by Command Prompt in the printed reg.exe command", strings.Join(names, ", "))
 }
 
+// windowsPathPercentError rejects an executable path that the printed command
+// cannot carry literally. The command shell expands %NAME% in a typed or
+// pasted command line, also inside double quotes, so `C:\%TEMP%\agent.exe`
+// would run the program in the current value of TEMP. Whether a name between
+// two percent signs is a defined variable is unknown when the command is
+// rendered, so the check rejects a path with two or more percent signs. A
+// single percent sign stays literal in the shell. Each path is the only
+// variable text of its own printed command line, so the paths are checked
+// one by one. role names the path in the error; the error never holds the
+// path itself.
+func windowsPathPercentError(role, path string) error {
+	if strings.Count(path, "%") < 2 {
+		return nil
+	}
+	return fmt.Errorf("percent signs in the %s path would be expanded by Command Prompt in the printed command", role)
+}
+
 // windowsQuote quotes s as one command-line argument for the C runtime
 // parser that reg.exe uses: it doubles backslashes before a quote or the
 // closing quote and escapes quotes. It does not protect a percent sign from
@@ -370,8 +387,16 @@ func windowsQuote(s string) string {
 // the environment cannot be encoded for reg.exe (a free separator is missing
 // or a value holds percent signs that the shell expands), it returns an error and no
 // partial definition, so that a caller never prints registration commands
-// that would create a service without its environment.
+// that would create a service without its environment. The same holds when
+// the source or launcher path holds percent signs that the shell expands (see
+// windowsPathPercentError), because the printed command would then run or
+// register another program than the one the operator named.
 func WindowsDefinition(source, launcher string, env []string) (string, error) {
+	for _, p := range []struct{ role, path string }{{"source executable", source}, {"service launcher executable", launcher}} {
+		if err := windowsPathPercentError(p.role, p.path); err != nil {
+			return "", fmt.Errorf("%w; use `ownsand-agent service install`, which registers the paths directly", err)
+		}
+	}
 	out := fmt.Sprintf(`"%s" service prepare`+"\n", source) + WindowsCommand(launcher) + "\n"
 	for _, c := range WindowsRecoveryCommands() {
 		out += c + "\n"

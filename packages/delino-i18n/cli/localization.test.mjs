@@ -3841,6 +3841,97 @@ test("a reference-like line that continues a paragraph is prose, not a definitio
     assert.equal(localizeLinks(prose, "ko", "en"), prose, prose);
 });
 
+test("a reference-like line with trailing prose is prose, not a definition", () => {
+  // CommonMark: only horizontal whitespace may follow the destination or the
+  // title, so these lines are paragraphs. Nothing is localized or protected.
+  for (const prose of [
+    "[guide]: /guide incidental prose\n",
+    "[guide]: </guide> incidental prose\n",
+    '[guide]: /guide "Title" incidental prose\n',
+    "[guide]: /guide 'Title' (note)\n",
+    "> [guide]: /guide incidental prose\n",
+    "- [guide]: /guide incidental prose\n",
+  ])
+    assert.equal(localizeLinks(prose, "ko", "en"), prose, prose);
+  validateTranslation(
+    "[guide]: /guide incidental prose\n",
+    "[guide]: /ko/guide 부수적인 설명\n",
+    true,
+  );
+  // A line with trailing prose does not hide the definition below it, and
+  // valid definitions keep localizing, protecting and ignoring trailing blanks.
+  assert.equal(
+    localizeLinks(
+      [
+        "[a]: /guide incidental prose",
+        "",
+        "[b]: /guide",
+        '[d]: /guide "Title"  ',
+        "[e]: </guide>\t",
+        "",
+      ].join("\n"),
+      "ko",
+      "en",
+    ),
+    [
+      "[a]: /guide incidental prose",
+      "",
+      "[b]: /ko/guide",
+      '[d]: /ko/guide "Title"  ',
+      "[e]: </ko/guide>\t",
+      "",
+    ].join("\n"),
+  );
+  assert.throws(
+    () =>
+      validateTranslation(
+        '[guide]: /guide "Title"\n',
+        '[guide]: /ko/guide "제목"\n',
+        true,
+      ),
+    /Translation changed protected links\./u,
+  );
+  // A title that starts on a later line and does not end its line is dropped:
+  // the destination alone stays a definition, and the title line is prose.
+  assert.equal(
+    localizeLinks('[guide]: /guide\n"Title" extra\n', "ko", "en"),
+    '[guide]: /ko/guide\n"Title" extra\n',
+  );
+  assert.equal(
+    localizeLinks('[guide]: /guide\n"Title"\n', "ko", "en"),
+    '[guide]: /ko/guide\n"Title"\n',
+  );
+});
+
+test("the offline check does not route-check a reference-like line with trailing prose", async (t) => {
+  const { root } = await project(t);
+  await writeJson(join(root, "i18n/locales.json"), {
+    sourceLang: "en",
+    locales: [
+      { lang: "en", label: "English" },
+      { lang: "ko", label: "Korean" },
+    ],
+    sourceOnly: {},
+  });
+  await mkdir(join(root, "docs/en"), { recursive: true });
+  const source = [
+    "# Setup",
+    "",
+    "[guide]: /missing-route incidental prose",
+    "",
+    "[Visible](/#setup)",
+    "",
+  ].join("\n");
+  await writeFile(join(root, "docs/en/index.md"), source);
+  const data = await loadProject(root);
+  assert.equal(await generate(data, async (_locale, input) => input), 1);
+  assert.equal(
+    await readFile(join(root, "docs/ko/index.md"), "utf8"),
+    source.replace("](/#setup)", "](/ko/#setup)"),
+  );
+  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
+});
+
 test("a footnote definition is prose, not a link reference definition", () => {
   const source = "Read the guide[^1].\n\n[^1]: See the guide.\n";
   // The first word of the footnote text is no destination, so nothing is
@@ -4503,4 +4594,91 @@ test("a generation in one app does not block another app", async (t) => {
   );
   first.release();
   assert.equal(await running, 1);
+});
+
+test("a reference definition that only images use keeps its asset path", () => {
+  const imageOnly = "![Site logo][logo]\n\n[logo]: /icon.svg\n";
+  assert.equal(localizeLinks(imageOnly, "ko", "en"), imageOnly);
+  // Full, collapsed and shortcut image references all mark the definition.
+  const forms = [
+    "![Logo][logo]\n\n[logo]: /icon.svg\n",
+    "![logo][]\n\n[logo]: /icon.svg\n",
+    "![logo]\n\n[logo]: </icon.svg>\n",
+  ];
+  for (const form of forms) assert.equal(localizeLinks(form, "ko", "en"), form);
+  // The reference that uses the label can still change its text.
+  validateTranslation(
+    imageOnly,
+    "![사이트 로고][logo]\n\n[logo]: /icon.svg\n",
+    true,
+  );
+  assert.throws(() =>
+    validateTranslation(
+      imageOnly,
+      "![사이트 로고][logo]\n\n[logo]: /ko/icon.svg\n",
+      true,
+    ),
+  );
+});
+
+test("a reference definition that any link uses still localizes", () => {
+  const link = "[Guide][page]\n\n[page]: /guide\n";
+  assert.equal(
+    localizeLinks(link, "ko", "en"),
+    "[Guide][page]\n\n[page]: /ko/guide\n",
+  );
+  // One label shared by an image and a link is a route, because the link
+  // needs the localized destination.
+  const shared = "![Logo][shared] and [Logo][shared]\n\n[shared]: /guide\n";
+  assert.equal(
+    localizeLinks(shared, "ko", "en"),
+    "![Logo][shared] and [Logo][shared]\n\n[shared]: /ko/guide\n",
+  );
+  // An unused definition keeps its previous behavior.
+  assert.equal(
+    localizeLinks("[unused]: /guide\n", "ko", "en"),
+    "[unused]: /ko/guide\n",
+  );
+  // Definitions are matched by label, so an image-only definition next to a
+  // link definition does not change the link definition.
+  assert.equal(
+    localizeLinks(
+      "![Logo][logo] [Guide][page]\n\n[logo]: /icon.svg\n[page]: /guide\n",
+      "ko",
+      "en",
+    ),
+    "![Logo][logo] [Guide][page]\n\n[logo]: /icon.svg\n[page]: /ko/guide\n",
+  );
+});
+
+test("the offline check does not route-check an image-only reference definition", async (t) => {
+  const { root } = await project(t);
+  await writeJson(join(root, "i18n/locales.json"), {
+    sourceLang: "en",
+    locales: [
+      { lang: "en", label: "English" },
+      { lang: "ko", label: "Korean" },
+    ],
+    sourceOnly: {},
+  });
+  await mkdir(join(root, "docs/en"), { recursive: true });
+  const source = [
+    "# Setup",
+    "",
+    "![Site logo][logo]",
+    "",
+    "[Visible][page]",
+    "",
+    "[logo]: /icon.svg",
+    "[page]: /#setup",
+    "",
+  ].join("\n");
+  await writeFile(join(root, "docs/en/index.md"), source);
+  const data = await loadProject(root);
+  assert.equal(await generate(data, async (_locale, input) => input), 1);
+  assert.equal(
+    await readFile(join(root, "docs/ko/index.md"), "utf8"),
+    source.replace("[page]: /#setup", "[page]: /ko/#setup"),
+  );
+  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
 });

@@ -100,3 +100,36 @@ func TestRegistryRegisterLiveReplacementTakesOver(t *testing.T) {
 		t.Fatalf("Get = %v, want the replacement", got)
 	}
 }
+
+func TestRegistryRegisterCancelDuringGenerationCheckKeepsLiveConn(t *testing.T) {
+	t.Parallel()
+	r := NewRegistry()
+	live := NewConn(t.Context(), "dev", 1, registryReplacementLimits)
+	if err := r.Register(live, nil); err != nil {
+		t.Fatalf("register live conn: %v", err)
+	}
+	replCtx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	repl := NewConn(replCtx, "dev", 2, registryReplacementLimits)
+	// The replacement is canceled while the channel check runs, after the
+	// first context check, and the check still reports the channel current.
+	err := r.Register(repl, func() bool {
+		cancel()
+		return true
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Register = %v, want context.Canceled", err)
+	}
+	if errors.Is(err, ErrStaleChannel) {
+		t.Fatalf("canceled replacement reported as stale channel: %v", err)
+	}
+	if live.replaced.Load() {
+		t.Fatal("live conn was marked replaced by a replacement canceled during the check")
+	}
+	if live.ctx.Err() != nil {
+		t.Fatalf("live conn was closed: %v", live.ctx.Err())
+	}
+	if got := r.Get("dev", 1); got != live {
+		t.Fatalf("Get = %v, want the live conn", got)
+	}
+}
