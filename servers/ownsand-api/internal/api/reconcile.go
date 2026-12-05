@@ -674,6 +674,26 @@ func (s *Service) failUnsentReservation(ctx context.Context, orgID, key, sandbox
 // FAILED with CREATE_FAILED, which releases its reservation. A sandbox
 // that the agent already reported past CREATING keeps its state.
 func (s *Service) failCreateRejected(ctx context.Context, sandboxID string) error {
+	return s.failCreating(ctx, sandboxID, false)
+}
+
+// failCreateUnsent ends a sandbox whose create command never reached the
+// agent (the send was not queued, or the snapshot import timed out or was
+// rejected) like failCreateRejected, except that a committed delete intent
+// wins: the row keeps its delete intent, delete reason and state, so delete
+// reconciliation settles the sandbox with the end reason the delete accepted.
+// The agent never rejected the create, so CREATE_FAILED would overwrite the
+// result that the accepted delete promised.
+func (s *Service) failCreateUnsent(ctx context.Context, sandboxID string) error {
+	return s.failCreating(ctx, sandboxID, true)
+}
+
+// failCreating is the guarded CREATING to FAILED transition behind
+// failCreateRejected and failCreateUnsent. It takes the row lock, so it
+// serializes with the delete that commits the intent. With
+// preservePendingDelete it leaves a row whose delete intent is committed
+// unchanged.
+func (s *Service) failCreating(ctx context.Context, sandboxID string, preservePendingDelete bool) error {
 	return s.DB.InTx(ctx, func(tx pgx.Tx) error {
 		r, err := scanSandbox(tx.QueryRow(ctx, sandboxSelect+" WHERE s.sandbox_id = $1 FOR UPDATE OF s", sandboxID))
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -683,6 +703,9 @@ func (s *Service) failCreateRejected(ctx context.Context, sandboxID string) erro
 			return err
 		}
 		if r.AgentState != ownsandv1.SandboxState_SANDBOX_STATE_CREATING {
+			return nil
+		}
+		if preservePendingDelete && r.DeletePending {
 			return nil
 		}
 		actor := r.deleteActor()
