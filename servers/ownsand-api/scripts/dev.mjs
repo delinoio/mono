@@ -155,15 +155,26 @@ const GroupPollMs = 50;
 
 // Resolves once no process of the group `groupId` is left, or after
 // `StopGraceMs`. `kill(-groupId, 0)` fails with ESRCH when the group is empty.
-async function waitForGroupGone(groupId) {
-  const deadline = Date.now() + StopGraceMs;
-  while (Date.now() < deadline) {
+// The grace period is measured with a monotonic clock (`performance.now`), so a
+// wall-clock step (NTP correction, manual change, VM resume) neither ends the
+// wait early nor extends it. The clock, the sleep and the probe are injectable
+// for the launcher tests; the defaults are the real ones. Exported for them.
+export async function waitForGroupGone(
+  groupId,
+  {
+    now = () => performance.now(),
+    sleep = (ms) => new Promise((done) => setTimeout(done, ms)),
+    kill = (id) => process.kill(id, 0),
+  } = {},
+) {
+  const deadline = now() + StopGraceMs;
+  while (now() < deadline) {
     try {
-      process.kill(-groupId, 0);
+      kill(-groupId);
     } catch (error) {
       if (error.code === "ESRCH") return;
     }
-    await new Promise((done) => setTimeout(done, GroupPollMs));
+    await sleep(GroupPollMs);
   }
 }
 
