@@ -251,8 +251,10 @@ if ! run_build_worker group "${checksum_tool[@]}" < "$stage/out/$out_name" > "$s
   exit 1
 fi
 
-host_os="$(go env GOHOSTOS)"
-host_arch="$(go env GOHOSTARCH)"
+# Ask Go from the checkout, as the build helper does, so the module or workspace
+# of the caller's directory cannot select the toolchain that answers.
+host_os="$(cd "$repo" && go env GOHOSTOS)"
+host_arch="$(cd "$repo" && go env GOHOSTARCH)"
 run_build_worker group build_go "$host_os" "$host_arch" \
   -mod=readonly -trimpath -buildvcs=false -o "$stage/publish-lock" "$here/publishlock/main.go"
 
