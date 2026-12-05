@@ -9,11 +9,13 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -215,5 +217,92 @@ func TestLogtoValidatorJWKSFile(t *testing.T) {
 	})
 	if sub, err := v.Validate(context.Background(), token); err != nil || sub != "e2e-user" {
 		t.Fatalf("file jwks: %q %v", sub, err)
+	}
+}
+
+// delayedJWKS serves the key set after release closes and reports each
+// request on arrived.
+func delayedJWKS(t *testing.T, f tokenFactory) (url string, arrived <-chan struct{}, release func()) {
+	t.Helper()
+	gate := make(chan struct{})
+	seen := make(chan struct{}, 16)
+	var once sync.Once
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- struct{}{}
+		select {
+		case <-gate:
+		case <-r.Context().Done():
+			return
+		}
+		_, _ = w.Write(f.jwks(t))
+	}))
+	rel := func() { once.Do(func() { close(gate) }) }
+	t.Cleanup(func() { rel(); srv.Close() })
+	return srv.URL, seen, rel
+}
+
+func TestLogtoValidatorCallerContextEndsDuringKeyLookup(t *testing.T) {
+	t.Parallel()
+	key, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	f := tokenFactory{key: key, kid: "k1", issuer: "https://tenant.logto.app/oidc"}
+	now := time.Now()
+	token := f.sign(t, "at+jwt", map[string]any{
+		"iss": f.issuer, "aud": "https://ownsand.api.delino.io", "sub": "user-1", "client_id": "app-1",
+		"exp": now.Add(time.Hour).Unix(), "iat": now.Unix(), "scope": "openid " + RequiredScope,
+	})
+	url, arrived, release := delayedJWKS(t, f)
+	v := NewLogtoValidator(LogtoConfig{Issuer: f.issuer, Audience: "https://ownsand.api.delino.io", JWKSURL: url, Now: func() time.Time { return now }})
+
+	canceled, cancel := context.WithCancel(context.Background())
+	expired, cancelExpired := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancelExpired()
+	live := make(chan error, 1)
+	go func() {
+		sub, err := v.Validate(context.Background(), token)
+		if err == nil && sub != "user-1" {
+			err = errors.New("unexpected subject " + sub)
+		}
+		live <- err
+	}()
+	<-arrived // The shared fetch is now in flight.
+	canceledResult := make(chan error, 1)
+	go func() { _, err := v.Validate(canceled, token); canceledResult <- err }()
+	expiredResult := make(chan error, 1)
+	go func() { _, err := v.Validate(expired, token); expiredResult <- err }()
+	time.Sleep(50 * time.Millisecond)
+	cancel()
+	if err := <-canceledResult; !errors.Is(err, context.Canceled) || errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("canceled caller: error = %v, want context.Canceled", err)
+	}
+	if err := <-expiredResult; !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("expired caller: error = %v, want context.DeadlineExceeded", err)
+	}
+	// A caller that is already canceled never starts a fetch of its own.
+	if _, err := v.Validate(canceled, token); !errors.Is(err, context.Canceled) {
+		t.Fatalf("already canceled caller: error = %v", err)
+	}
+	// The third waiter still gets its answer from the shared fetch.
+	release()
+	if err := <-live; err != nil {
+		t.Fatalf("live waiter: %v", err)
+	}
+}
+
+func TestLogtoValidatorLiveCallerKeepsInvalidTokenOnFetchFailure(t *testing.T) {
+	t.Parallel()
+	key, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	f := tokenFactory{key: key, kid: "k1", issuer: "https://tenant.logto.app/oidc"}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "down", http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	now := time.Now()
+	v := NewLogtoValidator(LogtoConfig{Issuer: f.issuer, Audience: "https://ownsand.api.delino.io", JWKSURL: srv.URL, Now: func() time.Time { return now }})
+	token := f.sign(t, "at+jwt", map[string]any{
+		"iss": f.issuer, "aud": "https://ownsand.api.delino.io", "sub": "user-1", "client_id": "app-1",
+		"exp": now.Add(time.Hour).Unix(), "scope": RequiredScope,
+	})
+	if _, err := v.Validate(context.Background(), token); !errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("error = %v, want ErrInvalidToken", err)
 	}
 }
