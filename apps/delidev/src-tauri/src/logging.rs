@@ -46,8 +46,10 @@ const LOCK_FILE_NAME: &str = "delidev.log.lock";
 /// Size at which the active log file rotates at the next start.
 const MAX_LOG_FILE_BYTES: u64 = 1024 * 1024;
 /// Number of rotated files kept next to the active file
-/// (`delidev.log.1` is the newest). Retained history is therefore bounded by
-/// `(ROTATED_LOG_FILES + 1)` files of roughly `MAX_LOG_FILE_BYTES` each.
+/// (`delidev.log.1` is the newest). Retained history is therefore bounded to
+/// `(ROTATED_LOG_FILES + 1)` files. The size is checked only when a file is
+/// opened and writes are never size-checked, so a file can exceed
+/// `MAX_LOG_FILE_BYTES` and the files have no total size bound.
 const ROTATED_LOG_FILES: u32 = 2;
 
 /// Where the file sink writes, derived from `%LOCALAPPDATA%`.
