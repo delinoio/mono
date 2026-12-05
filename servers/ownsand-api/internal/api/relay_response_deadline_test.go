@@ -15,6 +15,8 @@ import (
 
 	"connectrpc.com/connect"
 
+	"github.com/delinoio/mono/go/ownsand/relaybinding"
+	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/api"
@@ -379,6 +381,141 @@ func TestRelayResponseWriteDeadline(t *testing.T) {
 				t.Fatalf("agent received %d closes for the response, want 1", closes)
 			}
 			t.Logf("HTTP/2 response returned after %v with status %v and released its relay stream", elapsed, result.err)
+		})
+	}
+}
+
+// TestRelayUnaryResponseWriteDeadline checks that the gate arms the response
+// write deadline of a unary WriteFile at the call deadline plus the allowance
+// for the terminal write, so that a blocked response write ends there, and
+// that a reply or a deadline_exceeded status that Connect can write in time
+// keeps its status.
+func TestRelayUnaryResponseWriteDeadline(t *testing.T) {
+	t.Parallel()
+	const (
+		callDeadline = 1200 * time.Millisecond
+		allowance    = 800 * time.Millisecond
+		hard         = callDeadline + allowance
+	)
+	for _, tc := range []struct {
+		name string
+		// silent keeps the agent from answering, so the call expires.
+		silent bool
+		stall  relayStall
+		// wantCode is the status of a response that is delivered; a stalled
+		// response is reset instead.
+		wantCode  connect.Code
+		wantReset bool
+	}{
+		{name: "reply", stall: noRelayStall},
+		{name: "stalled reply", stall: stallRelayWrite, wantReset: true},
+		{name: "call deadline status", silent: true, stall: noRelayStall, wantCode: connect.CodeDeadlineExceeded},
+		{name: "stalled call deadline status", silent: true, stall: stallRelayWrite, wantReset: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			env := testenv.New(t, func(o *app.Options) {
+				o.RelayTiming = &api.RelayTiming{Rotation: 3 * time.Second, Keepalive: 200 * time.Millisecond, Acceptance: time.Second,
+					RequestDeadline: callDeadline, UnaryResponseWriteAllowance: allowance, GrantAck: time.Second, Signaling: 2 * time.Second}
+			})
+			org, agent, sandboxID := runningSandbox(t, env)
+			writeID, _ := uuidv7.NewString()
+			peer := agent.ConnectRelayWithWindow(8<<20, func(s *testenv.RelayStream, f *ownsandv1.DataFrame) {
+				w := f.GetFileWriteChunk()
+				if w == nil || w.GetWriteId() != writeID || tc.silent {
+					return
+				}
+				s.Send(&ownsandv1.WriteFileResponse{WriteId: w.GetWriteId(), Offset: w.GetOffset(), Length: int64(len(w.GetData()))})
+			})
+			peer.WaitFrame("supported frame kinds", func(f *ownsandv1.DataFrame) bool { return f.GetSupportedFrameKinds() != nil })
+
+			salt, _ := relaybinding.NewSalt()
+			write := &ownsandv1.WriteFileRequest{OrganizationId: org.ID, SandboxId: sandboxID, WriteId: writeID, Path: "/tmp/x", BindingSalt: salt, Data: []byte("chunk")}
+			grantID := authorize(t, org.OwnerClient, org.ID, sandboxID, ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_WRITE_FILE, writeID, relaybinding.WriteFileDigest(write))
+
+			entered, release, returned := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			armed := make(chan time.Time, 1)
+			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get(api.RelayGrantHeader) == grantID {
+					defer close(returned)
+					w = &relayDeadlineWriter{
+						ResponseWriter: w, ctx: r.Context(), stall: tc.stall, entered: entered, release: release,
+						onArm: func(deadline time.Time) {
+							select {
+							case armed <- deadline:
+							default:
+							}
+						},
+					}
+				}
+				env.App.Handler().ServeHTTP(w, r)
+			}))
+			srv.EnableHTTP2 = true
+			srv.StartTLS()
+			defer srv.Close()
+
+			budget, stop := context.WithTimeout(t.Context(), 8*time.Second)
+			defer stop()
+			client := ownsandv1connect.NewRelayServiceClient(srv.Client(), srv.URL)
+			type callResult struct {
+				resp *connect.Response[ownsandv1.WriteFileResponse]
+				err  error
+			}
+			done := make(chan callResult, 1)
+			started := time.Now()
+			go func() {
+				resp, err := client.WriteFile(budget, relayRequestWithGrant(testenv.UserToken(org.Owner), grantID, write))
+				done <- callResult{resp, err}
+			}()
+
+			// The gate arms the deadline before it reads the request body, at
+			// the call deadline plus the allowance from the stream allocation.
+			var deadline time.Time
+			select {
+			case deadline = <-armed:
+				if allocated := deadline.Add(-hard); allocated.Before(started) || allocated.After(time.Now()) {
+					t.Fatalf("deadline %v is outside the allocation window; want the call deadline plus the allowance", deadline)
+				}
+			case <-budget.Done():
+				t.Fatal("relay gate did not arm the response write deadline of the unary call")
+			}
+			allocated := deadline.Add(-hard)
+			if tc.stall != noRelayStall {
+				select {
+				case <-entered:
+				case <-budget.Done():
+					t.Fatal("the unary response write did not stall")
+				}
+			}
+			var result callResult
+			select {
+			case result = <-done:
+			case <-budget.Done():
+				t.Fatal("caller did not observe the end of the response")
+			}
+			select {
+			case <-returned:
+			case <-budget.Done():
+				t.Fatal("relay HTTP handler did not return")
+			}
+			elapsed := time.Since(allocated)
+			switch {
+			case tc.wantReset:
+				// A blocked write must not outlive the deadline of the call
+				// plus the allowance for the terminal write.
+				if result.err == nil || elapsed < hard-100*time.Millisecond || elapsed > hard+2*time.Second {
+					t.Fatalf("stalled unary response ended with %v after %v, want a transport error at %v", result.err, elapsed, hard)
+				}
+			case tc.silent:
+				// The status reaches the caller within the allowance.
+				if connect.CodeOf(result.err) != tc.wantCode || elapsed < callDeadline-100*time.Millisecond || elapsed >= hard {
+					t.Fatalf("WriteFile = %v after %v, want %v between the call deadline %v and %v", result.err, elapsed, tc.wantCode, callDeadline, hard)
+				}
+			default:
+				if result.err != nil || result.resp.Msg.GetWriteId() != writeID || elapsed >= callDeadline {
+					t.Fatalf("WriteFile = %v, %v after %v, want the agent's reply before the call deadline", result.resp, result.err, elapsed)
+				}
+			}
 		})
 	}
 }
