@@ -538,7 +538,7 @@ func TestRelayLateReadOfRetiredResponseKeepsReplacementClock(t *testing.T) {
 		return resp.Body
 	}
 	retiredBody := open(retired)
-	read := func(gate *gatedBody, body io.Reader) func() {
+	read := func(gate *gatedBody, body io.Reader) (func(), <-chan struct{}) {
 		done := make(chan struct{})
 		release := sync.OnceFunc(func() { close(gate.release) })
 		releaseAndWait := func() {
@@ -556,12 +556,27 @@ func TestRelayLateReadOfRetiredResponseKeepsReplacementClock(t *testing.T) {
 				t.Errorf("read: %v", err)
 			}
 		}()
-		return releaseAndWait
+		return releaseAndWait, done
+	}
+	// awaitStarted waits until the reader entered the gated body read. A
+	// reader that returns before the gate, or a gate that never starts, fails
+	// within the deadline and names the response instead of hanging the test.
+	awaitStarted := func(name string, gate *gatedBody, done <-chan struct{}) {
+		t.Helper()
+		timer := time.NewTimer(10 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-gate.started:
+		case <-done:
+			t.Fatalf("the reader of the %s response returned before its body read started", name)
+		case <-timer.C:
+			t.Fatalf("timed out waiting for the reader of the %s response to start its body read", name)
+		}
 	}
 	// The retired response has a read in flight while the loop installs the
 	// replacement connection.
-	finishRetiredRead := read(bodies[retired], retiredBody)
-	<-bodies[retired].started
+	finishRetiredRead, retiredDone := read(bodies[retired], retiredBody)
+	awaitStarted("retired", bodies[retired], retiredDone)
 	r.mu.Lock()
 	r.conn = active
 	r.mu.Unlock()
@@ -580,8 +595,8 @@ func TestRelayLateReadOfRetiredResponseKeepsReplacementClock(t *testing.T) {
 
 	// A partial frame of the active response refreshes the active clock
 	// before any frame is decoded.
-	finishActiveRead := read(bodies[active], activeBody)
-	<-bodies[active].started
+	finishActiveRead, activeDone := read(bodies[active], activeBody)
+	awaitStarted("active", bodies[active], activeDone)
 	if active.lastRecv.Load() != old {
 		t.Fatal("the receive clock moved before any byte arrived")
 	}
