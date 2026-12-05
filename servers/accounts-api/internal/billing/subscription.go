@@ -168,8 +168,9 @@ func cancellationTakesPrecedence(canceledAt, otherUpdateTime *time.Time) bool {
 // webhook or an API response) as the subscription of the billing account,
 // which tx holds locked. It ignores an entity older than the stored one and
 // a subscription that is not the current one while the current one is
-// ACTIVE or PAST_DUE. applied reports whether the row changed.
-func (s *Service) applyPaddleSubscription(ctx context.Context, tx pgx.Tx, acct *accountState, entity paddle.Subscription, now time.Time) (bool, error) {
+// ACTIVE or PAST_DUE. applied reports whether the row changed. The status
+// transition log waits in observations until the transaction commits.
+func (s *Service) applyPaddleSubscription(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, entity paddle.Subscription, now time.Time) (bool, error) {
 	status, ok := mapPaddleStatus(entity.Status)
 	if !ok || entity.ID == "" {
 		return false, nil
@@ -264,11 +265,15 @@ func (s *Service) applyPaddleSubscription(ctx context.Context, tx pgx.Tx, acct *
 		return false, err
 	}
 	if current.Status != next.Status {
-		s.logger.InfoContext(ctx, "billing_subscription_status_changed",
-			slog.String("billing_account_id", acct.ID),
-			slog.String("paddle_subscription_id", entity.ID),
-			slog.String("from", string(current.Status)),
-			slog.String("to", string(next.Status)))
+		// Capture the values: the logs run only after the commit.
+		from, to := current.Status, next.Status
+		observations.pending = append(observations.pending, func() {
+			s.logger.InfoContext(ctx, "billing_subscription_status_changed",
+				slog.String("billing_account_id", acct.ID),
+				slog.String("paddle_subscription_id", entity.ID),
+				slog.String("from", string(from)),
+				slog.String("to", string(to)))
+		})
 	}
 	return true, nil
 }
@@ -277,7 +282,7 @@ func (s *Service) applyPaddleSubscription(ctx context.Context, tx pgx.Tx, acct *
 // When the payment completes a checkout, an early cancellation takes
 // precedence over activation. While a checkout is open, only its payment
 // can update the subscription.
-func (s *Service) activateFromPayment(ctx context.Context, tx pgx.Tx, acct *accountState, eventID string, txn paddle.Transaction, now time.Time) error {
+func (s *Service) activateFromPayment(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, eventID string, txn paddle.Transaction, now time.Time) error {
 	if txn.SubscriptionID == "" {
 		return nil
 	}
@@ -377,12 +382,16 @@ func (s *Service) activateFromPayment(ctx context.Context, tx pgx.Tx, acct *acco
 		return err
 	}
 	if current.Status != next.Status {
-		s.logger.InfoContext(ctx, "billing_subscription_status_changed",
-			slog.String("billing_account_id", acct.ID),
-			slog.String("paddle_subscription_id", txn.SubscriptionID),
-			slog.String("paddle_transaction_id", txn.ID),
-			slog.String("from", string(current.Status)),
-			slog.String("to", string(next.Status)))
+		// Capture the values: the logs run only after the commit.
+		from, to := current.Status, next.Status
+		observations.pending = append(observations.pending, func() {
+			s.logger.InfoContext(ctx, "billing_subscription_status_changed",
+				slog.String("billing_account_id", acct.ID),
+				slog.String("paddle_subscription_id", txn.SubscriptionID),
+				slog.String("paddle_transaction_id", txn.ID),
+				slog.String("from", string(from)),
+				slog.String("to", string(to)))
+		})
 	}
 	return nil
 }
@@ -450,8 +459,9 @@ func (s *Service) pendingCheckoutPayable(ctx context.Context, accountID, transac
 // with already_exists. While PENDING, it reuses a checkout Paddle confirms is
 // payable and replaces one Paddle confirms is canceled or missing. If there
 // is no checkout, it creates a Paddle transaction for the subscription price.
-// created reports whether a new checkout was created.
-func (s *Service) StartSubscription(ctx context.Context, tx pgx.Tx, accountID string) (txnID string, sub Subscription, created bool, err error) {
+// created reports whether a new checkout was created. The checkout created
+// log waits in observations until the caller's transaction commits.
+func (s *Service) StartSubscription(ctx context.Context, tx pgx.Tx, observations *TxObservations, accountID string) (txnID string, sub Subscription, created bool, err error) {
 	now := s.timestamp()
 	sub, err = LoadSubscription(ctx, tx, accountID, true)
 	if err != nil {
@@ -488,9 +498,11 @@ func (s *Service) StartSubscription(ctx context.Context, tx pgx.Tx, accountID st
 	if err := saveSubscription(ctx, tx, accountID, sub, "", now); err != nil {
 		return "", Subscription{}, false, err
 	}
-	s.logger.InfoContext(ctx, "billing_subscription_checkout_created",
-		slog.String("billing_account_id", accountID),
-		slog.String("paddle_transaction_id", txn.ID))
+	observations.pending = append(observations.pending, func() {
+		s.logger.InfoContext(ctx, "billing_subscription_checkout_created",
+			slog.String("billing_account_id", accountID),
+			slog.String("paddle_transaction_id", txn.ID))
+	})
 	return txn.ID, sub, true, nil
 }
 
@@ -521,7 +533,7 @@ func (s *Service) changeSubscription(ctx context.Context, tx pgx.Tx, observation
 			slog.String("paddle_subscription_id", sub.PaddleSubscriptionID))
 		return Subscription{}, unavailable("the payment provider did not confirm the subscription change; try again later")
 	}
-	applied, err := s.applyPaddleSubscription(ctx, tx, acct, entity, startedAt)
+	applied, err := s.applyPaddleSubscription(ctx, tx, observations, acct, entity, startedAt)
 	if err != nil {
 		return Subscription{}, err
 	}
@@ -691,7 +703,7 @@ func (s *Service) cancelSubscriptionNow(ctx context.Context, tx pgx.Tx, observat
 	entity, err := s.paddle.CancelSubscription(ctx, sub.PaddleSubscriptionID, paddle.EffectiveImmediately)
 	switch outcome := paddle.Classify(err); outcome {
 	case paddle.OutcomeOK:
-		return s.confirmSubscriptionCanceled(ctx, tx, acct, sub, entity, now, "cancel_subscription_immediately")
+		return s.confirmSubscriptionCanceled(ctx, tx, observations, acct, sub, entity, now, "cancel_subscription_immediately")
 	case paddle.OutcomeNotFound:
 		// Only a 404 that carries Paddle's not_found error code confirms that
 		// Paddle no longer knows the subscription. An empty, plain-text,
@@ -730,7 +742,7 @@ func (s *Service) cancelSubscriptionNow(ctx context.Context, tx pgx.Tx, observat
 				return unavailable("the payment provider is unavailable; try again later")
 			}
 			if status == SubscriptionCanceled {
-				if err := s.confirmSubscriptionCanceled(ctx, tx, acct, sub, current, now, "get_subscription"); err != nil {
+				if err := s.confirmSubscriptionCanceled(ctx, tx, observations, acct, sub, current, now, "get_subscription"); err != nil {
 					return err
 				}
 				observations.pending = append(observations.pending, func() {
@@ -754,7 +766,7 @@ func (s *Service) cancelSubscriptionNow(ctx context.Context, tx pgx.Tx, observat
 
 // confirmSubscriptionCanceled checks that entity confirms the cancellation of
 // sub and stores it. An unconfirmed answer fails with unavailable.
-func (s *Service) confirmSubscriptionCanceled(ctx context.Context, tx pgx.Tx, acct *accountState, sub Subscription, entity paddle.Subscription, now time.Time, operation string) error {
+func (s *Service) confirmSubscriptionCanceled(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, sub Subscription, entity paddle.Subscription, now time.Time, operation string) error {
 	if status, ok := mapPaddleStatus(entity.Status); entity.ID != sub.PaddleSubscriptionID || !ok || status != SubscriptionCanceled {
 		s.logger.WarnContext(ctx, "billing_paddle_cancel_unconfirmed",
 			slog.String("operation", operation),
@@ -762,7 +774,7 @@ func (s *Service) confirmSubscriptionCanceled(ctx context.Context, tx pgx.Tx, ac
 			slog.String("paddle_subscription_id", sub.PaddleSubscriptionID))
 		return unavailable("the payment provider is unavailable; try again later")
 	}
-	_, err := s.applyPaddleSubscription(ctx, tx, acct, entity, now)
+	_, err := s.applyPaddleSubscription(ctx, tx, observations, acct, entity, now)
 	return err
 }
 

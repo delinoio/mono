@@ -155,7 +155,7 @@ func (s *Service) applyEvent(ctx context.Context, ev paddle.Event) (eventOutcome
 		case ev.EventType == paddle.EventTransactionPaymentFailed:
 			out, err = s.onPaymentFailed(ctx, tx, observations, ev, now)
 		case paddle.IsSubscriptionEvent(ev.EventType):
-			out, err = s.onSubscription(ctx, tx, ev, now)
+			out, err = s.onSubscription(ctx, tx, observations, ev, now)
 		case ev.EventType == paddle.EventAdjustmentCreated, ev.EventType == paddle.EventAdjustmentUpdated:
 			out, err = s.onAdjustment(ctx, tx, observations, ev, now)
 		default:
@@ -462,7 +462,7 @@ func (s *Service) onTransactionCompleted(ctx context.Context, tx pgx.Tx, observa
 				slog.String("paddle_event_id", ev.EventID), slog.String("billing_account_id", accountID),
 				slog.String("paddle_subscription_id", txn.SubscriptionID),
 				slog.String("paddle_transaction_id", txn.ID))
-		} else if err := s.activateFromPayment(ctx, tx, acct, ev.EventID, txn, now); err != nil {
+		} else if err := s.activateFromPayment(ctx, tx, observations, acct, ev.EventID, txn, now); err != nil {
 			return out, err
 		}
 	default:
@@ -567,7 +567,7 @@ func (s *Service) onPaymentFailed(ctx context.Context, tx pgx.Tx, observations *
 }
 
 // onSubscription stores the subscription entity of a subscription event.
-func (s *Service) onSubscription(ctx context.Context, tx pgx.Tx, ev paddle.Event, now time.Time) (eventOutcome, error) {
+func (s *Service) onSubscription(ctx context.Context, tx pgx.Tx, observations *TxObservations, ev paddle.Event, now time.Time) (eventOutcome, error) {
 	var entity paddle.Subscription
 	if err := json.Unmarshal(ev.Data, &entity); err != nil || entity.ID == "" {
 		return eventOutcome{Result: webhookInvalidPayload}, nil
@@ -611,7 +611,7 @@ func (s *Service) onSubscription(ctx context.Context, tx pgx.Tx, ev paddle.Event
 	if err != nil {
 		return out, err
 	}
-	applied, err := s.applyPaddleSubscription(ctx, tx, acct, entity, now)
+	applied, err := s.applyPaddleSubscription(ctx, tx, observations, acct, entity, now)
 	if err != nil {
 		return out, err
 	}

@@ -174,7 +174,7 @@ func TestCloseAccountPendingCheckoutPaidMeanwhile(t *testing.T) {
 		}
 		sub, _ := f.paddle.Subscription(subID)
 		sub.CustomerID = "ctm_1"
-		_, err = f.s.applyPaddleSubscription(ctx(), tx, acctState, sub, f.s.timestamp())
+		_, err = f.s.applyPaddleSubscription(ctx(), tx, &TxObservations{}, acctState, sub, f.s.timestamp())
 		return err
 	})
 	if err := f.closeAccount(acct); err != nil {
