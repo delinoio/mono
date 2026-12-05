@@ -185,15 +185,36 @@ func (r *redactingConn) logOnce(err error) {
 	}
 }
 
+// redactedMark replaces a credential in an error message.
+const redactedMark = "[REDACTED]"
+
+// scrubSecret replaces every form of the credential in text: the value as the
+// caller gave it, and the value without whitespace at both ends. Go's HTTP
+// transport trims leading and trailing whitespace of a header value before it
+// sends the request, so a server, a proxy or the transport can echo the
+// trimmed credential in a diagnostic. The raw form is replaced first, so a
+// message that holds the padded value does not keep its padding.
+func scrubSecret(text, secret string) string {
+	if secret == "" {
+		return text
+	}
+	text = strings.ReplaceAll(text, secret, redactedMark)
+	if trimmed := strings.TrimSpace(secret); trimmed != "" && trimmed != secret {
+		text = strings.ReplaceAll(text, trimmed, redactedMark)
+	}
+	return text
+}
+
 // redact removes the credential from an error message while keeping the
-// Connect code, details and wire flag of a Connect error.
+// Connect code, metadata, details and wire flag of a Connect error. It
+// redacts the raw credential and its whitespace-trimmed form.
 func (c *Client) redact(err error, secret string) error {
-	if err == nil || secret == "" || !strings.Contains(err.Error(), secret) {
+	if err == nil || secret == "" || scrubSecret(err.Error(), secret) == err.Error() {
 		return err
 	}
 	var ce *connect.Error
 	if errors.As(err, &ce) {
-		msg := strings.ReplaceAll(ce.Message(), secret, "[REDACTED]")
+		msg := scrubSecret(ce.Message(), secret)
 		// connect.NewError drops the wire flag, and classify treats a wire
 		// error as an explicit server status, so rebuild a wire error as a
 		// wire error and a local error as a local error.
@@ -211,7 +232,7 @@ func (c *Client) redact(err error, secret string) error {
 		}
 		return out
 	}
-	return errors.New(strings.ReplaceAll(err.Error(), secret, "[REDACTED]"))
+	return errors.New(scrubSecret(err.Error(), secret))
 }
 
 func (c *Client) logRPC(ctx context.Context, procedure string, start time.Time, err error) {
