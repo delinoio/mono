@@ -75,7 +75,10 @@ func TestOwnSandLink(t *testing.T) {
 	if _, err := client.ListDevices(ctx); connect.CodeOf(err) != connect.CodeUnauthenticated {
 		t.Fatalf("revoked key: %v", err)
 	}
-	got, _ = w.env.User(w.org.Member).OwnSandLink.GetOwnSandLink(ctx, connect.NewRequest(&sandrunv1.GetOwnSandLinkRequest{OrganizationId: w.org.ID}))
+	got, err = w.env.User(w.org.Member).OwnSandLink.GetOwnSandLink(ctx, connect.NewRequest(&sandrunv1.GetOwnSandLinkRequest{OrganizationId: w.org.ID}))
+	if err != nil {
+		t.Fatalf("get link after unauthenticated: %v", err)
+	}
 	if got.Msg.GetLink().GetState() != sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_INVALID {
 		t.Fatalf("state after unauthenticated: %v", got.Msg.GetLink())
 	}
