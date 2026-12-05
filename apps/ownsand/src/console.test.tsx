@@ -71,6 +71,7 @@ import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { AuthMode, type ConsoleConfig } from "./config.ts";
 import { shortIdText } from "./components/ui.tsx";
 import { pendingInvitation } from "./invitation.ts";
+import { QueryClientTracker } from "./query-client-teardown.ts";
 import { RouteId, RouterProvider, useRouter } from "./router.tsx";
 import {
   createMockTransport,
@@ -126,6 +127,9 @@ const config = {
   logto: undefined,
 };
 
+/** The query clients of the running test; afterEach disposes of them. */
+const queryClients = new QueryClientTracker();
+
 function renderConsole(
   path: string,
   options: {
@@ -154,14 +158,16 @@ function renderConsole(
     signOut: async () => {},
     getAccessToken: async () => "token",
   };
-  const queryClient =
+  // Track the client, created or injected, so that afterEach disposes of it.
+  const queryClient = queryClients.track(
     options.queryClient ??
-    new QueryClient({
-      defaultOptions: {
-        queries: { retry: false },
-        mutations: { retry: false },
-      },
-    });
+      new QueryClient({
+        defaultOptions: {
+          queries: { retry: false },
+          mutations: { retry: false },
+        },
+      }),
+  );
   const tree = (
     <AuthContextProvider value={auth}>
       <Console
@@ -186,8 +192,12 @@ beforeEach(() => {
   window.localStorage.clear();
 });
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  // Dispose of the clients after the unmount, so that no observer starts a
+  // new fetch. This drops their caches and pending garbage-collection timers
+  // instead of keeping them for the rest of the worker.
+  await queryClients.dispose();
   // The toaster and its screen reader announcers are module state outside
   // the rendered tree: a toast or an announcement of one test must not
   // appear in the document of the next one. The UI SDK writes an
@@ -201,6 +211,33 @@ afterEach(() => {
   )) {
     announcer.remove();
   }
+});
+
+describe("query client fixture", () => {
+  test("a manual unmount and remount within one test reuses the injected client", async () => {
+    const queryClient = createQueryClient();
+    renderConsole("/", { queryClient });
+    expect(
+      await screen.findByRole("link", { name: /Acme Robotics/ }),
+    ).toBeTruthy();
+    expect(queryClients.size).toBe(1);
+
+    cleanup();
+    // The unmount leaves the client and its cache alone.
+    expect(queryClient.getQueryCache().getAll().length).toBeGreaterThan(0);
+
+    renderConsole("/", { queryClient });
+    expect(
+      await screen.findByRole("link", { name: /Acme Robotics/ }),
+    ).toBeTruthy();
+    // The same client is tracked once, for disposal after the test.
+    expect(queryClients.size).toBe(1);
+  });
+
+  test("the previous test's client does not leak into the next test", () => {
+    // afterEach of the test above disposed of its client and reset tracking.
+    expect(queryClients.size).toBe(0);
+  });
 });
 
 describe("organizations", () => {
