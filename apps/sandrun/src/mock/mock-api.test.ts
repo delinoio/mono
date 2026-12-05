@@ -3832,6 +3832,43 @@ test("a GitHub installation linked in the mock can move to another organization 
   });
 });
 
+test("linking the largest int64 GitHub installation ID derives an in-range account ID that lists back", async () => {
+  const int64Max = 9_223_372_036_854_775_807n;
+  const transport = createMockTransport();
+  const github = createClient(GitHubService, transport);
+  const organizationId = MOCK_IDS.acme;
+  const { url } = await github.createGitHubInstallUrl({ organizationId });
+  const state = new URL(url).searchParams.get("state");
+  if (!state) throw new Error("Expected an issued installation state");
+
+  const { installation } = await github.linkGitHubInstallation({
+    organizationId,
+    githubInstallationId: int64Max,
+    code: "fixture-code",
+    state,
+  });
+  if (!installation) throw new Error("Expected the linked installation");
+
+  expect(installation.githubInstallationId).toBe(int64Max);
+  expect(installation.githubAccountId).toBeGreaterThan(0n);
+  expect(installation.githubAccountId).toBeLessThanOrEqual(int64Max);
+  // The seeded organization has more installations than one page holds.
+  let pageToken = "";
+  let listed: typeof installation | undefined;
+  do {
+    const response = await github.listGitHubInstallations({
+      organizationId,
+      pageSize: 200,
+      pageToken,
+    });
+    listed ??= response.installations.find(
+      (row) => row.installationId === installation.installationId,
+    );
+    pageToken = response.nextPageToken;
+  } while (pageToken);
+  expect(listed?.githubAccountId).toBe(installation.githubAccountId);
+});
+
 test("unlinking GitHub ends the installation's warm runner and keeps its history", async () => {
   const transport = createMockTransport();
   const github = createClient(GitHubService, transport);
