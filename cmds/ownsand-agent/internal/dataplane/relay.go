@@ -32,7 +32,10 @@ type RelayLimits struct {
 	// MaxStreamsPerGrant and MaxStreamsPerConnection cap open streams.
 	MaxStreamsPerGrant      int
 	MaxStreamsPerConnection int
-	// StreamReceiveWindow is the receive buffer of each stream.
+	// StreamReceiveWindow is the receive buffer of each stream. It must lie
+	// in [datapath.MinWindowSize, datapath.MaxWindowSize], the range that
+	// datapath.NewReceiveWindow accepts; a value outside it (including
+	// zero) resolves to the default.
 	StreamReceiveWindow int64
 	// MaxConnectionCredit caps the receive credit of all streams of a
 	// connection.
@@ -61,7 +64,7 @@ func (l RelayLimits) withDefaults() RelayLimits {
 	if l.MaxStreamsPerConnection <= 0 {
 		l.MaxStreamsPerConnection = d.MaxStreamsPerConnection
 	}
-	if l.StreamReceiveWindow < datapath.MinWindowSize {
+	if l.StreamReceiveWindow < datapath.MinWindowSize || l.StreamReceiveWindow > datapath.MaxWindowSize {
 		l.StreamReceiveWindow = d.StreamReceiveWindow
 	}
 	if l.MaxConnectionCredit <= 0 {
