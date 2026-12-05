@@ -1107,7 +1107,7 @@ func (r *Runtime) stopVM(v *vm) error {
 		v.consoleIn.Close()
 	}
 	if v.consoleOut != nil && v.consoleOut.finish(consoleDrainTimeout) {
-		r.logger.Warn("console drain timed out", "sandbox_id", v.id, "timeout", consoleDrainTimeout)
+		r.logger.Warn("console drain timed out", "sandbox_id", v.id, "timeout", consoleDrainTimeout, "abandoned", v.consoleOut.wasAbandoned())
 	}
 	v.consoleIn, v.consoleOut = nil, nil
 	return nil
