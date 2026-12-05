@@ -124,10 +124,13 @@ func startFixtureRPCWithStopTimeout(t *testing.T, report fixtureReporter, timeou
 // the test ends or times out, so a stalled RPC cannot outlive the test.
 func raceLockWait(t *testing.T, env *testenv.Env, lockName string, lock, change func(pgx.Tx), call func(ctx context.Context) error) error {
 	t.Helper()
-	tx, err := env.DB.Pool.Begin(ctx())
-	if err != nil {
-		t.Fatal(err)
-	}
+	// The holder uses its own connection, not one from the application pool:
+	// with pool_max_conns=1 the RPC could never obtain a pooled connection and
+	// would not reach the PostgreSQL lock this fixture observes.
+	tx := beginDedicatedHolder(t, env)
+	// Release the lock when the fixture returns, not when the test ends, so a
+	// test that calls the fixture more than once does not keep the first lock.
+	// The test cleanup rolls back again (a no-op) and then closes the connection.
 	defer rollbackLockHolder(t, tx)
 	var holderPID int
 	if err := tx.QueryRow(ctx(), `SELECT pg_backend_pid()`).Scan(&holderPID); err != nil {
@@ -140,7 +143,7 @@ func raceLockWait(t *testing.T, env *testenv.Env, lockName string, lock, change 
 	// and let it return before the holder transaction is rolled back.
 	defer stop()
 
-	err = observeLockWaiters(env.DB.Pool, lockObservationTimeout, "observe the RPC waiting for the "+lockName,
+	err := observeLockWaiters(env.DB.Pool, lockObservationTimeout, "observe the RPC waiting for the "+lockName,
 		`SELECT count(*) FROM pg_stat_activity
 			WHERE datname = current_database() AND wait_event_type = 'Lock'
 			AND $1 = ANY(pg_blocking_pids(pid))`,
