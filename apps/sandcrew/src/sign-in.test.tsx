@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { LogtoProvider } from "@logto/react";
+import { LogtoProvider, useLogto } from "@logto/react";
 import { afterEach, beforeEach, expect, rs, test } from "@rstest/core";
 import {
   act,
@@ -9,7 +9,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { StrictMode } from "react";
+import { type ReactNode, StrictMode } from "react";
 import { Console } from "./App.tsx";
 import { LogtoBridge } from "./auth.tsx";
 import { AuthMode } from "./config.ts";
@@ -42,11 +42,17 @@ let authenticated: boolean;
 let signOutAttempts: string[];
 let failSignOut: boolean;
 let holdSignOut: Promise<void> | undefined;
+let holdSignIn: Promise<void> | undefined;
+let signInError: Error | undefined;
+let failToken: boolean;
 
 class FakeLogtoClient {
   isAuthenticated = async () => authenticated;
   getIdTokenClaims = async () => ({ sub: MOCK_USER });
-  getAccessToken = async () => "fixture";
+  getAccessToken = async () => {
+    if (failToken) throw new Error("Token request failed");
+    return "fixture";
+  };
   getRefreshToken = async () => undefined;
   getAccessTokenClaims = async () => undefined;
   getOrganizationToken = async () => undefined;
@@ -66,7 +72,8 @@ class FakeLogtoClient {
 
   signIn = async (redirectUri: string) => {
     signInCalls += 1;
-    if (failStart) throw new Error("Sign-in request failed");
+    await holdSignIn;
+    if (failStart) throw signInError ?? new Error("Sign-in request failed");
     expect(redirectUri).toBe(window.location.origin + "/callback");
     window.sessionStorage.setItem(
       SESSION_KEY,
@@ -89,15 +96,30 @@ class FakeLogtoClient {
   };
 }
 
+/**
+ * Requests a token through the plain SDK method, like a page of the console
+ * does. A failed request is recorded in the provider's shared error field.
+ */
+function TokenProbe() {
+  const { getAccessToken } = useLogto();
+  return (
+    <button type="button" onClick={() => void getAccessToken("fixture")}>
+      Request token
+    </button>
+  );
+}
+
 function open(
   path: string,
   language?: Awaited<ReturnType<typeof loadInitialLanguage>>,
+  extra?: ReactNode,
 ) {
   window.history.replaceState(null, "", path);
   const app = (
     <StrictMode>
       <LogtoProvider config={LOGTO} LogtoClientClass={FakeLogtoClient as never}>
         <LogtoBridge>
+          {extra}
           <Console
             config={{
               apiOrigin: "https://api.test",
@@ -154,6 +176,9 @@ beforeEach(() => {
   signOutAttempts = [];
   failSignOut = false;
   holdSignOut = undefined;
+  holdSignIn = undefined;
+  signInError = undefined;
+  failToken = false;
 });
 
 afterEach(() => {
@@ -263,6 +288,120 @@ test("discards the destination if Logto cannot start sign-in", async () => {
   );
   expect(window.location.pathname).toBe(CHAT);
   expect(window.sessionStorage.getItem(DESTINATION_KEY)).toBeNull();
+});
+
+const SIGN_IN_FAILED =
+  "Sign-in did not start. Check your connection and try again.";
+
+function holdNextSignIn(): () => void {
+  let release: () => void = () => {};
+  holdSignIn = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return release;
+}
+
+test("keeps the destination when a sibling token request fails during a successful sign-in", async () => {
+  failToken = true;
+  const logged = captureSdkError();
+  const release = holdNextSignIn();
+  open(CHAT, undefined, <TokenProbe />);
+  const signIn = await screen.findByRole("button", {
+    name: "Sign in with Delino",
+  });
+  await act(async () => {
+    fireEvent.click(signIn);
+  });
+  expect(window.sessionStorage.getItem(DESTINATION_KEY)).toBe(CHAT);
+
+  // The provider records the failed token request while sign-in is pending.
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Request token" }));
+  });
+  expect(logged).toHaveBeenCalledWith(
+    expect.objectContaining({ message: "Token request failed" }),
+  );
+  await act(async () => {
+    release();
+  });
+
+  expect(signInCalls).toBe(1);
+  expect(screen.queryByText(SIGN_IN_FAILED)).toBeNull();
+  expect(window.sessionStorage.getItem(DESTINATION_KEY)).toBe(CHAT);
+  expect(window.sessionStorage.getItem(SESSION_KEY)).not.toBeNull();
+});
+
+test("restores the chat after a successful sign-in with a failed sibling token request", async () => {
+  failToken = true;
+  captureSdkError();
+  const release = holdNextSignIn();
+  const view = open(CHAT, undefined, <TokenProbe />);
+  const signIn = await screen.findByRole("button", {
+    name: "Sign in with Delino",
+  });
+  await act(async () => {
+    fireEvent.click(signIn);
+    fireEvent.click(screen.getByRole("button", { name: "Request token" }));
+  });
+  await act(async () => {
+    release();
+  });
+  view.unmount();
+  failToken = false;
+  open(CALLBACK);
+
+  await screen.findByText(/I cloned the repository/, {}, TRANSCRIPT_WAIT);
+  expect(window.location.pathname).toBe(CHAT);
+  expect(window.sessionStorage.getItem(DESTINATION_KEY)).toBeNull();
+});
+
+test("shows the failure notice for each failed sign-in with the same Error object", async () => {
+  failStart = true;
+  signInError = new Error("Sign-in request failed");
+  const logged = captureSdkError();
+  open(CHAT);
+  const click = () =>
+    act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Sign in with Delino" }),
+      );
+    });
+  await screen.findByRole("button", { name: "Sign in with Delino" });
+
+  await click();
+  await screen.findByText(SIGN_IN_FAILED);
+  expect(window.sessionStorage.getItem(DESTINATION_KEY)).toBeNull();
+
+  // The retry runs a new attempt: the notice goes away while it is pending
+  // and returns when the same Error object rejects it again.
+  const release = holdNextSignIn();
+  await click();
+  expect(signInCalls).toBe(2);
+  expect(screen.queryByText(SIGN_IN_FAILED)).toBeNull();
+  expect(window.sessionStorage.getItem(DESTINATION_KEY)).toBe(CHAT);
+  await act(async () => {
+    release();
+  });
+  await screen.findByText(SIGN_IN_FAILED);
+  expect(window.sessionStorage.getItem(DESTINATION_KEY)).toBeNull();
+  expect(logged).toHaveBeenCalledWith(signInError);
+});
+
+test("does not start a second sign-in while one is pending", async () => {
+  const release = holdNextSignIn();
+  open(CHAT);
+  const button = await screen.findByRole("button", {
+    name: "Sign in with Delino",
+  });
+  await act(async () => {
+    fireEvent.click(button);
+    fireEvent.click(button);
+  });
+  expect(signInCalls).toBe(1);
+  await act(async () => {
+    release();
+  });
+  expect(screen.queryByText(SIGN_IN_FAILED)).toBeNull();
 });
 
 test.each(["unreadable", "failed"])(

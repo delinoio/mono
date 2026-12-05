@@ -283,9 +283,6 @@ export function LogtoBridge({ children }: { children: ReactNode }) {
   const [userId, setUserId] = useState<string | undefined>();
   const [initialized, setInitialized] = useState(false);
   const [signInFailed, setSignInFailed] = useState(false);
-  const [settledSignIn, setSettledSignIn] = useState<{
-    previousError: Error | undefined;
-  }>();
   const signingIn = useRef(false);
   const activeSignOut = useRef<Promise<void> | undefined>(undefined);
   const [signOutFailed, setSignOutFailed] = useState(false);
@@ -294,31 +291,32 @@ export function LogtoBridge({ children }: { children: ReactNode }) {
     isLoading: sdkLoading,
     getIdTokenClaims,
     getAccessTokenOrThrow,
-    error: sdkError,
-    signIn,
+    signInOrThrow,
     signOutOrThrow,
   } = logto;
-  // The SDK records a sign-in failure in its provider before resolving the
-  // promise. Compare the error after React applies the provider update. Use
-  // the promise directly once the SDK reports the failure through it.
-  useEffect(() => {
-    if (settledSignIn === undefined) return;
-    const failed =
-      sdkError !== undefined && sdkError !== settledSignIn.previousError;
-    if (failed) saveSignInDestination();
-    setSignInFailed(failed);
-    setSettledSignIn(undefined);
-    signingIn.current = false;
-  }, [sdkError, settledSignIn]);
   const startSignIn = useCallback(async () => {
-    // The SDK shares one error field. Keep attempts from overlapping.
+    // Keep attempts from overlapping. The guard is released when the attempt
+    // settles, so a retry after a failure starts a new attempt.
     if (signingIn.current) return;
     signingIn.current = true;
     setSignInFailed(false);
     saveSignInDestination(window.location.pathname);
-    await signIn(window.location.origin + CALLBACK_PATH);
-    setSettledSignIn({ previousError: sdkError });
-  }, [sdkError, signIn]);
+    try {
+      // The pinned SDK patch gives sign-in its own rejection. The plain
+      // `signIn` records a failure in the provider's shared error field, which
+      // a failed token request also sets and which keeps the same value when
+      // an attempt fails with the same `Error` object again. Remove the patch
+      // use when the SDK exposes an operation-specific sign-in result; see
+      // patches/@logto__react@4.1.3.patch.
+      await signInOrThrow(window.location.origin + CALLBACK_PATH);
+    } catch {
+      // Discard the destination of the attempt that did not start.
+      saveSignInDestination();
+      setSignInFailed(true);
+    } finally {
+      signingIn.current = false;
+    }
+  }, [signInOrThrow]);
   // The SDK sets `isLoading` for every token request, not only while it
   // restores the session. The console unmounts its pages while `isLoading`
   // is true, so each page that requested a token unmounted itself, mounted
