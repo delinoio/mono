@@ -238,14 +238,16 @@ export type MeterUsage = Message<"delino.accounts.v1.MeterUsage"> & {
   meter: Meter;
 
   /**
-   * Sum of the reported quantities, in the unit of the meter.
+   * Sum of the reported quantities, in the unit of the meter. A sum above
+   * 9223372036854775807 is returned as 9223372036854775807.
    *
    * @generated from field: int64 quantity = 2;
    */
   quantity: bigint;
 
   /**
-   * Sum of the reported amounts.
+   * Sum of the reported amounts. A sum above 9223372036854775807 is returned
+   * as 9223372036854775807.
    *
    * @generated from field: int64 amount_usd_micros = 3;
    */
@@ -324,14 +326,16 @@ export type UsageSummaryRow = Message<"delino.accounts.v1.UsageSummaryRow"> & {
   meter: Meter;
 
   /**
-   * Sum of the quantities, in the unit of the meter.
+   * Sum of the quantities, in the unit of the meter. A sum above
+   * 9223372036854775807 is returned as 9223372036854775807.
    *
    * @generated from field: int64 quantity = 4;
    */
   quantity: bigint;
 
   /**
-   * Sum of the amounts.
+   * Sum of the amounts. A sum above 9223372036854775807 is returned as
+   * 9223372036854775807.
    *
    * @generated from field: int64 amount_usd_micros = 5;
    */
@@ -831,7 +835,8 @@ export type ListUsageSummaryResponse = Message<"delino.accounts.v1.ListUsageSumm
 
   /**
    * Sum of amount_usd_micros of every row of the month, also of rows on
-   * other pages.
+   * other pages. A sum above 9223372036854775807 is returned as
+   * 9223372036854775807.
    *
    * @generated from field: int64 total_amount_usd_micros = 3;
    */
