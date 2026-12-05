@@ -38,6 +38,10 @@ func mkdirWriteReservation(path string) error {
 	return nil
 }
 
+// repairWriteReservationDir does nothing on Windows, which ignores Unix
+// permission bits. The protected ACL set at creation already grants access.
+func repairWriteReservationDir(*os.Root, string) error { return nil }
+
 func createWriteSeed(path, parent string) (*os.File, error) {
 	// Create the seed in the destination directory so NTFS assigns its normal
 	// inherited DACL. The caller holds the empty seed open without sharing

@@ -601,10 +601,11 @@ func TestWorkerWakeAndStop(t *testing.T) {
 	runCtx, cancel := context.WithCancel(ctx())
 	done := make(chan struct{})
 	// Join the worker before the fixture closes the database and provider,
-	// including when an assertion fails.
+	// including when an assertion fails. The wait is bounded, so a worker
+	// that ignores cancellation fails the test instead of blocking it until
+	// the package timeout.
 	t.Cleanup(func() {
-		cancel()
-		<-done
+		stopWorker(t, cancel, done, workerStopTimeout)
 	})
 	go func() {
 		defer close(done)
@@ -641,9 +642,113 @@ func TestWorkerWakeAndStop(t *testing.T) {
 	cancel()
 	select {
 	case <-done:
-	case <-time.After(10 * time.Second):
+	case <-time.After(workerStopTimeout):
 		t.Fatal("RunWorker did not stop")
 	}
+}
+
+// workerStopTimeout bounds how long a test waits for a worker to stop after
+// its context is canceled.
+const workerStopTimeout = 10 * time.Second
+
+// workerStopReporter is the part of testing.TB that stopWorker uses, so a test
+// can observe the report of a worker that does not stop.
+type workerStopReporter interface {
+	Helper()
+	Errorf(format string, args ...any)
+}
+
+// stopWorker cancels a worker and waits at most timeout for done to close. It
+// reports a worker that is still running with Errorf and returns false. It
+// never waits longer than timeout, so a worker that ignores cancellation
+// cannot block the cleanup of the test that started it.
+func stopWorker(t workerStopReporter, cancel context.CancelFunc, done <-chan struct{}, timeout time.Duration) bool {
+	t.Helper()
+	cancel()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+		return true
+	case <-timer.C:
+		t.Errorf("worker still running %s after cancellation; leaving it running", timeout)
+		return false
+	}
+}
+
+type recordingReporter struct {
+	errors []string
+}
+
+func (r *recordingReporter) Helper() {}
+
+func (r *recordingReporter) Errorf(format string, args ...any) {
+	r.errors = append(r.errors, fmt.Sprintf(format, args...))
+}
+
+// TestStopWorkerIsBounded checks that stopWorker returns within its timeout
+// and reports the failure while the worker ignores cancellation, and that it
+// joins a responsive worker without reporting anything.
+func TestStopWorkerIsBounded(t *testing.T) {
+	t.Parallel()
+	t.Run("worker ignores cancellation", func(t *testing.T) {
+		t.Parallel()
+		release := make(chan struct{})
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			<-release // Fixture worker that never looks at its context.
+		}()
+		// Release the fixture goroutine after the assertions, so the test
+		// itself does not leak it.
+		t.Cleanup(func() {
+			close(release)
+			<-done
+		})
+		canceled := false
+		rep := &recordingReporter{}
+		start := time.Now()
+		stopped := stopWorker(rep, func() { canceled = true }, done, 50*time.Millisecond)
+		elapsed := time.Since(start)
+		if stopped {
+			t.Fatal("stopWorker reported a worker that ignores cancellation as stopped")
+		}
+		if !canceled {
+			t.Fatal("stopWorker did not cancel the worker")
+		}
+		if len(rep.errors) != 1 {
+			t.Fatalf("errors = %q, want exactly one report", rep.errors)
+		}
+		if elapsed > 5*time.Second {
+			t.Fatalf("stopWorker took %s with a 50ms bound", elapsed)
+		}
+		select {
+		case <-done:
+			t.Fatal("the fixture worker stopped before it was released")
+		default:
+		}
+	})
+	t.Run("responsive worker", func(t *testing.T) {
+		t.Parallel()
+		runCtx, cancel := context.WithCancel(ctx())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			<-runCtx.Done()
+		}()
+		rep := &recordingReporter{}
+		if !stopWorker(rep, cancel, done, workerStopTimeout) {
+			t.Fatal("stopWorker did not join a worker that honors cancellation")
+		}
+		if len(rep.errors) != 0 {
+			t.Fatalf("errors = %q, want none", rep.errors)
+		}
+		select {
+		case <-done:
+		default:
+			t.Fatal("stopWorker returned before the worker exited")
+		}
+	})
 }
 
 func TestLateEventDoesNotReplaceNewCheckout(t *testing.T) {
