@@ -124,6 +124,27 @@ func (f cancelFixture) stream(ctx context.Context, bearer string) error {
 	return wrapped(ctx, streamConn{header: header})
 }
 
+// cancelTestWait bounds every wait in the key lookup cancellation test so a
+// regression fails with a named phase instead of hanging until the package
+// timeout.
+const cancelTestWait = 5 * time.Second
+
+// receiveWithin returns the next value of ch, or releases the held key fetch
+// and fails the test naming phase when nothing arrives within cancelTestWait.
+func receiveWithin[T any](t *testing.T, f cancelFixture, ch <-chan T, phase string) T {
+	t.Helper()
+	timer := time.NewTimer(cancelTestWait)
+	defer timer.Stop()
+	select {
+	case v := <-ch:
+		return v
+	case <-timer.C:
+		f.release()
+		t.Fatalf("timed out after %v waiting for %s", cancelTestWait, phase)
+		panic("unreachable")
+	}
+}
+
 func TestAuthenticateCallerContextEndsDuringKeyLookup(t *testing.T) {
 	t.Parallel()
 	for name, call := range map[string]func(cancelFixture, context.Context, string) error{
@@ -135,7 +156,19 @@ func TestAuthenticateCallerContextEndsDuringKeyLookup(t *testing.T) {
 			f := newCancelFixture(t)
 			live := make(chan error, 1)
 			go func() { live <- call(f, context.Background(), f.token) }()
-			<-f.arrived // The shared key fetch is in flight.
+			// Wait for the shared key fetch to be in flight, and fail when the
+			// live call returns before it ever reaches the key server.
+			timer := time.NewTimer(cancelTestWait)
+			defer timer.Stop()
+			select {
+			case <-f.arrived:
+			case err := <-live:
+				f.release()
+				t.Fatalf("live call returned before key lookup readiness: %v", err)
+			case <-timer.C:
+				f.release()
+				t.Fatalf("timed out after %v waiting for the key lookup to start", cancelTestWait)
+			}
 
 			canceled, cancel := context.WithCancel(context.Background())
 			canceledResult := make(chan error, 1)
@@ -147,16 +180,22 @@ func TestAuthenticateCallerContextEndsDuringKeyLookup(t *testing.T) {
 			time.Sleep(50 * time.Millisecond)
 			cancel()
 
-			if err := <-canceledResult; connect.CodeOf(err) != connect.CodeCanceled {
+			if err := receiveWithin(t, f, canceledResult, "the canceled caller result"); connect.CodeOf(err) != connect.CodeCanceled {
 				t.Fatalf("canceled caller: code = %v (%v), want canceled", connect.CodeOf(err), err)
 			}
-			err := <-expiredResult
+			err := receiveWithin(t, f, expiredResult, "the expired caller result")
 			if connect.CodeOf(err) != connect.CodeDeadlineExceeded {
 				t.Fatalf("expired caller: code = %v (%v), want deadline_exceeded", connect.CodeOf(err), err)
 			}
-			// Another waiter on the same shared fetch is unaffected.
+			// Another waiter on the same shared fetch is unaffected: it is
+			// still waiting while the fetch is held, and succeeds after it.
+			select {
+			case err := <-live:
+				t.Fatalf("live waiter returned before the key fetch was released: %v", err)
+			default:
+			}
 			f.release()
-			if err := <-live; err != nil {
+			if err := receiveWithin(t, f, live, "the live waiter result after release"); err != nil {
 				t.Fatalf("live waiter: %v", err)
 			}
 		})
