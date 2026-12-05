@@ -379,6 +379,151 @@ describe("createI18n", () => {
     await act(async () => root.unmount());
   });
 
+  it("keeps the latest selection of another tab in a queued persistence write", async () => {
+    // Two providers stand for two tabs. They share `localStorage` and the
+    // worker preference, and each has its own persistence queue.
+    const worker: string[] = [];
+    const held: Array<{ lang: string; release: () => void }> = [];
+    const catalogs = async (lang: string) => {
+      if (lang === "ko") return korean;
+      if (lang === "fr") return { greeting: "Bonjour {name}" };
+      throw new Error("missing catalog");
+    };
+    function tab() {
+      const i18n = createI18n({
+        registry,
+        source,
+        storageKey: "test.language",
+        load: catalogs,
+        persistEffectiveLanguage: (lang) =>
+          new Promise<void>((resolve) => {
+            held.push({
+              lang,
+              release: () => {
+                worker.push(lang);
+                resolve();
+              },
+            });
+          }),
+      });
+      const tabApi: { current?: ReturnType<typeof i18n.useI18n> } = {};
+      function Probe() {
+        tabApi.current = i18n.useI18n();
+        return null;
+      }
+      const host = document.createElement("div");
+      document.body.append(host);
+      const root = createRoot(host);
+      return {
+        api: tabApi,
+        mount: () =>
+          act(async () => {
+            root.render(
+              <i18n.I18nProvider initial={{ lang: "en", messages: source }}>
+                <Probe />
+              </i18n.I18nProvider>,
+            );
+          }),
+        unmount: async () => {
+          await act(async () => root.unmount());
+          host.remove();
+        },
+      };
+    }
+    const tabA = tab();
+    const tabB = tab();
+    await tabA.mount();
+    await tabB.mount();
+
+    // Tab A selects Korean, and its write is held. It then selects French,
+    // and that write waits in the queue behind the held write.
+    let koreanA: Promise<void> | undefined;
+    let frenchA: Promise<void> | undefined;
+    await act(async () => {
+      koreanA = tabA.api.current!.setLanguage("ko");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await act(async () => {
+      frenchA = tabA.api.current!.setLanguage("fr");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(held.map((write) => write.lang)).toEqual(["ko"]);
+
+    // Tab B selects the source language after that. It stores the selection,
+    // and its write completes at once.
+    let englishB: Promise<void> | undefined;
+    await act(async () => {
+      englishB = tabB.api.current!.setLanguage("en");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(localStorage.getItem("test.language")).toBe("en");
+    expect(held.map((write) => write.lang)).toEqual(["ko", "en"]);
+    await act(async () => {
+      held[1]!.release();
+      await englishB;
+    });
+
+    // Tab A's held write finishes. Its queued French write sees the newer
+    // selection in the shared storage and writes that language instead.
+    await act(async () => {
+      held[0]!.release();
+      await koreanA;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(held.map((write) => write.lang)).toEqual(["ko", "en", "en"]);
+    await act(async () => {
+      held[2]!.release();
+      await frenchA;
+    });
+    expect(worker).toEqual(["en", "ko", "en"]);
+    expect(worker.at(-1)).toBe(localStorage.getItem("test.language"));
+    // Tab A keeps showing its own latest selection.
+    expect(tabA.api.current!.lang).toBe("fr");
+    await tabA.unmount();
+    await tabB.unmount();
+  });
+
+  it("writes the selected language when the shared storage has none", async () => {
+    // A private window cannot keep the selection, and the stored value can
+    // be missing or unregistered. The write then uses the selected language.
+    const worker: string[] = [];
+    const i18n = createI18n({
+      registry,
+      source,
+      storageKey: "test.language",
+      load: async () => korean,
+      persistEffectiveLanguage: async (lang) => {
+        worker.push(lang);
+      },
+    });
+    const setItem = rs.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new Error("storage unavailable");
+    });
+    let api: ReturnType<typeof i18n.useI18n> | undefined;
+    function Probe() {
+      api = i18n.useI18n();
+      return null;
+    }
+    container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => {
+        root.render(
+          <i18n.I18nProvider initial={{ lang: "en", messages: source }}>
+            <Probe />
+          </i18n.I18nProvider>,
+        );
+      });
+      await act(async () => api!.setLanguage("ko"));
+      expect(localStorage.getItem("test.language")).toBeNull();
+      expect(worker).toEqual(["ko"]);
+    } finally {
+      setItem.mockRestore();
+    }
+    await act(async () => root.unmount());
+  });
+
   it("runs a persistence write after an earlier write failed", async () => {
     const worker: string[] = [];
     let failFirst: ((error: Error) => void) | undefined;
