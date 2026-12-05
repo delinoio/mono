@@ -234,9 +234,11 @@ func resolvedVersion(pkgDir, globalModules, name string) string {
 
 // findRuntime returns the root of a preinstalled runtime whose reported
 // version equals the pin and that has regular Node.js and npm CLI files at the
-// archive layout. The Node.js executable is checked at the reconstructed
-// layout path too, because the installer runs that path later: a PATH entry
-// that resolves to another basename or layout must not select the runtime.
+// archive layout. The installer runs the reconstructed layout path later, so
+// that path must be the very file that passed the version probe: a PATH entry
+// that resolves to another basename or layout, or to a different file in the
+// same layout (for example sbin/node next to another bin/node), must not
+// select the runtime.
 func (i *Installer) findRuntime(ctx context.Context, runtimePins pins.Runtime, archive pins.RuntimeArchive) (string, bool) {
 	name := strings.TrimSuffix(filepath.Base(filepath.FromSlash(archive.Executable)), ".exe")
 	path, err := i.LookPath(name)
@@ -263,7 +265,22 @@ func (i *Installer) findRuntime(ctx context.Context, runtimePins pins.Runtime, a
 		i.Logger.Info("preinstalled runtime has no regular node executable or npm CLI at the pinned layout", "node", node, "npm", npm)
 		return "", false
 	}
+	if !sameFile(path, node) {
+		i.Logger.Info("preinstalled runtime that passed the version check is not the node executable at the pinned layout", "probed", path, "node", node)
+		return "", false
+	}
 	return root, true
+}
+
+// sameFile reports whether a and b are the same file, following symbolic
+// links.
+func sameFile(a, b string) bool {
+	infoA, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	infoB, err := os.Stat(b)
+	return err == nil && os.SameFile(infoA, infoB)
 }
 
 // regularFile reports whether path is an existing regular file.
