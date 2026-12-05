@@ -12,6 +12,7 @@ import (
 	"net/http/httptrace"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1041,11 +1042,24 @@ func TestDevinWatchReconnect(t *testing.T) {
 			watches := make(chan time.Time, 32)
 			canceled := make(chan time.Time, 32)
 			var attempts atomic.Int32
+			// holdLists makes a pending list wait before the fake snapshots its
+			// entries, so the scheduled relist cannot run ahead of the silent
+			// ses-rotation add, which the fake neither streams nor replays.
+			var holdLists atomic.Bool
+			releaseLists := make(chan struct{})
+			var releaseOnce sync.Once
+			release := func() { releaseOnce.Do(func() { close(releaseLists) }) }
 			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				query := r.URL.Query()
 				if r.Method == http.MethodGet && r.URL.Path == "/opbeta/outposts/devins" {
 					if query.Get("phase") == "pending" {
 						lists <- time.Now()
+						if holdLists.Load() {
+							select {
+							case <-releaseLists:
+							case <-r.Context().Done():
+							}
+						}
 					}
 					if query.Get("watch") == "true" {
 						if r.ProtoMajor != protoMajor {
@@ -1097,6 +1111,9 @@ func TestDevinWatchReconnect(t *testing.T) {
 				server.Start()
 			}
 			t.Cleanup(server.Close)
+			// Registered after server.Close so it runs first: a held list must be
+			// released before the server waits for its handlers.
+			t.Cleanup(release)
 			transport := server.Client().Transport.(*http.Transport).Clone()
 			transport.ResponseHeaderTimeout = headerBudget
 			t.Cleanup(transport.CloseIdleConnections)
@@ -1193,12 +1210,14 @@ func TestDevinWatchReconnect(t *testing.T) {
 			}
 
 			opened := receiveDevinWatchObservation(t, watches, "healthy watch")
+			holdLists.Store(true)
 			eventually(t, "healthy stream", func() bool { return fake.Streams() == 1 })
 			time.Sleep(time.Until(opened.Add(headerBudget + bodyBudget)))
 			fake.AddSession("ses-event", true)
 			w.requestBySource(t, "ses-event")
 			fake.Announce("ses-event")
 			fake.AddSession("ses-rotation", false)
+			release()
 			rotated := receiveDevinWatchObservation(t, lists, "scheduled relist")
 			receiveDevinWatchObservation(t, watches, "watch after rotation")
 			if protoMajor == 2 {
