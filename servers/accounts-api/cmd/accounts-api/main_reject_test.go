@@ -592,12 +592,17 @@ func TestNewServerLogsPartialHeadTimeoutAfterKeepAliveRequest(t *testing.T) {
 
 // TestNewServerPartialHeadBufferedWithAnAnsweredRequestKeepsItsStart sends a
 // complete request and the start of the next head in one write, then the rest
-// of its Host header line late in the header read timeout. The record measures the
-// time since net/http started to wait for the head (the end of the first
-// response), not since that late byte.
+// of its Host header line late in the header read timeout. The server must read
+// the late bytes under the header deadline it programmed when net/http started
+// to wait for the head (the end of the first response), and the timeout must
+// fire against that deadline. A read of the late bytes must not re-arm or
+// extend it. The record measures the time since that start, not since the late
+// byte.
 func TestNewServerPartialHeadBufferedWithAnAnsweredRequestKeepsItsStart(t *testing.T) {
 	const headerTimeout = 1500 * time.Millisecond
-	addr, logs, terminal := startRejectLogServer(t, headerTimeout, time.Minute)
+	const waitLimit = 10 * time.Second
+	addr, logs, observed := startReadDeadlineServer(t, headerTimeout, readTimeout)
+	terminal := observed.terminal
 	conn := dialRaw(t, addr)
 	reader := bufio.NewReader(conn)
 	if _, err := io.WriteString(conn, "GET /healthz HTTP/1.1\r\nHost: test\r\n\r\nGET /healthz HTTP/1.1\r\nHost: te"); err != nil {
@@ -607,11 +612,36 @@ func TestNewServerPartialHeadBufferedWithAnAnsweredRequestKeepsItsStart(t *testi
 		t.Fatalf("status = %d, want 200", status)
 	}
 	time.Sleep(headerTimeout * 2 / 3)
+	// The server programmed the header deadline of the second head before the
+	// pause ended, so this is the deadline that the late bytes must not extend.
+	headerDeadline := observed.currentDeadline()
+	if headerDeadline.IsZero() {
+		t.Fatal("server has no header read deadline programmed for the buffered head")
+	}
+	lateAt := time.Now()
 	if _, err := io.WriteString(conn, "st\r\n"); err != nil {
 		t.Fatalf("write: %v", err)
 	}
 	if rest, err := io.ReadAll(reader); err != nil || len(rest) != 0 {
 		t.Fatalf("read = %q, %v; want a silent close", rest, err)
+	}
+	timeout, err := observed.readTimeoutAfterClose(waitLimit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reads := observed.readsSince(lateAt); len(reads) == 0 {
+		t.Error("server did not read the late bytes")
+	} else if !reads[0].deadline.Equal(headerDeadline) {
+		t.Errorf("server read the late bytes under deadline %v, want the header deadline %v", reads[0].deadline, headerDeadline)
+	}
+	if deadlines := observed.deadlinesProgrammedSince(lateAt); len(deadlines) != 0 {
+		t.Errorf("server programmed read deadlines %v after the late bytes, want none: the header deadline stays", deadlines)
+	}
+	if !timeout.deadline.Equal(headerDeadline) {
+		t.Errorf("server read timed out against deadline %v, want the header deadline %v", timeout.deadline, headerDeadline)
+	}
+	if timeout.at.Before(headerDeadline) {
+		t.Errorf("server read timed out %v before the header deadline", headerDeadline.Sub(timeout.at))
 	}
 	records := waitForRejectedRecords(t, logs, terminal)
 	if len(records) != 1 {
