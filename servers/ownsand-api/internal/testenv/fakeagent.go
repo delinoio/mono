@@ -509,14 +509,46 @@ func (a *FakeAgent) CloseErr() error {
 	}
 }
 
-// Send sends one envelope.
+// Send sends one envelope on the current stream of the agent.
+//
+// A reply to an envelope that a stream received must not use Send: it would
+// go out on whatever stream is current when the reply completes. The read loop
+// binds each reply to its own stream with sendOn instead.
 func (a *FakeAgent) Send(env *ownsandv1.AgentEnvelope) {
+	// The stream is resolved after sendMu is held, so a replacement that was
+	// published while this call waited for the lock carries the envelope.
+	a.sendOnWith(a.channel, env)
+}
+
+// sendOn sends env on ch, the stream that received the envelope the caller
+// answers, and drops env when ch is closed. A reply that completes after a
+// reconnect therefore never appears on the replacement stream: the control
+// plane that issued the command on the old stream has already lost it.
+// It reports whether env was handed to the stream.
+func (a *FakeAgent) sendOn(ch agentStream, env *ownsandv1.AgentEnvelope) bool {
+	return a.sendOnWith(func() agentStream { return ch }, env)
+}
+
+// sendOnWith takes sendMu, resolves the stream under it and sends env there
+// unless that stream is closed. Close cancels the stream before it takes
+// sendMu to end the request side, so checking the cancellation under sendMu
+// cannot miss a close that ran first.
+func (a *FakeAgent) sendOnWith(stream func() agentStream, env *ownsandv1.AgentEnvelope) bool {
 	a.sendMu.Lock()
 	defer a.sendMu.Unlock()
-	// Take the stream after sendMu, so a result that completes after a
-	// replacement goes out on the current stream.
-	stream := a.channel().stream
-	_ = stream.Send(&ownsandv1.ChannelRequest{Envelope: env})
+	ch := stream()
+	// A fixture can assign only the stream, with no context or reader; such a
+	// stream has no close to observe, so it is open.
+	if ch.stream == nil || (ch.ctx != nil && ch.ctx.Err() != nil) {
+		return false
+	}
+	select {
+	case <-ch.closed:
+		return false
+	default:
+	}
+	_ = ch.stream.Send(&ownsandv1.ChannelRequest{Envelope: env})
+	return true
 }
 
 // Heartbeat sends one heartbeat.
@@ -665,17 +697,19 @@ func (a *FakeAgent) readChannel(ch agentStream) {
 		a.changed = make(chan struct{})
 		a.mu.Unlock()
 		close(changed)
+		// Every reply is bound to ch, the stream that received the envelope,
+		// not to the stream that is current when the reply completes.
 		if cmd := env.GetCommand(); cmd != nil {
-			go a.answer(cmd, onCommand)
+			go a.answerOn(ch, cmd, onCommand)
 		}
 		if g := env.GetRelayGrant(); g != nil {
-			go a.ackGrant(g, onGrant)
+			go a.ackGrantOn(ch, g, onGrant)
 		}
 		if o := env.GetSignaling().GetOffer(); o != nil {
-			go a.answerOffer(o, onOffer)
+			go a.answerOfferOn(ch, o, onOffer)
 		}
 		if r := env.GetSessionRevocation(); r != nil && !a.skipsRevocationAck() {
-			go a.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_RevocationAck{RevocationAck: &ownsandv1.RevocationAck{RevocationId: r.GetRevocationId()}}})
+			go a.sendOn(ch, &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_RevocationAck{RevocationAck: &ownsandv1.RevocationAck{RevocationId: r.GetRevocationId()}}})
 		}
 	}
 }
@@ -715,23 +749,25 @@ func (a *FakeAgent) SetOnCommand(fn func(a *FakeAgent, cmd *ownsandv1.AgentComma
 	a.mu.Unlock()
 }
 
-func (a *FakeAgent) ackGrant(g *ownsandv1.RelayGrant, hook func(g *ownsandv1.RelayGrant) *ownsandv1.RelayGrantAck) {
+// ackGrantOn answers g on ch. The reply is dropped when ch closed first.
+func (a *FakeAgent) ackGrantOn(ch agentStream, g *ownsandv1.RelayGrant, hook func(g *ownsandv1.RelayGrant) *ownsandv1.RelayGrantAck) {
 	ack := &ownsandv1.RelayGrantAck{GrantId: g.GetGrantId(), Result: ownsandv1.RelayGrantResult_RELAY_GRANT_RESULT_ACCEPTED, ReplacedGrantId: g.GetReplacesGrantId()}
 	if hook != nil {
 		ack = hook(g)
 	}
 	if ack != nil {
-		a.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_RelayGrantAck{RelayGrantAck: ack}})
+		a.sendOn(ch, &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_RelayGrantAck{RelayGrantAck: ack}})
 	}
 }
 
-func (a *FakeAgent) answerOffer(o *ownsandv1.SignalingOffer, hook func(o *ownsandv1.SignalingOffer) *ownsandv1.SignalingAnswer) {
+// answerOfferOn answers o on ch. The reply is dropped when ch closed first.
+func (a *FakeAgent) answerOfferOn(ch agentStream, o *ownsandv1.SignalingOffer, hook func(o *ownsandv1.SignalingOffer) *ownsandv1.SignalingAnswer) {
 	ans := &ownsandv1.SignalingAnswer{SessionId: o.GetSessionId(), Sdp: "v=0 answer"}
 	if hook != nil {
 		ans = hook(o)
 	}
 	if ans != nil {
-		a.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Signaling{Signaling: &ownsandv1.SignalingMessage{
+		a.sendOn(ch, &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Signaling{Signaling: &ownsandv1.SignalingMessage{
 			Message: &ownsandv1.SignalingMessage_Answer{Answer: ans},
 		}}})
 	}
@@ -796,18 +832,22 @@ func (a *FakeAgent) commandHook() func(a *FakeAgent, cmd *ownsandv1.AgentCommand
 	return a.OnCommand
 }
 
-// answer answers cmd with hook, or with DefaultAnswer when hook is nil. The
-// read loop passes the hook that was set when it received cmd.
-func (a *FakeAgent) answer(cmd *ownsandv1.AgentCommand, hook func(a *FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult) {
+// answerOn answers cmd on ch, the stream that received it, with hook, or with
+// the default answer when hook is nil. The read loop passes the hook that was
+// set when it received cmd. A hook can hold the answer across a reconnect: the
+// result is dropped when ch is closed by then, so the replacement stream
+// carries only the replies to its own commands. A hook that sends envelopes
+// itself with Send, or calls DefaultAnswer, uses the current stream instead.
+func (a *FakeAgent) answerOn(ch agentStream, cmd *ownsandv1.AgentCommand, hook func(a *FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult) {
 	var res *ownsandv1.AgentCommandResult
 	if hook != nil {
 		res = hook(a, cmd)
 	} else {
-		res = a.DefaultAnswer(cmd)
+		res = a.defaultAnswerOn(ch, cmd)
 	}
 	if res != nil {
 		res.CommandId = cmd.GetCommandId()
-		a.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CommandResult{CommandResult: res}})
+		a.sendOn(ch, &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CommandResult{CommandResult: res}})
 	}
 }
 
@@ -816,6 +856,12 @@ func (a *FakeAgent) answer(cmd *ownsandv1.AgentCommand, hook func(a *FakeAgent, 
 // upload with signed URLs, imports succeed and snapshot deletes remove the
 // local record.
 func (a *FakeAgent) DefaultAnswer(cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
+	return a.defaultAnswerOn(a.channel(), cmd)
+}
+
+// defaultAnswerOn is DefaultAnswer for a command that ch received: the signed
+// URL request of an export goes out on ch, and is dropped once ch closed.
+func (a *FakeAgent) defaultAnswerOn(ch agentStream, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
 	switch c := cmd.GetCommand().(type) {
 	case *ownsandv1.AgentCommand_CreateSandbox:
 		restorePath := ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_BASE_IMAGE
@@ -856,7 +902,7 @@ func (a *FakeAgent) DefaultAnswer(cmd *ownsandv1.AgentCommand) *ownsandv1.AgentC
 		return &ownsandv1.AgentCommandResult{Result: &ownsandv1.AgentCommandResult_CreateSnapshot{CreateSnapshot: &ownsandv1.CreateSnapshotResult{Snapshot: entry}}}
 	case *ownsandv1.AgentCommand_ExportSnapshot:
 		reqID := cmd.GetCommandId()
-		a.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_SignedUrlRequest{SignedUrlRequest: &ownsandv1.SignedUrlRequest{
+		a.sendOn(ch, &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_SignedUrlRequest{SignedUrlRequest: &ownsandv1.SignedUrlRequest{
 			RequestId: reqID, SnapshotId: c.ExportSnapshot.GetSnapshotId(), Operation: ownsandv1.SignedUrlOperation_SIGNED_URL_OPERATION_UPLOAD, PartNumbers: []int32{1, 2},
 		}}})
 		env, err := a.waitForEnvelope(0, "signed URL grant", func(env *ownsandv1.AgentEnvelope) bool {
