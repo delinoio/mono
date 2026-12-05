@@ -166,6 +166,8 @@ An empty mask, an unsupported path such as a nested field, or a missing or misma
 
 #### Dev session exec events
 
+A command completes with one terminal event: `exited`, `failed` or `sandbox_ended`. After a terminal event, the stream ends with an OK status. Relay rotation also ends an `ExecDevSession` or `AttachDevSessionExec` stream with an OK status before 14 minutes, but sends no terminal event, because the command can still run. A client that sees an OK end without a terminal event continues with `AttachDevSessionExec` from its next stdout and stderr offsets.
+
 The `started.start_time` and `exited.end_time` fields carry the guest's original timestamps with nanosecond precision. When `AttachDevSessionExec` replays a retained event, it returns the same timestamp, even after the command ends. If the guest timestamp is missing or invalid, the corresponding field is absent. The event still carries its other fields, including the exit status and timeout flag for `exited`. The Unix epoch is a valid timestamp and remains present.
 
 Each `output_truncated` event gives the next stdout and stderr offsets for resuming the exec. For each stream with missing bytes, the offset advances to the end of the missing range. The other stream keeps its current offset, based on the requested offset and any output already sent. `ExecDevSession` starts both offsets at zero. `AttachDevSessionExec` starts at the offsets in the request.
