@@ -6,6 +6,7 @@ package guest
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,12 +32,18 @@ func hasPathSeparator(name string) bool { return strings.ContainsRune(name, '/')
 // lookPathIn finds the program that a bare name selects in the PATH of env,
 // like exec.LookPath does for the PATH of the process. It selects the first
 // non-directory candidate that the helper can execute. A missing program
-// returns an error that wraps exec.ErrNotFound. A match in a relative
+// returns an error that wraps exec.ErrNotFound. When the search finds a
+// non-directory candidate but none that the helper can execute, it returns an
+// error that wraps fs.ErrPermission, so the caller reports a permission
+// failure and not a missing program. A match in a relative
 // directory (an empty entry of a longer list means the current directory)
 // returns exec.ErrDot, which os/exec returns for the same match of the
 // process PATH.
 func lookPathIn(name string, env []string) (string, error) {
 	pathValue, _ := envValue(env, pathEnvKey, envKeyFold)
+	// denied records that an earlier candidate exists but cannot be executed.
+	// A later executable candidate still wins over it.
+	denied := false
 	for _, dir := range filepath.SplitList(pathValue) {
 		if dir == "" {
 			dir = "."
@@ -49,12 +56,16 @@ func lookPathIn(name string, env []string) (string, error) {
 		err = unix.Faccessat(unix.AT_FDCWD, path, unix.X_OK, unix.AT_EACCESS)
 		// Keep the mode-bit check only as a fallback on systems without faccessat.
 		if err != nil && (err != unix.ENOSYS || st.Mode()&0o111 == 0) {
+			denied = true
 			continue
 		}
 		if !filepath.IsAbs(path) {
 			return path, &exec.Error{Name: name, Err: exec.ErrDot}
 		}
 		return path, nil
+	}
+	if denied {
+		return "", &exec.Error{Name: name, Err: fs.ErrPermission}
 	}
 	return "", &exec.Error{Name: name, Err: exec.ErrNotFound}
 }

@@ -7,6 +7,7 @@ package guest
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -56,9 +57,31 @@ func TestLookPathIn(t *testing.T) {
 			t.Fatalf("got %q, %v", got, err)
 		}
 	})
+	t.Run("a sole non-executable match wraps ErrPermission", func(t *testing.T) {
+		for name, env := range map[string][]string{
+			"only candidate":                list(plain),
+			"after a directory and a miss":  list(dirNamed, filepath.Join(plain, "missing"), plain),
+			"two non-executable candidates": list(plain, plain),
+		} {
+			_, err := lookPathIn("mytool", env)
+			if !errors.Is(err, fs.ErrPermission) || errors.Is(err, exec.ErrNotFound) {
+				t.Errorf("%s: error %v", name, err)
+			}
+			var execErr *exec.Error
+			if !errors.As(err, &execErr) || execErr.Name != "mytool" {
+				t.Errorf("%s: error %v is not an exec.Error for the name", name, err)
+			}
+		}
+	})
+	t.Run("a later executable match wins over a non-executable one", func(t *testing.T) {
+		got, err := lookPathIn("mytool", list(plain, tool))
+		if err != nil || got != filepath.Join(tool, "mytool") {
+			t.Fatalf("got %q, %v", got, err)
+		}
+	})
 	t.Run("missing program wraps ErrNotFound", func(t *testing.T) {
 		for name, env := range map[string][]string{
-			"not in PATH":        list(plain, dirNamed),
+			"not in PATH":        list(dirNamed, filepath.Join(plain, "missing")),
 			"empty PATH":         {"PATH="},
 			"no PATH":            {"OTHER=" + tool},
 			"no environment":     nil,
@@ -252,5 +275,52 @@ func TestExecBareNameSkipsInaccessibleCandidate(t *testing.T) {
 	}
 	if err := requireExplicitSuccess(evs[len(evs)-1]); err != nil {
 		t.Fatalf("bare name: %v", err)
+	}
+}
+
+// TestExecBareNameReportsNonExecutableMatch covers a bare name whose only
+// match in the request PATH is a regular file without execute permission.
+func TestExecBareNameReportsNonExecutableMatch(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root can execute the fixture using the other execute bit")
+	}
+	failureReason := func(evs []*ownsandv1.ExecEvent) ownsandv1.ExecFailureReason {
+		return evs[len(evs)-1].GetFailed().GetReason()
+	}
+	blocked := writeTool(t, "mytool", "blocked")
+	blockedPath := filepath.Join(blocked, "mytool")
+	if err := os.Chmod(blockedPath, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runnable := writeTool(t, "mytool", "runnable")
+	h := newHarness(t, nil)
+
+	req := execReq(t, "mytool")
+	req.Env = map[string]string{"PATH": blocked}
+	if got := failureReason(h.runExec(req)); got != ownsandv1.ExecFailureReason_EXEC_FAILURE_REASON_PERMISSION_DENIED {
+		t.Fatalf("bare name: reason %v", got)
+	}
+
+	req = execReq(t, blockedPath)
+	req.Env = map[string]string{"PATH": runnable}
+	if got := failureReason(h.runExec(req)); got != ownsandv1.ExecFailureReason_EXEC_FAILURE_REASON_PERMISSION_DENIED {
+		t.Fatalf("explicit path: reason %v", got)
+	}
+
+	req = execReq(t, "mytool")
+	req.Env = map[string]string{"PATH": strings.Join([]string{blocked, runnable}, string(os.PathListSeparator))}
+	evs := h.runExec(req)
+	if stdout, _ := outputs(evs); stdout != "runnable" {
+		t.Fatalf("later executable: events %v", evs)
+	}
+	if err := requireExplicitSuccess(evs[len(evs)-1]); err != nil {
+		t.Fatalf("later executable: %v", err)
+	}
+
+	req = execReq(t, "absent")
+	req.Env = map[string]string{"PATH": blocked}
+	if got := failureReason(h.runExec(req)); got != ownsandv1.ExecFailureReason_EXEC_FAILURE_REASON_PROGRAM_NOT_FOUND {
+		t.Fatalf("absent program: reason %v", got)
 	}
 }
