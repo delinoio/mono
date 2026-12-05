@@ -196,7 +196,7 @@ func TestOrganizationListRPCCancellation(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), timeout)
 			defer cancel()
-			requestCanceled := make(chan struct{})
+			fx := newBoundedFixture(fixtureBound)
 			handler := connect.NewUnaryHandler(
 				ownsandv1connect.OrganizationServiceListOrganizationsProcedure,
 				func(requestCtx context.Context, _ *connect.Request[ownsandv1.ListOrganizationsRequest]) (*connect.Response[ownsandv1.ListOrganizationsResponse], error) {
@@ -204,15 +204,9 @@ func TestOrganizationListRPCCancellation(t *testing.T) {
 						cancel()
 					}
 					if tc.cancelOnEntry || tc.deadline > 0 {
-						select {
-						case <-requestCtx.Done():
-							close(requestCanceled)
-							// Hold the response until the client has reported its result.
-							<-t.Context().Done()
-							return nil, requestCtx.Err()
-						case <-t.Context().Done():
-							return nil, t.Context().Err()
-						}
+						// Hold the response until the client has reported its result.
+						fx.hold(requestCtx)
+						return nil, heldError(requestCtx)
 					}
 					if tc.serverError != nil {
 						return nil, tc.serverError
@@ -222,42 +216,37 @@ func TestOrganizationListRPCCancellation(t *testing.T) {
 					}), nil
 				},
 			)
-			srv := httptest.NewUnstartedServer(handler)
-			srv.Config.Protocols = new(http.Protocols)
-			srv.Config.Protocols.SetUnencryptedHTTP2(true)
-			srv.Start()
-			t.Cleanup(srv.Close)
+			srv := fx.serve(t, handler)
 
-			var out, errb bytes.Buffer
-			code := Run(ctx, Env{
-				Args:   []string{"--no-color", "--api-url", srv.URL, "org", "list"},
-				Stdout: &out,
-				Stderr: &errb,
-				LookupEnv: func(key string) (string, bool) {
-					if key == ownsand.EnvAPIKey {
-						return "osk_testkey", true
-					}
-					return "", false
-				},
-			})
-			if code != tc.wantCode || errb.String() != tc.wantStderr {
-				t.Fatalf("exit %d, stderr %q; want exit %d, stderr %q", code, errb.String(), tc.wantCode, tc.wantStderr)
+			res := fx.runCommand(t, ctx, "--no-color", "--api-url", srv.URL, "org", "list")
+			if res.code != tc.wantCode || res.stderr != tc.wantStderr {
+				t.Fatalf("exit %d, stderr %q; want exit %d, stderr %q", res.code, res.stderr, tc.wantCode, tc.wantStderr)
 			}
 			if tc.wantCode == ExitOK {
-				if !strings.Contains(out.String(), "fixture organization") {
-					t.Fatalf("stdout %q does not contain the organization", out.String())
+				if !strings.Contains(res.stdout, "fixture organization") {
+					t.Fatalf("stdout %q does not contain the organization", res.stdout)
 				}
-			} else if out.Len() != 0 {
-				t.Fatalf("stdout %q, want empty output", out.String())
+			} else if res.stdout != "" {
+				t.Fatalf("stdout %q, want empty output", res.stdout)
 			}
 			if tc.cancelOnEntry || tc.deadline > 0 {
-				select {
-				case <-requestCanceled:
-				case <-time.After(5 * time.Second):
-					t.Fatal("the server did not observe request cancellation")
-				}
+				requireRequestCanceled(t, fx)
 			}
 		})
+	}
+}
+
+// requireRequestCanceled fails unless the fixture observed exactly one request
+// that the command canceled, which shows that the cancellation of the command
+// reached the RPC.
+func requireRequestCanceled(t testing.TB, fx *boundedFixture) {
+	t.Helper()
+	outcome, err := fx.waitOutcome()
+	if err != nil {
+		t.Fatalf("the server did not observe request cancellation: %v", err)
+	}
+	if outcome != holdRequestCanceled {
+		t.Fatalf("handler outcome %q, want %q", outcome, holdRequestCanceled)
 	}
 }
 
@@ -284,52 +273,39 @@ func TestSandboxCreateRPCCancellation(t *testing.T) {
 			defer cancel()
 			arrived := make(chan struct{})
 			var firstRequest sync.Once
-			release := make(chan struct{})
-			defer close(release)
+			fx := newBoundedFixture(fixtureBound)
 			handler := connect.NewUnaryHandler(
 				ownsandv1connect.SandboxServiceCreateSandboxProcedure,
-				func(context.Context, *connect.Request[ownsandv1.CreateSandboxRequest]) (*connect.Response[ownsandv1.CreateSandboxResponse], error) {
+				func(requestCtx context.Context, _ *connect.Request[ownsandv1.CreateSandboxRequest]) (*connect.Response[ownsandv1.CreateSandboxResponse], error) {
 					firstRequest.Do(func() { close(arrived) })
 					if tc.interrupt {
 						cancel()
 					}
 					if tc.interrupt || tc.deadline > 0 {
-						// Keep the RPC in flight until Run returns.
-						<-release
+						// Keep the RPC in flight until the client reports its result.
+						fx.hold(requestCtx)
 					}
 					return nil, connect.NewError(connect.CodeCanceled, errors.New("fixture server cancellation"))
 				},
 			)
-			server := httptest.NewUnstartedServer(handler)
-			server.Config.Protocols = new(http.Protocols)
-			server.Config.Protocols.SetUnencryptedHTTP2(true)
-			server.Start()
-			t.Cleanup(server.Close)
+			server := fx.serve(t, handler)
 
-			var stdout, stderr bytes.Buffer
-			code := Run(ctx, Env{
-				Args: []string{
-					"--no-color", "--api-url", server.URL,
-					"--org", "01900000-0000-7000-a000-000000000010",
-					"sandbox", "create", "--image", "linux", "--idle-ttl", "30m", "--max-ttl", "1h",
-					"--vcpu", "1", "--memory", "512", "--disk", "10", "--wait=false",
-				},
-				Stdout: &stdout,
-				Stderr: &stderr,
-				LookupEnv: func(key string) (string, bool) {
-					if key == ownsand.EnvAPIKey {
-						return "osk_testkey", true
-					}
-					return "", false
-				},
-			})
-			if code != tc.wantCode || stdout.Len() != 0 || stderr.String() != tc.wantStderr {
-				t.Fatalf("exit %d, stdout %q, stderr %q; want exit %d, empty stdout, stderr %q", code, stdout.String(), stderr.String(), tc.wantCode, tc.wantStderr)
+			res := fx.runCommand(t, ctx,
+				"--no-color", "--api-url", server.URL,
+				"--org", "01900000-0000-7000-a000-000000000010",
+				"sandbox", "create", "--image", "linux", "--idle-ttl", "30m", "--max-ttl", "1h",
+				"--vcpu", "1", "--memory", "512", "--disk", "10", "--wait=false",
+			)
+			if res.code != tc.wantCode || res.stdout != "" || res.stderr != tc.wantStderr {
+				t.Fatalf("exit %d, stdout %q, stderr %q; want exit %d, empty stdout, stderr %q", res.code, res.stdout, res.stderr, tc.wantCode, tc.wantStderr)
 			}
 			select {
 			case <-arrived:
 			default:
 				t.Fatal("the server did not receive CreateSandbox")
+			}
+			if tc.interrupt || tc.deadline > 0 {
+				requireRequestCanceled(t, fx)
 			}
 		})
 	}
