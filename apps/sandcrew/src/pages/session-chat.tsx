@@ -173,9 +173,6 @@ function OwnerChat({ session }: { session: Session }) {
   const runDirectAction = (action: SessionAction) =>
     runAction(() => runSessionAction(action));
 
-  const onSessionChange = (res: { session?: Session }) => {
-    if (res.session) transcriptState.updateSession(res.session);
-  };
   const answer = useMutation(SessionService.method.answerPermission);
   // The retry identity of the answers that no reply confirmed yet, keyed by
   // request and option. A retry of the same choice reuses the ID, so the
@@ -282,7 +279,7 @@ function OwnerChat({ session }: { session: Session }) {
           onOpenChange={setOptionsOpen}
           session={session}
           transcript={transcript}
-          onSessionChange={onSessionChange}
+          runSessionAction={runSessionAction}
         />
       ) : null}
       <ConfirmDialog
@@ -698,22 +695,23 @@ function SessionOptionsDialog({
   onOpenChange,
   session,
   transcript,
-  onSessionChange,
+  runSessionAction,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   session: Session;
   transcript: Transcript;
-  onSessionChange: (res: { session?: Session }) => void;
+  runSessionAction: (action: SessionAction) => Promise<void>;
 }) {
   const { organizationId } = useOrg();
   const { t } = useI18n();
-  const setMode = useMutation(SessionService.method.setSessionMode, {
-    onSuccess: onSessionChange,
-  });
-  const setOption = useMutation(SessionService.method.setSessionConfigOption, {
-    onSuccess: onSessionChange,
-  });
+  const setMode = useMutation(SessionService.method.setSessionMode);
+  const setOption = useMutation(SessionService.method.setSessionConfigOption);
+  // The reply goes through the session action guard: a newer WatchSession
+  // update, such as the end of the session, stays when an older reply arrives
+  // late. The mutation keeps the failure, which the dialog shows below.
+  const changeSession = (action: SessionAction) =>
+    runSessionAction(action).catch(() => {});
   // The latest values come from the transcript; the session metadata has
   // them before the first transcript event of a resumed page.
   const modes =
@@ -751,15 +749,17 @@ function SessionOptionsDialog({
             disabled={paused || pending}
             onValueChange={(v) => {
               if (v === null || Number(v) === permissionMode) return;
-              setMode.mutate({
-                organizationId,
-                sessionId: session.sessionId,
-                clientMessageId: uuidV7(),
-                mode: {
-                  case: "permissionMode",
-                  value: Number(v) as PermissionMode,
-                },
-              });
+              void changeSession(() =>
+                setMode.mutateAsync({
+                  organizationId,
+                  sessionId: session.sessionId,
+                  clientMessageId: uuidV7(),
+                  mode: {
+                    case: "permissionMode",
+                    value: Number(v) as PermissionMode,
+                  },
+                }),
+              );
             }}
           >
             <SelectOption value={String(PermissionMode.AUTO_APPROVE)}>
@@ -776,12 +776,14 @@ function SessionOptionsDialog({
               disabled={paused || pending}
               onValueChange={(v) => {
                 if (v === null || v === currentModeId) return;
-                setMode.mutate({
-                  organizationId,
-                  sessionId: session.sessionId,
-                  clientMessageId: uuidV7(),
-                  mode: { case: "modeId", value: v },
-                });
+                void changeSession(() =>
+                  setMode.mutateAsync({
+                    organizationId,
+                    sessionId: session.sessionId,
+                    clientMessageId: uuidV7(),
+                    mode: { case: "modeId", value: v },
+                  }),
+                );
               }}
             >
               {modes.map((m) => (
@@ -799,13 +801,15 @@ function SessionOptionsDialog({
               disabled={paused || pending}
               onValueChange={(v) => {
                 if (v === null || v === o.currentValueId) return;
-                setOption.mutate({
-                  organizationId,
-                  sessionId: session.sessionId,
-                  clientMessageId: uuidV7(),
-                  configOptionId: o.configOptionId,
-                  valueId: v,
-                });
+                void changeSession(() =>
+                  setOption.mutateAsync({
+                    organizationId,
+                    sessionId: session.sessionId,
+                    clientMessageId: uuidV7(),
+                    configOptionId: o.configOptionId,
+                    valueId: v,
+                  }),
+                );
               }}
             >
               {o.values.map((value) => (
