@@ -217,6 +217,26 @@ export function invalidateServices(
 }
 
 /**
+ * Marks the cached Audit pages of one organization as stale after a write
+ * that the control plane records as an audit event. Audit pages of other
+ * organizations keep their cache.
+ */
+export function invalidateAuditEvents(
+  queryClient: QueryClient,
+  transport: Transport,
+  organizationId: string,
+): Promise<void> {
+  return queryClient.invalidateQueries({
+    queryKey: createConnectQueryKey({
+      schema: AuditService.method.listAuditEvents,
+      input: { organizationId },
+      transport,
+      cardinality: "infinite",
+    }),
+  });
+}
+
+/**
  * Restarts the first work-source reads of the submitting organization after a
  * successful setup mutation. Queries of other organizations stay untouched.
  */
