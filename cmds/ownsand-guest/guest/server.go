@@ -518,11 +518,56 @@ func (s *Server) Handler() http.Handler {
 // before it closes their connections. Tests shorten it.
 var shutdownGrace = 5 * time.Second
 
+// newConnections tracks the connections that were accepted but have not
+// started a request. net/http treats such a StateNew connection as busy for
+// five seconds during Shutdown, so a client that connected and sent nothing
+// would delay shutdown by that long. Once draining starts, the tracker closes
+// the connections without a request and closes every later new connection at
+// once. A connection that already started a request is never touched here.
+type newConnections struct {
+	mu       sync.Mutex
+	pending  map[net.Conn]struct{}
+	draining bool
+}
+
+// track is the http.Server ConnState hook. Any state after StateNew means the
+// connection started a request or ended, so it leaves the set.
+func (n *newConnections) track(c net.Conn, state http.ConnState) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if state != http.StateNew {
+		delete(n.pending, c)
+		return
+	}
+	if n.draining {
+		c.Close()
+		return
+	}
+	if n.pending == nil {
+		n.pending = make(map[net.Conn]struct{})
+	}
+	n.pending[c] = struct{}{}
+}
+
+// drain closes the connections that have no request yet and closes every
+// connection that arrives afterwards.
+func (n *newConnections) drain() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.draining = true
+	for c := range n.pending {
+		c.Close()
+	}
+	n.pending = nil
+}
+
 // Run serves the GuestService on l with HTTP/2 without TLS (prior
 // knowledge) until ctx ends, and removes expired operations meanwhile. After
-// ctx ends it stops accepting requests, waits for the open ones for at most
-// shutdownGrace (an open stream still sends its final message), closes the
-// remaining connections and then returns nil.
+// ctx ends it stops accepting requests, closes the connections that sent no
+// request yet, waits for the open requests for at most shutdownGrace (an open
+// stream still sends its final message), closes the remaining connections
+// and then returns nil. When the listener fails with an error other than a
+// shutdown, Run closes all connections at once and returns that error.
 func (s *Server) Run(ctx context.Context, l net.Listener) error {
 	var protocols http.Protocols
 	protocols.SetHTTP1(true)
@@ -533,6 +578,8 @@ func (s *Server) Run(ctx context.Context, l net.Listener) error {
 		ReadHeaderTimeout: 30 * time.Second,
 		ErrorLog:          slog.NewLogLogger(s.logger.Handler(), slog.LevelWarn),
 	}
+	var fresh newConnections
+	srv.ConnState = fresh.track
 	done := make(chan struct{})
 	go s.sweepPeriodically(done, s.execs.sweep)
 	go s.sweepPeriodically(done, s.reads.sweep)
@@ -546,6 +593,7 @@ func (s *Server) Run(ctx context.Context, l net.Listener) error {
 		case <-ctx.Done():
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
 			defer cancel()
+			fresh.drain()
 			if err := srv.Shutdown(shutdownCtx); err != nil {
 				srv.Close()
 			}
@@ -564,6 +612,11 @@ func (s *Server) Run(ctx context.Context, l net.Listener) error {
 		<-shutdownDone
 		return nil
 	}
+	// Serve does not close the established connections when the listener
+	// fails, and the shutdown goroutine exits on done without closing them.
+	// Close them here so that no request outlives Run and keeps using the
+	// server state after the caller released it.
+	srv.Close()
 	return fmt.Errorf("guest: serve: %w", withoutNetworkAddress(err))
 }
 
