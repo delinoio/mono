@@ -599,6 +599,28 @@ type hostCleanupOps struct {
 	run func(ctx context.Context, name string, args ...string) error
 	// tapExists reports whether a tap device may still exist.
 	tapExists func(tap string) bool
+	// timeout bounds each command of the clean-up; zero means
+	// tapDeleteTimeout. Tests shorten it.
+	timeout time.Duration
+}
+
+// commandTimeout is the deadline of one clean-up command.
+func (o hostCleanupOps) commandTimeout() time.Duration {
+	if o.timeout > 0 {
+		return o.timeout
+	}
+	return tapDeleteTimeout
+}
+
+// runBounded runs one clean-up command under its own deadline. A command
+// that hangs fails with the deadline error instead of blocking the clean-up
+// of the remaining resources; timedOut reports that case, which is a failure
+// and never "already absent".
+func (o hostCleanupOps) runBounded(name string, args ...string) (timedOut bool, err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), o.commandTimeout())
+	defer cancel()
+	err = o.run(ctx, name, args...)
+	return err != nil && ctx.Err() != nil, err
 }
 
 // listTapDevices returns the names of the interfaces that start with
@@ -635,7 +657,9 @@ func isNftTableAbsent(err error) bool {
 // the failures joined (nil when every resource is deleted or was already
 // absent, so a retry after a partial failure succeeds once the remaining
 // resources are removable). The agent start treats the error as best effort;
-// reset reports it.
+// reset reports it. Each command runs under its own deadline
+// (tapDeleteTimeout), so a hung `ip` or `nft` fails that resource and the
+// clean-up goes on with the next one.
 func CleanupHost(logger *slog.Logger) error {
 	return cleanupHost(logger, hostCleanupOps{listTaps: listTapDevices, run: run, tapExists: tapDeviceExists})
 }
@@ -671,18 +695,18 @@ func cleanupHost(logger *slog.Logger, ops hostCleanupOps) error {
 		errs = append(errs, fmt.Errorf("list tap devices: %w", err))
 	}
 	for _, tap := range taps {
-		err := ops.run(context.Background(), "ip", "link", "del", tap)
+		timedOut, err := ops.runBounded("ip", "link", "del", tap)
 		switch {
 		case err == nil:
-		case !ops.tapExists(tap):
+		case !timedOut && !ops.tapExists(tap):
 			logger.Debug("tap device already absent", "operation", "delete_tap", "tap", tap, "error", err)
 		default:
 			logger.Warn("delete stale tap device failed", "operation", "delete_tap", "tap", tap, "error", err)
 			errs = append(errs, fmt.Errorf("delete tap device %s: %w", tap, err))
 		}
 	}
-	if err := ops.run(context.Background(), "nft", "delete", "table", "inet", TableName); err != nil {
-		if isNftTableAbsent(err) {
+	if timedOut, err := ops.runBounded("nft", "delete", "table", "inet", TableName); err != nil {
+		if !timedOut && isNftTableAbsent(err) {
 			logger.Debug("nftables table already absent", "operation", "delete_nft_table", "table", TableName, "error", err)
 		} else {
 			logger.Warn("delete nftables table failed", "operation", "delete_nft_table", "table", TableName, "error", err)
