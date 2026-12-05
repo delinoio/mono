@@ -571,6 +571,14 @@ func TestPrintTableAlignment(t *testing.T) {
 			want:    "NAME  ROLE\n👍🏽    owner\n漢字  owner\n✈️    owner\nabcd  owner\n",
 		},
 		{
+			// The table measures the escaped text, so a joiner in a supplied cell
+			// shows as the six visible characters \u200d, not as a zero-width joiner.
+			name:    "zero width joiner in supplied text",
+			headers: []string{"NAME", "ROLE"},
+			rows:    [][]string{{"👨\u200d👩\u200d👧", "owner"}, {"abcd", "owner"}},
+			want:    "NAME" + strings.Repeat(" ", 16) + "ROLE\n👨\\u200d👩\\u200d👧  owner\nabcd" + strings.Repeat(" ", 16) + "owner\n",
+		},
+		{
 			name:    "keycaps",
 			headers: []string{"NAME", "ROLE"},
 			rows:    [][]string{{"1\ufe0f\u20e3", "owner"}, {"ab", "owner"}, {"#\ufe0f\u20e3", "owner"}, {"1", "owner"}},
