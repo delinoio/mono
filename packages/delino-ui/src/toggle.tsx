@@ -30,7 +30,14 @@ export function Toggle({
   );
 }
 
-export type ToggleGroupProps = React.ComponentProps<typeof ToggleGroupPart>;
+/**
+ * Props of `ToggleGroup`. The type parameter is the UI SDK one: `T` is the
+ * toggle value type of the `value` and `defaultValue` arrays, of the
+ * `onValueChange` callback and of the `controller`. It defaults to `string`.
+ */
+export type ToggleGroupProps<T extends string = string> = React.ComponentProps<
+  typeof ToggleGroupPart<T>
+>;
 
 /**
  * A set of `Toggle` buttons with one tab stop, built from UI SDK
@@ -38,9 +45,12 @@ export type ToggleGroupProps = React.ComponentProps<typeof ToggleGroupPart>;
  * pressed ones. One toggle is pressed at a time unless `multiple` is set.
  * Name the group with `aria-label`.
  */
-export function ToggleGroup({ className, ...props }: ToggleGroupProps) {
+export function ToggleGroup<T extends string = string>({
+  className,
+  ...props
+}: ToggleGroupProps<T>) {
   return (
-    <ToggleGroupPart
+    <ToggleGroupPart<T>
       className={mergeClassName("dui-toggle-group", className)}
       {...props}
     />
