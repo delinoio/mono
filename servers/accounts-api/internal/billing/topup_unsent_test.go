@@ -42,6 +42,39 @@ func (f *fixture) refusePaddleConnections() {
 	})
 }
 
+// dropPaddleResponses delivers every request to the fake and then fails the
+// call before any response header reaches the service, as a connection that
+// closes after Paddle read the whole request. The fake records the charge and
+// the transport fires its write hooks, so the service cannot prove that
+// nothing was sent.
+func (f *fixture) dropPaddleResponses() {
+	f.t.Helper()
+	base := http.DefaultTransport.(*http.Transport).Clone()
+	f.t.Cleanup(base.CloseIdleConnections)
+	f.s.paddle = paddle.New(paddle.Config{
+		BaseURL: f.paddle.URL,
+		APIKey:  paddletest.APIKey,
+		Client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			resp, err := base.RoundTrip(req)
+			if err != nil {
+				return nil, err
+			}
+			// Discard the answer without reading it: the service never sees it.
+			_ = resp.Body.Close()
+			return nil, errPaddleConnectionClosed
+		})},
+	})
+}
+
+// errPaddleConnectionClosed is the transport error that dropPaddleResponses
+// injects after the fake received the request.
+var errPaddleConnectionClosed = errors.New("injected paddle connection closed before the response headers")
+
+// roundTripFunc is an http.RoundTripper that calls a function.
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
 // A charge that failed to connect was never sent: the manual top-up is
 // removed and the same idempotency key charges on the retry.
 func TestManualTopUpRefusedConnectionCanBeRetried(t *testing.T) {
@@ -118,4 +151,66 @@ func TestManualTopUpBrokenAfterWriteStaysUnknown(t *testing.T) {
 		t.Fatalf("CreateTopUp = %v, want unavailable", err)
 	}
 	wantStatuses(t, "after the 5xx", f.topUpStatuses(acct), "unknown")
+}
+
+// A connection that closes after Paddle read the whole charge request, before
+// any response header, may have charged: the manual top-up keeps its
+// unknown-outcome reservation, and the same key charges nothing again.
+func TestManualTopUpConnectionClosedBeforeHeadersStaysUnknown(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	acct := f.account()
+	f.activate(acct)
+	f.dropPaddleResponses()
+
+	err := f.manualTopUp(acct, topUpKey)
+	if connect.CodeOf(err) != connect.CodeUnavailable {
+		t.Fatalf("CreateTopUp = %v, want unavailable", err)
+	}
+	wantStatuses(t, "after the closed connection", f.topUpStatuses(acct), "unknown")
+	if n := len(f.paddle.Charges()); n != 1 {
+		t.Fatalf("charges after the closed connection = %d, want 1", n)
+	}
+
+	// Replay with the same key, even over a working connection, finds the
+	// unknown top-up and sends no second charge until reconciliation.
+	f.s.paddle = paddle.New(paddle.Config{BaseURL: f.paddle.URL, APIKey: paddletest.APIKey})
+	err = f.manualTopUp(acct, topUpKey)
+	if connect.CodeOf(err) != connect.CodeUnavailable {
+		t.Fatalf("replay = %v, want unavailable", err)
+	}
+	wantStatuses(t, "after the replay", f.topUpStatuses(acct), "unknown")
+	if n := len(f.paddle.Charges()); n != 1 {
+		t.Fatalf("charges after the replay = %d, want 1", n)
+	}
+}
+
+// The automatic top-up keeps the same unknown-outcome reservation when the
+// connection closes before any response header, and the worker does not
+// charge it again.
+func TestAutoTopUpConnectionClosedBeforeHeadersStaysUnknown(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	acct := f.account()
+	f.activate(acct)
+	f.enableAutoTopUp(acct, 10*usd, 25*usd, 100*usd)
+	f.dropPaddleResponses()
+
+	f.deduct(acct, usd)
+	if err := f.s.ProcessAutoTopUps(ctx()); err != nil {
+		t.Fatal(err)
+	}
+	wantStatuses(t, "after the closed connection", f.topUpStatuses(acct), "unknown")
+	if n := len(f.paddle.Charges()); n != 1 {
+		t.Fatalf("charges after the closed connection = %d, want 1", n)
+	}
+
+	f.deduct(acct, usd)
+	if err := f.s.ProcessAutoTopUps(ctx()); err != nil {
+		t.Fatal(err)
+	}
+	wantStatuses(t, "after the next run", f.topUpStatuses(acct), "unknown")
+	if n := len(f.paddle.Charges()); n != 1 {
+		t.Fatalf("charges after the next run = %d, want 1", n)
+	}
 }
