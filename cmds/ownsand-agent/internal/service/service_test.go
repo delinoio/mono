@@ -15,7 +15,10 @@ import (
 )
 
 func TestDefinitions(t *testing.T) {
-	unit := SystemdUnit("/usr/local/bin/ownsand-agent", []string{"OWNSAND_AGENT_RUNTIME=firecracker"})
+	unit, err := SystemdUnit("/usr/local/bin/ownsand-agent", []string{"OWNSAND_AGENT_RUNTIME=firecracker"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, want := range []string{`ExecStart="/usr/local/bin/ownsand-agent" run`, "KillMode=control-group", "RestartPreventExitStatus=3", `Environment="OWNSAND_AGENT_RUNTIME=firecracker"`} {
 		if !strings.Contains(unit, want) {
 			t.Errorf("systemd unit lacks %q", want)
@@ -723,7 +726,10 @@ func TestSystemdUnitEnvironmentQuotesSpecifiers(t *testing.T) {
 		"J=$FOO ${BAR} $$",
 		"K=",
 	}
-	unit := SystemdUnit("/usr/bin/ownsand-agent", values)
+	unit, err := SystemdUnit("/usr/bin/ownsand-agent", values)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var got []string
 	for _, line := range strings.Split(unit, "\n") {
 		rest, ok := strings.CutPrefix(line, "Environment=")
@@ -749,8 +755,41 @@ func TestSystemdUnitEnvironmentQuotesSpecifiers(t *testing.T) {
 	}
 }
 
+// systemd text is UTF-8 and strconv.Quote writes invalid UTF-8 as \xNN escapes
+// that systemd decodes and then drops, so SystemdUnit rejects it instead of
+// rendering a unit whose value differs from the input.
+func TestSystemdUnitRejectsInvalidUTF8(t *testing.T) {
+	bad := map[string]string{
+		"invalid byte":    "a\xffb",
+		"truncated UTF-8": "a\xe4\xb8",
+		"surrogate half":  "a\xed\xa0\x80b",
+		"overlong NUL":    "a\xc0\x80b",
+	}
+	for name, v := range bad {
+		if unit, err := SystemdUnit("/usr/bin/ownsand-agent"+v, nil); err == nil || unit != "" {
+			t.Errorf("%s in the executable: unit %q, err %v, want an error", name, unit, err)
+		}
+		unit, err := SystemdUnit("/usr/bin/ownsand-agent", []string{"A=ok", "OWNSAND_AGENT_STATE_DIR=/var/lib/" + v})
+		if err == nil || unit != "" {
+			t.Errorf("%s in an environment value: unit %q, err %v, want an error", name, unit, err)
+		} else if !strings.Contains(err.Error(), "OWNSAND_AGENT_STATE_DIR") {
+			t.Errorf("%s in an environment value: error %q does not name the variable", name, err)
+		}
+		if unit, err := SystemdUnit("/usr/bin/ownsand-agent", []string{"K" + v + "=x"}); err == nil || unit != "" {
+			t.Errorf("%s in an environment name: unit %q, err %v, want an error", name, unit, err)
+		}
+	}
+	// Valid multibyte text and the replacement character itself stay valid.
+	if _, err := SystemdUnit("/opt/世界/agent", []string{"A=héllo \ufffd 😀"}); err != nil {
+		t.Errorf("valid UTF-8 rejected: %v", err)
+	}
+}
+
 func TestSystemdUnitEnvironmentWithoutPercentIsUnchanged(t *testing.T) {
-	unit := SystemdUnit("/usr/bin/ownsand-agent", []string{"A=b c", `B=q"\`})
+	unit, err := SystemdUnit("/usr/bin/ownsand-agent", []string{"A=b c", `B=q"\`})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, want := range []string{"Environment=\"A=b c\"\n", "Environment=" + strconv.Quote(`B=q"\`) + "\n"} {
 		if !strings.Contains(unit, want) {
 			t.Errorf("systemd unit lacks %q:\n%s", want, unit)
@@ -769,7 +808,11 @@ func TestSystemdUnitExecStartQuotesExecutable(t *testing.T) {
 		"/opt/-dash/@at/agent",
 		"/opt/世界 é/agent",
 	} {
-		unit := SystemdUnit(exe, nil)
+		unit, err := SystemdUnit(exe, nil)
+		if err != nil {
+			t.Errorf("exe %q: %v", exe, err)
+			continue
+		}
 		var line string
 		for _, l := range strings.Split(unit, "\n") {
 			if rest, ok := strings.CutPrefix(l, "ExecStart="); ok {

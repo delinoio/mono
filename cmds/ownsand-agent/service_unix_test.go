@@ -24,7 +24,10 @@ import (
 func TestServiceDefinitionsRenderEveryAgentVariable(t *testing.T) {
 	setAllAgentEnv(t)
 	env := serviceEnv("")
-	unit := service.SystemdUnit("/usr/bin/ownsand-agent", env)
+	unit, err := service.SystemdUnit("/usr/bin/ownsand-agent", env)
+	if err != nil {
+		t.Fatal(err)
+	}
 	plist, err := service.LaunchdDaemon("/usr/bin/ownsand-agent", env)
 	if err != nil {
 		t.Fatal(err)
@@ -281,4 +284,58 @@ func physicalStateDir(path string) (string, error) {
 		return "", err
 	}
 	return filepath.Join(parent, path[i+1:]), nil
+}
+
+// A state directory that is not valid UTF-8 cannot be written to a systemd
+// unit or a launchd plist without changing it, so `service print` and
+// `service install` fail with a render error before they print or write
+// anything, whether the directory comes from --state-dir or from
+// OWNSAND_AGENT_STATE_DIR, and an existing definition stays untouched.
+func TestServiceDefinitionRejectsInvalidUTF8StateDir(t *testing.T) {
+	const badDir = "/var/lib/agent\xff"
+	for _, tc := range []struct {
+		name string
+		flag string
+		env  string
+	}{
+		{"flag", badDir, ""},
+		{"environment", "", badDir},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clearAgentEnv(t)
+			t.Setenv(config.EnvStateDir, tc.env)
+
+			var out, errOut bytes.Buffer
+			args := []string{"service", "print"}
+			if tc.flag != "" {
+				args = append(args, "--state-dir", tc.flag)
+			}
+			if code := run(args, nil, &out, &errOut); code != exitError {
+				t.Fatalf("service print: exit %d, want %d (stderr %q)", code, exitError, errOut.String())
+			}
+			if out.Len() != 0 {
+				t.Errorf("service print wrote %q to standard output, want nothing", out.String())
+			}
+			if !strings.Contains(errOut.String(), "render service definition:") ||
+				!strings.Contains(errOut.String(), config.EnvStateDir) {
+				t.Errorf("service print stderr %q does not report the render error for %s", errOut.String(), config.EnvStateDir)
+			}
+
+			path := filepath.Join(t.TempDir(), "definition")
+			if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			out.Reset()
+			errOut.Reset()
+			if code := installServiceDefinition(path, "next", "/usr/bin/ownsand-agent", tc.flag, serviceDefinition, &out, &errOut); code != exitError {
+				t.Fatalf("install: exit %d, want %d (stderr %q)", code, exitError, errOut.String())
+			}
+			if got, err := os.ReadFile(path); err != nil || string(got) != "old" {
+				t.Fatalf("existing definition = %q, %v; want it untouched", got, err)
+			}
+			if out.Len() != 0 || !strings.Contains(errOut.String(), "render service definition:") {
+				t.Errorf("install stdout %q, stderr %q", out.String(), errOut.String())
+			}
+		})
+	}
 }
