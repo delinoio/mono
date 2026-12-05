@@ -113,7 +113,8 @@ func TestRecoveryBackoffLastDelayTimerAndCancellationReady(t *testing.T) {
 }
 
 // TestRecoveryBackoffLastDelayLiveCaller checks that the last delay of a
-// window still ends with the last failure when the caller stays live.
+// window still ends with the recovery deadline error that wraps the last
+// failure when the caller stays live.
 func TestRecoveryBackoffLastDelayLiveCaller(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -121,8 +122,8 @@ func TestRecoveryBackoffLastDelayLiveCaller(t *testing.T) {
 		rec := newRecovery(tm.backoffMin / 2)
 		rec.fail(errBackoffLastFailure)
 		start := time.Now()
-		if err := rec.backoff(t.Context(), tm, 0); err != errBackoffLastFailure {
-			t.Fatalf("backoff returned %v, want the last failure", err)
+		if err := rec.backoff(t.Context(), tm, 0); !errors.Is(err, errRecoveryDeadline) || !errors.Is(err, errBackoffLastFailure) {
+			t.Fatalf("backoff returned %v, want the recovery deadline wrapping the last failure", err)
 		}
 		if got := time.Since(start); got != tm.backoffMin/2 {
 			t.Fatalf("backoff waited %v, want the rest of the window %v", got, tm.backoffMin/2)

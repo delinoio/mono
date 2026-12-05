@@ -251,11 +251,14 @@ func (r *recovery) streamCutoff() (cutoff time.Time, expired bool) {
 }
 
 // backoff waits before the next attempt: at least minDelay, with an
-// exponential back-off. It returns the last failure when the window ends
-// first, or the context error. The caller's context has precedence: when it
-// has ended at the instant the window ends, the context error is returned
-// and not the last failure, also when the timer and the cancellation are
-// ready at the same time.
+// exponential back-off. It returns the recovery deadline error, which wraps
+// the last failure, when the window ends first, or the context error. The
+// recovery deadline error marks the end as a failure of the data path and not
+// as a cancellation by the caller, also when the last failure is a local
+// relay timeout that wraps context.DeadlineExceeded. The caller's context has
+// precedence: when it has ended at the instant the window ends, the context
+// error is returned and not the last failure, also when the timer and the
+// cancellation are ready at the same time.
 func (r *recovery) backoff(ctx context.Context, t timing, minDelay time.Duration) error {
 	r.mu.Lock()
 	n := r.attempts
@@ -272,7 +275,7 @@ func (r *recovery) backoff(ctx context.Context, t timing, minDelay time.Duration
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		return lastErr
+		return windowEndErr(lastErr)
 	}
 	if delay >= left {
 		// Waiting the full delay would pass the window. Wait it out and
@@ -281,9 +284,19 @@ func (r *recovery) backoff(ctx context.Context, t timing, minDelay time.Duration
 		if err := sleep(ctx, left); err != nil {
 			return err
 		}
-		return lastErr
+		return windowEndErr(lastErr)
 	}
 	return sleep(ctx, delay)
+}
+
+// windowEndErr returns the error of a window that ended during a back-off:
+// the recovery deadline error that wraps the last failure. It returns nil when
+// the window has no failure yet, which lets the caller attempt again as before.
+func windowEndErr(last error) error {
+	if last == nil {
+		return nil
+	}
+	return recoveryDeadlineError(last)
 }
 
 // expired reports whether an active window has ended.
