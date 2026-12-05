@@ -43,6 +43,7 @@ import {
   AgentIntegrationService,
   DeleteAgentIntegrationRequestSchema,
   ListAgentIntegrationsRequestSchema,
+  type ListAgentIntegrationsResponse,
   ListAgentIntegrationsResponseSchema,
   UpdateAgentIntegrationRequestSchema,
 } from "@delino/sandrun-protos/v1/agent_integration_pb";
@@ -3034,6 +3035,199 @@ describe("integrations", () => {
     await click(form.getByRole("button", { name: opening.action }));
     expect(mutations).toEqual(["SetOwnSandLink"]);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  describe("stale agent integration dialogs", () => {
+    const stale = [
+      {
+        action: "Edit",
+        title: "Edit claude-team",
+        role: "dialog",
+        submit: "Save changes",
+        mutation: "UpdateAgentIntegration",
+      },
+      {
+        action: "Delete",
+        title: "Delete claude-team?",
+        role: "alertdialog",
+        submit: "Delete integration",
+        mutation: "DeleteAgentIntegration",
+      },
+    ] as const;
+    const claudeRow = "claude-team · Claude Code";
+
+    /** Renders the integrations page over a list that tests can change. */
+    function renderChangingIntegrationList(
+      mockOptions: MockTransportOptions = {},
+    ) {
+      const mock = createMockTransport(mockOptions);
+      const mutations: string[] = [];
+      const hidden = new Set<string>();
+      let continuationGate: Promise<void> | undefined;
+      const transport: Transport = {
+        ...mock,
+        async unary(method, signal, timeout, header, input, context) {
+          if (
+            method.name === "UpdateAgentIntegration" ||
+            method.name === "DeleteAgentIntegration"
+          ) {
+            mutations.push(method.name);
+          }
+          const request = create(method.input, input);
+          const isContinuation =
+            isMessage(request, ListAgentIntegrationsRequestSchema) &&
+            request.pageToken !== "";
+          if (isContinuation) await continuationGate;
+          const response = await mock.unary(
+            method,
+            signal,
+            timeout,
+            header,
+            input,
+            context,
+          );
+          if (
+            isMessage(response.message, ListAgentIntegrationsResponseSchema)
+          ) {
+            response.message.integrations =
+              response.message.integrations.filter(
+                ({ agentIntegrationId }) => !hidden.has(agentIntegrationId),
+              );
+          }
+          return response;
+        },
+      };
+      const queryClient = renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, {
+        transport,
+      });
+      return {
+        queryClient,
+        mutations,
+        hide: (id: string) => hidden.add(id),
+        holdContinuation() {
+          let release = () => {};
+          continuationGate = new Promise((resolve) => {
+            release = resolve;
+          });
+          return () => {
+            release();
+            continuationGate = undefined;
+          };
+        },
+      };
+    }
+
+    function cachedIntegrationList(queryClient: QueryClient) {
+      const [query, ...others] = queryClient.getQueryCache().findAll({
+        predicate: (candidate) =>
+          (candidate.queryKey[1] as { methodName?: string } | undefined)
+            ?.methodName === "ListAgentIntegrations",
+      });
+      if (!query || others.length > 0) {
+        throw new Error("expected exactly one cached integration list");
+      }
+      return query;
+    }
+
+    async function openStaleDialog(opening: (typeof stale)[number]) {
+      const row = (await screen.findByText(claudeRow)).closest("li")!;
+      await click(within(row).getByRole("button", { name: opening.action }));
+      const dialog = await screen.findByRole(opening.role, {
+        name: opening.title,
+      });
+      if (opening.action === "Edit") {
+        await type(within(dialog).getByLabelText("Name"), "claude-renamed");
+      }
+      return dialog;
+    }
+
+    test.each(stale)(
+      "closes the $action dialog when a complete refresh omits the integration",
+      async (opening) => {
+        const { queryClient, mutations, hide } =
+          renderChangingIntegrationList();
+        const dialog = await openStaleDialog(opening);
+
+        hide(MOCK_IDS.claudeIntegration);
+        await refetch(queryClient);
+
+        await waitFor(() => expect(dialog.isConnected).toBe(false));
+        expect(screen.queryByRole(opening.role)).toBeNull();
+        expect(screen.queryByText(claudeRow)).toBeNull();
+        expect(screen.getByText("codex-prod · OpenAI Codex")).toBeTruthy();
+        expect(mutations).toEqual([]);
+      },
+    );
+
+    test.each(stale)(
+      "sends no $action mutation when the cache omits the integration before React renders",
+      async (opening) => {
+        const { queryClient, mutations } = renderChangingIntegrationList();
+        const dialog = await openStaleDialog(opening);
+        const submit = within(dialog).getByRole("button", {
+          name: opening.submit,
+        });
+        const query = cachedIntegrationList(queryClient);
+
+        await act(async () => {
+          queryClient.setQueryData<InfiniteData<ListAgentIntegrationsResponse>>(
+            query.queryKey,
+            (former) =>
+              former && {
+                ...former,
+                pages: former.pages.map((page) => ({
+                  ...page,
+                  integrations: page.integrations.filter(
+                    ({ agentIntegrationId }) =>
+                      agentIntegrationId !== MOCK_IDS.claudeIntegration,
+                  ),
+                })),
+              },
+          );
+          fireEvent.click(submit);
+        });
+        await settle();
+
+        expect(mutations).toEqual([]);
+        await waitFor(() => expect(dialog.isConnected).toBe(false));
+      },
+    );
+
+    test.each(stale)(
+      "keeps the $action dialog open and usable while a partial page cannot prove absence",
+      async (opening) => {
+        const { queryClient, mutations, holdContinuation } =
+          renderChangingIntegrationList({ agentIntegrationPageSize: 1 });
+        const dialog = await openStaleDialog(opening);
+        const release = holdContinuation();
+        try {
+          const query = cachedIntegrationList(queryClient);
+          await act(async () => {
+            // Leave only the first page, which names a continuation token.
+            queryClient.setQueryData<
+              InfiniteData<ListAgentIntegrationsResponse>
+            >(
+              query.queryKey,
+              (former) =>
+                former && {
+                  pages: former.pages.slice(0, 1),
+                  pageParams: former.pageParams.slice(0, 1),
+                },
+            );
+          });
+          await settle();
+          expect(screen.queryByText(claudeRow)).toBeNull();
+          expect(dialog.isConnected).toBe(true);
+
+          await click(
+            within(dialog).getByRole("button", { name: opening.submit }),
+          );
+          expect(mutations).toEqual([opening.mutation]);
+        } finally {
+          await act(async () => release());
+        }
+      },
+    );
   });
 
   function renderCreateIntegrationFixture({ holdFirstPage = false } = {}) {

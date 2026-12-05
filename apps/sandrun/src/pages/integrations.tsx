@@ -25,6 +25,7 @@ import {
   type AgentIntegration,
   AgentIntegrationService,
   type CreateAgentIntegrationRequestSchema,
+  type ListAgentIntegrationsResponse,
   type UpdateAgentIntegrationRequestSchema,
 } from "@delino/sandrun-protos/v1/agent_integration_pb";
 import {
@@ -48,6 +49,7 @@ import type { MessageInitShape } from "@bufbuild/protobuf";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import {
   invalidateServices,
+  isAgentIntegrationAbsent,
   MAX_PAGE_SIZE,
   refreshWorkSource,
   resetOrganizationInfiniteList,
@@ -1017,17 +1019,41 @@ function AgentIntegrationsSection({ admin }: { admin: boolean }) {
   const [editing, setEditing] = useState<AgentIntegration | "new">();
   const [deleting, setDeleting] = useState<AgentIntegration>();
   const listAvailable = usableQueryData(query) !== undefined;
+  // A partial page, a page load in progress and a token cycle never prove that
+  // a record is gone, so only a complete list may close a dialog by absence.
+  const listComplete =
+    listAvailable && !hasNextPage && !isLoadingMore && !hasTokenCycle;
+  const isAbsent = (integration: AgentIntegration) =>
+    listComplete &&
+    !integrations.some(
+      (current) =>
+        current.agentIntegrationId === integration.agentIntegrationId,
+    );
   const editOpen =
-    admin && editing !== undefined && (editing === "new" || listAvailable);
-  const deleteOpen = admin && deleting !== undefined && listAvailable;
+    admin &&
+    editing !== undefined &&
+    (editing === "new" || (listAvailable && !isAbsent(editing)));
+  const deleteOpen =
+    admin && deleting !== undefined && listAvailable && !isAbsent(deleting);
   if (editing !== undefined && !editOpen) {
     setEditing(undefined);
   }
   if (deleting !== undefined && !deleteOpen) {
     setDeleting(undefined);
   }
-  const hasCurrentList = () =>
-    usableQueryData(queryClient.getQueryState(queryKey)) !== undefined;
+  // Submit handlers read the query cache, not the render closure, so a refresh
+  // that lands before React re-renders still stops a stale mutation.
+  const canSubmitExisting = (integration: AgentIntegration) => {
+    const data = usableQueryData(
+      queryClient.getQueryState<InfiniteData<ListAgentIntegrationsResponse>>(
+        queryKey,
+      ),
+    );
+    return (
+      data !== undefined &&
+      !isAgentIntegrationAbsent(data, integration.agentIntegrationId)
+    );
+  };
 
   return (
     <section className="section" aria-labelledby="agents-title">
@@ -1136,7 +1162,7 @@ function AgentIntegrationsSection({ admin }: { admin: boolean }) {
       {editOpen ? (
         <IntegrationDialog
           integration={editing === "new" ? undefined : editing}
-          hasCurrentList={hasCurrentList}
+          canSubmitExisting={canSubmitExisting}
           onClose={() => setEditing(undefined)}
         />
       ) : null}
@@ -1153,7 +1179,8 @@ function AgentIntegrationsSection({ admin }: { admin: boolean }) {
         description={t("integrations.agent.deleteDialog.description")}
         confirmLabel={t("integrations.agent.deleteDialog.confirm")}
         onConfirm={async () => {
-          if (!admin || deleting === undefined || !hasCurrentList()) return;
+          if (!admin || deleting === undefined || !canSubmitExisting(deleting))
+            return;
           await remove.mutateAsync({
             organizationId,
             agentIntegrationId: deleting.agentIntegrationId,
@@ -1166,11 +1193,11 @@ function AgentIntegrationsSection({ admin }: { admin: boolean }) {
 
 function IntegrationDialog({
   integration,
-  hasCurrentList,
+  canSubmitExisting,
   onClose,
 }: {
   integration: AgentIntegration | undefined;
-  hasCurrentList: () => boolean;
+  canSubmitExisting: (integration: AgentIntegration) => boolean;
   onClose: () => void;
 }) {
   const i18n = useI18n();
@@ -1224,7 +1251,7 @@ function IntegrationDialog({
       onSubmit={async (opening) => {
         if (
           !can(role, Permission.ManageIntegrations) ||
-          (!creating && !hasCurrentList())
+          (!creating && !canSubmitExisting(integration))
         )
           return;
         const found: Record<string, string> = {};
