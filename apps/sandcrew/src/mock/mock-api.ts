@@ -1538,7 +1538,11 @@ export function createMockTransport(
     const { permissionRequestId, toolCallId } = turn.permission;
     turn.permission = undefined;
     record.permissionTurns.delete(permissionRequestId);
-    if (!autoApproved) record.activeTurn = turn;
+    // An answered turn becomes the active turn again only when no other turn
+    // is active. A newer turn that replaced this one keeps the Stop target.
+    if (!autoApproved && record.activeTurn === undefined) {
+      record.activeTurn = turn;
+    }
     append(record, {
       case: "permissionResponse",
       value: {

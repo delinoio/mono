@@ -2228,6 +2228,41 @@ test("drops the queued prompts when CancelTurn ends the active turn", async () =
   }
 });
 
+test("keeps CancelTurn on the newer turn after the replaced seeded turn gets its permission answer", async () => {
+  rs.useFakeTimers();
+  try {
+    const client = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: 20 }),
+    );
+    const target = {
+      organizationId: MOCK_IDS.acme,
+      sessionId: MOCK_IDS.activeSession,
+    };
+    const after = await lastSequence(client, target);
+    // A prompt replaces the seeded turn that waits for a permission answer.
+    await client.sendMessage({ ...target, clientMessageId: "a", text: "A" });
+    // Answering the replaced turn must not make it the Stop target again.
+    await client.answerPermission({
+      ...target,
+      permissionRequestId: "perm-2",
+      optionId: "allow",
+    });
+    await client.cancelTurn({ ...target, clientMessageId: "stop-a" });
+    // The cancelled turn A never reaches its delayed agent reply.
+    await rs.advanceTimersByTimeAsync(300);
+    const kinds = await transcriptKinds(client, target, after);
+    expect(kinds).toContain("user:A");
+    expect(kinds).not.toContain("agent:I read your message: A");
+    expect(kinds.filter((kind) => kind === "ended:CANCELLED")).toHaveLength(1);
+    expect(kinds.indexOf("ended:CANCELLED")).toBeGreaterThan(
+      kinds.indexOf("user:A"),
+    );
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
 test("keeps a queued prompt pending while a turn waits for a permission answer", async () => {
   rs.useFakeTimers();
   try {
