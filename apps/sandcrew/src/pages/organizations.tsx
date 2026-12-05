@@ -96,7 +96,7 @@ export function OrganizationsPage() {
                     >
                       <span className="list-title">{org.name}</span>{" "}
                       <span className="muted">
-                        {t(labels.role[org.callerRole])}
+                        {t(labels.role[org.callerRole] ?? "enum.unknown")}
                         {isLastUsed(org.organizationId)
                           ? ` · ${t("organizations.lastUsed")}`
                           : ""}
