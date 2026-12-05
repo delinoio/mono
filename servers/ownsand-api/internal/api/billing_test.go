@@ -856,6 +856,71 @@ func TestBillingLinkableAccountsTokenBoundToUser(t *testing.T) {
 	}
 }
 
+// TestBillingLinkableAccountsLongPageToken checks that ListLinkableBillingAccounts
+// passes a continuation token that is longer than 1 KiB to delino-accounts
+// unchanged. delino-accounts accepts a user ID of up to 256 bytes, and its
+// token carries the user ID as JSON, where each of the characters <, > and &
+// takes six bytes; so the token of a permitted user can reach about 2.7 KiB.
+// The control plane bounds the token it forwards (2732 characters) and
+// rejects a longer one itself, before the call to delino-accounts.
+func TestBillingLinkableAccountsLongPageToken(t *testing.T) {
+	t.Parallel()
+	env, fake := billingEnv(t)
+	ctx := context.Background()
+	org := env.NewUnlinkedOrg("lena")
+	// The 256-byte user ID is the worst case of the token size. The user
+	// becomes the owner, because only the owner lists billing accounts.
+	longUser := strings.Repeat("<", 256)
+	env.Join(org.ID, org.OwnerClient, longUser, ownsandv1.Role_ROLE_ADMIN)
+	if _, err := org.OwnerClient.Organization.TransferOwnership(ctx, connect.NewRequest(&ownsandv1.TransferOwnershipRequest{OrganizationId: org.ID, UserId: longUser})); err != nil {
+		t.Fatal(err)
+	}
+	owned := map[string]accountsv1.BillingAccountRole{longUser: accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_OWNER}
+	fake.AddAccount(billingAccountA, "First", owned)
+	fake.AddAccount(billingAccountB, "Second", owned)
+	c := env.User(longUser)
+	list := func(token string) (*ownsandv1.ListLinkableBillingAccountsResponse, error) {
+		resp, err := c.Billing.ListLinkableBillingAccounts(ctx, connect.NewRequest(&ownsandv1.ListLinkableBillingAccountsRequest{OrganizationId: org.ID, PageSize: 1, PageToken: token}))
+		if err != nil {
+			return nil, err
+		}
+		return resp.Msg, nil
+	}
+
+	first, err := list("")
+	if err != nil || len(first.GetBillingAccounts()) != 1 || first.GetBillingAccounts()[0].GetBillingAccountId() != billingAccountA {
+		t.Fatalf("first page = %v, %v", first, err)
+	}
+	token := first.GetNextPageToken()
+	if len(token) <= 1024 {
+		t.Fatalf("token length = %d, the test needs a token longer than 1024 characters", len(token))
+	}
+	rest, err := list(token)
+	if err != nil || len(rest.GetBillingAccounts()) != 1 || rest.GetBillingAccounts()[0].GetBillingAccountId() != billingAccountB || rest.GetNextPageToken() != "" {
+		t.Fatalf("second page = %v, %v", rest, err)
+	}
+	if got := fake.LastPageToken(accountstest.MethodListManageableBillingAccounts); got != token {
+		t.Fatalf("delino-accounts received a changed token: got %d characters, want the %d issued", len(got), len(token))
+	}
+
+	// Controls. A malformed token of exactly the bound still reaches
+	// delino-accounts, which rejects it; one character more fails in the
+	// control plane without a call. Both are invalid arguments.
+	calls := fake.Calls(accountstest.MethodListManageableBillingAccounts)
+	if _, err := list(strings.Repeat("A", 2732)); testenv.Code(err) != connect.CodeInvalidArgument {
+		t.Fatalf("malformed token of the bound: code = %v, want InvalidArgument (%v)", testenv.Code(err), err)
+	}
+	if got := fake.Calls(accountstest.MethodListManageableBillingAccounts); got != calls+1 {
+		t.Fatalf("calls after the token of the bound = %d, want %d: the control plane must forward it", got, calls+1)
+	}
+	if _, err := list(strings.Repeat("A", 2733)); testenv.Code(err) != connect.CodeInvalidArgument {
+		t.Fatalf("token over the bound: code = %v, want InvalidArgument (%v)", testenv.Code(err), err)
+	}
+	if got := fake.Calls(accountstest.MethodListManageableBillingAccounts); got != calls+1 {
+		t.Fatalf("calls after the token over the bound = %d, want %d: the control plane must reject it itself", got, calls+1)
+	}
+}
+
 // TestBillingRPCs checks the BillingService answers and their errors.
 func TestBillingRPCs(t *testing.T) {
 	t.Parallel()
