@@ -27,6 +27,21 @@ const (
 	ledgerTie3   = "11111111-0000-7000-8000-000000000003"
 )
 
+// Ledger entry IDs of the legacy-token scenario, which has an account of its
+// own so that the entries of the other scenarios keep their order. A legacy
+// token resumes after ledgerLegacyPosition. ledgerLegacyOlderHigher has a
+// higher ID and an older time than that position, ledgerLegacyNewerLower a
+// lower ID and a newer time, and ledgerLegacyOlderLower a lower ID and an
+// older time than ledgerLegacyNewerLower. The ID order after the position is
+// ledgerLegacyOlderLower and then ledgerLegacyNewerLower; an order by create
+// time would reverse the two and would not skip the entry with the higher ID.
+const (
+	ledgerLegacyPosition    = "55555555-0000-7000-8000-000000000001"
+	ledgerLegacyOlderHigher = "ffffffff-0000-7000-8000-000000000003"
+	ledgerLegacyNewerLower  = "00000000-0000-7000-8000-000000000003"
+	ledgerLegacyOlderLower  = "00000000-0000-7000-8000-000000000004"
+)
+
 func seedLedgerEntry(t *testing.T, env *testenv.Env, accountID, id string, createTime time.Time) {
 	t.Helper()
 	if _, err := env.DB.Pool.Exec(ctx(), `INSERT INTO ledger_entries (ledger_entry_id, billing_account_id, kind,
@@ -60,6 +75,11 @@ func TestListLedgerEntriesOrder(t *testing.T) {
 		seedLedgerEntry(t, env, f.AccountID, id, base.Add(2*time.Second+123*time.Microsecond))
 	}
 	seedLedgerEntry(t, env, other, "ffffffff-0000-7000-8000-000000000002", base.Add(time.Hour))
+	legacyAccount := createAccount(t, f.Owner, "Legacy").GetBillingAccountId()
+	seedLedgerEntry(t, env, legacyAccount, ledgerLegacyPosition, base.Add(time.Second))
+	seedLedgerEntry(t, env, legacyAccount, ledgerLegacyOlderHigher, base)
+	seedLedgerEntry(t, env, legacyAccount, ledgerLegacyNewerLower, base.Add(2*time.Second))
+	seedLedgerEntry(t, env, legacyAccount, ledgerLegacyOlderLower, base)
 
 	list := func(account, token string, size int32) (*accountsv1.ListLedgerEntriesResponse, error) {
 		resp, err := env.Credit(f.Owner.ID).ListLedgerEntries(ctx(), connect.NewRequest(&accountsv1.ListLedgerEntriesRequest{
@@ -78,11 +98,11 @@ func TestListLedgerEntriesOrder(t *testing.T) {
 	}
 	// traverse follows the tokens from the first page and returns the IDs in
 	// the order of the pages.
-	traverse := func(t *testing.T, token string, size int32) []string {
+	traverseAccount := func(t *testing.T, account, token string, size int32) []string {
 		t.Helper()
 		var out []string
 		for pages := 0; pages < 10; pages++ {
-			resp, err := list(f.AccountID, token, size)
+			resp, err := list(account, token, size)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -94,6 +114,10 @@ func TestListLedgerEntriesOrder(t *testing.T) {
 		}
 		t.Fatal("traversal does not end")
 		return nil
+	}
+	traverse := func(t *testing.T, token string, size int32) []string {
+		t.Helper()
+		return traverseAccount(t, f.AccountID, token, size)
 	}
 	want := []string{ledgerTie3, ledgerTie2, ledgerTie1, ledgerMiddle, ledgerOldest}
 
@@ -144,6 +168,43 @@ func TestListLedgerEntriesOrder(t *testing.T) {
 		}
 		if _, hasTime := tok["t"]; hasTime {
 			t.Fatalf("a legacy traversal issued a time token: %v", tok)
+		}
+	})
+	t.Run("an ID-only token resumes in ID order above older and newer entries", func(t *testing.T) {
+		// Above ledgerLegacyPosition in ID order are two entries, and an
+		// order by create time would put the newer one first and would
+		// include the older entry with the higher ID.
+		legacy := legacyLedgerToken(t, "ListLedgerEntries", legacyAccount, ledgerLegacyPosition)
+		wantLegacy := []string{ledgerLegacyOlderLower, ledgerLegacyNewerLower}
+		for size := int32(1); size <= 3; size++ {
+			if got := traverseAccount(t, legacyAccount, legacy, size); !slices.Equal(got, wantLegacy) {
+				t.Fatalf("page size %d legacy traversal = %v, want %v", size, got, wantLegacy)
+			}
+		}
+		first, err := list(legacyAccount, legacy, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := ids(first); !slices.Equal(got, wantLegacy[:1]) || first.GetNextPageToken() == "" {
+			t.Fatalf("first legacy page = %v (token %q), want %v and a continuation", got, first.GetNextPageToken(), wantLegacy[:1])
+		}
+		body, err := base64.RawURLEncoding.DecodeString(first.GetNextPageToken())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var tok map[string]any
+		if err := json.Unmarshal(body, &tok); err != nil {
+			t.Fatal(err)
+		}
+		if _, hasTime := tok["t"]; hasTime || tok["a"] != ledgerLegacyOlderLower {
+			t.Fatalf("legacy continuation token = %v, want only the ID %s", tok, ledgerLegacyOlderLower)
+		}
+		second, err := list(legacyAccount, first.GetNextPageToken(), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := ids(second); !slices.Equal(got, wantLegacy[1:]) || second.GetNextPageToken() != "" {
+			t.Fatalf("second legacy page = %v (token %q), want %v and no continuation", got, second.GetNextPageToken(), wantLegacy[1:])
 		}
 	})
 	t.Run("a token of another account or RPC is invalid", func(t *testing.T) {
