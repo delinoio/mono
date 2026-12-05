@@ -1017,22 +1017,48 @@ func TestRelayChannelLossAndNewCredential(t *testing.T) {
 
 func TestRelayExpiryAndDeadline(t *testing.T) {
 	t.Parallel()
-	e := newRelayEnv(t, Timing{AdmissionTolerance: 100 * time.Millisecond}, RelayLimits{})
+	// Every lifetime is long and no step sleeps, so a slow or stalled setup
+	// cannot move a grant past its expiry or deadline on its own. The test
+	// moves the grant past that point itself, at the step that needs it.
+	const tolerance = 100 * time.Millisecond
+	e := newRelayEnv(t, Timing{AdmissionTolerance: tolerance}, RelayLimits{})
 	req := e.execReq("/bin/sh", "-c", "sleep 30")
-	expired, _ := e.grant(ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_EXEC, req.GetExecId(), relaybinding.ExecDigest(req), 300*time.Millisecond, time.Hour, "")
+	expired, _ := e.grant(ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_EXEC, req.GetExecId(), relaybinding.ExecDigest(req), time.Hour, 2*time.Hour, "")
 	rc := e.conn()
-	// Open within the expiry, but the first request after expiry plus
-	// tolerance.
+	// Open within the expiry: the first window arrives because the grant is
+	// still admittable.
 	e.openOK(rc, 1, expired.GetGrantId())
-	time.Sleep(500 * time.Millisecond)
+	// Make the held grant past its expiry plus the tolerance, so the first
+	// request arrives after the grant stopped admitting requests.
+	e.dp.relay.mu.Lock()
+	held := e.dp.relay.grants[expired.GetGrantId()]
+	if held == nil {
+		e.dp.relay.mu.Unlock()
+		t.Fatal("the grant is not installed")
+	}
+	held.expiresIn = -tolerance - time.Second
+	if held.admittable(e.dp.relay.now(), tolerance) {
+		e.dp.relay.mu.Unlock()
+		t.Fatal("the adjusted grant is still admittable")
+	}
+	e.dp.relay.mu.Unlock()
 	rc.send(datapath.MustNewFrame(1, e.sandbox, req))
 	if f := rc.nextOn(1); f.GetSessionEnd().GetReason() != ownsandv1.SessionEndReason_SESSION_END_REASON_GRANT_INVALID {
 		t.Fatalf("request after expiry %v", f)
 	}
 	// The stream deadline ends an admitted stream.
-	g, _ := e.grant(ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_EXEC, req.GetExecId(), relaybinding.ExecDigest(req), time.Hour, 1500*time.Millisecond, "")
+	g, _ := e.grant(ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_EXEC, req.GetExecId(), relaybinding.ExecDigest(req), time.Hour, 2*time.Hour, "")
 	e.openOK(rc, 2, g.GetGrantId())
 	rc.send(datapath.MustNewFrame(2, e.sandbox, req))
+	for accepted := false; !accepted; {
+		f := rc.nextOn(2)
+		if f.GetSessionEnd() != nil {
+			t.Fatalf("stream ended before the deadline %v", f)
+		}
+		accepted = f.GetKind() == ownsandv1.DataFrameKind_DATA_FRAME_KIND_REQUEST_ACCEPTED
+	}
+	// Reach the stream deadline of the held grant without waiting for it.
+	e.dp.relay.sweep(e.grantReceived(g).Add(2 * time.Hour))
 	for {
 		f := rc.nextOn(2)
 		if f.GetSessionEnd() != nil {
