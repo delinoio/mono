@@ -71,13 +71,33 @@ func (f *fixture) wantStatus(org string, status LinkStatus, reason StatusReason)
 	if st.Status != status || st.Reason != reason {
 		f.t.Fatalf("status of %s = %s/%s, want %s/%s", org, st.Status, st.Reason, status, reason)
 	}
-	if (status == StatusAllowed) != (st.BlockedSince == nil && st.SuspendTime == nil) {
-		f.t.Fatalf("status %s with blocked_since %v and suspend_time %v", status, st.BlockedSince, st.SuspendTime)
-	}
-	if st.BlockedSince != nil && !st.SuspendTime.Equal(st.BlockedSince.Add(SuspendAfter)) {
-		f.t.Fatalf("suspend_time %v is not blocked_since %v plus 3 days", st.SuspendTime, st.BlockedSince)
+	if err := checkStatusTimestamps(st); err != nil {
+		f.t.Fatal(err)
 	}
 	return st
+}
+
+// checkStatusTimestamps checks the blocked_since and suspend_time pair of a
+// status. An allowed status has neither timestamp. A blocked or suspended
+// status has both, and suspend_time is blocked_since plus SuspendAfter. It
+// reports an incomplete pair before it compares the interval, so a missing
+// timestamp is a diagnostic and never a nil dereference.
+func checkStatusTimestamps(st OrganizationStatus) error {
+	if st.Status == StatusAllowed {
+		if st.BlockedSince != nil || st.SuspendTime != nil {
+			return fmt.Errorf("status %s with blocked_since %v and suspend_time %v, want both absent",
+				st.Status, st.BlockedSince, st.SuspendTime)
+		}
+		return nil
+	}
+	if st.BlockedSince == nil || st.SuspendTime == nil {
+		return fmt.Errorf("status %s with blocked_since %v and suspend_time %v, want both present",
+			st.Status, st.BlockedSince, st.SuspendTime)
+	}
+	if !st.SuspendTime.Equal(st.BlockedSince.Add(SuspendAfter)) {
+		return fmt.Errorf("suspend_time %v is not blocked_since %v plus 3 days", st.SuspendTime, st.BlockedSince)
+	}
+	return nil
 }
 
 // orgEmails returns the organization status emails as `kind>address`.
@@ -89,6 +109,45 @@ func (f *fixture) orgEmails() []string {
 		}
 	}
 	return out
+}
+
+func TestCheckStatusTimestamps(t *testing.T) {
+	t.Parallel()
+	blockedSince := time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC)
+	suspendTime := blockedSince.Add(SuspendAfter)
+	wrongSuspend := blockedSince.Add(SuspendAfter - time.Hour)
+	for _, tc := range []struct {
+		name         string
+		status       LinkStatus
+		blockedSince *time.Time
+		suspendTime  *time.Time
+		wantErr      bool
+	}{
+		{"allowed with neither", StatusAllowed, nil, nil, false},
+		{"allowed with blocked_since only", StatusAllowed, &blockedSince, nil, true},
+		{"allowed with suspend_time only", StatusAllowed, nil, &suspendTime, true},
+		{"allowed with both", StatusAllowed, &blockedSince, &suspendTime, true},
+		{"blocked with both and the interval", StatusBlocked, &blockedSince, &suspendTime, false},
+		{"blocked with neither", StatusBlocked, nil, nil, true},
+		{"blocked with blocked_since only", StatusBlocked, &blockedSince, nil, true},
+		{"blocked with suspend_time only", StatusBlocked, nil, &suspendTime, true},
+		{"blocked with a wrong interval", StatusBlocked, &blockedSince, &wrongSuspend, true},
+		{"suspended with both and the interval", StatusSuspended, &blockedSince, &suspendTime, false},
+		{"suspended with neither", StatusSuspended, nil, nil, true},
+		{"suspended with blocked_since only", StatusSuspended, &blockedSince, nil, true},
+		{"suspended with suspend_time only", StatusSuspended, nil, &suspendTime, true},
+		{"suspended with a wrong interval", StatusSuspended, &blockedSince, &wrongSuspend, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := checkStatusTimestamps(OrganizationStatus{
+				Status: tc.status, BlockedSince: tc.blockedSince, SuspendTime: tc.suspendTime,
+			})
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("checkStatusTimestamps() error = %v, want error %t", err, tc.wantErr)
+			}
+		})
+	}
 }
 
 func TestStatusStateMachine(t *testing.T) {
