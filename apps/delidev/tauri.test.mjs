@@ -96,6 +96,14 @@ exports.run = (args) => {
         "template",
       );
       if (platform === "ios") {
+        // The template also fills the non-marketing slots.
+        writeFileSync(join(icons, "AppIcon-60x60@3x.png"), "template");
+      } else {
+        const xhdpi = join(host, "app", "src", "main", "res", "mipmap-xhdpi");
+        mkdirSync(xhdpi, { recursive: true });
+        writeFileSync(join(xhdpi, "ic_launcher.png"), "template");
+      }
+      if (platform === "ios") {
         writeFileSync(
           join(icons, "Contents.json"),
           process.env.DELIDEV_TEST_CATALOG ??
@@ -1925,6 +1933,7 @@ function mobileIconFixture(t) {
   write(join(icons, "ios", "AppIcon-512@2x.png"), marketing);
   write(join(icons, "ios", "AppIcon-60x60@3x.png"), "ios launcher");
   write(join(icons, "android", "mipmap-hdpi", "ic_launcher.png"), "launcher");
+  write(join(icons, "android", "mipmap-xhdpi", "ic_launcher.png"), "launcher");
   write(
     join(icons, "android", "mipmap-anydpi-v26", "ic_launcher.xml"),
     "<adaptive-icon/>",
@@ -2061,6 +2070,82 @@ test("fails iOS init when the generated catalog names an icon that is not tracke
   assert.match(
     result.stderr,
     /still lacks the launcher icons AppIcon-1024\.png/,
+  );
+});
+
+test("fails iOS init when the tracked marketing icon is missing", (t) => {
+  const { invoke, icons, appiconset } = mobileIconFixture(t);
+  const tracked = join(icons, "ios", "AppIcon-512@2x.png");
+  rmSync(tracked);
+  const result = invoke(["ios", "init"]);
+  assert.equal(result.status, 1);
+  // The template slot holds a PNG-named file, but the source is missing.
+  assert.equal(
+    readFileSync(join(appiconset, "AppIcon-512@2x.png"), "utf8"),
+    "template",
+  );
+  assert.ok(result.stderr.includes(tracked), result.stderr);
+  assert.doesNotMatch(result.stderr, /Applied/);
+});
+
+test("fails iOS init when a tracked non-marketing icon is missing", (t) => {
+  const { invoke, root, icons } = mobileIconFixture(t);
+  const tracked = join(icons, "ios", "AppIcon-60x60@3x.png");
+  rmSync(tracked);
+  const result = invoke(["ios", "init"]);
+  assert.equal(result.status, 1);
+  assert.ok(result.stderr.includes(tracked), result.stderr);
+  assert.doesNotMatch(result.stderr, /Applied/);
+  // The failed install stays retryable.
+  assert.equal(
+    existsSync(join(root, "src-tauri", "gen", ".delidev-pending-icons-ios")),
+    true,
+  );
+});
+
+test("fails Android init when a tracked density launcher is missing", (t) => {
+  const { invoke, icons, res } = mobileIconFixture(t);
+  const tracked = join(icons, "android", "mipmap-xhdpi", "ic_launcher.png");
+  rmSync(tracked);
+  const result = invoke(["android", "init"]);
+  assert.equal(result.status, 1);
+  // The template's xhdpi launcher satisfies the destination check.
+  assert.equal(
+    readFileSync(join(res, "mipmap-xhdpi", "ic_launcher.png"), "utf8"),
+    "template",
+  );
+  assert.ok(result.stderr.includes(tracked), result.stderr);
+  assert.doesNotMatch(result.stderr, /Applied/);
+});
+
+test("fails Android init when the tracked adaptive launcher is missing", (t) => {
+  const { invoke, icons } = mobileIconFixture(t);
+  rmSync(join(icons, "android", "mipmap-anydpi-v26", "ic_launcher.xml"));
+  const result = invoke(["android", "init"]);
+  assert.equal(result.status, 1);
+  assert.match(
+    result.stderr,
+    /still lacks the launcher icons mipmap-anydpi-v26[\\/]ic_launcher\.xml/,
+  );
+});
+
+test("replaces every template launcher when the tracked set is complete", (t) => {
+  const { invoke, res, appiconset } = mobileIconFixture(t);
+  for (const platform of ["android", "ios"]) {
+    const result = invoke([platform, "init"]);
+    assert.equal(result.status, 0, result.stderr);
+  }
+  for (const file of ["mipmap-hdpi", "mipmap-xhdpi"]) {
+    assert.equal(
+      readFileSync(join(res, file, "ic_launcher.png"), "utf8"),
+      "launcher",
+    );
+  }
+  const marketing = readFileSync(join(appiconset, "AppIcon-512@2x.png"));
+  assert.equal(hasAlphaChannel(marketing), false);
+  assert.equal(
+    readFileSync(join(appiconset, "AppIcon-60x60@3x.png"), "utf8"),
+    "ios launcher",
   );
 });
 

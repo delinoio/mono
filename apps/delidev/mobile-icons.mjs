@@ -356,9 +356,12 @@ function missingFiles(directory, files) {
 }
 
 // Verifies that the host the icons were copied into names only files that now
-// exist. Android's manifest selects `@mipmap/ic_launcher`; iOS lists its files
-// in the asset catalog's Contents.json.
-function verifyInstalledIcons(platform, target) {
+// exist, and that the repository tracks each of them. The destination alone
+// cannot prove the second: the Tauri template ships files with the same names,
+// so a missing tracked icon would otherwise leave the template artwork in the
+// installed project. Android's manifest selects `@mipmap/ic_launcher`; iOS lists
+// its files in the asset catalog's Contents.json.
+function verifyInstalledIcons(platform, source, target) {
   let required;
   if (platform === "ios") {
     const catalog = join(target, "Contents.json");
@@ -384,13 +387,20 @@ function verifyInstalledIcons(platform, target) {
       `The ${platform} project at ${target} still lacks the launcher icons ${missing.join(", ")}; add them under ${platform === "ios" ? IOS_ICON_SOURCE : ANDROID_ICON_SOURCE}`,
     );
   }
+  const untracked = missingFiles(source, required);
+  if (untracked.length > 0) {
+    throw new Error(
+      `The tracked ${platform} icons lack the launcher icons ${untracked.map((file) => join(source, file)).join(", ")} that the generated ${platform} project at ${target} names; add them under ${source}`,
+    );
+  }
 }
 
 /**
  * Copies the tracked DeliDev icons into the project that `tauri <platform>
  * init` generated below `tauriDir` and returns the number of copied files.
  * The iOS marketing icon is made opaque on the way. Afterwards it checks that
- * every launcher file the generated project names exists.
+ * every launcher file the generated project names exists and that the tracked
+ * icons provide each of them.
  */
 export function syncMobileIcons(platform, tauriDir) {
   const ios = platform === "ios";
@@ -414,9 +424,17 @@ export function syncMobileIcons(platform, tauriDir) {
       force: true,
     });
   }
-  if (ios && !flattenIosMarketingIcon(target)) {
-    throw new Error(`The ${platform} icons have no ${IOS_MARKETING_ICON}`);
+  if (ios) {
+    // The generated slot can hold the template marketing icon, which would
+    // satisfy the check below without a tracked icon.
+    const trackedMarketing = join(source, IOS_MARKETING_ICON);
+    if (!existsSync(trackedMarketing)) {
+      throw new Error(
+        `The tracked ${platform} icons have no ${trackedMarketing}; add the ${IOS_MARKETING_ICON} marketing icon`,
+      );
+    }
+    flattenIosMarketingIcon(target);
   }
-  verifyInstalledIcons(platform, target);
+  verifyInstalledIcons(platform, source, target);
   return files.length;
 }
