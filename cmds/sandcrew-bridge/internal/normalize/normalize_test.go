@@ -52,7 +52,7 @@ func TestSessionUpdatePreservesUnknownVariants(t *testing.T) {
 
 	t.Run("unknown tool content keeps siblings", func(t *testing.T) {
 		t.Parallel()
-		raw := `{"sessionUpdate":"tool_call","toolCallId":"t1","content":[` + unknownContent +
+		raw := `{"sessionUpdate":"tool_call","toolCallId":"t1","title":"t","content":[` + unknownContent +
 			`,{"type":"diff","path":"a.go","oldText":"o","newText":"n"},{"type":"terminal","terminalId":"term"}]}`
 		update, err := SessionUpdate(json.RawMessage(raw))
 		if err != nil {
@@ -94,7 +94,7 @@ func TestContentBlockRequiresType(t *testing.T) {
 			`{"sessionUpdate":"agent_message_chunk","content":` + block + `}`,
 			`{"sessionUpdate":"agent_thought_chunk","content":` + block + `}`,
 			`{"sessionUpdate":"user_message_chunk","content":` + block + `}`,
-			`{"sessionUpdate":"tool_call","toolCallId":"t1","content":[{"type":"content","content":` + block + `}]}`,
+			`{"sessionUpdate":"tool_call","toolCallId":"t1","title":"t","content":[{"type":"content","content":` + block + `}]}`,
 		} {
 			if got, err := SessionUpdate(json.RawMessage(update)); err == nil {
 				t.Fatalf("SessionUpdate(%s) = %v, want error", update, got)
@@ -109,6 +109,49 @@ func TestContentBlockRequiresType(t *testing.T) {
 	}
 	if got := update.Event.GetAgentMessageChunk().GetContent().GetUnsupported(); got != image {
 		t.Fatalf("unsupported = %q, want %q", got, image)
+	}
+}
+
+func TestInitialToolCallRequiresTitleString(t *testing.T) {
+	t.Parallel()
+
+	for _, raw := range []string{
+		`{"sessionUpdate":"tool_call","toolCallId":"t1"}`,
+		`{"sessionUpdate":"tool_call","toolCallId":"t1","title":null}`,
+		`{"sessionUpdate":"tool_call","toolCallId":"t1","title":5}`,
+		`{"sessionUpdate":"tool_call","toolCallId":"t1","title":{"text":"x"}}`,
+	} {
+		if got, err := SessionUpdate(json.RawMessage(raw)); err == nil {
+			t.Fatalf("SessionUpdate(%s) = %v, want error", raw, got)
+		}
+		if got, err := ToolCall(json.RawMessage(raw)); err == nil {
+			t.Fatalf("ToolCall(%s) = %v, want error", raw, got)
+		}
+	}
+
+	// An empty title is still a string.
+	update, err := SessionUpdate(json.RawMessage(`{"sessionUpdate":"tool_call","toolCallId":"t1","title":""}`))
+	if err != nil {
+		t.Fatalf("SessionUpdate(empty title): %v", err)
+	}
+	if call := update.Event.GetToolCall(); call.GetToolCallId() != "t1" || call.GetTitle() != "" {
+		t.Fatalf("tool call = %v", call)
+	}
+
+	// Updates and permission-request tool calls keep the title optional.
+	for _, raw := range []string{
+		`{"sessionUpdate":"tool_call_update","toolCallId":"t1"}`,
+		`{"sessionUpdate":"tool_call_update","toolCallId":"t1","title":null}`,
+	} {
+		if _, err := SessionUpdate(json.RawMessage(raw)); err != nil {
+			t.Fatalf("SessionUpdate(%s): %v", raw, err)
+		}
+	}
+	if got, err := ToolCallUpdate(json.RawMessage(`{"toolCallId":"t1"}`)); err != nil || got.Title != nil {
+		t.Fatalf("ToolCallUpdate without title = %v, %v", got, err)
+	}
+	if _, err := ToolCallUpdate(json.RawMessage(`{"toolCallId":"t1","title":5}`)); err == nil {
+		t.Fatal("ToolCallUpdate with a non-string title succeeded, want error")
 	}
 }
 
