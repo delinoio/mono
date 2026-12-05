@@ -70,7 +70,11 @@ echo UNREACHABLE-TAIL
 	if bytes.Contains(got, []byte("UNREACHABLE-TAIL")) {
 		t.Fatal("output beyond the cap was kept")
 	}
-	if st, _ := os.Stat(path); st.Mode().Perm() != 0o600 {
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat the capped log: %v", err)
+	}
+	if st.Mode().Perm() != 0o600 {
 		t.Fatalf("mode = %v, want 0600", st.Mode().Perm())
 	}
 
@@ -83,7 +87,11 @@ echo UNREACHABLE-TAIL
 	// log beyond the cap.
 	v2 := &vm{id: "sbx", dir: dir}
 	runFake(t, r, v2)
-	if st, _ := os.Stat(path); st.Size() != vmruntime.ConsoleLogLimit {
+	st, err = os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat the log after a second launch: %v", err)
+	}
+	if st.Size() != vmruntime.ConsoleLogLimit {
 		t.Fatalf("log size after a second launch = %d, want %d", st.Size(), vmruntime.ConsoleLogLimit)
 	}
 
@@ -109,7 +117,11 @@ func TestStartProcessTrimsOversizedExistingLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	runFake(t, r, &vm{id: "sbx", dir: dir})
-	if st, _ := os.Stat(path); st.Size() != vmruntime.ConsoleLogLimit {
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat the trimmed log: %v", err)
+	}
+	if st.Size() != vmruntime.ConsoleLogLimit {
 		t.Fatalf("log size = %d, want %d", st.Size(), vmruntime.ConsoleLogLimit)
 	}
 }

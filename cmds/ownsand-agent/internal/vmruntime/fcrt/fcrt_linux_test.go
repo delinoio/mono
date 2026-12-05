@@ -573,7 +573,11 @@ func TestGrowDiskErrors(t *testing.T) {
 	if err := growDisk(ctx, img, 4<<20); !errors.Is(err, context.Canceled) {
 		t.Fatalf("growDisk error %v, want context canceled", err)
 	}
-	if st, _ := os.Stat(img); st.Size() != 1<<20 {
+	st, err := os.Stat(img)
+	if err != nil {
+		t.Fatalf("stat the image after a canceled growDisk: %v", err)
+	}
+	if st.Size() != 1<<20 {
 		t.Fatalf("canceled growDisk changed the image size to %d", st.Size())
 	}
 }
