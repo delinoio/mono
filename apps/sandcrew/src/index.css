@@ -74,11 +74,15 @@ h2 {
   color: var(--dui-color-text-muted);
 }
 
+/* The bar wraps at every width, not only in the compact layout: the account
+   controls need more room than the bar has between the compact query and wide
+   desktops when a language has long labels (for example German). */
 .topbar {
   position: sticky;
   top: 0;
   z-index: 10;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 16px;
   padding: 12px var(--app-gap);
@@ -109,7 +113,9 @@ h2 {
 
 .topbar-links {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 16px;
   margin-inline-start: auto;
 }
@@ -449,15 +455,6 @@ h2 {
 
   .sidenav a {
     white-space: nowrap;
-  }
-
-  .topbar {
-    flex-wrap: wrap;
-  }
-
-  .topbar-links {
-    flex-wrap: wrap;
-    justify-content: flex-end;
   }
 
   .org-switcher {
