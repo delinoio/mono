@@ -17,6 +17,8 @@ import { delimiter, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 
+import { waitForGroupGone } from "./dev.mjs";
+
 // These tests start the real launcher, which builds and runs the real server.
 // They use POSIX signals and process groups, so Windows is skipped like the
 // formatter signal tests.
@@ -1391,3 +1393,82 @@ test(
     );
   },
 );
+
+// The group wait is measured with the monotonic clock. These tests drive
+// `waitForGroupGone` with a simulated monotonic clock that only the injected
+// sleep advances, and they step `Date.now` by a wall-clock offset at the first
+// poll. They spawn nothing, so they run on every platform.
+const GroupGraceMs = 5000;
+const GroupPollMs = 50;
+const WallClockSteps = [0, 60_000, -60_000];
+
+function simulatedGroupWait(t, { wallStepMs, goneAfterMs = Infinity }) {
+  let monotonicMs = 1_000;
+  let wallMs = 1_700_000_000_000;
+  const startMs = monotonicMs;
+  const sleeps = [];
+  const kills = [];
+  t.mock.method(Date, "now", () => wallMs);
+  t.mock.method(performance, "now", () => monotonicMs);
+  return {
+    sleeps,
+    kills,
+    elapsedMs: () => monotonicMs - startMs,
+    wait: () =>
+      waitForGroupGone(4242, {
+        kill: (pid, signal) => {
+          kills.push([pid, signal]);
+          if (monotonicMs - startMs >= goneAfterMs) {
+            throw Object.assign(new Error("no such process"), {
+              code: "ESRCH",
+            });
+          }
+        },
+        sleep: async (ms) => {
+          sleeps.push(ms);
+          // The wall clock steps once, at the first poll, and then follows
+          // the monotonic clock.
+          wallMs += (sleeps.length === 1 ? wallStepMs : 0) + ms;
+          monotonicMs += ms;
+        },
+      }),
+  };
+}
+
+for (const wallStepMs of WallClockSteps) {
+  test(`the group wait expires after the grace period of monotonic time with a wall-clock step of ${wallStepMs} ms`, (t) =>
+    simulatedGroupWaitExpires(t, wallStepMs));
+  test(`the group wait returns at the poll that finds the group gone with a wall-clock step of ${wallStepMs} ms`, (t) =>
+    simulatedGroupWaitGone(t, wallStepMs));
+}
+
+async function simulatedGroupWaitExpires(t, wallStepMs) {
+  const sim = simulatedGroupWait(t, { wallStepMs });
+  await sim.wait();
+  assert.equal(sim.elapsedMs(), GroupGraceMs, "the wait ignored the grace");
+  assert.equal(sim.sleeps.length, GroupGraceMs / GroupPollMs);
+  assert.ok(sim.sleeps.every((ms) => ms === GroupPollMs));
+  assert.equal(sim.kills.length, GroupGraceMs / GroupPollMs);
+  assert.ok(sim.kills.every(([pid, signal]) => pid === -4242 && signal === 0));
+}
+
+async function simulatedGroupWaitGone(t, wallStepMs) {
+  const sim = simulatedGroupWait(t, { wallStepMs, goneAfterMs: 350 });
+  await sim.wait();
+  // The probe at 350 ms throws ESRCH, so the wait ends there without sleeping.
+  assert.equal(sim.elapsedMs(), 350);
+  assert.equal(sim.sleeps.length, 7);
+  assert.equal(sim.kills.length, 8);
+}
+
+test("the group wait probes a group that is already gone once", async () => {
+  const kills = [];
+  await waitForGroupGone(4242, {
+    kill: (pid, signal) => {
+      kills.push([pid, signal]);
+      throw Object.assign(new Error("no such process"), { code: "ESRCH" });
+    },
+    sleep: async () => assert.fail("a gone group must not be waited for"),
+  });
+  assert.deepEqual(kills, [[-4242, 0]]);
+});
