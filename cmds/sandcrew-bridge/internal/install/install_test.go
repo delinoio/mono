@@ -467,6 +467,47 @@ func TestMissingNpmWithFailingDownloadDoesNotRunNpm(t *testing.T) {
 	}
 }
 
+func TestArchiveWithoutRequiredFilesIsNotPublished(t *testing.T) {
+	t.Parallel()
+
+	npmFile := archiveFile{name: "node-linux/lib/node_modules/npm/bin/npm-cli.js", body: "// npm\n"}
+	nodeFile := archiveFile{name: "node-linux/bin/node", body: "#!/bin/sh\n"}
+	for _, tc := range []struct {
+		name  string
+		files []archiveFile
+	}{
+		{name: "missing npm", files: []archiveFile{nodeFile}},
+		{name: "missing node", files: []archiveFile{npmFile}},
+		{name: "npm is a directory", files: []archiveFile{nodeFile, {name: "node-linux/lib/node_modules/npm/bin/npm-cli.js/index.js", body: "// x\n"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			archive := tarGz(t, tc.files)
+			srv := newServer(t, archive, 0)
+			runner := &fakeRunner{}
+			installer := newInstaller(t, testPins(t, srv.URL+"/node", digest(archive)), pins.TargetLinuxAMD64, runner)
+			_, err := installer.Install(context.Background(), claude)
+			if kind := installKind(t, err); kind != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_INSTALL_FAILED {
+				t.Fatalf("kind %s, error %v", kind, err)
+			}
+			final := filepath.Join(installer.AgentsDir, "node", testVersion)
+			if got := marker(final); got != "" {
+				t.Fatalf("marker %q published", got)
+			}
+			if _, err := os.Stat(final); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("final directory exists: %v", err)
+			}
+			if leftovers, _ := filepath.Glob(filepath.Join(installer.AgentsDir, "node", ".*")); len(leftovers) != 0 {
+				t.Fatalf("temporary files remain: %v", leftovers)
+			}
+			if len(runner.npmRuns) != 0 {
+				t.Fatalf("npm ran: %v", runner.npmRuns)
+			}
+		})
+	}
+}
+
 func TestInstallsZipRuntime(t *testing.T) {
 	archive := nodeZip(t, "node-win")
 	srv := newServer(t, archive, 0)

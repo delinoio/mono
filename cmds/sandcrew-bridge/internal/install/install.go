@@ -300,6 +300,14 @@ func (i *Installer) installRuntime(ctx context.Context, name pins.RuntimeName, r
 	if err := extract(ctx, archive.Format, download, staging); err != nil {
 		return "", installFailed("extract %s: %w", archive.URL, err)
 	}
+	// A digest-matching archive can still lack the files that the installer
+	// runs later. Fail before the marker, so no complete cache is published.
+	stagedRoot := filepath.Join(staging, filepath.FromSlash(archive.Root))
+	stagedNode := filepath.Join(stagedRoot, filepath.FromSlash(archive.Executable))
+	stagedNpm := filepath.Join(stagedRoot, filepath.FromSlash(archive.NpmCli))
+	if !regularFile(stagedNode) || !regularFile(stagedNpm) {
+		return "", installFailed("archive %s has no regular node executable %s or npm CLI %s", archive.URL, archive.Executable, archive.NpmCli)
+	}
 	if err := writeMarker(staging, archive.SHA256); err != nil {
 		return "", installFailed("mark %s: %w", final, err)
 	}
