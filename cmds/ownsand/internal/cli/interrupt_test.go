@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	ownsand "github.com/delinoio/mono/go/ownsand"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -306,6 +307,155 @@ func TestSandboxCreateRPCCancellation(t *testing.T) {
 			}
 			if tc.interrupt || tc.deadline > 0 {
 				requireRequestCanceled(t, fx)
+			}
+		})
+	}
+}
+
+// waitFixtureIDs are the organization and sandbox IDs of the create and wait
+// fixtures, in the UUID v7 format that the SDK validates.
+const (
+	waitFixtureOrg     = "01900000-0000-7000-a000-000000000010"
+	waitFixtureSandbox = "01900000-0000-7000-a000-000000000020"
+	waitFixtureCreated = "Created sandbox " + waitFixtureSandbox + "; waiting until it is ready...\n"
+)
+
+// TestSandboxCreateWaitCancellation runs `sandbox create` with the default
+// wait against a loopback server whose CreateSandbox reply is CREATING. Each
+// case sends one CreateSandbox request and decides how the wait ends.
+func TestSandboxCreateWaitCancellation(t *testing.T) {
+	t.Parallel()
+	type waitEnd int
+	const (
+		// endInterruptInPoll cancels the command while GetSandbox is in flight.
+		endInterruptInPoll waitEnd = iota + 1
+		// endInterruptInDelay cancels the command after the first GetSandbox
+		// reply, while the SDK waits for the next poll.
+		endInterruptInDelay
+		// endServerCancellation answers GetSandbox with a wire cancellation
+		// while the command context is live.
+		endServerCancellation
+		// endDeadline lets the command deadline pass while GetSandbox is in
+		// flight.
+		endDeadline
+		// endRunning answers GetSandbox with RUNNING.
+		endRunning
+	)
+	for _, tc := range []struct {
+		name       string
+		end        waitEnd
+		deadline   time.Duration
+		wantCode   int
+		wantStderr string
+		// wantCanceled is true when the server must see the cancellation of
+		// the in-flight GetSandbox request.
+		wantCanceled bool
+		wantPolls    int
+	}{
+		{
+			name: "interrupt while GetSandbox is in flight", end: endInterruptInPoll,
+			wantCode: ExitInterrupted, wantStderr: waitFixtureCreated + "error: interrupted\n",
+			wantCanceled: true, wantPolls: 1,
+		},
+		{
+			name: "interrupt during the poll delay", end: endInterruptInDelay,
+			wantCode: ExitInterrupted, wantStderr: waitFixtureCreated + "error: interrupted\n",
+			wantPolls: 1,
+		},
+		{
+			name: "server cancellation with a live context", end: endServerCancellation,
+			wantCode: ExitError, wantStderr: waitFixtureCreated + "error: canceled: fixture server cancellation\n",
+			wantPolls: 1,
+		},
+		{
+			name: "local deadline", end: endDeadline, deadline: 2 * time.Second,
+			wantCode: ExitError, wantStderr: waitFixtureCreated + "error: context deadline exceeded\n",
+			wantCanceled: true, wantPolls: 1,
+		},
+		{name: "success", end: endRunning, wantCode: ExitOK, wantStderr: waitFixtureCreated, wantPolls: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			timeout := 15 * time.Second
+			if tc.deadline > 0 {
+				timeout = tc.deadline
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), timeout)
+			defer cancel()
+			fx := newBoundedFixture(fixtureBound)
+			var (
+				mu      sync.Mutex
+				creates int
+				polls   int
+			)
+			sandbox := func(state ownsandv1.SandboxState) *ownsandv1.Sandbox {
+				return &ownsandv1.Sandbox{
+					SandboxId: waitFixtureSandbox, OrganizationId: waitFixtureOrg, State: state,
+					CreateTime: timestamppb.Now(),
+				}
+			}
+			mux := http.NewServeMux()
+			mux.Handle(ownsandv1connect.SandboxServiceCreateSandboxProcedure, connect.NewUnaryHandler(
+				ownsandv1connect.SandboxServiceCreateSandboxProcedure,
+				func(context.Context, *connect.Request[ownsandv1.CreateSandboxRequest]) (*connect.Response[ownsandv1.CreateSandboxResponse], error) {
+					mu.Lock()
+					creates++
+					mu.Unlock()
+					return connect.NewResponse(&ownsandv1.CreateSandboxResponse{Sandbox: sandbox(ownsandv1.SandboxState_SANDBOX_STATE_CREATING)}), nil
+				},
+			))
+			mux.Handle(ownsandv1connect.SandboxServiceGetSandboxProcedure, connect.NewUnaryHandler(
+				ownsandv1connect.SandboxServiceGetSandboxProcedure,
+				func(requestCtx context.Context, _ *connect.Request[ownsandv1.GetSandboxRequest]) (*connect.Response[ownsandv1.GetSandboxResponse], error) {
+					mu.Lock()
+					polls++
+					n := polls
+					mu.Unlock()
+					if n > 1 {
+						// The poll interval is 2 seconds, so a second poll shows that
+						// the wait went on after the case ended it.
+						return nil, connect.NewError(connect.CodeInternal, errors.New("fixture saw an unexpected second GetSandbox"))
+					}
+					switch tc.end {
+					case endInterruptInPoll:
+						cancel()
+						fx.hold(requestCtx)
+						return nil, heldError(requestCtx)
+					case endInterruptInDelay:
+						// Cancel while the SDK sleeps before the next poll.
+						time.AfterFunc(200*time.Millisecond, cancel)
+						return connect.NewResponse(&ownsandv1.GetSandboxResponse{Sandbox: sandbox(ownsandv1.SandboxState_SANDBOX_STATE_CREATING)}), nil
+					case endServerCancellation:
+						return nil, connect.NewError(connect.CodeCanceled, errors.New("fixture server cancellation"))
+					case endDeadline:
+						fx.hold(requestCtx)
+						return nil, heldError(requestCtx)
+					}
+					return connect.NewResponse(&ownsandv1.GetSandboxResponse{Sandbox: sandbox(ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)}), nil
+				},
+			))
+			srv := fx.serve(t, mux)
+
+			res := fx.runCommand(t, ctx, "--no-color", "--api-url", srv.URL, "--org", waitFixtureOrg,
+				"sandbox", "create", "--image", "linux", "--idle-ttl", "30m", "--max-ttl", "1h",
+				"--vcpu", "1", "--memory", "512", "--disk", "10")
+			if res.code != tc.wantCode || res.stderr != tc.wantStderr {
+				t.Fatalf("exit %d, stderr %q; want exit %d, stderr %q", res.code, res.stderr, tc.wantCode, tc.wantStderr)
+			}
+			if tc.wantCode == ExitOK {
+				if !strings.Contains(res.stdout, waitFixtureSandbox) {
+					t.Fatalf("stdout %q does not carry the sandbox ID", res.stdout)
+				}
+			} else if res.stdout != "" {
+				t.Fatalf("stdout %q, want empty output", res.stdout)
+			}
+			if tc.wantCanceled {
+				requireRequestCanceled(t, fx)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if creates != 1 || polls != tc.wantPolls {
+				t.Fatalf("%d CreateSandbox and %d GetSandbox requests, want 1 and %d", creates, polls, tc.wantPolls)
 			}
 		})
 	}
