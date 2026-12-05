@@ -353,7 +353,8 @@ const urlLifetime = 15 * time.Minute
 // clockedBucket is a fake bucket whose signed URLs expire urlLifetime after
 // they were issued on a fake clock. Every served request advances the clock
 // by step, so a transfer of many parts runs far longer than one lifetime.
-// It records the order of URL requests and transfers.
+// It records the order of URL requests and transfers. A test records other
+// steps of a transfer with record.
 type clockedBucket struct {
 	mu      sync.Mutex
 	now     time.Time
@@ -395,6 +396,13 @@ func newClockedBucket(t *testing.T, step time.Duration) *clockedBucket {
 	return b
 }
 
+// record adds an event to the order of events.
+func (b *clockedBucket) record(event string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.events = append(b.events, event)
+}
+
 func (b *clockedBucket) RequestURLs(_ context.Context, snapshotID string, _ ownsandv1.SignedUrlOperation, parts []int32) ([]*ownsandv1.SignedPartUrl, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -410,10 +418,18 @@ func (b *clockedBucket) RequestURLs(_ context.Context, snapshotID string, _ owns
 // TestTransferRequestsEachPartURLRightBeforeUse checks that a transfer whose
 // parts take three minutes each (far longer than the 15-minute URL lifetime
 // over all parts) succeeds, because each part asks for its own URL right
-// before it uses it, after it prepared the bytes and the hash.
+// before it uses it. An export hashes a part first: the test records a HASH
+// event when the hash of a part is ready, so the order HASH n, URL n, PUT n
+// fails when the URL request moves before the hash.
 func TestTransferRequestsEachPartURLRightBeforeUse(t *testing.T) {
 	b := newClockedBucket(t, 3*time.Minute)
-	tr := &Transfer{HTTP: b.srv.Client(), URLs: b, Logger: quietLogger(), TempDir: t.TempDir()}
+	tr := &Transfer{
+		HTTP:      b.srv.Client(),
+		URLs:      b,
+		Logger:    quietLogger(),
+		TempDir:   t.TempDir(),
+		afterHash: func(part int32) { b.record("HASH " + strconv.Itoa(int(part))) },
+	}
 	src := t.TempDir()
 	content := strings.Repeat("snapshot-", 5000)
 	os.WriteFile(filepath.Join(src, "disk"), []byte(content), 0o600)
@@ -447,11 +463,11 @@ func TestTransferRequestsEachPartURLRightBeforeUse(t *testing.T) {
 			t.Fatalf("a URL request named %d parts, want 1", n)
 		}
 	}
-	// Each URL request is followed by exactly the transfer of its part
-	// before the next URL request.
+	// Each part is hashed, then its URL is requested, then it is
+	// transferred, all before the next part starts.
 	var want []string
 	for p := 1; p <= len(parts); p++ {
-		want = append(want, "URL "+strconv.Itoa(p), "PUT /snap/"+strconv.Itoa(p))
+		want = append(want, "HASH "+strconv.Itoa(p), "URL "+strconv.Itoa(p), "PUT /snap/"+strconv.Itoa(p))
 	}
 	if !slices.Equal(exportEvents, want) {
 		t.Fatalf("export events = %v, want %v", exportEvents, want)

@@ -112,6 +112,9 @@ type Transfer struct {
 	// archiveWriter wraps the temporary archive for the part downloads in
 	// tests, so that they can fail its writes. It is nil in production.
 	archiveWriter func(*os.File) io.Writer
+	// afterHash runs in tests after Export hashed part p and before it asks
+	// for the upload URL of that part. It is nil in production.
+	afterHash func(part int32)
 }
 
 // partURL asks the control plane for the signed URL of one part. Callers
@@ -173,6 +176,9 @@ func (t *Transfer) Export(ctx context.Context, snapshotID, contentDir string, pa
 		hash := sha256.New()
 		if _, err := fsutil.CopyContext(ctx, hash, io.NewSectionReader(tmp, off, n)); err != nil {
 			return nil, 0, fmt.Errorf("snapxfer: hash part %d: %w", p, err)
+		}
+		if t.afterHash != nil {
+			t.afterHash(p)
 		}
 		url, err := t.partURL(ctx, snapshotID, ownsandv1.SignedUrlOperation_SIGNED_URL_OPERATION_UPLOAD, p)
 		if err != nil {
