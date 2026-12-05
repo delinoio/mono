@@ -28,6 +28,10 @@ import {
 } from "@delino/sandrun-protos/v1/work_pb";
 import { useState } from "react";
 import { invalidateServices, PAGE_SIZE } from "../api.ts";
+import {
+  canceledDevSession,
+  endCachedDevSession,
+} from "../dev-session-cache.ts";
 import { SetupEmpty } from "../components/setup.tsx";
 import {
   RunnerProfileFilter,
@@ -167,8 +171,17 @@ export function RequestsPage() {
   );
   const list = useInfiniteQuery(listOptions);
   const cancel = useMutation(WorkService.method.cancelRequest, {
-    onSuccess: () =>
-      invalidateServices(queryClient, WorkService, DevSessionService),
+    onSuccess: async (response) => {
+      // Hide the canceled dev session in the cached Dev Sessions lists before
+      // they refetch, so a pending or failed read cannot show it as active.
+      await endCachedDevSession(
+        queryClient,
+        transport,
+        organizationId,
+        canceledDevSession(response.request),
+      );
+      await invalidateServices(queryClient, WorkService, DevSessionService);
+    },
   });
   const admin = can(role, Permission.CancelRequests);
   const now = useQueueWaitClock();

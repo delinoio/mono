@@ -530,9 +530,24 @@ func (e *Engine) MarkBusy(ctx context.Context, orgID, runnerID, requestID string
 // RunnerChanged. A runner that does not wait for work fails with
 // failed_precondition.
 func (e *Engine) MarkBusyTx(ctx context.Context, tx pgx.Tx, orgID, runnerID, requestID string) error {
+	_, err := e.MarkBusyStartedTx(ctx, tx, orgID, runnerID, requestID, time.Time{})
+	return err
+}
+
+// MarkBusyStartedTx is MarkBusyTx for a source that reports when the work
+// started. A zero startedAt starts the request without a deadline check.
+// Otherwise a request that is still QUEUED and whose queue deadline is at or
+// before startedAt ends with EXPIRED and MAX_QUEUE_WAIT instead of RUNNING:
+// the work started after its maximum queue wait, so the result must not
+// depend on whether this call or the expiry sweep locks the request first.
+// The runner still changes to BUSY with its request, because the source
+// runs the work on it; the runner's normal cleanup follows the work. It
+// reports whether the request expired. The caller wakes the dispatcher after
+// the commit when it did (Service.WorkChanged), and calls RunnerChanged.
+func (e *Engine) MarkBusyStartedTx(ctx context.Context, tx pgx.Tx, orgID, runnerID, requestID string, startedAt time.Time) (bool, error) {
 	r, err := e.GetRunner(ctx, tx, orgID, runnerID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if requestID == "" {
 		requestID = r.RequestID
@@ -542,12 +557,24 @@ func (e *Engine) MarkBusyTx(ctx context.Context, tx pgx.Tx, orgID, runnerID, req
 		if err == nil {
 			err = api.ErrPrecondition("the runner does not wait for work")
 		}
-		return err
+		return false, err
 	}
-	if requestID != "" {
-		return e.startRequestTx(ctx, tx, requestID, r.ID, []sandrunv1.RequestState{reqQueued, reqStarting}, reqRunning)
+	if requestID == "" {
+		return false, nil
 	}
-	return nil
+	if !startedAt.IsZero() {
+		// The runner lock is held; the request lock follows it, as in every
+		// other path that locks both.
+		req, err := e.LockRequest(ctx, tx, requestID)
+		if err != nil {
+			return false, err
+		}
+		if req.State == reqQueued && !startedAt.Before(req.QueueDeadline) {
+			ended, _, err := e.endRequestTx(ctx, tx, req.ID, RequestEnd{State: reqExpired, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_MAX_QUEUE_WAIT, RunnerID: r.ID})
+			return ended != nil, err
+		}
+	}
+	return false, e.startRequestTx(ctx, tx, requestID, r.ID, []sandrunv1.RequestState{reqQueued, reqStarting}, reqRunning)
 }
 
 // RunnerChanged wakes the driver of a runner on this instance after a

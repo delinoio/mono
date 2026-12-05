@@ -2,7 +2,7 @@
 import type { Transport } from "@connectrpc/connect";
 import { TransportProvider } from "@connectrpc/connect-query";
 import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { Button } from "delino-ui/button";
+import { Button, ButtonVariant } from "delino-ui/button";
 import { ToastRegion } from "delino-ui/toast";
 import {
   type ReactNode,
@@ -23,10 +23,10 @@ import { OrgShell, SignedOutTopBar, TopBar } from "./components/shell.tsx";
 import { PageHeader, SignInAction } from "./components/ui.tsx";
 import { AuthMode, type ConsoleConfig } from "./config.ts";
 import {
-  type GitHubCallback,
-  parseGitHubCallback,
-  stripCallbackFromAddress,
-} from "./github-callback.ts";
+  type EntryInput,
+  type InitialEntry,
+  takeEntryInputFromAddress,
+} from "./entry.ts";
 import { type MessageKey, useI18n } from "./i18n.ts";
 import { takeSecretFromAddress } from "./invitation.ts";
 import { ApiKeysPage } from "./pages/api-keys.tsx";
@@ -57,18 +57,22 @@ export function App({
   config,
   mockTransport,
   mockQueryClient,
+  initialEntry,
 }: {
   config: ConsoleConfig;
   /** The mock API transport; only a mock build passes it. */
   mockTransport?: Transport;
   /** The mock build's query client; only a mock build passes it. */
   mockQueryClient?: QueryClient;
+  /** The entry address that bootstrap already read and cleaned. */
+  initialEntry?: InitialEntry;
 }) {
   const body = (
     <Console
       config={config}
       transport={mockTransport}
       queryClient={mockQueryClient}
+      initialEntry={initialEntry}
     />
   );
   if (config.authMode === AuthMode.Mock) {
@@ -90,10 +94,12 @@ export function Console({
   config,
   transport,
   queryClient,
+  initialEntry,
 }: {
   config: ConsoleConfig;
   transport?: Transport;
   queryClient?: QueryClient;
+  initialEntry?: InitialEntry;
 }) {
   const client = useMemo(
     () => queryClient ?? createQueryClient(),
@@ -103,7 +109,7 @@ export function Console({
     <ApiProviders config={config} transport={transport} queryClient={client}>
       <RouterProvider>
         <Toasts />
-        <Routes config={config} />
+        <Routes config={config} initialEntry={initialEntry} />
       </RouterProvider>
     </ApiProviders>
   );
@@ -142,7 +148,13 @@ function ApiProviders({
   );
 }
 
-function Routes({ config }: { config: ConsoleConfig }) {
+function Routes({
+  config,
+  initialEntry,
+}: {
+  config: ConsoleConfig;
+  initialEntry: InitialEntry | undefined;
+}) {
   const auth = useAuth();
   const { t } = useI18n();
   const { route, visitId } = useRouter();
@@ -162,6 +174,7 @@ function Routes({ config }: { config: ConsoleConfig }) {
         key={route.id === RouteId.GitHubSetup ? visitId : route.id}
         id={route.id}
         configured={configured}
+        initialEntry={visitId === 0 ? initialEntry : undefined}
       />
     );
   }
@@ -199,30 +212,38 @@ function Routes({ config }: { config: ConsoleConfig }) {
 function EntryRoute({
   id,
   configured,
+  initialEntry,
 }: {
   id: RouteId.Invitation | RouteId.GitHubSetup;
   configured: boolean;
+  /** Set only for the first visit of the page load. */
+  initialEntry: InitialEntry | undefined;
 }) {
   const { isLoading, isAuthenticated } = useAuth();
   const signedOut = !isLoading && !isAuthenticated;
-  const [input, setInput] = useState<{
-    invitationSecret?: string;
-    githubCallback?: GitHubCallback;
-  }>();
+  // Bootstrap can already have captured the first address before it waited
+  // for the language catalog. Use that capture only until an entry route
+  // has mounted once; a later mount reads the address again, which no
+  // longer carries the values.
+  const [input, setInput] = useState<EntryInput | undefined>(() =>
+    initialEntry !== undefined &&
+    !initialEntry.claimed &&
+    initialEntry.id === id
+      ? initialEntry.input
+      : undefined,
+  );
 
   useLayoutEffect(() => {
-    const { location, history } = window;
+    if (initialEntry !== undefined) initialEntry.claimed = true;
     // Strict Mode runs this effect again after the address is clean. Keep
     // the values from the first capture for the rest of this visit.
-    if (id === RouteId.Invitation) {
-      const invitationSecret = takeSecretFromAddress(location, history);
-      setInput((current) => current ?? { invitationSecret });
-    } else {
-      const githubCallback = parseGitHubCallback(location.search);
-      stripCallbackFromAddress(location, history);
-      setInput((current) => current ?? { githubCallback });
-    }
-  }, [id]);
+    const captured = takeEntryInputFromAddress(
+      id,
+      window.location,
+      window.history,
+    );
+    setInput((current) => current ?? captured);
+  }, [id, initialEntry]);
 
   useLayoutEffect(() => {
     if (!signedOut) return;
@@ -292,7 +313,7 @@ function SignIn({
   configured: boolean;
   notice?: MessageKey;
 }) {
-  const { storageUnavailable } = useAuth();
+  const { storageUnavailable, signOut, signOutFailed } = useAuth();
   const { t } = useI18n();
   return (
     <>
@@ -300,6 +321,22 @@ function SignIn({
       <main className="sign-in">
         <h1>SandRun</h1>
         <p className="muted">{t("signIn.tagline")}</p>
+        {/* The SDK clears the local session before it contacts the provider,
+            so a failed shared sign-out lands here, where the user has no
+            sign-out control. Keep the failure and its retry visible. */}
+        {signOutFailed ? (
+          <div className="notice notice-error" role="alert">
+            <p>{t("auth.sharedSignOutFailed")}</p>
+            <Button
+              type="button"
+              variant={ButtonVariant.Secondary}
+              pendingAnnouncement={t("common.loading")}
+              onClick={() => signOut()}
+            >
+              {t("auth.retrySignOut")}
+            </Button>
+          </div>
+        ) : null}
         {notice !== undefined && configured && !storageUnavailable ? (
           <p>{t(notice)}</p>
         ) : null}

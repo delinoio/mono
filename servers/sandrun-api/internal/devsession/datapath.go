@@ -438,11 +438,30 @@ func fileTransferError(err error) error {
 // temporary file of a write after 15 minutes without a chunk). After a
 // deployment handover, the new instance opens a new FileWrite with the same
 // write_id and the same derived binding salt, so the write continues.
+//
+// OwnSand keeps the result of a finished write for finishRetention, so a
+// final chunk whose response the caller lost can be repeated. writes
+// remembers each write that this instance finished for the same time. That
+// memory lets such a repeat reach OwnSand while the sandbox has the maximum
+// number of open writes. It never counts as an open write.
 type writes struct {
 	mu              sync.Mutex
 	entries         map[string]*writeEntry
 	openBySandbox   map[string]int
 	limitPerSandbox int // Zero selects maxOpenWritesPerSandbox.
+	finished        map[string]finishedWrite
+	finishedOrder   []finishedOrder // Oldest first; the retention is the same for every record.
+}
+
+// finishedWrite records one write that this instance finished.
+type finishedWrite struct {
+	path string
+	at   time.Time
+}
+
+type finishedOrder struct {
+	key string
+	at  time.Time
 }
 
 type writeEntry struct {
@@ -453,22 +472,38 @@ type writeEntry struct {
 	revision  string
 	deadline  time.Time
 	timer     *time.Timer
+	// replay marks an entry that bypassed the open write limit because
+	// this instance finished the write. It is not counted as an open write,
+	// has no timer, and release always drops it.
+	replay bool
 }
 
 const (
 	writeIdle               = 20 * time.Minute
 	maxOpenWritesPerSandbox = 64
+	// finishRetention is how long OwnSand replays the result of a finished
+	// write (see the OwnSand API contract).
+	finishRetention = 15 * time.Minute
+	// maxFinishedWrites bounds the memory of finished writes of the instance.
+	// The oldest records go first. A record lost this way only stops a
+	// repeated final chunk from bypassing the open write limit.
+	maxFinishedWrites = 4096
 )
 
 func newWrites() *writes {
 	return &writes{
 		entries:       make(map[string]*writeEntry),
 		openBySandbox: make(map[string]int),
+		finished:      make(map[string]finishedWrite),
 	}
 }
 
 // acquire returns the current entry with exclusive ownership until release.
-func (w *writes) acquire(ctx context.Context, sandboxID, key, path string) (*writeEntry, error) {
+// final marks a final chunk. When the sandbox has the maximum number of open
+// writes, a final chunk of a write that this instance finished less than
+// finishRetention ago still gets a temporary entry, so OwnSand can replay the
+// retained result. Any other chunk of a new write is rejected.
+func (w *writes) acquire(ctx context.Context, sandboxID, key, path string, final bool) (*writeEntry, error) {
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -481,8 +516,20 @@ func (w *writes) acquire(ctx context.Context, sandboxID, key, path string) (*wri
 				limit = maxOpenWritesPerSandbox
 			}
 			if w.openBySandbox[sandboxID] >= limit {
+				done, retained := w.finishedLocked(key)
+				if !final || !retained {
+					w.mu.Unlock()
+					return nil, connect.NewError(connect.CodeResourceExhausted, errors.New("too many open file writes for this sandbox"))
+				}
+				if done.path != path {
+					w.mu.Unlock()
+					return nil, api.ErrInvalidf("invalid path: every chunk of a write_id must name the same path")
+				}
+				e = &writeEntry{sandboxID: sandboxID, busy: make(chan struct{}, 1), path: path, replay: true}
+				e.busy <- struct{}{}
+				w.entries[key] = e
 				w.mu.Unlock()
-				return nil, connect.NewError(connect.CodeResourceExhausted, errors.New("too many open file writes for this sandbox"))
+				return e, nil
 			}
 			e = &writeEntry{
 				sandboxID: sandboxID,
@@ -549,7 +596,9 @@ func (w *writes) expire(key string, e *writeEntry) {
 func (w *writes) drop(key string, e *writeEntry) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	e.timer.Stop()
+	if e.timer != nil {
+		e.timer.Stop()
+	}
 	if w.entries[key] == e {
 		w.removeLocked(key, e)
 	}
@@ -558,15 +607,64 @@ func (w *writes) drop(key string, e *writeEntry) {
 // removeLocked removes the matching entry with mu held.
 func (w *writes) removeLocked(key string, e *writeEntry) {
 	delete(w.entries, key)
+	if e.replay {
+		return
+	}
 	w.openBySandbox[e.sandboxID]--
 	if w.openBySandbox[e.sandboxID] == 0 {
 		delete(w.openBySandbox, e.sandboxID)
 	}
 }
 
+// finishedLocked returns the record of a write that this instance finished
+// less than finishRetention ago, with mu held. It also drops expired records.
+func (w *writes) finishedLocked(key string) (finishedWrite, bool) {
+	now := time.Now()
+	for len(w.finishedOrder) > 0 {
+		oldest := w.finishedOrder[0]
+		if len(w.finishedOrder) <= maxFinishedWrites && now.Sub(oldest.at) < finishRetention {
+			break
+		}
+		// A forgotten or replaced record has another time; keep that one.
+		if rec, ok := w.finished[oldest.key]; ok && rec.at.Equal(oldest.at) {
+			delete(w.finished, oldest.key)
+		}
+		w.finishedOrder[0] = finishedOrder{}
+		w.finishedOrder = w.finishedOrder[1:]
+	}
+	rec, ok := w.finished[key]
+	return rec, ok && now.Sub(rec.at) < finishRetention
+}
+
+// recordFinished remembers that this instance finished the write. A repeated
+// finish keeps the first record, because OwnSand measures the retention from
+// the first successful finish.
+func (w *writes) recordFinished(key, path string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if _, ok := w.finishedLocked(key); ok {
+		return
+	}
+	now := time.Now()
+	w.finished[key] = finishedWrite{path: path, at: now}
+	w.finishedOrder = append(w.finishedOrder, finishedOrder{key: key, at: now})
+}
+
+// forgetFinished drops the record of a write that OwnSand no longer retains.
+func (w *writes) forgetFinished(key string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	delete(w.finished, key)
+}
+
 func (w *writes) release(key string, e *writeEntry, finished bool, err error) {
 	defer func() { <-e.busy }()
-	if e.fw == nil || finished || connect.CodeOf(err) == connect.CodeNotFound {
+	if finished {
+		w.recordFinished(key, e.path)
+	} else if connect.CodeOf(err) == connect.CodeNotFound {
+		w.forgetFinished(key)
+	}
+	if e.replay || e.fw == nil || finished || connect.CodeOf(err) == connect.CodeNotFound {
 		w.drop(key, e)
 	} else if err == nil {
 		e.deadline = time.Now().Add(writeIdle)
@@ -608,7 +706,7 @@ func (h *Handler) WriteDevSessionFile(ctx context.Context, req *connect.Request[
 	}
 	sandboxID := sess.runner.SandboxID
 	key := sandboxID + "/" + writeID
-	entry, err := h.writes.acquire(ctx, sandboxID, key, path)
+	entry, err := h.writes.acquire(ctx, sandboxID, key, path, m.GetFinal())
 	if err != nil {
 		return nil, err
 	}
