@@ -52,7 +52,7 @@ More: [PlanetScale Insights docs](https://planetscale.com/docs/postgres/monitori
 
 ## Optimization Checklist
 
-- Review indexes with 0 scans as removal candidates only after a representative statistics window (check `stats_reset` and the server start time). Never treat primary, unique or other constraint-backed indexes as unused because of their scan count; see [optimization-checklist.md](optimization-checklist.md) and [index-optimization.md](index-optimization.md)
+- Review indexes with 0 scans as removal candidates only after a representative statistics window for the index itself (`stats_reset` is the database-wide reset and does not show an individual index reset or creation time; check `last_idx_scan` on PostgreSQL 16 and later, and observe again after any known reset). Never treat primary, unique or other constraint-backed indexes as unused because of their scan count; see [optimization-checklist.md](optimization-checklist.md) and [index-optimization.md](index-optimization.md)
 - Remove duplicate indexes
 - Archive audit/log tables >10 GB
 - Review tables >100 GB for partitioning

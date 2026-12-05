@@ -53,11 +53,13 @@ These features require session state and are unavailable in transaction pooling:
 
 ## Session State Is Not Yours — Do Not `SET` on Port 6432
 
-PgBouncer reuses server connections across clients. A session-level `SET` survives your transaction and **leaks into the next client's session** on that connection.
+PgBouncer reuses server connections across clients. PgBouncer tracks a set of server parameters per client and restores them whenever that client becomes active. By default these include `application_name`, `client_encoding`, `DateStyle`, `IntervalStyle` and `TimeZone`. The `track_extra_parameters` setting adds deployment-specific parameters. PgBouncer can track only parameters that Postgres reports to the client, so the tracking of some parameters depends on the PostgreSQL and PgBouncer versions: the current PgBouncer default list also includes `default_transaction_read_only` (reported by Postgres 14 and later) and `search_path` (reported by Postgres 18 and later, or by an extension that reports it), but older PgBouncer releases may not list them. [PgBouncer `track_extra_parameters`](https://www.pgbouncer.org/config.html#track_extra_parameters)
 
-The classic poisoning case: maintenance sets `default_transaction_read_only = on` on `6432`. The pooler returns that backend to the pool. The next unrelated application connection inherits a **read-only** database, and writes start failing with no config change to explain it.
+A session-level `SET` of any other parameter, such as `statement_timeout`, **survives your transaction and leaks into the next client's session** on that connection. The same leak happens for a parameter that PgBouncer lists as tracked but that your server version does not report. Do not rely on tracking for session state that your application depends on, unless you have confirmed the PgBouncer version, the Postgres version and the `track_extra_parameters` value of your deployment. `SET LOCAL` does not outlive the transaction.
 
-**Rule:** Never run session-level `SET`, `SET SESSION`, or `SET default_transaction_read_only` on port `6432`. For anything that changes session state — read-only mode, `search_path`, `statement_timeout` — connect on `5432` directly. If a pooled query genuinely needs a setting, scope it with `SET LOCAL` inside the transaction so it dies with the transaction.
+The classic poisoning case: maintenance sets `default_transaction_read_only = on` on `6432`. If the parameter is not tracked in your deployment, the pooler returns that backend to the pool. The next unrelated application connection inherits a **read-only** database, and writes start failing with no config change to explain it.
+
+**Rule:** Never run session-level `SET`, `SET SESSION`, or `SET default_transaction_read_only` on port `6432`. For anything that changes session state that PgBouncer does not track — read-only mode, `search_path`, `statement_timeout` — connect on `5432` directly. If a pooled query genuinely needs a setting, scope it with `SET LOCAL` inside the transaction so it dies with the transaction. Tracked parameters such as `application_name`, `client_encoding` and `TimeZone` are the exception that PgBouncer restores per client, but prefer `SET LOCAL` for them too when you have not confirmed the tracking behavior of your deployment.
 
 ## Recommended Patterns
 
@@ -68,7 +70,7 @@ The classic poisoning case: maintenance sets `default_transaction_read_only = on
 
 - Avoid setting pool size with only `CPU_cores * N` while ignoring query-memory amplification.
 - Avoid running session-dependent workflows through transaction pooling.
-- Never run session-level `SET` (especially `default_transaction_read_only`) on `6432` — the setting leaks to the next pooled client. Use port `5432` for maintenance, or `SET LOCAL` scoped to one transaction.
+- Never run session-level `SET` (especially `default_transaction_read_only`, `search_path` or `statement_timeout`, which PgBouncer may not track) on `6432` — the setting can leak to the next pooled client. Use port `5432` for maintenance, or `SET LOCAL` scoped to one transaction. Parameters that PgBouncer tracks (for example `application_name`, `client_encoding`, `TimeZone`) are restored per client.
 
 ## Connecting
 

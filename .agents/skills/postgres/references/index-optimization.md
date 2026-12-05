@@ -16,8 +16,21 @@ FROM pg_catalog.pg_stat_database
 WHERE datname = current_database();
 ```
 
-Interpret a zero scan count only after observing a representative workload since
-the reset.
+This timestamp covers only the database-wide reset. It does not show how long
+one index has been observed. `pg_stat_reset_single_table_counters(oid)` can
+reset the counters of a single table or index without changing this timestamp,
+and an index created after the last reset has been observed only since its
+creation. `pg_stat_user_indexes` has no per-index reset timestamp. On
+PostgreSQL 16 and later, `last_idx_scan` shows the time of the last scan of an
+index. A non-null value proves that the index was used. A null value does not
+show when observation of the index began.
+
+Interpret `idx_scan = 0` only after observing a representative workload for
+the index itself. If a reset of the index, its table or the whole database is
+known or possible, or the index is newer than the last reset, do not treat the
+zero as evidence of non-use. Wait for a fresh representative observation period
+after the reset or index creation, and then check `idx_scan` and
+`last_idx_scan` again.
 
 Query to find indexes with zero scans:
 

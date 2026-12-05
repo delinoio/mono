@@ -77,7 +77,15 @@ WHERE EXISTS (SELECT 1 FROM customer_order o WHERE o.user_id = u.id AND o.total 
 -- Bad: OFFSET 10000 scans 10020 rows
 SELECT id, title FROM article ORDER BY created_at DESC LIMIT 20 OFFSET 10000;
 -- Good: cursor-based (requires index on (created_at DESC, id DESC))
-SELECT id, title FROM article
+-- First page: no boundary yet. The projection includes both sort keys.
+SELECT id, title, created_at FROM article
+ORDER BY created_at DESC, id DESC LIMIT 20;
+-- Next pages: pass the created_at and id of the LAST row of the previous page.
+SELECT id, title, created_at FROM article
 WHERE (created_at, id) < ('2025-06-15T12:00:00Z', 987654)
 ORDER BY created_at DESC, id DESC LIMIT 20;
 ```
+
+The last row of each page supplies both boundary values for the next request, so the projection must include `created_at` and `id` (and `title` for display). `id` is the tie-breaker for rows that share a `created_at` value. Example with page size 2 and rows `(created_at, id)` of `(12:00, 5)`, `(12:00, 4)`, `(12:00, 3)`, `(11:59, 9)`: page 1 returns ids 5 and 4, and its last row is `(12:00, 4)`. Page 2 uses `(created_at, id) < ('12:00', 4)`. It returns `(12:00, 3)` and `(11:59, 9)`, so the tied row with id 3 is neither skipped nor repeated.
+
+The row comparison `(created_at, id) < (...)` matches `ORDER BY created_at DESC, id DESC` only when both sort keys have the same direction and `created_at` and `id` are `NOT NULL`.

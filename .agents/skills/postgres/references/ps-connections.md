@@ -37,5 +37,5 @@ Use port **5432** for DDL, admin tasks, and migrations.
 **Best practices:**
 - Use the PlanetScale Postgres metrics page to monitor direct and PgBouncer connections
 - Route OLTP traffic to port 6432 and reserve 5432 for admin/migrations.
-- Run maintenance that changes session state (e.g. `SET default_transaction_read_only`) on port 5432 only. On 6432 (PgBouncer transaction pooling) session `SET`s leak into other clients' connections.
+- Run maintenance that changes session state (e.g. `SET default_transaction_read_only`) on port 5432 only. On 6432 (PgBouncer transaction pooling) a session `SET` of a parameter that PgBouncer does not track (for example `statement_timeout`, or `default_transaction_read_only` and `search_path` where your versions do not track them) leaks into other clients' connections. PgBouncer restores tracked parameters such as `application_name`, `client_encoding` and `TimeZone` per client, and `track_extra_parameters` adds deployment-specific ones; see [ps-connection-pooling.md](ps-connection-pooling.md#session-state-is-not-yours--do-not-set-on-port-6432). Use `SET LOCAL` for per-transaction settings.
 - Avoid raising `max_connections` reactively instead of pooling.
