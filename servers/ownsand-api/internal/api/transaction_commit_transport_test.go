@@ -155,6 +155,10 @@ func TestTransactionCommitProxyTransport(t *testing.T) {
 		wantErr  bool
 		wrongCA  bool
 		badHost  bool
+		// allow keeps the TLS settings in a fallback, as pgx does for
+		// sslmode=allow, behind a plaintext primary candidate.
+		allow    bool
+		otherEnd bool
 	}{
 		{name: "plaintext"},
 		{name: "standard TLS", reply: 'S'},
@@ -164,6 +168,10 @@ func TestTransactionCommitProxyTransport(t *testing.T) {
 		{name: "unexpected negotiation reply", reply: 'X', fallback: true, wantErr: true},
 		{name: "wrong CA", reply: 'S', fallback: true, wantErr: true, wrongCA: true},
 		{name: "wrong hostname", direct: true, wantErr: true, badHost: true},
+		{name: "plaintext first with same-endpoint TLS fallback", reply: 'S', allow: true},
+		{name: "plaintext first with same-endpoint TLS fallback refused", reply: 'N', allow: true},
+		{name: "plaintext first with TLS fallback on another endpoint", allow: true, otherEnd: true},
+		{name: "plaintext first with same-endpoint TLS fallback and wrong CA", reply: 'S', allow: true, wantErr: true, wrongCA: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			listener, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
@@ -191,7 +199,18 @@ func TestTransactionCommitProxyTransport(t *testing.T) {
 			} else {
 				upstream.Fallbacks = []*pgconn.FallbackConfig{{Host: "another.fixture.test", Port: port}}
 			}
-			if tc.wrongCA {
+			if tc.allow {
+				fallback := &pgconn.FallbackConfig{Host: upstream.Host, Port: port, TLSConfig: &tls.Config{RootCAs: roots, ServerName: "fixture.test"}}
+				if tc.otherEnd {
+					fallback.Host = "another.fixture.test"
+				}
+				if tc.wrongCA {
+					fallback.TLSConfig.RootCAs = x509.NewCertPool()
+				}
+				upstream.TLSConfig = nil
+				upstream.Fallbacks = []*pgconn.FallbackConfig{fallback}
+			}
+			if tc.wrongCA && upstream.TLSConfig != nil {
 				upstream.TLSConfig.RootCAs = x509.NewCertPool()
 			}
 			if tc.badHost {
