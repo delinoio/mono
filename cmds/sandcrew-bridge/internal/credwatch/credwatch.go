@@ -15,6 +15,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -39,6 +40,10 @@ type Watcher struct {
 	path     string
 	interval time.Duration
 	debounce time.Duration
+	// mu guards last and revision and orders every read with the update that
+	// follows it, so Check can run while Run is active without a stale read
+	// replacing a newer recorded state. The Change handler runs outside mu.
+	mu       sync.Mutex
 	last     state
 	revision uint64
 	// started is a test hook. It is called once, after the first check
@@ -75,7 +80,15 @@ func newWatcher(path string, interval time.Duration, open func(string) (*os.File
 // last check, with the new revision. A changed modification time with the
 // same content is not a change. A deleted file is not a change either; its
 // next content is compared with the last content.
+//
+// Check is safe to call while Run is active. A caller that must publish the
+// result in order with the Change handler stops Run first (cancels its
+// context and waits for it to return), then calls Check. Run discards a
+// change that it finds after its context ended without recording it, so
+// the next Check reports that change.
 func (w *Watcher) Check() (changed bool, revision uint64, err error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	current, err := w.read()
 	if err != nil {
 		return false, w.revision, err
@@ -172,33 +185,44 @@ func (w *Watcher) run(ctx context.Context, handlers Handlers, ticks <-chan time.
 	}
 
 	failing := false
-	check := func(settled bool) {
+	// evaluate reads and records under mu and returns the handler call to
+	// make after mu is released, or nil.
+	evaluate := func(settled bool) func() {
+		w.mu.Lock()
+		defer w.mu.Unlock()
 		current, err := read()
 		// A notification can arrive while the file is being read. Discard
 		// the candidate before it can change the recorded digest or revision.
 		if notificationPending() {
 			restartSettling()
-			return
+			return nil
 		}
 		if ctx.Err() != nil {
-			return
+			return nil
 		}
 		if err != nil {
 			if !failing {
 				failing = true
-				handlers.Error(err)
+				return func() { handlers.Error(err) }
 			}
-			return
+			return nil
 		}
 		failing = false
 		// A scan can see a write before its notification arrives. Confirm
 		// the change after the quiet period when notifications are active.
 		if !settled && events != nil && w.hasChange(current) {
 			restartSettling()
-			return
+			return nil
 		}
 		if w.record(current) {
-			handlers.Change(w.revision)
+			revision := w.revision
+			return func() { handlers.Change(revision) }
+		}
+		return nil
+	}
+	check := func(settled bool) {
+		if call := evaluate(settled); call != nil {
+			call()
 		}
 	}
 	check(false)

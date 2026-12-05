@@ -71,6 +71,9 @@ const (
 	startTimeout = 5 * time.Minute
 	callTimeout  = time.Minute
 	stopTimeout  = 15 * time.Second
+	// credentialFlushTimeout bounds the stop of the credential watcher and
+	// its final check before agent_exited.
+	credentialFlushTimeout = 2 * time.Second
 )
 
 // Launch describes the agent process to start.
@@ -243,6 +246,13 @@ type Bridge struct {
 	// stopOnce makes the Stop call to the adapter happen exactly once across
 	// the fatal path, the start path and the shutdown path.
 	stopOnce sync.Once
+
+	// credMu guards the credential watch that watchCredential started, so
+	// the exit path can stop it and run a final check.
+	credMu      sync.Mutex
+	credWatch   *credwatch.Watcher
+	credStop    context.CancelFunc
+	credStopped chan struct{}
 
 	ctx      context.Context
 	turnDone chan turnResult
@@ -561,6 +571,9 @@ func (b *Bridge) agentExited() ExitCode {
 		b.finishTurn(result, false)
 	default:
 	}
+	// A credential refresh that finished before the exit can still wait in the
+	// watcher's quiet period. Report it before the log is sealed.
+	b.flushCredential()
 	exit := b.currentAgent().Exit()
 	event := agentExitedEvent(exit)
 	b.logger.Info("agent exited", "exit_code", exit.Code, "signal", exit.Signal)
@@ -1212,21 +1225,82 @@ func (b *Bridge) watchCredential(ctx context.Context, watcher *credwatch.Watcher
 		watchFailed(err)
 		return
 	}
-	go watcher.Run(ctx, credwatch.Handlers{
-		Change: func(revision uint64) {
-			b.logger.Info("credential file changed", "revision", revision)
-			if err := b.log.WriteStdoutOnly(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_CredentialUpdate{CredentialUpdate: &sandcrewv1.CredentialUpdate{
-				Kind:     sandcrewv1.VendorCredentialKind_VENDOR_CREDENTIAL_KIND_CODEX_AUTH_JSON,
-				Revision: revision,
-			}}}); err != nil {
-				b.logger.Warn("credential update write failed", "error", err)
-			}
-		},
-		Error: watchFailed,
-		PollingOnly: func(err error) {
-			b.logger.Warn("credential file notifications are not available; polling only", "error", err, "check_interval", b.cfg.CredentialInterval.String())
-		},
-	})
+	watchCtx, stop := context.WithCancel(ctx)
+	stopped := make(chan struct{})
+	b.credMu.Lock()
+	b.credWatch, b.credStop, b.credStopped = watcher, stop, stopped
+	b.credMu.Unlock()
+	go func() {
+		defer close(stopped)
+		watcher.Run(watchCtx, credwatch.Handlers{
+			Change: b.emitCredentialUpdate,
+			Error:  watchFailed,
+			PollingOnly: func(err error) {
+				b.logger.Warn("credential file notifications are not available; polling only", "error", err, "check_interval", b.cfg.CredentialInterval.String())
+			},
+		})
+	}()
+}
+
+// emitCredentialUpdate writes a credential_update with revision to stdout
+// only. The event carries no credential content.
+func (b *Bridge) emitCredentialUpdate(revision uint64) {
+	b.logger.Info("credential file changed", "revision", revision)
+	if err := b.log.WriteStdoutOnly(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_CredentialUpdate{CredentialUpdate: &sandcrewv1.CredentialUpdate{
+		Kind:     sandcrewv1.VendorCredentialKind_VENDOR_CREDENTIAL_KIND_CODEX_AUTH_JSON,
+		Revision: revision,
+	}}}); err != nil {
+		b.logger.Warn("credential update write failed", "error", err)
+	}
+}
+
+// flushCredential stops the credential watcher and checks the file once more,
+// so a completed change that the watcher still held in its quiet period (or
+// had not seen yet) reaches stdout before agent_exited seals the log. It
+// publishes at most one credential_update, with the next revision, and none
+// when the content is unchanged or already announced. The whole step is
+// bounded by credentialFlushTimeout; on a timeout it skips the update, because
+// a watcher that did not stop could publish a later revision out of order.
+func (b *Bridge) flushCredential() {
+	b.credMu.Lock()
+	watcher, stop, stopped := b.credWatch, b.credStop, b.credStopped
+	b.credWatch, b.credStop, b.credStopped = nil, nil, nil
+	b.credMu.Unlock()
+	if watcher == nil {
+		return
+	}
+	stop()
+	timeout := time.NewTimer(credentialFlushTimeout)
+	defer timeout.Stop()
+	select {
+	case <-stopped:
+	case <-timeout.C:
+		b.logger.Warn("the credential watcher did not stop in time; skipping the final credential check")
+		return
+	}
+	type checkResult struct {
+		changed  bool
+		revision uint64
+		err      error
+	}
+	result := make(chan checkResult, 1)
+	go func() {
+		changed, revision, err := watcher.Check()
+		result <- checkResult{changed, revision, err}
+	}()
+	select {
+	case r := <-result:
+		if r.err != nil {
+			// The watcher reported the first failure with CREDENTIAL_WATCH_FAILED.
+			b.logger.Warn("the final credential check failed", "error", r.err)
+			return
+		}
+		if r.changed {
+			b.emitCredentialUpdate(r.revision)
+		}
+	case <-timeout.C:
+		b.logger.Warn("the final credential check did not finish in time")
+	}
 }
 
 // SessionUpdate implements agent.Handler.

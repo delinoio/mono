@@ -2709,6 +2709,147 @@ func TestCodexAuthJSONRefreshDuringStartIsReported(t *testing.T) {
 	h.checkLog()
 }
 
+// credentialUpdates returns the revisions of the credential_update events on
+// stdout and the index of agent_exited, or -1 when it is missing.
+func credentialUpdates(events []*sandcrewv1.BridgeEvent) (revisions []uint64, exited int) {
+	exited = -1
+	for i, e := range events {
+		if e.GetCredentialUpdate() != nil {
+			revisions = append(revisions, e.GetCredentialUpdate().GetRevision())
+		}
+		if e.GetAgentExited() != nil {
+			exited = i
+		}
+	}
+	return revisions, exited
+}
+
+// TestCodexAuthJSONExitFlushesTheLastCredentialChange covers a refresh that
+// finishes right before the adapter exits, inside the watcher's quiet period.
+func TestCodexAuthJSONExitFlushesTheLastCredentialChange(t *testing.T) {
+	t.Parallel()
+
+	const refreshed = `{"tokens":"exit-flush-secret-two"}`
+	const refreshedAgain = `{"tokens":"exit-flush-secret-three"}`
+	tests := []struct {
+		name string
+		// before runs in the adapter right before it exits.
+		before func(t *testing.T, h *harness, authFile string)
+		// beforePrompt runs in the test before the exit prompt is written.
+		beforePrompt func(t *testing.T, h *harness, idle int, authFile string)
+		want         []uint64
+		// flushed reports that the exit publishes the last revision of want.
+		flushed bool
+	}{
+		{
+			name: "change at exit",
+			before: func(t *testing.T, _ *harness, authFile string) {
+				writeAuth(t, authFile, refreshed)
+			},
+			want:    []uint64{1},
+			flushed: true,
+		},
+		{
+			name: "unchanged content",
+			before: func(t *testing.T, _ *harness, authFile string) {
+				writeAuth(t, authFile, `{"tokens":"one"}`)
+			},
+			want: nil,
+		},
+		{
+			name:   "no write",
+			before: func(*testing.T, *harness, string) {},
+			want:   nil,
+		},
+		{
+			name: "deleted file",
+			before: func(t *testing.T, _ *harness, authFile string) {
+				if err := os.Remove(authFile); err != nil {
+					t.Error(err)
+				}
+			},
+			want: nil,
+		},
+		{
+			name: "already announced revision",
+			beforePrompt: func(t *testing.T, h *harness, idle int, authFile string) {
+				writeAuth(t, authFile, refreshed)
+				h.waitFor(idle, "credential_update 1", func(e *sandcrewv1.BridgeEvent) bool {
+					return e.GetCredentialUpdate().GetRevision() == 1
+				})
+				// Let the watcher finish, so the exit sees a quiet file.
+				time.Sleep(100 * time.Millisecond)
+			},
+			before: func(t *testing.T, _ *harness, authFile string) {
+				writeAuth(t, authFile, refreshed)
+			},
+			want: []uint64{1},
+		},
+		{
+			name: "announced revision then a new change at exit",
+			beforePrompt: func(t *testing.T, h *harness, idle int, authFile string) {
+				writeAuth(t, authFile, refreshed)
+				h.waitFor(idle, "credential_update 1", func(e *sandcrewv1.BridgeEvent) bool {
+					return e.GetCredentialUpdate().GetRevision() == 1
+				})
+			},
+			before: func(t *testing.T, _ *harness, authFile string) {
+				writeAuth(t, authFile, refreshedAgain)
+			},
+			want:    []uint64{1, 2},
+			flushed: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newHarness(t, codexAuthJSON)
+			// Only the notification path and the first check run, and the
+			// quiet period (credwatch.Debounce) outlasts the adapter exit.
+			h.cfg.CredentialInterval = time.Hour
+			var diagnostics syncBuffer
+			h.cfg.Logger = slog.New(slog.NewJSONHandler(&diagnostics, nil))
+			authFile := filepath.Join(h.stateDir, "codex-home", "auth.json")
+			if tt.before != nil {
+				h.agent.beforeExit = func() { tt.before(t, h, authFile) }
+			}
+			h.run()
+			idle := h.waitIdle()
+			if tt.beforePrompt != nil {
+				tt.beforePrompt(t, h, idle, authFile)
+			}
+			h.write(prompt("exit"))
+			if code := h.wait(); code != ExitAgentExited {
+				t.Fatalf("exit code %d", code)
+			}
+			events := h.events()
+			revisions, exited := credentialUpdates(events)
+			if !slices.Equal(revisions, tt.want) {
+				t.Fatalf("credential_update revisions %v, want %v: %v", revisions, tt.want, kinds(events))
+			}
+			if exited != len(events)-1 {
+				t.Fatalf("agent_exited is not the last event: %v", kinds(events))
+			}
+			if tt.flushed && events[exited-1].GetCredentialUpdate().GetRevision() != tt.want[len(tt.want)-1] {
+				t.Fatalf("the last credential_update does not directly precede agent_exited: %v", kinds(events))
+			}
+			if out := h.stdout.String(); strings.Contains(out, "exit-flush-secret") || strings.Contains(diagnostics.String(), "exit-flush-secret") {
+				t.Fatal("the bridge output contains auth.json content")
+			}
+			// checkLog fails when a credential_update entered the log.
+			h.checkLog()
+		})
+	}
+}
+
+func writeAuth(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestCodexAPIKeyAuthenticates(t *testing.T) {
 	h := newHarness(t, func(h *harness, start *sandcrewv1.BridgeStartConfig) {
 		start.Vendor = sandcrewv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX

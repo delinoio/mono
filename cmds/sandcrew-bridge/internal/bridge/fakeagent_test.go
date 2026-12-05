@@ -86,6 +86,8 @@ type fakeAgent struct {
 	methodHeld       chan struct{}
 	// onSessionNew runs before the session/new answer.
 	onSessionNew func()
+	// beforeExit runs in the "exit" prompt right before the process ends.
+	beforeExit func()
 	// afterSessionNew runs right after the session/new answer is written,
 	// so a notification it sends follows the reply on the wire.
 	afterSessionNew func()
@@ -524,6 +526,9 @@ func (f *fakeAgent) prompt(id json.RawMessage, text string, cancelled <-chan str
 		}
 	case "exit":
 		f.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "final update"}})
+		if f.beforeExit != nil {
+			f.beforeExit()
+		}
 		f.exit(7, "")
 	case "exit access violation":
 		f.exit(windowsAccessViolationExitCode, "")
