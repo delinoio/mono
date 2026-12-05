@@ -15,7 +15,9 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/images"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime/vzrt"
@@ -268,7 +270,8 @@ func TestMacOSFailedBuildKeepsStagingWhenTheFirstBootVMMayRun(t *testing.T) {
 // parent context ended during first boot. When the VM stop is unconfirmed, the
 // error matches the context error, the stop failure and vzrt.ErrVMMayRun, and
 // staging stays. When the stop is confirmed, the error is the context error
-// alone and staging is removed.
+// alone and staging is removed. The operation context is ended when cleanup
+// runs, and the fake host runner fails when cleanup passes it a host command.
 func TestMacOSCanceledFirstBootStaging(t *testing.T) {
 	t.Parallel()
 	stopErr := errors.New("framework rejected the stop")
@@ -288,18 +291,44 @@ func TestMacOSCanceledFirstBootStaging(t *testing.T) {
 			t.Parallel()
 			dir := filepath.Join(t.TempDir(), images.MacOSDir)
 			build := images.BuildDir(dir)
-			run := func(context.Context, string, ...string) ([]byte, error) {
+			// The operation context ends inside the build callback with the
+			// error under test, as when the parent context ends during first
+			// boot.
+			ctx, cancel := context.WithCancel(t.Context())
+			if tt.ctxErr == context.DeadlineExceeded {
+				ctx, cancel = context.WithTimeout(t.Context(), 10*time.Millisecond)
+			}
+			defer cancel()
+			// Cleanup must not reuse the ended operation context for its
+			// host commands: they would fail and keep staging that is unused.
+			var runCalls atomic.Int32
+			run := func(runCtx context.Context, _ string, _ ...string) ([]byte, error) {
+				runCalls.Add(1)
+				if err := runCtx.Err(); err != nil {
+					t.Errorf("host command received an ended context: %v", err)
+					return nil, err
+				}
 				return []byte(emptyDiskInventory), nil
 			}
 			mountPoints := func() ([]string, error) { return nil, nil }
-			err := withMacOSBuildDir(t.Context(), dir, Options{}, slog.New(slog.NewTextHandler(io.Discard, nil)), run, mountPoints, func(build string) error {
+			err := withMacOSBuildDir(ctx, dir, Options{}, slog.New(slog.NewTextHandler(io.Discard, nil)), run, mountPoints, func(build string) error {
 				writeMacOSFixture(t, build, "staged")
+				if tt.ctxErr == context.Canceled {
+					cancel()
+				}
+				<-ctx.Done()
+				if !errors.Is(ctx.Err(), tt.ctxErr) {
+					t.Fatalf("operation context error = %v, want %v", ctx.Err(), tt.ctxErr)
+				}
 				err := fmt.Errorf("imagebuild: provisioning command %q interrupted: %w", "/usr/sbin/networksetup", tt.ctxErr)
 				if tt.stopFailed {
 					return errors.Join(err, fmt.Errorf("%w: %w", vzrt.ErrVMMayRun, stopErr))
 				}
 				return err
 			})
+			if !tt.stopFailed && runCalls.Load() == 0 {
+				t.Error("cleanup ran no host command, so the ended-context check proved nothing")
+			}
 			for _, want := range tt.wantSentinel {
 				if !errors.Is(err, want) {
 					t.Fatalf("error = %v, want it to match %v", err, want)
