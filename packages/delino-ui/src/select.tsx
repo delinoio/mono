@@ -18,6 +18,7 @@ import {
   type SelectValueChangeReason,
 } from "@ui-sdk/react/select";
 import * as React from "react";
+import { createPortal } from "react-dom";
 import { mergeClassName } from "./class-name.ts";
 
 type SingleSelectProps = SelectRootProps<string, false>;
@@ -106,13 +107,30 @@ export function Select({
                   if (typeof state.value !== "string") {
                     return state.label;
                   }
-                  const { option, opaque } = findSelectOption(
+                  const { option, inferred, opaque } = findSelectOption(
                     options,
                     state.value,
                     rootProps.isItemEqualToValue,
                   );
                   if (option) {
-                    return getOptionText(option).label || state.label;
+                    // A derived empty label (an empty-string value without
+                    // text) is a real label, so only `undefined` falls back to
+                    // the SDK label.
+                    return optionTriggerText(option) ?? state.label;
+                  }
+                  if (inferred) {
+                    // The option only appears in the input of a custom
+                    // component, which can drop or replace it. Show the label
+                    // of the option that component renders.
+                    return (
+                      <RenderedOptionLabel
+                        options={options}
+                        value={state.value}
+                        isItemEqualToValue={rootProps.isItemEqualToValue}
+                        inferred={optionTriggerText(inferred)}
+                        sdkLabel={state.label}
+                      />
+                    );
                   }
                   // No declared option matches. When every option is a plain
                   // `SelectOption` element, the SDK's remembered label belongs to
@@ -234,12 +252,22 @@ function nodeText(node: React.ReactNode): string {
   return iterable ? nodeText(iterable) : "";
 }
 
+/**
+ * Whether `nodeText` would read a bigint. It skips the same hidden elements, so
+ * ignored bigint text does not count.
+ */
 function hasBigintChild(node: React.ReactNode): boolean {
   if (Array.isArray(node)) {
     return node.some(hasBigintChild);
   }
-  if (React.isValidElement<{ children?: React.ReactNode }>(node)) {
-    return hasBigintChild(node.props.children);
+  if (
+    React.isValidElement<{
+      children?: React.ReactNode;
+      hidden?: unknown;
+      "aria-hidden"?: unknown;
+    }>(node)
+  ) {
+    return !isHiddenElement(node.props) && hasBigintChild(node.props.children);
   }
   const iterable = iterableChildren(node);
   return iterable ? hasBigintChild(iterable) : typeof node === "bigint";
@@ -262,9 +290,15 @@ function withBigintOptionLabels(node: React.ReactNode): React.ReactNode {
 
   const { children, label } = node.props;
   if (node.type === SelectOption) {
-    return label == null && hasBigintChild(children)
-      ? React.cloneElement(node, { label: nodeText(children) })
-      : node;
+    if (label != null || !hasBigintChild(children)) {
+      return node;
+    }
+    // Blank text must stay unlabeled, so that `getOptionText` falls back to
+    // the value. An explicit empty label would skip that fallback.
+    const derived = nodeText(children);
+    return derived.trim() === ""
+      ? node
+      : React.cloneElement(node, { label: derived });
   }
 
   const nested = withBigintOptionLabels(children);
@@ -274,7 +308,13 @@ function withBigintOptionLabels(node: React.ReactNode): React.ReactNode {
 }
 
 type SelectOptionSearch = {
+  /** The first matching option that no custom component wraps. */
   option?: SelectOptionProps;
+  /**
+   * The first matching option inside the input of a custom component. The
+   * component can drop or replace it, so it only guesses the rendered label.
+   */
+  inferred?: SelectOptionProps;
   /**
    * Whether the scan met a component other than `SelectOption` and
    * fragments. Such a component can render options that the scan cannot see.
@@ -285,17 +325,25 @@ type SelectOptionSearch = {
 /**
  * Finds the declared `SelectOption` whose value the select treats as selected.
  * Uses the caller's `isItemEqualToValue` like the SDK does, and strict
- * equality otherwise.
+ * equality otherwise. A match outside every custom component wins over one
+ * inside a component's input.
  */
 function findSelectOption(
   node: React.ReactNode,
   value: string,
   isItemEqualToValue?: (itemValue: string, value: string) => boolean,
   search: SelectOptionSearch = { opaque: false },
+  insideComponent = false,
 ): SelectOptionSearch {
   if (Array.isArray(node)) {
     for (const child of node) {
-      findSelectOption(child, value, isItemEqualToValue, search);
+      findSelectOption(
+        child,
+        value,
+        isItemEqualToValue,
+        search,
+        insideComponent,
+      );
       if (search.option) return search;
     }
     return search;
@@ -304,17 +352,31 @@ function findSelectOption(
   if (!React.isValidElement<SelectOptionProps>(node)) {
     const iterable = iterableChildren(node);
     return iterable
-      ? findSelectOption(iterable, value, isItemEqualToValue, search)
+      ? findSelectOption(
+          iterable,
+          value,
+          isItemEqualToValue,
+          search,
+          insideComponent,
+        )
       : search;
   }
   if (node.type === SelectOption) {
     const matches = isItemEqualToValue
       ? isItemEqualToValue(node.props.value, value)
       : node.props.value === value;
-    if (matches) search.option = node.props;
+    if (matches) {
+      if (insideComponent) {
+        search.inferred ??= node.props;
+      } else {
+        search.option = node.props;
+      }
+    }
     return search;
   }
-  if (typeof node.type !== "string" && node.type !== React.Fragment) {
+  const isComponent =
+    typeof node.type !== "string" && node.type !== React.Fragment;
+  if (isComponent) {
     search.opaque = true;
   }
   return findSelectOption(
@@ -322,6 +384,7 @@ function findSelectOption(
     value,
     isItemEqualToValue,
     search,
+    insideComponent || isComponent,
   );
 }
 
@@ -334,6 +397,104 @@ function getOptionText({
   const fallback =
     childText?.trim() === "" && typeof value === "string" ? value : undefined;
   return { label: label ?? fallback ?? (childText || undefined), fallback };
+}
+
+/**
+ * The text that the trigger shows for a selected option. `undefined` means the
+ * option has no text of its own (an explicit empty label), so the trigger keeps
+ * the UI SDK label. A derived empty text is not `undefined`: an empty-string
+ * value without text shows nothing.
+ */
+function optionTriggerText(
+  option: Pick<SelectOptionProps, "children" | "label" | "value">,
+): string | undefined {
+  const { label } = getOptionText(option);
+  return label === "" && option.label != null ? undefined : label;
+}
+
+type RenderedOptionReporter = (
+  id: string,
+  value: string,
+  text: string | undefined,
+) => () => void;
+
+// Set only inside the hidden copy of the options that
+// `RenderedOptionLabel` mounts. A `SelectOption` there reports its text and
+// renders nothing, so the copy never joins the list.
+const RenderedOptionContext =
+  React.createContext<RenderedOptionReporter | null>(null);
+
+/**
+ * The trigger text of a selected option that only appears in the input of a
+ * custom component. The component can drop that option, replace it, or render
+ * the matching option from a sibling, and the UI SDK cannot tell before the
+ * list opens. This renders the options once more in a detached element, which
+ * the page never shows, and reads what the `SelectOption` elements there
+ * report. That copy keeps the label current while the list is closed, open and
+ * closed again.
+ *
+ * Workaround scope: only a selected option that sits inside a custom
+ * component's input needs it. Remove it when the UI SDK scans rendered items
+ * instead of input JSX for the closed trigger label. Server-rendered markup and
+ * the first client render keep the label from the input until the copy mounts.
+ */
+function RenderedOptionLabel({
+  options,
+  value,
+  isItemEqualToValue,
+  inferred,
+  sdkLabel,
+}: {
+  options: React.ReactNode;
+  value: string;
+  isItemEqualToValue?: (itemValue: string, value: string) => boolean;
+  inferred: string | undefined;
+  sdkLabel: React.ReactNode;
+}) {
+  const [host, setHost] = React.useState<HTMLElement | null>(null);
+  const reported = React.useRef(
+    new Map<string, { value: string; text: string | undefined }>(),
+  );
+  const [, refresh] = React.useReducer((version: number) => version + 1, 0);
+  React.useLayoutEffect(() => {
+    setHost(document.createElement("div"));
+  }, []);
+  const report = React.useCallback<RenderedOptionReporter>(
+    (id, itemValue, text) => {
+      reported.current.set(id, { value: itemValue, text });
+      refresh();
+      return () => {
+        reported.current.delete(id);
+        refresh();
+      };
+    },
+    [],
+  );
+
+  let rendered: { text: string | undefined } | undefined;
+  for (const entry of reported.current.values()) {
+    const matches = isItemEqualToValue
+      ? isItemEqualToValue(entry.value, value)
+      : entry.value === value;
+    if (matches) {
+      rendered = entry;
+      break;
+    }
+  }
+
+  return (
+    <>
+      {rendered ? (rendered.text ?? sdkLabel) : (inferred ?? sdkLabel)}
+      {host
+        ? createPortal(
+            <RenderedOptionContext.Provider value={report}>
+              {options}
+            </RenderedOptionContext.Provider>,
+            host,
+          )
+        : null}
+    </>
+  );
 }
 
 /** One option of a `Select`. A check marks the selected option. */
@@ -349,6 +510,16 @@ export function SelectOption({
     label,
     value,
   });
+  const report = React.useContext(RenderedOptionContext);
+  const reportId = React.useId();
+  const triggerText = optionTriggerText({ children, label, value });
+  React.useLayoutEffect(
+    () => report?.(reportId, value, triggerText),
+    [report, reportId, value, triggerText],
+  );
+  if (report) {
+    return null;
+  }
   // The UI SDK gives string children priority over the item label.
   // Pass the override as item text so the list and trigger agree.
   const itemText = label || fallback;

@@ -2428,6 +2428,275 @@ describe("Select", () => {
         "12345678901234567890",
       );
     });
+
+    test("drops the old label when a closed empty-value option loses its text", () => {
+      const onValueChange = rs.fn();
+      function picker(children: React.ReactNode, label?: string) {
+        return (
+          <Select
+            label="Filter"
+            name="filter"
+            value=""
+            onValueChange={onValueChange}
+          >
+            <SelectOption value="" label={label}>
+              {children}
+            </SelectOption>
+            <SelectOption value="mine">Mine</SelectOption>
+          </Select>
+        );
+      }
+
+      const { container, rerender } = render(picker("Everything"));
+      const trigger = screen.getByRole("combobox", { name: "Filter" });
+      expect(trigger.textContent).toBe("Everything");
+
+      rerender(picker(null));
+
+      expect(trigger.textContent).toBe("");
+      expect(trigger.getAttribute("aria-expanded")).toBe("false");
+      expect(
+        container.querySelector<HTMLInputElement>("input[name='filter']")
+          ?.value,
+      ).toBe("");
+      expect(onValueChange).not.toHaveBeenCalled();
+
+      // An explicit label keeps its own text, and an unselected select keeps
+      // its placeholder.
+      rerender(picker(null, "Explicit label"));
+      expect(trigger.textContent).toBe("Explicit label");
+    });
+
+    test("keeps the placeholder for a null selection after an option loses its text", () => {
+      function picker(children: React.ReactNode) {
+        return (
+          <Select label="Filter" value={null} placeholder="Pick one">
+            <SelectOption value="">{children}</SelectOption>
+          </Select>
+        );
+      }
+      const { rerender } = render(picker("Everything"));
+      const trigger = screen.getByRole("combobox", { name: "Filter" });
+      expect(trigger.textContent).toBe("Pick one");
+      rerender(picker(null));
+      expect(trigger.textContent).toBe("Pick one");
+    });
+
+    describe("options inside a custom component", () => {
+      function Section({
+        active,
+        children,
+      }: {
+        active: boolean;
+        children?: React.ReactNode;
+      }) {
+        return active ? <>{children}</> : null;
+      }
+      // Ignores the options it receives and renders its own.
+      function Replacement({
+        label,
+      }: {
+        label: string;
+        children?: React.ReactNode;
+      }) {
+        return <SelectOption value="a">{label}</SelectOption>;
+      }
+
+      async function closeList(trigger: HTMLElement) {
+        await act(async () => {
+          fireEvent.keyDown(document.activeElement as Element, {
+            key: "Escape",
+          });
+        });
+        expect(trigger.getAttribute("aria-expanded")).toBe("false");
+      }
+
+      async function expectLabelThroughOpenAndClose(
+        trigger: HTMLElement,
+        label: string,
+      ) {
+        expect(trigger.textContent).toBe(label);
+        await act(async () => {
+          fireEvent.click(trigger);
+        });
+        expect(trigger.getAttribute("aria-expanded")).toBe("true");
+        const rows = screen.getAllByRole("option");
+        expect(rows.map((row) => row.textContent)).toEqual([label]);
+        expect(rows[0]?.getAttribute("aria-selected")).toBe("true");
+        expect(trigger.textContent).toBe(label);
+        await closeList(trigger);
+        expect(trigger.textContent).toBe(label);
+      }
+
+      test("shows the option that a sibling renders when an inactive wrapper drops its input", async () => {
+        const onValueChange = rs.fn();
+        render(
+          <Select label="Choice" value="a" onValueChange={onValueChange}>
+            <Section active={false}>
+              <SelectOption value="a">Discarded label</SelectOption>
+            </Section>
+            <SelectOption value="a">Rendered label</SelectOption>
+          </Select>,
+        );
+
+        await expectLabelThroughOpenAndClose(
+          screen.getByRole("combobox", { name: "Choice" }),
+          "Rendered label",
+        );
+        expect(onValueChange).not.toHaveBeenCalled();
+      });
+
+      test("shows the option that the wrapper renders instead of its input", async () => {
+        const onValueChange = rs.fn();
+        render(
+          <Select label="Choice" value="a" onValueChange={onValueChange}>
+            <Replacement label="Rendered label">
+              <SelectOption value="a">Discarded label</SelectOption>
+            </Replacement>
+          </Select>,
+        );
+
+        await expectLabelThroughOpenAndClose(
+          screen.getByRole("combobox", { name: "Choice" }),
+          "Rendered label",
+        );
+        expect(onValueChange).not.toHaveBeenCalled();
+      });
+
+      test("shows the replacement when the wrapper stops rendering its input", async () => {
+        function picker(active: boolean) {
+          return (
+            <Select label="Choice" value="a">
+              <Section active={active}>
+                <SelectOption value="a">Input label</SelectOption>
+              </Section>
+              <Section active={!active}>
+                <SelectOption value="a">Fallback label</SelectOption>
+              </Section>
+            </Select>
+          );
+        }
+        const { rerender } = render(picker(true));
+        const trigger = screen.getByRole("combobox", { name: "Choice" });
+        expect(trigger.textContent).toBe("Input label");
+
+        rerender(picker(false));
+        expect(trigger.textContent).toBe("Fallback label");
+
+        rerender(picker(true));
+        expect(trigger.textContent).toBe("Input label");
+      });
+
+      test("follows a label change of a wrapped option while the list is closed", () => {
+        function picker(label: string, replaced: string) {
+          return (
+            <Select label="Choice" value="a">
+              <Replacement label={replaced}>
+                <SelectOption value="a">{label}</SelectOption>
+              </Replacement>
+            </Select>
+          );
+        }
+        const { rerender } = render(picker("Input one", "Rendered one"));
+        const trigger = screen.getByRole("combobox", { name: "Choice" });
+        expect(trigger.textContent).toBe("Rendered one");
+
+        rerender(picker("Input two", "Rendered two"));
+        expect(trigger.textContent).toBe("Rendered two");
+
+        function passthrough(label: string) {
+          return (
+            <Select label="Pass through" value="a">
+              <Section active>
+                <SelectOption value="a">{label}</SelectOption>
+              </Section>
+            </Select>
+          );
+        }
+        const view = render(passthrough("Before"));
+        const passTrigger = screen.getByRole("combobox", {
+          name: "Pass through",
+        });
+        expect(passTrigger.textContent).toBe("Before");
+        view.rerender(passthrough("After"));
+        expect(passTrigger.textContent).toBe("After");
+      });
+
+      test("keeps the caller's itemToLabel for a wrapped option", () => {
+        render(
+          <Select
+            label="Choice"
+            value="a"
+            itemToLabel={(value) => `Resolved ${value}`}
+          >
+            <Replacement label="Rendered label">
+              <SelectOption value="a">Discarded label</SelectOption>
+            </Replacement>
+          </Select>,
+        );
+        expect(
+          screen.getByRole("combobox", { name: "Choice" }).textContent,
+        ).toBe("Resolved a");
+      });
+
+      test("reads a wrapped option the same way as a fragment and a host element", () => {
+        render(
+          <>
+            <Select label="Fragment" value="a">
+              <>
+                <SelectOption value="a">Fragment label</SelectOption>
+              </>
+            </Select>
+            <Select label="Host" value="a">
+              <div>
+                <SelectOption value="a">Host label</SelectOption>
+              </div>
+            </Select>
+            <Select label="Wrapped" value="a">
+              <Section active>
+                <SelectOption value="a">Wrapped label</SelectOption>
+              </Section>
+            </Select>
+          </>,
+        );
+        expect(
+          screen.getByRole("combobox", { name: "Fragment" }).textContent,
+        ).toBe("Fragment label");
+        expect(screen.getByRole("combobox", { name: "Host" }).textContent).toBe(
+          "Host label",
+        );
+        expect(
+          screen.getByRole("combobox", { name: "Wrapped" }).textContent,
+        ).toBe("Wrapped label");
+      });
+
+      test("does not add the hidden option copy to the page", async () => {
+        const { container } = render(
+          <Select label="Choice" value="a">
+            <Replacement label="Rendered label">
+              <SelectOption value="a">Discarded label</SelectOption>
+            </Replacement>
+          </Select>,
+        );
+        await act(async () => {});
+        expect(container.textContent).not.toContain("Discarded label");
+        expect(screen.queryAllByRole("option")).toEqual([]);
+      });
+
+      test("renders the input label on the server", () => {
+        const markup = document.createElement("div");
+        markup.innerHTML = renderToStaticMarkup(
+          <Select label="Choice" value="a">
+            <Section active>
+              <SelectOption value="a">Server label</SelectOption>
+            </Section>
+          </Select>,
+        );
+        expect(markup.querySelector(".dui-select-value")?.textContent).toBe(
+          "Server label",
+        );
+      });
+    });
   });
 
   describe("option text", () => {
@@ -2668,6 +2937,89 @@ describe("Select", () => {
       });
       expect(trigger.textContent).toBe("raw-value");
       expect(values).toEqual(["raw-value"]);
+    });
+
+    test.each([
+      { name: "hidden bigint", children: <span hidden>{12n}</span> },
+      {
+        name: "aria-hidden bigint",
+        children: <span aria-hidden="true">{12n}</span>,
+      },
+      {
+        name: "boolean aria-hidden bigint",
+        children: <span aria-hidden>{12n}</span>,
+      },
+      {
+        name: "nested hidden bigint",
+        children: (
+          <span>
+            <span hidden>{12n}</span>
+          </span>
+        ),
+      },
+      {
+        name: "hidden bigint beside whitespace",
+        children: [
+          " ",
+          <span hidden key="hidden">
+            {12n}
+          </span>,
+          " ",
+        ],
+      },
+      {
+        name: "aria-hidden bigint beside whitespace",
+        children: [
+          <span aria-hidden="true" key="decoration">
+            {12n}
+          </span>,
+          "  ",
+        ],
+      },
+    ])(
+      "shows the option value when the only bigint text is ignored: $name",
+      async ({ children }) => {
+        const option = (
+          <SelectOption value="option-id">{children}</SelectOption>
+        );
+        const markup = document.createElement("div");
+        markup.innerHTML = renderToStaticMarkup(
+          <Select label="Quantity" defaultValue="option-id">
+            {option}
+          </Select>,
+        );
+        expect(markup.querySelector(".dui-select-value")?.textContent).toBe(
+          "option-id",
+        );
+
+        render(
+          <Select label="Quantity" defaultValue="option-id">
+            {option}
+          </Select>,
+        );
+        const trigger = screen.getByRole("combobox", { name: "Quantity" });
+        expect(trigger.textContent).toBe("option-id");
+        await act(async () => {
+          fireEvent.click(trigger);
+        });
+        const row = screen.getByRole("option", { name: "option-id" });
+        expect(row.textContent).toBe("option-id");
+        expect(row.getAttribute("aria-selected")).toBe("true");
+      },
+    );
+
+    test("keeps visible bigint text next to an ignored bigint", () => {
+      const markup = document.createElement("div");
+      markup.innerHTML = renderToStaticMarkup(
+        <Select label="Quantity" defaultValue="option-id">
+          <SelectOption value="option-id">
+            {12n} <span hidden>{34n}</span>
+          </SelectOption>
+        </Select>,
+      );
+      expect(markup.querySelector(".dui-select-value")?.textContent).toBe(
+        "12 ",
+      );
     });
   });
 
