@@ -135,13 +135,17 @@ func TestCopyTreePreservesSymlinkTypes(t *testing.T) {
 }
 
 // errAfterContext reports context.Canceled from its Err method after the
-// first n calls, so a test cancels a walk at a fixed entry without timing.
+// first left calls, so a test cancels a copy at a fixed Err call without
+// timing. calls counts every Err call, including the ones that report the
+// cancellation.
 type errAfterContext struct {
 	context.Context
-	left int
+	left  int
+	calls int
 }
 
 func (c *errAfterContext) Err() error {
+	c.calls++
 	if c.left <= 0 {
 		return context.Canceled
 	}
@@ -149,22 +153,89 @@ func (c *errAfterContext) Err() error {
 	return nil
 }
 
+// assertEntries fails the test unless the directory dir holds exactly the
+// named entries.
+func assertEntries(t *testing.T, dir string, want ...string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read %s: %v", dir, err)
+	}
+	got := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		got = append(got, entry.Name())
+	}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("entries of %s = %v; want %v", dir, got, want)
+	}
+}
+
 func TestCopyTreeContextStopsWhenCanceled(t *testing.T) {
+	const content = "alpha"
+	const perm = 0o640
 	src := t.TempDir()
 	for _, name := range []string{"a", "b", "c", "d"} {
-		if err := os.WriteFile(filepath.Join(src, name), []byte("x"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(src, name), []byte(content), perm); err != nil {
 			t.Fatal(err)
 		}
 	}
-	dst := filepath.Join(t.TempDir(), "copy")
-	// The root and one file pass; the next entry sees the cancellation.
-	err := CopyTreeContext(&errAfterContext{Context: context.Background(), left: 3}, src, dst)
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("CopyTreeContext error = %v; want context.Canceled", err)
+
+	// The copy of the root and the file "a" makes these Err calls: the walk
+	// callback of the root, the walk callback of "a" and every read of the
+	// content of "a". Count the reads with a probe copy of "a" instead of
+	// hard-coding them, so the test follows the buffer size of the copy.
+	const walkCallsOfRootAndA = 2
+	probe := &errAfterContext{Context: context.Background(), left: 1 << 20}
+	if err := copyFile(probe, filepath.Join(src, "a"), filepath.Join(t.TempDir(), "probe"), perm); err != nil {
+		t.Fatal(err)
 	}
-	if entries, _ := os.ReadDir(dst); len(entries) >= 4 {
-		t.Fatalf("copied %d entries after the cancellation", len(entries))
+	if probe.calls == 0 {
+		t.Fatal("copy of a file made no Err call while it read the content")
 	}
+	callsOfRootAndA := walkCallsOfRootAndA + probe.calls
+
+	t.Run("between entries", func(t *testing.T) {
+		// The first Err call after the copy of "a" is the walk callback of
+		// "b", so only the entry check can stop the copy there.
+		dst := filepath.Join(t.TempDir(), "copy")
+		err := CopyTreeContext(&errAfterContext{Context: context.Background(), left: callsOfRootAndA}, src, dst)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("CopyTreeContext error = %v; want context.Canceled", err)
+		}
+		got, err := os.ReadFile(filepath.Join(dst, "a"))
+		if err != nil || string(got) != content {
+			t.Fatalf("read a = %q, %v; want %q", got, err, content)
+		}
+		if runtime.GOOS != "windows" {
+			info, err := os.Stat(filepath.Join(dst, "a"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if info.Mode().Perm() != perm {
+				t.Fatalf("mode of a = %v; want %v", info.Mode().Perm(), fs.FileMode(perm))
+			}
+		}
+		assertEntries(t, dst, "a")
+	})
+
+	t.Run("during a file", func(t *testing.T) {
+		// The root and the walk callback of "a" pass; the first read of the
+		// content of "a" sees the cancellation, so no later entry is visited.
+		dst := filepath.Join(t.TempDir(), "copy")
+		err := CopyTreeContext(&errAfterContext{Context: context.Background(), left: walkCallsOfRootAndA}, src, dst)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("CopyTreeContext error = %v; want context.Canceled", err)
+		}
+		entries, err := os.ReadDir(dst)
+		if err != nil {
+			t.Fatalf("read %s: %v", dst, err)
+		}
+		for _, entry := range entries {
+			if entry.Name() != "a" {
+				t.Fatalf("copied %q after the cancellation inside a", entry.Name())
+			}
+		}
+	})
 
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -177,9 +248,10 @@ func TestCopyTreeContextStopsWhenCanceled(t *testing.T) {
 	if err := CopyTreeContext(context.Background(), src, full); err != nil {
 		t.Fatal(err)
 	}
-	if n, _ := TreeSize(full); n != 4 {
-		t.Fatalf("size %d; want 4", n)
+	if n, _ := TreeSize(full); n != 4*int64(len(content)) {
+		t.Fatalf("size %d; want %d", n, 4*len(content))
 	}
+	assertEntries(t, full, "a", "b", "c", "d")
 }
 
 func TestReadTarRejectsEscapes(t *testing.T) {
