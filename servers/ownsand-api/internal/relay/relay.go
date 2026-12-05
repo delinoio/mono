@@ -876,29 +876,46 @@ func (s *Stream) sendFrame(ctx context.Context, of outFrame) error {
 	f := of.frame
 	f.StreamId, f.SandboxId = s.ID, s.SandboxID
 	if datapath.ConsumesCredit(f.GetKind()) {
-		ctx, cancel := context.WithCancel(ctx)
+		// A closed stream rejects the frame at once: waiting for credit that
+		// the agent no longer grants would only delay the same result.
+		if s.isClosed() {
+			return ErrStreamClosed
+		}
+		waitCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		go func() {
+			// Wake the credit wait when the connection or only this stream
+			// ends; neither returns credit to a waiting sender.
 			select {
 			case <-s.conn.Done():
 				cancel()
-			case <-ctx.Done():
+			case <-s.closedCh:
+				cancel()
+			case <-waitCtx.Done():
 			}
 		}()
-		if s.send.Available() < datapath.FrameCost(f) && ctx.Err() == nil {
+		if s.send.Available() < datapath.FrameCost(f) && waitCtx.Err() == nil {
 			s.creditWaited.Store(true)
 			if probe := s.conn.creditWait.Load(); probe != nil &&
 				probe.streamID == s.ID && s.conn.creditWait.CompareAndSwap(probe, nil) {
 				close(probe.reached)
 			}
 		}
-		if err := s.send.Consume(ctx, datapath.FrameCost(f)); err != nil {
-			if s.conn.ctx.Err() != nil {
+		if err := s.send.Consume(waitCtx, datapath.FrameCost(f)); err != nil {
+			switch {
+			case s.conn.ctx.Err() != nil:
 				return ErrConnClosed
+			case ctx.Err() != nil:
+				// The caller ended the wait; its error stays as it was.
+				return err
+			case s.isClosed():
+				return ErrStreamClosed
 			}
 			return err
 		}
 	}
+	// The queue wait ends by itself when the stream or the connection closes,
+	// so it takes the caller's context and not the credit wait's.
 	return s.enqueueFrame(ctx, of)
 }
 
