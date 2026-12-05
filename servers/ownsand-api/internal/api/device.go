@@ -565,31 +565,47 @@ func (s *Service) removeDeviceTx(ctx context.Context, tx pgx.Tx, orgID, deviceID
 	if err := s.endSandboxesTx(ctx, tx, "device_id = $1", []any{deviceID}, endReason, actor); err != nil {
 		return nil, err
 	}
-	copyRows, err := tx.Query(ctx, "DELETE FROM snapshot_copies WHERE device_id = $1 RETURNING snapshot_id::text", deviceID)
+	// The snapshots that the device holds an imported copy of. A detached one
+	// (device_id NULL) that no export and no other copy backs is deleted below.
+	// This only reads the copy rows: the rows are deleted after the parent
+	// snapshot rows are locked. The import result registers a copy row only
+	// under the device row lock, which the caller holds, so no row for this
+	// device appears after the read. A row that another transaction deletes
+	// meanwhile (a snapshot deletion cascades to it) only makes the list a
+	// superset.
+	copyRows, err := tx.Query(ctx, "SELECT snapshot_id::text FROM snapshot_copies WHERE device_id = $1", deviceID)
 	if err != nil {
 		return nil, err
 	}
-	// The snapshots that the device held an imported copy of. A detached one
-	// (device_id NULL) that no export and no other copy backs is deleted below.
 	heldIDs, err := pgx.CollectRows(copyRows, pgx.RowTo[string])
 	if err != nil {
 		return nil, err
 	}
-	// Lock every snapshot row of the device (and every snapshot that it held
-	// a copy of) before reading any export
-	// state. An export result holds its row FOR UPDATE while it moves the
-	// snapshot to EXPORTED, so the lock waits for an export that is
-	// committing, and the states read below stay stable until this
+	// Lock every snapshot row of the device (and every snapshot that it holds
+	// a copy of) before this transaction deletes a copy row or reads any
+	// export state. The lock order is parent snapshot first, then its copy
+	// rows, as in DeleteSnapshot, whose deletion of a snapshot cascades to
+	// the copy rows. Deleting the copy rows first made this removal hold a
+	// copy row while it waited for the parent that a concurrent
+	// DeleteSnapshot held while it waited for that copy row: a deadlock
+	// (SQLSTATE 40P01). An export result holds its row FOR UPDATE while it
+	// moves the snapshot to EXPORTED, so the lock also waits for an export
+	// that is committing, and the states read below stay stable until this
 	// transaction ends. Without the lock, an export that finishes between
 	// the UPDATE and the SELECT below would be deleted as a local-only
-	// snapshot together with its R2 objects. The rows are locked in ID order
-	// so that two transactions that lock several snapshots cannot deadlock.
+	// snapshot together with its R2 objects. The rows are locked in one
+	// snapshot_id order, in one statement, so that two transactions that
+	// lock several snapshots (two removals of devices that hold copies of
+	// each other's snapshots) cannot deadlock.
 	lockRows, err := tx.Query(ctx, "SELECT snapshot_id FROM snapshots WHERE device_id = $1 OR snapshot_id = ANY($2::uuid[]) ORDER BY snapshot_id FOR UPDATE", deviceID, heldIDs)
 	if err != nil {
 		return nil, err
 	}
 	lockRows.Close()
 	if err := lockRows.Err(); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM snapshot_copies WHERE device_id = $1", deviceID); err != nil {
 		return nil, err
 	}
 	// An export that runs on an imported copy of this device cannot finish:
