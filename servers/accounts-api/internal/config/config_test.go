@@ -548,6 +548,42 @@ func TestLoadCanonicalizesOrigins(t *testing.T) {
 	}
 }
 
+// TestLoadRejectsUnicodeHostOrigins checks that an origin with an
+// internationalized host in its Unicode spelling stops the server at startup
+// with Punycode guidance, for CORS_ORIGINS and WEB_ORIGIN alike, because a
+// browser sends the Punycode form in the Origin header and the CORS middleware
+// compares the header exactly. The Punycode spelling of the same host loads.
+func TestLoadRejectsUnicodeHostOrigins(t *testing.T) {
+	for _, origin := range []string{"https://b\u00fccher.example", "https://B\u00dcCHER.example:8443", "https://b%C3%BCcher.example"} {
+		for _, name := range []string{EnvCORSOrigins, EnvWebOrigin} {
+			env := map[string]string{EnvCORSOrigins: "https://accounts.delino.io", EnvWebOrigin: "https://accounts.delino.io"}
+			env[name] = origin
+			_, err := Load(lookupFrom(env))
+			if err == nil {
+				t.Errorf("%s=%q: Load() error = nil, want a Punycode error", name, origin)
+				continue
+			}
+			if !strings.Contains(err.Error(), name) || !strings.Contains(err.Error(), "Punycode") {
+				t.Errorf("%s=%q: error %q does not name the setting and Punycode", name, origin, err)
+			}
+		}
+	}
+	// A Unicode entry among valid entries still stops the server.
+	if _, err := Load(lookupFrom(map[string]string{EnvCORSOrigins: "https://accounts.delino.io,https://b\u00fccher.example"})); err == nil {
+		t.Error("Load() error = nil for a Unicode origin in a list, want an error")
+	}
+	cfg, err := Load(lookupFrom(map[string]string{
+		EnvCORSOrigins: "https://xn--bcher-kva.example",
+		EnvWebOrigin:   "https://xn--bcher-kva.example",
+	}))
+	if err != nil {
+		t.Fatalf("Load() error = %v for the Punycode spelling", err)
+	}
+	if want := []string{"https://xn--bcher-kva.example"}; !slices.Equal(cfg.CORSOrigins, want) {
+		t.Errorf("CORSOrigins = %q, want %q", cfg.CORSOrigins, want)
+	}
+}
+
 // TestLoadCanonicalizesIPv4Origins checks that every IPv4 spelling that a
 // browser normalizes is stored as the dotted decimal origin that the browser
 // sends in the Origin header, for CORS_ORIGINS and WEB_ORIGIN alike.

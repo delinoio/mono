@@ -230,6 +230,30 @@ func TestLoadCanonicalizesIPv4CORSOrigins(t *testing.T) {
 	}
 }
 
+// TestLoadRejectsUnicodeHostCORSOrigins checks that a CORS origin with an
+// internationalized host in its Unicode spelling stops the server at startup
+// with Punycode guidance, because a browser sends the Punycode form, and that
+// the Punycode spelling loads.
+func TestLoadRejectsUnicodeHostCORSOrigins(t *testing.T) {
+	for _, value := range []string{"https://b\u00fccher.example", "https://b%C3%BCcher.example", "https://ownsand.example, https://B\u00dcCHER.example"} {
+		v := minimal()
+		v[EnvCORSOrigins] = value
+		_, err := Load(env(v))
+		if err == nil || !strings.Contains(err.Error(), EnvCORSOrigins) || !strings.Contains(err.Error(), "Punycode") {
+			t.Errorf("CORS_ORIGINS=%q: err = %v, want an error that names %s and Punycode", value, err, EnvCORSOrigins)
+		}
+	}
+	v := minimal()
+	v[EnvCORSOrigins] = "https://XN--BCHER-KVA.example:443"
+	cfg, err := Load(env(v))
+	if err != nil {
+		t.Fatalf("Load() err = %v", err)
+	}
+	if want := []string{"https://xn--bcher-kva.example"}; !slices.Equal(cfg.CORSOrigins, want) {
+		t.Errorf("CORSOrigins = %q, want %q", cfg.CORSOrigins, want)
+	}
+}
+
 // TestLoadCanonicalizesIPv6CORSOrigins checks that every spelling of an IPv6
 // host is stored in the compressed lower-case form that a browser sends in the
 // Origin header, and that an address with a zone, which a browser rejects, stops

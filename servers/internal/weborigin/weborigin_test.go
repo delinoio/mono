@@ -116,3 +116,35 @@ func TestCanonical(t *testing.T) {
 		t.Errorf("Canonical(nil) = %q, %v", got, ok)
 	}
 }
+
+// TestHasNonASCIIHost checks that an internationalized host in its Unicode
+// spelling, which a browser never sends in the Origin header, is detected,
+// whether it is written directly or percent-encoded, and that its Punycode
+// spelling and ASCII hosts are not.
+func TestHasNonASCIIHost(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want bool
+	}{
+		{"https://b\u00fccher.example", true},
+		{"https://B\u00dcCHER.example:8443", true},
+		{"https://b%C3%BCcher.example", true},
+		{"https://\u4f8b\u3048.jp", true},
+		{"https://xn--bcher-kva.example", false},
+		{"https://XN--BCHER-KVA.EXAMPLE:443", false},
+		{"https://accounts.delino.io", false},
+		{"http://127.0.0.1:3000", false},
+		{"http://[::1]:80", false},
+	} {
+		u, err := url.Parse(tc.in)
+		if err != nil {
+			t.Fatalf("url.Parse(%q) = %v", tc.in, err)
+		}
+		if got := HasNonASCIIHost(u); got != tc.want {
+			t.Errorf("HasNonASCIIHost(%q) = %v, want %v", tc.in, got, tc.want)
+		}
+	}
+	if HasNonASCIIHost(nil) {
+		t.Error("HasNonASCIIHost(nil) = true, want false")
+	}
+}

@@ -349,6 +349,11 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 			if !ok {
 				return Config{}, fmt.Errorf("%s must list origins such as https://ownsand.delino.io", EnvCORSOrigins)
 			}
+			// A browser sends an internationalized host in Punycode, so an origin in its
+			// Unicode spelling would never match the Origin header.
+			if weborigin.HasNonASCIIHost(u) {
+				return Config{}, fmt.Errorf("%s must list internationalized hostnames in Punycode, such as https://xn--bcher-kva.example", EnvCORSOrigins)
+			}
 			cfg.CORSOrigins = append(cfg.CORSOrigins, canonical)
 		}
 		if len(cfg.CORSOrigins) == 0 {
