@@ -709,7 +709,7 @@ func newStack(t *testing.T, opts ...stackOptions) *stack {
 	user = s.userClient(ownsand.TransportAuto)
 
 	if runtimeEnv == nil {
-		runtimeEnv = []string{"OWNSAND_AGENT_RUNTIME=process", "OWNSAND_AGENT_GUEST_BINARY=" + filepath.Join(bins, "ownsand-guest")}
+		runtimeEnv = processRuntimeEnv(bins)
 		s.processRuntime = true
 	}
 	for i := range o.agents {
@@ -785,6 +785,20 @@ func agentBaseEnv(stateDir, apiURL string, runtimeEnv []string) []string {
 	}, runtimeEnv...)
 	// Pin the run and restart origin even when the shell sets an override.
 	return append(env, "OWNSAND_AGENT_API_URL="+apiURL)
+}
+
+// processRuntimeEnv returns the agent environment of the process runtime of
+// the fixture. The agent starts the guest helper without a --log-level flag,
+// so the helper reads OWNSAND_GUEST_LOG_LEVEL from the inherited environment
+// and stops on an invalid value in the shell. The fixture does not exercise
+// the guest log level, so it pins a valid one. The restart reuses this
+// environment through agentProc.env.
+func processRuntimeEnv(bins string) []string {
+	return []string{
+		"OWNSAND_AGENT_RUNTIME=process",
+		"OWNSAND_AGENT_GUEST_BINARY=" + filepath.Join(bins, "ownsand-guest"),
+		"OWNSAND_GUEST_LOG_LEVEL=info",
+	}
 }
 
 // startAgent enrolls agent i, starts it and waits for its device to reconcile.
