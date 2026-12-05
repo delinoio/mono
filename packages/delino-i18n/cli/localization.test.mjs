@@ -788,6 +788,59 @@ test("Markdown protects full inline destinations, definitions and autolinks", ()
   }
 });
 
+test("Markdown protects email and URI autolink destinations of any scheme", () => {
+  for (const [link, changed] of [
+    ["<support@example.test>", "<other@example.test>"],
+    ["<mailto:support@example.test>", "<mailto:other@example.test>"],
+    ["<ftp://example.test/file>", "<ftp://example.test/other>"],
+    ["<tel:+15550100>", "<tel:+15550199>"],
+    ["<urn:isbn:0451450523>", "<urn:isbn:0451450524>"],
+    ["<HTTPS://example.test/a>", "<HTTPS://example.test/b>"],
+  ]) {
+    const source = `Contact ${link} today.`;
+    const translated = `오늘 ${link}에 연락하세요.`;
+    validateTranslation(source, translated, true);
+    // Substitution, removal and duplication fail.
+    for (const target of [
+      `오늘 ${changed}에 연락하세요.`,
+      "오늘 연락하세요.",
+      `오늘 ${link} ${link}에 연락하세요.`,
+    ])
+      assert.throws(
+        () => validateTranslation(source, target, true),
+        /protected links/u,
+        target,
+      );
+  }
+});
+
+test("Markdown autolink scanning leaves HTML markup, comments, code and prose alone", () => {
+  for (const source of [
+    // Ordinary HTML markup and a comment with angle-bracket text.
+    'Use <span class="note">text</span> and <br> here.',
+    "Text <!-- <not a link> --> more.",
+    // Not an autolink: a space, no scheme, no colon or no address.
+    "Write <a b> or <x:> or <1:abc> or <@example.test> or <a@> here.",
+    "Compare 1 < 2 and 3 > 2.",
+    // Protected code spans stay protected.
+    "Write `<support@example.test>` literally.",
+  ]) {
+    validateTranslation(source, source.replace("Write", "Schreibe"), true);
+  }
+  // An angle-bracket address inside a code span is code, so it stays unchanged.
+  assert.throws(
+    () =>
+      validateTranslation(
+        "Write `<support@example.test>` here.",
+        "Write `<other@example.test>` here.",
+        true,
+      ),
+    /code spans/u,
+  );
+  // Text that is not an autolink can change freely.
+  validateTranslation("Use <a b> here.", "Use <c d> here.", true);
+});
+
 function assertLinksProtected(source, target, changed) {
   validateTranslation(source, target, true);
   assert.throws(
