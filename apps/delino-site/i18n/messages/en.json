@@ -3,6 +3,7 @@
   "nav.darkMode": "Dark mode",
   "nav.menuLabel": "Navigation menu",
   "home.featuresHeading": "Features",
+  "llms.hintText": "For AI agents: the complete documentation index is available at {{llmsTxtUrl}}, the full documentation bundle is available at {{llmsFullTxtUrl}}.",
   "theme.languagesText": "Languages",
   "theme.themeText": "Theme",
   "theme.versionsText": "Versions",

@@ -2,6 +2,7 @@
   "nav.docs": "Documentation",
   "nav.menuLabel": "Menu de navigation",
   "home.featuresHeading": "Fonctionnalités",
+  "llms.hintText": "Pour les agents IA : l'index complet de la documentation est disponible à l'adresse {{llmsTxtUrl}}, et l'ensemble complet de la documentation est disponible à l'adresse {{llmsFullTxtUrl}}.",
   "theme.languagesText": "Langues",
   "theme.themeText": "Thème",
   "theme.versionsText": "Versions",

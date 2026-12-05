@@ -5,6 +5,7 @@
   "sidebar.gettingStarted": "시작하기",
   "nav.menuLabel": "탐색 메뉴",
   "search.clearLabel": "검색어 지우기",
+  "llms.hintText": "AI 에이전트용 안내: 전체 문서 색인: {{llmsTxtUrl}}, 전체 문서 번들: {{llmsFullTxtUrl}}.",
   "theme.languagesText": "언어",
   "theme.themeText": "테마",
   "theme.versionsText": "버전",

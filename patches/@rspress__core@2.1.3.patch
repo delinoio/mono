@@ -1,3 +1,88 @@
+diff --git a/dist/node/ssg/renderPages.js b/dist/node/ssg/renderPages.js
+index efeee298c8603cbb3f25ef89f0a1ab1bc1e6c881..94fe23db542d2f950a48281f6fbe452220802cf9 100644
+--- a/dist/node/ssg/renderPages.js
++++ b/dist/node/ssg/renderPages.js
+@@ -11,15 +11,32 @@ import { hintSSGFailed } from "../logger/hint.js";
+ import { renderHtmlTemplate } from "./renderHtmlTemplate.js";
+ const picocolors = rspackRequire("../../node_modules/.pnpm/picocolors@1.1.1/node_modules/picocolors/picocolors.js");
+ var picocolors_default = /*#__PURE__*/ compatGetDefaultExport(picocolors);
++// Delino patch: Rspress 2.1.3 renders one synthetic `404.html` for the whole
++// site, in the default language. A static host that serves the closest
++// `404.html` of a missing URL (Cloudflare Pages) then answers a missing
++// `/ko/...` URL with the default-language page, and the client hydrates it as
++// Korean. Render one more synthetic 404 page, `/<lang>/404`, for every other
++// language, so the host serves the page of the language of the leading route
++// segment. These routes exist only here, so the sitemap, hreflang alternates,
++// Markdown output and `llms.txt` lists never include them. Remove this patch
++// when upstream renders a 404 page per language.
++function pushNotFoundRoutes(routes, routeService, config) {
++    const notFoundRoutePaths = [
++        '/404'
++    ];
++    const locales = config.locales ?? config.themeConfig?.locales ?? [];
++    for (const { lang } of locales)if (lang && lang !== config.lang) notFoundRoutePaths.push(`/${lang}/404`);
++    for (const routePath of notFoundRoutePaths)if (!routeService.isExistRoute(routePath)) routes.push({
++        routePath
++    });
++}
+ async function renderPages(routeService, config, ssrBundlePath, htmlTemplate, emitAsset, workerOutputDistPath, routeChunkAssets) {
+     const startTime = Date.now();
+     const ssg = config.ssg ?? true;
+     try {
+         const routes = routeService.getRoutes();
+         const alternateLinksByRoute = createAlternateLinksByRoute(routes, config);
+-        if (!routeService.isExistRoute('/404')) routes.push({
+-            routePath: '/404'
+-        });
++        pushNotFoundRoutes(routes, routeService, config);
+         if ('object' == typeof ssg && Array.isArray(ssg?.experimentalExcludeRoutePaths) && ssg.experimentalExcludeRoutePaths.length > 0) {
+             const shouldIgnoreRoutePaths = new Set();
+             const shouldIgnoreRoutePathsRegExp = [];
+@@ -110,9 +127,7 @@ async function renderCSRPage(head, route, htmlTemplate, alternateLinksByRoute, e
+ async function renderCSRPages(routeService, config, htmlTemplate, emitAsset, routeChunkAssets) {
+     const routes = routeService.getRoutes();
+     const alternateLinksByRoute = createAlternateLinksByRoute(routes, config);
+-    if (!routeService.isExistRoute('/404')) routes.push({
+-        routePath: '/404'
+-    });
++    pushNotFoundRoutes(routes, routeService, config);
+     await Promise.all(routes.map((route)=>renderCSRPage(config.head, route, htmlTemplate, alternateLinksByRoute, emitAsset, routeChunkAssets)));
+ }
+ export { renderCSRPages, renderPages };
+diff --git a/dist/runtime/initPageData.js b/dist/runtime/initPageData.js
+index 0dd59b5d465f1857d061b1bdc7fb75eecc665c77..b2b59a6aa6d1beb7b4823c3f2167dd824fff9f83 100644
+--- a/dist/runtime/initPageData.js
++++ b/dist/runtime/initPageData.js
+@@ -26,13 +26,24 @@ async function initPageData(routePath) {
+     let lang = siteData.lang || '';
+     let version = siteData.multiVersion?.default || '';
+     const path = routePath.replace(/^\//, '').split('/').slice(0, 2);
+-    if (siteData.locales.length) {
+-        const result = siteData.locales.find(({ lang })=>path.includes(lang));
+-        if (result) lang = result.lang;
+-    }
++    // Delino patch: the language of a synthetic 404 page comes from the leading
++    // route segment only (after the version segment, when a version leads).
++    // Rspress 2.1.3 accepts a language name in either of the first two segments,
++    // so `/guide/ko` resolved to Korean on the client while the static `404.html`
++    // for that path is rendered in English, a hydration mismatch. Remove this
++    // patch when upstream matches the language at its route position.
++    let version404 = '';
+     if (siteData.multiVersion.versions) {
+         const result = siteData.multiVersion.versions.find((version)=>path.includes(version));
+-        if (result) version = result;
++        if (result) {
++            version = result;
++            version404 = path[0] === result ? result : '';
++        }
++    }
++    if (siteData.locales.length) {
++        const leading = version404 ? path[1] : path[0];
++        const result = siteData.locales.find(({ lang })=>lang === leading);
++        if (result) lang = result.lang;
+     }
+     return {
+         pagePath: '',
 diff --git a/dist/runtime/utils.js b/dist/runtime/utils.js
 index b8a12b56a6532627ba60f5afdb2246ed0e894c26..dc1e8a0115895701101f5732ff2215bf7eaaac63 100644
 --- a/dist/runtime/utils.js

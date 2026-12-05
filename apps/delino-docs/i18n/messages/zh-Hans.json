@@ -5,6 +5,7 @@
   "sidebar.gettingStarted": "快速入门",
   "nav.menuLabel": "导航菜单",
   "search.clearLabel": "清除搜索内容",
+  "llms.hintText": "面向 AI 代理: 完整文档索引: {{llmsTxtUrl}}, 完整文档合集: {{llmsFullTxtUrl}}.",
   "theme.languagesText": "语言",
   "theme.themeText": "主题",
   "theme.versionsText": "版本",
