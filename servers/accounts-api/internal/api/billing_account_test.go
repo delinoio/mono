@@ -1206,6 +1206,13 @@ func TestDeleteBillingAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Capture the audit events that exist before the deletion, so the retention
+	// check below can tell the earlier events from the deletion event.
+	auditBefore := auditEvents(t, env, f.AccountID)
+	if len(auditBefore) == 0 {
+		t.Fatal("no audit events before the deletion")
+	}
+
 	wantCode(t, del(), 0)
 
 	// The deleted billing account is not found for every RPC and member.
@@ -1234,15 +1241,102 @@ func TestDeleteBillingAccount(t *testing.T) {
 	// The records stay: the soft-deleted row, the link history and the audit
 	// events.
 	var deleted bool
-	var links, events int
+	var links int
 	if err := env.DB.Pool.QueryRow(ctx(), `SELECT delete_time IS NOT NULL FROM billing_accounts WHERE billing_account_id = $1`, f.AccountID).Scan(&deleted); err != nil || !deleted {
 		t.Fatalf("billing account row: deleted=%v err=%v", deleted, err)
 	}
 	if err := env.DB.Pool.QueryRow(ctx(), `SELECT count(*) FROM organization_links WHERE billing_account_id = $1`, f.AccountID).Scan(&links); err != nil || links != 1 {
 		t.Fatalf("link history rows = %d, %v", links, err)
 	}
-	if err := env.DB.Pool.QueryRow(ctx(), `SELECT count(*) FROM billing_audit_events WHERE billing_account_id = $1`, f.AccountID).Scan(&events); err != nil || events == 0 {
-		t.Fatalf("audit events = %d, %v", events, err)
+	// Every earlier audit event stays, and the deletion adds exactly one
+	// billing_account_deleted event. A count that is not zero is not enough:
+	// the deletion event alone would satisfy it.
+	if problem := auditRetentionProblem(auditBefore, auditEvents(t, env, f.AccountID)); problem != "" {
+		t.Fatal(problem)
+	}
+}
+
+// auditEvent is one billing audit event of a billing account.
+type auditEvent struct {
+	ID   string
+	Kind string
+}
+
+// auditEvents returns the audit events of a billing account in ID order.
+func auditEvents(t *testing.T, env *testenv.Env, accountID string) []auditEvent {
+	t.Helper()
+	rows, err := env.DB.Pool.Query(ctx(), `SELECT audit_event_id::text, kind FROM billing_audit_events
+		WHERE billing_account_id = $1 ORDER BY audit_event_id`, accountID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var events []auditEvent
+	for rows.Next() {
+		var e auditEvent
+		if err := rows.Scan(&e.ID, &e.Kind); err != nil {
+			t.Fatal(err)
+		}
+		events = append(events, e)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return events
+}
+
+// auditRetentionProblem checks the audit events of an account after a
+// deletion against the events captured before it. It returns an empty string
+// when every earlier event is still present and the only new event is one
+// billing_account_deleted event.
+func auditRetentionProblem(before, after []auditEvent) string {
+	afterByID := make(map[string]auditEvent, len(after))
+	for _, e := range after {
+		afterByID[e.ID] = e
+	}
+	for _, e := range before {
+		if _, ok := afterByID[e.ID]; !ok {
+			return fmt.Sprintf("audit event %s (%s) is missing after the deletion", e.ID, e.Kind)
+		}
+		delete(afterByID, e.ID)
+	}
+	if len(afterByID) != 1 {
+		return fmt.Sprintf("%d new audit events after the deletion, want exactly 1: %v", len(afterByID), afterByID)
+	}
+	for _, e := range afterByID {
+		if e.Kind != "billing_account_deleted" {
+			return fmt.Sprintf("the new audit event is %q, want billing_account_deleted", e.Kind)
+		}
+	}
+	return ""
+}
+
+func TestAuditRetentionProblem(t *testing.T) {
+	t.Parallel()
+	created := auditEvent{ID: "01900000-0000-7000-8000-0000000000b1", Kind: "billing_account_created"}
+	renamed := auditEvent{ID: "01900000-0000-7000-8000-0000000000b2", Kind: "billing_account_renamed"}
+	deleted := auditEvent{ID: "01900000-0000-7000-8000-0000000000b3", Kind: "billing_account_deleted"}
+	extra := auditEvent{ID: "01900000-0000-7000-8000-0000000000b4", Kind: "invitation_created"}
+	before := []auditEvent{created, renamed}
+	tests := []struct {
+		name  string
+		after []auditEvent
+		ok    bool
+	}{
+		{"all kept and one deletion event", []auditEvent{created, renamed, deleted}, true},
+		{"only the deletion event remains", []auditEvent{deleted}, false},
+		{"an earlier event is omitted", []auditEvent{created, deleted}, false},
+		{"no deletion event is added", []auditEvent{created, renamed}, false},
+		{"the new event is not a deletion", []auditEvent{created, renamed, extra}, false},
+		{"two new events", []auditEvent{created, renamed, deleted, extra}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := auditRetentionProblem(before, tt.after); (got == "") != tt.ok {
+				t.Fatalf("auditRetentionProblem = %q, want ok=%v", got, tt.ok)
+			}
+		})
 	}
 }
 
