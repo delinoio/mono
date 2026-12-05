@@ -503,20 +503,29 @@ func (s *Service) standingCandidates(ctx context.Context, at time.Time, service 
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
-// pageDue returns the billing accounts that need a recomputation at one
-// decision time after a page was selected: suspensions of the page past their
-// deadline, plus expired credit or confirmed cancellations that no sweep
-// recorded yet. The standing check covers the accounts of the page, or every
-// link of the service when wholeService is set, because a link behind a
-// cursor can move into the page with a new sequence.
-func (s *Service) pageDue(ctx context.Context, service string, statuses []OrganizationStatus, wholeService bool) ([]string, error) {
+// pageDue reports what must happen before a page of statuses is final at one
+// decision time after the page was selected. It returns the billing accounts
+// that need a recomputation: suspensions of the page past their deadline,
+// plus expired credit or confirmed cancellations that no sweep recorded yet.
+// The standing check covers the accounts of the page, or every link of the
+// service when wholeService is set, because a link behind a cursor can move
+// into the page with a new sequence.
+//
+// reread is true when a captured row no longer matches its persisted row,
+// because a concurrent transaction committed a change (or an unlink) after
+// the page was selected. The standing check cannot see such a row: it only
+// selects accounts whose persisted links still look stale, and a link that a
+// concurrent refresh already corrected looks current. The caller must read
+// the same page again, with the same cursor and limit, so that it never
+// returns the copy captured before the deadline.
+func (s *Service) pageDue(ctx context.Context, service string, statuses []OrganizationStatus, wholeService bool) (due []string, reread bool, err error) {
 	now := s.timestamp()
-	due := s.dueAccounts(statuses, now)
+	due = s.dueAccounts(statuses, now)
 	var ids []string
 	limit := statusRefreshBatchSize
 	if !wholeService {
 		if len(statuses) == 0 {
-			return due, nil
+			return due, false, nil
 		}
 		ids = make([]string, 0, len(statuses))
 		seen := map[string]bool{}
@@ -531,7 +540,7 @@ func (s *Service) pageDue(ctx context.Context, service string, statuses []Organi
 	}
 	standing, err := s.standingCandidates(ctx, now, service, nil, nil, ids, nil, limit)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	have := map[string]bool{}
 	for _, id := range due {
@@ -542,7 +551,34 @@ func (s *Service) pageDue(ctx context.Context, service string, statuses []Organi
 			due = append(due, id)
 		}
 	}
-	return due, nil
+	// The statement above and this one each take their own snapshot, so the
+	// comparison also sees a change that committed while they ran.
+	reread, err = pageChanged(ctx, s.db.Pool, statuses)
+	if err != nil {
+		return nil, false, err
+	}
+	return due, reread, nil
+}
+
+// pageChanged reports whether any link of statuses has a persisted status
+// sequence other than the captured one, or is no longer a current link.
+func pageChanged(ctx context.Context, q db.Querier, statuses []OrganizationStatus) (bool, error) {
+	if len(statuses) == 0 {
+		return false, nil
+	}
+	linkIDs := make([]string, len(statuses))
+	sequences := make([]int64, len(statuses))
+	for i, o := range statuses {
+		linkIDs[i], sequences[i] = o.LinkID, o.Sequence
+	}
+	var changed bool
+	err := q.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM unnest($1::uuid[], $2::bigint[]) AS c(link_id, sequence)
+		LEFT JOIN organization_links l
+			ON l.organization_link_id = c.link_id AND l.unlink_time IS NULL
+		WHERE l.organization_link_id IS NULL OR COALESCE(l.status_sequence, 0) <> c.sequence)`,
+		linkIDs, sequences).Scan(&changed)
+	return changed, err
 }
 
 func nonNilIDs(ids []string) []string {
@@ -587,11 +623,11 @@ func (s *Service) CurrentStatuses(ctx context.Context, service string, organizat
 
 		// Another link can become due while the sweep waits for an account
 		// lock. Reread the same scope and check the deadlines again.
-		due, err := s.pageDue(ctx, service, statuses, false)
+		due, reread, err := s.pageDue(ctx, service, statuses, false)
 		if err != nil {
 			return nil, err
 		}
-		if len(due) == 0 {
+		if len(due) == 0 && !reread {
 			return statuses, nil
 		}
 		for _, accountID := range due {
@@ -733,11 +769,11 @@ func (s *Service) ListStatusChanges(ctx context.Context, service string, after i
 		// Deadlines can pass during the sweep or a previous recomputation.
 		// Read the same page again after syncing because new sequences can
 		// move links out of the page and make room for other links.
-		due, err := s.pageDue(ctx, service, statuses, true)
+		due, reread, err := s.pageDue(ctx, service, statuses, true)
 		if err != nil {
 			return nil, err
 		}
-		if len(due) == 0 {
+		if len(due) == 0 && !reread {
 			return statuses, nil
 		}
 		for _, accountID := range due {
@@ -812,15 +848,17 @@ func (s *Service) LinkedOrganizations(ctx context.Context, accountID string, aft
 
 		// A deadline can pass while the sweep or the page query waits.
 		// After recomputing, read the same page for the persisted statuses and sequences.
-		due, err := s.pageDue(ctx, "", statuses, false)
+		due, reread, err := s.pageDue(ctx, "", statuses, false)
 		if err != nil {
 			return nil, err
 		}
-		if len(due) == 0 {
+		if len(due) == 0 && !reread {
 			return statuses, nil
 		}
-		if err := s.SyncAccount(ctx, accountID); err != nil {
-			return nil, err
+		if len(due) > 0 {
+			if err := s.SyncAccount(ctx, accountID); err != nil {
+				return nil, err
+			}
 		}
 	}
 }
