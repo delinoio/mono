@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -46,28 +46,45 @@ function portInUse(port) {
   });
 }
 
-// A killed process that has not been reaped yet is a zombie: it holds no port
-// and is not running, so it counts as gone.
-function isRunning(pid) {
+// The inspection runs synchronously on the test thread, so a stalled `ps`
+// would also stop the timers and cleanup that must still run. Bound every
+// call and report the stall as a diagnostic failure instead of hanging or
+// reading it as "not running".
+const PsTimeout = 10_000;
+
+// Returns the trimmed `ps` output for one pid. `ps` exits 1 when no process
+// matches, which is an empty answer. A stall (ETIMEDOUT, after SIGKILL of the
+// probe) and any other failure throw with the probe as context.
+function ps(field, pid, { env = process.env, timeout = PsTimeout } = {}) {
   try {
-    const state = execFileSync("ps", ["-o", "stat=", "-p", String(pid)], {
+    return execFileSync("ps", ["-o", `${field}=`, "-p", String(pid)], {
       encoding: "utf8",
+      env,
+      timeout,
+      killSignal: "SIGKILL",
     }).trim();
-    return state !== "" && !state.startsWith("Z");
-  } catch {
-    return false;
+  } catch (error) {
+    if (error.code === "ETIMEDOUT") {
+      throw new Error(
+        `ps -o ${field}= -p ${pid} did not answer within ${timeout} ms`,
+        { cause: error },
+      );
+    }
+    if (error.status !== 1) throw error;
+    return "";
   }
 }
 
-function parentOf(pid) {
-  try {
-    const out = execFileSync("ps", ["-o", "ppid=", "-p", String(pid)], {
-      encoding: "utf8",
-    }).trim();
-    return out === "" ? null : Number(out);
-  } catch {
-    return null;
-  }
+// A killed process that has not been reaped yet is a zombie: it holds no port
+// and is not running, so it counts as gone.
+function isRunning(pid, options) {
+  const state = ps("stat", pid, options);
+  return state !== "" && !state.startsWith("Z");
+}
+
+function parentOf(pid, options) {
+  const out = ps("ppid", pid, options);
+  return out === "" ? null : Number(out);
 }
 
 // The fake server. Every forwarded signal prints one event. The mode (set
@@ -510,7 +527,10 @@ for (const [phase, label] of [
         assert.equal(parentOf(run.supervisor), run.child.pid);
         all = [build.go, build.descendant, run.supervisor];
       }
-      assert.ok(all.every(isRunning), "a recorded process is not running");
+      assert.ok(
+        all.every((pid) => isRunning(pid)),
+        "a recorded process is not running",
+      );
 
       // What a task runner's forced stop does: SIGKILL to the whole group of
       // the task. The launcher is in it; the supervised phase is not.
@@ -579,7 +599,7 @@ test(
     );
     await waitBuildSignal(run, 0, "SIGTERM");
     assert.ok(
-      [go, descendant, supervisor].every(isRunning),
+      [go, descendant, supervisor].every((pid) => isRunning(pid)),
       "a process stopped before the teardown",
     );
 
@@ -652,7 +672,7 @@ for (const [phase, label] of [
         assert.deepEqual(buildSignals(run, "descendant_signal"), ["SIGTERM"]);
       }
       assert.ok(
-        all.every(isRunning),
+        all.every((pid) => isRunning(pid)),
         `a ${phase} process stopped during grace`,
       );
 
@@ -700,7 +720,7 @@ for (const [requests, code] of [
         await waitBuildSignal(run, index, signal);
       }
       assert.equal(run.exit, null, "the launcher exited before the build");
-      assert.ok(pids.every(isRunning));
+      assert.ok(pids.every((pid) => isRunning(pid)));
       assert.equal(readdirSync(run.buildTmp).length, 1);
       writeFileSync(join(run.markerDir, "exit"), "");
 
@@ -726,7 +746,7 @@ test(
     process.kill(run.child.pid, "SIGTERM");
     await waitBuildSignal(run, 0, "SIGTERM");
     assert.equal(run.exit, null);
-    assert.ok(pids.every(isRunning));
+    assert.ok(pids.every((pid) => isRunning(pid)));
     assert.equal(readdirSync(run.buildTmp).length, 1);
     await waitGone(
       run,
@@ -778,7 +798,9 @@ test(
       `the launcher did not probe the build group before removing output: ${run.stderr}`,
     );
     assert.equal(
-      [build.go, build.descendant, run.supervisor].some(isRunning),
+      [build.go, build.descendant, run.supervisor].some((pid) =>
+        isRunning(pid),
+      ),
       false,
       "a build process survived the launcher",
     );
@@ -931,6 +953,81 @@ test(
       readdirSync(run.buildTmp),
       [],
       "build output was not removed",
+    );
+  },
+);
+
+test(
+  "a stalled ps probe fails within its deadline and fixture cleanup still runs",
+  { skip, timeout: Timeout },
+  async (t) => {
+    // A PATH-shadowed `ps` that never answers. The `exec` makes the sleeper
+    // the process that the probe timeout kills, so no real process is
+    // signalled and nothing is left behind.
+    const stub = mkdtempSync(join(tmpdir(), "ownsand-api-stalled-ps-"));
+    t.after(() => rmSync(stub, { recursive: true, force: true }));
+    writeFileSync(join(stub, "ps"), "#!/bin/sh\nexec sleep 30\n");
+    chmodSync(join(stub, "ps"), 0o755);
+    const stalled = {
+      env: { ...process.env, PATH: stub + delimiter + process.env.PATH },
+      timeout: 200,
+    };
+
+    // The control: a prompt `ps` reports the same data as before the bound.
+    const gone = spawnSync(process.execPath, ["-e", ""]).pid;
+    assert.equal(isRunning(process.pid), true);
+    assert.equal(parentOf(process.pid), process.ppid);
+    assert.equal(isRunning(gone), false);
+    assert.equal(parentOf(gone), null);
+
+    const started = performance.now();
+    assert.throws(
+      () => ps("stat", process.pid, stalled),
+      (error) => {
+        assert.match(
+          error.message,
+          /^ps -o stat= -p \d+ did not answer within 200 ms$/,
+        );
+        assert.equal(error.cause.code, "ETIMEDOUT");
+        return true;
+      },
+    );
+    // A stall is an inspection failure, never "not running" or "no parent".
+    assert.throws(
+      () => isRunning(process.pid, stalled),
+      /did not answer within 200 ms/,
+    );
+    assert.throws(
+      () => parentOf(process.pid, stalled),
+      /ps -o ppid= -p \d+ did not answer within 200 ms/,
+    );
+    assert.ok(
+      performance.now() - started < 5_000,
+      "the stalled probe was not bounded by its deadline",
+    );
+
+    // The observation failure is reported inside the subtest, and the
+    // launcher cleanup that does not depend on `ps` still completes.
+    let run;
+    await t.test("a launcher whose observation stalls", async (st) => {
+      run = startLauncher(st);
+      const server = await waitServer(run);
+      assert.throws(
+        () => isRunning(server.pid, stalled),
+        /did not answer within 200 ms/,
+      );
+    });
+    await waitFor(
+      run,
+      () => run.outputClosed,
+      "the launcher output to close after cleanup",
+    );
+    assert.equal(existsSync(run.tmp), false, "fixture files survived");
+    assert.equal(await portInUse(run.port), false, "a listener survived");
+    assert.equal(
+      [...run.pids].some((pid) => isRunning(pid)),
+      false,
+      "a fixture process survived cleanup",
     );
   },
 );
