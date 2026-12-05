@@ -61,6 +61,14 @@ func pauseRPC(c *testenv.Clients, orgID, sandboxID string) (*ownsandv1.Sandbox, 
 	return pauseRPCWithContext(context.Background(), c, orgID, sandboxID)
 }
 
+// pauseRetryBudget and pauseRetryDelay bound pauseRPCRetryingCommandWait:
+// one deadline of pauseRetryBudget covers every attempt and every wait, and
+// a failed attempt is followed by at most pauseRetryDelay of waiting.
+const (
+	pauseRetryBudget = 30 * time.Second
+	pauseRetryDelay  = 100 * time.Millisecond
+)
+
 // pauseRPCRetryingCommandWait is pauseRPC for a fixture with a very short
 // Timing.CommandWait. The short wait lets an enforcement pass give up on a
 // held resume quickly, but the same wait also bounds the agent round trip of
@@ -72,17 +80,55 @@ func pauseRPC(c *testenv.Clients, orgID, sandboxID string) (*ownsandv1.Sandbox, 
 // refusal for an unresolved automatic billing resume, is returned as is.
 func pauseRPCRetryingCommandWait(t *testing.T, c *testenv.Clients, orgID, sandboxID string) (*ownsandv1.Sandbox, error) {
 	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
+	return retryPauseWithinBudget(t, pauseRetryBudget, pauseRetryDelay, func(ctx context.Context) (*ownsandv1.Sandbox, error) {
+		return pauseRPCWithContext(ctx, c, orgID, sandboxID)
+	})
+}
+
+// retryPauseWithinBudget calls pause until it succeeds, fails with an error
+// that is not worth retrying, or the budget is spent. One context with the
+// budget as its deadline governs the whole loop: it is passed to every
+// attempt, so a blocked RPC cannot outlast the budget, and it bounds the
+// delay between attempts, so no attempt starts after the budget expired. A
+// delay never runs past the deadline. When the budget ends, the error of the
+// last attempt is returned. A timer that fires together with the deadline
+// cannot start another attempt: the loop waits for the context instead.
+func retryPauseWithinBudget(t *testing.T, budget, delay time.Duration, pause func(ctx context.Context) (*ownsandv1.Sandbox, error)) (*ownsandv1.Sandbox, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
+	defer cancel()
 	for attempt := 1; ; attempt++ {
-		sb, err := pauseRPC(c, orgID, sandboxID)
-		if err == nil || connect.CodeOf(err) != connect.CodeUnavailable || time.Now().After(deadline) ||
-			(!strings.Contains(err.Error(), "the agent did not confirm the sandbox command") &&
-				!strings.Contains(err.Error(), "a caller pause is still unresolved")) {
+		sb, err := pause(ctx)
+		if err == nil || !isRetryablePauseError(err) || ctx.Err() != nil {
 			return sb, err
 		}
 		t.Logf("PauseSandbox attempt %d ended before the agent's result was recorded: %v", attempt, err)
-		time.Sleep(100 * time.Millisecond)
+		// A timer, not time.Sleep, so the wait ends with the budget. When
+		// the delay does not fit into the time left, the wait is capped to
+		// that time and ends the loop: an attempt that could only start at
+		// the deadline would start after the budget expired.
+		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= delay {
+			<-ctx.Done()
+			return sb, err
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+		}
+		if ctx.Err() != nil {
+			return sb, err
+		}
 	}
+}
+
+// isRetryablePauseError reports whether err is one of the two answers that
+// pauseRPCRetryingCommandWait retries.
+func isRetryablePauseError(err error) bool {
+	return connect.CodeOf(err) == connect.CodeUnavailable &&
+		(strings.Contains(err.Error(), "the agent did not confirm the sandbox command") ||
+			strings.Contains(err.Error(), "a caller pause is still unresolved"))
 }
 
 func pauseRPCWithContext(ctx context.Context, c *testenv.Clients, orgID, sandboxID string) (*ownsandv1.Sandbox, error) {
