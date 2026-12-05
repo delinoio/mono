@@ -21,6 +21,26 @@ func TestWaitReadyResultRechecksExitAfterReadiness(t *testing.T) {
 	}
 }
 
+// TestWaitReadyResultReadyAndExitedSimultaneously covers the case where the
+// readiness probe already succeeded and the helper has already exited. The
+// select in waitReadyResult picks a ready branch at random, so only the exit
+// recheck after a successful probe makes the result deterministic. The loop
+// makes a missing recheck fail with probability 1 - 2^-iterations.
+func TestWaitReadyResultReadyAndExitedSimultaneously(t *testing.T) {
+	t.Parallel()
+
+	const iterations = 1000
+	for i := 0; i < iterations; i++ {
+		ready := make(chan error, 1)
+		ready <- nil
+		exited := make(chan struct{})
+		close(exited)
+		if err := waitReadyResult(ready, exited); !errors.Is(err, errHelperExitedDuringStart) {
+			t.Fatalf("iteration %d: waitReadyResult() with ready delivered and exit closed = %v, want %v", i, err, errHelperExitedDuringStart)
+		}
+	}
+}
+
 func TestWaitReadyResultProbeAndExit(t *testing.T) {
 	t.Parallel()
 
