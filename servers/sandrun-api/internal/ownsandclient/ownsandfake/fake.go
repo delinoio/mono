@@ -411,8 +411,9 @@ func (c *client) CreateSandbox(ctx context.Context, req *ownsandv1.CreateSandbox
 	if req.GetIdempotencyKey() == "" || req.GetPlacement().GetDeviceId() != "" {
 		return nil, connect.NewWireError(connect.CodeInvalidArgument, errors.New("SandRun sends an idempotency key and no device ID"))
 	}
-	// Match and store the same request snapshot so later caller edits cannot change the sandbox.
-	req = proto.CloneOf(req)
+	// Match and store the same normalized request snapshot so later caller edits
+	// cannot change the sandbox and an omitted organization_id equals the explicit one.
+	req = o.normalizeCreateRequest(req)
 	encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(req)
 	if err != nil {
 		return nil, err
@@ -459,6 +460,19 @@ func (c *client) CreateSandbox(ctx context.Context, req *ownsandv1.CreateSandbox
 	return o.createReply(sb), nil
 }
 
+// normalizeCreateRequest returns a clone of req with an omitted organization_id
+// set to the organization of the client. The SDK fills organization_id with the
+// client default before it sends a request, so an omitted and an explicit
+// organization_id are the same request and must encode to the same bytes. The
+// caller's request stays unchanged.
+func (o *Org) normalizeCreateRequest(req *ownsandv1.CreateSandboxRequest) *ownsandv1.CreateSandboxRequest {
+	normalized := proto.CloneOf(req)
+	if normalized.GetOrganizationId() == "" {
+		normalized.OrganizationId = o.ID
+	}
+	return normalized
+}
+
 // createReply returns the sandbox of a successful CreateSandbox, rewritten by
 // CreateResponseRewrite when it is set.
 func (o *Org) createReply(sb *ownsandv1.Sandbox) *ownsandv1.Sandbox {
@@ -480,7 +494,7 @@ func (c *client) GetSandboxByCreateRequest(_ context.Context, req *ownsandv1.Cre
 	if !ok || (orgID != "" && orgID != o.ID) {
 		return nil, connect.NewWireError(connect.CodeNotFound, errors.New("sandbox create key not found"))
 	}
-	encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(req)
+	encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(o.normalizeCreateRequest(req))
 	if err != nil {
 		return nil, err
 	}
