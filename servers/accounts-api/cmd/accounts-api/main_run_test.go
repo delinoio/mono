@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -29,6 +30,7 @@ import (
 	"github.com/delinoio/mono/servers/accounts-api/internal/db"
 	"github.com/delinoio/mono/servers/accounts-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/internal/telemetry"
+	"github.com/jackc/pgx/v5/pgconn"
 	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
 	collectorpb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
 	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
@@ -71,10 +73,43 @@ func runEnv(metricsAddr string) map[string]string {
 	}
 }
 
+// Environment variables that make pgx read a connection service profile. The
+// run fixtures use a literal DATABASE_URL, so an inherited profile can only
+// break them.
+const (
+	envPGService     = "PGSERVICE"
+	envPGServiceFile = "PGSERVICEFILE"
+)
+
 func setRunEnv(t *testing.T, metricsAddr string) {
 	t.Helper()
+	// pgx merges the profile that PGSERVICE names into every connection
+	// setting. A stale name or file from the caller would make db.OpenWithDirect
+	// fail on the missing service before run binds the metrics listener.
+	t.Setenv(envPGService, "")
+	t.Setenv(envPGServiceFile, "")
 	for name, value := range runEnv(metricsAddr) {
 		t.Setenv(name, value)
+	}
+}
+
+// TestSetRunEnvIgnoresInheritedServiceProfile verifies that a caller's service
+// profile, even one that cannot be resolved, does not affect the run fixtures.
+func TestSetRunEnvIgnoresInheritedServiceProfile(t *testing.T) {
+	t.Setenv(envPGService, "missing_run_test_profile")
+	t.Setenv(envPGServiceFile, filepath.Join(t.TempDir(), "missing_pg_service.conf"))
+	if _, err := pgconn.ParseConfig(runEnv("127.0.0.1:0")["DATABASE_URL"]); err == nil {
+		t.Fatal("fixture URL parsed with a missing service profile; the check cannot detect inheritance")
+	}
+
+	setRunEnv(t, "127.0.0.1:0")
+	for _, name := range []string{envPGService, envPGServiceFile} {
+		if got := os.Getenv(name); got != "" {
+			t.Errorf("%s = %q after setRunEnv; want empty", name, got)
+		}
+	}
+	if _, err := pgconn.ParseConfig(runEnv("127.0.0.1:0")["DATABASE_URL"]); err != nil {
+		t.Errorf("parse fixture URL after setRunEnv: %v", err)
 	}
 }
 
