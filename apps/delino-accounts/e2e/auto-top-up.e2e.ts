@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
+import en from "../i18n/messages/en.json";
+
+// Every amount field shows the accepted input syntax after its hint, in the
+// same text, so a hint is matched together with that guidance.
+const syntax = (example: string) =>
+  en["amount.inputSyntax"].replace("{example}", example);
+const exampleAmount = "$1,000.00";
+const capExample = "$10,000.00";
 
 describe("automatic top-up settings", () => {
   test("shows the limits that apply to the current switch state", async ({
@@ -21,17 +29,25 @@ describe("automatic top-up settings", () => {
       "Enter amounts of $0.00 or more in whole cents. Blank fields save as $0.00. Saved values are available when you turn automatic top-up on.",
     );
     const enabledGuidance = [
-      form.getByText("At least $10.00.", { exact: true }),
-      form.getByText("$25.00 to $10,000.00. Tax is added on top.", {
+      form.getByText(`At least $10.00. ${syntax(exampleAmount)}`, {
         exact: true,
       }),
-      form.getByText("Required. At least the top-up amount.", { exact: true }),
+      form.getByText(
+        `$25.00 to $10,000.00. Tax is added on top. ${syntax(exampleAmount)}`,
+        { exact: true },
+      ),
+      form.getByText(
+        `Required. At least the top-up amount. ${syntax(capExample)}`,
+        { exact: true },
+      ),
     ];
 
     await toggle.click();
     await expect(disabledGuidance).toBeVisible();
     await expect(
-      form.getByText("Tax is added on top.", { exact: true }),
+      form.getByText(`Tax is added on top. ${syntax(exampleAmount)}`, {
+        exact: true,
+      }),
     ).toBeVisible();
     for (const guidance of enabledGuidance) {
       await expect(guidance).toBeHidden();
