@@ -1115,6 +1115,71 @@ describe("appearance switch", () => {
     });
   }
 
+  for (const width of [1440, 1024, 375]) {
+    test(`keeps the appearance in sync when storage rejects writes at ${width}px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width, height: 900 });
+      await browser.emulateMedia({ colorScheme: "light" });
+      // Reject only the Rspress appearance key, as a full or blocked storage
+      // does. Other keys keep working.
+      await browser.addInitScript(() => {
+        const setItem = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (key: string, value: string) {
+          if (key === "rspress-theme-appearance") {
+            throw new DOMException("quota exceeded", "QuotaExceededError");
+          }
+          return setItem.call(this, key, value);
+        };
+      });
+      await app.open("/");
+
+      const toggle = screen.getByRole("button", "Dark mode");
+      async function tabToToggle() {
+        if (width < 1440) {
+          const trigger = screen.getByRole("button", /^Navigation menu$/);
+          await tabTo(browser, ".rp-nav-hamburger", trigger);
+          await browser.keyboard.press("Enter");
+          await expect(trigger).toHaveAttribute("aria-expanded", "true");
+        }
+        await tabTo(browser, ".rp-switch-appearance", toggle);
+        await expect(toggle).toBeFocused();
+      }
+
+      async function expectDarkMode(dark: boolean) {
+        await expect(toggle).toHaveAttribute("aria-pressed", String(dark));
+        expect(
+          await browser.evaluate(() =>
+            document.documentElement.classList.contains("rp-dark"),
+          ),
+        ).toBe(dark);
+        expect(
+          await browser.evaluate(() =>
+            window.localStorage.getItem("rspress-theme-appearance"),
+          ),
+        ).toBeNull();
+      }
+
+      await tabToToggle();
+      await expectDarkMode(false);
+
+      await browser.keyboard.press("Enter");
+      await expectDarkMode(true);
+
+      await browser.keyboard.press("Space");
+      await expectDarkMode(false);
+
+      await toggle.click();
+      await expectDarkMode(true);
+
+      await browser.reload();
+      await tabToToggle();
+      await expectDarkMode(false);
+    });
+  }
+
   test("follows the dark system preference with no saved choice", async ({
     app,
     browser,
