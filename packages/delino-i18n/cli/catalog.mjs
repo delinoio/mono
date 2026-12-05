@@ -680,7 +680,7 @@ export async function loadProject(root) {
   for (const locale of locales) {
     if (
       typeof locale.lang !== "string" ||
-      !/^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/u.test(locale.lang) ||
+      !/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/u.test(locale.lang) ||
       !locale.label?.trim()
     )
       throw new Error("Invalid or duplicate language registry entry.");
