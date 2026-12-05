@@ -3139,6 +3139,11 @@ func TestCreatePublishesRunningWhenVMLivesDuringRunningSave(t *testing.T) {
 	requireStates(t, e.out.states(id), []ownsandv1.SandboxState{ownsandv1.SandboxState_SANDBOX_STATE_CREATING, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING})
 }
 
+// cancellationWakeUpBound bounds how long a fixture waits for a cancelled
+// context to wake a retry wait. It is far below the package timeout and far
+// above the time a working wake-up needs.
+const cancellationWakeUpBound = 30 * time.Second
+
 func TestCreateStopsRetryingRunningRecordAfterCancellation(t *testing.T) {
 	e := newEnv(t)
 	e.m.runningBackoff = time.Hour
@@ -3158,8 +3163,27 @@ func TestCreateStopsRetryingRunningRecordAfterCancellation(t *testing.T) {
 		cancel()
 	}
 
-	entry, err := e.m.Create(ctx, cmd)
-	requireInternal(t, err)
+	// The retry wait is one hour long, so a wait that ignores the cancelled
+	// context would block Create until the package timeout. Run Create in a
+	// goroutine and bound the wait so a missing wake-up fails this fixture
+	// with a focused message instead.
+	type createResult struct {
+		entry *ownsandv1.SandboxStateEntry
+		err   error
+	}
+	created := make(chan createResult, 1)
+	go func() {
+		entry, err := e.m.Create(ctx, cmd)
+		created <- createResult{entry, err}
+	}()
+	var entry *ownsandv1.SandboxStateEntry
+	select {
+	case res := <-created:
+		entry = res.entry
+		requireInternal(t, res.err)
+	case <-time.After(cancellationWakeUpBound):
+		t.Fatalf("Create did not return within %s of cancelling the context: the running-record retry wait ignored the cancellation", cancellationWakeUpBound)
+	}
 	rec := persistedRecord(t, e.st, id)
 	if rec.State != ownsandv1.SandboxState_SANDBOX_STATE_FAILED ||
 		rec.EndReason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED ||
