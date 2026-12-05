@@ -262,7 +262,8 @@
     "messages/deleteAccount.dialog.title": "a4b982a9e0bc24133bce18717f9db74bd70095b79c24ee45c57a8194fb727d4d",
     "messages/deleteAccount.dialog.description": "874957bd319caae69be2e115d91bcf7150a44dc4b109921ddf1f429a76d43f33",
     "messages/auth.sharedSignOutFailed": "2c0f8851e8bf8b13738b99d90de5053fa4cafaeec31588b3614f84e4903835d3",
-    "messages/auth.retrySignOut": "4de64936dffdebb09750d86b34aa1800419a1eb30debe99fbd6fc7109461f9b2"
+    "messages/auth.retrySignOut": "4de64936dffdebb09750d86b34aa1800419a1eb30debe99fbd6fc7109461f9b2",
+    "messages/amount.inputSyntax": "154507ba782512d1ed72eed3e09558d2a85556cd1e9936f7c510db70e15e8d27"
   },
   "ja": {
     "messages/common.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -527,7 +528,8 @@
     "messages/deleteAccount.dialog.title": "a4b982a9e0bc24133bce18717f9db74bd70095b79c24ee45c57a8194fb727d4d",
     "messages/deleteAccount.dialog.description": "874957bd319caae69be2e115d91bcf7150a44dc4b109921ddf1f429a76d43f33",
     "messages/auth.sharedSignOutFailed": "2c0f8851e8bf8b13738b99d90de5053fa4cafaeec31588b3614f84e4903835d3",
-    "messages/auth.retrySignOut": "4de64936dffdebb09750d86b34aa1800419a1eb30debe99fbd6fc7109461f9b2"
+    "messages/auth.retrySignOut": "4de64936dffdebb09750d86b34aa1800419a1eb30debe99fbd6fc7109461f9b2",
+    "messages/amount.inputSyntax": "154507ba782512d1ed72eed3e09558d2a85556cd1e9936f7c510db70e15e8d27"
   },
   "zh-Hans": {
     "messages/common.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -792,7 +794,8 @@
     "messages/deleteAccount.dialog.title": "a4b982a9e0bc24133bce18717f9db74bd70095b79c24ee45c57a8194fb727d4d",
     "messages/deleteAccount.dialog.description": "874957bd319caae69be2e115d91bcf7150a44dc4b109921ddf1f429a76d43f33",
     "messages/auth.sharedSignOutFailed": "2c0f8851e8bf8b13738b99d90de5053fa4cafaeec31588b3614f84e4903835d3",
-    "messages/auth.retrySignOut": "4de64936dffdebb09750d86b34aa1800419a1eb30debe99fbd6fc7109461f9b2"
+    "messages/auth.retrySignOut": "4de64936dffdebb09750d86b34aa1800419a1eb30debe99fbd6fc7109461f9b2",
+    "messages/amount.inputSyntax": "154507ba782512d1ed72eed3e09558d2a85556cd1e9936f7c510db70e15e8d27"
   },
   "es": {
     "messages/common.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -1057,7 +1060,8 @@
     "messages/deleteAccount.dialog.title": "a4b982a9e0bc24133bce18717f9db74bd70095b79c24ee45c57a8194fb727d4d",
     "messages/deleteAccount.dialog.description": "874957bd319caae69be2e115d91bcf7150a44dc4b109921ddf1f429a76d43f33",
     "messages/auth.sharedSignOutFailed": "2c0f8851e8bf8b13738b99d90de5053fa4cafaeec31588b3614f84e4903835d3",
-    "messages/auth.retrySignOut": "4de64936dffdebb09750d86b34aa1800419a1eb30debe99fbd6fc7109461f9b2"
+    "messages/auth.retrySignOut": "4de64936dffdebb09750d86b34aa1800419a1eb30debe99fbd6fc7109461f9b2",
+    "messages/amount.inputSyntax": "154507ba782512d1ed72eed3e09558d2a85556cd1e9936f7c510db70e15e8d27"
   },
   "fr": {
     "messages/common.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -1322,7 +1326,8 @@
     "messages/deleteAccount.dialog.title": "a4b982a9e0bc24133bce18717f9db74bd70095b79c24ee45c57a8194fb727d4d",
     "messages/deleteAccount.dialog.description": "874957bd319caae69be2e115d91bcf7150a44dc4b109921ddf1f429a76d43f33",
     "messages/auth.sharedSignOutFailed": "2c0f8851e8bf8b13738b99d90de5053fa4cafaeec31588b3614f84e4903835d3",
-    "messages/auth.retrySignOut": "4de64936dffdebb09750d86b34aa1800419a1eb30debe99fbd6fc7109461f9b2"
+    "messages/auth.retrySignOut": "4de64936dffdebb09750d86b34aa1800419a1eb30debe99fbd6fc7109461f9b2",
+    "messages/amount.inputSyntax": "154507ba782512d1ed72eed3e09558d2a85556cd1e9936f7c510db70e15e8d27"
   },
   "de": {
     "messages/common.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -1587,7 +1592,8 @@
     "messages/deleteAccount.dialog.title": "a4b982a9e0bc24133bce18717f9db74bd70095b79c24ee45c57a8194fb727d4d",
     "messages/deleteAccount.dialog.description": "874957bd319caae69be2e115d91bcf7150a44dc4b109921ddf1f429a76d43f33",
     "messages/auth.sharedSignOutFailed": "2c0f8851e8bf8b13738b99d90de5053fa4cafaeec31588b3614f84e4903835d3",
-    "messages/auth.retrySignOut": "4de64936dffdebb09750d86b34aa1800419a1eb30debe99fbd6fc7109461f9b2"
+    "messages/auth.retrySignOut": "4de64936dffdebb09750d86b34aa1800419a1eb30debe99fbd6fc7109461f9b2",
+    "messages/amount.inputSyntax": "154507ba782512d1ed72eed3e09558d2a85556cd1e9936f7c510db70e15e8d27"
   },
   "pt-BR": {
     "messages/common.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -1852,6 +1858,7 @@
     "messages/deleteAccount.dialog.title": "a4b982a9e0bc24133bce18717f9db74bd70095b79c24ee45c57a8194fb727d4d",
     "messages/deleteAccount.dialog.description": "874957bd319caae69be2e115d91bcf7150a44dc4b109921ddf1f429a76d43f33",
     "messages/auth.sharedSignOutFailed": "2c0f8851e8bf8b13738b99d90de5053fa4cafaeec31588b3614f84e4903835d3",
-    "messages/auth.retrySignOut": "4de64936dffdebb09750d86b34aa1800419a1eb30debe99fbd6fc7109461f9b2"
+    "messages/auth.retrySignOut": "4de64936dffdebb09750d86b34aa1800419a1eb30debe99fbd6fc7109461f9b2",
+    "messages/amount.inputSyntax": "154507ba782512d1ed72eed3e09558d2a85556cd1e9936f7c510db70e15e8d27"
   }
 }

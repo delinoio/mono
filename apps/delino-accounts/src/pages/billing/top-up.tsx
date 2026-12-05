@@ -23,12 +23,13 @@ import { cancelPendingFirstRead, invalidateServices } from "../../api.ts";
 import { useBillingAccount } from "../../components/shell.tsx";
 import { ErrorNotice, useDialogSubmission } from "../../components/ui.tsx";
 import {
+  AMOUNT_INPUT_EXAMPLE_USD_MICROS,
   checkTopUpAmount,
   TOP_UP_MAX_USD_MICROS,
   TOP_UP_MIN_USD_MICROS,
 } from "../../forms.ts";
 import { useCurrentI18n, useI18n } from "../../i18n.ts";
-import { formatUsd } from "../../money.ts";
+import { formatUsd, withAmountInputGuidance } from "../../money.ts";
 import { uuidV7 } from "../../uuid.ts";
 
 // The server's 24-hour window starts when it records the top-up. Start the
@@ -307,10 +308,14 @@ function TopUpForm({
     <>
       <DialogDescription>
         {attempt === undefined
-          ? t("topUp.description", {
-              min: formatUsd(TOP_UP_MIN_USD_MICROS, lang),
-              max: formatUsd(TOP_UP_MAX_USD_MICROS, lang),
-            })
+          ? withAmountInputGuidance(
+              t("topUp.description", {
+                min: formatUsd(TOP_UP_MIN_USD_MICROS, lang),
+                max: formatUsd(TOP_UP_MAX_USD_MICROS, lang),
+              }),
+              AMOUNT_INPUT_EXAMPLE_USD_MICROS,
+              i18n,
+            )
           : t("topUp.submittedAmount", {
               amount: formatUsd(attempt.request.amountUsdMicros, lang),
             })}

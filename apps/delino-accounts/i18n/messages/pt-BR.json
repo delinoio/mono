@@ -48,6 +48,7 @@
   "validation.amountMin": "Insira pelo menos {amount}.",
   "validation.amountMax": "Insira no máximo {amount}.",
   "validation.monthlyCapBelowAmount": "Insira um valor igual ou superior ao da recarga ({amount}).",
+  "amount.inputSyntax": "Digite o valor com ponto como separador decimal, vírgulas para milhares e apenas centavos inteiros, por exemplo, {example}. Os valores exibidos no app seguem o formato do seu idioma e podem parecer diferentes.",
   "role.unknown": "Desconhecido",
   "role.owner": "Proprietário",
   "role.admin": "Administrador",

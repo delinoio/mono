@@ -48,6 +48,7 @@
   "validation.amountMin": "Introduce un importe de al menos {amount}.",
   "validation.amountMax": "Introduce un importe de como máximo {amount}.",
   "validation.monthlyCapBelowAmount": "Introduce un importe que sea al menos igual al de la recarga ({amount}).",
+  "amount.inputSyntax": "Escribe el importe con un punto como separador decimal, comas para los millares y solo centavos enteros, por ejemplo, {example}. Los importes que se muestran en la aplicación siguen el formato de tu idioma y pueden verse distintos.",
   "role.unknown": "Desconocido",
   "role.owner": "Propietario",
   "role.admin": "Administrador",
