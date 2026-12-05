@@ -19,6 +19,8 @@ const ISSUER = "https://auth.openai.com";
 const RESOURCE = "https://api.openai.com/v1";
 const USAGE = "https://chatgpt.com/settings/usage";
 const SCOPE = "chatgpt.tokens.use.direct";
+// How long a waiting operation retries a held account lock before it gives up.
+const LOCK_WAIT_MS = 30_000;
 const jwks = createRemoteJWKSet(new URL(`${ISSUER}/.well-known/jwks.json`));
 
 export async function verifyIdentity(token, clientId, nonce, keys = jwks) {
@@ -173,7 +175,9 @@ export class ChatGPT {
     directory = join(homedir(), ".config", "delino-translations"),
     fetcher = fetch,
     verify = verifyIdentity,
+    lockWaitMs = LOCK_WAIT_MS,
   } = {}) {
+    this.lockWaitMs = lockWaitMs;
     this.directory = directory;
     this.fetcher = fetcher;
     this.verify = verify;
@@ -183,14 +187,16 @@ export class ChatGPT {
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
     await chmod(this.directory, 0o700);
     const lock = join(this.directory, "operation.lock");
-    const deadline = Date.now() + 30_000;
+    // Measure the wait on the monotonic clock: a wall-clock step (NTP, manual
+    // change, resume from suspend) must not shorten or extend the bound.
+    const deadline = performance.now() + this.lockWaitMs;
     for (;;) {
       try {
         await mkdir(lock);
         break;
       } catch (error) {
         if (error.code !== "EEXIST") throw error;
-        if (!wait || Date.now() >= deadline)
+        if (!wait || performance.now() >= deadline)
           throw new Error(
             "Another translation authentication operation is running. If it stopped unexpectedly, remove ~/.config/delino-translations/operation.lock and retry.",
           );
@@ -459,8 +465,8 @@ export class ChatGPT {
     const profile = this.state.profiles[this.state.active];
     if (!profile) return;
     let revoked = !profile.refreshToken;
-    try {
-      if (profile.refreshToken) {
+    if (profile.refreshToken) {
+      try {
         const discovery = await (
           await this.request(`${ISSUER}/.well-known/openid-configuration`)
         ).json();
@@ -487,19 +493,24 @@ export class ChatGPT {
           }
         }
         revoked = true;
+      } catch {
+        // A failed or unconfirmed revocation (discovery failure, endpoint failure
+        // after retries or an unexpected endpoint origin) must not fail logout:
+        // the local credentials are cleared below and the single warning tells the
+        // user to disconnect the app. Scope: remote revocation only. A failure to
+        // save the cleared profile is not caught and still rejects to the CLI.
       }
-    } finally {
-      this.state.profiles[this.state.active] = {
-        clientId: profile.clientId,
-        subject: profile.subject,
-        email: profile.email,
-      };
-      await this.save();
-      if (!revoked)
-        console.error(
-          `Signed out locally. Remote revocation was not confirmed. Disconnect the app in ChatGPT Settings: ${USAGE}`,
-        );
     }
+    this.state.profiles[this.state.active] = {
+      clientId: profile.clientId,
+      subject: profile.subject,
+      email: profile.email,
+    };
+    await this.save();
+    if (!revoked)
+      console.error(
+        `Signed out locally. Remote revocation was not confirmed. Disconnect the app in ChatGPT Settings: ${USAGE}`,
+      );
   }
 }
 
