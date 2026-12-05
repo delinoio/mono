@@ -774,13 +774,42 @@ func (a *FakeAgent) answerOfferOn(ch agentStream, o *ownsandv1.SignalingOffer, h
 }
 
 // SetSandbox stores a sandbox record with the next revision and returns a clone.
+// The record has no restore path, as a record that no create command made.
 func (a *FakeAgent) SetSandbox(id string, state ownsandv1.SandboxState, reason ownsandv1.SandboxEndReason) *ownsandv1.SandboxStateEntry {
 	return a.setSandbox(id, state, reason, ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_UNSPECIFIED)
+}
+
+// SetSandboxRestorePath is SetSandbox for a record with restorePath, as a
+// record that a create command made. A test seeds a paused or running record
+// with it to exercise a later pause or resume command.
+func (a *FakeAgent) SetSandboxRestorePath(id string, state ownsandv1.SandboxState, reason ownsandv1.SandboxEndReason, restorePath ownsandv1.SandboxRestorePath) *ownsandv1.SandboxStateEntry {
+	return a.setSandbox(id, state, reason, restorePath)
 }
 
 func (a *FakeAgent) setSandbox(id string, state ownsandv1.SandboxState, reason ownsandv1.SandboxEndReason, restorePath ownsandv1.SandboxRestorePath) *ownsandv1.SandboxStateEntry {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	return a.setSandboxLocked(id, state, reason, restorePath)
+}
+
+// keepSandbox stores the next revision of a record that stays on the device,
+// with state and reason, and keeps the restore path of the stored record when
+// there is one. The real agent keeps the restore path of a sandbox across a
+// pause and a resume, because the path describes how the create booted the
+// sandbox. A command for an unknown sandbox stores a record with no path.
+func (a *FakeAgent) keepSandbox(id string, state ownsandv1.SandboxState, reason ownsandv1.SandboxEndReason) *ownsandv1.SandboxStateEntry {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	restorePath := ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_UNSPECIFIED
+	if e := a.sandboxes[id]; e != nil {
+		restorePath = e.GetRestorePath()
+	}
+	return a.setSandboxLocked(id, state, reason, restorePath)
+}
+
+// setSandboxLocked replaces the record of a sandbox with the next revision
+// and returns a clone. The caller holds a.mu.
+func (a *FakeAgent) setSandboxLocked(id string, state ownsandv1.SandboxState, reason ownsandv1.SandboxEndReason, restorePath ownsandv1.SandboxRestorePath) *ownsandv1.SandboxStateEntry {
 	a.counter++
 	e := &ownsandv1.SandboxStateEntry{
 		SandboxId: id, State: state, EndReason: reason,
@@ -875,10 +904,10 @@ func (a *FakeAgent) defaultAnswerOn(ch agentStream, cmd *ownsandv1.AgentCommand)
 		a.mu.Unlock()
 		return &ownsandv1.AgentCommandResult{Result: &ownsandv1.AgentCommandResult_CreateSandbox{CreateSandbox: &ownsandv1.CreateSandboxResult{Sandbox: e}}}
 	case *ownsandv1.AgentCommand_PauseSandbox:
-		e := a.SetSandbox(c.PauseSandbox.GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_PAUSED, 0)
+		e := a.keepSandbox(c.PauseSandbox.GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_PAUSED, 0)
 		return &ownsandv1.AgentCommandResult{Result: &ownsandv1.AgentCommandResult_Sandbox{Sandbox: &ownsandv1.SandboxCommandResult{Sandbox: e}}}
 	case *ownsandv1.AgentCommand_ResumeSandbox:
-		e := a.SetSandbox(c.ResumeSandbox.GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, 0)
+		e := a.keepSandbox(c.ResumeSandbox.GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, 0)
 		return &ownsandv1.AgentCommandResult{Result: &ownsandv1.AgentCommandResult_Sandbox{Sandbox: &ownsandv1.SandboxCommandResult{Sandbox: e}}}
 	case *ownsandv1.AgentCommand_DeleteSandbox:
 		e := a.SetSandbox(c.DeleteSandbox.GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_DELETED, c.DeleteSandbox.GetEndReason())
