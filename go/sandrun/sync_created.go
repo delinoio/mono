@@ -354,7 +354,19 @@ func (c *Client) reconcileCreated(ctx context.Context, s *sandrunv1.DevSession, 
 		regular := isSelected && (f.entry.Mode == modeFile || f.entry.Mode == modeExecutable)
 		switch {
 		case got.state == inspectUnverified:
-			// The guest cannot hash the file. Keep the evidence and the file.
+			// The guest cannot hash the file, so the sync cannot tell whether
+			// it still holds a file of the failed sync. Keep the evidence and
+			// the file.
+			//
+			// Apply overwrites the guest file with the incoming regular file.
+			// If the record does not own that digest, the sync could not
+			// record it either: the incoming file is not a candidate because
+			// the path already has evidence, so a later failure would leave
+			// content that no record covers. Fail before apply changes the
+			// guest; the retry works once the guest can hash again.
+			if regular && !retained.owns(rel, f.entry.SHA256) {
+				return nil, localError(connect.CodeFailedPrecondition, fmt.Errorf("sandrun: cannot verify the content that an earlier failed sync created at %q because the guest cannot hash it, and the file would be overwritten with unrecorded content; retry after the guest can hash files", rel))
+			}
 			out.record[rel] = retained[rel]
 			out.unresolved[rel] = retained[rel]
 		case got.state == inspectAbsent:
