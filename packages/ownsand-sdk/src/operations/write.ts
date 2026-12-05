@@ -279,10 +279,10 @@ export async function runWriteFile(
         request,
         signal,
       );
-      if (peerClose !== undefined) {
-        signal?.throwIfAborted();
-        peerClose.throwIfAborted();
-      }
+      // A caller abort that arrives before the acknowledgement is validated
+      // rejects the write, for the relay path and the peer path alike.
+      signal?.throwIfAborted();
+      peerClose?.throwIfAborted();
       if (response.writeId !== request.writeId) {
         throw new DataPathError("the agent acknowledged a different write", {
           code: Code.Internal,
