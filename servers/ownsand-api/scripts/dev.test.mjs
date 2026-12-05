@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 import assert from "node:assert/strict";
-import { execFile, execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -193,13 +193,19 @@ function readPids(file) {
     .filter((pid) => Number.isInteger(pid) && pid > 1);
 }
 
-function runningPids(pids) {
+// The inspection runs synchronously on the test thread, so a stalled `ps`
+// would also stop the timers and cleanup that must still run. Bound the call
+// and report a stall as an inspection failure instead of hanging or reading it
+// as "nothing is running".
+const PsTimeout = 10_000;
+
+function runningPids(pids, { env = process.env, timeout = PsTimeout } = {}) {
   if (pids.length === 0) return [];
   try {
     const states = execFileSync(
       "ps",
       ["-o", "pid=,stat=", "-p", pids.join(",")],
-      { encoding: "utf8" },
+      { encoding: "utf8", env, timeout, killSignal: "SIGKILL" },
     );
     return states
       .trim()
@@ -210,6 +216,12 @@ function runningPids(pids) {
         return state && !state.startsWith("Z") ? [Number(pid)] : [];
       });
   } catch (error) {
+    if (error.code === "ETIMEDOUT") {
+      throw new Error(
+        `ps -o pid=,stat= -p ${pids.join(",")} did not answer within ${timeout} ms`,
+        { cause: error },
+      );
+    }
     if (error.status !== 1) throw error;
     return [];
   }
@@ -301,7 +313,15 @@ if (probeDir) {
       } finally {
         // The outer deadline can stop the test subprocess even if the fixture
         // leaks. In that case, kill only the processes the fixture recorded.
-        for (const pid of runningPids(getPids())) {
+        let leaked;
+        try {
+          leaked = runningPids(getPids());
+        } catch {
+          // A stalled probe must not stop the cleanup: kill every recorded
+          // pid instead. ESRCH below covers the ones that are already gone.
+          leaked = getPids();
+        }
+        for (const pid of leaked) {
           try {
             process.kill(pid, "SIGKILL");
           } catch (error) {
@@ -313,6 +333,49 @@ if (probeDir) {
     },
   );
 }
+
+test(
+  "a stalled ps probe fails within its deadline instead of reporting nothing running",
+  { skip, timeout: Timeout },
+  (t) => {
+    // A PATH-shadowed `ps` that never answers. The `exec` makes the sleeper
+    // the process that the probe timeout kills, so no real process is
+    // signalled and nothing is left behind.
+    const stub = mkdtempSync(join(tmpdir(), "ownsand-api-stalled-ps-"));
+    t.after(() => rmSync(stub, { recursive: true, force: true }));
+    writeFileSync(join(stub, "ps"), "#!/bin/sh\nexec sleep 30\n", {
+      mode: 0o755,
+    });
+    const stalled = {
+      env: { ...process.env, PATH: stub + delimiter + process.env.PATH },
+      timeout: 200,
+    };
+
+    // The control: a prompt `ps` reports the same data as before the bound.
+    const gone = spawnSync(process.execPath, ["-e", ""]).pid;
+    assert.deepEqual(runningPids([]), []);
+    assert.deepEqual(runningPids([process.pid]), [process.pid]);
+    assert.deepEqual(runningPids([gone]), []);
+    assert.deepEqual(runningPids([gone, process.pid]), [process.pid]);
+
+    const started = performance.now();
+    assert.throws(
+      () => runningPids([process.pid], stalled),
+      (error) => {
+        assert.match(
+          error.message,
+          /^ps -o pid=,stat= -p \d+ did not answer within 200 ms$/,
+        );
+        assert.equal(error.cause.code, "ETIMEDOUT");
+        return true;
+      },
+    );
+    assert.ok(
+      performance.now() - started < 5_000,
+      "the stalled probe was not bounded by its deadline",
+    );
+  },
+);
 
 const envRecord = (output) =>
   JSON.parse(output.split("\n").find((line) => line.includes('"event":"env"')));
