@@ -52,6 +52,9 @@ const (
 	helperStopTimeout = 5 * time.Second
 	stopPoll          = 10 * time.Millisecond
 	workerStopTimeout = 5 * time.Second
+	// rollbackStopTimeout bounds the confirmation that a Resume rollback
+	// stopped the helper and the worker groups. It covers both stop budgets.
+	rollbackStopTimeout = helperStopTimeout + workerStopTimeout
 )
 
 // errHelperExited reports that the runtime has ended signaling for an exited
@@ -680,8 +683,10 @@ func (v *vm) waitWorkersStopped(ctx context.Context, groups []int) error {
 // helper's process group.
 //
 // The helper stays stopped while Resume enumerates workers. If a signal fails,
-// rollback stops the worker groups and the helper again. If rollback also
-// fails, the caller must reconcile the uncertain runtime state.
+// rollback stops the worker groups and the helper again and waits, within a
+// bounded deadline that ignores the caller's cancellation, until the helper
+// and the groups are observed stopped. If rollback or that confirmation fails,
+// the caller must reconcile the uncertain runtime state.
 func (r *Runtime) Resume(ctx context.Context, m vmruntime.VM) error {
 	v, err := r.lookup(m.SandboxID())
 	if err != nil {
@@ -704,6 +709,15 @@ func (r *Runtime) Resume(ctx context.Context, m vmruntime.VM) error {
 		// SIGSTOP to a group that is still stopped changes nothing, so the
 		// rollback can signal every enumerated group. SIGSTOP does not use ctx.
 		rollbackErr := errors.Join(r.signalGroups(v, groups, sigStop), ignoreExited(v.signalHelper(sigStop)))
+		if rollbackErr == nil {
+			// A signal is only queued when the call returns, so delivery does
+			// not show that the sandbox stopped. Confirm the observed stop,
+			// like Pause does, so that the manager keeps the confirmed PAUSED
+			// state only for a sandbox that is stopped. The confirmation does
+			// not use the caller's cancellation: a canceled caller must not
+			// leave a running sandbox recorded as paused.
+			rollbackErr = v.confirmRollbackStopped(ctx, groups)
+		}
 		if rollbackErr != nil {
 			r.logger.Error("process sandbox resume rollback failed; the sandbox may run partly", "sandbox_id", v.id, "error", rollbackErr)
 			return errors.Join(err, rollbackErr, vmruntime.ErrStateUncertain)
@@ -711,6 +725,19 @@ func (r *Runtime) Resume(ctx context.Context, m vmruntime.VM) error {
 		return err
 	}
 	return nil
+}
+
+// confirmRollbackStopped waits until the helper and every worker group in
+// groups have been observed stopped after a Resume rollback sent SIGSTOP. It
+// runs under its own rollbackStopTimeout deadline and ignores the caller's
+// cancellation, because the rollback must also finish for a canceled caller.
+// A helper that was reaped counts as stopped (see waitHelperStopped).
+func (v *vm) confirmRollbackStopped(ctx context.Context, groups []int) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackStopTimeout)
+	defer cancel()
+	// Wait for the helper first: it stops the rest of its own group once it is
+	// stopped. Always check the workers, so one failure does not hide the other.
+	return errors.Join(v.waitHelperStopped(ctx), v.waitWorkersStopped(ctx, groups))
 }
 
 // signalDescendants sends sig to the process group of every process below

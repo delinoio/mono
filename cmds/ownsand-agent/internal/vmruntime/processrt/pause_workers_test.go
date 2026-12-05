@@ -305,6 +305,135 @@ func TestProcessTransitionRollbackUncertainty(t *testing.T) {
 	}
 }
 
+// TestProcessResumeRollbackConfirmsStop checks that a Resume that fails after
+// it continued the workers returns the plain resume error only once the
+// rollback observed the helper and the worker groups stopped, within a bounded
+// deadline that a canceled caller does not shorten.
+func TestProcessResumeRollbackConfirmsStop(t *testing.T) {
+	resumeErr := errors.New("injected helper resume failure")
+	for _, tc := range []struct {
+		name string
+		// cancelCaller cancels the caller's context when the helper resume
+		// signal fails.
+		cancelCaller bool
+		// stuck keeps the worker or helper observation from confirming the
+		// stop until the rollback deadline ends.
+		stuck string
+		// uncertain reports whether Resume must mark the state uncertain.
+		uncertain bool
+	}{
+		{name: "confirmed"},
+		{name: "confirmed after caller cancellation", cancelCaller: true},
+		{name: "worker not confirmed", stuck: "worker", uncertain: true},
+		{name: "helper not confirmed", stuck: "helper", uncertain: true},
+		{name: "worker not confirmed after caller cancellation", cancelCaller: true, stuck: "worker", uncertain: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rt := newRuntime(t)
+			target := createSandbox(t, rt).(*vm)
+			shell, child, assertProgress := startProgressWorker(t, target)
+			if err := rt.Pause(context.Background(), target); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			signalHelper, signalLeader := target.helper.signal, target.helper.signalLeader
+			t.Cleanup(func() { target.helper.signal, target.helper.signalLeader = signalHelper, signalLeader })
+			failed := false
+			inject := func(send func(syscall.Signal) error) func(syscall.Signal) error {
+				return func(sig syscall.Signal) error {
+					if sig == sigCont {
+						// The worker groups have continued before the helper
+						// signal fails.
+						failed = true
+						if tc.cancelCaller {
+							cancel()
+						}
+						return resumeErr
+					}
+					return send(sig)
+				}
+			}
+			target.helper.signal = inject(signalHelper)
+			if signalLeader != nil {
+				target.helper.signalLeader = inject(signalLeader)
+			}
+			// Only the rollback observes stops here: Resume has no other wait.
+			rollbackDeadline := 300 * time.Millisecond
+			switch tc.stuck {
+			case "worker":
+				target.workerStopWait = rollbackDeadline
+				target.observeWorkerStopped = func(ctx context.Context, pid int) (bool, error) {
+					if !failed {
+						t.Errorf("worker PID %d observed before the resume failure", pid)
+					}
+					return false, nil
+				}
+			case "helper":
+				target.stopWait = rollbackDeadline
+				target.observeStopped = func(ctx context.Context, pid int) (bool, error) {
+					return false, nil
+				}
+			}
+
+			// A confirmation that completes late must still hold Resume back.
+			const confirmDelay = 150 * time.Millisecond
+			var firstObservation time.Time
+			if tc.stuck == "" {
+				target.observeWorkerStopped = func(ctx context.Context, pid int) (bool, error) {
+					if firstObservation.IsZero() {
+						firstObservation = time.Now()
+					}
+					if time.Since(firstObservation) < confirmDelay {
+						return false, nil
+					}
+					return processStopped(ctx, pid)
+				}
+			}
+
+			start := time.Now()
+			err := rt.Resume(ctx, target)
+			elapsed := time.Since(start)
+			target.helper.signal, target.helper.signalLeader = signalHelper, signalLeader
+			target.observeStopped, target.observeWorkerStopped = nil, nil
+			target.stopWait, target.workerStopWait = 0, 0
+
+			if !errors.Is(err, resumeErr) {
+				t.Fatalf("Resume = %v, want the injected resume failure", err)
+			}
+			if got := errors.Is(err, vmruntime.ErrStateUncertain); got != tc.uncertain {
+				t.Fatalf("Resume = %v, ErrStateUncertain = %t, want %t", err, got, tc.uncertain)
+			}
+			if tc.stuck == "" {
+				if elapsed < confirmDelay {
+					t.Fatalf("Resume returned after %v, before the stop was observed at %v", elapsed, confirmDelay)
+				}
+				if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+					t.Fatalf("confirmed rollback returned %v, want only the resume failure", err)
+				}
+			} else {
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("Resume = %v, want a confirmation deadline error", err)
+				}
+				if elapsed < rollbackDeadline {
+					t.Fatalf("Resume returned after %v, before the %v confirmation deadline", elapsed, rollbackDeadline)
+				}
+				if tc.stuck == "worker" && !strings.Contains(err.Error(), fmt.Sprintf(" in group %d", shell)) {
+					t.Fatalf("Resume = %v, want an unconfirmed worker in group %d", err, shell)
+				}
+			}
+			// The rollback stopped the sandbox, so a retry resumes it.
+			for _, pid := range []int{target.helper.pid, shell, child} {
+				waitState(t, "worker after resume rollback", pid, "T")
+			}
+			if err := rt.Resume(context.Background(), target); err != nil {
+				t.Fatalf("retry Resume: %v", err)
+			}
+			assertProgress()
+		})
+	}
+}
+
 func TestProcessPauseAcceptsExitedWorkers(t *testing.T) {
 	rt := newRuntime(t)
 	target := createSandbox(t, rt).(*vm)
