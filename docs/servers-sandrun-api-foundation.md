@@ -821,6 +821,8 @@ The Logto endpoint URLs and the OwnSand, public and GitHub origins require a hos
 
 `PUBLIC_ORIGIN`, `OWNSAND_API_ORIGIN`, `GITHUB_API_ORIGIN` and `GITHUB_WEB_ORIGIN` reject Unicode whitespace in the decoded hostname, including percent-encoded whitespace.
 
+The proxy variables (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` and their lowercase forms) and the custom CA variables (`SSL_CERT_FILE`, `SSL_CERT_DIR`) are standard process settings, not service configuration. The `dev` task passes these eight shell variables through Turborepo strict mode, so the server and the orchestrator that it starts (see [Claude Code](#claude-code)) see a developer's proxy and CA settings.
+
 `LOGTO_ISSUER` accepts paths such as `/oidc`. A query or fragment stops startup, including an empty query or fragment introduced by a bare `?` or `#`. The error names `LOGTO_ISSUER` even when a JWKS override is set.
 
 - When all six `GITHUB_APP_*` variables are unset, the server starts with the GitHub App disabled. Authorized callers can still use `ListGitHubInstallations` to list stored installations and `UnlinkGitHubInstallation` to remove a stored installation. Unlink skips GitHub runner deregistration when the App is disabled. `GitHubService` RPCs that require GitHub return `failed_precondition` after authorization. `POST /webhooks/github` returns HTTP `503`, and the server matches no GitHub jobs. A partial set of the six variables prevents startup.
