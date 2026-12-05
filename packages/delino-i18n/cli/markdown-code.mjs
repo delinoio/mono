@@ -52,6 +52,74 @@ export function scanInlineLinkDestination(text, offset) {
     : null;
 }
 
+// A reference definition starts at the beginning of a line or after block
+// quote markers and list item markers, each indented by up to three spaces.
+// The prefix match ends before the opening bracket of the label.
+export const DEFINITION_PREFIX =
+  /^(?: {0,3}>[ \t]?| {0,3}(?:[-+*]|[0-9]{1,9}[.)])[ \t]+)* {0,3}(?=\[)/gmu;
+
+// A definition inside block quotes repeats each quote marker (or omits it, as
+// a lazy continuation) on the lines that continue its label, destination and
+// title. The patterns depend on the quote depth of the definition's first
+// line, and each stays unanchored for a sticky or anchored use.
+const definitionPatterns = new Map();
+function definitionPatternsFor(depth) {
+  let patterns = definitionPatterns.get(depth);
+  if (!patterns) {
+    // The prefix of a continuation line after its line break.
+    const lineStart = `[ \\t]*(?:>[ \\t]*){0,${depth}}`;
+    patterns = {
+      // A label spans lines but never a blank line.
+      label: new RegExp(
+        `\\[((?:\\\\[\\s\\S]|[^\\[\\]\\\\\\r\\n]|\\r?\\n(?![ \\t]*(?:>[ \\t]*)*(?:[\\r\\n]|$))${lineStart})+)\\]:[ \\t]*(?:\\r?\\n${lineStart})?`,
+        "uy",
+      ),
+      lineBreak: new RegExp(`\\r?\\n${lineStart}`, "gu"),
+      gap: new RegExp(`^[ \\t]*(?:\\r?\\n${lineStart})?`, "u"),
+    };
+    definitionPatterns.set(depth, patterns);
+  }
+  return patterns;
+}
+
+// Reads one link reference definition whose prefix match is `prefix` (a
+// match of DEFINITION_PREFIX). The result keeps original offsets: `start` is
+// the line start of the definition, including its container markers, `end`
+// follows the title (or the destination) and `labelText` is normalized across
+// the label's lines. Returns undefined when the text is not a definition.
+export function readReferenceDefinition(text, prefix) {
+  const depth = prefix[0].split(">").length - 1;
+  const { label, lineBreak, gap: gapPattern } = definitionPatternsFor(depth);
+  label.lastIndex = prefix.index + prefix[0].length;
+  const match = label.exec(text);
+  if (!match) return;
+  const labelText = match[1].replace(lineBreak, " ");
+  if (!labelText.trim()) return;
+  const bodyStart = label.lastIndex;
+  const rest = text.slice(bodyStart);
+  const enclosed = rest.match(ANGLE_DESTINATION);
+  const bare = enclosed ?? rest.match(/^\S+/u);
+  if (!bare) return;
+  const destinationStart = bodyStart + (enclosed ? 1 : 0);
+  const destinationEnd = bodyStart + bare[0].length - (enclosed ? 1 : 0);
+  let end = destinationEnd + (enclosed ? 1 : 0);
+  const gap = text.slice(end).match(gapPattern)[0];
+  const title = gap && text.slice(end + gap.length).match(LINK_TITLE);
+  if (title) {
+    const titleEnd = end + gap.length + title[0].length;
+    const trailing = text.slice(titleEnd).match(/^[ \t]*(?=\r?\n|$)/u);
+    if (trailing) end = titleEnd + trailing[0].length;
+  }
+  return {
+    labelText,
+    start: prefix.index,
+    end,
+    destinationStart,
+    destinationEnd,
+    angle: Boolean(enclosed),
+  };
+}
+
 const quoteMarker = /^ {0,3}> ?/u;
 const listMarker = /^ {0,3}([-+*]|[0-9]{1,9}[.)])(?: {1,4}(?! )| |$)/u;
 const thematicBreak = /^ {0,3}(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})$/u;

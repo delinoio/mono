@@ -15,9 +15,9 @@ import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import yaml from "js-yaml";
 import {
-  ANGLE_DESTINATION,
-  LINK_TITLE,
+  DEFINITION_PREFIX,
   LINK_WHITESPACE,
+  readReferenceDefinition,
   scanInlineLinkDestination,
   scanMarkdown,
 } from "./markdown-code.mjs";
@@ -133,36 +133,6 @@ function referenceLabel(label) {
   return label.trim().replace(/\s+/gu, " ").toLowerCase();
 }
 
-// A reference definition starts at the beginning of a line or after block
-// quote markers and list item markers, each indented by up to three spaces.
-// The prefix match ends before the opening bracket of the label.
-const DEFINITION_PREFIX =
-  /^(?: {0,3}>[ \t]?| {0,3}(?:[-+*]|[0-9]{1,9}[.)])[ \t]+)* {0,3}(?=\[)/gmu;
-
-// A definition inside block quotes repeats each quote marker (or omits it, as
-// a lazy continuation) on the lines that continue its label, destination and
-// title. The patterns depend on the quote depth of the definition's first
-// line, and each stays unanchored for a sticky or anchored use.
-const definitionPatterns = new Map();
-function definitionPatternsFor(depth) {
-  let patterns = definitionPatterns.get(depth);
-  if (!patterns) {
-    // The prefix of a continuation line after its line break.
-    const lineStart = `[ \\t]*(?:>[ \\t]*){0,${depth}}`;
-    patterns = {
-      // A label spans lines but never a blank line.
-      label: new RegExp(
-        `\\[((?:\\\\[\\s\\S]|[^\\[\\]\\\\\\r\\n]|\\r?\\n(?![ \\t]*(?:>[ \\t]*)*(?:[\\r\\n]|$))${lineStart})+)\\]:[ \\t]*(?:\\r?\\n${lineStart})?`,
-        "uy",
-      ),
-      lineBreak: new RegExp(`\\r?\\n${lineStart}`, "gu"),
-      gap: new RegExp(`^[ \\t]*(?:\\r?\\n${lineStart})?`, "u"),
-    };
-    definitionPatterns.set(depth, patterns);
-  }
-  return patterns;
-}
-
 // A definition cannot interrupt a paragraph: a reference-like line in
 // `continuations` (the offsets of paragraph continuation lines) is prose,
 // unless the previous definition ends on the line before it. The result keeps
@@ -173,13 +143,8 @@ function scanReferenceDefinitions(text, continuations) {
   let covered = 0;
   for (const prefix of text.matchAll(DEFINITION_PREFIX)) {
     if (prefix.index < covered) continue;
-    const depth = prefix[0].split(">").length - 1;
-    const { label, lineBreak, gap: gapPattern } = definitionPatternsFor(depth);
-    label.lastIndex = prefix.index + prefix[0].length;
-    const match = label.exec(text);
-    if (!match) continue;
-    const labelText = match[1].replace(lineBreak, " ");
-    if (!labelText.trim()) continue;
+    const definition = readReferenceDefinition(text, prefix);
+    if (!definition) continue;
     if (
       continuations.has(prefix.index) &&
       !(
@@ -187,30 +152,9 @@ function scanReferenceDefinitions(text, continuations) {
       )
     )
       continue;
-    const bodyStart = label.lastIndex;
-    const rest = text.slice(bodyStart);
-    const enclosed = rest.match(ANGLE_DESTINATION);
-    const bare = enclosed ?? rest.match(/^\S+/u);
-    if (!bare) continue;
-    const destinationStart = bodyStart + (enclosed ? 1 : 0);
-    const destinationEnd = bodyStart + bare[0].length - (enclosed ? 1 : 0);
-    let end = destinationEnd + (enclosed ? 1 : 0);
-    const gap = text.slice(end).match(gapPattern)[0];
-    const title = gap && text.slice(end + gap.length).match(LINK_TITLE);
-    if (title) {
-      const titleEnd = end + gap.length + title[0].length;
-      const trailing = text.slice(titleEnd).match(/^[ \t]*(?=\r?\n|$)/u);
-      if (trailing) end = titleEnd + trailing[0].length;
-    }
-    covered = end;
-    definitions.push({
-      label: referenceLabel(labelText),
-      start: prefix.index,
-      end,
-      destinationStart,
-      destinationEnd,
-      angle: Boolean(enclosed),
-    });
+    const { labelText, ...span } = definition;
+    covered = span.end;
+    definitions.push({ label: referenceLabel(labelText), ...span });
   }
   return definitions;
 }
