@@ -983,11 +983,19 @@ func TestDeleteFailsWhenHelperDoesNotStop(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "did not stop") {
 		t.Fatalf("Delete = %v; want a did-not-stop error", err)
 	}
+	if len(signals) == 0 || signals[0] != syscall.SIGSTOP {
+		t.Fatalf("signals to the helper = %v; want SIGSTOP first", signals)
+	}
 	for _, sig := range signals {
-		if sig == syscall.SIGKILL {
+		switch sig {
+		case syscall.SIGKILL:
 			t.Fatalf("signals to the helper = %v; want no SIGKILL while the helper is not observed stopped", signals)
+		case syscall.SIGCONT:
+			t.Fatalf("signals to the helper = %v; want no SIGCONT: the failed Delete keeps the helper stopped for the retry", signals)
 		}
 	}
+	// The helper stays stopped until the retry, as the signals show.
+	waitState(t, "helper after the failed Delete", helperPID, "T")
 	if _, err := rt.lookup(m.SandboxID()); err != nil {
 		t.Fatalf("sandbox after the failed Delete: %v; want it tracked", err)
 	}
@@ -1460,6 +1468,12 @@ func TestDeleteRetryAfterListingFailure(t *testing.T) {
 	}
 	if h.hasExited() {
 		t.Fatal("the helper died although the workers were not found")
+	}
+	// The failed Delete stopped the helper before it listed the workers and
+	// must not resume it, so the retry starts from a stopped helper.
+	waitState(t, "helper after the failed Delete", helperPID, "T")
+	if stopped, err := psStopped(context.Background(), helperPID); err != nil || !stopped {
+		t.Fatalf("psStopped(helper) after the failed Delete = %v, %v; want true, nil", stopped, err)
 	}
 	for _, pid := range []int{shell, sleeper} {
 		waitState(t, "worker after the failed Delete", pid, "S", "R", "T")
