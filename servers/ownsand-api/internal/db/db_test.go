@@ -1552,3 +1552,127 @@ func TestSandboxTTLMigrationKeepsLegacyDeadlines(t *testing.T) {
 		t.Fatalf("legacy idle update kept nanosecond remainder %d", idleRemainder)
 	}
 }
+
+// exportOwnerClaimGuardMigration is the version of
+// 0026_snapshot_export_owner_claim_guard.sql.
+const exportOwnerClaimGuardMigration = 26
+
+// TestExportOwnerClaimGuardMigration upgrades a database at the schema of
+// migration 0025 that holds failed export attempts owned by an imported
+// copy's device B, and checks the claim statements of both writers on the
+// migrated schema. The statement of a release from before export_device_id
+// changes the claim only, so the owner must follow the attempt to the device
+// that holds the original (A). The current statement assigns the owner with
+// a marker and keeps it, also when it re-selects the owner of the failed
+// attempt.
+func TestExportOwnerClaimGuardMigration(t *testing.T) {
+	ctx := context.Background()
+	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, exportOwnerClaimGuardMigration-1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Close)
+	const (
+		org      = "018f0000-0000-7000-8000-0000000000d1"
+		devA     = "018f0000-0000-7000-8000-0000000000a1"
+		devB     = "018f0000-0000-7000-8000-0000000000b1"
+		devC     = "018f0000-0000-7000-8000-0000000000c1"
+		legacy   = "018f0000-0000-7000-8000-0000000000e1"
+		control  = "018f0000-0000-7000-8000-0000000000e2"
+		detached = "018f0000-0000-7000-8000-0000000000e3"
+		reselect = "018f0000-0000-7000-8000-0000000000e4"
+		moved    = "018f0000-0000-7000-8000-0000000000e5"
+		onA      = "018f0000-0000-7000-8000-0000000000e6"
+		oldCmd   = "018f0000-0000-7000-8000-0000000000f1"
+		oldChan  = "018f0000-0000-7000-8000-0000000000f2"
+		newCmd   = "018f0000-0000-7000-8000-0000000000f3"
+		newChan  = "018f0000-0000-7000-8000-0000000000f4"
+	)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := d.Pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("INSERT INTO organizations (organization_id, name, create_time) VALUES ($1, 'org', now())", org)
+	// The state after the first attempt ran on B and failed (export_state 4).
+	// A NULL original device means that A was removed.
+	seed := func(id, original string) {
+		t.Helper()
+		var originalArg any
+		if original != "" {
+			originalArg = original
+		}
+		exec(`INSERT INTO snapshots (snapshot_id, organization_id, source_sandbox_id, device_id, state, export_state, guest_os, host_os, arch,
+			vcpu_count, memory_mib, disk_gib, network_mode, created_by_kind, created_by_id, create_time, export_command_id, export_channel_id, export_device_id)
+			VALUES ($1, $2, $1, $3, 1, 4, 1, 1, 1, 1, 512, 8, 1, 1, 'u', now(), $4, $5, $6)`, id, org, originalArg, oldCmd, oldChan, devB)
+	}
+	for _, id := range []string{legacy, control, reselect, moved, onA} {
+		seed(id, devA)
+	}
+	seed(detached, "")
+	if err := d.MigrateUpTo(ctx, testenv.Discard(), exportOwnerClaimGuardMigration); err != nil {
+		t.Fatalf("apply export owner claim guard migration: %v", err)
+	}
+	owner := func(id string) (device, marker string) {
+		t.Helper()
+		if err := d.Pool.QueryRow(ctx, "SELECT COALESCE(export_device_id::text, ''), COALESCE(export_owner_command_id::text, '') FROM snapshots WHERE snapshot_id = $1", id).Scan(&device, &marker); err != nil {
+			t.Fatal(err)
+		}
+		return device, marker
+	}
+	wantOwner := func(id, wantDevice, wantMarker string) {
+		t.Helper()
+		if gotDevice, gotMarker := owner(id); gotDevice != wantDevice || gotMarker != wantMarker {
+			t.Fatalf("snapshot %s owner = (%q, marker %q), want (%q, marker %q)", id, gotDevice, gotMarker, wantDevice, wantMarker)
+		}
+	}
+	// The backfill marks the owner of an existing attempt as assigned.
+	wantOwner(legacy, devB, oldCmd)
+
+	// The claim of the previous release (879995018933d7bb6651e215c2024e9c872b5d0b):
+	// it sets the state, the part size, the command and the channel only.
+	const legacyClaim = `UPDATE snapshots SET export_state = $2, export_part_size_bytes = $3, export_command_id = $4, export_channel_id = $5
+		WHERE snapshot_id = $1`
+	// The claim of the current release: the owner and its marker.
+	const currentClaim = `UPDATE snapshots SET export_state = $2, export_part_size_bytes = $3, export_command_id = $4, export_channel_id = $5, export_device_id = $6, export_owner_command_id = $4
+		WHERE snapshot_id = $1`
+	// The claim of the release between migrations 0024 and 0026: the owner
+	// without a marker.
+	const unmarkedClaim = `UPDATE snapshots SET export_state = $2, export_part_size_bytes = $3, export_command_id = $4, export_channel_id = $5, export_device_id = $6
+		WHERE snapshot_id = $1`
+
+	// The legacy claim on A moves the owner to the device that holds the
+	// original, so the owner is no longer the device of the failed attempt.
+	exec(legacyClaim, legacy, 2, 1<<20, newCmd, newChan)
+	wantOwner(legacy, devA, oldCmd)
+	// A later update that ends the attempt does not touch the owner.
+	exec("UPDATE snapshots SET export_state = 4 WHERE snapshot_id = $1", legacy)
+	wantOwner(legacy, devA, oldCmd)
+
+	// A legacy claim on a snapshot whose original is gone leaves no owner:
+	// the server falls back to snapshots.device_id, as it does for old rows.
+	exec(legacyClaim, detached, 2, 1<<20, newCmd, newChan)
+	wantOwner(detached, "", oldCmd)
+
+	// Controls. The current claim on the surviving copy B keeps B, also
+	// when the failed attempt already named B.
+	exec(currentClaim, control, 2, 1<<20, newCmd, newChan, devB)
+	wantOwner(control, devB, newCmd)
+	exec("UPDATE snapshots SET export_state = 4 WHERE snapshot_id = $1", control)
+	const secondCmd = "018f0000-0000-7000-8000-0000000000f5"
+	exec(currentClaim, control, 2, 1<<20, secondCmd, newChan, devB)
+	wantOwner(control, devB, secondCmd)
+	exec(currentClaim, reselect, 2, 1<<20, newCmd, newChan, devB)
+	wantOwner(reselect, devB, newCmd)
+	// The current claim on the original's device assigns A.
+	exec(currentClaim, onA, 2, 1<<20, newCmd, newChan, devA)
+	wantOwner(onA, devA, newCmd)
+	// A claim that changes the owner without a marker is explicit as well.
+	exec(unmarkedClaim, moved, 2, 1<<20, newCmd, newChan, devC)
+	wantOwner(moved, devC, oldCmd)
+	// A repeat of the legacy claim after the current claim still resets.
+	exec("UPDATE snapshots SET export_state = 4 WHERE snapshot_id = $1", control)
+	exec(legacyClaim, control, 2, 1<<20, newCmd, "018f0000-0000-7000-8000-0000000000f6")
+	wantOwner(control, devA, secondCmd)
+}
