@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -48,25 +49,38 @@ func billingReason(t *testing.T, err error) ownsandv1.BillingReason {
 	return 0
 }
 
-// hasLogMessage reports whether the process name logged a JSON record with
-// the message msg.
-func (l *logSink) hasLogMessage(name, msg string) bool {
+// missingLogMessages scans the log lines once, under one lock, and returns
+// the messages in msgs that the process name did not log as a JSON record, in
+// the order of msgs. The scan observes the lines at the moment it holds the
+// lock, which can be long after it started, so it checks ctx under the lock:
+// when ctx has ended it returns ok == false and no result, because the scan
+// then describes the state after the end of the wait and not the state at it.
+func (l *logSink) missingLogMessages(ctx context.Context, name string, msgs []string) (missing []string, ok bool) {
 	prefix := name + ": "
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if ctx.Err() != nil {
+		return nil, false
+	}
+	logged := make(map[string]bool, len(msgs))
 	for _, line := range l.lines {
-		text, ok := strings.CutPrefix(line, prefix)
-		if !ok {
+		text, found := strings.CutPrefix(line, prefix)
+		if !found {
 			continue
 		}
 		var event struct {
 			Msg string `json:"msg"`
 		}
-		if json.Unmarshal([]byte(text), &event) == nil && event.Msg == msg {
-			return true
+		if json.Unmarshal([]byte(text), &event) == nil {
+			logged[event.Msg] = true
 		}
 	}
-	return false
+	for _, msg := range msgs {
+		if !logged[msg] {
+			missing = append(missing, msg)
+		}
+	}
+	return missing, true
 }
 
 const (
@@ -83,30 +97,29 @@ const (
 // every message in msgs, for at most budget or until ctx ends. It returns the
 // messages that are still missing, in the order of msgs; the result is empty
 // when all of them arrived.
+//
+// Only a scan that observed the log lines before the wait ended can end the
+// wait with success. A scan that gets the log lock after the budget or ctx
+// ended is discarded, and so is a record that arrived with the end: the
+// result then lists the messages that the last timely scan found missing, or
+// all of msgs when no scan was timely.
 func (l *logSink) waitForLogMessages(ctx context.Context, name string, budget time.Duration, msgs ...string) []string {
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	ticker := time.NewTicker(logWaitInterval)
 	defer ticker.Stop()
+	missing := slices.Clone(msgs)
 	for {
-		var missing []string
-		for _, msg := range msgs {
-			if !l.hasLogMessage(name, msg) {
-				missing = append(missing, msg)
-			}
+		scanned, ok := l.missingLogMessages(ctx, name, msgs)
+		if !ok {
+			return missing
 		}
-		if len(missing) == 0 {
+		if len(scanned) == 0 {
 			return nil
 		}
+		missing = scanned
 		select {
 		case <-ctx.Done():
-			// One last check: a record may have arrived with the end.
-			missing = missing[:0]
-			for _, msg := range msgs {
-				if !l.hasLogMessage(name, msg) {
-					missing = append(missing, msg)
-				}
-			}
 			return missing
 		case <-ticker.C:
 		}
