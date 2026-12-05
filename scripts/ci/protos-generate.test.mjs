@@ -122,19 +122,40 @@ fi
 exec find "$@"
 `;
 
-// Fake `cp` that fails once with an out-of-space error when the destination
-// ends with $FAKE_CP_FAIL and lies under protos/. The marker file makes the
-// failure one-shot so the rollback copies can succeed. When
-// $FAKE_CP_FAIL_STICKY is set, every matching copy fails, which also fails the
-// rollback copies. Other copies run the real cp.
+// Fake `cp` with three failure injections. Other copies run the real cp.
+// - $FAKE_CP_FAIL fails once with an out-of-space error when the destination
+//   ends with it and lies under protos/. The marker file makes the failure
+//   one-shot so the rollback copies can succeed. When $FAKE_CP_FAIL_STICKY is
+//   set, every matching copy fails, which also fails the rollback copies.
+// - $FAKE_CP_FAIL_RESTORE fails every copy out of the backup tree whose
+//   destination ends with it and lies under protos/, so only the restore
+//   fails.
+// - $FAKE_CP_SIGNAL_PUBLISH (a destination under protos/) and
+//   $FAKE_CP_SIGNAL_BACKUP (a destination in the backup tree) send SIGTERM to
+//   the generator shell once, when the destination ends with the value, and
+//   then return success without copying. The shell handles the signal after
+//   this command returns, as it does for a signal from outside.
 const fakeCp = `#!/usr/bin/env bash
 set -euo pipefail
 dest="\${@: -1}"
+source_arg="\${@: -2:1}"
 if [[ -n "\${FAKE_CP_FAIL:-}" && "$dest" == "$FAKE_PROTOS_DIR"/*"$FAKE_CP_FAIL" ]] &&
   [[ -n "\${FAKE_CP_FAIL_STICKY:-}" || ! -e "$FAKE_CP_MARKER" ]]; then
   : > "$FAKE_CP_MARKER"
   echo "cp: error writing '$dest': No space left on device" >&2
   exit 1
+fi
+if [[ -n "\${FAKE_CP_FAIL_RESTORE:-}" && "$dest" == "$FAKE_PROTOS_DIR"/*"$FAKE_CP_FAIL_RESTORE" &&
+  "$source_arg" == */backup/* ]]; then
+  echo "cp: error writing '$dest': Input/output error" >&2
+  exit 1
+fi
+if [[ ! -e "$FAKE_CP_MARKER" ]] &&
+  { [[ -n "\${FAKE_CP_SIGNAL_PUBLISH:-}" && "$dest" == "$FAKE_PROTOS_DIR"/*"$FAKE_CP_SIGNAL_PUBLISH" ]] ||
+    [[ -n "\${FAKE_CP_SIGNAL_BACKUP:-}" && "$dest" == */backup/*"$FAKE_CP_SIGNAL_BACKUP" ]]; }; then
+  : > "$FAKE_CP_MARKER"
+  kill -TERM "$PPID"
+  exit 0
 fi
 export PATH="$FAKE_FIND_PATH"
 exec cp "$@"
@@ -185,6 +206,9 @@ function fixture(t, { parent = tmpdir(), plugin = true } = {}) {
   delete env.FAKE_GO_EMPTY_TARGET;
   delete env.FAKE_CP_FAIL;
   delete env.FAKE_CP_FAIL_STICKY;
+  delete env.FAKE_CP_FAIL_RESTORE;
+  delete env.FAKE_CP_SIGNAL_PUBLISH;
+  delete env.FAKE_CP_SIGNAL_BACKUP;
 
   mkdirSync(repo);
   execFileSync("git", ["init", "--quiet", repo], { env });
@@ -599,6 +623,142 @@ test(
     const failed = run(f, "generate", { FAKE_CP_FAIL: "new.pb.go" });
     assert.equal(failed.status, 1, failed.stderr);
     assert.doesNotMatch(failed.stderr, /recovery files kept/);
+    assert.deepEqual(readdirSync(f.scratch), []);
+    assert.equal(existsSync(lockPath(f)), false);
+  },
+);
+
+// The binding that the rollback tests edit locally. A Git checkout cannot
+// bring its content back, so only the backup or a restore can.
+function editedBinding(f) {
+  const edited = join(f.repo, "protos", "delino", "sandcrew", "v1", "a_pb.ts");
+  write(edited, "local edit\n");
+  return edited;
+}
+
+// The report of a retained backup in the diagnostic, as a directory.
+function reportedBackup(f, run) {
+  const reported = /recovery files kept at: (.+?) \(copy the files/.exec(
+    run.stderr,
+  );
+  assert.ok(reported, run.stderr);
+  assert.equal(dirname(reported[1]).startsWith(realpathSync(f.scratch)), true);
+  return reported[1];
+}
+
+// A write failure whose rollback fails for the edited binding must keep the
+// backup with the edited bytes, and the other bindings must come back.
+test(
+  "a failed rollback of an edited binding keeps its edited bytes in the reported backup",
+  { skip },
+  (t) => {
+    const f = fixture(t);
+    const edited = editedBinding(f);
+    const failed = run(f, "generate", {
+      FAKE_CP_FAIL: "delino/sandcrew/v1/new_pb.ts",
+      FAKE_CP_FAIL_RESTORE: "delino/sandcrew/v1/a_pb.ts",
+    });
+    assert.equal(failed.status, 1, failed.stderr);
+    assert.match(failed.stderr, /No space left on device/);
+    assert.match(failed.stderr, /Input\/output error/);
+    assert.match(
+      failed.stderr,
+      /cannot restore every committed binding of delino\/sandcrew/,
+    );
+    const backup = reportedBackup(f, failed);
+    assert.equal(
+      readFileSync(join(backup, "delino", "sandcrew", "v1", "a_pb.ts"), "utf8"),
+      "local edit\n",
+    );
+    // The edited binding itself is the one that was lost.
+    assert.equal(existsSync(edited), false);
+    assert.equal(
+      readFileSync(
+        join(f.repo, "protos", "delino", "ownsand", "v1", "a.pb.go"),
+        "utf8",
+      ),
+      "old go a\n",
+    );
+    assert.equal(existsSync(lockPath(f)), false);
+  },
+);
+
+// A SIGTERM to the generator shell while it writes the bindings must restore
+// every target, including the targets that were already replaced.
+test(
+  "a SIGTERM during publication restores every binding and a rerun publishes them",
+  { skip },
+  (t) => {
+    const f = fixture(t);
+    const edited = editedBinding(f);
+    const before = bindings(f.repo);
+    const stopped = run(f, "generate", {
+      FAKE_CP_SIGNAL_PUBLISH: "delino/sandcrew/v1/new_pb.ts",
+    });
+    assert.equal(stopped.status, 143, stopped.stderr);
+    assert.match(stopped.stderr, /restoring the committed bindings/);
+    assert.doesNotMatch(stopped.stderr, /recovery files kept/);
+    assert.deepEqual(bindings(f.repo), before);
+    assert.equal(readFileSync(edited, "utf8"), "local edit\n");
+    assert.deepEqual(readdirSync(f.scratch), []);
+    assert.equal(existsSync(lockPath(f)), false);
+    assert.equal(run(f, "generate").status, 0);
+    assert.equal(
+      bindings(f.repo).get(
+        join("protos", "delino", "sandcrew", "v1", "new_pb.ts"),
+      ),
+      "new ts delino/sandcrew\n",
+    );
+  },
+);
+
+test(
+  "a SIGTERM during publication that cannot restore the edited binding keeps the backup",
+  { skip },
+  (t) => {
+    const f = fixture(t);
+    const edited = editedBinding(f);
+    const stopped = run(f, "generate", {
+      FAKE_CP_SIGNAL_PUBLISH: "delino/sandcrew/v1/new_pb.ts",
+      FAKE_CP_FAIL_RESTORE: "delino/sandcrew/v1/a_pb.ts",
+    });
+    assert.equal(stopped.status, 143, stopped.stderr);
+    assert.match(
+      stopped.stderr,
+      /cannot restore every committed binding of delino\/sandcrew/,
+    );
+    const backup = reportedBackup(f, stopped);
+    assert.equal(
+      readFileSync(join(backup, "delino", "sandcrew", "v1", "a_pb.ts"), "utf8"),
+      "local edit\n",
+    );
+    assert.equal(existsSync(edited), false);
+    assert.equal(
+      readFileSync(
+        join(f.repo, "protos", "delino", "ownsand", "v1", "a.pb.go"),
+        "utf8",
+      ),
+      "old go a\n",
+    );
+    assert.equal(existsSync(lockPath(f)), false);
+  },
+);
+
+// A SIGTERM before the first binding is deleted has nothing to restore: the
+// working files stay as they are and the scratch directory goes.
+test(
+  "a SIGTERM while the backup is written leaves the bindings untouched",
+  { skip },
+  (t) => {
+    const f = fixture(t);
+    editedBinding(f);
+    const before = bindings(f.repo);
+    const stopped = run(f, "generate", {
+      FAKE_CP_SIGNAL_BACKUP: "delino/sandrun/v1/a_pb.ts",
+    });
+    assert.equal(stopped.status, 143, stopped.stderr);
+    assert.doesNotMatch(stopped.stderr, /restoring the committed bindings/);
+    assert.deepEqual(bindings(f.repo), before);
     assert.deepEqual(readdirSync(f.scratch), []);
     assert.equal(existsSync(lockPath(f)), false);
   },
