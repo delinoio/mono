@@ -1446,8 +1446,11 @@ func TestOrgUseWritesPrivateSettingsWithoutLeftovers(t *testing.T) {
 	}
 	if runtime.GOOS != "windows" {
 		info, err := os.Stat(path)
-		if err != nil || info.Mode().Perm() != 0o600 {
-			t.Fatalf("settings mode = %v, %v; want 0600", info.Mode().Perm(), err)
+		if err != nil {
+			t.Fatalf("stat %s: %v", path, err)
+		}
+		if got := info.Mode().Perm(); got != 0o600 {
+			t.Fatalf("settings mode = %v, want 0600", got)
 		}
 	}
 	entries, err := os.ReadDir(f.cfg)
