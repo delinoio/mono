@@ -2595,10 +2595,11 @@ func TestRelayExpiredGrantAdmitsStreamWithinToleranceInRealTime(t *testing.T) {
 		t.Fatalf("the request is about to be sent %v before grant expiry", expiry.Sub(sent))
 	}
 	rc.send(request)
+	// The admission decision is made when the agent handles the request, not
+	// when this test reads the reply, so the read time is not asserted: the
+	// buffered REQUEST_ACCEPTED may be read late on a loaded machine. A missing
+	// frame still fails through the bounded nextOn read.
 	f := rc.nextOn(1)
-	if elapsed := time.Since(expiry); elapsed > tolerance {
-		t.Fatalf("the request response arrived %v after grant expiry, beyond the %v admission tolerance", elapsed, tolerance)
-	}
 	if f.GetKind() != ownsandv1.DataFrameKind_DATA_FRAME_KIND_REQUEST_ACCEPTED {
 		t.Fatalf("a request within the admission tolerance got %v", f)
 	}
