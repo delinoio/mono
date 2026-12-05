@@ -1129,8 +1129,9 @@ func (b *Bridge) applyPermissionMode(mode sandcrewv1.PermissionMode, keepOnRejec
 	b.mu.Lock()
 	offered := target != "" && b.modeOfferedLocked(target)
 	switchMode := offered && b.currentModeID != target
-	if switchMode && !keepOnReject && b.modeFromConfig {
-		// Publish the advertised option mode before applying the startup switch.
+	if switchMode && !keepOnReject {
+		// Publish the advertised mode, from a dedicated session mode or from
+		// the configuration option projection, before the startup switch.
 		b.emitModeChangedLocked()
 	}
 	b.mu.Unlock()

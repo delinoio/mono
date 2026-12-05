@@ -517,7 +517,9 @@ func TestStartWritesHelloFirstAndAppliesAutoApprove(t *testing.T) {
 	if !proto.Equal(hello, want) {
 		t.Fatalf("hello = %v, want %v", hello, want)
 	}
-	wantKinds := []string{"hello", "session_state", "agent_ready", "config_options", "mode_changed", "session_state"}
+	// The Claude fake advertises "default" and the start permission mode
+	// switches it to "bypassPermissions", so both modes are published in order.
+	wantKinds := []string{"hello", "session_state", "agent_ready", "config_options", "mode_changed", "mode_changed", "session_state"}
 	if got := kinds(events[:idle+1]); !slices.Equal(got, wantKinds) {
 		t.Fatalf("start events %v, want %v", got, wantKinds)
 	}
@@ -533,7 +535,11 @@ func TestStartWritesHelloFirstAndAppliesAutoApprove(t *testing.T) {
 		options[1].GetCategory() != sandcrewv1.ConfigOptionCategory_CONFIG_OPTION_CATEGORY_SPEED || options[1].GetCurrentValueId() != "false" {
 		t.Fatalf("config_options = %v", options)
 	}
-	mode := events[4].GetModeChanged()
+	advertised := events[4].GetModeChanged()
+	if advertised.GetCurrentModeId() != "default" || len(advertised.GetAvailableModes()) != 3 {
+		t.Fatalf("advertised mode_changed = %v", advertised)
+	}
+	mode := events[5].GetModeChanged()
 	if mode.GetCurrentModeId() != "bypassPermissions" || mode.GetPermissionMode() != sandcrewv1.PermissionMode_PERMISSION_MODE_AUTO_APPROVE || len(mode.GetAvailableModes()) != 3 {
 		t.Fatalf("mode_changed = %v", mode)
 	}
@@ -1189,6 +1195,44 @@ func TestRejectedPermissionModeSwitchKeepsTheMode(t *testing.T) {
 	h.checkLog()
 }
 
+// When the advertised mode already is the vendor mode of the start permission
+// mode, the bridge switches nothing and publishes that mode once.
+func TestStartPublishesMatchingAdvertisedModeOnce(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		permission sandcrewv1.PermissionMode
+		advertised string
+	}{
+		{"auto approve", sandcrewv1.PermissionMode_PERMISSION_MODE_AUTO_APPROVE, "bypassPermissions"},
+		{"ask", sandcrewv1.PermissionMode_PERMISSION_MODE_ASK, "default"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newHarness(t, func(_ *harness, start *sandcrewv1.BridgeStartConfig) { start.PermissionMode = tt.permission })
+			h.agent.currentMode = tt.advertised
+			h.run()
+			idle := h.waitIdle()
+			events := h.events()
+			want := []string{"hello", "session_state", "agent_ready", "config_options", "mode_changed", "session_state"}
+			if got := kinds(events[:idle+1]); !slices.Equal(got, want) {
+				t.Fatalf("start events %v, want %v", got, want)
+			}
+			mode := events[4].GetModeChanged()
+			if mode.GetCurrentModeId() != tt.advertised || mode.GetPermissionMode() != tt.permission || len(mode.GetAvailableModes()) != 3 {
+				t.Fatalf("mode_changed = %v", mode)
+			}
+			if _, _, setModes, _, _ := h.agent.snapshot(); len(setModes) != 0 {
+				t.Fatalf("set_mode calls %v, want none", setModes)
+			}
+			h.checkLog()
+		})
+	}
+}
+
 func TestStartConfigModeAndOptions(t *testing.T) {
 	h := newHarness(t, func(_ *harness, start *sandcrewv1.BridgeStartConfig) {
 		start.ModeId = "plan"
@@ -1200,14 +1244,15 @@ func TestStartConfigModeAndOptions(t *testing.T) {
 	h.run()
 	idle := h.waitIdle()
 	got := kinds(h.events()[:idle+1])
-	want := []string{"hello", "session_state", "agent_ready", "config_options", "mode_changed", "mode_changed", "config_options", "bridge_error", "session_state"}
+	want := []string{"hello", "session_state", "agent_ready", "config_options", "mode_changed", "mode_changed", "mode_changed", "config_options", "bridge_error", "session_state"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("start events %v, want %v", got, want)
 	}
 	events := h.events()
-	if events[5].GetModeChanged().GetCurrentModeId() != "plan" || events[6].GetConfigOptions().GetOptions()[0].GetCurrentValueId() != "opus" ||
-		events[7].GetBridgeError().GetKind() != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_OPTION_REJECTED {
-		t.Fatalf("start configuration events %v", events[5:8])
+	if events[4].GetModeChanged().GetCurrentModeId() != "default" || events[5].GetModeChanged().GetCurrentModeId() != "bypassPermissions" ||
+		events[6].GetModeChanged().GetCurrentModeId() != "plan" || events[7].GetConfigOptions().GetOptions()[0].GetCurrentValueId() != "opus" ||
+		events[8].GetBridgeError().GetKind() != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_OPTION_REJECTED {
+		t.Fatalf("start configuration events %v", events[4:9])
 	}
 }
 
@@ -1983,9 +2028,10 @@ func TestStopDuringStartOptionChange(t *testing.T) {
 			name:   "vendor mode of the permission mode",
 			method: acp.MethodSessionSetMode,
 			// AUTO_APPROVE switches the fake from "default" to the vendor
-			// auto-approve mode with session/set_mode.
+			// auto-approve mode with session/set_mode, after the bridge
+			// published the advertised "default" mode.
 			setup: func(*harness, *sandcrewv1.BridgeStartConfig) {},
-			want:  []string{"hello", "session_state", "agent_ready", "config_options", "agent_exited"},
+			want:  []string{"hello", "session_state", "agent_ready", "config_options", "mode_changed", "agent_exited"},
 		},
 		{
 			name:   "requested mode",
@@ -2532,7 +2578,7 @@ func (f *failingFile) Close() error { return f.file.Close() }
 
 func TestInboxSetupFailure(t *testing.T) {
 	t.Parallel()
-	startupEvents := []string{"hello", "session_state", "agent_ready", "config_options", "mode_changed"}
+	startupEvents := []string{"hello", "session_state", "agent_ready", "config_options", "mode_changed", "mode_changed"}
 	cases := []struct {
 		name string
 		fail bool

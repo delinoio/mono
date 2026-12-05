@@ -271,7 +271,10 @@ func TestDedicatedModeFallbackPreservesEffectiveMode(t *testing.T) {
 	h.run()
 	idle := h.waitIdle()
 	permission := sandcrewv1.PermissionMode_PERMISSION_MODE_AUTO_APPROVE
-	h.requireProjectedMode(0, "bypassPermissions", 3, permission)
+	// The bridge publishes the advertised dedicated mode before the start
+	// permission mode switches the agent to the auto-approve mode.
+	advertised := h.requireProjectedMode(0, "default", 3, permission)
+	h.requireProjectedMode(advertised+1, "bypassPermissions", 3, permission)
 
 	accepted := h.waitAccepted(idle+1, h.write(modeInput("plan")))
 	fallback := h.requireProjectedMode(accepted+1, "bypassPermissions", 3, permission)
