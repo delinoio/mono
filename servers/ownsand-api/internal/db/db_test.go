@@ -162,6 +162,9 @@ func TestOpenWithDirectKeepsPositiveAndDefaultHealthCheckPeriod(t *testing.T) {
 }
 
 func TestOpenWithDirectRejectsMalformedDirectURL(t *testing.T) {
+	// Skip service lookup so the parser reaches the malformed direct URL.
+	t.Setenv("PGSERVICE", "")
+
 	database, err := db.OpenWithDirect(t.Context(), "postgres://test@127.0.0.1:1/test",
 		"postgres://test:synthetic-password@127.0.0.1:badport/test")
 	if database != nil {
