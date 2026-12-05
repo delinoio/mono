@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -786,10 +787,16 @@ func TestDownloadReadDeadlineKeepsDestination(t *testing.T) {
 	if err := os.WriteFile(dest, []byte("previous content"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// firstChunk closes after the handler sent the first chunk, so the test
+	// can prove that the stream started before the deadline expired. The
+	// client may retry the read, so close it only once.
+	firstChunk := make(chan struct{})
+	var firstChunkOnce sync.Once
 	c := transferTestClient(t, srv.URL, transferHandlers{read: func(ctx context.Context, _ *connect.Request[sandrunv1.ReadDevSessionFileRequest], stream *connect.ServerStream[sandrunv1.ReadDevSessionFileResponse]) error {
 		if err := transferTestChunk(stream, 0, "new"); err != nil {
 			return err
 		}
+		firstChunkOnce.Do(func() { close(firstChunk) })
 		<-ctx.Done()
 		return ctx.Err()
 	}})
@@ -798,6 +805,13 @@ func TestDownloadReadDeadlineKeepsDestination(t *testing.T) {
 	defer cancel()
 	_, err := c.Download(ctx, DownloadParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), GuestPath: "fixture.txt", LocalPath: dest})
 	requireTransferDeadline(t, ctx, err)
+	// A connection failure before the handler ran also ends in a deadline
+	// error and leaves the destination untouched, so require the milestone.
+	select {
+	case <-firstChunk:
+	default:
+		t.Fatal("the read handler did not send the first chunk before the deadline expired")
+	}
 	if got, err := os.ReadFile(dest); err != nil || string(got) != "previous content" {
 		t.Fatalf("destination after stalled read = %q, %v", got, err)
 	}
