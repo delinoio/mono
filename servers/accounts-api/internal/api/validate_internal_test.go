@@ -141,14 +141,50 @@ func TestFieldRules(t *testing.T) {
 
 func TestUserIDField(t *testing.T) {
 	t.Parallel()
-	for _, ok := range []string{"a", "abc\x01", "user-1", "사용자", strings.Repeat("a", maxUserIDBytes)} {
-		if got, err := userIDField(ok); err != nil || got != ok {
-			t.Errorf("userIDField(%q) = %q, %v", ok, got, err)
+	// The published limit is 256 bytes of UTF-8. The boundary inputs use the
+	// literal limit, not maxUserIDBytes, so that a changed constant or a
+	// code point count fails this test instead of moving the test data.
+	const publishedLimitBytes = 256
+	const (
+		hangul = "가" // 3 bytes, 1 code point
+		accent = "é" // 2 bytes, 1 code point
+		emoji  = "😀" // 4 bytes, 1 code point
+	)
+	boundary := func(unit string, count int, tail string) string {
+		return strings.Repeat(unit, count) + tail
+	}
+	atLimit := []string{
+		strings.Repeat("a", publishedLimitBytes),
+		boundary(hangul, 85, "a"),           // 255 + 1 bytes, 86 code points
+		boundary(accent, 128, ""),           // 256 bytes, 128 code points
+		boundary(emoji, 64, ""),             // 256 bytes, 64 code points
+		boundary(hangul, 84, accent+accent), // 252 + 4 bytes
+	}
+	overLimit := []string{
+		strings.Repeat("a", publishedLimitBytes+1),
+		boundary(hangul, 85, "aa"),   // 257 bytes, 87 code points
+		boundary(accent, 128, "a"),   // 257 bytes, 129 code points
+		boundary(emoji, 64, "a"),     // 257 bytes, 65 code points
+		boundary(hangul, 85, accent), // 257 bytes, 86 code points
+	}
+	for _, in := range atLimit {
+		if len(in) != publishedLimitBytes {
+			t.Fatalf("test input has %d bytes, want %d", len(in), publishedLimitBytes)
 		}
 	}
-	for _, bad := range []string{"", "\x00", "abc\x00", "\x00abc", "ab\x00cd", "\xff", strings.Repeat("a", maxUserIDBytes+1)} {
+	for _, in := range overLimit {
+		if len(in) != publishedLimitBytes+1 {
+			t.Fatalf("test input has %d bytes, want %d", len(in), publishedLimitBytes+1)
+		}
+	}
+	for _, ok := range append([]string{"a", "abc\x01", "user-1", "사용자"}, atLimit...) {
+		if got, err := userIDField(ok); err != nil || got != ok {
+			t.Errorf("userIDField(%d-byte input %.12q...) = %d bytes, %v", len(ok), ok, len(got), err)
+		}
+	}
+	for _, bad := range append([]string{"", "\x00", "abc\x00", "\x00abc", "ab\x00cd", "\xff"}, overLimit...) {
 		if _, err := userIDField(bad); connect.CodeOf(err) != connect.CodeInvalidArgument {
-			t.Errorf("userIDField(%q) error = %v", bad, err)
+			t.Errorf("userIDField(%d-byte input %.12q...) error = %v", len(bad), bad, err)
 		}
 	}
 }
