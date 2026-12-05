@@ -1282,33 +1282,61 @@ describe("billing", () => {
     await expect(screen.getByRole("region", "Billing")).toBeHidden();
   });
 
-  test("shows the billing account and this month's usage to the owner", async ({
-    app,
-    browser,
-    screen,
-  }) => {
-    await app.open("/");
-    await screen.getByRole("button", "Sign in with Delino").tap();
-    await app.open(`/orgs/${ACME}/settings`);
+  // The mock derives the month in its usage response from Date.now(). Each
+  // case freezes that clock before the page loads and expects the month label
+  // that the same fixed UTC instant encodes, so the result cannot depend on
+  // when the test runs. The boundary cases sit one second on either side of a
+  // UTC month change and also cover a year change.
+  const BILLING_MONTH_CASES = [
+    {
+      name: "mid-month",
+      now: Date.UTC(2026, 10, 15, 12),
+      month: "November 2026",
+    },
+    {
+      name: "last second of a UTC month",
+      now: Date.UTC(2026, 10, 30, 23, 59, 59),
+      month: "November 2026",
+    },
+    {
+      name: "first second of the next UTC month",
+      now: Date.UTC(2026, 11, 1, 0, 0, 0),
+      month: "December 2026",
+    },
+    {
+      name: "first second of a UTC year",
+      now: Date.UTC(2027, 0, 1, 0, 0, 0),
+      month: "January 2027",
+    },
+  ];
 
-    const section = screen.getByRole("region", "Billing");
-    const month = await browser.evaluate(() =>
-      new Date().toLocaleDateString("en", {
-        month: "long",
-        year: "numeric",
-        timeZone: "UTC",
-      }),
-    );
-    await expect(section).toContainText("Acme Robotics billing");
-    await expect(section).toContainText(`Cost in ${month} (UTC)`);
-    await expect(section).toContainText("$42.52");
-    await expect(section).toContainText("Class A RPCs");
-    await expect(section).toContainText("$0.00558");
-    await app.screenshot("owner-current-month-usage");
-    await expect(
-      screen.getByRole("region", "This organization is blocked"),
-    ).toBeHidden();
-  });
+  for (const { name, now, month } of BILLING_MONTH_CASES) {
+    test(`shows the billing account and this month's usage to the owner (${name})`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.addInitScript((ms) => {
+        Date.now = () => ms;
+      }, now);
+      await app.open("/");
+      await screen.getByRole("button", "Sign in with Delino").tap();
+      await app.open(`/orgs/${ACME}/settings`);
+
+      const section = screen.getByRole("region", "Billing");
+      await expect(section).toContainText("Acme Robotics billing");
+      await expect(section).toContainText(`Cost in ${month} (UTC)`);
+      await expect(section).toContainText("$42.52");
+      await expect(section).toContainText("Class A RPCs");
+      await expect(section).toContainText("$0.00558");
+      await app.screenshot(
+        `owner-current-month-usage-${name.replaceAll(" ", "-")}`,
+      );
+      await expect(
+        screen.getByRole("region", "This organization is blocked"),
+      ).toBeHidden();
+    });
+  }
 
   test("shows the sorted first page of linkable billing accounts", async ({
     app,
