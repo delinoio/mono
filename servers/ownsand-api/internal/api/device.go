@@ -41,7 +41,18 @@ var (
 const enrollmentTokenColumns = `enrollment_token_id::text, organization_id::text, token_prefix, created_by_kind, created_by_id,
 	create_time, create_time_ns_remainder, expire_time, expire_time_ns_remainder, use_time, COALESCE(device_id::text, ''), revoke_time`
 
+// scanEnrollmentToken derives the token state from one reading of the clock.
+// A caller that scans several rows of one response uses scanEnrollmentTokenAt
+// with a single cutoff instead.
 func (s *Service) scanEnrollmentToken(row pgx.Row) (*ownsandv1.EnrollmentToken, error) {
+	return s.scanEnrollmentTokenAt(row, s.now())
+}
+
+// scanEnrollmentTokenAt scans a token row and decides EXPIRED against cutoff:
+// a token is expired when cutoff is not before its exact expiry. Rows of one
+// list page share one cutoff, so tokens with equal expiry never get different
+// states in the same response.
+func (s *Service) scanEnrollmentTokenAt(row pgx.Row, cutoff time.Time) (*ownsandv1.EnrollmentToken, error) {
 	var t ownsandv1.EnrollmentToken
 	var kind int16
 	var createdBy string
@@ -63,7 +74,7 @@ func (s *Service) scanEnrollmentToken(row pgx.Row) (*ownsandv1.EnrollmentToken, 
 		t.State = ownsandv1.EnrollmentTokenState_ENROLLMENT_TOKEN_STATE_USED
 	case revoked != nil:
 		t.State = ownsandv1.EnrollmentTokenState_ENROLLMENT_TOKEN_STATE_REVOKED
-	case !s.now().Before(expires):
+	case !cutoff.Before(expires):
 		t.State = ownsandv1.EnrollmentTokenState_ENROLLMENT_TOKEN_STATE_EXPIRED
 	default:
 		t.State = ownsandv1.EnrollmentTokenState_ENROLLMENT_TOKEN_STATE_PENDING
@@ -141,9 +152,11 @@ func (h DeviceHandler) ListEnrollmentTokens(ctx context.Context, req *connect.Re
 	if err != nil {
 		return nil, h.internal(ctx, "list enrollment tokens", err)
 	}
+	// One cutoff per page; a continuation request takes its own.
+	cutoff := h.now()
 	resp := &ownsandv1.ListEnrollmentTokensResponse{}
 	resp.Tokens, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (*ownsandv1.EnrollmentToken, error) {
-		return h.scanEnrollmentToken(row)
+		return h.scanEnrollmentTokenAt(row, cutoff)
 	})
 	if err != nil {
 		return nil, h.internal(ctx, "list enrollment tokens", err)
