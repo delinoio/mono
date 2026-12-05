@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/delinoio/mono/servers/internal/listenaddr"
 	"github.com/delinoio/mono/servers/internal/weborigin"
@@ -368,7 +369,8 @@ func loadGitHubApp(get func(string) string) (*GitHubApp, error) {
 	if !printableToken(app.ClientSecret) {
 		return nil, fmt.Errorf("%s must be printable ASCII without spaces", EnvGitHubAppClientSecret)
 	}
-	if len(app.WebhookSecret) < 16 {
+	// The documented minimum counts characters (Unicode code points), not UTF-8 bytes.
+	if utf8.RuneCountInString(app.WebhookSecret) < 16 {
 		return nil, fmt.Errorf("%s must have at least 16 characters", EnvGitHubAppWebhookSecret)
 	}
 	if !validSlug(app.Slug) {
