@@ -168,6 +168,11 @@ type fakeWriteCompletion struct {
 // writeReplayRetention is how long a completed write answers a replayed finish.
 const writeReplayRetention = 15 * time.Minute
 
+// defaultFileMode is the file mode OwnSand gives a written file when the finish
+// request leaves the mode zero. The fake normalizes the mode before it stores or
+// compares it, so a replay that spells the default as zero or as 0o644 matches.
+const defaultFileMode uint32 = 0o644
+
 // createKeyRetention is how long OwnSand keeps a create idempotency key for
 // replay and lookup. It is independent of the lifetime of the sandbox.
 const createKeyRetention = 24 * time.Hour
@@ -763,6 +768,9 @@ func (w *fileWrite) WriteChunk(ctx context.Context, offset int64, data []byte) (
 }
 
 func (w *fileWrite) Finish(ctx context.Context, offset int64, data []byte, sizeBytes int64, mode uint32) (*ownsandv1.WriteFileResponse, error) {
+	if mode == 0 {
+		mode = defaultFileMode
+	}
 	return w.send(ctx, offset, data, &ownsandv1.WriteFileFinish{SizeBytes: sizeBytes, Mode: mode})
 }
 

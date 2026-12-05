@@ -764,9 +764,36 @@ func TestCompletedWriteReplay(t *testing.T) {
 		if _, err := reopened.WriteChunk(ctx, 0, []byte("abc")); connect.CodeOf(err) != connect.CodeFailedPrecondition {
 			t.Errorf("non-final chunk: got %v, want failed_precondition", err)
 		}
+		// Zero and 0o644 are the same effective mode, whichever spelling the
+		// first finish and its replay use.
+		for _, tc := range []struct {
+			name         string
+			first, retry uint32
+		}{
+			{name: "default then explicit", first: 0, retry: 0o644},
+			{name: "explicit then default", first: 0o644, retry: 0},
+			{name: "default then default", first: 0, retry: 0},
+			{name: "explicit then explicit", first: 0o644, retry: 0o644},
+		} {
+			modeID := api.NewID()
+			modeWrite := open(modeID)
+			modeWant := &ownsandv1.WriteFileResponse{WriteId: modeID, Offset: 0, Length: 1, Finished: true, SizeBytes: 1}
+			if got, err := modeWrite.Finish(ctx, 0, []byte("m"), 1, tc.first); err != nil || !proto.Equal(got, modeWant) {
+				t.Fatalf("%s: first finish = %v, %v, want %v", tc.name, got, err, modeWant)
+			}
+			if got, err := open(modeID).Finish(ctx, 0, []byte("m"), 1, tc.retry); err != nil || !proto.Equal(got, modeWant) {
+				t.Errorf("%s: replay = %v, %v, want %v", tc.name, got, err, modeWant)
+			}
+			// A different effective mode still conflicts.
+			if _, err := open(modeID).Finish(ctx, 0, []byte("m"), 1, 0o600); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+				t.Errorf("%s: replay with 0o600: got %v, want failed_precondition", tc.name, err)
+			}
+		}
+		checkFile("m")
+
 		time.Sleep(15*time.Minute - time.Millisecond)
 		finish(reopened)
-		checkFile("newer")
+		checkFile("m")
 
 		time.Sleep(time.Millisecond)
 		if _, err := reopened.Finish(ctx, 3, []byte("def"), 6, 0o600); connect.CodeOf(err) != connect.CodeNotFound {
@@ -775,7 +802,7 @@ func TestCompletedWriteReplay(t *testing.T) {
 		if _, err := open(id).WriteChunk(ctx, 0, []byte("abc")); connect.CodeOf(err) != connect.CodeNotFound {
 			t.Errorf("chunk through reopened expired ID: got %v, want not_found", err)
 		}
-		checkFile("newer")
+		checkFile("m")
 	})
 }
 
