@@ -27,6 +27,9 @@ type holdCharge struct {
 	started chan struct{}
 	release chan struct{}
 	once    sync.Once
+	// releaseOnce makes releaseCharge safe to call from the test body and from
+	// the cleanup that runs after an early failure.
+	releaseOnce sync.Once
 }
 
 func newHoldCharge() *holdCharge {
@@ -45,12 +48,32 @@ func (h *holdCharge) RoundTrip(req *http.Request) (*http.Response, error) {
 	return h.next.RoundTrip(req)
 }
 
+// releaseCharge lets the held charge continue. It is safe to call more than once.
+func (h *holdCharge) releaseCharge() {
+	h.releaseOnce.Do(func() { close(h.release) })
+}
+
 func (h *holdCharge) waitStarted(t *testing.T) {
 	t.Helper()
 	select {
 	case <-h.started:
 	case <-time.After(10 * time.Second):
 		t.Fatal("the charge never reached the provider")
+	}
+}
+
+// drainTestJoinTimeout bounds each wait of the cleanup of a drain test. The
+// held charge is released first, so a goroutine that outlives it is a defect.
+const drainTestJoinTimeout = 10 * time.Second
+
+// waitDrainTestGoroutine waits for done to close and reports a goroutine that
+// does not stop within drainTestJoinTimeout.
+func waitDrainTestGoroutine(t *testing.T, name string, done <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-done:
+	case <-time.After(drainTestJoinTimeout):
+		t.Errorf("%s did not stop within %v during cleanup", name, drainTestJoinTimeout)
 	}
 }
 
@@ -89,8 +112,10 @@ func TestDrainManualTopUpsWaitsForCommittedCharge(t *testing.T) {
 	t.Parallel()
 	f, acct, hold := drainFixture(t)
 
+	handlerEntered := make(chan struct{})
 	handlerDone := make(chan struct{})
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(handlerEntered)
 		defer close(handlerDone)
 		// Like the Connect handler, the top-up outlives the request context.
 		err := f.s.CreateTopUp(r.Context(), acct, "admin-user", topUpKey, 25*usd, func(pgx.Tx) error { return nil }, nil, nil)
@@ -102,17 +127,52 @@ func TestDrainManualTopUpsWaitsForCommittedCharge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	serveDone := make(chan error, 1)
-	go func() { serveDone <- srv.Serve(listener) }()
-
-	clientDone := make(chan error, 1)
+	// The done channels are closed, not sent to, so the cleanup below can wait
+	// on them after the normal path already did.
+	serveDone := make(chan struct{})
 	go func() {
+		defer close(serveDone)
+		_ = srv.Serve(listener)
+	}()
+
+	clientDone := make(chan struct{})
+	go func() {
+		defer close(clientDone)
 		resp, err := http.Post("http://"+listener.Addr().String(), "text/plain", nil) //nolint:noctx // The request ends when the server closes the connection.
 		if err == nil {
 			_ = resp.Body.Close()
 		}
-		clientDone <- err
 	}()
+
+	// drainStarted is set once the drain goroutine starts, and drainDone is
+	// closed when it returns. The cleanup reads drainStarted after the test
+	// function returned or failed, on the same goroutine.
+	var (
+		drainStarted bool
+		drainDone    = make(chan struct{})
+		drainErr     error
+	)
+	// Registered after the fixture, so it runs before the database closes. A
+	// failed assertion below cannot skip it: it closes the server and the
+	// listener, releases the held charge and joins every goroutine of this
+	// test, each with a bounded wait.
+	t.Cleanup(func() {
+		hold.releaseCharge()
+		_ = srv.Close()
+		_ = listener.Close()
+		waitDrainTestGoroutine(t, "the server", serveDone)
+		waitDrainTestGoroutine(t, "the client", clientDone)
+		select {
+		case <-handlerEntered:
+			waitDrainTestGoroutine(t, "the handler", handlerDone)
+		default:
+			// The request never reached the handler, so nothing runs.
+		}
+		if drainStarted {
+			waitDrainTestGoroutine(t, "DrainManualTopUps", drainDone)
+		}
+	})
+
 	hold.waitStarted(t)
 	wantStatuses(t, "while the provider holds the charge", f.topUpStatuses(acct), "charging")
 
@@ -128,21 +188,23 @@ func TestDrainManualTopUpsWaitsForCommittedCharge(t *testing.T) {
 	<-serveDone
 	<-clientDone
 
-	drained := make(chan error, 1)
+	drainStarted = true
 	go func() {
+		defer close(drainDone)
 		drainCtx, cancelDrain := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancelDrain()
-		drained <- f.s.DrainManualTopUps(drainCtx)
+		drainErr = f.s.DrainManualTopUps(drainCtx)
 	}()
 	select {
-	case err := <-drained:
-		t.Fatalf("DrainManualTopUps returned %v while the charge was held", err)
+	case <-drainDone:
+		t.Fatalf("DrainManualTopUps returned %v while the charge was held", drainErr)
 	case <-time.After(200 * time.Millisecond):
 	}
 
-	close(hold.release)
-	if err := <-drained; err != nil {
-		t.Fatalf("DrainManualTopUps: %v", err)
+	hold.releaseCharge()
+	<-drainDone
+	if drainErr != nil {
+		t.Fatalf("DrainManualTopUps: %v", drainErr)
 	}
 	// The drain returned, so the database could close now: the outcome is in.
 	wantStatuses(t, "after the drain", f.topUpStatuses(acct), "charged")
