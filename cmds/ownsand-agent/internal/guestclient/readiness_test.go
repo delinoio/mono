@@ -132,6 +132,33 @@ func TestWaitReadyReportsFailedAttemptOnCancellation(t *testing.T) {
 	}
 }
 
+func TestWaitReadyReportsFailedAttemptWhenCancellationAndRetryTimerAreReady(t *testing.T) {
+	// Zero interval: the retry timer is ready as soon as the probe fails, and
+	// the probe cancels the context, so both select cases can be ready. Repeat
+	// to cover the random select choice.
+	for i := 0; i < 50; i++ {
+		synctest.Test(t, func(t *testing.T) {
+			client := New(nil)
+			defer client.Close()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			rpcErr := connect.NewError(connect.CodeUnavailable, errors.New("guest is starting"))
+			calls := 0
+			client.svc = readinessService{check: func(context.Context) (*connect.Response[ownsandv1.CheckReadyResponse], error) {
+				calls++
+				cancel()
+				return nil, rpcErr
+			}}
+
+			reply, err := client.WaitReady(ctx, 0)
+			if reply != nil || !errors.Is(err, context.Canceled) || !errors.Is(err, rpcErr) || calls != 1 {
+				t.Fatalf("WaitReady returned reply %v and error %v after %d calls, want caller cancellation and RPC error after 1 call",
+					reply, err, calls)
+			}
+		})
+	}
+}
+
 func TestWaitReadyRejectsReplyCompletedAtAttemptDeadline(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
