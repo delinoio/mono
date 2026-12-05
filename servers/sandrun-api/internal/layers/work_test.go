@@ -1851,7 +1851,14 @@ func TestDeleteAfterLostCreateResponse(t *testing.T) {
 // sandbox by listing it even when CreateSandbox still loses every response.
 func TestDeleteAfterExpiredCreateKey(t *testing.T) {
 	t.Parallel()
-	w := newWorkWorld(t, devsession.Timing{})
+	// The hook below parks creates for as long as the test needs, so the
+	// create budget must not end a parked call early. With the default test
+	// budget (one second) a parked call times out, its driver pass ends and
+	// the next pass reloads the runner, and under load that pass can reach the
+	// hook only after the runner is aged.
+	timing := testenv.FastWorkTiming()
+	timing.CreateTimeout = time.Minute
+	w := newWorkWorldWithTiming(t, devsession.Timing{}, &timing)
 	ctx := t.Context()
 	profileID := w.createProfile(t, devProfileProto("linux-dev", 0, 0))
 	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
@@ -1866,45 +1873,54 @@ func TestDeleteAfterExpiredCreateKey(t *testing.T) {
 	// The fake keeps the idempotency record of the original create and answers
 	// a replay with the same lost-response error, so an extra create after the
 	// cutoff would pass unnoticed without this hook. A replay inside the key
-	// window is legal: the hook parks the first one, which holds the runner's
-	// driver pass until the runner is aged. Every create that reaches the hook
-	// after the release started on a runner that the cutoff already covers.
+	// window is legal, and the test must tell it from a replay after the
+	// cutoff. A replay decides on the runner row that it loaded before it
+	// reached the hook. Two callers replay for the DELETING runner: the
+	// DeleteRunner RPC (which deletes the sandbox at once) and the runner's
+	// driver, and each loads the row on its own. A caller that loaded the row
+	// before the runner was aged can reach the hook after the test marks the
+	// cutoff, and it would then look like a create after the cutoff, although
+	// it started inside the key window. The hook therefore parks every create
+	// until the test has aged the runner, and the test ages the runner only
+	// when both callers are parked: then no caller that holds the old row can
+	// reach the hook later, and every create after the release loaded the aged
+	// row.
+	const replayCallers = 2 // the DeleteRunner RPC and the runner's driver
 	var released atomic.Bool
-	var createsAfterCutoff atomic.Int64
-	parked := make(chan struct{})
+	var createsAfterCutoff, parkedCreates atomic.Int64
 	release := make(chan struct{})
-	var parkOnce sync.Once
+	releaseOnce := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(releaseOnce)
 	w.fake.SetCreateHook(func(hookCtx context.Context) error {
 		if released.Load() {
 			createsAfterCutoff.Add(1)
 			return nil
 		}
-		parkOnce.Do(func() { close(parked) })
+		parkedCreates.Add(1)
 		select {
 		case <-release:
 		case <-hookCtx.Done():
 		}
 		return nil
 	})
-	if _, err := w.env.User(w.org.Admin).Work.DeleteRunner(ctx, connect.NewRequest(&sandrunv1.DeleteRunnerRequest{
-		OrganizationId: w.org.ID, RunnerId: runnerID,
-	})); err != nil {
-		t.Fatal(err)
-	}
-	eventually(t, "a create replay inside the key window", func() bool {
-		select {
-		case <-parked:
-			return true
-		default:
-			return false
-		}
-	})
+	// The RPC parks in its own create, so it runs beside the test.
+	deleteErr := make(chan error, 1)
+	go func() {
+		_, err := w.env.User(w.org.Admin).Work.DeleteRunner(ctx, connect.NewRequest(&sandrunv1.DeleteRunnerRequest{
+			OrganizationId: w.org.ID, RunnerId: runnerID,
+		}))
+		deleteErr <- err
+	}()
+	eventually(t, "every create replay inside the key window parked", func() bool { return parkedCreates.Load() >= replayCallers })
 	listsBeforeCutoff := w.fake.Calls("ListSandboxes")
 	if _, err := w.env.DB.Pool.Exec(ctx, "UPDATE runners SET create_time = create_time - interval '25 hours' WHERE runner_id = $1", runnerID); err != nil {
 		t.Fatal(err)
 	}
 	released.Store(true)
-	close(release)
+	releaseOnce()
+	if err := <-deleteErr; err != nil {
+		t.Fatal(err)
+	}
 	// Stop waiting at the first extra create so that the failure names it.
 	eventually(t, "runner deleted or an extra create", func() bool {
 		return createsAfterCutoff.Load() != 0 || w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
