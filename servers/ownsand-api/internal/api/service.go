@@ -179,6 +179,9 @@ type Service struct {
 	imports activeImports
 	// orderSlots bounds the sandbox ordering locks (withSandboxOrder).
 	orderSlots sandboxOrderSlots
+	// undispatchedResumes holds the automatic resume attempts whose marker
+	// write failed before dispatch (see enqueueBillingResume).
+	undispatchedResumes undispatchedResumes
 }
 
 // LeaseHolder reports whether this instance holds the instance lease.
