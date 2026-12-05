@@ -133,6 +133,62 @@ func (r *runner) signInAs(role string) {
 	}
 }
 
+// meterRowMismatch returns why no single stdout line holds the meter label,
+// its quantity and its cost together, or "" when one does. The usage table
+// starts every row with its meter label, so the line that starts with the
+// label is the whole row.
+func meterRowMismatch(stdout, label, quantity, cost string) string {
+	for _, line := range strings.Split(stdout, "\n") {
+		if !strings.HasPrefix(strings.TrimSpace(line), label) {
+			continue
+		}
+		for _, want := range []string{quantity, cost} {
+			if !strings.Contains(line, want) {
+				return "row for meter " + label + " misses " + want + ": " + line
+			}
+		}
+		return ""
+	}
+	return "stdout has no row for meter " + label
+}
+
+// assertMeterRow fails the test unless one stdout line holds the meter label,
+// its quantity and its cost together.
+func assertMeterRow(t *testing.T, stdout, label, quantity, cost string) {
+	t.Helper()
+	if msg := meterRowMismatch(stdout, label, quantity, cost); msg != "" {
+		t.Fatalf("%s\nstdout:\n%s", msg, stdout)
+	}
+}
+
+// TestMeterRowMismatchRejectsSwappedCosts proves the row check fails when two
+// meters show each other's cost. A substring check over the whole output
+// accepts that output.
+func TestMeterRowMismatchRejectsSwappedCosts(t *testing.T) {
+	t.Parallel()
+	const good = "meter         usage            cost\n" +
+		"relay egress  1.50 GiB         $0.14\n" +
+		"R2 storage    0.25 GiB-months  $0.0075\n"
+	const swapped = "meter         usage            cost\n" +
+		"relay egress  1.50 GiB         $0.0075\n" +
+		"R2 storage    0.25 GiB-months  $0.14\n"
+	if msg := meterRowMismatch(good, "relay egress", "1.50 GiB", "$0.14"); msg != "" {
+		t.Fatalf("a correct row failed: %s", msg)
+	}
+	if msg := meterRowMismatch(good, "R2 storage", "0.25 GiB-months", "$0.0075"); msg != "" {
+		t.Fatalf("a correct row failed: %s", msg)
+	}
+	if meterRowMismatch(swapped, "relay egress", "1.50 GiB", "$0.14") == "" {
+		t.Fatal("swapped costs passed the relay egress row check")
+	}
+	if meterRowMismatch(swapped, "R2 storage", "0.25 GiB-months", "$0.0075") == "" {
+		t.Fatal("swapped costs passed the R2 storage row check")
+	}
+	if meterRowMismatch("meter  usage  cost\n", "relay egress", "1.50 GiB", "$0.14") == "" {
+		t.Fatal("a missing row passed the row check")
+	}
+}
+
 func TestBillingStatus(t *testing.T) {
 	assertUsageCalls := func(t *testing.T, calls []string, want int) {
 		t.Helper()
@@ -169,14 +225,29 @@ func TestBillingStatus(t *testing.T) {
 				"billing account: Acme billing (" + billingAcctID + ")",
 				"balance: $12.35",
 				"month start: 2026-11-01T00:00:00Z",
-				"relay egress", "1.50 GiB", "$0.14",
-				"R2 storage", "0.25 GiB-months", "$0.0075",
-				"Class A RPCs", "1234 calls", "$0.005553",
-				"Class B RPCs", "10 calls", "$0.000004",
+			}
+			// Each meter row is checked as one line, so a quantity or a cost
+			// that sits on the wrong meter's row fails the test.
+			meterRows := []struct{ label, quantity, cost string }{
+				{"relay egress", "1.50 GiB", "$0.14"},
+				{"R2 storage", "0.25 GiB-months", "$0.0075"},
+				{"Class A RPCs", "1234 calls", "$0.005553"},
+				{"Class B RPCs", "10 calls", "$0.000004"},
 			}
 			for _, want := range usageLines {
 				if full != strings.Contains(res.stdout, want) {
 					t.Fatalf("%s: stdout contains %q = %v, want %v:\n%s", role, want, !full, full, res.stdout)
+				}
+			}
+			for _, row := range meterRows {
+				if full {
+					assertMeterRow(t, res.stdout, row.label, row.quantity, row.cost)
+					continue
+				}
+				for _, absent := range []string{row.label, row.quantity, row.cost} {
+					if strings.Contains(res.stdout, absent) {
+						t.Fatalf("%s: stdout contains %q, want it absent:\n%s", role, absent, res.stdout)
+					}
 				}
 			}
 			if !full && !strings.Contains(res.stdout, "billing account: linked") {
