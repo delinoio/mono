@@ -131,6 +131,11 @@ type DataPlane struct {
 	// with the session ID and the recorded receipt time of each answer it
 	// accepts. It is nil in production.
 	afterSignalingReceipt atomic.Pointer[func(sessionID string, receivedAt time.Time)]
+	// beforeRelayAdmission is a test hook that open calls inside the final
+	// admission check of a relay stream, before the check reads the billing
+	// status: after the first billing check and after the wait for the
+	// stream's turn and for outbound queue room. It is nil in production.
+	beforeRelayAdmission atomic.Pointer[func(ctx context.Context)]
 	// afterOpenSession is a test hook that OpenSession calls with the session
 	// ID as its last step, after every cleanup of an abandoned session. It is
 	// nil in production.
@@ -172,6 +177,17 @@ func (p *DataPlane) observeGrantWait(grantID string) {
 	if fn != nil {
 		fn(grantID)
 	}
+}
+
+// SetBeforeRelayAdmission sets a test callback that runs inside the final
+// admission check of every relay stream, before the check reads the billing
+// status. Nil removes the callback.
+func (p *DataPlane) SetBeforeRelayAdmission(fn func(ctx context.Context)) {
+	if fn == nil {
+		p.beforeRelayAdmission.Store(nil)
+		return
+	}
+	p.beforeRelayAdmission.Store(&fn)
 }
 
 // SetBeforeSignalingWait sets a test callback that runs before OpenSession
