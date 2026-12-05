@@ -473,7 +473,7 @@ func (h DeviceHandler) RemoveDevice(ctx context.Context, req *connect.Request[ow
 		// FOR UPDATE, so a removal that waits for it finds no organization.
 		// The device row lock also serializes the removal with an import
 		// result (registerImportedCopy), which takes the device row
-		// FOR SHARE before it inserts a copy row: a result that waits here
+		// FOR UPDATE before it inserts a copy row: a result that waits here
 		// finds the removed state and writes no row, so the copy rows that
 		// removeDeviceTx deletes are not recreated.
 		var locked int
