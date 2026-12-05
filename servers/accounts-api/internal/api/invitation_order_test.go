@@ -5,6 +5,7 @@ package api_test
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -14,6 +15,107 @@ import (
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/servers/accounts-api/internal/testenv"
 )
+
+// checkInvitationPage verifies one ListInvitations response: the exact ordered
+// invitation IDs, the pending state and account of every row, and whether the
+// response carries a continuation token.
+func checkInvitationPage(page *accountsv1.ListInvitationsResponse, account string, wantIDs []string, wantToken bool) error {
+	rows := page.GetInvitations()
+	ids := make([]string, 0, len(rows))
+	for _, row := range rows {
+		if row.GetBillingAccountId() != account || row.GetState() != accountsv1.InvitationState_INVITATION_STATE_PENDING {
+			return fmt.Errorf("unexpected invitation: %v", row)
+		}
+		ids = append(ids, row.GetInvitationId())
+	}
+	if !slices.Equal(ids, wantIDs) {
+		return fmt.Errorf("invitations = %v, want %v", ids, wantIDs)
+	}
+	if hasToken := page.GetNextPageToken() != ""; hasToken != wantToken {
+		return fmt.Errorf("has next page token = %t, want %t", hasToken, wantToken)
+	}
+	return nil
+}
+
+func TestCheckInvitationPage(t *testing.T) {
+	t.Parallel()
+	const (
+		account = "account"
+		first   = "id-1"
+		second  = "id-2"
+	)
+	invitation := func(id, accountID string, state accountsv1.InvitationState) *accountsv1.BillingAccountInvitation {
+		return &accountsv1.BillingAccountInvitation{InvitationId: id, BillingAccountId: accountID, State: state}
+	}
+	pending := accountsv1.InvitationState_INVITATION_STATE_PENDING
+	tests := []struct {
+		name      string
+		page      *accountsv1.ListInvitationsResponse
+		wantIDs   []string
+		wantToken bool
+		wantErr   bool
+	}{
+		{
+			name:      "one row with a token",
+			page:      &accountsv1.ListInvitationsResponse{Invitations: []*accountsv1.BillingAccountInvitation{invitation(first, account, pending)}, NextPageToken: "next"},
+			wantIDs:   []string{first},
+			wantToken: true,
+		},
+		{
+			name:    "one row without a token",
+			page:    &accountsv1.ListInvitationsResponse{Invitations: []*accountsv1.BillingAccountInvitation{invitation(second, account, pending)}},
+			wantIDs: []string{second},
+		},
+		{
+			name: "both rows in one response without a token",
+			page: &accountsv1.ListInvitationsResponse{Invitations: []*accountsv1.BillingAccountInvitation{
+				invitation(first, account, pending), invitation(second, account, pending),
+			}},
+			wantIDs:   []string{first},
+			wantToken: true,
+			wantErr:   true,
+		},
+		{
+			name:    "missing token",
+			page:    &accountsv1.ListInvitationsResponse{Invitations: []*accountsv1.BillingAccountInvitation{invitation(first, account, pending)}},
+			wantIDs: []string{first}, wantToken: true,
+			wantErr: true,
+		},
+		{
+			name:    "unexpected token",
+			page:    &accountsv1.ListInvitationsResponse{Invitations: []*accountsv1.BillingAccountInvitation{invitation(second, account, pending)}, NextPageToken: "next"},
+			wantIDs: []string{second},
+			wantErr: true,
+		},
+		{
+			name:    "wrong order",
+			page:    &accountsv1.ListInvitationsResponse{Invitations: []*accountsv1.BillingAccountInvitation{invitation(second, account, pending), invitation(first, account, pending)}},
+			wantIDs: []string{first, second},
+			wantErr: true,
+		},
+		{
+			name:    "wrong account",
+			page:    &accountsv1.ListInvitationsResponse{Invitations: []*accountsv1.BillingAccountInvitation{invitation(first, "other", pending)}},
+			wantIDs: []string{first},
+			wantErr: true,
+		},
+		{
+			name:    "revoked invitation",
+			page:    &accountsv1.ListInvitationsResponse{Invitations: []*accountsv1.BillingAccountInvitation{invitation(first, account, accountsv1.InvitationState_INVITATION_STATE_REVOKED)}},
+			wantIDs: []string{first},
+			wantErr: true,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := checkInvitationPage(tc.page, account, tc.wantIDs, tc.wantToken)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("checkInvitationPage error = %v, wantErr %t", err, tc.wantErr)
+			}
+		})
+	}
+}
 
 func TestListInvitationsCreationTimePagination(t *testing.T) {
 	t.Parallel()
@@ -149,9 +251,29 @@ func TestListInvitationsCreationTimePagination(t *testing.T) {
 	}
 	legacy := base64.RawURLEncoding.EncodeToString(body)
 	t.Run("legacy traversal", func(t *testing.T) {
-		want := []string{tieLow, newest}
-		if got := traverse(t, owner, legacy, 1, true); !slices.Equal(got, want) {
-			t.Fatalf("legacy invitations = %v, want %v", got, want)
+		// Check each response on its own: a handler that ignores the page size and
+		// returns both rows at once must fail on the first response.
+		first, err := list(owner, account, legacy, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := checkInvitationPage(first, account, []string{tieLow}, true); err != nil {
+			t.Fatalf("first legacy page: %v", err)
+		}
+		c := decode(t, first.GetNextPageToken())
+		if c.RPC != rpc || c.Scope != account || c.After != tieLow {
+			t.Fatalf("cursor = %+v, want a cursor for the last row %s", c, tieLow)
+		}
+		if c.AfterTime != nil {
+			t.Fatal("legacy cursor contains a timestamp")
+		}
+		// Pass the continuation token back verbatim.
+		second, err := list(owner, account, first.GetNextPageToken(), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := checkInvitationPage(second, account, []string{newest}, false); err != nil {
+			t.Fatalf("second legacy page: %v", err)
 		}
 	})
 	t.Run("access and cursor scope", func(t *testing.T) {
