@@ -290,6 +290,39 @@ test("source-only routing checks both inline document forms and preserves shared
   }
 });
 
+test("frontmatter strings are not scanned for Markdown routes", async (t) => {
+  const { root } = await fixture(t);
+  const source = [
+    "---",
+    'description: "See [label](/not-a-page)"',
+    "hero:",
+    "  actions:",
+    "    - text: Guide",
+    "      link: /guide",
+    "---",
+    "# Mixed coverage",
+    "",
+    "[Guide](/guide)",
+    "",
+  ].join("\n");
+  // The description path is not a document route, so it must neither be
+  // prefixed nor reach the route validation.
+  assert.equal(
+    localizeLinks(source, "ko", "en"),
+    source
+      .replace("link: /guide", "link: /ko/guide")
+      .replace("[Guide](/guide)", "[Guide](/ko/guide)"),
+  );
+  await writeFile(join(root, "docs/en/guide.md"), "# Guide\n");
+  await writeFile(join(root, "docs/en/mixed.md"), source);
+  await generate(await loadProject(root), async (_locale, input) => input);
+  const localized = await readFile(join(root, "docs/ko/mixed.md"), "utf8");
+  assert.ok(localized.includes('description: "See [label](/not-a-page)"'));
+  assert.ok(localized.includes("link: /ko/guide"));
+  assert.ok(localized.includes("[Guide](/ko/guide)"));
+  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
+});
+
 test("formatted source-only sections preserve hashes and literal marker examples", async (t) => {
   const { root, english } = await fixture(t);
   await writeFile(
