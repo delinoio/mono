@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -1147,10 +1148,48 @@ func TestTransferOwnership(t *testing.T) {
 	env := testenv.New(t)
 	f := newFixture(t, env)
 
+	memberRoles := func() map[string]accountsv1.BillingAccountRole {
+		t.Helper()
+		list, err := f.Owner.Client.ListMembers(ctx(), connect.NewRequest(&accountsv1.ListMembersRequest{BillingAccountId: f.AccountID}))
+		if err != nil {
+			t.Fatalf("ListMembers: %v", err)
+		}
+		roles := map[string]accountsv1.BillingAccountRole{}
+		for _, m := range list.Msg.GetMembers() {
+			roles[m.GetUserId()] = m.GetRole()
+		}
+		return roles
+	}
+	wantRoles := memberRoles()
+	if wantRoles[f.Owner.ID] != roleOwner || wantRoles[f.Admin.ID] != roleAdmin || wantRoles[f.Viewer.ID] != roleViewer {
+		t.Fatalf("initial roles = %v", wantRoles)
+	}
+	wantUnchanged := func(step string) {
+		t.Helper()
+		if got := memberRoles(); !maps.Equal(got, wantRoles) {
+			t.Fatalf("roles after %s = %v, want %v", step, got, wantRoles)
+		}
+	}
+
+	// The owner naming themselves is a request field error.
 	_, err := f.Owner.Client.TransferOwnership(ctx(), connect.NewRequest(&accountsv1.TransferOwnershipRequest{BillingAccountId: f.AccountID, UserId: f.Owner.ID}))
 	wantCode(t, err, connect.CodeInvalidArgument)
+	wantUnchanged("owner self-transfer")
+	// A self-target fails before the role check, so an admin and a viewer
+	// naming themselves get invalid_argument and not permission_denied.
+	_, err = f.Admin.Client.TransferOwnership(ctx(), connect.NewRequest(&accountsv1.TransferOwnershipRequest{BillingAccountId: f.AccountID, UserId: f.Admin.ID}))
+	wantCode(t, err, connect.CodeInvalidArgument)
+	wantUnchanged("admin self-transfer")
+	_, err = f.Viewer.Client.TransferOwnership(ctx(), connect.NewRequest(&accountsv1.TransferOwnershipRequest{BillingAccountId: f.AccountID, UserId: f.Viewer.ID}))
+	wantCode(t, err, connect.CodeInvalidArgument)
+	wantUnchanged("viewer self-transfer")
+	// A request that names another member keeps the role check.
+	_, err = f.Admin.Client.TransferOwnership(ctx(), connect.NewRequest(&accountsv1.TransferOwnershipRequest{BillingAccountId: f.AccountID, UserId: f.Viewer.ID}))
+	wantCode(t, err, connect.CodePermissionDenied)
+	wantUnchanged("admin naming another member")
 	_, err = f.Owner.Client.TransferOwnership(ctx(), connect.NewRequest(&accountsv1.TransferOwnershipRequest{BillingAccountId: f.AccountID, UserId: f.Outsider.ID}))
 	wantCode(t, err, connect.CodeNotFound)
+	wantUnchanged("owner naming a non-member")
 
 	resp, err := f.Owner.Client.TransferOwnership(ctx(), connect.NewRequest(&accountsv1.TransferOwnershipRequest{BillingAccountId: f.AccountID, UserId: f.Viewer.ID}))
 	if err != nil || resp.Msg.GetBillingAccount().GetCallerRole() != roleAdmin {
