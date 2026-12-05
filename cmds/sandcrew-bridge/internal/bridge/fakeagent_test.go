@@ -86,6 +86,9 @@ type fakeAgent struct {
 	methodHeld       chan struct{}
 	// onSessionNew runs before the session/new answer.
 	onSessionNew func()
+	// afterSessionNew runs right after the session/new answer is written,
+	// so a notification it sends follows the reply on the wire.
+	afterSessionNew func()
 	// rejectModes are offered modes that session/set_mode rejects.
 	rejectModes []string
 	// incompleteReplyMode gets a response without a result or error.
@@ -342,6 +345,9 @@ func (f *fakeAgent) handle(m rpc, promptCancel chan struct{}) {
 			result["modes"] = f.modeState()
 		}
 		f.reply(m.ID, result)
+		if f.afterSessionNew != nil {
+			f.afterSessionNew()
+		}
 	case "session/set_mode":
 		var params struct {
 			ModeID string `json:"modeId"`
