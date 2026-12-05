@@ -515,6 +515,139 @@ func TestSubscriptionSnapshotIsolation(t *testing.T) {
 	})
 }
 
+type namedTags []string
+
+func TestSubscriptionSnapshotIsolatesTypedContainers(t *testing.T) {
+	newSeed := func() paddle.Subscription {
+		return paddle.Subscription{
+			ID: "sub_typed",
+			CustomData: map[string]any{
+				"tags":        []string{"initial"},
+				"named":       namedTags{"initial"},
+				"labels":      map[string]string{"env": "initial"},
+				"nested":      map[string][]string{"list": {"initial"}},
+				"mixed":       []any{[]string{"initial"}, map[string]string{"env": "initial"}},
+				"array":       [2]string{"initial", "kept"},
+				"nil_slice":   []string(nil),
+				"nil_map":     map[string]string(nil),
+				"empty_slice": []string{},
+				"empty_map":   map[string]string{},
+			},
+		}
+	}
+	want := newSeed()
+
+	mutate := func(sub *paddle.Subscription) {
+		sub.CustomData["tags"].([]string)[0] = "edited"
+		sub.CustomData["named"].(namedTags)[0] = "edited"
+		sub.CustomData["labels"].(map[string]string)["env"] = "edited"
+		sub.CustomData["nested"].(map[string][]string)["list"][0] = "edited"
+		sub.CustomData["mixed"].([]any)[0].([]string)[0] = "edited"
+		sub.CustomData["mixed"].([]any)[1].(map[string]string)["env"] = "edited"
+		array := sub.CustomData["array"].([2]string)
+		array[0] = "edited"
+		sub.CustomData["array"] = array
+	}
+
+	assertStored := func(t *testing.T, fake *Server) {
+		t.Helper()
+		got, ok := fake.Subscription("sub_typed")
+		if !ok || !reflect.DeepEqual(got, want) {
+			t.Errorf("stored subscription = %#v, found = %t, want %#v", got, ok, want)
+		}
+	}
+
+	t.Run("seed", func(t *testing.T) {
+		fake := New(t)
+		seed := newSeed()
+		fake.SetSubscription(seed)
+		mutate(&seed)
+		assertStored(t, fake)
+	})
+
+	t.Run("returned snapshot", func(t *testing.T) {
+		fake := New(t)
+		fake.SetSubscription(newSeed())
+		first, ok := fake.Subscription("sub_typed")
+		if !ok {
+			t.Fatal("subscription not found")
+		}
+		mutate(&first)
+		assertStored(t, fake)
+		if reflect.DeepEqual(first, want) {
+			t.Error("mutated snapshot still equals the stored subscription")
+		}
+	})
+
+	t.Run("snapshot keeps concrete types and nil-ness", func(t *testing.T) {
+		fake := New(t)
+		fake.SetSubscription(newSeed())
+		got, _ := fake.Subscription("sub_typed")
+		if tags, ok := got.CustomData["tags"].([]string); !ok || len(tags) != 1 {
+			t.Errorf("tags = %#v, want []string with one element", got.CustomData["tags"])
+		}
+		if _, ok := got.CustomData["named"].(namedTags); !ok {
+			t.Errorf("named = %#v, want namedTags", got.CustomData["named"])
+		}
+		if slice, ok := got.CustomData["nil_slice"].([]string); !ok || slice != nil {
+			t.Errorf("nil_slice = %#v, want a nil []string", got.CustomData["nil_slice"])
+		}
+		if object, ok := got.CustomData["nil_map"].(map[string]string); !ok || object != nil {
+			t.Errorf("nil_map = %#v, want a nil map[string]string", got.CustomData["nil_map"])
+		}
+		if slice, ok := got.CustomData["empty_slice"].([]string); !ok || slice == nil || len(slice) != 0 {
+			t.Errorf("empty_slice = %#v, want a non-nil empty []string", got.CustomData["empty_slice"])
+		}
+		if object, ok := got.CustomData["empty_map"].(map[string]string); !ok || object == nil || len(object) != 0 {
+			t.Errorf("empty_map = %#v, want a non-nil empty map[string]string", got.CustomData["empty_map"])
+		}
+	})
+
+	t.Run("GET is isolated and encodes nil as null and empty as empty", func(t *testing.T) {
+		fake := New(t)
+		seed := newSeed()
+		fake.SetSubscription(seed)
+		mutate(&seed)
+		recorder := httptest.NewRecorder()
+		fake.serve(recorder, transactionRequest(http.MethodGet, "/subscriptions/sub_typed", ""))
+		var response struct {
+			Data struct {
+				CustomData map[string]json.RawMessage `json:"custom_data"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+			t.Fatalf("decode response %q: %v", recorder.Body.String(), err)
+		}
+		wantJSON := map[string]string{
+			"tags":        `["initial"]`,
+			"named":       `["initial"]`,
+			"labels":      `{"env":"initial"}`,
+			"nested":      `{"list":["initial"]}`,
+			"mixed":       `[["initial"],{"env":"initial"}]`,
+			"array":       `["initial","kept"]`,
+			"nil_slice":   `null`,
+			"nil_map":     `null`,
+			"empty_slice": `[]`,
+			"empty_map":   `{}`,
+		}
+		for key, wantValue := range wantJSON {
+			if got := string(response.Data.CustomData[key]); got != wantValue {
+				t.Errorf("GET custom_data[%q] = %s, want %s", key, got, wantValue)
+			}
+		}
+	})
+
+	t.Run("SetSubscription replaces state", func(t *testing.T) {
+		fake := New(t)
+		fake.SetSubscription(newSeed())
+		fake.SetSubscription(paddle.Subscription{ID: "sub_typed", CustomData: map[string]any{"tags": []string{"replaced"}}})
+		got, ok := fake.Subscription("sub_typed")
+		if !ok || !reflect.DeepEqual(got.CustomData, map[string]any{"tags": []string{"replaced"}}) {
+			t.Errorf("custom data after replace = %#v, found = %t, want the replacement", got.CustomData, ok)
+		}
+	})
+}
+
 // cleanupRecorder lets a test run the cleanup of a fake while the test is
 // still running.
 type cleanupRecorder struct {

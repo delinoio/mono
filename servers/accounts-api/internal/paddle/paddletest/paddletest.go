@@ -12,6 +12,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -265,8 +266,56 @@ func cloneJSONValue(value any) any {
 		}
 		return cloned
 	default:
+		return cloneTypedContainer(value)
+	}
+}
+
+// cloneTypedContainer copies a typed slice, array or map, such as a
+// `[]string` or `map[string]string` that a test stored in custom data, so a
+// snapshot shares no container storage with its source. It keeps the concrete
+// type, a nil container nil and an empty container empty, and recurses into
+// the elements. Pointers, structs and scalars stay as they are: the fake only
+// stores JSON-like values.
+func cloneTypedContainer(value any) any {
+	original := reflect.ValueOf(value)
+	switch original.Kind() {
+	case reflect.Slice:
+		if original.IsNil() {
+			return value
+		}
+		cloned := reflect.MakeSlice(original.Type(), original.Len(), original.Len())
+		for i := range original.Len() {
+			cloned.Index(i).Set(cloneReflectElement(original.Index(i)))
+		}
+		return cloned.Interface()
+	case reflect.Array:
+		cloned := reflect.New(original.Type()).Elem()
+		for i := range original.Len() {
+			cloned.Index(i).Set(cloneReflectElement(original.Index(i)))
+		}
+		return cloned.Interface()
+	case reflect.Map:
+		if original.IsNil() {
+			return value
+		}
+		cloned := reflect.MakeMapWithSize(original.Type(), original.Len())
+		for iter := original.MapRange(); iter.Next(); {
+			cloned.SetMapIndex(iter.Key(), cloneReflectElement(iter.Value()))
+		}
+		return cloned.Interface()
+	default:
 		return value
 	}
+}
+
+// cloneReflectElement clones one element of a typed container and returns it
+// as a value that is assignable to the element type.
+func cloneReflectElement(element reflect.Value) reflect.Value {
+	cloned := cloneJSONValue(element.Interface())
+	if cloned == nil {
+		return reflect.Zero(element.Type())
+	}
+	return reflect.ValueOf(cloned)
 }
 
 // Charges returns the recorded one-time charge requests.
