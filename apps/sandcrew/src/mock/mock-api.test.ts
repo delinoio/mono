@@ -59,7 +59,9 @@ test.each([2, 0])(
 
       // Keep the stream paused while both RPCs enqueue a transcript event and a
       // session update.
-      const modes = [PermissionMode.AUTO_APPROVE, PermissionMode.ASK];
+      // Both changes stay on ASK: a switch to AUTO_APPROVE would also resolve
+      // the seeded open request and add its events to this stream.
+      const modes = [PermissionMode.ASK, PermissionMode.ASK];
       const updates = [];
       for (const value of modes) {
         updates.push(
@@ -2121,7 +2123,7 @@ test("keeps a follow-up sent during startup behind hello and the first turn", as
   }
 });
 
-test("starts the next queued prompt when CancelTurn ends the active turn", async () => {
+test("drops the queued prompts when CancelTurn ends the active turn", async () => {
   rs.useFakeTimers();
   try {
     const client = createClient(
@@ -2135,8 +2137,9 @@ test("starts the next queued prompt when CancelTurn ends the active turn", async
     const after = await lastSequence(client, target);
     await client.sendMessage({ ...target, clientMessageId: "a", text: "A" });
     await client.sendMessage({ ...target, clientMessageId: "b", text: "B" });
+    await client.sendMessage({ ...target, clientMessageId: "c", text: "C" });
     await rs.advanceTimersByTimeAsync(200);
-    // The held turn A keeps B pending.
+    // The held turn A keeps B and C pending.
     expect(await transcriptKinds(client, target, after)).toEqual([
       "user:A",
       "state:WORKING",
@@ -2144,22 +2147,35 @@ test("starts the next queued prompt when CancelTurn ends the active turn", async
     ]);
 
     await client.cancelTurn({ ...target, clientMessageId: "stop-a" });
-    expect(await transcriptKinds(client, target, after)).toEqual([
+    // The turn ends as cancelled and the session goes idle: neither queued
+    // prompt appears, now or later.
+    const cancelled = [
       "user:A",
       "state:WORKING",
       "agent:I read your message: A",
       "ended:CANCELLED",
-      "user:B",
+      "state:IDLE",
+    ];
+    expect(await transcriptKinds(client, target, after)).toEqual(cancelled);
+    expect((await client.getSession(target)).session?.state).toBe(
+      SessionState.WAITING_FOR_INPUT,
+    );
+    await rs.advanceTimersByTimeAsync(500);
+    expect(await transcriptKinds(client, target, after)).toEqual(cancelled);
+
+    // A prompt sent afterwards starts a new turn as usual.
+    await client.sendMessage({ ...target, clientMessageId: "d", text: "D" });
+    await rs.advanceTimersByTimeAsync(200);
+    expect((await transcriptKinds(client, target, after)).slice(5)).toEqual([
+      "user:D",
       "state:WORKING",
+      "agent:I read your message: D",
     ]);
     expect((await client.getSession(target)).session?.state).toBe(
       SessionState.RUNNING,
     );
-
-    await rs.advanceTimersByTimeAsync(200);
-    await client.cancelTurn({ ...target, clientMessageId: "stop-b" });
-    expect((await transcriptKinds(client, target, after)).slice(-3)).toEqual([
-      "agent:I read your message: B",
+    await client.cancelTurn({ ...target, clientMessageId: "stop-d" });
+    expect((await transcriptKinds(client, target, after)).slice(-2)).toEqual([
       "ended:CANCELLED",
       "state:IDLE",
     ]);
@@ -2218,6 +2234,243 @@ test("keeps a queued prompt pending while a turn waits for a permission answer",
     expect(
       log.slice(log.indexOf("ended:END_TURN"), log.indexOf("user:B")),
     ).toEqual(["ended:END_TURN"]);
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("resolves the open permission request once when the mode changes to auto-approve", async () => {
+  rs.useFakeTimers();
+  try {
+    const client = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: 20 }),
+    );
+    const target = {
+      organizationId: MOCK_IDS.acme,
+      sessionId: MOCK_IDS.activeSession,
+    };
+    const after = await lastSequence(client, target);
+    expect((await client.getSession(target)).session?.state).toBe(
+      SessionState.WAITING_FOR_INPUT,
+    );
+
+    await client.setSessionMode({
+      ...target,
+      clientMessageId: "auto",
+      mode: { case: "permissionMode", value: PermissionMode.AUTO_APPROVE },
+    });
+    await rs.advanceTimersByTimeAsync(200);
+
+    const events = (
+      await client.listSessionEvents({ ...target, afterSequence: after })
+    ).events.map(({ event }) => event);
+    const responses = events.filter(
+      (event) => event.case === "permissionResponse",
+    );
+    expect(responses).toHaveLength(1);
+    expect(responses[0]?.value).toMatchObject({
+      permissionRequestId: "perm-2",
+      outcome: PermissionOutcome.SELECTED,
+      optionId: "allow",
+      autoApproved: true,
+    });
+    // The bridge resolves the request before it reports the new mode.
+    expect(events.map(({ case: kind }) => kind)).toEqual([
+      "permissionResponse",
+      "sessionState",
+      "modeChanged",
+      "toolCallUpdate",
+      "agentMessageChunk",
+      "turnEnded",
+      "sessionState",
+    ]);
+    expect(await transcriptKinds(client, target, after)).toEqual([
+      "permissionResponse",
+      "state:WORKING",
+      "modeChanged",
+      "toolCallUpdate",
+      "agent:The command finished.",
+      "ended:END_TURN",
+      "state:IDLE",
+    ]);
+    const { session } = await client.getSession(target);
+    expect(session?.permissionMode).toBe(PermissionMode.AUTO_APPROVE);
+    expect(session?.state).toBe(SessionState.WAITING_FOR_INPUT);
+
+    // The request is settled: another answer fails and a second switch
+    // resolves nothing.
+    await expect(
+      client.answerPermission({
+        ...target,
+        clientMessageId: "late",
+        permissionRequestId: "perm-2",
+        optionId: "allow",
+      }),
+    ).rejects.toMatchObject({ code: Code.FailedPrecondition });
+    const tail = await lastSequence(client, target);
+    await client.setSessionMode({
+      ...target,
+      clientMessageId: "auto-again",
+      mode: { case: "permissionMode", value: PermissionMode.AUTO_APPROVE },
+    });
+    await rs.advanceTimersByTimeAsync(200);
+    expect(await transcriptKinds(client, target, tail)).toEqual([
+      "modeChanged",
+    ]);
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("keeps a permission request without an allow option open when the mode changes to auto-approve", async () => {
+  rs.useFakeTimers();
+  try {
+    const client = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: 20 }),
+    );
+    const target = {
+      organizationId: MOCK_IDS.acme,
+      sessionId: MOCK_IDS.activeSession,
+    };
+    // Settle the seeded request so only the generated one stays open.
+    await client.answerPermission({
+      ...target,
+      clientMessageId: "seeded",
+      permissionRequestId: "perm-2",
+      optionId: "reject",
+    });
+    await rs.advanceTimersByTimeAsync(200);
+    const after = await lastSequence(client, target);
+    await client.sendMessage({
+      ...target,
+      clientMessageId: "ask",
+      text: "Request permission without allow",
+    });
+    await rs.advanceTimersByTimeAsync(200);
+    const request = (
+      await client.listSessionEvents({ ...target, afterSequence: after })
+    ).events
+      .map(({ event }) => event)
+      .find((event) => event.case === "permissionRequest");
+    if (request?.case !== "permissionRequest") {
+      throw new Error("Missing permission request");
+    }
+    expect(request.value.options.map(({ optionId }) => optionId)).toEqual([
+      "reject",
+    ]);
+
+    const beforeMode = await lastSequence(client, target);
+    await client.setSessionMode({
+      ...target,
+      clientMessageId: "auto",
+      mode: { case: "permissionMode", value: PermissionMode.AUTO_APPROVE },
+    });
+    await rs.advanceTimersByTimeAsync(200);
+    // Only the mode change is recorded; the request is still pending.
+    expect(await transcriptKinds(client, target, beforeMode)).toEqual([
+      "modeChanged",
+    ]);
+    expect((await client.getSession(target)).session?.state).toBe(
+      SessionState.WAITING_FOR_INPUT,
+    );
+
+    await client.answerPermission({
+      ...target,
+      clientMessageId: "reject",
+      permissionRequestId: request.value.permissionRequestId,
+      optionId: "reject",
+    });
+    await rs.advanceTimersByTimeAsync(200);
+    const log = await transcriptKinds(client, target, beforeMode);
+    expect(log).toContain("permissionResponse");
+    expect(log).toContain("agent:I did not run the command.");
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("auto-approves a new request only when it offers an allow option", async () => {
+  rs.useFakeTimers();
+  try {
+    const client = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: 20 }),
+    );
+    const target = {
+      organizationId: MOCK_IDS.acme,
+      sessionId: MOCK_IDS.activeSession,
+    };
+    await client.setSessionMode({
+      ...target,
+      clientMessageId: "auto",
+      mode: { case: "permissionMode", value: PermissionMode.AUTO_APPROVE },
+    });
+    await rs.advanceTimersByTimeAsync(200);
+    const after = await lastSequence(client, target);
+
+    await client.sendMessage({
+      ...target,
+      clientMessageId: "with-allow",
+      text: "Request permission",
+    });
+    await rs.advanceTimersByTimeAsync(200);
+    expect(await transcriptKinds(client, target, after)).toContain(
+      "permissionResponse",
+    );
+
+    const beforeReject = await lastSequence(client, target);
+    await client.sendMessage({
+      ...target,
+      clientMessageId: "without-allow",
+      text: "Request permission without allow",
+    });
+    await rs.advanceTimersByTimeAsync(200);
+    const log = await transcriptKinds(client, target, beforeReject);
+    expect(log).toContain("permissionRequest");
+    expect(log).not.toContain("permissionResponse");
+    expect(log.at(-1)).toBe("state:WAITING_FOR_PERMISSION");
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("leaves an answered permission request alone when the mode changes to auto-approve", async () => {
+  rs.useFakeTimers();
+  try {
+    const client = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: 20 }),
+    );
+    const target = {
+      organizationId: MOCK_IDS.acme,
+      sessionId: MOCK_IDS.activeSession,
+    };
+    const after = await lastSequence(client, target);
+    await client.answerPermission({
+      ...target,
+      clientMessageId: "answer",
+      permissionRequestId: "perm-2",
+      optionId: "reject",
+    });
+    await client.setSessionMode({
+      ...target,
+      clientMessageId: "auto",
+      mode: { case: "permissionMode", value: PermissionMode.AUTO_APPROVE },
+    });
+    await rs.advanceTimersByTimeAsync(200);
+
+    const responses = (
+      await client.listSessionEvents({ ...target, afterSequence: after })
+    ).events
+      .map(({ event }) => event)
+      .filter((event) => event.case === "permissionResponse");
+    expect(responses).toHaveLength(1);
+    expect(responses[0]?.value).toMatchObject({
+      optionId: "reject",
+      autoApproved: false,
+    });
   } finally {
     rs.useRealTimers();
   }
