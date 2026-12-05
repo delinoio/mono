@@ -122,6 +122,18 @@ function testQueryClient() {
   });
 }
 
+/**
+ * Whether a field is blocked by its own `disabled` attribute or by a disabled
+ * ancestor fieldset. happy-dom does not apply the fieldset rule to `:disabled`,
+ * so the helper reads the attributes that a browser applies the rule to.
+ */
+function isDisabled(element: Element): boolean {
+  return (
+    (element as HTMLInputElement).disabled ||
+    element.closest("fieldset[disabled]") !== null
+  );
+}
+
 /** Holds a scripted response until the test releases it. */
 function holdResponse() {
   let resolve!: () => void;
@@ -4010,6 +4022,99 @@ describe("settings", () => {
     expect(
       calls.filter((call) => call.method === "SetSessionSecret"),
     ).toHaveLength(2);
+  });
+
+  test.each([
+    ["Add", undefined],
+    ["Replace", "Replace the value of GITHUB_TOKEN"],
+  ] as const)(
+    "blocks %s secret edits while a save is pending and clears the saved value",
+    async (_flow, replaceLabel) => {
+      const base = createMockTransport();
+      const held = holdResponse();
+      const transport: Transport = {
+        ...base,
+        async unary(method, ...rest) {
+          if (method.name === "SetSessionSecret") await held.promise;
+          return base.unary(method, ...rest);
+        },
+      };
+      const { transport: recorded, calls } = recording(transport);
+      renderConsole(`/orgs/${ACME}/settings`, { transport: recorded });
+      const list = await screen.findByRole("list", {
+        name: "Session secrets",
+      });
+      await within(list).findByText("GITHUB_TOKEN");
+      const open = async () => {
+        await click(
+          replaceLabel === undefined
+            ? screen.getByRole("button", { name: "Add secret" })
+            : screen.getByRole("button", { name: replaceLabel }),
+        );
+        return screen.findByRole("dialog");
+      };
+      let dialog = await open();
+      if (replaceLabel === undefined) {
+        await type(
+          within(dialog).getByRole("textbox", { name: "Name" }),
+          "NPM_TOKEN",
+        );
+      }
+      const value = within(dialog).getByLabelText("Value") as HTMLInputElement;
+      await type(value, "first-value");
+      await click(within(dialog).getByRole("button", { name: "Save secret" }));
+      // The request is held: every field is disabled, so no newer draft is
+      // accepted, and Cancel still works.
+      expect(isDisabled(value)).toBe(true);
+      if (replaceLabel === undefined) {
+        expect(
+          isDisabled(within(dialog).getByRole("textbox", { name: "Name" })),
+        ).toBe(true);
+      }
+      expect(
+        isDisabled(within(dialog).getByRole("button", { name: "Cancel" })),
+      ).toBe(false);
+      expect(value.value).toBe("first-value");
+      await act(async () => held.resolve());
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(
+        calls.filter((call) => call.method === "SetSessionSecret"),
+      ).toHaveLength(1);
+      // The saved value is gone: the next opening starts empty and editable.
+      dialog = await open();
+      const reopened = within(dialog).getByLabelText(
+        "Value",
+      ) as HTMLInputElement;
+      expect(reopened.value).toBe("");
+      expect(isDisabled(reopened)).toBe(false);
+    },
+  );
+
+  test("keeps the draft and enables the fields again when a secret save fails", async () => {
+    const base = createMockTransport();
+    const held = holdResponse();
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "SetSessionSecret") await held.promise;
+        return base.unary(method, ...rest);
+      },
+    };
+    renderConsole(`/orgs/${ACME}/settings`, { transport });
+    await click(await screen.findByRole("button", { name: "Add secret" }));
+    const dialog = await screen.findByRole("dialog");
+    await type(
+      within(dialog).getByRole("textbox", { name: "Name" }),
+      "NPM_TOKEN",
+    );
+    const value = within(dialog).getByLabelText("Value") as HTMLInputElement;
+    await type(value, "kept-value");
+    await click(within(dialog).getByRole("button", { name: "Save secret" }));
+    expect(isDisabled(value)).toBe(true);
+    await act(async () => held.reject(new Error("unavailable")));
+    await waitFor(() => expect(isDisabled(value)).toBe(false));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(value.value).toBe("kept-value");
   });
 
   test("tells a browser without Web Push support", async () => {

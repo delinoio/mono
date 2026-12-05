@@ -512,7 +512,10 @@ export function ConfirmDialog({
   );
 }
 
-/** A dialog with a form and one submit button. */
+/**
+ * A dialog with a form and one submit button. The dialog disables its fields
+ * while a submit is pending.
+ */
 export function FormDialog({
   open,
   title,
@@ -579,7 +582,12 @@ export function FormDialog({
           <DialogDescription>{description}</DialogDescription>
         ) : null}
         <form className="form" onSubmit={submit} noValidate>
-          {children}
+          {/* The fields stay read-only while a save is in flight: a draft that
+              the user types after the submit would otherwise be cleared by the
+              earlier request when it succeeds. Cancel stays enabled. */}
+          <fieldset className="form-fields" disabled={pending}>
+            {children}
+          </fieldset>
           {error !== undefined ? <ErrorNotice error={error} /> : null}
           <DialogActions>
             <DialogClose>{t("common.cancel")}</DialogClose>
