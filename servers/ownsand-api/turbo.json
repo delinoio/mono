@@ -34,7 +34,8 @@
         "ACCOUNTS_M2M_CLIENT_SECRET",
         "BILLING_WRITE_OWNER_UNLINKS",
         "METRICS_ADDR",
-        "OTEL_*"
+        "OTEL_*",
+        "SENTRY_*"
       ]
     },
     "build": {

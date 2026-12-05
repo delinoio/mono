@@ -20,6 +20,7 @@ Repository-owned source, package metadata and future release artifacts use Apach
 - File handling should use Cloudflare R2 for object storage plus signed URLs for upload and download access by default. Use another storage or access pattern only when the project contract documents the reason, trust boundary, and migration considerations.
 - Product analytics should use PostHog Cloud by default. Use another product analytics service only when the project contract documents the reason.
 - Observability data (metrics, logs and traces), dashboards and alerts should use Grafana Cloud by default. Use another observability backend only when the project contract documents the reason.
+- Error tracking should use GlitchTip by default, through the Sentry SDK of the language. The `SENTRY_DSN` environment variable holds the DSN, which includes the GlitchTip address, and an empty value turns error tracking off. Use another error tracking service only when the project contract documents the reason.
 
 ## Repository-Wide Rules
 
@@ -29,7 +30,7 @@ These rules are not defaults; project and domain contracts must not deviate from
 - User charges use USD with 0.000001 USD precision. See `docs/repository-billing-contract.md`.
 - Account management and billing for every service use `delino-accounts`. See `docs/repository-auth-contract.md`, `docs/repository-billing-contract.md` and `docs/project-delino-accounts.md`.
 - Metrics, logs and traces are instrumented with the OpenTelemetry SDK. Go code keeps `log/slog` and Rust code keeps `tracing` as the logging API, and sends the log records to the OpenTelemetry SDK through its log bridge. The observability backend that receives this data is a default; see [Default Technology Choices](#default-technology-choices).
-- The shared Go server telemetry package writes `telemetry_export_failed` and `telemetry_shutdown_failed` at error level to standard output only. These records carry a fixed `error_class` value (`deadline_exceeded`, `canceled`, `transport` or `unclassified`). Collector response text and endpoint details stay out of these records.
+- The shared Go server telemetry package writes `telemetry_export_failed` and `telemetry_shutdown_failed` at error level to standard output only. A failed or rejected delivery of an error report to GlitchTip also writes `telemetry_export_failed`. These records carry a fixed `error_class` value (`deadline_exceeded`, `canceled`, `transport` or `unclassified`). Collector response text, endpoint details and the DSN stay out of these records.
 - For OTLP/HTTP logs, the shared Go server telemetry package uses a valid `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` first. If that endpoint is unset, blank, or malformed, the package can use `OTEL_EXPORTER_OTLP_ENDPOINT` after trimming surrounding ASCII whitespace and appends `/v1/logs` to its base path.
 
 ## Documentation Requirements
