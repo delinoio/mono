@@ -186,8 +186,16 @@ function trackQueryClient(queryClient: QueryClient): QueryClient {
   return queryClient;
 }
 
-function clearQueryClients() {
-  for (const queryClient of queryClients) {
+async function clearQueryClients() {
+  const clients = [...queryClients];
+  queryClients.clear();
+  for (const queryClient of clients) {
+    // A read that is still in flight (a held page, or a fixture that ended on
+    // an early assertion failure) schedules a new gc timer for its query in
+    // its finalizer when it settles, even after `clear` destroyed the query.
+    // Cancel and settle every active read first, so that nothing settles
+    // after the cache is cleared.
+    await queryClient.cancelQueries();
     // `MutationCache.clear` drops mutations without cancelling their gc
     // timers, so destroy each mutation first.
     for (const mutation of queryClient.getMutationCache().getAll()) {
@@ -196,7 +204,6 @@ function clearQueryClients() {
     // `QueryCache.clear` destroys each query, which cancels its gc timer.
     queryClient.clear();
   }
-  queryClients.clear();
 }
 
 const config = {
@@ -400,9 +407,90 @@ beforeEach(() => {
   window.localStorage.clear();
 });
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
-  clearQueryClients();
+  await clearQueryClients();
+});
+
+describe("query client teardown", () => {
+  // React Query's default `gcTime`: the delay of the timer that a query
+  // schedules when nothing observes it.
+  const defaultGcTimeMs = 5 * 60 * 1000;
+
+  /**
+   * Ends a fixture with one read in flight, lets the read settle, and returns
+   * the queries that the cache holds and the gc timers that are still pending.
+   * A timer that the read schedules while it settles after the teardown stays
+   * pending, so the result shows it however soon it was scheduled.
+   */
+  async function settleHeldReadAfterTeardown(
+    endFixture: (teardown: () => Promise<void>) => Promise<void>,
+  ) {
+    const queryClient = trackQueryClient(new QueryClient());
+    let releaseRead: (value: string) => void = () => {};
+    const heldRead = new Promise<string>((resolve) => {
+      releaseRead = resolve;
+    });
+    const setTimer = rs.spyOn(globalThis, "setTimeout");
+    const clearTimer = rs.spyOn(globalThis, "clearTimeout");
+    const pendingGcTimers = () => {
+      const cleared = new Set(clearTimer.mock.calls.map(([id]) => id));
+      return setTimer.mock.calls.flatMap(([, delay], index) => {
+        const id = setTimer.mock.results[index]?.value;
+        return delay === defaultGcTimeMs && !cleared.has(id) ? [id] : [];
+      });
+    };
+    let leftoverTimers: unknown[] = [];
+    try {
+      const read = queryClient
+        .fetchQuery({
+          queryKey: ["held-read"],
+          queryFn: () => heldRead,
+        })
+        .catch(() => undefined);
+      expect(queryClient.isFetching()).toBe(1);
+
+      await endFixture(clearQueryClients);
+      releaseRead("settled");
+      await read;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      leftoverTimers = pendingGcTimers();
+      return {
+        cachedQueries: queryClient.getQueryCache().getAll().length,
+        pendingGcTimers: leftoverTimers.length,
+      };
+    } finally {
+      setTimer.mockRestore();
+      clearTimer.mockRestore();
+      // Do not leave a 5 minute timer behind when the teardown is broken.
+      for (const id of leftoverTimers) {
+        clearTimeout(id as ReturnType<typeof setTimeout>);
+      }
+    }
+  }
+
+  test("leaves no gc timer after a held read settles when the fixture ends normally", async () => {
+    const result = await settleHeldReadAfterTeardown(async (teardown) => {
+      await teardown();
+    });
+
+    expect(result).toEqual({ cachedQueries: 0, pendingGcTimers: 0 });
+  });
+
+  test("leaves no gc timer after a held read settles when the fixture ends on an assertion failure", async () => {
+    const result = await settleHeldReadAfterTeardown(async (teardown) => {
+      try {
+        expect("held read still pending").toBe("held read settled");
+      } catch {
+        // The assertion failed. The `afterEach` hook still runs the teardown.
+      } finally {
+        await teardown();
+      }
+    });
+
+    expect(result).toEqual({ cachedQueries: 0, pendingGcTimers: 0 });
+  });
 });
 
 describe("entry URLs during session restoration", () => {
