@@ -3342,6 +3342,60 @@ test(
 );
 
 test(
+  "provider rejects out-of-range Pages poll durations before polling",
+  { skip: skipWait },
+  (t) => {
+    const oversized = ["86401", "18446744073709551616", "9".repeat(40)];
+    const invalid = [...oversized, "1+1", "-1", "1.5", "ten"];
+    for (const name of ["DEPLOY_POLL_TIMEOUT", "DEPLOY_POLL_INTERVAL"]) {
+      for (const value of invalid) {
+        const result = runProvider(t, ["wait-pages", "site", "pages-1"], {
+          responses: { curl: [pagesStage("deploy", "success")] },
+          env: { [name]: value },
+          stubTiming: true,
+        });
+        const context = `${name}=${value}`;
+        assert.equal(
+          result.status,
+          2,
+          `${context}\n${result.stdout}${result.stderr}`,
+        );
+        // No status read, timeout, or sleep process ran.
+        assert.equal(result.calls, "", context);
+        assert.equal(result.stdout, "", context);
+        assert.equal(
+          result.stderr.trim(),
+          `::error::${name} must be a non-negative decimal integer of at most 86400 seconds.`,
+          context,
+        );
+      }
+    }
+  },
+);
+
+test(
+  "provider accepts the maximum Pages poll duration with leading zeros",
+  { skip: skipWait },
+  (t) => {
+    for (const value of ["86400", "0086400"]) {
+      const result = runProvider(t, ["wait-pages", "site", "pages-1"], {
+        responses: { curl: [pagesStage("deploy", "success")] },
+        env: { DEPLOY_POLL_TIMEOUT: value, DEPLOY_POLL_INTERVAL: value },
+        stubTiming: true,
+      });
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+      assert.deepEqual(
+        result.calls
+          .split("\n")
+          .filter((call) => /^(timeout|sleep) /.test(call)),
+        ["timeout 86400"],
+        value,
+      );
+    }
+  },
+);
+
+test(
   "provider gives up on a Pages deployment after the timeout",
   { skip: skipWait },
   (t) => {
