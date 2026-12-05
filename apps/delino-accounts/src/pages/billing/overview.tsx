@@ -426,7 +426,7 @@ function CreditGrants() {
                   })}
                 </span>
               </div>
-              <span className="amount">
+              <span className="amount amount-message">
                 {rich("credit.remainingOf", {
                   remaining: formatUsd(grant.remainingUsdMicros, lang),
                   original: (

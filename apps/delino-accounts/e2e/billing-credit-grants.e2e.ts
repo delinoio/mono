@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: Apache-2.0
+import { describe, test } from "@e2e-dev/web";
+import { expect } from "e2e";
+import en from "../i18n/messages/en.json";
+import fr from "../i18n/messages/fr.json";
+import ja from "../i18n/messages/ja.json";
+import ko from "../i18n/messages/ko.json";
+import zhHans from "../i18n/messages/zh-Hans.json";
+import { formatUsd } from "../src/money.ts";
+import type {} from "./billing-credit-grants.fixture.tsx";
+
+const catalogs = { en, fr, ja, ko, "zh-Hans": zhHans };
+
+describe("credit grant amounts", () => {
+  for (const [lang, width] of [
+    ["en", 1280],
+    ["en", 320],
+    ["fr", 320],
+    ["ja", 320],
+    ["ko", 320],
+    ["zh-Hans", 320],
+  ] as const) {
+    test(`keeps a $10,000 grant inside its row at ${width} px in ${lang}`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width, height: 900 });
+      await browser.addInitScript(
+        ({ origin, language }) => {
+          if (location.origin === origin) {
+            localStorage.setItem("delino.language", language);
+          }
+        },
+        { origin: new URL(app.baseUrl).origin, language: lang },
+      );
+      await app.open("/billing-credit-grants");
+      await expect(browser.locator("html")).toHaveAttribute("lang", lang);
+      const list = screen.getByRole("list", catalogs[lang]["credit.list"]);
+      await expect(list.getByRole("listitem")).toBeVisible();
+      const amount = formatUsd(10_000_000_000n, lang);
+      await expect(list).toContainText(amount);
+
+      // Every line box of the message and the page itself stay inside the
+      // list, which clips its overflow. The formatted amount appears twice.
+      const layout = () =>
+        browser.evaluate((amount) => {
+          const list = document.querySelector<HTMLElement>("ul.list")!;
+          const bounds = list.getBoundingClientRect();
+          const message = list.querySelector<HTMLElement>(".amount")!;
+          const range = document.createRange();
+          range.selectNodeContents(message);
+          const lines = [...range.getClientRects()];
+          const lineHeight = parseFloat(getComputedStyle(message).lineHeight);
+          const probe = document.createElement("span");
+          probe.className = "amount";
+          document.body.append(probe);
+          const probeWhiteSpace = getComputedStyle(probe).whiteSpace;
+          probe.remove();
+          return {
+            inside: lines.every(
+              (rect) =>
+                rect.left >= bounds.left - 0.5 &&
+                rect.right <= bounds.right + 0.5,
+            ),
+            listClipped: list.scrollWidth > list.clientWidth,
+            pageScrolls:
+              document.documentElement.scrollWidth > window.innerWidth,
+            amountCount: (message.textContent ?? "").split(amount).length - 1,
+            wrapped: message.getBoundingClientRect().height > lineHeight * 1.5,
+            probeWhiteSpace,
+          };
+        }, amount);
+
+      const result = await layout();
+      expect(result.inside).toBe(true);
+      expect(result.listClipped).toBe(false);
+      expect(result.pageScrolls).toBe(false);
+      expect(result.amountCount).toBe(2);
+      // The English desktop control stays on one line; a plain `.amount`
+      // field keeps `white-space: nowrap`.
+      if (width === 1280) expect(result.wrapped).toBe(false);
+      expect(result.probeWhiteSpace).toBe("nowrap");
+      await browser.evaluate(() => {
+        document.querySelector("ul.list")!.scrollIntoView({ block: "center" });
+        return null;
+      });
+      await app.screenshot(`credit-grant-${lang}-${width}px`);
+    });
+  }
+});

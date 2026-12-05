@@ -245,6 +245,15 @@ h2 {
   white-space: nowrap;
 }
 
+/* The credit grant row renders the remaining and the original amount in one
+   localized sentence, such as "$10,000.00 of $10,000.00". The sentence is
+   wider than the 320 px list in several languages and the list clips its
+   overflow, so let this message wrap at its spaces. A plain `.amount` stays on
+   one line. */
+.amount.amount-message {
+  white-space: normal;
+}
+
 .list {
   list-style: none;
   margin: 0;
