@@ -2104,6 +2104,31 @@ describe("new-session form", () => {
     ).toBeNull();
   });
 
+  test("shows the mode and model controls for an organization with a session that advertised options", async () => {
+    // The seeded active Claude session of Acme advertised modes and models.
+    renderConsole(`/orgs/${ACME}/sessions/new`);
+    expect(await screen.findByRole("combobox", { name: "Mode" })).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "Model" })).toBeTruthy();
+  });
+
+  test("hides the mode and model controls for an organization without a session that advertised options", async () => {
+    // Globex has a Claude credential and an allowed profile, but no session.
+    const transport = renderConsole(`/orgs/${MOCK_IDS.globex}/sessions/new`);
+    await screen.findByRole("textbox", { name: "First message" });
+    const options = await createClient(
+      SessionService,
+      transport,
+    ).getAgentOptions({
+      organizationId: MOCK_IDS.globex,
+      vendor: AgentVendor.CLAUDE_CODE,
+    });
+    expect(options.availableModes).toEqual([]);
+    expect(options.configOptions).toEqual([]);
+    await settle();
+    expect(screen.queryByRole("combobox", { name: "Mode" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Model" })).toBeNull();
+  });
+
   test("shows the SandRun session limit message", async () => {
     renderConsole(`/orgs/${MOCK_IDS.globex}/sessions/new`);
     await type(
