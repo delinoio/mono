@@ -133,6 +133,12 @@ func TestProcessPauseRollsBackFailedWorkerConfirmation(t *testing.T) {
 			callerDeadline, _ := ctx.Deadline()
 			var observedErr error
 			var observationDeadline time.Time
+			// probeReturned records that the injected probe error reached the
+			// confirmation loop for the target child. The manager maps every
+			// failure to the same internal error and RUNNING state, so without
+			// this flag an earlier failure, such as a transient process listing
+			// error, would satisfy the observation error case.
+			probeReturned := false
 			target.observeWorkerStopped = func(ctx context.Context, pid int) (bool, error) {
 				if tc.name == "worker timeout" {
 					// Simulate a worker that never confirms SIGSTOP. The OS
@@ -157,6 +163,7 @@ func TestProcessPauseRollsBackFailedWorkerConfirmation(t *testing.T) {
 				}
 				observationDeadline, _ = ctx.Deadline()
 				if tc.cause == probeErr {
+					probeReturned = true
 					return false, probeErr
 				}
 				if tc.cause == context.Canceled {
@@ -185,7 +192,11 @@ func TestProcessPauseRollsBackFailedWorkerConfirmation(t *testing.T) {
 					entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
 					t.Fatalf("failed Pause = %v, %v, want RUNNING and an internal error", entry, err)
 				}
-				if tc.cause != probeErr && !errors.Is(observedErr, tc.cause) {
+				if tc.cause == probeErr {
+					if !probeReturned {
+						t.Fatalf("failed Pause = %v, but the injected probe error was never returned for worker PID %d, so the failure came from another step", err, child)
+					}
+				} else if !errors.Is(observedErr, tc.cause) {
 					t.Fatalf("worker observation context ended with %v, want %v", observedErr, tc.cause)
 				}
 			}
