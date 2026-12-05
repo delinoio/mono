@@ -3,12 +3,17 @@
 package e2e
 
 import (
+	"context"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // fakeBuildSteps returns build steps that create real temporary directories
@@ -151,5 +156,148 @@ func TestFindModuleRootWithoutGo(t *testing.T) {
 	_, err := findModuleRoot()
 	if err == nil || !strings.Contains(err.Error(), "go env GOMOD") {
 		t.Fatalf("err = %v, want it to contain go env GOMOD", err)
+	}
+}
+
+// stalledBuildBudget is the short budget of the stalled build tests. The
+// tests allow stalledBuildSlack on top of it so a loaded machine does not fail
+// them, while a build without a budget still blocks far longer.
+var stalledBuildBudget = buildBudget{timeout: 300 * time.Millisecond, waitDelay: 300 * time.Millisecond}
+
+const stalledBuildSlack = 15 * time.Second
+
+// stalledBuildEnv makes the test binary act as the stalled build command.
+func stalledBuildEnv(mode helperMode, extra ...string) []string {
+	return append(append(os.Environ(), envHelperMode+"="+string(mode)), extra...)
+}
+
+// waitBuildResult returns the result of a build that runs in a goroutine and
+// fails the test when it does not end within stalledBuildSlack.
+func waitBuildResult(t *testing.T, done <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(stalledBuildSlack):
+		t.Fatalf("the build did not end within %s of a %s budget", stalledBuildSlack, stalledBuildBudget.timeout)
+		return nil
+	}
+}
+
+func TestRunBuildCommandKillsStalledCommand(t *testing.T) {
+	t.Parallel()
+	bin, args := helperArgs()
+	done := make(chan error, 1)
+	start := time.Now()
+	go func() {
+		done <- runBuildCommand(stalledBuildBudget, t.TempDir(), stalledBuildEnv(helperBlock), bin, args...)
+	}()
+	err := waitBuildResult(t, done)
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "timed out after") {
+		t.Fatalf("err = %v, want a timeout error that wraps context.DeadlineExceeded", err)
+	}
+	if !strings.Contains(err.Error(), "out-final") {
+		t.Errorf("err = %v, want it to keep the output of the command", err)
+	}
+	t.Logf("a stalled command ended after %s", time.Since(start))
+}
+
+func TestRunBuildCommandBoundsDescendantThatHoldsOutput(t *testing.T) {
+	t.Parallel()
+	// The helper starts a descendant that keeps the inherited output pipes open
+	// until the test closes its connection, like a compiler that outlives go.
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	conns := make(chan net.Conn, 1)
+	go func() {
+		if conn, err := listener.Accept(); err == nil {
+			conns <- conn
+		}
+	}()
+	t.Cleanup(func() {
+		select {
+		case conn := <-conns:
+			conn.Close()
+		default:
+		}
+	})
+	bin, args := helperArgs()
+	env := stalledBuildEnv(helperSpawn, envHelperOutputHoldAddr+"="+listener.Addr().String())
+	done := make(chan error, 1)
+	go func() {
+		done <- runBuildCommand(stalledBuildBudget, t.TempDir(), env, bin, args...)
+	}()
+	err = waitBuildResult(t, done)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want it to wrap context.DeadlineExceeded", err)
+	}
+}
+
+func TestRunBuildCommandReportsFailureWithoutTimeout(t *testing.T) {
+	t.Parallel()
+	bin, args := helperArgs()
+	budget := buildBudget{timeout: stalledBuildSlack, waitDelay: time.Second}
+	err := runBuildCommand(budget, t.TempDir(), stalledBuildEnv(helperFail), bin, args...)
+	if err == nil || errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "go build: ") || !strings.Contains(err.Error(), "out-final") {
+		t.Fatalf("err = %v, want a plain build failure with the command output", err)
+	}
+	if err := runBuildCommand(budget, t.TempDir(), stalledBuildEnv(helperExit), bin, args...); err != nil {
+		t.Fatalf("a successful command failed: %v", err)
+	}
+}
+
+func TestBinaryBuilderReleasesEveryCallerAfterStalledBuild(t *testing.T) {
+	t.Parallel()
+	f := newFakeBuildSteps(t, nil, nil)
+	bin, args := helperArgs()
+	var builds atomic.Int32
+	f.steps.build = func(_, dir string) error {
+		builds.Add(1)
+		if err := os.WriteFile(filepath.Join(dir, "partial"), []byte("x"), 0o600); err != nil {
+			t.Error(err)
+		}
+		return runBuildCommand(stalledBuildBudget, dir, stalledBuildEnv(helperBlock), bin, args...)
+	}
+	builder := newBinaryBuilder(f.steps)
+	const callers = 8
+	var wg sync.WaitGroup
+	errs := make([]error, callers)
+	dirs := make([]string, callers)
+	released := make(chan struct{})
+	for i := range callers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			dirs[i], errs[i] = builder()
+		}()
+	}
+	go func() {
+		wg.Wait()
+		close(released)
+	}()
+	select {
+	case <-released:
+	case <-time.After(stalledBuildSlack):
+		t.Fatalf("callers still blocked %s after a build with a %s budget", stalledBuildSlack, stalledBuildBudget.timeout)
+	}
+	for i := range callers {
+		if !errors.Is(errs[i], context.DeadlineExceeded) {
+			t.Errorf("caller %d: err = %v, want the shared timeout error", i, errs[i])
+		}
+		if dirs[i] != "" {
+			t.Errorf("caller %d: dir = %q, want empty on failure", i, dirs[i])
+		}
+		if errs[i] != errs[0] {
+			t.Errorf("caller %d: error differs from the first caller's error", i)
+		}
+	}
+	if n := builds.Load(); n != 1 {
+		t.Errorf("build ran %d times, want 1", n)
+	}
+	if left := f.remaining(t); len(left) != 0 {
+		t.Errorf("temporary directories remain: %v", left)
 	}
 }
