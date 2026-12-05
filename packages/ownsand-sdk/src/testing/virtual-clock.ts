@@ -15,7 +15,8 @@ interface Timer {
 export class VirtualClock implements Clock {
   #now = 0;
   #seq = 0;
-  #advanceQueue = Promise.resolve();
+  /** Tail of the FIFO that serializes `advance` and `run`. */
+  #driverQueue: Promise<unknown> = Promise.resolve();
   readonly #timers: Timer[] = [];
   readonly #wallBase: number;
 
@@ -62,11 +63,25 @@ export class VirtualClock implements Clock {
     }
   }
 
-  /** Advances time by `ms` in call order, firing every timer on the way. */
+  /**
+   * Runs `task` after every earlier `advance` and `run` call has finished.
+   * A rejected task releases the queue for the next driver. Only the drivers
+   * are serialized: `sleep` stays independent so an active driver can still
+   * create and fire timers.
+   */
+  #enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const result = this.#driverQueue.then(task);
+    this.#driverQueue = result.catch(() => {});
+    return result;
+  }
+
+  /**
+   * Advances time by `ms` in call order, firing every timer on the way. The
+   * target is `ms` after the time at which this call starts, that is, after
+   * every earlier `advance` and `run` call has finished.
+   */
   advance(ms: number): Promise<void> {
-    const advance = this.#advanceQueue.then(() => this.#advance(ms));
-    this.#advanceQueue = advance.catch(() => {});
-    return advance;
+    return this.#enqueue(() => this.#advance(ms));
   }
 
   async #advance(ms: number): Promise<void> {
@@ -86,9 +101,17 @@ export class VirtualClock implements Clock {
   /**
    * Runs until the promise settles, jumping over timers. It fails when the
    * promise stays pending without any timer, or after `limitMs` of virtual
-   * time.
+   * time. Like `advance`, it waits for earlier `advance` and `run` calls, and
+   * its limit counts from the time at which it starts.
    */
-  async run<T>(promise: Promise<T>, limitMs = 6 * 60 * 60 * 1000): Promise<T> {
+  run<T>(promise: Promise<T>, limitMs = 6 * 60 * 60 * 1000): Promise<T> {
+    // Observe the promise now so a rejection while the call waits in the
+    // queue is never reported as unhandled.
+    promise.catch(() => {});
+    return this.#enqueue(() => this.#run(promise, limitMs));
+  }
+
+  async #run<T>(promise: Promise<T>, limitMs: number): Promise<T> {
     let settled = false;
     promise.then(
       () => (settled = true),
