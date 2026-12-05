@@ -3,6 +3,7 @@
 package layers_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -984,7 +985,23 @@ func TestDevSessionFiles(t *testing.T) {
 	s, sandboxID := w.runningSession(t)
 	owner := w.env.User(w.org.Member)
 	writeID := api.NewID()
-	data := []byte(strings.Repeat("0123456789", 300))
+	// Every record carries its chunk and record number, so no two chunks share
+	// bytes and no read or write at a wrong offset can match the payload.
+	const chunkSize = 1000
+	var data []byte
+	for i := range 3 {
+		var chunk []byte
+		for j := 0; len(chunk) < chunkSize; j++ {
+			chunk = fmt.Appendf(chunk, "chunk-%d-%04d;", i, j)
+		}
+		data = append(data, chunk[:chunkSize]...)
+	}
+	swapped := slices.Concat(data[chunkSize:2*chunkSize], data[:chunkSize], data[2*chunkSize:])
+	if len(data) != 3*chunkSize || bytes.Equal(data[:chunkSize], data[chunkSize:2*chunkSize]) ||
+		bytes.Equal(data[chunkSize:2*chunkSize], data[2*chunkSize:]) || bytes.Equal(data[:chunkSize], data[2*chunkSize:]) ||
+		bytes.Equal(data, swapped) {
+		t.Fatal("the test payload chunks are not distinct")
+	}
 	write := func(offset int, chunk []byte, final bool) (*sandrunv1.WriteDevSessionFileResponse, error) {
 		resp, err := owner.DevSession.WriteDevSessionFile(ctx, connect.NewRequest(&sandrunv1.WriteDevSessionFileRequest{OrganizationId: w.org.ID, DevSessionId: s.GetDevSessionId(),
 			WriteId: writeID, Path: "out/a.txt", Offset: int64(offset), Data: chunk, Final: final, Mode: 0o755}))
@@ -1011,8 +1028,12 @@ func TestDevSessionFiles(t *testing.T) {
 	if err != nil || !r.GetFinished() || r.GetSizeBytes() != int64(len(data)) {
 		t.Fatalf("final %v %v", r, err)
 	}
-	if got, _ := w.fake.File(w.osOrg, sandboxID, "/home/dev/work/out/a.txt"); string(got) != string(data) {
+	got, _ := w.fake.File(w.osOrg, sandboxID, "/home/dev/work/out/a.txt")
+	if !bytes.Equal(got, data) {
 		t.Fatalf("file %d bytes", len(got))
+	}
+	if bytes.Equal(got, swapped) {
+		t.Fatal("the file has the first two chunks swapped")
 	}
 	_, err = owner.DevSession.WriteDevSessionFile(ctx, connect.NewRequest(&sandrunv1.WriteDevSessionFileRequest{OrganizationId: w.org.ID, DevSessionId: s.GetDevSessionId(),
 		WriteId: api.NewID(), Path: "/x", Data: make([]byte, 1<<20+1)}))
@@ -1052,16 +1073,19 @@ func TestDevSessionFiles(t *testing.T) {
 		return buf, size, stream.Err()
 	}
 	got, size, err := read(0)
-	if err != nil || string(got) != string(data) || size != int64(len(data)) {
+	if err != nil || !bytes.Equal(got, data) || size != int64(len(data)) {
 		t.Fatalf("read %d bytes size %d %v", len(got), size, err)
+	}
+	if bytes.Equal(got, swapped) {
+		t.Fatal("the read has the first two chunks swapped")
 	}
 	w.fake.SetFile(w.osOrg, sandboxID, "/home/dev/work/out/a.txt", []byte("changed"))
 	got, size, err = read(2500)
-	if err != nil || string(got) != string(data[2500:]) || size != int64(len(data)) {
+	if err != nil || !bytes.Equal(got, data[2500:]) || size != int64(len(data)) {
 		t.Fatalf("read from offset %q size %d %v", got, size, err)
 	}
 	if !strings.Contains(w.env.Logs.String(), `"dev_session_file_read"`) || !strings.Contains(w.env.Logs.String(), `"dev_session_file_write"`) ||
-		strings.Contains(w.env.Logs.String(), "0123456789") {
+		strings.Contains(w.env.Logs.String(), "chunk-1-0001") {
 		t.Fatal("file transfer logs")
 	}
 }
