@@ -168,6 +168,19 @@ func TestOpenLogFileAtExactlyRotateLimitWarnsNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Close the seed handle on every path after the create: a failed
+	// Truncate or WriteAt ends the test with t.Fatal, and an open handle blocks
+	// the removal of the temporary directory on Windows. The cleanup runs
+	// before the directory cleanup, which t.TempDir registered earlier.
+	seedClosed := false
+	closeSeed := func() error {
+		if seedClosed {
+			return nil
+		}
+		seedClosed = true
+		return f.Close()
+	}
+	t.Cleanup(func() { _ = closeSeed() })
 	if err := f.Truncate(logRotateBytes); err != nil {
 		t.Fatal(err)
 	}
