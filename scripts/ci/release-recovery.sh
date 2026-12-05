@@ -145,16 +145,17 @@ while IFS=$'\t' read -r id planned; do
   fi
 done <<< "$consumed_changesets"
 
-# The files that a commit changed, as `<status> <path>` lines.
+# The sorted paths that a commit changed, one path per line. The Git status
+# (added, modified or deleted) is left out on purpose: see the comparison below.
 changed_files() {
-  git diff-tree -r --no-renames --no-commit-id --name-status "$1" "$2" | sort
+  git diff-tree -r --no-renames --no-commit-id --name-only "$1" "$2" | sort
 }
 # Succeeds when a changed `package.json` of the commit has the name and
 # version of the release. The arguments are the commit, the changed files and
 # the release name and version.
 has_version() {
-  local commit="$1" files="$2" name="$3" version="$4" status path
-  while IFS=$'\t' read -r status path; do
+  local commit="$1" files="$2" name="$3" version="$4" path
+  while IFS= read -r path; do
     [[ "$path" == package.json || "$path" == */package.json ]] || continue
     if [[ "$(git show "$commit:$path" 2> /dev/null | jq -r '[.name, .version] | @tsv' 2> /dev/null || true)" == "$name"$'\t'"$version" ]]; then
       return 0
@@ -190,7 +191,10 @@ if [[ -n "$tagged_commit" ]]; then
   fi
   tagged_files="$(changed_files "$SHA" "$tagged_commit")"
   # A cherry-picked copy has other blobs when `main` changed a changelog
-  # meanwhile, but it changes the same paths in the same way.
+  # meanwhile, and it can change the same path with another status: a changelog
+  # that `main` added (empty) during the deployment is added by the tagged
+  # commit but only modified by the copy on `main`. Both commits must change
+  # the same paths; the statuses are not compared.
   if [[ "$tagged_files" != "$main_files" ]]; then
     not_proven "the version commit $main_commit on main and the tagged commit $tagged_commit change different files."
   fi

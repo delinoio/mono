@@ -1925,7 +1925,10 @@ const recoveryRunId = "555";
 // the remote holds the version commit and the tags, and the rerun checks out
 // the planned revision again. `moved` moves `main` during the deployment, so
 // that the release pushes a cherry-picked copy of the tagged commit.
-function landedRelease(t, { moved = false, land = true, mixed = false } = {}) {
+function landedRelease(
+  t,
+  { moved = false, land = true, mixed = false, emptyChangelog = false } = {},
+) {
   const fixture = releaseFixture(t, { sandrun: mixed });
   const { dir, remote, work } = fixture;
   const name = mixed ? "sandrun-cli" : "a";
@@ -1950,6 +1953,10 @@ function landedRelease(t, { moved = false, land = true, mixed = false } = {}) {
   assert.ok(release, `the plan releases ${name}`);
   const tag = `${name}@${release.version}`;
   if (moved) moveMain(dir, remote, "moved.txt", "moved\n");
+  // `main` adds an empty changelog of the released package during the
+  // deployment. The version commit adds the same path, so the tagged commit
+  // has status `A` and the cherry-picked copy on `main` has status `M`.
+  if (emptyChangelog) moveMain(dir, remote, `pkgs/${name}/CHANGELOG.md`, "");
   if (land) {
     const result = runRelease(work, sha, plan.releases, {
       CHANGESET_PLAN_FILE: plan.file,
@@ -2038,6 +2045,43 @@ test("recovery accepts a cherry-picked version commit", { skip }, (t) => {
   assert.equal(result.recovered, "recovered=true");
   assert.ok(result.refsUnchanged);
 });
+
+test(
+  "recovery accepts a changelog that main added during the deployment",
+  { skip },
+  (t) => {
+    const state = landedRelease(t, { emptyChangelog: true });
+    const path = "pkgs/a/CHANGELOG.md";
+    const tagged = remoteGit(state.remote, "rev-parse", "a@0.0.1^{commit}");
+    const main = remoteGit(state.remote, "rev-parse", "main");
+    assert.notEqual(tagged, main);
+    // The tagged commit adds the changelog, the copy on `main` modifies it.
+    const status = (commit) =>
+      remoteGit(
+        state.remote,
+        "diff-tree",
+        "-r",
+        "--no-renames",
+        "--no-commit-id",
+        "--name-status",
+        `${commit}~1`,
+        commit,
+      )
+        .split("\n")
+        .find((line) => line.endsWith(`\t${path}`))
+        ?.split("\t")[0];
+    assert.equal(status(tagged), "A");
+    assert.equal(status(main), "M");
+    const result = runRecovery(t, state);
+    assert.equal(
+      result.recovered,
+      "recovered=true",
+      result.stdout + result.stderr,
+    );
+    assert.ok(result.refsUnchanged);
+    assert.equal(git(state.work, "rev-parse", "HEAD"), state.sha);
+  },
+);
 
 for (const moved of [false, true]) {
   const mode = moved ? "cherry-picked" : "direct";
@@ -2300,6 +2344,44 @@ test(
     const result = runRecovery(t, state);
     assert.equal(result.recovered, "recovered=false");
     assert.match(result.stdout, /change different files/);
+  },
+);
+
+test(
+  "recovery rejects a changelog copy with another path after a status change",
+  { skip },
+  (t) => {
+    const state = landedRelease(t, { emptyChangelog: true });
+    // Replace the commit on `main` with a copy that changes another path than
+    // the tagged commit, although it keeps the version of the package.
+    const other = join(state.dir, "forge");
+    git(state.dir, "clone", "--quiet", "--branch", "main", state.remote, other);
+    const version = git(other, "rev-parse", "HEAD");
+    git(other, "reset", "--quiet", "--hard", `${version}~1`);
+    git(other, "cherry-pick", "--no-commit", version);
+    git(other, "rm", "--quiet", "--cached", "pkgs/a/CHANGELOG.md");
+    writeFileSync(join(other, "pkgs/a/OTHER.md"), "other\n");
+    git(other, "add", "-A");
+    git(other, ...identity, "commit", "--quiet", "--no-verify", "-C", version);
+    git(other, "push", "--quiet", "--force", "origin", "HEAD:refs/heads/main");
+    const result = runRecovery(t, state);
+    assert.equal(result.recovered, "recovered=false");
+    assert.match(result.stdout, /change different files/);
+    assert.ok(result.refsUnchanged);
+  },
+);
+
+test(
+  "recovery rejects the wrong version after a status change",
+  { skip },
+  (t) => {
+    const state = landedRelease(t, { emptyChangelog: true });
+    const result = runRecovery(t, {
+      ...state,
+      releases: [{ name: "a", version: "0.0.2" }],
+    });
+    assert.equal(result.recovered, "recovered=false");
+    assert.ok(result.refsUnchanged);
   },
 );
 
