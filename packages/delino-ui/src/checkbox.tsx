@@ -140,9 +140,11 @@ export function Checkbox({
         </span>
       </label>
       {hasDescription ? (
-        <p id={descriptionId} className="dui-checkbox-description">
+        // A description can hold block content such as lists, which a
+        // paragraph cannot contain in parsed HTML.
+        <div id={descriptionId} className="dui-checkbox-description">
           {description}
-        </p>
+        </div>
       ) : null}
     </div>
   );

@@ -456,6 +456,9 @@ export function NumberInput({
       <FieldDescription
         className="dui-text-field-description"
         hidden={!hasDescription}
+        // A description can hold block content such as lists, which a paragraph
+        // cannot contain in parsed HTML.
+        render={<div />}
       >
         {hasDescription ? description : null}
       </FieldDescription>

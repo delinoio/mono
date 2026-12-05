@@ -343,7 +343,7 @@ describe.each(DESCRIPTION_CASES)(
         const markup = renderToStaticMarkup(descriptionCase.field(description));
         const elements = Array.from(
           markup.matchAll(
-            /<[^>]*data-slot="field-description"[^>]*>(.*?)<\/p>/g,
+            /<[^>]*data-slot="field-description"[^>]*>(.*?)<\/div>/g,
           ),
         );
         expect(elements.length).toBe(1);
