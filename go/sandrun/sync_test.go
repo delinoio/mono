@@ -5433,6 +5433,60 @@ func TestSyncKeepsFilesBelowNewlySkippedDirectory(t *testing.T) {
 	}
 }
 
+// TestSyncSkipsNestedWorktreesTrackedByOuterIndex covers a nested repository
+// and a linked worktree whose files the outer index still tracks. Git lists
+// such files as ordinary cached paths without a directory marker.
+func TestSyncSkipsNestedWorktreesTrackedByOuterIndex(t *testing.T) {
+	needPOSIX(t)
+	c, srv, org := newTestClient(t, "")
+	ctx := context.Background()
+	dir := newRepo(t, map[string]string{
+		"keep.txt":        "keep",
+		"sub/a.txt":       "a",
+		"sub/deep/c.txt":  "c",
+		"sub-other/b.txt": "b",
+		"wt/tracked.txt":  "tracked",
+	}, nil, "")
+	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
+
+	// Turn sub into a nested repository while the outer index keeps its files.
+	git(t, dir, "init", "-q", "--template=", "--object-format=sha1", filepath.Join(dir, "sub"))
+
+	// Replace wt with a linked worktree of another repository, which has a
+	// ".git" file, while the outer index keeps wt/tracked.txt.
+	other := newRepo(t, map[string]string{"tracked.txt": "linked"}, nil, "")
+	if err := os.RemoveAll(filepath.Join(dir, "wt")); err != nil {
+		t.Fatal(err)
+	}
+	git(t, other, "worktree", "add", "-q", "--detach", filepath.Join(dir, "wt"))
+	if info, err := os.Lstat(filepath.Join(dir, "wt", ".git")); err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("fixture setup: wt/.git is not a gitfile: %v", err)
+	}
+
+	res, err := c.Sync(ctx, SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Uploaded != 2 || res.Skipped != 2 || !slices.Equal(res.Submodules, []string{"sub", "wt"}) {
+		t.Fatalf("sync = %+v", res)
+	}
+	if got := readGuest(t, ds, "keep.txt"); got != "keep" {
+		t.Fatalf("keep.txt = %q", got)
+	}
+	if got := readGuest(t, ds, "sub-other/b.txt"); got != "b" {
+		t.Fatalf("sub-other/b.txt = %q", got)
+	}
+	m := guestManifest(t, ds)
+	for _, rel := range []string{"sub/a.txt", "sub/deep/c.txt", "wt/tracked.txt", "sub/.git", "wt/.git"} {
+		if _, ok := m.Files[rel]; ok {
+			t.Fatalf("manifest has nested worktree path %s: %v", rel, m.Files)
+		}
+		if _, err := os.Lstat(filepath.Join(ds.GetWorkspacePath(), filepath.FromSlash(rel))); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("guest has nested worktree path %s: %v", rel, err)
+		}
+	}
+}
+
 func TestPlanSyncBoundaryOfSkippedDirectory(t *testing.T) {
 	t.Parallel()
 	entry := manifestEntry{Mode: modeFile, Size: 1}
