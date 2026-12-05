@@ -3,6 +3,7 @@
 package billing
 
 import (
+	"fmt"
 	"net/http"
 	"testing"
 
@@ -48,6 +49,17 @@ func countPaymentFailedEmails(t *testing.T, f *fixture) int {
 	return n
 }
 
+// wantChargeCount fails the test unless the fake Paddle server recorded
+// exactly want one-time charge requests. The fake records a charge request
+// before it returns a configured failure, so the count includes failed
+// attempts and catches both a skipped and a repeated attempt.
+func wantChargeCount(t *testing.T, f *fixture, when string, want int) {
+	t.Helper()
+	if n := len(f.paddle.Charges()); n != want {
+		t.Fatalf("charge requests %s = %d, want %d", when, n, want)
+	}
+}
+
 // An unconfirmed 404 leaves the manual top-up unknown, so the replay of the
 // same idempotency key reuses the pending charge instead of failing for good.
 func TestManualTopUpUnconfirmedNotFoundStaysPending(t *testing.T) {
@@ -62,11 +74,10 @@ func TestManualTopUpUnconfirmedNotFoundStaysPending(t *testing.T) {
 
 			wantConnectCode(t, "first CreateTopUp", f.manualTopUp(acct, topUpKey), connect.CodeUnavailable)
 			wantStatuses(t, "after the 404", f.topUpStatuses(acct), "unknown")
+			wantChargeCount(t, f, "after the first CreateTopUp", 1)
 			wantConnectCode(t, "replay", f.manualTopUp(acct, topUpKey), connect.CodeUnavailable)
 			wantStatuses(t, "after the replay", f.topUpStatuses(acct), "unknown")
-			if n := len(f.paddle.Charges()); n > 1 {
-				t.Fatalf("charges = %d, want the original pending charge only", n)
-			}
+			wantChargeCount(t, f, "after the replay", 1)
 		})
 	}
 }
@@ -93,6 +104,7 @@ func TestAutoTopUpUnconfirmedNotFoundStaysPending(t *testing.T) {
 					t.Fatalf("ProcessAutoTopUps run %d: %v", run, err)
 				}
 				wantStatuses(t, "after the 404", f.topUpStatuses(acct), "unknown")
+				wantChargeCount(t, f, fmt.Sprintf("after ProcessAutoTopUps run %d", run), 1)
 			}
 			if st, _ := loadSettings(ctx(), f.db.Pool, acct); st.ConsecutiveFailures != 0 || !st.AutoEnabled {
 				t.Fatalf("settings = %+v, want no counted failure and automatic top-up still enabled", st)
