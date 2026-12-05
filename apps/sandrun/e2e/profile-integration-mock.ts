@@ -23,6 +23,7 @@ import { MOCK_IDS, type MockTransportOptions } from "../src/mock/mock-api.ts";
 import {
   API_KEY_REVOKE_FIXTURE,
   apiKeyRevokeFixtures,
+  withApiKeyCollision,
 } from "./api-key-revoke-fixture.ts";
 import {
   COMPLETE_LIST_FIXTURE,
@@ -131,6 +132,9 @@ declare global {
       typeof profileDeletionFixture
     >["fixture"];
     sandrunDevSessionReads?: boolean[];
+    sandrunDevSessionRefresh?: ReturnType<
+      typeof devSessionRefreshFixture
+    >["control"];
     sandrunProfileUpdates?: {
       paths: string[];
       source: { case: string; value: string | number } | null;
@@ -192,10 +196,12 @@ export function createMockQueryClient() {
 
 export function createMockTransport(options?: MockTransportOptions): Transport {
   if (sessionStorage.getItem(API_KEY_REVOKE_FIXTURE) === "enabled") {
-    return createSettingsMock({
-      ...options,
-      apiKeyFixtures: apiKeyRevokeFixtures,
-    });
+    return withApiKeyCollision(
+      createSettingsMock({
+        ...options,
+        apiKeyFixtures: apiKeyRevokeFixtures,
+      }),
+    );
   }
 
   if (sessionStorage.getItem(CREDENTIAL_REENTRY_FIXTURE) === "enabled") {
@@ -387,14 +393,17 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
   if (
     refreshMode === "success" ||
     refreshMode === "fail-cancel" ||
-    refreshMode === "fail-delete"
+    refreshMode === "fail-delete" ||
+    refreshMode === "hold-read" ||
+    refreshMode === "fail-read"
   ) {
-    const { transport, reads } = devSessionRefreshFixture(
+    const { transport, reads, control } = devSessionRefreshFixture(
       createSettingsMock,
       refreshMode,
       options,
     );
     window.sandrunDevSessionReads = reads;
+    window.sandrunDevSessionRefresh = control;
     return transport;
   }
 

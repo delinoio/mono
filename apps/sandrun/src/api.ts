@@ -15,10 +15,15 @@ import { createConnectTransport } from "@connectrpc/connect-web";
 import {
   type AgentIntegration,
   AgentIntegrationService,
+  type ListAgentIntegrationsResponse,
 } from "@delino/sandrun-protos/v1/agent_integration_pb";
 import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
-import { QueryClient, useInfiniteQuery } from "@tanstack/react-query";
+import {
+  type InfiniteData,
+  QueryClient,
+  useInfiniteQuery,
+} from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
 import { TokenRefreshError } from "./auth.tsx";
 import {
@@ -37,6 +42,27 @@ const EMPTY_INTEGRATIONS: readonly AgentIntegration[] = [];
 export const agentIntegrationListCycleError = new Error(
   "Repeated agent integration continuation token",
 );
+
+/**
+ * Reports whether a cached agent integration list proves that the integration
+ * no longer exists. Only a complete list can prove it: the last cached page
+ * must have no continuation token. A partial list, an empty cache or a list
+ * that stopped at a repeated token never proves absence.
+ */
+export function isAgentIntegrationAbsent(
+  data: InfiniteData<ListAgentIntegrationsResponse> | undefined,
+  agentIntegrationId: string,
+): boolean {
+  const last = data?.pages.at(-1);
+  if (data === undefined || last === undefined || last.nextPageToken !== "") {
+    return false;
+  }
+  return !data.pages.some((page) =>
+    page.integrations.some(
+      (integration) => integration.agentIntegrationId === agentIntegrationId,
+    ),
+  );
+}
 
 /** Loads all integration pages into one query per organization. */
 export function useAgentIntegrations(organizationId: string) {
@@ -189,7 +215,10 @@ export function invalidateServices(
   ).then(() => undefined);
 }
 
-/** Restarts the first work-source reads after a successful setup mutation. */
+/**
+ * Restarts the first work-source reads of the submitting organization after a
+ * successful setup mutation. Queries of other organizations stay untouched.
+ */
 export async function refreshWorkSource(
   queryClient: QueryClient,
   schema: DescMethodUnary,
@@ -208,7 +237,36 @@ export async function refreshWorkSource(
       predicate: (query) => query.state.data === undefined,
     });
   }
-  await invalidateServices(queryClient, schema.parent);
+  if (organizationId === undefined) {
+    await invalidateServices(queryClient, schema.parent);
+    return;
+  }
+  // Invalidate only the submitting organization's queries. An active list of
+  // another organization, such as an installations list with a pending "Show
+  // more" request, must keep its fetch: invalidation cancels pending refetches
+  // of queries that already hold data.
+  await queryClient.invalidateQueries({
+    queryKey: createConnectQueryKey({
+      schema: schema.parent,
+      cardinality: undefined,
+    }),
+    predicate: (query) =>
+      queryKeyOrganizationId(query.queryKey) === organizationId,
+  });
+}
+
+/** Reads the organization ID that a Connect query key carries in its input. */
+function queryKeyOrganizationId(queryKey: readonly unknown[]): unknown {
+  const props = queryKey[1];
+  if (typeof props !== "object" || props === null || !("input" in props)) {
+    return undefined;
+  }
+  const { input } = props;
+  return typeof input === "object" &&
+    input !== null &&
+    "organizationId" in input
+    ? input.organizationId
+    : undefined;
 }
 
 /** Clears every filter and loaded page of an organization's list. */

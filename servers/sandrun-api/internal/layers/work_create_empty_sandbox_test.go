@@ -57,6 +57,20 @@ func TestDeleteAfterEmptyCreateSuccess(t *testing.T) {
 			t.Parallel()
 			w := newWorkWorld(t, devsession.Timing{})
 			runnerID, original, _, sessionID := w.lostCreateRunner(t, 0)
+			if _, err := w.env.User(w.org.Member).DevSession.DeleteDevSession(t.Context(), connect.NewRequest(&sandrunv1.DeleteDevSessionRequest{
+				OrganizationId: w.org.ID, DevSessionId: sessionID,
+			})); err != nil {
+				t.Fatal(err)
+			}
+			// DeleteDevSession can return while the runner is still CREATING:
+			// the engine moves it to DELETING on a later pass. A create replay
+			// that the CREATING runner sends in between is not a replay of the
+			// deleting runner, and it would count as the reply below while the
+			// runner is not DELETING yet. The create replies stay lost until
+			// the runner is DELETING, so only its own replays reach the rewrite.
+			eventually(t, "runner deleting", func() bool {
+				return w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETING
+			})
 			var replies atomic.Int64
 			w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
 				o.CreateResponseError = nil
@@ -65,11 +79,6 @@ func TestDeleteAfterEmptyCreateSuccess(t *testing.T) {
 					return tc.rewrite(sb)
 				}
 			})
-			if _, err := w.env.User(w.org.Member).DevSession.DeleteDevSession(t.Context(), connect.NewRequest(&sandrunv1.DeleteDevSessionRequest{
-				OrganizationId: w.org.ID, DevSessionId: sessionID,
-			})); err != nil {
-				t.Fatal(err)
-			}
 			eventually(t, "an empty create reply", func() bool { return replies.Load() > 0 })
 			stays(t, "runner deleting after an empty create success", func() bool {
 				r := w.runner(t, runnerID)

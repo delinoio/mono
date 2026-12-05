@@ -182,7 +182,10 @@ func TestDownloadURLsNeedAssignedImport(t *testing.T) {
 		t.Fatalf("download signer called %d times", got)
 	}
 	logs := env.Logs.String()
-	for _, want := range []string{`"msg":"signed_url_denied"`, `"device_id":"`, `"snapshot_id":"` + snapID + `"`, `"reason":"`} {
+	if got := strings.Count(logs, `"msg":"signed_url_denied"`); got != 1 {
+		t.Fatalf("signed_url_denied logged %d times, want 1", got)
+	}
+	for _, want := range []string{`"msg":"signed_url_denied"`, `"device_id":"`, `"snapshot_id":"` + snapID + `"`, `"channel_id":"`, `"operation":"SIGNED_URL_OPERATION_DOWNLOAD"`, `"reason":"`} {
 		if !strings.Contains(logs, want) {
 			t.Fatalf("logs lack %s", want)
 		}

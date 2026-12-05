@@ -111,9 +111,10 @@ func BuildDir(dir string) string { return dir + ".build" }
 // image directory while Install exchanges the two.
 func OldDir(dir string) string { return dir + ".old" }
 
-// invalidDir returns the directory that Recover moves an invalid image
-// directory to before it restores the backup, so nothing is deleted.
-func invalidDir(dir string) string { return dir + ".invalid" }
+// InvalidDir returns the directory that Recover moves an invalid image
+// directory to before it restores the backup, so nothing is deleted. Recovery
+// and Install remove it, so an input must not live inside it.
+func InvalidDir(dir string) string { return dir + ".invalid" }
 
 // rename is os.Rename; tests replace it to inject a failure or an
 // interruption between the two renames of Install.
@@ -448,7 +449,7 @@ func recoverLocked(dir string, guestOS ownsandv1.GuestOs) (RecoverResult, error)
 	old := OldDir(dir)
 	if _, err := os.Lstat(dir); err == nil {
 		// An invalid image directory: keep it for inspection and make room.
-		invalid := invalidDir(dir)
+		invalid := InvalidDir(dir)
 		if err := os.RemoveAll(invalid); err != nil {
 			return RecoverNone, fmt.Errorf("images: recover %s: %w", dir, err)
 		}
@@ -534,8 +535,8 @@ func Install(ctx context.Context, dir string, guestOS ownsandv1.GuestOs) error {
 	if err := os.RemoveAll(old); err != nil {
 		slog.Warn("remove the previous image failed; the next install removes it", "backup_dir", old, "error", err)
 	}
-	if err := os.RemoveAll(invalidDir(dir)); err != nil {
-		slog.Warn("remove the invalid image directory failed", "invalid_dir", invalidDir(dir), "error", err)
+	if err := os.RemoveAll(InvalidDir(dir)); err != nil {
+		slog.Warn("remove the invalid image directory failed", "invalid_dir", InvalidDir(dir), "error", err)
 	}
 	return nil
 }

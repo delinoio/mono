@@ -29,8 +29,15 @@ type Snapshot struct {
 	SnapshotId      string                 `protobuf:"bytes,1,opt,name=snapshot_id,json=snapshotId,proto3" json:"snapshot_id,omitempty"`
 	OrganizationId  string                 `protobuf:"bytes,2,opt,name=organization_id,json=organizationId,proto3" json:"organization_id,omitempty"`
 	SourceSandboxId string                 `protobuf:"bytes,3,opt,name=source_sandbox_id,json=sourceSandboxId,proto3" json:"source_sandbox_id,omitempty"`
-	// Device that holds the local copy. Empty when no device holds one (an
-	// exported snapshot whose device was removed).
+	// Source device reference: the device that took the snapshot and holds its
+	// original local copy. The control plane clears it when it detaches the
+	// original: when it removes the source device (an exported snapshot, or a
+	// snapshot that another device holds an imported copy of, keeps its record),
+	// or when the source device's state report no longer lists the original of
+	// an exported snapshot. An empty value does not mean that no device holds a
+	// copy: imported copies can remain on other devices, and the control plane
+	// tracks them apart from this field. Removing a device that only holds an
+	// imported copy keeps this field.
 	DeviceId    string              `protobuf:"bytes,4,opt,name=device_id,json=deviceId,proto3" json:"device_id,omitempty"`
 	State       SnapshotState       `protobuf:"varint,5,opt,name=state,proto3,enum=delino.ownsand.v1.SnapshotState" json:"state,omitempty"`
 	ExportState SnapshotExportState `protobuf:"varint,6,opt,name=export_state,json=exportState,proto3,enum=delino.ownsand.v1.SnapshotExportState" json:"export_state,omitempty"`

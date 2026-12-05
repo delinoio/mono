@@ -86,10 +86,7 @@ func TestInstallationWebhookWaitsForFirstLink(t *testing.T) {
 			FOR EACH ROW EXECUTE FUNCTION pause_link_insert()`); err != nil {
 		t.Fatal(err)
 	}
-	barrier, err := pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	barrier := beginGitHubTestBarrier(t, ctx, w, "first-link barrier")
 	defer rollbackGitHubTestBarrier(t, barrier)
 	if _, err := barrier.Exec(ctx, "SELECT pg_advisory_xact_lock(501)"); err != nil {
 		t.Fatal(err)
@@ -125,7 +122,7 @@ func TestInstallationWebhookWaitsForFirstLink(t *testing.T) {
 		t.Fatalf("suspension delivery = %d, want 204", status)
 	}
 	var state int16
-	err = pool.QueryRow(ctx, "SELECT state FROM github_installations WHERE github_installation_id = $1", githubID).Scan(&state)
+	err := pool.QueryRow(ctx, "SELECT state FROM github_installations WHERE github_installation_id = $1", githubID).Scan(&state)
 	if err != nil || sandrunv1.GitHubInstallationState(state) != sandrunv1.GitHubInstallationState_GIT_HUB_INSTALLATION_STATE_SUSPENDED {
 		t.Fatalf("linked installation state = %d, error = %v, want suspended", state, err)
 	}
@@ -294,10 +291,7 @@ func TestInstallationWebhookConcurrentOrganizationDeletion(t *testing.T) {
 			defer cancel()
 			observer := newGitHubLockObserver(t, ctx, w)
 			pool := w.env.DB.Pool
-			barrier, err := pool.Begin(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
+			barrier := beginGitHubTestBarrier(t, ctx, w, "organization deletion barrier")
 			defer rollbackGitHubTestBarrier(t, barrier)
 			barrierPID := barrier.Conn().PgConn().PID()
 			deleted := make(chan error, 1)
@@ -582,6 +576,25 @@ func newGitHubLockFixtureConn(t *testing.T, ctx context.Context, w *ghWorld, rol
 		}
 	})
 	return conn
+}
+
+// beginGitHubTestBarrier begins a test-only barrier transaction on a dedicated
+// connection to the fixture database. The barrier must not take a connection
+// from the application pool: the operations that the test stages behind it can
+// need every pool connection, and then a staged operation cannot reach
+// PostgreSQL when pool_max_conns is small. The caller rolls the barrier back
+// with a deferred rollbackGitHubTestBarrier. The connection closes in the
+// cleanup of the test, which runs after that deferred call.
+func beginGitHubTestBarrier(t *testing.T, ctx context.Context, w *ghWorld, role string) pgx.Tx {
+	t.Helper()
+	conn := newGitHubLockFixtureConn(t, ctx, w, role)
+	beginCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	barrier, err := conn.Begin(beginCtx)
+	if err != nil {
+		t.Fatalf("begin GitHub %s: %v", role, err)
+	}
+	return barrier
 }
 
 func rollbackGitHubTestBarrier(t *testing.T, tx pgx.Tx) {

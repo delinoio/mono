@@ -77,11 +77,11 @@ func TestStartHelperSignalBoundedWhenSupervisorStopsReplying(t *testing.T) { //n
 
 	// Let the supervisor see EOF on its control pipe: it kills the helper and
 	// exits, which the runtime observes through wait. If it stays stuck, the
-	// abandon path kills it after helperStopTimeout.
+	// abandon path kills it after supervisorReapGrace.
 	_ = syscall.Kill(supervisorPID, sigCont)
 	select {
 	case <-exited:
-	case <-time.After(helperStopTimeout + 15*time.Second):
+	case <-time.After(supervisorReapGrace + 15*time.Second):
 		t.Fatal("the supervisor was not reaped after its signal channel broke")
 	}
 	// The helper died with its supervisor, or the supervisor was killed and

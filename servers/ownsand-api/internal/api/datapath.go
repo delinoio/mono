@@ -223,12 +223,17 @@ type RelayTiming struct {
 	// ResponseWriteDeadline bounds server-streaming response writes from
 	// stream_id allocation. Zero uses the production limit of 13 min 59 s.
 	ResponseWriteDeadline time.Duration
+	// UnaryResponseWriteAllowance is the time after the call deadline
+	// (RequestDeadline) in which Connect can still write the reply or the
+	// terminal status of a unary relay call (5 s). Zero uses the default.
+	UnaryResponseWriteAllowance time.Duration
 	// Keepalive is the caller-side keepalive interval (at most 60 s).
 	Keepalive time.Duration
 	// Acceptance is the wait for the agent's accepted notice (30 s).
 	Acceptance time.Duration
 	// RequestDeadline bounds the request upload and forwarding the request
-	// frame (5 min), and the whole WriteFile call. It counts from the
+	// frame (5 min), and the whole WriteFile call; the response write of
+	// WriteFile ends at most UnaryResponseWriteAllowance later. It counts from the
 	// stream_id allocation at the relay request gate, before Connect reads
 	// the request body.
 	RequestDeadline time.Duration
@@ -245,6 +250,20 @@ type RelayTiming struct {
 const defaultRelayConnWait = 10 * time.Second
 
 const defaultRelayResponseWriteDeadline = 14*time.Minute - time.Second
+
+// defaultUnaryResponseWriteAllowance is the contract allowance for the
+// response write of a unary relay call after its call deadline.
+const defaultUnaryResponseWriteAllowance = 5 * time.Second
+
+// unaryResponseWriteAllowance returns the allowance for the response write of
+// a unary relay call after its call deadline; a zero value keeps the
+// contract value.
+func (t RelayTiming) unaryResponseWriteAllowance() time.Duration {
+	if t.UnaryResponseWriteAllowance <= 0 {
+		return defaultUnaryResponseWriteAllowance
+	}
+	return t.UnaryResponseWriteAllowance
+}
 
 // connWait returns the wait for the agent relay connection; a zero ConnWait
 // keeps the contract value.
@@ -874,6 +893,12 @@ func (h DataPathHandler) waitForRelayGrant(ctx context.Context, g *grants.Grant,
 	}
 	switch outcome {
 	case grants.OutcomeAccepted:
+		// The outcome stays Accepted after the grant ends. Check the registry
+		// again, so the caller never receives a grant that relay admission
+		// rejects. The caller retries with the same authorization_id.
+		if !h.Grants.AcceptedAdmittable(g) {
+			return errUnavailable("the relay grant ended before the response was sent")
+		}
 		return nil
 	case grants.OutcomeNone:
 		// The pending grant stays until it stops being admittable: a late

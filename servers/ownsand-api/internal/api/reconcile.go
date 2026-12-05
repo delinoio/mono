@@ -471,6 +471,27 @@ func (s *Service) reconcileSnapshotsTx(ctx context.Context, tx pgx.Tx, deviceID,
 			}
 			continue
 		}
+		if ownsandv1.SnapshotExportState(sn.export) == ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING && sn.exportDevice != "" && sn.exportDevice != deviceID {
+			// The export runs on an imported copy of another device (a retry
+			// after a failed verification, while this device was offline) and
+			// this device no longer lists the original. The copy keeps the
+			// snapshot usable, so the record, the templates, the copy
+			// registration and the active export stay and nothing is queued
+			// for clean-up: only the missing original is detached, as the
+			// removal of the original device does. A snapshot that the copy
+			// device does not hold a registered copy of falls through to the
+			// deletion below, like a snapshot that exists only on this device.
+			var held bool
+			if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM snapshot_copies WHERE snapshot_id = $1 AND device_id = $2)", sn.id, sn.exportDevice).Scan(&held); err != nil {
+				return snapshotReconcileResult{}, err
+			}
+			if held {
+				if _, err := tx.Exec(ctx, "UPDATE snapshots SET device_id = NULL WHERE snapshot_id = $1", sn.id); err != nil {
+					return snapshotReconcileResult{}, err
+				}
+				continue
+			}
+		}
 		if ownsandv1.SnapshotState(sn.state) == ownsandv1.SnapshotState_SNAPSHOT_STATE_FAILED {
 			// A failed create never produced a local copy, so the report has
 			// nothing to omit: the record stays in FAILED, as the outcome of

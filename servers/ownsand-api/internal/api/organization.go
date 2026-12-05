@@ -289,7 +289,7 @@ func lockOrganizationShare(ctx context.Context, tx pgx.Tx, orgID string) error {
 func (s *Service) deleteOrganizationTx(ctx context.Context, tx pgx.Tx, orgID string, actor auth.Principal, auditID string) ([]string, []snapshotExportOutcome, error) {
 	// Lock every device row before the first removal locks any snapshot
 	// row, in device_id order. An import result holds its importing device
-	// row FOR SHARE while it waits for the parent snapshot row, and the
+	// row FOR UPDATE while it waits for the parent snapshot row, and the
 	// removal of the snapshot's device holds that snapshot row FOR UPDATE
 	// until this transaction ends: removing the source device first would
 	// then wait for the importer's device row while the import waits for the

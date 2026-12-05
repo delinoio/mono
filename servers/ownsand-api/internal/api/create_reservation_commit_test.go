@@ -168,15 +168,25 @@ func TestCheckCreateRecoveryAuditsRejectsExtraTerminalRows(t *testing.T) {
 	}
 }
 
+// waitStreamDrained sends a heartbeat with a sequence that is unique among the
+// device's heartbeats and waits for its acknowledgement. The acknowledgement
+// follows every envelope the control plane queued earlier on the same stream,
+// so afterwards agent.Commands() lists all of them. Enqueueing a command
+// returns before the fake receives it, so a negative check on Commands() needs
+// this barrier first.
+func waitStreamDrained(t *testing.T, agent *testenv.FakeAgent, sequence uint64, what string) {
+	t.Helper()
+	agent.Heartbeat(sequence)
+	agent.WaitFor(what, func(e *ownsandv1.AgentEnvelope) bool {
+		return e.GetHeartbeatAck().GetSequence() == sequence
+	})
+}
+
 // assertNoCreateCommands checks the device's command stream through a
 // heartbeat acknowledgement sent after the faulted call stopped.
 func assertNoCreateCommands(t *testing.T, agent *testenv.FakeAgent) {
 	t.Helper()
-	const sequence = 571
-	agent.Heartbeat(sequence)
-	agent.WaitFor("heartbeat after reservation recovery", func(e *ownsandv1.AgentEnvelope) bool {
-		return e.GetHeartbeatAck().GetSequence() == sequence
-	})
+	waitStreamDrained(t, agent, 571, "heartbeat after reservation recovery")
 	for _, cmd := range agent.Commands() {
 		if cmd.GetCreateSandbox() != nil || cmd.GetImportSnapshot() != nil {
 			t.Fatalf("unexpected command for the unsent reservation: %v", cmd)

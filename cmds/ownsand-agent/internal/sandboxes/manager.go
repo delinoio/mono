@@ -216,6 +216,10 @@ type Manager struct {
 	// onRunningCommitFailed is a test hook that publishRunning calls after
 	// a failed RUNNING commit, before it waits for the next attempt.
 	onRunningCommitFailed func(attempt int, willRetry bool)
+	// afterRunningSave is a test hook that publishRunning calls under m.mu
+	// after the RUNNING record is saved and before the deadline check. It must
+	// not call the Manager.
+	afterRunningSave func()
 	// beforeEndCommit is a test hook called after claiming the end and before recording it.
 	beforeEndCommit func()
 	// beforeIdleReports is a test hook that Tick calls after it collected the
@@ -224,6 +228,10 @@ type Manager struct {
 	// beforeSnapshotCapture is a test hook called before the manager marks
 	// a capture as started, while the source sandbox command lock is held.
 	beforeSnapshotCapture func()
+	// afterSnapshotPauseSave is a test hook called with m.mu held after the
+	// record of a snapshot-induced pause was saved and before the manager
+	// rechecks the deadlines and publishes it.
+	afterSnapshotPauseSave func()
 	// Snapshot tests can pause admission or publication, fail removal, or
 	// observe import lock contention.
 	hookMu                sync.Mutex
@@ -395,6 +403,16 @@ func (m *Manager) reconcile(ctx context.Context) error {
 			r.EndReason = reason
 		}); err != nil {
 			return err
+		}
+		if _, pending := m.cleanupPending[id]; !pending {
+			// The runtime confirmed the startup Delete and no durable
+			// marker tracks this ID. Remember the result in memory until
+			// the record is released, so a removal before the terminal
+			// acknowledgement does not repeat the Delete. A pending marker
+			// keeps its own bookkeeping: finishCleanupLocked sets the flag
+			// after the marker clears. The memory is not durable; a further
+			// restart deletes again.
+			sb.stopped = true
 		}
 	}
 	// Live records own their deletion. Reuse its result once the record is
@@ -919,7 +937,7 @@ func (m *Manager) create(ctx context.Context, cmd *ownsandv1.CreateSandboxComman
 	m.logger.Info("sandbox creating", "sandbox_id", id, "vcpu_count", sb.rec.VCPUCount, "memory_mib", sb.rec.MemoryMiB, "disk_gib", sb.rec.DiskGiB, "network_mode", sb.rec.NetworkMode.String())
 
 	if !m.now().Before(deadline) {
-		return m.endExpiredCreate(sb)
+		return m.endExpiredCreate(sb, false)
 	}
 	vm, err := m.rt.Create(cctx, spec)
 	if err != nil {
@@ -933,7 +951,7 @@ func (m *Manager) create(ctx context.Context, cmd *ownsandv1.CreateSandboxComman
 		}
 		if !m.now().Before(deadline) {
 			m.mu.Unlock()
-			return m.endExpiredCreate(sb)
+			return m.endExpiredCreate(sb, false)
 		}
 		// The runtime cleans up a failed create itself, but a runtime whose
 		// stop failed keeps the VM handle and files. Tick retries the stop
@@ -983,9 +1001,16 @@ func (m *Manager) interruptedCreateLocked(sb *sandbox) (*ownsandv1.SandboxStateE
 }
 
 // endExpiredCreate ends an expired startup while the caller holds sb.cmdMu.
-func (m *Manager) endExpiredCreate(sb *sandbox) (*ownsandv1.SandboxStateEntry, error) {
+// savedRunning reports that the caller has already saved an unpublished
+// RUNNING record over the last published CREATING record. When the first
+// expiry commit then fails, the unpublished record stays on disk, so
+// endExpiredCreate saves the published CREATING record again. The durable
+// record, the state report and the reply then agree, and a restart before the
+// retry cannot use the unpublished revision or idle deadline.
+func (m *Manager) endExpiredCreate(sb *sandbox, savedRunning bool) (*ownsandv1.SandboxStateEntry, error) {
 	m.mu.Lock()
 	if m.removing || sb.ending || m.sandboxes[sb.rec.SandboxID] != sb {
+		// The operation that took over owns the record and commits its own end.
 		entry, err := m.interruptedCreateLocked(sb)
 		m.mu.Unlock()
 		return entry, err
@@ -997,11 +1022,32 @@ func (m *Manager) endExpiredCreate(sb *sandbox) (*ownsandv1.SandboxStateEntry, e
 	entry, err := m.endLocked(context.Background(), sb, finalStateFor(reason), reason)
 	if err != nil {
 		m.logger.Error("end expired sandbox create failed; retrying on a later tick", "sandbox_id", sb.rec.SandboxID, "error", err)
+		if savedRunning {
+			m.mu.Lock()
+			m.restorePublishedCreatingLocked(sb, previous.GetRevision().GetCounter())
+			m.mu.Unlock()
+		}
 		// Tick can retry from the last saved state. Report that state so the
 		// control plane can still apply the later TTL end.
 		return previous, nil
 	}
 	return entry, nil
+}
+
+// restorePublishedCreatingLocked saves the published CREATING record again
+// after a create saved an unpublished RUNNING record that it could not
+// publish. It does nothing when the record has moved on from the published
+// revision, because a later commit has then replaced the unpublished one. The
+// caller holds m.mu. When the save fails, the unpublished record stays on disk
+// until the retry of the expiry commit replaces it with DELETING.
+func (m *Manager) restorePublishedCreatingLocked(sb *sandbox, publishedRevision uint64) {
+	if m.removing || m.sandboxes[sb.rec.SandboxID] != sb ||
+		sb.rec.State != ownsandv1.SandboxState_SANDBOX_STATE_CREATING || sb.rec.Revision != publishedRevision {
+		return
+	}
+	if err := m.saveRecordLocked(&sb.rec); err != nil {
+		m.logger.Error("restore published creating record after expired create failed; the unpublished running record stays saved until the expiry retry", "sandbox_id", sb.rec.SandboxID, "revision", sb.rec.Revision, "error", err)
+	}
 }
 
 // commitCreateFailureLocked keeps the saved CREATING record visible until
@@ -1056,7 +1102,7 @@ publish:
 		}
 		if !m.now().Before(sb.rec.MaxDeadline) {
 			m.mu.Unlock()
-			return m.endExpiredCreate(sb)
+			return m.endExpiredCreate(sb, false)
 		}
 		if attempt > 1 && ctx.Err() != nil {
 			m.mu.Unlock()
@@ -1085,11 +1131,16 @@ publish:
 			r.InitialIdleDeadline = time.Time{}
 		})
 		if err == nil {
+			if m.afterRunningSave != nil {
+				m.afterRunningSave()
+			}
 			// A slow save can cross the deadline. Keep RUNNING private
-			// until the deadline check allows publication.
+			// until the deadline check allows publication. The saved RUNNING
+			// record is not published, so a failed expiry commit restores the
+			// published CREATING record.
 			if !m.now().Before(sb.rec.MaxDeadline) {
 				m.mu.Unlock()
-				return m.endExpiredCreate(sb)
+				return m.endExpiredCreate(sb, true)
 			}
 			sb.rec.State, sb.rec.RestorePath, sb.rec.IdleDeadline = rec.State, rec.RestorePath, rec.IdleDeadline
 			sb.rec.InitialIdleDeadline = rec.InitialIdleDeadline
@@ -1126,7 +1177,7 @@ publish:
 	}
 	if !m.now().Before(sb.rec.MaxDeadline) {
 		m.mu.Unlock()
-		return m.endExpiredCreate(sb)
+		return m.endExpiredCreate(sb, false)
 	}
 	sb.ending = true
 	m.mu.Unlock()

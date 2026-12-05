@@ -113,3 +113,51 @@ func TestRelayGrantWaitHandlesRemovalAndCancellation(t *testing.T) {
 		t.Fatalf("canceled wait on completed grant: %v", err)
 	}
 }
+
+// TestRelayGrantWaitRechecksAcceptedGrant covers a grant that the agent
+// accepted and that ended before the response is decided: the published
+// outcome stays accepted, so only the registry state tells the caller. The
+// result is a retryable unavailable error without the grant-limit delay.
+func TestRelayGrantWaitRechecksAcceptedGrant(t *testing.T) {
+	t.Parallel()
+	const accepted = ownsandv1.RelayGrantResult_RELAY_GRANT_RESULT_ACCEPTED
+	const ended = "the relay grant ended before the response was sent"
+	tests := []struct {
+		name string
+		end  func(registry *grants.Registry, g *grants.Grant)
+		want bool
+	}{
+		{name: "installed", want: true, end: func(*grants.Registry, *grants.Grant) {}},
+		{name: "released", end: func(registry *grants.Registry, g *grants.Grant) { registry.Release(g.ID, g.DeviceID) }},
+		{name: "revoked", end: func(registry *grants.Registry, g *grants.Grant) {
+			registry.RemoveMatching(func(x *grants.Grant) bool { return x.ID == g.ID })
+		}},
+		{name: "channel closed", end: func(registry *grants.Registry, g *grants.Grant) { registry.RemoveChannel(g.DeviceID, g.ChannelGen) }},
+		{name: "expired", end: func(registry *grants.Registry, g *grants.Grant) {
+			now := time.Now().Add(grants.Lifetime + grants.AdmissionTolerance)
+			registry.Now = func() time.Time { return now }
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			registry := grants.New(nil)
+			h := DataPathHandler{DataPlane: &DataPlane{Grants: registry}}
+			req := grants.Request{AuthorizationID: "authorization", DeviceID: "device", ChannelGen: 1}
+			g, _, err := registry.Reserve(req, func() string { return "grant" })
+			if err != nil {
+				t.Fatal(err)
+			}
+			registry.Ack(g.ID, accepted, "")
+			tt.end(registry, g)
+			err = h.waitForRelayGrant(t.Context(), g, time.Now().Add(time.Minute))
+			if tt.want {
+				if err != nil {
+					t.Fatalf("admittable accepted grant: %v", err)
+				}
+				return
+			}
+			checkRelayGrantWaitResult(t, err, connect.CodeUnavailable, ended)
+		})
+	}
+}

@@ -291,9 +291,11 @@ func (r *relay) finishStream(st *rstream, out *ops.Outcome, terminal proto.Messa
 	if st.ended {
 		// The control plane can close the stream after receiving the final
 		// file response, while the dispatcher is still returning its outcome.
+		// A terminal error outcome completes the grant like a finished one;
+		// a retryable error leaves the grant available.
 		fileGrant := g.kind == ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_READ_FILE ||
 			g.kind == ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_WRITE_FILE
-		completed := fileGrant && out != nil && out.Finished && r.grants[g.id] == g && !g.done
+		completed := fileGrant && out != nil && (out.Finished || out.Terminal) && r.grants[g.id] == g && !g.done
 		if completed {
 			g.done = true
 		}
@@ -389,10 +391,17 @@ func (r *relay) revoke(grantID string) {
 	r.mu.Lock()
 	g := r.grants[grantID]
 	delete(r.grants, grantID)
+	if grantID != "" {
+		// Remember the revocation also when the grant is installed: a
+		// redelivered grant message must not install it again.
+		r.revoked.add(grantID, time.Now())
+	}
 	r.mu.Unlock()
 	if g != nil {
 		r.endGrantStreams(g, ownsandv1.SessionEndReason_SESSION_END_REASON_REVOKED)
 		r.d.logger.Info("relay grant revoked", "grant_id", grantID)
+	} else if grantID != "" {
+		r.d.logger.Info("revocation of a relay grant that is not installed; remembered until its grant message or expiry", "grant_id", grantID)
 	}
 }
 

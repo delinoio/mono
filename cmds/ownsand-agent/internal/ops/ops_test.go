@@ -239,7 +239,23 @@ func started(frames []*ownsandv1.DataFrame) bool {
 	return false
 }
 
-func last(frames []*ownsandv1.DataFrame) *ownsandv1.DataFrame { return frames[len(frames)-1] }
+// first returns the first frame, or nil for an empty slice. The generated
+// getters accept a nil frame, so a check on a missing frame fails its assertion
+// and does not panic.
+func first(frames []*ownsandv1.DataFrame) *ownsandv1.DataFrame {
+	if len(frames) == 0 {
+		return nil
+	}
+	return frames[0]
+}
+
+// last returns the last frame, or nil for an empty slice. See first.
+func last(frames []*ownsandv1.DataFrame) *ownsandv1.DataFrame {
+	if len(frames) == 0 {
+		return nil
+	}
+	return frames[len(frames)-1]
+}
 
 // exitEvent returns the exit event of an exec. It reports an error when no
 // frame carries one: the generated getter returns the zero exit code for an
@@ -254,18 +270,29 @@ func exitEvent(frames []*ownsandv1.DataFrame) (*ownsandv1.ExecExited, error) {
 	return nil, fmt.Errorf("no exited event in %d frames", len(frames))
 }
 
-// requireCleanExit fails the test unless the frames carry an exit event with
-// exit code 0.
-func requireCleanExit(t *testing.T, frames []*ownsandv1.DataFrame) {
-	t.Helper()
+// cleanExitError reports why the frames do not carry a clean exit. A clean exit
+// is an exit event with the exit code status variant, exit code 0 and no
+// timeout. It returns nil for a clean exit.
+func cleanExitError(frames []*ownsandv1.DataFrame) error {
 	exited, err := exitEvent(frames)
 	if err != nil {
-		t.Fatalf("%v (stdout %q)", err, stdout(frames))
+		return fmt.Errorf("%w (stdout %q)", err, stdout(frames))
 	}
 	// A command that a signal ended also reads as exit code 0, so check the
-	// status variant too.
-	if _, ok := exited.GetStatus().(*ownsandv1.ExecExited_ExitCode); !ok || exited.GetExitCode() != 0 {
-		t.Fatalf("exited %v, want exit code 0 (stdout %q)", exited, stdout(frames))
+	// status variant too. A command that a timeout ended can also report exit
+	// code 0, so check the timeout flag as well.
+	if _, ok := exited.GetStatus().(*ownsandv1.ExecExited_ExitCode); !ok || exited.GetExitCode() != 0 || exited.GetTimedOut() {
+		return fmt.Errorf("exited %v, want exit code 0 without a timeout (stdout %q)", exited, stdout(frames))
+	}
+	return nil
+}
+
+// requireCleanExit fails the test unless the frames carry an exit event with
+// exit code 0 that a timeout did not cause.
+func requireCleanExit(t *testing.T, frames []*ownsandv1.DataFrame) {
+	t.Helper()
+	if err := cleanExitError(frames); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -309,6 +336,73 @@ func TestExitEvent(t *testing.T) {
 	}
 }
 
+func exitedStatusFrame(exited *ownsandv1.ExecExited) *ownsandv1.DataFrame {
+	return &ownsandv1.DataFrame{Payload: &ownsandv1.DataFrame_ExecEvent{ExecEvent: &ownsandv1.ExecEvent{
+		Event: &ownsandv1.ExecEvent_Exited{Exited: exited},
+	}}}
+}
+
+func TestCleanExitError(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name    string
+		frames  []*ownsandv1.DataFrame
+		wantErr bool
+		// wantText is a part of the error text that the failure must print.
+		wantText string
+	}{
+		{name: "zero exit code", frames: []*ownsandv1.DataFrame{stdoutFrame("run\n"), exitedFrame(0)}},
+		{
+			name: "explicit untimed-out zero exit code",
+			frames: []*ownsandv1.DataFrame{exitedStatusFrame(&ownsandv1.ExecExited{
+				Status: &ownsandv1.ExecExited_ExitCode{ExitCode: 0}, TimedOut: false,
+			})},
+		},
+		{
+			name: "timed-out zero exit code",
+			frames: []*ownsandv1.DataFrame{exitedStatusFrame(&ownsandv1.ExecExited{
+				Status: &ownsandv1.ExecExited_ExitCode{ExitCode: 0}, TimedOut: true,
+			})},
+			wantErr:  true,
+			wantText: "timed_out",
+		},
+		{name: "non-zero exit code", frames: []*ownsandv1.DataFrame{exitedFrame(3)}, wantErr: true},
+		{name: "missing status", frames: []*ownsandv1.DataFrame{exitedStatusFrame(&ownsandv1.ExecExited{})}, wantErr: true},
+		{name: "no exited event", frames: []*ownsandv1.DataFrame{stdoutFrame("run\n")}, wantErr: true},
+		{name: "no frames", wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := cleanExitError(tc.frames)
+			if tc.wantErr != (err != nil) {
+				t.Fatalf("clean exit error %v, want error %v", err, tc.wantErr)
+			}
+			if tc.wantText != "" && !strings.Contains(err.Error(), tc.wantText) {
+				t.Fatalf("error %q does not print the terminal event %q", err, tc.wantText)
+			}
+		})
+	}
+}
+
+func TestFrameHelpersAcceptEmptyFrames(t *testing.T) {
+	t.Parallel()
+	for _, frames := range [][]*ownsandv1.DataFrame{nil, {}} {
+		if first(frames) != nil || last(frames) != nil {
+			t.Fatalf("first %v last %v, want nil frames", first(frames), last(frames))
+		}
+		// An unfinished outcome without frames fails the started check and does
+		// not panic.
+		if first(frames).GetExecEvent().GetStarted() != nil || last(frames).GetExecEvent().GetExited() != nil {
+			t.Fatal("an empty frame slice carries an exec event")
+		}
+	}
+	frames := []*ownsandv1.DataFrame{stdoutFrame("a"), exitedFrame(0)}
+	if first(frames) != frames[0] || last(frames) != frames[1] {
+		t.Fatalf("first %v last %v for %v", first(frames), last(frames), frames)
+	}
+}
+
 func TestExecAtMostOnce(t *testing.T) {
 	e := newEnv(t)
 	req := e.execReq("/bin/sh", "-c", "echo run >> count; cat count")
@@ -319,11 +413,11 @@ func TestExecAtMostOnce(t *testing.T) {
 	}
 	req.ExecId = id.String()
 	out, frames, accepted := e.handle(req, nil)
-	if !out.Finished || !accepted || frames[0].GetExecEvent().GetStarted() == nil {
-		t.Fatalf("outcome %+v accepted %v first %v", out, accepted, frames[0])
+	if !out.Finished || !accepted || len(frames) == 0 || first(frames).GetExecEvent().GetStarted() == nil {
+		t.Fatalf("outcome %+v accepted %v frames %v", out, accepted, frames)
 	}
 	if stdout(frames) != "run\n" {
-		t.Fatalf("stdout %q last %v", stdout(frames), last(frames))
+		t.Fatalf("outcome %+v stdout %q last %v", out, stdout(frames), last(frames))
 	}
 	requireCleanExit(t, frames)
 	// The identical request attaches and does not run the command again.
@@ -1250,7 +1344,7 @@ func TestAttachPausedBeforeGuestStart(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("original exec did not finish")
 	}
-	start := original.frames[0].GetExecEvent().GetStarted()
+	start := first(original.frames).GetExecEvent().GetStarted()
 	if start.GetExecId() != req.GetExecId() || start.GetStartTime() == nil || !start.GetStartTime().IsValid() {
 		t.Fatalf("expected a valid guest start timestamp: %v", start)
 	}
@@ -1603,7 +1697,7 @@ func TestReadAndWrite(t *testing.T) {
 	wdigest := relaybinding.WriteFileDigest(w)
 	wgrant := &ops.GrantCheck{Kind: ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_WRITE_FILE, OperationID: w.GetWriteId(), Digest: wdigest}
 	out, frames, accepted := e.handle(w, wgrant)
-	if out.Error != nil || accepted || frames[0].GetFileWriteResult().GetLength() != 6 {
+	if out.Error != nil || accepted || first(frames).GetFileWriteResult().GetLength() != 6 {
 		t.Fatalf("first chunk: %+v %v", out, frames)
 	}
 	// A continuation without bound fields is checked against the recorded
@@ -1614,7 +1708,7 @@ func TestReadAndWrite(t *testing.T) {
 		t.Fatalf("continuation with another digest: %+v", out)
 	}
 	out, frames, _ = e.handle(cont, wgrant)
-	if !out.Finished || !frames[0].GetFileWriteResult().GetFinished() {
+	if !out.Finished || !first(frames).GetFileWriteResult().GetFinished() {
 		t.Fatalf("finish: %+v %v", out, frames)
 	}
 	if b, _ := os.ReadFile(target); string(b) != "hello world" {
@@ -2170,7 +2264,7 @@ func TestExecStartsOnceWhenTheFirstDialFails(t *testing.T) {
 	if !out.Finished || !accepted {
 		t.Fatalf("outcome %+v accepted %v", out, accepted)
 	}
-	if got := frames[len(frames)-1].GetExecEvent().GetFailed(); got != nil {
+	if got := last(frames).GetExecEvent().GetFailed(); got != nil {
 		t.Fatalf("exec failed: %v", got)
 	}
 	requireCleanExit(t, frames)

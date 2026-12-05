@@ -79,8 +79,15 @@ type Options struct {
 	// Now is the clock of windows, seals and retries; nil selects time.Now.
 	Now func() time.Time
 	// Held reports whether this instance holds the instance lease. Only the
-	// lease holder samples, seals and reports; nil means always.
+	// lease holder samples, seals and reports; nil means always. Ownership
+	// takes precedence when both are set.
 	Held func() bool
+	// Ownership samples the lease epoch and the held state together. A
+	// report pass captures the epoch when it starts and ends before its next
+	// batch when the epoch changed, even if this instance holds the lease
+	// again. Each lease acquisition starts a new epoch. When it is nil, the
+	// epoch is constant and Held alone decides.
+	Ownership func() (epoch uint64, held bool)
 	// Client reports usage to delino-accounts. When it is nil, usage is
 	// still metered and sealed into the outbox, and the reporter stays idle
 	// until a later process has a client.
@@ -99,15 +106,18 @@ type Options struct {
 // in Postgres, and the report idempotency key makes a repeated report
 // harmless.
 type Metering struct {
-	db       *db.DB
-	logger   *slog.Logger
-	now      func() time.Time
-	held     func() bool
-	client   accountsv1connect.UsageServiceClient
-	statuses StatusSink
-	timing   Timing
-	metrics  *metrics
-	rec      *Recorder
+	db     *db.DB
+	logger *slog.Logger
+	now    func() time.Time
+	// ownership samples the lease epoch and held state together. held is its
+	// held half.
+	ownership func() (epoch uint64, held bool)
+	held      func() bool
+	client    accountsv1connect.UsageServiceClient
+	statuses  StatusSink
+	timing    Timing
+	metrics   *metrics
+	rec       *Recorder
 	// newTimer creates the idle timer of the reporter. It is always the real
 	// timer outside tests, which replace it to control when the timer fires.
 	newTimer func(time.Duration) workerTimer
@@ -125,9 +135,14 @@ func New(opts Options) *Metering {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
-	if opts.Held == nil {
-		opts.Held = func() bool { return true }
+	if opts.Ownership == nil {
+		held := opts.Held
+		if held == nil {
+			held = func() bool { return true }
+		}
+		opts.Ownership = func() (uint64, bool) { return 0, held() }
 	}
+	ownership := opts.Ownership
 	if opts.Statuses == nil {
 		opts.Statuses = NoStatusSink{}
 	}
@@ -136,7 +151,8 @@ func New(opts Options) *Metering {
 		timing = *opts.Timing
 	}
 	return &Metering{
-		db: opts.DB, logger: opts.Logger, now: opts.Now, held: opts.Held, client: opts.Client, statuses: opts.Statuses,
+		db: opts.DB, logger: opts.Logger, now: opts.Now, ownership: ownership,
+		held: func() bool { _, held := ownership(); return held }, client: opts.Client, statuses: opts.Statuses,
 		timing: timing, metrics: newMetrics(opts.Metrics), rec: NewRecorder(opts.Logger), kick: make(chan struct{}, 1),
 		newTimer: newWorkerTimer,
 	}
@@ -253,8 +269,16 @@ func (m *Metering) runReport(ctx context.Context) {
 			wait = m.timing.Report
 			_ = m.Report(ctx)
 			if due, ok, err := m.nextDue(ctx); err == nil && ok {
+				// A deadline in the future wakes the reporter at that
+				// deadline: the persisted deadline already includes the
+				// back-off. A due-now or overdue row that the pass could not
+				// advance keeps the BackoffMin pacing, so the loop never spins.
 				if d := due.Sub(m.now()); d < wait {
-					wait = max(d, m.timing.BackoffMin)
+					if d > 0 {
+						wait = d
+					} else {
+						wait = min(wait, m.timing.BackoffMin)
+					}
 				}
 			}
 		}
@@ -537,13 +561,14 @@ func (m *Metering) Seal(ctx context.Context) (int, error) {
 
 // Report sends the due unreported outbox rows of the OwnSand meters to
 // delino-accounts in batches of at most MaxReportBatch until none is due, a
-// batch fails or this instance no longer holds the lease. A failed batch is
-// retried with exponential back-off. The lease is checked immediately before
-// each batch RPC: a former holder ends the pass without an error and sends no
-// later batch, and it leaves the unsent rows due with their attempts and
-// next attempt time unchanged for the new holder. A batch RPC that has
-// already started finishes, and its acknowledgement or retry handling
-// applies.
+// batch fails or this pass no longer holds the lease. A failed batch is
+// retried with exponential back-off. The pass captures the lease epoch when it
+// starts and checks it immediately before each batch RPC: a pass whose epoch
+// ended, because the instance lost the lease or lost and acquired it again,
+// ends without an error and sends no later batch, and it leaves the unsent
+// rows due with their attempts and next attempt time unchanged for the next
+// pass. A batch RPC that has already started finishes, and its
+// acknowledgement or retry handling applies.
 func (m *Metering) Report(ctx context.Context) error {
 	if m.client == nil {
 		return ErrReportingDisabled
@@ -551,6 +576,9 @@ func (m *Metering) Report(ctx context.Context) error {
 	m.reportMu.Lock()
 	defer m.reportMu.Unlock()
 	m.logUnsupportedOutbox(ctx)
+	// A pass belongs to the lease period in which it started. A later period
+	// of the same instance has its own pass, which the acquisition wakes.
+	epoch, _ := m.ownership()
 	for {
 		rows, err := dueRows(ctx, m.db.Pool, m.now(), MaxReportBatch)
 		if err != nil {
@@ -562,11 +590,11 @@ func (m *Metering) Report(ctx context.Context) error {
 		if len(rows) == 0 {
 			return nil
 		}
-		if !m.held() {
+		if !m.leaseContinues(epoch) {
 			m.logger.Info("billing_usage_report_lease_lost", slog.Int("skipped_due_rows", len(rows)))
 			return nil
 		}
-		if err := m.reportBatch(ctx, rows); err != nil {
+		if err := m.reportBatch(ctx, rows, epoch); err != nil {
 			return err
 		}
 		if len(rows) < MaxReportBatch {
@@ -575,11 +603,18 @@ func (m *Metering) Report(ctx context.Context) error {
 	}
 }
 
+// leaseContinues reports whether this instance holds the lease in the epoch
+// that a report pass started in.
+func (m *Metering) leaseContinues(epoch uint64) bool {
+	current, held := m.ownership()
+	return held && current == epoch
+}
+
 // reportBatch sends rows. A report that accounts-api rejects because the
 // balance would fall below its minimum is deferred alone (see rejectedIndex);
 // the rows after it are sent again in a new request without it, so one
 // account at its lower bound does not hold back the other accounts.
-func (m *Metering) reportBatch(ctx context.Context, rows []outboxRow) error {
+func (m *Metering) reportBatch(ctx context.Context, rows []outboxRow, epoch uint64) error {
 	for len(rows) > 0 {
 		rejected, err := m.sendBatch(ctx, rows)
 		if err != nil {
@@ -589,7 +624,7 @@ func (m *Metering) reportBatch(ctx context.Context, rows []outboxRow) error {
 			return nil
 		}
 		rows = rows[rejected+1:]
-		if len(rows) > 0 && !m.held() {
+		if len(rows) > 0 && !m.leaseContinues(epoch) {
 			m.logger.Info("billing_usage_report_lease_lost", slog.Int("skipped_due_rows", len(rows)))
 			return nil
 		}

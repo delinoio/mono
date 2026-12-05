@@ -326,13 +326,17 @@ type Limits struct {
 	VCPUOvercommitPercent int32 `json:"vcpu_overcommit_percent"`
 }
 
-// LoadAgent reads agent.json.
+// LoadAgent reads agent.json. A top-level JSON null is an error, like in
+// LoadIdentity, so callers never treat a hollowed file as an empty state.
 func (s *Store) LoadAgent() (*AgentState, error) {
-	var st AgentState
+	var st *AgentState
 	if err := s.readJSON(s.Path(AgentFile), &st); err != nil {
 		return nil, err
 	}
-	return &st, nil
+	if st == nil {
+		return nil, fmt.Errorf("store: decode %s: expected an agent object, got null", AgentFile)
+	}
+	return st, nil
 }
 
 // UpdateAgent reads agent.json (empty when missing), applies fn and writes

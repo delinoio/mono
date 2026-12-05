@@ -384,15 +384,29 @@ func sameArtifacts(a, b []artifact) bool {
 	return true
 }
 
+// decodeSignature decodes the base64 content of a `.sig` file. Like
+// update.DecodeSignature, it accepts the padded and the unpadded standard
+// alphabet and requires exactly one Ed25519 signature. This package may not
+// import internal/update (see imports_test.go), so it keeps this equivalent.
+func decodeSignature(sigText []byte) ([]byte, error) {
+	s := strings.TrimSpace(string(sigText))
+	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding} {
+		if sig, err := enc.DecodeString(s); err == nil && len(sig) == ed25519.SignatureSize {
+			return sig, nil
+		}
+	}
+	return nil, errUnverified
+}
+
 // verifySignature checks a base64 detached Ed25519 signature over the exact
 // manifest bytes with any of keys, as update.Verify does.
 func verifySignature(manifestBytes, sigText []byte, keys []ed25519.PublicKey) error {
 	if len(keys) == 0 {
 		return errNoBuiltinKeys
 	}
-	sig, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(sigText)))
-	if err != nil || len(sig) != ed25519.SignatureSize {
-		return errUnverified
+	sig, err := decodeSignature(sigText)
+	if err != nil {
+		return err
 	}
 	for _, k := range keys {
 		if ed25519.Verify(k, manifestBytes, sig) {

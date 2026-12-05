@@ -131,7 +131,7 @@ SandCrew : ACP sessions, transcripts, chat UI
 
 - Account management links to `https://accounts.delino.io`. SandCrew builds no profile or account settings pages.
 - SandCrew does not charge users in the MVP and reports no usage to `delino-accounts`. OwnSand already charges the organization for sandbox usage, and vendors charge model usage to the user's credential. A later change that adds charges uses `delino-accounts`, USD and `_usd_micros` amounts according to the [billing contract](repository-billing-contract.md).
-- Logs use `log/slog` in Go with OpenTelemetry to Grafana Cloud. No log record, metric label, audit event or analytics event contains tokens, credentials, secrets, prompts, agent output, tool output or file contents.
+- Logs use `log/slog` in Go with OpenTelemetry to self-hosted Grafana. No log record, metric label, audit event or analytics event contains tokens, credentials, secrets, prompts, agent output, tool output or file contents.
 - Console UX follows the Toss Design Guidelines, uses `delino-ui` components with light and dark themes, closes dialogs with `Esc` and focuses the single critical input of a form. Browser end-to-end tests follow the [e2e contract](repository-e2e-contract.md).
 - Product analytics use PostHog Cloud, server-side only ([control plane contract](servers-sandcrew-api-foundation.md#product-analytics)).
 - SandCrew has no public user documentation in `apps/delino-docs` in the MVP.

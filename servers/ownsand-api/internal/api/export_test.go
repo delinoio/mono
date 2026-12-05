@@ -7,6 +7,7 @@ import (
 
 	"github.com/delinoio/mono/servers/ownsand-api/internal/events"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/hub"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/lease"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
@@ -69,6 +70,17 @@ func (s *Service) SetAfterInitialReportCommitForTest(fn func(*hub.Conn)) {
 	s.afterInitialReportCommit.Store(&fn)
 }
 
+// SetBeforeCommandMarkClosedForTest sets a hook that the channel teardown
+// calls after it closed the channel and before it marks the commands of the
+// channel for expiry. Passing nil clears the hook.
+func (s *Service) SetBeforeCommandMarkClosedForTest(fn func(*hub.Conn)) {
+	if fn == nil {
+		s.beforeCommandMarkClosed.Store(nil)
+		return
+	}
+	s.beforeCommandMarkClosed.Store(&fn)
+}
+
 // SendConfigurationForTest runs the configuration send that the channel
 // handler runs when the channel opens.
 func (s *Service) SendConfigurationForTest(ctx context.Context, conn *hub.Conn) error {
@@ -110,6 +122,21 @@ func (c *Control) PollEventsForTest(ctx context.Context) {
 // HasPendingKickForTest reports whether a kick is waiting for the worker.
 func (e *BillingEnforcer) HasPendingKickForTest() bool {
 	return len(e.kick) > 0
+}
+
+// PassUnderLeaseForTest runs one pass the way the scheduled worker does: it
+// captures the current lease period, so the billing writes of the pass run in
+// a transaction that rechecks the lease. It returns nil without a pass when
+// the instance does not hold the lease.
+func (e *BillingEnforcer) PassUnderLeaseForTest(ctx context.Context) error {
+	var period *lease.Period
+	e.s.Lease.WhileHeld(func(held *lease.Period) { period = held })
+	if period == nil {
+		return errBillingLeaseEnded
+	}
+	ctx, cancel := period.ContextUntilLoss(ctx)
+	defer cancel()
+	return e.pass(ctx, period, nil)
 }
 
 // PassWithTargetsForTest reports the selected sandbox IDs for this pass

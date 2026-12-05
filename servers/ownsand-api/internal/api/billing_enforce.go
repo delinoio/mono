@@ -226,8 +226,11 @@ func (e *BillingEnforcer) targets(ctx context.Context, sql string, args ...any) 
 // The mark and the command run under the sandbox ordering lock, so a caller's
 // pause of the same sandbox is ordered before the mark or after the command:
 // a caller pause that completed first leaves no stale mark on its sandbox
-// (the mark applies only to a RUNNING sandbox). An unresolved caller pause
-// keeps billing from setting the mark or sending another pause.
+// (the mark applies only to a RUNNING sandbox) and billing sends no pause
+// command for it: under the lock, the pause command goes out only for a
+// RUNNING sandbox that the same step marked or that an earlier attempt of
+// billing already marked (a retry). An unresolved caller pause keeps billing
+// from setting the mark or sending another pause.
 func (e *BillingEnforcer) pause(ctx context.Context, period *lease.Period, t billingTarget) {
 	if e.s.checkBillingPeriod(ctx, period) != nil {
 		return
@@ -251,8 +254,15 @@ func (e *BillingEnforcer) pause(ctx context.Context, period *lease.Period, t bil
 func (e *BillingEnforcer) pauseOrdered(ctx context.Context, period *lease.Period, t billingTarget) {
 	s := e.s
 	cutoff := s.now().Add(-billing.SuspendAfter)
-	var eligible, marked bool
+	var eligible, marked, retry bool
 	err := s.withBillingWrite(ctx, s.DB.Pool, period, t.sandboxID, func(q db.Querier, expiry *time.Time) error {
+		// The statement runs under the ordering lock, so it reads the current
+		// state and ownership of the sandbox, not the state of the target
+		// selection. The sandbox needs a pause only when it is RUNNING and
+		// either this statement marks it or an earlier attempt of billing
+		// already marked it (a retry). A RUNNING sandbox that is marked
+		// before the statement is read from the snapshot of the statement,
+		// which does not see its own UPDATE, so the two are disjoint.
 		return q.QueryRow(ctx, `WITH eligible AS (
 				SELECT 1 FROM organization_billing b WHERE b.organization_id = $1 AND `+pausingPhaseSQL("$4")+`
 				AND ($5::timestamptz IS NULL OR clock_timestamp() < $5)
@@ -261,8 +271,9 @@ func (e *BillingEnforcer) pauseOrdered(ctx context.Context, period *lease.Period
 				WHERE sandbox_id = $2 AND agent_state = $3 AND NOT paused_by_billing AND EXISTS (SELECT 1 FROM eligible)
 				RETURNING 1
 			)
-			SELECT EXISTS (SELECT 1 FROM eligible), EXISTS (SELECT 1 FROM upd)`,
-			t.orgID, t.sandboxID, int16(ownsandv1.SandboxState_SANDBOX_STATE_RUNNING), cutoff, expiry).Scan(&eligible, &marked)
+			SELECT EXISTS (SELECT 1 FROM eligible), EXISTS (SELECT 1 FROM upd),
+				EXISTS (SELECT 1 FROM sandboxes WHERE sandbox_id = $2 AND agent_state = $3 AND paused_by_billing)`,
+			t.orgID, t.sandboxID, int16(ownsandv1.SandboxState_SANDBOX_STATE_RUNNING), cutoff, expiry).Scan(&eligible, &marked, &retry)
 	})
 	if err != nil {
 		if !errors.Is(err, errBillingStale) && s.checkBillingPeriod(ctx, period) == nil {
@@ -271,6 +282,14 @@ func (e *BillingEnforcer) pauseOrdered(ctx context.Context, period *lease.Period
 		return
 	}
 	if !eligible {
+		s.Logger.DebugContext(ctx, "billing_sandbox_pause_stale", slog.String("organization_id", t.orgID), slog.String("sandbox_id", t.sandboxID), slog.String("device_id", t.deviceID))
+		return
+	}
+	if !marked && !retry {
+		// A caller's pause completed after the target selection (the sandbox
+		// is no longer RUNNING and billing holds no mark of it), or the
+		// sandbox ended. Another pause command would be an extra command for
+		// a sandbox that billing does not own.
 		s.Logger.DebugContext(ctx, "billing_sandbox_pause_stale", slog.String("organization_id", t.orgID), slog.String("sandbox_id", t.sandboxID), slog.String("device_id", t.deviceID))
 		return
 	}
@@ -384,6 +403,10 @@ func (e *BillingEnforcer) resume(ctx context.Context, period *lease.Period, t bi
 			return err
 		}
 		callerPause, billingResume, err := pendingSandboxCommands(ctx, conn, t.orgID, t.sandboxID)
+		if err != nil {
+			return err
+		}
+		billingResume, err = s.retireUndispatchedResume(ctx, conn, period, t, billingResume)
 		if err != nil {
 			return err
 		}

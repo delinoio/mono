@@ -236,8 +236,8 @@ func WithRelayResponseController(next http.Handler) http.Handler {
 // opens the relay stream, so that the request deadline starts at the stream
 // allocation and covers the upload of the body: it arms a read deadline on
 // the request body at that deadline, and an upload that exceeds it ends with
-// deadline_exceeded. Server-streaming calls also get an absolute response
-// write deadline from that same allocation time. If the body cannot be read
+// deadline_exceeded. Every call also gets an absolute response write deadline
+// from that same allocation time (see responseWriteDeadline). If the body cannot be read
 // or decoded, the gate closes the stream when the RPC ends. Otherwise the
 // handler takes the call with begin.
 //
@@ -256,17 +256,19 @@ func (p *DataPlane) RelayGate(authn *Authenticator, mode config.ClientAddressMod
 		if err == nil {
 			c, err = p.open(ctx, spec.Procedure, header)
 		}
-		if err == nil && spec.StreamType == connect.StreamTypeServer {
-			// Keep the deadline armed so it also covers the final status
-			// Connect writes and flushes after the service method returns.
-			var deadlineErr error = http.ErrNotSupported
-			if rc != nil {
-				deadlineErr = rc.SetWriteDeadline(c.stream.Started.Add(p.Timing.ResponseWriteDeadline))
-			}
-			if deadlineErr != nil {
-				err = connect.NewError(connect.CodeInternal, fmt.Errorf("set relay response write deadline: %w", deadlineErr))
-				c.stream.Close(true)
-				p.logCall(ctx, c, err)
+		if err == nil {
+			if writeDeadline, ok := p.responseWriteDeadline(spec.StreamType, c.stream.Started); ok {
+				// Keep the deadline armed so it also covers the final status
+				// Connect writes and flushes after the service method returns.
+				var deadlineErr error = http.ErrNotSupported
+				if rc != nil {
+					deadlineErr = rc.SetWriteDeadline(writeDeadline)
+				}
+				if deadlineErr != nil {
+					err = connect.NewError(connect.CodeInternal, fmt.Errorf("set relay response write deadline: %w", deadlineErr))
+					c.stream.Close(true)
+					p.logCall(ctx, c, err)
+				}
 			}
 		}
 		if err != nil {
@@ -289,6 +291,24 @@ func (p *DataPlane) RelayGate(authn *Authenticator, mode config.ClientAddressMod
 		// request ends before the handler ran.
 		context.AfterFunc(ctx, func() { p.releaseGate(ctx, g, spec.Procedure, info, logs, start) })
 		return context.WithValue(ctx, relayGateKey{}, g), nil
+	}
+}
+
+// responseWriteDeadline returns the absolute response write deadline of a
+// relay call from its stream allocation time, and false for a stream type
+// without one. A server stream is bound by ResponseWriteDeadline. A unary
+// call is bound by its call deadline (RequestDeadline) plus
+// UnaryResponseWriteAllowance: the handler stops at the call deadline, and
+// the allowance leaves room for Connect to write the reply, or the
+// deadline_exceeded status, after the handler returns.
+func (p *DataPlane) responseWriteDeadline(streamType connect.StreamType, started time.Time) (time.Time, bool) {
+	switch streamType {
+	case connect.StreamTypeServer:
+		return started.Add(p.Timing.ResponseWriteDeadline), true
+	case connect.StreamTypeUnary:
+		return started.Add(p.Timing.RequestDeadline + p.Timing.unaryResponseWriteAllowance()), true
+	default:
+		return time.Time{}, false
 	}
 }
 
@@ -599,13 +619,42 @@ func (p *DataPlane) serveStream(ctx context.Context, c *relayCall, deadline time
 	// request counts as forwarded only when the connection writer sent it, so
 	// the acceptance timeout below never runs while the frame still waits
 	// behind a blocked writer; that wait stays under the request deadline.
+	//
+	// Stream.Next waits on one wake channel. The wake channel carries the
+	// periodic tick and the completion of the upload, so a forwarding
+	// deadline (or any other upload result) ends the RPC when it occurs and
+	// not at the next tick, which can be several seconds later on an idle
+	// stream. The channel holds one pending wake; a coalesced wake is
+	// harmless because the loop polls uploadDone after every wake.
+	wake := make(chan time.Time, 1)
+	notify := func(at time.Time) {
+		select {
+		case wake <- at:
+		default:
+		}
+	}
 	uploadDone := make(chan error, 1)
 	go func(done chan<- error) {
 		done <- p.sendRequest(ctx, c, request, deadline, nil, p.Timing.Acceptance)
+		notify(time.Now())
 	}(uploadDone)
 	tick := min(p.Timing.Keepalive, p.Timing.Acceptance) / 4
 	ticker := time.NewTicker(tick)
-	defer ticker.Stop()
+	stopTicks := make(chan struct{})
+	defer func() {
+		ticker.Stop()
+		close(stopTicks)
+	}()
+	go func() {
+		for {
+			select {
+			case at := <-ticker.C:
+				notify(at)
+			case <-stopTicks:
+				return
+			}
+		}
+	}()
 	lastEmit := time.Now()
 	accepted := false
 	rotateAt := c.stream.Started.Add(p.Timing.Rotation)
@@ -622,7 +671,7 @@ func (p *DataPlane) serveStream(ctx context.Context, c *relayCall, deadline time
 			default:
 			}
 		}
-		f, nerr := c.stream.Next(ctx, ticker.C)
+		f, nerr := c.stream.Next(ctx, wake)
 		queueLimit := errors.Is(nerr, relay.ErrQueueLimit)
 		if queueLimit {
 			// The relay sends the stream close itself.

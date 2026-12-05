@@ -228,6 +228,12 @@ type Updater struct {
 	startupScanPending bool
 	// installing is the artifact that the admitted installation owns.
 	installing string
+	// pendingClearOwed is set when an installer error left the PendingUpdate
+	// record in agent.json because its clear failed. The next start would
+	// restore a FAILED state for that target even after a later pin or
+	// withdrawal settled it, so reconcilePendingClearLocked clears the record
+	// before such a command is accepted.
+	pendingClearOwed bool
 	// issued is the last order handed out by NextOrder; applied is the order
 	// of the newest update or withdrawal command that took effect. Commands
 	// run in their own goroutines, so the order is what lets a late older
@@ -616,6 +622,9 @@ func (u *Updater) prepareAdmittedUpdate(ctx context.Context, cmd *ownsandv1.Upda
 		return err
 	}
 	if comparisonErr == nil && comparison == 0 {
+		if err := u.settleReconcilePending(order); err != nil {
+			return err
+		}
 		return u.setStateFor(order, ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_UP_TO_DATE, "")
 	}
 	if u.opts.ManifestURL == "" {
@@ -728,6 +737,12 @@ func (u *Updater) WithdrawOrdered(order uint64) error {
 		u.mu.Unlock()
 		u.opts.Logger.Info("agent update withdrawal superseded", "order", order)
 		return nil
+	}
+	// Settle only after the stale pending record is gone: a failed clear
+	// returns the error and leaves the state and the queued artifact as they were.
+	if err := u.reconcilePendingClearLocked(); err != nil {
+		u.mu.Unlock()
+		return err
 	}
 	u.applied = order
 	previous, target := u.state, u.target
@@ -971,12 +986,56 @@ func (u *Updater) tryInstall(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	if err := u.opts.Installer.Install(artifact); err != nil {
-		u.opts.Store.UpdateAgent(func(a *store.AgentState) error { a.PendingUpdate = nil; return nil })
+		clearErr := u.clearPendingUpdateRecord()
+		if clearErr != nil {
+			u.opts.Logger.Error("agent update pending record clear failed after an installer error; it is retried before a later command settles the target",
+				"target_version", target, "error", clearErr)
+		}
+		// installDone is still set here, so no command can run between this
+		// write and finishInstall.
+		u.mu.Lock()
+		u.pendingClearOwed = clearErr != nil
+		u.mu.Unlock()
 		u.finishInstall(target, artifact, false)
 		return false, fmt.Errorf("update: install: %w", err)
 	}
 	u.finishInstall(target, artifact, true)
 	return true, nil
+}
+
+// clearPendingUpdateRecord removes the PendingUpdate record from agent.json.
+func (u *Updater) clearPendingUpdateRecord() error {
+	_, err := u.opts.Store.UpdateAgent(func(a *store.AgentState) error { a.PendingUpdate = nil; return nil })
+	return err
+}
+
+// reconcilePendingClearLocked retries a PendingUpdate clear that failed after
+// an installer error. A command that settles the target calls it before it
+// changes the state, and fails with the returned error while the record
+// remains, so the settle never reports success that a restart would undo. The
+// caller holds u.mu.
+func (u *Updater) reconcilePendingClearLocked() error {
+	if !u.pendingClearOwed {
+		return nil
+	}
+	if err := u.clearPendingUpdateRecord(); err != nil {
+		u.opts.Logger.Error("agent update pending record clear retry failed", "error", err)
+		return fmt.Errorf("update: clear pending update record: %w", err)
+	}
+	u.pendingClearOwed = false
+	u.opts.Logger.Info("agent update pending record cleared")
+	return nil
+}
+
+// settleReconcilePending reconciles the owed PendingUpdate clear for the
+// command with the given order, before that command settles the target.
+func (u *Updater) settleReconcilePending(order uint64) error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if err := u.commandInvalidationLocked(order); err != nil {
+		return err
+	}
+	return u.reconcilePendingClearLocked()
 }
 
 // finishInstall signals completion after the installer, its state writes and

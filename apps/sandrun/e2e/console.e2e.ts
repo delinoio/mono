@@ -8,6 +8,7 @@ import {
 } from "@e2e-dev/web";
 import { expect, type TestFixtures } from "e2e";
 import {
+  API_KEY_COLLISION_FIXTURE,
   API_KEY_FIXTURE_TIME,
   API_KEY_REVOKE_FIXTURE,
   DISTINCT_KEY_ID,
@@ -24,6 +25,7 @@ import {
 } from "./dev-session-deletion-fixture.ts";
 import {
   DEV_SESSION_REFRESH_CASES,
+  DEV_SESSION_READ_MODES,
   DEV_SESSION_REFRESH_FIXTURE,
   type DevSessionRefreshMode,
 } from "./dev-session-refresh-fixture.ts";
@@ -3164,6 +3166,144 @@ describe("Dev session refresh from work", () => {
   }
 });
 
+describe("Dev session actions while the refresh from work is pending or failing", () => {
+  for (const scenario of DEV_SESSION_REFRESH_CASES) {
+    for (const mode of DEV_SESSION_READ_MODES) {
+      test(`hides the ended session in every warmed filter after ${scenario.page} while the read is ${
+        mode === "hold-read" ? "pending" : "failing"
+      }`, async ({ app, browser, screen }) => {
+        await app.open("/");
+        await browser.evaluate(
+          ([key, mode]: [string, DevSessionRefreshMode]) => {
+            sessionStorage.setItem(key, mode);
+            return null;
+          },
+          [DEV_SESSION_REFRESH_FIXTURE, mode],
+        );
+        await screen.getByRole("button", "Sign in with Delino").tap();
+        await screen.getByRole("link", "Acme Robotics Owner").tap();
+        const devSessions = screen.getByRole("link", "Dev sessions");
+        const showEnded = screen.getByRole(
+          "checkbox",
+          "Show ended dev sessions",
+        );
+        const owner = screen.getByRole("combobox", "Owner");
+        const table = screen.getByRole("table", "Dev sessions");
+        const row = table
+          .getByRole("row")
+          .filter({ hasText: scenario.session });
+        // The other seeded dev session of the case list that the work
+        // mutation does not touch.
+        const other = DEV_SESSION_REFRESH_CASES.find(
+          (candidate) => candidate !== scenario,
+        )!;
+        const otherRow = table
+          .getByRole("row")
+          .filter({ hasText: other.session });
+        const pendingReads = () =>
+          browser.evaluate(
+            () => window.sandrunDevSessionRefresh!.pendingReads().length,
+          );
+        const selectOwner = async (name: "Everyone" | "Only mine") => {
+          await owner.tap();
+          await screen.getByRole("option", name, { exact: true }).tap();
+        };
+
+        // Warm Everyone and Only mine, each with and without ended sessions.
+        await devSessions.tap();
+        await expect(row.getByRole("cell", scenario.activeState)).toBeVisible();
+        await showEnded.tap();
+        await expect(table).toContainText("compiler check");
+        await selectOwner("Only mine");
+        await expect(row.getByRole("cell", scenario.activeState)).toBeVisible();
+        await showEnded.tap();
+        await expect(row.getByRole("cell", scenario.activeState)).toBeVisible();
+        await expect(row.getByRole("button", "Delete")).toBeVisible();
+
+        await screen.getByRole("link", scenario.page).tap();
+        const workRow = screen
+          .getByRole("table", scenario.page)
+          .getByRole("row")
+          .filter({ hasText: scenario.workRow });
+        await workRow.getByRole("button", scenario.action).tap();
+        const dialog = screen.getByRole("alertdialog", scenario.dialog);
+        await dialog.getByRole("button", scenario.confirm).tap();
+        await expect(dialog).toBeHidden();
+        await waitForDialogExit(browser);
+        await expect(workRow).toBeHidden();
+
+        // Everyone, without ended sessions: the read is pending or failing,
+        // and the cache has dropped the ended session but not the other one.
+        await devSessions.tap();
+        await expect(
+          otherRow.getByRole("cell", other.activeState),
+        ).toBeVisible();
+        await expect(row).toHaveCount(0);
+        await expect(table.getByRole("button", "Delete")).toHaveCount(1);
+        if (mode === "hold-read") {
+          await expect.poll(pendingReads).toBeGreaterThan(0);
+        } else {
+          await expect(
+            screen.getByRole("button", "Try again", { exact: true }),
+          ).toBeVisible();
+          await expect(row).toHaveCount(0);
+        }
+        await app.screenshot(`${scenario.screenshot}-${mode}-everyone-default`);
+
+        // Everyone, with ended sessions: terminal and without Delete, while
+        // the other cached rows stay.
+        await showEnded.tap();
+        await expect(row.getByRole("cell", scenario.endedState)).toBeVisible();
+        await expect(row.getByRole("cell", scenario.reason)).toBeVisible();
+        await expect(row.getByRole("cell", scenario.activeState)).toHaveCount(
+          0,
+        );
+        await expect(row.getByRole("button", "Delete")).toHaveCount(0);
+        await expect(table).toContainText("compiler check");
+        await expect(
+          otherRow.getByRole("cell", other.activeState),
+        ).toBeVisible();
+        await app.screenshot(`${scenario.screenshot}-${mode}-everyone-ended`);
+
+        // Only mine, with ended sessions.
+        await selectOwner("Only mine");
+        await expect(row.getByRole("cell", scenario.endedState)).toBeVisible();
+        await expect(row.getByRole("button", "Delete")).toHaveCount(0);
+        await app.screenshot(`${scenario.screenshot}-${mode}-mine-ended`);
+
+        // Only mine, without ended sessions.
+        await showEnded.tap();
+        await expect(row).toHaveCount(0);
+        await expect(
+          otherRow.getByRole("cell", other.activeState),
+        ).toBeVisible();
+        await app.screenshot(`${scenario.screenshot}-${mode}-mine-default`);
+
+        // The replacement reads succeed: the lists show the terminal result.
+        await browser.evaluate(() => {
+          window.sandrunDevSessionRefresh!.settleReads();
+          return null;
+        });
+        // Opening a list that failed to refresh reads it again.
+        await showEnded.tap();
+        await expect(row.getByRole("cell", scenario.endedState)).toBeVisible();
+        await expect(row.getByRole("cell", scenario.reason)).toBeVisible();
+        await expect(row.getByRole("button", "Delete")).toHaveCount(0);
+        await selectOwner("Everyone");
+        await expect(row.getByRole("cell", scenario.endedState)).toBeVisible();
+        await expect(row.getByRole("cell", scenario.reason)).toBeVisible();
+        await expect(row.getByRole("button", "Delete")).toHaveCount(0);
+        await showEnded.tap();
+        await expect(row).toHaveCount(0);
+        await expect(
+          otherRow.getByRole("cell", other.activeState),
+        ).toBeVisible();
+        await app.screenshot(`${scenario.screenshot}-${mode}-settled`);
+      });
+    }
+  }
+});
+
 describe("member names in Audit and Dev Sessions", () => {
   test("keeps fallback labels on a roster error and uses names from the recovered roster", async ({
     app,
@@ -4437,6 +4577,14 @@ describe("integrations", () => {
     const remove = screen.getByRole("button", "Remove link", { exact: true });
     await remove.tap();
     await expect(dialog).toBeVisible();
+    // The warning names every request state that removal ends, including
+    // requests without a runner, before the operator confirms.
+    await expect(dialog).toContainText(
+      "Removing the link ends every queued, starting and running request of this organization, including requests that have no runner.",
+    );
+    await expect(dialog).toContainText(
+      "SandRun also stops dispatch, deletes every runner of this organization and deletes the stored API key.",
+    );
     await browser.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
     await waitForDialogExit(browser);
@@ -6462,6 +6610,145 @@ describe("runner profiles", () => {
   });
 });
 
+function measureProfileIntegration(integrationName: string) {
+  const list = document.querySelector('ul[aria-label="Runner profiles"]');
+  const note = Array.from(
+    list?.querySelectorAll(".profile-integration") ?? [],
+  ).find((element) => element.textContent?.includes(integrationName));
+  const column = note?.closest(".list-main");
+  const row = note?.closest("li");
+  if (!list || !note || !column || !row) {
+    throw new Error("Missing runner profile integration " + integrationName);
+  }
+
+  const range = document.createRange();
+  range.selectNodeContents(note);
+  const fragments = Array.from(range.getClientRects()).filter(
+    (rect) => rect.width > 0 && rect.height > 0,
+  );
+  const fits = (bounds: DOMRect) =>
+    fragments.every(
+      (rect) =>
+        rect.left >= bounds.left &&
+        rect.right <= bounds.right &&
+        rect.top >= bounds.top &&
+        rect.bottom <= bounds.bottom,
+    );
+  const actions = Array.from(row.querySelectorAll("button"), (button) =>
+    button.getBoundingClientRect(),
+  );
+  const listBounds = list.getBoundingClientRect();
+  const root = document.documentElement;
+
+  return {
+    lines: new Set(fragments.map((rect) => rect.top)).size,
+    fitsTextColumn: fits(column.getBoundingClientRect()),
+    fitsList: fits(listBounds),
+    actionCount: actions.length,
+    actionsFit: actions.every(
+      (action) =>
+        action.width > 0 &&
+        action.right <= listBounds.right &&
+        action.left >= listBounds.left,
+    ),
+    clearsActions: fragments.every((rect) =>
+      actions.every(
+        (action) =>
+          rect.right <= action.left ||
+          rect.left >= action.right ||
+          rect.bottom <= action.top ||
+          rect.top >= action.bottom,
+      ),
+    ),
+    documentFits: root.scrollWidth === root.clientWidth,
+  };
+}
+
+describe("runner profile integration names", () => {
+  test("wrap a 64-character agent integration name inside the profile row", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const integrationName = "W".repeat(64);
+    await browser.setViewport({ width: 1024, height: 844 });
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await app.open(`/orgs/${GLOBEX}/integrations`);
+    await screen.getByRole("button", "Create agent integration").tap();
+    const integration = screen.getByRole(
+      "dialog",
+      "Create an agent integration",
+    );
+    await integration.getByLabel("Name", { exact: true }).fill(integrationName);
+    await integration
+      .getByLabel("Environment key", { exact: true })
+      .fill("fixture-key");
+    await integration.getByRole("button", "Create integration").tap();
+    await expect(integration).toBeHidden();
+    await waitForDialogExit(browser);
+
+    await screen.getByRole("link", "Runner profiles").tap();
+    await screen.getByRole("button", "Create runner profile").tap();
+    const profile = screen.getByRole("dialog", "Create a runner profile");
+    await profile.getByLabel("Name", { exact: true }).fill("agent-wide-name");
+    await profile.getByRole("combobox", "Workload kind").tap();
+    await screen.getByRole("option", "Agent session").tap();
+    await profile.getByRole("combobox", "Agent integration").tap();
+    await screen.getByRole("option", `${integrationName} (Claude Code)`).tap();
+    await profile.getByRole("combobox", "Guest OS").tap();
+    await screen.getByRole("option", "Linux").tap();
+    await profile.getByRole("button", "Create profile").tap();
+    await expect(profile).toBeHidden();
+    await waitForDialogExit(browser);
+
+    const row = screen
+      .getByRole("list", "Runner profiles")
+      .getByRole("listitem")
+      .filter({ hasText: "agent-wide-name ·" });
+    await expect(row).toContainText(`Integration: ${integrationName}`);
+
+    const wide = await browser.evaluate(
+      measureProfileIntegration,
+      integrationName,
+    );
+    expect(wide.fitsTextColumn, "1024px: integration fits column").toBe(true);
+    expect(wide.documentFits, "1024px: document fits").toBe(true);
+    await app.screenshot("runner-profile-integration-1024");
+
+    await browser.setViewport({ width: 320, height: 844 });
+    await expect(row.getByRole("button", "Edit")).toBeVisible();
+    await expect(row.getByRole("button", "Delete")).toBeVisible();
+    const narrow = await browser.evaluate(
+      measureProfileIntegration,
+      integrationName,
+    );
+    expect(narrow.lines, "320px: integration wraps").toBeGreaterThan(1);
+    expect(narrow.fitsTextColumn, "320px: integration fits column").toBe(true);
+    expect(narrow.fitsList, "320px: integration fits list").toBe(true);
+    expect(narrow.actionCount).toBe(2);
+    expect(narrow.actionsFit, "320px: actions fit").toBe(true);
+    expect(narrow.clearsActions, "320px: integration clears actions").toBe(
+      true,
+    );
+    expect(narrow.documentFits, "320px: document fits").toBe(true);
+    await browser.evaluate(() => {
+      document
+        .querySelector(".profile-integration")
+        ?.scrollIntoView({ block: "center" });
+      return null;
+    });
+    await app.screenshot("runner-profile-integration-320");
+
+    // The row actions stay reachable.
+    const edit = screen.getByRole("dialog", "Edit agent-wide-name");
+    await row.getByRole("button", "Edit").tap();
+    await expect(edit).toBeVisible();
+    await browser.keyboard.press("Escape");
+    await expect(edit).toBeHidden();
+  });
+});
+
 function measureApiKeyTitle(keyName: string) {
   const list = document.querySelector('ul[aria-label="Personal API keys"]');
   const title = Array.from(list?.querySelectorAll(".list-title") ?? []).find(
@@ -6794,6 +7081,76 @@ describe("API key revocation", () => {
     await dialog.getByRole("button", "Cancel").tap();
     await expect(dialog).toBeHidden();
     await expect(screen.getByText("claude-on-laptop · Active")).toBeVisible();
+  });
+
+  test("adds the key ID to an open confirmation when a refresh brings a colliding key", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await expect(screen.getByRole("list", "Your organizations")).toBeVisible();
+    await browser.evaluate((key) => {
+      sessionStorage.setItem(key, "enabled");
+      return null;
+    }, API_KEY_REVOKE_FIXTURE);
+    await app.open(`/orgs/${ACME}/api-keys`);
+
+    const list = screen.getByRole("list", "Personal API keys");
+    const uniqueLabel = "deploy-bot (sandrun_2aBc…)";
+    const collidingLabel = `deploy-bot (sandrun_2aBc… · Key ID: ${DISTINCT_KEY_ID})`;
+    await list
+      .getByRole("button", `Revoke ${uniqueLabel}`, { exact: true })
+      .tap();
+    const uniqueDialog = screen.getByRole(
+      "alertdialog",
+      `Revoke ${uniqueLabel}?`,
+      {
+        exact: true,
+      },
+    );
+    await expect(uniqueDialog).toBeVisible();
+
+    await browser.evaluate((key) => {
+      sessionStorage.setItem(key, "armed");
+      // Age the cached list and trigger the normal tab-focus refresh.
+      const now = Date.now;
+      Date.now = () => now() + 10_001;
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        value: "hidden",
+      });
+      window.dispatchEvent(new Event("visibilitychange"));
+      Reflect.deleteProperty(document, "visibilityState");
+      window.dispatchEvent(new Event("visibilitychange"));
+      return null;
+    }, API_KEY_COLLISION_FIXTURE);
+
+    const dialog = screen.getByRole(
+      "alertdialog",
+      `Revoke ${collidingLabel}?`,
+      {
+        exact: true,
+      },
+    );
+    await expect(dialog).toBeVisible();
+    await app.screenshot("personal-key-revoke-confirmation-gains-key-id");
+    await dialog.getByRole("button", "Revoke key").tap();
+    await expect(dialog).toBeHidden();
+    await waitForDialogExit(browser);
+
+    await screen.getByRole("link", "Audit events").tap();
+    const revocations = screen
+      .getByRole("table", "Audit events")
+      .getByRole("row")
+      .filter({ hasText: "API key revoked" });
+    await expect(revocations).toHaveCount(1);
+    await expect(
+      revocations.filter({
+        has: browser.locator(`code[title="${DISTINCT_KEY_ID}"]`),
+      }),
+    ).toBeVisible();
   });
 
   test("revoking a key refreshes the already loaded Audit events", async ({

@@ -99,12 +99,13 @@ type Server struct {
 	stallEnr   bool
 	enrollKeys []ed25519.PublicKey
 	// Enroll hooks; see ConsumeEnrollToken, DropNextEnrollResponse,
-	// OmitNextEnrollDeviceID and HoldNextEnroll.
+	// OmitNextEnrollDeviceID, OmitNextEnrollOrganizationID and HoldNextEnroll.
 	singleUse    bool
 	consumedKey  ed25519.PublicKey
 	consumedDev  string
 	dropReply    bool
 	omitDeviceID bool
+	omitOrgID    bool
 	hold         *EnrollHold
 }
 
@@ -159,6 +160,15 @@ func (s *Server) DropNextEnrollResponse() {
 func (s *Server) OmitNextEnrollDeviceID() {
 	s.mu.Lock()
 	s.omitDeviceID = true
+	s.mu.Unlock()
+}
+
+// OmitNextEnrollOrganizationID makes the next successful Enroll response keep
+// the device ID and omit the organization ID after the fake records the
+// enrollment.
+func (s *Server) OmitNextEnrollOrganizationID() {
+	s.mu.Lock()
+	s.omitOrgID = true
 	s.mu.Unlock()
 }
 
@@ -334,7 +344,12 @@ func (s *Server) Enroll(ctx context.Context, req *connect.Request[ownsandv1.Enro
 		s.omitDeviceID = false
 		id = ""
 	}
-	return connect.NewResponse(&ownsandv1.EnrollResponse{DeviceId: id, OrganizationId: OrganizationID}), nil
+	orgID := OrganizationID
+	if s.omitOrgID {
+		s.omitOrgID = false
+		orgID = ""
+	}
+	return connect.NewResponse(&ownsandv1.EnrollResponse{DeviceId: id, OrganizationId: orgID}), nil
 }
 
 // CreateChallenge implements AgentService.

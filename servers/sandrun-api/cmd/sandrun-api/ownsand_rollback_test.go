@@ -111,11 +111,25 @@ func TestRollbackAndServerDeriveTheSameDatabaseTarget(t *testing.T) {
 const (
 	pendingTestOrganization = "00000000-0000-0000-0000-000000000001"
 	pendingTestInstallation = "00000000-0000-0000-0000-0000000000b1"
+	pendingTestIntegration  = "00000000-0000-0000-0000-0000000000c1"
 )
 
+// pendingClaimInsert inserts one pending vendor claim with the given renewal
+// flag (migration 00022). The vendor request ID makes each row unique.
+func pendingClaimInsert(requestID, vendorRequestID string, renewal bool) string {
+	flag := "false"
+	if renewal {
+		flag = "true"
+	}
+	return `INSERT INTO pending_agent_claims (request_id, organization_id, agent_integration_id, vendor,
+		vendor_request_id, renewal) VALUES ('` + requestID + `', '` + pendingTestOrganization + `', '` +
+		pendingTestIntegration + `', 1, '` + vendorRequestID + `', ` + flag + `)`
+}
+
 // seedPendingStateFixture inserts one organization, one GitHub installation and
-// one runner without a Cursor reservation and one unclaimed surplus check, so
-// the probes start from "clear".
+// one runner without a Cursor reservation, one unclaimed surplus check and one
+// agent integration (the owner of pending claims), so the probes start from
+// "clear".
 func seedPendingStateFixture(t *testing.T, url string) {
 	t.Helper()
 	d, err := dbtest.OpenWithin(t.Context(), url, dbtest.OpenTimeout)
@@ -127,6 +141,8 @@ func seedPendingStateFixture(t *testing.T, url string) {
 	for _, statement := range []string{
 		`INSERT INTO organizations (organization_id, name, create_time)
 			VALUES ('` + pendingTestOrganization + `', 'pending-state', now())`,
+		`INSERT INTO agent_integrations (agent_integration_id, organization_id, vendor, name, create_time, update_time)
+			VALUES ('` + pendingTestIntegration + `', '` + pendingTestOrganization + `', 1, 'integration', now(), now())`,
 		`INSERT INTO github_installations (installation_id, organization_id, github_installation_id,
 			github_account_login, github_account_id, state, github_runner_group_id, runner_group_name,
 			linked_by_user_id, create_time, update_time)
@@ -154,24 +170,35 @@ func TestOwnSandRollbackPendingStateProbes(t *testing.T) {
 		name string
 		seed string
 		// want maps each probe to its expected outcome.
-		wantCursor, wantSurplus string
+		wantCursor, wantSurplus, wantRenewal string
 	}{
-		{name: "empty state", wantCursor: "clear", wantSurplus: "clear"},
+		{name: "empty state", wantCursor: "clear", wantSurplus: "clear", wantRenewal: "clear"},
 		{
 			name:       "pending Cursor exec reservation",
 			seed:       "UPDATE runners SET pending_program_exec_id = gen_random_uuid()",
-			wantCursor: "pending", wantSurplus: "clear",
+			wantCursor: "pending", wantSurplus: "clear", wantRenewal: "clear",
 		},
 		{
 			name:       "legacy Cursor start",
 			seed:       "UPDATE runners SET legacy_cursor_start = true",
-			wantCursor: "pending", wantSurplus: "clear",
+			wantCursor: "pending", wantSurplus: "clear", wantRenewal: "clear",
 		},
 		{
 			name: "retained surplus claim",
 			seed: `UPDATE github_surplus_checks
 				SET claimed_runner_id = gen_random_uuid(), claimed_registration_id = 42`,
-			wantCursor: "clear", wantSurplus: "pending",
+			wantCursor: "clear", wantSurplus: "pending", wantRenewal: "clear",
+		},
+		{
+			// An admission that is not a renewal needs no renewal recovery.
+			name:       "pending claim without renewal",
+			seed:       pendingClaimInsert("00000000-0000-0000-0000-0000000000d1", "plain", false),
+			wantCursor: "clear", wantSurplus: "clear", wantRenewal: "clear",
+		},
+		{
+			name:       "pending vendor renewal marker",
+			seed:       pendingClaimInsert("00000000-0000-0000-0000-0000000000d2", "renewal", true),
+			wantCursor: "clear", wantSurplus: "clear", wantRenewal: "pending",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -195,6 +222,9 @@ func TestOwnSandRollbackPendingStateProbes(t *testing.T) {
 			if got := ownSandRollback(t.Context(), []string{"pending-surplus-claims"}, url, ""); got != tc.wantSurplus {
 				t.Errorf("pending-surplus-claims = %q, want %q", got, tc.wantSurplus)
 			}
+			if got := ownSandRollback(t.Context(), []string{"pending-renewal-recovery"}, url, ""); got != tc.wantRenewal {
+				t.Errorf("pending-renewal-recovery = %q, want %q", got, tc.wantRenewal)
+			}
 			// The probes only read: the fence stays open.
 			if got := ownSandRollback(t.Context(), []string{"status"}, url, ""); got != "open" {
 				t.Errorf("status after probes = %q, want open", got)
@@ -207,7 +237,7 @@ func TestOwnSandRollbackPendingStateProbeRejectsExtraArguments(t *testing.T) {
 	t.Parallel()
 
 	url := dbtest.NewURL(t)
-	for _, command := range []string{"pending-cursor-start", "pending-surplus-claims"} {
+	for _, command := range []string{"pending-cursor-start", "pending-surplus-claims", "pending-renewal-recovery"} {
 		if got := ownSandRollback(t.Context(), []string{command, "extra"}, url, ""); got != "invalid-command" {
 			t.Errorf("%s with an extra argument = %q, want invalid-command", command, got)
 		}
@@ -222,7 +252,7 @@ func TestOwnSandRollbackPendingStateProbeReportsDatabaseFailure(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 	defer cancel()
 	url := "postgres://sandrun:fixture-password@127.0.0.1:1/sandrun?sslmode=disable&connect_timeout=1"
-	for _, command := range []string{"pending-cursor-start", "pending-surplus-claims"} {
+	for _, command := range []string{"pending-cursor-start", "pending-surplus-claims", "pending-renewal-recovery"} {
 		if got := ownSandRollback(ctx, []string{command}, url, ""); got != "database-error" {
 			t.Errorf("%s = %q, want database-error", command, got)
 		}

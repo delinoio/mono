@@ -31,6 +31,14 @@ func stateReportEnvelope(report *ownsandv1.StateReport) *ownsandv1.AgentEnvelope
 	return &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_StateReport{StateReport: report}}
 }
 
+// stateReportPageEnvelope wraps the first page of a paged initial report that
+// announces further pages, so that the server has no later page to wait for.
+func stateReportPageEnvelope(report *ownsandv1.StateReport) *ownsandv1.AgentEnvelope {
+	return &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_StateReportPage{
+		StateReportPage: &ownsandv1.StateReportPage{PageIndex: 0, FinalPage: false, Report: report},
+	}}
+}
+
 func requireDeviceStateAndEpoch(t *testing.T, env *testenv.Env, deviceID string, wantState ownsandv1.DeviceState, wantEpoch string) {
 	t.Helper()
 	var state int16
@@ -81,49 +89,64 @@ func requireRejectedStateEpochLog(t *testing.T, logs, deviceID, epoch string) {
 
 func TestInvalidInitialStateEpochClosesChannel(t *testing.T) {
 	t.Parallel()
-	for _, tc := range invalidStateEpochs {
-		t.Run(tc.name, func(t *testing.T) {
-			env := testenv.New(t)
-			org := env.NewOrg("alice")
-			dev := env.EnrollDevice(org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_AMD64)
-			if _, err := org.OwnerClient.Device.UpdateDeviceLimits(context.Background(), connect.NewRequest(&ownsandv1.UpdateDeviceLimitsRequest{
-				OrganizationId: org.ID, DeviceId: dev.ID,
-				Limits: &ownsandv1.DeviceLimits{VcpuCount: 4, MemoryMib: 8192, DiskGib: 100, VcpuOvercommitPercent: 100},
-			})); err != nil {
-				t.Fatal(err)
-			}
-			env.WaitForChannelAdmission()
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			stream := env.Clients(env.SessionCredential(dev)).Agent.Channel(ctx)
-			defer stream.CloseResponse()
-			if err := stream.Send(&ownsandv1.ChannelRequest{Envelope: stateReportEnvelope(&ownsandv1.StateReport{
-				ReportSequence: 1, StateEpoch: tc.value,
-			})}); err != nil {
-				t.Fatal(err)
-			}
-			for {
-				reply, err := stream.Receive()
-				if errors.Is(err, io.EOF) {
-					break
+	for _, format := range []struct {
+		name     string
+		envelope func(*ownsandv1.StateReport) *ownsandv1.AgentEnvelope
+		// wantCode is the wire status the rejected stream ends with: zero for
+		// the normal end of an unpaged stream.
+		wantCode connect.Code
+	}{
+		{name: "unpaged", envelope: stateReportEnvelope},
+		{name: "page zero", envelope: stateReportPageEnvelope, wantCode: connect.CodeInvalidArgument},
+	} {
+		for _, tc := range invalidStateEpochs {
+			t.Run(format.name+"/"+tc.name, func(t *testing.T) {
+				env := testenv.New(t)
+				org := env.NewOrg("alice")
+				dev := env.EnrollDevice(org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_AMD64)
+				if _, err := org.OwnerClient.Device.UpdateDeviceLimits(context.Background(), connect.NewRequest(&ownsandv1.UpdateDeviceLimitsRequest{
+					OrganizationId: org.ID, DeviceId: dev.ID,
+					Limits: &ownsandv1.DeviceLimits{VcpuCount: 4, MemoryMib: 8192, DiskGib: 100, VcpuOvercommitPercent: 100},
+				})); err != nil {
+					t.Fatal(err)
 				}
-				if err != nil {
-					t.Fatalf("receive on rejected channel: %v", err)
+				env.WaitForChannelAdmission()
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				stream := env.Clients(env.SessionCredential(dev)).Agent.Channel(ctx)
+				defer stream.CloseResponse()
+				// The paged case sends only the first page.
+				if err := stream.Send(&ownsandv1.ChannelRequest{Envelope: format.envelope(&ownsandv1.StateReport{
+					ReportSequence: 1, StateEpoch: tc.value,
+				})}); err != nil {
+					t.Fatal(err)
 				}
-				if reply.GetEnvelope().GetStateAck() != nil {
-					t.Fatal("the server acknowledged an invalid initial report")
+				for {
+					reply, err := stream.Receive()
+					if errors.Is(err, io.EOF) {
+						break
+					}
+					if err != nil {
+						if format.wantCode != 0 && testenv.Code(err) == format.wantCode {
+							break
+						}
+						t.Fatalf("receive on rejected channel: %v, want wire status %v", err, format.wantCode)
+					}
+					if reply.GetEnvelope().GetStateAck() != nil {
+						t.Fatal("the server acknowledged an invalid initial report")
+					}
 				}
-			}
-			if env.App.Service.Hub.Live(dev.ID) != nil {
-				t.Fatal("the device became eligible after an invalid initial report")
-			}
-			requireDeviceStateAndEpoch(t, env, dev.ID, ownsandv1.DeviceState_DEVICE_STATE_OFFLINE, dev.Epoch)
-			logs := env.Logs.String()
-			requireRejectedStateEpochLog(t, logs, dev.ID, tc.value)
-			if !strings.Contains(logs, "the first state report of the channel could not be applied") {
-				t.Fatal("the initial report rejection did not close the channel with the expected cause")
-			}
-		})
+				if env.App.Service.Hub.Live(dev.ID) != nil {
+					t.Fatal("the device became eligible after an invalid initial report")
+				}
+				requireDeviceStateAndEpoch(t, env, dev.ID, ownsandv1.DeviceState_DEVICE_STATE_OFFLINE, dev.Epoch)
+				logs := env.Logs.String()
+				requireRejectedStateEpochLog(t, logs, dev.ID, tc.value)
+				if !strings.Contains(logs, "the first state report of the channel could not be applied") {
+					t.Fatal("the initial report rejection did not close the channel with the expected cause")
+				}
+			})
+		}
 	}
 }
 

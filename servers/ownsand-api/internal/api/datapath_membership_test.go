@@ -252,13 +252,33 @@ func TestReauthorizeDataPathAfterMembershipReplacement(t *testing.T) {
 
 func testDataPathMembershipReplacement(t *testing.T, withBillingWaiter bool) {
 	t.Helper()
+	// The lock holder, the OpenSession handler and the AuthorizeRelay handler
+	// each hold one pool connection while they wait. The billing waiter needs
+	// a fourth. A caller pool_max_conns below this would starve the probe and
+	// the test would time out instead of reaching its lock observations.
+	minPoolConns := int32(3)
+	if withBillingWaiter {
+		minPoolConns = 4
+	}
 	env := testenv.New(t, func(o *app.Options) {
 		o.Timing.EventPoll = time.Hour
 		if withBillingWaiter {
 			// The test starts its own pass so it can observe and join it.
 			o.ManualBillingEnforcement = true
 		}
+		cfg := o.DB.Pool.Config()
+		if cfg.MaxConns >= minPoolConns {
+			return
+		}
+		pool := newSandboxOrderTestPool(t, cfg, minPoolConns)
+		o.DB.Pool.Close()
+		// The fixture and app share this DB. The fixture already registers
+		// DB.Close, which closes the replacement pool.
+		o.DB.Pool = pool
 	})
+	if poolMax := env.DB.Pool.Config().MaxConns; poolMax < minPoolConns {
+		t.Fatalf("membership replacement pool has %d connections, want at least %d", poolMax, minPoolConns)
+	}
 	org, agent, sandboxID := runningSandbox(t, env)
 	peer := env.StartPeer()
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)

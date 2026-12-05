@@ -48,6 +48,29 @@ func (k ConsoleLogKind) valid() bool {
 	return k == ConsoleLogKindFirecracker || k == ConsoleLogKindConsole
 }
 
+// capWarnedPaths records the log files whose writer already logged the cap
+// event. A memory-state restore that falls back to a cold boot (and each
+// re-dial of the Hyper-V console pipe) opens the same file again with a new
+// CappedLog, which would otherwise log the cap event a second time for one
+// file. The state is process-wide because the runtimes open the log from
+// separate launches without a shared per-sandbox owner. An entry only holds
+// while the file stays at the cap: OpenCappedLog drops it when it finds the
+// file below the cap (for example a recreated VM directory), so a stale
+// entry never hides the event of a new file. A restart of the agent process
+// forgets the entries and may log the event once more.
+var capWarnedPaths = struct {
+	sync.Mutex
+	paths map[string]struct{}
+}{paths: map[string]struct{}{}}
+
+// capWarnedKey returns the registry key of the log file at path.
+func capWarnedKey(path string) string {
+	if abs, err := filepath.Abs(path); err == nil {
+		return abs
+	}
+	return filepath.Clean(path)
+}
+
 // CappedLog is a writer that keeps the first limit bytes that a log file
 // receives over all of its openings (a memory-state restore that falls back
 // to a cold boot starts a second Firecracker process or a second VM, and the
@@ -59,12 +82,13 @@ type CappedLog struct {
 	logger    *slog.Logger
 	sandboxID string
 	subject   string
+	key       string // registry key of the file in capWarnedPaths
 
 	mu      sync.Mutex
 	f       *os.File
 	limit   int64
 	written int64 // bytes in the file, including bytes of earlier openings
-	capped  bool  // the cap event was logged
+	capped  bool  // the cap event was logged, by this writer or an earlier one for the file
 	failed  bool  // a write failure was logged; the file is not written again
 	closed  bool
 }
@@ -102,7 +126,20 @@ func OpenCappedLog(path string, limit int64, logger *slog.Logger, sandboxID stri
 	if trimmedFrom >= 0 {
 		logger.Warn("oversized "+subject+" trimmed to the cap", "sandbox_id", sandboxID, "size_bytes", trimmedFrom, "limit_bytes", limit)
 	}
-	return &CappedLog{logger: logger, sandboxID: sandboxID, subject: subject, f: f, limit: limit, written: size}, nil
+	// The cap event is logged once per file over all openings: an earlier
+	// writer that reached the cap leaves the file at the limit and its entry
+	// in the registry. A file below the cap cannot have reached it, so a stale
+	// entry is dropped.
+	key := capWarnedKey(path)
+	capped := false
+	capWarnedPaths.Lock()
+	if size < limit {
+		delete(capWarnedPaths.paths, key)
+	} else {
+		_, capped = capWarnedPaths.paths[key]
+	}
+	capWarnedPaths.Unlock()
+	return &CappedLog{logger: logger, sandboxID: sandboxID, subject: subject, key: key, f: f, limit: limit, written: size, capped: capped}, nil
 }
 
 // Write keeps the part of p that fits below the cap and drops the rest. It
@@ -124,6 +161,9 @@ func (c *CappedLog) Write(p []byte) (int, error) {
 	}
 	if !c.failed && !c.closed && int64(len(p)) > keep && !c.capped {
 		c.capped = true
+		capWarnedPaths.Lock()
+		capWarnedPaths.paths[c.key] = struct{}{}
+		capWarnedPaths.Unlock()
 		c.logger.Warn(c.subject+" reached the cap; discarding further output", "sandbox_id", c.sandboxID, "limit_bytes", c.limit)
 	}
 	return len(p), nil

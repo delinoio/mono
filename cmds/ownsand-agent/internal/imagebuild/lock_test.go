@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -68,29 +69,95 @@ type lockHolder struct {
 	waitErr error
 }
 
+// pipeAllocator creates one OS pipe. Production fixtures use os.Pipe; the
+// tests inject failures to cover the setup error paths.
+type pipeAllocator func() (read, write *os.File, err error)
+
+// lockHolderPipes holds both ends of the stdin and stdout pipes of a lock
+// holder before the child starts. exec.Cmd cannot release the read end of
+// StdinPipe when a later setup step fails, so the fixture owns every end.
+type lockHolderPipes struct {
+	stdinRead, stdinWrite   *os.File
+	stdoutRead, stdoutWrite *os.File
+}
+
+// newLockHolderPipes allocates the stdin pipe and then the stdout pipe. When
+// the stdout allocation fails it closes both stdin ends and returns the
+// allocation error, so no descriptor outlives the failed setup.
+func newLockHolderPipes(alloc pipeAllocator) (*lockHolderPipes, error) {
+	stdinRead, stdinWrite, err := alloc()
+	if err != nil {
+		return nil, err
+	}
+	stdoutRead, stdoutWrite, err := alloc()
+	if err != nil {
+		_ = stdinRead.Close()
+		_ = stdinWrite.Close()
+		return nil, err
+	}
+	return &lockHolderPipes{
+		stdinRead: stdinRead, stdinWrite: stdinWrite,
+		stdoutRead: stdoutRead, stdoutWrite: stdoutWrite,
+	}, nil
+}
+
+// closeChildEnds closes the ends that the started child owns. The parent
+// calls it after Start, whether or not Start succeeded.
+func (p *lockHolderPipes) closeChildEnds() {
+	_ = p.stdinRead.Close()
+	_ = p.stdoutWrite.Close()
+}
+
+// closeParentEnds closes the ends that the parent keeps, for the case that
+// Start fails and no child exists.
+func (p *lockHolderPipes) closeParentEnds() {
+	_ = p.stdinWrite.Close()
+	_ = p.stdoutRead.Close()
+}
+
+// closeOnceFile makes Close idempotent so a test can close the stdin of the
+// holder to end it and the fixture can still release it after Wait.
+type closeOnceFile struct {
+	file *os.File
+	once sync.Once
+	err  error
+}
+
+func (c *closeOnceFile) Write(b []byte) (int, error) { return c.file.Write(b) }
+
+func (c *closeOnceFile) Close() error {
+	c.once.Do(func() { c.err = c.file.Close() })
+	return c.err
+}
+
 // startLockHolder starts a process that holds the build lock of dir and waits
 // until it holds the lock.
 func startLockHolder(t *testing.T, dir string) *lockHolder {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestLockHolderHelper$", "-test.v")
 	cmd.Env = append(os.Environ(), lockHelperEnv+"="+dir)
-	stdin, err := cmd.StdinPipe()
+	pipes, err := newLockHolderPipes(os.Pipe)
 	if err != nil {
 		t.Fatal(err)
 	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
+	cmd.Stdin = pipes.stdinRead
+	cmd.Stdout = pipes.stdoutWrite
+	startErr := cmd.Start()
+	pipes.closeChildEnds()
+	if startErr != nil {
+		pipes.closeParentEnds()
+		t.Fatal(startErr)
 	}
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
+	stdin := &closeOnceFile{file: pipes.stdinWrite}
+	stdout := pipes.stdoutRead
 	h := &lockHolder{process: cmd.Process, stdin: stdin, done: make(chan struct{})}
 	t.Cleanup(func() { h.kill(t) })
 	ready := make(chan error, 1)
 	go func() {
 		defer func() {
 			h.waitErr = cmd.Wait()
+			_ = stdin.Close()
+			_ = stdout.Close()
 			close(h.done)
 		}()
 		sc := bufio.NewScanner(stdout)
@@ -112,6 +179,70 @@ func startLockHolder(t *testing.T, dir string) *lockHolder {
 		t.Fatal("the lock holder did not take the lock in time")
 	}
 	return h
+}
+
+func TestNewLockHolderPipesClosesStdinWhenStdoutAllocationFails(t *testing.T) {
+	errStdout := errors.New("injected stdout pipe failure")
+	var allocated [][2]*os.File
+	alloc := func() (*os.File, *os.File, error) {
+		if len(allocated) == 1 {
+			return nil, nil, errStdout
+		}
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		allocated = append(allocated, [2]*os.File{r, w})
+		return r, w, nil
+	}
+	t.Cleanup(func() {
+		for _, pair := range allocated {
+			_ = pair[0].Close()
+			_ = pair[1].Close()
+		}
+	})
+
+	pipes, err := newLockHolderPipes(alloc)
+	if !errors.Is(err, errStdout) {
+		t.Fatalf("the setup error is %v, want the stdout allocation error", err)
+	}
+	if pipes != nil {
+		t.Fatal("a failed setup returned pipes")
+	}
+	if len(allocated) != 1 {
+		t.Fatalf("allocated %d pipes before the failure, want 1", len(allocated))
+	}
+	// Close on an already closed *os.File reports os.ErrClosed, which proves
+	// that the setup released both stdin ends without starting a child.
+	for name, f := range map[string]*os.File{"read": allocated[0][0], "write": allocated[0][1]} {
+		if err := f.Close(); !errors.Is(err, os.ErrClosed) {
+			t.Errorf("the stdin %s end was left open after the failed setup (close error: %v)", name, err)
+		}
+	}
+}
+
+func TestNewLockHolderPipesReportsAStdinAllocationFailure(t *testing.T) {
+	errStdin := errors.New("injected stdin pipe failure")
+	pipes, err := newLockHolderPipes(func() (*os.File, *os.File, error) { return nil, nil, errStdin })
+	if !errors.Is(err, errStdin) || pipes != nil {
+		t.Fatalf("got pipes %v and error %v, want the stdin allocation error", pipes, err)
+	}
+}
+
+func TestNewLockHolderPipesKeepsAllFourEndsOpenOnSuccess(t *testing.T) {
+	pipes, err := newLockHolderPipes(os.Pipe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ends := []*os.File{pipes.stdinRead, pipes.stdinWrite, pipes.stdoutRead, pipes.stdoutWrite}
+	for i, f := range ends {
+		if f == nil {
+			t.Fatalf("end %d is nil", i)
+		}
+		if err := f.Close(); err != nil {
+			t.Errorf("end %d was not open after a successful setup: %v", i, err)
+		}
+	}
 }
 
 func (h *lockHolder) kill(t *testing.T) {

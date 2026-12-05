@@ -662,13 +662,28 @@ func TestReadRetention(t *testing.T) {
 
 func (h *harness) write(req *ownsandv1.WriteFileRequest) (*ownsandv1.WriteFileResponse, *ownsandv1.ErrorDetail) {
 	h.t.Helper()
+	resp, detail, err := h.tryWrite(req)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return resp, detail
+}
+
+// tryWrite is the non-fatal variant of write for callers outside the test
+// goroutine. It returns a transport error instead of calling t.Fatal.
+func (h *harness) tryWrite(req *ownsandv1.WriteFileRequest) (*ownsandv1.WriteFileResponse, *ownsandv1.ErrorDetail, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	s := h.open(ctx)
 	defer s.s.CloseRequest()
-	s.send(9, req)
-	f := s.recv()
-	return f.GetFileWriteResult(), f.GetError()
+	if err := s.trySend(9, req); err != nil {
+		return nil, nil, err
+	}
+	f, err := s.tryRecv()
+	if err != nil {
+		return nil, nil, err
+	}
+	return f.GetFileWriteResult(), f.GetError(), nil
 }
 
 func TestWriteFile(t *testing.T) {

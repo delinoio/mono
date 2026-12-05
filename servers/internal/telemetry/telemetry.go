@@ -4,8 +4,10 @@
 // provider, the Go runtime metrics, a Prometheus exposition handler for the
 // internal metrics listener and a structured logger. When the standard
 // OpenTelemetry environment variables configure an OTLP endpoint, it also
-// exports metrics and log records over OTLP/HTTP (for example to Grafana
-// Cloud). Without an OTLP endpoint, nothing leaves the process.
+// exports metrics and log records over OTLP/HTTP (for example to self-hosted
+// Grafana). When SENTRY_DSN is set, it also sends error-level log records to
+// GlitchTip through the Sentry SDK (errorreport.go). Without an OTLP endpoint
+// and a DSN, nothing leaves the process.
 //
 // The rule that metrics, logs and traces use the OpenTelemetry SDK is in
 // docs/repository-defaults.md (Repository-Wide Rules).
@@ -25,6 +27,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/getsentry/sentry-go"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.opentelemetry.io/contrib/bridges/otelslog"
@@ -52,6 +55,11 @@ const (
 
 const envResourceAttributes = "OTEL_RESOURCE_ATTRIBUTES"
 
+// EnvSentryDSN holds the DSN of the GlitchTip project that receives the
+// error reports. GlitchTip accepts the Sentry SDK and its DSN format. An empty
+// value turns error reports off.
+const EnvSentryDSN = "SENTRY_DSN"
+
 // Options configure New.
 type Options struct {
 	// ServiceName is the default service.name resource attribute.
@@ -62,8 +70,8 @@ type Options struct {
 	Level slog.Leveler
 	// Stdout receives the JSON log records. Nil selects os.Stdout.
 	Stdout io.Writer
-	// LookupEnv reads the variables that turn on OTLP export. Nil selects
-	// os.LookupEnv.
+	// LookupEnv reads the variables that turn on OTLP export and error
+	// reports. Nil selects os.LookupEnv.
 	LookupEnv func(string) (string, bool)
 }
 
@@ -77,10 +85,13 @@ type Telemetry struct {
 	// MetricsExport and LogsExport tell whether OTLP export is on.
 	MetricsExport bool
 	LogsExport    bool
+	// ErrorReports tells whether error-level log records go to GlitchTip.
+	ErrorReports bool
 
 	registry       *prometheus.Registry
 	meterProvider  *sdkmetric.MeterProvider
 	loggerProvider *sdklog.LoggerProvider
+	reportClient   *sentry.Client
 	failureLogger  *slog.Logger
 }
 
@@ -176,6 +187,20 @@ func New(ctx context.Context, opts Options) (*Telemetry, error) {
 		bridge := otelslog.NewHandler(opts.ServiceName, otelslog.WithLoggerProvider(t.loggerProvider))
 		handler = slog.NewMultiHandler(handler, &levelHandler{Handler: bridge, level: level})
 	}
+
+	if dsn, _ := lookup(EnvSentryDSN); strings.TrimSpace(dsn) != "" {
+		client, err := newReportClient(strings.TrimSpace(dsn), failureLogger)
+		if err != nil {
+			_ = t.meterProvider.Shutdown(ctx)
+			if t.loggerProvider != nil {
+				_ = t.loggerProvider.Shutdown(ctx)
+			}
+			return nil, err
+		}
+		t.reportClient = client
+		t.ErrorReports = true
+		handler = slog.NewMultiHandler(handler, newErrorReportHandler(client, opts.ServiceName, level))
+	}
 	t.Logger = slog.New(handler)
 	return t, nil
 }
@@ -188,20 +213,24 @@ func (t *Telemetry) MetricsHandler(errorLog *log.Logger) http.Handler {
 	return mux
 }
 
-// Shutdown flushes and stops OTLP export. It returns when ctx is done at the
-// latest. The metrics and the log export shut down in parallel under the same
-// ctx: run one after the other, a metrics collector that does not answer would
-// use up the whole deadline and the queued log records would never be sent.
-// Shutdown reports failures on stdout and returns the joined provider errors.
+// Shutdown flushes and stops OTLP export and the error reports. It returns
+// when ctx is done at the latest. The metrics, the log export and the error
+// reports shut down in parallel under the same ctx: run one after the other,
+// a collector that does not answer would use up the whole deadline and the
+// queued records of the others would never be sent. Shutdown reports failures
+// on stdout and returns the joined errors.
 func (t *Telemetry) Shutdown(ctx context.Context) error {
-	var metricsErr, logsErr error
+	var metricsErr, logsErr, reportsErr error
 	var wg sync.WaitGroup
 	wg.Go(func() { metricsErr = t.meterProvider.Shutdown(ctx) })
 	if t.loggerProvider != nil {
 		wg.Go(func() { logsErr = t.loggerProvider.Shutdown(ctx) })
 	}
+	if t.reportClient != nil {
+		wg.Go(func() { reportsErr = closeReportClient(ctx, t.reportClient) })
+	}
 	wg.Wait()
-	err := errors.Join(metricsErr, logsErr)
+	err := errors.Join(metricsErr, logsErr, reportsErr)
 	logFailure(t.failureLogger, "telemetry_shutdown_failed", err)
 	return err
 }

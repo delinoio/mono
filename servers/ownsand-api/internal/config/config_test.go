@@ -469,6 +469,15 @@ func TestLoadSTUNURLs(t *testing.T) {
 		{"negative port", "stun:a:-1", false},
 		{"negative port after valid", "stun:a:3478, stun:a:-1", false},
 		{"port zero", "stun:a:0", false},
+		{"plus-signed port", "stun:stun.example.test:+3478", false},
+		{"plus-signed port after valid", "stun:a:3478, stun:a:+3478", false},
+		{"plus-signed port on IPv4", "stun:127.0.0.1:+3478", false},
+		{"plus-signed port on bracketed IPv6", "stun:[::1]:+3478", false},
+		{"plus-signed lowest port", "stun:a:+1", false},
+		{"plus-signed highest port", "stun:a:+65535", false},
+		{"plus-signed zero port", "stun:a:+0", false},
+		{"leading-zero port", "stun:a:03478", true},
+		{"leading-zero port on bracketed IPv6", "stun:[::1]:03478", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			v := minimal()
@@ -492,6 +501,21 @@ func TestLoadSTUNURLsOverride(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"stun:127.0.0.1:13478", "stun:[::1]:3478"}
+	if !slices.Equal(cfg.STUNURLs, want) {
+		t.Fatalf("STUNURLs = %v, want %v", cfg.STUNURLs, want)
+	}
+}
+
+func TestLoadSTUNURLsKeepSpelling(t *testing.T) {
+	t.Parallel()
+
+	v := minimal()
+	v[EnvSTUNURLs] = "stun:a:03478, stun:[::1]:0065535, stun:b"
+	cfg, err := Load(env(v))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"stun:a:03478", "stun:[::1]:0065535", "stun:b"}
 	if !slices.Equal(cfg.STUNURLs, want) {
 		t.Fatalf("STUNURLs = %v, want %v", cfg.STUNURLs, want)
 	}

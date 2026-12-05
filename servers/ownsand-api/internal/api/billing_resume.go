@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -28,9 +29,64 @@ func pendingSandboxCommands(ctx context.Context, conn *pgx.Conn, orgID, sandboxI
 	return callerPause, billingResume, err
 }
 
+// undispatchedResumes remembers, per sandbox, the ID of an automatic resume
+// attempt whose marker write returned an error before the attempt reached
+// dispatch. The error can hide a committed write, for example when the
+// connection fails after COMMIT. The attempt never called send, so no agent
+// can hold its command ID, and no result or fence can ever settle it.
+//
+// The record is process-local. It is lost when the instance restarts or the
+// lease moves; a marker that outlives it follows the ordinary result and
+// fence path. A record is dropped as soon as a pass finds it stale.
+type undispatchedResumes struct{ ids sync.Map } // sandbox ID -> command ID
+
+func (u *undispatchedResumes) record(sandboxID, commandID string) { u.ids.Store(sandboxID, commandID) }
+
+// take returns the recorded ID of the sandbox and forgets it.
+func (u *undispatchedResumes) take(sandboxID string) (string, bool) {
+	id, ok := u.ids.LoadAndDelete(sandboxID)
+	if !ok {
+		return "", false
+	}
+	return id.(string), true
+}
+
+// retireUndispatchedResume clears the marker of a resume attempt that never
+// reached dispatch (see undispatchedResumes) and returns the pending ID that
+// remains. The caller holds the sandbox ordering lock. The write matches the
+// exact command ID, so it keeps paused_by_billing and any marker that a later
+// attempt or a caller pause set. A marker that does not match the record
+// belongs to a command that may have reached the device, so it keeps the
+// ordinary result and fence handling.
+func (s *Service) retireUndispatchedResume(ctx context.Context, conn *pgx.Conn, period *lease.Period, t billingTarget, pending string) (string, error) {
+	recorded, ok := s.undispatchedResumes.take(t.sandboxID)
+	if !ok || recorded != pending {
+		return pending, nil
+	}
+	var retired bool
+	err := s.withBillingWrite(ctx, conn, period, t.sandboxID, func(q db.Querier, expiry *time.Time) error {
+		tag, err := q.Exec(ctx, `UPDATE sandboxes SET billing_resume_command_id = NULL
+			WHERE sandbox_id = $1 AND billing_resume_command_id = $2
+			AND ($3::timestamptz IS NULL OR clock_timestamp() < $3)`, t.sandboxID, recorded, expiry)
+		retired = tag.RowsAffected() != 0
+		return err
+	})
+	if err != nil {
+		// The write did not commit, or its outcome is unknown. Keep the
+		// record so that the next pass retries the exact clear.
+		s.undispatchedResumes.record(t.sandboxID, recorded)
+		return pending, err
+	}
+	s.Logger.InfoContext(ctx, "billing_resume_undispatched_marker_retired",
+		slog.String("sandbox_id", t.sandboxID), slog.String("command_id", recorded), slog.Bool("cleared", retired))
+	return "", nil
+}
+
 // enqueueBillingResume commits the command ID before sending to the agent.
 // A crash before queueing also leaves the attempt unresolved until the agent
-// fences it. Only a definite queue rejection allows immediate cleanup.
+// fences it. Only a definite queue rejection allows immediate cleanup. When
+// the marker write itself fails with an unknown outcome, the attempt never
+// dispatched, so the ID is recorded and the next pass retires it.
 func (s *Service) enqueueBillingResume(ctx context.Context, conn *pgx.Conn, period *lease.Period, t billingTarget, commandID string, send func() error) error {
 	err := s.withBillingWrite(ctx, conn, period, t.sandboxID, func(q db.Querier, expiry *time.Time) error {
 		tag, err := q.Exec(ctx, `UPDATE sandboxes s SET billing_resume_command_id = $2
@@ -50,6 +106,11 @@ func (s *Service) enqueueBillingResume(ctx context.Context, conn *pgx.Conn, peri
 	if err != nil {
 		if errors.Is(err, errBillingStale) || errors.Is(err, errBillingLeaseEnded) {
 			return err
+		}
+		if !db.CommitRejected(err) {
+			// The write may have committed even though it reported an
+			// error. Nothing was sent, so no agent can ever answer this ID.
+			s.undispatchedResumes.record(t.sandboxID, commandID)
 		}
 		return s.internal(ctx, "record billing resume", err)
 	}

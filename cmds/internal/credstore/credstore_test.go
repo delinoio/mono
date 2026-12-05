@@ -252,3 +252,31 @@ func TestConcurrentSaveIfSessionNeverOverwritesNewerSession(t *testing.T) {
 		}
 	}
 }
+
+// WithLock creates the restricted directory, runs fn under the store lock
+// and returns the error of fn. The lock is free again afterwards.
+func TestWithLock(t *testing.T) {
+	s := Store{Dir: filepath.Join(t.TempDir(), "nested", "ownsand")}
+	ran := false
+	if err := s.WithLock(func() error { ran = true; return nil }); err != nil || !ran {
+		t.Fatalf("WithLock = %v, ran %v", err, ran)
+	}
+	if _, err := os.Stat(filepath.Join(s.Dir, LockFileName)); err != nil {
+		t.Fatalf("lock file: %v", err)
+	}
+	want := errors.New("boom")
+	if err := s.WithLock(func() error { return want }); !errors.Is(err, want) {
+		t.Fatalf("WithLock error = %v, want %v", err, want)
+	}
+	// The lock was released, so a second call does not wait.
+	done := make(chan error, 1)
+	go func() { done <- s.WithLock(func() error { return nil }) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("WithLock did not release the store lock")
+	}
+}

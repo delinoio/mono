@@ -4,7 +4,7 @@ package api_test
 
 import (
 	"context"
-	"sync"
+	"fmt"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -45,6 +45,14 @@ func readOrgCounts(t *testing.T, env *testenv.Env, org *testenv.Org) orgCounts {
 	return c
 }
 
+// transferOwnershipWithContext transfers the ownership of the organization to
+// its member. The context is the scenario deadline of the caller.
+func transferOwnershipWithContext(ctx context.Context, org *testenv.Org) error {
+	_, err := org.OwnerClient.Organization.TransferOwnership(ctx,
+		connect.NewRequest(&ownsandv1.TransferOwnershipRequest{OrganizationId: org.ID, UserId: org.Member}))
+	return err
+}
+
 // TestDeleteOrganizationAfterOwnershipTransfer reproduces a deletion whose
 // owner check read the memberships before a transfer committed: the test
 // holds the organization lock, lets the former owner's deletion block on it,
@@ -57,11 +65,9 @@ func TestDeleteOrganizationAfterOwnershipTransfer(t *testing.T) {
 	env.EnrollDevice(org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_AMD64)
 
 	holder := holdFixtureLock(t, env.DB.Pool, "SELECT 1 FROM organizations WHERE organization_id = $1 FOR UPDATE", org.ID)
-	deleted := make(chan error, 1)
-	go func() {
-		_, err := org.OwnerClient.Organization.DeleteOrganization(ctx, connect.NewRequest(&ownsandv1.DeleteOrganizationRequest{OrganizationId: org.ID}))
-		deleted <- err
-	}()
+	deleted, cancelDelete := startCancelableFixtureLockWorker(t, "DeleteOrganization", func(ctx context.Context) error {
+		return deleteOrganizationWithContext(ctx, org)
+	})
 	waitForOrganizationLockWaiters(t, env, 1)
 	// The transfer commits while the deletion waits.
 	if _, err := holder.Exec(ctx, "UPDATE memberships SET role = $3 WHERE organization_id = $1 AND user_id = $2", org.ID, org.Owner, int16(ownsandv1.Role_ROLE_ADMIN)); err != nil {
@@ -71,7 +77,7 @@ func TestDeleteOrganizationAfterOwnershipTransfer(t *testing.T) {
 		t.Fatal(err)
 	}
 	finishFixtureLock(t, "commit", holder.Commit)
-	if err := <-deleted; testenv.Code(err) != connect.CodePermissionDenied {
+	if err := awaitFixtureLockWorker(t, deleted, cancelDelete, "DeleteOrganization after the transfer commit"); testenv.Code(err) != connect.CodePermissionDenied {
 		t.Fatalf("deletion by the former owner: %v", err)
 	}
 	c := readOrgCounts(t, env, org)
@@ -91,18 +97,16 @@ func TestTransferOwnershipAfterOrganizationDeletion(t *testing.T) {
 	org := env.NewOrg("alice")
 
 	holder := holdFixtureLock(t, env.DB.Pool, "SELECT 1 FROM organizations WHERE organization_id = $1 FOR UPDATE", org.ID)
-	transferred := make(chan error, 1)
-	go func() {
-		_, err := org.OwnerClient.Organization.TransferOwnership(ctx, connect.NewRequest(&ownsandv1.TransferOwnershipRequest{OrganizationId: org.ID, UserId: org.Member}))
-		transferred <- err
-	}()
+	transferred, cancelTransfer := startCancelableFixtureLockWorker(t, "TransferOwnership", func(ctx context.Context) error {
+		return transferOwnershipWithContext(ctx, org)
+	})
 	waitForOrganizationLockWaiters(t, env, 1)
 	// The deletion commits while the transfer waits.
 	if _, err := holder.Exec(ctx, "DELETE FROM organizations WHERE organization_id = $1", org.ID); err != nil {
 		t.Fatal(err)
 	}
 	finishFixtureLock(t, "commit", holder.Commit)
-	if err := <-transferred; testenv.Code(err) != connect.CodeNotFound {
+	if err := awaitFixtureLockWorker(t, transferred, cancelTransfer, "TransferOwnership after the deletion commit"); testenv.Code(err) != connect.CodeNotFound {
 		t.Fatalf("transfer after deletion: %v", err)
 	}
 	if c := readOrgCounts(t, env, org); c.organizations != 0 || c.transferAudits != 0 {
@@ -115,26 +119,21 @@ func TestTransferOwnershipAfterOrganizationDeletion(t *testing.T) {
 func TestConcurrentDeleteAndTransfer(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
-	ctx := context.Background()
 	for i := 0; i < 10; i++ {
 		org := env.NewOrg("alice")
 		env.EnrollDevice(org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_AMD64)
-		var deleteErr, transferErr error
 		start := make(chan struct{})
-		var wg sync.WaitGroup
-		wg.Add(2)
-		go func() {
-			defer wg.Done()
+		deleteDone, cancelDelete := startCancelableFixtureLockWorker(t, "DeleteOrganization", func(ctx context.Context) error {
 			<-start
-			_, deleteErr = org.OwnerClient.Organization.DeleteOrganization(ctx, connect.NewRequest(&ownsandv1.DeleteOrganizationRequest{OrganizationId: org.ID}))
-		}()
-		go func() {
-			defer wg.Done()
+			return deleteOrganizationWithContext(ctx, org)
+		})
+		transferDone, cancelTransfer := startCancelableFixtureLockWorker(t, "TransferOwnership", func(ctx context.Context) error {
 			<-start
-			_, transferErr = org.OwnerClient.Organization.TransferOwnership(ctx, connect.NewRequest(&ownsandv1.TransferOwnershipRequest{OrganizationId: org.ID, UserId: org.Member}))
-		}()
+			return transferOwnershipWithContext(ctx, org)
+		})
 		close(start)
-		wg.Wait()
+		deleteErr := awaitFixtureLockWorker(t, deleteDone, cancelDelete, fmt.Sprintf("iteration %d: DeleteOrganization", i))
+		transferErr := awaitFixtureLockWorker(t, transferDone, cancelTransfer, fmt.Sprintf("iteration %d: TransferOwnership", i))
 		c := readOrgCounts(t, env, org)
 		switch {
 		case deleteErr == nil && testenv.Code(transferErr) == connect.CodeNotFound:

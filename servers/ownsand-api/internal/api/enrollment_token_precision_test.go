@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -134,6 +135,32 @@ func TestEnrollmentTokenNanosecondLifetimes(t *testing.T) {
 	}
 	requireEnrollmentToken(t, response.Msg.GetToken(), toRevoke.GetCreateTime().AsTime(), toRevoke.GetExpireTime().AsTime(), revoked)
 
+	// Two tokens with one expiry that has a nonzero nanosecond remainder share a page.
+	// The clock is frozen during each list call, so both rows see the same cutoff.
+	const sharedTTL = 777 * time.Nanosecond
+	pair := []*ownsandv1.EnrollmentToken{create(sharedTTL).GetToken(), create(sharedTTL).GetToken()}
+	if !pair[0].GetExpireTime().AsTime().Equal(pair[1].GetExpireTime().AsTime()) || pair[0].GetExpireTime().AsTime().Nanosecond()%int(time.Microsecond) == 0 {
+		t.Fatalf("paired tokens expire at %v and %v, want one expiry with a nanosecond remainder",
+			pair[0].GetExpireTime().AsTime(), pair[1].GetExpireTime().AsTime())
+	}
+	requireListedTogether := func(state ownsandv1.EnrollmentTokenState) {
+		t.Helper()
+		tokens := list()
+		for _, token := range pair {
+			i := slices.IndexFunc(tokens, func(row *ownsandv1.EnrollmentToken) bool {
+				return row.GetEnrollmentTokenId() == token.GetEnrollmentTokenId()
+			})
+			if i < 0 {
+				t.Fatal("created token missing from list")
+			}
+			requireEnrollmentToken(t, tokens[i], token.GetCreateTime().AsTime(), token.GetExpireTime().AsTime(), state)
+		}
+	}
+	env.Clock.Advance(sharedTTL - time.Nanosecond)
+	requireListedTogether(pending)
+	env.Clock.Advance(time.Nanosecond)
+	requireListedTogether(expired)
+
 	requireListed(create(500*time.Millisecond).GetToken(), pending)
 	requireListed(create(24*time.Hour).GetToken(), pending)
 
@@ -205,4 +232,151 @@ func TestEnrollmentTokenNanosecondMigrationKeepsLegacyWrites(t *testing.T) {
 	requireLegacyList(ownsandv1.EnrollmentTokenState_ENROLLMENT_TOKEN_STATE_PENDING)
 	clock.Advance(time.Microsecond)
 	requireLegacyList(ownsandv1.EnrollmentTokenState_ENROLLMENT_TOKEN_STATE_EXPIRED)
+}
+
+// steppingClock moves forward by one nanosecond after every reading, so a code
+// path that reads the clock once per row sees a different time for each row.
+type steppingClock struct {
+	mu       sync.Mutex
+	next     time.Time
+	readings int
+}
+
+func (c *steppingClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := c.next
+	c.next = c.next.Add(time.Nanosecond)
+	c.readings++
+	return now
+}
+
+func (c *steppingClock) reset(next time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.next = next
+	c.readings = 0
+}
+
+func TestEnrollmentTokenListUsesOneCutoffPerPage(t *testing.T) {
+	t.Parallel()
+	database, err := db.Open(t.Context(), dbtest.NewURL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(database.Close)
+	const orgID = "018f0000-0000-7000-8000-000000000001"
+	const memberID = "018f0000-0000-7000-8000-000000000002"
+	const userID = "alice"
+	const userKind = ownsandv1.PrincipalKind_PRINCIPAL_KIND_USER
+	ctx := auth.WithPrincipal(t.Context(), auth.Principal{Kind: userKind, ID: userID})
+	base := time.Now().UTC().Truncate(time.Second)
+	created := base.Add(-time.Hour)
+	// The expiry has a 123 ns remainder inside its microsecond.
+	const expiresRemainder = 123
+	expiresStored := base.Add(time.Minute).Truncate(time.Microsecond)
+	expires := expiresStored.Add(expiresRemainder)
+	if _, err := database.Pool.Exec(ctx, "INSERT INTO organizations (organization_id, name, create_time) VALUES ($1, 'org', $2)", orgID, created); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Pool.Exec(ctx, "INSERT INTO memberships (membership_id, organization_id, user_id, role, join_time) VALUES ($1, $2, $3, $4, $5)",
+		memberID, orgID, userID, int16(ownsandv1.Role_ROLE_OWNER), created); err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{"018f0000-0000-7000-8000-000000000011", "018f0000-0000-7000-8000-000000000012"}
+	for _, id := range ids {
+		if _, err := database.Pool.Exec(ctx, `INSERT INTO enrollment_tokens (enrollment_token_id, organization_id, secret_sha256, token_prefix, created_by_kind, created_by_id,
+			create_time, create_time_ns_remainder, expire_time, expire_time_ns_remainder)
+			VALUES ($1, $2, $3, 'ose_cutoff', $4, $5, $6, 0, $7, $8)`,
+			id, orgID, auth.HashSecret(id), int16(userKind), userID, created, expiresStored, int16(expiresRemainder)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	clock := &steppingClock{}
+	handler := api.DeviceHandler{Service: &api.Service{DB: database, Logger: slog.New(slog.DiscardHandler), Now: clock.Now}}
+	const pending = ownsandv1.EnrollmentTokenState_ENROLLMENT_TOKEN_STATE_PENDING
+	const expired = ownsandv1.EnrollmentTokenState_ENROLLMENT_TOKEN_STATE_EXPIRED
+	list := func(pageSize int32, pageToken string) *ownsandv1.ListEnrollmentTokensResponse {
+		t.Helper()
+		resp, err := handler.ListEnrollmentTokens(ctx, connect.NewRequest(&ownsandv1.ListEnrollmentTokensRequest{
+			OrganizationId: orgID, PageSize: pageSize, PageToken: pageToken,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.Msg
+	}
+	requirePage := func(resp *ownsandv1.ListEnrollmentTokensResponse, wantIDs []string, state ownsandv1.EnrollmentTokenState) {
+		t.Helper()
+		if len(resp.GetTokens()) != len(wantIDs) {
+			t.Fatalf("page has %d tokens, want %d", len(resp.GetTokens()), len(wantIDs))
+		}
+		for i, row := range resp.GetTokens() {
+			if row.GetEnrollmentTokenId() != wantIDs[i] {
+				t.Fatalf("page token %d = %s, want %s", i, row.GetEnrollmentTokenId(), wantIDs[i])
+			}
+			requireEnrollmentToken(t, row, created, expires, state)
+		}
+	}
+
+	// Sweep the start of the stepping clock across the expiry. The clock moves
+	// by one nanosecond with every reading, so a state decision per row would
+	// give the two equal-expiry rows different states for some offset.
+	sawPending, sawExpired := false, false
+	for offset := -8; offset <= 2; offset++ {
+		clock.reset(expires.Add(time.Duration(offset) * time.Nanosecond))
+		resp := list(0, "")
+		if len(resp.GetTokens()) != 2 {
+			t.Fatalf("offset %d: page has %d tokens, want 2", offset, len(resp.GetTokens()))
+		}
+		first, second := resp.GetTokens()[0], resp.GetTokens()[1]
+		if first.GetState() != second.GetState() {
+			t.Fatalf("offset %d: equal-expiry tokens have states %v and %v in one page", offset, first.GetState(), second.GetState())
+		}
+		switch first.GetState() {
+		case pending:
+			sawPending = true
+		case expired:
+			sawExpired = true
+		default:
+			t.Fatalf("offset %d: state = %v, want PENDING or EXPIRED", offset, first.GetState())
+		}
+		requirePage(resp, ids, first.GetState())
+	}
+	if !sawPending || !sawExpired {
+		t.Fatalf("sweep saw pending=%v expired=%v, want both", sawPending, sawExpired)
+	}
+
+	// Both rows show the exact stored expiry with PENDING while the cutoff is
+	// before it and with EXPIRED once it is not.
+	clock.reset(expires.Add(-100 * time.Nanosecond))
+	requirePage(list(0, ""), ids, pending)
+	clock.reset(expires.Add(100 * time.Nanosecond))
+	requirePage(list(0, ""), ids, expired)
+
+	// A continuation request takes its own cutoff: the first page is decided
+	// before the expiry and the next page after it.
+	clock.reset(expires.Add(-100 * time.Nanosecond))
+	firstPage := list(1, "")
+	if firstPage.GetNextPageToken() == "" {
+		t.Fatal("first page has no continuation token")
+	}
+	requirePage(firstPage, ids[:1], pending)
+	clock.reset(expires.Add(100 * time.Nanosecond))
+	requirePage(list(1, firstPage.GetNextPageToken()), ids[1:], expired)
+
+	// The clock reads per request, not per row: the count must not depend on
+	// the number of rows in the page.
+	clock.reset(expires.Add(-time.Hour))
+	list(0, "")
+	withRows := clock.readings
+	if _, err := database.Pool.Exec(ctx, "DELETE FROM enrollment_tokens WHERE organization_id = $1 AND enrollment_token_id = $2", orgID, ids[1]); err != nil {
+		t.Fatal(err)
+	}
+	clock.reset(expires.Add(-time.Hour))
+	list(0, "")
+	if oneRow := clock.readings; withRows != oneRow {
+		t.Fatalf("list read the clock %d times for two rows and %d times for one row, want the same count", withRows, oneRow)
+	}
 }

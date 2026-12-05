@@ -5,7 +5,9 @@ package sandboxes
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -130,9 +132,21 @@ func TestRemoveAllWaitsForAdmittedDeleteBeforeWipe(t *testing.T) {
 		t.Error("Delete released the sandbox command lock during teardown")
 	}
 
+	// Seed the removal-owned state that the wipe must delete besides the
+	// sandbox record: VM, snapshot, image and update files and the exec and
+	// status records.
+	seedRemovalOwnedState(t, e.st)
+
 	removed := make(chan error, 1)
 	go func() {
 		if err := e.removeAllAndWipe(t.Context()); err != nil {
+			removed <- err
+			return
+		}
+		// Check the wipe itself before Reset, which would hide data that the
+		// wipe left behind. Report through the channel because t.Fatal must
+		// not run off the test goroutine.
+		if err := checkRemovalOwnedStateWiped(e.st, id); err != nil {
 			removed <- err
 			return
 		}
@@ -174,6 +188,56 @@ func TestRemoveAllWaitsForAdmittedDeleteBeforeWipe(t *testing.T) {
 	if err != nil || len(entries) != 1 || entries[0].Name() != store.EnrollmentLockFile {
 		t.Errorf("state after removal = %v, %v, want only %s", entries, err, store.EnrollmentLockFile)
 	}
+}
+
+// removalOwnedFiles are the seeded state paths below the state directory that
+// device removal owns, outside the sandbox record.
+var removalOwnedFiles = [][]string{
+	{store.SandboxesDir, "leftover.tmp"},
+	{store.SnapshotsDir, "snap", "disk"},
+	{store.VMsDir, "vm", "rootfs"},
+	{store.ImagesDir, "base.img"},
+	{store.UpdateDir, "download"},
+	{store.ExecsFile},
+	{store.StatusFile},
+}
+
+func seedRemovalOwnedState(t *testing.T, st *store.Store) {
+	t.Helper()
+	for _, parts := range removalOwnedFiles {
+		path := st.Path(parts...)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("seed"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// checkRemovalOwnedStateWiped reports removal-owned data that is still on disk
+// after the wipe. The identity and agent.json stay, and the state
+// subdirectories stay as empty directories.
+func checkRemovalOwnedStateWiped(st *store.Store, id string) error {
+	var errs []error
+	if _, err := os.Stat(st.Path(store.SandboxesDir, id+".json")); !errors.Is(err, os.ErrNotExist) {
+		errs = append(errs, fmt.Errorf("sandbox record after wipe: stat = %v, want not exist", err))
+	}
+	for _, parts := range removalOwnedFiles {
+		if _, err := os.Lstat(st.Path(parts...)); !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, fmt.Errorf("%s after wipe: lstat = %v, want not exist", filepath.Join(parts...), err))
+		}
+	}
+	for _, sub := range []string{store.SandboxesDir, store.SnapshotsDir, store.VMsDir, store.ImagesDir, store.UpdateDir} {
+		entries, err := os.ReadDir(st.Path(sub))
+		if err != nil || len(entries) != 0 {
+			errs = append(errs, fmt.Errorf("state subdirectory %s after wipe = %v, %v, want empty", sub, entries, err))
+		}
+	}
+	if _, err := os.Stat(st.Path(store.AgentFile)); err != nil {
+		errs = append(errs, fmt.Errorf("agent.json after wipe: %w, want kept", err))
+	}
+	return errors.Join(errs...)
 }
 
 func checkNoDeleteWrites(t *testing.T, e *env, id string) func() {

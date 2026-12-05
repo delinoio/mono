@@ -285,6 +285,85 @@ func TestFitVerifiesBackupAtCurrentSize(t *testing.T) {
 	}
 }
 
+// rewriteBackupHeader reads the backup header of the disk image at path,
+// applies edit and writes it back with a valid header checksum, so only the
+// edited field makes the header differ from an intact one.
+func rewriteBackupHeader(t *testing.T, path string, sectors uint64, edit func(*header)) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	buf := make([]byte, SectorSize)
+	if _, err := f.ReadAt(buf, int64(sectors-1)*SectorSize); err != nil {
+		t.Fatal(err)
+	}
+	h, err := parseHeader(buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit(&h)
+	b, err := encodeHeader(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteAt(b, int64(sectors-1)*SectorSize); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestFitRejectsInconsistentBackupHeader checks that Fit on a disk that
+// already has the requested size returns a gpt error, and leaves the disk
+// unchanged, when the backup header has a valid checksum but does not
+// describe the primary table: it points at the primary entry array instead of
+// an independent copy, or it carries another disk GUID. Headers that agree
+// still pass without a write.
+func TestFitRejectsInconsistentBackupHeader(t *testing.T) {
+	const sectors = 1 << 14
+	otherGUID := [16]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
+	cases := []struct {
+		name    string
+		edit    func(*header)
+		wantErr string // empty when Fit must accept the disk
+	}{
+		{"backup entries at the primary array", func(h *header) { h.EntriesLBA = 2 }, "backup header places its entry array"},
+		{"backup entries at another sector", func(h *header) { h.EntriesLBA-- }, "backup header places its entry array"},
+		{"different disk GUID", func(h *header) { h.DiskGUID = otherGUID }, "backup header has disk GUID"},
+		{"matching headers", func(*header) {}, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			path := newDisk(t, sectors)
+			// Give both headers the same non-zero disk GUID first, so the
+			// cases compare a real GUID and not the zero value.
+			f, err := os.OpenFile(path, os.O_RDWR, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			tbl := read(t, path)
+			tbl.hdr.DiskGUID = [16]byte{0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
+			if err := tbl.Write(f); err != nil {
+				t.Fatal(err)
+			}
+			rewriteBackupHeader(t, path, sectors, c.edit)
+			before := diskDigest(t, f)
+			err = Fit(path)
+			if c.wantErr == "" {
+				if err != nil {
+					t.Fatalf("Fit of a disk with consistent headers: %v", err)
+				}
+			} else if err == nil || !strings.HasPrefix(err.Error(), "gpt:") || !strings.Contains(err.Error(), c.wantErr) {
+				t.Fatalf("Fit = %v, want a gpt error containing %q", err, c.wantErr)
+			}
+			if diskDigest(t, f) != before {
+				t.Fatal("Fit changed a disk of the current size")
+			}
+		})
+	}
+}
+
 func TestVerifyDetectsDamagedEntryArrays(t *testing.T) {
 	const sectors = 1 << 14
 	for _, c := range []struct {

@@ -984,9 +984,15 @@ func TestDNSForwarderSlowDialCountsAgainstDeadline(t *testing.T) {
 		deadline  = 600 * time.Millisecond
 		dialDelay = 400 * time.Millisecond
 	)
-	// The upstream reads the query and then stays silent and open.
+	// The upstream reports when it has read the whole query, then stays
+	// silent and open. Receipt proves the delayed dial connected and the
+	// forwarder copied the query before the deadline expired.
+	received := make(chan time.Time, 1)
 	up := startTCPUpstream(t, func(c net.Conn) {
-		readDNSFrame(c)
+		if _, err := readDNSFrame(c); err != nil {
+			return
+		}
+		received <- time.Now()
 		io.Copy(io.Discard, c)
 	})
 	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
@@ -1008,6 +1014,17 @@ func TestDNSForwarderSlowDialCountsAgainstDeadline(t *testing.T) {
 		t.Fatal("silent connection delivered data")
 	}
 	elapsed := time.Since(start)
+	var receivedAt time.Time
+	select {
+	case receivedAt = <-received:
+	default:
+		t.Fatalf("upstream never received the query: the dial did not connect before the %v deadline", deadline)
+	}
+	// The query reached the upstream after the dial delay and before the
+	// deadline, so the copy phase ran with the remaining budget.
+	if d := receivedAt.Sub(start); d < dialDelay-50*time.Millisecond || d >= deadline {
+		t.Fatalf("upstream received the query after %v, want within [%v, %v)", d, dialDelay, deadline)
+	}
 	// Without the shared deadline the copy phase would start a fresh budget
 	// after the dial and end at dialDelay+deadline.
 	if elapsed < deadline-50*time.Millisecond {
@@ -1017,6 +1034,46 @@ func TestDNSForwarderSlowDialCountsAgainstDeadline(t *testing.T) {
 		t.Fatalf("connection ended after %v: the dial time did not count against the %v deadline", elapsed, deadline)
 	}
 	requireTCPSlotFreeAfterDial(t, f)
+}
+
+// TestDNSForwarderDialFailedBeforeConnectNeverForwards is the control for
+// TestDNSForwarderSlowDialCountsAgainstDeadline: a dial that is still pending
+// at the deadline ends the guest connection at the same time as a successful
+// slow dial does, so only the upstream receipt tells the two apart. Here the
+// upstream must see no query.
+func TestDNSForwarderDialFailedBeforeConnectNeverForwards(t *testing.T) {
+	const deadline = 600 * time.Millisecond
+	received := make(chan struct{}, 1)
+	up := startTCPUpstream(t, func(c net.Conn) {
+		if _, err := readDNSFrame(c); err == nil {
+			received <- struct{}{}
+		}
+		io.Copy(io.Discard, c)
+	})
+	// The dial never connects: it waits for the admission deadline.
+	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	f := startTestDNS(t, up, slog.New(slog.NewJSONHandler(io.Discard, nil)), dnsLimits{maxUDPQueries: 1, maxTCPConns: 1, tcpDeadline: deadline, dial: dial})
+	defer f.Close()
+
+	start := time.Now()
+	c := dnsTCPConn(t, f, "never")
+	c.SetReadDeadline(time.Now().Add(deadline + 2*time.Second))
+	if _, err := c.Read(make([]byte, 1)); err == nil {
+		t.Fatal("connection with a failed dial delivered data")
+	}
+	elapsed := time.Since(start)
+	if elapsed < deadline-50*time.Millisecond {
+		t.Fatalf("connection ended after %v, before the %v deadline", elapsed, deadline)
+	}
+	requireTCPSlotFreeAfterDial(t, f)
+	select {
+	case <-received:
+		t.Fatal("upstream received a query although the dial never connected")
+	default:
+	}
 }
 
 // requireTCPSlotFreeAfterDial waits until the one TCP slot of f is free.

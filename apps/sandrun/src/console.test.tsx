@@ -43,6 +43,7 @@ import {
   AgentIntegrationService,
   DeleteAgentIntegrationRequestSchema,
   ListAgentIntegrationsRequestSchema,
+  type ListAgentIntegrationsResponse,
   ListAgentIntegrationsResponseSchema,
   UpdateAgentIntegrationRequestSchema,
 } from "@delino/sandrun-protos/v1/agent_integration_pb";
@@ -63,6 +64,7 @@ import {
   AcceptInvitationResponseSchema,
   type ListInvitationsRequest,
   type ListMembersRequest,
+  type ListMembersResponse,
   MemberService,
   type RemoveMemberRequest,
   type RevokeInvitationRequest,
@@ -94,7 +96,11 @@ import {
   type WatchQueueResponseSchema,
   WorkService,
 } from "@delino/sandrun-protos/v1/work_pb";
-import { isCancelledError, QueryClient } from "@tanstack/react-query";
+import {
+  type InfiniteData,
+  isCancelledError,
+  QueryClient,
+} from "@tanstack/react-query";
 import { toast } from "delino-ui/toast";
 import { StrictMode } from "react";
 import { completeListFixture } from "../e2e/complete-list-fixture.ts";
@@ -228,6 +234,7 @@ function renderConsole(
     signIn: options.signIn ?? (async () => {}),
     signInFailed: false,
     signOut: async () => {},
+    signOutFailed: false,
     getAccessToken: async () => "token",
   };
   const queryClient = trackQueryClient(
@@ -284,6 +291,67 @@ async function refetch(queryClient: QueryClient) {
   await act(async () => {
     await queryClient.refetchQueries({ type: "active" });
   });
+}
+
+/**
+ * Changes the cached organization roster and clicks a confirmation in one
+ * synchronous step. React cannot commit the cache change before the click
+ * handler runs, so the dialog still renders the former roster while the query
+ * cache already holds the new one.
+ */
+type RosterChange =
+  "terminal error" | "absent target" | "owner target" | "no data";
+
+async function confirmAfterRosterChange(
+  queryClient: QueryClient,
+  change: RosterChange,
+  targetUserId: string,
+  confirm: HTMLElement,
+) {
+  const [query, ...others] = queryClient.getQueryCache().findAll({
+    predicate: (candidate) =>
+      (candidate.queryKey[1] as { methodName?: string } | undefined)
+        ?.methodName === "ListMembers",
+  });
+  if (!query || others.length > 0) {
+    throw new Error("expected exactly one cached roster");
+  }
+  await act(async () => {
+    switch (change) {
+      case "terminal error":
+        query.setState({
+          status: "error",
+          error: new ConnectError("access revoked", Code.PermissionDenied),
+        });
+        break;
+      case "no data":
+        query.setState({ status: "pending", data: undefined, error: null });
+        break;
+      case "absent target":
+      case "owner target":
+        queryClient.setQueryData<InfiniteData<ListMembersResponse>>(
+          query.queryKey,
+          (former) =>
+            former && {
+              ...former,
+              pages: former.pages.map((page) => ({
+                ...page,
+                members:
+                  change === "absent target"
+                    ? page.members.filter((m) => m.userId !== targetUserId)
+                    : page.members.map((m) =>
+                        m.userId === targetUserId
+                          ? { ...m, role: Role.OWNER }
+                          : m,
+                      ),
+              })),
+            },
+        );
+        break;
+    }
+    fireEvent.click(confirm);
+  });
+  await settle();
 }
 
 function failingTransport(
@@ -361,6 +429,7 @@ describe("entry URLs during session restoration", () => {
             signIn: async () => {},
             signInFailed: false,
             signOut: async () => {},
+            signOutFailed: false,
             getAccessToken: async () => "token",
           }}
         >
@@ -875,6 +944,7 @@ describe("leave organization confirmation", () => {
       signIn: async () => {},
       signInFailed: false,
       signOut: async () => {},
+      signOutFailed: false,
       getAccessToken: async () => "token",
     };
     const view = (userId: Auth["userId"]) => (
@@ -1145,6 +1215,28 @@ describe("member removal confirmation", () => {
     },
   );
 
+  test.each([
+    "terminal error",
+    "absent target",
+    "owner target",
+    "no data",
+  ] as const)(
+    "sends no removal when the cached roster has a %s before the click renders",
+    async (change) => {
+      const { queryClient, remove } = await openRemoval();
+      const dialog = screen.getByRole("alertdialog");
+      await confirmAfterRosterChange(
+        queryClient,
+        change,
+        target.userId,
+        within(dialog).getByRole("button", { name: "Remove member" }),
+      );
+      expect(remove).not.toHaveBeenCalled();
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      expect(remove).not.toHaveBeenCalled();
+    },
+  );
+
   test("waits for the selected member after a partial roster and a failed continuation", async () => {
     const { fixture, queryClient, remove } = await openRemoval();
     fixture.members = [];
@@ -1409,6 +1501,33 @@ describe("organization member pagination", () => {
     );
     expect(tokens(lists)).toEqual(["", "p2", "", "p2"]);
   });
+
+  test.each([
+    "terminal error",
+    "absent target",
+    "owner target",
+    "no data",
+  ] as const)(
+    "sends no ownership transfer when the cached roster has a %s before the click renders",
+    async (change) => {
+      const { transport, transfer } = await rosterFixture();
+      const client = renderConsole(`/orgs/${MOCK_IDS.acme}/settings`, {
+        transport,
+      });
+      await openTransfer();
+      await confirmAfterRosterChange(
+        client,
+        change,
+        laterMemberId,
+        within(transferConfirmation()!).getByRole("button", {
+          name: "Transfer ownership",
+        }),
+      );
+      expect(transfer).not.toHaveBeenCalled();
+      await waitFor(() => expect(transferConfirmation()).toBeNull());
+      expect(transfer).not.toHaveBeenCalled();
+    },
+  );
 
   test.each(["absent", "ineligible", "permission denied"] as const)(
     "requires a new ownership confirmation after the roster recovers from %s",
@@ -2431,6 +2550,86 @@ describe("OwnSand link", () => {
     expect(readLink.mock.calls.length).toBeGreaterThan(readsBeforeSubmit);
   });
 
+  test("never keeps the OwnSand API key in the mutation cache", async () => {
+    const mock = createMockTransport();
+    const rejected = "osk_synthetic_rejected_value";
+    const retried = "osk_synthetic_retried_value";
+    const accepted = "osk_synthetic_accepted_value";
+    const received: string[] = [];
+    const linkTransport = createRouterTransport((router) => {
+      router.service(OwnSandLinkService, {
+        getOwnSandLink: () => ({
+          link: {
+            organizationId: MOCK_IDS.acme,
+            ownsandLinkId: MOCK_IDS.ownsandAcmeLink,
+            ownsandOrganizationId: MOCK_IDS.ownsandAcme,
+            state: OwnSandLinkState.ACTIVE,
+            credentialSet: true,
+            createTime: { seconds: 1_700_000_000n, nanos: 0 },
+          },
+        }),
+        setOwnSandLink(request) {
+          received.push(request.ownsandApiKey);
+          if (request.ownsandApiKey === rejected) {
+            throw new ConnectError("Key rejected", Code.PermissionDenied);
+          }
+          return {};
+        },
+      });
+    });
+    const queryClient = renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, {
+      transport: {
+        ...mock,
+        unary(method, ...args) {
+          return method.parent === OwnSandLinkService
+            ? linkTransport.unary(method, ...args)
+            : mock.unary(method, ...args);
+        },
+      },
+    });
+    // A mutation keeps its variables after it settles, so serialize every
+    // cached mutation and look for the synthetic values.
+    const expectKeysAbsent = () => {
+      const cached = JSON.stringify(
+        queryClient
+          .getMutationCache()
+          .getAll()
+          .map(({ options, state }) => ({
+            key: options.mutationKey,
+            variables: state.variables,
+            context: state.context,
+            data: state.data,
+            error: state.error?.message,
+          })),
+        (_, value: unknown) =>
+          typeof value === "bigint" ? value.toString() : value,
+      );
+      for (const key of [rejected, retried, accepted]) {
+        expect(cached).not.toContain(key);
+      }
+    };
+
+    const first = await openReplacement(rejected);
+    await click(first.submit);
+    // The rejection is shown and the dialog stays open for a retry.
+    expect(await within(first.dialog).findByRole("alert")).toBeTruthy();
+    expect(received).toEqual([rejected]);
+    expect(first.input.value).toBe("");
+    expectKeysAbsent();
+
+    await type(first.input, retried);
+    await click(first.submit);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(received).toEqual([rejected, retried]);
+    expectKeysAbsent();
+
+    const second = await openReplacement(accepted);
+    await click(second.submit);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(received).toEqual([rejected, retried, accepted]);
+    expectKeysAbsent();
+  });
+
   test("removing the link needs a confirmation", async () => {
     renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`);
     await click(await screen.findByRole("button", { name: "Remove link" }));
@@ -2836,6 +3035,199 @@ describe("integrations", () => {
     await click(form.getByRole("button", { name: opening.action }));
     expect(mutations).toEqual(["SetOwnSandLink"]);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  describe("stale agent integration dialogs", () => {
+    const stale = [
+      {
+        action: "Edit",
+        title: "Edit claude-team",
+        role: "dialog",
+        submit: "Save changes",
+        mutation: "UpdateAgentIntegration",
+      },
+      {
+        action: "Delete",
+        title: "Delete claude-team?",
+        role: "alertdialog",
+        submit: "Delete integration",
+        mutation: "DeleteAgentIntegration",
+      },
+    ] as const;
+    const claudeRow = "claude-team · Claude Code";
+
+    /** Renders the integrations page over a list that tests can change. */
+    function renderChangingIntegrationList(
+      mockOptions: MockTransportOptions = {},
+    ) {
+      const mock = createMockTransport(mockOptions);
+      const mutations: string[] = [];
+      const hidden = new Set<string>();
+      let continuationGate: Promise<void> | undefined;
+      const transport: Transport = {
+        ...mock,
+        async unary(method, signal, timeout, header, input, context) {
+          if (
+            method.name === "UpdateAgentIntegration" ||
+            method.name === "DeleteAgentIntegration"
+          ) {
+            mutations.push(method.name);
+          }
+          const request = create(method.input, input);
+          const isContinuation =
+            isMessage(request, ListAgentIntegrationsRequestSchema) &&
+            request.pageToken !== "";
+          if (isContinuation) await continuationGate;
+          const response = await mock.unary(
+            method,
+            signal,
+            timeout,
+            header,
+            input,
+            context,
+          );
+          if (
+            isMessage(response.message, ListAgentIntegrationsResponseSchema)
+          ) {
+            response.message.integrations =
+              response.message.integrations.filter(
+                ({ agentIntegrationId }) => !hidden.has(agentIntegrationId),
+              );
+          }
+          return response;
+        },
+      };
+      const queryClient = renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, {
+        transport,
+      });
+      return {
+        queryClient,
+        mutations,
+        hide: (id: string) => hidden.add(id),
+        holdContinuation() {
+          let release = () => {};
+          continuationGate = new Promise((resolve) => {
+            release = resolve;
+          });
+          return () => {
+            release();
+            continuationGate = undefined;
+          };
+        },
+      };
+    }
+
+    function cachedIntegrationList(queryClient: QueryClient) {
+      const [query, ...others] = queryClient.getQueryCache().findAll({
+        predicate: (candidate) =>
+          (candidate.queryKey[1] as { methodName?: string } | undefined)
+            ?.methodName === "ListAgentIntegrations",
+      });
+      if (!query || others.length > 0) {
+        throw new Error("expected exactly one cached integration list");
+      }
+      return query;
+    }
+
+    async function openStaleDialog(opening: (typeof stale)[number]) {
+      const row = (await screen.findByText(claudeRow)).closest("li")!;
+      await click(within(row).getByRole("button", { name: opening.action }));
+      const dialog = await screen.findByRole(opening.role, {
+        name: opening.title,
+      });
+      if (opening.action === "Edit") {
+        await type(within(dialog).getByLabelText("Name"), "claude-renamed");
+      }
+      return dialog;
+    }
+
+    test.each(stale)(
+      "closes the $action dialog when a complete refresh omits the integration",
+      async (opening) => {
+        const { queryClient, mutations, hide } =
+          renderChangingIntegrationList();
+        const dialog = await openStaleDialog(opening);
+
+        hide(MOCK_IDS.claudeIntegration);
+        await refetch(queryClient);
+
+        await waitFor(() => expect(dialog.isConnected).toBe(false));
+        expect(screen.queryByRole(opening.role)).toBeNull();
+        expect(screen.queryByText(claudeRow)).toBeNull();
+        expect(screen.getByText("codex-prod · OpenAI Codex")).toBeTruthy();
+        expect(mutations).toEqual([]);
+      },
+    );
+
+    test.each(stale)(
+      "sends no $action mutation when the cache omits the integration before React renders",
+      async (opening) => {
+        const { queryClient, mutations } = renderChangingIntegrationList();
+        const dialog = await openStaleDialog(opening);
+        const submit = within(dialog).getByRole("button", {
+          name: opening.submit,
+        });
+        const query = cachedIntegrationList(queryClient);
+
+        await act(async () => {
+          queryClient.setQueryData<InfiniteData<ListAgentIntegrationsResponse>>(
+            query.queryKey,
+            (former) =>
+              former && {
+                ...former,
+                pages: former.pages.map((page) => ({
+                  ...page,
+                  integrations: page.integrations.filter(
+                    ({ agentIntegrationId }) =>
+                      agentIntegrationId !== MOCK_IDS.claudeIntegration,
+                  ),
+                })),
+              },
+          );
+          fireEvent.click(submit);
+        });
+        await settle();
+
+        expect(mutations).toEqual([]);
+        await waitFor(() => expect(dialog.isConnected).toBe(false));
+      },
+    );
+
+    test.each(stale)(
+      "keeps the $action dialog open and usable while a partial page cannot prove absence",
+      async (opening) => {
+        const { queryClient, mutations, holdContinuation } =
+          renderChangingIntegrationList({ agentIntegrationPageSize: 1 });
+        const dialog = await openStaleDialog(opening);
+        const release = holdContinuation();
+        try {
+          const query = cachedIntegrationList(queryClient);
+          await act(async () => {
+            // Leave only the first page, which names a continuation token.
+            queryClient.setQueryData<
+              InfiniteData<ListAgentIntegrationsResponse>
+            >(
+              query.queryKey,
+              (former) =>
+                former && {
+                  pages: former.pages.slice(0, 1),
+                  pageParams: former.pageParams.slice(0, 1),
+                },
+            );
+          });
+          await settle();
+          expect(screen.queryByText(claudeRow)).toBeNull();
+          expect(dialog.isConnected).toBe(true);
+
+          await click(
+            within(dialog).getByRole("button", { name: opening.submit }),
+          );
+          expect(mutations).toEqual([opening.mutation]);
+        } finally {
+          await act(async () => release());
+        }
+      },
+    );
   });
 
   function renderCreateIntegrationFixture({ holdFirstPage = false } = {}) {
@@ -8790,6 +9182,56 @@ describe("form dialog openings", () => {
 });
 
 describe("personal API key pages", () => {
+  test("adds the key ID to an open revoke confirmation when a refresh brings a colliding key", async () => {
+    const organizationId = MOCK_IDS.acme;
+    // Every created key gets the same display prefix, so same-named keys collide.
+    const mock = createMockTransport({
+      createCredentialSecret: () => "sandrun_collide0000000000000000",
+    });
+    const revoked: string[] = [];
+    const transport: Transport = {
+      ...mock,
+      unary(method, ...args) {
+        if (method.name === "RevokeApiKey") {
+          revoked.push((args[3] as { apiKeyId: string }).apiKeyId);
+        }
+        return mock.unary(method, ...args);
+      },
+    };
+    const apiKeys = createClient(ApiKeyService, transport);
+    const original = (
+      await apiKeys.createApiKey({ organizationId, name: "twin-key" })
+    ).apiKey!;
+    const queryClient = renderConsole(`/orgs/${organizationId}/api-keys`, {
+      transport,
+    });
+
+    await click(
+      await screen.findByRole("button", {
+        name: "Revoke twin-key (sandrun_c…)",
+      }),
+    );
+    const unique = await screen.findByRole("alertdialog", {
+      name: "Revoke twin-key (sandrun_c…)?",
+    });
+    expect(unique.textContent).not.toContain("Key ID");
+
+    // A refresh now returns a second key with the same name and prefix.
+    const colliding = (
+      await apiKeys.createApiKey({ organizationId, name: "twin-key" })
+    ).apiKey!;
+    expect(colliding.apiKeyId).not.toBe(original.apiKeyId);
+    await act(async () => {
+      await queryClient.invalidateQueries();
+    });
+
+    const named = await screen.findByRole("alertdialog", {
+      name: `Revoke twin-key (sandrun_c… · Key ID: ${original.apiKeyId})?`,
+    });
+    await click(within(named).getByRole("button", { name: "Revoke key" }));
+    await waitFor(() => expect(revoked).toEqual([original.apiKeyId]));
+  });
+
   test.each([true, false])(
     "refreshes a pending, uncached first page only after a successful create: %s",
     async (succeeds) => {
@@ -10138,6 +10580,9 @@ describe("invitations", () => {
     for (let i = 0; i <= MAX_PAGE_SIZE; i++) {
       seeded.push(await client.createInvitation(invite));
     }
+    // The page token is the ID of the last invitation on a full page. Every
+    // read has the same 200th invitation at that position.
+    const pageCursor = seeded[MAX_PAGE_SIZE - 1].invitation!.invitationId;
     renderConsole(`/orgs/${organizationId}/members`, { transport });
     const list = await screen.findByRole("list", {
       name: "Pending invitations",
@@ -10183,7 +10628,7 @@ describe("invitations", () => {
         pageSize,
       })),
     ).toEqual(
-      ["", "200", "", "200", "", "200"].map((pageToken) => ({
+      ["", pageCursor, "", pageCursor, "", pageCursor].map((pageToken) => ({
         organizationId,
         pageToken,
         pageSize: MAX_PAGE_SIZE,
@@ -10196,8 +10641,13 @@ describe("invitations", () => {
       failContinuation: true,
     });
     const organizationId = MOCK_IDS.acme;
+    let lastInvitationId = "";
     for (let i = 0; i < MAX_PAGE_SIZE; i++) {
-      await client.createInvitation({ organizationId, role: Role.MEMBER });
+      const { invitation } = await client.createInvitation({
+        organizationId,
+        role: Role.MEMBER,
+      });
+      lastInvitationId = invitation!.invitationId;
     }
     renderConsole(`/orgs/${organizationId}/members`, { transport });
     const retry = await screen.findByRole("button", { name: "Try again" });
@@ -10210,11 +10660,12 @@ describe("invitations", () => {
       name: "Pending invitations",
     });
     expect(within(list).getAllByRole("listitem").length).toBe(200);
+    // A full page returns the last invitation ID, then an empty terminal page.
     expect(listRequests.map(({ pageToken }) => pageToken)).toEqual([
       "",
-      "200",
+      lastInvitationId,
       "",
-      "200",
+      lastInvitationId,
     ]);
   });
 
@@ -10717,6 +11168,77 @@ describe("invitations", () => {
       expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
       await click(screen.getByRole("link", { name: "SandRun" }));
       expect(await screen.findByRole("link", { name: /Contoso/ })).toBeTruthy();
+    },
+  );
+
+  test.each([
+    { outcome: "success", error: undefined },
+    {
+      outcome: "failure",
+      error: new ConnectError("Earlier acceptance failed", Code.NotFound),
+    },
+  ])(
+    "mounts a fresh invitation form for a batched return when the earlier acceptance settles with $outcome",
+    async ({ error }) => {
+      const { transport, calls } = gatedTransport("AcceptInvitation");
+      const queryClient = renderConsole(
+        `/invitations/accept#secret=${MOCK_INVITATION_SECRET}`,
+        { transport, staleTime: Infinity },
+      );
+      // An inactive cached list is marked invalid by the success refresh.
+      const organizations = createQueryOptions(
+        OrganizationService.method.listOrganizations,
+        { pageSize: MAX_PAGE_SIZE },
+        { transport },
+      );
+      await queryClient.fetchQuery(organizations);
+      const earlierJoin = screen.getByRole<HTMLButtonElement>("button", {
+        name: "Join organization",
+      });
+      await click(earlierJoin);
+      expect(calls).toHaveLength(1);
+      expect(earlierJoin.disabled).toBe(true);
+
+      // Leave and return in one React update so that the route never renders
+      // as another page. The returned link carries the same secret.
+      await act(async () => {
+        window.history.pushState(null, "", "/");
+        window.dispatchEvent(new PopStateEvent("popstate"));
+        window.history.pushState(
+          null,
+          "",
+          `/invitations/accept#secret=${MOCK_INVITATION_SECRET}`,
+        );
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
+
+      // A fresh mount has none of the earlier visit's pending state. Its
+      // hashchange effect consumes the returned fragment on mount.
+      const join = screen.getByRole<HTMLButtonElement>("button", {
+        name: "Join organization",
+      });
+      expect(join).not.toBe(earlierJoin);
+      expect(join.disabled).toBe(false);
+      expect(invitationInput().value).toBe(MOCK_INVITATION_SECRET);
+      expect(window.location.hash).toBe("");
+
+      expect(
+        queryClient.getQueryState(organizations.queryKey)?.isInvalidated,
+      ).toBe(false);
+      await act(async () => calls[0].settle(error));
+
+      // The earlier acceptance neither navigates nor changes the new form.
+      expect(window.location.pathname).toBe("/invitations/accept");
+      expect(join.disabled).toBe(false);
+      expect(invitationInput().value).toBe(MOCK_INVITATION_SECRET);
+      expect(screen.queryByText("Earlier acceptance failed")).toBeNull();
+      expect(screen.queryByText(invitationRecoveryNotice)).toBeNull();
+      expect(calls).toHaveLength(1);
+      expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
+      // A successful acceptance still refreshes the organization list.
+      expect(
+        queryClient.getQueryState(organizations.queryKey)?.isInvalidated,
+      ).toBe(error === undefined);
     },
   );
 

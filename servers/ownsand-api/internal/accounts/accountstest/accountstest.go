@@ -573,9 +573,23 @@ func (h handler) ReportUsage(_ context.Context, req *connect.Request[accountsv1.
 	return connect.NewResponse(resp), nil
 }
 
+// validateService is the service check that the handlers of accounts-api run
+// before they read or change billing state. The fixture serves the Ownsand
+// service only, so a missing, unknown or other service gets the same
+// invalid_argument error as an unknown service gets from accounts-api.
+func validateService(s accountsv1.ServiceId) error {
+	if s != accountsv1.ServiceId_SERVICE_ID_OWNSAND {
+		return connect.NewError(connect.CodeInvalidArgument, errors.New("service must be a known service"))
+	}
+	return nil
+}
+
 func (h handler) ListBillingStatusChanges(_ context.Context, req *connect.Request[accountsv1.ListBillingStatusChangesRequest]) (*connect.Response[accountsv1.ListBillingStatusChangesResponse], error) {
 	f := h.f
 	if err := f.begin(MethodListBillingStatusChanges); err != nil {
+		return nil, err
+	}
+	if err := validateService(req.Msg.GetService()); err != nil {
 		return nil, err
 	}
 	if req.Msg.GetAfterSequence() < 0 {
@@ -612,6 +626,9 @@ func (h handler) ListBillingStatusChanges(_ context.Context, req *connect.Reques
 func (h handler) LinkOrganization(_ context.Context, req *connect.Request[accountsv1.LinkOrganizationRequest]) (*connect.Response[accountsv1.LinkOrganizationResponse], error) {
 	f := h.f
 	if err := f.begin(MethodLinkOrganization); err != nil {
+		return nil, err
+	}
+	if err := validateService(req.Msg.GetService()); err != nil {
 		return nil, err
 	}
 	resp, gate, err := f.linkOrganization(req.Msg)
@@ -660,6 +677,9 @@ func (f *Server) linkOrganization(m *accountsv1.LinkOrganizationRequest) (*accou
 func (h handler) UnlinkOrganization(_ context.Context, req *connect.Request[accountsv1.UnlinkOrganizationRequest]) (*connect.Response[accountsv1.UnlinkOrganizationResponse], error) {
 	f := h.f
 	if err := f.begin(MethodUnlinkOrganization); err != nil {
+		return nil, err
+	}
+	if err := validateService(req.Msg.GetService()); err != nil {
 		return nil, err
 	}
 	f.mu.Lock()
@@ -780,6 +800,9 @@ func (h handler) ListManageableBillingAccounts(_ context.Context, req *connect.R
 func (h handler) GetOrganizationBilling(_ context.Context, req *connect.Request[accountsv1.GetOrganizationBillingRequest]) (*connect.Response[accountsv1.GetOrganizationBillingResponse], error) {
 	f := h.f
 	if err := f.begin(MethodGetOrganizationBilling); err != nil {
+		return nil, err
+	}
+	if err := validateService(req.Msg.GetService()); err != nil {
 		return nil, err
 	}
 	org := req.Msg.GetOrganizationId()

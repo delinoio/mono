@@ -133,6 +133,12 @@ func TestProcessPauseRollsBackFailedWorkerConfirmation(t *testing.T) {
 			callerDeadline, _ := ctx.Deadline()
 			var observedErr error
 			var observationDeadline time.Time
+			// probeReturned records that the injected probe error reached the
+			// confirmation loop for the target child. The manager maps every
+			// failure to the same internal error and RUNNING state, so without
+			// this flag an earlier failure, such as a transient process listing
+			// error, would satisfy the observation error case.
+			probeReturned := false
 			target.observeWorkerStopped = func(ctx context.Context, pid int) (bool, error) {
 				if tc.name == "worker timeout" {
 					// Simulate a worker that never confirms SIGSTOP. The OS
@@ -157,6 +163,7 @@ func TestProcessPauseRollsBackFailedWorkerConfirmation(t *testing.T) {
 				}
 				observationDeadline, _ = ctx.Deadline()
 				if tc.cause == probeErr {
+					probeReturned = true
 					return false, probeErr
 				}
 				if tc.cause == context.Canceled {
@@ -185,7 +192,11 @@ func TestProcessPauseRollsBackFailedWorkerConfirmation(t *testing.T) {
 					entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
 					t.Fatalf("failed Pause = %v, %v, want RUNNING and an internal error", entry, err)
 				}
-				if tc.cause != probeErr && !errors.Is(observedErr, tc.cause) {
+				if tc.cause == probeErr {
+					if !probeReturned {
+						t.Fatalf("failed Pause = %v, but the injected probe error was never returned for worker PID %d, so the failure came from another step", err, child)
+					}
+				} else if !errors.Is(observedErr, tc.cause) {
 					t.Fatalf("worker observation context ended with %v, want %v", observedErr, tc.cause)
 				}
 			}
@@ -442,4 +453,64 @@ func awaitPause(t *testing.T, done <-chan struct{}, what string) {
 	case <-time.After(8 * time.Second):
 		t.Fatalf("%s did not complete", what)
 	}
+}
+
+// expiredDeadlineContext reports a deadline that has passed without ever
+// publishing a cancellation. It models a context whose timer has not run yet:
+// Done is nil and Err stays nil, so only the clock shows the expiry.
+type expiredDeadlineContext struct {
+	context.Context
+	deadline time.Time
+}
+
+func (c expiredDeadlineContext) Deadline() (time.Time, bool) { return c.deadline, true }
+
+func TestWaitWorkersStoppedEnforcesAbsoluteDeadline(t *testing.T) {
+	for _, withWorker := range []bool{false, true} {
+		name := "scan without workers"
+		if withWorker {
+			name = "scan with an unconfirmed worker"
+		}
+		t.Run(name, func(t *testing.T) {
+			rt := newRuntime(t)
+			target := createSandbox(t, rt).(*vm)
+			// The group must hold a live process for pendingWorker to
+			// keep it, so the unconfirmed case starts a real worker.
+			group := -1
+			var procs []process
+			if withWorker {
+				shell, child := startWorker(t, target)
+				group = shell
+				procs = []process{{pid: child, ppid: shell, pgid: shell}}
+			}
+			target.listProcesses = func(context.Context) ([]process, error) { return procs, nil }
+			target.observeWorkerStopped = func(context.Context, int) (bool, error) { return false, nil }
+			// A deadline in the past with no published cancellation.
+			expired := expiredDeadlineContext{
+				Context:  context.Background(),
+				deadline: time.Now().Add(-time.Second),
+			}
+			err := target.waitWorkersStopped(expired, []int{group})
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("waitWorkersStopped after the deadline = %v, want context.DeadlineExceeded", err)
+			}
+			if withWorker {
+				want := fmt.Sprintf("worker PID %d in group %d", procs[0].pid, group)
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("waitWorkersStopped error = %q, want it to name %q", err, want)
+				}
+			}
+		})
+	}
+
+	t.Run("scan inside the deadline", func(t *testing.T) {
+		rt := newRuntime(t)
+		target := createSandbox(t, rt).(*vm)
+		target.listProcesses = func(context.Context) ([]process, error) { return nil, nil }
+		ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
+		defer cancel()
+		if err := target.waitWorkersStopped(ctx, []int{-1}); err != nil {
+			t.Fatalf("waitWorkersStopped inside the deadline = %v, want nil", err)
+		}
+	})
 }

@@ -2,7 +2,7 @@
 import type { Transport } from "@connectrpc/connect";
 import { TransportProvider } from "@connectrpc/connect-query";
 import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { Button } from "delino-ui/button";
+import { Button, ButtonVariant } from "delino-ui/button";
 import { ToastRegion } from "delino-ui/toast";
 import {
   type ReactNode,
@@ -171,7 +171,7 @@ function Routes({
   if (route.id === RouteId.Invitation || route.id === RouteId.GitHubSetup) {
     return (
       <EntryRoute
-        key={route.id === RouteId.GitHubSetup ? visitId : route.id}
+        key={visitId}
         id={route.id}
         configured={configured}
         initialEntry={visitId === 0 ? initialEntry : undefined}
@@ -313,7 +313,7 @@ function SignIn({
   configured: boolean;
   notice?: MessageKey;
 }) {
-  const { storageUnavailable } = useAuth();
+  const { storageUnavailable, signOut, signOutFailed } = useAuth();
   const { t } = useI18n();
   return (
     <>
@@ -321,6 +321,22 @@ function SignIn({
       <main className="sign-in">
         <h1>SandRun</h1>
         <p className="muted">{t("signIn.tagline")}</p>
+        {/* The SDK clears the local session before it contacts the provider,
+            so a failed shared sign-out lands here, where the user has no
+            sign-out control. Keep the failure and its retry visible. */}
+        {signOutFailed ? (
+          <div className="notice notice-error" role="alert">
+            <p>{t("auth.sharedSignOutFailed")}</p>
+            <Button
+              type="button"
+              variant={ButtonVariant.Secondary}
+              pendingAnnouncement={t("common.loading")}
+              onClick={() => signOut()}
+            >
+              {t("auth.retrySignOut")}
+            </Button>
+          </div>
+        ) : null}
         {notice !== undefined && configured && !storageUnavailable ? (
           <p>{t(notice)}</p>
         ) : null}

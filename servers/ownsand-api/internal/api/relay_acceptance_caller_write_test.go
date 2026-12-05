@@ -48,6 +48,12 @@ func (w *stalledCallerWriter) Unwrap() http.ResponseWriter { return w.ResponseWr
 // write while the agent grants credit, receives the forwarded request and
 // replies over a separate HTTP/2 connection. In every case the handler
 // resumes after the acceptance window from send completion has expired.
+//
+// The relay runs on a test clock, so the test places each frame at its elapsed
+// time instead of sleeping. The test advances the clock only after an echo
+// shows that the relay writer confirmed the forwarded request or that the
+// relay reader dispatched the previous frame. The context timeout stays as a
+// real-time watchdog.
 func TestRelayAcceptanceWhileCallerWriteStalls(t *testing.T) {
 	t.Parallel()
 	const acceptance = time.Second
@@ -77,12 +83,15 @@ func TestRelayAcceptanceWhileCallerWriteStalls(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			clock := testenv.NewClock()
 			env := testenv.New(t, func(o *app.Options) {
+				o.RelayClock = clock
 				o.RelayTiming.Acceptance = acceptance
 				o.RelayTiming.Rotation = 30 * time.Second
 				o.RelayTiming.RequestDeadline = 10 * time.Second
 				o.RelayTiming.Keepalive = 20 * time.Millisecond
-				// Keep idle relay frames out of the test's echo barriers.
+				// Keep idle relay frames out of the test's echo barriers. The
+				// test clock never reaches this interval.
 				limits := relay.DefaultLimits()
 				limits.Keepalive = time.Minute
 				o.RelayLimits = &limits
@@ -200,25 +209,34 @@ func TestRelayAcceptanceWhileCallerWriteStalls(t *testing.T) {
 			// so the handler cannot observe forwarding completion when it happens.
 			send(execStreamID, sandboxID, &ownsandv1.RelayWindowUpdate{IncrementBytes: datapath.MinWindowSize})
 			receive(func(f *ownsandv1.DataFrame) bool { return f.GetExecRequest().GetExecId() == req.GetExecId() })
-			afterDeadline := time.NewTimer(2 * acceptance)
-			defer afterDeadline.Stop()
+			// The relay writer opens the acceptance window when it confirms
+			// the send of the request, and it serves this echo request only
+			// after that. The window therefore starts at elapsed time zero.
+			echo()
+			// pastDeadline moves the clock beyond the original window and
+			// the window that the filler extends.
+			pastDeadline := func() { clock.Advance(2*acceptance - clock.Elapsed()) }
 			if tc.late {
-				<-afterDeadline.C
+				pastDeadline()
 			}
 			if tc.extend {
-				time.Sleep(3 * acceptance / 4)
+				// The filler arrives at 750 ms, inside the original window,
+				// and moves the deadline to 1,750 ms.
+				clock.Advance(3 * acceptance / 4)
 				send(fillerID, sandboxID, &ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Stdout{
 					Stdout: &ownsandv1.ExecOutput{Data: make([]byte, relay.LargeFrameBytes)},
 				}})
-				echo()
-				time.Sleep(acceptance / 2)
+				echo() // The relay reader has dispatched the filler before the echo.
+				// The notice arrives at 1,250 ms, after the original
+				// deadline and before the extended one.
+				clock.Advance(acceptance / 2)
 			}
 			for _, payload := range tc.reply {
 				send(execStreamID, sandboxID, payload)
 			}
 			echo() // The relay reader has dispatched every reply before the echo.
 			if !tc.late {
-				<-afterDeadline.C
+				pastDeadline()
 			}
 			close(resume)
 

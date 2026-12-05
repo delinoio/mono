@@ -331,3 +331,18 @@ func TestUncoveredIgnoresStaleGroupRunner(t *testing.T) {
 		t.Fatalf("uncovered with a current-group runner = %q", got)
 	}
 }
+
+func TestUncoveredIgnoresStaleLabelRunner(t *testing.T) {
+	e := testEngine()
+	t0 := time.Unix(1_800_000_000, 0)
+	gh := sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB
+	queued := []*Request{{ID: "g1", Kind: gh, ProfileID: "pg", PoolKey: "inst-a", State: reqQueued, QueueTime: t0}}
+	runners := []*Runner{{ID: "old", Kind: gh, ProfileID: "pg", PoolKey: "inst-a", State: runWaiting, staleLabel: true}}
+	if got := ids(e.uncovered(queued, runners)); got != "g1" {
+		t.Fatalf("uncovered with an old-label runner = %q", got)
+	}
+	runners = append(runners, &Runner{ID: "new", Kind: gh, ProfileID: "pg", PoolKey: "inst-a", State: runWaiting})
+	if got := ids(e.uncovered(queued, runners)); got != "" {
+		t.Fatalf("uncovered with a current-label runner = %q", got)
+	}
+}

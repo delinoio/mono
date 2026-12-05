@@ -298,6 +298,9 @@ func (h AgentHandler) Channel(ctx context.Context, stream *connect.BidiStream[ow
 		// here, so a concurrent sendCommand either stored its record before
 		// this call (and is marked) or sees the closed channel (and starts
 		// the expiry itself).
+		if hook := h.beforeCommandMarkClosed.Load(); hook != nil {
+			(*hook)(conn)
+		}
 		expiring := h.commands.markClosed(conn.DeviceID, conn.Generation, h.commandRetentionNow())
 		stalled := false
 		select {
@@ -346,7 +349,17 @@ func (h AgentHandler) Channel(ctx context.Context, stream *connect.BidiStream[ow
 		case env := <-inbound:
 			env, err := stateReport.receive(env, conn.Reconciled())
 			if err != nil {
-				conn.Close(err)
+				var epochErr *invalidStateEpochError
+				if errors.As(err, &epochErr) {
+					// The first page of an initial report cannot be reconciled
+					// yet, so the channel closes with the same cause and
+					// diagnostics as an unpaged report. The handler still
+					// returns the invalid-argument wire error.
+					h.warnRejectedStateEpoch(conn.Context(), conn, epochErr.valueBytes)
+					conn.Close(errInitialStateReportFailed)
+				} else {
+					conn.Close(err)
+				}
 				return err
 			}
 			if env == nil {
@@ -703,11 +716,18 @@ func (s *Service) handleCapabilityReport(ctx context.Context, conn *hub.Conn, r 
 	return s.evaluateUpdate(ctx, conn, updateEvaluationRequired)
 }
 
+// warnRejectedStateEpoch logs the rejection of an invalid state_epoch of a
+// full or first-page state report. It records the field and the value length
+// and never the value.
+func (s *Service) warnRejectedStateEpoch(ctx context.Context, conn *hub.Conn, valueBytes int) {
+	s.Logger.WarnContext(ctx, "agent_state_report_rejected", slog.String("device_id", conn.DeviceID),
+		slog.String("channel_id", conn.ID), slog.String("field", "state_epoch"), slog.Int("value_bytes", valueBytes))
+}
+
 func (s *Service) handleStateReport(ctx context.Context, conn *hub.Conn, r *ownsandv1.StateReport) error {
 	epoch := r.GetStateEpoch()
 	if !uuidv7.Valid(epoch) {
-		s.Logger.WarnContext(ctx, "agent_state_report_rejected", slog.String("device_id", conn.DeviceID),
-			slog.String("channel_id", conn.ID), slog.String("field", "state_epoch"), slog.Int("value_bytes", len(epoch)))
+		s.warnRejectedStateEpoch(ctx, conn, len(epoch))
 		if !conn.Reconciled() {
 			conn.Close(errInitialStateReportFailed)
 		}
@@ -958,9 +978,31 @@ func (s *Service) applyImportResult(ctx context.Context, conn *hub.Conn, info co
 var errImportResultNotApplied = errors.New("the import-snapshot result could not be applied")
 
 // registerImportedCopy records the local copy that a successful import
-// result reports. The transaction first locks the importing device row
-// FOR SHARE and skips the write when the device is absent or removed, then
-// locks the parent snapshot row FOR SHARE while the copy row is inserted.
+// result reports, and the macOS hardware model of the snapshot, in one
+// transaction. The transaction first locks the importing device row FOR UPDATE
+// and reads its stored capabilities, and skips the write when the device is
+// absent or removed. It then locks the parent snapshot row FOR SHARE, inserts
+// the copy row and merges the model of the snapshot into the capabilities.
+//
+// The agent checks that it supports the model before it downloads the
+// snapshot, so a successful import confirms the support, but the agent lists
+// the model in its capability report only later. The scheduler treats a
+// device that holds the snapshot without the listed model as a permanent
+// mismatch, and it evaluates that rule before the lineage reservation (a
+// transient condition). The copy row and the model therefore commit together:
+// a create takes the device row FOR UPDATE before it reads the capabilities
+// and the copy list (placementDevices, refreshPlacement), so it sees both
+// changes or neither, never the copy without the model. The next capability
+// report of the agent replaces the stored value, so an agent that no longer
+// lists the model withdraws it. The merge is idempotent, so the result
+// application retry may repeat it. A snapshot without a model (not a macOS
+// snapshot) changes no capabilities, and a device without stored capabilities
+// stays without them: the scheduler treats that device as not reported yet.
+//
+// The device lock is FOR UPDATE from the start and never upgraded from FOR
+// SHARE: two results of one device that both held FOR SHARE would deadlock on
+// the upgrade, while two FOR UPDATE locks serialize. The lock is the one that
+// the state report and the removal take.
 //
 // The device lock keeps a copy row from outliving a removal: the removal
 // holds the device row FOR UPDATE before it deletes the snapshot_copies rows
@@ -988,11 +1030,11 @@ var errImportResultNotApplied = errors.New("the import-snapshot result could not
 func (s *Service) registerImportedCopy(ctx context.Context, conn *hub.Conn, info commandInfo, log *slog.Logger) error {
 	present := false
 	deviceActive := true
-	var model []byte
 	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
-		present, deviceActive, model = false, true, nil
+		present, deviceActive = false, true
 		var state int16
-		err := tx.QueryRow(ctx, "SELECT state FROM devices WHERE device_id = $1 FOR SHARE", conn.DeviceID).Scan(&state)
+		var caps []byte
+		err := tx.QueryRow(ctx, "SELECT state, capabilities FROM devices WHERE device_id = $1 FOR UPDATE", conn.DeviceID).Scan(&state, &caps)
 		if errors.Is(err, pgx.ErrNoRows) {
 			deviceActive = false
 			return nil
@@ -1005,6 +1047,7 @@ func (s *Service) registerImportedCopy(ctx context.Context, conn *hub.Conn, info
 			return nil
 		}
 		var one int
+		var model []byte
 		err = tx.QueryRow(ctx, "SELECT 1, COALESCE(macos_hardware_model, ''::bytea) FROM snapshots WHERE snapshot_id = $1 FOR SHARE", info.snapshotID).Scan(&one, &model)
 		if errors.Is(err, pgx.ErrNoRows) {
 			present = false
@@ -1014,8 +1057,13 @@ func (s *Service) registerImportedCopy(ctx context.Context, conn *hub.Conn, info
 			return err
 		}
 		present = true
-		_, err = tx.Exec(ctx, "INSERT INTO snapshot_copies (snapshot_id, device_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", info.snapshotID, conn.DeviceID)
-		return err
+		if _, err = tx.Exec(ctx, "INSERT INTO snapshot_copies (snapshot_id, device_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", info.snapshotID, conn.DeviceID); err != nil {
+			return err
+		}
+		if len(model) == 0 || len(caps) == 0 {
+			return nil
+		}
+		return s.mergeMacOSModelTx(ctx, tx, conn.DeviceID, caps, model)
 	})
 	if err != nil {
 		return err
@@ -1027,48 +1075,8 @@ func (s *Service) registerImportedCopy(ctx context.Context, conn *hub.Conn, info
 	if !present {
 		log.InfoContext(ctx, "snapshot_import_result_late", slog.String("snapshot_id", info.snapshotID))
 		s.sendDeleteSnapshot(ctx, conn, info.orgID, info.snapshotID)
-		return nil
 	}
-	return s.recordImportedModel(ctx, conn.DeviceID, model)
-}
-
-// recordImportedModel adds the macOS hardware model of a snapshot that the
-// device imported to the stored capabilities of the device. The agent checks
-// that it supports the model before it downloads the snapshot, so a
-// successful import confirms the support, but the agent reports the model in
-// its capability report only later. Without this record, the scheduler
-// treats the missing model of a device that holds the snapshot as a
-// permanent mismatch until that report, and a second create from the same
-// snapshot on the device would import the snapshot again elsewhere or fail.
-// The next capability report of the agent replaces the stored value, so an
-// agent that no longer lists the model withdraws it.
-//
-// The write runs in its own transaction after the copy row committed, so the
-// device row is locked FOR UPDATE and never upgraded from the FOR SHARE lock
-// of the copy transaction (two results of one device would deadlock on the
-// upgrade). It is idempotent, so the result application retry may repeat it.
-// A snapshot without a model (not a macOS snapshot) changes nothing, and a
-// device without stored capabilities stays without them: the scheduler
-// treats that device as not reported yet.
-func (s *Service) recordImportedModel(ctx context.Context, deviceID string, model []byte) error {
-	if len(model) == 0 {
-		return nil
-	}
-	return s.DB.InTx(ctx, func(tx pgx.Tx) error {
-		var state int16
-		var raw []byte
-		err := tx.QueryRow(ctx, "SELECT state, capabilities FROM devices WHERE device_id = $1 FOR UPDATE", deviceID).Scan(&state, &raw)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if ownsandv1.DeviceState(state) == ownsandv1.DeviceState_DEVICE_STATE_REMOVED || len(raw) == 0 {
-			return nil
-		}
-		return s.mergeMacOSModelTx(ctx, tx, deviceID, raw, model)
-	})
+	return nil
 }
 
 func (s *Service) applyResultEntry(ctx context.Context, conn *hub.Conn, e *ownsandv1.SandboxStateEntry) error {

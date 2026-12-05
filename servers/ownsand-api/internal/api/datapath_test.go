@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -35,6 +36,48 @@ import (
 	"github.com/delinoio/mono/servers/ownsand-api/internal/relay"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
+
+// pathRecorder keeps every observed request path in order. Record never
+// blocks, so a handler can report as many observations as the test provokes
+// without a reader.
+type pathRecorder struct {
+	mu    sync.Mutex
+	paths []string
+}
+
+func (r *pathRecorder) Record(path string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.paths = append(r.paths, path)
+}
+
+// Paths returns a copy of the recorded paths in order.
+func (r *pathRecorder) Paths() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.paths)
+}
+
+func TestPathRecorderRetainsEveryObservation(t *testing.T) {
+	t.Parallel()
+	rec := &pathRecorder{}
+	want := []string{"/a", "/b", "/a", "/c", "/d"}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for _, p := range want {
+			rec.Record(p)
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Record blocked without a reader")
+	}
+	if got := rec.Paths(); !slices.Equal(got, want) {
+		t.Fatalf("Paths() = %v, want %v", got, want)
+	}
+}
 
 // runningSandbox sets up an organization, a connected agent and a running
 // sandbox.
@@ -305,11 +348,11 @@ func TestRelayExecReadWrite(t *testing.T) {
 	if !relaybinding.Equal(g.GetRequestDigest(), relaybinding.ExecDigest(req)) || g.GetStreamDeadlineIn().AsDuration() != 30*time.Minute || g.GetExpiresIn().AsDuration() != 15*time.Minute {
 		t.Fatalf("grant = %v", g)
 	}
-	armed := make(chan string, 4)
+	armed := &pathRecorder{}
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		env.App.Handler().ServeHTTP(&relayDeadlineWriter{
 			ResponseWriter: w,
-			onArm:          func(time.Time) { armed <- r.URL.Path },
+			onArm:          func(time.Time) { armed.Record(r.URL.Path) },
 		}, r)
 	}))
 	srv.EnableHTTP2 = true
@@ -391,11 +434,8 @@ func TestRelayExecReadWrite(t *testing.T) {
 	if err != nil || wr.Msg.GetLength() != 12 {
 		t.Fatalf("write: %v %v", wr, err)
 	}
-	var procedures []string
-	for len(armed) > 0 {
-		procedures = append(procedures, <-armed)
-	}
-	wantArmed := []string{ownsandv1connect.RelayServiceExecProcedure, ownsandv1connect.RelayServiceAttachExecProcedure, ownsandv1connect.RelayServiceReadFileProcedure}
+	procedures := armed.Paths()
+	wantArmed := []string{ownsandv1connect.RelayServiceExecProcedure, ownsandv1connect.RelayServiceAttachExecProcedure, ownsandv1connect.RelayServiceReadFileProcedure, ownsandv1connect.RelayServiceWriteFileProcedure}
 	if !slices.Equal(procedures, wantArmed) {
 		t.Fatalf("responses with write deadlines: %v, want %v", procedures, wantArmed)
 	}
@@ -1013,53 +1053,65 @@ func TestRelayConnectionRules(t *testing.T) {
 // agent fills the buffers between the handler and the caller with stdout, so
 // that the handler blocks in its send and stops dequeuing frames. The relay
 // stream buffer exceeds the HTTP/2 and socket buffers on the path, so the
-// agent stays within its credit window while the handler blocks.
-func stalledExecCaller(t *testing.T, env *testenv.Env, org *testenv.Org, sandboxID string, r *testenv.FakeRelay, afterFill func(s *testenv.RelayStream)) *connect.ServerStreamForClient[ownsandv1.ExecResponse] {
+// agent stays within its credit window while the handler blocks. The stdout
+// is incompressible, so the replies keep their size when the caller accepts
+// gzip. The returned observer reports whether the handler send is blocked;
+// call requireBlocked before any assertion that depends on it.
+func stalledExecCaller(t *testing.T, env *testenv.Env, org *testenv.Org, sandboxID string, r *testenv.FakeRelay, afterFill func(s *testenv.RelayStream)) (*connect.ServerStreamForClient[ownsandv1.ExecResponse], *blockedSendObserver) {
 	t.Helper()
 	req := newExec(org.ID, sandboxID)
 	grant, err := authorizeExec(t, org.OwnerClient, req)
 	if err != nil {
 		t.Fatal(err)
 	}
+	chunk := stalledFillChunk()
 	r.SetOnRequest(func(s *testenv.RelayStream, f *ownsandv1.DataFrame) {
 		s.Send(&ownsandv1.RequestAccepted{})
-		chunk := make([]byte, 1<<20)
-		for i := 0; i < 40; i++ {
-			s.Send(&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Stdout{Stdout: &ownsandv1.ExecOutput{Offset: int64(i) << 20, Data: chunk}}})
+		for i := 0; i < stalledFillChunks; i++ {
+			s.Send(&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Stdout{Stdout: &ownsandv1.ExecOutput{Offset: int64(i) * stalledFillChunkBytes, Data: chunk}}})
 		}
 		afterFill(s)
 	})
-	es, err := env.ClientsWith(testenv.UserToken(org.Owner), grantHeader(grant.GetGrantId())).Relay.Exec(context.Background(), connect.NewRequest(req))
+	server, observer := observedExecServer(t, env)
+	es, err := execClient(server, testenv.UserToken(org.Owner), grantHeader(grant.GetGrantId())).Exec(context.Background(), connect.NewRequest(req))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return es
+	return es, observer
+}
+
+// stalledCallerOptions configures an environment for the stalled caller
+// fixture: the relay stream buffer holds all the filler plus the control
+// frames, and a low control frame limit makes queued frames without credit
+// observable.
+func stalledCallerOptions(o *app.Options) {
+	limits := relay.Limits{StreamBuffer: 48 << 20, MaxStreamsPerConn: 64, MaxStreamsPerGrant: 4, Keepalive: time.Second, IdleTimeout: time.Minute,
+		MaxQueuedControlFrames: 4, MaxQueuedControlBytes: 64 << 10}
+	o.RelayLimits = &limits
+	// The test environment rotates an accepted stream after 3 s with an OK
+	// status. The caller here reads nothing until the agent connection
+	// closed, which can take longer than that on a loaded machine. The
+	// handler then rotates the stream instead of reporting the closed
+	// connection. Keep the rotation out of this test's time window.
+	o.RelayTiming.Rotation = time.Minute
 }
 
 func TestRelayBoundsFramesWithoutCredit(t *testing.T) {
 	t.Parallel()
-	limits := relay.Limits{StreamBuffer: 48 << 20, MaxStreamsPerConn: 64, MaxStreamsPerGrant: 4, Keepalive: time.Second, IdleTimeout: time.Minute,
-		MaxQueuedControlFrames: 4, MaxQueuedControlBytes: 64 << 10}
-	env := testenv.New(t, func(o *app.Options) {
-		o.RelayLimits = &limits
-		// The test environment rotates an accepted stream after 3 s with an OK
-		// status. The caller here reads nothing until the agent connection
-		// closed, which can take longer than that on a loaded machine. The
-		// handler then rotates the stream instead of reporting the closed
-		// connection. Keep the rotation out of this test's time window.
-		o.RelayTiming.Rotation = time.Minute
-	})
+	env := testenv.New(t, stalledCallerOptions)
 	org, agent, sandboxID := runningSandbox(t, env)
 
 	// An agent that queues frames without credit beyond the limit while the
 	// caller reads nothing loses its connection, and the call ends with
 	// unavailable.
 	r := agent.ConnectRelay(serveExec)
-	es := stalledExecCaller(t, env, org, sandboxID, r, func(s *testenv.RelayStream) {
+	es, observer := stalledExecCaller(t, env, org, sandboxID, r, func(s *testenv.RelayStream) {
 		for i := 0; i < 20; i++ {
 			s.Send(&ownsandv1.RequestAccepted{})
 		}
 	})
+	// The queue limit only applies while the handler is blocked in its send.
+	observer.requireBlocked(t)
 	select {
 	case <-r.Closed():
 	case <-time.After(10 * time.Second):
@@ -1074,10 +1126,11 @@ func TestRelayBoundsFramesWithoutCredit(t *testing.T) {
 	r2 := agent.ConnectRelay(serveExec)
 	stop := keepAlive(r2)
 	defer stop()
-	es = stalledExecCaller(t, env, org, sandboxID, r2, func(s *testenv.RelayStream) {
+	es, observer = stalledExecCaller(t, env, org, sandboxID, r2, func(s *testenv.RelayStream) {
 		s.Send(&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Exited{Exited: &ownsandv1.ExecExited{Status: &ownsandv1.ExecExited_ExitCode{ExitCode: 0}}}})
 	})
-	time.Sleep(500 * time.Millisecond) // the handler is blocked while the caller reads nothing
+	// The handler is blocked while the caller reads nothing.
+	observer.requireBlocked(t)
 	events, err := collectExec(t, es)
 	if err != nil {
 		t.Fatalf("compliant exchange: %v", err)
@@ -1324,6 +1377,18 @@ func TestRelayStreamTimers(t *testing.T) {
 	// and no final event before the rotation limit (3 s in tests).
 	modeV.Store("long")
 	events, err, took = run()
+	requireRotation(t, events, err, took)
+}
+
+// requireRotation asserts the result of a relay call that the rotation limit
+// ended: no error, the full rotation time, keepalives as the last event and at
+// least five keepalives. It checks for an empty event list first so that a
+// call that ended early reports its error instead of an index panic.
+func requireRotation(t fixtureT, events []*ownsandv1.ExecEvent, err error, took time.Duration) {
+	t.Helper()
+	if len(events) == 0 {
+		t.Fatalf("rotation: no events after %v, stream error: %v", took, err)
+	}
 	if err != nil || took < 2900*time.Millisecond || events[len(events)-1].GetKeepalive() == nil {
 		t.Fatalf("rotation: %v after %v", err, took)
 	}
@@ -1335,6 +1400,61 @@ func TestRelayStreamTimers(t *testing.T) {
 	}
 	if keepalives < 5 {
 		t.Fatalf("keepalives = %d", keepalives)
+	}
+}
+
+// exitingT is a fixtureT whose Fatalf records the message and ends the
+// calling goroutine, as testing.T does. Unlike recordingT it never lets the
+// helper continue past a failed check.
+type exitingT struct {
+	failed  bool
+	message string
+}
+
+func (r *exitingT) Helper() {}
+
+func (r *exitingT) Fatalf(format string, args ...any) {
+	r.failed = true
+	r.message = fmt.Sprintf(format, args...)
+	runtime.Goexit()
+}
+
+// runRequireRotation runs requireRotation on its own goroutine, because a
+// failed Fatalf ends that goroutine.
+func runRequireRotation(events []*ownsandv1.ExecEvent, err error, took time.Duration) *exitingT {
+	rec := &exitingT{}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		requireRotation(rec, events, err, took)
+	}()
+	<-done
+	return rec
+}
+
+func TestRequireRotation(t *testing.T) {
+	t.Parallel()
+	keepalive := &ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Keepalive{Keepalive: &ownsandv1.Keepalive{}}}
+	var normal []*ownsandv1.ExecEvent
+	for range 5 {
+		normal = append(normal, keepalive)
+	}
+	if rec := runRequireRotation(normal, nil, 3*time.Second); rec.failed {
+		t.Fatalf("normal result failed: %s", rec.message)
+	}
+	// A clean, long call without events is the case that indexed an empty
+	// slice before the guard: it must fail through the test handle.
+	if rec := runRequireRotation(nil, nil, 3*time.Second); !rec.failed || !strings.Contains(rec.message, "no events after 3s") {
+		t.Fatalf("empty clean result: failed=%t message=%q", rec.failed, rec.message)
+	}
+	rec := runRequireRotation(nil, connect.NewError(connect.CodeUnavailable, errors.New("stream gone")), 120*time.Millisecond)
+	if !rec.failed {
+		t.Fatal("empty result passed")
+	}
+	for _, want := range []string{"no events", "120ms", "stream gone"} {
+		if !strings.Contains(rec.message, want) {
+			t.Fatalf("message %q lacks %q", rec.message, want)
+		}
 	}
 }
 

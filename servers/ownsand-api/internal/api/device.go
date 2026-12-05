@@ -41,7 +41,18 @@ var (
 const enrollmentTokenColumns = `enrollment_token_id::text, organization_id::text, token_prefix, created_by_kind, created_by_id,
 	create_time, create_time_ns_remainder, expire_time, expire_time_ns_remainder, use_time, COALESCE(device_id::text, ''), revoke_time`
 
+// scanEnrollmentToken derives the token state from one reading of the clock.
+// A caller that scans several rows of one response uses scanEnrollmentTokenAt
+// with a single cutoff instead.
 func (s *Service) scanEnrollmentToken(row pgx.Row) (*ownsandv1.EnrollmentToken, error) {
+	return s.scanEnrollmentTokenAt(row, s.now())
+}
+
+// scanEnrollmentTokenAt scans a token row and decides EXPIRED against cutoff:
+// a token is expired when cutoff is not before its exact expiry. Rows of one
+// list page share one cutoff, so tokens with equal expiry never get different
+// states in the same response.
+func (s *Service) scanEnrollmentTokenAt(row pgx.Row, cutoff time.Time) (*ownsandv1.EnrollmentToken, error) {
 	var t ownsandv1.EnrollmentToken
 	var kind int16
 	var createdBy string
@@ -63,7 +74,7 @@ func (s *Service) scanEnrollmentToken(row pgx.Row) (*ownsandv1.EnrollmentToken, 
 		t.State = ownsandv1.EnrollmentTokenState_ENROLLMENT_TOKEN_STATE_USED
 	case revoked != nil:
 		t.State = ownsandv1.EnrollmentTokenState_ENROLLMENT_TOKEN_STATE_REVOKED
-	case !s.now().Before(expires):
+	case !cutoff.Before(expires):
 		t.State = ownsandv1.EnrollmentTokenState_ENROLLMENT_TOKEN_STATE_EXPIRED
 	default:
 		t.State = ownsandv1.EnrollmentTokenState_ENROLLMENT_TOKEN_STATE_PENDING
@@ -141,9 +152,11 @@ func (h DeviceHandler) ListEnrollmentTokens(ctx context.Context, req *connect.Re
 	if err != nil {
 		return nil, h.internal(ctx, "list enrollment tokens", err)
 	}
+	// One cutoff per page; a continuation request takes its own.
+	cutoff := h.now()
 	resp := &ownsandv1.ListEnrollmentTokensResponse{}
 	resp.Tokens, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (*ownsandv1.EnrollmentToken, error) {
-		return h.scanEnrollmentToken(row)
+		return h.scanEnrollmentTokenAt(row, cutoff)
 	})
 	if err != nil {
 		return nil, h.internal(ctx, "list enrollment tokens", err)
@@ -473,7 +486,7 @@ func (h DeviceHandler) RemoveDevice(ctx context.Context, req *connect.Request[ow
 		// FOR UPDATE, so a removal that waits for it finds no organization.
 		// The device row lock also serializes the removal with an import
 		// result (registerImportedCopy), which takes the device row
-		// FOR SHARE before it inserts a copy row: a result that waits here
+		// FOR UPDATE before it inserts a copy row: a result that waits here
 		// finds the removed state and writes no row, so the copy rows that
 		// removeDeviceTx deletes are not recreated.
 		var locked int
@@ -531,13 +544,15 @@ func (h DeviceHandler) RemoveDevice(ctx context.Context, req *connect.Request[ow
 // the order it failed them; the caller logs them after the transaction
 // commits.
 func (s *Service) removeDeviceTx(ctx context.Context, tx pgx.Tx, orgID, deviceID string, actor auth.Principal, endReason ownsandv1.SandboxEndReason, auditDevice bool) ([]snapshotExportOutcome, error) {
-	now := s.now()
-	// The state guard keeps the first removal's tombstone timestamps and
-	// makes a repeated removal write nothing: callers lock the device row
-	// first, so this is defensive.
-	tag, err := tx.Exec(ctx, `UPDATE devices SET state = $3, remove_time = $4, tombstone_expire_time = $5
+	// The state guard makes a repeated removal write nothing: callers lock
+	// the device row first, so this is defensive. The statement writes only
+	// the state. remove_time and tombstone_expire_time are written by the
+	// last statement of the function (stampTombstoneTx), after every
+	// statement that can wait for a row lock, so that a lock wait does not
+	// shorten the tombstone's lifetime after the removal commits.
+	tag, err := tx.Exec(ctx, `UPDATE devices SET state = $3
 		WHERE organization_id = $1 AND device_id = $2 AND state <> $3`,
-		orgID, deviceID, int16(ownsandv1.DeviceState_DEVICE_STATE_REMOVED), now, now.Add(tombstoneLifetime))
+		orgID, deviceID, int16(ownsandv1.DeviceState_DEVICE_STATE_REMOVED))
 	if err != nil {
 		return nil, err
 	}
@@ -550,31 +565,47 @@ func (s *Service) removeDeviceTx(ctx context.Context, tx pgx.Tx, orgID, deviceID
 	if err := s.endSandboxesTx(ctx, tx, "device_id = $1", []any{deviceID}, endReason, actor); err != nil {
 		return nil, err
 	}
-	copyRows, err := tx.Query(ctx, "DELETE FROM snapshot_copies WHERE device_id = $1 RETURNING snapshot_id::text", deviceID)
+	// The snapshots that the device holds an imported copy of. A detached one
+	// (device_id NULL) that no export and no other copy backs is deleted below.
+	// This only reads the copy rows: the rows are deleted after the parent
+	// snapshot rows are locked. The import result registers a copy row only
+	// under the device row lock, which the caller holds, so no row for this
+	// device appears after the read. A row that another transaction deletes
+	// meanwhile (a snapshot deletion cascades to it) only makes the list a
+	// superset.
+	copyRows, err := tx.Query(ctx, "SELECT snapshot_id::text FROM snapshot_copies WHERE device_id = $1", deviceID)
 	if err != nil {
 		return nil, err
 	}
-	// The snapshots that the device held an imported copy of. A detached one
-	// (device_id NULL) that no export and no other copy backs is deleted below.
 	heldIDs, err := pgx.CollectRows(copyRows, pgx.RowTo[string])
 	if err != nil {
 		return nil, err
 	}
-	// Lock every snapshot row of the device (and every snapshot that it held
-	// a copy of) before reading any export
-	// state. An export result holds its row FOR UPDATE while it moves the
-	// snapshot to EXPORTED, so the lock waits for an export that is
-	// committing, and the states read below stay stable until this
+	// Lock every snapshot row of the device (and every snapshot that it holds
+	// a copy of) before this transaction deletes a copy row or reads any
+	// export state. The lock order is parent snapshot first, then its copy
+	// rows, as in DeleteSnapshot, whose deletion of a snapshot cascades to
+	// the copy rows. Deleting the copy rows first made this removal hold a
+	// copy row while it waited for the parent that a concurrent
+	// DeleteSnapshot held while it waited for that copy row: a deadlock
+	// (SQLSTATE 40P01). An export result holds its row FOR UPDATE while it
+	// moves the snapshot to EXPORTED, so the lock also waits for an export
+	// that is committing, and the states read below stay stable until this
 	// transaction ends. Without the lock, an export that finishes between
 	// the UPDATE and the SELECT below would be deleted as a local-only
-	// snapshot together with its R2 objects. The rows are locked in ID order
-	// so that two transactions that lock several snapshots cannot deadlock.
+	// snapshot together with its R2 objects. The rows are locked in one
+	// snapshot_id order, in one statement, so that two transactions that
+	// lock several snapshots (two removals of devices that hold copies of
+	// each other's snapshots) cannot deadlock.
 	lockRows, err := tx.Query(ctx, "SELECT snapshot_id FROM snapshots WHERE device_id = $1 OR snapshot_id = ANY($2::uuid[]) ORDER BY snapshot_id FOR UPDATE", deviceID, heldIDs)
 	if err != nil {
 		return nil, err
 	}
 	lockRows.Close()
 	if err := lockRows.Err(); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM snapshot_copies WHERE device_id = $1", deviceID); err != nil {
 		return nil, err
 	}
 	// An export that runs on an imported copy of this device cannot finish:
@@ -639,13 +670,32 @@ func (s *Service) removeDeviceTx(ctx context.Context, tx pgx.Tx, orgID, deviceID
 	if err := events.Write(ctx, tx, events.Event{Kind: events.KindDeviceRemoved, OrganizationID: orgID, DeviceID: deviceID}); err != nil {
 		return nil, err
 	}
-	if !auditDevice {
-		return failures, nil
+	if auditDevice {
+		if err := s.writeAudit(ctx, tx, auditEvent{
+			OrganizationID: orgID, Action: ownsandv1.AuditAction_AUDIT_ACTION_DEVICE_REMOVED, Actor: actor,
+			TargetKind: ownsandv1.AuditTargetKind_AUDIT_TARGET_KIND_DEVICE, TargetID: deviceID,
+		}); err != nil {
+			return nil, err
+		}
 	}
-	return failures, s.writeAudit(ctx, tx, auditEvent{
-		OrganizationID: orgID, Action: ownsandv1.AuditAction_AUDIT_ACTION_DEVICE_REMOVED, Actor: actor,
-		TargetKind: ownsandv1.AuditTargetKind_AUDIT_TARGET_KIND_DEVICE, TargetID: deviceID,
-	})
+	// Keep this statement last: it reads the clock after the last statement
+	// that can wait for a lock.
+	if err := s.stampTombstoneTx(ctx, tx, orgID, deviceID); err != nil {
+		return nil, err
+	}
+	return failures, nil
+}
+
+// stampTombstoneTx writes remove_time and the tombstone expiry
+// (tombstoneLifetime after remove_time) of a device that removeDeviceTx
+// marked REMOVED in the same transaction. The remove_time IS NULL guard
+// keeps timestamps that an earlier removal committed.
+func (s *Service) stampTombstoneTx(ctx context.Context, tx pgx.Tx, orgID, deviceID string) error {
+	now := s.now()
+	_, err := tx.Exec(ctx, `UPDATE devices SET remove_time = $4, tombstone_expire_time = $5
+		WHERE organization_id = $1 AND device_id = $2 AND state = $3 AND remove_time IS NULL`,
+		orgID, deviceID, int16(ownsandv1.DeviceState_DEVICE_STATE_REMOVED), now, now.Add(tombstoneLifetime))
+	return err
 }
 
 // deleteSnapshotRecordTx deletes a snapshot record and the templates that

@@ -265,7 +265,7 @@ export function ProfilesPage() {
                       </span>
                     ) : null}
                     {p.workloadKind === WorkloadKind.AGENT_SESSION ? (
-                      <span className="muted">
+                      <span className="muted profile-integration">
                         {t("profiles.item.integration", {
                           name:
                             integrationNames.get(p.agentIntegrationId) ??

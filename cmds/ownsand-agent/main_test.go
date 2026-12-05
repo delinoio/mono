@@ -244,6 +244,50 @@ func TestCLIEnrollRejectsMissingDeviceIDAndRetries(t *testing.T) {
 	}
 }
 
+func TestCLIEnrollRejectsMissingOrganizationIDAndRetries(t *testing.T) {
+	clearAgentEnv(t)
+	t.Setenv("NO_COLOR", "1")
+	dir := t.TempDir()
+	t.Setenv(config.EnvStateDir, dir)
+	cp := testcp.New(t)
+	cp.ConsumeEnrollToken()
+	cp.OmitNextEnrollOrganizationID()
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var out, errb bytes.Buffer
+	args := []string{"enroll", "--api-url", cp.URL}
+	code := run(args, strings.NewReader(testcp.Token+"\n"), &out, &errb)
+	if code != exitError || strings.Contains(out.String(), "Enrolled") || !strings.Contains(errb.String(), "missing organization ID") {
+		t.Fatalf("incomplete enroll: exit %d, stdout %q, stderr %q", code, out.String(), errb.String())
+	}
+	pending, err := st.LoadIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pending.DeviceID != "" || pending.OrganizationID != "" || pending.PrivateKeySeed == nil {
+		t.Fatalf("incomplete response changed the pending identity: %+v", pending)
+	}
+	if saved, err := st.LoadAgent(); err == nil && saved.APIURL != "" {
+		t.Fatalf("incomplete response saved the control plane origin %q", saved.APIURL)
+	}
+
+	out.Reset()
+	errb.Reset()
+	if code := run(args, strings.NewReader(testcp.Token+"\n"), &out, &errb); code != exitOK || !strings.Contains(out.String(), "Enrolled device") || !strings.Contains(out.String(), "in organization "+testcp.OrganizationID) {
+		t.Fatalf("retry enroll: exit %d, stdout %q, stderr %q", code, out.String(), errb.String())
+	}
+	enrolled, err := st.LoadIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if enrolled.DeviceID == "" || enrolled.OrganizationID != testcp.OrganizationID || !bytes.Equal(enrolled.PrivateKeySeed, pending.PrivateKeySeed) {
+		t.Fatal("retry did not finalize the pending identity")
+	}
+}
+
 func TestCLIEnrollRejectsInvalidURLBeforeCreatingIdentity(t *testing.T) {
 	clearAgentEnv(t)
 	cp := testcp.New(t)
@@ -1146,6 +1190,43 @@ func TestRunAndStatusUsePhysicalStateDirectory(t *testing.T) {
 	}
 }
 
+// The run path stops at an agent.json that holds a top-level null, before it
+// constructs the control plane client, also when an API URL override is set.
+// The override here is invalid on purpose: an agent that went on to build the
+// client would report that error instead. The file is never rewritten.
+func TestRunStopsAtNullAgentStateWithAPIURLOverride(t *testing.T) {
+	st := statusFixture(t)
+	t.Setenv(config.EnvAPIURL, "http://127.0.0.1:1/control?source=setup")
+	path := st.Path(store.AgentFile)
+	if err := os.WriteFile(path, []byte("null"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	log, err := os.Create(filepath.Join(t.TempDir(), "agent.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	// The service writes structured startup diagnostics to os.Stderr.
+	stderr := os.Stderr
+	os.Stderr = log
+	defer func() { os.Stderr = stderr }()
+	code := run([]string{"run"}, nil, io.Discard, log)
+	data, err := os.ReadFile(log.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := string(data)
+	if code != exitError || !strings.Contains(output, "read agent state failed") ||
+		!strings.Contains(output, "expected an agent object, got null") ||
+		strings.Contains(output, "control plane client failed") {
+		t.Fatalf("run: exit %d, stderr %q; want the agent state read error and no control plane client", code, output)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || string(after) != "null" {
+		t.Fatalf("agent.json = %q, %v; want it unchanged", after, err)
+	}
+}
+
 // A sandbox record that cannot be read makes the count unavailable: the
 // partial count of the records read before it is not shown, the diagnostic
 // names the sandbox inventory, the snapshot count still prints and the exit
@@ -1398,6 +1479,25 @@ func TestStatusAgentStateFile(t *testing.T) {
 			},
 			wantErr:   true,
 			wantStder: "ownsand-agent: read agent.json: ",
+		},
+		{
+			// A top-level null is not an empty state: it is an error.
+			name: "null",
+			place: func(t *testing.T, path string) {
+				if err := os.WriteFile(path, []byte("null"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantErr:   true,
+			wantStder: "ownsand-agent: read agent.json: store: decode agent.json: expected an agent object, got null",
+		},
+		{
+			name: "empty object",
+			place: func(t *testing.T, path string) {
+				if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
 		},
 	}
 	for _, tt := range tests {
