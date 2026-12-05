@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"runtime"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -69,6 +70,40 @@ func TestIdentityAndAgentState(t *testing.T) {
 	}
 	if _, err := s.LoadIdentity(); !errors.Is(err, ErrNotFound) {
 		t.Fatal("identity kept by Reset")
+	}
+}
+
+// A top-level null in agent.json is an error, not an empty state, and
+// UpdateAgent never overwrites the file. An empty object stays valid.
+func TestLoadAgentRejectsNull(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := s.Path(AgentFile)
+	if _, err := s.LoadAgent(); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("absent agent.json: %v, want ErrNotFound", err)
+	}
+	if err := os.WriteFile(path, []byte("null"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.LoadAgent()
+	const want = "store: decode agent.json: expected an agent object, got null"
+	if err == nil || !strings.Contains(err.Error(), want) || errors.Is(err, ErrNotFound) {
+		t.Fatalf("null agent.json: %v, want %q", err, want)
+	}
+	called := false
+	if _, err := s.UpdateAgent(func(*AgentState) error { called = true; return nil }); err == nil || called {
+		t.Fatalf("UpdateAgent on null: err %v, fn called %v", err, called)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != "null" {
+		t.Fatalf("agent.json = %q, %v; want it unchanged", got, err)
+	}
+	if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.LoadAgent(); err != nil || got == nil {
+		t.Fatalf("empty object: %v, %v", got, err)
 	}
 }
 
