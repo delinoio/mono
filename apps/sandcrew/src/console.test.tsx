@@ -4189,6 +4189,36 @@ describe("settings", () => {
     ).toBeTruthy();
   });
 
+  test("rejects an auth.json file that starts with a UTF-8 byte order mark", async () => {
+    renderConsole(`/orgs/${ACME}/settings`);
+    await click(
+      await screen.findByRole("button", {
+        name: "Set the OpenAI Codex credential",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    await choose(
+      within(dialog).getByRole("combobox", { name: "Kind" }),
+      "Codex auth.json",
+    );
+    const input = within(dialog).getByLabelText(
+      "auth.json file",
+    ) as HTMLInputElement;
+    const file = new File(["\uFEFF{}"], "auth.json", {
+      type: "application/json",
+    });
+    await act(async () => {
+      fireEvent.change(input, { target: { files: [file] } });
+    });
+    await settle();
+    await click(
+      within(dialog).getByRole("button", { name: "Save credential" }),
+    );
+    expect(
+      await within(dialog).findByText("The file is not valid JSON."),
+    ).toBeTruthy();
+  });
+
   test("drops a credential file read that ends after the dialog closes", async () => {
     renderConsole(`/orgs/${ACME}/settings`);
     const open = async () => {
