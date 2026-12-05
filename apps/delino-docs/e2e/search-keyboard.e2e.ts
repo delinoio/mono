@@ -71,6 +71,68 @@ describe("search keyboard", () => {
     });
   }
 
+  test("keeps search open when Escape belongs to an IME composition", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 1440, height: 800 });
+    await app.open("/");
+    const dialog = screen.getByRole("dialog", "Search", { exact: true });
+    const textbox = screen.getByRole("combobox", "Search", { exact: true });
+    const trigger = browser.locator("button.rp-search-button");
+    await trigger.click();
+    await expect(dialog).toBeVisible();
+    await textbox.fill("placeholder");
+    await expect(browser.locator(".rp-suggest-item--current a")).toBeVisible();
+
+    // Dispatch each composing Escape on the input, then a native dialog
+    // cancel event in the same task, as a browser does after an Escape keydown.
+    const outcome = await browser.evaluate(() => {
+      const input = document.querySelector<HTMLInputElement>("dialog input");
+      const modal = document.querySelector<HTMLDialogElement>("dialog");
+      if (!input || !modal) throw new Error("Missing search dialog");
+      const results: Record<string, string> = {};
+      for (const [name, init] of [
+        ["isComposing", { isComposing: true }],
+        ["keyCode229", { keyCode: 229 }],
+      ] as const) {
+        const keydown = new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+          ...init,
+        });
+        input.dispatchEvent(keydown);
+        const cancel = new Event("cancel", { cancelable: true });
+        modal.dispatchEvent(cancel);
+        results[name] = JSON.stringify({
+          keydownPrevented: keydown.defaultPrevented,
+          cancelPrevented: cancel.defaultPrevented,
+          open: modal.open,
+          value: input.value,
+          focusInInput: document.activeElement === input,
+        });
+      }
+      return results;
+    });
+    const expected = JSON.stringify({
+      keydownPrevented: false,
+      cancelPrevented: true,
+      open: true,
+      value: "placeholder",
+      focusInInput: true,
+    });
+    expect(outcome).toEqual({ isComposing: expected, keyCode229: expected });
+    await expect(dialog).toBeVisible();
+    await expect(textbox).toBeFocused();
+
+    // Once composition ends, an ordinary Escape still dismisses search.
+    await browser.keyboard.press("Escape");
+    await expect(dialog).not.toBeVisible();
+    await expect(trigger).toBeFocused();
+  });
+
   test("activates localized Clear and Cancel on mobile", async ({
     app,
     browser,
