@@ -1007,28 +1007,102 @@ test("root dev reuses the requested port with matching state", (t) => {
   ]);
 });
 
-test("root dev leaves a live proxy on a different recorded port untouched", (t) => {
-  const { dir } = fixture(t);
-  const stateDir = join(dir, "state");
-  mkdirSync(stateDir, { mode: 0o700 });
-  const portFile = join(stateDir, "proxy.port");
-  writeFileSync(portFile, "15443", { mode: 0o600 });
-  const result = run(dir, {
-    script: launcher,
-    stateDir,
-    mode: { PORTLESS_PORT: "15444" },
-    probe: { 15443: "portless" },
-  });
-  assert.equal(result.status, 1, result.stderr);
-  assert.deepEqual(result.calls, []);
-  assert.deepEqual(result.psCalls, []);
-  assert.equal(readFileSync(portFile, "utf8"), "15443");
-  const error = JSON.parse(result.stderr);
-  assert.equal(error.event, "portless_proxy_state_mismatch");
-  assert.equal(error.port, 15443);
-  assert.equal(error.requestedPort, 15444);
-  assert.match(error.hint, /portless proxy stop --port 15443/);
-});
+test(
+  "root dev leaves a verified live proxy on a different recorded port untouched",
+  { skip: psSkip },
+  (t) => {
+    const { dir } = fixture(t);
+    const stateDir = join(dir, "state");
+    const pid =
+      process.platform === "linux" ? startLiveProcess(t) : stubProxyPid;
+    const start = fixtureStartTime(pid);
+    writeProxyPid(stateDir, pid);
+    const portFile = join(stateDir, "proxy.port");
+    writeFileSync(portFile, "15443", { mode: 0o600 });
+    writeFileSync(join(stateDir, "proxy.start"), start, { mode: 0o600 });
+    const result = run(dir, {
+      script: launcher,
+      stateDir,
+      mode: { PORTLESS_PORT: "15444" },
+      probe: { 15443: "portless" },
+      psOptions: { pid, startTime: start },
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.deepEqual(result.calls, []);
+    assert.equal(readFileSync(portFile, "utf8"), "15443");
+    const error = JSON.parse(result.stderr);
+    assert.equal(error.event, "portless_proxy_state_mismatch");
+    assert.equal(error.port, 15443);
+    assert.equal(error.requestedPort, 15444);
+    assert.match(error.hint, /portless proxy stop --port 15443/);
+  },
+);
+
+// An unrelated Portless answers on the port that a stale record names. The
+// record's process is gone or reused, so this state does not own that proxy.
+test(
+  "root dev starts on a free requested port when an unrelated Portless answers on a stale recorded port",
+  { skip: psSkip },
+  async (t) => {
+    for (const record of ["stale start time", "no process record"]) {
+      await t.test(record, (t) => {
+        const { dir, appDir, siblingDir } = fixture(t);
+        const stateDir = join(dir, "state");
+        mkdirSync(stateDir, { mode: 0o700 });
+        writeFileSync(join(stateDir, "proxy.port"), "15443", { mode: 0o600 });
+        writeFileSync(join(stateDir, "proxy.start"), "stale", { mode: 0o600 });
+        let psOptions;
+        if (record === "stale start time") {
+          const pid =
+            process.platform === "linux" ? startLiveProcess(t) : stubProxyPid;
+          writeProxyPid(stateDir, pid);
+          psOptions = { pid, startTime: fixtureStartTime(pid) };
+        }
+        const result = run(dir, {
+          script: launcher,
+          stateDir,
+          mode: { PORTLESS_PORT: "15444" },
+          probe: { 15443: "portless" },
+          psOptions,
+        });
+        assert.equal(result.status, 0, result.stderr);
+        assert.doesNotMatch(result.stderr, /portless_proxy_state_mismatch/);
+        assert.deepEqual(result.calls, [
+          {
+            args: ["proxy", "start", "--port", "15444"],
+            cwd: appDir,
+            stateDir,
+          },
+          ...appCalls(appDir, siblingDir, stateDir),
+        ]);
+      });
+    }
+  },
+);
+
+test(
+  "root dev still rejects a conflict on the requested port next to a stale recorded port",
+  { skip: psSkip },
+  (t) => {
+    const { dir } = fixture(t);
+    const stateDir = join(dir, "state");
+    mkdirSync(stateDir, { mode: 0o700 });
+    writeFileSync(join(stateDir, "proxy.port"), "15443", { mode: 0o600 });
+    writeFileSync(join(stateDir, "proxy.start"), "stale", { mode: 0o600 });
+    const result = run(dir, {
+      script: launcher,
+      stateDir,
+      mode: { PORTLESS_PORT: "15444" },
+      probe: { 15443: "portless", 15444: "portless" },
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.deepEqual(result.calls, []);
+    const error = JSON.parse(result.stderr);
+    assert.equal(error.event, "portless_proxy_state_mismatch");
+    assert.equal(error.port, 15444);
+    assert.equal(error.requestedPort, undefined);
+  },
+);
 
 test(
   "root dev distinguishes a quiet proxy from stale different-port state",
