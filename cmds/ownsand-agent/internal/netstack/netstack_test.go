@@ -1705,11 +1705,29 @@ func TestFlowSlotReleaseIsIdempotent(t *testing.T) {
 	if got := l.inUse(TransportTCP); got != 0 {
 		t.Fatalf("slots in use = %d after releases, want 0", got)
 	}
-	first, _ := l.acquire(TransportTCP)
-	if _, ok := l.acquire(TransportTCP); ok {
-		t.Fatal("a double release freed a slot that another flow holds")
+	second, ok := l.acquire(TransportTCP)
+	if !ok {
+		t.Fatal("acquire after release failed")
 	}
-	first()
+	// A stale release of the first flow runs while the second flow holds the
+	// only slot. It must not free the slot of the second flow.
+	release()
+	if got := l.inUse(TransportTCP); got != 1 {
+		t.Fatalf("slots in use = %d after a stale release, want 1", got)
+	}
+	if _, ok := l.acquire(TransportTCP); ok {
+		t.Fatal("a stale release freed a slot that another flow holds")
+	}
+	// The normal release of the second flow still frees its slot.
+	second()
+	if got := l.inUse(TransportTCP); got != 0 {
+		t.Fatalf("slots in use = %d after the second release, want 0", got)
+	}
+	third, ok := l.acquire(TransportTCP)
+	if !ok {
+		t.Fatal("acquire after the second flow released failed")
+	}
+	third()
 }
 
 // tcpLoopbackPair returns the two ends of one loopback TCP connection.
