@@ -257,6 +257,25 @@ func dnsTCPConn(t *testing.T, f *DNSForwarder, q string) net.Conn {
 	return c
 }
 
+// tryDNSTCPQuery sends q over a new TCP connection and reads one answer
+// frame. It closes the connection before it returns, whether the read
+// succeeds, fails or times out, so a retry loop that calls it holds at most
+// one probe socket at a time and registers no per-attempt cleanup. Use
+// dnsTCPConn for a connection that the test holds on purpose.
+func tryDNSTCPQuery(t *testing.T, f *DNSForwarder, q string) ([]byte, error) {
+	t.Helper()
+	c, err := net.Dial("tcp", f.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := c.Write(append([]byte{0, byte(len(q))}, q...)); err != nil {
+		t.Fatal(err)
+	}
+	return readDNSFrame(c)
+}
+
 func TestDNSForwarderBoundsUDPQueries(t *testing.T) {
 	g := startGatedUpstream(t)
 	var logs syncBuffer
@@ -371,10 +390,8 @@ func TestDNSForwarderBoundsTCPConns(t *testing.T) {
 	first.Close()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		c := dnsTCPConn(t, f, "after")
-		got := make([]byte, 7)
-		if _, err := io.ReadFull(c, got); err == nil {
-			if string(got[2:]) != "after" {
+		if got, err := tryDNSTCPQuery(t, f, "after"); err == nil {
+			if string(got) != "after" {
 				t.Fatalf("answer after release %q", got)
 			}
 			break
@@ -595,8 +612,7 @@ func requireTCPSlotFree(t *testing.T, f *DNSForwarder) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		c := dnsTCPConn(t, f, "next")
-		if got, err := readDNSFrame(c); err == nil {
+		if got, err := tryDNSTCPQuery(t, f, "next"); err == nil {
 			if string(got) != "ok:next" {
 				t.Fatalf("answer on the freed slot %q", got)
 			}
