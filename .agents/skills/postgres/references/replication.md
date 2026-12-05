@@ -42,7 +42,7 @@ Configure with `synchronous_standby_names`. Use `ANY N` for quorum or `FIRST N` 
 
 ## Failover
 
-`pg_ctl promote` or `SELECT pg_promote()` (SQL function, PG 12+) converts standby to primary. One-way: promoted standby cannot rejoin as standby without rebuild. `pg_rewind` can resync old primary to new primary (requires `wal_log_hints=on` or data checksums) — faster than full rebuild. After promotion: update connection strings, rebuild old primary as standby, reconfigure other standbys.
+`pg_ctl promote` or `SELECT pg_promote()` (SQL function, PG 12+) converts standby to primary. One-way: promoted standby cannot rejoin as standby without rebuild. `pg_rewind` can resync old primary to new primary — faster than full rebuild. It requires that the old primary (the target) has either `wal_log_hints=on` or data checksums enabled (`initdb --data-checksums`; checksums are the `initdb` default from PG 18), and also `full_page_writes=on` (the default). [PostgreSQL 17 pg_rewind](https://www.postgresql.org/docs/17/app-pgrewind.html) · [PostgreSQL 18 pg_rewind](https://www.postgresql.org/docs/18/app-pgrewind.html) If these prerequisites are not met (for example, `wal_log_hints` was off and the cluster has no checksums, or `full_page_writes` was off), `pg_rewind` cannot be used: rebuild the old primary from a fresh base backup with `pg_basebackup` taken from the new primary. After promotion: update connection strings, rebuild old primary as standby, reconfigure other standbys.
 
 ## Monitoring
 
