@@ -714,7 +714,15 @@ func TestLastLine(t *testing.T) {
 // the adapter). An empty version leaves the package out.
 func preinstalledNode(t *testing.T, installer *Installer, adapterVersion, agentVersion string) string {
 	t.Helper()
-	prefix := t.TempDir()
+	// The installer resolves symbolic links in the PATH entry before it probes
+	// it. Return the real prefix so that tests compare the paths the installer
+	// reports with paths that are already resolved: temporary directories sit
+	// behind /var -> /private/var on macOS and behind 8.3 short names on
+	// Windows.
+	prefix, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	archive := installer.Pins.Runtimes[pins.RuntimeNode].Targets[installer.Target]
 	for _, file := range []string{archive.Executable, archive.NpmCli} {
 		path := filepath.Join(prefix, filepath.FromSlash(file))
