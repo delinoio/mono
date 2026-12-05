@@ -1193,15 +1193,15 @@ func TestAutoTopUpPastDueAndTimeout(t *testing.T) {
 	if err := f.s.ProcessAutoTopUps(ctx()); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.topUpStatuses(acct); got[1] != "unknown" {
-		t.Fatalf("top-ups = %v", got)
+	if got := f.topUpStatuses(acct); len(got) != 2 || got[1] != "unknown" {
+		t.Fatalf("top-ups = %v, want two rows with the second unknown", got)
 	}
 	f.clock.Advance(TopUpTimeout + time.Minute)
 	if err := f.s.TimeOutTopUps(ctx()); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.topUpStatuses(acct); got[0] != "failed:subscription_past_due" || got[1] != "failed:timed_out" {
-		t.Fatalf("top-ups = %v", got)
+	if got := f.topUpStatuses(acct); len(got) != 2 || got[0] != "failed:subscription_past_due" || got[1] != "failed:timed_out" {
+		t.Fatalf("top-ups = %v, want [failed:subscription_past_due failed:timed_out]", got)
 	}
 	st, err := loadSettings(ctx(), f.db.Pool, acct)
 	if err != nil {
@@ -1212,9 +1212,12 @@ func TestAutoTopUpPastDueAndTimeout(t *testing.T) {
 	}
 	// A late webhook still adds the credit and completes the top-up.
 	charges := f.paddle.Charges()
+	if len(charges) == 0 {
+		t.Fatal("no Paddle charge was recorded for the unknown top-up")
+	}
 	f.completeCharge(charges[len(charges)-1], 2500)
-	if got := f.topUpStatuses(acct); got[1] != "completed" || f.balance(acct) != 23*usd {
-		t.Fatalf("after the late webhook: %v, balance %d", got, f.balance(acct))
+	if got := f.topUpStatuses(acct); len(got) != 2 || got[1] != "completed" || f.balance(acct) != 23*usd {
+		t.Fatalf("after the late webhook: %v, balance %d, want two rows with the second completed and balance %d", got, f.balance(acct), 23*usd)
 	}
 	st, err = loadSettings(ctx(), f.db.Pool, acct)
 	if err != nil {
