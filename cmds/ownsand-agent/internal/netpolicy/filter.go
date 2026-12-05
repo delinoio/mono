@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/netip"
 	"slices"
@@ -65,6 +66,9 @@ type Filter struct {
 	v6    []netip.Prefix
 	host  map[netip.Addr]bool
 	valid bool
+	// changed is closed, and then replaced on the next Changed call, when a
+	// Refresh changes the decision of Allows for some address.
+	changed chan struct{}
 }
 
 // NewFilter returns a filter that blocks everything until its first
@@ -91,13 +95,30 @@ func (f *Filter) Refresh() error {
 	}
 	v4, v6 := Blocked(routes, masked)
 	f.mu.Lock()
-	changed := !f.valid || !slices.Equal(v4, f.v4) || !slices.Equal(v6, f.v6)
+	changed := !f.valid || !slices.Equal(v4, f.v4) || !slices.Equal(v6, f.v6) || !maps.Equal(host, f.host)
 	f.v4, f.v6, f.host, f.valid = v4, v6, host, true
+	if changed && f.changed != nil {
+		close(f.changed)
+		f.changed = nil
+	}
 	f.mu.Unlock()
 	if changed {
 		f.logger.Info("network policy filter updated", "blocked_ipv4_prefixes", len(v4), "blocked_ipv6_prefixes", len(v6), "host_addresses", len(host))
 	}
 	return nil
+}
+
+// Changed returns a channel that a Refresh closes when it changes which
+// addresses Allows accepts. A closed channel never reopens: a caller that
+// wants the next change calls Changed again, and then re-evaluates the
+// connections it tracks, so a change between the two calls is not missed.
+func (f *Filter) Changed() <-chan struct{} {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.changed == nil {
+		f.changed = make(chan struct{})
+	}
+	return f.changed
 }
 
 // Allows reports whether a guest may open a connection to addr.

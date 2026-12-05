@@ -146,3 +146,78 @@ func TestFilter(t *testing.T) {
 		t.Fatal("a failed refresh changed the filter")
 	}
 }
+
+// Changed signals a refresh that changes what Allows accepts and stays quiet
+// for a refresh that does not.
+func TestFilterChangedSignalsDecisionChanges(t *testing.T) {
+	f := NewFilter(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	routes := []Route{{Prefix: pfx("0.0.0.0/0"), Interface: "en0"}}
+	onLink := []netip.Prefix{pfx("198.51.100.7/24")}
+	f.SetRoutesForTest(func() ([]Route, []netip.Prefix, error) { return routes, onLink, nil })
+
+	signalled := func(ch <-chan struct{}) bool {
+		select {
+		case <-ch:
+			return true
+		default:
+			return false
+		}
+	}
+	ch := f.Changed()
+	if again := f.Changed(); again != ch {
+		t.Fatal("Changed returned a new channel although nothing changed")
+	}
+	if signalled(ch) {
+		t.Fatal("Changed signalled before a refresh")
+	}
+	if err := f.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	if !signalled(ch) {
+		t.Fatal("the first refresh did not signal")
+	}
+
+	ch = f.Changed()
+	if err := f.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	if signalled(ch) {
+		t.Fatal("a refresh with the same routes signalled")
+	}
+
+	// A new route blocks 203.0.113.0/24.
+	routes = append(routes, Route{Prefix: pfx("203.0.113.0/24"), Interface: "utun4"})
+	if !f.Allows(netip.MustParseAddr("203.0.113.5")) {
+		t.Fatal("203.0.113.5 was blocked before the new route")
+	}
+	if err := f.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	if !signalled(ch) {
+		t.Fatal("a new blocked route did not signal")
+	}
+	if f.Allows(netip.MustParseAddr("203.0.113.5")) {
+		t.Fatal("203.0.113.5 stayed allowed after the new route")
+	}
+
+	// A host address that moves inside already blocked prefixes still changes
+	// the decision for the old and the new address.
+	ch = f.Changed()
+	onLink = []netip.Prefix{pfx("198.51.100.9/24")}
+	if err := f.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	if !signalled(ch) {
+		t.Fatal("a changed host address did not signal")
+	}
+
+	// A failed refresh keeps the state and signals nothing.
+	ch = f.Changed()
+	f.SetRoutesForTest(func() ([]Route, []netip.Prefix, error) { return nil, nil, errors.New("boom") })
+	if err := f.Refresh(); err == nil {
+		t.Fatal("refresh error lost")
+	}
+	if signalled(ch) {
+		t.Fatal("a failed refresh signalled")
+	}
+}
