@@ -859,6 +859,8 @@ func TestUsageErrorColor(t *testing.T) {
 		rootError   = "sandrun: flag provided but not defined: -unknown"
 		subError    = "org list: flag provided but not defined: -unknown"
 		formatError = `unknown output format "yaml" (want text or json)`
+		rootBool    = `sandrun: invalid boolean value "invalid" for -no-color: parse error`
+		subBool     = `org list: invalid boolean value "invalid" for -no-color: parse error`
 		usageHint   = "\nRun 'sandrun help' for usage.\n"
 	)
 	for _, tc := range []struct {
@@ -879,6 +881,12 @@ func TestUsageErrorColor(t *testing.T) {
 		{name: "NO_COLOR with false flag", args: []string{"org", "list", "--no-color=false", "--unknown"}, noColor: new(""), message: subError},
 		{name: "flag after first error", args: []string{"org", "list", "--unknown", "--no-color"}, red: true, message: subError},
 		{name: "flag after terminator", args: []string{"org", "list", "--", "--no-color"}, red: true, message: "usage: sandrun org list [flags]"},
+		{name: "root invalid boolean keeps opt-out", args: []string{"--no-color", "--no-color=invalid"}, message: rootBool},
+		{name: "subcommand invalid boolean keeps opt-out", args: []string{"--no-color", "org", "list", "--no-color=invalid"}, message: subBool},
+		{name: "invalid boolean keeps NO_COLOR", args: []string{"org", "list", "--no-color=invalid"}, noColor: new("1"), message: subBool},
+		{name: "invalid boolean keeps explicit false", args: []string{"org", "list", "--no-color=false", "--no-color=invalid"}, red: true, message: subBool},
+		{name: "invalid boolean without a prior value", args: []string{"org", "list", "--no-color=invalid"}, red: true, message: subBool},
+		{name: "explicit false keeps color", args: []string{"org", "list", "--no-color=false", "--unknown"}, red: true, message: subError},
 		{name: "subcommand reverses root opt-out", args: []string{"--no-color", "org", "list", "--no-color=false", "--unknown"}, red: true, message: subError},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -908,6 +916,50 @@ func TestUsageErrorColor(t *testing.T) {
 				t.Errorf("attempted %d HTTP requests, want none", attempts)
 			}
 		})
+	}
+}
+
+func TestOperandHelp(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		args   []string
+		prefix string
+	}{
+		{name: "exec", args: []string{"session", "exec", "--help"}, prefix: "Usage: sandrun session exec [flags] <session-id> -- <command> [arguments]\n\nFlags:\n"},
+		{name: "exec short", args: []string{"session", "exec", "-h"}, prefix: "Usage: sandrun session exec [flags] <session-id> -- <command> [arguments]\n\nFlags:\n"},
+		{name: "download", args: []string{"session", "download", "--help"}, prefix: "Usage: sandrun session download [flags] <session-id> <guest-path> <local-path>\n\nFlags:\n"},
+		{name: "unchanged without operands", args: []string{"session", "list", "--help"}, prefix: "Usage: sandrun session list [flags]\n\nFlags:\n"},
+		{name: "unchanged sync", args: []string{"session", "sync", "--help"}, prefix: "Usage: sandrun session sync [flags]\n\nFlags:\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			r := f.run("", tc.args...)
+			if r.code != ExitOK || r.stderr != "" || !strings.HasPrefix(r.stdout, tc.prefix+"  -") {
+				t.Errorf("sandrun %v: exit = %d, stderr = %q, stdout = %q, want exit %d, empty stderr and stdout starting with %q",
+					tc.args, r.code, r.stderr, r.stdout, ExitOK, tc.prefix)
+			}
+		})
+	}
+}
+
+// The operand synopsis of a usage error is the one that the help shows.
+func TestOperandUsageErrorsMatchHelp(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{args: []string{"session", "exec"}, want: "usage: sandrun session exec [flags] <session-id> -- <command> [arguments]"},
+		{args: []string{"session", "download", "only-one"}, want: "usage: sandrun session download [flags] <session-id> <guest-path> <local-path>"},
+	} {
+		f := newFixture(t)
+		r := f.run("", tc.args...)
+		if r.code != ExitUsage || !strings.Contains(r.stderr, tc.want+"\n") {
+			t.Errorf("sandrun %v: exit = %d, stderr = %q, want exit %d and %q", tc.args, r.code, r.stderr, ExitUsage, tc.want)
+		}
+		help := f.run("", append(tc.args[:2:2], "--help")...)
+		if !strings.HasPrefix(help.stdout, "U"+strings.TrimPrefix(tc.want, "u")+"\n") {
+			t.Errorf("sandrun %v --help: stdout = %q, want the usage line %q", tc.args[:2], help.stdout, tc.want)
+		}
 	}
 }
 

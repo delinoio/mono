@@ -17,7 +17,7 @@ import (
 // order between an import result and an organization deletion that removes
 // the source (snapshot-holding) device first. The deletion holds the
 // snapshot row and then needs the importer's device row, while the result
-// holds the importer's device row FOR SHARE and needs the snapshot row. The
+// holds the importer's device row FOR UPDATE and needs the snapshot row. The
 // deletion locks all device rows before any snapshot row, so the two
 // serialize: the deletion succeeds and the result finds the device removed.
 func TestImportResultDuringOrganizationDeletionDoesNotDeadlock(t *testing.T) {

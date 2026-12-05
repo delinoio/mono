@@ -29,7 +29,8 @@
         "GITHUB_APP_SLUG",
         "GITHUB_API_ORIGIN",
         "GITHUB_WEB_ORIGIN",
-        "OTEL_*"
+        "OTEL_*",
+        "SENTRY_*"
       ]
     },
     "build": {

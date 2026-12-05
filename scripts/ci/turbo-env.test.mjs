@@ -56,6 +56,7 @@ const expectedPassThroughEnv = {
     "PADDLE_WEBHOOK_SECRET",
     "RESEND_API_KEY",
     "RUN_MIGRATIONS",
+    "SENTRY_*",
     "USAGE_SERVICE_CLIENTS",
     "WEB_ORIGIN",
   ],
@@ -100,6 +101,7 @@ const expectedPassThroughEnv = {
     "R2_SECRET_ACCESS_KEY",
     "RELAY_ORIGIN",
     "RUN_MIGRATIONS",
+    "SENTRY_*",
     "SNAPSHOT_PART_SIZE_BYTES",
     "STUN_ADDR",
     "STUN_RATE_LIMIT_BURST_BYTES",
@@ -134,6 +136,7 @@ const expectedPassThroughEnv = {
     "RECLAIM_LEGACY_OWNSAND_REMOVALS",
     "RUN_MIGRATIONS",
     "SANDRUN_SECRET_KEYS",
+    "SENTRY_*",
     "TRUST_PROXY_CLIENT_ADDRESS",
   ],
   "ownsand-console#dev": [

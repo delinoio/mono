@@ -166,7 +166,7 @@ func TestGetOrganizationBillingCountsOnlyTheCurrentMonth(t *testing.T) {
 	f.AddAccount(account, "Account", map[string]accountsv1.BillingAccountRole{user: accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_OWNER})
 	c := f.Client()
 	ctx := t.Context()
-	if _, err := c.LinkOrganization(ctx, connect.NewRequest(&accountsv1.LinkOrganizationRequest{BillingAccountId: account, OrganizationId: org, OrganizationName: "Org", UserId: user})); err != nil {
+	if _, err := c.LinkOrganization(ctx, connect.NewRequest(&accountsv1.LinkOrganizationRequest{Service: accountsv1.ServiceId_SERVICE_ID_OWNSAND, BillingAccountId: account, OrganizationId: org, OrganizationName: "Org", UserId: user})); err != nil {
 		t.Fatal(err)
 	}
 
@@ -182,7 +182,7 @@ func TestGetOrganizationBillingCountsOnlyTheCurrentMonth(t *testing.T) {
 	}
 	usage := func() (quantity, amount int64, monthStart time.Time) {
 		t.Helper()
-		resp, err := c.GetOrganizationBilling(ctx, connect.NewRequest(&accountsv1.GetOrganizationBillingRequest{OrganizationId: org}))
+		resp, err := c.GetOrganizationBilling(ctx, connect.NewRequest(&accountsv1.GetOrganizationBillingRequest{Service: accountsv1.ServiceId_SERVICE_ID_OWNSAND, OrganizationId: org}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -274,6 +274,7 @@ func TestGetOrganizationBillingSaturatesMonthlyUsage(t *testing.T) {
 			c := f.Client()
 			ctx := t.Context()
 			if _, err := c.LinkOrganization(ctx, connect.NewRequest(&accountsv1.LinkOrganizationRequest{
+				Service:          accountsv1.ServiceId_SERVICE_ID_OWNSAND,
 				BillingAccountId: account, OrganizationId: org, OrganizationName: "Org", UserId: user,
 			})); err != nil {
 				t.Fatal(err)
@@ -304,7 +305,7 @@ func TestGetOrganizationBillingSaturatesMonthlyUsage(t *testing.T) {
 			}
 			checkBilling := func(wantBalance int64, wantOther usage) {
 				t.Helper()
-				resp, err := c.GetOrganizationBilling(ctx, connect.NewRequest(&accountsv1.GetOrganizationBillingRequest{OrganizationId: org}))
+				resp, err := c.GetOrganizationBilling(ctx, connect.NewRequest(&accountsv1.GetOrganizationBillingRequest{Service: accountsv1.ServiceId_SERVICE_ID_OWNSAND, OrganizationId: org}))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -1187,10 +1188,11 @@ func TestReportUsageUsesBillingLinkHistory(t *testing.T) {
 			for _, change := range tt.changes {
 				elapsed.Store(int64(change.offset))
 				if change.account == "" {
-					if _, err := client.UnlinkOrganization(t.Context(), connect.NewRequest(&accountsv1.UnlinkOrganizationRequest{OrganizationId: org})); err != nil {
+					if _, err := client.UnlinkOrganization(t.Context(), connect.NewRequest(&accountsv1.UnlinkOrganizationRequest{Service: accountsv1.ServiceId_SERVICE_ID_OWNSAND, OrganizationId: org})); err != nil {
 						t.Fatal(err)
 					}
 				} else if _, err := client.LinkOrganization(t.Context(), connect.NewRequest(&accountsv1.LinkOrganizationRequest{
+					Service:        accountsv1.ServiceId_SERVICE_ID_OWNSAND,
 					OrganizationId: org, OrganizationName: change.name, BillingAccountId: change.account, UserId: user,
 				})); err != nil {
 					t.Fatal(err)
@@ -1266,6 +1268,7 @@ func TestReportUsageReplaysOriginalAttribution(t *testing.T) {
 			link := func(accountID string) *accountsv1.OrganizationBillingStatus {
 				t.Helper()
 				resp, err := client.LinkOrganization(t.Context(), connect.NewRequest(&accountsv1.LinkOrganizationRequest{
+					Service:        accountsv1.ServiceId_SERVICE_ID_OWNSAND,
 					OrganizationId: org, OrganizationName: "Org", BillingAccountId: accountID, UserId: user,
 				}))
 				if err != nil {
@@ -1299,7 +1302,7 @@ func TestReportUsageReplaysOriginalAttribution(t *testing.T) {
 				if gotA != wantA {
 					t.Fatalf("account A balance = %d, want %d", gotA, wantA)
 				}
-				resp, err := client.GetOrganizationBilling(t.Context(), connect.NewRequest(&accountsv1.GetOrganizationBillingRequest{OrganizationId: org}))
+				resp, err := client.GetOrganizationBilling(t.Context(), connect.NewRequest(&accountsv1.GetOrganizationBillingRequest{Service: accountsv1.ServiceId_SERVICE_ID_OWNSAND, OrganizationId: org}))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -1350,7 +1353,7 @@ func TestReportUsageReplaysOriginalAttribution(t *testing.T) {
 			assertResponse(report(first), firstStatus, firstReplay)
 
 			if firstStatus != nil {
-				if _, err := client.UnlinkOrganization(t.Context(), connect.NewRequest(&accountsv1.UnlinkOrganizationRequest{OrganizationId: org})); err != nil {
+				if _, err := client.UnlinkOrganization(t.Context(), connect.NewRequest(&accountsv1.UnlinkOrganizationRequest{Service: accountsv1.ServiceId_SERVICE_ID_OWNSAND, OrganizationId: org})); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -1394,7 +1397,7 @@ func TestUnlinkGateBypassesNotificationAfterRelease(t *testing.T) {
 	wantCalls := cap(gate.Entered) + 1
 	for call := 1; call <= wantCalls; call++ {
 		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-		_, err := client.UnlinkOrganization(ctx, connect.NewRequest(&accountsv1.UnlinkOrganizationRequest{OrganizationId: org}))
+		_, err := client.UnlinkOrganization(ctx, connect.NewRequest(&accountsv1.UnlinkOrganizationRequest{Service: accountsv1.ServiceId_SERVICE_ID_OWNSAND, OrganizationId: org}))
 		cancel()
 		if err != nil {
 			t.Fatalf("unlink call %d after release: %v", call, err)
@@ -1419,7 +1422,7 @@ func TestUnlinkGateReleaseUnblocksFullNotificationBuffer(t *testing.T) {
 	wantCalls := cap(gate.Entered) + 1
 	results := make(chan error, wantCalls)
 	unlink := func() {
-		_, err := client.UnlinkOrganization(ctx, connect.NewRequest(&accountsv1.UnlinkOrganizationRequest{OrganizationId: "synthetic-organization"}))
+		_, err := client.UnlinkOrganization(ctx, connect.NewRequest(&accountsv1.UnlinkOrganizationRequest{Service: accountsv1.ServiceId_SERVICE_ID_OWNSAND, OrganizationId: "synthetic-organization"}))
 		results <- err
 	}
 
@@ -1483,7 +1486,7 @@ func TestUnlinkGateReturnsConfiguredFailureAfterRelease(t *testing.T) {
 	defer cancel()
 	results := make(chan error, 1)
 	go func() {
-		_, err := client.UnlinkOrganization(ctx, connect.NewRequest(&accountsv1.UnlinkOrganizationRequest{OrganizationId: "synthetic-organization"}))
+		_, err := client.UnlinkOrganization(ctx, connect.NewRequest(&accountsv1.UnlinkOrganizationRequest{Service: accountsv1.ServiceId_SERVICE_ID_OWNSAND, OrganizationId: "synthetic-organization"}))
 		results <- err
 	}()
 	awaitHeldUnlink(t, ctx, gate, results)
@@ -1584,4 +1587,114 @@ func TestAddAccountCopiesMembers(t *testing.T) {
 	if err := link("ba-nil", "org-5", owner); connect.CodeOf(err) != connect.CodeNotFound {
 		t.Fatalf("nil members error = %v, want NotFound", err)
 	}
+}
+
+// TestBillingRPCsRequireTheOwnsandService checks that the four RPCs that
+// accounts-api scopes by service reject a missing, unknown or other service
+// with the same error as accounts-api, and that a rejected call leaves the
+// link state unchanged.
+func TestBillingRPCsRequireTheOwnsandService(t *testing.T) {
+	t.Parallel()
+	const (
+		user    = "fixture-user"
+		account = "019b76da-a800-7000-8000-000000000001"
+		org     = "synthetic-organization"
+		newOrg  = "synthetic-new-organization"
+	)
+	const owner = accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_OWNER
+	const ownsand = accountsv1.ServiceId_SERVICE_ID_OWNSAND
+
+	newLinkedFixture := func(t *testing.T) *Server {
+		t.Helper()
+		f := New(t, nil)
+		f.AddAccount(account, "Account", map[string]accountsv1.BillingAccountRole{user: owner})
+		if _, err := f.Client().LinkOrganization(t.Context(), connect.NewRequest(&accountsv1.LinkOrganizationRequest{
+			Service: ownsand, BillingAccountId: account, OrganizationId: org, OrganizationName: "Org", UserId: user,
+		})); err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	wantRejected := func(t *testing.T, rpc string, err error) {
+		t.Helper()
+		var connectErr *connect.Error
+		if !errors.As(err, &connectErr) || connectErr.Code() != connect.CodeInvalidArgument ||
+			connectErr.Message() != "service must be a known service" {
+			t.Errorf("%s returned %v; want InvalidArgument with service must be a known service", rpc, err)
+		}
+	}
+
+	for _, tc := range []struct {
+		name    string
+		service accountsv1.ServiceId
+	}{
+		{name: "omitted", service: accountsv1.ServiceId_SERVICE_ID_UNSPECIFIED},
+		{name: "unknown", service: accountsv1.ServiceId(9999)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newLinkedFixture(t)
+			client := f.Client()
+			ctx := t.Context()
+			wantStatus := f.Status(org)
+
+			_, err := client.ListBillingStatusChanges(ctx, connect.NewRequest(&accountsv1.ListBillingStatusChangesRequest{Service: tc.service}))
+			wantRejected(t, "ListBillingStatusChanges", err)
+
+			_, err = client.GetOrganizationBilling(ctx, connect.NewRequest(&accountsv1.GetOrganizationBillingRequest{Service: tc.service, OrganizationId: org}))
+			wantRejected(t, "GetOrganizationBilling", err)
+
+			// A rejected link must neither create a link nor rename a link.
+			_, err = client.LinkOrganization(ctx, connect.NewRequest(&accountsv1.LinkOrganizationRequest{
+				Service: tc.service, BillingAccountId: account, OrganizationId: newOrg, OrganizationName: "New", UserId: user,
+			}))
+			wantRejected(t, "LinkOrganization of a new organization", err)
+			if _, _, linked := f.Link(newOrg); linked {
+				t.Error("a rejected LinkOrganization linked the new organization")
+			}
+			_, err = client.LinkOrganization(ctx, connect.NewRequest(&accountsv1.LinkOrganizationRequest{
+				Service: tc.service, BillingAccountId: account, OrganizationId: org, OrganizationName: "Renamed", UserId: user,
+			}))
+			wantRejected(t, "LinkOrganization of a linked organization", err)
+
+			// A rejected unlink must keep the link.
+			_, err = client.UnlinkOrganization(ctx, connect.NewRequest(&accountsv1.UnlinkOrganizationRequest{Service: tc.service, OrganizationId: org}))
+			wantRejected(t, "UnlinkOrganization", err)
+
+			if gotAccount, gotName, linked := f.Link(org); !linked || gotAccount != account || gotName != "Org" {
+				t.Errorf("link after rejected calls = %q, %q, %t; want %q, %q, true", gotAccount, gotName, linked, account, "Org")
+			}
+			if got := f.Status(org); !proto.Equal(got, wantStatus) {
+				t.Errorf("status after rejected calls = %v, want %v", got, wantStatus)
+			}
+		})
+	}
+
+	t.Run("ownsand", func(t *testing.T) {
+		t.Parallel()
+		f := newLinkedFixture(t)
+		client := f.Client()
+		ctx := t.Context()
+
+		if _, err := client.ListBillingStatusChanges(ctx, connect.NewRequest(&accountsv1.ListBillingStatusChangesRequest{Service: ownsand})); err != nil {
+			t.Errorf("ListBillingStatusChanges returned %v, want success", err)
+		}
+		if _, err := client.GetOrganizationBilling(ctx, connect.NewRequest(&accountsv1.GetOrganizationBillingRequest{Service: ownsand, OrganizationId: org})); err != nil {
+			t.Errorf("GetOrganizationBilling returned %v, want success", err)
+		}
+		if _, err := client.LinkOrganization(ctx, connect.NewRequest(&accountsv1.LinkOrganizationRequest{
+			Service: ownsand, BillingAccountId: account, OrganizationId: newOrg, OrganizationName: "New", UserId: user,
+		})); err != nil {
+			t.Errorf("LinkOrganization returned %v, want success", err)
+		}
+		if _, _, linked := f.Link(newOrg); !linked {
+			t.Error("LinkOrganization did not link the new organization")
+		}
+		if _, err := client.UnlinkOrganization(ctx, connect.NewRequest(&accountsv1.UnlinkOrganizationRequest{Service: ownsand, OrganizationId: org})); err != nil {
+			t.Errorf("UnlinkOrganization returned %v, want success", err)
+		}
+		if _, _, linked := f.Link(org); linked {
+			t.Error("UnlinkOrganization kept the link")
+		}
+	})
 }

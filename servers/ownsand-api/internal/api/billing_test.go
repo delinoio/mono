@@ -988,16 +988,25 @@ func TestBillingRPCs(t *testing.T) {
 	}
 	fake.Fail(accountstest.MethodUnlinkOrganization, nil)
 
-	// Unlink blocks at once and is idempotent.
+	// Unlink blocks at once and is idempotent: a repeated unlink, even later,
+	// keeps the original block time and suspend deadline.
 	unlinkAt := env.Clock.Now()
-	for range 2 {
+	wantSuspend := unlinkAt.Add(72 * time.Hour)
+	for i := range 2 {
+		if i == 1 {
+			env.Clock.Advance(time.Minute)
+		}
 		resp, err := c.Billing.UnlinkBillingAccount(ctx, connect.NewRequest(&ownsandv1.UnlinkBillingAccountRequest{OrganizationId: org.ID}))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if b := resp.Msg.GetBilling(); b.GetPhase() != billing.PhaseBlocked || b.GetReason() != ownsandv1.BillingReason_BILLING_REASON_ACCOUNT_REQUIRED || !b.GetBlockedSince().AsTime().Equal(unlinkAt) {
-			t.Fatalf("unlink = %v", b)
+		if b := resp.Msg.GetBilling(); b.GetPhase() != billing.PhaseBlocked || b.GetReason() != ownsandv1.BillingReason_BILLING_REASON_ACCOUNT_REQUIRED || !b.GetBlockedSince().AsTime().Equal(unlinkAt) ||
+			!b.GetSuspendTime().AsTime().Equal(wantSuspend) {
+			t.Fatalf("unlink %d = %v, want blocked since %v and suspend time %v", i, b, unlinkAt, wantSuspend)
 		}
+	}
+	if b := billingStatus(t, c, org.ID); b.GetPhase() != billing.PhaseBlocked || !b.GetBlockedSince().AsTime().Equal(unlinkAt) || !b.GetSuspendTime().AsTime().Equal(wantSuspend) {
+		t.Fatalf("status after the repeated unlink = %v, want blocked since %v and suspend time %v", b, unlinkAt, wantSuspend)
 	}
 	if fake.Calls(accountstest.MethodUnlinkOrganization) != 3 { // one failed, one accepted; the repeated unlink confirms with delino-accounts again
 		t.Fatalf("UnlinkOrganization calls = %d", fake.Calls(accountstest.MethodUnlinkOrganization))

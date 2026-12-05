@@ -534,7 +534,7 @@
   "integrations.ownSand.dialog.orgLabel": "OwnSand organization ID",
   "integrations.ownSand.dialog.keyLabel": "OwnSand API key",
   "integrations.ownSand.removeDialog.title": "Remove the OwnSand link?",
-  "integrations.ownSand.removeDialog.description": "SandRun stops dispatch, ends every queued request with Canceled, deletes every runner of this organization and then deletes the stored API key.",
+  "integrations.ownSand.removeDialog.description": "Removing the link ends every queued, starting and running request of this organization, including requests that have no runner. SandRun also stops dispatch, deletes every runner of this organization and deletes the stored API key.",
   "common.save": "Save",
   "integrations.github.connect": "Connect GitHub",
   "integrations.github.description": "SandRun registers organization-level runners for GitHub Actions jobs whose {label} label names a runner profile. Install the SandRun GitHub App on a GitHub organization; GitHub then returns to this console.",

@@ -238,6 +238,110 @@ func TestLateWindowUpdateAfterCloseIsRejected(t *testing.T) {
 	}
 }
 
+// TestWindowUpdateWaitEndsWhenStreamCloses checks that a credit return that
+// waits for an outbound token on a saturated queue returns ErrStreamClosed
+// as soon as its stream closes. No token is freed: only the close ends the
+// wait. The closed stream queues no window update and keeps no token.
+func TestWindowUpdateWaitEndsWhenStreamCloses(t *testing.T) {
+	t.Parallel()
+	c := NewConn(t.Context(), "device", 1, closeTestLimits)
+	s, err := c.Open(t.Context(), "grant-a", "sandbox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fc := raceCreditFrame(s)
+	if err := s.recv.Receive(datapath.FrameCost(fc)); err != nil {
+		t.Fatal(err)
+	}
+	fillOutbound(c)
+
+	reached, done := startQueueTestWorker(t, "Consumed", func(ctx context.Context) {
+		s.Consumed(ctx, fc)
+	})
+	raceWaitForToken(t, reached)
+	select {
+	case <-done:
+		t.Fatal("Consumed returned while the stream was open and the queue was full")
+	default:
+	}
+
+	closeReturnsPromptly(t, s, true)
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Consumed kept waiting for a token after its stream closed")
+	}
+	if got := len(c.slots); got != outboundQueue {
+		t.Fatalf("tokens in use = %d, want %d (the closed stream took none)", got, outboundQueue)
+	}
+	// Collect the queue without a writer: the fillers, the open frame and
+	// the final frame are the only frames, and none is a window update.
+	close(c.out)
+	var updates, closes int
+	for of := range c.out {
+		if of.frame.GetStreamId() != s.ID {
+			continue
+		}
+		if of.frame.GetRelayWindowUpdate() != nil {
+			updates++
+		}
+		if of.frame.GetRelayStreamClose() != nil {
+			closes++
+		}
+	}
+	if updates != 0 || closes != 1 {
+		t.Fatalf("frames of the closed stream: %d window updates and %d close frames, want 0 and 1", updates, closes)
+	}
+}
+
+// TestWindowUpdateWaitStillQueuesOnLiveStream is the control for
+// TestWindowUpdateWaitEndsWhenStreamCloses: a credit return that waits for a
+// token on a live stream stays blocked until a slot opens, and then queues
+// exactly one window update.
+func TestWindowUpdateWaitStillQueuesOnLiveStream(t *testing.T) {
+	t.Parallel()
+	c := NewConn(t.Context(), "device", 1, closeTestLimits)
+	s, err := c.Open(t.Context(), "grant-a", "sandbox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fc := raceCreditFrame(s)
+	if err := s.recv.Receive(datapath.FrameCost(fc)); err != nil {
+		t.Fatal(err)
+	}
+	fillOutbound(c)
+
+	reached, done := startQueueTestWorker(t, "Consumed", func(ctx context.Context) {
+		s.Consumed(ctx, fc)
+	})
+	raceWaitForToken(t, reached)
+	select {
+	case <-done:
+		t.Fatal("Consumed returned while the queue was full")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	raceFreeOneToken(t, c)
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Consumed did not return after a token was freed")
+	}
+	if got := len(c.slots); got != outboundQueue {
+		t.Fatalf("tokens in use = %d, want %d (the window update holds the freed token)", got, outboundQueue)
+	}
+	close(c.out)
+	var updates int
+	for of := range c.out {
+		if of.frame.GetStreamId() == s.ID && of.frame.GetRelayWindowUpdate() != nil {
+			updates++
+		}
+	}
+	if updates != 1 {
+		t.Fatalf("window updates of the live stream = %d, want 1", updates)
+	}
+}
+
 func TestFullQueueCloseFixtureJoinsQueueWorkers(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"SendMetered", "Consumed"} {

@@ -529,7 +529,7 @@
   "integrations.ownSand.dialog.orgLabel": "OwnSand の組織 ID",
   "integrations.ownSand.dialog.keyLabel": "OwnSand の API キー",
   "integrations.ownSand.removeDialog.title": "OwnSand の連携を解除しますか？",
-  "integrations.ownSand.removeDialog.description": "SandRun はリクエストの割り当てを停止し、キュー内のすべてのリクエストを「キャンセル済み」として終了します。この組織のランナーをすべて削除した後、保存されている API キーを削除します。",
+  "integrations.ownSand.removeDialog.description": "リンクを削除すると、この組織のキュー内、開始中、実行中のすべてのリクエストが、ランナーを持たないものも含めて終了します。SandRun はあわせてリクエストの割り当てを停止し、この組織のランナーをすべて削除し、保存されている API キーを削除します。",
   "common.save": "保存",
   "integrations.github.connect": "GitHub を接続",
   "integrations.github.description": "SandRun は、{label} ラベルでランナープロファイル名を指定した GitHub Actions ジョブ用に、組織レベルのランナーを登録します。SandRun の GitHub App を GitHub 組織にインストールしてください。インストール後、GitHub からこのコンソールに戻ります。",

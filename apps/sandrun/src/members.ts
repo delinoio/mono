@@ -5,16 +5,23 @@ import {
   useTransport,
 } from "@connectrpc/connect-query";
 import {
+  type ListMembersResponse,
   type Member,
   MemberService,
 } from "@delino/sandrun-protos/v1/member_pb";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import {
+  type InfiniteData,
+  type QueryClient,
+  type QueryKey,
+  useInfiniteQuery,
+} from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
 import { MAX_PAGE_SIZE } from "./api.ts";
 import {
   refetchUnlessContinuationFailed,
   rejectRepeatedPageToken,
 } from "./complete-list-pagination.ts";
+import { usableQueryData } from "./components/ui.tsx";
 
 const memberRosterCycleError = new ConnectError(
   "member roster repeated a page token",
@@ -51,19 +58,38 @@ export function useMembers(organizationId: string) {
     }
   }, [data, fetchNextPage, hasNextPage, isError, isFetching]);
 
-  const members = useMemo(() => {
-    const byUserId = new Map<string, Member>();
-    for (const page of data?.pages ?? []) {
-      for (const member of page.members) byUserId.set(member.userId, member);
-    }
-    return [...byUserId.values()];
-  }, [data]);
+  const members = useMemo(() => flattenMembers(data), [data]);
 
   return {
     members,
     hasData: data !== undefined,
     query,
+    queryKey: options.queryKey,
   };
+}
+
+/** Lists each loaded user once, in the order of their first page. */
+function flattenMembers(data: InfiniteData<ListMembersResponse> | undefined) {
+  const byUserId = new Map<string, Member>();
+  for (const page of data?.pages ?? []) {
+    for (const member of page.members) byUserId.set(member.userId, member);
+  }
+  return [...byUserId.values()];
+}
+
+/**
+ * Reads the roster that the query cache holds now, which can be newer than
+ * the roster the current render shows. A confirmation callback uses it to
+ * check its target again just before it sends a request. Returns `undefined`
+ * when the cache has no usable roster: nothing is cached, or the cached error
+ * replaces the roster with the full error notice.
+ */
+export function currentRoster(queryClient: QueryClient, queryKey: QueryKey) {
+  const state =
+    queryClient.getQueryState<InfiniteData<ListMembersResponse>>(queryKey);
+  const data = usableQueryData(state);
+  if (data === undefined) return undefined;
+  return { members: flattenMembers(data) };
 }
 
 export function displayName(member: Member): string {

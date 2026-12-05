@@ -529,7 +529,7 @@
   "integrations.ownSand.dialog.orgLabel": "ID de l’organisation OwnSand",
   "integrations.ownSand.dialog.keyLabel": "Clé API OwnSand",
   "integrations.ownSand.removeDialog.title": "Supprimer l’association à OwnSand ?",
-  "integrations.ownSand.removeDialog.description": "SandRun cesse de distribuer les tâches, attribue le statut « Annulée » à toutes les demandes en file d’attente, supprime tous les exécuteurs de cette organisation, puis supprime la clé API enregistrée.",
+  "integrations.ownSand.removeDialog.description": "La suppression du lien met fin à toutes les demandes de cette organisation qui sont en file d’attente, en cours de démarrage ou en cours d’exécution, y compris celles qui n’ont pas d’exécuteur. SandRun cesse aussi de distribuer les tâches, supprime tous les exécuteurs de cette organisation et supprime la clé API enregistrée.",
   "common.save": "Enregistrer",
   "integrations.github.connect": "Connecter GitHub",
   "integrations.github.description": "SandRun enregistre des exécuteurs au niveau de l’organisation pour les tâches GitHub Actions dont l’étiquette {label} indique le nom d’un profil d’exécuteur. Installez l’application GitHub SandRun dans une organisation GitHub. GitHub vous redirigera ensuite vers cette console.",

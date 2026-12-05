@@ -44,8 +44,10 @@ func (k *stepClock) advance(d time.Duration) {
 	k.wallNanos.Add(int64(d))
 }
 
-// The relay checks the stepLimits thresholds every Keepalive/3. The stepClock
-// controls when those thresholds are reached.
+// The writer checks the keepalive threshold every Keepalive/3. The idle timer
+// fires IdleTimeout after the connection opened and then again at the remaining
+// time. The stepClock controls whether the thresholds are reached when those
+// checks run.
 var stepLimits = Limits{
 	StreamBuffer:       datapath.MinWindowSize,
 	MaxStreamsPerConn:  4,
@@ -62,8 +64,8 @@ var stepWallDeltas = map[string]time.Duration{
 }
 
 // stepSettle is how long a test waits to show that a timer did not fire. The
-// tickers fire every 10 ms, so a timer that the clock reading allowed would
-// have fired many times by then.
+// keepalive ticker fires every 10 ms, so a keepalive that the clock reading
+// allowed would have been sent many times by then.
 const stepSettle = 150 * time.Millisecond
 
 const stepShutdownTimeout = 2 * time.Second
@@ -317,11 +319,10 @@ func stepKeepaliveFrame() *ownsandv1.DataFrame {
 }
 
 // expectIdleBoundary checks the idle boundary against the monotonic clock.
-// The idle check closes the connection only when more than IdleTimeout of
-// monotonic time has passed since the last received frame, so a connection
-// that was last heard from IdleTimeout-1ms ago and exactly IdleTimeout ago must
-// stay open and one that was last heard from IdleTimeout+1ns ago must close.
-// Call it inside the synctest bubble that runs the connection, with the
+// The idle timer closes the connection once IdleTimeout of monotonic time has
+// passed since the last received frame, so a connection that was last heard
+// from IdleTimeout-1ms ago must stay open and one that was last heard from
+// exactly IdleTimeout ago must close. Call it inside the synctest bubble that runs the connection, with the
 // monotonic clock at the time of the last received frame.
 func (sc *stepConn) expectIdleBoundary(t *testing.T, wallDelta time.Duration) {
 	t.Helper()
@@ -334,23 +335,21 @@ func (sc *stepConn) expectIdleBoundary(t *testing.T, wallDelta time.Duration) {
 
 	sc.clk.advance(time.Millisecond)
 	sc.awaitIdleCheck()
-	sc.expectOpen(t, "exactly at the idle timeout")
-
-	sc.clk.advance(time.Nanosecond)
-	sc.awaitIdleCheck()
 	awaitStepIdle(t, sc)
 }
 
-// awaitIdleCheck waits until the idle check has run on the current clock
-// readings: it sleeps for two check intervals of the bubble's fake time and
-// lets every goroutine in the bubble settle.
+// awaitIdleCheck waits until the idle timer has run on the current clock
+// readings. The timer waits on the bubble's fake time, which the stepClock
+// does not drive, so the wait sleeps for longer than IdleTimeout. A timer that
+// found the deadline not reached has restarted for the remaining time, which
+// is shorter than IdleTimeout, and fires again within that sleep.
 func (sc *stepConn) awaitIdleCheck() {
-	time.Sleep(2 * (stepLimits.Keepalive / 3))
+	time.Sleep(stepLimits.IdleTimeout + time.Millisecond)
 	synctest.Wait()
 }
 
 // expectOpen fails when Run returned. The caller has already waited for the
-// idle check with awaitIdleCheck, so no fake time has to pass here.
+// idle timer with awaitIdleCheck, so no fake time has to pass here.
 func (sc *stepConn) expectOpen(t *testing.T, why string) {
 	t.Helper()
 	select {
@@ -380,10 +379,15 @@ func TestIdleCloseIgnoresWallClockSteps(t *testing.T) {
 func TestIdleCloseWithoutMonotonicProgressIgnoresWallClockSteps(t *testing.T) {
 	for name, delta := range stepWallDeltas {
 		t.Run(name, func(t *testing.T) {
-			sc := runStepConn(t, stepLimits)
-			sc.awaitFrame(t)
-			sc.clk.stepWall(delta)
-			sc.expectRunning(t, "only the wall clock moved")
+			// The idle timer fires IdleTimeout after the connection opened, so
+			// the test runs past that point on fake time.
+			synctest.Test(t, func(t *testing.T) {
+				sc := runStepConn(t, stepLimits)
+				sc.awaitFrame(t)
+				sc.clk.stepWall(delta)
+				sc.awaitIdleCheck()
+				sc.expectRunning(t, "only the wall clock moved")
+			})
 		})
 	}
 }

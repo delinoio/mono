@@ -473,7 +473,7 @@ func (h DeviceHandler) RemoveDevice(ctx context.Context, req *connect.Request[ow
 		// FOR UPDATE, so a removal that waits for it finds no organization.
 		// The device row lock also serializes the removal with an import
 		// result (registerImportedCopy), which takes the device row
-		// FOR SHARE before it inserts a copy row: a result that waits here
+		// FOR UPDATE before it inserts a copy row: a result that waits here
 		// finds the removed state and writes no row, so the copy rows that
 		// removeDeviceTx deletes are not recreated.
 		var locked int
@@ -531,13 +531,15 @@ func (h DeviceHandler) RemoveDevice(ctx context.Context, req *connect.Request[ow
 // the order it failed them; the caller logs them after the transaction
 // commits.
 func (s *Service) removeDeviceTx(ctx context.Context, tx pgx.Tx, orgID, deviceID string, actor auth.Principal, endReason ownsandv1.SandboxEndReason, auditDevice bool) ([]snapshotExportOutcome, error) {
-	now := s.now()
-	// The state guard keeps the first removal's tombstone timestamps and
-	// makes a repeated removal write nothing: callers lock the device row
-	// first, so this is defensive.
-	tag, err := tx.Exec(ctx, `UPDATE devices SET state = $3, remove_time = $4, tombstone_expire_time = $5
+	// The state guard makes a repeated removal write nothing: callers lock
+	// the device row first, so this is defensive. The statement writes only
+	// the state. remove_time and tombstone_expire_time are written by the
+	// last statement of the function (stampTombstoneTx), after every
+	// statement that can wait for a row lock, so that a lock wait does not
+	// shorten the tombstone's lifetime after the removal commits.
+	tag, err := tx.Exec(ctx, `UPDATE devices SET state = $3
 		WHERE organization_id = $1 AND device_id = $2 AND state <> $3`,
-		orgID, deviceID, int16(ownsandv1.DeviceState_DEVICE_STATE_REMOVED), now, now.Add(tombstoneLifetime))
+		orgID, deviceID, int16(ownsandv1.DeviceState_DEVICE_STATE_REMOVED))
 	if err != nil {
 		return nil, err
 	}
@@ -639,13 +641,32 @@ func (s *Service) removeDeviceTx(ctx context.Context, tx pgx.Tx, orgID, deviceID
 	if err := events.Write(ctx, tx, events.Event{Kind: events.KindDeviceRemoved, OrganizationID: orgID, DeviceID: deviceID}); err != nil {
 		return nil, err
 	}
-	if !auditDevice {
-		return failures, nil
+	if auditDevice {
+		if err := s.writeAudit(ctx, tx, auditEvent{
+			OrganizationID: orgID, Action: ownsandv1.AuditAction_AUDIT_ACTION_DEVICE_REMOVED, Actor: actor,
+			TargetKind: ownsandv1.AuditTargetKind_AUDIT_TARGET_KIND_DEVICE, TargetID: deviceID,
+		}); err != nil {
+			return nil, err
+		}
 	}
-	return failures, s.writeAudit(ctx, tx, auditEvent{
-		OrganizationID: orgID, Action: ownsandv1.AuditAction_AUDIT_ACTION_DEVICE_REMOVED, Actor: actor,
-		TargetKind: ownsandv1.AuditTargetKind_AUDIT_TARGET_KIND_DEVICE, TargetID: deviceID,
-	})
+	// Keep this statement last: it reads the clock after the last statement
+	// that can wait for a lock.
+	if err := s.stampTombstoneTx(ctx, tx, orgID, deviceID); err != nil {
+		return nil, err
+	}
+	return failures, nil
+}
+
+// stampTombstoneTx writes remove_time and the tombstone expiry
+// (tombstoneLifetime after remove_time) of a device that removeDeviceTx
+// marked REMOVED in the same transaction. The remove_time IS NULL guard
+// keeps timestamps that an earlier removal committed.
+func (s *Service) stampTombstoneTx(ctx context.Context, tx pgx.Tx, orgID, deviceID string) error {
+	now := s.now()
+	_, err := tx.Exec(ctx, `UPDATE devices SET remove_time = $4, tombstone_expire_time = $5
+		WHERE organization_id = $1 AND device_id = $2 AND state = $3 AND remove_time IS NULL`,
+		orgID, deviceID, int16(ownsandv1.DeviceState_DEVICE_STATE_REMOVED), now, now.Add(tombstoneLifetime))
+	return err
 }
 
 // deleteSnapshotRecordTx deletes a snapshot record and the templates that

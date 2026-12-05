@@ -387,6 +387,10 @@ func (e *BillingEnforcer) resume(ctx context.Context, period *lease.Period, t bi
 		if err != nil {
 			return err
 		}
+		billingResume, err = s.retireUndispatchedResume(ctx, conn, period, t, billingResume)
+		if err != nil {
+			return err
+		}
 		if callerPause != "" {
 			if channel.Value(pauseFenceSupportKey{}) == true {
 				return s.sendSandboxFence(ctx, channel, period, t, callerPause)

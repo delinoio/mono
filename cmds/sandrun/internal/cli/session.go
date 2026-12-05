@@ -238,7 +238,7 @@ func (a *app) sessionExec(ctx context.Context, name string, args []string) error
 		rest = append(rest[:1:1], rest[2:]...)
 	}
 	if len(rest) < 2 {
-		return usageErr("usage: sandrun session exec [flags] <session-id> -- <command> [arguments]")
+		return usageErr("usage: %s", commandUsage(name, nil))
 	}
 	env := map[string]string{}
 	for _, kv := range envs {
@@ -636,7 +636,7 @@ func (a *app) sessionSync(ctx context.Context, name string, args []string) error
 
 func (a *app) sessionDownload(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
-	rest, err := a.positional(fs, args, "session-id", "guest-path", "local-path")
+	rest, err := a.positional(fs, args, sessionDownloadOperands...)
 	if err != nil {
 		return err
 	}

@@ -271,17 +271,31 @@ func LogChange(ctx context.Context, logger *slog.Logger, c Change) {
 	logger.LogAttrs(ctx, slog.LevelInfo, "billing_status_changed", attrs...)
 }
 
+// syncTimeAt returns the status sync time after a confirmation at now: the
+// later of the stored time and now, so a status with a higher sequence cannot
+// move the confirmation time of the same link backward and make the status
+// stale.
+func syncTimeAt(stored *time.Time, now time.Time) *time.Time {
+	if stored != nil && stored.After(now) {
+		t := *stored
+		return &t
+	}
+	return &now
+}
+
 // mergeRemote returns st with the delino-accounts status r applied at now.
 // While the organization stays in the same non-payment interval, the earlier
 // block start is kept, so a link, a repeated poll or a BLOCKED to SUSPENDED
 // change never restarts the 3-day period. A reported block start identifies
 // a new interval if it is later than the cached remote start or Accounts
 // recorded a recovery between the cached and incoming sequences.
-// It reports false for a status without a known value.
+// The sync time becomes the later of the stored sync time and now. A caller
+// that starts a new link clears the stored sync time first. It reports false
+// for a status without a known value.
 func mergeRemote(st Status, r *accountsv1.OrganizationBillingStatus, now time.Time) (Status, bool) {
 	next := st
 	next.Sequence = r.GetSequence()
-	next.SyncTime = &now
+	next.SyncTime = syncTimeAt(st.SyncTime, now)
 	switch r.GetStatus() {
 	case accountsv1.BillingStatus_BILLING_STATUS_ALLOWED:
 		next.Phase, next.BlockedSince, next.RemoteBlockedSince = PhaseAllowed, nil, nil
@@ -413,7 +427,7 @@ func LinkTx(ctx context.Context, tx pgx.Tx, orgID, billingAccountID string, r *a
 			next = merged
 		} else {
 			// The link itself is confirmed; keep the phase.
-			next.SyncTime = &now
+			next.SyncTime = syncTimeAt(next.SyncTime, now)
 		}
 	}
 	if err := writeStatus(ctx, tx, next, now); err != nil {
