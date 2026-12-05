@@ -182,6 +182,44 @@ test("MDX, empty pages, duplicate routes and broken English links cannot bypass 
   await assert.rejects(loadProject(root), /Unknown document route/u);
 });
 
+test("route checks ignore bracket notation that spans Markdown blocks", async (t) => {
+  const { root } = await fixture(t);
+  const path = join(root, "docs/en/services/perfine/extra.md");
+  const prose = "# Notation\n\npara [unmatched\n\nplain ](/missing) text\n";
+  await writeFile(path, prose);
+  // No route rewrite and no route-check failure for the literal notation.
+  await loadProject(root);
+  assert.equal(localizeLinks(prose, "ko", "en"), prose);
+  // A generated shared page keeps the same body unchanged.
+  await rm(path);
+  const shared = join(root, "docs/en/notation.md");
+  await writeFile(shared, prose);
+  const generated = await loadProject(root);
+  assert.equal(
+    await generate(generated, async (_lang, input) => input, "ko"),
+    1,
+  );
+  assert.equal(
+    await readFile(join(root, "docs/ko/notation.md"), "utf8"),
+    prose,
+  );
+  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
+  // Controls: true inline links still fail the route check, on one line and
+  // across lines of the same paragraph.
+  for (const link of [
+    "[Missing](/missing)",
+    "[Missing\ntext](/missing)",
+    "para [unmatched\n\n[Missing](/missing)",
+  ]) {
+    await writeFile(path, `# Broken\n\n${link}\n`);
+    await assert.rejects(
+      loadProject(root),
+      /Unknown document route in services\/perfine\/extra\.md: \/missing/u,
+      link,
+    );
+  }
+});
+
 test("symbolic links cannot bypass discovery", async (t) => {
   const { root } = await fixture(t);
   const path = join(root, "docs/en/services/perfine/extra.md");

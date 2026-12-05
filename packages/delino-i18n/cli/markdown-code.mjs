@@ -447,6 +447,9 @@ export function scanMarkdown(text, bodyStart = 0) {
   // Offsets of the lines that continue a paragraph. A link reference
   // definition cannot interrupt a paragraph, so such a line is never one.
   const continuations = new Set();
+  // The ranges of the paragraphs and headings, in document order. Inline
+  // syntax never spans two of them.
+  const blocks = [];
   // Frontmatter keeps its existing inline-code masking for route processing.
   let offset = 0;
   for (const [index, part] of text
@@ -471,6 +474,7 @@ export function scanMarkdown(text, bodyStart = 0) {
     // Leading reference definitions are block syntax, not inline content, so
     // a backtick in a definition label, destination or title is literal and
     // never pairs with a delimiter in the text after it.
+    blocks.push({ start: block.start, end: block.end });
     const inlineStart = skipReferenceDefinitions(text, block.start, block.end);
     const codeIndex = code.length;
     scanInlineCode(text, inlineStart, block.end, code);
@@ -481,5 +485,5 @@ export function scanMarkdown(text, bodyStart = 0) {
       });
     }
   }
-  return { code, headings, continuations };
+  return { code, headings, continuations, blocks };
 }

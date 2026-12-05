@@ -162,8 +162,13 @@ function scanReferenceDefinitions(text, continuations) {
 // Walks the inline syntax once and returns every link node in document order.
 // Both the protected-link comparison and the route localizer use it, so they
 // agree on which brackets form a link. A `]` pairs with the nearest unclosed
-// `[` or `![` opener; an escaped bracket or a `]` without an opener is prose.
-function markdownLinkNodes(text, continuations) {
+// `[` or `![` opener in the same paragraph or heading; an escaped bracket, a
+// `]` without an opener and an opener in an earlier block are prose. `scan`
+// is the result of `scanMarkdown` for the same offsets: the continuation
+// lines and the ranges of the blocks that hold inline content. Text between
+// those ranges (for example a comment or a raw HTML block) is one segment per
+// gap, so it never pairs with the blocks around it.
+function markdownLinkNodes(text, { continuations, blocks }) {
   const definitions = scanReferenceDefinitions(text, continuations);
   const nodes = definitions.map(({ destinationStart, destinationEnd }) => ({
     type: "definition",
@@ -177,8 +182,10 @@ function markdownLinkNodes(text, continuations) {
     if (!labels.has(label))
       labels.set(label, text.slice(destinationStart, destinationEnd));
   const tokens = /\\[!-\/:-@[-`{-~]|<https?:\/\/[^>]+>|!?\[|\]/gu;
-  const openers = [];
+  let openers = [];
   let next = 0;
+  let blockIndex = 0;
+  let segment = 0;
   for (let match; (match = tokens.exec(text));) {
     while (next < definitions.length && definitions[next].end <= match.index)
       next++;
@@ -186,6 +193,15 @@ function markdownLinkNodes(text, continuations) {
       // Definition labels, destinations and titles are not inline syntax.
       tokens.lastIndex = definitions[next].end;
       continue;
+    }
+    // Segments alternate between the gap before a block and the block, so a
+    // new segment never inherits the openers of the previous one.
+    while (blocks[blockIndex]?.end <= match.index) blockIndex++;
+    const inBlock = blocks[blockIndex]?.start <= match.index;
+    const current = blockIndex * 2 + (inBlock ? 1 : 0);
+    if (current !== segment) {
+      segment = current;
+      openers = [];
     }
     const [token] = match;
     if (token === "[" || token === "![") {
@@ -241,8 +257,8 @@ function markdownLinkNodes(text, continuations) {
 }
 
 // Spans of link destinations and autolinks. Titles and labels stay prose.
-function markdownLinkRanges(text, continuations) {
-  return markdownLinkNodes(text, continuations)
+function markdownLinkRanges(text, scan) {
+  return markdownLinkNodes(text, scan)
     .filter(({ type }) => type !== "reference")
     .map(({ start, end }) => ({ start, end }));
 }
@@ -250,10 +266,10 @@ function markdownLinkRanges(text, continuations) {
 // Absolute document routes in inline links and reference definitions. A
 // definition destination is a route whether the definition is plain or
 // angle-enclosed; the node scanner owns both boundaries.
-function* inlineDocumentLinks(text, continuations) {
+function* inlineDocumentLinks(text, scan) {
   for (const { type, kind, start, end, destination } of markdownLinkNodes(
     text,
-    continuations,
+    scan,
   )) {
     if (
       (type === "definition" || (type === "inline" && kind === "link")) &&
@@ -400,8 +416,8 @@ function* frontmatterLinkValues(yamlText) {
 // validates, in document order. Frontmatter fields apply to the frontmatter
 // slice only, so a body line that starts with `link:` is prose. Inline links
 // and definitions apply to the whole document.
-function documentRoutes(text, continuations) {
-  const routes = [...inlineDocumentLinks(text, continuations)];
+function documentRoutes(text, scan) {
+  const routes = [...inlineDocumentLinks(text, scan)];
   const match = text.match(FRONTMATTER);
   if (match) {
     const offset = text.match(/^---\r?\n/u)[0].length;
@@ -422,8 +438,8 @@ function documentRoutes(text, continuations) {
 // links, definitions and autolinks compare as a set, so a translation can
 // reorder them. A reference use compares in document order and by the
 // destination that its label resolves to; the label text itself can change.
-function protectedMarkdownLinks(text, continuations) {
-  const nodes = markdownLinkNodes(text, continuations);
+function protectedMarkdownLinks(text, scan) {
+  const nodes = markdownLinkNodes(text, scan);
   const entry = ({ type, kind, destination }) =>
     `${kind ?? type}:${destination}`;
   return {
@@ -582,17 +598,17 @@ export function validateTranslation(source, target, markdown = false) {
   same(
     protectedMarkdownLinks(
       maskRanges(original.body, sourceCode),
-      sourceMarkdown.continuations,
+      sourceMarkdown,
     ),
     protectedMarkdownLinks(
       maskRanges(translated.body, targetCode),
-      targetMarkdown.continuations,
+      targetMarkdown,
     ),
     "links",
   );
-  const bareProse = (text, { code, continuations }) => {
-    const masked = maskRanges(text, code);
-    return maskRanges(masked, markdownLinkRanges(masked, continuations));
+  const bareProse = (text, scan) => {
+    const masked = maskRanges(text, scan.code);
+    return maskRanges(masked, markdownLinkRanges(masked, scan));
   };
   validateBareUrls(
     bareProse(original.body, sourceMarkdown),
@@ -642,8 +658,8 @@ function maskRanges(text, ranges) {
 // that `edit` finds therefore apply to the unmasked text.
 function editOutsideCode(text, edit) {
   const bodyStart = text.match(FRONTMATTER)?.[0].length ?? 0;
-  const { code, continuations } = scanMarkdown(text, bodyStart);
-  return edit(maskRanges(text, code), continuations);
+  const scan = scanMarkdown(text, bodyStart);
+  return edit(maskRanges(text, scan.code), scan);
 }
 
 function maskCode(text, replace) {
@@ -739,8 +755,8 @@ export function localizeLinks(
     preservedRoutes.has(routeFromDestination(destination))
       ? destination
       : prefix + destination;
-  return editOutsideCode(text, (masked, continuations) => {
-    const routes = documentRoutes(masked, continuations);
+  return editOutsideCode(text, (masked, scan) => {
+    const routes = documentRoutes(masked, scan);
     return replaceRanges(text, routes, (index) =>
       localizeDestination(routes[index].destination),
     );
@@ -748,8 +764,8 @@ export function localizeLinks(
 }
 
 function validateDocumentLinks(text, routes, path) {
-  editOutsideCode(text, (masked, continuations) => {
-    for (const { destination } of documentRoutes(masked, continuations)) {
+  editOutsideCode(text, (masked, scan) => {
+    for (const { destination } of documentRoutes(masked, scan)) {
       if (!routes.has(routeFromDestination(destination)))
         throw new Error(`Unknown document route in ${path}: ${destination}`);
     }

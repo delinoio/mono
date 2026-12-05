@@ -3969,6 +3969,92 @@ test("Markdown fences outside raw HTML blocks stay protected", () => {
   );
 });
 
+// An opening bracket in one block and a closing `](/example)` in another are
+// two pieces of plain text, so nothing pairs them.
+const SEPARATED_BRACKETS = [
+  ["blank line", "para [unmatched\n\nplain ](/example) text\n"],
+  ["blank line with whitespace", "para [unmatched\n \t\nplain ](/example)\n"],
+  ["heading", "para [unmatched\n# Heading\n](/example) text\n"],
+  ["heading text", "# Heading [unmatched\n\nplain ](/example)\n"],
+  ["list item", "- item [unmatched\n- plain ](/example)\n"],
+  ["block quote", "> quoted [unmatched\n\nplain ](/example)\n"],
+  ["fence", "para [unmatched\n```\ncode\n```\n](/example) text\n"],
+  ["thematic break", "para [unmatched\n\n***\n\nplain ](/example)\n"],
+  ["comment", "para [unmatched\n<!-- note -->\nplain ](/example)\n"],
+  ["comment text", "<!-- [ -->\n\nplain ](/example)\n"],
+  ["image opener", "para ![unmatched\n\nplain ](/example) text\n"],
+];
+
+test("bracket openers do not pair across Markdown blocks", () => {
+  for (const [name, text] of SEPARATED_BRACKETS) {
+    assert.equal(localizeLinks(text, "ko", "en"), text, name);
+    // The closing notation is prose, so a translation can change it.
+    validateTranslation(text, text.replace("/example", "/other"), true);
+    validateTranslation(text, text.replace("](/example)", ""), true);
+  }
+});
+
+test("inline links inside one block still localize and stay protected", () => {
+  for (const [name, text, localized] of [
+    ["one line", "para [a](/example) text\n", "para [a](/ko/example) text\n"],
+    [
+      "multiline text",
+      "para [unmatched\nstill text](/example) text\n",
+      "para [unmatched\nstill text](/ko/example) text\n",
+    ],
+    [
+      "multiline destination",
+      "para [a](\n/example) text\n",
+      "para [a](\n/ko/example) text\n",
+    ],
+    [
+      "block quote lines",
+      "> quoted [unmatched\n> still text](/example)\n",
+      "> quoted [unmatched\n> still text](/ko/example)\n",
+    ],
+    [
+      "list item lines",
+      "- item [unmatched\n  still text](/example)\n",
+      "- item [unmatched\n  still text](/ko/example)\n",
+    ],
+    ["heading", "# Heading [a](/example)\n", "# Heading [a](/ko/example)\n"],
+    [
+      "second block",
+      "para [unmatched\n\nplain [a](/example) text\n",
+      "para [unmatched\n\nplain [a](/ko/example) text\n",
+    ],
+    [
+      "image beside literal opener",
+      "para [unmatched\n\n![a](/example) text [b](/example)\n",
+      "para [unmatched\n\n![a](/example) text [b](/ko/example)\n",
+    ],
+  ]) {
+    assert.equal(localizeLinks(text, "ko", "en"), localized, name);
+    validateTranslation(text, text, true);
+    assert.throws(
+      () => validateTranslation(text, localized, true),
+      /Translation changed protected links/u,
+      name,
+    );
+    assert.throws(
+      () => validateTranslation(text, text.replace("/example", "/other"), true),
+      /Translation changed protected links/u,
+      name,
+    );
+  }
+  // A link opener in one block cannot be kept by a translation that moves
+  // its closing bracket into another block.
+  assert.throws(
+    () =>
+      validateTranslation(
+        "para [a](/example) text\n",
+        "para [a\n\n](/example) text\n",
+        true,
+      ),
+    /Translation changed protected links/u,
+  );
+});
+
 async function lockProject(t) {
   const root = await temporary(t);
   await writeJson(join(root, "i18n/locales.json"), {
