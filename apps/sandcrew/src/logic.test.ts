@@ -436,6 +436,44 @@ describe("transcript", () => {
     expect(t.items.at(-1)?.kind).toBe(ChatItemKind.Plan);
   });
 
+  test("removes the plan when an empty plan clears it", () => {
+    const t = buildTranscript(
+      events(
+        { case: "agentMessageChunk", value: text("before") },
+        { case: "plan", value: { entries: [{ content: "one" }] } },
+        { case: "plan", value: { entries: [] } },
+      ),
+    );
+    expect(t.items.some((i) => i.kind === ChatItemKind.Plan)).toBe(false);
+    expect(t.items).toHaveLength(1);
+  });
+
+  test("shows a new plan after an empty plan cleared the previous one", () => {
+    const t = buildTranscript(
+      events(
+        { case: "plan", value: { entries: [{ content: "one" }] } },
+        { case: "plan", value: { entries: [] } },
+        { case: "plan", value: { entries: [{ content: "two" }] } },
+      ),
+    );
+    expect(t.items.filter((i) => i.kind === ChatItemKind.Plan)).toEqual([
+      expect.objectContaining({
+        entries: [expect.objectContaining({ content: "two" })],
+      }),
+    ]);
+  });
+
+  test("an empty plan without a previous plan inserts no item", () => {
+    const t = buildTranscript(
+      events(
+        { case: "agentMessageChunk", value: text("x") },
+        { case: "plan", value: { entries: [] } },
+      ),
+    );
+    expect(t.items.some((i) => i.kind === ChatItemKind.Plan)).toBe(false);
+    expect(t.items).toHaveLength(1);
+  });
+
   test("tracks pending permission requests and auto-approved answers", () => {
     const t = buildTranscript(
       events(
