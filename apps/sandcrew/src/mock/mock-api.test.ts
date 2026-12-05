@@ -1891,6 +1891,11 @@ test("setVendorCredential rejects invalid input and keeps the saved row", async 
       VendorCredentialKind.CODEX_AUTH_JSON,
       new Uint8Array([0x7b, 0xff, 0x7d]),
     ],
+    [
+      "leading UTF-8 byte order mark",
+      VendorCredentialKind.CODEX_AUTH_JSON,
+      new Uint8Array([0xef, 0xbb, 0xbf, ...encode("{}")]),
+    ],
     ["oversized", VendorCredentialKind.CODEX_AUTH_JSON, oversized],
     ["mismatched kind", VendorCredentialKind.CLAUDE_OAUTH_TOKEN, encode("x")],
     ["unspecified kind", VendorCredentialKind.UNSPECIFIED, encode("x")],

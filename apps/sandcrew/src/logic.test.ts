@@ -997,6 +997,10 @@ describe("credentials and secrets", () => {
     expect(authJsonError(encode('{"tokens":{}}'))).toBeUndefined();
     expect(authJsonError(encode("[]"))).toBe("credentials.error.notObject");
     expect(authJsonError(encode("{"))).toBe("credentials.error.notJson");
+    const bom = [0xef, 0xbb, 0xbf];
+    expect(authJsonError(new Uint8Array([...bom, ...encode("{}")]))).toBe(
+      "credentials.error.notJson",
+    );
     expect(authJsonError(new Uint8Array(MAX_AUTH_JSON_BYTES + 1))).toBe(
       "credentials.error.fileTooLarge",
     );

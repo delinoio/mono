@@ -45,16 +45,20 @@ const KIND_HELP: Partial<Record<VendorCredentialKind, MessageKey>> = {
 };
 
 /**
- * Checks a Codex auth.json file for a UTF-8 JSON object of at most 64 KiB. Returns
- * the catalog key of an error message, or undefined when the file is valid.
+ * Checks a Codex auth.json file for a UTF-8 JSON object of at most 64 KiB
+ * that does not start with a byte order mark. Returns the catalog key of an
+ * error message, or undefined when the file is valid.
  */
 export function authJsonError(bytes: Uint8Array): MessageKey | undefined {
   if (bytes.byteLength > MAX_AUTH_JSON_BYTES) {
     return "credentials.error.fileTooLarge";
   }
   try {
+    // ignoreBOM keeps a leading UTF-8 byte order mark in the decoded text so
+    // JSON.parse rejects it. The default would strip the mark, but the console
+    // sends the original bytes, so the check must see the mark.
     const value: unknown = JSON.parse(
-      new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+      new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
     );
     if (typeof value !== "object" || value === null || Array.isArray(value)) {
       return "credentials.error.notObject";

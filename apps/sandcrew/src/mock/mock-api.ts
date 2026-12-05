@@ -1333,8 +1333,12 @@ export function createMockTransport(
     }
     let parsed: unknown;
     try {
+      // ignoreBOM keeps a leading UTF-8 byte order mark in the decoded text so
+      // JSON.parse rejects it, as the control plane does.
       parsed = JSON.parse(
-        new TextDecoder("utf-8", { fatal: true }).decode(value),
+        new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+          value,
+        ),
       );
     } catch {
       throw new ConnectError(
