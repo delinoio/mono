@@ -1590,6 +1590,42 @@ func TestInboxNotificationsDeliverInputs(t *testing.T) {
 	h.checkLog()
 }
 
+func TestInboxRecoversAfterTheWatchedDirectoryIsReplaced(t *testing.T) {
+	// Workaround scope: Windows only. The directory watch there follows the
+	// renamed directory and reports no event, so only the regular scan
+	// finds the input in the new directory (see
+	// inbox.skipWhereRenamingTheWatchedDirectoryIsSilent). Remove the skip
+	// when fsnotify reports the rename of a watched directory on Windows.
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows keeps the directory watch after a rename and reports no event")
+	}
+	h := newHarness(t)
+	var logs syncBuffer
+	h.cfg.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	// Neither the fallback scan nor the initial scan can deliver the
+	// input: only the recovery after the loss of the watch does.
+	h.cfg.PollInterval = 20 * time.Millisecond
+	h.cfg.FallbackPollInterval = time.Hour
+	scanned := awaitInitialInboxScan(h)
+	inboxDir := filepath.Join(h.stateDir, InboxDirName)
+	if err := os.Rename(inboxDir, filepath.Join(h.stateDir, "inbox-replaced")); err != nil {
+		t.Fatal(err)
+	}
+	// writeRaw creates the new inbox directory.
+	id := h.write(prompt("after the replacement"))
+	accepted := h.waitAccepted(scanned, id)
+	// A file written after the recovery reaches the bridge as well.
+	second := h.write(prompt("second"))
+	h.waitAccepted(accepted, second)
+	h.waitFor(accepted, "answer", func(e *sandcrewv1.BridgeEvent) bool {
+		return e.GetAgentMessageChunk().GetContent().GetText() == "echo: after the replacement"
+	})
+	if !strings.Contains(logs.String(), "inbox notifications were lost") {
+		t.Errorf("no warning for the lost watch in the log:\n%s", logs.String())
+	}
+	h.checkLog()
+}
+
 func TestInboxWithoutNotificationsMissesInputsAfterTheInitialScan(t *testing.T) {
 	h := newHarness(t)
 	h.cfg.PollInterval = time.Hour
