@@ -198,7 +198,11 @@ type inspectedPath struct {
 // hash lists the paths for which it also needs the SHA-256 of a regular file;
 // the others get an existence check. The command never follows a symbolic
 // link, so a symbolic link or a path below one reports inspectOther.
-func (c *Client) inspectGuest(ctx context.Context, s *sandrunv1.DevSession, syncID string, hash, exists []string, cleanupEnv map[string]string, limit int64) (map[string]inspectedPath, error) {
+//
+// It also returns the number of bytes that the guest acknowledged for the
+// uploaded list, even when the call fails after the upload, so the caller can
+// count them in SyncResult.BytesSent like the other temporary lists.
+func (c *Client) inspectGuest(ctx context.Context, s *sandrunv1.DevSession, syncID string, hash, exists []string, cleanupEnv map[string]string, limit int64) (map[string]inspectedPath, int64, error) {
 	windows := s.GetGuestOs() == sandrunv1.GuestOs_GUEST_OS_WINDOWS
 	entries := make([]string, 0, len(hash)+len(exists))
 	paths := make([]string, 0, len(hash)+len(exists))
@@ -213,28 +217,29 @@ func (c *Client) inspectGuest(ctx context.Context, s *sandrunv1.DevSession, sync
 	list := guestSibling(s, ".sandrun-sync-"+syncID+".inspect")
 	result := guestSibling(s, ".sandrun-sync-"+syncID+".inspected")
 	cleanupEnv[guestEnvInspectList], cleanupEnv[guestEnvInspectResult] = list, result
-	if _, err := c.writeGuestFile(ctx, s, list, 0o644, bytes.NewReader(pathList(entries, windows)), nil); err != nil {
-		return nil, err
+	sent, err := c.writeGuestFile(ctx, s, list, 0o644, bytes.NewReader(pathList(entries, windows)), nil)
+	if err != nil {
+		return nil, sent, err
 	}
 	r, err := c.runGuest(ctx, s, opInspect, map[string]string{
 		guestEnvInspectWorkspace: s.GetWorkspacePath(), guestEnvInspectList: list, guestEnvInspectResult: result,
 	})
 	if err != nil {
-		return nil, err
+		return nil, sent, err
 	}
 	if r.exitCode != 0 {
-		return nil, r.failure(opInspect)
+		return nil, sent, r.failure(opInspect)
 	}
 	var b bytes.Buffer
 	if _, err := c.readGuestFile(ctx, s, result, limit, &b, nil); err != nil {
-		return nil, fmt.Errorf("read sync inspect result: %w", err)
+		return nil, sent, fmt.Errorf("read sync inspect result: %w", err)
 	}
 	lines := strings.Split(strings.TrimSuffix(b.String(), "\n"), "\n")
 	if b.Len() == 0 {
 		lines = nil
 	}
 	if len(lines) != len(paths) {
-		return nil, localError(connect.CodeInternal, fmt.Errorf("sandrun: the guest inspect command reported %d results for %d paths", len(lines), len(paths)))
+		return nil, sent, localError(connect.CodeInternal, fmt.Errorf("sandrun: the guest inspect command reported %d results for %d paths", len(lines), len(paths)))
 	}
 	out := make(map[string]inspectedPath, len(paths))
 	for i, line := range lines {
@@ -243,14 +248,14 @@ func (c *Client) inspectGuest(ctx context.Context, s *sandrunv1.DevSession, sync
 		case inspectAbsent, inspectOther, inspectUnverified:
 		case inspectFile:
 			if digest != "" && !validSHA256Hex(digest) {
-				return nil, localError(connect.CodeInternal, errors.New("sandrun: the guest inspect command reported an invalid digest"))
+				return nil, sent, localError(connect.CodeInternal, errors.New("sandrun: the guest inspect command reported an invalid digest"))
 			}
 		default:
-			return nil, localError(connect.CodeInternal, errors.New("sandrun: the guest inspect command reported an unknown state"))
+			return nil, sent, localError(connect.CodeInternal, errors.New("sandrun: the guest inspect command reported an unknown state"))
 		}
 		out[paths[i]] = inspectedPath{state: state, digest: digest}
 	}
-	return out, nil
+	return out, sent, nil
 }
 
 // createdPlan is the outcome of reconciling the created-file record with the
@@ -338,7 +343,8 @@ func (c *Client) reconcileCreated(ctx context.Context, s *sandrunv1.DevSession, 
 	}
 
 	hash := slices.Sorted(maps.Keys(retained))
-	results, err := c.inspectGuest(ctx, s, syncID, hash, nil, cleanupEnv, limit)
+	results, sent, err := c.inspectGuest(ctx, s, syncID, hash, nil, cleanupEnv, limit)
+	plan.res.BytesSent += sent
 	if err != nil {
 		return nil, err
 	}
@@ -348,7 +354,19 @@ func (c *Client) reconcileCreated(ctx context.Context, s *sandrunv1.DevSession, 
 		regular := isSelected && (f.entry.Mode == modeFile || f.entry.Mode == modeExecutable)
 		switch {
 		case got.state == inspectUnverified:
-			// The guest cannot hash the file. Keep the evidence and the file.
+			// The guest cannot hash the file, so the sync cannot tell whether
+			// it still holds a file of the failed sync. Keep the evidence and
+			// the file.
+			//
+			// Apply overwrites the guest file with the incoming regular file.
+			// If the record does not own that digest, the sync could not
+			// record it either: the incoming file is not a candidate because
+			// the path already has evidence, so a later failure would leave
+			// content that no record covers. Fail before apply changes the
+			// guest; the retry works once the guest can hash again.
+			if regular && !retained.owns(rel, f.entry.SHA256) {
+				return nil, localError(connect.CodeFailedPrecondition, fmt.Errorf("sandrun: cannot verify the content that an earlier failed sync created at %q because the guest cannot hash it, and the file would be overwritten with unrecorded content; retry after the guest can hash files", rel))
+			}
 			out.record[rel] = retained[rel]
 			out.unresolved[rel] = retained[rel]
 		case got.state == inspectAbsent:
@@ -405,7 +423,7 @@ func (p *createdPlan) unresolvedOutside(published map[string]manifestEntry, key 
 // journalCreated adds each candidate whose path the guest does not hold to
 // the record. It runs after the uploads and before the SDK saves the record,
 // and so before apply creates the files.
-func (c *Client) journalCreated(ctx context.Context, s *sandrunv1.DevSession, syncID string, plan *createdPlan, workspaceMissing bool, cleanupEnv map[string]string, limit int64) error {
+func (c *Client) journalCreated(ctx context.Context, s *sandrunv1.DevSession, syncID string, plan *createdPlan, res *SyncResult, workspaceMissing bool, cleanupEnv map[string]string, limit int64) error {
 	if len(plan.candidates) == 0 {
 		return nil
 	}
@@ -415,8 +433,13 @@ func (c *Client) journalCreated(ctx context.Context, s *sandrunv1.DevSession, sy
 		for _, f := range plan.candidates {
 			exists = append(exists, f.rel)
 		}
-		var err error
-		if results, err = c.inspectGuest(ctx, s, syncID, nil, exists, cleanupEnv, limit); err != nil {
+		var (
+			sent int64
+			err  error
+		)
+		results, sent, err = c.inspectGuest(ctx, s, syncID, nil, exists, cleanupEnv, limit)
+		res.BytesSent += sent
+		if err != nil {
 			return err
 		}
 	}

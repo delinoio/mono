@@ -319,7 +319,7 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 			lockWarning: "the guest could not release the sync lock; the next sync may need force",
 			record:      recordCleanup,
 		})...)
-		report(TransferProgress{Phase: TransferDone})
+		report(TransferProgress{Phase: TransferDone, BytesDone: res.BytesSent, BytesTotal: res.BytesSent})
 		return res, nil
 	}
 	res, changed, deleted := plan.res, plan.changed, plan.deleted
@@ -432,7 +432,7 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 	}
 	// Record the regular files that apply can create outside the manifest, and
 	// keep the evidence of earlier failed syncs, before apply changes the guest.
-	if err := c.journalCreated(ctx, s, syncID, created, workspaceMissing, cleanupEnv, metadataLimit); err != nil {
+	if err := c.journalCreated(ctx, s, syncID, created, res, workspaceMissing, cleanupEnv, metadataLimit); err != nil {
 		return nil, err
 	}
 	writtenCreated := false
