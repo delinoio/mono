@@ -150,8 +150,20 @@ const serverEnv = Object.freeze({
   PADDLE_TOP_UP_PRODUCT_ID: "pro_01bbbbbbbbbbbbbbbbbbbbbbbb",
 });
 
-function startLauncher(t, { port = 0, env = {}, pathPrefix } = {}) {
+// `packageType` puts a package.json with that "type" in the launcher's TMPDIR,
+// so the build output runs under that Node.js package scope, as it does when
+// the host's temporary directory lies inside a package.
+function startLauncher(
+  t,
+  { port = 0, env = {}, pathPrefix, packageType } = {},
+) {
   const tmp = mkdtempSync(join(tmpdir(), "accounts-api-dev-test-"));
+  if (packageType) {
+    writeFileSync(
+      join(tmp, "package.json"),
+      JSON.stringify({ type: packageType }),
+    );
+  }
   const childEnv = {
     ...process.env,
     ...serverEnv,
@@ -273,13 +285,16 @@ function fakeGo(t, script) {
 
 // The kernel splits a shebang interpreter path at whitespace. Use sh to pass
 // the Node.js path as one argument, and exec so signal tests keep the child PID.
+// The program is written as an .mjs file, so it is an ES module under every
+// package scope: a .js file would be CommonJS under a "type": "commonjs"
+// package.json above the temporary directory, and a static import would fail.
 function buildNodeFixture(program, nodePath = process.execPath) {
   const node = `'${nodePath.replaceAll("'", "'\\''")}'`;
-  return `cat > "$out.js" <<'PROGRAM' &&
+  return `cat > "$out.mjs" <<'PROGRAM' &&
 ${program}PROGRAM
 cat > "$out" <<'LAUNCHER' &&
 #!/bin/sh
-exec ${node} "$0.js" "$@"
+exec ${node} "$0.mjs" "$@"
 LAUNCHER
 chmod 755 "$out"`;
 }
@@ -622,62 +637,90 @@ test(
   },
 );
 
-test(
-  "a process-group SIGINT reaches the server once and the drain completes",
-  { skip, timeout: Timeout },
-  async (t) => {
-    const run = startLauncher(t, {
-      env: { FAKE_MODE: "timed" },
-      pathPrefix: fakeGoBuildingCountingServer(t),
-    });
-    await waitReady(run);
-
-    // A terminal Ctrl-C signals every process of the foreground group. The
-    // server must not be in that group, or the launcher's forward would be a
-    // second delivery that ends the drain early.
-    process.kill(-run.child.pid, "SIGINT");
-    const { code } = await run.exited;
-
-    assert.equal(code, StatusSigint, run.stderr);
-    assert.equal(countEvents(run.stdout, "child_sigint"), 1, run.stdout);
-    assert.match(run.stdout, /"server_shutdown_completed"/);
-    assert.equal(countEvents(run.stderr, "accounts_api_dev_signal"), 1);
-    assert.deepEqual(readdirSync(run.tmp), [], "build output was not removed");
+// The signal-counting fixtures run under every Node.js package scope: the host's
+// temporary directory can lie inside a package of either type.
+const packageScopes = [
+  { name: "no package scope", packageType: undefined, entries: [] },
+  {
+    name: "a commonjs package scope",
+    packageType: "commonjs",
+    entries: ["package.json"],
   },
-);
-
-test(
-  "a second process-group SIGINT during the drain still ends the server",
-  { skip, timeout: Timeout },
-  async (t) => {
-    const run = startLauncher(t, {
-      env: { FAKE_MODE: "hold" },
-      pathPrefix: fakeGoBuildingCountingServer(t),
-    });
-    await waitReady(run);
-
-    process.kill(-run.child.pid, "SIGINT");
-    await waitFor(
-      run,
-      () => {
-        assert.equal(
-          run.child.exitCode ?? run.child.signalCode,
-          null,
-          "launcher exited before the second SIGINT",
-        );
-        return childSigintCounts(run.stdout).includes(1);
-      },
-      "the first child_sigint record",
-    );
-    process.kill(-run.child.pid, "SIGINT");
-    const { code } = await run.exited;
-
-    assert.equal(code, StatusSigint, run.stderr);
-    assert.deepEqual(childSigintCounts(run.stdout), [1, 2], run.stdout);
-    assert.doesNotMatch(run.stdout, /"server_shutdown_completed"/);
-    assert.deepEqual(readdirSync(run.tmp), [], "build output was not removed");
+  {
+    name: "a module package scope",
+    packageType: "module",
+    entries: ["package.json"],
   },
-);
+];
+
+for (const { name, packageType, entries } of packageScopes) {
+  test(
+    `a process-group SIGINT reaches the server once and the drain completes under ${name}`,
+    { skip, timeout: Timeout },
+    async (t) => {
+      const run = startLauncher(t, {
+        env: { FAKE_MODE: "timed" },
+        packageType,
+        pathPrefix: fakeGoBuildingCountingServer(t),
+      });
+      await waitReady(run);
+
+      // A terminal Ctrl-C signals every process of the foreground group. The
+      // server must not be in that group, or the launcher's forward would be a
+      // second delivery that ends the drain early.
+      process.kill(-run.child.pid, "SIGINT");
+      const { code } = await run.exited;
+
+      assert.equal(code, StatusSigint, run.stderr);
+      assert.equal(countEvents(run.stdout, "child_sigint"), 1, run.stdout);
+      assert.match(run.stdout, /"server_shutdown_completed"/);
+      assert.equal(countEvents(run.stderr, "accounts_api_dev_signal"), 1);
+      assert.deepEqual(
+        readdirSync(run.tmp),
+        entries,
+        "build output was not removed",
+      );
+    },
+  );
+
+  test(
+    `a second process-group SIGINT during the drain still ends the server under ${name}`,
+    { skip, timeout: Timeout },
+    async (t) => {
+      const run = startLauncher(t, {
+        env: { FAKE_MODE: "hold" },
+        packageType,
+        pathPrefix: fakeGoBuildingCountingServer(t),
+      });
+      await waitReady(run);
+
+      process.kill(-run.child.pid, "SIGINT");
+      await waitFor(
+        run,
+        () => {
+          assert.equal(
+            run.child.exitCode ?? run.child.signalCode,
+            null,
+            "launcher exited before the second SIGINT",
+          );
+          return childSigintCounts(run.stdout).includes(1);
+        },
+        "the first child_sigint record",
+      );
+      process.kill(-run.child.pid, "SIGINT");
+      const { code } = await run.exited;
+
+      assert.equal(code, StatusSigint, run.stderr);
+      assert.deepEqual(childSigintCounts(run.stdout), [1, 2], run.stdout);
+      assert.doesNotMatch(run.stdout, /"server_shutdown_completed"/);
+      assert.deepEqual(
+        readdirSync(run.tmp),
+        entries,
+        "build output was not removed",
+      );
+    },
+  );
+}
 
 test(
   "SIGTERM to the launcher shuts the server down gracefully",
