@@ -1,0 +1,9 @@
+# @delino/accounts-protos
+
+## 0.0.1
+
+### Patch Changes
+
+- ec0f296: List billing accounts by stored creation time and use account ID to break ties. Existing ID-only page tokens continue in account ID order.
+- 58a5ad8: Show the automatic top-up total as monthly cap usage in billing settings. Clarify in the UI and API documentation that automatic top-ups in progress count toward the monthly cap.
+- 37f8eab: Restore the credit that a chargeback removed when Paddle decides the dispute for the seller. A `chargeback_reverse` adjustment writes a `CHARGEBACK_REVERSAL` ledger entry, which `LedgerEntryKind` exposes. A reversal event that an instance of the previous release receives during the rollout is recorded as ignored and Paddle does not redeliver it, so check the Paddle webhook log for reversal events in that window.

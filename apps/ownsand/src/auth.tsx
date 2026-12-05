@@ -122,7 +122,10 @@ export enum SignInSessionState {
   None = "none",
   /** A readable session names this address, so the SDK completes a redirect. */
   Pending = "pending",
-  /** The stored session cannot be read, so the SDK hook would reject. */
+  /**
+   * The stored session cannot be read, so the SDK hook would reject. This
+   * includes a `sessionStorage` that the browser blocks.
+   */
   Invalid = "invalid",
 }
 
@@ -144,24 +147,31 @@ export enum SignInSessionState {
  * the failure would be an unhandled rejection and the page would stay blank
  * instead of showing the sign-in error. A valid session is `Pending` when its
  * `redirectUri` equals the origin and path of this address, and `None`
- * otherwise. A storage that throws counts as `None`. Remove this check when
- * `@logto/react` exposes the client or the pending state, or handles an
- * invalid session itself.
+ * otherwise. A `sessionStorage` that throws, on access or on read, is
+ * `Invalid`: the SDK reads the same storage and cannot tell whether a
+ * redirect is pending, so the page shows the sign-in error and keeps the
+ * address instead of leaving for the post-sign-in target. A readable storage
+ * with no record is still `None`. Remove this check when `@logto/react`
+ * exposes the client or the pending state, or handles an invalid session
+ * itself.
  */
 export function logtoSignInSessionState(
   appId: string,
   location: Pick<Location, "origin" | "pathname">,
-  storage: Pick<Storage, "getItem"> | undefined = browserSessionStorage(),
+  storage?: Pick<Storage, "getItem">,
 ): SignInSessionState {
   let stored: string | null;
   try {
+    // Resolve the browser storage inside the guard: the `sessionStorage`
+    // getter itself throws when the browser blocks storage access.
+    const source = storage ?? window.sessionStorage;
     const key = `logto:${appId}`;
     stored =
-      storage?.getItem(`${key}:${PersistKey.SignInSession}`) ??
-      storage?.getItem(key) ??
+      source.getItem(`${key}:${PersistKey.SignInSession}`) ??
+      source.getItem(key) ??
       null;
   } catch {
-    return SignInSessionState.None;
+    return SignInSessionState.Invalid;
   }
   if (stored === null || stored === "") return SignInSessionState.None;
   let session: unknown;
@@ -187,14 +197,6 @@ export function logtoSignInSessionState(
   return redirectUri === `${location.origin}${location.pathname}`
     ? SignInSessionState.Pending
     : SignInSessionState.None;
-}
-
-function browserSessionStorage(): Storage | undefined {
-  try {
-    return window.sessionStorage;
-  } catch {
-    return undefined;
-  }
 }
 
 /** The auth state of a build without a Logto registration. */

@@ -27,7 +27,15 @@ export function revokeCollisionTransport(
     | { organizationId: string; enrollmentTokenId: string }
     | { organizationId: string; invitationId: string }
   > = [];
+  // Revocation state is scoped by organization, resource type and record ID, so
+  // a revoke never changes a same-ID record of the other resource type or of
+  // another organization.
   const revoked = new Set<string>();
+  const revocationKey = (
+    organizationId: string,
+    resource: "enrollment-token" | "invitation",
+    id: string,
+  ) => JSON.stringify([organizationId, resource, id]);
 
   async function page<T>(pageToken: string, first: T, second: T) {
     if (!waitForContinuation) {
@@ -48,7 +56,10 @@ export function revokeCollisionTransport(
         enrollmentTokenId: id,
         tokenPrefix,
         state:
-          inactive || revoked.has(id)
+          inactive ||
+          revoked.has(
+            revocationKey(request.organizationId, "enrollment-token", id),
+          )
             ? EnrollmentTokenState.REVOKED
             : EnrollmentTokenState.PENDING,
         createTime: timestamp,
@@ -77,7 +88,8 @@ export function revokeCollisionTransport(
         secretPrefix,
         role,
         state:
-          inactive || revoked.has(id)
+          inactive ||
+          revoked.has(revocationKey(request.organizationId, "invitation", id))
             ? InvitationState.REVOKED
             : InvitationState.PENDING,
         createTime: timestamp,
@@ -98,13 +110,15 @@ export function revokeCollisionTransport(
     router.rpc(DeviceService.method.revokeEnrollmentToken, (request) => {
       const { organizationId, enrollmentTokenId } = request;
       requests.push({ organizationId, enrollmentTokenId });
-      revoked.add(enrollmentTokenId);
+      revoked.add(
+        revocationKey(organizationId, "enrollment-token", enrollmentTokenId),
+      );
       return {};
     });
     router.rpc(MemberService.method.revokeInvitation, (request) => {
       const { organizationId, invitationId } = request;
       requests.push({ organizationId, invitationId });
-      revoked.add(invitationId);
+      revoked.add(revocationKey(organizationId, "invitation", invitationId));
       return {};
     });
   });
