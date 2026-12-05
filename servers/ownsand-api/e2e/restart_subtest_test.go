@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"runtime"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -35,6 +37,14 @@ func runRestartStandIn() {
 	case "serve":
 		ln, err := net.Listen("tcp", os.Getenv("ADDR"))
 		if err != nil {
+			// Log the failure like ownsand-api does: startAPI starts again
+			// on new ports only after a server_exited record with the
+			// structured address_in_use reason. Plain error text would make
+			// a port that another process took after freeTCPPort fail the
+			// test instead.
+			if standInAddressInUse(err) {
+				fmt.Printf("{\"level\":\"ERROR\",\"msg\":\"server_exited\",\"error\":%q,\"startup_failure_reason\":%q}\n", err.Error(), startupFailureReasonAddressInUse)
+			}
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -53,6 +63,25 @@ func runRestartStandIn() {
 		}
 		os.Exit(0)
 	}
+}
+
+// winsockAddrInUse is WSAEADDRINUSE. The syscall package on Windows defines
+// EADDRINUSE as an invented value, and a net.Listen error carries the native
+// number.
+const winsockAddrInUse syscall.Errno = 10048
+
+// standInAddressInUse reports whether err is the failure of a bind on an
+// address that another socket holds. It mirrors the classification of
+// ownsand-api, which the e2e package cannot import from package main.
+func standInAddressInUse(err error) bool {
+	var errno syscall.Errno
+	if !errors.As(err, &errno) {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		return errno == winsockAddrInUse
+	}
+	return errno == syscall.EADDRINUSE
 }
 
 func copyRestartStandIn(t *testing.T, dir, name string) {
