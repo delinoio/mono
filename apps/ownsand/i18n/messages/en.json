@@ -330,7 +330,7 @@
   "device.details.lastSeen": "Last seen",
   "device.details.capacity": "Host capacity",
   "device.capacityValue": "{cpus} CPUs · {memory} memory · {disk} free disk",
-  "device.details.guests": "Guests",
+  "device.details.guests": "Supported guest OSes",
   "device.details.allocated": "Allocated",
   "device.limits.title": "Limits",
   "device.limits.description": "The sandboxes on this device share these limits. vCPU overcommit lets the scheduler allocate more vCPUs than the limit; memory and disk are never overcommitted.",

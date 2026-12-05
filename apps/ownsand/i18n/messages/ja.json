@@ -329,7 +329,7 @@
   "device.details.lastSeen": "最終接続",
   "device.details.capacity": "ホストの容量",
   "device.capacityValue": "CPU {cpus} 基 · メモリ {memory} · ディスク空き容量 {disk}",
-  "device.details.guests": "ゲスト",
+  "device.details.guests": "対応するゲストOS",
   "device.details.allocated": "割り当て済み",
   "device.limits.title": "上限",
   "device.limits.description": "このデバイス上のサンドボックスは、これらの上限を共有します。vCPU のオーバーコミットを使用すると、スケジューラーは上限を超えて vCPU を割り当てられます。メモリとディスクはオーバーコミットされません。",

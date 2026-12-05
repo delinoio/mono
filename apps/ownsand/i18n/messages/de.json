@@ -329,7 +329,7 @@
   "device.details.lastSeen": "Zuletzt gesehen",
   "device.details.capacity": "Host-Kapazität",
   "device.capacityValue": "{cpus} CPUs · {memory} Arbeitsspeicher · {disk} freier Speicherplatz",
-  "device.details.guests": "Gäste",
+  "device.details.guests": "Unterstützte Gast-Betriebssysteme",
   "device.details.allocated": "Zugewiesen",
   "device.limits.title": "Limits",
   "device.limits.description": "Die Sandboxes auf diesem Gerät teilen sich diese Limits. Durch vCPU-Überbuchung kann der Scheduler mehr vCPUs zuweisen, als das Limit vorsieht. Arbeitsspeicher und Speicherplatz werden nie überbucht.",

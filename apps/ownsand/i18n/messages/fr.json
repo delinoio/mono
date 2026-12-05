@@ -329,7 +329,7 @@
   "device.details.lastSeen": "Dernière connexion",
   "device.details.capacity": "Capacité de l’hôte",
   "device.capacityValue": "{cpus} CPU · {memory} de mémoire · {disk} d’espace disque libre",
-  "device.details.guests": "Invités",
+  "device.details.guests": "Systèmes d'exploitation invités pris en charge",
   "device.details.allocated": "Ressources allouées",
   "device.limits.title": "Limites",
   "device.limits.description": "Les sandboxes de cet appareil se partagent ces limites. La surallocation de vCPU permet au planificateur d’allouer plus de vCPU que la limite fixée. La mémoire et l’espace disque ne sont jamais suralloués.",

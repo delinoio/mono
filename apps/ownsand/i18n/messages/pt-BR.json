@@ -329,7 +329,7 @@
   "device.details.lastSeen": "Última atividade",
   "device.details.capacity": "Capacidade do host",
   "device.capacityValue": "{cpus} CPUs · {memory} de memória · {disk} de espaço livre em disco",
-  "device.details.guests": "Convidados",
+  "device.details.guests": "Sistemas operacionais convidados compatíveis",
   "device.details.allocated": "Alocado",
   "device.limits.title": "Limites",
   "device.limits.description": "Os sandboxes deste dispositivo compartilham estes limites. A sobrealocação de vCPUs permite que o agendador aloque mais vCPUs do que o limite. A memória e o disco nunca são sobrealocados.",
