@@ -5,6 +5,7 @@ package update
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"sync/atomic"
 	"testing"
@@ -81,9 +82,12 @@ func TestServiceCancellationDrainsAdmittedInstall(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
 		defer func() {
-			cancel()
-			installer.open()
-			<-done
+			// Bounded join: a Run that misses its deadline fails the fixture
+			// instead of blocking the bubble on an unconditional receive.
+			stopAndJoin(t, done, gateTimeout, func() {
+				cancel()
+				installer.open()
+			})
 		}()
 		go func() {
 			defer close(done)
@@ -124,5 +128,101 @@ func TestServiceCancellationDrainsAdmittedInstall(t *testing.T) {
 		if _, err := os.Stat(artifact); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("installer cleanup left staged artifact: %v", err)
 		}
+	})
+}
+
+// failureRecorder is the part of testing.TB that stopAndJoin needs, so a
+// helper test can observe the recorded failure without failing itself.
+type failureRecorder interface {
+	Helper()
+	Errorf(format string, args ...any)
+}
+
+// stopAndJoin releases a worker through stop and then waits for done for at
+// most timeout. It records a failure, without stopping the caller, when the
+// worker misses the deadline. Inside a synctest bubble the deadline uses the
+// bubble clock. It reports whether the worker finished in time.
+func stopAndJoin(t failureRecorder, done <-chan struct{}, timeout time.Duration, stop func()) bool {
+	t.Helper()
+	stop()
+	select {
+	case <-done:
+		return true
+	case <-time.After(timeout):
+		t.Errorf("the worker did not exit within %v of its release", timeout)
+		return false
+	}
+}
+
+type recordedFailures struct{ messages []string }
+
+func (r *recordedFailures) Helper() {}
+
+func (r *recordedFailures) Errorf(format string, args ...any) {
+	r.messages = append(r.messages, fmt.Sprintf(format, args...))
+}
+
+func TestStopAndJoinBoundsTheWorkerJoin(t *testing.T) {
+	const delay = 3 * gateTimeout
+
+	t.Run("worker finishing after the deadline fails the join and is then released", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			recorder := &recordedFailures{}
+			done := make(chan struct{})
+			stopped := make(chan struct{})
+			go func() {
+				defer close(done)
+				// Stand-in worker: ignores the stop request for longer than the deadline.
+				time.Sleep(delay)
+			}()
+			start := time.Now()
+
+			ok := stopAndJoin(recorder, done, gateTimeout, func() { close(stopped) })
+
+			if ok || len(recorder.messages) != 1 {
+				t.Fatalf("join = %v with failures %q, want one recorded failure", ok, recorder.messages)
+			}
+			if elapsed := time.Since(start); elapsed != gateTimeout {
+				t.Fatalf("join returned after %v, want the %v deadline", elapsed, gateTimeout)
+			}
+			select {
+			case <-stopped:
+			default:
+				t.Fatal("stop was not called before the bounded wait")
+			}
+			select {
+			case <-done:
+				t.Fatal("worker finished before its delay elapsed")
+			default:
+			}
+			// The bubble ends only once the worker is released, which the
+			// stand-in does by itself when its delay elapses.
+			synctest.Wait()
+			time.Sleep(delay)
+			synctest.Wait()
+			select {
+			case <-done:
+			default:
+				t.Fatal("worker was not released after the bounded join")
+			}
+		})
+	})
+
+	t.Run("worker finishing before the deadline records no failure", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			recorder := &recordedFailures{}
+			done := make(chan struct{})
+			release := make(chan struct{})
+			go func() {
+				defer close(done)
+				<-release
+			}()
+
+			ok := stopAndJoin(recorder, done, gateTimeout, func() { close(release) })
+
+			if !ok || len(recorder.messages) != 0 {
+				t.Fatalf("join = %v with failures %q, want a clean join", ok, recorder.messages)
+			}
+		})
 	})
 }
