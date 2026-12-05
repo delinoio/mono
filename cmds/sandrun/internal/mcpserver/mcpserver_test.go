@@ -919,6 +919,62 @@ func TestWaitSessionDiscardsLookupFinishedAfterContextEnds(t *testing.T) {
 	}
 }
 
+// TestWaitSessionRejectsLookupHandledAtDeadline covers a lookup that is
+// handled at or after the effective deadline while the context timer has not
+// run yet, so ctx.Err() is still nil. The caller's lateClockContext deadline
+// is earlier than the tool wait, so no local timer exists for it.
+func TestWaitSessionRejectsLookupHandledAtDeadline(t *testing.T) {
+	t.Parallel()
+	const (
+		toolCap       = 5 * time.Second
+		callerLimit   = time.Second
+		peerErrorCode = connect.CodeInternal
+	)
+	for _, tc := range []struct {
+		name        string
+		waitSeconds *int
+		handleAfter time.Duration // time the transport takes to answer
+		fail        bool          // the transport answers with a peer error
+		wantCode    connect.Code  // zero value means the live session is expected
+	}{
+		{name: "zero wait success before the deadline", waitSeconds: new(0), handleAfter: callerLimit - time.Nanosecond},
+		{name: "zero wait success at the deadline", waitSeconds: new(0), handleAfter: callerLimit, wantCode: connect.CodeDeadlineExceeded},
+		{name: "zero wait success after the deadline", waitSeconds: new(0), handleAfter: callerLimit + time.Nanosecond, wantCode: connect.CodeDeadlineExceeded},
+		{name: "zero wait peer error before the deadline", waitSeconds: new(0), handleAfter: callerLimit - time.Nanosecond, fail: true, wantCode: peerErrorCode},
+		{name: "zero wait peer error at the deadline", waitSeconds: new(0), handleAfter: callerLimit, fail: true, wantCode: connect.CodeDeadlineExceeded},
+		{name: "positive wait first reply at the deadline", waitSeconds: new(1), handleAfter: callerLimit, wantCode: connect.CodeDeadlineExceeded},
+		{name: "positive wait first reply before the deadline", waitSeconds: new(1), handleAfter: callerLimit - time.Nanosecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx := lateClockContext{Context: t.Context(), deadline: time.Now().Add(callerLimit)}
+				c := waitSessionTestClient(t, func(*http.Request) (*http.Response, error) {
+					time.Sleep(tc.handleAfter)
+					if tc.fail {
+						return waitSessionErrorResponse(peerErrorCode)
+					}
+					// A RUNNING session ends a positive wait at once, so an accepted
+					// on-time reply is the only way for the session to be returned.
+					return waitSessionResponse("late", sandrunv1.RequestState_REQUEST_STATE_RUNNING)
+				})
+				s := New(Config{maxWait: toolCap, Client: func(context.Context) (*sandrun.Client, error) { return c, nil }})
+				defer s.Close()
+
+				_, got, err := s.waitSession(ctx, nil, waitSessionArgs{SessionID: "late", WaitSeconds: tc.waitSeconds})
+				if tc.wantCode == 0 {
+					if err != nil || got.Session.SessionID != "late" {
+						t.Errorf("wait_session = %+v, %v, want the live session", got, err)
+					}
+					return
+				}
+				if err == nil || !strings.HasPrefix(err.Error(), tc.wantCode.String()+":") || got.Session.SessionID != "" {
+					t.Errorf("wait_session = %+v, %v, want a %s error and no session", got, err, tc.wantCode)
+				}
+			})
+		})
+	}
+}
+
 // TestWaitSessionPeerDeadlineKeepsLastState covers the end of a positive
 // wait_session wait when the peer, not the local timer, reports the deadline.
 // Connect advertises the remaining time as whole milliseconds, rounded down,
