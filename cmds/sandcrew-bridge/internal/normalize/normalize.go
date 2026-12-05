@@ -494,7 +494,7 @@ func ConfigOptions(raws []json.RawMessage) ([]ConfigOption, error) {
 		default:
 			// "select" and options without a type: a value ID with values. A
 			// select option must carry its current value; an option without a
-			// type keeps the lenient behavior.
+			// type keeps the lenient current value. Both need an options array.
 			if option.Type == "select" && !present(option.CurrentValue) {
 				return nil, fmt.Errorf("normalize: select config option %s without currentValue", option.ID)
 			}
@@ -514,26 +514,37 @@ func ConfigOptions(raws []json.RawMessage) ([]ConfigOption, error) {
 	return out, nil
 }
 
+// selectValues maps the choices of a select option. The options array is
+// required: an absent or null array, a null choice and a group without a
+// choices array are malformed, so the caller keeps its previous state. An
+// empty array is a valid option without choices.
 func selectValues(raw json.RawMessage) ([]*sandcrewv1.ConfigOptionValue, error) {
 	if !present(raw) {
-		return nil, nil
+		return nil, errors.New("select options array is required")
 	}
-	var items []struct {
-		Value       string            `json:"value"`
-		Name        string            `json:"name"`
-		Description string            `json:"description"`
-		Group       string            `json:"group"`
-		Options     []json.RawMessage `json:"options"`
-	}
+	var items []json.RawMessage
 	if err := json.Unmarshal(raw, &items); err != nil {
 		return nil, err
 	}
 	var out []*sandcrewv1.ConfigOptionValue
-	for _, item := range items {
-		if item.Group != "" || item.Options != nil {
-			nested, err := selectValues(mustMarshal(item.Options))
+	for i, rawItem := range items {
+		if !present(rawItem) {
+			return nil, fmt.Errorf("choice %d must be an object", i)
+		}
+		var item struct {
+			Value       string          `json:"value"`
+			Name        string          `json:"name"`
+			Description string          `json:"description"`
+			Group       string          `json:"group"`
+			Options     json.RawMessage `json:"options"`
+		}
+		if err := json.Unmarshal(rawItem, &item); err != nil {
+			return nil, fmt.Errorf("choice %d: %w", i, err)
+		}
+		if item.Group != "" || len(bytes.TrimSpace(item.Options)) > 0 {
+			nested, err := selectValues(item.Options)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("group %d: %w", i, err)
 			}
 			out = append(out, nested...)
 			continue
@@ -687,12 +698,4 @@ func compact(raw json.RawMessage) string {
 		return valid
 	}
 	return buf.String()
-}
-
-func mustMarshal(v any) json.RawMessage {
-	data, err := json.Marshal(v)
-	if err != nil {
-		panic(err)
-	}
-	return data
 }
