@@ -263,7 +263,7 @@ func TestRelayResponseWriteDeadline(t *testing.T) {
 					events, err := run(otherCtx, other, otherGrant.GetGrantId())
 					sibling <- siblingResult{acceptanceResult{events: events, err: err}, time.Now()}
 				}()
-				peer.WaitFrame("sibling stream open", func(f *ownsandv1.DataFrame) bool {
+				peer.WaitFrameT(t, "sibling stream open", func(f *ownsandv1.DataFrame) bool {
 					return f.GetRelayStreamOpen().GetGrantId() == otherGrant.GetGrantId()
 				})
 				select {
