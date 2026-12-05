@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -306,10 +307,11 @@ func runServers(ctx context.Context, stopSignal func(), srv *http.Server, listen
 	defer cancel()
 
 	var metricsDone chan error
+	var metrics *acceptErrorListener
 	if metricsSrv != nil {
 		metricsDone = make(chan error, 1)
+		metrics = &acceptErrorListener{Listener: metricsListener}
 		go func() {
-			metrics := &acceptErrorListener{Listener: metricsListener}
 			err := metricsSrv.Serve(metrics)
 			// Close can make Serve hide the listener's pending Accept error.
 			if errors.Is(err, http.ErrServerClosed) {
@@ -324,13 +326,36 @@ func runServers(ctx context.Context, stopSignal func(), srv *http.Server, listen
 		}()
 	}
 
+	// stopSignal restores default signal handling, so the next termination
+	// signal force-stops the process. The serve path and the watcher below can
+	// both reach it, so it runs at most once.
+	var stopSignalOnce sync.Once
+	restoreSignals := func() { stopSignalOnce.Do(stopSignal) }
 	stop := func() {
 		// A listener failure can start the drain before any signal arrives.
 		// Keep the handler installed so the first signal can be handled.
 		if ctx.Err() != nil {
-			stopSignal()
+			restoreSignals()
 		}
 	}
+	// A public or metrics listener failure starts the drain without a signal,
+	// so serve never sees the signal context end. Restore default handling when
+	// the first signal arrives during that drain, so a second signal force-stops
+	// the process instead of waiting for the drain to finish.
+	signalWatchDone := make(chan struct{})
+	signalWatchExited := make(chan struct{})
+	go func() {
+		defer close(signalWatchExited)
+		select {
+		case <-ctx.Done():
+			restoreSignals()
+		case <-signalWatchDone:
+		}
+	}()
+	defer func() {
+		close(signalWatchDone)
+		<-signalWatchExited
+	}()
 	err := serve(serveCtx, stop, srv, listener, logger, timeout, beforeDrain)
 	afterDrain()
 	usageErr := finishUsage(usage, logger, usageFlushTimeout, usageDrainTimeout)
@@ -338,7 +363,11 @@ func runServers(ctx context.Context, stopSignal func(), srv *http.Server, listen
 		return errors.Join(err, usageErr)
 	}
 	closeErr := metricsSrv.Close()
-	return errors.Join(err, usageErr, <-metricsDone, closeErr)
+	metricsErr := <-metricsDone
+	// Serve closes the listener itself after a permanent Accept error, and
+	// metricsSrv.Close then has nothing left to close. The listener keeps that
+	// result, so a failed Close is reported exactly once on every path.
+	return joinDistinct(err, usageErr, metricsErr, closeErr, metrics.Close())
 }
 
 // newMetricsServer returns the internal Prometheus listener. It serves only
@@ -406,7 +435,23 @@ func serve(ctx context.Context, stop func(), srv *http.Server, listener net.List
 	if drainErr == nil {
 		logger.Info("server_shutdown_completed")
 	}
-	return errors.Join(serveErr, drainErr)
+	// Serve closes the listener itself after a permanent Accept error, and
+	// Shutdown then has nothing left to close. The listener keeps that result,
+	// so a failed Close is reported exactly once on every path.
+	return joinDistinct(serveErr, drainErr, public.Close())
+}
+
+// joinDistinct joins the non-nil errors and skips one that an earlier error
+// already contains, so a failure that two paths both observed is reported once.
+func joinDistinct(errs ...error) error {
+	var kept []error
+	for _, err := range errs {
+		if err == nil || slices.ContainsFunc(kept, func(prev error) bool { return errors.Is(prev, err) }) {
+			continue
+		}
+		kept = append(kept, err)
+	}
+	return errors.Join(kept...)
 }
 
 type acceptErrorListener struct {
@@ -414,6 +459,17 @@ type acceptErrorListener struct {
 	// Serve calls Accept serially and stops on the first permanent error.
 	// The serving goroutine reads terminalErr after Serve returns.
 	terminalErr error
+
+	closeOnce sync.Once
+	closeErr  error
+}
+
+// Close closes the listener once and returns the same result to every caller.
+// net/http closes a listener from Serve, Shutdown and Close and keeps only some
+// of those results; the caller reads the stored result after Serve returns.
+func (l *acceptErrorListener) Close() error {
+	l.closeOnce.Do(func() { l.closeErr = l.Listener.Close() })
+	return l.closeErr
 }
 
 func (l *acceptErrorListener) Accept() (net.Conn, error) {

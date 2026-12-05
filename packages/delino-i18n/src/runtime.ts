@@ -31,11 +31,15 @@ export enum PluralCategory {
 /**
  * The base keys of plural message groups. A group is the keys
  * `<base>.one`, `<base>.other` and other plural categories. Every group must
- * have a `<base>.other` key, which is the fallback.
+ * have a `<base>.other` key, which is the fallback. When `K` is the wide
+ * `string` type, as for a `Translator` constructed without explicit keys, every
+ * base is accepted.
  */
-export type PluralBase<K extends string> = K extends `${infer B}.other`
-  ? B
-  : never;
+export type PluralBase<K extends string> = string extends K
+  ? string
+  : K extends `${infer B}.other`
+    ? B
+    : never;
 
 const placeholder = /\{([A-Za-z_][\w.]*)\}/gu;
 const sourcePluralRules = new Intl.PluralRules("en");

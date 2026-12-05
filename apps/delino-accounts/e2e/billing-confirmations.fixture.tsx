@@ -73,14 +73,19 @@ if (params.has("matching-members") || params.has("long-member-name")) {
 
 // The retry window is 24 hours long, so the fixture owns both clocks. Offsets
 // let a test move the wall clock and the monotonic clock independently,
-// including a backward wall-clock step.
+// including a backward wall-clock step. `freezeClocks()` stops both clocks from
+// running, so a test can place the retry window's end at an exact millisecond:
+// real elapsed time would otherwise make the remaining time skip past zero.
 const DAY_MS = 24 * 60 * 60 * 1000;
 let wallOffset = 0;
 let monotonicOffset = 0;
+let frozenWall: number | undefined;
+let frozenMonotonic: number | undefined;
 const realNow = Date.now.bind(Date);
 const realPerformanceNow = performance.now.bind(performance);
-Date.now = () => realNow() + wallOffset;
-performance.now = () => realPerformanceNow() + monotonicOffset;
+Date.now = () => (frozenWall ?? realNow()) + wallOffset;
+performance.now = () =>
+  (frozenMonotonic ?? realPerformanceNow()) + monotonicOffset;
 
 // Timers longer than one hour are the retry-expiry timers. Capture them so a
 // test can hold their callbacks and run them at a chosen moment. The real
@@ -400,6 +405,16 @@ const fixture = {
   },
   advanceTopUpClock() {
     return fixture.moveClocks({ wall: DAY_MS, monotonic: DAY_MS });
+  },
+  /**
+   * Stops both clocks at their current readings. Only `moveClocks` moves them
+   * afterwards. Call it before submitting so the submission time is the frozen
+   * reading and the retry window ends at an exact offset from it.
+   */
+  freezeClocks() {
+    frozenWall ??= realNow();
+    frozenMonotonic ??= realPerformanceNow();
+    return null;
   },
   /** Shifts the wall clock and the monotonic clock independently, in ms. */
   moveClocks({ wall, monotonic }: { wall: number; monotonic: number }) {

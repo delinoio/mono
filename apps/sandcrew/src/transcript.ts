@@ -311,10 +311,17 @@ export function buildTranscript(
         applyToolCallUpdate(e.value, key);
         break;
       case "plan": {
-        // A plan replaces the previous plan: show only the latest one.
+        // A plan replaces the previous plan: show only the latest one. An
+        // empty entry list clears the plan, so it leaves no Plan item.
         const old = items.findIndex((i) => i.kind === ChatItemKind.Plan);
         if (old !== -1) items.splice(old, 1);
-        items.push({ kind: ChatItemKind.Plan, key, entries: e.value.entries });
+        if (e.value.entries.length > 0) {
+          items.push({
+            kind: ChatItemKind.Plan,
+            key,
+            entries: e.value.entries,
+          });
+        }
         break;
       }
       case "permissionRequest": {

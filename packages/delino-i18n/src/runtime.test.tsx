@@ -117,6 +117,21 @@ describe("Translator", () => {
     expect(korean.plural("items", 1)).toBe("1개");
   });
 
+  it("accepts any plural base on a default-constructed translator", () => {
+    // Without explicit keys, `K` is the wide `string` type, so the base must
+    // not narrow to `never`. This call fails to compile otherwise.
+    const english = new Translator("en", source, source);
+    expect(english.plural("items", 2)).toBe("2 items");
+  });
+
+  it("rejects an unknown plural base on a translator with explicit keys", () => {
+    const english = new Translator<Key>("en", source, source);
+    // @ts-expect-error `unknown` is not a plural group of `Key`.
+    expect(english.plural("unknown", 2)).toBe("unknown.other");
+    // @ts-expect-error `greeting` has no `.other` key, so it is not a group.
+    expect(english.plural("greeting", 2)).toBe("greeting.other");
+  });
+
   it("tries the translated other form before English", () => {
     const french = new Translator<Key>(
       "fr",

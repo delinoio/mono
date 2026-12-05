@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -47,6 +48,46 @@ func TestSendClosesSaturatedChannel(t *testing.T) {
 	}
 	if err := conn.Send(context.Background(), ack(0)); !errors.Is(err, ErrChannelClosed) {
 		t.Fatalf("send on the closed channel = %v, want ErrChannelClosed", err)
+	}
+}
+
+// TestQueueFullWaitHookRunsOnlyWhenSendWaits checks that the hook runs when a
+// send starts to wait on a full queue, not for a send that finds room, and
+// that removing the hook stops the calls.
+func TestQueueFullWaitHookRunsOnlyWhenSendWaits(t *testing.T) {
+	h := New()
+	h.QueueFullWait = 20 * time.Millisecond
+	conn := h.Register(context.Background(), "device", "org")
+	var calls atomic.Int32
+	conn.SetQueueFullWaitHook(func() { calls.Add(1) })
+	for i := 0; i < outboundQueue; i++ {
+		if err := conn.Send(context.Background(), ack(uint64(i))); err != nil {
+			t.Fatalf("send %d: %v", i, err)
+		}
+	}
+	if got := calls.Load(); got != 0 {
+		t.Fatalf("hook calls while the queue had room = %d, want 0", got)
+	}
+	if err := conn.Send(context.Background(), ack(outboundQueue)); !errors.Is(err, ErrQueueFull) {
+		t.Fatalf("send on a full queue = %v, want ErrQueueFull", err)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("hook calls after one full-queue wait = %d, want 1", got)
+	}
+
+	other := h.Register(context.Background(), "device-2", "org")
+	other.SetQueueFullWaitHook(func() { calls.Add(1) })
+	other.SetQueueFullWaitHook(nil)
+	for i := 0; i < outboundQueue; i++ {
+		if err := other.Send(context.Background(), ack(uint64(i))); err != nil {
+			t.Fatalf("send %d: %v", i, err)
+		}
+	}
+	if err := other.Send(context.Background(), ack(outboundQueue)); !errors.Is(err, ErrQueueFull) {
+		t.Fatalf("send on a full queue = %v, want ErrQueueFull", err)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("hook calls after the hook was removed = %d, want 1", got)
 	}
 }
 

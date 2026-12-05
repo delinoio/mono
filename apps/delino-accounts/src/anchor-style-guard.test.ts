@@ -63,7 +63,9 @@ function targetsAnchor(selectorList: string): boolean {
     }
   }
   parts.push(selectorList.slice(start));
-  return parts.some((part) => /^a(?![\w-])/.test(part.trim()));
+  // HTML type selectors match ASCII case-insensitively, so `A:hover` styles
+  // anchors too.
+  return parts.some((part) => /^a(?![\w-])/i.test(part.trim()));
 }
 
 describe("global anchor rules", () => {
@@ -82,6 +84,9 @@ describe("global anchor rules", () => {
       ["a:hover\n{\n  color: red;\n}", "a:hover"],
       ["\ta:hover\n\t{\n\t\tcolor: red;\n\t}", "a:hover"],
       ["b,\n  a:hover { color: red; }", "b, a:hover"],
+      ["A:hover { color: red; }", "A:hover"],
+      ["A { color: red; }", "A"],
+      ["b,\n  A:hover { color: red; }", "b, A:hover"],
     ];
     for (const [rule, expected] of variants) {
       expect(anchorSelectors(`.x { color: blue; }\n${rule}\n`)).toEqual([
@@ -99,6 +104,8 @@ describe("global anchor rules", () => {
       "@layer base { a:hover { color: red; } }",
       "article { color: red; }",
       "a-b { color: red; }",
+      "A-b { color: red; }",
+      "Abbr { color: red; }",
       ".a { color: red; }",
     ].join("\n");
     expect(anchorSelectors(source)).toEqual([]);

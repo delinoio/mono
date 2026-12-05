@@ -78,21 +78,30 @@ func TestListManageableBillingAccountsPaginates(t *testing.T) {
 		role       accountsv1.BillingAccountRole
 		createTime time.Time
 	}
+	// The fresh traversal orders rows by (create_time, id). Accounts 001 and 002
+	// share the later creation time, so their relative order uses the ID
+	// tie-breaker, while every other manageable account is older.
 	var want [201]accountRow
-	for i := len(want); i >= 2; i-- {
+	for i := len(want); i >= 3; i-- {
 		id := fmt.Sprintf("019b76da-a800-7000-8000-%012d", i)
 		role := owner
 		if i%2 == 0 {
 			role = admin
 		}
-		want[i-2] = accountRow{id: id, role: role, createTime: earlier}
+		want[i-3] = accountRow{id: id, role: role, createTime: earlier}
 		f.AddAccount(id, "Manageable", map[string]accountsv1.BillingAccountRole{userID: role, otherUserID: role})
 	}
 	f.AddAccount("019b76da-a800-7000-8000-000000000202", "Viewable", map[string]accountsv1.BillingAccountRole{userID: viewer})
 	now = later
 	const newestID = "019b76da-a800-7000-8000-000000000001"
 	f.AddAccount(newestID, "Newest", map[string]accountsv1.BillingAccountRole{userID: owner, otherUserID: owner})
-	want[len(want)-1] = accountRow{id: newestID, role: owner, createTime: later}
+	want[len(want)-2] = accountRow{id: newestID, role: owner, createTime: later}
+	// The legacy cursor is the newest account, so the ID-ordered traversal starts
+	// at 002. That account is also created later than every account after it by
+	// ID, which separates an ID comparator from a creation-time comparator.
+	const lateID = "019b76da-a800-7000-8000-000000000002"
+	f.AddAccount(lateID, "Late", map[string]accountsv1.BillingAccountRole{userID: admin, otherUserID: admin})
+	want[len(want)-1] = accountRow{id: lateID, role: admin, createTime: later}
 	client := f.Client()
 
 	checkPage := func(size int32, token string, rows []accountRow, wantNext bool) string {
@@ -133,10 +142,13 @@ func TestListManageableBillingAccountsPaginates(t *testing.T) {
 	checkPage(math.MaxInt32, "", want[:200], true)
 	checkPage(201, next, want[200:], false)
 
-	// Start an ID-ordered traversal with a token from the previous fixture.
+	// Start an ID-ordered traversal with a token from the previous fixture. The
+	// later-created account 002 comes first and the older ones follow by ID, so a
+	// creation-time comparator would move 002 to the end and fail this check.
+	legacyRows := append([]accountRow{want[200]}, want[:199]...)
 	legacy := base64.RawURLEncoding.EncodeToString([]byte(`{"rpc":"ListManageableBillingAccounts","scope":"fixture-user","after":"019b76da-a800-7000-8000-000000000001"}`))
-	legacyNext := checkPage(199, legacy, want[:199], true)
-	checkPage(199, legacyNext, want[199:200], false)
+	legacyNext := checkPage(199, legacy, legacyRows[:199], true)
+	checkPage(199, legacyNext, legacyRows[199:], false)
 
 	foreignRPC := base64.RawURLEncoding.EncodeToString([]byte(`{"rpc":"ListBillingAccounts","scope":"fixture-user","after":"019b76da-a800-7000-8000-000000000001","after_time":1767225600000002}`))
 	for _, tc := range []struct {
@@ -758,13 +770,21 @@ func TestListBillingStatusChangesPersistsDueSuspensionsBeforePaging(t *testing.T
 		}
 	}
 
-	for _, before := range []*accountsv1.OrganizationBillingStatus{blockedA, blockedB} {
+	firstSequence := cursor + 1
+	for i, before := range []*accountsv1.OrganizationBillingStatus{blockedA, blockedB} {
 		page := poll(cursor)
 		if len(page.GetStatuses()) != 1 || page.GetNextSequence() != cursor+1 {
 			t.Fatalf("poll after %d = %v, want one status at sequence %d", cursor, page, cursor+1)
 		}
 		assertSuspendedStatus(t, before, page.GetStatuses()[0], cursor+1)
 		cursor = page.GetNextSequence()
+		if i == 0 {
+			// The first request returned one row, but it must already have persisted
+			// every due suspension, including the organization on the next page.
+			for j, stored := range []*accountsv1.OrganizationBillingStatus{blockedA, blockedB} {
+				assertSuspendedStatus(t, stored, f.Status(stored.GetOrganizationId()), firstSequence+int64(j))
+			}
+		}
 	}
 	if page := poll(cursor); len(page.GetStatuses()) != 0 || page.GetNextSequence() != cursor {
 		t.Fatalf("poll after suspensions = %v, want empty page at cursor %d", page, cursor)

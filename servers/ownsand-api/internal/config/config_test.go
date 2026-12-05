@@ -838,6 +838,74 @@ func TestLoadRejectsHostlessURLs(t *testing.T) {
 	}
 }
 
+// TestLoadRejectsUnicodeWhitespaceInURLHosts checks that a decoded host name
+// with Unicode whitespace or a control character stops startup for every URL
+// setting, with an error that names the setting and omits the value.
+func TestLoadRejectsUnicodeWhitespaceInURLHosts(t *testing.T) {
+	hosts := []string{
+		"svc\u3000.example.test",
+		"svc%C2%A0.example.test",
+		"svc%E3%80%80.example.test",
+		"svc%09.example.test",
+		"svc%00.example.test",
+	}
+	settings := []struct{ env, path string }{
+		{EnvAccountsAPIOrigin, ""},
+		{EnvLogtoIssuer, "/oidc"},
+		{EnvLogtoJWKSURL, "/oidc/jwks"},
+		{EnvLogtoTokenEndpoint, "/oidc/token"},
+	}
+	for _, setting := range settings {
+		for _, host := range hosts {
+			t.Run(setting.env+"/"+host, func(t *testing.T) {
+				v := minimal()
+				v[EnvLogtoTokenEndpoint] = "https://logto.example.org/oidc/token"
+				v[EnvAccountsM2MClientID], v[EnvAccountsM2MClientSecret] = "id", "secret"
+				v[setting.env] = "https://" + host + setting.path
+				_, err := Load(env(v))
+				if err == nil {
+					t.Fatalf("Load accepted %s=%q", setting.env, v[setting.env])
+				}
+				if !strings.Contains(err.Error(), setting.env) {
+					t.Errorf("error %q does not name %s", err, setting.env)
+				}
+				for _, leaked := range []string{"svc", "example.test", "\u3000", "%C2", "%E3", "%0"} {
+					if strings.Contains(err.Error(), leaked) {
+						t.Errorf("error %q contains %q from the rejected value", err, leaked)
+					}
+				}
+			})
+		}
+	}
+}
+
+// TestLoadAcceptsValidURLHosts checks that the whitespace check keeps valid
+// DNS names, ports and internationalized host names.
+func TestLoadAcceptsValidURLHosts(t *testing.T) {
+	for _, authority := range []string{
+		"svc.example.test",
+		"svc.example.test:8443",
+		"b\u00fccher.example.test",
+		"xn--bcher-kva.example.test",
+	} {
+		t.Run(authority, func(t *testing.T) {
+			v := minimal()
+			v[EnvLogtoIssuer] = "https://" + authority + "/oidc"
+			v[EnvLogtoJWKSURL] = "https://" + authority + "/oidc/jwks"
+			v[EnvLogtoTokenEndpoint] = "https://" + authority + "/oidc/token"
+			v[EnvAccountsM2MClientID], v[EnvAccountsM2MClientSecret] = "id", "secret"
+			v[EnvAccountsAPIOrigin] = "https://" + authority + "/"
+			cfg, err := Load(env(v))
+			if err != nil {
+				t.Fatalf("Load(%q) = %v", authority, err)
+			}
+			if cfg.Accounts.APIOrigin != "https://"+authority {
+				t.Errorf("APIOrigin = %q, want %q", cfg.Accounts.APIOrigin, "https://"+authority)
+			}
+		})
+	}
+}
+
 func TestLoadRejectsLogtoIssuerQueryAndFragment(t *testing.T) {
 	for _, override := range []struct {
 		name, value string

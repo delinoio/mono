@@ -442,13 +442,96 @@ func TestEffectiveMemoryMiB(t *testing.T) {
 		{ownsandv1.HostOs_HOST_OS_WINDOWS, 511, 512},
 		{ownsandv1.HostOs_HOST_OS_WINDOWS, 512, 512},
 		{ownsandv1.HostOs_HOST_OS_WINDOWS, 1, 2},
-		{ownsandv1.HostOs_HOST_OS_WINDOWS, math.MaxInt64, math.MaxInt64}, // no overflow
+		{ownsandv1.HostOs_HOST_OS_WINDOWS, math.MaxInt64, math.MaxInt64}, // saturates; Evaluate rejects it before any reservation
 		{ownsandv1.HostOs_HOST_OS_LINUX, 511, 511},
 		{ownsandv1.HostOs_HOST_OS_MACOS, 511, 511},
 		{ownsandv1.HostOs_HOST_OS_UNSPECIFIED, 511, 511},
 	} {
 		if got := EffectiveMemoryMiB(tc.host, tc.requested); got != tc.want {
 			t.Errorf("EffectiveMemoryMiB(%v, %d) = %d, want %d", tc.host, tc.requested, got, tc.want)
+		}
+	}
+}
+
+// TestHyperVMemoryMaxInt64 checks that a Windows host rejects the largest
+// signed 64-bit memory request, which Hyper-V would round up to 2^63, before
+// any reservation, whatever the guest OS, the placement and the device limit.
+func TestHyperVMemoryMaxInt64(t *testing.T) {
+	const reason = "the request needs more memory than the device limit"
+	maxLimit := func(d Device) Device {
+		d.Limits.MemoryMib = math.MaxInt64
+		return d
+	}
+	windowsGuest := func(r Request) Request {
+		r.GuestOS = ownsandv1.GuestOs_GUEST_OS_WINDOWS
+		r.BaseImage = ownsandv1.BaseImage_BASE_IMAGE_UNSPECIFIED
+		r.NetworkMode = ownsandv1.NetworkMode_NETWORK_MODE_NONE
+		return r
+	}
+	winDevice := func(id string) Device {
+		d := maxLimit(windowsDevice(id))
+		d.Capabilities.GuestOses = append(d.Capabilities.GuestOses, ownsandv1.GuestOs_GUEST_OS_WINDOWS)
+		return d
+	}
+	for _, tc := range []struct {
+		name  string
+		req   Request
+		limit int64
+		host  func(string) Device
+		want  Outcome
+	}{
+		{"Linux guest on Windows at an equal limit", linuxRequest(), math.MaxInt64, winDevice, Permanent},
+		{"Windows guest on Windows at an equal limit", windowsGuest(linuxRequest()), math.MaxInt64, winDevice, Permanent},
+		{"Linux host at an equal limit", linuxRequest(), math.MaxInt64, func(id string) Device { return maxLimit(linuxDevice(id)) }, Eligible},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.req.MemoryMiB = tc.limit
+			out, why := Evaluate(tc.req, tc.host("d"), now)
+			if out != tc.want {
+				t.Fatalf("Evaluate = %v %q, want %v", out, why, tc.want)
+			}
+			if tc.want == Permanent && why != reason {
+				t.Errorf("reason = %q, want %q", why, reason)
+			}
+		})
+	}
+
+	// Explicit placement on the Windows device: a permanent failure.
+	req := linuxRequest()
+	req.MemoryMiB = math.MaxInt64
+	req.DeviceID = "w"
+	if _, err := Place(req, []Device{winDevice("w")}, now); code(err) != ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION {
+		t.Fatalf("explicit Windows placement: %v", err)
+	}
+	// Automatic placement with only Windows candidates: a permanent failure.
+	req.DeviceID = ""
+	if _, err := Place(req, []Device{winDevice("w1"), winDevice("w2")}, now); code(err) != ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION {
+		t.Fatalf("automatic placement with Windows candidates only: %v", err)
+	}
+	// Automatic placement still considers other host OSes.
+	dec, err := Place(req, []Device{winDevice("w"), maxLimit(linuxDevice("l"))}, now)
+	if err != nil || dec.DeviceID != "l" {
+		t.Fatalf("automatic placement with a Linux candidate = %+v, %v", dec, err)
+	}
+
+	// Values below the largest value keep the rounding rule: an even value
+	// fits an equal limit, an odd value rounds up one MiB and fits the even
+	// rounded limit but not the odd limit one below it.
+	for _, tc := range []struct {
+		requested int64
+		limit     int64
+		want      Outcome
+	}{
+		{math.MaxInt64 - 1, math.MaxInt64 - 1, Eligible},
+		{math.MaxInt64 - 2, math.MaxInt64 - 1, Eligible},
+		{math.MaxInt64 - 2, math.MaxInt64 - 2, Permanent},
+	} {
+		d := winDevice("w")
+		d.Limits.MemoryMib = tc.limit
+		req := linuxRequest()
+		req.MemoryMiB = tc.requested
+		if out, why := Evaluate(req, d, now); out != tc.want {
+			t.Errorf("Evaluate(memory %d, limit %d) = %v %q, want %v", tc.requested, tc.limit, out, why, tc.want)
 		}
 	}
 }

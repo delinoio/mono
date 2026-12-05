@@ -81,6 +81,21 @@ type Conn struct {
 	// configWaiters counts the senders that are blocked in LockConfig; see
 	// ConfigLockWaiters.
 	configWaiters atomic.Int32
+	// queueFullWaitHook is the optional observer of SetQueueFullWaitHook.
+	queueFullWaitHook atomic.Pointer[func()]
+}
+
+// SetQueueFullWaitHook makes the channel call fn each time a send finds the
+// outbound queue full and starts its bounded wait for room, before that wait
+// blocks. Tests use it to act only after a send has reached the wait. fn
+// runs on the goroutine of the sender, so it must not block. Pass nil to
+// remove the hook. An unset hook costs one atomic load per full-queue wait.
+func (c *Conn) SetQueueFullWaitHook(fn func()) {
+	if fn == nil {
+		c.queueFullWaitHook.Store(nil)
+		return
+	}
+	c.queueFullWaitHook.Store(&fn)
 }
 
 // Context ends when the channel closes.
@@ -145,6 +160,9 @@ func (c *Conn) send(ctx context.Context, publish func() error) error {
 	default:
 		timer := time.NewTimer(c.queueFullWait)
 		defer timer.Stop()
+		if hook := c.queueFullWaitHook.Load(); hook != nil {
+			(*hook)()
+		}
 		select {
 		case c.occupied <- struct{}{}:
 		case <-c.Done():

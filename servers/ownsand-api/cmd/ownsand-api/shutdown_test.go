@@ -287,6 +287,67 @@ func TestServeDrainsAfterPublicListenerFailure(t *testing.T) {
 	}
 }
 
+// TestServerRestoresSignalsOnFirstSignalAfterPublicListenerFailure checks that
+// a public listener failure starts the drain without restoring default signal
+// handling, and that the first signal during that drain restores it exactly once
+// while the drain is still held open.
+func TestServerRestoresSignalsOnFirstSignalAfterPublicListenerFailure(t *testing.T) {
+	listener := &acceptFailureListener{
+		Listener: shutdownTestListener(t), fail: make(chan struct{}),
+		closed: make(chan struct{}), err: errors.New("permanent public accept error"),
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	requestStarted := make(chan struct{})
+	releaseRequest := make(chan struct{})
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := newServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(requestStarted)
+		select {
+		case <-releaseRequest:
+			_, _ = io.WriteString(w, "finished")
+		case <-r.Context().Done():
+		}
+	}), logger)
+	client := &http.Client{Transport: &http.Transport{}}
+	t.Cleanup(client.CloseIdleConnections)
+
+	stopSignalCalls := make(chan struct{}, 4)
+	workersStopped := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- runServers(ctx, func() { stopSignalCalls <- struct{}{} }, srv, listener, logger, 3*time.Second,
+			func() { close(workersStopped) }, func() {},
+			&fakeUsage{drain: func(context.Context) error { return nil }}, nil, nil)
+	}()
+	resp := fetchForShutdownTest(t, client, listener, "/")
+	waitForShutdownTest(t, requestStarted)
+	close(listener.fail)
+	waitForShutdownTest(t, listener.closed)
+	waitForShutdownTest(t, workersStopped)
+	select {
+	case <-stopSignalCalls:
+		t.Fatal("the listener failure restored default signal handling before a signal")
+	default:
+	}
+	cancel()
+	waitForShutdownTest(t, stopSignalCalls)
+	// The request still holds the drain open, so a second signal now reaches
+	// the default handler instead of waiting for the drain.
+	requireShutdownPending(t, done)
+	close(releaseRequest)
+	requireShutdownResponse(t, resp, "finished")
+	err := waitForShutdownTest(t, done)
+	if !errors.Is(err, listener.err) {
+		t.Fatalf("runServers = %v, want listener error %v", err, listener.err)
+	}
+	select {
+	case <-stopSignalCalls:
+		t.Fatal("default signal handling was restored more than once")
+	default:
+	}
+}
+
 func TestServerShutdownRetainsPublicAcceptFailure(t *testing.T) {
 	acceptErr := errors.New("permanent public accept error")
 	closeErr := errors.New("public listener cleanup failed")
@@ -669,5 +730,105 @@ func TestServerShutdownRetainsMetricsAcceptFailure(t *testing.T) {
 				t.Errorf("got %d metrics_server_failed and %d server_exited events, want one each", failed, exited)
 			}
 		})
+	}
+}
+
+// TestServerShutdownRetainsListenerCloseFailure covers a listener that fails
+// both Accept and Close. Serve closes the listener itself after a permanent
+// Accept error, so the Close error must survive whether that failure or a
+// termination signal starts the shutdown, and it must appear exactly once.
+func TestServerShutdownRetainsListenerCloseFailure(t *testing.T) {
+	acceptErr := errors.New("permanent listener accept error")
+	closeErr := errors.New("listener close failed")
+	for _, listenerName := range []string{"public", "metrics"} {
+		for _, trigger := range []string{"listener failure", "signal"} {
+			t.Run(listenerName+" "+trigger, func(t *testing.T) {
+				var failing net.Listener
+				var failNow func()
+				waiting := make(chan struct{})
+				if trigger == "listener failure" {
+					l := &acceptFailureListener{
+						Listener: shutdownTestListener(t), fail: make(chan struct{}), closed: make(chan struct{}), err: acceptErr,
+					}
+					failing = closeErrorListener{Listener: l, err: closeErr}
+					failNow = func() { close(l.fail) }
+				} else {
+					l := &acceptOnShutdownListener{
+						Listener: shutdownTestListener(t), acceptErr: acceptErr, closeErr: closeErr,
+						waiting: make(chan struct{}), closed: make(chan struct{}),
+					}
+					failing = l
+					waiting = l.waiting
+				}
+				public, metrics := failing, net.Listener(nil)
+				var metricsSrv *http.Server
+				handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					_, _ = io.WriteString(w, "ok")
+				})
+				if listenerName == "metrics" {
+					public, metrics = shutdownTestListener(t), failing
+					metricsSrv = &http.Server{Handler: handler}
+				}
+
+				var logs bytes.Buffer
+				logger := slog.New(slog.NewJSONHandler(&logs, nil))
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				exited := make(chan struct{})
+				done := make(chan error, 1)
+				go func() {
+					defer close(exited)
+					done <- runServers(ctx, func() {}, newServer(handler, logger), public, logger, 3*time.Second,
+						func() {}, func() {}, &fakeUsage{drain: func(context.Context) error { return nil }}, metricsSrv, metrics)
+				}()
+				defer joinShutdownServer(t, exited)
+
+				client := &http.Client{Transport: &http.Transport{}}
+				t.Cleanup(client.CloseIdleConnections)
+				target, path := public, "/healthz"
+				if metrics != nil {
+					requireShutdownResponse(t, fetchForShutdownTest(t, client, public, "/healthz"), "ok")
+					target, path = metrics, "/metrics"
+				}
+				requireShutdownResponse(t, fetchForShutdownTest(t, client, target, path), "ok")
+				if trigger == "listener failure" {
+					failNow()
+				} else {
+					waitForShutdownTest(t, waiting)
+					cancel()
+				}
+
+				err := waitForShutdownTest(t, done)
+				for _, want := range []error{acceptErr, closeErr} {
+					if !errors.Is(err, want) {
+						t.Errorf("runServers = %v, want cause %v", err, want)
+					}
+				}
+				finalizeRun(logger, err, nil)
+				var exitedRecords int
+				records := json.NewDecoder(&logs)
+				for records.More() {
+					var record struct {
+						Message string `json:"msg"`
+						Error   string `json:"error"`
+					}
+					if err := records.Decode(&record); err != nil {
+						t.Fatal(err)
+					}
+					if record.Message != "server_exited" {
+						continue
+					}
+					exitedRecords++
+					for _, want := range []error{acceptErr, closeErr} {
+						if strings.Count(record.Error, want.Error()) != 1 {
+							t.Errorf("server_exited error = %q, want cause %q exactly once", record.Error, want)
+						}
+					}
+				}
+				if exitedRecords != 1 {
+					t.Errorf("got %d server_exited events, want one", exitedRecords)
+				}
+			})
+		}
 	}
 }

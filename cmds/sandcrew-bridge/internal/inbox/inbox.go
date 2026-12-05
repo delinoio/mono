@@ -65,7 +65,9 @@ func (i *Inbox) Dir() string { return i.dir }
 // Notifier reports possible new files in the inbox directory.
 type Notifier struct {
 	watcher *fsnotify.Watcher
+	dir     string
 	c       chan struct{}
+	lost    chan struct{}
 	done    chan struct{}
 }
 
@@ -81,7 +83,13 @@ func (i *Inbox) Notify() (*Notifier, error) {
 		watcher.Close()
 		return nil, fmt.Errorf("inbox: notifications: %w", err)
 	}
-	n := &Notifier{watcher: watcher, c: make(chan struct{}, 1), done: make(chan struct{})}
+	n := &Notifier{
+		watcher: watcher,
+		dir:     filepath.Clean(i.dir),
+		c:       make(chan struct{}, 1),
+		lost:    make(chan struct{}),
+		done:    make(chan struct{}),
+	}
 	go n.run()
 	return n, nil
 }
@@ -89,6 +97,14 @@ func (i *Inbox) Notify() (*Notifier, error) {
 // C receives a value after a file was created or written in the inbox.
 // Values are merged: one value can stand for several files.
 func (n *Notifier) C() <-chan struct{} { return n.c }
+
+// Lost is closed when the notifier can no longer report files: the watched
+// directory was removed or renamed, or the watcher ended. The platform drops
+// the watch then, so the caller polls the directory and may start a new
+// notifier with Inbox.Notify. Windows reports a removal, but a rename keeps
+// the watch on the moved directory and gives no event; the caller's regular
+// scan finds files in a recreated directory there.
+func (n *Notifier) Lost() <-chan struct{} { return n.lost }
 
 // Close stops the notifications.
 func (n *Notifier) Close() error {
@@ -99,10 +115,20 @@ func (n *Notifier) Close() error {
 
 func (n *Notifier) run() {
 	defer close(n.done)
+	// A watcher that ends without a Close call has lost its watch. The
+	// channel closes after Close too; the caller no longer reads it then.
+	defer close(n.lost)
 	for {
 		select {
 		case event, ok := <-n.watcher.Events:
 			if !ok {
+				return
+			}
+			// The platform drops the watch of a removed or renamed
+			// directory, so no later file in it is reported. Files can
+			// already wait in the moved or recreated directory.
+			if event.Has(fsnotify.Remove|fsnotify.Rename) && filepath.Clean(event.Name) == n.dir {
+				n.signal()
 				return
 			}
 			// WriteDevSessionFile renames the finished file into the
@@ -127,6 +153,15 @@ func (n *Notifier) signal() {
 	case n.c <- struct{}{}:
 	default:
 	}
+}
+
+// Ensure creates the inbox directory when it is missing, for example after
+// it was removed while the bridge ran.
+func (i *Inbox) Ensure() error {
+	if err := os.MkdirAll(i.dir, 0o700); err != nil {
+		return fmt.Errorf("inbox: create: %w", err)
+	}
+	return nil
 }
 
 // List returns the inbox files in input_id order (UUID v7 time order).

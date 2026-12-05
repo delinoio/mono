@@ -50,9 +50,20 @@ func TestExportPartNumbersMustBeContiguous(t *testing.T) {
 		{"single part above one", []int32{2}},
 		{"gap in an unordered result", []int32{4, 1, 2}},
 	}
+	// Each attempt must run under a command ID no earlier attempt used: the
+	// failure log and clean-up prefix checks below are keyed by that ID, so a
+	// reused ID would let a previous attempt satisfy them.
+	attemptOf := map[string]string{}
+	distinctCommand := func(attempt string, command string) string {
+		if previous, ok := attemptOf[command]; ok {
+			t.Fatalf("%s: command ID %s was already used by the attempt %q", attempt, command, previous)
+		}
+		attemptOf[command] = attempt
+		return command
+	}
 	for i, tc := range rejected {
 		ids := waitExportCommands(t, agent, i+1)
-		command := ids[i]
+		command := distinctCommand(tc.name, ids[i])
 		sendExportResult(agent, command, numbered(tc.numbers...))
 		waitExportState(t, c, org.ID, snapID, ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORT_FAILED)
 		testenv.Eventually(t, fmt.Sprintf("%s: export_failed log with reason invalid_part for command %s", tc.name, command), func() bool {
@@ -71,7 +82,7 @@ func TestExportPartNumbersMustBeContiguous(t *testing.T) {
 
 	// The last retry is pending: a complete manifest in descending order
 	// completes the export and is stored in ascending order.
-	command := waitExportCommands(t, agent, len(rejected)+1)[len(rejected)]
+	command := distinctCommand("final retry", waitExportCommands(t, agent, len(rejected)+1)[len(rejected)])
 	sendExportResult(agent, command, numbered(3, 1, 2))
 	waitExportState(t, c, org.ID, snapID, ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED)
 	rows, err := env.DB.Pool.Query(context.Background(), "SELECT part_number FROM snapshot_parts WHERE snapshot_id = $1 ORDER BY part_number", snapID)

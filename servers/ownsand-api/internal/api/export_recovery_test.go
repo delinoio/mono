@@ -19,9 +19,13 @@ import (
 
 func snapshotExportState(t *testing.T, c *testenv.Clients, orgID, snapshotID string) ownsandv1.SnapshotExportState {
 	t.Helper()
-	s, err := c.Snapshot.GetSnapshot(context.Background(), connect.NewRequest(&ownsandv1.GetSnapshotRequest{OrganizationId: orgID, SnapshotId: snapshotID}))
+	// The call is bounded so that an observation that cannot reach PostgreSQL,
+	// for example behind a held commit reply, fails locally.
+	ctx, cancel := context.WithTimeout(context.Background(), fixtureLockTimeout)
+	defer cancel()
+	s, err := c.Snapshot.GetSnapshot(ctx, connect.NewRequest(&ownsandv1.GetSnapshotRequest{OrganizationId: orgID, SnapshotId: snapshotID}))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("observe the export state of snapshot %s: %v", snapshotID, err)
 	}
 	return s.Msg.GetSnapshot().GetExportState()
 }

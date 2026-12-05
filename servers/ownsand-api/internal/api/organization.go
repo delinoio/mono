@@ -48,6 +48,11 @@ func (h OrganizationHandler) CreateOrganization(ctx context.Context, req *connec
 	var created time.Time
 	var inserted bool
 	err = h.DB.InTx(ctx, func(tx pgx.Tx) error {
+		// The lock is held until COMMIT or ROLLBACK finishes on the server,
+		// so commit recovery can wait for a COMMIT that is still settling.
+		if err := lockOrganizationCreate(ctx, tx, orgID); err != nil {
+			return err
+		}
 		if err := tx.QueryRow(ctx, "INSERT INTO organizations (organization_id, name, create_time) VALUES ($1, $2, $3) RETURNING create_time", orgID, name, now).Scan(&created); err != nil {
 			return err
 		}
@@ -86,6 +91,17 @@ func (h OrganizationHandler) CreateOrganization(ctx context.Context, req *connec
 	}), nil
 }
 
+// lockOrganizationCreate takes the transaction-scoped advisory lock that
+// serializes the create of one organization ID with the recovery of its
+// commit outcome. CreateOrganization takes it before the first insert, and
+// resolveOrganizationCreateCommit takes it before it reads the row. The
+// generated ID is unique to one request, so the lock never delays another
+// create. orgID is a generated UUID.
+func lockOrganizationCreate(ctx context.Context, tx pgx.Tx, orgID string) error {
+	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('ownsand.organization-create:' || $1::text, 0))", orgID)
+	return err
+}
+
 // resolveOrganizationCreateCommit looks up the organization row that a
 // CreateOrganization transaction inserted when its COMMIT outcome is unknown.
 // The lookup ignores request cancellation, because the caller has already
@@ -93,13 +109,30 @@ func (h OrganizationHandler) CreateOrganization(ctx context.Context, req *connec
 // the stored create_time and committed=true when the row exists. ok is false
 // when the lookup itself failed; committed=false with ok=true means no row
 // is visible, so the caller reports the original error.
+//
+// The original COMMIT can still be settling on the server when the error
+// reaches the caller, for example when the connection dropped before the
+// reply. A plain read would then see no row although the transaction commits
+// a moment later. The original transaction holds the advisory lock of the ID
+// until it ends, so the lookup first takes the same lock, which waits for the
+// outcome, and then reads the row in a new READ COMMITTED statement that sees
+// every commit made before the lock was granted. A wait that outlasts the
+// budget ends the lookup with ok=false and is logged as
+// organization_create_commit_lookup_failed with the outcome unresolved, never
+// as a rollback.
 func (s *Service) resolveOrganizationCreateCommit(ctx context.Context, orgID string, commitErr error) (created time.Time, committed, ok bool) {
 	dbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.createFailTimeout())
 	defer cancel()
 	attrs := []any{slog.String("organization_id", orgID), slog.Any("commit_error", commitErr)}
-	_, err := s.retryTransientDB(dbCtx, "organization_create_commit_lookup_retry", attrs, func(ctx context.Context) error {
-		return s.DB.Pool.QueryRow(ctx, "SELECT create_time FROM organizations WHERE organization_id = $1", orgID).Scan(&created)
+	attempts, err := s.retryTransientDB(dbCtx, "organization_create_commit_lookup_retry", attrs, func(c context.Context) error {
+		return s.DB.InTx(c, func(tx pgx.Tx) error {
+			if err := lockOrganizationCreate(c, tx, orgID); err != nil {
+				return err
+			}
+			return tx.QueryRow(c, "SELECT create_time FROM organizations WHERE organization_id = $1", orgID).Scan(&created)
+		})
 	})
+	attrs = append(attrs, slog.Int("attempts", attempts))
 	switch {
 	case err == nil:
 		s.Logger.WarnContext(ctx, "organization_create_commit_recovered", attrs...)
@@ -108,7 +141,7 @@ func (s *Service) resolveOrganizationCreateCommit(ctx context.Context, orgID str
 		s.Logger.WarnContext(ctx, "organization_create_commit_not_found", attrs...)
 		return time.Time{}, false, true
 	default:
-		s.Logger.ErrorContext(ctx, "organization_create_commit_lookup_failed", append(attrs, slog.Any("error", err))...)
+		s.Logger.ErrorContext(ctx, "organization_create_commit_lookup_failed", append(attrs, slog.String("outcome", "unresolved"), slog.Any("error", err))...)
 		return time.Time{}, false, false
 	}
 }
