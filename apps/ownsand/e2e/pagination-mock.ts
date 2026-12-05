@@ -1254,6 +1254,39 @@ export function createMockTransport(): Transport {
       }
       if (method.name === "ListOrganizations") {
         await failOrganizationListIfConfigured();
+        const holdInitialKey = "ownsand-e2e-hold-initial-ListOrganizations";
+        const holdInitialState = sessionStorage.getItem(holdInitialKey);
+        if (holdInitialState === "hold" || holdInitialState === "held") {
+          // Capture the rows first, then deliver them only after the test
+          // releases the hold, so a test can inspect the page while the
+          // organization list is still loading.
+          const response = await base.unary(
+            method,
+            signal,
+            timeout,
+            header,
+            input,
+            contextValues,
+          );
+          // Strict Mode may abort the first request before it can be held.
+          if (
+            !signal?.aborted &&
+            sessionStorage.getItem(holdInitialKey) !== "released"
+          ) {
+            await new Promise<void>((resolve) => {
+              window.addEventListener(
+                `${holdInitialKey}-release`,
+                () => {
+                  sessionStorage.setItem(holdInitialKey, "released");
+                  resolve();
+                },
+                { once: true },
+              );
+              sessionStorage.setItem(holdInitialKey, "held");
+            });
+          }
+          return response;
+        }
         if (
           sessionStorage.getItem("ownsand-e2e-organization-refresh") === "true"
         ) {

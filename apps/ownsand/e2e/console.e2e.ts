@@ -2266,6 +2266,24 @@ async function expectNarrowLayout(
   expect(m.navListLinksReachable, `${where}: section links`).toBe(true);
 }
 
+// Measures the organization list at the current viewport once its seeded row
+// is visible. The heading renders before the list resolves, so waiting only for
+// it would sample the width of the loading state.
+async function expectOrganizationListFits(
+  browser: LayoutBrowser,
+  screen: Screen,
+): Promise<void> {
+  await expect(
+    screen.getByRole("heading", "Organizations", { level: 1 }),
+  ).toBeVisible();
+  await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
+  const m = await measureLayout(browser);
+  expect(
+    m.scrollWidth,
+    "organization list: document scrolls sideways",
+  ).toBeLessThanOrEqual(m.clientWidth);
+}
+
 describe("narrow screens", () => {
   test("fits every organization page of an owner in 320 to 760 px", async ({
     app,
@@ -2608,11 +2626,59 @@ describe("narrow screens", () => {
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();
     await browser.setViewport({ width: 320, height: 640 });
-    await expect(
-      screen.getByRole("heading", "Organizations", { level: 1 }),
-    ).toBeVisible();
-    const m = await measureLayout(browser);
-    expect(m.scrollWidth).toBeLessThanOrEqual(m.clientWidth);
+    await expectOrganizationListFits(browser, screen);
+  });
+
+  test("waits for the initial ListOrganizations row before measuring at 320 px", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await browser.setViewport({ width: 320, height: 640 });
+    await app.open("/");
+    const key = "ownsand-e2e-hold-initial-ListOrganizations";
+    await browser.evaluate((key) => {
+      sessionStorage.setItem(key, "hold");
+      return null;
+    }, key);
+    await screen.getByRole("button", "Sign in with Delino").tap();
+
+    let releasing = false;
+    const measurement: LayoutBrowser = {
+      evaluate(fn) {
+        expect(
+          releasing,
+          "layout measured while ListOrganizations was held",
+        ).toBe(true);
+        return browser.evaluate(fn);
+      },
+    };
+    await Promise.all([
+      expectOrganizationListFits(measurement, screen),
+      (async () => {
+        try {
+          await expect(
+            screen.getByRole("heading", "Organizations", { level: 1 }),
+          ).toBeVisible();
+          await expect
+            .poll(() =>
+              browser.evaluate((key) => sessionStorage.getItem(key), key),
+            )
+            .toBe("held");
+          // The heading is up, but the seeded row is not: this is the state
+          // in which a measurement that only waits for the heading is wrong.
+          await expect(
+            screen.getByRole("link", "Acme Robotics Owner"),
+          ).toBeHidden();
+        } finally {
+          releasing = true;
+          await browser.evaluate((key) => {
+            window.dispatchEvent(new Event(`${key}-release`));
+            return null;
+          }, key);
+        }
+      })(),
+    ]);
   });
 
   test("fits the invitation page at 320 px", async ({
