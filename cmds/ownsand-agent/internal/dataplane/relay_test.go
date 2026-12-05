@@ -1411,23 +1411,14 @@ func TestRelayLoopFollowsNewChannel(t *testing.T) {
 	for _, authFails := range []bool{true, false} {
 		t.Run(fmt.Sprintf("auth_fails=%v", authFails), func(t *testing.T) {
 			e := newRelayEnv(t, Timing{ReconnectMax: 300 * time.Millisecond}, RelayLimits{})
-			entered := make(chan struct{}, 1)
-			gate := make(chan struct{})
-			hook := func(ctx context.Context) error {
-				select {
-				case entered <- struct{}{}:
-				default:
-				}
-				select {
-				case <-gate:
-				case <-ctx.Done():
-					return ctx.Err()
-				}
-				if authFails {
-					return errors.New("authentication failed")
-				}
-				return nil
+			// The old callback ignores cancellation, so it returns its
+			// scripted result late, after its channel was replaced, instead
+			// of returning from a canceled context.
+			want := error(nil)
+			if authFails {
+				want = errors.New("authentication failed")
 			}
+			hook, entered, release, returned := newRelayCredentialResultGate(t, want)
 			e.beforeAuth.Store(&hook)
 			e.execGrant(e.execReq("/bin/sh", "-c", ":"))
 			select {
@@ -1443,7 +1434,15 @@ func TestRelayLoopFollowsNewChannel(t *testing.T) {
 			e.dp.ChannelOpened(e.ch)
 			g := e.execGrant(e.execReq("/bin/sh", "-c", ":"))
 			e.beforeAuth.Store(nil)
-			close(gate)
+			release()
+			select {
+			case got := <-returned:
+				if !errors.Is(got, want) {
+					t.Fatalf("old credential callback returned %v, want the scripted result %v", got, want)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("old credential callback did not return its scripted result")
+			}
 			rc := e.conn()
 			e.openOK(rc, 1, g.GetGrantId())
 		})
@@ -1860,9 +1859,19 @@ func (e *relayEnv) relayRunning() bool {
 // newRelayCredentialGate holds the first credential callback until release.
 // The callback ignores cancellation so tests can model a late response.
 func newRelayCredentialGate(t *testing.T) (func(context.Context) error, <-chan struct{}, func()) {
+	hook, entered, release, _ := newRelayCredentialResultGate(t, nil)
+	return hook, entered, release
+}
+
+// newRelayCredentialResultGate is newRelayCredentialGate with a scripted
+// result. The first callback returns result after release and reports it on
+// the returned channel, so a test observes the late result itself. The
+// channel holds at most one value, and later callbacks return result at once.
+func newRelayCredentialResultGate(t *testing.T, result error) (func(context.Context) error, <-chan struct{}, func(), <-chan error) {
 	var started atomic.Bool
 	entered := make(chan struct{})
 	gate := make(chan struct{})
+	returned := make(chan error, 1)
 	release := sync.OnceFunc(func() { close(gate) })
 	t.Cleanup(release)
 
@@ -1870,10 +1879,11 @@ func newRelayCredentialGate(t *testing.T) (func(context.Context) error, <-chan s
 		if !started.Swap(true) {
 			close(entered)
 			<-gate
+			returned <- result
 		}
-		return nil
+		return result
 	}
-	return hook, entered, release
+	return hook, entered, release, returned
 }
 
 func TestRelayCredentialGate(t *testing.T) {
