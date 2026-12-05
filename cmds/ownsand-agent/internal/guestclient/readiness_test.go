@@ -199,3 +199,69 @@ func TestWaitReadyRejectsReplyCompletedAtAttemptDeadline(t *testing.T) {
 		})
 	}
 }
+
+func TestWaitReadyReportsEarlierFailureWhenLateReplyIsRejected(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		priorFailure bool
+		late         func(ctx context.Context, cancel context.CancelFunc)
+		want         error
+	}{
+		{
+			name:         "canceled after failed probe",
+			priorFailure: true,
+			late:         func(_ context.Context, cancel context.CancelFunc) { cancel() },
+			want:         context.Canceled,
+		},
+		{
+			name:         "deadline elapsed after failed probe",
+			priorFailure: true,
+			late:         func(ctx context.Context, _ context.CancelFunc) { <-ctx.Done() },
+			want:         context.DeadlineExceeded,
+		},
+		{
+			name: "canceled on first probe",
+			late: func(_ context.Context, cancel context.CancelFunc) { cancel() },
+			want: context.Canceled,
+		},
+		{
+			name: "deadline elapsed on first probe",
+			late: func(ctx context.Context, _ context.CancelFunc) { <-ctx.Done() },
+			want: context.DeadlineExceeded,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+				client := New(nil)
+				defer client.Close()
+				rpcErr := connect.NewError(connect.CodeUnavailable, errors.New("guest is starting"))
+				calls := 0
+				client.svc = readinessService{check: func(context.Context) (*connect.Response[ownsandv1.CheckReadyResponse], error) {
+					calls++
+					if tc.priorFailure && calls == 1 {
+						return nil, rpcErr
+					}
+					tc.late(ctx, cancel)
+					return connect.NewResponse(&ownsandv1.CheckReadyResponse{HelperVersion: "late"}), nil
+				}}
+
+				reply, err := client.WaitReady(ctx, time.Millisecond)
+				if reply != nil || !errors.Is(err, tc.want) {
+					t.Fatalf("WaitReady returned reply %v and error %v, want no reply and %v", reply, err, tc.want)
+				}
+				if got := errors.Is(err, rpcErr); got != tc.priorFailure {
+					t.Fatalf("errors.Is(err, earlier probe error) = %v, want %v (error %v)", got, tc.priorFailure, err)
+				}
+				wantCalls := 1
+				if tc.priorFailure {
+					wantCalls = 2
+				}
+				if calls != wantCalls {
+					t.Fatalf("probe calls = %d, want %d", calls, wantCalls)
+				}
+			})
+		})
+	}
+}
