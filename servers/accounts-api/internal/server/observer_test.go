@@ -651,6 +651,65 @@ func TestAcceptHandoff(t *testing.T) {
 	})
 }
 
+// closeWriter is the half-close method that net/http looks for on a connection.
+type closeWriter interface{ CloseWrite() error }
+
+// closeWriterOf returns the half-close view of conn, or an error when conn hides
+// CloseWrite. Callers save the result instead of asserting the interface again.
+func closeWriterOf(conn net.Conn) (closeWriter, error) {
+	cw, ok := conn.(closeWriter)
+	if !ok {
+		return nil, errors.New("observed connection hides CloseWrite")
+	}
+	return cw, nil
+}
+
+// TestCloseWriterOfReportsAHiddenCloseWrite is a negative control for the
+// CloseWrite guard. A connection type without CloseWrite must give a clear
+// error and must not panic.
+func TestCloseWriterOfReportsAHiddenCloseWrite(t *testing.T) {
+	t.Parallel()
+
+	// The embedded net.Conn interface exposes only the net.Conn methods, so the
+	// wrapper hides the CloseWrite of the connection inside it.
+	type hidingConn struct{ net.Conn }
+	server, client := net.Pipe()
+	defer server.Close()
+	defer client.Close()
+
+	var cw closeWriter
+	var err error
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Fatalf("closeWriterOf panicked: %v", r)
+			}
+		}()
+		cw, err = closeWriterOf(hidingConn{server})
+	}()
+	if err == nil || !strings.Contains(err.Error(), "hides CloseWrite") {
+		t.Fatalf("closeWriterOf error = %v, want a hides CloseWrite error", err)
+	}
+	if cw != nil {
+		t.Fatalf("closeWriterOf = %v, want nil", cw)
+	}
+
+	// A connection that has CloseWrite passes the guard.
+	tcp, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer tcp.Close()
+	dialed, err := net.Dial("tcp", tcp.Addr().String())
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer dialed.Close()
+	if cw, err := closeWriterOf(dialed); err != nil || cw == nil {
+		t.Fatalf("closeWriterOf(tcp) = %v, %v; want a CloseWrite view", cw, err)
+	}
+}
+
 // TestObservedConnForwardsTrafficUnchanged checks that the wrapper passes bytes
 // through unmodified in both directions and keeps CloseWrite, which net/http
 // uses to half-close, and that observing a connection starts no goroutine.
@@ -684,8 +743,11 @@ func TestObservedConnForwardsTrafficUnchanged(t *testing.T) {
 	if err := client.SetDeadline(ioDeadline); err != nil {
 		t.Fatalf("set client deadline: %v", err)
 	}
-	if _, ok := conn.(interface{ CloseWrite() error }); !ok {
-		t.Error("observed connection hides CloseWrite")
+	// Stop at the guard when CloseWrite is hidden: the half-close check below
+	// needs the saved value, and an unchecked assertion would panic.
+	closeWriter, err := closeWriterOf(conn)
+	if err != nil {
+		t.Fatal(err)
 	}
 
 	request := "GET /a HTTP/1.1\r\nHost: t\r\nExpect: a-pony\r\n\r\n"
@@ -703,7 +765,7 @@ func TestObservedConnForwardsTrafficUnchanged(t *testing.T) {
 	if _, err := io.ReadFull(client, response); err != nil || string(response) != expectationFailedResponse {
 		t.Fatalf("client read %q, %v; want the response unchanged", response, err)
 	}
-	if err := conn.(interface{ CloseWrite() error }).CloseWrite(); err != nil {
+	if err := closeWriter.CloseWrite(); err != nil {
 		t.Errorf("CloseWrite: %v", err)
 	}
 	if n, err := client.Read(make([]byte, 1)); n != 0 || err != io.EOF {
