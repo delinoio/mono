@@ -4552,10 +4552,13 @@ const skipVps =
 const skipLogs = skip || (!hasPython && "python3 is not installed");
 // start-caddy.sh readiness needs the Linux deadline helpers (/proc/uptime and
 // GNU timeout), and its reload path needs python3. Provisioning fixtures that
-// run the real script share these gates with the start-caddy fixtures.
+// run the real script share these gates with the start-caddy fixtures. The
+// reload gate names python3 before the deadline helpers so that a missing
+// python3 is reported the same way on hosts with and without GNU timeout.
 const caddyReadiness = { skip: skip || deadlineSkipReason() };
 const caddyReloadFixture = {
-  skip: caddyReadiness.skip || (!hasPython && "python3 is not installed"),
+  skip:
+    skip || (!hasPython && "python3 is not installed") || deadlineSkipReason(),
 };
 const vpsDeploymentUuid = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
 const vpsImage = `ghcr.io/delinoio/mono/api@sha256:${"e".repeat(64)}`;
