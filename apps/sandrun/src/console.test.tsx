@@ -8661,6 +8661,22 @@ describe("work", () => {
       transport,
       cardinality: "infinite",
     });
+    // Removing a member ends that member's requests and runners too, so the
+    // other work lists of the organization are reset with the Dev Sessions list.
+    const alsoAffected: (readonly unknown[])[] = [
+      createConnectQueryKey({
+        schema: WorkService.method.listRequests,
+        input: { organizationId },
+        transport,
+        cardinality: "infinite",
+      }),
+      createConnectQueryKey({
+        schema: WorkService.method.listRunners,
+        input: { organizationId },
+        transport,
+        cardinality: "infinite",
+      }),
+    ];
     const preserved = [
       createConnectQueryKey({
         schema,
@@ -8682,8 +8698,14 @@ describe("work", () => {
       }),
       createConnectQueryKey({
         schema: WorkService.method.listRequests,
-        input: { organizationId },
+        input: { organizationId: MOCK_IDS.northwind },
         transport,
+        cardinality: "infinite",
+      }),
+      createConnectQueryKey({
+        schema: WorkService.method.listRequests,
+        input: { organizationId },
+        transport: createRouterTransport(() => {}),
         cardinality: "infinite",
       }),
     ];
@@ -8692,6 +8714,7 @@ describe("work", () => {
       pageParams: ["", "next"],
     };
     client.setQueryData(affected, data);
+    for (const key of alsoAffected) client.setQueryData(key, data);
     for (const key of preserved) client.setQueryData(key, data);
 
     await click(screen.getByRole("link", { name: "Members" }));
@@ -8710,6 +8733,9 @@ describe("work", () => {
     );
 
     expect(client.getQueryData(affected)).toBeUndefined();
+    for (const key of alsoAffected) {
+      expect(client.getQueryData(key)).toBeUndefined();
+    }
     for (const key of preserved) expect(client.getQueryData(key)).toBe(data);
     await click(screen.getByRole("link", { name: "Dev sessions" }));
     expect(reads).toEqual([
@@ -8732,6 +8758,62 @@ describe("work", () => {
     expect(ended.getByRole("cell", { name: "Canceled" })).toBeTruthy();
     expect(ended.getByRole("cell", { name: "Member removed" })).toBeTruthy();
     expect(ended.queryByRole("button", { name: "Delete" })).toBeNull();
+  });
+
+  test("omits the request of a removed member from Requests and shows it in the history after returning within the stale time", async () => {
+    const { transport, finishRemoval, finishRead } = memberRemovalFixture(
+      createMockTransport,
+      false,
+    );
+    // The removal itself is not under test here, so release the held read.
+    finishRead(false);
+    const organizationId = MOCK_IDS.acme;
+    const client = renderConsole(`/orgs/${organizationId}/requests`, {
+      transport,
+      staleTime: 10_000,
+    });
+    const rowName = /0193b000…00a3/;
+    const initial = await screen.findByRole("row", { name: rowName });
+    expect(
+      within(initial).getByRole("button", { name: "Cancel" }),
+    ).toBeTruthy();
+    // Another organization's cached Requests list must survive the removal.
+    const otherOrganization = createConnectQueryKey({
+      schema: WorkService.method.listRequests,
+      input: { organizationId: MOCK_IDS.northwind },
+      transport,
+      cardinality: "infinite",
+    });
+    const otherData = {
+      pages: [create(WorkService.method.listRequests.output)],
+      pageParams: [""],
+    };
+    client.setQueryData(otherOrganization, otherData);
+
+    await click(screen.getByRole("link", { name: "Members" }));
+    const member = await screen.findByText(REMOVED_MEMBER_ID);
+    await click(
+      within(member.closest("li")!).getByRole("button", { name: "Remove" }),
+    );
+    const dialog = within(
+      screen.getByRole("alertdialog", { name: `Remove ${REMOVED_MEMBER_ID}?` }),
+    );
+    await click(dialog.getByRole("button", { name: "Remove member" }));
+    await act(async () => finishRemoval());
+    await waitFor(() =>
+      expect(screen.queryByText(REMOVED_MEMBER_ID)).toBeNull(),
+    );
+
+    await click(screen.getByRole("link", { name: "Requests" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("row", { name: rowName })).toBeNull(),
+    );
+    await click(screen.getByRole("checkbox", { name: "Show ended requests" }));
+    const ended = within(await screen.findByRole("row", { name: rowName }));
+    expect(ended.getByRole("cell", { name: "Canceled" })).toBeTruthy();
+    expect(ended.getByRole("cell", { name: "Member removed" })).toBeTruthy();
+    expect(ended.queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(client.getQueryData(otherOrganization)).toBe(otherData);
   });
 
   describe("dev session refresh from work", () => {
