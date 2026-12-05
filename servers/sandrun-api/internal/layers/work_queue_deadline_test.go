@@ -136,9 +136,9 @@ func TestWarmBindingSamePass(t *testing.T) {
 		{name: "stale_runner_with_alternate", first: starting, second: queued, staleRunner: true, alternateWarm: true, createCalls: 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			w := newWorkWorld(t, devsession.Timing{})
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 			defer cancel()
-			w := newWorkWorld(t, devsession.Timing{})
 			warmCount := int32(1)
 			if tc.alternateWarm {
 				warmCount = 2
@@ -298,9 +298,9 @@ func TestWarmAssignmentRollback(t *testing.T) {
 		{name: "commit_ack_lost", dropCommitAck: true, first: starting, second: queued, runnerLocks: 1, createCalls: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			w := newWorkWorld(t, devsession.Timing{})
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 			defer cancel()
-			w := newWorkWorld(t, devsession.Timing{})
 			w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.MaxSandboxes = 1 })
 			profileID := w.createProfile(t, devProfileProto("warm", 1, 0))
 			var runnerID string
