@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
+	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
@@ -138,7 +139,11 @@ func TestStartupContinuesWhenTransferArchiveCleanupFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const readyID = "ready"
+	// The startup cleanup removes only archives whose ID is a UUID v7.
+	readyID, err := uuidv7.NewString()
+	if err != nil {
+		t.Fatal(err)
+	}
 	ready := SnapshotRecord{SnapshotID: readyID, State: ownsandv1.SnapshotState_SNAPSHOT_STATE_READY}
 	if err := st.SaveSnapshot(readyID, ready); err != nil {
 		t.Fatal(err)
