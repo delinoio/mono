@@ -210,7 +210,7 @@ func TestSendAdmissionAfterFullQueue(t *testing.T) {
 		name string
 		want error
 	}{
-		{"cancel before admission", context.Canceled},
+		{"cancel while the full-queue wait is pending", context.Canceled},
 		{"close before admission", ErrChannelClosed},
 		{"cancel after admission", nil},
 	} {
@@ -272,6 +272,59 @@ func TestSendAdmissionAfterFullQueue(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// cancelAfterFirstErrContext reports no error on its first Err call and
+// context.Canceled on every later call. Send checks the context once before
+// it reserves a queue slot and once more inside publish, so this context ends
+// exactly between the reservation and the publish.
+type cancelAfterFirstErrContext struct {
+	context.Context
+	errCalls atomic.Int32
+}
+
+func (c *cancelAfterFirstErrContext) Err() error {
+	if c.errCalls.Add(1) == 1 {
+		return nil
+	}
+	return context.Canceled
+}
+
+// TestSendChecksContextAfterReservation checks that a Send whose context ends
+// after it reserved a queue slot returns the context error, queues nothing
+// and gives the slot back to the next producer.
+func TestSendChecksContextAfterReservation(t *testing.T) {
+	t.Parallel()
+	h := New()
+	conn := h.Register(t.Context(), "device", "org")
+	// Fill all slots except one, so the fast path reserves the last slot.
+	for i := range outboundQueue - 1 {
+		if err := conn.Send(t.Context(), ack(uint64(i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := &cancelAfterFirstErrContext{Context: t.Context()}
+	if err := conn.Send(ctx, ack(outboundQueue)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("send = %v, want context.Canceled", err)
+	}
+	if got := ctx.errCalls.Load(); got != 2 {
+		t.Fatalf("context Err calls = %d, want 2 (before and after the reservation)", got)
+	}
+	if got := conn.PendingOutbound(); got != outboundQueue-1 {
+		t.Fatalf("pending envelopes = %d, want %d", got, outboundQueue-1)
+	}
+	select {
+	case <-conn.Done():
+		t.Fatal("a caller context error closed the channel")
+	default:
+	}
+	// The rejected send released its slot, so the next producer gets it.
+	if ok, err := h.TrySend(conn.DeviceID, conn.Generation, ack(outboundQueue+1)); err != nil || !ok {
+		t.Fatalf("TrySend after the rejected send = %v, %v", ok, err)
+	}
+	if got := conn.PendingOutbound(); got != outboundQueue {
+		t.Fatalf("pending envelopes = %d, want %d", got, outboundQueue)
 	}
 }
 

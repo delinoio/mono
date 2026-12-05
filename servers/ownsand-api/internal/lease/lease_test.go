@@ -16,6 +16,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db/dbtest"
 )
@@ -1080,6 +1082,57 @@ func TestLeaseReleaseAfterUncertainAcquisition(t *testing.T) {
 	}
 }
 
+// leaseLockWaitObservation bounds how long TestLeaseReleaseWaitsForInFlightAcquisition
+// polls for the release to queue behind the held advisory lock. It stays
+// below releaseTimeout so that a release that gave up cannot pass for one
+// that is still waiting.
+const leaseLockWaitObservation = 3 * time.Second
+
+// waitForReleaseLockWait polls from inside the holding transaction until a
+// backend waits for the advisory lock that the transaction holds: an
+// advisory lock in pg_locks that is not granted, on the same lock key as the
+// granted advisory lock of the holder, whose blocking backends include the
+// holder. pg_locks and pg_blocking_pids read the live lock table, so the
+// holding transaction sees a waiter that starts after it. The wait ends the
+// test when released closes first (the release did not wait for the lock) or
+// when the observation deadline passes.
+func waitForReleaseLockWait(ctx context.Context, t *testing.T, tx pgx.Tx, released <-chan struct{}) {
+	t.Helper()
+	var holderPID int32
+	if err := tx.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&holderPID); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.NewTimer(leaseLockWaitObservation)
+	defer deadline.Stop()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		var waiting bool
+		err := tx.QueryRow(ctx, `SELECT EXISTS (
+	SELECT 1 FROM pg_locks AS waiter
+	JOIN pg_locks AS held
+	  ON held.locktype = 'advisory' AND held.granted AND held.pid = $1
+	  AND held.database = waiter.database
+	  AND held.classid = waiter.classid AND held.objid = waiter.objid AND held.objsubid = waiter.objsubid
+	WHERE waiter.locktype = 'advisory' AND NOT waiter.granted
+	AND waiter.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+	AND $1 = ANY(pg_blocking_pids(waiter.pid)))`, holderPID).Scan(&waiting)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			return
+		}
+		select {
+		case <-released:
+			t.Fatal("the release finished before the in-flight acquisition settled")
+		case <-deadline.C:
+			t.Fatalf("the release did not wait for the advisory lock of the in-flight acquisition within %v", leaseLockWaitObservation)
+		case <-ticker.C:
+		}
+	}
+}
+
 // TestLeaseReleaseWaitsForInFlightAcquisition checks that a drain that races
 // an acquisition still settling in the database (the client returned an
 // ambiguous result, the transaction is uncommitted) waits for it and deletes
@@ -1114,11 +1167,11 @@ func TestLeaseReleaseWaitsForInFlightAcquisition(t *testing.T) {
 
 	released := make(chan struct{})
 	go func() { defer close(released); a.Release() }()
-	select {
-	case <-released:
-		t.Fatal("the release finished before the in-flight acquisition settled")
-	case <-time.After(300 * time.Millisecond):
-	}
+	// Observe, before the commit, that the release is queued behind the
+	// advisory lock of the acquisition. A fixed sleep could not tell a
+	// release that waits from one that has not started yet, and a release
+	// that ignored the lock would still delete the row after the commit.
+	waitForReleaseLockWait(ctx, t, tx, released)
 
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)

@@ -1356,12 +1356,11 @@ func TestSampleStorageSkipsWindowSealedBeforeSeal(t *testing.T) {
 
 	// Hold the seal state so the delayed sampler has computed its window
 	// (t0) but waits for the seal lock, as a sampler delayed before its
-	// transaction does.
-	holder, err := f.db.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = holder.Rollback(t.Context()) }()
+	// transaction does. The holder and the observer below use dedicated
+	// connections, so the sampler's own pooled connection is the only one
+	// that the test takes from the pool even when pool_max_conns is 2. The
+	// cleanup of the holder rolls back a transaction that the test left open.
+	holder := beginFixtureLock(t, f.db.Pool)
 	if _, err := holder.Exec(ctx, "SELECT sealed_before FROM usage_seal_state WHERE singleton FOR UPDATE"); err != nil {
 		t.Fatal(err)
 	}
@@ -1375,19 +1374,25 @@ func TestSampleStorageSkipsWindowSealedBeforeSeal(t *testing.T) {
 		applied, err := delayed.SampleStorage(ctx)
 		result <- sampleResult{applied, err}
 	}()
-	holderPID := holder.Conn().PgConn().PID()
-	eventually(t, "the delayed sampler waits for the seal lock", func() bool {
+	holderPID := int32(holder.Conn().PgConn().PID())
+	// Observe the wait on a dedicated connection within one bounded deadline,
+	// and require exactly one sampler blocked by the holder in this database.
+	observeCtx, observeCancel := context.WithTimeout(context.Background(), fixtureLockTimeout)
+	defer observeCancel()
+	if err := pollFixtureLockWait(observeCtx, t, f.db.Pool, "the delayed sampler to wait for the seal lock", func(ctx context.Context, conn *pgx.Conn) (bool, error) {
 		var waiting int
-		if err := f.db.Pool.QueryRow(ctx, `
+		if err := conn.QueryRow(ctx, `
 			SELECT count(*) FROM pg_stat_activity
 			WHERE datname = current_database()
 				AND query LIKE '%FROM usage_seal_state%FOR SHARE%'
 				AND $1 = ANY(pg_blocking_pids(pid))
 		`, holderPID).Scan(&waiting); err != nil {
-			t.Fatal(err)
+			return false, err
 		}
-		return waiting == 1
-	})
+		return waiting == 1, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	// Another instance seals window t0 while the sample waits.
 	if _, err := holder.Exec(ctx, "UPDATE usage_seal_state SET sealed_before = $1 WHERE singleton", t0.Add(5*time.Minute)); err != nil {
 		t.Fatal(err)

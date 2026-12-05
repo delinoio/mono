@@ -124,13 +124,18 @@ function frontmatter(text) {
   };
 }
 
-// Reads the destination of a link reference definition. The label starts at
-// column 0 to 3, optionally after block quote and list item markers. An
-// angle-enclosed destination ends at its closing `>` and may contain spaces; an
-// unterminated one falls back to the first word. The optional title stays
-// outside the destination span.
+// Normalizes a reference label the way the CommonMark renderer matches a use
+// to a definition: runs of spaces, tabs and line endings collapse to one
+// space, the ends are trimmed and the label is case-folded. Lowercasing and
+// then uppercasing approximates Unicode case folding (`ß`, `ẞ` and `SS` match
+// each other), as micromark and commonmark.js do. Other Unicode whitespace
+// stays part of the label.
 function referenceLabel(label) {
-  return label.trim().replace(/\s+/gu, " ").toLowerCase();
+  return label
+    .replace(/[\t\n\r ]+/gu, " ")
+    .replace(/^ | $/gu, "")
+    .toLowerCase()
+    .toUpperCase();
 }
 
 // A definition cannot interrupt a paragraph: a reference-like line in
@@ -449,10 +454,16 @@ function* frontmatterLinkValues(yamlText) {
 // Every absolute route that the localizer rewrites and the route check
 // validates, in document order. Frontmatter fields apply to the frontmatter
 // slice only, so a body line that starts with `link:` is prose. Inline links
-// and definitions apply to the whole document.
+// and definitions apply to the body only: YAML strings are not Markdown, so a
+// link-shaped description stays text.
 function documentRoutes(text, scan) {
-  const routes = [...inlineDocumentLinks(text, scan)];
   const match = text.match(FRONTMATTER);
+  // Blank the frontmatter instead of slicing it off, so that the scanner
+  // ignores it while every offset stays valid for the full document.
+  const body = match
+    ? "\u0000".repeat(match[0].length) + text.slice(match[0].length)
+    : text;
+  const routes = [...inlineDocumentLinks(body, scan)];
   if (match) {
     const offset = text.match(/^---\r?\n/u)[0].length;
     for (const { start, end, destination } of frontmatterLinkValues(

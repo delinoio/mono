@@ -2222,6 +2222,21 @@ test("changes no mobile project for commands other than init", (t) => {
   assert.equal(existsSync(res), false);
 });
 
+for (const platform of ["android", "ios"]) {
+  for (const flag of ["--help", "-h", "-vh", "--version", "-V", "-dV"]) {
+    test(`leaves no mobile state for ${flag} before ${platform} init`, (t) => {
+      const { invoke, root } = mobileIconFixture(t);
+      const args = [flag, platform, "init"];
+      const result = invoke(args);
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(JSON.parse(result.stdout), { cli: "stock", args });
+      // No pending marker, host project or post-init icon work.
+      assert.equal(existsSync(join(root, "src-tauri", "gen")), false);
+      assert.doesNotMatch(result.stderr, /Applied|Kept the icons/);
+    });
+  }
+}
+
 test("fails mobile init when the tracked icons are missing", (t) => {
   const { invoke, icons } = mobileIconFixture(t);
   rmSync(join(icons, "android"), { recursive: true });
@@ -2332,7 +2347,8 @@ test("makes the iOS marketing icon opaque after tauri icon", (t) => {
   assert.equal(result.status, 0, result.stderr);
   assert.equal(hasAlphaChannel(readFileSync(tracked)), false);
 
-  // Once the iOS project exists, `tauri icon` writes there instead.
+  // Once the iOS project exists, `tauri icon` writes only there. The tracked
+  // icon is not a destination of that run, so it stays untouched.
   mkdirSync(appiconset, { recursive: true });
   writeFileSync(join(appiconset, "AppIcon-512@2x.png"), marketing);
   writeFileSync(tracked, marketing);
@@ -2342,6 +2358,32 @@ test("makes the iOS marketing icon opaque after tauri icon", (t) => {
     hasAlphaChannel(readFileSync(join(appiconset, "AppIcon-512@2x.png"))),
     false,
   );
+  assert.deepEqual(readFileSync(tracked), marketing);
+
+  // A malformed file at the unused location cannot fail the run.
+  writeFileSync(join(appiconset, "AppIcon-512@2x.png"), marketing);
+  writeFileSync(tracked, "not a png");
+  result = invoke(["icon", "--output=src-tauri/icons"]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    hasAlphaChannel(readFileSync(join(appiconset, "AppIcon-512@2x.png"))),
+    false,
+  );
+  assert.equal(readFileSync(tracked, "utf8"), "not a png");
+
+  // A generated project without the marketing icon is still the only
+  // destination: the tracked icon is not flattened in its place.
+  rmSync(join(appiconset, "AppIcon-512@2x.png"));
+  writeFileSync(tracked, marketing);
+  result = invoke(["icon", "--output=src-tauri/icons"]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(existsSync(join(appiconset, "AppIcon-512@2x.png")), false);
+  assert.deepEqual(readFileSync(tracked), marketing);
+
+  // Without the generated project, the output directory's `ios` is flattened.
+  rmSync(join(root, "src-tauri", "gen"), { recursive: true });
+  result = invoke(["icon", "--output=src-tauri/icons"]);
+  assert.equal(result.status, 0, result.stderr);
   assert.equal(hasAlphaChannel(readFileSync(tracked)), false);
 
   // Another output directory is flattened without touching the project.

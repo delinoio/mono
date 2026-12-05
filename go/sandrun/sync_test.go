@@ -87,7 +87,15 @@ func isolateGitEnvironment(t *testing.T, dir string) {
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	// Skip the system attributes file, which GIT_CONFIG_NOSYSTEM does not cover.
 	t.Setenv("GIT_ATTR_NOSYSTEM", "1")
-	for _, name := range strings.Fields(git(t, dir, "rev-parse", "--local-env-vars")) {
+	names := strings.Fields(git(t, dir, "rev-parse", "--local-env-vars"))
+	// "git rev-parse --local-env-vars" omits the commit identity variables, which
+	// override the -c user.name and -c user.email of the fixture commit (or fail
+	// it, as with an invalid date).
+	names = append(names,
+		"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_DATE",
+		"GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "GIT_COMMITTER_DATE",
+	)
+	for _, name := range names {
 		if _, set := os.LookupEnv(name); set {
 			// Register restoration with testing.T before unsetting the variable.
 			t.Setenv(name, "")
@@ -138,6 +146,43 @@ func TestNewRepoIgnoresHostGitAttributes(t *testing.T) {
 	}
 	if got := strings.TrimSpace(git(t, dir, "check-attr", "working-tree-encoding", "local")); !strings.HasSuffix(got, "US-ASCII") {
 		t.Fatalf("repository .gitattributes rule was ignored: %q", got)
+	}
+}
+
+// TestNewRepoIgnoresInheritedGitIdentity keeps the author and committer
+// variables of the host out of the fixture commit and restores them afterwards.
+//
+// Not parallel: the test changes process environment variables through
+// t.Setenv, which testing forbids in a parallel test.
+func TestNewRepoIgnoresInheritedGitIdentity(t *testing.T) {
+	seeded := map[string]string{
+		"GIT_AUTHOR_NAME":     "host author",
+		"GIT_AUTHOR_EMAIL":    "host-author@example.invalid",
+		"GIT_AUTHOR_DATE":     "invalid author date",
+		"GIT_COMMITTER_NAME":  "host committer",
+		"GIT_COMMITTER_EMAIL": "host-committer@example.invalid",
+		"GIT_COMMITTER_DATE":  "invalid committer date",
+	}
+	for name, value := range seeded {
+		t.Setenv(name, value)
+	}
+	t.Run("fixture", func(t *testing.T) {
+		dir := newRepo(t, map[string]string{"a.txt": "a"}, nil, "")
+		got := strings.TrimSpace(git(t, dir, "log", "-1", "--format=%an <%ae>|%cn <%ce>"))
+		if want := "t <t@example.com>|t <t@example.com>"; got != want {
+			t.Fatalf("fixture commit identity = %q, want %q", got, want)
+		}
+		for name := range seeded {
+			if value, set := os.LookupEnv(name); set {
+				t.Fatalf("%s is still set to %q in the fixture environment", name, value)
+			}
+		}
+	})
+	// The subtest cleanup must restore the values of the enclosing test.
+	for name, want := range seeded {
+		if got, set := os.LookupEnv(name); !set || got != want {
+			t.Fatalf("%s = %q (set=%v) after the subtest, want %q", name, got, set, want)
+		}
 	}
 }
 
@@ -4977,21 +5022,6 @@ func TestExtractRejectsPathTraversal(t *testing.T) {
 		t.Fatalf("links inside: %v", err)
 	}
 
-	dir := t.TempDir()
-	st, err := extractor.extractArchive(ctx, tarOf(t,
-		&tar.Header{Typeflag: tar.TypeDir, Name: "./", Mode: 0o755},
-		&tar.Header{Typeflag: tar.TypeReg, Name: "./a/f", Size: 3, Mode: 0o644},
-		&tar.Header{Typeflag: tar.TypeLink, Name: "./a/g", Linkname: "./a/f"},
-		&tar.Header{Typeflag: tar.TypeSymlink, Name: "./a/l", Linkname: "f"},
-		&tar.Header{Typeflag: tar.TypeFifo, Name: "./fifo"},
-	), dir)
-	if err != nil || st.files != 3 || len(st.warnings) != 1 {
-		t.Fatalf("valid archive: %+v %v", st, err)
-	}
-	if b, _ := os.ReadFile(filepath.Join(dir, "a/g")); string(b) != "xxx" {
-		t.Fatal("hard link content")
-	}
-
 	// Entry limits are checked during extraction.
 	extractor.fileLimit, extractor.totalLimit = 10, 15
 	var le *LimitError
@@ -5004,6 +5034,70 @@ func TestExtractRejectsPathTraversal(t *testing.T) {
 	), t.TempDir()); !errors.As(err, &le) || le.Total != 16 {
 		t.Fatalf("total limit: %v", err)
 	}
+}
+
+// TestExtractValidArchive extracts an archive of a directory, a regular file,
+// a hard link, a symbolic link and a FIFO. The symbolic link is created only
+// when the destination supports it; a host that denies symbolic links must
+// keep the other entries and report one warning for the link.
+func TestExtractValidArchive(t *testing.T) {
+	t.Parallel()
+
+	entries := func() io.Reader {
+		return tarOf(t,
+			&tar.Header{Typeflag: tar.TypeDir, Name: "./", Mode: 0o755},
+			&tar.Header{Typeflag: tar.TypeReg, Name: "./a/f", Size: 3, Mode: 0o644},
+			&tar.Header{Typeflag: tar.TypeLink, Name: "./a/g", Linkname: "./a/f"},
+			&tar.Header{Typeflag: tar.TypeSymlink, Name: "./a/l", Linkname: "f"},
+			&tar.Header{Typeflag: tar.TypeFifo, Name: "./fifo"},
+		)
+	}
+	const fifoWarning = "fifo: skipped an archive entry of an unsupported type"
+
+	t.Run("symlinks available", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		if err := os.Symlink("probe-target", filepath.Join(dir, "probe")); err != nil {
+			t.Skipf("this destination does not support symbolic links: %v", err)
+		}
+		if err := os.Remove(filepath.Join(dir, "probe")); err != nil {
+			t.Fatal(err)
+		}
+		extractor := archiveExtractor{fileLimit: 100, totalLimit: 1000, link: (*os.Root).Link}
+		st, err := extractor.extractArchive(t.Context(), entries(), dir)
+		if err != nil || st.files != 3 || !slices.Equal(st.warnings, []string{fifoWarning}) {
+			t.Fatalf("valid archive: %+v %v", st, err)
+		}
+		if b, _ := os.ReadFile(filepath.Join(dir, "a/g")); string(b) != "xxx" {
+			t.Fatal("hard link content")
+		}
+		if target, err := os.Readlink(filepath.Join(dir, "a/l")); err != nil || target != "f" {
+			t.Fatalf("symbolic link = %q, %v", target, err)
+		}
+	})
+
+	t.Run("symlinks unavailable", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		extractor := archiveExtractor{
+			fileLimit: 100, totalLimit: 1000, link: (*os.Root).Link,
+			symlink: func(*os.Root, string, string) error { return os.ErrPermission },
+		}
+		st, err := extractor.extractArchive(t.Context(), entries(), dir)
+		// The denied symbolic link is the only entry that is not counted.
+		if err != nil || st.files != 2 ||
+			!slices.Equal(st.warnings, []string{"a/l: the symbolic link could not be created", fifoWarning}) {
+			t.Fatalf("valid archive without symbolic links: %+v %v", st, err)
+		}
+		if b, _ := os.ReadFile(filepath.Join(dir, "a/g")); string(b) != "xxx" {
+			t.Fatal("hard link content")
+		}
+		if _, err := os.Lstat(filepath.Join(dir, "a/l")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("failed symbolic link creation left an entry: %v", err)
+		}
+	})
 }
 
 func TestExtractHardLinkLimits(t *testing.T) {

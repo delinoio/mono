@@ -632,7 +632,7 @@ func (a *app) githubUnlink(ctx context.Context, name string, args []string) erro
 
 type integrationFlags struct {
 	vendor, name, poolName, outpostName stringFlag
-	credentialsFile                     string
+	credentialsFile                     stringFlag
 	credentialsStdin                    bool
 }
 
@@ -644,7 +644,7 @@ func addIntegrationFlags(fs *flag.FlagSet, create bool) *integrationFlags {
 	fs.Var(&f.name, "name", "integration name")
 	fs.Var(&f.poolName, "pool-name", "Cursor self-hosted pool name")
 	fs.Var(&f.outpostName, "outpost-name", "Devin outpost name")
-	fs.StringVar(&f.credentialsFile, "credentials-file", "", "file with the vendor credentials as a JSON object (create: default standard input)")
+	fs.Var(&f.credentialsFile, "credentials-file", "file with the vendor credentials as a JSON object (create: default standard input)")
 	if !create {
 		fs.BoolVar(&f.credentialsStdin, "credentials-stdin", false, "read new credentials as a JSON object from standard input")
 	}
@@ -737,7 +737,7 @@ func (a *app) integrationCreate(ctx context.Context, name string, args []string)
 	if err != nil {
 		return err
 	}
-	creds, err := a.readIntegrationCredentials(vendor, f.credentialsFile)
+	creds, err := a.readIntegrationCredentials(vendor, f.credentialsFile.v)
 	if err != nil {
 		return err
 	}
@@ -819,7 +819,12 @@ func (a *app) integrationUpdate(ctx context.Context, name string, args []string)
 	if err != nil {
 		return err
 	}
-	if f.credentialsFile != "" && f.credentialsStdin {
+	// An explicitly empty --credentials-file would otherwise look omitted, so a
+	// name-only update succeeds and the empty value bypasses the exclusion below.
+	if f.credentialsFile.set && f.credentialsFile.v == "" {
+		return usageErr("--credentials-file requires a nonempty path")
+	}
+	if f.credentialsFile.set && f.credentialsStdin {
 		return usageErr("pass only one of --credentials-file and --credentials-stdin")
 	}
 	org, c, err := a.orgSetup()
@@ -850,8 +855,8 @@ func (a *app) integrationUpdate(ctx context.Context, name string, args []string)
 		}
 		req.UpdateMask.Paths = append(req.UpdateMask.Paths, "settings")
 	}
-	if f.credentialsFile != "" || f.credentialsStdin {
-		creds, err := a.readIntegrationCredentials(vendor, f.credentialsFile)
+	if f.credentialsFile.set || f.credentialsStdin {
+		creds, err := a.readIntegrationCredentials(vendor, f.credentialsFile.v)
 		if err != nil {
 			return err
 		}
@@ -905,8 +910,13 @@ type profileFlags struct {
 }
 
 // errWindowsBaseImage is returned when a profile would use a Windows base
-// image, which OwnSand does not provide. Windows profiles use a template.
-var errWindowsBaseImage = usageErr("no Windows base image is available; pass --template with an OwnSand template ID for a Windows profile")
+// image, which OwnSand does not provide. A template does not help: the API
+// rejects every Windows guest profile for now, so the diagnostic says so.
+//
+// Workaround: OwnSand creates Windows guests only with NONE networking, but
+// SandRun requires OUTBOUND for every runner. Remove the wording about the
+// limitation when the API accepts Windows runner profiles.
+var errWindowsBaseImage = usageErr("no Windows base image is available, and Windows guest profiles cannot currently be saved, with a base image or with --template: OwnSand Windows guests require NONE networking but SandRun requires OUTBOUND; use --os linux or --os macos")
 
 func addProfileFlags(fs *flag.FlagSet, create bool) *profileFlags {
 	f := &profileFlags{}
@@ -914,12 +924,12 @@ func addProfileFlags(fs *flag.FlagSet, create bool) *profileFlags {
 	if create {
 		fs.Var(&f.kind, "kind", "workload kind: github-job, agent-session or dev-session")
 		fs.Var(&f.integration, "integration", "agent integration ID (agent-session)")
-		fs.Var(&f.os, "os", "guest OS: linux, macos or windows")
+		fs.Var(&f.os, "os", "guest OS: linux or macos (windows profiles cannot currently be saved, with or without --template)")
 	}
 	fs.Var(&f.workspace, "workspace-path", "absolute guest workspace path (dev-session)")
 	if create {
-		fs.Var(&f.image, "image", "OwnSand base image: linux or macos (default: the guest OS for linux and macos; a windows guest requires --template)")
-		fs.Var(&f.template, "template", "OwnSand template ID instead of a base image (required for --os windows)")
+		fs.Var(&f.image, "image", "OwnSand base image: linux or macos (default: the guest OS; there is no windows base image)")
+		fs.Var(&f.template, "template", "OwnSand template ID instead of a base image (a windows guest profile cannot currently be saved, even with a template)")
 	} else {
 		fs.Var(&f.image, "image", "OwnSand base image: linux or macos (omit --image and --template to keep the current source)")
 		fs.Var(&f.template, "template", "OwnSand template ID instead of a base image (omit --image and --template to keep the current source)")

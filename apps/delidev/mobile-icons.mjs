@@ -277,16 +277,24 @@ export function flattenIosMarketingIcon(directory) {
 
 /**
  * Makes the iOS marketing icon opaque where `tauri icon --output <outputDir>`
- * wrote it: in the generated iOS project next to `outputDir`'s parent when that
- * project exists, otherwise in `<outputDir>/ios`. Checks both and returns
- * whether either held the icon.
+ * wrote it. The CLI selects exactly one destination: the generated iOS asset
+ * catalog next to `outputDir`'s parent when that directory exists, otherwise
+ * `<outputDir>/ios`. Only that destination is rewritten; the other location
+ * holds a file the run did not produce, so it stays untouched and cannot fail
+ * the run. Returns whether the selected destination held the icon.
  */
 export function flattenGeneratedIosIcons(outputDir) {
-  const generated = flattenIosMarketingIcon(
-    join(outputDir, "..", IOS_ICON_TARGET),
-  );
-  const tracked = flattenIosMarketingIcon(join(outputDir, "ios"));
-  return generated || tracked;
+  const catalog = join(outputDir, "..", IOS_ICON_TARGET);
+  const destination = isDirectory(catalog) ? catalog : join(outputDir, "ios");
+  return flattenIosMarketingIcon(destination);
+}
+
+function isDirectory(path) {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 function listFiles(directory, prefix = "") {

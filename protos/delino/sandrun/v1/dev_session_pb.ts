@@ -976,8 +976,10 @@ export type WriteDevSessionFileRequest = Message<"delino.sandrun.v1.WriteDevSess
   data: Uint8Array;
 
   /**
-   * Unix permission bits of the file, read with the final chunk; 0 means
-   * 0644. Windows guests ignore it.
+   * Unix permission bits of the file, applied with the final chunk; 0 means
+   * 0644. Windows guests ignore it. The server validates mode on every
+   * chunk and returns invalid_argument if it is above 07777, even for a
+   * non-final chunk.
    *
    * @generated from field: uint32 mode = 7;
    */

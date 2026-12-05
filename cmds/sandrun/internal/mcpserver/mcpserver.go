@@ -519,6 +519,13 @@ func (s *Server) waitSession(ctx context.Context, _ *mcp.CallToolRequest, in wai
 		if ctxErr := wctx.Err(); ctxErr != nil {
 			return nil, sessionResult{}, toolError(ctxErr)
 		}
+		// The context timer can run after the effective deadline (the tool wait or
+		// an earlier caller deadline) has passed, so wctx.Err() can still be nil
+		// for a lookup that was handled at or after that deadline. Compare the
+		// clock with the deadline, as the SDK wait loop does.
+		if effective, ok := wctx.Deadline(); ok && !time.Now().Before(effective) {
+			return nil, sessionResult{}, toolError(context.DeadlineExceeded)
+		}
 		if err != nil {
 			return nil, sessionResult{}, toolError(err)
 		}

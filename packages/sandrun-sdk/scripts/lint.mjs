@@ -20,10 +20,11 @@ const serversRoot = fileURLToPath(
 );
 const spdxHeader = /^\/\/ SPDX-License-Identifier: Apache-2\.0\r?\n/;
 const failures = [];
-// NodeNext compiles .ts, .mts and .cts sources (a .d.ts, .d.mts or .d.cts
-// declaration file matches too), so the same rules cover every extension.
-const sourceFile = /\.[mc]?ts$/;
-const testFile = /\.test\.[mc]?ts$/;
+// NodeNext compiles .ts, .mts, .cts and .tsx sources (a .d.ts, .d.mts or
+// .d.cts declaration file matches too), so the same rules cover every
+// extension.
+const sourceFile = /\.(?:[mc]?ts|tsx)$/;
+const testFile = /\.test\.(?:[mc]?ts|tsx)$/;
 
 function walk(dir) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -100,6 +101,12 @@ function moduleSpecifiers(file) {
     let specifier;
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
       specifier = node.moduleSpecifier;
+    } else if (
+      ts.isImportEqualsDeclaration(node) &&
+      ts.isExternalModuleReference(node.moduleReference)
+    ) {
+      // `import x = require("...")` declarations.
+      specifier = node.moduleReference.expression;
     } else if (
       ts.isImportTypeNode(node) &&
       ts.isLiteralTypeNode(node.argument)

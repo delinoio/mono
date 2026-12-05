@@ -91,9 +91,16 @@ function requestsCustomPngSizes(options) {
 // DELIDEV_REFRESH_LAUNCHER_ICONS=1, and make the marketing icon opaque after
 // `icon` that writes it (not `icon --png`, which only writes custom sizes).
 // Remove this when the pinned CLI does both itself.
+// Whether the stock CLI only prints help or the version: a help flag after the
+// subcommand, or a root help or version flag before the command word (for
+// example `--help android init`), which the stock CLI handles before it
+// dispatches the subcommand.
 function isHelpRequest() {
-  return tauriOptions.some(
-    (option) => option === "--help" || /^-[dv]*h$/.test(option),
+  return (
+    leadingOptions.some(isHelpOrVersionOption) ||
+    tauriOptions.some(
+      (option) => option === "--help" || /^-[dv]*h$/.test(option),
+    )
   );
 }
 
