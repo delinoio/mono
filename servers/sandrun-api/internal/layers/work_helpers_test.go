@@ -332,6 +332,12 @@ func (h *runnerStallWork) answer(ctx context.Context) error {
 	}
 	select {
 	case <-ctx.Done():
+		// Connect propagates the client deadline to the handler, so the request
+		// context can end a moment before the client's own context does. Report
+		// that end the way a real server reports it, as a deadline error, so the
+		// reply that can reach the client first is still classified as a timeout
+		// and not as an unrelated observation failure.
+		return connect.NewError(connect.CodeDeadlineExceeded, ctx.Err())
 	case <-h.release:
 	}
 	return errors.New("stalled call released")
