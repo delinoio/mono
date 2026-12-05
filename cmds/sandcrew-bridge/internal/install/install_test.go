@@ -576,18 +576,43 @@ func TestDownloadRetriesATransientFailure(t *testing.T) {
 }
 
 func TestDownloadBudgetLimitsTheAttempts(t *testing.T) {
+	const (
+		// budget is long enough for the first local request to fail before
+		// the Install deadline fires, even on a slow runner.
+		budget = time.Second
+		// testDeadline is independent of the Install budget. It keeps a
+		// regression that drops the budget from blocking until the package
+		// timeout: the one-hour backoff would end only by this deadline.
+		testDeadline = 10 * time.Second
+		elapsedBound = 5 * time.Second
+	)
 	archive := nodeTarGz(t, "node-linux")
 	srv := newServer(t, archive, 100)
 	installer := newInstaller(t, testPins(t, srv.URL+"/node", digest(archive)), pins.TargetLinuxAMD64, &fakeRunner{})
 	installer.BackoffMin, installer.BackoffMax = time.Hour, time.Hour
-	installer.Budget = 50 * time.Millisecond
+	installer.Budget = budget
+	ctx, cancel := context.WithTimeout(context.Background(), testDeadline)
+	defer cancel()
 	started := time.Now()
-	_, err := installer.Install(context.Background(), claude)
+	_, err := installer.Install(ctx, claude)
+	elapsed := time.Since(started)
+	if ctx.Err() != nil {
+		t.Fatalf("the Install budget did not stop the backoff before the %s test deadline: %v", testDeadline, err)
+	}
 	if kind := installKind(t, err); kind != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_INSTALL_FAILED {
 		t.Fatalf("kind %s", kind)
 	}
-	if time.Since(started) > 5*time.Second {
-		t.Fatal("the budget did not stop the backoff")
+	// The failing server answered the first attempt, and the installer
+	// reached the retry decision: it waited in the one-hour backoff, so the
+	// budget cancelled it before a second request.
+	if got := srv.requests.Load(); got != 1 {
+		t.Fatalf("server requests %d, want 1 attempt before the budget stopped the backoff", got)
+	}
+	if !strings.Contains(err.Error(), "HTTP status 503") {
+		t.Fatalf("error %q does not report the failed first attempt", err)
+	}
+	if elapsed > elapsedBound {
+		t.Fatalf("the budget did not stop the backoff: took %s, bound %s", elapsed, elapsedBound)
 	}
 }
 
