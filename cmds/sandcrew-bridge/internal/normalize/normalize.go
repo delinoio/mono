@@ -163,19 +163,27 @@ func ContentBlock(raw json.RawMessage) (*sandcrewv1.ContentBlock, error) {
 		return &sandcrewv1.ContentBlock{Block: &sandcrewv1.ContentBlock_Text{Text: *block.Text}}, nil
 	case "resource_link":
 		var block struct {
-			URI         string `json:"uri"`
-			Name        string `json:"name"`
-			Title       string `json:"title"`
-			Description string `json:"description"`
-			MimeType    string `json:"mimeType"`
-			Size        *int64 `json:"size"`
+			URI         *string `json:"uri"`
+			Name        *string `json:"name"`
+			Title       string  `json:"title"`
+			Description string  `json:"description"`
+			MimeType    string  `json:"mimeType"`
+			Size        *int64  `json:"size"`
 		}
 		if err := json.Unmarshal(raw, &block); err != nil {
 			return nil, fmt.Errorf("content block: %w", err)
 		}
+		// ACP requires uri and name on a resource link: a missing or null
+		// field is a protocol error, not an empty value.
+		if block.URI == nil {
+			return nil, errors.New("resource_link content block without uri")
+		}
+		if block.Name == nil {
+			return nil, errors.New("resource_link content block without name")
+		}
 		return &sandcrewv1.ContentBlock{Block: &sandcrewv1.ContentBlock_ResourceLink{ResourceLink: &sandcrewv1.ResourceLink{
-			Uri:         block.URI,
-			Name:        block.Name,
+			Uri:         *block.URI,
+			Name:        *block.Name,
 			Title:       block.Title,
 			Description: block.Description,
 			MimeType:    block.MimeType,
