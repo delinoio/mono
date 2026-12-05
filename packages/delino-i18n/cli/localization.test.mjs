@@ -3810,6 +3810,77 @@ test("code and paragraph continuations in containers stay prose", () => {
   );
 });
 
+test("a thematic break after a reference definition is not a Setext underline", () => {
+  const withBreak = "[a]: /x\n---\n\nprose\n";
+  const withBlank = "[a]: /x\n\n---\n\nother prose\n";
+  // Both layouts are a definition, a thematic break and a paragraph.
+  validateTranslation(withBreak, withBlank, true);
+  validateTranslation(withBlank, withBreak, true);
+  validateTranslation(withBreak, "[a]: /x\n---\n\nautre prose\n", true);
+  // Several definitions and a titled definition are consumed the same way.
+  validateTranslation(
+    '[a]: /x\n[b]: /y "Title"\n---\n\nprose\n',
+    '[a]: /x\n[b]: /y "Titre"\n\n---\n\nprose\n',
+    true,
+  );
+  // A definition in a block quote followed by a break is no heading either.
+  validateTranslation("> [a]: /x\n> ---\n", "> [a]: /x\n>\n> ---\n", true);
+  // The definition-only paragraph yields no heading, so a heading that a
+  // translation adds still changes the signature.
+  assert.throws(
+    () =>
+      validateTranslation(
+        withBreak,
+        "[a]: /x\n\n---\n\n# Titre\n\nprose\n",
+        true,
+      ),
+    /Translation changed protected heading structure/u,
+  );
+  // `===` cannot be a break, so a definition plus `===` stays one paragraph.
+  validateTranslation("[a]: /x\n===\n", "[a]: /x\n===\n", true);
+});
+
+test("a real Setext heading keeps its level and ID validation", () => {
+  validateTranslation("Title\n---\n", "Titre\n---\n", true);
+  validateTranslation("Title\n===\n", "Titre\n===\n", true);
+  assert.throws(
+    () => validateTranslation("Title\n---\n", "Titre\n===\n", true),
+    /Translation changed protected heading structure/u,
+  );
+  assert.throws(
+    () => validateTranslation("Title\n---\n", "Titre\n\n---\n", true),
+    /Translation changed protected heading structure/u,
+  );
+  assert.throws(
+    () =>
+      validateTranslation("Title {#id}\n---\n", "Titre {#other}\n---\n", true),
+    /Translation changed protected heading IDs/u,
+  );
+  // A definition before the paragraph does not stop the underline.
+  validateTranslation("[a]: /x\nTitle\n---\n", "[a]: /x\nTitre\n---\n", true);
+  assert.throws(
+    () =>
+      validateTranslation(
+        "[a]: /x\nTitle\n---\n",
+        "[a]: /x\nTitre\n===\n",
+        true,
+      ),
+    /Translation changed protected heading structure/u,
+  );
+});
+
+test("a definition that continues a paragraph stays prose before an underline", () => {
+  // The reference-like line continues the paragraph, so it is the Setext
+  // heading text, not a definition.
+  const source = "Intro text\n[a]: /x\n---\n";
+  assert.equal(localizeLinks(source, "ko", "en"), source);
+  validateTranslation(source, "Intro\n[a]: /y\n---\n", true);
+  assert.throws(
+    () => validateTranslation(source, "Intro text\n[a]: /x\n\n---\n", true),
+    /Translation changed protected heading structure/u,
+  );
+});
+
 async function lockProject(t) {
   const root = await temporary(t);
   await writeJson(join(root, "i18n/locales.json"), {

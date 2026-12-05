@@ -233,7 +233,16 @@ function* markdownBlocks(text, bodyStart) {
 
     // An underline belongs to a paragraph only within the same container.
     // It takes precedence over a list marker or thematic break there.
-    const underline = inParagraph && content.match(setextUnderline);
+    // A paragraph that holds only reference definitions has no text for an
+    // underline to turn into a heading: the definitions are consumed as block
+    // syntax, so `---` after them is a thematic break and `===` is a new
+    // paragraph.
+    let underline = inParagraph && content.match(setextUnderline);
+    if (
+      underline &&
+      skipReferenceDefinitions(text, block.start, block.end) >= block.end
+    )
+      underline = null;
     if (underline) {
       yield { ...block, level: underline[1][0] === "=" ? 1 : 2 };
       block = undefined;
