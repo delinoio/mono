@@ -31,13 +31,25 @@ export class Sleep {
 export class Disconnect {}
 /** Ends the response body cleanly but without the end-of-stream message. */
 export class Eof {}
-/** Sends one message in byte pieces with a delay between pieces. */
+/**
+ * Sends one message in byte pieces with a delay between pieces. The piece
+ * count must be a positive safe integer: a zero, negative, fractional or
+ * non-finite count would make the piece size non-positive or `NaN`, and the
+ * synchronous piece loop would never end. The constructor rejects such a count
+ * with a `RangeError` before the stream starts.
+ */
 export class Trickle {
   constructor(
     readonly message: Message,
     readonly pieces: number,
     readonly gapMs: number,
-  ) {}
+  ) {
+    if (!Number.isSafeInteger(pieces) || pieces < 1) {
+      throw new RangeError(
+        `Trickle pieces must be a positive integer, received ${String(pieces)}`,
+      );
+    }
+  }
 }
 /** Hangs until the request is aborted or the reader cancels. */
 export class Hang {}

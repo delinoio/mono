@@ -701,6 +701,38 @@ describe("FakeApi stream scripts", () => {
     await expect(reader.read()).rejects.toBe(reason);
   });
 
+  test.each([0, -1, -3, 1.5, 0.5, Number.NaN, Infinity, -Infinity, 2 ** 53])(
+    "rejects the Trickle piece count %s before the stream starts",
+    (pieces) => {
+      expect(() => new Trickle(execMsg(ev.accepted()), pieces, 100)).toThrow(
+        RangeError,
+      );
+      expect(() => new Trickle(execMsg(ev.accepted()), pieces, 100)).toThrow(
+        "Trickle pieces must be a positive integer",
+      );
+    },
+  );
+
+  test("keeps the piece delays of a valid Trickle", async () => {
+    const h = setup();
+    const message = execMsg(ev.accepted());
+    const exec = RelayService.methods.find((m) => m.name === "Exec")!;
+    const total = toBinary(exec.output, message as never).length;
+    h.api.stream(RelayService, "Exec", function* () {
+      yield new Trickle(message, 3, 100);
+    });
+    const { reader } = await open(h);
+
+    const reads: { at: number; length: number }[] = [];
+    for (let i = 0; i < 3; i++) {
+      const { value } = await h.clock.run(reader.read());
+      reads.push({ at: h.clock.now(), length: value!.length });
+    }
+    expect(reads.map((r) => r.at)).toEqual([0, 100, 200]);
+    // The pieces carry the 5-byte envelope header plus the whole message.
+    expect(reads.reduce((n, r) => n + r.length, 0)).toBe(5 + total);
+  });
+
   test("still ends a Hang step when the call is aborted", async () => {
     const h = setup();
     h.api.stream(RelayService, "Exec", function* () {
