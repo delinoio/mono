@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -300,8 +301,39 @@ func HostRoutes() ([]Route, []netip.Prefix, error) {
 	return hostRoutes(ctx)
 }
 
+// hostRouteReaders are the sources collectHostRoutes reads. The production
+// readers are in hostRoutes; tests supply in-memory readers so the collection
+// logic does not depend on the IPv4 dump command, procfs or the host's
+// interfaces.
+type hostRouteReaders struct {
+	// ipv4Dump returns the output of `ip -4 -o route show table all`.
+	ipv4Dump func(context.Context) ([]byte, error)
+	// ipv6Routes opens the /proc/net/ipv6_route table. An error that matches
+	// os.ErrNotExist means the host has no IPv6 routing table.
+	ipv6Routes func() (io.ReadCloser, error)
+	// interfacePrefixes lists the interface prefixes of the host without the
+	// agent's own tap devices.
+	interfacePrefixes func() ([]netip.Prefix, error)
+}
+
 func hostRoutes(ctx context.Context) ([]Route, []netip.Prefix, error) {
-	dump, err := ipRouteDump(ctx)
+	return collectHostRoutes(ctx, hostRouteReaders{
+		// Call through the variable on every read: tests replace ipRouteDump.
+		ipv4Dump: func(ctx context.Context) ([]byte, error) { return ipRouteDump(ctx) },
+		ipv6Routes: func() (io.ReadCloser, error) {
+			return os.Open("/proc/net/ipv6_route")
+		},
+		interfacePrefixes: func() ([]netip.Prefix, error) {
+			return InterfacePrefixes(func(name string) bool { return strings.HasPrefix(name, TapPrefix) })
+		},
+	})
+}
+
+// collectHostRoutes combines the IPv4 routes of every table, the IPv6 routes
+// and the interface prefixes. A missing IPv6 route table is tolerated; any
+// other read or parse failure is returned.
+func collectHostRoutes(ctx context.Context, readers hostRouteReaders) ([]Route, []netip.Prefix, error) {
+	dump, err := readers.ipv4Dump(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -309,7 +341,7 @@ func hostRoutes(ctx context.Context) ([]Route, []netip.Prefix, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	f, err := os.Open("/proc/net/ipv6_route")
+	f, err := readers.ipv6Routes()
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 	case err != nil:
@@ -322,7 +354,7 @@ func hostRoutes(ctx context.Context) ([]Route, []netip.Prefix, error) {
 		}
 		routes = append(routes, rs...)
 	}
-	onLink, err := InterfacePrefixes(func(name string) bool { return strings.HasPrefix(name, TapPrefix) })
+	onLink, err := readers.interfacePrefixes()
 	if err != nil {
 		return nil, nil, err
 	}
