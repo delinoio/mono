@@ -2,6 +2,7 @@
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import {
   BillingAccountRole,
+  GetBillingAccountRequestSchema,
   GetBillingAccountResponseSchema,
   UpdateBillingAccountRequestSchema,
   UpdateBillingAccountResponseSchema,
@@ -23,6 +24,10 @@ async function interceptAccount(browser: Browser, appOrigin: string) {
     callerRole: BillingAccountRole.ADMIN,
   };
   const submittedNames: string[] = [];
+  // Records every request that named another billing account. A test fails
+  // when this list is not empty, so a wrong or empty ID cannot pass silently.
+  const wrongAccountRequests: { method: string; billingAccountId: string }[] =
+    [];
   const gates = new Map<
     string,
     { markStarted: () => void; fail: Promise<boolean> }
@@ -39,14 +44,35 @@ async function interceptAccount(browser: Browser, appOrigin: string) {
     }
     const method = new URL(route.request.url).pathname.split("/").pop()!;
     const update = method === "UpdateBillingAccount";
-    const request = update
-      ? fromBinary(
-          UpdateBillingAccountRequestSchema,
-          // The route API exposes a string. These fixture requests use ASCII.
-          new TextEncoder().encode(route.request.postData),
-        )
+    // The route API exposes a string. These fixture requests use ASCII.
+    const postData = new TextEncoder().encode(route.request.postData);
+    const updateRequest = update
+      ? fromBinary(UpdateBillingAccountRequestSchema, postData)
       : undefined;
-    if (request !== undefined) submittedNames.push(request.name);
+    const getRequest =
+      method === "GetBillingAccount"
+        ? fromBinary(GetBillingAccountRequestSchema, postData)
+        : undefined;
+    const requestedAccountId = (updateRequest ?? getRequest)?.billingAccountId;
+    if (requestedAccountId !== undefined && requestedAccountId !== ACCOUNT_ID) {
+      // Answer before the gate and before any mutation, so a wrong or empty ID
+      // can neither change the fixture account nor confirm a save.
+      wrongAccountRequests.push({
+        method,
+        billingAccountId: requestedAccountId,
+      });
+      await route.fulfill({
+        status: 404,
+        headers,
+        contentType: "application/json",
+        body: JSON.stringify({
+          code: "not_found",
+          message: "billing account not found",
+        }),
+      });
+      return;
+    }
+    if (updateRequest !== undefined) submittedNames.push(updateRequest.name);
     const gate = gates.get(method);
     if (gate !== undefined) {
       gates.delete(method);
@@ -61,7 +87,7 @@ async function interceptAccount(browser: Browser, appOrigin: string) {
         return;
       }
     }
-    if (request !== undefined) billingAccount.name = request.name;
+    if (updateRequest !== undefined) billingAccount.name = updateRequest.name;
     const body = update
       ? toBinary(
           UpdateBillingAccountResponseSchema,
@@ -77,6 +103,7 @@ async function interceptAccount(browser: Browser, appOrigin: string) {
   });
   return {
     submittedNames,
+    wrongAccountRequests,
     renameElsewhere(name: string) {
       billingAccount.name = name;
     },
@@ -133,6 +160,7 @@ describe("billing account name", () => {
         await save.click();
         await expect(save).toBeEnabled();
         expect(api.submittedNames).toEqual(["Alpha", fetchedName]);
+        expect(api.wrongAccountRequests).toEqual([]);
       } finally {
         refetch.release();
       }
@@ -169,6 +197,7 @@ describe("billing account name", () => {
         screen.getByRole("heading", "Gamma", { level: 1 }),
       ).toBeVisible();
       expect(api.submittedNames).toEqual(["Alpha", "Gamma"]);
+      expect(api.wrongAccountRequests).toEqual([]);
     } finally {
       refetch.release();
     }
@@ -211,6 +240,7 @@ describe("billing account name", () => {
           screen.getByRole("heading", nextName, { level: 1 }),
         ).toBeVisible();
         expect(api.submittedNames).toEqual(["Alpha", nextName]);
+        expect(api.wrongAccountRequests).toEqual([]);
       } finally {
         pending.release();
       }
@@ -243,6 +273,7 @@ describe("billing account name", () => {
         screen.getByRole("heading", "Beta", { level: 1 }),
       ).toBeVisible();
       expect(api.submittedNames).toEqual(["Alpha", "Beta"]);
+      expect(api.wrongAccountRequests).toEqual([]);
     } finally {
       pending.release();
     }
@@ -281,6 +312,7 @@ describe("billing account name", () => {
       ).toBeVisible();
       await app.screenshot("name-after-refetch-retry");
       await expect(field).toHaveValue("Beta");
+      expect(api.wrongAccountRequests).toEqual([]);
     } finally {
       refetch.release();
     }
