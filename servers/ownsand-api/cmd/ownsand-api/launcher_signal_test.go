@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/netip"
 	"os"
@@ -113,6 +114,11 @@ type launcherProc struct {
 	cmd    *exec.Cmd
 	output *lockedBuffer
 	done   chan struct{}
+
+	// transport carries the readiness probes of waitHealthy. It is nil for
+	// http.DefaultTransport; a test sets it to control when a response
+	// arrives relative to the startup deadline and the launcher exit.
+	transport http.RoundTripper
 
 	mu sync.Mutex
 	// seen records the identity of every descendant that the tracker or a stop
@@ -620,19 +626,35 @@ func (p *launcherProc) waitHealthy(timeout time.Duration) error {
 	ticker := time.NewTicker(200 * time.Millisecond)
 	defer ticker.Stop()
 	client := &http.Client{
-		Timeout: 2 * time.Second,
+		Transport: p.transport,
+		Timeout:   2 * time.Second,
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
+	}
+	// failure reports why the wait cannot succeed, or nil while the launcher
+	// still runs inside the startup deadline. The launcher exit takes
+	// precedence over the deadline.
+	failure := func() error {
+		select {
+		case <-p.done:
+			return fmt.Errorf("the launcher exited before the server became healthy (status %d):\n%s", p.cmd.ProcessState.ExitCode(), p.output)
+		default:
+		}
+		if ctx.Err() != nil {
+			return fmt.Errorf("the server did not become healthy within %s:\n%s", timeout, p.output)
+		}
+		return nil
 	}
 	var url string
 	for {
 		select {
 		case <-p.done:
-			return fmt.Errorf("the launcher exited before the server became healthy (status %d):\n%s", p.cmd.ProcessState.ExitCode(), p.output)
 		case <-ctx.Done():
-			return fmt.Errorf("the server did not become healthy within %s:\n%s", timeout, p.output)
 		case <-ticker.C:
+		}
+		if err := failure(); err != nil {
+			return err
 		}
 		if url == "" {
 			addr := launcherStartedAddress(p.output.String())
@@ -652,7 +674,10 @@ func (p *launcherProc) waitHealthy(timeout time.Duration) error {
 			decodeErr := json.NewDecoder(resp.Body).Decode(&body)
 			_ = resp.Body.Close()
 			if resp.StatusCode == http.StatusOK && decodeErr == nil && body.Status == "ok" {
-				return nil
+				// A valid response that is processed after the deadline or
+				// after the launcher completed is not readiness: the server
+				// that answered may be gone, and the deadline is a bound.
+				return failure()
 			}
 		}
 	}
@@ -705,6 +730,85 @@ func TestLauncherWaitHealthyFailure(t *testing.T) {
 			t.Fatalf("readiness error = %v, want %q", err, want)
 		}
 	})
+
+	// A valid /healthz response that is processed after the startup deadline
+	// or after the launcher completed must not count as readiness.
+	startedLine := `{"msg":"server_started","addr":"127.0.0.1:43210"}`
+	healthyResponse := func(req *http.Request) *http.Response {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"status":"ok"}`)),
+			Request:    req,
+		}
+	}
+
+	t.Run("response after the startup deadline", func(t *testing.T) {
+		p := &launcherProc{output: &lockedBuffer{}, done: make(chan struct{})}
+		_, _ = p.output.Write([]byte(startedLine + "\n"))
+		requested := false
+		p.transport = roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+			requested = true
+			// Hold the response until the deadline passed, then answer
+			// as if the server was healthy all along.
+			<-req.Context().Done()
+			return healthyResponse(req), nil
+		})
+
+		err := p.waitHealthy(300 * time.Millisecond)
+		want := "the server did not become healthy within 300ms:\n" + startedLine
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("readiness error = %v, want %q", err, want)
+		}
+		if !requested {
+			t.Fatal("the readiness probe never ran, so the late response was not exercised")
+		}
+	})
+
+	t.Run("response after the launcher completed", func(t *testing.T) {
+		p := newLauncherProc(t, exec.Command("sh", "-c", "echo '"+startedLine+"'; exec sleep 60"))
+		t.Cleanup(p.stop)
+		requested := false
+		p.transport = roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+			requested = true
+			// End the launcher, wait until it is reaped, then answer as if
+			// the server was healthy before it ended.
+			_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
+			<-p.done
+			return healthyResponse(req), nil
+		})
+
+		err := p.waitHealthy(launcherHealthTimeout)
+		want := "the launcher exited before the server became healthy (status -1):\n" + startedLine
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("readiness error = %v, want %q", err, want)
+		}
+		if !requested {
+			t.Fatal("the readiness probe never ran, so the late response was not exercised")
+		}
+	})
+
+	t.Run("timely response while the launcher runs", func(t *testing.T) {
+		p := &launcherProc{output: &lockedBuffer{}, done: make(chan struct{})}
+		_, _ = p.output.Write([]byte(startedLine + "\n"))
+		p.transport = roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+			if got, want := req.URL.String(), "http://127.0.0.1:43210/healthz"; got != want {
+				t.Errorf("probe URL = %q, want %q", got, want)
+			}
+			return healthyResponse(req), nil
+		})
+
+		if err := p.waitHealthy(launcherHealthTimeout); err != nil {
+			t.Fatalf("readiness error = %v, want nil", err)
+		}
+	})
+}
+
+// roundTripperFunc adapts a function to http.RoundTripper.
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripperFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
 }
 
 func assertLauncherTelemetryDisabled(t *testing.T, output string) {
