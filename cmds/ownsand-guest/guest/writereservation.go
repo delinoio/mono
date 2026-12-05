@@ -99,6 +99,9 @@ func (m *writeManager) createStagingIn(e *writeEntry, parent, workspacePath stri
 		}
 		return err
 	}
+	if err := repairWriteReservationDir(workspace, name); err != nil {
+		return err
+	}
 	identity, err := identifyWriteReservation(workspace, name)
 	if err != nil {
 		return err

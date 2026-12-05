@@ -1182,16 +1182,34 @@ func TestDeleteBillingAccountTopUpStates(t *testing.T) {
 			env := testenv.New(t)
 			f := newFixture(t, env)
 			now := env.Clock.Now()
+			topUpID := newKey(t)
 			if _, err := env.DB.Pool.Exec(ctx(), `INSERT INTO top_ups
 				(top_up_id, billing_account_id, kind, amount_usd_micros, status, failure_reason, create_time, update_time)
 				VALUES ($1, $2, 'auto', $3, $4, NULLIF($5, ''), $6, $6)`,
-				newKey(t), f.AccountID, 25*usd, tc.status, tc.reason, now); err != nil {
+				topUpID, f.AccountID, 25*usd, tc.status, tc.reason, now); err != nil {
 				t.Fatal(err)
 			}
 			if tc.timeout {
 				env.Clock.Advance(billing.TopUpTimeout + time.Minute)
 				if err := env.Billing.TimeOutTopUps(ctx()); err != nil {
 					t.Fatal(err)
+				}
+				// The delete code alone cannot tell a timed out row from a row the
+				// worker skipped, because a charged row also blocks the delete.
+				// Read the row so the test proves the worker timed out the legacy
+				// charged row and kept the acceptance evidence from update_time.
+				var (
+					status   billing.TopUpStatus
+					reason   *billing.FailureReason
+					accepted *time.Time
+				)
+				if err := env.DB.Pool.QueryRow(ctx(), `SELECT status, failure_reason, provider_accept_time FROM top_ups WHERE top_up_id = $1`,
+					topUpID).Scan(&status, &reason, &accepted); err != nil {
+					t.Fatal(err)
+				}
+				if status != billing.TopUpFailed || reason == nil || *reason != billing.FailureTimedOut || accepted == nil || !accepted.Equal(now) {
+					t.Fatalf("top-up after timeout = status %q, reason %v, provider_accept_time %v; want failed, %q, %v",
+						status, reason, accepted, billing.FailureTimedOut, now)
 				}
 			}
 			_, err := f.Owner.Client.DeleteBillingAccount(ctx(), connect.NewRequest(&accountsv1.DeleteBillingAccountRequest{BillingAccountId: f.AccountID}))
