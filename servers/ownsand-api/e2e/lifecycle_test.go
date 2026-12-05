@@ -390,6 +390,9 @@ func sdkLifecycle(t *testing.T, s *stack, tr ownsand.Transport, wantRestore ...o
 	}
 	requireSandboxDeleted(ctx, t, c, restored.ID())
 
+	// The local copy must exist right before the delete. Otherwise a copy that
+	// vanished earlier would satisfy the absence check below.
+	s.requireLocalSnapshot(t, s.agents[0], snap.GetSnapshotId())
 	if _, err := c.Snapshots().Delete(ctx, &ownsandv1.DeleteSnapshotRequest{SnapshotId: snap.GetSnapshotId()}); err != nil {
 		t.Fatalf("DeleteSnapshot: %v", err)
 	}
@@ -769,6 +772,9 @@ func cliLifecycle(t *testing.T, s *stack, tr ownsand.Transport) {
 	ctx := s.ctx(2 * time.Minute)
 	c := s.apiKeyClient(tr)
 	waitSnapshotReady(ctx, t, c, snap.SnapshotID)
+	// The local copy must exist right before the delete. Otherwise a copy that
+	// vanished earlier would satisfy the absence check below.
+	s.requireLocalSnapshot(t, s.agents[0], snap.SnapshotID)
 	if r = s.cli(t, tr, nil, "snapshot", "delete", snap.SnapshotID); r.code != 0 {
 		t.Fatalf("snapshot delete = (%d, %q)", r.code, r.stderr)
 	}
