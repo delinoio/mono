@@ -8,6 +8,7 @@ import (
 	"log"
 	"log/slog"
 	"net"
+	"os"
 	"runtime"
 	"syscall"
 	"testing"
@@ -120,7 +121,14 @@ func TestRunStopsOnSignalWhileResolvingListenAddress(t *testing.T) { //nolint:pa
 			case <-time.After(listenCancelTimeout):
 				t.Fatal("run did not start resolving the listen address")
 			}
-			if err := syscall.Kill(syscall.Getpid(), syscall.SIGTERM); err != nil {
+			// os.FindProcess and Process.Signal compile on every platform;
+			// syscall.Kill does not exist on Windows, where the test skips
+			// above because only Kill is deliverable there.
+			self, err := os.FindProcess(os.Getpid())
+			if err != nil {
+				t.Fatalf("find the test process: %v", err)
+			}
+			if err := self.Signal(syscall.SIGTERM); err != nil {
 				t.Fatalf("send SIGTERM: %v", err)
 			}
 			select {
