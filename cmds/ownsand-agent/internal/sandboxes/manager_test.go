@@ -360,6 +360,9 @@ type env struct {
 	ex  *execs
 	// logger is the manager logger; nil selects the default logger.
 	logger *slog.Logger
+	// closeBound bounds the manager Close in the test cleanup; zero selects
+	// waitStateTimeout.
+	closeBound time.Duration
 
 	freeDiskCalls atomic.Int64
 }
@@ -413,7 +416,36 @@ func (e *env) restart() {
 	e.m = m
 	// Cleanup runs before the runtime signals VM exits and before the store
 	// directory is removed. Close waits for background ends that write records.
-	e.t.Cleanup(m.Close)
+	// The wait is bounded: an end that blocks on a command lock that a
+	// regression never released must fail the test and not hang the package.
+	e.t.Cleanup(func() {
+		bound := e.closeBound
+		if bound == 0 {
+			bound = waitStateTimeout
+		}
+		if err := closeWithin(m, bound); err != nil {
+			e.t.Error(err)
+		}
+	})
+}
+
+// closeWithin closes the manager and reports an error when Close does not
+// return within bound. A timed-out Close keeps running in its goroutine and
+// returns once the blocked background end can finish.
+func closeWithin(m *Manager, bound time.Duration) error {
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		m.Close()
+	}()
+	timer := time.NewTimer(bound)
+	defer timer.Stop()
+	select {
+	case <-closed:
+		return nil
+	case <-timer.C:
+		return fmt.Errorf("manager Close did not return within %v: a background end is blocked, probably on a command lock that was never released", bound)
+	}
 }
 
 var limits = &ownsandv1.DeviceLimits{VcpuCount: 4, MemoryMib: 4096, DiskGib: 20, VcpuOvercommitPercent: 100}
@@ -460,7 +492,12 @@ func waitState(t *testing.T, m *Manager, id string, want ownsandv1.SandboxState)
 }
 
 func pollSandboxState(readState func() ownsandv1.SandboxState, want ownsandv1.SandboxState) error {
-	deadline := time.Now().Add(waitStateTimeout)
+	return pollSandboxStateWithin(readState, want, waitStateTimeout)
+}
+
+// pollSandboxStateWithin polls until the state is want or bound passes.
+func pollSandboxStateWithin(readState func() ownsandv1.SandboxState, want ownsandv1.SandboxState, bound time.Duration) error {
+	deadline := time.Now().Add(bound)
 	for time.Now().Before(deadline) {
 		if readState() == want {
 			return nil
