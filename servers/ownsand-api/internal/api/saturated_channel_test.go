@@ -415,24 +415,11 @@ func TestImportCreateAdmissionDeadlineFailsCreate(t *testing.T) {
 	id := created.Msg.GetSandbox().GetSandboxId()
 	testenv.Eventually(t, "import command received", func() bool { return importCmdID.Load() != nil })
 
-	// Hold the row lock so that the admission of the create command waits
-	// until its own deadline (Timing.CreateFailTimeout) passes.
-	ctx := context.Background()
-	tx, err := env.DB.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	released := false
-	release := func() {
-		if !released {
-			released = true
-			_ = tx.Rollback(ctx)
-		}
-	}
-	defer release()
-	if _, err := tx.Exec(ctx, "SELECT 1 FROM sandboxes WHERE sandbox_id = $1 FOR UPDATE", id); err != nil {
-		t.Fatal(err)
-	}
+	// Hold the row lock on a dedicated connection, so that the admission of
+	// the create command waits until its own deadline
+	// (Timing.CreateFailTimeout) passes while the application pool stays
+	// available to it.
+	tx := holdFixtureLock(t, env.DB.Pool, "SELECT 1 FROM sandboxes WHERE sandbox_id = $1 FOR UPDATE", id)
 	agentB.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CommandResult{CommandResult: &ownsandv1.AgentCommandResult{
 		CommandId: importCmdID.Load().(string), Result: &ownsandv1.AgentCommandResult_ImportSnapshot{ImportSnapshot: &ownsandv1.ImportSnapshotResult{}},
 	}}})
@@ -440,7 +427,7 @@ func TestImportCreateAdmissionDeadlineFailsCreate(t *testing.T) {
 		return logHasSendFailure(env.Logs.String(), id)
 	})
 	// The guarded transition proceeds once the lock is gone.
-	release()
+	finishFixtureLock(t, "roll back", tx.Rollback)
 	assertImportCreateFailed(t, org, id, devB.ID)
 	testenv.Eventually(t, "create send failure logged", func() bool {
 		return logHasEvent(env.Logs.String(), "create_send_failed", id)

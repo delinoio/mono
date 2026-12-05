@@ -79,29 +79,16 @@ func TestNonceDeadlineIsEnforcedAtTheDeviceRowLock(t *testing.T) {
 			nonce := ch.Msg.GetNonce()
 			before := consumedNonceCount(t, env)
 
-			lock, err := env.DB.Pool.Begin(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			released := false
-			release := func() {
-				if !released {
-					released = true
-					_ = lock.Rollback(ctx)
-				}
-			}
-			defer release()
-			var locked string
-			if err := lock.QueryRow(ctx, "SELECT device_id::text FROM devices WHERE device_id = $1 FOR UPDATE", dev.ID).Scan(&locked); err != nil {
-				t.Fatal(err)
-			}
+			// The holder uses a dedicated connection, so the application pool
+			// still serves the RPC that waits for the row.
+			lock := holdFixtureLock(t, env.DB.Pool, "SELECT 1 FROM devices WHERE device_id = $1 FOR UPDATE", dev.ID)
 
 			result := make(chan error, 1)
 			go func() { result <- tc.call(env, dev, nonce) }()
 			waitForLockWaiter(t, env, "FROM devices", "FOR UPDATE")
 			// The RPC passed its first nonce check and waits for the row.
 			env.Clock.Advance(tc.advance)
-			release()
+			finishFixtureLock(t, "roll back", lock.Rollback)
 
 			err = <-result
 			if tc.expired {
