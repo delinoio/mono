@@ -457,6 +457,9 @@ type acceptHandoff struct {
 // startAcceptHandoff runs accept in a worker goroutine and registers cleanup
 // that ends the handoff and waits for the worker. Cleanup runs after the
 // deferred listener close of the test, so a blocked accept has returned by then.
+// Cleanups run last-in first-out, so a test that gates accept registers the
+// release of the gate with t.Cleanup right after this call; the release then
+// runs before the join even when setup fails.
 func startAcceptHandoff(t *testing.T, accept func() (net.Conn, error)) *acceptHandoff {
 	t.Helper()
 	h := &acceptHandoff{
@@ -482,15 +485,27 @@ func startAcceptHandoff(t *testing.T, accept func() (net.Conn, error)) *acceptHa
 	return h
 }
 
-// stop ends the handoff and waits for the worker. It is safe to call more than
-// once.
-func (h *acceptHandoff) stop() {
+// signal ends the handoff without waiting for the worker, so a worker that is
+// still blocked in accept does not delay the caller. A connection that the
+// worker accepts afterwards is closed by the worker. It is safe to call more
+// than once.
+func (h *acceptHandoff) signal() {
 	h.stopped.Do(func() { close(h.done) })
+}
+
+// stop ends the handoff and waits for the worker. It is safe to call more than
+// once. A test that gates accept must release the gate first (see the cleanup
+// order of startAcceptHandoff), or stop waits for the gate.
+func (h *acceptHandoff) stop() {
+	h.signal()
 	h.worker.Wait()
 }
 
 // receiveWithin takes the accepted connection or returns the accept error. A
-// timeout ends the handoff, so the worker closes a connection that arrives late.
+// timeout only signals the end of the handoff and does not wait for the worker,
+// so it returns its diagnostic even while accept is still blocked. The worker
+// closes a connection that arrives late, and the cleanup of startAcceptHandoff
+// joins the worker.
 func (h *acceptHandoff) receiveWithin(timeout time.Duration) (net.Conn, error) {
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
@@ -500,7 +515,7 @@ func (h *acceptHandoff) receiveWithin(timeout time.Duration) (net.Conn, error) {
 	case err := <-h.errs:
 		return nil, err
 	case <-timer.C:
-		h.stop()
+		h.signal()
 		return nil, errors.New("timed out waiting for the accepted connection")
 	}
 }
@@ -614,30 +629,52 @@ func TestAcceptHandoff(t *testing.T) {
 	t.Run("closes a connection that arrives after the receive timed out", func(t *testing.T) {
 		t.Parallel()
 		ln := listen(t)
-		release := make(chan struct{})
+		// The gate holds accept until the test releases it. The cleanup is
+		// registered right after the worker starts, so a failed setup step
+		// releases the gate before the cleanup of startAcceptHandoff joins the
+		// worker. It also closes the listener, which listen would close only
+		// after that join, so an accept that no client reaches returns too.
+		gate := make(chan struct{})
+		release := sync.OnceFunc(func() { close(gate) })
 		var serverSide net.Conn
 		h := startAcceptHandoff(t, func() (net.Conn, error) {
-			<-release
+			<-gate
 			conn, err := ln.Accept()
 			serverSide = conn
 			return conn, err
+		})
+		t.Cleanup(func() {
+			release()
+			_ = ln.Close()
 		})
 		client, err := net.Dial("tcp", ln.Addr().String())
 		if err != nil {
 			t.Fatalf("dial: %v", err)
 		}
 		defer client.Close()
-		// The receive times out while the worker is still waiting to accept,
-		// so the handoff ends first.
-		go func() {
-			time.Sleep(20 * time.Millisecond)
-			close(release)
-		}()
-		conn, err := h.receiveWithin(time.Millisecond)
-		if conn != nil || err == nil {
-			t.Fatalf("receive = %v, %v; want a timeout", conn, err)
+		// The receive times out while the worker is still blocked before accept,
+		// so the handoff ends first. The timeout must not wait for the worker:
+		// the gate stays closed until the diagnostic arrived.
+		type result struct {
+			conn net.Conn
+			err  error
 		}
-		// receiveWithin waited for the worker, so serverSide is safe to read.
+		results := make(chan result, 1)
+		go func() {
+			conn, err := h.receiveWithin(time.Millisecond)
+			results <- result{conn, err}
+		}()
+		select {
+		case got := <-results:
+			if got.conn != nil || got.err == nil {
+				t.Fatalf("receive = %v, %v; want a timeout", got.conn, got.err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("receiveWithin did not return its timeout while the worker was blocked")
+		}
+		release()
+		// Joining the worker makes serverSide safe to read.
+		h.stop()
 		if serverSide == nil {
 			t.Fatal("worker did not accept")
 		}
