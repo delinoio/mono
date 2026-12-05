@@ -27,6 +27,7 @@ import {
   isTerminalError,
 } from "../components/ui.tsx";
 import { formatTime, labels } from "../format.ts";
+import { isDisplayNameTooLong, MAX_DISPLAY_NAME_BYTES } from "../forms.ts";
 import { useI18n } from "../i18n.ts";
 import {
   FOLLOW_ALL_PAGES_OPTIONS,
@@ -200,13 +201,25 @@ export function ApiKeysPage() {
         title={t("apiKeys.createDialog.title")}
         submitLabel={t("apiKeys.createDialog.submit")}
         onSubmit={async (opening) => {
-          if (name.trim() === "") {
+          const trimmedName = name.trim();
+          if (trimmedName === "") {
             setNameError(t("apiKeys.createDialog.nameRequired"));
+            return;
+          }
+          // The API limit counts UTF-8 bytes of the trimmed name, so a native
+          // `maxLength` (UTF-16 units, untrimmed) would reject or truncate
+          // valid input. Reject an oversized name instead of truncating it.
+          if (isDisplayNameTooLong(trimmedName)) {
+            setNameError(
+              t("organizations.createDialog.nameTooLong", {
+                max: MAX_DISPLAY_NAME_BYTES,
+              }),
+            );
             return;
           }
           const res = await create.mutateAsync({
             organizationId,
-            name: name.trim(),
+            name: trimmedName,
           });
           // The list refreshes either way (`onSuccess`). A request of a
           // dismissed opening neither closes the form of a later opening nor
@@ -227,7 +240,6 @@ export function ApiKeysPage() {
           }}
           error={nameError}
           autoFocus
-          maxLength={100}
         />
       </FormDialog>
       <SecretDialog

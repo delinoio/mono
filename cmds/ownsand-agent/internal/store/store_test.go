@@ -181,8 +181,23 @@ func TestLoadSnapshotsRemovesAbandonedTransferArchives(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	abandoned := []string{".export-snap1-456.tar", ".import-snap1-123.tar"}
-	kept := []string{"notes.txt", ".export-snap1-abc.tar", ".import-.tar", "export-snap1-1.tar"}
+	const (
+		id      = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
+		otherID = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c"
+	)
+	abandoned := []string{".export-" + id + "-456.tar", ".import-" + id + "-123.tar", ".import-" + otherID + "-7.tar"}
+	// The lookalikes keep their place: a non-ID label, a UUID of version 4, a
+	// non-numeric suffix, a missing prefix dot and a missing ID.
+	kept := []string{
+		"notes.txt",
+		".export-note-123.tar",
+		".export--123.tar",
+		".import-snap1-123.tar",
+		".export-6ba7b810-9dad-41d1-80b4-00c04fd430c8-1.tar",
+		".export-" + id + "-abc.tar",
+		".import-.tar",
+		"export-" + id + "-1.tar",
+	}
 	for _, n := range append(append([]string{}, abandoned...), kept...) {
 		if err := os.WriteFile(filepath.Join(dir, n), []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
@@ -227,7 +242,7 @@ func TestLoadSnapshotsContinuesWhenArchiveRemovalFails(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	stuck := filepath.Join(dir, ".export-snap1-1.tar")
+	stuck := filepath.Join(dir, ".export-0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b-1.tar")
 	if err := os.WriteFile(stuck, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}

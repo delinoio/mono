@@ -3,6 +3,7 @@
 package testenv
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -95,10 +96,11 @@ func TestFakeAgentExportResults(t *testing.T) {
 			want := &ownsandv1.AgentCommandResult{CommandId: commandID, Error: tc.wantError}
 			if tc.wantError == nil {
 				manifest := &ownsandv1.ExportSnapshotResult{SizeBytes: 2 << 20}
-				for i, url := range tc.wantURLs {
-					sum := sha256.Sum256([]byte(url))
+				for i := range tc.wantURLs {
+					// The manifest digest covers the part body, not the signed URL.
+					sum := sha256.Sum256(ExportPartBody(int32(i + 1)))
 					manifest.Parts = append(manifest.Parts, &ownsandv1.SnapshotPart{
-						PartNumber: int32(i + 1), SizeBytes: 1 << 20, Sha256: sum[:],
+						PartNumber: int32(i + 1), SizeBytes: ExportPartSize, Sha256: sum[:],
 					})
 				}
 				want.Result = &ownsandv1.AgentCommandResult_ExportSnapshot{ExportSnapshot: manifest}
@@ -118,6 +120,36 @@ func TestFakeAgentExportResults(t *testing.T) {
 				t.Fatalf("uploaded objects = %v, %v, want %v", objects, err, wantObjects)
 			}
 		})
+	}
+}
+
+// TestExportPartBodyMatchesDigest checks that the served body of a part has
+// the export size, that the digest is the SHA-256 of that body, that the body
+// differs for every part, and that changing the body without the manifest
+// changes the digest (the mutation that an import test must detect).
+func TestExportPartBodyMatchesDigest(t *testing.T) {
+	t.Parallel()
+
+	seen := map[string]int32{}
+	for _, n := range []int32{1, 2, 3, 10, 11} {
+		body := ExportPartBody(n)
+		if len(body) != ExportPartSize {
+			t.Fatalf("part %d body has %d bytes, want %d", n, len(body), ExportPartSize)
+		}
+		sum := sha256.Sum256(body)
+		if !bytes.Equal(ExportPartDigest(n), sum[:]) {
+			t.Fatalf("part %d digest is not the SHA-256 of its body", n)
+		}
+		if other, ok := seen[string(sum[:])]; ok {
+			t.Fatalf("parts %d and %d have the same digest", other, n)
+		}
+		seen[string(sum[:])] = n
+
+		tampered := ExportPartBody(n)
+		tampered[len(tampered)-1] ^= 1
+		if tamperedSum := sha256.Sum256(tampered); bytes.Equal(ExportPartDigest(n), tamperedSum[:]) {
+			t.Fatalf("part %d digest did not change with the body", n)
+		}
 	}
 }
 

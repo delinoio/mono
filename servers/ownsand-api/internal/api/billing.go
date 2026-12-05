@@ -25,8 +25,23 @@ import (
 )
 
 // maxAccountsPageToken bounds the page token that ListLinkableBillingAccounts
-// passes to delino-accounts.
-const maxAccountsPageToken = 1024
+// passes to delino-accounts. The token is opaque to this server, so the bound
+// only has to be finite and to cover every token that delino-accounts can
+// issue for a user that it accepts.
+//
+// Derivation: a delino-accounts token is base64url(JSON of the RPC name, the
+// scope, the sort key and the sort time). The scope is the user ID, which
+// delino-accounts accepts with up to 256 bytes of any valid UTF-8 except NUL.
+// Go's JSON encoder writes the worst-case bytes (control characters and the
+// characters <, > and &) as six-byte \u00XX escapes, so the scope takes up to
+// 6*256 = 1536 bytes. The RPC name, the sort key (a UUID), the sort time and
+// the JSON framing take about 150 bytes; 512 bytes cover them with margin.
+// Base64 then turns every 3 bytes into 4 characters.
+const (
+	accountsUserIDBytes    = 256
+	accountsTokenJSONBytes = accountsUserIDBytes*6 + 512
+	maxAccountsPageToken   = (accountsTokenJSONBytes + 2) / 3 * 4 // 2732
+)
 
 // billingLinkDBTimeout bounds each completion or cleanup of a committed attempt.
 const billingLinkDBTimeout = 15 * time.Second

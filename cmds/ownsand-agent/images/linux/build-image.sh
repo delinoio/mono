@@ -128,7 +128,9 @@ run_build_container "linux/$arch" \
     GUEST_BINARY=/stage/ownsand-guest GUEST_LICENSE=/stage/LICENSE BUSYBOX=/bin/busybox \
       /work/cmds/ownsand-agent/images/linux/build-rootfs.sh /out/rootfs.ext4 "$SIZE_MIB"
   '
-run_build_worker wrapper "$here/build-kernel.sh" "$arch" "$stage/out/vmlinux"
+# The kernel is only staged here, so its success line would be wrong if a later
+# step fails. The summary below reports the published files.
+OWNSAND_KERNEL_QUIET=yes run_build_worker wrapper "$here/build-kernel.sh" "$arch" "$stage/out/vmlinux"
 for name in "${outputs[@]}"; do
   if [ ! -f "$stage/out/$name" ] || [ -L "$stage/out/$name" ]; then
     echo "build did not produce a regular file: $name" >&2

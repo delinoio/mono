@@ -52,6 +52,46 @@ describe("Logto startup storage", () => {
     await expect(screen.getByText(STORAGE_UNAVAILABLE)).toHaveCount(0);
   });
 
+  test("keeps the invitation when Try again follows a denied storage read", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.addInitScript((appOrigin) => {
+      if (location.origin !== appOrigin) return;
+      const getItem = Storage.prototype.getItem;
+      const local = localStorage;
+      Storage.prototype.getItem = function (key) {
+        if (
+          this === local &&
+          key === "logto:storage-fixture:idToken" &&
+          !sessionStorage.getItem("storage-enabled")
+        ) {
+          throw new DOMException("Local storage denied", "SecurityError");
+        }
+        return getItem.call(this, key);
+      };
+    }, app.baseUrl);
+
+    await app.open("/auth-storage.html?invitation#secret=osi_storage_retry");
+    await expect(screen.getByRole("main").getByRole("alert")).toHaveText(
+      STORAGE_UNAVAILABLE,
+    );
+    expect(await browser.evaluate(() => location.hash)).toBe("");
+
+    await browser.evaluate(() => {
+      sessionStorage.setItem("storage-enabled", "true");
+      return null;
+    });
+    await screen.getByRole("button", "Try again").click();
+    await expect(screen.getByRole("button", "Sign in to accept")).toBeVisible();
+    await expect(
+      screen.getByText("needs an invitation link", { exact: false }),
+    ).toHaveCount(0);
+    await expect(screen.getByText(STORAGE_UNAVAILABLE)).toHaveCount(0);
+    await app.screenshot("invitation-storage-retry-resumed");
+  });
+
   test("restores an active session when storage is readable", async ({
     app,
     browser,
@@ -118,5 +158,54 @@ describe("Logto startup storage", () => {
     ).toBeVisible();
     await expect(screen.getByText(STORAGE_UNAVAILABLE)).toHaveCount(0);
     expect(await browser.evaluate(() => location.pathname)).toBe("/callback");
+  });
+
+  test("shows the callback error when sessionStorage is blocked", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.addInitScript((appOrigin) => {
+      if (location.origin !== appOrigin) return;
+      // Save an invitation secret first, then block `sessionStorage` for
+      // the page's own reads, like a browser that denies storage access.
+      sessionStorage.setItem("ownsand.pending-invitation", "osi_pending");
+      const real = sessionStorage;
+      const blocked = {
+        getItem(key: string) {
+          if (key.startsWith("logto:storage-fixture")) {
+            throw new DOMException("Session storage denied", "SecurityError");
+          }
+          return real.getItem(key);
+        },
+        setItem: (key: string, value: string) => real.setItem(key, value),
+        removeItem: (key: string) => real.removeItem(key),
+      };
+      Object.defineProperty(window, "sessionStorage", {
+        configurable: true,
+        get: () => blocked,
+      });
+      window.addEventListener("unhandledrejection", () => {
+        document.documentElement.dataset.unhandledRejection = "true";
+      });
+    }, app.baseUrl);
+
+    await app.open("/auth-storage.html?callback");
+    await expect(
+      screen.getByText("Something went wrong. Try again."),
+    ).toBeVisible();
+    await expect(screen.getByText(STORAGE_UNAVAILABLE)).toHaveCount(0);
+    expect(await browser.evaluate(() => location.pathname)).toBe("/callback");
+    expect(
+      await browser.evaluate(
+        () => sessionStorage.getItem("ownsand.pending-invitation") === null,
+      ),
+    ).toBe(true);
+    expect(
+      await browser.evaluate(() =>
+        document.documentElement.hasAttribute("data-unhandled-rejection"),
+      ),
+    ).toBe(false);
+    await app.screenshot("callback-session-storage-blocked");
   });
 });

@@ -223,7 +223,7 @@ func (op *readOp) run(ctx context.Context) (int64, error) {
 		// timeout header, and the server's timer can fire first) or the
 		// stream reset of the cancellation. classify would take such an
 		// error for a terminal failure of the operation.
-		if cerr := callerDeadlineEnded(ctx, err, s.c.timing.callerDeadlineSkew); cerr != nil {
+		if cerr := callerDeadlineEnded(ctx, err, s.c.timing.callerDeadlineSkew, nil); cerr != nil {
 			return op.next, cerr
 		}
 		if at.authErr {
@@ -778,7 +778,7 @@ func (op *writeOp) send(ctx context.Context, req *ownsandv1.WriteFileRequest) (*
 		// timeout header, and the server's timer can fire first) or the
 		// stream reset of the cancellation. classify would take such an
 		// error for a terminal failure of the operation.
-		if cerr := callerDeadlineEnded(ctx, err, t.callerDeadlineSkew); cerr != nil {
+		if cerr := callerDeadlineEnded(ctx, err, t.callerDeadlineSkew, nil); cerr != nil {
 			return nil, cerr
 		}
 		if authErr {

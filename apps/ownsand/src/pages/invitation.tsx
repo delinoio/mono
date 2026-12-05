@@ -43,6 +43,7 @@ export function InvitationPage({ configured }: { configured: boolean }) {
   const [pendingSecrets, setPendingSecrets] = useState(() => new Set<string>());
   const [acceptError, setAcceptError] = useState<unknown>();
   const [showRecovery, setShowRecovery] = useState(false);
+  const [storageRetryBlocked, setStorageRetryBlocked] = useState(false);
   const mounted = useRef(false);
   const signingIn = useRef(false);
   const queryClient = useQueryClient();
@@ -99,6 +100,22 @@ export function InvitationPage({ configured }: { configured: boolean }) {
     return auth.signIn();
   }
 
+  function retryAfterStorage() {
+    const invitationSecret = currentSecret.current;
+    if (invitationSecret !== undefined) {
+      // The fragment is already gone from the address, so a reload would
+      // lose the secret. Keep it for the reload, as the sign-in redirect
+      // does. If the browser blocks this storage too, a reload cannot help:
+      // tell the user to open the original link again.
+      pendingInvitation.save(invitationSecret);
+      if (pendingInvitation.read() !== invitationSecret) {
+        setStorageRetryBlocked(true);
+        return;
+      }
+    }
+    window.location.reload();
+  }
+
   async function acceptInvitation(invitationSecret: string) {
     if (!isCurrentVisit() || invitationSecret !== currentSecret.current) {
       return;
@@ -148,7 +165,10 @@ export function InvitationPage({ configured }: { configured: boolean }) {
     content = (
       <>
         <PageHeader title={t("invitation.title")} />
-        <SignInStorageNotice />
+        <SignInStorageNotice onRetry={retryAfterStorage} />
+        {storageRetryBlocked ? (
+          <p role="alert">{t("invitation.reopenLink")}</p>
+        ) : null}
       </>
     );
   } else if (secret === undefined) {

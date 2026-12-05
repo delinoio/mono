@@ -49,9 +49,24 @@ export function GitHubSetupPage({
         organizationId,
       ),
   });
-  const orgs = useOrganizations(callback !== undefined && link.isIdle);
+  // A cached list may predate a role change, so this visit acts only on a list
+  // that its own request has loaded. The request is shared with other readers
+  // of the list. `isFetchedAfterMount` also becomes true after a failed
+  // request, so the latch below requires a success. It stays set for the rest
+  // of the visit, so a later transient refresh failure keeps the loaded choices.
+  const orgs = useOrganizations(
+    callback !== undefined && link.isIdle,
+    "always",
+  );
+  const [hasVisitList, setHasVisitList] = useState(false);
+  if (!hasVisitList && orgs.isFetchedAfterMount && orgs.isSuccess) {
+    setHasVisitList(true);
+  }
   const adminOrgs =
-    callback !== undefined && orgs.data !== undefined && !showsFullError(orgs)
+    callback !== undefined &&
+    hasVisitList &&
+    orgs.data !== undefined &&
+    !showsFullError(orgs)
       ? orgs.data.filter((o) =>
           can(o.callerRole, Permission.ManageIntegrations),
         )
@@ -159,6 +174,13 @@ export function GitHubSetupPage({
         loading={t("githubSetup.loadingOrganizations")}
       >
         {() => {
+          // Show neither a picker nor an eligibility notice from a cached list.
+          // After a failed load the retry notice above is the only content.
+          if (!hasVisitList) {
+            return orgs.error == null ? (
+              <Loading label={t("githubSetup.loadingOrganizations")} />
+            ) : null;
+          }
           if (adminOrgs.length === 0) {
             return (
               <div className="notice notice-error" role="alert">
