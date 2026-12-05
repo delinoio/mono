@@ -1323,6 +1323,20 @@
     outline-color: var(--dui-color-on-accent);
   }
 
+  /* Keep the Toggle focus outline inside the Toggle for the same reason. A
+     pressed Toggle draws a 2px inset stroke, so its outline sits 4px inside
+     the edge, against the pressed fill and next to the stroke. The ring would
+     hide the stroke at a 2px inset, and the two colors have 1.46:1 contrast
+     in light mode. The ring against the pressed fill is 3.02:1 in light mode
+     and 3.54:1 in dark mode. */
+  .dui-collapsible-panel[data-open] .dui-toggle:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .dui-collapsible-panel[data-open] .dui-toggle[data-pressed]:focus-visible {
+    outline-offset: -4px;
+  }
+
   /* Popover. Triggers and close buttons use the button rules. */
   .dui-popover {
     box-sizing: border-box;
@@ -2094,6 +2108,23 @@
   @media (forced-colors: active) {
     .dui-collapsible-panel[data-open] .dui-button:focus-visible {
       outline-color: ButtonText;
+    }
+
+    /* An unpressed Toggle in an open panel draws its outline inside a
+       ButtonFace fill, so it uses ButtonText like the Button above. A pressed
+       Toggle draws it inside the Highlight fill, where CanvasText can lose
+       contrast, so it uses HighlightText, the label color that the theme
+       pairs with Highlight. The selector must outrank the pressed Toggle
+       focus rule below, which sets CanvasText for the offset outline. The
+       pressed outline keeps the 4px inset from the rule above, so Highlight
+       fill surrounds the HighlightText ring. At a 2px inset the ring would
+       touch the Canvas and blend into it. */
+    .dui-collapsible-panel[data-open] .dui-toggle:focus-visible {
+      outline-color: ButtonText;
+    }
+
+    .dui-collapsible-panel[data-open] .dui-toggle[data-pressed]:focus-visible {
+      outline-color: HighlightText;
     }
 
     .dui-select-option[data-highlighted],
