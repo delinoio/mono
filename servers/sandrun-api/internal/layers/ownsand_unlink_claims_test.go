@@ -231,11 +231,20 @@ type watchSyncTracer struct {
 	next atomic.Pointer[unlinkGate]
 }
 
+// watchSyncPoolMinConns is the smallest traced pool that keeps database
+// capacity available while watchSyncTracer pauses a reconciliation query.
+const watchSyncPoolMinConns = 3
+
 func (tr *watchSyncTracer) option(t *testing.T) testenv.Option {
 	t.Helper()
 	return func(o *app.Options) {
 		cfg := o.DB.Pool.Config()
 		cfg.ConnConfig.Tracer = tr
+		// The paused reconciliation query keeps one pooled connection, and
+		// the admission, unlink and link reads of the test still need more.
+		// A pool_max_conns of 1 or 2 in the fixture URL would starve them.
+		// Keep a higher configured limit.
+		cfg.MaxConns = max(cfg.MaxConns, watchSyncPoolMinConns)
 		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
 		if err != nil {
 			t.Fatal(err)
