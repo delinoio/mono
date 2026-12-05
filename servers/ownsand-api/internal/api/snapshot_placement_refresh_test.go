@@ -75,8 +75,15 @@ func TestPlacementRefreshesSnapshotLocationAfterDeviceLock(t *testing.T) {
 				t.Fatalf("create: %v", err)
 			}
 
+			// The create command is the last placement step in both branches, so
+			// wait for it before the command list is read: a list read earlier
+			// could miss a create that follows the import.
+			createAfterPlacement := func() {
+				agent.WaitForT(t, "create command", func(e *ownsandv1.AgentEnvelope) bool { return e.GetCommand().GetCreateSandbox() != nil })
+			}
 			if tc.detach {
 				requirePlacementImport(t, agent, manifest)
+				createAfterPlacement()
 				importIndex, createIndex := -1, -1
 				for i, c := range agent.Commands() {
 					switch {
@@ -86,15 +93,15 @@ func TestPlacementRefreshesSnapshotLocationAfterDeviceLock(t *testing.T) {
 						createIndex = i
 					}
 				}
-				if importIndex < 0 || (createIndex >= 0 && createIndex < importIndex) {
-					t.Fatalf("command order import=%d create=%d, want the import before the create", importIndex, createIndex)
+				if importIndex < 0 || createIndex < importIndex {
+					t.Fatalf("command order import=%d create=%d, want the create after the import", importIndex, createIndex)
 				}
 				return
 			}
+			createAfterPlacement()
 			if hasImportCommand(agent, f.snapID) {
 				t.Fatal("placement imported a snapshot that the device still holds")
 			}
-			agent.WaitFor("create command", func(e *ownsandv1.AgentEnvelope) bool { return e.GetCommand().GetCreateSandbox() != nil })
 		})
 	}
 }
