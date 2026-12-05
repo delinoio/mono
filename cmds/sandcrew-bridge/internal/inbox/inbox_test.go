@@ -5,6 +5,7 @@ package inbox
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -52,6 +53,7 @@ func TestNotifyReportsRenamedFiles(t *testing.T) {
 }
 
 func TestNotifyReportsLossWhenTheDirectoryIsReplaced(t *testing.T) {
+	skipWhereRenamingTheWatchedDirectoryIsSilent(t)
 	stateDir := t.TempDir()
 	box, err := New(filepath.Join(stateDir, "inbox"))
 	if err != nil {
@@ -137,5 +139,23 @@ func TestEnsureCreatesTheMissingDirectory(t *testing.T) {
 	}
 	if _, err := box.List(); err != nil {
 		t.Fatalf("List() after Ensure = %v", err)
+	}
+}
+
+// skipWhereRenamingTheWatchedDirectoryIsSilent skips a test that renames the
+// watched inbox directory and expects a loss report.
+//
+// Workaround scope: Windows only. fsnotify watches a directory there through
+// ReadDirectoryChangesW on an open directory handle, which follows the
+// directory to its new name and reports no event for the rename. Only the
+// removal of the directory is reported (the TestNotifyReportsLossWhenTheDirectoryIsRemoved
+// test covers it). On Windows the bridge finds files in a recreated inbox
+// directory with its regular scan, not with a restarted notifier.
+// Remove the skip when fsnotify reports the rename of a watched directory on
+// Windows.
+func skipWhereRenamingTheWatchedDirectoryIsSilent(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows keeps the directory watch after a rename and reports no event")
 	}
 }

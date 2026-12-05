@@ -1521,6 +1521,14 @@ func TestInboxNotificationsDeliverInputs(t *testing.T) {
 }
 
 func TestInboxRecoversAfterTheWatchedDirectoryIsReplaced(t *testing.T) {
+	// Workaround scope: Windows only. The directory watch there follows the
+	// renamed directory and reports no event, so only the regular scan
+	// finds the input in the new directory (see
+	// inbox.skipWhereRenamingTheWatchedDirectoryIsSilent). Remove the skip
+	// when fsnotify reports the rename of a watched directory on Windows.
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows keeps the directory watch after a rename and reports no event")
+	}
 	h := newHarness(t)
 	var logs syncBuffer
 	h.cfg.Logger = slog.New(slog.NewJSONHandler(&logs, nil))

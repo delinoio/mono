@@ -101,7 +101,9 @@ func (n *Notifier) C() <-chan struct{} { return n.c }
 // Lost is closed when the notifier can no longer report files: the watched
 // directory was removed or renamed, or the watcher ended. The platform drops
 // the watch then, so the caller polls the directory and may start a new
-// notifier with Inbox.Notify.
+// notifier with Inbox.Notify. Windows reports a removal, but a rename keeps
+// the watch on the moved directory and gives no event; the caller's regular
+// scan finds files in a recreated directory there.
 func (n *Notifier) Lost() <-chan struct{} { return n.lost }
 
 // Close stops the notifications.
