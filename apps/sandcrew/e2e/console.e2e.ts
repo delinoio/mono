@@ -2203,6 +2203,7 @@ describe("chat view", () => {
 
   test("delivers two messages sent while a paused session resumes", async ({
     app,
+    browser,
     screen,
   }) => {
     await signInAndOpen(
@@ -2210,24 +2211,75 @@ describe("chat view", () => {
       `/orgs/${ACME}/sessions/${PAUSED_SESSION}`,
     );
 
+    // Hold the mock's 400 ms lifecycle timers so the resume cannot finish
+    // until both sends were accepted. Without the hold, a late second send
+    // would still pass after the resume completed. Leave other timers,
+    // including the UI's, running normally.
+    await browser.evaluate(() => {
+      const timers: Window = window;
+      const schedule = timers.setTimeout;
+      const pending: Array<() => void> = [];
+      window.addEventListener(
+        "restore-mock-session-timers",
+        () => {
+          timers.setTimeout = schedule;
+          pending.splice(0).forEach((next) => next());
+        },
+        { once: true },
+      );
+      timers.setTimeout = (callback, delay, ...args: unknown[]) => {
+        if (delay === 400 && typeof callback === "function") {
+          const handle = schedule(callback, 60_000, ...args);
+          pending.push(() => {
+            window.clearTimeout(handle);
+            callback(...args);
+          });
+          return handle;
+        }
+        return schedule(callback, delay, ...args);
+      };
+      return null;
+    });
+
     const first = "First prompt during resume";
     const second = "Second prompt during resume";
+    const replyOf = (prompt: string) => `I read your message: ${prompt}`;
     const composer = screen.getByRole("textbox", "Message");
     const transcript = screen.getByRole("region", "Transcript");
     await composer.fill(first);
     await screen.getByRole("button", "Send and resume").tap();
+    // The session is resuming and stays so while the timers are held.
+    await expect(screen.getByRole("status", "Session state")).toContainText(
+      "The session is resuming.",
+    );
     // The composer stays available while the session resumes.
     await composer.fill(second);
     await screen.getByRole("button", "Send", { exact: true }).tap();
+    // The draft clears only after the send was accepted, so release the
+    // resume after that signal.
+    await expect(composer).toHaveValue("");
+    await expect(screen.getByRole("status", "Session state")).toContainText(
+      "The session is resuming.",
+    );
+    await browser.evaluate(() =>
+      window.dispatchEvent(new Event("restore-mock-session-timers")),
+    );
 
+    // Both prompts and both replies arrive, each once and in order.
     await expect(
-      transcript.getByText(`I read your message: ${second}`, { exact: true }),
+      transcript.getByText(replyOf(second), { exact: true }),
     ).toBeVisible();
+    await expect(
+      transcript.getByText(replyOf(first), { exact: true }),
+    ).toHaveCount(1);
     await expect(transcript.getByText(first, { exact: true })).toHaveCount(1);
     await expect(transcript.getByText(second, { exact: true })).toHaveCount(1);
     const text = (await transcript.textContent()) ?? "";
-    expect(text.indexOf(first)).toBeGreaterThan(-1);
-    expect(text.indexOf(first)).toBeLessThan(text.indexOf(second));
+    const positions = [first, replyOf(first), second, replyOf(second)].map(
+      (row) => text.indexOf(row),
+    );
+    expect(positions.every((position) => position > -1)).toBe(true);
+    expect(positions).toEqual([...positions].sort((a, b) => a - b));
     await app.screenshot("paused-two-sends-after-resume");
   });
 
