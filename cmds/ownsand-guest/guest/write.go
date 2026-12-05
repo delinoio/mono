@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/delinoio/mono/go/ownsand/datapath"
@@ -235,8 +236,18 @@ func (m *writeManager) initialize(e *writeEntry, path string) error {
 	// system resolves "..", which follows symlinks first.
 	bound := nativePath(path)
 	dir, base := splitTarget(bound)
-	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+	st, err := os.Stat(dir)
+	switch {
+	case err == nil && st.IsDir():
+	case err == nil, errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
+		// The parent is absent, or it or one of its ancestors is not a
+		// directory.
 		return errorf(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "write: parent directory does not exist")
+	default:
+		// Any other lookup failure, such as an unsearchable ancestor, is not
+		// evidence that the parent is missing. Report it like other file
+		// system errors.
+		return fsError("write", err)
 	}
 	if isDirectoryName(base) {
 		return errorf(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "write: target is a directory")

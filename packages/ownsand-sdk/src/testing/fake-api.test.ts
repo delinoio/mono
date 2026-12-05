@@ -701,6 +701,84 @@ describe("FakeApi stream scripts", () => {
     await expect(reader.read()).rejects.toBe(reason);
   });
 
+  test.each([0, -1, -3, 1.5, 0.5, Number.NaN, Infinity, -Infinity, 2 ** 53])(
+    "rejects the Trickle piece count %s before the stream starts",
+    (pieces) => {
+      expect(() => new Trickle(execMsg(ev.accepted()), pieces, 100)).toThrow(
+        RangeError,
+      );
+      expect(() => new Trickle(execMsg(ev.accepted()), pieces, 100)).toThrow(
+        "Trickle pieces must be a positive integer",
+      );
+    },
+  );
+
+  test("keeps the piece delays of a valid Trickle", async () => {
+    const h = setup();
+    const message = execMsg(ev.accepted());
+    const exec = RelayService.methods.find((m) => m.name === "Exec")!;
+    const total = toBinary(exec.output, message as never).length;
+    h.api.stream(RelayService, "Exec", function* () {
+      yield new Trickle(message, 3, 100);
+    });
+    const { reader } = await open(h);
+
+    const reads: { at: number; length: number }[] = [];
+    for (let i = 0; i < 3; i++) {
+      const { value } = await h.clock.run(reader.read());
+      reads.push({ at: h.clock.now(), length: value!.length });
+    }
+    expect(reads.map((r) => r.at)).toEqual([0, 100, 200]);
+    // The pieces carry the 5-byte envelope header plus the whole message.
+    expect(reads.reduce((n, r) => n + r.length, 0)).toBe(5 + total);
+  });
+
+  test("errors an undrained stream when the call aborts and starts handler cleanup", async () => {
+    const h = setup();
+    let advancedScript = false;
+    let cleanups = 0;
+    h.api.stream(RelayService, "Exec", function* () {
+      try {
+        yield execMsg(ev.accepted());
+        advancedScript = true;
+        yield execMsg(ev.exited(0));
+      } finally {
+        cleanups++;
+      }
+    });
+    const { controller, reader } = await open(h);
+    // The first frame fills the queue, so the stream does not pull again and
+    // the handler stays suspended after its first yield.
+    await h.clock.settle();
+    expect(cleanups).toBe(0);
+
+    const reason = new Error("caller canceled");
+    controller.abort(reason);
+    await h.clock.settle();
+
+    // Cleanup starts although the consumer never drained the queue.
+    expect(cleanups).toBe(1);
+    // The next read rejects with the abort reason, not the buffered frame.
+    await expect(reader.read()).rejects.toBe(reason);
+    await expect(reader.read()).rejects.toBe(reason);
+    expect(advancedScript).toBe(false);
+    expect(cleanups).toBe(1);
+  });
+
+  test("removes the abort observer when the reader cancels an undrained stream", async () => {
+    const h = setup();
+    h.api.stream(RelayService, "Exec", function* () {
+      yield execMsg(ev.accepted());
+      yield execMsg(ev.exited(0));
+    });
+    const { controller, reader } = await open(h);
+    await h.clock.settle();
+
+    await reader.cancel();
+
+    expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
+  });
+
   test("still ends a Hang step when the call is aborted", async () => {
     const h = setup();
     h.api.stream(RelayService, "Exec", function* () {
