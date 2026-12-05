@@ -3925,6 +3925,83 @@ describe("settings", () => {
   });
 
   test.each([
+    ["personal", "API key", `/orgs/${ACME}/settings`],
+    ["personal", "auth.json", `/orgs/${ACME}/settings`],
+    ["organization", "API key", `/orgs/${ACME}/settings/organization`],
+    ["organization", "auth.json", `/orgs/${ACME}/settings/organization`],
+  ] as const)(
+    "blocks %s credential %s edits while the save is pending and clears the saved value",
+    async (_scope, flow, path) => {
+      const base = createMockTransport({ agentStepMs: 5 });
+      const held = holdResponse();
+      const transport: Transport = {
+        ...base,
+        async unary(method, ...rest) {
+          if (method.name === "SetVendorCredential") await held.promise;
+          return base.unary(method, ...rest);
+        },
+      };
+      const { transport: recorded, calls } = recording(transport);
+      renderConsole(path, { transport: recorded });
+      const open = async () => {
+        await click(
+          // The button reads "Replace" once the credential is saved.
+          await screen.findByRole("button", {
+            name: /^(Set|Replace) the OpenAI Codex credential$/,
+          }),
+        );
+        return screen.findByRole("dialog");
+      };
+      let dialog = await open();
+      let form = within(dialog);
+      const kind = form.getByRole("combobox", { name: "Kind" });
+      let field: HTMLInputElement;
+      if (flow === "auth.json") {
+        await choose(kind, "Codex auth.json");
+        field = form.getByLabelText("auth.json file") as HTMLInputElement;
+        const file = new File(['{"OPENAI_API_KEY":"first"}'], "auth.json", {
+          type: "application/json",
+        });
+        await act(async () =>
+          fireEvent.change(field, { target: { files: [file] } }),
+        );
+        await waitFor(() =>
+          expect(form.getByText("Selected: auth.json")).toBeTruthy(),
+        );
+      } else {
+        field = form.getByLabelText("API key") as HTMLInputElement;
+        await type(field, "first-value");
+      }
+      await click(form.getByRole("button", { name: "Save credential" }));
+      // The request is held: the kind and value fields are disabled, so no
+      // newer draft is accepted, and Cancel still works.
+      expect(isDisabled(kind)).toBe(true);
+      expect(isDisabled(field)).toBe(true);
+      expect(isDisabled(form.getByRole("button", { name: "Cancel" }))).toBe(
+        false,
+      );
+      if (flow === "API key") expect(field.value).toBe("first-value");
+      await act(async () => held.resolve());
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      const writes = calls.filter((c) => c.method === "SetVendorCredential");
+      expect(writes).toHaveLength(1);
+      const sent = new TextDecoder().decode(
+        (writes[0]!.input as { value: Uint8Array }).value,
+      );
+      expect(sent).toBe(
+        flow === "API key" ? "first-value" : '{"OPENAI_API_KEY":"first"}',
+      );
+      // The saved value is gone: the next opening starts empty and editable.
+      dialog = await open();
+      form = within(dialog);
+      const reopened = form.getByLabelText("API key") as HTMLInputElement;
+      expect(reopened.value).toBe("");
+      expect(isDisabled(reopened)).toBe(false);
+      expect(form.queryByText("Selected: auth.json")).toBeNull();
+    },
+  );
+
+  test.each([
     ["personal", `/orgs/${ACME}/settings`],
     ["organization", `/orgs/${ACME}/settings/organization`],
   ])(
