@@ -1,0 +1,321 @@
+# sandrun-console
+
+## 0.1.0
+
+### Minor Changes
+
+- 7e05aea: Show the apps in Korean, Japanese, Simplified Chinese, Spanish, French, German and Brazilian Portuguese in addition to English. Delino Site and Delino Docs serve each language under `/<lang>/` and keep English at the existing routes. Delino Accounts, the OwnSand console and the SandRun console select the stored language or the best match for the browser languages, and show a language menu on every page.
+
+### Patch Changes
+
+- 38f8b28: Bind OwnSand key replacement to the link selected when the form opens. If the link changes, ask the admin to reopen the form.
+- 293ff22: Bind OwnSand unlink confirmation to the selected link. Deploy the API before the console.
+- 1f7223a: Explain why OpenAI Codex runner profiles are unavailable and block saving them until SandRun verifies a guest OS.
+- 5c41895: Store a valid OwnSand organization ID in lowercase in the mock API, so an uppercase ID selects the same devices and passes the link checks.
+- abc65e1: Cap the Select popup at the viewport width minus 16px, even when the trigger is wider.
+- 61f1ada: Remove the invitation secret and the GitHub setup parameters from the address bar before the console waits for the language catalog.
+- 199a696: Clear old sign-in session data after a successful Logto return so revisiting the callback takes users to the intended page.
+- 8e0ab0a: Clear the Members sign-in notice when a role change or invitation revocation succeeds after an earlier session error.
+- 45a3d97: Clear unavailable GitHub runner group selections and require a current selection before saving.
+- 97ae546: Close the agent integration edit and delete dialogs when a complete list refresh omits the selected integration, and send no update or delete request for an integration that a complete cached list omits. A partial list never closes the dialog or blocks the request.
+- 43ba0a0: Keep the ownership-transfer confirmation closed after the selected member or roster becomes unavailable. Select **Transfer** again after the roster recovers.
+- c0ffee9: Reject an empty port in the API origin or Logto endpoint during console startup and builds. The error names the variable to correct.
+- 62dc982: Show a localized sign-in message and a retry button when the browser blocks local storage during startup.
+- 5c1bb3e: Keep fractional number input drafts entered with an alternate decimal dot so forms can validate them after Enter or blur.
+- 0c878aa: Describe in the dev session deletion confirmation that SandRun deletes the sandbox after the session ends and that the deletion can still be in progress.
+- db648e8: Close the Leave organization confirmation when the caller loses permission to leave. Require a new confirmation if permission returns.
+- 7291e3c: Hide a dev session in the cached Dev Sessions lists as soon as a request cancellation or runner deletion ends it, so a pending or failed refresh cannot show it as active or offer Delete.
+- 41c976e: End a removed member's started dev sessions and delete their open runners in the mock API, in the same way as the control plane.
+- 8532015: Focus the enabled autofocus field when a disabled field comes before it in a dialog. An autofocus field also receives focus when a form reveals it inside an open dialog.
+- 977bd87: Fix the pt-BR API key dialog hint so the environment variable instruction applies to both the CLI and the MCP command.
+- ecdaf4a: Use the Outpost term consistently in the Brazilian Portuguese agent credential labels.
+- 0c49df1: Focus the first eligible `autoFocus` field when an AlertDialog, Drawer or Popover opens. An inert marked field no longer hides a later eligible field, and a close button that comes first no longer takes focus from a marked field in a Popover.
+- 16353cb: Keep users on their current page when a GitHub installation request finishes after they leave Integrations or switch organizations.
+- 36b1095: Hide the Edit action for agent integrations of an unrecognized vendor so the console no longer crashes opening their edit dialog; Delete stays available.
+- 82d553f: Report a sign-in failure only when the sign-in attempt itself rejects. A token failure from another Logto request no longer shows the sign-in failure notice.
+- 208027d: Keep a newer cached organization when a delayed dev session limit save reply arrives. The reply now fills the cache only if no newer organization data arrived since the save started.
+- aac13fd: Keep the current page when a Logto sign-in code exchange finishes after the user has left the callback route.
+- dc29080: Keep the signed-in session and loaded data during a transient access token refresh failure, and retry the request instead of showing the ended-session notice.
+- 5dba95a: Show a field error when a Linux dev session workspace path has a parent component over 255 UTF-8 bytes. The form and the mock API now follow the control plane rule, so the save request is not sent. The message is translated in every supported language.
+- a3631db: Show a field error when a macOS dev session workspace path has a parent component over 255 UTF-16 code units. The form and the mock API now follow the control plane rule, so the save request is not sent. The message is translated in every supported language.
+- e00e3db: Announce when an async button is still pending in the selected app language.
+- ca4fdf5: Localize the toast landmark in OwnSand, SandRun, and SandCrew.
+- e5bcd31: Format the vCPU, memory, disk and warm counts in a runner profile summary with the selected language.
+- 6dfb539: Show the success notice for saving or clearing a dev session limit in the language active when the update completes.
+- 5d0b783: Show member role change and invitation revocation success notices in the language active when each action completes.
+- 8c3a7de: Reject a double quote in a Cursor pool name in the mock API.
+- 6d30f86: Mount a fresh invitation form for each visit to the invitation route, so a leave and return that React renders as one update no longer leaves **Join organization** disabled after the earlier acceptance settles.
+- 808254d: Preserve repeated leading slashes when clearing invitation fragments and SandRun GitHub setup queries.
+- 9e31681: Keep GitHub setup link results scoped to the visit that submitted the callback.
+- c0e133b: Restore focus to the button that opened an alert dialog or drawer containing an autofocus field. Autofocus also works for fields beside a closed dialog.
+- f7338ed: Preserve whole-millisecond runner profile durations when creating or editing a profile. Show a field error for durations with sub-millisecond precision.
+- 55f3270: Disable a member's role selector while a role change for that member is in flight, so that repeated selections cannot send overlapping requests.
+- c8379fd: Check the roster in the query cache again when the user confirms a member removal or an ownership transfer. The console now closes the confirmation and sends no request when the cached roster is unusable or no longer lists an eligible target.
+- 527ef7e: Keep organization pages usable when an organization reply is incomplete. Open organization pages and their data from links with uppercase or mixed-case UUIDs.
+- fe79cdf: Show the selected request state in Show ended requests. A specific state disables the checkbox and shows whether that state is ended. All states restores the saved setting.
+- 9115bf4: Show newly created agent integrations even when the first integration list request is still pending.
+- 29ae182: Update the selected option label when its text changes while the Select list is closed.
+- 1b9a3a3: Refresh the cached Dev Sessions lists of an organization after a runner profile rename, so revisited lists show the new profile name.
+- b757fcb: Refresh the OwnSand link when the device pool request fails because OwnSand rejected the API key. The Overview then shows the key replacement guidance and stops requesting capacity.
+- 460d0ce: Show new personal API keys and invitation links as soon as creation succeeds. Refresh the API key list when a key is created during its first load.
+- ccf17c4: Refresh the per-user dev session limit in SandRun Settings while keeping unsaved edits available.
+- 28292d4: Refresh Requests and Runners after unlinking a GitHub installation so ended requests and retired runners appear in history immediately.
+- a4ed898: Show the invalid-address message when a GitHub setup callback contains an installation ID greater than the signed 64-bit limit.
+- 5ca226a: Reject a Windows base image in the runner profile form and in the mock API before submit, because the API requires a template for Windows.
+- ccf17c4: Rename the tide project to SandRun. The server, console, CLI, SDKs and Connect RPC package (`delino.sandrun.v1`) use the `sandrun` name, the `SANDRUN_` environment variable prefix, the `sandrun_` API key prefix and the `sandrun.delino.io` and `sandrun.api.delino.io` origins.
+- d4c17d7: Keep the OwnSand setup step incomplete when OwnSand rejects the saved API key. Guide users to Integrations to replace the key.
+- 5b70223: Cancel a queued request only when its start-attempt count still matches the count that the user confirmed. A stale confirmation of an earlier attempt no longer cancels a request that returned to the queue.
+- 3939658: Require each GitHub setup visit to load a fresh organization list before it links or offers a choice.
+- fbc2e1f: Require credential re-entry before retrying a failed agent integration update.
+- 9d77679: Wait for the signed-in user ID before offering Leave organization. If the ID is unavailable when the user confirms, close the dialog and let them open it again once the ID returns.
+- d340948: Use the number field's locale fallback when validating drafts under a page language tag that Intl cannot use. Fractional text stays available for validation on Enter, blur, and form submission.
+- 2f10fe9: Offer a "Start over" action in the Audit list when a continuation fails because its page token is invalid or expired, so the list reloads from the first page instead of retrying a token that can never succeed.
+- d3259fb: Refresh Requests after the API rejects cancellation of a request that has left the queue, and hide the stale Cancel action.
+- 55dbe83: Offer sign-in when a member role change, invitation revocation, or GitHub connection fails because the session ended. Keep the current page and its data visible.
+- b2ea27d: Keep SandRun setup on the Integrations step when the organization has only inactive GitHub installations and no agent integration. Check all GitHub installation pages for an active installation.
+- 098b08a: Load all agent integrations in Integrations and Runner profiles. If a later page fails with a transient error, keep the loaded integrations visible and let users retry that page.
+- 850a3ea: Block OwnSand API key replacement when a refresh removes or changes the link.
+- 69c6770: Hide the device management link and dismiss actions for cached rows when their lists require recovery. Keep eligible actions available after transient refresh errors.
+- 0520a25: Clarify that the user deleted the runner in the Simplified Chinese end reason.
+- 84105bb: Clear vendor-specific settings when the vendor changes in the create agent integration dialog. Cursor and Devin require a fresh pool or outpost name after a switch.
+- ccf17c4: Remove invitation secrets and GitHub setup queries from the address bar while SandRun restores the session. If the visitor is signed out, ask them to reopen the invitation or restart the GitHub setup after signing in.
+- e9ac763: Clear replacement invitation fragments from the address while signed out and show an empty invitation form after signing in without a new link.
+- 7dca5fe: Close management dialogs when a role refresh removes permission to submit them. Keep dialogs and drafts when the user still has permission, including confirmations to delete their own dev sessions.
+- be7325e: Close integration management dialogs and clear unsent credentials when a role refresh removes management access. Members can still read Integrations.
+- 72cd1cc: Show a retry action when the server repeats a page token while loading organizations, runner profiles, or invitations.
+- f4b6758: Keep the GitHub setup organization picker open for confirmation when a refresh leaves one eligible organization.
+- 7985149: Keep confirmation results scoped to the dialog opening that sent the request. Disable the confirmation button while its request runs.
+- ccf17c4: Show the SandRun queue as disconnected when its live stream stops with an error. Keep the last queue and runner counts visible until a retry completes a new snapshot.
+- ccf17c4: Offer a sign-in button when a SandRun Console request fails because the Logto session has ended.
+- 8d72697: Show every linked GitHub installation on the Integrations page. If a later page fails with a transient error, keep the loaded rows visible and let users retry that page. Owners and admins can manage installations on every loaded page.
+- 095b84e: Offer only Linux and macOS as guest OS choices for runner profiles and explain that Windows is not available yet. A runner profile that an earlier release saved with a Windows guest stays in the list with a note, and an administrator can move it to Linux or macOS, or delete it.
+- 0225fae: Correct console copy: the runner profile name rule, the runner deletion confirmation, the runner lost label in five languages, the API key hint in German and French, and the dev session limit range.
+- ccf17c4: Return to the SandRun console home page when no Logto sign-in redirect is pending.
+- ccf17c4: Deploy `sandrun-console` to Cloudflare Pages at `https://sandrun.delino.io` with the shared Logto tenant endpoint and the console's Logto application ID from the repository variables `LOGTO_ENDPOINT` and `SANDRUN_CONSOLE_LOGTO_APP_ID`, so the production console can sign in.
+- 2e5e2af: Preserve newer changes to untouched vCPU, memory and disk values when saving a runner profile edit.
+- 2b2fbda: Keep waiting requests in queue order when requests of the same priority enter the queue within one millisecond.
+- ccf17c4: Reject SandRun API and Logto origins that hide a path during URL normalization.
+- edcec0a: Validate the mock API flag against the resolved Rsbuild mode so production builds reject an enabled flag before compilation and development builds can use the mock.
+- 4b51821: Show a notice with a retry action on the signed-out screen when shared sign-out fails after the local session cleared.
+- 30f919c: Trim Unicode white space, including U+0085, from the edges of organization, personal API key and agent integration names before validation.
+- b44ac0d: Count Unicode code points in personal API key, agent integration and organization names. Keep the full name visible when it exceeds the limit.
+- 9912d3f: Show the sign-in error notice on `/callback` when the saved Logto sign-in session is unreadable. Keep the callback address and avoid an unhandled rejection.
+- 201cc55: Wrap long dev-session workspace paths in the Runner profiles list so readers can see the full value on narrow screens.
+- 86fd60f: Keep pending invitation submissions tied to their invitation, keep credentials out of the mutation cache, and refresh Audit events after API key changes.
+- c131ee4: Describe how the Requests page orders active and ended requests.
+- 33547f1: Show how to link OwnSand or replace its API key in the Overview device pool when the organization has no active link.
+- 7eb84a9: Dismiss member removal confirmations when refreshed permissions or roster data make the selected member ineligible for removal.
+- 04df428: Show the disconnected status and recovery action when the initial Overview queue stream fails.
+- 3ec4a9e: Reopen a form and submit it while an earlier request is still running. An earlier request cannot change the new form, navigate, or show a one-time secret or link after dismissal. The affected lists still refresh when the request succeeds.
+- dbe0e44: Keep the GitHub setup picker usable during organization refreshes, clear choices that lose eligibility, and preserve linking status and restart instructions after submission.
+- 6b64db2: Explain what happens to starting and running requests and busy GitHub jobs before an administrator unlinks an installation.
+- fecff99: Suppress late Connect GitHub errors after leaving the Integrations visit that started the request.
+- 952858d: Clear the API key and disable replacement when a refresh shows that the OwnSand link changed. Close the dialog and start again from Integrations.
+- 8425720: Hide stale OwnSand setup guidance when the link lookup returns a terminal error.
+- 45a1687: Close the OwnSand removal confirmation when a refresh shows that the link was removed, replaced, or recreated.
+- 684b839: Clear invitation errors when the user edits the invitation. The edited invitation can be submitted while a previous request is pending.
+- 4759dd1: Keep the current page and invitation input when an earlier invitation accept finishes after the user leaves or edits the form. The organization switcher still refreshes to include the organization they joined.
+- a5a1a21: Keep the pending invitation result when the same invitation link opens again. The page still ignores the result if the user edits the input, opens another link, or leaves the page.
+- 612c42c: Keep the organization creation dialog open if the response lacks a valid organization ID. The dialog keeps the entered name and asks the user to check the refreshed list before trying again.
+- 8e4fd10: Use Tab to focus the Audit events, Waiting requests and Devices tables. Use the left and right arrow keys to scroll them horizontally.
+- e5559c8: Enable keyboard scrolling in the Requests, Runners and Dev sessions tables when rows have no actions.
+- ccf17c4: Show SandRun setup actions when the data for the next step is available, even if unrelated requests are pending or fail.
+- 4aec725: Load every organization on the home page, in the organization switcher, and during GitHub App setup. Wait for the complete list before linking an installation and let users retry a failed list request during setup.
+- 218f8cd: Load pending invitations from every page so owners and admins can revoke any invitation from the Members page.
+- 7a5c22e: Load all runner profiles in Profiles, Requests, Runners and the Overview queue. If profile loading fails, offer a retry and keep the work lists and queue usable.
+- 5697c62: Hide invitation links and secrets as you enter them on the Organizations page. Use Show invitation to reveal the value when needed.
+- 235bc70: Keep the member roster readable while the console checks your identity. Role and removal controls become available for eligible members once the console knows who you are.
+- 2281130: Load every page of organization members on the Members page and in the ownership transfer picker. If a later page fails with a transient error, keep the loaded rows and ownership choices available and let users retry that page.
+- 078e088: Show account IDs for members with matching names and identify the selected account in each removal confirmation.
+- 7690657: Ask organization members to contact an admin when their organization is ready to create its first runner profile.
+- 4896547: Keep organization pages within the viewport on narrow screens by scrolling the section list within its own row.
+- bb1db98: Open newly created organizations immediately while the organization list refreshes in the background.
+- 4bb8751: Show recovery actions when the organization switcher cannot load. Keep cached choices available after transient refresh failures and hide them after terminal errors.
+- 59c5818: Show the active organization in the switcher when its URL contains an uppercase or mixed-case UUID.
+- 43d5529: Format SandRun Overview capacity, allocation, runner counts, and queue positions in the selected language. Preserve every digit of large capacity values.
+- 7ca4125: Show each eligible member’s full user ID when selecting and confirming an ownership transfer.
+- f254def: Allow revocation of expired personal API keys. Identify the selected key by its name and display prefix, and show its key ID when the name and prefix match another listed key.
+- bc1a129: Keep loaded pages, open dialogs and entered values visible when a refresh fails temporarily. Show a retry above the affected content and keep next-page retries next to their lists.
+- 9873f88: Keep the current page and history when GitHub setup finishes after the user leaves the setup page. The linked installation appears in Integrations.
+- 6340101: Explain why an agent-session runner profile cannot be saved when its saved integration is missing.
+- a9d07ac: Skip source updates when a runner profile edit leaves the selected source unchanged.
+- ccf17c4: Stop delivering buffered SandRun queue events and reconnecting after the watch is canceled.
+- bbe6397: Disable Save when stepping the dev session limit back to its saved value.
+- 87a21ff: Let users correct their SandRun organization choice during GitHub setup with the original callback. Deploy the API before the console so the console can recognize the mismatch.
+- 661ccfc: Show a link to the refreshed organization list after an invitation succeeds without an organization ID. Open a new invitation link to accept another invitation.
+- ead77e1: Refresh device capacity in Overview and Runners after changing the OwnSand link.
+- 007275e: Refresh Dev Sessions after a request is canceled or a runner is deleted.
+- 905ceb6: Refresh pending work-source lists after creating the first agent integration or linking the first GitHub installation so that setup shows the next step.
+- ccf17c4: Use the new invitation when a user opens another link on the SandRun invitation page.
+- c449afb: Restart the organization list after accepting an invitation so it includes the newly joined organization.
+- b14e908: Refresh Dev Sessions after removing a member so canceled sessions disappear from the default list and appear in history without a Delete action.
+- 673a8b4: Refresh pending invitations after a revoke is rejected because the invitation is no longer pending.
+- 173fe4d: Refresh Requests, Runners and Dev Sessions after removing an OwnSand link so the console no longer offers actions for work that ended.
+- 0cb3ca0: Refresh Requests, Runners, and Dev Sessions after deleting a runner profile so ended work no longer appears with active actions.
+- c170818: Show a field error when a SandRun organization, personal API key or agent integration name contains control characters after trimming.
+- 6c98b79: Reject malformed API origins and Logto endpoints during console builds and development server startup. The error identifies the configuration variable and omits its value.
+- cc684c6: Keep queue wait current on the Requests page while requests are queued.
+- fb7e7f5: Keep previously loaded rows when an agent integration page repeats a continuation token. Retry the rejected page so users can recover without reloading the earlier pages.
+- 0b22af7: Return to the organization list after leaving or deleting an organization.
+- 33513e1: Show display names from later organization roster pages in Audit and Dev Sessions. Keep loaded names visible if a roster page fails.
+- 1bc88dd: Focus the runner group picker when it first appears in the Change runner group dialog.
+- a8b11c8: Keep runner profile names and filters usable after temporary refresh failures. When profiles become unavailable, show their IDs and clear the applied filter until the profile list recovers.
+- 504d452: Show field errors for invalid runner profile resources and for idle TTLs that exceed the maximum TTL.
+- 2f09d1d: Show whether the selected runner state includes ended runners. Restore the previous Show ended runners setting when you select All states.
+- ccf17c4: Show a retryable sign-in failure alert when the SandRun console cannot start sign-in after a session ends.
+- cc685e1: Hide setup guidance based on an earlier GitHub result when the current scan fails. A known agent integration still advances setup to runner profiles.
+- bda7d2e: Show the final state, end reason and queue wait when a later Requests page returns an ended copy of an open request. Keep the row in its original position and remove Cancel.
+- fb1a936: Show each request once when pages overlap in the SandRun Requests table.
+- 6bfd780: Show a retry message when Delino sign-in fails before the Logto redirect.
+- b1ba757: Close the SandRun queue watch without starting another stream read when the caller resumes after cancellation.
+- 99fc6ae: Stop reconnecting queue watches and reattaching dev-session exec streams after a terminal server status. Preserve the Connect code and keep credentials out of the error message.
+- 9cedf4e: Show runner profile queue wait limits below one second in milliseconds.
+- e0f0e44: Close agent integration edit and delete dialogs and runner deletion confirmations when a terminal list error makes their cached records unavailable.
+- 3983024: Keep generated UUID v7 identifiers in order when the clock returns readings before the Unix epoch or when the generator recovers from a non-finite reading.
+- 274b438: Validate the Logto endpoint in development and production even when the application ID is blank or missing.
+- 5f3934d: Reject fractional runner profile resources even when the browser rounds them to a whole number.
+- f1934fe: Show field errors for invalid vCPU, memory, and disk values when creating or editing a runner profile. Keep the entered values so you can correct them before saving.
+- d23b0ee: Show a Workspace path error before saving a dev-session runner profile with a path that the selected guest OS does not accept.
+- fcb72c5: Keep invalid Warm count entries visible and block runner profile saves until the count is a whole number from 0 to 10.
+- 1b64dad: Close runner and dev session deletion confirmations when a refreshed list shows the selected work ended or removed. Close runner confirmations when deletion has already started.
+- 4a6b34e: Limit the final component of a dev session workspace path to 191 UTF-8 bytes, so that the sync file names next to it fit the 255-byte file name limit of the guest. Sync and download of an older profile with a longer component now fail early with a clear error.
+- 8ffffd7: Wrap long agent integration names so the full name and vendor stay readable on narrow screens.
+- 2a9b6ea: Wrap long GitHub logins in installation rows so the login, state and both actions stay readable on narrow screens.
+- b7083a9: Wrap long organization names on the Organizations page so the full name and role badge fit on narrow screens.
+- a38d7f6: Wrap long personal API key names so the full name and state fit beside Revoke on narrow screens.
+- c9b96a6: Refresh only the submitting organization's GitHub or agent integration data after a delayed setup completes. A pending Show more request in another organization now continues and appends its page.
+- d0a3339: Show a nonempty `SelectOption` label in both the list and the selected trigger. When the label is omitted and the child text is blank, show the option value in both places.
+- 02d1c70: Send the OwnSand link and key replacement request through the Connect transport directly. The OwnSand API key no longer stays in the shared mutation cache after the request settles.
+- 4b6d5db: Show the key ID in an open API key revoke confirmation as soon as a refresh brings in a key with the same name and display prefix.
+- b7c7d75: Skip inert autofocus fields when a dialog opens so the first eligible marked field receives focus.
+- e1cab98: Skip runner profile updates when only the case or whitespace of the template ID changed.
+- 9add567: Stop loading agent integration pages when a pagination token repeats. Show loaded integrations with an incomplete-list error and let users retry from the first page. Keep affected agent-session profile forms open with their edits until the integration list is available again.
+- 6e97c5f: Stop member paging when a page repeats a continuation token. Keep the loaded members visible and let users retry the failed page.
+- 8b17e41: Translate runner profile form errors when the selected language changes, so an open form keeps its draft and shows its errors in the new language.
+- 18a682f: Trim whitespace around the configured API origin and use the default when the trimmed value is empty.
+- 524e7bd: Use English plural rules when a translated plural group falls back to English.
+- d0a17c5: Check the selected runner group against the latest group list in the query cache when saving. A group that a refresh has just removed is no longer sent to the server.
+- c446aad: Validate the runner profile idle TTL, maximum TTL and maximum queue wait fields as exact decimals from the typed text. A draft such as `1.0010000000000001` minutes now shows the whole-millisecond error instead of rounding to 60060 ms.
+- e99ac8e: Validate OwnSand template IDs before saving runner profiles. The mock API rejects malformed template IDs and stores valid IDs in lowercase.
+- bd8c142: Keep invalid per-user dev session limits visible in Settings and show a validation error without saving them.
+- b032c27: Warn in the OwnSand link removal confirmation that removal ends every queued, starting and running request, including requests that have no runner.
+- 7d3391d: Wrap long agent integration names inside runner profile rows.
+- 10d34a6: Wrap long runner profile names so the full title remains readable beside Edit and Delete on narrow screens.
+- c24462e: Wrap long organization names in the navigation so the full name and role fit on mobile and desktop.
+- 5bdb3d9: Keep toast messages and controls visible on narrow screens. Long labels wrap within the toast, and controls move to later rows when they need more room.
+- Updated dependencies [b6a690e]
+- Updated dependencies [fcf4ad0]
+- Updated dependencies [293ff22]
+- Updated dependencies [cd8c04d]
+- Updated dependencies [abc65e1]
+- Updated dependencies [0c3b942]
+- Updated dependencies [db22787]
+- Updated dependencies [37202d5]
+- Updated dependencies [86e0e4d]
+- Updated dependencies [d3ee340]
+- Updated dependencies [848d701]
+- Updated dependencies [75df024]
+- Updated dependencies [d49a1b2]
+- Updated dependencies [5d0a37d]
+- Updated dependencies [17ccc0f]
+- Updated dependencies [5c1bb3e]
+- Updated dependencies [f044103]
+- Updated dependencies [04632d9]
+- Updated dependencies [037d54c]
+- Updated dependencies [e2f9c30]
+- Updated dependencies [afdc7d5]
+- Updated dependencies [ce02d58]
+- Updated dependencies [226eb29]
+- Updated dependencies [496d159]
+- Updated dependencies [8532015]
+- Updated dependencies [63d1a0c]
+- Updated dependencies [0c49df1]
+- Updated dependencies [816fa92]
+- Updated dependencies [b07cb6b]
+- Updated dependencies [a4463aa]
+- Updated dependencies [4b762f0]
+- Updated dependencies [f07b249]
+- Updated dependencies [1cba492]
+- Updated dependencies [e4cab82]
+- Updated dependencies [2b5afb0]
+- Updated dependencies [cc28a9a]
+- Updated dependencies [cc28a9a]
+- Updated dependencies [9dc0c73]
+- Updated dependencies [0781d1f]
+- Updated dependencies [7e05aea]
+- Updated dependencies [a50482d]
+- Updated dependencies [c04e902]
+- Updated dependencies [5d29abd]
+- Updated dependencies [18cbeab]
+- Updated dependencies [3150fa7]
+- Updated dependencies [68d3d02]
+- Updated dependencies [bb2fa89]
+- Updated dependencies [c6d1bb6]
+- Updated dependencies [65071e2]
+- Updated dependencies [1995dfe]
+- Updated dependencies [c0e133b]
+- Updated dependencies [e351466]
+- Updated dependencies [37b154b]
+- Updated dependencies [d85bde6]
+- Updated dependencies [3fddcfc]
+- Updated dependencies [29ae182]
+- Updated dependencies [d02ecd8]
+- Updated dependencies [5831727]
+- Updated dependencies [d559fd3]
+- Updated dependencies [5403c60]
+- Updated dependencies [2b92665]
+- Updated dependencies [7df2911]
+- Updated dependencies [190e47e]
+- Updated dependencies [238bcb3]
+- Updated dependencies [ccf17c4]
+- Updated dependencies [5b70223]
+- Updated dependencies [d340948]
+- Updated dependencies [9c5d293]
+- Updated dependencies [bd2a39b]
+- Updated dependencies [21efea9]
+- Updated dependencies [767c9fb]
+- Updated dependencies [112c2ae]
+- Updated dependencies [57398c2]
+- Updated dependencies [ccf17c4]
+- Updated dependencies [bbe6397]
+- Updated dependencies [87a21ff]
+- Updated dependencies [ccf17c4]
+- Updated dependencies [b6d7148]
+- Updated dependencies [97671fb]
+- Updated dependencies [b6d7148]
+- Updated dependencies [0fcaae8]
+- Updated dependencies [b324c70]
+- Updated dependencies [56de8b3]
+- Updated dependencies [16b766d]
+- Updated dependencies [a15b419]
+- Updated dependencies [6e6e1c2]
+- Updated dependencies [7cd831b]
+- Updated dependencies [e823be3]
+- Updated dependencies [a0a7f8d]
+- Updated dependencies [e6db4fc]
+- Updated dependencies [4ee7ee8]
+- Updated dependencies [654231e]
+- Updated dependencies [e7b01dc]
+- Updated dependencies [c3c90e0]
+- Updated dependencies [b1ba757]
+- Updated dependencies [99fc6ae]
+- Updated dependencies [3983024]
+- Updated dependencies [507a5c6]
+- Updated dependencies [5f88a90]
+- Updated dependencies [d0a3339]
+- Updated dependencies [f61aacc]
+- Updated dependencies [9bbafe7]
+- Updated dependencies [b7c7d75]
+- Updated dependencies [0f44eeb]
+- Updated dependencies [a21ee78]
+- Updated dependencies [75027d4]
+- Updated dependencies [d86d255]
+- Updated dependencies [524e7bd]
+- Updated dependencies [bd8c142]
+- Updated dependencies [ce6371f]
+- Updated dependencies [cfaa094]
+- Updated dependencies [5bdb3d9]
+  - delino-ui@0.0.1
+  - @delino/sandrun-protos@0.0.1
+  - sandrun-sdk@0.0.1
+  - delino-i18n@0.1.0

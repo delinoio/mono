@@ -993,7 +993,7 @@ function placeSandbox(
   networkMode: NetworkMode,
 ): Device {
   const deviceId = placement?.deviceId;
-  if (deviceId === undefined || deviceId === "") {
+  if (deviceId === undefined) {
     const online = devices.find(
       (d) =>
         d.state === DeviceState.ONLINE &&
@@ -1040,6 +1040,27 @@ function placeSandbox(
 const PAGE_TOKEN_PREFIX = "v1:";
 const UUID_V7 =
   /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/**
+ * Mirrors `validate.UUIDv7` in `go/ownsand/validate` for a device ID: an empty
+ * or malformed value is an InvalidArgument error, never a not-found result. A
+ * valid ID in either hex case that names no device stays the caller's
+ * not-found or empty-result case.
+ */
+function requireDeviceId(value: string, field: string): void {
+  if (value === "") {
+    throw new ConnectError(
+      `invalid ${field}: is required`,
+      Code.InvalidArgument,
+    );
+  }
+  if (!UUID_V7.test(value)) {
+    throw new ConnectError(
+      `invalid ${field}: must be a canonical UUID v7`,
+      Code.InvalidArgument,
+    );
+  }
+}
 
 /** The timestamp of the seeded IDs, so that a created ID sorts after them. */
 const SEEDED_ID_MS = 0x0193a0000000;
@@ -1628,14 +1649,17 @@ function createMockTransportFor(
           );
         }
         const value = secret("osi");
+        // Read the clock once so the lifetime is exactly seven days even when
+        // the clock advances between two reads.
+        const createdAtMs = now();
         const invitation = create(InvitationSchema, {
           invitationId: newMockId(),
           organizationId: req.organizationId,
           role: req.role,
           state: InvitationState.PENDING,
           createdBy: { kind: PrincipalKind.USER, id: userId },
-          createTime: ts(),
-          expireTime: ts(7 * 24 * HOUR),
+          createTime: timestampFromMs(createdAtMs),
+          expireTime: timestampFromMs(createdAtMs + 7 * DAY_MS),
           secretPrefix: value.slice(0, 8),
         });
         org.invitations.push({ invitation, secret: value });
@@ -1884,17 +1908,20 @@ function createMockTransportFor(
       },
       getDevice(req) {
         const { org } = membership(req.organizationId);
+        requireDeviceId(req.deviceId, "device_id");
         return { device: findDevice(org, req.deviceId) };
       },
       updateDeviceLimits(req) {
         // Legacy RPC: a missing value reads as zero.
         const { org, role } = membership(req.organizationId);
         requireAdmin(role);
+        requireDeviceId(req.deviceId, "device_id");
         return { device: applyDeviceLimits(org, req.deviceId, req.limits) };
       },
       replaceDeviceLimits(req) {
         const { org, role } = membership(req.organizationId);
         requireAdmin(role);
+        requireDeviceId(req.deviceId, "device_id");
         const l = req.limits;
         // Explicit zero counts as present. Check capacities before overcommit.
         const missing =
@@ -1942,6 +1969,7 @@ function createMockTransportFor(
       removeDevice(req) {
         const { org, role } = membership(req.organizationId);
         requireAdmin(role);
+        requireDeviceId(req.deviceId, "device_id");
         const previous = findDevice(org, req.deviceId);
         const device = create(DeviceSchema, {
           deviceId: previous.deviceId,
@@ -2114,6 +2142,13 @@ function createMockTransportFor(
         // The real API validates the network mode after the TTLs and before the
         // replay lookup and placement.
         requireNetworkMode(req.network);
+        // Like the real API, an explicit placement device ID (even an empty
+        // one) must be a UUID v7. The check runs before the replay lookup and
+        // any state change, so a rejected request leaves no allocation and the
+        // same idempotency key stays usable.
+        if (req.placement?.deviceId !== undefined) {
+          requireDeviceId(req.placement.deviceId, "placement.device_id");
+        }
         // Map entries serialize in insertion order, so sort labels first to make
         // the comparison independent of label order (the real API hashes a
         // deterministic encoding).
@@ -2205,6 +2240,9 @@ function createMockTransportFor(
             "invalid state: must be a sandbox state",
             Code.InvalidArgument,
           );
+        }
+        if (req.deviceId !== undefined) {
+          requireDeviceId(req.deviceId, "device_id");
         }
         const projected = org.sandboxes.map((s) => {
           const displayed = sandboxDisplayState?.(s);
@@ -2339,6 +2377,9 @@ function createMockTransportFor(
         const { org } = membership(req.organizationId);
         // Stored IDs are canonical lowercase; match filters case-insensitively.
         const sandboxFilter = req.sandboxId?.toLowerCase();
+        if (req.deviceId !== undefined) {
+          requireDeviceId(req.deviceId, "device_id");
+        }
         const deviceFilter = req.deviceId?.toLowerCase();
         const filtered = org.snapshots
           .filter(
