@@ -1566,9 +1566,17 @@ import { useEffect } from 'react'
 const keyCallbacks = new Map<string, Set<() => void>>()
 
 function handleKeydown(event: KeyboardEvent) {
-  if (event.metaKey) {
-    keyCallbacks.get(event.key)?.forEach(callback => callback())
-  }
+  if (!event.metaKey) return
+
+  // Isolate each callback so one that throws does not stop the others.
+  // reportError() surfaces the error to the global error handler, like an uncaught listener error.
+  keyCallbacks.get(event.key)?.forEach(callback => {
+    try {
+      callback()
+    } catch (error) {
+      reportError(error)
+    }
+  })
 }
 
 function useKeyboardShortcut(key: string, callback: () => void) {
@@ -1603,6 +1611,8 @@ function Profile() {
   // ...
 }
 ```
+
+A shared listener runs every callback in one loop, so a callback that throws would stop the callbacks after it. Separate listeners do not have this problem. The example catches each callback's error and reports it with `reportError(error)`, which keeps the error visible as an uncaught error. Only callbacks registered for the pressed key run, and each hook instance removes only its own registration on cleanup. If `reportError` is not available in your target browsers, use `queueMicrotask(() => { throw error })` instead.
 
 ### 4.2 Use Passive Event Listeners for Scrolling Performance
 
