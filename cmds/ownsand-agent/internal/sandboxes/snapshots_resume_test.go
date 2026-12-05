@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
@@ -46,6 +47,34 @@ func requireSnapshotFailedClean(t *testing.T, e *env, snapID string, entry *owns
 		t.Fatalf("snapshot %v %v, want an INTERNAL error and no entry", entry, err)
 	}
 	requireNoSnapshot(t, e, snapID)
+}
+
+// requireSnapshotFailedLog checks the "snapshot failed" record in the text
+// log: its error attribute must lead with the capture error. The manager joins
+// a later resume error after the capture error, so the resume error may follow
+// as a secondary cause but must not come first.
+func requireSnapshotFailedLog(t *testing.T, logText, wantCause, secondaryCause string) {
+	t.Helper()
+	var failed []string
+	for _, line := range strings.Split(logText, "\n") {
+		if strings.Contains(line, `msg="snapshot failed"`) {
+			failed = append(failed, line)
+		}
+	}
+	if len(failed) != 1 {
+		t.Fatalf("%d snapshot failed log records, want 1; log:\n%s", len(failed), logText)
+	}
+	_, errAttr, ok := strings.Cut(failed[0], " error=")
+	if !ok {
+		t.Fatalf("snapshot failed record %q has no error attribute", failed[0])
+	}
+	errAttr = strings.TrimPrefix(errAttr, `"`)
+	if !strings.HasPrefix(errAttr, wantCause) {
+		t.Errorf("snapshot failed error %q does not lead with the capture error %q", errAttr, wantCause)
+	}
+	if i := strings.Index(errAttr, secondaryCause); i >= 0 && i < len(wantCause) {
+		t.Errorf("snapshot failed error %q names the resume error %q as the primary cause", errAttr, secondaryCause)
+	}
 }
 
 func requireNoSnapshot(t *testing.T, e *env, snapID string) {
@@ -139,9 +168,11 @@ func TestSnapshotResumeFailureRecordsSourcePaused(t *testing.T) {
 
 // TestSnapshotCaptureAndResumeFailureRecordsSourcePaused checks that a
 // capture error stays the command result while the paused source is still
-// recorded.
+// recorded, and that the manager log names the capture error as the cause of
+// the failure and not the later resume error.
 func TestSnapshotCaptureAndResumeFailureRecordsSourcePaused(t *testing.T) {
-	e := newEnv(t)
+	logs := &lockedBuffer{}
+	e := newEnvWithLogger(t, slog.New(slog.NewTextHandler(logs, nil)))
 	e.rt.snapshotViaHelper = true
 	id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
 	snapID, _ := uuidv7.NewString()
@@ -154,6 +185,7 @@ func TestSnapshotCaptureAndResumeFailureRecordsSourcePaused(t *testing.T) {
 	if got := e.sandboxState(id); got != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
 		t.Fatalf("source state %v, want PAUSED", got)
 	}
+	requireSnapshotFailedLog(t, logs.String(), "disk copy failed", "hcs: resume rejected")
 	e.rt.mu.Lock()
 	e.rt.resumeErr = nil
 	e.rt.mu.Unlock()
@@ -222,8 +254,54 @@ func TestSnapshotUncertainTransitionBypassesRecordedStateShortcut(t *testing.T) 
 	}
 }
 
+// terminalSourceBound bounds each wait of the terminal-source fixture. The
+// fixture must fail inside it, and not at the package timeout, when the
+// capture never starts or the command lock is never released.
+const terminalSourceBound = 10 * time.Second
+
+// driveTerminalSource ends the source VM once the capture started and then
+// lets the capture finish. It waits for started, the bound and testDone, so a
+// capture that never starts cannot leave it blocked. It always closes release
+// when it returns, so a fake capture that already started cannot stay blocked.
+// The returned channel receives the outcome once and is closed when the
+// helper has returned, so a later receive joins the helper.
+func driveTerminalSource(started <-chan struct{}, source *fakeVM, release chan<- struct{}, bound time.Duration, testDone <-chan struct{}) <-chan error {
+	result := make(chan error, 1)
+	go func() {
+		defer close(result)
+		defer close(release)
+		timer := time.NewTimer(bound)
+		defer timer.Stop()
+		select {
+		case <-started:
+			source.stop()
+			result <- nil
+		case <-timer.C:
+			result <- fmt.Errorf("snapshot capture did not start within %v", bound)
+		case <-testDone:
+			result <- errors.New("test ended before the snapshot capture started")
+		}
+	}()
+	return result
+}
+
+// awaitSandboxStateWithin waits for the sandbox state and explains a miss
+// by the command lock, which is what keeps the exit watcher from ending the
+// sandbox after the snapshot command returned.
+func awaitSandboxStateWithin(m *Manager, id string, want ownsandv1.SandboxState, bound time.Duration) error {
+	err := pollSandboxStateWithin(func() ownsandv1.SandboxState {
+		state, _ := m.State(id)
+		return state
+	}, want, bound)
+	if err != nil {
+		return fmt.Errorf("sandbox %s did not reach %v within %v after the snapshot command returned (%w): the sandbox command lock was probably not released", id, want, bound, err)
+	}
+	return nil
+}
+
 func TestSnapshotTerminalSourceReleasesCommandLock(t *testing.T) {
 	e := newEnv(t)
+	e.closeBound = terminalSourceBound
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	snapID, err := uuidv7.NewString()
 	if err != nil {
@@ -234,18 +312,125 @@ func TestSnapshotTerminalSourceReleasesCommandLock(t *testing.T) {
 	e.rt.snapStarted, e.rt.snapBlock = started, release
 	e.rt.snapshotErr = errors.New("resume after snapshot: VM reached a terminal state")
 	source := e.rt.vms[id]
-	go func() {
-		<-started
+	testDone := make(chan struct{})
+	driven := driveTerminalSource(started, source, release, terminalSourceBound, testDone)
+	// Runs before the manager Close of newEnv: it releases the fake VM and
+	// joins the helper with bounded waits, without the command lock under test.
+	t.Cleanup(func() {
+		close(testDone)
 		source.stop()
-		close(release)
-	}()
+		select {
+		case <-driven:
+		case <-time.After(terminalSourceBound):
+			t.Errorf("terminal-source helper did not finish within %v", terminalSourceBound)
+		}
+	})
 
 	entry, err := e.m.CreateSnapshot(context.Background(), &ownsandv1.CreateSnapshotCommand{SnapshotId: snapID, SandboxId: id})
+	if drivenErr := <-driven; drivenErr != nil {
+		t.Fatal(drivenErr)
+	}
 	requireSnapshotFailedClean(t, e, snapID, entry, err)
-	waitState(t, e.m, id, ownsandv1.SandboxState_SANDBOX_STATE_FAILED)
+	if err := awaitSandboxStateWithin(e.m, id, ownsandv1.SandboxState_SANDBOX_STATE_FAILED, terminalSourceBound); err != nil {
+		t.Fatal(err)
+	}
 	if reason := endReason(e.m, id); reason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE {
 		t.Fatalf("source end reason %v, want LOST_ON_DEVICE", reason)
 	}
+}
+
+// TestTerminalSourceFixtureFailsWithinBound is the negative check of the
+// terminal-source fixture: with a capture that never starts, a test that ends
+// first, or a command lock that is never released, the fixture reports a clear
+// failure within its bound and not at the package timeout.
+func TestTerminalSourceFixtureFailsWithinBound(t *testing.T) {
+	t.Run("capture never starts", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			const bound = time.Minute
+			start := time.Now()
+			release := make(chan struct{})
+			// A capture that never starts leaves started open.
+			driven := driveTerminalSource(make(chan struct{}), &fakeVM{exited: make(chan struct{})}, release, bound, make(chan struct{}))
+			err := <-driven
+			if err == nil || !strings.Contains(err.Error(), "did not start within 1m0s") {
+				t.Fatalf("outcome %v, want a capture-did-not-start error", err)
+			}
+			if elapsed := time.Since(start); elapsed != bound {
+				t.Fatalf("helper failed after %v, want the %v bound", elapsed, bound)
+			}
+			synctest.Wait()
+			select {
+			case <-release:
+			default:
+				t.Fatal("helper returned without closing release")
+			}
+		})
+	})
+
+	t.Run("test ends before capture starts", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			testDone := make(chan struct{})
+			release := make(chan struct{})
+			driven := driveTerminalSource(make(chan struct{}), &fakeVM{exited: make(chan struct{})}, release, time.Hour, testDone)
+			close(testDone)
+			if err := <-driven; err == nil || !strings.Contains(err.Error(), "test ended") {
+				t.Fatalf("outcome %v, want a test-ended error", err)
+			}
+			synctest.Wait()
+			select {
+			case <-release:
+			default:
+				t.Fatal("helper returned without closing release")
+			}
+		})
+	})
+
+	t.Run("command lock never released", func(t *testing.T) {
+		const bound = 200 * time.Millisecond
+		e := newEnv(t)
+		id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+		e.m.mu.Lock()
+		sb := e.m.sandboxes[id]
+		e.m.mu.Unlock()
+		// Hold the sandbox command lock like a regression that skips the
+		// unlock after a snapshot command. The exit watcher blocks on it.
+		sb.cmdMu.Lock()
+		unlocked := false
+		unlock := func() {
+			if !unlocked {
+				unlocked = true
+				sb.cmdMu.Unlock()
+			}
+		}
+		t.Cleanup(unlock)
+		e.rt.vms[id].stop()
+
+		start := time.Now()
+		err := awaitSandboxStateWithin(e.m, id, ownsandv1.SandboxState_SANDBOX_STATE_FAILED, bound)
+		if err == nil || !strings.Contains(err.Error(), "command lock was probably not released") {
+			t.Fatalf("await = %v, want a command-lock error", err)
+		}
+		if elapsed := time.Since(start); elapsed > bound+terminalSourceBound {
+			t.Fatalf("await took %v, want about %v", elapsed, bound)
+		}
+
+		// The exit watcher is still blocked on the lock, so Close does not
+		// return. The bounded close reports it instead of waiting forever.
+		start = time.Now()
+		err = closeWithin(e.m, bound)
+		if err == nil || !strings.Contains(err.Error(), "never released") {
+			t.Fatalf("closeWithin = %v, want a blocked-Close error", err)
+		}
+		if elapsed := time.Since(start); elapsed > bound+terminalSourceBound {
+			t.Fatalf("closeWithin took %v, want about %v", elapsed, bound)
+		}
+
+		// With the lock released the same Close finishes.
+		unlock()
+		if err := closeWithin(e.m, terminalSourceBound); err != nil {
+			t.Fatalf("closeWithin after unlock: %v", err)
+		}
+	})
 }
 
 // TestSnapshotExitedSourceWithStalePausedOutcomeIsNotRecordedPaused checks
