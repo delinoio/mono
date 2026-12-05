@@ -301,6 +301,28 @@ func TestChannelLifecycleCommandsAndRemoval(t *testing.T) {
 
 // requireEmptyStateDir checks that cleanup removed all state. The empty
 // enrollment lock file stays so later operations use the same lock.
+// matchDirEntries returns the paths of the entries in dir whose base name
+// matches the filepath.Match pattern. It lists dir literally, so a dir that
+// contains glob metacharacters (for example a TMPDIR such as "tmp[1]") is
+// never read as part of a pattern, and it returns the ReadDir error.
+func matchDirEntries(dir, pattern string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var matches []string
+	for _, entry := range entries {
+		ok, err := filepath.Match(pattern, entry.Name())
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			matches = append(matches, filepath.Join(dir, entry.Name()))
+		}
+	}
+	return matches, nil
+}
+
 func requireEmptyStateDir(t *testing.T, st *store.Store) {
 	t.Helper()
 	entries, err := os.ReadDir(st.Path())
@@ -1803,7 +1825,7 @@ func TestImportStopsWithItsChannelContext(t *testing.T) {
 			if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("snapshot directory after an interrupted import: %v", err)
 			}
-			if left, err := filepath.Glob(filepath.Join(f.h.st.Path(store.SnapshotsDir), ".import-*")); err != nil || len(left) != 0 {
+			if left, err := matchDirEntries(f.h.st.Path(store.SnapshotsDir), ".import-*"); err != nil || len(left) != 0 {
 				t.Fatalf("temporary archives after interruption: %v, %v", left, err)
 			}
 			if res := f.h.command(f.command(id, false)); res.GetError() != nil {

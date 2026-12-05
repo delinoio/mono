@@ -37,7 +37,14 @@ func TestEnrollStopsBeforeCallWhenPendingKeyIsNotDurable(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			root := t.TempDir()
+			// Production resolves the state directory with filepath.EvalSymlinks
+			// before it flushes, so the permission error names the physical
+			// path. Resolve the fixture root the same way, once, so the
+			// expected path is right when TMPDIR is a symlink.
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
 			dir := filepath.Join(root, "parent", "child", "state")
 			st, err := store.Open(dir)
 			if err != nil {

@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -64,7 +63,7 @@ func TestRemovalWaitsForSnapshotExportToReleaseItsArchive(t *testing.T) {
 	h.sendCommand(&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_ExportSnapshot{ExportSnapshot: &ownsandv1.ExportSnapshotCommand{SnapshotId: snapID, PartSizeBytes: 512}}})
 	waitClosed(t, hold.entered, "the snapshot upload")
 	archives := func() []string {
-		matches, err := filepath.Glob(st.Path(store.SnapshotsDir, ".export-*.tar"))
+		matches, err := matchDirEntries(st.Path(store.SnapshotsDir), ".export-*.tar")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -113,7 +112,11 @@ func TestExportRefusedAfterRemovalDrain(t *testing.T) {
 	if !errors.As(err, &refusal) || refusal.Code != ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION {
 		t.Fatalf("export after the drain = %v, want FAILED_PRECONDITION", err)
 	}
-	if got, _ := filepath.Glob(st.Path(store.SnapshotsDir, ".export-*.tar")); len(got) != 0 {
+	got, err := matchDirEntries(st.Path(store.SnapshotsDir), ".export-*.tar")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
 		t.Fatalf("refused export left archives %v", got)
 	}
 }
