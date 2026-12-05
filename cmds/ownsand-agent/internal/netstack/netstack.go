@@ -540,6 +540,9 @@ func (n *Network) startProxy(f *flow, pending *pendingTCP, relay func(), conns .
 		}
 		delete(n.flows, f)
 		n.mu.Unlock()
+		// The guest side of a revoked TCP flow gets a reset, as in
+		// enforcePolicy, and not an orderly close.
+		abortAll(conns)
 		for _, c := range conns {
 			c.Close()
 		}
@@ -660,16 +663,22 @@ func (n *Network) enforcePolicy() {
 		}
 		// Reset the guest side before the host side closes, or the relay
 		// would end the guest connection with an orderly close first.
-		for _, c := range closers {
-			if a, ok := c.(interface{ Abort() }); ok {
-				a.Abort()
-			}
-		}
+		abortAll(closers)
 		for _, c := range closers {
 			c.Close()
 		}
 		n.logger.Info("closed a relay flow after the network policy changed",
 			"transport", string(f.transport), "destination", f.dst.String(), "port", f.port)
+	}
+}
+
+// abortAll resets every connection that can abort, the guest side of a TCP
+// flow, so that the guest sees an error and not an orderly close.
+func abortAll(conns []io.Closer) {
+	for _, c := range conns {
+		if a, ok := c.(interface{ Abort() }); ok {
+			a.Abort()
+		}
 	}
 }
 

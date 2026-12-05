@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -93,6 +94,15 @@ func startInertFlow(t *testing.T, n *Network, dst netip.Addr) (*flow, *closeReco
 	}
 	return f, conn, ended
 }
+
+// abortRecorder is a closeRecorder that also records a reset, like the guest
+// side of a TCP flow.
+type abortRecorder struct {
+	closeRecorder
+	aborted atomic.Bool
+}
+
+func (c *abortRecorder) Abort() { c.aborted.Store(true) }
 
 func isClosed(c *closeRecorder) bool {
 	select {
@@ -196,13 +206,16 @@ func TestPolicyRefreshRefusesFlowThatPredatesChange(t *testing.T) {
 	policy.deny(dst)
 	waitFor(t, "the flow to be revoked", func() bool { return n.flowRevoked(f) })
 
-	conn := &closeRecorder{closed: make(chan struct{})}
+	conn := &abortRecorder{closeRecorder: closeRecorder{closed: make(chan struct{})}}
 	ran := false
 	if n.startProxy(f, nil, func() { ran = true }, conn) {
 		t.Fatal("startProxy started a revoked flow")
 	}
-	if !isClosed(conn) || ran {
-		t.Fatalf("a revoked flow left its connection open or ran its relay: closed=%v ran=%v", isClosed(conn), ran)
+	if !isClosed(&conn.closeRecorder) || ran {
+		t.Fatalf("a revoked flow left its connection open or ran its relay: closed=%v ran=%v", isClosed(&conn.closeRecorder), ran)
+	}
+	if !conn.aborted.Load() {
+		t.Fatal("a revoked flow closed its guest connection without a reset")
 	}
 	n.mu.Lock()
 	tracked := len(n.flows)
