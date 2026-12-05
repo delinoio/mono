@@ -1070,6 +1070,50 @@ test("listSessions rejects undefined vendor and state enum values", async () => 
 
 const KIB = 1024;
 
+test("rejects a secret value that contains a NUL character without changing rows", async () => {
+  const transport = createMockTransport();
+  const credentials = createClient(CredentialService, transport);
+  const organizationId = MOCK_IDS.acme;
+  const listSecrets = async () =>
+    (await credentials.listSessionSecrets({ organizationId, pageSize: 200 }))
+      .secrets;
+
+  const before = await listSecrets();
+  // A new secret with a NUL, in the middle and at either end, is not created.
+  for (const value of ["ab\u0000cd", "\u0000", "abc\u0000", "\u0000abc"]) {
+    await expect(
+      credentials.setSessionSecret({ organizationId, name: "WITH_NUL", value }),
+    ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  }
+  expect(await listSecrets()).toEqual(before);
+
+  // A replacement with a NUL leaves the stored row, and its value time,
+  // unchanged.
+  await credentials.setSessionSecret({
+    organizationId,
+    name: "REPLACED",
+    value: "first",
+  });
+  const [stored] = (await listSecrets()).filter((r) => r.name === "REPLACED");
+  await expect(
+    credentials.setSessionSecret({
+      organizationId,
+      name: "REPLACED",
+      value: "se\u0000cond",
+    }),
+  ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  expect((await listSecrets()).filter((r) => r.name === "REPLACED")).toEqual([
+    stored,
+  ]);
+
+  // A value without a NUL is still accepted.
+  await credentials.setSessionSecret({
+    organizationId,
+    name: "REPLACED",
+    value: "second",
+  });
+});
+
 test("rejects an oversized secret value and a 101st secret without changing rows", async () => {
   const transport = createMockTransport();
   const credentials = createClient(CredentialService, transport);

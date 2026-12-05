@@ -2207,6 +2207,14 @@ export function createMockTransport(
             Code.InvalidArgument,
           );
         }
+        // A NUL cannot be part of an environment value, so the bridge exec
+        // could not pass it on. Reject it before any row changes.
+        if (req.value.includes("\u0000")) {
+          throw new ConnectError(
+            "the secret value must not contain a NUL character",
+            Code.InvalidArgument,
+          );
+        }
         // The value itself is never kept: only its encoded size, which
         // CreateSession needs for the combined environment limit.
         const valueBytes = utf8.encode(req.value).byteLength;
