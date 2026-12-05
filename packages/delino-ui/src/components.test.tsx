@@ -2669,6 +2669,89 @@ describe("Select", () => {
       expect(trigger.textContent).toBe("raw-value");
       expect(values).toEqual(["raw-value"]);
     });
+
+    test.each([
+      { name: "hidden bigint", children: <span hidden>{12n}</span> },
+      {
+        name: "aria-hidden bigint",
+        children: <span aria-hidden="true">{12n}</span>,
+      },
+      {
+        name: "boolean aria-hidden bigint",
+        children: <span aria-hidden>{12n}</span>,
+      },
+      {
+        name: "nested hidden bigint",
+        children: (
+          <span>
+            <span hidden>{12n}</span>
+          </span>
+        ),
+      },
+      {
+        name: "hidden bigint beside whitespace",
+        children: [
+          " ",
+          <span hidden key="hidden">
+            {12n}
+          </span>,
+          " ",
+        ],
+      },
+      {
+        name: "aria-hidden bigint beside whitespace",
+        children: [
+          <span aria-hidden="true" key="decoration">
+            {12n}
+          </span>,
+          "  ",
+        ],
+      },
+    ])(
+      "shows the option value when the only bigint text is ignored: $name",
+      async ({ children }) => {
+        const option = (
+          <SelectOption value="option-id">{children}</SelectOption>
+        );
+        const markup = document.createElement("div");
+        markup.innerHTML = renderToStaticMarkup(
+          <Select label="Quantity" defaultValue="option-id">
+            {option}
+          </Select>,
+        );
+        expect(markup.querySelector(".dui-select-value")?.textContent).toBe(
+          "option-id",
+        );
+
+        render(
+          <Select label="Quantity" defaultValue="option-id">
+            {option}
+          </Select>,
+        );
+        const trigger = screen.getByRole("combobox", { name: "Quantity" });
+        expect(trigger.textContent).toBe("option-id");
+        await act(async () => {
+          fireEvent.click(trigger);
+        });
+        const row = screen.getByRole("option", { name: "option-id" });
+        expect(row.textContent).toBe("option-id");
+        expect(row.getAttribute("aria-selected")).toBe("true");
+      },
+    );
+
+    test("keeps visible bigint text next to an ignored bigint", () => {
+      const markup = document.createElement("div");
+      markup.innerHTML = renderToStaticMarkup(
+        <Select label="Quantity" defaultValue="option-id">
+          <SelectOption value="option-id">
+            {12n} <span hidden>{34n}</span>
+          </SelectOption>
+        </Select>,
+      );
+      expect(markup.querySelector(".dui-select-value")?.textContent).toBe(
+        "12 ",
+      );
+    });
   });
 
   test("insets the trigger with logical padding so right-to-left keeps 14px on the value side", () => {

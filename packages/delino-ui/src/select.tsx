@@ -234,12 +234,22 @@ function nodeText(node: React.ReactNode): string {
   return iterable ? nodeText(iterable) : "";
 }
 
+/**
+ * Whether `nodeText` would read a bigint. It skips the same hidden elements, so
+ * ignored bigint text does not count.
+ */
 function hasBigintChild(node: React.ReactNode): boolean {
   if (Array.isArray(node)) {
     return node.some(hasBigintChild);
   }
-  if (React.isValidElement<{ children?: React.ReactNode }>(node)) {
-    return hasBigintChild(node.props.children);
+  if (
+    React.isValidElement<{
+      children?: React.ReactNode;
+      hidden?: unknown;
+      "aria-hidden"?: unknown;
+    }>(node)
+  ) {
+    return !isHiddenElement(node.props) && hasBigintChild(node.props.children);
   }
   const iterable = iterableChildren(node);
   return iterable ? hasBigintChild(iterable) : typeof node === "bigint";
@@ -262,9 +272,15 @@ function withBigintOptionLabels(node: React.ReactNode): React.ReactNode {
 
   const { children, label } = node.props;
   if (node.type === SelectOption) {
-    return label == null && hasBigintChild(children)
-      ? React.cloneElement(node, { label: nodeText(children) })
-      : node;
+    if (label != null || !hasBigintChild(children)) {
+      return node;
+    }
+    // Blank text must stay unlabeled, so that `getOptionText` falls back to
+    // the value. An explicit empty label would skip that fallback.
+    const derived = nodeText(children);
+    return derived.trim() === ""
+      ? node
+      : React.cloneElement(node, { label: derived });
   }
 
   const nested = withBigintOptionLabels(children);
