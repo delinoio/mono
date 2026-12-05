@@ -307,7 +307,7 @@
   "orgSettings.cannotUse": "SandCrew cannot use this profile",
   "orgSettings.missingProfile": "Missing profile {id}",
   "orgSettings.missingProfileHelp": "The profile was deleted in SandRun. Clear it to remove it from the list.",
-  "secrets.error.namePattern": "Use 1 to 128 letters, digits and underscores, starting with a letter or an underscore.",
+  "secrets.error.namePattern": "Use 1 to 128 characters: ASCII letters (A-Z, a-z), digits (0-9) and underscores. The first character must be an ASCII letter or an underscore.",
   "secrets.error.nameReserved": "This environment variable name is reserved. Choose a different name.",
   "secrets.error.nameExists": "This name is already in use. Use Replace on that secret to change its value.",
   "secrets.error.valueTooLarge": "The value is larger than 32 KiB.",

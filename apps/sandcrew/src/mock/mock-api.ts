@@ -1333,8 +1333,12 @@ export function createMockTransport(
     }
     let parsed: unknown;
     try {
+      // ignoreBOM keeps a leading UTF-8 byte order mark in the decoded text so
+      // JSON.parse rejects it, as the control plane does.
       parsed = JSON.parse(
-        new TextDecoder("utf-8", { fatal: true }).decode(value),
+        new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+          value,
+        ),
       );
     } catch {
       throw new ConnectError(
@@ -1538,7 +1542,11 @@ export function createMockTransport(
     const { permissionRequestId, toolCallId } = turn.permission;
     turn.permission = undefined;
     record.permissionTurns.delete(permissionRequestId);
-    if (!autoApproved) record.activeTurn = turn;
+    // An answered turn becomes the active turn again only when no other turn
+    // is active. A newer turn that replaced this one keeps the Stop target.
+    if (!autoApproved && record.activeTurn === undefined) {
+      record.activeTurn = turn;
+    }
     append(record, {
       case: "permissionResponse",
       value: {
@@ -2207,6 +2215,14 @@ export function createMockTransport(
             Code.InvalidArgument,
           );
         }
+        // A NUL cannot be part of an environment value, so the bridge exec
+        // could not pass it on. Reject it before any row changes.
+        if (req.value.includes("\u0000")) {
+          throw new ConnectError(
+            "the secret value must not contain a NUL character",
+            Code.InvalidArgument,
+          );
+        }
         // The value itself is never kept: only its encoded size, which
         // CreateSession needs for the combined environment limit.
         const valueBytes = utf8.encode(req.value).byteLength;
@@ -2446,10 +2462,12 @@ export function createMockTransport(
           (fixture === SessionRefreshFixture.SnapshotFirst ||
             fixture === SessionRefreshFixture.WatchFirst)
         ) {
+          // Both waits end when this request is canceled, so a canceled list
+          // does not stay pending until the fixture event arrives.
           const release =
             fixture === SessionRefreshFixture.WatchFirst
               ? waitForSnapshotRelease(signal)
-              : deletedBeforeRegistration;
+              : waitUnlessAborted(deletedBeforeRegistration, signal);
           captureListSnapshot();
           await release;
         }
