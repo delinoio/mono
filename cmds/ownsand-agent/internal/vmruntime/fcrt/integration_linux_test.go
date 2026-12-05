@@ -135,9 +135,12 @@ func collectExec(frames []*ownsandv1.DataFrame) (string, *ownsandv1.ExecExited, 
 	return out.String(), exited, nil
 }
 
+// execSucceeded requires an explicit zero exit code on an exec that did not
+// time out: a timed-out exec can still report exit code 0, and that is not a
+// success.
 func execSucceeded(exited *ownsandv1.ExecExited) bool {
 	code, ok := exited.GetStatus().(*ownsandv1.ExecExited_ExitCode)
-	return ok && code != nil && code.ExitCode == 0
+	return ok && code != nil && code.ExitCode == 0 && !exited.GetTimedOut()
 }
 
 func hasRestoredMarker(out string, exited *ownsandv1.ExecExited) bool {
@@ -231,6 +234,8 @@ func TestRequireExplicitExecSuccess(t *testing.T) {
 		{name: "unset status", exited: &ownsandv1.ExecExited{}},
 		{name: "signal", exited: &ownsandv1.ExecExited{Status: &ownsandv1.ExecExited_Signal{Signal: 15}}},
 		{name: "exit 7", exited: exitedEvent(7).GetExited()},
+		{name: "exit 0 after a timeout", exited: &ownsandv1.ExecExited{Status: &ownsandv1.ExecExited_ExitCode{ExitCode: 0}, TimedOut: true}},
+		{name: "exit 0 without a timeout", exited: &ownsandv1.ExecExited{Status: &ownsandv1.ExecExited_ExitCode{ExitCode: 0}, TimedOut: false}, want: true},
 		{name: "exit 0", exited: exitedEvent(0).GetExited(), want: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
