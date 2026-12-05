@@ -16,6 +16,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db/dbtest"
@@ -69,11 +70,12 @@ func newOrderFixture(t *testing.T, poolConns string) *orderFixture {
 }
 
 // holdLock takes the ordering lock of the sandbox from a test connection and
-// returns the function that releases it.
-func holdLock(t *testing.T, url, sandboxID string) (unlock func()) {
+// returns the function that releases it. The connection is dedicated, not one
+// of the pool, and uses the settings of the session pool that the service
+// takes its lock connections from, so both reach the same server and database.
+func holdLock(t *testing.T, pool *pgxpool.Pool, sandboxID string) (unlock func()) {
 	t.Helper()
-	url, _, _ = strings.Cut(url, "&pool_max_conns=")
-	conn, err := pgx.Connect(t.Context(), url)
+	conn, err := pgx.ConnectConfig(t.Context(), holderConnConfig(pool.Config()))
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
@@ -81,6 +83,14 @@ func holdLock(t *testing.T, url, sandboxID string) (unlock func()) {
 		t.Fatalf("hold lock: %v", err)
 	}
 	return func() { _ = conn.Close(context.Background()) }
+}
+
+// holderConnConfig returns the connection settings of a pool for a dedicated
+// connection outside it. The pool already parsed its URL, so every setting,
+// including those that follow a pool_max_conns parameter, is kept; pool-only
+// parameters are not part of the connection settings.
+func holderConnConfig(cfg *pgxpool.Config) *pgx.ConnConfig {
+	return cfg.ConnConfig.Copy()
 }
 
 // settled fails the test unless every slot returned, no organization count
@@ -129,7 +139,7 @@ func expectDone(t *testing.T, ch <-chan error, within time.Duration, what string
 func TestSandboxOrderWaitersHoldNoCapacity(t *testing.T) {
 	t.Parallel()
 	f := newOrderFixture(t, "4") // slot limit 2
-	unlock := holdLock(t, f.url, "sandbox-busy")
+	unlock := holdLock(t, f.s.DB.SessionPool(), "sandbox-busy")
 
 	// More waiters than slots, all for the busy sandbox.
 	const waiters = 6
@@ -263,7 +273,7 @@ func TestSandboxOrderEnforcerReserve(t *testing.T) {
 func TestSandboxOrderCanceledWaitersReleaseEverything(t *testing.T) {
 	t.Parallel()
 	f := newOrderFixture(t, "4")
-	unlock := holdLock(t, f.url, "sandbox-busy")
+	unlock := holdLock(t, f.s.DB.SessionPool(), "sandbox-busy")
 	ctx, cancel := context.WithCancel(t.Context())
 	results := make(chan error, 3)
 	for _, org := range []string{"org-a", "org-b", "org-c"} {
@@ -351,5 +361,32 @@ func TestSandboxOrderPollWait(t *testing.T) {
 				t.Fatalf("wait %d = %s, want %s to %s", n, got, base, base+base/4)
 			}
 		}
+	}
+}
+
+func TestHolderConnConfigKeepsSettingsAfterPoolMaxConns(t *testing.T) {
+	t.Parallel()
+	// The settings that follow pool_max_conns must reach the holder: the
+	// socket host, the generated database and the runtime parameters.
+	const url = "postgres://tester@/earlier?pool_max_conns=4&host=/tmp/ownsand-sock&dbname=generated&application_name=ownsand-order-test"
+	poolCfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		t.Fatalf("parse pool url: %v", err)
+	}
+	got := holderConnConfig(poolCfg)
+	if got.Host != "/tmp/ownsand-sock" {
+		t.Errorf("host = %q, want /tmp/ownsand-sock", got.Host)
+	}
+	if got.Database != "generated" {
+		t.Errorf("database = %q, want generated", got.Database)
+	}
+	if got.RuntimeParams["application_name"] != "ownsand-order-test" {
+		t.Errorf("application_name = %q, want ownsand-order-test", got.RuntimeParams["application_name"])
+	}
+	if _, ok := got.RuntimeParams["pool_max_conns"]; ok {
+		t.Error("pool_max_conns is a pool parameter, not a runtime parameter")
+	}
+	if got == poolCfg.ConnConfig {
+		t.Error("holder shares the pool's connection config")
 	}
 }
