@@ -20,6 +20,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect"
@@ -2728,22 +2729,70 @@ func TestRelayCloseAfterFlushIsBoundedWhenWriterNeverReachesMarker(t *testing.T)
 	}
 }
 
+// observeFlushTimerAfterNormalClose runs the shutdown timer that arm installs
+// in a synctest bubble and reports how often the timer canceled the
+// connection after a simulated normal close. The writer's receipt of the nil
+// flush marker and the close that follows it happen at the same fake instant,
+// before the deadline, and the fake clock then passes the deadline, so the
+// result does not depend on wall-clock time or on a detached writer.
+func observeFlushTimerAfterNormalClose(t *testing.T, arm func(c *rconn, lostAt time.Time)) (timerCancels int) {
+	t.Helper()
+	const deadline = 200 * time.Millisecond
+	synctest.Test(t, func(t *testing.T) {
+		_, c := newManualConn(t, Timing{}, 4)
+		c.flushDeadline = deadline
+		canceled := make(chan struct{}, 2)
+		inner := c.cancel
+		c.cancel = func() { canceled <- struct{}{}; inner() }
+		arm(c, time.Now())
+		c.closeAfterFlush()
+		// The writer's step: the queue holds the nil marker, so the receive
+		// does not wait; a missing marker fails here instead of blocking.
+		select {
+		case frame := <-c.out:
+			if frame != nil {
+				t.Fatalf("the writer dequeued %v, want the nil flush marker", frame)
+			}
+		default:
+			t.Fatal("closeAfterFlush did not queue the flush marker")
+		}
+		if len(canceled) != 0 || c.ctx.Err() != nil {
+			t.Fatal("the deadline canceled the connection before the simulated normal close")
+		}
+		// The simulated normal close ends the connection without the timer.
+		inner()
+		synctest.Wait()
+		if c.ctx.Err() == nil {
+			t.Fatal("the simulated normal close did not end the connection")
+		}
+		time.Sleep(3 * deadline)
+		synctest.Wait()
+		timerCancels = len(canceled)
+	})
+	return timerCancels
+}
+
 // TestRelayCloseAfterFlushStopsItsTimerWhenTheConnectionEnds checks that a
 // connection that ends before the deadline is not canceled again: the timer
 // stops with the connection's context.
 func TestRelayCloseAfterFlushStopsItsTimerWhenTheConnectionEnds(t *testing.T) {
 	t.Parallel()
-	_, c := newManualConn(t, Timing{}, 4)
-	c.flushDeadline = 200 * time.Millisecond
-	canceled := make(chan struct{}, 2)
-	inner := c.cancel
-	c.cancel = func() { canceled <- struct{}{}; inner() }
-	go func() { <-c.out; inner() }()
-	c.armFlushDeadline(time.Now())
-	c.closeAfterFlush()
-	time.Sleep(600 * time.Millisecond)
-	if len(canceled) != 0 {
-		t.Fatal("the shutdown timer canceled a connection that had ended")
+	if got := observeFlushTimerAfterNormalClose(t, (*rconn).armFlushDeadline); got != 0 {
+		t.Fatalf("the shutdown timer canceled a connection that had ended %d time(s)", got)
+	}
+}
+
+// TestRelayCloseAfterFlushTimerStopCheckDetectsAMissingStop is the
+// counterfactual of the test above: a timer that does not stop with the
+// connection's context must make the same observation report a cancel at the
+// deadline. The arm function copies armFlushDeadline without its stop hook.
+func TestRelayCloseAfterFlushTimerStopCheckDetectsAMissingStop(t *testing.T) {
+	t.Parallel()
+	armWithoutStop := func(c *rconn, lostAt time.Time) {
+		time.AfterFunc(time.Until(lostAt.Add(c.flushDeadline)), c.cancel)
+	}
+	if got := observeFlushTimerAfterNormalClose(t, armWithoutStop); got != 1 {
+		t.Fatalf("a timer without the stop hook canceled the ended connection %d time(s), want 1", got)
 	}
 }
 
