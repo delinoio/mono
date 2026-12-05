@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"slices"
@@ -1088,34 +1089,127 @@ func TestFailedOfferLeavesNoSession(t *testing.T) {
 	requireNoSession(t, dp)
 }
 
-// requireExpiredDuringSetup fails unless the offer returns the "session
-// already expired" error answer at its deadline, long before the silent STUN
-// server times out the gathering, and leaves no session with an open peer
-// connection. The deadline is measured from the delivery of the offer to the
-// answer arrival, both stamped by the producer goroutine.
-func requireExpiredDuringSetup(t *testing.T, dp *DataPlane, run *timedOffer, lifetime time.Duration) {
-	t.Helper()
-	s := waitGathering(t, dp, run.id)
-	select {
-	case r := <-run.results:
-		if r.answer.GetError().GetCode() != ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION || r.answer.GetSdp() != "" {
-			t.Fatalf("answer %v, want a failed-precondition error answer without an SDP body", r.answer)
+// setupObservation is a persistent record of the setup of one offer on one
+// data plane. It captures the peer connection when the data plane creates it,
+// records every ICE gathering state change, and captures the session when
+// gathering starts, so a fixture can prove that gathering started, and read
+// the end reason of the session, after the expiry cleanup removed the session
+// from the live session map. The fixtures use one offer per data plane.
+type setupObservation struct {
+	dp *DataPlane
+
+	mu        sync.Mutex
+	pc        *webrtc.PeerConnection
+	sess      *session
+	states    []webrtc.ICEGatheringState
+	gathering chan struct{}
+	once      sync.Once
+}
+
+// observeSetup installs the observation on the peer connection constructor of
+// dp. Call it before the first offer.
+func observeSetup(dp *DataPlane) *setupObservation {
+	o := &setupObservation{dp: dp, gathering: make(chan struct{})}
+	newPeerConnection := dp.newPeerConnection
+	dp.newPeerConnection = func(stun []string) (*webrtc.PeerConnection, error) {
+		pc, err := newPeerConnection(stun)
+		if err != nil {
+			return pc, err
 		}
-		if got := r.elapsed(); got < lifetime-100*time.Millisecond || got > lifetime+1500*time.Millisecond {
-			t.Fatalf("offer returned %v after its delivery, want about its lifetime %v", got, lifetime)
-		}
-	case <-time.After(lifetime + 3*time.Second):
-		t.Fatal("offer outlived its lifetime")
+		o.mu.Lock()
+		o.pc = pc
+		o.mu.Unlock()
+		pc.OnICEGatheringStateChange(func(st webrtc.ICEGatheringState) { o.record(pc, st) })
+		return pc, err
 	}
-	requireNoSession(t, dp)
+	return o
+}
+
+// record stores a gathering state change of pc. The first Gathering state also
+// captures the session of pc: the data plane registers the session before it
+// sets the local description that starts the gathering, and keeps it
+// registered until the offer ends, so the lookup cannot miss it.
+func (o *setupObservation) record(pc *webrtc.PeerConnection, st webrtc.ICEGatheringState) {
+	var sess *session
+	if st == webrtc.ICEGatheringStateGathering {
+		o.dp.mu.Lock()
+		for _, s := range o.dp.sessions {
+			if s.pc == pc {
+				sess = s
+			}
+		}
+		o.dp.mu.Unlock()
+	}
+	o.mu.Lock()
+	o.states = append(o.states, st)
+	if sess != nil {
+		o.sess = sess
+	}
+	o.mu.Unlock()
+	if st == webrtc.ICEGatheringStateGathering {
+		o.once.Do(func() { close(o.gathering) })
+	}
+}
+
+// expiredDuringSetupError returns nil only if the offer of run returned the
+// "session already expired" error answer at its deadline, long before the
+// silent STUN server times out the gathering, the agent started to gather
+// candidates, and the expiry left no session with an open peer connection and
+// ended the session with EXPIRED. The deadline is measured from the delivery
+// of the offer to the answer arrival, both stamped by the producer goroutine.
+//
+// The check reads the recorded observation and never polls the live session
+// map, so it gives the same result whether it runs before the expiry, or only
+// after the answer is queued and the session is cleaned up.
+func (o *setupObservation) expiredDuringSetupError(run *timedOffer, lifetime time.Duration) error {
+	var r timedOfferResult
+	select {
+	case r = <-run.results:
+	case <-time.After(lifetime + 3*time.Second):
+		return errors.New("offer outlived its lifetime")
+	}
+	if r.answer.GetError().GetCode() != ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION || r.answer.GetSdp() != "" {
+		return fmt.Errorf("answer %v, want a failed-precondition error answer without an SDP body", r.answer)
+	}
+	if got := r.elapsed(); got < lifetime-100*time.Millisecond || got > lifetime+1500*time.Millisecond {
+		return fmt.Errorf("offer returned %v after its delivery, want about its lifetime %v", got, lifetime)
+	}
+	// The gathering began long before the deadline. The grace only covers the
+	// asynchronous delivery of the state callback.
+	select {
+	case <-o.gathering:
+	case <-time.After(3 * time.Second):
+		o.mu.Lock()
+		states := slices.Clone(o.states)
+		o.mu.Unlock()
+		return fmt.Errorf("offer did not start to gather candidates, recorded states %v", states)
+	}
+	if n := o.dp.sessionCount(); n != 0 {
+		return fmt.Errorf("%d sessions in the session map, want 0", n)
+	}
+	o.mu.Lock()
+	s := o.sess
+	o.mu.Unlock()
+	if s == nil {
+		return errors.New("the observation did not capture the session")
+	}
 	s.mu.Lock()
 	reason := s.endReason
 	s.mu.Unlock()
 	if reason != ownsandv1.SessionEndReason_SESSION_END_REASON_EXPIRED {
-		t.Fatalf("end reason %v", reason)
+		return fmt.Errorf("end reason %v", reason)
 	}
 	if st := s.pc.ConnectionState(); st != webrtc.PeerConnectionStateClosed {
-		t.Fatalf("peer connection state %v", st)
+		return fmt.Errorf("peer connection state %v", st)
+	}
+	return nil
+}
+
+// requireExpiredDuringSetup fails unless expiredDuringSetupError returns nil.
+func requireExpiredDuringSetup(t *testing.T, obs *setupObservation, run *timedOffer, lifetime time.Duration) {
+	t.Helper()
+	if err := obs.expiredDuringSetupError(run, lifetime); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -1143,10 +1237,11 @@ func TestOfferExpiresDuringGathering(t *testing.T) {
 	const lifetime = 2 * time.Second
 	w := newWorld(t)
 	dp := newGatheringPlane(w, silentSTUN(t))
+	obs := observeSetup(dp)
 	ch := newChannel(1)
 	dp.ChannelOpened(ch)
 	run := w.startTimedOffer(t, dp, ch, 0, offerLifetimeSetters[0].set(lifetime))
-	requireExpiredDuringSetup(t, dp, run, lifetime)
+	requireExpiredDuringSetup(t, obs, run, lifetime)
 }
 
 // The absolute expire_time fallback has the same deadline as expires_in.
@@ -1155,10 +1250,11 @@ func TestOfferExpireTimeExpiresDuringGathering(t *testing.T) {
 	const lifetime = 2 * time.Second
 	w := newWorld(t)
 	dp := newGatheringPlane(w, silentSTUN(t))
+	obs := observeSetup(dp)
 	ch := newChannel(1)
 	dp.ChannelOpened(ch)
 	run := w.startTimedOffer(t, dp, ch, 0, offerLifetimeSetters[1].set(lifetime))
-	requireExpiredDuringSetup(t, dp, run, lifetime)
+	requireExpiredDuringSetup(t, obs, run, lifetime)
 }
 
 // The expiry fixtures start their clocks at the delivery of the offer, so a
@@ -1178,10 +1274,11 @@ func TestOfferExpiryFixtureIgnoresPreDeliveryDelay(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t)
 			dp := newGatheringPlane(w, silentSTUN(t))
+			obs := observeSetup(dp)
 			ch := newChannel(1)
 			dp.ChannelOpened(ch)
 			run := w.startTimedOffer(t, dp, ch, preDelivery, tc.set(lifetime))
-			requireExpiredDuringSetup(t, dp, run, lifetime)
+			requireExpiredDuringSetup(t, obs, run, lifetime)
 		})
 	}
 }
