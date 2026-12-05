@@ -404,6 +404,16 @@ func (m *Manager) reconcile(ctx context.Context) error {
 		}); err != nil {
 			return err
 		}
+		if _, pending := m.cleanupPending[id]; !pending {
+			// The runtime confirmed the startup Delete and no durable
+			// marker tracks this ID. Remember the result in memory until
+			// the record is released, so a removal before the terminal
+			// acknowledgement does not repeat the Delete. A pending marker
+			// keeps its own bookkeeping: finishCleanupLocked sets the flag
+			// after the marker clears. The memory is not durable; a further
+			// restart deletes again.
+			sb.stopped = true
+		}
 	}
 	// Live records own their deletion. Reuse its result once the record is
 	// terminal. For an ID that inventory did not list, Delete can still

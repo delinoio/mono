@@ -281,3 +281,47 @@ func TestRestartReusesSuccessfulDeleteForFailedCreateMarker(t *testing.T) {
 		})
 	}
 }
+
+// TestRestartReusesSuccessfulDeleteWithoutMarkerForRemoval covers a live
+// record that has no cleanup marker. A successful startup Delete is
+// remembered in memory, so removal before the terminal acknowledgement does
+// not call the runtime a second time. A failed startup Delete is not
+// remembered, so removal retries it.
+func TestRestartReusesSuccessfulDeleteWithoutMarkerForRemoval(t *testing.T) {
+	t.Run("confirmed startup delete is reused", func(t *testing.T) {
+		e := newEnv(t)
+		id := e.create(time.Hour, time.Hour).GetSandboxId()
+		e.restart()
+		if e.rt.hasFiles(id) || e.rt.deleteCallCount() != 1 || e.pendingCleanups() != 0 {
+			t.Fatalf("startup made %d Deletes and left %d cleanup entries", e.rt.deleteCallCount(), e.pendingCleanups())
+		}
+		if endReason(e.m, id) != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE {
+			t.Fatal("startup did not end the live record")
+		}
+		// A second Delete would fail and defer the removal.
+		e.rt.deleteFails = 1
+		if err := e.m.RemoveAll(t.Context()); err != nil {
+			t.Fatalf("removal before acknowledgement = %v", err)
+		}
+		if got := e.rt.deleteCallCount(); got != 1 {
+			t.Fatalf("removal repeated the confirmed runtime Delete: %d calls", got)
+		}
+	})
+	t.Run("failed startup delete is retried", func(t *testing.T) {
+		e := newEnv(t)
+		id := e.create(time.Hour, time.Hour).GetSandboxId()
+		// The fake runtime lists the VM as running, so startup deletes it
+		// twice: once as a survivor and once as the live record.
+		e.rt.deleteFails = 2
+		e.restart()
+		if !e.rt.hasFiles(id) || e.rt.deleteCallCount() != 2 {
+			t.Fatalf("startup Deletes should have failed: %d calls", e.rt.deleteCallCount())
+		}
+		if err := e.m.RemoveAll(t.Context()); err != nil {
+			t.Fatalf("removal retry = %v", err)
+		}
+		if e.rt.hasFiles(id) || e.rt.deleteCallCount() != 3 {
+			t.Fatalf("removal did not retry the failed Delete: %d calls", e.rt.deleteCallCount())
+		}
+	})
+}
