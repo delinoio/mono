@@ -332,14 +332,22 @@ func stays(t *testing.T, what string, cond func() bool) {
 	staysWithin(t, staysWindow, staysCallGrace, what, cond)
 }
 
+// staysWithin requires cond to hold for the whole window. It samples cond
+// every 50ms and takes one last sample at the end of the window (the final
+// sleep is shortened to land on it), so a change in the last interval is
+// reported instead of slipping past the loop exit.
 func staysWithin(t pollT, window, grace time.Duration, what string, cond func() bool) {
 	t.Helper()
 	until := time.Now().Add(window)
-	for time.Now().Before(until) {
+	for {
 		if !poll(t, what, until.Add(grace), cond) {
 			t.Fatalf("%s changed", what)
 		}
-		time.Sleep(50 * time.Millisecond)
+		remaining := time.Until(until)
+		if remaining <= 0 {
+			return
+		}
+		time.Sleep(min(50*time.Millisecond, remaining))
 	}
 }
 

@@ -150,3 +150,40 @@ func TestObservationDeadlineEventuallyAcceptsInBudgetTrueObservation(t *testing.
 		t.Fatalf("in-budget true observation failed: msg %q, calls %d", msg, calls)
 	}
 }
+
+func TestObservationDeadlineStaysFailsOnChangeInLastInterval(t *testing.T) {
+	t.Parallel()
+	rt := &recordT{ctx: t.Context(), failed: make(chan string, 1)}
+	const window = 300 * time.Millisecond
+	// The condition flips 20ms before the window ends, after the last periodic
+	// sample but before the end of the window.
+	flipAt := time.Now().Add(window - 20*time.Millisecond)
+	msg, _ := runPoll(t, rt, 10*time.Second, func() {
+		staysWithin(rt, window, time.Second, "state holds", func() bool {
+			return time.Now().Before(flipAt)
+		})
+	})
+	if msg != "state holds changed" {
+		t.Fatalf("change in the last interval of the window was missed: %q", msg)
+	}
+}
+
+func TestObservationDeadlineStaysKeepsUnchangedConditionToWindowEnd(t *testing.T) {
+	t.Parallel()
+	rt := &recordT{ctx: t.Context(), failed: make(chan string, 1)}
+	const window = 300 * time.Millisecond
+	start := time.Now()
+	var last time.Time
+	msg, _ := runPoll(t, rt, 10*time.Second, func() {
+		staysWithin(rt, window, time.Second, "state holds", func() bool {
+			last = time.Now()
+			return true
+		})
+	})
+	if msg != "" {
+		t.Fatalf("control run failed: %q", msg)
+	}
+	if last.Sub(start) < window {
+		t.Fatalf("last sample at %v, want one at or after the %v window end", last.Sub(start), window)
+	}
+}
