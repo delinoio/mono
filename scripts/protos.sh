@@ -48,13 +48,52 @@ readonly ts_targets=(
 # runs after their locals are gone. The trap text never contains the path, so
 # a temporary path with spaces, quotes or other shell metacharacters is safe.
 scratch_dir=""
+# Set to 1 when a failed rollback leaves the original bindings only in the
+# backup tree inside scratch_dir. The EXIT trap then keeps scratch_dir so the
+# user can recover them.
+keep_scratch=0
+# The directory that guards `generate` against a concurrent run in the same
+# checkout. It is empty until this process creates it, so the EXIT trap never
+# removes a lock that another run owns.
+lock_dir=""
 
 cleanup() {
-  if [[ -n "$scratch_dir" ]]; then
+  if [[ -n "$scratch_dir" && "$keep_scratch" -eq 0 ]]; then
     rm -rf -- "$scratch_dir"
+  fi
+  if [[ -n "$lock_dir" ]]; then
+    rm -rf -- "$lock_dir"
   fi
 }
 trap cleanup EXIT
+
+# Takes the per-checkout lock for `generate`. Two overlapping runs would
+# otherwise delete and restore the same bindings, so the run that fails could
+# roll back the files that the other run just published. The lock is a
+# directory in the Git directory of this checkout (a linked worktree has its
+# own), created with mkdir because mkdir is atomic and portable, unlike flock.
+# Its `pid` file names the owner. A lock whose owner is gone is stale and is
+# taken over once.
+acquire_generate_lock() {
+  local dir git_dir pid
+  git_dir="$(git -C "$root" rev-parse --absolute-git-dir)" || return 1
+  dir="$git_dir/protos-generate.lock"
+  if ! mkdir -- "$dir" 2>/dev/null; then
+    pid="$(cat -- "$dir/pid" 2>/dev/null || true)"
+    if [[ "$pid" =~ ^[0-9]+$ ]] && ! kill -0 "$pid" 2>/dev/null; then
+      rm -rf -- "$dir"
+      if ! mkdir -- "$dir" 2>/dev/null; then
+        echo "protos: another scripts/protos.sh generate holds the lock at $dir" >&2
+        return 1
+      fi
+    else
+      echo "protos: another scripts/protos.sh generate is running (lock: $dir${pid:+, pid $pid}); wait for it, or remove the lock directory when no run is active" >&2
+      return 1
+    fi
+  fi
+  lock_dir="$dir"
+  echo "$$" > "$dir/pid" || return 1
+}
 
 buf() {
   (cd "$protos_dir" && go run "${BUF_MODULE}@${BUF_VERSION}" "$@")
@@ -124,15 +163,32 @@ backup_bindings() {
   done < "$out.existing"
 }
 
-# Refuse to publish when a staged binding path of the target $1 already exists
-# as something other than a regular file, such as a directory. The listing of
-# existing bindings only contains regular files, so the backup would skip it,
-# and cp would copy into a directory instead of replacing it, which bypasses
-# the rollback. It runs for all targets before the first deletion.
+# Refuse to publish when a staged binding path of the target $1 is, or lies
+# below, a symbolic link, or already exists as something other than a regular
+# file, such as a directory. The listing of existing bindings only contains
+# regular files, so the backup would skip a link or a directory. cp would then
+# write through a link into its referent (or copy into a directory) and the
+# rollback would delete the link itself, which loses it. It runs for all
+# targets before the first deletion, and it names the offending path.
 reject_non_file_targets() {
-  local out="$1" file
+  local out="$1" file component path relative
+  local -a parts
   while IFS= read -r file; do
-    if [[ -d "$protos_dir/$file" ]] || { [[ -e "$protos_dir/$file" || -L "$protos_dir/$file" ]] && [[ ! -f "$protos_dir/$file" ]]; }; then
+    relative=""
+    IFS=/ read -r -a parts <<< "${file#./}"
+    for component in "${parts[@]}"; do
+      path="$protos_dir/$relative$component"
+      if [[ -L "$path" ]]; then
+        if [[ "$relative$component" == "${file#./}" ]]; then
+          echo "protos: refusing to write through the symlink at protos/$relative$component; remove it and rerun scripts/protos.sh generate" >&2
+        else
+          echo "protos: refusing to write through the symlink at protos/$relative$component (the parent of protos/${file#./}); remove it and rerun scripts/protos.sh generate" >&2
+        fi
+        return 1
+      fi
+      relative="$relative$component/"
+    done
+    if [[ -e "$protos_dir/$file" && ! -f "$protos_dir/$file" ]]; then
       echo "protos: refusing to replace non-file at protos/${file#./}; remove it and rerun scripts/protos.sh generate" >&2
       return 1
     fi
@@ -180,6 +236,7 @@ make_scratch_dir() {
 }
 
 generate() {
+  acquire_generate_lock || exit 1
   buf format --write
   make_scratch_dir
   local tmp="$scratch_dir"
@@ -198,7 +255,7 @@ generate() {
   # any write fails, restore all targets (including the ones already replaced)
   # so that the committed bindings and local edits survive. The failed command
   # has already reported the original write error on stderr.
-  local backup="$tmp/backup" targets=("go") published=()
+  local backup="$tmp/backup" targets=("go") published=() restore_failed=0
   targets+=("${ts_targets[@]}")
   for schemas in "${targets[@]}"; do
     reject_non_file_targets "$tmp/$schemas" || exit 1
@@ -217,8 +274,16 @@ generate() {
       for schemas in "${published[@]}"; do
         if ! restore_bindings "$tmp/$schemas" "$backup"; then
           echo "protos: cannot restore every committed binding of $schemas; run git status in protos/" >&2
+          restore_failed=1
         fi
       done
+      if [[ "$restore_failed" -ne 0 ]]; then
+        # Keep the backup: it is the only copy of the committed bindings that
+        # could not be restored, and a Git checkout cannot bring back local
+        # edits.
+        keep_scratch=1
+        echo "protos: recovery files kept at: $backup (copy the files below it into protos/ with the same relative paths)" >&2
+      fi
       exit 1
     fi
   done
