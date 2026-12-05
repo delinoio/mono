@@ -10,7 +10,16 @@ import { pluginConsoleConfig } from "./src/config-plugin.ts";
 // `process.env` before this file; `src/build-config.ts` inlines the same
 // values into the client bundle.
 export default defineConfig({
-  plugins: [pluginConsoleConfig(process.env), pluginReact()],
+  plugins: [
+    pluginConsoleConfig(process.env),
+    // Rsbuild adds the Fast Refresh transform only in development mode with
+    // HMR, but the Rspack Refresh plugin registers its runtime only when
+    // `process.env.NODE_ENV` is not production. Force the runtime so both
+    // parts follow the resolved mode when the parent environment sets
+    // NODE_ENV=production. Remove this override when the Rspack plugin also
+    // honors the resolved mode.
+    pluginReact({ reactRefreshOptions: { forceEnable: true } }),
+  ],
   source: {
     define: {
       // Always inline the mock setting, also when it is unset, so the
