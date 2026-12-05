@@ -256,6 +256,31 @@ func TestAppendParams(t *testing.T) {
 		{"empty query", "postgres://h/db?", "postgres://h/db?a=1"},
 		{"populated query", "postgres://h/db?x=y", "postgres://h/db?x=y&a=1"},
 		{"trailing ampersand", "postgres://h/db?x=y&", "postgres://h/db?x=y&a=1"},
+		{
+			"userinfo question mark without a query",
+			"postgres://fixture_user:fake?fixture@localhost:5432/fixture_db",
+			"postgres://fixture_user:fake?fixture@localhost:5432/fixture_db?a=1",
+		},
+		{
+			"userinfo question mark with an empty query",
+			"postgres://fixture_user:fake?fixture@localhost:5432/fixture_db?",
+			"postgres://fixture_user:fake?fixture@localhost:5432/fixture_db?a=1",
+		},
+		{
+			"userinfo question mark with a populated query",
+			"postgres://fixture_user:fake?fixture@localhost:5432/fixture_db?x=y",
+			"postgres://fixture_user:fake?fixture@localhost:5432/fixture_db?x=y&a=1",
+		},
+		{
+			"userinfo question mark with a trailing ampersand",
+			"postgres://fixture_user:fake?fixture@localhost:5432/fixture_db?x=y&",
+			"postgres://fixture_user:fake?fixture@localhost:5432/fixture_db?x=y&a=1",
+		},
+		{
+			"userinfo question mark without a path",
+			"postgresql://fixture_user:fake?fixture@localhost",
+			"postgresql://fixture_user:fake?fixture@localhost?a=1",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -263,5 +288,35 @@ func TestAppendParams(t *testing.T) {
 				t.Errorf("AppendParams(%q) = %q, want %q", tc.in, got, tc.want)
 			}
 		})
+	}
+}
+
+// TestAppendParamsKeepsUserinfoQuestionMark parses the result with pgx to prove
+// the requested settings reach the connection config and the '?' stays in the
+// synthetic password. It opens no database connection.
+func TestAppendParamsKeepsUserinfoQuestionMark(t *testing.T) {
+	isolatePGServiceEnv(t)
+	const base = "postgres://fixture_user:fake?fixture@localhost:5432/fixture_db"
+	for _, in := range []string{base, base + "?", base + "?sslmode=disable", base + "?sslmode=disable&"} {
+		got := AppendParams(in, "pool_max_conns=4&application_name=fixture-app")
+		if !strings.HasPrefix(got, in) {
+			t.Errorf("AppendParams(%q) changed the existing bytes: %q", in, got)
+		}
+		config, err := pgxpool.ParseConfig(got)
+		if err != nil {
+			t.Fatalf("parse %q failed: %v", got, err)
+		}
+		if config.ConnConfig.Database != "fixture_db" {
+			t.Errorf("%q database = %q, want fixture_db", got, config.ConnConfig.Database)
+		}
+		if config.ConnConfig.Password != "fake?fixture" {
+			t.Errorf("%q password changed", got)
+		}
+		if config.MaxConns != 4 {
+			t.Errorf("%q pool_max_conns = %d, want 4", got, config.MaxConns)
+		}
+		if app := config.ConnConfig.RuntimeParams["application_name"]; app != "fixture-app" {
+			t.Errorf("%q application_name = %q, want fixture-app", got, app)
+		}
 	}
 }

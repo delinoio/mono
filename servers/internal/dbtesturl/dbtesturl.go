@@ -52,9 +52,20 @@ func appendDatabase(query, name string) string {
 // AppendParams appends raw query parameters to a PostgreSQL URL, preserving
 // the existing bytes. It adds "?" when the URL has no query delimiter and "&"
 // only when a non-empty query does not already end in a delimiter, so an
-// empty query or a trailing ampersand never yields an empty pair.
+// empty query or a trailing ampersand never yields an empty pair. The query
+// starts after the userinfo boundary, so a literal '?' in a password is not
+// mistaken for the query delimiter.
 func AppendParams(rawURL, params string) string {
-	_, query, hasQuery := strings.Cut(rawURL, "?")
+	// Match pgx's userinfo boundary, as Child does: an '@' before the first
+	// '/' ends the userinfo, and a '?' before it belongs to the credentials.
+	// A URL without a scheme separator has no userinfo to skip.
+	start := 0
+	if _, rest, ok := strings.Cut(rawURL, "://"); ok {
+		if i := strings.IndexAny(rest, "@/"); i >= 0 && rest[i] == '@' {
+			start = len(rawURL) - len(rest) + i + 1
+		}
+	}
+	_, query, hasQuery := strings.Cut(rawURL[start:], "?")
 	switch {
 	case !hasQuery:
 		return rawURL + "?" + params
