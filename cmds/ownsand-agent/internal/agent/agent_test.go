@@ -764,11 +764,24 @@ func TestStatusRecordsCapabilities(t *testing.T) {
 			t.Errorf("status check %d = %+v, want %v", i, got, ch)
 		}
 	}
-	if len(status.GuestOSes) != len(caps.GetGuestOses()) || status.GuestOSes[0] != caps.GetGuestOses()[0].String() {
-		t.Errorf("status guest OSes %v, report %v", status.GuestOSes, caps.GetGuestOses())
+	// The process runtime reports at least one guest OS, so an empty list
+	// means the status lost the capabilities instead of matching the report.
+	wantGuests := make([]string, 0, len(caps.GetGuestOses()))
+	for _, g := range caps.GetGuestOses() {
+		wantGuests = append(wantGuests, g.String())
 	}
-	if len(status.BaseImages) != len(caps.GetBuiltBaseImages()) {
-		t.Errorf("status base images %v, report %v", status.BaseImages, caps.GetBuiltBaseImages())
+	if len(wantGuests) == 0 {
+		t.Fatalf("the capability report has no guest OSes: %v", caps)
+	}
+	if !slices.Equal(status.GuestOSes, wantGuests) {
+		t.Errorf("status guest OSes %v, report %v", status.GuestOSes, wantGuests)
+	}
+	wantImages := make([]string, 0, len(caps.GetBuiltBaseImages()))
+	for _, b := range caps.GetBuiltBaseImages() {
+		wantImages = append(wantImages, b.String())
+	}
+	if !slices.Equal(status.BaseImages, wantImages) {
+		t.Errorf("status base images %v, report %v", status.BaseImages, wantImages)
 	}
 }
 
