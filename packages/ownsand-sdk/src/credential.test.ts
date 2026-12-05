@@ -186,6 +186,13 @@ describe("an access token that is no header value", () => {
     ["a line feed", "sentinel-head\nsentinel-tail"],
     ["a carriage return and line feed", "sentinel-head\r\nsentinel-tail"],
     ["a NUL", "sentinel-head\0sentinel-tail"],
+    ["a space", "sentinel-head sentinel-tail"],
+    ["a tab", "sentinel-head\tsentinel-tail"],
+    ["a vertical tab", "sentinel-head\vsentinel-tail"],
+    ["an ESC control character", "sentinel-head\u001bsentinel-tail"],
+    ["a DEL control character", "sentinel-head\u007fsentinel-tail"],
+    ["a C1 control character", "sentinel-head\u0085sentinel-tail"],
+    ["a no-break space", "sentinel-head\u00a0sentinel-tail"],
     ["a character above Latin-1", "sentinel-head\u20acsentinel-tail"],
   ];
 
@@ -300,16 +307,23 @@ describe("an access token that is no header value", () => {
     },
   );
 
-  test("still rejects a token whose interior holds a line break after edge whitespace", async () => {
-    const { h, client } = tokenSetup(() => "  sentinel-head\nsentinel-tail \n");
-    const error: any = await h.clock
-      .run(client.sandbox(SANDBOX).get())
-      .catch((e) => e);
-    expect(error.message).toContain("accessToken returned an invalid token");
-    expect(chainText(error)).not.toContain("sentinel");
-    expect(classifyFailure(error)).toBe(FailureClass.Terminal);
-    expect(h.api.calls).toHaveLength(0);
-  });
+  test.each([
+    ["a line break", "\nsentinel-head\nsentinel-tail \n"],
+    ["a space", "  sentinel-head sentinel-tail \n"],
+    ["a tab", "\t sentinel-head\tsentinel-tail\t"],
+  ])(
+    "still rejects a token whose interior holds %s after edge whitespace",
+    async (_name, token) => {
+      const { h, client } = tokenSetup(() => token);
+      const error: any = await h.clock
+        .run(client.sandbox(SANDBOX).get())
+        .catch((e) => e);
+      expect(error.message).toContain("accessToken returned an invalid token");
+      expect(chainText(error)).not.toContain("sentinel");
+      expect(classifyFailure(error)).toBe(FailureClass.Terminal);
+      expect(h.api.calls).toHaveLength(0);
+    },
+  );
 });
 
 const KEY = "sentinel-key-0123456789";
