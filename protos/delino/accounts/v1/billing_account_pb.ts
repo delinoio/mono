@@ -429,6 +429,9 @@ export type ListInvitationsRequest = Message<"delino.accounts.v1.ListInvitations
   pageSize: number;
 
   /**
+   * Opaque token from a previous response. A token without a stored
+   * create_time continues in descending invitation_id order.
+   *
    * @generated from field: string page_token = 3;
    */
   pageToken: string;
@@ -892,8 +895,10 @@ export const BillingAccountService: GenService<{
     output: typeof CreateInvitationResponseSchema;
   },
   /**
-   * List the pending invitations of a billing account, newest first. Owner
-   * and admin only.
+   * List the pending invitations of a billing account. New traversals order
+   * by stored create_time descending (newest first), then invitation_id
+   * descending. An ID-only page token continues in descending invitation_id
+   * order. Owner and admin only.
    *
    * @generated from rpc delino.accounts.v1.BillingAccountService.ListInvitations
    */
