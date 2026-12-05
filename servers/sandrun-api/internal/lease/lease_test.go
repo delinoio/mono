@@ -1385,11 +1385,25 @@ func TestLeaseRunBoundsComponentDrain(t *testing.T) {
 	a, _ := newTestLease()
 	a.DB = dbtest.New(t)
 	a.componentDrainTimeout = 100 * time.Millisecond
-	a.OnDrain = func() <-chan struct{} { return make(chan struct{}) }
+	// The gate stays open for the assertions: only the drain deadline may end
+	// Run. Cleanup closes it so a Run that waits only for OnDrain still stops,
+	// and then joins the goroutine with a bound instead of blocking until the
+	// package timeout.
+	gate := make(chan struct{})
+	finishGate := sync.OnceFunc(func() { close(gate) })
+	a.OnDrain = func() <-chan struct{} { return gate }
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() { defer close(done); a.Run(ctx) }()
-	t.Cleanup(func() { cancel(); <-done })
+	t.Cleanup(func() {
+		finishGate()
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("timed out joining the Run goroutine after releasing the drain gate")
+		}
+	})
 	eventually(t, "initial acquisition", a.Held)
 	start := time.Now()
 	cancel()
