@@ -35,6 +35,8 @@ import { useI18n } from "../i18n.ts";
 import { cancelUncachedList } from "../pagination.ts";
 import { Link, RouteId, routePath } from "../router.tsx";
 import {
+  LIST_SURFACES,
+  snapshotListOptions,
   templateListOptions,
   useSnapshots,
   useTemplates,
@@ -52,36 +54,45 @@ export function SnapshotsPage() {
   const refresh = () => {
     void invalidateServices(queryClient, SnapshotService);
   };
+  // Invalidation reuses a pending fetch that has no cached data, so a list read
+  // that started before the write could still cache its older result. Cancel
+  // those uncached reads first. Cached lists keep their pages.
+  const refreshAfterWrite = (
+    submittedOrganizationId: string | undefined,
+    lists: "snapshots" | "templates",
+  ) => {
+    if (submittedOrganizationId === undefined) {
+      refresh();
+      return;
+    }
+    const listOptions =
+      lists === "snapshots" ? snapshotListOptions : templateListOptions;
+    void Promise.all(
+      LIST_SURFACES.map((surface) =>
+        cancelUncachedList(
+          queryClient,
+          listOptions(transport, submittedOrganizationId, surface).queryKey,
+        ),
+      ),
+    ).then(refresh);
+  };
   const snapshots = useSnapshots(organizationId, "management");
   const templates = useTemplates(organizationId, "management");
   const exportSnapshot = useMutation(SnapshotService.method.exportSnapshot, {
-    onSuccess: refresh,
+    onSuccess: (_, { organizationId: submittedOrganizationId }) =>
+      refreshAfterWrite(submittedOrganizationId, "snapshots"),
   });
   const deleteSnapshot = useMutation(SnapshotService.method.deleteSnapshot, {
-    onSuccess: refresh,
+    onSuccess: (_, { organizationId: submittedOrganizationId }) =>
+      refreshAfterWrite(submittedOrganizationId, "snapshots"),
   });
   const createTemplate = useMutation(SnapshotService.method.createTemplate, {
-    onSuccess: (_, { organizationId: submittedOrganizationId }) => {
-      if (submittedOrganizationId === undefined) {
-        refresh();
-        return;
-      }
-      void Promise.all([
-        cancelUncachedList(
-          queryClient,
-          templateListOptions(transport, submittedOrganizationId, "management")
-            .queryKey,
-        ),
-        cancelUncachedList(
-          queryClient,
-          templateListOptions(transport, submittedOrganizationId, "picker")
-            .queryKey,
-        ),
-      ]).then(refresh);
-    },
+    onSuccess: (_, { organizationId: submittedOrganizationId }) =>
+      refreshAfterWrite(submittedOrganizationId, "templates"),
   });
   const deleteTemplate = useMutation(SnapshotService.method.deleteTemplate, {
-    onSuccess: refresh,
+    onSuccess: (_, { organizationId: submittedOrganizationId }) =>
+      refreshAfterWrite(submittedOrganizationId, "templates"),
   });
   const [templateFrom, setTemplateFrom] = useState<{
     snapshotId: string;
