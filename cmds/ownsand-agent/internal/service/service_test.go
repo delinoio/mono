@@ -15,7 +15,10 @@ import (
 )
 
 func TestDefinitions(t *testing.T) {
-	unit := SystemdUnit("/usr/local/bin/ownsand-agent", []string{"OWNSAND_AGENT_RUNTIME=firecracker"})
+	unit, err := SystemdUnit("/usr/local/bin/ownsand-agent", []string{"OWNSAND_AGENT_RUNTIME=firecracker"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, want := range []string{`ExecStart="/usr/local/bin/ownsand-agent" run`, "KillMode=control-group", "RestartPreventExitStatus=3", `Environment="OWNSAND_AGENT_RUNTIME=firecracker"`} {
 		if !strings.Contains(unit, want) {
 			t.Errorf("systemd unit lacks %q", want)
@@ -534,6 +537,54 @@ func TestWindowsDefinitionRejectsPercentSigns(t *testing.T) {
 	}
 }
 
+func TestWindowsDefinitionRejectsPercentSignsInPaths(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		source   string
+		launcher string
+		role     string
+	}{
+		{"delimited variable in the source", `C:\%TEMP%\ownsand-agent.exe`, `C:\launcher.exe`, "source"},
+		{"delimited variable in the launcher", `C:\a.exe`, `C:\%ProgramFiles%\launcher.exe`, "launcher"},
+		{"two literal percent signs", `C:\100%\50%\a.exe`, `C:\launcher.exe`, "source"},
+		{"substring form in the launcher", `C:\a.exe`, `C:\%PATH:a=b%\launcher.exe`, "launcher"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := WindowsDefinition(tc.source, tc.launcher, nil)
+			if err == nil {
+				t.Fatalf("WindowsDefinition() = %q, want an error", out)
+			}
+			if out != "" {
+				t.Fatalf("definition must be empty on error, got %q", out)
+			}
+			msg := err.Error()
+			if !strings.Contains(msg, "percent") || !strings.Contains(msg, tc.role) || !strings.Contains(msg, "service install") {
+				t.Fatalf("error = %q, want a percent sign error for the %s path that names service install", msg, tc.role)
+			}
+			for _, path := range []string{tc.source, tc.launcher} {
+				if strings.Contains(msg, path) {
+					t.Errorf("error = %q must not contain the path %q", msg, path)
+				}
+			}
+		})
+	}
+}
+
+func TestWindowsDefinitionKeepsASinglePercentSignInPaths(t *testing.T) {
+	// One percent sign per command line cannot delimit a variable name, so the
+	// shell keeps it and the printed commands carry the paths unchanged. The
+	// source and the launcher are on separate command lines.
+	source, launcher := `C:\100% agent\a.exe`, `C:\50% launcher\l.exe`
+	def, err := WindowsDefinition(source, launcher, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(def, "\n"), "\n")
+	if lines[0] != `"`+source+`" service prepare` || lines[1] != WindowsCommand(launcher) {
+		t.Fatalf("definition lines = %q", lines)
+	}
+}
+
 func TestWindowsDefinitionKeepsASinglePercentSign(t *testing.T) {
 	// One percent sign cannot delimit a variable name, so the shell keeps it.
 	def, err := WindowsDefinition(`C:\a.exe`, `C:\launcher.exe`, []string{`A=D:\100% done`, "B=plain"})
@@ -675,7 +726,10 @@ func TestSystemdUnitEnvironmentQuotesSpecifiers(t *testing.T) {
 		"J=$FOO ${BAR} $$",
 		"K=",
 	}
-	unit := SystemdUnit("/usr/bin/ownsand-agent", values)
+	unit, err := SystemdUnit("/usr/bin/ownsand-agent", values)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var got []string
 	for _, line := range strings.Split(unit, "\n") {
 		rest, ok := strings.CutPrefix(line, "Environment=")
@@ -701,8 +755,41 @@ func TestSystemdUnitEnvironmentQuotesSpecifiers(t *testing.T) {
 	}
 }
 
+// systemd text is UTF-8 and strconv.Quote writes invalid UTF-8 as \xNN escapes
+// that systemd decodes and then drops, so SystemdUnit rejects it instead of
+// rendering a unit whose value differs from the input.
+func TestSystemdUnitRejectsInvalidUTF8(t *testing.T) {
+	bad := map[string]string{
+		"invalid byte":    "a\xffb",
+		"truncated UTF-8": "a\xe4\xb8",
+		"surrogate half":  "a\xed\xa0\x80b",
+		"overlong NUL":    "a\xc0\x80b",
+	}
+	for name, v := range bad {
+		if unit, err := SystemdUnit("/usr/bin/ownsand-agent"+v, nil); err == nil || unit != "" {
+			t.Errorf("%s in the executable: unit %q, err %v, want an error", name, unit, err)
+		}
+		unit, err := SystemdUnit("/usr/bin/ownsand-agent", []string{"A=ok", "OWNSAND_AGENT_STATE_DIR=/var/lib/" + v})
+		if err == nil || unit != "" {
+			t.Errorf("%s in an environment value: unit %q, err %v, want an error", name, unit, err)
+		} else if !strings.Contains(err.Error(), "OWNSAND_AGENT_STATE_DIR") {
+			t.Errorf("%s in an environment value: error %q does not name the variable", name, err)
+		}
+		if unit, err := SystemdUnit("/usr/bin/ownsand-agent", []string{"K" + v + "=x"}); err == nil || unit != "" {
+			t.Errorf("%s in an environment name: unit %q, err %v, want an error", name, unit, err)
+		}
+	}
+	// Valid multibyte text and the replacement character itself stay valid.
+	if _, err := SystemdUnit("/opt/世界/agent", []string{"A=héllo \ufffd 😀"}); err != nil {
+		t.Errorf("valid UTF-8 rejected: %v", err)
+	}
+}
+
 func TestSystemdUnitEnvironmentWithoutPercentIsUnchanged(t *testing.T) {
-	unit := SystemdUnit("/usr/bin/ownsand-agent", []string{"A=b c", `B=q"\`})
+	unit, err := SystemdUnit("/usr/bin/ownsand-agent", []string{"A=b c", `B=q"\`})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, want := range []string{"Environment=\"A=b c\"\n", "Environment=" + strconv.Quote(`B=q"\`) + "\n"} {
 		if !strings.Contains(unit, want) {
 			t.Errorf("systemd unit lacks %q:\n%s", want, unit)
@@ -721,7 +808,11 @@ func TestSystemdUnitExecStartQuotesExecutable(t *testing.T) {
 		"/opt/-dash/@at/agent",
 		"/opt/世界 é/agent",
 	} {
-		unit := SystemdUnit(exe, nil)
+		unit, err := SystemdUnit(exe, nil)
+		if err != nil {
+			t.Errorf("exe %q: %v", exe, err)
+			continue
+		}
 		var line string
 		for _, l := range strings.Split(unit, "\n") {
 			if rest, ok := strings.CutPrefix(l, "ExecStart="); ok {

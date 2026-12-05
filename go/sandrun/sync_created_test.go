@@ -485,6 +485,7 @@ func TestCreatedRecordEncoding(t *testing.T) {
 	record.add("dir/new.txt", b)
 	record.add("dir/new.txt", a)
 	record.add("another", a)
+	record.add("dir/ünïcode-ファイル.txt", a)
 	got, err := parseCreatedRecord(record.encode())
 	if err != nil || !maps.EqualFunc(record, got, func(x, y map[string]struct{}) bool { return maps.Equal(x, y) }) {
 		t.Fatalf("round trip = %v, %v", got, err)
@@ -500,6 +501,8 @@ func TestCreatedRecordEncoding(t *testing.T) {
 		"absolute path":      "/a\x00" + a + "\x00",
 		"parent path":        "../a\x00" + a + "\x00",
 		"empty path":         "\x00" + a + "\x00",
+		"invalid UTF-8 path": "dir/\xff.txt\x00" + a + "\x00",
+		"truncated UTF-8":    "dir/\xe3\x83.txt\x00" + a + "\x00",
 	} {
 		if _, err := parseCreatedRecord([]byte(body)); !errors.Is(err, errInvalidCreatedRecord) {
 			t.Errorf("%s: error = %v", name, err)

@@ -195,6 +195,37 @@ func TestCopyConsoleLoopStopClosesLiveConnection(t *testing.T) {
 	}
 }
 
+// A stop or exit signal that is closed before the loop starts prevents every
+// dial and returns promptly.
+func TestCopyConsoleLoopPreclosedSignalStartsNoDial(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		stop func(stopping, exited chan struct{})
+	}{
+		{"stopping", func(stopping, _ chan struct{}) { close(stopping) }},
+		{"exited", func(_, exited chan struct{}) { close(exited) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stopping, exited := make(chan struct{}), make(chan struct{})
+			tc.stop(stopping, exited)
+			dials := 0
+			dial := func() (net.Conn, error) {
+				dials++
+				return nil, errors.New("unexpected dial")
+			}
+			var out bytes.Buffer
+			waitConsoleLoop(t, runConsoleLoop(dial, &out, stopping, exited))
+
+			if dials != 0 {
+				t.Errorf("dial calls after stop = %d, want zero", dials)
+			}
+			if out.Len() != 0 {
+				t.Errorf("output = %q, want empty", out.String())
+			}
+		})
+	}
+}
+
 // A failed dial between two successful copies starts no closer.
 func TestCopyConsoleLoopFailedDialStartsNoCloser(t *testing.T) {
 	stopping, exited := make(chan struct{}), make(chan struct{})

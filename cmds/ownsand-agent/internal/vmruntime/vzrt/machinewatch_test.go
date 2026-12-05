@@ -52,14 +52,17 @@ func TestMachineWatchRetainedWhenStopFails(t *testing.T) {
 	if err := w.stop(m, testStopTimeout); !errors.Is(err, rejected) {
 		t.Fatalf("stop error = %v, want %v", err, rejected)
 	}
+	// The watcher must still be active after the rejected stop, checked on its own
+	// so that it does not depend on which select case happens to be ready.
+	assertWatcherActive(t, w, "after a rejected stop")
 	select {
-	case <-w.done:
-		t.Fatal("the watcher exited after a rejected stop")
-	case <-w.exited:
-		t.Fatal("the rejected stop was reported as terminal")
 	case notify <- watchTestRunning:
 	case <-time.After(time.Second):
 		t.Fatal("the retained watcher did not read a state change")
+	}
+	assertWatcherActive(t, w, "after reading a state change")
+	if stops := fakeMachineStops(m); stops != 1 {
+		t.Fatalf("Stop called %d times before the retry, want 1", stops)
 	}
 
 	m.set(func(f *fakeMachine) {
@@ -68,6 +71,10 @@ func TestMachineWatchRetainedWhenStopFails(t *testing.T) {
 	})
 	if err := w.stop(m, testStopTimeout); err != nil {
 		t.Fatal(err)
+	}
+	// The retry must reach the machine before the exit signal is accepted.
+	if stops := fakeMachineStops(m); stops != 2 {
+		t.Fatalf("Stop called %d times after the retry, want 2", stops)
 	}
 	select {
 	case <-w.exited:
@@ -79,6 +86,28 @@ func TestMachineWatchRetainedWhenStopFails(t *testing.T) {
 	default:
 		t.Fatal("the stop retry did not release the watcher")
 	}
+}
+
+// assertWatcherActive fails when the watcher has exited or ended, without blocking.
+func assertWatcherActive(t *testing.T, w *machineWatcher, when string) {
+	t.Helper()
+	select {
+	case <-w.exited:
+		t.Fatalf("the watcher signaled exit %s", when)
+	default:
+	}
+	select {
+	case <-w.done:
+		t.Fatalf("the watcher ended %s", when)
+	default:
+	}
+}
+
+// fakeMachineStops reads the number of Stop calls under the machine's lock.
+func fakeMachineStops(m *fakeMachine) int {
+	var stops int
+	m.set(func(f *fakeMachine) { stops = f.stops })
+	return stops
 }
 
 func TestMachineWatchSignalsTerminalEvents(t *testing.T) {

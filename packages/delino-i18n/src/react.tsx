@@ -34,8 +34,18 @@ export interface I18nOptions<M extends Messages> {
   readonly load: (lang: string) => Promise<Messages>;
   /** The `localStorage` key that keeps an explicit language selection. */
   readonly storageKey: string;
-  /** Optional persistence for consumers outside the page, including workers. */
-  readonly persistEffectiveLanguage?: (lang: string) => Promise<void>;
+  /**
+   * Optional persistence for consumers outside the page, including workers.
+   * `generation` orders explicit selections across tabs: a larger value is a
+   * later selection, and `0` means that no explicit selection was observed.
+   * The shared store must skip a write whose generation is older than the
+   * generation it already holds, because writes of different tabs can reach
+   * it in any order.
+   */
+  readonly persistEffectiveLanguage?: (
+    lang: string,
+    generation: number,
+  ) => Promise<void>;
 }
 
 /** The language state that the app loads before its first render. */
@@ -76,11 +86,49 @@ function readStoredLanguage(storageKey: string): string | null {
   }
 }
 
+/**
+ * The `localStorage` key of the generation of the explicit selection. The
+ * language keeps its own key and its plain string value, so an app version
+ * that does not know the generation still reads it.
+ */
+function generationKeyOf(storageKey: string): string {
+  return `${storageKey}.generation`;
+}
+
+/** Returns the stored generation, or 0 for a missing or invalid value. */
+function readStoredGeneration(storageKey: string): number {
+  try {
+    const raw = globalThis.localStorage?.getItem(generationKeyOf(storageKey));
+    const value = raw === null || raw === undefined ? 0 : Number(raw);
+    return Number.isSafeInteger(value) && value > 0 ? value : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Returns a generation that is later than every stored one. The wall clock
+ * keeps generations of different tabs ordered by time; the increment keeps
+ * them strictly increasing when the clock does not advance or moves back.
+ */
+function nextGeneration(storageKey: string): number {
+  return Math.max(Date.now(), readStoredGeneration(storageKey) + 1);
+}
+
 /** Returns true when the selection is kept in `localStorage`. */
-function storeLanguage(storageKey: string, lang: string): boolean {
+function storeLanguage(
+  storageKey: string,
+  lang: string,
+  generation: number,
+): boolean {
   try {
     const storage = globalThis.localStorage;
     if (!storage) return false;
+    // The generation goes first. A reader that sees it before the language
+    // pairs the previous language with the new generation, and the pair
+    // heals when the language arrives; the reverse order would let the new
+    // language carry an outdated generation that a shared store can skip.
+    storage.setItem(generationKeyOf(storageKey), String(generation));
     storage.setItem(storageKey, lang);
     return true;
   } catch {
@@ -156,10 +204,11 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
       : navigator.languages,
   ): Promise<InitialLanguage> {
     const stored = readStoredLanguage(storageKey);
-    const lang =
-      stored && isRegistered(registry, stored)
-        ? stored
-        : matchLanguage(registry, requested);
+    // Observed with the language, before the catalog loads. A write that
+    // this start makes late must not claim a newer generation.
+    const explicit = stored !== null && isRegistered(registry, stored);
+    const observedGeneration = explicit ? readStoredGeneration(storageKey) : 0;
+    const lang = explicit ? stored : matchLanguage(registry, requested);
     let current: InitialLanguage;
     try {
       current = { lang, messages: await catalog(lang) };
@@ -171,14 +220,22 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
       // The catalog can load slowly. Another tab may store a newer explicit
       // selection meanwhile, and this start must not overwrite it in the
       // shared persistence, for example the push worker preference.
+      // The shared persistence still compares generations when it applies
+      // the write, because another tab can store a selection after this
+      // check and before the write reaches the shared persistence.
       const latestStored = readStoredLanguage(storageKey);
-      const persisted =
+      if (
         latestStored !== stored &&
         latestStored &&
         isRegistered(registry, latestStored)
-          ? latestStored
-          : current.lang;
-      await persistEffectiveLanguage(persisted);
+      ) {
+        await persistEffectiveLanguage(
+          latestStored,
+          readStoredGeneration(storageKey),
+        );
+      } else {
+        await persistEffectiveLanguage(current.lang, observedGeneration);
+      }
     }
     applyDocumentLanguage(current.lang);
     return current;
@@ -224,7 +281,8 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
         // promise then resolves without throwing, because the caller did not
         // fail; its selection was superseded by the unmount.
         if (request !== latest.current || !mounted.current) return;
-        const kept = storeLanguage(storageKey, lang);
+        const generation = nextGeneration(storageKey);
+        const kept = storeLanguage(storageKey, lang, generation);
         applyDocumentLanguage(lang);
         setCurrent({ lang, messages });
         if (persistEffectiveLanguage) {
@@ -243,11 +301,11 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
               // for example the push worker preference, so the write re-reads
               // the shared storage like `loadInitialLanguage`. Without a kept
               // selection or a registered stored language, it writes the
-              // language of this call.
+              // language and generation of this call.
               const stored = kept ? readStoredLanguage(storageKey) : null;
-              return persist(
-                stored && isRegistered(registry, stored) ? stored : lang,
-              );
+              return stored && isRegistered(registry, stored)
+                ? persist(stored, readStoredGeneration(storageKey))
+                : persist(lang, generation);
             });
           persistQueue.current = write;
           await write;

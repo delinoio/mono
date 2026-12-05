@@ -100,7 +100,7 @@ Members of SandRun organizations who sign in with Logto. `owner` and `admin` mem
 
 ## Storage
 
-- Logto session storage by the Logto browser SDK. The selected organization and the "My sessions" filter in `localStorage`, wrapped in error handling; the console works without them. The selected language is stored under the `localStorage` key `delino.language`. The console also stores the effective language in same-origin IndexedDB for Web Push.
+- Logto session storage by the Logto browser SDK. The selected organization and the "My sessions" filter in `localStorage`, wrapped in error handling; the console works without them. The selected language is stored under the `localStorage` key `delino.language`. The console also stores the effective language in same-origin IndexedDB for Web Push, under the key `language` as a plain string that the worker reads, with the generation of that selection under `languageGeneration`. Each write runs in one `readwrite` transaction that reads `languageGeneration` and skips the write when the stored generation is newer, so the worker always keeps the latest applied explicit selection even when the IndexedDB opens or writes of different tabs finish in reverse order or a stale startup write arrives late. A value without a generation counts as generation `0`. The storage wait stays bounded at one second. The `localStorage` key `delino.language.generation` keeps the generation of the explicit selection.
 - No transcript, credential or secret is stored in the browser beyond the React Query memory cache.
 
 ## Security

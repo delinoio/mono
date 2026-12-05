@@ -23,7 +23,8 @@ func requireFailedPrecondition(t *testing.T, err error) {
 }
 
 // TestRemoveAllWaitsForRegisteredImportsAndRefusesLaterOnes checks the
-// device-removal fence: RemoveAll waits for a registered import, a late
+// device-removal fence: RemoveAll waits for every registered import (a
+// duplicate release of one import does not release another), a late
 // publication is refused and writes no snapshot record, and a new import is
 // refused after the fence was set.
 func TestRemoveAllWaitsForRegisteredImportsAndRefusesLaterOnes(t *testing.T) {
@@ -46,6 +47,13 @@ func TestRemoveAllWaitsForRegisteredImportsAndRefusesLaterOnes(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer end()
+				// A second registration keeps the removal blocked after the
+				// first import released twice.
+				endSecond, err := e.m.BeginSnapshotImport()
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer endSecond()
 
 				probeImport := func() error {
 					release, err := e.m.BeginSnapshotImport()
@@ -90,8 +98,18 @@ func TestRemoveAllWaitsForRegisteredImportsAndRefusesLaterOnes(t *testing.T) {
 					t.Fatalf("stat of refused snapshot directory = %v, want not exist", err)
 				}
 
+				// A duplicate release of the first import must not count as the
+				// release of the second one.
 				end()
 				end() // idempotent
+				synctest.Wait()
+				select {
+				case err := <-removed:
+					t.Fatalf("RemoveAll finished after a duplicate release while an import was registered: %v", err)
+				default:
+				}
+
+				endSecond()
 				if err := <-removed; err != nil {
 					t.Fatalf("RemoveAll after the import ended = %v", err)
 				}

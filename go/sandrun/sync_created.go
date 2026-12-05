@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"connectrpc.com/connect"
 
@@ -125,6 +126,12 @@ func parseCreatedRecord(body []byte) (createdRecord, error) {
 		return nil, errInvalidCreatedRecord
 	}
 	for i := 0; i < len(fields); i += 2 {
+		// validRelPath only checks the path shape and tolerates invalid
+		// UTF-8, so reject a path that is not valid UTF-8 here. The SDK
+		// writes only valid UTF-8 paths, so such a record is corrupt.
+		if !utf8.Valid(fields[i]) {
+			return nil, errInvalidCreatedRecord
+		}
 		rel, digest := string(fields[i]), string(fields[i+1])
 		if !validRelPath(rel) || !validSHA256Hex(digest) {
 			return nil, errInvalidCreatedRecord

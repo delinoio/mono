@@ -712,6 +712,10 @@ test("quoted, listed and multi-line definitions are checked as document routes",
   assert.deepEqual((await inspect(await loadProject(root))).issues, []);
 
   for (const definition of [
+    "10. [use][missing]\n\n    [missing]: /missing\n",
+    "1.  [use][missing]\n\n    [missing]: /missing\n",
+    "- one\n  - two\n\n    [missing]: /missing\n",
+    "1. one\n   1. two\n\n      [missing]: /missing\n",
     "> [missing]: /missing\n",
     "- [missing]: /missing\n",
     "[miss\ning]: /missing\n",
@@ -780,6 +784,58 @@ async function projectionOf(t, source, sections = ["perfine"]) {
 
 const SECTION =
   "<!-- i18n:source-only perfine -->\nSecret text\n<!-- i18n:end -->";
+
+test("deeply indented list definitions are routes and indented code is not", async (t) => {
+  const { root } = await fixture(t);
+  await writeFile(join(root, "docs/en/guide.md"), "# Guide\n");
+  const sourcePath = join(root, "docs/en/examples.md");
+  await writeFile(
+    sourcePath,
+    [
+      "# Examples",
+      "",
+      "10. [use][deep]",
+      "",
+      "    [deep]: /guide",
+      "",
+      "- one",
+      "  - two",
+      "",
+      "    [nested]: /guide",
+      "",
+      "- code",
+      "",
+      "      [code]: /missing",
+      "",
+      "[use][deep] [nested]",
+      "",
+    ].join("\n"),
+  );
+  await generate(await loadProject(root), async (_locale, input) => input);
+  assert.equal(
+    await readFile(join(root, "docs/ko/examples.md"), "utf8"),
+    [
+      "# Examples",
+      "",
+      "10. [use][deep]",
+      "",
+      "    [deep]: /ko/guide",
+      "",
+      "- one",
+      "  - two",
+      "",
+      "    [nested]: /ko/guide",
+      "",
+      "- code",
+      "",
+      "      [code]: /missing",
+      "",
+      "[use][deep] [nested]",
+      "",
+    ].join("\n"),
+  );
+  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
+});
 
 test("removing a source-only section keeps the block boundary between shared blocks", async (t) => {
   const cases = [

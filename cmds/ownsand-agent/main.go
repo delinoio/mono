@@ -217,7 +217,14 @@ func runWithConfigErrorHandler(args []string, stdin io.Reader, stdout, stderr io
 	// These commands take flags only. Go's flag package stops at the first
 	// operand, so a stray operand would silently hide the flags after it.
 	if flagsOnlyCommand(cmd) && fs.NArg() > 0 {
-		fmt.Fprintf(stderr, "ownsand-agent: %s: unexpected argument %q\n", cmd, fs.Arg(0))
+		text := fmt.Sprintf("ownsand-agent: %s: unexpected argument %q\n", cmd, fs.Arg(0))
+		if cmd == "run" {
+			// Like the other `run` usage errors, this one goes through the
+			// handler, so that a Windows service reports it to the service
+			// control manager. The diagnostic names no operand.
+			return reportConfigError(&usageError{cause: errors.New(strings.TrimSpace(strings.TrimPrefix(text, "ownsand-agent: "))), output: text, diagnostic: "invalid run arguments: unexpected argument"}, explicitStateDir, stderr)
+		}
+		fmt.Fprint(stderr, text)
 		return exitUsage
 	}
 	switch service.Manager(*manager) {
@@ -664,7 +671,7 @@ func servicePrint(stateDir string, stdout, stderr io.Writer) int {
 // flagsOnlyCommand reports whether the command accepts flags and no operands.
 func flagsOnlyCommand(cmd string) bool {
 	switch cmd {
-	case "reset", "image build", "status", "service print", "version":
+	case "enroll", "run", "reset", "image build", "status", "service print", "service install", "version":
 		return true
 	}
 	return false

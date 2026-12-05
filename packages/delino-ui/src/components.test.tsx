@@ -2418,6 +2418,56 @@ describe("Select", () => {
       ).toBe("true");
     });
 
+    test("uses the item identity from itemToValue to match the trigger label and the list option", async () => {
+      const lowercase = (value: string) => value.toLowerCase();
+      render(
+        <>
+          <Select label="Mapped" value="OPTION" itemToValue={lowercase}>
+            <SelectOption value="option">Selected label</SelectOption>
+          </Select>
+          <Select
+            label="Unmatched mapped"
+            value="OTHER"
+            itemToValue={lowercase}
+          >
+            <SelectOption value="option">Selected label</SelectOption>
+          </Select>
+          <Select
+            label="Comparator wins"
+            value="OPTION"
+            itemToValue={lowercase}
+            isItemEqualToValue={() => false}
+          >
+            <SelectOption value="option">Selected label</SelectOption>
+          </Select>
+          <Select label="Strict" value="OPTION">
+            <SelectOption value="option">Selected label</SelectOption>
+          </Select>
+        </>,
+      );
+
+      const trigger = screen.getByRole("combobox", { name: "Mapped" });
+      expect(trigger.textContent).toBe("Selected label");
+      expect(
+        screen.getByRole("combobox", { name: "Unmatched mapped" }).textContent,
+      ).toBe("OTHER");
+      expect(
+        screen.getByRole("combobox", { name: "Comparator wins" }).textContent,
+      ).toBe("OPTION");
+      expect(screen.getByRole("combobox", { name: "Strict" }).textContent).toBe(
+        "OPTION",
+      );
+
+      await act(async () => {
+        fireEvent.click(trigger);
+      });
+      expect(
+        screen
+          .getByRole("option", { name: "Selected label" })
+          .getAttribute("aria-selected"),
+      ).toBe("true");
+    });
+
     test("drops the remembered label when the declared option disappears", () => {
       function picker(options: React.ReactNode) {
         return (

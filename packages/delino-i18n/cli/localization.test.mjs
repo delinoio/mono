@@ -3841,6 +3841,97 @@ test("a reference-like line that continues a paragraph is prose, not a definitio
     assert.equal(localizeLinks(prose, "ko", "en"), prose, prose);
 });
 
+test("a reference-like line with trailing prose is prose, not a definition", () => {
+  // CommonMark: only horizontal whitespace may follow the destination or the
+  // title, so these lines are paragraphs. Nothing is localized or protected.
+  for (const prose of [
+    "[guide]: /guide incidental prose\n",
+    "[guide]: </guide> incidental prose\n",
+    '[guide]: /guide "Title" incidental prose\n',
+    "[guide]: /guide 'Title' (note)\n",
+    "> [guide]: /guide incidental prose\n",
+    "- [guide]: /guide incidental prose\n",
+  ])
+    assert.equal(localizeLinks(prose, "ko", "en"), prose, prose);
+  validateTranslation(
+    "[guide]: /guide incidental prose\n",
+    "[guide]: /ko/guide 부수적인 설명\n",
+    true,
+  );
+  // A line with trailing prose does not hide the definition below it, and
+  // valid definitions keep localizing, protecting and ignoring trailing blanks.
+  assert.equal(
+    localizeLinks(
+      [
+        "[a]: /guide incidental prose",
+        "",
+        "[b]: /guide",
+        '[d]: /guide "Title"  ',
+        "[e]: </guide>\t",
+        "",
+      ].join("\n"),
+      "ko",
+      "en",
+    ),
+    [
+      "[a]: /guide incidental prose",
+      "",
+      "[b]: /ko/guide",
+      '[d]: /ko/guide "Title"  ',
+      "[e]: </ko/guide>\t",
+      "",
+    ].join("\n"),
+  );
+  assert.throws(
+    () =>
+      validateTranslation(
+        '[guide]: /guide "Title"\n',
+        '[guide]: /ko/guide "제목"\n',
+        true,
+      ),
+    /Translation changed protected links\./u,
+  );
+  // A title that starts on a later line and does not end its line is dropped:
+  // the destination alone stays a definition, and the title line is prose.
+  assert.equal(
+    localizeLinks('[guide]: /guide\n"Title" extra\n', "ko", "en"),
+    '[guide]: /ko/guide\n"Title" extra\n',
+  );
+  assert.equal(
+    localizeLinks('[guide]: /guide\n"Title"\n', "ko", "en"),
+    '[guide]: /ko/guide\n"Title"\n',
+  );
+});
+
+test("the offline check does not route-check a reference-like line with trailing prose", async (t) => {
+  const { root } = await project(t);
+  await writeJson(join(root, "i18n/locales.json"), {
+    sourceLang: "en",
+    locales: [
+      { lang: "en", label: "English" },
+      { lang: "ko", label: "Korean" },
+    ],
+    sourceOnly: {},
+  });
+  await mkdir(join(root, "docs/en"), { recursive: true });
+  const source = [
+    "# Setup",
+    "",
+    "[guide]: /missing-route incidental prose",
+    "",
+    "[Visible](/#setup)",
+    "",
+  ].join("\n");
+  await writeFile(join(root, "docs/en/index.md"), source);
+  const data = await loadProject(root);
+  assert.equal(await generate(data, async (_locale, input) => input), 1);
+  assert.equal(
+    await readFile(join(root, "docs/ko/index.md"), "utf8"),
+    source.replace("](/#setup)", "](/ko/#setup)"),
+  );
+  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
+});
+
 test("a footnote definition is prose, not a link reference definition", () => {
   const source = "Read the guide[^1].\n\n[^1]: See the guide.\n";
   // The first word of the footnote text is no destination, so nothing is
@@ -4128,6 +4219,79 @@ test("code and paragraph continuations in containers stay prose", () => {
     ),
     "> ```\n> [a]: /guide\n> ```\n>\n> [b]: /ko/guide\n",
   );
+});
+
+test("definitions at any list item continuation depth localize and stay protected", () => {
+  // Content after a wide marker, an ordered marker of two or more digits, a
+  // marker with extra spaces and nested items sits four or more columns in.
+  // CommonMark strips the item's content offset, so each is a definition.
+  for (const [name, source] of [
+    ["two-digit ordered marker", "10. [read][a]\n\n    [a]: /guide\n"],
+    ["wide ordered marker", "1.  [read][a]\n\n    [a]: /guide\n"],
+    ["wide bullet marker", "-   [read][a]\n\n    [a]: /guide\n"],
+    ["nested bullets", "- one\n  - two\n\n    [a]: /guide\n\n[a]\n"],
+    ["nested ordered items", "1. one\n   1. two\n\n      [a]: /guide\n\n[a]\n"],
+    ["definition on the marker line", "10. [a]: /guide\n\n[a]\n"],
+    [
+      "second definition of the same item",
+      "10. [a]: /guide\n    [b]: /guide\n\n[a] [b]\n",
+    ],
+    ["list item in a block quote", "> 10. one\n>\n>     [a]: /guide\n\n[a]\n"],
+  ]) {
+    const localized = localizeLinks(source, "ko", "en");
+    assert.equal(
+      localized,
+      source.replaceAll("/guide", "/ko/guide"),
+      `${name} localizes`,
+    );
+    assert.throws(
+      () =>
+        validateTranslation(
+          source,
+          source.replaceAll("/guide", "/another"),
+          true,
+        ),
+      /Translation changed protected links\./u,
+      `${name} protects the destination`,
+    );
+    validateTranslation(source, source, true);
+  }
+  // A resolved reference use cannot be removed from the translation.
+  const used = "10. [read][a]\n\n    [a]: /guide\n";
+  assert.throws(
+    () => validateTranslation(used, "10. read\n\n    [a]: /guide\n", true),
+    /Translation changed protected links\./u,
+  );
+  validateTranslation(used, "10. [lire][a]\n\n    [a]: /guide\n", true);
+
+  // Indented code is no definition: 5 or more columns after a marker, 4 or
+  // more at the top level, and one more column than a list item's content.
+  for (const [name, code] of [
+    ["marker line", "-     [a]: /guide\n\n[a]\n"],
+    ["ordered marker line", "1.     [a]: /guide\n\n[a]\n"],
+    ["top level", "Text.\n\n    [a]: /guide\n\n[a]\n"],
+    ["bullet item continuation", "- one\n\n      [a]: /guide\n\n[a]\n"],
+    [
+      "two-digit ordered item continuation",
+      "10. one\n\n        [a]: /guide\n\n[a]\n",
+    ],
+    [
+      "nested item continuation",
+      "- one\n  - two\n\n        [a]: /guide\n\n[a]\n",
+    ],
+  ]) {
+    assert.equal(localizeLinks(code, "ko", "en"), code, name);
+    assert.throws(
+      () => validateTranslation(code, code.replace("/guide", "/another"), true),
+      /Translation changed protected code/u,
+      name,
+    );
+  }
+
+  // A continuation of a paragraph in a deep item stays prose.
+  const prose = "10. Item route.\n    [a]: /guide\n\n[a]\n";
+  assert.equal(localizeLinks(prose, "ko", "en"), prose);
+  validateTranslation(prose, prose.replace("/guide", "/another"), true);
 });
 
 test("a thematic break after a reference definition is not a Setext underline", () => {
@@ -4503,4 +4667,91 @@ test("a generation in one app does not block another app", async (t) => {
   );
   first.release();
   assert.equal(await running, 1);
+});
+
+test("a reference definition that only images use keeps its asset path", () => {
+  const imageOnly = "![Site logo][logo]\n\n[logo]: /icon.svg\n";
+  assert.equal(localizeLinks(imageOnly, "ko", "en"), imageOnly);
+  // Full, collapsed and shortcut image references all mark the definition.
+  const forms = [
+    "![Logo][logo]\n\n[logo]: /icon.svg\n",
+    "![logo][]\n\n[logo]: /icon.svg\n",
+    "![logo]\n\n[logo]: </icon.svg>\n",
+  ];
+  for (const form of forms) assert.equal(localizeLinks(form, "ko", "en"), form);
+  // The reference that uses the label can still change its text.
+  validateTranslation(
+    imageOnly,
+    "![사이트 로고][logo]\n\n[logo]: /icon.svg\n",
+    true,
+  );
+  assert.throws(() =>
+    validateTranslation(
+      imageOnly,
+      "![사이트 로고][logo]\n\n[logo]: /ko/icon.svg\n",
+      true,
+    ),
+  );
+});
+
+test("a reference definition that any link uses still localizes", () => {
+  const link = "[Guide][page]\n\n[page]: /guide\n";
+  assert.equal(
+    localizeLinks(link, "ko", "en"),
+    "[Guide][page]\n\n[page]: /ko/guide\n",
+  );
+  // One label shared by an image and a link is a route, because the link
+  // needs the localized destination.
+  const shared = "![Logo][shared] and [Logo][shared]\n\n[shared]: /guide\n";
+  assert.equal(
+    localizeLinks(shared, "ko", "en"),
+    "![Logo][shared] and [Logo][shared]\n\n[shared]: /ko/guide\n",
+  );
+  // An unused definition keeps its previous behavior.
+  assert.equal(
+    localizeLinks("[unused]: /guide\n", "ko", "en"),
+    "[unused]: /ko/guide\n",
+  );
+  // Definitions are matched by label, so an image-only definition next to a
+  // link definition does not change the link definition.
+  assert.equal(
+    localizeLinks(
+      "![Logo][logo] [Guide][page]\n\n[logo]: /icon.svg\n[page]: /guide\n",
+      "ko",
+      "en",
+    ),
+    "![Logo][logo] [Guide][page]\n\n[logo]: /icon.svg\n[page]: /ko/guide\n",
+  );
+});
+
+test("the offline check does not route-check an image-only reference definition", async (t) => {
+  const { root } = await project(t);
+  await writeJson(join(root, "i18n/locales.json"), {
+    sourceLang: "en",
+    locales: [
+      { lang: "en", label: "English" },
+      { lang: "ko", label: "Korean" },
+    ],
+    sourceOnly: {},
+  });
+  await mkdir(join(root, "docs/en"), { recursive: true });
+  const source = [
+    "# Setup",
+    "",
+    "![Site logo][logo]",
+    "",
+    "[Visible][page]",
+    "",
+    "[logo]: /icon.svg",
+    "[page]: /#setup",
+    "",
+  ].join("\n");
+  await writeFile(join(root, "docs/en/index.md"), source);
+  const data = await loadProject(root);
+  assert.equal(await generate(data, async (_locale, input) => input), 1);
+  assert.equal(
+    await readFile(join(root, "docs/ko/index.md"), "utf8"),
+    source.replace("[page]: /#setup", "[page]: /ko/#setup"),
+  );
+  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
 });

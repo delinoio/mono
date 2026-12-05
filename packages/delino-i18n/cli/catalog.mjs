@@ -15,8 +15,8 @@ import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import yaml from "js-yaml";
 import {
-  DEFINITION_PREFIX,
   LINK_WHITESPACE,
+  definitionPrefixAt,
   readReferenceDefinition,
   scanInlineLinkDestination,
   scanMarkdown,
@@ -138,24 +138,31 @@ function referenceLabel(label) {
     .toUpperCase();
 }
 
-// A definition cannot interrupt a paragraph: a reference-like line in
-// `continuations` (the offsets of paragraph continuation lines) is prose,
-// unless the previous definition ends on the line before it. The result keeps
-// original offsets. `start` is the line start of the definition, including its
-// container markers, and `label` is normalized across the label's lines.
-function scanReferenceDefinitions(text, continuations, comments) {
+// `definitionStarts` holds the offsets of the lines that the block scan found
+// at a definition position: paragraph lines that open a label with at most
+// three spaces after their container markers and list item indentation. A
+// line in a fenced or indented code block, or under a list item's content
+// indentation by four or more columns, is no candidate. A definition cannot
+// interrupt a paragraph: a reference-like line in `continuations` (the
+// offsets of paragraph continuation lines) is prose, unless the previous
+// definition ends on the line before it. The result keeps original offsets.
+// `start` is the line start of the definition, including its container
+// markers, and `label` is normalized across the label's lines.
+function scanReferenceDefinitions(
+  text,
+  continuations,
+  comments,
+  definitionStarts,
+) {
   const definitions = [];
   let covered = 0;
-  for (const prefix of text.matchAll(DEFINITION_PREFIX)) {
-    if (prefix.index < covered) continue;
+  for (const offset of definitionStarts) {
+    if (offset < covered) continue;
     // A comment holds no definitions.
-    if (
-      comments.some(
-        ({ start, end }) => start <= prefix.index && prefix.index < end,
-      )
-    )
+    if (comments.some(({ start, end }) => start <= offset && offset < end))
       continue;
-    const definition = readReferenceDefinition(text, prefix);
+    const prefix = definitionPrefixAt(text, offset);
+    const definition = prefix && readReferenceDefinition(text, prefix);
     if (!definition) continue;
     if (
       continuations.has(prefix.index) &&
@@ -198,19 +205,34 @@ const ANGLE_AUTOLINK = new RegExp(
 // block) is one segment per gap, so it never pairs with the blocks around it.
 // An HTML comment is not Markdown: its text holds no links, definitions or
 // autolinks, whatever it looks like.
-function markdownLinkNodes(text, { continuations, blocks, comments }) {
-  const definitions = scanReferenceDefinitions(text, continuations, comments);
+function markdownLinkNodes(
+  text,
+  { continuations, blocks, comments, definitionStarts },
+) {
+  const definitions = scanReferenceDefinitions(
+    text,
+    continuations,
+    comments,
+    definitionStarts,
+  );
   const nodes = definitions.map(({ destinationStart, destinationEnd }) => ({
     type: "definition",
     start: destinationStart,
     end: destinationEnd,
     destination: text.slice(destinationStart, destinationEnd),
   }));
-  // The first definition of a label wins, as in CommonMark.
+  // The first definition of a label wins, as in CommonMark. The winning
+  // definition node also records how its label is used, so that a definition
+  // that only images use can keep its path.
   const labels = new Map();
-  for (const { label, destinationStart, destinationEnd } of definitions)
+  definitions.forEach(({ label, destinationStart, destinationEnd }, index) => {
     if (!labels.has(label))
-      labels.set(label, text.slice(destinationStart, destinationEnd));
+      labels.set(label, {
+        destination: text.slice(destinationStart, destinationEnd),
+        node: nodes[index],
+      });
+  });
+  const labelUses = new Map();
   const tokens = new RegExp(
     `\\\\[!-/:-@[-\`{-~]|${ANGLE_AUTOLINK.source}|!?\\[|\\]`,
     "gu",
@@ -283,15 +305,24 @@ function markdownLinkNodes(text, { continuations, blocks, comments }) {
         tokens.lastIndex = written.lastIndex;
       }
       if (!labels.has(identifier)) continue;
+      const uses = labelUses.get(identifier) ?? new Set();
+      uses.add(kind);
+      labelUses.set(identifier, uses);
       nodes.push({
         type: "reference",
         kind,
         start: opener.start,
         end: opener.start,
-        destination: labels.get(identifier),
+        destination: labels.get(identifier).destination,
       });
     }
   }
+  // An image destination is an asset, not a document route. A definition that
+  // images use and no link uses is image-only; an unused definition and a
+  // definition that any link uses stay routes.
+  for (const [identifier, uses] of labelUses)
+    if (uses.size === 1 && uses.has("image"))
+      labels.get(identifier).node.imageOnly = true;
   return nodes.sort((left, right) => left.start - right.start);
 }
 
@@ -304,14 +335,20 @@ function markdownLinkRanges(text, scan) {
 
 // Absolute document routes in inline links and reference definitions. A
 // definition destination is a route whether the definition is plain or
-// angle-enclosed; the node scanner owns both boundaries.
+// angle-enclosed; the node scanner owns both boundaries. A definition that
+// only image references use is an asset path, not a route.
 function* inlineDocumentLinks(text, scan) {
-  for (const { type, kind, start, end, destination } of markdownLinkNodes(
-    text,
-    scan,
-  )) {
+  for (const {
+    type,
+    kind,
+    imageOnly,
+    start,
+    end,
+    destination,
+  } of markdownLinkNodes(text, scan)) {
     if (
-      (type === "definition" || (type === "inline" && kind === "link")) &&
+      ((type === "definition" && !imageOnly) ||
+        (type === "inline" && kind === "link")) &&
       /^\/(?!\/)/u.test(destination)
     )
       yield { start, end, destination };
