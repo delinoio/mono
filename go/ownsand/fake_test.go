@@ -1553,6 +1553,11 @@ func (a *fakeAgent) readRequests() []*ownsandv1.ReadFileRequest {
 
 func (a *fakeAgent) serveRead(req *ownsandv1.ReadFileRequest, send func(*ownsandv1.FileReadEvent) error) error {
 	a.recordRead(req)
+	// Like the guest, reject a negative offset before the read snapshot is created, so that
+	// no operation ID is reserved.
+	if req.GetOffset() < 0 {
+		return connect.NewError(connect.CodeInvalidArgument, errors.New("offset must not be negative"))
+	}
 	readID, path := req.GetReadId(), req.GetPath()
 	a.mu.Lock()
 	snap, ok := a.reads[readID]
@@ -1601,6 +1606,11 @@ func (a *fakeAgent) write(req *ownsandv1.WriteFileRequest, grantDigest []byte) (
 
 // applyWrite updates an operation under a.mu.
 func (a *fakeAgent) applyWrite(req *ownsandv1.WriteFileRequest, grantDigest []byte) (*ownsandv1.WriteFileResponse, error) {
+	// Like the guest, reject a negative offset before the write state is created, so that
+	// no operation ID is reserved and stageChunk never slices with a negative index.
+	if req.GetOffset() < 0 {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("offset must not be negative"))
+	}
 	w := a.writes[req.GetWriteId()]
 	if w == nil {
 		if req.GetPath() == "" {
