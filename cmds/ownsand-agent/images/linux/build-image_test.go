@@ -1077,6 +1077,129 @@ func pathsWithPrefix(t *testing.T, dir, prefix string) []string {
 	return paths
 }
 
+// errMarkerTimeout marks a PID marker that did not appear before its deadline.
+var errMarkerTimeout = errors.New("the PID marker did not appear")
+
+// waitForMarkerPID waits up to timeout for a stub to record its PID in path
+// and returns that process. The marker counts only once it ends with a line
+// feed, so a partial write is never read. A read error other than a missing
+// file ends the wait at once.
+func waitForMarkerPID(path string, timeout time.Duration) (*os.Process, error) {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		data, err := os.ReadFile(path)
+		if err == nil {
+			pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+			if err == nil && len(data) > 0 && data[len(data)-1] == '\n' {
+				return os.FindProcess(pid)
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return nil, fmt.Errorf("%w within %v: %s", errMarkerTimeout, timeout, path)
+}
+
+// pausedBackupCopy replaces cp with a stub that records its PID and then waits
+// for a gate file instead of copying the first backup. The wait ends by
+// itself after a minute so a leaked stub cannot live on. The stub fails when
+// it ends, so a wrapper that is still in the copy stops.
+const pausedBackupCopy = `#!/usr/bin/env bash
+if [[ -n "${STUB_PAUSE_BACKUP:-}" && "$3" == */vmlinux && "$4" == */previous/vmlinux ]]; then
+  printf '%s\n' "$$" > "$STUB_PAUSE_BACKUP"
+  n=0
+  while [ ! -e "$STUB_PAUSE_GATE" ] && [ "$n" -lt 1200 ]; do
+    sleep 0.05
+    n=$((n + 1))
+  done
+  exit 99
+fi
+exec "$STUB_REAL_CP" "$@"
+`
+
+// blockedHelperBuild replaces go with a shim that holds the build of the
+// publication lock helper at a gate and delegates everything else to the
+// default stub in $STUB_BASE_GO. The helper build runs as a worker in its own
+// process group, and $$ is the PID of that worker.
+const blockedHelperBuild = `#!/usr/bin/env bash
+if [[ -n "${STUB_BLOCK_HELPER:-}" && "${@: -1}" == */publishlock/main.go ]]; then
+  printf '%s\n' "$$" > "$STUB_BLOCK_HELPER"
+  n=0
+  while [ ! -e "$STUB_BLOCK_HELPER_GATE" ] && [ "$n" -lt 1200 ]; do
+    sleep 0.05
+    n=$((n + 1))
+  done
+  exit 98
+fi
+exec "$STUB_BASE_GO" "$@"
+`
+
+// pausedPublisher is a publisher whose backup copy or helper build the test
+// holds at a gate. Its teardown before readiness opens the gates, stops the
+// wrapper through its own traps and joins it.
+type pausedPublisher struct {
+	cmd     *exec.Cmd
+	fixture *imageFixtureProcess
+	// backupPID and helperPID are the markers that the stubs write.
+	backupPID, helperPID string
+	// helperWorker is the PID of the helper build worker once the test has seen it.
+	helperWorker atomic.Int64
+}
+
+// startPausedPublisher starts the image build with the backup copy paused and,
+// when blockHelper is set, the helper build held before the backup copy.
+func startPausedPublisher(t *testing.T, b *imageBuild, blockHelper bool) *pausedPublisher {
+	t.Helper()
+	realCP, err := exec.LookPath("cp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(b.dir, "bin", "cp"), []byte(pausedBackupCopy), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := &pausedPublisher{
+		backupPID: filepath.Join(b.logs, "backup.pid"),
+		helperPID: filepath.Join(b.logs, "helper.pid"),
+	}
+	backupGate := filepath.Join(b.logs, "backup.gate")
+	helperGate := filepath.Join(b.logs, "helper.gate")
+	env := []string{"STUB_PAUSE_BACKUP=" + p.backupPID, "STUB_PAUSE_GATE=" + backupGate, "STUB_REAL_CP=" + realCP}
+	if blockHelper {
+		base := filepath.Join(b.dir, "go-base")
+		if err := os.WriteFile(base, []byte(stubGo), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(b.dir, "bin", "go"), []byte(blockedHelperBuild), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		env = append(env, "STUB_BASE_GO="+base, "STUB_BLOCK_HELPER="+p.helperPID, "STUB_BLOCK_HELPER_GATE="+helperGate)
+	}
+	log, err := os.Create(filepath.Join(b.logs, "publisher.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { log.Close() })
+	p.cmd = b.command("arm64", env...)
+	p.cmd.Stdout, p.cmd.Stderr = log, log
+	p.fixture = startImageFixtureProcessWithTeardown(t, p.cmd, &preReadinessTeardown{
+		release: func() {
+			for _, gate := range []string{backupGate, helperGate} {
+				if err := os.WriteFile(gate, nil, 0o600); err != nil {
+					t.Errorf("could not open the gate %s: %v", gate, err)
+				}
+			}
+		},
+		workers: func() []int {
+			if pid := p.helperWorker.Load(); pid > 0 {
+				return []int{int(pid)}
+			}
+			return nil
+		},
+	})
+	return p
+}
+
 func TestPublicationLockReleasesAfterPublisherIsKilled(t *testing.T) {
 	b := newImageBuild(t)
 	b.seedImage("amd64")
@@ -1084,46 +1207,12 @@ func TestPublicationLockReleasesAfterPublisherIsKilled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const pause = `#!/usr/bin/env bash
-if [[ -n "${STUB_PAUSE_BACKUP:-}" && "$3" == */vmlinux && "$4" == */previous/vmlinux ]]; then
-  printf '%s\n' "$$" > "$STUB_PAUSE_BACKUP"
-  exec sleep 60
-fi
-exec "$STUB_REAL_CP" "$@"
-`
-	if err := os.WriteFile(filepath.Join(b.dir, "bin", "cp"), []byte(pause), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	ready := filepath.Join(b.logs, "backup.pid")
-	log, err := os.Create(filepath.Join(b.logs, "publisher.log"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { log.Close() })
-	holder := b.command("arm64", "STUB_PAUSE_BACKUP="+ready, "STUB_REAL_CP="+realCP)
-	holder.Stdout, holder.Stderr = log, log
-	fixture := startImageFixtureProcess(t, holder)
+	holder := startPausedPublisher(t, b, false)
+	fixture := holder.fixture
 
-	var child *os.Process
-	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
-		data, err := os.ReadFile(ready)
-		if err == nil {
-			pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
-			if err == nil && len(data) > 0 && data[len(data)-1] == '\n' {
-				child, err = os.FindProcess(pid)
-				if err != nil {
-					t.Fatal(err)
-				}
-				break
-			}
-		} else if !errors.Is(err, os.ErrNotExist) {
-			t.Fatal(err)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	if child == nil {
-		t.Fatalf("publisher did not reach the first backup copy:\n%s", b.readLog("publisher.log"))
+	child, err := waitForMarkerPID(holder.backupPID, 15*time.Second)
+	if err != nil {
+		t.Fatalf("publisher did not reach the first backup copy: %v\n%s", err, b.readLog("publisher.log"))
 	}
 	fixture.ready = true
 	t.Cleanup(func() {
@@ -1151,7 +1240,7 @@ exec "$STUB_REAL_CP" "$@"
 	other.requireImage("arm64")
 	other.requireNoStage()
 
-	if err := holder.Process.Kill(); err != nil {
+	if err := holder.cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
 	<-fixture.done
@@ -1171,6 +1260,91 @@ exec "$STUB_REAL_CP" "$@"
 	if !slices.Equal(stages, []string{holderStage}) {
 		t.Fatalf("want only the killed publisher's stage, got %v", stages)
 	}
+}
+
+// requireWrapperStoppedByTraps checks that the wrapper left through its own
+// signal and exit traps, not through SIGKILL.
+func requireWrapperStoppedByTraps(t *testing.T, fixture *imageFixtureProcess) {
+	t.Helper()
+	select {
+	case <-fixture.done:
+	default:
+		t.Fatal("the teardown did not join the wrapper")
+	}
+	var exit *exec.ExitError
+	if !errors.As(fixture.waitErr, &exit) {
+		t.Fatalf("wrapper exit = %v, want a failure status", fixture.waitErr)
+	}
+	if status, ok := exit.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+		t.Fatalf("wrapper was killed by %v, want an exit through its traps", status.Signal())
+	}
+}
+
+func TestPublicationTeardownStopsHelperBuildBeforeReadiness(t *testing.T) {
+	b := newImageBuild(t)
+	b.seedImage("amd64")
+	var publisher *pausedPublisher
+	var worker *os.Process
+	// The subtest's cleanup runs the teardown while the checkout of the
+	// parent test still exists, as the teardown of a real failure does.
+	if !t.Run("setup", func(t *testing.T) {
+		publisher = startPausedPublisher(t, b, true)
+		var err error
+		worker, err = waitForMarkerPID(publisher.helperPID, 15*time.Second)
+		if err != nil {
+			t.Fatalf("publisher did not reach the helper build: %v\n%s", err, b.readLog("publisher.log"))
+		}
+		publisher.helperWorker.Store(int64(worker.Pid))
+		if err := worker.Signal(syscall.Signal(0)); err != nil {
+			t.Fatalf("the helper build stopped before setup failed: %v", err)
+		}
+		// The backup copy follows the helper build, so the readiness marker
+		// cannot appear: this is the setup failure that the test reports.
+		if _, err := waitForMarkerPID(publisher.backupPID, 100*time.Millisecond); !errors.Is(err, errMarkerTimeout) {
+			t.Fatalf("readiness check returned %v, want a timeout", err)
+		}
+	}) {
+		return
+	}
+
+	requireWrapperStoppedByTraps(t, publisher.fixture)
+	if !waitForProcessExit(worker.Pid, 5*time.Second) {
+		t.Fatalf("helper build worker %d outlived the teardown", worker.Pid)
+	}
+	b.requireImage("amd64")
+	b.requireNoStage()
+}
+
+func TestPublicationTeardownReleasesBackupCopyBeforeReadiness(t *testing.T) {
+	b := newImageBuild(t)
+	b.seedImage("amd64")
+	var publisher *pausedPublisher
+	var copyStub *os.Process
+	if !t.Run("setup", func(t *testing.T) {
+		publisher = startPausedPublisher(t, b, false)
+		var err error
+		copyStub, err = waitForMarkerPID(publisher.backupPID, 15*time.Second)
+		if err != nil {
+			t.Fatalf("publisher did not reach the first backup copy: %v\n%s", err, b.readLog("publisher.log"))
+		}
+		if err := copyStub.Signal(syscall.Signal(0)); err != nil {
+			t.Fatalf("the backup copy stopped before setup failed: %v", err)
+		}
+		// Reading a directory as the marker fails after the copy has started
+		// and before the test could use its PID.
+		if _, err := waitForMarkerPID(t.TempDir(), time.Second); err == nil || errors.Is(err, errMarkerTimeout) {
+			t.Fatalf("readiness check returned %v, want a marker read error", err)
+		}
+	}) {
+		return
+	}
+
+	requireWrapperStoppedByTraps(t, publisher.fixture)
+	if !waitForProcessExit(copyStub.Pid, 5*time.Second) {
+		t.Fatalf("backup copy %d outlived the teardown", copyStub.Pid)
+	}
+	b.requireImage("amd64")
+	b.requireNoStage()
 }
 
 func TestPublicationLockOutlivesWrapperDuringMutation(t *testing.T) {
