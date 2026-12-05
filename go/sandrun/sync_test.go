@@ -87,7 +87,15 @@ func isolateGitEnvironment(t *testing.T, dir string) {
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	// Skip the system attributes file, which GIT_CONFIG_NOSYSTEM does not cover.
 	t.Setenv("GIT_ATTR_NOSYSTEM", "1")
-	for _, name := range strings.Fields(git(t, dir, "rev-parse", "--local-env-vars")) {
+	names := strings.Fields(git(t, dir, "rev-parse", "--local-env-vars"))
+	// "git rev-parse --local-env-vars" omits the commit identity variables, which
+	// override the -c user.name and -c user.email of the fixture commit (or fail
+	// it, as with an invalid date).
+	names = append(names,
+		"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_DATE",
+		"GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "GIT_COMMITTER_DATE",
+	)
+	for _, name := range names {
 		if _, set := os.LookupEnv(name); set {
 			// Register restoration with testing.T before unsetting the variable.
 			t.Setenv(name, "")
@@ -138,6 +146,43 @@ func TestNewRepoIgnoresHostGitAttributes(t *testing.T) {
 	}
 	if got := strings.TrimSpace(git(t, dir, "check-attr", "working-tree-encoding", "local")); !strings.HasSuffix(got, "US-ASCII") {
 		t.Fatalf("repository .gitattributes rule was ignored: %q", got)
+	}
+}
+
+// TestNewRepoIgnoresInheritedGitIdentity keeps the author and committer
+// variables of the host out of the fixture commit and restores them afterwards.
+//
+// Not parallel: the test changes process environment variables through
+// t.Setenv, which testing forbids in a parallel test.
+func TestNewRepoIgnoresInheritedGitIdentity(t *testing.T) {
+	seeded := map[string]string{
+		"GIT_AUTHOR_NAME":     "host author",
+		"GIT_AUTHOR_EMAIL":    "host-author@example.invalid",
+		"GIT_AUTHOR_DATE":     "invalid author date",
+		"GIT_COMMITTER_NAME":  "host committer",
+		"GIT_COMMITTER_EMAIL": "host-committer@example.invalid",
+		"GIT_COMMITTER_DATE":  "invalid committer date",
+	}
+	for name, value := range seeded {
+		t.Setenv(name, value)
+	}
+	t.Run("fixture", func(t *testing.T) {
+		dir := newRepo(t, map[string]string{"a.txt": "a"}, nil, "")
+		got := strings.TrimSpace(git(t, dir, "log", "-1", "--format=%an <%ae>|%cn <%ce>"))
+		if want := "t <t@example.com>|t <t@example.com>"; got != want {
+			t.Fatalf("fixture commit identity = %q, want %q", got, want)
+		}
+		for name := range seeded {
+			if value, set := os.LookupEnv(name); set {
+				t.Fatalf("%s is still set to %q in the fixture environment", name, value)
+			}
+		}
+	})
+	// The subtest cleanup must restore the values of the enclosing test.
+	for name, want := range seeded {
+		if got, set := os.LookupEnv(name); !set || got != want {
+			t.Fatalf("%s = %q (set=%v) after the subtest, want %q", name, got, set, want)
+		}
 	}
 }
 
