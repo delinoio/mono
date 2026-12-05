@@ -15,10 +15,15 @@ import { createConnectTransport } from "@connectrpc/connect-web";
 import {
   type AgentIntegration,
   AgentIntegrationService,
+  type ListAgentIntegrationsResponse,
 } from "@delino/sandrun-protos/v1/agent_integration_pb";
 import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
-import { QueryClient, useInfiniteQuery } from "@tanstack/react-query";
+import {
+  type InfiniteData,
+  QueryClient,
+  useInfiniteQuery,
+} from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
 import { TokenRefreshError } from "./auth.tsx";
 import {
@@ -37,6 +42,27 @@ const EMPTY_INTEGRATIONS: readonly AgentIntegration[] = [];
 export const agentIntegrationListCycleError = new Error(
   "Repeated agent integration continuation token",
 );
+
+/**
+ * Reports whether a cached agent integration list proves that the integration
+ * no longer exists. Only a complete list can prove it: the last cached page
+ * must have no continuation token. A partial list, an empty cache or a list
+ * that stopped at a repeated token never proves absence.
+ */
+export function isAgentIntegrationAbsent(
+  data: InfiniteData<ListAgentIntegrationsResponse> | undefined,
+  agentIntegrationId: string,
+): boolean {
+  const last = data?.pages.at(-1);
+  if (data === undefined || last === undefined || last.nextPageToken !== "") {
+    return false;
+  }
+  return !data.pages.some((page) =>
+    page.integrations.some(
+      (integration) => integration.agentIntegrationId === agentIntegrationId,
+    ),
+  );
+}
 
 /** Loads all integration pages into one query per organization. */
 export function useAgentIntegrations(organizationId: string) {

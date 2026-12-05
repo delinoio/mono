@@ -4,7 +4,10 @@ import "../src/index.css";
 import type { DescMethodUnary } from "@bufbuild/protobuf";
 import { Code, ConnectError, type Transport } from "@connectrpc/connect";
 import { createConnectQueryKey } from "@connectrpc/connect-query";
-import { AgentIntegrationService } from "@delino/sandrun-protos/v1/agent_integration_pb";
+import {
+  AgentIntegrationService,
+  type ListAgentIntegrationsResponse,
+} from "@delino/sandrun-protos/v1/agent_integration_pb";
 import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { GitHubService } from "@delino/sandrun-protos/v1/github_pb";
 import {
@@ -16,7 +19,7 @@ import {
   type ListRequestsResponse,
   WorkService,
 } from "@delino/sandrun-protos/v1/work_pb";
-import { matchQuery } from "@tanstack/react-query";
+import { type InfiniteData, matchQuery } from "@tanstack/react-query";
 import { createRoot } from "react-dom/client";
 import { Console } from "../src/App.tsx";
 import { createQueryClient, resetWorkLists } from "../src/api.ts";
@@ -53,7 +56,14 @@ if (route === null || !Object.hasOwn(reads, route)) {
 const page = route as keyof typeof reads;
 const read: DescMethodUnary = reads[page];
 const queryClient = createQueryClient();
-const mock = createMockTransport();
+// The "paged" fixture serves one agent integration per page, so a partial list
+// can be cached while the selected integration sits on a later page.
+const mock = createMockTransport(
+  params.has("paged") ? { agentIntegrationPageSize: 1 } : undefined,
+);
+const omittedIntegrations = new Set<string>();
+let continuationGate: Promise<void> | undefined;
+let releaseContinuation: (() => void) | undefined;
 const mutations: string[] = [];
 let error: Code | undefined;
 let replacementOrg: string | undefined;
@@ -75,7 +85,18 @@ const transport: Transport = {
     if (listGate !== undefined) await listGate;
     if (error !== undefined)
       throw new ConnectError("Fixture read failed", error);
+    const input = args[3] as { pageToken?: string };
+    if (page === "agent-integrations" && input.pageToken) {
+      await continuationGate;
+    }
     const response = await mock.unary(method, ...args);
+    if (page === "agent-integrations") {
+      const message = response.message as ListAgentIntegrationsResponse;
+      message.integrations = message.integrations.filter(
+        ({ agentIntegrationId }) =>
+          !omittedIntegrations.has(agentIntegrationId),
+      );
+    }
     if (page === "overview" && replacementOrg !== undefined) {
       const message = response.message as GetOwnSandLinkResponse;
       if (message.link !== undefined) {
@@ -146,6 +167,38 @@ const fixture = {
     releaseGate?.();
     releaseGate = undefined;
     listGate = undefined;
+  },
+  /** Makes every later complete list read omit one agent integration. */
+  async omitAgentIntegration(agentIntegrationId: string) {
+    omittedIntegrations.add(agentIntegrationId);
+    await queryClient.refetchQueries({ queryKey, type: "active" });
+    return null;
+  },
+  /**
+   * Replaces the cached agent integration list with its first page while the
+   * continuation request is held, so the list is partial and incomplete.
+   */
+  cachePartialAgentIntegrations() {
+    continuationGate = new Promise((resolve) => {
+      releaseContinuation = resolve;
+    });
+    // The shared key is a prefix; the cached list is its only active match.
+    const [cached] = queryClient
+      .getQueryCache()
+      .findAll({ queryKey, type: "active" });
+    queryClient.setQueryData<InfiniteData<ListAgentIntegrationsResponse>>(
+      cached.queryKey,
+      (former) =>
+        former && {
+          pages: former.pages.slice(0, 1),
+          pageParams: former.pageParams.slice(0, 1),
+        },
+    );
+  },
+  releaseAgentIntegrationContinuation() {
+    releaseContinuation?.();
+    releaseContinuation = undefined;
+    continuationGate = undefined;
   },
   async advanceRequestAttempt() {
     nextStartAttempts = 1;
