@@ -86,6 +86,12 @@ type Runner struct {
 	// of its pool, because a job that only the current group serves cannot
 	// run on it. Unknown groups (0) are never stale.
 	staleGroup bool
+	// staleLabel is set when the registration label of a pool runner differs
+	// from the current label of its profile (the profile was renamed). GitHub
+	// schedules jobs by label, so such a runner cannot take a queued job of the
+	// current label. It can still finish work that it already has. SandRun
+	// neither removes it here nor registers it again.
+	staleLabel bool
 	// The revisions are set only for runners created by warm fill.
 	warmProfileRevision string
 	warmLinkRevision    string
@@ -176,7 +182,14 @@ const runnerColumns = `runner_id::text, organization_id::text, runner_profile_id
 	EXISTS (SELECT FROM github_surplus_checks WHERE claimed_runner_id = runners.runner_id)
 		OR EXISTS (SELECT FROM github_runners g WHERE g.runner_id = runners.runner_id AND g.registration_removed AND g.github_runner_id IS NOT NULL),
 	create_uncertain, create_billing_failures, create_billing_retry_after,
-	runner_group_stale(runners.runner_id)`
+	runner_group_stale(runners.runner_id), runner_label_stale(runners.runner_id)`
+
+// coversQueue reports whether the runner, when it is a pool runner without a
+// request, may count as capacity for queued requests of its pool. A pending
+// removal, a runner group change and a profile rename each rule it out.
+func (r *Runner) coversQueue() bool {
+	return !r.removalPending && !r.staleGroup && !r.staleLabel
+}
 
 func scanRunner(row scanner) (*Runner, error) {
 	var r Runner
@@ -184,7 +197,7 @@ func scanRunner(row scanner) (*Runner, error) {
 	if err := row.Scan(&r.ID, &r.OrganizationID, &r.ProfileID, &kind, &guest, &state, &reason, &r.RequestID, &r.PoolKey, &r.IdempotencyKey,
 		&r.SandboxID, &r.DeviceID, &r.OwnSandEndReason, &r.WorkspacePath, &r.ProgramExecID, &r.pendingProgramExecID, &r.legacyCursorStart,
 		&r.CreateTime, &r.ReadyTime, &r.EndTime, &r.UpdateTime, &r.ChangeSeq, &r.warmProfileRevision, &r.warmLinkRevision, &r.sponsorRequestID, &r.removalPending,
-		&r.createUncertain, &r.createBillingFailures, &r.createBillingRetryAfter, &r.staleGroup); err != nil {
+		&r.createUncertain, &r.createBillingFailures, &r.createBillingRetryAfter, &r.staleGroup, &r.staleLabel); err != nil {
 		return nil, err
 	}
 	r.Kind, r.GuestOS, r.State, r.EndReason = sandrunv1.WorkloadKind(kind), sandrunv1.GuestOs(guest), sandrunv1.RunnerState(state), sandrunv1.RunnerEndReason(reason)
