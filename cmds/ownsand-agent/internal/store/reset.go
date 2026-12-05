@@ -45,7 +45,7 @@ func (l *CleanupLock) WipeLocalData() error {
 		if err := removeAll(s.Path(sub)); err != nil {
 			return err
 		}
-		if err := os.MkdirAll(s.Path(sub), 0o700); err != nil {
+		if err := recreateStateSubdir(s.Path(sub)); err != nil {
 			return err
 		}
 	}
