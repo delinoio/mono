@@ -36,6 +36,48 @@ import (
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
 
+// pathRecorder keeps every observed request path in order. Record never
+// blocks, so a handler can report as many observations as the test provokes
+// without a reader.
+type pathRecorder struct {
+	mu    sync.Mutex
+	paths []string
+}
+
+func (r *pathRecorder) Record(path string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.paths = append(r.paths, path)
+}
+
+// Paths returns a copy of the recorded paths in order.
+func (r *pathRecorder) Paths() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.paths)
+}
+
+func TestPathRecorderRetainsEveryObservation(t *testing.T) {
+	t.Parallel()
+	rec := &pathRecorder{}
+	want := []string{"/a", "/b", "/a", "/c", "/d"}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for _, p := range want {
+			rec.Record(p)
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Record blocked without a reader")
+	}
+	if got := rec.Paths(); !slices.Equal(got, want) {
+		t.Fatalf("Paths() = %v, want %v", got, want)
+	}
+}
+
 // runningSandbox sets up an organization, a connected agent and a running
 // sandbox.
 func runningSandbox(t *testing.T, env *testenv.Env) (*testenv.Org, *testenv.FakeAgent, string) {
@@ -305,11 +347,11 @@ func TestRelayExecReadWrite(t *testing.T) {
 	if !relaybinding.Equal(g.GetRequestDigest(), relaybinding.ExecDigest(req)) || g.GetStreamDeadlineIn().AsDuration() != 30*time.Minute || g.GetExpiresIn().AsDuration() != 15*time.Minute {
 		t.Fatalf("grant = %v", g)
 	}
-	armed := make(chan string, 4)
+	armed := &pathRecorder{}
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		env.App.Handler().ServeHTTP(&relayDeadlineWriter{
 			ResponseWriter: w,
-			onArm:          func(time.Time) { armed <- r.URL.Path },
+			onArm:          func(time.Time) { armed.Record(r.URL.Path) },
 		}, r)
 	}))
 	srv.EnableHTTP2 = true
@@ -391,10 +433,7 @@ func TestRelayExecReadWrite(t *testing.T) {
 	if err != nil || wr.Msg.GetLength() != 12 {
 		t.Fatalf("write: %v %v", wr, err)
 	}
-	var procedures []string
-	for len(armed) > 0 {
-		procedures = append(procedures, <-armed)
-	}
+	procedures := armed.Paths()
 	wantArmed := []string{ownsandv1connect.RelayServiceExecProcedure, ownsandv1connect.RelayServiceAttachExecProcedure, ownsandv1connect.RelayServiceReadFileProcedure, ownsandv1connect.RelayServiceWriteFileProcedure}
 	if !slices.Equal(procedures, wantArmed) {
 		t.Fatalf("responses with write deadlines: %v, want %v", procedures, wantArmed)
