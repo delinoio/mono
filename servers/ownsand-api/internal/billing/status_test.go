@@ -432,6 +432,9 @@ func TestStatusPollKeepsNewerSuccessfulStart(t *testing.T) {
 	if cursor, pollTime := f.pollCheckpoint(t); cursor != newerCursor || pollTime == nil || !pollTime.Equal(newerStart) {
 		t.Fatalf("older poll left checkpoint = (%d, %v), want (%d, %v)", cursor, pollTime, newerCursor, newerStart)
 	}
+	if got := f.load(t, org1).SyncTime; got == nil || !got.Equal(newerStart) {
+		t.Fatalf("older poll left organization sync time = %v, want %v", got, newerStart)
+	}
 }
 
 // TestLinkKeepsEarlierBlockStart checks that linking an organization in
