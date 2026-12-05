@@ -19,7 +19,7 @@ Repository-owned source, package metadata and future release artifacts use Apach
 - Persistent relational databases should use PlanetScale Postgres by default. Any exception must be documented in its project contract.
 - File handling should use Cloudflare R2 for object storage plus signed URLs for upload and download access by default. Use another storage or access pattern only when the project contract documents the reason, trust boundary, and migration considerations.
 - Product analytics should use PostHog Cloud by default. Use another product analytics service only when the project contract documents the reason.
-- Observability data (metrics, logs and traces), dashboards and alerts should use Grafana Cloud by default. Use another observability backend only when the project contract documents the reason.
+- Observability data (metrics, logs and traces), dashboards and alerts should use self-hosted Grafana by default. Servers send telemetry over OTLP to the endpoint in the standard `OTEL_EXPORTER_OTLP_ENDPOINT` variable, and its value is in the Infisical `prod` folder of the server ([server production configuration](repository-environment-contract.md#server-production-configuration)). The repository records no endpoint address. Use another observability backend only when the project contract documents the reason.
 
 ## Repository-Wide Rules
 
