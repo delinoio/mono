@@ -1339,6 +1339,15 @@ export function createMockTransport(
     !turn.ended &&
     record.session.state !== SessionState.ENDED;
 
+  /** The option that auto-approval selects: allow once, else allow always. */
+  const allowOptionOf = (permission: PermissionRequest) =>
+    permission.options.find(
+      ({ kind }) => kind === PermissionOptionKind.ALLOW_ONCE,
+    ) ??
+    permission.options.find(
+      ({ kind }) => kind === PermissionOptionKind.ALLOW_ALWAYS,
+    );
+
   /** Runs the agent's answer to a prompt in steps. */
   const runTurn = async (
     record: SessionRecord,
@@ -1361,11 +1370,17 @@ export function createMockTransport(
         permissionRequestId,
         toolCallId,
         options: [
-          {
-            optionId: "allow",
-            name: "Allow once",
-            kind: PermissionOptionKind.ALLOW_ONCE,
-          },
+          // A prompt that mentions "without allow" offers only a reject
+          // option, like an agent whose request has no allow choice.
+          ...(/without allow/i.test(prompt)
+            ? []
+            : [
+                {
+                  optionId: "allow",
+                  name: "Allow once",
+                  kind: PermissionOptionKind.ALLOW_ONCE,
+                },
+              ]),
           {
             optionId: "reject",
             name: "Reject",
@@ -1388,8 +1403,12 @@ export function createMockTransport(
         case: "permissionRequest",
         value: turn.permission,
       });
-      if (record.session.permissionMode === PermissionMode.AUTO_APPROVE) {
-        await finishPermission(record, turn, "allow", true);
+      const autoAllow = allowOptionOf(turn.permission);
+      if (
+        record.session.permissionMode === PermissionMode.AUTO_APPROVE &&
+        autoAllow !== undefined
+      ) {
+        await finishPermission(record, turn, autoAllow.optionId, true);
       } else {
         append(record, {
           case: "sessionState",
@@ -1521,6 +1540,20 @@ export function createMockTransport(
       ),
     });
     await finishUnlessHeld(record, turn);
+  };
+
+  /**
+   * Resolves the open permission requests that offer an allow option, as the
+   * bridge does when the permission mode changes to AUTO_APPROVE. Allow once
+   * wins over allow always. Requests without an allow option and requests
+   * with an accepted answer stay as they are.
+   */
+  const autoApprovePending = (record: SessionRecord) => {
+    for (const turn of [...record.permissionTurns.values()]) {
+      const allow = turn.permission && allowOptionOf(turn.permission);
+      if (allow === undefined || turn.answeredOptionId !== undefined) continue;
+      void finishPermission(record, turn, allow.optionId, true);
+    }
   };
 
   /** Ends the input hold and drops inputs that can no longer be delivered. */
@@ -2583,6 +2616,14 @@ export function createMockTransport(
               modeId = req.mode.value;
             } else if (req.mode.case === "permissionMode") {
               permissionMode = req.mode.value;
+            }
+            // The bridge resolves the open requests before it reports the
+            // new mode.
+            if (
+              req.mode.case === "permissionMode" &&
+              permissionMode === PermissionMode.AUTO_APPROVE
+            ) {
+              autoApprovePending(record);
             }
             append(record, {
               case: "modeChanged",

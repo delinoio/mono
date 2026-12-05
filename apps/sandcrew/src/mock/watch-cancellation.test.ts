@@ -31,6 +31,9 @@ rs.mock(import("@connectrpc/connect"), () => ({
 
 const organization = { organizationId: MOCK_IDS.acme };
 const session = { ...organization, sessionId: MOCK_IDS.activeSession };
+// These tests change the permission mode only to produce transcript events and
+// session updates. They stay on ASK: a switch to AUTO_APPROVE would also
+// answer the seeded open permission request and add its events to the stream.
 type WatchMethod = "watchSession" | "watchSessions";
 
 function createSessionFixture(
@@ -169,10 +172,7 @@ test.each(["watchSession", "watchSessions"] as const)(
     const { initial, subscriberSet } = startWatch(stream, method);
     await initial;
 
-    for (const permissionMode of [
-      PermissionMode.AUTO_APPROVE,
-      PermissionMode.ASK,
-    ]) {
+    for (const permissionMode of [PermissionMode.ASK, PermissionMode.ASK]) {
       const next = stream.next();
       expect(pendingAbortListeners()).toBe(1);
       const { session: changedSession } = await client.setSessionMode({
@@ -218,7 +218,7 @@ test.each(["watchSession", "watchSessions"] as const)(
       fixture,
     );
     await stream.next();
-    for (const value of [PermissionMode.AUTO_APPROVE, PermissionMode.ASK]) {
+    for (const value of [PermissionMode.ASK, PermissionMode.ASK]) {
       await client.setSessionMode({
         ...session,
         mode: { case: "permissionMode", value },
@@ -560,7 +560,7 @@ test("watchSession drops live transcript events at or below the cursor", async (
     // The cursor sits at the tail, so the new event is above it and delivered.
     await client.setSessionMode({
       ...session,
-      mode: { case: "permissionMode", value: PermissionMode.AUTO_APPROVE },
+      mode: { case: "permissionMode", value: PermissionMode.ASK },
     });
     const delivered = await stream.next();
     expect(delivered.value?.event).toMatchObject({
@@ -595,7 +595,7 @@ test("watchSession drops live transcript events at or below the cursor", async (
     expect((await third.stream.next()).value?.event.case).toBe("caughtUp");
     await client.setSessionMode({
       ...session,
-      mode: { case: "permissionMode", value: PermissionMode.AUTO_APPROVE },
+      mode: { case: "permissionMode", value: PermissionMode.ASK },
     });
     expect((await third.stream.next()).value?.event.case).toBe("session");
   } finally {
@@ -796,7 +796,7 @@ test.each(["watchSession", "watchSessions"] as const)(
       // Frames after the deadline must not reach the old stream.
       await client.setSessionMode({
         ...session,
-        mode: { case: "permissionMode", value: PermissionMode.AUTO_APPROVE },
+        mode: { case: "permissionMode", value: PermissionMode.ASK },
       });
 
       const cases: (string | undefined)[] = [];

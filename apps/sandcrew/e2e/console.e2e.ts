@@ -1967,6 +1967,50 @@ describe("chat view", () => {
       transcript.getByText("Mode: Default · Auto-approve", { exact: true }),
     ).toHaveCount(1);
     await expect(history).toBeVisible();
+
+    // The switch answers the open request once and finishes its turn.
+    const seeded = screen.getByRole(
+      "article",
+      "Permission request for go test ./...",
+    );
+    await expect(seeded).toContainText("Answer: Allow once");
+    await expect(seeded.getByRole("button")).toHaveCount(0);
+    await expect(
+      seeded.getByText("Auto-approved", { exact: true }),
+    ).toHaveCount(1);
+    await expect(screen.getByText("The command finished.")).toBeVisible();
+    await expect(screen.getByText("Turn ended", { exact: true })).toHaveCount(
+      2,
+    );
+    await expect(screen.getByRole("button", "Stop")).toHaveCount(0);
+    await app.screenshot("auto-approve-resolves-open-request");
+
+    // A request without an allow option stays open, in a new request and
+    // after a switch to Auto-approve.
+    await screen.getByLabel("Message").fill("Request permission without allow");
+    await screen.getByRole("button", "Send").tap();
+    const rejectOnly = screen.getByRole(
+      "article",
+      "Permission request for rm -rf build",
+    );
+    await expect(rejectOnly.getByRole("button", "Reject")).toBeVisible();
+    await expect(rejectOnly.getByRole("button", "Allow once")).toHaveCount(0);
+    await screen.getByRole("button", "Mode and model").tap();
+    await dialog.getByRole("combobox", "Permissions").tap();
+    await screen.getByRole("option", "Ask before tools run").tap();
+    await dialog.getByRole("combobox", "Permissions").tap();
+    await screen.getByRole("option", "Auto-approve").tap();
+    await browser.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(
+      transcript.getByText("Mode: Default · Auto-approve", { exact: true }),
+    ).toHaveCount(2);
+    await expect(rejectOnly.getByRole("button", "Reject")).toBeVisible();
+    await expect(
+      rejectOnly.getByText("Auto-approved", { exact: true }),
+    ).toHaveCount(0);
+    await rejectOnly.getByRole("button", "Reject").tap();
+    await expect(rejectOnly).toContainText("Answer: Reject");
   });
 
   test("resumes a paused session whose resume waited too long", async ({
