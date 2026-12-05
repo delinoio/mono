@@ -391,11 +391,12 @@ func toolCallLocations(raw json.RawMessage) ([]*sandcrewv1.ToolCallLocation, err
 // Plan maps an ACP `plan` update.
 func Plan(raw json.RawMessage) (*sandcrewv1.Plan, error) {
 	var plan struct {
-		// Pointers let a JSON null entry decode to nil so it can be rejected.
+		// Pointers let a JSON null entry, and a missing or null field, decode
+		// to nil so that they can be rejected instead of becoming "".
 		Entries []*struct {
-			Content  string `json:"content"`
-			Priority string `json:"priority"`
-			Status   string `json:"status"`
+			Content  *string `json:"content"`
+			Priority *string `json:"priority"`
+			Status   *string `json:"status"`
 		} `json:"entries"`
 	}
 	if err := json.Unmarshal(raw, &plan); err != nil {
@@ -408,13 +409,23 @@ func Plan(raw json.RawMessage) (*sandcrewv1.Plan, error) {
 		if entry == nil {
 			return nil, fmt.Errorf("normalize: plan entry %d must be an object", i)
 		}
+		// ACP requires all three fields; an omitted field would otherwise
+		// replace the previous plan with a partly empty entry.
+		for _, field := range []struct {
+			name  string
+			value *string
+		}{{"content", entry.Content}, {"priority", entry.Priority}, {"status", entry.Status}} {
+			if field.value == nil {
+				return nil, fmt.Errorf("normalize: plan entry %d requires %s", i, field.name)
+			}
+		}
 	}
 	out := &sandcrewv1.Plan{}
 	for _, entry := range plan.Entries {
 		out.Entries = append(out.Entries, &sandcrewv1.PlanEntry{
-			Content:  entry.Content,
-			Priority: planPriority(entry.Priority),
-			Status:   planStatus(entry.Status),
+			Content:  *entry.Content,
+			Priority: planPriority(*entry.Priority),
+			Status:   planStatus(*entry.Status),
 		})
 	}
 	return out, nil

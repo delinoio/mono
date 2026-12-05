@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"testing"
 	"unicode/utf8"
+
+	sandcrewv1 "github.com/delinoio/mono/protos/delino/sandcrew/v1"
 )
 
 func TestCompactReplacesInvalidUTF8(t *testing.T) {
@@ -152,6 +154,47 @@ func TestInitialToolCallRequiresTitleString(t *testing.T) {
 	}
 	if _, err := ToolCallUpdate(json.RawMessage(`{"toolCallId":"t1","title":5}`)); err == nil {
 		t.Fatal("ToolCallUpdate with a non-string title succeeded, want error")
+	}
+}
+
+func TestPlanRequiresEveryEntryField(t *testing.T) {
+	t.Parallel()
+	const complete = `{"content":"Step","priority":"high","status":"pending"}`
+	for _, entry := range []string{
+		`{"priority":"high","status":"pending"}`,
+		`{"content":null,"priority":"high","status":"pending"}`,
+		`{"content":"Step","status":"pending"}`,
+		`{"content":"Step","priority":null,"status":"pending"}`,
+		`{"content":"Step","priority":"high"}`,
+		`{"content":"Step","priority":"high","status":null}`,
+		`{}`,
+	} {
+		for name, entries := range map[string]string{
+			"alone":    `[` + entry + `]`,
+			"after":    `[` + complete + `,` + entry + `]`,
+			"before":   `[` + entry + `,` + complete + `]`,
+			"in a mix": `[` + complete + `,` + entry + `,` + complete + `]`,
+		} {
+			raw := json.RawMessage(`{"entries":` + entries + `}`)
+			if got, err := Plan(raw); err == nil {
+				t.Fatalf("Plan(%s) %s = %v, want error", raw, name, got)
+			}
+		}
+	}
+
+	// An empty array, an empty content string and unknown enum values are
+	// well-formed and keep their previous behavior.
+	plan, err := Plan(json.RawMessage(`{"entries":[]}`))
+	if err != nil || len(plan.GetEntries()) != 0 {
+		t.Fatalf("Plan(empty) = %v, %v, want no entries and no error", plan, err)
+	}
+	plan, err = Plan(json.RawMessage(`{"entries":[{"content":"","priority":"urgent","status":"later"}]}`))
+	if err != nil || len(plan.GetEntries()) != 1 {
+		t.Fatalf("Plan(unknown enums) = %v, %v, want one entry and no error", plan, err)
+	}
+	entry := plan.GetEntries()[0]
+	if entry.GetContent() != "" || entry.GetPriority() != sandcrewv1.PlanEntryPriority_PLAN_ENTRY_PRIORITY_UNSPECIFIED || entry.GetStatus() != sandcrewv1.PlanEntryStatus_PLAN_ENTRY_STATUS_UNSPECIFIED {
+		t.Fatalf("Plan(unknown enums) entry = %v, want empty content and unspecified enums", entry)
 	}
 }
 
