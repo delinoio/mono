@@ -145,15 +145,22 @@ func releaseOnPostgresWait(ctx context.Context, tx lockHolderTx, holderPID int32
 // advance, once the acceptance is observed waiting for the lock. It is meant
 // to be called from a directory hook, so the lock is held before the
 // acceptance transaction starts.
+//
+// The holder uses its own connection, outside the application pool, so it does
+// not take a pooled connection from the acceptance when the pool has one
+// connection. The connection is closed after the commit or rollback on every
+// path, before the result is sent.
 func holdAccountLock(env *testenv.Env, accountID string, advance func()) <-chan lockHolderResult {
 	done := make(chan lockHolderResult, 1)
-	tx, err := env.DB.Pool.Begin(context.Background())
+	tx, release, err := openDedicatedHolder(env)
 	if err != nil {
 		done <- lockHolderResult{waitErr: err}
 		return done
 	}
 	fail := func(err error) <-chan lockHolderResult {
-		done <- rollbackAfterFailedWait(tx, err)
+		res := rollbackAfterFailedWait(tx, err)
+		release()
+		done <- res
 		return done
 	}
 	if _, err := tx.Exec(context.Background(), `SELECT 1 FROM billing_accounts WHERE billing_account_id = $1 FOR UPDATE`, accountID); err != nil {
@@ -166,7 +173,9 @@ func holdAccountLock(env *testenv.Env, accountID string, advance func()) <-chan 
 	go func() {
 		waitCtx, cancel := context.WithTimeout(context.Background(), lockWaitDeadline)
 		defer cancel()
-		done <- releaseOnPostgresWait(waitCtx, tx, pid, env.DB.Pool.Config().ConnConfig, advance)
+		res := releaseOnPostgresWait(waitCtx, tx, pid, env.DB.Pool.Config().ConnConfig, advance)
+		release()
+		done <- res
 	}()
 	return done
 }
@@ -349,12 +358,11 @@ func TestPgBlockedAcceptanceObserverMatchesOnlyTheAcceptanceWaiter(t *testing.T)
 	observe := pgBlockedAcceptanceObserver(conn)
 
 	holderTx := func() (pgx.Tx, int32) {
-		tx, err := pool.Begin(context.Background())
-		if err != nil {
-			t.Fatalf("begin a lock holder: %v", err)
-		}
-		// A no-op after the test released the holder.
-		t.Cleanup(func() { rollbackLockHolder(t, tx) })
+		// The holder has its own connection, so it does not take the pooled
+		// connection that the waiter needs when the pool has one connection.
+		// Its cleanup rolls back (a no-op after the test released the holder)
+		// and then closes the connection.
+		tx := beginDedicatedHolder(t, env)
 		if _, err := tx.Exec(context.Background(), `SELECT 1 FROM billing_accounts WHERE billing_account_id = $1 FOR UPDATE`, accountID); err != nil {
 			t.Fatalf("hold the account lock: %v", err)
 		}
