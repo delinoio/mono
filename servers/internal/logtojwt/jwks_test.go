@@ -154,9 +154,11 @@ func TestConcurrentMissSharesFetch(t *testing.T) {
 		results[i] = validateAsync(v, ctx, raw)
 		waitFor(t, ctx.waiting)
 	}
-	if err := waitForJWKSStart(gate.started, results[0], jwksStartTimeout); err != nil {
+	first, err := waitForJWKSStart(gate.started, results[0], jwksStartTimeout)
+	if err != nil {
 		t.Fatal(err)
 	}
+	results[0] = first
 	assertRequests(t, f, 1)
 	gate.release()
 	for _, result := range results {
@@ -316,7 +318,8 @@ func TestHungEndpointBlocksOnlyUncachedKeys(t *testing.T) {
 		f.advance(minRefresh)
 		gate := f.park(t, other.Public())
 		result := validateAsync(v, t.Context(), uncached)
-		if err := waitForJWKSStart(gate.started, result, jwksStartTimeout); err != nil {
+		result, err := waitForJWKSStart(gate.started, result, jwksStartTimeout)
+		if err != nil {
 			t.Fatal(err)
 		}
 		// The request stays blocked until released, so the uncached result
@@ -348,7 +351,8 @@ func TestHungEndpointBlocksOnlyUncachedKeys(t *testing.T) {
 		f.advance(minRefresh)
 		gate := f.park(t, other.Public())
 		result := validateAsync(v, t.Context(), uncached)
-		if err := waitForJWKSStart(gate.started, result, jwksStartTimeout); err != nil {
+		result, err := waitForJWKSStart(gate.started, result, jwksStartTimeout)
+		if err != nil {
 			t.Fatal(err)
 		}
 		assertReason(t, waitFor(t, result), RejectUnknownKey, context.DeadlineExceeded)
