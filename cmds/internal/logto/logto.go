@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -539,9 +540,24 @@ const maxPollInterval = time.Duration(math.MaxInt64 / 4)
 // body (Op "read" or the client timeout after the connection was made) is
 // not one. The caller must check the caller and device-grant contexts first:
 // a dial that ends at their deadline also reports a timeout.
+//
+// When the request goes through a proxy, net/http wraps a failed dial of the
+// proxy in an outer *net.OpError with Op "proxyconnect", so the dial error
+// is searched in the whole chain and not only in its first *net.OpError.
 func isDialTimeout(err error) bool {
-	var oe *net.OpError
-	return errors.As(err, &oe) && oe.Op == "dial" && oe.Timeout()
+	if err == nil {
+		return false
+	}
+	if oe, ok := err.(*net.OpError); ok && oe.Op == "dial" && oe.Timeout() {
+		return true
+	}
+	switch e := err.(type) {
+	case interface{ Unwrap() error }:
+		return isDialTimeout(e.Unwrap())
+	case interface{ Unwrap() []error }:
+		return slices.ContainsFunc(e.Unwrap(), isDialTimeout)
+	}
+	return false
 }
 
 var errInvalidTokenLifetime = errors.New("logto: invalid token response: expires_in must be an integer in the supported duration range")
