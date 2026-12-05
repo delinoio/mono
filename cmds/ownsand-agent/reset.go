@@ -19,6 +19,17 @@ import (
 // that they never touch the network of the machine that runs them.
 var cleanupHost = netpolicy.CleanupHost
 
+// resetStopError marks a reset that kept the local data because it could not
+// verify or stop a Firecracker VM. The VM may still use its tap device and
+// the nftables rules, so the host network clean-up must not run.
+type resetStopError struct{ err error }
+
+func (e *resetStopError) Error() string {
+	return fmt.Sprintf("reset Firecracker VMs: %v. Local data kept. Resolve the failure and run reset again", e.err)
+}
+
+func (e *resetStopError) Unwrap() error { return e.err }
+
 // resetHost removes host resources that the Firecracker runtime creates
 // outside the state directory: the sandbox tap devices and the nftables
 // table (Linux only; a no-op elsewhere). It returns the joined failures of
@@ -48,7 +59,7 @@ func resetState(cfg config.Config) error {
 	return store.ResetDirBeforeWipe(root, func() error {
 		logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 		if err := fcrt.StopForReset(filepath.Join(root, store.VMsDir), logger); err != nil {
-			return fmt.Errorf("reset Firecracker VMs: %w. Local data kept. Resolve the failure and run reset again", err)
+			return &resetStopError{err: err}
 		}
 		return nil
 	})
