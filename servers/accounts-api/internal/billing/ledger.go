@@ -435,11 +435,11 @@ type DeductionResult struct {
 
 // Deduct deducts a usage amount from the billing account in tx: it consumes
 // grants in FIFO order, lets the balance go negative (debt), writes a USAGE
-// entry, queues an automatic top-up when the balance falls below its
-// threshold, queues the low-balance email when automatic top-up is off and
-// recomputes the billing statuses of the linked organizations. The caller
-// owns tx and flushes observations after commit. Deduct locks the billing
-// account row in tx.
+// entry, queues an automatic top-up when a positive amount leaves the balance
+// below its threshold (whether or not it was already below), queues the
+// low-balance email when automatic top-up is off and recomputes the billing
+// statuses of the linked organizations. The caller owns tx and flushes
+// observations after commit. Deduct locks the billing account row in tx.
 func (s *Service) Deduct(ctx context.Context, tx pgx.Tx, observations *TxObservations, d Deduction) (DeductionResult, error) {
 	if d.AmountUSDMicros < 0 {
 		return DeductionResult{}, fmt.Errorf("usage amount %d is negative", d.AmountUSDMicros)

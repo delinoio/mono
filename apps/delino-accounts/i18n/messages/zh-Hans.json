@@ -237,7 +237,7 @@
   "settings.name.saved": "名称已保存。",
   "autoTopUp.title": "自动充值",
   "autoTopUp.loading": "正在加载自动充值设置",
-  "autoTopUp.description": "当用量扣费使余额低于阈值时，自动购买额度。每月上限限制每个 UTC 自然月内的自动充值总额。处理中的自动充值也计入上限。连续 2 次充值失败后，自动充值将关闭。",
+  "autoTopUp.description": "当用量扣费后余额低于阈值时（即使扣费前余额已低于阈值），自动购买额度。每月上限限制每个 UTC 自然月内的自动充值总额。处理中的自动充值也计入上限。连续 2 次充值失败后，自动充值将关闭。",
   "autoTopUp.disabledHint": "请输入不低于 {zero} 的金额，精确到整美分。留空将保存为 {zero}。开启自动充值时，可使用已保存的值。",
   "autoTopUp.threshold": "阈值（美元）",
   "autoTopUp.thresholdHint": "至少为 {amount}。",

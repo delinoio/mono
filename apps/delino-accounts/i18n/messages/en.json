@@ -239,7 +239,7 @@
   "settings.name.saved": "The name is saved.",
   "autoTopUp.title": "Automatic top-up",
   "autoTopUp.loading": "Loading automatic top-up",
-  "autoTopUp.description": "Buy credit automatically when a usage charge makes the balance fall below the threshold. The monthly cap limits automatic top-ups in one UTC calendar month. Automatic top-ups in progress count toward the cap. After 2 failed top-ups in a row, automatic top-up turns off.",
+  "autoTopUp.description": "Buy credit automatically when a usage charge leaves the balance below the threshold, even if the balance was already below it. The monthly cap limits automatic top-ups in one UTC calendar month. Automatic top-ups in progress count toward the cap. After 2 failed top-ups in a row, automatic top-up turns off.",
   "autoTopUp.disabledHint": "Enter amounts of {zero} or more in whole cents. Blank fields save as {zero}. Saved values are available when you turn automatic top-up on.",
   "autoTopUp.threshold": "Threshold (USD)",
   "autoTopUp.thresholdHint": "At least {amount}.",

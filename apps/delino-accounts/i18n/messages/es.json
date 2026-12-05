@@ -237,7 +237,7 @@
   "settings.name.saved": "Se ha guardado el nombre.",
   "autoTopUp.title": "Recarga automática",
   "autoTopUp.loading": "Cargando la configuración de recarga automática",
-  "autoTopUp.description": "Compra crédito automáticamente cuando un cargo por uso hace que el saldo quede por debajo del umbral. El límite mensual restringe el importe de las recargas automáticas en cada mes natural (UTC). Las recargas automáticas en curso cuentan para este límite. Tras 2 recargas fallidas consecutivas, la recarga automática se desactiva.",
+  "autoTopUp.description": "Compra crédito automáticamente cuando, tras un cargo por uso, el saldo queda por debajo del umbral, aunque ya estuviera por debajo antes. El límite mensual restringe el importe de las recargas automáticas en cada mes natural (UTC). Las recargas automáticas en curso cuentan para este límite. Tras 2 recargas fallidas consecutivas, la recarga automática se desactiva.",
   "autoTopUp.disabledHint": "Introduce importes de al menos {zero}, sin fracciones de céntimo. Los campos en blanco se guardan como {zero}. Los valores guardados estarán disponibles cuando actives la recarga automática.",
   "autoTopUp.threshold": "Umbral (USD)",
   "autoTopUp.thresholdHint": "Como mínimo, {amount}.",

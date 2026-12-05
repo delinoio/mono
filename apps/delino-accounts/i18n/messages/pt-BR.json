@@ -237,7 +237,7 @@
   "settings.name.saved": "Nome salvo.",
   "autoTopUp.title": "Recarga automática",
   "autoTopUp.loading": "Carregando recarga automática",
-  "autoTopUp.description": "Compre créditos automaticamente quando uma cobrança por uso fizer o saldo ficar abaixo do valor mínimo. O limite mensal restringe o total de recargas automáticas em um mês do calendário em UTC. Recargas automáticas em andamento contam para o limite. Após 2 falhas consecutivas, a recarga automática é desativada.",
+  "autoTopUp.description": "Compre créditos automaticamente quando, após uma cobrança por uso, o saldo ficar abaixo do valor mínimo, mesmo que já estivesse abaixo antes. O limite mensal restringe o total de recargas automáticas em um mês do calendário em UTC. Recargas automáticas em andamento contam para o limite. Após 2 falhas consecutivas, a recarga automática é desativada.",
   "autoTopUp.disabledHint": "Insira valores de pelo menos {zero}, sem frações de centavo. Campos em branco são salvos como {zero}. Os valores salvos ficam disponíveis quando você ativa a recarga automática.",
   "autoTopUp.threshold": "Saldo mínimo (USD)",
   "autoTopUp.thresholdHint": "No mínimo {amount}.",
