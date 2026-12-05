@@ -613,6 +613,28 @@ signed_assets() {
   jq -r --arg version "$version" '.releases[] | select(.version == $version) | .artifacts[] | [(.url | split("/") | last), .sha256] | @tsv' "$manifest"
 }
 
+# Prints the staged assets of a release directory, one path per line in sorted
+# order. Fails, with a diagnostic, when `find` or `sort` fails (even after
+# partial output), so a caller never receives a partial list. Prints nothing
+# for a directory without a regular file. The two commands run one after the
+# other, because the status of a producer in a pipeline or a process
+# substitution does not reach a `set -e` caller.
+list_assets() {
+  local dir="$1" unsorted sorted
+  if ! unsorted="$(find "$dir" -maxdepth 1 -type f -print)"; then
+    echo "::error::Could not list the assets in $dir." >&2
+    return 1
+  fi
+  if [[ -z "$unsorted" ]]; then
+    return 0
+  fi
+  if ! sorted="$(sort <<< "$unsorted")"; then
+    echo "::error::Could not sort the assets in $dir." >&2
+    return 1
+  fi
+  printf '%s\n' "$sorted"
+}
+
 # Checks, before any GitHub mutation, the release of every planned binary
 # against the signed manifest that `fetch-manifests` downloaded and
 # `prepare-manifests` verified with the agent's built-in keys. A version that
@@ -624,7 +646,10 @@ signed_assets() {
 #
 # Fills the arrays that `github_releases` reads: `listed` (name -> 1 when the
 # signed manifest lists the version), `release_json` (name -> the existing
-# release) and `existing_assets` (name -> the asset names of the release).
+# release), `existing_assets` (name -> the asset names of the release) and
+# `asset_files` (name -> the sorted staged asset paths, one per line). It lists
+# the staged assets of every planned release here, so a listing failure of a
+# later release stops the run before `github_releases` changes any release.
 check_release_assets() {
   local assets="$1" manifests="$2"
   local name version dir binary tag key current asset digest staged remote work
@@ -636,7 +661,8 @@ check_release_assets() {
   while IFS=$'\t' read -r -u 3 name version dir binary; do
     tag="$name@$version"
     check_tag "$tag"
-    if [[ -z "$(find "$assets/$name" -maxdepth 1 -type f -print -quit)" ]]; then
+    asset_files[$name]="$(list_assets "$assets/$name")" || exit 1
+    if [[ -z "${asset_files[$name]}" ]]; then
       echo "::error::No assets for $tag; run assemble first." >&2
       exit 1
     fi
@@ -697,12 +723,13 @@ github_releases() {
   require_binaries
   require_env REPOSITORY SHA GH_TOKEN
   echo "## GitHub Releases" >> "$summary"
-  local -A listed=() release_json=() existing_assets=()
+  local -A listed=() release_json=() existing_assets=() asset_files=()
   check_release_assets "$assets" "$manifests"
   local name version dir binary tag files file missing draft notes
   while IFS=$'\t' read -r -u 3 name version dir binary; do
     tag="$name@$version"
-    mapfile -t files < <(find "$assets/$name" -maxdepth 1 -type f -print | sort)
+    # The list that `check_release_assets` collected and checked.
+    mapfile -t files <<< "${asset_files[$name]}"
     if [[ -n "${release_json[$name]:-}" ]]; then
       draft="$(jq -r '.isDraft' <<< "${release_json[$name]}")"
       if [[ -n "${listed[$name]:-}" ]]; then

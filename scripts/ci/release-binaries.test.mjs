@@ -1780,6 +1780,92 @@ test(
   },
 );
 
+// A `find` or `sort` stub that prints the first line of the real output and
+// then exits with a failure, like a tool that dies after partial output. The
+// stub runs the real tool with the stub directory removed from `PATH`. `find`
+// fails only for a directory whose path contains `$STUB_FIND_FAIL`.
+function failingListTool(f, name) {
+  const body =
+    name === "find"
+      ? `if [[ -n "\${STUB_FIND_FAIL:-}" && "$*" == *"$STUB_FIND_FAIL"* ]]; then
+  PATH="\${PATH#*:}" find "$@" | head -n 1
+  exit 1
+fi
+PATH="\${PATH#*:}" exec find "$@"`
+      : `if [[ -n "\${STUB_SORT_FAIL:-}" ]]; then
+  PATH="\${PATH#*:}" sort "$@" | head -n 1
+  exit 1
+fi
+PATH="\${PATH#*:}" exec sort "$@"`;
+  write(join(f.dir, "bin", name), `#!/usr/bin/env bash\n${body}\n`, 0o755);
+}
+
+test(
+  "github-releases stops before any release write when an asset listing fails",
+  { skip },
+  async (t) => {
+    await t.test("find fails after partial output for a later binary", (t) => {
+      const f = fixture(t);
+      failingListTool(f, "find");
+      tagApi(f, "ownsand-agent@0.1.0");
+      tagApi(f, "ownsand-cli@0.0.1");
+      const assets = assembled(f);
+      // The later release has two assets, so its partial list is not empty.
+      write(join(assets, "ownsand-cli/SHA256SUMS"), "sums\n");
+      const result = f.run(["github-releases", assets, prepared(f)], {
+        STUB_FIND_FAIL: "ownsand-cli",
+      });
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /Could not list the assets in .*ownsand-cli/);
+      assert.doesNotMatch(result.log, releaseWrites);
+      assert.doesNotMatch(result.summary, /assets/);
+    });
+    await t.test("sort fails after partial output", (t) => {
+      const f = fixture(t);
+      failingListTool(f, "sort");
+      tagApi(f, "ownsand-agent@0.1.0");
+      tagApi(f, "ownsand-cli@0.0.1");
+      const result = f.run(["github-releases", assembled(f), prepared(f)], {
+        STUB_SORT_FAIL: "1",
+      });
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /Could not sort the assets in /);
+      assert.doesNotMatch(result.log, releaseWrites);
+    });
+    await t.test(
+      "the same stubs without a failure publish every asset",
+      (t) => {
+        const f = fixture(t);
+        failingListTool(f, "find");
+        failingListTool(f, "sort");
+        tagApi(f, "ownsand-agent@0.1.0");
+        tagApi(f, "ownsand-cli@0.0.1");
+        const assets = assembled(f);
+        write(join(assets, "ownsand-cli/SHA256SUMS"), "sums\n");
+        const result = f.run(["github-releases", assets, prepared(f)]);
+        assert.equal(result.status, 0, result.stderr);
+        assert.deepEqual(
+          loggedArgs(
+            result,
+            "gh",
+            "release",
+            "create",
+            "ownsand-cli@0.0.1",
+          ).map((args) => args.slice(-2)),
+          [
+            [
+              join(assets, "ownsand-cli/SHA256SUMS"),
+              join(assets, "ownsand-cli/ownsand-linux-arm64"),
+            ],
+          ],
+        );
+        assert.match(result.summary, /ownsand-agent%400\.1\.0\): 2 assets/);
+        assert.match(result.summary, /ownsand-cli%400\.0\.1\): 2 assets/);
+      },
+    );
+  },
+);
+
 test(
   "github-releases completes an unfinished draft of an unlisted version",
   { skip },
