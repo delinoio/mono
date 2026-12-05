@@ -106,23 +106,43 @@ func randomBytes(t *testing.T, n int) []byte {
 
 func waitSnapshotReady(ctx context.Context, t *testing.T, c *ownsand.Client, id string) *ownsandv1.Snapshot {
 	t.Helper()
-	for {
+	snap, err := waitForSnapshotReady(ctx, id, func(ctx context.Context) (*ownsandv1.Snapshot, error) {
 		res, err := c.Snapshots().Get(ctx, &ownsandv1.GetSnapshotRequest{SnapshotId: id})
-		if err != nil {
-			t.Fatalf("GetSnapshot: %v", err)
-		}
-		switch res.GetSnapshot().GetState() {
-		case ownsandv1.SnapshotState_SNAPSHOT_STATE_READY:
-			return res.GetSnapshot()
-		case ownsandv1.SnapshotState_SNAPSHOT_STATE_FAILED:
-			t.Fatalf("snapshot %s failed", id)
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatalf("snapshot %s did not become ready: %v", id, ctx.Err())
-		case <-time.After(200 * time.Millisecond):
-		}
+		return res.GetSnapshot(), err
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
+	return snap
+}
+
+// waitForSnapshotReady polls read until the snapshot is READY. It follows the
+// phase deadline rules of pollPhase: a READY read that finishes at or after
+// the deadline does not count as success.
+func waitForSnapshotReady(ctx context.Context, id string, read func(context.Context) (*ownsandv1.Snapshot, error)) (*ownsandv1.Snapshot, error) {
+	var ready *ownsandv1.Snapshot
+	err := pollPhase(ctx, 200*time.Millisecond, func(ctx context.Context) (bool, error) {
+		snap, err := read(ctx)
+		if err != nil {
+			return false, fmt.Errorf("GetSnapshot: %w", err)
+		}
+		switch snap.GetState() {
+		case ownsandv1.SnapshotState_SNAPSHOT_STATE_READY:
+			ready = snap
+			return true, nil
+		case ownsandv1.SnapshotState_SNAPSHOT_STATE_FAILED:
+			return false, fmt.Errorf("snapshot %s failed", id)
+		default:
+			return false, nil
+		}
+	})
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			return nil, fmt.Errorf("snapshot %s did not become ready: %w", id, err)
+		}
+		return nil, err
+	}
+	return ready, nil
 }
 
 func requireSandboxDeleted(ctx context.Context, t *testing.T, c *ownsand.Client, id string) {
