@@ -138,11 +138,18 @@ function referenceLabel(label) {
 // unless the previous definition ends on the line before it. The result keeps
 // original offsets. `start` is the line start of the definition, including its
 // container markers, and `label` is normalized across the label's lines.
-function scanReferenceDefinitions(text, continuations) {
+function scanReferenceDefinitions(text, continuations, comments) {
   const definitions = [];
   let covered = 0;
   for (const prefix of text.matchAll(DEFINITION_PREFIX)) {
     if (prefix.index < covered) continue;
+    // A comment holds no definitions.
+    if (
+      comments.some(
+        ({ start, end }) => start <= prefix.index && prefix.index < end,
+      )
+    )
+      continue;
     const definition = readReferenceDefinition(text, prefix);
     if (!definition) continue;
     if (
@@ -181,11 +188,13 @@ const ANGLE_AUTOLINK = new RegExp(
 // `[` or `![` opener in the same paragraph or heading; an escaped bracket, a
 // `]` without an opener and an opener in an earlier block are prose. `scan`
 // is the result of `scanMarkdown` for the same offsets: the continuation
-// lines and the ranges of the blocks that hold inline content. Text between
-// those ranges (for example a comment or a raw HTML block) is one segment per
-// gap, so it never pairs with the blocks around it.
-function markdownLinkNodes(text, { continuations, blocks }) {
-  const definitions = scanReferenceDefinitions(text, continuations);
+// lines, the ranges of the blocks that hold inline content and the HTML
+// comment ranges. Text between those block ranges (for example a raw HTML
+// block) is one segment per gap, so it never pairs with the blocks around it.
+// An HTML comment is not Markdown: its text holds no links, definitions or
+// autolinks, whatever it looks like.
+function markdownLinkNodes(text, { continuations, blocks, comments }) {
+  const definitions = scanReferenceDefinitions(text, continuations, comments);
   const nodes = definitions.map(({ destinationStart, destinationEnd }) => ({
     type: "definition",
     start: destinationStart,
@@ -204,8 +213,14 @@ function markdownLinkNodes(text, { continuations, blocks }) {
   let openers = [];
   let next = 0;
   let blockIndex = 0;
+  let commentIndex = 0;
   let segment = 0;
   for (let match; (match = tokens.exec(text));) {
+    while (comments[commentIndex]?.end <= match.index) commentIndex++;
+    if (comments[commentIndex]?.start <= match.index) {
+      tokens.lastIndex = comments[commentIndex].end;
+      continue;
+    }
     while (next < definitions.length && definitions[next].end <= match.index)
       next++;
     if (definitions[next]?.start <= match.index) {

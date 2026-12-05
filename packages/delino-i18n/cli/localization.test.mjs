@@ -1765,6 +1765,88 @@ test("HTML comment blocks cannot open Markdown fences", () => {
   );
 });
 
+// The text of an HTML comment is not Markdown, so a link-like text inside it is
+// not a link: nothing localizes, route-checks or protects it. The real link
+// next to the comment keeps all three.
+const COMMENT_LINKS = [
+  ["block comment", "<!-- [draft](/not-a-page) -->\n\n[Guide](/guide)\n"],
+  [
+    "multiline block comment",
+    "<!--\n[draft](/not-a-page)\n[ref]: /not-a-page\n<https://example.test/a>\n-->\n\n[Guide](/guide)\n",
+  ],
+  [
+    "block comment in a quote",
+    "> <!--\n> [draft](/not-a-page)\n> -->\n\n[Guide](/guide)\n",
+  ],
+  [
+    "comment after the paragraph text",
+    "Intro text\n<!-- [draft](/not-a-page) -->\n[Guide](/guide)\n",
+  ],
+  [
+    "inline comment",
+    "Text <!-- [draft](/not-a-page) --> and [Guide](/guide).\n",
+  ],
+  [
+    "inline comment with backticks",
+    "Text <!-- `[draft](/not-a-page) --> and [Guide](/guide) and `code`.\n",
+  ],
+  [
+    "inline comment in a heading",
+    "# Title <!-- [draft](/not-a-page) --> [Guide](/guide)\n",
+  ],
+];
+
+test("HTML comment text is excluded from link scanning and routing", () => {
+  for (const [name, text] of COMMENT_LINKS) {
+    const localized = localizeLinks(text, "ko", "en");
+    assert.equal(
+      localized,
+      text.replace("[Guide](/guide)", "[Guide](/ko/guide)"),
+      name,
+    );
+    // The comment link is prose, so a translation can change or drop it.
+    validateTranslation(text, text.replace("/not-a-page", "/other"), true);
+    // The link next to the comment stays protected.
+    assert.throws(
+      () =>
+        validateTranslation(text, text.replace("(/guide)", "(/other)"), true),
+      /protected links/u,
+      name,
+    );
+  }
+});
+
+test("link text after a comment still pairs and brackets in it do not", () => {
+  const text =
+    "Before <!-- [ --> [Guide](/guide)\n\nBefore <!-- ] --> [a](/example)\n";
+  assert.equal(
+    localizeLinks(text, "ko", "en"),
+    "Before <!-- [ --> [Guide](/ko/guide)\n\nBefore <!-- ] --> [a](/ko/example)\n",
+  );
+  // `<!-->` and `<!--->` are complete comments, so a later `-->` closes nothing
+  // and the link after them stays a link. A block comment line holds HTML up
+  // to its end, so a link after `-->` on that line is not a link.
+  const short = "A <!--> [Guide](/guide) <!---> [a](/example) -->\n";
+  assert.equal(
+    localizeLinks(short, "ko", "en"),
+    "A <!--> [Guide](/ko/guide) <!---> [a](/ko/example) -->\n",
+  );
+  const line = "<!-- note --> [Guide](/guide)\n\n[a](/example)\n";
+  assert.equal(
+    localizeLinks(line, "ko", "en"),
+    "<!-- note --> [Guide](/guide)\n\n[a](/ko/example)\n",
+  );
+  // A comment-like text inside a code span or fence is code, not a comment.
+  const code =
+    "`<!--` [Guide](/guide) `-->`\n\n```\n<!--\n```\n\n[a](/example)\n";
+  assert.equal(
+    localizeLinks(code, "ko", "en"),
+    code
+      .replace("(/guide)", "(/ko/guide)")
+      .replace("(/example)", "(/ko/example)"),
+  );
+});
+
 test("inline code spans stay within Markdown blocks", () => {
   for (const lines of [
     ["# Before `", "[Guide](/guide)", "## After `"],
