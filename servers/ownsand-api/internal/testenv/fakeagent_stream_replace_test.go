@@ -146,6 +146,19 @@ func (h *replaceHarness) endStream(n int, s agentStream, err error) {
 	}
 }
 
+// closeClient ends the client side of s the way FakeAgent.Close does: it cancels
+// the stream and closes its request side. A bare cancel of a stream that already
+// received a server message does not end it until the 20s deadline of open
+// expires.
+func (h *replaceHarness) closeClient(a *FakeAgent, s agentStream) {
+	h.t.Helper()
+	closeStreamOrdered(h.t, "the superseded stream", s.cancel, func() {
+		a.sendMu.Lock()
+		_ = s.stream.CloseRequest()
+		a.sendMu.Unlock()
+	}, s.closed, func() { _ = s.stream.CloseResponse() })
+}
+
 // deliver makes the server send env on stream n.
 func (h *replaceHarness) deliver(n int, env *ownsandv1.AgentEnvelope) {
 	h.t.Helper()
@@ -268,8 +281,7 @@ func TestFakeAgentReadLoopBindsReplyToReceivingStream(t *testing.T) {
 	<-held
 
 	h.open(a)
-	first.cancel()
-	<-first.closed
+	h.closeClient(a, first)
 	close(gate)
 
 	h.deliver(2, &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Command{Command: commandAnswer("fresh")}})
