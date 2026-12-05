@@ -875,6 +875,52 @@ func TestFailedStepsRejectKernelChecksumFailure(t *testing.T) {
 	b.requireNoStage()
 }
 
+// A failure after the nested kernel build must not leave the nested builder's
+// success line on standard output, and the failing status must reach the caller.
+func TestFailureAfterKernelBuildPrintsNoSuccessLine(t *testing.T) {
+	b := newImageBuild(t)
+	b.installKernelBuilder()
+	b.seedImage("amd64")
+	if err := os.Symlink("vmlinux", b.lockPath()); err != nil {
+		t.Fatal(err)
+	}
+	cmd := b.command("arm64", "OWNSAND_KERNEL_CACHE="+filepath.Join(b.tmp, "cache"))
+	var stdout, stderr strings.Builder
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		t.Fatalf("want exit status 1, got %v\nstdout:\n%s\nstderr:\n%s", err, stdout.String(), stderr.String())
+	}
+	if strings.Contains(stdout.String(), "wrote ") {
+		t.Fatalf("the failed build wrote a success line to standard output:\n%s", stdout.String())
+	}
+	if !strings.Contains(stderr.String(), "image publication lock path is not a regular file: "+b.lockPath()) {
+		t.Fatalf("want the publication failure on standard error, got:\n%s", stderr.String())
+	}
+	b.requireImage("amd64")
+	b.requireNoStage()
+}
+
+// The successful full build prints one summary after publication: the nested
+// kernel builder stays quiet, and the standalone builder keeps its line.
+func TestSuccessfulFullBuildPrintsOnlyThePublicationSummary(t *testing.T) {
+	b := newImageBuild(t)
+	b.installKernelBuilder()
+	b.seedImage("amd64")
+	cmd := b.command("arm64", "OWNSAND_KERNEL_CACHE="+filepath.Join(b.tmp, "cache"))
+	var stdout strings.Builder
+	cmd.Stdout = &stdout
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("build failed: %v\n%s", err, stdout.String())
+	}
+	want := "wrote " + b.out + "/vmlinux, " + b.out + "/vmlinux.config and " + b.out + "/rootfs.ext4\n"
+	if stdout.String() != want {
+		t.Fatalf("standard output = %q, want only %q", stdout.String(), want)
+	}
+}
+
 func TestFailedFirstBuildLeavesNoOutputs(t *testing.T) {
 	for _, env := range []string{"STUB_GO_STATUS=7", "STUB_DOCKER_STATUS=23", "STUB_KERNEL_STATUS=9"} {
 		t.Run(env, func(t *testing.T) {

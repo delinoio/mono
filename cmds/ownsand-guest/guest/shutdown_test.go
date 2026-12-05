@@ -52,6 +52,8 @@ type shutdownRig struct {
 	clock          *fakeClock
 	stop           context.CancelFunc
 	listenerClosed <-chan struct{}
+	// addr is the address the server listens on.
+	addr string
 	// result receives the return value of Run.
 	result chan error
 }
@@ -71,9 +73,16 @@ func (l *shutdownListener) Close() error {
 
 func startShutdownRig(t *testing.T) *shutdownRig {
 	t.Helper()
+	return startShutdownRigWith(t, func(l net.Listener) net.Listener { return l })
+}
+
+// startShutdownRigWith starts the rig with the listener that wrap returns for
+// the server's listener. The client still dials the server's own address.
+func startShutdownRigWith(t *testing.T, wrap func(net.Listener) net.Listener) *shutdownRig {
+	t.Helper()
 	clock := &fakeClock{now: time.Now()}
 	srv, l := newServerAndListener(t, Config{StateDir: t.TempDir(), Version: "test", Clock: ClockModeIgnore, Now: clock.Now, KeepaliveInterval: time.Hour, SweepInterval: time.Hour})
-	listener := &shutdownListener{Listener: l, closed: make(chan struct{})}
+	listener := &shutdownListener{Listener: wrap(l), closed: make(chan struct{})}
 	ctx, cancel := context.WithCancel(context.Background())
 	result := make(chan error, 1)
 	finished := make(chan struct{})
@@ -112,6 +121,7 @@ func startShutdownRig(t *testing.T) *shutdownRig {
 		clock:          clock,
 		stop:           cancel,
 		listenerClosed: listener.closed,
+		addr:           l.Addr().String(),
 		result:         result,
 	}
 }
@@ -178,6 +188,116 @@ func TestRunReturnsPromptlyWhenIdle(t *testing.T) {
 	}
 	rig.srv.Close()
 	openReplacement(t, Config{StateDir: rig.srv.cfg.StateDir}, 0)
+}
+
+// TestRunReturnsPromptlyWithConnectionWithoutRequest requires that a client
+// that connected and sent nothing does not delay shutdown: net/http counts a
+// new connection as busy for five seconds, and the grace is five seconds.
+func TestRunReturnsPromptlyWithConnectionWithoutRequest(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		// prelude is what the client writes after it connected.
+		prelude string
+	}{
+		{name: "no_bytes"},
+		// A prior-knowledge HTTP/2 client that sent its preface but no stream.
+		{name: "http2_preface_only", prelude: "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rig := startShutdownRig(t)
+			conn, err := net.Dial("tcp", rig.addr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			if tc.prelude != "" {
+				if _, err := io.WriteString(conn, tc.prelude); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Let the server accept the connection before shutdown starts.
+			time.Sleep(200 * time.Millisecond)
+			start := time.Now()
+			rig.stop()
+			select {
+			case err := <-rig.result:
+				if err != nil {
+					t.Fatalf("Run returned %v, want nil", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("Run did not return with a connection that sent no request")
+			}
+			if d := time.Since(start); d > 2*time.Second {
+				t.Fatalf("Run took %v to return with a connection that sent no request", d)
+			}
+		})
+	}
+}
+
+// failingListener ends its Accept loop with errAccept on demand, like a
+// listener that fails for a reason other than a shutdown.
+type failingListener struct {
+	net.Listener
+	failed chan struct{}
+	once   sync.Once
+}
+
+var errAccept = errors.New("accept failed")
+
+func (l *failingListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	select {
+	case <-l.failed:
+		if c != nil {
+			c.Close()
+		}
+		return nil, errAccept
+	default:
+		return c, err
+	}
+}
+
+func (l *failingListener) fail() {
+	l.once.Do(func() {
+		close(l.failed)
+		l.Listener.Close()
+	})
+}
+
+// TestRunClosesConnectionsOnAcceptError requires that a terminal accept error
+// closes the established connections and that Run returns that error: a
+// request must not outlive Run and keep using state the caller releases.
+func TestRunClosesConnectionsOnAcceptError(t *testing.T) { //nolint:paralleltest // See the "Not parallel" comment below.
+	// Not parallel: the test replaces a package-level variable (publishStaging)
+	// that other tests read.
+	var listener *failingListener
+	rig := startShutdownRigWith(t, func(l net.Listener) net.Listener {
+		listener = &failingListener{Listener: l, failed: make(chan struct{})}
+		return listener
+	})
+	target := filepath.Join(t.TempDir(), "target")
+	gate := holdWriteRename(t)
+	s, ctx := openWriteStream(t, rig)
+	sendHeldWrite(t, s, target, gate)
+
+	listener.fail()
+	select {
+	case err := <-rig.result:
+		if !errors.Is(err, errAccept) {
+			t.Fatalf("Run returned %v, want an error that wraps the accept error", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return after the accept error")
+	}
+	// The request is still held in the handler. Its connection must be closed
+	// anyway, so the client sees the end of the stream and not a timeout.
+	if resp, err := s.s.Receive(); err == nil || ctx.Err() != nil {
+		t.Fatalf("receive after the accept error: %v, %v, context: %v", resp, err, ctx.Err())
+	}
+	gate.release()
 }
 
 func waitForRun(t *testing.T, rig *shutdownRig) {
