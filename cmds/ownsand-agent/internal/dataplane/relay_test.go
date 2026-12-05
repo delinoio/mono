@@ -910,20 +910,39 @@ func TestRelayWindows(t *testing.T) {
 	rc.send(datapath.MustNewFrame(1, e.sandbox, req))
 	var used int64
 	var got int
+	// observe counts one frame against the credit window and the output total.
+	observe := func(f *ownsandv1.DataFrame) {
+		used += datapath.FrameCost(f)
+		got += len(f.GetExecEvent().GetStdout().GetData())
+		if f.GetExecEvent().GetExited() != nil {
+			t.Fatal("exec finished beyond the window")
+		}
+	}
+	// Readiness phase: the shell may start slowly on a loaded host, so wait a
+	// bounded time for the first nonempty stdout. Its frames still count toward
+	// the credit window.
+	ready := time.NewTimer(10 * time.Second)
+	defer ready.Stop()
+	for got == 0 {
+		select {
+		case f := <-rc.frames:
+			observe(f)
+		case <-ready.C:
+			t.Fatalf("no stdout within the readiness phase (%d bytes of credit used)", used)
+		}
+	}
+	// Quiet period: after the first output, collect until the agent stops
+	// sending because the credit window is exhausted.
 collect:
 	for {
 		select {
 		case f := <-rc.frames:
-			used += datapath.FrameCost(f)
-			got += len(f.GetExecEvent().GetStdout().GetData())
-			if f.GetExecEvent().GetExited() != nil {
-				t.Fatal("exec finished beyond the window")
-			}
+			observe(f)
 		case <-time.After(time.Second):
 			break collect
 		}
 	}
-	if used > window || got == 0 {
+	if used > window {
 		t.Fatalf("agent used %d bytes of credit (window %d), %d output bytes", used, window, got)
 	}
 	rc.send(datapath.MustNewFrame(1, e.sandbox, &ownsandv1.RelayWindowUpdate{IncrementBytes: 64 << 20}))
