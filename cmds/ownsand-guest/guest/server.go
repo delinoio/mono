@@ -564,7 +564,23 @@ func (s *Server) Run(ctx context.Context, l net.Listener) error {
 		<-shutdownDone
 		return nil
 	}
-	return fmt.Errorf("guest: serve: %w", err)
+	return fmt.Errorf("guest: serve: %w", withoutNetworkAddress(err))
+}
+
+// withoutNetworkAddress returns err without the addresses of a *net.OpError.
+// The text of a failed accept contains the local address, which for a unix
+// listener is the socket path, and the helper never logs paths. The result
+// keeps the operation (for example accept) and the cause, and still matches
+// the cause with errors.Is and errors.As. Other errors are returned as is.
+func withoutNetworkAddress(err error) error {
+	var opErr *net.OpError
+	if !errors.As(err, &opErr) {
+		return err
+	}
+	if opErr.Err == nil {
+		return errors.New(opErr.Op)
+	}
+	return fmt.Errorf("%s: %w", opErr.Op, opErr.Err)
 }
 
 // Each periodic worker sweeps one resource group. A busy worker handles

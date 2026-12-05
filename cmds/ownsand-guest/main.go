@@ -8,9 +8,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -86,6 +88,11 @@ type runHooks struct {
 	// error and the level check runs before the log opens
 	// (servicelog_windows.go). The message never contains the rejected value.
 	invalidLogLevel func(message string)
+	// stdout replaces os.Stdout as the output of --version (tests).
+	stdout io.Writer
+	// stderr replaces os.Stderr for the report of a failed --version write
+	// (tests).
+	stderr io.Writer
 }
 
 // Fixed configuration diagnostics. They name the setting and its accepted
@@ -114,8 +121,7 @@ func runWithHooks(ctx context.Context, args []string, openLog func(stateDir stri
 		return 2
 	}
 	if *showVersion {
-		fmt.Println(version)
-		return 0
+		return printVersion(hooks.stdout, hooks.stderr)
 	}
 	level, err := loglevel.Parse(*logLevel)
 	if err != nil {
@@ -211,6 +217,30 @@ func runWithHooks(ctx context.Context, args []string, openLog func(stateDir stri
 		hooks.ready()
 	}
 	return serve(ctx, logger, tunnelFatal, func(ctx context.Context) error { return srv.Run(ctx, l) })
+}
+
+// printVersion writes the version to stdout (os.Stdout when nil) and returns
+// the exit code of --version. A failed write, for example on a full disk or
+// a closed pipe, returns 1 and reports the failure on stderr (os.Stderr when
+// nil) without the path that the operating system error carries.
+func printVersion(stdout, stderr io.Writer) int {
+	if stdout == nil {
+		stdout = os.Stdout
+	}
+	if stderr == nil {
+		stderr = os.Stderr
+	}
+	if _, err := fmt.Fprintln(stdout, version); err != nil {
+		var pathErr *fs.PathError
+		if errors.As(err, &pathErr) {
+			// The helper never logs paths; keep the operation and the cause.
+			err = fmt.Errorf("%s: %w", pathErr.Op, pathErr.Err)
+		}
+		// A failing standard error leaves nothing more to report.
+		_, _ = fmt.Fprintf(stderr, "ownsand-guest: write version: %v\n", err)
+		return 1
+	}
+	return 0
 }
 
 // startDiskGrowth runs grow in the background and returns the function that

@@ -3,12 +3,17 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"log/slog"
+	"net"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/delinoio/mono/cmds/ownsand-guest/guest"
 )
 
 func serveLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
@@ -63,5 +68,41 @@ func TestServeIgnoresAQuietTunnel(t *testing.T) {
 	fatal := make(chan error, 1)
 	if code := serve(context.Background(), serveLogger(), fatal, func(context.Context) error { return nil }); code != 0 {
 		t.Errorf("exit code %d, want 0", code)
+	}
+}
+
+// failingAcceptListener fails Accept with err and reports a unix address.
+type failingAcceptListener struct {
+	addr net.Addr
+	err  error
+}
+
+func (l failingAcceptListener) Accept() (net.Conn, error) { return nil, l.err }
+func (l failingAcceptListener) Close() error              { return nil }
+func (l failingAcceptListener) Addr() net.Addr            { return l.addr }
+
+// TestServeLogsAcceptFailureWithoutSocketPath checks the diagnostic and the
+// exit status of a helper whose listener fails to accept.
+func TestServeLogsAcceptFailureWithoutSocketPath(t *testing.T) {
+	const socketPath = "/fixture/guest-secret.sock"
+	addr := &net.UnixAddr{Name: socketPath, Net: "unix"}
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logs, nil))
+	srv, err := guest.New(guest.Config{StateDir: t.TempDir(), Version: "test", Clock: guest.ClockModeIgnore, Logger: logger})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { srv.Close() })
+	l := failingAcceptListener{addr: addr, err: &net.OpError{Op: "accept", Net: "unix", Addr: addr, Err: errors.New("accept4: synthetic failure")}}
+	code := serve(context.Background(), logger, nil, func(ctx context.Context) error { return srv.Run(ctx, l) })
+	if code != 1 {
+		t.Fatalf("exit code %d, want 1", code)
+	}
+	out := logs.String()
+	if !strings.Contains(out, `"msg":"serve failed"`) || !strings.Contains(out, "accept") || !strings.Contains(out, "synthetic failure") {
+		t.Fatalf("log %q does not report the accept failure", out)
+	}
+	if strings.Contains(out, "/fixture") || strings.Contains(out, "guest-secret") {
+		t.Fatalf("log leaks the socket path: %q", out)
 	}
 }
