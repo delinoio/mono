@@ -170,6 +170,13 @@ enum ChatActionFixture {
   HoldPermissionDenied = "hold-permission-denied",
   PermissionExpired = "permission-expired",
   PermissionWithoutSession = "permission-without-session",
+  /**
+   * Ends the active session while a mode or option reply is on its way, then
+   * holds the reply, which still shows the running session, until the
+   * browser test releases it. Shows a late reply after a newer WatchSession
+   * update.
+   */
+  HoldOptionReply = "hold-option-reply",
 }
 
 export interface MockTransportOptions {
@@ -1229,6 +1236,30 @@ export function createMockTransport(
     }
     return record;
   };
+  /**
+   * The HoldOptionReply fixture: ends the session after the input applied,
+   * so the stream delivers ENDED first, and returns the older reply later.
+   */
+  const holdOptionReply = async (
+    reply: { session: Session },
+    signal: AbortSignal,
+  ) => {
+    if (
+      options.chatActionFixture?.() !== ChatActionFixture.HoldOptionReply ||
+      reply.session.sessionId !== MOCK_IDS.activeSession
+    ) {
+      return reply;
+    }
+    const record = sessions.get(reply.session.sessionId);
+    if (record === undefined) return reply;
+    setState(record, SessionState.ENDED, {
+      endReason: SessionEndReason.AGENT_EXITED,
+      endedAt: timestampFromMs(now()),
+    });
+    await waitForActionRelease(signal);
+    return reply;
+  };
+
   const acceptInput = (
     req: { organizationId: string; sessionId: string; clientMessageId: string },
     apply: (record: SessionRecord) => void,
@@ -2539,9 +2570,9 @@ export function createMockTransport(
           });
         });
       },
-      async setSessionMode(req) {
+      async setSessionMode(req, { signal }) {
         await respond();
-        return acceptInput(req, (record) => {
+        const reply = acceptInput(req, (record) => {
           requireNotEnded(record);
           if (isPaused(record)) {
             throw new ConnectError(
@@ -2600,10 +2631,11 @@ export function createMockTransport(
             });
           });
         });
+        return holdOptionReply(reply, signal);
       },
-      async setSessionConfigOption(req) {
+      async setSessionConfigOption(req, { signal }) {
         await respond();
-        return acceptInput(req, (record) => {
+        const reply = acceptInput(req, (record) => {
           requireNotEnded(record);
           if (isPaused(record)) {
             throw new ConnectError(
@@ -2646,6 +2678,7 @@ export function createMockTransport(
             });
           });
         });
+        return holdOptionReply(reply, signal);
       },
       async getAgentOptions(req) {
         await respond();
