@@ -203,3 +203,128 @@ func TestFinishRemovalDeletesStatusWrittenAfterWipe(t *testing.T) {
 	}
 	requireOnlyEnrollmentLock(t, dir)
 }
+
+// recordCaseVariant stores agent.json under the name Agent.json and reports the
+// variant path. On a case-insensitive volume it renames the entry, so that the
+// directory lists Agent.json while agent.json still resolves to it. A
+// case-sensitive volume cannot do that, so the helper emulates it with a hard
+// link: both names then resolve to one file, as os.SameFile sees on the real
+// volume. emulated reports the second case, in which a deletion of the
+// canonical name leaves the variant name behind.
+func recordCaseVariant(t *testing.T, dir string) (variant string, emulated bool) {
+	t.Helper()
+	canonical := filepath.Join(dir, AgentFile)
+	variant = filepath.Join(dir, "Agent.json")
+	if err := os.Link(canonical, variant); err == nil {
+		return variant, true
+	} else if !errors.Is(err, os.ErrExist) {
+		t.Fatal(err)
+	}
+	// The volume ignores case, so the link target already exists.
+	tmp := filepath.Join(dir, "agent.json.tmp")
+	if err := os.Rename(canonical, tmp); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, variant); err != nil {
+		t.Fatal(err)
+	}
+	return variant, false
+}
+
+// The record can be stored as Agent.json on a case-insensitive volume while
+// the canonical lookup still resolves to it. A failed deletion of another
+// entry must leave that record, and a retry deletes it last.
+func TestFinishRemovalKeepsCaseVariantRecordWhenAnotherEntryFails(t *testing.T) {
+	st, dir := confirmedRemovalFixture(t)
+	variant, emulated := recordCaseVariant(t, dir)
+	identityPath := filepath.Join(dir, IdentityFile)
+	var removed []string
+	remove := func(path string) error {
+		if err := fsutil.RemoveAll(path); err != nil {
+			return err
+		}
+		if emulated && path == filepath.Join(dir, AgentFile) {
+			// A case-insensitive volume has one entry for both spellings.
+			return fsutil.RemoveAll(variant)
+		}
+		return nil
+	}
+	restore := SetRemoveAllForTest(func(path string) error {
+		removed = append(removed, filepath.Base(path))
+		if path == identityPath {
+			return errors.New("identity is stuck")
+		}
+		return remove(path)
+	})
+	t.Cleanup(restore)
+
+	finished, err := st.FinishConfirmedRemoval(context.Background())
+	if err == nil || finished {
+		t.Fatalf("FinishConfirmedRemoval = %v, %v; want the identity deletion error", finished, err)
+	}
+	for _, name := range removed {
+		if name == AgentFile || name == "Agent.json" {
+			t.Fatalf("the record was deleted before the failed entry: %v", removed)
+		}
+	}
+	if _, err := os.Lstat(variant); err != nil {
+		t.Fatalf("the record entry after the failed cleanup: %v", err)
+	}
+	state, err := st.LoadAgent()
+	if err != nil || !state.Removal.Confirmed {
+		t.Fatalf("canonical lookup after the failed cleanup: %+v, %v", state, err)
+	}
+	if !st.ConfirmedRemoval() {
+		t.Fatal("ConfirmedRemoval is false after the failed cleanup")
+	}
+
+	removed = nil
+	restore()
+	t.Cleanup(SetRemoveAllForTest(func(path string) error {
+		removed = append(removed, filepath.Base(path))
+		return remove(path)
+	}))
+	finished, err = st.FinishConfirmedRemoval(context.Background())
+	if err != nil || !finished {
+		t.Fatalf("retry = %v, %v; want a finished removal", finished, err)
+	}
+	if len(removed) == 0 || removed[len(removed)-1] != AgentFile {
+		t.Fatalf("deletion order %v, want the record last", removed)
+	}
+	requireOnlyEnrollmentLock(t, dir)
+}
+
+// On a case-sensitive volume Agent.json is another file than agent.json, so the
+// final deletion removes it like any other entry and keeps only agent.json
+// until the last step.
+func TestFinishRemovalDeletesDistinctCaseVariantOfRecord(t *testing.T) {
+	_, dir := confirmedRemovalFixture(t)
+	variant := filepath.Join(dir, "Agent.json")
+	if err := os.WriteFile(variant, []byte("{}"), 0o600); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			t.Skip("the volume ignores case")
+		}
+		t.Fatal(err)
+	}
+	canonical, err := os.Lstat(filepath.Join(dir, AgentFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := os.Lstat(variant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.SameFile(canonical, other) {
+		t.Skip("the volume ignores case")
+	}
+
+	if err := deleteContents(dir, AgentFile); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(variant); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the distinct case variant survived: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, AgentFile)); err != nil {
+		t.Fatalf("the record after deleting the other entries: %v", err)
+	}
+}
