@@ -280,6 +280,12 @@ func (h *BillingAccountHandler) TransferOwnership(ctx context.Context, req *conn
 	if err != nil {
 		return nil, err
 	}
+	// A self-target depends only on the caller and the request fields, so it
+	// is rejected as a request field error before any membership or role
+	// check, as the access check order requires.
+	if targetID == userID {
+		return nil, invalidArgument("user_id must name another member")
+	}
 	var account billingAccount
 	audit := &auditLog{}
 	err = h.db.InTx(ctx, func(tx pgx.Tx) error {
@@ -289,9 +295,6 @@ func (h *BillingAccountHandler) TransferOwnership(ctx context.Context, req *conn
 		}
 		if err := require(account, PermissionOwn); err != nil {
 			return err
-		}
-		if targetID == userID {
-			return invalidArgument("user_id must name another member")
 		}
 		target, err := loadMember(ctx, tx, accountID, targetID)
 		if err != nil {
