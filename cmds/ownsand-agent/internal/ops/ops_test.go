@@ -802,6 +802,14 @@ func TestFenceForRemovalStopsExecRecordWrites(t *testing.T) {
 		once.Do(func() { close(entered) })
 		<-release
 	})
+	// Open the gate on every exit after the hook is installed. Sweep holds the
+	// dispatcher lock across the blocked save, so an early t.Fatal would
+	// otherwise make the dispatcher Close in newEnv's cleanup wait forever.
+	// Cleanups run last in, first out, so this runs before that Close. The
+	// normal release below calls it too; the Once makes the second call a no-op.
+	var releaseOnce sync.Once
+	releaseGate := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseGate)
 	swept := make(chan struct{})
 	go func() {
 		defer close(swept)
@@ -822,7 +830,7 @@ func TestFenceForRemovalStopsExecRecordWrites(t *testing.T) {
 		t.Fatal("the fence returned while a save was in flight")
 	case <-time.After(100 * time.Millisecond):
 	}
-	close(release)
+	releaseGate()
 	for _, c := range []chan struct{}{swept, fenced} {
 		select {
 		case <-c:
