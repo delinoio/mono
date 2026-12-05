@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"os"
@@ -301,15 +302,25 @@ func (m *readManager) removeMarkerNow(readID string) {
 	m.deleteReadIDMarker(readID)
 }
 
-// readIDMarkerExists reports whether the marker exists. It performs file system calls: never call it
-// with m.mu held.
-func (m *readManager) readIDMarkerExists(readID string) bool {
+// readIDMarkerExists reports whether the marker exists. Only a definite
+// absence (fs.ErrNotExist) means that no marker exists; any other lookup error
+// (for example EIO or EACCES) leaves the question open and is returned, so that
+// a read_id whose snapshot an earlier helper served is never snapshotted again
+// because of a transient file system fault. It performs file system calls:
+// never call it with m.mu held.
+func (m *readManager) readIDMarkerExists(readID string) (bool, error) {
 	stat := m.statMarker
 	if stat == nil {
 		stat = func(path string) error { _, err := os.Stat(path); return err }
 	}
 	err := stat(m.readIDMarker(readID))
-	return err == nil
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, fs.ErrNotExist):
+		return false, nil
+	}
+	return false, err
 }
 
 // deleteReadIDMarker deletes the marker; a missing marker is not an error.
@@ -603,7 +614,15 @@ func (m *readManager) prepareSnapshot(readID string, e *readEntry) (kind Snapsho
 	if err := m.settleMarkerRemoval(readID); err != nil {
 		return 0, 0, false, err
 	}
-	if m.readIDMarkerExists(readID) {
+	exists, err := m.readIDMarkerExists(readID)
+	if err != nil {
+		// The marker state is unknown: serve nothing and leave the marker and the
+		// snapshot directory untouched, so a retry after the fault clears decides
+		// again from the real marker state.
+		m.logger.Warn("read marker lookup failed", "read_id", readID, "error", sanitizedError(err))
+		return 0, 0, false, fsError("read", err)
+	}
+	if exists {
 		m.logger.Warn("read snapshot lost after helper restart", "read_id", readID)
 		return 0, 0, false, errorf(ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "read: the snapshot was lost after the helper restarted")
 	}
