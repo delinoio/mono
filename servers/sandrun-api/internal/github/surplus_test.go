@@ -662,10 +662,9 @@ func TestSurplusAcknowledgmentBoundsLockedRow(t *testing.T) {
 	}
 
 	// Another session holds the row of one pool, so its acknowledgment blocks.
-	holder, err := w.env.DB.Pool.Begin(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	// The holder uses a dedicated connection. The surplus pass and the
+	// delivery need the application pool even when it has one connection.
+	holder := beginGitHubTestBarrier(t, t.Context(), w, "surplus holder")
 	released := false
 	release := func() {
 		if !released {
@@ -923,10 +922,9 @@ func TestQueuedInsertionWaitsForSurplusPoolLock(t *testing.T) {
 
 	// The holder plays a surplus check between its locked demand read and the
 	// commit of its runner retirement.
-	holder, err := w.env.DB.Pool.Begin(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	// The holder uses a dedicated connection. The surplus pass and the
+	// delivery need the application pool even when it has one connection.
+	holder := beginGitHubTestBarrier(t, t.Context(), w, "surplus holder")
 	released := false
 	release := func() {
 		if !released {
@@ -953,7 +951,9 @@ func TestQueuedInsertionWaitsForSurplusPoolLock(t *testing.T) {
 		t.Fatal("queued delivery committed while the surplus pool lock was held")
 	case <-time.After(500 * time.Millisecond):
 	}
-	if got := queued(w.env.DB.Pool); got != 0 {
+	// The blocked delivery can hold the only pool connection, so another
+	// session reads on a dedicated connection.
+	if got := queued(newGitHubLockObserver(t, t.Context(), w)); got != 0 {
 		t.Fatalf("queued requests visible while the pool lock was held = %d, want 0", got)
 	}
 	if got := queued(holder); got != 0 {

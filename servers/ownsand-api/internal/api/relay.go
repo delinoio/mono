@@ -599,13 +599,42 @@ func (p *DataPlane) serveStream(ctx context.Context, c *relayCall, deadline time
 	// request counts as forwarded only when the connection writer sent it, so
 	// the acceptance timeout below never runs while the frame still waits
 	// behind a blocked writer; that wait stays under the request deadline.
+	//
+	// Stream.Next waits on one wake channel. The wake channel carries the
+	// periodic tick and the completion of the upload, so a forwarding
+	// deadline (or any other upload result) ends the RPC when it occurs and
+	// not at the next tick, which can be several seconds later on an idle
+	// stream. The channel holds one pending wake; a coalesced wake is
+	// harmless because the loop polls uploadDone after every wake.
+	wake := make(chan time.Time, 1)
+	notify := func(at time.Time) {
+		select {
+		case wake <- at:
+		default:
+		}
+	}
 	uploadDone := make(chan error, 1)
 	go func(done chan<- error) {
 		done <- p.sendRequest(ctx, c, request, deadline, nil, p.Timing.Acceptance)
+		notify(time.Now())
 	}(uploadDone)
 	tick := min(p.Timing.Keepalive, p.Timing.Acceptance) / 4
 	ticker := time.NewTicker(tick)
-	defer ticker.Stop()
+	stopTicks := make(chan struct{})
+	defer func() {
+		ticker.Stop()
+		close(stopTicks)
+	}()
+	go func() {
+		for {
+			select {
+			case at := <-ticker.C:
+				notify(at)
+			case <-stopTicks:
+				return
+			}
+		}
+	}()
 	lastEmit := time.Now()
 	accepted := false
 	rotateAt := c.stream.Started.Add(p.Timing.Rotation)
@@ -622,7 +651,7 @@ func (p *DataPlane) serveStream(ctx context.Context, c *relayCall, deadline time
 			default:
 			}
 		}
-		f, nerr := c.stream.Next(ctx, ticker.C)
+		f, nerr := c.stream.Next(ctx, wake)
 		queueLimit := errors.Is(nerr, relay.ErrQueueLimit)
 		if queueLimit {
 			// The relay sends the stream close itself.

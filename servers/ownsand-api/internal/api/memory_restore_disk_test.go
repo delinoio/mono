@@ -58,6 +58,10 @@ func TestMemoryRestoreNeedsSnapshotDiskSize(t *testing.T) {
 		cmd := agent.WaitFor("create command", func(e *ownsandv1.AgentEnvelope) bool {
 			return e.GetCommand().GetCreateSandbox().GetSandboxId() == id
 		}).GetCommand().GetCreateSandbox()
+		// The command carries the requested disk size, not the source's.
+		if got := cmd.GetResources().GetDiskGib(); got != diskGiB {
+			t.Errorf("%s: create command disk with request %d GiB = %d GiB, want %d GiB", name, diskGiB, got, diskGiB)
+		}
 		if got := cmd.GetMemoryRestoreAllowed(); got != wantMemoryRestore {
 			t.Errorf("%s: memory restore allowed with disk %d GiB = %t, want %t", name, diskGiB, got, wantMemoryRestore)
 		}

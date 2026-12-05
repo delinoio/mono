@@ -2689,6 +2689,13 @@ func TestTerminalSandboxCleanupBeforeTeardown(t *testing.T) {
 						w.org.ID, int16(sandrunv1.RunnerState_RUNNER_STATE_FAILED), int16(sandrunv1.RunnerEndReason_RUNNER_END_REASON_START_FAILED)).Scan(&runnerID, &sandboxID)
 					return err == nil && w.fake.Active(w.osOrg) == 1 && w.fake.Calls("DeleteSandbox") > 0
 				})
+				// Stop the lease loop, and with it the terminal driver, so that
+				// only the teardown RPCs below can clear the cleanup mark. The
+				// HTTP server and the database stay open. The driver would
+				// otherwise retry the pending row whenever a scenario changes
+				// the delete result or the mark update, and the final rows
+				// would be the same although the RPC did nothing.
+				w.env.StopBackground()
 
 				var key []byte
 				if err := pool.QueryRow(ctx, "SELECT api_key_ciphertext FROM ownsand_links WHERE organization_id = $1", w.org.ID).Scan(&key); err != nil {
@@ -2771,8 +2778,25 @@ func TestTerminalSandboxCleanupBeforeTeardown(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
+				// The background is stopped, so the pending row reaches the final
+				// RPC. Count the deletions that the RPC itself sends to OwnSand.
+				assertRetained()
+				var deletesMu sync.Mutex
+				var finalDeletes []string
+				w.fake.SetDeleteRequestHook(func(_ context.Context, id string) error {
+					deletesMu.Lock()
+					defer deletesMu.Unlock()
+					finalDeletes = append(finalDeletes, id)
+					return nil
+				})
 				if err := remove(); err != nil {
 					t.Fatal(err)
+				}
+				deletesMu.Lock()
+				sent := append([]string(nil), finalDeletes...)
+				deletesMu.Unlock()
+				if len(sent) != 1 || sent[0] != sandboxID {
+					t.Fatalf("final teardown sent deletions %v, want exactly one for sandbox %s", sent, sandboxID)
 				}
 				if got := w.fake.Active(w.osOrg); got != wantActive {
 					t.Fatalf("active sandboxes after teardown = %d, want %d", got, wantActive)

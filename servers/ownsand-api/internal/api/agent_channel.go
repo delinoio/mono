@@ -298,6 +298,9 @@ func (h AgentHandler) Channel(ctx context.Context, stream *connect.BidiStream[ow
 		// here, so a concurrent sendCommand either stored its record before
 		// this call (and is marked) or sees the closed channel (and starts
 		// the expiry itself).
+		if hook := h.beforeCommandMarkClosed.Load(); hook != nil {
+			(*hook)(conn)
+		}
 		expiring := h.commands.markClosed(conn.DeviceID, conn.Generation, h.commandRetentionNow())
 		stalled := false
 		select {

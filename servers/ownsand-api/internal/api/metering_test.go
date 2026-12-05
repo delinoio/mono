@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -236,17 +237,81 @@ func TestRPCMetering(t *testing.T) {
 	expectUsage(t, env, org.ID, map[ownsandv1.BillingMeter]int64{meterClassA: 6, meterClassB: 3})
 }
 
+// usageOutboxRow is one usage_outbox row as the fixture compares it.
+type usageOutboxRow struct {
+	Meter           int16
+	WindowStart     time.Time
+	Quantity        int64
+	AmountUSDMicros int64
+	Attempts        int32
+	ReportTime      *time.Time
+}
+
+// outboxRows reads the usage_outbox rows of the organization directly, ordered
+// by meter and window.
+func outboxRows(t *testing.T, env *testenv.Env, orgID string) []usageOutboxRow {
+	t.Helper()
+	rows, err := env.DB.Pool.Query(context.Background(), `SELECT meter, window_start, quantity, amount_usd_micros, attempts, report_time
+		FROM usage_outbox WHERE organization_id = $1 ORDER BY meter, window_start`, orgID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []usageOutboxRow
+	for rows.Next() {
+		var r usageOutboxRow
+		if err := rows.Scan(&r.Meter, &r.WindowStart, &r.Quantity, &r.AmountUSDMicros, &r.Attempts, &r.ReportTime); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
 // TestDeleteOrganizationKeepsUsage checks that the usage of a deleted
-// organization, including the deletion call itself, stays counted.
+// organization stays: its persisted counter rows and its unreported outbox
+// rows survive the deletion, and the deletion call itself stays counted.
 func TestDeleteOrganizationKeepsUsage(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
 	ctx := context.Background()
 	org := env.NewOrg("alice")
+
+	// Persist the usage of the organization so far (usage_counters), and seed
+	// an unreported usage_outbox row. The row is due far in the future, so the
+	// reporter of the test instance never picks it up and the fixture keeps
+	// it unreported.
+	wantUsage := map[ownsandv1.BillingMeter]int64{meterClassA: 3}
+	expectUsage(t, env, org.ID, wantUsage)
+	window := time.Now().UTC().Add(-2 * time.Hour).Truncate(5 * time.Minute)
+	if _, err := env.DB.Pool.Exec(ctx, `INSERT INTO usage_outbox (organization_id, meter, window_start, quantity, amount_usd_micros, seal_time, next_attempt_time)
+		VALUES ($1, $2, $3, 7, 42, $4, now() + interval '24 hours')`, org.ID, int16(meterR2), window, window.Add(6*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	wantOutbox := outboxRows(t, env, org.ID)
+	if len(wantOutbox) != 1 || wantOutbox[0].ReportTime != nil || wantOutbox[0].Quantity != 7 {
+		t.Fatalf("seeded outbox rows = %+v, want one unreported row of quantity 7", wantOutbox)
+	}
+
 	if _, err := org.OwnerClient.Organization.DeleteOrganization(ctx, connect.NewRequest(&ownsandv1.DeleteOrganizationRequest{OrganizationId: org.ID})); err != nil {
 		t.Fatal(err)
 	}
+
+	// Read both kinds of rows directly, without a flush: the deletion must
+	// not remove or change either of them.
+	expectPersistedUsage(t, env, org.ID, wantUsage)
+	if got := outboxRows(t, env, org.ID); !reflect.DeepEqual(got, wantOutbox) {
+		t.Fatalf("outbox rows after deletion = %+v, want %+v", got, wantOutbox)
+	}
+
+	// The deletion call itself is Class A and counts after the flush.
 	expectUsage(t, env, org.ID, map[ownsandv1.BillingMeter]int64{meterClassA: 4})
+	if got := outboxRows(t, env, org.ID); !reflect.DeepEqual(got, wantOutbox) {
+		t.Fatalf("outbox rows after the flush = %+v, want %+v", got, wantOutbox)
+	}
 }
 
 // countingTransport counts the response body bytes of every request.
