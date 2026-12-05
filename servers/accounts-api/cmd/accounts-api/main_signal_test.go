@@ -866,15 +866,30 @@ func TestServePublicListenerDuringSignalDrain(t *testing.T) {
 	}
 }
 
-func TestAwaitServeCallsStopBeforeLoggingShutdownStarted(t *testing.T) {
+// stopOrderFixtureDeadline bounds how long the stop-order fixture waits for
+// the code under test to call stop before it fails on its own.
+const stopOrderFixtureDeadline = 5 * time.Second
+
+// awaitServeFunc is the awaitServe signature so the fixture can run a
+// deliberately broken implementation in the regression test below.
+type awaitServeFunc func(ctx context.Context, stop func(), srv *http.Server, serveErr <-chan error, logger *slog.Logger, timeout time.Duration) error
+
+// runStopOrderFixture runs await with an already-cancelled context and reports
+// every stop-order violation through errorf. serveErr only becomes ready inside
+// stop. That keeps the select in awaitServe from racing between a ready ctx and
+// a ready serveErr, and it models Serve returning once the drain has started.
+//
+// await runs in its own goroutine. If it never calls stop, the fixture waits
+// for deadline, then releases await by delivering the Serve result itself,
+// waits for the goroutine to return and reports a targeted failure. No
+// goroutine outlives the fixture. The goroutine results are read only after
+// the done channel delivers, which orders them after every write in stop.
+func runStopOrderFixture(await awaitServeFunc, deadline time.Duration, errorf func(format string, args ...any)) {
 	logs := &syncBuffer{}
 	logger := slog.New(slog.NewJSONHandler(logs, nil))
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	// serveErr only becomes ready inside stop. That keeps the select in
-	// awaitServe from racing between a ready ctx and a ready serveErr, and it
-	// models Serve returning once the drain has started.
 	serveErr := make(chan error, 1)
 	var logsAtStop string
 	stopCalls := 0
@@ -883,17 +898,66 @@ func TestAwaitServeCallsStopBeforeLoggingShutdownStarted(t *testing.T) {
 		logsAtStop = logs.String()
 		serveErr <- http.ErrServerClosed
 	}
-	if err := awaitServe(ctx, stop, &http.Server{}, serveErr, logger, time.Second); err != nil {
-		t.Fatalf("awaitServe = %v, want nil", err)
+	done := make(chan error, 1)
+	go func() {
+		done <- await(ctx, stop, &http.Server{}, serveErr, logger, time.Second)
+	}()
+
+	var awaitErr error
+	timer := time.NewTimer(deadline)
+	defer timer.Stop()
+	select {
+	case awaitErr = <-done:
+	case <-timer.C:
+		// stop was never called, so nothing delivers the Serve result and
+		// await blocks on serveErr. The channel has capacity 1 and is empty
+		// on this path, so the send cannot block.
+		serveErr <- http.ErrServerClosed
+		awaitErr = <-done
+		errorf("stop was not called within %s: awaitServe is blocked waiting for Serve and the fixture released it; logs:\n%s", deadline, logs.String())
+	}
+
+	if awaitErr != nil {
+		errorf("awaitServe = %v, want nil", awaitErr)
 	}
 	if stopCalls != 1 {
-		t.Errorf("stop called %d times, want 1", stopCalls)
+		errorf("stop called %d times, want 1", stopCalls)
 	}
 	if strings.Contains(logsAtStop, "server_shutdown_started") {
-		t.Errorf("stop ran after server_shutdown_started was logged:\n%s", logsAtStop)
+		errorf("stop ran after server_shutdown_started was logged:\n%s", logsAtStop)
 	}
 	if !strings.Contains(logs.String(), "server_shutdown_started") {
-		t.Errorf("logs lack server_shutdown_started:\n%s", logs.String())
+		errorf("logs lack server_shutdown_started:\n%s", logs.String())
+	}
+}
+
+func TestAwaitServeCallsStopBeforeLoggingShutdownStarted(t *testing.T) {
+	t.Parallel()
+	runStopOrderFixture(awaitServe, stopOrderFixtureDeadline, t.Errorf)
+}
+
+func TestStopOrderFixtureFailsWithinDeadlineWhenStopIsNeverCalled(t *testing.T) {
+	t.Parallel()
+	// Not calling stop mirrors a regression that drops the stop() call from
+	// awaitServe. The fixture must fail with a targeted message, not hang.
+	skipsStop := func(ctx context.Context, _ func(), srv *http.Server, serveErr <-chan error, logger *slog.Logger, timeout time.Duration) error {
+		return awaitServe(ctx, func() {}, srv, serveErr, logger, timeout)
+	}
+	var failures []string
+	start := time.Now()
+	runStopOrderFixture(skipsStop, 50*time.Millisecond, func(format string, args ...any) {
+		failures = append(failures, fmt.Sprintf(format, args...))
+	})
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Errorf("fixture took %s, want it bounded by its deadline", elapsed)
+	}
+	var sawDeadline, sawCalls bool
+	for _, f := range failures {
+		sawDeadline = sawDeadline || strings.Contains(f, "stop was not called within")
+		sawCalls = sawCalls || strings.Contains(f, "stop called 0 times, want 1")
+	}
+	if !sawDeadline || !sawCalls {
+		t.Errorf("failures = %q, want the deadline message and the call-count message", failures)
 	}
 }
 
