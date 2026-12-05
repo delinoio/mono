@@ -25,22 +25,46 @@ func (s *Service) enqueueCallerPause(ctx context.Context, conn *pgx.Conn, orgID,
 		AND agent_state IN ($4, $5) AND NOT delete_pending`, orgID, sandboxID, commandID,
 		int16(ownsandv1.SandboxState_SANDBOX_STATE_RUNNING), int16(ownsandv1.SandboxState_SANDBOX_STATE_PAUSED))
 	if err != nil {
+		// The write can have committed even though it reported an error (a
+		// lost acknowledgement). Nothing was sent, so no agent can ever
+		// answer this ID: release it, or it blocks billing's resume.
+		s.releaseUndispatchedCallerPause(ctx, sandboxID, commandID, "caller_pause_record_cleanup_failed")
 		return s.internal(ctx, "record caller pause", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return errUnavailable("the sandbox state changed or a caller pause is still unresolved; retry the pause")
 	}
 	if err := send(); err != nil {
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), callerPauseFinishTimeout)
-		defer cancel()
-		if _, cleanupErr := conn.Exec(cleanupCtx, `UPDATE sandboxes SET caller_pause_command_id = NULL
-			WHERE sandbox_id = $1 AND caller_pause_command_id = $2`, sandboxID, commandID); cleanupErr != nil {
-			s.Logger.WarnContext(cleanupCtx, "caller_pause_queue_rejection_cleanup_failed",
-				slog.String("sandbox_id", sandboxID), slog.String("command_id", commandID), slog.Any("error", cleanupErr))
-		}
+		s.releaseUndispatchedCallerPause(ctx, sandboxID, commandID, "caller_pause_queue_rejection_cleanup_failed")
 		return err
 	}
 	return nil
+}
+
+// releaseUndispatchedCallerPause clears the marker of a caller pause attempt
+// that never reached an agent, because its marker write reported an error or
+// the queue rejected the command. The write matches the exact command ID, so
+// it never clears the marker of another attempt, and it keeps
+// paused_by_billing. It runs through the request pool, not the connection
+// that holds the sandbox ordering lock: that connection can be the cause of
+// the failure, and the lock stays on it until the caller returns. A
+// transient database error is retried until callerPauseFinishTimeout ends.
+// The context keeps the values of ctx but not its cancellation, because a
+// canceled request is a common cause of the failure. When the budget ends
+// the marker stays, and the next result, fence or restart handling applies
+// to it; the caller's own error is returned either way.
+func (s *Service) releaseUndispatchedCallerPause(ctx context.Context, sandboxID, commandID, event string) {
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), callerPauseFinishTimeout)
+	defer cancel()
+	attrs := []any{slog.String("sandbox_id", sandboxID), slog.String("command_id", commandID)}
+	attempts, err := s.retryTransientDB(cleanupCtx, event+"_retry", attrs, func(ctx context.Context) error {
+		_, err := s.DB.Pool.Exec(ctx, `UPDATE sandboxes SET caller_pause_command_id = NULL
+			WHERE sandbox_id = $1 AND caller_pause_command_id = $2`, sandboxID, commandID)
+		return err
+	})
+	if err != nil {
+		s.Logger.WarnContext(cleanupCtx, event, append(attrs, slog.Int("attempts", attempts), slog.Any("error", err))...)
+	}
 }
 
 // settleCallerPause applies the state and releases the attempt atomically.
