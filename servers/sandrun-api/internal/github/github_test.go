@@ -586,8 +586,16 @@ func TestCanceledJobSurplusReserve(t *testing.T) {
 				}
 			}
 			if tc.failLookup {
-				// Only the completion's post-commit work reads this view. Its
-				// first lookup checks for renamed runners. Fail the second.
+				// The injected failure counts every read of the view, so only the
+				// surplus check may read it. The runner drivers also load runner
+				// rows, and a load that overlaps the replacement below can still run
+				// the original runner_label_stale, which reads the view. That load
+				// would take the first read and move the injected failure from the
+				// profile lock to the renamed-runner lookup, which logs a different
+				// event. Stop the reconciler and wait for its drivers first. Nothing
+				// below needs a driver: the runners only have to stay as they are.
+				stop()
+				<-done
 				if _, err := w.env.DB.Pool.Exec(t.Context(), `
 					CREATE SEQUENCE surplus_profile_reads;
 					CREATE FUNCTION read_warm_count(stored_count integer) RETURNS integer LANGUAGE plpgsql AS $$
@@ -617,6 +625,9 @@ func TestCanceledJobSurplusReserve(t *testing.T) {
 			}
 
 			w.send(t, "workflow_job", job("completed", 501, 1, sandRunLinux, ""))
+			// The webhook runs its follow-up work after the HTTP answer. Join it, so
+			// that the surplus check below is the only reader of the profile view.
+			w.l.GitHub.Wait()
 			w.l.GitHub.CheckSurplusOnce(t.Context())
 			if !tc.failLookup {
 				eventually(t, "surplus sandbox cleanup", func() bool {
@@ -650,9 +661,17 @@ func TestCanceledJobSurplusReserve(t *testing.T) {
 				}
 			}
 			if tc.failLookup {
+				// CheckSurplusOnce returns after it logged the failure, so the record
+				// exists now. A missing record means another reader consumed the
+				// injected failure: report the read count and the logged warnings.
 				logs := w.env.Logs.String()
 				if !strings.Contains(logs, `"msg":"github_surplus_profile_read_failed"`) || !strings.Contains(logs, "injected surplus profile read failure") {
-					t.Fatal("missing surplus profile read failure log")
+					var reads int64
+					if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT last_value FROM surplus_profile_reads").Scan(&reads); err != nil {
+						t.Fatal(err)
+					}
+					t.Fatalf("missing surplus profile read failure log after %d profile reads; the injected failure was not taken by the surplus profile lock. Warnings:\n%s",
+						reads, warningLines(logs))
 				}
 				t.Log("SandRun logged the injected PostgreSQL error during the surplus profile read")
 			}
@@ -3018,4 +3037,15 @@ func TestRunnerGroupSwitchStopsOldGroupCoverage(t *testing.T) {
 	if _, ok := w.gh.RunnerByName("sandrun-" + old.GetRunnerId()); !ok {
 		t.Fatal("the old-group registration was removed")
 	}
+}
+
+// warningLines returns the warning and error records of a captured JSON log.
+func warningLines(logs string) string {
+	var out []string
+	for line := range strings.Lines(logs) {
+		if strings.Contains(line, `"level":"WARN"`) || strings.Contains(line, `"level":"ERROR"`) {
+			out = append(out, strings.TrimSpace(line))
+		}
+	}
+	return strings.Join(out, "\n")
 }
