@@ -269,8 +269,16 @@ func (m *Metering) runReport(ctx context.Context) {
 			wait = m.timing.Report
 			_ = m.Report(ctx)
 			if due, ok, err := m.nextDue(ctx); err == nil && ok {
+				// A deadline in the future wakes the reporter at that
+				// deadline: the persisted deadline already includes the
+				// back-off. A due-now or overdue row that the pass could not
+				// advance keeps the BackoffMin pacing, so the loop never spins.
 				if d := due.Sub(m.now()); d < wait {
-					wait = max(d, m.timing.BackoffMin)
+					if d > 0 {
+						wait = d
+					} else {
+						wait = min(wait, m.timing.BackoffMin)
+					}
 				}
 			}
 		}
