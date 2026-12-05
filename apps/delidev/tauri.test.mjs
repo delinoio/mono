@@ -1958,8 +1958,15 @@ function mobileIconFixture(t) {
   const marketing = encodeRgbaPng(2, 2, pixels);
   write(join(icons, "ios", "AppIcon-512@2x.png"), marketing);
   write(join(icons, "ios", "AppIcon-60x60@3x.png"), "ios launcher");
-  write(join(icons, "android", "mipmap-hdpi", "ic_launcher.png"), "launcher");
-  write(join(icons, "android", "mipmap-xhdpi", "ic_launcher.png"), "launcher");
+  for (const density of ["hdpi", "xhdpi"]) {
+    for (const file of [
+      "ic_launcher.png",
+      "ic_launcher_foreground.png",
+      "ic_launcher_round.png",
+    ]) {
+      write(join(icons, "android", `mipmap-${density}`, file), "launcher");
+    }
+  }
   write(
     join(icons, "android", "mipmap-anydpi-v26", "ic_launcher.xml"),
     "<adaptive-icon/>",
@@ -2143,6 +2150,29 @@ test("fails Android init when a tracked density launcher is missing", (t) => {
   assert.ok(result.stderr.includes(tracked), result.stderr);
   assert.doesNotMatch(result.stderr, /Applied/);
 });
+
+for (const [name, relative] of [
+  ["foreground icon", join("mipmap-xhdpi", "ic_launcher_foreground.png")],
+  ["round icon", join("mipmap-hdpi", "ic_launcher_round.png")],
+  ["background color resource", join("values", "ic_launcher_background.xml")],
+]) {
+  test(`fails Android init when the tracked ${name} is missing`, (t) => {
+    const { invoke, root, icons } = mobileIconFixture(t);
+    const tracked = join(icons, "android", relative);
+    rmSync(tracked);
+    const result = invoke(["android", "init"]);
+    assert.equal(result.status, 1);
+    assert.ok(result.stderr.includes(tracked), result.stderr);
+    assert.doesNotMatch(result.stderr, /Applied/);
+    // The pending marker stays so the next init retries.
+    assert.equal(
+      existsSync(
+        join(root, "src-tauri", "gen", ".delidev-pending-icons-android"),
+      ),
+      true,
+    );
+  });
+}
 
 test("fails Android init when the tracked adaptive launcher is missing", (t) => {
   const { invoke, icons } = mobileIconFixture(t);
@@ -2412,7 +2442,11 @@ test("tracks DeliDev mobile icons with an opaque iOS marketing icon", () => {
   assert.equal(header.height, 1024);
   assert.equal(hasAlphaChannel(marketing), false);
   for (const density of ["mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"]) {
-    for (const file of ["ic_launcher", "ic_launcher_round"]) {
+    for (const file of [
+      "ic_launcher",
+      "ic_launcher_foreground",
+      "ic_launcher_round",
+    ]) {
       assert.ok(
         existsSync(new URL(`android/mipmap-${density}/${file}.png`, icons)),
       );
@@ -2420,5 +2454,8 @@ test("tracks DeliDev mobile icons with an opaque iOS marketing icon", () => {
   }
   assert.ok(
     existsSync(new URL("android/mipmap-anydpi-v26/ic_launcher.xml", icons)),
+  );
+  assert.ok(
+    existsSync(new URL("android/values/ic_launcher_background.xml", icons)),
   );
 });

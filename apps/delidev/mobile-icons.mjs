@@ -46,6 +46,12 @@ export const ANDROID_HOST = join("gen", "android");
  */
 export const REFRESH_LAUNCHER_ICONS_ENV = "DELIDEV_REFRESH_LAUNCHER_ICONS";
 
+// Launcher files that every Android density directory must provide.
+const ANDROID_DENSITY_ICONS = [
+  "ic_launcher.png",
+  "ic_launcher_foreground.png",
+  "ic_launcher_round.png",
+];
 export const ANDROID_ICON_SOURCE = join("icons", "android");
 export const ANDROID_ICON_TARGET = join(
   "gen",
@@ -362,7 +368,10 @@ function missingFiles(directory, files) {
 // installed project. Android's manifest selects `@mipmap/ic_launcher`; iOS lists
 // its files in the asset catalog's Contents.json.
 function verifyInstalledIcons(platform, source, target) {
+  // `required` is the set the generated project names; the destination check
+  // covers it. `tracked` additionally covers the adaptive icon's resources.
   let required;
+  let tracked;
   if (platform === "ios") {
     const catalog = join(target, "Contents.json");
     if (!existsSync(catalog)) {
@@ -373,12 +382,26 @@ function verifyInstalledIcons(platform, source, target) {
     required = JSON.parse(readFileSync(catalog, "utf8")).images.flatMap(
       (image) => (image.filename ? [image.filename] : []),
     );
+    tracked = required;
   } else {
+    const densities = readdirSync(target).filter((entry) =>
+      /^mipmap-(?!anydpi)/.test(entry),
+    );
     required = [
-      ...readdirSync(target)
-        .filter((entry) => /^mipmap-(?!anydpi)/.test(entry))
-        .map((entry) => join(entry, "ic_launcher.png")),
+      ...densities.map((entry) => join(entry, "ic_launcher.png")),
       join("mipmap-anydpi-v26", "ic_launcher.xml"),
+    ];
+    // The adaptive icon `mipmap-anydpi-v26/ic_launcher.xml` references
+    // `@mipmap/ic_launcher_foreground` and `@color/ic_launcher_background`, and
+    // the manifest's round icon is `@mipmap/ic_launcher_round`. The Tauri
+    // template ships the same names, so a missing tracked file would silently
+    // leave template artwork in the installed project.
+    tracked = [
+      ...densities.flatMap((entry) =>
+        ANDROID_DENSITY_ICONS.map((icon) => join(entry, icon)),
+      ),
+      join("mipmap-anydpi-v26", "ic_launcher.xml"),
+      join("values", "ic_launcher_background.xml"),
     ];
   }
   const missing = missingFiles(target, required);
@@ -387,7 +410,7 @@ function verifyInstalledIcons(platform, source, target) {
       `The ${platform} project at ${target} still lacks the launcher icons ${missing.join(", ")}; add them under ${platform === "ios" ? IOS_ICON_SOURCE : ANDROID_ICON_SOURCE}`,
     );
   }
-  const untracked = missingFiles(source, required);
+  const untracked = missingFiles(source, tracked);
   if (untracked.length > 0) {
     throw new Error(
       `The tracked ${platform} icons lack the launcher icons ${untracked.map((file) => join(source, file)).join(", ")} that the generated ${platform} project at ${target} names; add them under ${source}`,
