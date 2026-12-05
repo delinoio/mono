@@ -839,6 +839,77 @@ func TestLeaseRenewalExtendsOwnership(t *testing.T) {
 	}
 }
 
+// TestLeaseApplyRenewalDiscardsResultAfterCancel checks that a renewal
+// result that reaches applyRenewal after the worker context ended changes no
+// state: an acquisition does not give the lease, run OnAcquire or close the
+// acquired channel, and a confirmed extension does not move the expiry.
+func TestLeaseApplyRenewalDiscardsResultAfterCancel(t *testing.T) {
+	t.Run("acquisition", func(t *testing.T) {
+		l, lost := newTestLease()
+		var acquired atomic.Int32
+		l.OnAcquire = func(context.Context) { acquired.Add(1) }
+		epoch, _, _ := l.snapshot()
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		l.applyRenewal(ctx, epoch, true, "", time.Now().Add(TTL))
+
+		if l.Held() {
+			t.Fatal("a canceled worker context still gave the lease")
+		}
+		if got := acquired.Load(); got != 0 {
+			t.Fatalf("OnAcquire ran %d times, want 0", got)
+		}
+		select {
+		case <-l.acquired:
+			t.Fatal("the acquired channel was closed")
+		default:
+		}
+		if gotEpoch, expireAt, held := l.snapshot(); gotEpoch != epoch || held || !expireAt.IsZero() {
+			t.Fatalf("state changed: epoch %d -> %d, held %v, expireAt %v", epoch, gotEpoch, held, expireAt)
+		}
+		if lost.Load() != 0 {
+			t.Fatalf("OnLose ran %d times, want 0", lost.Load())
+		}
+
+		// The same result under a live context still acquires the lease.
+		l.applyRenewal(context.Background(), epoch, true, "", time.Now().Add(TTL))
+		if !l.Held() || acquired.Load() != 1 {
+			t.Fatalf("held %v, OnAcquire ran %d times under a live context", l.Held(), acquired.Load())
+		}
+	})
+
+	t.Run("extension", func(t *testing.T) {
+		l, lost := newTestLease()
+		first := time.Now().Add(TTL)
+		acquireFor(t, l, first)
+		epoch, before, _ := l.snapshot()
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		l.applyRenewal(ctx, epoch, true, "", first.Add(TTL))
+
+		if !l.Held() {
+			t.Fatal("a canceled worker context ended the ownership")
+		}
+		if gotEpoch, expireAt, _ := l.snapshot(); gotEpoch != epoch || !expireAt.Equal(before) {
+			t.Fatalf("state changed: epoch %d -> %d, expireAt %v -> %v", epoch, gotEpoch, before, expireAt)
+		}
+		// A refusal that arrives after the cancel does not end the ownership
+		// either; Run releases the lease when the workers stop.
+		l.applyRenewal(ctx, epoch, false, reasonNotHolder, time.Time{})
+		if !l.Held() || lost.Load() != 0 {
+			t.Fatalf("held %v, OnLose ran %d times after a refusal under a canceled context", l.Held(), lost.Load())
+		}
+
+		// The same extension under a live context still applies.
+		l.applyRenewal(context.Background(), epoch, true, "", first.Add(TTL))
+		if _, expireAt, _ := l.snapshot(); !expireAt.Equal(first.Add(TTL)) {
+			t.Fatalf("expireAt %v, want %v under a live context", expireAt, first.Add(TTL))
+		}
+	})
+}
+
 // TestLeaseRunCancelStopsAcquireCallback checks that stopping the lease
 // workers cancels an acquisition callback that is still running, so the
 // release and OnLose do not wait for the callback's own I/O bound (the
