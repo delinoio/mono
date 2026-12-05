@@ -62,8 +62,9 @@ type DownloadResult struct {
 // session download" section of docs/servers-sandrun-api-foundation.md defines
 // it. A directory is packed with the guest tar into a temporary archive
 // next to the workspace, read with ReadDevSessionFile and extracted
-// locally. The SDK removes the guest archive after the probe completes and
-// the archive is no longer needed. A file above 500 MiB or
+// locally. The SDK removes the guest archive as soon as it has read the
+// archive completely, before the local extraction, or when the download fails
+// earlier. A file above 500 MiB or
 // a transfer above 2 GiB fails (*LimitError). The SDK checks the file or archive
 // size before and during the read. It checks every archive entry during
 // extraction. Extraction rejects absolute entries, entries outside the
@@ -134,7 +135,14 @@ func (c *Client) download(ctx context.Context, p DownloadParams, limits download
 	archive := guestSibling(s, ".sandrun-download-"+id+".tar")
 	env := map[string]string{guestEnvPath: guestPath, guestEnvDLArchive: archive}
 	pr, err := c.runGuest(ctx, s, opProbe, env)
-	defer c.cleanupDownloadArchive(ctx, s, archive, err)
+	// The guest archive is removed once: right after a directory archive is
+	// read completely, or when download returns, whichever comes first. The
+	// early removal keeps the archive out of the workspace parent while the
+	// local extraction runs, so a concurrent download of that parent does not
+	// pack it.
+	probeErr := err
+	retireArchive := sync.OnceFunc(func() { c.cleanupDownloadArchive(ctx, s, archive, probeErr) })
+	defer retireArchive()
 	if err != nil {
 		return nil, err
 	}
@@ -196,6 +204,7 @@ func (c *Client) download(ctx context.Context, p DownloadParams, limits download
 			af.Close()
 			return nil, limits.readError(err, true, guestPath)
 		}
+		retireArchive()
 		report(TransferProgress{Phase: TransferApplying, BytesDone: wireBytes, BytesTotal: wireBytes})
 		staged = filepath.Join(tmp, "result")
 		if err := os.Mkdir(staged, 0o755); err != nil {

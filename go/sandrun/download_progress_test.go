@@ -211,6 +211,8 @@ type scriptedDownloadSession struct {
 	mu      sync.Mutex
 	path    string
 	reads   int
+	// removals counts the guest archive removal commands.
+	removals int
 }
 
 func (s *scriptedDownloadSession) GetDevSession(context.Context, *connect.Request[sandrunv1.GetDevSessionRequest]) (*connect.Response[sandrunv1.GetDevSessionResponse], error) {
@@ -242,6 +244,7 @@ func (s *scriptedDownloadSession) ExecDevSession(_ context.Context, req *connect
 		}
 	} else if env[guestEnvDLArchive] == s.path {
 		s.path = ""
+		s.removals++
 	}
 	return send(&sandrunv1.DevSessionExecEvent{Event: &sandrunv1.DevSessionExecEvent_Exited{
 		Exited: &sandrunv1.DevSessionExecExited{Status: &sandrunv1.DevSessionExecExited_ExitCode{ExitCode: 0}},
@@ -267,4 +270,69 @@ func (s *scriptedDownloadSession) ReadDevSessionFile(_ context.Context, req *con
 	return stream.Send(&sandrunv1.ReadDevSessionFileResponse{Event: &sandrunv1.ReadDevSessionFileResponse_End{
 		End: &sandrunv1.DevSessionFileEnd{SizeBytes: s.endSize},
 	}})
+}
+
+// TestDownloadRetiresGuestArchiveBeforeLocalApply requires the SDK to remove a
+// directory's guest archive once it has read the archive, before the local
+// extraction starts, and to remove it only once.
+func TestDownloadRetiresGuestArchiveBeforeLocalApply(t *testing.T) {
+	t.Parallel()
+
+	archive, err := io.ReadAll(tarOf(t, &tar.Header{Name: "file", Typeflag: tar.TypeReg, Mode: 0o644, Size: 3}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		chunks [][]byte
+		endErr bool
+	}{
+		{name: "extraction succeeds", chunks: [][]byte{archive}},
+		{name: "extraction fails", chunks: [][]byte{[]byte("not a tar archive")}, endErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var size int64
+			for _, chunk := range tc.chunks {
+				size += int64(len(chunk))
+			}
+			fake := &scriptedDownloadSession{probe: fmt.Sprintf("dir %d", size), chunks: tc.chunks, endSize: size}
+			client := newScriptedDownloadClient(t, fake)
+
+			var applying, pathAtApply, removalsAtApply int
+			result, err := client.Download(t.Context(), DownloadParams{
+				OrganizationID: "org", DevSessionID: "session", GuestPath: "source",
+				LocalPath: filepath.Join(t.TempDir(), "result"),
+				Progress: func(p TransferProgress) {
+					if p.Phase != TransferApplying {
+						return
+					}
+					applying++
+					fake.mu.Lock()
+					defer fake.mu.Unlock()
+					removalsAtApply = fake.removals
+					if fake.path != "" {
+						pathAtApply = 1
+					}
+				},
+			})
+			if tc.endErr {
+				if err == nil || result != nil {
+					t.Fatalf("download = %+v, %v, want an extraction error", result, err)
+				}
+			} else if err != nil || result == nil || !result.Directory {
+				t.Fatalf("download = %+v, %v", result, err)
+			}
+			if applying != 1 || pathAtApply != 0 || removalsAtApply != 1 {
+				t.Errorf("at the local apply phase: reports = %d, guest archive remains = %d, removals = %d; want 1, 0, 1",
+					applying, pathAtApply, removalsAtApply)
+			}
+			fake.mu.Lock()
+			defer fake.mu.Unlock()
+			if fake.removals != 1 || fake.path != "" {
+				t.Errorf("after the download: removals = %d, guest archive = %q; want 1, none", fake.removals, fake.path)
+			}
+		})
+	}
 }
