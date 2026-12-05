@@ -2754,6 +2754,61 @@ describe("chat view", () => {
     await longEntry.scrollIntoView();
     await app.screenshot("chat-plan-320px");
   });
+
+  test("wraps a long word in an expanded thought at 320 px", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const longWord = "W".repeat(256);
+    await browser.emulateMedia({ reducedMotion: "reduce" });
+    await browser.setViewport({ width: 320, height: 960 });
+    await signInAndOpen(
+      { app, screen },
+      `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`,
+    );
+
+    const thought = screen.getByRole("button", "Thought");
+    await expect(thought).toHaveAttribute("aria-expanded", "false");
+    await thought.tap();
+    await expect(thought).toHaveAttribute("aria-expanded", "true");
+    await expect(screen.getByText(longWord, { exact: true })).toBeVisible();
+
+    const layout = await browser.evaluate((word) => {
+      const root = document.querySelector(".chat-thought")!;
+      const panel = root.querySelector(".disclosure-panel")!;
+      const paragraph = Array.from(panel.querySelectorAll("p")).find((p) =>
+        p.textContent?.includes(word),
+      )!;
+      const range = document.createRange();
+      range.selectNodeContents(paragraph);
+      const lines = Array.from(range.getClientRects());
+      const bounds = root.getBoundingClientRect();
+      return {
+        documentWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+        panelOverflow: panel.scrollWidth - panel.clientWidth,
+        rootOverflow: root.scrollWidth - root.clientWidth,
+        lineCount: new Set(lines.map((line) => line.top)).size,
+        textFits: lines.every(
+          (line) => line.left >= bounds.left && line.right <= bounds.right,
+        ),
+        right: bounds.right,
+      };
+    }, longWord);
+
+    expect(layout.lineCount).toBeGreaterThan(1);
+    expect(layout.textFits).toBe(true);
+    expect(layout.panelOverflow).toBeLessThanOrEqual(0);
+    expect(layout.rootOverflow).toBeLessThanOrEqual(0);
+    expect(layout.right).toBeLessThanOrEqual(layout.innerWidth);
+    expect(layout.documentWidth).toBe(layout.innerWidth);
+
+    await thought.scrollIntoView();
+    await app.screenshot("chat-thought-320px");
+    await thought.tap();
+    await expect(thought).toHaveAttribute("aria-expanded", "false");
+  });
 });
 
 describe("settings", () => {
