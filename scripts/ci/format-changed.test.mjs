@@ -1965,8 +1965,13 @@ test("Rstack owns exclusions and retains Markdown prose and embedded code", asyn
         "deliberately invalid {{{\n",
     ),
   );
-  const md =
-    "# Guide\n\nA long prose line that stays on this line without being wrapped by formatting.\n\n```js\nconst x={a:1}\n```\n";
+  // The prose line must be longer than the formatter print width (80 columns)
+  // so that proseWrap "always" would rewrap it. A shorter line fits on one line
+  // under either setting and could not tell "preserve" from "always".
+  const prose =
+    "A long prose line that stays on this single line without being wrapped by formatting, even though it is much longer than the formatter print width of eighty columns.";
+  assert.ok(prose.length > 100, `prose line is ${prose.length} characters`);
+  const md = `# Guide\n\n${prose}\n\n\`\`\`js\nconst x={a:1}\n\`\`\`\n`;
   f.write("guide.md", md);
   assert.equal(await runFormatter(f.cwd, ["guide.md"]), 0);
   assert.equal(readFileSync(join(f.cwd, "guide.md"), "utf8"), md);
