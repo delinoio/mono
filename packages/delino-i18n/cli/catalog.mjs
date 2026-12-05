@@ -706,18 +706,54 @@ function maskCode(text, replace) {
   });
 }
 
+const SOURCE_ONLY_SECTION =
+  /^<!-- i18n:source-only ([a-z][a-z0-9-]*) -->\r?\n([\s\S]*?)^<!-- i18n:end -->(?:\r?\n|$)(?:\r?\n)?/gmu;
+
+// Removes the source-only sections from a masked document. Each section is
+// a block boundary in the source: its marker comments end any paragraph
+// around them. When both neighbours of a removed section are non-blank lines,
+// plain removal would join them into one paragraph or turn a paragraph plus
+// `---` into a setext heading. In that case one blank line replaces the
+// section, so the shared blocks keep their roles. A section at the start or
+// end of the document, or next to a blank line, is removed as before, so the
+// projection (and its fingerprint) stays unchanged there.
+function removeSourceOnlySections(masked, onSection) {
+  let projected = "";
+  let from = 0;
+  // True while the last kept line is non-blank and a section was removed
+  // directly after it, so the next kept line needs a boundary.
+  let boundaryPending = false;
+  const keep = (chunk) => {
+    if (!chunk) return;
+    if (boundaryPending && !/^[ \t]*(?:\r?\n|$)/u.test(chunk)) {
+      projected += chunk.includes("\r\n") ? "\r\n" : "\n";
+    }
+    boundaryPending = false;
+    projected += chunk;
+  };
+  for (const match of masked.matchAll(SOURCE_ONLY_SECTION)) {
+    keep(masked.slice(from, match.index));
+    from = match.index + match[0].length;
+    onSection(match[1], match[2]);
+    const lastLine = projected
+      .replace(/\r?\n$/u, "")
+      .split("\n")
+      .pop();
+    if (projected && !boundaryPending && /\S/u.test(lastLine))
+      boundaryPending = true;
+  }
+  keep(masked.slice(from));
+  return projected;
+}
+
 function translationSource(text, sections, path) {
   const found = [];
   const projected = maskCode(text, (masked) => {
-    const result = masked.replace(
-      /^<!-- i18n:source-only ([a-z][a-z0-9-]*) -->\r?\n([\s\S]*?)^<!-- i18n:end -->(?:\r?\n|$)(?:\r?\n)?/gmu,
-      (_block, id, body) => {
-        if (!body.trim() || body.includes("<!-- i18n:"))
-          throw new Error(`Invalid source-only section: ${path}`);
-        found.push(id);
-        return "";
-      },
-    );
+    const result = removeSourceOnlySections(masked, (id, body) => {
+      if (!body.trim() || body.includes("<!-- i18n:"))
+        throw new Error(`Invalid source-only section: ${path}`);
+      found.push(id);
+    });
     if (result.includes("<!-- i18n:") || !result.trim())
       throw new Error(`Invalid source-only sections: ${path}`);
     return result;
