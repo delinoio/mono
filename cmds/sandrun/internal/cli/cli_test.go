@@ -859,6 +859,8 @@ func TestUsageErrorColor(t *testing.T) {
 		rootError   = "sandrun: flag provided but not defined: -unknown"
 		subError    = "org list: flag provided but not defined: -unknown"
 		formatError = `unknown output format "yaml" (want text or json)`
+		rootBool    = `sandrun: invalid boolean value "invalid" for -no-color: parse error`
+		subBool     = `org list: invalid boolean value "invalid" for -no-color: parse error`
 		usageHint   = "\nRun 'sandrun help' for usage.\n"
 	)
 	for _, tc := range []struct {
@@ -879,6 +881,12 @@ func TestUsageErrorColor(t *testing.T) {
 		{name: "NO_COLOR with false flag", args: []string{"org", "list", "--no-color=false", "--unknown"}, noColor: new(""), message: subError},
 		{name: "flag after first error", args: []string{"org", "list", "--unknown", "--no-color"}, red: true, message: subError},
 		{name: "flag after terminator", args: []string{"org", "list", "--", "--no-color"}, red: true, message: "usage: sandrun org list [flags]"},
+		{name: "root invalid boolean keeps opt-out", args: []string{"--no-color", "--no-color=invalid"}, message: rootBool},
+		{name: "subcommand invalid boolean keeps opt-out", args: []string{"--no-color", "org", "list", "--no-color=invalid"}, message: subBool},
+		{name: "invalid boolean keeps NO_COLOR", args: []string{"org", "list", "--no-color=invalid"}, noColor: new("1"), message: subBool},
+		{name: "invalid boolean keeps explicit false", args: []string{"org", "list", "--no-color=false", "--no-color=invalid"}, red: true, message: subBool},
+		{name: "invalid boolean without a prior value", args: []string{"org", "list", "--no-color=invalid"}, red: true, message: subBool},
+		{name: "explicit false keeps color", args: []string{"org", "list", "--no-color=false", "--unknown"}, red: true, message: subError},
 		{name: "subcommand reverses root opt-out", args: []string{"--no-color", "org", "list", "--no-color=false", "--unknown"}, red: true, message: subError},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
