@@ -5453,12 +5453,131 @@ func TestPlanSyncBoundaryOfSkippedDirectory(t *testing.T) {
 		t.Fatalf("kept = %v", plan.kept)
 	}
 	// The candidate manifest carries the entries and counts them in the size check.
-	next, body, err := candidateManifest(&localList{skipped: []string{"sub"}}, plan.kept, 1<<20)
+	next, body, err := candidateManifest(&localList{skipped: []string{"sub"}}, plan.kept, plan.keptAmbiguous, 1<<20)
 	if err != nil || len(next.Files) != 2 {
 		t.Fatalf("candidate = %v, %v", next.Files, err)
 	}
-	if _, _, err := candidateManifest(&localList{}, plan.kept, int64(len(body))-1); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+	if _, _, err := candidateManifest(&localList{}, plan.kept, plan.keptAmbiguous, int64(len(body))-1); connect.CodeOf(err) != connect.CodeFailedPrecondition {
 		t.Fatalf("size check: %v", err)
+	}
+}
+
+// TestPlanSyncKeepsAmbiguityOfSkippedLegacyEntries checks that the candidate
+// manifest only carries the validation marker when no carried entry is
+// ambiguous under the previous manifest.
+func TestPlanSyncKeepsAmbiguityOfSkippedLegacyEntries(t *testing.T) {
+	t.Parallel()
+	entry := manifestEntry{Mode: modeFile, Size: 1}
+	for _, tc := range []struct {
+		name          string
+		validated     bool
+		skipped       []string
+		local         []string
+		wantAmbiguous bool
+	}{
+		{name: "legacy entry below skipped directory", skipped: []string{"sub"}, wantAmbiguous: true},
+		{name: "legacy entry that is the skipped path", skipped: []string{"sub/bad-\ufffd.txt"}, wantAmbiguous: true},
+		{name: "validated manifest carries the entry", validated: true, skipped: []string{"sub"}},
+		{name: "legacy entry outside the skipped directory", skipped: []string{"other"}},
+		{name: "legacy entry that the local tree selects", skipped: []string{"other"}, local: []string{"sub/bad-\ufffd.txt"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			old := manifest{PathsValidated: tc.validated, Files: map[string]manifestEntry{
+				"sub/bad-\ufffd.txt": entry,
+				"sub/ok.txt":         entry,
+			}}
+			local := &localList{skipped: tc.skipped}
+			for _, rel := range tc.local {
+				local.files = append(local.files, localFile{rel: rel, entry: entry})
+			}
+			plan, err := planSync(local, old, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if plan.keptAmbiguous != tc.wantAmbiguous {
+				t.Fatalf("keptAmbiguous = %v, want %v", plan.keptAmbiguous, tc.wantAmbiguous)
+			}
+			next, _, err := candidateManifest(local, plan.kept, plan.keptAmbiguous, 1<<20)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if next.PathsValidated == tc.wantAmbiguous {
+				t.Fatalf("PathsValidated = %v with keptAmbiguous = %v", next.PathsValidated, tc.wantAmbiguous)
+			}
+		})
+	}
+}
+
+// TestSyncLegacyAmbiguousEntryStaysAmbiguousBelowSkippedDirectory checks
+// that publishing a manifest while a directory is skipped does not validate a
+// legacy path that contains U+FFFD, so the path is not planned for deletion
+// when its directory returns to the local file list.
+func TestSyncLegacyAmbiguousEntryStaysAmbiguousBelowSkippedDirectory(t *testing.T) {
+	needPOSIX(t)
+	c, srv, org := newTestClient(t, "")
+	ctx := context.Background()
+	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	ws := ds.GetWorkspacePath()
+	const replacement = "sub/entry-\ufffd.txt"
+	dir := newRepo(t, map[string]string{"ok.txt": "ok", "sub/a.txt": "a"}, nil, "")
+	if err := os.MkdirAll(filepath.Join(ws, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	entries := map[string]manifestEntry{}
+	for name, contents := range map[string]string{"ok.txt": "ok", "sub/a.txt": "a", replacement: "guest created"} {
+		if err := os.WriteFile(filepath.Join(ws, name), []byte(contents), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256([]byte(contents))
+		entries[name] = manifestEntry{Size: int64(len(contents)), SHA256: hex.EncodeToString(sum[:]), Mode: modeFile}
+	}
+	// A manifest from an older client has no validation marker.
+	body, err := json.Marshal(manifest{Version: manifestVersion, Files: entries})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ws+manifestSuffix, body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	params := SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: dir}
+
+	// Skip sub and force a publication with an unrelated change.
+	git(t, dir, "rm", "-r", "-q", "--cached", "sub")
+	git(t, dir, "init", "-q", "--template=", "--object-format=sha1", filepath.Join(dir, "sub"))
+	if err := os.WriteFile(filepath.Join(dir, "ok.txt"), []byte("changed"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := c.Sync(ctx, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Uploaded != 1 || res.Deleted != 0 || len(res.Warnings) != 0 {
+		t.Fatalf("sync while sub is skipped = %+v", res)
+	}
+	m := guestManifest(t, ds)
+	if m.PathsValidated || m.Files[replacement].Mode != modeFile || m.Files["sub/a.txt"].Mode != modeFile {
+		t.Fatalf("the published manifest must stay unvalidated and carry the entries: %+v", m)
+	}
+
+	// Select sub again without the ambiguous path.
+	if err := os.RemoveAll(filepath.Join(dir, "sub", ".git")); err != nil {
+		t.Fatal(err)
+	}
+	git(t, dir, "add", "sub")
+	res, err = c.Sync(ctx, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Deleted != 0 || len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], strconv.Quote(replacement)) {
+		t.Fatalf("the returning ambiguous path must warn and not count as deleted: %+v", res)
+	}
+	if got := readGuest(t, ds, replacement); got != "guest created" {
+		t.Fatalf("guest file = %q", got)
+	}
+	m = guestManifest(t, ds)
+	if _, ok := m.Files[replacement]; ok || !m.PathsValidated {
+		t.Fatalf("the warning must drop the entry and validate the manifest: %+v", m)
 	}
 }
 
