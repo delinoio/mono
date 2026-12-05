@@ -394,8 +394,8 @@ export async function relayCallWithDeadline<T>(
     .sleep(deadlineMs, stopTimer.signal)
     .then(() => controller.abort(deadlineError))
     .catch(() => {});
+  let response: T;
   try {
-    let response: T;
     try {
       response = await call({
         signal: controller.signal,
@@ -419,10 +419,14 @@ export async function relayCallWithDeadline<T>(
       controller.abort(deadlineError);
       throw deadlineError;
     }
-    return response;
   } finally {
     stopTimer.abort();
     await timer;
     unlink();
   }
+  // Waiting for the timer to stop yields to other tasks, so the caller can
+  // cancel after the check above. A response consumed after that cancellation
+  // would let the operation succeed although the caller gave up.
+  callerSignal?.throwIfAborted();
+  return response;
 }

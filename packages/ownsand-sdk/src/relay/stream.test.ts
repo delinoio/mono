@@ -98,6 +98,37 @@ describe("relayCallWithDeadline caller signal listeners", () => {
     },
   );
 
+  test("rejects with the caller reason when the caller aborts as the attempt timer stops", async () => {
+    const { clock, ctx: baseContext } = setup();
+    const caller = new AbortController();
+    const reason = new Error("caller stop");
+    // The caller cancels at the moment the attempt timer is stopped, which is
+    // after the response arrived and before the call returns it.
+    const ctx: OperationContext = {
+      ...baseContext,
+      clock: {
+        now: () => clock.now(),
+        wallNow: () => clock.wallNow(),
+        sleep(ms, signal) {
+          signal?.addEventListener("abort", () => caller.abort(reason), {
+            once: true,
+          });
+          return clock.sleep(ms, signal);
+        },
+      },
+    };
+    await expect(
+      relayCallWithDeadline(
+        ctx,
+        "g",
+        caller.signal,
+        Timing.writeAttemptDeadlineMs,
+        async () => "acknowledged",
+      ),
+    ).rejects.toBe(reason);
+    expect(count(caller.signal)).toBe(0);
+  });
+
   test("leaves no listener after 12 sequential calls", async () => {
     const { ctx } = setup();
     const caller = new AbortController();

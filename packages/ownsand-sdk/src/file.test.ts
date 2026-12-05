@@ -883,6 +883,37 @@ describe("file write", () => {
     expect(h.api.callsOf("WriteFile")).toHaveLength(1);
   });
 
+  test("rejects with the caller reason when the caller aborts as the attempt timer stops", async () => {
+    const reason = new Error("caller stop");
+    const caller = new AbortController();
+    const h = setup((clock) => ({
+      clock: {
+        now: () => clock.now(),
+        wallNow: () => clock.wallNow(),
+        sleep(ms, signal) {
+          // Only the attempt timer has this duration. Cancel when it stops.
+          if (ms === Timing.writeAttemptDeadlineMs) {
+            signal?.addEventListener("abort", () => caller.abort(reason), {
+              once: true,
+            });
+          }
+          return clock.sleep(ms, signal);
+        },
+      },
+    }));
+    h.api.unary(RelayService, "WriteFile", acknowledge);
+    const failure = await h.clock
+      .run(
+        h.client
+          .sandbox(SANDBOX)
+          .writeFile("/f", "x", { signal: caller.signal }),
+      )
+      .catch((error: unknown) => error);
+    expect(failure).toBe(reason);
+    // The valid acknowledgement is discarded and no retry starts.
+    expect(h.api.callsOf("WriteFile")).toHaveLength(1);
+  });
+
   test("resends the exact unacknowledged chunk after deadline_exceeded", async () => {
     const h = setup();
     h.api.unary(RelayService, "WriteFile", (req, call) => {
