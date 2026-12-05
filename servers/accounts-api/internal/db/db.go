@@ -53,8 +53,8 @@ type DB struct {
 	// direct is the connection configuration of a separate session-preserving
 	// endpoint for migrations. When it is nil, migrations use Pool.
 	direct *pgx.ConnConfig
-	// dialer tracks every connection that the pool dials, so Close can cut
-	// handshakes that wait for a stalled server.
+	// dialer tracks every dial and connection of the pool, so Close can cut
+	// dials and handshakes that wait for a stalled server.
 	dialer *trackingDialer
 }
 
@@ -83,6 +83,13 @@ func Open(ctx context.Context, url string) (*DB, error) {
 //
 // The errors never contain a URL, which can hold a password.
 func OpenWithDirect(ctx context.Context, url, directURL string) (*DB, error) {
+	return openWithDial(ctx, url, directURL, nil)
+}
+
+// openWithDial is OpenWithDirect with an optional replacement for the dial
+// function of the pool. A nil dial keeps the one that the URL configures, or
+// the default net.Dialer. Tests use it to stall a dial without a socket.
+func openWithDial(ctx context.Context, url, directURL string, dial func(ctx context.Context, network, addr string) (net.Conn, error)) (*DB, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, errors.New("parse database url: invalid connection string")
@@ -100,6 +107,9 @@ func OpenWithDirect(ctx context.Context, url, directURL string) (*DB, error) {
 		}
 		direct = directCfg.ConnConfig
 	}
+	if dial != nil {
+		cfg.ConnConfig.DialFunc = dial
+	}
 	dialer := newTrackingDialer(cfg.ConnConfig.DialFunc)
 	cfg.ConnConfig.DialFunc = dialer.dial
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
@@ -110,8 +120,8 @@ func OpenWithDirect(ctx context.Context, url, directURL string) (*DB, error) {
 	return &DB{Pool: pool, direct: direct, dialer: dialer}, nil
 }
 
-// Close closes the pool. It first cuts every connection that is still
-// dialing or in its startup handshake, because Pool.Close waits for the
+// Close closes the pool. It first cancels every dial that is in flight and
+// closes every connection that is in its startup handshake, because Pool.Close waits for the
 // background connection attempts that a positive pool_min_conns starts, and a
 // server that accepts a connection and never replies would otherwise hold the
 // shutdown until connect_timeout.
@@ -123,8 +133,9 @@ func (d *DB) Close() {
 }
 
 // trackingDialer wraps the pgx dial function. After closeAll, it refuses new
-// dials and closes the connections it already returned, which unblocks any
-// handshake read or write on them.
+// dials, cancels the dials that are still in flight and closes the
+// connections it already returned, which unblocks any dial, handshake read or
+// handshake write that waits for a stalled server.
 //
 // This is a workaround: pgxpool.Pool has no way to cancel the background
 // connection attempts that it starts at creation, and its Close blocks until
@@ -135,6 +146,14 @@ type trackingDialer struct {
 	mu     sync.Mutex
 	closed bool
 	conns  map[*trackedConn]struct{}
+	// dials holds every dial that has not returned yet. A key is unique to
+	// one dial call.
+	dials map[*pendingDial]struct{}
+}
+
+// pendingDial is the registration of one in-flight dial.
+type pendingDial struct {
+	cancel context.CancelFunc
 }
 
 func newTrackingDialer(inner func(ctx context.Context, network, addr string) (net.Conn, error)) *trackingDialer {
@@ -142,27 +161,45 @@ func newTrackingDialer(inner func(ctx context.Context, network, addr string) (ne
 		dialer := &net.Dialer{KeepAlive: 5 * time.Minute}
 		inner = dialer.DialContext
 	}
-	return &trackingDialer{inner: inner, conns: make(map[*trackedConn]struct{})}
+	return &trackingDialer{
+		inner: inner,
+		conns: make(map[*trackedConn]struct{}),
+		dials: make(map[*pendingDial]struct{}),
+	}
 }
 
 func (t *trackingDialer) dial(ctx context.Context, network, addr string) (net.Conn, error) {
-	t.mu.Lock()
-	closed := t.closed
-	t.mu.Unlock()
-	if closed {
-		return nil, net.ErrClosed
-	}
-	conn, err := t.inner(ctx, network, addr)
-	if err != nil {
-		return nil, err
-	}
-	tc := &trackedConn{Conn: conn, owner: t}
+	// The derived context keeps the deadline and cancellation of the caller
+	// and adds the cancellation of closeAll.
+	dialCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	pending := &pendingDial{cancel: cancel}
+	// Check closed and register the dial under one lock. Otherwise closeAll
+	// could run between the check and the registration and miss this dial.
 	t.mu.Lock()
 	if t.closed {
+		t.mu.Unlock()
+		return nil, net.ErrClosed
+	}
+	t.dials[pending] = struct{}{}
+	t.mu.Unlock()
+
+	conn, err := t.inner(dialCtx, network, addr)
+
+	t.mu.Lock()
+	delete(t.dials, pending)
+	if err != nil {
+		t.mu.Unlock()
+		return nil, err
+	}
+	if t.closed {
+		// closeAll ran while the dial was in flight, and the dial returned a
+		// socket anyway (it may ignore the context). Do not hand it out.
 		t.mu.Unlock()
 		_ = conn.Close()
 		return nil, net.ErrClosed
 	}
+	tc := &trackedConn{Conn: conn, owner: t}
 	t.conns[tc] = struct{}{}
 	t.mu.Unlock()
 	return tc, nil
@@ -171,8 +208,12 @@ func (t *trackingDialer) dial(ctx context.Context, network, addr string) (net.Co
 func (t *trackingDialer) closeAll() {
 	t.mu.Lock()
 	t.closed = true
+	dials := slices.Collect(maps.Keys(t.dials))
 	conns := slices.Collect(maps.Keys(t.conns))
 	t.mu.Unlock()
+	for _, d := range dials {
+		d.cancel()
+	}
 	for _, c := range conns {
 		_ = c.Conn.Close()
 	}
