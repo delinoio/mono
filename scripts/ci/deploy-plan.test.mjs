@@ -1299,16 +1299,42 @@ test("a static site output must be a directory inside the package", () => {
       deploy: { target: DeployTarget.CloudflarePages, project: "web", output },
     }),
   ];
-  for (const output of ["", ".", "./", "/abs", "..", "../x", "dist/../.."]) {
+  for (const output of [
+    "",
+    ".",
+    "./",
+    "/abs",
+    "..",
+    "../x",
+    "dist/../..",
+    null,
+    {},
+    5,
+    false,
+  ]) {
     assert.throws(
       () => plan(status(["web", "1.0.0"]), site(output)),
-      /deploy.output/,
+      /web: deploy\.output must be a directory inside the package/,
       JSON.stringify(output),
     );
   }
   assert.equal(
     plan(status(["web", "1.0.0"]), site("./build/")).staticSites[0].output,
     "apps/web/build",
+  );
+  // An omitted output still selects `dist`, with and without the key.
+  assert.equal(
+    plan(status(["web", "1.0.0"]), site(undefined)).staticSites[0].output,
+    "apps/web/dist",
+  );
+  assert.equal(
+    plan(status(["web", "1.0.0"]), [
+      pkg("apps/web", {
+        name: "web",
+        deploy: { target: DeployTarget.CloudflarePages, project: "web" },
+      }),
+    ]).staticSites[0].output,
+    "apps/web/dist",
   );
 });
 

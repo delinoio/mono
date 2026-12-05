@@ -523,7 +523,9 @@ function deployable(pkg) {
       `${name}: deploy.project must be at most ${pagesProjectNameMaxLength} characters long`,
     );
   }
-  const raw = deploy.output ?? "dist";
+  // Only an omitted field selects the default. An explicit `null` (or any
+  // other non-string value) is invalid and must not fall back to `dist`.
+  const raw = deploy.output === undefined ? "dist" : deploy.output;
   // The output must be a directory inside the package, never the package
   // root itself (`""` or `"."`) or a path outside it.
   const output =
