@@ -6,6 +6,7 @@ import {
   existsSync,
   mkdtempSync,
   mkdirSync,
+  openSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -16,6 +17,12 @@ import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
+import {
+  ASCII_CONTROL_NAME,
+  entryPath,
+  tryNamedEntry,
+  writeNamedEntry,
+} from "./fixture-named-entry.mjs";
 import { isolateGitEnvironment } from "./git-fixture-env.mjs";
 import {
   declaredReleaseInputs,
@@ -2753,12 +2760,8 @@ test("planner skips a non-UTF-8 gitlink instead of failing", (t) => {
     Buffer.from(".md"),
   ]);
   const f = fixture(t);
-  try {
-    // A gitlink is a directory in the worktree and has no blob to format.
-    mkdirSync(Buffer.concat([Buffer.from(`${f.cwd}/`), raw]));
-  } catch {
-    return t.skip("file system cannot hold a non-UTF-8 name");
-  }
+  // A gitlink is a directory in the worktree and has no blob to format.
+  if (!makeRawDirectory(f.cwd, raw)) return t.skip(unsupportedFileSystem);
   execFileSync("git", ["update-index", "-z", "--add", "--index-info"], {
     cwd: f.cwd,
     env: isolateGitEnvironment({ ...process.env }),
@@ -2772,8 +2775,7 @@ test("planner skips a non-UTF-8 gitlink instead of failing", (t) => {
     cwd: f.cwd,
     encoding: "buffer",
   });
-  if (!listing.includes(raw))
-    return t.skip("file system cannot hold a non-UTF-8 name");
+  if (!listing.includes(raw)) return t.skip(unsupportedFileSystem);
   f.git("commit", "--quiet", "-m", "add a non-UTF-8 gitlink");
   const head = f.git("rev-parse", "HEAD");
   assert.equal(plan(f.cwd, f.base, head).format, false);
@@ -2808,28 +2810,172 @@ const latin1Name = (suffix, prefix = "") =>
   ]);
 const unsupportedFileSystem = "file system cannot hold a non-UTF-8 name";
 
+// A raw-name fixture skips only when the file system rejects the name
+// (`tryNamedEntry` returns null for EILSEQ, or for EINVAL that an ASCII control
+// entry does not share). Every other error, such as ENOSPC or EXDEV, is a real
+// fault and propagates with its original diagnostic.
+
+// Creates the directory `raw` (a Buffer) inside `directory`. Returns false
+// when the file system cannot hold the name.
+function makeRawDirectory(directory, raw, mkdir = mkdirSync) {
+  return tryNamedEntry(directory, raw, (path) => mkdir(path)) !== null;
+}
+
+// Moves `from` to the entry `raw` (a Buffer) inside `parent`. Returns false
+// when the file system cannot hold the name.
+function moveToRawName(from, parent, raw, rename = renameSync) {
+  return tryNamedEntry(parent, raw, (path) => rename(from, path)) !== null;
+}
+
 // Writes each raw name (a Buffer, possibly under a valid directory prefix) in
 // the fixture. Returns false when the file system cannot hold them.
-function writeRawNames(f, ...names) {
-  try {
-    for (const raw of names) {
-      const slash = raw.lastIndexOf(0x2f);
-      if (slash !== -1) {
-        mkdirSync(join(f.cwd, raw.subarray(0, slash).toString()), {
-          recursive: true,
-        });
-      }
-      writeFileSync(Buffer.concat([Buffer.from(`${f.cwd}/`), raw]), "x\n");
-    }
-  } catch {
-    return false;
+function writeRawNamesWith(f, operations, ...names) {
+  const { mkdir = mkdirSync, exec = execFileSync } = operations;
+  for (const raw of names) {
+    const slash = raw.lastIndexOf(0x2f);
+    const directory =
+      slash === -1 ? f.cwd : join(f.cwd, raw.subarray(0, slash).toString());
+    if (slash !== -1) mkdir(directory, { recursive: true });
+    if (!writeNamedEntry(directory, raw.subarray(slash + 1), "x\n", operations))
+      return false;
   }
-  const listing = execFileSync("git", ["ls-files", "--others", "-z"], {
+  const listing = exec("git", ["ls-files", "--others", "-z"], {
     cwd: f.cwd,
     encoding: "buffer",
   });
   return names.every((raw) => listing.includes(raw));
 }
+
+const writeRawNames = (f, ...names) => writeRawNamesWith(f, {}, ...names);
+
+function failWith(code) {
+  const error = Object.assign(new Error(`fixture failure: ${code}`), { code });
+  const fail = () => {
+    throw error;
+  };
+  return { error, fail };
+}
+
+// Opens an ASCII stand-in, so a later fault injection also runs on file
+// systems that reject the raw name before the operation under test.
+function openAsciiStandIn(path, flags) {
+  return openSync(join(dirname(path.toString()), "opened.txt"), flags);
+}
+
+// Fails an operation with `code` for the raw name only. The ASCII control that
+// `tryNamedEntry` creates to classify EINVAL goes to the real operation.
+function rejectRawName(code, real) {
+  const { fail } = failWith(code);
+  return (...args) => {
+    if (args.some((arg) => String(arg).endsWith(ASCII_CONTROL_NAME)))
+      return real(...args);
+    return fail();
+  };
+}
+
+// Runs every raw-name setup with an injected operation. `asRename` and
+// `asMkdir` adapt the failing operation to each setup's signature.
+const rawNameSetups = [
+  [
+    "raw names",
+    (f, inject) =>
+      writeRawNamesWith(f, { open: inject.open }, latin1Name(".ts")),
+  ],
+  [
+    "gitlink directory",
+    (f, inject) => makeRawDirectory(f.cwd, latin1Name(".md"), inject.mkdir),
+  ],
+  [
+    "checkout rename",
+    (f, inject) => {
+      const parent = mkdtempSync(join(tmpdir(), "ci-plan-root-"));
+      try {
+        return moveToRawName(f.cwd, parent, latin1Name(""), inject.rename);
+      } finally {
+        rmSync(parent, { recursive: true, force: true });
+      }
+    },
+  ],
+];
+
+test("raw-name fixtures skip only when the file system rejects the name", (t) => {
+  const real = {
+    open: openSync,
+    mkdir: mkdirSync,
+    rename: renameSync,
+  };
+  for (const [label, setup] of rawNameSetups) {
+    for (const code of ["EILSEQ", "EINVAL"]) {
+      const f = fixture(t);
+      const inject = {
+        open: rejectRawName(code, real.open),
+        mkdir: rejectRawName(code, real.mkdir),
+        rename: rejectRawName(code, real.rename),
+      };
+      assert.equal(setup(f, inject), false, `${label}: ${code}`);
+    }
+  }
+});
+
+test("raw-name fixtures rethrow an EINVAL that the ASCII control shares", (t) => {
+  for (const [label, setup] of rawNameSetups) {
+    const f = fixture(t);
+    const invalid = failWith("EINVAL");
+    const inject = {
+      open: invalid.fail,
+      mkdir: invalid.fail,
+      rename: invalid.fail,
+    };
+    assert.throws(
+      () => setup(f, inject),
+      (error) => error === invalid.error,
+      label,
+    );
+  }
+});
+
+test("raw-name fixtures rethrow ENOSPC and EXDEV with the original diagnostic", (t) => {
+  const f = fixture(t);
+  const full = failWith("ENOSPC");
+  const nested = Buffer.concat([Buffer.from("nested/"), latin1Name(".ts")]);
+  for (const operation of ["mkdir", "open", "write"]) {
+    assert.throws(
+      () =>
+        writeRawNamesWith(
+          fixture(t),
+          { open: openAsciiStandIn, [operation]: full.fail },
+          nested,
+        ),
+      (error) => error === full.error,
+      `ENOSPC ${operation}`,
+    );
+  }
+  assert.throws(
+    () => makeRawDirectory(f.cwd, latin1Name(".md"), full.fail),
+    (error) => error === full.error,
+    "ENOSPC mkdir of a gitlink directory",
+  );
+  const crossDevice = failWith("EXDEV");
+  assert.throws(
+    () => moveToRawName(f.cwd, tmpdir(), latin1Name(""), crossDevice.fail),
+    (error) => error === crossDevice.error,
+    "EXDEV rename",
+  );
+});
+
+test("raw-name fixtures without a fault hold the name or skip", (t) => {
+  // Linux holds any byte. APFS and Windows may reject the name, and a
+  // fixture then reports that instead of failing.
+  const f = fixture(t);
+  const written = writeRawNames(f, latin1Name(".ts"));
+  const parent = mkdtempSync(join(tmpdir(), "ci-plan-root-"));
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  const directory = makeRawDirectory(parent, latin1Name(".md"));
+  const moved = moveToRawName(f.cwd, parent, latin1Name("-moved"));
+  if (process.platform === "linux") {
+    assert.deepEqual([written, directory, moved], [true, true, true]);
+  }
+});
 
 test("planner defers the verdict for a non-UTF-8 path and skips unsupported ones", (t) => {
   const f = fixture(t);
@@ -3138,14 +3284,8 @@ test("planner CLI reports a non-UTF-8 checkout path accurately", (t) => {
   // it with a string, so the planner is started through `/bin/sh` with a glob.
   const parent = mkdtempSync(join(tmpdir(), "ci-plan-root-"));
   t.after(() => rmSync(parent, { recursive: true, force: true }));
-  try {
-    renameSync(
-      f.cwd,
-      Buffer.concat([Buffer.from(`${parent}/`), latin1Name("")]),
-    );
-  } catch {
+  if (!moveToRawName(f.cwd, parent, latin1Name("")))
     return t.skip(unsupportedFileSystem);
-  }
   const env = plannerEnvironment({
     CI_BASE: f.base,
     CI_HEAD: head,

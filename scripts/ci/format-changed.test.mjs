@@ -37,6 +37,11 @@ import {
   stagedFormatFiles,
   UnavailablePathPolicy,
 } from "./format-changed.mjs";
+import {
+  entryPath,
+  tryNamedEntry,
+  writeNamedEntry,
+} from "./fixture-named-entry.mjs";
 import { isolateGitEnvironment } from "./git-fixture-env.mjs";
 import { startProcessGroup } from "./fixture-process.mjs";
 
@@ -3885,51 +3890,7 @@ test("fixture without a directory name removes its unique directory", (t) => {
 // strings, so the files are written and staged through raw `Buffer` paths.
 const latin1Name = (suffix = ".ts") =>
   Buffer.concat([Buffer.from([0x63, 0x61, 0x66, 0xe9]), Buffer.from(suffix)]);
-const entryPath = (directory, name) =>
-  Buffer.concat([Buffer.from(`${directory}/`), Buffer.from(name)]);
 const rawPath = (f, raw) => entryPath(f.cwd, raw);
-
-// EINVAL can describe the operation itself. Try the same operation with an
-// ASCII name in the same directory before treating it as a name rejection.
-// The fixture's parent cleanup also removes any control entry.
-function tryNamedEntry(directory, name, create, closeControl = () => {}) {
-  const pathFor = typeof name === "string" ? join : entryPath;
-  try {
-    return create(pathFor(directory, name));
-  } catch (error) {
-    if (error.code === "EILSEQ") return null;
-    if (error.code !== "EINVAL") throw error;
-    let control;
-    try {
-      control = create(pathFor(directory, "ascii-name-control"));
-    } catch {
-      throw error;
-    }
-    closeControl(control);
-    return null;
-  }
-}
-
-function writeNamedEntry(
-  directory,
-  name,
-  text,
-  { open = openSync, write = writeFileSync, close = closeSync } = {},
-) {
-  const fd = tryNamedEntry(directory, name, (path) => open(path, "w"), close);
-  if (fd === null) return false;
-  try {
-    write(fd, text);
-  } catch (error) {
-    // Keep the write error if closing the descriptor also fails.
-    try {
-      close(fd);
-    } catch {}
-    throw error;
-  }
-  close(fd);
-  return true;
-}
 
 function writeRaw(f, raw, text = "const   value = 1;\n", operations) {
   const { mkdir = mkdirSync, write = writeFileSync } = operations ?? {};
