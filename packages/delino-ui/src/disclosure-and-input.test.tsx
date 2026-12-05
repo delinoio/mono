@@ -2244,7 +2244,11 @@ describe("NumberInput", () => {
         cancelable: true,
       });
       await act(async () => {
-        input.dispatchEvent(event);
+        // A canceled beforeinput means the browser would not insert the
+        // character, so the fixture must not synthesize the insertion.
+        if (!input.dispatchEvent(event)) {
+          return;
+        }
         const start = input.selectionStart ?? input.value.length;
         const end = input.selectionEnd ?? start;
         const next =
