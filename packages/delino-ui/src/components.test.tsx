@@ -62,7 +62,12 @@ import { Tabs, TabsList, TabsPanel, TabsTab } from "./tabs.tsx";
 import { TextField } from "./text-field.tsx";
 import { Textarea } from "./textarea.tsx";
 import { createToaster, ToastRegion } from "./toast.tsx";
-import { block, css, findRuleBlock } from "./stylesheet-source.ts";
+import {
+  block,
+  css,
+  findAtRuleBlock,
+  findRuleBlock,
+} from "./stylesheet-source.ts";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./tooltip.tsx";
 
 afterEach(() => {
@@ -3596,6 +3601,97 @@ describe("ToastRegion", () => {
       expect(property(darkRule(":root"), "--dui-color-focus-ring")).toBe(
         "#4593fc",
       );
+    });
+  });
+
+  // The open panel clips overflow, so an outward focus outline on a Toggle
+  // that fills the panel is cut off. happy-dom computes no cascade or layout,
+  // so these tests check the stylesheet source.
+  describe("toggle focus inside an open collapsible panel", () => {
+    const forcedColors = findAtRuleBlock(css, "@media (forced-colors: active)");
+    const forcedRule = (selector: string): string => {
+      expect(forcedColors).not.toBeNull();
+      const declarations = findRuleBlock(forcedColors ?? "", selector);
+      expect(declarations, selector).not.toBeNull();
+      return declarations ?? "";
+    };
+
+    test("keeps the panel clipping overflow and its height transition", () => {
+      const panel = block(".dui-collapsible-panel");
+      expect(panel).toContain("overflow: hidden");
+      expect(panel).toContain("transition: height 0.2s");
+      expect(
+        block(
+          ".dui-collapsible-panel:is([data-starting-style], [data-ending-style])",
+        ),
+      ).toContain("height: 0");
+    });
+
+    test("moves the unpressed Toggle outline inside the Toggle", () => {
+      expect(
+        block(".dui-collapsible-panel[data-open] .dui-toggle:focus-visible"),
+      ).toContain("outline-offset: -2px");
+    });
+
+    test("moves the pressed Toggle outline inside its inset stroke", () => {
+      // The pressed Toggle draws a 2px inset stroke. A 4px inset keeps the
+      // ring next to the stroke and not on top of it.
+      expect(block(".dui-toggle[data-pressed]")).toContain(
+        "box-shadow: inset 0 0 0 2px var(--dui-color-accent-graphic)",
+      );
+      expect(
+        block(
+          ".dui-collapsible-panel[data-open] .dui-toggle[data-pressed]:focus-visible",
+        ),
+      ).toContain("outline-offset: -4px");
+    });
+
+    test("keeps the ring at 3:1 on the pressed Toggle fill in both modes", () => {
+      const light = [block(":root")];
+      const dark = darkRule(":root");
+      for (const scheme of [light, dark]) {
+        const fill =
+          property(scheme, "--dui-color-neutral-hover") ??
+          property(light, "--dui-color-neutral-hover");
+        const ring =
+          property(scheme, "--dui-color-focus-ring") ??
+          property(light, "--dui-color-focus-ring");
+        expect(fill).toBeDefined();
+        expect(ring).toBeDefined();
+        expect(contrast(ring!, fill!)).toBeGreaterThanOrEqual(3);
+      }
+    });
+
+    test("keeps the Button inset focus treatment unchanged", () => {
+      expect(
+        block(".dui-collapsible-panel[data-open] .dui-button:focus-visible"),
+      ).toBe("outline-offset: -2px;");
+      expect(
+        block(
+          '.dui-collapsible-panel[data-open] .dui-button:where([data-variant="primary"], [data-variant="danger"]):focus-visible',
+        ),
+      ).toBe("outline-color: var(--dui-color-on-accent);");
+      expect(
+        forcedRule(
+          ".dui-collapsible-panel[data-open] .dui-button:focus-visible",
+        ),
+      ).toBe("outline-color: ButtonText;");
+    });
+
+    test("keeps an inset Toggle outline visible in forced colors", () => {
+      expect(
+        forcedRule(
+          ".dui-collapsible-panel[data-open] .dui-toggle:focus-visible",
+        ),
+      ).toBe("outline-color: ButtonText;");
+      // The pressed fill is Highlight, so the outline uses HighlightText. It
+      // keeps the 4px inset from the normal rule (no offset override here), so
+      // the Highlight fill surrounds it and it does not blend into Canvas.
+      expect(
+        forcedRule(
+          ".dui-collapsible-panel[data-open] .dui-toggle[data-pressed]:focus-visible",
+        ),
+      ).toBe("outline-color: HighlightText;");
     });
   });
 

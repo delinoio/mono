@@ -102,6 +102,7 @@ Each export is a stable interface. Exported enums are the stable identifiers for
   - `createAccordionController` and the `AccordionController` type are re-exported from UI SDK.
 - `delino-ui/collapsible`
   - `Collapsible`, `CollapsibleTrigger` and `CollapsiblePanel`: styled UI SDK collapsible parts with all their props. The trigger is styled like `Button`, with `variant` (default `Secondary`) and `size`. The panel height animates.
+  - An open panel clips overflow, so the keyboard focus outline of a `Button` or `Toggle` inside it is drawn inside the control and stays continuous at the panel edges. A `Button` uses a 2px inset. An unpressed `Toggle` uses a 2px inset. A pressed `Toggle` uses a 4px inset, so the ring sits inside its 2px inset stroke and keeps its 3:1 contrast against the pressed fill. In forced-colors mode, the outline uses `ButtonText` on a `Button` or an unpressed `Toggle`, and `HighlightText` on a pressed `Toggle`, inside its `Highlight` fill and not against `Canvas`.
   - `createCollapsibleController` and the `CollapsibleController` type are re-exported from UI SDK.
 - `delino-ui/popover`
   - `Popover`: the popover root. It accepts the UI SDK `Popover` props except `dismissible`, which is removed because the content has the dialog role and must close with the Escape key.
