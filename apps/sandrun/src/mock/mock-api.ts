@@ -42,10 +42,12 @@ import {
 } from "@delino/sandrun-protos/v1/audit_pb";
 import {
   AgentVendor,
+  AgentVendorSchema,
   ApiKeyState,
   DeviceState,
   GitHubInstallationState,
   GuestOs,
+  GuestOsSchema,
   InvitationState,
   NetworkMode,
   OwnSandLinkState,
@@ -134,6 +136,7 @@ import {
 import { compareQueueOrder, type QueuePosition } from "../queue.ts";
 import { can, Permission } from "../roles.ts";
 import { uuidV7 } from "../uuid.ts";
+import { getVerifiedCodexGuestOses } from "../verified-codex-guest-oses.ts";
 
 /**
  * An in-browser fake of the SandRun control plane for the development server
@@ -1542,7 +1545,7 @@ export function createMockTransport(
         const invitation = Object.assign(
           create(InvitationSchema, {
             invitationId: uuidV7(),
-            organizationId: req.organizationId,
+            organizationId: org.organization.organizationId,
             role: req.role,
             state: InvitationState.PENDING,
             createdByUserId: userId,
@@ -1638,7 +1641,7 @@ export function createMockTransport(
         // A full page can be followed by an empty terminal page.
         const { items, nextPageToken } = membershipPage(org.members, req);
         if (
-          req.organizationId === MOCK_IDS.acme &&
+          org.organization.organizationId === MOCK_IDS.acme &&
           req.pageToken !== "" &&
           failAcmeContinuation
         ) {
@@ -1817,7 +1820,7 @@ export function createMockTransport(
             );
         }
         org.link = create(OwnSandLinkSchema, {
-          organizationId: req.organizationId,
+          organizationId: org.organization.organizationId,
           ownsandOrganizationId,
           state: OwnSandLinkState.ACTIVE,
           credentialSet: true,
@@ -1905,12 +1908,14 @@ export function createMockTransport(
 
     router.service(GitHubService, {
       createGitHubInstallUrl(req) {
-        const { role } = membership(req.organizationId);
+        const { org, role } = membership(req.organizationId);
         requireAdmin(role);
         const state = secret("state");
         const expiresAtMs = now() + 600_000;
+        // Store the canonical ID so either spelling of the organization can
+        // redeem the state.
         issuedStates.set(state, {
-          organizationId: req.organizationId,
+          organizationId: org.organization.organizationId,
           expiresAtMs,
         });
         return {
@@ -1927,15 +1932,18 @@ export function createMockTransport(
             Code.InvalidArgument,
           );
         // The development server and the e2e suite can use the fixed
-        // "mock-state" fixture. Issued states are single-use.
+        // "mock-state" fixture. Issued states are single-use. Like the
+        // control plane, every rejected state fails with invalid_argument and
+        // stays unconsumed; only the issuer who can still manage integrations
+        // receives the typed organization-mismatch detail.
         const issued = issuedStates.get(req.state);
         if (req.state !== "mock-state") {
           const invalidState =
             "the installation state is not valid or has expired";
           if (issued === undefined || now() >= issued.expiresAtMs) {
-            throw new ConnectError(invalidState, Code.FailedPrecondition);
+            throw new ConnectError(invalidState, Code.InvalidArgument);
           }
-          if (issued.organizationId !== req.organizationId) {
+          if (issued.organizationId !== org.organization.organizationId) {
             const issuerRole = orgs
               .get(issued.organizationId)
               ?.members.find((x) => x.member.userId === userId)?.member.role;
@@ -1947,7 +1955,7 @@ export function createMockTransport(
                 [{ desc: GitHubInstallOrganizationMismatchSchema, value: {} }],
               );
             }
-            throw new ConnectError(invalidState, Code.FailedPrecondition);
+            throw new ConnectError(invalidState, Code.InvalidArgument);
           }
         }
         issuedStates.delete(req.state);
@@ -1964,7 +1972,7 @@ export function createMockTransport(
         }
         const installation = create(GitHubInstallationSchema, {
           installationId: uuidV7(),
-          organizationId: req.organizationId,
+          organizationId: org.organization.organizationId,
           githubInstallationId: req.githubInstallationId,
           githubAccountLogin: `github-org-${req.githubInstallationId}`,
           githubAccountId: req.githubInstallationId + 1000n,
@@ -2104,7 +2112,7 @@ export function createMockTransport(
         const id = uuidV7();
         const integration = create(AgentIntegrationSchema, {
           agentIntegrationId: id,
-          organizationId: req.organizationId,
+          organizationId: org.organization.organizationId,
           vendor: req.vendor,
           name,
           settings: req.settings,
@@ -2275,7 +2283,10 @@ export function createMockTransport(
               ? Priority.HIGH
               : Priority.NORMAL
             : input.priority;
-        const source = validateProfile({ ...input, priority });
+        const source = validateProfile(
+          { ...input, priority },
+          (id) => findIntegration(org, id).vendor,
+        );
         if (org.profiles.some((p) => p.name === input.name))
           throw new ConnectError(
             "a runner profile with this name exists",
@@ -2283,7 +2294,7 @@ export function createMockTransport(
           );
         if (input.workloadKind === WorkloadKind.AGENT_SESSION)
           findIntegration(org, input.agentIntegrationId);
-        const p = profile(req.organizationId, {
+        const p = profile(org.organization.organizationId, {
           ...input,
           source,
           runnerProfileId: uuidV7(),
@@ -2416,7 +2427,10 @@ export function createMockTransport(
           );
         if (updateBaseImage || updateTemplate || paths.includes("source"))
           next.source = input.source;
-        next.source = validateProfile(next);
+        next.source = validateProfile(
+          next,
+          (id) => findIntegration(org, id).vendor,
+        );
         if (
           org.profiles.some(
             (other) =>
@@ -2772,7 +2786,7 @@ export function createMockTransport(
         const key = Object.assign(
           create(ApiKeySchema, {
             apiKeyId: uuidV7(),
-            organizationId: req.organizationId,
+            organizationId: org.organization.organizationId,
             name,
             displayPrefix: value.slice(0, 9),
             state: ApiKeyState.ACTIVE,
@@ -3029,8 +3043,34 @@ const VENDOR_CREDENTIAL_CASE: Record<
 export const WINDOWS_PROFILE_MESSAGE =
   "invalid guest_os: WINDOWS runner profiles are not supported yet: OwnSand Windows guests require NONE networking, but SandRun requires OUTBOUND. Select LINUX or MACOS and a matching source.";
 
-/** The runner profile rules of the control plane contract. */
-function validateProfile(p: RunnerProfile): RunnerProfile["source"] {
+/**
+ * The guest OSes that an AGENT_SESSION profile of a vendor may use. It mirrors
+ * Rules.AgentGuestOSes of sandrun-api; the OpenAI Codex list is the verified
+ * list that the forms read too.
+ */
+function agentGuestOses(vendor: AgentVendor): readonly GuestOs[] {
+  switch (vendor) {
+    case AgentVendor.CLAUDE_CODE:
+      return [GuestOs.LINUX, GuestOs.MACOS];
+    case AgentVendor.CURSOR:
+    case AgentVendor.DEVIN:
+      return [GuestOs.LINUX, GuestOs.MACOS, GuestOs.WINDOWS];
+    case AgentVendor.OPENAI_CODEX:
+      return getVerifiedCodexGuestOses();
+    default:
+      return [];
+  }
+}
+
+/**
+ * The runner profile rules of the control plane contract. vendorOf returns
+ * the vendor of the stored integration of an AGENT_SESSION profile; it throws
+ * when the integration does not exist.
+ */
+function validateProfile(
+  p: RunnerProfile,
+  vendorOf: (agentIntegrationId: string) => AgentVendor,
+): RunnerProfile["source"] {
   function fail(message: string): never {
     throw new ConnectError(message, Code.InvalidArgument);
   }
@@ -3058,6 +3098,10 @@ function validateProfile(p: RunnerProfile): RunnerProfile["source"] {
     fail("name must be lowercase kebab-case with 1 to 40 characters");
   if (p.workloadKind === WorkloadKind.UNSPECIFIED)
     fail("workload_kind is required");
+  if (WorkloadKindSchema.value[p.workloadKind] === undefined)
+    fail(
+      "invalid workload_kind: must be GITHUB_JOB, AGENT_SESSION or DEV_SESSION",
+    );
   if (
     p.workloadKind === WorkloadKind.AGENT_SESSION &&
     p.agentIntegrationId === ""
@@ -3068,10 +3112,30 @@ function validateProfile(p: RunnerProfile): RunnerProfile["source"] {
   if (p.workloadKind !== WorkloadKind.DEV_SESSION && p.workspacePath !== "")
     fail("workspace_path is only for DEV_SESSION");
   if (p.guestOs === GuestOs.UNSPECIFIED) fail("guest_os is required");
+  if (GuestOsSchema.value[p.guestOs] === undefined)
+    fail("invalid guest_os: must be LINUX, MACOS or WINDOWS");
   // Mirrors the API: OwnSand Windows guests require NONE networking and
   // SandRun requires OUTBOUND, so a Windows profile can never start. Remove
   // this check when sandrun-api accepts WINDOWS profiles again.
   if (p.guestOs === GuestOs.WINDOWS) fail(WINDOWS_PROFILE_MESSAGE);
+  if (p.workloadKind === WorkloadKind.AGENT_SESSION) {
+    // Mirrors Rules.Validate: an AGENT_SESSION profile may use only a guest OS
+    // of the vendor of its integration.
+    const vendor = vendorOf(p.agentIntegrationId);
+    if (!agentGuestOses(vendor).includes(p.guestOs)) {
+      const guestName = GuestOsSchema.value[p.guestOs]?.name;
+      if (vendor === AgentVendor.OPENAI_CODEX) {
+        fail(
+          getVerifiedCodexGuestOses().length === 0
+            ? "invalid guest_os: no guest OS is verified for OPENAI_CODEX yet"
+            : `invalid guest_os: ${guestName} is not verified for OPENAI_CODEX`,
+        );
+      }
+      fail(
+        `invalid guest_os: ${AgentVendorSchema.value[vendor]?.name} does not support ${guestName}`,
+      );
+    }
+  }
   if (
     p.workloadKind === WorkloadKind.DEV_SESSION &&
     workspacePathIssue(p.guestOs, p.workspacePath) !== undefined

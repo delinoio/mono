@@ -255,7 +255,8 @@ h2 {
   overflow-wrap: anywhere;
 }
 
-.profile-workspace-path {
+.profile-workspace-path,
+.profile-integration {
   overflow-wrap: anywhere;
 }
 
@@ -530,6 +531,11 @@ h2 {
   padding: 32px;
   border-radius: var(--dui-radius-panel, 16px);
   background: var(--dui-color-surface);
+}
+
+.sign-in .notice {
+  align-self: stretch;
+  padding: 0;
 }
 
 .sign-in h1 {

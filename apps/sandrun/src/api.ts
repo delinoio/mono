@@ -20,6 +20,7 @@ import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
 import { QueryClient, useInfiniteQuery } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
+import { TokenRefreshError } from "./auth.tsx";
 import {
   refetchUnlessContinuationFailed,
   rejectRepeatedPageToken,
@@ -119,7 +120,23 @@ export function createApiTransport(
         Code.PermissionDenied,
       );
     }
-    const token = await getAccessToken();
+    let token: string | undefined;
+    try {
+      token = await getAccessToken();
+    } catch (error) {
+      if (error instanceof TokenRefreshError) {
+        // The session may still be valid, so report a transient failure that
+        // the query retry policy retries and that keeps cached data.
+        throw new ConnectError(
+          "could not refresh the access token",
+          Code.Unavailable,
+          undefined,
+          undefined,
+          error,
+        );
+      }
+      throw error;
+    }
     if (token === undefined) {
       throw new ConnectError("not signed in", Code.Unauthenticated);
     }
@@ -172,7 +189,10 @@ export function invalidateServices(
   ).then(() => undefined);
 }
 
-/** Restarts the first work-source reads after a successful setup mutation. */
+/**
+ * Restarts the first work-source reads of the submitting organization after a
+ * successful setup mutation. Queries of other organizations stay untouched.
+ */
 export async function refreshWorkSource(
   queryClient: QueryClient,
   schema: DescMethodUnary,
@@ -191,7 +211,36 @@ export async function refreshWorkSource(
       predicate: (query) => query.state.data === undefined,
     });
   }
-  await invalidateServices(queryClient, schema.parent);
+  if (organizationId === undefined) {
+    await invalidateServices(queryClient, schema.parent);
+    return;
+  }
+  // Invalidate only the submitting organization's queries. An active list of
+  // another organization, such as an installations list with a pending "Show
+  // more" request, must keep its fetch: invalidation cancels pending refetches
+  // of queries that already hold data.
+  await queryClient.invalidateQueries({
+    queryKey: createConnectQueryKey({
+      schema: schema.parent,
+      cardinality: undefined,
+    }),
+    predicate: (query) =>
+      queryKeyOrganizationId(query.queryKey) === organizationId,
+  });
+}
+
+/** Reads the organization ID that a Connect query key carries in its input. */
+function queryKeyOrganizationId(queryKey: readonly unknown[]): unknown {
+  const props = queryKey[1];
+  if (typeof props !== "object" || props === null || !("input" in props)) {
+    return undefined;
+  }
+  const { input } = props;
+  return typeof input === "object" &&
+    input !== null &&
+    "organizationId" in input
+    ? input.organizationId
+    : undefined;
 }
 
 /** Clears every filter and loaded page of an organization's list. */

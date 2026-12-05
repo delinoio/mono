@@ -24,6 +24,7 @@ import {
 } from "./dev-session-deletion-fixture.ts";
 import {
   DEV_SESSION_REFRESH_CASES,
+  DEV_SESSION_READ_MODES,
   DEV_SESSION_REFRESH_FIXTURE,
   type DevSessionRefreshMode,
 } from "./dev-session-refresh-fixture.ts";
@@ -1632,7 +1633,7 @@ describe("organization settings", () => {
       const error = screen
         .getByRole("region", "Dev sessions per user")
         .getByText(
-          "Enter a whole number of at least 1, or clear the field for no limit.",
+          "Enter a whole number from 1 to 2,147,483,647, or clear the field for no limit.",
         );
       const updates = () =>
         browser.evaluate(() => window.sandrunSettingsUpdates ?? null);
@@ -3159,6 +3160,144 @@ describe("Dev session refresh from work", () => {
         await expect(row.getByRole("button", "Delete")).toHaveCount(0);
         expect((await reads()).slice(defaultRefresh.length)).toContain(true);
         await app.screenshot(`${scenario.screenshot}-ended`);
+      });
+    }
+  }
+});
+
+describe("Dev session actions while the refresh from work is pending or failing", () => {
+  for (const scenario of DEV_SESSION_REFRESH_CASES) {
+    for (const mode of DEV_SESSION_READ_MODES) {
+      test(`hides the ended session in every warmed filter after ${scenario.page} while the read is ${
+        mode === "hold-read" ? "pending" : "failing"
+      }`, async ({ app, browser, screen }) => {
+        await app.open("/");
+        await browser.evaluate(
+          ([key, mode]: [string, DevSessionRefreshMode]) => {
+            sessionStorage.setItem(key, mode);
+            return null;
+          },
+          [DEV_SESSION_REFRESH_FIXTURE, mode],
+        );
+        await screen.getByRole("button", "Sign in with Delino").tap();
+        await screen.getByRole("link", "Acme Robotics Owner").tap();
+        const devSessions = screen.getByRole("link", "Dev sessions");
+        const showEnded = screen.getByRole(
+          "checkbox",
+          "Show ended dev sessions",
+        );
+        const owner = screen.getByRole("combobox", "Owner");
+        const table = screen.getByRole("table", "Dev sessions");
+        const row = table
+          .getByRole("row")
+          .filter({ hasText: scenario.session });
+        // The other seeded dev session of the case list that the work
+        // mutation does not touch.
+        const other = DEV_SESSION_REFRESH_CASES.find(
+          (candidate) => candidate !== scenario,
+        )!;
+        const otherRow = table
+          .getByRole("row")
+          .filter({ hasText: other.session });
+        const pendingReads = () =>
+          browser.evaluate(
+            () => window.sandrunDevSessionRefresh!.pendingReads().length,
+          );
+        const selectOwner = async (name: "Everyone" | "Only mine") => {
+          await owner.tap();
+          await screen.getByRole("option", name, { exact: true }).tap();
+        };
+
+        // Warm Everyone and Only mine, each with and without ended sessions.
+        await devSessions.tap();
+        await expect(row.getByRole("cell", scenario.activeState)).toBeVisible();
+        await showEnded.tap();
+        await expect(table).toContainText("compiler check");
+        await selectOwner("Only mine");
+        await expect(row.getByRole("cell", scenario.activeState)).toBeVisible();
+        await showEnded.tap();
+        await expect(row.getByRole("cell", scenario.activeState)).toBeVisible();
+        await expect(row.getByRole("button", "Delete")).toBeVisible();
+
+        await screen.getByRole("link", scenario.page).tap();
+        const workRow = screen
+          .getByRole("table", scenario.page)
+          .getByRole("row")
+          .filter({ hasText: scenario.workRow });
+        await workRow.getByRole("button", scenario.action).tap();
+        const dialog = screen.getByRole("alertdialog", scenario.dialog);
+        await dialog.getByRole("button", scenario.confirm).tap();
+        await expect(dialog).toBeHidden();
+        await waitForDialogExit(browser);
+        await expect(workRow).toBeHidden();
+
+        // Everyone, without ended sessions: the read is pending or failing,
+        // and the cache has dropped the ended session but not the other one.
+        await devSessions.tap();
+        await expect(
+          otherRow.getByRole("cell", other.activeState),
+        ).toBeVisible();
+        await expect(row).toHaveCount(0);
+        await expect(table.getByRole("button", "Delete")).toHaveCount(1);
+        if (mode === "hold-read") {
+          await expect.poll(pendingReads).toBeGreaterThan(0);
+        } else {
+          await expect(
+            screen.getByRole("button", "Try again", { exact: true }),
+          ).toBeVisible();
+          await expect(row).toHaveCount(0);
+        }
+        await app.screenshot(`${scenario.screenshot}-${mode}-everyone-default`);
+
+        // Everyone, with ended sessions: terminal and without Delete, while
+        // the other cached rows stay.
+        await showEnded.tap();
+        await expect(row.getByRole("cell", scenario.endedState)).toBeVisible();
+        await expect(row.getByRole("cell", scenario.reason)).toBeVisible();
+        await expect(row.getByRole("cell", scenario.activeState)).toHaveCount(
+          0,
+        );
+        await expect(row.getByRole("button", "Delete")).toHaveCount(0);
+        await expect(table).toContainText("compiler check");
+        await expect(
+          otherRow.getByRole("cell", other.activeState),
+        ).toBeVisible();
+        await app.screenshot(`${scenario.screenshot}-${mode}-everyone-ended`);
+
+        // Only mine, with ended sessions.
+        await selectOwner("Only mine");
+        await expect(row.getByRole("cell", scenario.endedState)).toBeVisible();
+        await expect(row.getByRole("button", "Delete")).toHaveCount(0);
+        await app.screenshot(`${scenario.screenshot}-${mode}-mine-ended`);
+
+        // Only mine, without ended sessions.
+        await showEnded.tap();
+        await expect(row).toHaveCount(0);
+        await expect(
+          otherRow.getByRole("cell", other.activeState),
+        ).toBeVisible();
+        await app.screenshot(`${scenario.screenshot}-${mode}-mine-default`);
+
+        // The replacement reads succeed: the lists show the terminal result.
+        await browser.evaluate(() => {
+          window.sandrunDevSessionRefresh!.settleReads();
+          return null;
+        });
+        // Opening a list that failed to refresh reads it again.
+        await showEnded.tap();
+        await expect(row.getByRole("cell", scenario.endedState)).toBeVisible();
+        await expect(row.getByRole("cell", scenario.reason)).toBeVisible();
+        await expect(row.getByRole("button", "Delete")).toHaveCount(0);
+        await selectOwner("Everyone");
+        await expect(row.getByRole("cell", scenario.endedState)).toBeVisible();
+        await expect(row.getByRole("cell", scenario.reason)).toBeVisible();
+        await expect(row.getByRole("button", "Delete")).toHaveCount(0);
+        await showEnded.tap();
+        await expect(row).toHaveCount(0);
+        await expect(
+          otherRow.getByRole("cell", other.activeState),
+        ).toBeVisible();
+        await app.screenshot(`${scenario.screenshot}-${mode}-settled`);
       });
     }
   }
@@ -6459,6 +6598,145 @@ describe("runner profiles", () => {
     await expect(
       screen.getByRole("listitem").filter({ hasText: "claude-later" }),
     ).toContainText("Integration: claude-team (Claude Code)");
+  });
+});
+
+function measureProfileIntegration(integrationName: string) {
+  const list = document.querySelector('ul[aria-label="Runner profiles"]');
+  const note = Array.from(
+    list?.querySelectorAll(".profile-integration") ?? [],
+  ).find((element) => element.textContent?.includes(integrationName));
+  const column = note?.closest(".list-main");
+  const row = note?.closest("li");
+  if (!list || !note || !column || !row) {
+    throw new Error("Missing runner profile integration " + integrationName);
+  }
+
+  const range = document.createRange();
+  range.selectNodeContents(note);
+  const fragments = Array.from(range.getClientRects()).filter(
+    (rect) => rect.width > 0 && rect.height > 0,
+  );
+  const fits = (bounds: DOMRect) =>
+    fragments.every(
+      (rect) =>
+        rect.left >= bounds.left &&
+        rect.right <= bounds.right &&
+        rect.top >= bounds.top &&
+        rect.bottom <= bounds.bottom,
+    );
+  const actions = Array.from(row.querySelectorAll("button"), (button) =>
+    button.getBoundingClientRect(),
+  );
+  const listBounds = list.getBoundingClientRect();
+  const root = document.documentElement;
+
+  return {
+    lines: new Set(fragments.map((rect) => rect.top)).size,
+    fitsTextColumn: fits(column.getBoundingClientRect()),
+    fitsList: fits(listBounds),
+    actionCount: actions.length,
+    actionsFit: actions.every(
+      (action) =>
+        action.width > 0 &&
+        action.right <= listBounds.right &&
+        action.left >= listBounds.left,
+    ),
+    clearsActions: fragments.every((rect) =>
+      actions.every(
+        (action) =>
+          rect.right <= action.left ||
+          rect.left >= action.right ||
+          rect.bottom <= action.top ||
+          rect.top >= action.bottom,
+      ),
+    ),
+    documentFits: root.scrollWidth === root.clientWidth,
+  };
+}
+
+describe("runner profile integration names", () => {
+  test("wrap a 64-character agent integration name inside the profile row", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const integrationName = "W".repeat(64);
+    await browser.setViewport({ width: 1024, height: 844 });
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await app.open(`/orgs/${GLOBEX}/integrations`);
+    await screen.getByRole("button", "Create agent integration").tap();
+    const integration = screen.getByRole(
+      "dialog",
+      "Create an agent integration",
+    );
+    await integration.getByLabel("Name", { exact: true }).fill(integrationName);
+    await integration
+      .getByLabel("Environment key", { exact: true })
+      .fill("fixture-key");
+    await integration.getByRole("button", "Create integration").tap();
+    await expect(integration).toBeHidden();
+    await waitForDialogExit(browser);
+
+    await screen.getByRole("link", "Runner profiles").tap();
+    await screen.getByRole("button", "Create runner profile").tap();
+    const profile = screen.getByRole("dialog", "Create a runner profile");
+    await profile.getByLabel("Name", { exact: true }).fill("agent-wide-name");
+    await profile.getByRole("combobox", "Workload kind").tap();
+    await screen.getByRole("option", "Agent session").tap();
+    await profile.getByRole("combobox", "Agent integration").tap();
+    await screen.getByRole("option", `${integrationName} (Claude Code)`).tap();
+    await profile.getByRole("combobox", "Guest OS").tap();
+    await screen.getByRole("option", "Linux").tap();
+    await profile.getByRole("button", "Create profile").tap();
+    await expect(profile).toBeHidden();
+    await waitForDialogExit(browser);
+
+    const row = screen
+      .getByRole("list", "Runner profiles")
+      .getByRole("listitem")
+      .filter({ hasText: "agent-wide-name ·" });
+    await expect(row).toContainText(`Integration: ${integrationName}`);
+
+    const wide = await browser.evaluate(
+      measureProfileIntegration,
+      integrationName,
+    );
+    expect(wide.fitsTextColumn, "1024px: integration fits column").toBe(true);
+    expect(wide.documentFits, "1024px: document fits").toBe(true);
+    await app.screenshot("runner-profile-integration-1024");
+
+    await browser.setViewport({ width: 320, height: 844 });
+    await expect(row.getByRole("button", "Edit")).toBeVisible();
+    await expect(row.getByRole("button", "Delete")).toBeVisible();
+    const narrow = await browser.evaluate(
+      measureProfileIntegration,
+      integrationName,
+    );
+    expect(narrow.lines, "320px: integration wraps").toBeGreaterThan(1);
+    expect(narrow.fitsTextColumn, "320px: integration fits column").toBe(true);
+    expect(narrow.fitsList, "320px: integration fits list").toBe(true);
+    expect(narrow.actionCount).toBe(2);
+    expect(narrow.actionsFit, "320px: actions fit").toBe(true);
+    expect(narrow.clearsActions, "320px: integration clears actions").toBe(
+      true,
+    );
+    expect(narrow.documentFits, "320px: document fits").toBe(true);
+    await browser.evaluate(() => {
+      document
+        .querySelector(".profile-integration")
+        ?.scrollIntoView({ block: "center" });
+      return null;
+    });
+    await app.screenshot("runner-profile-integration-320");
+
+    // The row actions stay reachable.
+    const edit = screen.getByRole("dialog", "Edit agent-wide-name");
+    await row.getByRole("button", "Edit").tap();
+    await expect(edit).toBeVisible();
+    await browser.keyboard.press("Escape");
+    await expect(edit).toBeHidden();
   });
 });
 

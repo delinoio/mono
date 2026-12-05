@@ -992,6 +992,16 @@ func (e *Engine) resolveCreate(ctx context.Context, client ownsandclient.Client,
 	}
 	switch {
 	case err == nil:
+		if sb.GetSandboxId() == "" {
+			// A success without a sandbox ID proves nothing about the
+			// creation: the sandbox may exist under an ID that this reply
+			// lost. Ending the runner here would leave it without a delete.
+			// Keep the runner DELETING so that the next attempt recovers the
+			// original sandbox.
+			e.svc.Logger.WarnContext(ctx, "runner_create_response_without_sandbox_id", slog.String("runner_id", r.ID),
+				slog.String("organization_id", r.OrganizationID), slog.Bool("sandbox_omitted", sb == nil))
+			return "", false
+		}
 		if err := api.CheckTeardown(ctx); err != nil {
 			return "", false
 		}

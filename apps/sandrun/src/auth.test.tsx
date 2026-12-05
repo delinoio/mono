@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react";
 import { useEffect } from "react";
 import {
+  isTransientTokenError,
   LogtoBridge,
   logtoSignInSessionState,
   SignInSessionState,
@@ -194,6 +195,64 @@ describe("LogtoBridge", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  test("reports a rejected sign-out, admits one attempt at a time and clears the failure on retry", async () => {
+    let signOutCalls = 0;
+    let finishSignOut!: () => void;
+    class RejectingSignOutClient extends FakeLogtoClient {
+      signOut = async (postLogoutRedirectUri?: string) => {
+        signOutCalls += 1;
+        expect(postLogoutRedirectUri).toBe(window.location.origin);
+        if (signOutCalls === 1) throw new Error("End-session failed");
+        await new Promise<void>((resolve) => {
+          finishSignOut = resolve;
+        });
+      };
+    }
+    function Page() {
+      const auth = useAuth();
+      if (auth.isLoading) return null;
+      return (
+        <>
+          <button type="button" onClick={() => void auth.signOut()}>
+            Start sign-out
+          </button>
+          {auth.signOutFailed ? <p role="alert">Sign-out failed</p> : null}
+        </>
+      );
+    }
+    render(
+      <LogtoProvider
+        config={{ endpoint: "https://logto.test", appId: "app" }}
+        LogtoClientClass={RejectingSignOutClient as never}
+      >
+        <LogtoBridge>
+          <Page />
+        </LogtoBridge>
+      </LogtoProvider>,
+    );
+
+    const start = await screen.findByRole("button", { name: "Start sign-out" });
+    expect(screen.queryByRole("alert")).toBeNull();
+    await act(async () => {
+      fireEvent.click(start);
+    });
+    expect(screen.getByRole("alert")).toBeTruthy();
+    // The retry clears the failure while it runs, and a second click while
+    // it runs is not admitted.
+    await act(async () => {
+      fireEvent.click(start);
+    });
+    await act(async () => {
+      fireEvent.click(start);
+    });
+    expect(signOutCalls).toBe(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+    await act(async () => {
+      finishSignOut();
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   test("a token request does not unmount the page that made it", async () => {
     let mounts = 0;
     // Like the console routes: nothing below renders while `isLoading`.
@@ -229,6 +288,67 @@ describe("LogtoBridge", () => {
       });
     }
     expect(mounts).toBe(1);
+  });
+});
+
+describe("isTransientTokenError", () => {
+  function sdkError(name: string, code: string): Error {
+    return Object.assign(new Error("synthetic"), { name, code });
+  }
+  function namedError(name: string): Error {
+    return Object.assign(new Error("synthetic"), { name });
+  }
+
+  const cases: Array<{ name: string; error: unknown; transient: boolean }> = [
+    {
+      name: "a fetch network failure",
+      error: new TypeError("Failed to fetch"),
+      transient: true,
+    },
+    {
+      name: "a request abort",
+      error: namedError("AbortError"),
+      transient: true,
+    },
+    {
+      name: "a request timeout",
+      error: namedError("TimeoutError"),
+      transient: true,
+    },
+    {
+      name: "a provider server error",
+      error: sdkError("LogtoRequestError", "http_error_503"),
+      transient: true,
+    },
+    {
+      name: "a provider rate limit",
+      error: sdkError("LogtoRequestError", "rate_limited"),
+      transient: true,
+    },
+    {
+      name: "a provider client error without an OAuth body",
+      error: sdkError("LogtoRequestError", "http_error_401"),
+      transient: false,
+    },
+    {
+      name: "an OAuth rejection of the refresh token",
+      error: sdkError("LogtoRequestError", "oidc.invalid_grant"),
+      transient: false,
+    },
+    {
+      name: "a missing session",
+      error: sdkError("LogtoClientError", "not_authenticated"),
+      transient: false,
+    },
+    {
+      name: "a value that is not an error",
+      error: "offline",
+      transient: false,
+    },
+  ];
+
+  test.each(cases)("classifies $name", ({ error, transient }) => {
+    expect(isTransientTokenError(error)).toBe(transient);
   });
 });
 

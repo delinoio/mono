@@ -336,6 +336,11 @@ func (f *transactionCommitFault) wantOutcome(t *testing.T, want string) {
 	}
 }
 
+// exportClaimDrainHeartbeatSequence is the heartbeat sequence that
+// TestExportClaimCommitRecovery uses to wait for the commands that are already
+// queued for the agent channel.
+const exportClaimDrainHeartbeatSequence uint64 = 1_252_002
+
 func TestExportClaimCommitRecovery(t *testing.T) {
 	t.Parallel()
 	const (
@@ -481,6 +486,12 @@ func TestExportClaimCommitRecovery(t *testing.T) {
 				if connect.CodeOf(err) != connect.CodeNotFound {
 					t.Fatalf("GetSnapshot after deletion = %v, want not_found", err)
 				}
+				// A command that the commit error path sent for the deleted
+				// attempt would still be queued for the writer, so drain it.
+				syncAgentChannel(agent, exportClaimDrainHeartbeatSequence)
+				if ids := exportCommandIDs(agent); len(ids) != 0 {
+					t.Fatalf("export commands for the deleted snapshot = %v, want none", ids)
+				}
 				return
 			case "rolled back":
 				wantState = notExported
@@ -493,6 +504,13 @@ func TestExportClaimCommitRecovery(t *testing.T) {
 			if command, _ := exportColumns(t, env, snap); name == "newer attempt" {
 				if command != newerCommand || command == originalCommand {
 					t.Fatalf("the newer attempt was changed, command = %q, want %q", command, newerCommand)
+				}
+				// Only the command of the newer attempt may reach the agent; a
+				// resend of the original command after the commit error would
+				// still be queued for the writer, so drain it first.
+				syncAgentChannel(agent, exportClaimDrainHeartbeatSequence)
+				if ids := exportCommandIDs(agent); len(ids) != 1 || ids[0] != newerCommand {
+					t.Fatalf("export commands after the newer attempt = %v, want only %q", ids, newerCommand)
 				}
 				return
 			} else if command != originalCommand {

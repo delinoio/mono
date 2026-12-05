@@ -76,6 +76,11 @@ type Org struct {
 	// creates the sandbox (or finds the one of its key) and returns this
 	// error instead of it.
 	CreateResponseError error
+	// CreateResponseRewrite, when set, rewrites the sandbox that a successful
+	// CreateSandbox returns after the sandbox is stored. It models a success
+	// whose sandbox or sandbox ID is missing from the reply. It runs under the
+	// fake lock and gets a copy of the sandbox.
+	CreateResponseRewrite func(*ownsandv1.Sandbox) *ownsandv1.Sandbox
 	// GetError, when set, is returned by GetSandbox for existing sandboxes.
 	GetError error
 	// GetSandboxErrors maps a sandbox ID to the error GetSandbox returns for
@@ -419,7 +424,7 @@ func (c *client) CreateSandbox(ctx context.Context, req *ownsandv1.CreateSandbox
 		if o.CreateResponseError != nil {
 			return nil, o.CreateResponseError
 		}
-		return proto.Clone(o.sandboxes[id].sb).(*ownsandv1.Sandbox), nil
+		return o.createReply(o.sandboxes[id].sb), nil
 	}
 	if o.CreateError != nil {
 		return nil, o.CreateError
@@ -451,7 +456,17 @@ func (c *client) CreateSandbox(ctx context.Context, req *ownsandv1.CreateSandbox
 	if o.CreateResponseError != nil {
 		return nil, o.CreateResponseError
 	}
-	return proto.Clone(sb).(*ownsandv1.Sandbox), nil
+	return o.createReply(sb), nil
+}
+
+// createReply returns the sandbox of a successful CreateSandbox, rewritten by
+// CreateResponseRewrite when it is set.
+func (o *Org) createReply(sb *ownsandv1.Sandbox) *ownsandv1.Sandbox {
+	reply := proto.Clone(sb).(*ownsandv1.Sandbox)
+	if o.CreateResponseRewrite != nil {
+		return o.CreateResponseRewrite(reply)
+	}
+	return reply
 }
 
 func (c *client) GetSandboxByCreateRequest(_ context.Context, req *ownsandv1.CreateSandboxRequest) (*ownsandv1.Sandbox, error) {

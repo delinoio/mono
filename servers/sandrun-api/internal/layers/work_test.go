@@ -2689,6 +2689,13 @@ func TestTerminalSandboxCleanupBeforeTeardown(t *testing.T) {
 						w.org.ID, int16(sandrunv1.RunnerState_RUNNER_STATE_FAILED), int16(sandrunv1.RunnerEndReason_RUNNER_END_REASON_START_FAILED)).Scan(&runnerID, &sandboxID)
 					return err == nil && w.fake.Active(w.osOrg) == 1 && w.fake.Calls("DeleteSandbox") > 0
 				})
+				// Stop the lease loop, and with it the terminal driver, so that
+				// only the teardown RPCs below can clear the cleanup mark. The
+				// HTTP server and the database stay open. The driver would
+				// otherwise retry the pending row whenever a scenario changes
+				// the delete result or the mark update, and the final rows
+				// would be the same although the RPC did nothing.
+				w.env.StopBackground()
 
 				var key []byte
 				if err := pool.QueryRow(ctx, "SELECT api_key_ciphertext FROM ownsand_links WHERE organization_id = $1", w.org.ID).Scan(&key); err != nil {
@@ -2771,8 +2778,25 @@ func TestTerminalSandboxCleanupBeforeTeardown(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
+				// The background is stopped, so the pending row reaches the final
+				// RPC. Count the deletions that the RPC itself sends to OwnSand.
+				assertRetained()
+				var deletesMu sync.Mutex
+				var finalDeletes []string
+				w.fake.SetDeleteRequestHook(func(_ context.Context, id string) error {
+					deletesMu.Lock()
+					defer deletesMu.Unlock()
+					finalDeletes = append(finalDeletes, id)
+					return nil
+				})
 				if err := remove(); err != nil {
 					t.Fatal(err)
+				}
+				deletesMu.Lock()
+				sent := append([]string(nil), finalDeletes...)
+				deletesMu.Unlock()
+				if len(sent) != 1 || sent[0] != sandboxID {
+					t.Fatalf("final teardown sent deletions %v, want exactly one for sandbox %s", sent, sandboxID)
 				}
 				if got := w.fake.Active(w.osOrg); got != wantActive {
 					t.Fatalf("active sandboxes after teardown = %d, want %d", got, wantActive)
@@ -3121,7 +3145,8 @@ func assertQueueWatchIdle(t *testing.T, watch *connect.ServerStreamForClient[san
 
 // TestWatchQueueRemovedRunner: a CREATING runner that the dispatcher removes
 // after OwnSand had no capacity is sent once more as DELETED, so a watch
-// does not keep it.
+// does not keep it. The watch sends that DELETED event once for each removed
+// runner, and not again at a later poll.
 func TestWatchQueueRemovedRunner(t *testing.T) {
 	t.Parallel()
 	w := newWorkWorld(t, devsession.Timing{})
@@ -3146,7 +3171,11 @@ func TestWatchQueueRemovedRunner(t *testing.T) {
 	}
 	w.createSession(t, w.env.User(w.org.Member), profileID)
 	runnerID := ""
+	knownRequests := map[string]bool{}
 	for runnerID == "" && watch.Receive() {
+		if req := watch.Msg().GetRequest(); req != nil {
+			knownRequests[req.GetRequestId()] = true
+		}
 		if r := watch.Msg().GetRunner(); r != nil && r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_CREATING {
 			runnerID = r.GetRunnerId()
 		}
@@ -3155,15 +3184,55 @@ func TestWatchQueueRemovedRunner(t *testing.T) {
 		t.Fatalf("no CREATING runner: %v", watch.Err())
 	}
 	close(release)
-	for watch.Receive() {
-		if r := watch.Msg().GetRunner(); r != nil && r.GetRunnerId() == runnerID && r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED {
-			if r.GetEndReason() != sandrunv1.RunnerEndReason_RUNNER_END_REASON_CLEAN_UP {
-				t.Fatalf("removed runner end reason = %v, want CLEAN_UP", r.GetEndReason())
-			}
+	// deleted counts the DELETED events for each runner ID, so a removal of
+	// another runner does not hide a repeat for the first one.
+	deleted := map[string]int{}
+	observe := func(msg *sandrunv1.WatchQueueResponse) {
+		t.Helper()
+		if req := msg.GetRequest(); req != nil {
+			knownRequests[req.GetRequestId()] = true
+		}
+		r := msg.GetRunner()
+		if r == nil || r.GetState() != sandrunv1.RunnerState_RUNNER_STATE_DELETED {
 			return
 		}
+		if r.GetEndReason() != sandrunv1.RunnerEndReason_RUNNER_END_REASON_CLEAN_UP {
+			t.Fatalf("removed runner %s end reason = %v, want CLEAN_UP", r.GetRunnerId(), r.GetEndReason())
+		}
+		deleted[r.GetRunnerId()]++
+		if deleted[r.GetRunnerId()] > 1 {
+			t.Fatalf("removed runner %s was sent as DELETED %d times, want once", r.GetRunnerId(), deleted[r.GetRunnerId()])
+		}
 	}
-	t.Fatalf("the removed runner was not sent as DELETED: %v", watch.Err())
+	for deleted[runnerID] == 0 && watch.Receive() {
+		observe(watch.Msg())
+	}
+	if deleted[runnerID] == 0 {
+		t.Fatalf("the removed runner was not sent as DELETED: %v", watch.Err())
+	}
+	// A new request opens a later poll boundary. The session is created after
+	// the stream delivered the first DELETED event, so the poll that reads its
+	// request starts after that event. A repeat of the first DELETED event,
+	// if the watch kept the runner, comes with that poll or a later one. Two
+	// boundaries in a row cover the whole poll that follows the removal, and
+	// the events of one poll arrive in order.
+	for range 2 {
+		w.createSession(t, w.env.User(w.org.Member), profileID)
+		marked := false
+		for !marked && watch.Receive() {
+			msg := watch.Msg()
+			if req := msg.GetRequest(); req != nil && !knownRequests[req.GetRequestId()] {
+				marked = true
+			}
+			observe(msg)
+		}
+		if !marked {
+			t.Fatalf("no event for the request that marks a later poll: %v", watch.Err())
+		}
+	}
+	if got := deleted[runnerID]; got != 1 {
+		t.Fatalf("removed runner %s was sent as DELETED %d times, want once", runnerID, got)
+	}
 }
 
 const (
