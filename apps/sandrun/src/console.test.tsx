@@ -8041,6 +8041,156 @@ describe("audit", () => {
   });
 });
 
+describe("audit refresh after work writes", () => {
+  const organizationId = MOCK_IDS.acme;
+  const cases = [
+    {
+      page: "Requests",
+      method: "CancelRequest",
+      row: /acme-robotics\/firmware · test \(ubuntu\)/,
+      action: "Cancel",
+      dialog: "Cancel this request?",
+      confirm: "Cancel request",
+      event: "Request canceled",
+    },
+    {
+      page: "Runners",
+      method: "DeleteRunner",
+      row: /0193b000…00f2/,
+      action: "Delete",
+      dialog: "Delete this runner?",
+      confirm: "Delete runner",
+      event: "Runner deleted",
+    },
+    {
+      page: "Dev sessions",
+      method: "DeleteDevSession",
+      row: /0193b000…00e3/,
+      action: "Delete",
+      dialog: "Delete this dev session?",
+      confirm: "Delete dev session",
+      event: "Dev session deleted",
+    },
+  ] as const;
+
+  function auditFixture(failingMethod?: string) {
+    const mock = createMockTransport();
+    const state = { auditReads: 0 };
+    const transport: Transport = {
+      ...mock,
+      unary(method, ...args) {
+        if (method.name === "ListAuditEvents") state.auditReads += 1;
+        if (method.name === failingMethod) {
+          return Promise.reject(
+            new ConnectError("Fixture rejected the write.", Code.Unavailable),
+          );
+        }
+        return mock.unary(method, ...args);
+      },
+    };
+    return { transport, state };
+  }
+
+  function auditActions() {
+    const table = screen.getByRole("table", { name: "Audit events" });
+    return within(table)
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) => within(row).getAllByRole("cell")[1]!.textContent);
+  }
+
+  async function performAction(scenario: (typeof cases)[number]) {
+    await click(screen.getByRole("link", { name: scenario.page }));
+    const row = await screen.findByRole("row", { name: scenario.row });
+    await click(within(row).getByRole("button", { name: scenario.action }));
+    const dialog = within(
+      await screen.findByRole("alertdialog", { name: scenario.dialog }),
+    );
+    await click(dialog.getByRole("button", { name: scenario.confirm }));
+    return dialog;
+  }
+
+  test.each(cases)(
+    "shows the $event event on returning to Audit within the stale time",
+    async (scenario) => {
+      const { transport, state } = auditFixture();
+      const client = renderConsole(`/orgs/${organizationId}/audit`, {
+        transport,
+        staleTime: 10_000,
+      });
+      await screen.findByRole("table", { name: "Audit events" });
+      expect(auditActions()).toHaveLength(3);
+      expect(state.auditReads).toBe(1);
+
+      // The other organization, another transport and a finite query of the
+      // same organization must keep their cache.
+      const schema = AuditService.method.listAuditEvents;
+      const data = {
+        pages: [create(schema.output)],
+        pageParams: [""],
+      };
+      const preserved = [
+        createConnectQueryKey({
+          schema,
+          input: { organizationId: MOCK_IDS.northwind },
+          transport,
+          cardinality: "infinite",
+        }),
+        createConnectQueryKey({
+          schema,
+          input: { organizationId },
+          transport: createRouterTransport(() => {}),
+          cardinality: "infinite",
+        }),
+        createConnectQueryKey({
+          schema,
+          input: { organizationId },
+          transport,
+          cardinality: "finite",
+        }),
+      ];
+      for (const key of preserved) client.setQueryData(key, data);
+
+      await performAction(scenario);
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      for (const key of preserved) {
+        expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+        expect(client.getQueryData(key)).toBe(data);
+      }
+
+      await click(screen.getByRole("link", { name: "Audit events" }));
+      await waitFor(() => expect(auditActions()[0]).toBe(scenario.event));
+      expect(auditActions()).toHaveLength(4);
+      expect(state.auditReads).toBe(2);
+    },
+  );
+
+  test.each(cases)(
+    "keeps the cached Audit page after a rejected $page action",
+    async (scenario) => {
+      const { transport, state } = auditFixture(scenario.method);
+      renderConsole(`/orgs/${organizationId}/audit`, {
+        transport,
+        staleTime: 10_000,
+      });
+      await screen.findByRole("table", { name: "Audit events" });
+      expect(state.auditReads).toBe(1);
+
+      const dialog = await performAction(scenario);
+      expect(
+        await dialog.findByText(
+          "SandRun is not available right now. Try again in a moment.",
+        ),
+      ).toBeTruthy();
+      await click(dialog.getByRole("button", { name: "Cancel" }));
+
+      await click(screen.getByRole("link", { name: "Audit events" }));
+      expect(auditActions()).toHaveLength(3);
+      expect(state.auditReads).toBe(1);
+    },
+  );
+});
+
 describe("work", () => {
   test("updates queue wait from the local clock without refetching requests", async () => {
     rs.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });

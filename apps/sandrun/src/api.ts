@@ -17,6 +17,7 @@ import {
   AgentIntegrationService,
   type ListAgentIntegrationsResponse,
 } from "@delino/sandrun-protos/v1/agent_integration_pb";
+import { AuditService } from "@delino/sandrun-protos/v1/audit_pb";
 import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
 import {
@@ -299,6 +300,28 @@ export function invalidateOrganizationDevSessions(
   return queryClient.invalidateQueries({
     queryKey: createConnectQueryKey({
       schema: DevSessionService.method.listDevSessions,
+      input: { organizationId },
+      transport,
+      cardinality: "infinite",
+    }),
+  });
+}
+
+/**
+ * Marks the cached Audit pages of an organization stale after a successful
+ * write that records an audit event. Only the issuing organization and
+ * transport are affected, so other organizations and transports keep their
+ * cache and the Audit page shows the new event when the user returns within
+ * the stale time.
+ */
+export function invalidateOrganizationAudit(
+  queryClient: QueryClient,
+  organizationId: string,
+  transport: Transport,
+): Promise<void> {
+  return queryClient.invalidateQueries({
+    queryKey: createConnectQueryKey({
+      schema: AuditService.method.listAuditEvents,
       input: { organizationId },
       transport,
       cardinality: "infinite",

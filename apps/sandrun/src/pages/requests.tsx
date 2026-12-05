@@ -27,7 +27,11 @@ import {
   WorkService,
 } from "@delino/sandrun-protos/v1/work_pb";
 import { useState } from "react";
-import { invalidateServices, PAGE_SIZE } from "../api.ts";
+import {
+  invalidateOrganizationAudit,
+  invalidateServices,
+  PAGE_SIZE,
+} from "../api.ts";
 import {
   canceledDevSession,
   endCachedDevSession,
@@ -180,7 +184,10 @@ export function RequestsPage() {
         organizationId,
         canceledDevSession(response.request),
       );
-      await invalidateServices(queryClient, WorkService, DevSessionService);
+      await Promise.all([
+        invalidateServices(queryClient, WorkService, DevSessionService),
+        invalidateOrganizationAudit(queryClient, organizationId, transport),
+      ]);
     },
   });
   const admin = can(role, Permission.CancelRequests);
