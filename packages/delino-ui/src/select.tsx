@@ -194,10 +194,20 @@ export type SelectOptionProps = Omit<
   children: React.ReactNode;
 };
 
+// Arrays that hold the items of one-shot iterables (an iterator, such as a
+// generator object, that returns itself from `Symbol.iterator`). A one-shot
+// iterable yields its items once, but one render reads option children several
+// times (bigint detection, label derivation, the trigger scan and the option
+// list), and a render can repeat. Keying the first read by the iterable keeps
+// every later read on the same items. Reusable iterables such as a `Set` are
+// read again every time, so later changes to them still show.
+const oneShotItems = new WeakMap<object, React.ReactNode[]>();
+
 /**
  * Turns non-string iterables other than arrays and elements, such as a `Set`,
- * into arrays so every traversal reads them like array children. Returns
- * `undefined` for any other node.
+ * into arrays so every traversal reads them like array children. Reads a
+ * one-shot iterable once and returns the same items on every later call.
+ * Returns `undefined` for any other node.
  */
 function iterableChildren(
   node: React.ReactNode,
@@ -209,9 +219,45 @@ function iterableChildren(
     !React.isValidElement(node) &&
     typeof (node as Iterable<React.ReactNode>)[Symbol.iterator] === "function"
   ) {
-    return Array.from(node as Iterable<React.ReactNode>);
+    const cached = oneShotItems.get(node);
+    if (cached) {
+      return cached;
+    }
+    const iterator = (node as Iterable<React.ReactNode>)[Symbol.iterator]();
+    const items = Array.from({ [Symbol.iterator]: () => iterator });
+    if ((iterator as unknown) === node) {
+      oneShotItems.set(node, items);
+    }
+    return items;
   }
   return undefined;
+}
+
+/**
+ * Replaces every non-array iterable in `node` and in the children of its
+ * elements with the array that `iterableChildren` returns, so that React
+ * renders the text that the label derivation read. Returns `node` itself when
+ * nothing changes.
+ */
+function materializeChildren(node: React.ReactNode): React.ReactNode {
+  if (Array.isArray(node)) {
+    let changed = false;
+    const items = node.map((child) => {
+      const next = materializeChildren(child);
+      changed ||= next !== child;
+      return next;
+    });
+    return changed ? items : node;
+  }
+  if (React.isValidElement<{ children?: React.ReactNode }>(node)) {
+    const children = node.props.children;
+    const next = materializeChildren(children);
+    return next === children
+      ? node
+      : React.cloneElement(node, { children: next });
+  }
+  const iterable = iterableChildren(node);
+  return iterable ? materializeChildren(iterable) : node;
 }
 
 /** Whether an element opts out of the visible tree with `hidden` or `aria-hidden`. */
@@ -530,7 +576,9 @@ export function SelectOption({
       value={value}
       {...props}
     >
-      <SelectItemText>{itemText ?? children}</SelectItemText>
+      <SelectItemText>
+        {itemText ?? materializeChildren(children)}
+      </SelectItemText>
       <SelectItemIndicator className="dui-select-option-indicator">
         <svg aria-hidden="true" viewBox="0 0 16 16" fill="none">
           <path

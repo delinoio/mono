@@ -2434,6 +2434,155 @@ describe("Select", () => {
       );
     });
 
+    describe("one-shot iterable option children", () => {
+      // A fresh generator per call: it yields its items once, so a second read
+      // of the same object returns nothing.
+      function* yielded(...items: React.ReactNode[]) {
+        yield* items;
+      }
+
+      function picker(
+        children: () => React.ReactNode,
+        props: { label?: string } = {},
+      ) {
+        return (
+          <Select label="Quantity" value="value-id">
+            <SelectOption value="value-id" label={props.label}>
+              {children()}
+            </SelectOption>
+          </Select>
+        );
+      }
+
+      async function expectTriggerAndRow(
+        element: React.ReactElement,
+        text: string,
+      ) {
+        const markup = document.createElement("div");
+        markup.innerHTML = renderToStaticMarkup(element);
+        expect(markup.querySelector(".dui-select-value")?.textContent).toBe(
+          text,
+        );
+        render(element);
+        const trigger = screen.getByRole("combobox", { name: "Quantity" });
+        expect(trigger.textContent).toBe(text);
+        await act(async () => {
+          fireEvent.click(trigger);
+        });
+        expect(screen.getByRole("option", { name: text }).textContent).toBe(
+          text,
+        );
+      }
+
+      test("shows string items like array and Set children", async () => {
+        const items = ["Displayed ", "name"];
+        await expectTriggerAndRow(
+          picker(() => items),
+          "Displayed name",
+        );
+        cleanup();
+        await expectTriggerAndRow(
+          picker(() => new Set(items)),
+          "Displayed name",
+        );
+        cleanup();
+        await expectTriggerAndRow(
+          picker(() => yielded(...items)),
+          "Displayed name",
+        );
+      });
+
+      test("keeps every digit of a bigint item and the text around it", async () => {
+        await expectTriggerAndRow(
+          picker(() => yielded(4n, " GiB")),
+          "4 GiB",
+        );
+        cleanup();
+        await expectTriggerAndRow(
+          picker(() => yielded(12345678901234567890n)),
+          "12345678901234567890",
+        );
+      });
+
+      test("reads nested one-shot iterables and skips hidden elements", async () => {
+        await expectTriggerAndRow(
+          picker(() =>
+            yielded(
+              "Plan ",
+              <span key="visible">{yielded("one", 2n)}</span>,
+              <span key="hidden" hidden>
+                secret
+              </span>,
+              <span key="aria" aria-hidden="true">
+                {yielded(9n)}
+              </span>,
+              yielded(" end"),
+            ),
+          ),
+          "Plan one2 end",
+        );
+      });
+
+      test("keeps the text when the select renders again with the same generator", async () => {
+        const children = yielded("Displayed ", "name");
+        const element = picker(() => children);
+        const { rerender } = render(element);
+        rerender(<>{element}</>);
+        const trigger = screen.getByRole("combobox", { name: "Quantity" });
+        expect(trigger.textContent).toBe("Displayed name");
+        await act(async () => {
+          fireEvent.click(trigger);
+        });
+        expect(
+          screen.getByRole("option", { name: "Displayed name" }).textContent,
+        ).toBe("Displayed name");
+      });
+
+      test("keeps the explicit label and the value fallbacks", async () => {
+        await expectTriggerAndRow(
+          picker(() => yielded("Displayed ", "name"), { label: "Explicit" }),
+          "Explicit",
+        );
+        cleanup();
+        await expectTriggerAndRow(
+          picker(() => yielded("  ", false, null)),
+          "value-id",
+        );
+        cleanup();
+        await expectTriggerAndRow(
+          picker(() =>
+            yielded(
+              <span key="h" aria-hidden="true">
+                {4n}
+              </span>,
+            ),
+          ),
+          "value-id",
+        );
+      });
+
+      test("reports the string value on selection", async () => {
+        const values: (string | null)[] = [];
+        render(
+          <Select
+            label="Quantity"
+            onValueChange={(value) => values.push(value)}
+          >
+            <SelectOption value="value-id">{yielded(4n, " GiB")}</SelectOption>
+          </Select>,
+        );
+        const trigger = screen.getByRole("combobox", { name: "Quantity" });
+        await act(async () => {
+          fireEvent.click(trigger);
+        });
+        await act(async () => {
+          fireEvent.click(screen.getByRole("option", { name: "4 GiB" }));
+        });
+        expect(trigger.textContent).toBe("4 GiB");
+        expect(values).toEqual(["value-id"]);
+      });
+    });
+
     test("drops the old label when a closed empty-value option loses its text", () => {
       const onValueChange = rs.fn();
       function picker(children: React.ReactNode, label?: string) {
