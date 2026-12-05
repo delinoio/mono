@@ -48,7 +48,14 @@ type dirMode struct {
 //
 // On Windows a directory keeps the mode that the create call gives it: the
 // read-only attribute of a directory has no effect on its entries there.
+//
+// A dst that is src or is below src fails with ErrDestinationInsideSource
+// before the copy creates any directory: the walk would otherwise visit the
+// new directory in dst and copy it into itself without end.
 func CopyTreeContext(ctx context.Context, src, dst string) error {
+	if err := rejectDestinationInsideSource(src, dst); err != nil {
+		return err
+	}
 	var dirs []dirMode
 	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -99,6 +106,97 @@ func CopyTreeContext(ctx context.Context, src, dst string) error {
 		}
 	}
 	return nil
+}
+
+// ErrDestinationInsideSource is returned by CopyTree and CopyTreeContext when
+// the destination is the source directory or is below it.
+var ErrDestinationInsideSource = errors.New("fsutil: copy destination is inside the source directory")
+
+// rejectDestinationInsideSource returns an error that wraps
+// ErrDestinationInsideSource when dst resolves to src or to a path below src.
+// It creates nothing.
+//
+// A source that is not a directory (a symbolic link, a file, or a path that
+// does not exist) has no entries to descend into, so the walk handles it and
+// the check passes. Otherwise the check has two steps:
+//
+//   - It compares the cleaned absolute paths after it resolves the symbolic
+//     links of the part of dst that exists, with filepath.Rel, which also
+//     compares case-insensitively on Windows.
+//   - It asks the file system whether an existing ancestor of dst is the same
+//     directory as src, which also catches a case-insensitive file system
+//     (macOS) and a link in the existing part of dst that the path
+//     comparison cannot see.
+func rejectDestinationInsideSource(src, dst string) error {
+	srcInfo, err := os.Lstat(src)
+	if err != nil || !srcInfo.IsDir() {
+		return nil
+	}
+	srcAbs, err := filepath.Abs(src)
+	if err != nil {
+		return err
+	}
+	dstAbs, err := filepath.Abs(dst)
+	if err != nil {
+		return err
+	}
+	if resolved, err := filepath.EvalSymlinks(srcAbs); err == nil {
+		srcAbs = resolved
+	}
+	dstResolved, existing := resolveExistingPrefix(dstAbs)
+	if isSameOrBelow(srcAbs, dstResolved) {
+		return fmt.Errorf("%w: source %q, destination %q", ErrDestinationInsideSource, src, dst)
+	}
+	// existing is the longest ancestor of dst that exists, with dst itself
+	// first. Every directory between src and dst exists, so when dst is
+	// below src, one of them is src.
+	for path := existing; ; {
+		if info, err := os.Stat(path); err == nil && os.SameFile(info, srcInfo) {
+			return fmt.Errorf("%w: source %q, destination %q", ErrDestinationInsideSource, src, dst)
+		}
+		parent := filepath.Dir(path)
+		if parent == path {
+			return nil
+		}
+		path = parent
+	}
+}
+
+// resolveExistingPrefix resolves the symbolic links of the longest existing
+// ancestor of the absolute path and appends the part that does not exist
+// yet. It also returns that existing ancestor, unresolved.
+func resolveExistingPrefix(abs string) (resolved, existing string) {
+	existing = abs
+	var rest []string
+	for {
+		if _, err := os.Lstat(existing); err == nil {
+			break
+		}
+		parent := filepath.Dir(existing)
+		if parent == existing {
+			return abs, existing
+		}
+		rest = append(rest, filepath.Base(existing))
+		existing = parent
+	}
+	resolved = existing
+	if r, err := filepath.EvalSymlinks(existing); err == nil {
+		resolved = r
+	}
+	for i := len(rest) - 1; i >= 0; i-- {
+		resolved = filepath.Join(resolved, rest[i])
+	}
+	return resolved, existing
+}
+
+// isSameOrBelow reports whether path is dir or is below dir. Both are
+// absolute and clean.
+func isSameOrBelow(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
 // MkdirAllWithOwnerAccess creates missing directories along a trusted path.
