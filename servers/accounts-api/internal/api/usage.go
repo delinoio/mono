@@ -124,8 +124,11 @@ func validateReport(r *accountsv1.UsageReport, now time.Time) (billing.UsageRepo
 		return billing.UsageReport{}, errors.New("meter must belong to the service")
 	}
 	ws := r.GetWindowStart()
-	if ws == nil || ws.CheckValid() != nil {
+	if ws == nil {
 		return billing.UsageReport{}, errors.New("window_start is required")
+	}
+	if ws.CheckValid() != nil {
+		return billing.UsageReport{}, errors.New("window_start must be a valid timestamp")
 	}
 	if ws.GetNanos() != 0 || ws.GetSeconds()%int64(billing.WindowLength/time.Second) != 0 {
 		return billing.UsageReport{}, errors.New("window_start must be aligned to 5 minutes")
