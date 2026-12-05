@@ -179,7 +179,7 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 		return nil, err
 	}
 
-	plan, err := planSync(local, old, nil)
+	plan, err := planSync(local, old, nil, osys)
 	if err != nil {
 		return nil, err
 	}
@@ -278,7 +278,7 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 	}
 	if workspaceMissing || len(pending) > 0 || cur.PathsValidated != old.PathsValidated || !maps.Equal(cur.Files, old.Files) {
 		c.logger.DebugContext(ctx, "sandrun sync replanning under the lock", "dev_session_id", s.GetDevSessionId(), "workspace_missing", workspaceMissing)
-		if plan, err = planSync(local, cur, pending); err != nil {
+		if plan, err = planSync(local, cur, pending, osys); err != nil {
 			return nil, err
 		}
 		// The carried entries come from the manifest read under the lock.
@@ -834,8 +834,9 @@ func candidateManifest(local *localList, kept map[string]manifestEntry, keptAmbi
 }
 
 // planSync selects new, changed and pending files for upload, applies the
-// changed-file limits and derives deletions from the guest manifest.
-func planSync(local *localList, old manifest, pending map[string]struct{}) (*syncPlan, error) {
+// changed-file limits and derives deletions from the guest manifest. osys
+// selects how stale pending paths are matched against tracked paths.
+func planSync(local *localList, old manifest, pending map[string]struct{}, osys sandrunv1.GuestOs) (*syncPlan, error) {
 	plan := &syncPlan{res: &SyncResult{Submodules: local.skipped, Skipped: len(local.skipped)}}
 	current := map[string]bool{}
 	for _, f := range local.files {
@@ -881,7 +882,7 @@ func planSync(local *localList, old manifest, pending map[string]struct{}) (*syn
 	}
 	sort.Strings(plan.deleted)
 	sort.Strings(plan.ambiguousDeletes)
-	plan.stale = stalePending(local, old, pending)
+	plan.stale = stalePending(local, old, pending, osys)
 
 	var big []PathSize
 	for _, f := range plan.changed {
@@ -906,24 +907,35 @@ func planSync(local *localList, old manifest, pending map[string]struct{}) (*syn
 // the guest because neither the local tree nor the manifest has them. An
 // earlier sync that failed before it published its manifest left these paths
 // in the guest. A path that is a local directory, or lies in a skipped
-// directory, is not stale.
-func stalePending(local *localList, old manifest, pending map[string]struct{}) []string {
+// directory, is not stale. On a case-insensitive guest (macOS, Windows) a
+// pending path that addresses a tracked, local or skipped path under a
+// different spelling is not stale either: the guest resolves both spellings
+// to the same entry, so removing the pending path would delete that entry.
+func stalePending(local *localList, old manifest, pending map[string]struct{}, osys sandrunv1.GuestOs) []string {
 	if len(pending) == 0 {
 		return nil
 	}
+	key := syncPathKey(osys)
+	tracked := make(map[string]bool, len(old.Files))
+	for rel := range old.Files {
+		tracked[key(rel)] = true
+	}
 	occupied := map[string]bool{}
 	for _, f := range local.files {
-		occupied[f.rel] = true
+		occupied[key(f.rel)] = true
 		for dir := path.Dir(f.rel); dir != "."; dir = path.Dir(dir) {
-			occupied[dir] = true
+			occupied[key(dir)] = true
 		}
 	}
+	skipped := make([]string, 0, len(local.skipped))
 	for _, d := range local.skipped {
-		occupied[d] = true
+		occupied[key(d)] = true
+		skipped = append(skipped, key(d))
 	}
 	var stale []string
 	for rel := range pending {
-		if _, tracked := old.Files[rel]; tracked || occupied[rel] || underSkipped(local.skipped, rel) {
+		k := key(rel)
+		if tracked[k] || occupied[k] || underSkipped(skipped, k) {
 			continue
 		}
 		stale = append(stale, rel)

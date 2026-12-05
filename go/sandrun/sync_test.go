@@ -989,7 +989,7 @@ func TestSyncSkipsStaleSymlinkDescendants(t *testing.T) {
 				t.Fatalf("selection for %q = %+v", replacement, f)
 			}
 
-			plan, err := planSync(local, old, nil)
+			plan, err := planSync(local, old, nil, sandrunv1.GuestOs_GUEST_OS_LINUX)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1295,10 +1295,10 @@ func TestSyncLimitsIncludePendingUpdates(t *testing.T) {
 	old.Files[name] = entry
 	local.files = append(local.files, localFile{rel: name, entry: entry})
 	pending[name] = struct{}{}
-	if plan, err := planSync(local, old, nil); err != nil || !plan.empty() {
+	if plan, err := planSync(local, old, nil, sandrunv1.GuestOs_GUEST_OS_LINUX); err != nil || !plan.empty() {
 		t.Fatalf("unchanged plan = %+v, %v", plan, err)
 	}
-	_, err := planSync(local, old, pending)
+	_, err := planSync(local, old, pending, sandrunv1.GuestOs_GUEST_OS_LINUX)
 	var limitErr *LimitError
 	if connect.CodeOf(err) != connect.CodeFailedPrecondition || !errors.As(err, &limitErr) ||
 		limitErr.Total <= SyncTotalLimit || !slices.Equal(limitErr.Paths, []PathSize{{Path: name, Size: entry.Size}}) {
@@ -5496,7 +5496,7 @@ func TestPlanSyncBoundaryOfSkippedDirectory(t *testing.T) {
 		"sub-other/b.txt": entry,
 		"other.txt":       entry,
 	}}
-	plan, err := planSync(&localList{skipped: []string{"sub"}}, old, nil)
+	plan, err := planSync(&localList{skipped: []string{"sub"}}, old, nil, sandrunv1.GuestOs_GUEST_OS_LINUX)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -5545,7 +5545,7 @@ func TestPlanSyncKeepsAmbiguityOfSkippedLegacyEntries(t *testing.T) {
 			for _, rel := range tc.local {
 				local.files = append(local.files, localFile{rel: rel, entry: entry})
 			}
-			plan, err := planSync(local, old, nil)
+			plan, err := planSync(local, old, nil, sandrunv1.GuestOs_GUEST_OS_LINUX)
 			if err != nil {
 				t.Fatal(err)
 			}
