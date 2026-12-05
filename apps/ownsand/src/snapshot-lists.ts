@@ -22,6 +22,8 @@ import {
 
 type ListSurface = "management" | "picker";
 
+export const LIST_SURFACES: readonly ListSurface[] = ["management", "picker"];
+
 // Keep the management page position independent of the picker's automatic
 // continuation. Both keys still match SnapshotService invalidation.
 function listKey<T extends DescMessage>(
@@ -32,12 +34,11 @@ function listKey<T extends DescMessage>(
   return [key[0], scope] as ConnectQueryKey<T>;
 }
 
-export function useSnapshots(
+export function snapshotListOptions(
+  transport: Transport,
   organizationId: string,
   surface: ListSurface,
-  enabled = true,
 ) {
-  const transport = useTransport();
   const options = createInfiniteQueryOptions(
     SnapshotService.method.listSnapshots,
     { organizationId, pageSize: 200, pageToken: "" },
@@ -46,10 +47,18 @@ export function useSnapshots(
       ...FOLLOW_ALL_PAGES_OPTIONS,
     },
   );
+  return { ...options, queryKey: listKey(options.queryKey, surface) };
+}
+
+export function useSnapshots(
+  organizationId: string,
+  surface: ListSurface,
+  enabled = true,
+) {
+  const transport = useTransport();
   const query = useInfiniteQuery({
-    ...options,
+    ...snapshotListOptions(transport, organizationId, surface),
     ...FOLLOW_ALL_PAGES_OPTIONS,
-    queryKey: listKey(options.queryKey, surface),
     enabled,
     refetchInterval: (q) => {
       if (

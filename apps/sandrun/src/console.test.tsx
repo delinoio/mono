@@ -4196,6 +4196,116 @@ describe("GitHub setup callback", () => {
     };
   }
 
+  // The top bar also has an organization combobox.
+  const setupMain = () => within(screen.getByRole("main"));
+
+  /**
+   * Loads the organization list on the home page, so that the shared cache
+   * holds `cached`, then opens the callback while the visit's own list request
+   * waits on the returned controls.
+   */
+  async function openCallbackWithCachedList(
+    cached: (typeof MOCK_IDS)[keyof typeof MOCK_IDS][],
+  ) {
+    const fixture = await setupRefreshFixture();
+    const only = (ids: string[]) =>
+      fixture.eligible.filter((org) => ids.includes(org.organizationId));
+    fixture.setList(async () => only(cached));
+    renderConsole("/", { transport: fixture.transport, staleTime: 10_000 });
+    await screen.findByRole("heading", { name: "Organizations" });
+    expect(fixture.listRequest).toHaveBeenCalledTimes(1);
+    const visitList = fixture.holdList();
+    await act(async () => {
+      window.history.pushState(null, "", callbackPath);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    // The cached list is still fresh for the shared client, so only the
+    // visit's own request can produce the second list call.
+    await waitFor(() => expect(fixture.listRequest).toHaveBeenCalledTimes(2));
+    return { fixture, visitList, only };
+  }
+
+  test("links only after the visit's own list refresh shows a sole eligible organization", async () => {
+    const { fixture, visitList, only } = await openCallbackWithCachedList([
+      MOCK_IDS.globex,
+    ]);
+    await settle();
+    expect(fixture.linkRequest).not.toHaveBeenCalled();
+    expect(setupMain().queryByRole("combobox")).toBeNull();
+    expect(screen.queryByText(eligibilityNotice)).toBeNull();
+    expect(
+      screen.getByRole("status", { name: "Loading your organizations" }),
+    ).toBeTruthy();
+
+    await act(async () => visitList.resolve(only([MOCK_IDS.acme])));
+    await waitFor(() => expect(fixture.linkRequest).toHaveBeenCalledTimes(1));
+    expect(fixture.linkRequest).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ organizationId: MOCK_IDS.acme }),
+    );
+    await settle();
+    expect(fixture.linkRequest).toHaveBeenCalledTimes(1);
+  });
+
+  test("keeps the callback with a retry notice when the visit's list refresh fails", async () => {
+    const { fixture, visitList, only } = await openCallbackWithCachedList([
+      MOCK_IDS.globex,
+    ]);
+    await act(async () =>
+      visitList.reject(new ConnectError("internal", Code.Internal)),
+    );
+    expect(await screen.findByText(refreshNotice)).toBeTruthy();
+    await settle();
+    expect(fixture.linkRequest).not.toHaveBeenCalled();
+    expect(setupMain().queryByRole("combobox")).toBeNull();
+    expect(screen.queryByText(eligibilityNotice)).toBeNull();
+    expect(window.location.pathname).toBe("/github/setup");
+
+    fixture.setList(async () => only([MOCK_IDS.acme]));
+    await click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(fixture.linkRequest).toHaveBeenCalledTimes(1));
+    expect(fixture.linkRequest).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        organizationId: MOCK_IDS.acme,
+        githubInstallationId: 51000001n,
+        code: "gh_code",
+        state: "mock-state",
+      }),
+    );
+  });
+
+  test("shows the picker only for the visit's own list and does not latch it from a cached list", async () => {
+    const { fixture, visitList, only } = await openCallbackWithCachedList([
+      MOCK_IDS.globex,
+      MOCK_IDS.acme,
+    ]);
+    await settle();
+    expect(setupMain().queryByRole("combobox")).toBeNull();
+    expect(fixture.linkRequest).not.toHaveBeenCalled();
+
+    // The cached list had two choices, but the visit's list has only one. The
+    // cached choices must not have required a confirmation.
+    await act(async () => visitList.resolve(only([MOCK_IDS.acme])));
+    await waitFor(() => expect(fixture.linkRequest).toHaveBeenCalledTimes(1));
+    expect(fixture.linkRequest).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ organizationId: MOCK_IDS.acme }),
+    );
+  });
+
+  test("shows the picker from the visit's own list when several organizations are eligible", async () => {
+    const { fixture, visitList, only } = await openCallbackWithCachedList([
+      MOCK_IDS.globex,
+    ]);
+    await act(async () =>
+      visitList.resolve(only([MOCK_IDS.globex, MOCK_IDS.acme])),
+    );
+    await chooseOrganization("Acme Robotics (owner)");
+    expect(fixture.linkRequest).not.toHaveBeenCalled();
+    await click(submitButton());
+    expect(fixture.linkRequest).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ organizationId: MOCK_IDS.acme }),
+    );
+  });
+
   test("a GitHub organization mismatch requires another explicit choice with the same callback", async () => {
     const mock = createMockTransport();
     const github = createClient(GitHubService, mock);

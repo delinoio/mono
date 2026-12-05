@@ -121,6 +121,7 @@ createRoot(root).render(
         signIn: async () => {},
         signInFailed: false,
         signOut: async () => {},
+        signOutFailed: false,
         getAccessToken: async () => undefined,
       }}
     >

@@ -610,12 +610,72 @@ func TestPostDrainSessionEnd(t *testing.T) {
 		{name: "invalid frame wins over normal end", failed: shut, failErr: invalid, endErr: &errSessionEnded{}, want: invalid},
 		{name: "channel closure only", failed: open, endErr: closed, want: closed},
 		{name: "non-validation failure keeps end error", failed: shut, failErr: other, endErr: closed, want: closed},
+		{name: "failed stream without error keeps end error", failed: shut, endErr: closed, want: closed},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := postDrainSessionEnd(tt.failed, tt.failErr, tt.endErr); got != tt.want {
+			t.Parallel()
+			if got := postDrainSessionEnd(tt.failed, func() error { return tt.failErr }, tt.endErr); got != tt.want {
 				t.Fatalf("postDrainSessionEnd = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestPostDrainSessionEndReadsFailErrAfterFailed pins the ordering that makes
+// the failure error safe to read: the stream writes it before it closes
+// failed, so the read must wait for a receive from failed.
+func TestPostDrainSessionEndReadsFailErrAfterFailed(t *testing.T) {
+	t.Parallel()
+	closed := &errP2PFailed{cause: errors.New("channel closed")}
+	reads := 0
+	failErr := func() error {
+		reads++
+		return nil
+	}
+	if got := postDrainSessionEnd(make(chan struct{}), failErr, closed); got != closed || reads != 0 {
+		t.Fatalf("open failed: got %v with %d failErr reads, want %v with none", got, reads, closed)
+	}
+	shut := make(chan struct{})
+	close(shut)
+	if got := postDrainSessionEnd(shut, failErr, closed); got != closed || reads != 1 {
+		t.Fatalf("closed failed: got %v with %d failErr reads, want %v with one", got, reads, closed)
+	}
+}
+
+// TestStreamRecvSessionEndRacesStreamFailure shuts the session down while the
+// receive callback concurrently fails the stream. The session-done branch must
+// not read the failure error before it observes failed closed: under -race an
+// unordered read is reported as a data race. Either outcome of the race is a
+// valid classification; a published validation error is then always kept.
+func TestStreamRecvSessionEndRacesStreamFailure(t *testing.T) {
+	t.Parallel()
+	invalid := &errInvalidFrame{cause: datapath.ErrMalformedFrame}
+	ended := &errP2PFailed{cause: errors.New("channel closed")}
+	for i := 0; i < 500; i++ {
+		s := &p2pSession{done: make(chan struct{}), endErr: ended}
+		close(s.done)
+		st := &p2pStream{s: s, id: 1, ch: make(chan *ownsandv1.DataFrame, 1), closed: make(chan struct{}), failed: make(chan struct{})}
+		gate := make(chan struct{})
+		finished := make(chan struct{})
+		go func() {
+			defer close(finished)
+			<-gate
+			st.fail(invalid)
+		}()
+		close(gate)
+		f, err := st.recvNext(t.Context(), nil)
+		if f != nil || (err != error(invalid) && err != error(ended)) {
+			t.Fatalf("iteration %d: recvNext = (%v, %v), want (nil, invalid frame or session end)", i, f, err)
+		}
+		<-finished
+		// Once the failure is published, it keeps precedence over the session
+		// end after the queue drains.
+		if f, err := st.recvNext(t.Context(), nil); f != nil || (err != error(invalid) && err != error(ended)) {
+			t.Fatalf("iteration %d: recvNext after fail = (%v, %v)", i, f, err)
+		}
+		if got := postDrainSessionEnd(st.failed, func() error { return st.failErr }, ended); got != error(invalid) {
+			t.Fatalf("iteration %d: published failure = %v, want the invalid frame error", i, got)
+		}
 	}
 }

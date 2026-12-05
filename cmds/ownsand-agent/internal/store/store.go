@@ -34,6 +34,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/delinoio/mono/go/uuidv7"
 	"github.com/delinoio/mono/internal/atomicfile"
 	"github.com/delinoio/mono/internal/fsutil"
 )
@@ -521,11 +522,23 @@ func (s *Store) DeleteSnapshot(id string) error {
 // transferArchivePattern matches the temporary archives that snapxfer creates
 // in snapshots/ with CreateTemp: ".export-<id>-<digits>.tar" and
 // ".import-<id>-<digits>.tar". Keep it in step with the prefixes in snapxfer.
-var transferArchivePattern = regexp.MustCompile(`^\.(export|import)-.+-[0-9]+\.tar$`)
+// The first group captures the ID. isTransferArchive accepts the name only when
+// the ID is a UUID v7, the form that the snapshot command validates, so a file
+// that merely looks like a transfer archive stays in place.
+var transferArchivePattern = regexp.MustCompile(`^\.(?:export|import)-(.+)-[0-9]+\.tar$`)
+
+// isTransferArchive reports whether name is a transfer archive that snapxfer
+// can generate: the export or import prefix, a UUID v7 snapshot ID and the
+// numeric CreateTemp suffix.
+func isTransferArchive(name string) bool {
+	m := transferArchivePattern.FindStringSubmatch(name)
+	return m != nil && uuidv7.Valid(m[1])
+}
 
 // LoadSnapshots decodes every snapshot record with decode. It passes
 // directories with no published record to handleIncomplete for cleanup.
-// It removes abandoned snapshot transfer archives and leaves other files. A
+// It removes abandoned snapshot transfer archives, whose names carry a UUID v7
+// snapshot ID, and leaves other files. A
 // failed archive removal does not stop the load: it goes to handleArchiveError
 // and the next start retries it. Failures to read or decode a published record
 // still end the load.
@@ -536,7 +549,7 @@ func (s *Store) LoadSnapshots(decode func(data []byte) error, handleIncomplete f
 	}
 	for _, e := range entries {
 		if !e.IsDir() {
-			if e.Type().IsRegular() && transferArchivePattern.MatchString(e.Name()) {
+			if e.Type().IsRegular() && isTransferArchive(e.Name()) {
 				path := s.Path(SnapshotsDir, e.Name())
 				if err := removeFile(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 					handleArchiveError(path, err)

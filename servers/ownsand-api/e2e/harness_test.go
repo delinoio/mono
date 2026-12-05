@@ -184,23 +184,55 @@ type buildSteps struct {
 	build func(root, dir string) error
 }
 
+// buildBudget bounds one build command so a stalled toolchain cannot block
+// every test that needs the binaries.
+type buildBudget struct {
+	// timeout is how long the command may run before it is killed.
+	timeout time.Duration
+	// waitDelay is how long the command may take to release its output pipes
+	// after the kill, because toolchain descendants can keep them open.
+	waitDelay time.Duration
+}
+
+// goBuildBudget is the budget of the real build. A cold build of the four
+// binaries takes minutes; the limit only has to end a stalled build.
+var goBuildBudget = buildBudget{timeout: 15 * time.Minute, waitDelay: 10 * time.Second}
+
+// runBuildCommand runs the go build command in dir and returns its combined
+// output in the error when it fails. When the command runs longer than the
+// budget, it is killed and the error wraps context.DeadlineExceeded. A nil env
+// inherits the environment of the test binary. Tests pass another command to
+// check the budget without the Go toolchain.
+func runBuildCommand(budget buildBudget, dir string, env []string, name string, args ...string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), budget.timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Dir = dir
+	cmd.Env = env
+	cmd.WaitDelay = budget.waitDelay
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		return nil
+	}
+	if ctx.Err() != nil {
+		return fmt.Errorf("go build: timed out after %s (%w): %v\n%s", budget.timeout, ctx.Err(), err, out)
+	}
+	return fmt.Errorf("go build: %v\n%s", err, out)
+}
+
 // goBuildSteps are the steps that build the real binaries.
 var goBuildSteps = buildSteps{
 	mkdirTemp:  func() (string, error) { return os.MkdirTemp("", "ownsand-e2e-bin-") },
 	moduleRoot: findModuleRoot,
 	build: func(root, dir string) error {
-		cmd := exec.Command("go", "build", "-buildvcs=false", "-o", dir+string(filepath.Separator),
+		return runBuildCommand(goBuildBudget, root, nil, "go", "build", "-buildvcs=false", "-o", dir+string(filepath.Separator),
 			"./servers/ownsand-api/cmd/ownsand-api", "./cmds/ownsand-agent", "./cmds/ownsand-guest", "./cmds/ownsand")
-		cmd.Dir = root
-		if out, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("go build: %v\n%s", err, out)
-		}
-		return nil
 	},
 }
 
 // newBinaryBuilder returns a function that runs the steps once and returns the
-// same directory or the same error on every call. A step reports every failure
+// same directory or the same error on every call. A build that exceeds its
+// budget is such an error, so it releases every caller. A step reports every failure
 // as an error and never ends the calling goroutine: sync.Once treats a
 // runtime.Goexit, such as t.Fatal, as a normal return, so later callers would
 // get an unbuilt directory and no error. A failed build removes its directory.

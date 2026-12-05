@@ -60,6 +60,7 @@ import {
 import { useDevices } from "../devices.ts";
 import {
   deviceOptionLabel,
+  deviceSelectLabels,
   formatMib,
   formatPlainNumber,
   formatTime,
@@ -144,6 +145,15 @@ export function SandboxesPage() {
   const { devices } = deviceList;
   const deviceNames = useMemo(
     () => new Map(devices.map((d) => [d.deviceId, d.name])),
+    [devices],
+  );
+  // The filter shows the name alone, so devices with the same name need the
+  // ID in their option text.
+  const filterLabels = useMemo(
+    () =>
+      deviceSelectLabels(
+        devices.map((d) => ({ deviceId: d.deviceId, label: d.name })),
+      ),
     [devices],
   );
   const deviceId = deviceFilter?.id;
@@ -303,7 +313,7 @@ export function SandboxesPage() {
           </SelectOption>
           {devices.map((d) => (
             <SelectOption key={d.deviceId} value={d.deviceId}>
-              {d.name}
+              {filterLabels.get(d.deviceId)}
             </SelectOption>
           ))}
         </Select>
@@ -557,6 +567,18 @@ function CreateSandboxDialog({
   const selectedSource = sourceOptions.find(
     (option) => option.value === source,
   );
+  // Each option shows the name and the state. Devices with the same text also
+  // show their ID.
+  const deviceOptionLabels = useMemo(
+    () =>
+      deviceSelectLabels(
+        devices.map((d) => ({
+          deviceId: d.deviceId,
+          label: deviceOptionLabel(d.name, d.state, i18n),
+        })),
+      ),
+    [devices, i18n],
+  );
   const selectedDevice = devices.find((item) => item.deviceId === device);
   const deviceUnavailable = device !== ALL && !selectedDevice;
   const retryAttempt = attempt?.status === "unconfirmed" ? attempt : undefined;
@@ -663,11 +685,7 @@ function CreateSandboxDialog({
             monotonicDeadline: performance.now() + CREATE_RESERVATION_MS,
             sourceLabel: selectedSource.label,
             deviceLabel: selectedDevice
-              ? deviceOptionLabel(
-                  selectedDevice.name,
-                  selectedDevice.state,
-                  i18n,
-                )
+              ? deviceOptionLabels.get(selectedDevice.deviceId)
               : undefined,
             request: {
               organizationId,
@@ -907,7 +925,7 @@ function CreateSandboxDialog({
           </SelectOption>
           {devices.map((d) => (
             <SelectOption key={d.deviceId} value={d.deviceId}>
-              {deviceOptionLabel(d.name, d.state, i18n)}
+              {deviceOptionLabels.get(d.deviceId)}
             </SelectOption>
           ))}
           {!selectedDevice && attempt?.deviceLabel ? (

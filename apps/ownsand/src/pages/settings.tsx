@@ -396,12 +396,22 @@ function OwnerActions({
         description={t("ownership.dialog.description")}
         confirmLabel={t("ownership.title")}
         onConfirm={async () => {
-          if (terminalMembersError || selectedMember === undefined) return;
+          if (target === null) return false;
+          // A roster response can update the cache before React renders the
+          // open confirmation, so resolve the target from the current cache.
+          // A terminal error or a removed or owner member retires the
+          // confirmation without a request.
+          const current = members.getCurrentMember(target);
+          if (current === undefined || current.role === Role.OWNER) {
+            setTarget(null);
+            setConfirmTransfer(false);
+            return false;
+          }
           transferConfirmed.current = true;
           try {
             await transfer.mutateAsync({
               organizationId,
-              userId: selectedMember.userId,
+              userId: current.userId,
             });
           } catch (error) {
             // A failed transfer keeps the owner section and its focus.

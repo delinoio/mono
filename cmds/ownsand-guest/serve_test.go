@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -21,15 +22,24 @@ func serveLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard
 func TestServeExitsWithFailureOnTerminalTunnelError(t *testing.T) {
 	fatal := make(chan error, 1)
 	started := make(chan struct{})
-	stopped := make(chan struct{})
+	// release is an independent barrier: the fake service stays blocked on it,
+	// not on ctx, so a serve that waited for the service to drain would not
+	// return while the test asserts the exit code.
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseService := func() { releaseOnce.Do(func() { close(release) }) }
+	// Unblock the service when the test fails before the release below.
+	t.Cleanup(releaseService)
+	// ctxErr receives the context error of the service after its release.
+	ctxErr := make(chan error, 1)
 	result := make(chan int, 1)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	go func() {
 		result <- serve(ctx, serveLogger(), fatal, func(ctx context.Context) error {
 			close(started)
-			<-ctx.Done()
-			close(stopped)
+			<-release
+			ctxErr <- ctx.Err()
 			return nil
 		})
 	}()
@@ -45,12 +55,18 @@ func TestServeExitsWithFailureOnTerminalTunnelError(t *testing.T) {
 			t.Fatalf("exit code %d, want 1", code)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("serve did not return after a terminal tunnel error")
+		t.Fatal("serve did not return after a terminal tunnel error while the guest service was still running")
 	}
+	// serve returned with the service blocked; now let the service finish
+	// and check that it was asked to stop.
+	releaseService()
 	select {
-	case <-stopped:
+	case err := <-ctxErr:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("service context error %v, want %v", err, context.Canceled)
+		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("the guest service was not asked to stop")
+		t.Fatal("the guest service did not finish after its release")
 	}
 }
 

@@ -91,6 +91,163 @@ func TestFakeAgentCreateRestorePath(t *testing.T) {
 	}
 }
 
+// newReportingAgent returns a fake agent whose stream ends at a server that
+// forwards every state report it receives, and a function that sends one state
+// report and returns what the server received.
+func newReportingAgent(t *testing.T) (*FakeAgent, func() *ownsandv1.StateReport) {
+	t.Helper()
+
+	reports := make(chan *ownsandv1.StateReport, 8)
+	handler := connect.NewBidiStreamHandler(ownsandv1connect.AgentServiceChannelProcedure,
+		func(_ context.Context, stream *connect.BidiStream[ownsandv1.ChannelRequest, ownsandv1.ChannelResponse]) error {
+			for {
+				req, err := stream.Receive()
+				if err != nil {
+					return err
+				}
+				reports <- req.GetEnvelope().GetStateReport()
+			}
+		})
+	server := httptest.NewUnstartedServer(handler)
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	t.Cleanup(server.Close)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	t.Cleanup(cancel)
+	a := (&Env{T: t}).NewFakeAgent(&Device{Epoch: "test-epoch"})
+	a.stream = ownsandv1connect.NewAgentServiceClient(server.Client(), server.URL).Channel(ctx)
+	t.Cleanup(func() { _ = a.stream.CloseResponse() })
+	return a, func() *ownsandv1.StateReport {
+		t.Helper()
+		a.SendStateReport()
+		select {
+		case report := <-reports:
+			return report
+		case <-ctx.Done():
+			t.Fatal("the server received no state report")
+			return nil
+		}
+	}
+}
+
+// TestFakeAgentPauseResumeKeepsRestorePath checks that a pause and a resume
+// keep the restore path that the sandbox booted with, as the real agent does,
+// in the command result, in the stored record and in the next state report,
+// and that every command stores the next revision.
+func TestFakeAgentPauseResumeKeepsRestorePath(t *testing.T) {
+	t.Parallel()
+
+	const sandboxID = "test-sandbox"
+	for _, tc := range []struct {
+		name string
+		// seed creates the sandbox record on the fake agent.
+		seed        func(a *FakeAgent)
+		restorePath ownsandv1.SandboxRestorePath
+		// resumeOnly skips the pause, so that the first command resumes the
+		// seeded record.
+		resumeOnly bool
+	}{
+		{
+			name: "created from a base image",
+			seed: func(a *FakeAgent) {
+				a.DefaultAnswer(&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_CreateSandbox{CreateSandbox: &ownsandv1.CreateSandboxCommand{
+					SandboxId: sandboxID, Source: &ownsandv1.CreateSandboxCommand_BaseImage{BaseImage: ownsandv1.BaseImage_BASE_IMAGE_LINUX},
+				}}})
+			},
+			restorePath: ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_BASE_IMAGE,
+		},
+		{
+			name: "created from a snapshot",
+			seed: func(a *FakeAgent) {
+				a.DefaultAnswer(&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_CreateSandbox{CreateSandbox: &ownsandv1.CreateSandboxCommand{
+					SandboxId: sandboxID, Source: &ownsandv1.CreateSandboxCommand_SnapshotId{SnapshotId: "test-snapshot"},
+				}}})
+			},
+			restorePath: ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_DISK_COLD_BOOT,
+		},
+		{
+			name: "seeded paused record",
+			seed: func(a *FakeAgent) {
+				a.SetSandboxRestorePath(sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED, 0, ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_MEMORY_STATE)
+			},
+			restorePath: ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_MEMORY_STATE,
+			resumeOnly:  true,
+		},
+		{
+			name: "seeded record without a restore path",
+			seed: func(a *FakeAgent) {
+				a.SetSandbox(sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED, 0)
+			},
+			restorePath: ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_UNSPECIFIED,
+			resumeOnly:  true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			a, report := newReportingAgent(t)
+			tc.seed(a)
+			if got := a.Sandbox(sandboxID).GetRestorePath(); got != tc.restorePath {
+				t.Fatalf("seeded restore path = %v, want %v", got, tc.restorePath)
+			}
+
+			type step struct {
+				name    string
+				command *ownsandv1.AgentCommand
+				state   ownsandv1.SandboxState
+			}
+			var steps []step
+			if !tc.resumeOnly {
+				steps = append(steps, step{"pause", &ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_PauseSandbox{
+					PauseSandbox: &ownsandv1.PauseSandboxCommand{SandboxId: sandboxID},
+				}}, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED})
+			}
+			steps = append(steps, step{"resume", &ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_ResumeSandbox{
+				ResumeSandbox: &ownsandv1.ResumeSandboxCommand{SandboxId: sandboxID},
+			}}, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING})
+
+			previous := a.Sandbox(sandboxID).GetRevision().GetCounter()
+			for _, st := range steps {
+				result := a.DefaultAnswer(st.command).GetSandbox().GetSandbox()
+				if result.GetState() != st.state {
+					t.Fatalf("%s result state = %v, want %v", st.name, result.GetState(), st.state)
+				}
+				if result.GetRevision().GetCounter() <= previous {
+					t.Errorf("%s revision counter = %d, want more than %d", st.name, result.GetRevision().GetCounter(), previous)
+				}
+				previous = result.GetRevision().GetCounter()
+
+				if got := result.GetRestorePath(); got != tc.restorePath {
+					t.Errorf("%s result restore path = %v, want %v", st.name, got, tc.restorePath)
+				}
+				stored := a.Sandbox(sandboxID)
+				if !proto.Equal(stored, result) {
+					t.Errorf("stored sandbox after %s = %v, want the result %v", st.name, stored, result)
+				}
+				if got := report().GetSandboxes(); len(got) != 1 || !proto.Equal(got[0], result) {
+					t.Errorf("reported sandboxes after %s = %v, want [%v]", st.name, got, result)
+				}
+			}
+		})
+	}
+}
+
+// TestFakeAgentPauseResumeOfUnknownSandboxHasNoRestorePath checks that a
+// command for a sandbox that the fake agent never recorded stores a record
+// with no restore path, as before.
+func TestFakeAgentPauseResumeOfUnknownSandboxHasNoRestorePath(t *testing.T) {
+	t.Parallel()
+
+	a := (&Env{T: t}).NewFakeAgent(&Device{Epoch: "test-epoch"})
+	got := a.DefaultAnswer(&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_PauseSandbox{
+		PauseSandbox: &ownsandv1.PauseSandboxCommand{SandboxId: "unknown-sandbox"},
+	}}).GetSandbox().GetSandbox()
+	if got.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED || got.GetRestorePath() != ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_UNSPECIFIED {
+		t.Fatalf("pause of an unknown sandbox = %v, want a paused record without a restore path", got)
+	}
+}
+
 func TestFakeAgentReportSequenceIncreasesOnEveryReport(t *testing.T) {
 	t.Parallel()
 

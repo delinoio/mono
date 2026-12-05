@@ -6,6 +6,8 @@ import { MOCK_IDS, createMockTransport } from "./mock/mock-api.ts";
 import { TEST_SETUP_MS, renderConsole } from "./test-support.tsx";
 
 const WAIT = { timeout: 10_000 };
+/** Budget for the extra `waitFor` in the fallback case; finite and explicit. */
+const HREF_WAIT = { timeout: 1_000 };
 const SANDBOX = `/orgs/${MOCK_IDS.acme}/sandboxes/${MOCK_IDS.runningSandbox}`;
 
 beforeEach(() => {
@@ -60,7 +62,9 @@ describe("sandbox detail device name", () => {
         `/devices/${MOCK_IDS.buildBox}`,
       );
     },
-    TEST_SETUP_MS,
+    // Setup allowance plus the longest wait: the runner must outlast the
+    // Testing Library lookup so a missing link reports the lookup failure.
+    TEST_SETUP_MS + WAIT.timeout,
   );
 
   test(
@@ -72,13 +76,16 @@ describe("sandbox detail device name", () => {
         { name: MOCK_IDS.buildBox },
         WAIT,
       );
-      await waitFor(() =>
-        expect(link.getAttribute("href")).toContain(
-          `/devices/${MOCK_IDS.buildBox}`,
-        ),
+      await waitFor(
+        () =>
+          expect(link.getAttribute("href")).toContain(
+            `/devices/${MOCK_IDS.buildBox}`,
+          ),
+        HREF_WAIT,
       );
       expect(screen.queryByRole("link", { name: "build-box-1" })).toBeNull();
     },
-    TEST_SETUP_MS,
+    // Setup allowance plus both sequential waits (lookup, then href).
+    TEST_SETUP_MS + WAIT.timeout + HREF_WAIT.timeout,
   );
 });

@@ -106,6 +106,11 @@ type sandbox struct {
 	// runtimeStateUncertain requires Pause or Resume to confirm the live
 	// state before the manager can admit another snapshot.
 	runtimeStateUncertain bool
+	// stateRecoveryInFlight is true while a background recovery of the
+	// uncertain runtime state is admitted for this sandbox, so at most one
+	// recovery runs per sandbox. Tick sets it under Manager.mu together with
+	// the m.bg admission, and the recovery clears it when it ends.
+	stateRecoveryInFlight bool
 	// snapshotPausedVM tracks a pause reported by the runtime until the new
 	// record is saved. The visible record keeps its previous state and revision.
 	snapshotPausedVM vmruntime.VM
@@ -240,8 +245,8 @@ type Manager struct {
 	removalHook           func(id string) error
 	importWaiterHook      func(id string)
 	// bg tracks the background sandbox ends (TTL expiries and unexpected
-	// VM exits). Add is called only under mu while closed is false, so
-	// that Close can wait for them.
+	// VM exits) and the runtime-state recoveries. Add is called only under
+	// mu while closed is false, so that Close can wait for them.
 	bg sync.WaitGroup
 }
 
@@ -1791,7 +1796,11 @@ func (m *Manager) Tick(ctx context.Context, resend bool) {
 			snapshotPauses = append(snapshotPauses, sb)
 			continue
 		}
-		if sb.runtimeStateUncertain && sb.vm != nil && m.canPublishPauseResumeLocked(sb, now) {
+		if sb.runtimeStateUncertain && sb.vm != nil && !sb.stateRecoveryInFlight && m.canPublishPauseResumeLocked(sb, now) {
+			// Admit the recovery under m.mu while the manager is open, so
+			// Close and RemoveAll can drain it through m.bg.
+			sb.stateRecoveryInFlight = true
+			m.bg.Add(1)
 			stateRecoveries = append(stateRecoveries, sb)
 		}
 		if sb.pauseResumeSavePending && m.canPublishPauseResumeLocked(sb, now) {
@@ -1863,10 +1872,27 @@ func (m *Manager) Tick(ctx context.Context, resend bool) {
 		// Leave busy sandboxes for a later tick. A command in flight owns
 		// the runtime state and reconciles it itself.
 		if !sb.cmdMu.TryLock() {
+			m.mu.Lock()
+			sb.stateRecoveryInFlight = false
+			m.mu.Unlock()
+			m.bg.Done()
 			continue
 		}
-		m.recoverRuntimeState(ctx, sb)
-		sb.cmdMu.Unlock()
+		// The recovery waits on a native pause or resume for up to 10
+		// seconds, so it runs outside the housekeeping scan: a blocked
+		// recovery of one sandbox must not delay the expiry of the others.
+		// The goroutine inherits the command lock that TryLock took, so the
+		// recovery stays serialized with the commands of the sandbox.
+		go func(sb *sandbox) {
+			defer m.bg.Done()
+			defer func() {
+				m.mu.Lock()
+				sb.stateRecoveryInFlight = false
+				m.mu.Unlock()
+			}()
+			defer sb.cmdMu.Unlock()
+			m.recoverRuntimeState(ctx, sb)
+		}(sb)
 	}
 	if m.beforeIdleReports != nil {
 		m.beforeIdleReports(reports)

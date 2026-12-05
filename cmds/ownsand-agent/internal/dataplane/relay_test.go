@@ -53,31 +53,64 @@ func (rc *relayConn) send(f *ownsandv1.DataFrame) {
 	}
 }
 
-// next returns the next frame other than connection keepalives.
-func (rc *relayConn) next() *ownsandv1.DataFrame {
-	rc.t.Helper()
+// relayFrameWait bounds how long next and nextOn wait for one frame.
+const relayFrameWait = 20 * time.Second
+
+// recv returns the next frame other than connection keepalives, or false when
+// deadline fires first. The caller owns the deadline, so frames that recv
+// skips never restart it.
+func (rc *relayConn) recv(deadline <-chan time.Time) (*ownsandv1.DataFrame, bool) {
 	for {
 		select {
 		case f := <-rc.frames:
 			if f.GetKind() == ownsandv1.DataFrameKind_DATA_FRAME_KIND_RELAY_KEEPALIVE && !f.GetRelayKeepalive().GetEchoRequested() {
 				continue
 			}
-			return f
-		case <-time.After(20 * time.Second):
-			rc.t.Fatal("no relay frame from the agent")
+			return f, true
+		case <-deadline:
+			return nil, false
 		}
 	}
 }
 
-// nextOn returns the next frame of stream id, skipping exec keepalives.
-func (rc *relayConn) nextOn(id uint64) *ownsandv1.DataFrame {
-	rc.t.Helper()
+// recvOn returns the next frame of stream id, skipping exec keepalives, or
+// false when deadline fires first. Frames of other streams are discarded.
+func (rc *relayConn) recvOn(deadline <-chan time.Time, id uint64) (*ownsandv1.DataFrame, bool) {
 	for {
-		f := rc.next()
+		f, ok := rc.recv(deadline)
+		if !ok {
+			return nil, false
+		}
 		if f.GetStreamId() == id && f.GetExecEvent().GetKeepalive() == nil {
-			return f
+			return f, true
 		}
 	}
+}
+
+// next returns the next frame other than connection keepalives. One call
+// waits at most relayFrameWait in total, however many keepalives it skips.
+func (rc *relayConn) next() *ownsandv1.DataFrame {
+	rc.t.Helper()
+	timer := time.NewTimer(relayFrameWait)
+	defer timer.Stop()
+	f, ok := rc.recv(timer.C)
+	if !ok {
+		rc.t.Fatal("no relay frame from the agent")
+	}
+	return f
+}
+
+// nextOn returns the next frame of stream id, skipping exec keepalives. One
+// call waits at most relayFrameWait in total, however many frames it skips.
+func (rc *relayConn) nextOn(id uint64) *ownsandv1.DataFrame {
+	rc.t.Helper()
+	timer := time.NewTimer(relayFrameWait)
+	defer timer.Stop()
+	f, ok := rc.recvOn(timer.C, id)
+	if !ok {
+		rc.t.Fatalf("no relay frame on stream %d from the agent", id)
+	}
+	return f
 }
 
 type relayEnv struct {
@@ -1411,23 +1444,14 @@ func TestRelayLoopFollowsNewChannel(t *testing.T) {
 	for _, authFails := range []bool{true, false} {
 		t.Run(fmt.Sprintf("auth_fails=%v", authFails), func(t *testing.T) {
 			e := newRelayEnv(t, Timing{ReconnectMax: 300 * time.Millisecond}, RelayLimits{})
-			entered := make(chan struct{}, 1)
-			gate := make(chan struct{})
-			hook := func(ctx context.Context) error {
-				select {
-				case entered <- struct{}{}:
-				default:
-				}
-				select {
-				case <-gate:
-				case <-ctx.Done():
-					return ctx.Err()
-				}
-				if authFails {
-					return errors.New("authentication failed")
-				}
-				return nil
+			// The old callback ignores cancellation, so it returns its
+			// scripted result late, after its channel was replaced, instead
+			// of returning from a canceled context.
+			want := error(nil)
+			if authFails {
+				want = errors.New("authentication failed")
 			}
+			hook, entered, release, returned := newRelayCredentialResultGate(t, want)
 			e.beforeAuth.Store(&hook)
 			e.execGrant(e.execReq("/bin/sh", "-c", ":"))
 			select {
@@ -1443,7 +1467,15 @@ func TestRelayLoopFollowsNewChannel(t *testing.T) {
 			e.dp.ChannelOpened(e.ch)
 			g := e.execGrant(e.execReq("/bin/sh", "-c", ":"))
 			e.beforeAuth.Store(nil)
-			close(gate)
+			release()
+			select {
+			case got := <-returned:
+				if !errors.Is(got, want) {
+					t.Fatalf("old credential callback returned %v, want the scripted result %v", got, want)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("old credential callback did not return its scripted result")
+			}
 			rc := e.conn()
 			e.openOK(rc, 1, g.GetGrantId())
 		})
@@ -1860,9 +1892,19 @@ func (e *relayEnv) relayRunning() bool {
 // newRelayCredentialGate holds the first credential callback until release.
 // The callback ignores cancellation so tests can model a late response.
 func newRelayCredentialGate(t *testing.T) (func(context.Context) error, <-chan struct{}, func()) {
+	hook, entered, release, _ := newRelayCredentialResultGate(t, nil)
+	return hook, entered, release
+}
+
+// newRelayCredentialResultGate is newRelayCredentialGate with a scripted
+// result. The first callback returns result after release and reports it on
+// the returned channel, so a test observes the late result itself. The
+// channel holds at most one value, and later callbacks return result at once.
+func newRelayCredentialResultGate(t *testing.T, result error) (func(context.Context) error, <-chan struct{}, func(), <-chan error) {
 	var started atomic.Bool
 	entered := make(chan struct{})
 	gate := make(chan struct{})
+	returned := make(chan error, 1)
 	release := sync.OnceFunc(func() { close(gate) })
 	t.Cleanup(release)
 
@@ -1870,10 +1912,11 @@ func newRelayCredentialGate(t *testing.T) (func(context.Context) error, <-chan s
 		if !started.Swap(true) {
 			close(entered)
 			<-gate
+			returned <- result
 		}
-		return nil
+		return result
 	}
-	return hook, entered, release
+	return hook, entered, release, returned
 }
 
 func TestRelayCredentialGate(t *testing.T) {
