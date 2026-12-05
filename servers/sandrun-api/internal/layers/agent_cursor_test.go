@@ -2230,8 +2230,11 @@ func TestCursorWatchReconnect(t *testing.T) {
 		o.CreateError = connect.NewWireError(connect.CodeUnavailable, errors.New("full"))
 	})
 	lists := w.cursor.Lists()
-	w.cursor.DropStreams()
+	// Queue the request silently (no created event) before the stream drops, so
+	// it is already pending when the reconnect lists. Dropping first would let
+	// the reconnect list snapshot before the enqueue and miss the request.
 	w.cursor.AddRequest("bc-missed", false)
+	w.cursor.DropStreams()
 	w.requestBySource(t, "bc-missed")
 	if w.cursor.Lists() <= lists {
 		t.Fatal("no list after the reconnect")
