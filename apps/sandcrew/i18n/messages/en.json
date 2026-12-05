@@ -221,6 +221,7 @@
   "newSession.error.runnerProfile": "The runner profile is no longer available. Choose another profile.",
   "newSession.loadingOptions": "Loading agent options",
   "newSession.error.options": "Could not load agent options.",
+  "newSession.error.incompleteReply": "The service answered without the new session. Check the session list, then try again.",
   "newSession.mode": "Mode",
   "newSession.label": "Label (optional)",
   "newSession.labelHelp": "Helps you find the session in the list.",

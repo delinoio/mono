@@ -218,6 +218,7 @@
   "newSession.error.runnerProfile": "このランナープロファイルは利用できなくなりました。別のプロファイルを選択してください。",
   "newSession.loadingOptions": "エージェントのオプションを読み込み中",
   "newSession.error.options": "エージェントのオプションを読み込めませんでした。",
+  "newSession.error.incompleteReply": "サービスが新しいセッションなしで応答しました。セッション一覧を確認してから、もう一度お試しください。",
   "newSession.mode": "モード",
   "newSession.label": "ラベル（任意）",
   "newSession.labelHelp": "一覧でセッションを見つけやすくなります。",

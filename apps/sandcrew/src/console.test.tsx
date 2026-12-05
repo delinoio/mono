@@ -165,6 +165,31 @@ function recording(transport: Transport) {
   return { transport: recorded, calls };
 }
 
+const INCOMPLETE_REPLY_MESSAGE =
+  "The service answered without the new session. Check the session list, then try again.";
+
+/**
+ * A transport whose reply to one method carries the given session (`undefined`
+ * omits it), the way an incomplete reply of the service does.
+ */
+function withReplySession(
+  base: Transport,
+  methodName: string,
+  session: Session | undefined,
+): Transport {
+  return {
+    ...base,
+    async unary(method, ...rest) {
+      const response = await base.unary(method, ...rest);
+      if (method.name !== methodName) return response;
+      return {
+        ...response,
+        message: { ...(response.message as object), session },
+      } as never;
+    },
+  };
+}
+
 function renderConsole(
   path: string,
   options: {
@@ -2147,6 +2172,44 @@ describe("new-session form", () => {
     await click(screen.getByRole("button", { name: "Start session" }));
     expect(await screen.findByText("Enter the first message.")).toBeTruthy();
   });
+
+  test.each([
+    ["omits the session", undefined],
+    ["has an empty session id", create(SessionSchema, { sessionId: "" })],
+  ])(
+    "shows an error and keeps the draft when the reply %s",
+    async (_, session) => {
+      const transport = withReplySession(
+        createMockTransport({ agentStepMs: 5 }),
+        "CreateSession",
+        session,
+      );
+      const newSessionPath = `/orgs/${ACME}/sessions/new`;
+      renderConsole(newSessionPath, { transport });
+      await type(
+        await screen.findByRole("textbox", { name: "First message" }),
+        "Build",
+      );
+      await click(screen.getByRole("button", { name: "Start session" }));
+      const notice = await screen.findByText(INCOMPLETE_REPLY_MESSAGE);
+      expect(notice.closest('[role="alert"]')).not.toBeNull();
+      expect(window.location.pathname).toBe(newSessionPath);
+      expect(
+        (
+          screen.getByRole("textbox", {
+            name: "First message",
+          }) as HTMLInputElement
+        ).value,
+      ).toBe("Build");
+      expect(
+        (
+          screen.getByRole("button", {
+            name: "Start session",
+          }) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false);
+    },
+  );
 });
 
 describe("chat view", () => {
@@ -3694,6 +3757,47 @@ describe("chat view", () => {
     await settle();
     expect(window.location.pathname).toBe(settingsPath);
   });
+
+  test.each([
+    ["omits the session", undefined],
+    ["has an empty session id", create(SessionSchema, { sessionId: "" })],
+  ])(
+    "shows an error and keeps the draft when the restart reply %s",
+    async (_, session) => {
+      const endedPath = `/orgs/${ACME}/sessions/${MOCK_IDS.endedSession}`;
+      renderConsole(endedPath, {
+        transport: withReplySession(
+          createMockTransport({ agentStepMs: 5 }),
+          "RestartSessionFromTranscript",
+          session,
+        ),
+      });
+      const ended = await screen.findByRole("region", {
+        name: "Session ended",
+      });
+      await type(
+        within(ended).getByRole("textbox", {
+          name: "First message of the new session",
+        }),
+        "Continue",
+      );
+      await click(
+        within(ended).getByRole("button", {
+          name: "Start new session from transcript",
+        }),
+      );
+      const notice = await within(ended).findByText(INCOMPLETE_REPLY_MESSAGE);
+      expect(notice.closest('[role="alert"]')).not.toBeNull();
+      expect(window.location.pathname).toBe(endedPath);
+      expect(
+        (
+          within(ended).getByRole("textbox", {
+            name: "First message of the new session",
+          }) as HTMLTextAreaElement
+        ).value,
+      ).toBe("Continue");
+    },
+  );
 
   test("explains an agent installation failure", async () => {
     renderConsole(`/orgs/${ACME}/sessions/${MOCK_IDS.installFailedSession}`);

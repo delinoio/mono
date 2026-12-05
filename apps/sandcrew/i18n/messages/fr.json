@@ -218,6 +218,7 @@
   "newSession.error.runnerProfile": "Le profil d’exécution n’est plus disponible. Choisissez un autre profil.",
   "newSession.loadingOptions": "Chargement des options de l’agent",
   "newSession.error.options": "Impossible de charger les options de l’agent.",
+  "newSession.error.incompleteReply": "Le service a répondu sans la nouvelle session. Consultez la liste des sessions, puis réessayez.",
   "newSession.mode": "Mode",
   "newSession.label": "Libellé (facultatif)",
   "newSession.labelHelp": "Vous aide à retrouver la session dans la liste.",

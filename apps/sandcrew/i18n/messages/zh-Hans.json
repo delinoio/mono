@@ -218,6 +218,7 @@
   "newSession.error.runnerProfile": "此运行器配置已不可用。请选择其他配置。",
   "newSession.loadingOptions": "正在加载智能体选项",
   "newSession.error.options": "无法加载代理选项。",
+  "newSession.error.incompleteReply": "服务返回的响应中没有新会话。请查看会话列表，然后重试。",
   "newSession.mode": "模式",
   "newSession.label": "标签（可选）",
   "newSession.labelHelp": "方便你在列表中找到此会话。",

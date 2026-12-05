@@ -164,6 +164,20 @@ export function SignOutFailureNotice() {
   );
 }
 
+/**
+ * The notice of a creation reply that lacks the new session. The call
+ * succeeded, so no request error exists to show; without this notice the
+ * form would stay silent and the user could not tell why nothing happened.
+ */
+export function IncompleteSessionReplyNotice() {
+  const { t } = useI18n();
+  return (
+    <div className="notice notice-error" role="alert">
+      <p>{t("newSession.error.incompleteReply")}</p>
+    </div>
+  );
+}
+
 /** A failed request with the recovery action for its error. */
 export function ErrorNotice({
   title,
