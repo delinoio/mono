@@ -465,6 +465,133 @@ func TestRunnerProfileRejectsWindowsBaseImage(t *testing.T) {
 	}
 }
 
+// TestRunnerProfileWindowsGuestRejectedBeforeOtherChecks covers the order of
+// the checks: an unsupported guest OS is reported before any other field or
+// integration error, on create and on update of a legacy WINDOWS profile.
+func TestRunnerProfileWindowsGuestRejectedBeforeOtherChecks(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	ctx := t.Context()
+	admin := w.env.User(w.org.Admin).Profile
+	orgID := w.org.ID
+	const guestMessage = "invalid guest_os: WINDOWS runner profiles are not supported yet: OwnSand Windows guests require NONE networking, but SandRun requires OUTBOUND. Select LINUX or MACOS and a matching source."
+	wantMessage := func(err error, message string) {
+		t.Helper()
+		var got *connect.Error
+		if !errors.As(err, &got) || got.Code() != connect.CodeInvalidArgument || got.Message() != message {
+			t.Fatalf("got %v, want invalid_argument: %s", err, message)
+		}
+	}
+	rows := func() (profiles int) {
+		t.Helper()
+		if err := w.env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM runner_profiles WHERE organization_id = $1", orgID).Scan(&profiles); err != nil {
+			t.Fatal(err)
+		}
+		return profiles
+	}
+	audits := func() [2]int {
+		t.Helper()
+		return [2]int{
+			countAudit(t, w.env, orgID, sandrunv1.AuditAction_AUDIT_ACTION_RUNNER_PROFILE_CREATED),
+			countAudit(t, w.env, orgID, sandrunv1.AuditAction_AUDIT_ACTION_RUNNER_PROFILE_UPDATED),
+		}
+	}
+	create := func(p *sandrunv1.RunnerProfile) error {
+		_, err := admin.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{OrganizationId: orgID, Profile: p}))
+		return err
+	}
+
+	linux := linuxDevProfile()
+	windows := proto.CloneOf(linux)
+	windows.GuestOs = sandrunv1.GuestOs_GUEST_OS_WINDOWS
+	windows.Source = &sandrunv1.RunnerProfile_BaseImage{BaseImage: windows.GuestOs}
+	windows.WorkspacePath = `C:\work`
+
+	noIdleTTL := proto.CloneOf(windows)
+	noIdleTTL.IdleTtl = nil
+	badName := proto.CloneOf(windows)
+	badName.Name = "Not Kebab"
+	missingIntegration := proto.CloneOf(windows)
+	missingIntegration.Name = "agent"
+	missingIntegration.WorkloadKind = sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION
+	missingIntegration.AgentIntegrationId = api.NewID()
+	missingIntegration.WorkspacePath = ""
+	for name, p := range map[string]*sandrunv1.RunnerProfile{
+		"valid":               windows,
+		"missing idle_ttl":    noIdleTTL,
+		"invalid name":        badName,
+		"missing integration": missingIntegration,
+	} {
+		if err := create(p); err == nil {
+			t.Fatalf("create %s Windows profile succeeded", name)
+		} else {
+			wantMessage(err, guestMessage)
+		}
+	}
+	// A supported guest OS reaches the ordinary validation.
+	noIdleTTLLinux := proto.CloneOf(linux)
+	noIdleTTLLinux.IdleTtl = nil
+	wantMessage(create(noIdleTTLLinux), "invalid idle_ttl: is required")
+	badNameLinux := proto.CloneOf(linux)
+	badNameLinux.Name = "Not Kebab"
+	wantMessage(create(badNameLinux), "invalid name: must be lowercase kebab-case, 1 to 40 characters")
+	if rows() != 0 || audits() != [2]int{} {
+		t.Fatal("rejected creates must not write a profile or an audit event")
+	}
+
+	created, err := admin.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{OrganizationId: orgID, Profile: linux}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.Msg.GetProfile().GetRunnerProfileId()
+	// Persist a legacy Windows profile, which a production API can no longer create.
+	if _, err := w.env.DB.Pool.Exec(ctx, "UPDATE runner_profiles SET guest_os = $2, base_image = $2, workspace_path = $3 WHERE runner_profile_id = $1",
+		id, int16(windows.GuestOs), windows.WorkspacePath); err != nil {
+		t.Fatal(err)
+	}
+	get := func() *sandrunv1.RunnerProfile {
+		t.Helper()
+		got, err := admin.GetRunnerProfile(ctx, connect.NewRequest(&sandrunv1.GetRunnerProfileRequest{OrganizationId: orgID, RunnerProfileId: id}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.Msg.GetProfile()
+	}
+	before, auditsBefore := get(), audits()
+	update := func(p *sandrunv1.RunnerProfile, paths ...string) error {
+		_, err := admin.UpdateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.UpdateRunnerProfileRequest{
+			OrganizationId: orgID, RunnerProfileId: id, Profile: p, UpdateMask: &fieldmaskpb.FieldMask{Paths: paths},
+		}))
+		return err
+	}
+	// The mask does not name guest_os, so the stored WINDOWS guest stays in
+	// effect even though the request carries LINUX.
+	renamed := proto.CloneOf(linux)
+	renamed.Name = "Not Kebab"
+	wantMessage(update(renamed, "name"), guestMessage)
+	wantMessage(update(noIdleTTLLinux, "idle_ttl"), guestMessage)
+	wantMessage(update(noIdleTTL, "guest_os", "idle_ttl"), guestMessage)
+	wantMessage(update(noIdleTTL, "idle_ttl", "guest_os"), guestMessage)
+	wantMessage(update(windows, "guest_os", "base_image", "workspace_path"), guestMessage)
+	// A mask that sets a supported guest OS reaches the ordinary validation.
+	noIdleTTLLinux.GuestOs = sandrunv1.GuestOs_GUEST_OS_LINUX
+	wantMessage(update(noIdleTTLLinux, "guest_os", "idle_ttl"), "invalid idle_ttl: is required")
+	if !proto.Equal(get(), before) || audits() != auditsBefore {
+		t.Fatal("rejected updates must not change the profile or record an audit event")
+	}
+	// An administrator can still repair the profile by setting a Linux guest.
+	repaired := proto.CloneOf(linux)
+	if err := update(repaired, "guest_os", "base_image", "workspace_path"); err != nil {
+		t.Fatalf("repair Windows profile: %v", err)
+	}
+	if got := get(); got.GetGuestOs() != sandrunv1.GuestOs_GUEST_OS_LINUX || got.GetBaseImage() != sandrunv1.GuestOs_GUEST_OS_LINUX {
+		t.Fatalf("repaired profile: %v", got)
+	}
+	if got := audits(); got != [2]int{auditsBefore[0], auditsBefore[1] + 1} {
+		t.Fatalf("audit events after repair = %v", got)
+	}
+}
+
 func TestRunnerProfileRejectsWindowsTemplate(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
