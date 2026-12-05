@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -19,6 +20,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -1138,11 +1140,21 @@ func useIPRouteDump(t *testing.T, dump func(context.Context) ([]byte, error)) {
 	t.Cleanup(func() { ipRouteDump = old })
 }
 
-// HostRoutes collects the routes of every IPv4 table, and the block set
+// emptyHostRouteReaders returns readers that succeed with no data apart from
+// the IPv4 route dump the test supplies, so the collection logic runs
+// without procfs, the `ip` command or the host's interfaces.
+func emptyHostRouteReaders(dump string) hostRouteReaders {
+	return hostRouteReaders{
+		ipv4Dump:          func(context.Context) ([]byte, error) { return []byte(dump), nil },
+		ipv6Routes:        func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("")), nil },
+		interfacePrefixes: func() ([]netip.Prefix, error) { return nil, nil },
+	}
+}
+
+// The collection reads the routes of every IPv4 table, and the block set
 // holds the prefix of a secondary table with its IPv4-mapped and NAT64 forms.
-func TestHostRoutesCollectsSecondaryTables(t *testing.T) {
-	useIPRouteDump(t, func(context.Context) ([]byte, error) { return []byte(ipRouteShowFixture), nil })
-	routes, onLink, err := HostRoutes()
+func TestCollectHostRoutesCollectsSecondaryTables(t *testing.T) {
+	routes, onLink, err := collectHostRoutes(t.Context(), emptyHostRouteReaders(ipRouteShowFixture))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1153,6 +1165,73 @@ func TestHostRoutesCollectsSecondaryTables(t *testing.T) {
 	v4, v6 := Blocked(routes, onLink)
 	if !has(v4, "198.51.100.0/24") || !has(v6, "::ffff:198.51.100.0/120") || !has(v6, "64:ff9b::c633:6400/120") {
 		t.Fatal("block set lacks the prefix of the secondary table or its mapped and NAT64 forms")
+	}
+}
+
+// A missing IPv6 route table is tolerated; every other read error of an
+// ancillary source is returned unchanged.
+func TestCollectHostRoutesAncillaryReaders(t *testing.T) {
+	sentinel := errors.New("reader failed")
+	tests := []struct {
+		name    string
+		mutate  func(*hostRouteReaders)
+		wantErr error
+	}{
+		{
+			name: "missing IPv6 table",
+			mutate: func(r *hostRouteReaders) {
+				r.ipv6Routes = func() (io.ReadCloser, error) {
+					return nil, &fs.PathError{Op: "open", Path: "ipv6_route", Err: os.ErrNotExist}
+				}
+			},
+		},
+		{
+			name: "IPv6 table open error",
+			mutate: func(r *hostRouteReaders) {
+				r.ipv6Routes = func() (io.ReadCloser, error) { return nil, sentinel }
+			},
+			wantErr: sentinel,
+		},
+		{
+			name: "IPv6 table read error",
+			mutate: func(r *hostRouteReaders) {
+				r.ipv6Routes = func() (io.ReadCloser, error) { return io.NopCloser(iotest.ErrReader(sentinel)), nil }
+			},
+			wantErr: sentinel,
+		},
+		{
+			name: "interface prefixes error",
+			mutate: func(r *hostRouteReaders) {
+				r.interfacePrefixes = func() ([]netip.Prefix, error) { return nil, sentinel }
+			},
+			wantErr: sentinel,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			readers := emptyHostRouteReaders(ipRouteShowFixture)
+			tt.mutate(&readers)
+			routes, onLink, err := collectHostRoutes(t.Context(), readers)
+			if tt.wantErr == nil {
+				if err != nil || len(routes) == 0 {
+					t.Fatalf("collectHostRoutes = %v, %v, want the IPv4 routes and no error", routes, err)
+				}
+				return
+			}
+			if !errors.Is(err, tt.wantErr) || routes != nil || onLink != nil {
+				t.Fatalf("collectHostRoutes = %v, %v, %v, want no result and %v", routes, onLink, err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// The IPv4 route dump error is returned and no routes are reported.
+func TestCollectHostRoutesDumpError(t *testing.T) {
+	sentinel := errors.New("ip failed")
+	readers := emptyHostRouteReaders("")
+	readers.ipv4Dump = func(context.Context) ([]byte, error) { return nil, sentinel }
+	if routes, _, err := collectHostRoutes(t.Context(), readers); !errors.Is(err, sentinel) || routes != nil {
+		t.Fatalf("collectHostRoutes = %v, %v, want the dump error", routes, err)
 	}
 }
 
