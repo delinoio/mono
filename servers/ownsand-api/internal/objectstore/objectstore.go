@@ -239,13 +239,29 @@ type listResult struct {
 // maxListBodyBytes is the largest ListObjectsV2 response page accepted.
 const maxListBodyBytes = 16 << 20
 
-// decodeListResult decodes exactly one ListBucketResult document. Only
-// whitespace and comments may follow the root element.
+// decodeListResult decodes exactly one ListBucketResult document. Only an XML
+// declaration, a directive, comments and whitespace may precede the root
+// element, and only whitespace and comments may follow it.
 func decodeListResult(body []byte) (listResult, error) {
 	var list listResult
 	dec := xml.NewDecoder(bytes.NewReader(body))
-	if err := dec.Decode(&list); err != nil {
-		return listResult{}, err
+	// xml.Decoder.Decode skips every token before the first start element,
+	// including non-whitespace character data. Walk the prologue explicitly
+	// so that such content fails the listing.
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return listResult{}, err
+		}
+		if start, ok := tok.(xml.StartElement); ok {
+			if err := dec.DecodeElement(&list, &start); err != nil {
+				return listResult{}, err
+			}
+			break
+		}
+		if chars, ok := tok.(xml.CharData); ok && len(bytes.TrimSpace(chars)) != 0 {
+			return listResult{}, errors.New("objectstore: unexpected content before the list response")
+		}
 	}
 	for {
 		tok, err := dec.Token()

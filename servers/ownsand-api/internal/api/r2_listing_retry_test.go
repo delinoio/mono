@@ -106,6 +106,14 @@ func TestCleanupAndExportVerificationRetryInvalidR2Listings(t *testing.T) {
 			},
 		},
 		{
+			// A valid listing preceded by non-whitespace text must fail the
+			// whole page; the decoder must not skip the leading text.
+			name: "non-whitespace content before the root",
+			pages: []r2ListingPage{
+				{"", `garbage<ListBucketResult><Contents><Key>{{prefix}}1</Key><Size>1048576</Size></Contents><Contents><Key>{{prefix}}2</Key><Size>1048576</Size></Contents></ListBucketResult>`},
+			},
+		},
+		{
 			name: "continuation token with missing truncation flag",
 			pages: []r2ListingPage{
 				{"", `<ListBucketResult><Contents><Key>{{prefix}}1</Key><Size>1048576</Size></Contents><NextContinuationToken>next</NextContinuationToken></ListBucketResult>`},
