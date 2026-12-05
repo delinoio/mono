@@ -1628,14 +1628,17 @@ function createMockTransportFor(
           );
         }
         const value = secret("osi");
+        // Read the clock once so the lifetime is exactly seven days even when
+        // the clock advances between two reads.
+        const createdAtMs = now();
         const invitation = create(InvitationSchema, {
           invitationId: newMockId(),
           organizationId: req.organizationId,
           role: req.role,
           state: InvitationState.PENDING,
           createdBy: { kind: PrincipalKind.USER, id: userId },
-          createTime: ts(),
-          expireTime: ts(7 * 24 * HOUR),
+          createTime: timestampFromMs(createdAtMs),
+          expireTime: timestampFromMs(createdAtMs + 7 * DAY_MS),
           secretPrefix: value.slice(0, 8),
         });
         org.invitations.push({ invitation, secret: value });
