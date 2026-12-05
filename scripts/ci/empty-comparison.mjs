@@ -42,6 +42,10 @@ export function createEmptyTreeCommit(cwd) {
       // A configured signing default must not add a signature to the object.
       "-c",
       "commit.gpgsign=false",
+      // A configured legacy `i18n.commitEncoding` adds an `encoding` header to
+      // the object and changes its SHA.
+      "-c",
+      "i18n.commitEncoding=UTF-8",
       "commit-tree",
       tree,
       "-m",

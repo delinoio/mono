@@ -424,6 +424,46 @@ test("a push without a prior commit compares a local empty-tree commit", (t) => 
   assert.equal(plan(f.cwd, comparison.base, comparison.head).go, true);
 });
 
+// A commit encoding other than UTF-8. Git records a non-UTF-8 encoding in an
+// `encoding` header of every commit object that it writes, which changes the
+// SHA.
+const LEGACY_COMMIT_ENCODING = "ISO-8859-1";
+
+// Runs `callback` while the legacy commit encoding is configured through the
+// command-scoped environment configuration (GIT_CONFIG_COUNT and its numbered
+// keys), which every Git child of this process inherits, as a runner that sets
+// `i18n.commitEncoding` for all of its jobs would. The previous environment is
+// restored afterwards.
+function withInheritedLegacyEncoding(callback) {
+  const names = ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_2", "GIT_CONFIG_VALUE_2"];
+  const saved = names.map((name) => [name, process.env[name]]);
+  // `isolateGitEnvironment(process.env)` above sets the two fixture entries.
+  assert.equal(process.env.GIT_CONFIG_COUNT, "2");
+  process.env.GIT_CONFIG_COUNT = "3";
+  process.env.GIT_CONFIG_KEY_2 = "i18n.commitEncoding";
+  process.env.GIT_CONFIG_VALUE_2 = LEGACY_COMMIT_ENCODING;
+  try {
+    return callback();
+  } finally {
+    for (const [name, value] of saved) {
+      if (value === undefined) {
+        delete process.env[name];
+      } else {
+        process.env[name] = value;
+      }
+    }
+  }
+}
+
+// What a Git child that inherits this process environment reads for the
+// commit encoding in `cwd`.
+const inheritedCommitEncoding = (cwd) =>
+  execFileSync("git", ["config", "--get", "i18n.commitEncoding"], {
+    cwd,
+    encoding: "utf8",
+    env: process.env,
+  }).trim();
+
 test("the empty-tree comparison commit has a fixed SHA in every checkout", (t) => {
   const first = fixture(t);
   first.commit("docs/guide.md");
@@ -431,7 +471,11 @@ test("the empty-tree comparison commit has a fixed SHA in every checkout", (t) =
   const second = fixture(t);
   second.git("config", "user.name", "Someone else");
   second.git("config", "commit.gpgsign", "true");
-  for (const f of [first, second]) {
+  // A legacy commit encoding in the repository configuration must not either.
+  const third = fixture(t);
+  third.git("config", "i18n.commitEncoding", LEGACY_COMMIT_ENCODING);
+  assert.equal(inheritedCommitEncoding(third.cwd), LEGACY_COMMIT_ENCODING);
+  for (const f of [first, second, third]) {
     const comparison = resolveComparison(
       { GITHUB_EVENT_NAME: ComparisonEvent.Push, PUSH_BASE: "0".repeat(40) },
       f.cwd,
@@ -440,8 +484,25 @@ test("the empty-tree comparison commit has a fixed SHA in every checkout", (t) =
   }
 });
 
+test("the empty-tree comparison commit ignores an inherited legacy commit encoding", (t) => {
+  const f = fixture(t);
+  f.commit("docs/guide.md");
+  const comparison = withInheritedLegacyEncoding(() => {
+    // The check only means something when the setting reaches the Git child.
+    assert.equal(inheritedCommitEncoding(f.cwd), LEGACY_COMMIT_ENCODING);
+    return resolveComparison(
+      { GITHUB_EVENT_NAME: ComparisonEvent.Push, PUSH_BASE: "0".repeat(40) },
+      f.cwd,
+    );
+  });
+  assert.equal(comparison.base, EMPTY_TREE_COMMIT_SHA);
+  assert.doesNotMatch(f.git("cat-file", "-p", comparison.base), /^encoding /mu);
+});
+
 test("the formatter recreates the empty-tree comparison commit that a second checkout lacks", (t) => {
   const f = fixture(t);
+  // The planner side writes the commit under a legacy commit encoding.
+  f.git("config", "i18n.commitEncoding", LEGACY_COMMIT_ENCODING);
   f.commit("docs/guide.md", "# Guide\n");
   const head = f.commit("src/app.ts", "export const app = 1;\n");
   const comparison = resolveComparison(
@@ -466,12 +527,16 @@ test("the formatter recreates the empty-tree comparison commit that a second che
   assert.throws(() =>
     cloneGit("cat-file", "-e", `${comparison.base}^{commit}`),
   );
-  // Every formattable path of the head is checked, not only the last commit.
-  assert.deepEqual(changedFormatFiles(clone, comparison.base, head), [
-    "docs/guide.md",
-    "src/app.ts",
-  ]);
+  // The formatter side recreates the commit under an inherited legacy commit
+  // encoding too, and still produces the fixed SHA.
+  const formatted = withInheritedLegacyEncoding(() => {
+    assert.equal(inheritedCommitEncoding(clone), LEGACY_COMMIT_ENCODING);
+    // Every formattable path of the head is checked, not only the last commit.
+    return changedFormatFiles(clone, comparison.base, head);
+  });
+  assert.deepEqual(formatted, ["docs/guide.md", "src/app.ts"]);
   assert.equal(cloneGit("cat-file", "-t", comparison.base), "commit");
+  assert.equal(cloneGit("rev-parse", comparison.base), EMPTY_TREE_COMMIT_SHA);
   // A regular ancestor comparison keeps its range.
   assert.deepEqual(changedFormatFiles(clone, f.fork, head), [
     "docs/guide.md",
