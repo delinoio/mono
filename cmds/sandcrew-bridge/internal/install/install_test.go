@@ -60,6 +60,12 @@ func nodeTarGz(t *testing.T, root string, extra ...archiveFile) []byte {
 		files = append(files, archiveFile{name: root + "/bin/npm", link: "../lib/node_modules/npm/bin/npm-cli.js"})
 	}
 	files = append(files, extra...)
+	return tarGz(t, files)
+}
+
+// tarGz builds a tar.gz archive with exactly files.
+func tarGz(t *testing.T, files []archiveFile) []byte {
+	t.Helper()
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
@@ -832,6 +838,141 @@ func TestPreinstalledRuntimeWithAnotherVersionIsNotUsed(t *testing.T) {
 	}
 	if result.RuntimePreinstalled || result.AdapterPreinstalled || srv.requests.Load() != 1 || runner.versionRuns != 1 {
 		t.Fatalf("result %+v, %d downloads", result, srv.requests.Load())
+	}
+}
+
+// preinstalledNpmCli returns the npm CLI path of the preinstalled prefix.
+func preinstalledNpmCli(installer *Installer, prefix string) string {
+	archive := installer.Pins.Runtimes[pins.RuntimeNode].Targets[installer.Target]
+	return filepath.Join(prefix, filepath.FromSlash(archive.NpmCli))
+}
+
+func TestPreinstalledNpmCliMustBeARegularFile(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		// prepare replaces the npm CLI of the prefix and returns false when
+		// the platform cannot build the layout.
+		prepare func(t *testing.T, npm string) bool
+		reused  bool
+	}{
+		{name: "directory", prepare: func(t *testing.T, npm string) bool {
+			if err := os.Remove(npm); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(npm, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			return true
+		}},
+		{name: "symlink to a directory", prepare: func(t *testing.T, npm string) bool {
+			if !symlinksSupported(t) {
+				return false
+			}
+			target := filepath.Join(t.TempDir(), "npm-dir")
+			if err := os.Mkdir(target, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(npm); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, npm); err != nil {
+				t.Fatal(err)
+			}
+			return true
+		}},
+		{name: "symlink to a regular file", reused: true, prepare: func(t *testing.T, npm string) bool {
+			if !symlinksSupported(t) {
+				return false
+			}
+			target := filepath.Join(t.TempDir(), "npm-real.js")
+			if err := os.WriteFile(target, []byte("// npm\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(npm); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, npm); err != nil {
+				t.Fatal(err)
+			}
+			return true
+		}},
+		{name: "regular file", reused: true, prepare: func(*testing.T, string) bool { return true }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			archive := nodeTarGz(t, "node-linux")
+			srv := newServer(t, archive, 0)
+			runner := &fakeRunner{version: "v" + testVersion}
+			installer := newInstaller(t, testPins(t, srv.URL+"/node", digest(archive)), pins.TargetLinuxAMD64, runner)
+			prefix := preinstalledNode(t, installer, "0.113.0", "0.3.331")
+			if !tc.prepare(t, preinstalledNpmCli(installer, prefix)) {
+				t.Skip("symbolic links are not supported")
+			}
+			installer.LookPath = func(string) (string, error) { return filepath.Join(prefix, "bin", "node"), nil }
+
+			result, err := installer.Install(context.Background(), claude)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.RuntimePreinstalled != tc.reused {
+				t.Fatalf("result %+v, want preinstalled runtime %v", result, tc.reused)
+			}
+			if tc.reused {
+				if srv.requests.Load() != 0 {
+					t.Fatalf("%d downloads, want 0", srv.requests.Load())
+				}
+				return
+			}
+			// The pinned archive supplies the runtime and its npm CLI, and the
+			// adapter installation runs with both.
+			archiveRoot := filepath.Join(installer.AgentsDir, "node", testVersion, "node-linux")
+			archiveNpm := filepath.Join(archiveRoot, "lib", "node_modules", "npm", "bin", "npm-cli.js")
+			if result.RuntimePath != filepath.Join(archiveRoot, "bin", "node") || !regularFile(archiveNpm) {
+				t.Fatalf("result %+v is not the archive runtime", result)
+			}
+			if srv.requests.Load() != 1 || len(runner.npmRuns) != 1 || runner.npmRuns[0][0] != result.RuntimePath || runner.npmRuns[0][1] != archiveNpm {
+				t.Fatalf("%d downloads, npm runs %v", srv.requests.Load(), runner.npmRuns)
+			}
+		})
+	}
+}
+
+func TestPreinstalledRuntimeWithoutTheLayoutExecutableIsNotUsed(t *testing.T) {
+	t.Parallel()
+
+	if !symlinksSupported(t) {
+		t.Skip("symbolic links are not supported")
+	}
+	archive := nodeTarGz(t, "node-linux")
+	srv := newServer(t, archive, 0)
+	runner := &fakeRunner{version: "v" + testVersion}
+	installer := newInstaller(t, testPins(t, srv.URL+"/node", digest(archive)), pins.TargetLinuxAMD64, runner)
+	prefix := preinstalledNode(t, installer, "0.113.0", "0.3.331")
+	// PATH names node, but the link resolves to another basename inside the
+	// prefix, so the layout path bin/node does not exist.
+	realNode := filepath.Join(prefix, "bin", "node-real")
+	if err := os.Rename(filepath.Join(prefix, "bin", "node"), realNode); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "node")
+	if err := os.Symlink(realNode, link); err != nil {
+		t.Fatal(err)
+	}
+	installer.LookPath = func(string) (string, error) { return link, nil }
+
+	result, err := installer.Install(context.Background(), claude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archiveRoot := filepath.Join(installer.AgentsDir, "node", testVersion, "node-linux")
+	if result.RuntimePreinstalled || result.RuntimePath != filepath.Join(archiveRoot, "bin", "node") || !regularFile(result.RuntimePath) {
+		t.Fatalf("result %+v is not the archive runtime", result)
+	}
+	if srv.requests.Load() != 1 || len(runner.npmRuns) != 1 || runner.npmRuns[0][0] != result.RuntimePath {
+		t.Fatalf("%d downloads, npm runs %v", srv.requests.Load(), runner.npmRuns)
 	}
 }
 
