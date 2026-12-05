@@ -4,8 +4,8 @@
 // provider, the Go runtime metrics, a Prometheus exposition handler for the
 // internal metrics listener and a structured logger. When the standard
 // OpenTelemetry environment variables configure an OTLP endpoint, it also
-// exports metrics and log records over OTLP/HTTP (for example to Grafana
-// Cloud). When SENTRY_DSN is set, it also sends error-level log records to
+// exports metrics and log records over OTLP/HTTP (for example to self-hosted
+// Grafana). When SENTRY_DSN is set, it also sends error-level log records to
 // GlitchTip through the Sentry SDK (errorreport.go). Without an OTLP endpoint
 // and a DSN, nothing leaves the process.
 //

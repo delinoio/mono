@@ -163,10 +163,6 @@ function OwnSandLinkSection({ admin }: { admin: boolean }) {
   };
   const getLink = OwnSandLinkService.method.getOwnSandLink;
   const link = useQuery(getLink, { organizationId });
-  const setLink = useMutation(OwnSandLinkService.method.setOwnSandLink, {
-    onMutate: () => transport,
-    onSuccess: refreshAfterLinkChange,
-  });
   const removeLink = useMutation(OwnSandLinkService.method.removeOwnSandLink, {
     onMutate: () => transport,
     onSuccess: async (response, variables, issuingTransport) => {
@@ -362,15 +358,28 @@ function OwnSandLinkSection({ admin }: { admin: boolean }) {
           const key = apiKey;
           setApiKey("");
           try {
-            await setLink.mutateAsync({
-              organizationId,
-              ownsandOrganizationId: org,
-              ownsandApiKey: key,
-              expectedOwnsandLinkId:
-                dialog.kind === "replace"
-                  ? dialog.target.ownsandLinkId
-                  : undefined,
-            });
+            // Send the key outside TanStack Query: a mutation keeps its
+            // variables in the shared mutation cache after it settles, and
+            // the console never stores the key secret.
+            const issuingTransport = transport;
+            const response = await callUnaryMethod(
+              issuingTransport,
+              OwnSandLinkService.method.setOwnSandLink,
+              {
+                organizationId,
+                ownsandOrganizationId: org,
+                ownsandApiKey: key,
+                expectedOwnsandLinkId:
+                  dialog.kind === "replace"
+                    ? dialog.target.ownsandLinkId
+                    : undefined,
+              },
+            );
+            await refreshAfterLinkChange(
+              response,
+              { organizationId },
+              issuingTransport,
+            );
           } catch (err) {
             if (
               dialog.kind !== "replace" ||

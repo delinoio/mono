@@ -237,7 +237,7 @@ Postgres tables (UUID v7 primary keys unless stated):
 
 ### Metrics and alerts
 
-Metrics in the Prometheus format, exported through OpenTelemetry to Grafana Cloud. Labels use enum identifiers only.
+Metrics in the Prometheus format, exported through OpenTelemetry to self-hosted Grafana. Labels use enum identifiers only.
 
 - `sandcrew_sessions` (gauge by `state` and `vendor`).
 - `sandcrew_queue_wait_seconds` (histogram by `phase`: `CREATE` or `RESUME`).
@@ -265,7 +265,7 @@ Metrics in the Prometheus format, exported through OpenTelemetry to Grafana Clou
 
 ## Dependencies and Integrations
 
-- Upstream: [`sandrun-api`](servers-sandrun-api-foundation.md) through its public Connect API with the Go types of `protos/delino/sandrun/v1/`; Logto; PlanetScale Postgres; Cloudflare R2; the browsers' Web Push services; PostHog; Grafana Cloud.
+- Upstream: [`sandrun-api`](servers-sandrun-api-foundation.md) through its public Connect API with the Go types of `protos/delino/sandrun/v1/`; Logto; PlanetScale Postgres; Cloudflare R2; the browsers' Web Push services; PostHog; self-hosted Grafana.
 - Embedded: the [bridge](cmds-sandcrew-bridge-foundation.md) binaries of the same commit.
 - Downstream: the [console](apps-sandcrew-console-foundation.md).
 - Runtime order: `sandcrew-api` needs the SandRun delegated authentication and dev session pause and resume in production before its first deployment.

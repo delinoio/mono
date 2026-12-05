@@ -695,11 +695,11 @@ If the public and metrics listeners both fail during shutdown, the exit log incl
 
 - A webhook delivery that the server rejects for a missing or invalid signature counts with `result` `invalid_signature`.
 
-When the OTLP endpoint is configured, the shared telemetry package sends the metrics over OTLP to Grafana Cloud, the default observability backend ([repository defaults](repository-defaults.md#default-technology-choices)), as for `accounts-api`.
+When the OTLP endpoint is configured, the shared telemetry package sends the metrics over OTLP to self-hosted Grafana, the default observability backend ([repository defaults](repository-defaults.md#default-technology-choices)), as for `accounts-api`.
 
-- Retention (recorded decision): the default metrics retention of the Grafana Cloud plan. SandRun sets no other retention.
-- Dashboard (recorded decision): one SandRun dashboard, committed as Grafana dashboard JSON under `servers/sandrun-api/` (`planned`). It shows the queue, the runners, the OwnSand calls, the webhook deliveries and the dev session transfer bytes. The implementation records the file path and how the dashboard gets to Grafana Cloud.
-- Alerts (recorded decision): Grafana Cloud alert rules send notifications to the Grafana Cloud contact point that operators manage. The repository does not record the notification channel.
+- Retention (recorded decision): the metrics retention that the self-hosted Grafana configuration sets. SandRun sets no other retention.
+- Dashboard (recorded decision): one SandRun dashboard, committed as Grafana dashboard JSON under `servers/sandrun-api/` (`planned`). It shows the queue, the runners, the OwnSand calls, the webhook deliveries and the dev session transfer bytes. The implementation records the file path and how the dashboard gets to Grafana.
+- Alerts (recorded decision): Grafana alert rules send notifications to the Grafana contact point that operators manage. The repository does not record the notification channel.
 
 | Alert                       | Condition                                                                                                                                |
 | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |

@@ -102,7 +102,7 @@
 - Backend services under `servers/` should deploy to the shared VPS, and persistent relational databases should use PlanetScale Postgres, unless a project contract documents an exception.
 - File handling should default to Cloudflare R2 object storage plus signed URLs for upload and download access unless a project contract documents another storage or access pattern.
 - Product analytics should default to PostHog Cloud unless a project contract documents another product analytics service.
-- Observability data (metrics, logs and traces), dashboards and alerts should default to Grafana Cloud unless a project contract documents another observability backend.
+- Observability data (metrics, logs and traces), dashboards and alerts should default to self-hosted Grafana unless a project contract documents another observability backend. Servers read the OTLP endpoint address from the standard `OTEL_EXPORTER_OTLP_ENDPOINT` variable; do not hard-code it.
 - Error tracking should default to GlitchTip through the Sentry SDK, with the DSN in `SENTRY_DSN`, unless a project contract documents another error tracking service.
 
 ## Documentation-First Policy

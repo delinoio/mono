@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -207,9 +208,36 @@ func (a *app) registerGlobals(fs *flag.FlagSet) {
 	fs.StringVar(&a.g.apiURL, "api-url", a.g.apiURL, "API origin (env "+EnvAPIURL+")")
 	fs.StringVar(&a.g.org, "org", a.g.org, "organization ID (env "+EnvOrganization+"; default: the organization of 'sandrun org use')")
 	fs.StringVar(&a.g.output, "output", a.g.output, "output format: text or json")
-	fs.BoolVar(&a.g.noColor, "no-color", a.g.noColor, "disable ANSI color (env "+EnvNoColor+")")
+	fs.Var(&noColorFlag{target: &a.g.noColor}, "no-color", "disable ANSI color (env "+EnvNoColor+")")
 	fs.BoolVar(&a.g.verbose, "verbose", a.g.verbose, "write structured debug logs to standard error")
 }
+
+// noColorFlag is the boolean value of --no-color. Unlike the flag package's
+// own boolean value, it keeps the last good value when a parse fails: the
+// standard value stores false even for an invalid input such as
+// "--no-color=invalid", which would turn the color of the usage error back on.
+type noColorFlag struct {
+	target *bool
+}
+
+func (f *noColorFlag) Set(s string) error {
+	v, err := strconv.ParseBool(s)
+	if err != nil {
+		return errors.New("parse error")
+	}
+	*f.target = v
+	return nil
+}
+
+func (f *noColorFlag) String() string {
+	if f == nil || f.target == nil {
+		return "false"
+	}
+	return strconv.FormatBool(*f.target)
+}
+
+// IsBoolFlag lets "--no-color" stand alone, like a standard boolean flag.
+func (f *noColorFlag) IsBoolFlag() bool { return true }
 
 func (a *app) newFlags(name string) *flag.FlagSet {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
@@ -276,7 +304,7 @@ func (a *app) parseUntil(fs *flag.FlagSet, args []string, stopAfter int) ([]stri
 	}
 	if helpRequested {
 		if len(positional) > 0 {
-			return nil, false, usageErr("usage: sandrun %s [flags]", fs.Name())
+			return nil, false, usageErr("usage: %s", commandUsage(fs.Name(), nil))
 		}
 		if err := a.printFlags(fs); err != nil {
 			return nil, false, err
@@ -331,7 +359,7 @@ func (a *app) printFlags(fs *flag.FlagSet) error {
 	// PrintDefaults has no error return. Capture the first write error
 	// across the header and flag list.
 	w := &stickyWriter{w: a.env.Stdout}
-	fmt.Fprintf(w, "Usage: sandrun %s [flags]\n\n", fs.Name())
+	fmt.Fprintf(w, "Usage: %s\n\n", commandUsage(fs.Name(), nil))
 	if fs.Name() == "github install-url" {
 		fmt.Fprintf(w, "%s\n\n", githubInstallBrowserSignIn)
 	}

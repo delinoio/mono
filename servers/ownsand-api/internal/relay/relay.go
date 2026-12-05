@@ -473,7 +473,7 @@ func (c *Conn) Supports(kind ownsandv1.DataFrameKind) bool {
 // queued frames with send, reads frames with recv, sends keepalives and
 // closes an idle connection. It returns when the connection closes.
 //
-// The idle check runs separately because a send can block on the peer's
+// The idle timer (watchIdle) runs separately because a send can block on the peer's
 // flow control. After the connection closes, Run gives any in-flight send
 // writerGrace to finish. This lets an HTTP handler send its final status
 // when the transport can still write.
@@ -494,21 +494,7 @@ func (c *Conn) Run(recv func() (*ownsandv1.DataFrame, error), send func(*ownsand
 		return send(f)
 	}
 	tick := c.limits.Keepalive / 3
-	go func() {
-		ticker := time.NewTicker(tick)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ticker.C:
-				if c.clk.Elapsed()-time.Duration(c.lastRecv.Load()) > c.limits.IdleTimeout {
-					c.Close(ErrIdle)
-					return
-				}
-			case <-c.ctx.Done():
-				return
-			}
-		}
-	}()
+	go c.watchIdle()
 	writerDone := make(chan struct{})
 	go func() {
 		defer close(writerDone)
@@ -590,6 +576,30 @@ func (c *Conn) Run(recv func() (*ownsandv1.DataFrame, error), send func(*ownsand
 		<-writerDone
 	}
 	return c.Err()
+}
+
+// watchIdle closes the connection with ErrIdle once the monotonic clock
+// reaches lastRecv+IdleTimeout. It sleeps on one timer until that deadline.
+// When the timer fires, it reads lastRecv again: a frame that arrived in the
+// meantime moved the deadline, so the timer restarts for the remaining time.
+// The receive path therefore does not touch the timer, and a blocked writer
+// cannot delay the closure.
+func (c *Conn) watchIdle() {
+	timer := time.NewTimer(c.limits.IdleTimeout - (c.clk.Elapsed() - time.Duration(c.lastRecv.Load())))
+	defer timer.Stop()
+	for {
+		select {
+		case <-timer.C:
+			idle := c.clk.Elapsed() - time.Duration(c.lastRecv.Load())
+			if idle >= c.limits.IdleTimeout {
+				c.Close(ErrIdle)
+				return
+			}
+			timer.Reset(c.limits.IdleTimeout - idle)
+		case <-c.ctx.Done():
+			return
+		}
+	}
 }
 
 func (c *Conn) dispatch(f *ownsandv1.DataFrame) error {
