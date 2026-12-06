@@ -345,7 +345,7 @@
   "device.limits.effectiveValue": "Effektives vCPU-Limit: {value}",
   "device.limits.save": "Limits speichern",
   "device.remove.title": "Gerät entfernen",
-  "device.remove.description": "Die Zugangsdaten des Geräts werden widerrufen und seine Sandboxes beendet. Der Agent löscht seine lokalen Daten, sobald er sich erneut verbindet.",
+  "device.remove.description": "Die Zugangsdaten des Geräts werden widerrufen und seine Sandboxes beendet. Ein Agent, der offline ist, löscht seine lokalen Daten, wenn er sich innerhalb von 1 Jahr nach der Entfernung erneut verbindet. Danach muss ein Operator ownsand-agent reset --yes auf dem Rechner ausführen, um die Daten zu löschen.",
   "device.remove.button": "Gerät entfernen",
   "device.remove.dialogTitle": "{name} entfernen?",
   "device.remove.dialogTitleUnnamed": "Dieses Gerät entfernen?",
