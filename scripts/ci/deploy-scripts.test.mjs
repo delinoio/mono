@@ -58,6 +58,13 @@ delete baseEnv.DEPLOY_RELEASE_MAX_ATTEMPTS;
 const targetsEnv = { ...baseEnv };
 delete targetsEnv.BUILD_VARIABLES;
 delete targetsEnv.SITES_ROOT;
+// `check-pending-changesets.sh` exits early when the host exports
+// `RUNS_ONLY=true`, and `deploy-targets.sh` runs the program in `VPS_DEPLOY`
+// over SSH instead of its default `vps-deploy.sh`. Drop both so the fixtures
+// that spread `targetsEnv` see the documented defaults. Per-test `env`
+// overrides are spread after `targetsEnv` and still reach the scripts.
+delete targetsEnv.RUNS_ONLY;
+delete targetsEnv.VPS_DEPLOY;
 const vpsEnv = { ...baseEnv };
 delete vpsEnv.VPS_LOCK_TIMEOUT;
 delete vpsEnv.VPS_PROXY_LOCK_TIMEOUT;
