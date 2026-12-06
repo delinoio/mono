@@ -14,6 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/delinoio/mono/servers/accounts-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/accounts-api/internal/email"
 )
 
@@ -190,5 +193,27 @@ func TestInvitationTokenTReportsFailureOnPassedTB(t *testing.T) {
 	}
 	if t.Failed() {
 		t.Fatal("InvitationTokenT failed the Env's TB instead of the passed one")
+	}
+}
+
+// TestWithMinPoolConns checks the opt-in pool capacity against the configured
+// test database: the option raises a pool below the minimum, never lowers a
+// higher limit, and the default environment keeps the configured limit.
+func TestWithMinPoolConns(t *testing.T) {
+	t.Parallel()
+
+	configured := dbtest.URL(t)
+	config, err := pgxpool.ParseConfig(configured)
+	if err != nil {
+		t.Fatalf("parse ACCOUNTS_TEST_DATABASE_URL failed: %v", err)
+	}
+	limit := config.MaxConns
+
+	if got := New(t).DB.Pool.Config().MaxConns; got != limit {
+		t.Errorf("default pool MaxConns = %d, want the configured %d", got, limit)
+	}
+	want := max(limit, 2)
+	if got := New(t, WithMinPoolConns(2)).DB.Pool.Config().MaxConns; got != want {
+		t.Errorf("opt-in pool MaxConns = %d, want %d (configured %d)", got, want, limit)
 	}
 }
