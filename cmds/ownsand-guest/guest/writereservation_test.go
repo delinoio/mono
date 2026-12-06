@@ -373,19 +373,26 @@ func TestWriteReservationOnDifferentVolume(t *testing.T) { //nolint:paralleltest
 	}
 }
 
-// A durable record save flushes the record directory after the rename. The
-// refresh save skips the flush, and a flush failure fails the durable save.
+// A durable record save flushes the record directory after the rename: the
+// flush must see the replacement content, not the record of the earlier
+// refresh save. The refresh save skips the flush, and a flush failure fails
+// the durable save.
 func TestSaveWriteStateSyncsRecordDirectory(t *testing.T) { //nolint:paralleltest // Replaces syncRecordDirectory.
 	original := syncRecordDirectory
 	defer func() { syncRecordDirectory = original }()
 	dir := t.TempDir()
 	path := filepath.Join(dir, writeRecordName("w1"))
 	var synced []string
-	var renamedAtSync []bool
+	var contentAtSync []string
 	syncRecordDirectory = func(d string) error {
 		synced = append(synced, d)
-		_, err := os.Stat(path)
-		renamedAtSync = append(renamedAtSync, err == nil)
+		// The first save already left a record, so existence alone cannot tell
+		// whether the flush ran before or after the replacement.
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		contentAtSync = append(contentAtSync, string(content))
 		return nil
 	}
 	if err := saveWriteState(path, []byte(`{"a":1}`), false); err != nil {
@@ -397,8 +404,8 @@ func TestSaveWriteStateSyncsRecordDirectory(t *testing.T) { //nolint:paralleltes
 	if err := saveWriteState(path, []byte(`{"a":2}`), true); err != nil {
 		t.Fatal(err)
 	}
-	if len(synced) != 1 || synced[0] != dir || !renamedAtSync[0] {
-		t.Fatalf("durable save synced %v (record in place %v); want %q after the rename", synced, renamedAtSync, dir)
+	if len(synced) != 1 || synced[0] != dir || len(contentAtSync) != 1 || contentAtSync[0] != `{"a":2}` {
+		t.Fatalf("durable save synced %v (record content at sync %q); want %q after the replacement with %q", synced, contentAtSync, dir, `{"a":2}`)
 	}
 	syncRecordDirectory = func(string) error { return errors.New("injected directory sync failure") }
 	if err := saveWriteState(path, []byte(`{"a":3}`), true); err == nil {
