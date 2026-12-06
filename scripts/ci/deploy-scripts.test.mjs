@@ -6211,7 +6211,9 @@ test(
         assert.match(result.stderr, diagnostic);
         assert.ok(
           result.calls.every((call) =>
-            /^docker (pull|ps|inspect|image inspect) /.test(call),
+            /^docker (pull|ps|inspect|image inspect|network inspect) /.test(
+              call,
+            ),
           ),
         );
         assert.equal(result.read(ownsandSite), ownsandRoute);
@@ -6367,6 +6369,7 @@ test(
       "docker pull",
       "docker ps",
       "docker ps",
+      "docker network",
       "docker ps",
       "docker create",
       "docker stop",
@@ -7772,6 +7775,7 @@ test(
       "docker pull",
       "docker ps",
       "docker ps",
+      "docker network",
       "docker ps",
       "docker create",
       "docker logs",
