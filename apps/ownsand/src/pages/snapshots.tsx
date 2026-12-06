@@ -15,6 +15,7 @@ import {
 } from "@delino/ownsand-protos/v1/snapshot_pb";
 import { useState } from "react";
 import { invalidateServices } from "../api.ts";
+import { useOpenerRemovalFocus } from "../components/focus.ts";
 import { useOrg } from "../components/shell.tsx";
 import {
   ConfirmDialog,
@@ -103,6 +104,13 @@ export function SnapshotsPage() {
   const [templateNameTooLong, setTemplateNameTooLong] = useState(false);
   const [deletingSnapshot, setDeletingSnapshot] = useState<Snapshot>();
   const [deletingTemplate, setDeletingTemplate] = useState<Template>();
+  // The Delete button that opened the template confirmation. A deletion whose
+  // list refresh finishes after the dialog exit removes that button when the
+  // focus already returned to it, so the page heading takes the focus then.
+  const [templateOpener, setTemplateOpener] = useState<HTMLElement | null>(
+    null,
+  );
+  const openerRemovalFocus = useOpenerRemovalFocus(organizationId);
 
   // A null entry means more than one displayed snapshot has the abbreviation.
   const snapshotIdByAbbreviation = new Map<string, string | null>();
@@ -304,7 +312,10 @@ export function SnapshotsPage() {
                         name: template.name,
                         id: shortIdText(template.snapshotId),
                       })}
-                      onClick={() => setDeletingTemplate(template)}
+                      onClick={(event) => {
+                        setTemplateOpener(event.currentTarget);
+                        setDeletingTemplate(template);
+                      }}
                     >
                       {t("common.delete")}
                     </Button>
@@ -401,12 +412,16 @@ export function SnapshotsPage() {
         })}
         description={t("templates.deleteDialog.description")}
         confirmLabel={t("templates.deleteDialog.confirm")}
-        onConfirm={() =>
-          deleteTemplate.mutateAsync({
+        onClosed={openerRemovalFocus.closed}
+        onConfirm={async (opening) => {
+          await deleteTemplate.mutateAsync({
             organizationId,
             templateId: deletingTemplate!.templateId,
-          })
-        }
+          });
+          // A request of a dismissed opening leaves the focus where the SDK
+          // returned it.
+          if (opening.isCurrent()) openerRemovalFocus.watch(templateOpener);
+        }}
       />
     </>
   );
