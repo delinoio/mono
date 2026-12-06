@@ -114,6 +114,47 @@ func TestContentBlockRequiresType(t *testing.T) {
 	}
 }
 
+func TestResourceLinkRequiresURIAndName(t *testing.T) {
+	t.Parallel()
+	for _, link := range []string{
+		`{"type":"resource_link","name":"a.go"}`,
+		`{"type":"resource_link","uri":null,"name":"a.go"}`,
+		`{"type":"resource_link","uri":"file:///w/a.go"}`,
+		`{"type":"resource_link","uri":"file:///w/a.go","name":null}`,
+		`{"type":"resource_link","uri":5,"name":"a.go"}`,
+		`{"type":"resource_link","uri":"file:///w/a.go","name":5}`,
+		`{"type":"resource_link"}`,
+	} {
+		for _, update := range []string{
+			`{"sessionUpdate":"agent_message_chunk","content":` + link + `}`,
+			`{"sessionUpdate":"agent_thought_chunk","content":` + link + `}`,
+			`{"sessionUpdate":"user_message_chunk","content":` + link + `}`,
+			`{"sessionUpdate":"tool_call","toolCallId":"t1","content":[{"type":"content","content":` + link + `}]}`,
+			`{"sessionUpdate":"tool_call_update","toolCallId":"t1","content":[{"type":"content","content":` + link + `}]}`,
+		} {
+			if got, err := SessionUpdate(json.RawMessage(update)); err == nil {
+				t.Fatalf("SessionUpdate(%s) = %v, want error", update, got)
+			}
+		}
+	}
+
+	// Explicit empty strings are present, and the optional fields stay optional.
+	for link, want := range map[string]struct{ uri, name string }{
+		`{"type":"resource_link","uri":"","name":""}`:                                                                                  {"", ""},
+		`{"type":"resource_link","uri":"file:///w/a.go","name":"a.go"}`:                                                                {"file:///w/a.go", "a.go"},
+		`{"type":"resource_link","uri":"file:///w/a.go","name":"a.go","title":"A","description":"d","mimeType":"text/x-go","size":12}`: {"file:///w/a.go", "a.go"},
+	} {
+		update, err := SessionUpdate(json.RawMessage(`{"sessionUpdate":"agent_message_chunk","content":` + link + `}`))
+		if err != nil {
+			t.Fatalf("SessionUpdate(%s): %v", link, err)
+		}
+		got := update.Event.GetAgentMessageChunk().GetContent().GetResourceLink()
+		if got == nil || got.GetUri() != want.uri || got.GetName() != want.name {
+			t.Fatalf("SessionUpdate(%s) link = %v, want uri %q name %q", link, got, want.uri, want.name)
+		}
+	}
+}
+
 func TestToolCallTerminalRequiresTerminalID(t *testing.T) {
 	t.Parallel()
 	for _, terminal := range []string{

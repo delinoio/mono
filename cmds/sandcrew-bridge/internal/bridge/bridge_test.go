@@ -1163,6 +1163,41 @@ func TestChunkUpdatesRejectMissingContentType(t *testing.T) {
 	h.checkLog()
 }
 
+func TestResourceLinkUpdatesRejectMissingURIAndName(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	h.run()
+	idle := h.waitIdle()
+	h.agent.update(map[string]any{
+		"sessionUpdate": "tool_call",
+		"toolCallId":    "t1",
+		"content":       []any{map[string]any{"type": "content", "content": map[string]any{"type": "text", "text": "kept"}}},
+	})
+	h.agent.update(map[string]any{
+		"sessionUpdate": "tool_call_update",
+		"toolCallId":    "t1",
+		"content":       []any{map[string]any{"type": "content", "content": map[string]any{"type": "resource_link", "name": "no uri"}}},
+	})
+	h.agent.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "resource_link", "uri": "file:///w/a.go", "name": nil}})
+	h.agent.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "after"}})
+	last := h.waitFor(idle+1, "text control", func(e *sandcrewv1.BridgeEvent) bool {
+		return e.GetAgentMessageChunk().GetContent().GetText() == "after"
+	})
+
+	events := h.events()[idle+1 : last+1]
+	wantKinds := []string{"tool_call", "bridge_error", "bridge_error", "agent_message_chunk"}
+	if got := kinds(events); !slices.Equal(got, wantKinds) {
+		t.Fatalf("resource link update events %v, want %v", got, wantKinds)
+	}
+	for _, event := range events[1:3] {
+		if got := event.GetBridgeError().GetKind(); got != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR {
+			t.Fatalf("bridge error kind %s, want ACP_PROTOCOL_ERROR", got)
+		}
+	}
+	h.checkLog()
+}
+
 func TestToolCallUpdatesRejectMissingTerminalID(t *testing.T) {
 	t.Parallel()
 
