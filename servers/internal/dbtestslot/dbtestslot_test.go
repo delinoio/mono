@@ -55,9 +55,9 @@ func TestSubtestsShareTheSlotOfTheirTopLevelTest(t *testing.T) {
 	var l Limiter
 	f := &fakeLocker{}
 	t.Run("root", func(t *testing.T) {
-		l.Acquire(t, f.lock)
+		l.Acquire(t, "server", f.lock)
 		// A second database of the same test shares the slot.
-		l.Acquire(t, f.lock)
+		l.Acquire(t, "server", f.lock)
 		// Cleanups run in reverse order: this one runs after the parallel
 		// subtests ended and before the releases of the Acquire calls above.
 		t.Cleanup(func() {
@@ -68,7 +68,7 @@ func TestSubtestsShareTheSlotOfTheirTopLevelTest(t *testing.T) {
 		for _, name := range []string{"a", "b"} {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
-				l.Acquire(t, f.lock)
+				l.Acquire(t, "server", f.lock)
 			})
 		}
 	})
@@ -88,7 +88,7 @@ func TestEachTopLevelTestTakesItsOwnSlot(t *testing.T) {
 	// share the first element, so name the top-level test explicitly.
 	for _, root := range []string{"first", "second"} {
 		t.Run(root, func(t *testing.T) {
-			l.acquireAs(t, root, f.lock)
+			l.acquireAs(t, root, "server", f.lock)
 			if got := f.held.Load(); got != 1 {
 				t.Errorf("held slots in %s = %d, want 1", root, got)
 			}
@@ -102,6 +102,93 @@ func TestEachTopLevelTestTakesItsOwnSlot(t *testing.T) {
 	}
 }
 
+func TestFixturesOnTwoServersHoldOneSlotOnEachServer(t *testing.T) {
+	t.Parallel()
+	var l Limiter
+	a, b := &fakeLocker{}, &fakeLocker{}
+	t.Run("root", func(t *testing.T) {
+		// Two fixtures on server a and one on server b: a slot per server.
+		t.Run("a", func(t *testing.T) {
+			l.Acquire(t, "a", a.lock)
+			l.Acquire(t, "a", a.lock)
+			if got := a.held.Load(); got != 1 {
+				t.Errorf("held slots on a = %d, want 1", got)
+			}
+		})
+		// The slot on a is free again, because both fixtures on a ended.
+		if got := a.held.Load(); got != 0 {
+			t.Errorf("held slots on a after its fixtures = %d, want 0", got)
+		}
+		l.Acquire(t, "b", b.lock)
+		l.Acquire(t, "a", a.lock)
+		if got, want := b.held.Load(), int32(1); got != want {
+			t.Errorf("held slots on b = %d, want %d", got, want)
+		}
+		if got := a.held.Load(); got != 1 {
+			t.Errorf("held slots on a = %d, want 1", got)
+		}
+	})
+	if got := a.locks.Load(); got != 2 {
+		t.Errorf("slot locks on a = %d, want 2", got)
+	}
+	if got := b.locks.Load(); got != 1 {
+		t.Errorf("slot locks on b = %d, want 1", got)
+	}
+	if a.held.Load() != 0 || b.held.Load() != 0 {
+		t.Fatalf("held slots after the test = %d on a and %d on b, want 0", a.held.Load(), b.held.Load())
+	}
+}
+
+func TestEachServerSlotIsReleasedAfterItsOwnFixtures(t *testing.T) {
+	t.Parallel()
+	var l Limiter
+	a, b := &fakeLocker{}, &fakeLocker{}
+	t.Run("root", func(t *testing.T) {
+		l.Acquire(t, "b", b.lock)
+		// Cleanups run in reverse order: this check runs after the fixture
+		// on a ended and before the fixture on b ends.
+		t.Cleanup(func() {
+			if got := b.held.Load(); got != 1 {
+				t.Errorf("held slots on b = %d, want 1", got)
+			}
+			if got := a.held.Load(); got != 0 {
+				t.Errorf("held slots on a = %d, want 0", got)
+			}
+		})
+		t.Run("a", func(t *testing.T) {
+			l.Acquire(t, "a", a.lock)
+			if got := a.held.Load(); got != 1 {
+				t.Errorf("held slots on a = %d, want 1", got)
+			}
+		})
+	})
+	if a.held.Load() != 0 || b.held.Load() != 0 {
+		t.Fatalf("held slots after the test = %d on a and %d on b, want 0", a.held.Load(), b.held.Load())
+	}
+}
+
+func TestServerIdentityIgnoresTheAdminDatabase(t *testing.T) {
+	t.Parallel()
+	same1, err := serverFor("postgres://u:p@identity-host:5432/one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	same2, err := serverFor("postgres://other:q@identity-host:5432/two")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := serverFor("postgres://u:p@identity-host:5433/one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if same1.identity() != same2.identity() {
+		t.Errorf("identity of one server = %q and %q, want equal", same1.identity(), same2.identity())
+	}
+	if same1.identity() == other.identity() {
+		t.Errorf("identity of two servers = %q, want different", same1.identity())
+	}
+}
+
 func TestLockFailureFailsTheTestAndFreesTheEntry(t *testing.T) {
 	t.Parallel()
 	var l Limiter
@@ -111,7 +198,7 @@ func TestLockFailureFailsTheTestAndFreesTheEntry(t *testing.T) {
 		ft := &fatalRecorder{TB: t}
 		func() {
 			defer func() { _ = recover() }()
-			l.Acquire(ft, f.lock)
+			l.Acquire(ft, "server", f.lock)
 		}()
 		failed = ft.fatal
 	})
