@@ -267,8 +267,9 @@ func newTestServer(t *testing.T, admin string, namespace int32) *server {
 func TestServerSlotsAreExclusive(t *testing.T) {
 	t.Parallel()
 	admin := adminURL(t)
-	// The allocator only needs the coordination database to exist.
-	otherAdmin, err := dbtesturl.Child(admin, "dbtestslot_other")
+	// The allocator only needs the coordination database to exist. Keep the
+	// password that pgx resolves from a passfile scoped to the admin database.
+	otherAdmin, err := dbtesturl.ChildWithPassfile(admin, "dbtestslot_other", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
