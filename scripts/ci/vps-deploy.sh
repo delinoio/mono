@@ -364,9 +364,11 @@ main() {
   if [[ -n "$taken" ]]; then
     fail "a container named $new already exists; nothing was changed."
   fi
-  if (( ${#publish[@]} == 0 )); then
-    check_network_inventory alias "$network" "$upstream" "${old[@]}"
-  fi
+  # Reject an occupied alias for HTTP-only and UDP deployments alike, before
+  # any `docker create`, `docker run` or `docker stop`: a UDP deployment
+  # stops the serving containers to free the host ports, so a rejection after
+  # that point would leave the service without a server.
+  check_network_inventory alias "$network" "$upstream" "${old[@]}"
   local sandrun_kind="" sandrun_status="" sandrun_cancel=""
   local -a sandrun_probes=()
   if [[ "$service" == sandrun-api ]]; then

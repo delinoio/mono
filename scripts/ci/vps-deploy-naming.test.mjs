@@ -522,6 +522,97 @@ test(
 );
 
 test(
+  "a repeated UDP alias blocks a different digest before any create or stop",
+  { skip },
+  (t) => {
+    const s = setup(t, { route: "# older route\n", state: `${oldestImage}\n` });
+    const first = deploy(s, { udp: udpPorts, uuid: uuidA });
+    assert.equal(first.status, 0, first.output);
+    const route = s.read("caddy/sites/api.caddy");
+    const current = s.read("state/api.current");
+    const previous = s.read("state/api.previous");
+    const serving = s.containers();
+    const active = readFileSync(join(s.dir, "active-caddy.json"), "utf8");
+    const creates = withCalls(s, "docker create").length;
+    const starts = withCalls(s, "docker start").length;
+    assert.equal(creates, 1);
+
+    for (const [env, diagnostic] of [
+      [{}, /network alias api-[0-9a-f]{32} is already in use/],
+      [
+        { STUB_NETWORK_INSPECT_FAIL: "1" },
+        /could not list containers on network/,
+      ],
+      [
+        { STUB_ALIAS_INSPECT_FAIL: "1" },
+        /could not inspect containers on network/,
+      ],
+    ]) {
+      const before = s.calls();
+      // The identifier repeats but the digest differs, so the exact container
+      // name check passes and only the alias check can reject the deployment.
+      const rejected = deploy(s, {
+        udp: udpPorts,
+        uuid: uuidA,
+        deployImage: olderImage,
+        env,
+      });
+      assert.equal(rejected.status, 1, rejected.output);
+      assert.match(rejected.stderr, diagnostic);
+      // The rejected run neither created, started, stopped nor removed a
+      // container, and it never reached the proxy or the image cleanup.
+      const added = s.calls().slice(before.length);
+      for (const command of [
+        "docker create",
+        "docker run",
+        "docker start",
+        "docker stop",
+        "docker rm",
+        "docker exec",
+        "docker image",
+      ]) {
+        assert.deepEqual(
+          added.filter((call) => call.startsWith(command)),
+          [],
+          `${command}: ${added.join("\n")}`,
+        );
+      }
+      assert.equal(withCalls(s, "docker create").length, creates);
+      assert.equal(withCalls(s, "docker start").length, starts);
+      assert.deepEqual(s.containers(), serving);
+      assert.equal(s.read("caddy/sites/api.caddy"), route);
+      assert.equal(s.read("state/api.current"), current);
+      assert.equal(s.read("state/api.previous"), previous);
+      assert.equal(
+        readFileSync(join(s.dir, "active-caddy.json"), "utf8"),
+        active,
+      );
+    }
+
+    // Control: a fresh identifier still deploys through the UDP sequence and
+    // stops the serving container before it starts the replacement.
+    const fresh = deploy(s, {
+      udp: udpPorts,
+      uuid: uuidB,
+      deployImage: olderImage,
+    });
+    assert.equal(fresh.status, 0, fresh.output);
+    assert.equal(withCalls(s, "docker create").length, creates + 1);
+    assert.ok(withCalls(s, "docker stop").length >= 1);
+    assert.equal(s.read("state/api.current"), `${olderImage}\n`);
+    assert.equal(s.read("state/api.previous"), current);
+    assert.match(
+      s.read("caddy/sites/api.caddy"),
+      new RegExp(`api-${compact(uuidB)}:8080`),
+    );
+    assert.deepEqual(
+      s.containers().map(({ image }) => image),
+      [olderImage],
+    );
+  },
+);
+
+test(
   "an endpoint DNS name that equals the planned alias blocks startup",
   { skip },
   (t) => {

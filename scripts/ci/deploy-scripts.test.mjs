@@ -58,6 +58,13 @@ delete baseEnv.DEPLOY_RELEASE_MAX_ATTEMPTS;
 const targetsEnv = { ...baseEnv };
 delete targetsEnv.BUILD_VARIABLES;
 delete targetsEnv.SITES_ROOT;
+// `check-pending-changesets.sh` exits early when the host exports
+// `RUNS_ONLY=true`, and `deploy-targets.sh` runs the program in `VPS_DEPLOY`
+// over SSH instead of its default `vps-deploy.sh`. Drop both so the fixtures
+// that spread `targetsEnv` see the documented defaults. Per-test `env`
+// overrides are spread after `targetsEnv` and still reach the scripts.
+delete targetsEnv.RUNS_ONLY;
+delete targetsEnv.VPS_DEPLOY;
 const vpsEnv = { ...baseEnv };
 delete vpsEnv.VPS_LOCK_TIMEOUT;
 delete vpsEnv.VPS_PROXY_LOCK_TIMEOUT;
@@ -6211,7 +6218,9 @@ test(
         assert.match(result.stderr, diagnostic);
         assert.ok(
           result.calls.every((call) =>
-            /^docker (pull|ps|inspect|image inspect) /.test(call),
+            /^docker (pull|ps|inspect|image inspect|network inspect) /.test(
+              call,
+            ),
           ),
         );
         assert.equal(result.read(ownsandSite), ownsandRoute);
@@ -6367,6 +6376,7 @@ test(
       "docker pull",
       "docker ps",
       "docker ps",
+      "docker network",
       "docker ps",
       "docker create",
       "docker stop",
@@ -7772,6 +7782,7 @@ test(
       "docker pull",
       "docker ps",
       "docker ps",
+      "docker network",
       "docker ps",
       "docker create",
       "docker logs",
@@ -12863,6 +12874,21 @@ function setupWorkerRelay(t) {
   return { setup, workerDial, workerEnv };
 }
 
+// A deployment identifier that differs from the one of the seed deployment in
+// `setupWorkerRelay`, and the upstream alias that `worker` gets from it. A
+// later `worker` run that reuses the seed identifier would get the alias of
+// the seed container, so a route that still points at the seed would look like
+// a route that points at the replacement.
+const workerReplacementUuid = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5d";
+const workerReplacementDial = `worker-${workerReplacementUuid.replaceAll("-", "")}:9000`;
+
+// Makes the next run of the script create the replacement with a fresh
+// deployment identifier, and returns the dial that its routes must use.
+function useWorkerReplacementUuid(setup) {
+  writeFileSync(join(setup.dir, "id-source"), `${workerReplacementUuid}\n`);
+  return workerReplacementDial;
+}
+
 test(
   "vps deploy keeps other routes that serve several host names",
   { skip: skipVps },
@@ -12880,14 +12906,15 @@ test(
   "vps deploy removes an additional host name of its own service and keeps other routes",
   { skip: skipVps },
   (t) => {
-    const { setup, workerEnv } = setupWorkerRelay(t);
+    const { setup, workerDial, workerEnv } = setupWorkerRelay(t);
     const apiDial = activeDial(setup.dir);
     assert.equal(apiDial, "api-old:8080");
+    const replacementDial = useWorkerReplacementUuid(setup);
+    assert.notEqual(replacementDial, workerDial);
     const result = executeVps(setup, workerArgs, workerEnv);
     assert.equal(result.status, 0, result.stderr);
     assert.ok(result.calls.some(isProxyLoad));
-    const dial = activeDial(setup.dir, "worker.example.com");
-    assert.match(dial, /^worker-[0-9a-f]+:9000$/);
+    assert.equal(activeDial(setup.dir, "worker.example.com"), replacementDial);
     assert.equal(activeRoute(setup.dir, "shared.example.com"), undefined);
     assert.deepEqual(activeRoute(setup.dir, "worker.example.com").match, [
       { host: ["worker.example.com"] },
@@ -12901,7 +12928,9 @@ test(
   "vps deploy lets a rollback shrink the host names of its own service",
   { skip: skipVps },
   (t) => {
-    const { setup, workerEnv } = setupWorkerRelay(t);
+    const { setup, workerDial, workerEnv } = setupWorkerRelay(t);
+    const replacementDial = useWorkerReplacementUuid(setup);
+    assert.notEqual(replacementDial, workerDial);
     // A rollback runs the script again for the earlier image and manifest.
     const result = executeVps(
       setup,
@@ -12910,10 +12939,7 @@ test(
     );
     assert.equal(result.status, 0, result.stderr);
     assert.equal(activeRoute(setup.dir, "shared.example.com"), undefined);
-    assert.match(
-      activeDial(setup.dir, "worker.example.com"),
-      /^worker-[0-9a-f]+:9000$/,
-    );
+    assert.equal(activeDial(setup.dir, "worker.example.com"), replacementDial);
     assert.equal(activeDial(setup.dir), "api-old:8080");
   },
 );

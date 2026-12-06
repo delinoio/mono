@@ -345,7 +345,7 @@
   "device.limits.effectiveValue": "Límite efectivo de vCPU: {value}",
   "device.limits.save": "Guardar límites",
   "device.remove.title": "Eliminar dispositivo",
-  "device.remove.description": "Revoca las credenciales del dispositivo y detiene sus sandboxes. El agente elimina sus datos locales cuando vuelve a conectarse.",
+  "device.remove.description": "Revoca las credenciales del dispositivo y detiene sus sandboxes. Un agente sin conexión elimina sus datos locales si vuelve a conectarse en el plazo de 1 año desde la eliminación. Pasado ese plazo, un operador debe ejecutar ownsand-agent reset --yes en la máquina para eliminar los datos.",
   "device.remove.button": "Eliminar dispositivo",
   "device.remove.dialogTitle": "¿Eliminar {name}?",
   "device.remove.dialogTitleUnnamed": "¿Eliminar este dispositivo?",

@@ -7,7 +7,8 @@ import (
 	"testing"
 )
 
-func TestExecEnvWindows(t *testing.T) {
+// Not parallel: t.Setenv changes the process environment read by commandEnv.
+func TestExecEnvWindows(t *testing.T) { //nolint:paralleltest // Changes the process environment.
 	t.Setenv("OwnsandGuestTestVar", "helper")
 	t.Setenv("OwnsandGuestOther", "kept")
 	env := commandEnv(map[string]string{"OWNSANDGUESTTESTVAR": "request"})
