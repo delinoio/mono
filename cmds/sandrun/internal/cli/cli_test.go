@@ -1220,9 +1220,8 @@ func TestOutputFormats(t *testing.T) {
 		t.Fatalf("secret output: stdout %q stderr %q", r.stdout, r.stderr)
 	}
 	r = f.ok("", "--org", f.org, "--output", "json", "api-key", "create", "--name", "agent2")
-	var key map[string]any
-	if err := json.Unmarshal([]byte(r.stdout), &key); err != nil || !strings.HasPrefix(key["secret"].(string), "sandrun_") || key["name"] != "agent2" {
-		t.Fatalf("json secret = %s", r.stdout)
+	if err := checkAPIKeyCreateJSON(r.stdout, "agent2"); err != nil {
+		t.Fatalf("api-key create --output json: %v (stdout %q)", err, r.stdout)
 	}
 	r = f.ok("", "--org", f.org, "api-key", "list")
 	if strings.Contains(r.stdout, secret) {
@@ -1236,6 +1235,54 @@ func TestOutputFormats(t *testing.T) {
 	}
 	if r := f.run("", "--no-color", "nope"); strings.Contains(r.stderr, "\x1b[") {
 		t.Fatalf("color with --no-color: %q", r.stderr)
+	}
+}
+
+// checkAPIKeyCreateJSON validates the JSON that `api-key create --output json`
+// prints. It reports a malformed document, or a missing, null or non-string
+// secret, as an error instead of panicking on an unchecked type assertion.
+func checkAPIKeyCreateJSON(stdout, wantName string) error {
+	var key map[string]any
+	if err := json.Unmarshal([]byte(stdout), &key); err != nil {
+		return fmt.Errorf("stdout is not a JSON object: %w", err)
+	}
+	secret, ok := key["secret"].(string)
+	if !ok {
+		return fmt.Errorf("secret = %#v, want a string", key["secret"])
+	}
+	if !strings.HasPrefix(secret, "sandrun_") {
+		return errors.New("secret does not start with the sandrun_ prefix")
+	}
+	if key["name"] != wantName {
+		return fmt.Errorf("name = %#v, want %q", key["name"], wantName)
+	}
+	return nil
+}
+
+func TestCheckAPIKeyCreateJSON(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		stdout  string
+		wantErr string
+	}{
+		{name: "valid", stdout: `{"secret":"sandrun_abc","name":"agent2"}`},
+		{name: "not json", stdout: "sandrun_abc", wantErr: "not a JSON object"},
+		{name: "not an object", stdout: `["sandrun_abc"]`, wantErr: "not a JSON object"},
+		{name: "missing secret", stdout: `{"name":"agent2"}`, wantErr: "secret = <nil>, want a string"},
+		{name: "null secret", stdout: `{"secret":null,"name":"agent2"}`, wantErr: "secret = <nil>, want a string"},
+		{name: "non-string secret", stdout: `{"secret":7,"name":"agent2"}`, wantErr: "secret = 7, want a string"},
+		{name: "wrong prefix", stdout: `{"secret":"other_abc","name":"agent2"}`, wantErr: "sandrun_ prefix"},
+		{name: "wrong name", stdout: `{"secret":"sandrun_abc","name":"other"}`, wantErr: `name = "other", want "agent2"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkAPIKeyCreateJSON(tc.stdout, "agent2")
+			switch {
+			case tc.wantErr == "" && err != nil:
+				t.Fatalf("err = %v, want nil", err)
+			case tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)):
+				t.Fatalf("err = %v, want it to contain %q", err, tc.wantErr)
+			}
+		})
 	}
 }
 
