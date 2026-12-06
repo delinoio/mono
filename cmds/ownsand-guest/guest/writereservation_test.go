@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -453,5 +454,55 @@ func TestWriteIntentDirectorySyncBeforeStaging(t *testing.T) { //nolint:parallel
 				t.Fatalf("apply = %v with %d staging links; want success", err, linked)
 			}
 		})
+	}
+}
+
+// An inspection error that proves nothing about the workspace, such as a
+// transient EACCES, must keep the acquisition intent so that a later sweep
+// can remove the reserved name. Only verified absence or rejection retires it.
+func TestWriteRecoveryKeepsAcquisitionIntentOnInspectionError(t *testing.T) { //nolint:paralleltest // Replaces the workspace lookup and the reservation metadata lookup.
+	h := newHarness(t, nil)
+	req := newInterruptedWrite(t, h)
+	originalIdentity := reservationIdentityOfFile
+	defer func() { reservationIdentityOfFile = originalIdentity }()
+	stop := errors.New("simulated helper exit")
+	var intent writeRecord
+	reservationIdentityOfFile = func(*os.File) (fileIdentity, error) {
+		var err error
+		intent, err = readWriteRecord(h.srv.writes.recordPath(req.GetWriteId()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		panic(stop)
+	}
+	func() {
+		defer func() {
+			if got := recover(); got != stop {
+				t.Fatalf("expected interruption, got %v", got)
+			}
+		}()
+		_, _ = h.srv.writes.apply(req)
+	}()
+	reservationIdentityOfFile = originalIdentity
+	if intent.Reservation == nil || !intent.Reservation.Acquiring {
+		t.Fatalf("want an acquisition intent: %+v", intent)
+	}
+	reservation := intent.Reservation.Dir
+
+	originalLstat := lstatWriteWorkspace
+	defer func() { lstatWriteWorkspace = originalLstat }()
+	lstatWriteWorkspace = func(path string) (fs.FileInfo, error) {
+		return nil, &fs.PathError{Op: "lstat", Path: path, Err: syscall.EACCES}
+	}
+	h = restart(t, h, nil)
+	if !exists(t, reservation) || len(recordFiles(t, h)) != 1 {
+		t.Fatal("an inconclusive inspection discarded the acquisition intent")
+	}
+
+	lstatWriteWorkspace = originalLstat
+	h.clock.Advance(OperationRetention)
+	h.srv.Sweep()
+	if exists(t, reservation) || len(recordFiles(t, h)) != 0 {
+		t.Fatal("the retry did not remove the reserved name and the intent")
 	}
 }
