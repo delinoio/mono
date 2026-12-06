@@ -188,7 +188,7 @@ func (e archiveExtractor) extractArchive(ctx context.Context, r io.Reader, dir s
 			}
 		case tar.TypeReg:
 			entry := archiveFileName{local: name, archive: hdr.Name}
-			key := foldNormalizedCase(name)
+			key := archiveIndexKey(name)
 			names := fileNames[key]
 			var previous int
 			if err := e.writeFile(st, name, hdr.Size, func() error {
@@ -215,7 +215,7 @@ func (e archiveExtractor) extractArchive(ctx context.Context, r io.Reader, dir s
 				return st, fmt.Errorf("sandrun: the archive entry %s is a symbolic link that points outside the destination", filepath.ToSlash(name))
 			}
 			entry := archiveFileName{local: name, archive: hdr.Name, modeType: fs.ModeSymlink}
-			key := foldNormalizedCase(name)
+			key := archiveIndexKey(name)
 			names := fileNames[key]
 			previous, err := checkArchiveNameCollision(root, entry, names)
 			if err != nil {
@@ -245,7 +245,7 @@ func (e archiveExtractor) extractArchive(ctx context.Context, r io.Reader, dir s
 				return st, fmt.Errorf("sandrun: the archive entry %s is a hard link to a path outside the archive", filepath.ToSlash(name))
 			}
 			entry := archiveFileName{local: name, archive: hdr.Name}
-			key := foldNormalizedCase(name)
+			key := archiveIndexKey(name)
 			names := fileNames[key]
 			previous, err := checkArchiveNameCollision(root, entry, names)
 			if err != nil {
@@ -458,7 +458,7 @@ func (names archiveDirectoryNames) checkEntry(root *os.Root, entry archiveFileNa
 // os.Root; a different spelling is a collision. A name that only shares the
 // file identity of a hard link is not the entry itself.
 func checkArchiveDirectoryAlias(root *os.Root, files map[string][]archiveFileName, local, spelling string, info fs.FileInfo) error {
-	for _, previous := range files[foldNormalizedCase(local)] {
+	for _, previous := range files[archiveIndexKey(local)] {
 		if previous.local != local {
 			other, err := root.Lstat(previous.local)
 			if errors.Is(err, fs.ErrNotExist) {
@@ -509,6 +509,39 @@ func rememberArchiveFileName(names []archiveFileName, previous int, entry archiv
 		}
 	}
 	return append(names, entry)
+}
+
+// archiveIndexKey is the key of the regular-file index for a local path: the
+// Unicode- and case-folded spelling that the staging filesystem resolves.
+func archiveIndexKey(local string) string {
+	return foldNormalizedCase(archiveIndexName(local, runtime.GOOS == "windows"))
+}
+
+// archiveIndexName returns the spelling of a local path under which the host
+// reaches its directory entry. entryName keeps the archive spelling, so
+// "a//b" and "a/./b" stay distinct local names although every host resolves
+// them to a/b. Empty and "." components never name an entry. On Windows,
+// os.Root also cleans the whole path before it looks up its components, so a
+// backslash separates components and a ".." component removes its parent as
+// text. Other hosts resolve ".." in filesystem order, so it stays in the name
+// (see mkdirAll). windows is a parameter so that tests can check the Windows
+// rules on any host.
+//
+// The result is only an index key. Names for diagnostics and for filesystem
+// calls stay as the archive spelled them, and checkArchiveNameCollision
+// confirms each candidate against the staged entries.
+func archiveIndexName(local string, windows bool) string {
+	var components []string
+	for _, component := range strings.FieldsFunc(local, func(r rune) bool { return r == '/' || (windows && r == '\\') }) {
+		switch {
+		case component == ".":
+		case windows && component == ".." && len(components) > 0 && components[len(components)-1] != "..":
+			components = components[:len(components)-1]
+		default:
+			components = append(components, component)
+		}
+	}
+	return strings.Join(components, "/")
 }
 
 // A normalized, case-folded match is only a candidate. Use Lstat to identify
