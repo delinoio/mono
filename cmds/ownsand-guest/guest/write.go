@@ -130,6 +130,10 @@ type writeManager struct {
 	unreadableRecords map[string]struct{}
 	// removeFile removes a staging file; tests replace it to fail a cleanup.
 	removeFile func(string) error
+	// entryContended is nil in production. Tests set it to observe that a
+	// call for an existing write found the entry lock held by another call and
+	// is about to block on it.
+	entryContended func(writeID string)
 }
 
 // newWriteManager returns a manager that keeps its write records in stateDir and
@@ -265,6 +269,18 @@ func (m *writeManager) initialize(e *writeEntry, path string) error {
 	return nil
 }
 
+// lockEntry locks the entry of an existing write. A test probe observes a call
+// that has to wait for another call on the entry.
+func (m *writeManager) lockEntry(e *writeEntry) {
+	if m.entryContended != nil {
+		if e.mu.TryLock() {
+			return
+		}
+		m.entryContended(e.id)
+	}
+	e.mu.Lock()
+}
+
 // apply handles one WriteFile call.
 func (m *writeManager) apply(req *ownsandv1.WriteFileRequest) (*ownsandv1.WriteFileResponse, error) {
 	if len(req.GetData()) > datapath.MaxFileChunkSize {
@@ -278,7 +294,7 @@ func (m *writeManager) apply(req *ownsandv1.WriteFileRequest) (*ownsandv1.WriteF
 		return nil, err
 	}
 	if !initialize {
-		e.mu.Lock()
+		m.lockEntry(e)
 	}
 	defer e.mu.Unlock()
 	if initialize {
