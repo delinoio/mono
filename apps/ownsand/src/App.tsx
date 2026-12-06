@@ -255,7 +255,9 @@ function SignIn({ configured }: { configured: boolean }) {
       {/* The heading below already names the product. */}
       <PublicTopBar brand={false} />
       <main className="sign-in">
-        <h1>OwnSand</h1>
+        {/* tabindex="-1" makes the heading a focus target, like PageHeader's,
+            so a navigation to this page can focus it; it is not a Tab stop. */}
+        <h1 tabIndex={-1}>OwnSand</h1>
         <p className="muted">{t("signIn.tagline")}</p>
         {/* The SDK clears the local session before it contacts the provider,
             so a failed shared sign-out lands here, where the user has no
