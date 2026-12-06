@@ -288,6 +288,24 @@ export function parseProfileDurationDraft(
   return (Number(numerator / divisor) + 0.5) / unitMs;
 }
 
+/**
+ * Converts a native number field draft of a profile duration like
+ * parseProfileDurationDraft, except that a draft which reads back as the saved
+ * value returns the saved value itself. The form shows a saved duration in
+ * minutes or hours (see formFromProfile), and a millisecond count such as 1 ms
+ * has no terminating decimal in minutes, so retyping the displayed text would
+ * otherwise become a fractional millisecond draft and change the update mask.
+ * `saved` is null when the field has no saved value (create, or unset).
+ */
+export function parseProfileDurationFieldDraft(
+  draft: string,
+  unitMs: number,
+  saved: number | null,
+): number | null {
+  if (saved !== null && draft !== "" && Number(draft) === saved) return saved;
+  return parseProfileDurationDraft(draft, unitMs);
+}
+
 function normalizedDurationMs(value: number, unitMs: number): number {
   const ms = value * unitMs;
   const nearest = Math.round(ms);

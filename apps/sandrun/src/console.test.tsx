@@ -6800,6 +6800,97 @@ describe("runner profiles", () => {
     );
   });
 
+  test("keeps a saved duration and the update mask when its displayed text is retyped", async () => {
+    const mock = createMockTransport();
+    const profiles = createClient(RunnerProfileService, mock);
+    const target = {
+      organizationId: MOCK_IDS.acme,
+      runnerProfileId: MOCK_IDS.linuxProfile,
+    };
+    // 1 ms, 1.5 s and 1 s have no terminating decimal in minutes or hours.
+    await profiles.updateRunnerProfile({
+      ...target,
+      profile: {
+        idleTtl: { seconds: 0n, nanos: 1_000_000 },
+        maxTtl: { seconds: 1n, nanos: 500_000_000 },
+        maxQueueWait: { seconds: 1n },
+      },
+      updateMask: { paths: ["idle_ttl", "max_ttl", "max_queue_wait"] },
+    });
+    const requests: UpdateRunnerProfileRequest[] = [];
+    renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, {
+      transport: {
+        ...mock,
+        unary(method, ...args) {
+          if (
+            method.name === RunnerProfileService.method.updateRunnerProfile.name
+          ) {
+            requests.push(args[3] as UpdateRunnerProfileRequest);
+          }
+          return mock.unary(method, ...args);
+        },
+      },
+    });
+
+    const label = await screen.findByLabelText("runs-on label of linux-build");
+    await click(
+      within(label.closest("li")!).getByRole("button", { name: "Edit" }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Edit linux-build",
+    });
+    const form = within(dialog);
+    const submit = form.getByRole("button", { name: "Save changes" });
+    const fields = [
+      "Idle TTL (minutes)",
+      "Maximum TTL (hours)",
+      "Maximum queue wait (minutes)",
+    ].map((name) => form.getByLabelText<HTMLInputElement>(name));
+    const displayed = fields.map((input) => input.value);
+    expect(displayed).toEqual([
+      String(1 / 60_000),
+      String(1500 / 3_600_000),
+      String(1000 / 60_000),
+    ]);
+
+    // Replace each value, then type the displayed text again.
+    for (const [index, input] of fields.entries()) {
+      await type(input, "5");
+      await type(input, displayed[index]!);
+      fireEvent.blur(input);
+      expect(input.value).toBe(displayed[index]);
+      expect(input.getAttribute("aria-invalid")).not.toBe("true");
+    }
+    await click(submit);
+    expect(
+      screen.queryByText("Enter a duration in whole milliseconds."),
+    ).toBeNull();
+    // Nothing changed, so the dialog closes without an update request.
+    await waitFor(() => expect(dialog.isConnected).toBe(false));
+    expect(requests).toHaveLength(0);
+
+    await click(
+      within(label.closest("li")!).getByRole("button", { name: "Edit" }),
+    );
+    const reopened = within(
+      await screen.findByRole("dialog", { name: "Edit linux-build" }),
+    );
+    await type(reopened.getByLabelText<HTMLInputElement>("vCPUs"), "3");
+    for (const [index, name] of [
+      "Idle TTL (minutes)",
+      "Maximum TTL (hours)",
+      "Maximum queue wait (minutes)",
+    ].entries()) {
+      await type(
+        reopened.getByLabelText<HTMLInputElement>(name),
+        displayed[index]!,
+      );
+    }
+    await click(reopened.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(requests).toHaveLength(1));
+    expect(requests[0]!.updateMask?.paths).toEqual(["resources.vcpu_count"]);
+  });
+
   test("preserves a newer memory and disk save when a stale dialog edits vCPUs", async () => {
     const mock = createMockTransport();
     const profiles = createClient(RunnerProfileService, mock);

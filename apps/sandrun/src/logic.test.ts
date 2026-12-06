@@ -33,6 +33,7 @@ import {
   MAX_MACOS_WORKSPACE_PARENT_SEGMENT_UTF16_UNITS,
   MAX_WORKSPACE_FINAL_SEGMENT_BYTES,
   parseProfileDurationDraft,
+  parseProfileDurationFieldDraft,
   parseProfileResourceDraft,
   type ProfileFormValues,
   localizeProfileErrors,
@@ -420,6 +421,53 @@ describe("runner profile form", () => {
     "keeps the whole millisecond duration draft %j",
     (draft, unitMs, expected) => {
       expect(parseProfileDurationDraft(draft, unitMs)).toBe(expected);
+    },
+  );
+
+  test.each([
+    // Saved values whose displayed minutes or hours have no terminating decimal.
+    [1, 60_000],
+    [1000, 60_000],
+    [1, 3_600_000],
+    [1000, 3_600_000],
+    [1500, 3_600_000],
+  ])(
+    "restores the displayed text of a saved %i ms duration in %i ms units",
+    (savedMs, unitMs) => {
+      const saved = savedMs / unitMs;
+      const draft = String(saved);
+      // Without the saved value the draft is a fractional millisecond.
+      expect(
+        Number.isInteger(parseProfileDurationDraft(draft, unitMs)! * unitMs),
+      ).toBe(false);
+      expect(parseProfileDurationFieldDraft(draft, unitMs, saved)).toBe(saved);
+      expect(
+        profileUpdateMask(
+          { ...emptyProfileForm(), idleTtlMinutes: saved },
+          {
+            ...emptyProfileForm(),
+            idleTtlMinutes: parseProfileDurationFieldDraft(
+              draft,
+              unitMs,
+              saved,
+            ),
+          },
+        ).paths,
+      ).toEqual([]);
+    },
+  );
+
+  test.each([
+    ["", 60_000, 1 / 60_000],
+    ["1", 60_000, null],
+    ["1", 60_000, 2],
+    ["0.0000166", 60_000, 1 / 60_000],
+  ])(
+    "parses the changed duration draft %j like a new draft",
+    (draft, unitMs, saved) => {
+      expect(parseProfileDurationFieldDraft(draft, unitMs, saved)).toBe(
+        parseProfileDurationDraft(draft, unitMs),
+      );
     },
   );
 
