@@ -73,7 +73,7 @@
         "installMode": "copy"
       },
       "files": {
-        "AGENTS.md": "10426646046232bb4db2609cd5c9ff51fa15ebe9ce9d3bedd7f8dad3df11d45d",
+        "AGENTS.md": "2c11617a00a726fdc165fc5182e80c0eda58d07dabf5b16c3e5d91a55ba0caab",
         "NOTICE": "9c36e263d0dca62d704612f037ff0b0cffc80cc395604f2eaf900191699e90cc",
         "README.md": "8aa4334c069a339557b24b9f4ef6ed067a0eb976350bd91c605f5679867e6432",
         "SKILL.md": "7096e1427625a85e48855a8a6c70b9d5177b9575e91f762c62f72c9fc0deb674",
@@ -93,7 +93,7 @@
         "rules/bundle-barrel-imports.md": "e648f6d54525f07a691357040ca5bff6ea3424788a91ff63812adb29622a671b",
         "rules/bundle-conditional.md": "650089a329e49c0cece1de41c013a6ebaddd22483e28944ec5234fcd7f134c58",
         "rules/bundle-defer-third-party.md": "3dd76efed1f2d2bb0c6d37adaf3618ffc5eb9a83386bed5f8356cf7fd5dc7876",
-        "rules/bundle-dynamic-imports.md": "c3a6977b7611d63d9c99516d5f83c938b77e436c17fac57ebdc3a8ca6045aa8d",
+        "rules/bundle-dynamic-imports.md": "d0b3c2ba86256b1f1a9f9a151d460027df5a3d43b6ebf8c2aa0d0ae72a961c93",
         "rules/bundle-preload.md": "2ddd320697566a06b95ae2671c4ba2eeb088cfb6ffc043b5da14681966086952",
         "rules/client-event-listeners.md": "48b686a3afa8849315350be1b72fd6005f34cf6c47c39c16bc902a9f2192a753",
         "rules/client-localstorage-schema.md": "50b3a54bc30ace7e9925d55ed801a3318d713ea22529af4f45a506d175bbc5e5",
