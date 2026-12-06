@@ -6507,6 +6507,72 @@ test(
     assert.ok(
       !stopFailed.calls.some((call) => /^docker start api-/.test(call)),
     );
+    const stopFailedFinal = stopFailed.stderr.trimEnd().split("\n").at(-1);
+    assert.match(
+      stopFailedFinal,
+      /the replacement was removed and the previous containers were started again\.$/,
+    );
+    assert.doesNotMatch(
+      stopFailed.stderr,
+      /docker rm failed for the replacement/,
+    );
+  },
+);
+
+test(
+  "vps deploy names the replacement that a failed UDP stop could not remove",
+  { skip: skipVps },
+  (t) => {
+    // The restart still runs for every previous container after the failed
+    // removal, and the final error says that the replacement remains.
+    const removalFailed = runVps(t, udpArgs, {
+      old: ["old1", "old2"],
+      env: { STUB_STOP_FAIL: "old2", STUB_FORCE_RM_FAIL: "api-*" },
+    });
+    assert.equal(removalFailed.status, 1);
+    assert.match(
+      removalFailed.stderr,
+      /docker rm failed for the replacement api-\S+; it was not removed\./,
+    );
+    const finalError = removalFailed.stderr.trimEnd().split("\n").at(-1);
+    assert.match(
+      finalError,
+      /docker stop failed for the previous container old2/,
+    );
+    assert.match(
+      finalError,
+      /the replacement api-\S+ could not be removed and remains; the previous containers were started again\.$/,
+    );
+    assert.doesNotMatch(finalError, /the replacement was removed/);
+    assert.doesNotMatch(finalError, /UDP recovery incomplete/);
+    assert.deepEqual(removalFailed.calls.slice(-2), [
+      "docker start old1",
+      "docker start old2",
+    ]);
+
+    // A failed removal and a failed restart are both reported.
+    const bothFailed = runVps(t, udpArgs, {
+      old: ["old1", "old2"],
+      env: {
+        STUB_STOP_FAIL: "old2",
+        STUB_FORCE_RM_FAIL: "api-*",
+        STUB_START_FAIL: "old1",
+      },
+    });
+    assert.equal(bothFailed.status, 1);
+    const bothFinal = bothFailed.stderr.trimEnd().split("\n").at(-1);
+    assert.match(
+      bothFinal,
+      /UDP recovery incomplete\. Failed to start previous containers: old1\. The replacement api-\S+ could not be removed and remains; remove it by hand\./,
+    );
+    assert.doesNotMatch(
+      bothFinal,
+      /the previous containers were started again/,
+    );
+    assert.deepEqual(bothFailed.calls.slice(-2), [
+      "docker start old1",
+      "docker start old2",
+    ]);
   },
 );
 
