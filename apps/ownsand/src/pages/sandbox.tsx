@@ -212,7 +212,11 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
         );
       if (current?.state === SandboxState.DELETING) return;
       if (current && sandboxEnded(current)) {
+        // The delete took effect, so refresh what the normal success path
+        // refreshes. The 10 s query staleness would otherwise keep a list that
+        // the user returns to within it, showing the sandbox as running.
         void invalidateServices(queryClient, DeviceService);
+        void refresh();
         return;
       }
       throw error;
