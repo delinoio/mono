@@ -308,6 +308,39 @@ test("continues after the exact event ID when mock audit timestamps tie", async 
   }
 });
 
+test("records the new organization's owner at the organization creation time", async () => {
+  const clock = rs.spyOn(Date, "now").mockReturnValue(Date.UTC(2026, 0, 1));
+  try {
+    const transport = createMockTransport();
+    const organizations = createClient(OrganizationService, transport);
+    const members = createClient(MemberService, transport);
+    const { organization } = await organizations.createOrganization({
+      name: "Fixture Owner",
+    });
+    const organizationId = organization?.organizationId ?? "";
+    expect(organizationId).not.toBe("");
+    expect(organization?.createTime).toEqual(
+      timestampFromMs(Date.UTC(2026, 0, 1)),
+    );
+
+    const { members: created } = await members.listMembers({ organizationId });
+    expect(created).toHaveLength(1);
+    expect(created[0].role).toBe(Role.OWNER);
+    expect(created[0].joinTime).toEqual(organization?.createTime);
+
+    // Control: a seeded owner keeps its older, fixed join time.
+    const seeded = await members.listMembers({
+      organizationId: MOCK_IDS.acme,
+      pageSize: 200,
+    });
+    const seededOwner = seeded.members.find((m) => m.role === Role.OWNER);
+    expect(seededOwner?.joinTime).toBeDefined();
+    expect(seededOwner?.joinTime).not.toEqual(organization?.createTime);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 test("continues the organization list by ID after deleting the cursor organization", async () => {
   const organizations = createClient(
     OrganizationService,
