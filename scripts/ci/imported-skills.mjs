@@ -26,7 +26,11 @@
 //   the directory holds no file that the manifest does not list;
 // - the skill root and its entries must be free of symbolic links. The check
 //   rejects these links because the manifest and Git review only cover the
-//   checked-in files.
+//   checked-in files;
+// - every file and directory name below the skill root is valid UTF-8. The
+//   manifest keys are JSON strings, so a name with invalid bytes would be
+//   decoded lossily and could collide with a valid sibling or no longer
+//   match the file on disk.
 //
 // The manifest `scripts/ci/imported-skills.manifest.json` is the baseline of
 // the reviewed local corrections. A deliberate correction of an imported skill
@@ -48,6 +52,9 @@ import { isWorkspaceCli } from "./workspace-node.mjs";
 export const SkillsDirectory = ".agents/skills";
 export const LockFile = "skills-lock.json";
 export const ManifestFile = "scripts/ci/imported-skills.manifest.json";
+// The only manifest format version that `--write-manifest` writes and the
+// verifier accepts. Change it together with the manifest format.
+export const ManifestVersion = 1;
 
 // Stable identifiers of the problems that the check reports.
 export const ProblemKind = Object.freeze({
@@ -68,6 +75,7 @@ export const ProblemKind = Object.freeze({
   FileChanged: "file-changed",
   FileUnexpected: "file-unexpected",
   SymlinkUnsupported: "symlink-unsupported",
+  InvalidFilename: "invalid-filename",
 });
 
 // The lock entry fields that the check compares with the manifest snapshot and
@@ -92,31 +100,111 @@ export function hashFile(path) {
   return createHash("sha256").update(normalized).digest("hex");
 }
 
+// Renders a file name or path that holds bytes which are not valid UTF-8:
+// valid UTF-8 sequences stay as they are, every other byte (and every ASCII
+// control character, which would break a one-line diagnostic) becomes `\xNN`.
+export function escapeInvalidUtf8(name) {
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let escaped = "";
+  let index = 0;
+  while (index < name.length) {
+    const lead = name[index];
+    let length = 1;
+    if (lead >= 0xf0 && lead <= 0xf4) {
+      length = 4;
+    } else if (lead >= 0xe0) {
+      length = 3;
+    } else if (lead >= 0xc2) {
+      length = 2;
+    }
+    let decoded;
+    if (lead >= 0x80 && lead < 0xc0) {
+      decoded = undefined;
+    } else if (lead < 0x80) {
+      decoded =
+        lead >= 0x20 && lead !== 0x7f ? String.fromCharCode(lead) : undefined;
+    } else {
+      try {
+        decoded = decoder.decode(name.subarray(index, index + length));
+      } catch {
+        decoded = undefined;
+      }
+    }
+    if (decoded === undefined) {
+      escaped += `\\x${lead.toString(16).padStart(2, "0")}`;
+      index += 1;
+    } else {
+      escaped += decoded;
+      index += length;
+    }
+  }
+  return escaped;
+}
+
+function isValidUtf8(name) {
+  return Buffer.from(name.toString("utf8"), "utf8").equals(name);
+}
+
 // Relative POSIX paths of every regular file and of every symbolic link below
-// `directory`, each sorted. A `Dirent` of a symbolic link is neither a file
-// nor a directory, so the walk records it separately and neither recurses into
-// nor stats its target (a dangling or looping link must not fail the walk).
+// `directory`, each sorted, and the escaped relative paths of every entry whose
+// name is not valid UTF-8 (`invalidNames`). A `Dirent` of a symbolic link is
+// neither a file nor a directory, so the walk records it separately and
+// neither recurses into nor stats its target (a dangling or looping link must
+// not fail the walk). The walk reads names as bytes, because decoding a name
+// with invalid bytes to a string is lossy: the decoded string can equal the
+// name of a valid sibling or not name the file at all. It reports such an
+// entry in `invalidNames` and never lists its files or links by decoded name;
+// it still descends into a directory with such a name to report nested
+// entries. A name that is valid UTF-8 and contains U+FFFD is a valid name.
 function listEntries(directory, { skipNotice = false } = {}) {
   const files = [];
   const symlinks = [];
-  const walk = (current) => {
-    for (const entry of readdirSync(current, { withFileTypes: true })) {
-      const path = join(current, entry.name);
-      const relativePath = relative(directory, path).split(sep).join("/");
-      if (skipNotice && relativePath === "NOTICE") {
+  const invalidNames = [];
+  const walk = (current, relativeParts, invalidParent) => {
+    for (const entry of readdirSync(current, {
+      encoding: "buffer",
+      withFileTypes: true,
+    })) {
+      const name = entry.name;
+      const valid = isValidUtf8(name);
+      const parts = [...relativeParts, name];
+      const path = Buffer.concat([current, Buffer.from(sep), name]);
+      const relativeBytes = Buffer.concat(
+        parts.flatMap((part, index) =>
+          index === 0 ? [part] : [Buffer.from("/"), part],
+        ),
+      );
+      const relativePath =
+        valid && !invalidParent
+          ? relativeBytes.toString("utf8")
+          : escapeInvalidUtf8(relativeBytes);
+      if (!invalidParent && valid && skipNotice && relativePath === "NOTICE") {
         continue;
       }
+      if (!valid) {
+        invalidNames.push(relativePath);
+      }
       if (entry.isSymbolicLink()) {
-        symlinks.push(relativePath);
+        if (!invalidParent) {
+          symlinks.push(relativePath);
+        }
       } else if (entry.isDirectory()) {
-        walk(path);
-      } else if (entry.isFile()) {
+        walk(path, parts, invalidParent || !valid);
+      } else if (entry.isFile() && valid && !invalidParent) {
         files.push(relativePath);
       }
     }
   };
-  walk(directory);
-  return { files: files.sort(), symlinks: symlinks.sort() };
+  walk(Buffer.from(directory), [], false);
+  return {
+    files: files.sort(),
+    symlinks: symlinks.sort(),
+    invalidNames: invalidNames.sort(),
+  };
+}
+
+function invalidNameMessage(path) {
+  return `${path} has a name that is not valid UTF-8, which the manifest cannot record exactly; rename or remove it`;
 }
 
 function entryStats(path) {
@@ -199,7 +287,7 @@ export function buildManifest(root) {
       .sort()
       .map((name) => [name, buildSkillEntry(root, lock, name)]),
   );
-  return { version: 1, skills };
+  return { version: ManifestVersion, skills };
 }
 
 function buildSkillEntry(root, lock, name) {
@@ -218,12 +306,18 @@ function buildSkillEntry(root, lock, name) {
     throw new Error(`${directoryPath} does not exist`);
   }
   const entries = listEntries(directory);
-  if (entries.symlinks.length > 0) {
-    throw new Error(
-      entries.symlinks
-        .map((file) => symlinkMessage(`${directoryPath}/${file}`))
-        .join("; "),
-    );
+  // Report every unsupported entry at once and write nothing: the manifest
+  // must not silently omit or misname a file.
+  const unsupported = [
+    ...entries.invalidNames.map((file) =>
+      invalidNameMessage(`${directoryPath}/${file}`),
+    ),
+    ...entries.symlinks.map((file) =>
+      symlinkMessage(`${directoryPath}/${file}`),
+    ),
+  ];
+  if (unsupported.length > 0) {
+    throw new Error(unsupported.join("; "));
   }
   const files = Object.fromEntries(
     entries.files.map((file) => [file, hashFile(join(directory, file))]),
@@ -269,6 +363,15 @@ export function verifyImportedSkills(root) {
       manifest = readJson(manifestPath);
       if (!isPlainObject(manifest) || !isPlainObject(manifest.skills)) {
         throw new Error("no skills object");
+      }
+      if (manifest.version !== ManifestVersion) {
+        throw new Error(
+          `version must be ${ManifestVersion}, found ${
+            manifest.version === undefined
+              ? "no version"
+              : JSON.stringify(manifest.version)
+          }; regenerate it with --write-manifest`,
+        );
       }
     } catch (error) {
       manifest = undefined;
@@ -384,12 +487,23 @@ export function verifyImportedSkills(root) {
     }
 
     // Walk the tree before any baseline check can skip the skill, so a nested
-    // link is reported even when the manifest cannot be compared against. The
+    // link or an invalid file name is reported even when the manifest cannot be compared against. The
     // NOTICE type check already reported an invalid entry.
-    const { files: actual, symlinks } = listEntries(directory, {
+    const {
+      files: actual,
+      symlinks,
+      invalidNames,
+    } = listEntries(directory, {
       skipNotice: invalidNotice,
     });
-    const reportSymlinks = () => {
+    const reportWalkProblems = () => {
+      for (const file of invalidNames) {
+        report(
+          ProblemKind.InvalidFilename,
+          invalidNameMessage(`${directoryPath}/${file}`),
+          { skill: name, path: file },
+        );
+      }
       for (const file of symlinks) {
         report(
           ProblemKind.SymlinkUnsupported,
@@ -399,12 +513,12 @@ export function verifyImportedSkills(root) {
       }
     };
     if (manifest === undefined) {
-      reportSymlinks();
+      reportWalkProblems();
       continue;
     }
     const baseline = manifest.skills[name];
     if (!isPlainObject(baseline) || !isPlainObject(baseline.files)) {
-      reportSymlinks();
+      reportWalkProblems();
       report(
         ProblemKind.ManifestMissingSkill,
         `${ManifestFile} has no entry for ${name}`,
@@ -421,7 +535,7 @@ export function verifyImportedSkills(root) {
         );
       }
     }
-    reportSymlinks();
+    reportWalkProblems();
     for (const file of Object.keys(baseline.files).sort()) {
       if (invalidNotice && file === "NOTICE") {
         continue;

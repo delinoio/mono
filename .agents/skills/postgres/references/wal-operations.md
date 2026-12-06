@@ -24,7 +24,7 @@ A dirty page is modified in shared_buffers but not yet written to data files. A 
 
 - `checkpoint_timeout` (default 5 min) and `max_wal_size` (default 1GB) — checkpoint on whichever triggers first.
 - `checkpoint_completion_target=0.9` spreads I/O over 90% of the interval; avoid spikes.
-- In `pg_stat_checkpointer`, `num_timed` counts scheduled checkpoints. `num_requested` counts requested checkpoints, including WAL-size triggers and manual SQL `CHECKPOINT` commands.
+- In `pg_stat_checkpointer`, `num_timed` counts scheduled checkpoints, and `num_requested` counts requested checkpoints, including WAL-size triggers and manual SQL `CHECKPOINT` commands. A checkpoint can be skipped if the server has been idle since the last one. In PostgreSQL 17, `num_timed` includes skipped checkpoints and `num_requested` counts only performed ones. In PostgreSQL 18+, both counters include skipped checkpoints, and `num_done` counts only completed checkpoints. Do not use `num_timed + num_requested` as a count of completed checkpoints in PostgreSQL 18+.
 - Consider increasing `max_wal_size` only when you have evidence of frequent WAL-triggered checkpoints, such as the PostgreSQL log message "checkpoints are occurring too frequently". Use the logs to identify the cause when `num_requested` rises.
 
 ## WAL Disk Management
@@ -39,7 +39,15 @@ Slot lag: `SELECT slot_name, pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn) 
 
 PG17+ moved checkpoint stats from `pg_stat_bgwriter` to `pg_stat_checkpointer` and renamed columns.
 
+PostgreSQL 17:
+
 `SELECT num_timed, num_requested, write_time, sync_time, buffers_written FROM pg_stat_checkpointer;`
+
+PostgreSQL 18+ (adds `num_done` for completed checkpoints):
+
+`SELECT num_timed, num_requested, num_done, write_time, sync_time, buffers_written FROM pg_stat_checkpointer;`
+
+In PostgreSQL 18+, `num_timed` and `num_requested` show why checkpoints were triggered, including skipped ones. `num_done` shows how many checkpoints finished. [pg_stat_checkpointer (PostgreSQL 18)](https://www.postgresql.org/docs/18/monitoring-stats.html#MONITORING-PG-STAT-CHECKPOINTER-VIEW)
 
 To inspect write operations by I/O context on PostgreSQL 17+, run `SELECT context, writes FROM pg_stat_io WHERE backend_type = 'client backend' AND object = 'relation' ORDER BY context;` The query covers only `client backend` writes to permanent relations, excluding temporary relations and other backend types such as `autovacuum worker` and `background worker`. Read `context = 'normal'` for shared-buffer writes and `bulkread`, `bulkwrite`, and `vacuum` for ring-buffer I/O. PostgreSQL 18 can also return an `init` row. Use `sum(writes)` with the same filters for a total across contexts. PostgreSQL 17 removed the cluster-wide `buffers_backend` and `buffers_backend_fsync` counters from `pg_stat_bgwriter` in favor of similar metrics in `pg_stat_io`. In PostgreSQL 17, `writes` counts operations of size `op_bytes` (`BLCKSZ`, 8192 bytes by default). PostgreSQL 18 removed `op_bytes` and added `write_bytes` for the total bytes written.
 

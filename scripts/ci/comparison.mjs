@@ -126,8 +126,11 @@ function mergeBase(cwd, base, head) {
 // check because its checkout does not contain the commit.
 
 // Returns { base, head, requestedBase, baseSource }. `head` is always the
-// checkout, the revision that the jobs validate.
-export function resolveComparison(env, cwd = process.cwd()) {
+// checkout, the revision that the jobs validate. Without `cwd`, Git inherits
+// the OS working directory, so a checkout whose path is not valid UTF-8 is
+// rejected instead of being replaced by a decoded sibling directory that
+// `process.cwd()` would name.
+export function resolveComparison(env, cwd) {
   const root = repositoryRoot(cwd);
   const head = git(root, "rev-parse", "--verify", "HEAD^{commit}");
   switch (env.GITHUB_EVENT_NAME) {
@@ -296,7 +299,7 @@ function publishComparison(destinations) {
   });
 }
 
-export function main(env = process.env, cwd = process.cwd()) {
+export function main(env = process.env, cwd) {
   // Check the publication targets before resolving so a missing variable
   // fails closed with nothing printed or written.
   for (const name of PUBLICATION_VARIABLES) {

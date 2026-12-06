@@ -10,7 +10,6 @@ import {
   DurationSchema,
   type Timestamp,
   timestampFromMs,
-  timestampMs,
   TimestampSchema,
 } from "@bufbuild/protobuf/wkt";
 import {
@@ -112,6 +111,7 @@ import {
 import type { QueryClient } from "@tanstack/react-query";
 import { isUuidV7 } from "sandrun-sdk";
 import { createQueryClient } from "../api.ts";
+import { MAX_CALLBACK_CODE_BYTES } from "../github-callback.ts";
 import {
   compareTimestamps,
   TERMINAL_REQUEST_STATES,
@@ -123,6 +123,7 @@ import {
   MAX_QUEUE_WAIT_MS,
   MAX_TTL_MS,
   MAX_VCPU_COUNT,
+  OPENAI_MAX_QUEUE_WAIT_MS,
   workspacePathIssue,
 } from "../forms.ts";
 import {
@@ -269,7 +270,9 @@ function isEligibleInvitation(invitation: Invitation, at: number): boolean {
   return (
     invitation.state === InvitationState.PENDING &&
     invitation.expireTime !== undefined &&
-    timestampMs(invitation.expireTime) > at
+    // Compare seconds and nanos: rounding the expiry to milliseconds would
+    // treat a sub-millisecond-future expiry as equal to `at` and reject it.
+    compareTimestamps(invitation.expireTime, timestampFromMs(at)) > 0
   );
 }
 
@@ -1951,6 +1954,18 @@ export function createMockTransport(
             "code and state are required",
             Code.InvalidArgument,
           );
+        // Like the control plane, reject malformed callback values before the
+        // state lookup so an invalid request never consumes an issued state.
+        if (req.githubInstallationId <= 0n)
+          throw new ConnectError(
+            "invalid github_installation_id: must be positive",
+            Code.InvalidArgument,
+          );
+        if (new TextEncoder().encode(req.code).length > MAX_CALLBACK_CODE_BYTES)
+          throw new ConnectError(
+            "invalid code: must be the code of the GitHub callback",
+            Code.InvalidArgument,
+          );
         // The development server and the e2e suite can use the fixed
         // "mock-state" fixture. Issued states are single-use. Like the
         // control plane, every rejected state fails with invalid_argument and
@@ -2129,6 +2144,7 @@ export function createMockTransport(
             Code.InvalidArgument,
           );
         requireValidCursorPoolName(req.settings);
+        requireValidDevinOutpostName(req.settings);
         const id = uuidV7();
         const integration = create(AgentIntegrationSchema, {
           agentIntegrationId: id,
@@ -2240,7 +2256,10 @@ export function createMockTransport(
             Code.InvalidArgument,
           );
         }
-        if (updateSettings) requireValidCursorPoolName(req.settings);
+        if (updateSettings) {
+          requireValidCursorPoolName(req.settings);
+          requireValidDevinOutpostName(req.settings);
+        }
         const settings = updateSettings ? req.settings : i.settings;
         const credentials = replaceCredentials
           ? credentialStates(i.vendor, req, i.credentials)
@@ -3037,6 +3056,30 @@ function requireValidCursorPoolName(settings: {
     );
 }
 
+// Mirrors the production service, which passes the Devin outpost name to
+// `api.ValidateName`: a blank name is rejected (trimming only detects a blank
+// name) and so is a nonblank name with a C0 or C1 control character. The check
+// runs on the raw name so a surrounding control character cannot disappear
+// before validation. The mock leaves the length and UTF-8 rules unchecked.
+function requireValidDevinOutpostName(settings: {
+  case: string | undefined;
+  value?: unknown;
+}): void {
+  if (settings.case !== "devin") return;
+  const outpostName =
+    (settings.value as { outpostName?: string }).outpostName ?? "";
+  if (outpostName.trim() === "")
+    throw new ConnectError(
+      "invalid settings.devin.outpost_name: is required",
+      Code.InvalidArgument,
+    );
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(outpostName))
+    throw new ConnectError(
+      "invalid settings.devin.outpost_name: must not contain control characters",
+      Code.InvalidArgument,
+    );
+}
+
 const VENDOR_SETTINGS_CASE: Record<
   AgentVendor,
   AgentIntegration["settings"]["case"]
@@ -3127,6 +3170,15 @@ function validateProfile(
     p.agentIntegrationId === ""
   )
     fail("agent_integration_id is required for AGENT_SESSION");
+  // Mirrors Rules.Validate: only an AGENT_SESSION profile carries an agent
+  // integration.
+  if (
+    p.workloadKind !== WorkloadKind.AGENT_SESSION &&
+    p.agentIntegrationId !== ""
+  )
+    fail(
+      `invalid agent_integration_id: must be absent for ${WorkloadKindSchema.value[p.workloadKind]?.name}`,
+    );
   if (p.workloadKind === WorkloadKind.DEV_SESSION && p.workspacePath === "")
     fail("workspace_path is required for DEV_SESSION");
   if (p.workloadKind !== WorkloadKind.DEV_SESSION && p.workspacePath !== "")
@@ -3138,10 +3190,11 @@ function validateProfile(
   // SandRun requires OUTBOUND, so a Windows profile can never start. Remove
   // this check when sandrun-api accepts WINDOWS profiles again.
   if (p.guestOs === GuestOs.WINDOWS) fail(WINDOWS_PROFILE_MESSAGE);
+  let vendor: AgentVendor | undefined;
   if (p.workloadKind === WorkloadKind.AGENT_SESSION) {
     // Mirrors Rules.Validate: an AGENT_SESSION profile may use only a guest OS
     // of the vendor of its integration.
-    const vendor = vendorOf(p.agentIntegrationId);
+    vendor = vendorOf(p.agentIntegrationId);
     if (!agentGuestOses(vendor).includes(p.guestOs)) {
       const guestName = GuestOsSchema.value[p.guestOs]?.name;
       if (vendor === AgentVendor.OPENAI_CODEX) {
@@ -3197,6 +3250,13 @@ function validateProfile(
     fail("invalid ttl: invalid idle_ttl: must not be greater than max_ttl");
 
   const maxQueueWait = durationMilliseconds("max_queue_wait", p.maxQueueWait);
+  // Mirrors Rules.Validate: an OPENAI_CODEX profile has a shorter queue wait
+  // ceiling than the general 24 hours.
+  if (
+    vendor === AgentVendor.OPENAI_CODEX &&
+    maxQueueWait > BigInt(OPENAI_MAX_QUEUE_WAIT_MS)
+  )
+    fail("max_queue_wait must be at most 5 minutes");
   if (maxQueueWait > BigInt(MAX_QUEUE_WAIT_MS))
     fail("max_queue_wait must be at most 24 hours");
   if (p.warmCount < 0 || p.warmCount > 10) fail("warm_count must be 0 to 10");

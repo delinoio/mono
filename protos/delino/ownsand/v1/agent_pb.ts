@@ -1348,11 +1348,14 @@ export const UpdateAgentCommandSchema: GenMessage<UpdateAgentCommand> = /*@__PUR
  * Withdraw the update that an earlier UpdateAgentCommand queued: the agent
  * drops the queued artifact, ignores a download that is still running and
  * reports AGENT_UPDATE_STATE_UP_TO_DATE, so it does not install the target
- * after it becomes idle. The control plane sends it when the organization
- * policy changes to HOLD and no revocation recovery applies. It fails with
- * FAILED_PRECONDITION once the installation started or while the running
- * version is revoked. An agent from before this command answers UNIMPLEMENTED
- * and keeps its queued update.
+ * after it becomes idle. The control plane sends it under the HOLD policy,
+ * and under the FOLLOW_DEFAULT policy when no eligible default target exists
+ * (the default is absent, equal to the running version, older than it or not
+ * comparable) and the device holds an offer or may still queue an update.
+ * A revocation recovery takes precedence and sends an UpdateAgentCommand
+ * instead. It fails with FAILED_PRECONDITION once the installation started
+ * or while the running version is revoked. An agent from before this command
+ * answers UNIMPLEMENTED and keeps its queued update.
  *
  * @generated from message delino.ownsand.v1.WithdrawAgentUpdateCommand
  */

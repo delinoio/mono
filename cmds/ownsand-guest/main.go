@@ -88,6 +88,13 @@ type runHooks struct {
 	// error and the level check runs before the log opens
 	// (servicelog_windows.go). The message never contains the rejected value.
 	invalidLogLevel func(message string)
+	// invalidArguments replaces the standard error text of the flag parser
+	// for a command line that does not parse (an unknown flag, a missing
+	// or malformed value). The Windows service sets it, because a service
+	// has no standard error and the parse runs before the log opens. The
+	// message is fixed and never contains an argument or a path. When it
+	// is set, the parser writes nothing to standard error.
+	invalidArguments func(message string)
 	// stdout replaces os.Stdout as the output of --version (tests).
 	stdout io.Writer
 	// stderr replaces os.Stderr for the report of a failed --version write
@@ -98,8 +105,9 @@ type runHooks struct {
 // Fixed configuration diagnostics. They name the setting and its accepted
 // values and omit the rejected value and the state path.
 const (
-	invalidLogLevelMessage = "invalid log level: set --log-level or " + envLogLevel + " to debug, info, warn or error"
-	invalidClockMessage    = "invalid clock mode: set --clock or " + envClock + " to set or ignore"
+	invalidArgumentsMessage = "invalid arguments: run ownsand-guest --help for the accepted flags"
+	invalidLogLevelMessage  = "invalid log level: set --log-level or " + envLogLevel + " to debug, info, warn or error"
+	invalidClockMessage     = "invalid clock mode: set --clock or " + envClock + " to set or ignore"
 )
 
 // run serves the GuestService until ctx ends. openLog returns the log
@@ -117,7 +125,15 @@ func runWithHooks(ctx context.Context, args []string, openLog func(stateDir stri
 	logLevel := fs.String("log-level", envOr(envLogLevel, "info"), "debug, info, warn or error (env "+envLogLevel+")")
 	growDisk := fs.Bool("grow-disk", envOr(envGrowDisk, "") == "1", "grow the guest's system disk to the size of its disk at start; set only by guest images, never on a host (env "+envGrowDisk+"=1)")
 	showVersion := fs.Bool("version", false, "print the version and exit")
+	if hooks.invalidArguments != nil {
+		// The hook reports the failure instead of the parser, whose text
+		// can echo a rejected argument.
+		fs.SetOutput(io.Discard)
+	}
 	if err := fs.Parse(args); err != nil {
+		if hooks.invalidArguments != nil {
+			hooks.invalidArguments(invalidArgumentsMessage)
+		}
 		return 2
 	}
 	if *showVersion {

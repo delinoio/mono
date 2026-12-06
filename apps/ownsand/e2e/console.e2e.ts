@@ -1326,6 +1326,10 @@ describe("billing", () => {
       const section = screen.getByRole("region", "Billing");
       await expect(section).toContainText("Acme Robotics billing");
       await expect(section).toContainText(`Cost in ${month} (UTC)`);
+      // The table is named for the same month as the cost label.
+      await expect(
+        section.getByRole("table", `Usage in ${month} (UTC)`),
+      ).toBeVisible();
       await expect(section).toContainText("$42.52");
       await expect(section).toContainText("Class A RPCs");
       await expect(section).toContainText("$0.00558");
