@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -105,6 +106,82 @@ func TestExecStartFailures(t *testing.T) {
 		if len(evs) != 2 || evs[0].GetStarted() == nil || evs[1].GetFailed().GetReason() != c.want {
 			t.Errorf("%v: events %v", c.req.GetCommand(), evs)
 		}
+	}
+}
+
+func TestExecWorkingDirectory(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, nil)
+	file := filepath.Join(t.TempDir(), "plain-file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name string
+		dir  string
+	}{
+		{"missing", filepath.Join(t.TempDir(), "missing")},
+		{"regular file", file},
+		{"below a regular file", filepath.Join(file, "child")},
+	}
+	for _, c := range cases {
+		req := execReq(t, "/bin/true")
+		req.WorkingDirectory = c.dir
+		evs := h.runExec(req)
+		if len(evs) != 2 || evs[0].GetStarted() == nil ||
+			evs[1].GetFailed().GetReason() != ownsandv1.ExecFailureReason_EXEC_FAILURE_REASON_WORKING_DIRECTORY_INVALID {
+			t.Errorf("%s: events %v", c.name, evs)
+		}
+	}
+}
+
+func TestExecWorkingDirectoryInspectionFailure(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	h := newHarness(t, nil)
+	locked := t.TempDir()
+	dir := filepath.Join(locked, "work")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	req := execReq(t, "/bin/true")
+	req.WorkingDirectory = dir
+	assertWorkingDirectoryUninspectable(t, h.runExec(req), dir)
+}
+
+func TestExecWorkingDirectorySyntheticInspectionError(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, nil)
+	dir := t.TempDir()
+	h.srv.execs.mu.Lock()
+	h.srv.execs.statWorkingDirectory = func(name string) (fs.FileInfo, error) {
+		return nil, &fs.PathError{Op: "stat", Path: name, Err: syscall.EIO}
+	}
+	h.srv.execs.mu.Unlock()
+	req := execReq(t, "/bin/true")
+	req.WorkingDirectory = dir
+	assertWorkingDirectoryUninspectable(t, h.runExec(req), dir)
+}
+
+// assertWorkingDirectoryUninspectable checks that an inspection error that is
+// not an absent path is OTHER and that the message names no path.
+func assertWorkingDirectoryUninspectable(t *testing.T, evs []*ownsandv1.ExecEvent, dir string) {
+	t.Helper()
+	if len(evs) != 2 || evs[0].GetStarted() == nil {
+		t.Fatalf("events %v", evs)
+	}
+	failed := evs[1].GetFailed()
+	if failed.GetReason() != ownsandv1.ExecFailureReason_EXEC_FAILURE_REASON_OTHER {
+		t.Fatalf("reason %v, want OTHER", failed)
+	}
+	if failed.GetMessage() != "working directory could not be inspected" || strings.Contains(failed.GetMessage(), dir) {
+		t.Fatalf("message %q", failed.GetMessage())
 	}
 }
 
