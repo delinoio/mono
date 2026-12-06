@@ -6511,7 +6511,7 @@ describe("runner profiles", () => {
       await setField("vCPUs", "1.5");
       await browser.keyboard.press("Enter");
       await expect(
-        dialog.getByText("Enter a whole number of vCPUs from 1 to 1024."),
+        dialog.getByText("Enter a whole number of vCPUs from 1 to 1,024."),
       ).toBeVisible();
       await expect(vcpus).toHaveAttribute("aria-invalid", "true");
       await expect(vcpus).toHaveValue("1.5");
@@ -6526,21 +6526,21 @@ describe("runner profiles", () => {
           "1.0000000000000001",
           "3000000000",
           "1.024e+3",
-          "Enter a whole number of vCPUs from 1 to 1024.",
+          "Enter a whole number of vCPUs from 1 to 1,024.",
         ],
         [
           "Memory (MiB)",
           "16777216.000000001",
           "10000000000000000000",
           "16777216.000",
-          "Enter a whole number of MiB from 1 to 16777216.",
+          "Enter a whole number of MiB from 1 to 16,777,216.",
         ],
         [
           "Disk (GiB)",
           "1048576.0000000001",
           "1048577",
           "104857600e-2",
-          "Enter a whole number of GiB from 1 to 1048576.",
+          "Enter a whole number of GiB from 1 to 1,048,576.",
         ],
       ] as const;
       for (const [label, fraction] of resources) {
