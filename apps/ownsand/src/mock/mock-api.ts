@@ -1049,7 +1049,8 @@ function assertGuestNetwork(
 /**
  * An explicit device is exclusive and its permanent rules precede availability.
  * Automatic placement uses the first compatible online device in fixture order.
- * A compatible offline device makes a failed automatic placement retryable.
+ * A compatible offline device makes a failed automatic placement retryable,
+ * unless a permanent guest network rule already rejects the request.
  */
 function placeSandbox(
   devices: Device[],
@@ -1075,6 +1076,9 @@ function placeSandbox(
           placementMismatch(d, placement, source) === undefined,
       )
     ) {
+      // The permanent guest network rule precedes availability, so an offline
+      // host never turns a request that no device can ever run into a retry.
+      assertGuestNetwork(source, networkMode);
       throw new ConnectError(
         "a compatible device is offline",
         Code.Unavailable,
