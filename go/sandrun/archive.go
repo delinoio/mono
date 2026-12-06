@@ -125,7 +125,11 @@ type archiveExtractor struct {
 // extractArchive extracts the tar archive r into the directory dir, which
 // must exist and be empty. It rejects entries with absolute paths, entries
 // that resolve outside dir, symbolic links whose targets point outside dir
-// and hard links to paths outside the archive. Distinct guest directory
+// and hard links to paths outside the archive. Malformed and absolute link
+// targets fail at their entry. On Windows, a target that leaves dir as text
+// also fails at its entry; on other systems verifyLinks decides containment
+// in filesystem order, so a link whose ".." follows another link is accepted
+// when it resolves inside dir. Distinct guest directory
 // names must resolve to distinct directory entries. After the last entry, it
 // checks every symbolic link again with the other links of the tree
 // resolved (verifyLinks). Each regular file may hold at
@@ -692,10 +696,19 @@ func (e archiveExtractor) copyFile(ctx context.Context, root *os.Root, st *extra
 }
 
 // confinedLinkTarget reports whether the symbolic link target linkname of
-// the entry name (a local path) stays inside the extraction root: it must be
-// relative under the local path rules, without a volume name or a leading
-// separator, and the target joined with the directory of the entry must be
-// local, so ".." elements cannot climb out of the root.
+// the entry name (a local path) can stay inside the extraction root. The
+// target must be a nonempty relative path under the local path rules,
+// without a NUL byte, a volume name or a leading separator.
+//
+// On Windows the system resolves ".." lexically, so the target joined with
+// the directory of the entry must also be local as text. On other systems the
+// filesystem resolves a ".." element after a link from the target of that
+// link, not from the link itself, so the text alone does not decide whether a
+// target leaves the root (with shortcut -> projects/current, the target
+// shortcut/../../notes.txt of a link in the root reaches notes.txt). The
+// check then leaves containment to verifyLinks, which resolves the staged
+// tree in filesystem order after the last entry and rejects the extraction
+// when a target leaves the root or cannot be resolved.
 func confinedLinkTarget(name, linkname string) bool {
 	if linkname == "" || strings.Contains(linkname, "\x00") {
 		return false
@@ -703,6 +716,9 @@ func confinedLinkTarget(name, linkname string) bool {
 	target := filepath.FromSlash(linkname)
 	if filepath.IsAbs(target) || filepath.VolumeName(target) != "" || os.IsPathSeparator(target[0]) {
 		return false
+	}
+	if runtime.GOOS != "windows" {
+		return true
 	}
 	return filepath.IsLocal(filepath.Join(filepath.Dir(name), target))
 }
