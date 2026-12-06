@@ -944,11 +944,29 @@ func TestStartProcessRecordsLaunchAndStopKillsChild(t *testing.T) {
 		}
 	})
 	t.Setenv(helperEnv, "1")
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	// The stand-in serves no API socket, so the start must fail while it
+	// waits for the socket. A fixed deadline would also expire when the
+	// scheduler delays the launch request, and the launcher then fails before
+	// it starts any child. Cancel the context only after the launch returned
+	// instead: startProcess writes the launch record before it waits for the
+	// socket, so a readiness error proves that the child started and that its
+	// record exists. barrierWait only bounds a hung launch.
+	ctx, cancel := context.WithTimeout(t.Context(), barrierWait)
 	defer cancel()
-	// The stand-in serves no API socket, so the start fails after the launch.
-	if err := r.startProcess(ctx, v); err == nil {
-		t.Fatal("start without an API socket succeeded")
+	launchProcess := r.launchProcess
+	r.launchProcess = func(ctx context.Context, cmd *exec.Cmd) error {
+		if err := launchProcess(ctx, cmd); err != nil {
+			return err
+		}
+		cancel()
+		return nil
+	}
+	err = r.startProcess(ctx, v)
+	if !errors.Is(err, context.Canceled) || !strings.HasPrefix(err.Error(), "fcrt: API socket not ready:") {
+		t.Fatalf("startProcess error = %v, want API readiness cancellation after the launch", err)
+	}
+	if v.cmd == nil {
+		t.Fatal("no child started")
 	}
 	rec, reason, err := readLaunchRecord(dir, "sb1")
 	if err != nil || reason != "" {

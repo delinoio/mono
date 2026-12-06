@@ -211,7 +211,7 @@ describe("sandrun-sdk lint console calls", () => {
 });
 
 describe("sandrun-sdk lint module extensions", () => {
-  test.each([".mts", ".cts", ".d.mts", ".d.cts"])(
+  test.each([".mts", ".cts", ".tsx", ".d.mts", ".d.cts"])(
     "checks %s sources like .ts sources",
     (extension) => {
       const name = `imports${extension}`;
@@ -247,13 +247,15 @@ describe("sandrun-sdk lint module extensions", () => {
   test.each([
     "adapter.test.mts",
     "adapter.test.cts",
+    "adapter.test.tsx",
     join("testing", "helper.mts"),
     join("testing", "helper.cts"),
+    join("testing", "helper.tsx"),
   ])("allows Node.js dependencies in %s", (name) => {
     expect(lint(nodeSource, name)).toEqual(success);
   });
 
-  test.each(["adapter.test.mts", "adapter.test.cts"])(
+  test.each(["adapter.test.mts", "adapter.test.cts", "adapter.test.tsx"])(
     "allows console calls in %s",
     (name) => {
       expect(lint(header + 'console.log("x");\n', name)).toEqual(success);

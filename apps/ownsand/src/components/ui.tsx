@@ -664,6 +664,8 @@ function useDialogOpening(open: boolean) {
  * current, so a request that settles after Escape, Cancel or a click outside
  * does not move the user away from the page they went to since.
  * Return false if the action could not start and the dialog should stay open.
+ * `onClosed` runs once the dialog has finished closing, after the focus
+ * fallback to the page heading.
  */
 export function ConfirmDialog({
   open,
@@ -672,6 +674,7 @@ export function ConfirmDialog({
   confirmLabel,
   onConfirm,
   onOpenChange,
+  onClosed,
 }: {
   open: boolean;
   title: string;
@@ -679,6 +682,7 @@ export function ConfirmDialog({
   confirmLabel: string;
   onConfirm: (opening: DialogOpening) => Promise<unknown>;
   onOpenChange: (open: boolean) => void;
+  onClosed?: () => void;
 }) {
   const { t } = useI18n();
   const [error, setError] = useState<unknown>();
@@ -712,7 +716,10 @@ export function ConfirmDialog({
   return (
     <AlertDialog
       open={open}
-      onOpenChangeComplete={focusPageHeadingAfterClose}
+      onOpenChangeComplete={(complete) => {
+        focusPageHeadingAfterClose(complete);
+        if (!complete) onClosed?.();
+      }}
       onOpenChange={(next) => {
         if (!next) {
           dialogOpening.end();

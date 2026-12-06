@@ -122,6 +122,14 @@ type sandbox struct {
 	// still needs to be saved. The pending set tracks runtime cleanup even
 	// if the record is dropped.
 	createCleanupTracked bool
+	// startupCleanupPending is set when the startup runtime Delete of a live
+	// record failed, so the record stays live without a VM. Tick retries the
+	// end before any TTL deadline until the terminal record is saved. The
+	// flag outlives a successful runtime Delete, because a failed terminal
+	// save must still be retried (without a second Delete, see stopped).
+	// A CREATING record with a failed-create cleanup marker never sets it:
+	// createCleanupTracked already drives its retry.
+	startupCleanupPending bool
 	// stopped is true once an end attempt stopped the VM and told the exec
 	// tracker, so a retry after a later failure does not repeat them.
 	stopped bool
@@ -387,6 +395,9 @@ func (m *Manager) reconcile(ctx context.Context) error {
 			// sandbox whose VM is already gone.
 			if err := m.rt.Delete(ctx, id); err != nil {
 				m.logger.Error("remove runtime files at startup failed; the record stays live for a retry", "sandbox_id", id, "error", err)
+				// Tick retries the end before a TTL deadline. A tracked
+				// failed create keeps its own retry in Tick.
+				sb.startupCleanupPending = !sb.createCleanupTracked
 				continue
 			}
 			cleaned[id] = true
@@ -1275,12 +1286,15 @@ func (m *Manager) watchVM(sb *sandbox, vm vmruntime.VM) {
 	reason := sb.endReasonAt(m.now())
 	if reason == ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED &&
 		sb.rec.State == ownsandv1.SandboxState_SANDBOX_STATE_DELETING &&
-		sb.rec.EndReason == ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER {
+		(sb.rec.EndReason == ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER ||
+			sb.rec.EndReason == ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED) {
 		// A failed caller delete left the record in DELETING with the caller
 		// reason. Without a passed deadline, the VM exit completes that delete
 		// and does not turn it into a lost VM, as the retried delete and
-		// reconcile also keep the caller reason. Other recorded reasons (a failed
-		// create or a lost VM) keep the lost-VM outcome of the exit.
+		// reconcile also keep the caller reason. A failed create keeps its
+		// CREATE_FAILED reason the same way, because the VM exit only finishes
+		// the cleanup that the failed create started. A recorded lost VM
+		// keeps the lost-VM outcome of the exit.
 		reason = sb.rec.EndReason
 	}
 	sb.ending = true
@@ -1397,6 +1411,7 @@ func (m *Manager) commitEnd(sb *sandbox) (*ownsandv1.SandboxStateEntry, error) {
 	}
 	before := sb.rec.State
 	sb.rec.State, sb.rec.Revision, sb.rec.Acked = rec.State, rec.Revision, rec.Acked
+	sb.startupCleanupPending = false
 	entry := sb.rec.Entry(m.epoch)
 	outbox := m.outbox
 	m.mu.Unlock()
@@ -1583,7 +1598,26 @@ func (m *Manager) pauseResume(ctx context.Context, id string, pause bool) (*owns
 		}
 		cancel()
 	}
+	// A resumed VM can exit after the runtime reported the resume, while the
+	// exit watcher still waits for the command lock that this command holds.
+	// Publishing RUNNING for such a VM would reset the idle deadline of a
+	// sandbox that is already lost. The exit is checked only when the guard
+	// first runs, before the record is committed: the exit watcher cannot
+	// record the loss until this command returns, and an exit that the
+	// recheck after the save observes would leave a saved revision that is
+	// never published. An exit after the first check is left to the exit
+	// watcher, as for any exit after the commit.
+	exitChecked := pause
 	updated, err := m.updateIfRechecked(sb, func() bool {
+		if !exitChecked {
+			exitChecked = true
+			select {
+			case <-vm.Exited():
+				m.logger.Error("sandbox VM exited during resume", "sandbox_id", id)
+				return false
+			default:
+			}
+		}
 		return m.canPublishPauseResumeLocked(sb, m.now())
 	}, func(r *Record) {
 		r.State = to
@@ -1739,6 +1773,15 @@ func (sb *sandbox) retryReasonBeforeDeadline() ownsandv1.SandboxEndReason {
 	if sb.vmExitPending {
 		return ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE
 	}
+	if sb.startupCleanupPending {
+		// A passed deadline took precedence in the caller. A recorded end
+		// keeps its reason; a live record that lost its VM ends as lost.
+		if sb.rec.State == ownsandv1.SandboxState_SANDBOX_STATE_DELETING &&
+			sb.rec.EndReason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED {
+			return sb.rec.EndReason
+		}
+		return ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE
+	}
 	if sb.rec.State != ownsandv1.SandboxState_SANDBOX_STATE_DELETING {
 		return ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED
 	}
@@ -1753,6 +1796,22 @@ func (sb *sandbox) retryReasonBeforeDeadline() ownsandv1.SandboxEndReason {
 		}
 		if sb.vm != nil {
 			// The watcher may have seen the VM exit while Delete still owned the end.
+			select {
+			case <-sb.vm.Exited():
+				return sb.rec.EndReason
+			default:
+			}
+		}
+	case ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED:
+		if sb.stopped {
+			// The runtime already removed the VM and only the terminal
+			// record save failed, so Tick can commit it without a TTL.
+			return sb.rec.EndReason
+		}
+		if sb.vm != nil {
+			// The VM exited while the failed create's end owned the sandbox,
+			// so the watcher did not record it. A running VM keeps waiting
+			// for a TTL deadline, a delete or its own exit.
 			select {
 			case <-sb.vm.Exited():
 				return sb.rec.EndReason

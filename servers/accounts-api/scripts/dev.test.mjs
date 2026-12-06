@@ -17,6 +17,8 @@ import { delimiter, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 
+import { waitForGroupGone } from "./dev.mjs";
+
 // These tests start the real launcher, which builds and runs the real server.
 // They use POSIX signals and process groups, so Windows is skipped like the
 // formatter signal tests.
@@ -31,6 +33,9 @@ const Timeout = 60_000;
 // starts with the test. An equal deadline could let the runner time out before
 // waitFor prints stdout and stderr.
 const WaitTimeout = 45_000;
+// The deadline of the tests that use a 10 s per-test timeout. It leaves time
+// for the launcher to build before waitFor reports its output.
+const EarlyExitWaitTimeout = 5_000;
 
 // Binds a port and keeps it occupied until the test closes the listener.
 async function occupy() {
@@ -147,8 +152,20 @@ const serverEnv = Object.freeze({
   PADDLE_TOP_UP_PRODUCT_ID: "pro_01bbbbbbbbbbbbbbbbbbbbbbbb",
 });
 
-function startLauncher(t, { port = 0, env = {}, pathPrefix } = {}) {
+// `packageType` puts a package.json with that "type" in the launcher's TMPDIR,
+// so the build output runs under that Node.js package scope, as it does when
+// the host's temporary directory lies inside a package.
+function startLauncher(
+  t,
+  { port = 0, env = {}, pathPrefix, packageType } = {},
+) {
   const tmp = mkdtempSync(join(tmpdir(), "accounts-api-dev-test-"));
+  if (packageType) {
+    writeFileSync(
+      join(tmp, "package.json"),
+      JSON.stringify({ type: packageType }),
+    );
+  }
   const childEnv = {
     ...process.env,
     ...serverEnv,
@@ -208,8 +225,15 @@ function startLauncher(t, { port = 0, env = {}, pathPrefix } = {}) {
   return run;
 }
 
-async function waitFor(run, predicate, what, { allowExit = false } = {}) {
-  const deadline = Date.now() + WaitTimeout;
+// timeoutMs lets a test with a short per-test timeout shorten the deadline so
+// that waitFor still prints stdout and stderr before the runner times out.
+async function waitFor(
+  run,
+  predicate,
+  what,
+  { allowExit = false, timeoutMs = WaitTimeout } = {},
+) {
+  const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (predicate()) return;
     if (!allowExit && run.exit) {
@@ -226,7 +250,7 @@ async function waitFor(run, predicate, what, { allowExit = false } = {}) {
 
 // Waits for the server to run and records the launcher's children while the
 // launcher is alive, so cleanup can still find the server after a kill.
-async function waitReady(run) {
+async function waitReady(run, { timeoutMs } = {}) {
   let started;
   await waitFor(
     run,
@@ -240,6 +264,7 @@ async function waitReady(run) {
       return true;
     },
     "server_started",
+    { timeoutMs },
   );
   recordChildren(run);
   assert.match(started.addr, /^127\.0\.0\.1:[1-9]\d*$/);
@@ -262,13 +287,16 @@ function fakeGo(t, script) {
 
 // The kernel splits a shebang interpreter path at whitespace. Use sh to pass
 // the Node.js path as one argument, and exec so signal tests keep the child PID.
+// The program is written as an .mjs file, so it is an ES module under every
+// package scope: a .js file would be CommonJS under a "type": "commonjs"
+// package.json above the temporary directory, and a static import would fail.
 function buildNodeFixture(program, nodePath = process.execPath) {
   const node = `'${nodePath.replaceAll("'", "'\\''")}'`;
-  return `cat > "$out.js" <<'PROGRAM' &&
+  return `cat > "$out.mjs" <<'PROGRAM' &&
 ${program}PROGRAM
 cat > "$out" <<'LAUNCHER' &&
 #!/bin/sh
-exec ${node} "$0.js" "$@"
+exec ${node} "$0.mjs" "$@"
 LAUNCHER
 chmod 755 "$out"`;
 }
@@ -611,62 +639,90 @@ test(
   },
 );
 
-test(
-  "a process-group SIGINT reaches the server once and the drain completes",
-  { skip, timeout: Timeout },
-  async (t) => {
-    const run = startLauncher(t, {
-      env: { FAKE_MODE: "timed" },
-      pathPrefix: fakeGoBuildingCountingServer(t),
-    });
-    await waitReady(run);
-
-    // A terminal Ctrl-C signals every process of the foreground group. The
-    // server must not be in that group, or the launcher's forward would be a
-    // second delivery that ends the drain early.
-    process.kill(-run.child.pid, "SIGINT");
-    const { code } = await run.exited;
-
-    assert.equal(code, StatusSigint, run.stderr);
-    assert.equal(countEvents(run.stdout, "child_sigint"), 1, run.stdout);
-    assert.match(run.stdout, /"server_shutdown_completed"/);
-    assert.equal(countEvents(run.stderr, "accounts_api_dev_signal"), 1);
-    assert.deepEqual(readdirSync(run.tmp), [], "build output was not removed");
+// The signal-counting fixtures run under every Node.js package scope: the host's
+// temporary directory can lie inside a package of either type.
+const packageScopes = [
+  { name: "no package scope", packageType: undefined, entries: [] },
+  {
+    name: "a commonjs package scope",
+    packageType: "commonjs",
+    entries: ["package.json"],
   },
-);
-
-test(
-  "a second process-group SIGINT during the drain still ends the server",
-  { skip, timeout: Timeout },
-  async (t) => {
-    const run = startLauncher(t, {
-      env: { FAKE_MODE: "hold" },
-      pathPrefix: fakeGoBuildingCountingServer(t),
-    });
-    await waitReady(run);
-
-    process.kill(-run.child.pid, "SIGINT");
-    await waitFor(
-      run,
-      () => {
-        assert.equal(
-          run.child.exitCode ?? run.child.signalCode,
-          null,
-          "launcher exited before the second SIGINT",
-        );
-        return childSigintCounts(run.stdout).includes(1);
-      },
-      "the first child_sigint record",
-    );
-    process.kill(-run.child.pid, "SIGINT");
-    const { code } = await run.exited;
-
-    assert.equal(code, StatusSigint, run.stderr);
-    assert.deepEqual(childSigintCounts(run.stdout), [1, 2], run.stdout);
-    assert.doesNotMatch(run.stdout, /"server_shutdown_completed"/);
-    assert.deepEqual(readdirSync(run.tmp), [], "build output was not removed");
+  {
+    name: "a module package scope",
+    packageType: "module",
+    entries: ["package.json"],
   },
-);
+];
+
+for (const { name, packageType, entries } of packageScopes) {
+  test(
+    `a process-group SIGINT reaches the server once and the drain completes under ${name}`,
+    { skip, timeout: Timeout },
+    async (t) => {
+      const run = startLauncher(t, {
+        env: { FAKE_MODE: "timed" },
+        packageType,
+        pathPrefix: fakeGoBuildingCountingServer(t),
+      });
+      await waitReady(run);
+
+      // A terminal Ctrl-C signals every process of the foreground group. The
+      // server must not be in that group, or the launcher's forward would be a
+      // second delivery that ends the drain early.
+      process.kill(-run.child.pid, "SIGINT");
+      const { code } = await run.exited;
+
+      assert.equal(code, StatusSigint, run.stderr);
+      assert.equal(countEvents(run.stdout, "child_sigint"), 1, run.stdout);
+      assert.match(run.stdout, /"server_shutdown_completed"/);
+      assert.equal(countEvents(run.stderr, "accounts_api_dev_signal"), 1);
+      assert.deepEqual(
+        readdirSync(run.tmp),
+        entries,
+        "build output was not removed",
+      );
+    },
+  );
+
+  test(
+    `a second process-group SIGINT during the drain still ends the server under ${name}`,
+    { skip, timeout: Timeout },
+    async (t) => {
+      const run = startLauncher(t, {
+        env: { FAKE_MODE: "hold" },
+        packageType,
+        pathPrefix: fakeGoBuildingCountingServer(t),
+      });
+      await waitReady(run);
+
+      process.kill(-run.child.pid, "SIGINT");
+      await waitFor(
+        run,
+        () => {
+          assert.equal(
+            run.child.exitCode ?? run.child.signalCode,
+            null,
+            "launcher exited before the second SIGINT",
+          );
+          return childSigintCounts(run.stdout).includes(1);
+        },
+        "the first child_sigint record",
+      );
+      process.kill(-run.child.pid, "SIGINT");
+      const { code } = await run.exited;
+
+      assert.equal(code, StatusSigint, run.stderr);
+      assert.deepEqual(childSigintCounts(run.stdout), [1, 2], run.stdout);
+      assert.doesNotMatch(run.stdout, /"server_shutdown_completed"/);
+      assert.deepEqual(
+        readdirSync(run.tmp),
+        entries,
+        "build output was not removed",
+      );
+    },
+  );
+}
 
 test(
   "SIGTERM to the launcher shuts the server down gracefully",
@@ -712,8 +768,32 @@ process.exitCode = 7;
       ),
     });
     await assert.rejects(
-      waitReady(run),
+      waitReady(run, { timeoutMs: EarlyExitWaitTimeout }),
       /launcher exited before server_started \(7\)\nstdout: fixture stdout before exit\n\nstderr: [\s\S]*fixture stderr before exit/,
+    );
+  },
+);
+
+test(
+  "waiting for server_started reports a stalled server with its output",
+  { skip, timeout: 10_000 },
+  async (t) => {
+    const run = startLauncher(t, {
+      pathPrefix: fakeGo(
+        t,
+        [
+          'while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; fi; shift; done',
+          buildNodeFixture(`
+console.log("fixture stdout before stall");
+console.error("fixture stderr before stall");
+setInterval(() => {}, 1000);
+`),
+        ].join("\n"),
+      ),
+    });
+    await assert.rejects(
+      waitReady(run, { timeoutMs: 2_000 }),
+      /timed out waiting for server_started\nstdout: fixture stdout before stall\n\nstderr: [\s\S]*fixture stderr before stall/,
     );
   },
 );
@@ -1313,3 +1393,82 @@ test(
     );
   },
 );
+
+// The group wait is measured with the monotonic clock. These tests drive
+// `waitForGroupGone` with a simulated monotonic clock that only the injected
+// sleep advances, and they step `Date.now` by a wall-clock offset at the first
+// poll. They spawn nothing, so they run on every platform.
+const GroupGraceMs = 5000;
+const GroupPollMs = 50;
+const WallClockSteps = [0, 60_000, -60_000];
+
+function simulatedGroupWait(t, { wallStepMs, goneAfterMs = Infinity }) {
+  let monotonicMs = 1_000;
+  let wallMs = 1_700_000_000_000;
+  const startMs = monotonicMs;
+  const sleeps = [];
+  const kills = [];
+  t.mock.method(Date, "now", () => wallMs);
+  t.mock.method(performance, "now", () => monotonicMs);
+  return {
+    sleeps,
+    kills,
+    elapsedMs: () => monotonicMs - startMs,
+    wait: () =>
+      waitForGroupGone(4242, {
+        kill: (pid, signal) => {
+          kills.push([pid, signal]);
+          if (monotonicMs - startMs >= goneAfterMs) {
+            throw Object.assign(new Error("no such process"), {
+              code: "ESRCH",
+            });
+          }
+        },
+        sleep: async (ms) => {
+          sleeps.push(ms);
+          // The wall clock steps once, at the first poll, and then follows
+          // the monotonic clock.
+          wallMs += (sleeps.length === 1 ? wallStepMs : 0) + ms;
+          monotonicMs += ms;
+        },
+      }),
+  };
+}
+
+for (const wallStepMs of WallClockSteps) {
+  test(`the group wait expires after the grace period of monotonic time with a wall-clock step of ${wallStepMs} ms`, (t) =>
+    simulatedGroupWaitExpires(t, wallStepMs));
+  test(`the group wait returns at the poll that finds the group gone with a wall-clock step of ${wallStepMs} ms`, (t) =>
+    simulatedGroupWaitGone(t, wallStepMs));
+}
+
+async function simulatedGroupWaitExpires(t, wallStepMs) {
+  const sim = simulatedGroupWait(t, { wallStepMs });
+  await sim.wait();
+  assert.equal(sim.elapsedMs(), GroupGraceMs, "the wait ignored the grace");
+  assert.equal(sim.sleeps.length, GroupGraceMs / GroupPollMs);
+  assert.ok(sim.sleeps.every((ms) => ms === GroupPollMs));
+  assert.equal(sim.kills.length, GroupGraceMs / GroupPollMs);
+  assert.ok(sim.kills.every(([pid, signal]) => pid === -4242 && signal === 0));
+}
+
+async function simulatedGroupWaitGone(t, wallStepMs) {
+  const sim = simulatedGroupWait(t, { wallStepMs, goneAfterMs: 350 });
+  await sim.wait();
+  // The probe at 350 ms throws ESRCH, so the wait ends there without sleeping.
+  assert.equal(sim.elapsedMs(), 350);
+  assert.equal(sim.sleeps.length, 7);
+  assert.equal(sim.kills.length, 8);
+}
+
+test("the group wait probes a group that is already gone once", async () => {
+  const kills = [];
+  await waitForGroupGone(4242, {
+    kill: (pid, signal) => {
+      kills.push([pid, signal]);
+      throw Object.assign(new Error("no such process"), { code: "ESRCH" });
+    },
+    sleep: async () => assert.fail("a gone group must not be waited for"),
+  });
+  assert.deepEqual(kills, [[-4242, 0]]);
+});

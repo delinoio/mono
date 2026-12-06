@@ -106,7 +106,25 @@ const (
 // VM process with the agent, so max_ttl holds when the agent stops. The
 // agent runs as root because the Firecracker runtime needs /dev/kvm, tap
 // devices and nftables (CAP_NET_ADMIN).
-func SystemdUnit(exe string, env []string) string {
+//
+// systemd.syntax(7) text is UTF-8. strconv.Quote writes invalid UTF-8 as \xNN
+// escapes that systemd decodes to bytes it then drops from the value, so a
+// value with invalid UTF-8 would reach the agent changed. SystemdUnit
+// therefore returns an error and no unit for an executable path or an
+// environment entry that is not valid UTF-8, like LaunchdDaemon does.
+func SystemdUnit(exe string, env []string) (string, error) {
+	if !utf8.ValidString(exe) {
+		return "", errors.New("systemd executable path is not valid UTF-8")
+	}
+	for _, e := range env {
+		if !utf8.ValidString(e) {
+			name, _, _ := strings.Cut(e, "=")
+			if !utf8.ValidString(name) {
+				return "", errors.New("systemd environment variable name is not valid UTF-8")
+			}
+			return "", fmt.Errorf("systemd environment variable %s is not valid UTF-8", name)
+		}
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, `[Unit]
 Description=OwnSand device agent
@@ -131,7 +149,7 @@ StateDirectoryMode=0700
 [Install]
 WantedBy=multi-user.target
 `)
-	return b.String()
+	return b.String(), nil
 }
 
 // systemdQuote quotes s as one double-quoted systemd.syntax(7) word. systemd
@@ -339,6 +357,23 @@ func windowsPercentError(env []string) error {
 	return fmt.Errorf("percent signs in the environment (%s) would be expanded by Command Prompt in the printed reg.exe command", strings.Join(names, ", "))
 }
 
+// windowsPathPercentError rejects an executable path that the printed command
+// cannot carry literally. The command shell expands %NAME% in a typed or
+// pasted command line, also inside double quotes, so `C:\%TEMP%\agent.exe`
+// would run the program in the current value of TEMP. Whether a name between
+// two percent signs is a defined variable is unknown when the command is
+// rendered, so the check rejects a path with two or more percent signs. A
+// single percent sign stays literal in the shell. Each path is the only
+// variable text of its own printed command line, so the paths are checked
+// one by one. role names the path in the error; the error never holds the
+// path itself.
+func windowsPathPercentError(role, path string) error {
+	if strings.Count(path, "%") < 2 {
+		return nil
+	}
+	return fmt.Errorf("percent signs in the %s path would be expanded by Command Prompt in the printed command", role)
+}
+
 // windowsQuote quotes s as one command-line argument for the C runtime
 // parser that reg.exe uses: it doubles backslashes before a quote or the
 // closing quote and escapes quotes. It does not protect a percent sign from
@@ -370,8 +405,16 @@ func windowsQuote(s string) string {
 // the environment cannot be encoded for reg.exe (a free separator is missing
 // or a value holds percent signs that the shell expands), it returns an error and no
 // partial definition, so that a caller never prints registration commands
-// that would create a service without its environment.
+// that would create a service without its environment. The same holds when
+// the source or launcher path holds percent signs that the shell expands (see
+// windowsPathPercentError), because the printed command would then run or
+// register another program than the one the operator named.
 func WindowsDefinition(source, launcher string, env []string) (string, error) {
+	for _, p := range []struct{ role, path string }{{"source executable", source}, {"service launcher executable", launcher}} {
+		if err := windowsPathPercentError(p.role, p.path); err != nil {
+			return "", fmt.Errorf("%w; use `ownsand-agent service install`, which registers the paths directly", err)
+		}
+	}
 	out := fmt.Sprintf(`"%s" service prepare`+"\n", source) + WindowsCommand(launcher) + "\n"
 	for _, c := range WindowsRecoveryCommands() {
 		out += c + "\n"

@@ -30,16 +30,7 @@ func TestRenamedProfileBeforeLabelPublication(t *testing.T) {
 	t.Parallel()
 	gate := &registrationLookupGate{entered: make(chan struct{}), release: make(chan struct{})}
 	release := sync.OnceFunc(func() { close(gate.release) })
-	w := newGHWorld(t, worldOpts{}, func(o *app.Options) {
-		cfg := o.DB.Pool.Config()
-		cfg.ConnConfig.Tracer = gate
-		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(pool.Close)
-		o.DB = &db.DB{Pool: pool}
-	})
+	w := newGHWorld(t, worldOpts{}, tracedRenamePool(t, gate))
 	defer release()
 	w.link(t, 501, "acme")
 	// Arm the lookup gate from Prepare, after dispatch has selected its
@@ -220,6 +211,13 @@ func TestRenamedProfileDeregistrationHoldsProfileLock(t *testing.T) {
 	if w.requestOfJob(t, 2) == nil {
 		t.Fatal("job delivery did not create a request during deregistration")
 	}
+	// The delivery overlapped the deregistration: the cleanup check is still
+	// paused in the GitHub delete call that took the profile lock.
+	select {
+	case <-done:
+		t.Fatal("rename cleanup check finished before the staged job delivery overlapped it")
+	default:
+	}
 
 	gate.armed.Store(true)
 	releaseDelete()
@@ -327,14 +325,40 @@ func newRenameQueryGate(fragment string, after bool) *renameQueryGate {
 
 func (g *renameQueryGate) install(t *testing.T) func(*app.Options) {
 	t.Helper()
+	return tracedRenamePool(t, g)
+}
+
+// renamePoolCapacity is the application pool size that the rename fixtures need
+// while a gate pauses an operation. A paused operation keeps its connection
+// (and, for the profile-lock gate, its transaction), and the staged overlapping
+// operations (a job delivery, an Engine pass, a registration or a cleanup check)
+// each need their own connection from the same pool. A smaller pool (for
+// example pool_max_conns=1 in the test database URL) starves those operations
+// before the staged overlap is reached, so the tests fail on a deadline instead
+// of on the behavior that they check. Three connections are the measured
+// minimum: with two, the restored-after-candidate-selection fixture still times
+// out. Separate probes on w.env.DB.Pool do not use the traced application pool.
+const renamePoolCapacity = 3
+
+// tracedRenamePool replaces the application pool with a pool that uses tracer
+// and has at least renamePoolCapacity connections. A nil tracer keeps the
+// tracer of the inherited pool. A larger configured limit stays unchanged.
+func tracedRenamePool(t *testing.T, tracer pgx.QueryTracer) func(*app.Options) {
+	t.Helper()
 	return func(o *app.Options) {
 		cfg := o.DB.Pool.Config()
-		cfg.ConnConfig.Tracer = g
+		if tracer != nil {
+			cfg.ConnConfig.Tracer = tracer
+		}
+		cfg.MaxConns = max(cfg.MaxConns, renamePoolCapacity)
 		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(pool.Close)
+		if got := pool.Config().MaxConns; got < renamePoolCapacity {
+			t.Fatalf("traced application pool capacity = %d, want at least %d", got, renamePoolCapacity)
+		}
 		o.DB = &db.DB{Pool: pool}
 	}
 }
@@ -369,7 +393,8 @@ func (g *renameQueryGate) pause(ctx context.Context) {
 
 func TestRenamedProfileWhileJITRegistrationIsPending(t *testing.T) {
 	t.Parallel()
-	w := newGHWorld(t, worldOpts{})
+	// The gated JIT request overlaps the replacement runners' registrations.
+	w := newGHWorld(t, worldOpts{}, tracedRenamePool(t, nil))
 	w.link(t, 501, "acme")
 	profileID := w.createProfile(t, ghProfile("linux", 0))
 

@@ -163,8 +163,28 @@ caddyfile="{
 
 # One route file per server, written by scripts/ci/vps-deploy.sh.
 import sites/*.caddy"
-printf '%s\n' "$caddyfile" > "$root/caddy/Caddyfile"
-chown "$deploy_user:$deploy_user" "$root/caddy/Caddyfile"
+# Publish the file with a rename while the proxy lock is held. Truncating the
+# active file in place would leave Caddy (and a failed run) with an empty or
+# partial configuration. The staged file lives in the same directory, so the
+# rename stays on one filesystem and is atomic.
+caddyfile_staged=""
+trap '[[ -z "$caddyfile_staged" ]] || rm -f -- "$caddyfile_staged"' EXIT
+if ! caddyfile_staged="$(mktemp "$root/caddy/.Caddyfile.XXXXXX")"; then
+  caddyfile_staged=""
+  echo "error: could not create a staging file for the Caddyfile in $root/caddy." >&2
+  exit 1
+fi
+if ! printf '%s\n' "$caddyfile" > "$caddyfile_staged" ||
+  ! chown "$deploy_user:$deploy_user" "$caddyfile_staged" ||
+  ! chmod 0644 "$caddyfile_staged"; then
+  echo "error: could not stage the Caddyfile; $root/caddy/Caddyfile is unchanged." >&2
+  exit 1
+fi
+if ! mv -f -- "$caddyfile_staged" "$root/caddy/Caddyfile"; then
+  echo "error: could not install the Caddyfile; $root/caddy/Caddyfile is unchanged." >&2
+  exit 1
+fi
+caddyfile_staged=""
 
 log "Create the $network Docker network"
 # Use the same system daemon as configure-docker-logs.sh.

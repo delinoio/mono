@@ -400,6 +400,10 @@ func TestClientOneTimeChargeResponseIdentity(t *testing.T) {
 func TestClientInvoiceAndAuth(t *testing.T) {
 	client, fake := newClient(t)
 	ctx := context.Background()
+	if _, err := client.InvoiceURL(ctx, "txn_1"); paddle.Classify(err) != paddle.OutcomeNotFound {
+		t.Fatalf("InvoiceURL of an unknown transaction = %v, want a not found outcome", err)
+	}
+	fake.SetTransaction(paddletest.InvoiceableTransaction("txn_1"))
 	link, err := client.InvoiceURL(ctx, "txn_1")
 	if err != nil || !strings.Contains(link, "txn_1") {
 		t.Fatalf("InvoiceURL = %q, %v", link, err)
@@ -549,7 +553,10 @@ func TestClientResponseSizeCap(t *testing.T) {
 		{name: "2xx exactly at the cap", status: 200, body: strings.NewReader(pad(valid, capBytes, ' ')), wantOK: true},
 		{name: "2xx one byte over with trailing garbage", status: 200, body: strings.NewReader(pad(valid, capBytes+1, 'x')), wantText: "paddle response too large"},
 		{name: "2xx one byte over with trailing space", status: 200, body: strings.NewReader(pad(valid, capBytes+1, ' ')), wantText: "paddle response too large"},
-		{name: "non-2xx oversized keeps the status", status: 404, body: strings.NewReader(pad(errBody, capBytes+10, ' ')), wantAPI: "not_found"},
+		{name: "non-2xx oversized discards the metadata", status: 404, body: strings.NewReader(pad(errBody, capBytes+10, ' ')), wantAPI: ""},
+		{name: "non-2xx truncated JSON discards the metadata", status: 404, body: strings.NewReader(errBody[:len(errBody)-10]), wantAPI: ""},
+		{name: "non-2xx in-limit complete keeps the metadata", status: 404, body: strings.NewReader(errBody), wantAPI: "not_found"},
+		{name: "non-2xx exactly at the cap keeps the metadata", status: 404, body: strings.NewReader(pad(errBody, capBytes, ' ')), wantAPI: "not_found"},
 		{name: "non-2xx oversized garbage keeps the status", status: 500, body: strings.NewReader(strings.Repeat("x", capBytes+10)), wantAPI: ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -572,6 +579,12 @@ func TestClientResponseSizeCap(t *testing.T) {
 			default:
 				if !errors.As(err, &apiErr) || apiErr.Status != tc.status || apiErr.Code != tc.wantAPI {
 					t.Fatalf("error = %v, want APIError status %d code %q", err, tc.status, tc.wantAPI)
+				}
+				if tc.wantAPI == "" && (apiErr.Type != "" || apiErr.RequestID != "") {
+					t.Fatalf("status-only error carries metadata: %+v", apiErr)
+				}
+				if tc.wantAPI != "" && (apiErr.Type != "request_error" || apiErr.RequestID != "req_1") {
+					t.Fatalf("complete error lost metadata: %+v", apiErr)
 				}
 			}
 		})

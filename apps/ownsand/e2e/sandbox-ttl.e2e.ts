@@ -228,11 +228,48 @@ describe("sandbox create memory", () => {
         const memory = dialog.getByLabel("Memory (MiB)");
         if (entry === "typed") {
           await memory.focus();
-          await browser.keyboard.press("Control+A");
+          await browser.keyboard.press("ControlOrMeta+A");
           await browser.keyboard.type("-300");
         } else {
-          // Fill inserts the whole text at once, as a paste does.
-          await memory.fill("-300");
+          // Fill inserts text without a paste event, so it cannot stand in
+          // for a paste. Headless Chromium denies the clipboard API, so copy
+          // the draft from a scratch field with the keyboard shortcut and
+          // paste it into the memory field the same way. Record the paste
+          // events of the page to prove that the field received one.
+          await browser.evaluate(() => {
+            const pastes: string[] = [];
+            document.addEventListener(
+              "paste",
+              (event) =>
+                pastes.push(event.clipboardData?.getData("text/plain") ?? ""),
+              true,
+            );
+            (window as unknown as { ownsandPastes: string[] }).ownsandPastes =
+              pastes;
+            const scratch = document.createElement("input");
+            scratch.id = "ownsand-e2e-clipboard-source";
+            scratch.value = "-300";
+            document.body.append(scratch);
+            scratch.focus();
+            scratch.select();
+            return true;
+          });
+          await browser.keyboard.press("Control+C");
+          await browser.evaluate(() => {
+            document.getElementById("ownsand-e2e-clipboard-source")?.remove();
+            return true;
+          });
+          await memory.focus();
+          await browser.keyboard.press("Control+A");
+          await browser.keyboard.press("Control+V");
+          expect(
+            await browser.evaluate(
+              () =>
+                (window as unknown as { ownsandPastes: string[] })
+                  .ownsandPastes,
+            ),
+            "paste events before submit",
+          ).toEqual(["-300"]);
         }
         await browser.keyboard.press("Enter");
         await expect(

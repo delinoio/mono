@@ -43,7 +43,13 @@ export type {
   PeerConnectionConstructor,
   PeerConnectionLike,
 } from "./p2p/webrtc.ts";
-export { type ExecOptions, type RunResult, Sandbox } from "./sandbox.ts";
+export {
+  type ExecOptions,
+  type FileReadIterator,
+  type FileReadStream,
+  type RunResult,
+  Sandbox,
+} from "./sandbox.ts";
 export { isUuidV7, UuidV7Generator } from "./uuidv7.ts";
 export * from "@delino/ownsand-protos/v1/common_pb";
 export { ExecFailureReason } from "@delino/ownsand-protos/v1/data_frame_pb";

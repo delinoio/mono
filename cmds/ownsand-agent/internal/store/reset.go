@@ -45,7 +45,7 @@ func (l *CleanupLock) WipeLocalData() error {
 		if err := removeAll(s.Path(sub)); err != nil {
 			return err
 		}
-		if err := os.MkdirAll(s.Path(sub), 0o700); err != nil {
+		if err := recreateStateSubdir(s.Path(sub)); err != nil {
 			return err
 		}
 	}
@@ -211,6 +211,22 @@ func deleteContents(dir, keep string) error {
 		if keep != "" && e.Name() == keep {
 			continue
 		}
+		if keep != "" && strings.EqualFold(e.Name(), keep) {
+			// On a case-insensitive volume the record can be stored under a
+			// different casing, such as Agent.json, and the canonical path
+			// still resolves to it. Keep that entry too, because deleting it
+			// first would lose the record that a retry needs. On a
+			// case-sensitive volume the canonical path is another file or
+			// missing, so the variant is an ordinary entry.
+			same, err := sameEntryAsCanonical(dir, keep, e)
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			if same {
+				continue
+			}
+		}
 		// A process waiting on the open file must still share this lock
 		// with processes that open it after reset.
 		if e.Name() == EnrollmentLockFile {
@@ -233,4 +249,22 @@ func deleteContents(dir, keep string) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// sameEntryAsCanonical reports whether the directory entry e, whose name equals
+// keep only up to case, is the file that the canonical path dir/keep resolves
+// to. A missing canonical path means that e is a distinct entry.
+func sameEntryAsCanonical(dir, keep string, e fs.DirEntry) (bool, error) {
+	canonical, err := os.Lstat(filepath.Join(dir, keep))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	entry, err := e.Info()
+	if err != nil {
+		return false, err
+	}
+	return os.SameFile(canonical, entry), nil
 }

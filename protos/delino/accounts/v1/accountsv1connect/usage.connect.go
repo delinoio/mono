@@ -98,6 +98,16 @@ type UsageServiceClient interface {
 	// on its former billing account. A report without an overlapping link is
 	// stored as unattributed usage (kept 7 years, nothing deducted) and
 	// returns unattributed set to true. Usage is never dropped.
+	//
+	// The server evaluates the eligible links once, when it first applies a
+	// report. A retry with the same key returns that stored result and never
+	// attributes the report again. A stored unattributed result stays
+	// unattributed: the retry returns duplicate set to true and unattributed
+	// set to true, with no billing account and no ledger entry, and charges
+	// nothing, even when a link that was created later overlaps the window.
+	// For example, a first link can take its link time inside the window of
+	// a report that was already stored as unattributed, because a report
+	// window can end up to 1 minute after the server time.
 	ReportUsage(context.Context, *connect.Request[v1.ReportUsageRequest]) (*connect.Response[v1.ReportUsageResponse], error)
 	// Poll for a page of current billing statuses with a sequence greater than
 	// after_sequence. Each page lists statuses in ascending sequence order,
@@ -256,6 +266,16 @@ type UsageServiceHandler interface {
 	// on its former billing account. A report without an overlapping link is
 	// stored as unattributed usage (kept 7 years, nothing deducted) and
 	// returns unattributed set to true. Usage is never dropped.
+	//
+	// The server evaluates the eligible links once, when it first applies a
+	// report. A retry with the same key returns that stored result and never
+	// attributes the report again. A stored unattributed result stays
+	// unattributed: the retry returns duplicate set to true and unattributed
+	// set to true, with no billing account and no ledger entry, and charges
+	// nothing, even when a link that was created later overlaps the window.
+	// For example, a first link can take its link time inside the window of
+	// a report that was already stored as unattributed, because a report
+	// window can end up to 1 minute after the server time.
 	ReportUsage(context.Context, *connect.Request[v1.ReportUsageRequest]) (*connect.Response[v1.ReportUsageResponse], error)
 	// Poll for a page of current billing statuses with a sequence greater than
 	// after_sequence. Each page lists statuses in ascending sequence order,

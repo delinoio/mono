@@ -48,7 +48,9 @@ interface Limits {
  * A control plane whose devices have the given limits. `serverChange` sets
  * the limits of a device the way another session would, behind the page's
  * back, and `saves` records the requests of the page. While either failure
- * flag is set, the corresponding RPC fails with `unavailable`.
+ * flag is set, the corresponding RPC fails with `unavailable`. While
+ * `heldSave` holds a promise, a save is applied at once but its response
+ * is delivered only after the promise settles, as a delayed response is.
  */
 async function controlPlane(initial: Limits) {
   const mock = createMockTransport();
@@ -64,6 +66,7 @@ async function controlPlane(initial: Limits) {
   const state = {
     failReads: false,
     failSaves: false,
+    heldSave: undefined as Promise<void> | undefined,
     saves: [] as DeviceLimitsInput[],
   };
   const transport: Transport = {
@@ -78,7 +81,11 @@ async function controlPlane(initial: Limits) {
           throw new ConnectError("the save failed", Code.Unavailable);
         }
       }
-      return mock.unary(method, ...rest);
+      const response = await mock.unary(method, ...rest);
+      if (method.name === "ReplaceDeviceLimits") {
+        await state.heldSave;
+      }
+      return response;
     },
   };
   return { transport, server, serverChange, state };
@@ -331,5 +338,78 @@ describe("device limits during a refresh", () => {
       await loaded("2", "2048", "10");
     },
     3 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
+    "a delayed save response keeps a removed device removed when the readback fails",
+    async () => {
+      const { transport, server, state } = await controlPlane(FIRST);
+      const queryClient = renderDevice(BUILD_BOX, transport);
+      await loaded("4", "4096", "20");
+      await commit("vCPU limit", "6");
+      let release!: () => void;
+      state.heldSave = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await save();
+      await waitFor(() => expect(state.saves).toHaveLength(1), WAIT);
+
+      // Another session removes the device while the save response is late.
+      await server.removeDevice({
+        organizationId: MOCK_IDS.acme,
+        deviceId: MOCK_IDS.buildBox,
+      });
+      await refresh(queryClient, () => {
+        expect(screen.getByText("Removed")).toBeTruthy();
+      });
+      expect(input("vCPU limit").disabled).toBe(true);
+      expect(screen.queryByRole("button", { name: "Save limits" })).toBeNull();
+
+      state.failReads = true;
+      release();
+      await within(
+        await screen.findByRole("region", { name: "Notifications" }, WAIT),
+      ).findByText("The device limits are saved.", {}, WAIT);
+      await waitFor(() => {
+        expect(screen.getByText(/The last refresh failed/)).toBeTruthy();
+      }, WAIT);
+      // The late response must not bring the management actions back.
+      expect(screen.getByText("Removed")).toBeTruthy();
+      expect(input("vCPU limit").disabled).toBe(true);
+      expect(input("Memory limit (MiB)").disabled).toBe(true);
+      expect(input("Disk limit (GiB)").disabled).toBe(true);
+      expect(screen.queryByRole("button", { name: "Save limits" })).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: "Remove device" }),
+      ).toBeNull();
+    },
+    5 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
+    "a delayed save response shows the confirmed limits of an active device when the readback fails",
+    async () => {
+      const { transport, state } = await controlPlane(FIRST);
+      renderDevice(BUILD_BOX, transport);
+      await loaded("4", "4096", "20");
+      await commit("vCPU limit", "6");
+      let release!: () => void;
+      state.heldSave = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await save();
+      await waitFor(() => expect(state.saves).toHaveLength(1), WAIT);
+
+      state.failReads = true;
+      release();
+      await within(
+        await screen.findByRole("region", { name: "Notifications" }, WAIT),
+      ).findByText("The device limits are saved.", {}, WAIT);
+      expect(input("vCPU limit").value).toBe("6");
+      expect(input("vCPU limit").disabled).toBe(false);
+      expect(screen.getByRole("button", { name: "Save limits" })).toBeTruthy();
+      expect(screen.queryByText("Removed")).toBeNull();
+    },
+    4 * WAIT.timeout + TEST_SETUP_MS,
   );
 });

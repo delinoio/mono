@@ -12,6 +12,7 @@ import (
 	"net/http/httptrace"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1041,11 +1042,24 @@ func TestDevinWatchReconnect(t *testing.T) {
 			watches := make(chan time.Time, 32)
 			canceled := make(chan time.Time, 32)
 			var attempts atomic.Int32
+			// holdLists makes a pending list wait before the fake snapshots its
+			// entries, so the scheduled relist cannot run ahead of the silent
+			// ses-rotation add, which the fake neither streams nor replays.
+			var holdLists atomic.Bool
+			releaseLists := make(chan struct{})
+			var releaseOnce sync.Once
+			release := func() { releaseOnce.Do(func() { close(releaseLists) }) }
 			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				query := r.URL.Query()
 				if r.Method == http.MethodGet && r.URL.Path == "/opbeta/outposts/devins" {
 					if query.Get("phase") == "pending" {
 						lists <- time.Now()
+						if holdLists.Load() {
+							select {
+							case <-releaseLists:
+							case <-r.Context().Done():
+							}
+						}
 					}
 					if query.Get("watch") == "true" {
 						if r.ProtoMajor != protoMajor {
@@ -1097,6 +1111,9 @@ func TestDevinWatchReconnect(t *testing.T) {
 				server.Start()
 			}
 			t.Cleanup(server.Close)
+			// Registered after server.Close so it runs first: a held list must be
+			// released before the server waits for its handlers.
+			t.Cleanup(release)
 			transport := server.Client().Transport.(*http.Transport).Clone()
 			transport.ResponseHeaderTimeout = headerBudget
 			t.Cleanup(transport.CloseIdleConnections)
@@ -1193,12 +1210,14 @@ func TestDevinWatchReconnect(t *testing.T) {
 			}
 
 			opened := receiveDevinWatchObservation(t, watches, "healthy watch")
+			holdLists.Store(true)
 			eventually(t, "healthy stream", func() bool { return fake.Streams() == 1 })
 			time.Sleep(time.Until(opened.Add(headerBudget + bodyBudget)))
 			fake.AddSession("ses-event", true)
 			w.requestBySource(t, "ses-event")
 			fake.Announce("ses-event")
 			fake.AddSession("ses-rotation", false)
+			release()
 			rotated := receiveDevinWatchObservation(t, lists, "scheduled relist")
 			receiveDevinWatchObservation(t, watches, "watch after rotation")
 			if protoMajor == 2 {
@@ -1330,6 +1349,122 @@ func TestDevinWatchRotationBoundsHeldAdmission(t *testing.T) {
 	if got, err := pgx.CollectRows(rows, pgx.RowTo[string]); err != nil || !slices.Equal(got, []string{"ses-held"}) {
 		t.Fatalf("persisted request keys = %q, want one ses-held, error %v", got, err)
 	}
+}
+
+// TestDevinWatchRotationBoundsHeldAdmissionRelease holds the vendor release
+// that the inline reconcile of an earlier, rolled-back admission starts. The
+// stream's rotation must cancel the release, so the next list begins on
+// schedule. The persisted marker stays and the next admission settles it.
+func TestDevinWatchRotationBoundsHeldAdmissionRelease(t *testing.T) {
+	t.Parallel()
+	const (
+		key = "ses-held-release"
+		// The refresh interval exceeds the wait of an unknown commit (5s), so
+		// the first admission still fails inside its stream.
+		refresh = 9 * time.Second
+		slack   = 1500 * time.Millisecond
+	)
+	proxy := newAdmissionProxy(t, admissionDelayRollback)
+	var kicks atomic.Int32
+	fake := devinfake.New(t, devinAPIToken, "sandrun-outpost")
+	lists := make(chan time.Time, 64)
+	watches := make(chan time.Time, 64)
+	heldReleases := make(chan struct{}, 8)
+	released := make(chan struct{})
+	var hold atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		query := r.URL.Query()
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/opbeta/outposts/devins" && query.Get("phase") == "pending":
+			lists <- time.Now()
+		case r.Method == http.MethodGet && r.URL.Path == "/opbeta/outposts/devins" && query.Get("watch") == "true":
+			watches <- time.Now()
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/release") && hold.CompareAndSwap(true, false):
+			// Hold the release until the rotation cancels the handler's context.
+			heldReleases <- struct{}{}
+			select {
+			case <-r.Context().Done():
+			case <-released:
+			}
+			return
+		}
+		fake.Server.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(func() {
+		select {
+		case <-released:
+		default:
+			close(released)
+		}
+	})
+	timing := fastAgentTiming()
+	timing.PollInterval = time.Hour // The test drives no poll: only the stream settles the marker.
+	opts := layers.Options{AgentTiming: timing, Devin: devin.Options{BaseURL: server.URL, WatchRefreshInterval: refresh}}
+	w := createDevinWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX, fake, opts, proxy.option(t, &kicks))
+	receiveDevinWatchObservation(t, lists, "initial list")
+	opened := receiveDevinWatchObservation(t, watches, "first watch")
+	eventually(t, "healthy stream", func() bool { return fake.Streams() == 1 })
+
+	// The vendor accepts the claim, and the commit fails with an open
+	// transaction. The local entry stays with an unresolved outcome.
+	fake.AddSession(key, true)
+	eventually(t, "admission returns with an unresolved commit", func() bool {
+		return strings.Contains(w.env.Logs.String(), "agent_admit_failed")
+	})
+	proxy.requireFaultConsumed(t)
+	w.assertNoRequestsOrClaims(t)
+	proxy.finish()
+
+	// The claim lapses, so the vendor lists the session as pending again.
+	// Each event reconciles the entry. Once PostgreSQL has rolled back, the
+	// reconcile starts the release, which the wrapper holds.
+	hold.Store(true)
+	deadline := time.After(10 * time.Second)
+	for held := false; !held; {
+		fake.ExpireClaim(key)
+		select {
+		case <-heldReleases:
+			held = true
+		case <-time.After(300 * time.Millisecond):
+		case <-deadline:
+			t.Fatal("timed out waiting for the held release")
+		}
+	}
+	heldAt := time.Now()
+	// Rotation: the first list after the held release. A watch that opened
+	// before it gives the rotation schedule.
+	var rotated time.Time
+	for rotated.IsZero() {
+		select {
+		case at := <-watches:
+			opened = at
+		case at := <-lists:
+			rotated = at
+		case <-time.After(10 * time.Second):
+			t.Fatal("timed out waiting for the relist at rotation")
+		}
+	}
+	for done := false; !done; {
+		select {
+		case at := <-watches:
+			if at.Before(rotated) {
+				opened = at
+			}
+		default:
+			done = true
+		}
+	}
+	if elapsed := rotated.Sub(opened); elapsed < refresh-100*time.Millisecond || elapsed > refresh+slack {
+		t.Fatalf("relist %s after the watch opened, want about %s", elapsed, refresh)
+	}
+	t.Logf("relist %s after the watch opened, %s after the held release", rotated.Sub(opened), rotated.Sub(heldAt))
+	close(released)
+
+	// The relist admits the pending session again: it observes the exact
+	// worker identity, settles the marker and creates the request.
+	w.requestBySource(t, key)
+	eventually(t, "the marker to settle", func() bool { return pendingAdmissions(t, w.env, w.org.ID) == 0 })
 }
 
 type devinReconnectRoundTrip func(*http.Request) (*http.Response, error)

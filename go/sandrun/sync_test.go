@@ -989,7 +989,7 @@ func TestSyncSkipsStaleSymlinkDescendants(t *testing.T) {
 				t.Fatalf("selection for %q = %+v", replacement, f)
 			}
 
-			plan, err := planSync(local, old, nil)
+			plan, err := planSync(local, old, nil, sandrunv1.GuestOs_GUEST_OS_LINUX)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1295,10 +1295,10 @@ func TestSyncLimitsIncludePendingUpdates(t *testing.T) {
 	old.Files[name] = entry
 	local.files = append(local.files, localFile{rel: name, entry: entry})
 	pending[name] = struct{}{}
-	if plan, err := planSync(local, old, nil); err != nil || !plan.empty() {
+	if plan, err := planSync(local, old, nil, sandrunv1.GuestOs_GUEST_OS_LINUX); err != nil || !plan.empty() {
 		t.Fatalf("unchanged plan = %+v, %v", plan, err)
 	}
-	_, err := planSync(local, old, pending)
+	_, err := planSync(local, old, pending, sandrunv1.GuestOs_GUEST_OS_LINUX)
 	var limitErr *LimitError
 	if connect.CodeOf(err) != connect.CodeFailedPrecondition || !errors.As(err, &limitErr) ||
 		limitErr.Total <= SyncTotalLimit || !slices.Equal(limitErr.Paths, []PathSize{{Path: name, Size: entry.Size}}) {
@@ -5022,21 +5022,6 @@ func TestExtractRejectsPathTraversal(t *testing.T) {
 		t.Fatalf("links inside: %v", err)
 	}
 
-	dir := t.TempDir()
-	st, err := extractor.extractArchive(ctx, tarOf(t,
-		&tar.Header{Typeflag: tar.TypeDir, Name: "./", Mode: 0o755},
-		&tar.Header{Typeflag: tar.TypeReg, Name: "./a/f", Size: 3, Mode: 0o644},
-		&tar.Header{Typeflag: tar.TypeLink, Name: "./a/g", Linkname: "./a/f"},
-		&tar.Header{Typeflag: tar.TypeSymlink, Name: "./a/l", Linkname: "f"},
-		&tar.Header{Typeflag: tar.TypeFifo, Name: "./fifo"},
-	), dir)
-	if err != nil || st.files != 3 || len(st.warnings) != 1 {
-		t.Fatalf("valid archive: %+v %v", st, err)
-	}
-	if b, _ := os.ReadFile(filepath.Join(dir, "a/g")); string(b) != "xxx" {
-		t.Fatal("hard link content")
-	}
-
 	// Entry limits are checked during extraction.
 	extractor.fileLimit, extractor.totalLimit = 10, 15
 	var le *LimitError
@@ -5049,6 +5034,70 @@ func TestExtractRejectsPathTraversal(t *testing.T) {
 	), t.TempDir()); !errors.As(err, &le) || le.Total != 16 {
 		t.Fatalf("total limit: %v", err)
 	}
+}
+
+// TestExtractValidArchive extracts an archive of a directory, a regular file,
+// a hard link, a symbolic link and a FIFO. The symbolic link is created only
+// when the destination supports it; a host that denies symbolic links must
+// keep the other entries and report one warning for the link.
+func TestExtractValidArchive(t *testing.T) {
+	t.Parallel()
+
+	entries := func() io.Reader {
+		return tarOf(t,
+			&tar.Header{Typeflag: tar.TypeDir, Name: "./", Mode: 0o755},
+			&tar.Header{Typeflag: tar.TypeReg, Name: "./a/f", Size: 3, Mode: 0o644},
+			&tar.Header{Typeflag: tar.TypeLink, Name: "./a/g", Linkname: "./a/f"},
+			&tar.Header{Typeflag: tar.TypeSymlink, Name: "./a/l", Linkname: "f"},
+			&tar.Header{Typeflag: tar.TypeFifo, Name: "./fifo"},
+		)
+	}
+	const fifoWarning = "fifo: skipped an archive entry of an unsupported type"
+
+	t.Run("symlinks available", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		if err := os.Symlink("probe-target", filepath.Join(dir, "probe")); err != nil {
+			t.Skipf("this destination does not support symbolic links: %v", err)
+		}
+		if err := os.Remove(filepath.Join(dir, "probe")); err != nil {
+			t.Fatal(err)
+		}
+		extractor := archiveExtractor{fileLimit: 100, totalLimit: 1000, link: (*os.Root).Link}
+		st, err := extractor.extractArchive(t.Context(), entries(), dir)
+		if err != nil || st.files != 3 || !slices.Equal(st.warnings, []string{fifoWarning}) {
+			t.Fatalf("valid archive: %+v %v", st, err)
+		}
+		if b, _ := os.ReadFile(filepath.Join(dir, "a/g")); string(b) != "xxx" {
+			t.Fatal("hard link content")
+		}
+		if target, err := os.Readlink(filepath.Join(dir, "a/l")); err != nil || target != "f" {
+			t.Fatalf("symbolic link = %q, %v", target, err)
+		}
+	})
+
+	t.Run("symlinks unavailable", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		extractor := archiveExtractor{
+			fileLimit: 100, totalLimit: 1000, link: (*os.Root).Link,
+			symlink: func(*os.Root, string, string) error { return os.ErrPermission },
+		}
+		st, err := extractor.extractArchive(t.Context(), entries(), dir)
+		// The denied symbolic link is the only entry that is not counted.
+		if err != nil || st.files != 2 ||
+			!slices.Equal(st.warnings, []string{"a/l: the symbolic link could not be created", fifoWarning}) {
+			t.Fatalf("valid archive without symbolic links: %+v %v", st, err)
+		}
+		if b, _ := os.ReadFile(filepath.Join(dir, "a/g")); string(b) != "xxx" {
+			t.Fatal("hard link content")
+		}
+		if _, err := os.Lstat(filepath.Join(dir, "a/l")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("failed symbolic link creation left an entry: %v", err)
+		}
+	})
 }
 
 func TestExtractHardLinkLimits(t *testing.T) {
@@ -5384,6 +5433,60 @@ func TestSyncKeepsFilesBelowNewlySkippedDirectory(t *testing.T) {
 	}
 }
 
+// TestSyncSkipsNestedWorktreesTrackedByOuterIndex covers a nested repository
+// and a linked worktree whose files the outer index still tracks. Git lists
+// such files as ordinary cached paths without a directory marker.
+func TestSyncSkipsNestedWorktreesTrackedByOuterIndex(t *testing.T) {
+	needPOSIX(t)
+	c, srv, org := newTestClient(t, "")
+	ctx := context.Background()
+	dir := newRepo(t, map[string]string{
+		"keep.txt":        "keep",
+		"sub/a.txt":       "a",
+		"sub/deep/c.txt":  "c",
+		"sub-other/b.txt": "b",
+		"wt/tracked.txt":  "tracked",
+	}, nil, "")
+	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
+
+	// Turn sub into a nested repository while the outer index keeps its files.
+	git(t, dir, "init", "-q", "--template=", "--object-format=sha1", filepath.Join(dir, "sub"))
+
+	// Replace wt with a linked worktree of another repository, which has a
+	// ".git" file, while the outer index keeps wt/tracked.txt.
+	other := newRepo(t, map[string]string{"tracked.txt": "linked"}, nil, "")
+	if err := os.RemoveAll(filepath.Join(dir, "wt")); err != nil {
+		t.Fatal(err)
+	}
+	git(t, other, "worktree", "add", "-q", "--detach", filepath.Join(dir, "wt"))
+	if info, err := os.Lstat(filepath.Join(dir, "wt", ".git")); err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("fixture setup: wt/.git is not a gitfile: %v", err)
+	}
+
+	res, err := c.Sync(ctx, SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Uploaded != 2 || res.Skipped != 2 || !slices.Equal(res.Submodules, []string{"sub", "wt"}) {
+		t.Fatalf("sync = %+v", res)
+	}
+	if got := readGuest(t, ds, "keep.txt"); got != "keep" {
+		t.Fatalf("keep.txt = %q", got)
+	}
+	if got := readGuest(t, ds, "sub-other/b.txt"); got != "b" {
+		t.Fatalf("sub-other/b.txt = %q", got)
+	}
+	m := guestManifest(t, ds)
+	for _, rel := range []string{"sub/a.txt", "sub/deep/c.txt", "wt/tracked.txt", "sub/.git", "wt/.git"} {
+		if _, ok := m.Files[rel]; ok {
+			t.Fatalf("manifest has nested worktree path %s: %v", rel, m.Files)
+		}
+		if _, err := os.Lstat(filepath.Join(ds.GetWorkspacePath(), filepath.FromSlash(rel))); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("guest has nested worktree path %s: %v", rel, err)
+		}
+	}
+}
+
 func TestPlanSyncBoundaryOfSkippedDirectory(t *testing.T) {
 	t.Parallel()
 	entry := manifestEntry{Mode: modeFile, Size: 1}
@@ -5393,7 +5496,7 @@ func TestPlanSyncBoundaryOfSkippedDirectory(t *testing.T) {
 		"sub-other/b.txt": entry,
 		"other.txt":       entry,
 	}}
-	plan, err := planSync(&localList{skipped: []string{"sub"}}, old, nil)
+	plan, err := planSync(&localList{skipped: []string{"sub"}}, old, nil, sandrunv1.GuestOs_GUEST_OS_LINUX)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -5404,12 +5507,131 @@ func TestPlanSyncBoundaryOfSkippedDirectory(t *testing.T) {
 		t.Fatalf("kept = %v", plan.kept)
 	}
 	// The candidate manifest carries the entries and counts them in the size check.
-	next, body, err := candidateManifest(&localList{skipped: []string{"sub"}}, plan.kept, 1<<20)
+	next, body, err := candidateManifest(&localList{skipped: []string{"sub"}}, plan.kept, plan.keptAmbiguous, 1<<20)
 	if err != nil || len(next.Files) != 2 {
 		t.Fatalf("candidate = %v, %v", next.Files, err)
 	}
-	if _, _, err := candidateManifest(&localList{}, plan.kept, int64(len(body))-1); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+	if _, _, err := candidateManifest(&localList{}, plan.kept, plan.keptAmbiguous, int64(len(body))-1); connect.CodeOf(err) != connect.CodeFailedPrecondition {
 		t.Fatalf("size check: %v", err)
+	}
+}
+
+// TestPlanSyncKeepsAmbiguityOfSkippedLegacyEntries checks that the candidate
+// manifest only carries the validation marker when no carried entry is
+// ambiguous under the previous manifest.
+func TestPlanSyncKeepsAmbiguityOfSkippedLegacyEntries(t *testing.T) {
+	t.Parallel()
+	entry := manifestEntry{Mode: modeFile, Size: 1}
+	for _, tc := range []struct {
+		name          string
+		validated     bool
+		skipped       []string
+		local         []string
+		wantAmbiguous bool
+	}{
+		{name: "legacy entry below skipped directory", skipped: []string{"sub"}, wantAmbiguous: true},
+		{name: "legacy entry that is the skipped path", skipped: []string{"sub/bad-\ufffd.txt"}, wantAmbiguous: true},
+		{name: "validated manifest carries the entry", validated: true, skipped: []string{"sub"}},
+		{name: "legacy entry outside the skipped directory", skipped: []string{"other"}},
+		{name: "legacy entry that the local tree selects", skipped: []string{"other"}, local: []string{"sub/bad-\ufffd.txt"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			old := manifest{PathsValidated: tc.validated, Files: map[string]manifestEntry{
+				"sub/bad-\ufffd.txt": entry,
+				"sub/ok.txt":         entry,
+			}}
+			local := &localList{skipped: tc.skipped}
+			for _, rel := range tc.local {
+				local.files = append(local.files, localFile{rel: rel, entry: entry})
+			}
+			plan, err := planSync(local, old, nil, sandrunv1.GuestOs_GUEST_OS_LINUX)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if plan.keptAmbiguous != tc.wantAmbiguous {
+				t.Fatalf("keptAmbiguous = %v, want %v", plan.keptAmbiguous, tc.wantAmbiguous)
+			}
+			next, _, err := candidateManifest(local, plan.kept, plan.keptAmbiguous, 1<<20)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if next.PathsValidated == tc.wantAmbiguous {
+				t.Fatalf("PathsValidated = %v with keptAmbiguous = %v", next.PathsValidated, tc.wantAmbiguous)
+			}
+		})
+	}
+}
+
+// TestSyncLegacyAmbiguousEntryStaysAmbiguousBelowSkippedDirectory checks
+// that publishing a manifest while a directory is skipped does not validate a
+// legacy path that contains U+FFFD, so the path is not planned for deletion
+// when its directory returns to the local file list.
+func TestSyncLegacyAmbiguousEntryStaysAmbiguousBelowSkippedDirectory(t *testing.T) {
+	needPOSIX(t)
+	c, srv, org := newTestClient(t, "")
+	ctx := context.Background()
+	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	ws := ds.GetWorkspacePath()
+	const replacement = "sub/entry-\ufffd.txt"
+	dir := newRepo(t, map[string]string{"ok.txt": "ok", "sub/a.txt": "a"}, nil, "")
+	if err := os.MkdirAll(filepath.Join(ws, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	entries := map[string]manifestEntry{}
+	for name, contents := range map[string]string{"ok.txt": "ok", "sub/a.txt": "a", replacement: "guest created"} {
+		if err := os.WriteFile(filepath.Join(ws, name), []byte(contents), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256([]byte(contents))
+		entries[name] = manifestEntry{Size: int64(len(contents)), SHA256: hex.EncodeToString(sum[:]), Mode: modeFile}
+	}
+	// A manifest from an older client has no validation marker.
+	body, err := json.Marshal(manifest{Version: manifestVersion, Files: entries})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ws+manifestSuffix, body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	params := SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: dir}
+
+	// Skip sub and force a publication with an unrelated change.
+	git(t, dir, "rm", "-r", "-q", "--cached", "sub")
+	git(t, dir, "init", "-q", "--template=", "--object-format=sha1", filepath.Join(dir, "sub"))
+	if err := os.WriteFile(filepath.Join(dir, "ok.txt"), []byte("changed"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := c.Sync(ctx, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Uploaded != 1 || res.Deleted != 0 || len(res.Warnings) != 0 {
+		t.Fatalf("sync while sub is skipped = %+v", res)
+	}
+	m := guestManifest(t, ds)
+	if m.PathsValidated || m.Files[replacement].Mode != modeFile || m.Files["sub/a.txt"].Mode != modeFile {
+		t.Fatalf("the published manifest must stay unvalidated and carry the entries: %+v", m)
+	}
+
+	// Select sub again without the ambiguous path.
+	if err := os.RemoveAll(filepath.Join(dir, "sub", ".git")); err != nil {
+		t.Fatal(err)
+	}
+	git(t, dir, "add", "sub")
+	res, err = c.Sync(ctx, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Deleted != 0 || len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], strconv.Quote(replacement)) {
+		t.Fatalf("the returning ambiguous path must warn and not count as deleted: %+v", res)
+	}
+	if got := readGuest(t, ds, replacement); got != "guest created" {
+		t.Fatalf("guest file = %q", got)
+	}
+	m = guestManifest(t, ds)
+	if _, ok := m.Files[replacement]; ok || !m.PathsValidated {
+		t.Fatalf("the warning must drop the entry and validate the manifest: %+v", m)
 	}
 }
 

@@ -280,11 +280,6 @@ func (s *Service) deliver(ctx context.Context, n notification) error {
 		// called Resend before it recorded a receipt or retry.
 		saveExpiryAmount := grantID != "" && n.SaveExpiryAmount && lookupErr == nil && user.PrimaryEmail != ""
 		if recipientErr == nil {
-			if user.PrimaryEmail != "" {
-				if stop, err := s.checkSubscriptionFailure(ctx, n, lastStarted); stop {
-					return err
-				}
-			}
 			// Use the same committed snapshot for deletion and membership.
 			// The statement holds no lock across the provider call.
 			var accountDeleted, eligible bool
@@ -341,6 +336,13 @@ func (s *Service) deliver(ctx context.Context, n notification) error {
 				return err
 			}
 			if stop, err := s.checkTopUpFailure(ctx, n, lastStarted); stop {
+				return err
+			}
+			// Check the subscription after the eligibility read and the
+			// message build, which are the last steps that can wait before
+			// the send. A payment or replacement that commits during them
+			// must still suppress this send.
+			if stop, err := s.checkSubscriptionFailure(ctx, n, lastStarted); stop {
 				return err
 			}
 			err = s.email.Send(ctx, msg)

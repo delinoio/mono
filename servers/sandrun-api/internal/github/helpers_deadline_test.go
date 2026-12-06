@@ -4,6 +4,7 @@ package github_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -119,4 +120,118 @@ func TestObservationDeadlineNormalResponseKept(t *testing.T) {
 	if msg != "" || calls != 2 {
 		t.Fatalf("control run failed: msg %q, calls %d", msg, calls)
 	}
+}
+
+func TestObservationDeadlineEventuallyRejectsLateTrueObservation(t *testing.T) {
+	t.Parallel()
+	rt := &recordT{ctx: t.Context(), failed: make(chan string, 1)}
+	msg, _ := runPoll(t, rt, 10*time.Second, func() {
+		eventuallyWithin(rt, 100*time.Millisecond, "runner to register", func() bool {
+			// The condition becomes true only after the budget has ended.
+			time.Sleep(250 * time.Millisecond)
+			return true
+		})
+	})
+	if !strings.Contains(msg, "timed out waiting for runner to register") {
+		t.Fatalf("late true observation was accepted or misreported: %q", msg)
+	}
+}
+
+func TestObservationDeadlineEventuallyAcceptsInBudgetTrueObservation(t *testing.T) {
+	t.Parallel()
+	rt := &recordT{ctx: t.Context(), failed: make(chan string, 1)}
+	calls := 0
+	msg, _ := runPoll(t, rt, 10*time.Second, func() {
+		eventuallyWithin(rt, 5*time.Second, "runner to register", func() bool {
+			calls++
+			return calls >= 2
+		})
+	})
+	if msg != "" || calls != 2 {
+		t.Fatalf("in-budget true observation failed: msg %q, calls %d", msg, calls)
+	}
+}
+
+func TestObservationDeadlineStaysFailsOnChangeInLastInterval(t *testing.T) {
+	t.Parallel()
+	rt := &recordT{ctx: t.Context(), failed: make(chan string, 1)}
+	const window = 300 * time.Millisecond
+	// The condition flips 20ms before the window ends, after the last periodic
+	// sample but before the end of the window.
+	flipAt := time.Now().Add(window - 20*time.Millisecond)
+	msg, _ := runPoll(t, rt, 10*time.Second, func() {
+		staysWithin(rt, window, time.Second, "state holds", func() bool {
+			return time.Now().Before(flipAt)
+		})
+	})
+	if msg != "state holds changed" {
+		t.Fatalf("change in the last interval of the window was missed: %q", msg)
+	}
+}
+
+func TestObservationDeadlineStaysKeepsUnchangedConditionToWindowEnd(t *testing.T) {
+	t.Parallel()
+	rt := &recordT{ctx: t.Context(), failed: make(chan string, 1)}
+	const window = 300 * time.Millisecond
+	start := time.Now()
+	var last time.Time
+	msg, _ := runPoll(t, rt, 10*time.Second, func() {
+		staysWithin(rt, window, time.Second, "state holds", func() bool {
+			last = time.Now()
+			return true
+		})
+	})
+	if msg != "" {
+		t.Fatalf("control run failed: %q", msg)
+	}
+	if last.Sub(start) < window {
+		t.Fatalf("last sample at %v, want one at or after the %v window end", last.Sub(start), window)
+	}
+}
+
+// TestAwaitUnlinkWithDispatchNamesStalledPhase pins the local bound on the wait
+// that follows the opened deletion gate of the unlink tests.
+func TestAwaitUnlinkWithDispatchNamesStalledPhase(t *testing.T) {
+	t.Parallel()
+	run := func(t *testing.T, finalWindow, passWindow time.Duration, done <-chan error, pass func(context.Context)) (error, string) {
+		t.Helper()
+		rt := &recordT{ctx: t.Context(), failed: make(chan string, 1)}
+		var got error
+		msg, _ := runPoll(t, rt, 5*time.Second, func() {
+			got = awaitUnlinkWithDispatch(rt, t.Context(), finalWindow, passWindow, done, pass)
+		})
+		return got, msg
+	}
+	t.Run("returns the unlink result while passes keep running", func(t *testing.T) {
+		t.Parallel()
+		done := make(chan error, 1)
+		want := errors.New("unlink result")
+		passes := 0
+		got, msg := run(t, time.Second, time.Second, done, func(context.Context) {
+			if passes++; passes == 3 {
+				done <- want
+			}
+		})
+		if msg != "" || !errors.Is(got, want) || passes != 3 {
+			t.Fatalf("got %v, failure %q after %d passes", got, msg, passes)
+		}
+	})
+	t.Run("names the final unlink result when passes return and unlink does not", func(t *testing.T) {
+		t.Parallel()
+		_, msg := run(t, 100*time.Millisecond, time.Second, make(chan error), func(context.Context) {
+			time.Sleep(5 * time.Millisecond)
+		})
+		if !strings.Contains(msg, "final unlink result") {
+			t.Fatalf("failure = %q, want the final unlink result phase", msg)
+		}
+	})
+	t.Run("names the dispatch pass when a pass blocks until its context ends", func(t *testing.T) {
+		t.Parallel()
+		_, msg := run(t, time.Minute, 100*time.Millisecond, make(chan error), func(ctx context.Context) {
+			<-ctx.Done()
+		})
+		if !strings.Contains(msg, "dispatch pass") {
+			t.Fatalf("failure = %q, want the dispatch pass phase", msg)
+		}
+	})
 }

@@ -279,13 +279,17 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 		return fmt.Errorf("read paddle response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		// The status stays the outcome; an oversized error body is cut to the
-		// cap and only decoded on a best-effort basis.
+		// The status stays the outcome. The body adds the error type, code
+		// and request ID only when it is complete and decodes: an oversized
+		// (cut) or undecodable body may be a truncated prefix, so its
+		// metadata is discarded and the error carries the status only.
 		if len(raw) > maxResponseBytes {
-			raw = raw[:maxResponseBytes]
+			return &APIError{Status: resp.StatusCode}
 		}
 		var env errorEnvelope
-		_ = json.Unmarshal(raw, &env)
+		if err := json.Unmarshal(raw, &env); err != nil {
+			return &APIError{Status: resp.StatusCode}
+		}
 		return &APIError{Status: resp.StatusCode, Type: env.Error.Type, Code: env.Error.Code, RequestID: env.Meta.RequestID}
 	}
 	// A successful response that exceeds the cap is rejected even when its

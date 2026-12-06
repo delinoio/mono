@@ -127,6 +127,16 @@ service UsageService {
   // on its former billing account. A report without an overlapping link is
   // stored as unattributed usage (kept 7 years, nothing deducted) and
   // returns unattributed set to true. Usage is never dropped.
+  //
+  // The server evaluates the eligible links once, when it first applies a
+  // report. A retry with the same key returns that stored result and never
+  // attributes the report again. A stored unattributed result stays
+  // unattributed: the retry returns duplicate set to true and unattributed
+  // set to true, with no billing account and no ledger entry, and charges
+  // nothing, even when a link that was created later overlaps the window.
+  // For example, a first link can take its link time inside the window of
+  // a report that was already stored as unattributed, because a report
+  // window can end up to 1 minute after the server time.
   rpc ReportUsage(ReportUsageRequest) returns (ReportUsageResponse);
   // Poll for a page of current billing statuses with a sequence greater than
   // after_sequence. Each page lists statuses in ascending sequence order,
@@ -232,7 +242,11 @@ message UsageReportResult {
   // True when an earlier report with the same key exists; the other fields
   // then describe that first result.
   bool duplicate = 5;
-  // True when no link overlapped the window, so nothing was deducted.
+  // True when no link overlapped the window when the server first applied
+  // the report, so nothing was deducted. The server evaluates the links
+  // once; a retry returns the stored result, so a report that was stored
+  // as unattributed stays unattributed (duplicate is true, with no ledger
+  // entry) even when a link that was created later overlaps the window.
   bool unattributed = 6;
   // Billing account that the report was charged to. Empty when
   // unattributed.
@@ -244,9 +258,11 @@ message UsageReportResult {
 // Usage of one meter in a period.
 message MeterUsage {
   Meter meter = 1;
-  // Sum of the reported quantities, in the unit of the meter.
+  // Sum of the reported quantities, in the unit of the meter. A sum above
+  // 9223372036854775807 is returned as 9223372036854775807.
   int64 quantity = 2;
-  // Sum of the reported amounts.
+  // Sum of the reported amounts. A sum above 9223372036854775807 is returned
+  // as 9223372036854775807.
   int64 amount_usd_micros = 3;
 }
 
@@ -267,9 +283,11 @@ message UsageSummaryRow {
   ServiceId service = 1;
   string organization_id = 2;
   Meter meter = 3;
-  // Sum of the quantities, in the unit of the meter.
+  // Sum of the quantities, in the unit of the meter. A sum above
+  // 9223372036854775807 is returned as 9223372036854775807.
   int64 quantity = 4;
-  // Sum of the amounts.
+  // Sum of the amounts. A sum above 9223372036854775807 is returned as
+  // 9223372036854775807.
   int64 amount_usd_micros = 5;
 }
 
@@ -416,6 +434,7 @@ message ListUsageSummaryResponse {
   repeated UsageSummaryRow rows = 1;
   string next_page_token = 2;
   // Sum of amount_usd_micros of every row of the month, also of rows on
-  // other pages.
+  // other pages. A sum above 9223372036854775807 is returned as
+  // 9223372036854775807.
   int64 total_amount_usd_micros = 3;
 }

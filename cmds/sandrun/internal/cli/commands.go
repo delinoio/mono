@@ -171,7 +171,7 @@ func parseDuration(flagName, s string) (time.Duration, error) {
 // readSecret reads a credential from the file of a --*-file flag or from
 // standard input, and removes one trailing line break. Credentials never
 // come from command-line arguments, which other local users can read.
-func (a *app) readSecret(file, what string, rejectOversizedStdin bool) (string, error) {
+func (a *app) readSecret(file, what string) (string, error) {
 	var b []byte
 	var err error
 	if file != "" {
@@ -179,12 +179,9 @@ func (a *app) readSecret(file, what string, rejectOversizedStdin bool) (string, 
 	} else {
 		const limitMiB = 1
 		const limitBytes = limitMiB << 20
-		readLimit := int64(limitBytes)
-		if rejectOversizedStdin {
-			// One extra byte distinguishes overflow from an input at the limit.
-			readLimit++
-		}
-		b, err = io.ReadAll(io.LimitReader(a.env.Stdin, readLimit))
+		// One extra byte distinguishes overflow from an input at the limit, so
+		// oversized input is rejected and never silently truncated.
+		b, err = io.ReadAll(io.LimitReader(a.env.Stdin, int64(limitBytes)+1))
 		if len(b) > limitBytes {
 			return "", usageErr("standard input for %s exceeds the %d MiB limit", what, limitMiB)
 		}
@@ -478,7 +475,7 @@ func (a *app) ownsandLink(ctx context.Context, name string, args []string) error
 	if err != nil {
 		return err
 	}
-	key, err := a.readSecret(*keyFile, "OwnSand API key", false)
+	key, err := a.readSecret(*keyFile, "OwnSand API key")
 	if err != nil {
 		return err
 	}
@@ -632,7 +629,7 @@ func (a *app) githubUnlink(ctx context.Context, name string, args []string) erro
 
 type integrationFlags struct {
 	vendor, name, poolName, outpostName stringFlag
-	credentialsFile                     string
+	credentialsFile                     stringFlag
 	credentialsStdin                    bool
 }
 
@@ -644,7 +641,7 @@ func addIntegrationFlags(fs *flag.FlagSet, create bool) *integrationFlags {
 	fs.Var(&f.name, "name", "integration name")
 	fs.Var(&f.poolName, "pool-name", "Cursor self-hosted pool name")
 	fs.Var(&f.outpostName, "outpost-name", "Devin outpost name")
-	fs.StringVar(&f.credentialsFile, "credentials-file", "", "file with the vendor credentials as a JSON object (create: default standard input)")
+	fs.Var(&f.credentialsFile, "credentials-file", "file with the vendor credentials as a JSON object (create: default standard input)")
 	if !create {
 		fs.BoolVar(&f.credentialsStdin, "credentials-stdin", false, "read new credentials as a JSON object from standard input")
 	}
@@ -679,7 +676,7 @@ func integrationSettings(v sandrunv1.AgentVendor, f *integrationFlags) any {
 // readIntegrationCredentials reads the vendor credentials message as JSON
 // with the protobuf field names, for example {"environment_key": "..."}.
 func (a *app) readIntegrationCredentials(v sandrunv1.AgentVendor, file string) (any, error) {
-	raw, err := a.readSecret(file, "integration credentials", true)
+	raw, err := a.readSecret(file, "integration credentials")
 	if err != nil {
 		return nil, err
 	}
@@ -737,7 +734,7 @@ func (a *app) integrationCreate(ctx context.Context, name string, args []string)
 	if err != nil {
 		return err
 	}
-	creds, err := a.readIntegrationCredentials(vendor, f.credentialsFile)
+	creds, err := a.readIntegrationCredentials(vendor, f.credentialsFile.v)
 	if err != nil {
 		return err
 	}
@@ -819,7 +816,12 @@ func (a *app) integrationUpdate(ctx context.Context, name string, args []string)
 	if err != nil {
 		return err
 	}
-	if f.credentialsFile != "" && f.credentialsStdin {
+	// An explicitly empty --credentials-file would otherwise look omitted, so a
+	// name-only update succeeds and the empty value bypasses the exclusion below.
+	if f.credentialsFile.set && f.credentialsFile.v == "" {
+		return usageErr("--credentials-file requires a nonempty path")
+	}
+	if f.credentialsFile.set && f.credentialsStdin {
 		return usageErr("pass only one of --credentials-file and --credentials-stdin")
 	}
 	org, c, err := a.orgSetup()
@@ -850,8 +852,8 @@ func (a *app) integrationUpdate(ctx context.Context, name string, args []string)
 		}
 		req.UpdateMask.Paths = append(req.UpdateMask.Paths, "settings")
 	}
-	if f.credentialsFile != "" || f.credentialsStdin {
-		creds, err := a.readIntegrationCredentials(vendor, f.credentialsFile)
+	if f.credentialsFile.set || f.credentialsStdin {
+		creds, err := a.readIntegrationCredentials(vendor, f.credentialsFile.v)
 		if err != nil {
 			return err
 		}

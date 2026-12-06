@@ -614,11 +614,34 @@ func (f *fixture) deliverWithFinalReceiptBlocked(lastAddress string, cancelPass,
 	if err != nil || !ok {
 		t.Fatalf("claim: %v %v", ok, err)
 	}
-	tx, err := f.db.Pool.Begin(waitCtx)
+	// Hold the lock on a dedicated connection. With a single-connection pool
+	// (pool_max_conns=1) a pooled holder would starve the delivery worker's
+	// own queries, so the pass would never reach the final send.
+	conn, err := pgx.ConnectConfig(waitCtx, f.db.Pool.Config().ConnConfig)
+	if err != nil {
+		t.Fatalf("connect PostgreSQL receipt lock holder: %v", err)
+	}
+	defer func() {
+		// The test may have exhausted waitCtx, so close with a fresh bound.
+		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := conn.Close(closeCtx); err != nil {
+			t.Errorf("close PostgreSQL receipt lock holder: %v", err)
+		}
+	}()
+	tx, err := conn.Begin(waitCtx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = tx.Rollback(context.Background()) }()
+	defer func() {
+		// Runs before the connection closes. After a successful commit the
+		// rollback only reports pgx.ErrTxClosed.
+		rollbackCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := tx.Rollback(rollbackCtx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
+			t.Errorf("roll back PostgreSQL receipt lock holder: %v", err)
+		}
+	}()
 
 	// Take a SHARE lock just before the last send succeeds. It permits reads
 	// and blocks the INSERT that records this delivery.

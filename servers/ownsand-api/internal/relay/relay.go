@@ -1265,6 +1265,12 @@ func (r *Registry) Register(c *Conn, current func() bool) error {
 		r.mu.Unlock()
 		return ErrStaleChannel
 	}
+	// current() may run caller code that cancels the replacement; check again
+	// so a canceled replacement never marks or closes the live connection.
+	if err := c.ctx.Err(); err != nil {
+		r.mu.Unlock()
+		return err
+	}
 	old := r.conns[c.DeviceID]
 	if old != nil {
 		// Mark the old connection before new RPCs can use the replacement.

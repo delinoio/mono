@@ -100,13 +100,23 @@ func (s *workGaugeSnapshot) runnerCounts() gaugeCounts {
 }
 
 // collectGauge samples one aggregate at acquisition and every interval. A
-// failed or timed out query keeps the last complete counts.
+// failed query, a timed out query and a query that finishes after its own
+// deadline keep the last complete counts.
 func collectGauge(ctx context.Context, query gaugeQuery, logger *slog.Logger, interval time.Duration, gauge, statement string, states []int16, labels func(int16, int16, int16) [3]string, publish func(gaugeCounts), previous func() gaugeCounts) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for ctx.Err() == nil {
 		queryCtx, cancel := context.WithTimeout(ctx, interval)
 		counts, err := sampleGauge(queryCtx, query, statement, states, previous(), labels)
+		if err == nil {
+			// A sample that completes after its deadline is stale: discard it
+			// even when the driver returned complete rows without an error.
+			if lateErr := queryCtx.Err(); lateErr != nil {
+				err = lateErr
+			} else if deadline, ok := queryCtx.Deadline(); ok && !time.Now().Before(deadline) {
+				err = context.DeadlineExceeded
+			}
+		}
 		cancel()
 		if ctx.Err() != nil {
 			return

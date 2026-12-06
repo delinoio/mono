@@ -134,6 +134,61 @@ describe("LogtoBridge", () => {
     });
     expect(auth.signInFailed).toBe(false);
   });
+
+  test("overlapping sign-in calls share one attempt and its failure", async () => {
+    const attempts: Array<(error?: Error) => void> = [];
+    class PendingClient extends FakeLogtoClient {
+      override signIn = () =>
+        new Promise<void>((resolve, reject) => {
+          attempts.push((error) => (error ? reject(error) : resolve()));
+        });
+    }
+
+    let auth!: Auth;
+    function Capture() {
+      auth = useAuth();
+      return null;
+    }
+    render(
+      <LogtoProvider
+        config={{ endpoint: "https://logto.test", appId: APP_ID }}
+        LogtoClientClass={PendingClient as never}
+      >
+        <LogtoBridge>
+          <Capture />
+        </LogtoBridge>
+      </LogtoProvider>,
+    );
+
+    let first!: Promise<void>;
+    let second!: Promise<void>;
+    await act(async () => {
+      first = auth.signIn();
+      second = auth.signIn();
+    });
+    expect(attempts).toHaveLength(1);
+    expect(auth.signInFailed).toBe(false);
+
+    await act(async () => {
+      attempts[0]?.(new Error("Fixture sign-in failed."));
+      await Promise.all([first, second]);
+    });
+    expect(auth.signInFailed).toBe(true);
+
+    // The failed attempt is over: a later call starts a new one and clears
+    // the failure.
+    let retry!: Promise<void>;
+    await act(async () => {
+      retry = auth.signIn();
+    });
+    expect(attempts).toHaveLength(2);
+    expect(auth.signInFailed).toBe(false);
+    await act(async () => {
+      attempts[1]?.();
+      await retry;
+    });
+    expect(auth.signInFailed).toBe(false);
+  });
 });
 
 describe("LogtoCallbackPage", () => {

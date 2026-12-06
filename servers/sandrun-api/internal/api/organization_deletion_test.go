@@ -681,3 +681,45 @@ func TestOrganizationDeletionKeepsHooksWhenFinalOutcomeIsUnconfirmed(t *testing.
 		t.Fatal("the fixture should have committed the deletion")
 	}
 }
+
+// TestOrganizationDeletionIntentIgnoresSessionDefaultIsolation sets the
+// database default isolation level to REPEATABLE READ and commits a change to
+// the organization row while the deletion waits for its row lock. The intent
+// transaction asks for READ COMMITTED itself, so it re-reads the row after the
+// wait. Under the inherited default it would fail with a serialization error
+// (40001) and return Internal.
+func TestOrganizationDeletionIntentIgnoresSessionDefaultIsolation(t *testing.T) {
+	env := testenv.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	org := env.NewOrg("alice")
+	// Only sessions that open after this statement inherit the default.
+	// The test database is private to this test.
+	if _, err := env.DB.Pool.Exec(ctx, "DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET default_transaction_isolation = ''repeatable read''', current_database()); END $$"); err != nil {
+		t.Fatal(err)
+	}
+	tx := beginLockHolder(t, ctx, env)
+	var isolation string
+	if err := tx.QueryRow(ctx, "SHOW transaction_isolation").Scan(&isolation); err != nil || isolation != "repeatable read" {
+		t.Fatalf("lock holder isolation = %q, %v; want the repeatable read database default", isolation, err)
+	}
+	if err := api.LockOrganization(ctx, tx, org.ID); err != nil {
+		t.Fatal(err)
+	}
+	deleted := make(chan error, 1)
+	go func() {
+		_, err := env.User(org.Owner).Organization.DeleteOrganization(ctx, connect.NewRequest(&sandrunv1.DeleteOrganizationRequest{OrganizationId: org.ID}))
+		deleted <- err
+	}()
+	waitForLockWaiter(t, ctx, env, lockWait{blockerPID: tx.Conn().PgConn().PID(), queryPrefix: "SELECT 1 FROM organizations WHERE organization_id = $1 FOR UPDATE"})
+	if _, err := tx.Exec(ctx, "UPDATE organizations SET name = name || ' renamed' WHERE organization_id = $1", org.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-deleted; err != nil {
+		t.Fatalf("deletion after a concurrent change to the organization row: code %v (%v), want success", testenv.Code(err), err)
+	}
+	t.Log("With a repeatable read database default, a deletion that waited for the organization row lock re-read the committed row and succeeded.")
+}

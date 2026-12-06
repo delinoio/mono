@@ -102,3 +102,130 @@ func TestSendInitialStateReportCanceledWhileWaitingForPaging(t *testing.T) {
 		t.Fatalf("error = %v, want context.Canceled", err)
 	}
 }
+
+// pageFixtureReport returns a report whose metadata is larger than every
+// snapshot, so a limit measured on the first page leaves room for later pages.
+func pageFixtureReport(snapshots int) *ownsandv1.StateReport {
+	report := &ownsandv1.StateReport{
+		ReportSequence:  9,
+		StateEpoch:      "019ae714-8010-7000-8000-000000000001",
+		BuiltBaseImages: []ownsandv1.BaseImage{1},
+	}
+	for i := range 20 {
+		report.Sandboxes = append(report.Sandboxes, &ownsandv1.SandboxStateEntry{
+			SandboxId: fmt.Sprintf("019ae714-8010-7000-8000-%012x", i),
+			Revision:  &ownsandv1.SandboxRevision{Counter: 3},
+		})
+	}
+	for i := range snapshots {
+		report.Snapshots = append(report.Snapshots, &ownsandv1.SnapshotStateEntry{SnapshotId: fmt.Sprintf("s%d", i)})
+	}
+	return report
+}
+
+// encodedPageSize returns the exact encoded size of the first page that holds
+// the given number of snapshots, with or without the final-page flag.
+func encodedPageSize(report *ownsandv1.StateReport, snapshots int, final bool) int {
+	part := &ownsandv1.StateReport{
+		ReportSequence:  report.GetReportSequence(),
+		StateEpoch:      report.GetStateEpoch(),
+		Sandboxes:       report.GetSandboxes(),
+		BuiltBaseImages: report.GetBuiltBaseImages(),
+		Snapshots:       report.GetSnapshots()[:snapshots],
+	}
+	return proto.Size(&ownsandv1.ChannelRequest{Envelope: &ownsandv1.AgentEnvelope{
+		Message: &ownsandv1.AgentEnvelope_StateReportPage{StateReportPage: &ownsandv1.StateReportPage{Report: part, FinalPage: final}},
+	}})
+}
+
+func TestStateReportPagesUseEncodedSize(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		snapshots int
+		limit     func(*ownsandv1.StateReport) int
+		wantPages int // zero expects an error
+	}{
+		{
+			name:      "exact fit metadata only nonfinal first page",
+			snapshots: 1,
+			limit:     func(r *ownsandv1.StateReport) int { return encodedPageSize(r, 0, false) },
+			wantPages: 2,
+		},
+		{
+			name:      "final page that fits only without its flag moves a snapshot to a later page",
+			snapshots: 2,
+			limit:     func(r *ownsandv1.StateReport) int { return encodedPageSize(r, 2, false) },
+			wantPages: 2,
+		},
+		{
+			name:      "exact fit final page with its flag",
+			snapshots: 2,
+			limit:     func(r *ownsandv1.StateReport) int { return encodedPageSize(r, 2, true) },
+			wantPages: 1,
+		},
+		{
+			name:      "metadata exceeds the page size by one byte",
+			snapshots: 2,
+			limit:     func(r *ownsandv1.StateReport) int { return encodedPageSize(r, 0, false) - 1 },
+		},
+		{
+			name:      "final metadata fits only without its flag",
+			snapshots: 0,
+			limit:     func(r *ownsandv1.StateReport) int { return encodedPageSize(r, 0, false) },
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			report := pageFixtureReport(test.snapshots)
+			limit := test.limit(report)
+			pages, err := stateReportPages(report, &ownsandv1.StateReportPaging{
+				MaxPageBytes: uint32(limit), MaxPages: 16, MaxSnapshots: 100,
+			})
+			if test.wantPages == 0 {
+				if err == nil {
+					t.Fatalf("got %d pages, want an error", len(pages))
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(pages) != test.wantPages {
+				t.Fatalf("got %d pages, want %d", len(pages), test.wantPages)
+			}
+			var snapshots []*ownsandv1.SnapshotStateEntry
+			for i, request := range pages {
+				if size := proto.Size(request); size > limit {
+					t.Fatalf("page %d encodes to %d bytes, want at most %d", i, size, limit)
+				}
+				page := request.GetEnvelope().GetStateReportPage()
+				if page.GetPageIndex() != uint32(i) || page.GetFinalPage() != (i == len(pages)-1) {
+					t.Fatalf("page %d has incorrect framing", i)
+				}
+				snapshots = append(snapshots, page.GetReport().GetSnapshots()...)
+			}
+			if len(snapshots) != test.snapshots {
+				t.Fatalf("pages hold %d snapshots, want %d", len(snapshots), test.snapshots)
+			}
+		})
+	}
+}
+
+func TestStateReportPagesSnapshotExceedsLaterPage(t *testing.T) {
+	t.Parallel()
+
+	report := pageFixtureReport(1)
+	// The snapshot is too large for the one-byte-smaller page that follows the
+	// metadata-only first page.
+	report.Snapshots[0].SnapshotId = string(make([]byte, 4096))
+	limit := encodedPageSize(report, 0, false)
+	if _, err := stateReportPages(report, &ownsandv1.StateReportPaging{
+		MaxPageBytes: uint32(limit), MaxPages: 16, MaxSnapshots: 100,
+	}); err == nil {
+		t.Fatal("got no error for a snapshot larger than the page size")
+	}
+}

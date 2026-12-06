@@ -103,9 +103,12 @@ func TestFakeAgentCommandUsesHookSetAtReceipt(t *testing.T) {
 	t.Parallel()
 
 	toAgent := make(chan *ownsandv1.AgentCommand)
+	// handlerDone ends when the handler, the only receiver of toAgent, returns.
+	handlerDone := make(chan struct{})
 	results := make(chan *ownsandv1.AgentCommandResult, 4)
 	handler := connect.NewBidiStreamHandler(ownsandv1connect.AgentServiceChannelProcedure,
 		func(ctx context.Context, stream *connect.BidiStream[ownsandv1.ChannelRequest, ownsandv1.ChannelResponse]) error {
+			defer close(handlerDone)
 			// The first envelope is the stream marker.
 			if _, err := stream.Receive(); err != nil {
 				return nil //nolint:nilerr // the client ending the stream is the expected end.
@@ -176,7 +179,7 @@ func TestFakeAgentCommandUsesHookSetAtReceipt(t *testing.T) {
 	for i := range 200 {
 		a.SetOnCommand(oldHook)
 		first := fmt.Sprintf("first-%d", i)
-		toAgent <- &ownsandv1.AgentCommand{CommandId: first}
+		sendCommand(t, ctx, toAgent, handlerDone, &ownsandv1.AgentCommand{CommandId: first})
 		a.WaitFor(first, func(env *ownsandv1.AgentEnvelope) bool { return env.GetCommand().GetCommandId() == first })
 		a.SetOnCommand(newHook)
 		if wait(first).GetError() == nil {
@@ -184,10 +187,79 @@ func TestFakeAgentCommandUsesHookSetAtReceipt(t *testing.T) {
 		}
 
 		retry := fmt.Sprintf("retry-%d", i)
-		toAgent <- &ownsandv1.AgentCommand{CommandId: retry}
+		sendCommand(t, ctx, toAgent, handlerDone, &ownsandv1.AgentCommand{CommandId: retry})
 		if wait(retry).GetError() != nil {
 			t.Fatalf("iteration %d: the retry used the old hook, want the replacement", i)
 		}
+	}
+}
+
+// sendCommand hands cmd to the handler that owns the other end of toAgent. The
+// channel is unbuffered and its only receiver is the handler, so a handler that
+// has returned, or a context that has ended, would leave the send blocked until
+// the package watchdog. Both end the test at once, naming the command.
+func sendCommand(tb testing.TB, ctx context.Context, toAgent chan<- *ownsandv1.AgentCommand, handlerDone <-chan struct{}, cmd *ownsandv1.AgentCommand) {
+	tb.Helper()
+	select {
+	case toAgent <- cmd:
+	case <-handlerDone:
+		tb.Fatalf("command %q: the handler exited before receiving it", cmd.GetCommandId())
+	case <-ctx.Done():
+		tb.Fatalf("command %q: the stream context ended before the handler received it: %v", cmd.GetCommandId(), ctx.Err())
+	}
+}
+
+// A command send ends the test with the command ID when the handler has exited
+// or the context has ended, instead of blocking until the package watchdog.
+func TestSendCommandFailsWhenNoHandlerCanReceive(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		id   string
+		want string
+		stop func(cancel context.CancelFunc, handlerDone chan struct{})
+	}{
+		{"handler exited", "first-7", `command "first-7": the handler exited`, func(_ context.CancelFunc, done chan struct{}) { close(done) }},
+		{"context ended", "retry-7", `command "retry-7": the stream context ended`, func(cancel context.CancelFunc, _ chan struct{}) { cancel() }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			toAgent := make(chan *ownsandv1.AgentCommand)
+			handlerDone := make(chan struct{})
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			tc.stop(cancel, handlerDone)
+			rec := &recordingTB{}
+			runOwned(func() {
+				sendCommand(rec, ctx, toAgent, handlerDone, &ownsandv1.AgentCommand{CommandId: tc.id})
+			})
+			failures := rec.failures()
+			if len(failures) != 1 || !strings.Contains(failures[0], tc.want) {
+				t.Fatalf("failures = %v, want one containing %q", failures, tc.want)
+			}
+		})
+	}
+}
+
+// A live receiver still gets the command and the send does not fail.
+func TestSendCommandDeliversToLiveHandler(t *testing.T) {
+	t.Parallel()
+	toAgent := make(chan *ownsandv1.AgentCommand)
+	rec := &recordingTB{}
+	go runOwned(func() {
+		sendCommand(rec, context.Background(), toAgent, make(chan struct{}), &ownsandv1.AgentCommand{CommandId: "first-1"})
+	})
+	select {
+	case cmd := <-toAgent:
+		if cmd.GetCommandId() != "first-1" {
+			t.Fatalf("received command %q, want first-1", cmd.GetCommandId())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a live receiver did not get the command")
+	}
+	if failures := rec.failures(); len(failures) != 0 {
+		t.Fatalf("a delivered command recorded failures: %v", failures)
 	}
 }
 

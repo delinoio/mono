@@ -231,11 +231,20 @@ type watchSyncTracer struct {
 	next atomic.Pointer[unlinkGate]
 }
 
+// watchSyncPoolMinConns is the smallest traced pool that keeps database
+// capacity available while watchSyncTracer pauses a reconciliation query.
+const watchSyncPoolMinConns = 3
+
 func (tr *watchSyncTracer) option(t *testing.T) testenv.Option {
 	t.Helper()
 	return func(o *app.Options) {
 		cfg := o.DB.Pool.Config()
 		cfg.ConnConfig.Tracer = tr
+		// The paused reconciliation query keeps one pooled connection, and
+		// the admission, unlink and link reads of the test still need more.
+		// A pool_max_conns of 1 or 2 in the fixture URL would starve them.
+		// Keep a higher configured limit.
+		cfg.MaxConns = max(cfg.MaxConns, watchSyncPoolMinConns)
 		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
 		if err != nil {
 			t.Fatal(err)
@@ -288,9 +297,9 @@ func TestOwnSandUnlinkWithBoundCursorRunner(t *testing.T) {
 		{name: "unlink running", before: running, after: failed, reason: runnerLost},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			w := newQueuedCursorWorld(t)
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 			defer cancel()
-			w := newQueuedCursorWorld(t)
 			gate := newUnlinkGate()
 			if tc.before == queuedRequest {
 				var first atomic.Bool
@@ -361,8 +370,6 @@ func TestOwnSandUnlinkReleasesItsOwnClaimsAfterCommit(t *testing.T) {
 	t.Parallel()
 	for _, outcome := range []string{"commit", "rollback"} {
 		t.Run(outcome, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-			defer cancel()
 			tracer := &unlinkCommitTracer{}
 			w := newQueuedCursorWorld(t, func(o *app.Options) {
 				cfg := o.DB.Pool.Config()
@@ -372,13 +379,15 @@ func TestOwnSandUnlinkReleasesItsOwnClaimsAfterCommit(t *testing.T) {
 				// needs a third connection to read. A pool_max_conns of 1 or 2
 				// would starve those reads. Keep a higher configured limit.
 				cfg.MaxConns = max(cfg.MaxConns, unlinkTracedPoolMinConns)
-				pool, err := pgxpool.NewWithConfig(ctx, cfg)
+				pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
 				if err != nil {
 					t.Fatal(err)
 				}
 				t.Cleanup(pool.Close)
 				o.DB = &db.DB{Pool: pool}
 			})
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
 			pool := w.env.DB.Pool
 			removeAsync := func() <-chan error {
 				result := make(chan error, 1)

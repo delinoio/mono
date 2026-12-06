@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/delinoio/mono/go/ownsand"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
@@ -129,9 +130,20 @@ func TestRunnerExecIDSaveRetry(t *testing.T) {
 func TestRunnerExecIDSaveGuards(t *testing.T) {
 	t.Parallel()
 	t.Run("deleted runner", func(t *testing.T) {
-		s := newExecSaveScenario(t)
+		gate := newRunnerLockGate()
+		s := newExecSaveScenario(t, testenv.WithQueryTracer(t, gate))
 		s.progress(t)
 		s.failSave(t, false, true)
+		eventually(t, "a retried exec ID save", func() bool { return s.saveAttempts(t) > 1 })
+		// Hold the next read of the retry until the deletion has committed, so
+		// that the retry must find the deleted runner. The held read starts a
+		// new attempt and writes nothing yet, so the deletion is not blocked.
+		gate.arm(s.runnerID)
+		select {
+		case <-gate.reached:
+		case <-time.After(15 * time.Second):
+			t.Fatal("timed out waiting for the retry to read the runner")
+		}
 		_, err := s.env.User(s.org.Admin).Work.DeleteRunner(t.Context(), connect.NewRequest(&sandrunv1.DeleteRunnerRequest{
 			OrganizationId: s.org.ID, RunnerId: s.runnerID,
 		}))
@@ -141,11 +153,25 @@ func TestRunnerExecIDSaveGuards(t *testing.T) {
 		eventually(t, "runner deletion", func() bool {
 			return s.runner(t, s.runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
 		})
-		stays(t, "the user deletion and empty exec ID", func() bool {
-			return s.runner(t, s.runnerID).GetEndReason() == sandrunv1.RunnerEndReason_RUNNER_END_REASON_DELETED_BY_USER &&
-				s.storedID(t) == "" && s.os.Calls("AttachExec") == 0 && s.launches.Load() == 1
+		// An attempt that was writing when the deletion locked the row has
+		// rolled back by now, because the deletion waited for its transaction.
+		// Every write attempt from here on would raise the counter.
+		attemptsAtDeletion := s.saveAttempts(t)
+		gate.open()
+		eventually(t, "the held retry read of the deleted runner", func() bool {
+			select {
+			case <-gate.ended:
+				return true
+			default:
+				return false
+			}
 		})
-		t.Log("User deletion won while the exec ID write was failing.")
+		stays(t, "the user deletion, empty exec ID and no write attempt", func() bool {
+			return s.runner(t, s.runnerID).GetEndReason() == sandrunv1.RunnerEndReason_RUNNER_END_REASON_DELETED_BY_USER &&
+				s.storedID(t) == "" && s.os.Calls("AttachExec") == 0 && s.launches.Load() == 1 &&
+				s.saveAttempts(t) == attemptsAtDeletion
+		})
+		t.Log("User deletion won while the exec ID write was failing, and the retry made no further write attempt.")
 	})
 	t.Run("already saved ID", func(t *testing.T) {
 		s := newExecSaveScenario(t)
@@ -191,9 +217,66 @@ type execSaveScenario struct {
 	attached                                chan string
 }
 
-func newExecSaveScenario(t *testing.T) *execSaveScenario {
+// runnerLockGate holds the first read that locks one runner by its ID alone,
+// as the retry of the exec ID save does on every attempt, until open (see
+// testenv.WithQueryTracer; pgx calls TraceQueryStart in the caller's goroutine
+// before it sends the statement). The held read has taken no row lock yet, so
+// it does not block a deletion of the runner.
+//
+// It exists because the retry runs every few milliseconds: a test that only
+// waits after a deletion cannot tell a retry that found the deleted runner and
+// stopped from a retry that never ran again. Another read of the same
+// statement can be the held one. That changes the order of the checks and not
+// their result, because the assertions that follow cover the writes of every
+// later attempt.
+type runnerLockGate struct {
+	// holdFor is the runner whose next read the gate holds; nil when unarmed.
+	holdFor atomic.Pointer[string]
+	// reached closes when the gate holds a read and ended when that read has
+	// finished.
+	reached, ended chan struct{}
+	release        chan struct{}
+	once           sync.Once
+}
+
+type heldReadKey struct{}
+
+// runnerLockQuery is the statement of the work package's lockRunner.
+const runnerLockQuery = "FROM runners WHERE runner_id = $1 FOR UPDATE"
+
+func newRunnerLockGate() *runnerLockGate {
+	return &runnerLockGate{reached: make(chan struct{}), ended: make(chan struct{}), release: make(chan struct{})}
+}
+
+// arm makes the gate hold the next lock read of runnerID.
+func (g *runnerLockGate) arm(runnerID string) { g.holdFor.Store(&runnerID) }
+
+// open lets the held read, and every later one, go on.
+func (g *runnerLockGate) open() { g.once.Do(func() { close(g.release) }) }
+
+func (g *runnerLockGate) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	target := g.holdFor.Load()
+	if target == nil || !strings.Contains(data.SQL, runnerLockQuery) || len(data.Args) != 1 || data.Args[0] != *target ||
+		!g.holdFor.CompareAndSwap(target, nil) {
+		return ctx
+	}
+	close(g.reached)
+	select {
+	case <-g.release:
+	case <-ctx.Done():
+	}
+	return context.WithValue(ctx, heldReadKey{}, true)
+}
+
+func (g *runnerLockGate) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryEndData) {
+	if held, _ := ctx.Value(heldReadKey{}).(bool); held {
+		close(g.ended)
+	}
+}
+
+func newExecSaveScenario(t *testing.T, extra ...testenv.Option) *execSaveScenario {
 	t.Helper()
-	w := newGHWorld(t, worldOpts{})
+	w := newGHWorld(t, worldOpts{}, extra...)
 	w.link(t, 501, "acme")
 	w.createProfile(t, ghProfile("linux", 0))
 	gate, started := make(chan struct{}), make(chan string, 1)
@@ -240,8 +323,12 @@ func (s *execSaveScenario) failSave(t *testing.T, whilePreparing, always bool) {
 	if _, err := s.env.DB.Pool.Exec(t.Context(), fmt.Sprintf(`
 		CREATE SEQUENCE exec_save_attempts;
 		CREATE FUNCTION fail_exec_save() RETURNS trigger LANGUAGE plpgsql AS $$
+		DECLARE
+			attempt bigint := nextval('exec_save_attempts');
 		BEGIN
-			IF nextval('exec_save_attempts') = 1 OR (%t AND OLD.state = %d) OR %t THEN
+			-- The call sits in the declaration because the planner folds the
+			-- condition to true when always is true and then never calls nextval.
+			IF attempt = 1 OR (%t AND OLD.state = %d) OR %t THEN
 				RAISE EXCEPTION '%s' USING ERRCODE = '40001';
 			END IF;
 			RETURN NULL;
@@ -278,6 +365,17 @@ func (s *execSaveScenario) storedID(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return id
+}
+
+// saveAttempts returns how many writes of the exec ID the injected trigger
+// has seen. The sequence keeps its value across rollbacks.
+func (s *execSaveScenario) saveAttempts(t *testing.T) int64 {
+	t.Helper()
+	var count int64
+	if err := s.env.DB.Pool.QueryRow(t.Context(), "SELECT last_value FROM exec_save_attempts").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	return count
 }
 
 func (s *execSaveScenario) blockSave(t *testing.T) {

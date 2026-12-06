@@ -43,8 +43,9 @@ type dirMode struct {
 // directory, including missing parents of dst, gets owner read, write, and
 // search access before the copy uses it. Copied directories receive their
 // source permission bits after the whole tree is copied, deepest first.
-// A copy that stops during the walk keeps that temporary owner access so
-// the caller can remove the partial tree.
+// A copy that stops during the walk or before it finalizes a directory keeps
+// that temporary owner access for the directories not yet finalized, so the
+// caller can remove the partial tree.
 //
 // On Windows a directory keeps the mode that the create call gives it: the
 // read-only attribute of a directory has no effect on its entries there.
@@ -95,12 +96,24 @@ func CopyTreeContext(ctx context.Context, src, dst string) error {
 	if err != nil {
 		return err
 	}
+	// The walk checks ctx before each entry only, so a cancellation after the
+	// last entry needs this check; it also covers Windows, which skips the
+	// finalization below.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if runtime.GOOS == "windows" {
 		return nil
 	}
 	// The walk visits a directory before its entries, so the reverse order
 	// changes the mode of a directory after the modes of its entries.
 	for i := len(dirs) - 1; i >= 0; i-- {
+		// Stop before each directory so a late cancellation does not run
+		// the rest of the finalization; the directories that are not yet
+		// final keep their temporary owner access.
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if err := os.Chmod(dirs[i].path, dirs[i].perm); err != nil {
 			return err
 		}
@@ -386,7 +399,9 @@ func CopyContext(ctx context.Context, dst io.Writer, src io.Reader) (int64, erro
 
 // WriteTar writes the tree under dir to w as a tar stream with relative
 // names. The source must be a directory. The archive keeps regular files,
-// directories and symbolic links within it.
+// directories and symbolic links within it. A symbolic link whose target
+// ReadTar would reject (absolute, with a volume name or leaving dir) fails
+// the pack, so a stream that the importer cannot extract is never written.
 func WriteTar(w io.Writer, dir string) error {
 	return WriteTarContext(context.Background(), w, dir)
 }
@@ -421,6 +436,12 @@ func WriteTarContext(ctx context.Context, w io.Writer, dir string) error {
 		if info.Mode()&fs.ModeSymlink != 0 {
 			if link, err = os.Readlink(path); err != nil {
 				return err
+			}
+			// Fail here with the same rule as ReadTar, so that the caller does
+			// not upload an archive that no importer can extract. The error
+			// names the entry only: the target may be a host path or secret.
+			if !confinedLinkTarget(rel, link) {
+				return fmt.Errorf("fsutil: tar symbolic link %q leaves the target directory", filepath.ToSlash(rel))
 			}
 		} else if !info.Mode().IsRegular() && !info.IsDir() {
 			return nil

@@ -25,6 +25,7 @@ set -euo pipefail
 printf '%s\0' "$@" >"$STUB_LOG_DIR/docker.args"
 out_dir=""
 out_name=""
+cache_dir=""
 prev=""
 mount_source() {
   local v="${1#type=bind,}"
@@ -43,6 +44,10 @@ for arg in "$@"; do
   if [ "$prev" = "--mount" ]; then
     case "$arg" in
       *,target=/out) out_dir="$(mount_source "$arg")" ;;
+      # Record the host directory that the container would see, which the
+      # stage cleanup removes after the build when the source is an alias.
+      *,target=/cache) cache_dir="$(mount_source "$arg")"
+        (cd -P -- "$cache_dir" && pwd -P && printf .) >"$STUB_LOG_DIR/cache.real" ;;
     esac
   fi
   prev="$arg"
@@ -114,6 +119,14 @@ type kernelBuild struct {
 	goCache string
 }
 
+// goCachePath returns the directory that `go env GOCACHE` printed. The command
+// prints the exact path followed by one line feed, so only that terminator is
+// removed: a space at the end of the path belongs to the directory name, and
+// the build script must receive it unchanged.
+func goCachePath(out []byte) string {
+	return strings.TrimSuffix(string(out), "\n")
+}
+
 func newKernelBuild(t *testing.T) *kernelBuild {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -138,7 +151,7 @@ func newKernelBuild(t *testing.T) *kernelBuild {
 		logs:    filepath.Join(dir, "logs"),
 		work:    filepath.Join(dir, "work"),
 		home:    filepath.Join(dir, "home"),
-		goCache: strings.TrimSpace(string(cache)),
+		goCache: goCachePath(cache),
 	}
 	for _, d := range []string{b.stub, b.logs, b.work, b.home} {
 		if err := os.Mkdir(d, 0o755); err != nil {
@@ -150,7 +163,7 @@ func newKernelBuild(t *testing.T) *kernelBuild {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"bash", "basename", "cat", "chmod", "cp", "dirname", "go", "id", "mkdir", "mktemp", "mv", "rm", "rmdir", "sed", "sleep"} {
+	for _, name := range []string{"bash", "basename", "cat", "chmod", "cp", "dirname", "go", "id", "ln", "mkdir", "mktemp", "mv", "rm", "rmdir", "sed", "sleep"} {
 		path, err := exec.LookPath(name)
 		if err != nil {
 			t.Fatal(err)
@@ -226,18 +239,32 @@ type bindMount struct {
 	readOnly       bool
 }
 
-// parseBindMount reads a --mount value the way Docker does: as one CSV record
-// of key=value fields.
+// parseBindMount reads a --mount value the way the Docker CLI does: it trims
+// the whole value, reads one CSV record of key=value fields, and rejects a
+// field whose key or value has leading or trailing whitespace. A test that
+// parses a source with such whitespace fails, as `docker create` does.
 func parseBindMount(t *testing.T, arg string) bindMount {
 	t.Helper()
-	fields, err := csv.NewReader(strings.NewReader(arg)).Read()
+	value := strings.TrimSpace(arg)
+	if value == "" {
+		t.Fatalf("mount %q is empty", arg)
+	}
+	fields, err := csv.NewReader(strings.NewReader(value)).Read()
 	if err != nil {
 		t.Fatalf("mount %q is not valid CSV: %v", arg, err)
 	}
 	var m bindMount
 	var bind bool
 	for _, field := range fields {
-		key, value, _ := strings.Cut(field, "=")
+		key, value, hasValue := strings.Cut(field, "=")
+		if strings.TrimSpace(key) != key {
+			t.Fatalf("mount %q: option %q should not have whitespace", arg, key)
+		}
+		if hasValue {
+			if trimmed := strings.TrimSpace(value); trimmed == "" || trimmed != value {
+				t.Fatalf("mount %q: value of %q should not be empty or have whitespace", arg, key)
+			}
+		}
 		switch key {
 		case "type":
 			bind = value == "bind"
@@ -305,6 +332,43 @@ func (b *kernelBuild) wantCacheMount(dir string) string {
 		b.t.Fatalf("the cache directory %q does not exist as a directory: %v", mount.source, err)
 	}
 	return mount.source
+}
+
+// recordedCacheDir returns the host directory that the stub container saw
+// behind its /cache mount. The mount source can be an alias that the stage
+// cleanup removes after the build, so the stub records the resolved directory
+// while the container runs.
+func (b *kernelBuild) recordedCacheDir() string {
+	b.t.Helper()
+	data, err := os.ReadFile(filepath.Join(b.logs, "cache.real"))
+	if err != nil {
+		b.t.Fatalf("the stub container did not record its cache directory: %v", err)
+	}
+	// The stub ends the record with a marker that keeps the trailing newlines.
+	dir, ok := strings.CutSuffix(string(data), "\n.")
+	if !ok {
+		b.t.Fatalf("unexpected cache directory record %q", data)
+	}
+	return dir
+}
+
+// wantAliasedCacheMount fails the test unless docker ran with exactly one
+// writable cache mount whose source differs from dir (Docker would trim or
+// rewrite dir; parseBindMount fails on a source that it would) and whose
+// directory is dir, which must exist.
+func (b *kernelBuild) wantAliasedCacheMount(dir string) {
+	b.t.Helper()
+	args := b.dockerArgs()
+	if args == nil {
+		b.t.Fatal("docker did not run")
+	}
+	mount := mountAt(b.t, args, "/cache")
+	if mount.readOnly || mount.source == dir || mount.source == strings.TrimSpace(dir) {
+		b.t.Fatalf("cache mount = %+v, want a writable alias of %q", mount, dir)
+	}
+	if got := b.recordedCacheDir(); got != dir {
+		b.t.Fatalf("the container saw the cache directory %q, want %q", got, dir)
+	}
 }
 
 // realPath resolves symbolic links of a directory the way the script's
@@ -412,6 +476,41 @@ func TestBuildKernelCacheAcceptsHyphenPrefixedNames(t *testing.T) {
 	}
 }
 
+// The fixture passes the host Go build cache to the child by its exact path,
+// including whitespace that ends the directory name.
+func TestGoCachePathKeepsTrailingSpace(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, out, want string }{
+		{"trailing space", "/home/u/cache \n", "/home/u/cache "},
+		{"no trailing whitespace", "/home/u/cache\n", "/home/u/cache"},
+		{"without terminator", "/home/u/cache", "/home/u/cache"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := goCachePath([]byte(tc.out)); got != tc.want {
+				t.Fatalf("goCachePath(%q) = %q, want %q", tc.out, got, tc.want)
+			}
+		})
+	}
+}
+
+// The child of the fixture receives the exact GOCACHE of the host, also when
+// the directory name ends in a space.
+func TestBuildKernelFixtureKeepsTrailingSpaceInGoCache(t *testing.T) { //nolint:paralleltest // Not parallel: t.Setenv changes the process environment.
+	cache := filepath.Join(t.TempDir(), "cache ")
+	if err := os.Mkdir(cache, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOCACHE", cache)
+	b := newKernelBuild(t)
+	if b.goCache != cache {
+		t.Fatalf("fixture GOCACHE = %q, want %q", b.goCache, cache)
+	}
+	if !slices.Contains(b.command(t.Context(), "./vmlinux", nil).Env, "GOCACHE="+cache) {
+		t.Fatalf("the child environment does not carry GOCACHE=%q", cache)
+	}
+}
+
 // An absolute override with a space stays one quoted argument.
 func TestBuildKernelAbsoluteCacheWithSpaceIsOneArgument(t *testing.T) {
 	b := newKernelBuild(t)
@@ -422,17 +521,31 @@ func TestBuildKernelAbsoluteCacheWithSpaceIsOneArgument(t *testing.T) {
 	b.wantCacheMount(filepath.Join(realPath(t, filepath.Dir(cache)), "kernel cache dir"))
 }
 
-func TestBuildKernelAbsoluteCachePreservesTrailingNewlines(t *testing.T) {
+// Docker trims the value of a --mount field and rejects a source with trailing
+// whitespace, and the CSV reader folds a carriage return and line feed pair.
+// A cache path with such characters reaches the same host directory through
+// an alias that Docker reads unchanged.
+func TestBuildKernelCachePathsThatDockerWouldRewriteReachTheSameDirectory(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct{ name, suffix string }{
-		{"one newline", "\n"},
-		{"two newlines", "\n\n"},
+	for _, tc := range []struct{ name, cache string }{
+		{"one trailing newline", "kernel-cache\n"},
+		{"two trailing newlines", "kernel-cache\n\n"},
+		{"trailing space", "kernel-cache "},
+		{"trailing spaces", "kernel-cache   "},
+		{"trailing tab", "kernel-cache\t"},
+		{"trailing carriage return", "kernel-cache\r"},
+		{"trailing carriage return and line feed", "kernel-cache\r\n"},
+		{"trailing vertical tab and form feed", "kernel-cache\v\f"},
+		{"trailing no-break space", "kernel-cache\u00a0"},
+		{"trailing ideographic space", "kernel-cache\u3000"},
+		{"carriage return inside the name", "kernel\rcache"},
+		{"carriage return and line feed inside the name", "kernel\r\ncache"},
+		{"carriage return in a parent directory", "parent\r/kernel-cache"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := newKernelBuild(t)
-			sibling := filepath.Join(t.TempDir(), "kernel-cache")
-			cache := sibling + tc.suffix
-			if err := os.Mkdir(cache, 0o755); err != nil {
+			cache := filepath.Join(t.TempDir(), tc.cache)
+			if err := os.MkdirAll(cache, 0o755); err != nil {
 				t.Fatal(err)
 			}
 			const archive = "linux-6.18.64.tar.xz"
@@ -442,14 +555,76 @@ func TestBuildKernelAbsoluteCachePreservesTrailingNewlines(t *testing.T) {
 			if out, err := b.run(&cache); err != nil {
 				t.Fatalf("build-kernel.sh failed: %v\n%s", err, out)
 			}
-			source := b.wantCacheMount(realPath(t, cache))
-			if _, err := os.Stat(filepath.Join(source, archive)); err != nil {
-				t.Fatalf("seeded archive is missing from the mounted cache: %v", err)
+			b.wantAliasedCacheMount(realPath(t, cache))
+			if _, err := os.Stat(filepath.Join(cache, archive)); err != nil {
+				t.Fatalf("the cache directory lost its archive: %v", err)
 			}
-			if _, err := os.Lstat(sibling); !os.IsNotExist(err) {
-				t.Fatalf("cache path without trailing newlines should be absent, stat error: %v", err)
+			if trimmed := strings.TrimSpace(cache); trimmed != cache {
+				if _, err := os.Lstat(trimmed); !os.IsNotExist(err) {
+					t.Fatalf("the trimmed cache path %q should be absent, stat error: %v", trimmed, err)
+				}
 			}
 		})
+	}
+}
+
+// A cache path that Docker reads unchanged keeps its mount source as it is,
+// so the alias does not change the mount of an ordinary path.
+func TestBuildKernelCachePathsThatDockerReadsUnchangedKeepTheirSource(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, cache string }{
+		{"plain", "kernel-cache"},
+		{"space inside", "kernel cache"},
+		{"leading space in the name", " kernel-cache"},
+		{"colon", "with:colon"},
+		{"comma", "with,comma"},
+		{"double quote", `with"quote`},
+		{"newline inside", "kernel\ncache"},
+		{"colon comma and quote", `a:b,c"d`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := newKernelBuild(t)
+			cache := filepath.Join(t.TempDir(), tc.cache)
+			if err := os.MkdirAll(cache, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := b.run(&cache); err != nil {
+				t.Fatalf("build-kernel.sh failed: %v\n%s", err, out)
+			}
+			b.wantCacheMount(realPath(t, cache))
+			if got := b.recordedCacheDir(); got != realPath(t, cache) {
+				t.Fatalf("the container saw %q, want %q", got, realPath(t, cache))
+			}
+			for _, arg := range b.dockerArgs() {
+				if strings.Contains(arg, "mount-alias") {
+					t.Fatalf("an ordinary path got an alias: %q", arg)
+				}
+			}
+		})
+	}
+}
+
+// When no alias can name a mount source, the script stops before docker runs
+// and says so. A stage inside a directory with a carriage return is such a
+// case, because the alias would live in the stage.
+func TestBuildKernelFailsBeforeDockerWhenNoAliasCanNameTheStage(t *testing.T) {
+	t.Parallel()
+	b := newKernelBuild(t)
+	parent := filepath.Join(b.work, "parent\r")
+	if err := os.Mkdir(parent, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cache := filepath.Join(b.home, "cache")
+	out, err := b.runOutput(filepath.Join(parent, "vmlinux"), &cache)
+	if err == nil || !strings.Contains(out, "cannot bind the path to Docker") {
+		t.Fatalf("build-kernel.sh in a directory with a carriage return: %v\n%s", err, out)
+	}
+	if args := b.dockerArgs(); args != nil {
+		t.Fatalf("docker ran: %q", args)
+	}
+	entries, err := os.ReadDir(parent)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("the failed build left %v in %q (read error: %v)", entries, parent, err)
 	}
 }
 

@@ -132,6 +132,27 @@ const authTestSlack = 50 * time.Millisecond
 // authTestMaxElapsed bounds fixture waits without testing timer precision.
 const authTestMaxElapsed = 10 * time.Second
 
+// boundedContext returns a caller context that ends after authTestMaxElapsed,
+// so a stalled fixture cannot hang the test when the client's own attempt
+// deadline fails to end the call. Callers cancel it after the call.
+func boundedContext() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), authTestMaxElapsed)
+}
+
+// requireCallerContextAlive fails with a fixture-specific message when the
+// bounded caller context ended before the call under test returned. The call
+// then ended because of the test fixture, not because of the client attempt
+// deadline, so the client-timeout assertions would be misleading.
+func requireCallerContextAlive(t *testing.T, ctx context.Context, call string) {
+	t.Helper()
+	// The transport may return from its own copy of the deadline just before
+	// the context timer marks the context done, so compare the deadline too.
+	deadline, hasDeadline := ctx.Deadline()
+	if err := ctx.Err(); err != nil || (hasDeadline && !time.Now().Before(deadline)) {
+		t.Fatalf("fixture: the caller context of %s reached its %s deadline before the %s client attempt deadline ended the call", call, authTestMaxElapsed, authTestTimeout)
+	}
+}
+
 // enrolled returns a client with a short attempt deadline and a device that
 // the fake control plane knows.
 func enrolled(t *testing.T) (*testcp.Server, *Client, string, *identity.Key) {
@@ -349,9 +370,12 @@ func TestAuthenticateEndsWhenTheControlPlaneStalls(t *testing.T) {
 			cp, c, id, key := enrolled(t)
 			tc.stall(cp)
 
+			ctx, cancel := boundedContext()
+			defer cancel()
 			start := time.Now()
-			res, err := c.Authenticate(context.Background(), id, key, "")
+			res, err := c.Authenticate(ctx, id, key, "")
 			elapsed := time.Since(start)
+			requireCallerContextAlive(t, ctx, "Authenticate")
 			if err == nil {
 				t.Fatalf("Authenticate of a stalled attempt returned %+v", res)
 			}
@@ -369,7 +393,10 @@ func TestAuthenticateEndsWhenTheControlPlaneStalls(t *testing.T) {
 			}
 
 			// The next attempt is normal and is not bound to the expired deadline.
-			res, err = c.Authenticate(context.Background(), id, key, "")
+			// It uses its own fresh bounded context, not the stalled call's.
+			recoveryCtx, cancelRecovery := boundedContext()
+			defer cancelRecovery()
+			res, err = c.Authenticate(recoveryCtx, id, key, "")
 			if err != nil {
 				t.Fatalf("Authenticate after a stalled attempt: %v", err)
 			}
@@ -430,9 +457,12 @@ func TestAuthenticateUnknownDeviceIsNotATimeout(t *testing.T) {
 func TestConfirmRemovalEndsWhenTheControlPlaneStalls(t *testing.T) {
 	cp, c, id, key := enrolled(t)
 	cp.StallNextCreateChallenge()
+	ctx, cancel := boundedContext()
+	defer cancel()
 	start := time.Now()
-	err := c.ConfirmRemoval(context.Background(), id, key)
+	err := c.ConfirmRemoval(ctx, id, key)
 	elapsed := time.Since(start)
+	requireCallerContextAlive(t, ctx, "ConfirmRemoval")
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("error %v does not match context.DeadlineExceeded", err)
 	}
@@ -457,7 +487,11 @@ func TestEnrollContextDeadline(t *testing.T) {
 	defer cancelParent()
 	ctx2, cancel2 := c.EnrollContext(parent)
 	defer cancel2()
-	if d, _ := ctx2.Deadline(); time.Until(d) > time.Second {
-		t.Fatalf("an earlier caller deadline must win, got %v", d)
+	parentDeadline, ok := parent.Deadline()
+	if !ok {
+		t.Fatal("the parent context has no deadline")
+	}
+	if d, ok := ctx2.Deadline(); !ok || !d.Equal(parentDeadline) {
+		t.Fatalf("an earlier caller deadline must win: got %v, %v; want %v", d, ok, parentDeadline)
 	}
 }

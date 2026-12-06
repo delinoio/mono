@@ -329,3 +329,118 @@ func sameFile(t *testing.T, a, b string) bool {
 	ib, err := os.Stat(b)
 	return err == nil && os.SameFile(ia, ib)
 }
+
+// requireOnlyRecordRemains checks that a failed sync released the lock, left
+// no temporary input and kept only the created-file record.
+func (f *createdFixture) requireOnlyRecordRemains(t *testing.T) {
+	t.Helper()
+	want := []string{filepath.Base(f.ws) + createdFilesSuffix}
+	var got []string
+	for _, m := range artifactsBeside(t, f.ws, ".sandrun-sync-") {
+		got = append(got, filepath.Base(m))
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("artifacts = %v, want %v", got, want)
+	}
+	if _, err := os.Lstat(f.ws + lockSuffix); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("lock stat error = %v, want not exist", err)
+	}
+}
+
+func TestSyncRejectsUnrecordedOverwriteOfUnverifiedCreatedFile(t *testing.T) { //nolint:paralleltest // Not parallel: replaces a guest script.
+	const (
+		first  = "created by the failed sync"
+		second = "different content for the same path"
+	)
+
+	t.Run("fails before apply and recovers once the guest can hash", func(t *testing.T) {
+		f := newCreatedFixture(t)
+		f.failCreatedSync(t)
+		f.setLocal(t, createdNew, second)
+
+		restore := hideInspectHashes(t)
+		execs := f.srv.Calls(execProc)
+		f.requireFailedSync(t, f.freshClient(t), connect.CodeFailedPrecondition)
+		// The lock and the inspect command ran, and the guest file stayed.
+		if got := f.srv.Calls(execProc) - execs; got != 3 {
+			t.Fatalf("failed sync ran %d guest commands, want lock, inspect and cleanup", got)
+		}
+		f.requireGuestFile(t, createdNew, first)
+		f.requireRecordOwns(t, createdNew, first)
+		f.requireOnlyRecordRemains(t)
+
+		// Once the guest hashes again, the sync records both digests, so a
+		// second failed publication still leaves evidence for either version.
+		restore()
+		f.failManifestWrite()
+		f.requireFailedSync(t, f.freshClient(t), connect.CodePermissionDenied)
+		f.requireGuestFile(t, createdNew, second)
+		if got := f.record(t); !got.owns(createdNew, digestOf(first)) || !got.owns(createdNew, digestOf(second)) || len(got) != 1 {
+			t.Fatalf("record = %v, want both digests at %s", got, createdNew)
+		}
+
+		f.removeLocal(t, createdNew)
+		res, err := f.freshClient(t).Sync(t.Context(), f.params)
+		if err != nil || res.Deleted != 1 || res.Uploaded != 0 {
+			t.Fatalf("retry = %+v, %v, want one deletion", res, err)
+		}
+		f.requireGuestAbsent(t, createdNew)
+		f.requireGuestFile(t, createdLog, "guest output")
+		f.requireNoRecoveryData(t)
+	})
+
+	t.Run("already recorded digest proceeds", func(t *testing.T) {
+		f := newCreatedFixture(t)
+		f.failCreatedSync(t)
+		f.setLocal(t, createdNew, first)
+
+		restore := hideInspectHashes(t)
+		res, err := f.freshClient(t).Sync(t.Context(), f.params)
+		if err != nil || res.Uploaded != 1 {
+			t.Fatalf("sync = %+v, %v, want the recorded content to upload", res, err)
+		}
+		f.requireGuestFile(t, createdNew, first)
+		restore()
+		if got := guestManifest(t, f.ds); got.Files[createdNew].SHA256 != digestOf(first) {
+			t.Fatalf("manifest entry = %+v, want the uploaded content", got.Files[createdNew])
+		}
+		f.requireNoRecoveryData(t)
+	})
+
+	t.Run("unrelated update proceeds", func(t *testing.T) {
+		f := newCreatedFixture(t)
+		f.failCreatedSync(t)
+		// The local tree does not select the unverified path, so apply never
+		// overwrites it.
+		f.setLocal(t, createdTracked, "beta")
+
+		hideInspectHashes(t)
+		res, err := f.freshClient(t).Sync(t.Context(), f.params)
+		if err != nil || res.Uploaded != 1 {
+			t.Fatalf("sync = %+v, %v", res, err)
+		}
+		f.requireGuestFile(t, createdTracked, "beta")
+		f.requireGuestFile(t, createdNew, first)
+		f.requireRecordOwns(t, createdNew, first)
+	})
+
+	t.Run("pending update of a tracked path proceeds", func(t *testing.T) {
+		f := newCreatedFixture(t)
+		// A failed update of a tracked file leaves a pending-update entry;
+		// the unverified path belongs to another earlier failed sync.
+		f.setLocal(t, createdNew, first)
+		f.setLocal(t, createdTracked, "beta")
+		f.failManifestWrite()
+		f.requireFailedSync(t, f.c, connect.CodePermissionDenied)
+		f.removeLocal(t, createdNew)
+
+		hideInspectHashes(t)
+		res, err := f.freshClient(t).Sync(t.Context(), f.params)
+		if err != nil || res.Deleted != 0 {
+			t.Fatalf("sync = %+v, %v", res, err)
+		}
+		f.requireGuestFile(t, createdTracked, "beta")
+		f.requireGuestFile(t, createdNew, first)
+		f.requireRecordOwns(t, createdNew, first)
+	})
+}

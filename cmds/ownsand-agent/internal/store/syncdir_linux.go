@@ -7,6 +7,7 @@ package store
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -42,6 +43,15 @@ func (s *Store) SyncPendingIdentityDirectories() error {
 func (s *Store) syncSandboxCleanupDirectory() error {
 	dir := s.Path(SandboxesDir)
 	if err := syncDir(dir); err != nil {
+		return fmt.Errorf("store: sync directory %s: %w", dir, err)
+	}
+	return nil
+}
+
+// syncSnapshotDirectory flushes the removal of a snapshot record. A snapshot
+// directory that does not exist has nothing to flush.
+func (s *Store) syncSnapshotDirectory(dir string) error {
+	if err := syncDir(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("store: sync directory %s: %w", dir, err)
 	}
 	return nil

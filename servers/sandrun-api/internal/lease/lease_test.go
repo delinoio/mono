@@ -1020,6 +1020,61 @@ func TestLeaseAcquireLogAfterExpiryStartsNoWork(t *testing.T) {
 	}
 }
 
+// cancelHandler cancels a context when the lease_acquired record is written,
+// as a worker that is shutting down while the log runs.
+type cancelHandler struct {
+	slog.Handler
+	cancel context.CancelFunc
+}
+
+func (h cancelHandler) Handle(ctx context.Context, r slog.Record) error {
+	if r.Message == "lease_acquired" {
+		h.cancel()
+	}
+	return h.Handler.Handle(ctx, r)
+}
+
+// TestLeaseAcquireLogCanceledWorkerStartsNoWork checks that a worker context
+// that is canceled while the lease_acquired record is written starts no
+// components, and that OnAcquire's context ends with the worker context.
+func TestLeaseAcquireLogCanceledWorkerStartsNoWork(t *testing.T) {
+	t.Parallel()
+	clock := newTestClock()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	l, _ := newTestLease()
+	l.Logger = slog.New(cancelHandler{Handler: slog.NewTextHandler(io.Discard, nil), cancel: cancel})
+	l.DeadlineNow = clock.Now
+	var acquired atomic.Int32
+	l.OnAcquire = func(context.Context) { acquired.Add(1) }
+	l.init()
+	l.applyRenewal(ctx, 0, true, "", clock.Now().Add(time.Second))
+	if got := acquired.Load(); got != 0 {
+		t.Fatalf("OnAcquire ran %d times after the worker was canceled, want 0", got)
+	}
+}
+
+// TestLeaseAcquireCallbackContextEndsWithWorker checks that the context of
+// OnAcquire ends when the worker context is canceled.
+func TestLeaseAcquireCallbackContextEndsWithWorker(t *testing.T) {
+	t.Parallel()
+	clock := newTestClock()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	l, _ := newTestLease()
+	l.DeadlineNow = clock.Now
+	var acquireCtx context.Context
+	l.OnAcquire = func(c context.Context) { acquireCtx = c; cancel() }
+	l.init()
+	l.applyRenewal(ctx, 0, true, "", clock.Now().Add(time.Hour))
+	if acquireCtx == nil {
+		t.Fatal("OnAcquire did not run")
+	}
+	if acquireCtx.Err() == nil {
+		t.Fatal("the context of OnAcquire is live after the worker context was canceled")
+	}
+}
+
 func TestLeaseRunSkipsAcquisitionAfterCancellation(t *testing.T) {
 	t.Parallel()
 	l, _ := newTestLease()
@@ -1330,11 +1385,25 @@ func TestLeaseRunBoundsComponentDrain(t *testing.T) {
 	a, _ := newTestLease()
 	a.DB = dbtest.New(t)
 	a.componentDrainTimeout = 100 * time.Millisecond
-	a.OnDrain = func() <-chan struct{} { return make(chan struct{}) }
+	// The gate stays open for the assertions: only the drain deadline may end
+	// Run. Cleanup closes it so a Run that waits only for OnDrain still stops,
+	// and then joins the goroutine with a bound instead of blocking until the
+	// package timeout.
+	gate := make(chan struct{})
+	finishGate := sync.OnceFunc(func() { close(gate) })
+	a.OnDrain = func() <-chan struct{} { return gate }
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() { defer close(done); a.Run(ctx) }()
-	t.Cleanup(func() { cancel(); <-done })
+	t.Cleanup(func() {
+		finishGate()
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("timed out joining the Run goroutine after releasing the drain gate")
+		}
+	})
 	eventually(t, "initial acquisition", a.Held)
 	start := time.Now()
 	cancel()

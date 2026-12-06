@@ -1013,6 +1013,10 @@ func TestInvitationCommitFailureSendsNoEmail(t *testing.T) {
 	if n := auditRowCount(t, env, accountID, api.AuditInvitationCreated); n != 0 {
 		t.Errorf("%d invitation_created rows after a failed commit, want 0", n)
 	}
+	// The handler logs the audit event only after the commit succeeds.
+	if n := auditRecordCount(env.Logs.String(), api.AuditInvitationCreated); n != 0 {
+		t.Errorf("%d invitation_created audit log records after a failed commit, want 0", n)
+	}
 }
 
 // Handlers that commit write one billing_audit_event record per change, and
@@ -1877,5 +1881,104 @@ func TestAcceptInvitationBeforeExpiryRecordsAcceptanceTime(t *testing.T) {
 	}
 	if !memberTime.Equal(acceptTime) || !memberTime.Equal(resp.Msg.GetMember().GetCreateTime().AsTime()) {
 		t.Fatalf("member %v, accept %v and response %v times differ", memberTime, acceptTime, resp.Msg.GetMember().GetCreateTime().AsTime())
+	}
+}
+
+// Deleting a billing account revokes only the invitations that are still
+// pending at the deletion time. Expired, accepted and already revoked
+// invitations keep their times and derived state, including an invitation that
+// expires exactly at the deletion time.
+func TestDeleteBillingAccountPreservesInvitationHistory(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	owner := newPerson(env, "owner")
+	base := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
+	deleteAccount := func(accountID string) {
+		t.Helper()
+		env.Clock.Set(base)
+		if _, err := owner.Client.DeleteBillingAccount(ctx(), connect.NewRequest(&accountsv1.DeleteBillingAccountRequest{BillingAccountId: accountID})); err != nil {
+			t.Fatalf("DeleteBillingAccount: %v", err)
+		}
+	}
+	deleteTime := func(accountID string) time.Time {
+		t.Helper()
+		var at time.Time
+		if err := env.DB.Pool.QueryRow(ctx(), `SELECT delete_time FROM billing_accounts WHERE billing_account_id = $1`, accountID).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return at.UTC()
+	}
+
+	// Calibrate: a deletion that starts from the pinned clock stores a fixed
+	// deletion time, so the second account can seed an invitation that expires
+	// exactly at its own deletion time.
+	calibration := createAccount(t, owner, "Calibration").GetBillingAccountId()
+	deleteAccount(calibration)
+	deletedAt := deleteTime(calibration)
+	if !deletedAt.After(base.Add(-time.Nanosecond)) {
+		t.Fatalf("calibration delete_time = %v, want at or after %v", deletedAt, base)
+	}
+
+	accountID := createAccount(t, owner, "Team").GetBillingAccountId()
+	type seeded struct {
+		id      string
+		expire  time.Time
+		accept  *time.Time
+		revoke  *time.Time
+		revoked bool // true when the deletion must set revoke_time to the deletion time
+	}
+	acceptedAt := base.Add(-2 * time.Hour)
+	revokedAt := base.Add(-3 * time.Hour)
+	cases := []seeded{
+		{id: "pending", expire: deletedAt.Add(time.Hour), revoked: true},
+		{id: "expires-after", expire: deletedAt.Add(time.Microsecond), revoked: true},
+		{id: "expires-at", expire: deletedAt},
+		{id: "expired", expire: deletedAt.Add(-time.Hour)},
+		{id: "accepted", expire: deletedAt.Add(time.Hour), accept: &acceptedAt},
+		{id: "already-revoked", expire: deletedAt.Add(time.Hour), revoke: &revokedAt},
+	}
+	for i, c := range cases {
+		if _, err := env.DB.Pool.Exec(ctx(), `INSERT INTO billing_account_invitations
+			(invitation_id, billing_account_id, token_sha256, email, email_key, role,
+				inviter_user_id, create_time, expire_time, accept_time, accepted_user_id, revoke_time)
+			VALUES ($1::uuid, $2, sha256(convert_to($3, 'UTF8')), $3, $3, 'viewer', $4, $5, $6, $7,
+				CASE WHEN $7::timestamptz IS NULL THEN NULL ELSE $4 END, $8)`,
+			fmt.Sprintf("018d0000-0000-7000-8000-%012d", i+1), accountID, c.id+"@example.com", owner.ID,
+			base.Add(-24*time.Hour), c.expire, c.accept, c.revoke); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deleteAccount(accountID)
+	if got := deleteTime(accountID); !got.Equal(deletedAt) {
+		t.Fatalf("delete_time = %v, want the calibrated %v for the equality case", got, deletedAt)
+	}
+
+	for i, c := range cases {
+		var accept, revoke *time.Time
+		var expire time.Time
+		if err := env.DB.Pool.QueryRow(ctx(), `SELECT expire_time, accept_time, revoke_time FROM billing_account_invitations
+			WHERE invitation_id = $1::uuid`, fmt.Sprintf("018d0000-0000-7000-8000-%012d", i+1)).Scan(&expire, &accept, &revoke); err != nil {
+			t.Fatal(err)
+		}
+		if !expire.Equal(c.expire) {
+			t.Errorf("%s: expire_time = %v, want %v", c.id, expire, c.expire)
+		}
+		if (accept == nil) != (c.accept == nil) || (accept != nil && !accept.Equal(*c.accept)) {
+			t.Errorf("%s: accept_time = %v, want %v", c.id, accept, c.accept)
+		}
+		switch {
+		case c.revoked:
+			if revoke == nil || !revoke.Equal(deletedAt) {
+				t.Errorf("%s: revoke_time = %v, want the deletion time %v", c.id, revoke, deletedAt)
+			}
+		case c.revoke != nil:
+			if revoke == nil || !revoke.Equal(*c.revoke) {
+				t.Errorf("%s: revoke_time = %v, want the earlier %v", c.id, revoke, *c.revoke)
+			}
+		default:
+			if revoke != nil {
+				t.Errorf("%s: revoke_time = %v, want none", c.id, revoke)
+			}
+		}
 	}
 }

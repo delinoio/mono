@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -65,6 +66,47 @@ func TestDailyRunOnceStopsAfterJobCancelsContext(t *testing.T) {
 	d.RunOnce(ctx, time.Now())
 	if strings.Join(ran, ",") != "first" {
 		t.Fatalf("ran %v, want only first", ran)
+	}
+}
+
+func TestDailyRunOnceLogsIndependentFailureDuringCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var logs bytes.Buffer
+	var ran []string
+	d := &jobs.Daily{Logger: slog.New(slog.NewJSONHandler(&logs, nil)), Jobs: []jobs.Job{
+		{Name: "fails", Run: func(context.Context, time.Time) (int64, error) {
+			ran = append(ran, "fails")
+			cancel()
+			return 0, errors.New("disk full")
+		}},
+		{Name: "second", Run: func(context.Context, time.Time) (int64, error) { ran = append(ran, "second"); return 1, nil }},
+	}}
+	d.RunOnce(ctx, time.Now())
+	if got := strings.Count(logs.String(), `"daily_job_failed"`); got != 1 {
+		t.Fatalf("daily_job_failed logged %d times, want 1; logs: %s", got, logs.String())
+	}
+	if !strings.Contains(logs.String(), `"job":"fails"`) || !strings.Contains(logs.String(), "disk full") {
+		t.Fatalf("logs lack the job or error: %s", logs.String())
+	}
+	if strings.Join(ran, ",") != "fails" {
+		t.Fatalf("ran %v, want only fails", ran)
+	}
+}
+
+func TestDailyRunOnceStaysSilentOnCancellationError(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var logs bytes.Buffer
+	d := &jobs.Daily{Logger: slog.New(slog.NewJSONHandler(&logs, nil)), Jobs: []jobs.Job{
+		{Name: "canceled", Run: func(ctx context.Context, _ time.Time) (int64, error) {
+			cancel()
+			return 0, fmt.Errorf("delete rows: %w", ctx.Err())
+		}},
+	}}
+	d.RunOnce(ctx, time.Now())
+	if logs.Len() != 0 {
+		t.Fatalf("a cancellation error must not be logged: %s", logs.String())
 	}
 }
 

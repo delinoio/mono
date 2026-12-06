@@ -328,8 +328,11 @@ func (h *BillingAccountHandler) DeleteBillingAccount(ctx context.Context, req *c
 			accountID, now); err != nil {
 			return err
 		}
+		// Only an invitation that is still pending at the deletion time is
+		// revoked. An expired one (expire_time <= now) keeps its history: it
+		// stays expired and is not turned into a revoked invitation.
 		if _, err := tx.Exec(ctx, `UPDATE billing_account_invitations SET revoke_time = $2
-			WHERE billing_account_id = $1 AND accept_time IS NULL AND revoke_time IS NULL`, accountID, now); err != nil {
+			WHERE billing_account_id = $1 AND accept_time IS NULL AND revoke_time IS NULL AND expire_time > $2`, accountID, now); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM billing_account_members WHERE billing_account_id = $1`, accountID); err != nil {

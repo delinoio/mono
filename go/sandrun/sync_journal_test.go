@@ -85,11 +85,120 @@ func TestStalePending(t *testing.T) {
 		pending[rel] = struct{}{}
 	}
 	want := []string{"gone", "gone/child", "modulefile"}
-	if got := stalePending(local, old, pending); !slices.Equal(got, want) {
+	if got := stalePending(local, old, pending, sandrunv1.GuestOs_GUEST_OS_LINUX); !slices.Equal(got, want) {
 		t.Fatalf("stalePending = %q, want %q", got, want)
 	}
-	if got := stalePending(local, old, nil); got != nil {
+	if got := stalePending(local, old, nil, sandrunv1.GuestOs_GUEST_OS_LINUX); got != nil {
 		t.Fatalf("stalePending without pending paths = %q", got)
+	}
+}
+
+// TestStalePendingCaseAliases checks that a pending path spelled differently
+// from a tracked, local or skipped path stays out of the stale list on guests
+// whose file systems fold case, and still counts as stale on Linux.
+func TestStalePendingCaseAliases(t *testing.T) {
+	file := manifestEntry{Mode: modeFile}
+	local := &localList{
+		files:   []localFile{{rel: "Local/Keep.txt", entry: file}},
+		skipped: []string{"Module"},
+	}
+	old := manifest{Files: map[string]manifestEntry{"Readme.txt": file}}
+	pending := map[string]struct{}{}
+	for _, rel := range []string{
+		"readme.txt",        // tracked as Readme.txt
+		"local",             // a local directory spelled Local
+		"LOCAL/keep.txt",    // a selected local file spelled Local/Keep.txt
+		"module",            // a skipped directory spelled Module
+		"MODULE/inner",      // below the skipped directory
+		"unrelated/Gone.md", // absent under every spelling
+	} {
+		pending[rel] = struct{}{}
+	}
+	for _, tc := range []struct {
+		name string
+		osys sandrunv1.GuestOs
+		want []string
+	}{
+		{"macOS", sandrunv1.GuestOs_GUEST_OS_MACOS, []string{"unrelated/Gone.md"}},
+		{"Windows", sandrunv1.GuestOs_GUEST_OS_WINDOWS, []string{"unrelated/Gone.md"}},
+		{"Linux", sandrunv1.GuestOs_GUEST_OS_LINUX, []string{"LOCAL/keep.txt", "MODULE/inner", "local", "module", "readme.txt", "unrelated/Gone.md"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := stalePending(local, old, pending, tc.osys); !slices.Equal(got, tc.want) {
+				t.Fatalf("stalePending = %q, want %q", got, tc.want)
+			}
+			plan, err := planSync(local, old, pending, tc.osys)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(plan.stale, tc.want) {
+				t.Fatalf("plan.stale = %q, want %q", plan.stale, tc.want)
+			}
+		})
+	}
+}
+
+// TestSyncPendingCaseAliasOfTrackedFile retries a sync whose pending update
+// list names a tracked file under another spelling. A guest that folds case
+// addresses the tracked file with that spelling, so the retry must not
+// delete it. A Linux guest keeps the two spellings apart and removes the
+// stale one.
+func TestSyncPendingCaseAliasOfTrackedFile(t *testing.T) {
+	needPOSIX(t)
+	const tracked = "Readme.txt"
+	const alias = "readme.txt"
+	for _, tc := range []struct {
+		name       string
+		osys       sandrunv1.GuestOs
+		wantDelete bool
+	}{
+		{"macOS", sandrunv1.GuestOs_GUEST_OS_MACOS, false},
+		{"Linux", sandrunv1.GuestOs_GUEST_OS_LINUX, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// The fake guest is the host file system. A Linux guest keeps the two
+			// spellings apart only when the host does too: on a case-insensitive
+			// host (macOS, Windows) the retry's removal of the alias spelling
+			// would remove the tracked file itself. TestStalePendingCaseAliases
+			// covers the Linux planning decision on every host.
+			if tc.wantDelete && !caseSensitiveDir(t, t.TempDir()) {
+				t.Skip("the local file system ignores case; the fake Linux guest cannot keep the spellings apart")
+			}
+			c, srv, org := newTestClient(t, "")
+			ds := newSession(t, c, srv, org, tc.osys)
+			ws := ds.GetWorkspacePath()
+			dir := newRepo(t, map[string]string{tracked: "tracked bytes"}, nil, "")
+			params := SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: dir}
+			if _, err := c.Sync(t.Context(), params); err != nil {
+				t.Fatal(err)
+			}
+			// An earlier sync failed before it published its manifest and left
+			// the alias spelling in the pending update list.
+			if err := os.WriteFile(ws+pendingUpdatesSuffix, pathList([]string{alias}, false), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			requests := len(srv.ExecRequests())
+			res, err := c.Sync(t.Context(), params)
+			if err != nil || res == nil {
+				t.Fatalf("retry = %+v, %v", res, err)
+			}
+			deleted := false
+			for _, req := range srv.ExecRequests()[requests:] {
+				if req.GetEnv()[guestEnvDeletes] != "" {
+					deleted = true
+				}
+			}
+			if deleted != tc.wantDelete {
+				t.Fatalf("retry deletes a pending path = %t, want %t", deleted, tc.wantDelete)
+			}
+			if got := readGuest(t, ds, tracked); got != "tracked bytes" {
+				t.Fatalf("tracked file after retry = %q", got)
+			}
+			if got := guestManifest(t, ds).Files[tracked]; got.Mode != modeFile {
+				t.Fatalf("manifest entry after retry = %+v", got)
+			}
+			checkPendingUpdates(t, ws)
+		})
 	}
 }
 
@@ -97,7 +206,7 @@ func TestPlanSyncStalePendingPaths(t *testing.T) {
 	file := manifestEntry{Mode: modeFile, Size: 4}
 	local := &localList{files: []localFile{{rel: "a", entry: file}}}
 	old := manifest{Files: map[string]manifestEntry{"a": file}}
-	plan, err := planSync(local, old, map[string]struct{}{"a": {}, "a/b": {}})
+	plan, err := planSync(local, old, map[string]struct{}{"a": {}, "a/b": {}}, sandrunv1.GuestOs_GUEST_OS_LINUX)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +218,7 @@ func TestPlanSyncStalePendingPaths(t *testing.T) {
 	}
 	// Stale paths join the deleted manifest entries in sorted order.
 	old.Files["z"] = file
-	plan, err = planSync(local, old, map[string]struct{}{"a/b": {}})
+	plan, err = planSync(local, old, map[string]struct{}{"a/b": {}}, sandrunv1.GuestOs_GUEST_OS_LINUX)
 	if err != nil {
 		t.Fatal(err)
 	}

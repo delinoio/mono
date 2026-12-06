@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -256,7 +257,7 @@ func (a *app) sessionExec(ctx context.Context, name string, args []string) error
 	if err != nil {
 		return err
 	}
-	w := &execWriter{a: a}
+	w := newExecWriter(ctx, a)
 	res, err := c.Exec(ctx, sandrun.ExecParams{
 		OrganizationID: org, DevSessionID: rest[0], Command: rest[1:], Env: env,
 		WorkingDirectory: *cwd, Timeout: d, OnEvent: w.event,
@@ -284,21 +285,106 @@ func (a *app) sessionAttach(ctx context.Context, name string, args []string) err
 	if err != nil {
 		return err
 	}
-	w := &execWriter{a: a}
+	w := newExecWriter(ctx, a)
 	res, err := c.AttachExec(ctx, sandrun.AttachParams{OrganizationID: org, DevSessionID: rest[0], ExecID: rest[1], StdoutOffset: *so, StderrOffset: *se, OnEvent: w.event})
 	return a.finishExec(ctx, rest[0], w, res, err)
+}
+
+// errOutputAbandoned reports that a write to standard output or standard
+// error was still blocked when the command context ended.
+var errOutputAbandoned = errors.New("output write abandoned after interrupt")
+
+// cancelableWriter writes to w but stops waiting when ctx ends. A write to a
+// full pipe blocks until a reader drains it, so without this the first
+// interrupt could not reach the exit handling of the exec and attach streams
+// while the consumer of standard output is stalled.
+//
+// The abandoned write keeps running in its own goroutine until the process
+// exits, and its outcome is unknown. Every later write fails immediately with
+// errOutputAbandoned, so no later data can interleave with the unfinished one.
+type cancelableWriter struct {
+	ctx       context.Context
+	w         io.Writer
+	abandoned bool
+}
+
+func (c *cancelableWriter) Write(p []byte) (int, error) {
+	if c.abandoned {
+		return 0, errOutputAbandoned
+	}
+	type result struct {
+		n   int
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		n, err := c.w.Write(p)
+		done <- result{n, err}
+	}()
+	select {
+	case r := <-done:
+		return r.n, r.err
+	case <-c.ctx.Done():
+	}
+	// Prefer a write that finished at the same time as the cancellation.
+	select {
+	case r := <-done:
+		return r.n, r.err
+	default:
+	}
+	c.abandoned = true
+	return 0, errOutputAbandoned
 }
 
 // execWriter writes raw output in text mode and decodes each stream in JSON mode.
 type execWriter struct {
 	a              *app
+	ctx            context.Context // Ends the wait for a blocked write; nil waits without limit.
 	stdout, stderr utf8Stream
 	writeErr       error
+	outW, errW     io.Writer
+}
+
+func newExecWriter(ctx context.Context, a *app) *execWriter {
+	return &execWriter{a: a, ctx: ctx}
+}
+
+// stdoutWriter returns the writer for standard output.
+func (w *execWriter) stdoutWriter() io.Writer {
+	if w.ctx == nil {
+		return w.a.env.Stdout
+	}
+	if w.outW == nil {
+		w.outW = &cancelableWriter{ctx: w.ctx, w: w.a.env.Stdout}
+	}
+	return w.outW
+}
+
+// stderrWriter returns the writer for the standard error stream of the command.
+func (w *execWriter) stderrWriter() io.Writer {
+	if w.ctx == nil {
+		return w.a.env.Stderr
+	}
+	if w.errW == nil {
+		w.errW = &cancelableWriter{ctx: w.ctx, w: w.a.env.Stderr}
+	}
+	return w.errW
 }
 
 func (w *execWriter) event(ev sandrun.ExecEvent) error {
+	stdout, stderr := w.stdout.snapshot(), w.stderr.snapshot()
+	err := w.writeEvent(ev)
+	if errors.Is(err, errOutputAbandoned) {
+		// The interrupt ended the wait for a blocked write. Do not record it as
+		// a write failure, so finishExec reports the interrupt. The event was
+		// not acknowledged: restore the decoder state so the resume offsets
+		// stay at the last acknowledged byte. The SDK wraps the error in
+		// ExecStreamError to retain its own offsets.
+		w.stdout, w.stderr = stdout, stderr
+		return err
+	}
 	// The SDK wraps a callback error in ExecStreamError to retain replay offsets.
-	w.writeErr = w.writeEvent(ev)
+	w.writeErr = err
 	return w.writeErr
 }
 
@@ -329,20 +415,20 @@ func (w *execWriter) writeEvent(ev sandrun.ExecEvent) error {
 					return err
 				}
 			}
-			return writeJSON(a.env.Stdout, map[string]any{
+			return writeJSON(w.stdoutWriter(), map[string]any{
 				"event": ev.Kind.String(), "exec_id": ev.ExecID,
 				"missing_stdout": ev.MissingStdout, "missing_stderr": ev.MissingStderr,
 			})
 		default:
-			return writeJSON(a.env.Stdout, map[string]any{"event": ev.Kind.String(), "exec_id": ev.ExecID})
+			return writeJSON(w.stdoutWriter(), map[string]any{"event": ev.Kind.String(), "exec_id": ev.ExecID})
 		}
 	}
 	switch ev.Kind {
 	case sandrun.ExecEventStdout:
-		_, err := a.env.Stdout.Write(ev.Data)
+		_, err := w.stdoutWriter().Write(ev.Data)
 		return err
 	case sandrun.ExecEventStderr:
-		_, err := a.env.Stderr.Write(ev.Data)
+		_, err := w.stderrWriter().Write(ev.Data)
 		return err
 	case sandrun.ExecEventOutputTruncated:
 		var parts []string
@@ -365,7 +451,7 @@ func (w *execWriter) stream(kind sandrun.ExecEventKind) *utf8Stream {
 }
 
 func (w *execWriter) writeOutput(kind sandrun.ExecEventKind, execID string, offset int64, data string) error {
-	return writeJSON(w.a.env.Stdout, map[string]any{
+	return writeJSON(w.stdoutWriter(), map[string]any{
 		"event": kind.String(), "exec_id": execID, "offset": offset, "data": data,
 	})
 }
@@ -393,6 +479,13 @@ type utf8Stream struct {
 	pending    []byte // Up to three bytes of an incomplete rune.
 	next       int64  // Offset after the last byte received.
 	invalidRun bool   // The current malformed run already emitted a replacement.
+}
+
+// snapshot returns a copy of the decoder state that decode and flush cannot
+// change through shared storage.
+func (u utf8Stream) snapshot() utf8Stream {
+	u.pending = append([]byte(nil), u.pending...)
+	return u
 }
 
 func (u *utf8Stream) decode(offset int64, data []byte) (int64, string) {
