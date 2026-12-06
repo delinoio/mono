@@ -448,12 +448,89 @@ func TestWriteIntentDirectorySyncBeforeStaging(t *testing.T) { //nolint:parallel
 				if exists(t, tempPath(req.GetPath(), req.GetWriteId())) {
 					t.Fatal("staging file exists after failed intent save")
 				}
+				if got, readErr := os.ReadFile(req.GetPath()); readErr != nil || string(got) != "old" {
+					t.Fatalf("target after failed intent save = %q, %v; want it unchanged", got, readErr)
+				}
+				if files := recordFiles(t, h); len(files) != 0 {
+					t.Fatalf("records after failed intent save: %v; want the canonical record removed", files)
+				}
+				if _, ok := h.srv.writes.entries[req.GetWriteId()]; ok {
+					t.Fatal("entry stays registered after the record was removed")
+				}
+				// The first request retries once the directory sync recovers.
+				fail, syncs, linked = false, 0, 0
+				if _, err := h.srv.writes.apply(req); err != nil || linked != 1 {
+					t.Fatalf("retry = %v with %d staging links; want success", err, linked)
+				}
 				return
 			}
 			if err != nil || linked != 1 {
 				t.Fatalf("apply = %v with %d staging links; want success", err, linked)
 			}
 		})
+	}
+}
+
+// If the canonical record of a failed first intent save cannot be removed, a
+// record-only entry stays registered and a later sweep removes the record.
+func TestWriteIntentDirectorySyncFailureKeepsCleanupWhenRecordRemovalFails(t *testing.T) { //nolint:paralleltest // Replaces syncRecordDirectory, removeRecordFile and stageLink.
+	h := newHarness(t, nil)
+	req := newInterruptedWrite(t, h)
+	id := req.GetWriteId()
+	recordPath := h.srv.writes.recordPath(id)
+	originalSync, originalRemove, originalLink := syncRecordDirectory, removeRecordFile, stageLink
+	defer func() { syncRecordDirectory, removeRecordFile, stageLink = originalSync, originalRemove, originalLink }()
+	syncRecordDirectory = func(string) error { return errors.New("injected directory sync failure") }
+	blockRemoval := true
+	removalAttempts := 0
+	removeRecordFile = func(name string) error {
+		if name == recordPath {
+			removalAttempts++
+			if blockRemoval {
+				return &fs.PathError{Op: "remove", Path: name, Err: fs.ErrPermission}
+			}
+		}
+		return originalRemove(name)
+	}
+	stageLink = func(string, string) error {
+		t.Error("staging link created after failed intent save")
+		return nil
+	}
+
+	_, err := h.srv.writes.apply(req)
+	// The caller gets the directory sync failure, not the cleanup failure.
+	var opErr *opError
+	if !errors.As(err, &opErr) || opErr.code != ownsandv1.ErrorCode_ERROR_CODE_INTERNAL {
+		t.Fatalf("apply = %v; want the file system error of the directory sync", err)
+	}
+	if removalAttempts != 1 {
+		t.Fatalf("record removal attempts = %d; want 1", removalAttempts)
+	}
+	e, ok := h.srv.writes.entries[id]
+	if !ok || !e.gone || !e.recordOnly {
+		t.Fatalf("pending cleanup entry registered = %t; want a gone record-only entry", ok)
+	}
+	if !exists(t, recordPath) {
+		t.Fatal("record missing while its removal is blocked")
+	}
+	if exists(t, tempPath(req.GetPath(), id)) {
+		t.Fatal("staging file exists after failed intent save")
+	}
+	if got, readErr := os.ReadFile(req.GetPath()); readErr != nil || string(got) != "old" {
+		t.Fatalf("target after failed intent save = %q, %v; want it unchanged", got, readErr)
+	}
+
+	h.srv.Sweep()
+	if removalAttempts != 2 || !exists(t, recordPath) {
+		t.Fatalf("sweep with removal blocked: attempts=%d, record present=%t", removalAttempts, exists(t, recordPath))
+	}
+	blockRemoval = false
+	h.srv.Sweep()
+	if files := recordFiles(t, h); len(files) != 0 {
+		t.Fatalf("records after the sweep: %v; want none", files)
+	}
+	if _, ok := h.srv.writes.entries[id]; ok {
+		t.Fatal("cleanup entry remains after the record was removed")
 	}
 }
 
