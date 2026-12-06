@@ -1,13 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
 import { Code, ConnectError, type Transport } from "@connectrpc/connect";
-import { cleanup, screen, waitFor } from "@testing-library/react";
+import { createConnectQueryKey } from "@connectrpc/connect-query";
+import { QueryClient } from "@tanstack/react-query";
+import { act, cleanup, screen, waitFor } from "@testing-library/react";
+import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
 import { MOCK_IDS, createMockTransport } from "./mock/mock-api.ts";
-import { TEST_SETUP_MS, renderConsole } from "./test-support.tsx";
+import {
+  TEST_SETUP_MS,
+  holdingTransport,
+  renderConsole,
+} from "./test-support.tsx";
 
 const WAIT = { timeout: 10_000 };
-/** Budget for the extra `waitFor` in the fallback case; finite and explicit. */
-const HREF_WAIT = { timeout: 1_000 };
+/** Budget for each wait of the fallback case; finite and explicit. */
+const LOOKUP_WAIT = { timeout: 5_000 };
 const SANDBOX = `/orgs/${MOCK_IDS.acme}/sandboxes/${MOCK_IDS.runningSandbox}`;
 
 beforeEach(() => {
@@ -22,9 +29,9 @@ afterEach(() => {
 /**
  * A control plane whose first ListDevices page never contains any device and
  * only offers a continuation token, so a name read from that page cannot
- * resolve. `failGet` makes GetDevice fail with `unavailable`.
+ * resolve.
  */
-function transportWith(failGet: boolean): Transport {
+function transportWithoutListedDevices(): Transport {
   const mock = createMockTransport();
   return {
     ...mock,
@@ -40,9 +47,6 @@ function transportWith(failGet: boolean): Transport {
           },
         } as typeof response;
       }
-      if (method.name === "GetDevice" && failGet) {
-        throw new ConnectError("device unavailable", Code.Unavailable);
-      }
       return mock.unary(method, ...rest);
     },
   };
@@ -52,7 +56,7 @@ describe("sandbox detail device name", () => {
   test(
     "shows the device name when the device is not on the first list page",
     async () => {
-      renderConsole(SANDBOX, { transport: transportWith(false) });
+      renderConsole(SANDBOX, { transport: transportWithoutListedDevices() });
       const link = await screen.findByRole(
         "link",
         { name: "build-box-1" },
@@ -70,22 +74,60 @@ describe("sandbox detail device name", () => {
   test(
     "keeps the device id as the link label when the name is unavailable",
     async () => {
-      renderConsole(SANDBOX, { transport: transportWith(true) });
+      // Hold GetDevice so the link is first observed in the loading state,
+      // then fail it and check the link again once the lookup has finished.
+      const held = holdingTransport(
+        ["GetDevice"],
+        () => true,
+        transportWithoutListedDevices(),
+      );
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      renderConsole(SANDBOX, { transport: held.transport, queryClient });
+      await waitFor(
+        () => expect(held.calls.GetDevice?.length).toBe(1),
+        LOOKUP_WAIT,
+      );
+      // The loading render already labels the link with the device id.
+      await screen.findByRole("link", { name: MOCK_IDS.buildBox }, LOOKUP_WAIT);
+
+      await act(async () => {
+        held.calls.GetDevice?.[0]?.settle(
+          new ConnectError("device unavailable", Code.Unavailable),
+        );
+      });
+      // The page also registers a disabled GetDevice query with an empty
+      // device id, so select the lookup of the sandbox's device by its input.
+      const lookup = queryClient.getQueryCache().find({
+        queryKey: createConnectQueryKey({
+          schema: DeviceService.method.getDevice,
+          cardinality: "finite",
+          input: { organizationId: MOCK_IDS.acme, deviceId: MOCK_IDS.buildBox },
+        }),
+        exact: false,
+      });
+      expect(lookup).toBeDefined();
+      await waitFor(
+        () => expect(lookup?.state.status).toBe("error"),
+        LOOKUP_WAIT,
+      );
+
+      // Query the live DOM after the terminal state: the link must keep the
+      // device id as its label and still point at the device.
       const link = await screen.findByRole(
         "link",
         { name: MOCK_IDS.buildBox },
-        WAIT,
+        LOOKUP_WAIT,
       );
-      await waitFor(
-        () =>
-          expect(link.getAttribute("href")).toContain(
-            `/devices/${MOCK_IDS.buildBox}`,
-          ),
-        HREF_WAIT,
+      expect(link.getAttribute("href")).toContain(
+        `/devices/${MOCK_IDS.buildBox}`,
       );
       expect(screen.queryByRole("link", { name: "build-box-1" })).toBeNull();
+      expect(held.calls.GetDevice).toHaveLength(1);
     },
-    // Setup allowance plus both sequential waits (lookup, then href).
-    TEST_SETUP_MS + WAIT.timeout + HREF_WAIT.timeout,
+    // Setup allowance plus the three sequential waits (call, link, error)
+    // and the final link lookup.
+    TEST_SETUP_MS + 4 * LOOKUP_WAIT.timeout,
   );
 });
