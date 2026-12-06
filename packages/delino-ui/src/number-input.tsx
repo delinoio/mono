@@ -39,7 +39,10 @@ export interface NumberInputDraft {
 }
 
 export interface NumberInputIntegerBoundsDraft {
-  /** The typed integer outside the bounds, or `null`. */
+  /**
+   * The typed integer outside the bounds, or `null`. A typed integer too
+   * large to parse reads as `Infinity`, or `-Infinity` with a minus sign.
+   */
   valueOutsideBounds: () => number | null;
 }
 
@@ -155,6 +158,27 @@ function isOutsideBounds(
   return value < (min ?? -Infinity) || value > (max ?? Infinity);
 }
 
+/**
+ * Returns the sign of a typed integer that is too long for `parseNumber`, or
+ * `null` when the text is not such an integer. Fractions are not integers, so
+ * a draft with a nonzero fraction is not one.
+ */
+function unparseableIntegerSign(
+  text: string,
+  locale: string,
+  format: Intl.NumberFormatOptions | undefined,
+) {
+  const formatter = numberFormatter(locale, {
+    numberingSystem: format?.numberingSystem,
+  });
+  const parts = formatter.formatToParts(-12345.6);
+  const group = parts.find((part) => part.type === "group")?.value;
+  const compact = (group ? text.split(group).join("") : text).trim();
+  const sign = /^[-\u2212]/.test(compact) ? -1 : 1;
+  const unsigned = compact.replace(/^[-+\u2212]/, "");
+  return /^\p{Nd}+$/u.test(unsigned) ? sign : null;
+}
+
 function outOfRangeInteger(
   input: HTMLInputElement,
   locale: string | undefined,
@@ -164,8 +188,13 @@ function outOfRangeInteger(
 ) {
   const inputLocale = draftLocale(input, locale);
   const value = parseNumber(input.value, inputLocale, format);
-  return value !== null &&
-    Number.isInteger(value) &&
+  if (value === null) {
+    // An integer with hundreds of digits does not parse. It is outside any
+    // bounds, so keep the text and report an infinite value in its direction.
+    const sign = unparseableIntegerSign(input.value, inputLocale, format);
+    return sign === null ? null : sign * Infinity;
+  }
+  return Number.isInteger(value) &&
     isOutsideBounds(value, min, max) &&
     !hasFraction(input.value, value, inputLocale, format)
     ? value
