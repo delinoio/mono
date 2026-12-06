@@ -249,7 +249,7 @@ func TestCheckArchiveDirectoryAlias(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			files := map[string][]archiveFileName{foldNormalizedCase(local): {tc.previous}}
+			files := map[string][]archiveFileName{archiveIndexKey(local): {tc.previous}}
 			err = checkArchiveDirectoryAlias(root, files, local, tc.spelling, info)
 			checkArchiveNameCollisionResult(t, err, tc.collision, tc.previous.archive, tc.spelling)
 		})
@@ -275,7 +275,7 @@ func TestCheckArchiveDirectoryAlias(t *testing.T) {
 			t.Fatal(err)
 		}
 		// Both names are present in the directory, so they are distinct entries.
-		files := map[string][]archiveFileName{foldNormalizedCase("y"): {{local: "Y", archive: "Y"}}}
+		files := map[string][]archiveFileName{archiveIndexKey("y"): {{local: "Y", archive: "Y"}}}
 		if err := checkArchiveDirectoryAlias(root, files, "y", "y", info); err != nil {
 			t.Fatalf("hard link with another name = %v", err)
 		}
