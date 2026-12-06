@@ -90,10 +90,19 @@ afterEach(() => {
 /**
  * Records the `page_token` of every request of the method. While
  * `state.failLaterPages` is set, every request that has a token (every page
- * after the first one) fails with `unavailable`.
+ * after the first one) fails with `unavailable`. While
+ * `state.rejectNextLaterPage` is set, the next request that has a token
+ * fails with `invalid_argument`, as a server does for a stale token, and the
+ * flag clears. While `state.hold` is set, a request waits for it before it
+ * reaches the mock.
  */
 function pagedTransport(method: string, mock: Transport) {
-  const state = { tokens: [] as string[], failLaterPages: false };
+  const state = {
+    tokens: [] as string[],
+    failLaterPages: false,
+    rejectNextLaterPage: false,
+    hold: null as Promise<void> | null,
+  };
   const transport: Transport = {
     ...mock,
     async unary(m, ...rest) {
@@ -103,6 +112,14 @@ function pagedTransport(method: string, mock: Transport) {
         if (state.failLaterPages && token !== "") {
           throw new ConnectError("the page failed", Code.Unavailable);
         }
+        if (state.rejectNextLaterPage && token !== "") {
+          state.rejectNextLaterPage = false;
+          throw new ConnectError(
+            "the page token is invalid",
+            Code.InvalidArgument,
+          );
+        }
+        await state.hold;
       }
       return mock.unary(m, ...rest);
     },
@@ -1139,6 +1156,62 @@ describe("enrollment tokens list", () => {
           ).toBeNull(),
         WAIT,
       );
+    },
+    LONG_LIST_TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "restarts from the first page when the server rejects a later page token",
+    async () => {
+      const { transport, state } = pagedTransport(
+        "ListEnrollmentTokens",
+        withTokens(),
+      );
+      state.rejectNextLaterPage = true;
+      renderConsole(`/orgs/${MOCK_IDS.acme}/enrollment-tokens`, { transport });
+      expect(
+        await screen.findByText(
+          "Some enrollment tokens are not shown yet.",
+          {},
+          WAIT,
+        ),
+      ).toBeTruthy();
+      expect(itemsOf("Enrollment tokens")).toHaveLength(FIRST_PAGE_ROWS);
+      const [, rejectedToken] = state.tokens;
+      expect(rejectedToken).toBeTruthy();
+      // Nothing sends the rejected token again, so the list waits for the user.
+      await settle(60);
+      expect(state.tokens).toEqual(["", rejectedToken]);
+
+      // The retry refetches the loaded first page and then follows the token
+      // of that response, instead of sending the rejected one.
+      let release = () => {};
+      state.hold = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      });
+      await waitFor(() => expect(state.tokens).toHaveLength(3), WAIT);
+      expect(state.tokens[2]).toBe("");
+      // The rejected request is no refresh failure of its own.
+      expect(screen.queryByText(/The last refresh failed/)).toBeNull();
+      expect(itemsOf("Enrollment tokens")).toHaveLength(FIRST_PAGE_ROWS);
+      state.hold = null;
+      await act(async () => {
+        release();
+      });
+      await waitForRows("Enrollment tokens", ALL_ROWS);
+      expect(state.tokens).toHaveLength(4);
+      expect(state.tokens[3]).toBeTruthy();
+      await waitFor(
+        () =>
+          expect(
+            screen.queryByText("Some enrollment tokens are not shown yet."),
+          ).toBeNull(),
+        WAIT,
+      );
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     },
     LONG_LIST_TEST_TIMEOUT_MS,
   );

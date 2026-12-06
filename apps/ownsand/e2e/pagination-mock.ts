@@ -749,6 +749,9 @@ export function createMockTransport(): Transport {
           );
           if (count > 8)
             throw new ConnectError("Too many pages", Code.InvalidArgument);
+          // A stale token: the server rejects the continuation, not the list.
+          if (continuation === "reject" && page === 1)
+            throw new ConnectError("Invalid page token", Code.InvalidArgument);
         }
         const field = method.name === "ListMembers" ? "members" : "snapshots";
         const rows = (response.message as unknown as Record<string, unknown[]>)[
