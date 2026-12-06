@@ -20,6 +20,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect"
@@ -538,7 +539,7 @@ func TestRelayLateReadOfRetiredResponseKeepsReplacementClock(t *testing.T) {
 		return resp.Body
 	}
 	retiredBody := open(retired)
-	read := func(gate *gatedBody, body io.Reader) func() {
+	read := func(gate *gatedBody, body io.Reader) (func(), <-chan struct{}) {
 		done := make(chan struct{})
 		release := sync.OnceFunc(func() { close(gate.release) })
 		releaseAndWait := func() {
@@ -556,12 +557,27 @@ func TestRelayLateReadOfRetiredResponseKeepsReplacementClock(t *testing.T) {
 				t.Errorf("read: %v", err)
 			}
 		}()
-		return releaseAndWait
+		return releaseAndWait, done
+	}
+	// awaitStarted waits until the reader entered the gated body read. A
+	// reader that returns before the gate, or a gate that never starts, fails
+	// within the deadline and names the response instead of hanging the test.
+	awaitStarted := func(name string, gate *gatedBody, done <-chan struct{}) {
+		t.Helper()
+		timer := time.NewTimer(10 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-gate.started:
+		case <-done:
+			t.Fatalf("the reader of the %s response returned before its body read started", name)
+		case <-timer.C:
+			t.Fatalf("timed out waiting for the reader of the %s response to start its body read", name)
+		}
 	}
 	// The retired response has a read in flight while the loop installs the
 	// replacement connection.
-	finishRetiredRead := read(bodies[retired], retiredBody)
-	<-bodies[retired].started
+	finishRetiredRead, retiredDone := read(bodies[retired], retiredBody)
+	awaitStarted("retired", bodies[retired], retiredDone)
 	r.mu.Lock()
 	r.conn = active
 	r.mu.Unlock()
@@ -580,8 +596,8 @@ func TestRelayLateReadOfRetiredResponseKeepsReplacementClock(t *testing.T) {
 
 	// A partial frame of the active response refreshes the active clock
 	// before any frame is decoded.
-	finishActiveRead := read(bodies[active], activeBody)
-	<-bodies[active].started
+	finishActiveRead, activeDone := read(bodies[active], activeBody)
+	awaitStarted("active", bodies[active], activeDone)
 	if active.lastRecv.Load() != old {
 		t.Fatal("the receive clock moved before any byte arrived")
 	}
@@ -1002,22 +1018,48 @@ func TestRelayChannelLossAndNewCredential(t *testing.T) {
 
 func TestRelayExpiryAndDeadline(t *testing.T) {
 	t.Parallel()
-	e := newRelayEnv(t, Timing{AdmissionTolerance: 100 * time.Millisecond}, RelayLimits{})
+	// Every lifetime is long and no step sleeps, so a slow or stalled setup
+	// cannot move a grant past its expiry or deadline on its own. The test
+	// moves the grant past that point itself, at the step that needs it.
+	const tolerance = 100 * time.Millisecond
+	e := newRelayEnv(t, Timing{AdmissionTolerance: tolerance}, RelayLimits{})
 	req := e.execReq("/bin/sh", "-c", "sleep 30")
-	expired, _ := e.grant(ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_EXEC, req.GetExecId(), relaybinding.ExecDigest(req), 300*time.Millisecond, time.Hour, "")
+	expired, _ := e.grant(ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_EXEC, req.GetExecId(), relaybinding.ExecDigest(req), time.Hour, 2*time.Hour, "")
 	rc := e.conn()
-	// Open within the expiry, but the first request after expiry plus
-	// tolerance.
+	// Open within the expiry: the first window arrives because the grant is
+	// still admittable.
 	e.openOK(rc, 1, expired.GetGrantId())
-	time.Sleep(500 * time.Millisecond)
+	// Make the held grant past its expiry plus the tolerance, so the first
+	// request arrives after the grant stopped admitting requests.
+	e.dp.relay.mu.Lock()
+	held := e.dp.relay.grants[expired.GetGrantId()]
+	if held == nil {
+		e.dp.relay.mu.Unlock()
+		t.Fatal("the grant is not installed")
+	}
+	held.expiresIn = -tolerance - time.Second
+	if held.admittable(e.dp.relay.now(), tolerance) {
+		e.dp.relay.mu.Unlock()
+		t.Fatal("the adjusted grant is still admittable")
+	}
+	e.dp.relay.mu.Unlock()
 	rc.send(datapath.MustNewFrame(1, e.sandbox, req))
 	if f := rc.nextOn(1); f.GetSessionEnd().GetReason() != ownsandv1.SessionEndReason_SESSION_END_REASON_GRANT_INVALID {
 		t.Fatalf("request after expiry %v", f)
 	}
 	// The stream deadline ends an admitted stream.
-	g, _ := e.grant(ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_EXEC, req.GetExecId(), relaybinding.ExecDigest(req), time.Hour, 1500*time.Millisecond, "")
+	g, _ := e.grant(ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_EXEC, req.GetExecId(), relaybinding.ExecDigest(req), time.Hour, 2*time.Hour, "")
 	e.openOK(rc, 2, g.GetGrantId())
 	rc.send(datapath.MustNewFrame(2, e.sandbox, req))
+	for accepted := false; !accepted; {
+		f := rc.nextOn(2)
+		if f.GetSessionEnd() != nil {
+			t.Fatalf("stream ended before the deadline %v", f)
+		}
+		accepted = f.GetKind() == ownsandv1.DataFrameKind_DATA_FRAME_KIND_REQUEST_ACCEPTED
+	}
+	// Reach the stream deadline of the held grant without waiting for it.
+	e.dp.relay.sweep(e.grantReceived(g).Add(2 * time.Hour))
 	for {
 		f := rc.nextOn(2)
 		if f.GetSessionEnd() != nil {
@@ -1683,9 +1725,9 @@ func (e *relayEnv) noConn(d time.Duration) {
 func TestRelayErrorKeepsBackoff(t *testing.T) {
 	t.Parallel()
 	e := newRelayEnv(t, Timing{ReconnectMax: time.Second}, RelayLimits{})
-	get := scriptedRelay(e, -1)
+	s := scriptRelayRetries(e, 4, 0)
 	e.execGrant(e.execReq("/bin/sh", "-c", ":"))
-	assertRelayRetryBackoff(t, get)
+	wantDelays(t, s.waitDelays(t), 200*time.Millisecond, 400*time.Millisecond, 800*time.Millisecond, time.Second)
 }
 
 // logBuffer is a log sink that a test reads while the relay writes to it.
@@ -2595,10 +2637,11 @@ func TestRelayExpiredGrantAdmitsStreamWithinToleranceInRealTime(t *testing.T) {
 		t.Fatalf("the request is about to be sent %v before grant expiry", expiry.Sub(sent))
 	}
 	rc.send(request)
+	// The admission decision is made when the agent handles the request, not
+	// when this test reads the reply, so the read time is not asserted: the
+	// buffered REQUEST_ACCEPTED may be read late on a loaded machine. A missing
+	// frame still fails through the bounded nextOn read.
 	f := rc.nextOn(1)
-	if elapsed := time.Since(expiry); elapsed > tolerance {
-		t.Fatalf("the request response arrived %v after grant expiry, beyond the %v admission tolerance", elapsed, tolerance)
-	}
 	if f.GetKind() != ownsandv1.DataFrameKind_DATA_FRAME_KIND_REQUEST_ACCEPTED {
 		t.Fatalf("a request within the admission tolerance got %v", f)
 	}
@@ -2686,22 +2729,70 @@ func TestRelayCloseAfterFlushIsBoundedWhenWriterNeverReachesMarker(t *testing.T)
 	}
 }
 
+// observeFlushTimerAfterNormalClose runs the shutdown timer that arm installs
+// in a synctest bubble and reports how often the timer canceled the
+// connection after a simulated normal close. The writer's receipt of the nil
+// flush marker and the close that follows it happen at the same fake instant,
+// before the deadline, and the fake clock then passes the deadline, so the
+// result does not depend on wall-clock time or on a detached writer.
+func observeFlushTimerAfterNormalClose(t *testing.T, arm func(c *rconn, lostAt time.Time)) (timerCancels int) {
+	t.Helper()
+	const deadline = 200 * time.Millisecond
+	synctest.Test(t, func(t *testing.T) {
+		_, c := newManualConn(t, Timing{}, 4)
+		c.flushDeadline = deadline
+		canceled := make(chan struct{}, 2)
+		inner := c.cancel
+		c.cancel = func() { canceled <- struct{}{}; inner() }
+		arm(c, time.Now())
+		c.closeAfterFlush()
+		// The writer's step: the queue holds the nil marker, so the receive
+		// does not wait; a missing marker fails here instead of blocking.
+		select {
+		case frame := <-c.out:
+			if frame != nil {
+				t.Fatalf("the writer dequeued %v, want the nil flush marker", frame)
+			}
+		default:
+			t.Fatal("closeAfterFlush did not queue the flush marker")
+		}
+		if len(canceled) != 0 || c.ctx.Err() != nil {
+			t.Fatal("the deadline canceled the connection before the simulated normal close")
+		}
+		// The simulated normal close ends the connection without the timer.
+		inner()
+		synctest.Wait()
+		if c.ctx.Err() == nil {
+			t.Fatal("the simulated normal close did not end the connection")
+		}
+		time.Sleep(3 * deadline)
+		synctest.Wait()
+		timerCancels = len(canceled)
+	})
+	return timerCancels
+}
+
 // TestRelayCloseAfterFlushStopsItsTimerWhenTheConnectionEnds checks that a
 // connection that ends before the deadline is not canceled again: the timer
 // stops with the connection's context.
 func TestRelayCloseAfterFlushStopsItsTimerWhenTheConnectionEnds(t *testing.T) {
 	t.Parallel()
-	_, c := newManualConn(t, Timing{}, 4)
-	c.flushDeadline = 200 * time.Millisecond
-	canceled := make(chan struct{}, 2)
-	inner := c.cancel
-	c.cancel = func() { canceled <- struct{}{}; inner() }
-	go func() { <-c.out; inner() }()
-	c.armFlushDeadline(time.Now())
-	c.closeAfterFlush()
-	time.Sleep(600 * time.Millisecond)
-	if len(canceled) != 0 {
-		t.Fatal("the shutdown timer canceled a connection that had ended")
+	if got := observeFlushTimerAfterNormalClose(t, (*rconn).armFlushDeadline); got != 0 {
+		t.Fatalf("the shutdown timer canceled a connection that had ended %d time(s)", got)
+	}
+}
+
+// TestRelayCloseAfterFlushTimerStopCheckDetectsAMissingStop is the
+// counterfactual of the test above: a timer that does not stop with the
+// connection's context must make the same observation report a cancel at the
+// deadline. The arm function copies armFlushDeadline without its stop hook.
+func TestRelayCloseAfterFlushTimerStopCheckDetectsAMissingStop(t *testing.T) {
+	t.Parallel()
+	armWithoutStop := func(c *rconn, lostAt time.Time) {
+		time.AfterFunc(time.Until(lostAt.Add(c.flushDeadline)), c.cancel)
+	}
+	if got := observeFlushTimerAfterNormalClose(t, armWithoutStop); got != 1 {
+		t.Fatalf("a timer without the stop hook canceled the ended connection %d time(s), want 1", got)
 	}
 }
 
@@ -2987,63 +3078,80 @@ waitForClose:
 	caller.waitClosed()
 }
 
-// relayAttempt records the start and end of a relay or credential attempt.
-type relayAttempt struct {
-	started, ended time.Time
+// retryScript drives the reconnect loop of a relay without any real waiting.
+// It fails every relay connection at once, reports the scripted lifetime for
+// each connection that opened, and records each delay that the back-off
+// selected instead of sleeping it, so no scheduler or transport latency can
+// change the captured values. After want delays it parks the loop until the
+// relay closes.
+type retryScript struct {
+	mu     sync.Mutex
+	lives  []time.Duration
+	lived  int
+	want   int
+	delays []time.Duration
 }
 
-// scriptedRelay makes the control plane keep each relay connection open for
-// the matching duration of lives (the last value repeats) and then fail it
-// with an ordinary error, and records when each attempt started and ended.
-// A negative duration fails the connection at once.
-func scriptedRelay(e *relayEnv, lives ...time.Duration) func() []relayAttempt {
-	var mu sync.Mutex
-	var attempts []relayAttempt
-	e.cp.SetRelayHandler(func(ctx context.Context, _ string, _ *connect.BidiStream[ownsandv1.ConnectRequest, ownsandv1.ConnectResponse]) error {
-		mu.Lock()
-		n := len(attempts)
-		attempts = append(attempts, relayAttempt{started: time.Now()})
-		mu.Unlock()
-		life := lives[min(n, len(lives)-1)]
-		if life > 0 {
-			select {
-			case <-time.After(life):
-			case <-ctx.Done():
-			}
-		}
-		mu.Lock()
-		attempts[n].ended = time.Now()
-		mu.Unlock()
+// scriptRelayRetries installs a retryScript on the relay of e. The first
+// connection reports the first value of lives as its lifetime, and the last
+// value repeats. It must run before the first grant starts the loop.
+func scriptRelayRetries(e *relayEnv, want int, lives ...time.Duration) *retryScript {
+	s := &retryScript{lives: lives, want: want}
+	e.cp.SetRelayHandler(func(context.Context, string, *connect.BidiStream[ownsandv1.ConnectRequest, ownsandv1.ConnectResponse]) error {
 		return connect.NewError(connect.CodeUnavailable, errors.New("relay unavailable"))
 	})
-	return func() []relayAttempt {
-		mu.Lock()
-		defer mu.Unlock()
-		return append([]relayAttempt(nil), attempts...)
+	e.dp.relay.connLived = func(time.Time) time.Duration {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		life := s.lives[min(s.lived, len(s.lives)-1)]
+		s.lived++
+		return life
 	}
+	e.dp.relay.retryWait = func(ctx context.Context, d time.Duration) error {
+		s.mu.Lock()
+		s.delays = append(s.delays, d)
+		parked := len(s.delays) >= s.want
+		s.mu.Unlock()
+		if parked {
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		return nil
+	}
+	return s
 }
 
-// waitAttempts waits until the fixture recorded n finished attempts.
-func waitAttempts(t *testing.T, get func() []relayAttempt, n int) []relayAttempt {
+// livedCalls returns how many connection lifetimes the loop asked for.
+func (s *retryScript) livedCalls() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lived
+}
+
+// waitDelays waits until the loop selected the wanted number of delays and
+// returns them.
+func (s *retryScript) waitDelays(t *testing.T) []time.Duration {
 	t.Helper()
-	var got []relayAttempt
-	waitFor(t, fmt.Sprintf("%d relay attempts", n), func() bool {
-		got = get()
-		return len(got) > n || (len(got) == n && !got[n-1].ended.IsZero())
+	var got []time.Duration
+	waitFor(t, fmt.Sprintf("%d retry delays", s.want), func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		got = append([]time.Duration(nil), s.delays...)
+		return len(got) >= s.want
 	})
 	return got
 }
 
-func assertRelayRetryBackoff(t *testing.T, get func() []relayAttempt) {
+// wantDelays fails when delay i is outside the jittered range of step: the
+// back-off draws each delay between 80% of the step and the step itself.
+func wantDelays(t *testing.T, got []time.Duration, steps ...time.Duration) {
 	t.Helper()
-	// Back-off steps of 200, 400, 800 and 1000 ms have up to 20% downward
-	// jitter. These minimum gaps allow at most four attempts in
-	// the first 1.5 seconds after the initial attempt.
-	minimumGaps := []time.Duration{160 * time.Millisecond, 320 * time.Millisecond, 640 * time.Millisecond, 800 * time.Millisecond}
-	attempts := waitAttempts(t, get, len(minimumGaps)+1)
-	for i, minimum := range minimumGaps {
-		if gap := attempts[i+1].started.Sub(attempts[i].ended); gap < minimum {
-			t.Errorf("retry %d started %v after failure, want at least %v", i+1, gap, minimum)
+	if len(got) != len(steps) {
+		t.Fatalf("got %d delays %v, want %d", len(got), got, len(steps))
+	}
+	for i, step := range steps {
+		if low := step * 4 / 5; got[i] < low || got[i] > step {
+			t.Errorf("delay %d = %v, want between %v and %v", i+1, got[i], low, step)
 		}
 	}
 }
@@ -3051,24 +3159,19 @@ func assertRelayRetryBackoff(t *testing.T, get func() []relayAttempt) {
 // TestRelayLongLivedConnectionRestartsBackoff checks that a connection that
 // stayed open for the reset time and then ended with an ordinary error
 // restarts the back-off at its first 200-millisecond step, also when earlier
-// failures had raised it to ReconnectMax, and that the delay of a streak of
-// short connections keeps growing.
+// failures had raised it, and that the delay of a streak of short
+// connections keeps growing.
 func TestRelayLongLivedConnectionRestartsBackoff(t *testing.T) {
 	t.Parallel()
 	// Three connections that fail at once raise the back-off to 800 ms; the
-	// fourth lives longer than the reset time; the fifth is the redial.
+	// fourth lived for the reset time; the fifth is the redial.
 	e := newRelayEnv(t, Timing{ReconnectMax: time.Second, ReconnectReset: 300 * time.Millisecond}, RelayLimits{})
-	get := scriptedRelay(e, -1, -1, -1, 500*time.Millisecond, -1)
+	s := scriptRelayRetries(e, 5, 0, 0, 0, 300*time.Millisecond, 0)
 	e.execGrant(e.execReq("/bin/sh", "-c", ":"))
-	at := waitAttempts(t, get, 5)
-	gap := func(i int) time.Duration { return at[i+1].started.Sub(at[i].ended) }
-	t.Logf("delays between attempts: %v, %v, %v (short connections), %v (after the long-lived one)", gap(0), gap(1), gap(2), gap(3))
-	if gap(2) < 500*time.Millisecond {
-		t.Fatalf("the delay after the third short connection was %v; the back-off did not grow", gap(2))
-	}
-	if g := gap(3); g > 400*time.Millisecond {
-		t.Fatalf("the delay after a connection that lived 500 ms was %v, want at most the 200 ms first step", g)
-	}
+	wantDelays(t, s.waitDelays(t),
+		200*time.Millisecond, 400*time.Millisecond, 800*time.Millisecond, // short connections
+		200*time.Millisecond, // after the connection that lived for the reset time
+		400*time.Millisecond) // the streak of short connections starts again
 }
 
 // TestRelayRepeatedLongLivedConnectionsStayAtFirstStep checks that every
@@ -3076,30 +3179,21 @@ func TestRelayLongLivedConnectionRestartsBackoff(t *testing.T) {
 func TestRelayRepeatedLongLivedConnectionsStayAtFirstStep(t *testing.T) {
 	t.Parallel()
 	e := newRelayEnv(t, Timing{ReconnectMax: time.Second, ReconnectReset: 300 * time.Millisecond}, RelayLimits{})
-	get := scriptedRelay(e, 400*time.Millisecond)
+	s := scriptRelayRetries(e, 4, time.Hour)
 	e.execGrant(e.execReq("/bin/sh", "-c", ":"))
-	at := waitAttempts(t, get, 4)
-	t.Logf("delays after long-lived connections: %v, %v, %v", at[1].started.Sub(at[0].ended), at[2].started.Sub(at[1].ended), at[3].started.Sub(at[2].ended))
-	for i := 0; i < 3; i++ {
-		if g := at[i+1].started.Sub(at[i].ended); g > 400*time.Millisecond {
-			t.Fatalf("the delay after long-lived connection %d was %v, want at most the 200 ms first step", i+1, g)
-		}
-	}
+	wantDelays(t, s.waitDelays(t), 200*time.Millisecond, 200*time.Millisecond, 200*time.Millisecond, 200*time.Millisecond)
 }
 
 // TestRelayShortConnectionsKeepBackoffGrowing checks that connections that
 // end before the reset time never restart the back-off, even when each of
-// them lived for a while.
+// them lived for a while, and that the delay stops at ReconnectMax.
 func TestRelayShortConnectionsKeepBackoffGrowing(t *testing.T) {
 	t.Parallel()
 	e := newRelayEnv(t, Timing{ReconnectMax: time.Second, ReconnectReset: 300 * time.Millisecond}, RelayLimits{})
-	get := scriptedRelay(e, 100*time.Millisecond)
+	s := scriptRelayRetries(e, 5, 299*time.Millisecond)
 	e.execGrant(e.execReq("/bin/sh", "-c", ":"))
-	at := waitAttempts(t, get, 4)
-	gap := func(i int) time.Duration { return at[i+1].started.Sub(at[i].ended) }
-	if gap(2) < 500*time.Millisecond || gap(2) <= gap(0)+200*time.Millisecond {
-		t.Fatalf("delays %v, %v, %v after short connections; the back-off did not keep growing", gap(0), gap(1), gap(2))
-	}
+	wantDelays(t, s.waitDelays(t),
+		200*time.Millisecond, 400*time.Millisecond, 800*time.Millisecond, time.Second, time.Second)
 }
 
 // TestRelayCredentialFailureKeepsBackoffAtShortReset checks that a failure
@@ -3108,23 +3202,16 @@ func TestRelayShortConnectionsKeepBackoffGrowing(t *testing.T) {
 func TestRelayCredentialFailureKeepsBackoffAtShortReset(t *testing.T) {
 	t.Parallel()
 	e := newRelayEnv(t, Timing{ReconnectMax: time.Second, ReconnectReset: 20 * time.Millisecond}, RelayLimits{})
-	var mu sync.Mutex
-	var attempts []relayAttempt
-	hook := func(context.Context) error {
-		started := time.Now()
-		err := errors.New("credential unavailable")
-		mu.Lock()
-		attempts = append(attempts, relayAttempt{started: started, ended: time.Now()})
-		mu.Unlock()
-		return err
-	}
+	// A connection that opened would report a lifetime far above the reset
+	// time; the credential failure must not ask for one.
+	s := scriptRelayRetries(e, 4, time.Hour)
+	hook := func(context.Context) error { return errors.New("credential unavailable") }
 	e.beforeAuth.Store(&hook)
 	e.execGrant(e.execReq("/bin/sh", "-c", ":"))
-	assertRelayRetryBackoff(t, func() []relayAttempt {
-		mu.Lock()
-		defer mu.Unlock()
-		return append([]relayAttempt(nil), attempts...)
-	})
+	wantDelays(t, s.waitDelays(t), 200*time.Millisecond, 400*time.Millisecond, 800*time.Millisecond, time.Second)
+	if n := s.livedCalls(); n != 0 {
+		t.Fatalf("the loop measured %d connection lifetimes for failures before any connection opened", n)
+	}
 }
 
 // TestCloseJoinsPeerTeardownStartedByChannelLost covers a shutdown that

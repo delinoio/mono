@@ -1682,8 +1682,11 @@ function createMockTransportFor(
       revokeInvitation(req) {
         const { org, role } = membership(req.organizationId);
         requireAdmin(role);
+        // Invitation IDs are stored in canonical lowercase; like the server,
+        // match a caller's spelling case-insensitively.
+        const invitationId = req.invitationId.toLowerCase();
         const entry = org.invitations.find(
-          (i) => i.invitation.invitationId === req.invitationId,
+          (i) => i.invitation.invitationId === invitationId,
         );
         if (entry === undefined)
           throw new ConnectError("invitation not found", Code.NotFound);
@@ -1869,8 +1872,11 @@ function createMockTransportFor(
       revokeEnrollmentToken(req) {
         const { org, role } = membership(req.organizationId);
         requireAdmin(role);
+        // Enrollment token IDs are stored in canonical lowercase; like the
+        // server, match a caller's spelling case-insensitively.
+        const enrollmentTokenId = req.enrollmentTokenId.toLowerCase();
         const token = org.tokens.find(
-          (t) => t.enrollmentTokenId === req.enrollmentTokenId,
+          (t) => t.enrollmentTokenId === enrollmentTokenId,
         );
         if (token === undefined)
           throw new ConnectError("token not found", Code.NotFound);
@@ -2093,7 +2099,10 @@ function createMockTransportFor(
       revokeApiKey(req) {
         const { org, role } = membership(req.organizationId);
         requireAdmin(role);
-        const key = org.apiKeys.find((k) => k.apiKeyId === req.apiKeyId);
+        // API key IDs are stored in canonical lowercase; like the server,
+        // match a caller's spelling case-insensitively.
+        const apiKeyId = req.apiKeyId.toLowerCase();
+        const key = org.apiKeys.find((k) => k.apiKeyId === apiKeyId);
         if (key === undefined)
           throw new ConnectError("API key not found", Code.NotFound);
         if (key.state === ApiKeyState.REVOKED) return { apiKey: key };

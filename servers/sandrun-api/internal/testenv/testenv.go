@@ -110,6 +110,7 @@ type Env struct {
 	Logs   *SafeBuffer
 	// SecretKey is the key of the test keyring.
 	SecretKey      secrets.Key
+	requests       *RequestTracker
 	stopBackground func()
 	stop           func()
 }
@@ -298,7 +299,8 @@ func start(t testing.TB, database *db.DB, clock *Clock, key secrets.Key, opts []
 	if err != nil {
 		t.Fatalf("wire app: %v", err)
 	}
-	srv := httptest.NewUnstartedServer(a.Handler())
+	requests := &RequestTracker{}
+	srv := httptest.NewUnstartedServer(requests.Wrap(a.Handler()))
 	srv.EnableHTTP2 = true
 	srv.StartTLS()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -318,7 +320,7 @@ func start(t testing.TB, database *db.DB, clock *Clock, key secrets.Key, opts []
 	t.Cleanup(stop)
 	return &Env{
 		T: t, DB: database, App: a, Server: srv, Clock: clock, Logs: logs, SecretKey: key,
-		stopBackground: stopBackground, stop: stop,
+		requests: requests, stopBackground: stopBackground, stop: stop,
 	}
 }
 

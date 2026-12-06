@@ -435,9 +435,8 @@ func TestWithAttachedDiskPreservesInterruptedHostError(t *testing.T) {
 		t.Skip("requires a Unix shell")
 	}
 
-	dir := t.TempDir()
-	disk := filepath.Join(dir, "disk.img")
-	ready := filepath.Join(dir, "ready")
+	disk := stagedDisk(t)
+	ready := filepath.Join(t.TempDir(), "ready")
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	go func() {
@@ -517,9 +516,30 @@ func TestRunHostToolPreservesOrdinaryFailure(t *testing.T) {
 }
 
 func TestWithAttachedDiskRecoversInterruptedAttach(t *testing.T) {
-	disk := filepath.Join(t.TempDir(), "disk.img")
+	disk := stagedDisk(t)
 	const device = "/dev/disk4"
 	matched := diskInfoPlist(disk, device)
+	// The staged image is also reachable through a symlinked directory and a
+	// hard link, so only file identity can tell that these entries are the
+	// same file. The other file stands for an unrelated image that reuses the
+	// device name.
+	dir := filepath.Dir(disk)
+	aliasDir := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(dir, aliasDir); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	hardLink := filepath.Join(dir, "hard-link.img")
+	if err := os.Link(disk, hardLink); err != nil {
+		t.Skipf("hard links unavailable: %v", err)
+	}
+	otherFile := filepath.Join(dir, "other.img")
+	if err := os.WriteFile(otherFile, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	symlinkedDirectory := diskInfoPlist(filepath.Join(aliasDir, filepath.Base(disk)), device)
+	hardLinked := diskInfoPlist(hardLink, device)
+	differentFile := diskInfoPlist(otherFile, device)
+	relativePath := diskInfoPlist(filepath.Base(disk), device)
 	reused := diskInfoPlist(disk+".old", device)
 	absent := diskInfoPlist(disk, "/dev/disk5")
 	ambiguous := strings.Replace(attachPlist, "</array>", `<dict><key>dev-entry</key><string>/dev/disk9</string></dict></array>`, 1)
@@ -539,6 +559,11 @@ func TestWithAttachedDiskRecoversInterruptedAttach(t *testing.T) {
 		wantUnconfirmed bool
 	}{
 		{name: "complete output", output: attachPlist, inventories: []string{matched}, wantCalls: [][]string{info, detach}},
+		{name: "image path through a symlinked directory", output: attachPlist, inventories: []string{symlinkedDirectory}, wantCalls: [][]string{info, detach}},
+		{name: "image path through a hard link", output: attachPlist, inventories: []string{hardLinked}, wantCalls: [][]string{info, detach}},
+		{name: "image path names a different existing file", output: attachPlist, inventories: []string{differentFile}, wantCalls: [][]string{info}},
+		{name: "image path is relative", output: attachPlist, inventories: []string{relativePath}, wantCalls: [][]string{info}},
+		{name: "image path is empty", output: attachPlist, inventories: []string{diskInfoPlist("", device)}, wantCalls: [][]string{info}},
 		{name: "tail truncated after complete entry", output: attachPlist[:disk4EntryEnd], inventories: []string{matched}, wantCalls: [][]string{info, detach}},
 		{name: "force retry with fresh verification", output: attachPlist, inventories: []string{matched, matched}, detachErr: errors.New("busy"), wantCalls: [][]string{info, detach, info, force}},
 		{name: "reuse after normal detach error", output: attachPlist, inventories: []string{matched, reused}, detachErr: errors.New("busy"), wantCalls: [][]string{info, detach, info}, wantUnconfirmed: true},

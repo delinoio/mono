@@ -27,6 +27,14 @@ const (
 	// reaches PostgreSQL, so the server aborts the transaction and the client
 	// sees a connection error.
 	CommitFaultDropBeforeCommit
+	// CommitFaultDropAfterSend sends the COMMIT to PostgreSQL and drops the
+	// connection at once, without waiting for the reply. PostgreSQL keeps
+	// running the COMMIT, so a COMMIT that waits (for example in a deferred
+	// trigger that waits for a lock) stays in progress after the client has
+	// failed, and the transaction commits when the wait ends. The fault also
+	// discards the cancel request that pgx sends when it closes a failed
+	// connection, as a client whose network failed could not deliver it.
+	CommitFaultDropAfterSend
 )
 
 // CommitFault injects a lost COMMIT reply into pooled connections. It selects
@@ -38,6 +46,9 @@ type CommitFault struct {
 	marker []byte
 	mode   atomic.Int32
 	fired  atomic.Int32
+	// swallowCancel makes connections discard cancel requests; see
+	// CommitFaultDropAfterSend.
+	swallowCancel atomic.Bool
 }
 
 // NewCommitFault returns a disarmed fault for transactions whose server
@@ -66,6 +77,10 @@ func (f *CommitFault) Install(cfg *pgxpool.Config) {
 	}
 }
 
+// cancelRequestPrefix starts the 16-byte CancelRequest message: its length and
+// the request code 80877102.
+var cancelRequestPrefix = []byte{0, 0, 0, 16, 0x04, 0xd2, 0x16, 0x2e}
+
 // readyForQueryIdle is the ReadyForQuery message of an idle session.
 var readyForQueryIdle = []byte{'Z', 0, 0, 0, 5, 'I'}
 
@@ -86,6 +101,13 @@ func (c *faultConn) Write(p []byte) (int, error) {
 		c.mu.Unlock()
 		return 0, net.ErrClosed
 	}
+	if c.f.swallowCancel.Load() && bytes.HasPrefix(p, cancelRequestPrefix) {
+		// A cancel request arrives on its own connection; pretend that it was sent.
+		c.dropped = true
+		c.mu.Unlock()
+		_ = c.Conn.Close()
+		return len(p), nil
+	}
 	if sql, ok := simpleQuery(p); ok {
 		switch {
 		case bytes.EqualFold(sql, []byte("commit")):
@@ -93,6 +115,14 @@ func (c *faultConn) Write(p []byte) (int, error) {
 			if c.marked && mode != CommitFaultOff && c.f.mode.CompareAndSwap(int32(mode), int32(CommitFaultOff)) {
 				c.f.fired.Add(1)
 				c.marked = false
+				if mode == CommitFaultDropAfterSend {
+					c.f.swallowCancel.Store(true)
+					c.dropped = true
+					c.mu.Unlock()
+					n, err := c.Conn.Write(p)
+					_ = c.Conn.Close()
+					return n, err
+				}
 				if mode == CommitFaultDropBeforeCommit {
 					c.dropped = true
 					c.mu.Unlock()

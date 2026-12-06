@@ -77,6 +77,20 @@ func TestGitHubApp(t *testing.T) {
 	}
 }
 
+func TestGitHubAppWebhookSecretCountsCharacters(t *testing.T) {
+	keyPEM, _ := testPEM(t, false)
+	env := gitHubEnv(t, keyPEM)
+	secret := strings.Repeat("\u00e9", 16)
+	env[EnvGitHubAppWebhookSecret] = secret
+	cfg, err := Load(lookup(env))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.GitHub.WebhookSecret != secret {
+		t.Fatalf("webhook secret = %q, want the configured value", cfg.GitHub.WebhookSecret)
+	}
+}
+
 func TestGitHubAppInvalid(t *testing.T) {
 	keyPEM, _ := testPEM(t, false)
 	for _, tc := range []struct{ name, value, want string }{
@@ -85,6 +99,8 @@ func TestGitHubAppInvalid(t *testing.T) {
 		{EnvGitHubAppID, "abc", EnvGitHubAppID},
 		{EnvGitHubAppClientID, "with space", EnvGitHubAppClientID},
 		{EnvGitHubAppWebhookSecret, "short", EnvGitHubAppWebhookSecret},
+		// Eight U+00E9 are 16 UTF-8 bytes but only 8 characters.
+		{EnvGitHubAppWebhookSecret, strings.Repeat("\u00e9", 8), EnvGitHubAppWebhookSecret},
 		{EnvGitHubAppSlug, "SandRun_App", EnvGitHubAppSlug},
 		{EnvGitHubAppPrivateKey, "not a key", EnvGitHubAppPrivateKey},
 		{EnvGitHubAppPrivateKey, "-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END RSA PRIVATE KEY-----\n", EnvGitHubAppPrivateKey},
@@ -111,7 +127,7 @@ func TestGitHubAppInvalid(t *testing.T) {
 		if strings.Contains(tc.value, "://") && strings.Contains(err.Error(), tc.value) {
 			t.Errorf("%s=%q: error contains the configured URL", tc.name, tc.value)
 		}
-		for _, secret := range []string{"client-secret-value", "webhook-secret-value", "MII"} {
+		for _, secret := range []string{"client-secret-value", "webhook-secret-value", "MII", strings.Repeat("\u00e9", 8)} {
 			if strings.Contains(err.Error(), secret) {
 				t.Errorf("%s: error contains a secret", tc.name)
 			}

@@ -197,7 +197,11 @@ export type UsageReportResult = Message<"delino.accounts.v1.UsageReportResult"> 
   duplicate: boolean;
 
   /**
-   * True when no link overlapped the window, so nothing was deducted.
+   * True when no link overlapped the window when the server first applied
+   * the report, so nothing was deducted. The server evaluates the links
+   * once; a retry returns the stored result, so a report that was stored
+   * as unattributed stays unattributed (duplicate is true, with no ledger
+   * entry) even when a link that was created later overlaps the window.
    *
    * @generated from field: bool unattributed = 6;
    */
@@ -238,14 +242,16 @@ export type MeterUsage = Message<"delino.accounts.v1.MeterUsage"> & {
   meter: Meter;
 
   /**
-   * Sum of the reported quantities, in the unit of the meter.
+   * Sum of the reported quantities, in the unit of the meter. A sum above
+   * 9223372036854775807 is returned as 9223372036854775807.
    *
    * @generated from field: int64 quantity = 2;
    */
   quantity: bigint;
 
   /**
-   * Sum of the reported amounts.
+   * Sum of the reported amounts. A sum above 9223372036854775807 is returned
+   * as 9223372036854775807.
    *
    * @generated from field: int64 amount_usd_micros = 3;
    */
@@ -324,14 +330,16 @@ export type UsageSummaryRow = Message<"delino.accounts.v1.UsageSummaryRow"> & {
   meter: Meter;
 
   /**
-   * Sum of the quantities, in the unit of the meter.
+   * Sum of the quantities, in the unit of the meter. A sum above
+   * 9223372036854775807 is returned as 9223372036854775807.
    *
    * @generated from field: int64 quantity = 4;
    */
   quantity: bigint;
 
   /**
-   * Sum of the amounts.
+   * Sum of the amounts. A sum above 9223372036854775807 is returned as
+   * 9223372036854775807.
    *
    * @generated from field: int64 amount_usd_micros = 5;
    */
@@ -831,7 +839,8 @@ export type ListUsageSummaryResponse = Message<"delino.accounts.v1.ListUsageSumm
 
   /**
    * Sum of amount_usd_micros of every row of the month, also of rows on
-   * other pages.
+   * other pages. A sum above 9223372036854775807 is returned as
+   * 9223372036854775807.
    *
    * @generated from field: int64 total_amount_usd_micros = 3;
    */
@@ -1069,6 +1078,16 @@ export const UsageService: GenService<{
    * on its former billing account. A report without an overlapping link is
    * stored as unattributed usage (kept 7 years, nothing deducted) and
    * returns unattributed set to true. Usage is never dropped.
+   *
+   * The server evaluates the eligible links once, when it first applies a
+   * report. A retry with the same key returns that stored result and never
+   * attributes the report again. A stored unattributed result stays
+   * unattributed: the retry returns duplicate set to true and unattributed
+   * set to true, with no billing account and no ledger entry, and charges
+   * nothing, even when a link that was created later overlaps the window.
+   * For example, a first link can take its link time inside the window of
+   * a report that was already stored as unattributed, because a report
+   * window can end up to 1 minute after the server time.
    *
    * @generated from rpc delino.accounts.v1.UsageService.ReportUsage
    */

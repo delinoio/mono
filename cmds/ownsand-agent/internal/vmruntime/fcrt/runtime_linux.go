@@ -219,6 +219,16 @@ func fileExists(p string) bool {
 	return err == nil && st.Mode().IsRegular()
 }
 
+// isPinnedVersionBanner reports whether the first line of `firecracker
+// --version` names exactly the pinned release: the line must read
+// "Firecracker <PinnedVersion>" and the version must be a whole token, so that
+// "v1.17.0-rc.1", "v1.17.01" and text that merely quotes the pinned version
+// ("unknown (expected v1.17.0)") do not count as a match.
+func isPinnedVersionBanner(line string) bool {
+	fields := strings.Fields(line)
+	return len(fields) >= 2 && fields[0] == "Firecracker" && fields[1] == PinnedVersion
+}
+
 // Capabilities runs the hypervisor checks.
 func (r *Runtime) Capabilities(ctx context.Context) vmruntime.Capabilities {
 	var caps vmruntime.Capabilities
@@ -243,7 +253,7 @@ func (r *Runtime) Capabilities(ctx context.Context) vmruntime.Capabilities {
 		v := strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0])
 		fc = true
 		detail := v
-		if !strings.Contains(v, PinnedVersion) {
+		if !isPinnedVersionBanner(v) {
 			detail += "; this agent is tested with Firecracker " + PinnedVersion
 		}
 		check("firecracker-binary", true, detail)
@@ -1246,7 +1256,9 @@ func copyDiskWith(ctx context.Context, src, dst string, clone func(out, in *os.F
 // copyExtents copies the data extents of in to the same offsets of out and
 // sets out to the logical size of in, so that holes of in stay holes in out
 // where the file system supports sparse files. A source file system without
-// SEEK_DATA support is copied densely.
+// SEEK_DATA support is copied densely. A source that shrinks below the size
+// recorded at the start of the copy, while it is copied, fails the copy with
+// errDiskShrank instead of returning a zero-filled image of the old size.
 func copyExtents(ctx context.Context, out, in *os.File, afterChunk func()) error {
 	info, err := in.Stat()
 	if err != nil {
@@ -1293,16 +1305,28 @@ func copyExtents(ctx context.Context, out, in *os.File, afterChunk func()) error
 			}
 			if rerr != nil {
 				if errors.Is(rerr, io.EOF) {
-					end = pos // the source shrank while copying
-					break
+					// The source ended inside an extent that was data when
+					// the copy started: it shrank while copying.
+					return fmt.Errorf("%w: end of file at byte %d of %d", errDiskShrank, pos, size)
 				}
 				return rerr
 			}
 		}
 		off = end
 	}
+	// An extent scan that ends in a hole (ENXIO) cannot tell a source that
+	// shrank from a trailing hole, so compare the size again before the
+	// destination is extended to the recorded size.
+	if info, err := in.Stat(); err != nil {
+		return err
+	} else if info.Size() < size {
+		return fmt.Errorf("%w: size is %d, was %d", errDiskShrank, info.Size(), size)
+	}
 	return out.Truncate(size)
 }
+
+// errDiskShrank reports a source disk that became smaller while it was copied.
+var errDiskShrank = errors.New("fcrt: source disk shrank while copying")
 
 // diskCopyChunk bounds the work between two cancellation checks of copyDisk.
 const diskCopyChunk = 4 << 20

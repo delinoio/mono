@@ -13,8 +13,15 @@ import (
 	"github.com/delinoio/mono/servers/internal/dbtesturl"
 )
 
-func TestPoolOptionQuerySeparators(t *testing.T) {
-	t.Parallel()
+// Not parallel: t.Setenv clears the libpq service variables for the whole
+// process, and Go rejects t.Setenv in a parallel test or subtest. pgx reads
+// PGSERVICE and PGSERVICEFILE while it parses even a fixture URL that names
+// no service, so a developer or CI shell that sets them to a missing profile
+// would otherwise fail the parse and hide what this test checks. An empty
+// value counts as unset for pgx. The parse needs no network or database.
+func TestPoolOptionQuerySeparators(t *testing.T) { //nolint:paralleltest // Not parallel: t.Setenv, see the comment above.
+	t.Setenv("PGSERVICE", "")
+	t.Setenv("PGSERVICEFILE", "")
 	const options = "pool_max_conns=4&application_name=accounts-dbtest"
 	for _, tc := range []struct {
 		name string
@@ -26,7 +33,6 @@ func TestPoolOptionQuerySeparators(t *testing.T) {
 		{"trailing ampersand", "postgres://u:p@localhost:5432/db?sslmode=disable&"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
 			got := dbtesturl.AppendParams(tc.base, options)
 			if !strings.HasPrefix(got, tc.base) {
 				t.Errorf("AppendParams changed the existing bytes: %q", got)

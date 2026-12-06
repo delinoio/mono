@@ -12,7 +12,7 @@ import type {
   Query,
   UseInfiniteQueryResult,
 } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { LIST_PAGE_SIZE } from "./api.ts";
 
 /** The page of a list RPC that this app reads completely. */
@@ -193,6 +193,9 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
       refetchOnWindowFocus: canRefetchListOnLifecycle,
     },
   );
+  // The rows of a chain that failed with a repeated token while its
+  // replacement chain loads; see the recovery below.
+  const [recoveryItems, setRecoveryItems] = useState<Item[] | undefined>();
   const {
     data,
     dataUpdatedAt,
@@ -244,16 +247,41 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
   ]);
 
   const seen = new Set<string>();
-  const items: Item[] = [];
+  const loadedItems: Item[] = [];
   for (const page of data?.pages ?? []) {
     for (const item of read(page).items) {
       const id = itemKey(item);
       if (!seen.has(id)) {
         seen.add(id);
-        items.push(item);
+        loadedItems.push(item);
       }
     }
   }
+  // The recovery of a repeated token reads the list again from the first page
+  // with the page count of the failed chain, so TanStack Query publishes each
+  // page of the replacement chain as it arrives and a page that fails later
+  // would leave an incomplete replacement. The replacement chain is complete
+  // when its last page has an empty token and nothing is fetching or failed.
+  // Until then the rows of the failed chain stay, and the replacement appears
+  // together. A failed recovery keeps them, and the next retry or a later
+  // successful chain ends the recovery.
+  const recoveryComplete =
+    !hasNextPage &&
+    !repeatedToken &&
+    fetchStatus === "idle" &&
+    !isFetchNextPageError &&
+    !isRefetchError;
+  const recovering =
+    recoveryItems !== undefined && data !== undefined && !recoveryComplete;
+  useEffect(() => {
+    if (
+      recoveryItems !== undefined &&
+      (data === undefined || recoveryComplete)
+    ) {
+      setRecoveryItems(undefined);
+    }
+  }, [recoveryItems, data, recoveryComplete]);
+  const items = recovering ? recoveryItems : loadedItems;
   return {
     items,
     isPending: query.isPending,
@@ -275,10 +303,12 @@ export function useAllPages<I extends DescMessage, O extends DescMessage, Item>(
     refetch: () => refetch({ cancelRefetch: false }),
     // The token of a repeated chain cannot be requested again, so the retry
     // reads the list again from the first page. The loaded items stay until
-    // the new chain replaces them.
-    retryContinuation: () =>
-      repeatedToken
-        ? refetch({ cancelRefetch: false })
-        : fetchNextPage({ cancelRefetch: false }),
+    // the whole new chain has loaded. A retry of a later page that failed
+    // resumes at that page.
+    retryContinuation: () => {
+      if (!repeatedToken) return fetchNextPage({ cancelRefetch: false });
+      setRecoveryItems(items);
+      return refetch({ cancelRefetch: false });
+    },
   };
 }

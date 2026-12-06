@@ -92,7 +92,11 @@ func decodePlistValue(d *xml.Decoder, start xml.StartElement) (plistValue, error
 		}
 	case "dict":
 		v := plistValue{kind: plistDict, dict: map[string]plistValue{}}
+		// The plist DTD requires every <key> to be followed by exactly one
+		// value. haveKey is tracked apart from key because an empty-string key
+		// is valid.
 		key := ""
+		haveKey := false
 		for {
 			tok, err := d.Token()
 			if err != nil {
@@ -101,17 +105,28 @@ func decodePlistValue(d *xml.Decoder, start xml.StartElement) (plistValue, error
 			switch e := tok.(type) {
 			case xml.StartElement:
 				if e.Name.Local == "key" {
+					if haveKey {
+						return plistValue{}, fmt.Errorf("<key> follows <key> %q before its value", key)
+					}
 					if err := d.DecodeElement(&key, &e); err != nil {
 						return plistValue{}, err
 					}
+					haveKey = true
 					continue
+				}
+				if !haveKey {
+					return plistValue{}, fmt.Errorf("<%s> value has no preceding <key>", e.Name.Local)
 				}
 				item, err := decodePlistValue(d, e)
 				if err != nil {
 					return plistValue{}, err
 				}
 				v.dict[key] = item
+				key, haveKey = "", false
 			case xml.EndElement:
+				if haveKey {
+					return plistValue{}, fmt.Errorf("<key> %q has no value before the end of its <dict>", key)
+				}
 				return v, nil
 			}
 		}
@@ -279,6 +294,55 @@ func TestLaunchdDaemonRejectsInvalidPlist(t *testing.T) {
 				t.Fatal("restart policy accepted an invalid SuccessfulExit")
 			}
 		})
+	}
+}
+
+// Every <key> in a plist dictionary is followed by exactly one value, so the
+// decoder must not let a second key, a second value or a bare value overwrite
+// or drop an entry silently.
+func TestDecodePlistEnforcesKeyValuePairs(t *testing.T) {
+	wrap := func(root string) string {
+		return "<plist>" + root + "</plist>"
+	}
+	for _, tc := range []struct {
+		name string
+		doc  string
+	}{
+		{"value without key", wrap("<dict><string>v</string></dict>")},
+		{"second key before value", wrap("<dict><key>a</key><key>b</key><string>v</string></dict>")},
+		{"second value after a pair", wrap("<dict><key>a</key><string>v</string><string>w</string></dict>")},
+		{"close with pending key", wrap("<dict><key>a</key></dict>")},
+		{"close with pending empty key", wrap("<dict><key></key></dict>")},
+		{"nested value without key", wrap("<dict><key>a</key><dict><string>v</string></dict></dict>")},
+		{"nested second key before value", wrap("<dict><key>a</key><dict><key>b</key><key>c</key><true/></dict></dict>")},
+		{"nested second value after a pair", wrap("<dict><key>a</key><dict><key>b</key><true/><false/></dict></dict>")},
+		{"nested close with pending key", wrap("<dict><key>a</key><dict><key>b</key></dict></dict>")},
+		{"array element dict without key", wrap("<dict><key>a</key><array><dict><true/></dict></array></dict>")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if plist, err := decodePlist(tc.doc); err == nil {
+				t.Fatalf("decodePlist accepted an unpaired dictionary: %v", plist)
+			}
+		})
+	}
+
+	empty, err := decodePlist(wrap("<dict/>"))
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("empty root dictionary = %v, %v", empty, err)
+	}
+	empty, err = decodePlist(wrap("<dict></dict>"))
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("explicitly closed empty root dictionary = %v, %v", empty, err)
+	}
+	plist, err := decodePlist(wrap("<dict><key></key><string>v</string><key>n</key><dict/></dict>"))
+	if err != nil {
+		t.Fatalf("decodePlist rejected an empty-string key paired with a value: %v", err)
+	}
+	if got := plist[""]; got.kind != plistString || got.text != "v" {
+		t.Errorf("empty-string key value = %+v, want string v", got)
+	}
+	if got := plist["n"]; got.kind != plistDict || len(got.dict) != 0 {
+		t.Errorf("nested empty dictionary = %+v", got)
 	}
 }
 

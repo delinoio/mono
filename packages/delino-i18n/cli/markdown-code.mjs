@@ -129,12 +129,17 @@ export function readReferenceDefinition(text, prefix) {
     title && text.slice(end + gap.length + title[0].length).match(lineEnd);
   if (trailing) {
     end += gap.length + title[0].length + trailing[0].length;
-  } else if (!lineEnd.test(text.slice(end))) {
+  } else {
+    // A destination-only definition covers the trailing spaces and tabs of
+    // its line too, so that the next definition starts on the line after
+    // `end` as it does after a title.
+    const destinationOnly = text.slice(end).match(lineEnd);
     // Prose after the destination, or after a title that began on the
     // destination line, means the line is a paragraph, not a definition
     // (CommonMark). A title that begins on a later line and fails to end its
     // line is dropped and the destination-only definition stays.
-    return;
+    if (!destinationOnly) return;
+    end += destinationOnly[0].length;
   }
   return {
     labelText,
@@ -158,11 +163,55 @@ const blankLine = /^ *$/u;
 // records these line starts as the places where a definition can begin.
 const definitionLine = /^ {0,3}\[/u;
 const commentStart = /^ {0,3}<!--/u;
-// CommonMark HTML block type 1: the block starts at a `pre`, `script`, `style`
-// or `textarea` open tag and ends at the line that contains any of their
-// closing tags, so a backtick line inside it is raw text, not a fence.
-const rawHtmlStart = /^ {0,3}<(?:pre|script|style|textarea)(?:[ \t>]|$)/iu;
+// CommonMark HTML blocks other than comments (type 2). The scan tracks them
+// only to find where they end, because their lines are raw HTML: a fence
+// marker, a heading or a link inside one is literal text.
+//   type 1: a `pre`, `script`, `style` or `textarea` open tag, up to the line
+//     that contains any of their closing tags;
+//   type 3: `<?`, up to the line that contains `?>` (`<?>` ends at once);
+//   type 4: `<!` and a letter, up to the line that contains `>`;
+//   type 5: `<![CDATA[`, up to the line that contains `]]>`;
+//   type 6: an open or closing tag of a block-level name, up to a blank line;
+//   type 7: a complete open or closing tag alone on its line, up to a blank
+//     line. Type 7 cannot interrupt a paragraph.
 const rawHtmlEnd = /<\/(?:pre|script|style|textarea)>/iu;
+const BLOCK_TAG_NAMES = [
+  ...["address", "article", "aside", "base", "basefont", "blockquote", "body"],
+  ...["caption", "center", "col", "colgroup", "dd", "details", "dialog", "dir"],
+  ...["div", "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form"],
+  ...["frame", "frameset", "h1", "h2", "h3", "h4", "h5", "h6", "head"],
+  ...["header", "hr", "html", "iframe", "legend", "li", "link", "main", "menu"],
+  ...["menuitem", "nav", "noframes", "ol", "optgroup", "option", "p", "param"],
+  ...["search", "section", "summary", "table", "tbody", "td", "tfoot", "th"],
+  ...["thead", "title", "tr", "track", "ul"],
+];
+const HTML_BLOCK_STARTS = [
+  {
+    start: /^ {0,3}<(?:pre|script|style|textarea)(?:[ \t>]|$)/iu,
+    end: rawHtmlEnd,
+  },
+  { start: /^ {0,3}<\?/u, end: /\?>/u },
+  { start: /^ {0,3}<!(?=[A-Za-z])/u, end: />/u },
+  { start: /^ {0,3}<!\[CDATA\[/u, end: /\]\]>/u },
+  {
+    start: new RegExp(
+      `^ {0,3}</?(?:${BLOCK_TAG_NAMES.join("|")})(?:[ \\t]|/?>|$)`,
+      "iu",
+    ),
+  },
+];
+
+// The HTML block that a line of `content` (after its container markers)
+// starts, or undefined. The result holds the `end` pattern that a line of the
+// block matches to close it (undefined: a blank line closes it); the start
+// line is tested too. A paragraph is not interrupted by a type 7 block.
+function htmlBlockStart(content, interruptsParagraph) {
+  for (const { start, end } of HTML_BLOCK_STARTS) {
+    if (start.test(content)) return { end };
+  }
+  if (!interruptsParagraph && HTML_BLOCK_TYPE_7.test(content)) return {};
+}
+
 const openingFence = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)$/u;
 const closingFence = /^ {0,3}(`{3,}|~{3,}) *$/u;
 
@@ -268,7 +317,7 @@ function* markdownBlocks(text, bodyStart) {
       continue;
     }
     if (sameContainer && block?.kind === "rawHtml") {
-      if (rawHtmlEnd.test(content)) block = undefined;
+      if (block.end ? block.end.test(content) : blank) block = undefined;
       continue;
     }
     if (
@@ -312,7 +361,7 @@ function* markdownBlocks(text, bodyStart) {
       !atxHeading.test(content) &&
       !fenceMarker(content) &&
       !commentStart.test(content) &&
-      !rawHtmlStart.test(content) &&
+      !htmlBlockStart(content, true) &&
       !thematicBreak.test(content)
     ) {
       // A paragraph can continue on an indented line or without all of its
@@ -349,8 +398,9 @@ function* markdownBlocks(text, bodyStart) {
       }
       continue;
     }
-    if (rawHtmlStart.test(content)) {
-      if (!rawHtmlEnd.test(content)) block = { kind: "rawHtml" };
+    const html = htmlBlockStart(content, false);
+    if (html) {
+      if (!html.end?.test(content)) block = { kind: "rawHtml", end: html.end };
       continue;
     }
     const marker = fenceMarker(content);
@@ -390,9 +440,34 @@ const HTML_TAG = new RegExp(
   "uy",
 );
 
+// HTML block type 7: a complete open or closing tag alone on its line. The
+// line is a single line, so a tag that spans lines never matches.
+const HTML_BLOCK_TYPE_7 = new RegExp(
+  `^ {0,3}(?:${HTML_TAG.source})[ \\t]*$`,
+  "u",
+);
+
+// CommonMark angle-bracket autolinks. A URI autolink is a scheme of 2 to 32
+// characters (a letter, then letters, digits, `+`, `.` or `-`), a colon and
+// any characters except whitespace, control characters, `<` and `>`. An email
+// autolink is the HTML5 email address grammar. The scanner treats both forms
+// as one protected destination whatever the scheme, so a translation cannot
+// change, drop or duplicate an address or a `mailto:` or other URI target.
+export const ANGLE_AUTOLINK = new RegExp(
+  "<(?:" +
+    "[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\\s\\x00-\\x1f<>]*" +
+    "|[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9]" +
+    "(?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?" +
+    "(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*" +
+    ")>",
+  "u",
+);
+const ANGLE_AUTOLINK_AT = new RegExp(ANGLE_AUTOLINK.source, "uy");
+
 // Backtick runs pair as CommonMark code spans, which bind tighter than link
-// syntax. Raw HTML tags bind just as tightly. Between runs, an HTML tag is
-// skipped whole, and so is a `](` that closes a bracket pair and forms a valid
+// syntax. Raw HTML tags and angle-bracket autolinks bind just as tightly (an
+// autolink destination can hold a backtick). Between runs, an HTML tag or an
+// autolink is skipped whole, and so is a `](` that closes a bracket pair and forms a valid
 // inline link (its destination and title), so a backtick there never opens or
 // closes a span. A run that follows a skipped region still pairs normally; a
 // span that starts before such a region keeps its precedence, as in CommonMark.
@@ -442,7 +517,11 @@ function scanInlineCode(text, start, end, ranges) {
       } else if (char === "<") {
         HTML_COMMENT.lastIndex = position;
         HTML_TAG.lastIndex = position;
-        const tag = HTML_COMMENT.exec(paragraph) ?? HTML_TAG.exec(paragraph);
+        ANGLE_AUTOLINK_AT.lastIndex = position;
+        const tag =
+          HTML_COMMENT.exec(paragraph) ??
+          HTML_TAG.exec(paragraph) ??
+          ANGLE_AUTOLINK_AT.exec(paragraph);
         if (tag) skipEnd = position + tag[0].length;
       }
       position++;

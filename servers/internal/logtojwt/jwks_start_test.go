@@ -20,16 +20,30 @@ const jwksStartTimeout = 10 * time.Second
 // waitForJWKSStart waits until the JWKS handler reports its first request,
 // the validation finishes early, or the deadline passes. An early result or a
 // missing signal is returned as a local diagnostic instead of hanging.
-func waitForJWKSStart(started <-chan context.Context, done <-chan error, deadline time.Duration) error {
+//
+// A handler start that is already buffered wins over a completed validation:
+// the select below picks randomly when both are ready, so on a completion it
+// checks the start channel once more. When the start is present the helper
+// accepts it and returns the consumed validation result on a replacement
+// channel, so the caller still reads the original result. Callers must read
+// the validation result from the returned channel, not from done.
+func waitForJWKSStart(started <-chan context.Context, done <-chan error, deadline time.Duration) (<-chan error, error) {
 	timer := time.NewTimer(deadline)
 	defer timer.Stop()
 	select {
 	case <-started:
-		return nil
+		return done, nil
 	case err := <-done:
-		return fmt.Errorf("validation returned before the JWKS request started (err=%w)", wrapNil(err))
+		select {
+		case <-started:
+			replay := make(chan error, 1)
+			replay <- err
+			return replay, nil
+		default:
+		}
+		return nil, fmt.Errorf("validation returned before the JWKS request started (err=%w)", wrapNil(err))
 	case <-timer.C:
-		return errors.New("JWKS handler never received a request before the test deadline")
+		return nil, errors.New("JWKS handler never received a request before the test deadline")
 	}
 }
 
@@ -45,7 +59,7 @@ func TestWaitForJWKSStartReportsEarlyCompletion(t *testing.T) {
 	started := make(chan context.Context, 1)
 	done := make(chan error, 1)
 	done <- errUnknownKeyID
-	err := waitForJWKSStart(started, done, jwksStartTimeout)
+	_, err := waitForJWKSStart(started, done, jwksStartTimeout)
 	if err == nil || !errors.Is(err, errUnknownKeyID) || !strings.Contains(err.Error(), "before the JWKS request started") {
 		t.Fatalf("early completion diagnostic = %v", err)
 	}
@@ -54,7 +68,7 @@ func TestWaitForJWKSStartReportsEarlyCompletion(t *testing.T) {
 func TestWaitForJWKSStartReportsMissingSignal(t *testing.T) {
 	started := make(chan context.Context, 1)
 	done := make(chan error, 1)
-	err := waitForJWKSStart(started, done, 0)
+	_, err := waitForJWKSStart(started, done, 0)
 	if err == nil || !strings.Contains(err.Error(), "never received a request") {
 		t.Fatalf("missing signal diagnostic = %v", err)
 	}
@@ -63,8 +77,37 @@ func TestWaitForJWKSStartReportsMissingSignal(t *testing.T) {
 func TestWaitForJWKSStartReturnsOnSignal(t *testing.T) {
 	started := make(chan context.Context, 1)
 	started <- t.Context()
-	if err := waitForJWKSStart(started, make(chan error, 1), jwksStartTimeout); err != nil {
+	done := make(chan error, 1)
+	result, err := waitForJWKSStart(started, done, jwksStartTimeout)
+	if err != nil {
 		t.Fatalf("signaled start returned %v", err)
+	}
+	done <- errTimeoutForTest
+	if got := <-result; got != errTimeoutForTest {
+		t.Fatalf("result after start = %v, want %v", got, errTimeoutForTest)
+	}
+}
+
+// errTimeoutForTest stands for a validation result that is already delivered.
+var errTimeoutForTest = errors.New("validation timed out")
+
+// TestWaitForJWKSStartKeepsResultWhenStartAndCompletionAreBuffered covers the
+// case where both channels are ready. Repeating it exercises both select
+// outcomes; every iteration must accept the start and preserve the result.
+func TestWaitForJWKSStartKeepsResultWhenStartAndCompletionAreBuffered(t *testing.T) {
+	t.Parallel()
+	for range 200 {
+		started := make(chan context.Context, 1)
+		done := make(chan error, 1)
+		started <- t.Context()
+		done <- errTimeoutForTest
+		result, err := waitForJWKSStart(started, done, jwksStartTimeout)
+		if err != nil {
+			t.Fatalf("buffered start and completion returned %v", err)
+		}
+		if got := <-result; got != errTimeoutForTest {
+			t.Fatalf("preserved result = %v, want %v", got, errTimeoutForTest)
+		}
 	}
 }
 
@@ -75,7 +118,7 @@ func TestValidatorRejectsInvalidTypeBeforeFetch(t *testing.T) {
 	gate := f.park(t, key.Public())
 	v := NewValidator(f.config)
 	raw := signToken(t, jose.EdDSA, key, "JWT", testClaims(f.now))
-	err := waitForJWKSStart(gate.started, validateAsync(v, t.Context(), raw), jwksStartTimeout)
+	_, err := waitForJWKSStart(gate.started, validateAsync(v, t.Context(), raw), jwksStartTimeout)
 	assertReason(t, err, RejectTokenType, nil)
 	assertRequests(t, f, 0)
 }

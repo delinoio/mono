@@ -43,6 +43,18 @@ func (f *fixture) createTransactionRequests() int {
 	return n
 }
 
+// transactionLookups counts the GET /transactions/{id} requests sent to
+// Paddle for one transaction ID.
+func (f *fixture) transactionLookups(id string) int {
+	n := 0
+	for _, r := range f.paddle.Requests() {
+		if r.Method == http.MethodGet && r.Path == "/transactions/"+id {
+			n++
+		}
+	}
+	return n
+}
+
 // A success answer whose transaction cannot open a checkout leaves no
 // checkout row and no subscription change, and the caller gets the
 // provider-unavailable answer. The next start call asks Paddle again.
@@ -105,9 +117,15 @@ func TestStartSubscriptionReusesThePendingCheckout(t *testing.T) {
 	for _, status := range []string{paddle.TransactionStatusDraft, paddle.TransactionStatusReady, paddle.TransactionStatusBilled} {
 		t.Run(status, func(t *testing.T) {
 			f.paddle.SetTransactionStatus(first, status)
+			lookupsBefore := f.transactionLookups(first)
 			id, err := f.startCheckout(acct)
 			if err != nil || id != first {
 				t.Fatalf("repeat start = %q, %v, want %q", id, err, first)
+			}
+			// The repeat attempt reuses the stored checkout only after
+			// Paddle confirms it, so it must look up the stored ID once.
+			if n := f.transactionLookups(first) - lookupsBefore; n != 1 {
+				t.Fatalf("lookups of %q during the repeat start = %d, want 1", first, n)
 			}
 		})
 	}
@@ -217,10 +235,16 @@ func TestStartSubscriptionPreservesUnconfirmedCheckout(t *testing.T) {
 				t.Fatalf("first start = %q, %v", first, err)
 			}
 			f.paddle.Respond("GET /transactions/"+first, tt.status, strings.ReplaceAll(tt.body, "{id}", first))
+			lookupsBefore := f.transactionLookups(first)
 
 			id, err := f.startCheckout(acct)
 			if id != "" || connect.CodeOf(err) != connect.CodeUnavailable {
 				t.Fatalf("repeat start = %q, %v, want unavailable", id, err)
+			}
+			// The stored checkout stays unconfirmed: one lookup of its ID
+			// and no replacement transaction (checked below).
+			if n := f.transactionLookups(first) - lookupsBefore; n != 1 {
+				t.Fatalf("lookups of %q during the repeat start = %d, want 1", first, n)
 			}
 			sub, err := LoadSubscription(ctx(), f.db.Pool, acct, false)
 			if err != nil || sub.Status != SubscriptionPending || sub.CheckoutTransactionID != first {

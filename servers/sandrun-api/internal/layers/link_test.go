@@ -75,7 +75,10 @@ func TestOwnSandLink(t *testing.T) {
 	if _, err := client.ListDevices(ctx); connect.CodeOf(err) != connect.CodeUnauthenticated {
 		t.Fatalf("revoked key: %v", err)
 	}
-	got, _ = w.env.User(w.org.Member).OwnSandLink.GetOwnSandLink(ctx, connect.NewRequest(&sandrunv1.GetOwnSandLinkRequest{OrganizationId: w.org.ID}))
+	got, err = w.env.User(w.org.Member).OwnSandLink.GetOwnSandLink(ctx, connect.NewRequest(&sandrunv1.GetOwnSandLinkRequest{OrganizationId: w.org.ID}))
+	if err != nil {
+		t.Fatalf("get link after unauthenticated: %v", err)
+	}
 	if got.Msg.GetLink().GetState() != sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_INVALID {
 		t.Fatalf("state after unauthenticated: %v", got.Msg.GetLink())
 	}
@@ -469,6 +472,15 @@ func TestOwnSandLinkCredentialTimesFollowWriteOrder(t *testing.T) {
 			thirdLink := waitSet(startSet(ownsandKey('d')))
 			if !proto.Equal(thirdLink, secondLink) {
 				t.Fatalf("Set after clock moved backwards = %v, want %v", thirdLink, secondLink)
+			}
+			// The fake accepts only the newest key, so a client read proves that the
+			// third Set stored its key even though the link metadata is unchanged.
+			client, _, err := w.l.Links.Client(ctx, w.org.ID)
+			if err != nil {
+				t.Fatalf("Client after clock moved backwards: %v", err)
+			}
+			if _, err := client.ListDevices(ctx); err != nil {
+				t.Fatalf("ListDevices with the third key: %v", err)
 			}
 		})
 	}

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"sync"
 	"testing"
+	"time"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
@@ -34,14 +35,25 @@ type admissionVendor struct {
 	releases []string
 	observed []string
 	owner    AdmissionOwner
+	// holdRelease, when set, makes Release wait for its context to end and
+	// then report an unconfirmed release. Closing it ends the wait.
+	holdRelease chan struct{}
 }
 
 func (v *admissionVendor) Vendor() sandrunv1.AgentVendor { return fixtureVendor }
 
-func (v *admissionVendor) Release(_ context.Context, _ integration.Integration, c *Claim, _ *work.Request) (bool, error) {
+func (v *admissionVendor) Release(ctx context.Context, _ integration.Integration, c *Claim, _ *work.Request) (bool, error) {
 	v.mu.Lock()
-	defer v.mu.Unlock()
 	v.releases = append(v.releases, c.RequestID)
+	hold := v.holdRelease
+	v.mu.Unlock()
+	if hold != nil {
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-hold:
+		}
+	}
 	return true, nil
 }
 
@@ -358,5 +370,79 @@ func TestRecoverAdmissionsWithoutPendingRow(t *testing.T) {
 	}
 	if f.hasLocalEntry(key) {
 		t.Fatal("the expired local entry is still pending")
+	}
+}
+
+// TestReconcileAdmissionWithinStopsAtBound checks that the inline reconcile
+// of admit does not outlive the stream context while a vendor release hangs,
+// keeps the entry, and that the poller's reconcile settles it later.
+func TestReconcileAdmissionWithinStopsAtBound(t *testing.T) {
+	t.Parallel()
+	f := newAdmissionFixture(t)
+	f.vendor.holdRelease = make(chan struct{})
+	key := f.pending(t, f.transactionID(t, "rollback"), true)
+	unlock, err := f.h.lockVendorRequest(t.Context(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+
+	bound, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	started := time.Now()
+	got := f.h.reconcileAdmissionWithin(bound, key)
+	if elapsed := time.Since(started); elapsed > 5*time.Second {
+		t.Fatalf("reconcile took %s, want it to stop near the bound", elapsed)
+	}
+	if got != admissionReleasePending {
+		t.Fatalf("outcome = %q, want %q", got, admissionReleasePending)
+	}
+	if !f.hasLocalEntry(key) || !f.hasPendingRow(t, key) {
+		t.Fatalf("a release cut short must keep the local entry and the pending row")
+	}
+	if !f.h.pendingAdmissions[key].releaseAttempted {
+		t.Fatal("a release cut short must be marked as attempted")
+	}
+
+	// The poller reconciles under the lease alone and settles the marker
+	// after it observes the exact worker identity.
+	close(f.vendor.holdRelease)
+	if got := f.h.reconcileAdmission(key); got != admissionAborted {
+		t.Fatalf("poller outcome = %q, want %q", got, admissionAborted)
+	}
+	if f.hasLocalEntry(key) || f.hasPendingRow(t, key) {
+		t.Fatal("the poller left the entry or the pending row")
+	}
+	if _, observed := f.vendor.calls(); observed != 1 {
+		t.Fatalf("observations = %d, want one before the repeated release", observed)
+	}
+}
+
+// TestReconcileAdmissionWithinEndedBoundKeepsEntry checks that a stream
+// context that has already ended leaves a committed admission to the poller
+// instead of dropping it.
+func TestReconcileAdmissionWithinEndedBoundKeepsEntry(t *testing.T) {
+	t.Parallel()
+	f := newAdmissionFixture(t)
+	key := f.pending(t, f.transactionID(t, "commit"), true)
+	unlock, err := f.h.lockVendorRequest(t.Context(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+
+	bound, cancel := context.WithCancel(t.Context())
+	cancel()
+	if got := f.h.reconcileAdmissionWithin(bound, key); got != admissionUnresolved {
+		t.Fatalf("outcome with an ended bound = %q, want %q", got, admissionUnresolved)
+	}
+	if !f.hasLocalEntry(key) {
+		t.Fatal("an ended bound dropped the local entry")
+	}
+	if got := f.h.reconcileAdmission(key); got != admissionCommitted {
+		t.Fatalf("poller outcome = %q, want %q", got, admissionCommitted)
+	}
+	if f.hasLocalEntry(key) {
+		t.Fatal("the poller kept the committed entry")
 	}
 }

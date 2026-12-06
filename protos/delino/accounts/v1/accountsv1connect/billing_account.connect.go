@@ -104,8 +104,10 @@ type BillingAccountServiceClient interface {
 	// `already_exists` while a pending invitation for the same email address
 	// exists in the billing account.
 	CreateInvitation(context.Context, *connect.Request[v1.CreateInvitationRequest]) (*connect.Response[v1.CreateInvitationResponse], error)
-	// List the pending invitations of a billing account, newest first. Owner
-	// and admin only.
+	// List the pending invitations of a billing account. New traversals order
+	// by stored create_time descending (newest first), then invitation_id
+	// descending. An ID-only page token continues in descending invitation_id
+	// order. Owner and admin only.
 	ListInvitations(context.Context, *connect.Request[v1.ListInvitationsRequest]) (*connect.Response[v1.ListInvitationsResponse], error)
 	// Revoke a pending invitation. Owner and admin only. Fails with
 	// `failed_precondition` when the invitation is not pending.
@@ -340,8 +342,10 @@ type BillingAccountServiceHandler interface {
 	// `already_exists` while a pending invitation for the same email address
 	// exists in the billing account.
 	CreateInvitation(context.Context, *connect.Request[v1.CreateInvitationRequest]) (*connect.Response[v1.CreateInvitationResponse], error)
-	// List the pending invitations of a billing account, newest first. Owner
-	// and admin only.
+	// List the pending invitations of a billing account. New traversals order
+	// by stored create_time descending (newest first), then invitation_id
+	// descending. An ID-only page token continues in descending invitation_id
+	// order. Owner and admin only.
 	ListInvitations(context.Context, *connect.Request[v1.ListInvitationsRequest]) (*connect.Response[v1.ListInvitationsResponse], error)
 	// Revoke a pending invitation. Owner and admin only. Fails with
 	// `failed_precondition` when the invitation is not pending.

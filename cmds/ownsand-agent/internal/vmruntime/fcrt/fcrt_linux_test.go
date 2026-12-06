@@ -361,7 +361,9 @@ func TestVsockHandshakeRefused(t *testing.T) {
 // TestVsockHandshakeClearsDeadline covers the Dial branch that installs its
 // own socket deadline (a ctx without a deadline) and checks that Dial clears
 // that deadline once the handshake succeeds. The test never sets a deadline on
-// the returned connection, so a leftover deadline makes the write time out.
+// the returned connection, so a leftover deadline makes the write or the read
+// time out. Dial installs one deadline for both directions, so the test checks
+// each direction: a regression that clears only one of them still fails.
 func TestVsockHandshakeClearsDeadline(t *testing.T) {
 	old := vsockHandshakeTimeout
 	vsockHandshakeTimeout = 100 * time.Millisecond
@@ -379,6 +381,12 @@ func TestVsockHandshakeClearsDeadline(t *testing.T) {
 	time.Sleep(3 * vsockHandshakeTimeout)
 	if _, err := c.Write([]byte("x")); err != nil {
 		t.Fatalf("write after the handshake timeout: %v", err)
+	}
+	// The peer closes its end after it reads the byte, so the read ends with
+	// io.EOF unless a leftover read deadline has expired (an i/o timeout). The
+	// peer's own five-second read deadline bounds the wait.
+	if _, err := c.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Fatalf("read after the handshake timeout: %v, want io.EOF", err)
 	}
 }
 
@@ -1140,6 +1148,80 @@ func TestCopyDiskKeepsHolesSparse(t *testing.T) {
 	}
 	if dstStat.Blocks > srcStat.Blocks+2048 { // allow 1 MiB of allocation slack
 		t.Fatalf("copy allocates %d blocks, source %d: holes were written", dstStat.Blocks, srcStat.Blocks)
+	}
+}
+
+// TestCopyDiskRejectsSourceThatShrinks checks that a fallback copy fails, and
+// removes its partial destination, when the source becomes smaller than its
+// recorded size while it is copied. The source shrinks after the first chunk,
+// so a dense source ends inside a known data extent and a sparse source ends
+// its extent scan on a trailing hole.
+func TestCopyDiskRejectsSourceThatShrinks(t *testing.T) {
+	noClone := func(*os.File, *os.File) error { return errors.New("no reflink") }
+	cases := []struct {
+		name string
+		// build writes the source and returns its size.
+		build func(t *testing.T, src string) int64
+		// shrinkTo is the size the source is truncated to after the first chunk.
+		shrinkTo int64
+	}{
+		{
+			name: "dense source ends inside a data extent",
+			build: func(t *testing.T, src string) int64 {
+				const size = 3*diskCopyChunk + 5
+				if err := os.WriteFile(src, bytes.Repeat([]byte{7}, size), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				return size
+			},
+			shrinkTo: diskCopyChunk + 10,
+		},
+		{
+			name: "sparse source ends with a hole",
+			build: func(t *testing.T, src string) int64 {
+				const size = 64 << 20
+				f, err := os.Create(src)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer f.Close()
+				if _, err := f.WriteAt(bytes.Repeat([]byte{1}, 100), 1<<20); err != nil {
+					t.Fatal(err)
+				}
+				if err := f.Truncate(size); err != nil {
+					t.Fatal(err)
+				}
+				return size
+			},
+			shrinkTo: 2 << 20,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			src := filepath.Join(dir, "src")
+			size := tc.build(t, src)
+			dst := filepath.Join(dir, "dst")
+			shrunk := false
+			err := copyDiskWith(context.Background(), src, dst, noClone, func() {
+				if shrunk {
+					return
+				}
+				shrunk = true
+				if err := os.Truncate(src, tc.shrinkTo); err != nil {
+					t.Errorf("shrink the source: %v", err)
+				}
+			})
+			if !shrunk {
+				t.Fatalf("the source was not shrunk: no chunk was copied")
+			}
+			if !errors.Is(err, errDiskShrank) {
+				t.Fatalf("copy of a source that shrank from %d bytes = %v, want errDiskShrank", size, err)
+			}
+			if _, err := os.Stat(dst); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("partial copy remains after the source shrank: %v", err)
+			}
+		})
 	}
 }
 

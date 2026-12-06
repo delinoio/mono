@@ -80,7 +80,11 @@ const (
 type CreditServiceClient interface {
 	// Read the balance and the usable credit grants. Every member may call it.
 	GetBalance(context.Context, *connect.Request[v1.GetBalanceRequest]) (*connect.Response[v1.GetBalanceResponse], error)
-	// List ledger entries, newest first. Every member may call it.
+	// List ledger entries, newest first. Fresh traversals and time-bearing
+	// continuations order by create_time descending, then ledger entry ID
+	// descending. An ID-only page token, issued before this order, continues in
+	// descending ledger entry ID order to the end of its traversal. Every
+	// member may call it.
 	ListLedgerEntries(context.Context, *connect.Request[v1.ListLedgerEntriesRequest]) (*connect.Response[v1.ListLedgerEntriesResponse], error)
 	// Read the subscription. Every member may call it.
 	GetSubscription(context.Context, *connect.Request[v1.GetSubscriptionRequest]) (*connect.Response[v1.GetSubscriptionResponse], error)
@@ -317,7 +321,11 @@ func (c *creditServiceClient) GetInvoiceUrl(ctx context.Context, req *connect.Re
 type CreditServiceHandler interface {
 	// Read the balance and the usable credit grants. Every member may call it.
 	GetBalance(context.Context, *connect.Request[v1.GetBalanceRequest]) (*connect.Response[v1.GetBalanceResponse], error)
-	// List ledger entries, newest first. Every member may call it.
+	// List ledger entries, newest first. Fresh traversals and time-bearing
+	// continuations order by create_time descending, then ledger entry ID
+	// descending. An ID-only page token, issued before this order, continues in
+	// descending ledger entry ID order to the end of its traversal. Every
+	// member may call it.
 	ListLedgerEntries(context.Context, *connect.Request[v1.ListLedgerEntriesRequest]) (*connect.Response[v1.ListLedgerEntriesResponse], error)
 	// Read the subscription. Every member may call it.
 	GetSubscription(context.Context, *connect.Request[v1.GetSubscriptionRequest]) (*connect.Response[v1.GetSubscriptionResponse], error)

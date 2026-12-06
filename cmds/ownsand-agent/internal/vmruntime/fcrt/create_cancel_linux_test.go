@@ -285,6 +285,82 @@ func (f *createFixture) stopCreateProcess(t *testing.T) {
 	}
 }
 
+// createResultDeadline bounds how long a test waits for a Create result and
+// for the cleanup to join the Create goroutine. It only bounds a failing test,
+// so a stalled Create fails here and not at the package timeout.
+const createResultDeadline = 10 * time.Second
+
+// receiveCreate returns the next Create result or fails the test when none
+// arrives within createResultDeadline.
+func receiveCreate[T any](t *testing.T, done <-chan T) T {
+	t.Helper()
+	timer := time.NewTimer(createResultDeadline)
+	defer timer.Stop()
+	select {
+	case v, ok := <-done:
+		if !ok {
+			t.Fatal("create channel closed without a result")
+		}
+		return v
+	case <-timer.C:
+		t.Fatalf("Create returned no result within %s", createResultDeadline)
+	}
+	panic("unreachable")
+}
+
+// drainCreate drains the unread results and reports whether the Create
+// goroutine closed the channel within the deadline.
+func drainCreate[T any](done <-chan T, deadline time.Duration) bool {
+	timer := time.NewTimer(deadline)
+	defer timer.Stop()
+	for {
+		select {
+		case _, ok := <-done:
+			if !ok {
+				return true
+			}
+		case <-timer.C:
+			return false
+		}
+	}
+}
+
+// killLaunchedProcesses force-kills every fake process that the events log
+// names, without going through the runtime settings that a stalled Create
+// worker may still read.
+func (f *createFixture) killLaunchedProcesses() {
+	b, err := os.ReadFile(f.log)
+	if err != nil {
+		return
+	}
+	for _, e := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		var n, pid int
+		if _, err := fmt.Sscanf(e, "launch %d pid %d", &n, &pid); err == nil && pid > 0 {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	}
+}
+
+// joinCreate waits for the Create goroutine to close done. When it stalls, it
+// kills the fake processes so that Create can finish, and waits once more.
+// It reports whether the goroutine finished. When it returns false the worker
+// may still read f.r.signalGroup and f.r.stopTimeout, so the caller must not
+// restore them: the cleanup reports the stall and the remaining cleanups, such
+// as the runtime Close, still run.
+func joinCreate[T any](t *testing.T, f *createFixture, done <-chan T) bool {
+	t.Helper()
+	if drainCreate(done, createResultDeadline) {
+		return true
+	}
+	t.Errorf("Create did not finish within %s of the cleanup; killing the fake firecracker", createResultDeadline)
+	f.killLaunchedProcesses()
+	if drainCreate(done, createResultDeadline) {
+		return true
+	}
+	t.Errorf("Create still stalled %s after the kill; leaving the stop settings stubbed", createResultDeadline)
+	return false
+}
+
 func (f *createFixture) createWithSurvivingProcess(t *testing.T) (context.CancelFunc, <-chan error) {
 	t.Helper()
 	signalGroup, stopTimeout := f.r.signalGroup, f.r.stopTimeout
@@ -297,10 +373,12 @@ func (f *createFixture) createWithSurvivingProcess(t *testing.T) (context.Cancel
 		cancel()
 		// Drain any unread result and wait for the Create goroutine to
 		// close the channel before restoring the stop settings for Close.
-		for range done {
+		// A stalled worker keeps the stubs: restoring them would race with
+		// its reads.
+		if joinCreate(t, f, done) {
+			f.r.signalGroup = signalGroup
+			f.r.stopTimeout = stopTimeout
 		}
-		f.r.signalGroup = signalGroup
-		f.r.stopTimeout = stopTimeout
 	})
 	return cancel, done
 }
@@ -411,8 +489,7 @@ func TestCreateContextEndedDuringRestoreStartsNoReplacement(t *testing.T) {
 					f.stopCreateProcess(t)
 				}
 				// Join Create before closing the runtime or removing fixture files.
-				for range done {
-				}
+				joinCreate(t, f, done)
 			})
 			f.waitEventBefore(t, "1 PUT /snapshot/load", deadline)
 			end()
@@ -476,9 +553,11 @@ func TestCreateContextEndedDuringRestoreClock(t *testing.T) {
 			}()
 			t.Cleanup(func() {
 				end()
-				for range done {
+				// A stalled worker keeps the stubs: restoring them would race
+				// with its reads.
+				if joinCreate(t, f, done) {
+					f.r.signalGroup, f.r.stopTimeout = signalGroup, stopTimeout
 				}
-				f.r.signalGroup, f.r.stopTimeout = signalGroup, stopTimeout
 			})
 			f.waitEvent(t, "guest SetClock")
 			end()
@@ -650,7 +729,7 @@ func TestCreateContextEndedKeepsVMWhenProcessSurvives(t *testing.T) {
 	cancel, done := f.createWithSurvivingProcess(t)
 	f.waitEvent(t, "1 PUT /snapshot/load")
 	cancel()
-	if err := <-done; !errors.Is(err, context.Canceled) {
+	if err := receiveCreate(t, done); !errors.Is(err, context.Canceled) {
 		t.Fatalf("create error = %v, want a canceled context", err)
 	}
 	f.requireNoColdFallback(t)
@@ -710,7 +789,7 @@ func TestCreateContextEndedReapsSurvivingProcessOnEarlyExit(t *testing.T) {
 			}
 			if tc.receiveResult {
 				cancel()
-				if err := <-done; !errors.Is(err, context.Canceled) {
+				if err := receiveCreate(t, done); !errors.Is(err, context.Canceled) {
 					t.Fatalf("create error = %v, want a canceled context", err)
 				}
 			}

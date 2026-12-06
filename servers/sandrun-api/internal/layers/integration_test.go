@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -456,9 +457,62 @@ func TestAgentIntegrations(t *testing.T) {
 	// Key rotation: the re-encryption job reseals all seven original credentials and five Cursor fixtures.
 	newKey, _ := secrets.GenerateKey("next")
 	ring, _ := secrets.NewKeyring(append([]secrets.Key{newKey}, keyOf(t, w)...)...)
+	oldOnlyRing, err := secrets.NewKeyring(keyOf(t, w)...)
+	if err != nil {
+		t.Fatalf("keyring with only the old key: %v", err)
+	}
+	newOnlyRing, err := secrets.NewKeyring(newKey)
+	if err != nil {
+		t.Fatalf("keyring with only the new key: %v", err)
+	}
+	// openCredentials opens every stored credential with only the given
+	// keyring, so a row that names or needs another key fails. The plaintexts
+	// stay in the returned map and are never logged.
+	type credentialRow struct {
+		id   string
+		cred int16
+	}
+	openCredentials := func(open *secrets.Keyring) map[credentialRow]string {
+		t.Helper()
+		rows, err := w.env.DB.Pool.Query(ctx, "SELECT agent_integration_id::text, credential, key_id, ciphertext FROM agent_integration_credentials")
+		if err != nil {
+			t.Fatalf("read credentials: %v", err)
+		}
+		defer rows.Close()
+		plain := map[credentialRow]string{}
+		for rows.Next() {
+			var row credentialRow
+			var sealed secrets.Sealed
+			if err := rows.Scan(&row.id, &row.cred, &sealed.KeyID, &sealed.Ciphertext); err != nil {
+				t.Fatalf("scan credential: %v", err)
+			}
+			value, err := open.Open(sealed, secrets.AssociatedData("agent_integration", row.id, strconv.Itoa(int(row.cred))))
+			if err != nil {
+				t.Fatalf("open credential %d of integration %s (key %s): %v", row.cred, row.id, sealed.KeyID, err)
+			}
+			plain[row] = string(value)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatalf("read credentials: %v", err)
+		}
+		return plain
+	}
+	plainBefore := openCredentials(oldOnlyRing)
+	if len(plainBefore) != 12 {
+		t.Fatalf("opened %d credentials before the rotation, want 12", len(plainBefore))
+	}
 	changed, err := w.l.Integrations.Reencrypt(ctx, ring)
 	if err != nil || changed != 12 {
 		t.Fatalf("resealed %d, %v", changed, err)
+	}
+	after := openCredentials(newOnlyRing)
+	if len(after) != len(plainBefore) {
+		t.Fatalf("opened %d credentials after the rotation, want %d", len(after), len(plainBefore))
+	}
+	for row, want := range plainBefore {
+		if got, ok := after[row]; !ok || got != want {
+			t.Fatalf("credential %d of integration %s changed its plaintext in the rotation", row.cred, row.id)
+		}
 	}
 	var left int
 	if err := w.env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM agent_integration_credentials WHERE key_id <> 'next'").Scan(&left); err != nil {
@@ -660,8 +714,11 @@ func TestReencryptKeepsConcurrentReplacement(t *testing.T) {
 			func() (int64, error) { return w.l.Links.Reencrypt(ctx, ring) }},
 	} {
 		// The held update stands in for a replacement that commits after
-		// the job's scan.
-		holder := holdTx(t, w.env, tc.hold, tc.arg, replaced)
+		// the job's scan. It holds a connection outside the application
+		// pool, so the job still gets a pool connection when the test
+		// database URL limits the pool to one connection
+		// (pool_max_conns=1).
+		holder := holdTxOutsidePool(t, w.env, tc.hold, tc.arg, replaced)
 		type result struct {
 			n   int64
 			err error

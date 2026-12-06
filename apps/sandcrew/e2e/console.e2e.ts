@@ -2568,6 +2568,74 @@ describe("chat view", () => {
     }
   });
 
+  for (const width of [1280, 320]) {
+    test(`keeps Markdown footnote jump targets below the sticky header at ${width} px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width, height: 800 });
+      const path = `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`;
+      await signInAndOpen({ app, screen }, path);
+      const composer = screen.getByLabel("Message");
+      const send = screen.getByRole("button", "Send", { exact: true });
+      // Text above and below the reference lets the browser scroll the target
+      // to the top of the viewport, where the sticky header would cover it.
+      const filler = Array.from(
+        { length: 30 },
+        (_, index) => `Filler line ${index}.`,
+      ).join("\n\n");
+      await composer.fill(
+        `${filler}\n\nSticky reference[^sticky].\n\n${filler}\n\n[^sticky]: Sticky note text.`,
+      );
+      await send.tap();
+      await expect(
+        browser.locator('.chat-user .markdown:has-text("Sticky reference")'),
+      ).toBeVisible();
+      await composer.fill(filler);
+      await send.tap();
+
+      const message = '.chat-user .markdown:has-text("Sticky reference")';
+      const reference = browser.locator(`${message} a[data-footnote-ref]`);
+      const back = browser.locator(`${message} a[data-footnote-backref]`);
+      // The distance between the bottom of the header and the top of the
+      // target. Negative when the header covers the target.
+      const gapBelowHeader = (selector: string) =>
+        browser.evaluate((targetSelector: string) => {
+          const header = document.querySelector(".topbar");
+          const target = [...document.querySelectorAll(targetSelector)].find(
+            (element) =>
+              element
+                .closest(".markdown")
+                ?.textContent?.includes("Sticky reference"),
+          );
+          if (!header || !target) throw new Error("Target not found");
+          return (
+            target.getBoundingClientRect().top -
+            header.getBoundingClientRect().bottom
+          );
+        }, selector);
+
+      await reference.tap();
+      await expect(
+        browser.locator(`${message} .footnotes li:target`),
+      ).toBeVisible();
+      expect(
+        await gapBelowHeader(".footnotes li:target"),
+      ).toBeGreaterThanOrEqual(0);
+      await app.screenshot(`chat-footnote-below-header-${width}px`);
+
+      await back.tap();
+      await expect(
+        browser.locator(`${message} a[data-footnote-ref]:target`),
+      ).toBeFocused();
+      expect(
+        await gapBelowHeader("a[data-footnote-ref]:target"),
+      ).toBeGreaterThanOrEqual(0);
+      await app.screenshot(`chat-footnote-reference-below-header-${width}px`);
+    });
+  }
+
   test("returns each Markdown footnote link to its own reference", async ({
     app,
     browser,

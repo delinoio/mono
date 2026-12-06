@@ -320,6 +320,51 @@ func TestPersonalAPIKeyFollowsMembership(t *testing.T) {
 	wantCode(t, "key without membership", listProfiles(env.Bearer(secret2), org.ID), connect.CodeNotFound)
 }
 
+// An instance whose update matched no row because another instance wrote
+// recently must not hold its own full-minute reservation. The next write is
+// due one interval after the stored write.
+func TestAPIKeyUseFollowsWriteOfAnotherInstance(t *testing.T) {
+	env := testenv.New(t, withFakeDevSessions())
+	replica := env.NewReplica(t, withFakeDevSessions())
+	ctx := context.Background()
+	org := env.NewOrg("alice")
+	keyID, secret := env.NewAPIKey(org.ID, org.Member)
+	lastUsed := func() *time.Time {
+		var used *time.Time
+		if err := env.DB.Pool.QueryRow(ctx, "SELECT last_used_time FROM api_keys WHERE api_key_id = $1", keyID).Scan(&used); err != nil {
+			t.Fatal(err)
+		}
+		return used
+	}
+	wantLastUsed := func(what string, want time.Time) {
+		t.Helper()
+		if got := lastUsed(); got == nil || !got.Equal(want) {
+			t.Fatalf("%s: last use = %v, want %v", what, got, want)
+		}
+	}
+
+	t0 := env.Clock.Now()
+	if err := listProfiles(replica.Bearer(secret), org.ID); err != nil {
+		t.Fatal(err)
+	}
+	wantLastUsed("write by the replica", t0)
+
+	// The first instance matches no row. Its reservation must follow t0.
+	env.Clock.Advance(30 * time.Second)
+	if err := listProfiles(env.Bearer(secret), org.ID); err != nil {
+		t.Fatal(err)
+	}
+	wantLastUsed("skipped update", t0)
+
+	// The stored write is now more than a minute old, but the skipped attempt
+	// at t0+30s is not.
+	env.Clock.Advance(31 * time.Second)
+	if err := listProfiles(env.Bearer(secret), org.ID); err != nil {
+		t.Fatal(err)
+	}
+	wantLastUsed("update one interval after the stored write", env.Clock.Now())
+}
+
 // A key creation that passed Authorize before a membership removal committed
 // must not leave an unrevoked key behind.
 func TestCreateApiKeyAfterConcurrentRemoval(t *testing.T) {

@@ -3,7 +3,9 @@
 package api_test
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
 	"slices"
@@ -328,10 +330,15 @@ func TestInvitationsAndMembers(t *testing.T) {
 		i.GetCreatedByUserId() != org.Owner {
 		t.Fatalf("invitation %v", i)
 	}
-	// The database holds only the hash.
-	var stored int
-	if err := env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM invitations WHERE secret_prefix = $1 AND position($2::bytea in secret_sha256) = 0", i.GetSecretPrefix(), []byte(secret)).Scan(&stored); err != nil || stored != 1 {
-		t.Fatalf("stored %d, %v", stored, err)
+	// The database holds only the SHA-256 of the secret. Compute the expected
+	// digest independently of the auth package so a wrong digest cannot pass.
+	var stored []byte
+	if err := env.DB.Pool.QueryRow(ctx, "SELECT secret_sha256 FROM invitations WHERE invitation_id = $1", i.GetInvitationId()).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	wantDigest := sha256.Sum256([]byte(secret))
+	if !bytes.Equal(stored, wantDigest[:]) {
+		t.Fatalf("stored invitation digest %x, want SHA-256 %x of the response secret", stored, wantDigest)
 	}
 	_, err = owner.Member.CreateInvitation(ctx, connect.NewRequest(&sandrunv1.CreateInvitationRequest{OrganizationId: org.ID, Role: sandrunv1.Role_ROLE_OWNER}))
 	wantCode(t, "owner invitation", err, connect.CodeInvalidArgument)

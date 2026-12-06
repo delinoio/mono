@@ -487,7 +487,11 @@ func TestEnrollContextDeadline(t *testing.T) {
 	defer cancelParent()
 	ctx2, cancel2 := c.EnrollContext(parent)
 	defer cancel2()
-	if d, _ := ctx2.Deadline(); time.Until(d) > time.Second {
-		t.Fatalf("an earlier caller deadline must win, got %v", d)
+	parentDeadline, ok := parent.Deadline()
+	if !ok {
+		t.Fatal("the parent context has no deadline")
+	}
+	if d, ok := ctx2.Deadline(); !ok || !d.Equal(parentDeadline) {
+		t.Fatalf("an earlier caller deadline must win: got %v, %v; want %v", d, ok, parentDeadline)
 	}
 }

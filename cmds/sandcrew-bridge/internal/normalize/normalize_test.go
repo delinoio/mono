@@ -190,6 +190,52 @@ func TestPlanRequiresEveryEntryField(t *testing.T) {
 	}
 }
 
+func TestToolCallLocationsRequireObjectWithPath(t *testing.T) {
+	t.Parallel()
+	const complete = `{"path":"/w/a.go","line":3}`
+	for _, location := range []string{
+		`null`,
+		`{}`,
+		`{"line":3}`,
+		`{"path":null,"line":3}`,
+		`{"path":7}`,
+	} {
+		for name, locations := range map[string]string{
+			"alone":  `[` + location + `]`,
+			"after":  `[` + complete + `,` + location + `]`,
+			"before": `[` + location + `,` + complete + `]`,
+		} {
+			call := json.RawMessage(`{"toolCallId":"c1","locations":` + locations + `}`)
+			if got, err := ToolCall(call); err == nil {
+				t.Fatalf("ToolCall(%s) %s = %v, want error", call, name, got)
+			}
+			if got, err := ToolCallUpdate(call); err == nil {
+				t.Fatalf("ToolCallUpdate(%s) %s = %v, want error", call, name, got)
+			}
+		}
+	}
+
+	// A missing, null or empty collection, an omitted or null line and an
+	// empty path string are well-formed and keep their previous behavior.
+	for _, locations := range []string{``, `,"locations":null`, `,"locations":[]`} {
+		call, err := ToolCall(json.RawMessage(`{"toolCallId":"c1"` + locations + `}`))
+		if err != nil || len(call.GetLocations()) != 0 {
+			t.Fatalf("ToolCall(locations%q) = %v, %v, want no locations and no error", locations, call, err)
+		}
+	}
+	update, err := ToolCallUpdate(json.RawMessage(`{"toolCallId":"c1","locations":[]}`))
+	if err != nil || update.GetLocations() == nil || len(update.GetLocations().GetItems()) != 0 {
+		t.Fatalf("ToolCallUpdate(empty locations) = %v, %v, want an empty list that replaces the previous one", update, err)
+	}
+	call, err := ToolCall(json.RawMessage(`{"toolCallId":"c1","locations":[{"path":"/w/a.go"},{"path":"","line":null},{"path":"/w/b.go","line":9}]}`))
+	if err != nil || len(call.GetLocations()) != 3 {
+		t.Fatalf("ToolCall(locations) = %v, %v, want three locations", call, err)
+	}
+	if got := call.GetLocations(); got[0].GetPath() != "/w/a.go" || got[0].Line != nil || got[1].GetPath() != "" || got[1].Line != nil || got[2].GetPath() != "/w/b.go" || got[2].GetLine() != 9 {
+		t.Fatalf("ToolCall(locations) = %v, want paths with optional lines kept", got)
+	}
+}
+
 func TestConfigOptionsRequireTypedCurrentValue(t *testing.T) {
 	t.Parallel()
 

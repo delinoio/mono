@@ -717,10 +717,15 @@ func (l *Layer) removeIdleRunner(ctx context.Context, inst *Installation, orgID,
 // warmRunnerCoversDemand reports whether the idle runner is needed for the
 // queued requests of its own pool (profile and pool key). It takes the
 // profile and pool locks that request insertion takes, so no matching
-// request can be inserted until tx ends. The runner is needed when the idle
-// runners of the pool (this one included, runners with a surplus claim
-// excluded) do not outnumber the queued requests. A runner that is gone or
-// not idle is not needed here: the caller's idle check decides on it.
+// request can be inserted until tx ends. The runner is needed when the other
+// eligible idle runners of the pool number fewer than the queued requests, so
+// that the runners that remain after its removal still cover the demand. A
+// runner with a surplus claim or a removed GitHub registration is not
+// eligible: it cannot take a queued job, as the dispatcher's coverage rules
+// say. The runner itself is never counted, so its own removal marker, which a
+// first reclaim round commits, does not change the outcome of the second
+// round. A runner that is gone or not idle is not needed here: the caller's
+// idle check decides on it.
 func (l *Layer) warmRunnerCoversDemand(ctx context.Context, tx pgx.Tx, inst *Installation, orgID, runnerID string) (bool, error) {
 	var profileID, pool string
 	err := tx.QueryRow(ctx, `SELECT runner_profile_id::text, coalesce(pool_key, '')
@@ -744,16 +749,19 @@ func (l *Layer) warmRunnerCoversDemand(ctx context.Context, tx pgx.Tx, inst *Ins
 			return false, err
 		}
 	}
-	var spare int
+	var others, queued int
 	err = tx.QueryRow(ctx, `SELECT
 		(SELECT count(*) FROM runners r
 			WHERE r.organization_id = $1 AND r.runner_profile_id = $2 AND r.pool_key = $3
+			  AND r.runner_id::text <> $6
 			  AND r.request_id IS NULL AND r.state = ANY($4)
-			  AND NOT EXISTS (SELECT FROM github_surplus_checks WHERE claimed_runner_id = r.runner_id))
-		- (SELECT count(*) FROM requests
+			  AND NOT EXISTS (SELECT FROM github_surplus_checks WHERE claimed_runner_id = r.runner_id)
+			  AND NOT EXISTS (SELECT FROM github_runners g
+				WHERE g.runner_id = r.runner_id AND g.registration_removed AND g.github_runner_id IS NOT NULL)),
+		(SELECT count(*) FROM requests
 			WHERE organization_id = $1 AND runner_profile_id = $2 AND pool_key = $3 AND state = $5)`,
-		orgID, profileID, pool, surplusIdleStates, int16(sandrunv1.RequestState_REQUEST_STATE_QUEUED)).Scan(&spare)
-	return spare <= 0, err
+		orgID, profileID, pool, surplusIdleStates, int16(sandrunv1.RequestState_REQUEST_STATE_QUEUED), runnerID).Scan(&others, &queued)
+	return others < queued, err
 }
 
 // idleRunnerRegistration rechecks a rename candidate using the current profile

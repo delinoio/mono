@@ -386,7 +386,9 @@ func CopyContext(ctx context.Context, dst io.Writer, src io.Reader) (int64, erro
 
 // WriteTar writes the tree under dir to w as a tar stream with relative
 // names. The source must be a directory. The archive keeps regular files,
-// directories and symbolic links within it.
+// directories and symbolic links within it. A symbolic link whose target
+// ReadTar would reject (absolute, with a volume name or leaving dir) fails
+// the pack, so a stream that the importer cannot extract is never written.
 func WriteTar(w io.Writer, dir string) error {
 	return WriteTarContext(context.Background(), w, dir)
 }
@@ -421,6 +423,12 @@ func WriteTarContext(ctx context.Context, w io.Writer, dir string) error {
 		if info.Mode()&fs.ModeSymlink != 0 {
 			if link, err = os.Readlink(path); err != nil {
 				return err
+			}
+			// Fail here with the same rule as ReadTar, so that the caller does
+			// not upload an archive that no importer can extract. The error
+			// names the entry only: the target may be a host path or secret.
+			if !confinedLinkTarget(rel, link) {
+				return fmt.Errorf("fsutil: tar symbolic link %q leaves the target directory", filepath.ToSlash(rel))
 			}
 		} else if !info.Mode().IsRegular() && !info.IsDir() {
 			return nil
