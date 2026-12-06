@@ -473,6 +473,15 @@ func TestOwnSandLinkCredentialTimesFollowWriteOrder(t *testing.T) {
 			if !proto.Equal(thirdLink, secondLink) {
 				t.Fatalf("Set after clock moved backwards = %v, want %v", thirdLink, secondLink)
 			}
+			// The fake accepts only the newest key, so a client read proves that the
+			// third Set stored its key even though the link metadata is unchanged.
+			client, _, err := w.l.Links.Client(ctx, w.org.ID)
+			if err != nil {
+				t.Fatalf("Client after clock moved backwards: %v", err)
+			}
+			if _, err := client.ListDevices(ctx); err != nil {
+				t.Fatalf("ListDevices with the third key: %v", err)
+			}
 		})
 	}
 }
