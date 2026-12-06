@@ -86,6 +86,11 @@ func (h RelayAgentHandler) Connect(ctx context.Context, stream *connect.BidiStre
 			// The request ended before registration; the registry kept the
 			// existing connection.
 			log.InfoContext(context.WithoutCancel(ctx), "relay_connection_canceled_before_registration", slog.String("cause", fmt.Sprint(err)))
+			// An expired request deadline is not a cancellation by the peer;
+			// the other handlers report it as deadline exceeded as well.
+			if errors.Is(ctxErr, context.DeadlineExceeded) {
+				return connect.NewError(connect.CodeDeadlineExceeded, err)
+			}
 			return connect.NewError(connect.CodeCanceled, err)
 		}
 		log.WarnContext(ctx, "relay_connection_rejected_stale_channel")

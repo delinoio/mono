@@ -178,6 +178,14 @@ func (r *redactingConn) Receive(m any) error {
 	return redact(err, r.token)
 }
 
+// CloseResponse redacts the credential from an error that closing the response
+// body reports. The caller-supplied HTTP transport owns the body and can put
+// request details, including the credential, in its close error. A clean
+// close stays nil.
+func (r *redactingConn) CloseResponse() error {
+	return redact(r.StreamingClientConn.CloseResponse(), r.token)
+}
+
 // redactedMark replaces a credential in an error message.
 const redactedMark = "[REDACTED]"
 

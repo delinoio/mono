@@ -713,6 +713,8 @@ type readDeadlineListener struct {
 	armed int
 	// current is the last deadline programmed on the connection.
 	current time.Time
+	// reads holds every server read that returned bytes, in call order.
+	reads []readDeadlineRead
 	// pauseAfterInstall simulates a scheduler pause of the observer between the
 	// moment the TCP setter installed a deadline and the moment the observer
 	// records it. It is nil outside the tests of the fixture itself.
@@ -727,6 +729,16 @@ type readDeadlineEvent struct {
 	// deadline is the deadline the server programmed.
 	deadline time.Time
 	phase    readDeadlinePhase
+}
+
+// readDeadlineRead is a server read that returned bytes.
+type readDeadlineRead struct {
+	// at is when the observer saw the read return.
+	at time.Time
+	// bytes is the number of bytes the read returned.
+	bytes int
+	// deadline is the deadline that applied to the read.
+	deadline time.Time
 }
 
 // readDeadlineTimeout is a server read that ended with a deadline error.
@@ -815,11 +827,53 @@ func (l *readDeadlineListener) pauseFor(deadline time.Time) time.Duration {
 	}
 }
 
+// recordRead stores a server read that returned n bytes under the deadline that
+// applied to it.
+func (l *readDeadlineListener) recordRead(at time.Time, n int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.reads = append(l.reads, readDeadlineRead{at: at, bytes: n, deadline: l.current})
+}
+
+// readsSince returns the reads that returned bytes at or after since.
+func (l *readDeadlineListener) readsSince(since time.Time) []readDeadlineRead {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var reads []readDeadlineRead
+	for _, read := range l.reads {
+		if !read.at.Before(since) {
+			reads = append(reads, read)
+		}
+	}
+	return reads
+}
+
+// deadlinesProgrammedSince returns the non-zero deadlines the server requested
+// at or after since.
+func (l *readDeadlineListener) deadlinesProgrammedSince(since time.Time) []time.Time {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var deadlines []time.Time
+	for _, event := range l.events {
+		if event.phase != readDeadlinePhaseCleared && !event.requestedAt.Before(since) {
+			deadlines = append(deadlines, event.deadline)
+		}
+	}
+	return deadlines
+}
+
 func (l *readDeadlineListener) currentDeadline() time.Time {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.current
 }
+
+// netHTTPAbortReadDeadline is the deadline (net/http's aLongTimeAgo) that
+// net/http programs to abort its background read once a handler returns on a
+// keep-alive connection. The aborted read fails with a deadline error that is
+// not a server read timeout, so the fixture does not report it as one. Keep this
+// in sync with net/http; the keep-alive header timeout test fails if it drifts.
+var netHTTPAbortReadDeadline = time.Unix(1, 0)
 
 type readDeadlineConn struct {
 	*net.TCPConn
@@ -841,10 +895,15 @@ func (c *readDeadlineConn) SetReadDeadline(deadline time.Time) error {
 func (c *readDeadlineConn) Read(p []byte) (int, error) {
 	n, err := c.TCPConn.Read(p)
 	at := time.Now()
+	if n > 0 {
+		c.listener.recordRead(at, n)
+	}
 	if errors.Is(err, os.ErrDeadlineExceeded) {
-		select {
-		case c.listener.timedOut <- readDeadlineTimeout{at: at, deadline: c.listener.currentDeadline()}:
-		default:
+		if deadline := c.listener.currentDeadline(); !deadline.Equal(netHTTPAbortReadDeadline) {
+			select {
+			case c.listener.timedOut <- readDeadlineTimeout{at: at, deadline: deadline}:
+			default:
+			}
 		}
 	}
 	return n, err
@@ -1408,7 +1467,7 @@ func TestStopServeReturnsPromptlyOnNormalTeardown(t *testing.T) {
 
 func TestStopServeFailsAndClosesListenerWhenServeStalls(t *testing.T) {
 	t.Parallel()
-	listener := newTestListener(t)
+	listener := &closeNotifyingListener{Listener: newTestListener(t), closed: make(chan struct{})}
 	done := make(chan error) // never receives: serve is stalled
 	var messages []string
 	cancelled := false
@@ -1423,7 +1482,11 @@ func TestStopServeFailsAndClosesListenerWhenServeStalls(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > 5*time.Second {
 		t.Fatalf("stopServe took %v, want it bounded by the deadline", elapsed)
 	}
-	if _, err := listener.Accept(); err == nil {
-		t.Fatal("listener still accepts after a stalled serve; want it closed")
+	// Check closure without blocking: Accept on a listener that is still open
+	// would hang until the package timeout instead of failing the test.
+	select {
+	case <-listener.closed:
+	default:
+		t.Fatal("listener was not closed after a stalled serve; want it closed")
 	}
 }

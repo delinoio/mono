@@ -201,7 +201,9 @@ export function watchBillingErrors(queryClient: QueryClient): () => void {
     // computed before the rejection could hide the blocked banner. Cancel it
     // so invalidation starts a fresh read. A cached status keeps its data and
     // is refetched by the invalidation alone. Scope the cancellation to the
-    // failing request's organization when it is known.
+    // failing request's organization when it is known. Organization ids are
+    // UUIDs that the API accepts in either letter case, so compare them
+    // case-insensitively.
     void queryClient
       .cancelQueries({
         queryKey: statusKey,
@@ -210,7 +212,8 @@ export function watchBillingErrors(queryClient: QueryClient): () => void {
         predicate: (query) =>
           query.state.data === undefined &&
           (organizationId === undefined ||
-            statusKeyOrganization(query.queryKey) === organizationId),
+            statusKeyOrganization(query.queryKey)?.toLowerCase() ===
+              organizationId.toLowerCase()),
       })
       .finally(() => {
         void queryClient.invalidateQueries({ queryKey: statusKey });

@@ -433,3 +433,38 @@ func TestCodexVerifiedSubset(t *testing.T) {
 		}
 	}
 }
+
+func TestWindowsGuestCheckedBeforeOtherFields(t *testing.T) {
+	const want = "WINDOWS runner profiles are not supported yet"
+	for name, mutate := range map[string]func(*Profile){
+		"invalid name":        func(p *Profile) { p.Name = "Not Kebab" },
+		"invalid kind":        func(p *Profile) { p.Kind = sandrunv1.WorkloadKind_WORKLOAD_KIND_UNSPECIFIED },
+		"missing integration": func(p *Profile) { p.Kind = sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION },
+	} {
+		p := devProfile()
+		p.GuestOS, p.BaseImage, p.WorkspacePath = windows, windows, `C:\work`
+		mutate(p)
+		err := Validate(p, 0)
+		if connect.CodeOf(err) != connect.CodeInvalidArgument || err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", name, err)
+		}
+		// The same defect surfaces once the rules accept the guest OS.
+		if err := (Rules{WindowsGuests: true}).Validate(p, 0); err == nil || strings.Contains(err.Error(), want) {
+			t.Errorf("%s with Windows guests enabled: %v", name, err)
+		}
+	}
+}
+
+func TestCheckGuestOS(t *testing.T) {
+	if err := DefaultRules().CheckGuestOS(windows); err == nil || !strings.Contains(err.Error(), "Select LINUX or MACOS and a matching source.") {
+		t.Errorf("WINDOWS under the production rules: %v", err)
+	}
+	for _, g := range []sandrunv1.GuestOs{linux, macos, sandrunv1.GuestOs_GUEST_OS_UNSPECIFIED} {
+		if err := DefaultRules().CheckGuestOS(g); err != nil {
+			t.Errorf("%v: %v", g, err)
+		}
+	}
+	if err := (Rules{WindowsGuests: true}).CheckGuestOS(windows); err != nil {
+		t.Errorf("WINDOWS with Windows guests enabled: %v", err)
+	}
+}

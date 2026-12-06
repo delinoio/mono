@@ -158,6 +158,11 @@ type worldOpts struct {
 	labelClaimTimeout time.Duration
 	// surplusAckTimeout overrides the surplus acknowledgment budget when set.
 	surplusAckTimeout time.Duration
+	// createTimeout overrides the work engine's CreateSandbox budget when
+	// set. A fixture that holds the fake CreateSandbox call open raises it
+	// above the fixture's own deadline, so the engine's inner budget (one
+	// second in testenv.FastWorkTiming) cannot end the held call first.
+	createTimeout time.Duration
 	// windowsGuests lets saved WINDOWS profiles route work (a fake OwnSand
 	// stands in for the Windows OUTBOUND support that production lacks).
 	windowsGuests bool
@@ -185,6 +190,11 @@ func newGHWorld(t *testing.T, o worldOpts, extra ...testenv.Option) *ghWorld {
 	t.Cleanup(w.gh.Server.Close)
 	w.os.SetExec(w.progs.exec, w.progs.attach)
 	opts := layers.Options{OwnSand: w.os, WindowsGuests: o.windowsGuests}
+	if o.createTimeout > 0 {
+		timing := testenv.FastWorkTiming()
+		timing.CreateTimeout = o.createTimeout
+		opts.WorkTiming = &timing
+	}
 	if !o.unconfigured {
 		opts.GitHub = w.githubOptions(now)
 	}
@@ -303,12 +313,25 @@ func eventually(t *testing.T, what string, cond func() bool) {
 	eventuallyWithin(t, eventuallyWindow, what, cond)
 }
 
+// eventuallyWithin polls cond until it reports true within window. A true
+// observation that finishes after the deadline does not count: the fixture
+// condition must hold inside the budget, so a late success is reported as the
+// same timeout as a condition that never held.
 func eventuallyWithin(t pollT, window time.Duration, what string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(window)
-	for !poll(t, what, deadline, cond) {
-		if time.Now().After(deadline) {
+	for {
+		var observedAt time.Time
+		ok := poll(t, what, deadline, func() bool {
+			held := cond()
+			observedAt = time.Now()
+			return held
+		})
+		if observedAt.After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)
+		}
+		if ok {
+			return
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -319,14 +342,22 @@ func stays(t *testing.T, what string, cond func() bool) {
 	staysWithin(t, staysWindow, staysCallGrace, what, cond)
 }
 
+// staysWithin requires cond to hold for the whole window. It samples cond
+// every 50ms and takes one last sample at the end of the window (the final
+// sleep is shortened to land on it), so a change in the last interval is
+// reported instead of slipping past the loop exit.
 func staysWithin(t pollT, window, grace time.Duration, what string, cond func() bool) {
 	t.Helper()
 	until := time.Now().Add(window)
-	for time.Now().Before(until) {
+	for {
 		if !poll(t, what, until.Add(grace), cond) {
 			t.Fatalf("%s changed", what)
 		}
-		time.Sleep(50 * time.Millisecond)
+		remaining := time.Until(until)
+		if remaining <= 0 {
+			return
+		}
+		time.Sleep(min(50*time.Millisecond, remaining))
 	}
 }
 

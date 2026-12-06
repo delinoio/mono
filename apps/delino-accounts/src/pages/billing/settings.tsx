@@ -33,12 +33,14 @@ import { useCurrentUtcMonth } from "../../current-utc-month.ts";
 import {
   type AutoTopUpInput,
   type AutoTopUpValues,
+  AMOUNT_INPUT_EXAMPLE_USD_MICROS,
   AUTO_TOP_UP_MIN_AMOUNT_USD_MICROS,
   AUTO_TOP_UP_MIN_THRESHOLD_USD_MICROS,
   checkAccountName,
   checkAlertThreshold,
   checkAutoTopUp,
   DEFAULT_ALERT_THRESHOLD_USD_MICROS,
+  MONTHLY_CAP_INPUT_EXAMPLE_USD_MICROS,
   TOP_UP_MAX_USD_MICROS,
 } from "../../forms.ts";
 import { formatCount, utcMonthOf } from "../../format.ts";
@@ -49,7 +51,11 @@ import {
 } from "@delino/accounts-protos/v1/credit_pb";
 import { BillingUsageService } from "@delino/accounts-protos/v1/usage_pb";
 import { useCurrentI18n, useI18n } from "../../i18n.ts";
-import { formatUsd, toAmountInput } from "../../money.ts";
+import {
+  formatUsd,
+  toAmountInput,
+  withAmountInputGuidance,
+} from "../../money.ts";
 import { can, Permission } from "../../roles.ts";
 import { parseRoute, RouteId, routePath, useRouter } from "../../router.tsx";
 import { sameBillingAccountId } from "../../uuid.ts";
@@ -410,13 +416,15 @@ function AutoTopUpForm({
       />
       <TextField
         label={t("autoTopUp.threshold")}
-        description={
+        description={withAmountInputGuidance(
           draft.enabled
             ? t("autoTopUp.thresholdHint", {
                 amount: formatUsd(AUTO_TOP_UP_MIN_THRESHOLD_USD_MICROS, lang),
               })
-            : undefined
-        }
+            : undefined,
+          AMOUNT_INPUT_EXAMPLE_USD_MICROS,
+          i18n,
+        )}
         value={draft.threshold}
         onChange={(event) => editDraft({ threshold: event.target.value })}
         error={errors.threshold}
@@ -426,14 +434,16 @@ function AutoTopUpForm({
       />
       <TextField
         label={t("autoTopUp.amount")}
-        description={
+        description={withAmountInputGuidance(
           draft.enabled
             ? t("autoTopUp.amountHint", {
                 min: formatUsd(AUTO_TOP_UP_MIN_AMOUNT_USD_MICROS, lang),
                 max: formatUsd(TOP_UP_MAX_USD_MICROS, lang),
               })
-            : t("autoTopUp.taxHint")
-        }
+            : t("autoTopUp.taxHint"),
+          AMOUNT_INPUT_EXAMPLE_USD_MICROS,
+          i18n,
+        )}
         value={draft.amount}
         onChange={(event) => editDraft({ amount: event.target.value })}
         error={errors.amount}
@@ -443,7 +453,11 @@ function AutoTopUpForm({
       />
       <TextField
         label={t("autoTopUp.monthlyCap")}
-        description={draft.enabled ? t("autoTopUp.monthlyCapHint") : undefined}
+        description={withAmountInputGuidance(
+          draft.enabled ? t("autoTopUp.monthlyCapHint") : undefined,
+          MONTHLY_CAP_INPUT_EXAMPLE_USD_MICROS,
+          i18n,
+        )}
         value={draft.monthlyCap}
         onChange={(event) => editDraft({ monthlyCap: event.target.value })}
         error={errors.monthlyCap}
@@ -575,10 +589,14 @@ function AlertForm({
     >
       <TextField
         label={t("alert.threshold")}
-        description={t("alert.thresholdHint", {
-          min: formatUsd(0n, lang),
-          default: formatUsd(DEFAULT_ALERT_THRESHOLD_USD_MICROS, lang),
-        })}
+        description={withAmountInputGuidance(
+          t("alert.thresholdHint", {
+            min: formatUsd(0n, lang),
+            default: formatUsd(DEFAULT_ALERT_THRESHOLD_USD_MICROS, lang),
+          }),
+          AMOUNT_INPUT_EXAMPLE_USD_MICROS,
+          i18n,
+        )}
         value={threshold}
         onChange={(event) => setDraft({ value: event.target.value })}
         error={validation?.ok === false ? validation.error : undefined}
@@ -596,7 +614,8 @@ function DeleteSection() {
   const queryClient = useQueryClient();
   const remove = useMutation(BillingAccountService.method.deleteBillingAccount);
   const [confirming, setConfirming] = useState(false);
-  const { lang, t } = useI18n();
+  const i18n = useI18n();
+  const { lang, t } = i18n;
   return (
     <section className="section danger-zone" aria-labelledby="delete-title">
       <h2 id="delete-title">{t("deleteAccount.title")}</h2>

@@ -19,8 +19,18 @@ type consoleDialer func() (net.Conn, error)
 // copyConsoleLoop copies the COM1 output to out and dials again whenever a
 // connection ends or a dial fails, until stopping or exited closes. Closing
 // either channel closes the live connection, so the blocked copy returns.
+// The loop checks both channels before each dial, so a signal that is already
+// closed when the loop starts, or that is ready together with the retry
+// timer, starts no new dial.
 func copyConsoleLoop(dial consoleDialer, out io.Writer, stopping, exited <-chan struct{}) {
 	for {
+		select {
+		case <-stopping:
+			return
+		case <-exited:
+			return
+		default:
+		}
 		if conn, err := dial(); err == nil {
 			copyConsoleConn(out, conn, stopping, exited)
 		}

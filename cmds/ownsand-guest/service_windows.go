@@ -100,6 +100,8 @@ func (h *serviceHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, 
 		ready: func() { readyOnce.Do(func() { close(ready) }) },
 		// An Event Log failure never changes the exit status.
 		invalidLogLevel: func(message string) { _ = h.reportStartupError(message) },
+		// A flag parse failure reaches the Event Log the same way.
+		invalidArguments: func(message string) { _ = h.reportStartupError(message) },
 	}
 	serve := h.serve
 	if serve == nil {

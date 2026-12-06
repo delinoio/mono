@@ -85,7 +85,10 @@ func read(t *testing.T, path string) *Table {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	st, _ := f.Stat()
+	st, err := f.Stat()
+	if err != nil {
+		t.Fatalf("stat %s: %v", path, err)
+	}
 	tbl, err := Read(f, st.Size())
 	if err != nil {
 		t.Fatal(err)
@@ -136,15 +139,22 @@ func TestRemoveTrailingAndFit(t *testing.T) {
 	}
 	// The old backup header is cleared and the protective MBR covers the
 	// grown disk.
-	f, _ := os.Open(path)
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatalf("open %s: %v", path, err)
+	}
 	defer f.Close()
 	old := make([]byte, 8)
-	f.ReadAt(old, (sectors-1)*SectorSize)
+	if _, err := f.ReadAt(old, (sectors-1)*SectorSize); err != nil {
+		t.Fatalf("read the old backup header region at sector %d: %v", sectors-1, err)
+	}
 	if string(old) == signature {
 		t.Fatal("the old backup header is still on the disk")
 	}
 	mbr := make([]byte, SectorSize)
-	f.ReadAt(mbr, 0)
+	if _, err := f.ReadAt(mbr, 0); err != nil {
+		t.Fatalf("read the protective MBR at sector 0: %v", err)
+	}
 	if got := binary.LittleEndian.Uint32(mbr[446+12:]); got != 2*sectors-1 {
 		t.Fatalf("protective MBR size %d", got)
 	}

@@ -212,7 +212,7 @@
   "newSession.firstMessage": "首条消息",
   "newSession.firstMessageHelp": "会话的第一条提示词。",
   "newSession.agent": "智能体",
-  "newSession.noCredential": "你和组织都没有 {vendor} 凭据。请先添加 API 密钥或令牌，再启动会话。",
+  "newSession.noCredential": "你和组织都没有 {vendor} 凭据。请先添加凭据，再启动会话。",
   "newSession.addCredential": "在个人设置中添加凭据",
   "newSession.runnerProfile": "运行器配置",
   "newSession.error.runnerProfile": "此运行器配置已不可用。请选择其他配置。",

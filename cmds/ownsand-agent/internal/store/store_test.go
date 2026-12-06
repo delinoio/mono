@@ -356,3 +356,51 @@ func TestResetAndWipeRemoveSandboxCleanupMarkers(t *testing.T) {
 		})
 	}
 }
+
+// DeleteSnapshot removes the published record before the content, so a removal
+// that fails partway leaves a directory that LoadSnapshots treats as
+// incomplete, never a published record with partial content.
+func TestDeleteSnapshotRemovesRecordBeforeContent(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveSnapshot("snap", map[string]string{"id": "snap"}); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := s.SnapshotDir("snap")
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := filepath.Join(dir, "content", "disk")
+	if err := os.MkdirAll(filepath.Dir(content), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(content, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	restore := SetRemoveAllForTest(func(string) error { return errors.New("injected removal failure") })
+	t.Cleanup(restore)
+	if err := s.DeleteSnapshot("snap"); err == nil {
+		t.Fatal("DeleteSnapshot did not report the failed removal")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "record.json")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("record after the failed removal: %v, want absent", err)
+	}
+	if _, err := os.Stat(content); err != nil {
+		t.Fatalf("content after the failed removal: %v", err)
+	}
+	var decoded, incomplete int
+	err = s.LoadSnapshots(func([]byte) error { decoded++; return nil }, func(string) { incomplete++ }, func(string, error) {})
+	if err != nil || decoded != 0 || incomplete != 1 {
+		t.Fatalf("LoadSnapshots = decoded %d, incomplete %d, %v; want 0, 1, nil", decoded, incomplete, err)
+	}
+	// A retry finishes the removal even though the record is already gone.
+	restore()
+	if err := s.DeleteSnapshot("snap"); err != nil {
+		t.Fatalf("retry DeleteSnapshot: %v", err)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("snapshot directory after the retry: %v, want absent", err)
+	}
+}

@@ -75,6 +75,68 @@ func TestAwaitSupervisorReplyTimesOut(t *testing.T) {
 	}
 }
 
+// steppedClock returns start on its first reading, which sets the deadline,
+// and start+step on every later reading, which is the reply's arrival time.
+func steppedClock(start time.Time, step time.Duration) func() time.Time {
+	var calls atomic.Int32
+	return func() time.Time {
+		if calls.Add(1) == 1 {
+			return start
+		}
+		return start.Add(step)
+	}
+}
+
+func TestAwaitSupervisorReplyRejectsReplyDecodedAfterDeadline(t *testing.T) {
+	t.Parallel()
+	start := time.Now()
+	// The decode returns at once, so the result is ready long before the timer
+	// fires. The injected clock reports that the reply arrived after the
+	// deadline, as when the result and the timer become ready together.
+	reply, err := awaitSupervisorReplyAt(context.Background(), time.Minute, func() (supervisorReply, error) {
+		return supervisorReply{PID: 42}, nil
+	}, steppedClock(start, time.Minute+time.Nanosecond))
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v; want context.DeadlineExceeded for a late reply", err)
+	}
+	if reply.PID != 0 {
+		t.Fatalf("reply = %+v; want the late reply dropped", reply)
+	}
+}
+
+func TestAwaitSupervisorReplyRejectsLateDecodeError(t *testing.T) {
+	t.Parallel()
+	pipeClosed := errors.New("pipe closed")
+	_, err := awaitSupervisorReplyAt(context.Background(), time.Minute, func() (supervisorReply, error) {
+		return supervisorReply{}, pipeClosed
+	}, steppedClock(time.Now(), 2*time.Minute))
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v; want context.DeadlineExceeded for a late result", err)
+	}
+}
+
+func TestAwaitSupervisorReplyAcceptsReplyBeforeDeadline(t *testing.T) {
+	t.Parallel()
+	reply, err := awaitSupervisorReplyAt(context.Background(), time.Minute, func() (supervisorReply, error) {
+		return supervisorReply{PID: 42}, nil
+	}, steppedClock(time.Now(), time.Minute-time.Nanosecond))
+	if err != nil || reply.PID != 42 {
+		t.Fatalf("reply = %+v, err = %v; want PID 42 for a reply before the deadline", reply, err)
+	}
+}
+
+func TestAwaitSupervisorReplyLateReplyKeepsCancelPrecedence(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := awaitSupervisorReplyAt(ctx, time.Minute, func() (supervisorReply, error) {
+		return supervisorReply{PID: 42}, nil
+	}, steppedClock(time.Now(), 2*time.Minute))
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v; want context.Canceled to win over a late reply", err)
+	}
+}
+
 func TestReapUnresponsiveSupervisorWaitsForGracefulExit(t *testing.T) {
 	t.Parallel()
 	exited := make(chan struct{})

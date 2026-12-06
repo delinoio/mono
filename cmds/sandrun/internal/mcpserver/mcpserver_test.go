@@ -919,6 +919,62 @@ func TestWaitSessionDiscardsLookupFinishedAfterContextEnds(t *testing.T) {
 	}
 }
 
+// TestWaitSessionRejectsLookupHandledAtDeadline covers a lookup that is
+// handled at or after the effective deadline while the context timer has not
+// run yet, so ctx.Err() is still nil. The caller's lateClockContext deadline
+// is earlier than the tool wait, so no local timer exists for it.
+func TestWaitSessionRejectsLookupHandledAtDeadline(t *testing.T) {
+	t.Parallel()
+	const (
+		toolCap       = 5 * time.Second
+		callerLimit   = time.Second
+		peerErrorCode = connect.CodeInternal
+	)
+	for _, tc := range []struct {
+		name        string
+		waitSeconds *int
+		handleAfter time.Duration // time the transport takes to answer
+		fail        bool          // the transport answers with a peer error
+		wantCode    connect.Code  // zero value means the live session is expected
+	}{
+		{name: "zero wait success before the deadline", waitSeconds: new(0), handleAfter: callerLimit - time.Nanosecond},
+		{name: "zero wait success at the deadline", waitSeconds: new(0), handleAfter: callerLimit, wantCode: connect.CodeDeadlineExceeded},
+		{name: "zero wait success after the deadline", waitSeconds: new(0), handleAfter: callerLimit + time.Nanosecond, wantCode: connect.CodeDeadlineExceeded},
+		{name: "zero wait peer error before the deadline", waitSeconds: new(0), handleAfter: callerLimit - time.Nanosecond, fail: true, wantCode: peerErrorCode},
+		{name: "zero wait peer error at the deadline", waitSeconds: new(0), handleAfter: callerLimit, fail: true, wantCode: connect.CodeDeadlineExceeded},
+		{name: "positive wait first reply at the deadline", waitSeconds: new(1), handleAfter: callerLimit, wantCode: connect.CodeDeadlineExceeded},
+		{name: "positive wait first reply before the deadline", waitSeconds: new(1), handleAfter: callerLimit - time.Nanosecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx := lateClockContext{Context: t.Context(), deadline: time.Now().Add(callerLimit)}
+				c := waitSessionTestClient(t, func(*http.Request) (*http.Response, error) {
+					time.Sleep(tc.handleAfter)
+					if tc.fail {
+						return waitSessionErrorResponse(peerErrorCode)
+					}
+					// A RUNNING session ends a positive wait at once, so an accepted
+					// on-time reply is the only way for the session to be returned.
+					return waitSessionResponse("late", sandrunv1.RequestState_REQUEST_STATE_RUNNING)
+				})
+				s := New(Config{maxWait: toolCap, Client: func(context.Context) (*sandrun.Client, error) { return c, nil }})
+				defer s.Close()
+
+				_, got, err := s.waitSession(ctx, nil, waitSessionArgs{SessionID: "late", WaitSeconds: tc.waitSeconds})
+				if tc.wantCode == 0 {
+					if err != nil || got.Session.SessionID != "late" {
+						t.Errorf("wait_session = %+v, %v, want the live session", got, err)
+					}
+					return
+				}
+				if err == nil || !strings.HasPrefix(err.Error(), tc.wantCode.String()+":") || got.Session.SessionID != "" {
+					t.Errorf("wait_session = %+v, %v, want a %s error and no session", got, err, tc.wantCode)
+				}
+			})
+		})
+	}
+}
+
 // TestWaitSessionPeerDeadlineKeepsLastState covers the end of a positive
 // wait_session wait when the peer, not the local timer, reports the deadline.
 // Connect advertises the remaining time as whole milliseconds, rounded down,
@@ -1621,6 +1677,233 @@ func TestToolDeadlineWaitsForHandedOffHandler(t *testing.T) {
 					t.Errorf("tool returned after %v, want %v", elapsed, tc.duration)
 				}
 			})
+		})
+	}
+}
+
+// reportedDeadlineContext reports a deadline that never delivers its error,
+// like a caller context whose timer has not fired when the handler returns.
+type reportedDeadlineContext struct {
+	context.Context
+	deadline time.Time
+}
+
+func (c reportedDeadlineContext) Deadline() (time.Time, bool) { return c.deadline, true }
+
+// TestToolDeadlineResultPolicy checks that withToolDeadline applies one
+// result policy whichever receive of its select runs: a completed result
+// survives the tool deadline, the earlier caller deadline or cancellation
+// wins, and a pending call returns at expiry.
+func TestToolDeadlineResultPolicy(t *testing.T) {
+	t.Parallel()
+	const (
+		wait = 2 * time.Second
+		// The select order is random, so repeat the call.
+		repeats = 50
+	)
+	created := sessionResult{Session: Session{SessionID: "test-session", State: "QUEUED"}}
+	for _, tc := range []struct {
+		name string
+		// callerCtx derives the caller context of the call from the test context.
+		callerCtx func(context.Context) (context.Context, context.CancelFunc)
+		// finishAfter is when the handler returns the created session. A
+		// negative value blocks the handler until the test ends.
+		finishAfter time.Duration
+		// cancelAfter cancels the caller context after this duration when positive.
+		cancelAfter time.Duration
+		wantResult  bool
+		wantErr     string
+		wantElapsed time.Duration
+	}{
+		{
+			name:        "completed before the tool deadline",
+			finishAfter: wait - time.Millisecond,
+			wantResult:  true,
+			wantElapsed: wait - time.Millisecond,
+		},
+		{
+			name:        "pending at the tool deadline",
+			finishAfter: -1,
+			wantErr:     "deadline_exceeded:",
+			wantElapsed: wait,
+		},
+		{
+			name: "completed before an earlier caller deadline",
+			callerCtx: func(ctx context.Context) (context.Context, context.CancelFunc) {
+				return context.WithTimeout(ctx, time.Second)
+			},
+			finishAfter: 500 * time.Millisecond,
+			wantResult:  true,
+			wantElapsed: 500 * time.Millisecond,
+		},
+		{
+			name: "completed at an earlier caller deadline",
+			callerCtx: func(ctx context.Context) (context.Context, context.CancelFunc) {
+				return context.WithTimeout(ctx, time.Second)
+			},
+			finishAfter: time.Second,
+			wantErr:     "deadline_exceeded:",
+			wantElapsed: time.Second,
+		},
+		{
+			name: "pending at an earlier caller deadline",
+			callerCtx: func(ctx context.Context) (context.Context, context.CancelFunc) {
+				return context.WithTimeout(ctx, time.Second)
+			},
+			finishAfter: -1,
+			wantErr:     "deadline_exceeded:",
+			wantElapsed: time.Second,
+		},
+		{
+			name: "completed after an earlier caller deadline",
+			callerCtx: func(ctx context.Context) (context.Context, context.CancelFunc) {
+				return context.WithTimeout(ctx, time.Second)
+			},
+			finishAfter: 1500 * time.Millisecond,
+			wantErr:     "deadline_exceeded:",
+			wantElapsed: time.Second,
+		},
+		{
+			name: "completed before a reported caller deadline",
+			callerCtx: func(ctx context.Context) (context.Context, context.CancelFunc) {
+				return reportedDeadlineContext{Context: ctx, deadline: time.Now().Add(time.Second)}, func() {}
+			},
+			finishAfter: 500 * time.Millisecond,
+			wantResult:  true,
+			wantElapsed: 500 * time.Millisecond,
+		},
+		{
+			name: "completed at a reported caller deadline before its error is published",
+			callerCtx: func(ctx context.Context) (context.Context, context.CancelFunc) {
+				return reportedDeadlineContext{Context: ctx, deadline: time.Now().Add(time.Second)}, func() {}
+			},
+			finishAfter: time.Second,
+			wantErr:     "deadline_exceeded:",
+			wantElapsed: time.Second,
+		},
+		{
+			name:        "caller cancellation",
+			callerCtx:   func(ctx context.Context) (context.Context, context.CancelFunc) { return context.WithCancel(ctx) },
+			finishAfter: -1,
+			cancelAfter: 500 * time.Millisecond,
+			wantErr:     "canceled:",
+			wantElapsed: 500 * time.Millisecond,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				for range repeats {
+					release := make(chan struct{})
+					handler := func(context.Context, *mcp.CallToolRequest, noArgs) (*mcp.CallToolResult, sessionResult, error) {
+						if tc.finishAfter < 0 {
+							<-release // Work that ignores the context.
+						} else {
+							time.Sleep(tc.finishAfter)
+						}
+						return nil, created, nil
+					}
+					ctx, cancel := t.Context(), context.CancelFunc(func() {})
+					if tc.callerCtx != nil {
+						ctx, cancel = tc.callerCtx(ctx)
+					}
+					if tc.cancelAfter > 0 {
+						time.AfterFunc(tc.cancelAfter, cancel)
+					}
+					start := time.Now()
+					_, res, err := withToolDeadline(wait, handler)(ctx, nil, noArgs{})
+					elapsed := time.Since(start)
+					cancel()
+					close(release)
+					// Let a handler that outlives the tool deadline return.
+					time.Sleep(wait)
+					synctest.Wait()
+					switch {
+					case tc.wantResult && (err != nil || res != created):
+						t.Fatalf("tool = %+v, %v; want the created session %+v", res, err, created)
+					case !tc.wantResult && (err == nil || !strings.HasPrefix(err.Error(), tc.wantErr) || res != sessionResult{}):
+						t.Fatalf("tool = %+v, %v; want an error with prefix %q", res, err, tc.wantErr)
+					}
+					if elapsed != tc.wantElapsed {
+						t.Fatalf("tool returned after %v, want %v", elapsed, tc.wantElapsed)
+					}
+				}
+			})
+		})
+	}
+}
+
+// TestAwaitToolOutcomeBufferedResult checks that a result that completed
+// before the end of the context is returned whichever receive of the select
+// runs. Both receives are ready, so the select order is random: repeat.
+func TestAwaitToolOutcomeBufferedResult(t *testing.T) {
+	t.Parallel()
+	created := sessionResult{Session: Session{SessionID: "test-session", State: "QUEUED"}}
+	for _, tc := range []struct {
+		name string
+		// ended derives the context of the call, which has ended, and the
+		// caller context from the tool deadline.
+		ended      func(completed time.Time) (ctx, caller context.Context, cancel context.CancelFunc)
+		completion func(now time.Time) time.Time
+		wantResult bool
+		wantErr    string
+	}{
+		{
+			name: "tool deadline",
+			ended: func(time.Time) (context.Context, context.Context, context.CancelFunc) {
+				ctx, cancel := context.WithDeadlineCause(t.Context(), time.Now().Add(-time.Millisecond), errToolDeadline)
+				return ctx, t.Context(), cancel
+			},
+			completion: func(now time.Time) time.Time { return now.Add(-10 * time.Millisecond) },
+			wantResult: true,
+		},
+		{
+			name: "earlier caller deadline with a timely result",
+			ended: func(time.Time) (context.Context, context.Context, context.CancelFunc) {
+				caller, cancelCaller := context.WithDeadline(t.Context(), time.Now().Add(-time.Millisecond))
+				ctx, cancel := context.WithDeadlineCause(caller, time.Now().Add(time.Hour), errToolDeadline)
+				return ctx, caller, func() { cancel(); cancelCaller() }
+			},
+			completion: func(now time.Time) time.Time { return now.Add(-10 * time.Millisecond) },
+			wantResult: true,
+		},
+		{
+			name: "earlier caller deadline with a late result",
+			ended: func(time.Time) (context.Context, context.Context, context.CancelFunc) {
+				caller, cancelCaller := context.WithDeadline(t.Context(), time.Now().Add(-time.Millisecond))
+				ctx, cancel := context.WithDeadlineCause(caller, time.Now().Add(time.Hour), errToolDeadline)
+				return ctx, caller, func() { cancel(); cancelCaller() }
+			},
+			completion: func(now time.Time) time.Time { return now.Add(time.Millisecond) },
+			wantErr:    "deadline_exceeded:",
+		},
+		{
+			name: "caller cancellation",
+			ended: func(time.Time) (context.Context, context.Context, context.CancelFunc) {
+				caller, cancelCaller := context.WithCancel(t.Context())
+				cancelCaller()
+				ctx, cancel := context.WithDeadlineCause(caller, time.Now().Add(time.Hour), errToolDeadline)
+				return ctx, caller, cancel
+			},
+			completion: func(now time.Time) time.Time { return now.Add(-10 * time.Millisecond) },
+			wantErr:    "canceled:",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			for range 200 {
+				ctx, caller, cancel := tc.ended(time.Now())
+				done := make(chan toolOutcome[sessionResult], 1)
+				done <- toolOutcome[sessionResult]{output: created, completed: tc.completion(time.Now())}
+				_, res, err := awaitToolOutcome(ctx, caller, done, &toolDeadlineHandoff{ch: make(chan struct{})})
+				cancel()
+				switch {
+				case tc.wantResult && (err != nil || res != created):
+					t.Fatalf("tool = %+v, %v; want the created session %+v", res, err, created)
+				case !tc.wantResult && (err == nil || !strings.HasPrefix(err.Error(), tc.wantErr) || res != sessionResult{}):
+					t.Fatalf("tool = %+v, %v; want an error with prefix %q", res, err, tc.wantErr)
+				}
+			}
 		})
 	}
 }

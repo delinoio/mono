@@ -99,6 +99,104 @@ func TestPrepareOrgDeletionKeepsOtherAttemptStopped(t *testing.T) {
 	}
 }
 
+// reconcileHub returns a Hub with one unconfirmed hold of attempt on orgID. A
+// second unit in stopped stands for the hold of another attempt when others
+// is 1.
+func reconcileHub(svc *api.Service, orgID, attemptID string, others int) *Hub {
+	h := &Hub{
+		svc:     svc,
+		log:     slog.Default(),
+		stopped: map[string]int{},
+		syncNow: make(chan struct{}, 1),
+	}
+	h.stopped[orgID] = 1 + others
+	h.holdUnconfirmed(orgID, attemptID)
+	return h
+}
+
+func insertOrganization(t *testing.T, d *db.DB, orgID string, attemptID *string) {
+	t.Helper()
+	if _, err := d.Pool.Exec(t.Context(),
+		"INSERT INTO organizations (organization_id, name, create_time, deletion_attempt_id) VALUES ($1, 'org', now(), $2)", orgID, attemptID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestReconcileUnconfirmedHolds covers the release of the hold of an attempt
+// whose final deletion transaction had an unknown outcome. Only a fresh read
+// that shows the organization gone, or its intent NULL or held by another
+// attempt, releases the hold; the units of other attempts stay.
+func TestReconcileUnconfirmedHolds(t *testing.T) {
+	t.Parallel()
+	attempt, newer := api.NewID(), api.NewID()
+	for _, tt := range []struct {
+		name        string
+		row         bool
+		intent      *string
+		others      int
+		wantStopped int
+		wantSync    bool
+	}{
+		{name: "intent still names the attempt", row: true, intent: &attempt, wantStopped: 1},
+		{name: "intent cleared", row: true, wantStopped: 0, wantSync: true},
+		{name: "organization deleted", wantStopped: 0, wantSync: true},
+		{name: "newer attempt keeps its own hold", row: true, intent: &newer, others: 1, wantStopped: 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			database := dbtest.New(t)
+			orgID := api.NewID()
+			if tt.row {
+				insertOrganization(t, database, orgID, tt.intent)
+			}
+			h := reconcileHub(&api.Service{DB: database}, orgID, attempt, tt.others)
+			h.reconcileUnconfirmedHolds(t.Context())
+			if got := h.stopped[orgID]; got != tt.wantStopped {
+				t.Fatalf("stopped = %d, want %d", got, tt.wantStopped)
+			}
+			_, pending := h.unconfirmed[orgID][attempt]
+			if released := tt.wantStopped < 1+tt.others; pending == released {
+				t.Fatalf("pending hold = %t, want %t", pending, !released)
+			}
+			select {
+			case <-h.syncNow:
+				if !tt.wantSync {
+					t.Fatal("watcher sync scheduled while a hold remains")
+				}
+			default:
+				if tt.wantSync {
+					t.Fatal("watcher sync is not scheduled after the last hold ended")
+				}
+			}
+			// A second round must not release the unit again.
+			h.reconcileUnconfirmedHolds(t.Context())
+			if got := h.stopped[orgID]; got != tt.wantStopped {
+				t.Fatalf("stopped after the second round = %d, want %d", got, tt.wantStopped)
+			}
+		})
+	}
+}
+
+// A failed read keeps the hold. A closed pool makes every read fail. The test
+// needs no database; see newClosedPool.
+func TestReconcileUnconfirmedHoldsKeepsHoldOnReadFailure(t *testing.T) {
+	// Not parallel: newClosedPool calls t.Setenv.
+	orgID, attempt := api.NewID(), api.NewID()
+	h := reconcileHub(&api.Service{DB: &db.DB{Pool: newClosedPool(t)}}, orgID, attempt, 0)
+	h.reconcileUnconfirmedHolds(t.Context())
+	if got := h.stopped[orgID]; got != 1 {
+		t.Fatalf("stopped = %d after a failed read, want 1", got)
+	}
+	if _, pending := h.unconfirmed[orgID][attempt]; !pending {
+		t.Fatal("the hold was dropped after a failed read")
+	}
+	select {
+	case <-h.syncNow:
+		t.Fatal("watcher sync scheduled after a failed read")
+	default:
+	}
+}
+
 // newClosedPool returns a closed pool that never connects to PostgreSQL. It
 // isolates the pool from the PostgreSQL service settings of the environment: a
 // PGSERVICE name or service file could make the parse fail, and a pool_min_conns

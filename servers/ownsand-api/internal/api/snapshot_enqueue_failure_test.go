@@ -106,7 +106,7 @@ func TestExportSnapshotEnqueueFailureAllowsRetry(t *testing.T) {
 	snapID := plainSnapshot(t, org, sandboxID)
 
 	saturate(t, env, agent)
-	exportFailsAfterClaim(t, c, org.ID, snapID)
+	exportFailsAfterClaim(t, env, c, org.ID, snapID)
 	waitExportState(t, c, org.ID, snapID, ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORT_FAILED)
 	if ids := exportCommandIDs(agent); len(ids) != 0 {
 		t.Fatalf("export commands before the retry = %v", ids)

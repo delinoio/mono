@@ -30,6 +30,10 @@ export function ttlErrors(
   const errors: { idle?: string; max?: string } = {};
   if (input.idleMinutes === null || !(input.idleMinutes > 0)) {
     errors.idle = text.t("forms.ttl.idleRequired");
+  } else if (input.idleMinutes === Infinity) {
+    // A typed integer too large to parse reads as infinite. It is longer than
+    // any maximum TTL, whether or not the maximum is valid.
+    errors.idle = text.t("forms.ttl.idleLongerThanMax");
   }
   if (input.maxHours === null || !(input.maxHours > 0)) {
     errors.max = text.t("forms.ttl.maxRequired");

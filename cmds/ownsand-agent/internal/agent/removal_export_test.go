@@ -35,6 +35,26 @@ func (h *holdingTransport) RoundTrip(*http.Request) (*http.Response, error) {
 	return nil, errors.New("held upload ended")
 }
 
+// waitForExportDrain blocks until the removal entered the export drain and
+// waits for a running export: the tracker refuses new exports and holds the
+// channel that the last export closes. It fails the test after a timeout.
+func waitForExportDrain(t *testing.T, exports *exportTracker) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		exports.mu.Lock()
+		draining := exports.closed && exports.drained != nil
+		exports.mu.Unlock()
+		if draining {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for the removal to enter the export drain")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 // TestRemovalWaitsForSnapshotExportToReleaseItsArchive checks that the device
 // removal cancels a running export and neither wipes the local data nor
 // confirms the removal until the export released its temporary archive.
@@ -74,12 +94,18 @@ func TestRemovalWaitsForSnapshotExportToReleaseItsArchive(t *testing.T) {
 	}
 
 	h.requestDeviceRemoval(false)
+	// Wait until the removal entered the export drain, so the assertions below
+	// observe the removal waiting for the held archive and not a removal that
+	// has not started yet.
+	waitForExportDrain(t, &a.exports)
 	// The removal cancels the export, but the held transfer keeps the archive
-	// open: the removal must not wipe or confirm yet.
+	// open: the removal must not wipe or confirm yet. The window only gives a
+	// premature wipe or confirmation time to show; the assertions hold without
+	// it, so it never makes the test flaky.
 	select {
 	case err := <-h.errc:
 		t.Fatalf("Run returned %v while the export held its archive", err)
-	case <-time.After(500 * time.Millisecond):
+	case <-time.After(200 * time.Millisecond):
 	}
 	if got := archives(); len(got) != 1 {
 		t.Fatalf("export archives while the removal waits = %v, want the held one", got)

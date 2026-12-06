@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -62,6 +63,15 @@ func TestMain(m *testing.M) {
 	if out, err := exec.Command("go", "build", "-o", guestBinary, "github.com/delinoio/mono/cmds/ownsand-guest").CombinedOutput(); err != nil {
 		os.RemoveAll(dir)
 		panic(fmt.Sprintf("build guest helper: %v\n%s", err, out))
+	}
+	// The process runtime starts the helper with the environment of this test
+	// binary, and the helper exits before it listens when its inherited
+	// OWNSAND_GUEST_LOG_LEVEL is invalid. Pin a known level, before any test
+	// runs, so a log level in the caller's shell cannot stop the fixtures
+	// before their assertions. The helper still validates its level.
+	if err := os.Setenv("OWNSAND_GUEST_LOG_LEVEL", "info"); err != nil {
+		os.RemoveAll(dir)
+		panic(err)
 	}
 	code := m.Run()
 	os.RemoveAll(dir)
@@ -763,11 +773,24 @@ func TestStatusRecordsCapabilities(t *testing.T) {
 			t.Errorf("status check %d = %+v, want %v", i, got, ch)
 		}
 	}
-	if len(status.GuestOSes) != len(caps.GetGuestOses()) || status.GuestOSes[0] != caps.GetGuestOses()[0].String() {
-		t.Errorf("status guest OSes %v, report %v", status.GuestOSes, caps.GetGuestOses())
+	// The process runtime reports at least one guest OS, so an empty list
+	// means the status lost the capabilities instead of matching the report.
+	wantGuests := make([]string, 0, len(caps.GetGuestOses()))
+	for _, g := range caps.GetGuestOses() {
+		wantGuests = append(wantGuests, g.String())
 	}
-	if len(status.BaseImages) != len(caps.GetBuiltBaseImages()) {
-		t.Errorf("status base images %v, report %v", status.BaseImages, caps.GetBuiltBaseImages())
+	if len(wantGuests) == 0 {
+		t.Fatalf("the capability report has no guest OSes: %v", caps)
+	}
+	if !slices.Equal(status.GuestOSes, wantGuests) {
+		t.Errorf("status guest OSes %v, report %v", status.GuestOSes, wantGuests)
+	}
+	wantImages := make([]string, 0, len(caps.GetBuiltBaseImages()))
+	for _, b := range caps.GetBuiltBaseImages() {
+		wantImages = append(wantImages, b.String())
+	}
+	if !slices.Equal(status.BaseImages, wantImages) {
+		t.Errorf("status base images %v, report %v", status.BaseImages, wantImages)
 	}
 }
 
@@ -1189,6 +1212,7 @@ func TestUnknownDeviceKeepsData(t *testing.T) {
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
 	cp.Forget(id.DeviceID)
+	seeded := seedReadySnapshot(t, st)
 
 	const wantChallenges = 2
 	notFound := make(chan struct{}, wantChallenges)
@@ -1219,8 +1243,73 @@ func TestUnknownDeviceKeepsData(t *testing.T) {
 		t.Fatalf("agent stopped before the identity check: %v", err)
 	default:
 	}
-	if _, err := st.LoadIdentity(); err != nil {
+	gotID, err := st.LoadIdentity()
+	if err != nil {
 		t.Fatalf("cannot read the enrolled identity after the unknown-device retry: %v", err)
+	}
+	if !reflect.DeepEqual(gotID, id) {
+		t.Fatalf("identity after the unknown-device retry = %+v, want %+v", gotID, id)
+	}
+	seeded.requireUnchanged(t)
+}
+
+// seededSnapshot is a persisted local workload that a test writes before the
+// agent starts, with the bytes that it wrote.
+type seededSnapshot struct {
+	files map[string][]byte
+}
+
+// seedReadySnapshot persists a READY snapshot, the local workload data that
+// startup recovery keeps and does not rewrite. A sandbox record would not
+// serve here, because startup recovery legitimately ends a sandbox that was
+// running when the agent stopped.
+func seedReadySnapshot(t *testing.T, st *store.Store) seededSnapshot {
+	t.Helper()
+	snapID, err := uuidv7.NewString()
+	if err != nil {
+		t.Fatalf("generate snapshot ID: %v", err)
+	}
+	if err := st.SaveSnapshot(snapID, sandboxes.SnapshotRecord{
+		SnapshotID: snapID,
+		State:      ownsandv1.SnapshotState_SNAPSHOT_STATE_READY,
+		GuestOS:    ownsandv1.GuestOs_GUEST_OS_LINUX,
+		SizeBytes:  int64(len("seeded snapshot content")),
+	}); err != nil {
+		t.Fatalf("seed the snapshot record: %v", err)
+	}
+	dir, err := st.SnapshotDir(snapID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	contentDir := filepath.Join(dir, "content")
+	if err := os.MkdirAll(contentDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(contentDir, "disk.img"), []byte("seeded snapshot content"), 0o600); err != nil {
+		t.Fatalf("seed the snapshot content: %v", err)
+	}
+	s := seededSnapshot{files: map[string][]byte{}}
+	for _, name := range []string{filepath.Join(dir, "record.json"), filepath.Join(contentDir, "disk.img")} {
+		data, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatalf("read the seeded file %s: %v", name, err)
+		}
+		s.files[name] = data
+	}
+	return s
+}
+
+// requireUnchanged checks that every seeded file still holds its bytes.
+func (s seededSnapshot) requireUnchanged(t *testing.T) {
+	t.Helper()
+	for name, want := range s.files {
+		got, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatalf("seeded workload file %s after the unknown-device retry: %v", filepath.Base(name), err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Fatalf("seeded workload file %s changed after the unknown-device retry: got %q, want %q", filepath.Base(name), got, want)
+		}
 	}
 }
 

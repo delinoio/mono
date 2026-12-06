@@ -53,6 +53,28 @@ describe("file read", () => {
     expect(h.api.callsOf("ReadFile")).toHaveLength(0);
   });
 
+  test("keeps the signal the iterable was created with when the caller replaces options.signal", async () => {
+    const h = setup();
+    const original = new AbortController();
+    const options: { signal?: AbortSignal } = { signal: original.signal };
+    const iterable = h.client.sandbox(SANDBOX).readFile("/f", options);
+    // Detach the options from the original signal after creating the iterable;
+    // the read must still observe the signal captured at creation.
+    options.signal = new AbortController().signal;
+    const reason = new Error("original signal aborted");
+    original.abort(reason);
+
+    await expect(
+      (async () => {
+        for await (const _chunk of iterable) {
+          // The read rejects before any chunk.
+        }
+      })(),
+    ).rejects.toBe(reason);
+    expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+    expect(h.api.callsOf("ReadFile")).toHaveLength(0);
+  });
+
   test.each([
     ["an Error", new Error("consumer stopped")],
     [
@@ -89,7 +111,7 @@ describe("file read", () => {
       });
       expect(closed).toBe(0);
       const beforeThrow = h.clock.now();
-      await expect(h.clock.run(iterator.throw!(error))).rejects.toBe(error);
+      await expect(h.clock.run(iterator.throw(error))).rejects.toBe(error);
       expect(await iterator.next()).toEqual({ done: true, value: undefined });
       expect(closed).toBe(1);
       expect(h.api.callsOf("ReadFile")).toHaveLength(1);
@@ -265,7 +287,8 @@ describe("file read", () => {
   });
 
   test("continues a rotated read stream without an error", async () => {
-    const h = setup();
+    const records: LogRecord[] = [];
+    const h = setup({ logger: (record) => records.push(record) });
     h.api.stream(RelayService, "ReadFile", function* (_req, call) {
       yield file.accepted();
       if (call.index === 0) {
@@ -275,10 +298,21 @@ describe("file read", () => {
       yield file.chunk(2, "cd");
       yield file.end(4);
     });
+    const start = h.clock.now();
     const bytes = await h.clock.run(
       h.client.sandbox(SANDBOX).readFileBytes("/data"),
     );
     expect(text(bytes)).toBe("abcd");
+    // A rotation after `accepted` is the clean path: the SDK continues at once
+    // without the recovery backoff or a recovery log event.
+    expect(h.clock.now()).toBe(start);
+    expect(
+      records.some((record) => record.event === LogEvent.RelayRecovery),
+    ).toBe(false);
+    const reads = h.api.callsOf("ReadFile").map((c) => c.request as any);
+    expect(reads).toHaveLength(2);
+    expect(reads[1].readId).toBe(reads[0].readId);
+    expect(reads[1].offset).toBe(2n);
   });
 
   for (const guestMessage of [

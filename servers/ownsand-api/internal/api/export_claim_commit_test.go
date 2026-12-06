@@ -263,7 +263,7 @@ func dialCommitFaultUpstream(ctx context.Context, upstream *pgconn.Config) (net.
 		return nil, nil, err
 	}
 	closeServer := closeCommitFaultConnOnCancel(ctx, conn)
-	if network == "unix" || upstream.TLSConfig == nil {
+	if network == "unix" || commitFaultTLSConfig(upstream) == nil {
 		return conn, closeServer, nil
 	}
 
@@ -273,6 +273,36 @@ func dialCommitFaultUpstream(ctx context.Context, upstream *pgconn.Config) (net.
 		return nil, nil, err
 	}
 	return server, closeServer, nil
+}
+
+// commitFaultTLSConfig returns the TLS settings for the upstream endpoint.
+// pgx keeps the TLS settings of sslmode=allow in a fallback for the same host
+// and port, behind a plaintext primary candidate, so the proxy has to look
+// there as well. Candidates for another endpoint do not apply.
+func commitFaultTLSConfig(upstream *pgconn.Config) *tls.Config {
+	if upstream.TLSConfig != nil {
+		return upstream.TLSConfig
+	}
+	for _, fallback := range upstream.Fallbacks {
+		if fallback.Host == upstream.Host && fallback.Port == upstream.Port && fallback.TLSConfig != nil {
+			return fallback.TLSConfig
+		}
+	}
+	return nil
+}
+
+// commitFaultAllowsPlaintext reports whether the configuration lets the
+// application connect to the upstream endpoint without TLS.
+func commitFaultAllowsPlaintext(upstream *pgconn.Config) bool {
+	if upstream.TLSConfig == nil {
+		return true
+	}
+	for _, fallback := range upstream.Fallbacks {
+		if fallback.Host == upstream.Host && fallback.Port == upstream.Port && fallback.TLSConfig == nil {
+			return true
+		}
+	}
+	return false
 }
 
 func negotiateCommitFaultTLS(ctx context.Context, conn net.Conn, upstream *pgconn.Config) (net.Conn, error) {
@@ -287,7 +317,7 @@ func negotiateCommitFaultTLS(ctx context.Context, conn net.Conn, upstream *pgcon
 		return nil, err
 	}
 	if useTLS {
-		tlsConn := tls.Client(conn, upstream.TLSConfig)
+		tlsConn := tls.Client(conn, commitFaultTLSConfig(upstream))
 		if err := tlsConn.HandshakeContext(ctx); err != nil {
 			return nil, fmt.Errorf("PostgreSQL TLS handshake: %w", err)
 		}
@@ -315,11 +345,9 @@ func requestCommitFaultTLS(conn net.Conn, upstream *pgconn.Config) (bool, error)
 	case 'S':
 		return true, nil
 	case 'N':
-		for _, fallback := range upstream.Fallbacks {
-			if fallback.Host == upstream.Host && fallback.Port == upstream.Port && fallback.TLSConfig == nil {
-				// PostgreSQL accepts a plaintext startup on this connection after N.
-				return false, nil
-			}
+		if commitFaultAllowsPlaintext(upstream) {
+			// PostgreSQL accepts a plaintext startup on this connection after N.
+			return false, nil
 		}
 		return false, fmt.Errorf("PostgreSQL refused TLS without a plaintext fallback for this endpoint")
 	default:

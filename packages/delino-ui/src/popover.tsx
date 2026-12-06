@@ -7,10 +7,16 @@ import {
   PopoverTitle as PopoverTitlePart,
   PopoverTrigger as PopoverTriggerPart,
 } from "@ui-sdk/react/popover";
-import type * as React from "react";
+import { renderElement } from "@ui-sdk/react/primitive";
+import * as React from "react";
 import { ButtonSize, ButtonVariant } from "./button.tsx";
 import { mergeClassName } from "./class-name.ts";
-import { KeepFocusOnOpen, usePanelInitialFocus } from "./panel-autofocus.ts";
+import {
+  KeepFocusOnOpen,
+  PanelAutoFocus,
+  PanelAutoFocusContext,
+  usePanelInitialFocus,
+} from "./panel-autofocus.ts";
 
 export { createPopoverController } from "@ui-sdk/react/popover";
 export type { PopoverController } from "@ui-sdk/react/popover";
@@ -72,10 +78,43 @@ export type PopoverContentProps = React.ComponentProps<
   typeof PopoverContentPart
 >;
 
+function PopoverAutoFocusScope({
+  open,
+  children,
+}: {
+  open: boolean;
+  children: React.ReactNode;
+}) {
+  const [openingCommitted, setOpeningCommitted] = React.useState(false);
+  React.useLayoutEffect(() => {
+    // Suppress React autofocus on the opening commit so the SDK captures the
+    // opener before any field can take focus. A controlled popover opened by
+    // an ordinary button has no SDK trigger to record the opener, so a field
+    // that focused itself first would leave nothing to restore after
+    // dismissal. Update before the next event can mount a field. React only
+    // applies autofocus when the input mounts.
+    setOpeningCommitted(open);
+  }, [open]);
+
+  return (
+    <PanelAutoFocusContext
+      value={
+        open && openingCommitted
+          ? PanelAutoFocus.Default
+          : PanelAutoFocus.Deferred
+      }
+    >
+      {children}
+    </PanelAutoFocusContext>
+  );
+}
+
 /**
  * The popover panel. It opens 8px from the trigger by default. When no
  * initial focus target is set, it focuses the first tabbable field marked
- * with `autoFocus`, else the first tabbable element. With
+ * with `autoFocus`, else the first tabbable element. The SDK captures the
+ * opener before that field takes focus, so focus returns to an ordinary button
+ * that opened a controlled popover. With
  * `initialFocus="none"`, focus stays on the element that had it, even when a
  * field inside has `autoFocus`.
  */
@@ -85,6 +124,7 @@ export function PopoverContent({
   initialFocus,
   ref,
   children,
+  render,
   ...props
 }: PopoverContentProps) {
   const focus = usePanelInitialFocus(initialFocus, ref);
@@ -107,6 +147,15 @@ export function PopoverContent({
       {...props}
       ref={focus.ref}
       initialFocus={focus.initialFocus}
+      render={
+        initialFocus === "none"
+          ? render
+          : (elementProps, state) => (
+              <PopoverAutoFocusScope open={state.open}>
+                {renderElement("div", elementProps, render, state)}
+              </PopoverAutoFocusScope>
+            )
+      }
     >
       {content}
     </PopoverContentPart>

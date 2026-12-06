@@ -3,9 +3,37 @@ import { execFile, execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 
-function signalProcessGroup(group, signal) {
+// The group gets this long to handle the first signal before SIGKILL.
+const ESCALATION_DELAY_MS = 1000;
+// After SIGKILL, the wrapper waits this long for a verified group exit. A
+// group that stays unverified after this phase is reported, not assumed gone.
+const VERIFICATION_DELAY_MS = 5000;
+// A hung "ps" must not stall the escalation or the bounded phase.
+const PS_TIMEOUT_MS = 2000;
+const POLL_INTERVAL_MS = 25;
+
+// Process-table access, injectable so tests can produce failures that a real
+// host cannot create on demand.
+const systemOperations = {
+  platform: () => process.platform,
+  listProcesses: () => readdirSync("/proc"),
+  readStat: (pid) => readFileSync(`/proc/${pid}/stat`, "utf8"),
+  psTable: () =>
+    execFileSync("ps", ["-A", "-o", "pgid=,stat="], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: PS_TIMEOUT_MS,
+    }),
+  kill: (pid, signal) => process.kill(pid, signal),
+  now: () => performance.now(),
+  delay: (milliseconds) => delay(milliseconds),
+};
+
+// Deliver a signal to the group. Returns whether a member received it, and
+// false when the group is already gone.
+function signalProcessGroup(group, signal, operations) {
   try {
-    process.kill(-group, signal);
+    operations.kill(-group, signal);
     return true;
   } catch (error) {
     if (error.code !== "ESRCH") throw error;
@@ -13,41 +41,54 @@ function signalProcessGroup(group, signal) {
   }
 }
 
-function hasLiveProcessGroupMembersFromPs(group) {
-  // macOS has no /proc. "ps -A -o pgid=,stat=" is portable across procps and
-  // BSD ps, so select the group here instead of relying on a ps group filter.
+// Presence-only probe. kill(-group, 0) also sees zombies, so it can report a
+// group that has no running member as present, never the reverse. It answers
+// undefined when the answer is unknown (for example EPERM).
+function probeGroupPresence(group, operations) {
+  try {
+    operations.kill(-group, 0);
+    return true;
+  } catch (error) {
+    if (error.code === "ESRCH") return false;
+    return undefined;
+  }
+}
+
+// Returns undefined when "ps" cannot answer (missing, failed or timed out).
+function probeFromPs(group, operations) {
   let table;
   try {
-    table = execFileSync("ps", ["-A", "-o", "pgid=,stat="], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    });
+    table = operations.psTable();
   } catch {
-    // Without ps, wait for the group to disappear. Zombies that nobody reaps
-    // can delay cleanup until the one-second SIGKILL, but never skip it.
-    return signalProcessGroup(group, 0);
+    return undefined;
   }
-  for (const line of table.split("\n")) {
+  for (const line of String(table).split("\n")) {
     const [processGroup, state = ""] = line.trim().split(/\s+/);
     if (Number(processGroup) === group && !/^[ZX]/.test(state)) return true;
   }
   return false;
 }
 
-function hasLiveProcessGroupMembers(group) {
-  if (process.platform !== "linux")
-    return hasLiveProcessGroupMembersFromPs(group);
+// Returns undefined when procfs cannot be enumerated or a process entry cannot
+// be read for an unexpected reason, so the caller falls back to another probe.
+function probeFromProcfs(group, operations) {
+  let pids;
+  try {
+    pids = operations.listProcesses();
+  } catch {
+    return undefined;
+  }
   // kill(-group, 0) also sees zombies. The wrapper cannot reap orphaned
   // grandchildren, and zombies can no longer use the staging files.
-  for (const pid of readdirSync("/proc")) {
+  for (const pid of pids) {
     if (!/^\d+$/.test(pid)) continue;
     let stat;
     try {
-      stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+      stat = operations.readStat(pid);
     } catch (error) {
       // A process may exit during the scan, or hidepid may hide other users.
-      if (!["ENOENT", "ESRCH", "EACCES"].includes(error.code)) throw error;
-      continue;
+      if (["ENOENT", "ESRCH", "EACCES"].includes(error.code)) continue;
+      return undefined;
     }
     const [state, , processGroup] = stat
       .slice(stat.lastIndexOf(")") + 2)
@@ -57,6 +98,23 @@ function hasLiveProcessGroupMembers(group) {
     }
   }
   return false;
+}
+
+// Whether the group still has a running member: true, false, or undefined
+// when no probe could tell. Probes are ordered from most to least precise:
+// procfs (Linux), "ps" with a deadline, then the presence-only group probe.
+function hasLiveProcessGroupMembers(group, operations) {
+  if (operations.platform() === "linux") {
+    const fromProcfs = probeFromProcfs(group, operations);
+    if (fromProcfs !== undefined) return fromProcfs;
+  }
+  return (
+    probeFromPs(group, operations) ??
+    // Without procfs and ps, wait for the group to disappear. Zombies that
+    // nobody reaps can delay cleanup until the one-second SIGKILL, but never
+    // skip it.
+    probeGroupPresence(group, operations)
+  );
 }
 
 // Windows has no process groups or POSIX signals. "taskkill /T" ends the child
@@ -73,18 +131,34 @@ function stopWindowsProcessTree(pid) {
   });
 }
 
-export async function stopProcessGroup(group, signal) {
-  if (process.platform === "win32") {
+// Signal the group and wait until no member runs. Resolves true when the
+// termination is verified. Resolves false when the group is still running or
+// could not be probed after SIGKILL and the bounded verification phase, so the
+// caller must keep every file the group may still use.
+export async function stopProcessGroup(group, signal, overrides = {}) {
+  const operations = { ...systemOperations, ...overrides };
+  if (operations.platform() === "win32") {
     await stopWindowsProcessTree(group);
-    return;
+    return true;
   }
-  if (!signalProcessGroup(group, signal)) return;
-  const forceAt = performance.now() + 1000;
-  while (hasLiveProcessGroupMembers(group)) {
-    if (performance.now() >= forceAt && signal !== "SIGKILL") {
-      signal = "SIGKILL";
-      signalProcessGroup(group, signal);
+  if (!signalProcessGroup(group, signal, operations)) return true;
+  const forceAt = operations.now() + ESCALATION_DELAY_MS;
+  const giveUpAt = forceAt + VERIFICATION_DELAY_MS;
+  let killed = signal === "SIGKILL";
+  for (;;) {
+    // A probe failure must not skip the escalation: the timer below does not
+    // depend on the probe answering.
+    if (hasLiveProcessGroupMembers(group, operations) === false) return true;
+    const now = operations.now();
+    if (now >= giveUpAt) return false;
+    if (now >= forceAt && !killed) {
+      killed = true;
+      try {
+        signalProcessGroup(group, "SIGKILL", operations);
+      } catch {
+        // The group stays unverified when SIGKILL cannot be delivered.
+      }
     }
-    await delay(25);
+    await operations.delay(POLL_INTERVAL_MS);
   }
 }

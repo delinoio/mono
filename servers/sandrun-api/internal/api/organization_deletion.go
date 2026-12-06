@@ -45,7 +45,12 @@ type organizationDeletionContextKey struct{}
 
 func (h OrganizationHandler) beginOrganizationDeletion(ctx context.Context, conn *pgx.Conn, orgID string) (OrganizationDeletion, error) {
 	var d OrganizationDeletion
-	err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+	// The dedicated session connection does not go through the request-pool
+	// wrapper, so it inherits the server or role default isolation. Request
+	// READ COMMITTED explicitly: under REPEATABLE READ, a concurrent deletion
+	// could fail with a serialization error (40001) before the advisory-lock
+	// check, which returns Internal instead of failed_precondition.
+	err := pgx.BeginTxFunc(ctx, conn, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		c, err := h.authorizeOwnerAfterLock(ctx, tx, orgID)
 		if err != nil {
 			return err

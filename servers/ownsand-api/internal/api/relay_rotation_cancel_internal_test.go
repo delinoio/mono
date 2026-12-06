@@ -38,6 +38,10 @@ type rotationHarness struct {
 	// synced is set when the connection waits in recv for its next frame.
 	synced bool
 
+	// onSend, when set, runs after serve recorded each event the handler sent
+	// to the caller, still inside the handler's send call.
+	onSend func(*ownsandv1.ExecEvent)
+
 	mu     sync.Mutex
 	events []*ownsandv1.ExecEvent
 	sent   chan *ownsandv1.DataFrame
@@ -152,6 +156,9 @@ func (h *rotationHarness) serve(ctx context.Context, onAccepted func()) error {
 		h.mu.Lock()
 		h.events = append(h.events, e)
 		h.mu.Unlock()
+		if h.onSend != nil {
+			h.onSend(e)
+		}
 		if e.GetAccepted() != nil && onAccepted != nil {
 			onAccepted()
 		}
@@ -605,23 +612,59 @@ func TestRotationCanceledDuringCleanup(t *testing.T) {
 	}
 }
 
+// cancelAfterTerminalSendContext is a request context whose caller cancels in
+// the window that follows the check after the terminal send: once armed, the
+// first Err call, which is that check, reports no error and cancels the
+// caller, and every later call reports the cancellation. A handler that
+// applies the caller error again in its deferred cleanup therefore sees a
+// canceled caller, while a handler that ignores it for a delivered final event
+// does not.
+type cancelAfterTerminalSendContext struct {
+	context.Context
+	cancel context.CancelFunc
+	armed  atomic.Bool
+	fired  atomic.Bool
+}
+
+func (c *cancelAfterTerminalSendContext) Err() error {
+	if c.armed.Load() && c.fired.CompareAndSwap(false, true) {
+		c.cancel()
+		return nil
+	}
+	return c.Context.Err()
+}
+
 // TestTerminalEventStaysOKWhenCanceledDuringCleanup checks that a call that
 // delivered its terminal event keeps its OK status when the caller cancels
-// right after the handler ends. The cleanup check applies to rotation returns
-// only.
+// after the final event was sent and before the deferred cleanup classifies
+// the outcome. The cleanup check applies to rotation returns only. The test
+// proves that the cancellation happened before the handler returned: a
+// cleanup that applied the caller error to every nil result would return
+// context.Canceled and log canceled.
 func TestTerminalEventStaysOKWhenCanceledDuringCleanup(t *testing.T) {
 	t.Parallel()
 	timing := pastRotation
 	timing.Rotation = 2 * time.Hour // the harness sets Started one hour in the past
 	h := newRotationHarness(t, timing, nil)
 	h.feed(&ownsandv1.RequestAccepted{})
-	ctx, cancel := context.WithCancel(context.Background())
+	base, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	ctx := &cancelAfterTerminalSendContext{Context: base, cancel: cancel}
+	h.onSend = func(e *ownsandv1.ExecEvent) {
+		if e.GetExited() != nil {
+			ctx.armed.Store(true)
+		}
+	}
 	exited := &ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Exited{Exited: &ownsandv1.ExecExited{
 		Status: &ownsandv1.ExecExited_ExitCode{ExitCode: 0},
 	}}}
 	err := h.serve(ctx, func() { h.feed(exited) })
-	cancel() // after the handler returned: the delivered final event stays OK
+	if !ctx.fired.Load() {
+		t.Fatal("the caller did not cancel after the terminal event was sent: the handler returned before the cleanup window under test")
+	}
+	if !errors.Is(ctx.Err(), context.Canceled) {
+		t.Fatalf("request context = %v after serveStream, want context.Canceled", ctx.Err())
+	}
 	if err != nil {
 		t.Fatalf("serveStream = %v, want nil", err)
 	}

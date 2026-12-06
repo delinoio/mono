@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -372,19 +373,26 @@ func TestWriteReservationOnDifferentVolume(t *testing.T) { //nolint:paralleltest
 	}
 }
 
-// A durable record save flushes the record directory after the rename. The
-// refresh save skips the flush, and a flush failure fails the durable save.
+// A durable record save flushes the record directory after the rename: the
+// flush must see the replacement content, not the record of the earlier
+// refresh save. The refresh save skips the flush, and a flush failure fails
+// the durable save.
 func TestSaveWriteStateSyncsRecordDirectory(t *testing.T) { //nolint:paralleltest // Replaces syncRecordDirectory.
 	original := syncRecordDirectory
 	defer func() { syncRecordDirectory = original }()
 	dir := t.TempDir()
 	path := filepath.Join(dir, writeRecordName("w1"))
 	var synced []string
-	var renamedAtSync []bool
+	var contentAtSync []string
 	syncRecordDirectory = func(d string) error {
 		synced = append(synced, d)
-		_, err := os.Stat(path)
-		renamedAtSync = append(renamedAtSync, err == nil)
+		// The first save already left a record, so existence alone cannot tell
+		// whether the flush ran before or after the replacement.
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		contentAtSync = append(contentAtSync, string(content))
 		return nil
 	}
 	if err := saveWriteState(path, []byte(`{"a":1}`), false); err != nil {
@@ -396,8 +404,8 @@ func TestSaveWriteStateSyncsRecordDirectory(t *testing.T) { //nolint:paralleltes
 	if err := saveWriteState(path, []byte(`{"a":2}`), true); err != nil {
 		t.Fatal(err)
 	}
-	if len(synced) != 1 || synced[0] != dir || !renamedAtSync[0] {
-		t.Fatalf("durable save synced %v (record in place %v); want %q after the rename", synced, renamedAtSync, dir)
+	if len(synced) != 1 || synced[0] != dir || len(contentAtSync) != 1 || contentAtSync[0] != `{"a":2}` {
+		t.Fatalf("durable save synced %v (record content at sync %q); want %q after the replacement with %q", synced, contentAtSync, dir, `{"a":2}`)
 	}
 	syncRecordDirectory = func(string) error { return errors.New("injected directory sync failure") }
 	if err := saveWriteState(path, []byte(`{"a":3}`), true); err == nil {
@@ -447,11 +455,138 @@ func TestWriteIntentDirectorySyncBeforeStaging(t *testing.T) { //nolint:parallel
 				if exists(t, tempPath(req.GetPath(), req.GetWriteId())) {
 					t.Fatal("staging file exists after failed intent save")
 				}
+				if got, readErr := os.ReadFile(req.GetPath()); readErr != nil || string(got) != "old" {
+					t.Fatalf("target after failed intent save = %q, %v; want it unchanged", got, readErr)
+				}
+				if files := recordFiles(t, h); len(files) != 0 {
+					t.Fatalf("records after failed intent save: %v; want the canonical record removed", files)
+				}
+				if _, ok := h.srv.writes.entries[req.GetWriteId()]; ok {
+					t.Fatal("entry stays registered after the record was removed")
+				}
+				// The first request retries once the directory sync recovers.
+				fail, syncs, linked = false, 0, 0
+				if _, err := h.srv.writes.apply(req); err != nil || linked != 1 {
+					t.Fatalf("retry = %v with %d staging links; want success", err, linked)
+				}
 				return
 			}
 			if err != nil || linked != 1 {
 				t.Fatalf("apply = %v with %d staging links; want success", err, linked)
 			}
 		})
+	}
+}
+
+// If the canonical record of a failed first intent save cannot be removed, a
+// record-only entry stays registered and a later sweep removes the record.
+func TestWriteIntentDirectorySyncFailureKeepsCleanupWhenRecordRemovalFails(t *testing.T) { //nolint:paralleltest // Replaces syncRecordDirectory, removeRecordFile and stageLink.
+	h := newHarness(t, nil)
+	req := newInterruptedWrite(t, h)
+	id := req.GetWriteId()
+	recordPath := h.srv.writes.recordPath(id)
+	originalSync, originalRemove, originalLink := syncRecordDirectory, removeRecordFile, stageLink
+	defer func() { syncRecordDirectory, removeRecordFile, stageLink = originalSync, originalRemove, originalLink }()
+	syncRecordDirectory = func(string) error { return errors.New("injected directory sync failure") }
+	blockRemoval := true
+	removalAttempts := 0
+	removeRecordFile = func(name string) error {
+		if name == recordPath {
+			removalAttempts++
+			if blockRemoval {
+				return &fs.PathError{Op: "remove", Path: name, Err: fs.ErrPermission}
+			}
+		}
+		return originalRemove(name)
+	}
+	stageLink = func(string, string) error {
+		t.Error("staging link created after failed intent save")
+		return nil
+	}
+
+	_, err := h.srv.writes.apply(req)
+	// The caller gets the directory sync failure, not the cleanup failure.
+	var opErr *opError
+	if !errors.As(err, &opErr) || opErr.code != ownsandv1.ErrorCode_ERROR_CODE_INTERNAL {
+		t.Fatalf("apply = %v; want the file system error of the directory sync", err)
+	}
+	if removalAttempts != 1 {
+		t.Fatalf("record removal attempts = %d; want 1", removalAttempts)
+	}
+	e, ok := h.srv.writes.entries[id]
+	if !ok || !e.gone || !e.recordOnly {
+		t.Fatalf("pending cleanup entry registered = %t; want a gone record-only entry", ok)
+	}
+	if !exists(t, recordPath) {
+		t.Fatal("record missing while its removal is blocked")
+	}
+	if exists(t, tempPath(req.GetPath(), id)) {
+		t.Fatal("staging file exists after failed intent save")
+	}
+	if got, readErr := os.ReadFile(req.GetPath()); readErr != nil || string(got) != "old" {
+		t.Fatalf("target after failed intent save = %q, %v; want it unchanged", got, readErr)
+	}
+
+	h.srv.Sweep()
+	if removalAttempts != 2 || !exists(t, recordPath) {
+		t.Fatalf("sweep with removal blocked: attempts=%d, record present=%t", removalAttempts, exists(t, recordPath))
+	}
+	blockRemoval = false
+	h.srv.Sweep()
+	if files := recordFiles(t, h); len(files) != 0 {
+		t.Fatalf("records after the sweep: %v; want none", files)
+	}
+	if _, ok := h.srv.writes.entries[id]; ok {
+		t.Fatal("cleanup entry remains after the record was removed")
+	}
+}
+
+// An inspection error that proves nothing about the workspace, such as a
+// transient EACCES, must keep the acquisition intent so that a later sweep
+// can remove the reserved name. Only verified absence or rejection retires it.
+func TestWriteRecoveryKeepsAcquisitionIntentOnInspectionError(t *testing.T) { //nolint:paralleltest // Replaces the workspace lookup and the reservation metadata lookup.
+	h := newHarness(t, nil)
+	req := newInterruptedWrite(t, h)
+	originalIdentity := reservationIdentityOfFile
+	defer func() { reservationIdentityOfFile = originalIdentity }()
+	stop := errors.New("simulated helper exit")
+	var intent writeRecord
+	reservationIdentityOfFile = func(*os.File) (fileIdentity, error) {
+		var err error
+		intent, err = readWriteRecord(h.srv.writes.recordPath(req.GetWriteId()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		panic(stop)
+	}
+	func() {
+		defer func() {
+			if got := recover(); got != stop {
+				t.Fatalf("expected interruption, got %v", got)
+			}
+		}()
+		_, _ = h.srv.writes.apply(req)
+	}()
+	reservationIdentityOfFile = originalIdentity
+	if intent.Reservation == nil || !intent.Reservation.Acquiring {
+		t.Fatalf("want an acquisition intent: %+v", intent)
+	}
+	reservation := intent.Reservation.Dir
+
+	originalLstat := lstatWriteWorkspace
+	defer func() { lstatWriteWorkspace = originalLstat }()
+	lstatWriteWorkspace = func(path string) (fs.FileInfo, error) {
+		return nil, &fs.PathError{Op: "lstat", Path: path, Err: syscall.EACCES}
+	}
+	h = restart(t, h, nil)
+	if !exists(t, reservation) || len(recordFiles(t, h)) != 1 {
+		t.Fatal("an inconclusive inspection discarded the acquisition intent")
+	}
+
+	lstatWriteWorkspace = originalLstat
+	h.clock.Advance(OperationRetention)
+	h.srv.Sweep()
+	if exists(t, reservation) || len(recordFiles(t, h)) != 0 {
+		t.Fatal("the retry did not remove the reserved name and the intent")
 	}
 }

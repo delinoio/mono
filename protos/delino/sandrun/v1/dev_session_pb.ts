@@ -976,8 +976,10 @@ export type WriteDevSessionFileRequest = Message<"delino.sandrun.v1.WriteDevSess
   data: Uint8Array;
 
   /**
-   * Unix permission bits of the file, read with the final chunk; 0 means
-   * 0644. Windows guests ignore it.
+   * Unix permission bits of the file, applied with the final chunk; 0 means
+   * 0644. Windows guests ignore it. The server validates mode on every
+   * chunk and returns invalid_argument if it is above 07777, even for a
+   * non-final chunk.
    *
    * @generated from field: uint32 mode = 7;
    */
@@ -1101,9 +1103,12 @@ export const DevSessionService: GenService<{
     output: typeof DeleteDevSessionResponseSchema;
   },
   /**
-   * Run a command in a running dev session and stream its events. The
-   * stream ends before 14 minutes with an OK status and no final event; the
-   * client continues with AttachDevSessionExec.
+   * Run a command in a running dev session and stream its events. When the
+   * command completes, the stream sends a terminal event (exited, failed or
+   * sandbox_ended) and then ends with an OK status. Relay rotation also ends
+   * the stream with an OK status before 14 minutes, but sends no terminal
+   * event because the command can still run. After an OK end without a
+   * terminal event, the client continues with AttachDevSessionExec.
    *
    * @generated from rpc delino.sandrun.v1.DevSessionService.ExecDevSession
    */

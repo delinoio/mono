@@ -256,37 +256,47 @@ test("isolation ignores a hostile global gitconfig under HOME", (t) => {
   assert.equal(git("rev-list", "--count", "HEAD"), "1");
 });
 
-test(
-  "version probe runs without ambient GIT_* and LEFTHOOK* variables",
-  { skip: process.platform === "win32" },
-  (t) => {
-    const dir = mkdtempSync(join(tmpdir(), "git-fixture-env-probe-"));
-    t.after(() => rmSync(dir, { recursive: true, force: true }));
-    const trace = join(dir, "trace.log");
-    const seen = join(dir, "seen.txt");
-    writeFileSync(
-      join(dir, "git"),
-      `#!/bin/sh\nenv | grep -E '^(GIT_|LEFTHOOK)' > '${seen}'\necho 'git version 2.43.0'\n`,
-    );
-    chmodSync(join(dir, "git"), 0o755);
-    const helper = new URL("./git-fixture-env.mjs", import.meta.url).href;
-    const script = `import(${JSON.stringify(helper)}).then((m) => { m.isolateGitEnvironment({}); m.isolateGitEnvironment({}); });`;
-    const result = spawnSync(process.execPath, ["-e", script], {
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        PATH: `${dir}:${process.env.PATH}`,
-        GIT_TRACE: trace,
-        GIT_TRACE_SETUP: trace,
-        LEFTHOOK: "0",
-      },
-    });
-    assert.equal(result.status, 0, result.stderr);
-    // The fake Git saw no GIT_* or LEFTHOOK* variable and PATH still resolved it.
-    assert.equal(readFileSync(seen, "utf8"), "");
-    assert.equal(existsSync(trace), false);
-  },
-);
+// Quote a value as one POSIX shell word so the generated fake Git stays valid
+// when the temporary directory contains an apostrophe or a space.
+const shellWord = (value) => `'${value.replaceAll("'", "'\\''")}'`;
+
+for (const [label, prefix] of [
+  ["plain", "git-fixture-env-probe-"],
+  ["an apostrophe", "git-fixture-env-probe-o'brien-"],
+  ["a space", "git-fixture-env-probe with space-"],
+]) {
+  test(
+    `version probe runs without ambient GIT_* and LEFTHOOK* variables in a directory with ${label}`,
+    { skip: process.platform === "win32" },
+    (t) => {
+      const dir = mkdtempSync(join(tmpdir(), prefix));
+      t.after(() => rmSync(dir, { recursive: true, force: true }));
+      const trace = join(dir, "trace.log");
+      const seen = join(dir, "seen.txt");
+      writeFileSync(
+        join(dir, "git"),
+        `#!/bin/sh\nenv | grep -E '^(GIT_|LEFTHOOK)' > ${shellWord(seen)}\necho 'git version 2.43.0'\n`,
+      );
+      chmodSync(join(dir, "git"), 0o755);
+      const helper = new URL("./git-fixture-env.mjs", import.meta.url).href;
+      const script = `import(${JSON.stringify(helper)}).then((m) => { m.isolateGitEnvironment({}); m.isolateGitEnvironment({}); });`;
+      const result = spawnSync(process.execPath, ["-e", script], {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${dir}:${process.env.PATH}`,
+          GIT_TRACE: trace,
+          GIT_TRACE_SETUP: trace,
+          LEFTHOOK: "0",
+        },
+      });
+      assert.equal(result.status, 0, result.stderr);
+      // The fake Git saw no GIT_* or LEFTHOOK* variable and PATH still resolved it.
+      assert.equal(readFileSync(seen, "utf8"), "");
+      assert.equal(existsSync(trace), false);
+    },
+  );
+}
 
 test("sanitizedGitEnvironment copies without GIT_* and LEFTHOOK* and leaves the input intact", () => {
   const input = { PATH: "/bin", GIT_TRACE: "/x", Lefthook: "0", KEEP: "1" };

@@ -316,6 +316,13 @@ export class PeerSession {
       if (channel.readyState !== "open") {
         throw new PeerUnavailableError("data channel did not open");
       }
+      // The listener that PeerSession adds starts only after this point, so
+      // an ICE failure that was reported during setup would never reach it.
+      // A failed ICE connection can leave the channel `open` with no close
+      // event: do not install a session that no frame can reach.
+      if (pc.iceConnectionState === "failed") {
+        throw new PeerUnavailableError("ICE connection failed");
+      }
       channel.bufferedAmountLowThreshold = SEND_BUFFER_LOW;
       return new PeerSession(ctx, pc, channel);
     } catch (error) {

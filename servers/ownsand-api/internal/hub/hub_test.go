@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -47,6 +48,46 @@ func TestSendClosesSaturatedChannel(t *testing.T) {
 	}
 	if err := conn.Send(context.Background(), ack(0)); !errors.Is(err, ErrChannelClosed) {
 		t.Fatalf("send on the closed channel = %v, want ErrChannelClosed", err)
+	}
+}
+
+// TestQueueFullWaitHookRunsOnlyWhenSendWaits checks that the hook runs when a
+// send starts to wait on a full queue, not for a send that finds room, and
+// that removing the hook stops the calls.
+func TestQueueFullWaitHookRunsOnlyWhenSendWaits(t *testing.T) {
+	h := New()
+	h.QueueFullWait = 20 * time.Millisecond
+	conn := h.Register(context.Background(), "device", "org")
+	var calls atomic.Int32
+	conn.SetQueueFullWaitHook(func() { calls.Add(1) })
+	for i := 0; i < outboundQueue; i++ {
+		if err := conn.Send(context.Background(), ack(uint64(i))); err != nil {
+			t.Fatalf("send %d: %v", i, err)
+		}
+	}
+	if got := calls.Load(); got != 0 {
+		t.Fatalf("hook calls while the queue had room = %d, want 0", got)
+	}
+	if err := conn.Send(context.Background(), ack(outboundQueue)); !errors.Is(err, ErrQueueFull) {
+		t.Fatalf("send on a full queue = %v, want ErrQueueFull", err)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("hook calls after one full-queue wait = %d, want 1", got)
+	}
+
+	other := h.Register(context.Background(), "device-2", "org")
+	other.SetQueueFullWaitHook(func() { calls.Add(1) })
+	other.SetQueueFullWaitHook(nil)
+	for i := 0; i < outboundQueue; i++ {
+		if err := other.Send(context.Background(), ack(uint64(i))); err != nil {
+			t.Fatalf("send %d: %v", i, err)
+		}
+	}
+	if err := other.Send(context.Background(), ack(outboundQueue)); !errors.Is(err, ErrQueueFull) {
+		t.Fatalf("send on a full queue = %v, want ErrQueueFull", err)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("hook calls after the hook was removed = %d, want 1", got)
 	}
 }
 
@@ -169,7 +210,7 @@ func TestSendAdmissionAfterFullQueue(t *testing.T) {
 		name string
 		want error
 	}{
-		{"cancel before admission", context.Canceled},
+		{"cancel while the full-queue wait is pending", context.Canceled},
 		{"close before admission", ErrChannelClosed},
 		{"cancel after admission", nil},
 	} {
@@ -231,6 +272,59 @@ func TestSendAdmissionAfterFullQueue(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// cancelAfterFirstErrContext reports no error on its first Err call and
+// context.Canceled on every later call. Send checks the context once before
+// it reserves a queue slot and once more inside publish, so this context ends
+// exactly between the reservation and the publish.
+type cancelAfterFirstErrContext struct {
+	context.Context
+	errCalls atomic.Int32
+}
+
+func (c *cancelAfterFirstErrContext) Err() error {
+	if c.errCalls.Add(1) == 1 {
+		return nil
+	}
+	return context.Canceled
+}
+
+// TestSendChecksContextAfterReservation checks that a Send whose context ends
+// after it reserved a queue slot returns the context error, queues nothing
+// and gives the slot back to the next producer.
+func TestSendChecksContextAfterReservation(t *testing.T) {
+	t.Parallel()
+	h := New()
+	conn := h.Register(t.Context(), "device", "org")
+	// Fill all slots except one, so the fast path reserves the last slot.
+	for i := range outboundQueue - 1 {
+		if err := conn.Send(t.Context(), ack(uint64(i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := &cancelAfterFirstErrContext{Context: t.Context()}
+	if err := conn.Send(ctx, ack(outboundQueue)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("send = %v, want context.Canceled", err)
+	}
+	if got := ctx.errCalls.Load(); got != 2 {
+		t.Fatalf("context Err calls = %d, want 2 (before and after the reservation)", got)
+	}
+	if got := conn.PendingOutbound(); got != outboundQueue-1 {
+		t.Fatalf("pending envelopes = %d, want %d", got, outboundQueue-1)
+	}
+	select {
+	case <-conn.Done():
+		t.Fatal("a caller context error closed the channel")
+	default:
+	}
+	// The rejected send released its slot, so the next producer gets it.
+	if ok, err := h.TrySend(conn.DeviceID, conn.Generation, ack(outboundQueue+1)); err != nil || !ok {
+		t.Fatalf("TrySend after the rejected send = %v, %v", ok, err)
+	}
+	if got := conn.PendingOutbound(); got != outboundQueue {
+		t.Fatalf("pending envelopes = %d, want %d", got, outboundQueue)
 	}
 }
 

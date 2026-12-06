@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/delinoio/mono/servers/internal/listenaddr"
 	"github.com/delinoio/mono/servers/internal/weborigin"
@@ -368,7 +369,8 @@ func loadGitHubApp(get func(string) string) (*GitHubApp, error) {
 	if !printableToken(app.ClientSecret) {
 		return nil, fmt.Errorf("%s must be printable ASCII without spaces", EnvGitHubAppClientSecret)
 	}
-	if len(app.WebhookSecret) < 16 {
+	// The documented minimum counts characters (Unicode code points), not UTF-8 bytes.
+	if utf8.RuneCountInString(app.WebhookSecret) < 16 {
 		return nil, fmt.Errorf("%s must have at least 16 characters", EnvGitHubAppWebhookSecret)
 	}
 	if !validSlug(app.Slug) {
@@ -528,10 +530,16 @@ func splitList(v string) []string {
 	return out
 }
 
+// validateURL accepts an http or https URL with a hostname that has no Unicode
+// whitespace, also when the whitespace is percent-encoded. The error names the
+// setting and omits the value.
 func validateURL(name, value string) error {
 	u, err := url.Parse(value)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" {
 		return fmt.Errorf("%s must be an http or https URL", name)
+	}
+	if strings.ContainsFunc(u.Hostname(), unicode.IsSpace) {
+		return fmt.Errorf("%s must not contain whitespace in the hostname", name)
 	}
 	return validateURLPort(name, u)
 }

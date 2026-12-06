@@ -24,8 +24,12 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Status of the Paddle subscription of a billing account. Only ACTIVE counts
-// as an active subscription for the billing status of linked organizations.
+// Stored status of the Paddle subscription of a billing account. Only ACTIVE
+// can count as an active subscription for the billing status of linked
+// organizations. A confirmed cancellation at the end of the paid period makes
+// the subscription inactive for billing once current_period_end is reached,
+// even while the stored status is still ACTIVE because the server has yet to
+// record the cancellation.
 type SubscriptionStatus int32
 
 const (
@@ -39,8 +43,10 @@ const (
 	// The server considers the subscription active. A verified
 	// subscription.created can activate a checkout before the server posts
 	// its credit grant. A completed checkout with no eligible credit also has
-	// no grant. A scheduled cancellation keeps the subscription ACTIVE until
-	// current_period_end.
+	// no grant. A scheduled cancellation keeps the stored status ACTIVE until
+	// current_period_end. After that time the subscription no longer counts as
+	// active for billing, and the stored status can stay ACTIVE until the
+	// server records the cancellation.
 	SubscriptionStatus_SUBSCRIPTION_STATUS_ACTIVE SubscriptionStatus = 3
 	// A renewal payment failed, and Paddle retries it.
 	SubscriptionStatus_SUBSCRIPTION_STATUS_PAST_DUE SubscriptionStatus = 4

@@ -74,6 +74,12 @@ type Options struct {
 	// IdleReleaseTimeout is the worker's --idle-release-timeout in seconds;
 	// zero selects DefaultIdleReleaseTimeout.
 	IdleReleaseTimeout int
+	// OnOffer, when non-nil, is called after the watcher offers a pending
+	// request observation to the admission queue. accepted is the result of
+	// the offer: false means the queue was full. It exists so that tests can
+	// wait for the watcher to handle an observation instead of sleeping; the
+	// callback must not block.
+	OnOffer func(id string, createdAtMs int64, accepted bool)
 }
 
 // Vendor is the Cursor vendor.
@@ -195,7 +201,7 @@ func (v *Vendor) watchSession(ctx context.Context, w *agent.Watch, admissions *a
 					continue
 				}
 				key := r.key()
-				if _, bypass := (*offeredPrefix)[key]; !bypass && !admissions.offer(c, r) {
+				if _, bypass := (*offeredPrefix)[key]; !bypass && !v.offer(admissions, c, r) {
 					overflowed = true
 					break
 				}
@@ -232,7 +238,7 @@ func (v *Vendor) watchSession(ctx context.Context, w *agent.Watch, admissions *a
 				w.Logger.WarnContext(ctx, "vendor_event_invalid", slog.String("event", e.Name))
 				return nil
 			}
-			if r.ClaimedWorkerID == "" && !admissions.offer(c, r) {
+			if r.ClaimedWorkerID == "" && !v.offer(admissions, c, r) {
 				w.Logger.DebugContext(ctx, "agent_demand_deferred", slog.String("cause", "admission_queue_full"))
 			}
 		case "claimed", "claimed_offline", "expired", "heartbeat":
@@ -254,6 +260,16 @@ func (v *Vendor) watchSession(ctx context.Context, w *agent.Watch, admissions *a
 		return errors.New("the Cursor pending request stream ended")
 	}
 	return err
+}
+
+// offer offers one observation of a pending request to the admission queue
+// and reports it to Options.OnOffer.
+func (v *Vendor) offer(admissions *admissionQueue, c *vendorhttp.Client, r PendingRequest) bool {
+	accepted := admissions.offer(c, r)
+	if v.opts.OnOffer != nil {
+		v.opts.OnOffer(r.ID, r.CreatedAtMs, accepted)
+	}
+	return accepted
 }
 
 // admit claims one pending request. It reports false when the admission
@@ -463,6 +479,9 @@ tmp=$(mktemp) || exit 12
 trap 'rm -f "$tmp"' EXIT
 curl -fsS https://cursor.com/install -o "$tmp" || exit 12
 bash "$tmp" || exit 12
+# The first probe makes the shell remember the path of a broken launcher that
+# is later on PATH. Forget it so that the final probe finds the new launcher.
+hash -r 2>/dev/null || true
 agent --version >/dev/null 2>&1 || exit 13
 `
 }

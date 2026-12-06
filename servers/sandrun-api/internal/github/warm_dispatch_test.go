@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -259,5 +260,75 @@ func TestWarmReclaimRechecksQueuedDemand(t *testing.T) {
 				t.Fatal("the registration of the kept runner was removed")
 			}
 		})
+	}
+}
+
+// TestWarmReclaimIgnoresRemovedRegistrations: two warm runners of one pool
+// are idle, and the registration of the newer one was removed after the
+// dispatcher took its snapshot (an unlink commits the removal marker and can
+// fail to retire the runner row). A job of the pool queues during the same
+// pass. The removed registration cannot take that job, so the older runner,
+// which the dispatcher tries first, is the only usable capacity and the
+// reclaim leaves it, together with its registration. The runner with the
+// removed registration is reclaimed instead.
+func TestWarmReclaimIgnoresRemovedRegistrations(t *testing.T) {
+	t.Parallel()
+	w := newGHWorld(t, worldOpts{manualDispatch: true})
+	w.os.Update(w.osOrg, func(o *ownsandfake.Org) { o.MaxSandboxes = 2 })
+	w.link(t, 501, "acme")
+	low := ghProfile("linux", 2)
+	low.Priority = sandrunv1.Priority_PRIORITY_LOW
+	w.createProfile(t, low)
+	runSurplusTestDrivers(t, w)
+	w.l.Engine.Pass(t.Context(), w.org.ID)
+	var warm []*sandrunv1.Runner
+	eventually(t, "two warm runners", func() bool {
+		warm = w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)
+		return len(warm) == 2
+	})
+	// The dispatcher tries the oldest runner first and breaks ties by ID.
+	slices.SortFunc(warm, func(a, b *sandrunv1.Runner) int {
+		if c := a.GetCreatedAt().AsTime().Compare(b.GetCreatedAt().AsTime()); c != 0 {
+			return c
+		}
+		return strings.Compare(a.GetRunnerId(), b.GetRunnerId())
+	})
+	usable, removed := warm[0], warm[1]
+
+	high := ghProfile("big", 0)
+	high.Priority = sandrunv1.Priority_PRIORITY_HIGH
+	highID := w.createProfile(t, high)
+	w.send(t, "workflow_job", job("queued", 501, 1, []string{"sandrun-big"}, ""))
+
+	var injected atomic.Bool
+	w.os.SetCreateRequestHook(func(_ context.Context, req *ownsandv1.CreateSandboxRequest) error {
+		// OwnSand has no capacity for the high priority request. While this
+		// call runs, the registration of the newer runner is removed and a
+		// job of the warm runners' pool queues.
+		if req.GetLabels()[ownsandclient.LabelRunnerProfileID] == highID && injected.CompareAndSwap(false, true) {
+			tag, err := w.env.DB.Pool.Exec(context.WithoutCancel(t.Context()),
+				"UPDATE github_runners SET registration_removed = true WHERE runner_id = $1 AND github_runner_id IS NOT NULL", removed.GetRunnerId())
+			if err != nil || tag.RowsAffected() != 1 {
+				t.Errorf("mark the registration of %s removed: rows %d, error %v", removed.GetRunnerId(), tag.RowsAffected(), err)
+			}
+			w.send(t, "workflow_job", job("queued", 501, 2, sandRunLinux, ""))
+		}
+		return nil
+	})
+	w.l.Engine.Pass(t.Context(), w.org.ID)
+
+	if !injected.Load() {
+		t.Fatal("the hook did not run for the high priority request")
+	}
+	eventually(t, "the runner with the removed registration reclaimed", func() bool {
+		r := w.runner(t, removed.GetRunnerId())
+		return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED &&
+			r.GetEndReason() == sandrunv1.RunnerEndReason_RUNNER_END_REASON_WARM_RECLAIMED
+	})
+	stays(t, "the usable warm runner that covers queued demand", func() bool {
+		return w.runner(t, usable.GetRunnerId()).GetState() == sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
+	})
+	if _, ok := w.gh.RunnerByName("sandrun-" + usable.GetRunnerId()); !ok {
+		t.Fatal("the registration of the usable runner was removed")
 	}
 }

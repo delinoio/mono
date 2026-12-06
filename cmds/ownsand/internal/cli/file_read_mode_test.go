@@ -140,8 +140,10 @@ func TestFileReadUmaskChild(t *testing.T) { //nolint:paralleltest // Not paralle
 	if res := r.run("file", "read", "--to", wide, r.f.sb, "/tmp/x"); res.code != 0 {
 		t.Fatalf("read over the wide file: %+v", res)
 	}
-	if info, err := os.Stat(wide); err != nil || info.Mode().Perm() != 0o664 {
-		t.Errorf("wide destination: mode %v, err %v; want 0664", info.Mode().Perm(), err)
+	if info, err := os.Stat(wide); err != nil {
+		t.Errorf("stat wide destination %s: %v", wide, err)
+	} else if info.Mode().Perm() != 0o664 {
+		t.Errorf("wide destination: mode %v; want 0664", info.Mode().Perm())
 	}
 
 	// A missing destination gets the mode of a normal new file.

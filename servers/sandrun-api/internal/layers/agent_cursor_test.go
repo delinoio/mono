@@ -2230,8 +2230,11 @@ func TestCursorWatchReconnect(t *testing.T) {
 		o.CreateError = connect.NewWireError(connect.CodeUnavailable, errors.New("full"))
 	})
 	lists := w.cursor.Lists()
-	w.cursor.DropStreams()
+	// Queue the request silently (no created event) before the stream drops, so
+	// it is already pending when the reconnect lists. Dropping first would let
+	// the reconnect list snapshot before the enqueue and miss the request.
 	w.cursor.AddRequest("bc-missed", false)
+	w.cursor.DropStreams()
 	w.requestBySource(t, "bc-missed")
 	if w.cursor.Lists() <= lists {
 		t.Fatal("no list after the reconnect")
@@ -2667,12 +2670,33 @@ func TestCursorOrganizationDeletionDatabaseFailure(t *testing.T) {
 // replay of that turn after cancellation makes no second claim call.
 func TestCursorAdmissionStoresNewestObservedMarker(t *testing.T) {
 	t.Parallel()
-	w := newCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	// Record every observation that the watcher queued.
+	type observation struct {
+		id     string
+		marker int64
+	}
+	var mu sync.Mutex
+	queued := make(map[observation]struct{})
+	fake := cursorfake.New(t, cursorKey, "sandrun-pool")
+	w := startCursorWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX, layers.Options{Cursor: cursor.Options{
+		RelistInterval: time.Hour,
+		OnOffer: func(id string, createdAtMs int64, accepted bool) {
+			if accepted {
+				mu.Lock()
+				queued[observation{id, createdAtMs}] = struct{}{}
+				mu.Unlock()
+			}
+		},
+	}}, fake)
+	eventually(t, "the Cursor stream", func() bool { return fake.Streams() == 1 })
 	// Keep the claimed request queued so that the user can cancel it.
 	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
 		o.CreateError = connect.NewWireError(connect.CodeUnavailable, errors.New("full"))
 	})
 	resume := make(chan struct{})
+	// Release the held claim when a failed wait ends the test early.
+	releaseClaim := sync.OnceFunc(func() { close(resume) })
+	t.Cleanup(releaseClaim)
 	w.cursor.HoldClaim("blocker", resume)
 	w.cursor.AddRequest("blocker", true)
 	eventually(t, "the held Cursor claim", func() bool {
@@ -2683,10 +2707,15 @@ func TestCursorAdmissionStoresNewestObservedMarker(t *testing.T) {
 	older := w.cursor.AddRequest("superseded", true)
 	newer := older.CreatedAtMs + 1000
 	w.cursor.Announce(older.ID, newer)
-	// The watcher handles stream events in order, but nothing reports that it
-	// has queued the newer observation. Give it time before the worker is freed.
-	time.Sleep(200 * time.Millisecond)
-	close(resume)
+	// Free the worker only after the watcher accepted the newer observation
+	// into the admission queue.
+	eventually(t, "the newer marker in the admission queue", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		_, ok := queued[observation{older.ID, newer}]
+		return ok
+	})
+	releaseClaim()
 
 	req := w.requestBySource(t, older.ID)
 	claim, err := w.l.Agents.Claim(t.Context(), req.GetRequestId())

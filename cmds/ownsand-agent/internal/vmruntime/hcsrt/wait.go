@@ -11,10 +11,21 @@ import (
 var errBuildVMStoppedBeforeReady = errors.New("hcsrt: the build VM stopped before its guest helper answered")
 
 func waitGuestResult(ready <-chan error, exited <-chan struct{}) error {
+	return waitGuestResultWith(ready, exited, nil)
+}
+
+// waitGuestResultWith is waitGuestResult with a test seam. afterReady, when
+// non-nil, runs after a successful readiness receive and before the exit
+// recheck, so a test can confirm the exit at that exact point. Production
+// callers pass nil through waitGuestResult.
+func waitGuestResultWith(ready <-chan error, exited <-chan struct{}, afterReady func()) error {
 	select {
 	case err := <-ready:
 		if err != nil {
 			return fmt.Errorf("hcsrt: guest helper not ready: %w", err)
+		}
+		if afterReady != nil {
+			afterReady()
 		}
 		select {
 		case <-exited:

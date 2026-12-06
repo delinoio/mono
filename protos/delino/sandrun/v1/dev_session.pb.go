@@ -2004,8 +2004,10 @@ type WriteDevSessionFileRequest struct {
 	Offset int64  `protobuf:"varint,5,opt,name=offset,proto3" json:"offset,omitempty"`
 	// At most 1 MiB. Never logged.
 	Data []byte `protobuf:"bytes,6,opt,name=data,proto3" json:"data,omitempty"`
-	// Unix permission bits of the file, read with the final chunk; 0 means
-	// 0644. Windows guests ignore it.
+	// Unix permission bits of the file, applied with the final chunk; 0 means
+	// 0644. Windows guests ignore it. The server validates mode on every
+	// chunk and returns invalid_argument if it is above 07777, even for a
+	// non-final chunk.
 	Mode uint32 `protobuf:"varint,7,opt,name=mode,proto3" json:"mode,omitempty"`
 	// True for the last chunk. The written chunks must then cover exactly
 	// [0, offset + len(data)).

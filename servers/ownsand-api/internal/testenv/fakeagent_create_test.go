@@ -255,6 +255,9 @@ func TestFakeAgentReportSequenceIncreasesOnEveryReport(t *testing.T) {
 	reports := make(chan *ownsandv1.StateReport, reportCount)
 	handler := connect.NewBidiStreamHandler(ownsandv1connect.AgentServiceChannelProcedure,
 		func(_ context.Context, stream *connect.BidiStream[ownsandv1.ChannelRequest, ownsandv1.ChannelResponse]) error {
+			// Closing the channel when the handler exits lets the test stop
+			// waiting if the stream ends before every report arrives.
+			defer close(reports)
 			for range reportCount {
 				req, err := stream.Receive()
 				if err != nil {
@@ -292,8 +295,16 @@ func TestFakeAgentReportSequenceIncreasesOnEveryReport(t *testing.T) {
 		}
 	}
 	for i, want := range sent {
-		if got := (<-reports).GetReportSequence(); got != want {
-			t.Errorf("report %d carried sequence %d, want %d", i, got, want)
+		select {
+		case report, ok := <-reports:
+			if !ok {
+				t.Fatalf("the server received %d state reports, want %d", i, len(sent))
+			}
+			if got := report.GetReportSequence(); got != want {
+				t.Errorf("report %d carried sequence %d, want %d", i, got, want)
+			}
+		case <-ctx.Done():
+			t.Fatalf("the server received %d state reports before the timeout, want %d", i, len(sent))
 		}
 	}
 }

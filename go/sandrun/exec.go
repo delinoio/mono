@@ -214,12 +214,21 @@ func (e *ExecStreamError) Unwrap() error { return e.Err }
 // that error with its cause and sends no start or attach request. Exec also
 // returns a terminal server status before the first event unchanged.
 // Later stream failures return an *ExecStreamError.
+//
+// Exec returns an invalid_argument error at once, before it acquires a
+// credential, sends a request or calls p.OnEvent, if p.OrganizationID,
+// p.DevSessionID, p.ExecID, p.WorkingDirectory, a command argument or an
+// environment variable name or value is not valid UTF-8. The message names
+// the field and never contains the value.
 func (c *Client) Exec(ctx context.Context, p ExecParams) (*ExecResult, error) {
 	if len(p.Command) == 0 {
 		return nil, localError(connect.CodeInvalidArgument, errors.New("sandrun: exec needs a command"))
 	}
 	if p.Timeout < 0 {
 		return nil, localError(connect.CodeInvalidArgument, errors.New("sandrun: exec timeout must be nonnegative"))
+	}
+	if err := validateExecUTF8(p); err != nil {
+		return nil, err
 	}
 	execID := p.ExecID
 	if execID == "" {
@@ -248,16 +257,61 @@ func (c *Client) Exec(ctx context.Context, p ExecParams) (*ExecResult, error) {
 // with the same continuation rules as Exec. It suppresses the callback for
 // the started event.
 //
+// AttachExec returns an invalid_argument error at once, before it acquires a
+// credential, sends a request or calls p.OnEvent, if p.OrganizationID,
+// p.DevSessionID or p.ExecID is not valid UTF-8.
+//
 // The callback acknowledges stdout and stderr chunks and inferred gaps as
 // described in [Client.Exec]. A callback error returns an *ExecStreamError
 // with the offset of the first byte in the rejected range, which a later
 // AttachExec can replay.
 func (c *Client) AttachExec(ctx context.Context, p AttachParams) (*ExecResult, error) {
+	for _, f := range []struct{ field, value string }{
+		{"organization ID", p.OrganizationID},
+		{"dev session ID", p.DevSessionID},
+		{"exec ID", p.ExecID},
+	} {
+		if err := requireValidUTF8(f.field, f.value); err != nil {
+			return nil, err
+		}
+	}
 	op := &execOp{
 		c: c, org: p.OrganizationID, session: p.DevSessionID, execID: p.ExecID, onEvent: p.OnEvent,
 		stdout: p.StdoutOffset, stderr: p.StderrOffset, suppressStarted: true,
 	}
 	return op.run(ctx)
+}
+
+// validateExecUTF8 rejects the Exec parameters that the protobuf codec cannot
+// marshal. The codec reports invalid UTF-8 in a string field as a retryable
+// internal error, so without this check Exec would fail after it acquired a
+// credential and attempted the request. The errors never contain the values,
+// which can hold secrets.
+func validateExecUTF8(p ExecParams) error {
+	for _, f := range []struct{ field, value string }{
+		{"organization ID", p.OrganizationID},
+		{"dev session ID", p.DevSessionID},
+		{"exec ID", p.ExecID},
+		{"working directory", p.WorkingDirectory},
+	} {
+		if err := requireValidUTF8(f.field, f.value); err != nil {
+			return err
+		}
+	}
+	for i, arg := range p.Command {
+		if err := requireValidUTF8(fmt.Sprintf("command argument %d", i), arg); err != nil {
+			return err
+		}
+	}
+	for name, value := range p.Env {
+		if err := requireValidUTF8("environment variable name", name); err != nil {
+			return err
+		}
+		if err := requireValidUTF8("environment variable value", value); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type execOp struct {

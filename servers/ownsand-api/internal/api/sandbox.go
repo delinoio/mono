@@ -226,9 +226,21 @@ func (s *Service) resolveSource(ctx context.Context, q db.Querier, orgID string,
 	if snapshotID == "" {
 		return nil, nil
 	}
-	// Read the state and its manifest from one statement snapshot. The
-	// verifier can change the state and delete the manifest in one commit.
-	// This query does not take snapshot row locks before the device locks.
+	if err := readSnapshotSource(ctx, q, orgID, snapshotID, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// readSnapshotSource reads the state, the export state, the original device,
+// the copy list and the export manifest of one snapshot into res, in one
+// statement snapshot. The verifier can change the export state and delete
+// the manifest in one commit, and a state report can detach a copy in
+// another, so one placement must use values that one committed read
+// returned. The query takes no snapshot row lock, which keeps the rule that
+// device locks come before snapshot locks. It returns a precondition error
+// when the snapshot is not READY.
+func readSnapshotSource(ctx context.Context, q db.Querier, orgID, snapshotID string, res *resolvedSource) error {
 	const query = `SELECT ` + snapshotColumns + `,
 		ARRAY(SELECT device_id::text FROM snapshot_copies WHERE snapshot_id = snapshots.snapshot_id),
 		manifest.numbers, manifest.sizes, manifest.hashes
@@ -240,51 +252,60 @@ func (s *Service) resolveSource(ctx context.Context, q db.Querier, orgID string,
 		FROM snapshot_parts WHERE snapshot_id = snapshots.snapshot_id
 	) AS manifest
 	WHERE organization_id = $1 AND snapshot_id = $2`
+	var copies []string
 	var numbers []int32
 	var sizes []int64
 	var hashes [][]byte
-	sn, err := scanSnapshot(q.QueryRow(ctx, query, orgID, snapshotID), &res.copies, &numbers, &sizes, &hashes)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, errNotFound("snapshot")
-	}
-	if err != nil {
-		return nil, err
-	}
-	if sn.pb.GetState() != ownsandv1.SnapshotState_SNAPSHOT_STATE_READY {
-		return nil, errPrecondition("the snapshot is not ready")
-	}
-	res.snapshot = sn
-	for i, number := range numbers {
-		res.parts = append(res.parts, &ownsandv1.SnapshotPart{
-			PartNumber: number, SizeBytes: sizes[i], Sha256: hashes[i],
-		})
-	}
-	return &res, nil
-}
-
-// refreshPlacement re-reads where the source snapshot is stored. Call it after
-// placementDevices has locked the device rows: a state report that was
-// reconciling a device holds its device row and can detach the original or an
-// imported copy (snapshots.device_id, snapshot_copies) before it commits, so
-// the placement view read before the wait can name a copy the device no
-// longer has. The query takes no snapshot row lock, which keeps the rule that
-// device locks come before snapshot locks.
-func refreshPlacement(ctx context.Context, q db.Querier, orgID string, src *resolvedSource) error {
-	var deviceID string
-	var copies []string
-	err := q.QueryRow(ctx, `SELECT COALESCE(device_id::text, ''),
-		ARRAY(SELECT device_id::text FROM snapshot_copies WHERE snapshot_id = snapshots.snapshot_id)
-		FROM snapshots WHERE organization_id = $1 AND snapshot_id = $2`,
-		orgID, src.snapshot.pb.GetSnapshotId()).Scan(&deviceID, &copies)
+	sn, err := scanSnapshot(q.QueryRow(ctx, query, orgID, snapshotID), &copies, &numbers, &sizes, &hashes)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errNotFound("snapshot")
 	}
 	if err != nil {
 		return err
 	}
-	src.snapshot.pb.DeviceId = deviceID
-	src.copies = copies
+	if sn.pb.GetState() != ownsandv1.SnapshotState_SNAPSHOT_STATE_READY {
+		return errPrecondition("the snapshot is not ready")
+	}
+	var parts []*ownsandv1.SnapshotPart
+	for i, number := range numbers {
+		parts = append(parts, &ownsandv1.SnapshotPart{
+			PartNumber: number, SizeBytes: sizes[i], Sha256: hashes[i],
+		})
+	}
+	res.snapshot, res.copies, res.parts = sn, copies, parts
 	return nil
+}
+
+// refreshPlacement re-reads the source snapshot after placementDevices has
+// locked the device rows. A state report that was reconciling a device holds
+// its device row and can detach the original or an imported copy
+// (snapshots.device_id, snapshot_copies) before it commits, and the verifier
+// can fail the export and delete its manifest. The placement view read before
+// the wait can therefore name a copy that the device no longer has and an
+// export that no longer exists. It replaces the snapshot, the copy list and
+// the manifest of src with one committed read (readSnapshotSource), so the
+// placement and the import command never mix an old export state or manifest
+// with a new copy list.
+func refreshPlacement(ctx context.Context, q db.Querier, orgID string, src *resolvedSource) error {
+	var fresh resolvedSource
+	if err := readSnapshotSource(ctx, q, orgID, src.snapshot.pb.GetSnapshotId(), &fresh); err != nil {
+		return err
+	}
+	src.snapshot, src.copies, src.parts = fresh.snapshot, fresh.copies, fresh.parts
+	return nil
+}
+
+// placementSnapshot is the scheduler view of the source snapshot. Build it
+// again after refreshPlacement.
+func placementSnapshot(src *resolvedSource) *scheduler.Snapshot {
+	sn := src.snapshot.pb
+	return &scheduler.Snapshot{
+		ID: sn.GetSnapshotId(), DeviceID: sn.GetDeviceId(), CopyDeviceIDs: src.copies,
+		Exported: sn.GetExportState() == ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED && len(src.parts) > 0,
+		HostOS:   sn.GetHostOs(), Arch: sn.GetArch(), GuestOS: sn.GetGuestOs(), VCPUCount: sn.GetResources().GetVcpuCount(),
+		MemoryMiB: sn.GetResources().GetMemoryMib(), DiskGiB: sn.GetResources().GetDiskGib(), NetworkMode: sn.GetNetworkMode(), HasMemoryState: sn.GetHasMemoryState(),
+		MacOSHardwareModel: sn.GetMacosHardwareModel(),
+	}
 }
 
 func schedulerCode(err error) error {
@@ -373,13 +394,7 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 				return errInvalidf("invalid resources.disk_gib: must be at least the snapshot's disk size")
 			}
 			sreq.GuestOS = sn.GetGuestOs()
-			sreq.Snapshot = &scheduler.Snapshot{
-				ID: sn.GetSnapshotId(), DeviceID: sn.GetDeviceId(), CopyDeviceIDs: src.copies,
-				Exported: sn.GetExportState() == ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED && len(src.parts) > 0,
-				HostOS:   sn.GetHostOs(), Arch: sn.GetArch(), GuestOS: sn.GetGuestOs(), VCPUCount: sn.GetResources().GetVcpuCount(),
-				MemoryMiB: sn.GetResources().GetMemoryMib(), DiskGiB: sn.GetResources().GetDiskGib(), NetworkMode: sn.GetNetworkMode(), HasMemoryState: sn.GetHasMemoryState(),
-				MacOSHardwareModel: sn.GetMacosHardwareModel(),
-			}
+			sreq.Snapshot = placementSnapshot(src)
 			if sn.GetGuestOs() == ownsandv1.GuestOs_GUEST_OS_MACOS {
 				lineage = src.snapshot.lineage
 			}
@@ -392,11 +407,12 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 		}
 		if src != nil {
 			// The wait for the device locks lets a concurrent state report
-			// finish reconciling; place against the committed copy list.
+			// or the export verifier commit; place against one committed
+			// read of the copy list, the export state and the manifest.
 			if err := refreshPlacement(ctx, tx, orgID, src); err != nil {
 				return err
 			}
-			sreq.Snapshot.DeviceID, sreq.Snapshot.CopyDeviceIDs = src.snapshot.pb.GetDeviceId(), src.copies
+			sreq.Snapshot = placementSnapshot(src)
 		}
 		// Measure pending-idle age after the wait for the device locks.
 		decision, err = scheduler.Place(sreq, devices, h.now())
@@ -682,9 +698,11 @@ func (s *Service) startSnapshotImport(conn *hub.Conn, info commandInfo, src *res
 	wait := s.Hub.Commands.Register(importCmd.CommandId)
 	// The assignment is recorded before the command is sent, so the agent's
 	// first download URL request finds it. It is cleared when the import
-	// ends: on a result, a send failure, the wait timeout or a closed channel
-	// (every return below) and as soon as the result arrives.
-	releaseImport := s.imports.register(conn, sn.GetSnapshotId(), importCmd.CommandId)
+	// ends: on a result (handleCommandResult ends it when it accepts the
+	// result), a send failure, the wait timeout or a closed channel (every
+	// return below). It is bound to ctx, so it also stops authorizing URLs
+	// when the wait expires, before the timeout compensation runs.
+	releaseImport := s.imports.register(ctx, conn, sn.GetSnapshotId(), importCmd.CommandId)
 	cleanup := func() {
 		releaseImport()
 		s.Hub.Commands.Cancel(importCmd.CommandId)

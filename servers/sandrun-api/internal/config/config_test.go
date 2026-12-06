@@ -145,6 +145,33 @@ func TestLoadRejectsLogtoIssuerQueryAndFragment(t *testing.T) {
 	}
 }
 
+func TestLoadKeepsValidLogtoEndpoints(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		env          map[string]string
+		wantJWKSURL  string
+		wantJWKSFile string
+	}{
+		{"derived JWKS URL", nil, "https://id.example.test/oidc/jwks", ""},
+		{"explicit JWKS URL", map[string]string{EnvLogtoJWKSURL: "https://keys.example.test:8443/keys/jwks.json"}, "https://keys.example.test:8443/keys/jwks.json", ""},
+		{"JWKS file only", map[string]string{EnvLogtoJWKSFile: "/local/jwks.json"}, "", "/local/jwks.json"},
+	} {
+		env := baseEnv(t)
+		env[EnvLogtoIssuer] = "https://id.example.test/oidc"
+		for k, v := range tc.env {
+			env[k] = v
+		}
+		cfg, err := Load(lookup(env))
+		if err != nil {
+			t.Errorf("%s: Load error = %v", tc.name, err)
+			continue
+		}
+		if cfg.LogtoJWKSURL != tc.wantJWKSURL || cfg.LogtoJWKSFile != tc.wantJWKSFile {
+			t.Errorf("%s: JWKS URL = %q, file = %q, want %q, %q", tc.name, cfg.LogtoJWKSURL, cfg.LogtoJWKSFile, tc.wantJWKSURL, tc.wantJWKSFile)
+		}
+	}
+}
+
 func TestLoadAcceptsValidEndpointPorts(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -307,7 +334,11 @@ func TestInvalid(t *testing.T) {
 		{EnvLogtoIssuer, "https://:443/oidc", EnvLogtoIssuer},
 		{EnvLogtoIssuer, "https://example.test:65536/oidc", EnvLogtoIssuer},
 		{EnvLogtoIssuer, "https://example.test:999999999999999999999999/oidc", EnvLogtoIssuer},
+		{EnvLogtoIssuer, "https://id\u00a0.example.test/oidc", EnvLogtoIssuer},
+		{EnvLogtoIssuer, "https://id%C2%A0.example.test/oidc", EnvLogtoIssuer},
 		{EnvLogtoJWKSURL, "nope", EnvLogtoJWKSURL},
+		{EnvLogtoJWKSURL, "https://id\u00a0.example.test/oidc/jwks", EnvLogtoJWKSURL},
+		{EnvLogtoJWKSURL, "https://id%C2%A0.example.test/oidc/jwks", EnvLogtoJWKSURL},
 		{EnvLogtoJWKSURL, "https://:443/oidc/jwks", EnvLogtoJWKSURL},
 		{EnvLogtoJWKSURL, "https://example.test:65536/oidc/jwks", EnvLogtoJWKSURL},
 		{EnvAddr, "nope", EnvAddr},

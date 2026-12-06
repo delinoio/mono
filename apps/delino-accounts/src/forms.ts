@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   amountErrorMessage,
-  formatUsd,
+  formatUsdInputSyntax,
   MAX_WHOLE_CENT_INT64_USD_MICROS,
   parseUsdCents,
   usd,
@@ -131,6 +131,19 @@ export const TOP_UP_MAX_USD_MICROS = usd(10_000n);
 export const AUTO_TOP_UP_MIN_THRESHOLD_USD_MICROS = usd(10n);
 export const AUTO_TOP_UP_MIN_AMOUNT_USD_MICROS = usd(25n);
 
+/**
+ * The amount that the input guidance of a field shows as its example: it is
+ * accepted by `checkTopUpAmount`, the automatic top-up threshold and amount
+ * checks and `checkAlertThreshold`, and it uses a thousands separator.
+ */
+export const AMOUNT_INPUT_EXAMPLE_USD_MICROS = usd(1_000n);
+
+/**
+ * The example of the automatic top-up monthly cap. The cap must be at least
+ * the top-up amount, so the example is the largest amount a top-up can have.
+ */
+export const MONTHLY_CAP_INPUT_EXAMPLE_USD_MICROS = TOP_UP_MAX_USD_MICROS;
+
 /** Default low-balance alert threshold. */
 export const DEFAULT_ALERT_THRESHOLD_USD_MICROS = usd(10n);
 
@@ -153,7 +166,7 @@ export function checkAmount(
     return {
       ok: false,
       error: text.t("validation.amountMin", {
-        amount: formatUsd(limits.min, text.lang),
+        amount: formatUsdInputSyntax(limits.min),
       }),
     };
   }
@@ -165,7 +178,7 @@ export function checkAmount(
     return {
       ok: false,
       error: text.t("validation.amountMax", {
-        amount: formatUsd(max, text.lang),
+        amount: formatUsdInputSyntax(max),
       }),
     };
   }
@@ -249,7 +262,7 @@ export function checkAutoTopUp(
     monthlyCap < amount
   ) {
     errors.monthlyCap = text.t("validation.monthlyCapBelowAmount", {
-      amount: formatUsd(amount, text.lang),
+      amount: formatUsdInputSyntax(amount),
     });
   }
   if (Object.keys(errors).length > 0) {

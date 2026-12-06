@@ -12,7 +12,9 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -54,6 +56,16 @@ type rawResponse struct {
 	status int
 	body   string
 }
+
+const (
+	// renewalLockWindow is how long before the next renewal Paddle locks a
+	// subscription for edits.
+	renewalLockWindow = 30 * time.Minute
+	// codeLockedRenewal is the Paddle error code of an edit to a subscription
+	// that is locked for its renewal. The production client does not
+	// distinguish it, so it lives here and not in the paddle package.
+	codeLockedRenewal = "subscription_locked_renewal"
+)
 
 // Server is the fake Paddle API.
 type Server struct {
@@ -166,6 +178,55 @@ func (s *Server) SetTransactionStatus(id, status string) {
 	}
 }
 
+// SetTransaction stores a transaction as Paddle would return it, for example
+// the transaction behind a webhook delivery. The invoice route answers only
+// for a stored transaction that is eligible for an invoice, see
+// InvoiceEligible. A later call with the same ID replaces the transaction.
+func (s *Server) SetTransaction(txn paddle.Transaction) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	txn.CustomData = cloneJSONObject(txn.CustomData)
+	s.transactions[txn.ID] = &txn
+}
+
+// InvoiceableTransaction returns a transaction that Paddle can produce an
+// invoice for: an automatically collected transaction that is completed and
+// has a nonzero total.
+func InvoiceableTransaction(id string) paddle.Transaction {
+	var txn paddle.Transaction
+	txn.ID = id
+	txn.Status = paddle.TransactionStatusCompleted
+	txn.CollectionMode = paddle.CollectionModeAutomatic
+	txn.Details.Totals.Total = "1000"
+	return txn
+}
+
+// InvoiceEligible reports whether Paddle produces an invoice PDF for txn
+// (https://developer.paddle.com/api-reference/transactions/get-invoice-pdf).
+// An automatically collected transaction needs the status `completed`. A
+// manually collected transaction needs the status `billed` or `completed`.
+// Both need a total above zero. A transaction without a collection mode is
+// automatically collected, which is the Paddle default.
+func InvoiceEligible(txn paddle.Transaction) bool {
+	switch txn.CollectionMode {
+	case "", paddle.CollectionModeAutomatic:
+		if txn.Status != paddle.TransactionStatusCompleted {
+			return false
+		}
+	case collectionModeManual:
+		if txn.Status != paddle.TransactionStatusBilled && txn.Status != paddle.TransactionStatusCompleted {
+			return false
+		}
+	default:
+		return false
+	}
+	total, err := strconv.ParseInt(txn.Details.Totals.Total, 10, 64)
+	return err == nil && total > 0
+}
+
+// collectionModeManual makes Paddle send an invoice and wait for a payment.
+const collectionModeManual = "manual"
+
 // nextUpdateTime advances by at least one microsecond even when the wall
 // clock repeats a reading or moves backward.
 func nextUpdateTime(now time.Time, previous ...time.Time) time.Time {
@@ -265,8 +326,56 @@ func cloneJSONValue(value any) any {
 		}
 		return cloned
 	default:
+		return cloneTypedContainer(value)
+	}
+}
+
+// cloneTypedContainer copies a typed slice, array or map, such as a
+// `[]string` or `map[string]string` that a test stored in custom data, so a
+// snapshot shares no container storage with its source. It keeps the concrete
+// type, a nil container nil and an empty container empty, and recurses into
+// the elements. Pointers, structs and scalars stay as they are: the fake only
+// stores JSON-like values.
+func cloneTypedContainer(value any) any {
+	original := reflect.ValueOf(value)
+	switch original.Kind() {
+	case reflect.Slice:
+		if original.IsNil() {
+			return value
+		}
+		cloned := reflect.MakeSlice(original.Type(), original.Len(), original.Len())
+		for i := range original.Len() {
+			cloned.Index(i).Set(cloneReflectElement(original.Index(i)))
+		}
+		return cloned.Interface()
+	case reflect.Array:
+		cloned := reflect.New(original.Type()).Elem()
+		for i := range original.Len() {
+			cloned.Index(i).Set(cloneReflectElement(original.Index(i)))
+		}
+		return cloned.Interface()
+	case reflect.Map:
+		if original.IsNil() {
+			return value
+		}
+		cloned := reflect.MakeMapWithSize(original.Type(), original.Len())
+		for iter := original.MapRange(); iter.Next(); {
+			cloned.SetMapIndex(iter.Key(), cloneReflectElement(iter.Value()))
+		}
+		return cloned.Interface()
+	default:
 		return value
 	}
+}
+
+// cloneReflectElement clones one element of a typed container and returns it
+// as a value that is assignable to the element type.
+func cloneReflectElement(element reflect.Value) reflect.Value {
+	cloned := cloneJSONValue(element.Interface())
+	if cloned == nil {
+		return reflect.Zero(element.Type())
+	}
+	return reflect.ValueOf(cloned)
 }
 
 // Charges returns the recorded one-time charge requests.
@@ -405,9 +514,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		s.mu.Unlock()
 		writeJSON(w, http.StatusCreated, map[string]any{"data": txn})
 	case len(parts) == 3 && parts[0] == "transactions" && parts[2] == "invoice" && r.Method == http.MethodGet:
-		writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{
-			"url": "https://paddle.example.test/invoices/" + parts[1] + ".pdf?token=secret",
-		}})
+		s.serveInvoice(w, parts[1])
 	case len(parts) == 2 && parts[0] == "transactions" && (r.Method == http.MethodGet || r.Method == http.MethodPatch):
 		s.serveTransaction(w, r, parts[1], body)
 	case len(parts) >= 2 && parts[0] == "subscriptions":
@@ -415,6 +522,24 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	default:
 		s.writeError(w, r, &Failure{Status: http.StatusNotFound, Code: "not_found"})
 	}
+}
+
+// serveInvoice answers with an invoice link only for a stored transaction
+// that is eligible for an invoice. Paddle does not document the error for an
+// ineligible transaction, so the fake answers `not_found` for it, like for an
+// unknown ID; the client maps both to the same outcome.
+func (s *Server) serveInvoice(w http.ResponseWriter, id string) {
+	s.mu.Lock()
+	txn, ok := s.transactions[id]
+	eligible := ok && InvoiceEligible(*txn)
+	s.mu.Unlock()
+	if !eligible {
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": map[string]any{"type": "request_error", "code": paddle.CodeNotFound}})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{
+		"url": "https://paddle.example.test/invoices/" + id + ".pdf?token=secret",
+	}})
 }
 
 // serveTransaction reads a transaction and applies a cancellation. Like
@@ -492,6 +617,17 @@ func (s *Server) serveSubscription(w http.ResponseWriter, r *http.Request, parts
 	case isChargeRoute(r.Method, r.URL.Path):
 		if sub.Status == paddle.SubscriptionStatusPastDue {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"type": "request_error", "code": paddle.CodeUpdateWhenPastDue}})
+			return
+		}
+		// Paddle locks a subscription for edits, charges included, when the
+		// next renewal is less than 30 minutes away or already due but not
+		// yet processed, and answers 409 subscription_locked_renewal
+		// (https://developer.paddle.com/errors/subscriptions/subscription_locked_renewal/).
+		// Paddle does not document the behavior at exactly 30 minutes, so
+		// the fake treats that boundary as unlocked and tests do not rely
+		// on it.
+		if sub.NextBilledAt != nil && now.Add(renewalLockWindow).After(*sub.NextBilledAt) {
+			writeJSON(w, http.StatusConflict, map[string]any{"error": map[string]any{"type": "request_error", "code": codeLockedRenewal}})
 			return
 		}
 	default:
