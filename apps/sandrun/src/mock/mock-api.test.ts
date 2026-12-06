@@ -2731,6 +2731,138 @@ test("keeps the vendor guest OS rules for an edit that changes only another fiel
   );
 });
 
+test("limits the queue wait of an OPENAI_CODEX profile to 5 minutes on create and update", async () => {
+  await rs.mocked(getVerifiedCodexGuestOses).withImplementation(
+    () => [GuestOs.LINUX],
+    async () => {
+      const transport = createMockTransport();
+      const profiles = createClient(RunnerProfileService, transport);
+      const codexInput = (seconds: number) => ({
+        ...agentProfile(MOCK_IDS.codexIntegration, GuestOs.LINUX),
+        maxQueueWait: durationFromMs(seconds * 1_000),
+      });
+      const before = await snapshotProfiles(transport);
+
+      await expect(
+        profiles.createRunnerProfile({
+          ...profileOrganization,
+          profile: codexInput(301),
+        }),
+      ).rejects.toMatchObject({
+        code: Code.InvalidArgument,
+        rawMessage: "max_queue_wait must be at most 5 minutes",
+      });
+      expect(await snapshotProfiles(transport)).toEqual(before);
+
+      const { profile } = await profiles.createRunnerProfile({
+        ...profileOrganization,
+        profile: codexInput(300),
+      });
+      expect(profile?.maxQueueWait?.seconds).toBe(300n);
+
+      const id = {
+        ...profileOrganization,
+        runnerProfileId: profile!.runnerProfileId,
+      };
+      const stored = await snapshotProfiles(transport);
+      await expect(
+        profiles.updateRunnerProfile({
+          ...id,
+          profile: { maxQueueWait: durationFromMs(301_000) },
+          updateMask: { paths: ["max_queue_wait"] },
+        }),
+      ).rejects.toMatchObject({
+        code: Code.InvalidArgument,
+        rawMessage: "max_queue_wait must be at most 5 minutes",
+      });
+      expect(await snapshotProfiles(transport)).toEqual(stored);
+
+      const updated = await profiles.updateRunnerProfile({
+        ...id,
+        profile: { maxQueueWait: durationFromMs(120_000) },
+        updateMask: { paths: ["max_queue_wait"] },
+      });
+      expect(updated.profile?.maxQueueWait?.seconds).toBe(120n);
+    },
+  );
+});
+
+test("keeps the general 24 hour queue wait ceiling for a profile of another vendor or kind", async () => {
+  const transport = createMockTransport();
+  const profiles = createClient(RunnerProfileService, transport);
+  const longWait = durationFromMs(301_000);
+
+  const claude = await profiles.createRunnerProfile({
+    ...profileOrganization,
+    profile: {
+      ...agentProfile(MOCK_IDS.claudeIntegration, GuestOs.LINUX),
+      maxQueueWait: longWait,
+    },
+  });
+  expect(claude.profile?.maxQueueWait?.seconds).toBe(301n);
+
+  const github = await profiles.createRunnerProfile({
+    ...profileOrganization,
+    profile: {
+      ...validProfileInput,
+      name: "github-long-wait",
+      workloadKind: WorkloadKind.GITHUB_JOB,
+      maxQueueWait: longWait,
+    },
+  });
+  expect(github.profile?.maxQueueWait?.seconds).toBe(301n);
+});
+
+test.each([
+  {
+    kind: WorkloadKind.GITHUB_JOB,
+    kindName: "WORKLOAD_KIND_GITHUB_JOB",
+    extra: {},
+  },
+  {
+    kind: WorkloadKind.DEV_SESSION,
+    kindName: "WORKLOAD_KIND_DEV_SESSION",
+    extra: { workspacePath: "/work" },
+  },
+])(
+  "rejects an agent integration ID on a $kindName profile without changing profiles or audits",
+  async ({ kind, kindName, extra }) => {
+    const transport = createMockTransport();
+    const profiles = createClient(RunnerProfileService, transport);
+    const before = await snapshotProfiles(transport);
+    const rejected = {
+      code: Code.InvalidArgument,
+      rawMessage: `invalid agent_integration_id: must be absent for ${kindName}`,
+    };
+
+    await expect(
+      profiles.createRunnerProfile({
+        ...profileOrganization,
+        profile: {
+          ...validProfileInput,
+          ...extra,
+          name: "kind-with-integration",
+          workloadKind: kind,
+          agentIntegrationId: MOCK_IDS.claudeIntegration,
+        },
+      }),
+    ).rejects.toMatchObject(rejected);
+    expect(await snapshotProfiles(transport)).toEqual(before);
+
+    // Control: the same profile without the integration is accepted.
+    const { profile } = await profiles.createRunnerProfile({
+      ...profileOrganization,
+      profile: {
+        ...validProfileInput,
+        ...extra,
+        name: "kind-without-integration",
+        workloadKind: kind,
+      },
+    });
+    expect(profile?.agentIntegrationId).toBe("");
+  },
+);
+
 test("keeps a legacy Windows profile visible, repairable and deletable", async () => {
   const transport = createMockTransport();
   const profiles = createClient(RunnerProfileService, transport);
