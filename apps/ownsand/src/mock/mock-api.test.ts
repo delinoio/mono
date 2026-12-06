@@ -2946,6 +2946,10 @@ describe("mock updateMemberRole", () => {
       role: Role.ADMIN,
     });
     expect(promoted.member?.role).toBe(Role.ADMIN);
+    const afterPromotion = await client.listMembers({ organizationId });
+    expect(afterPromotion.members.find((m) => m.userId === ada)?.role).toBe(
+      Role.ADMIN,
+    );
     const demoted = await client.updateMemberRole({
       organizationId,
       userId: ada,
