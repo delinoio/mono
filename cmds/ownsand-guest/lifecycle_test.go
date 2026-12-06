@@ -173,7 +173,14 @@ func TestRunWithoutGrowDiskStartsNoGrowth(t *testing.T) {
 	sock, cancel, code := lifecycleRun(t, runHooks{growDisk: func(context.Context, *slog.Logger) { calls.Add(1) }}, false)
 	waitServing(t, sock, code, nil)
 	cancel()
-	<-code
+	select {
+	case c := <-code:
+		if c != 0 {
+			t.Fatalf("exit code %d, want 0", c)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("run did not return")
+	}
 	if calls.Load() != 0 {
 		t.Fatalf("the disk growth started %d times without --grow-disk", calls.Load())
 	}
