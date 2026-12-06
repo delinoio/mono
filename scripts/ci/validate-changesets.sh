@@ -9,6 +9,8 @@
 # - `changeset status` reads and validates `.changeset/config.json`, with or
 #   without pending changesets, as the release workflow does. An invalid
 #   configuration then fails here and not in the deployment.
+# - `commit` in `.changeset/config.json` must be false (or unset): the release
+#   workflow creates the version commit itself.
 # - With pending changesets, the deploy planner checks the proposed releases
 #   before `changeset version` exercises versioning. Versioning rewrites files,
 #   so run this only in a throwaway checkout.
@@ -46,6 +48,17 @@ fi
 status_file="$(mktemp -t changeset-status.XXXXXXXX)"
 trap 'rm -f -- "$status_file"' EXIT
 pnpm exec changeset status --output "$status_file"
+
+# The release workflow creates the version commit itself and tags it, and its
+# parent must be the deployed revision. Changesets' own `commit` setting would
+# make `changeset version` commit first, which leaves nothing to commit and
+# tag. Reject any value except `false` (the default when unset), including the
+# array form that names a commit module.
+commit_setting="$(node --print 'JSON.stringify(require("./.changeset/config.json").commit ?? false)')"
+if [[ "$commit_setting" != "false" ]]; then
+  echo "::error::.changeset/config.json sets \"commit\" to $commit_setting; the release workflow creates the version commit itself, so the Changesets \`commit\` setting must be false."
+  exit 1
+fi
 
 # With no pending changesets, the status call above has validated the
 # configuration. There is no release to plan or to version.

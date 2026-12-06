@@ -312,6 +312,69 @@ function requireNetworkMode(network: { mode: NetworkMode } | undefined): void {
   }
 }
 
+const MAX_LABELS = 32;
+const MAX_LABEL_KEY_BYTES = 63;
+const MAX_LABEL_VALUE_BYTES = 255;
+const LABEL_ENCODER = new TextEncoder();
+
+/**
+ * Mirrors `validate.Labels` in `go/ownsand/validate`: at most 32 entries, keys
+ * of 1 to 63 bytes and values of at most 255 bytes (UTF-8 bytes, not
+ * characters) and none of them with a U+0000 character. A violation is an
+ * InvalidArgument error that names the rule and never echoes a label, because
+ * labels must not hold secrets. The checks run in the order of the control
+ * plane for each entry. The control plane's UTF-8 rule has no mock check: the
+ * request encoder replaces an unpaired surrogate before the request reaches
+ * the mock, so a label is always well formed here.
+ */
+function requireLabels(labels: Record<string, string>): void {
+  const entries = Object.entries(labels);
+  const reject = (rule: string): never => {
+    throw new ConnectError(`invalid labels: ${rule}`, Code.InvalidArgument);
+  };
+  if (entries.length > MAX_LABELS) {
+    reject(`at most ${MAX_LABELS} entries`);
+  }
+  for (const [key, value] of entries) {
+    if (key === "") {
+      reject("keys must not be empty");
+    }
+    if (LABEL_ENCODER.encode(key).length > MAX_LABEL_KEY_BYTES) {
+      reject(`keys must be at most ${MAX_LABEL_KEY_BYTES} bytes`);
+    }
+    if (LABEL_ENCODER.encode(value).length > MAX_LABEL_VALUE_BYTES) {
+      reject(`values must be at most ${MAX_LABEL_VALUE_BYTES} bytes`);
+    }
+    if (key.includes("\u0000")) {
+      reject("keys must not contain a NUL byte");
+    }
+    if (value.includes("\u0000")) {
+      reject("values must not contain a NUL byte");
+    }
+  }
+}
+
+/**
+ * Mirrors the control plane's target `user_id` validation for member
+ * mutations: an empty ID or an ID with a NUL byte is an InvalidArgument error
+ * before any lookup, never a not-found result. A well-formed ID that names no
+ * member stays the caller's not-found case.
+ */
+function requireTargetUserId(value: string): void {
+  if (value === "") {
+    throw new ConnectError(
+      "invalid user_id: is required",
+      Code.InvalidArgument,
+    );
+  }
+  if (value.includes("\u0000")) {
+    throw new ConnectError(
+      "invalid user_id: must not contain a NUL byte",
+      Code.InvalidArgument,
+    );
+  }
+}
+
 function ttlNanos(
   ttl: Duration | undefined,
   field: "idle_ttl" | "max_ttl" | "ttl",
@@ -986,7 +1049,8 @@ function assertGuestNetwork(
 /**
  * An explicit device is exclusive and its permanent rules precede availability.
  * Automatic placement uses the first compatible online device in fixture order.
- * A compatible offline device makes a failed automatic placement retryable.
+ * A compatible offline device makes a failed automatic placement retryable,
+ * unless a permanent guest network rule already rejects the request.
  */
 function placeSandbox(
   devices: Device[],
@@ -1012,6 +1076,9 @@ function placeSandbox(
           placementMismatch(d, placement, source) === undefined,
       )
     ) {
+      // The permanent guest network rule precedes availability, so an offline
+      // host never turns a request that no device can ever run into a retry.
+      assertGuestNetwork(source, networkMode);
       throw new ConnectError(
         "a compatible device is offline",
         Code.Unavailable,
@@ -1167,6 +1234,38 @@ function decodePageToken(token: string, prefix: string): string {
   return after.toLowerCase();
 }
 
+/**
+ * The memory that a sandbox reserves on a device. As on the control plane,
+ * Windows reserves memory in whole 2 MiB units. A value at the int64 limit
+ * stays as it is so the rounding itself never overflows.
+ */
+function reservedMemoryMib(device: Device, memoryMib: bigint): bigint {
+  return device.hostOs === HostOs.WINDOWS &&
+    memoryMib % 2n === 1n &&
+    memoryMib < MAX_INT64
+    ? memoryMib + 1n
+    : memoryMib;
+}
+
+/**
+ * Rejects a reservation that would push the allocated memory of a device above
+ * the int64 limit, like the control plane. The caller runs this before it
+ * changes any state, so a rejected create leaves the sandbox list, the
+ * allocation and the create keys as they were.
+ */
+function requireMemoryReservation(device: Device, sandbox: Sandbox): void {
+  const { resources } = sandbox;
+  if (resources === undefined) return;
+  const memory = reservedMemoryMib(device, resources.memoryMib);
+  const allocated = device.allocation?.memoryMib ?? 0n;
+  if (memory > MAX_INT64 - allocated) {
+    throw new ConnectError(
+      "the allocated memory of the device would exceed the maximum",
+      Code.Unavailable,
+    );
+  }
+}
+
 function adjustDeviceAllocation(
   device: Device,
   sandbox: Sandbox,
@@ -1176,14 +1275,7 @@ function adjustDeviceAllocation(
   if (resources === undefined) return;
 
   // Keep the fixture's existing allocation and apply each reservation once.
-  // As on the control plane, Windows reserves memory in whole 2 MiB units.
-  const { memoryMib } = resources;
-  const memory =
-    device.hostOs === HostOs.WINDOWS &&
-    memoryMib % 2n === 1n &&
-    memoryMib < MAX_INT64
-      ? memoryMib + 1n
-      : memoryMib;
+  const memory = reservedMemoryMib(device, resources.memoryMib);
   const cpus =
     deviceAllocatedVcpu(device) + direction * BigInt(resources.vcpuCount);
   const allocation = device.allocation;
@@ -1625,6 +1717,7 @@ function createMockTransportFor(
             Code.InvalidArgument,
           );
         }
+        requireTargetUserId(req.userId);
         const target = org.members.find(
           ({ member }) => member.userId === req.userId,
         )?.member;
@@ -1656,7 +1749,7 @@ function createMockTransportFor(
         const createdAtMs = now();
         const invitation = create(InvitationSchema, {
           invitationId: newMockId(),
-          organizationId: req.organizationId,
+          organizationId: org.organization.organizationId,
           role: req.role,
           state: InvitationState.PENDING,
           createdBy: { kind: PrincipalKind.USER, id: userId },
@@ -1759,6 +1852,7 @@ function createMockTransportFor(
             Code.InvalidArgument,
           );
         }
+        requireTargetUserId(req.userId);
         const target = org.members.find(
           ({ member }) => member.userId === req.userId,
         )?.member;
@@ -1788,12 +1882,7 @@ function createMockTransportFor(
         } else {
           requireAdmin(role);
         }
-        if (req.userId === "") {
-          throw new ConnectError(
-            "invalid user_id: is required",
-            Code.InvalidArgument,
-          );
-        }
+        requireTargetUserId(req.userId);
         const target = org.members.find(
           ({ member }) => member.userId === req.userId,
         )?.member;
@@ -1830,7 +1919,7 @@ function createMockTransportFor(
         const value = secret("ose");
         const token = create(EnrollmentTokenSchema, {
           enrollmentTokenId: newMockId(),
-          organizationId: req.organizationId,
+          organizationId: org.organization.organizationId,
           state: EnrollmentTokenState.PENDING,
           createdBy: { kind: PrincipalKind.USER, id: userId },
           createTime,
@@ -2058,7 +2147,7 @@ function createMockTransportFor(
             );
         }
         org.policy = create(AgentVersionPolicySchema, {
-          organizationId: req.organizationId,
+          organizationId: org.organization.organizationId,
           mode: req.mode,
           pinnedVersion: req.pinnedVersion,
           updateTime: ts(),
@@ -2076,7 +2165,7 @@ function createMockTransportFor(
         const value = secret("osk");
         const apiKey = create(ApiKeySchema, {
           apiKeyId: newMockId(),
-          organizationId: req.organizationId,
+          organizationId: org.organization.organizationId,
           name,
           state: ApiKeyState.ACTIVE,
           createdBy: { kind: PrincipalKind.USER, id: userId },
@@ -2160,6 +2249,10 @@ function createMockTransportFor(
         if (req.placement?.deviceId !== undefined) {
           requireDeviceId(req.placement.deviceId, "placement.device_id");
         }
+        // Like the real API, reject labels that break the label rules before the
+        // replay lookup and any state change, so a rejected request leaves no
+        // allocation and the same idempotency key stays usable.
+        requireLabels(req.labels);
         // Map entries serialize in insertion order, so sort labels first to make
         // the comparison independent of label order (the real API hashes a
         // deterministic encoding).
@@ -2225,6 +2318,8 @@ function createMockTransportFor(
           createdBy: { kind: PrincipalKind.USER, id: userId },
           createTime,
         });
+        // Reject an overflowing reservation before any state changes.
+        requireMemoryReservation(device, sandbox);
         org.sandboxes.unshift(sandbox);
         adjustDeviceAllocation(device, sandbox, 1n);
         org.createKeys.set(req.idempotencyKey, {
@@ -2374,6 +2469,9 @@ function createMockTransportFor(
           hostOs: s.hostOs,
           arch: s.arch,
           resources: s.resources,
+          // The snapshot keeps the source sandbox's network mode; a sandbox
+          // without an explicit network defaults to outbound, as on create.
+          networkMode: s.network?.mode ?? NetworkMode.OUTBOUND,
           sizeBytes: 2n * 1024n ** 3n,
           createTime: ts(),
         });

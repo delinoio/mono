@@ -59,7 +59,10 @@ import {
   Role,
   RunnerState,
 } from "@delino/sandrun-protos/v1/common_pb";
-import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
+import {
+  DevSessionService,
+  type ListDevSessionsResponse,
+} from "@delino/sandrun-protos/v1/dev_session_pb";
 import { GitHubService } from "@delino/sandrun-protos/v1/github_pb";
 import {
   AcceptInvitationResponseSchema,
@@ -94,6 +97,7 @@ import {
   type ListRequestsRequest,
   type ListRequestsResponseSchema,
   type ListRunnersRequest,
+  type ListRunnersResponse,
   type WatchQueueResponseSchema,
   WorkService,
 } from "@delino/sandrun-protos/v1/work_pb";
@@ -135,6 +139,8 @@ import {
 import {
   editProfile,
   ownSessionDelete,
+  runnerDelete,
+  type WorkListMode,
   workDialogOpenings,
   workDialogPermissionFixture,
 } from "../e2e/work-dialog-permission-fixture.ts";
@@ -2908,6 +2914,171 @@ describe("work management dialogs and organization role refresh", () => {
       },
     ]);
   });
+
+  /**
+   * Changes the selected row in the exact cached list and clicks the
+   * still-connected, enabled confirmation in one synchronous step. React cannot
+   * commit the cache change before the click handler runs, so this reaches the
+   * submit guard that reads the fresh cache. A click on a button that the
+   * browser already removed never reaches React, so it cannot do this.
+   */
+  async function confirmAfterListChange(
+    queryClient: QueryClient,
+    list: { method: "ListRunners" | "ListDevSessions"; selectedId: string },
+    mode: WorkListMode,
+    confirm: HTMLElement,
+  ) {
+    const [query, ...others] = queryClient.getQueryCache().findAll({
+      predicate: (candidate) =>
+        (candidate.queryKey[1] as { methodName?: string } | undefined)
+          ?.methodName === list.method,
+    });
+    if (!query || others.length > 0) {
+      throw new Error("expected exactly one cached list");
+    }
+    expect(confirm.isConnected).toBe(true);
+    expect(confirm).toHaveProperty("disabled", false);
+    await act(async () => {
+      switch (mode) {
+        case "active":
+          break;
+        case "unavailable":
+          // A transient refresh failure keeps the former data behind the
+          // error, as the browser fixture does.
+          query.setState({
+            status: "error",
+            error: new ConnectError(
+              "Fixture refresh failed.",
+              Code.Unavailable,
+            ),
+          });
+          break;
+        default:
+          if (list.method === "ListRunners") {
+            queryClient.setQueryData<InfiniteData<ListRunnersResponse>>(
+              query.queryKey,
+              (former) =>
+                former && {
+                  ...former,
+                  pages: former.pages.map((page) => ({
+                    ...page,
+                    runners:
+                      mode === "missing"
+                        ? page.runners.filter(
+                            (runner) => runner.runnerId !== list.selectedId,
+                          )
+                        : page.runners.map((runner) =>
+                            runner.runnerId === list.selectedId
+                              ? {
+                                  ...runner,
+                                  state:
+                                    mode === "ended"
+                                      ? RunnerState.DELETED
+                                      : RunnerState.DELETING,
+                                }
+                              : runner,
+                          ),
+                  })),
+                },
+            );
+          } else {
+            queryClient.setQueryData<InfiniteData<ListDevSessionsResponse>>(
+              query.queryKey,
+              (former) =>
+                former && {
+                  ...former,
+                  pages: former.pages.map((page) => ({
+                    ...page,
+                    devSessions:
+                      mode === "missing"
+                        ? page.devSessions.filter(
+                            (session) =>
+                              session.devSessionId !== list.selectedId,
+                          )
+                        : page.devSessions.map((session) =>
+                            session.devSessionId === list.selectedId
+                              ? { ...session, state: RequestState.ENDED }
+                              : session,
+                          ),
+                  })),
+                },
+            );
+          }
+      }
+      fireEvent.click(confirm);
+    });
+    await settle();
+  }
+
+  for (const { opening, list, modes } of [
+    {
+      opening: runnerDelete,
+      list: { method: "ListRunners", selectedId: MOCK_IDS.warmRunner },
+      modes: ["ended", "missing", "deleting"],
+    },
+    {
+      opening: ownSessionDelete,
+      list: { method: "ListDevSessions", selectedId: MOCK_IDS.queuedDev },
+      modes: ["ended", "missing"],
+    },
+  ] as const) {
+    test.each(modes)(
+      `submits no ${opening.page} deletion when the cached row is %s before the dialog closes`,
+      async (mode) => {
+        const { mutations, ...fixture } = workDialogPermissionFixture(
+          createMockTransport(),
+        );
+        const queryClient = renderConsole(
+          `/orgs/${MOCK_IDS.acme}/${opening.page}`,
+          {
+            transport: fixture.transport,
+          },
+        );
+        const { open } = await controls(opening);
+        const dialog = await open();
+        const confirm = within(dialog).getByRole("button", {
+          name: opening.action,
+        });
+
+        await confirmAfterListChange(queryClient, list, mode, confirm);
+
+        expect(mutations).toEqual([]);
+        await waitFor(() => expect(dialog.isConnected).toBe(false));
+        expect(mutations).toEqual([]);
+      },
+    );
+
+    test.each(["active", "unavailable"] as const)(
+      `submits the ${opening.page} deletion when the cached row stays %s`,
+      async (mode) => {
+        const { mutations, ...fixture } = workDialogPermissionFixture(
+          createMockTransport(),
+        );
+        const queryClient = renderConsole(
+          `/orgs/${MOCK_IDS.acme}/${opening.page}`,
+          {
+            transport: fixture.transport,
+          },
+        );
+        const { open } = await controls(opening);
+        const dialog = await open();
+        const confirm = within(dialog).getByRole("button", {
+          name: opening.action,
+        });
+
+        await confirmAfterListChange(queryClient, list, mode, confirm);
+
+        expect(mutations).toMatchObject([
+          opening.page === "runners"
+            ? { method: "DeleteRunner", input: { runnerId: list.selectedId } }
+            : {
+                method: "DeleteDevSession",
+                input: { devSessionId: list.selectedId },
+              },
+        ]);
+      },
+    );
+  }
 
   test("refreshes profiles when a save sent before the downgrade succeeds", async () => {
     const { transport, calls } = gatedTransport("UpdateRunnerProfile");

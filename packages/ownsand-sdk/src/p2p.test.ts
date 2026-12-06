@@ -1791,7 +1791,7 @@ describe("peer-to-peer data path", () => {
       }
       expect(getEventListeners(attemptSignal, "abort")).toHaveLength(1);
       const beforeThrow = h.clock.now();
-      await expect(h.clock.run(iterator.throw!(error))).rejects.toBe(error);
+      await expect(h.clock.run(iterator.throw(error))).rejects.toBe(error);
       expect(await iterator.next()).toEqual({ done: true, value: undefined });
       expect(getEventListeners(attemptSignal, "abort")).toHaveLength(0);
       expect(getEventListeners(signal, "abort")).toHaveLength(0);
@@ -2446,6 +2446,42 @@ describe("peer-to-peer data path", () => {
       expect(h.api.callsOf("OpenSession")).toHaveLength(1);
     });
 
+    test("an ICE connection that failed during setup uses the relay and installs no peer session", async () => {
+      const { h, rtc } = p2pSetup(readEmptyFile, {
+        hold: ["setRemoteDescription"],
+        // The channel opens as soon as the held answer is applied.
+        openDelayMs: 0,
+      });
+      h.api.stream(RelayService, "ReadFile", function* () {
+        yield file.accepted();
+        yield file.chunk(0, "relay");
+        yield file.end(5);
+      });
+      const sandbox = h.client.sandbox(SANDBOX);
+      const read = () => sandbox.readFileBytes("/file");
+      const first = read();
+      await h.clock.advance(1_000);
+      expect(rtc.held("setRemoteDescription")).toBe(1);
+
+      // The ICE failure is reported while the answer is pending, before any
+      // session exists to listen for it.
+      rtc.emitIceState("failed");
+      rtc.release("setRemoteDescription");
+
+      expect(text(await h.clock.run(first))).toBe("relay");
+      expect(rtc.channels[0]!.readyState).toBe("closed");
+      expect(rtc.closedConnections).toBe(1);
+      expect(rtc.frames).toHaveLength(0);
+      expect(sandbox.transport).toBe(DataPathTransport.RELAY);
+
+      expect(text(await h.clock.run(read()))).toBe("relay");
+      expect(rtc.connections).toHaveLength(1);
+      expect(rtc.frames).toHaveLength(0);
+      expect(h.api.callsOf("OpenSession")).toHaveLength(1);
+      expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(2);
+      expect(h.api.callsOf("ReadFile")).toHaveLength(2);
+    });
+
     test("a disconnected ICE connection keeps the peer session", async () => {
       const { h, rtc } = p2pSetup(readEmptyFile);
       const sandbox = h.client.sandbox(SANDBOX);
@@ -3009,6 +3045,100 @@ describe("peer-to-peer data path", () => {
           { operationId: peerReadId },
         ]);
         expect(rtc.channels).toHaveLength(1);
+      });
+
+      test("a replacement session that opens after the relay won is closed unused and its waiters use the relay", async () => {
+        const full = 2 << 20;
+        const stallMs = 90_000;
+        const p = p2pSetup(stallingAgent());
+        const { h, rtc } = p;
+        h.api.stream(
+          RelayService,
+          "ReadFile",
+          function* ({ path }: ReadFileRequest) {
+            yield file.accepted();
+            if (path === "/other") {
+              yield file.chunk(0, "relay");
+              yield file.end(5);
+              return;
+            }
+            yield file.chunk(relayOffset, snapshot.subarray(relayOffset));
+            yield file.end(snapshot.length);
+          },
+        );
+        // Pause a read of the first session with chunks still buffered.
+        const sandbox = h.client.sandbox(SANDBOX);
+        const wait = gate();
+        const chunks: Uint8Array[] = [];
+        const done = (async () => {
+          for await (const chunk of sandbox.readFile("/big")) {
+            chunks.push(chunk);
+            if (chunks.length === 1) await wait.promise;
+          }
+          return "completed";
+        })().catch((e: unknown) => e);
+        await h.clock.advance(1000);
+        expect(chunks).toHaveLength(1);
+        expect(rtc.channels).toHaveLength(1);
+        const channel = rtc.channels[0]!;
+
+        // A partial send stalls with its caller gone: the session ends with a
+        // send stall that no live operation reports.
+        channel.afterSend = () => {
+          channel.bufferedAmount = full;
+        };
+        const controller = new AbortController();
+        const reason = new Error("caller cancelled");
+        const write = sandbox
+          .writeFile("/a", new Uint8Array(40 << 10), {
+            signal: controller.signal,
+          })
+          .catch((error: unknown) => error);
+        await h.clock.settle();
+        controller.abort(reason);
+        expect(await h.clock.run(write, 0)).toBe(reason);
+        await h.clock.advance(stallMs);
+        expect(channel.readyState).toBe("closed");
+
+        // Hold the response of the replacement session while two waiters join.
+        const open = gate();
+        h.api.unary(DataPathService, "OpenSession", async (_req, call) => {
+          await open.promise;
+          return {
+            sessionId: `session-${call.index + 1}`,
+            sdpAnswer: "v=0 fake-answer",
+            expiresIn: { seconds: 3600n },
+          };
+        });
+        const waiters = [
+          sandbox.readFileBytes("/other").catch((e: unknown) => e),
+          sandbox.readFileBytes("/other").catch((e: unknown) => e),
+        ];
+        await h.clock.advance(1000);
+        expect(h.api.callsOf("OpenSession")).toHaveLength(2);
+        expect(sandbox.transport).toBe(DataPathTransport.PEER_TO_PEER);
+
+        // The old read learns about the stall and commits the relay.
+        wait.open();
+        await h.clock.settle();
+        expect(sandbox.transport).toBe(DataPathTransport.RELAY);
+        const framesBefore = rtc.frames.length;
+
+        open.open();
+        const results = await h.clock.run(Promise.all(waiters));
+        expect(results.map((r) => text(r as Uint8Array))).toEqual([
+          "relay",
+          "relay",
+        ]);
+        expect(await h.clock.run(done)).toBe("completed");
+        expect(Buffer.compare(concat(chunks), snapshot)).toBe(0);
+        // The unused replacement was closed and never carried a frame.
+        expect(rtc.channels).toHaveLength(2);
+        expect(rtc.channels[1]!.readyState).toBe("closed");
+        expect(rtc.channels[1]!.sendAttempts).toBe(0);
+        expect(rtc.frames).toHaveLength(framesBefore);
+        expect(rtc.closedConnections).toBe(2);
+        expect(sandbox.transport).toBe(DataPathTransport.RELAY);
       });
 
       test("an exec of an old session that fails late keeps the healthy replacement", async () => {

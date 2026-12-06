@@ -4,7 +4,10 @@ import { Code, ConnectError, type Transport } from "@connectrpc/connect";
 import { createConnectQueryKey } from "@connectrpc/connect-query";
 import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, screen, waitFor } from "@testing-library/react";
-import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
+import {
+  DeviceService,
+  type GetDeviceResponse,
+} from "@delino/ownsand-protos/v1/device_pb";
 import { MOCK_IDS, createMockTransport } from "./mock/mock-api.ts";
 import {
   TEST_SETUP_MS,
@@ -48,6 +51,28 @@ function transportWithoutListedDevices(): Transport {
         } as typeof response;
       }
       return mock.unary(method, ...rest);
+    },
+  };
+}
+
+/**
+ * A control plane whose GetDevice response succeeds with a blank device name,
+ * as the server reports a removed device. The first ListDevices page offers no
+ * device, so the name comes from GetDevice alone.
+ */
+function transportWithBlankDeviceName(): Transport {
+  const listless = transportWithoutListedDevices();
+  return {
+    ...listless,
+    async unary(method, ...rest) {
+      const response = await listless.unary(method, ...rest);
+      if (method.name !== "GetDevice") return response;
+      // The mock answers GetDevice with a GetDeviceResponse; blank its name.
+      const { device } = response.message as GetDeviceResponse;
+      return {
+        ...response,
+        message: { ...response.message, device: { ...device, name: "" } },
+      } as typeof response;
     },
   };
 }
@@ -129,5 +154,52 @@ describe("sandbox detail device name", () => {
     // Setup allowance plus the three sequential waits (call, link, error)
     // and the final link lookup.
     TEST_SETUP_MS + 4 * LOOKUP_WAIT.timeout,
+  );
+
+  test(
+    "labels the device link with the device id when the response name is blank",
+    async () => {
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      renderConsole(SANDBOX, {
+        transport: transportWithBlankDeviceName(),
+        queryClient,
+      });
+      // Wait for the successful GetDevice lookup of the sandbox's device.
+      const lookup = () =>
+        queryClient.getQueryCache().find({
+          queryKey: createConnectQueryKey({
+            schema: DeviceService.method.getDevice,
+            cardinality: "finite",
+            input: {
+              organizationId: MOCK_IDS.acme,
+              deviceId: MOCK_IDS.buildBox,
+            },
+          }),
+          exact: false,
+        });
+      await waitFor(
+        () => expect(lookup()?.state.status).toBe("success"),
+        LOOKUP_WAIT,
+      );
+      expect(
+        (lookup()?.state.data as { device?: { name: string } }).device?.name,
+      ).toBe("");
+
+      // Query the live DOM after the successful response: the blank name must
+      // not leave an empty link, and the link must still open the device.
+      const link = await screen.findByRole(
+        "link",
+        { name: MOCK_IDS.buildBox },
+        LOOKUP_WAIT,
+      );
+      expect(link.textContent).toBe(MOCK_IDS.buildBox);
+      expect(link.getAttribute("href")).toContain(
+        `/devices/${MOCK_IDS.buildBox}`,
+      );
+    },
+    // Setup allowance plus the lookup wait and the final link lookup.
+    TEST_SETUP_MS + 2 * LOOKUP_WAIT.timeout,
   );
 });

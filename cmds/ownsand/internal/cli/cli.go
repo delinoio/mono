@@ -137,6 +137,10 @@ type app struct {
 	logger              *slog.Logger
 	client              *ownsand.Client
 	rootFlagsTerminated bool
+	// validateOnly makes parseUntil return errFlagsValidated once the flags
+	// parse, so a command checks its flags without running. The help alias at
+	// the root uses it to validate the flags of the command that follows.
+	validateOnly bool
 	// operands is the operand syntax of the running command, for example
 	// " <device-id>". The command sets it before it parses its flags, so the
 	// implicit help of the flag set can show it after "[flags]".
@@ -246,6 +250,9 @@ func (a *app) parse(fs *flag.FlagSet, args []string) ([]string, error) {
 // guest command's flags through.
 func (a *app) parseUntil(fs *flag.FlagSet, args []string, stopAfter int) ([]string, bool, error) {
 	if a.rootFlagsTerminated {
+		if a.validateOnly {
+			return nil, false, errFlagsValidated
+		}
 		return args, true, nil
 	}
 	var positional []string
@@ -280,11 +287,19 @@ func (a *app) parseUntil(fs *flag.FlagSet, args []string, stopAfter int) ([]stri
 		positional = append(positional, rest[0])
 		args = rest[1:]
 		if stopAfter >= 0 && len(positional) >= stopAfter {
-			if helpRequested {
+			// validateOnly means the caller already validated the global
+			// flags and passes only the command's own tokens; the guest
+			// command's flags of sandbox exec must stay unparsed.
+			if helpRequested && !a.validateOnly {
 				// The stop leaves the tokens after the group unparsed, but
 				// the help is written only after the later arguments parse.
 				if err := a.validateHelpTail(fs, positional, args); err != nil {
 					return nil, false, err
+				}
+				if fs.Name() == rootFlagSetName {
+					if err := a.validateHelpCommand(positional, args); err != nil {
+						return nil, false, err
+					}
 				}
 			}
 			positional = append(positional, args...)
@@ -296,6 +311,9 @@ func (a *app) parseUntil(fs *flag.FlagSet, args []string, stopAfter int) ([]stri
 		return nil, false, a.flagUsageErr(fs, "%v", err)
 	}
 	a.applyGlobals(f)
+	if a.validateOnly {
+		return nil, false, errFlagsValidated
+	}
 	if helpRequested {
 		// A failed write of the help (a full disk or a closed pipe) exits
 		// with 1 and the write error, as a failed result does.
@@ -363,6 +381,40 @@ func (a *app) validateHelpTail(fs *flag.FlagSet, positional, tail []string) erro
 		}
 	}
 	return nil
+}
+
+// errFlagsValidated is the sentinel that a command returns, through its flag
+// parse, when a.validateOnly is set and its flags parsed.
+var errFlagsValidated = errors.New("flags validated")
+
+// validateHelpCommand validates the flags of the command that follows the
+// group in tail, the tokens that parseUntil left unparsed after the group when
+// a help alias was seen at the root. The command parses its own flag set in
+// validate-only mode, so an unknown flag or an invalid value in the command's
+// flag region (`ownsand --help org list --bogus`) is a usage error and the
+// command never runs. A tail without a subcommand, with an unknown
+// subcommand or with a "--" in the subcommand position is left to the
+// help, because the root help does not select a command there. The command
+// reads its operands after the subcommand; sandbox exec stops after the
+// sandbox ID and the first word of the guest command, so the guest flags stay
+// unparsed.
+func (a *app) validateHelpCommand(positional, tail []string) error {
+	if len(positional) == 0 || len(tail) == 0 || strings.HasPrefix(tail[0], "-") {
+		return nil
+	}
+	cmd, ok := commandTable[positional[0]][tail[0]]
+	if !ok {
+		return nil
+	}
+	a.validateOnly = true
+	defer func() { a.validateOnly = false }()
+	// The command parses its flags before it uses the context or the
+	// network, so the validation needs neither.
+	err := cmd(a, context.Background(), positional[0]+" "+tail[0], tail[1:])
+	if err == nil || errors.Is(err, errFlagsValidated) {
+		return nil
+	}
+	return err
 }
 
 func (a *app) flagUsageErr(fs *flag.FlagSet, format string, args ...any) error {

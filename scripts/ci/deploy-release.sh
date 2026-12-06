@@ -61,6 +61,15 @@ planned_changesets="$(jq -er '.blobs | to_entries[] | [.key, .value] | @tsv' < "
 # change a `workspace:<version>` range, so refresh the lockfile in the same
 # commit to keep frozen installs working.
 pnpm exec changeset version
+# The version commit below must have the deployed revision as its parent, and
+# its message carries the deployment record. The Changesets `commit` setting
+# (`.changeset/config.json`, which `validate-changesets.sh` requires to be
+# false) would make `changeset version` commit by itself, which leaves an
+# empty staged diff and would end this script without a tag or push.
+if [[ "$(git rev-parse HEAD)" != "$SHA" ]]; then
+  echo "::error::changeset version created a commit; the Changesets \`commit\` setting in .changeset/config.json must be false. The version commit and tags were not pushed."
+  exit 1
+fi
 pnpm install --lockfile-only --no-frozen-lockfile --ignore-scripts
 git add -A
 if git diff --cached --quiet; then

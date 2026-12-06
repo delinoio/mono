@@ -154,10 +154,16 @@ export function billingReasonOf(error: unknown): BillingReason {
       }
       return errorDetailOf(current)?.billingReason ?? BillingReason.UNSPECIFIED;
     }
-    if (!(current instanceof Error) || current.cause === undefined) {
+    if (!(current instanceof Error)) {
       return BillingReason.UNSPECIFIED;
     }
-    current = current.cause;
+    // Read the cause once through the guarded reader: a throwing getter must
+    // not replace the original error with the getter's exception.
+    const { cause, readable } = readCause(current);
+    if (!readable || cause === undefined) {
+      return BillingReason.UNSPECIFIED;
+    }
+    current = cause;
   }
   return BillingReason.UNSPECIFIED;
 }

@@ -19,6 +19,68 @@ import (
 // errLocalCredTestSentinel is the error that the test token sources return.
 var errLocalCredTestSentinel = errors.New("local credential store unavailable")
 
+// localCredFixtureDeadline bounds every wait in the fixtures that expect an SDK
+// phase deadline (the setup window or the authorization window) to end the
+// wait. It must stay longer than each SDK phase timeout that a test sets, so
+// that the SDK deadline fires first. When the SDK deadline is missing, the
+// fixture fails at this deadline with errLocalCredFixtureDeadline and does not
+// wait until the go test timeout.
+const localCredFixtureDeadline = 10 * time.Second
+
+// errLocalCredFixtureDeadline is the cancel cause of a fixture deadline. It is
+// distinct from every error that the SDK produces, so a failure caused by a
+// missing SDK phase deadline is not mistaken for an SDK result.
+var errLocalCredFixtureDeadline = errors.New("fixture deadline: the SDK phase deadline did not end the operation")
+
+// localCredFixtureContext returns a caller context that the fixture deadline
+// ends with errLocalCredFixtureDeadline as its cause.
+func localCredFixtureContext(t *testing.T) (context.Context, context.CancelFunc) {
+	t.Helper()
+	return context.WithTimeoutCause(t.Context(), localCredFixtureDeadline, errLocalCredFixtureDeadline)
+}
+
+// localCredWaitPhaseDeadline blocks until ctx ends, which an SDK phase deadline
+// or a caller cancellation does. It returns errLocalCredFixtureDeadline when
+// ctx is still live after the fixture deadline.
+func localCredWaitPhaseDeadline(ctx context.Context, deadline time.Duration) error {
+	timer := time.NewTimer(deadline)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return nil
+	case <-timer.C:
+		return errLocalCredFixtureDeadline
+	}
+}
+
+// requireFixtureDeadlineNotHit fails the test when the caller context ended at
+// the fixture deadline.
+func requireFixtureDeadlineNotHit(t *testing.T, ctx context.Context) {
+	t.Helper()
+	if errors.Is(context.Cause(ctx), errLocalCredFixtureDeadline) {
+		t.Fatalf("%v", errLocalCredFixtureDeadline)
+	}
+}
+
+func TestLocalCredWaitPhaseDeadlineReportsMissingSDKDeadline(t *testing.T) {
+	t.Parallel()
+	// A context without any SDK phase deadline never ends: the wait fails at
+	// its own fixture deadline with the distinct diagnostic.
+	if err := localCredWaitPhaseDeadline(context.Background(), 20*time.Millisecond); !errors.Is(err, errLocalCredFixtureDeadline) {
+		t.Fatalf("wait without an SDK deadline = %v, want the fixture deadline", err)
+	}
+	// With an SDK phase deadline that is shorter than the fixture deadline,
+	// the wait ends without an error and the context keeps the SDK cause.
+	ctx, cancel := context.WithTimeoutCause(context.Background(), 5*time.Millisecond, errSetupTimeout)
+	defer cancel()
+	if err := localCredWaitPhaseDeadline(ctx, localCredFixtureDeadline); err != nil {
+		t.Fatalf("wait with an SDK deadline = %v, want nil", err)
+	}
+	if cause := context.Cause(ctx); cause != errSetupTimeout {
+		t.Fatalf("context cause = %v, want the setup timeout", cause)
+	}
+}
+
 // localCredTokenSource is a token source whose behavior a test controls. The
 // call numbers start at 1 and count every call, including those of requests
 // that the SDK sends after the one under test.
@@ -99,7 +161,10 @@ func TestLocalCredentialFailureEndsOperationAndKeepsPeerRouting(t *testing.T) {
 			if tc.setupExpires {
 				c.timing.p2pOpenTimeout = 500 * time.Millisecond
 				ts.onFail = func(ctx context.Context) error {
-					<-ctx.Done()
+					if err := localCredWaitPhaseDeadline(ctx, localCredFixtureDeadline); err != nil {
+						t.Errorf("token source context: %v", err)
+						return err
+					}
 					if cause := context.Cause(ctx); cause != errSetupTimeout {
 						t.Errorf("token source context cause = %v, want setup timeout", cause)
 					}
@@ -109,7 +174,13 @@ func TestLocalCredentialFailureEndsOperationAndKeepsPeerRouting(t *testing.T) {
 			s := cp.handle(t, c)
 			before := s.Transport()
 
-			_, err := localCredExecOnce(s, context.Background())
+			if c.timing.p2pOpenTimeout >= localCredFixtureDeadline {
+				t.Fatalf("setup window %v is not shorter than the fixture deadline %v", c.timing.p2pOpenTimeout, localCredFixtureDeadline)
+			}
+			ctx, cancel := localCredFixtureContext(t)
+			defer cancel()
+			_, err := localCredExecOnce(s, ctx)
+			requireFixtureDeadlineNotHit(t, ctx)
 			if err == nil {
 				t.Fatal("exec succeeded although the token source failed")
 			}
@@ -140,7 +211,13 @@ func TestLocalCredentialFailureEndsOperationAndKeepsPeerRouting(t *testing.T) {
 				t.Fatalf("failed setup sent %d GetIceServers and %d OpenSession requests", iceBefore, cp.openSessionCount())
 			}
 			c.timing.p2pOpenTimeout = testTiming().p2pOpenTimeout
-			res, err := localCredExecOnce(s, context.Background())
+			if c.timing.p2pOpenTimeout >= localCredFixtureDeadline {
+				t.Fatalf("setup window %v is not shorter than the fixture deadline %v", c.timing.p2pOpenTimeout, localCredFixtureDeadline)
+			}
+			recoveryCtx, recoveryCancel := localCredFixtureContext(t)
+			defer recoveryCancel()
+			res, err := localCredExecOnce(s, recoveryCtx)
+			requireFixtureDeadlineNotHit(t, recoveryCtx)
 			if err != nil {
 				t.Fatalf("exec after recovery: %v", err)
 			}
@@ -387,7 +464,7 @@ func TestLocalTokenDeadlineDuringRelayAuthorizationCancellation(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cp := newFakeCP(t)
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := localCredFixtureContext(t)
 			defer cancel()
 			calls := 0
 			source := func(attempt context.Context) (string, error) {
@@ -395,7 +472,13 @@ func TestLocalTokenDeadlineDuringRelayAuthorizationCancellation(t *testing.T) {
 				if tc.cancelCaller {
 					cancel()
 				}
-				<-attempt.Done()
+				// The caller cancellation or the authorization window ends the
+				// attempt context; the fixture deadline only bounds a missing
+				// SDK deadline.
+				if err := localCredWaitPhaseDeadline(attempt, localCredFixtureDeadline); err != nil {
+					t.Errorf("authorization attempt context: %v", err)
+					return "", err
+				}
 				return "", callbackErr
 			}
 			c, err := New(Options{BaseURL: cp.srv.URL, TokenSource: source, OrganizationID: cp.orgID, Transport: TransportRelay})
@@ -404,7 +487,11 @@ func TestLocalTokenDeadlineDuringRelayAuthorizationCancellation(t *testing.T) {
 			}
 			c.timing = testTiming()
 			c.timing.recoveryWindow = 20 * time.Millisecond
+			if c.timing.recoveryWindow >= localCredFixtureDeadline {
+				t.Fatalf("authorization window %v is not shorter than the fixture deadline %v", c.timing.recoveryWindow, localCredFixtureDeadline)
+			}
 			_, err = cp.handle(t, c).ReadFileBytes(ctx, "/f")
+			requireFixtureDeadlineNotHit(t, ctx)
 			if !errors.Is(err, tc.wantErr) {
 				t.Fatalf("read error = %v, want %v", err, tc.wantErr)
 			}
