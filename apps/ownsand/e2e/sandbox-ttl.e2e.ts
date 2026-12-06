@@ -228,7 +228,7 @@ describe("sandbox create memory", () => {
         const memory = dialog.getByLabel("Memory (MiB)");
         if (entry === "typed") {
           await memory.focus();
-          await browser.keyboard.press("Control+A");
+          await browser.keyboard.press("ControlOrMeta+A");
           await browser.keyboard.type("-300");
         } else {
           // Fill inserts text without a paste event, so it cannot stand in
