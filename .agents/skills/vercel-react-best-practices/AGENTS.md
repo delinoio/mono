@@ -517,9 +517,9 @@ A server build can still emit the imported module in an async chunk. To omit the
 
 ### 2.3 Defer Non-Critical Third-Party Libraries
 
-**Impact: MEDIUM (loads after hydration)**
+**Impact: MEDIUM (smaller initial bundle; client-only chunk, not deferred until hydration ends)**
 
-Analytics, logging, and error tracking don't block user interaction. Load them after hydration.
+Analytics, logging, and error tracking don't block user interaction, so split their code out of the initial bundle. Code splitting with `ssr: false` skips server prerendering of the component and moves its code into a separate client chunk. It does not wait for hydration to finish: the browser can start importing the chunk on the first client render attempt, including while hydration is in progress, so the chunk can still compete with hydration work.
 
 **Incorrect: blocks initial bundle**
 
@@ -538,7 +538,7 @@ export default function RootLayout({ children }) {
 }
 ```
 
-**Correct: loads after hydration**
+**Correct: code-split, client-only rendering**
 
 `ssr: false` is not allowed with `next/dynamic` in Server Components, so keep the dynamic import in a Client Component and render it from the Server Component layout.
 

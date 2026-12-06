@@ -19,6 +19,7 @@ import {
   buildManifest,
   LockFile,
   ManifestFile,
+  ManifestVersion,
   ProblemKind,
   SkillsDirectory,
   verifyImportedSkills,
@@ -455,6 +456,29 @@ test("a missing lock file and a missing manifest are reported", (t) => {
   f.remove(LockFile);
   assert.deepEqual(kinds(f.root), [ProblemKind.LockMissing]);
 });
+
+for (const [label, mutate] of [
+  ["no version", (manifest) => delete manifest.version],
+  ["version 2", (manifest) => (manifest.version = 2)],
+  [
+    "a string version",
+    (manifest) => (manifest.version = String(ManifestVersion)),
+  ],
+  ["a null version", (manifest) => (manifest.version = null)],
+]) {
+  test(`a manifest with ${label} is reported as invalid`, (t) => {
+    const f = fixture(t);
+    const manifest = JSON.parse(f.read(ManifestFile));
+    assert.equal(manifest.version, ManifestVersion);
+    mutate(manifest);
+    f.write(ManifestFile, `${JSON.stringify(manifest, null, 2)}\n`);
+
+    const [problem, ...otherProblems] = verifyImportedSkills(f.root);
+    assert.equal(problem.kind, ProblemKind.ManifestInvalid);
+    assert.match(problem.message, /version must be 1/u);
+    assert.deepEqual(otherProblems, []);
+  });
+}
 
 test("the CLI reports the same missing lock through a symlinked script path", (t) => {
   const root = mkdtempSync(join(tmpdir(), "imported-skills-cli-"));

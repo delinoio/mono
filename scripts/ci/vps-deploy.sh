@@ -364,9 +364,11 @@ main() {
   if [[ -n "$taken" ]]; then
     fail "a container named $new already exists; nothing was changed."
   fi
-  if (( ${#publish[@]} == 0 )); then
-    check_network_inventory alias "$network" "$upstream" "${old[@]}"
-  fi
+  # Reject an occupied alias for HTTP-only and UDP deployments alike, before
+  # any `docker create`, `docker run` or `docker stop`: a UDP deployment
+  # stops the serving containers to free the host ports, so a rejection after
+  # that point would leave the service without a server.
+  check_network_inventory alias "$network" "$upstream" "${old[@]}"
   local sandrun_kind="" sandrun_status="" sandrun_cancel=""
   local -a sandrun_probes=()
   if [[ "$service" == sandrun-api ]]; then
@@ -424,7 +426,7 @@ main() {
   # Keep the list empty through creation so cleanup touches only the
   # replacement. For UDP, fill the list when the stop phase begins.
   local -a stopped=()
-  local proxy_lock_fd="" udp_route_unestablished=""
+  local proxy_lock_fd="" udp_route_unestablished="" udp_replacement_retained=""
   trap 'interrupted TERM "$new" "$replacement_stop_timeout" "${stopped[@]}"' TERM
   trap 'interrupted INT "$new" "$replacement_stop_timeout" "${stopped[@]}"' INT
   trap 'interrupted HUP "$new" "$replacement_stop_timeout" "${stopped[@]}"' HUP
@@ -505,9 +507,14 @@ main() {
     for running_id in "${running[@]}"; do
       echo "Stop the previous container $running_id to free the UDP ports"
       if ! docker stop --time "$stop_timeout" "$running_id" > /dev/null; then
-        docker rm --force "$new" > /dev/null || true
+        local replaced="the replacement was removed and the previous containers were started again."
+        if ! docker rm --force "$new" > /dev/null; then
+          echo "::error::docker rm failed for the replacement $new; it was not removed." >&2
+          udp_replacement_retained="$new"
+          replaced="the replacement $new could not be removed and remains; the previous containers were started again."
+        fi
         fail_udp_deployment "docker stop failed for the previous container $running_id" \
-          "the replacement was removed and the previous containers were started again." "${stopped[@]}"
+          "$replaced" "${stopped[@]}"
       fi
     done
     # Every container that held the UDP ports is stopped now, and a restarted
@@ -948,6 +955,12 @@ fail_udp_deployment() {
   incomplete="$(udp_incomplete_detail "${failed_restarts[@]}")"
   if [[ -z "$incomplete" ]]; then
     fail "$reason; $restored"
+  fi
+  # `udp_replacement_retained` belongs to main: it names a replacement that a
+  # failed removal left behind. The caller's restored text covers it when the
+  # recovery completed.
+  if [[ -n "${udp_replacement_retained:-}" ]]; then
+    incomplete+=" The replacement $udp_replacement_retained could not be removed and remains; remove it by hand."
   fi
   fail "$reason; UDP recovery incomplete. $incomplete"
 }

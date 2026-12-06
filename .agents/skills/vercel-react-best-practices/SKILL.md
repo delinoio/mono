@@ -49,7 +49,7 @@ Reference these guidelines when:
 - `bundle-barrel-imports` - Import directly, avoid barrel files
 - `bundle-analyzable-paths` - Prefer statically analyzable import and file-system paths to avoid broad bundles and traces
 - `bundle-dynamic-imports` - Use next/dynamic for heavy components
-- `bundle-defer-third-party` - Load analytics/logging after hydration
+- `bundle-defer-third-party` - Code-split analytics/logging as a client-only chunk (the import can start during hydration)
 - `bundle-conditional` - Load modules only when feature is activated
 - `bundle-preload` - Preload on hover/focus for perceived speed
 

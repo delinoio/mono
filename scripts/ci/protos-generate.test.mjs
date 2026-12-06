@@ -1004,6 +1004,43 @@ for (const { target, label, binding, extra } of [
     },
   );
 
+  test(
+    `check rejects an empty ${label} staged next to an empty committed set`,
+    { skip },
+    (t) => {
+      const f = fixture(t);
+      const generated = run(f, "generate");
+      assert.equal(generated.status, 0, generated.stderr);
+      // Remove every committed binding of the target so that the staged and
+      // committed lists are both empty and only the empty-target guard can
+      // fail the check.
+      const owned =
+        target === "go"
+          ? (file) => /\.(pb|connect)\.go$/.test(file)
+          : (file) =>
+              file.startsWith(`protos/${target}/`) && file.endsWith("_pb.ts");
+      const removed = [...bindings(f.repo).keys()].filter(owned);
+      assert.ok(removed.includes(binding), removed.join("\n"));
+      for (const file of removed) {
+        rmSync(join(f.repo, file));
+      }
+      const before = bindings(f.repo);
+
+      const checked = run(f, "check", { FAKE_GO_EMPTY_TARGET: target });
+      assert.equal(checked.status, 1, checked.stdout);
+      assert.match(checked.stderr, new RegExp(`no staged ${label}`));
+      assert.doesNotMatch(checked.stdout, /up to date/);
+      assert.deepEqual(bindings(f.repo), before);
+      assert.deepEqual(readdirSync(f.scratch), []);
+
+      // Control: with regenerated, non-empty bindings the check still passes.
+      const regenerated = run(f, "generate");
+      assert.equal(regenerated.status, 0, regenerated.stderr);
+      const normal = run(f, "check");
+      assert.equal(normal.status, 0, normal.stderr);
+    },
+  );
+
   test(`check accepts Git CRLF conversion for ${label}`, { skip }, (t) => {
     const f = fixture(t);
     const generated = run(f, "generate");

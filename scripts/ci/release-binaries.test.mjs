@@ -2217,6 +2217,84 @@ test(
 );
 
 test(
+  "github-releases fails before any change when the signed asset inventory cannot be read",
+  { skip },
+  async (t) => {
+    // The CLI comes first in the plan: its release must not be created before
+    // the inventory read of the agent that follows it has failed.
+    const plan = [cli, agent];
+    const asset = "ownsand-agent-linux-amd64";
+    // A `jq` that fails only for the inventory query of the signed manifest
+    // (the only call that passes `--arg version`), after the given output.
+    // Other calls reach the real `jq`.
+    const failingJq = (f, partialOutput = "") => {
+      const realJq = spawnSync("sh", ["-c", "command -v jq"], {
+        encoding: "utf8",
+      }).stdout.trim();
+      write(
+        join(f.dir, "bin/jq"),
+        `#!/usr/bin/env bash
+if [[ " $* " == *" --arg version "* ]]; then
+  printf '%s' ${JSON.stringify(partialOutput).replaceAll("$", "\\$")}
+  echo "jq: error: cannot read the manifest" >&2
+  exit 5
+fi
+exec ${JSON.stringify(realJq)} "$@"
+`,
+        0o755,
+      );
+    };
+    const expectAborted = (f, result) => {
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(
+        result.stderr,
+        /Could not read the signed asset inventory of ownsand-agent \(ownsand-agent@0\.1\.0\) from .*ownsand-agent\/current\.json/,
+      );
+      assert.doesNotMatch(result.log, releaseWrites);
+      assert.equal(loggedArgs(result, "gh", "release", "download").length, 0);
+    };
+    const setup = (f) => {
+      tagApi(f, "ownsand-agent@0.1.0");
+      tagApi(f, "ownsand-cli@0.0.1");
+      // The existing release holds the listed asset, so a version that looked
+      // unlisted would be re-uploaded with --clobber.
+      remoteRelease(f, "ownsand-agent@0.1.0", {
+        assets: { [asset]: "a\n" },
+      });
+      return prepared(f, [{ version: "0.1.0", artifacts: { [asset]: "a\n" } }]);
+    };
+    await t.test("the read fails without output", (t) => {
+      const f = fixture(t);
+      const manifests = setup(f);
+      failingJq(f);
+      expectAborted(
+        f,
+        f.run(["github-releases", assembled(f), manifests], {}, plan),
+      );
+    });
+    await t.test("the read fails after partial output", (t) => {
+      const f = fixture(t);
+      const manifests = setup(f);
+      // A partial inventory must not be taken as the complete one.
+      failingJq(f, `${asset}\t${sha256Of("a\n")}\n`);
+      expectAborted(
+        f,
+        f.run(["github-releases", assembled(f), manifests], {}, plan),
+      );
+    });
+    await t.test("the signed manifest is not valid JSON", (t) => {
+      const f = fixture(t);
+      const manifests = setup(f);
+      write(join(manifests, "ownsand-agent/current.json"), "{ not json\n");
+      expectAborted(
+        f,
+        f.run(["github-releases", assembled(f), manifests], {}, plan),
+      );
+    });
+  },
+);
+
+test(
   "github-releases rejects a missing, lightweight or foreign tag",
   { skip },
   async (t) => {
@@ -2704,6 +2782,18 @@ function artifactStore() {
       assert.match(step ?? "", /uses: actions\/upload-artifact@/);
       const name = step.match(/^ {10}name: (.+)$/m)?.[1];
       assert.equal(name, expectedName);
+      // Each producer must upload the directory that its build step fills.
+      const expectedPaths = {
+        manifest_tool_artifact_id: "binaries/tools",
+        release_artifact_id: "binaries/release",
+        unsigned_darwin_artifact_id: "binaries/darwin",
+        signed_darwin_artifact_id: "signed",
+      };
+      assert.equal(
+        step.match(/^ {10}path: (.+)$/m)?.[1],
+        `\${{ runner.temp }}/${expectedPaths[output]}`,
+        `${expectedName} upload path`,
+      );
       const isUnsigned = output === "unsigned_darwin_artifact_id";
       const retentionDays = Number(
         step.match(/^ {10}retention-days: (\d+)$/m)?.[1],

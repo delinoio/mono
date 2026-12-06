@@ -35,7 +35,8 @@ For large/hot tables, set per-table overrides:
 - `autovacuum_vacuum_cost_delay` — default 2 ms; set to 0 on fast storage.
 - `autovacuum_vacuum_cost_limit` — default -1 (uses `vacuum_cost_limit`, effectively 200); raise to 1000–2000 on fast storage.
 - `autovacuum_freeze_max_age` — default 200M; triggers anti-wraparound vacuum.
-- `vacuum_failsafe_age` — default 1.6B; last-resort mode (PG 14+) that disables throttling and skips index vacuuming when wraparound is imminent.
+
+`vacuum_failsafe_age` is a server configuration parameter, not a table storage parameter, so `ALTER TABLE ... SET (...)` does not accept it. Set it as a configuration parameter (for example in `postgresql.conf`) instead. Default 1.6B; last-resort mode (PG 14+) that disables throttling and skips index vacuuming when wraparound is imminent. PostgreSQL silently raises the effective value to at least 105% of `autovacuum_freeze_max_age`.
 
 ## Key Monitoring Queries
 
