@@ -225,6 +225,11 @@ describe("mock invitation expiry", () => {
     const accepted = await invitee.acceptInvitation({ invitationSecret });
     expect(accepted.member).toMatchObject({ userId, role: Role.ADMIN });
     const memberships = await members.listMembers({ organizationId });
+    // Guard the roster-equality check below: it only proves the membership is
+    // preserved when the accepted invitee is actually persisted in the roster.
+    expect(memberships.members).toContainEqual(
+      expect.objectContaining({ userId, role: Role.ADMIN }),
+    );
 
     await expect(
       members.revokeInvitation({
