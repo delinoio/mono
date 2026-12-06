@@ -55,6 +55,11 @@ func (m *writeManager) loadPublications() error {
 	if err := mkdirPrivateAll(dir); err != nil {
 		return fmt.Errorf("guest: create write publication directory: %w", pathFree(err))
 	}
+	// The state directory holds the name of write-publications/. Flush it
+	// before the first write is admitted, on every start, like writes/.
+	if err := syncRecordDirectory(filepath.Dir(dir)); err != nil {
+		return fmt.Errorf("guest: sync write publication parent directory: %w", pathFree(err))
+	}
 	items, err := os.ReadDir(dir)
 	if err != nil {
 		return fmt.Errorf("guest: read write publication directory: %w", pathFree(err))
