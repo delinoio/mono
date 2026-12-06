@@ -234,6 +234,11 @@ type outFrame struct {
 	onWritten func([]WireWrite)
 	// onDone releases the usage registration after accounting or discard.
 	onDone func()
+	// expired, when set, reports why the sender no longer wants the frame
+	// sent (its context ended or its deadline passed). The writer checks it
+	// right before the transport send and skips an expired frame, see
+	// Conn.sendMeasured.
+	expired func() error
 }
 
 // NewConn returns a connection for the device bound to an agent channel
@@ -538,7 +543,11 @@ func (c *Conn) Run(recv func() (*ownsandv1.DataFrame, error), send func(*ownsand
 				c.dequeued(of)
 				err = c.sendMeasured(of, guardedSend)
 				c.sent(of)
-				if err == nil {
+				if errors.Is(err, errSendSkipped) {
+					// The frame was discarded before the transport send. The
+					// connection is healthy and nothing reached the wire.
+					err = nil
+				} else if err == nil {
 					c.lastSend.Store(int64(c.clk.Elapsed()))
 				}
 			case <-c.pendingEcho:
