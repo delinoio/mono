@@ -59,6 +59,10 @@ type execManager struct {
 	escalationHooks escalationHooks
 	// timeoutAfterFunc lets tests deliver the first timeout after the child is ready.
 	timeoutAfterFunc func(time.Duration, func()) func() bool
+	// statWorkingDirectory inspects the working directory of a request. Nil
+	// means os.Stat. Tests replace it to produce an inspection error that is
+	// not an absent path.
+	statWorkingDirectory func(string) (fs.FileInfo, error)
 }
 
 // escalationHooks is the seam between a pending SIGKILL and the clock and the
@@ -307,10 +311,27 @@ func (m *execManager) run(req *ownsandv1.ExecRequest, l *execlog.Log) {
 	logger := m.logger.With("exec_id", req.GetExecId())
 	now := m.now()
 	if wd := req.GetWorkingDirectory(); wd != "" {
-		if st, err := os.Stat(wd); err != nil || !st.IsDir() {
+		m.mu.Lock()
+		stat := m.statWorkingDirectory
+		m.mu.Unlock()
+		if stat == nil {
+			stat = os.Stat
+		}
+		st, err := stat(wd)
+		switch {
+		case err == nil && st.IsDir():
+		case err == nil || isAbsentError(err):
 			l.Start(now)
 			l.Finish(failedEvent(ownsandv1.ExecFailureReason_EXEC_FAILURE_REASON_WORKING_DIRECTORY_INVALID, "working directory does not exist or is not a directory"), m.now())
 			logger.Info("exec failed to start", "reason", "working_directory_invalid")
+			return
+		default:
+			// The directory may exist: a permission or I/O error does not
+			// show that it is missing or not a directory. The message and
+			// the log name no path, because guest paths are sandbox content.
+			l.Start(now)
+			l.Finish(failedEvent(ownsandv1.ExecFailureReason_EXEC_FAILURE_REASON_OTHER, "working directory could not be inspected"), m.now())
+			logger.Info("exec failed to start", "reason", "working_directory_unreadable", "error", sanitizedError(err))
 			return
 		}
 	}

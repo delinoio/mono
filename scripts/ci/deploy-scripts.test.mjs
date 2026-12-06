@@ -1465,6 +1465,31 @@ test("release consumes none-only changesets without tags", { skip }, (t) => {
 });
 
 test(
+  "release fails when changeset version creates its own commit",
+  { skip },
+  (t) => {
+    const { remote, work } = releaseFixture(t);
+    // The repository config sets `commit: false`. Switch it on to make
+    // Changesets commit the versions itself, as a misconfiguration would.
+    writeFileSync(
+      join(work, ".changeset/config.json"),
+      JSON.stringify({ ...JSON.parse(changesetConfig), commit: true }),
+    );
+    commitAll(work, "enable the Changesets commit setting");
+    git(work, "push", "--quiet", "origin", "HEAD:refs/heads/main");
+    const sha = addChangeset(work, "one", { a: "patch" });
+    const before = remoteRefs(remote);
+    const result = runRelease(work, sha, [{ name: "a", version: "0.0.1" }]);
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stdout, /::error::changeset version created a commit/);
+    assert.match(result.stdout, /`commit` setting.*must be false/);
+    assert.notEqual(git(work, "rev-parse", "HEAD"), sha);
+    assert.equal(remoteRefs(remote), before);
+    assert.equal(remoteGit(remote, "tag"), "");
+  },
+);
+
+test(
   "release skips the commit when only ignored packages changed",
   { skip },
   (t) => {
@@ -5108,7 +5133,9 @@ printf '%d.%02d 0.00\\n' "$((cs / 100))" "$((cs % 100))" > "$STUB_DIR/clock"
     }
   };
   const calls = () =>
-    readFileSync(join(dir, "calls.log"), "utf8").trim().split("\n");
+    normalizeCaddyCheckCalls(
+      readFileSync(join(dir, "calls.log"), "utf8").trim().split("\n"),
+    );
   const spawnEnv = (env = {}) => ({
     ...vpsEnv,
     PATH: `${bin}${delimiter}${baseEnv.PATH}`,
@@ -6218,7 +6245,9 @@ test(
         assert.match(result.stderr, diagnostic);
         assert.ok(
           result.calls.every((call) =>
-            /^docker (pull|ps|inspect|image inspect) /.test(call),
+            /^docker (pull|ps|inspect|image inspect|network inspect) /.test(
+              call,
+            ),
           ),
         );
         assert.equal(result.read(ownsandSite), ownsandRoute);
@@ -6374,6 +6403,7 @@ test(
       "docker pull",
       "docker ps",
       "docker ps",
+      "docker network",
       "docker ps",
       "docker create",
       "docker stop",
@@ -6479,6 +6509,72 @@ test(
     assert.ok(
       !stopFailed.calls.some((call) => /^docker start api-/.test(call)),
     );
+    const stopFailedFinal = stopFailed.stderr.trimEnd().split("\n").at(-1);
+    assert.match(
+      stopFailedFinal,
+      /the replacement was removed and the previous containers were started again\.$/,
+    );
+    assert.doesNotMatch(
+      stopFailed.stderr,
+      /docker rm failed for the replacement/,
+    );
+  },
+);
+
+test(
+  "vps deploy names the replacement that a failed UDP stop could not remove",
+  { skip: skipVps },
+  (t) => {
+    // The restart still runs for every previous container after the failed
+    // removal, and the final error says that the replacement remains.
+    const removalFailed = runVps(t, udpArgs, {
+      old: ["old1", "old2"],
+      env: { STUB_STOP_FAIL: "old2", STUB_FORCE_RM_FAIL: "api-*" },
+    });
+    assert.equal(removalFailed.status, 1);
+    assert.match(
+      removalFailed.stderr,
+      /docker rm failed for the replacement api-\S+; it was not removed\./,
+    );
+    const finalError = removalFailed.stderr.trimEnd().split("\n").at(-1);
+    assert.match(
+      finalError,
+      /docker stop failed for the previous container old2/,
+    );
+    assert.match(
+      finalError,
+      /the replacement api-\S+ could not be removed and remains; the previous containers were started again\.$/,
+    );
+    assert.doesNotMatch(finalError, /the replacement was removed/);
+    assert.doesNotMatch(finalError, /UDP recovery incomplete/);
+    assert.deepEqual(removalFailed.calls.slice(-2), [
+      "docker start old1",
+      "docker start old2",
+    ]);
+
+    // A failed removal and a failed restart are both reported.
+    const bothFailed = runVps(t, udpArgs, {
+      old: ["old1", "old2"],
+      env: {
+        STUB_STOP_FAIL: "old2",
+        STUB_FORCE_RM_FAIL: "api-*",
+        STUB_START_FAIL: "old1",
+      },
+    });
+    assert.equal(bothFailed.status, 1);
+    const bothFinal = bothFailed.stderr.trimEnd().split("\n").at(-1);
+    assert.match(
+      bothFinal,
+      /UDP recovery incomplete\. Failed to start previous containers: old1\. The replacement api-\S+ could not be removed and remains; remove it by hand\./,
+    );
+    assert.doesNotMatch(
+      bothFinal,
+      /the previous containers were started again/,
+    );
+    assert.deepEqual(bothFailed.calls.slice(-2), [
+      "docker start old1",
+      "docker start old2",
+    ]);
   },
 );
 
@@ -7779,6 +7875,7 @@ test(
       "docker pull",
       "docker ps",
       "docker ps",
+      "docker network",
       "docker ps",
       "docker create",
       "docker logs",
@@ -9557,6 +9654,8 @@ function provisionFixture(
     useLogHelpers = false,
     activeState = "active",
     liveReadFails = false,
+    chownFails = false,
+    mvFails = false,
   } = {},
 ) {
   const dir = scratch(t);
@@ -9588,11 +9687,11 @@ function provisionFixture(
     "dirname",
     "flock",
     "mkdir",
+    "mktemp",
+    "rm",
     "ssh-keygen",
     "touch",
-    ...(useLogHelpers
-      ? ["cat", "cp", "mktemp", "python3", "rm", "timeout"]
-      : []),
+    ...(useLogHelpers ? ["cat", "cp", "python3", "timeout"] : []),
   ]) {
     const executable = execFileSync(
       "sh",
@@ -9603,6 +9702,11 @@ function provisionFixture(
     ).trim();
     symlinkSync(executable, join(dir, name));
   }
+  // The `mv` stub runs the real command by absolute path, so a multi-call
+  // binary still sees its own name.
+  const realMv = execFileSync("sh", ["-c", "command -v mv"], {
+    encoding: "utf8",
+  }).trim();
   // Open a separate descriptor so flock tests the lock held by provision.sh.
   const requireProxyLock = `
 lock="$PROVISION_FIXTURE_ROOT/state/.proxy.lock"
@@ -9688,7 +9792,15 @@ fi
       'printf "deploy:x:1:1::%s/home:/bin/bash\\n" "$PROVISION_FIXTURE_ROOT"',
     install:
       'if [[ "$*" == "-m 0755 -d ./apt/keyrings" ]]; then mkdir -p ./apt/keyrings; else mkdir -p "${@:8}"; fi',
-    chown: "exit 0",
+    // Fail only the staged Caddyfile; the SSH key files must still succeed.
+    chown:
+      'if [[ "$PROVISION_CHOWN_FAILS" == true && "$*" == *Caddyfile* ]]; then exit 1; fi',
+    // Publishing the Caddyfile must happen under the proxy lock.
+    mv: `
+${requireProxyLock}
+[[ "$PROVISION_MV_FAILS" == false ]] || exit 1
+exec "${realMv}" "$@"
+`,
     runuser: '[[ "$1 $2 $3" == "-u deploy --" ]] && exec "${@:4}"',
     "configure-docker-logs.sh": `
 printf 'configure-docker-logs.sh %s\\n' "$*" >> calls
@@ -9750,6 +9862,8 @@ touch "$2/caddy-started"
           PROVISION_DAEMON_DOWN: String(daemonDown),
           PROVISION_ACTIVE_STATE: activeState,
           PROVISION_LIVE_READ_FAILS: String(liveReadFails),
+          PROVISION_CHOWN_FAILS: String(chownFails),
+          PROVISION_MV_FAILS: String(mvFails),
           VPS_PROXY_LOCK_TIMEOUT: "0",
           ...env,
         },
@@ -10211,6 +10325,55 @@ test(
   },
 );
 
+test(
+  "provision publishes the Caddyfile by rename and keeps the previous file when staging or install fails",
+  { skip: skipProvision },
+  (t) => {
+    const previous = "# existing configuration\n";
+    const stagedNames = (fixture) =>
+      readdirSync(dirname(fixture.caddyfile)).filter((name) =>
+        name.startsWith(".Caddyfile"),
+      );
+    for (const options of [{ chownFails: true }, { mvFails: true }]) {
+      const fixture = provisionFixture(t, options);
+      mkdirSync(dirname(fixture.caddyfile), { recursive: true });
+      writeFileSync(fixture.caddyfile, previous);
+      const before = statSync(fixture.caddyfile).ino;
+
+      const result = fixture.run();
+
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(
+        result.stderr,
+        /error: could not (stage|install) the Caddyfile; .*Caddyfile is unchanged\./,
+      );
+      assert.equal(readFileSync(fixture.caddyfile, "utf8"), previous);
+      assert.equal(statSync(fixture.caddyfile).ino, before);
+      assert.deepEqual(stagedNames(fixture), []);
+      assert.equal(fixture.helperRan(), false);
+    }
+
+    const fixture = provisionFixture(t);
+    mkdirSync(dirname(fixture.caddyfile), { recursive: true });
+    writeFileSync(fixture.caddyfile, previous);
+    const before = statSync(fixture.caddyfile).ino;
+
+    const result = fixture.run();
+
+    // The `mv` stub fails unless provision.sh holds the proxy lock.
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(
+      readFileSync(fixture.caddyfile, "utf8"),
+      "{\n\temail test@example.com\n}\n\n# One route file per server, written by scripts/ci/vps-deploy.sh.\nimport sites/*.caddy\n",
+    );
+    assert.equal(statSync(fixture.caddyfile).mode & 0o777, 0o644);
+    // A rename installs a new inode; an in-place truncation would keep it.
+    assert.notEqual(statSync(fixture.caddyfile).ino, before);
+    assert.deepEqual(stagedNames(fixture), []);
+    assert.ok(fixture.helperRan());
+  },
+);
+
 // --- start-caddy.sh --------------------------------------------------------
 
 const startCaddy = join(root, "scripts/vps/start-caddy.sh");
@@ -10249,6 +10412,7 @@ function setupCaddy(
     gone,
     wgetFails,
     allowLateProbe,
+    shortCheckLimit,
     endpoint,
     env: extra,
   } = {},
@@ -10310,9 +10474,27 @@ case "$1" in
   image)
     if [[ "$2" == "inspect" && -n "\${STUB_NO_IMAGE:-}" ]]; then exit 1; fi
     ;;
-  rm) rm "$STUB_DIR/container" ;;
+  rm)
+    # A temporary check container exists only while a check hangs; the daemon
+    # removes a finished one itself (--rm), as the real error shows.
+    if [[ "$3" == caddy-check-* ]]; then
+      echo "$3" >> "$STUB_DIR/removed-checks"
+      if [[ -f "$STUB_DIR/check-container" ]]; then
+        rm -f "$STUB_DIR/check-container"
+      else
+        echo "Error response from daemon: No such container: $3" >&2
+        exit 1
+      fi
+    else
+      rm "$STUB_DIR/container"
+    fi ;;
   run)
     if [[ "$2" == --rm && "$*" == *" caddy validate "* ]]; then
+      if [[ -n "\${STUB_VALIDATE_HANG:-}" ]]; then
+        # The container outlives the killed client and keeps its name.
+        echo "$4" > "$STUB_DIR/check-container"
+        exec sleep 60
+      fi
       if [[ -n "\${STUB_VALIDATE_FAIL:-}" ]]; then
         echo "Error: loading tls app module: loading certificates: open /etc/caddy/missing.pem: no such file or directory" >&2
         exit 1
@@ -10321,6 +10503,10 @@ case "$1" in
       exit 0
     fi
     if [[ "$2" == --rm ]]; then
+      if [[ -n "\${STUB_ADAPT_HANG:-}" ]]; then
+        echo "$4" > "$STUB_DIR/check-container"
+        exec sleep 60
+      fi
       printf '{}\\n'
       exit 0
     fi
@@ -10375,6 +10561,21 @@ esac`,
   if (wgetFails !== undefined) env.STUB_WGET_FAILS = String(wgetFails);
   env.START_CADDY_READY_TIMEOUT = "2";
   env.START_CADDY_READY_INTERVAL = "0.1";
+  if (shortCheckLimit) {
+    // Shorten the 25-second limit of the replacement checks for the test.
+    env.BASH_ENV = join(dir, "timeout.bash");
+    writeFileSync(
+      env.BASH_ENV,
+      `timeout() {
+        if [[ "$2" == 25s ]]; then
+          command timeout "$1" 0.5s "\${@:3}"
+        else
+          command timeout "$@"
+        fi
+      }
+`,
+    );
+  }
   if (allowLateProbe) {
     // Let the probe return success past the deadline to test the final check.
     env.BASH_ENV = join(dir, "timeout.bash");
@@ -10402,11 +10603,14 @@ esac`,
     );
     return {
       ...result,
+      dir,
       elapsedMs: performance.now() - startedAt,
-      calls: readFileSync(join(dir, "calls.log"), "utf8")
-        .trim()
-        .split("\n")
-        .filter(Boolean),
+      calls: normalizeCaddyCheckCalls(
+        readFileSync(join(dir, "calls.log"), "utf8")
+          .trim()
+          .split("\n")
+          .filter(Boolean),
+      ),
       container: existsSync(container)
         ? readFileSync(container, "utf8").trim()
         : null,
@@ -10417,6 +10621,14 @@ esac`,
 function runCaddy(t, options) {
   return setupCaddy(t, options)();
 }
+
+// start-caddy names each temporary check container after its process ID, so
+// that a leftover from an earlier run cannot clash. Replace the ID so recorded
+// calls stay comparable.
+const normalizeCaddyCheckCalls = (calls) =>
+  calls.map((call) =>
+    call.replace(/(caddy-check-(?:adapt|validate))-\d+/g, "$1-PID"),
+  );
 
 const caddyZeroDeadline = {
   skip: skip || deadlineSkipReason({ needsTimeout: false }),
@@ -10434,9 +10646,12 @@ const caddyImageInspect = `${systemDocker} image inspect ${caddyImage}`;
 const caddyPull = `${systemDocker} pull ${caddyImage}`;
 const caddyAdapt = `${systemDocker} exec caddy-id caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile`;
 const caddyReplacementAdapt = (root = "/srv/delino") =>
-  `${systemDocker} run --rm --network none --volume ${root}/caddy:/etc/caddy:ro ${caddyImage} caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile`;
+  `${systemDocker} run --rm --name caddy-check-adapt-PID --network none --volume ${root}/caddy:/etc/caddy:ro ${caddyImage} caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile`;
 const caddyReplacementValidate = (root = "/srv/delino") =>
-  `${systemDocker} run --rm --network none --volume ${root}/caddy:/etc/caddy:ro --tmpfs /data --tmpfs /config ${caddyImage} caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile`;
+  `${systemDocker} run --rm --name caddy-check-validate-PID --network none --volume ${root}/caddy:/etc/caddy:ro --tmpfs /data --tmpfs /config ${caddyImage} caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile`;
+// The cleanup of a temporary check container after a failed or timed-out check.
+const caddyCheckRemove = (check) =>
+  `${systemDocker} rm --force caddy-check-${check}-PID`;
 const caddyAdminOptions =
   "curl --disable --silent --show-error --noproxy * --max-time 20";
 const caddyAdminUrl = "http://127.0.0.1:2019/config/";
@@ -10649,6 +10864,7 @@ test(
       caddyReplacementAdapt(setup.deployRoot),
       caddyRead,
       caddyReplacementValidate(setup.deployRoot),
+      caddyCheckRemove("validate"),
     ]);
     assert.equal(readFileSync(liveFile, "utf8"), active);
   },
@@ -10835,7 +11051,14 @@ test(
           caddyList,
           caddyInspect,
           ...(settings
-            ? [caddyImageInspect, caddyReplacementAdapt(setup.deployRoot)]
+            ? [
+                caddyImageInspect,
+                caddyReplacementAdapt(setup.deployRoot),
+                // A failed adaptation removes its temporary container.
+                ...(env.STUB_CADDY_ADAPT_FAIL
+                  ? [caddyCheckRemove("adapt")]
+                  : []),
+              ]
             : [...caddyReloadReadiness, caddyAdapt]),
           ...calls,
         ]);
@@ -11024,16 +11247,70 @@ test(
           caddyReplacementAdapt(),
           caddyRead,
           caddyReplacementValidate(),
+          caddyCheckRemove("validate"),
         ],
         label,
       );
+      // Only the temporary check container is removed; the proxy stays.
       assert.ok(
         !result.calls.some(
-          (call) => / rm /.test(call) || / run --detach /.test(call),
+          (call) =>
+            / run --detach /.test(call) ||
+            (/ rm /.test(call) && call !== caddyCheckRemove("validate")),
         ),
         label,
       );
       assert.equal(result.container, `${settings} ${logDriver}`, label);
+    }
+  },
+);
+
+test(
+  "start-caddy removes only its own check container when a replacement check outlives the limit",
+  caddyReloadFixture,
+  (t) => {
+    for (const [hang, check, calls] of [
+      [
+        "STUB_ADAPT_HANG",
+        "adapt",
+        [caddyReplacementAdapt(), caddyCheckRemove("adapt")],
+      ],
+      [
+        "STUB_VALIDATE_HANG",
+        "validate",
+        [
+          caddyReplacementAdapt(),
+          caddyRead,
+          caddyReplacementValidate(),
+          caddyCheckRemove("validate"),
+        ],
+      ],
+    ]) {
+      const settings = `caddy:2.10.0@sha256:${"a".repeat(64)} true`;
+      const setup = setupCaddy(t, {
+        inspect: settings,
+        shortCheckLimit: true,
+        env: { [hang]: "1" },
+      });
+      const result = setup();
+      assert.equal(result.status, 1, `${check}: ${result.stderr}`);
+      assert.match(result.stderr, /could not adapt|cannot start/, check);
+      assert.deepEqual(
+        result.calls,
+        [caddyList, caddyInspect, caddyImageInspect, ...calls],
+        check,
+      );
+      // The killed client left a named container; the script removed exactly
+      // that container, and the proxy and its settings stay as they were.
+      const removed = readFileSync(join(result.dir, "removed-checks"), "utf8")
+        .trim()
+        .split("\n");
+      assert.equal(removed.length, 1, check);
+      assert.match(removed[0], new RegExp(`^caddy-check-${check}-[0-9]+$`));
+      assert.equal(existsSync(join(result.dir, "check-container")), false);
+      assert.ok(!result.calls.includes(caddyRemove), check);
+      assert.equal(result.container, `${settings} local`, check);
+      assert.ok(result.elapsedMs < 10000, check);
     }
   },
 );
@@ -11050,7 +11327,10 @@ test(
       call.includes(" caddy validate "),
     );
     assert.equal(validate, caddyReplacementValidate());
-    assert.match(validate, / run --rm --network none /);
+    assert.match(
+      validate,
+      / run --rm --name caddy-check-validate-PID --network none /,
+    );
     assert.ok(validate.includes("--volume /srv/delino/caddy:/etc/caddy:ro"));
     // The live certificate and state volumes stay out of the check.
     assert.ok(validate.includes("--tmpfs /data --tmpfs /config"));
@@ -12015,6 +12295,7 @@ test(
       "jq",
       "mkdir",
       "mktemp",
+      "mv",
       "rm",
       "sh",
       "ssh-keygen",
@@ -12870,6 +13151,21 @@ function setupWorkerRelay(t) {
   return { setup, workerDial, workerEnv };
 }
 
+// A deployment identifier that differs from the one of the seed deployment in
+// `setupWorkerRelay`, and the upstream alias that `worker` gets from it. A
+// later `worker` run that reuses the seed identifier would get the alias of
+// the seed container, so a route that still points at the seed would look like
+// a route that points at the replacement.
+const workerReplacementUuid = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5d";
+const workerReplacementDial = `worker-${workerReplacementUuid.replaceAll("-", "")}:9000`;
+
+// Makes the next run of the script create the replacement with a fresh
+// deployment identifier, and returns the dial that its routes must use.
+function useWorkerReplacementUuid(setup) {
+  writeFileSync(join(setup.dir, "id-source"), `${workerReplacementUuid}\n`);
+  return workerReplacementDial;
+}
+
 test(
   "vps deploy keeps other routes that serve several host names",
   { skip: skipVps },
@@ -12887,14 +13183,15 @@ test(
   "vps deploy removes an additional host name of its own service and keeps other routes",
   { skip: skipVps },
   (t) => {
-    const { setup, workerEnv } = setupWorkerRelay(t);
+    const { setup, workerDial, workerEnv } = setupWorkerRelay(t);
     const apiDial = activeDial(setup.dir);
     assert.equal(apiDial, "api-old:8080");
+    const replacementDial = useWorkerReplacementUuid(setup);
+    assert.notEqual(replacementDial, workerDial);
     const result = executeVps(setup, workerArgs, workerEnv);
     assert.equal(result.status, 0, result.stderr);
     assert.ok(result.calls.some(isProxyLoad));
-    const dial = activeDial(setup.dir, "worker.example.com");
-    assert.match(dial, /^worker-[0-9a-f]+:9000$/);
+    assert.equal(activeDial(setup.dir, "worker.example.com"), replacementDial);
     assert.equal(activeRoute(setup.dir, "shared.example.com"), undefined);
     assert.deepEqual(activeRoute(setup.dir, "worker.example.com").match, [
       { host: ["worker.example.com"] },
@@ -12908,7 +13205,9 @@ test(
   "vps deploy lets a rollback shrink the host names of its own service",
   { skip: skipVps },
   (t) => {
-    const { setup, workerEnv } = setupWorkerRelay(t);
+    const { setup, workerDial, workerEnv } = setupWorkerRelay(t);
+    const replacementDial = useWorkerReplacementUuid(setup);
+    assert.notEqual(replacementDial, workerDial);
     // A rollback runs the script again for the earlier image and manifest.
     const result = executeVps(
       setup,
@@ -12917,10 +13216,7 @@ test(
     );
     assert.equal(result.status, 0, result.stderr);
     assert.equal(activeRoute(setup.dir, "shared.example.com"), undefined);
-    assert.match(
-      activeDial(setup.dir, "worker.example.com"),
-      /^worker-[0-9a-f]+:9000$/,
-    );
+    assert.equal(activeDial(setup.dir, "worker.example.com"), replacementDial);
     assert.equal(activeDial(setup.dir), "api-old:8080");
   },
 );

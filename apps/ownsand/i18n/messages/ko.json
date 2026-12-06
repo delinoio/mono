@@ -345,7 +345,7 @@
   "device.limits.effectiveValue": "실제 vCPU 한도: {value}",
   "device.limits.save": "한도 저장",
   "device.remove.title": "기기 제거",
-  "device.remove.description": "기기의 자격 증명을 폐기하고 해당 기기의 샌드박스를 종료합니다. 에이전트는 다시 연결할 때 로컬 데이터를 삭제합니다.",
+  "device.remove.description": "기기의 자격 증명을 폐기하고 해당 기기의 샌드박스를 종료합니다. 오프라인 에이전트는 제거 후 1년 이내에 다시 연결하면 로컬 데이터를 삭제합니다. 1년이 지나면 운영자가 해당 머신에서 ownsand-agent reset --yes를 실행해 데이터를 삭제해야 합니다.",
   "device.remove.button": "기기 제거",
   "device.remove.dialogTitle": "{name} 기기를 제거할까요?",
   "device.remove.dialogTitleUnnamed": "이 기기를 제거할까요?",
