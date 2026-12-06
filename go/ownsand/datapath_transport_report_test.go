@@ -28,9 +28,18 @@ func TestTransportReportsInstalledPeerAfterTransientRelay(t *testing.T) {
 
 	held := make(chan struct{})
 	release := make(chan struct{})
+	returned := make(chan struct{})
+	// The relay callback blocks on release synchronously and does not observe
+	// the request context, so every exit path must open the gate, or a failed
+	// assertion would leave the callback blocked through the fake's shutdown.
+	// The release is idempotent so the success path and the cleanup can both
+	// call it.
+	var releaseOnce sync.Once
+	releaseGate := func() { releaseOnce.Do(func() { close(release) }) }
 	var once sync.Once
 	cp.relayScript = func(method string, n int) relayAction {
 		if method == "Exec" && n == 1 {
+			defer close(returned)
 			once.Do(func() { close(held) })
 			<-release
 			// A retryable failure before acceptance: the operation records
@@ -39,6 +48,22 @@ func TestTransportReportsInstalledPeerAfterTransientRelay(t *testing.T) {
 		}
 		return relayAction{}
 	}
+	// Registered after newFakeCP, so it runs before the fake shuts down. It
+	// releases the gate on early exits and checks that a started callback
+	// returns within the bound instead of leaking.
+	t.Cleanup(func() {
+		releaseGate()
+		select {
+		case <-held:
+		default:
+			return
+		}
+		select {
+		case <-returned:
+		case <-time.After(10 * time.Second):
+			t.Error("the held relay callback did not return after the gate was released")
+		}
+	})
 	s := cp.handle(t, cp.client(t, TransportAuto))
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -55,7 +80,7 @@ func TestTransportReportsInstalledPeerAfterTransientRelay(t *testing.T) {
 	if res, err := execOnce(t, s); err != nil || res.Transport != p2pTransport {
 		t.Fatalf("second operation: result %+v, error %v, want peer-to-peer", res, err)
 	}
-	close(release)
+	releaseGate()
 	if r := waitExec(t, first); r.err != nil {
 		t.Fatalf("first operation: %v", r.err)
 	}
