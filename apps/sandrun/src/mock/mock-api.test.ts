@@ -4696,6 +4696,195 @@ test("a Cursor pool name with a double quote is rejected on create and update wi
   });
 });
 
+const invalidDevinOutpostNames = [
+  {
+    label: "empty",
+    outpostName: "",
+    rawMessage: "invalid settings.devin.outpost_name: is required",
+  },
+  {
+    label: "whitespace-only",
+    outpostName: " ",
+    rawMessage: "invalid settings.devin.outpost_name: is required",
+  },
+  {
+    label: "an inner control character",
+    outpostName: "fixture\toutpost",
+    rawMessage:
+      "invalid settings.devin.outpost_name: must not contain control characters",
+  },
+  {
+    label: "a trailing control character",
+    outpostName: "fixture-outpost\t",
+    rawMessage:
+      "invalid settings.devin.outpost_name: must not contain control characters",
+  },
+];
+
+const devinCredentials = {
+  case: "devinCredentials" as const,
+  value: {
+    apiToken: "synthetic-devin-api",
+    outpostToken: "synthetic-devin-outpost",
+  },
+};
+
+test.each(invalidDevinOutpostNames)(
+  "a Devin outpost name that is $label is rejected on create without changes",
+  async ({ outpostName, rawMessage }) => {
+    const createdAt = Date.UTC(2026, 0, 1);
+    const clock = rs.spyOn(Date, "now").mockReturnValue(createdAt);
+    try {
+      const transport = createMockTransport();
+      const integrations = createClient(AgentIntegrationService, transport);
+      const audit = createClient(AuditService, transport);
+      const organizationId = MOCK_IDS.acme;
+      const listBefore = structuredClone(
+        await integrations.listAgentIntegrations({ organizationId }),
+      );
+      const auditBefore = structuredClone(
+        await audit.listAuditEvents({ organizationId }),
+      );
+
+      await expect(
+        integrations.createAgentIntegration({
+          organizationId,
+          vendor: AgentVendor.DEVIN,
+          name: "devin-invalid-create",
+          settings: { case: "devin", value: { outpostName } },
+          credentials: devinCredentials,
+        }),
+      ).rejects.toMatchObject({ code: Code.InvalidArgument, rawMessage });
+
+      expect(
+        await integrations.listAgentIntegrations({ organizationId }),
+      ).toEqual(listBefore);
+      expect(await audit.listAuditEvents({ organizationId })).toEqual(
+        auditBefore,
+      );
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
+
+test.each(
+  invalidDevinOutpostNames.flatMap((invalid) =>
+    ["devin", "settings"].map((path) => ({ ...invalid, path })),
+  ),
+)(
+  "a Devin outpost name that is $label is rejected on an update with the $path mask without changes",
+  async ({ outpostName, rawMessage, path }) => {
+    const createdAt = Date.UTC(2026, 0, 1);
+    const updatedAt = Date.UTC(2026, 0, 2);
+    const clock = rs.spyOn(Date, "now").mockReturnValue(createdAt);
+    try {
+      const transport = createMockTransport();
+      const integrations = createClient(AgentIntegrationService, transport);
+      const audit = createClient(AuditService, transport);
+      const organizationId = MOCK_IDS.acme;
+      const { integration } = await integrations.createAgentIntegration({
+        organizationId,
+        vendor: AgentVendor.DEVIN,
+        name: "devin-invalid-update",
+        settings: { case: "devin", value: { outpostName: "original-outpost" } },
+        credentials: devinCredentials,
+      });
+      if (integration === undefined) throw new Error("Expected an integration");
+      const id = {
+        organizationId,
+        agentIntegrationId: integration.agentIntegrationId,
+      };
+      const before = structuredClone(
+        await integrations.getAgentIntegration(id),
+      );
+      const auditBefore = structuredClone(
+        await audit.listAuditEvents({ organizationId }),
+      );
+
+      clock.mockReturnValue(updatedAt);
+      await expect(
+        integrations.updateAgentIntegration({
+          ...id,
+          settings: { case: "devin", value: { outpostName } },
+          updateMask: { paths: [path] },
+        }),
+      ).rejects.toMatchObject({ code: Code.InvalidArgument, rawMessage });
+
+      expect(await integrations.getAgentIntegration(id)).toEqual(before);
+      expect(await audit.listAuditEvents({ organizationId })).toEqual(
+        auditBefore,
+      );
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
+
+test("a valid Devin outpost name is saved on create and on update with either mask and name-only updates keep it", async () => {
+  const transport = createMockTransport();
+  const integrations = createClient(AgentIntegrationService, transport);
+  const audit = createClient(AuditService, transport);
+  const organizationId = MOCK_IDS.acme;
+  const { integration } = await integrations.createAgentIntegration({
+    organizationId,
+    vendor: AgentVendor.DEVIN,
+    name: "devin-valid",
+    settings: { case: "devin", value: { outpostName: "fixture-outpost" } },
+    credentials: devinCredentials,
+  });
+  if (integration === undefined) throw new Error("Expected an integration");
+  const id = {
+    organizationId,
+    agentIntegrationId: integration.agentIntegrationId,
+  };
+  const eventsFor = async (action: AuditAction) =>
+    (await audit.listAuditEvents({ organizationId })).events.filter(
+      (event) =>
+        event.action === action && event.targetId === id.agentIntegrationId,
+    );
+
+  expect(integration.settings).toMatchObject({
+    case: "devin",
+    value: { outpostName: "fixture-outpost" },
+  });
+  expect(await eventsFor(AuditAction.AGENT_INTEGRATION_CREATED)).toHaveLength(
+    1,
+  );
+
+  let updates = 0;
+  for (const path of ["devin", "settings"]) {
+    const outpostName = `fixture-outpost-${path}`;
+    const updated = await integrations.updateAgentIntegration({
+      ...id,
+      settings: { case: "devin", value: { outpostName } },
+      updateMask: { paths: [path] },
+    });
+    updates += 1;
+    expect(updated.integration?.settings).toMatchObject({
+      case: "devin",
+      value: { outpostName },
+    });
+    expect(
+      (await integrations.getAgentIntegration(id)).integration?.settings,
+    ).toMatchObject({ case: "devin", value: { outpostName } });
+    expect(await eventsFor(AuditAction.AGENT_INTEGRATION_UPDATED)).toHaveLength(
+      updates,
+    );
+  }
+
+  const renamed = await integrations.updateAgentIntegration({
+    ...id,
+    name: "devin-valid-renamed",
+    updateMask: { paths: ["name"] },
+  });
+  expect(renamed.integration?.name).toBe("devin-valid-renamed");
+  expect(renamed.integration?.settings).toMatchObject({
+    case: "devin",
+    value: { outpostName: "fixture-outpost-settings" },
+  });
+});
+
 test("creating an integration with explicit empty Claude Code settings succeeds with one audit event", async () => {
   const transport = createMockTransport();
   const integrations = createClient(AgentIntegrationService, transport);
