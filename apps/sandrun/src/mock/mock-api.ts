@@ -1780,6 +1780,33 @@ export function createMockTransport(
               endRunner(org, runner, RunnerEndReason.DELETED_BY_USER);
           }
         }
+        // Dev sessions seeded through workFixtures need no paired request.
+        // The loop above cannot reach them, so end them here by the same
+        // rules. A session that has a paired request is already handled above.
+        for (const s of org.devSessions) {
+          if (
+            s.ownerUserId !== m.userId ||
+            TERMINAL_REQUEST_STATES.has(s.state) ||
+            org.requests.some((r) => r.requestId === s.devSessionId)
+          )
+            continue;
+          const queued = s.state === RequestState.QUEUED;
+          const started =
+            s.state === RequestState.STARTING ||
+            s.state === RequestState.RUNNING;
+          if (!queued && !started) continue;
+          const runner = s.runnerId
+            ? org.runners.find(
+                (x) =>
+                  x.runnerId === s.runnerId && OPEN_RUNNER_STATES.has(x.state),
+              )
+            : undefined;
+          s.state = queued ? RequestState.CANCELED : RequestState.ENDED;
+          s.endReason = RequestEndReason.MEMBER_REMOVED;
+          s.endedAt = ts();
+          if (runner !== undefined)
+            endRunner(org, runner, RunnerEndReason.DELETED_BY_USER);
+        }
         audit(
           org,
           AuditAction.MEMBER_REMOVED,

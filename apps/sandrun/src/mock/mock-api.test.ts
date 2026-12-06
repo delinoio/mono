@@ -607,6 +607,92 @@ test("removing a member ends their started dev sessions and runners only", async
   ).toEqual(untouched.session);
 });
 
+test("removing a member ends their independently seeded dev sessions and runners", async () => {
+  const organizationId = MOCK_IDS.acme;
+  const otherUser = "mock-user-ada";
+  const session = (
+    devSessionId: string,
+    ownerUserId: string,
+    state: RequestState,
+  ) => ({
+    devSessionId,
+    ownerUserId,
+    state,
+    runnerId: `${devSessionId}-runner`,
+  });
+  const runner = (devSessionId: string, state: RunnerState) => ({
+    runnerId: `${devSessionId}-runner`,
+    requestId: devSessionId,
+    kind: WorkloadKind.DEV_SESSION,
+    state,
+  });
+  const transport = createMockTransport({
+    invitationFixtures: [
+      { ...rejoinInvitation, expireTime: timestampFromMs(Date.now() + 60_000) },
+    ],
+    workFixtures: [
+      {
+        organizationId,
+        devSessions: [
+          {
+            ...session("solo-queued", MOCK_USER, RequestState.QUEUED),
+            runnerId: "",
+          },
+          session("solo-running", MOCK_USER, RequestState.RUNNING),
+          session("solo-ended", MOCK_USER, RequestState.ENDED),
+          session("solo-other", otherUser, RequestState.RUNNING),
+        ],
+        runners: [
+          runner("solo-running", RunnerState.BUSY),
+          runner("solo-other", RunnerState.BUSY),
+        ],
+      },
+    ],
+  });
+  const members = createClient(MemberService, transport);
+  const organizations = createClient(OrganizationService, transport);
+  const sessions = createClient(DevSessionService, transport);
+  const work = createClient(WorkService, transport);
+  const getSession = async (devSessionId: string) =>
+    (await sessions.getDevSession({ organizationId, devSessionId })).devSession;
+  await organizations.transferOwnership({ organizationId, userId: otherUser });
+  const endedBefore = structuredClone(await getSession("solo-ended"));
+  const otherBefore = structuredClone(await getSession("solo-other"));
+  const otherRunnerBefore = structuredClone(
+    (await work.listRunners({ organizationId })).runners.find(
+      (x) => x.runnerId === "solo-other-runner",
+    ),
+  );
+
+  await members.removeMember({ organizationId, userId: MOCK_USER });
+  await members.acceptInvitation({ invitationSecret: rejoinInvitation.secret });
+
+  expect(await getSession("solo-queued")).toMatchObject({
+    state: RequestState.CANCELED,
+    endReason: RequestEndReason.MEMBER_REMOVED,
+  });
+  expect((await getSession("solo-queued"))?.endedAt).toBeDefined();
+  expect(await getSession("solo-running")).toMatchObject({
+    state: RequestState.ENDED,
+    endReason: RequestEndReason.MEMBER_REMOVED,
+  });
+  expect((await getSession("solo-running"))?.endedAt).toBeDefined();
+  expect(await getSession("solo-ended")).toEqual(endedBefore);
+  expect(await getSession("solo-other")).toEqual(otherBefore);
+  const runners = (
+    await work.listRunners({ organizationId, includeEnded: true })
+  ).runners;
+  expect(
+    runners.find((x) => x.runnerId === "solo-running-runner"),
+  ).toMatchObject({
+    state: RunnerState.DELETED,
+    endReason: RunnerEndReason.DELETED_BY_USER,
+  });
+  expect(runners.find((x) => x.runnerId === "solo-other-runner")).toEqual(
+    otherRunnerBefore,
+  );
+});
+
 test("ends the departing member's queued dev session and publishes one update", async () => {
   const transport = connectToAcmeWithRejoinInvitation();
   const organizationId = MOCK_IDS.acme;
