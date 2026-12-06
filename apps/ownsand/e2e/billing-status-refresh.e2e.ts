@@ -3,6 +3,7 @@ import { Code } from "@connectrpc/connect";
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { MOCK_IDS } from "../src/mock/mock-api.ts";
+import { waitForDialogExit } from "./dialog-exit.ts";
 
 const path = `/orgs/${MOCK_IDS.acme}/enrollment-tokens`;
 const billingLink = "Manage billing at accounts.delino.io";
@@ -205,6 +206,7 @@ describe("billing dialogs after ownership changes", () => {
       await browser.evaluate(refreshBillingRole, "owner");
       await expect(screen.getByText("· Owner", { exact: true })).toBeVisible();
       await expect(dialog).toBeHidden();
+      await waitForDialogExit(browser);
       await expect(opener).toBeVisible();
       expect(await browser.evaluate(readLinkRequests)).toEqual([]);
       expect(await browser.evaluate(readUnlinkRequests)).toEqual([]);
@@ -305,6 +307,7 @@ describe("billing Link dialog status refresh", () => {
     await browser.evaluate(refreshBillingLinkStatus, "unlink");
     await expect(opener).toBeVisible();
     await expect(opening).toBeHidden();
+    await waitForDialogExit(browser);
     await opener.tap();
     await expect(acme).toHaveAttribute("aria-checked", "false");
     await expect(lab).toHaveAttribute("aria-checked", "false");
@@ -313,6 +316,7 @@ describe("billing Link dialog status refresh", () => {
     await expect(chooseAccount).toBeVisible();
     await browser.evaluate(refreshBillingLinkStatus, "link");
     await expect(opening).toBeHidden();
+    await waitForDialogExit(browser);
     await browser.evaluate(refreshBillingLinkStatus, "unlink");
     await opener.tap();
     await expect(acme).toBeVisible();
@@ -445,6 +449,7 @@ describe("billing action recovery", () => {
       await browser.evaluate(refreshBillingLinkStatus, "read");
       await expect(opener).toBeVisible();
       await expect(dialog).toBeHidden();
+      await waitForDialogExit(browser);
       await opener.tap();
       await expect(submit).toBeVisible();
       if (isLink)
@@ -531,6 +536,7 @@ describe("sandbox refresh after a billing relink", () => {
       const confirmation = screen.getByRole("alertdialog");
       await confirmation.getByRole("button", unlinkLabel).tap();
       await expect(confirmation).toBeHidden();
+      await waitForDialogExit(browser);
       await billing.getByRole("button", settingsLink).tap();
       const dialog = screen.getByRole("dialog", settingsLink);
       await dialog
@@ -559,6 +565,7 @@ describe("sandbox refresh after a billing relink", () => {
         await browser.keyboard.press("Escape");
       }
       await expect(dialog).toBeHidden();
+      await waitForDialogExit(browser);
 
       const reads = () =>
         browser.evaluate(
@@ -719,6 +726,7 @@ describe("billing usage refresh", () => {
         await expect(nextOpening).toBeVisible();
         await nextOpening.getByRole("button", "Cancel").tap();
         await expect(nextOpening).toBeHidden();
+        await waitForDialogExit(browser);
 
         await browser.evaluate(() => {
           sessionStorage.removeItem("ownsand-e2e-billing-usage-result");
