@@ -873,3 +873,122 @@ func TestCreateFallbackCopyFailureReleasesVM(t *testing.T) {
 	requireProcessGone(t, f.firstPID(t))
 	requireReleased(t, f)
 }
+
+// gateLaunch makes the launch hook start the real child and then hold the
+// create until the test opens the gate, so the child is running but not yet
+// published to the VM. It returns the channel that receives the PID of the
+// held child and the function that opens the gate.
+func (f *createFixture) gateLaunch(t *testing.T) (<-chan int, func()) {
+	t.Helper()
+	launch := f.r.launchProcess
+	held := make(chan int, 1)
+	gate := make(chan struct{})
+	var once sync.Once
+	f.r.launchProcess = func(ctx context.Context, cmd *exec.Cmd) error {
+		if err := launch(ctx, cmd); err != nil {
+			return err
+		}
+		held <- cmd.Process.Pid
+		<-gate
+		return nil
+	}
+	open := func() { once.Do(func() { close(gate) }) }
+	// A failed assertion must not leave the create blocked on the gate.
+	t.Cleanup(open)
+	return held, open
+}
+
+// requireStillBlocked fails when done received a result within a short pause.
+// It bounds a negative check, so a teardown that wrongly returns early is
+// caught while a correct one only costs the pause.
+func requireStillBlocked[T any](t *testing.T, done <-chan T, what string) {
+	t.Helper()
+	select {
+	case v := <-done:
+		t.Fatalf("%s returned (%v) while an admitted create still held an unpublished child", what, v)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+// Close must not report success, or remove the VM directory, while an
+// admitted create may still publish a live child: it cancels the create,
+// waits until the create stopped the child that the launcher started, and
+// only then returns.
+func TestCloseWaitsForCreateHoldingUnpublishedChild(t *testing.T) {
+	f := newCreateFixture(t, loadBlock)
+	held, open := f.gateLaunch(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	created := f.create(ctx)
+	pid := receiveCreate(t, held)
+
+	// The child runs, but the create has not published it, so the VM has no
+	// process that a stop could signal.
+	cancel()
+	closed := make(chan error, 1)
+	go func() { closed <- f.r.Close() }()
+	// Close admits no further create once it started to tear down.
+	deadline := time.Now().Add(createResultDeadline)
+	for {
+		f.r.mu.Lock()
+		started := f.r.closed
+		f.r.mu.Unlock()
+		if started {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("Close did not start within the deadline")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	requireStillBlocked(t, closed, "Close")
+	if err := syscall.Kill(pid, 0); err != nil {
+		t.Fatalf("held child %d is gone before the create published it: %v", pid, err)
+	}
+
+	open()
+	if err := receiveCreate(t, closed); err != nil {
+		t.Fatalf("Close error = %v, want nil", err)
+	}
+	// Close succeeded, so the child must already be stopped and confirmed,
+	// and the VM directory removed.
+	requireProcessGone(t, pid)
+	if err := receiveCreate(t, created); !errors.Is(err, context.Canceled) {
+		t.Fatalf("create error = %v, want a canceled context", err)
+	}
+	requireReleased(t, f)
+	if _, err := f.r.Create(context.Background(), f.spec); !errors.Is(err, errRuntimeClosed) {
+		t.Fatalf("create after Close error = %v, want errRuntimeClosed", err)
+	}
+}
+
+// Delete of one sandbox waits for the admitted create of that sandbox in the
+// same way, and leaves the creates of other sandboxes alone.
+func TestDeleteWaitsForCreateHoldingUnpublishedChild(t *testing.T) {
+	f := newCreateFixture(t, loadBlock)
+	held, open := f.gateLaunch(t)
+	created := f.create(context.Background())
+	pid := receiveCreate(t, held)
+
+	// Delete of another sandbox does not wait for this create.
+	if err := f.r.Delete(context.Background(), "other"); err != nil {
+		t.Fatalf("Delete of another sandbox error = %v", err)
+	}
+
+	deleted := make(chan error, 1)
+	go func() { deleted <- f.r.Delete(context.Background(), f.spec.SandboxID) }()
+	requireStillBlocked(t, deleted, "Delete")
+	if err := syscall.Kill(pid, 0); err != nil {
+		t.Fatalf("held child %d is gone before the create published it: %v", pid, err)
+	}
+
+	open()
+	if err := receiveCreate(t, deleted); err != nil {
+		t.Fatalf("Delete error = %v, want nil", err)
+	}
+	requireProcessGone(t, pid)
+	if err := receiveCreate(t, created); !errors.Is(err, context.Canceled) {
+		t.Fatalf("create error = %v, want a canceled context", err)
+	}
+	requireReleased(t, f)
+}
