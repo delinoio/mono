@@ -1524,7 +1524,18 @@ describe("configured durations", () => {
     [500, "500 ms"],
     [999, "999 ms"],
     [1000, "1 s"],
+    [1500, "1.5 s"],
+    [1001, "1.001 s"],
+    [59_999, "59.999 s"],
+    [60_000, "1 min"],
+    [60_060, "1 min 0.06 s"],
+    [90_000, "1 min 30 s"],
     [300_000, "5 min"],
+    [3_600_000, "1 h"],
+    [3_690_000, "1 h 1 min 30 s"],
+    [3_900_000, "1 h 5 min"],
+    [3_901_500, "1 h 5 min 1.5 s"],
+    [86_400_000, "24 h"],
   ] as const)("formats %s milliseconds as %s", (ms, expected) => {
     const duration = ms === undefined ? undefined : durationFromMs(ms);
     expect(formatDuration(duration, sourceLocalizer)).toBe(expected);

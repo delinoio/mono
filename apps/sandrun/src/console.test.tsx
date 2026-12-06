@@ -6486,6 +6486,57 @@ describe("runner profiles", () => {
     expect(row.textContent).toContain("queue wait at most 300 ms");
   });
 
+  test.each([
+    [
+      "en-US",
+      90_000,
+      "linux-build · GitHub job · Linux",
+      "queue wait at most 1 min 30 s",
+    ],
+    ["fr-FR", 1500, null, "1,5 s"],
+  ] as const)(
+    "shows the exact maximum queue wait in the profile row for %s",
+    async (locale, waitMs, rowName, expected) => {
+      const mock = createMockTransport();
+      const transport: Transport = {
+        ...mock,
+        async unary(method, ...args) {
+          const response = await mock.unary(method, ...args);
+          if (
+            method.name === RunnerProfileService.method.listRunnerProfiles.name
+          ) {
+            const message = response.message as ListRunnerProfilesResponse;
+            message.profiles = message.profiles.map((profile) =>
+              profile.runnerProfileId === MOCK_IDS.linuxProfile
+                ? { ...profile, maxQueueWait: durationFromMs(waitMs) }
+                : profile,
+            );
+          }
+          return response;
+        },
+      };
+      // loadInitialLanguage sets the document language. Later tests that type
+      // decimal values into number inputs expect the default one.
+      const documentLang = document.documentElement.lang;
+      const initial = await loadInitialLanguage([locale]);
+      try {
+        renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, {
+          transport,
+          i18n: { initial, onState: () => {} },
+        });
+
+        const row = (
+          await screen.findByText(
+            rowName ?? "linux-build · Tâche GitHub · Linux",
+          )
+        ).closest("li")!;
+        expect(row.textContent).toContain(expected);
+      } finally {
+        document.documentElement.lang = documentLang;
+      }
+    },
+  );
+
   test("formats profile resource counts with the selected language", async () => {
     const mock = createMockTransport();
     const transport: Transport = {
