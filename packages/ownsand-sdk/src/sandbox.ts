@@ -103,6 +103,11 @@ export class Sandbox {
 
   async get(signal?: AbortSignal): Promise<SandboxMessage> {
     const res = await this.#ctx.sandboxes.getSandbox(this.#ids(), { signal });
+    // A reply can arrive after the caller canceled: a custom fetch may ignore
+    // the signal, and the signal can abort while the reply is decoded. Reject
+    // with the cancellation instead of caching a reply that the caller no
+    // longer waits for. This also stops a `waitUntilStable()` poll.
+    signal?.throwIfAborted();
     return this.#keep(res.sandbox);
   }
 
