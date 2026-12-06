@@ -4549,7 +4549,13 @@ const skipVps =
   deadlineSkipReason();
 // configure-docker-logs.sh edits the Docker daemon configuration with python3
 // and exits 1 with "needs python3" without it, so its fixtures need python3.
-const skipLogs = skip || (!hasPython && "python3 is not installed");
+// It also runs every driver query under GNU `timeout`, and the stalled-daemon
+// fixtures need that command to kill a client at the limit.
+const skipLogs =
+  skip ||
+  (!hasPython && "python3 is not installed") ||
+  deadlineSkipReason({ needsTimeout: true }) ||
+  false;
 // start-caddy.sh readiness needs the Linux deadline helpers (/proc/uptime and
 // GNU timeout), and its reload path needs python3. Provisioning fixtures that
 // run the real script share these gates with the start-caddy fixtures. The
@@ -11287,9 +11293,23 @@ test("start-caddy rejects bad usage before any change", { skip }, (t) => {
 const configureLogs = join(root, "scripts/vps/configure-docker-logs.sh");
 
 // The configuration and the stub daemon's driver persist across runs.
+//
+// Every query of the active driver runs under GNU `timeout`. The `timeout`
+// stub records the requested signal and limit in `timeouts.log` (not in the
+// call log) and runs the real GNU `timeout` with the short limit of
+// `stallLimit`, so a stalled query ends in under a second. `stallQueries`
+// lists the 1-based numbers of the driver queries in one run whose `docker`
+// process never answers. `guard` passes a provisioning root, which makes the
+// script run a stub route guard (`guardStatus`) before a restart.
 function logsFixture(
   t,
-  { content, readOnlyDirectory, noDirectory, driver = "local" } = {},
+  {
+    content,
+    readOnlyDirectory,
+    noDirectory,
+    driver = "local",
+    guard = false,
+  } = {},
 ) {
   const dir = scratch(t);
   const bin = join(dir, "bin");
@@ -11311,10 +11331,42 @@ printf 'Docker version %s, build abc123\\n' "$STUB_ENGINE_VERSION"`,
       JSON.stringify(dockerd),
     ),
   );
+  const realTimeout = spawnSync("sh", ["-c", "command -v timeout"], {
+    encoding: "utf8",
+  }).stdout.trim();
+  const timeouts = join(dir, "timeouts.log");
+  const timeoutStub = join(bin, "timeout");
+  writeFileSync(
+    timeoutStub,
+    `#!/usr/bin/env bash
+printf '%s %s\\n' "$1" "$2" >> "$STUB_DIR/timeouts.log"
+[[ "$1" == --signal=KILL && "$2" == 25s ]] || exit 2
+exec ${JSON.stringify(realTimeout)} --signal=KILL "$STUB_TIMEOUT_LIMIT" "\${@:3}"
+`,
+  );
+  chmodSync(timeoutStub, 0o755);
+  if (guard) {
+    // The script finds the route guard next to itself.
+    shellStub(
+      dir,
+      "start-caddy.sh",
+      `[[ "$1" == --check-routes-before-restart ]] || exit 2
+if [[ "$STUB_GUARD_STATUS" != 0 ]]; then
+  echo "error: stub route guard rejected the routes" >&2
+fi
+exit "$STUB_GUARD_STATUS"`,
+    );
+  }
   shellStub(
     bin,
     "docker",
     `[[ -z "$DOCKER_CONTEXT" && "$*" == "--host unix:///var/run/docker.sock info --format {{.LoggingDriver}}" ]] || exit 2
+query=1
+[[ -f "$STUB_DIR/queries" ]] && query=$(( $(< "$STUB_DIR/queries") + 1 ))
+printf '%s' "$query" > "$STUB_DIR/queries"
+case ",$STUB_STALL_QUERIES," in
+  *",$query,"*) exec sleep 60 ;;
+esac
 driver="$(< "$STUB_DIR/driver")"
 [[ -n "$driver" ]] || exit 1
 printf '%s\\n' "$driver"`,
@@ -11338,26 +11390,44 @@ printf '%s' "$STUB_RESTARTED_DRIVER" > "$STUB_DIR/driver"`,
       restartStatus = 0,
       restartedDriver = "local",
       engineVersion = "",
+      stallQueries = [],
+      stallLimit = "0.3s",
+      guardStatus = 0,
     } = {}) {
       writeFileSync(calls, "");
+      writeFileSync(timeouts, "");
+      rmSync(join(dir, "queries"), { force: true });
       if (readOnlyDirectory) chmodSync(configDirectory, 0o555);
-      const result = spawnSync("bash", [script, config], {
-        encoding: "utf8",
-        env: {
-          ...baseEnv,
-          PATH: `${bin}${delimiter}${baseEnv.PATH}`,
-          DOCKER_CONTEXT: "remote-context",
-          DOCKER_HOST: "tcp://remote.example:2375",
-          STUB_DIR: dir,
-          STUB_ENGINE_VERSION: engineVersion,
-          STUB_RESTART_STATUS: String(restartStatus),
-          STUB_RESTARTED_DRIVER: restartedDriver,
+      const started = Date.now();
+      const result = spawnSync(
+        "bash",
+        [script, config, ...(guard ? [dir] : [])],
+        {
+          encoding: "utf8",
+          env: {
+            ...baseEnv,
+            PATH: `${bin}${delimiter}${baseEnv.PATH}`,
+            DOCKER_CONTEXT: "remote-context",
+            DOCKER_HOST: "tcp://remote.example:2375",
+            STUB_DIR: dir,
+            STUB_ENGINE_VERSION: engineVersion,
+            STUB_RESTART_STATUS: String(restartStatus),
+            STUB_RESTARTED_DRIVER: restartedDriver,
+            STUB_STALL_QUERIES: stallQueries.join(","),
+            STUB_TIMEOUT_LIMIT: stallLimit,
+            STUB_GUARD_STATUS: String(guardStatus),
+          },
         },
-      });
+      );
       // Restore the permission now, so the scratch directory can be removed.
       if (readOnlyDirectory) chmodSync(configDirectory, 0o755);
       return {
         ...result,
+        elapsedMs: Date.now() - started,
+        timeouts: readFileSync(timeouts, "utf8")
+          .trim()
+          .split("\n")
+          .filter(Boolean),
         config,
         read: () => readFileSync(config, "utf8"),
         leftovers: () =>
@@ -11713,6 +11783,112 @@ test(
         restartDocker,
         queryLogDriver,
       ]);
+    }
+  },
+);
+
+// A daemon that accepts the connection but never answers must not hold the
+// caller's proxy lock. Each query stops at the 25-second limit; the stub
+// `timeout` records the requested limit and applies a short one instead.
+const logQueryLimit = "--signal=KILL 25s";
+const guardCall = (dir) =>
+  `start-caddy.sh --check-routes-before-restart ${dir}`;
+
+test(
+  "configure-docker-logs bounds every driver query with a KILL deadline",
+  { skip: skipLogs },
+  (t) => {
+    const content = '{"log-driver":"local"}\n';
+    // Answered queries: the idempotent check and both queries of a restart.
+    const idempotent = logsFixture(t, { content }).run();
+    assert.equal(idempotent.status, 0, idempotent.stderr);
+    assert.deepEqual(idempotent.timeouts, [logQueryLimit]);
+    const restarted = logsFixture(t, { content, driver: "json-file" }).run();
+    assert.equal(restarted.status, 0, restarted.stderr);
+    assert.deepEqual(restarted.timeouts, [logQueryLimit, logQueryLimit]);
+  },
+);
+
+test(
+  "configure-docker-logs restarts when the first driver query stalls",
+  { skip: skipLogs },
+  (t) => {
+    const content = '{"data-root":"/x",   "log-driver":"local"}\n\n';
+    const fixture = logsFixture(t, { content });
+    const result = fixture.run({ stallQueries: [1] });
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(result.elapsedMs < 20000, "the stalled query was not cut off");
+    assert.match(result.stderr, /did not report .* within 25 seconds/);
+    assert.match(result.stdout, /restarting Docker to apply it/);
+    // The configuration stays byte for byte; Docker restarts and answers.
+    assert.equal(result.read(), content);
+    assert.deepEqual(result.calls, [
+      queryLogDriver,
+      restartDocker,
+      queryLogDriver,
+    ]);
+    assert.deepEqual(result.timeouts, [logQueryLimit, logQueryLimit]);
+  },
+);
+
+test(
+  "configure-docker-logs runs the route guard before restarting after a stalled query",
+  { skip: skipLogs },
+  (t) => {
+    const content = '{"log-driver":"local"}\n';
+    const fixture = logsFixture(t, { content, guard: true });
+    const accepted = fixture.run({ stallQueries: [1] });
+    assert.equal(accepted.status, 0, accepted.stderr);
+    assert.deepEqual(
+      accepted.calls.map((call) =>
+        call.startsWith("start-caddy.sh ") ? "guard" : call,
+      ),
+      [queryLogDriver, "guard", restartDocker, queryLogDriver],
+    );
+
+    // A guard that rejects the routes prevents the restart and is reported.
+    const rejected = fixture.run({ stallQueries: [1], guardStatus: 1 });
+    assert.notEqual(rejected.status, 0);
+    assert.match(rejected.stderr, /stub route guard rejected the routes/);
+    assert.equal(rejected.read(), content);
+    assert.deepEqual(
+      rejected.calls.map((call) =>
+        call.startsWith("start-caddy.sh ") ? "guard" : call,
+      ),
+      [queryLogDriver, "guard"],
+    );
+    assert.ok(
+      rejected.calls.every((call) => call !== restartDocker),
+      "Docker restarted despite the rejected routes",
+    );
+  },
+);
+
+test(
+  "configure-docker-logs fails with a diagnostic when the query after a restart stalls",
+  { skip: skipLogs },
+  (t) => {
+    const content = '{"log-driver":"local"}\n';
+    // After a written file the post-restart query is the first query; for an
+    // unchanged file it is the second, whether or not the first one stalled.
+    for (const [fileContent, driver, stallQueries, queries] of [
+      ['{"data-root":"/x"}', "json-file", [1], 1],
+      [content, "json-file", [2], 2],
+      [content, "json-file", [1, 2], 2],
+    ]) {
+      const fixture = logsFixture(t, { content: fileContent, driver });
+      const result = fixture.run({ stallQueries });
+      assert.notEqual(result.status, 0, String(stallQueries));
+      assert.ok(result.elapsedMs < 20000, "the stalled query was not cut off");
+      assert.match(
+        result.stderr,
+        /did not report its active log driver within 25 seconds after restart/,
+      );
+      assert.ok(result.calls.includes(restartDocker));
+      assert.equal(
+        result.calls.filter((call) => call === queryLogDriver).length,
+        queries,
+      );
     }
   },
 );
