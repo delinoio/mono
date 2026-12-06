@@ -435,7 +435,7 @@
   "enrollmentTokens.secret.label": "등록 토큰",
   "enrollmentTokens.secret.hint": "기기에서 {command} 명령을 실행하고 표준 입력에 토큰을 붙여넣으세요. 토큰을 명령줄 인수로 전달하지 마세요.",
   "snapshots.title": "스냅샷",
-  "snapshots.description": "스냅샷은 생성된 기기에 저장됩니다. OS와 아키텍처가 같은 다른 기기에서 사용하려면 내보내세요.",
+  "snapshots.description": "스냅샷은 생성된 기기에 저장됩니다. OS와 아키텍처가 같은 다른 기기에서 사용하려면 내보내세요. macOS 스냅샷에는 해당 하드웨어 모델을 지원하는 기기가 필요합니다. 저장된 메모리 상태는 원래 기기가 조건을 충족할 때만 그 기기에서 복원됩니다.",
   "snapshots.empty.title": "스냅샷 없음",
   "snapshots.empty.description": "실행 중이거나 일시 중지된 샌드박스에서 스냅샷을 만드세요.",
   "snapshots.list": "스냅샷",

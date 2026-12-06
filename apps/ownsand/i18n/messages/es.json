@@ -435,7 +435,7 @@
   "enrollmentTokens.secret.label": "Token de registro",
   "enrollmentTokens.secret.hint": "En el dispositivo, ejecuta {command} y pega el token en la entrada estándar. No lo pases como argumento de la línea de comandos.",
   "snapshots.title": "Snapshots",
-  "snapshots.description": "Los snapshots se guardan en el dispositivo donde se crean. Exporta un snapshot para usarlo en otros dispositivos con el mismo sistema operativo y la misma arquitectura.",
+  "snapshots.description": "Los snapshots se guardan en el dispositivo donde se crean. Exporta un snapshot para usarlo en otros dispositivos con el mismo sistema operativo y la misma arquitectura. Un snapshot de macOS requiere un dispositivo compatible con su modelo de hardware. El estado de memoria guardado solo se restaura en el dispositivo original, cuando es apto para ello.",
   "snapshots.empty.title": "No hay snapshots",
   "snapshots.empty.description": "Crea un snapshot de un sandbox en ejecución o en pausa.",
   "snapshots.list": "Snapshots",

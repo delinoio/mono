@@ -435,7 +435,7 @@
   "enrollmentTokens.secret.label": "Registrierungstoken",
   "enrollmentTokens.secret.hint": "Führen Sie auf dem Gerät {command} aus und fügen Sie das Token in die Standardeingabe ein. Übergeben Sie es nicht als Befehlszeilenargument.",
   "snapshots.title": "Snapshots",
-  "snapshots.description": "Snapshots bleiben auf dem Gerät, auf dem sie erstellt wurden. Exportieren Sie einen Snapshot, um ihn auf anderen Geräten mit demselben Betriebssystem und derselben Architektur zu verwenden.",
+  "snapshots.description": "Snapshots bleiben auf dem Gerät, auf dem sie erstellt wurden. Exportieren Sie einen Snapshot, um ihn auf anderen Geräten mit demselben Betriebssystem und derselben Architektur zu verwenden. Ein macOS-Snapshot benötigt ein Gerät, das sein Hardwaremodell unterstützt. Der gespeicherte Arbeitsspeicherzustand wird nur auf dem ursprünglichen Gerät wiederhergestellt, sofern es dafür infrage kommt.",
   "snapshots.empty.title": "Keine Snapshots",
   "snapshots.empty.description": "Erstellen Sie einen Snapshot einer laufenden oder pausierten Sandbox.",
   "snapshots.list": "Snapshots",

@@ -435,7 +435,7 @@
   "enrollmentTokens.secret.label": "登録トークン",
   "enrollmentTokens.secret.hint": "デバイスで {command} を実行し、標準入力にトークンを貼り付けてください。コマンドライン引数として渡さないでください。",
   "snapshots.title": "スナップショット",
-  "snapshots.description": "スナップショットは作成元のデバイスに保存されます。同じOSとアーキテクチャの別のデバイスで使うには、エクスポートしてください。",
+  "snapshots.description": "スナップショットは作成元のデバイスに保存されます。同じOSとアーキテクチャの別のデバイスで使うには、エクスポートしてください。macOSのスナップショットには、そのハードウェアモデルに対応するデバイスが必要です。保存されたメモリ状態は、元のデバイスが対象の条件を満たす場合にのみ、そのデバイスで復元されます。",
   "snapshots.empty.title": "スナップショットはありません",
   "snapshots.empty.description": "実行中または一時停止中のサンドボックスからスナップショットを作成してください。",
   "snapshots.list": "スナップショット",
