@@ -1720,7 +1720,7 @@ function createMockTransportFor(
         const createdAtMs = now();
         const invitation = create(InvitationSchema, {
           invitationId: newMockId(),
-          organizationId: req.organizationId,
+          organizationId: org.organization.organizationId,
           role: req.role,
           state: InvitationState.PENDING,
           createdBy: { kind: PrincipalKind.USER, id: userId },
@@ -1890,7 +1890,7 @@ function createMockTransportFor(
         const value = secret("ose");
         const token = create(EnrollmentTokenSchema, {
           enrollmentTokenId: newMockId(),
-          organizationId: req.organizationId,
+          organizationId: org.organization.organizationId,
           state: EnrollmentTokenState.PENDING,
           createdBy: { kind: PrincipalKind.USER, id: userId },
           createTime,
@@ -2118,7 +2118,7 @@ function createMockTransportFor(
             );
         }
         org.policy = create(AgentVersionPolicySchema, {
-          organizationId: req.organizationId,
+          organizationId: org.organization.organizationId,
           mode: req.mode,
           pinnedVersion: req.pinnedVersion,
           updateTime: ts(),
@@ -2136,7 +2136,7 @@ function createMockTransportFor(
         const value = secret("osk");
         const apiKey = create(ApiKeySchema, {
           apiKeyId: newMockId(),
-          organizationId: req.organizationId,
+          organizationId: org.organization.organizationId,
           name,
           state: ApiKeyState.ACTIVE,
           createdBy: { kind: PrincipalKind.USER, id: userId },
