@@ -312,6 +312,48 @@ function requireNetworkMode(network: { mode: NetworkMode } | undefined): void {
   }
 }
 
+const MAX_LABELS = 32;
+const MAX_LABEL_KEY_BYTES = 63;
+const MAX_LABEL_VALUE_BYTES = 255;
+const LABEL_ENCODER = new TextEncoder();
+
+/**
+ * Mirrors `validate.Labels` in `go/ownsand/validate`: at most 32 entries, keys
+ * of 1 to 63 bytes and values of at most 255 bytes (UTF-8 bytes, not
+ * characters) and none of them with a U+0000 character. A violation is an
+ * InvalidArgument error that names the rule and never echoes a label, because
+ * labels must not hold secrets. The checks run in the order of the control
+ * plane for each entry. The control plane's UTF-8 rule has no mock check: the
+ * request encoder replaces an unpaired surrogate before the request reaches
+ * the mock, so a label is always well formed here.
+ */
+function requireLabels(labels: Record<string, string>): void {
+  const entries = Object.entries(labels);
+  const reject = (rule: string): never => {
+    throw new ConnectError(`invalid labels: ${rule}`, Code.InvalidArgument);
+  };
+  if (entries.length > MAX_LABELS) {
+    reject(`at most ${MAX_LABELS} entries`);
+  }
+  for (const [key, value] of entries) {
+    if (key === "") {
+      reject("keys must not be empty");
+    }
+    if (LABEL_ENCODER.encode(key).length > MAX_LABEL_KEY_BYTES) {
+      reject(`keys must be at most ${MAX_LABEL_KEY_BYTES} bytes`);
+    }
+    if (LABEL_ENCODER.encode(value).length > MAX_LABEL_VALUE_BYTES) {
+      reject(`values must be at most ${MAX_LABEL_VALUE_BYTES} bytes`);
+    }
+    if (key.includes("\u0000")) {
+      reject("keys must not contain a NUL byte");
+    }
+    if (value.includes("\u0000")) {
+      reject("values must not contain a NUL byte");
+    }
+  }
+}
+
 /**
  * Mirrors the control plane's target `user_id` validation for member
  * mutations: an empty ID or an ID with a NUL byte is an InvalidArgument error
@@ -2178,6 +2220,10 @@ function createMockTransportFor(
         if (req.placement?.deviceId !== undefined) {
           requireDeviceId(req.placement.deviceId, "placement.device_id");
         }
+        // Like the real API, reject labels that break the label rules before the
+        // replay lookup and any state change, so a rejected request leaves no
+        // allocation and the same idempotency key stays usable.
+        requireLabels(req.labels);
         // Map entries serialize in insertion order, so sort labels first to make
         // the comparison independent of label order (the real API hashes a
         // deterministic encoding).
