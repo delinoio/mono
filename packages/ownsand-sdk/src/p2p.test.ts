@@ -3047,6 +3047,100 @@ describe("peer-to-peer data path", () => {
         expect(rtc.channels).toHaveLength(1);
       });
 
+      test("a replacement session that opens after the relay won is closed unused and its waiters use the relay", async () => {
+        const full = 2 << 20;
+        const stallMs = 90_000;
+        const p = p2pSetup(stallingAgent());
+        const { h, rtc } = p;
+        h.api.stream(
+          RelayService,
+          "ReadFile",
+          function* ({ path }: ReadFileRequest) {
+            yield file.accepted();
+            if (path === "/other") {
+              yield file.chunk(0, "relay");
+              yield file.end(5);
+              return;
+            }
+            yield file.chunk(relayOffset, snapshot.subarray(relayOffset));
+            yield file.end(snapshot.length);
+          },
+        );
+        // Pause a read of the first session with chunks still buffered.
+        const sandbox = h.client.sandbox(SANDBOX);
+        const wait = gate();
+        const chunks: Uint8Array[] = [];
+        const done = (async () => {
+          for await (const chunk of sandbox.readFile("/big")) {
+            chunks.push(chunk);
+            if (chunks.length === 1) await wait.promise;
+          }
+          return "completed";
+        })().catch((e: unknown) => e);
+        await h.clock.advance(1000);
+        expect(chunks).toHaveLength(1);
+        expect(rtc.channels).toHaveLength(1);
+        const channel = rtc.channels[0]!;
+
+        // A partial send stalls with its caller gone: the session ends with a
+        // send stall that no live operation reports.
+        channel.afterSend = () => {
+          channel.bufferedAmount = full;
+        };
+        const controller = new AbortController();
+        const reason = new Error("caller cancelled");
+        const write = sandbox
+          .writeFile("/a", new Uint8Array(40 << 10), {
+            signal: controller.signal,
+          })
+          .catch((error: unknown) => error);
+        await h.clock.settle();
+        controller.abort(reason);
+        expect(await h.clock.run(write, 0)).toBe(reason);
+        await h.clock.advance(stallMs);
+        expect(channel.readyState).toBe("closed");
+
+        // Hold the response of the replacement session while two waiters join.
+        const open = gate();
+        h.api.unary(DataPathService, "OpenSession", async (_req, call) => {
+          await open.promise;
+          return {
+            sessionId: `session-${call.index + 1}`,
+            sdpAnswer: "v=0 fake-answer",
+            expiresIn: { seconds: 3600n },
+          };
+        });
+        const waiters = [
+          sandbox.readFileBytes("/other").catch((e: unknown) => e),
+          sandbox.readFileBytes("/other").catch((e: unknown) => e),
+        ];
+        await h.clock.advance(1000);
+        expect(h.api.callsOf("OpenSession")).toHaveLength(2);
+        expect(sandbox.transport).toBe(DataPathTransport.PEER_TO_PEER);
+
+        // The old read learns about the stall and commits the relay.
+        wait.open();
+        await h.clock.settle();
+        expect(sandbox.transport).toBe(DataPathTransport.RELAY);
+        const framesBefore = rtc.frames.length;
+
+        open.open();
+        const results = await h.clock.run(Promise.all(waiters));
+        expect(results.map((r) => text(r as Uint8Array))).toEqual([
+          "relay",
+          "relay",
+        ]);
+        expect(await h.clock.run(done)).toBe("completed");
+        expect(Buffer.compare(concat(chunks), snapshot)).toBe(0);
+        // The unused replacement was closed and never carried a frame.
+        expect(rtc.channels).toHaveLength(2);
+        expect(rtc.channels[1]!.readyState).toBe("closed");
+        expect(rtc.channels[1]!.sendAttempts).toBe(0);
+        expect(rtc.frames).toHaveLength(framesBefore);
+        expect(rtc.closedConnections).toBe(2);
+        expect(sandbox.transport).toBe(DataPathTransport.RELAY);
+      });
+
       test("an exec of an old session that fails late keeps the healthy replacement", async () => {
         const p = p2pSetup(stallingAgent(true), {
           transport: DataPathTransport.PEER_TO_PEER,
