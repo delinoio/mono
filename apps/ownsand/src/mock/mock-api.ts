@@ -312,6 +312,27 @@ function requireNetworkMode(network: { mode: NetworkMode } | undefined): void {
   }
 }
 
+/**
+ * Mirrors the control plane's target `user_id` validation for member
+ * mutations: an empty ID or an ID with a NUL byte is an InvalidArgument error
+ * before any lookup, never a not-found result. A well-formed ID that names no
+ * member stays the caller's not-found case.
+ */
+function requireTargetUserId(value: string): void {
+  if (value === "") {
+    throw new ConnectError(
+      "invalid user_id: is required",
+      Code.InvalidArgument,
+    );
+  }
+  if (value.includes("\u0000")) {
+    throw new ConnectError(
+      "invalid user_id: must not contain a NUL byte",
+      Code.InvalidArgument,
+    );
+  }
+}
+
 function ttlNanos(
   ttl: Duration | undefined,
   field: "idle_ttl" | "max_ttl" | "ttl",
@@ -1625,6 +1646,7 @@ function createMockTransportFor(
             Code.InvalidArgument,
           );
         }
+        requireTargetUserId(req.userId);
         const target = org.members.find(
           ({ member }) => member.userId === req.userId,
         )?.member;
@@ -1759,6 +1781,7 @@ function createMockTransportFor(
             Code.InvalidArgument,
           );
         }
+        requireTargetUserId(req.userId);
         const target = org.members.find(
           ({ member }) => member.userId === req.userId,
         )?.member;
@@ -1788,12 +1811,7 @@ function createMockTransportFor(
         } else {
           requireAdmin(role);
         }
-        if (req.userId === "") {
-          throw new ConnectError(
-            "invalid user_id: is required",
-            Code.InvalidArgument,
-          );
-        }
+        requireTargetUserId(req.userId);
         const target = org.members.find(
           ({ member }) => member.userId === req.userId,
         )?.member;
