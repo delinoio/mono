@@ -23,7 +23,10 @@
 # Keep a running container if the target image would change a live service
 # route, the route comparison fails, or the target image cannot validate the
 # Caddyfile (`caddy validate` in a temporary container without network,
-# bounded to 25 seconds). Keep any existing container if its settings cannot
+# bounded to 25 seconds). The replacement `caddy adapt` check uses the same
+# limit. Each temporary check container has a unique name; the script force-
+# removes that name (never the proxy) after a failed or timed-out check and on
+# exit, because killing the Docker client does not stop the container. Keep any existing container if its settings cannot
 # be read or the pull fails.
 # When both settings match, start a stopped container or reload a running
 # one. A container reads the current Caddyfile when it starts.
@@ -292,18 +295,54 @@ print(etag)
 PYTHON
 }
 
+# Name of the temporary replacement-check container that may still exist.
+# Only that name is ever removed here; the running proxy is never a target.
+check_container=""
+
+# `timeout --signal=KILL` ends only the Docker client. The container belongs
+# to the daemon, so an adapter or validator that outlives the deadline would
+# keep running (and, without a name, could not be found again). Remove the
+# named container after any failed or timed-out check, and on exit. A
+# container that `--rm` already removed is not an error.
+remove_check_container() {
+  local name="$check_container" diagnostic
+  [[ -n "$name" ]] || return 0
+  check_container=""
+  if ! diagnostic="$(timeout --signal=KILL 25s "${docker_command[@]}" rm --force "$name" 2>&1 > /dev/null)" &&
+    [[ "$diagnostic" != *"No such container"* ]]; then
+    echo "warning: could not remove the temporary Caddy check container $name: ${diagnostic:-timed out}" >&2
+  fi
+}
+
+# run_check_container <suffix> <docker run arguments...>
+# Runs a temporary container of the replacement image under the 25-second
+# limit. The name is unique to this process and check, so a leftover from an
+# earlier run cannot make `docker run` fail on a name clash.
+run_check_container() {
+  local name="caddy-check-$1-$$" status=0
+  shift
+  check_container="$name"
+  timeout --signal=KILL 25s "${docker_command[@]}" run --rm --name "$name" "$@" || status=$?
+  if (( status != 0 )); then remove_check_container; fi
+  check_container=""
+  return "$status"
+}
+
 check_running_proxy() (
   local proxy="$1" action="$2" work etag status
-  local -a adapter=(exec "$proxy" caddy)
+  local -a adapt=(timeout --signal=KILL 25s "${docker_command[@]}" exec "$proxy" caddy adapt)
   if [[ "$action" == replace ]]; then
     # Read the same bind mount with the target image's adapter. The old
     # container keeps serving while this temporary container adapts the file.
-    adapter=(run --rm --network none --volume "$root/caddy:/etc/caddy:ro" "$caddy_image" caddy)
+    adapt=(run_check_container adapt --network none --volume "$root/caddy:/etc/caddy:ro" "$caddy_image" caddy adapt)
   fi
 
   work="$(mktemp -d)" || return 1
-  trap 'rm -rf -- "$work"' EXIT
-  if ! timeout --signal=KILL 25s "${docker_command[@]}" "${adapter[@]}" adapt \
+  # A signal that ends the script also removes a temporary check container.
+  trap 'remove_check_container; rm -rf -- "$work"' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  if ! "${adapt[@]}" \
     --config /etc/caddy/Caddyfile --adapter caddyfile > "$work/candidate.json"; then
     echo "error: could not adapt the provisioning Caddyfile." >&2
     return 1
@@ -325,7 +364,7 @@ check_running_proxy() (
     # certificates and state of the running proxy. Caddy writes the diagnostic
     # to standard error; the script then exits and the old container keeps
     # running.
-    if ! timeout --signal=KILL 25s "${docker_command[@]}" run --rm --network none \
+    if ! run_check_container validate --network none \
       --volume "$root/caddy:/etc/caddy:ro" \
       --tmpfs /data --tmpfs /config \
       "$caddy_image" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile > /dev/null; then

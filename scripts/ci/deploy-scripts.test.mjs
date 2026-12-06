@@ -5133,7 +5133,9 @@ printf '%d.%02d 0.00\\n' "$((cs / 100))" "$((cs % 100))" > "$STUB_DIR/clock"
     }
   };
   const calls = () =>
-    readFileSync(join(dir, "calls.log"), "utf8").trim().split("\n");
+    normalizeCaddyCheckCalls(
+      readFileSync(join(dir, "calls.log"), "utf8").trim().split("\n"),
+    );
   const spawnEnv = (env = {}) => ({
     ...vpsEnv,
     PATH: `${bin}${delimiter}${baseEnv.PATH}`,
@@ -10410,6 +10412,7 @@ function setupCaddy(
     gone,
     wgetFails,
     allowLateProbe,
+    shortCheckLimit,
     endpoint,
     env: extra,
   } = {},
@@ -10471,9 +10474,27 @@ case "$1" in
   image)
     if [[ "$2" == "inspect" && -n "\${STUB_NO_IMAGE:-}" ]]; then exit 1; fi
     ;;
-  rm) rm "$STUB_DIR/container" ;;
+  rm)
+    # A temporary check container exists only while a check hangs; the daemon
+    # removes a finished one itself (--rm), as the real error shows.
+    if [[ "$3" == caddy-check-* ]]; then
+      echo "$3" >> "$STUB_DIR/removed-checks"
+      if [[ -f "$STUB_DIR/check-container" ]]; then
+        rm -f "$STUB_DIR/check-container"
+      else
+        echo "Error response from daemon: No such container: $3" >&2
+        exit 1
+      fi
+    else
+      rm "$STUB_DIR/container"
+    fi ;;
   run)
     if [[ "$2" == --rm && "$*" == *" caddy validate "* ]]; then
+      if [[ -n "\${STUB_VALIDATE_HANG:-}" ]]; then
+        # The container outlives the killed client and keeps its name.
+        echo "$4" > "$STUB_DIR/check-container"
+        exec sleep 60
+      fi
       if [[ -n "\${STUB_VALIDATE_FAIL:-}" ]]; then
         echo "Error: loading tls app module: loading certificates: open /etc/caddy/missing.pem: no such file or directory" >&2
         exit 1
@@ -10482,6 +10503,10 @@ case "$1" in
       exit 0
     fi
     if [[ "$2" == --rm ]]; then
+      if [[ -n "\${STUB_ADAPT_HANG:-}" ]]; then
+        echo "$4" > "$STUB_DIR/check-container"
+        exec sleep 60
+      fi
       printf '{}\\n'
       exit 0
     fi
@@ -10536,6 +10561,21 @@ esac`,
   if (wgetFails !== undefined) env.STUB_WGET_FAILS = String(wgetFails);
   env.START_CADDY_READY_TIMEOUT = "2";
   env.START_CADDY_READY_INTERVAL = "0.1";
+  if (shortCheckLimit) {
+    // Shorten the 25-second limit of the replacement checks for the test.
+    env.BASH_ENV = join(dir, "timeout.bash");
+    writeFileSync(
+      env.BASH_ENV,
+      `timeout() {
+        if [[ "$2" == 25s ]]; then
+          command timeout "$1" 0.5s "\${@:3}"
+        else
+          command timeout "$@"
+        fi
+      }
+`,
+    );
+  }
   if (allowLateProbe) {
     // Let the probe return success past the deadline to test the final check.
     env.BASH_ENV = join(dir, "timeout.bash");
@@ -10563,11 +10603,14 @@ esac`,
     );
     return {
       ...result,
+      dir,
       elapsedMs: performance.now() - startedAt,
-      calls: readFileSync(join(dir, "calls.log"), "utf8")
-        .trim()
-        .split("\n")
-        .filter(Boolean),
+      calls: normalizeCaddyCheckCalls(
+        readFileSync(join(dir, "calls.log"), "utf8")
+          .trim()
+          .split("\n")
+          .filter(Boolean),
+      ),
       container: existsSync(container)
         ? readFileSync(container, "utf8").trim()
         : null,
@@ -10578,6 +10621,14 @@ esac`,
 function runCaddy(t, options) {
   return setupCaddy(t, options)();
 }
+
+// start-caddy names each temporary check container after its process ID, so
+// that a leftover from an earlier run cannot clash. Replace the ID so recorded
+// calls stay comparable.
+const normalizeCaddyCheckCalls = (calls) =>
+  calls.map((call) =>
+    call.replace(/(caddy-check-(?:adapt|validate))-\d+/g, "$1-PID"),
+  );
 
 const caddyZeroDeadline = {
   skip: skip || deadlineSkipReason({ needsTimeout: false }),
@@ -10595,9 +10646,12 @@ const caddyImageInspect = `${systemDocker} image inspect ${caddyImage}`;
 const caddyPull = `${systemDocker} pull ${caddyImage}`;
 const caddyAdapt = `${systemDocker} exec caddy-id caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile`;
 const caddyReplacementAdapt = (root = "/srv/delino") =>
-  `${systemDocker} run --rm --network none --volume ${root}/caddy:/etc/caddy:ro ${caddyImage} caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile`;
+  `${systemDocker} run --rm --name caddy-check-adapt-PID --network none --volume ${root}/caddy:/etc/caddy:ro ${caddyImage} caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile`;
 const caddyReplacementValidate = (root = "/srv/delino") =>
-  `${systemDocker} run --rm --network none --volume ${root}/caddy:/etc/caddy:ro --tmpfs /data --tmpfs /config ${caddyImage} caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile`;
+  `${systemDocker} run --rm --name caddy-check-validate-PID --network none --volume ${root}/caddy:/etc/caddy:ro --tmpfs /data --tmpfs /config ${caddyImage} caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile`;
+// The cleanup of a temporary check container after a failed or timed-out check.
+const caddyCheckRemove = (check) =>
+  `${systemDocker} rm --force caddy-check-${check}-PID`;
 const caddyAdminOptions =
   "curl --disable --silent --show-error --noproxy * --max-time 20";
 const caddyAdminUrl = "http://127.0.0.1:2019/config/";
@@ -10810,6 +10864,7 @@ test(
       caddyReplacementAdapt(setup.deployRoot),
       caddyRead,
       caddyReplacementValidate(setup.deployRoot),
+      caddyCheckRemove("validate"),
     ]);
     assert.equal(readFileSync(liveFile, "utf8"), active);
   },
@@ -10996,7 +11051,14 @@ test(
           caddyList,
           caddyInspect,
           ...(settings
-            ? [caddyImageInspect, caddyReplacementAdapt(setup.deployRoot)]
+            ? [
+                caddyImageInspect,
+                caddyReplacementAdapt(setup.deployRoot),
+                // A failed adaptation removes its temporary container.
+                ...(env.STUB_CADDY_ADAPT_FAIL
+                  ? [caddyCheckRemove("adapt")]
+                  : []),
+              ]
             : [...caddyReloadReadiness, caddyAdapt]),
           ...calls,
         ]);
@@ -11185,16 +11247,70 @@ test(
           caddyReplacementAdapt(),
           caddyRead,
           caddyReplacementValidate(),
+          caddyCheckRemove("validate"),
         ],
         label,
       );
+      // Only the temporary check container is removed; the proxy stays.
       assert.ok(
         !result.calls.some(
-          (call) => / rm /.test(call) || / run --detach /.test(call),
+          (call) =>
+            / run --detach /.test(call) ||
+            (/ rm /.test(call) && call !== caddyCheckRemove("validate")),
         ),
         label,
       );
       assert.equal(result.container, `${settings} ${logDriver}`, label);
+    }
+  },
+);
+
+test(
+  "start-caddy removes only its own check container when a replacement check outlives the limit",
+  caddyReloadFixture,
+  (t) => {
+    for (const [hang, check, calls] of [
+      [
+        "STUB_ADAPT_HANG",
+        "adapt",
+        [caddyReplacementAdapt(), caddyCheckRemove("adapt")],
+      ],
+      [
+        "STUB_VALIDATE_HANG",
+        "validate",
+        [
+          caddyReplacementAdapt(),
+          caddyRead,
+          caddyReplacementValidate(),
+          caddyCheckRemove("validate"),
+        ],
+      ],
+    ]) {
+      const settings = `caddy:2.10.0@sha256:${"a".repeat(64)} true`;
+      const setup = setupCaddy(t, {
+        inspect: settings,
+        shortCheckLimit: true,
+        env: { [hang]: "1" },
+      });
+      const result = setup();
+      assert.equal(result.status, 1, `${check}: ${result.stderr}`);
+      assert.match(result.stderr, /could not adapt|cannot start/, check);
+      assert.deepEqual(
+        result.calls,
+        [caddyList, caddyInspect, caddyImageInspect, ...calls],
+        check,
+      );
+      // The killed client left a named container; the script removed exactly
+      // that container, and the proxy and its settings stay as they were.
+      const removed = readFileSync(join(result.dir, "removed-checks"), "utf8")
+        .trim()
+        .split("\n");
+      assert.equal(removed.length, 1, check);
+      assert.match(removed[0], new RegExp(`^caddy-check-${check}-[0-9]+$`));
+      assert.equal(existsSync(join(result.dir, "check-container")), false);
+      assert.ok(!result.calls.includes(caddyRemove), check);
+      assert.equal(result.container, `${settings} local`, check);
+      assert.ok(result.elapsedMs < 10000, check);
     }
   },
 );
@@ -11211,7 +11327,10 @@ test(
       call.includes(" caddy validate "),
     );
     assert.equal(validate, caddyReplacementValidate());
-    assert.match(validate, / run --rm --network none /);
+    assert.match(
+      validate,
+      / run --rm --name caddy-check-validate-PID --network none /,
+    );
     assert.ok(validate.includes("--volume /srv/delino/caddy:/etc/caddy:ro"));
     // The live certificate and state volumes stay out of the check.
     assert.ok(validate.includes("--tmpfs /data --tmpfs /config"));
