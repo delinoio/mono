@@ -1454,7 +1454,16 @@ export function createMockTransport(
         requireValidDisplayName(name, ORGANIZATION_NAME_LIMIT);
         const id = uuidV7();
         const org = emptyOrg(id, name);
-        org.members.push(newMembership(id, userId, Role.OWNER, "Mina Kim"));
+        // Production records the owner with the organization's creation instant.
+        org.members.push(
+          newMembership(
+            id,
+            userId,
+            Role.OWNER,
+            "Mina Kim",
+            org.organization.createTime,
+          ),
+        );
         orgs.set(id, org);
         audit(
           org,
