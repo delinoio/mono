@@ -166,6 +166,40 @@ func TestCapabilitiesVersionProbeNormal(t *testing.T) {
 	}
 }
 
+func TestCapabilitiesVersionProbePinnedVersionMatch(t *testing.T) {
+	t.Parallel()
+	advisory := "; this agent is tested with Firecracker " + PinnedVersion
+	tests := []struct {
+		name   string
+		banner string
+		want   string
+	}{
+		{"exact", "Firecracker " + PinnedVersion, "Firecracker " + PinnedVersion},
+		{"release candidate", "Firecracker v1.17.0-rc.1", "Firecracker v1.17.0-rc.1" + advisory},
+		{"newer patch", "Firecracker v1.17.1", "Firecracker v1.17.1" + advisory},
+		{"extra digit", "Firecracker v1.17.01", "Firecracker v1.17.01" + advisory},
+		{"quoted pinned version", "unknown (expected " + PinnedVersion + ")", "unknown (expected " + PinnedVersion + ")" + advisory},
+		{"missing product name", PinnedVersion, PinnedVersion + advisory},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			check, _ := versionProbeCheck(t, t.Context(), "echo '"+tc.banner+"'\n")
+			if !check.GetPassed() || check.GetDetail() != tc.want {
+				t.Fatalf("version probe = %v, want passed with detail %q", check, tc.want)
+			}
+		})
+	}
+}
+
+func TestCapabilitiesVersionProbeFailureKeepsDetail(t *testing.T) {
+	t.Parallel()
+	check, _ := versionProbeCheck(t, t.Context(), "echo 'Firecracker v1.17.1'\nexit 1\n")
+	if check.GetPassed() || check.GetDetail() != "firecracker is not installed or does not run" {
+		t.Fatalf("failed version probe = %v", check)
+	}
+}
+
 func TestCapabilitiesVersionProbePipeHeldAfterExit(t *testing.T) {
 	t.Parallel()
 	script, _ := holdPipeScript(t)
