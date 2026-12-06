@@ -429,15 +429,28 @@ func releaseFixtureChild(t *testing.T, release string) {
 	}
 }
 
+// unexpectedFirstFrame is the error awaitStarted returns when the first frame
+// of the stream is not an exec started event. It carries the received frame so
+// that a test can tell this failure apart from a failed receive.
+type unexpectedFirstFrame struct {
+	frame *ownsandv1.DataFrame
+}
+
+func (e *unexpectedFirstFrame) Error() string {
+	return fmt.Sprintf("first frame %v is not an exec started event", e.frame)
+}
+
 // awaitStarted receives the first frame of the stream and reports an error
 // when it is not an exec started event, or when the stream context ends first.
+// A frame that is not a started event is reported as *unexpectedFirstFrame; a
+// failed receive keeps its own error wrapped.
 func (s *stream) awaitStarted() error {
 	resp, err := s.s.Receive()
 	if err != nil {
 		return fmt.Errorf("receive first exec event: %w", err)
 	}
 	if f := resp.GetFrame(); f.GetExecEvent().GetStarted() == nil {
-		return fmt.Errorf("first frame %v is not an exec started event", f)
+		return &unexpectedFirstFrame{frame: f}
 	}
 	return nil
 }
@@ -468,8 +481,16 @@ func TestAwaitStartedFailsOnUnexpectedFirstEvent(t *testing.T) {
 	defer cancel()
 	s := h.open(ctx)
 	s.send(1, &ownsandv1.AttachExecRequest{SandboxId: testSandbox, ExecId: newID(t)})
-	if err := s.awaitStarted(); err == nil {
-		t.Fatal("awaitStarted accepted a not-found error frame")
+	err := s.awaitStarted()
+	var unexpected *unexpectedFirstFrame
+	if !errors.As(err, &unexpected) {
+		t.Fatalf("awaitStarted error = %v, want the received unexpected first frame", err)
+	}
+	if got := unexpected.frame.GetStreamId(); got != 1 {
+		t.Fatalf("first frame stream id = %d, want 1", got)
+	}
+	if got := unexpected.frame.GetError().GetCode(); got != ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND {
+		t.Fatalf("first frame error code = %v, want %v", got, ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND)
 	}
 	cancel()
 	if ctx.Err() == nil {
