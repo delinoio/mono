@@ -212,7 +212,12 @@ test("binds OwnSand unlink to the link shown when confirmation opens", async ({
     await browser.evaluate(
       () => window.sandrunOwnSandReplacementFixture.removals,
     ),
-  ).toEqual([MOCK_IDS.ownsandAcmeLink]);
+  ).toEqual([
+    {
+      organizationId: MOCK_IDS.acme,
+      expectedOwnsandLinkId: MOCK_IDS.ownsandAcmeLink,
+    },
+  ]);
   await app.screenshot("ownsand-unlink-stale");
 
   await browser.evaluate(async () => {
@@ -228,6 +233,12 @@ test("binds OwnSand unlink to the link shown when confirmation opens", async ({
     const { removals, replacementId } = window.sandrunOwnSandReplacementFixture;
     return { removals, replacementId };
   });
-  expect(removals).toEqual([MOCK_IDS.ownsandAcmeLink, replacementId]);
+  expect(removals).toEqual([
+    {
+      organizationId: MOCK_IDS.acme,
+      expectedOwnsandLinkId: MOCK_IDS.ownsandAcmeLink,
+    },
+    { organizationId: MOCK_IDS.acme, expectedOwnsandLinkId: replacementId },
+  ]);
   await app.screenshot("ownsand-unlink-fresh");
 });

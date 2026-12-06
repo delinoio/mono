@@ -45,7 +45,7 @@ type volumeAPI interface {
 
 // flushVolumes flushes every mounted fixed volume once, whether it is
 // reachable through a drive letter, a folder or both, and skips volumes that
-// are not fixed or have no mount path. A failure on one volume is written to
+// have no fixed mount path (no mount path, or no mount path of a fixed drive). A failure on one volume is written to
 // stderr and does not stop the other volumes. It returns the process exit
 // code: 0 when every attempted flush succeeded and the enumeration ended
 // normally, 1 otherwise.
@@ -69,11 +69,12 @@ func flushVolumes(api volumeAPI, stderr io.Writer) int {
 			failed++
 			continue
 		}
-		if len(paths) == 0 || api.driveType(paths[0]) != driveTypeFixed {
+		fixedPath, ok := fixedMountPath(api, paths)
+		if !ok {
 			continue
 		}
 		if err := api.flush(strings.TrimSuffix(guidPath, `\`)); err != nil {
-			fmt.Fprintf(stderr, "ownsand-guest: flush %s (%s): %v\n", guidPath, paths[0], err)
+			fmt.Fprintf(stderr, "ownsand-guest: flush %s (%s): %v\n", guidPath, fixedPath, err)
 			failed++
 		}
 	}
@@ -81,6 +82,21 @@ func flushVolumes(api volumeAPI, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// fixedMountPath returns the first mount path whose drive type is
+// DRIVE_FIXED, and stops asking at that path. A volume can list a mount path
+// that no longer resolves (for example a drive letter removed between the
+// enumeration and the classification, which GetDriveType reports as
+// DRIVE_NO_ROOT_DIR) before a path that still does, so the first path alone
+// does not decide whether the volume is fixed.
+func fixedMountPath(api volumeAPI, paths []string) (string, bool) {
+	for _, path := range paths {
+		if api.driveType(path) == driveTypeFixed {
+			return path, true
+		}
+	}
+	return "", false
 }
 
 // maxMountPathAttempts bounds the buffer growth of queryMountPaths when the
