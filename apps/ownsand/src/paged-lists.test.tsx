@@ -11,7 +11,12 @@ import {
   createInfiniteQueryOptions,
 } from "@connectrpc/connect-query";
 import { ApiKeyService } from "@delino/ownsand-protos/v1/api_key_pb";
-import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
+import {
+  type CreateEnrollmentTokenResponse,
+  CreateEnrollmentTokenResponseSchema,
+  DeviceService,
+  type EnrollmentToken,
+} from "@delino/ownsand-protos/v1/device_pb";
 import { OrganizationService } from "@delino/ownsand-protos/v1/organization_pb";
 import type { CreateSandboxRequest } from "@delino/ownsand-protos/v1/sandbox_pb";
 import {
@@ -31,7 +36,7 @@ import {
   type ListTemplatesRequest,
   SnapshotService,
 } from "@delino/ownsand-protos/v1/snapshot_pb";
-import { clone } from "@bufbuild/protobuf";
+import { clone, isMessage } from "@bufbuild/protobuf";
 import { InfiniteQueryObserver, QueryClient } from "@tanstack/react-query";
 import {
   act,
@@ -1056,17 +1061,42 @@ describe("enrollment tokens list", () => {
   test(
     "lists every page and revokes a new token that sorts after the first page",
     async () => {
-      const { transport, state } = pagedTransport(
+      const { transport: paged, state } = pagedTransport(
         "ListEnrollmentTokens",
         withTokens(),
       );
+      // Record what the console creates and what it asks to revoke, so the
+      // revoked row can be tied to the created token and not to any pending row.
+      const created: EnrollmentToken[] = [];
+      const revoked: string[] = [];
+      const transport: Transport = {
+        ...paged,
+        async unary(m, ...rest) {
+          if (m.name === "RevokeEnrollmentToken") {
+            revoked.push(
+              (rest[3] as { enrollmentTokenId: string }).enrollmentTokenId,
+            );
+          }
+          const response = await paged.unary(m, ...rest);
+          if (m.name === "CreateEnrollmentToken") {
+            expect(
+              isMessage(response.message, CreateEnrollmentTokenResponseSchema),
+            ).toBe(true);
+            created.push(
+              (response.message as CreateEnrollmentTokenResponse).token!,
+            );
+          }
+          return response;
+        },
+      };
       renderConsole(`/orgs/${MOCK_IDS.acme}/enrollment-tokens`, { transport });
       await waitForRows("Enrollment tokens", ALL_ROWS);
       expect(state.tokens).toHaveLength(2);
       expect(state.tokens[0]).toBe("");
       expect(state.tokens[1]).not.toBe("");
 
-      // Create one more token in the console. It is the last row.
+      // Create one more token in the console. It sorts after every seeded row.
+      const requestsBeforeCreate = state.tokens.length;
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: "Create token" }));
       });
@@ -1095,12 +1125,36 @@ describe("enrollment tokens list", () => {
           ).toBeNull(),
         WAIT,
       );
+      expect(created).toHaveLength(1);
+      const { enrollmentTokenId, tokenPrefix } = created[0]!;
+      expect(tokenPrefix).not.toBe("");
       const rows = await waitForRows("Enrollment tokens", ALL_ROWS + 1);
-      const last = rows[rows.length - 1]!;
-      expect(last.textContent).toContain("Not used");
+      // Find the created token's row by its prefix. A seeded row can share a
+      // random prefix; the console then also shows the record ID of each such
+      // row, which tells them apart.
+      const byPrefix = rows.filter((candidate) =>
+        candidate.textContent?.includes(`${tokenPrefix}…`),
+      );
+      const matching =
+        byPrefix.length === 1
+          ? byPrefix
+          : byPrefix.filter((candidate) =>
+              candidate.textContent?.includes(enrollmentTokenId),
+            );
+      expect(matching).toHaveLength(1);
+      const row = matching[0]!;
+      // The row follows all `ALL_ROWS` loaded rows, so it comes from a later
+      // page than the first request of `EXTRA_ROWS` rows.
+      expect(rows.indexOf(row)).toBe(ALL_ROWS);
+      // Creating the token reloaded the list, including its later page.
+      expect(state.tokens.slice(requestsBeforeCreate)).toContain("");
+      expect(
+        state.tokens.slice(requestsBeforeCreate).some((token) => token !== ""),
+      ).toBe(true);
+      expect(row.textContent).toContain("Not used");
 
       await act(async () => {
-        fireEvent.click(within(last).getByRole("button", { name: /^Revoke/ }));
+        fireEvent.click(within(row).getByRole("button", { name: /^Revoke/ }));
       });
       // Revoking asks for a confirmation first.
       const confirmation = await screen.findByRole("alertdialog", {}, WAIT);
@@ -1112,14 +1166,22 @@ describe("enrollment tokens list", () => {
       await waitFor(() => {
         const after = itemsOf("Enrollment tokens");
         expect(after).toHaveLength(ALL_ROWS + 1);
-        expect(after[after.length - 1]!.textContent).toContain("Revoked");
+        expect(after[ALL_ROWS]!.textContent).toContain("Revoked");
       }, WAIT);
+      // The revoke request names the created token, and only its row changed.
+      expect(revoked).toEqual([enrollmentTokenId]);
       const after = itemsOf("Enrollment tokens");
       expect(
-        within(after[after.length - 1]!).queryByRole("button", {
+        after.filter((item) => item.textContent?.includes("Revoked")),
+      ).toHaveLength(1);
+      expect(
+        within(after[ALL_ROWS]!).queryByRole("button", {
           name: /^Revoke/,
         }),
       ).toBeNull();
+      expect(
+        after.filter((item) => item.textContent?.includes("Not used")),
+      ).toHaveLength(EXTRA_ROWS);
     },
     LONG_LIST_TEST_TIMEOUT_MS,
   );
