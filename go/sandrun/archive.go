@@ -125,7 +125,10 @@ type archiveExtractor struct {
 // extractArchive extracts the tar archive r into the directory dir, which
 // must exist and be empty. It rejects entries with absolute paths, entries
 // that resolve outside dir, symbolic links whose targets point outside dir
-// and hard links to paths outside the archive. Malformed and absolute link
+// and hard links to paths outside the archive. A hard link to a staged
+// symbolic link links the symbolic link itself and the new name is checked
+// like a symbolic link; extraction fails when the filesystem cannot link it.
+// Malformed and absolute link
 // targets fail at their entry. On Windows, a target that leaves dir as text
 // also fails at its entry; on other systems verifyLinks decides containment
 // in filesystem order, so a link whose ".." follows another link is accepted
@@ -144,6 +147,9 @@ func (e archiveExtractor) extractArchive(ctx context.Context, r io.Reader, dir s
 	defer root.Close()
 	st := &extractStats{}
 	regular := map[string]bool{}
+	// symlinks holds the staged names that currently are symbolic links, so
+	// that a hard-link entry can name one of them.
+	symlinks := map[string]bool{}
 	fileNames := map[string][]archiveFileName{}
 	directoryNames := archiveDirectoryNames{}
 	var hasSymlinks bool
@@ -209,6 +215,7 @@ func (e archiveExtractor) extractArchive(ctx context.Context, r io.Reader, dir s
 			}
 			fileNames[key] = rememberArchiveFileName(names, previous, entry)
 			regular[name] = true
+			delete(symlinks, name)
 			st.files++
 		case tar.TypeSymlink:
 			if !confinedLinkTarget(name, hdr.Linkname) {
@@ -237,13 +244,16 @@ func (e archiveExtractor) extractArchive(ctx context.Context, r io.Reader, dir s
 				continue
 			}
 			hasSymlinks = true
+			delete(regular, name)
+			symlinks[name] = true
 			fileNames[key] = rememberArchiveFileName(names, previous, entry)
 			st.files++
 		case tar.TypeLink:
 			target, ok, err := entryName(hdr.Linkname)
-			if err != nil || !ok || !regular[target] {
+			if err != nil || !ok || (!regular[target] && !symlinks[target]) {
 				return st, fmt.Errorf("sandrun: the archive entry %s is a hard link to a path outside the archive", filepath.ToSlash(name))
 			}
+			targetIsSymlink := symlinks[target]
 			entry := archiveFileName{local: name, archive: hdr.Name}
 			key := archiveIndexKey(name)
 			names := fileNames[key]
@@ -257,14 +267,41 @@ func (e archiveExtractor) extractArchive(ctx context.Context, r io.Reader, dir s
 			if err := directoryNames.checkEntry(root, entry); err != nil {
 				return st, err
 			}
+			if targetIsSymlink {
+				// The new name is another name for the symbolic link itself,
+				// in a directory that can differ from the one of the staged
+				// name, so the same target text can resolve elsewhere. Apply
+				// the text check of a symbolic link to the new name; verifyLinks
+				// resolves both names after the last entry.
+				linkname, err := root.Readlink(target)
+				if err != nil {
+					return st, err
+				}
+				if !confinedLinkTarget(name, filepath.ToSlash(linkname)) {
+					return st, fmt.Errorf("sandrun: the archive entry %s is a hard link to a symbolic link that points outside the destination", filepath.ToSlash(name))
+				}
+			}
 			_ = root.Remove(name)
 			if err := e.link(root, target, name); err != nil {
+				if targetIsSymlink {
+					// Copying would follow the symbolic link and store its
+					// referent, not the link, so the copy fallback stays limited
+					// to regular files.
+					return st, fmt.Errorf("sandrun: the archive entry %s is a hard link to the symbolic link %s, which the destination filesystem cannot link: %w", filepath.ToSlash(name), filepath.ToSlash(target), err)
+				}
 				if err := e.copyFile(ctx, root, st, target, name); err != nil {
 					return st, err
 				}
 			}
 			fileNames[key] = rememberArchiveFileName(names, previous, entry)
-			regular[name] = true
+			if targetIsSymlink {
+				hasSymlinks = true
+				delete(regular, name)
+				symlinks[name] = true
+			} else {
+				regular[name] = true
+				delete(symlinks, name)
+			}
 			st.files++
 		default:
 			st.warnings = append(st.warnings, fmt.Sprintf("%s: skipped an archive entry of an unsupported type", filepath.ToSlash(name)))
