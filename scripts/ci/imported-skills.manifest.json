@@ -17,7 +17,7 @@
         "references/index-optimization.md": "6d06806ccf00d71ff1d7e815a39809496b9d9d25226d3f07513bb5c4f2b96285",
         "references/indexing.md": "609fdceeeba6b01246ccb599b9761d0346281e3d015ab87d782293ea585d0813",
         "references/memory-management-ops.md": "5873e573ac6771c9bdce3070b24b84679afa81ecdc466123a47b7ced4921712c",
-        "references/monitoring.md": "407301495d95963714235a27620411d9059e0b13aaabff72e65ca25014009745",
+        "references/monitoring.md": "13999b9c803d92003990075a9184895ee8512d50e5d4bf5a88c8713aaaa443c6",
         "references/mvcc-transactions.md": "30f871d4690a3ab9c7cb69f72cd4232e48f2288f265f5c27456caad89f542a91",
         "references/mvcc-vacuum.md": "047124528748dd86c557323d95caa4a5d4a34d00c8db4cd8e44fe0ff164c4c5c",
         "references/optimization-checklist.md": "7babe582af123bc5e9772cb4c311914093a07faf3a18aa4d0ff8f85abc673c99",
@@ -34,7 +34,7 @@
         "references/replication.md": "abf8ad550c4c33ee05e3801f8cf5c64c602ac2e38d214da63eb1ec10afafa1e4",
         "references/schema-design.md": "aabae40c0054a9dbaf33e2736f8886418b8afd599e91630289bbe9bec923231a",
         "references/storage-layout.md": "77af9a9d6afea9e4294da88dd1040098b13e5e2db826d87264627b70e0f0ae63",
-        "references/wal-operations.md": "f344603fbcb161ed62f8d736f8d9a73c7d455c381b14834044412337a828da0e"
+        "references/wal-operations.md": "29827c0e6e4b2fbacf79f57c61d9fdaf0621aa93ce35aadee91a53e3327e8923"
       }
     },
     "vercel-composition-patterns": {
