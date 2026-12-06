@@ -446,14 +446,30 @@ func TestAPIClientErrors(t *testing.T) {
 		rejectReadiness.Store(true)
 		ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
 		defer cancel()
-		if err := c.waitReady(ctx, make(chan struct{})); !errors.Is(err, context.DeadlineExceeded) {
+		err := c.waitReady(ctx, make(chan struct{}))
+		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("waitReady error = %v, want %v", err, context.DeadlineExceeded)
+		}
+		if err == nil || !strings.Contains(err.Error(), "HTTP 503") {
+			t.Fatalf("waitReady error = %v, want the last probe error (HTTP 503)", err)
 		}
 		requestsMu.Lock()
 		probed := len(requests) > len(got)
 		requestsMu.Unlock()
 		if !probed {
 			t.Fatal("the server did not receive a readiness probe")
+		}
+	})
+
+	t.Run("readiness canceled before a probe fails", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		err := c.waitReady(ctx, make(chan struct{}))
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("waitReady error = %v, want %v", err, context.Canceled)
+		}
+		if strings.Contains(err.Error(), "last probe") {
+			t.Fatalf("waitReady error = %v, want no probe text", err)
 		}
 	})
 }
