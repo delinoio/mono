@@ -1747,14 +1747,24 @@ describe("createSandbox", () => {
       });
       const abort = new AbortController();
       const reason = new Error("caller gave up");
+      let settled = false;
       const outcome = h.client
         .createSandbox({ ...validCreate, signal: abort.signal })
-        .catch((e) => e);
+        .catch((e) => e)
+        .then((result) => {
+          settled = true;
+          return result;
+        });
       await h.clock.advance(700);
       expect(times).toEqual([0, 500]);
+      expect(settled).toBe(false);
+      // The abort must end the call at once, with no virtual time passing.
       abort.abort(reason);
-      await h.clock.advance(60_000);
+      await h.clock.settle();
+      expect(settled).toBe(true);
       expect(await outcome).toBe(reason);
+      expect(times).toEqual([0, 500]);
+      await h.clock.advance(60_000);
       expect(times).toEqual([0, 500]);
     });
 
