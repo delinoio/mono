@@ -87,33 +87,31 @@ func TestWarmRunnersAndReclaim(t *testing.T) {
 	w := newWorkWorld(t, devsession.Timing{})
 	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.MaxSandboxes = 2 })
 	warmID := w.createProfile(t, devProfileProto("warm", 1, sandrunv1.Priority_PRIORITY_LOW))
-	listWarm := func() []*sandrunv1.Runner {
-		resp, err := w.env.User(w.org.Owner).Work.ListRunners(context.Background(), connect.NewRequest(&sandrunv1.ListRunnersRequest{OrganizationId: w.org.ID,
-			States: []sandrunv1.RunnerState{sandrunv1.RunnerState_RUNNER_STATE_WARM}}))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return resp.Msg.GetRunners()
+	listWarm := func(ctx context.Context) ([]*sandrunv1.Runner, error) {
+		return listRunners(ctx, w.env.User(w.org.Owner).Work, w.org.ID, sandrunv1.RunnerState_RUNNER_STATE_WARM)
 	}
 	var originalRunnerID string
-	eventually(t, "a warm runner", func() bool {
-		runners := listWarm()
-		if len(runners) != 1 {
-			return false
+	eventuallyCtx(t, "a warm runner", func(ctx context.Context) (bool, error) {
+		runners, err := listWarm(ctx)
+		if err != nil || len(runners) != 1 {
+			return false, err
 		}
 		originalRunnerID = runners[0].GetRunnerId()
-		return true
+		return true, nil
 	})
-	stays(t, "one warm runner", func() bool { return len(listWarm()) == 1 && w.fake.Active(w.osOrg) == 1 })
+	staysCtx(t, "one warm runner", func(ctx context.Context) (bool, error) {
+		runners, err := listWarm(ctx)
+		return len(runners) == 1 && w.fake.Active(w.osOrg) == 1, err
+	})
 	// The session takes the warm runner; a new warm runner replaces it.
 	s := w.createSession(t, w.env.User(w.org.Member), warmID)
 	s = w.waitState(t, s.GetDevSessionId(), sandrunv1.RequestState_REQUEST_STATE_RUNNING)
 	if got := s.GetRunnerId(); got != originalRunnerID {
 		t.Fatalf("session runner ID = %q, want original warm runner ID %q", got, originalRunnerID)
 	}
-	eventually(t, "a new warm runner", func() bool {
-		runners := listWarm()
-		return len(runners) == 1 && runners[0].GetRunnerId() != originalRunnerID && w.fake.Active(w.osOrg) == 2
+	eventuallyCtx(t, "a new warm runner", func(ctx context.Context) (bool, error) {
+		runners, err := listWarm(ctx)
+		return len(runners) == 1 && runners[0].GetRunnerId() != originalRunnerID && w.fake.Active(w.osOrg) == 2, err
 	})
 
 	// The pool is full (busy session and warm runner). A HIGH priority
@@ -122,7 +120,10 @@ func TestWarmRunnersAndReclaim(t *testing.T) {
 	h := w.createSession(t, w.env.User(w.org.Admin), highID)
 	h = w.waitState(t, h.GetDevSessionId(), sandrunv1.RequestState_REQUEST_STATE_RUNNING)
 	var reclaimed int
-	resp, _ := w.env.User(w.org.Owner).Work.ListRunners(context.Background(), connect.NewRequest(&sandrunv1.ListRunnersRequest{OrganizationId: w.org.ID, IncludeEnded: true}))
+	resp, err := w.env.User(w.org.Owner).Work.ListRunners(t.Context(), connect.NewRequest(&sandrunv1.ListRunnersRequest{OrganizationId: w.org.ID, IncludeEnded: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, r := range resp.Msg.GetRunners() {
 		if r.GetEndReason() == sandrunv1.RunnerEndReason_RUNNER_END_REASON_WARM_RECLAIMED {
 			reclaimed++
@@ -135,14 +136,34 @@ func TestWarmRunnersAndReclaim(t *testing.T) {
 	// back while the pool is full, and a refill attempt never displaces an
 	// assigned runner. Failed refill attempts stay allowed.
 	sessionRunnerID, highRunnerID := s.GetRunnerId(), h.GetRunnerId()
-	stays(t, "no warm runner while full", func() bool {
-		return len(listWarm()) == 0 && w.fake.Active(w.osOrg) == 2 &&
-			w.session(t, s.GetDevSessionId()).GetState() == sandrunv1.RequestState_REQUEST_STATE_RUNNING &&
-			w.session(t, s.GetDevSessionId()).GetRunnerId() == sessionRunnerID &&
-			w.runner(t, sessionRunnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_BUSY &&
-			w.session(t, h.GetDevSessionId()).GetState() == sandrunv1.RequestState_REQUEST_STATE_RUNNING &&
-			w.session(t, h.GetDevSessionId()).GetRunnerId() == highRunnerID &&
-			w.runner(t, highRunnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_BUSY
+	staysCtx(t, "no warm runner while full", func(ctx context.Context) (bool, error) {
+		warm, err := listWarm(ctx)
+		if err != nil {
+			return false, err
+		}
+		session, err := w.sessionCtx(ctx, s.GetDevSessionId())
+		if err != nil {
+			return false, err
+		}
+		sessionRunner, err := w.runnerCtx(ctx, sessionRunnerID)
+		if err != nil {
+			return false, err
+		}
+		high, err := w.sessionCtx(ctx, h.GetDevSessionId())
+		if err != nil {
+			return false, err
+		}
+		highRunner, err := w.runnerCtx(ctx, highRunnerID)
+		if err != nil {
+			return false, err
+		}
+		return len(warm) == 0 && w.fake.Active(w.osOrg) == 2 &&
+			session.GetState() == sandrunv1.RequestState_REQUEST_STATE_RUNNING &&
+			session.GetRunnerId() == sessionRunnerID &&
+			sessionRunner.GetState() == sandrunv1.RunnerState_RUNNER_STATE_BUSY &&
+			high.GetState() == sandrunv1.RequestState_REQUEST_STATE_RUNNING &&
+			high.GetRunnerId() == highRunnerID &&
+			highRunner.GetState() == sandrunv1.RunnerState_RUNNER_STATE_BUSY, nil
 	})
 }
 
