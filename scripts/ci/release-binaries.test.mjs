@@ -1295,6 +1295,28 @@ test(
   },
 );
 
+test(
+  "assemble resolves the repository root when CDPATH is set and the script path is relative",
+  { skip },
+  (t) => {
+    const f = fixture(t);
+    const assets = join(f.dir, "assets");
+    // A CDPATH of `.` makes `cd` print the directory that it resolves, which
+    // used to corrupt the root that the script derives from its own path.
+    const result = f.run(
+      ["assemble", artifacts(f), assets],
+      { CDPATH: "." },
+      [agent, cli],
+      "scripts/ci/release-binaries.sh",
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(
+      readFileSync(join(assets, "ownsand-agent/LICENSE"), "utf8"),
+      readFileSync(join(root, "cmds/ownsand-agent/LICENSE"), "utf8"),
+    );
+  },
+);
+
 // A checkout whose root holds a dot-prefixed license file, with its own copy
 // of the script: the script reads the license files from the repository root
 // that it sits in.
