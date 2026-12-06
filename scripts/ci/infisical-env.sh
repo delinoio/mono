@@ -140,8 +140,15 @@ if ! status="$(request "$scratch/login.conf" "$scratch/login.json")" || [[ "$sta
 fi
 # The login response must be exactly one JSON object with a string accessToken.
 # A truncated or multi-document body makes jq fail, so no partial token is used.
-access_token="$(jq -r -e -s 'select(length == 1) | .[0] | objects | .accessToken | strings' \
-  "$scratch/login.json" 2>/dev/null)" || access_token=""
+# jq also rejects a token that contains a double quote, a backslash, a control
+# character or white space (the characters of $unsafe) before the capture below:
+# command substitution strips trailing line breaks, so a check after the
+# capture would accept a token that ends with one and would send a different
+# token than the one Infisical returned.
+access_token="$(jq -r -e -s '
+  select(length == 1) | .[0] | objects | .accessToken | strings |
+  select(length > 0 and (test("[\"\\\\[:cntrl:][:space:]]") | not))
+' "$scratch/login.json" 2>/dev/null)" || access_token=""
 if [[ -z "$access_token" || "$access_token" =~ $unsafe ]]; then
   fail "Infisical returned no access token."
 fi

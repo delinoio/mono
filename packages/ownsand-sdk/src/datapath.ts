@@ -176,7 +176,7 @@ export class DataPathSelector {
         (session) => {
           if (session !== undefined) {
             const { signal } = controller;
-            if (!signal.aborted) {
+            if (!signal.aborted && !this.#onRelay) {
               // The logger can cancel the last waiter or close the handle.
               // Keep the session private until the callback returns.
               this.#log(DataPathTransport.PEER_TO_PEER);
@@ -185,6 +185,16 @@ export class DataPathSelector {
               clear();
               session.close();
               reject(signal.reason);
+              return;
+            }
+            if (this.#onRelay) {
+              // A late failure of an old session committed the relay while
+              // this setup was opening. Installing the session would give the
+              // waiters a peer while every later operation uses the relay, so
+              // close the unused session and let the waiters use the relay.
+              clear();
+              session.close();
+              resolve(undefined);
               return;
             }
             this.#session = session;

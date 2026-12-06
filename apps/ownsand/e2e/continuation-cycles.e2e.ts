@@ -7,7 +7,7 @@ const continuationTest = test.extend<{
   paging: {
     open: (
       method: "ListMembers" | "ListSnapshots",
-      mode: "repeat" | "cycle",
+      mode: "repeat" | "cycle" | "reject",
     ) => Promise<void>;
     tokens: () => Promise<string[]>;
     recover: () => Promise<void>;
@@ -91,6 +91,30 @@ describe("repeated list continuations", () => {
       },
     );
   }
+
+  continuationTest(
+    "keeps loaded members after a rejected token and restarts from the first page",
+    async ({ app, paging, screen }) => {
+      await paging.open("ListMembers", "reject");
+      const rows = screen.getByRole("list", "Members").getByRole("listitem");
+      const incomplete = screen.getByText("Some members are not shown yet.");
+      await expect(incomplete).toBeVisible();
+      await expect(rows).toHaveCount(1);
+      await expect(screen.getByRole("button", "Try again")).toBeVisible();
+      expect(await paging.tokens()).toEqual(["", "page-2"]);
+      await app.screenshot("member-continuation-reject");
+
+      await paging.recover();
+      await screen.getByRole("button", "Try again").tap();
+      await expect(incomplete).toHaveCount(0);
+      await expect
+        .poll(() => paging.tokens())
+        .toEqual(["", "page-2", "", "page-2", "page-3", "empty"]);
+      await expect(screen.getByText("Loading more members")).toHaveCount(0);
+      await expect(rows).toHaveCount(3);
+      await app.screenshot("member-continuation-reject-recovered");
+    },
+  );
 
   continuationTest(
     "replaces Show more with retry when a snapshot continuation repeats",

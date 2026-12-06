@@ -93,6 +93,60 @@ describe("sandbox create form integer drafts", () => {
     },
   ];
 
+  const TTL_FIELDS = [
+    {
+      label: "Idle TTL (minutes)",
+      error: "The idle TTL must not be longer than the maximum TTL.",
+      negativeError: "Enter an idle TTL greater than zero.",
+      other: "Maximum TTL (hours)",
+    },
+    {
+      label: "Maximum TTL (hours)",
+      error: "The maximum TTL is at most 7 days (168 hours).",
+      negativeError: "Enter a maximum TTL greater than zero.",
+      other: "Idle TTL (minutes)",
+    },
+  ];
+
+  for (const field of TTL_FIELDS) {
+    test(
+      `keeps an overflowing ${field.label} draft, shows the error and sends nothing`,
+      async () => {
+        const { dialog, requests } = await openForm();
+        const input = within(dialog).getByLabelText(
+          field.label,
+        ) as HTMLInputElement;
+        for (const [draft, message] of [
+          [NINES_309, field.error],
+          [`-${NINES_309}`, field.negativeError],
+        ] as const) {
+          await type(input, draft);
+          await pressEnter(input);
+          await blur(input);
+          expect(input.value).toBe(draft);
+          await create(dialog);
+          expect(input.value).toBe(draft);
+          expect(input.getAttribute("aria-invalid")).toBe("true");
+          expect(dialog.textContent).toContain(message);
+          expect(requests).toHaveLength(0);
+        }
+        // Correcting the value sends exactly one request with both TTLs.
+        await type(input, field.label.startsWith("Idle") ? "30" : "2");
+        await blur(input);
+        await create(dialog);
+        await waitFor(() => expect(requests).toHaveLength(1), WAIT);
+        const sent = requests[0]!;
+        expect(Number(sent.idleTtl?.seconds)).toBe(
+          field.label.startsWith("Idle") ? 1800 : 3600,
+        );
+        expect(Number(sent.maxTtl?.seconds)).toBe(
+          field.label.startsWith("Idle") ? 86400 : 7200,
+        );
+      },
+      10 * WAIT.timeout + TEST_SETUP_MS,
+    );
+  }
+
   for (const field of FIELDS) {
     test(
       `keeps an unparseable ${field.label} draft, shows the error and sends nothing`,

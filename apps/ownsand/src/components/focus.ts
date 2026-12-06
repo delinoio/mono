@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { useEffect, useLayoutEffect, useRef } from "react";
+
 /**
  * Focus fallback for a dialog whose opener is gone. A controlled dialog has
  * no trigger, so after a confirmed action removes its opener (a removed
@@ -64,4 +66,81 @@ export function focusPendingPageHeading(): void {
  */
 export function focusPageHeadingAfterClose(open: boolean): void {
   if (!open) focusPageHeading();
+}
+
+/**
+ * The opener of a confirmed action while the console waits for a list refresh
+ * to remove it, as `useOpenerRemovalFocus` tracks it.
+ */
+interface WatchedOpener {
+  opener: Element;
+  /** Whether the dialog has finished closing. */
+  closed: boolean;
+}
+
+/** What a page calls to keep the keyboard position after a removed opener. */
+export interface OpenerRemovalFocus {
+  /**
+   * Watches `opener` after a confirmed action. Call it while the dialog that
+   * the opener opened is still the current opening.
+   */
+  watch(opener: Element | null): void;
+  /**
+   * Reports that the dialog finished closing. An opener that was already
+   * removed was handled by `focusPageHeadingAfterClose`, so the watch ends.
+   */
+  closed(): void;
+}
+
+/**
+ * Focus fallback for an opener that a list refresh removes after its dialog
+ * closed. The refresh of a confirmed deletion can finish after the dialog
+ * exit: the UI SDK then returns the focus to the opener, and the later
+ * refresh removes the opener and drops the focus to the page body, where no
+ * `onOpenChangeComplete` runs again.
+ *
+ * The page calls `watch` when the action succeeds and `closed` when the dialog
+ * has finished closing. When a later commit finds the opener disconnected,
+ * the focus moves once to the page heading, through `focusPageHeading`, so an
+ * element or dialog that holds the focus keeps it. The watch ends when the
+ * focus moves to another element, when `resetKey` changes and when the page
+ * unmounts, so a response that arrives after the user moved on moves nothing.
+ * A removal before the dialog finished closing is left to
+ * `focusPageHeadingAfterClose`.
+ */
+export function useOpenerRemovalFocus(resetKey: unknown): OpenerRemovalFocus {
+  const watched = useRef<WatchedOpener | null>(null);
+  useEffect(() => {
+    const onFocusIn = (event: FocusEvent) => {
+      const current = watched.current;
+      if (current?.closed && event.target !== current.opener) {
+        watched.current = null;
+      }
+    };
+    document.addEventListener("focusin", onFocusIn);
+    return () => {
+      document.removeEventListener("focusin", onFocusIn);
+      watched.current = null;
+    };
+  }, [resetKey]);
+  // Runs after every commit: the refresh that removes the opener commits
+  // before the browser paints, and the check is a single comparison.
+  useLayoutEffect(() => {
+    const current = watched.current;
+    if (!current?.closed || current.opener.isConnected) return;
+    watched.current = null;
+    focusPageHeading();
+  });
+  const api = useRef<OpenerRemovalFocus>({
+    watch(opener) {
+      watched.current = opener ? { opener, closed: false } : null;
+    },
+    closed() {
+      const current = watched.current;
+      if (!current) return;
+      if (current.opener.isConnected) current.closed = true;
+      else watched.current = null;
+    },
+  });
+  return api.current;
 }

@@ -54,6 +54,15 @@ func TestMain(m *testing.M) {
 		os.RemoveAll(dir)
 		panic(fmt.Sprintf("build guest helper: %v\n%s", err, out))
 	}
+	// The process runtime starts the helper with the environment of this test
+	// binary, and the helper exits before it listens when its inherited
+	// OWNSAND_GUEST_LOG_LEVEL is invalid. Pin a known level, before any test
+	// runs, so a log level in the caller's shell cannot stop the fixtures
+	// before their assertions. The helper still validates its level.
+	if err := os.Setenv("OWNSAND_GUEST_LOG_LEVEL", "info"); err != nil {
+		os.RemoveAll(dir)
+		panic(err)
+	}
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)
@@ -802,6 +811,14 @@ func TestFenceForRemovalStopsExecRecordWrites(t *testing.T) {
 		once.Do(func() { close(entered) })
 		<-release
 	})
+	// Open the gate on every exit after the hook is installed. Sweep holds the
+	// dispatcher lock across the blocked save, so an early t.Fatal would
+	// otherwise make the dispatcher Close in newEnv's cleanup wait forever.
+	// Cleanups run last in, first out, so this runs before that Close. The
+	// normal release below calls it too; the Once makes the second call a no-op.
+	var releaseOnce sync.Once
+	releaseGate := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseGate)
 	swept := make(chan struct{})
 	go func() {
 		defer close(swept)
@@ -822,7 +839,7 @@ func TestFenceForRemovalStopsExecRecordWrites(t *testing.T) {
 		t.Fatal("the fence returned while a save was in flight")
 	case <-time.After(100 * time.Millisecond):
 	}
-	close(release)
+	releaseGate()
 	for _, c := range []chan struct{}{swept, fenced} {
 		select {
 		case <-c:

@@ -6,6 +6,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent"
@@ -52,10 +53,26 @@ func TestAdmissionQueueReportsFailedEntries(t *testing.T) {
 			return a.request.ID != "bad"
 		})
 	}()
-	<-seen
-	<-seen
+	// Bound every wait so a missing callback or a worker that exits early fails
+	// with a diagnostic instead of blocking until the package timeout.
+	const want = 2
+	timeout := time.After(5 * time.Second)
+	for received := 0; received < want; {
+		select {
+		case <-seen:
+			received++
+		case <-done:
+			t.Fatalf("worker exited after %d of %d callbacks", received, want)
+		case <-timeout:
+			t.Fatalf("received %d of %d callbacks before the timeout", received, want)
+		}
+	}
 	cancel()
-	<-done
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the admission worker did not stop after cancel")
+	}
 	failed := q.takeFailed()
 	if _, has := failed[bad.key()]; !has || len(failed) != 1 {
 		t.Fatalf("failed = %v, want only %v", failed, bad.key())
@@ -95,9 +112,27 @@ func TestAdmissionQueueCoalescesByIDKeepingNewestObservation(t *testing.T) {
 			return true
 		})
 	}()
-	got := []PendingRequest{<-seen, <-seen}
+	// Bound every wait so a missing callback or a worker that exits early fails
+	// with a diagnostic instead of blocking until the package timeout.
+	const want = 2
+	timeout := time.After(5 * time.Second)
+	got := make([]PendingRequest, 0, want)
+	for len(got) < want {
+		select {
+		case r := <-seen:
+			got = append(got, r)
+		case <-done:
+			t.Fatalf("worker exited after %d of %d observations: %+v", len(got), want, got)
+		case <-timeout:
+			t.Fatalf("received %d of %d observations before the timeout: %+v", len(got), want, got)
+		}
+	}
 	cancel()
-	<-done
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the admission worker did not stop after cancel")
+	}
 	if got[0] != (PendingRequest{ID: "turn", CreatedAtMs: 3}) || got[1] != (PendingRequest{ID: "other", CreatedAtMs: 5}) {
 		t.Fatalf("admitted = %+v, want turn@3 then other@5", got)
 	}

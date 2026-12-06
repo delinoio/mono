@@ -216,88 +216,98 @@ describe("create sandbox device select", () => {
   const permissionDenied = "You do not have permission to do this.";
 
   for (const replacement of ["Any device that fits", "Device 003 (Online)"]) {
-    test(`blocks a missing selection until the user chooses ${replacement}`, async () => {
-      const mock = createMockTransport({ extraDevices: 1 });
-      const { devices } = await createClient(DeviceService, mock).listDevices({
-        organizationId: MOCK_IDS.acme,
-      });
-      const deviceId =
-        replacement === "Any device that fits"
-          ? undefined
-          : devices.find((device) => device.name === "Device 003")!.deviceId;
-      const fixture = deviceFixture(mock);
+    test(
+      `blocks a missing selection until the user chooses ${replacement}`,
+      async () => {
+        const mock = createMockTransport({ extraDevices: 1 });
+        const { devices } = await createClient(DeviceService, mock).listDevices(
+          {
+            organizationId: MOCK_IDS.acme,
+          },
+        );
+        const deviceId =
+          replacement === "Any device that fits"
+            ? undefined
+            : devices.find((device) => device.name === "Device 003")!.deviceId;
+        const fixture = deviceFixture(mock);
+        const dialog = await openForm(fixture.transport, fixture.queryClient);
+        await chooseDevice(dialog, "build-box-1 (Online)");
+        const form = within(dialog);
+        const label = form.getByRole<HTMLTextAreaElement>("textbox", {
+          name: "Labels",
+        });
+        await act(async () => {
+          fireEvent.input(label, { target: { value: "team=placement" } });
+        });
+
+        await fixture.omitSelected();
+        await form.findByText(unavailable);
+        expect(
+          form.getByRole<HTMLButtonElement>("button", { name: "Create" })
+            .disabled,
+        ).toBe(true);
+        await act(async () => {
+          fireEvent.submit(label.form!);
+          fireEvent.click(form.getByRole("combobox", { name: "Device" }));
+        });
+        expect(
+          screen.queryByRole("option", { name: "build-box-1 (Online)" }),
+        ).toBeNull();
+        expect(fixture.requests).toEqual([]);
+
+        await act(async () => {
+          fireEvent.click(screen.getByRole("option", { name: replacement }));
+        });
+        expect(form.queryByText(unavailable)).toBeNull();
+        await create(dialog);
+
+        expect(fixture.requests).toHaveLength(1);
+        expect(fixture.requests[0]?.placement?.deviceId).toBe(deviceId);
+        expect(fixture.requests[0]?.labels).toEqual({ team: "placement" });
+      },
+      DEVICE_OPTION_WAIT_MS + 3 * DEFAULT_WAIT_MS + TEST_SETUP_MS,
+    );
+  }
+
+  test(
+    "restores a selection when the device list recovers from a terminal error",
+    async () => {
+      const fixture = deviceFixture();
       const dialog = await openForm(fixture.transport, fixture.queryClient);
       await chooseDevice(dialog, "build-box-1 (Online)");
       const form = within(dialog);
+      const submit = form.getByRole<HTMLButtonElement>("button", {
+        name: "Create",
+      });
       const label = form.getByRole<HTMLTextAreaElement>("textbox", {
         name: "Labels",
       });
       await act(async () => {
-        fireEvent.input(label, { target: { value: "team=placement" } });
+        fireEvent.input(label, { target: { value: "team=recovery" } });
       });
 
-      await fixture.omitSelected();
-      await form.findByText(unavailable);
-      expect(
-        form.getByRole<HTMLButtonElement>("button", { name: "Create" })
-          .disabled,
-      ).toBe(true);
+      await fixture.refetch(Code.PermissionDenied);
+      await form.findByText(permissionDenied);
+      expect(form.getByText(unavailable)).toBeTruthy();
+      expect(submit.disabled).toBe(true);
       await act(async () => {
         fireEvent.submit(label.form!);
-        fireEvent.click(form.getByRole("combobox", { name: "Device" }));
       });
-      expect(
-        screen.queryByRole("option", { name: "build-box-1 (Online)" }),
-      ).toBeNull();
       expect(fixture.requests).toEqual([]);
 
-      await act(async () => {
-        fireEvent.click(screen.getByRole("option", { name: replacement }));
-      });
-      expect(form.queryByText(unavailable)).toBeNull();
+      await fixture.refetch();
+      await waitFor(() => expect(form.queryByText(unavailable)).toBeNull());
+      expect(
+        form.getByRole("combobox", { name: "Device" }).textContent,
+      ).toContain("build-box-1 (Online)");
+      expect(submit.disabled).toBe(false);
       await create(dialog);
-
       expect(fixture.requests).toHaveLength(1);
-      expect(fixture.requests[0]?.placement?.deviceId).toBe(deviceId);
-      expect(fixture.requests[0]?.labels).toEqual({ team: "placement" });
-    });
-  }
-
-  test("restores a selection when the device list recovers from a terminal error", async () => {
-    const fixture = deviceFixture();
-    const dialog = await openForm(fixture.transport, fixture.queryClient);
-    await chooseDevice(dialog, "build-box-1 (Online)");
-    const form = within(dialog);
-    const submit = form.getByRole<HTMLButtonElement>("button", {
-      name: "Create",
-    });
-    const label = form.getByRole<HTMLTextAreaElement>("textbox", {
-      name: "Labels",
-    });
-    await act(async () => {
-      fireEvent.input(label, { target: { value: "team=recovery" } });
-    });
-
-    await fixture.refetch(Code.PermissionDenied);
-    await form.findByText(permissionDenied);
-    expect(form.getByText(unavailable)).toBeTruthy();
-    expect(submit.disabled).toBe(true);
-    await act(async () => {
-      fireEvent.submit(label.form!);
-    });
-    expect(fixture.requests).toEqual([]);
-
-    await fixture.refetch();
-    await waitFor(() => expect(form.queryByText(unavailable)).toBeNull());
-    expect(
-      form.getByRole("combobox", { name: "Device" }).textContent,
-    ).toContain("build-box-1 (Online)");
-    expect(submit.disabled).toBe(false);
-    await create(dialog);
-    expect(fixture.requests).toHaveLength(1);
-    expect(fixture.requests[0]?.placement?.deviceId).toBe(MOCK_IDS.buildBox);
-    expect(fixture.requests[0]?.labels).toEqual({ team: "recovery" });
-  });
+      expect(fixture.requests[0]?.placement?.deviceId).toBe(MOCK_IDS.buildBox);
+      expect(fixture.requests[0]?.labels).toEqual({ team: "recovery" });
+    },
+    DEVICE_OPTION_WAIT_MS + 4 * DEFAULT_WAIT_MS + TEST_SETUP_MS,
+  );
 
   // Even with a short first page, the device-option wait can exceed the
   // default test timeout. Remove this budget if the waits fit the default.
@@ -317,39 +327,46 @@ describe("create sandbox device select", () => {
     DEVICE_OPTION_WAIT_MS + 2 * DEFAULT_WAIT_MS + TEST_SETUP_MS,
   );
 
-  test("replays a submitted request with its original device and key after a terminal list error", async () => {
-    let hold = true;
-    const held = holdingTransport(["CreateSandbox"], () => hold);
-    const fixture = deviceFixture(held.transport);
-    const dialog = await openForm(fixture.transport, fixture.queryClient);
-    await chooseDevice(dialog, "build-box-1 (Online)");
-    await create(dialog);
+  test(
+    "replays a submitted request with its original device and key after a terminal list error",
+    async () => {
+      let hold = true;
+      const held = holdingTransport(["CreateSandbox"], () => hold);
+      const fixture = deviceFixture(held.transport);
+      const dialog = await openForm(fixture.transport, fixture.queryClient);
+      await chooseDevice(dialog, "build-box-1 (Online)");
+      await create(dialog);
 
-    await fixture.refetch(Code.PermissionDenied);
-    await within(dialog).findByText(permissionDenied);
-    expect(within(dialog).queryByText(unavailable)).toBeNull();
-    expect(
-      within(dialog).getByRole("combobox", { name: "Device" }).textContent,
-    ).toContain("build-box-1 (Online)");
-    const [original] = held.calls.CreateSandbox!;
-    await act(async () => {
-      original!.settle(new ConnectError("Lost reply", Code.Unavailable));
-    });
-    hold = false;
+      await fixture.refetch(Code.PermissionDenied);
+      await within(dialog).findByText(permissionDenied);
+      expect(within(dialog).queryByText(unavailable)).toBeNull();
+      expect(
+        within(dialog).getByRole("combobox", { name: "Device" }).textContent,
+      ).toContain("build-box-1 (Online)");
+      const [original] = held.calls.CreateSandbox!;
+      await act(async () => {
+        original!.settle(new ConnectError("Lost reply", Code.Unavailable));
+      });
+      hold = false;
 
-    const retry = await within(dialog).findByRole<HTMLButtonElement>("button", {
-      name: "Retry original request",
-    });
-    expect(retry.disabled).toBe(false);
-    await act(async () => {
-      fireEvent.click(retry);
-    });
-    expect(fixture.requests).toEqual([
-      fixture.requests[0],
-      fixture.requests[0],
-    ]);
-    expect(fixture.requests[0]?.placement?.deviceId).toBe(MOCK_IDS.buildBox);
-  });
+      const retry = await within(dialog).findByRole<HTMLButtonElement>(
+        "button",
+        {
+          name: "Retry original request",
+        },
+      );
+      expect(retry.disabled).toBe(false);
+      await act(async () => {
+        fireEvent.click(retry);
+      });
+      expect(fixture.requests).toEqual([
+        fixture.requests[0],
+        fixture.requests[0],
+      ]);
+      expect(fixture.requests[0]?.placement?.deviceId).toBe(MOCK_IDS.buildBox);
+    },
+    DEVICE_OPTION_WAIT_MS + 4 * DEFAULT_WAIT_MS + TEST_SETUP_MS,
+  );
 
   test(
     "locks the original request after Unavailable for a selected offline device",

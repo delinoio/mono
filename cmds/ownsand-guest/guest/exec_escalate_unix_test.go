@@ -46,8 +46,11 @@ func newEscalationProbe(h *harness, alive bool) *escalationProbe {
 			return p.poll, func() {}
 		},
 		groupAlive: func(*os.Process) bool {
+			// Count the probe after it has read the liveness flag, so a test
+			// that waits for a probe can change the flag without racing it.
+			alive := p.alive.Load()
 			p.probes.Add(1)
-			return p.alive.Load()
+			return alive
 		},
 		killGroup: func(proc *os.Process) {
 			p.mu.Lock()
@@ -180,5 +183,41 @@ func TestExecTimeoutEscalationSkipsKillWhenGroupGoneAtGraceTimer(t *testing.T) {
 	}
 	if n := p.probes.Load(); n != 1 {
 		t.Fatalf("grace timer checked group liveness %d times, want 1", n)
+	}
+}
+
+// A pending SIGKILL must not outlive its process group: once every member is
+// gone the group id can be reused by an unrelated process group, so the
+// escalation ends at that point and not at the end of the grace period.
+func TestExecTimeoutEscalationEndsWhenGroupEmpties(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, nil)
+	p := newEscalationProbe(h, true)
+	runTimedOutLeader(t, h)
+	p.waitForTimerStart(t)
+
+	// A poll that finds a live member leaves the escalation pending.
+	p.poll <- time.Time{}
+	waitFor(t, "the first group poll", func() bool { return p.probes.Load() >= 1 })
+	if n := p.timerStops.Load(); n != 0 {
+		t.Fatalf("grace timer released %d times while the group was alive", n)
+	}
+	if n := len(p.killCalls()); n != 0 {
+		t.Fatalf("%d SIGKILL calls while the group was alive", n)
+	}
+
+	// The next poll finds the group empty and ends the escalation without the
+	// grace timer firing.
+	p.alive.Store(false)
+	p.poll <- time.Time{}
+	waitForEscalation(t, &h.srv.execs.escalations)
+	if n := p.timerStops.Load(); n != 1 {
+		t.Fatalf("grace timer released %d times after the group emptied, want 1", n)
+	}
+	if n := len(p.killCalls()); n != 0 {
+		t.Fatalf("%d SIGKILL calls for an empty group", n)
+	}
+	if n := p.probes.Load(); n != 2 {
+		t.Fatalf("escalation checked group liveness %d times, want 2", n)
 	}
 }

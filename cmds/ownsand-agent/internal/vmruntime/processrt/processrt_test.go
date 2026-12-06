@@ -52,6 +52,15 @@ func run(m *testing.M) int {
 		fmt.Fprintf(os.Stderr, "build guest helper: %v\n", err)
 		return 1
 	}
+	// The process runtime starts the helper with the environment of this test
+	// binary, and the helper exits before it listens when its inherited
+	// OWNSAND_GUEST_LOG_LEVEL is invalid. Pin a known level, before any test
+	// runs, so a log level in the caller's shell cannot stop the fixtures
+	// before their assertions. The helper still validates its level.
+	if err := os.Setenv("OWNSAND_GUEST_LOG_LEVEL", "info"); err != nil {
+		fmt.Fprintf(os.Stderr, "pin guest log level: %v\n", err)
+		return 1
+	}
 	return m.Run()
 }
 

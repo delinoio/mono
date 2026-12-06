@@ -82,6 +82,9 @@ func (a *app) login(ctx context.Context, args []string) error {
 	}
 	da, err := cfg.StartDeviceAuthorization(ctx)
 	if err != nil {
+		if isCallerInterrupt(ctx, err) {
+			return &exitError{code: ExitInterrupted, msg: "interrupted"}
+		}
 		return err
 	}
 	// The verification URL and the user code are not secrets of the
@@ -98,7 +101,7 @@ func (a *app) login(ctx context.Context, args []string) error {
 	}
 	tok, err := cfg.PollToken(ctx, da, a.env.LoginPollInterval)
 	if err != nil {
-		if err == context.Canceled && ctx.Err() == context.Canceled {
+		if isCallerInterrupt(ctx, err) {
 			return &exitError{code: ExitInterrupted, msg: "interrupted"}
 		}
 		return err
@@ -109,6 +112,9 @@ func (a *app) login(ctx context.Context, args []string) error {
 	// Exchange the refresh token for an access token of the API resource.
 	api, err := cfg.Refresh(ctx, tok.RefreshToken)
 	if err != nil {
+		if isCallerInterrupt(ctx, err) {
+			return &exitError{code: ExitInterrupted, msg: "interrupted"}
+		}
 		return err
 	}
 	sessionID, err := credstore.NewSessionID()

@@ -69,12 +69,21 @@ export class CliBuildCancelled extends Error {
   }
 }
 
+// A canceled preparation must not publish anything, even when a subprocess
+// handled the forwarded signal and still exited with status zero. The abort
+// reason is the signal name that canceled the build.
+function throwIfCancelled(build) {
+  if (build.signal.aborted) {
+    throw new CliBuildCancelled(build.signal.reason ?? "SIGTERM");
+  }
+}
+
 // Run a subprocess in its own process group so a wrapper signal reaches Cargo,
 // rustc and their descendants. Terminal Ctrl-C does not reach a detached group.
 function runInGroup(build, command, args) {
   return new Promise((resolve, reject) => {
     if (build.signal.aborted) {
-      reject(new CliBuildCancelled("SIGTERM"));
+      reject(new CliBuildCancelled(build.signal.reason ?? "SIGTERM"));
       return;
     }
     const child = spawn(command, args, { stdio: "inherit", detached: true });
@@ -155,7 +164,7 @@ export async function linuxCefCli() {
   const abort = new AbortController();
   const { promise: cancellation, resolve: onSignal } = Promise.withResolvers();
   const cancel = (signal) => {
-    abort.abort();
+    abort.abort(signal);
     onSignal({ signal });
   };
   process.on("SIGINT", cancel);
@@ -167,19 +176,28 @@ export async function linuxCefCli() {
   // The cancellation path awaits the build; avoid an unhandled rejection
   // while it is still being stopped.
   building.catch(() => {});
+  // Keep the build directory when a canceled subprocess group could not be
+  // verified as ended, because a surviving process may still write into it.
+  let retainWorkDir = false;
   try {
     const result = await Promise.race([building, cancellation]);
     if (typeof result === "string") return result;
     const { signal } = result;
-    await Promise.all(
+    const verified = await Promise.all(
       [...build.groups].map((group) => stopProcessGroup(group, signal)),
     );
     await building.catch(() => {});
+    if (verified.includes(false)) {
+      retainWorkDir = true;
+      console.error(
+        `Could not verify that the Tauri CLI build processes ended after SIGKILL. Kept the build directory ${workDir}; remove it after the processes have ended.`,
+      );
+    }
     throw new CliBuildCancelled(signal);
   } finally {
     process.off("SIGINT", cancel);
     process.off("SIGTERM", cancel);
-    rmSync(workDir, { recursive: true, force: true });
+    if (!retainWorkDir) rmSync(workDir, { recursive: true, force: true });
   }
 }
 
@@ -228,6 +246,9 @@ async function buildCli(build, host, executable) {
     `paths = [${JSON.stringify(bundlerDir)}]`,
   ]);
 
+  // Cargo can exit with status zero after it handled the forwarded signal.
+  // Everything below runs synchronously, so a cancellation cannot interleave.
+  throwIfCancelled(build);
   const stagedCli = join(workDir, "cargo-tauri");
   copyFileSync(join(targetDir, host, "release", "cargo-tauri"), stagedCli);
   renameSync(stagedCli, executable);

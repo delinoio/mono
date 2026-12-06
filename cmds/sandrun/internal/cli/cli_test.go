@@ -165,6 +165,49 @@ func TestExecJSONDecoderRequiresOutputOffset(t *testing.T) {
 	}
 }
 
+// decodeRunningSessionID decodes the JSON output of a session create that
+// waited for the session and returns its ID. It reports invalid JSON, a state
+// other than running, and a dev_session_id that is missing, null, not a string
+// or empty, instead of panicking on a type assertion.
+func decodeRunningSessionID(stdout string) (string, error) {
+	var session map[string]any
+	if err := json.Unmarshal([]byte(stdout), &session); err != nil {
+		return "", fmt.Errorf("decode session create output: %w", err)
+	}
+	if state := session["state"]; state != sandrunv1.RequestState_REQUEST_STATE_RUNNING.String() {
+		return "", fmt.Errorf("session state = %v, want %s", state, sandrunv1.RequestState_REQUEST_STATE_RUNNING)
+	}
+	id, ok := session["dev_session_id"].(string)
+	if !ok || id == "" {
+		return "", fmt.Errorf("dev_session_id = %#v, want a non-empty string", session["dev_session_id"])
+	}
+	return id, nil
+}
+
+func TestDecodeRunningSessionID(t *testing.T) {
+	const running = `"state":"REQUEST_STATE_RUNNING"`
+	id, err := decodeRunningSessionID(`{` + running + `,"dev_session_id":"dev-1"}`)
+	if err != nil || id != "dev-1" {
+		t.Fatalf("valid output decoded as %q, err %v", id, err)
+	}
+	for _, tc := range []struct{ name, stdout string }{
+		{"invalid JSON", `{`},
+		{"not an object", `[]`},
+		{"missing state", `{"dev_session_id":"dev-1"}`},
+		{"queued state", `{"state":"REQUEST_STATE_QUEUED","dev_session_id":"dev-1"}`},
+		{"missing id", `{` + running + `}`},
+		{"null id", `{` + running + `,"dev_session_id":null}`},
+		{"numeric id", `{` + running + `,"dev_session_id":42}`},
+		{"empty id", `{` + running + `,"dev_session_id":""}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if id, err := decodeRunningSessionID(tc.stdout); err == nil {
+				t.Fatalf("decoder accepted %s as %q", tc.stdout, id)
+			}
+		})
+	}
+}
+
 func TestExecJSONDecodesUTF8AcrossChunks(t *testing.T) {
 	stdout, stderr := sandrun.ExecEventStdout, sandrun.ExecEventStderr
 	var output bytes.Buffer
@@ -1220,9 +1263,8 @@ func TestOutputFormats(t *testing.T) {
 		t.Fatalf("secret output: stdout %q stderr %q", r.stdout, r.stderr)
 	}
 	r = f.ok("", "--org", f.org, "--output", "json", "api-key", "create", "--name", "agent2")
-	var key map[string]any
-	if err := json.Unmarshal([]byte(r.stdout), &key); err != nil || !strings.HasPrefix(key["secret"].(string), "sandrun_") || key["name"] != "agent2" {
-		t.Fatalf("json secret = %s", r.stdout)
+	if err := checkAPIKeyCreateJSON(r.stdout, "agent2"); err != nil {
+		t.Fatalf("api-key create --output json: %v (stdout %q)", err, r.stdout)
 	}
 	r = f.ok("", "--org", f.org, "api-key", "list")
 	if strings.Contains(r.stdout, secret) {
@@ -1236,6 +1278,54 @@ func TestOutputFormats(t *testing.T) {
 	}
 	if r := f.run("", "--no-color", "nope"); strings.Contains(r.stderr, "\x1b[") {
 		t.Fatalf("color with --no-color: %q", r.stderr)
+	}
+}
+
+// checkAPIKeyCreateJSON validates the JSON that `api-key create --output json`
+// prints. It reports a malformed document, or a missing, null or non-string
+// secret, as an error instead of panicking on an unchecked type assertion.
+func checkAPIKeyCreateJSON(stdout, wantName string) error {
+	var key map[string]any
+	if err := json.Unmarshal([]byte(stdout), &key); err != nil {
+		return fmt.Errorf("stdout is not a JSON object: %w", err)
+	}
+	secret, ok := key["secret"].(string)
+	if !ok {
+		return fmt.Errorf("secret = %#v, want a string", key["secret"])
+	}
+	if !strings.HasPrefix(secret, "sandrun_") {
+		return errors.New("secret does not start with the sandrun_ prefix")
+	}
+	if key["name"] != wantName {
+		return fmt.Errorf("name = %#v, want %q", key["name"], wantName)
+	}
+	return nil
+}
+
+func TestCheckAPIKeyCreateJSON(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		stdout  string
+		wantErr string
+	}{
+		{name: "valid", stdout: `{"secret":"sandrun_abc","name":"agent2"}`},
+		{name: "not json", stdout: "sandrun_abc", wantErr: "not a JSON object"},
+		{name: "not an object", stdout: `["sandrun_abc"]`, wantErr: "not a JSON object"},
+		{name: "missing secret", stdout: `{"name":"agent2"}`, wantErr: "secret = <nil>, want a string"},
+		{name: "null secret", stdout: `{"secret":null,"name":"agent2"}`, wantErr: "secret = <nil>, want a string"},
+		{name: "non-string secret", stdout: `{"secret":7,"name":"agent2"}`, wantErr: "secret = 7, want a string"},
+		{name: "wrong prefix", stdout: `{"secret":"other_abc","name":"agent2"}`, wantErr: "sandrun_ prefix"},
+		{name: "wrong name", stdout: `{"secret":"sandrun_abc","name":"other"}`, wantErr: `name = "other", want "agent2"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkAPIKeyCreateJSON(tc.stdout, "agent2")
+			switch {
+			case tc.wantErr == "" && err != nil:
+				t.Fatalf("err = %v, want nil", err)
+			case tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)):
+				t.Fatalf("err = %v, want it to contain %q", err, tc.wantErr)
+			}
+		})
 	}
 }
 
@@ -1969,11 +2059,10 @@ func TestSessionCommands(t *testing.T) {
 	f.srv.NewSessionState = sandrunv1.RequestState_REQUEST_STATE_QUEUED
 	f.srv.PromoteAfterGets = 2
 	r = f.ok("", "--output", "json", "session", "create", "linux", "--label", "ci", "--wait", "30s")
-	var ds map[string]any
-	if err := json.Unmarshal([]byte(r.stdout), &ds); err != nil || ds["state"] != "REQUEST_STATE_RUNNING" {
-		t.Fatalf("create --wait = %s", r.stdout)
+	id, err := decodeRunningSessionID(r.stdout)
+	if err != nil {
+		t.Fatalf("create --wait = %s: %v", r.stdout, err)
 	}
-	id := ds["dev_session_id"].(string)
 	if r := f.run("", "session", "create", "missing"); r.code != ExitError || !strings.Contains(r.stderr, "not_found") {
 		t.Fatalf("unknown profile = %d %s", r.code, r.stderr)
 	}
