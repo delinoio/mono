@@ -5,33 +5,48 @@ package backoff
 
 import (
 	"context"
+	"math"
 	"math/rand/v2"
 	"time"
 )
 
-// Backoff doubles the delay after each failure up to Max. It is not safe
-// for concurrent use.
+// Backoff doubles the delay after each failure up to Max. A nonpositive Max
+// leaves the delay uncapped, saturating at the largest duration. It is not
+// safe for concurrent use.
 type Backoff struct {
 	Min, Max time.Duration
 	cur      time.Duration
 }
 
 // Next returns the next delay: the current step with up to 20% jitter
-// below it, never more than Max.
+// below it, never more than a positive Max.
 func (b *Backoff) Next() time.Duration {
 	if b.cur == 0 {
-		b.cur = b.Min
+		// A negative Min has no delay, like a zero Min.
+		b.cur = max(b.Min, 0)
 		// Max also bounds the first step when it is positive and below Min.
 		// A nonpositive Max keeps the previous behavior (no cap on the
 		// first step).
 		if b.Max > 0 && b.Max < b.Min {
 			b.cur = b.Max
 		}
-	} else if b.cur > 0 && b.cur > b.Max/2 {
-		// Cap the positive step before doubling can overflow.
-		b.cur = b.Max
 	} else {
-		b.cur = min(b.cur*2, b.Max)
+		// A nonpositive Max means no cap, so the step saturates at the
+		// largest duration. Compare against half the limit so doubling
+		// cannot overflow.
+		limit := b.Max
+		if limit <= 0 {
+			limit = time.Duration(math.MaxInt64)
+		}
+		if b.cur > limit/2 {
+			b.cur = limit
+		} else {
+			b.cur *= 2
+		}
+	}
+	if b.cur == 0 {
+		// A nonpositive Min has no delay to jitter.
+		return 0
 	}
 	jitter := time.Duration(rand.Int64N(int64(b.cur)/5 + 1))
 	return b.cur - jitter
