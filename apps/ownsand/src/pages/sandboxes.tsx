@@ -134,9 +134,13 @@ export function SandboxesPage() {
   const { t } = i18n;
   const queryClient = useQueryClient();
   const [state, setState] = useState<string>(ALL);
+  // `missing` becomes true once a complete inventory omits the selected device.
+  // It stays true across later pending, partial or failed inventory reads until
+  // the inventory lists the device again or the user changes the filter.
   const [deviceFilter, setDeviceFilter] = useState<{
     id: string;
     name: string | undefined;
+    missing: boolean;
   } | null>(null);
   // The saved "Show ended sandboxes" preference. It applies only under All states.
   const [includeEnded, setIncludeEnded] = useState(false);
@@ -160,13 +164,21 @@ export function SandboxesPage() {
   const deviceName =
     deviceId === undefined ? undefined : deviceNames.get(deviceId);
   // Keep the last name shown for the selected device across inventory refreshes.
-  if (deviceFilter && deviceName && deviceName !== deviceFilter.name) {
-    setDeviceFilter({ id: deviceFilter.id, name: deviceName });
+  // Only a complete inventory can establish absence, and only a listed device
+  // clears it: pending, partial and failed reads leave the flag unchanged.
+  if (deviceFilter) {
+    const listed = deviceNames.has(deviceFilter.id);
+    const missing = listed
+      ? false
+      : deviceFilter.missing || deviceList.isComplete;
+    const name = deviceName ?? deviceFilter.name;
+    if (name !== deviceFilter.name || missing !== deviceFilter.missing) {
+      setDeviceFilter({ id: deviceFilter.id, name, missing });
+    }
   }
-  const missingDeviceLabel =
-    deviceFilter && deviceList.isComplete && !deviceNames.has(deviceFilter.id)
-      ? deviceFilter.name || deviceFilter.id
-      : undefined;
+  const missingDeviceLabel = deviceFilter?.missing
+    ? deviceFilter.name || deviceFilter.id
+    : undefined;
   // An explicit state decides whether ended sandboxes show: DELETED and FAILED
   // select only ended rows, and any other state selects none. Only All states
   // lets the saved preference decide, so the request sends it only there.
@@ -304,7 +316,7 @@ export function SandboxesPage() {
             setDeviceFilter(
               id === null || id === ALL
                 ? null
-                : { id, name: deviceNames.get(id) },
+                : { id, name: deviceNames.get(id), missing: false },
             )
           }
         >
