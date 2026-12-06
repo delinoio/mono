@@ -3208,6 +3208,61 @@ test("returns the same 12-character display prefix from create and list", async 
   );
 });
 
+test.each([
+  { label: "seconds before 0001-01-01", seconds: -62_135_596_801n, nanos: 0 },
+  { label: "seconds after 9999-12-31", seconds: 253_402_300_800n, nanos: 0 },
+  { label: "negative nanos", seconds: apiKeyClockTimestamp.seconds, nanos: -1 },
+  {
+    label: "nanos of one second",
+    seconds: apiKeyClockTimestamp.seconds,
+    nanos: 1_000_000_000,
+  },
+])(
+  "rejects an invalid API key expiry with $label without creating it",
+  async ({ seconds, nanos }) => {
+    const clock = rs.spyOn(Date, "now").mockReturnValue(apiKeyClock);
+    try {
+      const apiKeys = createClient(ApiKeyService, createMockTransport());
+      const organizationId = MOCK_IDS.acme;
+      const before = await apiKeys.listApiKeys({ organizationId });
+
+      await expect(
+        apiKeys.createApiKey({
+          organizationId,
+          name: "invalid expiry fixture key",
+          expiresAt: { ...apiKeyClockTimestamp, seconds, nanos },
+        }),
+      ).rejects.toMatchObject({
+        code: Code.InvalidArgument,
+        rawMessage: "invalid expires_at: timestamp is not valid",
+      });
+      expect(await apiKeys.listApiKeys({ organizationId })).toEqual(before);
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
+
+test("accepts an API key expiry at the latest valid protobuf timestamp", async () => {
+  const clock = rs.spyOn(Date, "now").mockReturnValue(apiKeyClock);
+  try {
+    const apiKeys = createClient(ApiKeyService, createMockTransport());
+    const { apiKey } = await apiKeys.createApiKey({
+      organizationId: MOCK_IDS.acme,
+      name: "far future fixture key",
+      expiresAt: {
+        ...apiKeyClockTimestamp,
+        seconds: 253_402_300_799n,
+        nanos: 999_999_999,
+      },
+    });
+    expect(apiKey?.expiresAt?.seconds).toBe(253_402_300_799n);
+    expect(apiKey?.expiresAt?.nanos).toBe(999_999_000);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 test("capacity refreshes device counts after a runner is deleted", async () => {
   const organizationId = MOCK_IDS.acme;
   const work = createClient(WorkService, createMockTransport());

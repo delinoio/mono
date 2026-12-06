@@ -222,6 +222,10 @@ const INT64_MAX = 9_223_372_036_854_775_807n;
 const MOCK_GITHUB_ACCOUNT_ID_OFFSET = 1000n;
 // The production API displays `sandrun_` and the first 4 characters after it.
 const API_KEY_DISPLAY_PREFIX_LENGTH = "sandrun_".length + 4;
+// Valid protobuf Timestamp range: 0001-01-01T00:00:00Z to 9999-12-31T23:59:59Z.
+const TIMESTAMP_MIN_SECONDS = -62_135_596_800n;
+const TIMESTAMP_MAX_SECONDS = 253_402_300_799n;
+const TIMESTAMP_MAX_NANOS = 999_999_999;
 
 /**
  * Derive a deterministic GitHub account ID for a linked installation. The
@@ -2811,8 +2815,20 @@ export function createMockTransport(
         const { org } = membership(req.organizationId);
         const name = trimDisplayName(req.name);
         requireValidDisplayName(name, API_KEY_NAME_LIMIT);
-        // The production API truncates the supplied expiry to whole
-        // microseconds before validating and storing it; mirror that here.
+        // The production API rejects an invalid Timestamp (protobuf
+        // `CheckValid`) before it truncates the supplied expiry to whole
+        // microseconds, validates and stores it; mirror that order here.
+        if (
+          req.expiresAt !== undefined &&
+          (req.expiresAt.seconds < TIMESTAMP_MIN_SECONDS ||
+            req.expiresAt.seconds > TIMESTAMP_MAX_SECONDS ||
+            req.expiresAt.nanos < 0 ||
+            req.expiresAt.nanos > TIMESTAMP_MAX_NANOS)
+        )
+          throw new ConnectError(
+            "invalid expires_at: timestamp is not valid",
+            Code.InvalidArgument,
+          );
         const expiresAt =
           req.expiresAt === undefined
             ? undefined
