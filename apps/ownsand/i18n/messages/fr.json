@@ -345,7 +345,7 @@
   "device.limits.effectiveValue": "Limite effective de vCPU : {value}",
   "device.limits.save": "Enregistrer les limites",
   "device.remove.title": "Retirer l’appareil",
-  "device.remove.description": "Révoque les identifiants de l’appareil et arrête ses sandboxes. L’agent supprime ses données locales à sa prochaine connexion.",
+  "device.remove.description": "Révoque les identifiants de l’appareil et arrête ses sandboxes. Un agent hors ligne supprime ses données locales s’il se reconnecte dans l’année qui suit la suppression. Passé ce délai, un opérateur doit exécuter ownsand-agent reset --yes sur la machine pour supprimer les données.",
   "device.remove.button": "Retirer l’appareil",
   "device.remove.dialogTitle": "Retirer {name} ?",
   "device.remove.dialogTitleUnnamed": "Retirer cet appareil ?",

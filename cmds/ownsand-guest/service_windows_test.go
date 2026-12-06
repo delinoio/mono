@@ -593,6 +593,37 @@ func TestServiceReportsInvalidLogLevelAndKeepsExitCode(t *testing.T) {
 	}
 }
 
+// TestServiceReportsArgumentParseFailureAndKeepsExitCode runs the real
+// startup path with a service argument that does not parse. The service
+// must report one fixed Event Log message without the argument or the
+// state path, leave the state directory untouched and return code 2 even
+// when the Event Log write fails.
+func TestServiceReportsArgumentParseFailureAndKeepsExitCode(t *testing.T) {
+	const sentinel = "sentinel-argument"
+	state := filepath.Join(t.TempDir(), "private-state")
+	var events []string
+	h := &serviceHandler{
+		args: []string{"--state-dir", state, "--" + sentinel},
+		reportStartupError: func(message string) error {
+			events = append(events, message)
+			return errors.New("event log unavailable")
+		},
+	}
+	specific, code := h.Execute(nil, nil, make(chan svc.Status, 2))
+	if !specific || code != 2 || h.code != 2 {
+		t.Fatalf("service-specific = %t, code = %d, process exit = %d; want true, 2, 2", specific, code, h.code)
+	}
+	if len(events) != 1 || events[0] != invalidArgumentsMessage {
+		t.Fatalf("got events %q, want one %q", events, invalidArgumentsMessage)
+	}
+	if strings.Contains(events[0], sentinel) || strings.Contains(events[0], "private-state") {
+		t.Fatalf("event %q leaks a rejected argument or path", events[0])
+	}
+	if _, err := os.Stat(state); !os.IsNotExist(err) {
+		t.Fatalf("the state directory was touched: %v", err)
+	}
+}
+
 // TestServiceLogsInvalidClockModeToGuestLog checks the clock error record
 // in the real guest.log and the preserved exit code.
 func TestServiceLogsInvalidClockModeToGuestLog(t *testing.T) {
