@@ -74,7 +74,7 @@ func (td *preReadinessTeardown) run(t *testing.T, wrapper *os.Process, done <-ch
 		t.Errorf("the wrapper did not stop within %v after SIGTERM and the gate release; killing it", timeout)
 		_ = procgroup.Signal(wrapper, syscall.SIGKILL)
 		for _, pid := range workers {
-			_ = syscall.Kill(-pid, syscall.SIGKILL)
+			killWorkerGroup(pid)
 		}
 		join := time.NewTimer(timeout)
 		defer join.Stop()
@@ -87,8 +87,18 @@ func (td *preReadinessTeardown) run(t *testing.T, wrapper *os.Process, done <-ch
 	for _, pid := range workers {
 		if !waitForProcessExit(pid, timeout) {
 			t.Errorf("worker %d was still running after the wrapper stopped; killing it", pid)
-			_ = syscall.Kill(-pid, syscall.SIGKILL)
+			killWorkerGroup(pid)
 		}
+	}
+}
+
+// killWorkerGroup kills the process group that the worker with the given PID
+// leads. procgroup.Signal keeps this file buildable on Windows, where
+// syscall.Kill does not exist.
+func killWorkerGroup(pid int) {
+	if proc, err := os.FindProcess(pid); err == nil {
+		_ = procgroup.Signal(proc, syscall.SIGKILL)
+		_ = proc.Release()
 	}
 }
 
@@ -96,9 +106,15 @@ func (td *preReadinessTeardown) run(t *testing.T, wrapper *os.Process, done <-ch
 // within timeout. A process that its parent has not reaped still counts as
 // running, so a success also means the parent reaped it.
 func waitForProcessExit(pid int, timeout time.Duration) bool {
+	// os.FindProcess and Process.Signal keep this file buildable on Windows,
+	// where syscall.Kill does not exist; the tests that call it skip there.
+	proc, err := os.FindProcess(pid)
+	if err != nil {
+		return true
+	}
 	deadline := time.Now().Add(timeout)
 	for {
-		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
+		if err := proc.Signal(syscall.Signal(0)); errors.Is(err, os.ErrProcessDone) {
 			return true
 		}
 		if time.Now().After(deadline) {
