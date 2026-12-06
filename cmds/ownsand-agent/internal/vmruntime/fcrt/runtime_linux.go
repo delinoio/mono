@@ -777,10 +777,21 @@ func (r *Runtime) waitGuest(ctx context.Context, v *vm) error {
 var errFirecrackerExitedDuringBoot = errors.New("fcrt: firecracker exited during boot")
 
 func waitGuestResult(ready <-chan error, exited <-chan struct{}) error {
+	return waitGuestResultWith(ready, exited, nil)
+}
+
+// waitGuestResultWith is waitGuestResult with a test seam. afterReady, when
+// non-nil, runs after a successful readiness result and before the exit
+// recheck, so a test can close exited at exactly that point and make the
+// recheck the only way to observe the exit. Production passes nil.
+func waitGuestResultWith(ready <-chan error, exited <-chan struct{}, afterReady func()) error {
 	select {
 	case err := <-ready:
 		if err != nil {
 			return fmt.Errorf("fcrt: guest helper not ready: %w", err)
+		}
+		if afterReady != nil {
+			afterReady()
 		}
 		return checkGuestExit(exited)
 	case <-exited:

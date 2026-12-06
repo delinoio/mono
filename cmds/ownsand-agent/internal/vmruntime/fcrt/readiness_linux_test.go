@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestWaitGuestResultRechecksExitAfterReadiness(t *testing.T) {
+func TestCheckGuestExit(t *testing.T) {
 	t.Parallel()
 
 	exited := make(chan struct{})
@@ -19,6 +19,48 @@ func TestWaitGuestResultRechecksExitAfterReadiness(t *testing.T) {
 	if err := checkGuestExit(exited); !errors.Is(err, errFirecrackerExitedDuringBoot) {
 		t.Errorf("checkGuestExit() with exit closed = %v, want %v", err, errFirecrackerExitedDuringBoot)
 	}
+}
+
+// The exit channel is open while the select chooses the readiness result and
+// is closed only afterwards, so only the recheck in waitGuestResult can
+// report the exit. Removing that recheck makes this test fail every time.
+func TestWaitGuestResultRechecksExitAfterReadiness(t *testing.T) {
+	t.Parallel()
+
+	t.Run("exit after readiness", func(t *testing.T) {
+		t.Parallel()
+		ready := make(chan error, 1)
+		ready <- nil
+		exited := make(chan struct{})
+		err := waitGuestResultWith(ready, exited, func() { close(exited) })
+		if !errors.Is(err, errFirecrackerExitedDuringBoot) {
+			t.Errorf("waitGuestResultWith() = %v, want %v", err, errFirecrackerExitedDuringBoot)
+		}
+	})
+
+	t.Run("exit still open", func(t *testing.T) {
+		t.Parallel()
+		ready := make(chan error, 1)
+		ready <- nil
+		called := false
+		err := waitGuestResultWith(ready, make(chan struct{}), func() { called = true })
+		if err != nil {
+			t.Errorf("waitGuestResultWith() = %v, want nil", err)
+		}
+		if !called {
+			t.Error("afterReady was not called after a successful readiness result")
+		}
+	})
+
+	t.Run("probe error skips the seam", func(t *testing.T) {
+		t.Parallel()
+		ready := make(chan error, 1)
+		ready <- errors.New("probe failed")
+		err := waitGuestResultWith(ready, make(chan struct{}), func() { t.Error("afterReady called after a probe error") })
+		if err == nil {
+			t.Error("waitGuestResultWith() = nil, want a probe error")
+		}
+	})
 }
 
 func TestWaitGuestResultProbeAndExit(t *testing.T) {
