@@ -435,7 +435,7 @@
   "enrollmentTokens.secret.label": "注册令牌",
   "enrollmentTokens.secret.hint": "在设备上运行 {command}，然后将令牌粘贴到标准输入中。请勿将令牌作为命令行参数传入。",
   "snapshots.title": "快照",
-  "snapshots.description": "快照保存在原设备上。如需在操作系统和架构相同的其他设备上使用快照，请先将其导出。",
+  "snapshots.description": "快照保存在原设备上。如需在操作系统和架构相同的其他设备上使用快照，请先将其导出。macOS 快照需要支持其硬件型号的设备。已保存的内存状态仅在原设备符合条件时才会在该设备上恢复。",
   "snapshots.empty.title": "没有快照",
   "snapshots.empty.description": "从正在运行或已暂停的沙盒创建快照。",
   "snapshots.list": "快照",

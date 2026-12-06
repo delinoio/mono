@@ -436,7 +436,7 @@
   "enrollmentTokens.secret.label": "Enrollment token",
   "enrollmentTokens.secret.hint": "On the device, run {command} and paste the token on standard input. Do not pass it as a command-line argument.",
   "snapshots.title": "Snapshots",
-  "snapshots.description": "Snapshots stay on their device. Export one to use it on other devices with the same OS and architecture.",
+  "snapshots.description": "Snapshots stay on their device. Export one to use it on other devices with the same OS and architecture. A macOS snapshot needs a device that supports its hardware model. Saved memory state is restored only on the original device, when it is eligible.",
   "snapshots.empty.title": "No snapshots",
   "snapshots.empty.description": "Take a snapshot from a running or paused sandbox.",
   "snapshots.list": "Snapshots",

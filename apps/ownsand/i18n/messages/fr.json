@@ -435,7 +435,7 @@
   "enrollmentTokens.secret.label": "Jeton d’enrôlement",
   "enrollmentTokens.secret.hint": "Sur l’appareil, exécutez {command} et collez le jeton dans l’entrée standard. Ne le passez pas en argument de ligne de commande.",
   "snapshots.title": "Instantanés",
-  "snapshots.description": "Les instantanés restent sur leur appareil. Exportez-en un pour l’utiliser sur d’autres appareils dotés du même système d’exploitation et de la même architecture.",
+  "snapshots.description": "Les instantanés restent sur leur appareil. Exportez-en un pour l’utiliser sur d’autres appareils dotés du même système d’exploitation et de la même architecture. Un instantané macOS nécessite un appareil compatible avec son modèle de matériel. L’état de la mémoire enregistré n’est restauré que sur l’appareil d’origine, lorsque celui-ci est éligible.",
   "snapshots.empty.title": "Aucun instantané",
   "snapshots.empty.description": "Créez un instantané à partir d’un bac à sable en cours d’exécution ou en pause.",
   "snapshots.list": "Instantanés",
