@@ -524,6 +524,24 @@ describe("formatting and form rules", () => {
     expect(ttlErrors({ idleMinutes: 60, maxHours: 168 })).toEqual({});
   });
 
+  test("reports an infinite TTL, which stands for a typed integer too large to parse", () => {
+    expect(ttlErrors({ idleMinutes: Infinity, maxHours: 24 }).idle).toContain(
+      "longer",
+    );
+    expect(ttlErrors({ idleMinutes: Infinity, maxHours: null }).idle).toContain(
+      "longer",
+    );
+    expect(ttlErrors({ idleMinutes: -Infinity, maxHours: 24 }).idle).toContain(
+      "greater than zero",
+    );
+    expect(ttlErrors({ idleMinutes: 60, maxHours: Infinity }).max).toContain(
+      "7 days",
+    );
+    expect(ttlErrors({ idleMinutes: 60, maxHours: -Infinity }).max).toContain(
+      "greater than zero",
+    );
+  });
+
   test("keeps the resources of the create form within the request ranges", () => {
     expect(resourceErrors({ vcpu: 2, memory: 4096, disk: 20 })).toEqual({});
     expect(

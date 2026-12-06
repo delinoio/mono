@@ -495,3 +495,190 @@ func TestFullQueueCloseNeverBlocksAndOtherStreamsEnqueue(t *testing.T) {
 		t.Fatalf("tokens in use = %d, want %d", got, outboundQueue)
 	}
 }
+
+// startCreditSender sends a credit-consuming frame on s in its own goroutine
+// and returns the channel that receives the result. It returns after the
+// sender found too little credit and started to wait for it. The cleanup
+// cancels the sender and joins it.
+func startCreditSender(t *testing.T, s *Stream, ctx context.Context) <-chan error {
+	t.Helper()
+	ctx, cancel := context.WithCancel(ctx)
+	reached := s.conn.WatchCreditWaitForTest(s.ID)
+	errCh := make(chan error, 1)
+	finished := make(chan struct{})
+	t.Cleanup(func() {
+		cancel()
+		if !waitForRelayTestWorker(finished, relayWorkerCleanupTimeout) {
+			t.Error("credit sender was still running at the cleanup deadline")
+		}
+	})
+	go func() {
+		defer close(finished)
+		errCh <- s.Send(ctx, raceCreditFrame(s))
+	}()
+	select {
+	case <-reached:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the sender did not reach the credit wait")
+	}
+	return errCh
+}
+
+// queuedFramesOf returns the frames of the stream in the outbound queue
+// without removing them from the connection's accounting.
+func queuedFramesOf(c *Conn, id uint64) []*ownsandv1.DataFrame {
+	var got []*ownsandv1.DataFrame
+	for n := len(c.out); n > 0; n-- {
+		of := <-c.out
+		if of.frame.GetStreamId() == id {
+			got = append(got, of.frame)
+		}
+		c.out <- of
+	}
+	return got
+}
+
+func waitCreditSender(t *testing.T, errCh <-chan error, what string) error {
+	t.Helper()
+	select {
+	case err := <-errCh:
+		return err
+	case <-time.After(2 * time.Second):
+		t.Fatalf("the credit sender did not return %s", what)
+		return nil
+	}
+}
+
+// TestCreditWaitEndsWhenStreamCloses checks that a send that waits for the
+// agent's credit returns ErrStreamClosed as soon as only its stream closes.
+// The stream gets no credit: only the close ends the wait. The frame is not
+// queued, and the connection and a sibling stream stay open.
+func TestCreditWaitEndsWhenStreamCloses(t *testing.T) {
+	t.Parallel()
+	c := NewConn(t.Context(), "device", 1, closeTestLimits)
+	s, err := c.Open(t.Context(), "grant-a", "sandbox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sibling, err := c.Open(t.Context(), "grant-b", "sandbox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	errCh := startCreditSender(t, s, t.Context())
+	select {
+	case err := <-errCh:
+		t.Fatalf("send returned %v while the stream was open and had no credit", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	closeReturnsPromptly(t, s, true)
+	if err := waitCreditSender(t, errCh, "after its stream closed"); !errors.Is(err, ErrStreamClosed) {
+		t.Fatalf("send after its stream closed = %v, want ErrStreamClosed", err)
+	}
+	for _, f := range queuedFramesOf(c, s.ID) {
+		if f.GetKind() != ownsandv1.DataFrameKind_DATA_FRAME_KIND_RELAY_STREAM_OPEN &&
+			f.GetRelayStreamClose() == nil {
+			t.Fatalf("the closed stream queued a %v frame", f.GetKind())
+		}
+	}
+	if sibling.isClosed() {
+		t.Fatal("closing one stream closed its sibling")
+	}
+	if err := c.ctx.Err(); err != nil {
+		t.Fatalf("connection ended: %v", err)
+	}
+}
+
+// TestSendOnClosedStreamFailsWithoutWaitingForCredit checks that a
+// credit-consuming send on an already closed stream returns ErrStreamClosed
+// at once instead of waiting for credit, and queues nothing.
+func TestSendOnClosedStreamFailsWithoutWaitingForCredit(t *testing.T) {
+	t.Parallel()
+	c := NewConn(t.Context(), "device", 1, closeTestLimits)
+	s, err := c.Open(t.Context(), "grant-a", "sandbox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeReturnsPromptly(t, s, true)
+	before := len(queuedFramesOf(c, s.ID))
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	start := time.Now()
+	if err := s.Send(ctx, raceCreditFrame(s)); !errors.Is(err, ErrStreamClosed) {
+		t.Fatalf("send on a closed stream = %v, want ErrStreamClosed", err)
+	}
+	if time.Since(start) > time.Second {
+		t.Fatal("a send on a closed stream waited for credit")
+	}
+	if got := len(queuedFramesOf(c, s.ID)); got != before {
+		t.Fatalf("queued frames of the closed stream = %d, want %d", got, before)
+	}
+}
+
+// TestCreditWaitKeepsOtherEnds is the control for
+// TestCreditWaitEndsWhenStreamCloses: caller cancellation and connection
+// close end the wait as before, and credit lets a send on an open stream
+// succeed and queue its frame.
+func TestCreditWaitKeepsOtherEnds(t *testing.T) {
+	t.Parallel()
+	t.Run("caller cancel", func(t *testing.T) {
+		t.Parallel()
+		c := NewConn(t.Context(), "device", 1, closeTestLimits)
+		s, err := c.Open(t.Context(), "grant-a", "sandbox")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		errCh := startCreditSender(t, s, ctx)
+		cancel()
+		if err := waitCreditSender(t, errCh, "after the caller canceled"); !errors.Is(err, context.Canceled) {
+			t.Fatalf("send after cancel = %v, want context canceled", err)
+		}
+		if s.isClosed() {
+			t.Fatal("a canceled send closed the stream")
+		}
+	})
+	t.Run("connection close", func(t *testing.T) {
+		t.Parallel()
+		c := NewConn(t.Context(), "device", 1, closeTestLimits)
+		s, err := c.Open(t.Context(), "grant-a", "sandbox")
+		if err != nil {
+			t.Fatal(err)
+		}
+		errCh := startCreditSender(t, s, t.Context())
+		c.Close(ErrConnClosed)
+		if err := waitCreditSender(t, errCh, "after the connection closed"); !errors.Is(err, ErrConnClosed) {
+			t.Fatalf("send after connection close = %v, want ErrConnClosed", err)
+		}
+	})
+	t.Run("credit granted", func(t *testing.T) {
+		t.Parallel()
+		c := NewConn(t.Context(), "device", 1, closeTestLimits)
+		s, err := c.Open(t.Context(), "grant-a", "sandbox")
+		if err != nil {
+			t.Fatal(err)
+		}
+		errCh := startCreditSender(t, s, t.Context())
+		select {
+		case err := <-errCh:
+			t.Fatalf("send returned %v before credit arrived", err)
+		case <-time.After(50 * time.Millisecond):
+		}
+		if err := s.send.Add(datapath.FrameCost(raceCreditFrame(s))); err != nil {
+			t.Fatal(err)
+		}
+		if err := waitCreditSender(t, errCh, "after credit arrived"); err != nil {
+			t.Fatalf("send with credit = %v", err)
+		}
+		var data int
+		for _, f := range queuedFramesOf(c, s.ID) {
+			if f.GetExecEvent() != nil {
+				data++
+			}
+		}
+		if data != 1 || s.isClosed() {
+			t.Fatalf("queued data frames = %d, closed = %v, want 1 and false", data, s.isClosed())
+		}
+	})
+}

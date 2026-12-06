@@ -136,6 +136,17 @@ func (i *Interceptor) authenticate(ctx context.Context, procedure string, header
 	}
 	token, err := i.validator.Validate(ctx, raw)
 	if err != nil {
+		// A caller that stopped waiting for the key set refresh did not
+		// present a rejected credential: keep its own status and write no
+		// auth_rejected record. A fetch timeout that is not the caller's
+		// leaves ctx.Err() nil and stays a rejected credential.
+		if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
+			code := connect.CodeCanceled
+			if errors.Is(ctxErr, context.DeadlineExceeded) {
+				code = connect.CodeDeadlineExceeded
+			}
+			return Caller{}, connect.NewError(code, ctxErr)
+		}
 		reason := RejectMalformed
 		var invalidErr *InvalidTokenError
 		if errors.As(err, &invalidErr) {

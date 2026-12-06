@@ -19,6 +19,7 @@ import {
   buildManifest,
   LockFile,
   ManifestFile,
+  ManifestVersion,
   ProblemKind,
   SkillsDirectory,
   verifyImportedSkills,
@@ -456,6 +457,29 @@ test("a missing lock file and a missing manifest are reported", (t) => {
   assert.deepEqual(kinds(f.root), [ProblemKind.LockMissing]);
 });
 
+for (const [label, mutate] of [
+  ["no version", (manifest) => delete manifest.version],
+  ["version 2", (manifest) => (manifest.version = 2)],
+  [
+    "a string version",
+    (manifest) => (manifest.version = String(ManifestVersion)),
+  ],
+  ["a null version", (manifest) => (manifest.version = null)],
+]) {
+  test(`a manifest with ${label} is reported as invalid`, (t) => {
+    const f = fixture(t);
+    const manifest = JSON.parse(f.read(ManifestFile));
+    assert.equal(manifest.version, ManifestVersion);
+    mutate(manifest);
+    f.write(ManifestFile, `${JSON.stringify(manifest, null, 2)}\n`);
+
+    const [problem, ...otherProblems] = verifyImportedSkills(f.root);
+    assert.equal(problem.kind, ProblemKind.ManifestInvalid);
+    assert.match(problem.message, /version must be 1/u);
+    assert.deepEqual(otherProblems, []);
+  });
+}
+
 test("the CLI reports the same missing lock through a symlinked script path", (t) => {
   const root = mkdtempSync(join(tmpdir(), "imported-skills-cli-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -821,3 +845,132 @@ symlinkTest(
     assert.equal(f.read(ManifestFile), manifest);
   },
 );
+
+// A file name with bytes that are not valid UTF-8. Linux file systems accept
+// such a name; macOS and Windows reject it, so the tests skip there when the
+// file cannot be created.
+function writeRawName(t, f, relativeDirectory, nameBytes, content = "raw\n") {
+  const directory = join(f.root, relativeDirectory);
+  mkdirSync(directory, { recursive: true });
+  try {
+    writeFileSync(
+      Buffer.concat([Buffer.from(`${directory}/`), nameBytes]),
+      content,
+    );
+  } catch (error) {
+    t.skip(
+      `the file system rejects a name that is not valid UTF-8: ${error.code}`,
+    );
+    return false;
+  }
+  return true;
+}
+
+const invalidName = Buffer.concat([Buffer.from("bad-"), Buffer.from([0xff])]);
+
+test("a file name that is not valid UTF-8 is reported with escaped bytes", (t) => {
+  const f = fixture(t);
+  if (!writeRawName(t, f, `${SkillsDirectory}/demo/rules`, invalidName)) {
+    return;
+  }
+  const problems = verifyImportedSkills(f.root);
+  assert.deepEqual(
+    problems.map(({ kind, skill, path }) => [kind, skill, path]),
+    [[ProblemKind.InvalidFilename, "demo", "rules/bad-\\xff"]],
+  );
+  assert.match(
+    problems[0].message,
+    /rules\/bad-\\xff has a name that is not valid UTF-8/u,
+  );
+});
+
+test("an invalid name is reported even when a valid sibling decodes to the same string", (t) => {
+  const f = fixture(t);
+  // The lossy decoding of 0xff is U+FFFD, the name of the valid sibling.
+  f.write(`${SkillsDirectory}/demo/rules/bad-\uFFFD`, "valid\n");
+  f.write(ManifestFile, `${JSON.stringify(buildManifest(f.root), null, 2)}\n`);
+  assert.deepEqual(verifyImportedSkills(f.root), []);
+  if (!writeRawName(t, f, `${SkillsDirectory}/demo/rules`, invalidName)) {
+    return;
+  }
+  assert.deepEqual(kinds(f.root), [ProblemKind.InvalidFilename]);
+});
+
+test("a valid name that contains U+FFFD is accepted", (t) => {
+  const f = fixture(t);
+  f.write(`${SkillsDirectory}/demo/rules/bad-\uFFFD`, "valid\n");
+  f.write(ManifestFile, `${JSON.stringify(buildManifest(f.root), null, 2)}\n`);
+  assert.deepEqual(verifyImportedSkills(f.root), []);
+});
+
+test("verification continues past an invalid name and checks the other entries", (t) => {
+  const f = fixture(t);
+  if (!writeRawName(t, f, `${SkillsDirectory}/demo/rules`, invalidName)) {
+    return;
+  }
+  f.write(`${SkillsDirectory}/demo/rules/one.md`, "edited\n");
+  f.remove(`${SkillsDirectory}/licensed/LICENSE`);
+  assert.deepEqual(kinds(f.root), [
+    ProblemKind.InvalidFilename,
+    ProblemKind.FileChanged,
+    ProblemKind.LicenseMissing,
+    ProblemKind.FileMissing,
+  ]);
+});
+
+test("an invalid directory name is reported once and its files are not listed", (t) => {
+  const f = fixture(t);
+  const raw = Buffer.concat([
+    Buffer.from(`${join(f.root, SkillsDirectory, "demo")}/`),
+    invalidName,
+  ]);
+  try {
+    mkdirSync(raw);
+    writeFileSync(Buffer.concat([raw, Buffer.from("/inner.md")]), "inner\n");
+  } catch (error) {
+    t.skip(
+      `the file system rejects a name that is not valid UTF-8: ${error.code}`,
+    );
+    return;
+  }
+  assert.deepEqual(
+    verifyImportedSkills(f.root).map(({ kind, path }) => [kind, path]),
+    [[ProblemKind.InvalidFilename, "bad-\\xff"]],
+  );
+});
+
+test("--write-manifest rejects an invalid name before writing", (t) => {
+  const f = fixture(t);
+  if (!writeRawName(t, f, `${SkillsDirectory}/demo/rules`, invalidName)) {
+    return;
+  }
+  const manifest = f.read(ManifestFile);
+  const result = spawnSync(
+    process.execPath,
+    [script, "--root", f.root, "--write-manifest"],
+    { encoding: "utf8" },
+  );
+  assert.equal(result.status, 2, result.stderr);
+  assert.match(
+    result.stderr,
+    /^imported_skills_error .*rules\/bad-\\xff has a name that is not valid UTF-8/mu,
+  );
+  assert.equal(result.stdout, "");
+  assert.equal(f.read(ManifestFile), manifest);
+});
+
+test("the command line reports an invalid name and exits with status 1", (t) => {
+  const f = fixture(t);
+  if (!writeRawName(t, f, `${SkillsDirectory}/licensed`, invalidName)) {
+    return;
+  }
+  const result = spawnSync(process.execPath, [script, "--root", f.root], {
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(
+    result.stderr,
+    /^imported_skills_problem kind=invalid-filename \.agents\/skills\/licensed\/bad-\\xff has a name/mu,
+  );
+  assert.match(result.stderr, /^imported_skills_failed problems=1$/mu);
+});

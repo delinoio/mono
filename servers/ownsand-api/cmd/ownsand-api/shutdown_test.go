@@ -287,6 +287,67 @@ func TestServeDrainsAfterPublicListenerFailure(t *testing.T) {
 	}
 }
 
+// TestServerRestoresSignalsOnFirstSignalAfterPublicListenerFailure checks that
+// a public listener failure starts the drain without restoring default signal
+// handling, and that the first signal during that drain restores it exactly once
+// while the drain is still held open.
+func TestServerRestoresSignalsOnFirstSignalAfterPublicListenerFailure(t *testing.T) {
+	listener := &acceptFailureListener{
+		Listener: shutdownTestListener(t), fail: make(chan struct{}),
+		closed: make(chan struct{}), err: errors.New("permanent public accept error"),
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	requestStarted := make(chan struct{})
+	releaseRequest := make(chan struct{})
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := newServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(requestStarted)
+		select {
+		case <-releaseRequest:
+			_, _ = io.WriteString(w, "finished")
+		case <-r.Context().Done():
+		}
+	}), logger)
+	client := &http.Client{Transport: &http.Transport{}}
+	t.Cleanup(client.CloseIdleConnections)
+
+	stopSignalCalls := make(chan struct{}, 4)
+	workersStopped := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- runServers(ctx, func() { stopSignalCalls <- struct{}{} }, srv, listener, logger, 3*time.Second,
+			func() { close(workersStopped) }, func() {},
+			&fakeUsage{drain: func(context.Context) error { return nil }}, nil, nil)
+	}()
+	resp := fetchForShutdownTest(t, client, listener, "/")
+	waitForShutdownTest(t, requestStarted)
+	close(listener.fail)
+	waitForShutdownTest(t, listener.closed)
+	waitForShutdownTest(t, workersStopped)
+	select {
+	case <-stopSignalCalls:
+		t.Fatal("the listener failure restored default signal handling before a signal")
+	default:
+	}
+	cancel()
+	waitForShutdownTest(t, stopSignalCalls)
+	// The request still holds the drain open, so a second signal now reaches
+	// the default handler instead of waiting for the drain.
+	requireShutdownPending(t, done)
+	close(releaseRequest)
+	requireShutdownResponse(t, resp, "finished")
+	err := waitForShutdownTest(t, done)
+	if !errors.Is(err, listener.err) {
+		t.Fatalf("runServers = %v, want listener error %v", err, listener.err)
+	}
+	select {
+	case <-stopSignalCalls:
+		t.Fatal("default signal handling was restored more than once")
+	default:
+	}
+}
+
 func TestServerShutdownRetainsPublicAcceptFailure(t *testing.T) {
 	acceptErr := errors.New("permanent public accept error")
 	closeErr := errors.New("public listener cleanup failed")

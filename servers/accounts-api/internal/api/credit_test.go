@@ -1095,9 +1095,35 @@ func TestDeleteBillingAccountWaitsForTopUpSettlement(t *testing.T) {
 			}
 			topUpID := paddletest.ChargeTopUpID(charges[0])
 			if tc.timedOut {
+				// Deletion is blocked by an open charged top-up and later settlement replaces
+				// the row, so assert the timeout transition itself before relying on them.
+				type topUpRow struct {
+					status       billing.TopUpStatus
+					reason       billing.FailureReason
+					acceptedTime *time.Time
+				}
+				readRow := func() topUpRow {
+					var row topUpRow
+					if err := env.DB.Pool.QueryRow(ctx(), `SELECT status, COALESCE(failure_reason, ''), provider_accept_time
+						FROM top_ups WHERE billing_account_id = $1 AND top_up_id = $2`, f.AccountID, topUpID).Scan(&row.status, &row.reason, &row.acceptedTime); err != nil {
+						t.Fatal(err)
+					}
+					return row
+				}
+				before := readRow()
+				if before.status != billing.TopUpCharged || before.acceptedTime == nil {
+					t.Fatalf("top-up before the timeout = %s accepted at %v, want %s with an accept time", before.status, before.acceptedTime, billing.TopUpCharged)
+				}
 				env.Clock.Advance(billing.TopUpTimeout + time.Minute)
 				if err := env.Billing.TimeOutTopUps(ctx()); err != nil {
 					t.Fatal(err)
+				}
+				after := readRow()
+				if after.status != billing.TopUpFailed || after.reason != billing.FailureTimedOut {
+					t.Fatalf("top-up after the timeout = %s/%q, want %s/%q", after.status, after.reason, billing.TopUpFailed, billing.FailureTimedOut)
+				}
+				if after.acceptedTime == nil || !after.acceptedTime.Equal(*before.acceptedTime) {
+					t.Fatalf("provider accept time after the timeout = %v, want unchanged %v", after.acceptedTime, *before.acceptedTime)
 				}
 			}
 
@@ -1438,6 +1464,9 @@ func TestManualTopUp(t *testing.T) {
 		next.Msg.GetInvoices()[0].GetKind() != accountsv1.LedgerEntryKind_LEDGER_ENTRY_KIND_SUBSCRIPTION_CREDIT || next.Msg.GetNextPageToken() != "" {
 		t.Fatalf("second page = %v, %v", next, err)
 	}
+	// The fake Paddle API gives an invoice link only for a stored, completed
+	// transaction with a total.
+	env.Paddle.SetTransaction(paddletest.InvoiceableTransaction(txnID))
 	link, err := owner.GetInvoiceUrl(ctx(), connect.NewRequest(&accountsv1.GetInvoiceUrlRequest{BillingAccountId: f.AccountID, PaddleTransactionId: txnID}))
 	if err != nil || !strings.Contains(link.Msg.GetInvoiceUrl(), txnID) {
 		t.Fatalf("GetInvoiceUrl = %v, %v", link, err)

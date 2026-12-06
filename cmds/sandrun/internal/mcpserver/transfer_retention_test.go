@@ -16,6 +16,28 @@ import (
 	"github.com/delinoio/mono/go/sandrun"
 )
 
+// setupWatchdog bounds, in fake time, how long a test waits for the call under
+// test to reach client setup.
+const setupWatchdog = 10 * time.Second
+
+// awaitSetup waits until the call under test enters client setup. The call
+// can instead finish before it does (for example when it fails early); then
+// nothing closes started and a bare receive from it deadlocks the synctest
+// bubble with an opaque panic. This fails the test with the early reply, or
+// with a timeout, instead.
+func awaitSetup[T any](t *testing.T, started <-chan struct{}, returned <-chan T) {
+	t.Helper()
+	watchdog := time.NewTimer(setupWatchdog)
+	defer watchdog.Stop()
+	select {
+	case <-started:
+	case early := <-returned:
+		t.Fatalf("transfer_status returned before client setup started: %+v", early)
+	case <-watchdog.C:
+		t.Fatalf("client setup did not start within %v", setupWatchdog)
+	}
+}
+
 func TestTransferStatusMissingIDToolDeadline(t *testing.T) {
 	t.Parallel()
 	const maxWait = 200 * time.Millisecond
@@ -58,7 +80,7 @@ func TestTransferStatusMissingIDToolDeadline(t *testing.T) {
 					returned <- reply{result: result, err: err, at: time.Since(begin)}
 				}()
 
-				<-started
+				awaitSetup(t, started, returned)
 				if got := time.Since(begin); got >= maxWait {
 					t.Fatalf("client setup started at %v, want before the %v cap", got, maxWait)
 				}
@@ -123,7 +145,7 @@ func TestTransferStatusMissingIDCallerContext(t *testing.T) {
 					_, _, err := s.transferStatus(ctx, nil, transferStatusArgs{TransferID: "missing", WaitSeconds: new(0)})
 					returned <- err
 				}()
-				<-started
+				awaitSetup(t, started, returned)
 				if code == connect.CodeCanceled {
 					cancel()
 				}
@@ -401,9 +423,15 @@ func TestTransferStatusKnownIDWaitTimeoutSnapshot(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// The synctest clock only advances while every goroutine is blocked, so
+		// the elapsed fake time is exactly the wait that transfer_status honored.
+		start := time.Now()
 		_, r, err := s.transferStatus(t.Context(), nil, transferStatusArgs{TransferID: tr.id, WaitSeconds: new(1)})
 		if err != nil || !r.Running || r.Progress == nil {
 			t.Fatalf("status after wait timeout = %+v, %v", r, err)
+		}
+		if got := time.Since(start); got != time.Second {
+			t.Fatalf("transfer_status waited %v, want exactly %v", got, time.Second)
 		}
 	})
 }

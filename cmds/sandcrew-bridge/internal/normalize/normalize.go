@@ -375,16 +375,25 @@ func toolCallLocations(raw json.RawMessage) ([]*sandcrewv1.ToolCallLocation, err
 	if !present(raw) {
 		return nil, nil
 	}
-	var items []struct {
-		Path string  `json:"path"`
+	// Pointers let a JSON null entry, and a missing or null path, decode to
+	// nil so that they can be rejected instead of becoming an empty path.
+	var items []*struct {
+		Path *string `json:"path"`
 		Line *uint32 `json:"line"`
 	}
 	if err := json.Unmarshal(raw, &items); err != nil {
 		return nil, fmt.Errorf("normalize: tool call locations: %w", err)
 	}
 	out := make([]*sandcrewv1.ToolCallLocation, 0, len(items))
-	for _, item := range items {
-		out = append(out, &sandcrewv1.ToolCallLocation{Path: item.Path, Line: item.Line})
+	for i, item := range items {
+		if item == nil {
+			return nil, fmt.Errorf("normalize: tool call location %d must be an object", i)
+		}
+		// ACP requires the path of a location; the line stays optional.
+		if item.Path == nil {
+			return nil, fmt.Errorf("normalize: tool call location %d requires path", i)
+		}
+		out = append(out, &sandcrewv1.ToolCallLocation{Path: *item.Path, Line: item.Line})
 	}
 	return out, nil
 }

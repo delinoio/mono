@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -332,6 +333,26 @@ printf '%s' "$$" > "$STUB_PID"
 while :; do sleep 0.05; done
 `
 
+// lockedOutput collects a child's output. The os/exec copy goroutine writes to
+// it while a test reads it, for example to report a readiness timeout before
+// the child has exited, so every access takes the lock.
+type lockedOutput struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (o *lockedOutput) Write(p []byte) (int, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.buf.Write(p)
+}
+
+func (o *lockedOutput) String() string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.buf.String()
+}
+
 func TestTerminationDuringFormattingReapsTheFormatterBeforeCleanup(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("requires Unix signals")
@@ -351,9 +372,10 @@ func TestTerminationDuringFormattingReapsTheFormatterBeforeCleanup(t *testing.T)
 	cmd := exec.Command("bash", b.script, b.out, "8")
 	cmd.Env = append(append(os.Environ(), b.env...), stubApplets,
 		"STUB_READY="+ready, "STUB_RECORD="+record, "STUB_PID="+pidFile)
-	var output bytes.Buffer
-	cmd.Stdout = &output
-	cmd.Stderr = &output
+	// One writer for both streams keeps os/exec to a single copy goroutine.
+	output := &lockedOutput{}
+	cmd.Stdout = output
+	cmd.Stderr = output
 	// A formatter that outlives the script keeps the output pipe open.
 	cmd.WaitDelay = 5 * time.Second
 	if err := cmd.Start(); err != nil {
@@ -435,4 +457,184 @@ func TestTerminationDuringFormattingReapsTheFormatterBeforeCleanup(t *testing.T)
 		}
 	}
 	b.requireNoScratch()
+}
+
+// debugSignalEnv is a BASH_ENV file for tests that must deliver a signal at an
+// exact point of the script. Its DEBUG trap runs before the command whose text
+// matches the pattern in TEST_SIGNAL_AT, waits for TEST_WAIT_FILE so that the
+// formatter stub has installed its handler, and then signals the shell itself.
+// The trap acts only in the top-level shell that matches, so the stubs, which
+// also read BASH_ENV, are unaffected. It tells the top-level shell from its
+// subshells with BASH_SUBSHELL, not BASHPID, because macOS ships Bash 3.2,
+// which has no BASHPID and fails under set -u.
+const debugSignalEnv = `if [ -n "${TEST_SIGNAL_AT:-}" ]; then
+  test_signal_pid="$$"
+  trap '
+    if [[ "$BASH_COMMAND" == $TEST_SIGNAL_AT && "$BASH_SUBSHELL" == 0 ]]; then
+      test_wait=0
+      while [ -n "${TEST_WAIT_FILE:-}" ] && [ ! -e "$TEST_WAIT_FILE" ] && [ "$test_wait" -lt 2000 ]; do
+        sleep 0.01
+        test_wait=$((test_wait + 1))
+      done
+      TEST_SIGNAL_AT=""
+      kill -s "$TEST_SIGNAL" "$test_signal_pid"
+    fi' DEBUG
+fi
+`
+
+// stubQuickMkfs formats nothing and exits at once with success.
+const stubQuickMkfs = `#!/usr/bin/env bash
+set -u
+printf '%s' "$$" > "$STUB_PID"
+: > "$STUB_READY"
+`
+
+// TestTerminationAroundTheFormatterLaunchSignalsOnlyTheFormatter delivers HUP,
+// INT and TERM to the build shell at three points: before the formatter is
+// launched, after Bash launched it but before the script saved its PID, and
+// after the script reaped it. The cancellation reaches the shell only, as a
+// supervisor that knows just the script PID sends it.
+func TestTerminationAroundTheFormatterLaunchSignalsOnlyTheFormatter(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Unix signals")
+	}
+	type point struct {
+		name string
+		// at is the pattern for the BASH_COMMAND that the signal precedes.
+		at string
+		// mkfs is the formatter stub.
+		mkfs string
+		// started tells whether the formatter runs when the signal arrives.
+		started bool
+		// reaped tells whether the formatter has already ended.
+		reaped bool
+	}
+	points := []point{
+		{name: "before the launch", at: `"$mkfs"*`, mkfs: stubSlowMkfs},
+		{name: "before the PID assignment", at: `mkfs_pid=\$!`, mkfs: stubSlowMkfs, started: true},
+		{name: "after the reap", at: `trap - HUP INT TERM`, mkfs: stubQuickMkfs, reaped: true},
+	}
+	signals := []struct {
+		name string
+		sig  syscall.Signal
+		code int
+	}{
+		{"HUP", syscall.SIGHUP, 129},
+		{"INT", syscall.SIGINT, 130},
+		{"TERM", syscall.SIGTERM, 143},
+	}
+	for _, p := range points {
+		for _, s := range signals {
+			for _, hasOutput := range []bool{true, false} {
+				name := p.name + "/" + s.name + "/first build"
+				if hasOutput {
+					name = p.name + "/" + s.name + "/earlier image"
+				}
+				t.Run(name, func(t *testing.T) {
+					t.Parallel()
+					b := newRootfsBuild(t)
+					const earlier = "an earlier image"
+					if hasOutput {
+						if err := os.WriteFile(b.out, []byte(earlier), 0o644); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if err := os.WriteFile(filepath.Join(b.dir, "bin", "mkfs.ext4"), []byte(p.mkfs), 0o755); err != nil {
+						t.Fatal(err)
+					}
+					hook := filepath.Join(b.dir, "signal.env")
+					if err := os.WriteFile(hook, []byte(debugSignalEnv), 0o644); err != nil {
+						t.Fatal(err)
+					}
+					ready := filepath.Join(b.dir, "ready")
+					record := filepath.Join(b.dir, "record")
+					pidFile := filepath.Join(b.dir, "mkfs.pid")
+					// An unrelated process must survive the cancellation.
+					bystander := exec.Command("sleep", "60")
+					if err := bystander.Start(); err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(func() {
+						_ = bystander.Process.Kill()
+						_ = bystander.Wait()
+					})
+
+					cmd := exec.Command("bash", b.script, b.out, "8")
+					cmd.Env = append(append(os.Environ(), b.env...), stubApplets,
+						"BASH_ENV="+hook, "TEST_SIGNAL_AT="+p.at, "TEST_SIGNAL="+strconv.Itoa(int(s.sig)),
+						"TEST_WAIT_FILE="+ready, "STUB_READY="+ready, "STUB_RECORD="+record, "STUB_PID="+pidFile)
+					if !p.started && !p.reaped {
+						// The formatter must not be needed before it exists.
+						cmd.Env = append(cmd.Env, "TEST_WAIT_FILE=")
+					}
+					output := &lockedOutput{}
+					cmd.Stdout = output
+					cmd.Stderr = output
+					// A formatter that outlives the script keeps the output pipe open.
+					cmd.WaitDelay = 5 * time.Second
+					t.Cleanup(func() {
+						if text, err := os.ReadFile(pidFile); err == nil {
+							if pid, err := strconv.Atoi(string(text)); err == nil {
+								if proc, err := os.FindProcess(pid); err == nil {
+									_ = proc.Kill()
+								}
+							}
+						}
+					})
+					runErr := cmd.Run()
+
+					var exit *exec.ExitError
+					if !errors.As(runErr, &exit) || exit.ExitCode() != s.code {
+						t.Fatalf("script exit = %v, want status %d\n%s", runErr, s.code, output.String())
+					}
+					if strings.Contains(output.String(), "wrote ") {
+						t.Fatalf("a canceled build must not publish:\n%s", output.String())
+					}
+					if p.started {
+						got, readErr := os.ReadFile(record)
+						if readErr != nil {
+							t.Fatalf("the formatter was not reaped before the script exited: %v\n%s", readErr, output.String())
+						}
+						if strings.TrimSpace(string(got)) != "present" {
+							t.Fatalf("formatter saw its staged image %q when it finished, want present: cleanup ran before the formatter stopped", got)
+						}
+					}
+					if text, err := os.ReadFile(pidFile); err == nil {
+						pid, convErr := strconv.Atoi(string(text))
+						if convErr != nil {
+							t.Fatal(convErr)
+						}
+						if proc, findErr := os.FindProcess(pid); findErr == nil && proc.Signal(syscall.Signal(0)) == nil {
+							t.Fatalf("formatter %d is still running", pid)
+						}
+					} else if p.started || p.reaped {
+						t.Fatalf("the formatter never started: %v", err)
+					}
+					if err := bystander.Process.Signal(syscall.Signal(0)); err != nil {
+						t.Fatalf("the cancellation stopped an unrelated process: %v", err)
+					}
+					data, readErr := os.ReadFile(b.out)
+					if hasOutput {
+						if readErr != nil || string(data) != earlier {
+							t.Fatalf("the earlier image = %q (%v), want it unchanged", data, readErr)
+						}
+					} else if !errors.Is(readErr, os.ErrNotExist) {
+						t.Fatalf("the first build left an output behind: %q (%v)", data, readErr)
+					}
+					entries, dirErr := os.ReadDir(b.dir)
+					if dirErr != nil {
+						t.Fatal(dirErr)
+					}
+					for _, e := range entries {
+						switch e.Name() {
+						case "bin", "guest", "tmp", "rootfs.ext4", "ready", "record", "mkfs.pid", "signal.env":
+						default:
+							t.Fatalf("the interrupted build left %q behind", e.Name())
+						}
+					}
+					b.requireNoScratch()
+				})
+			}
+		}
+	}
 }

@@ -1447,6 +1447,136 @@ describe("panel autofocus boundaries", () => {
       );
     });
 
+    function ControlledPopoverFixture({
+      autoFocus,
+      explicitFocus = false,
+      initialFocus,
+      renderChildren = false,
+    }: {
+      autoFocus?: boolean;
+      explicitFocus?: boolean;
+      initialFocus?: React.ComponentProps<
+        typeof PopoverContent
+      >["initialFocus"];
+      renderChildren?: boolean;
+    }) {
+      const [open, setOpen] = React.useState(false);
+      const [opener, setOpener] = React.useState<HTMLButtonElement | null>(
+        null,
+      );
+      const returnRef = React.useRef<HTMLButtonElement>(null);
+      const field = <TextField label="Critical" autoFocus={autoFocus} />;
+      return (
+        <>
+          <button type="button" ref={setOpener} onClick={() => setOpen(true)}>
+            Open
+          </button>
+          <button type="button" ref={returnRef}>
+            Return here
+          </button>
+          <Popover open={open} onOpenChange={setOpen}>
+            <PopoverContent
+              anchor={opener}
+              initialFocus={initialFocus}
+              finalFocus={explicitFocus ? () => returnRef.current : undefined}
+            >
+              {renderChildren ? (
+                () => field
+              ) : (
+                <>
+                  <PopoverTitle>Rename</PopoverTitle>
+                  {field}
+                </>
+              )}
+            </PopoverContent>
+          </Popover>
+        </>
+      );
+    }
+
+    test("focuses the marked field and restores a controlled ordinary opener after Escape", async () => {
+      render(<ControlledPopoverFixture autoFocus />);
+      const opener = await openPanel();
+      await waitFor(() => {
+        expect(document.activeElement).toBe(screen.getByLabelText("Critical"));
+      });
+
+      await closePanel("Escape");
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(document.activeElement).toBe(opener);
+      });
+    });
+
+    test("restores a controlled ordinary opener with render-function children", async () => {
+      render(<ControlledPopoverFixture autoFocus renderChildren />);
+      const opener = await openPanel();
+      await waitFor(() => {
+        expect(document.activeElement).toBe(screen.getByLabelText("Critical"));
+      });
+
+      await closePanel("Escape");
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(document.activeElement).toBe(opener);
+      });
+    });
+
+    test("restores a controlled ordinary opener when the field has no autoFocus", async () => {
+      render(<ControlledPopoverFixture />);
+      const opener = await openPanel();
+      await waitFor(() => {
+        expect(document.activeElement).toBe(screen.getByLabelText("Critical"));
+      });
+
+      await closePanel("Escape");
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(document.activeElement).toBe(opener);
+      });
+    });
+
+    test("honors explicit final focus for a controlled ordinary opener", async () => {
+      render(<ControlledPopoverFixture autoFocus explicitFocus />);
+      await openPanel();
+      await waitFor(() => {
+        expect(document.activeElement).toBe(screen.getByLabelText("Critical"));
+      });
+
+      await closePanel("Escape");
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(document.activeElement).toBe(
+          screen.getByRole("button", { name: "Return here" }),
+        );
+      });
+    });
+
+    test('leaves focus on a controlled ordinary opener with initialFocus="none"', async () => {
+      render(<ControlledPopoverFixture autoFocus initialFocus="none" />);
+      const opener = await openPanel();
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+      expect(screen.getByRole("dialog")).not.toBeNull();
+      expect(document.activeElement).toBe(opener);
+    });
+
+    test("restores the SDK trigger after Escape", async () => {
+      render(
+        <PopoverFixture>
+          <TextField label="Critical" autoFocus />
+        </PopoverFixture>,
+      );
+      const opener = await openPanel();
+      await waitFor(() => {
+        expect(document.activeElement).toBe(screen.getByLabelText("Critical"));
+      });
+
+      await closePanel("Escape");
+      await waitFor(() => expect(document.activeElement).toBe(opener));
+    });
+
     test("keeps the caller ref on the content", async () => {
       const ref = React.createRef<HTMLDivElement>();
       render(
@@ -2284,6 +2414,56 @@ describe("Select", () => {
       expect(
         screen
           .getByRole("option", { name: "Pilot version" })
+          .getAttribute("aria-selected"),
+      ).toBe("true");
+    });
+
+    test("uses the item identity from itemToValue to match the trigger label and the list option", async () => {
+      const lowercase = (value: string) => value.toLowerCase();
+      render(
+        <>
+          <Select label="Mapped" value="OPTION" itemToValue={lowercase}>
+            <SelectOption value="option">Selected label</SelectOption>
+          </Select>
+          <Select
+            label="Unmatched mapped"
+            value="OTHER"
+            itemToValue={lowercase}
+          >
+            <SelectOption value="option">Selected label</SelectOption>
+          </Select>
+          <Select
+            label="Comparator wins"
+            value="OPTION"
+            itemToValue={lowercase}
+            isItemEqualToValue={() => false}
+          >
+            <SelectOption value="option">Selected label</SelectOption>
+          </Select>
+          <Select label="Strict" value="OPTION">
+            <SelectOption value="option">Selected label</SelectOption>
+          </Select>
+        </>,
+      );
+
+      const trigger = screen.getByRole("combobox", { name: "Mapped" });
+      expect(trigger.textContent).toBe("Selected label");
+      expect(
+        screen.getByRole("combobox", { name: "Unmatched mapped" }).textContent,
+      ).toBe("OTHER");
+      expect(
+        screen.getByRole("combobox", { name: "Comparator wins" }).textContent,
+      ).toBe("OPTION");
+      expect(screen.getByRole("combobox", { name: "Strict" }).textContent).toBe(
+        "OPTION",
+      );
+
+      await act(async () => {
+        fireEvent.click(trigger);
+      });
+      expect(
+        screen
+          .getByRole("option", { name: "Selected label" })
           .getAttribute("aria-selected"),
       ).toBe("true");
     });
@@ -3281,6 +3461,23 @@ describe("Tabs", () => {
     expect(block(".dui-tabs-tab[data-selected]")).toContain(
       "color: var(--dui-color-text)",
     );
+  });
+
+  // The selection marker is the 2px border, so the focus ring must start
+  // 1px past it (-5px = -(2px border + 1px gap + 2px ring)) instead of
+  // covering it. The ring does not touch the border, so the sizes stay.
+  test("keeps the selected tab marker visible beside the focus ring", () => {
+    const focus = block(".dui-tabs-tab:focus-visible");
+    expect(focus).toContain("outline: 2px solid var(--dui-color-focus-ring)");
+    expect(focus).toContain("outline-offset: -5px");
+    expect(block(".dui-tabs-tab")).toContain("border-bottom: 2px solid");
+    expect(block('.dui-tabs-tab[data-orientation="vertical"]')).toContain(
+      "border-inline-end: 2px solid transparent",
+    );
+    // The vertical rule only rounds the corners, so it keeps the offset.
+    expect(
+      block('.dui-tabs-tab[data-orientation="vertical"]:focus-visible'),
+    ).not.toContain("outline-offset");
   });
 
   test("lays vertical tabs out as a column beside the panel", () => {

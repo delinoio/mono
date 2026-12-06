@@ -282,7 +282,10 @@ export const OrganizationService: GenService<{
     output: typeof DeleteOrganizationResponseSchema;
   },
   /**
-   * Make another member the owner. The previous owner becomes admin.
+   * Make another member the owner. The previous owner becomes admin. A
+   * successful transfer removes the billing link of the organization. The new
+   * owner must link a billing account (BillingService.LinkAccount) to resume
+   * billing-gated operations.
    *
    * @generated from rpc delino.ownsand.v1.OrganizationService.TransferOwnership
    */

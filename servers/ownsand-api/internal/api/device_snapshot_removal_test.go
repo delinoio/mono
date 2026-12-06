@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/events"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
 
@@ -144,6 +145,28 @@ func TestRemoveDeviceDeletesDetachedSnapshotWithoutExport(t *testing.T) {
 	if n := templateRowCount(t, env, snapID); n != 0 {
 		t.Fatalf("template rows = %d, want 0", n)
 	}
+	// The removed last holder gets the event, once: its copy row was deleted
+	// before the snapshot record, so the event needs the departing device as
+	// an explicit recipient. A repeated removal changes nothing.
+	if n := snapshotDeletedEventCount(t, env, snapID, devB.ID); n != 1 {
+		t.Fatalf("snapshot-deleted events for the removed holder = %d, want 1", n)
+	}
+	removeDeviceRPCForCopyTest(t, org, devB.ID)
+	if n := snapshotDeletedEventCount(t, env, snapID, devB.ID); n != 1 {
+		t.Fatalf("snapshot-deleted events after a repeated removal = %d, want 1", n)
+	}
+}
+
+// snapshotDeletedEventCount counts the snapshot-deleted control events of one
+// snapshot that are addressed to one device.
+func snapshotDeletedEventCount(t *testing.T, env *testenv.Env, snapID, deviceID string) int {
+	t.Helper()
+	var n int
+	if err := env.DB.Pool.QueryRow(context.Background(), "SELECT count(*) FROM control_events WHERE snapshot_id = $1 AND device_id = $2 AND kind = $3",
+		snapID, deviceID, int16(events.KindSnapshotDeleted)).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
 
 // TestRemoveDeviceKeepsDetachedSnapshotWithExport checks that a detached,
@@ -159,6 +182,9 @@ func TestRemoveDeviceKeepsDetachedSnapshotWithExport(t *testing.T) {
 	removeDeviceRPCForCopyTest(t, org, devB.ID)
 	if n := snapshotRowCount(t, env, snapID); n != 1 {
 		t.Fatalf("snapshot rows = %d, want 1: the export is still usable", n)
+	}
+	if n := snapshotDeletedEventCount(t, env, snapID, devB.ID); n != 0 {
+		t.Fatalf("snapshot-deleted events = %d, want 0: the snapshot was not deleted", n)
 	}
 }
 

@@ -420,19 +420,41 @@ func TestLogtoRedirectFailuresOmitDestination(t *testing.T) {
 
 	t.Run("timeout after redirect", func(t *testing.T) {
 		t.Parallel()
+		// reached records the destination request so the subtest can prove that the
+		// timeout happened after the redirect and not on the initial request.
+		reached := make(chan string, 1)
+		// release unblocks the handlers at cleanup so that server.Close stays bounded
+		// even when the client never closes its connection.
+		release := make(chan struct{})
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/oidc/token" {
 				http.Redirect(w, r, "/same?"+secret, http.StatusTemporaryRedirect)
 				return
 			}
+			select {
+			case reached <- r.URL.Path + "?" + r.URL.RawQuery:
+			default:
+			}
 			// Read the body so the server notices the client closing the connection.
 			_, _ = io.Copy(io.Discard, r.Body)
-			<-r.Context().Done()
+			select {
+			case <-r.Context().Done():
+			case <-release:
+			}
 		}))
 		defer server.Close()
+		defer close(release)
 		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 		defer cancel()
 		_, err := Config{Endpoint: server.URL, AppID: "test-app"}.Refresh(ctx, placeholder)
+		select {
+		case got := <-reached:
+			if want := "/same?" + secret; got != want {
+				t.Fatalf("destination handler received %q, want %q (error: %v)", got, want, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("destination handler never received the redirected request; the timeout did not follow the redirect (error: %v)", err)
+		}
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("got %v, want context.DeadlineExceeded", err)
 		}

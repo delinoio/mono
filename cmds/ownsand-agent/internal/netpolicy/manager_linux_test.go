@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -19,6 +20,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -552,13 +554,68 @@ func TestAttachCancellationRollsBack(t *testing.T) {
 	}
 }
 
-// tapDeviceExists confirms an absent device without root.
-func TestTapDeviceExistsAbsent(t *testing.T) {
-	if tapDeviceExists(TapName(1<<14 - 1)) {
-		t.Fatal("a device that does not exist is reported as present")
+// tapDeviceExistsWith treats only a confirmed "no such network interface"
+// lookup error as absent; presence and unknown lookup failures keep the
+// reservation. The lookup is controlled, so the outcome does not depend on
+// the interfaces of the host.
+func TestTapDeviceExistsWith(t *testing.T) {
+	t.Parallel()
+	tap := TapName(1<<14 - 1)
+	tests := []struct {
+		name   string
+		lookup func(string) (*net.Interface, error)
+		want   bool
+	}{
+		{
+			name:   "absent",
+			lookup: func(string) (*net.Interface, error) { return nil, errors.New(errNoSuchInterface) },
+			want:   false,
+		},
+		{
+			name: "absent wrapped in a lookup error",
+			lookup: func(string) (*net.Interface, error) {
+				return nil, &net.OpError{Op: "route", Net: "ip+net", Err: errors.New(errNoSuchInterface)}
+			},
+			want: false,
+		},
+		{
+			name:   "present",
+			lookup: func(name string) (*net.Interface, error) { return &net.Interface{Name: name}, nil },
+			want:   true,
+		},
+		{
+			name:   "unexpected lookup error",
+			lookup: func(string) (*net.Interface, error) { return nil, errors.New("permission denied") },
+			want:   true,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var asked string
+			lookup := func(name string) (*net.Interface, error) {
+				asked = name
+				return tc.lookup(name)
+			}
+			if got := tapDeviceExistsWith(lookup, tap); got != tc.want {
+				t.Fatalf("tapDeviceExistsWith = %t, want %t", got, tc.want)
+			}
+			if asked != tap {
+				t.Fatalf("looked up %q, want %q", asked, tap)
+			}
+		})
+	}
+}
+
+// tapDeviceExists reports the loopback interface, which every Linux host
+// has, as present through the real lookup.
+func TestTapDeviceExistsLoopbackPresent(t *testing.T) {
+	t.Parallel()
+	if _, err := net.InterfaceByName("lo"); err != nil {
+		t.Skipf("no loopback interface in this environment: %v", err)
 	}
 	if !tapDeviceExists("lo") {
-		t.Skip("no loopback interface in this environment")
+		t.Fatal("the loopback interface is reported as absent")
 	}
 }
 
@@ -879,18 +936,24 @@ func TestTableStateMapsNftErrors(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		script     string
+		raw        string // executable content written as is, without the argument guard
 		state      nftTableState
 		diagnostic string
 	}{
 		{name: "present", script: "exit 0", state: nftTablePresent},
 		{name: "missing table", script: "echo 'Error: No such file or directory' >&2; exit 1", state: nftTableAbsent},
 		{name: "missing executable", state: nftTableAbsent},
+		{name: "start failure", raw: "#!/nonexistent/interpreter-ownsand-test\n", state: nftTableUnknown, diagnostic: "no such file or directory"},
 		{name: "unknown", script: "echo 'operation not permitted' >&2; exit 1", state: nftTableUnknown, diagnostic: "operation not permitted"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			t.Setenv("PATH", dir)
-			if tc.script != "" {
+			if tc.raw != "" {
+				if err := os.WriteFile(filepath.Join(dir, "nft"), []byte(tc.raw), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			} else if tc.script != "" {
 				script := "#!/bin/sh\n[ \"$*\" = 'list table inet ownsand' ] || exit 2\n" + tc.script + "\n"
 				if err := os.WriteFile(filepath.Join(dir, "nft"), []byte(script), 0o755); err != nil {
 					t.Fatal(err)
@@ -1132,11 +1195,21 @@ func useIPRouteDump(t *testing.T, dump func(context.Context) ([]byte, error)) {
 	t.Cleanup(func() { ipRouteDump = old })
 }
 
-// HostRoutes collects the routes of every IPv4 table, and the block set
+// emptyHostRouteReaders returns readers that succeed with no data apart from
+// the IPv4 route dump the test supplies, so the collection logic runs
+// without procfs, the `ip` command or the host's interfaces.
+func emptyHostRouteReaders(dump string) hostRouteReaders {
+	return hostRouteReaders{
+		ipv4Dump:          func(context.Context) ([]byte, error) { return []byte(dump), nil },
+		ipv6Routes:        func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("")), nil },
+		interfacePrefixes: func() ([]netip.Prefix, error) { return nil, nil },
+	}
+}
+
+// The collection reads the routes of every IPv4 table, and the block set
 // holds the prefix of a secondary table with its IPv4-mapped and NAT64 forms.
-func TestHostRoutesCollectsSecondaryTables(t *testing.T) {
-	useIPRouteDump(t, func(context.Context) ([]byte, error) { return []byte(ipRouteShowFixture), nil })
-	routes, onLink, err := HostRoutes()
+func TestCollectHostRoutesCollectsSecondaryTables(t *testing.T) {
+	routes, onLink, err := collectHostRoutes(t.Context(), emptyHostRouteReaders(ipRouteShowFixture))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1147,6 +1220,73 @@ func TestHostRoutesCollectsSecondaryTables(t *testing.T) {
 	v4, v6 := Blocked(routes, onLink)
 	if !has(v4, "198.51.100.0/24") || !has(v6, "::ffff:198.51.100.0/120") || !has(v6, "64:ff9b::c633:6400/120") {
 		t.Fatal("block set lacks the prefix of the secondary table or its mapped and NAT64 forms")
+	}
+}
+
+// A missing IPv6 route table is tolerated; every other read error of an
+// ancillary source is returned unchanged.
+func TestCollectHostRoutesAncillaryReaders(t *testing.T) {
+	sentinel := errors.New("reader failed")
+	tests := []struct {
+		name    string
+		mutate  func(*hostRouteReaders)
+		wantErr error
+	}{
+		{
+			name: "missing IPv6 table",
+			mutate: func(r *hostRouteReaders) {
+				r.ipv6Routes = func() (io.ReadCloser, error) {
+					return nil, &fs.PathError{Op: "open", Path: "ipv6_route", Err: os.ErrNotExist}
+				}
+			},
+		},
+		{
+			name: "IPv6 table open error",
+			mutate: func(r *hostRouteReaders) {
+				r.ipv6Routes = func() (io.ReadCloser, error) { return nil, sentinel }
+			},
+			wantErr: sentinel,
+		},
+		{
+			name: "IPv6 table read error",
+			mutate: func(r *hostRouteReaders) {
+				r.ipv6Routes = func() (io.ReadCloser, error) { return io.NopCloser(iotest.ErrReader(sentinel)), nil }
+			},
+			wantErr: sentinel,
+		},
+		{
+			name: "interface prefixes error",
+			mutate: func(r *hostRouteReaders) {
+				r.interfacePrefixes = func() ([]netip.Prefix, error) { return nil, sentinel }
+			},
+			wantErr: sentinel,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			readers := emptyHostRouteReaders(ipRouteShowFixture)
+			tt.mutate(&readers)
+			routes, onLink, err := collectHostRoutes(t.Context(), readers)
+			if tt.wantErr == nil {
+				if err != nil || len(routes) == 0 {
+					t.Fatalf("collectHostRoutes = %v, %v, want the IPv4 routes and no error", routes, err)
+				}
+				return
+			}
+			if !errors.Is(err, tt.wantErr) || routes != nil || onLink != nil {
+				t.Fatalf("collectHostRoutes = %v, %v, %v, want no result and %v", routes, onLink, err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// The IPv4 route dump error is returned and no routes are reported.
+func TestCollectHostRoutesDumpError(t *testing.T) {
+	sentinel := errors.New("ip failed")
+	readers := emptyHostRouteReaders("")
+	readers.ipv4Dump = func(context.Context) ([]byte, error) { return nil, sentinel }
+	if routes, _, err := collectHostRoutes(t.Context(), readers); !errors.Is(err, sentinel) || routes != nil {
+		t.Fatalf("collectHostRoutes = %v, %v, want the dump error", routes, err)
 	}
 }
 
@@ -1549,9 +1689,9 @@ func TestCleanupHostReportsFailuresAndAttemptsEverything(t *testing.T) {
 // during the deletion, and a table that nft reports as missing.
 func TestCleanupHostAbsentResourcesAreClean(t *testing.T) {
 	for _, tableErr := range []error{
-		errors.New("netpolicy: nft delete table inet ownsand: exit status 1: Error: Could not process rule: No such file or directory"),
-		fmt.Errorf("netpolicy: nft: %w", exec.ErrNotFound),
-		errors.New("table does not exist"),
+		&commandError{command: "nft delete table inet ownsand", exited: true, stderr: "Error: Could not process rule: No such file or directory"},
+		&commandError{command: "nft delete table inet ownsand", err: &exec.Error{Name: "nft", Err: exec.ErrNotFound}},
+		&commandError{command: "nft delete table inet ownsand", exited: true, stderr: "table does not exist"},
 	} {
 		f := &fakeCleanupHost{
 			taps: []string{"osb-00000000001"},
@@ -1622,8 +1762,8 @@ func TestCleanupHostTableTimeout(t *testing.T) {
 		listTaps: func() ([]string, error) { return nil, nil },
 		run: func(ctx context.Context, _ string, _ ...string) error {
 			<-ctx.Done()
-			// The message matches the "absent" patterns on purpose.
-			return fmt.Errorf("table does not exist: %w", ctx.Err())
+			// The diagnostic matches the "absent" patterns on purpose.
+			return fmt.Errorf("deadline: %w", errors.Join(ctx.Err(), &commandError{exited: true, stderr: "table does not exist"}))
 		},
 		tapExists: func(string) bool { return true },
 		timeout:   20 * time.Millisecond,
@@ -1648,5 +1788,44 @@ func TestCleanupHostRetryAfterPartialFailure(t *testing.T) {
 	f.cmds = nil
 	if err := cleanupHost(discardLogger(), f.ops()); err != nil {
 		t.Fatalf("retry: %v", err)
+	}
+}
+
+// A start failure of nft (here a script whose interpreter is missing, which
+// os/exec reports as "no such file or directory") is not an absent table:
+// the clean-up reports it, while a missing-table diagnostic of a running nft
+// and a missing nft executable still count as clean.
+func TestCleanupHostReportsNftStartFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		content string // executable content of nft; empty means no nft
+		wantErr bool
+	}{
+		{name: "missing executable"},
+		{name: "missing table diagnostic", content: "#!/bin/sh\necho 'Error: No such file or directory' >&2\nexit 1\n"},
+		{name: "start failure", content: "#!/nonexistent/interpreter-ownsand-test\n", wantErr: true},
+		{name: "other failure", content: "#!/bin/sh\necho 'operation not permitted' >&2\nexit 1\n", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("PATH", dir)
+			if tc.content != "" {
+				if err := os.WriteFile(filepath.Join(dir, "nft"), []byte(tc.content), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ops := hostCleanupOps{
+				listTaps:  func() ([]string, error) { return nil, nil },
+				run:       run,
+				tapExists: func(string) bool { return true },
+			}
+			err := cleanupHost(discardLogger(), ops)
+			if tc.wantErr != (err != nil) {
+				t.Fatalf("cleanupHost error = %v, want error: %v", err, tc.wantErr)
+			}
+			if err != nil && !strings.Contains(err.Error(), "delete nftables table inet ownsand") {
+				t.Fatalf("error %q does not name the table", err)
+			}
+		})
 	}
 }

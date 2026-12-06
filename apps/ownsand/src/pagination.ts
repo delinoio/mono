@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+import { Code, ConnectError } from "@connectrpc/connect";
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { type BoundaryQuery, isTerminalError } from "./components/ui.tsx";
 
 interface TokenPage {
@@ -36,6 +37,18 @@ function getNextPageParam(
 }
 
 const repeatedContinuationError = new Error("Repeated list continuation token");
+
+/**
+ * Stands for a continuation request that the server rejected with
+ * `invalid_argument`. A plain error, like `repeatedContinuationError`, so
+ * `ErrorNotice` offers **Try again**: the rejected token is stale, and the
+ * retry starts from the first page instead of sending it again.
+ */
+const rejectedContinuationError = new Error("Rejected list continuation token");
+
+function isInvalidArgumentError(error: unknown): boolean {
+  return error instanceof ConnectError && error.code === Code.InvalidArgument;
+}
 
 /** The part of a cached query that tells which request failed. */
 interface QueryRequestState {
@@ -145,9 +158,15 @@ export interface FollowedPages {
   isIncomplete: boolean;
   /** Whether the console is loading a later page now. */
   isLoadingMore: boolean;
-  /** A transient later-page failure or a repeated continuation token. */
+  /**
+   * A transient later-page failure, a repeated continuation token or a
+   * continuation token that the server rejected.
+   */
   loadMoreError: Error | null;
-  /** Retries the failed page or refreshes from the start after a repeated token. */
+  /**
+   * Retries the failed page, or refreshes from the first page after a
+   * repeated or rejected token.
+   */
   retryLoadMore: () => void;
   /** The terminal error of the last later-page request. */
   terminalLoadMoreError: Error | null;
@@ -165,7 +184,10 @@ export interface FollowedPages {
  * list incomplete and lets the user retry from the last loaded page. A
  * terminal error replaces the list. Automatic refetch triggers leave the
  * failed query in place (see `FOLLOW_ALL_PAGES_OPTIONS`). A repeated token
- * also leaves the list incomplete, but its retry starts at the first page.
+ * also leaves the list incomplete, but its retry starts at the first page. So
+ * does a token that the server rejects with `invalid_argument`: the same
+ * token fails the same way, so the retry refreshes the loaded pages from the
+ * first page and follows the new token.
  * A terminal full refresh also stops paging until a refresh succeeds.
  */
 export function useFollowAllPages(
@@ -215,20 +237,37 @@ export function useFollowAllPages(
   const terminalLoadMoreError = isTerminalError(continuationError)
     ? continuationError
     : null;
+  // The retry of a rejected token is a refetch, and a refetch resets which
+  // request failed, while the query keeps the rejected error until the
+  // refetch succeeds. Without this memory, the console would show that stale
+  // error as a failed refresh of the loaded rows during the retry.
+  const [rejectedError, setRejectedError] = useState<Error | null>(null);
+  const freshRejectedError = isInvalidArgumentError(continuationError)
+    ? continuationError
+    : null;
+  if (freshRejectedError !== null && freshRejectedError !== rejectedError) {
+    setRejectedError(freshRejectedError);
+  }
+  const rejectedContinuation =
+    freshRejectedError !== null ||
+    (isFetching && rejectedError !== null && query.error === rejectedError);
   const loadMoreError = hasTerminalError
     ? null
     : repeatedContinuation
       ? repeatedContinuationError
-      : continuationError;
+      : rejectedContinuation
+        ? rejectedContinuationError
+        : continuationError;
+  const restartsFromFirstPage = repeatedContinuation || rejectedContinuation;
 
   const retryLoadMore = useCallback(() => {
     if (loadMoreError === null) return;
-    if (repeatedContinuation) {
+    if (restartsFromFirstPage) {
       void refetch({ cancelRefetch: false });
     } else {
       void fetchNextPage({ cancelRefetch: false });
     }
-  }, [fetchNextPage, loadMoreError, refetch, repeatedContinuation]);
+  }, [fetchNextPage, loadMoreError, refetch, restartsFromFirstPage]);
 
   return {
     isIncomplete:

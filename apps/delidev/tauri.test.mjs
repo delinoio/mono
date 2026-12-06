@@ -13,6 +13,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -26,6 +27,7 @@ import {
   hasAlphaChannel,
   readPngHeader,
 } from "./mobile-icons.mjs";
+import { stopProcessGroup } from "./process-group.mjs";
 import { patchCefLinuxDependencies } from "./tauri-debian-cli.mjs";
 
 // `workspacePrefix` names the temporary workspace directory. `preloads` lists
@@ -197,10 +199,11 @@ console.log(JSON.stringify(result));
       },
     );
   const invoke = (args, env = {}) => launch(spawnSync, args, env);
-  const start = (args, env = {}) =>
+  const start = (args, env = {}, options = {}) =>
     launch(spawn, args, env, {
       detached: true,
       stdio: ["pipe", "pipe", "inherit"],
+      ...options,
     });
   const run = (...args) => {
     const result = invoke(args);
@@ -277,7 +280,7 @@ test("passes leading help and version flags directly to the stock CLI", (t) => {
   ]) {
     const { run, staging } = fixture(t, platform);
     for (const command of ["build", "bundle"]) {
-      for (const flag of ["--help", "-h", "--version", "-V", "-vh"]) {
+      for (const flag of ["--help", "-h", "--version", "-V", "-vh", "-dV"]) {
         const args = [flag, command, "--config", embedCef, "--bundles", format];
         assert.deepEqual(run(...args), { cli: "stock", args });
         assert.deepEqual(readdirSync(staging), []);
@@ -293,7 +296,7 @@ test("passes subcommand version queries directly to the stock CLI", (t) => {
   ]) {
     const { run, staging } = fixture(t, platform);
     for (const command of ["build", "bundle"]) {
-      for (const version of ["--version", "-V"]) {
+      for (const version of ["--version", "-V", "-dV", "-vV"]) {
         const args = [
           command,
           "--config",
@@ -1435,11 +1438,49 @@ console.log(JSON.stringify({ children }));`,
   );
 }
 
-async function startHookFixture(t, heldMode) {
-  const { root, staging, start } = fixture(t);
+// Preload that makes the process-table probes fail the way an unreadable
+// procfs does. DELIDEV_TEST_NO_GROUP_PROBE also blocks the presence-only
+// kill(-group, 0) probe with EPERM, so no probe can answer.
+function writeProbeFailureShim(root) {
+  writeFileSync(
+    join(root, "probe-failure.cjs"),
+    `const fs = require("node:fs");
+const readdirSync = fs.readdirSync;
+fs.readdirSync = (path, ...rest) => {
+  if (path === "/proc") {
+    throw Object.assign(new Error("EACCES: procfs is unreadable"), { code: "EACCES" });
+  }
+  return readdirSync(path, ...rest);
+};
+const kill = process.kill;
+process.kill = (pid, signal) => {
+  if (process.env.DELIDEV_TEST_NO_GROUP_PROBE && pid < 0 && signal === 0) {
+    throw Object.assign(new Error("EPERM: not permitted"), { code: "EPERM" });
+  }
+  return kill.call(process, pid, signal);
+};
+`,
+  );
+}
+
+// A PATH that finds node but not ps.
+function pathWithoutPs(root) {
+  const bin = join(root, "bin-without-ps");
+  mkdirSync(bin);
+  symlinkSync(process.execPath, join(bin, "node"));
+  return bin;
+}
+
+async function startHookFixture(t, heldMode, { preloads, env, stdio } = {}) {
+  const { root, staging, start } = fixture(t, process.platform, { preloads });
   const hookExit = join(root, "hook-exit");
   writeHookFixture(root, join(root, "held-hook.mjs"), hookExit, heldMode);
-  const wrapper = start(debianArgs("bundle"));
+  if (preloads) writeProbeFailureShim(root);
+  const wrapper = start(debianArgs("bundle"), env?.(root), stdio && { stdio });
+  let stderr = "";
+  wrapper.stderr?.on("data", (chunk) => {
+    stderr += chunk;
+  });
   const closed = once(wrapper, "close");
   const tracked = [];
   let completed = false;
@@ -1456,6 +1497,7 @@ async function startHookFixture(t, heldMode) {
     closed,
     lines,
     tracked,
+    stderr: () => stderr,
     complete: () => {
       completed = true;
     },
@@ -1483,6 +1525,69 @@ test(
       assert.equal(isAlive(pid), false);
     }
     assert.deepEqual(readdirSync(fx.staging), []);
+    fx.complete();
+  },
+);
+
+test(
+  "still escalates to SIGKILL on SIGTERM when procfs cannot be enumerated",
+  { ...linuxOnly, timeout: 10000 },
+  async (t) => {
+    const fx = await startHookFixture(t, "stubborn", {
+      preloads: ["probe-failure.cjs"],
+    });
+    const { cliPid } = await nextLine(fx.lines, READINESS_TIMEOUT_MS, "cliPid");
+    fx.tracked.push(cliPid);
+    let ready;
+    while (!ready) {
+      const message = await nextLine(fx.lines, READINESS_TIMEOUT_MS, "hooks");
+      if (message.hookPid) fx.tracked.push(message.hookPid);
+      else ready = message;
+    }
+    const canceledAt = Date.now();
+    fx.wrapper.kill("SIGTERM");
+    assert.deepEqual(await fx.closed, [143, null]);
+    // The stubborn hook ignores SIGTERM, so only the SIGKILL escalation after
+    // one second can end it. The ps probe keeps the wrapper waiting until then.
+    assert.ok(Date.now() - canceledAt >= 900);
+    for (const pid of ready.children) {
+      await waitUntilDead(pid);
+      assert.equal(isAlive(pid), false);
+    }
+    assert.deepEqual(readdirSync(fx.staging), []);
+    fx.complete();
+  },
+);
+
+test(
+  "keeps notice staging when no probe can verify that the group ended",
+  { ...linuxOnly, timeout: 15000 },
+  async (t) => {
+    const fx = await startHookFixture(t, "stubborn", {
+      preloads: ["probe-failure.cjs"],
+      env: (root) => ({
+        PATH: pathWithoutPs(root),
+        DELIDEV_TEST_NO_GROUP_PROBE: "1",
+      }),
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    const { cliPid } = await nextLine(fx.lines, READINESS_TIMEOUT_MS, "cliPid");
+    fx.tracked.push(cliPid);
+    let ready;
+    while (!ready) {
+      const message = await nextLine(fx.lines, READINESS_TIMEOUT_MS, "hooks");
+      if (message.hookPid) fx.tracked.push(message.hookPid);
+      else ready = message;
+    }
+    fx.wrapper.kill("SIGTERM");
+    assert.deepEqual(await fx.closed, [143, null]);
+    // SIGKILL still ended every process, but the wrapper could not verify it.
+    for (const pid of ready.children) {
+      await waitUntilDead(pid);
+      assert.equal(isAlive(pid), false);
+    }
+    assert.equal(readdirSync(fx.staging).length, 1);
+    assert.match(fx.stderr(), /Could not verify .* Kept the staging directory/);
     fx.complete();
   },
 );
@@ -1750,6 +1855,137 @@ test(
   },
 );
 
+// Simulate a process group for stopProcessGroup. The clock only advances
+// through delay(), so the one-second escalation and the bounded verification
+// phase run instantly. `diesOn` lists the signals that end the group.
+function groupDoubles({
+  diesOn = ["SIGKILL"],
+  diesAfterMs,
+  platform = "linux",
+  procfs = "readable",
+  ps = "readable",
+  presence = "readable",
+} = {}) {
+  const group = 4242;
+  const state = { time: 0, alive: true, signals: [] };
+  const end = () => {
+    state.alive = false;
+  };
+  const live = () =>
+    state.alive &&
+    (diesAfterMs === undefined || state.time < diesAfterMs || !diesOn.length);
+  const operations = {
+    platform: () => platform,
+    listProcesses: () => {
+      if (procfs === "unreadable") throw new Error("EACCES: /proc");
+      return ["1", String(group + 1)];
+    },
+    readStat: (pid) => {
+      if (procfs === "entry-error") {
+        throw Object.assign(new Error("EIO"), { code: "EIO" });
+      }
+      if (pid === "1") return "1 (init) S 0 1 1 0";
+      return `${pid} (node) ${live() ? "S" : "Z"} 1 ${group} ${group} 0`;
+    },
+    psTable: () => {
+      if (ps === "unavailable") throw new Error("ENOENT: ps");
+      if (ps === "timeout") {
+        throw Object.assign(new Error("spawnSync ps ETIMEDOUT"), {
+          code: "ETIMEDOUT",
+        });
+      }
+      return `1 Ss\n${live() ? group : 7} S\n`;
+    },
+    kill: (pid, signal) => {
+      assert.equal(pid, -group);
+      if (signal === 0) {
+        if (presence === "forbidden") {
+          throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+        }
+      } else state.signals.push(signal);
+      if (!state.alive || (signal === 0 && !live())) {
+        throw Object.assign(new Error("ESRCH"), { code: "ESRCH" });
+      }
+      if (diesOn.includes(signal)) {
+        if (diesAfterMs === undefined) end();
+        else state.alive = state.time < diesAfterMs;
+      }
+    },
+    now: () => state.time,
+    delay: async (milliseconds) => {
+      state.time += milliseconds;
+      if (diesAfterMs !== undefined && state.time >= diesAfterMs) {
+        if (state.signals.some((signal) => diesOn.includes(signal))) end();
+      }
+    },
+  };
+  return { group, state, operations };
+}
+
+test("process group stop skips escalation when the group exits promptly", async () => {
+  const { group, state, operations } = groupDoubles({
+    diesOn: ["SIGTERM"],
+    diesAfterMs: 100,
+  });
+  assert.equal(await stopProcessGroup(group, "SIGTERM", operations), true);
+  assert.deepEqual(state.signals, ["SIGTERM"]);
+  assert.ok(state.time < 1000);
+});
+
+for (const [name, doubles] of [
+  [
+    "procfs enumeration fails and ps reports the group",
+    { procfs: "unreadable" },
+  ],
+  [
+    "a procfs entry cannot be read and ps reports the group",
+    { procfs: "entry-error" },
+  ],
+  [
+    "procfs fails and ps times out, so only the presence probe answers",
+    { procfs: "unreadable", ps: "timeout" },
+  ],
+  [
+    "procfs and ps are unavailable, so only the presence probe answers",
+    { procfs: "unreadable", ps: "unavailable" },
+  ],
+  ["macOS has no procfs", { platform: "darwin", ps: "unavailable" }],
+]) {
+  test(`process group stop escalates to SIGKILL when ${name}`, async () => {
+    const { group, state, operations } = groupDoubles(doubles);
+    assert.equal(await stopProcessGroup(group, "SIGTERM", operations), true);
+    assert.deepEqual(state.signals, ["SIGTERM", "SIGKILL"]);
+    assert.ok(state.time >= 1000, `escalated after ${state.time} ms`);
+    assert.ok(state.time < 1100, `escalated after ${state.time} ms`);
+  });
+}
+
+test("process group stop reports an unverified group after the bounded phase", async () => {
+  // Every probe fails: ps is missing, procfs is unreadable and the presence
+  // probe is forbidden. SIGKILL still goes out at one second.
+  const { group, state, operations } = groupDoubles({
+    procfs: "unreadable",
+    ps: "unavailable",
+    presence: "forbidden",
+  });
+  assert.equal(await stopProcessGroup(group, "SIGINT", operations), false);
+  assert.deepEqual(state.signals, ["SIGINT", "SIGKILL"]);
+  assert.ok(state.time >= 6000 && state.time < 6100, `${state.time} ms`);
+});
+
+test("process group stop reports a group that survives SIGKILL", async () => {
+  const { group, state, operations } = groupDoubles({ diesOn: [] });
+  assert.equal(await stopProcessGroup(group, "SIGTERM", operations), false);
+  assert.deepEqual(state.signals, ["SIGTERM", "SIGKILL"]);
+});
+
+test("process group stop does not escalate for a group that is already gone", async () => {
+  const { group, state, operations } = groupDoubles();
+  state.alive = false;
+  assert.equal(await stopProcessGroup(group, "SIGTERM", operations), true);
+  assert.deepEqual(state.signals, ["SIGTERM"]);
+});
+
 // Install the real Linux CLI builder with offline crates and stub Rust tools.
 // The fixture crates carry the pinned patch targets. Their checksums replace
 // the published ones, so the builder runs unchanged without the network.
@@ -1839,13 +2075,7 @@ import { appendFileSync, chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 const { FIXTURE_CARGO_MODE, FIXTURE_CARGO_RUNS } = process.env;
-if (FIXTURE_CARGO_MODE === "block") {
-  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
-    stdio: "ignore",
-  });
-  console.log(JSON.stringify({ cargoPid: process.pid, childPid: child.pid }));
-  setInterval(() => {}, 1000);
-} else {
+const build = () => {
   const args = process.argv.slice(2);
   const target = args[args.indexOf("--target") + 1];
   const output = join(args[args.indexOf("--target-dir") + 1], target, "release");
@@ -1854,6 +2084,26 @@ if (FIXTURE_CARGO_MODE === "block") {
   writeFileSync(executable, '#!/usr/bin/env node\\nconsole.log(JSON.stringify({ cli: "built", args: process.argv.slice(2) }));\\n');
   chmodSync(executable, 0o755);
   appendFileSync(FIXTURE_CARGO_RUNS, "run\\n");
+};
+if (FIXTURE_CARGO_MODE === "block") {
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+    stdio: "ignore",
+  });
+  console.log(JSON.stringify({ cargoPid: process.pid, childPid: child.pid }));
+  setInterval(() => {}, 1000);
+} else if (FIXTURE_CARGO_MODE === "finish-on-signal") {
+  // A Cargo that handles the forwarded signal by finishing its output and
+  // exiting with status zero.
+  for (const signal of ["SIGINT", "SIGTERM"]) {
+    process.on(signal, () => {
+      build();
+      process.exit(0);
+    });
+  }
+  console.log(JSON.stringify({ cargoPid: process.pid }));
+  setInterval(() => {}, 1000);
+} else {
+  build();
 }
 `,
     { mode: 0o755 },
@@ -1945,6 +2195,62 @@ for (const [signal, status] of [
   );
 }
 
+for (const [signal, status] of [
+  ["SIGTERM", 143],
+  ["SIGINT", 130],
+]) {
+  test(
+    `publishes no CLI when Cargo exits with status zero after ${signal}`,
+    { ...linuxOnly, timeout: 15000 },
+    async (t) => {
+      const { staging, start, invoke, env, cacheEntries, workspace } =
+        coldCacheFixture(t);
+      const wrapper = start(debianArgs("build"), env("finish-on-signal"));
+      const closed = once(wrapper, "close");
+      let cargoPid;
+      let completed = false;
+      t.after(async () => {
+        if (!completed) killFixtureGroups(cargoPid, wrapper.pid);
+        await closed;
+      });
+
+      const lines = createInterface({ input: wrapper.stdout })[
+        Symbol.asyncIterator
+      ]();
+      ({ cargoPid } = await nextLine(lines, READINESS_TIMEOUT_MS, "cargoPid"));
+      process.kill(signal === "SIGINT" ? -wrapper.pid : wrapper.pid, signal);
+      assert.deepEqual(await closed, [status, null]);
+      // The stub finished its output and exited with status zero, so only the
+      // wrapper's cancellation check keeps the executable out of the cache.
+      assert.equal(
+        readFileSync(join(workspace, "cargo-runs"), "utf8"),
+        "run\n",
+      );
+      assert.deepEqual(
+        cacheEntries().filter((entry) => /build-|cargo-tauri/.test(entry)),
+        [],
+      );
+      assert.deepEqual(readdirSync(staging), []);
+      completed = true;
+
+      // The retry builds again and later runs reuse that result.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const result = invoke(debianArgs("build"), env("build"));
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(JSON.parse(result.stdout).cli, "built");
+        assert.equal(
+          readFileSync(join(workspace, "cargo-runs"), "utf8"),
+          "run\nrun\n",
+        );
+        assert.equal(
+          cacheEntries().filter((entry) => /cargo-tauri$/.test(entry)).length,
+          1,
+        );
+      }
+    },
+  );
+}
+
 function mobileIconFixture(t) {
   const context = fixture(t);
   const icons = join(context.root, "src-tauri", "icons");
@@ -1958,8 +2264,15 @@ function mobileIconFixture(t) {
   const marketing = encodeRgbaPng(2, 2, pixels);
   write(join(icons, "ios", "AppIcon-512@2x.png"), marketing);
   write(join(icons, "ios", "AppIcon-60x60@3x.png"), "ios launcher");
-  write(join(icons, "android", "mipmap-hdpi", "ic_launcher.png"), "launcher");
-  write(join(icons, "android", "mipmap-xhdpi", "ic_launcher.png"), "launcher");
+  for (const density of ["hdpi", "xhdpi"]) {
+    for (const file of [
+      "ic_launcher.png",
+      "ic_launcher_foreground.png",
+      "ic_launcher_round.png",
+    ]) {
+      write(join(icons, "android", `mipmap-${density}`, file), "launcher");
+    }
+  }
   write(
     join(icons, "android", "mipmap-anydpi-v26", "ic_launcher.xml"),
     "<adaptive-icon/>",
@@ -2144,6 +2457,29 @@ test("fails Android init when a tracked density launcher is missing", (t) => {
   assert.doesNotMatch(result.stderr, /Applied/);
 });
 
+for (const [name, relative] of [
+  ["foreground icon", join("mipmap-xhdpi", "ic_launcher_foreground.png")],
+  ["round icon", join("mipmap-hdpi", "ic_launcher_round.png")],
+  ["background color resource", join("values", "ic_launcher_background.xml")],
+]) {
+  test(`fails Android init when the tracked ${name} is missing`, (t) => {
+    const { invoke, root, icons } = mobileIconFixture(t);
+    const tracked = join(icons, "android", relative);
+    rmSync(tracked);
+    const result = invoke(["android", "init"]);
+    assert.equal(result.status, 1);
+    assert.ok(result.stderr.includes(tracked), result.stderr);
+    assert.doesNotMatch(result.stderr, /Applied/);
+    // The pending marker stays so the next init retries.
+    assert.equal(
+      existsSync(
+        join(root, "src-tauri", "gen", ".delidev-pending-icons-android"),
+      ),
+      true,
+    );
+  });
+}
+
 test("fails Android init when the tracked adaptive launcher is missing", (t) => {
   const { invoke, icons } = mobileIconFixture(t);
   rmSync(join(icons, "android", "mipmap-anydpi-v26", "ic_launcher.xml"));
@@ -2191,6 +2527,21 @@ test("changes no mobile project for commands other than init", (t) => {
   assert.equal(existsSync(appiconset), false);
   assert.equal(existsSync(res), false);
 });
+
+for (const platform of ["android", "ios"]) {
+  for (const flag of ["--help", "-h", "-vh", "--version", "-V", "-dV"]) {
+    test(`leaves no mobile state for ${flag} before ${platform} init`, (t) => {
+      const { invoke, root } = mobileIconFixture(t);
+      const args = [flag, platform, "init"];
+      const result = invoke(args);
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(JSON.parse(result.stdout), { cli: "stock", args });
+      // No pending marker, host project or post-init icon work.
+      assert.equal(existsSync(join(root, "src-tauri", "gen")), false);
+      assert.doesNotMatch(result.stderr, /Applied|Kept the icons/);
+    });
+  }
+}
 
 test("fails mobile init when the tracked icons are missing", (t) => {
   const { invoke, icons } = mobileIconFixture(t);
@@ -2302,7 +2653,8 @@ test("makes the iOS marketing icon opaque after tauri icon", (t) => {
   assert.equal(result.status, 0, result.stderr);
   assert.equal(hasAlphaChannel(readFileSync(tracked)), false);
 
-  // Once the iOS project exists, `tauri icon` writes there instead.
+  // Once the iOS project exists, `tauri icon` writes only there. The tracked
+  // icon is not a destination of that run, so it stays untouched.
   mkdirSync(appiconset, { recursive: true });
   writeFileSync(join(appiconset, "AppIcon-512@2x.png"), marketing);
   writeFileSync(tracked, marketing);
@@ -2312,6 +2664,32 @@ test("makes the iOS marketing icon opaque after tauri icon", (t) => {
     hasAlphaChannel(readFileSync(join(appiconset, "AppIcon-512@2x.png"))),
     false,
   );
+  assert.deepEqual(readFileSync(tracked), marketing);
+
+  // A malformed file at the unused location cannot fail the run.
+  writeFileSync(join(appiconset, "AppIcon-512@2x.png"), marketing);
+  writeFileSync(tracked, "not a png");
+  result = invoke(["icon", "--output=src-tauri/icons"]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    hasAlphaChannel(readFileSync(join(appiconset, "AppIcon-512@2x.png"))),
+    false,
+  );
+  assert.equal(readFileSync(tracked, "utf8"), "not a png");
+
+  // A generated project without the marketing icon is still the only
+  // destination: the tracked icon is not flattened in its place.
+  rmSync(join(appiconset, "AppIcon-512@2x.png"));
+  writeFileSync(tracked, marketing);
+  result = invoke(["icon", "--output=src-tauri/icons"]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(existsSync(join(appiconset, "AppIcon-512@2x.png")), false);
+  assert.deepEqual(readFileSync(tracked), marketing);
+
+  // Without the generated project, the output directory's `ios` is flattened.
+  rmSync(join(root, "src-tauri", "gen"), { recursive: true });
+  result = invoke(["icon", "--output=src-tauri/icons"]);
+  assert.equal(result.status, 0, result.stderr);
   assert.equal(hasAlphaChannel(readFileSync(tracked)), false);
 
   // Another output directory is flattened without touching the project.
@@ -2412,7 +2790,11 @@ test("tracks DeliDev mobile icons with an opaque iOS marketing icon", () => {
   assert.equal(header.height, 1024);
   assert.equal(hasAlphaChannel(marketing), false);
   for (const density of ["mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"]) {
-    for (const file of ["ic_launcher", "ic_launcher_round"]) {
+    for (const file of [
+      "ic_launcher",
+      "ic_launcher_foreground",
+      "ic_launcher_round",
+    ]) {
       assert.ok(
         existsSync(new URL(`android/mipmap-${density}/${file}.png`, icons)),
       );
@@ -2420,5 +2802,8 @@ test("tracks DeliDev mobile icons with an opaque iOS marketing icon", () => {
   }
   assert.ok(
     existsSync(new URL("android/mipmap-anydpi-v26/ic_launcher.xml", icons)),
+  );
+  assert.ok(
+    existsSync(new URL("android/values/ic_launcher_background.xml", icons)),
   );
 });

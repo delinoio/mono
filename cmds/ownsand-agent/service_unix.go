@@ -42,7 +42,7 @@ func serviceDefinition(exe, stateDir string) (string, error) {
 	if runtime.GOOS == "darwin" {
 		return service.LaunchdDaemon(exe, serviceEnv(stateDir))
 	}
-	return service.SystemdUnit(exe, serviceEnv(stateDir)), nil
+	return service.SystemdUnit(exe, serviceEnv(stateDir))
 }
 
 func serviceInstall(stateDir string, stdout, stderr io.Writer) int {

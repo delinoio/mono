@@ -17,15 +17,19 @@
 // that hold a slot or wait for one share the connection. When the process
 // ends, Postgres frees its slot locks.
 //
-// All databases of one top-level test, including those of its subtests, share
-// one slot. A test that holds a slot therefore never waits for a second slot,
-// and the tests cannot deadlock on slots.
+// All databases of one top-level test on one server, including those of its
+// subtests, share one slot. A test that uses databases on two servers holds
+// one slot on each server, and releases each slot after the last database of
+// that server is dropped. A test never waits for a second slot on a server
+// where it already holds one, so the slots of one server cannot deadlock.
 package dbtestslot
 
 import (
 	"context"
 	"errors"
 	"math/rand/v2"
+	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -67,7 +71,13 @@ func Slots(maxConnections int) int {
 // Locker takes one slot. It returns a function that frees the slot.
 type Locker func(ctx context.Context) (release func(), err error)
 
-// hold is the slot of one top-level test.
+// holdKey identifies one hold: the slot of one top-level test on one server.
+type holdKey struct {
+	root   string
+	server string
+}
+
+// hold is the slot of one top-level test on one server.
 type hold struct {
 	refs    int
 	ready   chan struct{}
@@ -75,10 +85,11 @@ type hold struct {
 	release func()
 }
 
-// Limiter shares one slot between all callers of one top-level test.
+// Limiter shares one slot between all callers of one top-level test on one
+// server.
 type Limiter struct {
 	mu    sync.Mutex
-	holds map[string]*hold
+	holds map[holdKey]*hold
 }
 
 var (
@@ -90,39 +101,40 @@ var (
 
 // Acquire takes a slot for the top-level test of t on the server of the admin
 // URL, and frees it in a cleanup of t when no other database of that
-// top-level test still uses it. Call it before the test creates a database,
-// so that the cleanup frees the slot after the database is dropped. The wait
-// for a free slot has no time limit of its own; the `go test` timeout ends
-// it.
+// top-level test on that server still uses it. A test that uses two servers
+// holds one slot on each. Call it before the test creates a database, so that
+// the cleanup frees the slot after the database is dropped. The wait for a
+// free slot has no time limit of its own; the `go test` timeout ends it.
 func Acquire(t testing.TB, admin string) {
 	t.Helper()
-	std.Acquire(t, func(ctx context.Context) (func(), error) {
-		srv, err := serverFor(admin)
-		if err != nil {
-			return nil, err
-		}
-		return srv.lock(ctx)
-	})
+	srv, err := serverFor(admin)
+	if err != nil {
+		t.Fatalf("dbtestslot: take a test database slot: %v", err)
+	}
+	std.Acquire(t, srv.identity(), srv.lock)
 }
 
-// Acquire is the Acquire function of the package with an explicit locker.
-func (l *Limiter) Acquire(t testing.TB, lock Locker) {
+// Acquire is the Acquire function of the package with an explicit locker. The
+// server names the server that the locker takes its slot on; callers of one
+// top-level test share a slot only when they name the same server.
+func (l *Limiter) Acquire(t testing.TB, server string, lock Locker) {
 	t.Helper()
 	root, _, _ := strings.Cut(t.Name(), "/")
-	l.acquireAs(t, root, lock)
+	l.acquireAs(t, root, server, lock)
 }
 
-// acquireAs takes the slot of the top-level test named root.
-func (l *Limiter) acquireAs(t testing.TB, root string, lock Locker) {
+// acquireAs takes the slot of the top-level test named root on the server.
+func (l *Limiter) acquireAs(t testing.TB, root, server string, lock Locker) {
 	t.Helper()
+	key := holdKey{root: root, server: server}
 	l.mu.Lock()
 	if l.holds == nil {
-		l.holds = map[string]*hold{}
+		l.holds = map[holdKey]*hold{}
 	}
-	h := l.holds[root]
+	h := l.holds[key]
 	if h == nil {
 		h = &hold{ready: make(chan struct{})}
-		l.holds[root] = h
+		l.holds[key] = h
 		h.refs++
 		l.mu.Unlock()
 		h.release, h.err = lock(t.Context())
@@ -132,18 +144,18 @@ func (l *Limiter) acquireAs(t testing.TB, root string, lock Locker) {
 		l.mu.Unlock()
 		<-h.ready
 	}
-	t.Cleanup(func() { l.unref(root, h) })
+	t.Cleanup(func() { l.unref(key, h) })
 	if h.err != nil {
 		t.Fatalf("dbtestslot: take a test database slot: %v", h.err)
 	}
 }
 
-func (l *Limiter) unref(root string, h *hold) {
+func (l *Limiter) unref(key holdKey, h *hold) {
 	l.mu.Lock()
 	h.refs--
 	last := h.refs == 0
 	if last {
-		delete(l.holds, root)
+		delete(l.holds, key)
 	}
 	l.mu.Unlock()
 	if last && h.release != nil {
@@ -207,6 +219,13 @@ func serverFor(admin string) (*server, error) {
 	srv := &server{config: config.ConnConfig, namespace: lockNamespace, held: map[int32]bool{}, suspect: map[int32]bool{}}
 	servers[admin] = srv
 	return srv, nil
+}
+
+// identity names the server that the slot connection uses: its address, so
+// admin URLs that differ only in the database, user or options share the
+// slots of one server.
+func (s *server) identity() string {
+	return net.JoinHostPort(s.config.Host, strconv.Itoa(int(s.config.Port)))
 }
 
 // lock waits until this process holds a free slot and returns the function

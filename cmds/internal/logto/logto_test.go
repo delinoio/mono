@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -317,44 +318,51 @@ func TestPollTokenCountsTimeSinceAuthorizationResponse(t *testing.T) {
 }
 
 // The response-relative deadline cancels a token request that is still in
-// flight, even though the polling started well before it.
+// flight, even though the polling started well before it. The test runs in
+// virtual time, so the timing assertions are exact and cannot flake on a slow
+// runner.
 func TestPollTokenCancelsPendingRequestAtResponseRelativeDeadline(t *testing.T) {
-	started := make(chan struct{}, 1)
-	cancelled := make(chan struct{}, 1)
-	release := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
-		started <- struct{}{}
-		select {
-		case <-r.Context().Done():
-			cancelled <- struct{}{}
-		case <-release:
+	synctest.Test(t, func(t *testing.T) {
+		var requests atomic.Int32
+		var requestCtx atomic.Value
+		cfg := Config{Endpoint: "https://issuer.example", AppID: "app", HTTPClient: &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				requests.Add(1)
+				requestCtx.Store(req.Context())
+				if err := req.Context().Err(); err != nil {
+					t.Errorf("the token request started with an ended context: %v", err)
+				}
+				// Hold the request until the poll deadline ends its context.
+				<-req.Context().Done()
+				return nil, req.Context().Err()
+			}),
+		}}
+		start := time.Now()
+		// The authorization response arrived 2 seconds ago; the code lives 3.
+		da := &DeviceAuthorization{DeviceCode: "d", ExpiresIn: 3, ExpiresAt: start.Add(time.Second)}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		tok, err := cfg.PollToken(ctx, da, 10*time.Millisecond)
+		if tok != nil || !errors.Is(err, ErrExpired) {
+			t.Fatalf("got (%v, %v), want nil token and ErrExpired", tok, err)
 		}
-	}))
-	defer srv.Close()
-	defer close(release)
-	cfg := Config{Endpoint: srv.URL, AppID: "app"}
-	start := time.Now()
-	// The authorization response arrived 2 seconds ago; the code lives 3.
-	da := &DeviceAuthorization{DeviceCode: "d", ExpiresIn: 3, ExpiresAt: start.Add(time.Second)}
-	_, err := cfg.PollToken(context.Background(), da, 10*time.Millisecond)
-	elapsed := time.Since(start)
-	if !errors.Is(err, ErrExpired) {
-		t.Fatalf("got %v", err)
-	}
-	if elapsed < 900*time.Millisecond || elapsed > expiryUpperBound {
-		t.Fatalf("expired after %v, want about 1s", elapsed)
-	}
-	select {
-	case <-started:
-	default:
-		t.Fatal("the token request never started")
-	}
-	select {
-	case <-cancelled:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the pending token request was not cancelled")
-	}
+		if elapsed := time.Since(start); elapsed != time.Second {
+			t.Fatalf("expired after %v, want exactly the response-relative 1s", elapsed)
+		}
+		if n := requests.Load(); n != 1 {
+			t.Fatalf("%d token requests, want exactly 1", n)
+		}
+		reqCtx, _ := requestCtx.Load().(context.Context)
+		if reqCtx == nil {
+			t.Fatal("the token request never started")
+		}
+		if err := reqCtx.Err(); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("the pending token request context ended with %v, want %v", err, context.DeadlineExceeded)
+		}
+		if err := ctx.Err(); err != nil {
+			t.Fatalf("the caller context ended with %v, want it to stay active", err)
+		}
+	})
 }
 
 // An earlier cancellation or deadline of the caller still returns the caller

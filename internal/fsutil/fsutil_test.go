@@ -170,6 +170,26 @@ func assertEntries(t *testing.T, dir string, want ...string) {
 	}
 }
 
+func TestCopyTreeContextStopsWhenCanceledAfterWalk(t *testing.T) {
+	src := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(src, "a", "b"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The walk callback checks the context once for the root and once for
+	// each of "a" and "a/b". Cancel at the first Err call after the walk
+	// callback of the last entry, so only the check after the walk can stop
+	// the copy; a context canceled there must not end the copy with nil.
+	const walkCalls = 3
+	dst := filepath.Join(t.TempDir(), "copy")
+	ctx := &errAfterContext{Context: context.Background(), left: walkCalls}
+	if err := CopyTreeContext(ctx, src, dst); !errors.Is(err, context.Canceled) {
+		t.Fatalf("CopyTreeContext error = %v; want context.Canceled", err)
+	}
+	if ctx.calls <= walkCalls {
+		t.Fatalf("CopyTreeContext made %d Err calls; want a check after the walk", ctx.calls)
+	}
+}
+
 func TestCopyTreeContextStopsWhenCanceled(t *testing.T) {
 	const content = "alpha"
 	const perm = 0o640
@@ -824,6 +844,75 @@ func TestWriteTarContextRejectsFileSource(t *testing.T) {
 	}
 	if buf.Len() != 0 {
 		t.Fatalf("wrote %d bytes for a regular file source", buf.Len())
+	}
+}
+
+func TestWriteTarContextRejectsUnimportableLinks(t *testing.T) {
+	t.Parallel()
+	for name, target := range map[string]string{
+		"absolute":      "",
+		"escaping":      filepath.Join("..", "outside"),
+		"deep-escaping": filepath.Join("a", "..", "..", "outside"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			src := t.TempDir()
+			if err := os.WriteFile(filepath.Join(src, "data"), []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if target == "" {
+				// An absolute link to an ordinary file in the tree is still
+				// rejected: the importer rejects every absolute target.
+				target = filepath.Join(src, "data")
+			}
+			if err := os.Symlink(target, filepath.Join(src, "snap-link")); err != nil {
+				t.Skipf("symbolic links are unavailable: %v", err)
+			}
+			var buf bytes.Buffer
+			err := WriteTarContext(context.Background(), &buf, src)
+			if err == nil {
+				t.Fatal("WriteTarContext packed an unimportable link")
+			}
+			if !strings.Contains(err.Error(), `"snap-link"`) {
+				t.Errorf("error %q does not name the entry", err)
+			}
+			if strings.Contains(err.Error(), target) || strings.Contains(err.Error(), "outside") {
+				t.Errorf("error %q leaks the link target", err)
+			}
+		})
+	}
+}
+
+func TestWriteTarContextKeepsConfinedLinks(t *testing.T) {
+	t.Parallel()
+	src := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(src, "dir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "dir", "data"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("dir", "data"), filepath.Join(src, "link")); err != nil {
+		t.Skipf("symbolic links are unavailable: %v", err)
+	}
+	if err := os.Symlink(filepath.Join("..", "dir", "data"), filepath.Join(src, "dir", "up")); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := WriteTarContext(context.Background(), &buf, src); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(t.TempDir(), "out")
+	if err := os.Mkdir(dst, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := ReadTar(&buf, dst); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"link", filepath.Join("dir", "up")} {
+		if got, err := os.ReadFile(filepath.Join(dst, name)); err != nil || string(got) != "x" {
+			t.Errorf("%s reads (%q, %v), want x", name, got, err)
+		}
 	}
 }
 

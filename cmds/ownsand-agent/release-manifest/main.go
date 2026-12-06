@@ -179,7 +179,10 @@ var osFileOps = fileOps{
 // previous file (a manifest or a signature of an earlier run) with its old
 // bytes. os.Rename replaces an existing file on Windows too.
 func writeFileAtomic(path string, data []byte, perm os.FileMode, ops fileOps) (err error) {
-	f, err := ops.createTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
+	// The temporary name is fixed and short: deriving it from the destination
+	// basename would exceed the file name limit (255 bytes on common
+	// filesystems) for a valid destination whose basename is already long.
+	f, err := ops.createTemp(filepath.Dir(path), ".release-manifest-*.tmp")
 	if err != nil {
 		return err
 	}
@@ -288,7 +291,7 @@ func runAddRelease(args []string, logger *slog.Logger) error {
 		if err != nil {
 			return err
 		}
-		sigText, err := os.ReadFile(*currentSig)
+		sigText, err := readSignatureFile(*currentSig)
 		if err != nil {
 			return err
 		}
@@ -377,6 +380,25 @@ func runSign(args []string, getenv func(string) string, logger *slog.Logger) err
 	return nil
 }
 
+// readSignatureFile reads a signature file and refuses one that the agent
+// would not download, so a signature that this tool accepts also verifies in
+// the agent. It reads at most one byte more than the limit.
+func readSignatureFile(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxSignatureBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > maxSignatureBytes {
+		return nil, fmt.Errorf("%q: %w", path, errSignatureTooLong)
+	}
+	return b, nil
+}
+
 func runVerify(args []string, logger *slog.Logger) error {
 	fs := newFlagSet("verify")
 	manifestPath := fs.String("manifest", "", "manifest")
@@ -397,7 +419,7 @@ func runVerify(args []string, logger *slog.Logger) error {
 	if len(manifestBytes) > maxManifestBytes {
 		return errManifestTooLong
 	}
-	sigText, err := os.ReadFile(*sigPath)
+	sigText, err := readSignatureFile(*sigPath)
 	if err != nil {
 		return err
 	}

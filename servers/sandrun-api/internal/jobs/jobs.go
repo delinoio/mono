@@ -14,6 +14,7 @@ package jobs
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -71,7 +72,9 @@ func (d *Daily) Name() string { return "daily_jobs" }
 
 // RunOnce runs every job once at now. A failed job is logged and does not
 // stop the others. A pass stops starting jobs once ctx ends, so a shutdown
-// does not dispatch the remaining jobs.
+// does not dispatch the remaining jobs. A job error that is the context error
+// of the ended ctx is the shutdown and is not logged; any other error is
+// logged, also when it coincides with the shutdown.
 func (d *Daily) RunOnce(ctx context.Context, now time.Time) {
 	for _, j := range d.Jobs {
 		if ctx.Err() != nil {
@@ -79,10 +82,17 @@ func (d *Daily) RunOnce(ctx context.Context, now time.Time) {
 		}
 		n, err := j.Run(ctx, now)
 		if err != nil {
-			if ctx.Err() != nil {
+			// A job that stops because ctx ended returns the context error: that
+			// is the shutdown, not a failure, so it stays silent. Any other
+			// error is an independent failure that can coincide with the
+			// shutdown, so it is still logged once.
+			if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 				return
 			}
 			d.Logger.WarnContext(ctx, "daily_job_failed", slog.String("job", j.Name), slog.Any("error", err))
+			if ctx.Err() != nil {
+				return
+			}
 			continue
 		}
 		if n > 0 {

@@ -1013,7 +1013,7 @@ diff --git a/dist/theme/components/SidebarMenu/useSidebarMenu.js b/dist/theme/co
 index bcb5e74ef58571e5bc0c125fa58ae4f6f330a36f..84ca90b5015a6a9061c8b7a6e5ad132cc385294a 100644
 --- a/dist/theme/components/SidebarMenu/useSidebarMenu.js
 +++ b/dist/theme/components/SidebarMenu/useSidebarMenu.js
-@@ -1,25 +1,68 @@
+@@ -1,25 +1,78 @@
  import { jsx } from "react/jsx-runtime";
 -import { clearAllBodyScrollLocks, disableBodyScroll } from "body-scroll-lock";
 +import { disableBodyScroll, enableBodyScroll } from "body-scroll-lock";
@@ -1036,13 +1036,22 @@ index bcb5e74ef58571e5bc0c125fa58ae4f6f330a36f..84ca90b5015a6a9061c8b7a6e5ad132c
 +        function updateSidebarSize() {
 +            setIsNarrow(media.matches);
 +        }
-+        media.addEventListener('change', updateSidebarSize);
++        function resetSidebarOnResize() {
++            // A drawer state from another layout must not survive a breakpoint
++            // change: close it so widening releases the lock and narrowing
++            // starts with a closed drawer.
++            setIsSidebarOpen(false);
++            updateSidebarSize();
++        }
++        media.addEventListener('change', resetSidebarOnResize);
 +        updateSidebarSize();
-+        return ()=>media.removeEventListener('change', updateSidebarSize);
++        return ()=>media.removeEventListener('change', resetSidebarOnResize);
 +    }, []);
 +    useEffect(()=>{
 +        const target = sidebarMenuRef.current;
-+        target && isSidebarOpen && disableBodyScroll(target, {
++        // Only the narrow layout renders a drawer, so the wide layout never locks
++        // the body even when the inherited Menu button sets isSidebarOpen.
++        target && isSidebarOpen && isNarrow && disableBodyScroll(target, {
              reserveScrollBarGap: true,
              allowTouchMove: ()=>true
          });
@@ -1061,7 +1070,9 @@ index bcb5e74ef58571e5bc0c125fa58ae4f6f330a36f..84ca90b5015a6a9061c8b7a6e5ad132c
 +            }
          };
      }, [
-         isSidebarOpen
+-        isSidebarOpen
++        isSidebarOpen,
++        isNarrow
      ]);
 +    // Remove this patch when Rspress supports Escape dismissal for the drawer.
 +    useEffect(()=>{
@@ -1085,7 +1096,7 @@ index bcb5e74ef58571e5bc0c125fa58ae4f6f330a36f..84ca90b5015a6a9061c8b7a6e5ad132c
      useClickOutside([
          sidebarMenuRef,
          sidebarLayoutRef
-@@ -52,6 +95,7 @@ function useSidebarMenu(beforeOutline, afterOutline) {
+@@ -52,6 +105,7 @@ function useSidebarMenu(beforeOutline, afterOutline) {
          sidebarMenu,
          isOutlineOpen,
          isSidebarOpen,

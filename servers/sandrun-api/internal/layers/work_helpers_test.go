@@ -129,7 +129,9 @@ func waitObserved(budget time.Duration, what string, cond observeCondition) erro
 	for {
 		ok, err := cond(ctx)
 		if err != nil {
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			// Connect propagates the deadline to the server, which may report
+			// DeadlineExceeded just before the client context itself expires.
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) || connect.CodeOf(err) == connect.CodeDeadlineExceeded {
 				return fmt.Errorf("timed out waiting for %s: %w", what, err)
 			}
 			return fmt.Errorf("observing %s: %w", what, err)
@@ -185,9 +187,9 @@ func staysCtx(t *testing.T, what string, cond observeCondition) {
 	}
 }
 
-// stalledWorkClient returns a Work client whose server accepts requests and never
-// answers them until the client gives up or the test ends.
-func stalledWorkClient(t *testing.T) sandrunv1connect.WorkServiceClient {
+// stalledServer starts a server that accepts requests and never answers them
+// until the client gives up or the test ends.
+func stalledServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	release := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
@@ -200,7 +202,22 @@ func stalledWorkClient(t *testing.T) sandrunv1connect.WorkServiceClient {
 		close(release)
 		server.Close()
 	})
+	return server
+}
+
+// stalledWorkClient returns a Work client whose server accepts requests and never
+// answers them until the client gives up or the test ends.
+func stalledWorkClient(t *testing.T) sandrunv1connect.WorkServiceClient {
+	t.Helper()
+	server := stalledServer(t)
 	return sandrunv1connect.NewWorkServiceClient(server.Client(), server.URL)
+}
+
+// stalledDevSessionClient is stalledWorkClient for the DevSession service.
+func stalledDevSessionClient(t *testing.T) sandrunv1connect.DevSessionServiceClient {
+	t.Helper()
+	server := stalledServer(t)
+	return sandrunv1connect.NewDevSessionServiceClient(server.Client(), server.URL)
 }
 
 func TestObservationDeadlineBoundsStalledListRequests(t *testing.T) {
@@ -224,6 +241,32 @@ func TestObservationDeadlineBoundsStalledListRequests(t *testing.T) {
 		return len(requests) == 1, err
 	})
 	if err == nil || !strings.Contains(err.Error(), "observing one request") {
+		t.Fatalf("stalled stability check error = %v, want an observation error", err)
+	}
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Fatalf("stalled stability check returned after %s, want it near the 500ms deadline", elapsed)
+	}
+}
+
+func TestObservationDeadlineBoundsStalledDevSessionRequests(t *testing.T) {
+	t.Parallel()
+	client := stalledDevSessionClient(t)
+	observe := func(ctx context.Context) (bool, error) {
+		session, err := getDevSession(ctx, client, "org", "session")
+		return session.GetState() == sandrunv1.RequestState_REQUEST_STATE_QUEUED, err
+	}
+	start := time.Now()
+	err := waitObserved(300*time.Millisecond, "dev session QUEUED", observe)
+	if err == nil || !strings.Contains(err.Error(), "timed out waiting for dev session QUEUED") {
+		t.Fatalf("stalled wait error = %v, want a timeout report", err)
+	}
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Fatalf("stalled wait returned after %s, want it near the 300ms deadline", elapsed)
+	}
+
+	start = time.Now()
+	err = holdObserved(300*time.Millisecond, 200*time.Millisecond, "queued session", observe)
+	if err == nil || !strings.Contains(err.Error(), "observing queued session") {
 		t.Fatalf("stalled stability check error = %v, want an observation error", err)
 	}
 	if elapsed := time.Since(start); elapsed > 3*time.Second {

@@ -46,6 +46,10 @@ func TestReadResumeAfterHelperRestartFailsInsteadOfMixingVersions(t *testing.T) 
 	if got.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_ABORTED {
 		t.Fatalf("resume after restart: data %q, error %v, want aborted", data, got)
 	}
+	// The aborted resume must not leak any bytes of the changed file first.
+	if len(data) != 0 {
+		t.Fatalf("resume after restart returned %q before ABORTED, want no bytes", data)
+	}
 
 	// A new read_id and a nonzero first offset are unaffected.
 	fresh := readReq(t, src)

@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/tracelog"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/protos/delino/accounts/v1/accountsv1connect"
@@ -75,6 +76,9 @@ type fakeAccounts struct {
 	unattributed map[string]bool
 	statuses     []*accountsv1.OrganizationBillingStatus
 	badResults   bool
+	// mutateResult, when set, edits every result before the fake returns it.
+	// A test uses it to return a malformed echo.
+	mutateResult func(*accountsv1.UsageReportResult)
 	// belowMinimum holds the keys that the fake rejects like accounts-api
 	// does for a balance at its lower bound. Reports before such a report in
 	// the request stay stored, like in accounts-api.
@@ -142,6 +146,9 @@ func (f *fakeAccounts) ReportUsage(_ context.Context, req *connect.Request[accou
 		}
 		if f.badResults {
 			res.OrganizationId = "other"
+		}
+		if f.mutateResult != nil {
+			f.mutateResult(res)
 		}
 		resp.Results = append(resp.Results, res)
 	}
@@ -708,6 +715,77 @@ func TestReportBatchesAndRejectsMismatchedResults(t *testing.T) {
 	}
 	if logs := strings.TrimPrefix(f.logText(), logsBefore); !strings.Contains(logs, `"result":"duplicate"`) {
 		t.Fatalf("retry did not report the same key as a duplicate: %s", logs)
+	}
+}
+
+// TestReportRejectsMalformedWindowStartEchoes covers an accounts-api result
+// whose echoed window start is missing, out of the valid timestamp range or
+// another window: the response fails like a mismatched key, the row stays
+// reportable and no status is applied. A valid matching echo still succeeds.
+func TestReportRejectsMalformedWindowStartEchoes(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []struct {
+		name    string
+		window  time.Time
+		mutate  func(*accountsv1.UsageReportResult)
+		wantErr bool
+	}{
+		{"missing echo", t0, func(r *accountsv1.UsageReportResult) { r.WindowStart = nil }, true},
+		// AsTime reads a missing timestamp as the Unix epoch, which equals
+		// this window.
+		{"missing echo for the epoch window", time.Unix(0, 0).UTC(), func(r *accountsv1.UsageReportResult) { r.WindowStart = nil }, true},
+		{"nanoseconds out of range", t0, func(r *accountsv1.UsageReportResult) {
+			// Normalizes to the reported window under AsTime.
+			r.WindowStart = &timestamppb.Timestamp{Seconds: r.GetWindowStart().GetSeconds() - 1, Nanos: 1_000_000_000}
+		}, true},
+		{"negative nanoseconds", t0, func(r *accountsv1.UsageReportResult) {
+			r.WindowStart = &timestamppb.Timestamp{Seconds: r.GetWindowStart().GetSeconds() + 1, Nanos: -1}
+		}, true},
+		{"another window", t0, func(r *accountsv1.UsageReportResult) {
+			r.WindowStart = timestamppb.New(r.GetWindowStart().AsTime().Add(5 * time.Minute))
+		}, true},
+		{"matching echo", t0, func(*accountsv1.UsageReportResult) {}, false},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			t.Parallel()
+			f := newStatusFixture(t, t0.Add(24*time.Hour))
+			f.addOrg(t, org2)
+			linked := f.link(t, org2, accountA)
+			accounts, client := newFakeAccounts(t)
+			m := f.metering(client, func(o *billing.Options) { o.Statuses = f.statuses })
+			ctx := t.Context()
+			f.fake.SetAccountStatus(accountA, accountsv1.BillingStatus_BILLING_STATUS_BLOCKED, f.clock.Now())
+			blocked := f.fake.Status(org2)
+			accounts.statuses = []*accountsv1.OrganizationBillingStatus{blocked}
+			accounts.mutateResult = scenario.mutate
+			if _, err := f.db.Pool.Exec(ctx, `INSERT INTO usage_outbox (organization_id, meter, window_start, quantity, amount_usd_micros, seal_time, next_attempt_time)
+				VALUES ($1, $2, $3, 2, 3, $4, $4)`, org2, int16(classB), scenario.window, f.clock.Now()); err != nil {
+				t.Fatal(err)
+			}
+			err := m.Report(ctx)
+			if !scenario.wantErr {
+				if err != nil {
+					t.Fatalf("matching echo failed: %v", err)
+				}
+				if got, ok := f.outbox(t, org2, classB, scenario.window); !ok || !got.reported {
+					t.Fatalf("matching echo did not acknowledge the row: %+v, found=%v", got, ok)
+				}
+				if got := f.load(t, org2); got.Phase != billing.PhaseBlocked || got.Sequence != blocked.GetSequence() {
+					t.Fatalf("matching echo did not apply status: %+v", got)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "does not match") {
+				t.Fatalf("malformed echo: %v", err)
+			}
+			got, ok := f.outbox(t, org2, classB, scenario.window)
+			if !ok || got.reported || got.attempts != 1 {
+				t.Fatalf("malformed echo must keep the row reportable with one failed attempt: %+v, found=%v", got, ok)
+			}
+			if st := f.load(t, org2); st.Phase != billing.PhaseAllowed || st.Sequence != linked.Sequence {
+				t.Fatalf("malformed echo changed status: %+v", st)
+			}
+		})
 	}
 }
 
@@ -1278,12 +1356,11 @@ func TestSampleStorageSkipsWindowSealedBeforeSeal(t *testing.T) {
 
 	// Hold the seal state so the delayed sampler has computed its window
 	// (t0) but waits for the seal lock, as a sampler delayed before its
-	// transaction does.
-	holder, err := f.db.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = holder.Rollback(t.Context()) }()
+	// transaction does. The holder and the observer below use dedicated
+	// connections, so the sampler's own pooled connection is the only one
+	// that the test takes from the pool even when pool_max_conns is 2. The
+	// cleanup of the holder rolls back a transaction that the test left open.
+	holder := beginFixtureLock(t, f.db.Pool)
 	if _, err := holder.Exec(ctx, "SELECT sealed_before FROM usage_seal_state WHERE singleton FOR UPDATE"); err != nil {
 		t.Fatal(err)
 	}
@@ -1297,19 +1374,25 @@ func TestSampleStorageSkipsWindowSealedBeforeSeal(t *testing.T) {
 		applied, err := delayed.SampleStorage(ctx)
 		result <- sampleResult{applied, err}
 	}()
-	holderPID := holder.Conn().PgConn().PID()
-	eventually(t, "the delayed sampler waits for the seal lock", func() bool {
+	holderPID := int32(holder.Conn().PgConn().PID())
+	// Observe the wait on a dedicated connection within one bounded deadline,
+	// and require exactly one sampler blocked by the holder in this database.
+	observeCtx, observeCancel := context.WithTimeout(context.Background(), fixtureLockTimeout)
+	defer observeCancel()
+	if err := pollFixtureLockWait(observeCtx, t, f.db.Pool, "the delayed sampler to wait for the seal lock", func(ctx context.Context, conn *pgx.Conn) (bool, error) {
 		var waiting int
-		if err := f.db.Pool.QueryRow(ctx, `
+		if err := conn.QueryRow(ctx, `
 			SELECT count(*) FROM pg_stat_activity
 			WHERE datname = current_database()
 				AND query LIKE '%FROM usage_seal_state%FOR SHARE%'
 				AND $1 = ANY(pg_blocking_pids(pid))
 		`, holderPID).Scan(&waiting); err != nil {
-			t.Fatal(err)
+			return false, err
 		}
-		return waiting == 1
-	})
+		return waiting == 1, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	// Another instance seals window t0 while the sample waits.
 	if _, err := holder.Exec(ctx, "UPDATE usage_seal_state SET sealed_before = $1 WHERE singleton", t0.Add(5*time.Minute)); err != nil {
 		t.Fatal(err)

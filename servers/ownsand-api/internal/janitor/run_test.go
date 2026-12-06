@@ -117,6 +117,81 @@ func TestWorkerCancellationStopsLaterJobs(t *testing.T) {
 	}
 }
 
+// TestCancellationErrorIsNotLoggedAsJobFailure checks that the error a job
+// returns because the worker context ended is not logged as a job failure,
+// that the control cursor is not read after cancellation, and that a failure
+// under a live context is still logged once while later jobs run.
+func TestCancellationErrorIsNotLoggedAsJobFailure(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"canceled", context.Canceled},
+		{"wrapped deadline", errors.Join(errors.New("exec"), context.DeadlineExceeded)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var logs bytes.Buffer
+			r := &recordingExec{onCall: func(_ context.Context, index int) error {
+				if index == 1 {
+					cancel()
+					return tc.err
+				}
+				return nil
+			}}
+			cursorReads := 0
+			cursor := func() (int64, bool) { cursorReads++; return 1, true }
+			runOnce(ctx, r.exec, slog.New(slog.NewTextHandler(&logs, nil)), time.Now(), cursor, time.Minute)
+			if len(r.calls) != 2 {
+				t.Fatalf("executed %d jobs, want 2", len(r.calls))
+			}
+			if strings.Contains(logs.String(), "janitor_job_failed") {
+				t.Errorf("a cancellation error was logged as a job failure: %s", logs.String())
+			}
+			if cursorReads != 0 {
+				t.Errorf("the control cursor was read %d times after cancellation", cursorReads)
+			}
+		})
+	}
+
+	// The last job finishes normally and the worker is canceled during it:
+	// the control cursor must not be read afterwards.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	total := len(jobs(time.Now()))
+	r := &recordingExec{onCall: func(_ context.Context, index int) error {
+		if index == total-1 {
+			cancel()
+		}
+		return nil
+	}}
+	cursorReads := 0
+	runOnce(ctx, r.exec, slog.New(slog.DiscardHandler), time.Now(), func() (int64, bool) { cursorReads++; return 1, true }, time.Minute)
+	if cursorReads != 0 || len(r.calls) != total {
+		t.Errorf("after cancellation during the last job: %d cursor reads, %d jobs, want 0 and %d", cursorReads, len(r.calls), total)
+	}
+
+	// A failure while the worker context is live is still logged once, and
+	// the later jobs still run.
+	var logs bytes.Buffer
+	r = &recordingExec{onCall: func(_ context.Context, index int) error {
+		if index == 0 {
+			return errors.New("boom")
+		}
+		return nil
+	}}
+	runOnce(t.Context(), r.exec, slog.New(slog.NewTextHandler(&logs, nil)), time.Now(), nil, time.Minute)
+	if got := strings.Count(logs.String(), "janitor_job_failed"); got != 1 {
+		t.Errorf("logged %d job failures, want 1: %s", got, logs.String())
+	}
+	if len(r.calls) != total {
+		t.Errorf("executed %d jobs, want %d", len(r.calls), total)
+	}
+}
+
 func TestFailedJobDoesNotStopLaterJobs(t *testing.T) {
 	t.Parallel()
 	r := &recordingExec{onCall: func(_ context.Context, index int) error {

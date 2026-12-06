@@ -5,6 +5,8 @@ package sandrun
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"net/http"
@@ -248,8 +250,10 @@ func (f *manifestWriteFixture) requirePending(t *testing.T, held bool) {
 	}
 }
 
-// requireForcedRecovery syncs with force and checks that the later manifest
-// stays in place and covers the later file.
+// requireForcedRecovery syncs with force and checks that the forced sync
+// publishes a manifest that covers the later file, and that an ordinary sync
+// after it has nothing left to change. The manifest is read before that
+// follow-up sync, which could otherwise repair a stale manifest unseen.
 func (f *manifestWriteFixture) requireForcedRecovery(t *testing.T) {
 	t.Helper()
 	f.setLocal(t, "second")
@@ -264,8 +268,14 @@ func (f *manifestWriteFixture) requireForcedRecovery(t *testing.T) {
 	}
 	f.requireLock(t, false)
 	f.requirePending(t, false)
-	if _, err := f.direct.Sync(t.Context(), f.params); err != nil {
-		t.Fatalf("sync after recovery: %v", err)
+	sum := sha256.Sum256([]byte("second"))
+	want := manifestEntry{Size: int64(len("second")), SHA256: hex.EncodeToString(sum[:]), Mode: modeFile}
+	if got := guestManifest(t, f.ds).Files["a.txt"]; got != want {
+		t.Fatalf("manifest entry after forced sync = %+v, want %+v", got, want)
+	}
+	res, err = f.direct.Sync(t.Context(), f.params)
+	if err != nil || res.Uploaded != 0 || res.Deleted != 0 || res.BytesSent != 0 || res.Skipped != 1 {
+		t.Fatalf("sync after recovery = %+v, %v, want one skipped file and no changes", res, err)
 	}
 }
 

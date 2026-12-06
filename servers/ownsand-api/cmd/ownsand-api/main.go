@@ -326,13 +326,36 @@ func runServers(ctx context.Context, stopSignal func(), srv *http.Server, listen
 		}()
 	}
 
+	// stopSignal restores default signal handling, so the next termination
+	// signal force-stops the process. The serve path and the watcher below can
+	// both reach it, so it runs at most once.
+	var stopSignalOnce sync.Once
+	restoreSignals := func() { stopSignalOnce.Do(stopSignal) }
 	stop := func() {
 		// A listener failure can start the drain before any signal arrives.
 		// Keep the handler installed so the first signal can be handled.
 		if ctx.Err() != nil {
-			stopSignal()
+			restoreSignals()
 		}
 	}
+	// A public or metrics listener failure starts the drain without a signal,
+	// so serve never sees the signal context end. Restore default handling when
+	// the first signal arrives during that drain, so a second signal force-stops
+	// the process instead of waiting for the drain to finish.
+	signalWatchDone := make(chan struct{})
+	signalWatchExited := make(chan struct{})
+	go func() {
+		defer close(signalWatchExited)
+		select {
+		case <-ctx.Done():
+			restoreSignals()
+		case <-signalWatchDone:
+		}
+	}()
+	defer func() {
+		close(signalWatchDone)
+		<-signalWatchExited
+	}()
 	err := serve(serveCtx, stop, srv, listener, logger, timeout, beforeDrain)
 	afterDrain()
 	usageErr := finishUsage(usage, logger, usageFlushTimeout, usageDrainTimeout)

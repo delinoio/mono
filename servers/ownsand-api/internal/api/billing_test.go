@@ -1769,7 +1769,7 @@ func (f *linkAttemptFixture) holdPendingUnlinkOfNewOwner(t *testing.T) (*account
 // because no call was made, and a prompt retry links.
 func TestBillingLinkExpiredBeforeDispatchStartsNoCall(t *testing.T) {
 	t.Parallel()
-	f, advanceAfterInsert := newLinkAttemptFixtureAdvancingAfterInsert(t, "uma")
+	f, advanceAfterInsert, _ := newLinkAttemptFixtureAdvancingAfterInsert(t, "uma")
 	gate, done := f.holdPendingUnlinkOfNewOwner(t)
 	linkCalls := f.fake.Calls(accountstest.MethodLinkOrganization)
 	// The attempt is recorded after the pending unlink, but the rest of the
@@ -1805,7 +1805,7 @@ func TestBillingLinkExpiredBeforeDispatchStartsNoCall(t *testing.T) {
 // window, and cleanup waits for the persisted deadline to protect the late link.
 func TestBillingLinkBoundsCallToRemainingWindow(t *testing.T) {
 	t.Parallel()
-	f, advanceAfterInsert := newLinkAttemptFixtureAdvancingAfterInsert(t, "vera")
+	f, advanceAfterInsert, recorder := newLinkAttemptFixtureAdvancingAfterInsert(t, "vera")
 	ctx := t.Context()
 	gate, done := f.holdPendingUnlinkOfNewOwner(t)
 	// The attempt deadline starts when the pending unlink has finished, so
@@ -1816,6 +1816,8 @@ func TestBillingLinkBoundsCallToRemainingWindow(t *testing.T) {
 	advanceAfterInsert(billing.LinkCallTimeout - time.Second)
 	linkGate := f.fake.Hold(accountstest.MethodLinkOrganization)
 	t.Cleanup(linkGate.Release)
+	// Forget the call of the lost earlier attempt; only the new one counts.
+	recorder.reset()
 	gate.Release()
 	// Wait for completion so the entry check also covers a delayed observer.
 	// The gate buffers the entry notification even if the caller times out.
@@ -1827,6 +1829,15 @@ func TestBillingLinkBoundsCallToRemainingWindow(t *testing.T) {
 	}
 	if testenv.Code(result) != connect.CodeUnavailable {
 		t.Fatalf("link with a stalled call: %v, want unavailable", result)
+	}
+	// The watchdog above only bounds the wait. The call itself must carry the
+	// remaining window as its timeout, not the full call timeout.
+	record := recorder.snapshot()
+	if record.calls != 1 {
+		t.Fatalf("recorded Accounts link calls = %d, want 1", record.calls)
+	}
+	if budget := record.firstBudget; budget <= 0 || budget > time.Second {
+		t.Errorf("Accounts call budget = %v, want (0, %v]: the remaining dispatch window", budget, time.Second)
 	}
 
 	// Move past the ordinary first retry delay while Accounts still holds

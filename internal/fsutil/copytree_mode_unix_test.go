@@ -471,6 +471,55 @@ func TestCopyTreeContextCanceledLeavesPartialCopyRemovable(t *testing.T) {
 	}
 }
 
+func TestCopyTreeContextCanceledDuringFinalizationStopsChmod(t *testing.T) {
+	// The walk checks the context for the root, ro and ro/deep, which are
+	// the first three Err calls. The finalization then checks it after the
+	// walk and before each directory, deepest first: ro/deep, ro, then the
+	// root.
+	const walkCalls = 3
+	for _, tc := range []struct {
+		name string
+		// left is the number of Err calls that report no cancellation.
+		left     int
+		wantDeep fs.FileMode
+		wantRo   fs.FileMode
+	}{
+		// The check after the walk stops the copy before any chmod.
+		{name: "after the walk", left: walkCalls, wantDeep: 0o755&^0o022 | 0o700, wantRo: 0o755&^0o022 | 0o700},
+		// The check before ro finds the cancellation after ro/deep got its
+		// final mode.
+		{name: "before the second directory", left: walkCalls + 2, wantDeep: 0o555, wantRo: 0o755&^0o022 | 0o700},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := filepath.Join(t.TempDir(), "src")
+			if err := os.MkdirAll(filepath.Join(src, "ro", "deep"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{"ro/deep", "ro"} {
+				if err := os.Chmod(filepath.Join(src, name), 0o555); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Cleanup(func() { makeDirsWritable(src) })
+			parent := filepath.Join(t.TempDir(), "parent")
+			dst := filepath.Join(parent, "dst")
+			t.Cleanup(func() { makeDirsWritable(parent) })
+			setUmask(t, 0o022)
+			ctx := &errAfterContext{Context: context.Background(), left: tc.left}
+			if err := CopyTreeContext(ctx, src, dst); !errors.Is(err, context.Canceled) {
+				t.Fatalf("CopyTreeContext error = %v, want context.Canceled", err)
+			}
+			requireMode(t, filepath.Join(dst, "ro", "deep"), tc.wantDeep)
+			requireMode(t, filepath.Join(dst, "ro"), tc.wantRo)
+			// The root, which is finalized last, keeps its temporary mode.
+			requireMode(t, dst, 0o755&^0o022|0o700)
+			if err := os.RemoveAll(parent); err != nil {
+				t.Fatalf("os.RemoveAll of the partial copy: %v", err)
+			}
+		})
+	}
+}
+
 func TestReadTarCreatesImplicitParentsForSymlinks(t *testing.T) {
 	requireSymlinks(t)
 	dst := t.TempDir()

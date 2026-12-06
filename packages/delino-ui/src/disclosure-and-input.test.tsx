@@ -2244,7 +2244,11 @@ describe("NumberInput", () => {
         cancelable: true,
       });
       await act(async () => {
-        input.dispatchEvent(event);
+        // A canceled beforeinput means the browser would not insert the
+        // character, so the fixture must not synthesize the insertion.
+        if (!input.dispatchEvent(event)) {
+          return;
+        }
         const start = input.selectionStart ?? input.value.length;
         const end = input.selectionEnd ?? start;
         const next =
@@ -2421,6 +2425,12 @@ describe("NumberInput", () => {
     { text: "0", outside: 0, displayed: "0" },
     { text: "169", outside: 169, displayed: "169" },
     { text: "168.5", outside: null, displayed: "168" },
+    { text: "9".repeat(309), outside: Infinity, displayed: "9".repeat(309) },
+    {
+      text: "-" + "9".repeat(309),
+      outside: -Infinity,
+      displayed: "-" + "9".repeat(309),
+    },
   ])(
     "reads $text as $outside and displays $displayed after Enter and blur",
     async ({ text, outside, displayed }) => {

@@ -1404,6 +1404,82 @@ func TestExportVerificationLeaseDatabaseExpiryFencesWrites(t *testing.T) {
 	}
 }
 
+// TestExportVerificationRetriesInconsistentListing checks that a listing which
+// reports one key with different sizes, in either order, leaves the export
+// unverified and logs a distinct retry reason, that a later coherent listing
+// verifies it, and that identical duplicate entries stay consistent.
+func TestExportVerificationRetriesInconsistentListing(t *testing.T) {
+	t.Parallel()
+	const size = 1 << 20
+	tests := []struct {
+		name       string
+		listing    func(f *exportVerifyFixture) []objectstore.Object
+		wantRetry  bool
+		wantVerify bool
+	}{
+		{
+			name: "conflicting sizes, matching size first",
+			listing: func(f *exportVerifyFixture) []objectstore.Object {
+				return []objectstore.Object{{Key: f.part1, Size: size}, {Key: f.part2, Size: size}, {Key: f.part1, Size: size + 1}}
+			},
+			wantRetry: true,
+		},
+		{
+			name: "conflicting sizes, matching size last",
+			listing: func(f *exportVerifyFixture) []objectstore.Object {
+				return []objectstore.Object{{Key: f.part1, Size: size + 1}, {Key: f.part2, Size: size}, {Key: f.part1, Size: size}}
+			},
+			wantRetry: true,
+		},
+		{
+			name: "identical duplicate entries",
+			listing: func(f *exportVerifyFixture) []objectstore.Object {
+				return []objectstore.Object{{Key: f.part1, Size: size}, {Key: f.part2, Size: size}, {Key: f.part1, Size: size}}
+			},
+			wantVerify: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newExportVerifyFixture(t)
+			var mu sync.Mutex
+			conflicting := true
+			f.env.App.Service.Objects = exportVerifyStore{Store: f.env.Objects, list: func(ctx context.Context, prefix string) ([]objectstore.Object, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				if conflicting {
+					return tt.listing(f), nil
+				}
+				return f.env.Objects.ListPrefix(ctx, prefix)
+			}}
+			f.run(verifyDelay)
+			if tt.wantVerify {
+				f.wantExported(t, true)
+				f.wantLogCount(t, "export_verification_retry", 0)
+				f.wantLogCount(t, "export_verified", 1)
+				return
+			}
+			f.wantExported(t, false)
+			if got := len(manifestHashes(t, f.env, f.snapID)); got != 2 {
+				t.Fatalf("manifest has %d parts after an inconsistent listing, want 2", got)
+			}
+			if got := len(cleanupJobs(t, f.env)); got != 0 {
+				t.Fatalf("%d clean-up jobs after an inconsistent listing, want none", got)
+			}
+			f.wantLogCount(t, "export_verification_retry", 1, `"reason":"inconsistent_listing"`, `"object_key":"`+f.part1+`"`)
+			f.wantLogCount(t, "export_verification_failed", 0)
+
+			mu.Lock()
+			conflicting = false
+			mu.Unlock()
+			f.run(verifyPoll)
+			f.wantExported(t, true)
+			f.wantLogCount(t, "export_verified", 1)
+		})
+	}
+}
+
 func TestExportVerificationLeaseRenewalKeepsListing(t *testing.T) {
 	t.Parallel()
 	clock := testenv.NewClock()
