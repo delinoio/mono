@@ -634,6 +634,15 @@ func (m *writeManager) sweep(now time.Time) {
 // expire runs with e locked. No other goroutine can retire or replace this
 // entry between the identity check and eviction.
 func (m *writeManager) expire(e *writeEntry, now time.Time) {
+	if !e.gone && e.finished && !e.stagingCleaned && now.Sub(e.finishedAt) < m.retention {
+		// The finish succeeded but its staging cleanup failed. The receipt
+		// stays live for the retention time, so retry the cleanup on this
+		// sweep and keep the entry, its files and its fence unchanged.
+		if err := m.cleanStaging(e); err != nil {
+			m.logger.Warn("clean up finished write failed", "write_id", e.id, "error", sanitizedError(err))
+		}
+		return
+	}
 	if !e.gone && ((!e.finished && now.Sub(e.lastChunk) < m.retention) ||
 		(e.finished && now.Sub(e.finishedAt) < m.retention)) {
 		return

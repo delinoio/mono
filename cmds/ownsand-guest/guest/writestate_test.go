@@ -14,11 +14,13 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf16"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"google.golang.org/protobuf/proto"
 )
 
 // releaseWriteFiles closes the staging files that the server holds open, as
@@ -1308,6 +1310,101 @@ func TestWriteFinishedRecordFailureIsRetriedBySweep(t *testing.T) {
 	h.srv.writes.mu.Unlock()
 	if !pending || exists(t, rec) {
 		t.Fatal("expected only the publication fence to remain after staging cleanup")
+	}
+}
+
+// A finish that succeeded but failed its staging cleanup retries the cleanup
+// on a sweep while the receipt is still retained, not only after the retention
+// time.
+func TestWriteFinishedStagingCleanupIsRetriedWhileReceiptIsRetained(t *testing.T) { //nolint:paralleltest // Replaces the staging file remover.
+	h := newHarness(t, nil)
+	releaseOnCleanup(t, h)
+	target := filepath.Join(t.TempDir(), "f")
+	req := &ownsandv1.WriteFileRequest{SandboxId: testSandbox, WriteId: newID(t), Path: target, BindingSalt: make([]byte, 32), Data: []byte("x"), Finish: &ownsandv1.WriteFileFinish{SizeBytes: 1}}
+	stage := tempPath(target, req.GetWriteId())
+	rec := h.srv.writes.recordPath(req.GetWriteId())
+	cleaned := func() bool {
+		h.srv.writes.mu.Lock()
+		defer h.srv.writes.mu.Unlock()
+		entry := h.srv.writes.entries[req.GetWriteId()]
+		return entry != nil && entry.stagingCleaned
+	}
+	var failing atomic.Bool
+	failing.Store(true)
+	var heal func()
+	if runtime.GOOS == "windows" {
+		// A Windows finish renames the staging file onto the target, so no
+		// staging file is left and the remover is never called. Fail the
+		// cleanup through its record instead: a record that cannot be removed
+		// (a directory with a file) keeps the cleanup pending.
+		first := &ownsandv1.WriteFileRequest{SandboxId: testSandbox, WriteId: req.GetWriteId(), Path: target, BindingSalt: make([]byte, 32)}
+		if _, errd := h.write(first); errd != nil {
+			t.Fatal(errd)
+		}
+		if err := os.Remove(rec); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(rec, "blocker"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		heal = func() {
+			if err := os.RemoveAll(rec); err != nil {
+				t.Fatal(err)
+			}
+		}
+	} else {
+		h.srv.writes.removeFile = func(path string) error {
+			if path == stage && failing.Load() {
+				return &fs.PathError{Op: "remove", Path: path, Err: fs.ErrPermission}
+			}
+			return os.Remove(path)
+		}
+		heal = func() { failing.Store(false) }
+	}
+	want, errd := h.write(req)
+	if errd != nil || !want.GetFinished() {
+		t.Fatalf("finish %v %v", want, errd)
+	}
+	if cleaned() {
+		t.Fatal("the injected failure did not leave the cleanup pending")
+	}
+	if runtime.GOOS != "windows" && !exists(t, stage) {
+		t.Fatal("the injected failure did not leave the staging file")
+	}
+	// A sweep inside the receipt window while the failure persists keeps the
+	// entry and the receipt.
+	h.clock.Advance(time.Minute)
+	h.srv.Sweep()
+	if cleaned() {
+		t.Fatal("the cleanup completed while its failure persists")
+	}
+	if runtime.GOOS != "windows" && !exists(t, stage) {
+		t.Fatal("staging file vanished while its removal still fails")
+	}
+	heal()
+	h.clock.Advance(time.Minute)
+	h.srv.Sweep()
+	if !cleaned() {
+		t.Fatal("the sweep did not retry the staging cleanup inside the receipt window")
+	}
+	if exists(t, stage) {
+		t.Fatal("the staging file stayed after the retried cleanup")
+	}
+	if got, _ := os.ReadFile(target); string(got) != "x" {
+		t.Fatalf("target %q", got)
+	}
+	got, errd := h.write(req)
+	if errd != nil || !proto.Equal(got, want) {
+		t.Fatalf("replay %v %v, want %v", got, errd, want)
+	}
+	// After the retention time the receipt is forgotten as before.
+	h.clock.Advance(16 * time.Minute)
+	h.srv.Sweep()
+	h.srv.writes.mu.Lock()
+	entry := h.srv.writes.entries[req.GetWriteId()]
+	h.srv.writes.mu.Unlock()
+	if entry != nil && !entry.publication {
+		t.Fatal("the finished entry outlived the retention time")
 	}
 }
 
