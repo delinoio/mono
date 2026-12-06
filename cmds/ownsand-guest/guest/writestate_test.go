@@ -1689,8 +1689,12 @@ func TestSaveWriteStatePublishesPrivateRecord(t *testing.T) {
 			}
 		}
 		if runtime.GOOS != "windows" {
-			if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
-				t.Fatalf("durable=%v: record mode %v, %v; want 0600", durable, info.Mode().Perm(), err)
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatalf("durable=%v: stat %s: %v", durable, path, err)
+			}
+			if info.Mode().Perm() != 0o600 {
+				t.Fatalf("durable=%v: record mode %v; want 0600", durable, info.Mode().Perm())
 			}
 		}
 		entries, err := os.ReadDir(dir)
