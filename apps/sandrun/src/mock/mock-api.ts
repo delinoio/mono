@@ -2794,6 +2794,12 @@ export function createMockTransport(
           }
         } finally {
           set.delete(watcher);
+          // Release the organization bucket with its last watcher, so a mock
+          // that creates and deletes organizations does not keep an empty set
+          // for every organization ID it has seen. Compare the set first: only
+          // the bucket this stream registered may be released.
+          if (set.size === 0 && watchers.get(watcherKey) === set)
+            watchers.delete(watcherKey);
         }
       },
     });
