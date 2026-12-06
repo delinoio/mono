@@ -130,6 +130,10 @@ type writeManager struct {
 	unreadableRecords map[string]struct{}
 	// removeFile removes a staging file; tests replace it to fail a cleanup.
 	removeFile func(string) error
+	// removeRecord removes a write record at the end of a cleanup; tests
+	// replace it to hold the cleanup at that step. Production uses
+	// removeWriteRecord.
+	removeRecord func(string) error
 	// entryContended is nil in production. Tests set it to observe that a
 	// call for an existing write found the entry lock held by another call and
 	// is about to block on it.
@@ -148,6 +152,7 @@ func newWriteManager(stateDir string, now func() time.Time, logger *slog.Logger)
 		logger:            logger,
 		unreadableRecords: make(map[string]struct{}),
 		removeFile:        os.Remove,
+		removeRecord:      removeWriteRecord,
 	}
 	if stateDir != "" {
 		statePath, err := filepath.Abs(stateDir)

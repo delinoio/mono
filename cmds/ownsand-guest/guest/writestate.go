@@ -485,7 +485,7 @@ func (m *writeManager) cleanup(e *writeEntry) error {
 	if err := e.removeReservation(); err != nil {
 		return err
 	}
-	return removeWriteRecord(e.recordPath)
+	return m.removeRecord(e.recordPath)
 }
 
 // removeStaging removes the staging file of e. A file at the staging path
