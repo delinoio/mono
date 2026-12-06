@@ -216,15 +216,23 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
   });
   const update = useMutation(DeviceService.method.replaceDeviceLimits, {
     onSuccess: ({ device }, { organizationId, deviceId }) => {
-      if (device !== undefined) {
+      const key = createConnectQueryKey({
+        schema: DeviceService.method.getDevice,
+        input: { organizationId, deviceId },
+        transport,
+        cardinality: "finite",
+      });
+      const cached = queryClient.getQueryData(key);
+      // A save response can arrive after the device was removed. The cached
+      // removed device is newer than that response, so keep it: replacing it
+      // would enable the management actions again if the readback fails.
+      if (
+        device !== undefined &&
+        cached?.device?.state !== DeviceState.REMOVED
+      ) {
         // Use the confirmed device if the readback fails.
         queryClient.setQueryData(
-          createConnectQueryKey({
-            schema: DeviceService.method.getDevice,
-            input: { organizationId, deviceId },
-            transport,
-            cardinality: "finite",
-          }),
+          key,
           create(GetDeviceResponseSchema, { device }),
         );
       }
