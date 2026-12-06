@@ -226,6 +226,12 @@ func (m *writeManager) loadRecords() error {
 	if err := mkdirPrivateAll(m.dir); err != nil {
 		return fmt.Errorf("guest: create write record directory: %w", pathFree(err))
 	}
+	// The state directory holds the name of writes/. Flush it before the first
+	// write is admitted, on every start, so a restart after a crash between
+	// the creation and the flush completes the flush.
+	if err := syncRecordDirectory(filepath.Dir(m.dir)); err != nil {
+		return fmt.Errorf("guest: sync write record parent directory: %w", pathFree(err))
+	}
 	// Settle the temporary records first: ReadDir sorts "<hash>.json" before
 	// "<hash>.json.tmp", so a record that this pass promotes would be missed by
 	// a single pass over the directory.
