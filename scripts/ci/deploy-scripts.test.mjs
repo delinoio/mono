@@ -9561,6 +9561,8 @@ function provisionFixture(
     useLogHelpers = false,
     activeState = "active",
     liveReadFails = false,
+    chownFails = false,
+    mvFails = false,
   } = {},
 ) {
   const dir = scratch(t);
@@ -9592,11 +9594,11 @@ function provisionFixture(
     "dirname",
     "flock",
     "mkdir",
+    "mktemp",
+    "rm",
     "ssh-keygen",
     "touch",
-    ...(useLogHelpers
-      ? ["cat", "cp", "mktemp", "python3", "rm", "timeout"]
-      : []),
+    ...(useLogHelpers ? ["cat", "cp", "python3", "timeout"] : []),
   ]) {
     const executable = execFileSync(
       "sh",
@@ -9607,6 +9609,11 @@ function provisionFixture(
     ).trim();
     symlinkSync(executable, join(dir, name));
   }
+  // The `mv` stub runs the real command by absolute path, so a multi-call
+  // binary still sees its own name.
+  const realMv = execFileSync("sh", ["-c", "command -v mv"], {
+    encoding: "utf8",
+  }).trim();
   // Open a separate descriptor so flock tests the lock held by provision.sh.
   const requireProxyLock = `
 lock="$PROVISION_FIXTURE_ROOT/state/.proxy.lock"
@@ -9692,7 +9699,15 @@ fi
       'printf "deploy:x:1:1::%s/home:/bin/bash\\n" "$PROVISION_FIXTURE_ROOT"',
     install:
       'if [[ "$*" == "-m 0755 -d ./apt/keyrings" ]]; then mkdir -p ./apt/keyrings; else mkdir -p "${@:8}"; fi',
-    chown: "exit 0",
+    // Fail only the staged Caddyfile; the SSH key files must still succeed.
+    chown:
+      'if [[ "$PROVISION_CHOWN_FAILS" == true && "$*" == *Caddyfile* ]]; then exit 1; fi',
+    // Publishing the Caddyfile must happen under the proxy lock.
+    mv: `
+${requireProxyLock}
+[[ "$PROVISION_MV_FAILS" == false ]] || exit 1
+exec "${realMv}" "$@"
+`,
     runuser: '[[ "$1 $2 $3" == "-u deploy --" ]] && exec "${@:4}"',
     "configure-docker-logs.sh": `
 printf 'configure-docker-logs.sh %s\\n' "$*" >> calls
@@ -9754,6 +9769,8 @@ touch "$2/caddy-started"
           PROVISION_DAEMON_DOWN: String(daemonDown),
           PROVISION_ACTIVE_STATE: activeState,
           PROVISION_LIVE_READ_FAILS: String(liveReadFails),
+          PROVISION_CHOWN_FAILS: String(chownFails),
+          PROVISION_MV_FAILS: String(mvFails),
           VPS_PROXY_LOCK_TIMEOUT: "0",
           ...env,
         },
@@ -10212,6 +10229,55 @@ test(
     assert.deepEqual(cannotOpen.dockerCalls, []);
     assert.equal(readFileSync(fixture.caddyfile, "utf8"), previous);
     assert.equal(fixture.helperRan(), false);
+  },
+);
+
+test(
+  "provision publishes the Caddyfile by rename and keeps the previous file when staging or install fails",
+  { skip: skipProvision },
+  (t) => {
+    const previous = "# existing configuration\n";
+    const stagedNames = (fixture) =>
+      readdirSync(dirname(fixture.caddyfile)).filter((name) =>
+        name.startsWith(".Caddyfile"),
+      );
+    for (const options of [{ chownFails: true }, { mvFails: true }]) {
+      const fixture = provisionFixture(t, options);
+      mkdirSync(dirname(fixture.caddyfile), { recursive: true });
+      writeFileSync(fixture.caddyfile, previous);
+      const before = statSync(fixture.caddyfile).ino;
+
+      const result = fixture.run();
+
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(
+        result.stderr,
+        /error: could not (stage|install) the Caddyfile; .*Caddyfile is unchanged\./,
+      );
+      assert.equal(readFileSync(fixture.caddyfile, "utf8"), previous);
+      assert.equal(statSync(fixture.caddyfile).ino, before);
+      assert.deepEqual(stagedNames(fixture), []);
+      assert.equal(fixture.helperRan(), false);
+    }
+
+    const fixture = provisionFixture(t);
+    mkdirSync(dirname(fixture.caddyfile), { recursive: true });
+    writeFileSync(fixture.caddyfile, previous);
+    const before = statSync(fixture.caddyfile).ino;
+
+    const result = fixture.run();
+
+    // The `mv` stub fails unless provision.sh holds the proxy lock.
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(
+      readFileSync(fixture.caddyfile, "utf8"),
+      "{\n\temail test@example.com\n}\n\n# One route file per server, written by scripts/ci/vps-deploy.sh.\nimport sites/*.caddy\n",
+    );
+    assert.equal(statSync(fixture.caddyfile).mode & 0o777, 0o644);
+    // A rename installs a new inode; an in-place truncation would keep it.
+    assert.notEqual(statSync(fixture.caddyfile).ino, before);
+    assert.deepEqual(stagedNames(fixture), []);
+    assert.ok(fixture.helperRan());
   },
 );
 
@@ -12019,6 +12085,7 @@ test(
       "jq",
       "mkdir",
       "mktemp",
+      "mv",
       "rm",
       "sh",
       "ssh-keygen",
