@@ -321,6 +321,16 @@ func (m *writeManager) apply(req *ownsandv1.WriteFileRequest) (*ownsandv1.WriteF
 		// The earlier helper process lost the written ranges and open file.
 		return nil, errorf(ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "write was lost in a helper restart")
 	}
+	// Enforce the retention deadline at admission. The sweep only runs
+	// periodically, so a continuation or an identical finish replay can reach
+	// an entry that is already past its deadline but not yet swept. Such a call
+	// must not write, refresh lastChunk or return the cached receipt. Marking
+	// the entry gone keeps later calls on the same answer; the next sweep
+	// cleans up the staging files and the entry (expire handles gone entries).
+	if m.pastRetention(e) {
+		e.gone = true
+		return nil, errorf(ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "write expired")
+	}
 	if req.GetPath() != "" && nativePath(req.GetPath()) != e.path {
 		return nil, errorf(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "write_id is bound to another path")
 	}
@@ -370,6 +380,17 @@ func (m *writeManager) apply(req *ownsandv1.WriteFileRequest) (*ownsandv1.WriteF
 	e.result = resp
 	m.logger.Info("write finished", "write_id", req.GetWriteId(), "size_bytes", finish.GetSizeBytes())
 	return resp, nil
+}
+
+// pastRetention reports whether the write reached its retention deadline: the
+// retention time since the last accepted chunk, or since the finish for a
+// finished write. It runs with e locked.
+func (m *writeManager) pastRetention(e *writeEntry) bool {
+	now := m.now()
+	if e.finished {
+		return now.Sub(e.finishedAt) >= m.retention
+	}
+	return now.Sub(e.lastChunk) >= m.retention
 }
 
 func fieldsOf(req *ownsandv1.WriteFileRequest) finishFields {

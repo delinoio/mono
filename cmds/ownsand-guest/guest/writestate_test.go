@@ -1883,3 +1883,87 @@ func TestSaveWriteStatePublishesPrivateRecord(t *testing.T) {
 		}
 	}
 }
+
+// The retention deadline is enforced when a call is admitted, not only by the
+// periodic sweep: a continuation at or after the deadline returns not_found
+// before it writes, publishes or refreshes the expiry, even when no sweep ran.
+func TestWriteContinuationAfterDeadlineIsNotFoundWithoutSweep(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, nil)
+	target, req := startPartialWrite(t, h)
+	tmp := tempPath(target, req.GetWriteId())
+	h.clock.Advance(10 * time.Minute)
+	// A rejected chunk does not move the deadline.
+	bad := &ownsandv1.WriteFileRequest{SandboxId: testSandbox, WriteId: req.GetWriteId(), Data: []byte("PARTIAL")}
+	if _, errd := h.write(bad); errd.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION {
+		t.Fatalf("overlapping chunk with other content: %v", errd)
+	}
+	h.clock.Advance(5*time.Minute - time.Nanosecond)
+	// Just before the deadline the retry is admitted and refreshes the expiry.
+	ok := &ownsandv1.WriteFileRequest{SandboxId: testSandbox, WriteId: req.GetWriteId(), Offset: 7, Data: []byte("more")}
+	if _, errd := h.write(ok); errd != nil {
+		t.Fatalf("retry before the deadline: %v", errd)
+	}
+	h.clock.Advance(15*time.Minute - time.Nanosecond)
+	if _, errd := h.write(ok); errd != nil {
+		t.Fatalf("retry before the refreshed deadline: %v", errd)
+	}
+	h.clock.Advance(15 * time.Minute)
+	fin := &ownsandv1.WriteFileRequest{SandboxId: testSandbox, WriteId: req.GetWriteId(), Offset: 11, Data: []byte("!"), Finish: &ownsandv1.WriteFileFinish{SizeBytes: 12}}
+	if _, errd := h.write(fin); errd.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND {
+		t.Fatalf("continuation at the deadline: %v", errd)
+	}
+	// The expired write published nothing and a later call stays not_found.
+	assertTargetContent(t, target, "old")
+	if _, errd := h.write(fin); errd.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND {
+		t.Fatalf("second continuation after the deadline: %v", errd)
+	}
+	// The next sweep still cleans up the staging file.
+	h.srv.Sweep()
+	if exists(t, tmp) {
+		t.Fatal("sweep kept the staging file of an expired write")
+	}
+	assertTargetContent(t, target, "old")
+}
+
+// A finish replay at or after the retention time since the successful finish
+// returns not_found and leaves the destination intact. A replay inside the
+// window returns the receipt without extending the retention.
+func TestWriteFinishReplayAfterDeadlineIsNotFoundWithoutSweep(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, nil)
+	target, req := startPartialWrite(t, h)
+	fin := &ownsandv1.WriteFileRequest{SandboxId: testSandbox, WriteId: req.GetWriteId(), Offset: 7, Data: []byte("more"), Finish: &ownsandv1.WriteFileFinish{SizeBytes: 11}}
+	if _, errd := h.write(fin); errd != nil {
+		t.Fatal(errd)
+	}
+	assertTargetContent(t, target, "partialmore")
+	h.clock.Advance(15*time.Minute - time.Nanosecond)
+	resp, errd := h.write(fin)
+	if errd != nil || !resp.GetFinished() {
+		t.Fatalf("replay before the deadline: %v %v", resp, errd)
+	}
+	// The replay did not extend the retention: one nanosecond later the
+	// deadline since the finish is reached.
+	h.clock.Advance(time.Nanosecond)
+	if _, errd := h.write(fin); errd.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND {
+		t.Fatalf("replay at the deadline: %v", errd)
+	}
+	assertTargetContent(t, target, "partialmore")
+	h.srv.Sweep()
+	assertTargetContent(t, target, "partialmore")
+	if _, errd := h.write(fin); errd.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND {
+		t.Fatalf("replay after the sweep: %v", errd)
+	}
+}
+
+func assertTargetContent(t *testing.T, path, want string) {
+	t.Helper()
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != want {
+		t.Fatalf("%s = %q, want %q", path, got, want)
+	}
+}
