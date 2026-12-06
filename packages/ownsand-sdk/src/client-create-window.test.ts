@@ -198,13 +198,23 @@ describe("the 60-second create retry window after a late back-off wake", () => {
     const { h } = lateSetup(lateFor(0));
     const abort = new AbortController();
     const reason = new Error("caller gave up");
+    let settled = false;
     const outcome = h.client
       .createSandbox({ ...validCreate, signal: abort.signal })
-      .catch((e) => e);
+      .catch((e) => e)
+      .then((result) => {
+        settled = true;
+        return result;
+      });
     await h.clock.advance(FIRST_BACKOFF_MS / 5);
+    expect(settled).toBe(false);
+    // The abort must end the call at once, with no virtual time passing.
     abort.abort(reason);
-    await h.clock.advance(WINDOW_MS);
+    await h.clock.settle();
+    expect(settled).toBe(true);
     expect(await outcome).toBe(reason);
+    expect(h.api.callsOf("CreateSandbox")).toHaveLength(1);
+    await h.clock.advance(WINDOW_MS);
     expect(h.api.callsOf("CreateSandbox")).toHaveLength(1);
   });
 });
