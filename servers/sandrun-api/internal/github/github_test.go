@@ -1844,7 +1844,9 @@ func TestWebhookSignature(t *testing.T) {
 	if status := w.gh.SendRaw(headers, body); status != http.StatusNoContent || len(w.requests(t)) != 1 {
 		t.Fatalf("signed delivery: %d", status)
 	}
-	big := bytes.Repeat([]byte(" "), webhook.MaxBodyBytes+1)
+	// One byte over the documented 1 MiB limit; a literal, so that a change of
+	// webhook.MaxBodyBytes fails this test instead of moving the fixture.
+	big := bytes.Repeat([]byte(" "), 1048576+1)
 	if status := w.gh.SendRaw(w.gh.Headers("workflow_job", "guid-2", big), big); status != http.StatusRequestEntityTooLarge {
 		t.Fatalf("large body: %d", status)
 	}
