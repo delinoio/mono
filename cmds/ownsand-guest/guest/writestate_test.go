@@ -1177,6 +1177,9 @@ func TestWriteFinishedUploadSurvivesRestartAndExpiry(t *testing.T) {
 				t.Fatalf("staging record kept after finish: %v", got)
 			}
 			h = restart(t, h, nil)
+			if got, err := os.ReadFile(target); err != nil || string(got) != "final" {
+				t.Fatalf("target after restart %q %v", got, err)
+			}
 			fresh := &ownsandv1.WriteFileRequest{
 				SandboxId: testSandbox, WriteId: newID(t), Path: target, BindingSalt: make([]byte, 32),
 				Data: []byte("later"), Finish: &ownsandv1.WriteFileFinish{SizeBytes: 5},
