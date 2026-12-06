@@ -14,7 +14,7 @@ tags: postgres, monitoring, pg_stat_statements, logging, pgbadger, metrics, oper
 - **pg_stat_user_tables**: `seq_scan` vs `idx_scan`, dead tuples, last vacuum/analyze times.
 - **pg_stat_user_indexes**: Find unused indexes (`idx_scan = 0` with large size).
 - **pg_stat_bgwriter**: `buffers_clean`, `maxwritten_clean`, `buffers_alloc`. Pre-PG 17 also had `buffers_checkpoint`, `buffers_backend` (high = backends bypassing bgwriter). PG 17+ moved checkpoint stats to `pg_stat_checkpointer`.
-- **pg_stat_checkpointer** (PG 17+): Checkpoint frequency (`num_timed`, `num_requested`), write/sync time.
+- **pg_stat_checkpointer** (PG 17+): Checkpoint trigger counts (`num_timed`, `num_requested`), write/sync time. In PG 17, `num_timed` counts scheduled checkpoints, including skipped ones, and `num_requested` counts requested checkpoints that were performed. In PG 18+, both counters include skipped checkpoints, and `num_done` counts only completed checkpoints. Use `num_done` for completed checkpoint frequency in PG 18+.
 
 ## Key Queries
 

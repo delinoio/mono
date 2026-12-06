@@ -1177,6 +1177,9 @@ func TestWriteFinishedUploadSurvivesRestartAndExpiry(t *testing.T) {
 				t.Fatalf("staging record kept after finish: %v", got)
 			}
 			h = restart(t, h, nil)
+			if got, err := os.ReadFile(target); err != nil || string(got) != "final" {
+				t.Fatalf("target after restart %q %v", got, err)
+			}
 			fresh := &ownsandv1.WriteFileRequest{
 				SandboxId: testSandbox, WriteId: newID(t), Path: target, BindingSalt: make([]byte, 32),
 				Data: []byte("later"), Finish: &ownsandv1.WriteFileFinish{SizeBytes: 5},
@@ -1428,13 +1431,93 @@ func TestWriteRecoveryIntentFailureLeavesNoStageAndLogsWithoutPath(t *testing.T)
 		t.Fatalf("initialization failure left files: %v, %v", items, err)
 	}
 	out := logs.String()
-	if !strings.Contains(out, "save write intent failed") || !strings.Contains(out, req.GetWriteId()) {
-		t.Fatalf("missing log with the write id: %s", out)
+	// The JSON handler escapes backslashes, so a Windows path in a record never
+	// matches the raw output. Compare against the decoded field values.
+	if found, err := logRecordsContain(out, "save write intent failed"); err != nil || !found {
+		t.Fatalf("missing log for the failed intent save: %v: %s", err, out)
+	}
+	if found, err := logRecordsContain(out, req.GetWriteId()); err != nil || !found {
+		t.Fatalf("missing log with the write id: %v: %s", err, out)
 	}
 	for _, secret := range []string{dir, "secret-name", h.srv.cfg.StateDir} {
-		if strings.Contains(out, secret) {
-			t.Fatalf("log contains %q: %s", secret, out)
+		if found, err := logRecordsContain(out, secret); err != nil || found {
+			t.Fatalf("log contains %q: %v: %s", secret, err, out)
 		}
+	}
+}
+
+// logRecordsContain reports whether any string, at any depth of any JSON log
+// record in out, contains needle once its escapes are decoded. out holds one
+// JSON record per line, as the slog JSON handler writes it.
+func logRecordsContain(out, needle string) (bool, error) {
+	for _, line := range strings.Split(out, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var record any
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			return false, err
+		}
+		if jsonStringsContain(record, needle) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func jsonStringsContain(value any, needle string) bool {
+	switch v := value.(type) {
+	case string:
+		return strings.Contains(v, needle)
+	case []any:
+		for _, item := range v {
+			if jsonStringsContain(item, needle) {
+				return true
+			}
+		}
+	case map[string]any:
+		for key, item := range v {
+			if strings.Contains(key, needle) || jsonStringsContain(item, needle) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func TestLogRecordsContain(t *testing.T) {
+	t.Parallel()
+	// A Windows directory without its basename: the raw JSON holds the doubled
+	// backslashes, so a plain substring check on the raw output misses it.
+	const winDir = `C:\Users\sandbox\work`
+	var logs syncBuffer
+	logger := slog.New(slog.NewJSONHandler(&logs, nil))
+	logger.Info("clean record", "write_id", "w1")
+	logger.Error("leaky record", "write_id", "w2", "nested", slog.GroupValue(slog.String("dir", winDir)))
+	raw := logs.String()
+	if strings.Contains(raw, winDir) {
+		t.Fatalf("raw output unexpectedly holds the unescaped path: %s", raw)
+	}
+	for _, tc := range []struct {
+		name   string
+		out    string
+		needle string
+		want   bool
+	}{
+		{"decoded windows directory in a nested field", raw, winDir, true},
+		{"escaped form is not a decoded value", raw, `C:\\Users`, false},
+		{"top-level message", raw, "clean record", true},
+		{"absent value", raw, "secret-name", false},
+		{"empty output", "", "x", false},
+		{"clean record only", strings.SplitAfter(raw, "\n")[0], winDir, false},
+	} {
+		got, err := logRecordsContain(tc.out, tc.needle)
+		if err != nil || got != tc.want {
+			t.Errorf("%s: logRecordsContain(%q) = %v, %v; want %v", tc.name, tc.needle, got, err, tc.want)
+		}
+	}
+	if _, err := logRecordsContain("not json\n", "x"); err == nil {
+		t.Error("a malformed record must be reported")
 	}
 }
 

@@ -4,7 +4,6 @@ package guest
 
 import (
 	"crypto/rand"
-	"io/fs"
 	"os"
 	"runtime"
 	"unsafe"
@@ -87,14 +86,14 @@ func checkWriteWorkspaceAccess(f *os.File) error {
 		return err
 	}
 	if !owner.Equals(user.User.Sid) || control&windows.SE_DACL_PROTECTED == 0 {
-		return fs.ErrPermission
+		return errWriteWorkspaceRejected
 	}
 	acl, _, err := sd.DACL()
 	if err != nil {
 		return err
 	}
 	if acl == nil || acl.AceCount != 1 {
-		return fs.ErrPermission
+		return errWriteWorkspaceRejected
 	}
 	var ace *windows.ACCESS_ALLOWED_ACE
 	if err := windows.GetAce(acl, 0, &ace); err != nil {
@@ -107,7 +106,7 @@ func checkWriteWorkspaceAccess(f *os.File) error {
 	sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
 	if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE || ace.Header.AceFlags != inherit ||
 		ace.Mask != fileAllAccess || !sid.Equals(user.User.Sid) {
-		return fs.ErrPermission
+		return errWriteWorkspaceRejected
 	}
 	return nil
 }

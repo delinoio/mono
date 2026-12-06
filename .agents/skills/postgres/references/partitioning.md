@@ -70,11 +70,37 @@ CREATE TABLE customer_order_default PARTITION OF customer_order DEFAULT;  -- cat
 - Create future partitions ahead of time to avoid insert failures.
 - **Always confirm with a human before detaching or dropping partitions.** These are destructive actions — detaching removes data from the partitioned table, and dropping permanently deletes the data.
 
-This example uses the January partition from the range partitioning example above.
+This example uses the January partition from the range partitioning example above. Run detach and drop as separate steps, and do not run the drop until the detach is confirmed complete.
+
+Step 1: detach. Run the statement outside a transaction block.
 
 ```sql
 -- DESTRUCTIVE: confirm with a human before executing
 ALTER TABLE event DETACH PARTITION event_2026_01 CONCURRENTLY;
+```
+
+`DETACH PARTITION ... CONCURRENTLY` uses two transactions. The first marks the partition as being detached and commits, and the second completes the detach. If the statement fails, is canceled or is interrupted between them, the partition stays attached to the parent in a detach-pending state. **If the statement returns an error, stop. Do not run the drop.** At most one partition of a partitioned table can be detach-pending at a time.
+
+Step 2: confirm that the detach is complete. The query must return no row. A row with `inhdetachpending = true` means the detach is still pending, and a row with `inhdetachpending = false` means the partition is still attached.
+
+```sql
+SELECT inhdetachpending
+FROM pg_inherits
+WHERE inhparent = 'event'::regclass
+  AND inhrelid = 'event_2026_01'::regclass;
+```
+
+If the detach is still pending, complete it with `FINALIZE` (outside a transaction block), then run the confirmation query again:
+
+```sql
+-- DESTRUCTIVE: confirm with a human before executing
+ALTER TABLE event DETACH PARTITION event_2026_01 FINALIZE;
+```
+
+Step 3: drop. Run the drop only after the confirmation query returns no row and a human confirms the drop. Dropping permanently deletes the data.
+
+```sql
+-- DESTRUCTIVE: confirm with a human before executing
 DROP TABLE event_2026_01;
 ```
 

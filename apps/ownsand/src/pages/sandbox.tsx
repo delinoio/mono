@@ -168,6 +168,8 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
       <ErrorNotice error={query.error} onRetry={() => void query.refetch()} />
     );
   const s = query.data.sandbox!;
+  // A removed device is reported with an empty name, and `??` would keep it,
+  // so fall back to the device id for any blank name.
   const deviceName = device.data?.device?.name;
   const ended = sandboxEnded(s);
   const act = async <T,>(
@@ -315,7 +317,9 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
               deviceId: s.deviceId,
             })}
           >
-            {deviceName ?? s.deviceId}
+            {deviceName === undefined || deviceName === ""
+              ? s.deviceId
+              : deviceName}
           </Link>
         </Detail>
         <Detail term={t("sandbox.details.source")}>
