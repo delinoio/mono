@@ -3,6 +3,8 @@ import { Code } from "@connectrpc/connect";
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
+import { waitForDialogExit } from "./dialog-exit.ts";
+
 const ACME = "0193a000-0000-7000-8000-000000000001";
 const NORTHWIND = "0193a000-0000-7000-8000-000000000002";
 const TERMINAL_ERRORS = [
@@ -651,6 +653,9 @@ const refreshTest = test.extend<{
             );
           }),
         ).toEqual([]);
+        // Every caller closed a confirmation first. Its backdrop swallows a tap
+        // until the exit transition ends.
+        await waitForDialogExit(browser);
         await screen.getByRole("button", "Try again").tap();
       },
     });
@@ -714,7 +719,7 @@ describe("terminal full refresh errors", () => {
 
   refreshTest(
     "clears the chosen owner and leaves deletion available",
-    async ({ app, refresh, screen }) => {
+    async ({ app, browser, refresh, screen }) => {
       await refresh.open("settings", "ListMembers", "TransferOwnership");
       const picker = screen.getByRole("combobox", "New owner");
       const transfer = screen.getByRole("button", "Transfer", { exact: true });
@@ -741,6 +746,7 @@ describe("terminal full refresh errors", () => {
       await expect(picker).toHaveText("Choose a member");
       await expect(transfer).toBeDisabled();
       await expect(dialog).toBeHidden();
+      await waitForDialogExit(browser);
       await picker.tap();
       await expect(screen.getByRole("option", "Jun Park")).toBeVisible();
     },
@@ -797,6 +803,7 @@ describe("ownership transfer roster refresh", () => {
 
       await refreshRoster(false);
       await expect(dialog).toBeHidden();
+      await waitForDialogExit(browser);
       await expect(picker).toHaveText("Choose a member");
       await expect(transfer).toBeDisabled();
       await picker.tap();
@@ -1006,6 +1013,7 @@ describe("member removal roster refresh", () => {
         await changeRoster("restore");
         await expect(remove).toBeVisible();
         await expect(dialog).toBeHidden();
+        await waitForDialogExit(browser);
         await remove.tap();
         await dialog.getByRole("button", "Remove member").tap();
         await expect(jun).toHaveCount(0);
