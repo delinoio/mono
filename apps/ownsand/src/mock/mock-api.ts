@@ -1230,6 +1230,38 @@ function decodePageToken(token: string, prefix: string): string {
   return after.toLowerCase();
 }
 
+/**
+ * The memory that a sandbox reserves on a device. As on the control plane,
+ * Windows reserves memory in whole 2 MiB units. A value at the int64 limit
+ * stays as it is so the rounding itself never overflows.
+ */
+function reservedMemoryMib(device: Device, memoryMib: bigint): bigint {
+  return device.hostOs === HostOs.WINDOWS &&
+    memoryMib % 2n === 1n &&
+    memoryMib < MAX_INT64
+    ? memoryMib + 1n
+    : memoryMib;
+}
+
+/**
+ * Rejects a reservation that would push the allocated memory of a device above
+ * the int64 limit, like the control plane. The caller runs this before it
+ * changes any state, so a rejected create leaves the sandbox list, the
+ * allocation and the create keys as they were.
+ */
+function requireMemoryReservation(device: Device, sandbox: Sandbox): void {
+  const { resources } = sandbox;
+  if (resources === undefined) return;
+  const memory = reservedMemoryMib(device, resources.memoryMib);
+  const allocated = device.allocation?.memoryMib ?? 0n;
+  if (memory > MAX_INT64 - allocated) {
+    throw new ConnectError(
+      "the allocated memory of the device would exceed the maximum",
+      Code.Unavailable,
+    );
+  }
+}
+
 function adjustDeviceAllocation(
   device: Device,
   sandbox: Sandbox,
@@ -1239,14 +1271,7 @@ function adjustDeviceAllocation(
   if (resources === undefined) return;
 
   // Keep the fixture's existing allocation and apply each reservation once.
-  // As on the control plane, Windows reserves memory in whole 2 MiB units.
-  const { memoryMib } = resources;
-  const memory =
-    device.hostOs === HostOs.WINDOWS &&
-    memoryMib % 2n === 1n &&
-    memoryMib < MAX_INT64
-      ? memoryMib + 1n
-      : memoryMib;
+  const memory = reservedMemoryMib(device, resources.memoryMib);
   const cpus =
     deviceAllocatedVcpu(device) + direction * BigInt(resources.vcpuCount);
   const allocation = device.allocation;
@@ -2289,6 +2314,8 @@ function createMockTransportFor(
           createdBy: { kind: PrincipalKind.USER, id: userId },
           createTime,
         });
+        // Reject an overflowing reservation before any state changes.
+        requireMemoryReservation(device, sandbox);
         org.sandboxes.unshift(sandbox);
         adjustDeviceAllocation(device, sandbox, 1n);
         org.createKeys.set(req.idempotencyKey, {
