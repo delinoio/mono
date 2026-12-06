@@ -41,7 +41,7 @@ import {
   HOUR_MS,
   MAX_WARM_COUNT,
   MINUTE_MS,
-  parseProfileDurationDraft,
+  parseProfileDurationFieldDraft,
   parseProfileResourceDraft,
   type ProfileErrors,
   localizeProfileErrors,
@@ -671,7 +671,11 @@ function ProfileDialog({
             onChange={(event) =>
               set(
                 field,
-                parseProfileDurationDraft(event.currentTarget.value, unitMs),
+                parseProfileDurationFieldDraft(
+                  event.currentTarget.value,
+                  unitMs,
+                  initial[field],
+                ),
               )
             }
             error={errorText[field]}
