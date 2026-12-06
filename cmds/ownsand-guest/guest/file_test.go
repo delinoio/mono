@@ -1529,14 +1529,17 @@ func TestReadCopySysfsSizeMismatch(t *testing.T) {
 
 	h := newHarness(t, nil)
 	req := readReq(t, path)
+	// The kernel regenerates a sysfs file on every read, so the host read above
+	// only decides whether the fixture applies. The first guest payload is the
+	// snapshot that the resumed reads must match, as in the procfs test.
 	data, size, errd := h.readAll(req)
-	if errd != nil || size != int64(len(content)) || !bytes.Equal(data, content) {
-		t.Fatalf("sysfs read: %d bytes, final size %d, error %v; want %d bytes", len(data), size, errd, len(content))
+	if errd != nil || size != int64(len(data)) || len(data) <= 2 {
+		t.Fatalf("sysfs read: %d bytes, final size %d, error %v", len(data), size, errd)
 	}
 
 	req.Offset = 2
 	suffix, resumedSize, errd := h.readAll(req)
-	if errd != nil || resumedSize != size || !bytes.Equal(suffix, content[2:]) {
+	if errd != nil || resumedSize != size || !bytes.Equal(suffix, data[2:]) {
 		t.Fatalf("resumed sysfs read: %d bytes, final size %d, error %v", len(suffix), resumedSize, errd)
 	}
 
