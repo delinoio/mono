@@ -208,6 +208,37 @@ describe("invitation sign-in handoff", () => {
   }
 });
 
+describe("the sign-in screen after the missing-link page", () => {
+  test("focuses the heading when the keyboard follows the link out of the page", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    // No fragment: the page reports a missing invitation link while signed out.
+    await app.open("/invitation-sign-in.html");
+    await browser.evaluate(() => {
+      history.replaceState(null, "", "/invitations/accept");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      return null;
+    });
+    const link = screen.getByRole("link", "Go to your organizations");
+    await expect(link).toBeVisible();
+    // The top bar has its own Tab stops; focus the link as a keyboard user
+    // arrives at it, then activate it with Enter.
+    await browser.evaluate(() => {
+      document.querySelector<HTMLElement>("main a")?.focus();
+      return null;
+    });
+    await expect(link).toBeFocused();
+    await browser.keyboard.press("Enter");
+    await expect(browser).toHaveURL("/");
+    const heading = browser.locator("main h1");
+    await expect(heading).toHaveAttribute("tabindex", "-1");
+    await expect(heading).toBeFocused();
+    await app.screenshot("sign-in-heading-focused-after-missing-link");
+  });
+});
+
 describe("invitation acceptance route visits", () => {
   test("reopens a pending invitation and uses its original success", async ({
     app,

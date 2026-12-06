@@ -61,8 +61,19 @@ func TestKillEndsAToolThatIgnoresSIGTERM(t *testing.T) {
 			output := process.Stdout().(*os.File)
 			t.Cleanup(func() {
 				_ = output.Close()
-				<-process.Kill()
-				<-reaped
+				// Bound the waits: a stalled shutdown or a missing reap
+				// must fail the test instead of hanging until the package
+				// timeout after an earlier t.Fatal.
+				select {
+				case <-process.Kill():
+				case <-time.After(5 * time.Second):
+					t.Error("process group shutdown did not complete during cleanup")
+				}
+				select {
+				case <-reaped:
+				case <-time.After(5 * time.Second):
+					t.Error("process was not reaped during cleanup")
+				}
 			})
 			if err := output.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
 				t.Fatal(err)

@@ -2568,6 +2568,117 @@ describe("chat view", () => {
     }
   });
 
+  for (const width of [1280, 320]) {
+    test(`keeps Markdown footnote jump targets below the sticky header at ${width} px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width, height: 800 });
+      const path = `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`;
+      await signInAndOpen({ app, screen }, path);
+      const composer = screen.getByLabel("Message");
+      const send = screen.getByRole("button", "Send", { exact: true });
+      // Text above and below the reference lets the browser scroll the target
+      // to the top of the viewport, where the sticky header would cover it.
+      const filler = Array.from(
+        { length: 30 },
+        (_, index) => `Filler line ${index}.`,
+      ).join("\n\n");
+      await composer.fill(
+        `${filler}\n\nSticky reference[^sticky].\n\n${filler}\n\n[^sticky]: Sticky note text.`,
+      );
+      await send.tap();
+      await expect(
+        browser.locator('.chat-user .markdown:has-text("Sticky reference")'),
+      ).toBeVisible();
+      await composer.fill(filler);
+      await send.tap();
+
+      const message = '.chat-user .markdown:has-text("Sticky reference")';
+      const reference = browser.locator(`${message} a[data-footnote-ref]`);
+      const back = browser.locator(`${message} a[data-footnote-backref]`);
+      // The distance between the bottom of the header and the top of the
+      // target. Negative when the header covers the target.
+      const gapBelowHeader = (selector: string) =>
+        browser.evaluate((targetSelector: string) => {
+          const header = document.querySelector(".topbar");
+          const target = [...document.querySelectorAll(targetSelector)].find(
+            (element) =>
+              element
+                .closest(".markdown")
+                ?.textContent?.includes("Sticky reference"),
+          );
+          if (!header || !target) throw new Error("Target not found");
+          return (
+            target.getBoundingClientRect().top -
+            header.getBoundingClientRect().bottom
+          );
+        }, selector);
+
+      await reference.tap();
+      await expect(
+        browser.locator(`${message} .footnotes li:target`),
+      ).toBeVisible();
+      expect(
+        await gapBelowHeader(".footnotes li:target"),
+      ).toBeGreaterThanOrEqual(0);
+      await app.screenshot(`chat-footnote-below-header-${width}px`);
+
+      await back.tap();
+      await expect(
+        browser.locator(`${message} a[data-footnote-ref]:target`),
+      ).toBeFocused();
+      expect(
+        await gapBelowHeader("a[data-footnote-ref]:target"),
+      ).toBeGreaterThanOrEqual(0);
+      await app.screenshot(`chat-footnote-reference-below-header-${width}px`);
+    });
+  }
+
+  test("returns each Markdown footnote link to its own reference", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const path = `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`;
+    await signInAndOpen({ app, screen }, path);
+    // The second reference to `note` and the first reference to `note-2`
+    // would share one generated ID without unique reference IDs.
+    await screen
+      .getByLabel("Message")
+      .fill(
+        "Collide first[^note] second[^note] third[^note-2].\n\n[^note]: Plain note.\n[^note-2]: Suffixed note.",
+      );
+    await screen.getByRole("button", "Send", { exact: true }).tap();
+    const message = '.chat-user .markdown:has-text("Collide first")';
+    await expect(
+      browser.locator(`${message} .footnotes li`).first(),
+    ).toBeVisible();
+
+    const references = browser.locator(`${message} a[data-footnote-ref]`);
+    const returns = browser.locator(`${message} a[data-footnote-backref]`);
+    // `:has-text` is not CSS, so read the DOM by text for the ID checks.
+    const ids = await browser.evaluate(() => {
+      const root = [...document.querySelectorAll(".chat-user .markdown")].find(
+        (element) => element.textContent?.includes("Collide first"),
+      );
+      const all = [...(root?.querySelectorAll("[id]") ?? [])].map(
+        ({ id }) => id,
+      );
+      return { total: all.length, unique: new Set(all).size };
+    });
+    expect(ids.unique).toBe(ids.total);
+
+    // Follow every return link in order. Each one must focus its own
+    // reference, which is the reference with the same position in the text.
+    for (const index of [0, 1, 2]) {
+      await references.nth(index).tap();
+      await returns.nth(index).tap();
+      await expect(references.nth(index)).toBeFocused();
+    }
+  });
+
   test("localizes Markdown footnote labels when the language changes", async ({
     app,
     browser,
@@ -2805,6 +2916,61 @@ describe("chat view", () => {
     await app.screenshot("chat-tool-locations-320px");
     await longEntry.scrollIntoView();
     await app.screenshot("chat-plan-320px");
+  });
+
+  test("wraps a long word in an expanded thought at 320 px", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const longWord = "W".repeat(256);
+    await browser.emulateMedia({ reducedMotion: "reduce" });
+    await browser.setViewport({ width: 320, height: 960 });
+    await signInAndOpen(
+      { app, screen },
+      `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`,
+    );
+
+    const thought = screen.getByRole("button", "Thought");
+    await expect(thought).toHaveAttribute("aria-expanded", "false");
+    await thought.tap();
+    await expect(thought).toHaveAttribute("aria-expanded", "true");
+    await expect(screen.getByText(longWord, { exact: true })).toBeVisible();
+
+    const layout = await browser.evaluate((word) => {
+      const root = document.querySelector(".chat-thought")!;
+      const panel = root.querySelector(".disclosure-panel")!;
+      const paragraph = Array.from(panel.querySelectorAll("p")).find((p) =>
+        p.textContent?.includes(word),
+      )!;
+      const range = document.createRange();
+      range.selectNodeContents(paragraph);
+      const lines = Array.from(range.getClientRects());
+      const bounds = root.getBoundingClientRect();
+      return {
+        documentWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+        panelOverflow: panel.scrollWidth - panel.clientWidth,
+        rootOverflow: root.scrollWidth - root.clientWidth,
+        lineCount: new Set(lines.map((line) => line.top)).size,
+        textFits: lines.every(
+          (line) => line.left >= bounds.left && line.right <= bounds.right,
+        ),
+        right: bounds.right,
+      };
+    }, longWord);
+
+    expect(layout.lineCount).toBeGreaterThan(1);
+    expect(layout.textFits).toBe(true);
+    expect(layout.panelOverflow).toBeLessThanOrEqual(0);
+    expect(layout.rootOverflow).toBeLessThanOrEqual(0);
+    expect(layout.right).toBeLessThanOrEqual(layout.innerWidth);
+    expect(layout.documentWidth).toBe(layout.innerWidth);
+
+    await thought.scrollIntoView();
+    await app.screenshot("chat-thought-320px");
+    await thought.tap();
+    await expect(thought).toHaveAttribute("aria-expanded", "false");
   });
 });
 

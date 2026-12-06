@@ -5,11 +5,13 @@ package api_test
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
 	"net/http"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -200,7 +202,11 @@ func TestRPCMetering(t *testing.T) {
 		agent.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Heartbeat{Heartbeat: &ownsandv1.Heartbeat{Sequence: seq}}})
 		agent.WaitFor("heartbeat ack", func(e *ownsandv1.AgentEnvelope) bool { return e.GetHeartbeatAck().GetSequence() == seq })
 	}
-	agent.SendStateReport()
+	// Wait for the acknowledgement of this follow-up report, which carries a
+	// sequence that differs from the initial report that Connect already
+	// acknowledged, so the server finished handling the report before the
+	// channel closes and the usage assertion below covers it.
+	sendReportApplied(t, agent)
 	agent.Close()
 	testenv.Eventually(t, "channel closed", func() bool { return env.App.Service.Hub.Live(agent.Device.ID) == nil })
 
@@ -478,4 +484,39 @@ func TestFinalUsageFlushClosesRecorder(t *testing.T) {
 		t.Fatal(err)
 	}
 	expectPersistedUsage(t, env, org.ID, want)
+	// The recorder reports the dropped count: a final flush that left the
+	// recorder open would keep the count in memory and log nothing.
+	testenv.Eventually(t, "late usage dropped log", func() bool { return droppedUsageLogs(t, env, org.ID) > 0 })
+	if got := droppedUsageLogs(t, env, org.ID); got != 1 {
+		t.Fatalf("dropped usage logs = %d, want 1", got)
+	}
+}
+
+// droppedUsageLogs counts the billing_usage_dropped_after_final_flush records
+// of the organization that carry a quantity of 1 and a known meter.
+func droppedUsageLogs(t *testing.T, env *testenv.Env, orgID string) int {
+	t.Helper()
+	n := 0
+	for _, line := range strings.Split(env.Logs.String(), "\n") {
+		if !strings.Contains(line, "billing_usage_dropped_after_final_flush") {
+			continue
+		}
+		var rec struct {
+			Message        string `json:"msg"`
+			OrganizationID string `json:"organization_id"`
+			Meter          string `json:"meter"`
+			Quantity       int64  `json:"quantity"`
+		}
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("decode log line %q: %v", line, err)
+		}
+		if rec.Message != "billing_usage_dropped_after_final_flush" || rec.OrganizationID != orgID || rec.Quantity != 1 {
+			continue
+		}
+		if rec.Meter != billing.MeterID(meterClassA) && rec.Meter != billing.MeterID(meterClassB) {
+			t.Fatalf("dropped usage meter = %q, want an RPC meter", rec.Meter)
+		}
+		n++
+	}
+	return n
 }

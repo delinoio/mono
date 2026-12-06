@@ -383,16 +383,25 @@ func toolCallLocations(raw json.RawMessage) ([]*sandcrewv1.ToolCallLocation, err
 	if !present(raw) {
 		return nil, nil
 	}
-	var items []struct {
-		Path string  `json:"path"`
+	// Pointers let a JSON null entry, and a missing or null path, decode to
+	// nil so that they can be rejected instead of becoming an empty path.
+	var items []*struct {
+		Path *string `json:"path"`
 		Line *uint32 `json:"line"`
 	}
 	if err := json.Unmarshal(raw, &items); err != nil {
 		return nil, fmt.Errorf("normalize: tool call locations: %w", err)
 	}
 	out := make([]*sandcrewv1.ToolCallLocation, 0, len(items))
-	for _, item := range items {
-		out = append(out, &sandcrewv1.ToolCallLocation{Path: item.Path, Line: item.Line})
+	for i, item := range items {
+		if item == nil {
+			return nil, fmt.Errorf("normalize: tool call location %d must be an object", i)
+		}
+		// ACP requires the path of a location; the line stays optional.
+		if item.Path == nil {
+			return nil, fmt.Errorf("normalize: tool call location %d requires path", i)
+		}
+		out = append(out, &sandcrewv1.ToolCallLocation{Path: *item.Path, Line: item.Line})
 	}
 	return out, nil
 }
@@ -480,7 +489,7 @@ func ConfigOptions(raws []json.RawMessage) ([]ConfigOption, error) {
 	for _, raw := range raws {
 		var option struct {
 			ID           string          `json:"id"`
-			Name         string          `json:"name"`
+			Name         *string         `json:"name"`
 			Description  string          `json:"description"`
 			Category     string          `json:"category"`
 			Type         string          `json:"type"`
@@ -493,9 +502,14 @@ func ConfigOptions(raws []json.RawMessage) ([]ConfigOption, error) {
 		if option.ID == "" {
 			return nil, errors.New("normalize: config option without id")
 		}
+		// The name is a required string: an absent or null name is a protocol
+		// error, while an explicit empty string stays valid.
+		if option.Name == nil {
+			return nil, fmt.Errorf("normalize: config option %s without name", option.ID)
+		}
 		mapped := &sandcrewv1.ConfigOption{
 			ConfigOptionId: option.ID,
-			Name:           option.Name,
+			Name:           *option.Name,
 			Description:    option.Description,
 			Category:       configCategory(option.Category),
 		}
@@ -556,8 +570,8 @@ func selectValues(raw json.RawMessage) ([]*sandcrewv1.ConfigOptionValue, error) 
 			return nil, fmt.Errorf("choice %d must be an object", i)
 		}
 		var item struct {
-			Value       string          `json:"value"`
-			Name        string          `json:"name"`
+			Value       *string         `json:"value"`
+			Name        *string         `json:"name"`
 			Description string          `json:"description"`
 			Group       string          `json:"group"`
 			Options     json.RawMessage `json:"options"`
@@ -573,7 +587,15 @@ func selectValues(raw json.RawMessage) ([]*sandcrewv1.ConfigOptionValue, error) 
 			out = append(out, nested...)
 			continue
 		}
-		out = append(out, &sandcrewv1.ConfigOptionValue{ValueId: item.Value, Name: item.Name, Description: item.Description})
+		// A choice needs its value and name; an explicit empty string stays
+		// valid, an absent or null field is a protocol error.
+		if item.Value == nil {
+			return nil, fmt.Errorf("choice %d without value", i)
+		}
+		if item.Name == nil {
+			return nil, fmt.Errorf("choice %d without name", i)
+		}
+		out = append(out, &sandcrewv1.ConfigOptionValue{ValueId: *item.Value, Name: *item.Name, Description: item.Description})
 	}
 	return out, nil
 }

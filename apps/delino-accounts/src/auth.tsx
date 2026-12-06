@@ -37,8 +37,51 @@ export interface Auth {
   signOut(): Promise<void>;
   /** Whether the latest shared sign-out failed before the redirect started. */
   signOutFailed: boolean;
-  /** A current access token for the accounts-api resource. */
+  /**
+   * A current access token for the accounts-api resource. It resolves to
+   * `undefined` when there is no usable session and rejects with
+   * `TokenRefreshError` when a refresh failed for a transient reason.
+   */
   getAccessToken(): Promise<string | undefined>;
+}
+
+/**
+ * The access token could not be refreshed because of a transient failure,
+ * such as a network error or an unavailable identity provider. The session
+ * itself may still be valid, so a later request can succeed.
+ */
+export class TokenRefreshError extends Error {
+  constructor(cause: unknown) {
+    super("access token refresh failed", { cause });
+    this.name = "TokenRefreshError";
+  }
+}
+
+/**
+ * Tells a transient token refresh failure from an ended session. The SDK
+ * rejects with a `TypeError` when `fetch` cannot reach the provider, with an
+ * `AbortError` or `TimeoutError` when the request times out, and with a
+ * `LogtoRequestError` whose code is `http_error_<status>` or `rate_limited`
+ * for a response without an OAuth error body. Server errors and rate limits
+ * are transient. A missing refresh token (`LogtoClientError`) and an OAuth
+ * rejection such as `invalid_grant` mean that the session ended.
+ */
+export function isTransientTokenError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  // `@logto/react` does not export the SDK's error guard, so match the
+  // documented error name. Replace this with the guard when it is exported.
+  if (error.name === "LogtoRequestError") {
+    const { code } = error as Error & { code?: unknown };
+    return (
+      code === "rate_limited" ||
+      (typeof code === "string" && /^http_error_5\d\d$/.test(code))
+    );
+  }
+  return (
+    error instanceof TypeError ||
+    error.name === "AbortError" ||
+    error.name === "TimeoutError"
+  );
 }
 
 const AuthContext = createContext<Auth | undefined>(undefined);
@@ -66,11 +109,17 @@ export const CALLBACK_PATH = "/callback";
 
 /** What the stored Logto sign-in session says about the visit of the callback. */
 export enum LogtoSignInRedirect {
-  /** No sign-in redirect for this address: nothing for the SDK to complete. */
+  /**
+   * No sign-in redirect for this address: nothing for the SDK to complete.
+   * Only a readable store without a session for this address is `None`.
+   */
   None = "none",
   /** A readable session names this address: the SDK completes the redirect. */
   Pending = "pending",
-  /** A stored session cannot be read: malformed JSON or an invalid shape. */
+  /**
+   * The stored session cannot be read: the storage accessor or a read throws,
+   * or the session is malformed JSON or has an invalid shape.
+   */
   Unreadable = "unreadable",
 }
 
@@ -90,27 +139,33 @@ export enum LogtoSignInRedirect {
  * address.
  *
  * A stored session that is not valid JSON, or whose `redirectUri`,
- * `codeVerifier` or `state` is not a string, is `Unreadable`. The SDK throws
- * for it before the hook starts its error handling, so the rejection never
+ * `codeVerifier` or `state` is not a string, is `Unreadable`. So is a session
+ * storage that cannot be read: the SDK reads the same store and throws for
+ * it, and a failed read does not show that no redirect is pending. The SDK
+ * throws before the hook starts its error handling, so the rejection never
  * reaches the hook's `error` and the page would render nothing; the caller
- * must show the failure itself and must not mount the hook. Remove this check
- * when `@logto/react` exposes the client or the pending state, or reports
- * this failure through the hook.
+ * must show the failure itself and must not mount the hook. Only a readable
+ * store without a session for this address is `None`. Remove this check when
+ * `@logto/react` exposes the client or the pending state, or reports this
+ * failure through the hook.
+ *
+ * `storage` is `null` when the browser denies the `sessionStorage` accessor.
  */
 export function readLogtoSignInRedirect(
   appId: string,
   location: Pick<Location, "origin" | "pathname">,
-  storage: Pick<Storage, "getItem"> | undefined = browserSessionStorage(),
+  storage: Pick<Storage, "getItem"> | null = browserSessionStorage(),
 ): LogtoSignInRedirect {
+  if (storage === null) return LogtoSignInRedirect.Unreadable;
   let stored: string | null;
   try {
     const key = `logto:${appId}`;
     stored =
-      storage?.getItem(`${key}:${PersistKey.SignInSession}`) ??
-      storage?.getItem(key) ??
+      storage.getItem(`${key}:${PersistKey.SignInSession}`) ??
+      storage.getItem(key) ??
       null;
   } catch {
-    return LogtoSignInRedirect.None;
+    return LogtoSignInRedirect.Unreadable;
   }
   if (stored === null || stored === "") return LogtoSignInRedirect.None;
   let session: unknown;
@@ -138,11 +193,12 @@ function isSignInSession(
   );
 }
 
-function browserSessionStorage(): Storage | undefined {
+/** The session storage of the page, or `null` when the browser denies it. */
+function browserSessionStorage(): Storage | null {
   try {
     return window.sessionStorage;
   } catch {
-    return undefined;
+    return null;
   }
 }
 
@@ -215,13 +271,16 @@ export function LogtoAuthProvider({
   );
 }
 
-/** Adapts the Logto SDK state to `Auth`. */
-function LogtoBridge({ children }: { children: ReactNode }) {
+/**
+ * Adapts the Logto SDK state to `Auth`. Exported for tests, which render it
+ * inside a `LogtoProvider` with a fake client.
+ */
+export function LogtoBridge({ children }: { children: ReactNode }) {
   const {
     isAuthenticated,
     isLoading: sdkLoading,
     getIdTokenClaims,
-    getAccessToken,
+    getAccessTokenOrThrow,
     signInOrThrow,
     signOutOrThrow,
   } = useLogto();
@@ -289,8 +348,21 @@ function LogtoBridge({ children }: { children: ReactNode }) {
         return activeSignOut.current;
       },
       signOutFailed,
-      getAccessToken: async () =>
-        (await getAccessToken(API_RESOURCE)) ?? undefined,
+      getAccessToken: async () => {
+        try {
+          // The pinned SDK patch exposes the refresh rejection of this call.
+          // The plain `getAccessToken` hides it and returns `undefined`,
+          // which the API transport reads as an ended session. Remove the
+          // patch use when the SDK exposes an operation-specific token
+          // result.
+          return (await getAccessTokenOrThrow(API_RESOURCE)) ?? undefined;
+        } catch (error) {
+          if (isTransientTokenError(error)) {
+            throw new TokenRefreshError(error);
+          }
+          return undefined;
+        }
+      },
     }),
     [
       sdkLoading,
@@ -303,7 +375,7 @@ function LogtoBridge({ children }: { children: ReactNode }) {
       signInOrThrow,
       signOutFailed,
       signOutOrThrow,
-      getAccessToken,
+      getAccessTokenOrThrow,
     ],
   );
   return <AuthContextProvider value={value}>{children}</AuthContextProvider>;

@@ -95,3 +95,60 @@ func TestWaitLogMessagesNoMessages(t *testing.T) {
 		t.Fatalf("missing = %q, want none", missing)
 	}
 }
+
+// TestWaitLogMessagesLateScanCannotSucceed holds the log lock through the
+// wait budget and then adds the matching records and releases the lock. The
+// scan that gets the lock after the budget must not turn the unmatched wait
+// into a success, and the diagnostic keeps the order of msgs.
+func TestWaitLogMessagesLateScanCannotSucceed(t *testing.T) {
+	t.Parallel()
+	logs := &logSink{}
+	const budget = 50 * time.Millisecond
+	logs.mu.Lock()
+	done := make(chan []string, 1)
+	go func() {
+		done <- logs.waitForLogMessages(context.Background(), "api", budget, "billing_sandbox_resumed", "billing_sandbox_paused")
+	}()
+	time.Sleep(4 * budget)
+	logs.lines = append(logs.lines,
+		`api: {"level":"INFO","msg":"billing_sandbox_paused"}`,
+		`api: {"level":"INFO","msg":"billing_sandbox_resumed"}`,
+	)
+	logs.mu.Unlock()
+	select {
+	case missing := <-done:
+		if want := []string{"billing_sandbox_resumed", "billing_sandbox_paused"}; !slices.Equal(missing, want) {
+			t.Fatalf("missing = %q, want %q", missing, want)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the wait did not end")
+	}
+}
+
+// TestWaitLogMessagesEndedContextCannotSucceed starts the wait with a context
+// that has ended already: records that are present must not satisfy it.
+func TestWaitLogMessagesEndedContextCannotSucceed(t *testing.T) {
+	t.Parallel()
+	logs := &logSink{}
+	appendLines(logs, `api: {"level":"INFO","msg":"billing_sandbox_paused"}`)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	missing := logs.waitForLogMessages(ctx, "api", time.Minute, "billing_sandbox_paused", "billing_sandbox_resumed")
+	if want := []string{"billing_sandbox_paused", "billing_sandbox_resumed"}; !slices.Equal(missing, want) {
+		t.Fatalf("missing = %q, want %q", missing, want)
+	}
+}
+
+// TestWaitLogMessagesTimelyMatchSucceeds is the control of the late-scan
+// tests: records that are present before the end satisfy the wait at once.
+func TestWaitLogMessagesTimelyMatchSucceeds(t *testing.T) {
+	t.Parallel()
+	logs := &logSink{}
+	appendLines(logs,
+		`api: {"level":"INFO","msg":"billing_sandbox_paused"}`,
+		`api: {"level":"INFO","msg":"billing_sandbox_resumed"}`,
+	)
+	if missing := logs.waitForLogMessages(context.Background(), "api", time.Minute, "billing_sandbox_resumed", "billing_sandbox_paused"); len(missing) != 0 {
+		t.Fatalf("missing = %q, want none", missing)
+	}
+}

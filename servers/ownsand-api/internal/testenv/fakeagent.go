@@ -405,7 +405,7 @@ func (a *FakeAgent) OpenChannel() {
 func (a *FakeAgent) OpenChannelWithoutStateReport() {
 	a.T.Helper()
 	a.Env.WaitForLeaseT(a.T)
-	cred := a.Env.SessionCredential(a.Device)
+	cred := a.Env.SessionCredentialT(a.T, a.Device)
 	ctx, cancel := context.WithCancel(context.Background())
 	a.mu.Lock()
 	a.openMark = len(a.received)

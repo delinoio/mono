@@ -61,21 +61,101 @@ func versionProbeCheck(t *testing.T, ctx context.Context, script string) (*ownsa
 	return caps.Checks[i], elapsed
 }
 
-// holdPipeScript starts a background helper that keeps stdout open for longer
-// than any probe bound and records its pid so the test can stop it.
-func holdPipeScript(t *testing.T) (script, pidFile string) {
+// processGone reports whether pid no longer runs. A zombie that nobody has
+// reaped yet counts as gone: it holds no pipe and executes nothing.
+func processGone(pid int) bool {
+	if err := unix.Kill(pid, 0); err != nil {
+		return err == unix.ESRCH
+	}
+	stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		// A process that exits between the signal check and this read makes the
+		// read fail with ENOENT or ESRCH; either way it is gone.
+		return true
+	}
+	// The state is the first field after the parenthesised command name.
+	s := string(stat)
+	i := strings.LastIndexByte(s, ')')
+	return i >= 0 && i+2 < len(s) && s[i+2] == 'Z'
+}
+
+// fixtureChildren records the pid of every child that a stand-in script starts
+// and, at test cleanup, kills each of them and verifies that none still runs.
+// The cleanup runs after the test body, so it also covers a failed assertion.
+type fixtureChildren struct {
+	pidFile string
+}
+
+func newFixtureChildren(t *testing.T) *fixtureChildren {
 	t.Helper()
-	pidFile = filepath.Join(t.TempDir(), "helper.pid")
+	c := &fixtureChildren{pidFile: filepath.Join(t.TempDir(), "children.pid")}
 	t.Cleanup(func() {
-		data, err := os.ReadFile(pidFile)
+		data, err := os.ReadFile(c.pidFile)
 		if err != nil {
 			return
 		}
-		if pid, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil {
-			_ = unix.Kill(pid, unix.SIGKILL)
+		var pids []int
+		for _, field := range strings.Fields(string(data)) {
+			if pid, err := strconv.Atoi(field); err == nil {
+				pids = append(pids, pid)
+				_ = unix.Kill(pid, unix.SIGKILL)
+			}
+		}
+		for _, pid := range pids {
+			deadline := time.Now().Add(5 * time.Second)
+			for !processGone(pid) && time.Now().Before(deadline) {
+				time.Sleep(10 * time.Millisecond)
+			}
+			if !processGone(pid) {
+				t.Errorf("fixture child %d still runs after teardown", pid)
+			}
 		}
 	})
-	return "sleep 30 &\necho $! > '" + pidFile + "'\n", pidFile
+	return c
+}
+
+// recorded returns the number of pids recorded so far.
+func (c *fixtureChildren) recorded() int {
+	data, err := os.ReadFile(c.pidFile)
+	if err != nil {
+		return 0
+	}
+	return len(strings.Fields(string(data)))
+}
+
+// cancelWhenRecorded cancels the context once n children have recorded their
+// pids, or after a bound if they never do. A fixed delay could cancel before a
+// child recorded its pid, which would leave that child running unobserved.
+func (c *fixtureChildren) cancelWhenRecorded(t *testing.T, n int, cancel context.CancelFunc) {
+	t.Helper()
+	go func() {
+		defer cancel()
+		deadline := time.Now().Add(3 * time.Second)
+		for c.recorded() < n && time.Now().Before(deadline) {
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+}
+
+// background returns script lines that start `sleep 30` in the background and
+// record its pid.
+func (c *fixtureChildren) background() string {
+	return "sleep 30 &\necho $! >> '" + c.pidFile + "'\n"
+}
+
+// foreground returns a script line that runs `sleep 30` in the foreground and
+// records its pid. The inner shell appends its own pid and then execs sleep,
+// which keeps that pid, so the recorded pid is the one that holds the pipe.
+func (c *fixtureChildren) foreground() string {
+	return "sh -c 'echo $$ >> \"$1\"; exec sleep 30' sh '" + c.pidFile + "'\n"
+}
+
+// holdPipeScript starts a background helper that keeps stdout open for longer
+// than any probe bound and records its pid so the test can stop it.
+func holdPipeScript(t *testing.T) (script string, children *fixtureChildren) {
+	t.Helper()
+	children = newFixtureChildren(t)
+	return children.background(), children
 }
 
 func TestCapabilitiesVersionProbeNormal(t *testing.T) {
@@ -83,6 +163,40 @@ func TestCapabilitiesVersionProbeNormal(t *testing.T) {
 	check, _ := versionProbeCheck(t, t.Context(), "echo 'Firecracker "+PinnedVersion+"'\n")
 	if !check.GetPassed() || check.GetDetail() != "Firecracker "+PinnedVersion {
 		t.Fatalf("version probe = %v", check)
+	}
+}
+
+func TestCapabilitiesVersionProbePinnedVersionMatch(t *testing.T) {
+	t.Parallel()
+	advisory := "; this agent is tested with Firecracker " + PinnedVersion
+	tests := []struct {
+		name   string
+		banner string
+		want   string
+	}{
+		{"exact", "Firecracker " + PinnedVersion, "Firecracker " + PinnedVersion},
+		{"release candidate", "Firecracker v1.17.0-rc.1", "Firecracker v1.17.0-rc.1" + advisory},
+		{"newer patch", "Firecracker v1.17.1", "Firecracker v1.17.1" + advisory},
+		{"extra digit", "Firecracker v1.17.01", "Firecracker v1.17.01" + advisory},
+		{"quoted pinned version", "unknown (expected " + PinnedVersion + ")", "unknown (expected " + PinnedVersion + ")" + advisory},
+		{"missing product name", PinnedVersion, PinnedVersion + advisory},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			check, _ := versionProbeCheck(t, t.Context(), "echo '"+tc.banner+"'\n")
+			if !check.GetPassed() || check.GetDetail() != tc.want {
+				t.Fatalf("version probe = %v, want passed with detail %q", check, tc.want)
+			}
+		})
+	}
+}
+
+func TestCapabilitiesVersionProbeFailureKeepsDetail(t *testing.T) {
+	t.Parallel()
+	check, _ := versionProbeCheck(t, t.Context(), "echo 'Firecracker v1.17.1'\nexit 1\n")
+	if check.GetPassed() || check.GetDetail() != "firecracker is not installed or does not run" {
+		t.Fatalf("failed version probe = %v", check)
 	}
 }
 
@@ -102,12 +216,15 @@ func TestCapabilitiesVersionProbePipeHeldAfterExit(t *testing.T) {
 
 func TestCapabilitiesVersionProbeContextCancel(t *testing.T) {
 	t.Parallel()
-	script, _ := holdPipeScript(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	script, children := holdPipeScript(t)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	// Cancel once both the background and the foreground child run, so the
+	// shell is killed while its children hold the output pipe.
+	children.cancelWhenRecorded(t, 2, cancel)
 	// The shell waits for a foreground child, so cancellation kills the shell
 	// while its child still holds the output pipe.
-	check, elapsed := versionProbeCheck(t, ctx, script+"sleep 30\necho never\n")
+	check, elapsed := versionProbeCheck(t, ctx, script+children.foreground()+"echo never\n")
 	if check.GetPassed() {
 		t.Fatalf("version probe passed after cancellation: %v", check)
 	}

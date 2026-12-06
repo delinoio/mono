@@ -5,10 +5,13 @@ package logto
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
+	"runtime"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -103,17 +106,106 @@ func TestRealNetworkDialTimeout(t *testing.T) {
 	})
 
 	t.Run("refused connection ends the login at once", func(t *testing.T) {
-		cfg := newProbeConfig(t, "127.0.0.1:1")
+		// Use a loopback port that this fixture bound and closed itself, so
+		// that nothing else can be listening on it and the refusal is
+		// attributable to the closed port, not to a fixed address.
+		address := closedLoopbackAddress(t)
+		cfg := newProbeConfig(t, address)
+		var dials atomic.Int32
+		transport := cfg.HTTPClient.Transport.(*http.Transport)
+		dial := transport.DialContext
+		if dial == nil {
+			t.Fatal("the default transport has no dial function")
+		}
+		transport.DialContext = func(dialCtx context.Context, network, address string) (net.Conn, error) {
+			dials.Add(1)
+			return dial(dialCtx, network, address)
+		}
 		ctx, cancel := context.WithTimeout(t.Context(), dialTimeout)
 		defer cancel()
 		start := time.Now()
 		_, err := cfg.PollToken(ctx, &DeviceAuthorization{DeviceCode: "d", ExpiresIn: 600}, time.Millisecond)
 		t.Logf("polling ended after %v: %v", time.Since(start), err)
-		var dialErr *net.OpError
-		if !errors.As(err, &dialErr) || dialErr.Op != "dial" || dialErr.Timeout() || ctx.Err() != nil {
-			t.Fatalf("want an immediate dial failure, got %v (caller %v)", err, ctx.Err())
+		if problem := checkRefusedOnce(err, int(dials.Load()), ctx.Err()); problem != "" {
+			t.Fatalf("%s: %v", problem, err)
 		}
 	})
+}
+
+// closedLoopbackAddress returns a loopback address that was free when the
+// fixture bound it and that no listener holds after the fixture closes it.
+func closedLoopbackAddress(t *testing.T) string {
+	t.Helper()
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Skipf("cannot listen on the loopback interface: %v", err)
+	}
+	address := l.Addr().String()
+	if err := l.Close(); err != nil {
+		t.Fatalf("closing the fixture listener: %v", err)
+	}
+	return address
+}
+
+// refusedErrno is the error that a dial to a closed loopback port reports.
+// Windows reports WSAECONNREFUSED, which differs from syscall.ECONNREFUSED.
+func refusedErrno() error {
+	if runtime.GOOS == "windows" {
+		return syscall.Errno(10061) // WSAECONNREFUSED
+	}
+	return syscall.ECONNREFUSED
+}
+
+// checkRefusedOnce returns a description of the first way in which a polling
+// result is not the one immediate, single-dial refusal that the retry contract
+// requires. It returns an empty string when the result matches.
+func checkRefusedOnce(err error, dials int, callerErr error) string {
+	var dialErr *net.OpError
+	switch {
+	case err == nil:
+		return "polling succeeded, want a refused connection"
+	case callerErr != nil:
+		return fmt.Sprintf("the caller ended first (%v), so the refusal did not end the login", callerErr)
+	case !errors.As(err, &dialErr) || dialErr.Op != "dial":
+		return "want a dial error"
+	case dialErr.Timeout():
+		return "want a refusal, got a dial timeout"
+	case !errors.Is(err, refusedErrno()):
+		return fmt.Sprintf("want %v", refusedErrno())
+	case dials != 1:
+		return fmt.Sprintf("%d dials, want exactly 1", dials)
+	}
+	return ""
+}
+
+func TestCheckRefusedOnce(t *testing.T) {
+	t.Parallel()
+	refused := fmt.Errorf("logto: %w", &net.OpError{Op: "dial", Net: "tcp", Err: refusedErrno()})
+	other := &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("network is unreachable")}
+	for name, tc := range map[string]struct {
+		err       error
+		dials     int
+		callerErr error
+		wantOK    bool
+	}{
+		"refusal after one dial":      {err: refused, dials: 1, wantOK: true},
+		"unrelated dial error":        {err: other, dials: 1},
+		"dial timeout":                {err: &net.OpError{Op: "dial", Err: timeoutError{}}, dials: 1},
+		"refusal after a retry":       {err: refused, dials: 2},
+		"no dial":                     {err: refused, dials: 0},
+		"refusal not from dialing":    {err: &net.OpError{Op: "read", Err: refusedErrno()}, dials: 1},
+		"caller ended first":          {err: refused, dials: 1, callerErr: context.DeadlineExceeded},
+		"unrelated non-network error": {err: errors.New("boom"), dials: 1},
+		"no error":                    {dials: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			problem := checkRefusedOnce(tc.err, tc.dials, tc.callerErr)
+			if (problem == "") != tc.wantOK {
+				t.Fatalf("problem %q, want ok=%v", problem, tc.wantOK)
+			}
+		})
+	}
 }
 
 func testRealDialRetry(t *testing.T, cfg Config, dialTimeout time.Duration) {

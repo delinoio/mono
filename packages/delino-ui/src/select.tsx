@@ -83,6 +83,10 @@ export function Select({
   const hasError =
     error !== undefined && error !== null && error !== false && error !== "";
   const options = withBigintOptionLabels(children);
+  const matchesSelectValue = createSelectValueMatcher(
+    rootProps.isItemEqualToValue,
+    rootProps.itemToValue,
+  );
 
   return (
     <Field
@@ -110,7 +114,7 @@ export function Select({
                   const { option, inferred, opaque } = findSelectOption(
                     options,
                     state.value,
-                    rootProps.isItemEqualToValue,
+                    matchesSelectValue,
                   );
                   if (option) {
                     // A derived empty label (an empty-string value without
@@ -126,7 +130,7 @@ export function Select({
                       <RenderedOptionLabel
                         options={options}
                         value={state.value}
-                        isItemEqualToValue={rootProps.isItemEqualToValue}
+                        matches={matchesSelectValue}
                         inferred={optionTriggerText(inferred)}
                         sdkLabel={state.label}
                       />
@@ -194,10 +198,20 @@ export type SelectOptionProps = Omit<
   children: React.ReactNode;
 };
 
+// Arrays that hold the items of one-shot iterables (an iterator, such as a
+// generator object, that returns itself from `Symbol.iterator`). A one-shot
+// iterable yields its items once, but one render reads option children several
+// times (bigint detection, label derivation, the trigger scan and the option
+// list), and a render can repeat. Keying the first read by the iterable keeps
+// every later read on the same items. Reusable iterables such as a `Set` are
+// read again every time, so later changes to them still show.
+const oneShotItems = new WeakMap<object, React.ReactNode[]>();
+
 /**
  * Turns non-string iterables other than arrays and elements, such as a `Set`,
- * into arrays so every traversal reads them like array children. Returns
- * `undefined` for any other node.
+ * into arrays so every traversal reads them like array children. Reads a
+ * one-shot iterable once and returns the same items on every later call.
+ * Returns `undefined` for any other node.
  */
 function iterableChildren(
   node: React.ReactNode,
@@ -209,9 +223,45 @@ function iterableChildren(
     !React.isValidElement(node) &&
     typeof (node as Iterable<React.ReactNode>)[Symbol.iterator] === "function"
   ) {
-    return Array.from(node as Iterable<React.ReactNode>);
+    const cached = oneShotItems.get(node);
+    if (cached) {
+      return cached;
+    }
+    const iterator = (node as Iterable<React.ReactNode>)[Symbol.iterator]();
+    const items = Array.from({ [Symbol.iterator]: () => iterator });
+    if ((iterator as unknown) === node) {
+      oneShotItems.set(node, items);
+    }
+    return items;
   }
   return undefined;
+}
+
+/**
+ * Replaces every non-array iterable in `node` and in the children of its
+ * elements with the array that `iterableChildren` returns, so that React
+ * renders the text that the label derivation read. Returns `node` itself when
+ * nothing changes.
+ */
+function materializeChildren(node: React.ReactNode): React.ReactNode {
+  if (Array.isArray(node)) {
+    let changed = false;
+    const items = node.map((child) => {
+      const next = materializeChildren(child);
+      changed ||= next !== child;
+      return next;
+    });
+    return changed ? items : node;
+  }
+  if (React.isValidElement<{ children?: React.ReactNode }>(node)) {
+    const children = node.props.children;
+    const next = materializeChildren(children);
+    return next === children
+      ? node
+      : React.cloneElement(node, { children: next });
+  }
+  const iterable = iterableChildren(node);
+  return iterable ? materializeChildren(iterable) : node;
 }
 
 /** Whether an element opts out of the visible tree with `hidden` or `aria-hidden`. */
@@ -322,28 +372,43 @@ type SelectOptionSearch = {
   opaque: boolean;
 };
 
+type SelectValueMatcher = (itemValue: string, value: string) => boolean;
+
+/**
+ * Builds the comparison that the UI SDK uses to mark an item as selected: the
+ * caller's `isItemEqualToValue` when given, otherwise equal item identities
+ * (`itemToValue` of both values when the caller maps values, and the values
+ * themselves for strings otherwise).
+ */
+function createSelectValueMatcher(
+  isItemEqualToValue: SelectValueMatcher | undefined,
+  itemToValue: ((value: string) => string) | undefined,
+): SelectValueMatcher {
+  if (isItemEqualToValue) {
+    return isItemEqualToValue;
+  }
+  if (itemToValue) {
+    return (itemValue, value) => itemToValue(itemValue) === itemToValue(value);
+  }
+  return (itemValue, value) => itemValue === value;
+}
+
 /**
  * Finds the declared `SelectOption` whose value the select treats as selected.
- * Uses the caller's `isItemEqualToValue` like the SDK does, and strict
- * equality otherwise. A match outside every custom component wins over one
- * inside a component's input.
+ * Uses the same comparison as the SDK: the caller's `isItemEqualToValue`, then
+ * the identity from `itemToValue`, then strict equality. A match outside every
+ * custom component wins over one inside a component's input.
  */
 function findSelectOption(
   node: React.ReactNode,
   value: string,
-  isItemEqualToValue?: (itemValue: string, value: string) => boolean,
+  matches: SelectValueMatcher,
   search: SelectOptionSearch = { opaque: false },
   insideComponent = false,
 ): SelectOptionSearch {
   if (Array.isArray(node)) {
     for (const child of node) {
-      findSelectOption(
-        child,
-        value,
-        isItemEqualToValue,
-        search,
-        insideComponent,
-      );
+      findSelectOption(child, value, matches, search, insideComponent);
       if (search.option) return search;
     }
     return search;
@@ -352,20 +417,11 @@ function findSelectOption(
   if (!React.isValidElement<SelectOptionProps>(node)) {
     const iterable = iterableChildren(node);
     return iterable
-      ? findSelectOption(
-          iterable,
-          value,
-          isItemEqualToValue,
-          search,
-          insideComponent,
-        )
+      ? findSelectOption(iterable, value, matches, search, insideComponent)
       : search;
   }
   if (node.type === SelectOption) {
-    const matches = isItemEqualToValue
-      ? isItemEqualToValue(node.props.value, value)
-      : node.props.value === value;
-    if (matches) {
+    if (matches(node.props.value, value)) {
       if (insideComponent) {
         search.inferred ??= node.props;
       } else {
@@ -382,7 +438,7 @@ function findSelectOption(
   return findSelectOption(
     node.props.children,
     value,
-    isItemEqualToValue,
+    matches,
     search,
     insideComponent || isComponent,
   );
@@ -441,13 +497,13 @@ const RenderedOptionContext =
 function RenderedOptionLabel({
   options,
   value,
-  isItemEqualToValue,
+  matches,
   inferred,
   sdkLabel,
 }: {
   options: React.ReactNode;
   value: string;
-  isItemEqualToValue?: (itemValue: string, value: string) => boolean;
+  matches: SelectValueMatcher;
   inferred: string | undefined;
   sdkLabel: React.ReactNode;
 }) {
@@ -473,10 +529,7 @@ function RenderedOptionLabel({
 
   let rendered: { text: string | undefined } | undefined;
   for (const entry of reported.current.values()) {
-    const matches = isItemEqualToValue
-      ? isItemEqualToValue(entry.value, value)
-      : entry.value === value;
-    if (matches) {
+    if (matches(entry.value, value)) {
       rendered = entry;
       break;
     }
@@ -530,7 +583,9 @@ export function SelectOption({
       value={value}
       {...props}
     >
-      <SelectItemText>{itemText ?? children}</SelectItemText>
+      <SelectItemText>
+        {itemText ?? materializeChildren(children)}
+      </SelectItemText>
       <SelectItemIndicator className="dui-select-option-indicator">
         <svg aria-hidden="true" viewBox="0 0 16 16" fill="none">
           <path

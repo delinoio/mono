@@ -231,6 +231,52 @@ func TestPlanRequiresEveryEntryField(t *testing.T) {
 	}
 }
 
+func TestToolCallLocationsRequireObjectWithPath(t *testing.T) {
+	t.Parallel()
+	const complete = `{"path":"/w/a.go","line":3}`
+	for _, location := range []string{
+		`null`,
+		`{}`,
+		`{"line":3}`,
+		`{"path":null,"line":3}`,
+		`{"path":7}`,
+	} {
+		for name, locations := range map[string]string{
+			"alone":  `[` + location + `]`,
+			"after":  `[` + complete + `,` + location + `]`,
+			"before": `[` + location + `,` + complete + `]`,
+		} {
+			call := json.RawMessage(`{"toolCallId":"c1","locations":` + locations + `}`)
+			if got, err := ToolCall(call); err == nil {
+				t.Fatalf("ToolCall(%s) %s = %v, want error", call, name, got)
+			}
+			if got, err := ToolCallUpdate(call); err == nil {
+				t.Fatalf("ToolCallUpdate(%s) %s = %v, want error", call, name, got)
+			}
+		}
+	}
+
+	// A missing, null or empty collection, an omitted or null line and an
+	// empty path string are well-formed and keep their previous behavior.
+	for _, locations := range []string{``, `,"locations":null`, `,"locations":[]`} {
+		call, err := ToolCall(json.RawMessage(`{"toolCallId":"c1"` + locations + `}`))
+		if err != nil || len(call.GetLocations()) != 0 {
+			t.Fatalf("ToolCall(locations%q) = %v, %v, want no locations and no error", locations, call, err)
+		}
+	}
+	update, err := ToolCallUpdate(json.RawMessage(`{"toolCallId":"c1","locations":[]}`))
+	if err != nil || update.GetLocations() == nil || len(update.GetLocations().GetItems()) != 0 {
+		t.Fatalf("ToolCallUpdate(empty locations) = %v, %v, want an empty list that replaces the previous one", update, err)
+	}
+	call, err := ToolCall(json.RawMessage(`{"toolCallId":"c1","locations":[{"path":"/w/a.go"},{"path":"","line":null},{"path":"/w/b.go","line":9}]}`))
+	if err != nil || len(call.GetLocations()) != 3 {
+		t.Fatalf("ToolCall(locations) = %v, %v, want three locations", call, err)
+	}
+	if got := call.GetLocations(); got[0].GetPath() != "/w/a.go" || got[0].Line != nil || got[1].GetPath() != "" || got[1].Line != nil || got[2].GetPath() != "/w/b.go" || got[2].GetLine() != 9 {
+		t.Fatalf("ToolCall(locations) = %v, want paths with optional lines kept", got)
+	}
+}
+
 func TestConfigOptionsRequireTypedCurrentValue(t *testing.T) {
 	t.Parallel()
 
@@ -256,6 +302,24 @@ func TestConfigOptionsRequireTypedCurrentValue(t *testing.T) {
 		"group with null options":      `{"id":"model","type":"select","currentValue":"opus","options":[{"group":"g","name":"G","options":null}]}`,
 		"null choice in nested group":  `{"id":"model","type":"select","currentValue":"opus","options":[{"group":"a","options":[{"group":"b","options":[null]}]}]}`,
 		"choice that is not an object": `{"id":"model","type":"select","currentValue":"opus","options":["opus"]}`,
+
+		"option without name":              `{"id":"model","type":"select","currentValue":"opus","options":[]}`,
+		"option with null name":            `{"id":"model","name":null,"type":"select","currentValue":"opus","options":[]}`,
+		"option with non-string name":      `{"id":"model","name":3,"type":"select","currentValue":"opus","options":[]}`,
+		"boolean option without name":      `{"id":"fast","type":"boolean","currentValue":true}`,
+		"boolean option with null name":    `{"id":"fast","name":null,"type":"boolean","currentValue":true}`,
+		"typeless option without name":     `{"id":"legacy","options":[]}`,
+		"choice without name":              `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{"value":"opus"}]}`,
+		"choice with null name":            `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{"value":"opus","name":null}]}`,
+		"choice with non-string name":      `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{"value":"opus","name":1}]}`,
+		"choice without value":             `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{"name":"Opus"}]}`,
+		"choice with null value":           `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{"value":null,"name":"Opus"}]}`,
+		"choice with non-string value":     `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{"value":true,"name":"Opus"}]}`,
+		"choice without both":              `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{}]}`,
+		"later choice without name":        `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{"value":"opus","name":"Opus"},{"value":"b"}]}`,
+		"grouped choice without name":      `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{"group":"g","name":"G","options":[{"value":"opus"}]}]}`,
+		"grouped choice without value":     `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{"group":"g","name":"G","options":[{"name":"Opus"}]}]}`,
+		"nested grouped choice null value": `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{"group":"a","options":[{"group":"b","options":[{"value":null,"name":"Opus"}]}]}]}`,
 	} {
 		if _, err := ConfigOptions([]json.RawMessage{json.RawMessage(raw)}); err == nil {
 			t.Errorf("%s: ConfigOptions accepted %s", name, raw)
@@ -263,13 +327,15 @@ func TestConfigOptionsRequireTypedCurrentValue(t *testing.T) {
 	}
 
 	options, err := ConfigOptions([]json.RawMessage{
-		json.RawMessage(`{"id":"fast","type":"boolean","currentValue":false}`),
-		json.RawMessage(`{"id":"model","type":"select","currentValue":"opus","options":[{"value":"opus","name":"Opus"}]}`),
-		json.RawMessage(`{"id":"legacy","options":[]}`),
-		json.RawMessage(`{"id":"grouped","type":"select","currentValue":"b","options":[{"group":"g","name":"G","options":[{"value":"a","name":"A"},{"value":"b","name":"B"}]},{"value":"c","name":"C"}]}`),
-		json.RawMessage(`{"id":"empty","type":"select","currentValue":"","options":[]}`),
+		json.RawMessage(`{"id":"fast","name":"Fast","type":"boolean","currentValue":false}`),
+		json.RawMessage(`{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{"value":"opus","name":"Opus"}]}`),
+		json.RawMessage(`{"id":"legacy","name":"Legacy","options":[]}`),
+		json.RawMessage(`{"id":"grouped","name":"Grouped","type":"select","currentValue":"b","options":[{"group":"g","name":"G","options":[{"value":"a","name":"A"},{"value":"b","name":"B"}]},{"value":"c","name":"C"}]}`),
+		json.RawMessage(`{"id":"empty","name":"Empty","type":"select","currentValue":"","options":[]}`),
+		// An explicit empty string is a valid label and value.
+		json.RawMessage(`{"id":"blank","name":"","type":"select","currentValue":"","options":[{"value":"","name":""},{"group":"g","options":[{"value":"x","name":""}]}]}`),
 	})
-	if err != nil || len(options) != 5 {
+	if err != nil || len(options) != 6 {
 		t.Fatalf("valid options = %v, %v", options, err)
 	}
 	if got := len(options[3].Option.GetValues()); got != 3 {

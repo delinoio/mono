@@ -165,6 +165,31 @@ function recording(transport: Transport) {
   return { transport: recorded, calls };
 }
 
+const INCOMPLETE_REPLY_MESSAGE =
+  "The service answered without the new session. Check the session list, then try again.";
+
+/**
+ * A transport whose reply to one method carries the given session (`undefined`
+ * omits it), the way an incomplete reply of the service does.
+ */
+function withReplySession(
+  base: Transport,
+  methodName: string,
+  session: Session | undefined,
+): Transport {
+  return {
+    ...base,
+    async unary(method, ...rest) {
+      const response = await base.unary(method, ...rest);
+      if (method.name !== methodName) return response;
+      return {
+        ...response,
+        message: { ...(response.message as object), session },
+      } as never;
+    },
+  };
+}
+
 function renderConsole(
   path: string,
   options: {
@@ -2147,6 +2172,44 @@ describe("new-session form", () => {
     await click(screen.getByRole("button", { name: "Start session" }));
     expect(await screen.findByText("Enter the first message.")).toBeTruthy();
   });
+
+  test.each([
+    ["omits the session", undefined],
+    ["has an empty session id", create(SessionSchema, { sessionId: "" })],
+  ])(
+    "shows an error and keeps the draft when the reply %s",
+    async (_, session) => {
+      const transport = withReplySession(
+        createMockTransport({ agentStepMs: 5 }),
+        "CreateSession",
+        session,
+      );
+      const newSessionPath = `/orgs/${ACME}/sessions/new`;
+      renderConsole(newSessionPath, { transport });
+      await type(
+        await screen.findByRole("textbox", { name: "First message" }),
+        "Build",
+      );
+      await click(screen.getByRole("button", { name: "Start session" }));
+      const notice = await screen.findByText(INCOMPLETE_REPLY_MESSAGE);
+      expect(notice.closest('[role="alert"]')).not.toBeNull();
+      expect(window.location.pathname).toBe(newSessionPath);
+      expect(
+        (
+          screen.getByRole("textbox", {
+            name: "First message",
+          }) as HTMLInputElement
+        ).value,
+      ).toBe("Build");
+      expect(
+        (
+          screen.getByRole("button", {
+            name: "Start session",
+          }) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false);
+    },
+  );
 });
 
 describe("chat view", () => {
@@ -2950,6 +3013,111 @@ describe("chat view", () => {
     ).toMatchObject({ configOptionId: "effort", valueId: "low" });
   });
 
+  test("clears the session modes after an empty mode snapshot", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const clearGate = holdResponse();
+    const updateGate = holdResponse();
+    const modeEvent = (
+      sequence: bigint,
+      currentModeId: string,
+      modeIds: string[],
+    ) =>
+      create(WatchSessionResponseSchema, {
+        event: {
+          case: "transcriptEvent",
+          value: {
+            sequence,
+            event: {
+              case: "modeChanged",
+              value: {
+                currentModeId,
+                availableModes: modeIds.map((id) => ({
+                  modeId: id,
+                  name: `Mode ${id}`,
+                })),
+              },
+            },
+          },
+        },
+      });
+    // The seeded transcript advertises the modes. Drop that event so that
+    // the older session metadata is the only source until the updates.
+    const transport: Transport = {
+      ...base,
+      async stream(method, ...rest) {
+        const response = await base.stream(method, ...rest);
+        if (method.name !== "WatchSession") return response;
+        return {
+          ...response,
+          message: (async function* () {
+            // The base stream stays open, so race its next message against
+            // the gates that publish the injected updates.
+            const iterator = response.message[Symbol.asyncIterator]();
+            const injected = [
+              { gate: clearGate, event: modeEvent(100_000n, "", []) },
+              {
+                gate: updateGate,
+                event: modeEvent(100_001n, "review", ["review", "build"]),
+              },
+            ];
+            let next = iterator.next();
+            let published = 0;
+            try {
+              for (;;) {
+                const gated = injected[published];
+                const winner = await Promise.race([
+                  next,
+                  ...(gated ? [gated.gate.promise.then(() => null)] : []),
+                ]);
+                if (winner === null) {
+                  published++;
+                  yield gated!.event as never;
+                  continue;
+                }
+                if (winner.done) return;
+                next = iterator.next();
+                const { event } = winner.value as WatchSessionResponse;
+                if (
+                  event.case === "transcriptEvent" &&
+                  event.value.event?.case === "modeChanged"
+                ) {
+                  continue;
+                }
+                yield winner.value;
+              }
+            } finally {
+              await iterator.return?.();
+            }
+          })(),
+        };
+      },
+    };
+    renderConsole(chatPath, { transport });
+    await click(await screen.findByRole("button", { name: "Mode and model" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Mode and model",
+    });
+    // Before the first snapshot, the metadata supplies the modes.
+    expect(within(dialog).getByRole("combobox", { name: "Mode" })).toBeTruthy();
+
+    // An empty snapshot is an explicit clear, not a missing update. The
+    // permissions control stays.
+    await act(async () => clearGate.resolve());
+    await waitFor(() =>
+      expect(within(dialog).queryByRole("combobox", { name: "Mode" })).toBe(
+        null,
+      ),
+    );
+    expect(
+      within(dialog).getByRole("combobox", { name: "Permissions" }),
+    ).toBeTruthy();
+
+    // A later nonempty snapshot shows its own modes and selection.
+    await act(async () => updateGate.resolve());
+    const mode = await within(dialog).findByRole("combobox", { name: "Mode" });
+    await waitFor(() => expect(mode.textContent).toContain("Mode review"));
+  });
+
   test("offers Resume again after a resume waited too long", async () => {
     const { transport, calls } = recording(
       createMockTransport({ agentStepMs: 5 }),
@@ -3694,6 +3862,47 @@ describe("chat view", () => {
     await settle();
     expect(window.location.pathname).toBe(settingsPath);
   });
+
+  test.each([
+    ["omits the session", undefined],
+    ["has an empty session id", create(SessionSchema, { sessionId: "" })],
+  ])(
+    "shows an error and keeps the draft when the restart reply %s",
+    async (_, session) => {
+      const endedPath = `/orgs/${ACME}/sessions/${MOCK_IDS.endedSession}`;
+      renderConsole(endedPath, {
+        transport: withReplySession(
+          createMockTransport({ agentStepMs: 5 }),
+          "RestartSessionFromTranscript",
+          session,
+        ),
+      });
+      const ended = await screen.findByRole("region", {
+        name: "Session ended",
+      });
+      await type(
+        within(ended).getByRole("textbox", {
+          name: "First message of the new session",
+        }),
+        "Continue",
+      );
+      await click(
+        within(ended).getByRole("button", {
+          name: "Start new session from transcript",
+        }),
+      );
+      const notice = await within(ended).findByText(INCOMPLETE_REPLY_MESSAGE);
+      expect(notice.closest('[role="alert"]')).not.toBeNull();
+      expect(window.location.pathname).toBe(endedPath);
+      expect(
+        (
+          within(ended).getByRole("textbox", {
+            name: "First message of the new session",
+          }) as HTMLTextAreaElement
+        ).value,
+      ).toBe("Continue");
+    },
+  );
 
   test("explains an agent installation failure", async () => {
     renderConsole(`/orgs/${ACME}/sessions/${MOCK_IDS.installFailedSession}`);
@@ -5729,6 +5938,28 @@ describe("notification click routing in the router", () => {
     await tick();
     expect(window.location.pathname).toBe(CHAT);
     expect(window.history.length).toBe(before + 1);
+    // The tab confirms the navigation so the worker does not open a window.
+    expect(events).toEqual([{ ready: true }, { committed: true }]);
+  });
+
+  test("a tab on the sign-in callback declines and keeps its route and history", async () => {
+    window.history.replaceState(null, "", "/callback?code=abc&state=xyz");
+    render(
+      <RouterProvider>
+        <Probe />
+      </RouterProvider>,
+    );
+    const before = window.history.length;
+    const { port, events } = deliver(CHAT);
+    await tick();
+    expect(events).toEqual([{ ready: false }]);
+    // A late commit must not navigate the callback tab either.
+    port.postMessage({ commit: true });
+    await tick();
+    expect(window.location.pathname).toBe("/callback");
+    expect(window.location.search).toBe("?code=abc&state=xyz");
+    expect(window.history.length).toBe(before);
+    expect(screen.getByTestId("route").textContent).toBe("SIGN_IN_CALLBACK");
   });
 
   test("a stale tab whose port the worker closed keeps its route and history", async () => {
@@ -5756,11 +5987,12 @@ describe("notification click routing in the router", () => {
       </RouterProvider>,
     );
     const before = window.history.length;
-    const { port } = deliver(CHAT);
+    const { port, events } = deliver(CHAT);
     await tick();
     port.postMessage({ commit: true });
     await tick();
     expect(window.location.pathname).toBe(CHAT);
     expect(window.history.length).toBe(before);
+    expect(events).toEqual([{ ready: true }, { committed: true }]);
   });
 });

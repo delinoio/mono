@@ -2456,8 +2456,15 @@ test("check and plan mode accept only regular pending changeset files", (t) => {
   const cli = fileURLToPath(new URL("./deploy-plan.mjs", import.meta.url));
   const setup = (dir, make) => {
     const repo = mkdtempSync(join(tmpdir(), "deploy-plan-regular-"));
-    mkdirSync(join(repo, dir), { recursive: true });
-    make(repo);
+    // Remove the directory when the fixture cannot be built (for example, a
+    // symlink fails with EPERM); the caller never receives the path then.
+    try {
+      mkdirSync(join(repo, dir), { recursive: true });
+      make(repo);
+    } catch (error) {
+      rmSync(repo, { recursive: true, force: true });
+      throw error;
+    }
     return repo;
   };
   const cases = [

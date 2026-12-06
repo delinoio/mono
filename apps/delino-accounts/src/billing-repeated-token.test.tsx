@@ -8,6 +8,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { Code, ConnectError } from "@connectrpc/connect";
 import { addBillingAccounts, createFakeApi } from "./testing/fake-api.ts";
 import { HEAVY_LIST_WAIT_MS, listRows } from "./testing/list-rows.ts";
 import { renderApp } from "./testing/render.tsx";
@@ -118,5 +119,195 @@ describe("a repeated continuation token", () => {
     expect(pageTokens(api)).toEqual(["", "p200", "p400"]);
     expect(screen.queryByText(NOTICE)).toBeNull();
     expect(screen.queryByText("Loading more")).toBeNull();
+  });
+});
+
+/**
+ * The recovery of a repeated token reads the list again from the first page.
+ * The rows of the failed chain stay until the whole replacement chain has
+ * loaded, and then the replacement appears together.
+ */
+describe("the recovery of a repeated continuation token", () => {
+  /** The failed chain of 400 rows: the page of p200 returns p200 again. */
+  async function renderRepeatedChain() {
+    const api = await renderChain(500, () => "p200");
+    const notice = (
+      await screen.findByText(NOTICE, {}, { timeout: HEAVY_LIST_WAIT_MS })
+    ).closest('[role="alert"]') as HTMLElement;
+    expect(listRows("Billing accounts")).toHaveLength(400);
+    return { api, notice };
+  }
+
+  /**
+   * A gate that lets the first `open` requests pass after it is set and holds
+   * every later request until `release`.
+   */
+  function holdAfter(open: number) {
+    let seen = 0;
+    const held: Array<() => void> = [];
+    return {
+      gate: {
+        then(resolve: () => void) {
+          seen += 1;
+          if (seen <= open) resolve();
+          else held.push(resolve);
+        },
+      } as unknown as Promise<unknown>,
+      release() {
+        for (const resolve of held.splice(0)) resolve();
+      },
+    };
+  }
+
+  /** The replacement chain: pages at offsets 0, 100 and 300, 500 rows in all. */
+  const replacement = (requestToken: string) =>
+    ({ "": "p100", p100: "p300", p300: "" })[requestToken] ?? "";
+
+  test("keeps the failed chain's rows until the whole replacement chain loaded", async () => {
+    const { api, notice } = await renderRepeatedChain();
+    const before = listRows("Billing accounts").map((r) => r.textContent);
+    api.billingAccountsNextToken = replacement;
+    const held = holdAfter(2);
+    api.gates.set("ListBillingAccounts", held.gate);
+    await click(within(notice).getByRole("button", { name: "Try again" }));
+    // The first two pages of the replacement have loaded; the third is held.
+    await waitFor(() =>
+      expect(pageTokens(api)).toEqual(["", "p200", "", "p100", "p300"]),
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+    // Two pages of the replacement hold only 300 rows, but they are not shown.
+    expect(listRows("Billing accounts").map((r) => r.textContent)).toEqual(
+      before,
+    );
+    api.gates.delete("ListBillingAccounts");
+    await act(async () => {
+      held.release();
+    });
+    await waitFor(
+      () => expect(listRows("Billing accounts")).toHaveLength(500),
+      { timeout: HEAVY_LIST_WAIT_MS },
+    );
+    // The replacement keeps server order and drops the rows that the
+    // overlapping pages delivered twice.
+    const after = listRows("Billing accounts").map((r) => r.textContent);
+    expect(new Set(after).size).toBe(500);
+    expect(after.slice(0, 400)).toEqual(before);
+    expect(screen.queryByText(NOTICE)).toBeNull();
+    expect(screen.queryByText("Loading more")).toBeNull();
+  });
+
+  test("keeps the failed chain's rows when a page of the replacement fails and resumes at that page", async () => {
+    const { api, notice } = await renderRepeatedChain();
+    const before = listRows("Billing accounts").map((r) => r.textContent);
+    api.billingAccountsNextToken = (requestToken) => {
+      // Fail the third page of the replacement, which the page of p100 names.
+      if (requestToken === "p100") {
+        api.failContinuation.set(
+          "ListBillingAccounts",
+          new ConnectError("unavailable", Code.Unavailable),
+        );
+      }
+      return replacement(requestToken);
+    };
+    await click(within(notice).getByRole("button", { name: "Try again" }));
+    await waitFor(
+      () => expect(pageTokens(api)).toEqual(["", "p200", "", "p100", "p300"]),
+      { timeout: HEAVY_LIST_WAIT_MS },
+    );
+    const failed = (
+      await screen.findByText(NOTICE, {}, { timeout: HEAVY_LIST_WAIT_MS })
+    ).closest('[role="alert"]') as HTMLElement;
+    // The failed recovery keeps the rows and offers the retry.
+    expect(listRows("Billing accounts").map((r) => r.textContent)).toEqual(
+      before,
+    );
+    expect(
+      within(failed).getByRole("button", { name: "Try again" }),
+    ).toBeTruthy();
+    // The retry resumes at the failed page and then the replacement appears.
+    await click(within(failed).getByRole("button", { name: "Try again" }));
+    await waitFor(
+      () => expect(listRows("Billing accounts")).toHaveLength(500),
+      { timeout: HEAVY_LIST_WAIT_MS },
+    );
+    expect(pageTokens(api)).toEqual(["", "p200", "", "p100", "p300", "p300"]);
+    expect(screen.queryByText(NOTICE)).toBeNull();
+  });
+
+  test("a repeated token during the recovery stops the chain and keeps the rows", async () => {
+    const { api, notice } = await renderRepeatedChain();
+    const before = listRows("Billing accounts").map((r) => r.textContent);
+    // The replacement chain repeats too: the page of p100 returns p100 again.
+    api.billingAccountsNextToken = (requestToken) =>
+      requestToken === "" ? "p100" : "p100";
+    await click(within(notice).getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(pageTokens(api)).toEqual(["", "p200", "", "p100"]),
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+    expect(pageTokens(api)).toEqual(["", "p200", "", "p100"]);
+    const again = (await screen.findByText(NOTICE)).closest(
+      '[role="alert"]',
+    ) as HTMLElement;
+    expect(
+      within(again).getByRole("button", { name: "Try again" }),
+    ).toBeTruthy();
+    expect(listRows("Billing accounts").map((r) => r.textContent)).toEqual(
+      before,
+    );
+  });
+});
+
+describe("a list without a repeated token", () => {
+  test("shows the rows of the first page while a later page loads", async () => {
+    const api = createFakeApi();
+    addBillingAccounts(api, 399);
+    let seen = 0;
+    const held: Array<() => void> = [];
+    api.gates.set("ListBillingAccounts", {
+      then(resolve: () => void) {
+        seen += 1;
+        if (seen === 1) resolve();
+        else held.push(resolve);
+      },
+    } as unknown as Promise<unknown>);
+    renderApp("/billing", { api });
+    await waitFor(
+      () => expect(listRows("Billing accounts")).toHaveLength(200),
+      { timeout: HEAVY_LIST_WAIT_MS },
+    );
+    expect(screen.getByText("Loading more")).toBeTruthy();
+    api.gates.delete("ListBillingAccounts");
+    await act(async () => {
+      for (const resolve of held.splice(0)) resolve();
+    });
+    await waitFor(
+      () => expect(listRows("Billing accounts")).toHaveLength(400),
+      { timeout: HEAVY_LIST_WAIT_MS },
+    );
+  });
+
+  test("the retry of a failed later page starts at that page's token", async () => {
+    const api = createFakeApi();
+    addBillingAccounts(api, 399);
+    api.failContinuation.set(
+      "ListBillingAccounts",
+      new ConnectError("unavailable", Code.Unavailable),
+    );
+    renderApp("/billing", { api });
+    const notice = (
+      await screen.findByText(NOTICE, {}, { timeout: HEAVY_LIST_WAIT_MS })
+    ).closest('[role="alert"]') as HTMLElement;
+    expect(listRows("Billing accounts")).toHaveLength(200);
+    await click(within(notice).getByRole("button", { name: "Try again" }));
+    await waitFor(
+      () => expect(listRows("Billing accounts")).toHaveLength(400),
+      { timeout: HEAVY_LIST_WAIT_MS },
+    );
+    expect(pageTokens(api)).toEqual(["", "p200", "p200"]);
   });
 });

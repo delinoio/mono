@@ -135,16 +135,33 @@ func TestStartProcessTrimsOversizedExistingLog(t *testing.T) {
 	r := bareRuntime(Options{Binary: bin})
 	dir := t.TempDir()
 	path := filepath.Join(dir, logFile)
-	if err := os.WriteFile(path, bytes.Repeat([]byte("o"), int(vmruntime.ConsoleLogLimit)+4096), 0o600); err != nil {
+	// The retained prefix is distinctive (a position-dependent byte pattern) so
+	// that a shifted window, a retained suffix or a changed byte is detected.
+	// The over-cap suffix uses a byte that never appears in the prefix.
+	limit := int(vmruntime.ConsoleLogLimit)
+	wantPrefix := make([]byte, limit)
+	for i := range wantPrefix {
+		wantPrefix[i] = byte('a' + i%23)
+	}
+	seed := append(append([]byte{}, wantPrefix...), bytes.Repeat([]byte("Z"), 4096)...)
+	if err := os.WriteFile(path, seed, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	runFake(t, r, &vm{id: "sbx", dir: dir})
-	st, err := os.Stat(path)
+	got, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("stat the trimmed log: %v", err)
+		t.Fatalf("read the trimmed log: %v", err)
 	}
-	if st.Size() != vmruntime.ConsoleLogLimit {
-		t.Fatalf("log size = %d, want %d", st.Size(), vmruntime.ConsoleLogLimit)
+	if len(got) != limit {
+		t.Fatalf("log size = %d, want %d", len(got), limit)
+	}
+	// Compare the whole trimmed file: this also rejects the over-cap suffix
+	// and the fake's later output ("late"), which would differ from the prefix.
+	if !bytes.Equal(got, wantPrefix) {
+		t.Fatal("trimmed log is not exactly the first ConsoleLogLimit bytes of the seeded log")
+	}
+	if bytes.Contains(got, []byte("late")) || bytes.Contains(got, []byte("Z")) {
+		t.Fatal("output beyond the cap was kept")
 	}
 }
 

@@ -9,6 +9,7 @@ import {
   screen,
   within,
 } from "@testing-library/react";
+import { QueryClient } from "@tanstack/react-query";
 import { createMockTransport } from "./mock/mock-api.ts";
 import { holdingTransport, renderConsole, settle } from "./test-support.tsx";
 
@@ -25,8 +26,9 @@ afterEach(() => {
 async function openAndName(
   transport: ReturnType<typeof holdingTransport>["transport"],
   name: string,
+  queryClient?: QueryClient,
 ) {
-  renderConsole("/", { transport });
+  renderConsole("/", { transport, queryClient });
   await screen.findByRole("link", { name: /Acme Robotics/ });
   await act(async () => {
     fireEvent.click(
@@ -70,15 +72,33 @@ describe("create organization navigation", () => {
         return response;
       },
     };
-    const { transport, calls } = holdingTransport(
+    const { transport, calls, seen } = holdingTransport(
       ["ListOrganizations"],
       () => hold,
       captureCreate,
     );
-    const dialog = await openAndName(transport, "Initech");
+    // Cached data stays fresh for the whole test, so the destination's mount
+    // does not refetch the list on its own. Only the create handler's explicit
+    // refresh can start the held request.
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, staleTime: Infinity },
+        mutations: { retry: false },
+      },
+    });
+    const dialog = await openAndName(transport, "Initech", queryClient);
+    // Exactly one first-page list read completed before the submission.
+    expect(seen.ListOrganizations).toBe(1);
+    expect(calls.ListOrganizations).toBeUndefined();
     hold = true;
     await submit(dialog);
-    expect(calls.ListOrganizations?.length).toBeGreaterThan(0);
+    // The create handler's refresh starts a new read of the first page, and
+    // the test holds it. Without the refresh nothing reaches the hold.
+    const held = calls.ListOrganizations ?? [];
+    expect(held.length).toBeGreaterThan(0);
+    for (const call of held) {
+      expect((call.input as { pageToken: string }).pageToken).toBe("");
+    }
     expect(createdOrganizationId).toBeTruthy();
     const expectedPath = `/orgs/${createdOrganizationId}/sandboxes`;
     expect(window.location.pathname).toBe(expectedPath);

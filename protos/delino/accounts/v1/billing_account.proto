@@ -104,8 +104,10 @@ service BillingAccountService {
   // `already_exists` while a pending invitation for the same email address
   // exists in the billing account.
   rpc CreateInvitation(CreateInvitationRequest) returns (CreateInvitationResponse);
-  // List the pending invitations of a billing account, newest first. Owner
-  // and admin only.
+  // List the pending invitations of a billing account. New traversals order
+  // by stored create_time descending (newest first), then invitation_id
+  // descending. An ID-only page token continues in descending invitation_id
+  // order. Owner and admin only.
   rpc ListInvitations(ListInvitationsRequest) returns (ListInvitationsResponse);
   // Revoke a pending invitation. Owner and admin only. Fails with
   // `failed_precondition` when the invitation is not pending.
@@ -248,6 +250,8 @@ message ListInvitationsRequest {
   string billing_account_id = 1;
   // Default 50, maximum 200.
   int32 page_size = 2;
+  // Opaque token from a previous response. A token without a stored
+  // create_time continues in descending invitation_id order.
   string page_token = 3;
 }
 

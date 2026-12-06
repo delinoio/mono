@@ -39,6 +39,11 @@ const appendRetries = 3
 // SyncInterval is the interval of fsync while lines were written.
 const SyncInterval = 5 * time.Second
 
+// DefaultStdoutGrace is the default of Options.StdoutGrace: enough for a
+// reader that is alive to take the last lines, short enough to keep a
+// shutdown prompt when nobody reads stdout.
+const DefaultStdoutGrace = 500 * time.Millisecond
+
 // File is the append-only log file.
 type File interface {
 	io.Writer
@@ -51,7 +56,17 @@ type Options struct {
 	// Stdout receives every line. Write errors are logged and ignored:
 	// the control plane recovers missed events from the log file.
 	Stdout io.Writer
-	Logger *slog.Logger
+	// Context signals the shutdown of the bridge. A stdout write that is
+	// still blocked StdoutGrace after Context ends is abandoned together
+	// with every later stdout line, so a full pipe that nobody reads cannot
+	// hold the shutdown. The log file keeps every event. Defaults to a
+	// context that never ends: a blocked stdout then holds the writer, as
+	// backpressure.
+	Context context.Context
+	// StdoutGrace is the time that a stdout write may take after Context
+	// ended before it is abandoned. Defaults to DefaultStdoutGrace.
+	StdoutGrace time.Duration
+	Logger      *slog.Logger
 	// Now returns the event time. Defaults to time.Now.
 	Now func() time.Time
 	// OpenFile opens the log for appending. Defaults to os.OpenFile with
@@ -73,6 +88,14 @@ type Log struct {
 	dirty    bool
 	failed   bool
 	sealed   bool // local to this bridge process
+
+	// stdoutLines hands lines to the goroutine that writes stdout, so a write
+	// that never returns can be abandoned at shutdown. At most one line is in
+	// flight: writeStdout waits for stdoutDone, or abandons the writer.
+	stdoutLines     chan []byte
+	stdoutDone      chan error
+	stdoutAbandoned bool
+	closed          bool
 }
 
 // Open opens or creates the log at path. It reads the existing lines to
@@ -87,6 +110,12 @@ func Open(path string, opts Options) (*Log, error) {
 	}
 	if opts.Now == nil {
 		opts.Now = time.Now
+	}
+	if opts.Context == nil {
+		opts.Context = context.Background()
+	}
+	if opts.StdoutGrace <= 0 {
+		opts.StdoutGrace = DefaultStdoutGrace
 	}
 	if opts.OpenFile == nil {
 		opts.OpenFile = func(path string) (File, error) {
@@ -106,12 +135,16 @@ func Open(path string, opts Options) (*Log, error) {
 		return nil, fmt.Errorf("eventlog: open: %w", err)
 	}
 	l.file = file
+	l.stdoutLines = make(chan []byte, 1)
+	l.stdoutDone = make(chan error, 1)
+	go l.writeStdoutLines(opts.Stdout, l.stdoutLines, l.stdoutDone)
 	if !terminated {
 		// A crash left a last line without a newline: a partial event, or
 		// a complete one whose newline is missing. Terminate it, so the next
 		// event starts on its own line; the line stays as it is.
 		opts.Logger.Warn("event log ends with a partial line", "log_end_offset", l.offset)
 		if _, err := file.Write([]byte("\n")); err != nil {
+			close(l.stdoutLines)
 			file.Close()
 			return nil, fmt.Errorf("eventlog: terminate partial line: %w", err)
 		}
@@ -290,6 +323,10 @@ func (l *Log) Close() error {
 	defer l.mu.Unlock()
 	l.sealed = true
 	l.syncLocked()
+	if !l.closed {
+		l.closed = true
+		close(l.stdoutLines)
+	}
 	return l.file.Close()
 }
 
@@ -346,12 +383,44 @@ func (l *Log) failureEvent() []byte {
 	return line
 }
 
+// writeStdout writes line to stdout and waits for the write. After the
+// shutdown (Options.Context) it waits at most Options.StdoutGrace, then
+// abandons the blocked write and every later stdout line. The caller holds
+// l.mu, so lines keep their order.
 func (l *Log) writeStdout(line []byte) {
-	if len(line) == 0 {
+	if len(line) == 0 || l.stdoutAbandoned || l.closed {
 		return
 	}
-	if _, err := l.opts.Stdout.Write(line); err != nil {
+	// The writer is idle here: an earlier line is either done or abandoned,
+	// and an abandoned writer ends this method above.
+	l.stdoutLines <- line
+	var err error
+	select {
+	case err = <-l.stdoutDone:
+	case <-l.opts.Context.Done():
+		timer := time.NewTimer(l.opts.StdoutGrace)
+		defer timer.Stop()
+		select {
+		case err = <-l.stdoutDone:
+		case <-timer.C:
+			l.stdoutAbandoned = true
+			l.opts.Logger.Warn("stdout write is blocked at shutdown; abandoning stdout",
+				"grace", l.opts.StdoutGrace.String(), "log_end_offset", l.offset)
+			return
+		}
+	}
+	if err != nil {
 		l.opts.Logger.Warn("stdout write failed", "error", err)
+	}
+}
+
+// writeStdoutLines is the stdout writer goroutine. It ends when Close closes
+// lines. A write that never returns keeps it, and only it, until the process
+// exits.
+func (l *Log) writeStdoutLines(w io.Writer, lines <-chan []byte, done chan<- error) {
+	for line := range lines {
+		_, err := w.Write(line)
+		done <- err
 	}
 }
 

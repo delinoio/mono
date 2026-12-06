@@ -176,6 +176,7 @@ function startLauncher(
   stop,
   holdPhaseBoundary = false,
   traceCleanup = false,
+  leakBuildGroup = false,
 ) {
   const dir = mkdtempSync(join(tmpdir(), "sandrun-api-forced-stop-"));
   const buildTmp = join(dir, "builds");
@@ -230,7 +231,13 @@ function startLauncher(
   }
   if (holdPhaseBoundary) env.FIXTURE_RELEASE_PHASE = releasePhaseFile;
   if (traceCleanup) env.FIXTURE_TRACE_CLEANUP = "1";
-  if (env.FIXTURE_RELEASE_GRACE || holdPhaseBoundary || traceCleanup) {
+  if (leakBuildGroup) env.FIXTURE_LEAK_BUILD_GROUP = "1";
+  if (
+    env.FIXTURE_RELEASE_GRACE ||
+    holdPhaseBoundary ||
+    traceCleanup ||
+    leakBuildGroup
+  ) {
     env.NODE_OPTIONS = [env.NODE_OPTIONS, `--import=${fixturePreload}`]
       .filter(Boolean)
       .join(" ");
@@ -578,6 +585,57 @@ if (process.argv[2] === "--fixture") {
           assert.deepEqual(await run.exited, { code, signal: null });
         }
         if (phase === "server") await assertPortsReleased(active.ports);
+      },
+    );
+  }
+
+  // The build supervisor closes with its signal exit status and leaves the
+  // build group running, as if its group stop had not finished. The
+  // coordinator must still end and wait for the group before it removes the
+  // build directory, and the canceled build must not start the server.
+  for (const [stop, path] of [
+    ["wait", "when the build child closes"],
+    ["ignore-term", "when the grace timer stops the group"],
+  ]) {
+    test(
+      `an interrupted build supervisor that leaves its group running is waited for ${path}`,
+      options,
+      async (t) => {
+        const run = startLauncher(t, "build", stop, false, true, true);
+        const active = await ready(run);
+        assert.ok(isRunning(active.pid) && isRunning(active.descendant));
+        const buildDir = buildDirectory(run);
+
+        process.kill(run.task.pid, "SIGTERM");
+        await waitFor(
+          run,
+          () => observedSignals(run).length,
+          "the build to receive SIGTERM",
+          stopObservationTimeout,
+        );
+        if (stop === "wait") writeFileSync(run.exitFile, "");
+        assert.deepEqual(
+          await waitFor(run, () => run.exit, "the launcher to exit", 12_000),
+          { code: 143, signal: null },
+        );
+        await run.closed;
+
+        assert.ok(!isRunning(active.pid) && !isRunning(active.descendant));
+        assert.equal(existsSync(buildDir), false);
+        const events = run.records
+          .map(({ event }) => event)
+          .filter((event) =>
+            ["group_probe", "build_dir_remove"].includes(event),
+          );
+        assert.equal(events.at(-1), "build_dir_remove");
+        assert.equal(events.at(-2), "group_probe");
+        // Only the build fixture reported readiness; no server started.
+        assert.deepEqual(
+          run.records
+            .filter(({ event }) => event === "ready")
+            .map(({ phase }) => phase),
+          ["build"],
+        );
       },
     );
   }

@@ -4,6 +4,7 @@ package github_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -28,6 +29,7 @@ func TestWarmReservationRechecksInstallation(t *testing.T) {
 
 			// The deactivating transaction holds the row, as unlink and the
 			// suspension webhook do before they retire the idle runners.
+			observer := newGitHubLockObserver(t, ctx, w)
 			holder, err := newGitHubLockFixtureConn(t, ctx, w, "installation lock holder").Begin(ctx)
 			if err != nil {
 				t.Fatal(err)
@@ -42,16 +44,13 @@ func TestWarmReservationRechecksInstallation(t *testing.T) {
 				defer close(passDone)
 				w.l.Engine.Pass(ctx, w.org.ID)
 			}()
-			eventually(t, "the warm reservation to wait for the installation lock", func() bool {
-				var waiting bool
-				if err := w.env.DB.Pool.QueryRow(ctx, `SELECT EXISTS (
-					SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
-					AND wait_event_type = 'Lock' AND query LIKE $1
-				)`, "%FROM github_installations%FOR SHARE%").Scan(&waiting); err != nil {
-					t.Fatal(err)
-				}
-				return waiting
-			})
+			// Observe the wait on a dedicated connection: with a one-connection
+			// application pool the reservation transaction occupies the only
+			// pool connection, so a pool query could not run.
+			_, query := waitForGitHubTestWaiter(t, ctx, observer, 0, holder.Conn().PgConn().PID(), "the warm reservation to wait for the installation lock")
+			if !strings.Contains(query, "FROM github_installations") || !strings.Contains(query, "FOR SHARE") {
+				t.Fatalf("the waiter is not the installation reservation read: %q", query)
+			}
 
 			if action == "unlink" {
 				_, err = holder.Exec(ctx, "DELETE FROM github_installations WHERE github_installation_id = $1", githubID)

@@ -117,6 +117,21 @@ describe("Translator", () => {
     expect(korean.plural("items", 1)).toBe("1개");
   });
 
+  it("accepts any plural base on a default-constructed translator", () => {
+    // Without explicit keys, `K` is the wide `string` type, so the base must
+    // not narrow to `never`. This call fails to compile otherwise.
+    const english = new Translator("en", source, source);
+    expect(english.plural("items", 2)).toBe("2 items");
+  });
+
+  it("rejects an unknown plural base on a translator with explicit keys", () => {
+    const english = new Translator<Key>("en", source, source);
+    // @ts-expect-error `unknown` is not a plural group of `Key`.
+    expect(english.plural("unknown", 2)).toBe("unknown.other");
+    // @ts-expect-error `greeting` has no `.other` key, so it is not a group.
+    expect(english.plural("greeting", 2)).toBe("greeting.other");
+  });
+
   it("tries the translated other form before English", () => {
     const french = new Translator<Key>(
       "fr",
@@ -686,6 +701,241 @@ describe("createI18n", () => {
     expect(document.documentElement.lang).toBe("ko");
     expect(localStorage.getItem("test.language")).toBe("ko");
     expect(persisted).toEqual(["ko"]);
+    await act(async () => root.unmount());
+  });
+
+  it("passes an increasing generation with each explicit selection", async () => {
+    const calls: Array<[string, number]> = [];
+    const i18n = createI18n({
+      registry,
+      source,
+      storageKey: "test.language",
+      load: async (lang) => {
+        if (lang === "ko") return korean;
+        if (lang === "fr") return { greeting: "Bonjour {name}" };
+        throw new Error("missing catalog");
+      },
+      persistEffectiveLanguage: async (lang, generation) => {
+        calls.push([lang, generation]);
+      },
+    });
+    let api: ReturnType<typeof i18n.useI18n> | undefined;
+    function Probe() {
+      api = i18n.useI18n();
+      return null;
+    }
+    container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <i18n.I18nProvider initial={{ lang: "en", messages: source }}>
+          <Probe />
+        </i18n.I18nProvider>,
+      );
+    });
+    await act(() => api!.setLanguage("ko"));
+    await act(() => api!.setLanguage("fr"));
+    await act(() => api!.setLanguage("ko"));
+    expect(calls.map(([lang]) => lang)).toEqual(["ko", "fr", "ko"]);
+    const generations = calls.map(([, generation]) => generation);
+    expect(generations[0]).toBeGreaterThan(0);
+    expect(generations[1]).toBeGreaterThan(generations[0]!);
+    expect(generations[2]).toBeGreaterThan(generations[1]!);
+    // The language keeps its plain string value for readers that predate the
+    // generation, which sits under its own key.
+    expect(localStorage.getItem("test.language")).toBe("ko");
+    expect(localStorage.getItem("test.language.generation")).toBe(
+      String(generations[2]),
+    );
+    await act(async () => root.unmount());
+  });
+
+  it("keeps the latest selection when two tabs write the worker in reverse order", async () => {
+    // The worker preference applies a write only when its generation is not
+    // older than the stored one, like the IndexedDB preference of an app.
+    const worker = { lang: "", generation: -1 };
+    const held: Array<() => void> = [];
+    const catalogs = async (lang: string) => {
+      if (lang === "ko") return korean;
+      if (lang === "fr") return { greeting: "Bonjour {name}" };
+      throw new Error("missing catalog");
+    };
+    function tab() {
+      const i18n = createI18n({
+        registry,
+        source,
+        storageKey: "test.language",
+        load: catalogs,
+        persistEffectiveLanguage: (lang, generation) =>
+          new Promise<void>((resolve) => {
+            held.push(() => {
+              if (generation >= worker.generation) {
+                worker.lang = lang;
+                worker.generation = generation;
+              }
+              resolve();
+            });
+          }),
+      });
+      const tabApi: { current?: ReturnType<typeof i18n.useI18n> } = {};
+      function Probe() {
+        tabApi.current = i18n.useI18n();
+        return null;
+      }
+      const host = document.createElement("div");
+      document.body.append(host);
+      const root = createRoot(host);
+      return {
+        api: tabApi,
+        mount: () =>
+          act(async () => {
+            root.render(
+              <i18n.I18nProvider initial={{ lang: "en", messages: source }}>
+                <Probe />
+              </i18n.I18nProvider>,
+            );
+          }),
+        unmount: async () => {
+          await act(async () => root.unmount());
+          host.remove();
+        },
+      };
+    }
+    const tabA = tab();
+    const tabB = tab();
+    await tabA.mount();
+    await tabB.mount();
+
+    // Tab A selects Korean, then tab B selects French. Both writes are held.
+    let koreanA: Promise<void> | undefined;
+    let frenchB: Promise<void> | undefined;
+    await act(async () => {
+      koreanA = tabA.api.current!.setLanguage("ko");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await act(async () => {
+      frenchB = tabB.api.current!.setLanguage("fr");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(held).toHaveLength(2);
+
+    // The worker receives the writes in reverse order: French, then Korean.
+    await act(async () => {
+      held[1]!();
+      await frenchB;
+    });
+    await act(async () => {
+      held[0]!();
+      await koreanA;
+    });
+    expect(localStorage.getItem("test.language")).toBe("fr");
+    expect(worker.lang).toBe("fr");
+
+    // Tab A selects Korean again; its write is the newest and applies.
+    let koreanAgain: Promise<void> | undefined;
+    await act(async () => {
+      koreanAgain = tabA.api.current!.setLanguage("ko");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await act(async () => {
+      held[2]!();
+      await koreanAgain;
+    });
+    expect(worker.lang).toBe("ko");
+    expect(localStorage.getItem("test.language")).toBe("ko");
+    await tabA.unmount();
+    await tabB.unmount();
+  });
+
+  it("persists the generation observed before the catalog loads", async () => {
+    const persisted: Array<[string, number]> = [];
+    let release: (() => void) | undefined;
+    const { loadInitialLanguage } = createI18n({
+      registry,
+      source,
+      storageKey: "test.language",
+      persistEffectiveLanguage: async (lang, generation) => {
+        persisted.push([lang, generation]);
+      },
+      load: async () => {
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return korean;
+      },
+    });
+
+    // A legacy value has no generation, so the start writes generation 0.
+    localStorage.setItem("test.language", "ko");
+    let starting = loadInitialLanguage(["en"]);
+    release?.();
+    await starting;
+    expect(persisted).toEqual([["ko", 0]]);
+
+    // An explicit selection keeps the generation observed at the start.
+    persisted.length = 0;
+    localStorage.setItem("test.language.generation", "7");
+    starting = loadInitialLanguage(["en"]);
+    release?.();
+    await starting;
+    expect(persisted).toEqual([["ko", 7]]);
+
+    // A newer selection of another tab during the load carries its own
+    // generation, not the one observed at the start.
+    persisted.length = 0;
+    starting = loadInitialLanguage(["en"]);
+    localStorage.setItem("test.language", "fr");
+    localStorage.setItem("test.language.generation", "9");
+    release?.();
+    await starting;
+    expect(persisted).toEqual([["fr", 9]]);
+
+    // Without a registered stored language, the browser language is not an
+    // explicit selection, whatever generation the storage still holds.
+    persisted.length = 0;
+    localStorage.removeItem("test.language");
+    localStorage.setItem("test.language.generation", "9");
+    starting = loadInitialLanguage(["ko"]);
+    release?.();
+    await starting;
+    expect(persisted).toEqual([["ko", 0]]);
+  });
+
+  it("uses the generation of its own call when the selection is not kept", async () => {
+    const persisted: Array<[string, number]> = [];
+    const i18n = createI18n({
+      registry,
+      source,
+      storageKey: "test.language",
+      load: async () => korean,
+      persistEffectiveLanguage: async (lang, generation) => {
+        persisted.push([lang, generation]);
+      },
+    });
+    let api: ReturnType<typeof i18n.useI18n> | undefined;
+    function Probe() {
+      api = i18n.useI18n();
+      return null;
+    }
+    container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <i18n.I18nProvider initial={{ lang: "en", messages: source }}>
+          <Probe />
+        </i18n.I18nProvider>,
+      );
+    });
+    using setItem = rs.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    await act(() => api!.setLanguage("ko"));
+    expect(setItem).toHaveBeenCalled();
+    expect(persisted).toHaveLength(1);
+    expect(persisted[0]![0]).toBe("ko");
+    expect(persisted[0]![1]).toBeGreaterThan(0);
     await act(async () => root.unmount());
   });
 

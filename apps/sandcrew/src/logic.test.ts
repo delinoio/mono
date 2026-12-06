@@ -436,6 +436,44 @@ describe("transcript", () => {
     expect(t.items.at(-1)?.kind).toBe(ChatItemKind.Plan);
   });
 
+  test("removes the plan when an empty plan clears it", () => {
+    const t = buildTranscript(
+      events(
+        { case: "agentMessageChunk", value: text("before") },
+        { case: "plan", value: { entries: [{ content: "one" }] } },
+        { case: "plan", value: { entries: [] } },
+      ),
+    );
+    expect(t.items.some((i) => i.kind === ChatItemKind.Plan)).toBe(false);
+    expect(t.items).toHaveLength(1);
+  });
+
+  test("shows a new plan after an empty plan cleared the previous one", () => {
+    const t = buildTranscript(
+      events(
+        { case: "plan", value: { entries: [{ content: "one" }] } },
+        { case: "plan", value: { entries: [] } },
+        { case: "plan", value: { entries: [{ content: "two" }] } },
+      ),
+    );
+    expect(t.items.filter((i) => i.kind === ChatItemKind.Plan)).toEqual([
+      expect.objectContaining({
+        entries: [expect.objectContaining({ content: "two" })],
+      }),
+    ]);
+  });
+
+  test("an empty plan without a previous plan inserts no item", () => {
+    const t = buildTranscript(
+      events(
+        { case: "agentMessageChunk", value: text("x") },
+        { case: "plan", value: { entries: [] } },
+      ),
+    );
+    expect(t.items.some((i) => i.kind === ChatItemKind.Plan)).toBe(false);
+    expect(t.items).toHaveLength(1);
+  });
+
   test("tracks pending permission requests and auto-approved answers", () => {
     const t = buildTranscript(
       events(
@@ -692,6 +730,52 @@ describe("transcript", () => {
     expect(replaced.configOptions.map((o) => o.configOptionId)).toEqual([
       "effort",
     ]);
+  });
+
+  test("keeps an explicit empty mode snapshot apart from no snapshot", () => {
+    const none = buildTranscript(events({ case: "hello", value: {} }));
+    expect(none.modeSnapshotSeen).toBe(false);
+    expect(none.availableModes).toEqual([]);
+    expect(none.currentModeId).toBe("");
+    const cleared = buildTranscript(
+      events(
+        {
+          case: "modeChanged",
+          value: {
+            currentModeId: "plan",
+            availableModes: [{ modeId: "plan", name: "Plan" }],
+            permissionMode: PermissionMode.ASK,
+          },
+        },
+        {
+          case: "modeChanged",
+          value: { currentModeId: "", availableModes: [] },
+        },
+      ),
+    );
+    expect(cleared.modeSnapshotSeen).toBe(true);
+    expect(cleared.availableModes).toEqual([]);
+    expect(cleared.currentModeId).toBe("");
+    // An unspecified permission mode in the snapshot keeps the earlier one.
+    expect(cleared.permissionMode).toBe(PermissionMode.ASK);
+    const replaced = buildTranscript(
+      events(
+        {
+          case: "modeChanged",
+          value: { currentModeId: "", availableModes: [] },
+        },
+        {
+          case: "modeChanged",
+          value: {
+            currentModeId: "plan",
+            availableModes: [{ modeId: "plan", name: "Plan" }],
+          },
+        },
+      ),
+    );
+    expect(replaced.modeSnapshotSeen).toBe(true);
+    expect(replaced.currentModeId).toBe("plan");
+    expect(replaced.availableModes.map((m) => m.modeId)).toEqual(["plan"]);
   });
 
   test("merges events once, in sequence order", () => {
@@ -1271,6 +1355,10 @@ describe("web push", () => {
     expect(calls).toEqual([]);
     worker.state = "installed";
     worker.dispatchEvent(new Event("statechange"));
+    // Let any early-resolving readiness continue: a subscription made while
+    // the worker is only installed would be recorded here.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(calls).toEqual([]);
     worker.state = "activated";
     worker.dispatchEvent(new Event("statechange"));
     await subscribing;

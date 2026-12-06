@@ -130,6 +130,41 @@ func TestRunGuestStderr(t *testing.T) {
 			chunks: []string{strings.Repeat(" ", 70_000), "final line\n"},
 			want:   message + ": final line",
 		},
+		{
+			name: "whitespace character split across two discards",
+			chunks: []string{
+				"\u3000" + strings.Repeat(" ", 65_533), "xy", "z", " short diagnostic\n",
+			},
+			want: message + ": xyz short diagnostic",
+		},
+		{
+			name: "whitespace character split across three discards",
+			chunks: []string{
+				"\u3000" + strings.Repeat(" ", 65_533), "x", "y", "z", " short diagnostic\n",
+			},
+			want: message + ": xyz short diagnostic",
+		},
+		{
+			name: "whitespace character split across discards in one event",
+			chunks: []string{
+				"\u3000" + strings.Repeat(" ", 65_533), " ", strings.Repeat(" ", 65_536) + "short diagnostic\n",
+			},
+			want: message + ": short diagnostic",
+		},
+		{
+			name: "text character split across discards",
+			chunks: []string{
+				"é" + strings.Repeat(" ", 65_534), "x", "y", " short diagnostic\n",
+			},
+			want: message + ": ...xy short diagnostic",
+		},
+		{
+			name: "invalid UTF-8 split across discards",
+			chunks: []string{
+				"\xe3\x80" + strings.Repeat(" ", 65_534), "x", "y", " short diagnostic\n",
+			},
+			want: message + ": ...xy short diagnostic",
+		},
 		{name: "empty", want: message},
 		{name: "whitespace only", chunks: []string{" \t\u3000\n"}, want: message},
 		{

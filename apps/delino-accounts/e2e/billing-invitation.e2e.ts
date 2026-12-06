@@ -155,6 +155,12 @@ async function captureAcceptances(
   const firstListGate = new Promise<void>((resolve) => {
     releaseFirstList = resolve;
   });
+  let markFirstListDelivered!: () => void;
+  // Resolves once the browser received the response of the held first list
+  // read. That response carries the snapshot taken before the acceptance.
+  const firstListDelivered = new Promise<void>((resolve) => {
+    markFirstListDelivered = resolve;
+  });
   const accepted: string[] = [];
   const joined: (typeof ACCOUNT)[] = [];
   let listReads = 0;
@@ -183,6 +189,9 @@ async function captureAcceptances(
     }
 
     const method = new URL(route.request.url).pathname.split("/").pop();
+    // Identifies the first list read by its own request, so a later read that
+    // starts while it is held cannot take its place.
+    let isFirstListRead = false;
     let body: Uint8Array<ArrayBufferLike> = new Uint8Array();
     if (method === "AcceptInvitation") {
       const { invitationToken } = fromBinary(
@@ -225,11 +234,12 @@ async function captureAcceptances(
       );
     } else if (method === "ListBillingAccounts") {
       listReads += 1;
+      isFirstListRead = listReads === 1;
       body = toBinary(
         ListBillingAccountsResponseSchema,
         create(ListBillingAccountsResponseSchema, { billingAccounts: joined }),
       );
-      if (holdFirstList && listReads === 1) {
+      if (holdFirstList && isFirstListRead) {
         markFirstListStarted();
         await firstListGate;
       }
@@ -238,6 +248,9 @@ async function captureAcceptances(
     if (method === "AcceptInvitation" && accepted.at(-1) === FIRST_TOKEN) {
       markFirstDelivered();
     }
+    if (isFirstListRead) {
+      markFirstListDelivered();
+    }
   });
   return {
     accepted,
@@ -245,6 +258,7 @@ async function captureAcceptances(
     firstDelivered,
     releaseFirst,
     firstListStarted,
+    firstListDelivered,
     releaseFirstList,
     listReads: () => listReads,
   };
@@ -258,6 +272,20 @@ async function openInvitationLink(browser: Browser, token: string) {
   await expect.poll(() => browser.evaluate(() => location.hash)).toBe("");
 }
 
+/** Waits for the rendering turns that follow a response the browser received. */
+function renderingTurns(browser: Browser) {
+  return browser.evaluate(
+    () =>
+      new Promise<null>((resolve) => {
+        setTimeout(() => {
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => resolve(null)),
+          );
+        }, 0);
+      }),
+  );
+}
+
 /**
  * Waits until the console has handled the first acceptance response: the
  * browser received it, and the rendering turns that follow have run. A result
@@ -268,16 +296,20 @@ async function firstAcceptanceHandled(
   fixture: { firstDelivered: Promise<void> },
 ) {
   await fixture.firstDelivered;
-  await browser.evaluate(
-    () =>
-      new Promise<null>((resolve) => {
-        setTimeout(() => {
-          requestAnimationFrame(() =>
-            requestAnimationFrame(() => resolve(null)),
-          );
-        }, 0);
-      }),
-  );
+  await renderingTurns(browser);
+}
+
+/**
+ * Waits until the console has handled the held first list response: the
+ * browser received it, and the rendering turns that follow have run. A result
+ * that the console wrongly applies replaces the rows in the same turn.
+ */
+async function firstListHandled(
+  browser: Browser,
+  fixture: { firstListDelivered: Promise<void> },
+) {
+  await fixture.firstListDelivered;
+  await renderingTurns(browser);
 }
 
 function storedToken(browser: Browser) {
@@ -885,6 +917,7 @@ describe("billing invitation acceptance", () => {
           }
 
           fixture.releaseFirstList();
+          await firstListHandled(browser, fixture);
           if (succeeds) {
             await expect(joined).toBeVisible();
           } else {

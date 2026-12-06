@@ -13,6 +13,7 @@ package githubfake
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/hex"
@@ -76,6 +77,12 @@ type Fake struct {
 	JITGate func()
 	// DeleteGate runs before the fake serves a runner deletion, without the fake lock.
 	DeleteGate func(runnerID int64)
+	// DeleteRequestGate runs after DeleteGate and before the fake serves a
+	// runner deletion, without the fake lock. It receives the request context,
+	// so a test can observe that the client abandoned the request. When the
+	// context has ended after the gate returns, the fake drops the request like
+	// a server whose client disconnected and does not delete the runner.
+	DeleteRequestGate func(ctx context.Context, runnerID int64)
 	// RunnerGroupsGate runs before the fake serves a runner group listing, without the fake lock.
 	RunnerGroupsGate func()
 }
@@ -371,6 +378,16 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		if gate != nil {
 			id, _ := strconv.ParseInt(parts[4], 10, 64)
 			gate(id)
+		}
+		f.mu.Lock()
+		requestGate := f.DeleteRequestGate
+		f.mu.Unlock()
+		if requestGate != nil {
+			id, _ := strconv.ParseInt(parts[4], 10, 64)
+			requestGate(r.Context(), id)
+			if r.Context().Err() != nil {
+				return
+			}
 		}
 	}
 	if r.Method == http.MethodGet && len(parts) == 4 && parts[0] == "orgs" && parts[2] == "actions" && parts[3] == "runner-groups" {
@@ -680,13 +697,19 @@ func (f *Fake) Send(event string, payload any) (string, int) {
 }
 
 // SendRaw delivers a body with explicit headers (for signature tests)
-// without recording it.
+// without recording it. Like GitHub's webhook delivery, it does not follow
+// redirects: the first response of the target is the delivery result, so a
+// 302 is reported as 302 and the redirect destination receives no request.
 func (f *Fake) SendRaw(headers map[string]string, body []byte) int {
 	req, _ := http.NewRequest(http.MethodPost, f.Target, bytes.NewReader(body))
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	resp, err := f.TargetClient.Do(req)
+	// Copy the supplied client so its Transport and Timeout stay in use
+	// without changing the redirect policy of the caller's client.
+	client := *f.TargetClient
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Do(req)
 	if err != nil {
 		return 0
 	}

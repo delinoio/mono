@@ -5,9 +5,12 @@ package logtojwt
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -154,9 +157,11 @@ func TestConcurrentMissSharesFetch(t *testing.T) {
 		results[i] = validateAsync(v, ctx, raw)
 		waitFor(t, ctx.waiting)
 	}
-	if err := waitForJWKSStart(gate.started, results[0], jwksStartTimeout); err != nil {
+	first, err := waitForJWKSStart(gate.started, results[0], jwksStartTimeout)
+	if err != nil {
 		t.Fatal(err)
 	}
+	results[0] = first
 	assertRequests(t, f, 1)
 	gate.release()
 	for _, result := range results {
@@ -316,7 +321,8 @@ func TestHungEndpointBlocksOnlyUncachedKeys(t *testing.T) {
 		f.advance(minRefresh)
 		gate := f.park(t, other.Public())
 		result := validateAsync(v, t.Context(), uncached)
-		if err := waitForJWKSStart(gate.started, result, jwksStartTimeout); err != nil {
+		result, err := waitForJWKSStart(gate.started, result, jwksStartTimeout)
+		if err != nil {
 			t.Fatal(err)
 		}
 		// The request stays blocked until released, so the uncached result
@@ -348,7 +354,8 @@ func TestHungEndpointBlocksOnlyUncachedKeys(t *testing.T) {
 		f.advance(minRefresh)
 		gate := f.park(t, other.Public())
 		result := validateAsync(v, t.Context(), uncached)
-		if err := waitForJWKSStart(gate.started, result, jwksStartTimeout); err != nil {
+		result, err := waitForJWKSStart(gate.started, result, jwksStartTimeout)
+		if err != nil {
 			t.Fatal(err)
 		}
 		assertReason(t, waitFor(t, result), RejectUnknownKey, context.DeadlineExceeded)
@@ -488,6 +495,121 @@ func TestJWKSOversizedErrorOmitsBody(t *testing.T) {
 	_, err := v.fetch(t.Context())
 	if !errors.Is(err, errJWKSTooLarge) || strings.Contains(err.Error(), secret) {
 		t.Fatalf("fetch error = %v, want fixed size error without body", err)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+type failingBody struct{ err error }
+
+func (b failingBody) Read([]byte) (int, error) { return 0, b.err }
+func (failingBody) Close() error               { return nil }
+
+type timeoutError struct{}
+
+func (timeoutError) Error() string   { return "i/o timeout" }
+func (timeoutError) Timeout() bool   { return true }
+func (timeoutError) Temporary() bool { return true }
+
+// TestJWKSFetchFailureLogOmitsEndpointDetails checks that the failure record
+// carries a classification and the HTTP status only. The configured URL, its
+// query values and the nested error text stay out of the record, while the
+// returned error keeps the underlying cause.
+func TestJWKSFetchFailureLogOmitsEndpointDetails(t *testing.T) {
+	t.Parallel()
+	const marker = "SYNTHETIC-QUERY-MARKER"
+	endpoint := "https://jwks.example.invalid/jwks?token=" + marker
+	readErr := errors.New("read failure " + marker)
+	otherErr := errors.New("other failure " + marker)
+	response := func(status int, body io.ReadCloser) func(*http.Request) (*http.Response, error) {
+		return func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: status, Body: body, Header: http.Header{}, Request: r}, nil
+		}
+	}
+	for _, tc := range []struct {
+		name       string
+		transport  func(*http.Request) (*http.Response, error)
+		wantKind   string
+		wantStatus float64
+		wantErr    error
+	}{
+		{"timeout", func(*http.Request) (*http.Response, error) { return nil, timeoutError{} }, "timeout", 0, nil},
+		{"deadline", func(*http.Request) (*http.Response, error) { return nil, context.DeadlineExceeded }, "timeout", 0, context.DeadlineExceeded},
+		{"canceled", func(*http.Request) (*http.Response, error) { return nil, context.Canceled }, "canceled", 0, context.Canceled},
+		{"dial", func(*http.Request) (*http.Response, error) {
+			return nil, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}
+		}, "dial", 0, nil},
+		{"dns", func(*http.Request) (*http.Response, error) {
+			return nil, &net.DNSError{Err: "no such host", Name: "jwks.example.invalid"}
+		}, "dial", 0, nil},
+		{"tls", func(*http.Request) (*http.Response, error) { return nil, x509.UnknownAuthorityError{} }, "tls", 0, nil},
+		{"status", response(http.StatusServiceUnavailable, io.NopCloser(strings.NewReader(marker))), "status", http.StatusServiceUnavailable, nil},
+		{"read", response(http.StatusOK, failingBody{err: readErr}), "read", 0, readErr},
+		{"too large", response(http.StatusOK, io.NopCloser(bytes.NewReader(bytes.Repeat([]byte("x"), maxJWKSBytes+1)))), "too_large", 0, errJWKSTooLarge},
+		{"other", func(*http.Request) (*http.Response, error) { return nil, otherErr }, "other", 0, otherErr},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var logs bytes.Buffer
+			v := NewValidator(Config{
+				Issuer: testIssuer, Audience: testAudience, JWKSURL: endpoint,
+				Client: &http.Client{Transport: roundTripFunc(tc.transport)},
+				Logger: slog.New(slog.NewJSONHandler(&logs, nil)),
+			})
+			_, err := v.load(t.Context())
+			if err == nil {
+				t.Fatal("load succeeded, want a fetch error")
+			}
+			if tc.wantErr != nil && !errors.Is(err, tc.wantErr) {
+				t.Fatalf("load error = %v, want %v in the chain", err, tc.wantErr)
+			}
+			if strings.Contains(logs.String(), marker) || strings.Contains(logs.String(), "example.invalid") {
+				t.Fatalf("log record contains endpoint details: %s", &logs)
+			}
+			var record map[string]any
+			if err := json.Unmarshal(logs.Bytes(), &record); err != nil {
+				t.Fatalf("log record is not one JSON object: %v: %s", err, &logs)
+			}
+			if record["msg"] != "logto_jwks_fetch_failed" || record["kind"] != tc.wantKind {
+				t.Fatalf("record = %v, want logto_jwks_fetch_failed with kind %q", record, tc.wantKind)
+			}
+			if _, hasError := record["error"]; hasError {
+				t.Fatalf("record has an error attribute: %v", record)
+			}
+			status, hasStatus := record["status"].(float64)
+			if hasStatus != (tc.wantStatus != 0) || status != tc.wantStatus {
+				t.Fatalf("record status = %v (present %v), want %v", status, hasStatus, tc.wantStatus)
+			}
+		})
+	}
+}
+
+// TestJWKSFetchFailureKeepsCacheAndCooldown checks that the classified log
+// record does not change the refresh outcome: the cached keys stay and the
+// cooldown starts.
+func TestJWKSFetchFailureKeepsCacheAndCooldown(t *testing.T) {
+	t.Parallel()
+	key := newEdKey(t, "key")
+	f := newCacheFixture(t, key.Public())
+	var logs bytes.Buffer
+	f.config.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	v := NewValidator(f.config)
+	raw := signToken(t, jose.EdDSA, key, "at+jwt", testClaims(f.now))
+	validateOK(t, v, t.Context(), raw)
+
+	// An uncached key waits for the failed fetch, so the log is complete
+	// when the result arrives.
+	f.advance(minRefresh)
+	f.serve(http.StatusInternalServerError, nil)
+	unknown := signToken(t, jose.EdDSA, newEdKey(t, "unknown"), "at+jwt", testClaims(f.now))
+	assertReason(t, waitFor(t, validateAsync(v, t.Context(), unknown)), RejectUnknownKey, nil)
+	validateOK(t, v, t.Context(), raw)
+	assertReason(t, waitFor(t, validateAsync(v, t.Context(), unknown)), RejectUnknownKey, errUnknownKeyID)
+	assertRequests(t, f, 2)
+	if !strings.Contains(logs.String(), `"kind":"status"`) || !strings.Contains(logs.String(), `"status":500`) {
+		t.Fatalf("log = %s, want status classification with status 500", &logs)
 	}
 }
 

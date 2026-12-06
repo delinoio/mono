@@ -31,6 +31,14 @@ let signInAttempts = 0;
 const transport: typeof mock = {
   ...mock,
   async unary(method, ...args) {
+    // Both lists of the snapshots page end with the same session failure, so
+    // the page shows two sign-in controls at once.
+    if (
+      params.has("lists") &&
+      (method.name === "ListSnapshots" || method.name === "ListTemplates")
+    ) {
+      throw new ConnectError("Session ended.", Code.Unauthenticated);
+    }
     if (method.name === action) {
       documentData.actionAttempts = String(++actionAttempts);
       switch (params.get("failure")) {

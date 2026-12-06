@@ -423,6 +423,9 @@ func (s *Service) onTransactionCompleted(ctx context.Context, tx pgx.Tx, observa
 		}, now); err != nil {
 			return out, err
 		}
+		// addGrant reports telemetry only for a grant that this event added,
+		// so a grant ID without telemetry names a grant of an earlier event.
+		grantExisted := grantID != "" && out.Grant == nil
 		if amountErr == nil && txn.Details.Totals.Subtotal != "" && paid == 0 && grantID == "" &&
 			(source == accountSourceCheckout || source == accountSourceSubscription) {
 			invoiceID, err := newID()
@@ -462,7 +465,7 @@ func (s *Service) onTransactionCompleted(ctx context.Context, tx pgx.Tx, observa
 				slog.String("paddle_event_id", ev.EventID), slog.String("billing_account_id", accountID),
 				slog.String("paddle_subscription_id", txn.SubscriptionID),
 				slog.String("paddle_transaction_id", txn.ID))
-		} else if err := s.activateFromPayment(ctx, tx, observations, acct, ev.EventID, txn, now); err != nil {
+		} else if err := s.activateFromPayment(ctx, tx, observations, acct, ev.EventID, txn, grantExisted, now); err != nil {
 			return out, err
 		}
 	default:
@@ -720,6 +723,32 @@ func (s *Service) onAdjustment(ctx context.Context, tx pgx.Tx, observations *TxO
 	// the locks. The reading of applyEvent stays the time of the event record
 	// and of a pending row.
 	now = s.timestamp()
+	// A purchase can hold pending adjustments although its grant exists: the
+	// previous release created the grant during a rollout and did not drain
+	// them, and the worker has not reconciled them yet. Apply them before the
+	// incoming adjustment, in the order of the pending paths (refunds and
+	// chargebacks, then reversals, each oldest first), so a fresh
+	// notification cannot take the credit of the purchase ahead of an older
+	// pending adjustment and change the per-adjustment amounts. The drain
+	// deletes the pending row of the incoming adjustment when it has one, and
+	// credit_refunds and credit_reversals keep the incoming adjustment from
+	// applying twice below.
+	var wasPending bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pending_credit_adjustments WHERE paddle_adjustment_id = $1)`,
+		adj.ID).Scan(&wasPending); err != nil {
+		return out, err
+	}
+	if err := s.applyPendingAdjustments(ctx, tx, observations, acct, grantID, adj.TransactionID, now); err != nil {
+		return out, err
+	}
+	// The drain applied the incoming adjustment when its pending row is gone.
+	var drained bool
+	if wasPending {
+		if err := tx.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM pending_credit_adjustments WHERE paddle_adjustment_id = $1)`,
+			adj.ID).Scan(&drained); err != nil {
+			return out, err
+		}
+	}
 	pendingAdj := pendingAdjustment{ID: adj.ID, TransactionID: adj.TransactionID, Action: adj.Action, Amount: amount}
 	if reversal {
 		outcome, err := s.applyReversal(ctx, tx, observations, acct, grantID, pendingAdj, false, now)
@@ -738,6 +767,9 @@ func (s *Service) onAdjustment(ctx context.Context, tx pgx.Tx, observations *TxO
 			out.Result = webhookPending
 		default:
 			out.Result = webhookIgnored
+			if drained {
+				out.Result = webhookApplied
+			}
 		}
 		return out, nil
 	}
@@ -746,7 +778,7 @@ func (s *Service) onAdjustment(ctx context.Context, tx pgx.Tx, observations *TxO
 		return out, err
 	}
 	out.Result = webhookIgnored
-	if applied {
+	if applied || drained {
 		out.Result = webhookApplied
 	}
 	return out, nil

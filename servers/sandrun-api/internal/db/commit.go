@@ -65,10 +65,45 @@ func AfterCommit(tx pgx.Tx, fn func()) {
 	t.afterCommit = append(t.afterCommit, fn)
 }
 
+// CommitOutcome is the settled result of an outer transaction whose COMMIT
+// failed with an uncertain outcome.
+type CommitOutcome uint8
+
+const (
+	// CommitOutcomeUnknown means that the server did not report the final
+	// status of the transaction: no settlement connection or transaction ID
+	// was available, or the status stayed unavailable until the settlement
+	// timeout. The transaction may still commit later. It is the zero value, so
+	// a variable that OnCommitSettled never reaches reads as unknown.
+	CommitOutcomeUnknown CommitOutcome = iota
+	// CommitOutcomeCommitted means that PostgreSQL reported the transaction as
+	// committed even though COMMIT returned an error.
+	CommitOutcomeCommitted
+	// CommitOutcomeAborted means that PostgreSQL reported the transaction as
+	// aborted, so none of its changes will ever become visible.
+	CommitOutcomeAborted
+)
+
+// OnCommitSettled queues fn to run when the outer transaction's COMMIT fails
+// with an uncertain outcome (not a rejected commit), after InTx asks
+// PostgreSQL for the final status of the transaction on a fresh connection.
+// fn receives that status; see CommitOutcome. It runs at most once, after the
+// AfterCommit callbacks, and never when COMMIT succeeds, is rejected, or the
+// transaction rolls back. Registering it makes InTx settle an uncertain COMMIT
+// even when the transaction has no AfterCommit callback. The caller still
+// receives the commit error.
+//
+// tx must come from InTx, InTxWithContexts, or one of their savepoints.
+func OnCommitSettled(tx pgx.Tx, fn func(CommitOutcome)) {
+	t := tx.(*commitTx)
+	t.onSettled = append(t.onSettled, fn)
+}
+
 type commitTx struct {
 	pgx.Tx
 	parent      *commitTx
 	afterCommit []func()
+	onSettled   []func(CommitOutcome)
 	// status settles an uncertain COMMIT of the outer transaction; it is nil
 	// when no independent connection is available.
 	status xidStatusFunc
@@ -85,10 +120,12 @@ func (t *commitTx) Begin(ctx context.Context) (pgx.Tx, error) {
 func (t *commitTx) Commit(ctx context.Context) error {
 	callbacks := t.afterCommit
 	t.afterCommit = nil
+	settled := t.onSettled
+	t.onSettled = nil
 	// Only the outer transaction's COMMIT can leave an unknown outcome that
 	// matters: a savepoint release shares the fate of the outer transaction.
 	var xid int64
-	if t.parent == nil && t.status != nil && len(callbacks) > 0 {
+	if t.parent == nil && t.status != nil && (len(callbacks) > 0 || len(settled) > 0) {
 		// Taking the ID inside the transaction lets a fresh connection ask for
 		// its final status when the COMMIT reply is lost.
 		if err := t.Tx.QueryRow(ctx, "SELECT txid_current()").Scan(&xid); err != nil {
@@ -96,20 +133,31 @@ func (t *commitTx) Commit(ctx context.Context) error {
 		}
 	}
 	if err := t.Tx.Commit(ctx); err != nil {
-		if len(callbacks) > 0 && t.parent == nil && !CommitRejected(err) {
+		if (len(callbacks) > 0 || len(settled) > 0) && t.parent == nil && !CommitRejected(err) {
+			outcome := CommitOutcomeUnknown
 			if xid == 0 {
 				slog.LogAttrs(context.WithoutCancel(ctx), slog.LevelWarn, "commit_outcome_unknown",
 					slog.String("reason", "no settlement connection or transaction ID"), slog.String("error", err.Error()))
-			} else if t.settle(ctx, xid) == xidCommitted {
-				for _, fn := range callbacks {
-					fn()
+			} else {
+				switch t.settle(ctx, xid) {
+				case xidCommitted:
+					outcome = CommitOutcomeCommitted
+					for _, fn := range callbacks {
+						fn()
+					}
+				case xidAborted:
+					outcome = CommitOutcomeAborted
 				}
+			}
+			for _, fn := range settled {
+				fn(outcome)
 			}
 		}
 		return err
 	}
 	if t.parent != nil {
 		t.parent.afterCommit = append(t.parent.afterCommit, callbacks...)
+		t.parent.onSettled = append(t.parent.onSettled, settled...)
 		return nil
 	}
 	for _, fn := range callbacks {
@@ -158,6 +206,7 @@ func (t *commitTx) settle(ctx context.Context, xid int64) xidStatus {
 
 func (t *commitTx) Rollback(ctx context.Context) error {
 	t.afterCommit = nil
+	t.onSettled = nil
 	return t.Tx.Rollback(ctx)
 }
 

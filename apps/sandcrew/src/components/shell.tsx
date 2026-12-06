@@ -11,9 +11,11 @@ import { Select, SelectOption } from "delino-ui/select";
 import {
   createContext,
   type ReactNode,
+  type RefObject,
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
 } from "react";
@@ -138,12 +140,46 @@ export function visibleSections(role: Role | undefined) {
 }
 
 /**
+ * Publishes the rendered height of the sticky top bar as `--topbar-height`
+ * on the document element. `index.css` uses it as the scroll padding of the
+ * page, so that an element that the browser scrolls into view (a Markdown
+ * footnote or its return link) stays below the bar. The bar wraps, so its
+ * height depends on the width and the language and a fixed offset would be
+ * wrong.
+ */
+function useTopBarHeight(ref: RefObject<HTMLElement | null>) {
+  useLayoutEffect(() => {
+    const bar = ref.current;
+    if (!bar) return;
+    const root = document.documentElement;
+    const publish = () =>
+      root.style.setProperty(
+        "--topbar-height",
+        `${bar.getBoundingClientRect().height}px`,
+      );
+    publish();
+    // Environments without ResizeObserver keep the height of the first render.
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? undefined
+        : new ResizeObserver(publish);
+    observer?.observe(bar, { box: "border-box" });
+    return () => {
+      observer?.disconnect();
+      root.style.removeProperty("--topbar-height");
+    };
+  }, [ref]);
+}
+
+/**
  * The top bar of every signed-out page, including a failed sign-in callback,
  * so that signed-out visitors can switch the language too.
  */
 export function SignedOutTopBar() {
+  const barRef = useRef<HTMLElement>(null);
+  useTopBarHeight(barRef);
   return (
-    <header className="topbar topbar-signed-out">
+    <header ref={barRef} className="topbar topbar-signed-out">
       <LanguageSelect />
     </header>
   );
@@ -166,6 +202,8 @@ export function TopBar({
   const auth = useAuth();
   const { t } = useI18n();
   const { route, navigate } = useRouter();
+  const barRef = useRef<HTMLElement>(null);
+  useTopBarHeight(barRef);
   const section: OrgRouteId =
     route.id === RouteId.SessionList ||
     route.id === RouteId.SessionNew ||
@@ -207,7 +245,7 @@ export function TopBar({
 
   return (
     <>
-      <header className="topbar">
+      <header ref={barRef} className="topbar">
         <Link to="/" className="brand">
           SandCrew
         </Link>

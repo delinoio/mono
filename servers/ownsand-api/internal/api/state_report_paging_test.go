@@ -23,6 +23,15 @@ func TestPagedInitialReportReconcilesOnlyAfterFinalPage(t *testing.T) {
 	org := env.NewOrg("alice")
 	dev := env.EnrollDevice(org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_AMD64)
 	env.WaitForChannelAdmission()
+	// A running sandbox that no report lists. A report that reconciles this
+	// device ends it as lost, so the sandbox row shows whether a premature
+	// commit of an unfinished report happened.
+	running := ownsandv1.SandboxState_SANDBOX_STATE_RUNNING
+	omittedID := seedSweepSandbox(t, env, org, dev.ID, running, nil)
+	before := readSandboxRecord(t, env, omittedID)
+	if before.state != running {
+		t.Fatalf("seeded sandbox state = %s, want RUNNING", before.state)
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 
@@ -60,6 +69,11 @@ func TestPagedInitialReportReconcilesOnlyAfterFinalPage(t *testing.T) {
 
 	interrupted := open()
 	send(interrupted, first)
+	// A valid nonfinal continuation page: the stream is interrupted between
+	// pages, with page zero and one snapshots-only page received.
+	send(interrupted, &ownsandv1.StateReportPage{PageIndex: 1, Report: &ownsandv1.StateReport{
+		Snapshots: []*ownsandv1.SnapshotStateEntry{readySnapshotEntry("019ae714-8010-7000-8000-000000000002")},
+	}})
 	if err := interrupted.CloseRequest(); err != nil {
 		t.Fatal(err)
 	}
@@ -68,6 +82,12 @@ func TestPagedInitialReportReconcilesOnlyAfterFinalPage(t *testing.T) {
 	}
 	if env.App.Service.Hub.Live(dev.ID) != nil {
 		t.Fatal("an unfinished state report made the device eligible")
+	}
+	// The unfinished report must not have reconciled: the omitted sandbox keeps
+	// its state and end reason, and no acknowledgement went out.
+	if got := readSandboxRecord(t, env, omittedID); got.state != before.state || got.endReason != before.endReason {
+		t.Fatalf("an unfinished state report changed the omitted sandbox: state %s, end reason %d, want state %s, end reason %d",
+			got.state, got.endReason, before.state, before.endReason)
 	}
 
 	replacement := open()
@@ -89,5 +109,11 @@ func TestPagedInitialReportReconcilesOnlyAfterFinalPage(t *testing.T) {
 	}
 	if env.App.Service.Hub.Live(dev.ID) == nil {
 		t.Fatal("the device is ineligible after its completed report")
+	}
+	// Positive control: the completed report does reconcile, so the unchanged
+	// state after the interrupted stream proves that nothing committed early.
+	if got := readSandboxRecord(t, env, omittedID); got.state != ownsandv1.SandboxState_SANDBOX_STATE_FAILED ||
+		got.endReason != int16(ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE) {
+		t.Fatalf("omitted sandbox after the final page: state %s, end reason %d, want FAILED and LOST_ON_DEVICE", got.state, got.endReason)
 	}
 }

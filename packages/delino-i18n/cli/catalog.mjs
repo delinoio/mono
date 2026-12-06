@@ -15,8 +15,9 @@ import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import yaml from "js-yaml";
 import {
-  DEFINITION_PREFIX,
+  ANGLE_AUTOLINK,
   LINK_WHITESPACE,
+  definitionPrefixAt,
   readReferenceDefinition,
   scanInlineLinkDestination,
   scanMarkdown,
@@ -124,26 +125,45 @@ function frontmatter(text) {
   };
 }
 
-// Reads the destination of a link reference definition. The label starts at
-// column 0 to 3, optionally after block quote and list item markers. An
-// angle-enclosed destination ends at its closing `>` and may contain spaces; an
-// unterminated one falls back to the first word. The optional title stays
-// outside the destination span.
+// Normalizes a reference label the way the CommonMark renderer matches a use
+// to a definition: runs of spaces, tabs and line endings collapse to one
+// space, the ends are trimmed and the label is case-folded. Lowercasing and
+// then uppercasing approximates Unicode case folding (`ß`, `ẞ` and `SS` match
+// each other), as micromark and commonmark.js do. Other Unicode whitespace
+// stays part of the label.
 function referenceLabel(label) {
-  return label.trim().replace(/\s+/gu, " ").toLowerCase();
+  return label
+    .replace(/[\t\n\r ]+/gu, " ")
+    .replace(/^ | $/gu, "")
+    .toLowerCase()
+    .toUpperCase();
 }
 
-// A definition cannot interrupt a paragraph: a reference-like line in
-// `continuations` (the offsets of paragraph continuation lines) is prose,
-// unless the previous definition ends on the line before it. The result keeps
-// original offsets. `start` is the line start of the definition, including its
-// container markers, and `label` is normalized across the label's lines.
-function scanReferenceDefinitions(text, continuations) {
+// `definitionStarts` holds the offsets of the lines that the block scan found
+// at a definition position: paragraph lines that open a label with at most
+// three spaces after their container markers and list item indentation. A
+// line in a fenced or indented code block, or under a list item's content
+// indentation by four or more columns, is no candidate. A definition cannot
+// interrupt a paragraph: a reference-like line in `continuations` (the
+// offsets of paragraph continuation lines) is prose, unless the previous
+// definition ends on the line before it. The result keeps original offsets.
+// `start` is the line start of the definition, including its container
+// markers, and `label` is normalized across the label's lines.
+function scanReferenceDefinitions(
+  text,
+  continuations,
+  comments,
+  definitionStarts,
+) {
   const definitions = [];
   let covered = 0;
-  for (const prefix of text.matchAll(DEFINITION_PREFIX)) {
-    if (prefix.index < covered) continue;
-    const definition = readReferenceDefinition(text, prefix);
+  for (const offset of definitionStarts) {
+    if (offset < covered) continue;
+    // A comment holds no definitions.
+    if (comments.some(({ start, end }) => start <= offset && offset < end))
+      continue;
+    const prefix = definitionPrefixAt(text, offset);
+    const definition = prefix && readReferenceDefinition(text, prefix);
     if (!definition) continue;
     if (
       continuations.has(prefix.index) &&
@@ -165,28 +185,54 @@ function scanReferenceDefinitions(text, continuations) {
 // `[` or `![` opener in the same paragraph or heading; an escaped bracket, a
 // `]` without an opener and an opener in an earlier block are prose. `scan`
 // is the result of `scanMarkdown` for the same offsets: the continuation
-// lines and the ranges of the blocks that hold inline content. Text between
-// those ranges (for example a comment or a raw HTML block) is one segment per
-// gap, so it never pairs with the blocks around it.
-function markdownLinkNodes(text, { continuations, blocks }) {
-  const definitions = scanReferenceDefinitions(text, continuations);
+// lines, the ranges of the blocks that hold inline content and the HTML
+// comment ranges. Text between those block ranges (for example a raw HTML
+// block) is one segment per gap, so it never pairs with the blocks around it.
+// An HTML comment is not Markdown: its text holds no links, definitions or
+// autolinks, whatever it looks like.
+function markdownLinkNodes(
+  text,
+  { continuations, blocks, comments, definitionStarts },
+) {
+  const definitions = scanReferenceDefinitions(
+    text,
+    continuations,
+    comments,
+    definitionStarts,
+  );
   const nodes = definitions.map(({ destinationStart, destinationEnd }) => ({
     type: "definition",
     start: destinationStart,
     end: destinationEnd,
     destination: text.slice(destinationStart, destinationEnd),
   }));
-  // The first definition of a label wins, as in CommonMark.
+  // The first definition of a label wins, as in CommonMark. The winning
+  // definition node also records how its label is used, so that a definition
+  // that only images use can keep its path.
   const labels = new Map();
-  for (const { label, destinationStart, destinationEnd } of definitions)
+  definitions.forEach(({ label, destinationStart, destinationEnd }, index) => {
     if (!labels.has(label))
-      labels.set(label, text.slice(destinationStart, destinationEnd));
-  const tokens = /\\[!-\/:-@[-`{-~]|<https?:\/\/[^>]+>|!?\[|\]/gu;
+      labels.set(label, {
+        destination: text.slice(destinationStart, destinationEnd),
+        node: nodes[index],
+      });
+  });
+  const labelUses = new Map();
+  const tokens = new RegExp(
+    `\\\\[!-/:-@[-\`{-~]|${ANGLE_AUTOLINK.source}|!?\\[|\\]`,
+    "gu",
+  );
   let openers = [];
   let next = 0;
   let blockIndex = 0;
+  let commentIndex = 0;
   let segment = 0;
   for (let match; (match = tokens.exec(text));) {
+    while (comments[commentIndex]?.end <= match.index) commentIndex++;
+    if (comments[commentIndex]?.start <= match.index) {
+      tokens.lastIndex = comments[commentIndex].end;
+      continue;
+    }
     while (next < definitions.length && definitions[next].end <= match.index)
       next++;
     if (definitions[next]?.start <= match.index) {
@@ -244,15 +290,24 @@ function markdownLinkNodes(text, { continuations, blocks }) {
         tokens.lastIndex = written.lastIndex;
       }
       if (!labels.has(identifier)) continue;
+      const uses = labelUses.get(identifier) ?? new Set();
+      uses.add(kind);
+      labelUses.set(identifier, uses);
       nodes.push({
         type: "reference",
         kind,
         start: opener.start,
         end: opener.start,
-        destination: labels.get(identifier),
+        destination: labels.get(identifier).destination,
       });
     }
   }
+  // An image destination is an asset, not a document route. A definition that
+  // images use and no link uses is image-only; an unused definition and a
+  // definition that any link uses stay routes.
+  for (const [identifier, uses] of labelUses)
+    if (uses.size === 1 && uses.has("image"))
+      labels.get(identifier).node.imageOnly = true;
   return nodes.sort((left, right) => left.start - right.start);
 }
 
@@ -265,14 +320,20 @@ function markdownLinkRanges(text, scan) {
 
 // Absolute document routes in inline links and reference definitions. A
 // definition destination is a route whether the definition is plain or
-// angle-enclosed; the node scanner owns both boundaries.
+// angle-enclosed; the node scanner owns both boundaries. A definition that
+// only image references use is an asset path, not a route.
 function* inlineDocumentLinks(text, scan) {
-  for (const { type, kind, start, end, destination } of markdownLinkNodes(
-    text,
-    scan,
-  )) {
+  for (const {
+    type,
+    kind,
+    imageOnly,
+    start,
+    end,
+    destination,
+  } of markdownLinkNodes(text, scan)) {
     if (
-      (type === "definition" || (type === "inline" && kind === "link")) &&
+      ((type === "definition" && !imageOnly) ||
+        (type === "inline" && kind === "link")) &&
       /^\/(?!\/)/u.test(destination)
     )
       yield { start, end, destination };
@@ -329,12 +390,52 @@ function blockScalarEnd(yamlText, index) {
   return end;
 }
 
+// When a block `link:` key has no value on its own line (only whitespace or a
+// comment follows the colon), YAML reads the value from the next non-blank,
+// non-comment line if that line is indented deeper than the key. Returns the
+// offset where that scalar starts when it is a quoted or plain absolute route
+// candidate, and -1 otherwise. A mapping key (`link:\n  key: v`, `"key": v`), a
+// sequence entry and a block scalar header never start with `/`, `"` or `'`
+// followed by a plain scalar, so they stay a nested structure that the main
+// loop keeps scanning. `cursor` is the offset after the key's colon and
+// whitespace.
+function continuedLinkValueStart(yamlText, keyIndex, cursor) {
+  const lineStart = yamlText.lastIndexOf("\n", keyIndex - 1) + 1;
+  // Only a key that owns its line, after optional sequence markers, takes a
+  // value from the lines below it.
+  if (!/^[ \t]*(?:-[ \t]+)*$/u.test(yamlText.slice(lineStart, keyIndex)))
+    return -1;
+  const keyColumn = keyIndex - lineStart;
+  let position = cursor;
+  if (yamlText[position] === "#") {
+    // A comment starts after whitespace; `link:#c` is a plain scalar.
+    if (!/[ \t]/u.test(yamlText[position - 1] ?? "")) return -1;
+    const lineEnd = yamlText.indexOf("\n", position);
+    if (lineEnd === -1) return -1;
+    position = lineEnd;
+  } else if (yamlText[position] === "\r") position++;
+  if (yamlText[position] !== "\n") return -1;
+  while (position < yamlText.length) {
+    const next = yamlText.indexOf("\n", position + 1);
+    const lineEnd = next === -1 ? yamlText.length : next;
+    const line = yamlText.slice(position + 1, lineEnd).replace(/\r$/u, "");
+    position = lineEnd;
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const indent = line.match(/^ */u)[0].length;
+    if (indent <= keyColumn || !/^["'/]/u.test(trimmed)) return -1;
+    return lineEnd - line.length + indent;
+  }
+  return -1;
+}
+
 // Finds absolute `link` values in the YAML frontmatter slice. It reads block
 // and flow mappings, quoted keys and quoted values, and skips quoted strings,
 // comments and block scalar bodies so that prose containing `link:` is not a
 // field. A quoted value keeps its quotes and a plain value inside a flow
-// collection stops before `,`, `]` or `}`. The offsets are relative to the
-// slice.
+// collection stops before `,`, `]` or `}`. A block value can continue on the
+// next line after the key and an optional comment. The offsets are relative to
+// the slice.
 const FRONTMATTER_LINK_KEY = /(?:"link"|'link'|link)[ \t]*:/uy;
 
 function* frontmatterLinkValues(yamlText) {
@@ -359,6 +460,10 @@ function* frontmatterLinkValues(yamlText) {
     if (key && (quotedKey || /^[ \t\r\n]?$/u.test(afterKey))) {
       let cursor = index + key[0].length;
       cursor += yamlText.slice(cursor).match(/^[ \t]*/u)[0].length;
+      const valueCursor = cursor;
+      const continued =
+        flowDepth === 0 ? continuedLinkValueStart(yamlText, index, cursor) : -1;
+      if (continued !== -1) cursor = continued;
       const quote = yamlText[cursor];
       if (flowDepth === 0 && blockScalarEnd(yamlText, cursor) !== -1) {
         // A block scalar value is not a route; the loop skips its body.
@@ -382,6 +487,17 @@ function* frontmatterLinkValues(yamlText) {
         while (end < yamlText.length && !stop.test(yamlText[end])) end++;
       }
       const destination = yamlText.slice(start, end);
+      if (
+        continued !== -1 &&
+        // A scalar on the next line that is itself a mapping key, such as
+        // `"/a": v` or `/a:`, makes the value a nested mapping, not a route.
+        (quote === '"' || quote === "'"
+          ? /^[ \t]*:(?:[ \t\r\n]|$)/u.test(yamlText.slice(end + 1))
+          : destination.endsWith(":"))
+      ) {
+        index = Math.max(valueCursor, index + key[0].length);
+        continue;
+      }
       if (/^\/(?!\/)/u.test(destination)) yield { start, end, destination };
       index = Math.max(end, index + key[0].length);
       continue;
@@ -415,10 +531,16 @@ function* frontmatterLinkValues(yamlText) {
 // Every absolute route that the localizer rewrites and the route check
 // validates, in document order. Frontmatter fields apply to the frontmatter
 // slice only, so a body line that starts with `link:` is prose. Inline links
-// and definitions apply to the whole document.
+// and definitions apply to the body only: YAML strings are not Markdown, so a
+// link-shaped description stays text.
 function documentRoutes(text, scan) {
-  const routes = [...inlineDocumentLinks(text, scan)];
   const match = text.match(FRONTMATTER);
+  // Blank the frontmatter instead of slicing it off, so that the scanner
+  // ignores it while every offset stays valid for the full document.
+  const body = match
+    ? "\u0000".repeat(match[0].length) + text.slice(match[0].length)
+    : text;
+  const routes = [...inlineDocumentLinks(body, scan)];
   if (match) {
     const offset = text.match(/^---\r?\n/u)[0].length;
     for (const { start, end, destination } of frontmatterLinkValues(
@@ -461,8 +583,18 @@ function fillsLine(text, start, end) {
   return !before.trim() && !after.trim();
 }
 
-function bareUrls(text) {
+function bareUrls(source) {
   const urls = [];
+  // A line that is one whitespace-free URL is compared whole, so Unicode
+  // punctuation such as `。` inside its path or query cannot end the URL early
+  // and hide a changed remainder. The candidate scan below sees these lines blanked.
+  const text = source.replace(
+    /^[^\S\n]*(https?:\/\/\S+)[^\S\n]*$/gmu,
+    (line, url) => {
+      if (!url.endsWith("://")) urls.push(url);
+      return " ".repeat(line.length);
+    },
+  );
   const candidates =
     /(?<![\w])https?:\/\/[^\s\x00-\x1f<>"`“”‘’«»「」『』（）。，、！？；：…]+/giu;
   for (const match of text.matchAll(candidates)) {

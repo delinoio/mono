@@ -1183,6 +1183,19 @@ describe("top-up", () => {
     return screen.getByRole("textbox", { name: "Amount (USD)" });
   }
 
+  test("tells the accepted amount syntax with an example the field accepts", async () => {
+    await renderAccount();
+    const input = await openTopUp();
+    const dialog = screen.getByRole("dialog");
+    const guidance =
+      /Type an amount with a period as the decimal separator, commas for thousands and whole cents only, for example \$1,000\.00\./;
+    expect(within(dialog).getByText(guidance)).toBeTruthy();
+    await type(input, "1,000.00");
+    await click(within(dialog).getByRole("button", { name: "Top up" }));
+    await settle(60);
+    expect(screen.queryByText(/Enter at (least|most)/)).toBeNull();
+  });
+
   test("focuses the amount and checks the minimum, maximum and whole cents before sending", async () => {
     const { api } = await renderAccount();
     const input = await openTopUp();
@@ -2613,6 +2626,37 @@ describe("settings", () => {
       screen.getByText(/Automatic top-ups in progress count toward the cap\./),
     ).toBeTruthy();
     expect(screen.queryByText("Charged this month")).toBeNull();
+  });
+
+  test("tells the accepted amount syntax on every amount field", async () => {
+    await renderAccount(ADMIN);
+    await openTab("Settings");
+    await screen.findByRole("textbox", { name: "Threshold (USD)" });
+    const syntax = (example: string) =>
+      new RegExp(
+        `Type an amount with a period as the decimal separator, commas for thousands and whole cents only, for example \\${example}\\.`,
+      );
+    // The fields show the guidance while automatic top-up is off ...
+    for (const [name, example] of [
+      ["Threshold (USD)", "$1,000.00"],
+      ["Top-up amount (USD)", "$1,000.00"],
+      ["Monthly cap (USD)", "$10,000.00"],
+      ["Alert threshold (USD)", "$1,000.00"],
+    ] as const) {
+      expect(
+        screen.getByRole("textbox", { name, description: syntax(example) }),
+      ).toBeTruthy();
+    }
+    // ... and keep it next to the limits once it is on.
+    await click(screen.getByRole("switch", { name: "Automatic top-up" }));
+    expect(
+      screen.getByRole("textbox", {
+        name: "Top-up amount (USD)",
+        description: new RegExp(
+          `\\$25\\.00 to \\$10,000\\.00\\. Tax is added on top\\. ${syntax("$1,000.00").source}`,
+        ),
+      }),
+    ).toBeTruthy();
   });
 
   test("checks the automatic top-up minimums and the required cap before saving", async () => {

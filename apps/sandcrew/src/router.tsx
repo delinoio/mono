@@ -171,14 +171,27 @@ export function RouterProvider({ children }: { children: ReactNode }) {
         window.location.search +
         window.location.hash;
       if (port === undefined) return;
+      // A tab that completes the sign-in callback holds a pending destination
+      // in its recovery flow. Navigating it away would drop that destination,
+      // so it declines and the worker offers the chat to another tab or
+      // opens a new window.
+      if (parseRoute(window.location.pathname).id === RouteId.SignInCallback) {
+        port.postMessage({ ready: false });
+        port.close();
+        return;
+      }
       // Answer ready without navigating. The worker commits only the tab that
       // it selects in time; a stale tab never gets the commit and stays put.
+      // After the commit, this tab navigates and answers `committed`.
       port.onmessage = (commitEvent) => {
         if ((commitEvent.data as { commit?: unknown } | null)?.commit !== true)
           return;
         port.onmessage = null;
-        port.close();
         if (path !== current()) navigate(path);
+        // Confirm the navigation. The worker falls back to another tab or a
+        // new window when it receives no confirmation.
+        port.postMessage({ committed: true });
+        port.close();
       };
       port.postMessage({ ready: true });
     };

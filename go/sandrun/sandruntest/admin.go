@@ -546,6 +546,8 @@ func (l *linkService) RemoveOwnSandLink(_ context.Context, req *connect.Request[
 		return nil, notFound("link")
 	}
 	delete(l.s.links, orgID)
+	// Drop the key together with the link so the fake does not keep a key for a removed link.
+	delete(l.s.linkKeys, orgID)
 	return connect.NewResponse(&sandrunv1.RemoveOwnSandLinkResponse{}), nil
 }
 
@@ -929,7 +931,9 @@ func parseActiveRequestToken(token string) (boundary *sandrunv1.Request, ok bool
 		return nil, false, nil
 	}
 	invalid := connect.NewError(connect.CodeInvalidArgument, errors.New("invalid page token"))
-	parts := strings.Split(value, ",")
+	// Split off only the priority and queued_at fields: the request ID is
+	// caller-seeded and may itself contain commas, so the remainder is the ID.
+	parts := strings.SplitN(value, ",", 3)
 	if len(parts) != 3 {
 		return nil, true, invalid
 	}

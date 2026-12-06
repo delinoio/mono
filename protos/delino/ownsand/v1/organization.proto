@@ -21,7 +21,10 @@ service OrganizationService {
   rpc ListOrganizations(ListOrganizationsRequest) returns (ListOrganizationsResponse);
   // Delete the organization and start its clean-up.
   rpc DeleteOrganization(DeleteOrganizationRequest) returns (DeleteOrganizationResponse);
-  // Make another member the owner. The previous owner becomes admin.
+  // Make another member the owner. The previous owner becomes admin. A
+  // successful transfer removes the billing link of the organization. The new
+  // owner must link a billing account (BillingService.LinkAccount) to resume
+  // billing-gated operations.
   rpc TransferOwnership(TransferOwnershipRequest) returns (TransferOwnershipResponse);
 }
 

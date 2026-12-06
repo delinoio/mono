@@ -55,6 +55,7 @@ func TestOverlappingRules(t *testing.T) {
 
 			t.Run("Respond", func(t *testing.T) {
 				fake := New(t)
+				fake.SetTransaction(InvoiceableTransaction("txn_demo"))
 				responses := map[string]rawResponse{
 					broadKey:  {status: http.StatusOK, body: `{"rule":"broad"}`},
 					narrowKey: {status: http.StatusAccepted, body: `{"rule":"specific"}`},
@@ -80,6 +81,72 @@ func TestOverlappingRules(t *testing.T) {
 		})
 	}
 }
+
+// TestInvoiceEligibility checks that the invoice route answers like Paddle:
+// only a stored transaction with an eligible status and a nonzero total gets
+// a link, and an explicit rule still wins over the eligibility check.
+func TestInvoiceEligibility(t *testing.T) {
+	const id = "txn_demo"
+	const path = "/transactions/" + id + "/invoice"
+	const notFound = "{\"error\":{\"code\":\"not_found\",\"type\":\"request_error\"}}\n"
+	const link = "{\"data\":{\"url\":\"https://paddle.example.test/invoices/txn_demo.pdf?token=secret\"}}\n"
+	transaction := func(mode, status, total string) paddle.Transaction {
+		txn := InvoiceableTransaction(id)
+		txn.CollectionMode, txn.Status, txn.Details.Totals.Total = mode, status, total
+		return txn
+	}
+	for _, tc := range []struct {
+		name string
+		txn  *paddle.Transaction
+		want bool
+	}{
+		{name: "missing ID"},
+		{name: "automatic completed", txn: ptr(transaction("automatic", "completed", "1000")), want: true},
+		{name: "default mode completed", txn: ptr(transaction("", "completed", "1000")), want: true},
+		{name: "manual billed", txn: ptr(transaction("manual", "billed", "1000")), want: true},
+		{name: "manual completed", txn: ptr(transaction("manual", "completed", "1000")), want: true},
+		{name: "automatic draft", txn: ptr(transaction("automatic", "draft", "1000"))},
+		{name: "automatic ready", txn: ptr(transaction("automatic", "ready", "1000"))},
+		{name: "automatic billed", txn: ptr(transaction("automatic", "billed", "1000"))},
+		{name: "automatic canceled", txn: ptr(transaction("automatic", "canceled", "1000"))},
+		{name: "manual draft", txn: ptr(transaction("manual", "draft", "1000"))},
+		{name: "manual canceled", txn: ptr(transaction("manual", "canceled", "1000"))},
+		{name: "unknown mode", txn: ptr(transaction("other", "completed", "1000"))},
+		{name: "zero total", txn: ptr(transaction("automatic", "completed", "0"))},
+		{name: "missing total", txn: ptr(transaction("automatic", "completed", ""))},
+		{name: "unparsable total", txn: ptr(transaction("automatic", "completed", "free"))},
+		{name: "negative total", txn: ptr(transaction("automatic", "completed", "-5"))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := New(t)
+			if tc.txn != nil {
+				fake.SetTransaction(*tc.txn)
+			}
+			if tc.want {
+				assertRuleResponse(t, fake, http.MethodGet, path, "", http.StatusOK, link)
+			} else {
+				assertRuleResponse(t, fake, http.MethodGet, path, "", http.StatusNotFound, notFound)
+			}
+			// Explicit rules keep precedence over the eligibility check.
+			fake.Respond("GET "+path, http.StatusAccepted, `{"rule":"response"}`)
+			assertRuleResponse(t, fake, http.MethodGet, path, "", http.StatusAccepted, `{"rule":"response"}`)
+			fake.Respond("GET "+path, 0, "")
+			fake.Fail("GET "+path, &Failure{Status: http.StatusServiceUnavailable, Code: "explicit_failure"})
+			assertRuleResponse(t, fake, http.MethodGet, path, "", http.StatusServiceUnavailable, failureBody("explicit_failure"))
+		})
+	}
+
+	t.Run("status change", func(t *testing.T) {
+		fake := New(t)
+		txn := transaction("automatic", "draft", "1000")
+		fake.SetTransaction(txn)
+		assertRuleResponse(t, fake, http.MethodGet, path, "", http.StatusNotFound, notFound)
+		fake.SetTransactionStatus(id, paddle.TransactionStatusCompleted)
+		assertRuleResponse(t, fake, http.MethodGet, path, "", http.StatusOK, link)
+	})
+}
+
+func ptr[T any](v T) *T { return &v }
 
 func TestRulePrecedenceAndRecording(t *testing.T) {
 	const path = "/subscriptions/sub_demo/charge"
@@ -263,6 +330,49 @@ func TestSubscriptionUpdatesAdvanceWithFixedClock(t *testing.T) {
 	canceled, err := client.CancelSubscription(t.Context(), id, paddle.EffectiveImmediately)
 	if err != nil || !canceled.UpdatedAt.Equal(now.Add(3*time.Microsecond)) {
 		t.Errorf("immediate cancellation update = %v, error = %v, want three microseconds after seeding", canceled.UpdatedAt, err)
+	}
+}
+
+func TestChargeRejectsLockedRenewal(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.November, 27, 8, 15, 48, 0, time.UTC)
+	at := func(d time.Duration) *time.Time {
+		next := now.Add(d)
+		return &next
+	}
+	const path = "/subscriptions/sub_locked/charge"
+	lockedBody := "{\"error\":{\"code\":\"subscription_locked_renewal\",\"type\":\"request_error\"}}\n"
+	pastDueBody := "{\"error\":{\"code\":\"subscription_update_when_past_due\",\"type\":\"request_error\"}}\n"
+	for _, timing := range []paddle.EffectiveFrom{paddle.EffectiveImmediately, paddle.EffectiveNextBillingPeriod} {
+		requestBody := `{"effective_from":"` + string(timing) + `","items":[]}`
+		for _, tc := range []struct {
+			name       string
+			status     string
+			nextBilled *time.Time
+			wantStatus int
+			wantBody   string
+		}{
+			{"29 minutes before renewal", paddle.SubscriptionStatusActive, at(29 * time.Minute), http.StatusConflict, lockedBody},
+			{"renewal already due", paddle.SubscriptionStatusActive, at(-time.Minute), http.StatusConflict, lockedBody},
+			{"31 minutes before renewal", paddle.SubscriptionStatusActive, at(31 * time.Minute), http.StatusOK, ""},
+			{"no renewal date", paddle.SubscriptionStatusActive, nil, http.StatusOK, ""},
+			{"past due inside the window", paddle.SubscriptionStatusPastDue, at(29 * time.Minute), http.StatusBadRequest, pastDueBody},
+		} {
+			t.Run(string(timing)+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				fake := newServer(t, func() time.Time { return now })
+				fake.SetSubscription(paddle.Subscription{ID: "sub_locked", Status: tc.status, NextBilledAt: tc.nextBilled})
+				status, body := sendRequest(t, fake, http.MethodPost, path, requestBody)
+				if status != tc.wantStatus {
+					t.Fatalf("charge status = %d, body %q, want %d", status, body, tc.wantStatus)
+				}
+				if tc.wantBody != "" && string(body) != tc.wantBody {
+					t.Errorf("charge body = %q, want %q", body, tc.wantBody)
+				}
+			})
+		}
 	}
 }
 
@@ -511,6 +621,139 @@ func TestSubscriptionSnapshotIsolation(t *testing.T) {
 		}
 		if got.CurrentBillingPeriod == nil || !got.CurrentBillingPeriod.EndsAt.Equal(want.CurrentBillingPeriod.EndsAt) {
 			t.Errorf("billing period = %#v, want unchanged", got.CurrentBillingPeriod)
+		}
+	})
+}
+
+type namedTags []string
+
+func TestSubscriptionSnapshotIsolatesTypedContainers(t *testing.T) {
+	newSeed := func() paddle.Subscription {
+		return paddle.Subscription{
+			ID: "sub_typed",
+			CustomData: map[string]any{
+				"tags":        []string{"initial"},
+				"named":       namedTags{"initial"},
+				"labels":      map[string]string{"env": "initial"},
+				"nested":      map[string][]string{"list": {"initial"}},
+				"mixed":       []any{[]string{"initial"}, map[string]string{"env": "initial"}},
+				"array":       [2]string{"initial", "kept"},
+				"nil_slice":   []string(nil),
+				"nil_map":     map[string]string(nil),
+				"empty_slice": []string{},
+				"empty_map":   map[string]string{},
+			},
+		}
+	}
+	want := newSeed()
+
+	mutate := func(sub *paddle.Subscription) {
+		sub.CustomData["tags"].([]string)[0] = "edited"
+		sub.CustomData["named"].(namedTags)[0] = "edited"
+		sub.CustomData["labels"].(map[string]string)["env"] = "edited"
+		sub.CustomData["nested"].(map[string][]string)["list"][0] = "edited"
+		sub.CustomData["mixed"].([]any)[0].([]string)[0] = "edited"
+		sub.CustomData["mixed"].([]any)[1].(map[string]string)["env"] = "edited"
+		array := sub.CustomData["array"].([2]string)
+		array[0] = "edited"
+		sub.CustomData["array"] = array
+	}
+
+	assertStored := func(t *testing.T, fake *Server) {
+		t.Helper()
+		got, ok := fake.Subscription("sub_typed")
+		if !ok || !reflect.DeepEqual(got, want) {
+			t.Errorf("stored subscription = %#v, found = %t, want %#v", got, ok, want)
+		}
+	}
+
+	t.Run("seed", func(t *testing.T) {
+		fake := New(t)
+		seed := newSeed()
+		fake.SetSubscription(seed)
+		mutate(&seed)
+		assertStored(t, fake)
+	})
+
+	t.Run("returned snapshot", func(t *testing.T) {
+		fake := New(t)
+		fake.SetSubscription(newSeed())
+		first, ok := fake.Subscription("sub_typed")
+		if !ok {
+			t.Fatal("subscription not found")
+		}
+		mutate(&first)
+		assertStored(t, fake)
+		if reflect.DeepEqual(first, want) {
+			t.Error("mutated snapshot still equals the stored subscription")
+		}
+	})
+
+	t.Run("snapshot keeps concrete types and nil-ness", func(t *testing.T) {
+		fake := New(t)
+		fake.SetSubscription(newSeed())
+		got, _ := fake.Subscription("sub_typed")
+		if tags, ok := got.CustomData["tags"].([]string); !ok || len(tags) != 1 {
+			t.Errorf("tags = %#v, want []string with one element", got.CustomData["tags"])
+		}
+		if _, ok := got.CustomData["named"].(namedTags); !ok {
+			t.Errorf("named = %#v, want namedTags", got.CustomData["named"])
+		}
+		if slice, ok := got.CustomData["nil_slice"].([]string); !ok || slice != nil {
+			t.Errorf("nil_slice = %#v, want a nil []string", got.CustomData["nil_slice"])
+		}
+		if object, ok := got.CustomData["nil_map"].(map[string]string); !ok || object != nil {
+			t.Errorf("nil_map = %#v, want a nil map[string]string", got.CustomData["nil_map"])
+		}
+		if slice, ok := got.CustomData["empty_slice"].([]string); !ok || slice == nil || len(slice) != 0 {
+			t.Errorf("empty_slice = %#v, want a non-nil empty []string", got.CustomData["empty_slice"])
+		}
+		if object, ok := got.CustomData["empty_map"].(map[string]string); !ok || object == nil || len(object) != 0 {
+			t.Errorf("empty_map = %#v, want a non-nil empty map[string]string", got.CustomData["empty_map"])
+		}
+	})
+
+	t.Run("GET is isolated and encodes nil as null and empty as empty", func(t *testing.T) {
+		fake := New(t)
+		seed := newSeed()
+		fake.SetSubscription(seed)
+		mutate(&seed)
+		recorder := httptest.NewRecorder()
+		fake.serve(recorder, transactionRequest(http.MethodGet, "/subscriptions/sub_typed", ""))
+		var response struct {
+			Data struct {
+				CustomData map[string]json.RawMessage `json:"custom_data"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+			t.Fatalf("decode response %q: %v", recorder.Body.String(), err)
+		}
+		wantJSON := map[string]string{
+			"tags":        `["initial"]`,
+			"named":       `["initial"]`,
+			"labels":      `{"env":"initial"}`,
+			"nested":      `{"list":["initial"]}`,
+			"mixed":       `[["initial"],{"env":"initial"}]`,
+			"array":       `["initial","kept"]`,
+			"nil_slice":   `null`,
+			"nil_map":     `null`,
+			"empty_slice": `[]`,
+			"empty_map":   `{}`,
+		}
+		for key, wantValue := range wantJSON {
+			if got := string(response.Data.CustomData[key]); got != wantValue {
+				t.Errorf("GET custom_data[%q] = %s, want %s", key, got, wantValue)
+			}
+		}
+	})
+
+	t.Run("SetSubscription replaces state", func(t *testing.T) {
+		fake := New(t)
+		fake.SetSubscription(newSeed())
+		fake.SetSubscription(paddle.Subscription{ID: "sub_typed", CustomData: map[string]any{"tags": []string{"replaced"}}})
+		got, ok := fake.Subscription("sub_typed")
+		if !ok || !reflect.DeepEqual(got.CustomData, map[string]any{"tags": []string{"replaced"}}) {
+			t.Errorf("custom data after replace = %#v, found = %t, want the replacement", got.CustomData, ok)
 		}
 	})
 }

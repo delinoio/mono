@@ -29,21 +29,27 @@ export const systemClock: Clock = {
         reject(signal.reason);
         return;
       }
-      // Wait in chunks of at most MAX_TIMER_DELAY_MS so a longer delay is kept
-      // and never wraps to the minimum timer delay.
-      let remaining = Math.max(0, ms);
+      // Wait for a monotonic deadline, not for a sum of timer delays. A
+      // timer may fire up to 1 ms early (`setTimeout` truncates a fractional
+      // delay and its clock differs from `performance.now()`), so each wake
+      // re-checks the deadline and re-arms the timer when it is not reached.
+      // A positive delay is rounded up and kept within MAX_TIMER_DELAY_MS, so
+      // a longer wait never wraps to the minimum timer delay.
+      const target = performance.now() + Math.max(0, ms);
       let timer: ReturnType<typeof setTimeout>;
       const arm = () => {
-        const chunk = Math.min(remaining, MAX_TIMER_DELAY_MS);
-        remaining -= chunk;
+        const delay = Math.min(
+          Math.ceil(Math.max(0, target - performance.now())),
+          MAX_TIMER_DELAY_MS,
+        );
         timer = setTimeout(() => {
-          if (remaining > 0) {
+          if (performance.now() < target) {
             arm();
             return;
           }
           signal?.removeEventListener("abort", onAbort);
           resolve();
-        }, chunk);
+        }, delay);
       };
       const onAbort = () => {
         clearTimeout(timer);
