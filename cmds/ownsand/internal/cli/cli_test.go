@@ -342,6 +342,17 @@ func TestImplicitHelpValidatesLaterArguments(t *testing.T) {
 		{[]string{"--help", "sandbox", "exec", "--format=yaml", "id", "ls"}, `unknown format "yaml"`},
 		{[]string{"--help", "org", "--format"}, "flag needs an argument: -format"},
 		{[]string{"--help", "org", "--no-color=maybe"}, "invalid value"},
+		// The flags of the command that follows the group validate too.
+		{[]string{"--help", "org", "list", "--bogus"}, "flag provided but not defined: -bogus"},
+		{[]string{"-h", "org", "list", "--bogus"}, "flag provided but not defined: -bogus"},
+		{[]string{"--help", "org", "list", "--page-size", "many"}, "invalid value"},
+		{[]string{"--help", "org", "list", "--page-size"}, "flag needs an argument: -page-size"},
+		{[]string{"--help", "sandbox", "create", "--vcpu", "many"}, "invalid value"},
+		{[]string{"--help", "sandbox", "create", "--wait=maybe"}, "invalid boolean value"},
+		{[]string{"--help", "sandbox", "exec", "--bogus", "id", "ls"}, "flag provided but not defined: -bogus"},
+		{[]string{"--help", "sandbox", "exec", "--timeout"}, "flag needs an argument: -timeout"},
+		{[]string{"--help", "org", "list", "--help", "--bogus"}, "flag provided but not defined: -bogus"},
+		{[]string{"--org", "example", "--help", "device", "get", "--bogus", "id"}, "flag provided but not defined: -bogus"},
 	} {
 		res := r.run(tc.args...)
 		if res.code != ExitUsage || res.stdout != "" || !strings.Contains(res.stderr, tc.want) {
@@ -368,6 +379,14 @@ func TestImplicitHelpControls(t *testing.T) {
 		{"-h", "org", "--bogus"},
 		{"--help", "org", "--", "--format", "yaml"},
 		{"--help", "org", "list", "--", "--format=yaml"},
+		{"--help", "org", "list", "--", "--bogus"},
+		{"--help", "org", "--", "list", "--bogus"},
+		{"--help", "org", "list", "--format", "json", "--page-size", "5"},
+		{"--help", "org", "list", "--page-size=5", "extra"},
+		{"-h", "sandbox", "create", "--vcpu", "2", "--label", "a=b"},
+		{"--help", "sandbox", "exec", "--env", "A=B", "id", "ls", "--bogus"},
+		{"--help", "sandbox", "exec", "--timeout", "1m", "id", "--", "ls", "--bogus"},
+		{"--help", "org", "nosuch", "--bogus"},
 		{"--help", "sandbox", "exec", "id", "ls", "--bogus"},
 		{"--help", "sandbox", "exec", "id", "--", "ls", "--format", "yaml"},
 		{"--help", "sandbox", "exec", "id", "ls", "--format", "yaml"},
@@ -387,6 +406,29 @@ func TestImplicitHelpControls(t *testing.T) {
 		if strings.HasPrefix(res.stdout, "Usage: ownsand") {
 			t.Errorf("%v: printed help after the terminator: %+v", args, res)
 		}
+	}
+}
+
+// TestImplicitHelpValidatesEveryCommandWithoutRunning checks that every
+// command of the table validates its flags after a root help alias: an unknown
+// flag is a usage error with empty stdout, a valid flag keeps the help, and
+// neither sends a request.
+func TestImplicitHelpValidatesEveryCommandWithoutRunning(t *testing.T) {
+	r := newRunner(t)
+	for group, subs := range commandTable {
+		for sub := range subs {
+			res := r.run("--help", group, sub, "--bogus")
+			if res.code != ExitUsage || res.stdout != "" || !strings.Contains(res.stderr, "flag provided but not defined: -bogus") {
+				t.Errorf("--help %s %s --bogus: %+v, want exit %d, empty stdout and an unknown flag diagnostic", group, sub, res, ExitUsage)
+			}
+			res = r.run("-h", group, sub, "--format", "json", "--no-color")
+			if res.code != ExitOK || !strings.HasPrefix(res.stdout, "Usage: ownsand") || res.stderr != "" {
+				t.Errorf("-h %s %s --format json: %+v, want the root usage and exit 0", group, sub, res)
+			}
+		}
+	}
+	if calls := r.f.callNames(); len(calls) != 0 {
+		t.Fatalf("the validation sent requests: %v", calls)
 	}
 }
 
