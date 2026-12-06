@@ -2544,8 +2544,11 @@ function createMockTransportFor(
       linkBillingAccount(req) {
         const { org, role } = membership(req.organizationId);
         requireOwner(role);
+        // The control plane accepts either hex case and stores the lower-case
+        // ID, so the lookup is case-insensitive like the other mock handlers.
+        const requestedId = req.billingAccountId.toLowerCase();
         const account = linkable.find(
-          (a) => a.billingAccountId === req.billingAccountId,
+          (a) => a.billingAccountId.toLowerCase() === requestedId,
         );
         if (account === undefined) {
           throw new ConnectError("billing account not found", Code.NotFound);
