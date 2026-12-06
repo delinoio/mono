@@ -2704,6 +2704,18 @@ function artifactStore() {
       assert.match(step ?? "", /uses: actions\/upload-artifact@/);
       const name = step.match(/^ {10}name: (.+)$/m)?.[1];
       assert.equal(name, expectedName);
+      // Each producer must upload the directory that its build step fills.
+      const expectedPaths = {
+        manifest_tool_artifact_id: "binaries/tools",
+        release_artifact_id: "binaries/release",
+        unsigned_darwin_artifact_id: "binaries/darwin",
+        signed_darwin_artifact_id: "signed",
+      };
+      assert.equal(
+        step.match(/^ {10}path: (.+)$/m)?.[1],
+        `\${{ runner.temp }}/${expectedPaths[output]}`,
+        `${expectedName} upload path`,
+      );
       const isUnsigned = output === "unsigned_darwin_artifact_id";
       const retentionDays = Number(
         step.match(/^ {10}retention-days: (\d+)$/m)?.[1],
