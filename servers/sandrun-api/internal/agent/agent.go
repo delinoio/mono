@@ -137,7 +137,12 @@ type Hub struct {
 	// stopped counts deletion attempts that are holding an organization's
 	// watchers stopped.
 	stopped map[string]int
-	syncNow chan struct{}
+	// unconfirmed records, per organization, the attempts whose hold in
+	// stopped awaits reconciliation because their final deletion transaction
+	// ended with an unknown outcome. Each recorded attempt owns one unit of
+	// stopped until reconcileUnconfirmedHolds releases it. It is guarded by mu.
+	unconfirmed map[string]map[string]struct{}
+	syncNow     chan struct{}
 
 	// releaseRoundDone is the done channel of the latest release round of
 	// ended claims; it is guarded by releaseRoundMu. See startReleaseRound.
@@ -169,7 +174,14 @@ func Register(r *app.Registry, engine *work.Engine, integrations *integration.St
 				return api.OrganizationDeletionSteps{}, err
 			}
 			resume := func(context.Context) { h.resumeOrg(d.OrganizationID) }
-			return api.OrganizationDeletionSteps{Abort: resume, AfterCommit: resume}, nil
+			// The core skips Abort and AfterCommit when the final transaction
+			// has an unknown outcome, because the abort could undo the
+			// cleanup of a deleted organization. The hold then stays until a
+			// fresh read of the deletion intent resolves it; see
+			// reconcileUnconfirmedHolds.
+			return api.OrganizationDeletionSteps{Abort: resume, AfterCommit: resume,
+				Unconfirmed: func(context.Context) { h.holdUnconfirmed(d.OrganizationID, d.AttemptID) },
+			}, nil
 		},
 	})
 	return h
@@ -547,6 +559,77 @@ func (h *Hub) checkIntegrationDeletion(ctx context.Context, tx pgx.Tx, orgID, in
 		return api.ErrPrecondition("SandRun still holds a vendor claim of this agent integration; try again when its runners ended and SandRun released the claims")
 	}
 	return nil
+}
+
+// holdUnconfirmed marks the hold of one deletion attempt as awaiting
+// reconciliation. It keeps the organization's watchers stopped: the deletion
+// may have committed, so no watcher may start until a fresh database read
+// proves otherwise.
+func (h *Hub) holdUnconfirmed(orgID, attemptID string) {
+	h.mu.Lock()
+	if h.unconfirmed == nil {
+		h.unconfirmed = map[string]map[string]struct{}{}
+	}
+	if h.unconfirmed[orgID] == nil {
+		h.unconfirmed[orgID] = map[string]struct{}{}
+	}
+	h.unconfirmed[orgID][attemptID] = struct{}{}
+	h.mu.Unlock()
+	h.log.Warn("agent_deletion_hold_unconfirmed", slog.String("organization_id", orgID), slog.String("attempt_id", attemptID))
+}
+
+// reconcileUnconfirmedHolds releases the holds of attempts whose outcome was
+// unknown once the database proves that they are over: the organization row is
+// gone, or its deletion intent is NULL or belongs to another attempt. A failed
+// read or an intent that still names the attempt keeps the hold, because the
+// attempt may still commit. Only the unit of that attempt is released, so the
+// hold of a newer attempt keeps the watchers stopped until it ends.
+func (h *Hub) reconcileUnconfirmedHolds(ctx context.Context) {
+	type hold struct{ orgID, attemptID string }
+	h.mu.Lock()
+	var holds []hold
+	for orgID, attempts := range h.unconfirmed {
+		for attemptID := range attempts {
+			holds = append(holds, hold{orgID, attemptID})
+		}
+	}
+	h.mu.Unlock()
+	for _, hd := range holds {
+		var current *string
+		err := h.svc.DB.Pool.QueryRow(ctx, "SELECT deletion_attempt_id::text FROM organizations WHERE organization_id = $1", hd.orgID).Scan(&current)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			// The deletion committed. The organization has no link or
+			// integration, so releasing the hold starts no watcher.
+		case err != nil:
+			if ctx.Err() == nil {
+				h.log.WarnContext(ctx, "agent_deletion_hold_reconcile_failed", slog.String("organization_id", hd.orgID),
+					slog.String("attempt_id", hd.attemptID), slog.Any("error", err))
+			}
+			continue
+		case current != nil && *current == hd.attemptID:
+			continue
+		}
+		if h.releaseUnconfirmed(hd.orgID, hd.attemptID) {
+			h.log.InfoContext(ctx, "agent_deletion_hold_released", slog.String("organization_id", hd.orgID), slog.String("attempt_id", hd.attemptID))
+		}
+	}
+}
+
+// releaseUnconfirmed releases the recorded hold of one attempt at most once.
+func (h *Hub) releaseUnconfirmed(orgID, attemptID string) bool {
+	h.mu.Lock()
+	if _, ok := h.unconfirmed[orgID][attemptID]; !ok {
+		h.mu.Unlock()
+		return false
+	}
+	delete(h.unconfirmed[orgID], attemptID)
+	if len(h.unconfirmed[orgID]) == 0 {
+		delete(h.unconfirmed, orgID)
+	}
+	h.mu.Unlock()
+	h.resumeOrg(orgID)
+	return true
 }
 
 func (h *Hub) resumeOrg(orgID string) {
