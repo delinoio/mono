@@ -10410,11 +10410,11 @@ describe("personal API key pages", () => {
 
     await click(
       await screen.findByRole("button", {
-        name: "Revoke twin-key (sandrun_c…)",
+        name: "Revoke twin-key (sandrun_coll…)",
       }),
     );
     const unique = await screen.findByRole("alertdialog", {
-      name: "Revoke twin-key (sandrun_c…)?",
+      name: "Revoke twin-key (sandrun_coll…)?",
     });
     expect(unique.textContent).not.toContain("Key ID");
 
@@ -10428,7 +10428,7 @@ describe("personal API key pages", () => {
     });
 
     const named = await screen.findByRole("alertdialog", {
-      name: `Revoke twin-key (sandrun_c… · Key ID: ${original.apiKeyId})?`,
+      name: `Revoke twin-key (sandrun_coll… · Key ID: ${original.apiKeyId})?`,
     });
     await click(within(named).getByRole("button", { name: "Revoke key" }));
     await waitFor(() => expect(revoked).toEqual([original.apiKeyId]));

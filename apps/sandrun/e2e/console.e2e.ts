@@ -6945,7 +6945,7 @@ describe("personal API keys", () => {
     await expect(screen.getByText(name, { exact: false })).toBeVisible();
     // The row keeps only the abbreviated prefix of the key.
     await expect(
-      screen.getByText(`${secret.slice(0, 9)}…`, { exact: false }),
+      screen.getByText(`${secret.slice(0, 12)}…`, { exact: false }),
     ).toBeVisible();
   });
 
