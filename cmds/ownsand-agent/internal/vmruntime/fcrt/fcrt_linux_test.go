@@ -1115,6 +1115,30 @@ func TestCopyDiskEndsWithItsContext(t *testing.T) {
 	if _, err := os.Stat(dst); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("partial copy remains after a copy canceled mid-way: %v", err)
 	}
+	// A context that ends after the last chunk, which leaves only the final
+	// truncate to the logical size, still ends the copy and removes the
+	// destination: a copy that ignored it would report success for a
+	// canceled create.
+	oneChunk := filepath.Join(dir, "one-chunk")
+	if err := os.WriteFile(oneChunk, bytes.Repeat([]byte{7}, diskCopyChunk), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	last, cancelLast := context.WithCancel(context.Background())
+	defer cancelLast()
+	lastChunks := 0
+	err = copyDiskWith(last, oneChunk, dst, noClone, func() {
+		lastChunks++
+		cancelLast()
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("copy canceled after the last chunk = %v, want context.Canceled", err)
+	}
+	if lastChunks != 1 {
+		t.Fatalf("chunks = %d, want exactly the one chunk of the source", lastChunks)
+	}
+	if _, err := os.Stat(dst); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("destination remains after a copy canceled after its last chunk: %v", err)
+	}
 	if err := copyDisk(context.Background(), src, dst); err != nil {
 		t.Fatal(err)
 	}

@@ -1415,6 +1415,12 @@ func copyExtents(ctx context.Context, out, in *os.File, afterChunk func()) error
 	} else if info.Size() < size {
 		return fmt.Errorf("%w: size is %d, was %d", errDiskShrank, info.Size(), size)
 	}
+	// The loop above checks ctx only before a chunk, so a context that ends
+	// after the last chunk or during a trailing hole would otherwise report
+	// success for a canceled copy.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	return out.Truncate(size)
 }
 
