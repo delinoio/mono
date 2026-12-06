@@ -19,7 +19,7 @@
         "references/memory-management-ops.md": "5873e573ac6771c9bdce3070b24b84679afa81ecdc466123a47b7ced4921712c",
         "references/monitoring.md": "13999b9c803d92003990075a9184895ee8512d50e5d4bf5a88c8713aaaa443c6",
         "references/mvcc-transactions.md": "30f871d4690a3ab9c7cb69f72cd4232e48f2288f265f5c27456caad89f542a91",
-        "references/mvcc-vacuum.md": "047124528748dd86c557323d95caa4a5d4a34d00c8db4cd8e44fe0ff164c4c5c",
+        "references/mvcc-vacuum.md": "58d8338f8d62b238ebb2528de81799fa8c93f2727cf468549f1451478f8fdd86",
         "references/optimization-checklist.md": "7babe582af123bc5e9772cb4c311914093a07faf3a18aa4d0ff8f85abc673c99",
         "references/partitioning.md": "0b9913e80a925d51c0594f51e7465f243b3e26ae63472d56b71dcbc0efe33b91",
         "references/pgbouncer-configuration.md": "fecdff9ec2fcba18226c27ed5e9cebaabaa03bbff74bad2c8a56a781714a7f79",
