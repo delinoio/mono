@@ -64,8 +64,10 @@
 #   OWNSAND_AGENT_RELEASE_SIGNING_KEY  PKCS#8 PEM Ed25519 release key.
 set -euo pipefail
 
-here="$(cd "$(dirname "$0")" && pwd)"
-repo_root="$(cd "$here/../.." && pwd)"
+# An empty CDPATH keeps `cd` from searching it and from printing the resolved
+# directory, which would otherwise corrupt these command substitutions.
+here="$(CDPATH= cd -- "$(dirname "$0")" && pwd)"
+repo_root="$(CDPATH= cd -- "$here/../.." && pwd)"
 summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
 
 usage() {
