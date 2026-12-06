@@ -345,7 +345,7 @@
   "device.limits.effectiveValue": "实际 vCPU 限额：{value}",
   "device.limits.save": "保存限额",
   "device.remove.title": "移除设备",
-  "device.remove.description": "移除后，设备凭据将被撤销，其沙箱将终止。代理重新连接时会删除本地数据。",
+  "device.remove.description": "移除后，设备凭据将被撤销，其沙箱将终止。离线的代理若在移除后 1 年内重新连接，会删除本地数据。超过 1 年后，运维人员必须在该机器上运行 ownsand-agent reset --yes 来删除数据。",
   "device.remove.button": "移除设备",
   "device.remove.dialogTitle": "移除 {name}？",
   "device.remove.dialogTitleUnnamed": "移除此设备？",
