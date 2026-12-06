@@ -312,19 +312,25 @@ export function resetOrganizationInfiniteList(
  * filters. Dev session rows carry the runner profile name that the control
  * plane resolved when it built the row, so a profile rename must refetch them.
  */
-export function invalidateOrganizationDevSessions(
+export async function invalidateOrganizationDevSessions(
   queryClient: QueryClient,
   organizationId: string,
   transport: Transport,
 ): Promise<void> {
-  return queryClient.invalidateQueries({
-    queryKey: createConnectQueryKey({
-      schema: DevSessionService.method.listDevSessions,
-      input: { organizationId },
-      transport,
-      cardinality: "infinite",
-    }),
+  const queryKey = createConnectQueryKey({
+    schema: DevSessionService.method.listDevSessions,
+    input: { organizationId },
+    transport,
+    cardinality: "infinite",
   });
+  // Invalidation reuses an in-flight fetch when there is no cached data. Cancel
+  // that first read because it may return rows with the pre-rename profile name.
+  await queryClient.cancelQueries({
+    queryKey,
+    fetchStatus: "fetching",
+    predicate: (query) => query.state.data === undefined,
+  });
+  await queryClient.invalidateQueries({ queryKey });
 }
 
 /**
