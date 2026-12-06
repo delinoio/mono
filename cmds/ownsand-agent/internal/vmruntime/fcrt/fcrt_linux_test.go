@@ -1152,18 +1152,127 @@ func TestCopyDiskKeepsHolesSparse(t *testing.T) {
 	if !bytes.Equal(got, want) {
 		t.Fatalf("copy differs from the source (%d and %d bytes)", len(got), len(want))
 	}
-	var srcStat, dstStat unix.Stat_t
-	if err := unix.Stat(src, &srcStat); err != nil {
-		t.Fatal(err)
+	// The size and the bytes above are checked on every file system. The
+	// allocation check depends on the file system, so it runs as a subtest that
+	// skips when the source does not report its holes.
+	t.Run("allocation", func(t *testing.T) {
+		var srcStat, dstStat unix.Stat_t
+		if err := unix.Stat(src, &srcStat); err != nil {
+			t.Fatal(err)
+		}
+		if err := unix.Stat(dst, &dstStat); err != nil {
+			t.Fatal(err)
+		}
+		srcAllocated := srcStat.Blocks * 512
+		if srcAllocated >= size/2 {
+			t.Skipf("file system does not keep sparse files (%d bytes allocated)", srcAllocated)
+		}
+		in, err := os.Open(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer in.Close()
+		dataBytes, ok := sourceDataBytes(in.Seek, size)
+		if !sparseCopyAssertable(dataBytes, ok, srcAllocated) {
+			t.Skipf("file system does not report holes of the source (data extents %d bytes, reported ok=%t, %d bytes allocated)", dataBytes, ok, srcAllocated)
+		}
+		if dstStat.Blocks > srcStat.Blocks+2048 { // allow 1 MiB of allocation slack
+			t.Fatalf("copy allocates %d blocks, source %d: holes were written", dstStat.Blocks, srcStat.Blocks)
+		}
+	})
+}
+
+// sparseAllocationSlack is the number of bytes by which the data extents that a
+// file system reports may exceed the bytes that it allocates before the
+// reporting counts as conservative.
+const sparseAllocationSlack = 1 << 20
+
+// sourceDataBytes sums the data extents that seek reports for a file of the
+// given size, using SEEK_DATA and SEEK_HOLE. It returns false when the file
+// system does not support them.
+func sourceDataBytes(seek func(offset int64, whence int) (int64, error), size int64) (int64, bool) {
+	var total int64
+	for off := int64(0); off < size; {
+		data, err := seek(off, unix.SEEK_DATA)
+		if errors.Is(err, unix.ENXIO) {
+			return total, true // only a hole remains
+		}
+		if err != nil {
+			return 0, false
+		}
+		end, err := seek(data, unix.SEEK_HOLE)
+		if err != nil || end <= data {
+			return 0, false
+		}
+		end = min(end, size)
+		total += end - data
+		off = end
 	}
-	if err := unix.Stat(dst, &dstStat); err != nil {
-		t.Fatal(err)
+	return total, true
+}
+
+// sparseCopyAssertable reports whether the allocation of a copy can be compared
+// with the allocation of its source. The reported data extents must fit in the
+// bytes that the source allocates. A file system that reports a sparse file as
+// all data, such as ext2, makes the copy dense, which is correct but fails the
+// comparison.
+func sparseCopyAssertable(dataBytes int64, reported bool, srcAllocated int64) bool {
+	return reported && dataBytes <= srcAllocated+sparseAllocationSlack
+}
+
+func TestSourceDataBytes(t *testing.T) {
+	const size = 64 << 20
+	// extents is a sorted list of [start, end) data ranges, as a file system
+	// that reports holes would see them.
+	extents := [][2]int64{{1 << 20, 1<<20 + 4096}, {40 << 20, 40<<20 + 8192}}
+	holes := func(off int64, whence int) (int64, error) {
+		for _, e := range extents {
+			switch whence {
+			case unix.SEEK_DATA:
+				if off < e[1] {
+					return max(off, e[0]), nil
+				}
+			case unix.SEEK_HOLE:
+				if off >= e[0] && off < e[1] {
+					return e[1], nil
+				}
+			}
+		}
+		if whence == unix.SEEK_DATA {
+			return 0, unix.ENXIO
+		}
+		return size, nil
 	}
-	if srcStat.Blocks*512 >= size/2 {
-		t.Skipf("file system does not keep sparse files (%d bytes allocated)", srcStat.Blocks*512)
+	conservative := func(off int64, whence int) (int64, error) {
+		if whence == unix.SEEK_DATA {
+			return off, nil
+		}
+		return size, nil
 	}
-	if dstStat.Blocks > srcStat.Blocks+2048 { // allow 1 MiB of allocation slack
-		t.Fatalf("copy allocates %d blocks, source %d: holes were written", dstStat.Blocks, srcStat.Blocks)
+	unsupported := func(int64, int) (int64, error) { return 0, unix.EINVAL }
+
+	got, ok := sourceDataBytes(holes, size)
+	if !ok || got != 4096+8192 {
+		t.Fatalf("sourceDataBytes(holes) = %d, %t; want %d, true", got, ok, 4096+8192)
+	}
+	if !sparseCopyAssertable(got, ok, 12288) {
+		t.Fatal("a source with reported holes must allow the allocation assertion")
+	}
+	got, ok = sourceDataBytes(conservative, size)
+	if !ok || got != size {
+		t.Fatalf("sourceDataBytes(conservative) = %d, %t; want %d, true", got, ok, size)
+	}
+	if sparseCopyAssertable(got, ok, 12288) {
+		t.Fatal("a source reported as all data must skip the allocation assertion")
+	}
+	if got, ok = sourceDataBytes(unsupported, size); ok {
+		t.Fatalf("sourceDataBytes(unsupported) = %d, %t; want ok false", got, ok)
+	}
+	if sparseCopyAssertable(got, ok, 0) {
+		t.Fatal("an unsupported source must skip the allocation assertion")
+	}
+	if got, ok := sourceDataBytes(func(int64, int) (int64, error) { return 0, unix.ENXIO }, size); !ok || got != 0 {
+		t.Fatalf("sourceDataBytes(all hole) = %d, %t; want 0, true", got, ok)
 	}
 }
 
