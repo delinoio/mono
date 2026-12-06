@@ -135,39 +135,59 @@ func TestParseRejectsInvalidTCPAddress(t *testing.T) {
 	}
 }
 
+// Not parallel: t.Chdir changes the process working directory.
 func TestListenUnixRemovesStaleSocket(t *testing.T) {
 	// A short relative path: a unix socket path under a deep TMPDIR can
 	// exceed the 108-byte limit.
-	t.Chdir(t.TempDir())
 	const path = "g.sock"
-	for _, name := range []string{"first", "replacement"} {
-		if !t.Run(name, func(t *testing.T) {
-			l, err := Listen("unix://" + path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			done := make(chan struct{})
-			t.Cleanup(func() {
-				l.Close()
-				<-done
-			})
-			go func() {
-				defer close(done)
-				c, err := l.Accept()
-				if err == nil {
-					defer c.Close()
-					c.Write([]byte("x"))
-				}
-			}()
-			requireAnswers(t, path)
-			// Leave the socket file behind like a crashed helper would.
-			l.(*net.UnixListener).SetUnlinkOnClose(false)
-		}) {
-			return
+	// Each subtest owns its fixture, so it passes when selected alone with
+	// -run, not only after its sibling ran.
+	t.Run("first", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+		serveListenUnixLeavingSocket(t, path)
+		requireSocketEntry(t, path)
+	})
+	t.Run("replacement", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+		// Leave a stale socket behind like a crashed helper would, then
+		// require that Listen replaces it and serves on the same path.
+		serveListenUnixLeavingSocket(t, path)
+		requireSocketEntry(t, path)
+		serveListenUnixLeavingSocket(t, path)
+	})
+}
+
+// serveListenUnixLeavingSocket listens on path through Listen, requires one
+// connection to be answered and then stops the listener without unlinking the
+// socket file, as a crashed helper would leave it.
+func serveListenUnixLeavingSocket(t *testing.T, path string) {
+	t.Helper()
+	l, err := Listen("unix://" + path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	defer func() {
+		l.Close()
+		<-done
+	}()
+	// Keep the socket file after the deferred Close.
+	l.(*net.UnixListener).SetUnlinkOnClose(false)
+	go func() {
+		defer close(done)
+		c, err := l.Accept()
+		if err == nil {
+			defer c.Close()
+			c.Write([]byte("x"))
 		}
-		if info, err := os.Lstat(path); err != nil || info.Mode().Type() != os.ModeSocket {
-			t.Fatalf("stale socket file missing after %s: %v", name, err)
-		}
+	}()
+	requireAnswers(t, path)
+}
+
+func requireSocketEntry(t *testing.T, path string) {
+	t.Helper()
+	if info, err := os.Lstat(path); err != nil || info.Mode().Type() != os.ModeSocket {
+		t.Fatalf("stale socket file missing: %v", err)
 	}
 }
 
