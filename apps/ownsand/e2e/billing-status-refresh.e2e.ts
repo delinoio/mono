@@ -69,7 +69,7 @@ describe("billing banner refresh", () => {
         await expect(banner.getByRole("link", settingsLink)).toBeVisible();
       } else {
         await expect(banner).toContainText(
-          "Payment has been missing for 3 days",
+          "The linked billing account has no active subscription",
         );
       }
       await app.screenshot(`${evidence}-before`);
