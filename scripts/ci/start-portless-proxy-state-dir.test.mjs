@@ -885,6 +885,128 @@ test("root dev falls back to the mode default for stale custom state", async (t)
   });
 });
 
+// The pinned CLI selects plain HTTP on port 80 for a stopped proxy whose state
+// directory holds `proxy.unprivileged` and whose environment does not set the
+// mode. The marker counts by its existence, so an empty file selects it too.
+function writeUnprivilegedMarker(stateDir, contents) {
+  mkdirSync(stateDir, { mode: 0o700 });
+  writeFileSync(join(stateDir, "proxy.unprivileged"), contents, {
+    mode: 0o600,
+  });
+}
+
+test("root dev probes port 80 for a stopped proxy with a saved unprivileged marker", async (t) => {
+  for (const contents of ["1", ""]) {
+    const marker = contents === "" ? "empty" : "non-empty";
+    await t.test(`${marker} marker, unrelated listener on port 443`, (t) => {
+      const { dir, appDir, siblingDir } = fixture(t);
+      const stateDir = join(dir, "state");
+      writeUnprivilegedMarker(stateDir, contents);
+      const result = run(dir, {
+        script: launcher,
+        stateDir,
+        probe: { 443: "unrelated", 80: "refused" },
+      });
+      assert.equal(result.status, 0, result.stderr);
+      assert.doesNotMatch(result.stderr, /portless_proxy_state_mismatch/);
+      assert.deepEqual(result.calls, [
+        ...startOnly(appDir, stateDir),
+        ...appCalls(appDir, siblingDir, stateDir),
+      ]);
+    });
+    await t.test(`${marker} marker, unrelated listener on port 80`, (t) => {
+      const { dir } = fixture(t);
+      const stateDir = join(dir, "state");
+      writeUnprivilegedMarker(stateDir, contents);
+      const result = run(dir, {
+        script: launcher,
+        stateDir,
+        probe: { 443: "refused", 80: "unrelated" },
+      });
+      const error = assertCustomStateRejection(result, { port: 80, stateDir });
+      assert.match(error.reason, /does not answer as Portless/);
+    });
+  }
+});
+
+test("root dev keeps explicit mode and port settings ahead of the saved unprivileged marker", async (t) => {
+  for (const { name, mode, probePort, rejects } of [
+    {
+      name: "PORTLESS_HTTPS=1 selects port 443",
+      mode: { PORTLESS_HTTPS: "1" },
+      probePort: 443,
+      rejects: true,
+    },
+    {
+      name: "PORTLESS_UNPRIVILEGED=0 selects port 443",
+      mode: { PORTLESS_UNPRIVILEGED: "0" },
+      probePort: 443,
+      rejects: true,
+    },
+    {
+      name: "PORTLESS_UNPRIVILEGED=1 selects port 80",
+      mode: { PORTLESS_UNPRIVILEGED: "1" },
+      probePort: 80,
+      rejects: true,
+    },
+    {
+      name: "PORTLESS_HTTPS=0 selects port 80",
+      mode: { PORTLESS_HTTPS: "0" },
+      probePort: 80,
+      rejects: true,
+    },
+    {
+      name: "a valid PORTLESS_PORT replaces the mode default",
+      mode: { PORTLESS_PORT: "15443" },
+      probePort: 80,
+      rejects: false,
+    },
+  ]) {
+    await t.test(name, (t) => {
+      const { dir, appDir, siblingDir } = fixture(t);
+      const stateDir = join(dir, "state");
+      writeUnprivilegedMarker(stateDir, "1");
+      // The other mode default is free, and the checked one is occupied.
+      const result = run(dir, {
+        script: launcher,
+        stateDir,
+        mode,
+        probe: { [probePort]: "unrelated" },
+      });
+      if (rejects) {
+        assertCustomStateRejection(result, { port: probePort, stateDir });
+        return;
+      }
+      // The requested port is free, so the occupied mode default does not
+      // matter and the proxy starts on the requested port.
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(result.calls, [
+        { args: ["proxy", "start", "--port", "15443"], cwd: appDir, stateDir },
+        ...appCalls(appDir, siblingDir, stateDir),
+      ]);
+    });
+  }
+});
+
+test(
+  "root dev ignores an unprivileged marker in an untrusted state directory",
+  { skip: process.platform === "win32" },
+  (t) => {
+    const { dir } = fixture(t);
+    const stateDir = join(dir, "state");
+    writeUnprivilegedMarker(stateDir, "1");
+    // Portless refuses a state directory that other users can write to, so the
+    // marker is no evidence and the default HTTPS port stays the one to probe.
+    chmodSync(stateDir, 0o777);
+    const result = run(dir, {
+      script: launcher,
+      stateDir,
+      probe: { 443: "unrelated", 80: "unrelated" },
+    });
+    assertCustomStateRejection(result, { port: 443, stateDir });
+  },
+);
+
 test("root dev keeps the requested port check with a custom state", (t) => {
   const { dir, appDir, siblingDir } = fixture(t);
   const stateDir = join(dir, "state");
