@@ -237,6 +237,32 @@ export function invalidateAuditEvents(
 }
 
 /**
+ * Refreshes the Audit pages of one organization after an API key write. Unlike
+ * `invalidateAuditEvents`, it first cancels a first Audit read that is still
+ * pending with no cached data: invalidation reuses that fetch, which may return
+ * the events from before the write and cache them as current. Audit pages of
+ * other organizations and transports keep their cache and their fetches.
+ */
+export async function refreshAuditEventsAfterWrite(
+  queryClient: QueryClient,
+  transport: Transport,
+  organizationId: string,
+): Promise<void> {
+  const queryKey = createConnectQueryKey({
+    schema: AuditService.method.listAuditEvents,
+    input: { organizationId },
+    transport,
+    cardinality: "infinite",
+  });
+  await queryClient.cancelQueries({
+    queryKey,
+    fetchStatus: "fetching",
+    predicate: (query) => query.state.data === undefined,
+  });
+  await queryClient.invalidateQueries({ queryKey });
+}
+
+/**
  * Restarts the first work-source reads of the submitting organization after a
  * successful setup mutation. Queries of other organizations stay untouched.
  */

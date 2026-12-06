@@ -9782,6 +9782,82 @@ describe("personal API keys", () => {
       else expect(events.queryByText(action)).toBeNull();
     },
   );
+
+  test.each([
+    ["CreateApiKey", "API key created"],
+    ["RevokeApiKey", "API key revoked"],
+  ] as const)(
+    "replaces a first Audit read that was pending when %s completed",
+    async (method, action) => {
+      const mock = createMockTransport();
+      const write = gatedTransport(method, mock);
+      let releaseAudit!: () => void;
+      const auditReleased = new Promise<void>((resolve) => {
+        releaseAudit = resolve;
+      });
+      let auditReads = 0;
+      const transport: Transport = {
+        ...write.transport,
+        async unary(rpc, ...args) {
+          if (rpc.name !== "ListAuditEvents") {
+            return write.transport.unary(rpc, ...args);
+          }
+          auditReads += 1;
+          if (auditReads > 1) return mock.unary(rpc, ...args);
+          // The first read snapshots the events now, before the write, and
+          // answers only after the write has completed.
+          const beforeWrite = mock.unary(rpc, ...args);
+          await auditReleased;
+          return beforeWrite;
+        },
+      };
+      renderConsole(`/orgs/${MOCK_IDS.acme}/api-keys`, {
+        transport,
+        staleTime: Infinity,
+      });
+      await screen.findByText("claude-on-laptop · Active");
+      const creating = method === "CreateApiKey";
+      await click(
+        screen.getByRole("button", {
+          name: creating
+            ? "Create API key"
+            : "Revoke claude-on-laptop (sandrun_k3Jd…)",
+        }),
+      );
+      const dialog = within(
+        screen.getByRole(creating ? "dialog" : "alertdialog"),
+      );
+      if (creating)
+        await type(
+          dialog.getByRole("textbox", { name: "Name" }),
+          "audit-fixture-key",
+        );
+      await click(
+        dialog.getByRole("button", {
+          name: creating ? "Create key" : "Revoke key",
+        }),
+      );
+      expect(write.calls).toHaveLength(1);
+
+      // The user opens Audit while the write is still in flight. The first
+      // Audit read starts and holds the events from before the write.
+      await act(async () => {
+        window.history.pushState(null, "", `/orgs/${MOCK_IDS.acme}/audit`);
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
+      await waitFor(() => expect(auditReads).toBe(1));
+
+      await act(async () => write.calls[0].settle());
+      await settle(60);
+      await act(async () => releaseAudit());
+      await settle(60);
+      const events = within(
+        await screen.findByRole("table", { name: "Audit events" }),
+      );
+      expect(await events.findByText(action)).toBeTruthy();
+      expect(auditReads).toBe(2);
+    },
+  );
 });
 
 describe("member changes refresh dependent reads", () => {
