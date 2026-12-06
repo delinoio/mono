@@ -87,6 +87,30 @@ describe("sandbox device filter", () => {
     await expect(missing).toHaveAttribute("role", "status");
     expect((await tokens()).at(-1)).toBe(cursor);
 
+    // A later failed refresh keeps the confirmed absence and the device ID.
+    await browser.evaluate(async () => {
+      window.sandboxDeviceFilterFixture.failInventory();
+      const now = Date.now;
+      Date.now = () => now() + 22_000;
+      try {
+        window.dispatchEvent(new Event("visibilitychange"));
+        await Promise.resolve();
+      } finally {
+        Date.now = now;
+      }
+      return true;
+    });
+    await expect(screen.getByRole("button", "Try again")).toBeVisible();
+    await expect(missing).toBeVisible();
+    await app.screenshot("missing-device-after-failed-refresh");
+    await browser.evaluate(() => {
+      window.sandboxDeviceFilterFixture.restoreInventory();
+      return true;
+    });
+    await screen.getByRole("button", "Try again").tap();
+    await expect(screen.getByRole("button", "Try again")).toHaveCount(0);
+    await expect(missing).toBeVisible();
+
     await screen.getByRole("checkbox", "Show ended sandboxes").tap();
     await expect(screen.getByRole("cell", "Deleted").first()).toBeVisible();
     const latestRequest = () =>
