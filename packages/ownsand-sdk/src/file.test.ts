@@ -53,6 +53,28 @@ describe("file read", () => {
     expect(h.api.callsOf("ReadFile")).toHaveLength(0);
   });
 
+  test("keeps the signal the iterable was created with when the caller replaces options.signal", async () => {
+    const h = setup();
+    const original = new AbortController();
+    const options: { signal?: AbortSignal } = { signal: original.signal };
+    const iterable = h.client.sandbox(SANDBOX).readFile("/f", options);
+    // Detach the options from the original signal after creating the iterable;
+    // the read must still observe the signal captured at creation.
+    options.signal = new AbortController().signal;
+    const reason = new Error("original signal aborted");
+    original.abort(reason);
+
+    await expect(
+      (async () => {
+        for await (const _chunk of iterable) {
+          // The read rejects before any chunk.
+        }
+      })(),
+    ).rejects.toBe(reason);
+    expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+    expect(h.api.callsOf("ReadFile")).toHaveLength(0);
+  });
+
   test.each([
     ["an Error", new Error("consumer stopped")],
     [

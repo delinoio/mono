@@ -269,11 +269,15 @@ export class Sandbox {
     validateGuestPath("path", path);
     const offset = options.offset ?? 0n;
     validateOffset("offset", offset);
+    // Capture the signal with the path and offset: the iterable keeps the
+    // signal it was created with even if the caller later replaces
+    // `options.signal`.
+    const signal = options.signal;
     const ctx = this.#ctx;
     const selector = this.#selector;
     return {
       [Symbol.asyncIterator]: () =>
-        runReadFile(ctx, selector, path, offset, options.signal),
+        runReadFile(ctx, selector, path, offset, signal),
     };
   }
 
