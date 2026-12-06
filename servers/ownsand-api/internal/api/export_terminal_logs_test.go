@@ -170,9 +170,9 @@ func checkExportManifest(t *testing.T, env *testenv.Env, snapshotID string, hash
 // attempt, either as a failing UPDATE statement or, with commitFault, at
 // COMMIT after the UPDATE succeeded, and then lets a retry commit it. A
 // rejected claim must leave no owner_channel_replaced failure of the old
-// attempt in the logs. After a rejected commit the new attempt logs
-// claim_commit_failed because the server cannot tell whether the claim
-// committed, which is not a failure of the old attempt.
+// attempt in the logs. A COMMIT that PostgreSQL rejected leaves the old
+// attempt in place, so the new attempt runs no claim recovery and logs no
+// claim_commit_failed either.
 func testReplacementClaimExportLogs(t *testing.T, commitFault bool) {
 	env := testenv.New(t)
 	org := env.NewOrg("alice")
@@ -199,25 +199,16 @@ func testReplacementClaimExportLogs(t *testing.T, commitFault bool) {
 	if connect.CodeOf(err) != connect.CodeInternal || fault.calls() != 1 {
 		t.Fatalf("replacement RPC = %v, trigger calls = %d, want internal and one trigger call", err, fault.calls())
 	}
-	var rejected []exportLog
-	if commitFault {
-		// The claim statement succeeded, so the rejected attempt is released
-		// and logged as an unsent claim. The release matches no row because
-		// the commit rolled the claim back.
-		got := snapshotExportLogs(env, snapshotID, "export_failed")
-		if len(got) != 1 || got[0].CommandID == "" || got[0].CommandID == first {
-			t.Fatalf("export failure logs after the rejected commit = %+v, want one for the rejected new attempt", got)
-		}
-		rejectedEvent := exportLog{Message: "export_failed", Level: "WARN", SnapshotID: snapshotID, CommandID: got[0].CommandID, Reason: "claim_commit_failed"}
-		if got[0] != rejectedEvent {
-			t.Fatalf("export failure log after the rejected commit = %+v, want %+v", got[0], rejectedEvent)
-		}
-		if _, ok := cleanupJobs(t, env)[attemptPrefixOf(org.ID, snapshotID, rejectedEvent.CommandID)]; ok {
-			t.Fatal("rejected claim recorded a cleanup job for the unsent attempt")
-		}
-		rejected = append(rejected, rejectedEvent)
+	// PostgreSQL rejected the COMMIT, so the claim never committed and the
+	// server runs no claim recovery: the rejected attempt logs no failure
+	// and records no cleanup job (the unsent attempt has no upload URL).
+	if got := snapshotExportLogs(env, snapshotID, "export_failed"); len(got) != 0 {
+		t.Fatalf("export failure logs after the rejected claim = %+v, want none", got)
 	}
-	checkRolledBackExport(t, env, org, snapshotID, first, oldChannelID, rejected...)
+	if jobs := cleanupJobs(t, env); len(jobs) != 0 {
+		t.Fatalf("rejected claim recorded cleanup jobs: %v", jobs)
+	}
+	checkRolledBackExport(t, env, org, snapshotID, first, oldChannelID)
 	if started := snapshotExportLogs(env, snapshotID, "export_started"); len(started) != 1 || started[0].CommandID != first {
 		t.Fatalf("export start logs after the rejected claim = %+v, want only the original start", started)
 	}
@@ -236,7 +227,6 @@ func testReplacementClaimExportLogs(t *testing.T, commitFault bool) {
 	// The failure of the old attempt comes after the records of the rejected
 	// claim and before the replacement start, exactly once.
 	wantEvents := []exportLog{{Message: "export_started", Level: "INFO", SnapshotID: snapshotID, CommandID: first}}
-	wantEvents = append(wantEvents, rejected...)
 	wantEvents = append(wantEvents, failureEvent, startEvent)
 	if events := snapshotExportLogs(env, snapshotID, "export_started", "export_failed"); !slices.Equal(events, wantEvents) {
 		t.Fatalf("export logs = %+v, want %+v", events, wantEvents)
@@ -258,7 +248,7 @@ func testReplacementClaimExportLogs(t *testing.T, commitFault bool) {
 	if len(stale) != 1 || stale[0].CommandID != first || stale[0].CurrentCommandID != second {
 		t.Fatalf("stale result logs = %+v, want one for %s with current command %s", stale, first, second)
 	}
-	checkTerminalExportLogs(t, env, snapshotID, append(rejected, failureEvent)...)
+	checkTerminalExportLogs(t, env, snapshotID, failureEvent)
 	checkExportManifest(t, env, snapshotID, hash[:])
 	if got := snapshotExportState(t, org.OwnerClient, org.ID, snapshotID); got != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING {
 		t.Fatalf("state after the stale result = %v, want EXPORTING", got)
