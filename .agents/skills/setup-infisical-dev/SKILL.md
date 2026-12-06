@@ -16,6 +16,8 @@ Write all messages to the user in the language of the user's request.
 
 ## Safety rules
 
+- Use only the Infisical project that the checkout's `.infisical.yaml` records, the same project that the launcher `scripts/dev/with-infisical.mjs` reads. Start every CLI command and every `pnpm --filter <package> dev` command with the selector-clearing prefix of [step 1](#1-check-the-prerequisites): `env -u INFISICAL_TOKEN -u INFISICAL_UNIVERSAL_AUTH_ACCESS_TOKEN -u TOKEN -u INFISICAL_PROJECT_ID`. The CLI prefers these inherited variables over `.infisical.yaml`, so a stale machine-identity token or project ID in the shell would send a read or a write to another project. Run the commands in the repository root, where the CLI finds `.infisical.yaml`.
+- Do not print the project ID or the organization ID, and do not show either one to the user. Show display names only.
 - Write only to the `dev` environment. Pass `--env=dev` explicitly on every command. Never read or write another environment.
 - Never print, log or echo a variable value. Do not put a value in a chat message, a command line, a commit, a PR, an issue or a file in the repository. Show names only. When a command prints values (for example a secrets table), do not run it; use the names-only commands below.
 - Pass each value to the CLI through a file (`NAME=@<file>` or `--file=<file>`), never as a literal command-line argument, because the shell history and the process list keep command-line arguments. Create the file with mode `0600` outside the repository's tracked paths (in a T3 Code worktree, in `.t3-tmp/`), and delete it immediately after the command.
@@ -41,6 +43,46 @@ Run these checks in the repository root of the current checkout (`git rev-parse 
    - If it succeeds, use the current commands: `infisical secrets-manager secrets create`, `secrets update`, `folders get` and `folders create <name>`.
    - If it fails, use the legacy commands: `infisical secrets set`, `infisical secrets folders get` and `infisical secrets folders create --name=<name>`.
    - Before you use a command for the first time, read its `--help` output and confirm the flags (`--env`, `--path`, `--type`, `--file`). Do not guess a flag.
+5. **Selector-clearing prefix.** The CLI takes a project and a token from these inherited variables before it reads `.infisical.yaml`: `INFISICAL_PROJECT_ID`, `INFISICAL_TOKEN`, `INFISICAL_UNIVERSAL_AUTH_ACCESS_TOKEN` and the legacy `TOKEN`. Every CLI command in this skill, and the startup check in [step 6](#6-verify), runs behind this prefix, so that only the login session and the project in `.infisical.yaml` apply:
+
+   ```text
+   env -u INFISICAL_TOKEN -u INFISICAL_UNIVERSAL_AUTH_ACCESS_TOKEN -u TOKEN -u INFISICAL_PROJECT_ID
+   ```
+
+   Do not pass `--token` or `--projectId` to a command. A user who wants to work with a token or another project runs `infisical init` for that project in this checkout, so that `.infisical.yaml` and the launcher agree.
+6. **Target.** Resolve the project that `.infisical.yaml` links and check its display names. The block reads the linked project ID from the file, looks up the project and its organization with read-only commands, and prints display names only:
+
+   ```sh
+   project_id=$(sed -n 's/^[[:space:]]*project-id:[[:space:]]*//p' .infisical.yaml | head -n 1 | tr -d "\"'[:space:]")
+   project_json=$(env -u INFISICAL_TOKEN -u INFISICAL_UNIVERSAL_AUTH_ACCESS_TOKEN -u TOKEN -u INFISICAL_PROJECT_ID \
+     -u LOG_LEVEL -u LOG_DESTINATION -u LOG_FORMAT \
+     infisical secrets-manager projects get "$project_id" -o json --silent \
+     --log-level=warn --log-destination=stderr) || exit 1
+   env -u INFISICAL_TOKEN -u INFISICAL_UNIVERSAL_AUTH_ACCESS_TOKEN -u TOKEN -u INFISICAL_PROJECT_ID \
+     -u LOG_LEVEL -u LOG_DESTINATION -u LOG_FORMAT \
+     infisical org list --log-level=warn --log-destination=stderr \
+     | PROJECT_JSON="$project_json" node -e '
+       let input = "";
+       process.stdin.setEncoding("utf8");
+       process.stdin.on("data", (chunk) => {
+         input += chunk;
+       });
+       process.stdin.on("end", () => {
+         const project = JSON.parse(process.env.PROJECT_JSON);
+         const row = input
+           .split("\n")
+           .map((line) => line.split("\t"))
+           .find((columns) => columns[3] === project.orgId);
+         console.log("project: " + project.name);
+         console.log("organization: " + (row ? row[1].trim() : "unknown"));
+         console.log("environment: dev");
+       });
+     '
+   ```
+
+   The first column of the `org list` table marks the organization that the profile uses; the command prints the organization ID in its last column, which the block matches and never prints. Confirm the output and the flags in the `--help` output of both commands (`infisical secrets-manager projects get --help`, `infisical org list --help`). If a command fails, report its error and stop. If the organization is `unknown`, ask the user to check which organization the profile uses (`infisical org list`, `infisical profile set-org`).
+   - With a legacy CLI (step 4), `projects get` and `org list` do not exist. Tell the user that the CLI cannot show the display names, name the host, and ask the user to confirm in the Infisical dashboard that the project of this checkout is the development project and to give you its project and organization display names. Use those answers in the plan.
+   - Keep the project ID in memory only, so that [step 5](#5-confirm-and-write) can compare it. Do not write it to a file, a command line that you show, or the report.
 
 ## 2. Make the variable inventory
 
@@ -67,7 +109,8 @@ Run these checks in the repository root of the current checkout (`git rev-parse 
 For each folder, read which names already exist, without their values:
 
 ```sh
-env -u LOG_LEVEL -u LOG_DESTINATION -u LOG_FORMAT \
+env -u INFISICAL_TOKEN -u INFISICAL_UNIVERSAL_AUTH_ACCESS_TOKEN -u TOKEN -u INFISICAL_PROJECT_ID \
+  -u LOG_LEVEL -u LOG_DESTINATION -u LOG_FORMAT \
   infisical export --env=dev --path="<folder>" --format=json --silent \
   --log-level=warn --log-destination=stderr \
   | node -e '
@@ -97,7 +140,7 @@ The command fails when the folder does not exist; check the folder with the `fol
 
 Run the same command a second time with `--secret-overriding=false` to list the shared names only. Confirm the flag in `infisical export --help` (or `infisical secrets-manager secrets export --help`) before you use it. Do not guess a flag, and do not use a command that prints values. Both passes print names only.
 
-The command removes `LOG_LEVEL`, `LOG_DESTINATION` and `LOG_FORMAT` from the CLI environment and passes `--log-level=warn --log-destination=stderr`, as the launcher `scripts/dev/with-infisical.mjs` does. Otherwise a shell value such as `LOG_LEVEL=debug` or `LOG_DESTINATION=stdout` (the servers read `LOG_LEVEL`) can put CLI log lines on the JSON stream, and the inventory fails with `infisical export did not print JSON`. Keep both parts in the second pass.
+The command removes the project and token selectors of [step 1](#1-check-the-prerequisites) from the CLI environment, so the export reads the project of `.infisical.yaml` whatever the shell sets. It also removes `LOG_LEVEL`, `LOG_DESTINATION` and `LOG_FORMAT` from the CLI environment and passes `--log-level=warn --log-destination=stderr`, as the launcher `scripts/dev/with-infisical.mjs` does. Otherwise a shell value such as `LOG_LEVEL=debug` or `LOG_DESTINATION=stdout` (the servers read `LOG_LEVEL`) can put CLI log lines on the JSON stream, and the inventory fails with `infisical export did not print JSON`. Keep both parts in the second pass.
 
 Compare the two name lists and give each name one scope state:
 
@@ -141,20 +184,20 @@ If the user skips a value, leave it unset and record what does not work without 
 
 ## 5. Confirm and write
 
-1. Show the plan to the user before you write anything. List each folder, and for each variable: the name, the disposition, the source (contract, default, generated or user) and `shared` or `personal`. Mark each change to an existing value. Show names and scope only; do not show values.
+1. Show the plan to the user before you write anything. Start it with the verified target from [step 1](#1-check-the-prerequisites): the Infisical host, the project display name, the organization display name and the environment `dev`. Do not show an ID, a token or a value. List each folder, and for each variable: the name, the disposition, the source (contract, default, generated or user) and `shared` or `personal`. Mark each change to an existing value. Show names and scope only; do not show values.
    - For each personal override, list its shared prerequisite in the plan: `exists`, or `to create` (with the approved source of its shared value). Order the plan shared first, personal second.
    - List each override that stays unresolved because the user did not approve a shared prerequisite, with the reason.
    - List each existing personal override as `preserved`, unless the user approved a change.
-2. Write only after the user approves the plan.
+2. Write only after the user approves the plan. Before the first write, read the linked project ID from `.infisical.yaml` again (the first command of the target block in step 1) and compare it, without printing it, with the ID that you kept. Compare the host of `general.domain` or `domain` the same way. If the linked project or the host changed after the approval (for example the user ran `infisical init` meanwhile), write nothing: resolve the target again, show the new target, and ask the user to approve the plan again. Repeat the comparison before each later write batch (folders, shared entries, personal overrides).
 3. Write in this order: folders, then shared entries (including each shared prerequisite), then personal overrides. Never run a personal create before its shared entry exists. If a shared write fails, skip the dependent personal overrides and report them as unresolved.
-4. Create each missing folder with the `folders create` command of your command family, with `--env=dev`. Current CLI versions create missing parent folders; with a legacy CLI, create `/servers` or `/apps` first when it is missing.
-5. For each new name, run the `create` command (legacy: `secrets set`) with `--env=dev --path="<folder>"`, the `--type` from the plan and `NAME=@<file>`. For an approved change to an existing name, use the `update` command (legacy: `secrets set`).
+4. Create each missing folder with the `folders create` command of your command family, with `--env=dev`, behind the prefix of step 1. Current CLI versions create missing parent folders; with a legacy CLI, create `/servers` or `/apps` first when it is missing.
+5. For each new name, run the `create` command (legacy: `secrets set`) behind the prefix of step 1, with `--env=dev --path="<folder>"`, the `--type` from the plan and `NAME=@<file>`. For an approved change to an existing name, use the `update` command (legacy: `secrets set`).
 6. Delete each value file immediately after its command, also when the command fails.
 
 ## 6. Verify
 
 1. Run both names-only exports from [step 3](#3-read-the-current-state) for each folder, and compare the names and the scope of each name with the plan.
-2. Start each configured package's development server once with `pnpm --filter <package> dev`, and stop it after it reports that it is ready or after it fails. Read the `dev_env_infisical` record of the launcher: it gives the mode and the count of injected variables. Confirm that the server started (for example a server answers `GET /healthz` on its loopback port, and a frontend development server starts without a configuration validation error). Do not print the server's environment.
+2. Start each configured package's development server once with the prefix of step 1: `env -u INFISICAL_TOKEN -u INFISICAL_UNIVERSAL_AUTH_ACCESS_TOKEN -u TOKEN -u INFISICAL_PROJECT_ID pnpm --filter <package> dev`. The launcher passes the inherited environment to the CLI, so without the prefix a shell value would redirect the startup check to another project than the one that you configured. Stop it after it reports that it is ready or after it fails. Read the `dev_env_infisical` record of the launcher: it gives the mode and the count of injected variables. Confirm that the server started (for example a server answers `GET /healthz` on its loopback port, and a frontend development server starts without a configuration validation error). Do not print the server's environment.
 3. If a server fails because of its configuration, find the variable, fix it through steps 4 and 5, and verify again. If it fails for another reason (for example no Postgres server runs at the URL that the user gave), report the cause and do not change unrelated code or configuration.
 4. Stop every process that you started, and delete every value file that you created.
 
