@@ -70,7 +70,12 @@ describe("development server configuration", () => {
         const output = result.stdout + result.stderr;
         expect(result.status, output).toBe(1);
         expect(output).toContain(`${name} ${message}`);
+        // The configuration trims its input before parsing, so a diagnostic
+        // that echoes only the trimmed value must be rejected as well.
+        const trimmed = value.trim();
+        expect(trimmed).not.toBe("");
         expect(output).not.toContain(value);
+        expect(output).not.toContain(trimmed);
       });
     }
   }
