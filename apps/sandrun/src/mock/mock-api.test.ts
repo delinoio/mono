@@ -1190,6 +1190,10 @@ test("rejects an explicit empty dev session owner filter", async () => {
     ...request,
     owner: { case: "ownedByCaller", value: true },
   });
+  // Assert exact membership: an `every` check alone passes for an empty list.
+  expect(caller.devSessions.map((session) => session.devSessionId)).toEqual([
+    MOCK_IDS.queuedDev,
+  ]);
   expect(
     caller.devSessions.every((session) => session.ownerUserId === MOCK_USER),
   ).toBe(true);
