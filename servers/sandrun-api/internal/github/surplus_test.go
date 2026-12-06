@@ -1042,14 +1042,21 @@ func TestQueuedInsertionWaitsForSurplusPoolLock(t *testing.T) {
 		defer close(delivered)
 		w.gh.Send("workflow_job", job("queued", 501, 2, sandRunLinux, ""))
 	}()
+	// Observe the delivery waiting for the surplus pool lock. Elapsed time
+	// cannot prove it: a delivery that has not reached SQL yet would also
+	// stay uncommitted. The observer is a dedicated connection, because the
+	// blocked delivery can hold the only pool connection.
+	observer := newGitHubLockObserver(t, t.Context(), w)
+	_, waiting := waitForGitHubTestWaiter(t, t.Context(), observer, 0, holder.Conn().PgConn().PID(), "queued delivery waiting for the surplus pool lock")
+	if !strings.Contains(waiting, "pg_advisory_xact_lock") || !strings.Contains(waiting, "sandrun.github-surplus-pool:") {
+		t.Fatalf("blocked statement = %q, want the surplus pool advisory lock", waiting)
+	}
 	select {
 	case <-delivered:
 		t.Fatal("queued delivery committed while the surplus pool lock was held")
-	case <-time.After(500 * time.Millisecond):
+	default:
 	}
-	// The blocked delivery can hold the only pool connection, so another
-	// session reads on a dedicated connection.
-	if got := queued(newGitHubLockObserver(t, t.Context(), w)); got != 0 {
+	if got := queued(observer); got != 0 {
 		t.Fatalf("queued requests visible while the pool lock was held = %d, want 0", got)
 	}
 	if got := queued(holder); got != 0 {
