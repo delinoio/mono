@@ -62,6 +62,13 @@ const vpsEnv = { ...baseEnv };
 delete vpsEnv.VPS_LOCK_TIMEOUT;
 delete vpsEnv.VPS_PROXY_LOCK_TIMEOUT;
 delete vpsEnv.VPS_STOP_TIMEOUT;
+// The stubbed Docker reports the default network `delino` and the default
+// proxy container `caddy`. A host-exported VPS_NETWORK or VPS_PROXY would make
+// the default-command fixtures look up other names, so drop both and let the
+// script use its defaults. Per-test `env` overrides are spread after vpsEnv and
+// still reach the stubs.
+delete vpsEnv.VPS_NETWORK;
+delete vpsEnv.VPS_PROXY;
 const provider = join(root, "scripts/ci/deploy-provider.sh");
 // The scripts need Bash 4.4 or newer (`mapfile`, empty arrays under `set -u`);
 // macOS ships Bash 3.2.
