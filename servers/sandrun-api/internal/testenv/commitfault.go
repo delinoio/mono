@@ -32,11 +32,29 @@ type SessionCommitFault struct {
 	// FailLaterSessions makes every session opened after the drop fail, so a
 	// follow-up read on a fresh session cannot confirm the outcome.
 	FailLaterSessions bool
+	// BreakSessionsAfterStatement, when set, makes every dedicated session
+	// opened after a message that contains this text fail, until
+	// RepairSessions. A session that sent the text stays usable, so a final
+	// transaction can fail on its own and the follow-up read on a fresh
+	// session cannot confirm the outcome.
+	BreakSessionsAfterStatement string
 	// Acknowledged counts dropped responses to a COMMIT that PostgreSQL
 	// completed.
 	Acknowledged atomic.Int32
 
 	dropped atomic.Bool
+	// sessionsBroken is set by BreakSessionsAfterStatement; sessionsRepaired
+	// disarms it for good.
+	sessionsBroken   atomic.Bool
+	sessionsRepaired atomic.Bool
+}
+
+// RepairSessions lets dedicated sessions connect again after
+// BreakSessionsAfterStatement broke them and ends that fault: later
+// statements do not break sessions again.
+func (f *SessionCommitFault) RepairSessions() {
+	f.sessionsRepaired.Store(true)
+	f.sessionsBroken.Store(false)
 }
 
 // WithSessionCommitFault installs the fault on the dedicated sessions of the
@@ -56,7 +74,7 @@ func WithSessionCommitFault(t testing.TB, f *SessionCommitFault) Option {
 			return nil
 		}
 		cfg.ConnConfig.BuildFrontend = func(r io.Reader, w io.Writer) *pgproto3.Frontend {
-			fault := &sessionCommitFaultConn{reader: r, writer: w, commit: commit, spec: f, broken: f.FailLaterSessions && f.dropped.Load()}
+			fault := &sessionCommitFaultConn{reader: r, writer: w, commit: commit, spec: f, broken: f.FailLaterSessions && f.dropped.Load() || f.sessionsBroken.Load()}
 			return pgproto3.NewFrontend(fault, fault)
 		}
 		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
@@ -86,6 +104,9 @@ func (c *sessionCommitFaultConn) Write(p []byte) (int, error) {
 	n, err := c.writer.Write(p)
 	if err != nil {
 		return n, err
+	}
+	if c.spec.BreakSessionsAfterStatement != "" && !c.spec.sessionsRepaired.Load() && bytes.Contains(p, []byte(c.spec.BreakSessionsAfterStatement)) {
+		c.spec.sessionsBroken.Store(true)
 	}
 	if c.spec.AfterStatement != "" && bytes.Contains(p, []byte(c.spec.AfterStatement)) {
 		c.armed = true

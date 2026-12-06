@@ -243,6 +243,7 @@ func (h *Hub) runWatchers(ctx context.Context) error {
 // that need the wait (organization deletion, lease loss) join the draining set
 // themselves with stopWatchers.
 func (h *Hub) syncWatchers(ctx context.Context) {
+	h.reconcileUnconfirmedHolds(ctx)
 	want, err := h.desiredWatchers(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
