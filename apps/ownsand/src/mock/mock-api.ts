@@ -2374,6 +2374,9 @@ function createMockTransportFor(
           hostOs: s.hostOs,
           arch: s.arch,
           resources: s.resources,
+          // The snapshot keeps the source sandbox's network mode; a sandbox
+          // without an explicit network defaults to outbound, as on create.
+          networkMode: s.network?.mode ?? NetworkMode.OUTBOUND,
           sizeBytes: 2n * 1024n ** 3n,
           createTime: ts(),
         });
