@@ -3043,6 +3043,8 @@ describe("mock member pagination", () => {
     expect(first.nextPageToken).not.toBe("");
 
     await client.removeMember({ organizationId, userId: admin });
+    const roster = await client.listMembers({ organizationId });
+    expect(roster.members.map((row) => row.userId)).not.toContain(admin);
     const next = await client.listMembers({
       organizationId,
       pageSize: 2,
