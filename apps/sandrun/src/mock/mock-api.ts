@@ -111,6 +111,7 @@ import {
 import type { QueryClient } from "@tanstack/react-query";
 import { isUuidV7 } from "sandrun-sdk";
 import { createQueryClient } from "../api.ts";
+import { MAX_CALLBACK_CODE_BYTES } from "../github-callback.ts";
 import {
   compareTimestamps,
   TERMINAL_REQUEST_STATES,
@@ -1951,6 +1952,18 @@ export function createMockTransport(
         if (req.code === "" || req.state === "")
           throw new ConnectError(
             "code and state are required",
+            Code.InvalidArgument,
+          );
+        // Like the control plane, reject malformed callback values before the
+        // state lookup so an invalid request never consumes an issued state.
+        if (req.githubInstallationId <= 0n)
+          throw new ConnectError(
+            "invalid github_installation_id: must be positive",
+            Code.InvalidArgument,
+          );
+        if (new TextEncoder().encode(req.code).length > MAX_CALLBACK_CODE_BYTES)
+          throw new ConnectError(
+            "invalid code: must be the code of the GitHub callback",
             Code.InvalidArgument,
           );
         // The development server and the e2e suite can use the fixed

@@ -3815,6 +3815,83 @@ test("GitHub installation state is scoped to its organization and can be used on
   }
 });
 
+test.each([
+  {
+    name: "a zero installation ID",
+    override: { githubInstallationId: 0n },
+    message: "invalid github_installation_id: must be positive",
+  },
+  {
+    name: "a negative installation ID",
+    override: { githubInstallationId: -1n },
+    message: "invalid github_installation_id: must be positive",
+  },
+  {
+    name: "a code over 512 UTF-8 bytes",
+    override: { code: "c".repeat(513) },
+    message: "invalid code: must be the code of the GitHub callback",
+  },
+  {
+    // 171 three-byte characters are 513 bytes but only 171 characters.
+    name: "a multibyte code over 512 UTF-8 bytes",
+    override: { code: "\u20ac".repeat(171) },
+    message: "invalid code: must be the code of the GitHub callback",
+  },
+])(
+  "GitHub installation link rejects $name before it consumes the issued state",
+  async ({ override, message }) => {
+    const transport = createMockTransport();
+    const github = createClient(GitHubService, transport);
+    const audit = createClient(AuditService, transport);
+    const organizationId = MOCK_IDS.globex;
+    const { url } = await github.createGitHubInstallUrl({ organizationId });
+    const state = new URL(url).searchParams.get("state");
+    if (!state) throw new Error("Expected an issued installation state");
+    const callback = {
+      organizationId,
+      githubInstallationId: 51_000_002n,
+      code: "fixture-code",
+      state,
+    };
+    const { events } = await audit.listAuditEvents({ organizationId });
+
+    await expect(
+      github.linkGitHubInstallation({ ...callback, ...override }),
+    ).rejects.toMatchObject({
+      code: Code.InvalidArgument,
+      rawMessage: message,
+    });
+    expect(
+      (await github.listGitHubInstallations({ organizationId })).installations,
+    ).toEqual([]);
+    expect((await audit.listAuditEvents({ organizationId })).events).toEqual(
+      events,
+    );
+    // The rejected request left the state unconsumed, so a valid retry links.
+    await expect(
+      github.linkGitHubInstallation(callback),
+    ).resolves.toMatchObject({
+      installation: { organizationId, githubInstallationId: 51_000_002n },
+    });
+  },
+);
+
+test("GitHub installation link accepts a code of exactly 512 UTF-8 bytes", async () => {
+  const github = createClient(GitHubService, createMockTransport());
+  const organizationId = MOCK_IDS.globex;
+  const { url } = await github.createGitHubInstallUrl({ organizationId });
+  const state = new URL(url).searchParams.get("state");
+  if (!state) throw new Error("Expected an issued installation state");
+  await expect(
+    github.linkGitHubInstallation({
+      organizationId,
+      githubInstallationId: 51_000_002n,
+      code: "c".repeat(512),
+      state,
+    }),
+  ).resolves.toMatchObject({ installation: { organizationId } });
+});
+
 test("GitHub installation state gives no mismatch detail after the caller leaves its issuing organization", async () => {
   const transport = createMockTransport();
   const github = createClient(GitHubService, transport);
