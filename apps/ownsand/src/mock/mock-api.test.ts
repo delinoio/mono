@@ -2421,15 +2421,86 @@ describe("mock display name control characters", () => {
     );
   });
 
-  test("accepts trimmed names and valid Unicode", async () => {
+  test("rejects edge control characters and leaves state unchanged", async () => {
+    const transport = createMockTransport();
+    const organizations = createClient(OrganizationService, transport);
+    const apiKeys = createClient(ApiKeyService, transport);
+    const snapshots = createClient(SnapshotService, transport);
+    const orgsBefore = await organizations.listOrganizations({});
+    const keysBefore = await apiKeys.listApiKeys({ organizationId });
+    const templatesBefore = await snapshots.listTemplates({ organizationId });
+
+    for (const edge of ["\t", "\n", "\u0085", "\u0000", "\u001f", "\u007f"]) {
+      for (const name of [`${edge}Acme`, `Acme${edge}`, `  ${edge}Acme `]) {
+        await expect(
+          organizations.createOrganization({ name }),
+        ).rejects.toMatchObject(invalid);
+        await expect(
+          apiKeys.createApiKey({ organizationId, name }),
+        ).rejects.toMatchObject(invalid);
+        await expect(
+          snapshots.createTemplate({
+            organizationId,
+            snapshotId: MOCK_IDS.snapshot,
+            name,
+          }),
+        ).rejects.toMatchObject(invalid);
+      }
+    }
+    expect(await organizations.listOrganizations({})).toEqual(orgsBefore);
+    expect(await apiKeys.listApiKeys({ organizationId })).toEqual(keysBefore);
+    expect(await snapshots.listTemplates({ organizationId })).toEqual(
+      templatesBefore,
+    );
+  });
+
+  test("still reports blank and over-long names first", async () => {
+    const organizations = createClient(
+      OrganizationService,
+      createMockTransport(),
+    );
+    for (const name of ["", "   ", "\t", "\n", " \t\n "]) {
+      await expect(
+        organizations.createOrganization({ name }),
+      ).rejects.toMatchObject({
+        code: Code.InvalidArgument,
+        rawMessage: "name is required",
+      });
+    }
+    await expect(
+      organizations.createOrganization({ name: "a".repeat(101) }),
+    ).rejects.toMatchObject({
+      code: Code.InvalidArgument,
+      rawMessage: "invalid name: must be at most 100 bytes",
+    });
+    // 100 bytes after trimming ordinary spaces is still accepted.
+    const { organization } = await organizations.createOrganization({
+      name: ` ${"a".repeat(100)} `,
+    });
+    expect(organization?.name).toBe("a".repeat(100));
+  });
+
+  test("accepts space-padded names and valid Unicode", async () => {
     const organizations = createClient(
       OrganizationService,
       createMockTransport(),
     );
     const { organization } = await organizations.createOrganization({
-      name: "  \n한글 \u{1F600} \ufffd Org\t ",
+      name: "   한글 \u{1F600} \ufffd Org  ",
     });
     expect(organization?.name).toBe("한글 \u{1F600} \ufffd Org");
+  });
+
+  test("deduplicates templates by the space-trimmed name", async () => {
+    const snapshots = createClient(SnapshotService, createMockTransport());
+    const request = { organizationId, snapshotId: MOCK_IDS.snapshot };
+    await snapshots.createTemplate({ ...request, name: " Base " });
+    await expect(
+      snapshots.createTemplate({ ...request, name: "Base" }),
+    ).rejects.toMatchObject({ code: Code.AlreadyExists });
+    await expect(
+      snapshots.createTemplate({ ...request, name: "Base\t" }),
+    ).rejects.toMatchObject(invalid);
   });
 });
 
