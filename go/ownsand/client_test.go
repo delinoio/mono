@@ -532,6 +532,60 @@ func TestSandboxLifecycleCreatedSandbox(t *testing.T) {
 	}
 }
 
+// TestCreatedSandboxDataPathUsesItsOwnState checks that the fake data path reads
+// the state of the sandbox that a request names, and not the state of the seeded
+// default sandbox.
+func TestCreatedSandboxDataPathUsesItsOwnState(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		transport Transport
+	}{
+		{"Relay", TransportRelay},
+		{"PeerToPeer", TransportPeerToPeer},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cp := newFakeCP(t)
+			cp.agent.run = lineRun(3, 0)
+			c := cp.client(t, tc.transport)
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+
+			// Only the default sandbox is unreachable. A created sandbox in RUNNING must
+			// still open sessions, authorize relay grants and run commands.
+			cp.setState(ownsandv1.SandboxState_SANDBOX_STATE_UNREACHABLE)
+			created, err := c.CreateSandbox(ctx, validParams())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = created.Close() })
+			if _, err := created.WaitStable(ctx); err != nil {
+				t.Fatal(err)
+			}
+			r := &recorder{}
+			res, err := created.Exec(ctx, ExecParams{Command: []string{"run"}, OnEvent: r.on})
+			if err != nil {
+				t.Fatalf("exec on the running created sandbox while the default sandbox is unreachable: %v", err)
+			}
+			checkLines(t, res, r, 3)
+
+			// The state of the created sandbox decides, too, when the default sandbox is
+			// running and the created sandbox is paused.
+			cp.setState(ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+			if _, err := created.Pause(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if got := cp.sandboxStateOf(created.ID()); got != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
+				t.Fatalf("created sandbox state is %v, want PAUSED", got)
+			}
+			if got := cp.sandboxStateOf(cp.sandboxID); got != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+				t.Fatalf("default sandbox state is %v, want RUNNING", got)
+			}
+		})
+	}
+}
+
 func TestParseTransport(t *testing.T) {
 	t.Parallel()
 	for _, tr := range []Transport{TransportAuto, TransportPeerToPeer, TransportRelay} {

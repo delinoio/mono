@@ -346,7 +346,7 @@
     "messages/device.limits.effectiveValue": "27ea55ffcdac2f578785d88a87502ac304c3c480156001c0d89a531b957ad412",
     "messages/device.limits.save": "237e964be7b87dcf64bd12319cf119dd6892372c03d6e260da9671d473ec8bea",
     "messages/device.remove.title": "b6083ca8f44ef6c4aacb400f154f9f87c4399d9cc99df9af57196430e143cad4",
-    "messages/device.remove.description": "d4a20653a7567d8711e255bb8b59a45b5777ad55f00ae2073aa980fcbc71679e",
+    "messages/device.remove.description": "21b775ad4b1be8e9e66ccbb757ec1b90a613035be13d8144214305c923eb45d1",
     "messages/device.remove.button": "b6083ca8f44ef6c4aacb400f154f9f87c4399d9cc99df9af57196430e143cad4",
     "messages/device.remove.dialogTitle": "01c1f0250884f59318b310f94ab575cdbf6fc21434dcc27756f349a6526b2bde",
     "messages/device.remove.dialogTitleUnnamed": "7be0603b6c40ef172609549712c82f68208568bd3874ed44e0a822b320b66688",
@@ -535,7 +535,10 @@
     "messages/invitation.notNow": "a0e63d7c7125d29af84d6919af5550529be77c327324940c98c4b2cb13a99c8c",
     "messages/invitation.reopenLink": "1ab26e46e3ce4e35f495f25a4818a58a21a87824b8bcb98cac19923d61ea7f98",
     "messages/callback.signingIn": "824a1d703ce676bb5fe218089a0b899c37d7ff38a2b30a8a422fd04cac39f948",
-    "messages/organizations.createDialog.nameTooLong": "6d2a5f83d757ef3f3e44bbe783ef3a7947631b8850ec6024af0b5bcb60c7ae18"
+    "messages/organizations.createDialog.nameTooLong": "6d2a5f83d757ef3f3e44bbe783ef3a7947631b8850ec6024af0b5bcb60c7ae18",
+    "messages/templates.rowDetailsWithId": "fa5e1005f48b8a7ce0ece564ecdc8580897ab0cffcc45291a9e7986c2683f21d",
+    "messages/templates.deleteNamedWithId": "26ee2556b42eb5c23198265535673fa3a45f3d3ebda6f91a31bc04e82afbeeb5",
+    "messages/templates.deleteDialog.titleWithId": "851da2b1f1079e4743acaea797044dc7af1c08c426266835d25a94ff1b2d9fd2"
   },
   "ja": {
     "messages/labels.role.unspecified": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -884,7 +887,7 @@
     "messages/device.limits.effectiveValue": "27ea55ffcdac2f578785d88a87502ac304c3c480156001c0d89a531b957ad412",
     "messages/device.limits.save": "237e964be7b87dcf64bd12319cf119dd6892372c03d6e260da9671d473ec8bea",
     "messages/device.remove.title": "b6083ca8f44ef6c4aacb400f154f9f87c4399d9cc99df9af57196430e143cad4",
-    "messages/device.remove.description": "d4a20653a7567d8711e255bb8b59a45b5777ad55f00ae2073aa980fcbc71679e",
+    "messages/device.remove.description": "21b775ad4b1be8e9e66ccbb757ec1b90a613035be13d8144214305c923eb45d1",
     "messages/device.remove.button": "b6083ca8f44ef6c4aacb400f154f9f87c4399d9cc99df9af57196430e143cad4",
     "messages/device.remove.dialogTitle": "01c1f0250884f59318b310f94ab575cdbf6fc21434dcc27756f349a6526b2bde",
     "messages/device.remove.dialogTitleUnnamed": "7be0603b6c40ef172609549712c82f68208568bd3874ed44e0a822b320b66688",
@@ -1073,7 +1076,10 @@
     "messages/invitation.notNow": "a0e63d7c7125d29af84d6919af5550529be77c327324940c98c4b2cb13a99c8c",
     "messages/invitation.reopenLink": "1ab26e46e3ce4e35f495f25a4818a58a21a87824b8bcb98cac19923d61ea7f98",
     "messages/callback.signingIn": "824a1d703ce676bb5fe218089a0b899c37d7ff38a2b30a8a422fd04cac39f948",
-    "messages/organizations.createDialog.nameTooLong": "6d2a5f83d757ef3f3e44bbe783ef3a7947631b8850ec6024af0b5bcb60c7ae18"
+    "messages/organizations.createDialog.nameTooLong": "6d2a5f83d757ef3f3e44bbe783ef3a7947631b8850ec6024af0b5bcb60c7ae18",
+    "messages/templates.rowDetailsWithId": "fa5e1005f48b8a7ce0ece564ecdc8580897ab0cffcc45291a9e7986c2683f21d",
+    "messages/templates.deleteNamedWithId": "26ee2556b42eb5c23198265535673fa3a45f3d3ebda6f91a31bc04e82afbeeb5",
+    "messages/templates.deleteDialog.titleWithId": "851da2b1f1079e4743acaea797044dc7af1c08c426266835d25a94ff1b2d9fd2"
   },
   "zh-Hans": {
     "messages/labels.role.unspecified": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -1422,7 +1428,7 @@
     "messages/device.limits.effectiveValue": "27ea55ffcdac2f578785d88a87502ac304c3c480156001c0d89a531b957ad412",
     "messages/device.limits.save": "237e964be7b87dcf64bd12319cf119dd6892372c03d6e260da9671d473ec8bea",
     "messages/device.remove.title": "b6083ca8f44ef6c4aacb400f154f9f87c4399d9cc99df9af57196430e143cad4",
-    "messages/device.remove.description": "d4a20653a7567d8711e255bb8b59a45b5777ad55f00ae2073aa980fcbc71679e",
+    "messages/device.remove.description": "21b775ad4b1be8e9e66ccbb757ec1b90a613035be13d8144214305c923eb45d1",
     "messages/device.remove.button": "b6083ca8f44ef6c4aacb400f154f9f87c4399d9cc99df9af57196430e143cad4",
     "messages/device.remove.dialogTitle": "01c1f0250884f59318b310f94ab575cdbf6fc21434dcc27756f349a6526b2bde",
     "messages/device.remove.dialogTitleUnnamed": "7be0603b6c40ef172609549712c82f68208568bd3874ed44e0a822b320b66688",
@@ -1611,7 +1617,10 @@
     "messages/invitation.notNow": "a0e63d7c7125d29af84d6919af5550529be77c327324940c98c4b2cb13a99c8c",
     "messages/invitation.reopenLink": "1ab26e46e3ce4e35f495f25a4818a58a21a87824b8bcb98cac19923d61ea7f98",
     "messages/callback.signingIn": "824a1d703ce676bb5fe218089a0b899c37d7ff38a2b30a8a422fd04cac39f948",
-    "messages/organizations.createDialog.nameTooLong": "6d2a5f83d757ef3f3e44bbe783ef3a7947631b8850ec6024af0b5bcb60c7ae18"
+    "messages/organizations.createDialog.nameTooLong": "6d2a5f83d757ef3f3e44bbe783ef3a7947631b8850ec6024af0b5bcb60c7ae18",
+    "messages/templates.rowDetailsWithId": "fa5e1005f48b8a7ce0ece564ecdc8580897ab0cffcc45291a9e7986c2683f21d",
+    "messages/templates.deleteNamedWithId": "26ee2556b42eb5c23198265535673fa3a45f3d3ebda6f91a31bc04e82afbeeb5",
+    "messages/templates.deleteDialog.titleWithId": "851da2b1f1079e4743acaea797044dc7af1c08c426266835d25a94ff1b2d9fd2"
   },
   "es": {
     "messages/labels.role.unspecified": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -1960,7 +1969,7 @@
     "messages/device.limits.effectiveValue": "27ea55ffcdac2f578785d88a87502ac304c3c480156001c0d89a531b957ad412",
     "messages/device.limits.save": "237e964be7b87dcf64bd12319cf119dd6892372c03d6e260da9671d473ec8bea",
     "messages/device.remove.title": "b6083ca8f44ef6c4aacb400f154f9f87c4399d9cc99df9af57196430e143cad4",
-    "messages/device.remove.description": "d4a20653a7567d8711e255bb8b59a45b5777ad55f00ae2073aa980fcbc71679e",
+    "messages/device.remove.description": "21b775ad4b1be8e9e66ccbb757ec1b90a613035be13d8144214305c923eb45d1",
     "messages/device.remove.button": "b6083ca8f44ef6c4aacb400f154f9f87c4399d9cc99df9af57196430e143cad4",
     "messages/device.remove.dialogTitle": "01c1f0250884f59318b310f94ab575cdbf6fc21434dcc27756f349a6526b2bde",
     "messages/device.remove.dialogTitleUnnamed": "7be0603b6c40ef172609549712c82f68208568bd3874ed44e0a822b320b66688",
@@ -2149,7 +2158,10 @@
     "messages/invitation.notNow": "a0e63d7c7125d29af84d6919af5550529be77c327324940c98c4b2cb13a99c8c",
     "messages/invitation.reopenLink": "1ab26e46e3ce4e35f495f25a4818a58a21a87824b8bcb98cac19923d61ea7f98",
     "messages/callback.signingIn": "824a1d703ce676bb5fe218089a0b899c37d7ff38a2b30a8a422fd04cac39f948",
-    "messages/organizations.createDialog.nameTooLong": "6d2a5f83d757ef3f3e44bbe783ef3a7947631b8850ec6024af0b5bcb60c7ae18"
+    "messages/organizations.createDialog.nameTooLong": "6d2a5f83d757ef3f3e44bbe783ef3a7947631b8850ec6024af0b5bcb60c7ae18",
+    "messages/templates.rowDetailsWithId": "fa5e1005f48b8a7ce0ece564ecdc8580897ab0cffcc45291a9e7986c2683f21d",
+    "messages/templates.deleteNamedWithId": "26ee2556b42eb5c23198265535673fa3a45f3d3ebda6f91a31bc04e82afbeeb5",
+    "messages/templates.deleteDialog.titleWithId": "851da2b1f1079e4743acaea797044dc7af1c08c426266835d25a94ff1b2d9fd2"
   },
   "fr": {
     "messages/labels.role.unspecified": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -2498,7 +2510,7 @@
     "messages/device.limits.effectiveValue": "27ea55ffcdac2f578785d88a87502ac304c3c480156001c0d89a531b957ad412",
     "messages/device.limits.save": "237e964be7b87dcf64bd12319cf119dd6892372c03d6e260da9671d473ec8bea",
     "messages/device.remove.title": "b6083ca8f44ef6c4aacb400f154f9f87c4399d9cc99df9af57196430e143cad4",
-    "messages/device.remove.description": "d4a20653a7567d8711e255bb8b59a45b5777ad55f00ae2073aa980fcbc71679e",
+    "messages/device.remove.description": "21b775ad4b1be8e9e66ccbb757ec1b90a613035be13d8144214305c923eb45d1",
     "messages/device.remove.button": "b6083ca8f44ef6c4aacb400f154f9f87c4399d9cc99df9af57196430e143cad4",
     "messages/device.remove.dialogTitle": "01c1f0250884f59318b310f94ab575cdbf6fc21434dcc27756f349a6526b2bde",
     "messages/device.remove.dialogTitleUnnamed": "7be0603b6c40ef172609549712c82f68208568bd3874ed44e0a822b320b66688",
@@ -2687,7 +2699,10 @@
     "messages/invitation.notNow": "a0e63d7c7125d29af84d6919af5550529be77c327324940c98c4b2cb13a99c8c",
     "messages/invitation.reopenLink": "1ab26e46e3ce4e35f495f25a4818a58a21a87824b8bcb98cac19923d61ea7f98",
     "messages/callback.signingIn": "824a1d703ce676bb5fe218089a0b899c37d7ff38a2b30a8a422fd04cac39f948",
-    "messages/organizations.createDialog.nameTooLong": "6d2a5f83d757ef3f3e44bbe783ef3a7947631b8850ec6024af0b5bcb60c7ae18"
+    "messages/organizations.createDialog.nameTooLong": "6d2a5f83d757ef3f3e44bbe783ef3a7947631b8850ec6024af0b5bcb60c7ae18",
+    "messages/templates.rowDetailsWithId": "fa5e1005f48b8a7ce0ece564ecdc8580897ab0cffcc45291a9e7986c2683f21d",
+    "messages/templates.deleteNamedWithId": "26ee2556b42eb5c23198265535673fa3a45f3d3ebda6f91a31bc04e82afbeeb5",
+    "messages/templates.deleteDialog.titleWithId": "851da2b1f1079e4743acaea797044dc7af1c08c426266835d25a94ff1b2d9fd2"
   },
   "de": {
     "messages/labels.role.unspecified": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -3036,7 +3051,7 @@
     "messages/device.limits.effectiveValue": "27ea55ffcdac2f578785d88a87502ac304c3c480156001c0d89a531b957ad412",
     "messages/device.limits.save": "237e964be7b87dcf64bd12319cf119dd6892372c03d6e260da9671d473ec8bea",
     "messages/device.remove.title": "b6083ca8f44ef6c4aacb400f154f9f87c4399d9cc99df9af57196430e143cad4",
-    "messages/device.remove.description": "d4a20653a7567d8711e255bb8b59a45b5777ad55f00ae2073aa980fcbc71679e",
+    "messages/device.remove.description": "21b775ad4b1be8e9e66ccbb757ec1b90a613035be13d8144214305c923eb45d1",
     "messages/device.remove.button": "b6083ca8f44ef6c4aacb400f154f9f87c4399d9cc99df9af57196430e143cad4",
     "messages/device.remove.dialogTitle": "01c1f0250884f59318b310f94ab575cdbf6fc21434dcc27756f349a6526b2bde",
     "messages/device.remove.dialogTitleUnnamed": "7be0603b6c40ef172609549712c82f68208568bd3874ed44e0a822b320b66688",
@@ -3225,7 +3240,10 @@
     "messages/invitation.notNow": "a0e63d7c7125d29af84d6919af5550529be77c327324940c98c4b2cb13a99c8c",
     "messages/invitation.reopenLink": "1ab26e46e3ce4e35f495f25a4818a58a21a87824b8bcb98cac19923d61ea7f98",
     "messages/callback.signingIn": "824a1d703ce676bb5fe218089a0b899c37d7ff38a2b30a8a422fd04cac39f948",
-    "messages/organizations.createDialog.nameTooLong": "6d2a5f83d757ef3f3e44bbe783ef3a7947631b8850ec6024af0b5bcb60c7ae18"
+    "messages/organizations.createDialog.nameTooLong": "6d2a5f83d757ef3f3e44bbe783ef3a7947631b8850ec6024af0b5bcb60c7ae18",
+    "messages/templates.rowDetailsWithId": "fa5e1005f48b8a7ce0ece564ecdc8580897ab0cffcc45291a9e7986c2683f21d",
+    "messages/templates.deleteNamedWithId": "26ee2556b42eb5c23198265535673fa3a45f3d3ebda6f91a31bc04e82afbeeb5",
+    "messages/templates.deleteDialog.titleWithId": "851da2b1f1079e4743acaea797044dc7af1c08c426266835d25a94ff1b2d9fd2"
   },
   "pt-BR": {
     "messages/labels.role.unspecified": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14",
@@ -3574,7 +3592,7 @@
     "messages/device.limits.effectiveValue": "27ea55ffcdac2f578785d88a87502ac304c3c480156001c0d89a531b957ad412",
     "messages/device.limits.save": "237e964be7b87dcf64bd12319cf119dd6892372c03d6e260da9671d473ec8bea",
     "messages/device.remove.title": "b6083ca8f44ef6c4aacb400f154f9f87c4399d9cc99df9af57196430e143cad4",
-    "messages/device.remove.description": "d4a20653a7567d8711e255bb8b59a45b5777ad55f00ae2073aa980fcbc71679e",
+    "messages/device.remove.description": "21b775ad4b1be8e9e66ccbb757ec1b90a613035be13d8144214305c923eb45d1",
     "messages/device.remove.button": "b6083ca8f44ef6c4aacb400f154f9f87c4399d9cc99df9af57196430e143cad4",
     "messages/device.remove.dialogTitle": "01c1f0250884f59318b310f94ab575cdbf6fc21434dcc27756f349a6526b2bde",
     "messages/device.remove.dialogTitleUnnamed": "7be0603b6c40ef172609549712c82f68208568bd3874ed44e0a822b320b66688",
@@ -3763,6 +3781,9 @@
     "messages/invitation.notNow": "a0e63d7c7125d29af84d6919af5550529be77c327324940c98c4b2cb13a99c8c",
     "messages/invitation.reopenLink": "1ab26e46e3ce4e35f495f25a4818a58a21a87824b8bcb98cac19923d61ea7f98",
     "messages/callback.signingIn": "824a1d703ce676bb5fe218089a0b899c37d7ff38a2b30a8a422fd04cac39f948",
-    "messages/organizations.createDialog.nameTooLong": "6d2a5f83d757ef3f3e44bbe783ef3a7947631b8850ec6024af0b5bcb60c7ae18"
+    "messages/organizations.createDialog.nameTooLong": "6d2a5f83d757ef3f3e44bbe783ef3a7947631b8850ec6024af0b5bcb60c7ae18",
+    "messages/templates.rowDetailsWithId": "fa5e1005f48b8a7ce0ece564ecdc8580897ab0cffcc45291a9e7986c2683f21d",
+    "messages/templates.deleteNamedWithId": "26ee2556b42eb5c23198265535673fa3a45f3d3ebda6f91a31bc04e82afbeeb5",
+    "messages/templates.deleteDialog.titleWithId": "851da2b1f1079e4743acaea797044dc7af1c08c426266835d25a94ff1b2d9fd2"
   }
 }

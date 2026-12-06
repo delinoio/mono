@@ -6,6 +6,7 @@ import fs, {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -21,6 +22,7 @@ import {
   resolveComparison,
 } from "./comparison.mjs";
 import { EMPTY_TREE_COMMIT_SHA } from "./empty-comparison.mjs";
+import { tryNamedEntry } from "./fixture-named-entry.mjs";
 import { changedFormatFiles } from "./format-changed.mjs";
 import { isolateGitEnvironment } from "./git-fixture-env.mjs";
 import { plan } from "./plan.mjs";
@@ -834,6 +836,84 @@ test("a failed resolution prints one error record and writes nothing", (t) => {
   assert.match(record.message, /is not the test merge commit/u);
   assert.equal(existsSync(output), false);
   assert.equal(existsSync(summary), false);
+});
+
+test("the CLI rejects a non-UTF-8 checkout path even when its decoded sibling exists", (t) => {
+  if (process.platform === "win32") {
+    return t.skip("file system cannot hold a non-UTF-8 name");
+  }
+  const f = staleBaseFixture(t);
+  const parent = mkdtempSync(join(tmpdir(), "ci-comparison-root-"));
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  // Move the checkout to `<parent>/caf\xe9`; the test process cannot address
+  // it with a string, so the CLI is started through `/bin/sh`.
+  const raw = Buffer.from([0x63, 0x61, 0x66, 0xe9]);
+  if (tryNamedEntry(parent, raw, (path) => renameSync(f.cwd, path)) === null) {
+    return t.skip("file system cannot hold a non-UTF-8 name");
+  }
+  const output = join(parent, "output");
+  const summary = join(parent, "summary");
+  const env = cliEnvironment({
+    GITHUB_EVENT_NAME: ComparisonEvent.Schedule,
+    GITHUB_OUTPUT: output,
+    GITHUB_STEP_SUMMARY: summary,
+  });
+  const inRawCheckout = (subdirectory, command, args) =>
+    spawnSync(
+      "/bin/sh",
+      [
+        "-c",
+        'cd -- "$(printf \'caf\\351\')" && cd -- "$1" && shift && exec "$@"',
+        "sh",
+        subdirectory,
+        command,
+        ...args,
+      ],
+      { cwd: parent, env, encoding: "utf8" },
+    );
+  // `process.cwd()` of a process in the raw checkout names this directory, so
+  // a resolver that reopens that string would run Git in the sibling. The
+  // sibling holds the same history plus one commit, so its HEAD differs.
+  const sibling = join(parent, "caf\ufffd");
+  const clone = inRawCheckout(".", "git", ["clone", "--quiet", ".", sibling]);
+  assert.equal(clone.status, 0, clone.stderr);
+  const siblingGit = (...args) =>
+    execFileSync("git", args, {
+      cwd: sibling,
+      encoding: "utf8",
+      env: isolateGitEnvironment({ ...process.env }),
+    }).trim();
+  siblingGit("config", "user.name", "CI fixture");
+  siblingGit("config", "user.email", "fixture@example.invalid");
+  siblingGit("config", "core.hooksPath", ".no-hooks");
+  writeFileSync(join(sibling, "sibling.md"), "sibling\n");
+  siblingGit("add", ".");
+  siblingGit("commit", "--quiet", "-m", "sibling");
+
+  for (const subdirectory of [".", "docs"]) {
+    const result = inRawCheckout(subdirectory, process.execPath, [script]);
+    const label = `${subdirectory}\n${result.stdout}${result.stderr}`;
+    assert.equal(result.status, 2, label);
+    assert.equal(result.stdout, "", label);
+    const lines = result.stderr.split("\n").filter(Boolean);
+    assert.equal(lines.length, 1, label);
+    const record = JSON.parse(lines[0]);
+    assert.equal(record.event, "ci_comparison_error", label);
+    assert.match(record.message, /checkout path is not valid UTF-8/u, label);
+    assert.match(record.message, /caf\\xe9/u, label);
+    assert.equal(existsSync(output), false, label);
+    assert.equal(existsSync(summary), false, label);
+  }
+
+  // The decoded sibling is a valid checkout that the resolver still accepts,
+  // with its own HEAD.
+  const ok = spawnSync(process.execPath, [script], {
+    cwd: sibling,
+    encoding: "utf8",
+    env,
+  });
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(JSON.parse(ok.stdout).head, siblingGit("rev-parse", "HEAD"));
 });
 
 test("main() fails before resolving when a publication target is unset", (t) => {

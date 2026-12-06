@@ -72,13 +72,13 @@ func (m *writeManager) createStagingIn(e *writeEntry, parent, workspacePath stri
 	e.reservation = &writeReservation{
 		Dir: siblingPath(workspacePath, name), Workspace: &workspaceID, Acquiring: true,
 	}
-	if err := saveWriteRecord(e, true); err != nil {
-		m.logger.Warn("save write intent failed", "write_id", e.id, "error", sanitizedError(err))
-		return err
-	}
 
 	linked := false
 	var seed *os.File
+	// Install the cleanup before the first save. A durable save renames the
+	// record into place and then syncs the directory, so a sync failure
+	// leaves the canonical record behind. The failed setup drops its entry,
+	// and no sweep finds a record that no entry owns.
 	defer func() {
 		if seed != nil {
 			seed.Close()
@@ -93,6 +93,10 @@ func (m *writeManager) createStagingIn(e *writeEntry, parent, workspacePath stri
 			e.gone = true
 		}
 	}()
+	if err := saveWriteRecord(e, true); err != nil {
+		m.logger.Warn("save write intent failed", "write_id", e.id, "error", sanitizedError(err))
+		return err
+	}
 	if err := workspace.Mkdir(name, 0o700); err != nil {
 		if errors.Is(err, fs.ErrExist) {
 			e.reservation = nil

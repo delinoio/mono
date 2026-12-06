@@ -263,3 +263,82 @@ test("plan and write steps show the verified target and re-confirm a changed pro
   );
   assert.match(text, /ask the user to approve the plan again/);
 });
+
+test("scope-state check separates direct shared entries from imports and personal overrides", () => {
+  const text = skillText();
+  // The direct shared pass must disable imports and personal overrides, and
+  // the third pass must disable imports only; otherwise an imported-only name
+  // looks like a direct shared entry.
+  assert.match(text, /`--include-imports=false --secret-overriding=false`/);
+  assert.match(text, /\| direct with personal \| `--include-imports=false` /);
+  for (const state of [
+    "shared",
+    "personal-only",
+    "imported-only",
+    "missing",
+    "unverified",
+  ]) {
+    assert.ok(text.includes(`\`${state}\`:`), `scope state ${state}`);
+  }
+  // The prerequisite wording must not treat an imported name as present.
+  assert.match(text, /An imported-only name never counts as `exists`/);
+});
+
+test("verification and report keep the personal scope unverified without evidence beyond the names exports", () => {
+  const text = skillText();
+  const verify = text.slice(
+    text.indexOf("## 6. Verify"),
+    text.indexOf("## 7. Report"),
+  );
+  const report = text.slice(text.indexOf("## 7. Report"));
+  // The names exports prove name coverage and shared scope only; a personal
+  // override of a shared name leaves all three lists unchanged.
+  assert.match(
+    verify,
+    /Use them to verify name coverage and shared scope only/,
+  );
+  assert.match(
+    verify,
+    /Do not report a personal override as verified from these exports/,
+  );
+  assert.doesNotMatch(
+    verify,
+    /a written personal override must appear in the direct-with-personal list/,
+  );
+  for (const state of ["written", "failed", "confirmed", "unverified"]) {
+    assert.ok(verify.includes(`\`${state}\``), `verify defines ${state}`);
+  }
+  // `confirmed` needs a supported names-only check or the user's confirmation.
+  assert.match(verify, /only when a supported names-only check shows it/);
+  assert.match(verify, /or when the user confirms it/);
+  // The write step records the per-entry outcome that `written` relies on.
+  assert.match(text, /Record the outcome of each write command per entry/);
+  assert.match(
+    report,
+    /Never report a shared-only name as a verified personal override/,
+  );
+});
+
+test(
+  "the direct shared pass reuses the inventory command with the extra flags",
+  posixOnly,
+  () => {
+    withCheckout(({ dir, env, callLog }) => {
+      const command = inventoryCommand().replace(
+        "infisical export --env=dev",
+        "infisical export --include-imports=false --secret-overriding=false --env=dev",
+      );
+      const result = spawnSync("sh", ["-c", command], {
+        encoding: "utf8",
+        cwd: dir,
+        env,
+      });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout, "A_NAME\nB_NAME\n");
+      const [call] = calls(callLog);
+      assert.ok(call.includes("--include-imports=false"), call);
+      assert.ok(call.includes("--secret-overriding=false"), call);
+      assert.ok(call.includes(`project=${LinkedProjectId}`), call);
+    });
+  },
+);

@@ -170,6 +170,26 @@ func assertEntries(t *testing.T, dir string, want ...string) {
 	}
 }
 
+func TestCopyTreeContextStopsWhenCanceledAfterWalk(t *testing.T) {
+	src := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(src, "a", "b"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The walk callback checks the context once for the root and once for
+	// each of "a" and "a/b". Cancel at the first Err call after the walk
+	// callback of the last entry, so only the check after the walk can stop
+	// the copy; a context canceled there must not end the copy with nil.
+	const walkCalls = 3
+	dst := filepath.Join(t.TempDir(), "copy")
+	ctx := &errAfterContext{Context: context.Background(), left: walkCalls}
+	if err := CopyTreeContext(ctx, src, dst); !errors.Is(err, context.Canceled) {
+		t.Fatalf("CopyTreeContext error = %v; want context.Canceled", err)
+	}
+	if ctx.calls <= walkCalls {
+		t.Fatalf("CopyTreeContext made %d Err calls; want a check after the walk", ctx.calls)
+	}
+}
+
 func TestCopyTreeContextStopsWhenCanceled(t *testing.T) {
 	const content = "alpha"
 	const perm = 0o640

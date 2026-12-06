@@ -34,7 +34,7 @@ Run these checks in the repository root of the current checkout (`git rev-parse 
 
 1. **CLI.** Run `infisical --version`. If the command is missing, tell the user to install the [Infisical CLI](https://infisical.com/docs/cli/overview), and stop until the user confirms the installation.
 2. **Project configuration.** Look for `.infisical.yaml` in the repository root. The launcher does not read the `.infisical.json` file of older CLI versions.
-   - If the root has only `.infisical.json`, ask the user to update the CLI and to run `infisical init` again in the repository root.
+   - If the root has only `.infisical.json`, ask the user to update the CLI and to run `infisical migrate-config` in the repository root (`! infisical migrate-config` in Claude Code). Do not use `infisical init` for this case: it writes a new `.infisical.yaml` that holds only the project ID and loses the other settings, such as the domain. `migrate-config` converts the file and keeps every setting. Then read the new file as described below.
    - If the file is missing in a linked worktree, find the main checkout with `git worktree list --porcelain` (the first `worktree` entry). If the main checkout has the file, copy it to the root of the current checkout and tell the user that you copied it.
    - If no checkout has the file, ask the user to run `infisical init` in the repository root and to select the development project. The command is interactive; in Claude Code the user can run it with `! infisical init`.
    - Read the file. If it sets `general.domain` or `domain`, show the host to the user and continue only when the user confirms that the team operates that instance. The CLI sends its credentials to that host.
@@ -138,19 +138,29 @@ env -u INFISICAL_TOKEN -u INFISICAL_UNIVERSAL_AUTH_ACCESS_TOKEN -u TOKEN -u INFI
 
 The command fails when the folder does not exist; check the folder with the `folders get` command of your command family. This effective export includes your personal overrides, so it cannot tell a shared name from your own override.
 
-Run the same command a second time with `--secret-overriding=false` to list the shared names only. Confirm the flag in `infisical export --help` (or `infisical secrets-manager secrets export --help`) before you use it. Do not guess a flag, and do not use a command that prints values. Both passes print names only.
+The effective export also includes the names that a secret import links into the folder (`--include-imports` defaults to `true`), so a name in it can come from another folder or environment and not from the folder itself. Two more passes separate the three sources. Run the same command again for each pass, with these flags added to the `infisical export` line:
 
-The command removes the project and token selectors of [step 1](#1-check-the-prerequisites) from the CLI environment, so the export reads the project of `.infisical.yaml` whatever the shell sets. It also removes `LOG_LEVEL`, `LOG_DESTINATION` and `LOG_FORMAT` from the CLI environment and passes `--log-level=warn --log-destination=stderr`, as the launcher `scripts/dev/with-infisical.mjs` does. Otherwise a shell value such as `LOG_LEVEL=debug` or `LOG_DESTINATION=stdout` (the servers read `LOG_LEVEL`) can put CLI log lines on the JSON stream, and the inventory fails with `infisical export did not print JSON`. Keep both parts in the second pass.
+| Pass                | Added flags                                      | Lists                                                                    |
+| ------------------- | ------------------------------------------------ | ------------------------------------------------------------------------ |
+| effective           | none (the command above)                         | direct shared names, imported names and personal overrides               |
+| direct shared       | `--include-imports=false --secret-overriding=false` | the shared entries that the folder itself holds                       |
+| direct with personal | `--include-imports=false`                        | the direct shared entries and the personal overrides, without imports     |
 
-Compare the two name lists and give each name one scope state:
+Confirm both flags in `infisical export --help` (or `infisical secrets-manager secrets export --help`) before you use them. Do not guess a flag, and do not use a command that prints values. All passes print names only.
 
-| In effective list | In shared-only list | Scope state                                                              |
-| ----------------- | ------------------- | ------------------------------------------------------------------------ |
-| yes               | yes                 | `shared`: a shared entry exists. A personal override can be planned.     |
-| yes               | no                  | `personal-only`: an effective name without a shared entry. Report it; do not assume that it is complete. |
-| no                | no                  | `missing`: neither scope has the name.                                   |
+The command removes the project and token selectors of [step 1](#1-check-the-prerequisites) from the CLI environment, so the export reads the project of `.infisical.yaml` whatever the shell sets. It also removes `LOG_LEVEL`, `LOG_DESTINATION` and `LOG_FORMAT` from the CLI environment and passes `--log-level=warn --log-destination=stderr`, as the launcher `scripts/dev/with-infisical.mjs` does. Otherwise a shell value such as `LOG_LEVEL=debug` or `LOG_DESTINATION=stdout` (the servers read `LOG_LEVEL`) can put CLI log lines on the JSON stream, and the inventory fails with `infisical export did not print JSON`. Keep both parts in every pass.
 
-A shared name can also have a personal override of the same name. The two lists cannot show it, because the effective list has the same names as the shared list. To check whether a personal override exists for a shared name, ask the user. If the user does not know, treat the name as possibly overridden and preserve it.
+Compare the three name lists and give each name one scope state:
+
+| In effective list | In direct shared list | In direct with personal list | Scope state                                                                                                                                                  |
+| ----------------- | --------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| yes               | yes                   | yes                          | `shared`: the folder holds a direct shared entry. A personal override can be planned.                                                                        |
+| yes               | no                    | yes                          | `personal-only`: a personal override without a direct shared entry. Report it; do not assume that it is complete.                                            |
+| yes               | no                    | no                           | `imported-only`: a name that only a secret import supplies. It is not a direct shared entry, and Infisical does not accept a personal override for it.       |
+| no                | no                    | no                           | `missing`: no scope has the name.                                                                                                                            |
+| any other combination |                   |                              | `unverified`: the passes disagree (for example a name in the direct shared list but not in the effective list). Run the passes again; do not plan from it. |
+
+A shared name can also have a personal override of the same name. The direct shared list and the direct-with-personal list cannot show it, because both have the same names for it. To check whether a personal override exists for a shared name, ask the user. If the user does not know, treat the name as possibly overridden and preserve it.
 
 Compare the existing names with the inventory:
 
@@ -172,8 +182,8 @@ Also ask whether each value is the same for every maintainer (store it as a shar
 
 For each value that the user wants as a personal override, check its scope state from step 3:
 
-- `shared`: the shared prerequisite exists. Plan the personal override.
-- `missing` or `personal-only`: the shared prerequisite is missing. Tell the user that Infisical rejects a personal create without it. Ask whether to create a shared entry first, and which suitable shared value to use (for example a placeholder or a default that is valid for every maintainer). Never put the private developer value in the shared entry. If the user does not approve a shared value, leave the override unresolved.
+- `shared`: the direct shared prerequisite exists. Plan the personal override.
+- `missing`, `personal-only` or `imported-only`: the direct shared prerequisite is missing (an imported name is not a direct shared entry). Tell the user that Infisical rejects a personal create without it. Ask whether to create a shared entry first, and which suitable shared value to use (for example a placeholder or a default that is valid for every maintainer). Never put the private developer value in the shared entry. If the user does not approve a shared value, leave the override unresolved. For an `unverified` name, run the passes of step 3 again before you plan; if it stays `unverified`, leave the override unresolved and report it.
 
 Collect values safely:
 
@@ -185,18 +195,21 @@ If the user skips a value, leave it unset and record what does not work without 
 ## 5. Confirm and write
 
 1. Show the plan to the user before you write anything. Start it with the verified target from [step 1](#1-check-the-prerequisites): the Infisical host, the project display name, the organization display name and the environment `dev`. Do not show an ID, a token or a value. List each folder, and for each variable: the name, the disposition, the source (contract, default, generated or user) and `shared` or `personal`. Mark each change to an existing value. Show names and scope only; do not show values.
-   - For each personal override, list its shared prerequisite in the plan: `exists`, or `to create` (with the approved source of its shared value). Order the plan shared first, personal second.
+   - For each personal override, list its direct shared prerequisite in the plan: `exists` (scope state `shared`), `to create` (scope state `missing`, `personal-only` or `imported-only`, with the approved source of its shared value) or `unverified` (the passes disagree; the override is unresolved). An imported-only name never counts as `exists`. Order the plan shared first, personal second.
    - List each override that stays unresolved because the user did not approve a shared prerequisite, with the reason.
    - List each existing personal override as `preserved`, unless the user approved a change.
 2. Write only after the user approves the plan. Before the first write, read the linked project ID from `.infisical.yaml` again (the first command of the target block in step 1) and compare it, without printing it, with the ID that you kept. Compare the host of `general.domain` or `domain` the same way. If the linked project or the host changed after the approval (for example the user ran `infisical init` meanwhile), write nothing: resolve the target again, show the new target, and ask the user to approve the plan again. Repeat the comparison before each later write batch (folders, shared entries, personal overrides).
 3. Write in this order: folders, then shared entries (including each shared prerequisite), then personal overrides. Never run a personal create before its shared entry exists. If a shared write fails, skip the dependent personal overrides and report them as unresolved.
 4. Create each missing folder with the `folders create` command of your command family, with `--env=dev`, behind the prefix of step 1. Current CLI versions create missing parent folders; with a legacy CLI, create `/servers` or `/apps` first when it is missing.
 5. For each new name, run the `create` command (legacy: `secrets set`) behind the prefix of step 1, with `--env=dev --path="<folder>"`, the `--type` from the plan and `NAME=@<file>`. For an approved change to an existing name, use the `update` command (legacy: `secrets set`).
-6. Delete each value file immediately after its command, also when the command fails.
+6. Record the outcome of each write command per entry: the name, the folder, the scope that the command targeted (`shared` or `personal`) and whether the command succeeded or failed, without any value. This record is the only evidence of a personal write. Do not infer it from a names-only export.
+7. Delete each value file immediately after its command, also when the command fails.
 
 ## 6. Verify
 
-1. Run both names-only exports from [step 3](#3-read-the-current-state) for each folder, and compare the names and the scope of each name with the plan.
+1. Run all three names-only exports from [step 3](#3-read-the-current-state) (effective, direct shared and direct with personal) for each folder. Use them to verify name coverage and shared scope only: every planned name must appear in the effective list, and a written shared prerequisite must appear in the direct shared list, not only in the effective list. A personal override of a shared name does not change any of the three name lists, because they print the same names with and without it. Do not report a personal override as verified from these exports, and do not conclude from a name in the direct shared list that no personal override exists.
+   - Take the personal scope of each planned override from its per-entry write outcome in [step 5](#5-confirm-and-write). A successful `--type=personal` command means that the write was accepted; it does not show the later state. Report the personal scope as `written` for a successful command, `failed` for a failed one, and `unverified` when no write outcome exists, for example for an override that the user created earlier or in the Infisical dashboard.
+   - Report the personal scope of a name as `confirmed` only when a supported names-only check shows it (confirm that your CLI version has one in its `--help` output before you rely on it) or when the user confirms it in the Infisical dashboard. Otherwise keep it `unverified`. Do not run a command that prints values, and do not replace an existing override to test for it.
 2. Start each configured package's development server once with the prefix of step 1: `env -u INFISICAL_TOKEN -u INFISICAL_UNIVERSAL_AUTH_ACCESS_TOKEN -u TOKEN -u INFISICAL_PROJECT_ID pnpm --filter <package> dev`. The launcher passes the inherited environment to the CLI, so without the prefix a shell value would redirect the startup check to another project than the one that you configured. Stop it after it reports that it is ready or after it fails. Read the `dev_env_infisical` record of the launcher: it gives the mode and the count of injected variables. Confirm that the server started (for example a server answers `GET /healthz` on its loopback port, and a frontend development server starts without a configuration validation error). Do not print the server's environment.
 3. If a server fails because of its configuration, find the variable, fix it through steps 4 and 5, and verify again. If it fails for another reason (for example no Postgres server runs at the URL that the user gave), report the cause and do not change unrelated code or configuration.
 4. Stop every process that you started, and delete every value file that you created.
@@ -209,6 +222,7 @@ Report in the user's language:
 - each name that you left unset, and why;
 - each personal override that stays unresolved because its shared prerequisite is missing or the user did not approve a shared value, and what the user can do;
 - each existing personal override that you preserved;
+- the personal scope of each name as `written`, `failed`, `confirmed` or `unverified`, as [step 6](#6-verify) defines. Never report a shared-only name as a verified personal override, and report every personal scope that the names-only exports cannot show as `unverified`;
 - each value that the user skipped, and what does not work without it;
 - the result of each development server start;
 - any action that only the user can do (for example start a local Postgres server or register a Logto application).
