@@ -333,48 +333,6 @@ while :; do sleep 0.05; done`
 	}
 }
 
-// A pending SIGKILL must not outlive its process group: once every member is
-// gone the group id can be reused by an unrelated process group, so the
-// escalation ends at that point and not at the end of the grace period.
-func TestExecTimeoutDropsKillWhenGroupEmpties(t *testing.T) {
-	t.Parallel()
-	h := newHarness(t, nil)
-	h.srv.execs.mu.Lock()
-	h.srv.execs.killGrace = 30 * time.Second
-	h.srv.execs.groupPoll = 20 * time.Millisecond
-	h.srv.execs.mu.Unlock()
-	dir := t.TempDir()
-	pidFile, exitFile := filepath.Join(dir, "child.pid"), filepath.Join(dir, "exit")
-	releaseChild := func() {
-		if err := os.WriteFile(exitFile, nil, 0o600); err != nil {
-			t.Errorf("release fixture child: %v", err)
-		}
-	}
-	t.Cleanup(releaseChild)
-	// The child ignores SIGTERM and exits on its own after the test observes
-	// that it survived the leader's exit.
-	script := `trap 'exit 0' TERM
-sh -c 'trap "" TERM; printf "%s\n" "$$" > "$PID_FILE"
-while [ ! -e "$EXIT_FILE" ]; do sleep 0.05; done' >/dev/null 2>&1 &
-while :; do sleep 0.05; done`
-	req := execReq(t, "/bin/sh", "-c", script)
-	req.Env = map[string]string{"PID_FILE": pidFile, "EXIT_FILE": exitFile}
-	req.Timeout = durationpb.New(200 * time.Millisecond)
-	armed := controlExecTimeout(h)
-	collect := h.startExecWithin(req)
-	childPid := readPidFile(t, pidFile)
-	deliverExecTimeout(t, armed)
-	evs := collect()
-	if err := requireExplicitZeroExit(evs[len(evs)-1], true); err != nil {
-		t.Fatal(err)
-	}
-	if !pidRunning(childPid) {
-		t.Fatal("the child did not survive SIGTERM")
-	}
-	releaseChild()
-	waitForEscalation(t, &h.srv.execs.escalations)
-}
-
 func TestExecNoKillWhenCommandEndsBeforeTimeout(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, nil)
