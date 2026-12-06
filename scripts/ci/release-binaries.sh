@@ -667,7 +667,7 @@ list_assets() {
 # later release stops the run before `github_releases` changes any release.
 check_release_assets() {
   local assets="$1" manifests="$2"
-  local name version dir binary tag key current asset digest staged remote work
+  local name version dir binary tag key current asset digest staged remote work inventory
   local -A signed
   work="$(mktemp -d)"
   # Quote the path now so the trap can run even after the local variable goes
@@ -698,9 +698,17 @@ check_release_assets() {
     current="$manifests/$name/current.json"
     [[ -f "$current" ]] || continue
     signed=()
+    # Read the inventory before the loop, because the status of a process
+    # substitution does not reach a `set -e` caller. A failed read, even after
+    # partial output, must stop the run: otherwise a listed version looks like an
+    # unlisted one and loses the digest checks below.
+    if ! inventory="$(signed_assets "$current" "$version")"; then
+      echo "::error::Could not read the signed asset inventory of $name ($tag) from $current." >&2
+      exit 1
+    fi
     while IFS=$'\t' read -r asset digest; do
       [[ -n "$asset" ]] && signed[$asset]="$digest"
-    done < <(signed_assets "$current" "$version")
+    done <<< "$inventory"
     (( ${#signed[@]} > 0 )) || continue
     listed[$name]=1
     for asset in "${!signed[@]}"; do
