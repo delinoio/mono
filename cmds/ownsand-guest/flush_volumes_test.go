@@ -13,9 +13,12 @@ import (
 
 // fakeVolume describes one volume of the fake Windows volume API.
 type fakeVolume struct {
-	guid     string // `\\?\Volume{...}\`
-	mounts   []string
-	kind     uint32
+	guid   string // `\\?\Volume{...}\`
+	mounts []string
+	kind   uint32
+	// kinds overrides kind for a mount path, so that one volume can list a
+	// stale mount path (DRIVE_NO_ROOT_DIR) next to a fixed one.
+	kinds    map[string]uint32
 	mountErr error
 	flushErr error
 }
@@ -47,6 +50,9 @@ func (f *fakeVolumes) driveType(root string) uint32 {
 	for _, v := range f.volumes {
 		for _, m := range v.mounts {
 			if m == root {
+				if k, ok := v.kinds[m]; ok {
+					return k
+				}
 				return v.kind
 			}
 		}
@@ -128,6 +134,45 @@ func TestFlushVolumesFolderOnlyVolumeIsFlushed(t *testing.T) {
 	}
 	if want := []string{`C:\mounts\data\`}; !reflect.DeepEqual(f.driveTypeArgs, want) {
 		t.Fatalf("drive type roots = %q, want %q", f.driveTypeArgs, want)
+	}
+}
+
+func TestFlushVolumesUsesFirstFixedMountPath(t *testing.T) {
+	t.Parallel()
+	const (
+		stale  = `Z:\`
+		fixed  = `C:\mounts\data\`
+		fixed2 = `D:\`
+		noRoot = 1 // DRIVE_NO_ROOT_DIR
+	)
+	f := &fakeVolumes{volumes: []fakeVolume{
+		{guid: volData, mounts: []string{stale, fixed, fixed2}, kinds: map[string]uint32{stale: noRoot, fixed: driveFixed, fixed2: driveFixed}},
+		{guid: volUSB, mounts: []string{stale, `E:\`}, kinds: map[string]uint32{stale: noRoot, `E:\`: driveRemov}},
+	}}
+	var stderr bytes.Buffer
+	if code := flushVolumes(f, &stderr); code != 0 {
+		t.Fatalf("exit code = %d, stderr %q", code, stderr.String())
+	}
+	if want := []string{strings.TrimSuffix(volData, `\`)}; !reflect.DeepEqual(f.flushed, want) {
+		t.Fatalf("flushed = %q, want %q", f.flushed, want)
+	}
+	// The first volume stops at its first fixed path; the second checks both paths.
+	if want := []string{stale, fixed, stale, `E:\`}; !reflect.DeepEqual(f.driveTypeArgs, want) {
+		t.Fatalf("drive type roots = %q, want %q", f.driveTypeArgs, want)
+	}
+}
+
+func TestFlushVolumesDiagnosticNamesTheFixedMountPath(t *testing.T) {
+	t.Parallel()
+	f := &fakeVolumes{volumes: []fakeVolume{
+		{guid: volData, mounts: []string{`Z:\`, `C:\mounts\data\`}, kinds: map[string]uint32{`Z:\`: 1, `C:\mounts\data\`: driveFixed}, flushErr: errors.New("flush boom")},
+	}}
+	var stderr bytes.Buffer
+	if code := flushVolumes(f, &stderr); code != 1 {
+		t.Fatalf("exit code = %d, want 1", code)
+	}
+	if got := stderr.String(); !strings.Contains(got, `(C:\mounts\data\)`) || strings.Contains(got, `Z:\`) {
+		t.Fatalf("diagnostic %q does not name the fixed mount path only", got)
 	}
 }
 
