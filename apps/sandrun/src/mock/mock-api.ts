@@ -220,6 +220,8 @@ type PersonalApiKey = ApiKey & { userId: string };
 
 const INT64_MAX = 9_223_372_036_854_775_807n;
 const MOCK_GITHUB_ACCOUNT_ID_OFFSET = 1000n;
+// The production API displays `sandrun_` and the first 4 characters after it.
+const API_KEY_DISPLAY_PREFIX_LENGTH = "sandrun_".length + 4;
 
 /**
  * Derive a deterministic GitHub account ID for a linked installation. The
@@ -2833,7 +2835,7 @@ export function createMockTransport(
             apiKeyId: uuidV7(),
             organizationId: org.organization.organizationId,
             name,
-            displayPrefix: value.slice(0, 9),
+            displayPrefix: value.slice(0, API_KEY_DISPLAY_PREFIX_LENGTH),
             state: ApiKeyState.ACTIVE,
             createdAt: ts(),
             expiresAt,

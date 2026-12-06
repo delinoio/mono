@@ -3187,6 +3187,27 @@ test.each([
   },
 );
 
+test("returns the same 12-character display prefix from create and list", async () => {
+  const apiKeys = createClient(
+    ApiKeyService,
+    createMockTransport({
+      createCredentialSecret: () => "sandrun_abcd1234efgh5678",
+    }),
+  );
+  const organizationId = MOCK_IDS.acme;
+  const name = "prefix fixture key";
+  const { apiKey, secret } = await apiKeys.createApiKey({
+    organizationId,
+    name,
+  });
+  expect(secret).toBe("sandrun_abcd1234efgh5678");
+  expect(apiKey?.displayPrefix).toBe("sandrun_abcd");
+  const listed = await apiKeys.listApiKeys({ organizationId });
+  expect(listed.apiKeys.find((key) => key.name === name)?.displayPrefix).toBe(
+    "sandrun_abcd",
+  );
+});
+
 test("capacity refreshes device counts after a runner is deleted", async () => {
   const organizationId = MOCK_IDS.acme;
   const work = createClient(WorkService, createMockTransport());
