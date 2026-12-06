@@ -70,15 +70,40 @@ function meterQuantity(usage: BillingMeterUsage, text: Text): string {
   }
 }
 
-/** The label of the cost of the UTC calendar month of a timestamp. */
-function monthCostLabel(ts: Timestamp | undefined, text: Text): string {
-  if (ts === undefined) return text.t("billing.costThisMonth");
-  const month = timestampDate(ts).toLocaleDateString(text.lang, {
+/**
+ * The UTC calendar month of a timestamp, in the language of the console, or
+ * undefined when the timestamp is absent or outside the range of a date.
+ */
+function utcMonthName(
+  ts: Timestamp | undefined,
+  text: Text,
+): string | undefined {
+  if (ts === undefined) return undefined;
+  const date = timestampDate(ts);
+  if (Number.isNaN(date.getTime())) return undefined;
+  return date.toLocaleDateString(text.lang, {
     month: "long",
     year: "numeric",
     timeZone: "UTC",
   });
+}
+
+/** The label of the cost of the UTC calendar month of a timestamp. */
+function monthCostLabel(ts: Timestamp | undefined, text: Text): string {
+  const month = utcMonthName(ts, text);
+  if (month === undefined) return text.t("billing.costThisMonth");
   return text.t("billing.costInMonth", { month });
+}
+
+/**
+ * The accessible name of the usage table. It names the same UTC month as the
+ * cost label, because both come from the month of the shown response; a
+ * response without a usable month gets a name that claims no month.
+ */
+function usageTableName(ts: Timestamp | undefined, text: Text): string {
+  const month = utcMonthName(ts, text);
+  if (month === undefined) return text.t("billing.usageTable");
+  return text.t("billing.usageTableInMonth", { month });
 }
 
 function AccountsLink() {
@@ -243,7 +268,10 @@ export function BillingSection() {
             </Detail>
           </dl>
           <div className="table-wrap">
-            <table className="table" aria-label={t("billing.usageTable")}>
+            <table
+              className="table"
+              aria-label={usageTableName(data.monthStart, i18n)}
+            >
               <thead>
                 <tr>
                   <th scope="col">{t("billing.meter")}</th>
