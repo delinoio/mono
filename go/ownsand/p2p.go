@@ -427,7 +427,7 @@ func (s *p2pSession) acquireSendTurn(ctx context.Context) error {
 	if s.isDone() {
 		return s.endErr
 	}
-	if err := ctx.Err(); err != nil {
+	if err := contextEnded(ctx); err != nil {
 		return err
 	}
 	select {
@@ -441,6 +441,23 @@ func (s *p2pSession) acquireSendTurn(ctx context.Context) error {
 }
 
 func (s *p2pSession) releaseSendTurn() { <-s.sendTurn }
+
+// contextEnded returns the error of a context that is done, or
+// context.DeadlineExceeded for a context whose deadline has passed while the
+// timer that would cancel it has yet to run, so ctx.Err is still nil. A
+// request in that state must not start a frame: the timer cancels the context
+// a moment later anyway, and a first message written in between would leave a
+// torn frame that only a retirement of the session could undo. A context that
+// is already done reports its own error, which takes priority.
+func contextEnded(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
 
 // send writes one frame as data channel messages of at most 16 KiB.
 //
@@ -479,7 +496,7 @@ func (s *p2pSession) send(ctx context.Context, f *ownsandv1.DataFrame) error {
 		// the first message is written, only retirement can undo it. After the
 		// first message, a frame that is not blocked by the buffer completes.
 		if i == 0 {
-			if err := ctx.Err(); err != nil {
+			if err := contextEnded(ctx); err != nil {
 				return err
 			}
 		}
