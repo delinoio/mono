@@ -784,6 +784,8 @@ test("ends a queue stream with not found when its member leaves the organization
       { signal: watch.signal },
     )
     [Symbol.asyncIterator]();
+  // Cleared in the finally block so the guard timer never outlives the test.
+  let guard: ReturnType<typeof setTimeout> | undefined;
   try {
     await readSnapshotRunnerIds(stream);
     const next = stream.next();
@@ -793,7 +795,9 @@ test("ends a queue stream with not found when its member leaves the organization
         () => "delivered",
         (error: unknown) => error,
       ),
-      new Promise((resolve) => setTimeout(() => resolve("timeout"), 2_000)),
+      new Promise((resolve) => {
+        guard = setTimeout(() => resolve("timeout"), 2_000);
+      }),
     ]);
     await members.removeMember({ organizationId, userId: MOCK_USER });
     await expect(settled).resolves.toMatchObject({
@@ -806,6 +810,7 @@ test("ends a queue stream with not found when its member leaves the organization
       code: Code.NotFound,
     });
   } finally {
+    clearTimeout(guard);
     watch.abort();
     await stream.return?.();
   }
