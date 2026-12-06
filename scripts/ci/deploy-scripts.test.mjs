@@ -1465,6 +1465,31 @@ test("release consumes none-only changesets without tags", { skip }, (t) => {
 });
 
 test(
+  "release fails when changeset version creates its own commit",
+  { skip },
+  (t) => {
+    const { remote, work } = releaseFixture(t);
+    // The repository config sets `commit: false`. Switch it on to make
+    // Changesets commit the versions itself, as a misconfiguration would.
+    writeFileSync(
+      join(work, ".changeset/config.json"),
+      JSON.stringify({ ...JSON.parse(changesetConfig), commit: true }),
+    );
+    commitAll(work, "enable the Changesets commit setting");
+    git(work, "push", "--quiet", "origin", "HEAD:refs/heads/main");
+    const sha = addChangeset(work, "one", { a: "patch" });
+    const before = remoteRefs(remote);
+    const result = runRelease(work, sha, [{ name: "a", version: "0.0.1" }]);
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stdout, /::error::changeset version created a commit/);
+    assert.match(result.stdout, /`commit` setting.*must be false/);
+    assert.notEqual(git(work, "rev-parse", "HEAD"), sha);
+    assert.equal(remoteRefs(remote), before);
+    assert.equal(remoteGit(remote, "tag"), "");
+  },
+);
+
+test(
   "release skips the commit when only ignored packages changed",
   { skip },
   (t) => {

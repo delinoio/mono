@@ -327,3 +327,41 @@ test(
     }
   },
 );
+
+test("rejects a Changesets commit setting other than false", { skip }, (t) => {
+  for (const commit of [
+    "true",
+    '["@changesets/cli/commit", { "skipCI": "version" }]',
+    '"@changesets/cli/commit"',
+  ]) {
+    for (const files of [base, pending]) {
+      const result = run(t, {
+        ...files,
+        "config.json": `{ "commit": ${commit} }\n`,
+      });
+      assert.equal(result.status, 1, result.stdout + result.stderr);
+      assert.match(result.stdout, /::error::.*"commit"/);
+      assert.match(result.stdout, /`commit` setting must be false/);
+      assert.doesNotMatch(result.calls, /version/);
+      assert.doesNotMatch(result.stdout, /"event":"deploy_plan"/);
+    }
+  }
+});
+
+test(
+  "accepts a Changesets commit setting that is false or unset",
+  { skip },
+  (t) => {
+    for (const config of ['{ "commit": false }\n', "{}\n"]) {
+      const result = run(
+        t,
+        { ...pending, "config.json": config },
+        {
+          releases: [release("0.0.1")],
+        },
+      );
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+      assert.equal(result.calls, statusCall + versionCall);
+    }
+  },
+);
