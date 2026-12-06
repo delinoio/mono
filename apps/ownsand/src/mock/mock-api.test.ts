@@ -1930,6 +1930,57 @@ describe("mock createSandbox base image placement", () => {
     });
   });
 
+  describe("Windows guest networking with only an offline compatible device", () => {
+    // The offline Mac advertises the Windows guest; the online build box runs
+    // Linux only, so automatic Windows placement has only an offline candidate.
+    const transport = () =>
+      createMockTransport({ deviceCapabilities: allGuests });
+
+    test.each([
+      ["explicit outbound", { mode: NetworkMode.OUTBOUND }],
+      ["omitted network", undefined],
+    ])(
+      "%s is a permanent rejection and keeps the key reusable",
+      async (_name, network) => {
+        const client = createClient(SandboxService, transport());
+        const listRequest = { organizationId, includeEnded: true };
+        const before = await client.listSandboxes(listRequest);
+        const windows = { ...request(BaseImage.WINDOWS), network };
+
+        for (const deviceId of [undefined, MOCK_IDS.studioMac]) {
+          await expect(
+            client.createSandbox({
+              ...windows,
+              placement: deviceId === undefined ? undefined : { deviceId },
+            }),
+          ).rejects.toMatchObject({ code: Code.FailedPrecondition });
+        }
+        expect(await client.listSandboxes(listRequest)).toEqual(before);
+
+        const { sandbox } = await client.createSandbox({
+          ...request(BaseImage.LINUX),
+          idempotencyKey: windows.idempotencyKey,
+        });
+        expect(sandbox?.deviceId).toBe(MOCK_IDS.buildBox);
+      },
+    );
+
+    test("network mode none stays retryable and an unknown explicit device stays not found", async () => {
+      const client = createClient(SandboxService, transport());
+      const windows = request(BaseImage.WINDOWS);
+      await expect(client.createSandbox(windows)).rejects.toMatchObject({
+        code: Code.Unavailable,
+      });
+      await expect(
+        client.createSandbox({
+          ...windows,
+          network: { mode: NetworkMode.OUTBOUND },
+          placement: { deviceId: uuidV7() },
+        }),
+      ).rejects.toMatchObject({ code: Code.NotFound });
+    });
+  });
+
   test("an explicit incompatible device fails even when another device could run it", async () => {
     // build-box-1 is online and runs Windows; the explicit Linux-only device
     // must not hand the request over to it.
