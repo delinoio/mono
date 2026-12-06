@@ -284,6 +284,41 @@ test("scope-state check separates direct shared entries from imports and persona
   assert.match(text, /An imported-only name never counts as `exists`/);
 });
 
+test("verification and report keep the personal scope unverified without evidence beyond the names exports", () => {
+  const text = skillText();
+  const verify = text.slice(
+    text.indexOf("## 6. Verify"),
+    text.indexOf("## 7. Report"),
+  );
+  const report = text.slice(text.indexOf("## 7. Report"));
+  // The names exports prove name coverage and shared scope only; a personal
+  // override of a shared name leaves all three lists unchanged.
+  assert.match(
+    verify,
+    /Use them to verify name coverage and shared scope only/,
+  );
+  assert.match(
+    verify,
+    /Do not report a personal override as verified from these exports/,
+  );
+  assert.doesNotMatch(
+    verify,
+    /a written personal override must appear in the direct-with-personal list/,
+  );
+  for (const state of ["written", "failed", "confirmed", "unverified"]) {
+    assert.ok(verify.includes(`\`${state}\``), `verify defines ${state}`);
+  }
+  // `confirmed` needs a supported names-only check or the user's confirmation.
+  assert.match(verify, /only when a supported names-only check shows it/);
+  assert.match(verify, /or when the user confirms it/);
+  // The write step records the per-entry outcome that `written` relies on.
+  assert.match(text, /Record the outcome of each write command per entry/);
+  assert.match(
+    report,
+    /Never report a shared-only name as a verified personal override/,
+  );
+});
+
 test(
   "the direct shared pass reuses the inventory command with the extra flags",
   posixOnly,
