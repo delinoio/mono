@@ -10,7 +10,6 @@ import {
   DurationSchema,
   type Timestamp,
   timestampFromMs,
-  timestampMs,
   TimestampSchema,
 } from "@bufbuild/protobuf/wkt";
 import {
@@ -270,7 +269,9 @@ function isEligibleInvitation(invitation: Invitation, at: number): boolean {
   return (
     invitation.state === InvitationState.PENDING &&
     invitation.expireTime !== undefined &&
-    timestampMs(invitation.expireTime) > at
+    // Compare seconds and nanos: rounding the expiry to milliseconds would
+    // treat a sub-millisecond-future expiry as equal to `at` and reject it.
+    compareTimestamps(invitation.expireTime, timestampFromMs(at)) > 0
   );
 }
 
