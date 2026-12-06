@@ -43,20 +43,29 @@ func lifecycleRun(t *testing.T, hooks runHooks, growDisk bool, extra ...string) 
 }
 
 func TestRunReportsReadyOnceTheListenerIsOwned(t *testing.T) {
-	sockCh := make(chan string, 1)
+	// The socket path is published through a value and a close-once signal, so
+	// every ready callback can read it. A repeated callback then returns at
+	// once instead of blocking run, and the count check below fails on the
+	// observed count and not on a timeout.
+	var sockPath string
+	sockKnown := make(chan struct{})
 	readyAt := make(chan error, 1)
 	var calls atomic.Int32
 	hooks := runHooks{ready: func() {
-		calls.Add(1)
+		if calls.Add(1) != 1 {
+			return
+		}
+		<-sockKnown
 		// The listener exists before ready: a dial reaches it.
-		c, err := net.DialTimeout("unix", <-sockCh, 5*time.Second)
+		c, err := net.DialTimeout("unix", sockPath, 5*time.Second)
 		if err == nil {
 			_ = c.Close()
 		}
 		readyAt <- err
 	}}
 	sock, cancel, code := lifecycleRun(t, hooks, false)
-	sockCh <- sock
+	sockPath = sock
+	close(sockKnown)
 	select {
 	case err := <-readyAt:
 		if err != nil {
