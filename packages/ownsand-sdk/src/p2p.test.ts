@@ -2446,6 +2446,42 @@ describe("peer-to-peer data path", () => {
       expect(h.api.callsOf("OpenSession")).toHaveLength(1);
     });
 
+    test("an ICE connection that failed during setup uses the relay and installs no peer session", async () => {
+      const { h, rtc } = p2pSetup(readEmptyFile, {
+        hold: ["setRemoteDescription"],
+        // The channel opens as soon as the held answer is applied.
+        openDelayMs: 0,
+      });
+      h.api.stream(RelayService, "ReadFile", function* () {
+        yield file.accepted();
+        yield file.chunk(0, "relay");
+        yield file.end(5);
+      });
+      const sandbox = h.client.sandbox(SANDBOX);
+      const read = () => sandbox.readFileBytes("/file");
+      const first = read();
+      await h.clock.advance(1_000);
+      expect(rtc.held("setRemoteDescription")).toBe(1);
+
+      // The ICE failure is reported while the answer is pending, before any
+      // session exists to listen for it.
+      rtc.emitIceState("failed");
+      rtc.release("setRemoteDescription");
+
+      expect(text(await h.clock.run(first))).toBe("relay");
+      expect(rtc.channels[0]!.readyState).toBe("closed");
+      expect(rtc.closedConnections).toBe(1);
+      expect(rtc.frames).toHaveLength(0);
+      expect(sandbox.transport).toBe(DataPathTransport.RELAY);
+
+      expect(text(await h.clock.run(read()))).toBe("relay");
+      expect(rtc.connections).toHaveLength(1);
+      expect(rtc.frames).toHaveLength(0);
+      expect(h.api.callsOf("OpenSession")).toHaveLength(1);
+      expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(2);
+      expect(h.api.callsOf("ReadFile")).toHaveLength(2);
+    });
+
     test("a disconnected ICE connection keeps the peer session", async () => {
       const { h, rtc } = p2pSetup(readEmptyFile);
       const sandbox = h.client.sandbox(SANDBOX);
