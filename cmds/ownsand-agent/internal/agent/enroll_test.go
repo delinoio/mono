@@ -9,6 +9,8 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -133,21 +135,90 @@ func TestEnrollCallerCancellationEndsRequest(t *testing.T) {
 	}
 }
 
+// controlledDeadlineContext is a caller context whose deadline passes when
+// the test calls expire, not when a timer fires. It reports a deadline that
+// is earlier than the enrollment deadline, so Enroll treats it as a caller
+// deadline, and it ends with context.DeadlineExceeded like a timed-out
+// context. A timer that starts before Enroll cannot show that the call
+// reached the control plane before the deadline: a slow setup could pass the
+// deadline first.
+type controlledDeadlineContext struct {
+	// Context is the test's context. Only its values and its end are used:
+	// Done and Err are the controlled context's own, because a context that
+	// returned the embedded Done channel would let derived contexts find the
+	// embedded cancel context and copy its Canceled error instead of this
+	// context's DeadlineExceeded.
+	context.Context
+	deadline time.Time
+	done     chan struct{}
+	doneOnce sync.Once
+	expired  atomic.Bool
+}
+
+func newControlledDeadlineContext(t *testing.T, deadline time.Time) *controlledDeadlineContext {
+	t.Helper()
+	c := &controlledDeadlineContext{Context: t.Context(), deadline: deadline, done: make(chan struct{})}
+	stop := context.AfterFunc(c.Context, c.closeDone)
+	t.Cleanup(func() { stop() })
+	return c
+}
+
+func (c *controlledDeadlineContext) closeDone() { c.doneOnce.Do(func() { close(c.done) }) }
+
+func (c *controlledDeadlineContext) Deadline() (time.Time, bool) { return c.deadline, true }
+
+func (c *controlledDeadlineContext) Done() <-chan struct{} { return c.done }
+
+// Err reports DeadlineExceeded once expire ran. expire sets the flag before
+// it closes Done, so a reader that saw Done closed sees the flag.
+func (c *controlledDeadlineContext) Err() error {
+	if c.expired.Load() {
+		return context.DeadlineExceeded
+	}
+	return c.Context.Err()
+}
+
+// expire makes the context's deadline pass now.
+func (c *controlledDeadlineContext) expire() {
+	c.expired.Store(true)
+	c.closeDone()
+}
+
+// awaitEnrollResult waits for the result of an enrollAsync call, and fails
+// the test with what when the call does not return in time.
+func awaitEnrollResult(t *testing.T, result <-chan enrollResult, what string) enrollResult {
+	t.Helper()
+	select {
+	case r := <-result:
+		return r
+	case <-time.After(10 * time.Second):
+		t.Fatalf("timed out waiting for %s", what)
+		return enrollResult{}
+	}
+}
+
 // TestEnrollEarlierCallerDeadlineWins checks that a caller deadline that is
 // shorter than the enrollment deadline ends the call as the caller's
-// deadline, not as the enrollment timeout.
+// deadline, not as the enrollment timeout. The deadline passes only after the
+// call reached the control plane.
 func TestEnrollEarlierCallerDeadlineWins(t *testing.T) {
-	_, st, client := stalledEnrollSetup(t, time.Hour)
+	cp, st, client := newEnrollFixture(t)
+	client.AuthTimeout = time.Hour
+	hold := cp.HoldNextEnroll()
+	ctx := newControlledDeadlineContext(t, time.Now().Add(30*time.Minute))
 
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-	began := time.Now()
-	_, err := Enroll(ctx, st, client, testcp.Token, "host", quietLogger())
-	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrEnrollTimeout) {
-		t.Fatalf("enroll error = %v, want the caller's deadline", err)
+	result := enrollAsync(t, ctx, st, client)
+	if err := waitForEnrollArrival(hold, result); err != nil {
+		t.Fatalf("wait for enrollment: %v", err)
 	}
-	if took := time.Since(began); took > 10*time.Second {
-		t.Fatalf("enroll took %s", took)
+	expired := time.Now()
+	ctx.expire()
+	r := awaitEnrollResult(t, result, "enrollment to return after the caller deadline")
+	if !errors.Is(r.err, context.DeadlineExceeded) || errors.Is(r.err, ErrEnrollTimeout) {
+		t.Fatalf("enroll error = %v, want the caller's deadline", r.err)
+	}
+	if took := time.Since(expired); took > 10*time.Second {
+		t.Fatalf("enroll took %s to return after the deadline", took)
 	}
 	requirePendingKey(t, st)
 }
@@ -280,17 +351,31 @@ func TestEnrollRejectsReplyAfterCancellation(t *testing.T) {
 }
 
 // TestEnrollRejectsReplyAfterCallerDeadline checks the same for a caller
-// deadline that is shorter than the enrollment deadline.
+// deadline that is shorter than the enrollment deadline. The deadline passes
+// only after the call reached the fake, which then answers.
 func TestEnrollRejectsReplyAfterCallerDeadline(t *testing.T) {
 	cp, st, client := newEnrollFixture(t)
 	client.AuthTimeout = time.Hour
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-	t.Cleanup(cancel)
-	client.Agent = lateReplyAgent{client.Agent, func(ctx context.Context) { <-ctx.Done() }}
+	ctx := newControlledDeadlineContext(t, time.Now().Add(30*time.Minute))
+	entered := make(chan struct{})
+	var enteredOnce sync.Once
+	client.Agent = lateReplyAgent{client.Agent, func(ctx context.Context) {
+		enteredOnce.Do(func() { close(entered) })
+		<-ctx.Done()
+	}}
 
-	_, err := Enroll(ctx, st, client, testcp.Token, "host", quietLogger())
-	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrEnrollTimeout) {
-		t.Fatalf("enroll error = %v, want the caller's deadline", err)
+	result := enrollAsync(t, ctx, st, client)
+	select {
+	case <-entered:
+	case r := <-result:
+		t.Fatalf("enrollment returned before reaching the control plane: error = %v", r.err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for enrollment to reach the control plane")
+	}
+	ctx.expire()
+	r := awaitEnrollResult(t, result, "enrollment to return after the caller deadline")
+	if !errors.Is(r.err, context.DeadlineExceeded) || errors.Is(r.err, ErrEnrollTimeout) {
+		t.Fatalf("enroll error = %v, want the caller's deadline", r.err)
 	}
 	pubKey := requireNothingPersisted(t, st)
 	requireRetryEnrolls(t, cp, st, client, pubKey)
