@@ -524,6 +524,63 @@ func TestRunReportsInvalidLogLevelThroughTheHook(t *testing.T) {
 	}
 }
 
+// TestRunReportsArgumentParseFailuresThroughTheHook checks that a
+// service-style hook receives the fixed message for a flag that does not
+// parse, that the parser writes nothing to standard error, that the log
+// never opens, and that the message omits the rejected argument and path.
+func TestRunReportsArgumentParseFailuresThroughTheHook(t *testing.T) {
+	const sentinel = "sentinel-argument"
+	for name, args := range map[string][]string{
+		"unknown flag":      {"--" + sentinel, "--state-dir", "private-state-sentinel"},
+		"missing value":     {"--state-dir"},
+		"malformed boolean": {"--grow-disk=" + sentinel, "--state-dir", "private-state-sentinel"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var messages []string
+			opened := false
+			openLog := func(string) (logOutput, error) {
+				opened = true
+				return logOutput{W: io.Discard}, nil
+			}
+			code := runWithHooks(context.Background(), args, openLog,
+				runHooks{invalidArguments: func(m string) { messages = append(messages, m) }})
+			if code != 2 || opened {
+				t.Fatalf("exit code %d, log opened %t; want 2, false", code, opened)
+			}
+			if len(messages) != 1 || messages[0] != invalidArgumentsMessage {
+				t.Fatalf("got messages %q, want one %q", messages, invalidArgumentsMessage)
+			}
+			if strings.Contains(messages[0], sentinel) || strings.Contains(messages[0], "private-state") {
+				t.Errorf("message %q leaks a rejected argument or path", messages[0])
+			}
+		})
+	}
+}
+
+// TestRunKeepsTheParserOutputWithoutTheArgumentsHook checks that a
+// foreground run still reports a flag that does not parse on standard
+// error and returns 2.
+func TestRunKeepsTheParserOutputWithoutTheArgumentsHook(t *testing.T) {
+	// Not parallel: it replaces the process standard error.
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := os.Stderr
+	os.Stderr = w
+	code := run(context.Background(), []string{"--no-such-flag"}, nil)
+	os.Stderr = saved
+	_ = w.Close()
+	out, err := io.ReadAll(r)
+	_ = r.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code != 2 || !strings.Contains(string(out), "no-such-flag") {
+		t.Fatalf("exit code %d, standard error %q; want 2 and the parser text", code, out)
+	}
+}
+
 // TestRunLogsInvalidClockModeThroughTheServiceLog checks the clock error
 // record of a run with a log output, also at the error level.
 func TestRunLogsInvalidClockModeThroughTheServiceLog(t *testing.T) {

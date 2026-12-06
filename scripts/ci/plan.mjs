@@ -467,7 +467,11 @@ const PUBLICATION_VARIABLES = Object.freeze([
   "GITHUB_STEP_SUMMARY",
 ]);
 
-export function main(env = process.env, cwd = process.cwd()) {
+// Without `cwd`, Git inherits the OS working directory and the verified root
+// is used for the whole run. `process.cwd()` would hold U+FFFD for each invalid
+// byte of a non-UTF-8 checkout path and could name a decoded sibling directory
+// instead of the checkout.
+export function main(env = process.env, cwd) {
   // Check the publication targets before any selection or logging so a missing
   // variable fails closed with nothing printed or written.
   for (const name of PUBLICATION_VARIABLES) {
@@ -477,7 +481,7 @@ export function main(env = process.env, cwd = process.cwd()) {
       );
     }
   }
-  const diffPlan = plan(cwd, env.CI_BASE, env.CI_HEAD);
+  const diffPlan = plan(cwd ?? repositoryRoot(), env.CI_BASE, env.CI_HEAD);
   // Branch-wide cancellation can cancel a main-push run before its Go, Rust,
   // fixtures, e2e, workspace or workflows jobs finish, and the next push then
   // compares only against its own parent. Every main push therefore runs the

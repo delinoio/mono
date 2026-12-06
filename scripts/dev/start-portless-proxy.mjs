@@ -260,13 +260,20 @@ function parsePort(value) {
   return number >= 1 && number <= 65535 ? number : null;
 }
 
-function defaultHttpsMode() {
+// Match the pinned CLI's mode selection. An explicit PORTLESS_UNPRIVILEGED
+// (even `0`) decides the privilege mode; without it the persisted
+// `proxy.unprivileged` marker in the state directory does, and an unprivileged
+// proxy serves plain HTTP unless PORTLESS_HTTPS is set. `persistedUnprivileged`
+// is only passed for a state directory whose trusted marker was read.
+function defaultHttpsMode(persistedUnprivileged = false) {
   const https = process.env.PORTLESS_HTTPS;
-  const unprivileged = process.env.PORTLESS_UNPRIVILEGED;
+  const unprivilegedSetting = process.env.PORTLESS_UNPRIVILEGED;
+  const unprivileged =
+    unprivilegedSetting === undefined
+      ? persistedUnprivileged
+      : unprivilegedSetting === "1" || unprivilegedSetting === "true";
   return (
-    https !== "0" &&
-    https !== "false" &&
-    (https !== undefined || (unprivileged !== "1" && unprivileged !== "true"))
+    https !== "0" && https !== "false" && (https !== undefined || !unprivileged)
   );
 }
 
@@ -722,7 +729,13 @@ export async function startPortlessProxy({ signal } = {}) {
     stateOverride && requestedPort === null
       ? await checkCustomStateProxy(
           stateDir,
-          defaultHttpsMode() ? DefaultProxyPort : DefaultHttpProxyPort,
+          defaultHttpsMode(
+            // An empty marker file still counts: the pinned CLI checks only
+            // that it exists. An untrusted state directory yields no marker.
+            readTrustedState(stateDir)("proxy.unprivileged") !== null,
+          )
+            ? DefaultProxyPort
+            : DefaultHttpProxyPort,
           signal,
         )
       : await checkProxyState(stateDir, guardPort, requestedPort, signal);

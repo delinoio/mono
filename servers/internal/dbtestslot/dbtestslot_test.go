@@ -80,22 +80,65 @@ func TestSubtestsShareTheSlotOfTheirTopLevelTest(t *testing.T) {
 	}
 }
 
+// barrierTimeout bounds the wait of a test for its peers, so that a peer that
+// failed before it arrived fails the test instead of hanging it.
+const barrierTimeout = 10 * time.Second
+
+// barrier lets a fixed number of parallel subtests wait for each other.
+type barrier struct{ wg sync.WaitGroup }
+
+func newBarrier(parties int) *barrier {
+	b := &barrier{}
+	b.wg.Add(parties)
+	return b
+}
+
+// arrive reports that the caller reached the barrier, and waits until all
+// parties arrived.
+func (b *barrier) arrive(t testing.TB) {
+	t.Helper()
+	b.wg.Done()
+	done := make(chan struct{})
+	go func() {
+		b.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(barrierTimeout):
+		t.Fatal("the other top-level test did not reach the barrier")
+	}
+}
+
 func TestEachTopLevelTestTakesItsOwnSlot(t *testing.T) {
 	t.Parallel()
 	var l Limiter
 	f := &fakeLocker{}
-	// Subtests of this test stand in for two top-level tests. Their names
-	// share the first element, so name the top-level test explicitly.
-	for _, root := range []string{"first", "second"} {
-		t.Run(root, func(t *testing.T) {
-			l.acquireAs(t, root, "server", f.lock)
-			if got := f.held.Load(); got != 1 {
-				t.Errorf("held slots in %s = %d, want 1", root, got)
-			}
-		})
-	}
-	if got := f.locks.Load(); got != 2 {
-		t.Fatalf("slot locks = %d, want 2", got)
+	roots := []string{"first", "second"}
+	// Both roots hold their slot at the same time, as two top-level tests
+	// that run in parallel do. When the roots shared one slot, the second
+	// acquire would join the hold of the first and the fake locker would
+	// see one slot.
+	acquired, checked := newBarrier(len(roots)), newBarrier(len(roots))
+	t.Run("group", func(t *testing.T) {
+		// Subtests of this test stand in for two top-level tests. Their
+		// names share the first element, so name the top-level test
+		// explicitly.
+		for _, root := range roots {
+			t.Run(root, func(t *testing.T) {
+				t.Parallel()
+				l.acquireAs(t, root, "server", f.lock)
+				acquired.arrive(t)
+				if got := f.held.Load(); got != int32(len(roots)) {
+					t.Errorf("held slots while %s and its peer run = %d, want %d", root, got, len(roots))
+				}
+				// Keep the slot until the peer checked the count too.
+				checked.arrive(t)
+			})
+		}
+	})
+	if got := f.locks.Load(); got != int32(len(roots)) {
+		t.Fatalf("slot locks = %d, want %d", got, len(roots))
 	}
 	if got := f.held.Load(); got != 0 {
 		t.Fatalf("held slots after the tests = %d, want 0", got)
