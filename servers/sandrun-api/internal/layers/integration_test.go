@@ -714,8 +714,11 @@ func TestReencryptKeepsConcurrentReplacement(t *testing.T) {
 			func() (int64, error) { return w.l.Links.Reencrypt(ctx, ring) }},
 	} {
 		// The held update stands in for a replacement that commits after
-		// the job's scan.
-		holder := holdTx(t, w.env, tc.hold, tc.arg, replaced)
+		// the job's scan. It holds a connection outside the application
+		// pool, so the job still gets a pool connection when the test
+		// database URL limits the pool to one connection
+		// (pool_max_conns=1).
+		holder := holdTxOutsidePool(t, w.env, tc.hold, tc.arg, replaced)
 		type result struct {
 			n   int64
 			err error
