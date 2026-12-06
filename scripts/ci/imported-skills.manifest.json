@@ -21,7 +21,7 @@
         "references/mvcc-transactions.md": "30f871d4690a3ab9c7cb69f72cd4232e48f2288f265f5c27456caad89f542a91",
         "references/mvcc-vacuum.md": "047124528748dd86c557323d95caa4a5d4a34d00c8db4cd8e44fe0ff164c4c5c",
         "references/optimization-checklist.md": "7babe582af123bc5e9772cb4c311914093a07faf3a18aa4d0ff8f85abc673c99",
-        "references/partitioning.md": "28d8d83cd74641fad3b8cb203620d8243b074ccb8c9df1130b851db8f1eec32d",
+        "references/partitioning.md": "0b9913e80a925d51c0594f51e7465f243b3e26ae63472d56b71dcbc0efe33b91",
         "references/pgbouncer-configuration.md": "fecdff9ec2fcba18226c27ed5e9cebaabaa03bbff74bad2c8a56a781714a7f79",
         "references/process-architecture.md": "b4a184c197bd5b097708121815f33d0f8e1bd67a6433da2653d5b073d2758476",
         "references/ps-cli-api-insights.md": "1cddacf618c61f41574a79776ffc04bf811a42f8b6562fcac9d44c97d8ce9e30",
