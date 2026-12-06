@@ -66,8 +66,8 @@ func openLogForTest(t *testing.T, dir string, limit int64) logOutput {
 }
 
 // parseLogRecords parses data as JSON log lines. It returns an error for a
-// nonempty line that is not a JSON object, so that stray plain-text output
-// fails the caller instead of being skipped.
+// nonempty line that is not a JSON object, including the JSON literal null,
+// so that stray plain-text output fails the caller instead of being skipped.
 func parseLogRecords(data string) ([]map[string]any, error) {
 	var records []map[string]any
 	for _, line := range strings.Split(data, "\n") {
@@ -77,6 +77,11 @@ func parseLogRecords(data string) ([]map[string]any, error) {
 		var record map[string]any
 		if err := json.Unmarshal([]byte(line), &record); err != nil {
 			return nil, fmt.Errorf("log line %q is not a JSON object: %w", line, err)
+		}
+		// Unmarshaling the JSON literal null into a map succeeds and leaves
+		// the map nil, but null is not an object. An empty object stays valid.
+		if record == nil {
+			return nil, fmt.Errorf("log line %q is not a JSON object", line)
 		}
 		records = append(records, record)
 	}
@@ -106,10 +111,15 @@ func TestParseLogRecordsRejectsPlainText(t *testing.T) {
 	if err != nil || len(got) != 2 {
 		t.Fatalf("JSON lines: got %d records, error %v; want 2 records", len(got), err)
 	}
+	if got, err := parseLogRecords("{}\n"); err != nil || len(got) != 1 {
+		t.Fatalf("empty object: got %d records, error %v; want 1 record", len(got), err)
+	}
 	for name, data := range map[string]string{
 		"plain text before a record": "diagnostic: rotation failed\n" + record + "\n",
 		"plain text after a record":  record + "\nsomething went wrong\n",
 		"non-object JSON":            record + "\n[1]\n",
+		"null literal":               record + "\nnull\n",
+		"null literal alone":         "null\n",
 		"truncated record":           record + "\n{\"level\":\n",
 	} {
 		if _, err := parseLogRecords(data); err == nil {
