@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect"
@@ -395,6 +396,120 @@ func TestEnrollRejectsReplyAfterEnrollmentDeadline(t *testing.T) {
 	}
 	pubKey := requireNothingPersisted(t, st)
 	requireRetryEnrolls(t, cp, st, client, pubKey)
+}
+
+// enrollAtDeadlineFixture returns a store and a client for a synctest
+// bubble. The client uses no network: the fake Agent answers in place of
+// it. Its Enroll call answers with a nominal success at the instant of the
+// call context's deadline, which the bubble's fake clock makes exact.
+func enrollAtDeadlineFixture(t *testing.T, authTimeout time.Duration) (*store.Store, *cpclient.Client) {
+	t.Helper()
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := cpclient.New("http://127.0.0.1:1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.AuthTimeout = authTimeout
+	client.Agent = lateReplyAgent{client.Agent, func(ctx context.Context) {
+		deadline, ok := ctx.Deadline()
+		if !ok {
+			t.Error("the Enroll call has no deadline")
+			return
+		}
+		time.Sleep(time.Until(deadline))
+	}}
+	return st, client
+}
+
+// requireOnTimeRetryReusesKey checks that a retry whose reply is on time
+// enrolls with the pending key that the rejected reply left.
+func requireOnTimeRetryReusesKey(t *testing.T, st *store.Store, client *cpclient.Client, pubKey []byte) {
+	t.Helper()
+	client.Agent = lateReplyAgent{client.Agent, func(context.Context) {}}
+	id, err := Enroll(t.Context(), st, client, testcp.Token, "host", quietLogger())
+	if err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if id.DeviceID != "late-device" {
+		t.Fatalf("retry identity: %+v", id)
+	}
+	key, err := identity.FromSeed(id.PrivateKeySeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(key.PublicKey(), pubKey) {
+		t.Fatalf("retry key = %x, want the pending key %x", key.PublicKey(), pubKey)
+	}
+}
+
+// TestEnrollRejectsReplyAtCallerDeadline checks that a success reply that
+// returns at exactly the caller's deadline completes nothing, whether or not
+// the deadline timer published the context's error first. The reply ends
+// with the caller's deadline, not the enrollment timeout, and a retry
+// enrolls with the pending key.
+func TestEnrollRejectsReplyAtCallerDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st, client := enrollAtDeadlineFixture(t, time.Hour)
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+
+		_, err := Enroll(ctx, st, client, testcp.Token, "host", quietLogger())
+		if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrEnrollTimeout) {
+			t.Fatalf("enroll error = %v, want the caller's deadline", err)
+		}
+		pubKey := requireNothingPersisted(t, st)
+		requireOnTimeRetryReusesKey(t, st, client, pubKey)
+	})
+}
+
+// TestEnrollRejectsReplyAtEnrollmentDeadline checks the same for the
+// enrollment deadline: a reply at exactly the deadline instant completes
+// nothing and ends with ErrEnrollTimeout.
+func TestEnrollRejectsReplyAtEnrollmentDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st, client := enrollAtDeadlineFixture(t, 30*time.Second)
+
+		_, err := Enroll(t.Context(), st, client, testcp.Token, "host", quietLogger())
+		if !errors.Is(err, ErrEnrollTimeout) || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("enroll error = %v, want ErrEnrollTimeout and DeadlineExceeded", err)
+		}
+		pubKey := requireNothingPersisted(t, st)
+		requireOnTimeRetryReusesKey(t, st, client, pubKey)
+	})
+}
+
+// TestEnrollRejectsReplyAtDeadlineBeforeTimer checks, without a timer race,
+// the state between the deadline and its timer: the call context has a
+// deadline that is not after the clock and no error yet. The enrollment
+// deadline is classified like the timer-published one.
+func TestEnrollRejectsReplyAtDeadlineBeforeTimer(t *testing.T) {
+	t.Run("elapsed deadline without error", func(t *testing.T) {
+		ctx := newControlledDeadlineContext(t, time.Now().Add(-time.Second))
+		if ctx.Err() != nil || !enrollDeadlineElapsed(ctx) {
+			t.Fatalf("enrollDeadlineElapsed = %v with error %v, want true without error", enrollDeadlineElapsed(ctx), ctx.Err())
+		}
+	})
+	t.Run("future deadline", func(t *testing.T) {
+		ctx := newControlledDeadlineContext(t, time.Now().Add(time.Hour))
+		if enrollDeadlineElapsed(ctx) {
+			t.Fatal("enrollDeadlineElapsed = true before the deadline")
+		}
+	})
+	t.Run("no deadline", func(t *testing.T) {
+		if enrollDeadlineElapsed(t.Context()) {
+			t.Fatal("enrollDeadlineElapsed = true without a deadline")
+		}
+	})
+	t.Run("ended context", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if !enrollDeadlineElapsed(ctx) {
+			t.Fatal("enrollDeadlineElapsed = false after the context ended")
+		}
+	})
 }
 
 // TestEnrollOnTimeReplyCompletes is the control: the same fake answering in
