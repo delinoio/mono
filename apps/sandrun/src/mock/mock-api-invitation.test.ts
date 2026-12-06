@@ -434,6 +434,91 @@ describe("mock invitation lifecycle", () => {
     },
   );
 
+  describe("sub-millisecond expiry", () => {
+    // `timestampMs` rounds nanos to milliseconds, so an expiry less than a
+    // millisecond after the clock must still count as eligible.
+    const withNanos = (ms: number, nanos: number) => ({
+      ...timestampFromMs(ms),
+      nanos,
+    });
+    const fixture = (
+      organizationId: string,
+      invitationId: string,
+      expireTime: ReturnType<typeof timestampFromMs>,
+    ) => ({
+      organizationId,
+      invitationId,
+      secret: `sri_mock_${invitationId}`,
+      createdByUserId: "mock-user-ada",
+      role: Role.MEMBER,
+      state: InvitationState.PENDING,
+      expireTime,
+    });
+    // START_TIME is a whole second, so its nanos are 0.
+    const expiries = {
+      atClock: timestampFromMs(START_TIME),
+      beforeClock: timestampFromMs(START_TIME - 1),
+      justAfterClock: withNanos(START_TIME, 100_000),
+    };
+
+    test("lists and revokes only an invitation that expires after the clock", async () => {
+      const organizationId = MOCK_IDS.acme;
+      const { members } = connectToMock({
+        invitationFixtures: [
+          fixture(organizationId, "at-clock", expiries.atClock),
+          fixture(organizationId, "before-clock", expiries.beforeClock),
+          fixture(organizationId, "just-after", expiries.justAfterClock),
+        ],
+      });
+      const listIds = async () =>
+        (await members.listInvitations({ organizationId })).invitations.map(
+          (invitation) => invitation.invitationId,
+        );
+
+      expect(await listIds()).toEqual(["just-after"]);
+      for (const invitationId of ["at-clock", "before-clock"]) {
+        await expect(
+          members.revokeInvitation({ organizationId, invitationId }),
+        ).rejects.toMatchObject({ code: Code.FailedPrecondition });
+      }
+      const revoked = await members.revokeInvitation({
+        organizationId,
+        invitationId: "just-after",
+      });
+      expect(revoked.invitation?.state).toBe(InvitationState.REVOKED);
+      expect(await listIds()).toEqual([]);
+    });
+
+    test("accepts only an invitation that expires after the clock", async () => {
+      const organizationId = MOCK_IDS.contoso;
+      const rejected = [
+        fixture(organizationId, "at-clock", expiries.atClock),
+        fixture(organizationId, "before-clock", expiries.beforeClock),
+      ];
+      const accepted = fixture(
+        organizationId,
+        "just-after",
+        expiries.justAfterClock,
+      );
+      const { members } = connectToMock({
+        invitationFixtures: [...rejected, accepted],
+      });
+
+      for (const { secret } of rejected) {
+        await expect(
+          members.acceptInvitation({ invitationSecret: secret }),
+        ).rejects.toMatchObject({ code: Code.NotFound });
+      }
+      const joined = await members.acceptInvitation({
+        invitationSecret: accepted.secret,
+      });
+      expect(joined.member).toMatchObject({
+        organizationId,
+        userId: MOCK_USER,
+      });
+    });
+  });
+
   test("audits each membership under its own ID when the same user rejoins", async () => {
     const userId = "mock-invitee";
     const { members, audit } = connectToMock({
