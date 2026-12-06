@@ -697,13 +697,19 @@ func (f *Fake) Send(event string, payload any) (string, int) {
 }
 
 // SendRaw delivers a body with explicit headers (for signature tests)
-// without recording it.
+// without recording it. Like GitHub's webhook delivery, it does not follow
+// redirects: the first response of the target is the delivery result, so a
+// 302 is reported as 302 and the redirect destination receives no request.
 func (f *Fake) SendRaw(headers map[string]string, body []byte) int {
 	req, _ := http.NewRequest(http.MethodPost, f.Target, bytes.NewReader(body))
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	resp, err := f.TargetClient.Do(req)
+	// Copy the supplied client so its Transport and Timeout stay in use
+	// without changing the redirect policy of the caller's client.
+	client := *f.TargetClient
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Do(req)
 	if err != nil {
 		return 0
 	}
