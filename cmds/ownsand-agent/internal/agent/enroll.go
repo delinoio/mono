@@ -130,12 +130,14 @@ func Enroll(ctx context.Context, st *store.Store, cp *cpclient.Client, token, na
 	// out, so complete nothing. The pending key stays and a retry enrolls
 	// with it, as for a transport error. The client can return a nominal
 	// reply even after its context ended, because the response may already
-	// be in flight when the context ends.
+	// be in flight when the context ends. A reply that arrives at or after
+	// the deadline also counts as late when the deadline timer has not yet
+	// published the context's error (enrollDeadlineElapsed).
 	if ctx.Err() != nil {
 		logger.Error("enrollment reply arrived after the caller's context ended", "error", ctx.Err())
 		return nil, fmt.Errorf("agent: enroll: %w", ctx.Err())
 	}
-	if rctx.Err() != nil {
+	if enrollDeadlineElapsed(rctx) {
 		if callerDeadlineFirst(ctx, rctx) {
 			// The caller's own deadline ended the call; its timer can fire
 			// just before ctx reports it. Report it as the caller's error.
@@ -176,6 +178,20 @@ func Enroll(ctx context.Context, st *store.Store, cp *cpclient.Client, token, na
 	}
 	logger.Info("enrolled", "device_id", id.DeviceID, "organization_id", id.OrganizationID)
 	return id, nil
+}
+
+// enrollDeadlineElapsed reports whether the Enroll call's context has ended
+// or its deadline has been reached. The context publishes its deadline error
+// from a timer, so a reply processed at or after the deadline can still see
+// a nil Err; the clock decides then. The deadline is the earlier of the
+// caller's and the enrollment deadline, so this also covers a caller
+// deadline whose timer has not fired.
+func enrollDeadlineElapsed(rctx context.Context) bool {
+	if rctx.Err() != nil {
+		return true
+	}
+	deadline, ok := rctx.Deadline()
+	return ok && !time.Now().Before(deadline)
 }
 
 // callerDeadlineFirst reports whether the caller's context ends the call no
