@@ -209,6 +209,75 @@ func TestPausedPeerAttachResumesAtRequestedOffset(t *testing.T) {
 	}
 }
 
+// TestPausedPeerAttachResetsConsecutiveSessionFailures checks that a paused
+// event ends a run of failed peer sessions: the failures before the paused
+// event and those after the resume are not consecutive, so an attach that
+// loses five sessions, pauses, resumes and loses one more session completes,
+// while six failed sessions in a row still end it with a data path error.
+func TestPausedPeerAttachResetsConsecutiveSessionFailures(t *testing.T) {
+	t.Parallel()
+	const failedBeforePause = 5
+	for _, tc := range []struct {
+		name   string
+		paused bool
+		// wantSessions is the number of peer sessions the attach opens. The
+		// paused session stays open, serves the request that follows the
+		// resume and retires there, so it counts as the sixth session.
+		wantSessions int
+		wantErr      bool
+	}{
+		{name: "pause between the failures", paused: true, wantSessions: failedBeforePause + 2},
+		{name: "six consecutive failures", paused: false, wantSessions: failedBeforePause + 1, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cp := newFakeCP(t)
+			cp.agent.run = func(_ []string, e *fakeExec) {
+				e.write(0, []byte("after"))
+				e.finish(exitedEvent(0))
+			}
+			id := mustID(t)
+			cp.agent.startExec(cp, &ownsandv1.ExecRequest{ExecId: id, Command: []string{"x"}})
+			s := cp.handle(t, cp.client(t, TransportPeerToPeer))
+			retire := retireInstalledSession(s)
+			cp.p2pScript = func(n int) p2pAction {
+				switch {
+				case n <= failedBeforePause:
+					// The session retires before the agent serves the attach.
+					return p2pAction{onRequest: retire}
+				case n == failedBeforePause+1 && tc.paused:
+					return peerExecReply(&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Paused{Paused: &ownsandv1.ExecPaused{}}})
+				case n == failedBeforePause+1:
+					return p2pAction{onRequest: retire}
+				case n == failedBeforePause+2:
+					return p2pAction{onRequest: retire}
+				}
+				return p2pAction{}
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			var output []byte
+			result, err := s.AttachExec(ctx, id, AttachParams{OnEvent: func(e ExecEvent) error {
+				if e.Kind == ExecEventStdout {
+					output = append(output, e.Data...)
+				}
+				return nil
+			}})
+			if tc.wantErr {
+				var dp *DataPathError
+				if result != nil || !errors.As(err, &dp) {
+					t.Fatalf("result = %+v, error = %v, want a data path error", result, err)
+				}
+			} else if err != nil || result == nil || result.Kind != ExecResultExited || string(output) != "after" {
+				t.Fatalf("result = %+v, error = %v, output = %q", result, err, output)
+			}
+			if got := cp.openSessionCount(); got != tc.wantSessions {
+				t.Errorf("%d sessions, want %d", got, tc.wantSessions)
+			}
+		})
+	}
+}
+
 func TestPausedPeerAttachCloseBetweenPolls(t *testing.T) {
 	t.Parallel()
 	cp := newFakeCP(t)

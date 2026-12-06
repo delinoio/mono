@@ -34,10 +34,16 @@
 # writing or restarting.
 # After a successful write, restart Docker and verify its active log driver.
 # For an unchanged file, check the active driver first. Restart if the check
-# fails or reports another driver, for example after an interrupted run.
+# fails, times out or reports another driver, for example after an interrupted
+# run.
+# Every query of the active driver stops after 25 seconds (GNU `timeout` with
+# SIGKILL), so a daemon that accepts the connection but never answers cannot
+# block provisioning while it holds the proxy lock. A timeout of the first
+# query takes the restart path (after the route guard, if any). A timeout
+# after the restart prints a diagnostic and exits non-zero.
 #
-# The JSON handling needs python3, which Ubuntu 24.04 images include; the
-# script adds no package.
+# The JSON handling needs python3 and the deadline needs GNU coreutils
+# `timeout`; Ubuntu 24.04 images include both and the script adds no package.
 set -euo pipefail
 
 if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4) )); then
@@ -50,6 +56,11 @@ if (( $# > 2 )); then
 fi
 if ! command -v python3 > /dev/null 2>&1; then
   echo "error: configure-docker-logs.sh needs python3 to edit the Docker daemon configuration." >&2
+  exit 1
+fi
+
+if ! command -v timeout > /dev/null 2>&1; then
+  echo "error: configure-docker-logs.sh needs GNU coreutils timeout to bound the Docker log driver query." >&2
   exit 1
 fi
 
@@ -258,16 +269,28 @@ except OSError:
 sys.exit(10)
 PY
 
+# Exit status of GNU timeout when it had to send SIGKILL (128 + 9).
+readonly log_query_killed_status=137
+
 active_log_driver() {
   # Query the system daemon even if the caller has selected another context.
-  DOCKER_CONTEXT= docker --host unix:///var/run/docker.sock info --format '{{.LoggingDriver}}'
+  # A daemon that accepts the connection but never answers would hold the
+  # caller's proxy lock forever, so stop each query after 25 seconds. Kill
+  # the process group with SIGKILL so a client that ignores TERM cannot
+  # outlive the limit.
+  DOCKER_CONTEXT= timeout --signal=KILL 25s docker --host unix:///var/run/docker.sock info --format '{{.LoggingDriver}}'
 }
 
 case "$status" in
   0)
-    if driver="$(active_log_driver 2>/dev/null)" && [[ "$driver" == local ]]; then
+    query_status=0
+    driver="$(active_log_driver 2>/dev/null)" || query_status=$?
+    if (( query_status == 0 )) && [[ "$driver" == local ]]; then
       echo "Docker already uses the local log driver; $config is unchanged."
       exit 0
+    fi
+    if (( query_status == log_query_killed_status )); then
+      echo "warning: Docker did not report its active log driver within 25 seconds; restarting it to apply the local log driver." >&2
     fi
     if (( ${#restart_guard[@]} )); then
       "${restart_guard[@]}"
@@ -287,7 +310,12 @@ if ! systemctl restart docker; then
   echo "error: could not restart Docker to apply the local log driver from $config." >&2
   exit 1
 fi
-if ! driver="$(active_log_driver)"; then
+query_status=0
+driver="$(active_log_driver)" || query_status=$?
+if (( query_status == log_query_killed_status )); then
+  echo "error: Docker did not report its active log driver within 25 seconds after restart; the local log driver is not confirmed." >&2
+  exit 1
+elif (( query_status != 0 )); then
   echo "error: could not read Docker's active log driver from the local socket after restart." >&2
   exit 1
 fi

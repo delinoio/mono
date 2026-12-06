@@ -33,6 +33,7 @@ import {
   TEST_SETUP_MS,
   holdingTransport,
   renderConsole,
+  usageTableName,
 } from "./test-support.tsx";
 
 /** The longest wait for one condition; a loaded CI runner needs more than one second. */
@@ -238,7 +239,7 @@ describe("the unlink action without usage", () => {
       renderConsole(SETTINGS, { transport, queryClient });
       const section = await billing();
       const content = within(section);
-      const table = { name: "Usage this month" };
+      const table = { name: usageTableName() };
       await content.findByText("Acme Robotics billing", undefined, WAIT);
       expect(content.getByText("$42.52")).toBeTruthy();
       expect(content.getByText("$1.17")).toBeTruthy();
@@ -407,9 +408,7 @@ describe("the unlink action without usage", () => {
     );
     await content.findByRole("button", { name: "Try again" });
     expect(content.getByText("Acme Robotics billing")).toBeTruthy();
-    expect(
-      content.getByRole("table", { name: "Usage this month" }),
-    ).toBeTruthy();
+    expect(content.getByRole("table", { name: usageTableName() })).toBeTruthy();
   });
 
   test("an admin sees usage when status omits the account ID", async () => {
@@ -422,9 +421,7 @@ describe("the unlink action without usage", () => {
     renderConsole(SETTINGS, { transport });
     const content = within(await billing());
     await content.findByText("Acme Robotics billing");
-    expect(
-      content.getByRole("table", { name: "Usage this month" }),
-    ).toBeTruthy();
+    expect(content.getByRole("table", { name: usageTableName() })).toBeTruthy();
   });
 
   test("an unlinked organization skips usage", async () => {

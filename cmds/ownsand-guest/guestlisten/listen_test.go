@@ -313,14 +313,12 @@ func requireAnswers(t *testing.T, path string) {
 	}
 }
 
+// Not parallel: t.Chdir changes the process working directory.
 func TestAnswerFromListenerTimesOutOnStalledListener(t *testing.T) {
-	t.Parallel()
-	dir, err := os.MkdirTemp("", "gl")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(dir)
-	path := dir + "/s.sock"
+	// Bind through a short relative name: an absolute path under a deep TMPDIR
+	// can exceed the sockaddr_un limit (108 bytes on Linux, 104 on macOS).
+	t.Chdir(t.TempDir())
+	const path = "s.sock"
 	l, err := net.Listen("unix", path)
 	if err != nil {
 		t.Fatal(err)

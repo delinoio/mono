@@ -38,6 +38,7 @@ import {
   SandboxService,
 } from "@delino/ownsand-protos/v1/sandbox_pb";
 import { SnapshotService } from "@delino/ownsand-protos/v1/snapshot_pb";
+import { MAX_INT64 } from "../forms.ts";
 import { uuidV7 } from "../uuid.ts";
 import {
   createMockTransport,
@@ -999,6 +1000,134 @@ describe("mock idempotent createSandbox", () => {
     },
   );
 
+  const tooMany = Object.fromEntries(
+    Array.from({ length: 33 }, (_, i) => [`k${i}`, "v"]),
+  );
+  test.each([
+    ["33 entries", tooMany, "at most 32 entries"],
+    ["an empty key", { "": "v" }, "keys must not be empty"],
+    [
+      "a 64-byte key",
+      { ["k".repeat(64)]: "v" },
+      "keys must be at most 63 bytes",
+    ],
+    [
+      "a key of 32 two-byte characters",
+      { ["\u00e9".repeat(32)]: "v" },
+      "keys must be at most 63 bytes",
+    ],
+    [
+      "a 256-byte value",
+      { team: "v".repeat(256) },
+      "values must be at most 255 bytes",
+    ],
+    [
+      "a value of 128 two-byte characters",
+      { team: "\u00e9".repeat(128) },
+      "values must be at most 255 bytes",
+    ],
+    [
+      "a NUL character in a key",
+      { "a\u0000b": "v" },
+      "keys must not contain a NUL byte",
+    ],
+    [
+      "a NUL character in a value",
+      { team: "a\u0000b" },
+      "values must not contain a NUL byte",
+    ],
+  ])(
+    "%s is rejected without echoing the labels, leaves no state and a corrected request succeeds once",
+    async (_name, labels, rule) => {
+      const transport = createMockTransport();
+      const devices = createClient(DeviceService, transport);
+      const sandboxes = createClient(SandboxService, transport);
+      const listRequest = { organizationId, includeEnded: true };
+      const sandboxesBefore = await sandboxes.listSandboxes(listRequest);
+      const devicesBefore = await devices.listDevices({ organizationId });
+
+      const key = uuidV7();
+      const error = await sandboxes
+        .createSandbox({ ...request(key), labels })
+        .then(
+          () => undefined,
+          (e: unknown) => e,
+        );
+      expect(error).toMatchObject({
+        code: Code.InvalidArgument,
+        rawMessage: `invalid labels: ${rule}`,
+      });
+      expect(await sandboxes.listSandboxes(listRequest)).toEqual(
+        sandboxesBefore,
+      );
+      expect(await devices.listDevices({ organizationId })).toEqual(
+        devicesBefore,
+      );
+
+      const corrected = { ...request(key), labels: { team: "ci" } };
+      const first = await sandboxes.createSandbox(corrected);
+      await expect(sandboxes.createSandbox(corrected)).resolves.toEqual(first);
+      const after = await sandboxes.listSandboxes(listRequest);
+      expect(after.sandboxes).toHaveLength(
+        sandboxesBefore.sandboxes.length + 1,
+      );
+    },
+  );
+
+  test("invalid labels are rejected on a reserved key without changing the replay", async () => {
+    const client = createClient(SandboxService, createMockTransport());
+    const key = uuidV7();
+    const first = await client.createSandbox(request(key));
+    await expect(
+      client.createSandbox({ ...request(key), labels: { "": "v" } }),
+    ).rejects.toMatchObject({
+      code: Code.InvalidArgument,
+      rawMessage: "invalid labels: keys must not be empty",
+    });
+    await expect(client.createSandbox(request(key))).resolves.toEqual(first);
+  });
+
+  test.each([
+    ["omitted labels", undefined],
+    ["an empty map", {}],
+    ["empty values", { a: "", b: "" }],
+    [
+      "32 entries",
+      Object.fromEntries(Array.from({ length: 32 }, (_, i) => [`k${i}`, "v"])),
+    ],
+    ["a 63-byte key", { ["k".repeat(63)]: "v" }],
+    ["a 255-byte value", { team: "v".repeat(255) }],
+    [
+      "a 31-character two-byte key plus one byte",
+      { ["\u00e9".repeat(31) + "k"]: "v" },
+    ],
+    [
+      "a 127-character two-byte value plus one byte",
+      { team: "\u00e9".repeat(127) + "v" },
+    ],
+  ])("labels at the limit (%s) are accepted", async (_name, labels) => {
+    const client = createClient(SandboxService, createMockTransport());
+    const created = await client.createSandbox({
+      ...request(uuidV7()),
+      labels,
+    });
+    expect(created.sandbox?.labels).toEqual(labels ?? {});
+  });
+
+  test("reordered valid labels replay the original sandbox", async () => {
+    const client = createClient(SandboxService, createMockTransport());
+    const key = uuidV7();
+    const first = await client.createSandbox({
+      ...request(key),
+      labels: { team: "ci", env: "dev" },
+    });
+    const retry = await client.createSandbox({
+      ...request(key),
+      labels: { env: "dev", team: "ci" },
+    });
+    expect(retry.sandbox?.sandboxId).toBe(first.sandbox?.sandboxId);
+  });
+
   test("charges each reservation once in device list and detail", async () => {
     const transport = createMockTransport();
     const devices = createClient(DeviceService, transport);
@@ -1065,6 +1194,106 @@ describe("mock idempotent createSandbox", () => {
       diskGib: 60n,
     });
     expect(afterSeedDelete[1]).toEqual(before[1]);
+  });
+
+  describe("device memory allocation at the int64 limit", () => {
+    // The seeded build box allocates 20480 MiB, so this request fills the
+    // allocated memory of the device up to exactly the int64 maximum.
+    const exactMemoryMib = MAX_INT64 - 20480n;
+
+    const setup = (devicePlacement?: { hostOs: HostOs }) => {
+      const transport = createMockTransport(
+        devicePlacement === undefined
+          ? {}
+          : { devicePlacement: { [MOCK_IDS.buildBox]: devicePlacement } },
+      );
+      const devices = createClient(DeviceService, transport);
+      const sandboxes = createClient(SandboxService, transport);
+      const snapshot = async () => {
+        const { devices: list } = await devices.listDevices({
+          organizationId,
+        });
+        const detail = await devices.getDevice({
+          organizationId,
+          deviceId: MOCK_IDS.buildBox,
+        });
+        const listed = list.find((d) => d.deviceId === MOCK_IDS.buildBox);
+        expect(detail.device?.allocation).toEqual(listed?.allocation);
+        const { sandboxes: rows } = await sandboxes.listSandboxes({
+          organizationId,
+        });
+        return {
+          memoryMib: detail.device?.allocation?.memoryMib,
+          sandboxIds: rows.map((s) => s.sandboxId),
+        };
+      };
+      const params = (key: string, memoryMib: bigint) => ({
+        ...request(key),
+        placement: { deviceId: MOCK_IDS.buildBox },
+        resources: { vcpuCount: 1, memoryMib, diskGib: 10n },
+      });
+      return { sandboxes, snapshot, params };
+    };
+
+    test("rejects a create above the limit and keeps the key usable", async () => {
+      const { sandboxes, snapshot, params } = setup();
+      const before = await snapshot();
+      const key = uuidV7();
+
+      await expect(
+        sandboxes.createSandbox(params(key, exactMemoryMib + 1n)),
+      ).rejects.toMatchObject({
+        code: Code.Unavailable,
+        rawMessage: expect.stringContaining("allocated memory of the device"),
+      });
+      expect(await snapshot()).toEqual(before);
+
+      // The rejected request bound no idempotency key, so the same key works
+      // for another request.
+      const created = await sandboxes.createSandbox(params(key, 1024n));
+      expect(created.sandbox?.resources?.memoryMib).toBe(1024n);
+    });
+
+    test("accepts a create at exactly the limit, replays and deletes once", async () => {
+      const { sandboxes, snapshot, params } = setup();
+      const before = await snapshot();
+      const create = params(uuidV7(), exactMemoryMib);
+
+      const first = await sandboxes.createSandbox(create);
+      const full = await snapshot();
+      expect(full.memoryMib).toBe(MAX_INT64);
+
+      await expect(sandboxes.createSandbox(create)).resolves.toEqual(first);
+      expect(await snapshot()).toEqual(full);
+
+      // The device is full now, so any other reservation overflows.
+      await expect(
+        sandboxes.createSandbox(params(uuidV7(), 1n)),
+      ).rejects.toMatchObject({ code: Code.Unavailable });
+      expect(await snapshot()).toEqual(full);
+
+      const target = { organizationId, sandboxId: first.sandbox!.sandboxId };
+      await sandboxes.deleteSandbox(target);
+      await sandboxes.deleteSandbox(target);
+      expect((await snapshot()).memoryMib).toBe(before.memoryMib);
+    });
+
+    test("counts the Windows 2 MiB rounding in the check", async () => {
+      const { sandboxes, snapshot, params } = setup({
+        hostOs: HostOs.WINDOWS,
+      });
+      const before = await snapshot();
+
+      // An odd request rounds up to a whole 2 MiB unit, one above the limit.
+      await expect(
+        sandboxes.createSandbox(params(uuidV7(), exactMemoryMib)),
+      ).rejects.toMatchObject({ code: Code.Unavailable });
+      expect(await snapshot()).toEqual(before);
+
+      // The next even request stays one MiB below the limit.
+      await sandboxes.createSandbox(params(uuidV7(), exactMemoryMib - 1n));
+      expect((await snapshot()).memoryMib).toBe(MAX_INT64 - 1n);
+    });
   });
 
   test("keeps the full subsecond deadlines on replay", async () => {
@@ -1698,6 +1927,57 @@ describe("mock createSandbox base image placement", () => {
     });
     await expect(client.createSandbox(windows)).rejects.toMatchObject({
       code: Code.FailedPrecondition,
+    });
+  });
+
+  describe("Windows guest networking with only an offline compatible device", () => {
+    // The offline Mac advertises the Windows guest; the online build box runs
+    // Linux only, so automatic Windows placement has only an offline candidate.
+    const transport = () =>
+      createMockTransport({ deviceCapabilities: allGuests });
+
+    test.each([
+      ["explicit outbound", { mode: NetworkMode.OUTBOUND }],
+      ["omitted network", undefined],
+    ])(
+      "%s is a permanent rejection and keeps the key reusable",
+      async (_name, network) => {
+        const client = createClient(SandboxService, transport());
+        const listRequest = { organizationId, includeEnded: true };
+        const before = await client.listSandboxes(listRequest);
+        const windows = { ...request(BaseImage.WINDOWS), network };
+
+        for (const deviceId of [undefined, MOCK_IDS.studioMac]) {
+          await expect(
+            client.createSandbox({
+              ...windows,
+              placement: deviceId === undefined ? undefined : { deviceId },
+            }),
+          ).rejects.toMatchObject({ code: Code.FailedPrecondition });
+        }
+        expect(await client.listSandboxes(listRequest)).toEqual(before);
+
+        const { sandbox } = await client.createSandbox({
+          ...request(BaseImage.LINUX),
+          idempotencyKey: windows.idempotencyKey,
+        });
+        expect(sandbox?.deviceId).toBe(MOCK_IDS.buildBox);
+      },
+    );
+
+    test("network mode none stays retryable and an unknown explicit device stays not found", async () => {
+      const client = createClient(SandboxService, transport());
+      const windows = request(BaseImage.WINDOWS);
+      await expect(client.createSandbox(windows)).rejects.toMatchObject({
+        code: Code.Unavailable,
+      });
+      await expect(
+        client.createSandbox({
+          ...windows,
+          network: { mode: NetworkMode.OUTBOUND },
+          placement: { deviceId: uuidV7() },
+        }),
+      ).rejects.toMatchObject({ code: Code.NotFound });
     });
   });
 

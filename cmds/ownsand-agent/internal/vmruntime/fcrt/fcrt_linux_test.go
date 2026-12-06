@@ -953,6 +953,10 @@ func outboundCheck(t *testing.T, r *Runtime) (bool, string) {
 	return false, ""
 }
 
+// outboundNeedsPrefix is the fixed text that precedes the reason in the
+// OUTBOUND capability detail and in the OUTBOUND create error.
+const outboundNeedsPrefix = "OUTBOUND sandboxes need CAP_NET_ADMIN, ip and nft: "
+
 func TestOutboundNetworkReportsMissingTools(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -962,16 +966,26 @@ func TestOutboundNetworkReportsMissingTools(t *testing.T) {
 		detail  string
 	}{
 		{"all present", true, []string{"ip", "nft"}, true, ""},
-		{"missing nft", true, []string{"ip"}, false, "nft"},
-		{"missing ip", true, []string{"nft"}, false, "ip"},
-		{"missing both", true, nil, false, "ip, nft"},
+		{"missing nft", true, []string{"ip"}, false, "missing executables: nft"},
+		{"missing ip", true, []string{"nft"}, false, "missing executables: ip"},
+		{"missing both", true, nil, false, "missing executables: ip, nft"},
 		{"missing capability", false, []string{"ip", "nft"}, false, "CAP_NET_ADMIN is missing"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			ok, detail := outboundCheck(t, stubOutbound(t, tc.admin, tc.present...))
-			if ok != tc.ok || !strings.Contains(detail, tc.detail) {
-				t.Fatalf("passed=%v detail=%q, want passed=%v containing %q", ok, detail, tc.ok, tc.detail)
+			if ok != tc.ok {
+				t.Fatalf("passed=%v detail=%q, want passed=%v", ok, detail, tc.ok)
+			}
+			if tc.ok {
+				return
+			}
+			// The failure detail names every tool in its fixed prefix, so
+			// compare only the reason after the prefix: a substring match
+			// would accept a detail that blames the wrong tool.
+			reason, found := strings.CutPrefix(detail, outboundNeedsPrefix)
+			if !found || reason != tc.detail {
+				t.Fatalf("detail=%q, want prefix %q and reason %q", detail, outboundNeedsPrefix, tc.detail)
 			}
 		})
 	}
@@ -986,7 +1000,8 @@ func TestCreateOutboundPreflightChecksTools(t *testing.T) {
 	}
 	s := spec(ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND)
 	_, err := stubOutbound(t, true, "ip").Create(context.Background(), s)
-	if !errors.Is(err, vmruntime.ErrUnsupported) || !strings.Contains(err.Error(), "nft") {
+	// The prefix names every tool, so require the exact reason after it.
+	if !errors.Is(err, vmruntime.ErrUnsupported) || !strings.HasSuffix(err.Error(), outboundNeedsPrefix+"missing executables: nft") {
 		t.Fatalf("outbound create with missing nft: %v", err)
 	}
 	if _, statErr := os.Stat(s.Dir); statErr == nil {
@@ -1099,6 +1114,30 @@ func TestCopyDiskEndsWithItsContext(t *testing.T) {
 	}
 	if _, err := os.Stat(dst); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("partial copy remains after a copy canceled mid-way: %v", err)
+	}
+	// A context that ends after the last chunk, which leaves only the final
+	// truncate to the logical size, still ends the copy and removes the
+	// destination: a copy that ignored it would report success for a
+	// canceled create.
+	oneChunk := filepath.Join(dir, "one-chunk")
+	if err := os.WriteFile(oneChunk, bytes.Repeat([]byte{7}, diskCopyChunk), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	last, cancelLast := context.WithCancel(context.Background())
+	defer cancelLast()
+	lastChunks := 0
+	err = copyDiskWith(last, oneChunk, dst, noClone, func() {
+		lastChunks++
+		cancelLast()
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("copy canceled after the last chunk = %v, want context.Canceled", err)
+	}
+	if lastChunks != 1 {
+		t.Fatalf("chunks = %d, want exactly the one chunk of the source", lastChunks)
+	}
+	if _, err := os.Stat(dst); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("destination remains after a copy canceled after its last chunk: %v", err)
 	}
 	if err := copyDisk(context.Background(), src, dst); err != nil {
 		t.Fatal(err)

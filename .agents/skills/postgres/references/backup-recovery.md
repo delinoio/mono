@@ -34,6 +34,15 @@ The command returns one row with three fields. Write the second field byte for b
 
 On PostgreSQL 14 or earlier, use `pg_basebackup` or follow the nonexclusive backup procedure in the manual for your server version where available. [PostgreSQL 14 nonexclusive low-level base backup procedure](https://www.postgresql.org/docs/14/continuous-archiving.html#BACKUP-LOWLEVEL-BASE-BACKUP-NONEXCLUSIVE)
 
+### Final WAL segment of a manual backup on a primary or a standby
+
+The first field of the `pg_backup_stop()` row names the last WAL segment that the backup requires. The backup is not complete until that segment is in the WAL archive. How the final segment reaches the archive depends on where you run the backup. [PostgreSQL low-level base backup procedure](https://www.postgresql.org/docs/18/continuous-archiving.html#BACKUP-LOWLEVEL-BASE-BACKUP)
+
+- **On a primary:** `pg_backup_stop()` switches to the next WAL segment on its own, so the last required segment becomes ready to archive. When `archive_mode` is enabled and the `wait_for_archive` parameter is `true` (the default), the call returns only after that segment is archived. With `wait_for_archive => false`, the call returns as soon as the stop record is written to WAL, so your backup process must confirm the archive itself. An interrupted wait, for example from a `statement_timeout`, can leave the backup invalid.
+- **On a standby:** `pg_backup_stop()` cannot switch WAL segments. Run `pg_switch_wal()` on the primary to complete the last required segment, so that the primary can archive it. The call waits for archiving only when the standby has `archive_mode = always`. With any other `archive_mode`, it returns without waiting, and nothing on the standby confirms that the last required segment is archived.
+
+In every case, check that the segment that `pg_backup_stop()` names, and every segment since the backup start, is present in the archive before you treat the backup as complete. Use `pg_stat_archiver` on the server that archives the WAL and list the archive itself. If archiving is delayed or failing, the backup stays incomplete and cannot be restored.
+
 ### Verify a physical backup
 
 On PostgreSQL 13–17, `pg_verifybackup` checks tar backups after extraction to a plain layout. On PostgreSQL 18, you can check the compressed archives directly against `backup_manifest`. Run the PostgreSQL 18 verifier on the directory containing the manifest and all the tar files. This command skips verification of the WAL required for recovery. [PostgreSQL 17 verifier](https://www.postgresql.org/docs/17/app-pgverifybackup.html) · [PostgreSQL 18 verifier](https://www.postgresql.org/docs/18/app-pgverifybackup.html)

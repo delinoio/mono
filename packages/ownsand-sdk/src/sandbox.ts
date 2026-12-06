@@ -38,6 +38,29 @@ import {
 } from "./validate.ts";
 import { MissingSandboxError, OwnSandError } from "./errors.ts";
 
+/**
+ * The iterator of a `Sandbox.readFile` stream. `throw` and `return` are
+ * always present, unlike the optional methods of a plain `AsyncIterator`, so
+ * the documented `throw(value)` call needs no non-null assertion.
+ */
+export interface FileReadIterator extends AsyncIterator<
+  Uint8Array,
+  bigint,
+  undefined
+> {
+  /** Closes the active read and rejects with `error`. */
+  throw(error?: unknown): Promise<IteratorResult<Uint8Array, bigint>>;
+  /** Closes the active read and reports completion. */
+  return(
+    value?: bigint | PromiseLike<bigint>,
+  ): Promise<IteratorResult<Uint8Array, bigint>>;
+}
+
+/** The iterable that `Sandbox.readFile` returns. */
+export interface FileReadStream extends AsyncIterable<Uint8Array> {
+  [Symbol.asyncIterator](): FileReadIterator;
+}
+
 /** Options of one exec. */
 export interface ExecOptions {
   /** Argument array; the first element is the program. No shell runs unless passed. */
@@ -265,15 +288,19 @@ export class Sandbox {
   readFile(
     path: string,
     options: { offset?: bigint; signal?: AbortSignal } = {},
-  ): AsyncIterable<Uint8Array> {
+  ): FileReadStream {
     validateGuestPath("path", path);
     const offset = options.offset ?? 0n;
     validateOffset("offset", offset);
+    // Capture the signal with the path and offset: the iterable keeps the
+    // signal it was created with even if the caller later replaces
+    // `options.signal`.
+    const signal = options.signal;
     const ctx = this.#ctx;
     const selector = this.#selector;
     return {
       [Symbol.asyncIterator]: () =>
-        runReadFile(ctx, selector, path, offset, options.signal),
+        runReadFile(ctx, selector, path, offset, signal),
     };
   }
 
