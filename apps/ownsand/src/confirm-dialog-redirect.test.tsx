@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
 import { Code, ConnectError, type Transport } from "@connectrpc/connect";
 import { createConnectQueryKey } from "@connectrpc/connect-query";
 import { Role } from "@delino/ownsand-protos/v1/common_pb";
+import type { ListDevicesResponse } from "@delino/ownsand-protos/v1/device_pb";
 import {
   OrganizationService,
   type GetOrganizationResponse,
@@ -16,7 +17,7 @@ import {
   ListSnapshotsResponseSchema,
   SnapshotService,
 } from "@delino/ownsand-protos/v1/snapshot_pb";
-import { QueryClient } from "@tanstack/react-query";
+import { type InfiniteData, QueryClient } from "@tanstack/react-query";
 import {
   act,
   cleanup,
@@ -25,6 +26,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { deviceListOptions } from "./devices.ts";
 import { createMockTransport, MOCK_IDS } from "./mock/mock-api.ts";
 import { holdingTransport, renderConsole, settle } from "./test-support.tsx";
 
@@ -260,6 +262,203 @@ describe("device removal permission refresh", () => {
     expect(window.location.pathname).toBe(detailPath);
     expect(screen.getByRole("alertdialog")).toBe(current);
     expect(current.querySelector(".notice-error")).toBeNull();
+  });
+});
+
+/** A ListDevices read whose pre-removal response a test releases later. */
+interface StaleListRead {
+  organizationId: string;
+  release(): void;
+}
+
+/**
+ * Holds the ListDevices reads that `shouldHold` accepts. A held read computes
+ * its response when it starts, so the response still lists a device that is
+ * removed before the test releases the read.
+ */
+function staleListTransport(
+  shouldHold: (organizationId: string, index: number) => boolean,
+) {
+  const mock = createMockTransport({ userId: "user-admin-jun" });
+  const held: StaleListRead[] = [];
+  const started: string[] = [];
+  const transport: Transport = {
+    ...mock,
+    async unary(method, ...rest) {
+      if (method.name !== "ListDevices") return mock.unary(method, ...rest);
+      const { organizationId } = rest[3] as { organizationId: string };
+      const index = started.length;
+      started.push(organizationId);
+      const response = await mock.unary(method, ...rest);
+      if (shouldHold(organizationId, index)) {
+        await new Promise<void>((resolve) => {
+          held.push({ organizationId, release: resolve });
+        });
+      }
+      return response;
+    },
+  };
+  return { transport, held, started };
+}
+
+describe("device removal refreshes an uncached first device list", () => {
+  const organizationId = MOCK_IDS.acme;
+  const devicesPath = `/orgs/${organizationId}/devices`;
+  const detailPath = `${devicesPath}/${MOCK_IDS.buildBox}`;
+  const removeButton = { name: "Remove device" };
+  const userId = "user-admin-jun";
+
+  async function dismissOpenConfirmation(dialog: HTMLElement) {
+    await act(async () => {
+      fireEvent.keyDown(dialog, { key: "Escape" });
+    });
+    await settle(60);
+  }
+
+  test("the older first read cannot put the removed device back", async () => {
+    const stale = staleListTransport(
+      (org, index) => org === organizationId && index === 0,
+    );
+    const removal = holdingTransport(
+      ["RemoveDevice"],
+      undefined,
+      stale.transport,
+    );
+    const queryClient = new QueryClient();
+    renderConsole(detailPath, {
+      transport: removal.transport,
+      queryClient,
+      userId,
+    });
+    fireEvent.click(await screen.findByRole("button", removeButton));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", removeButton));
+    await waitFor(() => expect(removal.calls.RemoveDevice).toHaveLength(1));
+    await dismissOpenConfirmation(dialog);
+
+    // The first list read starts before the removal succeeds.
+    await act(async () => {
+      fireEvent.click(await screen.findByRole("link", { name: "Devices" }));
+    });
+    await waitFor(() => expect(stale.held).toHaveLength(1));
+    expect(stale.started).toEqual([organizationId]);
+    const entries = window.history.length;
+
+    await act(() => removal.calls.RemoveDevice![0]!.settle());
+    // The success starts a replacement read and does not wait for it.
+    await waitFor(() => expect(stale.started).toHaveLength(2));
+    expect(window.location.pathname).toBe(devicesPath);
+    expect(window.history.length).toBe(entries);
+    expect(
+      await screen.findByRole("link", { name: "studio-mac" }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "build-box-1" })).toBeNull();
+
+    // The older response arrives late.
+    await act(async () => {
+      stale.held[0]!.release();
+    });
+    await settle(100);
+    expect(screen.getByRole("link", { name: "studio-mac" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "build-box-1" })).toBeNull();
+    const cached = queryClient.getQueryData<InfiniteData<ListDevicesResponse>>(
+      deviceListOptions(removal.transport, organizationId).queryKey,
+    );
+    const ids = cached?.pages.flatMap((page) =>
+      page.devices.map((device) => device.deviceId),
+    );
+    expect(ids).toEqual([MOCK_IDS.studioMac]);
+  });
+
+  test("a current confirmation still navigates while the first read is pending", async () => {
+    const stale = staleListTransport(
+      (org, index) => org === organizationId && index === 0,
+    );
+    const removal = holdingTransport(
+      ["RemoveDevice"],
+      undefined,
+      stale.transport,
+    );
+    renderConsole(detailPath, { transport: removal.transport, userId });
+    fireEvent.click(await screen.findByRole("button", removeButton));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", removeButton));
+    await waitFor(() => expect(removal.calls.RemoveDevice).toHaveLength(1));
+    const entries = window.history.length;
+    await act(() => removal.calls.RemoveDevice![0]!.settle());
+    // The first list read starts on the Devices route and stays held.
+    await waitFor(() => expect(stale.held).toHaveLength(1));
+    expect(window.location.pathname).toBe(devicesPath);
+    expect(window.history.length).toBe(entries + 1);
+    await act(async () => {
+      stale.held[0]!.release();
+    });
+    await settle(100);
+    expect(window.location.pathname).toBe(devicesPath);
+    expect(screen.queryByRole("link", { name: "build-box-1" })).toBeNull();
+  });
+
+  /** Spies on the cancellations that the removal success requests. */
+  function recordCancellations(queryClient: QueryClient) {
+    const filters: Parameters<QueryClient["cancelQueries"]>[0][] = [];
+    const cancel = queryClient.cancelQueries.bind(queryClient);
+    queryClient.cancelQueries = (...args) => {
+      filters.push(args[0]);
+      return cancel(...args);
+    };
+    return filters;
+  }
+
+  test("a cached device list is not cancelled and the cancellation targets only the submitted organization and transport", async () => {
+    const stale = staleListTransport(() => false);
+    const removal = holdingTransport(
+      ["RemoveDevice"],
+      undefined,
+      stale.transport,
+    );
+    const queryClient = new QueryClient();
+    // A list of another organization and a list on another transport.
+    const otherTransport = createMockTransport({ userId });
+    const otherOrganization = deviceListOptions(
+      removal.transport,
+      MOCK_IDS.northwind,
+    );
+    const otherTransportList = deviceListOptions(
+      otherTransport,
+      organizationId,
+    );
+    const filters = recordCancellations(queryClient);
+    renderConsole(devicesPath, {
+      transport: removal.transport,
+      queryClient,
+      userId,
+    });
+    await screen.findByRole("link", { name: "build-box-1" });
+    const key = deviceListOptions(removal.transport, organizationId).queryKey;
+    expect(queryClient.getQueryData(key)).toBeDefined();
+    expect(otherOrganization.queryKey).not.toEqual(key);
+    expect(otherTransportList.queryKey).not.toEqual(key);
+
+    await act(async () => {
+      fireEvent.click(await screen.findByRole("link", { name: "build-box-1" }));
+    });
+    fireEvent.click(await screen.findByRole("button", removeButton));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", removeButton));
+    await waitFor(() => expect(removal.calls.RemoveDevice).toHaveLength(1));
+    await act(() => removal.calls.RemoveDevice![0]!.settle());
+    await waitFor(() => expect(filters).toHaveLength(1));
+
+    const [filter] = filters;
+    expect(filter?.queryKey).toEqual(key);
+    expect(filter?.exact).toBe(true);
+    expect(filter?.fetchStatus).toBe("fetching");
+    const cachedQuery = queryClient.getQueryCache().find({ queryKey: key });
+    expect(cachedQuery?.state.data).toBeDefined();
+    // Only an uncached read matches the cancellation.
+    expect(filter?.predicate?.(cachedQuery!)).toBe(false);
+    const matched = queryClient.getQueryCache().findAll({ queryKey: key });
+    expect(matched.map((query) => query.queryKey)).toEqual([key]);
   });
 });
 
