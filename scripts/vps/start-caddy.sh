@@ -396,6 +396,20 @@ check_running_proxy() (
   esac
 )
 
+# A signal sent only to this process would end it while the check subshell,
+# and its temporary container, kept running. Trap INT and TERM here: Bash
+# defers the trap until the subshell ends, and the subshell removes its own
+# container as it exits. The same signal sent to the whole process group also
+# reaches the subshell, which then removes the container at once.
+guarded_check_running_proxy() {
+  local status=0
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  check_running_proxy "$@" || status=$?
+  trap - INT TERM
+  return "$status"
+}
+
 # List by exact name to distinguish an absent container from an inspect
 # failure. Keep the ID so removal targets only the container we inspected.
 docker_lookup=("${docker_command[@]}")
@@ -435,7 +449,7 @@ fi
 
 if [[ "$check_before_restart" == true ]]; then
   if [[ "$running" == true ]]; then
-    check_running_proxy "$current_id" restart
+    guarded_check_running_proxy "$current_id" restart
   fi
   exit 0
 fi
@@ -448,7 +462,7 @@ if [[ "$current_image" != "$caddy_image" || "$current_log_driver" != "local" ]];
   # container keeps running.
   "${docker_command[@]}" image inspect "$caddy_image" > /dev/null 2>&1 || "${docker_command[@]}" pull "$caddy_image"
   if [[ "$running" == true ]]; then
-    check_running_proxy "$current_id" replace
+    guarded_check_running_proxy "$current_id" replace
   fi
   if [[ -n "$current_id" ]]; then
     "${docker_command[@]}" rm --force "$current_id" > /dev/null
@@ -468,5 +482,5 @@ elif [[ "$running" != "true" ]]; then
   wait_ready caddy
 else
   wait_ready "$current_id"
-  check_running_proxy "$current_id" reload
+  guarded_check_running_proxy "$current_id" reload
 fi
