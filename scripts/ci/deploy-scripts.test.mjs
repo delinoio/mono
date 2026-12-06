@@ -7184,9 +7184,13 @@ test(
       `docker image rm ${olderImage}`,
       "docker image prune --force",
     ]);
+    // `indexOf` returns -1 for a missing call, so require the container
+    // removal to be present before comparing the order.
+    const containerRm = result.calls.indexOf("docker rm old1");
+    const imageRm = result.calls.indexOf(`docker image rm ${olderImage}`);
     assert.ok(
-      result.calls.indexOf(`docker image rm ${olderImage}`) >
-        result.calls.indexOf("docker rm old1"),
+      containerRm >= 0 && imageRm > containerRm,
+      result.calls.join("\n"),
     );
   },
 );
