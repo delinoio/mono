@@ -1508,13 +1508,28 @@ if mode == "alias":
         attached = network_ids()
     except (OSError, UnicodeError, subprocess.SubprocessError):
         sys.exit(f"::error::could not list containers on network {network} to check alias {upstream}; no replacement was started.")
-    # Docker resolves container names as well as aliases on the network.
-    template = "{{println .Name}}{{with index .NetworkSettings.Networks " + json.dumps(network) + "}}{{range .Aliases}}{{println .}}{{end}}{{end}}"
+    # Docker resolves container names, network aliases and the DNS names of an
+    # endpoint (for example a custom hostname) on the network. `{{json .}}`
+    # prints one JSON document per container and works on a Docker version
+    # whose endpoint has no DNSNames field, unlike a template that names it.
+    template = "{{json .}}"
     try:
-        names = inspect_network(attached, old_ids, template)
+        inspected = inspect_network(attached, old_ids, template)
     except (OSError, UnicodeError, subprocess.SubprocessError):
         sys.exit(f"::error::could not inspect containers on network {network} to check alias {upstream}; no replacement was started.")
-    if any(name.removeprefix("/").lower() == upstream for name in names.splitlines()):
+    try:
+        containers = [json.loads(line) for line in inspected.splitlines() if line.strip()]
+        names = []
+        for container in containers:
+            endpoint = ((container.get("NetworkSettings") or {}).get("Networks") or {}).get(network) or {}
+            names += [
+                str(container.get("Name") or "").removeprefix("/"),
+                *(endpoint.get("Aliases") or []),
+                *(endpoint.get("DNSNames") or []),
+            ]
+    except (AttributeError, TypeError, ValueError):
+        sys.exit(f"::error::could not inspect containers on network {network} to check alias {upstream}; no replacement was started.")
+    if any(name.lower() == upstream for name in names):
         sys.exit(f"::error::network alias {upstream} is already in use on {network}; no replacement was started. Retry with a fresh deployment UUID.")
     sys.exit(0)
 

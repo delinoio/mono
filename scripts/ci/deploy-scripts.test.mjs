@@ -4812,7 +4812,8 @@ case "$1" in
       output=(jq -s .)
       if [[ "$format" == --format ]]; then
         shift 2
-        output=(jq -r '.Name, .NetworkSettings.Networks.delino.Aliases[]?')
+        # The format "{{json .}}" prints one compact JSON document per container.
+        output=(jq -c .)
       fi
       {
         status=0

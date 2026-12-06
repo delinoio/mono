@@ -114,15 +114,29 @@ case "$1" in
   inspect)
     if [[ "$2" == --type && "$3" == container ]]; then
       [[ "\${STUB_ALIAS_INSPECT_FAIL:-}" != 1 ]] || exit 1
-      if [[ "$4" != --format ]]; then
-        shift 3
-        for id in "$@"; do find_by "$id"; done |
-          python3 -c '
+      # Both the JSON array and the \`--format '{{json .}}'\` lines come from one
+      # converter. \`$STUB_DIR/dns-names\` holds \`<container name> <DNS name>...\`
+      # lines for hostnames that a container has only as endpoint DNS names.
+      # Like Docker, the DNS names of an endpoint are the container name, the
+      # short id, the aliases and those extra names; \`STUB_NO_DNSNAMES=1\` omits
+      # the field as a Docker version without it does.
+      if [[ "$4" != --format ]]; then mode=array; shift 3; else mode=lines; shift 5; fi
+      for id in "$@"; do find_by "$id"; done |
+        MODE="$mode" DNS_FILE="$STUB_DIR/dns-names" python3 -c '
 import json
+import os
 import sys
+extra = {}
+if os.path.exists(os.environ["DNS_FILE"]):
+    for line in open(os.environ["DNS_FILE"]):
+        name, *names = line.split()
+        extra[name] = names
 containers = []
 for line in sys.stdin:
     id, name, service, image, *aliases = line.split()
+    endpoint = {"Aliases": aliases}
+    if os.environ.get("STUB_NO_DNSNAMES") != "1":
+        endpoint["DNSNames"] = [name, id[:12], *aliases, *extra.get(name, [])]
     containers.append({
         "Id": id,
         "Name": "/" + name,
@@ -130,16 +144,14 @@ for line in sys.stdin:
             "Image": image,
             "Labels": {"io.delino.service": service, "io.delino.env-snapshot": "none"},
         },
-        "NetworkSettings": {"Networks": {"delino": {"Aliases": aliases}}},
+        "NetworkSettings": {"Networks": {"delino": endpoint}},
     })
-print(json.dumps(containers))
+if os.environ["MODE"] == "array":
+    print(json.dumps(containers))
+else:
+    for container in containers:
+        print(json.dumps(container))
 '
-        exit
-      fi
-      shift 5
-      for id in "$@"; do
-        find_by "$id" | awk '{ print "/" $2; if ($5 != "") print $5 }'
-      done
       exit 0
     fi
     case "$3" in
@@ -504,6 +516,78 @@ test(
       s.containers().map(({ image }) => image),
       [olderImage],
     );
+  },
+);
+
+test(
+  "an endpoint DNS name that equals the planned alias blocks startup",
+  { skip },
+  (t) => {
+    const alias = `api-${compact(uuidA)}`;
+    const route = "# older route\n";
+    const state = `${olderImage}\n`;
+    // \`other-1\` is a container of another service on the same network.
+    // \`dnsNames\` are the names that it has only as endpoint DNS names, as with
+    // a custom hostname; \`aliases\` are its network aliases.
+    const attempt = ({ dnsNames = [], aliases = [], env } = {}) => {
+      const s = setup(t, { serving: true, route, state });
+      writeFileSync(
+        join(s.dir, "containers"),
+        `old1 api-serving api ${olderImage}\n` +
+          `other1 other-1 other ${image} ${aliases.join(" ")}\n`,
+      );
+      if (dnsNames.length > 0) {
+        writeFileSync(
+          join(s.dir, "dns-names"),
+          `other-1 ${dnsNames.join(" ")}\n`,
+        );
+      }
+      const before = s.containers();
+      const result = deploy(s, { uuid: uuidA, env });
+      return { s, before, result };
+    };
+    const assertRejected = ({ s, before, result }, label) => {
+      assert.equal(result.status, 1, `${label}: ${result.output}`);
+      assert.match(
+        result.stderr,
+        new RegExp(`network alias ${alias} is already in use`),
+        label,
+      );
+      // Nothing started, stopped or removed, and no file changed.
+      assert.equal(withCalls(s, "docker run").length, 0, label);
+      assert.deepEqual(s.containers(), before, label);
+      assert.equal(s.read("caddy/sites/api.caddy"), route, label);
+      assert.equal(s.read("state/api.current"), state, label);
+      assert.equal(s.read("state/api.previous"), undefined, label);
+    };
+
+    // The name occurs only in DNSNames, in any letter case.
+    assertRejected(attempt({ dnsNames: [alias] }), "DNS name");
+    assertRejected(
+      attempt({ dnsNames: [alias.toUpperCase()] }),
+      "DNS name in upper case",
+    );
+    // Control: an explicit network alias still blocks.
+    assertRejected(attempt({ aliases: [alias] }), "explicit alias");
+
+    // An unrelated DNS name does not block the deployment.
+    const free = attempt({ dnsNames: [`${alias}-other`, "db.internal"] });
+    assert.equal(free.result.status, 0, free.result.output);
+    assert.equal(withCalls(free.s, "docker run").length, 1);
+
+    // An inspect response without DNSNames (an older Docker) still works: the
+    // name that only a DNS name carries is then invisible, and the other
+    // checks still run.
+    const older = attempt({
+      dnsNames: [alias],
+      env: { STUB_NO_DNSNAMES: "1" },
+    });
+    assert.equal(older.result.status, 0, older.result.output);
+    const olderAlias = attempt({
+      aliases: [alias],
+      env: { STUB_NO_DNSNAMES: "1" },
+    });
+    assertRejected(olderAlias, "explicit alias without DNSNames");
   },
 );
 
