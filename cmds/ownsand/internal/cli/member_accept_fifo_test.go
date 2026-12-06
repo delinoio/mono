@@ -134,7 +134,7 @@ func TestMemberAcceptFIFOEndsOnCancel(t *testing.T) {
 				// outlives the test.
 				defer func() {
 					if !ready {
-						_ = openTestFIFOWriter(t, fifo).Close()
+						releaseAbandonedFIFOOpen(t, fifo)
 					}
 				}()
 			}
@@ -148,14 +148,15 @@ func TestMemberAcceptFIFOEndsOnCancel(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				if !tc.withWriter {
 					// Release the blocked open if the regression returns.
-					_ = openTestFIFOWriter(t, fifo).Close()
+					releaseAbandonedFIFOOpen(t, fifo)
 				}
 				t.Fatal("member accept did not end after cancellation")
 			}
 			if !tc.withWriter {
-				// Release the abandoned open and let it return a descriptor.
-				lateWriter := openTestFIFOWriter(t, fifo)
-				defer lateWriter.Close()
+				// Release the abandoned open if it is still blocked and let
+				// it return a descriptor. An already closed reader needs no
+				// release.
+				releaseAbandonedFIFOOpen(t, fifo)
 			}
 			if want := (result{code: ExitInterrupted, stderr: "error: interrupted\n"}); res != want {
 				t.Fatalf("member accept after cancellation = %+v, want %+v", res, want)

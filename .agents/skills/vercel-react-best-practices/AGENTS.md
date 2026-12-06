@@ -517,9 +517,9 @@ A server build can still emit the imported module in an async chunk. To omit the
 
 ### 2.3 Defer Non-Critical Third-Party Libraries
 
-**Impact: MEDIUM (loads after hydration)**
+**Impact: MEDIUM (smaller initial bundle; client-only chunk, not deferred until hydration ends)**
 
-Analytics, logging, and error tracking don't block user interaction. Load them after hydration.
+Analytics, logging, and error tracking don't block user interaction, so split their code out of the initial bundle. Code splitting with `ssr: false` skips server prerendering of the component and moves its code into a separate client chunk. It does not wait for hydration to finish: the browser can start importing the chunk on the first client render attempt, including while hydration is in progress, so the chunk can still compete with hydration work.
 
 **Incorrect: blocks initial bundle**
 
@@ -538,7 +538,7 @@ export default function RootLayout({ children }) {
 }
 ```
 
-**Correct: loads after hydration**
+**Correct: code-split, client-only rendering**
 
 `ssr: false` is not allowed with `next/dynamic` in Server Components, so keep the dynamic import in a Client Component and render it from the Server Component layout.
 
@@ -580,6 +580,8 @@ export default function RootLayout({ children }) {
 
 Use `next/dynamic` to lazy-load large components not needed on initial render.
 
+`next/dynamic` splits the component into its own chunk, which keeps it out of the main bundle. The chunk still loads on the first client render of the component. When the component is rendered unconditionally, as in the first example below, the browser fetches the chunk right after the page loads. To load the chunk only when a user needs it, also render the component conditionally, as in the second example below.
+
 In the App Router, `next/dynamic` with `ssr: false` must be in the client module graph. Add `'use client'` before the imports so a Server Component can import this module directly.
 
 **Incorrect: Monaco bundles with main chunk ~300KB**
@@ -592,7 +594,7 @@ function CodePanel({ code }: { code: string }) {
 }
 ```
 
-**Correct: Monaco loads on demand**
+**Correct: Monaco is split into its own chunk, which loads after the page loads**
 
 ```tsx
 'use client'
@@ -608,6 +610,32 @@ function CodePanel({ code }: { code: string }) {
   return <MonacoEditor value={code} />
 }
 ```
+
+**Correct: Monaco chunk loads only when the user starts editing**
+
+```tsx
+'use client'
+
+import { useState } from 'react'
+import dynamic from 'next/dynamic'
+
+const MonacoEditor = dynamic(
+  () => import('./monaco-editor').then(m => m.MonacoEditor),
+  { ssr: false }
+)
+
+function CodePanel({ code }: { code: string }) {
+  const [isEditing, setIsEditing] = useState(false)
+
+  return isEditing ? (
+    <MonacoEditor value={code} />
+  ) : (
+    <button onClick={() => setIsEditing(true)}>Edit code</button>
+  )
+}
+```
+
+`ssr: false` skips server rendering for the component. It does not delay loading the chunk.
 
 ### 2.5 Prefer Statically Analyzable Paths
 

@@ -34,6 +34,8 @@ func TestValidateRejects(t *testing.T) {
 		"127.0.0.1":        "STUN_ADDR must be a host:port address",
 		":70000":           `STUN_ADDR port must be a number from 0 to 65535; got "70000"`,
 		":http":            `STUN_ADDR port must be a number from 0 to 65535; got "http"`,
+		"[]:80":            `STUN_ADDR host must not be empty brackets; got "[]:80"`,
+		"[]:0":             `STUN_ADDR host must not be empty brackets; got "[]:0"`,
 		"not a host:80":    `STUN_ADDR host must be a hostname or IP address; got "not a host"`,
 		"256.0.0.1:8080":   `STUN_ADDR host must be a hostname or IP address; got "256.0.0.1"`,
 		"127.0.0.256:8080": `STUN_ADDR host must be a hostname or IP address; got "127.0.0.256"`,

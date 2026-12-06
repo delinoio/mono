@@ -165,6 +165,49 @@ func TestExecJSONDecoderRequiresOutputOffset(t *testing.T) {
 	}
 }
 
+// decodeRunningSessionID decodes the JSON output of a session create that
+// waited for the session and returns its ID. It reports invalid JSON, a state
+// other than running, and a dev_session_id that is missing, null, not a string
+// or empty, instead of panicking on a type assertion.
+func decodeRunningSessionID(stdout string) (string, error) {
+	var session map[string]any
+	if err := json.Unmarshal([]byte(stdout), &session); err != nil {
+		return "", fmt.Errorf("decode session create output: %w", err)
+	}
+	if state := session["state"]; state != sandrunv1.RequestState_REQUEST_STATE_RUNNING.String() {
+		return "", fmt.Errorf("session state = %v, want %s", state, sandrunv1.RequestState_REQUEST_STATE_RUNNING)
+	}
+	id, ok := session["dev_session_id"].(string)
+	if !ok || id == "" {
+		return "", fmt.Errorf("dev_session_id = %#v, want a non-empty string", session["dev_session_id"])
+	}
+	return id, nil
+}
+
+func TestDecodeRunningSessionID(t *testing.T) {
+	const running = `"state":"REQUEST_STATE_RUNNING"`
+	id, err := decodeRunningSessionID(`{` + running + `,"dev_session_id":"dev-1"}`)
+	if err != nil || id != "dev-1" {
+		t.Fatalf("valid output decoded as %q, err %v", id, err)
+	}
+	for _, tc := range []struct{ name, stdout string }{
+		{"invalid JSON", `{`},
+		{"not an object", `[]`},
+		{"missing state", `{"dev_session_id":"dev-1"}`},
+		{"queued state", `{"state":"REQUEST_STATE_QUEUED","dev_session_id":"dev-1"}`},
+		{"missing id", `{` + running + `}`},
+		{"null id", `{` + running + `,"dev_session_id":null}`},
+		{"numeric id", `{` + running + `,"dev_session_id":42}`},
+		{"empty id", `{` + running + `,"dev_session_id":""}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if id, err := decodeRunningSessionID(tc.stdout); err == nil {
+				t.Fatalf("decoder accepted %s as %q", tc.stdout, id)
+			}
+		})
+	}
+}
+
 func TestExecJSONDecodesUTF8AcrossChunks(t *testing.T) {
 	stdout, stderr := sandrun.ExecEventStdout, sandrun.ExecEventStderr
 	var output bytes.Buffer
@@ -2016,11 +2059,10 @@ func TestSessionCommands(t *testing.T) {
 	f.srv.NewSessionState = sandrunv1.RequestState_REQUEST_STATE_QUEUED
 	f.srv.PromoteAfterGets = 2
 	r = f.ok("", "--output", "json", "session", "create", "linux", "--label", "ci", "--wait", "30s")
-	var ds map[string]any
-	if err := json.Unmarshal([]byte(r.stdout), &ds); err != nil || ds["state"] != "REQUEST_STATE_RUNNING" {
-		t.Fatalf("create --wait = %s", r.stdout)
+	id, err := decodeRunningSessionID(r.stdout)
+	if err != nil {
+		t.Fatalf("create --wait = %s: %v", r.stdout, err)
 	}
-	id := ds["dev_session_id"].(string)
 	if r := f.run("", "session", "create", "missing"); r.code != ExitError || !strings.Contains(r.stderr, "not_found") {
 		t.Fatalf("unknown profile = %d %s", r.code, r.stderr)
 	}

@@ -281,8 +281,26 @@ export function LogtoBridge({ children }: { children: ReactNode }) {
     signInOrThrow,
     signOutOrThrow,
   } = useLogto();
-  const attemptCount = useRef(0);
+  const activeSignIn = useRef<Promise<void> | undefined>(undefined);
   const [signInFailed, setSignInFailed] = useState(false);
+  const startSignIn = useCallback(() => {
+    // Keep sign-in attempts from overlapping. Several recovery controls can
+    // be on screen at once, and each would otherwise start its own redirect
+    // flow. A call during an attempt joins it, so every caller sees the
+    // outcome of the one attempt.
+    if (activeSignIn.current) return activeSignIn.current;
+    setSignInFailed(false);
+    // The pinned SDK patch gives sign-in its own rejection. Remove the patch
+    // use when the SDK exposes an operation-specific sign-in result.
+    const attempt = (async () =>
+      signInOrThrow(window.location.origin + CALLBACK_PATH))()
+      .catch(() => setSignInFailed(true))
+      .finally(() => {
+        activeSignIn.current = undefined;
+      });
+    activeSignIn.current = attempt;
+    return attempt;
+  }, [signInOrThrow]);
   const activeSignOut = useRef<Promise<void> | undefined>(undefined);
   const [signOutFailed, setSignOutFailed] = useState(false);
   const startSignOut = useCallback(() => {
@@ -326,19 +344,7 @@ export function LogtoBridge({ children }: { children: ReactNode }) {
       isLoading: sdkLoading && !initialized,
       isAuthenticated,
       userId,
-      signIn: async () => {
-        const id = ++attemptCount.current;
-        setSignInFailed(false);
-        try {
-          // The pinned SDK patch gives sign-in its own rejection. Remove it
-          // when the SDK exposes an operation-specific sign-in result.
-          await signInOrThrow(window.location.origin + CALLBACK_PATH);
-        } catch {
-          if (id === attemptCount.current) {
-            setSignInFailed(true);
-          }
-        }
-      },
+      signIn: startSignIn,
       signInFailed,
       signOut: startSignOut,
       signOutFailed,
@@ -364,7 +370,7 @@ export function LogtoBridge({ children }: { children: ReactNode }) {
       isAuthenticated,
       userId,
       signInFailed,
-      signInOrThrow,
+      startSignIn,
       startSignOut,
       signOutFailed,
       getAccessTokenOrThrow,

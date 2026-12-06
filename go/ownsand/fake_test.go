@@ -402,9 +402,20 @@ func (cp *fakeCP) setState(st ownsandv1.SandboxState) {
 	cp.agent.notifyAll()
 }
 
-func (cp *fakeCP) sandboxState() ownsandv1.SandboxState {
+// sandboxStateOf returns the state of the sandbox with the given ID: the state of
+// the created sandbox that has this ID, or the state of the seeded default
+// sandbox for its ID and for an ID that no created sandbox owns.
+func (cp *fakeCP) sandboxStateOf(id string) ownsandv1.SandboxState {
+	id = canonicalFakeID(id)
 	cp.mu.Lock()
 	defer cp.mu.Unlock()
+	if id != cp.sandboxID {
+		for _, sb := range cp.created {
+			if sb.GetSandboxId() == id {
+				return sb.GetState()
+			}
+		}
+	}
 	return cp.state
 }
 
@@ -759,10 +770,10 @@ func (f *fakeDataPath) OpenSession(ctx context.Context, req *connect.Request[own
 	cp.mu.Lock()
 	cp.openSessions++
 	iceFail := cp.iceFail
-	state := cp.state
 	gate := cp.openGate
 	openErr := cp.openErr
 	cp.mu.Unlock()
+	state := cp.sandboxStateOf(req.Msg.GetSandboxId())
 	if err := f.hold(ctx, gate, "open"); err != nil {
 		return nil, err
 	}
@@ -827,8 +838,8 @@ func (f *fakeDataPath) AuthorizeRelay(ctx context.Context, req *connect.Request[
 	cp.authReqs = append(cp.authReqs, proto.Clone(req.Msg).(*ownsandv1.AuthorizeRelayRequest))
 	n := len(cp.authReqs)
 	script := cp.authScript
-	state := cp.state
 	cp.mu.Unlock()
+	state := cp.sandboxStateOf(req.Msg.GetSandboxId())
 	var act authAction
 	if script != nil {
 		act = script(n, req.Msg)
@@ -1103,7 +1114,7 @@ func (f *fakeRelay) execLike(ctx context.Context, method string, h http.Header, 
 		if g.kind != ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_EXEC || g.opID != execReq.GetExecId() || !relaybinding.Equal(g.digest, relaybinding.ExecDigest(execReq)) {
 			return connect.NewError(connect.CodePermissionDenied, errors.New("digest mismatch"))
 		}
-		if cp.sandboxState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+		if cp.sandboxStateOf(execReq.GetSandboxId()) != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
 			return connect.NewError(connect.CodeFailedPrecondition, errors.New("not running"))
 		}
 		if err := send(&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Accepted{Accepted: &ownsandv1.RequestAccepted{}}}); err != nil {
@@ -1271,8 +1282,10 @@ func (f *fakeRelay) WriteFile(_ context.Context, req *connect.Request[ownsandv1.
 
 // fakeExec is one exec on the fake agent.
 type fakeExec struct {
-	id     string
-	digest []byte
+	id string
+	// sandboxID is the canonical ID of the sandbox that the exec request names.
+	sandboxID string
+	digest    []byte
 
 	mu      sync.Mutex
 	changed chan struct{}
@@ -1469,7 +1482,7 @@ func (a *fakeAgent) startExec(_ *fakeCP, req *ownsandv1.ExecRequest) *fakeExec {
 	// Record only the first request seen for each exec_id so a recovery retry of
 	// the same operation does not look like a second operation.
 	a.execReqs = append(a.execReqs, proto.Clone(req).(*ownsandv1.ExecRequest))
-	e := &fakeExec{id: req.GetExecId(), digest: relaybinding.ExecDigest(req), changed: make(chan struct{}), runs: 1}
+	e := &fakeExec{id: req.GetExecId(), sandboxID: canonicalFakeID(req.GetSandboxId()), digest: relaybinding.ExecDigest(req), changed: make(chan struct{}), runs: 1}
 	a.execs[e.id] = e
 	run := a.run
 	cmd := append([]string(nil), req.GetCommand()...)
@@ -1525,7 +1538,7 @@ func (a *fakeAgent) serveExec(ctx context.Context, cp *fakeCP, e *fakeExec, outO
 		if final != nil {
 			return send(final)
 		}
-		if cp.sandboxState() == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
+		if cp.sandboxStateOf(e.sandboxID) == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
 			return send(&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Paused{Paused: &ownsandv1.ExecPaused{}}})
 		}
 		select {
@@ -1794,7 +1807,7 @@ func (s *fakeAgentSession) serve(f *ownsandv1.DataFrame) {
 	switch f.GetKind() {
 	case ownsandv1.DataFrameKind_DATA_FRAME_KIND_EXEC_REQUEST:
 		req := f.GetExecRequest()
-		if cp.sandboxState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+		if cp.sandboxStateOf(s.sandboxID) != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
 			errFrame(connect.NewError(connect.CodeFailedPrecondition, errors.New("not running")))
 			return
 		}

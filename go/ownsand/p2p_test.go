@@ -145,34 +145,47 @@ func streamCount(sess *p2pSession) int {
 	return len(sess.streams)
 }
 
+// errManualExpiry is the cancellation cause that expire records. Err reports
+// context.DeadlineExceeded only for this cause, so the first cancellation of
+// the context decides the error and no later one changes it.
+var errManualExpiry = errors.New("manual deadline expired")
+
 // manualDeadlineCtx is a context that reports context.DeadlineExceeded after
 // expire is called. A test uses it where a real timer would race with the
 // observation of the state that the deadline interrupts: it expires the
 // context only after the test observed that state. It ends with its parent
-// as well, and then reports the parent's error.
+// as well, and then reports the parent's error. Like every context, it keeps
+// the first error: a later expire, parent end or cancel does not change it.
 type manualDeadlineCtx struct {
 	context.Context
-	cancel  context.CancelFunc
-	expired atomic.Bool
+	// cancel ends the context without a deadline. It does nothing once the
+	// context has ended.
+	cancel      context.CancelFunc
+	cancelCause context.CancelCauseFunc
 }
 
 func newManualDeadlineCtx(parent context.Context) *manualDeadlineCtx {
-	inner, cancel := context.WithCancel(parent)
-	return &manualDeadlineCtx{Context: inner, cancel: cancel}
+	inner, cancelCause := context.WithCancelCause(parent)
+	return &manualDeadlineCtx{
+		Context:     inner,
+		cancel:      func() { cancelCause(nil) },
+		cancelCause: cancelCause,
+	}
 }
 
-// expire ends the context with context.DeadlineExceeded. The flag is set
-// before the cancellation, so a reader that sees Done closed sees the error.
+// expire ends the context with context.DeadlineExceeded unless it has ended
+// already. The cancellation itself records the cause, so a reader that sees
+// Done closed sees the final error.
 func (c *manualDeadlineCtx) expire() {
-	c.expired.Store(true)
-	c.cancel()
+	c.cancelCause(errManualExpiry)
 }
 
 func (c *manualDeadlineCtx) Err() error {
-	if err := c.Context.Err(); err != nil && c.expired.Load() {
+	err := c.Context.Err()
+	if err != nil && errors.Is(context.Cause(c.Context), errManualExpiry) {
 		return context.DeadlineExceeded
 	}
-	return c.Context.Err()
+	return err
 }
 
 // TestSendCancelledBeforeFirstFragmentKeepsSession checks that a cancelled
@@ -696,27 +709,68 @@ func TestAwaitReadyDiagnostics(t *testing.T) {
 }
 
 // TestManualDeadlineCtx checks that the context reports the deadline error
-// only after expire, and the parent's error when the parent ends first.
+// only after expire, and that the first ending decides the error whatever
+// ends the context later.
 func TestManualDeadlineCtx(t *testing.T) {
 	t.Parallel()
-	parent, cancelParent := context.WithCancel(context.Background())
-	c := newManualDeadlineCtx(parent)
-	defer c.cancel()
-	if err := c.Err(); err != nil {
-		t.Fatalf("before expire: %v", err)
+	errCustom := errors.New("custom cause")
+	// Each case ends the context with first and then, when later is set,
+	// acts on the ended context; Err must stay want. A parent that is
+	// already past its deadline ends the context at creation.
+	type action func(cancelParent context.CancelFunc, c *manualDeadlineCtx)
+	expire := func(_ context.CancelFunc, c *manualDeadlineCtx) { c.expire() }
+	cleanup := func(_ context.CancelFunc, c *manualDeadlineCtx) { c.cancel() }
+	endParent := func(cancelParent context.CancelFunc, _ *manualDeadlineCtx) { cancelParent() }
+	cancelableParent := func() (context.Context, context.CancelFunc) {
+		return context.WithCancel(context.Background())
 	}
-	c.expire()
-	<-c.Done()
-	if err := c.Err(); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("after expire: %v", err)
+	cases := []struct {
+		name   string
+		parent func() (context.Context, context.CancelFunc)
+		first  action
+		later  action
+		want   error
+	}{
+		{"expire alone", cancelableParent, expire, nil, context.DeadlineExceeded},
+		{"parent alone", cancelableParent, endParent, nil, context.Canceled},
+		{"cleanup alone", cancelableParent, cleanup, nil, context.Canceled},
+		{"parent then expire", cancelableParent, endParent, expire, context.Canceled},
+		{"cleanup then expire", cancelableParent, cleanup, expire, context.Canceled},
+		{"expire then parent", cancelableParent, expire, endParent, context.DeadlineExceeded},
+		{"expire then cleanup", cancelableParent, expire, cleanup, context.DeadlineExceeded},
+		{"expire twice", cancelableParent, expire, expire, context.DeadlineExceeded},
+		{"parent deadline then expire", func() (context.Context, context.CancelFunc) {
+			return context.WithDeadline(context.Background(), time.Now().Add(-time.Hour))
+		}, nil, expire, context.DeadlineExceeded},
+		{"parent custom cause then expire", func() (context.Context, context.CancelFunc) {
+			parent, cancel := context.WithCancelCause(context.Background())
+			return parent, func() { cancel(errCustom) }
+		}, endParent, expire, context.Canceled},
 	}
-
-	c2 := newManualDeadlineCtx(parent)
-	defer c2.cancel()
-	cancelParent()
-	<-c2.Done()
-	if err := c2.Err(); !errors.Is(err, context.Canceled) {
-		t.Fatalf("after the parent ended: %v", err)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			parent, cancelParent := tc.parent()
+			defer cancelParent()
+			c := newManualDeadlineCtx(parent)
+			defer c.cancel()
+			if tc.first != nil {
+				if err := c.Err(); err != nil {
+					t.Fatalf("before the first ending: %v", err)
+				}
+				tc.first(cancelParent, c)
+			}
+			<-c.Done()
+			if err := c.Err(); !errors.Is(err, tc.want) {
+				t.Fatalf("after the first ending: %v, want %v", err, tc.want)
+			}
+			if tc.later != nil {
+				tc.later(cancelParent, c)
+				if err := c.Err(); !errors.Is(err, tc.want) {
+					t.Fatalf("after the later action: %v, want %v", err, tc.want)
+				}
+			}
+		})
 	}
 }
 
