@@ -197,3 +197,91 @@ func TestServeFailureOmitsUnixSocketPath(t *testing.T) {
 		t.Fatalf("error %v does not match the cause", runErr)
 	}
 }
+
+// temporaryAcceptListener fails its first Accept with a temporary error and
+// then blocks until Close, so that net/http logs the retry warning.
+type temporaryAcceptListener struct {
+	fakeUnixListener
+	err      error
+	accepted chan struct{}
+	calls    int
+	mu       sync.Mutex
+}
+
+func (l *temporaryAcceptListener) Accept() (net.Conn, error) {
+	l.mu.Lock()
+	l.calls++
+	n := l.calls
+	l.mu.Unlock()
+	if n == 1 {
+		return nil, l.err
+	}
+	if n == 2 {
+		close(l.accepted)
+	}
+	<-l.closed
+	return nil, net.ErrClosed
+}
+
+// TestTemporaryAcceptWarningOmitsUnixSocketPath checks that the warning of a
+// temporary accept failure names the operation and the cause but not the
+// socket path, and that the server still retries the accept.
+func TestTemporaryAcceptWarningOmitsUnixSocketPath(t *testing.T) {
+	t.Parallel()
+	const socketPath = "/fixture/guest-secret.sock"
+	l := &temporaryAcceptListener{
+		fakeUnixListener: *newFakeUnixListener(socketPath),
+		accepted:         make(chan struct{}),
+		err: &net.OpError{
+			Op:   "accept",
+			Net:  "unix",
+			Addr: &net.UnixAddr{Name: socketPath, Net: "unix"},
+			Err:  temporaryCause{},
+		},
+	}
+	out := &syncBuffer{}
+	srv, err := New(Config{
+		StateDir:          t.TempDir(),
+		Version:           "test",
+		Clock:             ClockModeIgnore,
+		KeepaliveInterval: time.Hour,
+		SweepInterval:     time.Hour,
+		Logger:            slog.New(slog.NewJSONHandler(out, nil)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { srv.Close() })
+	ctx, cancel := context.WithCancel(context.Background())
+	result := make(chan error, 1)
+	go func() { result <- srv.Run(ctx, l) }()
+	select {
+	case <-l.accepted:
+	case <-time.After(30 * time.Second):
+		cancel()
+		t.Fatal("the server did not retry the accept after a temporary error")
+	}
+	cancel()
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatalf("Run returned %v", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("Run did not return after shutdown")
+	}
+	logged := out.String()
+	if !strings.Contains(logged, "Accept error") || !strings.Contains(logged, "retrying in") || !strings.Contains(logged, temporaryCause{}.Error()) {
+		t.Fatalf("log does not hold the retry warning with the cause: %s", logged)
+	}
+	if strings.Contains(logged, "/fixture") || strings.Contains(logged, "guest-secret") {
+		t.Fatalf("log leaks the socket path: %s", logged)
+	}
+}
+
+// temporaryCause is a cause that reports a temporary failure, like EMFILE.
+type temporaryCause struct{}
+
+func (temporaryCause) Error() string   { return "accept4: synthetic temporary failure" }
+func (temporaryCause) Temporary() bool { return true }
+func (temporaryCause) Timeout() bool   { return false }
