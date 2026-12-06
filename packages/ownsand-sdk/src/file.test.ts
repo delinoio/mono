@@ -265,7 +265,8 @@ describe("file read", () => {
   });
 
   test("continues a rotated read stream without an error", async () => {
-    const h = setup();
+    const records: LogRecord[] = [];
+    const h = setup({ logger: (record) => records.push(record) });
     h.api.stream(RelayService, "ReadFile", function* (_req, call) {
       yield file.accepted();
       if (call.index === 0) {
@@ -275,10 +276,21 @@ describe("file read", () => {
       yield file.chunk(2, "cd");
       yield file.end(4);
     });
+    const start = h.clock.now();
     const bytes = await h.clock.run(
       h.client.sandbox(SANDBOX).readFileBytes("/data"),
     );
     expect(text(bytes)).toBe("abcd");
+    // A rotation after `accepted` is the clean path: the SDK continues at once
+    // without the recovery backoff or a recovery log event.
+    expect(h.clock.now()).toBe(start);
+    expect(
+      records.some((record) => record.event === LogEvent.RelayRecovery),
+    ).toBe(false);
+    const reads = h.api.callsOf("ReadFile").map((c) => c.request as any);
+    expect(reads).toHaveLength(2);
+    expect(reads[1].readId).toBe(reads[0].readId);
+    expect(reads[1].offset).toBe(2n);
   });
 
   for (const guestMessage of [
