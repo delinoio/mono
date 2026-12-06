@@ -5975,7 +5975,7 @@ describe("runner profiles", () => {
       ),
     ).toBeTruthy();
     expect(
-      form.getByText("Enter a whole number of vCPUs from 1 to 1024."),
+      form.getByText("Enter a whole number of vCPUs from 1 to 1,024."),
     ).toBeTruthy();
 
     await act(async () => {
@@ -5993,14 +5993,14 @@ describe("runner profiles", () => {
       ),
     ).toBeTruthy();
     expect(
-      korean.getByText("vCPU 개수를 1~1024 사이의 정수로 입력하세요."),
+      korean.getByText("vCPU 개수를 1~1,024 사이의 정수로 입력하세요."),
     ).toBeTruthy();
     expect(
       (korean.getByRole("spinbutton", { name: "vCPU 수" }) as HTMLInputElement)
         .value,
     ).toBe("2000");
     expect(
-      screen.queryByText("Enter a whole number of vCPUs from 1 to 1024."),
+      screen.queryByText("Enter a whole number of vCPUs from 1 to 1,024."),
     ).toBeNull();
   });
 
@@ -6210,7 +6210,7 @@ describe("runner profiles", () => {
           "3000000000",
           "1024",
           "Enter at least 1 vCPU.",
-          "Enter a whole number of vCPUs from 1 to 1024.",
+          "Enter a whole number of vCPUs from 1 to 1,024.",
         ],
         [
           "Memory (MiB)",
@@ -6218,7 +6218,7 @@ describe("runner profiles", () => {
           "10000000000000000000",
           "16777216",
           "Enter the memory in MiB.",
-          "Enter a whole number of MiB from 1 to 16777216.",
+          "Enter a whole number of MiB from 1 to 16,777,216.",
         ],
         [
           "Disk (GiB)",
@@ -6226,7 +6226,7 @@ describe("runner profiles", () => {
           "1048577",
           "1048576",
           "Enter the disk size in GiB.",
-          "Enter a whole number of GiB from 1 to 1048576.",
+          "Enter a whole number of GiB from 1 to 1,048,576.",
         ],
       ] as const;
       for (const [

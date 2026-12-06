@@ -443,18 +443,36 @@ export function profileErrors(
   return errors;
 }
 
-/** Translates the errors of a runner profile form into the language of `t`. */
+/**
+ * Translates the errors of a runner profile form into the selected language.
+ * The catalog interpolation does not format numbers, so this formats the
+ * numeric limits (for example the resource maxima) for the selected language.
+ */
 export function localizeProfileErrors(
   errors: ProfileErrors,
-  t: Translate,
+  { lang, t }: Localizer,
 ): Partial<Record<ProfileField, string>> {
+  const numberFormat = new Intl.NumberFormat(lang);
   const text: Partial<Record<ProfileField, string>> = {};
   for (const [field, error] of Object.entries(errors) as [
     ProfileField,
     ProfileError | undefined,
   ][]) {
     // The form clears an error by setting its field to undefined.
-    if (error !== undefined) text[field] = t(...error);
+    if (error === undefined) continue;
+    const [key, values] = error;
+    text[field] =
+      values === undefined
+        ? t(key)
+        : t(
+            key,
+            Object.fromEntries(
+              Object.entries(values).map(([name, value]) => [
+                name,
+                typeof value === "number" ? numberFormat.format(value) : value,
+              ]),
+            ),
+          );
   }
   return text;
 }

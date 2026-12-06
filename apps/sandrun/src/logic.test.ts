@@ -76,7 +76,7 @@ function profileErrors(
 ) {
   return localizeProfileErrors(
     profileErrorDescriptors(values, vendor),
-    sourceLocalizer.t,
+    sourceLocalizer,
   );
 }
 
@@ -497,27 +497,60 @@ describe("runner profile form", () => {
     });
   });
 
+  test("formats the resource maxima for the selected language", () => {
+    const form = {
+      ...emptyProfileForm(),
+      name: "linux-build",
+      vcpuCount: 1025,
+      memoryMib: 16_777_217,
+      diskGib: 1_048_577,
+    };
+    const errors = profileErrorDescriptors(form, undefined);
+    // Echo the interpolated values so that only the formatting is observed.
+    const t = (_key: string, values?: Record<string, string | number>) =>
+      String(values?.max);
+    expect(
+      localizeProfileErrors(errors, { lang: "de", t: t as never }),
+    ).toEqual({
+      vcpuCount: "1.024",
+      memoryMib: "16.777.216",
+      diskGib: "1.048.576",
+    });
+    expect(
+      localizeProfileErrors(errors, { lang: "en", t: t as never }),
+    ).toEqual({
+      vcpuCount: "1,024",
+      memoryMib: "16,777,216",
+      diskGib: "1,048,576",
+    });
+    // The stored validation results keep the numbers.
+    expect(errors.vcpuCount).toEqual([
+      "profiles.form.vcpuRange",
+      { max: 1024 },
+    ]);
+  });
+
   test.each([
     {
       field: "vcpuCount",
       max: 1024,
       oversized: 3_000_000_000,
       requiredMessage: "Enter at least 1 vCPU.",
-      rangeMessage: "Enter a whole number of vCPUs from 1 to 1024.",
+      rangeMessage: "Enter a whole number of vCPUs from 1 to 1,024.",
     },
     {
       field: "memoryMib",
       max: 16_777_216,
       oversized: 1e19,
       requiredMessage: "Enter the memory in MiB.",
-      rangeMessage: "Enter a whole number of MiB from 1 to 16777216.",
+      rangeMessage: "Enter a whole number of MiB from 1 to 16,777,216.",
     },
     {
       field: "diskGib",
       max: 1_048_576,
       oversized: 1e19,
       requiredMessage: "Enter the disk size in GiB.",
-      rangeMessage: "Enter a whole number of GiB from 1 to 1048576.",
+      rangeMessage: "Enter a whole number of GiB from 1 to 1,048,576.",
     },
   ] as const)(
     "validates whole numbers and limits for $field",
