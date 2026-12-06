@@ -407,8 +407,11 @@ func TestReadFileInterruptedAfterAcceptanceResumesSavedBudget(t *testing.T) {
 		t.Fatalf("want errRecoveryDeadline, got %v", err)
 	}
 	held := cp.heldDurations()
-	if len(held) != 1 || held[0] > 1600*time.Millisecond {
-		t.Fatalf("held streams %v, want one bounded by the saved budget", held)
+	// A fresh window would hold the continuation for about 2 seconds; the
+	// saved budget is about 1 second. A shortened budget would end it well
+	// before that.
+	if len(held) != 1 || held[0] > 1600*time.Millisecond || held[0] < 700*time.Millisecond {
+		t.Fatalf("held streams %v, want one held for the saved budget of about 1s", held)
 	}
 }
 

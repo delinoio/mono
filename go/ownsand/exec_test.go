@@ -2556,9 +2556,10 @@ func TestExecInterruptedAfterAcceptanceResumesSavedBudget(t *testing.T) {
 	}
 	held := cp.heldDurations()
 	// A fresh window would hold the second continuation for about 2 seconds;
-	// the saved budget is what the first continuation left over.
-	if len(held) != 1 || held[0] > 1600*time.Millisecond {
-		t.Fatalf("held streams %v, want one bounded by the saved budget", held)
+	// the saved budget is what the first continuation left over, about 1
+	// second. A shortened budget would end it well before that.
+	if len(held) != 1 || held[0] > 1600*time.Millisecond || held[0] < 700*time.Millisecond {
+		t.Fatalf("held streams %v, want one held for the saved budget of about 1s", held)
 	}
 }
 
