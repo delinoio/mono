@@ -8,6 +8,7 @@ package cli
 // peer-to-peer path.
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -59,6 +60,11 @@ type fakeServer struct {
 	// readChunks records the offset and size of each FileChunk that the relay
 	// ReadFile fake sent for a path, in order.
 	readChunks map[string][]fakeReadChunk
+	// readSnapshots holds the bytes that the first ReadFile request of each
+	// read ID selected, as the guest helper's private snapshot does. Every
+	// later call for the read ID is served from them, so a retry never sees a
+	// replacement of the file.
+	readSnapshots map[string][]byte
 	// replacement captures the request, including optional field presence.
 	replacement *ownsandv1.ReplaceDeviceLimitsRequest
 	// legacyLimitsAPI ignores the preservation flag, as an older API does.
@@ -457,13 +463,32 @@ type fakeReadChunk struct {
 
 func (h *fakeRelay) ReadFile(_ context.Context, r *connect.Request[ownsandv1.ReadFileRequest], s *connect.ServerStream[ownsandv1.ReadFileResponse]) error {
 	failAfterChunk := r.Msg.GetPath() == "/tmp/fail-after-chunk"
+	readID := r.Msg.GetReadId()
 	h.f.mu.Lock()
-	data, ok := h.f.files[r.Msg.GetPath()]
+	data, ok := h.f.readSnapshots[readID]
+	if !ok {
+		data, ok = h.f.files[r.Msg.GetPath()]
+		if failAfterChunk {
+			data, ok = []byte("partial contents"), true
+		}
+		if ok && readID != "" {
+			// The first call for a read ID selects the bytes; a retry is
+			// served from them even after another operation replaces the file.
+			if h.f.readSnapshots == nil {
+				h.f.readSnapshots = map[string][]byte{}
+			}
+			h.f.readSnapshots[readID] = bytes.Clone(data)
+		}
+	}
 	h.f.mu.Unlock()
-	if failAfterChunk {
-		data = []byte("partial contents")
-	} else if !ok {
+	if !ok {
 		return connect.NewError(connect.CodeNotFound, errors.New("no such file"))
+	}
+	// An offset beyond the snapshot size is a range error, as the guest helper
+	// reports it; an offset equal to the size completes without a chunk.
+	start := r.Msg.GetOffset()
+	if start < 0 || start > int64(len(data)) {
+		return connect.NewError(connect.CodeOutOfRange, errors.New("offset beyond the end of the file"))
 	}
 	send := func(e *ownsandv1.FileReadEvent) error {
 		return s.Send(&ownsandv1.ReadFileResponse{Event: e})
@@ -474,7 +499,7 @@ func (h *fakeRelay) ReadFile(_ context.Context, r *connect.Request[ownsandv1.Rea
 	// Send chunks of at most datapath.MaxFileChunkSize with continuous
 	// offsets, as the file transfer contract requires. A zero-byte file sends
 	// no chunk.
-	for offset := 0; offset < len(data); {
+	for offset := int(start); offset < len(data); {
 		n := min(len(data)-offset, datapath.MaxFileChunkSize)
 		h.f.mu.Lock()
 		if h.f.readChunks == nil {
