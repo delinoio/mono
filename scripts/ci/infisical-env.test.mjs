@@ -527,6 +527,22 @@ test(
         { loginBody: { expiresIn: 1 } },
         /returned no access token/,
       ],
+      ...[
+        ["a trailing line break", `${accessToken}\n`],
+        ["a trailing carriage return", `${accessToken}\r\n`],
+        ["a trailing space", `${accessToken} `],
+        ["a trailing tab", `${accessToken}\t`],
+        ["a trailing NUL", `${accessToken}\u0000`],
+        ["an inner line break", `access-token\n-marker`],
+        ["a double quote", `access"token-marker`],
+        ["a backslash", `access\\token-marker`],
+        ["only a line break", "\n"],
+        ["an empty value", ""],
+      ].map(([detail, value]) => [
+        `access token with ${detail}`,
+        { loginBody: { accessToken: value } },
+        /returned no access token/,
+      ]),
       [
         "login truncated after a token",
         { loginBody: `${JSON.stringify({ accessToken })}\n{` },
@@ -583,7 +599,8 @@ test(
       assert.deepEqual(result.runnerTempEntries, [], name);
       if (
         name.startsWith("login truncated") ||
-        name.startsWith("two complete login")
+        name.startsWith("two complete login") ||
+        name.startsWith("access token with")
       ) {
         assert.equal(result.requests.length, 2, name);
       }
