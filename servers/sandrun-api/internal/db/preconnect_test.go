@@ -4,6 +4,7 @@ package db_test
 
 import (
 	"context"
+	"errors"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -15,39 +16,106 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db/dbtest"
 )
 
-// stalledListener accepts TCP connections and never answers, like an
-// endpoint that stalls the PostgreSQL handshake. It returns a database URL
-// and the number of accepted connections.
-func stalledListener(t *testing.T) (string, *atomic.Int32) {
+// stalledEndpoint accepts TCP connections and never answers, like an
+// endpoint that stalls the PostgreSQL handshake.
+type stalledEndpoint struct {
+	ln       net.Listener
+	accepted atomic.Int32
+
+	mu     sync.Mutex
+	closed bool
+	conns  []net.Conn
+}
+
+// newStalledEndpoint starts the endpoint. afterAccept, when it is not nil,
+// runs in the accept goroutine after each accepted connection and before the
+// endpoint registers it, so a test can hold that window open.
+func newStalledEndpoint(t *testing.T, afterAccept func()) *stalledEndpoint {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var accepted atomic.Int32
-	var mu sync.Mutex
-	var conns []net.Conn
+	e := &stalledEndpoint{ln: ln}
 	go func() {
 		for {
 			conn, err := ln.Accept()
 			if err != nil {
 				return
 			}
-			accepted.Add(1)
-			mu.Lock()
-			conns = append(conns, conn)
-			mu.Unlock()
+			e.accepted.Add(1)
+			if afterAccept != nil {
+				afterAccept()
+			}
+			// A connection accepted while close runs is not in conns yet, so
+			// close would miss it. The closed flag makes the loop close it.
+			e.mu.Lock()
+			if e.closed {
+				e.mu.Unlock()
+				_ = conn.Close()
+				return
+			}
+			e.conns = append(e.conns, conn)
+			e.mu.Unlock()
 		}
 	}()
-	t.Cleanup(func() {
-		_ = ln.Close()
-		mu.Lock()
-		defer mu.Unlock()
-		for _, conn := range conns {
-			_ = conn.Close()
-		}
+	t.Cleanup(e.close)
+	return e
+}
+
+// close stops the listener and closes every registered connection. It does
+// not wait for the accept goroutine, which closes a late connection itself.
+func (e *stalledEndpoint) close() {
+	_ = e.ln.Close()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.closed = true
+	for _, conn := range e.conns {
+		_ = conn.Close()
+	}
+	e.conns = nil
+}
+
+// stalledListener returns a database URL for a stalled endpoint and the
+// number of accepted connections.
+func stalledListener(t *testing.T) (string, *atomic.Int32) {
+	t.Helper()
+	e := newStalledEndpoint(t, nil)
+	return "postgres://sandrun:fixture-password@" + e.ln.Addr().String() + "/sandrun?sslmode=disable", &e.accepted
+}
+
+// A connection that is accepted but not registered yet when the endpoint
+// closes must still be closed.
+func TestStalledEndpointClosesConnectionAcceptedDuringClose(t *testing.T) {
+	t.Parallel()
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	e := newStalledEndpoint(t, func() {
+		close(entered)
+		<-release
 	})
-	return "postgres://sandrun:fixture-password@" + ln.Addr().String() + "/sandrun?sslmode=disable", &accepted
+	client, err := net.Dial("tcp", e.ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = client.Close() }()
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the endpoint did not accept the connection")
+	}
+
+	e.close()
+	close(release)
+
+	if err := client.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.Read(make([]byte, 1))
+	var netErr net.Error
+	if err == nil || (errors.As(err, &netErr) && netErr.Timeout()) {
+		t.Fatalf("read after close = %v, want the server to have closed the connection", err)
+	}
 }
 
 func TestOpenStalledPreconnectIsCanceledPromptly(t *testing.T) {
