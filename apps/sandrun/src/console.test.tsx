@@ -8821,6 +8821,40 @@ describe("work", () => {
       },
     );
 
+    test("refetches Dev Sessions after the server rejects a cancellation", async () => {
+      const fixture = requestCancellationFixture(createMockTransport);
+      let devSessionReads = 0;
+      const transport: Transport = {
+        ...fixture.transport,
+        unary(method, ...args) {
+          if (method.name === "ListDevSessions") devSessionReads += 1;
+          return fixture.transport.unary(method, ...args);
+        },
+      };
+      renderConsole(`/orgs/${MOCK_IDS.acme}/dev-sessions`, {
+        transport,
+        staleTime: 10_000,
+      });
+      await screen.findByRole("table", { name: "Dev sessions" });
+      const initialReads = devSessionReads;
+      expect(initialReads).toBeGreaterThan(0);
+
+      // Leaving and returning within the stale time reuses the cached list.
+      await click(screen.getByRole("link", { name: "Requests" }));
+      await submitCancellation();
+      await act(async () => {
+        fixture.completeCancellation("ended");
+        fixture.completeRefresh();
+      });
+      await screen.findByText(rejection);
+      await waitFor(() => expect(fixture.state.refreshCalls).toBe(1));
+
+      await click(screen.getByRole("link", { name: "Dev sessions" }));
+      await waitFor(() =>
+        expect(devSessionReads).toBeGreaterThan(initialReads),
+      );
+    });
+
     test("keeps the stale action hidden when refresh fails, including after returning to Requests", async () => {
       const fixture = requestCancellationFixture(createMockTransport);
       renderConsole(requestPage, { transport: fixture.transport });
