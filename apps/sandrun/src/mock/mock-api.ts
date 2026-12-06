@@ -123,6 +123,7 @@ import {
   MAX_QUEUE_WAIT_MS,
   MAX_TTL_MS,
   MAX_VCPU_COUNT,
+  OPENAI_MAX_QUEUE_WAIT_MS,
   workspacePathIssue,
 } from "../forms.ts";
 import {
@@ -3127,6 +3128,15 @@ function validateProfile(
     p.agentIntegrationId === ""
   )
     fail("agent_integration_id is required for AGENT_SESSION");
+  // Mirrors Rules.Validate: only an AGENT_SESSION profile carries an agent
+  // integration.
+  if (
+    p.workloadKind !== WorkloadKind.AGENT_SESSION &&
+    p.agentIntegrationId !== ""
+  )
+    fail(
+      `invalid agent_integration_id: must be absent for ${WorkloadKindSchema.value[p.workloadKind]?.name}`,
+    );
   if (p.workloadKind === WorkloadKind.DEV_SESSION && p.workspacePath === "")
     fail("workspace_path is required for DEV_SESSION");
   if (p.workloadKind !== WorkloadKind.DEV_SESSION && p.workspacePath !== "")
@@ -3138,10 +3148,11 @@ function validateProfile(
   // SandRun requires OUTBOUND, so a Windows profile can never start. Remove
   // this check when sandrun-api accepts WINDOWS profiles again.
   if (p.guestOs === GuestOs.WINDOWS) fail(WINDOWS_PROFILE_MESSAGE);
+  let vendor: AgentVendor | undefined;
   if (p.workloadKind === WorkloadKind.AGENT_SESSION) {
     // Mirrors Rules.Validate: an AGENT_SESSION profile may use only a guest OS
     // of the vendor of its integration.
-    const vendor = vendorOf(p.agentIntegrationId);
+    vendor = vendorOf(p.agentIntegrationId);
     if (!agentGuestOses(vendor).includes(p.guestOs)) {
       const guestName = GuestOsSchema.value[p.guestOs]?.name;
       if (vendor === AgentVendor.OPENAI_CODEX) {
@@ -3197,6 +3208,13 @@ function validateProfile(
     fail("invalid ttl: invalid idle_ttl: must not be greater than max_ttl");
 
   const maxQueueWait = durationMilliseconds("max_queue_wait", p.maxQueueWait);
+  // Mirrors Rules.Validate: an OPENAI_CODEX profile has a shorter queue wait
+  // ceiling than the general 24 hours.
+  if (
+    vendor === AgentVendor.OPENAI_CODEX &&
+    maxQueueWait > BigInt(OPENAI_MAX_QUEUE_WAIT_MS)
+  )
+    fail("max_queue_wait must be at most 5 minutes");
   if (maxQueueWait > BigInt(MAX_QUEUE_WAIT_MS))
     fail("max_queue_wait must be at most 24 hours");
   if (p.warmCount < 0 || p.warmCount > 10) fail("warm_count must be 0 to 10");
