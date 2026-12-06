@@ -52,6 +52,9 @@ import { isWorkspaceCli } from "./workspace-node.mjs";
 export const SkillsDirectory = ".agents/skills";
 export const LockFile = "skills-lock.json";
 export const ManifestFile = "scripts/ci/imported-skills.manifest.json";
+// The only manifest format version that `--write-manifest` writes and the
+// verifier accepts. Change it together with the manifest format.
+export const ManifestVersion = 1;
 
 // Stable identifiers of the problems that the check reports.
 export const ProblemKind = Object.freeze({
@@ -284,7 +287,7 @@ export function buildManifest(root) {
       .sort()
       .map((name) => [name, buildSkillEntry(root, lock, name)]),
   );
-  return { version: 1, skills };
+  return { version: ManifestVersion, skills };
 }
 
 function buildSkillEntry(root, lock, name) {
@@ -360,6 +363,15 @@ export function verifyImportedSkills(root) {
       manifest = readJson(manifestPath);
       if (!isPlainObject(manifest) || !isPlainObject(manifest.skills)) {
         throw new Error("no skills object");
+      }
+      if (manifest.version !== ManifestVersion) {
+        throw new Error(
+          `version must be ${ManifestVersion}, found ${
+            manifest.version === undefined
+              ? "no version"
+              : JSON.stringify(manifest.version)
+          }; regenerate it with --write-manifest`,
+        );
       }
     } catch (error) {
       manifest = undefined;
