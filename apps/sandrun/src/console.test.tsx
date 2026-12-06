@@ -722,14 +722,22 @@ describe("organizations", () => {
 
     const retry = await screen.findByRole("button", { name: "Try again" });
     expect(retry.closest('[role="alert"]')).not.toBeNull();
-    expect(state.organizationTokens).toEqual(["", "1"]);
+    expect(state.organizationTokens).toEqual(["", MOCK_IDS.northwind]);
 
     await click(retry);
     const list = await screen.findByRole("list", {
       name: "Your organizations",
     });
     expect(within(list).getAllByRole("listitem")).toHaveLength(3);
-    expect(state.organizationTokens).toEqual(["", "1", "", "1", "2"]);
+    expect(state.organizationTokens).toEqual([
+      "",
+      MOCK_IDS.northwind,
+      "",
+      MOCK_IDS.northwind,
+      MOCK_IDS.globex,
+      // A full page always ends in a continuation, here an empty last page.
+      MOCK_IDS.acme,
+    ]);
   });
 
   test("shares all pages in server order between home and the switcher", async () => {
