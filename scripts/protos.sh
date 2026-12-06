@@ -377,10 +377,12 @@ check() {
   local tmp="$scratch_dir"
   local schemas target
   stage_bindings "$tmp/go" "Go bindings"
+  require_staged_bindings "$tmp/go" "Go bindings"
   check_bindings "$tmp/go" "Go bindings"
   for schemas in "${ts_targets[@]}"; do
     target="TypeScript bindings in protos/$schemas"
     stage_bindings "$tmp/$schemas" "$target" "$schemas"
+    require_staged_bindings "$tmp/$schemas" "$target"
     check_bindings "$tmp/$schemas" "$target"
   done
   echo "protos: lint, format and generated Go and TypeScript bindings are up to date"
