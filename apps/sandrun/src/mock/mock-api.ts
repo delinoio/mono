@@ -1473,7 +1473,7 @@ export function createMockTransport(
           const m = org.members.find((x) => x.member.userId === userId)?.member;
           return m === undefined ? [] : [withRole(org, m.role)];
         });
-        const p = page(mine, req);
+        const p = idCursorPage(mine, req, (o) => o.organizationId);
         return { organizations: p.items, nextPageToken: p.nextPageToken };
       },
       deleteOrganization(req) {

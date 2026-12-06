@@ -308,6 +308,46 @@ test("continues after the exact event ID when mock audit timestamps tie", async 
   }
 });
 
+test("continues the organization list by ID after deleting the cursor organization", async () => {
+  const organizations = createClient(
+    OrganizationService,
+    createMockTransport(),
+  );
+  const created: string[] = [];
+  for (const name of ["Fixture A", "Fixture B", "Fixture C"]) {
+    const { organization } = await organizations.createOrganization({ name });
+    created.push(organization?.organizationId ?? "");
+  }
+  const [a, b, c] = created;
+  expect(created.every((id) => id !== "")).toBe(true);
+
+  // The three seeded organizations sort before the generated IDs.
+  const first = await organizations.listOrganizations({ pageSize: 4 });
+  expect(first.organizations.map((o) => o.organizationId)).toEqual([
+    MOCK_IDS.northwind,
+    MOCK_IDS.globex,
+    MOCK_IDS.acme,
+    a,
+  ]);
+  expect(first.nextPageToken).toBe(a);
+
+  // The cursor row is gone, yet the next page resumes right after its ID.
+  await organizations.deleteOrganization({ organizationId: a });
+  const second = await organizations.listOrganizations({
+    pageSize: 4,
+    pageToken: first.nextPageToken,
+  });
+  expect(second.organizations.map((o) => o.organizationId)).toEqual([b, c]);
+  expect(second.nextPageToken).toBe("");
+
+  await expect(
+    organizations.listOrganizations({ pageToken: "1" }),
+  ).rejects.toMatchObject({
+    code: Code.InvalidArgument,
+    rawMessage: "invalid page_token",
+  });
+});
+
 test("rejects unknown and foreign mock audit event IDs as page tokens", async () => {
   const audit = createClient(AuditService, createMockTransport());
   const { events } = await audit.listAuditEvents({
