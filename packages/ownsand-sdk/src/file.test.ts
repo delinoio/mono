@@ -111,7 +111,7 @@ describe("file read", () => {
       });
       expect(closed).toBe(0);
       const beforeThrow = h.clock.now();
-      await expect(h.clock.run(iterator.throw!(error))).rejects.toBe(error);
+      await expect(h.clock.run(iterator.throw(error))).rejects.toBe(error);
       expect(await iterator.next()).toEqual({ done: true, value: undefined });
       expect(closed).toBe(1);
       expect(h.api.callsOf("ReadFile")).toHaveLength(1);

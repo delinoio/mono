@@ -1791,7 +1791,7 @@ describe("peer-to-peer data path", () => {
       }
       expect(getEventListeners(attemptSignal, "abort")).toHaveLength(1);
       const beforeThrow = h.clock.now();
-      await expect(h.clock.run(iterator.throw!(error))).rejects.toBe(error);
+      await expect(h.clock.run(iterator.throw(error))).rejects.toBe(error);
       expect(await iterator.next()).toEqual({ done: true, value: undefined });
       expect(getEventListeners(attemptSignal, "abort")).toHaveLength(0);
       expect(getEventListeners(signal, "abort")).toHaveLength(0);
