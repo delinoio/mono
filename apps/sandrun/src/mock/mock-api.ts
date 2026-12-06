@@ -2131,6 +2131,7 @@ export function createMockTransport(
             Code.InvalidArgument,
           );
         requireValidCursorPoolName(req.settings);
+        requireValidDevinOutpostName(req.settings);
         const id = uuidV7();
         const integration = create(AgentIntegrationSchema, {
           agentIntegrationId: id,
@@ -2242,7 +2243,10 @@ export function createMockTransport(
             Code.InvalidArgument,
           );
         }
-        if (updateSettings) requireValidCursorPoolName(req.settings);
+        if (updateSettings) {
+          requireValidCursorPoolName(req.settings);
+          requireValidDevinOutpostName(req.settings);
+        }
         const settings = updateSettings ? req.settings : i.settings;
         const credentials = replaceCredentials
           ? credentialStates(i.vendor, req, i.credentials)
@@ -3035,6 +3039,30 @@ function requireValidCursorPoolName(settings: {
   )
     throw new ConnectError(
       "invalid settings.cursor.pool_name: must not contain a double quote",
+      Code.InvalidArgument,
+    );
+}
+
+// Mirrors the production service, which passes the Devin outpost name to
+// `api.ValidateName`: a blank name is rejected (trimming only detects a blank
+// name) and so is a nonblank name with a C0 or C1 control character. The check
+// runs on the raw name so a surrounding control character cannot disappear
+// before validation. The mock leaves the length and UTF-8 rules unchecked.
+function requireValidDevinOutpostName(settings: {
+  case: string | undefined;
+  value?: unknown;
+}): void {
+  if (settings.case !== "devin") return;
+  const outpostName =
+    (settings.value as { outpostName?: string }).outpostName ?? "";
+  if (outpostName.trim() === "")
+    throw new ConnectError(
+      "invalid settings.devin.outpost_name: is required",
+      Code.InvalidArgument,
+    );
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(outpostName))
+    throw new ConnectError(
+      "invalid settings.devin.outpost_name: must not contain control characters",
       Code.InvalidArgument,
     );
 }
