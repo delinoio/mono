@@ -128,8 +128,10 @@ function requireDisplayName(value: string): string {
     );
   }
   // Matches the control characters the server rejects (Go unicode.IsControl):
-  // U+0000 to U+001F, U+007F and U+0080 to U+009F.
-  if (/\p{Cc}/u.test(name)) {
+  // U+0000 to U+001F, U+007F and U+0080 to U+009F. The server scans the name
+  // as sent, so test the untrimmed value: trimming first would accept a name
+  // with a leading or trailing tab, newline or U+0085.
+  if (/\p{Cc}/u.test(value)) {
     throw new ConnectError(
       "invalid name: must not contain control characters",
       Code.InvalidArgument,
