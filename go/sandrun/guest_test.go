@@ -165,6 +165,56 @@ func TestRunGuestStderr(t *testing.T) {
 			},
 			want: message + ": ...xy short diagnostic",
 		},
+		{
+			name:   "split no-break space then complete diagnostic in one event",
+			chunks: []string{"\u00a0" + strings.Repeat(" ", 65_530) + "error"},
+			want:   message + ": error",
+		},
+		{
+			name:   "split no-break space then complete diagnostic across events",
+			chunks: []string{"\u00a0"[:1], "\u00a0"[1:] + strings.Repeat(" ", 65_530), "er", "ror"},
+			want:   message + ": error",
+		},
+		{
+			name:   "split ideographic space then complete diagnostic in one event",
+			chunks: []string{"\u3000" + strings.Repeat(" ", 65_527) + "last ok\n"},
+			want:   message + ": last ok",
+		},
+		{
+			name:   "split ideographic space then complete diagnostic across events",
+			chunks: []string{"\u3000"[:2], "\u3000"[2:] + strings.Repeat(" ", 65_527), "last", " ok\n"},
+			want:   message + ": last ok",
+		},
+		{
+			name:   "aligned capture boundary after whitespace",
+			chunks: []string{"\u3000" + strings.Repeat(" ", 65_528) + "last ok\n"},
+			want:   message + ": last ok",
+		},
+		{
+			name:   "split no-break space after dropped text",
+			chunks: []string{"early\u00a0" + strings.Repeat(" ", 65_530) + "error"},
+			want:   message + ": ...error",
+		},
+		{
+			name:   "split non-whitespace character then complete diagnostic",
+			chunks: []string{"é" + strings.Repeat(" ", 65_530) + "error"},
+			want:   message + ": ...error",
+		},
+		{
+			name:   "split invalid UTF-8 then complete diagnostic",
+			chunks: []string{"\xe3\x80" + strings.Repeat(" ", 65_530) + "error"},
+			want:   message + ": ...error",
+		},
+		{
+			name:   "exact excerpt limit after split whitespace",
+			chunks: []string{"\u00a0" + strings.Repeat(" ", 65_535-len(exactLimit)) + exactLimit},
+			want:   message + ": " + exactLimit,
+		},
+		{
+			name:   "excerpt boundary after split whitespace",
+			chunks: []string{"\u00a0" + strings.Repeat(" ", 65_534-len(exactLimit)) + "x" + exactLimit},
+			want:   message + ": ..." + exactLimit,
+		},
 		{name: "empty", want: message},
 		{name: "whitespace only", chunks: []string{" \t\u3000\n"}, want: message},
 		{
