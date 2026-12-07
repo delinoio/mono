@@ -559,6 +559,27 @@ func TestRelayForwardingTransportCompletion(t *testing.T) {
 				}
 			}
 
+			// Bounded teardown: when a scenario fails while the transport write
+			// is still blocked, fail that write so the handler and the server
+			// shut down without waiting for the fixture context.
+			defer func() {
+				select {
+				case release <- io.ErrClosedPipe:
+				default:
+				}
+			}()
+			// waitWhileWriteBlocked waits for the RPC result within the fixture
+			// limit while the caller keeps the write gate closed.
+			waitWhileWriteBlocked := func(c *acceptanceCall, what string) acceptanceResult {
+				t.Helper()
+				select {
+				case <-c.done:
+					return c.result
+				case <-time.After(stalledExecPhaseLimit):
+					t.Fatalf("no %s within %v while the transport write stayed blocked", what, stalledExecPhaseLimit)
+					return acceptanceResult{}
+				}
+			}
 			callCtx, cancelCall := context.WithCancel(ctx)
 			defer cancelCall()
 			c := startExec(callCtx, true)
@@ -574,17 +595,21 @@ func TestRelayForwardingTransportCompletion(t *testing.T) {
 				finishExec(c)
 				t.Log("an on-time transport send produced acceptance and completion")
 			case "late":
-				// The stream was allocated before the writer entered. Waiting
-				// this long holds the actual transport send past its deadline.
-				time.Sleep(requestDeadline)
+				// The stream was allocated before the writer entered. Keep the
+				// write gate closed until the RPC returns: an RPC that waits for
+				// the blocked write to finish would return nothing in this
+				// window, and the bounded wait fails while the gate is closed.
+				result := waitWhileWriteBlocked(c, "forwarding deadline result")
+				requireStalledExecError(t, result.err, connect.CodeDeadlineExceeded, "the request was not forwarded within the request deadline")
+				if hasAccepted(result.events) {
+					t.Fatal("Exec accepted a request before the blocked transport write was released")
+				}
+				// Release the write after the deadline result. The agent then
+				// receives the request late, and its acceptance must not
+				// revive the call.
 				release <- nil
 				receive(c.matchesRequest)
 				send(c.streamID, sandboxID, &ownsandv1.RequestAccepted{})
-				result := c.waitResult(t)
-				requireStalledExecError(t, result.err, connect.CodeDeadlineExceeded, "the request was not forwarded within the request deadline")
-				if hasAccepted(result.events) {
-					t.Fatal("Exec accepted a request that was sent after the forwarding deadline")
-				}
 				receive(func(f *ownsandv1.DataFrame) bool {
 					return f.GetStreamId() == c.streamID && f.GetRelayStreamClose() != nil
 				})
