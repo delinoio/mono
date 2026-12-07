@@ -177,10 +177,14 @@ func TestFixtureHelpersFailWithinBoundOnStalledRPC(t *testing.T) {
 
 func TestFixtureContextHelpersHonorShorterCallerDeadline(t *testing.T) {
 	t.Cleanup(testenv.SetFixtureRPCTimeout(time.Minute))
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	// Only the explicit caller context carries the 100ms deadline. The fake
+	// test context stays deadline-free, so a helper that falls back to
+	// e.T.Context() would wait for the one-minute fixture timeout and fail the
+	// elapsed guard below.
+	callerCtx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
-	msg, took := runStalled(t, ctx, func(env *testenv.Env) {
-		env.JoinContext(ctx, "org", "alice", "bob", sandrunv1.Role_ROLE_MEMBER)
+	msg, took := runStalled(t, t.Context(), func(env *testenv.Env) {
+		env.JoinContext(callerCtx, "org", "alice", "bob", sandrunv1.Role_ROLE_MEMBER)
 	})
 	if took > 5*time.Second {
 		t.Fatalf("helper took %v, caller deadline of 100ms was ignored", took)
