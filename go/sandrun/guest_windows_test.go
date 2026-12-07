@@ -635,7 +635,7 @@ func TestWindowsGuestCleanupSyncResults(t *testing.T) {
 			ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_WINDOWS)
 			dir := newRepo(t, map[string]string{"a.txt": "a"}, nil, "")
 			var logs bytes.Buffer
-			c.logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			c.logger = slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 			lock := guestSibling(ds, lockSuffix)
 			var held *os.File
 			params := SyncParams{
@@ -662,9 +662,7 @@ func TestWindowsGuestCleanupSyncResults(t *testing.T) {
 					t.Fatalf("sync = %+v, %v, want manifest write error", res, err)
 				}
 				requireRemoved(t, guestSibling(ds, manifestSuffix))
-				if !strings.Contains(logs.String(), "level=DEBUG msg=\"sandrun sync clean-up failed\"") {
-					t.Errorf("missing cleanup debug message in %q", logs.String())
-				}
+				assertCleanupExitLog(t, logs.String(), "sandrun sync clean-up failed")
 			} else {
 				const warning = "the guest could not remove the sync archive or release the sync lock; the next sync may need force"
 				if err != nil || res == nil || res.Uploaded != 1 || !slices.Contains(res.Warnings, warning) {
@@ -704,7 +702,7 @@ func TestWindowsGuestCleanupDownloadResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	var logs bytes.Buffer
-	c.logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	c.logger = slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	dest := filepath.Join(t.TempDir(), "download")
 	var archive string
 	res, err := c.Download(context.Background(), DownloadParams{
@@ -726,9 +724,7 @@ func TestWindowsGuestCleanupDownloadResult(t *testing.T) {
 	if content, err := os.ReadFile(filepath.Join(dest, "a.txt")); err != nil || string(content) != "a" {
 		t.Fatalf("downloaded file = %q, %v", content, err)
 	}
-	if !strings.Contains(logs.String(), "level=DEBUG msg=\"sandrun download clean-up failed\"") {
-		t.Errorf("missing cleanup debug message in %q", logs.String())
-	}
+	assertCleanupExitLog(t, logs.String(), "sandrun download clean-up failed")
 	if _, err := os.Stat(archive); err != nil {
 		t.Errorf("held archive should remain: %v", err)
 	}
