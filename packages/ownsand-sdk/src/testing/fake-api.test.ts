@@ -1065,6 +1065,118 @@ describe("FakeApi cancellation before dispatch", () => {
       },
     );
 
+    describe("when the source cancel never settles", () => {
+      /** A stalled body whose cancel() stays pending until released. */
+      function stuckCancelBody() {
+        const cancelGate = Promise.withResolvers<void>();
+        const state = {
+          canceledWith: undefined as unknown,
+          canceled: false,
+          // Whether the source cancel was still unsettled at each releaseLock.
+          lockReleases: [] as boolean[],
+        };
+        const stream = new ReadableStream<Uint8Array>({
+          cancel(reason) {
+            state.canceled = true;
+            state.canceledWith = reason;
+            return cancelGate.promise;
+          },
+        });
+        return { stream, state, cancelGate };
+      }
+
+      async function expectRejectsPromptly(
+        pending: Promise<unknown>,
+        reason: unknown,
+      ) {
+        // The race keeps a stalled fetch from hanging the test run.
+        const stalled = Symbol("still pending");
+        const outcome = await Promise.race([
+          pending.then(
+            () => "resolved" as const,
+            (error: unknown) => error,
+          ),
+          new Promise((resolve) => setTimeout(() => resolve(stalled), 200)),
+        ]);
+        expect(outcome).toBe(reason);
+      }
+
+      test.each([
+        ["unary", "init"],
+        ["unary", "request"],
+        ["stream", "init"],
+        ["stream", "request"],
+      ] as const)(
+        "rejects promptly, releases the lock and handles a late cancel rejection (%s, %s)",
+        async (kind, form) => {
+          const h = setup();
+          h.api.unary(SandboxService, "GetSandbox", () => ({ sandbox: {} }));
+          h.api.stream(RelayService, "Exec", function* () {
+            yield execMsg(ev.accepted());
+          });
+          const controller = new AbortController();
+          const reason = new Error("aborted with a stuck cancel");
+          const { stream, state, cancelGate } = stuckCancelBody();
+          const url = kind === "unary" ? GET_SANDBOX_URL : EXEC_URL;
+          const init = {
+            method: "POST",
+            headers: {
+              "content-type":
+                kind === "unary"
+                  ? "application/proto"
+                  : "application/connect+proto",
+            },
+            body: stream,
+            duplex: "half",
+            signal: controller.signal,
+          } as RequestInit;
+          const unhandled: unknown[] = [];
+          const onUnhandled = (error: unknown) => unhandled.push(error);
+          process.on("unhandledRejection", onUnhandled);
+          // The reader is internal to the fake, so observe its release
+          // directly.
+          const proto = ReadableStreamDefaultReader.prototype;
+          const releaseLock = proto.releaseLock;
+          let cancelSettled = false;
+          cancelGate.promise.then(
+            () => (cancelSettled = true),
+            () => (cancelSettled = true),
+          );
+          proto.releaseLock = function (this: ReadableStreamDefaultReader) {
+            state.lockReleases.push(!cancelSettled);
+            return releaseLock.call(this);
+          };
+          try {
+            const pending =
+              form === "init"
+                ? h.api.fetch(url, init)
+                : h.api.fetch(new Request(url, init));
+            // Let fetch reach the body read before aborting.
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            controller.abort(reason);
+
+            await expectRejectsPromptly(pending, reason);
+            expect(state.canceled).toBe(true);
+            expect(state.canceledWith).toBe(reason);
+            // The lock was released while the source cancel was still pending.
+            expect(state.lockReleases).toEqual([true]);
+            expect(
+              h.api.callsOf(kind === "unary" ? "GetSandbox" : "Exec"),
+            ).toHaveLength(0);
+
+            // The source cancel settles late with a rejection.
+            cancelGate.reject(new Error("source cancel failed"));
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            expect(unhandled).toEqual([]);
+          } finally {
+            proto.releaseLock = releaseLock;
+            cancelGate.resolve();
+            process.off("unhandledRejection", onUnhandled);
+          }
+        },
+      );
+    });
+
     test("still dispatches a body that is already readable", async () => {
       const h = setup();
       const indexes: number[] = [];
