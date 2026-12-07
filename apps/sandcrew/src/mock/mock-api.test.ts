@@ -2982,3 +2982,113 @@ test("getAgentOptions keeps its validation and fixture hooks", async () => {
     code: Code.Unavailable,
   });
 });
+
+test("CreateSession rejects an unsupported vendor before the credential lookup", async () => {
+  const transport = createMockTransport();
+  const sessions = createClient(SessionService, transport);
+  const credentials = createClient(CredentialService, transport);
+  const organizationId = MOCK_IDS.acme;
+  const request = {
+    organizationId,
+    runnerProfileId: MOCK_IDS.linuxProfile,
+    firstMessage: "Check the vendor",
+  };
+  const listIds = async () =>
+    (await sessions.listSessions({ organizationId, pageSize: 200 })).sessions
+      .map((session) => session.sessionId)
+      .sort();
+  const before = await listIds();
+
+  // The unspecified vendor and a value outside the enum fail with an invalid
+  // argument that names the vendor, not with the credential failure, and
+  // create no session.
+  for (const vendor of [AgentVendor.UNSPECIFIED, 99 as AgentVendor]) {
+    await expect(
+      sessions.createSession({ ...request, vendor }),
+    ).rejects.toMatchObject({
+      code: Code.InvalidArgument,
+      rawMessage: "vendor is unspecified or unknown",
+    });
+  }
+  // The request without a vendor field is the unspecified vendor.
+  await expect(sessions.createSession(request)).rejects.toMatchObject({
+    code: Code.InvalidArgument,
+  });
+  expect(await listIds()).toEqual(before);
+
+  // The runner profile check comes first: an organization without an allowed
+  // profile keeps the profile error whatever the vendor is.
+  for (const vendor of [AgentVendor.UNSPECIFIED, AgentVendor.CLAUDE_CODE]) {
+    await expect(
+      sessions.createSession({
+        ...request,
+        organizationId: MOCK_IDS.northwind,
+        vendor,
+      }),
+    ).rejects.toMatchObject({
+      code: Code.InvalidArgument,
+      rawMessage: "the runner profile is not allowed for SandCrew sessions",
+    });
+  }
+
+  // A supported vendor without a credential keeps its own failure.
+  await expect(
+    sessions.createSession({ ...request, vendor: AgentVendor.OPENAI_CODEX }),
+  ).rejects.toMatchObject({
+    code: Code.FailedPrecondition,
+    rawMessage: "Add a vendor credential for this agent in your settings.",
+  });
+  expect(await listIds()).toEqual(before);
+
+  // Configured vendors still create sessions.
+  const claude = await sessions.createSession({
+    ...request,
+    vendor: AgentVendor.CLAUDE_CODE,
+  });
+  expect(claude.session?.vendor).toBe(AgentVendor.CLAUDE_CODE);
+  await credentials.setVendorCredential({
+    organizationId,
+    scope: CredentialScope.USER,
+    vendor: AgentVendor.OPENAI_CODEX,
+    kind: VendorCredentialKind.CODEX_AUTH_JSON,
+    value: new TextEncoder().encode("{}"),
+  });
+  const codex = await sessions.createSession({
+    ...request,
+    vendor: AgentVendor.OPENAI_CODEX,
+  });
+  expect(codex.session?.vendor).toBe(AgentVendor.OPENAI_CODEX);
+});
+
+test("RestartSessionFromTranscript keeps the vendor of an ended session", async () => {
+  const sessions = createClient(SessionService, createMockTransport());
+  const organizationId = MOCK_IDS.acme;
+
+  const { session: ended } = await sessions.getSession({
+    organizationId,
+    sessionId: MOCK_IDS.endedSession,
+  });
+  if (!ended) throw new Error("Expected the ended session");
+  const { session: restarted } = await sessions.restartSessionFromTranscript({
+    organizationId,
+    sessionId: MOCK_IDS.endedSession,
+    firstMessage: "Continue",
+  });
+  expect(restarted).toMatchObject({
+    vendor: ended.vendor,
+    previousSessionId: MOCK_IDS.endedSession,
+  });
+  expect(ended.vendor).not.toBe(AgentVendor.UNSPECIFIED);
+
+  // A session that has not ended is not restarted.
+  await expect(
+    sessions.restartSessionFromTranscript({
+      organizationId,
+      sessionId: MOCK_IDS.activeSession,
+      firstMessage: "Continue",
+    }),
+  ).rejects.toMatchObject({
+    code: Code.FailedPrecondition,
+    rawMessage: "the session has not ended",
+  });
+});

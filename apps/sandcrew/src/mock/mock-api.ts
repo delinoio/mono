@@ -1743,6 +1743,16 @@ export function createMockTransport(
         Code.InvalidArgument,
       );
     }
+    // Like the control plane, reject a vendor that SandCrew does not support
+    // (unspecified or a value outside the enum) before the credential lookup,
+    // so that it never ends in the "add a vendor credential" failure and never
+    // creates a session. The unspecified vendor has an empty kind list.
+    if ((VENDOR_CREDENTIAL_KINDS[init.vendor]?.length ?? 0) === 0) {
+      throw new ConnectError(
+        "vendor is unspecified or unknown",
+        Code.InvalidArgument,
+      );
+    }
     const hasCredential = credentials.some(
       (c) =>
         credentialOrg.get(c.vendorCredentialId) === organizationId &&
