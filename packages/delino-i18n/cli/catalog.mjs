@@ -1032,11 +1032,14 @@ export async function loadProject(root) {
   }
   const routes = new Set();
   const preservedRoutes = new Set();
+  // Source page that owns each route, to name it when a generated page collides.
+  const sourcePages = new Map();
   for (const unit of units.filter((unit) => unit.markdown)) {
     const route = documentRoute(unit.path);
     if (routes.has(route))
       throw new Error(`Duplicate document route: ${route}`);
     routes.add(route);
+    sourcePages.set(route, unit.path);
     if (unit.sourceOnly) preservedRoutes.add(route);
   }
   for (const locale of locales.filter(({ lang }) => lang !== sourceLang)) {
@@ -1044,6 +1047,12 @@ export async function loadProject(root) {
       (unit) => unit.markdown && !unit.sourceOnly,
     )) {
       const route = documentRoute(`${locale.lang}/${unit.path}`);
+      // A source page under a locale prefix (for example `ko/index.md`) would
+      // otherwise merge silently with the generated page of that locale.
+      if (sourcePages.has(route))
+        throw new Error(
+          `Duplicate document route: ${route} (source page docs/${sourceLang}/${sourcePages.get(route)}, generated page docs/${locale.lang}/${unit.path})`,
+        );
       routes.add(route);
       preservedRoutes.add(route);
     }
