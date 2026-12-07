@@ -458,7 +458,7 @@ func (o vmCreateOps) properties(sys *system) (systemProperties, error) {
 	if o.propertiesFn != nil {
 		return o.propertiesFn(sys)
 	}
-	return sys.properties()
+	return sys.properties(time.Time{})
 }
 
 func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreateOps) (vmruntime.VM, error) {
@@ -839,7 +839,7 @@ func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 	if err != nil {
 		return err
 	}
-	live, err := v.reconcileState(sys)
+	live, err := v.reconcileState(ctx, sys)
 	if err != nil {
 		return err
 	}
@@ -886,7 +886,7 @@ func (r *Runtime) Resume(ctx context.Context, m vmruntime.VM) error {
 	if err != nil {
 		return err
 	}
-	live, err := v.reconcileState(sys)
+	live, err := v.reconcileState(ctx, sys)
 	if err != nil {
 		return err
 	}
@@ -936,23 +936,32 @@ func (v *vm) recordTransitionError(err error) {
 // unconfirmed, or the HCS reported a state other than Running and Paused,
 // which leaves the VM marked uncertain.
 //
-// A readback that fails returns an error that wraps
-// vmruntime.ErrStateUncertain, so the manager sends the command again. An
-// absent or stopped compute system returns its own error: the VM is gone and
-// the exit watcher ends the sandbox.
-func (v *vm) reconcileState(sys *system) (string, error) {
+// The readback waits at most until the deadline of ctx. A readback that
+// fails, or that returns after ctx ended, returns an error that wraps
+// vmruntime.ErrStateUncertain and the context cause, so the manager sends the
+// command again. Such a late result is not accepted: the record stays
+// uncertain, so a later command reads the live state again. An absent or
+// stopped compute system returns its own error: the VM is gone and the exit
+// watcher ends the sandbox.
+func (v *vm) reconcileState(ctx context.Context, sys *system) (string, error) {
 	v.mu.Lock()
 	uncertain := v.stateUncertain
 	v.mu.Unlock()
 	if !uncertain {
 		return "", nil
 	}
-	props, err := sys.properties()
+	props, err := sys.properties(ctxDeadline(ctx))
 	if err != nil {
 		if isNotFoundOrStopped(err) {
 			return "", err
 		}
-		return "", fmt.Errorf("%w: read the live state of an unconfirmed transition: %w", vmruntime.ErrStateUncertain, err)
+		return "", readbackUncertainError(ctx, err)
+	}
+	if ctx.Err() != nil {
+		// The result came back after the command ended. The command must not
+		// succeed on it, and the record keeps its uncertainty for the next
+		// command to confirm.
+		return "", readbackUncertainError(ctx, nil)
 	}
 	switch props.State {
 	case hcsStatePaused:
@@ -963,6 +972,21 @@ func (v *vm) reconcileState(sys *system) (string, error) {
 		return "", nil
 	}
 	return props.State, nil
+}
+
+// readbackUncertainError reports a state readback that did not confirm the
+// live state. It wraps vmruntime.ErrStateUncertain, the readback error (if
+// any) and the cause of an ended ctx, so that callers can match each of them.
+func readbackUncertainError(ctx context.Context, err error) error {
+	cause := ctx.Err()
+	switch {
+	case err != nil && cause != nil && !errors.Is(err, cause):
+		return fmt.Errorf("%w: read the live state of an unconfirmed transition: %w: %w", vmruntime.ErrStateUncertain, err, cause)
+	case err != nil:
+		return fmt.Errorf("%w: read the live state of an unconfirmed transition: %w", vmruntime.ErrStateUncertain, err)
+	default:
+		return fmt.Errorf("%w: read the live state of an unconfirmed transition after the command ended: %w", vmruntime.ErrStateUncertain, cause)
+	}
 }
 
 // Snapshot writes the disk. Snapshots are disk-only in this version: the
@@ -980,7 +1004,7 @@ func (r *Runtime) Snapshot(ctx context.Context, m vmruntime.VM, dir string) (vmr
 	// stale record would capture a running disk unpaused or resume a source
 	// that was paused before the snapshot.
 	if sys, serr := v.system(); serr == nil {
-		if _, rerr := v.reconcileState(sys); rerr != nil {
+		if _, rerr := v.reconcileState(ctx, sys); rerr != nil {
 			return vmruntime.SnapshotInfo{SourceStateUncertain: errors.Is(rerr, vmruntime.ErrStateUncertain)}, rerr
 		}
 	}

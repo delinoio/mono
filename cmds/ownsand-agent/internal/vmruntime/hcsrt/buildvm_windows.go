@@ -84,7 +84,7 @@ func StartBuildVM(opts BuildVMOptions) (*BuildVM, error) {
 		return nil, fmt.Errorf("hcsrt: create image build VM %q: %w", opts.ID, err)
 	}
 	b := &BuildVM{sys: sys, logger: opts.Logger, stop: make(chan struct{}), console: make(chan struct{})}
-	props, err := sys.properties()
+	props, err := sys.properties(time.Time{})
 	if err == nil {
 		b.runtimeID, err = guid.FromString(props.RuntimeID)
 	}
