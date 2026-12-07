@@ -5,8 +5,11 @@ package sandboxes
 import (
 	"context"
 	"errors"
+	"fmt"
 	"runtime"
+	"runtime/pprof"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -134,4 +137,43 @@ func waitForPauseResumeCommandLock(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 	t.Fatal("pause or resume did not wait on the sandbox command lock")
+}
+
+// pauseResumeWorkerLabelKey is the goroutine label that marks the worker of one
+// pause or resume command, so that a test can tell its own worker from the
+// workers that parallel tests run.
+const pauseResumeWorkerLabelKey = "ownsand_test_pause_resume_worker"
+
+var pauseResumeWorkerLabels atomic.Uint64
+
+// nextPauseResumeWorkerLabel returns a label value that no other command uses.
+func nextPauseResumeWorkerLabel() string {
+	return fmt.Sprintf("worker-%d", pauseResumeWorkerLabels.Add(1))
+}
+
+// waitForPauseResumeWorkerLockWait waits until the goroutine that carries the
+// worker label, and no other goroutine, is blocked on a mutex inside
+// Manager.pauseResume. The blocked mutex is the sandbox command lock, which
+// the test holds and no other lock contends at that point. It fails the test
+// after five seconds; the caller releases the lock.
+func waitForPauseResumeWorkerLockWait(t *testing.T, worker string) {
+	t.Helper()
+	label := fmt.Sprintf("%q:%q", pauseResumeWorkerLabelKey, worker)
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
+		var profile strings.Builder
+		// Debug level 1 is the only goroutine profile format that prints the
+		// goroutine labels.
+		if err := pprof.Lookup("goroutine").WriteTo(&profile, 1); err != nil {
+			t.Fatalf("read the goroutine profile: %v", err)
+		}
+		for group := range strings.SplitSeq(profile.String(), "\n\n") {
+			if strings.Contains(group, label) &&
+				strings.Contains(group, "(*Manager).pauseResume") &&
+				strings.Contains(group, "runtime_SemacquireMutex") {
+				return
+			}
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("worker %s did not wait on the sandbox command lock", worker)
 }

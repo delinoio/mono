@@ -3,6 +3,9 @@
 package sandboxes
 
 import (
+	"errors"
+	"fmt"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -32,9 +35,112 @@ func startBlockedCapture(t *testing.T, e *env, sandboxID, snapID string) (releas
 	return release, done
 }
 
+// teardownBoundary names a point at which an expiry teardown of the source
+// sandbox is observed.
+type teardownBoundary string
+
+const (
+	// teardownStart is the entry of the end, before it records DELETING.
+	teardownStart teardownBoundary = "teardown start"
+	// teardownRuntimeDelete is the first runtime delete call of the end.
+	teardownRuntimeDelete teardownBoundary = "first runtime delete"
+)
+
+// teardownObservation is what a capture milestone check reported at one
+// teardown boundary: nil when the milestone had already been reached.
+type teardownObservation struct {
+	boundary  teardownBoundary
+	milestone error
+}
+
+// teardownObserver collects the capture milestone state at the teardown
+// boundaries. The hooks run on the expiry worker goroutine, so the test
+// goroutine reads the observations after the sandbox ended, through require.
+type teardownObserver struct {
+	mu   sync.Mutex
+	seen []teardownObservation
+}
+
+// observeTeardown installs the teardown hooks of the manager and the fake
+// runtime. At each boundary it runs milestone, which must not hold or wait for
+// the command lock of the source sandbox.
+func observeTeardown(e *env, milestone func() error) *teardownObserver {
+	o := &teardownObserver{}
+	record := func(boundary teardownBoundary) {
+		err := milestone()
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		o.seen = append(o.seen, teardownObservation{boundary: boundary, milestone: err})
+	}
+	e.m.beforeEndCommit = func() { record(teardownStart) }
+	e.rt.onDelete = func() { record(teardownRuntimeDelete) }
+	return o
+}
+
+// require checks that the teardown reached both boundaries, in order, and that
+// the capture milestone preceded each of them.
+func (o *teardownObserver) require(t *testing.T) {
+	t.Helper()
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	want := []teardownBoundary{teardownStart, teardownRuntimeDelete}
+	if len(o.seen) != len(want) {
+		t.Fatalf("teardown boundaries observed = %v, want %v", o.seen, want)
+	}
+	for i, obs := range o.seen {
+		if obs.boundary != want[i] {
+			t.Fatalf("teardown boundary %d = %q, want %q", i, obs.boundary, want[i])
+		}
+		if obs.milestone != nil {
+			t.Errorf("at the %s the capture milestone was not reached: %v", obs.boundary, obs.milestone)
+		}
+	}
+}
+
+// unpublishedCaptureCleaned reports whether the canceled capture left no
+// record, no report entry, no content directory and no pending entry.
+func unpublishedCaptureCleaned(e *env, snapID string) error {
+	var problems []error
+	if e.m.HasSnapshot(snapID) {
+		problems = append(problems, errors.New("the canceled capture is known to the manager"))
+	}
+	for _, snap := range e.m.StateReport(2, nil).GetSnapshots() {
+		if snap.GetSnapshotId() == snapID {
+			problems = append(problems, fmt.Errorf("the state report holds the canceled capture: %v", snap))
+		}
+	}
+	if dir, err := e.m.ImportDir(snapID); err != nil {
+		problems = append(problems, err)
+	} else if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		problems = append(problems, fmt.Errorf("the canceled capture directory still exists: %v", err))
+	}
+	if n := e.pendingCount(); n != 0 {
+		problems = append(problems, fmt.Errorf("pending snapshots = %d, want 0", n))
+	}
+	return errors.Join(problems...)
+}
+
+// snapshotPublishedReady reports whether the snapshot was published as READY.
+func snapshotPublishedReady(e *env, snapID string) error {
+	if !e.m.HasSnapshot(snapID) {
+		return errors.New("the snapshot is not published")
+	}
+	for _, snap := range e.m.StateReport(2, nil).GetSnapshots() {
+		if snap.GetSnapshotId() == snapID {
+			if snap.GetState() != ownsandv1.SnapshotState_SNAPSHOT_STATE_READY {
+				return fmt.Errorf("snapshot state = %v, want READY", snap.GetState())
+			}
+			return nil
+		}
+	}
+	return errors.New("the state report has no entry for the snapshot")
+}
+
 // TestMaxTTLCancelsUnpublishedCapture holds a capture across the maximum
 // deadline. Tick cancels it, so it publishes no READY snapshot, and the end
-// proceeds once the runtime call returns. A published snapshot stays.
+// proceeds once the runtime call returns. A published snapshot stays. The
+// teardown must start and first delete the VM only after the canceled capture
+// completed its cleanup, even when the test sees the capture result later.
 func TestMaxTTLCancelsUnpublishedCapture(t *testing.T) {
 	e := newEnv(t)
 	sandboxID := e.create(10*time.Minute, 30*time.Minute).GetSandboxId()
@@ -49,6 +155,7 @@ func TestMaxTTLCancelsUnpublishedCapture(t *testing.T) {
 	e.rt.snapStarted, e.rt.snapBlock = nil, nil
 
 	snapID, _ := uuidv7.NewString()
+	teardown := observeTeardown(e, func() error { return unpublishedCaptureCleaned(e, snapID) })
 	release, done := startBlockedCapture(t, e, sandboxID, snapID)
 	e.clk.Advance(31 * time.Minute)
 	e.m.Tick(t.Context(), false)
@@ -68,6 +175,7 @@ func TestMaxTTLCancelsUnpublishedCapture(t *testing.T) {
 		t.Fatal("capture did not return")
 	}
 	waitState(t, e.m, sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_DELETED)
+	teardown.require(t)
 	if reason := endReason(e.m, sandboxID); reason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED {
 		t.Fatalf("end reason %v, want MAX_TTL_EXPIRED", reason)
 	}
@@ -88,11 +196,14 @@ func TestMaxTTLCancelsUnpublishedCapture(t *testing.T) {
 }
 
 // TestIdleTTLLeavesCaptureRunning keeps the idle-TTL behavior: the capture
-// publishes, and the sandbox ends afterward.
+// publishes, and the sandbox ends afterward. The teardown must start and first
+// delete the VM only after the READY snapshot was published, even when the test
+// sees the capture result later.
 func TestIdleTTLLeavesCaptureRunning(t *testing.T) {
 	e := newEnv(t)
 	sandboxID := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
 	snapID, _ := uuidv7.NewString()
+	teardown := observeTeardown(e, func() error { return snapshotPublishedReady(e, snapID) })
 	release, done := startBlockedCapture(t, e, sandboxID, snapID)
 	e.clk.Advance(11 * time.Minute)
 	e.m.Tick(t.Context(), false)
@@ -106,6 +217,7 @@ func TestIdleTTLLeavesCaptureRunning(t *testing.T) {
 		t.Fatal("capture did not return")
 	}
 	waitState(t, e.m, sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_DELETED)
+	teardown.require(t)
 	if reason := endReason(e.m, sandboxID); reason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED {
 		t.Fatalf("end reason %v, want IDLE_TTL_EXPIRED", reason)
 	}
