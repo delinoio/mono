@@ -1103,7 +1103,7 @@ func TestToolCallUpdatesRejectMalformedLocations(t *testing.T) {
 	})
 	initial := h.waitKind(idle+1, "tool_call")
 
-	h.agent.update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "t2", "locations": []any{nil}})
+	h.agent.update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "t2", "title": "Edit", "locations": []any{nil}})
 	h.agent.update(map[string]any{
 		"sessionUpdate": "tool_call_update", "toolCallId": "t1",
 		"locations": []any{map[string]any{"path": "/w/b.go"}, nil},
@@ -1143,6 +1143,7 @@ func TestChunkUpdatesRejectMissingContentType(t *testing.T) {
 	h.agent.update(map[string]any{
 		"sessionUpdate": "tool_call",
 		"toolCallId":    "t1",
+		"title":         "nested",
 		"content":       []any{map[string]any{"type": "content", "content": map[string]any{"type": "", "text": "nested"}}},
 	})
 	h.agent.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "image", "data": "AA==", "mimeType": "image/png"}})
@@ -1172,6 +1173,7 @@ func TestResourceLinkUpdatesRejectMissingURIAndName(t *testing.T) {
 	h.agent.update(map[string]any{
 		"sessionUpdate": "tool_call",
 		"toolCallId":    "t1",
+		"title":         "kept",
 		"content":       []any{map[string]any{"type": "content", "content": map[string]any{"type": "text", "text": "kept"}}},
 	})
 	h.agent.update(map[string]any{
@@ -1207,6 +1209,7 @@ func TestToolCallUpdatesRejectMissingTerminalID(t *testing.T) {
 	h.agent.update(map[string]any{
 		"sessionUpdate": "tool_call",
 		"toolCallId":    "tool-1",
+		"title":         "terminal",
 		"content":       []any{map[string]any{"type": "terminal", "terminalId": "term-1"}},
 	})
 	for _, content := range []any{
@@ -1215,7 +1218,7 @@ func TestToolCallUpdatesRejectMissingTerminalID(t *testing.T) {
 		[]any{map[string]any{"type": "terminal", "terminalId": 42}},
 		[]any{map[string]any{"type": "terminal", "terminalId": "term-2"}, map[string]any{"type": "terminal", "terminalId": nil}},
 	} {
-		h.agent.update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "tool-2", "content": content})
+		h.agent.update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "tool-2", "title": "terminal", "content": content})
 		h.agent.update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "tool-1", "content": content})
 	}
 	h.agent.update(map[string]any{
