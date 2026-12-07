@@ -747,6 +747,8 @@ func (p *DataPlane) serveStream(ctx context.Context, c *relayCall, deadline time
 				// The agent can reply before the writer reports the send.
 				// Publish acceptance only after forwarding succeeded.
 				if uploadDone != nil {
+					// Test-only observation point; a no-op without a probe.
+					c.stream.NoteConfirmationWait()
 					if err := <-uploadDone; err != nil {
 						if uploadStreamClosed(err) {
 							// The stream closed before forwarding was
