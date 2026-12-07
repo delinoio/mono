@@ -189,6 +189,10 @@ type Service struct {
 	// undispatchedResumes holds the automatic resume attempts whose marker
 	// write failed before dispatch (see enqueueBillingResume).
 	undispatchedResumes undispatchedResumes
+	// undispatchedCallerPauses holds the caller pause attempts that never
+	// reached dispatch and whose marker clean-up failed (see
+	// releaseUndispatchedCallerPause).
+	undispatchedCallerPauses undispatchedCallerPauses
 }
 
 // LeaseHolder reports whether this instance holds the instance lease.
