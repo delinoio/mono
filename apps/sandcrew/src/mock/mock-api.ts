@@ -1880,8 +1880,12 @@ export function createMockTransport(
     let wake: (() => void) | undefined;
     let closed = false;
     let rotated = false;
+    // Fixture waits that run before `drain` (see `waitSignal`).
+    let waits: AbortController | undefined;
+    const endWaits = () => waits?.abort();
     const rotation = setTimeout(() => {
       rotated = true;
+      endWaits();
       wake?.();
     }, rotationMs);
     const push = (item: T) => {
@@ -1935,8 +1939,27 @@ export function createMockTransport(
       drain,
       /** True once the rotation deadline has passed. */
       isRotated: () => rotated,
-      /** Clears the rotation timer on every exit, including a replay exit. */
-      release: () => clearTimeout(rotation),
+      /**
+       * A signal that aborts when the client aborts or the rotation deadline
+       * passes, for fixture waits that run before `drain`. Its client-abort
+       * link is added on first use and removed by `release`.
+       */
+      waitSignal: () => {
+        if (waits === undefined) {
+          waits = new AbortController();
+          if (signal.aborted || rotated) waits.abort();
+          else signal.addEventListener("abort", endWaits, { once: true });
+        }
+        return waits.signal;
+      },
+      /**
+       * Clears the rotation timer and the wait link on every exit, including
+       * a replay exit.
+       */
+      release: () => {
+        clearTimeout(rotation);
+        signal.removeEventListener("abort", endWaits);
+      },
       /** Throws the deleted-session result once the stream was closed. */
       assertOpen: () => {
         if (closed) throw new ConnectError("session not found", Code.NotFound);
@@ -2937,60 +2960,9 @@ export function createMockTransport(
         if (error !== undefined) {
           throw new ConnectError("session watch failed", error);
         }
-        const fixture = options.sessionRefreshFixture?.();
-        if (
-          fixture === SessionRefreshFixture.CreationDuringFirstList &&
-          req.organizationId === MOCK_IDS.acme
-        ) {
-          await waitUnlessAborted(listSnapshotCaptured, ctx.signal);
-          if (ctx.signal.aborted) return;
-        }
-        if (
-          !usedSessionRefreshFixture &&
-          req.organizationId === MOCK_IDS.acme &&
-          (fixture === SessionRefreshFixture.SnapshotFirst ||
-            fixture === SessionRefreshFixture.WatchFirst ||
-            fixture === SessionRefreshFixture.CachedList)
-        ) {
-          const release =
-            fixture === SessionRefreshFixture.SnapshotFirst
-              ? waitForBrowserEvent(
-                  "sandcrew:release-session-watch",
-                  ctx.signal,
-                )
-              : undefined;
-          if (fixture !== SessionRefreshFixture.CachedList) {
-            await waitUnlessAborted(listSnapshotCaptured, ctx.signal);
-          }
-          if (ctx.signal.aborted) return;
-          // Another watcher can pass the first check while this one waits for
-          // the snapshot. Claim the fixture synchronously after the wait so
-          // exactly one watcher applies it; the others continue as normal
-          // watches.
-          if (!usedSessionRefreshFixture) {
-            usedSessionRefreshFixture = true;
-            removeSession(
-              ownSession(req.organizationId, MOCK_IDS.activeSession),
-            );
-            // Give the test a visible marker from the post-registration list.
-            const paused = ownSession(
-              req.organizationId,
-              MOCK_IDS.pausedSession,
-            );
-            paused.session = {
-              ...paused.session,
-              label: "Updated before registration",
-            };
-            deleteBeforeRegistration();
-            await release;
-            if (ctx.signal.aborted) return;
-            window.addEventListener(
-              "sandcrew:delete-session-after-watch",
-              () => removeSession(paused),
-              { once: true, signal: ctx.signal },
-            );
-          }
-        }
+        // The rotation deadline starts here, so it also covers the fixture
+        // waits below: a wait that outlasts the deadline ends the watch
+        // without a frame instead of delaying the rotation.
         const queue = streamQueue<WatchSessionsResponse>(ctx.signal, () =>
           create(WatchSessionsResponseSchema, {
             event: { case: "keepalive", value: {} },
@@ -3012,8 +2984,64 @@ export function createMockTransport(
               : response,
           );
         };
-        sessionListeners.add(listener);
+        const ended = () => ctx.signal.aborted || queue.isRotated();
         try {
+          const fixture = options.sessionRefreshFixture?.();
+          if (
+            fixture === SessionRefreshFixture.CreationDuringFirstList &&
+            req.organizationId === MOCK_IDS.acme
+          ) {
+            await waitUnlessAborted(listSnapshotCaptured, queue.waitSignal());
+            if (ended()) return;
+          }
+          if (
+            !usedSessionRefreshFixture &&
+            req.organizationId === MOCK_IDS.acme &&
+            (fixture === SessionRefreshFixture.SnapshotFirst ||
+              fixture === SessionRefreshFixture.WatchFirst ||
+              fixture === SessionRefreshFixture.CachedList)
+          ) {
+            const release =
+              fixture === SessionRefreshFixture.SnapshotFirst
+                ? waitForBrowserEvent(
+                    "sandcrew:release-session-watch",
+                    queue.waitSignal(),
+                  )
+                : undefined;
+            if (fixture !== SessionRefreshFixture.CachedList) {
+              await waitUnlessAborted(listSnapshotCaptured, queue.waitSignal());
+            }
+            if (ended()) return;
+            // Another watcher can pass the first check while this one waits
+            // for the snapshot. Claim the fixture synchronously after the
+            // wait so exactly one watcher applies it; the others continue as
+            // normal watches.
+            if (!usedSessionRefreshFixture) {
+              usedSessionRefreshFixture = true;
+              removeSession(
+                ownSession(req.organizationId, MOCK_IDS.activeSession),
+              );
+              // Give the test a visible marker from the post-registration
+              // list.
+              const paused = ownSession(
+                req.organizationId,
+                MOCK_IDS.pausedSession,
+              );
+              paused.session = {
+                ...paused.session,
+                label: "Updated before registration",
+              };
+              deleteBeforeRegistration();
+              await release;
+              if (ended()) return;
+              window.addEventListener(
+                "sandcrew:delete-session-after-watch",
+                () => removeSession(paused),
+                { once: true, signal: ctx.signal },
+              );
+            }
+          }
+          sessionListeners.add(listener);
           yield create(WatchSessionsResponseSchema, {
             event: { case: "keepalive", value: {} },
           });
