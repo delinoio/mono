@@ -53,7 +53,7 @@ func TestCreateEnforcesMaximumDeadline(t *testing.T) {
 			if err != nil || entry.GetState() != want {
 				t.Fatalf("create = %v, %v, want %v", entry, err, want)
 			}
-			requireStates(t, e.out.states(id), tc.wantStates)
+			requireEntryStates(t, e.out.entriesOf(id), tc.wantStates)
 			if got := e.rt.startCount(); got != tc.wantStarts {
 				t.Fatalf("runtime starts = %d, want %d", got, tc.wantStarts)
 			}
@@ -88,15 +88,29 @@ func TestCreateRetriesCleanupAfterMaximumDeadline(t *testing.T) {
 		t.Fatal("failed stop did not leave runtime files for retry")
 	}
 	e.tickAndWait()
-	const deleted = ownsandv1.SandboxState_SANDBOX_STATE_DELETED
-	requireStates(t, e.out.states(id), []ownsandv1.SandboxState{
+	const (
+		deleting = ownsandv1.SandboxState_SANDBOX_STATE_DELETING
+		deleted  = ownsandv1.SandboxState_SANDBOX_STATE_DELETED
+		maxTTL   = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED
+	)
+	// The failed stop leaves the sandbox in DELETING, so the retry publishes a
+	// second DELETING revision before the single terminal update.
+	updates := e.out.entriesOf(id)
+	requireEntryStates(t, updates, []ownsandv1.SandboxState{
 		ownsandv1.SandboxState_SANDBOX_STATE_CREATING,
-		ownsandv1.SandboxState_SANDBOX_STATE_DELETING,
+		deleting,
+		deleting,
 		deleted,
 	})
+	if updates[2].GetRevision().GetCounter() <= updates[1].GetRevision().GetCounter() {
+		t.Fatalf("retry DELETING revision %d is not newer than the first %d", updates[2].GetRevision().GetCounter(), updates[1].GetRevision().GetCounter())
+	}
 	rec := persistedRecord(t, e.st, id)
 	if rec.State != deleted || rec.EndReason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED || e.rt.hasFiles(id) {
 		t.Fatalf("after retry = %v, want DELETED with MAX_TTL_EXPIRED and no runtime files", rec)
+	}
+	if terminal := updates[3]; terminal.GetRevision().GetCounter() != rec.Revision || terminal.GetEndReason() != maxTTL {
+		t.Fatalf("terminal update = %v, want revision %d with %v", terminal, rec.Revision, maxTTL)
 	}
 }
 
