@@ -9278,6 +9278,63 @@ describe("work", () => {
         "100",
       ]);
     });
+
+    test("keeps a failed continuation and its retry when the tab regains focus", async () => {
+      let failContinuation = true;
+      let pageOne = firstPage;
+      const { transport, calls } = requestPages((token) => {
+        if (token === "") return { requests: pageOne, nextPageToken: "50" };
+        if (token === "50") {
+          if (failContinuation) {
+            failContinuation = false;
+            throw new ConnectError("Temporarily unavailable", Code.Unavailable);
+          }
+          return { requests: [request(51)] };
+        }
+        throw new ConnectError("Unexpected page token", Code.InvalidArgument);
+      });
+      renderConsole(path(MOCK_IDS.globex), { transport });
+
+      await click(await screen.findByRole("button", { name: "Show more" }));
+      await screen.findByRole("button", { name: "Try again" });
+      const failed = sources();
+      expect(calls.map(({ pageToken }) => pageToken)).toEqual(["", "50"]);
+
+      // The list is stale after the failure. Focus must not refresh page one,
+      // which would replace the loaded rows and the token of the retry.
+      pageOne = firstPage.map((row) => ({ ...row, sourceKey: "refreshed" }));
+      await act(async () => {
+        window.dispatchEvent(new Event("visibilitychange"));
+      });
+      await settle();
+
+      expect(calls.map(({ pageToken }) => pageToken)).toEqual(["", "50"]);
+      expect(sources()).toEqual(failed);
+      await click(screen.getByRole("button", { name: "Try again" }));
+      expect(calls.map(({ pageToken }) => pageToken)).toEqual(["", "50", "50"]);
+      expect(sources().at(-1)).toBe("request-51");
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    });
+
+    test("refreshes a stale successful list when the tab regains focus", async () => {
+      let pageOne = firstPage;
+      const { transport, calls } = requestPages((token) => {
+        if (token === "") return { requests: pageOne, nextPageToken: "50" };
+        throw new ConnectError("Unexpected page token", Code.InvalidArgument);
+      });
+      renderConsole(path(MOCK_IDS.globex), { transport });
+      await screen.findByRole("button", { name: "Show more" });
+      expect(sources()[0]).toBe("request-1");
+
+      pageOne = firstPage.map((row) => ({ ...row, sourceKey: "refreshed" }));
+      await act(async () => {
+        window.dispatchEvent(new Event("visibilitychange"));
+      });
+      await settle();
+
+      expect(calls.map(({ pageToken }) => pageToken)).toEqual(["", ""]);
+      expect(sources()[0]).toBe("refreshed");
+    });
   });
 
   test("resets fresh Dev Sessions pages for the issuing organization and transport after removing a member", async () => {
