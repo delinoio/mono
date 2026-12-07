@@ -236,6 +236,8 @@ type flowLimits struct {
 	// tcpHalfCloseIdle ends a TCP connection whose one direction has ended
 	// once the other direction carried no data for this long.
 	tcpHalfCloseIdle time.Duration
+	// linkWrite bounds the send of one frame to the guest link.
+	linkWrite time.Duration
 }
 
 func (l flowLimits) withDefaults() flowLimits {
@@ -250,6 +252,9 @@ func (l flowLimits) withDefaults() flowLimits {
 	}
 	if l.tcpHalfCloseIdle <= 0 {
 		l.tcpHalfCloseIdle = tcpHalfCloseIdleTimeout
+	}
+	if l.linkWrite <= 0 {
+		l.linkWrite = guestLinkWriteTimeout
 	}
 	return l
 }
@@ -601,7 +606,10 @@ func (n *Network) Serve(ctx context.Context, conn net.Conn, framing Framing) err
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
 
-	err = n.sw.Accept(ctx, conn, proto)
+	// The switch writes frames to the link synchronously; bound each write
+	// so a stalled link cannot hold the flows that write to the guest.
+	link := newLinkWriter(conn, framing, n.opts.limits.linkWrite, n.logger)
+	err = n.sw.Accept(ctx, link, proto)
 	if n.ctx.Err() != nil || ctx.Err() != nil {
 		return nil
 	}
