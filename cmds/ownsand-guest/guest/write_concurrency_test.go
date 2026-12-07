@@ -218,6 +218,13 @@ func TestWriteAdmissionDuringExpiryCleanup(t *testing.T) {
 		}
 		return os.Remove(path)
 	}
+	contended := make(chan struct{})
+	var contendedOnce sync.Once
+	h.srv.writes.entryContended = func(writeID string) {
+		if writeID == expiring.GetWriteId() {
+			contendedOnce.Do(func() { close(contended) })
+		}
+	}
 	swept := make(chan struct{})
 	go func() {
 		h.srv.Sweep()
@@ -225,6 +232,12 @@ func TestWriteAdmissionDuringExpiryCleanup(t *testing.T) {
 	}()
 	waitStarted(t, started)
 	retry := sendWriteAsync(h, expiring)
+	// The retry must wait on the entry lock while the sweep holds it for the
+	// paused cleanup; a retry that reaches the entry after the sweep would pass
+	// without covering the contention.
+	if !waitContended(contended, asyncWriteTimeout) {
+		t.Fatal("the same-ID retry did not contend on the entry lock during expiry cleanup")
+	}
 	for _, req := range []*ownsandv1.WriteFileRequest{existing, fresh} {
 		if _, err := h.write(req); err != nil {
 			t.Fatal(err)
@@ -243,4 +256,31 @@ func TestWriteAdmissionDuringExpiryCleanup(t *testing.T) {
 		t.Fatal("sweep did not retry cleanup")
 	}
 	assertWriteNotFound(t, h, expiring, "write expired")
+}
+
+// TestWriteExpiryRetryContentionProbe is the negative control for the
+// contention wait in TestWriteAdmissionDuringExpiryCleanup: a retry that
+// reaches the entry after the sweep does not fire the probe for the expiring
+// write, so the wait times out instead of passing.
+func TestWriteExpiryRetryContentionProbe(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, nil)
+	dir := t.TempDir()
+	releaseOnCleanup(t, h)
+	expiring := writePartialTo(t, h, filepath.Join(dir, "expiring"))
+	h.clock.Advance(OperationRetention)
+	contended := make(chan struct{})
+	var contendedOnce sync.Once
+	h.srv.writes.entryContended = func(writeID string) {
+		if writeID == expiring.GetWriteId() {
+			contendedOnce.Do(func() { close(contended) })
+		}
+	}
+	h.srv.Sweep()
+	if detail := waitWrite(t, sendWriteAsync(h, expiring)); detail.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND {
+		t.Fatalf("retry after expiry = %v", detail)
+	}
+	if waitContended(contended, 50*time.Millisecond) {
+		t.Fatal("a retry after the sweep reported contention on the entry lock")
+	}
 }
