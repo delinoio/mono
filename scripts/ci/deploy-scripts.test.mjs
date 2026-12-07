@@ -101,6 +101,38 @@ function skipReason() {
 }
 const skip = skipReason();
 
+// Stale-plan diagnostics name the Changesets paths literally, so the expected
+// patterns escape every period. An unescaped period would also accept
+// diagnostics that name a different path.
+const staleChangedA = /plan is stale: \.changeset\/a\.md changed on main/;
+const staleReleasedA = /plan is stale: \.changeset\/a\.md is no longer on main/;
+const staleMissingDirectory =
+  /plan is stale: the \.changeset directory is no longer on main/;
+
+test("stale-plan diagnostic patterns match only the literal changeset path", () => {
+  const cases = [
+    [staleChangedA, "plan is stale: .changeset/a.md changed on main"],
+    [staleReleasedA, "plan is stale: .changeset/a.md is no longer on main"],
+    [
+      staleMissingDirectory,
+      "plan is stale: the .changeset directory is no longer on main",
+    ],
+  ];
+  for (const [pattern, exact] of cases) {
+    assert.match(exact, pattern);
+    // Replace each character of the changeset path, one at a time, with a
+    // character that differs from it.
+    const start = exact.indexOf(".changeset");
+    const end =
+      exact.indexOf(".md") >= 0 ? exact.indexOf(".md") + 3 : start + 10;
+    for (let i = start; i < end; i += 1) {
+      const substitute = exact[i] === "x" ? "y" : "x";
+      const mutated = exact.slice(0, i) + substitute + exact.slice(i + 1);
+      assert.doesNotMatch(mutated, pattern, mutated);
+    }
+  }
+});
+
 function readYamlFixture(path) {
   return readFileSync(join(root, path), "utf8").replaceAll("\r\n", "\n");
 }
@@ -790,13 +822,27 @@ test("guard resolves main again on the next check", { skip }, (t) => {
   assert.equal(current.status, 0, current.stdout + current.stderr);
   const stale = run();
   assert.equal(stale.status, 1, stale.stdout + stale.stderr);
-  assert.match(stale.stdout, /plan is stale: .changeset\/a.md changed on main/);
+  assert.match(stale.stdout, staleChangedA);
   assert.deepEqual(
     stale.args
       .trim()
       .split("\n")
       .filter((path) => path.startsWith(trees)),
     [rootTree, changesetTree, nextRootTree, otherTree],
+  );
+  // Each run compares the planned revision with the head of main it resolved
+  // for that run. The second compare must use the refreshed head, not repeat
+  // the first one (the stub repeats the last response per path, so the
+  // responses alone cannot tell the two heads apart).
+  assert.deepEqual(
+    stale.args
+      .trim()
+      .split("\n")
+      .filter((path) => path.includes("/compare/")),
+    [
+      `${comparePath()}?per_page=100`,
+      `${comparePath(plannedSha, nextSha)}?per_page=100`,
+    ],
   );
 });
 
@@ -943,10 +989,7 @@ test("guard reports a missing changeset directory as stale", { skip }, (t) => {
       { a: blobA },
     );
     assert.equal(result.status, 1, result.stdout + result.stderr);
-    assert.match(
-      result.stdout,
-      /plan is stale: the .changeset directory is no longer on main/,
-    );
+    assert.match(result.stdout, staleMissingDirectory);
     assert.equal(result.calls[rootTree], 1);
     assert.equal(result.calls[changesetTree], undefined);
   }
@@ -1085,10 +1128,7 @@ test("guard reports a released changeset as stale", { skip }, (t) => {
       { a: blobA },
     );
     assert.equal(result.status, 1);
-    assert.match(
-      result.stdout,
-      /plan is stale: .changeset\/a.md is no longer on main/,
-    );
+    assert.match(result.stdout, staleReleasedA);
     assert.equal(result.calls[changesetTree], 1);
   }
 });
@@ -1103,16 +1143,24 @@ test("guard reports an edited changeset as stale", { skip }, (t) => {
     { a: blobA },
   );
   assert.equal(result.status, 1);
-  assert.match(
-    result.stdout,
-    /plan is stale: .changeset\/a.md changed on main/,
-  );
+  assert.match(result.stdout, staleChangedA);
 });
 
+// The guard prints retry warnings that carry the API detail before its
+// terminal `::error::Could not read <label>: <detail>` line. Check the
+// terminal line itself so a warning cannot supply the detail that the
+// terminal error lacks.
+function assertTerminalLookupError(stdout, label, error) {
+  const terminal = stdout
+    .split("\n")
+    .filter((line) => line.startsWith("::error::Could not read"));
+  assert.deepEqual(terminal, [`::error::Could not read ${label}: ${error}`]);
+}
+
 test("guard reports lookup errors from either tree", { skip }, (t) => {
-  for (const [path, lookup] of [
-    [rootTree, /Could not read the root tree on main/],
-    [changesetTree, /Could not read the \.changeset tree on main/],
+  for (const [path, label] of [
+    [rootTree, "the root tree on main"],
+    [changesetTree, `the .changeset tree on main (${treeSha})`],
   ]) {
     for (const [error, attempts] of [
       ["gh: Forbidden (HTTP 403)", 3],
@@ -1129,11 +1177,30 @@ test("guard reports lookup errors from either tree", { skip }, (t) => {
       );
       assert.equal(result.status, 1);
       assert.doesNotMatch(result.stdout, /plan is stale/);
-      assert.match(result.stdout, lookup);
-      assert.ok(result.stdout.includes(error));
+      assertTerminalLookupError(result.stdout, label, error);
       assert.equal(result.calls[path], attempts);
     }
   }
+});
+
+test("lookup error check requires the detail on the terminal error", () => {
+  const error = "gh: Forbidden (HTTP 403)";
+  const label = "the root tree on main";
+  const warning = `::warning::gh api repos/owner/repo/git/trees/x failed (attempt 1 of 3): ${error}`;
+  assertTerminalLookupError(
+    `${warning}\n::error::Could not read ${label}: ${error}\n`,
+    label,
+    error,
+  );
+  // A detailed retry warning does not satisfy a generic terminal error.
+  assert.throws(() =>
+    assertTerminalLookupError(
+      `${warning}\n::error::Could not read ${label}: gh: failed\n`,
+      label,
+      error,
+    ),
+  );
+  assert.throws(() => assertTerminalLookupError(`${warning}\n`, label, error));
 });
 
 test("guard retries a transient API error", { skip }, (t) => {
