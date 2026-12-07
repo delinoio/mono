@@ -37,12 +37,18 @@ const DefaultCorsOrigins = [
   "http://ownsand.delino.localhost",
 ].join(",");
 
-function start(t, env, scratch) {
-  const child = spawn(process.execPath, [launcher], {
-    env,
-    stdio: ["ignore", "pipe", "pipe"],
-    shell: false,
-  });
+// `wrapper` is a command that starts the launcher as its last arguments.
+function start(t, env, scratch, { wrapper } = {}) {
+  const command = wrapper ?? [];
+  const child = spawn(
+    command[0] ?? process.execPath,
+    [...command.slice(1), ...(wrapper ? [process.execPath] : []), launcher],
+    {
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+      shell: false,
+    },
+  );
   let output = "";
   child.stdout.on("data", (d) => (output += d));
   child.stderr.on("data", (d) => (output += d));
@@ -155,7 +161,7 @@ SERVER_JS
 }
 
 // Runs the launcher with a test-owned TMPDIR, so a build directory is visible.
-function startWithFakeGo(t, { env, goScript }) {
+function startWithFakeGo(t, { env, goScript, wrapper }) {
   const scratch = mkdtempSync(join(tmpdir(), "ownsand-api-dev-test-"));
   const tmp = join(scratch, "builds");
   const go = join(scratch, "go");
@@ -171,7 +177,7 @@ function startWithFakeGo(t, { env, goScript }) {
     delete childEnv.CORS_ORIGINS;
     delete childEnv.ALLOW_DIRECT_CLIENT_ADDRESS;
     Object.assign(childEnv, env);
-    return { ...start(t, childEnv, scratch), tmp };
+    return { ...start(t, childEnv, scratch, { wrapper }), tmp };
   } catch (error) {
     rmSync(scratch, { recursive: true, force: true });
     throw error;
@@ -193,10 +199,10 @@ function readPids(file) {
     .filter((pid) => Number.isInteger(pid) && pid > 1);
 }
 
-// The inspection runs synchronously on the test thread, so a stalled `ps`
-// would also stop the timers and cleanup that must still run. Bound the call
-// and report a stall as an inspection failure instead of hanging or reading it
-// as "nothing is running".
+// The one-shot synchronous inspection of a process that the launcher already
+// ended. Bound it so that a stalled `ps` fails the test instead of hanging or
+// reading as "nothing is running". Observations that must not block the test
+// thread use `observeExit` below.
 const PsTimeout = 10_000;
 
 function runningPids(pids, { env = process.env, timeout = PsTimeout } = {}) {
@@ -227,8 +233,104 @@ function runningPids(pids, { env = process.env, timeout = PsTimeout } = {}) {
   }
 }
 
+// A synchronous probe would stop the timers and the cleanup that must still
+// run while a stalled `ps` holds the test thread. The inspection below is
+// asynchronous: every call gets the time left in its observation budget (at most
+// `PsTimeout`) and reports a stall or a failure as unverified processes, so
+// that it can never satisfy an "all exited" assertion.
+const ObservePollMs = 25;
+
+// Inspects `pids` with one `ps` call. It reports the pids that are running and
+// the pids whose state could not be verified. A zombie has exited and holds no
+// output pipe, so it counts as gone. When `ps` does not answer within
+// `timeoutMs`, the call settles at once and kills `ps`, even if a stub's child
+// keeps the output pipe open.
+function inspectPids(pids, { env = process.env, timeoutMs = PsTimeout } = {}) {
+  if (pids.length === 0) {
+    return Promise.resolve({ running: [], unverified: [] });
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    let timer;
+    const settle = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const unverified = () => settle({ running: [], unverified: [...pids] });
+    const child = execFile(
+      "ps",
+      ["-o", "pid=,stat=", "-p", pids.join(",")],
+      { encoding: "utf8", env, killSignal: "SIGKILL" },
+      (error, stdout) => {
+        // `ps` exits with status 1 when none of the processes exists.
+        if (error && !(error.code === 1 && stdout.trim() === "")) {
+          unverified();
+          return;
+        }
+        const running = stdout
+          .trim()
+          .split("\n")
+          .flatMap((line) => {
+            const [pid, state] = line.trim().split(/\s+/);
+            return state && !state.startsWith("Z") ? [Number(pid)] : [];
+          });
+        settle({ running, unverified: [] });
+      },
+    );
+    timer = setTimeout(
+      () => {
+        child.kill("SIGKILL");
+        child.stdout?.destroy();
+        unverified();
+      },
+      Math.max(1, timeoutMs),
+    );
+  });
+}
+
+// Observes `pids` until they all exited or `budgetMs` has passed, and reports
+// what the last inspection found. No inspection starts after the deadline, and
+// each one gets only the time that is left. When no inspection could finish,
+// every pid is unverified. `probe`, `now` and `sleep` are replaceable for tests.
+async function observeExit(
+  pids,
+  {
+    budgetMs,
+    probe = inspectPids,
+    now = () => performance.now(),
+    sleep = delay,
+  },
+) {
+  const deadline = now() + budgetMs;
+  let state = { running: [], unverified: [...pids] };
+  while (pids.length) {
+    const remaining = deadline - now();
+    if (remaining <= 0) break;
+    state = await probe(pids, { timeoutMs: Math.min(remaining, PsTimeout) });
+    if (state.running.length === 0 && state.unverified.length === 0) break;
+    const left = deadline - now();
+    if (left <= 0) break;
+    await sleep(Math.min(ObservePollMs, left));
+  }
+  return pids.length ? state : { running: [], unverified: [] };
+}
+
+// Asserts that the observation verified every recorded process as exited.
+function assertExited({ running, unverified }, what) {
+  assert.deepEqual(running, [], what);
+  assert.deepEqual(
+    unverified,
+    [],
+    `the exit of these fixture processes could not be verified: ${what}`,
+  );
+}
+
 const TimeoutProbe = "stalled launcher fixture";
 const ProbeTimeout = 3_000;
+// The time that the final inspection of the leaked fixture processes gets.
+const FinalInspectionMs = 2_000;
 const probeDir = process.env.OWNSAND_LAUNCHER_TIMEOUT_PROBE;
 
 if (probeDir) {
@@ -298,13 +400,12 @@ if (probeDir) {
           4,
           "expected launcher, supervisor, build and descendant PIDs",
         );
-        const deadline = performance.now() + 1_000;
-        let running = runningPids(pids);
-        while (running.length && performance.now() < deadline) {
-          await delay(25);
-          running = runningPids(pids);
-        }
-        assert.deepEqual(running, [], "fixture processes survived the timeout");
+        // A stalled or failing inspection leaves the pids unverified, which
+        // fails the assertion like a survivor.
+        assertExited(
+          await observeExit(pids, { budgetMs: 1_000 }),
+          "fixture processes survived the timeout",
+        );
         assert.deepEqual(
           readdirSync(dir).sort(),
           ["fixture-pids", "launcher-pid"],
@@ -313,14 +414,14 @@ if (probeDir) {
       } finally {
         // The outer deadline can stop the test subprocess even if the fixture
         // leaks. In that case, kill only the processes the fixture recorded.
-        let leaked;
-        try {
-          leaked = runningPids(getPids());
-        } catch {
-          // A stalled probe must not stop the cleanup: kill every recorded
-          // pid instead. ESRCH below covers the ones that are already gone.
-          leaked = getPids();
-        }
+        // The final inspection has its own finite budget. A process whose
+        // state could not be verified is treated like a survivor and gets the
+        // same kill, as before the inspection was bounded; ESRCH below covers
+        // the ones that are already gone.
+        const final = await inspectPids(getPids(), {
+          timeoutMs: FinalInspectionMs,
+        });
+        const leaked = [...final.running, ...final.unverified];
         for (const pid of leaked) {
           try {
             process.kill(pid, "SIGKILL");
@@ -334,48 +435,221 @@ if (probeDir) {
   );
 }
 
-test(
-  "a stalled ps probe fails within its deadline instead of reporting nothing running",
-  { skip, timeout: Timeout },
-  (t) => {
-    // A PATH-shadowed `ps` that never answers. The `exec` makes the sleeper
-    // the process that the probe timeout kills, so no real process is
-    // signalled and nothing is left behind.
-    const stub = mkdtempSync(join(tmpdir(), "ownsand-api-stalled-ps-"));
-    t.after(() => rmSync(stub, { recursive: true, force: true }));
-    writeFileSync(join(stub, "ps"), "#!/bin/sh\nexec sleep 30\n", {
-      mode: 0o755,
-    });
-    const stalled = {
-      env: { ...process.env, PATH: stub + delimiter + process.env.PATH },
-      timeout: 200,
-    };
+test("the synchronous inspection still reports live, gone and zombie processes", () => {
+  const gone = spawnSync(process.execPath, ["-e", ""]).pid;
+  assert.deepEqual(runningPids([]), []);
+  assert.deepEqual(runningPids([process.pid]), [process.pid]);
+  assert.deepEqual(runningPids([gone]), []);
+  assert.deepEqual(runningPids([gone, process.pid]), [process.pid]);
+});
 
-    // The control: a prompt `ps` reports the same data as before the bound.
-    const gone = spawnSync(process.execPath, ["-e", ""]).pid;
-    assert.deepEqual(runningPids([]), []);
-    assert.deepEqual(runningPids([process.pid]), [process.pid]);
-    assert.deepEqual(runningPids([gone]), []);
-    assert.deepEqual(runningPids([gone, process.pid]), [process.pid]);
+// PATH-shadowed `ps` programs for the inspection tests. Each test gets its own
+// directory; the programs start no process that outlives the test, except the
+// short `sleep` of the slow stub.
+function psStub(t, prefix, script) {
+  const dir = mkdtempSync(join(tmpdir(), `${prefix}-ps-`));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, "ps"), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+  return {
+    dir,
+    env: { ...process.env, PATH: dir + delimiter + process.env.PATH },
+  };
+}
+
+const ProbePid = 12345;
+// The scheduling tolerance of the timing assertions.
+const ProbeSlackMs = 250;
+
+test(
+  "a slow ps ends the observation within its budget and lets queued timers run",
+  { skip, timeout: Timeout },
+  async (t) => {
+    // The stub answers after 350 ms; the budget is 100 ms. A synchronous probe
+    // would block the whole test thread for the 350 ms.
+    const { env } = psStub(
+      t,
+      "ownsand-api",
+      `sleep 0.35\necho "${ProbePid} S"`,
+    );
+    let queuedTimerFired = false;
+    setTimeout(() => (queuedTimerFired = true), 40);
 
     const started = performance.now();
-    assert.throws(
-      () => runningPids([process.pid], stalled),
-      (error) => {
-        assert.match(
-          error.message,
-          /^ps -o pid=,stat= -p \d+ did not answer within 200 ms$/,
-        );
-        assert.equal(error.cause.code, "ETIMEDOUT");
-        return true;
+    const result = await observeExit([ProbePid], {
+      budgetMs: 100,
+      probe: (pids, options) => inspectPids(pids, { ...options, env }),
+    });
+    const elapsed = performance.now() - started;
+
+    assert.deepEqual(result, { running: [], unverified: [ProbePid] });
+    assert.ok(
+      elapsed < 100 + ProbeSlackMs,
+      `the observation took ${elapsed} ms`,
+    );
+    assert.ok(elapsed < 350, "the observation waited for the slow ps");
+    assert.equal(queuedTimerFired, true, "the test thread was blocked");
+  },
+);
+
+test(
+  "a retry gets the time that is left, and a stalled retry reports the process as unverified",
+  { skip, timeout: Timeout },
+  async (t) => {
+    // The first call reports a live process at once; every later call stalls.
+    const counter = mkdtempSync(join(tmpdir(), "ownsand-api-ps-count-"));
+    t.after(() => rmSync(counter, { recursive: true, force: true }));
+    const { env } = psStub(
+      t,
+      "ownsand-api",
+      `if [ ! -e "${counter}/first" ]; then : > "${counter}/first"; echo "${ProbePid} S"; exit 0; fi\nexec sleep 30`,
+    );
+    const budgetMs = 400;
+    const calls = [];
+    const origin = performance.now();
+
+    const result = await observeExit([ProbePid], {
+      budgetMs,
+      probe: (pids, options) => {
+        calls.push({ at: performance.now() - origin, ...options });
+        return inspectPids(pids, { ...options, env });
       },
+    });
+    const elapsed = performance.now() - origin;
+
+    assert.deepEqual(result, { running: [], unverified: [ProbePid] });
+    assert.ok(calls.length >= 2, "the live process was not inspected again");
+    // Every call starts before the deadline, and no call may reach past it.
+    for (const call of calls) {
+      assert.ok(call.at < budgetMs, `a probe started at ${call.at} ms`);
+      assert.ok(
+        call.at + call.timeoutMs <= budgetMs + ProbeSlackMs,
+        `a probe started at ${call.at} ms with ${call.timeoutMs} ms`,
+      );
+    }
+    assert.ok(
+      calls.at(-1).timeoutMs < budgetMs,
+      "the retry got a fresh timeout",
+    );
+    assert.ok(elapsed < budgetMs + ProbeSlackMs, `the wait took ${elapsed} ms`);
+  },
+);
+
+test("the observation starts no probe after its deadline and shrinks each probe's time", async () => {
+  // A fake clock: every probe takes 70 ms and finds the process alive.
+  let clock = 0;
+  const calls = [];
+  const result = await observeExit([ProbePid], {
+    budgetMs: 100,
+    now: () => clock,
+    sleep: async (ms) => {
+      clock += ms;
+    },
+    probe: async (pids, { timeoutMs }) => {
+      calls.push([clock, timeoutMs]);
+      clock += 70;
+      return { running: [...pids], unverified: [] };
+    },
+  });
+
+  // 0 ms: 100 ms left; the probe ends at 70 ms, the poll sleeps 25 ms and the
+  // next probe gets the 5 ms that are left; it ends past the deadline.
+  assert.deepEqual(calls, [
+    [0, 100],
+    [95, 5],
+  ]);
+  assert.deepEqual(result, { running: [ProbePid], unverified: [] });
+});
+
+test("the observation reports no process as exited when its budget is spent", async () => {
+  const probe = async () => assert.fail("a probe started without time left");
+  assert.deepEqual(await observeExit([ProbePid], { budgetMs: 0, probe }), {
+    running: [],
+    unverified: [ProbePid],
+  });
+  assert.deepEqual(await observeExit([], { budgetMs: 100, probe }), {
+    running: [],
+    unverified: [],
+  });
+});
+
+test(
+  "the inspection tells live, zombie, exited and failed processes apart",
+  { skip, timeout: Timeout },
+  async (t) => {
+    const cases = [
+      [
+        "a live process",
+        `echo "${ProbePid} S"`,
+        { running: [ProbePid], unverified: [] },
+      ],
+      ["a zombie", `echo "${ProbePid} Z"`, { running: [], unverified: [] }],
+      ["a gone process", "exit 1", { running: [], unverified: [] }],
+      [
+        "one live and one zombie",
+        `echo "${ProbePid} S+"\necho "${ProbePid + 1} Z+"`,
+        { running: [ProbePid], unverified: [] },
+      ],
+      ["a failing ps", "exit 2", { running: [], unverified: [ProbePid] }],
+    ];
+    for (const [name, script, expected] of cases) {
+      const { env } = psStub(t, "ownsand-api", script);
+      assert.deepEqual(await inspectPids([ProbePid], { env }), expected, name);
+    }
+    // ps is not on PATH at all.
+    assert.deepEqual(
+      await inspectPids([ProbePid], { env: { ...process.env, PATH: "" } }),
+      { running: [], unverified: [ProbePid] },
+    );
+    // The control: the real ps reports this process and a finished one.
+    const gone = spawnSync(process.execPath, ["-e", ""]).pid;
+    assert.deepEqual(await inspectPids([]), { running: [], unverified: [] });
+    assert.deepEqual(await inspectPids([process.pid]), {
+      running: [process.pid],
+      unverified: [],
+    });
+    assert.deepEqual(await inspectPids([gone, process.pid]), {
+      running: [process.pid],
+      unverified: [],
+    });
+  },
+);
+
+test(
+  "a stalled ps leaves its pids unverified within the probe budget and cannot satisfy the exit assertion",
+  { skip, timeout: Timeout },
+  async (t) => {
+    // The `exec` makes the sleeper the process that the probe timeout kills,
+    // so no real process is signalled and nothing is left behind.
+    const { env } = psStub(t, "ownsand-api", "exec sleep 30");
+
+    const started = performance.now();
+    const result = await observeExit([process.pid], {
+      budgetMs: 200,
+      probe: (pids, options) => inspectPids(pids, { ...options, env }),
+    });
+
+    assert.deepEqual(result, { running: [], unverified: [process.pid] });
+    assert.throws(
+      () => assertExited(result, "fixture processes survived"),
+      /could not be verified/,
     );
     assert.ok(
-      performance.now() - started < 5_000,
+      performance.now() - started < 200 + ProbeSlackMs,
       "the stalled probe was not bounded by its deadline",
     );
   },
 );
+
+test("a confirmed survivor fails the exit assertion with its pid", () => {
+  assert.throws(
+    () => assertExited({ running: [ProbePid], unverified: [] }, "survived"),
+    {
+      message: /survived/,
+      actual: [ProbePid],
+    },
+  );
+  assertExited({ running: [], unverified: [] }, "all exited");
+});
 
 const envRecord = (output) =>
   JSON.parse(output.split("\n").find((line) => line.includes('"event":"env"')));
@@ -511,12 +785,21 @@ test(
   },
 );
 
-// Fake `go` scripts for the build drain tests. The build leaves a `sleep` in
-// its own process group with ignored standard streams, so it holds none of the
-// launcher's pipes, publishes its pid and ends without any signal to the
+// Fake `go` scripts for the build drain tests. The build leaves a descendant
+// in its own process group with ignored standard streams, so it holds none of
+// the launcher's pipes, publishes its pid and ends without any signal to the
 // launcher. `lingering` publishes the pid first; the 37 build then exits.
+//
+// The descendant is a shell loop that leaves on its own once the private stop
+// marker `$PIDS_FILE.stop` appears, or after `DescendantSelfExitSeconds`. The
+// fixture teardown therefore asks a descendant that is still active to leave
+// by creating the marker and never signals a PID read from a file: the
+// recorded process may have exited and its number may belong to an unrelated
+// process by now.
+const DescendantSelfExitSeconds = 60;
+const descendantLoop = `n=0; while [ ! -e "$PIDS_FILE.stop" ] && [ "$n" -lt ${DescendantSelfExitSeconds} ]; do sleep 1; n=$((n+1)); done`;
 const lingeringDescendant = [
-  "sleep 300 >/dev/null 2>&1 </dev/null &",
+  `(${descendantLoop}) >/dev/null 2>&1 </dev/null &`,
   'echo "$!" > "$PIDS_FILE"',
 ];
 const failingBuildScript = [...lingeringDescendant, "exit 37"].join("\n");
@@ -546,22 +829,72 @@ const succeedingBuildScript = [
   "exit 0",
 ].join("\n");
 
-function descendantPidsFile(t) {
+const DescendantStopTimeoutMs = 5_000;
+const DescendantPollMs = 25;
+
+// The pids a fixture recorded. Anything that is not a plain process number is
+// an unverified record and counts as no record.
+function recordedPids(pidsFile) {
+  if (!existsSync(pidsFile)) return [];
+  return readFileSync(pidsFile, "utf8")
+    .split(/\s+/)
+    .filter((entry) => /^\d+$/.test(entry))
+    .map(Number)
+    .filter((pid) => pid > 1);
+}
+
+// A fixture directory that records the build descendant. The test calls
+// `confirmStopped` once it observed that the descendant ended, which clears the
+// record, so the teardown has nothing left to stop. Only a descendant that is
+// still recorded gets one stop request (the marker); the teardown then observes
+// it (it never signals) and removes the directory. `requestStop` and `probe`
+// are replaceable so that tests can count stop requests.
+function createDescendantFixture({
+  requestStop = (stopFile) => writeFileSync(stopFile, ""),
+  probe = inspectPids,
+  timeoutMs = DescendantStopTimeoutMs,
+} = {}) {
   const dir = mkdtempSync(join(tmpdir(), "ownsand-api-drain-"));
-  const file = join(dir, "pids");
-  // The drain under test ends the descendant; this only covers a failed test.
-  t.after(() => {
-    for (const pid of readFileSync(file, "utf8").split(/\s+/).filter(Boolean)) {
+  const pidsFile = join(dir, "pids");
+  const stopFile = `${pidsFile}.stop`;
+  writeFileSync(pidsFile, "");
+  let stopRequested = false;
+  return {
+    dir,
+    pidsFile,
+    stopFile,
+    confirmStopped() {
+      writeFileSync(pidsFile, "");
+    },
+    // Returns the recorded pids whose exit was not verified after the stop
+    // request: those still running and those that could not be inspected.
+    async teardown() {
       try {
-        process.kill(Number(pid), "SIGKILL");
-      } catch {
-        // Already gone.
+        const pids = recordedPids(pidsFile);
+        if (stopRequested || pids.length === 0) return [];
+        stopRequested = true;
+        requestStop(stopFile);
+        const { running, unverified } = await observeExit(pids, {
+          budgetMs: timeoutMs,
+          probe,
+        });
+        return [...running, ...unverified];
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
       }
+    },
+  };
+}
+
+function descendantPidsFile(t) {
+  const fixture = createDescendantFixture();
+  t.after(async () => {
+    const survivors = await fixture.teardown();
+    if (survivors.length) {
+      t.diagnostic(`fixture processes still running: ${survivors}`);
     }
-    rmSync(dir, { recursive: true, force: true });
   });
-  writeFileSync(file, "");
-  return file;
+  return fixture;
 }
 
 const descendantPid = (file) => Number(readFileSync(file, "utf8").trim());
@@ -570,7 +903,8 @@ test(
   "a build that exits on its own ends its remaining descendants first",
   { skip, timeout: Timeout },
   async (t) => {
-    const pidsFile = descendantPidsFile(t);
+    const fixture = descendantPidsFile(t);
+    const pidsFile = fixture.pidsFile;
     const { code, output, tmp } = await runLauncher(t, {
       env: { DATABASE_URL: "postgres://launcher-test", PIDS_FILE: pidsFile },
       goScript: failingBuildScript,
@@ -586,6 +920,8 @@ test(
       false,
       "a build descendant survived the launcher",
     );
+    // The descendant stopped, so the teardown has nothing left to stop.
+    fixture.confirmStopped();
     assert.deepEqual(
       readdirSync(tmp),
       [],
@@ -598,7 +934,8 @@ test(
   "a successful build ends its remaining descendants before the server starts",
   { skip, timeout: Timeout },
   async (t) => {
-    const pidsFile = descendantPidsFile(t);
+    const fixture = descendantPidsFile(t);
+    const pidsFile = fixture.pidsFile;
     const { code, output, tmp } = await runLauncher(t, {
       env: { DATABASE_URL: "postgres://launcher-test", PIDS_FILE: pidsFile },
       goScript: succeedingBuildScript,
@@ -622,10 +959,243 @@ test(
       false,
       "a build descendant survived the launcher",
     );
+    // The descendant stopped, so the teardown has nothing left to stop.
+    fixture.confirmStopped();
     assert.deepEqual(
       readdirSync(tmp),
       [],
       "the build directory was not removed",
     );
+  },
+);
+
+// Linux subreaper fixture. A zombie stays in its process group until its
+// parent reaps it, and a subreaper that reaps late keeps it there. This
+// wrapper makes itself a child subreaper, starts the launcher as its child,
+// and reaps the fake build's descendant only after the fake server recorded
+// that the descendant was still a zombie. It prints how long after the build
+// published the descendant the fake server started. The launcher must not wait
+// for the zombie: that time stays far below the five-second grace period.
+const subreaperWrapper = `
+import ctypes, os, signal, subprocess, sys, time
+PR_SET_PDEATHSIG = 1
+PR_SET_CHILD_SUBREAPER = 36
+libc = ctypes.CDLL(None, use_errno=True)
+if libc.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
+    sys.exit(97)
+pids_file, started_file = sys.argv[1], sys.argv[2]
+launcher = subprocess.Popen(
+    sys.argv[3:],
+    # The launcher must not outlive a wrapper that a test cleanup killed.
+    preexec_fn=lambda: libc.prctl(PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0),
+)
+descendant = None
+published = None
+while launcher.poll() is None:
+    now = time.monotonic()
+    if descendant is None and os.path.exists(pids_file):
+        text = open(pids_file).read().strip()
+        if text.isdigit():
+            descendant, published = int(text), now
+    if descendant is not None and (
+        os.path.exists(started_file) or now - published > 20
+    ):
+        print("server_started_after_ms=%d" % ((now - published) * 1000), flush=True)
+        try:
+            os.waitpid(descendant, 0)
+        except ChildProcessError:
+            pass
+        break
+    time.sleep(0.01)
+sys.exit(launcher.wait())
+`;
+const zombieRecordingServerProgram = `#!/bin/sh
+pid=$(cat "$PIDS_FILE")
+ps -o stat= -p "$pid" > "$PIDS_FILE.descendant-state" 2>/dev/null
+echo started > "$PIDS_FILE.started"
+exit 0
+`;
+const zombieRecordingBuildScript = [
+  'while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; fi; shift; done',
+  `cat > "$out" <<'PROGRAM'\n${zombieRecordingServerProgram}PROGRAM`,
+  'chmod 755 "$out"',
+  ...lingeringDescendant,
+  "exit 0",
+].join("\n");
+const hasPython = (() => {
+  const probe = spawnSync("python3", ["-c", "import ctypes"], {
+    stdio: "ignore",
+  });
+  return probe.status === 0;
+})();
+// The 5 s grace period must not elapse: the zombie is the only group member.
+const ZombieWaitBudgetMs = 4_000;
+
+test(
+  "a build group whose only remaining member is a zombie does not delay the server start",
+  { skip: process.platform !== "linux" || !hasPython, timeout: Timeout },
+  async (t) => {
+    const fixture = descendantPidsFile(t);
+    const { pidsFile } = fixture;
+    const wrapperDir = mkdtempSync(join(tmpdir(), "ownsand-api-subreaper-"));
+    t.after(() => rmSync(wrapperDir, { recursive: true, force: true }));
+    const wrapperFile = join(wrapperDir, "subreaper.py");
+    writeFileSync(wrapperFile, subreaperWrapper);
+    const startedFile = `${pidsFile}.started`;
+    const { code, output, tmp } = await runLauncher(t, {
+      env: { DATABASE_URL: "postgres://launcher-test", PIDS_FILE: pidsFile },
+      goScript: zombieRecordingBuildScript,
+      wrapper: ["python3", "-I", wrapperFile, pidsFile, startedFile],
+    });
+
+    assert.equal(code, 0, output);
+    const waited = /^server_started_after_ms=(\d+)$/m.exec(output);
+    assert.ok(waited, `the wrapper did not see the server start\n${output}`);
+    assert.ok(
+      Number(waited[1]) < ZombieWaitBudgetMs,
+      `the server started ${waited[1]} ms after the build, so the launcher waited for a zombie\n${output}`,
+    );
+    // The server recorded the descendant before the subreaper reaped it.
+    assert.match(
+      readFileSync(`${pidsFile}.descendant-state`, "utf8").trim(),
+      /^Z/,
+      "the build descendant was not a zombie when the server started",
+    );
+    assert.deepEqual(
+      readdirSync(tmp),
+      [],
+      "the build directory was not removed",
+    );
+    // The wrapper reaped the descendant, so nothing is left to stop.
+    fixture.confirmStopped();
+  },
+);
+
+test("teardown after a confirmed stop makes no stop request and removes the fixture files", async (t) => {
+  const kill = t.mock.method(process, "kill", () => {
+    throw new Error("teardown must not signal a recorded PID");
+  });
+  const requestStop = t.mock.fn();
+  const probe = t.mock.fn(async () => ({ running: [], unverified: [] }));
+  const fixture = createDescendantFixture({ requestStop, probe });
+  // The record of a test that observed the stop of its descendant (the build
+  // succeeded or failed on its own) is cleared by `confirmStopped`.
+  writeFileSync(fixture.pidsFile, "4242\n");
+  fixture.confirmStopped();
+
+  assert.deepEqual(await fixture.teardown(), []);
+
+  assert.equal(requestStop.mock.callCount(), 0);
+  assert.equal(probe.mock.callCount(), 0);
+  assert.equal(kill.mock.callCount(), 0);
+  assert.equal(existsSync(fixture.dir), false, "the fixture was not removed");
+});
+
+test("repeated teardown of an active descendant makes one stop request and never signals", async (t) => {
+  const kill = t.mock.method(process, "kill", () => {
+    throw new Error("teardown must not signal a recorded PID");
+  });
+  let stopped = false;
+  const requestStop = t.mock.fn(() => {
+    stopped = true;
+  });
+  const probe = t.mock.fn(async () => ({
+    running: stopped ? [] : [4242],
+    unverified: [],
+  }));
+  const fixture = createDescendantFixture({ requestStop, probe });
+  // A test that failed early: the descendant is recorded and still active.
+  writeFileSync(fixture.pidsFile, "4242\n");
+
+  assert.deepEqual(await fixture.teardown(), []);
+  assert.deepEqual(await fixture.teardown(), []);
+
+  assert.equal(requestStop.mock.callCount(), 1);
+  assert.equal(requestStop.mock.calls[0].arguments[0], fixture.stopFile);
+  assert.equal(kill.mock.callCount(), 0);
+  assert.equal(existsSync(fixture.dir), false, "the fixture was not removed");
+});
+
+test("teardown reports a descendant that ignores the stop request without signalling it", async (t) => {
+  const kill = t.mock.method(process, "kill", () => {
+    throw new Error("teardown must not signal a recorded PID");
+  });
+  const requestStop = t.mock.fn();
+  const fixture = createDescendantFixture({
+    requestStop,
+    probe: async () => ({ running: [4242], unverified: [] }),
+    timeoutMs: 100,
+  });
+  writeFileSync(fixture.pidsFile, "4242\n");
+
+  assert.deepEqual(await fixture.teardown(), [4242]);
+
+  assert.equal(requestStop.mock.callCount(), 1);
+  assert.equal(kill.mock.callCount(), 0);
+  assert.equal(existsSync(fixture.dir), false, "the fixture was not removed");
+});
+
+test("teardown reports a recorded pid it could not inspect and still removes the fixture files", async (t) => {
+  const kill = t.mock.method(process, "kill", () => {
+    throw new Error("teardown must not signal a recorded PID");
+  });
+  const fixture = createDescendantFixture({
+    probe: async () => ({ running: [], unverified: [4242] }),
+    timeoutMs: 100,
+  });
+  writeFileSync(fixture.pidsFile, "4242\n");
+
+  assert.deepEqual(await fixture.teardown(), [4242]);
+
+  assert.equal(kill.mock.callCount(), 0);
+  assert.equal(existsSync(fixture.dir), false, "the fixture was not removed");
+});
+
+for (const [name, record] of [
+  ["missing", null],
+  ["empty", ""],
+  ["unverified", "not-a-pid 0 1 -5 4x2\n"],
+]) {
+  test(`teardown with a ${name} ownership record makes no stop request and removes the fixture files`, async (t) => {
+    const kill = t.mock.method(process, "kill", () => {
+      throw new Error("teardown must not signal a recorded PID");
+    });
+    const requestStop = t.mock.fn();
+    const probe = t.mock.fn(async () => ({ running: [4242], unverified: [] }));
+    const fixture = createDescendantFixture({ requestStop, probe });
+    if (record === null) rmSync(fixture.pidsFile);
+    else writeFileSync(fixture.pidsFile, record);
+
+    assert.deepEqual(await fixture.teardown(), []);
+
+    assert.equal(requestStop.mock.callCount(), 0);
+    assert.equal(probe.mock.callCount(), 0);
+    assert.equal(kill.mock.callCount(), 0);
+    assert.equal(existsSync(fixture.dir), false, "the fixture was not removed");
+  });
+}
+
+test(
+  "teardown stops an active fixture descendant through its stop marker",
+  { skip, timeout: Timeout },
+  async (t) => {
+    const fixture = createDescendantFixture();
+    t.after(() => fixture.teardown());
+    // A descendant the launcher never ended, as after an early test failure.
+    const child = spawn("sh", ["-c", descendantLoop], {
+      env: { ...process.env, PIDS_FILE: fixture.pidsFile },
+      stdio: "ignore",
+    });
+    const exited = new Promise((resolve) =>
+      child.once("exit", (code, signal) => resolve([code, signal])),
+    );
+    writeFileSync(fixture.pidsFile, `${child.pid}\n`);
+    assert.deepEqual(runningPids([child.pid]), [child.pid]);
+
+    assert.deepEqual(await fixture.teardown(), []);
+
+    assert.equal(existsSync(fixture.dir), false, "the fixture was not removed");
+    // The descendant left on its own, with its exit status and no signal.
+    assert.deepEqual(await exited, [0, null]);
   },
 );

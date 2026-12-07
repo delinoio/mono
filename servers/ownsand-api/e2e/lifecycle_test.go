@@ -471,15 +471,28 @@ func checkExecReattach(
 		return errors.New("missing exec ID after detach")
 	}
 
+	// The reattached stream must be lossless: contiguous offsets starting at
+	// the requested offset, with no truncation event and no incomplete result.
 	var rest bytes.Buffer
-	res, err := attach(ctx, execID, ownsand.AttachParams{StdoutOffset: int64(len(firstMarker)), OnEvent: func(e ownsand.ExecEvent) error {
-		if e.Kind == ownsand.ExecEventStdout {
+	nextOffset := int64(len(firstMarker))
+	res, err := attach(ctx, execID, ownsand.AttachParams{StdoutOffset: nextOffset, OnEvent: func(e ownsand.ExecEvent) error {
+		switch e.Kind {
+		case ownsand.ExecEventOutputTruncated:
+			return errors.New("output truncated during reattach")
+		case ownsand.ExecEventStdout:
+			if e.Offset != nextOffset {
+				return fmt.Errorf("stdout offset %d after reattach, want %d", e.Offset, nextOffset)
+			}
+			nextOffset += int64(len(e.Data))
 			rest.Write(e.Data)
 		}
 		return nil
 	}})
 	if err != nil {
 		return fmt.Errorf("AttachExec: %w", err)
+	}
+	if res != nil && res.Incomplete {
+		return errors.New("AttachExec result is incomplete")
 	}
 	if rest.String() != "two\n" || exitCode(res) != 3 {
 		return fmt.Errorf("AttachExec = (%q, %+v), want (%q, exit status 3)", rest.String(), res, "two\n")
@@ -494,12 +507,62 @@ func TestExecReattachStdoutChunks(t *testing.T) {
 		chunks       []string
 		wantConsumed int
 		wantError    string
+		// attachEvents replaces the default single reattached stdout event
+		// ("two\n" at offset 4).
+		attachEvents     []ownsand.ExecEvent
+		attachIncomplete bool
+		// wantAttached is true when the expected error comes from the
+		// reattached stream, so AttachExec runs once; a prefix failure before
+		// detach never reaches it.
+		wantAttached bool
 	}{
 		{name: "separate", chunks: []string{"one\n", "two\n"}, wantConsumed: 1},
 		{name: "coalesced", chunks: []string{"one\ntwo\n"}, wantConsumed: 1},
 		{name: "split", chunks: []string{"o", "ne\ntwo\n"}, wantConsumed: 2},
 		{name: "incomplete", chunks: []string{"on"}, wantConsumed: 1, wantError: "incomplete stdout prefix"},
 		{name: "incorrect", chunks: []string{"zero\n"}, wantConsumed: 1, wantError: "unexpected stdout prefix"},
+		{
+			name: "split reattach", chunks: []string{"one\n", "two\n"}, wantConsumed: 1,
+			attachEvents: []ownsand.ExecEvent{
+				{Kind: ownsand.ExecEventStdout, Offset: 4, Data: []byte("tw")},
+				{Kind: ownsand.ExecEventStdout, Offset: 6, Data: []byte("o\n")},
+			},
+		},
+		{
+			name: "reattach gap", chunks: []string{"one\n", "two\n"}, wantConsumed: 1, wantAttached: true,
+			wantError: "stdout offset 7 after reattach, want 6",
+			attachEvents: []ownsand.ExecEvent{
+				{Kind: ownsand.ExecEventStdout, Offset: 4, Data: []byte("tw")},
+				{Kind: ownsand.ExecEventStdout, Offset: 7, Data: []byte("o\n")},
+			},
+		},
+		{
+			name: "reattach overlap", chunks: []string{"one\n", "two\n"}, wantConsumed: 1, wantAttached: true,
+			wantError: "stdout offset 5 after reattach, want 6",
+			attachEvents: []ownsand.ExecEvent{
+				{Kind: ownsand.ExecEventStdout, Offset: 4, Data: []byte("tw")},
+				{Kind: ownsand.ExecEventStdout, Offset: 5, Data: []byte("wo\n")},
+			},
+		},
+		{
+			name: "reattach wrong first offset", chunks: []string{"one\n", "two\n"}, wantConsumed: 1, wantAttached: true,
+			wantError: "stdout offset 5 after reattach, want 4",
+			attachEvents: []ownsand.ExecEvent{
+				{Kind: ownsand.ExecEventStdout, Offset: 5, Data: []byte("two\n")},
+			},
+		},
+		{
+			name: "reattach truncation", chunks: []string{"one\n", "two\n"}, wantConsumed: 1, wantAttached: true,
+			wantError: "output truncated during reattach",
+			attachEvents: []ownsand.ExecEvent{
+				{Kind: ownsand.ExecEventOutputTruncated},
+				{Kind: ownsand.ExecEventStdout, Offset: 4, Data: []byte("two\n")},
+			},
+		},
+		{
+			name: "reattach incomplete", chunks: []string{"one\n", "two\n"}, wantConsumed: 1, wantAttached: true,
+			wantError: "AttachExec result is incomplete", attachIncomplete: true,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const execID = "fixture-exec"
@@ -523,11 +586,17 @@ func TestExecReattachStdoutChunks(t *testing.T) {
 				if id != execID || p.StdoutOffset != 4 {
 					t.Errorf("AttachExec ID and stdout offset = (%q, %d), want (%q, 4)", id, p.StdoutOffset, execID)
 				}
-				if err := p.OnEvent(ownsand.ExecEvent{Kind: ownsand.ExecEventStdout, Offset: 4, Data: []byte("two\n")}); err != nil {
-					return nil, err
+				events := tc.attachEvents
+				if events == nil {
+					events = []ownsand.ExecEvent{{Kind: ownsand.ExecEventStdout, Offset: 4, Data: []byte("two\n")}}
+				}
+				for _, e := range events {
+					if err := p.OnEvent(e); err != nil {
+						return nil, err
+					}
 				}
 				code := int64(3)
-				return &ownsand.ExecResult{Kind: ownsand.ExecResultExited, ExitCode: &code}, nil
+				return &ownsand.ExecResult{Kind: ownsand.ExecResultExited, ExitCode: &code, Incomplete: tc.attachIncomplete}, nil
 			}
 
 			err := checkExecReattach(t.Context(), exec, attach)
@@ -538,8 +607,12 @@ func TestExecReattachStdoutChunks(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
 					t.Errorf("checkExecReattach error = %v, want %q", err, tc.wantError)
 				}
-				if attachCalls != 0 {
-					t.Errorf("called AttachExec %d times after a prefix failure, want 0", attachCalls)
+				wantCalls := 0
+				if tc.wantAttached {
+					wantCalls = 1
+				}
+				if attachCalls != wantCalls {
+					t.Errorf("called AttachExec %d times, want %d", attachCalls, wantCalls)
 				}
 				return
 			}

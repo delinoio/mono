@@ -27,11 +27,18 @@ function fakeClock() {
 const esrch = () =>
   Object.assign(new Error("no such process"), { code: "ESRCH" });
 
+// A live member keeps the group, so the group check decides on Linux too.
+const liveGroup = {
+  platform: "linux",
+  listProcesses: () => "9000 4321 S\n",
+};
+
 test("waitForGroupGone returns at once when the group is already empty", async () => {
   const clock = fakeClock();
   const probed = [];
   await waitForGroupGone(4321, {
     ...clock,
+    ...liveGroup,
     kill: (id) => {
       probed.push(id);
       throw esrch();
@@ -46,6 +53,7 @@ test("waitForGroupGone polls until the group disappears", async () => {
   let probes = 0;
   await waitForGroupGone(4321, {
     ...clock,
+    ...liveGroup,
     kill: () => {
       probes += 1;
       if (probes === 4) throw esrch();
@@ -60,6 +68,7 @@ test("waitForGroupGone gives up after the grace period when the group stays", as
   let probes = 0;
   await waitForGroupGone(4321, {
     ...clock,
+    ...liveGroup,
     kill: () => {
       probes += 1;
     },
@@ -73,6 +82,7 @@ test("waitForGroupGone keeps polling after another error code", async () => {
   let probes = 0;
   await waitForGroupGone(4321, {
     ...clock,
+    ...liveGroup,
     kill: () => {
       probes += 1;
       if (probes < 3)
@@ -94,6 +104,8 @@ test("waitForGroupGone ignores a forward wall-clock jump", async () => {
   try {
     await waitForGroupGone(4321, {
       ...clock,
+      ...liveGroup,
+      ...liveGroup,
       kill: () => {
         probes += 1;
       },
@@ -113,6 +125,8 @@ test("waitForGroupGone ignores a backward wall-clock jump", async () => {
   try {
     await waitForGroupGone(4321, {
       ...clock,
+      ...liveGroup,
+      ...liveGroup,
       kill: () => {
         probes += 1;
       },
@@ -122,6 +136,151 @@ test("waitForGroupGone ignores a backward wall-clock jump", async () => {
   }
   assert.equal(probes, GraceMs / PollMs);
   assert.equal(clock.time, 1000 + GraceMs);
+});
+
+// Linux build group wait with a process table. The tests drive
+// `waitForGroupGone` with a simulated clock, group probe and process table, so
+// they spawn nothing and run on every platform.
+const ProbeGroupId = 4321;
+const ProbeGroupPollMs = 50;
+const ProbeGroupGraceMs = 5000;
+const ProbeTimeoutMs = 500;
+const processRows = (...rows) =>
+  `${rows.map(([pid, group, state]) => `${pid} ${group} ${state}`).join("\n")}\n`;
+
+function simulatedProcessTable({ rowsAt, groupGoneAfterMs = Infinity }) {
+  let timeMs = 1_000;
+  const startMs = timeMs;
+  const sim = {
+    probes: 0,
+    inspections: [],
+    sleeps: [],
+    elapsedMs: () => timeMs - startMs,
+    options: {
+      platform: "linux",
+      now: () => timeMs,
+      sleep: async (ms) => {
+        sim.sleeps.push(ms);
+        timeMs += ms;
+      },
+      kill: () => {
+        sim.probes += 1;
+        if (timeMs - startMs >= groupGoneAfterMs) throw esrch();
+      },
+      listProcesses: (budgetMs) => {
+        sim.inspections.push(budgetMs);
+        return rowsAt(timeMs - startMs);
+      },
+    },
+  };
+  return sim;
+}
+
+test("the group wait continues while a live member remains and ends at the first poll that finds only zombies", async () => {
+  const sim = simulatedProcessTable({
+    rowsAt: (elapsedMs) =>
+      elapsedMs < 200
+        ? processRows(
+            [900, 100, "S"],
+            [901, ProbeGroupId, "Z"],
+            [902, ProbeGroupId, "S"],
+          )
+        : processRows([900, 100, "S"], [901, ProbeGroupId, "Z"]),
+  });
+  await waitForGroupGone(ProbeGroupId, sim.options);
+  // The live member leaves at 200 ms; the wait ends at that poll.
+  assert.equal(sim.elapsedMs(), 200);
+  assert.equal(sim.sleeps.length, 200 / ProbeGroupPollMs);
+  assert.equal(sim.inspections.length, 200 / ProbeGroupPollMs + 1);
+});
+
+test("the group wait ends at the first poll when the group has only zombies", async () => {
+  const sim = simulatedProcessTable({
+    rowsAt: () =>
+      processRows([901, ProbeGroupId, "Z"], [902, ProbeGroupId, "Z+"]),
+  });
+  await waitForGroupGone(ProbeGroupId, sim.options);
+  assert.equal(sim.elapsedMs(), 0);
+  assert.deepEqual(sim.sleeps, []);
+  assert.equal(sim.probes, 1);
+});
+
+test("the group wait ignores live processes of other groups and the group leader's zombie", async () => {
+  const sim = simulatedProcessTable({
+    rowsAt: () =>
+      processRows(
+        [1, 1, "Ss"],
+        [900, 100, "S"],
+        [4321, ProbeGroupId, "Z"],
+        [43210, 43210, "S"],
+      ),
+  });
+  await waitForGroupGone(ProbeGroupId, sim.options);
+  assert.equal(sim.elapsedMs(), 0);
+});
+
+test("the group wait stays bounded by the grace period while a live member remains", async () => {
+  const sim = simulatedProcessTable({
+    rowsAt: () => processRows([902, ProbeGroupId, "S"]),
+  });
+  await waitForGroupGone(ProbeGroupId, sim.options);
+  assert.equal(sim.elapsedMs(), ProbeGroupGraceMs);
+  assert.equal(sim.probes, ProbeGroupGraceMs / ProbeGroupPollMs);
+});
+
+test("the group wait falls back to the group check when the process table is unavailable", async () => {
+  for (const failure of [
+    () => {
+      throw Object.assign(new Error("spawn ps ENOENT"), { code: "ENOENT" });
+    },
+    () => {
+      throw Object.assign(new Error("spawnSync ps ETIMEDOUT"), {
+        code: "ETIMEDOUT",
+      });
+    },
+  ]) {
+    // The group stays: the wait lasts the whole grace period.
+    const stays = simulatedProcessTable({ rowsAt: failure });
+    await waitForGroupGone(ProbeGroupId, stays.options);
+    assert.equal(stays.elapsedMs(), ProbeGroupGraceMs);
+    assert.equal(stays.probes, ProbeGroupGraceMs / ProbeGroupPollMs);
+    // The group ends: the group check ends the wait, as without the table.
+    const ends = simulatedProcessTable({
+      rowsAt: failure,
+      groupGoneAfterMs: 300,
+    });
+    await waitForGroupGone(ProbeGroupId, ends.options);
+    assert.equal(ends.elapsedMs(), 300);
+  }
+});
+
+test("the group wait never reads the process table of a group that is gone or off Linux", async () => {
+  const gone = simulatedProcessTable({
+    rowsAt: () => assert.fail("the table of a gone group was read"),
+    groupGoneAfterMs: 0,
+  });
+  await waitForGroupGone(ProbeGroupId, gone.options);
+  assert.deepEqual(gone.inspections, []);
+
+  for (const platform of ["darwin", "win32", "freebsd"]) {
+    const other = simulatedProcessTable({
+      rowsAt: () => assert.fail(`the table was read on ${platform}`),
+    });
+    await waitForGroupGone(ProbeGroupId, { ...other.options, platform });
+    assert.equal(other.elapsedMs(), ProbeGroupGraceMs);
+    assert.deepEqual(other.inspections, []);
+  }
+});
+
+test("the group wait gives each inspection only the time left before its deadline", async () => {
+  const sim = simulatedProcessTable({
+    rowsAt: () => processRows([902, ProbeGroupId, "S"]),
+  });
+  await waitForGroupGone(ProbeGroupId, sim.options);
+  assert.ok(sim.inspections.length > 0);
+  assert.ok(sim.inspections.every((ms) => ms >= 1 && ms <= ProbeTimeoutMs));
+  const last = sim.inspections.at(-1);
+  assert.equal(last, ProbeGroupPollMs);
 });
 
 // Process groups exist on POSIX only; the launcher starts no supervisor on Windows.
