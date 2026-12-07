@@ -5,14 +5,33 @@ build_worker_kind=
 
 # Longest time in seconds that one short Docker client request (create, image
 # inspect or rm) may run before the wrapper kills the client. The override
-# exists for tests and for hosts with a slow Docker daemon.
+# exists for tests and for hosts with a slow Docker daemon. The value is a
+# decimal number: leading zeros do not make it octal, so 08 is 8 and 010 is 10.
+# It must stay between 1 and docker_request_timeout_max seconds; the cap keeps
+# the tick arithmetic of run_docker_request far from overflow and keeps a typo
+# from turning a bounded request into an unbounded one.
+docker_request_timeout_max=3600
 docker_request_timeout="${OWNSAND_BUILD_DOCKER_TIMEOUT:-60}"
 case "$docker_request_timeout" in
-  *[!0-9]* | 0)
-    echo "OWNSAND_BUILD_DOCKER_TIMEOUT must be a positive number of seconds" >&2
-    exit 2
+  *[!0-9]*) docker_request_timeout=invalid ;;
+  *)
+    # Strip the leading zeros with a loop: Bash 3.2 has no portable pattern for
+    # it, and arithmetic would read them as octal.
+    while [ "${docker_request_timeout#0}" != "$docker_request_timeout" ]; do
+      docker_request_timeout="${docker_request_timeout#0}"
+    done
+    # Compare the length first, so a very long value never reaches arithmetic.
+    if [ -z "$docker_request_timeout" ] ||
+      [ "${#docker_request_timeout}" -gt "${#docker_request_timeout_max}" ] ||
+      [ "$docker_request_timeout" -gt "$docker_request_timeout_max" ]; then
+      docker_request_timeout=invalid
+    fi
     ;;
 esac
+if [ "$docker_request_timeout" = invalid ]; then
+  echo "OWNSAND_BUILD_DOCKER_TIMEOUT must be a positive number of seconds, at most $docker_request_timeout_max" >&2
+  exit 2
+fi
 # While a create or remove request runs, a signal waits for the request to end
 # (at most the timeout above) so the wrapper still reads the container ID.
 signal_deferred=false

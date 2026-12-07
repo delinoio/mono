@@ -603,20 +603,127 @@ func TestBuildImageStalledDockerImageInspectDoesNotPull(t *testing.T) {
 	b.requireNoStage()
 }
 
+// invalidDockerTimeouts are values of OWNSAND_BUILD_DOCKER_TIMEOUT that both
+// wrappers reject: not a positive decimal number of whole seconds, or above the
+// cap of 3600 seconds.
+var invalidDockerTimeouts = []string{
+	"0", "00", "0000", "-1", "1.5", "soon", "1e3", "5s", "3601", "03601",
+	"99999999999999999999", "000099999999999999999999",
+}
+
+// requireInvalidDockerTimeoutDiagnostic fails unless the wrapper exited with
+// status 2 and named the variable.
+func requireInvalidDockerTimeoutDiagnostic(t *testing.T, out string, err error) {
+	t.Helper()
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 2 {
+		t.Fatalf("want exit 2, got %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "OWNSAND_BUILD_DOCKER_TIMEOUT must be a positive number of seconds") {
+		t.Fatalf("missing diagnostic:\n%s", out)
+	}
+}
+
+// requireNoDockerRequest fails when the Docker stub recorded anything, because
+// a rejected timeout must exit before the wrapper asks Docker for anything.
+func requireNoDockerRequest(t *testing.T, logs string) {
+	t.Helper()
+	entries, err := os.ReadDir(logs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		names := make([]string, 0, len(entries))
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		t.Fatalf("a rejected timeout must not reach Docker, but the stubs recorded %v", names)
+	}
+}
+
 func TestBuildImageRejectsInvalidDockerTimeout(t *testing.T) {
 	t.Parallel()
-	for _, value := range []string{"0", "-1", "1.5", "soon"} {
+	for _, value := range invalidDockerTimeouts {
 		t.Run(value, func(t *testing.T) {
 			t.Parallel()
 			b := newImageBuild(t)
 			out, err := b.run("amd64", "OWNSAND_BUILD_DOCKER_TIMEOUT="+value)
-			var exitErr *exec.ExitError
-			if !errors.As(err, &exitErr) || exitErr.ExitCode() != 2 {
-				t.Fatalf("want exit 2, got %v\n%s", err, out)
+			requireInvalidDockerTimeoutDiagnostic(t, out, err)
+			requireNoDockerRequest(t, b.logs)
+			b.requireNoStage()
+		})
+	}
+}
+
+func TestBuildKernelRejectsInvalidDockerTimeout(t *testing.T) {
+	t.Parallel()
+	for _, value := range invalidDockerTimeouts {
+		t.Run(value, func(t *testing.T) {
+			t.Parallel()
+			b := newKernelBuild(t)
+			out, err := b.run(nil, "OWNSAND_BUILD_DOCKER_TIMEOUT="+value)
+			requireInvalidDockerTimeoutDiagnostic(t, out, err)
+			requireNoDockerRequest(t, b.logs)
+			b.requireNoStage()
+		})
+	}
+}
+
+// TestDockerTimeoutIsParsedAsDecimalSeconds sources build-worker.sh, as both
+// wrappers do, and reads the bound that run_docker_request would apply. Bash
+// arithmetic reads a leading zero as octal, so 08 and 09 once aborted the
+// wrapper and 010 once meant 8 seconds.
+func TestDockerTimeoutIsParsedAsDecimalSeconds(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skipf("bash is not available: %v", err)
+	}
+	worker, err := filepath.Abs("build-worker.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, value, want string }{
+		{"default", "", "60"},
+		{"ordinary", "45", "45"},
+		{"one", "1", "1"},
+		{"leading zero eight", "08", "8"},
+		{"leading zero nine", "09", "9"},
+		{"leading zero ten", "010", "10"},
+		{"many leading zeros", "0000060", "60"},
+		{"cap", "3600", "3600"},
+		{"cap with leading zero", "03600", "3600"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cmd := exec.Command("bash", "-c", `set -euo pipefail; source "$1"; printf '%s' "$docker_request_timeout"`, "bash", worker)
+			cmd.Env = append(os.Environ(), "OWNSAND_BUILD_DOCKER_TIMEOUT="+tc.value)
+			out, err := cmd.CombinedOutput()
+			if err != nil || string(out) != tc.want {
+				t.Fatalf("want %q, got %q (%v)", tc.want, out, err)
 			}
-			if !strings.Contains(out, "OWNSAND_BUILD_DOCKER_TIMEOUT must be a positive number of seconds") {
-				t.Fatalf("missing diagnostic:\n%s", out)
+		})
+	}
+}
+
+func TestBuildAcceptsDecimalDockerTimeoutWithLeadingZeros(t *testing.T) {
+	t.Parallel()
+	for _, value := range []string{"08", "09", "010"} {
+		t.Run("image "+value, func(t *testing.T) {
+			t.Parallel()
+			b := newImageBuild(t)
+			if out, err := b.run("amd64", "OWNSAND_BUILD_DOCKER_TIMEOUT="+value); err != nil {
+				t.Fatalf("build failed: %v\n%s", err, out)
 			}
+			b.requireImage("amd64")
+			b.requireNoStage()
+		})
+		t.Run("kernel "+value, func(t *testing.T) {
+			t.Parallel()
+			b := newKernelBuild(t)
+			if out, err := b.run(nil, "OWNSAND_BUILD_DOCKER_TIMEOUT="+value); err != nil {
+				t.Fatalf("build failed: %v\n%s", err, out)
+			}
+			b.requireOutputPair("kernel", "config")
 			b.requireNoStage()
 		})
 	}
