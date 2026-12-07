@@ -94,6 +94,62 @@ func relayRequestWithGrant[T any](token, grantID string, message *T) *connect.Re
 	return r
 }
 
+// rpcElapsed returns how long after the stream allocation the primary RPC
+// completed, from the timestamp that the RPC goroutine recorded when run
+// returned, not from the time at which the test reads the result.
+func rpcElapsed(result acceptanceResult, allocated time.Time) time.Duration {
+	return result.completedAt.Sub(allocated)
+}
+
+// beforeHardDeadline reports whether an RPC that completed elapsed after the
+// allocation finished before the hard response-write deadline.
+func beforeHardDeadline(elapsed, hard time.Duration) bool { return elapsed < hard }
+
+// resetAfterHardDeadline reports whether a transport error at elapsed after the
+// allocation falls from the hard deadline up to the 2 s scheduling allowance.
+func resetAfterHardDeadline(elapsed, hard time.Duration) bool {
+	return elapsed >= hard && elapsed <= hard+2*time.Second
+}
+
+// TestRelayResponseDeadlineTimingUsesCompletion checks the timing verdicts with
+// synthetic timestamps that a late read of the result cannot change.
+func TestRelayResponseDeadlineTimingUsesCompletion(t *testing.T) {
+	t.Parallel()
+	const hard = 1800 * time.Millisecond
+	allocated := time.Unix(1_000, 0)
+	at := func(offset time.Duration) acceptanceResult {
+		return acceptanceResult{completedAt: allocated.Add(offset)}
+	}
+	// The test goroutine reads each result at 1,900 ms, after the hard
+	// deadline. The verdicts must not depend on that read time.
+	for _, tc := range []struct {
+		name       string
+		completed  time.Duration
+		wantBefore bool
+		wantReset  bool
+	}{
+		{name: "cancellation before the deadline", completed: 900 * time.Millisecond, wantBefore: true},
+		{name: "reset before the deadline", completed: 1700 * time.Millisecond, wantBefore: true},
+		{name: "completion at the deadline", completed: hard, wantReset: true},
+		{name: "reset at the upper bound", completed: hard + 2*time.Second, wantReset: true},
+		{name: "reset after the upper bound", completed: hard + 2*time.Second + time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			elapsed := rpcElapsed(at(tc.completed), allocated)
+			if elapsed != tc.completed {
+				t.Fatalf("elapsed = %v, want %v", elapsed, tc.completed)
+			}
+			if got := beforeHardDeadline(elapsed, hard); got != tc.wantBefore {
+				t.Errorf("beforeHardDeadline(%v) = %v, want %v", elapsed, got, tc.wantBefore)
+			}
+			if got := resetAfterHardDeadline(elapsed, hard); got != tc.wantReset {
+				t.Errorf("resetAfterHardDeadline(%v) = %v, want %v", elapsed, got, tc.wantReset)
+			}
+		})
+	}
+}
+
 func TestRelayResponseWriteDeadline(t *testing.T) {
 	t.Parallel()
 	const (
@@ -199,7 +255,10 @@ func TestRelayResponseWriteDeadline(t *testing.T) {
 			started := time.Now()
 			go func() {
 				events, err := run(ctx, req, grant.GetGrantId())
-				done <- acceptanceResult{events: events, err: err}
+				// Record the completion time here. The test goroutine can read
+				// the result well after the RPC ended, which would change
+				// every elapsed-time verdict below.
+				done <- acceptanceResult{events: events, err: err, completedAt: time.Now()}
 			}()
 			var deadline time.Time
 			select {
@@ -296,10 +355,10 @@ func TestRelayResponseWriteDeadline(t *testing.T) {
 			case <-budget.Done():
 				t.Fatal("caller did not observe the end of the response")
 			}
-			elapsed := time.Since(deadline.Add(-hard))
+			elapsed := rpcElapsed(result, deadline.Add(-hard))
 			switch {
 			case tc.wantReset:
-				if result.err == nil || elapsed < hard || elapsed > hard+2*time.Second {
+				if result.err == nil || !resetAfterHardDeadline(elapsed, hard) {
 					t.Fatalf("stalled response returned %v after %v, want a transport error at %v", result.err, elapsed, hard)
 				}
 			case tc.callerClose || tc.rpcTimeout:
@@ -307,7 +366,7 @@ func TestRelayResponseWriteDeadline(t *testing.T) {
 				if tc.rpcTimeout {
 					want = connect.CodeDeadlineExceeded
 				}
-				if connect.CodeOf(result.err) != want || elapsed >= hard {
+				if connect.CodeOf(result.err) != want || !beforeHardDeadline(elapsed, hard) {
 					t.Fatalf("caller returned %v after %v, want %v before the hard deadline", result.err, elapsed, want)
 				}
 				// Also check the handler outcome. A canceled client can
