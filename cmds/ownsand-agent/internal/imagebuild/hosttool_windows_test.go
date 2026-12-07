@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -69,7 +70,11 @@ func TestWindowsHostToolInterruption(t *testing.T) {
 					_, err = powershell(ctx, script)
 				} else {
 					disk := &attachedDisk{number: 42}
-					mutex := `Local\Delino.OwnSand.Test.HostTool.` + filepath.Base(t.TempDir()) + tc.name
+					// The named mutex is machine-wide, but t.TempDir() base names are
+					// per-process sequence numbers that repeat across test processes.
+					// The process ID separates concurrent test processes and tc.name
+					// separates the parallel subtests of one process.
+					mutex := `Local\Delino.OwnSand.Test.HostTool.` + strconv.Itoa(os.Getpid()) + "." + tc.name
 					err = disk.partitionWith(ctx, scratch, mutex, func() (uint32, error) {
 						return 0, nil
 					}, func(ctx context.Context, _ string, _ ...string) (string, error) {
