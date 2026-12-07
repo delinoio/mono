@@ -1100,6 +1100,8 @@ func TestCursorRetiresUnrecoverableStartBeforeRetry(t *testing.T) {
 			if legacy {
 				// Restore the pre-upgrade schema and make Goose apply the actual
 				// migration to these rows while the old lease worker is stopped.
+				// Version 28 is unused here. A migration that takes it must also be
+				// reversed below, with its schema change, before it merges.
 				if _, err := w.env.DB.Pool.Exec(t.Context(), `
 					DROP TABLE pending_agent_claims;
 					ALTER TABLE webhook_deliveries DROP COLUMN codex_failed_organization_id, DROP COLUMN codex_failed_session_id;
@@ -1113,7 +1115,8 @@ func TestCursorRetiresUnrecoverableStartBeforeRetry(t *testing.T) {
 					ALTER TABLE github_runners DROP COLUMN jit_not_attempted;
 					ALTER TABLE runners DROP COLUMN create_uncertain, DROP COLUMN create_billing_failures, DROP COLUMN create_billing_retry_after;
 					ALTER TABLE agent_claims DROP COLUMN operator_message_time;
-					DELETE FROM goose_db_version WHERE version_id IN (17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27);`); err != nil {
+					ALTER TABLE requests DROP COLUMN dev_workspace_path, DROP COLUMN dev_guest_os, DROP COLUMN dev_profile_name;
+					DELETE FROM goose_db_version WHERE version_id IN (17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 29);`); err != nil {
 					t.Fatal(err)
 				}
 				if _, err := w.env.DB.Pool.Exec(t.Context(), `
