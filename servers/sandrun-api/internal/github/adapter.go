@@ -205,6 +205,9 @@ func (l *Layer) startRegistration(ctx context.Context, r *work.Runner) (*githuba
 
 	var jit *githubapi.JITConfig
 	var state sandrunv1.RunnerState
+	// settledErr is the start error after the transaction settled a rolled back
+	// registration and committed its removal marker.
+	var settledErr error
 	err = l.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
 		cur, err := l.byGitHubID(ctx, tx, inst.GitHubID, lockShare)
 		if err != nil {
@@ -227,7 +230,8 @@ func (l *Layer) startRegistration(ctx context.Context, r *work.Runner) (*githuba
 		if pending == nil || pending.removed || pending.githubRunnerID != 0 || pending.label != label {
 			return errDeletedWhileStarting
 		}
-		if pending.jitNotAttempted {
+		firstAttempt := pending.jitNotAttempted
+		if firstAttempt {
 			if err := l.markJITAttempt(ctx, r.ID); err != nil {
 				return err
 			}
@@ -245,9 +249,26 @@ func (l *Layer) startRegistration(ctx context.Context, r *work.Runner) (*githuba
 			return writeErr
 		})
 		if err != nil {
-			l.rollbackRegistration(ctx, inst, r.ID, jit.Runner.ID)
+			removed := l.rollbackRegistration(ctx, inst, r.ID, jit.Runner.ID)
 			jit = nil
-			return err
+			if !removed || !firstAttempt {
+				// GitHub did not confirm the removal, or an earlier attempt
+				// may still hold a registration: keep the reservation.
+				return err
+			}
+			// This was the first JIT attempt of the reservation and GitHub
+			// confirmed that it removed the returned registration. Commit the
+			// removal marker under the start lock, so that the label is not
+			// reserved until the runner row is purged. The row keeps no
+			// runner ID. The savepoint rollback left the transaction usable.
+			if _, markErr := tx.Exec(ctx, `UPDATE github_runners SET registration_removed = true
+				WHERE runner_id = $1 AND github_runner_id IS NULL AND NOT registration_removed AND github_label = $2`, r.ID, label); markErr != nil {
+				l.svc.Logger.WarnContext(ctx, "github_registration_settlement_failed", slog.String("organization_id", inst.OrganizationID),
+					slog.String("runner_id", r.ID), slog.Any("error", markErr))
+				return err
+			}
+			settledErr = err
+			return nil
 		}
 		if canPublishRegistration(state) {
 			return nil
@@ -270,6 +291,9 @@ func (l *Layer) startRegistration(ctx context.Context, r *work.Runner) (*githuba
 			l.rollbackRegistration(ctx, inst, r.ID, jit.Runner.ID)
 		}
 		return nil, err
+	}
+	if settledErr != nil {
+		return nil, settledErr
 	}
 	if !canPublishRegistration(state) {
 		return nil, errDeletedWhileStarting
@@ -442,7 +466,10 @@ func retryRegistrationRemoval(err error) bool {
 		githubapi.IsUnclassifiedForbidden(err)
 }
 
-func (l *Layer) rollbackRegistration(ctx context.Context, inst *Installation, runnerID string, githubRunnerID int64) {
+// rollbackRegistration removes a registration whose ID could not be written. It
+// reports whether GitHub confirmed the removal, by accepting the DELETE or by
+// answering that the registration is absent.
+func (l *Layer) rollbackRegistration(ctx context.Context, inst *Installation, runnerID string, githubRunnerID int64) bool {
 	// Normal sandbox cleanup cannot look up a runner ID that did not commit.
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
@@ -450,7 +477,9 @@ func (l *Layer) rollbackRegistration(ctx context.Context, inst *Installation, ru
 		l.svc.Logger.WarnContext(cleanupCtx, "github_runner_removal_failed",
 			slog.String("organization_id", inst.OrganizationID), slog.String("runner_id", runnerID),
 			slog.Int64("github_installation_id", inst.GitHubID), slog.Int64("github_runner_id", githubRunnerID), slog.Any("error", err))
+		return false
 	}
+	return true
 }
 
 // ProgramExited keeps the request: GitHub ends it with the completed event.
