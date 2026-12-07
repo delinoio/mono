@@ -1275,6 +1275,55 @@ func hasAccepted(events []*ownsandv1.ExecEvent) bool {
 	return false
 }
 
+// endsWithZeroExitCode reports whether the last event is an Exited event whose
+// status is the explicit exit_code arm with value 0. ExecExited.GetExitCode
+// returns 0 for the signal arm and for an unset status, so a plain getter
+// comparison cannot tell a delivered zero exit code from a lost status.
+func endsWithZeroExitCode(events []*ownsandv1.ExecEvent) bool {
+	if len(events) == 0 {
+		return false
+	}
+	exited := events[len(events)-1].GetExited()
+	if exited == nil {
+		return false
+	}
+	code, ok := exited.GetStatus().(*ownsandv1.ExecExited_ExitCode)
+	return ok && code.ExitCode == 0
+}
+
+// TestEndsWithZeroExitCode pins the terminal-status predicate that the relay
+// acceptance tests use: only an explicit zero exit code in the final Exited
+// event passes.
+func TestEndsWithZeroExitCode(t *testing.T) {
+	t.Parallel()
+
+	accepted := &ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Accepted{Accepted: &ownsandv1.RequestAccepted{}}}
+	exited := func(e *ownsandv1.ExecExited) *ownsandv1.ExecEvent {
+		return &ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Exited{Exited: e}}
+	}
+	tests := []struct {
+		name   string
+		events []*ownsandv1.ExecEvent
+		want   bool
+	}{
+		{"explicit zero exit code", []*ownsandv1.ExecEvent{accepted, exited(&ownsandv1.ExecExited{Status: &ownsandv1.ExecExited_ExitCode{ExitCode: 0}})}, true},
+		{"nonzero exit code", []*ownsandv1.ExecEvent{accepted, exited(&ownsandv1.ExecExited{Status: &ownsandv1.ExecExited_ExitCode{ExitCode: 7}})}, false},
+		{"signal", []*ownsandv1.ExecEvent{accepted, exited(&ownsandv1.ExecExited{Status: &ownsandv1.ExecExited_Signal{Signal: 15}})}, false},
+		{"unset status", []*ownsandv1.ExecEvent{accepted, exited(&ownsandv1.ExecExited{})}, false},
+		{"accepted only", []*ownsandv1.ExecEvent{accepted}, false},
+		{"no events", nil, false},
+		{"exit code before a later non-exited event", []*ownsandv1.ExecEvent{exited(&ownsandv1.ExecExited{Status: &ownsandv1.ExecExited_ExitCode{ExitCode: 0}}), accepted}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := endsWithZeroExitCode(tt.events); got != tt.want {
+				t.Errorf("endsWithZeroExitCode(%v) = %v, want %v", tt.events, got, tt.want)
+			}
+		})
+	}
+}
+
 // keepAlive sends relay keepalives until stopped.
 func keepAlive(r *testenv.FakeRelay) func() {
 	done := make(chan struct{})
