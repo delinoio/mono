@@ -14,12 +14,17 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
 
 // billingEnforceSlots is the worker limit for one enforcement pass
 // (billingEnforceParallel in package api).
 const billingEnforceSlots = 8
+
+// billingEnforceOrgSlots is the limit of one organization within one pass
+// (billingEnforceOrgParallel in package api).
+const billingEnforceOrgSlots = 4
 
 func resumeCommands(agent *testenv.FakeAgent, sandboxID string) int {
 	n := 0
@@ -81,30 +86,41 @@ func (h *slotHolder) Release() {
 	}
 }
 
-// staleFixture holds the organizations of a stale-target test: the hog
-// organization fills the slots of the pass, and the victim organization's
-// sandbox waits for a slot with its target selected earlier. The hog
-// organization sorts first, so the pass starts its sandboxes first.
+// staleFixture holds the organizations of a stale-target test. The victim
+// organization has one sandbox more than its per-organization limit, and a
+// test withholds the answers of its first sandboxes, so the pass keeps all of
+// the organization's slots busy and the last sandbox (victimSandbox) waits
+// for a slot with its target selected earlier. The other organization is the
+// control: its sandboxes run at once, because the unanswered commands of the
+// victim organization do not take its slots.
 type staleFixture struct {
-	env                   *testenv.Env
-	hog, victim           *testenv.Org
-	hogAgent, victimAgent *testenv.FakeAgent
-	hogSandboxes          []string
-	victimSandbox         string
-	replyLimit            int
-	passDone              chan error
+	env                     *testenv.Env
+	other, victim           *testenv.Org
+	otherAgent, victimAgent *testenv.FakeAgent
+	otherSandboxes          []string
+	victimSandbox           string
+	victimSandboxes         []string
+	replyLimit              int
+	passDone                chan error
 }
 
 func newStaleFixture(t *testing.T) *staleFixture {
 	t.Helper()
-	env, fake := billingEnvWith(t, func(o *app.Options) {
+	return newStaleFixtureWith(t, billingEnforceOrgSlots+1)
+}
+
+// newStaleFixtureWith creates a fixture whose victim organization has
+// victimCount sandboxes.
+func newStaleFixtureWith(t *testing.T, victimCount int, extra ...testenv.Option) *staleFixture {
+	t.Helper()
+	env, fake := billingEnvWith(t, append([]testenv.Option{func(o *app.Options) {
 		// Keep replies pending through the 10-second Eventually window
 		// and the database update that changes the victim's phase.
 		o.Timing.CommandWait = 30 * time.Second
-	})
+	}}, extra...)...)
 	// Each sandbox ordering lock holds one connection. The ordering
 	// limit leaves half the pool free for other work, including setPhase.
-	replyLimit := min(billingEnforceSlots, max(1, int(env.DB.Pool.Config().MaxConns)/2))
+	replyLimit := min(billingEnforceOrgSlots, max(1, int(env.DB.Pool.Config().MaxConns)/2))
 	ctx := context.Background()
 	// Link through the fake delino-accounts, not with env.AllowBilling. The
 	// link presence scan of a control plane that holds the lease asks
@@ -114,13 +130,10 @@ func newStaleFixture(t *testing.T) *staleFixture {
 	// write a phase that needs a link.
 	a := linkedOrg(t, env, fake, "alice", billingAccountA)
 	b := linkedOrg(t, env, fake, "bob", billingAccountB)
-	f := &staleFixture{env: env, hog: a, victim: b, replyLimit: replyLimit}
+	f := &staleFixture{env: env, victim: a, other: b, replyLimit: replyLimit}
 	f.requirePendingSetupKick(t)
-	if b.ID < a.ID {
-		f.hog, f.victim = b, a
-	}
 	big := &ownsandv1.DeviceLimits{VcpuCount: 64, MemoryMib: 65536, DiskGib: 1000, VcpuOvercommitPercent: 100}
-	_, f.hogAgent = setupAgent(t, env, f.hog, big)
+	_, f.otherAgent = setupAgent(t, env, f.other, big)
 	_, f.victimAgent = setupAgent(t, env, f.victim, big)
 	create := func(org *testenv.Org) string {
 		created, err := org.OwnerClient.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(org.ID)))
@@ -131,12 +144,16 @@ func newStaleFixture(t *testing.T) *staleFixture {
 		waitState(t, org.OwnerClient, org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
 		return id
 	}
-	// Fill all worker slots even when the ordering limit is lower. The
-	// extra control sandbox queues like the victim and must still be enforced.
-	for i := 0; i < billingEnforceSlots+1; i++ {
-		f.hogSandboxes = append(f.hogSandboxes, create(f.hog))
+	// Fill all slots of the victim organization even when the ordering limit
+	// is lower. The sandboxes are time ordered and the pass starts them in ID
+	// order, so the last one waits.
+	for i := 0; i < victimCount; i++ {
+		f.victimSandboxes = append(f.victimSandboxes, create(f.victim))
 	}
-	f.victimSandbox = create(f.victim)
+	f.victimSandbox = f.victimSandboxes[len(f.victimSandboxes)-1]
+	for i := 0; i < 2; i++ {
+		f.otherSandboxes = append(f.otherSandboxes, create(f.other))
+	}
 	return f
 }
 
@@ -219,16 +236,17 @@ func (f *staleFixture) finishPass(t *testing.T) {
 }
 
 // TestBillingPauseDroppedAfterRecoveryWhileQueued selects the pause targets
-// of two suspended organizations, keeps every slot of the pass busy, commits
-// the recovery of one organization while its sandbox waits for a slot and
+// of two suspended organizations, keeps every slot of one organization busy,
+// commits the recovery of that organization while its last sandbox waits for
+// a slot and
 // checks that the pass neither marks nor pauses that sandbox, while the
 // sandboxes of the organization that stays suspended are enforced.
 func TestBillingPauseDroppedAfterRecoveryWhileQueued(t *testing.T) {
 	t.Parallel()
 	f := newStaleFixture(t)
 	c := f.victim.OwnerClient
-	hold := holdSlots(f.hogAgent, f.replyLimit, func(cmd *ownsandv1.AgentCommand) bool { return cmd.GetPauseSandbox() != nil })
-	f.setPhase(t, f.hog, billing.PhaseSuspended)
+	hold := holdSlots(f.victimAgent, f.replyLimit, func(cmd *ownsandv1.AgentCommand) bool { return cmd.GetPauseSandbox() != nil })
+	f.setPhase(t, f.other, billing.PhaseSuspended)
 	f.setPhase(t, f.victim, billing.PhaseSuspended)
 
 	targets := f.startPass(t, "pause")
@@ -251,14 +269,14 @@ func TestBillingPauseDroppedAfterRecoveryWhileQueued(t *testing.T) {
 	if s := getSandbox(t, c, f.victim.ID, f.victimSandbox); s.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
 		t.Fatalf("the recovered organization's sandbox is %v, want RUNNING", s.GetState())
 	}
-	// Stable status: every sandbox of the organization that stays suspended,
-	// including the one that waited for a slot, is paused and marked.
-	for _, id := range f.hogSandboxes {
-		waitState(t, f.hog.OwnerClient, f.hog.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
+	// Stable status: every sandbox of the organization that stays suspended
+	// is paused and marked.
+	for _, id := range f.otherSandboxes {
+		waitState(t, f.other.OwnerClient, f.other.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
 		if !pausedByBilling(t, f.env, id) {
 			t.Fatalf("sandbox %s of the suspended organization has no billing mark", id)
 		}
-		if got := pauseCommands(f.hogAgent, id); got != 1 {
+		if got := pauseCommands(f.otherAgent, id); got != 1 {
 			t.Fatalf("pause commands for the suspended organization's sandbox %s = %d, want 1", id, got)
 		}
 	}
@@ -275,14 +293,14 @@ func TestBillingResumeDroppedAfterSuspensionWhileQueued(t *testing.T) {
 	f := newStaleFixture(t)
 	c := f.victim.OwnerClient
 	// First suspension: every sandbox is paused and marked.
-	f.setPhase(t, f.hog, billing.PhaseSuspended)
+	f.setPhase(t, f.other, billing.PhaseSuspended)
 	f.setPhase(t, f.victim, billing.PhaseSuspended)
 	f.requirePendingSetupKick(t)
 	enforceBilling(t, f.env)
 	f.requirePendingSetupKick(t)
-	for _, id := range append([]string{f.victimSandbox}, f.hogSandboxes...) {
-		org := f.hog
-		if id == f.victimSandbox {
+	for _, id := range append(slices.Clone(f.victimSandboxes), f.otherSandboxes...) {
+		org := f.other
+		if slices.Contains(f.victimSandboxes, id) {
 			org = f.victim
 		}
 		waitState(t, org.OwnerClient, org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
@@ -290,10 +308,10 @@ func TestBillingResumeDroppedAfterSuspensionWhileQueued(t *testing.T) {
 			t.Fatalf("sandbox %s was not marked", id)
 		}
 	}
-	// The resumes of the recovered hog organization occupy the available
-	// ordering locks and keep the victim queued.
-	hold := holdSlots(f.hogAgent, f.replyLimit, func(cmd *ownsandv1.AgentCommand) bool { return cmd.GetResumeSandbox() != nil })
-	f.setPhase(t, f.hog, billing.PhaseAllowed)
+	// The resumes of the victim organization's first sandboxes use all of its
+	// slots and keep its last sandbox queued.
+	hold := holdSlots(f.victimAgent, f.replyLimit, func(cmd *ownsandv1.AgentCommand) bool { return cmd.GetResumeSandbox() != nil })
+	f.setPhase(t, f.other, billing.PhaseAllowed)
 	f.setPhase(t, f.victim, billing.PhaseAllowed)
 
 	targets := f.startPass(t, "resume")
@@ -315,14 +333,13 @@ func TestBillingResumeDroppedAfterSuspensionWhileQueued(t *testing.T) {
 		t.Fatal("the re-suspended organization's sandbox lost its billing mark")
 	}
 	// Stable status: the organization that stayed recovered resumes every
-	// sandbox, including the one that waited for a slot, and billing keeps
-	// its mark (durable pause ownership).
-	for _, id := range f.hogSandboxes {
-		waitState(t, f.hog.OwnerClient, f.hog.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+	// sandbox, and billing keeps its mark (durable pause ownership).
+	for _, id := range f.otherSandboxes {
+		waitState(t, f.other.OwnerClient, f.other.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
 		if !pausedByBilling(t, f.env, id) {
 			t.Fatalf("the resumed sandbox %s lost its billing mark", id)
 		}
-		if got := resumeCommands(f.hogAgent, id); got != 1 {
+		if got := resumeCommands(f.otherAgent, id); got != 1 {
 			t.Fatalf("resume commands for the recovered organization's sandbox %s = %d, want 1", id, got)
 		}
 	}
@@ -332,5 +349,75 @@ func TestBillingResumeDroppedAfterSuspensionWhileQueued(t *testing.T) {
 	f.requirePendingSetupKick(t)
 	if got := resumeCommands(f.victimAgent, f.victimSandbox); got != 0 {
 		t.Fatalf("resume commands after the next pass = %d, want 0", got)
+	}
+}
+
+// TestBillingResumeNotDelayedByUnresponsivePausesOfAnotherOrganization keeps
+// the pause commands of a suspended organization unanswered, more of them
+// than the global limit of the pass, and checks that the pass still resumes
+// the sandboxes of an organization that just recovered: the unanswered pauses
+// hold at most the per-organization limit of slots, so the resumes of the
+// other organization do not wait for them. The pause targets are older than
+// the resume targets in the order of the old pass (all pauses, then all
+// resumes), so the test fails when one organization can take every slot.
+func TestBillingResumeNotDelayedByUnresponsivePausesOfAnotherOrganization(t *testing.T) {
+	t.Parallel()
+	f := newStaleFixtureWith(t, billingEnforceSlots+2, func(o *app.Options) {
+		// The ordering locks of the held commands use half of the pool; leave
+		// room for the resume of the other organization.
+		pool := newSandboxOrderTestPool(t, o.DB.Pool.Config(), 2*(billingEnforceSlots+2))
+		t.Cleanup(pool.Close)
+		o.DB = &db.DB{Pool: pool}
+	})
+	// The other organization is suspended first, so its sandboxes are paused
+	// and marked and wait for the confirmed recovery.
+	f.setPhase(t, f.other, billing.PhaseSuspended)
+	f.requirePendingSetupKick(t)
+	enforceBilling(t, f.env)
+	f.requirePendingSetupKick(t)
+	for _, id := range f.otherSandboxes {
+		waitState(t, f.other.OwnerClient, f.other.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
+		if !pausedByBilling(t, f.env, id) {
+			t.Fatalf("sandbox %s was not marked", id)
+		}
+	}
+	// The victim agent withholds as many pause answers as the global limit.
+	hold := holdSlots(f.victimAgent, billingEnforceSlots, func(cmd *ownsandv1.AgentCommand) bool { return cmd.GetPauseSandbox() != nil })
+	f.setPhase(t, f.other, billing.PhaseAllowed)
+	f.setPhase(t, f.victim, billing.PhaseSuspended)
+
+	targets := f.startPass(t, "pause")
+	if len(targets.pause) != len(f.victimSandboxes) {
+		t.Fatalf("pause targets = %v, want the %d sandboxes of the suspended organization", targets.pause, len(f.victimSandboxes))
+	}
+	for _, id := range f.otherSandboxes {
+		if !slices.Contains(targets.resume, id) {
+			t.Fatalf("resume target list %v is missing sandbox %s", targets.resume, id)
+		}
+	}
+	testenv.Eventually(t, "the suspended organization to hold its slots", func() bool { return hold.heldCount() == billingEnforceOrgSlots })
+	// The recovered organization resumes while the pauses are unanswered.
+	for _, id := range f.otherSandboxes {
+		waitState(t, f.other.OwnerClient, f.other.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+		if got := resumeCommands(f.otherAgent, id); got != 1 {
+			t.Fatalf("resume commands for the recovered organization's sandbox %s = %d, want 1", id, got)
+		}
+	}
+	if got := hold.heldCount(); got != billingEnforceOrgSlots {
+		t.Fatalf("unanswered pauses of one organization = %d, want the per-organization limit %d", got, billingEnforceOrgSlots)
+	}
+	select {
+	case err := <-f.passDone:
+		t.Fatalf("the pass finished while the pauses were unanswered: %v", err)
+	default:
+	}
+	hold.Release()
+	f.finishPass(t)
+	// The pass still enforces every sandbox of the suspended organization.
+	for _, id := range f.victimSandboxes {
+		waitState(t, f.victim.OwnerClient, f.victim.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
+		if !pausedByBilling(t, f.env, id) {
+			t.Fatalf("sandbox %s of the suspended organization has no billing mark", id)
+		}
 	}
 }

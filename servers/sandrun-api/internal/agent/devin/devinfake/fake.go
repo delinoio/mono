@@ -54,6 +54,7 @@ type Fake struct {
 	failRelease     bool
 	redirectRelease bool
 	messageStatus   int
+	dropMsgReply    bool
 	messageAttempts map[string]int
 	queuePages      map[string]map[string]any
 	claimAttempts   []string
@@ -315,6 +316,17 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			if decodeErr != nil {
 				// A rejected body leaves the message history unchanged.
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid operator-message body"})
+				return
+			}
+			if f.dropMsgReply {
+				// The message is delivered and the connection closes without a
+				// reply, which the client sees as an error without a status.
+				f.messages[sid] = append(f.messages[sid], body.Message)
+				if hj, ok := w.(http.Hijacker); ok {
+					if conn, _, err := hj.Hijack(); err == nil {
+						_ = conn.Close()
+					}
+				}
 				return
 			}
 			if f.messageStatus != 0 {
@@ -700,6 +712,14 @@ func (f *Fake) FailMessages(status int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.messageStatus = status
+}
+
+// DropMessageReplies makes operator-message calls deliver their message and
+// close the connection without a reply, an uncertain result for the caller.
+func (f *Fake) DropMessageReplies(drop bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.dropMsgReply = drop
 }
 
 // MessageAttempts returns the number of operator-message calls of a session,
