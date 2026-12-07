@@ -356,6 +356,19 @@ func TestVirtualizationIntegration(t *testing.T) {
 	if kernel == "" || rootfs == "" {
 		t.Skipf("set %s and %s and sign the test binary to boot real VMs", envKernel, envRootfs)
 	}
+	// The growth check below proves a guest resize only when the image is
+	// smaller than the capacity it requires, so refuse a larger image before
+	// any VM boots.
+	rootfsInfo, err := os.Stat(rootfs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rootfsInfo.Mode().IsRegular() {
+		t.Fatalf("%s %s is not a regular file", envRootfs, rootfs)
+	}
+	if err := requireRootfsBelowGrowthThreshold(rootfsInfo.Size()); err != nil {
+		t.Fatalf("%s %s: %v", envRootfs, rootfs, err)
+	}
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
 	if os.Getenv("OWNSAND_TEST_VERBOSE") != "" {
 		logger = slog.New(slog.NewTextHandler(os.Stderr, nil))
