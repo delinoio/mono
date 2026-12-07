@@ -57,7 +57,7 @@ import {
   isTerminalError,
   shortIdText,
 } from "../components/ui.tsx";
-import { useDevices } from "../devices.ts";
+import { isDeviceUnavailableInCache, useDevices } from "../devices.ts";
 import {
   deviceOptionLabel,
   deviceSelectLabels,
@@ -520,6 +520,7 @@ function CreateSandboxDialog({
   const { devices } = deviceList;
   const { navigate } = useRouter();
   const queryClient = useQueryClient();
+  const transport = useTransport();
   const templates = useTemplates(organizationId, "picker", open);
   const snapshots = useSnapshots(organizationId, "picker", open);
   const snapshotOptions = useMemo(() => {
@@ -655,6 +656,19 @@ function CreateSandboxDialog({
           }
         } else {
           if (!selectedSource || deviceUnavailable) return;
+          // The render above can predate an inventory update that landed in
+          // the same batch as this click, so check the live cache too.
+          if (
+            selectedDevice &&
+            isDeviceUnavailableInCache(
+              queryClient,
+              transport,
+              organizationId,
+              selectedDevice.deviceId,
+            )
+          ) {
+            return;
+          }
           const next: Record<string, string> = {};
           const ttl = ttlErrors(
             {
