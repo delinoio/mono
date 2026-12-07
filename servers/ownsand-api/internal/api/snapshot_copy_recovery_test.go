@@ -250,8 +250,9 @@ func TestStateReportCreatesNoCopyRow(t *testing.T) {
 	})
 
 	t.Run("incompatible host", func(t *testing.T) {
-		dev := env.EnrollDevice(org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_MACOS, ownsandv1.Arch_ARCH_ARM64)
-		mac := env.NewFakeAgent(dev)
+		// The device and the agent report setup failures on this subtest.
+		dev := env.EnrollDeviceT(t, org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_MACOS, ownsandv1.Arch_ARCH_ARM64)
+		mac := env.NewFakeAgentT(t, dev)
 		mac.HostOS, mac.Arch = ownsandv1.HostOs_HOST_OS_MACOS, ownsandv1.Arch_ARCH_ARM64
 		mac.AddSnapshot(readySnapshotEntry(snapID))
 		mac.Connect()
