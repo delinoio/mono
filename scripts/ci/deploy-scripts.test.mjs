@@ -8775,6 +8775,72 @@ test(
   },
 );
 
+// An OwnSand run loses its load result like `lostUdpLoad`: the live route
+// still names the stopped `old1` and the retained replacement runs. Only the
+// preflight checks running containers, so the routed predecessor is checked
+// when a failed retry decides whether to start it again.
+test(
+  "OwnSand restarts a stopped routed predecessor after a failed replacement only if it supports pending unlinks",
+  { skip: skipVps },
+  async (t) => {
+    for (const [name, compatible] of [
+      ["compatible predecessor", true],
+      ["incompatible predecessor", false],
+    ]) {
+      await t.test(name, (t) => {
+        const setup = setupVps(t, ownsandArgs, {
+          old: ["old1"],
+          route: ownsandRoute,
+          state: `${olderImage}\n`,
+          previous: `${oldestImage}\n`,
+        });
+        const first = executeVps(setup, ownsandArgs, { STUB_RELOAD: "lost" });
+        assert.equal(first.status, 1, first.stderr);
+        const retained = first.calls
+          .find((call) => call.startsWith("docker create "))
+          .split(" ")[3];
+        writeFileSync(
+          join(setup.dir, "id-source"),
+          "0790a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+        );
+        const retry = executeVps(setup, ownsandArgs, {
+          STUB_OLD_IDS: `old1 ${retained}`,
+          STUB_RUNNING_IDS: retained,
+          STUB_OLD_IMAGES: `${retained}=${vpsImage}`,
+          STUB_HEALTHY: "0",
+          // The retained replacement carries the label; the predecessor is
+          // unlabelled and absent from the reviewed list unless compatible.
+          ...(compatible === false
+            ? { STUB_UNLABELLED_IMAGES: olderImage.split("@")[1] }
+            : {}),
+        });
+        assert.equal(retry.status, 1, retry.stderr);
+        assert.match(retry.stderr, /did not start or did not pass/);
+        assert.equal(
+          retry.calls.includes("docker start old1"),
+          compatible === true,
+        );
+        if (compatible !== true) {
+          assert.match(
+            retry.stderr,
+            /has no verified nullable pending unlink support/,
+          );
+          assert.doesNotMatch(retry.stderr, /UDP recovery incomplete/);
+        }
+        // A restarted predecessor would take the UDP ports from the retained
+        // replacement, so only one of them starts. Without the predecessor, the
+        // running compatible fallback restarts as before.
+        assert.equal(
+          retry.calls.includes(`docker start ${retained}`),
+          compatible !== true,
+        );
+        // The checked predecessor never changes the serving state.
+        assert.equal(retry.read(ownsandCurrent), `${olderImage}\n`);
+      });
+    }
+  },
+);
+
 test(
   "vps deploy names the containers that a UDP recovery cannot start or establish",
   { skip: skipVps },
