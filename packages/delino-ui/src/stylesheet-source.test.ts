@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, test } from "@rstest/core";
 
-import { block, findAtRuleBlock, findRuleBlock } from "./stylesheet-source.ts";
+import {
+  block,
+  effectiveDeclaration,
+  findAtRuleBlock,
+  findRuleBlock,
+} from "./stylesheet-source.ts";
 
 describe("stylesheet source helper", () => {
   test("finds a rule by its complete selector", () => {
@@ -171,5 +176,54 @@ describe("stylesheet source helper", () => {
   test("block() reads the packaged stylesheet by complete selector", () => {
     expect(block(".dui-button")).toContain("display:");
     expect(() => block(".dui-selector-that-does-not-exist")).toThrow();
+  });
+});
+
+describe("effective declaration helper", () => {
+  test("reads the value of a declared property", () => {
+    expect(
+      effectiveDeclaration("width: 1px; max-height: 5px;", "max-height"),
+    ).toBe("5px");
+  });
+
+  test("lets the last declaration of a property win", () => {
+    expect(
+      effectiveDeclaration(
+        "overflow-y: auto; overflow-y: visible;",
+        "overflow-y",
+      ),
+    ).toBe("visible");
+  });
+
+  test("does not match a custom property or a longer property name", () => {
+    expect(effectiveDeclaration("--max-height: 5px;", "max-height")).toBeNull();
+    expect(
+      effectiveDeclaration(
+        "--overflow-y: auto; overflow-y-x: auto;",
+        "overflow-y",
+      ),
+    ).toBeNull();
+  });
+
+  test("lets an important declaration beat a later normal one", () => {
+    expect(
+      effectiveDeclaration("height: 1px !important; height: 2px;", "height"),
+    ).toBe("1px");
+  });
+
+  test("keeps semicolons inside strings and parentheses", () => {
+    expect(
+      effectiveDeclaration(
+        'content: ";"; background: url(a;b); color: red',
+        "color",
+      ),
+    ).toBe("red");
+    expect(
+      effectiveDeclaration("background: url(a;b); color: red", "background"),
+    ).toBe("url(a;b)");
+  });
+
+  test("returns null for an undeclared property", () => {
+    expect(effectiveDeclaration("width: 1px;", "height")).toBeNull();
   });
 });

@@ -66,6 +66,7 @@ import { Slider } from "./slider.tsx";
 import {
   block,
   css,
+  effectiveDeclaration,
   findAtRuleBlock,
   findRuleBlock,
 } from "./stylesheet-source.ts";
@@ -219,8 +220,12 @@ describe("Popover", () => {
   // scroll inside, as the menu and select popups do.
   test("is bounded by the available height and scrolls inside", () => {
     const rule = block(".dui-popover");
-    expect(rule).toContain("max-height: var(--available-height)");
-    expect(rule).toContain("overflow-y: auto");
+    // The last declaration of the exact property is the effective one, so a
+    // custom property such as `--max-height` or a later override cannot pass.
+    expect(effectiveDeclaration(rule, "max-height")).toBe(
+      "var(--available-height)",
+    );
+    expect(effectiveDeclaration(rule, "overflow-y")).toBe("auto");
   });
 
   test("closes with the Escape key", async () => {
