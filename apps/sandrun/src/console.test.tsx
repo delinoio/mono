@@ -13301,7 +13301,11 @@ describe("settings", () => {
     expect(input.value).toBe("4");
   });
 
-  test("keeps a newer cached limit when a delayed save reply arrives", async () => {
+  test("applies a save that commits after a refresh read another limit", async () => {
+    // The gated save commits when it is released, so it is the last write: the
+    // settings revision of its reply is newer than the refreshed organization.
+    // A write that commits before the save reply is covered by the overlapping
+    // read tests below.
     const { input, save, calls, reads, cachedLimit, refetch, settleSave } =
       await openLimitForm(5);
     await type(input, "4");
@@ -13310,8 +13314,8 @@ describe("settings", () => {
     await refetch(2);
     reads.fail = true;
     await settleSave();
-    expect(cachedLimit()).toBe(2);
-    await waitFor(() => expect(input.value).toBe("2"));
+    expect(cachedLimit()).toBe(4);
+    await waitFor(() => expect(input.value).toBe("4"));
     expect(save.disabled).toBe(true);
   });
 
@@ -13326,5 +13330,216 @@ describe("settings", () => {
     expect(cachedLimit()).toBe(4);
     expect(input.value).toBe("4");
     expect(save.disabled).toBe(true);
+  });
+  /**
+   * Opens the limit form on a transport that answers every
+   * `GetOrganization` and `UpdateOrganizationSettings` call from the control
+   * plane state at the time of the call, then holds the reply until the test
+   * releases it, so the replies can arrive in any order. `legacy` removes the
+   * settings revision from the replies, as a control plane without one does.
+   */
+  async function openOverlappingLimitForm(initial: number, legacy = false) {
+    const organizationId = MOCK_IDS.globex;
+    const mock = createMockTransport();
+    const hold = {
+      reads: false,
+      saves: false,
+      failReads: false,
+      replayStaleRead: false,
+    };
+    const held = { reads: [] as (() => void)[], saves: [] as (() => void)[] };
+    let staleRead: Awaited<ReturnType<Transport["unary"]>> | undefined;
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...args) {
+        const isRead = method.name === "GetOrganization";
+        const isSave = method.name === "UpdateOrganizationSettings";
+        if (!isRead && !isSave) return mock.unary(method, ...args);
+        // The call observes the control plane now, even if the reply waits.
+        let response = await mock.unary(method, ...args);
+        if (legacy) {
+          const { organization } = response.message as unknown as {
+            organization: object;
+          };
+          response = {
+            ...response,
+            message: {
+              ...response.message,
+              organization: { ...organization, settingsRevision: 0n },
+            },
+          };
+        }
+        if (isRead && hold.reads) staleRead = response;
+        if (isRead && hold.replayStaleRead && staleRead) {
+          // A read that started after the commit but answers from older state.
+          response = staleRead as typeof response;
+        }
+        if (isRead && hold.failReads) {
+          throw new ConnectError("Request failed", Code.Unavailable);
+        }
+        const queue = isRead && hold.reads ? held.reads : undefined;
+        const saves = isSave && hold.saves ? held.saves : undefined;
+        const target = queue ?? saves;
+        if (target) {
+          await new Promise<void>((release) => target.push(release));
+        }
+        // The replies of both methods are the unary reply of this call.
+        return response as never;
+      },
+    };
+    const client = createClient(OrganizationService, mock);
+    const writeLimit = async (value: number) => {
+      await client.updateOrganizationSettings({
+        organizationId,
+        settings: { maxDevSessionsPerUser: value },
+        updateMask: { paths: [limitPath] },
+      });
+    };
+    await writeLimit(initial);
+    const queryClient = renderConsole(`/orgs/${organizationId}/settings`, {
+      transport,
+    });
+    const input = await screen.findByRole<HTMLInputElement>("textbox", {
+      name: "Limit per user",
+    });
+    const save = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Save limit",
+    });
+    const queryKey = createConnectQueryKey({
+      schema: OrganizationService.method.getOrganization,
+      input: { organizationId },
+      transport,
+      cardinality: "finite",
+    });
+    const cachedLimit = () =>
+      queryClient.getQueryData(queryKey)?.organization?.settings
+        ?.maxDevSessionsPerUser ?? null;
+    const release = async (queue: (() => void)[]) => {
+      await act(async () => queue.shift()!());
+    };
+    return {
+      input,
+      save,
+      hold,
+      held,
+      writeLimit,
+      cachedLimit,
+      /** Starts a read of the organization and holds its reply. */
+      async startHeldRead() {
+        hold.reads = true;
+        void queryClient.refetchQueries({ queryKey, type: "active" });
+        await waitFor(() => expect(held.reads).toHaveLength(1));
+        hold.reads = false;
+      },
+      async refetch() {
+        await act(async () => {
+          await queryClient.refetchQueries({ queryKey, type: "active" });
+        });
+      },
+      releaseRead: () => release(held.reads),
+      releaseSave: () => release(held.saves),
+      async settled() {
+        await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+      },
+    };
+  }
+
+  test("keeps the saved limit when an earlier read arrives first and the follow-up read fails", async () => {
+    const form = await openOverlappingLimitForm(5);
+    // This read started before the save and still answers with 5.
+    await form.startHeldRead();
+    await type(form.input, "4");
+    form.hold.saves = true;
+    await click(form.save);
+    await waitFor(() => expect(form.held.saves).toHaveLength(1));
+    await form.releaseRead();
+    expect(form.cachedLimit()).toBe(5);
+    form.hold.failReads = true;
+    await form.releaseSave();
+    await form.settled();
+    expect(form.cachedLimit()).toBe(4);
+    expect(form.input.value).toBe("4");
+    expect(form.save.disabled).toBe(true);
+  });
+
+  test("keeps the saved limit when the follow-up read answers with older settings", async () => {
+    const form = await openOverlappingLimitForm(5);
+    await form.startHeldRead();
+    await type(form.input, "4");
+    form.hold.saves = true;
+    await click(form.save);
+    await waitFor(() => expect(form.held.saves).toHaveLength(1));
+    // The follow-up read of the save answers with what the earlier read saw.
+    form.hold.replayStaleRead = true;
+    await form.releaseSave();
+    await form.settled();
+    await waitFor(() => expect(form.input.value).toBe("4"));
+    // The stale answer carries the name and role of the organization, but it
+    // must not bring back the limit that the save replaced.
+    expect(form.cachedLimit()).toBe(4);
+    expect(form.save.disabled).toBe(true);
+    await form.releaseRead();
+    expect(form.cachedLimit()).toBe(4);
+  });
+
+  test("keeps a later confirmed write when the save reply arrives last", async () => {
+    const form = await openOverlappingLimitForm(5);
+    await type(form.input, "4");
+    form.hold.saves = true;
+    await click(form.save);
+    await waitFor(() => expect(form.held.saves).toHaveLength(1));
+    // Another admin writes 2 after the save committed; the console reads it.
+    await form.writeLimit(2);
+    await form.refetch();
+    expect(form.cachedLimit()).toBe(2);
+    form.hold.failReads = true;
+    await form.releaseSave();
+    await form.settled();
+    expect(form.cachedLimit()).toBe(2);
+    await waitFor(() => expect(form.input.value).toBe("2"));
+    expect(form.save.disabled).toBe(true);
+  });
+
+  test("keeps a newer draft when the save reply arrives", async () => {
+    const form = await openOverlappingLimitForm(5);
+    await type(form.input, "4");
+    form.hold.saves = true;
+    await click(form.save);
+    await waitFor(() => expect(form.held.saves).toHaveLength(1));
+    await type(form.input, "7");
+    form.hold.failReads = true;
+    await form.releaseSave();
+    await form.settled();
+    expect(form.cachedLimit()).toBe(4);
+    expect(form.input.value).toBe("7");
+    expect(form.save.disabled).toBe(false);
+  });
+
+  test("without a settings revision, applies the saved limit when no read arrived", async () => {
+    const form = await openOverlappingLimitForm(5, true);
+    await type(form.input, "4");
+    form.hold.saves = true;
+    await click(form.save);
+    await waitFor(() => expect(form.held.saves).toHaveLength(1));
+    form.hold.failReads = true;
+    await form.releaseSave();
+    await form.settled();
+    expect(form.cachedLimit()).toBe(4);
+    expect(form.input.value).toBe("4");
+  });
+
+  test("without a settings revision, keeps a read that arrived before the save reply", async () => {
+    const form = await openOverlappingLimitForm(5, true);
+    await type(form.input, "4");
+    form.hold.saves = true;
+    await click(form.save);
+    await waitFor(() => expect(form.held.saves).toHaveLength(1));
+    await form.writeLimit(2);
+    await form.refetch();
+    expect(form.cachedLimit()).toBe(2);
+    form.hold.failReads = true;
+    await form.releaseSave();
+    await form.settled();
+    expect(form.cachedLimit()).toBe(2);
   });
 });
