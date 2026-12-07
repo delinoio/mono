@@ -254,19 +254,30 @@ const replaceRetryInterval = 10 * time.Millisecond
 
 // replaceWithRetry calls rename and, while it fails with an error for which
 // transient returns true, calls it again after a pause. Each pause is capped
-// at the remaining budget and rename never starts at or after the deadline,
-// so the call returns the last transient error once the timeout is used up,
-// or the context error when ctx has ended by then.
+// at the remaining budget. The first rename always starts, even with a zero
+// timeout. A retry never starts at or after the deadline, also when the context
+// check before it returns late, so the call returns the last transient error
+// once the timeout is used up, or the context error when ctx has ended by then.
+// A rename that started in time may finish after the deadline.
 func replaceWithRetry(ctx context.Context, src, dst string, timeout time.Duration, rename func(string, string) error, transient func(error) bool, interval time.Duration) error {
 	deadline := time.Now().Add(timeout)
+	var last error
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		// The deadline check after the retry timer and this point are separated
+		// by the context check, which can return late; check again so a retry
+		// never starts after the budget is used up. Only a retry is bound by
+		// the budget: the first attempt always runs.
+		if last != nil && !time.Now().Before(deadline) {
+			return errorAtExhaustion(ctx, last)
 		}
 		err := rename(src, dst)
 		if err == nil || !transient(err) {
 			return err
 		}
+		last = err
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
 			return errorAtExhaustion(ctx, err)

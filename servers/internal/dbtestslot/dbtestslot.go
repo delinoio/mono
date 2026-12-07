@@ -250,6 +250,11 @@ func (s *server) lock(ctx context.Context) (func(), error) {
 
 // tryLock tries every slot that this process does not hold, starting at a
 // random slot so that waiting processes do not all compete for the same one.
+//
+// A connection that no process test uses can end while it is cached, for
+// example through `idle_session_timeout` or a restart of the server. Its end
+// loses no slot, so when the first probe on such a connection finds it dead,
+// tryLock connects again once and probes again instead of failing the test.
 func (s *server) tryLock(ctx context.Context) (slot int32, generation int, ok bool, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -259,15 +264,34 @@ func (s *server) tryLock(ctx context.Context) (slot int32, generation int, ok bo
 	if err := ctx.Err(); err != nil {
 		return 0, 0, false, err
 	}
-	if s.conn == nil {
-		if err := s.connect(ctx); err != nil {
-			return 0, 0, false, err
+	// Only a connection from an earlier call can have ended while idle. A
+	// connection that this call opens is not retried.
+	reconnect := s.conn != nil
+	for {
+		if s.conn == nil {
+			if err := s.connect(ctx); err != nil {
+				return 0, 0, false, err
+			}
 		}
+		s.reconcileAllLocked()
+		if s.conn == nil {
+			return 0, 0, false, errors.New("the fixture slot connection ended")
+		}
+		// The session holds no slot and no slot is unverified, so ending it
+		// loses nothing.
+		idle := len(s.held) == 0 && len(s.suspect) == 0
+		slot, generation, ok, ended, err := s.probeLocked(ctx)
+		if ended && idle && reconnect && ctx.Err() == nil {
+			reconnect = false
+			continue
+		}
+		return slot, generation, ok, err
 	}
-	s.reconcileAllLocked()
-	if s.conn == nil {
-		return 0, 0, false, errors.New("the fixture slot connection ended")
-	}
+}
+
+// probeLocked tries every free slot once. ended reports that a failed probe
+// closed the connection because it no longer answered. The caller holds s.mu.
+func (s *server) probeLocked(ctx context.Context) (slot int32, generation int, ok, ended bool, err error) {
 	first := rand.IntN(s.slots)
 	for i := range s.slots {
 		slot := int32((first + i) % s.slots)
@@ -281,16 +305,16 @@ func (s *server) tryLock(ctx context.Context) (slot int32, generation int, ok bo
 			// probe stays unavailable until the session is verified.
 			s.failedLocked(slot)
 			if ctx.Err() != nil {
-				return 0, 0, false, ctx.Err()
+				return 0, 0, false, false, ctx.Err()
 			}
-			return 0, 0, false, errors.New("take a slot advisory lock failed")
+			return 0, 0, false, s.conn == nil, errors.New("take a slot advisory lock failed")
 		}
 		if locked {
 			s.held[slot] = true
-			return slot, s.generation, true, nil
+			return slot, s.generation, true, false, nil
 		}
 	}
-	return 0, 0, false, nil
+	return 0, 0, false, false, nil
 }
 
 // failedLocked handles a failed statement for slot. A dead connection is
