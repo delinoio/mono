@@ -3837,6 +3837,126 @@ describe("chat view", () => {
     },
   );
 
+  test("shows only the feedback of the latest mode or option change in the options dialog", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const target = {
+      organizationId: ACME,
+      sessionId: MOCK_IDS.activeSession,
+    };
+    const { session: running } = await createClient(
+      SessionService,
+      base,
+    ).getSession(target);
+    const nextPermission =
+      running!.permissionMode === PermissionMode.ASK
+        ? "Auto-approve"
+        : "Ask before tools run";
+    let modeFails = true;
+    let optionFails = true;
+    // The fixture never changes the session, so the same controls stay
+    // selectable for every attempt.
+    const fixture = createRouterTransport((router) =>
+      router.service(SessionService, {
+        async setSessionMode() {
+          if (modeFails) {
+            throw new ConnectError(
+              "mode change rejected",
+              Code.FailedPrecondition,
+            );
+          }
+          return { session: running };
+        },
+        async setSessionConfigOption() {
+          if (optionFails) {
+            throw new ConnectError(
+              "model change rejected",
+              Code.InvalidArgument,
+            );
+          }
+          return { session: running };
+        },
+      }),
+    );
+    const transport: Transport = {
+      unary(method, ...args) {
+        return ["SetSessionMode", "SetSessionConfigOption"].includes(
+          method.name,
+        )
+          ? fixture.unary(method, ...args)
+          : base.unary(method, ...args);
+      },
+      stream: (...args) => base.stream(...args),
+    };
+    const modeError = "mode change rejected (failed_precondition)";
+    const optionError = "model change rejected (invalid_argument)";
+
+    renderConsole(
+      `/orgs/${target.organizationId}/sessions/${target.sessionId}`,
+      {
+        transport,
+      },
+    );
+    await click(await screen.findByRole("button", { name: "Mode and model" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Mode and model",
+    });
+    const changePermission = () =>
+      choose(
+        within(dialog).getByRole("combobox", { name: "Permissions" }),
+        nextPermission,
+      );
+    const changeModel = () =>
+      choose(within(dialog).getByRole("combobox", { name: "Model" }), "Opus");
+
+    // A failed mode change shows its own message and code.
+    await changePermission();
+    expect(await within(dialog).findByText(modeError)).toBeTruthy();
+
+    // A later failed option change replaces it, not the other way around.
+    await changeModel();
+    expect(await within(dialog).findByText(optionError)).toBeTruthy();
+    expect(within(dialog).queryByText(modeError)).toBeNull();
+
+    // A later failed mode change replaces the option failure in turn.
+    await changePermission();
+    expect(await within(dialog).findByText(modeError)).toBeTruthy();
+    expect(within(dialog).queryByText(optionError)).toBeNull();
+
+    // A later success clears the failure of the other change.
+    optionFails = false;
+    await changeModel();
+    await waitFor(() =>
+      expect(within(dialog).queryByText(modeError)).toBeNull(),
+    );
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+
+    // A later success of the same kind clears its own failure.
+    await changePermission();
+    expect(await within(dialog).findByText(modeError)).toBeTruthy();
+    modeFails = false;
+    await changePermission();
+    await waitFor(() =>
+      expect(within(dialog).queryByText(modeError)).toBeNull(),
+    );
+
+    // Closing and reopening the dialog starts clean.
+    modeFails = true;
+    await changePermission();
+    expect(await within(dialog).findByText(modeError)).toBeTruthy();
+    await click(within(dialog).getByRole("button", { name: "Done" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "Mode and model" }),
+      ).toBeNull(),
+    );
+    await click(screen.getByRole("button", { name: "Mode and model" }));
+    const reopened = await screen.findByRole("dialog", {
+      name: "Mode and model",
+    });
+    expect(within(reopened).queryByRole("alert")).toBeNull();
+    expect(within(reopened).queryByText(modeError)).toBeNull();
+  });
+
   test("shows the device-offline banner", async () => {
     renderConsole(`/orgs/${ACME}/sessions/${MOCK_IDS.disconnectedSession}`);
     expect(
