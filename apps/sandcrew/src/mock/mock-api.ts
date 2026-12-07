@@ -3030,13 +3030,25 @@ export function createMockTransport(
             Code.InvalidArgument,
           );
         }
+        // Parse before any state change so a malformed endpoint is an
+        // InvalidArgument error, not an internal error. The message omits the
+        // submitted value because the endpoint is a capability URL.
+        let endpointOrigin: string;
+        try {
+          endpointOrigin = new URL(req.endpoint).origin;
+        } catch {
+          throw new ConnectError(
+            "endpoint must be a valid URL",
+            Code.InvalidArgument,
+          );
+        }
         const existing = pushSubscriptions.get(req.endpoint);
         if (existing !== undefined) return { subscription: existing };
 
         const subscription = create(PushSubscriptionSchema, {
           pushSubscriptionId: uuidV7(),
           label: req.label,
-          endpointOrigin: new URL(req.endpoint).origin,
+          endpointOrigin,
           createdAt: timestampFromMs(now()),
         });
         pushSubscriptions.set(req.endpoint, subscription);
