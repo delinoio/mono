@@ -1162,9 +1162,11 @@ describe("Slider", () => {
         />,
       );
 
+      let accepted = false;
       await act(async () => {
-        controller.setValue([20, 50, 80]);
+        accepted = controller.setValue([20, 50, 80]);
       });
+      expect(accepted).toBe(true);
       expect(values).toEqual([[20, 50, 80]]);
 
       rerender(
