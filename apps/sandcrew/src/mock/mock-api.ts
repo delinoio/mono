@@ -774,6 +774,12 @@ export function createMockTransport(
     };
     sessions.set(record.session.sessionId, record);
     for (const event of events) append(record, event);
+    // Inserting a record bypasses setState, so a session that starts idle
+    // (the seeded waiting session) arms its idle period here. Other initial
+    // states start no timer: a paused seed is already paused.
+    if (record.session.state === SessionState.WAITING_FOR_INPUT) {
+      armPauseTimer(record);
+    }
     return record;
   };
 
