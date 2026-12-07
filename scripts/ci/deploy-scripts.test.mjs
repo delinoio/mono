@@ -8075,15 +8075,20 @@ test(
       const result = runVps(t, udpArgs, {
         ...options,
         env: { VPS_HEALTH_TIMEOUT: timeout, STUB_STATUS: "exited" },
+        // A fixture clock that no stub advances keeps the whole deadline for
+        // the first inspection, so its budget does not depend on how slowly
+        // the host starts the stubs.
+        clock: 500000,
         stubs: { timeout: 'shift 2; exec "$@"' },
       });
       assert.equal(result.status, 1, timeout);
       assert.match(result.stderr, /is exited, not running/, timeout);
       const limit = result.calls.find((call) => call.startsWith("timeout "));
-      const budget = Number(
-        limit.match(/^timeout --signal=KILL ([0-9.]+)s /)[1],
+      assert.match(
+        limit,
+        new RegExp(`^timeout --signal=KILL ${seconds}\\.00s docker inspect `),
+        timeout,
       );
-      assert.ok(budget > seconds - 0.5 && budget <= seconds, limit);
       assert.ok(!result.calls.some((call) => call.startsWith("curl")));
       assert.match(result.calls.at(-2), /^docker rm --force api-/, timeout);
       assert.equal(result.calls.at(-1), "docker start old1", timeout);
