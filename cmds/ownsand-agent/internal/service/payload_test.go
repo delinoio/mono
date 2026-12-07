@@ -180,3 +180,162 @@ func TestPrunePrunesAbandonedStagingFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// publishPayload initializes payload A and publishes the different bytes B at
+// A's working path, as the updater does before the launcher restarts.
+func publishPayload(t *testing.T, payloads Payloads, a, b []byte) (Payload, Payload) {
+	t.Helper()
+	if err := payloads.Initialize(a); err != nil {
+		t.Fatal(err)
+	}
+	running, err := payloads.Recover()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stagePayload(t, running.Path, b, true, true)
+	return running, Payload{Digest: digestBytes(b), Path: payloads.working(digestBytes(b))}
+}
+
+// writeAged creates a file with the given modification age.
+func writeAged(t *testing.T, dir, name string, age time.Duration) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	when := time.Now().Add(-age)
+	if err := os.Chtimes(path, when, when); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+var errNoCapacity = errors.New("no space left on device")
+
+// limitedVolume wraps the production atomic writer. Every write fails with a
+// capacity error while the watched file exists, as on a full volume that the
+// abandoned staging file occupies. It records the first write it saw.
+func limitedVolume(watched string, writes *[]string) func(string, []byte, fs.FileMode) error {
+	return func(path string, data []byte, perm fs.FileMode) error {
+		*writes = append(*writes, filepath.Base(path))
+		if _, err := os.Stat(watched); err == nil {
+			return errNoCapacity
+		}
+		return store.WriteFileAtomic(path, data, perm)
+	}
+}
+
+func TestPrepareRemovesStaleStagingBeforeRecoveryWrites(t *testing.T) {
+	payloads := Payloads{Dir: t.TempDir(), Write: store.WriteFileAtomic}
+	a, b := []byte("prior executable"), []byte("new executable")
+	running, next := publishPayload(t, payloads, a, b)
+	stale := writeAged(t, payloads.Dir, ".payload-"+next.Digest+".exe.tmp-123456", time.Hour)
+	var writes []string
+	payloads.Write = limitedVolume(stale, &writes)
+
+	// Counterfactual: without the pre-recovery cleanup, recovery fails.
+	if _, err := payloads.Recover(); !errors.Is(err, errNoCapacity) {
+		t.Fatalf("Recover returned %v, want the capacity error", err)
+	}
+	writes = nil
+
+	var warnings []string
+	selected, err := payloads.Prepare(func(message string, err error) { warnings = append(warnings, message) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(warnings) != 0 {
+		t.Errorf("Prepare warned %v, want no warning", warnings)
+	}
+	if _, err := os.Stat(stale); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("stale staging file: stat returned %v, want removal", err)
+	}
+	if len(writes) == 0 || writes[0] != filepath.Base(payloads.retained(next.Digest)) {
+		t.Errorf("writes = %v, want the first recovery write to retain the new payload", writes)
+	}
+	if selected.Path != next.Path {
+		t.Errorf("selected path = %s, want %s", selected.Path, next.Path)
+	}
+	assertPayloadBytes(t, selected.Path, b)
+	assertPayloadBytes(t, payloads.retained(next.Digest), b)
+	assertPayloadBytes(t, payloads.retained(running.Digest), a)
+	record, err := os.ReadFile(filepath.Join(payloads.Dir, payloadSelection))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"current":"` + next.Digest + `","previous":"` + running.Digest + `"}`
+	if string(record) != want {
+		t.Errorf("selection = %s, want %s", record, want)
+	}
+}
+
+func TestPrepareKeepsFilesWhenRecoveryStillFails(t *testing.T) {
+	payloads := Payloads{Dir: t.TempDir(), Write: store.WriteFileAtomic}
+	running, next := publishPayload(t, payloads, []byte("prior executable"), []byte("new executable"))
+	stale := writeAged(t, payloads.Dir, ".run-"+next.Digest+".exe.new.tmp-9", time.Hour)
+	recent := writeAged(t, payloads.Dir, ".payload-"+next.Digest+".exe.tmp-5", time.Minute)
+	unrelated := writeAged(t, payloads.Dir, "notes.txt", time.Hour)
+	// The volume stays full after the eligible cleanup: another file occupies it.
+	full := writeAged(t, payloads.Dir, "full", time.Hour)
+	var writes []string
+	payloads.Write = limitedVolume(full, &writes)
+	selectionBefore, err := os.ReadFile(filepath.Join(payloads.Dir, payloadSelection))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var warnings []string
+	payload, err := payloads.Prepare(func(message string, err error) { warnings = append(warnings, message) })
+	// A zero payload means the launcher has no path to start.
+	if !errors.Is(err, errNoCapacity) || payload != (Payload{}) {
+		t.Fatalf("Prepare = %+v, %v, want the capacity error and no payload", payload, err)
+	}
+	if _, err := os.Stat(stale); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("stale staging file: stat returned %v, want removal", err)
+	}
+	for _, path := range []string{recent, unrelated, full, payloads.retained(running.Digest), running.Path} {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("%s: %v, want it kept", filepath.Base(path), err)
+		}
+	}
+	selectionAfter, err := os.ReadFile(filepath.Join(payloads.Dir, payloadSelection))
+	if err != nil || string(selectionAfter) != string(selectionBefore) {
+		t.Errorf("selection = %s, %v, want it unchanged", selectionAfter, err)
+	}
+}
+
+func TestPruneStagingKeepsVersionedPayloads(t *testing.T) {
+	payloads := Payloads{Dir: t.TempDir(), Write: store.WriteFileAtomic}
+	running, next := publishPayload(t, payloads, []byte("prior executable"), []byte("new executable"))
+	obsolete := digestBytes([]byte("obsolete executable"))
+	obsoleteFiles := []string{"payload-" + obsolete + ".exe", "run-" + obsolete + ".exe.old"}
+	for _, name := range obsoleteFiles {
+		writeAged(t, payloads.Dir, name, time.Hour)
+	}
+	stale := writeAged(t, payloads.Dir, ".run-"+next.Digest+".exe.tmp-7", time.Hour)
+
+	if err := payloads.PruneStaging(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stale); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("stale staging file: stat returned %v, want removal", err)
+	}
+	for _, name := range obsoleteFiles {
+		if _, err := os.Stat(filepath.Join(payloads.Dir, name)); err != nil {
+			t.Errorf("%s: %v, want PruneStaging to keep it", name, err)
+		}
+	}
+	assertPayloadBytes(t, payloads.retained(running.Digest), []byte("prior executable"))
+
+	// The normal restart path with nothing to clean still starts the payload.
+	selected, err := payloads.Prepare(func(message string, err error) { t.Errorf("unexpected warning %q: %v", message, err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertPayloadBytes(t, selected.Path, []byte("new executable"))
+	for _, name := range obsoleteFiles {
+		if _, err := os.Stat(filepath.Join(payloads.Dir, name)); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s: stat returned %v, want Prune to remove it after recovery", name, err)
+		}
+	}
+}
