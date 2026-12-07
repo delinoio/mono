@@ -50,7 +50,7 @@ try {
         )
       )
         throw new Error("Unknown target language.");
-      const { obsolete, pending } = await inspect(project);
+      const { obsolete, pending } = await inspect(project, argument);
       if (obsolete.length) throw new Error(obsolete.join("\n"));
       if (
         !pending.some(

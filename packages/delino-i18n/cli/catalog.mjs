@@ -1104,7 +1104,13 @@ async function output(project, locale) {
   return { messages, values };
 }
 
-export async function inspect(project) {
+/**
+ * Reports pending and obsolete translations. An omitted `lang` inspects every
+ * non-source locale. A target language reads only that locale's catalog and
+ * files, so a malformed catalog of another locale cannot block a targeted run.
+ * State entries for unregistered locales are always reported.
+ */
+export async function inspect(project, lang) {
   const obsolete = [];
   const pending = [];
   const registered = new Set(project.locales.map(({ lang }) => lang));
@@ -1116,7 +1122,9 @@ export async function inspect(project) {
   }
   const issues = [...obsolete];
   for (const locale of project.locales.filter(
-    (locale) => locale.lang !== project.sourceLang,
+    (locale) =>
+      locale.lang !== project.sourceLang &&
+      (lang === undefined || locale.lang === lang),
   )) {
     const { messages, values } = await output(project, locale);
     const known = new Set(
@@ -1233,7 +1241,7 @@ async function generateProject(project, translate, lang, concurrency) {
     )
   )
     throw new Error("Unknown target language.");
-  const { obsolete, pending } = await inspect(project);
+  const { obsolete, pending } = await inspect(project, lang);
   if (obsolete.length) throw new Error(obsolete.join("\n"));
   let count = 0;
   for (const locale of project.locales.filter(
