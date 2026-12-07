@@ -978,6 +978,80 @@ func TestDevSessionExec(t *testing.T) {
 	wantCode(t, "ended session", err, connect.CodeFailedPrecondition)
 }
 
+// collectDevSessionFileRead checks the ordered events of one complete
+// ReadDevSessionFile call that started at offset and returns the bytes and the
+// snapshot size. A complete read is contiguous chunks, then exactly one end
+// event as the last event, then a clean EOF that the caller has already
+// checked. A chunk after the end, a repeated end or a missing end is an error.
+func collectDevSessionFileRead(offset int64, events []*sandrunv1.ReadDevSessionFileResponse) ([]byte, int64, error) {
+	var buf []byte
+	next := offset
+	for i, m := range events {
+		switch {
+		case m.GetChunk() != nil:
+			c := m.GetChunk()
+			if c.GetOffset() != next || len(c.GetData()) > 1<<20 {
+				return nil, 0, errors.New("chunk offset")
+			}
+			buf = append(buf, c.GetData()...)
+			next += int64(len(c.GetData()))
+		case m.GetEnd() != nil:
+			if i != len(events)-1 {
+				return nil, 0, fmt.Errorf("end event %d of %d is not the last event", i+1, len(events))
+			}
+			return buf, m.GetEnd().GetSizeBytes(), nil
+		default:
+			return nil, 0, fmt.Errorf("event %d has neither a chunk nor an end", i+1)
+		}
+	}
+	return nil, 0, errors.New("the read closed without an end event")
+}
+
+func TestCollectDevSessionFileRead(t *testing.T) {
+	t.Parallel()
+	chunk := func(offset int64, data string) *sandrunv1.ReadDevSessionFileResponse {
+		return &sandrunv1.ReadDevSessionFileResponse{Event: &sandrunv1.ReadDevSessionFileResponse_Chunk{
+			Chunk: &sandrunv1.DevSessionFileChunk{Offset: offset, Data: []byte(data)}}}
+	}
+	end := func(size int64) *sandrunv1.ReadDevSessionFileResponse {
+		return &sandrunv1.ReadDevSessionFileResponse{Event: &sandrunv1.ReadDevSessionFileResponse_End{
+			End: &sandrunv1.DevSessionFileEnd{SizeBytes: size}}}
+	}
+	for _, tc := range []struct {
+		name     string
+		offset   int64
+		events   []*sandrunv1.ReadDevSessionFileResponse
+		wantData string
+		wantSize int64
+		wantErr  bool
+	}{
+		{name: "chunks then one end", events: []*sandrunv1.ReadDevSessionFileResponse{chunk(0, "ab"), chunk(2, "cd"), end(4)}, wantData: "abcd", wantSize: 4},
+		{name: "resumed offset keeps the snapshot size", offset: 3, events: []*sandrunv1.ReadDevSessionFileResponse{chunk(3, "d"), end(4)}, wantData: "d", wantSize: 4},
+		{name: "empty file is only an end", events: []*sandrunv1.ReadDevSessionFileResponse{end(0)}, wantSize: 0},
+		{name: "end first and then a chunk", events: []*sandrunv1.ReadDevSessionFileResponse{end(2), chunk(0, "ab")}, wantErr: true},
+		{name: "chunk after the end", events: []*sandrunv1.ReadDevSessionFileResponse{chunk(0, "ab"), end(2), chunk(2, "cd")}, wantErr: true},
+		{name: "repeated end", events: []*sandrunv1.ReadDevSessionFileResponse{chunk(0, "ab"), end(2), end(2)}, wantErr: true},
+		{name: "close without an end", events: []*sandrunv1.ReadDevSessionFileResponse{chunk(0, "ab")}, wantErr: true},
+		{name: "close without any event", wantErr: true},
+		{name: "chunk at a wrong offset", events: []*sandrunv1.ReadDevSessionFileResponse{chunk(1, "ab"), end(3)}, wantErr: true},
+		{name: "event without a chunk or an end", events: []*sandrunv1.ReadDevSessionFileResponse{{}, end(0)}, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, size, err := collectDevSessionFileRead(tc.offset, tc.events)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("got %q size %d, want an error", got, size)
+				}
+				return
+			}
+			if err != nil || string(got) != tc.wantData || size != tc.wantSize {
+				t.Fatalf("got %q size %d %v, want %q size %d", got, size, err, tc.wantData, tc.wantSize)
+			}
+		})
+	}
+}
+
 func TestDevSessionFiles(t *testing.T) {
 	t.Parallel()
 	w := newWorkWorld(t, devsession.Timing{})
@@ -1054,23 +1128,14 @@ func TestDevSessionFiles(t *testing.T) {
 		if err != nil {
 			return nil, 0, err
 		}
-		var buf []byte
-		size := int64(-1)
-		next := offset
+		var events []*sandrunv1.ReadDevSessionFileResponse
 		for stream.Receive() {
-			m := stream.Msg()
-			if c := m.GetChunk(); c != nil {
-				if c.GetOffset() != next || len(c.GetData()) > 1<<20 {
-					return nil, 0, errors.New("chunk offset")
-				}
-				buf = append(buf, c.GetData()...)
-				next += int64(len(c.GetData()))
-			}
-			if e := m.GetEnd(); e != nil {
-				size = e.GetSizeBytes()
-			}
+			events = append(events, stream.Msg())
 		}
-		return buf, size, stream.Err()
+		if err := stream.Err(); err != nil {
+			return nil, 0, err
+		}
+		return collectDevSessionFileRead(offset, events)
 	}
 	got, size, err := read(0)
 	if err != nil || !bytes.Equal(got, data) || size != int64(len(data)) {
