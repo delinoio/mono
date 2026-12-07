@@ -1881,9 +1881,15 @@ func TestFileOpHeldLimitEvictsOldestIdle(t *testing.T) {
 	e.requireGuestNotFound(first)
 	e.clk.Advance(time.Second)
 	e.requireGuestNotFound(second)
+	// Reuse the first record, so it was created first but used last. Evicting
+	// by creation order would then expire the first record, and only eviction
+	// by last use expires the second.
+	e.clk.Advance(time.Second)
+	e.requireGuestNotFound(first)
+	e.clk.Advance(time.Second)
 	e.requireGuestNotFound(e.readReq(path))
-	e.requireFileOpError(first, ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, fileOpExpiredMessage)
-	e.requireGuestNotFound(second)
+	e.requireFileOpError(second, ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, fileOpExpiredMessage)
+	e.requireGuestNotFound(first)
 }
 
 type holdFileReadSink struct {
