@@ -198,6 +198,16 @@ func (b *BuildVM) close() {
 // copyConsole keeps the first 1 MiB of COM1 output across pipe redials.
 // It continues draining the pipe after the log reaches the cap.
 func (b *BuildVM) copyConsole(pipe, path string) {
+	b.copyConsoleWith(func() (net.Conn, error) {
+		timeout := time.Second
+		return winio.DialPipe(pipe, &timeout)
+	}, path)
+}
+
+// copyConsoleWith is copyConsole with an injected COM1 dialer, so tests count
+// the dial attempts without a Hyper-V VM. It dials only after the console log
+// opens.
+func (b *BuildVM) copyConsoleWith(dial consoleDialer, path string) {
 	defer close(b.console)
 	out, err := vmruntime.OpenCappedLog(path, vmruntime.ConsoleLogLimit, b.logger, b.sys.id, vmruntime.ConsoleLogKindConsole)
 	if err != nil {
@@ -205,10 +215,6 @@ func (b *BuildVM) copyConsole(pipe, path string) {
 		return
 	}
 	defer out.Close()
-	dial := func() (net.Conn, error) {
-		timeout := time.Second
-		return winio.DialPipe(pipe, &timeout)
-	}
 	// The shared loop ends each closer goroutine with its copy, so a console
 	// pipe that ends while the VM runs leaves no goroutine behind.
 	copyConsoleLoop(dial, out, b.stop, b.sys.exited)

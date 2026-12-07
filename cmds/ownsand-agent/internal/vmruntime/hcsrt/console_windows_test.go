@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -126,6 +127,24 @@ func startBuildVMConsoleFixture(t *testing.T, name, path string) *buildVMConsole
 		waitBuildVMConsole(t, b)
 	})
 	go b.copyConsole(pipe, path)
+	return f
+}
+
+// startBuildVMConsoleDialerFixture runs BuildVM.copyConsoleWith with dial and
+// no named pipe. Cleanup stops the VM and waits for the copy worker.
+func startBuildVMConsoleDialerFixture(t *testing.T, path string, dial consoleDialer) *buildVMConsoleFixture {
+	t.Helper()
+	b := newTestBuildVM()
+	f := &buildVMConsoleFixture{
+		build: b,
+		stop:  sync.OnceFunc(func() { close(b.stop) }),
+		exit:  sync.OnceFunc(func() { close(b.sys.exited) }),
+	}
+	t.Cleanup(func() {
+		f.stop()
+		waitBuildVMConsole(t, b)
+	})
+	go b.copyConsoleWith(dial, path)
 	return f
 }
 
@@ -350,13 +369,22 @@ func TestBuildVMConsoleStopClosesLiveConnection(t *testing.T) {
 }
 
 // A console log that cannot open ends copyConsole at once, without a dial,
-// and still closes b.console.
+// and still closes b.console. A counting dialer proves the zero dials: a
+// listener timeout cannot, because go-winio retries a dial that ends at once.
+// The dialer fails at once, so a dial attempt fails the test on its count and
+// not on a timeout.
 func TestBuildVMConsoleLogOpenFailureReturnsWithoutDial(t *testing.T) {
 	// The parent directory does not exist, so OpenFile fails.
 	path := filepath.Join(t.TempDir(), "missing", consoleFile)
-	f := startBuildVMConsoleFixture(t, "openfail", path)
-	expectBuildVMConsoleAcceptTimeout(t, f.listener, 1)
+	var dials atomic.Int32
+	f := startBuildVMConsoleDialerFixture(t, path, func() (net.Conn, error) {
+		dials.Add(1)
+		return nil, errors.New("unexpected console dial after a failed log open")
+	})
 	waitBuildVMConsole(t, f.build)
+	if got := dials.Load(); got != 0 {
+		t.Fatalf("console dialer called %d times after a failed log open, want 0", got)
+	}
 	waitConsoleClosers(t, 0)
 }
 
