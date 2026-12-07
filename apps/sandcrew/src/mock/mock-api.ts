@@ -2703,27 +2703,28 @@ export function createMockTransport(
               Code.FailedPrecondition,
             );
           }
-          const turn = record.activeTurn;
-          if (turn !== undefined) {
-            // Like the bridge, CancelTurn drops the prompts that wait behind
-            // the turn, so none of them starts when the turn ends.
-            record.pendingPrompts.length = 0;
-            for (let i = record.pendingInputs.length - 1; i >= 0; i--) {
-              if (record.pendingInputs[i].startsTurn) {
-                record.pendingInputs.splice(i, 1);
-              }
+          // Evaluate the active turn at delivery: a cancel accepted during
+          // startup or resume runs after the inputs before it, like a mode
+          // change. acceptInput short-circuits a replayed clientMessageId,
+          // so this runs once per fresh request.
+          submitInput(record, () => {
+            const turn = record.activeTurn;
+            if (turn !== undefined) {
+              // Like the bridge, CancelTurn drops the prompts that wait
+              // behind the turn, so none of them starts when the turn ends.
+              // Inputs still pending were accepted after this cancel and
+              // stay queued behind it.
+              record.pendingPrompts.length = 0;
+              endTurn(record, turn, StopReason.CANCELLED);
+              return;
             }
-            endTurn(record, turn, StopReason.CANCELLED);
-            return;
-          }
-          // acceptInput short-circuits a replayed clientMessageId, so this
-          // runs once per fresh idle cancel request.
-          append(record, {
-            case: "inputRejected",
-            value: {
-              inputId: req.clientMessageId,
-              reason: InputRejectionReason.NO_ACTIVE_TURN,
-            },
+            append(record, {
+              case: "inputRejected",
+              value: {
+                inputId: req.clientMessageId,
+                reason: InputRejectionReason.NO_ACTIVE_TURN,
+              },
+            });
           });
         });
       },

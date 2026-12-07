@@ -592,6 +592,217 @@ describe("createI18n", () => {
     await act(async () => root.unmount());
   });
 
+  // Holds the persistence write of "ko" until released; "pt-BR" has no catalog.
+  async function setupFailedLaterLoad(
+    loadPortuguese: () => Promise<Record<string, string>>,
+  ) {
+    const worker: string[] = [];
+    const started: string[] = [];
+    let releaseKorean: (() => void) | undefined;
+    const i18n = createI18n({
+      registry,
+      source,
+      storageKey: "test.language",
+      load: async (lang) => {
+        if (lang === "ko") return korean;
+        if (lang === "fr") return { greeting: "Bonjour {name}" };
+        return loadPortuguese();
+      },
+      persistEffectiveLanguage: (lang) => {
+        started.push(lang);
+        if (lang !== "ko") {
+          worker.push(lang);
+          return Promise.resolve();
+        }
+        return new Promise<void>((resolve) => {
+          releaseKorean = () => {
+            worker.push(lang);
+            resolve();
+          };
+        });
+      },
+    });
+    let api: ReturnType<typeof i18n.useI18n> | undefined;
+    function Probe() {
+      api = i18n.useI18n();
+      return <p>{api.t("greeting", { name: "Ada" })}</p>;
+    }
+    container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <i18n.I18nProvider initial={{ lang: "en", messages: source }}>
+          <Probe />
+        </i18n.I18nProvider>,
+      );
+    });
+    return {
+      worker,
+      started,
+      root,
+      api: () => api!,
+      release: () => releaseKorean!(),
+    };
+  }
+
+  it("persists the applied language after a later catalog load failed", async () => {
+    const { worker, started, root, api, release } = await setupFailedLaterLoad(
+      async () => {
+        throw new Error("missing catalog");
+      },
+    );
+    let first: Promise<void> | undefined;
+    let second: Promise<void> | undefined;
+    await act(async () => {
+      first = api().setLanguage("ko");
+      await Promise.resolve();
+    });
+    await act(async () => {
+      second = api().setLanguage("fr");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    // The third selection fails to load, so it never becomes the applied one.
+    await act(async () => {
+      await expect(api().setLanguage("pt-BR")).rejects.toThrow(
+        "missing catalog",
+      );
+    });
+    expect(started).toEqual(["ko"]);
+    await act(async () => {
+      release();
+      await first;
+      await second;
+    });
+    // The write of the applied language is not cancelled by the failed load.
+    expect(started).toEqual(["ko", "fr"]);
+    expect(worker).toEqual(["ko", "fr"]);
+    expect(api().lang).toBe("fr");
+    expect(api().pendingLanguage).toBeNull();
+    expect(document.documentElement.lang).toBe("fr");
+    expect(localStorage.getItem("test.language")).toBe("fr");
+    await act(async () => root.unmount());
+  });
+
+  it("persists the latest applied language when a later selection succeeds", async () => {
+    const { worker, started, root, api, release } = await setupFailedLaterLoad(
+      async () => ({ greeting: "Olá {name}" }),
+    );
+    let first: Promise<void> | undefined;
+    let second: Promise<void> | undefined;
+    let third: Promise<void> | undefined;
+    await act(async () => {
+      first = api().setLanguage("ko");
+      await Promise.resolve();
+    });
+    await act(async () => {
+      second = api().setLanguage("fr");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await act(async () => {
+      third = api().setLanguage("pt-BR");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await act(async () => {
+      release();
+      await Promise.all([first, second, third]);
+    });
+    // The write of the superseded "fr" never starts, and the worker settles on
+    // the latest applied language after the held write.
+    expect(started).toEqual(["ko", "pt-BR"]);
+    expect(worker).toEqual(["ko", "pt-BR"]);
+    expect(api().lang).toBe("pt-BR");
+    expect(localStorage.getItem("test.language")).toBe("pt-BR");
+    await act(async () => root.unmount());
+  });
+
+  it("resolves a pending selection whose load fails after an unmount", async () => {
+    let rejectLoad: ((error: Error) => void) | undefined;
+    const persisted: string[] = [];
+    const i18n = createI18n({
+      registry,
+      source,
+      storageKey: "test.language",
+      load: () =>
+        new Promise<Record<string, string>>((_, reject) => {
+          rejectLoad = reject;
+        }),
+      persistEffectiveLanguage: async (lang) => {
+        persisted.push(lang);
+      },
+    });
+    let api: ReturnType<typeof i18n.useI18n> | undefined;
+    function Probe() {
+      api = i18n.useI18n();
+      return <p>{api.t("greeting", { name: "Ada" })}</p>;
+    }
+    container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <i18n.I18nProvider initial={{ lang: "en", messages: source }}>
+          <Probe />
+        </i18n.I18nProvider>,
+      );
+    });
+    const before = document.documentElement.lang;
+    let pending: Promise<void> | undefined;
+    await act(async () => {
+      pending = api!.setLanguage("ko");
+      await Promise.resolve();
+    });
+    await act(async () => root.unmount());
+    await act(async () => {
+      rejectLoad!(new Error("late failure"));
+      await expect(pending).resolves.toBeUndefined();
+    });
+    expect(localStorage.getItem("test.language")).toBeNull();
+    expect(document.documentElement.lang).toBe(before);
+    expect(persisted).toEqual([]);
+  });
+
+  it("rejects a selection whose load fails while the provider is mounted", async () => {
+    const { i18n, persisted } = (() => {
+      const persisted: string[] = [];
+      const i18n = createI18n({
+        registry,
+        source,
+        storageKey: "test.language",
+        load: async () => {
+          throw new Error("missing catalog");
+        },
+        persistEffectiveLanguage: async (lang) => {
+          persisted.push(lang);
+        },
+      });
+      return { i18n, persisted };
+    })();
+    let api: ReturnType<typeof i18n.useI18n> | undefined;
+    function Probe() {
+      api = i18n.useI18n();
+      return <p>{api.t("greeting", { name: "Ada" })}</p>;
+    }
+    container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <i18n.I18nProvider initial={{ lang: "en", messages: source }}>
+          <Probe />
+        </i18n.I18nProvider>,
+      );
+    });
+    await act(async () => {
+      await expect(api!.setLanguage("ko")).rejects.toThrow("missing catalog");
+    });
+    expect(api!.lang).toBe("en");
+    expect(api!.pendingLanguage).toBeNull();
+    expect(localStorage.getItem("test.language")).toBeNull();
+    expect(persisted).toEqual([]);
+    await act(async () => root.unmount());
+  });
+
   function setupDeferred() {
     const persisted: string[] = [];
     let releaseKorean: (() => void) | undefined;

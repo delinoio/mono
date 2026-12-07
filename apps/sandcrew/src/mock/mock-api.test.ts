@@ -8,6 +8,7 @@ import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import {
   AgentActivity,
   BridgeErrorKind,
+  InputRejectionReason,
   PermissionOutcome,
   StopReason,
   ToolCallStatus,
@@ -2500,6 +2501,150 @@ test("drops the queued prompts when CancelTurn ends the active turn", async () =
       "ended:CANCELLED",
       "state:IDLE",
     ]);
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("delivers a CancelTurn accepted during startup after the first prompt and replays it", async () => {
+  rs.useFakeTimers();
+  try {
+    const client = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: 20, holdTurns: true }),
+    );
+    const { session } = await client.createSession({
+      organizationId: MOCK_IDS.acme,
+      vendor: AgentVendor.CLAUDE_CODE,
+      runnerProfileId: MOCK_IDS.linuxProfile,
+      firstMessage: "First",
+    });
+    if (!session) throw new Error("Expected a created session");
+    const target = {
+      organizationId: MOCK_IDS.acme,
+      sessionId: session.sessionId,
+    };
+    // The session is still QUEUED: no turn is active yet, but the cancel is
+    // evaluated when the first prompt has started its held turn.
+    const cancel = { ...target, clientMessageId: "stop-first" };
+    const first = await client.cancelTurn(cancel);
+    expect(first.session?.state).toBe(SessionState.QUEUED);
+    expect(await transcriptKinds(client, target)).not.toContain(
+      "inputRejected",
+    );
+
+    await rs.advanceTimersByTimeAsync(500);
+    const log = (await transcriptKinds(client, target)).filter(
+      (kind) =>
+        kind === "hello" ||
+        kind.startsWith("user:") ||
+        kind.startsWith("ended:") ||
+        kind === "state:IDLE" ||
+        kind === "inputRejected",
+    );
+    expect(log).toEqual([
+      "hello",
+      "user:First",
+      "ended:CANCELLED",
+      "state:IDLE",
+    ]);
+    expect((await client.getSession(target)).session?.state).toBe(
+      SessionState.WAITING_FOR_INPUT,
+    );
+
+    // Retrying the same clientMessageId replays the first result and does
+    // not deliver the cancel again.
+    expect(await client.cancelTurn(cancel)).toEqual(first);
+    await rs.advanceTimersByTimeAsync(500);
+    expect(
+      (await transcriptKinds(client, target)).filter(
+        (kind) => kind === "ended:CANCELLED" || kind === "inputRejected",
+      ),
+    ).toEqual(["ended:CANCELLED"]);
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("keeps a prompt accepted after a startup CancelTurn behind the cancel", async () => {
+  rs.useFakeTimers();
+  try {
+    const client = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: 20, holdTurns: true }),
+    );
+    const { session } = await client.createSession({
+      organizationId: MOCK_IDS.acme,
+      vendor: AgentVendor.CLAUDE_CODE,
+      runnerProfileId: MOCK_IDS.linuxProfile,
+      firstMessage: "First",
+    });
+    if (!session) throw new Error("Expected a created session");
+    const target = {
+      organizationId: MOCK_IDS.acme,
+      sessionId: session.sessionId,
+    };
+    await client.sendMessage({
+      ...target,
+      clientMessageId: "before",
+      text: "Before",
+    });
+    await client.cancelTurn({ ...target, clientMessageId: "stop" });
+    await client.sendMessage({
+      ...target,
+      clientMessageId: "after",
+      text: "After",
+    });
+
+    await rs.advanceTimersByTimeAsync(500);
+    const log = (await transcriptKinds(client, target)).filter(
+      (kind) => kind.startsWith("user:") || kind.startsWith("ended:"),
+    );
+    // The cancel drops the prompt that waited behind the first turn, and the
+    // prompt accepted after the cancel starts a new (held) turn.
+    expect(log).toEqual(["user:First", "ended:CANCELLED", "user:After"]);
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("rejects a fresh CancelTurn on an idle session with NO_ACTIVE_TURN once and replays a retry", async () => {
+  rs.useFakeTimers();
+  try {
+    const client = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: 20 }),
+    );
+    const target = {
+      organizationId: MOCK_IDS.acme,
+      sessionId: MOCK_IDS.activeSession,
+    };
+    // The seeded turn is open: a message replaces it and ends on its own, so
+    // the session is idle afterwards.
+    await client.sendMessage({ ...target, clientMessageId: "m", text: "M" });
+    await rs.advanceTimersByTimeAsync(300);
+    expect((await client.getSession(target)).session?.state).toBe(
+      SessionState.WAITING_FOR_INPUT,
+    );
+    const after = await lastSequence(client, target);
+    const cancel = { ...target, clientMessageId: "idle-stop" };
+    const first = await client.cancelTurn(cancel);
+    await rs.advanceTimersByTimeAsync(100);
+    const rejections = async () =>
+      (
+        await client.listSessionEvents({ ...target, afterSequence: after })
+      ).events
+        .map(({ event }) => event)
+        .filter((event) => event.case === "inputRejected");
+    expect(await rejections()).toHaveLength(1);
+    expect((await rejections())[0].value).toMatchObject({
+      inputId: "idle-stop",
+      reason: InputRejectionReason.NO_ACTIVE_TURN,
+    });
+
+    expect(await client.cancelTurn(cancel)).toEqual(first);
+    await rs.advanceTimersByTimeAsync(100);
+    expect(await rejections()).toHaveLength(1);
   } finally {
     rs.useRealTimers();
   }
