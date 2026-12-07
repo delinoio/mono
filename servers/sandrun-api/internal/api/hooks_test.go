@@ -5,6 +5,7 @@ package api_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"sync"
@@ -100,9 +101,48 @@ func TestMembershipEndHooks(t *testing.T) {
 	}
 }
 
+// membershipEndProbe is what the failing membership-end callback saw in its
+// transaction. The callback runs on the request goroutine and the test reads
+// the probe after the RPC returned.
+type membershipEndProbe struct {
+	mu          sync.Mutex
+	invitation  string
+	entries     int
+	memberships int
+	activeKeys  int
+	revoked     bool
+	errs        []error
+}
+
+func (p *membershipEndProbe) record(f func()) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	f()
+}
+
 func TestMembershipEndHookErrorRollsBack(t *testing.T) {
+	var probe membershipEndProbe
 	env := testenv.New(t, testenv.WithExtension(func(r *app.Registry) error {
-		r.OnMembershipEnd(api.MembershipEndHook{Name: "fails", InTx: func(context.Context, pgx.Tx, api.MembershipEnd) error {
+		r.OnMembershipEnd(api.MembershipEndHook{Name: "fails", InTx: func(ctx context.Context, tx pgx.Tx, e api.MembershipEnd) error {
+			var invitationID string
+			probe.record(func() { probe.entries++; invitationID = probe.invitation })
+			// The callback runs after the handler wrote the membership end:
+			// the removed membership is gone and the removed user's key and
+			// pending invitation are revoked in this transaction.
+			var memberships, activeKeys int
+			var revoked bool
+			if err := tx.QueryRow(ctx, "SELECT count(*) FROM memberships WHERE organization_id = $1 AND user_id = $2", e.OrganizationID, e.UserID).Scan(&memberships); err != nil {
+				probe.record(func() { probe.errs = append(probe.errs, fmt.Errorf("probe the removed membership: %w", err)) })
+			}
+			if err := tx.QueryRow(ctx, "SELECT count(*) FROM api_keys WHERE organization_id = $1 AND user_id = $2 AND revoke_time IS NULL", e.OrganizationID, e.UserID).Scan(&activeKeys); err != nil {
+				probe.record(func() { probe.errs = append(probe.errs, fmt.Errorf("probe the removed user's keys: %w", err)) })
+			}
+			if err := tx.QueryRow(ctx, "SELECT revoke_time IS NOT NULL FROM invitations WHERE invitation_id = $1", invitationID).Scan(&revoked); err != nil {
+				probe.record(func() { probe.errs = append(probe.errs, fmt.Errorf("probe the pending invitation: %w", err)) })
+			}
+			probe.record(func() {
+				probe.memberships, probe.activeKeys, probe.revoked = memberships, activeKeys, revoked
+			})
 			return errors.New("boom")
 		}})
 		return nil
@@ -111,15 +151,29 @@ func TestMembershipEndHookErrorRollsBack(t *testing.T) {
 	org := env.NewOrg("alice")
 	env.NewAPIKey(org.ID, org.Admin)
 	inv := newMembershipInvitation(t, env, org.ID, org.Admin, sandrunv1.Role_ROLE_MEMBER)
+	invitationID := inv.GetInvitation().GetInvitationId()
+	probe.record(func() { probe.invitation = invitationID })
 	_, err := env.User(org.Owner).Member.RemoveMember(ctx, connect.NewRequest(&sandrunv1.RemoveMemberRequest{OrganizationId: org.ID, UserId: org.Admin}))
 	wantCode(t, "failing hook", err, connect.CodeInternal)
+	probe.mu.Lock()
+	entries, memberships, activeKeys, revoked, probeErrs := probe.entries, probe.memberships, probe.activeKeys, probe.revoked, errors.Join(probe.errs...)
+	probe.mu.Unlock()
+	if entries != 1 {
+		t.Fatalf("the failing callback ran %d times, want once", entries)
+	}
+	if probeErrs != nil {
+		t.Fatalf("probe the callback transaction: %v", probeErrs)
+	}
+	if memberships != 0 || activeKeys != 0 || !revoked {
+		t.Fatalf("callback transaction saw %d memberships and %d active keys of the removed user, invitation revoked %t; want 0, 0 and true", memberships, activeKeys, revoked)
+	}
 	var members, active int
 	_ = env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM memberships WHERE organization_id = $1", org.ID).Scan(&members)
 	_ = env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM api_keys WHERE organization_id = $1 AND revoke_time IS NULL", org.ID).Scan(&active)
 	if members != 3 || active != 1 {
 		t.Fatalf("members %d, active keys %d after a rollback", members, active)
 	}
-	assertPendingInvitationIDs(t, env, org, inv.GetInvitation().GetInvitationId())
+	assertPendingInvitationIDs(t, env, org, invitationID)
 	assertInvitationRevocationEvents(t, env, org, nil)
 }
 
