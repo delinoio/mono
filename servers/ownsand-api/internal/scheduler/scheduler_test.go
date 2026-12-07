@@ -378,6 +378,52 @@ func TestFreeDisk(t *testing.T) {
 	}
 }
 
+func TestFreeDiskPendingBaseImageCreates(t *testing.T) {
+	const pendingID, otherID = "sandbox-pending", "sandbox-other"
+	pending := []PendingCreate{{SandboxID: pendingID, DiskGiB: 10}}
+	tests := []struct {
+		name      string
+		freeGiB   int64
+		setUp     []string
+		pending   []PendingCreate
+		unrep     int64
+		requestGB int64
+		wantFit   bool
+	}{
+		{name: "pending create without a setup list keeps the deduction", freeGiB: 15, pending: pending, requestGB: 10},
+		{name: "pending create fits the remainder", freeGiB: 15, pending: pending, requestGB: 5, wantFit: true},
+		{name: "list that names another sandbox keeps the deduction", freeGiB: 15, setUp: []string{otherID}, pending: pending, requestGB: 10},
+		{name: "sample after setup stops the deduction", freeGiB: 5, setUp: []string{pendingID}, pending: pending, requestGB: 5, wantFit: true},
+		{name: "sample after setup still limits by its free disk", freeGiB: 5, setUp: []string{pendingID}, pending: pending, requestGB: 6},
+		{name: "legacy sample with the same bytes keeps the deduction", freeGiB: 5, pending: pending, requestGB: 5},
+		{name: "only the sandbox set up is released", freeGiB: 12, setUp: []string{pendingID},
+			pending: []PendingCreate{{SandboxID: pendingID, DiskGiB: 10}, {SandboxID: otherID, DiskGiB: 8}}, requestGB: 5},
+		{name: "creates from a snapshot keep their own deduction", freeGiB: 12, setUp: []string{pendingID}, pending: pending, unrep: 8, requestGB: 5},
+		{name: "no pending create", freeGiB: 15, requestGB: 10, wantFit: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			d := linuxDevice("d1")
+			d.Capabilities.FreeDiskBytes = tc.freeGiB << 30
+			d.Capabilities.DiskSetupCompleteSandboxIds = tc.setUp
+			d.PendingBaseImageCreates = tc.pending
+			d.UnreportedCreatingDiskGiB = tc.unrep
+			req := linuxRequest()
+			req.DiskGiB = tc.requestGB
+			_, err := Place(req, []Device{d}, now)
+			if tc.wantFit {
+				if err != nil {
+					t.Fatalf("placement = %v, want a placement", err)
+				}
+				return
+			}
+			if code(err) != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
+				t.Fatalf("placement = %v, want unavailable", err)
+			}
+		})
+	}
+}
+
 func TestFreeDiskAtSignedLimit(t *testing.T) {
 	d := linuxDevice("d1")
 	req := linuxRequest()

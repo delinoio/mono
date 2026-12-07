@@ -266,6 +266,9 @@ func scanDevice(row pgx.Row) (*ownsandv1.Device, error) {
 		if err := proto.Unmarshal(caps, d.Capabilities); err != nil {
 			return nil, fmt.Errorf("decode device capabilities: %w", err)
 		}
+		// The sandbox IDs pair the free-disk sample with the scheduler's disk
+		// deduction; they are agent-channel state, not a device capability.
+		d.Capabilities.DiskSetupCompleteSandboxIds = nil
 	}
 	d.Limits = &limits
 	// The exact value goes in the int64 field. The int32 field stays for v1

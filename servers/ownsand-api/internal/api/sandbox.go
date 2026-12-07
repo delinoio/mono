@@ -157,7 +157,8 @@ func (s *Service) placementDevices(ctx context.Context, tx pgx.Tx, orgID string,
 	}
 	rows, err := tx.Query(ctx, `SELECT d.device_id::text, d.state, d.host_os, d.arch, d.capabilities, d.limit_vcpu_count, d.limit_memory_mib, d.limit_disk_gib,
 		d.vcpu_overcommit_percent, d.update_state, d.pending_idle_since, `+versionRevokedQuery()+`,
-		COALESCE(a.vcpu, 0), COALESCE(a.memory, 0), COALESCE(a.disk, 0), COALESCE(a.macos, 0), COALESCE(a.unreported, 0)
+		COALESCE(a.vcpu, 0), COALESCE(a.memory, 0), COALESCE(a.disk, 0), COALESCE(a.macos, 0), COALESCE(a.unreported, 0),
+		COALESCE(a.pending_ids, '{}'), COALESCE(a.pending_disks, '{}')
 		FROM devices d LEFT JOIN LATERAL (
 			SELECT sum(s.vcpu_count)::bigint AS vcpu,
 				-- Match scheduler.EffectiveMemoryMiB, which saturates at MaxInt64.
@@ -167,7 +168,17 @@ func (s *Service) placementDevices(ctx context.Context, tx pgx.Tx, orgID string,
 					THEN 1 ELSE 0 END)::bigint AS memory,
 				sum(s.disk_gib)::bigint AS disk,
 				count(*) FILTER (WHERE s.guest_os = 2)::int AS macos,
-				COALESCE(sum(s.disk_gib) FILTER (WHERE s.agent_state = 1 AND s.revision_epoch = ''), 0)::bigint AS unreported
+				-- A create from a snapshot or template keeps the earlier rule: its
+				-- disk is deducted until the agent reports its first update.
+				COALESCE(sum(s.disk_gib) FILTER (WHERE s.agent_state = 1 AND s.revision_epoch = ''
+					AND s.source_base_image IS NULL), 0)::bigint AS unreported,
+				-- A base-image create is deducted until the stored free-disk sample
+				-- lists it as set up (see scheduler.Device.PendingBaseImageCreates),
+				-- whatever its lifecycle reports said. Both arrays use one order.
+				array_agg(s.sandbox_id::text ORDER BY s.sandbox_id)
+					FILTER (WHERE s.agent_state = 1 AND s.source_base_image IS NOT NULL) AS pending_ids,
+				array_agg(s.disk_gib ORDER BY s.sandbox_id)
+					FILTER (WHERE s.agent_state = 1 AND s.source_base_image IS NOT NULL) AS pending_disks
 			FROM sandboxes s WHERE s.device_id = d.device_id AND s.agent_state IN (1, 2, 3, 4)
 		) a ON true
 		WHERE d.organization_id = $1 AND d.state <> $2 ORDER BY d.device_id`, orgID, int16(ownsandv1.DeviceState_DEVICE_STATE_REMOVED))
@@ -181,9 +192,18 @@ func (s *Service) placementDevices(ctx context.Context, tx pgx.Tx, orgID string,
 		limits := &ownsandv1.DeviceLimits{}
 		alloc := &ownsandv1.DeviceAllocation{}
 		var vcpuTotal int64
+		var pendingIDs []string
+		var pendingDisks []int64
 		if err := row.Scan(&d.ID, &state, &host, &arch, &caps, &limits.VcpuCount, &limits.MemoryMib, &limits.DiskGib, &limits.VcpuOvercommitPercent,
-			&update, &d.PendingIdleSince, &d.VersionRevoked, &vcpuTotal, &alloc.MemoryMib, &alloc.DiskGib, &alloc.MacosGuestCount, &d.UnreportedCreatingDiskGiB); err != nil {
+			&update, &d.PendingIdleSince, &d.VersionRevoked, &vcpuTotal, &alloc.MemoryMib, &alloc.DiskGib, &alloc.MacosGuestCount, &d.UnreportedCreatingDiskGiB,
+			&pendingIDs, &pendingDisks); err != nil {
 			return scheduler.Device{}, err
+		}
+		if len(pendingIDs) != len(pendingDisks) {
+			return scheduler.Device{}, fmt.Errorf("device %s: %d pending create IDs and %d disks", d.ID, len(pendingIDs), len(pendingDisks))
+		}
+		for i, id := range pendingIDs {
+			d.PendingBaseImageCreates = append(d.PendingBaseImageCreates, scheduler.PendingCreate{SandboxID: id, DiskGiB: pendingDisks[i]})
 		}
 		d.Online = ownsandv1.DeviceState(state) == ownsandv1.DeviceState_DEVICE_STATE_ONLINE
 		d.LiveChannel = s.Hub != nil && s.Hub.Live(d.ID) != nil

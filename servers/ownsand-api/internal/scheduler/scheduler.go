@@ -86,14 +86,43 @@ type Device struct {
 	// stored agent state, including macOS guests.
 	Allocation *ownsandv1.DeviceAllocation
 	// UnreportedCreatingDiskGiB is the disk of CREATING sandboxes that the
-	// device has not reported yet; it is subtracted from the free disk.
+	// device has not reported yet and that PendingBaseImageCreates does not
+	// cover (creates from a snapshot or template); it is subtracted from the
+	// free disk.
 	UnreportedCreatingDiskGiB int64
-	UpdateState               ownsandv1.AgentUpdateState
-	PendingIdleSince          *time.Time
-	VersionRevoked            bool
+	// PendingBaseImageCreates lists the sandboxes in the stored CREATING state
+	// that start from a base image. Each one is subtracted from the free disk
+	// until the stored capability sample lists the sandbox as disk setup
+	// complete; see DiskSetupCompleteSandboxIds of DeviceCapabilities.
+	PendingBaseImageCreates []PendingCreate
+	UpdateState             ownsandv1.AgentUpdateState
+	PendingIdleSince        *time.Time
+	VersionRevoked          bool
 	// MachineIdentifierReserved is set when a sandbox that still runs (or
 	// may run) uses the macOS machine identifier of the request's snapshot.
 	MachineIdentifierReserved bool
+}
+
+// PendingCreate is a sandbox in the stored CREATING state.
+type PendingCreate struct {
+	SandboxID string
+	DiskGiB   int64
+}
+
+// reservedDiskGiB is the disk that the free-disk sample of the device does not
+// yet account for: the creates of a snapshot or template that it has not
+// reported, and every pending base-image create that the stored sample does
+// not list as disk setup complete. A report without the list (an older agent)
+// lists none, so its pending creates stay deducted.
+func (d Device) reservedDiskGiB() int64 {
+	reserved := d.UnreportedCreatingDiskGiB
+	setUp := d.Capabilities.GetDiskSetupCompleteSandboxIds()
+	for _, c := range d.PendingBaseImageCreates {
+		if !slices.Contains(setUp, c.SandboxID) {
+			reserved += c.DiskGiB
+		}
+	}
+	return reserved
 }
 
 // Outcome classifies a device for a request.
@@ -247,7 +276,7 @@ func Evaluate(req Request, d Device, now time.Time) (Outcome, string) {
 	if alloc.GetDiskGib()+req.DiskGiB > limits.GetDiskGib() {
 		return Transient, "running sandboxes hold the disk capacity"
 	}
-	freeGiB := caps.GetFreeDiskBytes()>>30 - d.UnreportedCreatingDiskGiB
+	freeGiB := caps.GetFreeDiskBytes()>>30 - d.reservedDiskGiB()
 	if req.DiskGiB > freeGiB {
 		return Transient, "the device has not enough free disk"
 	}

@@ -743,6 +743,20 @@ func (a *FakeAgent) SetOnOffer(fn func(o *ownsandv1.SignalingOffer) *ownsandv1.S
 	a.mu.Unlock()
 }
 
+// SendCapabilityReport sends a capability report with a copy of the current
+// Capabilities, as a later free-disk sample of the agent. A test sets
+// Capabilities.FreeDiskBytes and DiskSetupCompleteSandboxIds before it calls
+// this and waits for the server with a heartbeat acknowledgement.
+func (a *FakeAgent) SendCapabilityReport() {
+	a.mu.Lock()
+	caps := proto.Clone(a.Capabilities).(*ownsandv1.DeviceCapabilities)
+	a.mu.Unlock()
+	a.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CapabilityReport{CapabilityReport: &ownsandv1.CapabilityReport{
+		HostOs: a.HostOS, Arch: a.Arch, AgentVersion: a.AgentVersion, Capabilities: caps,
+		ResumeFenceSupported: a.ResumeFenceSupported, PauseFenceSupported: a.PauseFenceSupported,
+	}}})
+}
+
 // SetOnCommand replaces the command hook while the agent runs.
 func (a *FakeAgent) SetOnCommand(fn func(a *FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult) {
 	a.mu.Lock()
