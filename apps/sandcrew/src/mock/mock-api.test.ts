@@ -1042,6 +1042,43 @@ test("registers each mock push endpoint once and deletes it by ID", async () => 
   ]);
 });
 
+test("rejects unparsable mock push endpoints without echoing them", async () => {
+  const client = createClient(NotificationService, createMockTransport());
+  const request = {
+    endpoint: "https://push.example.com/send/kept",
+    p256dhKey: "browser-key",
+    authKey: "auth-key",
+    label: "Browser",
+  };
+  const { subscription: kept } = await client.registerPushSubscription(request);
+
+  const malformed = "not a url/secret-token";
+  const error = await client
+    .registerPushSubscription({ ...request, endpoint: malformed })
+    .then(
+      () => {
+        throw new Error("Expected the malformed endpoint to be rejected");
+      },
+      (reason: unknown) => reason,
+    );
+  expect(error).toMatchObject({
+    code: Code.InvalidArgument,
+    rawMessage: "endpoint must be a valid URL",
+  });
+  expect((error as { message: string }).message).not.toContain("secret-token");
+  expect((await client.listPushSubscriptions({})).subscriptions).toEqual([
+    kept,
+  ]);
+
+  // An empty endpoint keeps the incomplete-subscription error.
+  await expect(
+    client.registerPushSubscription({ ...request, endpoint: "" }),
+  ).rejects.toMatchObject({
+    code: Code.InvalidArgument,
+    rawMessage: "the subscription is incomplete",
+  });
+});
+
 test("listSessions rejects undefined vendor and state enum values", async () => {
   const client = createClient(SessionService, createMockTransport());
   const organizationId = MOCK_IDS.acme;
