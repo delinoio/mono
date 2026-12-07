@@ -210,6 +210,44 @@ test("MDX, empty pages, duplicate routes and broken English links cannot bypass 
   await assert.rejects(loadProject(root), /Unknown document route/u);
 });
 
+test("an English page under a locale prefix cannot share a route with a generated locale page", async (t) => {
+  const { root, registry } = await fixture(t);
+  const declare = (page) =>
+    writeJson(join(root, "i18n/locales.json"), {
+      ...registry,
+      sourceOnly: {
+        ...registry.sourceOnly,
+        pages: [...registry.sourceOnly.pages, page],
+      },
+    });
+  // Control: a distinct English-only route passes loading and inspection.
+  await mkdir(join(root, "docs/en/help"), { recursive: true });
+  await writeFile(join(root, "docs/en/help/index.md"), "# Help\n");
+  await declare("help/index.md");
+  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
+  await rm(join(root, "docs/en/help"), { recursive: true });
+  // `ko/index.md` and the generated Korean home both map to `/ko`.
+  await mkdir(join(root, "docs/en/ko"), { recursive: true });
+  await writeFile(join(root, "docs/en/ko/index.md"), "# Korean\n");
+  await declare("ko/index.md");
+  await assert.rejects(
+    loadProject(root),
+    (error) =>
+      error.message ===
+      "Duplicate document route: /ko (source page docs/en/ko/index.md, generated page docs/ko/index.md)",
+  );
+  // The collision does not depend on the page being declared English-only.
+  await writeJson(join(root, "i18n/locales.json"), registry);
+  await assert.rejects(loadProject(root), /Duplicate document route: \/ko /u);
+  // The diagnostic for two source pages keeps its original wording.
+  await rm(join(root, "docs/en/ko"), { recursive: true });
+  await writeFile(join(root, "docs/en/services/perfine.md"), "# Duplicate\n");
+  await assert.rejects(
+    loadProject(root),
+    (error) => error.message === "Duplicate document route: /services/perfine",
+  );
+});
+
 test("route checks ignore bracket notation that spans Markdown blocks", async (t) => {
   const { root } = await fixture(t);
   const path = join(root, "docs/en/services/perfine/extra.md");
