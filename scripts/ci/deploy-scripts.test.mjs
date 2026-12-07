@@ -101,6 +101,38 @@ function skipReason() {
 }
 const skip = skipReason();
 
+// Stale-plan diagnostics name the Changesets paths literally, so the expected
+// patterns escape every period. An unescaped period would also accept
+// diagnostics that name a different path.
+const staleChangedA = /plan is stale: \.changeset\/a\.md changed on main/;
+const staleReleasedA = /plan is stale: \.changeset\/a\.md is no longer on main/;
+const staleMissingDirectory =
+  /plan is stale: the \.changeset directory is no longer on main/;
+
+test("stale-plan diagnostic patterns match only the literal changeset path", () => {
+  const cases = [
+    [staleChangedA, "plan is stale: .changeset/a.md changed on main"],
+    [staleReleasedA, "plan is stale: .changeset/a.md is no longer on main"],
+    [
+      staleMissingDirectory,
+      "plan is stale: the .changeset directory is no longer on main",
+    ],
+  ];
+  for (const [pattern, exact] of cases) {
+    assert.match(exact, pattern);
+    // Replace each character of the changeset path, one at a time, with a
+    // character that differs from it.
+    const start = exact.indexOf(".changeset");
+    const end =
+      exact.indexOf(".md") >= 0 ? exact.indexOf(".md") + 3 : start + 10;
+    for (let i = start; i < end; i += 1) {
+      const substitute = exact[i] === "x" ? "y" : "x";
+      const mutated = exact.slice(0, i) + substitute + exact.slice(i + 1);
+      assert.doesNotMatch(mutated, pattern, mutated);
+    }
+  }
+});
+
 function readYamlFixture(path) {
   return readFileSync(join(root, path), "utf8").replaceAll("\r\n", "\n");
 }
@@ -233,13 +265,16 @@ const runPages = (...pages) => ({
 });
 const runs = (...entries) => runPages(entries);
 // One page of jobs, then an empty page. More pages: pass arrays.
+// The guard must list the jobs of every attempt with `filter=all`. The stub
+// matches path prefixes, so a request with another filter finds no response.
 const jobPages = (runNumber, ...pages) => ({
-  [`repos/owner/repo/actions/runs/${1000 + runNumber}/jobs`]: [
-    ...pages.map((startedAt) => ({
-      body: { jobs: startedAt.map((started_at) => ({ started_at })) },
-    })),
-    { body: { jobs: [] } },
-  ],
+  [`repos/owner/repo/actions/runs/${1000 + runNumber}/jobs?filter=all&per_page=100`]:
+    [
+      ...pages.map((startedAt) => ({
+        body: { jobs: startedAt.map((started_at) => ({ started_at })) },
+      })),
+      { body: { jobs: [] } },
+    ],
 });
 const jobs = (runNumber, ...startedAt) => jobPages(runNumber, startedAt);
 function runHistoryAtLimit(lastRun = [8, "queued", null, 2]) {
@@ -278,6 +313,17 @@ const changesetTrees = (entries) => ({
   [changesetTree]: [treeResponse(treeSha, entries)],
 });
 const changeset = (id, sha) => changesetTrees([treeEntry(`${id}.md`, sha)]);
+// The guard must not compare the planned commit with main or read the root
+// tree or the `.changeset` subtree before it knows that the run history is
+// complete. Returns the requests of the args log that do so.
+const forbiddenPlanLookups = (args) =>
+  args
+    .split("\n")
+    .filter(
+      (line) =>
+        line.startsWith("repos/owner/repo/compare/") ||
+        line.startsWith(`${trees}/`),
+    );
 
 test("deploy.yml keeps pending runs in the concurrency queue", () => {
   const workflow = readYamlFixture(".github/workflows/deploy.yml");
@@ -383,6 +429,22 @@ test("guard stops a rerun after a newer run started", { skip }, (t) => {
   );
 });
 
+test("guard stops a rerun after a newer run is in progress", { skip }, (t) => {
+  const result = runGuard(
+    t,
+    {
+      ...runs([8, "in_progress"], [7, "in_progress"]),
+      ...changeset("a", blobA),
+    },
+    { a: blobA },
+  );
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(
+    result.stdout,
+    /plan is stale: run #8 .* started after this run #7/,
+  );
+});
+
 test("guard ignores a newer run cancelled in the queue", { skip }, (t) => {
   const result = runGuard(
     t,
@@ -409,7 +471,9 @@ test(
       t,
       {
         ...runs([8, "completed", "cancelled"], [7, "completed", "failure"]),
-        ...jobs(8, "2026-11-18T00:00:00Z", null),
+        // The started job is not the first job on the page, so a selector that
+        // reads only the first job would miss it.
+        ...jobs(8, null, "2026-11-18T00:00:00Z"),
         ...changeset("a", blobA),
       },
       { a: blobA },
@@ -475,10 +539,26 @@ test(
       assert.match(result.stdout, runHistoryLimitError);
       assert.match(result.stdout, /Ignoring run #9/);
       assert.match(result.stdout, /Ignoring run #8/);
-      assert.doesNotMatch(result.args, /\/compare\/|\/contents\/\.changeset/);
+      assert.deepEqual(forbiddenPlanLookups(result.args), []);
     }
   },
 );
+
+test("the incomplete history matcher flags compare, root tree and changeset subtree lookups", () => {
+  const runsRequest =
+    "repos/owner/repo/actions/workflows/deploy.yml/runs?branch=main&per_page=100&page=1";
+  assert.deepEqual(forbiddenPlanLookups(`${runsRequest}\n${mainBranch}\n`), []);
+  for (const lookup of [
+    `${comparePath()}?per_page=100`,
+    rootTree,
+    changesetTree,
+  ]) {
+    assert.deepEqual(
+      forbiddenPlanLookups(`${runsRequest}\n${lookup}\n${mainBranch}\n`),
+      [lookup],
+    );
+  }
+});
 
 test(
   "guard accepts a boundary at the workflow run history limit",
@@ -763,13 +843,27 @@ test("guard resolves main again on the next check", { skip }, (t) => {
   assert.equal(current.status, 0, current.stdout + current.stderr);
   const stale = run();
   assert.equal(stale.status, 1, stale.stdout + stale.stderr);
-  assert.match(stale.stdout, /plan is stale: .changeset\/a.md changed on main/);
+  assert.match(stale.stdout, staleChangedA);
   assert.deepEqual(
     stale.args
       .trim()
       .split("\n")
       .filter((path) => path.startsWith(trees)),
     [rootTree, changesetTree, nextRootTree, otherTree],
+  );
+  // Each run compares the planned revision with the head of main it resolved
+  // for that run. The second compare must use the refreshed head, not repeat
+  // the first one (the stub repeats the last response per path, so the
+  // responses alone cannot tell the two heads apart).
+  assert.deepEqual(
+    stale.args
+      .trim()
+      .split("\n")
+      .filter((path) => path.includes("/compare/")),
+    [
+      `${comparePath()}?per_page=100`,
+      `${comparePath(plannedSha, nextSha)}?per_page=100`,
+    ],
   );
 });
 
@@ -916,12 +1010,15 @@ test("guard reports a missing changeset directory as stale", { skip }, (t) => {
       { a: blobA },
     );
     assert.equal(result.status, 1, result.stdout + result.stderr);
-    assert.match(
-      result.stdout,
-      /plan is stale: the .changeset directory is no longer on main/,
-    );
+    assert.match(result.stdout, staleMissingDirectory);
     assert.equal(result.calls[rootTree], 1);
-    assert.equal(result.calls[changesetTree], undefined);
+    // The stub answers an unconfigured path with 404 before it counts the
+    // call, so `result.calls` cannot show a request for the missing directory.
+    // The request log lists every tree request the guard made.
+    assert.deepEqual(
+      result.args.split("\n").filter((path) => path.startsWith(`${trees}/`)),
+      [rootTree],
+    );
   }
 });
 
@@ -1058,10 +1155,7 @@ test("guard reports a released changeset as stale", { skip }, (t) => {
       { a: blobA },
     );
     assert.equal(result.status, 1);
-    assert.match(
-      result.stdout,
-      /plan is stale: .changeset\/a.md is no longer on main/,
-    );
+    assert.match(result.stdout, staleReleasedA);
     assert.equal(result.calls[changesetTree], 1);
   }
 });
@@ -1076,16 +1170,24 @@ test("guard reports an edited changeset as stale", { skip }, (t) => {
     { a: blobA },
   );
   assert.equal(result.status, 1);
-  assert.match(
-    result.stdout,
-    /plan is stale: .changeset\/a.md changed on main/,
-  );
+  assert.match(result.stdout, staleChangedA);
 });
 
+// The guard prints retry warnings that carry the API detail before its
+// terminal `::error::Could not read <label>: <detail>` line. Check the
+// terminal line itself so a warning cannot supply the detail that the
+// terminal error lacks.
+function assertTerminalLookupError(stdout, label, error) {
+  const terminal = stdout
+    .split("\n")
+    .filter((line) => line.startsWith("::error::Could not read"));
+  assert.deepEqual(terminal, [`::error::Could not read ${label}: ${error}`]);
+}
+
 test("guard reports lookup errors from either tree", { skip }, (t) => {
-  for (const [path, lookup] of [
-    [rootTree, /Could not read the root tree on main/],
-    [changesetTree, /Could not read the \.changeset tree on main/],
+  for (const [path, label] of [
+    [rootTree, "the root tree on main"],
+    [changesetTree, `the .changeset tree on main (${treeSha})`],
   ]) {
     for (const [error, attempts] of [
       ["gh: Forbidden (HTTP 403)", 3],
@@ -1102,11 +1204,30 @@ test("guard reports lookup errors from either tree", { skip }, (t) => {
       );
       assert.equal(result.status, 1);
       assert.doesNotMatch(result.stdout, /plan is stale/);
-      assert.match(result.stdout, lookup);
-      assert.ok(result.stdout.includes(error));
+      assertTerminalLookupError(result.stdout, label, error);
       assert.equal(result.calls[path], attempts);
     }
   }
+});
+
+test("lookup error check requires the detail on the terminal error", () => {
+  const error = "gh: Forbidden (HTTP 403)";
+  const label = "the root tree on main";
+  const warning = `::warning::gh api repos/owner/repo/git/trees/x failed (attempt 1 of 3): ${error}`;
+  assertTerminalLookupError(
+    `${warning}\n::error::Could not read ${label}: ${error}\n`,
+    label,
+    error,
+  );
+  // A detailed retry warning does not satisfy a generic terminal error.
+  assert.throws(() =>
+    assertTerminalLookupError(
+      `${warning}\n::error::Could not read ${label}: gh: failed\n`,
+      label,
+      error,
+    ),
+  );
+  assert.throws(() => assertTerminalLookupError(`${warning}\n`, label, error));
 });
 
 test("guard retries a transient API error", { skip }, (t) => {
@@ -1124,6 +1245,10 @@ test("guard retries a transient API error", { skip }, (t) => {
   );
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.equal(result.calls[changesetTree], 2);
+  // The failed attempt is a warning. Only a final failure may emit an error
+  // annotation, and the guard writes annotations to stdout.
+  assert.match(result.stdout, /^::warning::gh api .* \(attempt 1 of 3\)/m);
+  assert.doesNotMatch(result.stdout + result.stderr, /^::error::/m);
 });
 
 // --- deploy-release.sh -----------------------------------------------------
@@ -3815,8 +3940,27 @@ esac`,
   };
 }
 
+// Two sites in a plan order that is not alphabetical, so a script that sorts
+// the sites by name no longer matches the order that the plan lists.
+const nonalphabeticalSites = JSON.stringify([
+  {
+    name: "site",
+    version: "1.0.0",
+    project: "site",
+    output: "apps/site/dist",
+  },
+  {
+    name: "docs",
+    version: "1.0.0",
+    project: "docs",
+    output: "apps/docs/dist",
+  },
+]);
+
 test("targets check the plan before each site upload", { skip }, (t) => {
-  const result = runTargets(t, "static-sites");
+  const result = runTargets(t, "static-sites", {
+    env: { SITES: nonalphabeticalSites },
+  });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   const docsOutput = join(result.dir, "wrangler-docs.ndjson");
   const siteOutput = join(result.dir, "wrangler-site.ndjson");
@@ -3827,13 +3971,13 @@ test("targets check the plan before each site upload", { skip }, (t) => {
   );
   assert.deepEqual(order, [
     "guard",
-    "pnpm exec wrangler docs",
-    `provider pages-id ${docsOutput}`,
-    "provider wait-pages docs pages-docs",
-    "guard",
     "pnpm exec wrangler site",
     `provider pages-id ${siteOutput}`,
     "provider wait-pages site pages-site",
+    "guard",
+    "pnpm exec wrangler docs",
+    `provider pages-id ${docsOutput}`,
+    "provider wait-pages docs pages-docs",
   ]);
   for (const [output, id] of [
     [docsOutput, "pages-docs"],
@@ -4121,11 +4265,15 @@ test(
 );
 
 test("targets build sites without uploading them", { skip }, (t) => {
-  const result = runTargets(t, "build-static-sites");
+  // The plan order (site, docs) differs from the alphabetical order, so the
+  // exact call list also proves that the build follows the plan.
+  const result = runTargets(t, "build-static-sites", {
+    env: { SITES: nonalphabeticalSites },
+  });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.deepEqual(result.calls, [
-    "pnpm exec turbo run build --filter=docs",
     "pnpm exec turbo run build --filter=site",
+    "pnpm exec turbo run build --filter=docs",
   ]);
 });
 
@@ -4241,7 +4389,15 @@ test(
   "targets reject BUILD_VARIABLES that is not an object of strings",
   { skip },
   (t) => {
-    for (const variables of ["[]", "not json", '{"A":1}']) {
+    // `{} {}` and `false {}` are several JSON values: a check that looks only
+    // at the last value would accept them.
+    for (const variables of [
+      "[]",
+      "not json",
+      '{"A":1}',
+      "{} {}",
+      "false {}",
+    ]) {
       const result = runTargets(t, "build-static-sites", {
         env: { BUILD_VARIABLES: variables },
       });

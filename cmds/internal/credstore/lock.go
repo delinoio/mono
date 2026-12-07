@@ -50,8 +50,14 @@ func (s Store) lockUntil(ctx context.Context, retryDeadline time.Time) (func(), 
 	if limit := time.Now().Add(lockTimeout); limit.Before(retryDeadline) {
 		retryDeadline = limit
 	}
-	return lockFileUntil(ctx, f, retryDeadline, tryLockFile)
+	return lockFileUntil(ctx, f, retryDeadline, tryLockFileFn)
 }
+
+// tryLockFileFn is the lock attempt that lockUntil makes. It is a test seam:
+// tests wrap it to observe that a contender made a failed attempt on a held
+// lock. Production code never reassigns it, so behavior is the same as
+// calling tryLockFile directly.
+var tryLockFileFn = tryLockFile
 
 func lockFileUntil(ctx context.Context, f *os.File, retryDeadline time.Time, tryLock func(*os.File) (bool, error)) (func(), error) {
 	release := func() {

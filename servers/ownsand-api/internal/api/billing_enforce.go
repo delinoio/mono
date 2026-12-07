@@ -7,12 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
-	"golang.org/x/sync/semaphore"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
@@ -26,6 +26,12 @@ const DefaultBillingEnforceInterval = 10 * time.Second
 // billingEnforceParallel bounds the pause and resume commands that one pass
 // waits for at the same time.
 const billingEnforceParallel = 8
+
+// billingEnforceOrgParallel bounds the commands of one organization that one
+// pass waits for at the same time, so the pause commands of organizations
+// whose agents do not answer cannot hold every slot of billingEnforceParallel
+// and delay the pauses and resumes of the other organizations.
+const billingEnforceOrgParallel = 4
 
 // BillingEnforcer is the suspension worker
 // (docs/servers-ownsand-api-foundation.md#suspension-and-resume). On the
@@ -167,27 +173,86 @@ func (e *BillingEnforcer) pass(ctx context.Context, period *lease.Period, observ
 	if observeTargets != nil {
 		observeTargets(pause, resume)
 	}
-	var commands sync.WaitGroup
-	slots := semaphore.NewWeighted(billingEnforceParallel)
-	submit := func(targets []billingTarget, run func(context.Context, *lease.Period, billingTarget)) error {
-		for _, target := range targets {
-			if err := slots.Acquire(ctx, 1); err != nil {
-				return err
-			}
-			if err := s.checkBillingPeriod(ctx, period); err != nil {
-				slots.Release(1)
-				return err
-			}
-			commands.Go(func() {
-				defer slots.Release(1)
-				run(ctx, period, target)
-			})
-		}
-		return nil
+	work := make([]billingWork, 0, len(pause)+len(resume))
+	for _, target := range pause {
+		work = append(work, billingWork{org: target.orgID, run: func() { e.pause(ctx, period, target) }})
 	}
-	err = submit(pause, e.pause)
-	if err == nil {
-		err = submit(resume, e.resume)
+	for _, target := range resume {
+		work = append(work, billingWork{org: target.orgID, run: func() { e.resume(ctx, period, target) }})
+	}
+	return runBillingWork(ctx, work, billingEnforceParallel, billingEnforceOrgParallel, func() error { return s.checkBillingPeriod(ctx, period) })
+}
+
+// billingWork is one pause or resume command of a pass and the organization
+// whose sandbox it concerns.
+type billingWork struct {
+	org string
+	run func()
+}
+
+// runBillingWork runs work with at most parallel commands in flight and at
+// most perOrg of them for one organization, and returns after every started
+// command returned. The queue of an organization keeps the order of work.
+// Admission goes round-robin over the organizations that have queued work and
+// are below perOrg, so commands that wait for an unresponsive agent keep
+// their organization's slots but cannot take the slots that the ready work
+// of the other organizations needs, whether it is a pause or a resume.
+// admit runs before each start; an error from it or the end of ctx stops
+// further admission.
+func runBillingWork(ctx context.Context, work []billingWork, parallel, perOrg int, admit func() error) error {
+	queues := make(map[string][]billingWork)
+	var orgs []string
+	for _, w := range work {
+		if _, ok := queues[w.org]; !ok {
+			orgs = append(orgs, w.org)
+		}
+		queues[w.org] = append(queues[w.org], w)
+	}
+	slices.Sort(orgs)
+	inflight := make(map[string]int, len(orgs))
+	total, cursor := 0, 0
+	// done never blocks: at most parallel commands are in flight.
+	done := make(chan string, parallel)
+	var commands sync.WaitGroup
+	var err error
+	for remaining := len(work); remaining > 0 && err == nil; {
+		if err = ctx.Err(); err != nil {
+			break
+		}
+		next := -1
+		if total < parallel {
+			for i := range orgs {
+				idx := (cursor + i) % len(orgs)
+				if org := orgs[idx]; len(queues[org]) > 0 && inflight[org] < perOrg {
+					next = idx
+					break
+				}
+			}
+		}
+		if next < 0 {
+			select {
+			case org := <-done:
+				inflight[org]--
+				total--
+			case <-ctx.Done():
+				err = ctx.Err()
+			}
+			continue
+		}
+		if err = admit(); err != nil {
+			break
+		}
+		org := orgs[next]
+		w := queues[org][0]
+		queues[org] = queues[org][1:]
+		inflight[org]++
+		total++
+		remaining--
+		cursor = next + 1
+		commands.Go(func() {
+			defer func() { done <- w.org }()
+			w.run()
+		})
 	}
 	commands.Wait()
 	return err
