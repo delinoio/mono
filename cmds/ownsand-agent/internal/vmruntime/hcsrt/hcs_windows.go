@@ -182,33 +182,117 @@ func hcsRun(name string, call func(op uintptr) uintptr) (string, error) {
 // call and returns context.DeadlineExceeded; otherwise the wait ends at the
 // deadline or at hcsOperationTimeout, whichever is first.
 func hcsRunWithin(name string, deadline time.Time, call func(op uintptr) uintptr) (string, error) {
+	doc, _, err := hcsRunOperation(name, deadline, false, call)
+	return doc, err
+}
+
+// hcsRunOperation is hcsRunWithin that can keep the operation of a call whose
+// outcome is unconfirmed. When keepOnTimeout is true and the HCS accepted the
+// call but the wait ended without a result (isOperationTimeout), the operation
+// stays open and its handle is returned, so a later hcsWaitOperation can learn
+// the result. The caller then owns the handle and closes it with
+// HcsCloseOperation. In every other case the returned handle is zero and the
+// operation is closed.
+func hcsRunOperation(name string, deadline time.Time, keepOnTimeout bool, call func(op uintptr) uintptr) (doc string, kept uintptr, err error) {
 	if !deadline.IsZero() && !time.Now().Before(deadline) {
-		return "", context.DeadlineExceeded
+		return "", 0, context.DeadlineExceeded
 	}
 	op, _, e := procHcsCreateOperation.Call(0, 0)
 	if op == 0 {
-		return "", fmt.Errorf("hcsrt: HcsCreateOperation: %w", e)
+		return "", 0, fmt.Errorf("hcsrt: HcsCreateOperation: %w", e)
 	}
-	defer procHcsCloseOperation.Call(op)
+	keep := false
+	defer func() {
+		if !keep {
+			procHcsCloseOperation.Call(op)
+		}
+	}()
 	if hr := call(op); failed(hr) {
-		return "", &hcsError{op: name, hr: uint32(hr)}
+		return "", 0, &hcsError{op: name, hr: uint32(hr)}
 	}
-	var result *uint16
 	timeout := hcsOperationTimeout
 	if !deadline.IsZero() {
 		timeout = min(timeout, time.Until(deadline))
 		if timeout <= 0 {
 			// The HCS accepted the call above, so the operation can still
 			// finish although no wait ran.
-			return "", &deadlineAfterStartError{op: name}
+			err := &deadlineAfterStartError{op: name}
+			keep = keepOnTimeout
+			if keep {
+				kept = op
+			}
+			return "", kept, err
 		}
 	}
+	doc, err = hcsWaitOperation(name, op, timeout)
+	if err != nil && keepOnTimeout && isOperationTimeout(err) {
+		keep, kept = true, op
+	}
+	return doc, kept, err
+}
+
+// hcsWaitOperation waits at most timeout for the result of the operation op
+// and returns its result document. The error of a wait that ends without a
+// result matches isOperationTimeout.
+func hcsWaitOperation(name string, op uintptr, timeout time.Duration) (string, error) {
+	var result *uint16
 	hr, _, _ := procHcsWaitForOperationResult.Call(op, uintptr(timeout/time.Millisecond), uintptr(unsafe.Pointer(&result)))
 	doc := takeString(result)
 	if failed(hr) {
 		return "", &hcsError{op: name, hr: uint32(hr), result: doc, waited: true}
 	}
 	return doc, nil
+}
+
+// pendingCreate is an HcsCreateComputeSystem call that the HCS accepted but
+// whose wait ended without a result. Closing the operation handle does not
+// cancel the create, so the compute system may still appear. The runtime keeps
+// the pending create with the system it tracks and stops treating the VM as
+// absent only after settle reports a definite result.
+type pendingCreate struct {
+	// waitFn waits at most timeout for the result of the create and returns
+	// its error. The native binding waits on the operation; tests replace it.
+	waitFn func(timeout time.Duration) error
+	// releaseFn releases the native operation once the result is definite.
+	releaseFn   func()
+	releaseOnce sync.Once
+}
+
+func newPendingCreate(op uintptr) *pendingCreate {
+	return &pendingCreate{
+		waitFn: func(timeout time.Duration) error {
+			_, err := hcsWaitOperation("HcsCreateComputeSystem", op, timeout)
+			return err
+		},
+		releaseFn: func() { procHcsCloseOperation.Call(op) },
+	}
+}
+
+func (p *pendingCreate) release() {
+	p.releaseOnce.Do(func() {
+		if p.releaseFn != nil {
+			p.releaseFn()
+		}
+	})
+}
+
+// settle waits at most timeout for the result of the create. created reports
+// that the HCS created the compute system. A definite failure of the create
+// returns created false and no error: no compute system exists. A wait that
+// ends without a result, or any error that is not a failure result of the
+// HCS, returns the error and keeps the create pending.
+func (p *pendingCreate) settle(timeout time.Duration) (created bool, err error) {
+	err = p.waitFn(timeout)
+	if err == nil {
+		p.release()
+		return true, nil
+	}
+	var he *hcsError
+	if errors.As(err, &he) && he.waited && !isOperationTimeout(err) {
+		p.release()
+		return false, nil
+	}
+	return false, err
 }
 
 // system is an open compute system handle.
@@ -228,6 +312,11 @@ type system struct {
 	// propertiesFn replaces the HCS property query in tests. It receives the
 	// deadline that properties passes to the native wait.
 	propertiesFn func(deadline time.Time) (systemProperties, error)
+	// pending is set when the wait for the result of the create ended without
+	// one, so the compute system may or may not exist. It is nil for a
+	// system with a confirmed create and is guarded by the stop lock of the
+	// owning VM.
+	pending *pendingCreate
 }
 
 // Exit callbacks. windows.NewCallback never releases a callback, so one
@@ -292,6 +381,19 @@ func newSystem(id string, handle uintptr) *system {
 }
 
 // createSystem creates (but does not start) a compute system from doc.
+//
+// A nil system and an error mean that the HCS rejected the create or
+// reported that it failed, so no compute system exists and a caller needs no
+// stop. A non-nil system together with an error means that a compute system
+// may exist although the create did not finish setting it up:
+//   - the system was created but registering its exit callback failed. The
+//     handle stays open and the system has no callback, so its exit is
+//     confirmed by a query by ID;
+//   - the wait for the create timed out. The create is pending (the pending
+//     field) and the system holds the handle, if the HCS returned one.
+//
+// The caller tracks such a system and stops it through the confirmation path
+// before it releases anything that the system can hold, such as its disk.
 func createSystem(id string, doc any) (*system, error) {
 	b, err := json.Marshal(doc)
 	if err != nil {
@@ -305,20 +407,33 @@ func createSystem(id string, doc any) (*system, error) {
 	if err != nil {
 		return nil, err
 	}
-	var handle uintptr
-	if _, err := hcsRun("HcsCreateComputeSystem", func(op uintptr) uintptr {
-		hr, _, _ := procHcsCreateComputeSystem.Call(uintptr(unsafe.Pointer(idp)), uintptr(unsafe.Pointer(cfg)), op, 0, uintptr(unsafe.Pointer(&handle)))
+	handle := new(uintptr)
+	_, kept, err := hcsRunOperation("HcsCreateComputeSystem", time.Time{}, true, func(op uintptr) uintptr {
+		hr, _, _ := procHcsCreateComputeSystem.Call(uintptr(unsafe.Pointer(idp)), uintptr(unsafe.Pointer(cfg)), op, 0, uintptr(unsafe.Pointer(handle)))
 		return hr
-	}); err != nil {
-		if handle != 0 {
-			procHcsCloseComputeSystem.Call(handle)
+	})
+	if err != nil {
+		if kept == 0 {
+			// The HCS rejected the create or reported its failure.
+			if *handle != 0 {
+				procHcsCloseComputeSystem.Call(*handle)
+			}
+			return nil, err
 		}
-		return nil, err
+		// The create is submitted and its result is unconfirmed. Keep the
+		// operation: the system can still appear, so the caller must not treat
+		// the VM as absent until settle reports a result.
+		s := newSystem(id, *handle)
+		s.pending = newPendingCreate(kept)
+		s.disconnectOnce.Do(func() { close(s.disconnected) })
+		return s, err
 	}
-	s := newSystem(id, handle)
+	s := newSystem(id, *handle)
 	if err := s.watch(); err != nil {
-		s.close()
-		return nil, err
+		// The system exists but has no exit callback. A closed disconnect
+		// signal makes waitExit confirm the exit with a query by ID.
+		s.disconnectOnce.Do(func() { close(s.disconnected) })
+		return s, fmt.Errorf("hcsrt: register the exit callback of compute system %s: %w", id, err)
 	}
 	return s, nil
 }

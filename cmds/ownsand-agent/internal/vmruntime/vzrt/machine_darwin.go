@@ -106,7 +106,8 @@ func connectRetaining(owner any, connect func(port uint32) (net.Conn, error)) fu
 // dialGuestWith runs connect for port and waits for it. Tests replace connect
 // and timeout; DialGuest passes the virtio socket device and dialTimeout.
 // It never starts connect for a context that has already ended, and it closes
-// a connection that completes after ctx ended or after the dial gave up.
+// a connection that completes after ctx ended, after the VM exited or after
+// the dial gave up.
 func dialGuestWith(ctx context.Context, connect func(port uint32) (net.Conn, error), port uint32, exited <-chan struct{}, timeout time.Duration) (net.Conn, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -129,12 +130,20 @@ func dialGuestWith(ctx context.Context, connect func(port uint32) (net.Conn, err
 	select {
 	case res := <-ch:
 		// select picks randomly among ready cases, so a result can win
-		// over an ended ctx. Honor the cancellation and release the
-		// connection instead of returning it to a caller that gave up.
+		// over an ended ctx or over a VM exit that is already known.
+		// Honor the cancellation and release the connection instead of
+		// returning it to a caller that gave up, and discard a
+		// connection to a VM that has exited. Close it exactly once.
 		if res.conn != nil {
 			if err := ctx.Err(); err != nil {
 				res.conn.Close()
 				return nil, err
+			}
+			select {
+			case <-exited:
+				res.conn.Close()
+				return nil, errors.New("vzrt: the VM exited while connecting to the guest helper")
+			default:
 			}
 		}
 		return res.conn, res.err

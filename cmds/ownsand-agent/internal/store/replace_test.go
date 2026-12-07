@@ -61,6 +61,7 @@ func TestWriteFileAtomicReplacesContent(t *testing.T) {
 }
 
 func TestPublishSnapshotCanceledContextKeepsRecordStaged(t *testing.T) {
+	requireTrustedProcess(t)
 	s, err := Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

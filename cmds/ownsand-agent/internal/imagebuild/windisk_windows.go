@@ -40,6 +40,14 @@ const (
 // diskpartShutdownInterval is a variable only so tests can shorten it.
 var diskpartShutdownInterval = defaultDiskpartShutdownInterval
 
+// diskpartShutdownWait blocks for the shutdown interval while the drive-letter
+// mutex stays held. It is a variable only as a test seam: a fixture replaces it
+// with a gate it controls, so it can observe a competing attempt while the first
+// operation is provably still inside the interval instead of racing real
+// sleeps. Production code never reassigns it; remove the seam if the shutdown
+// wait moves behind an injectable clock.
+var diskpartShutdownWait = time.Sleep
+
 // attachedDisk is the new image VHDX attached to the host with two drive
 // letters: System (the EFI system partition) and Windows.
 type attachedDisk struct {
@@ -219,7 +227,7 @@ func (d *attachedDisk) partitionWith(ctx context.Context, scratch, mutexName str
 		// service has not run on behalf of this build, so the mutex is released
 		// without the wait.
 		if started {
-			time.Sleep(diskpartShutdownInterval)
+			diskpartShutdownWait(diskpartShutdownInterval)
 		}
 		if err != nil {
 			return fmt.Errorf("imagebuild: partition the image disk: %w: %s", err, out)

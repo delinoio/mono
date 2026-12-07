@@ -36,14 +36,33 @@ func newSocket(string) (address, dir string, err error) {
 		_ = os.Remove(dir)
 		return "", "", fmt.Errorf("processrt: set guest helper socket directory mode: %w", err)
 	}
+	// Name the directory that MkdirTemp created through the filesystem. A
+	// lexical conversion such as filepath.Abs alone cleans a ".." element
+	// after a symlink in TMPDIR (for example "link/../x") textually, while
+	// the kernel resolves the symlink first; the result then names another
+	// directory than the one that exists. So resolve the symlinks first.
 	// A relative TMPDIR would make the address resolve against the working
-	// directory of the caller, while the helper starts in the sandbox root.
-	abs, err := filepath.Abs(dir)
+	// directory of the caller, while the helper starts in the sandbox root:
+	// make the path absolute. Abs prepends the working directory as the
+	// process knows it ($PWD), which can itself contain symlinks (/tmp is a
+	// symlink to /private/tmp on macOS), so resolve once more. The length
+	// limit then applies to the fully resolved path, which is the one that
+	// bind and connect see (on macOS /var resolves to /private/var and adds
+	// bytes).
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err == nil {
+		resolved, err = filepath.Abs(resolved)
+	}
+	if err == nil {
+		resolved, err = filepath.EvalSymlinks(resolved)
+	}
 	if err != nil {
+		// Remove the directory that MkdirTemp created, by its original name:
+		// the resolved name is not known.
 		_ = os.Remove(dir)
 		return "", "", fmt.Errorf("processrt: resolve guest helper socket directory: %w", err)
 	}
-	dir = abs
+	dir = resolved
 	address = filepath.Join(dir, "g.sock")
 	if len(address) > maxSocketPath {
 		_ = os.Remove(dir)

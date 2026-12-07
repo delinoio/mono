@@ -17,6 +17,7 @@ import (
 // control plane confirmed, with a leftover sandbox entry and a log file.
 func confirmedRemovalFixture(t *testing.T) (*Store, string) {
 	t.Helper()
+	requireTrustedProcess(t)
 	// Open resolves the state directory, so seam the removal with the physical path
 	// (macOS resolves /var to /private/var).
 	dir, err := filepath.EvalSymlinks(t.TempDir())

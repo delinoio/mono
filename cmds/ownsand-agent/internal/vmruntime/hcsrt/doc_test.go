@@ -94,7 +94,7 @@ func TestComputeSystemDoc(t *testing.T) {
 
 func TestWindowsComputeSystemDoc(t *testing.T) {
 	doc := newComputeSystemDoc(vmSpec{Windows: true, AllowReset: true, Disk: `C:\vms\w\disk.vhdx`,
-		ConsolePipe: `\.\pipe\ownsand-w-com1`, VCPUs: 2, MemoryMiB: 4096})
+		ConsolePipe: `\\.\pipe\ownsand-w-com1`, VCPUs: 2, MemoryMiB: 4096})
 	b, err := json.Marshal(doc)
 	if err != nil {
 		t.Fatal(err)
@@ -127,7 +127,7 @@ func TestWindowsComputeSystemDoc(t *testing.T) {
 	if p := vm.Devices.Scsi["0"]["Attachments"]["0"]["Path"]; p != `C:\vms\w\disk.vhdx` {
 		t.Errorf("disk %q", p)
 	}
-	if vm.Devices.ComPorts["0"]["NamedPipe"] != `\.\pipe\ownsand-w-com1` || vm.ComputeTopology.Memory.SizeInMB != 4096 {
+	if vm.Devices.ComPorts["0"]["NamedPipe"] != `\\.\pipe\ownsand-w-com1` || vm.ComputeTopology.Memory.SizeInMB != 4096 {
 		t.Errorf("devices %s", b)
 	}
 	// The image build VM is a Windows guest that reboots during setup, so it

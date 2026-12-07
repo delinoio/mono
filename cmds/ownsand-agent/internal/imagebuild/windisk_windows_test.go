@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -177,6 +178,13 @@ func TestAwaitDiskpartStartReportsSetupErrorPromptly(t *testing.T) {
 	}
 }
 
+func setDiskpartShutdownWait(t *testing.T, wait func(time.Duration)) {
+	t.Helper()
+	old := diskpartShutdownWait
+	diskpartShutdownWait = wait
+	t.Cleanup(func() { diskpartShutdownWait = old })
+}
+
 func TestPartitionHoldsMutexAfterDiskpartReturns(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -188,39 +196,54 @@ func TestPartitionHoldsMutexAfterDiskpartReturns(t *testing.T) {
 		{name: "cancellation", runErr: context.Canceled, wantErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			// The shutdown interval is a gate the fixture controls, not real time:
+			// the first operation stays inside it until the competing attempt has
+			// finished, however long the scheduler delays that attempt.
 			const interval = 400 * time.Millisecond
 			setDiskpartShutdownInterval(t, interval)
+			inInterval := make(chan time.Duration, 1)
+			releaseInterval := make(chan struct{})
+			setDiskpartShutdownWait(t, func(d time.Duration) {
+				inInterval <- d
+				<-releaseInterval
+			})
 			name := fmt.Sprintf(`Local\Delino.OwnSand.Test.DriveLetters.%d.%d`, os.Getpid(), time.Now().UnixNano())
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			var returned time.Time
-			var firstErr error
-			started := make(chan struct{})
-			finished := make(chan struct{})
+			defer cancel()
+			first := make(chan error, 1)
 			go func() {
-				defer close(finished)
 				d := &attachedDisk{number: 1}
-				firstErr = d.partitionWith(ctx, t.TempDir(), name, func() (uint32, error) { return 0, nil },
+				first <- d.partitionWith(ctx, t.TempDir(), name, func() (uint32, error) { return 0, nil },
 					func(context.Context, string, ...string) (string, bool, error) {
-						close(started)
-						returned = time.Now()
 						return "", true, tc.runErr
 					})
 			}()
-			// Join the first call before the temporary directories go away,
-			// also when a check below fails. The call ends after the interval.
-			defer func() {
-				cancel()
-				<-finished
-			}()
-			switch awaitDiskpartStart(started, finished, diskpartStartTimeout) {
-			case diskpartStarted:
-			case diskpartReturnedEarly:
-				t.Fatalf("first partition returned before DiskPart started: %v", firstErr)
-			case diskpartStartTimedOut:
-				t.Fatalf("first partition did not start DiskPart within %v", diskpartStartTimeout)
+			// Release the gate on every exit path so a failed assertion cannot
+			// leave the first operation holding the mutex.
+			var released atomic.Bool
+			release := func() {
+				if released.CompareAndSwap(false, true) {
+					close(releaseInterval)
+				}
+			}
+			defer release()
+
+			// DiskPart has returned and the first operation waits for the
+			// shutdown interval with the mutex held.
+			select {
+			case got := <-inInterval:
+				if got != interval {
+					t.Fatalf("shutdown wait = %v, want the configured interval %v", got, interval)
+				}
+			case err := <-first:
+				t.Fatalf("first partition returned %v before the shutdown interval", err)
+			case <-ctx.Done():
+				t.Fatal("first partition never reached the shutdown interval")
 			}
 
-			// A waiter canceled during the interval neither reads the mask nor runs DiskPart.
+			// A waiter canceled during the interval neither reads the mask nor runs
+			// DiskPart. The first operation cannot leave the interval until the
+			// fixture releases it, so the waiter always ends by its own deadline.
 			waitCtx, stop := context.WithTimeout(ctx, 100*time.Millisecond)
 			err := (&attachedDisk{number: 2}).partitionWith(waitCtx, t.TempDir(), name, func() (uint32, error) {
 				t.Error("canceled waiter read the drive mask")
@@ -233,27 +256,35 @@ func TestPartitionHoldsMutexAfterDiskpartReturns(t *testing.T) {
 			if !errors.Is(err, context.DeadlineExceeded) {
 				t.Fatalf("canceled waiter error = %v, want deadline exceeded", err)
 			}
+			select {
+			case err := <-first:
+				t.Fatalf("first partition returned %v while the fixture still held the shutdown interval", err)
+			default:
+			}
 
-			var secondStart time.Time
-			var maskReadAt time.Time
+			// After the interval the next operation takes the mutex normally and
+			// reads a fresh mask only then.
+			release()
+			var maskRead, diskpartRan bool
 			err = (&attachedDisk{number: 3}).partitionWith(ctx, t.TempDir(), name, func() (uint32, error) {
-				maskReadAt = time.Now()
+				if !released.Load() {
+					t.Error("second mask read before the shutdown interval ended")
+				}
+				maskRead = true
 				return 0, nil
 			}, func(context.Context, string, ...string) (string, bool, error) {
-				secondStart = time.Now()
+				diskpartRan = true
 				return "", true, nil
 			})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if gap := secondStart.Sub(returned); gap < interval {
-				t.Fatalf("second DiskPart started %v after the first returned, want at least %v", gap, interval)
+			if !maskRead || !diskpartRan {
+				t.Fatalf("second partition read the mask = %v and ran DiskPart = %v, want both", maskRead, diskpartRan)
 			}
-			if gap := maskReadAt.Sub(returned); gap < interval {
-				t.Fatalf("second mask read %v after the first DiskPart returned, want at least %v", gap, interval)
-			}
-			<-finished
-			if (firstErr != nil) != tc.wantErr {
+			// The second operation's own shutdown wait returned at once because the
+			// gate is already open; drain its report so the channel stays unblocked.
+			if firstErr := <-first; (firstErr != nil) != tc.wantErr {
 				t.Fatalf("first partition error = %v, want error %v", firstErr, tc.wantErr)
 			}
 		})

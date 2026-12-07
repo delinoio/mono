@@ -557,45 +557,61 @@ func TestCopyFileEndsWithItsContext(t *testing.T) {
 	t.Run("long_paths", func(t *testing.T) {
 		// Without Win32 long-path opt-in, CopyFileExW rejects paths of
 		// MAX_PATH or more unless they carry the extended-length prefix.
-		longDir := func(t *testing.T) string {
+		//
+		// Win32 counts UTF-16 code units, not the UTF-8 bytes that len reports,
+		// so the fixture measures units and runs for an ASCII and for a
+		// multibyte root: a byte-length measure leaves a multibyte path under
+		// the limit.
+		const margin = 40
+		roots := []struct {
+			name, dir, segment string
+		}{
+			{"ascii_root", "root", strings.Repeat("d", 50)},
+			{"multibyte_root", strings.Repeat("한", 40) + "🙂", strings.Repeat("글", 50)},
+		}
+		longDir := func(t *testing.T, rootDir, segment, leaf string) string {
 			t.Helper()
-			dir := t.TempDir()
-			for len(dir) < windows.MAX_PATH+40 {
-				dir = filepath.Join(dir, strings.Repeat("d", 50))
-			}
+			dir := longPathDir(t, filepath.Join(t.TempDir(), rootDir), segment, leaf, margin)
 			if err := os.MkdirAll(dir, 0o700); err != nil {
 				t.Fatal(err)
 			}
+			if got := filepath.Join(dir, leaf); !exceedsWin32Limit(got) {
+				t.Fatalf("fixture path %q has %d UTF-16 units plus NUL, which fits in MAX_PATH", got, utf16Units(got))
+			}
 			return dir
 		}
-		for _, tc := range []struct {
-			name             string
-			longSrc, longDst bool
-		}{
-			{"source", true, false},
-			{"destination", false, true},
-			{"both", true, true},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				srcDir, dstDir := t.TempDir(), t.TempDir()
-				if tc.longSrc {
-					srcDir = longDir(t)
-				}
-				if tc.longDst {
-					dstDir = longDir(t)
-				}
-				src, dst := filepath.Join(srcDir, "src"), filepath.Join(dstDir, "dst")
-				want := []byte("long path contents")
-				if err := os.WriteFile(src, want, 0o600); err != nil {
-					t.Fatal(err)
-				}
-				if err := copyFile(t.Context(), src, dst); err != nil {
-					t.Fatalf("copy = %v", err)
-				}
-				if got, err := os.ReadFile(dst); err != nil || !bytes.Equal(got, want) {
-					t.Fatalf("destination = %q, %v, want %q", got, err, want)
-				}
-			})
+		for _, root := range roots {
+			for _, tc := range []struct {
+				name             string
+				longSrc, longDst bool
+			}{
+				{"source", true, false},
+				{"destination", false, true},
+				{"both", true, true},
+			} {
+				t.Run(root.name+"/"+tc.name, func(t *testing.T) {
+					srcDir, dstDir := t.TempDir(), t.TempDir()
+					if tc.longSrc {
+						srcDir = longDir(t, root.dir, root.segment, "src")
+					}
+					if tc.longDst {
+						dstDir = longDir(t, root.dir, root.segment, "dst")
+					}
+					src, dst := filepath.Join(srcDir, "src"), filepath.Join(dstDir, "dst")
+					t.Logf("source: %d UTF-16 units, %d bytes; destination: %d UTF-16 units, %d bytes",
+						utf16Units(src), len(src), utf16Units(dst), len(dst))
+					want := []byte("long path contents")
+					if err := os.WriteFile(src, want, 0o600); err != nil {
+						t.Fatal(err)
+					}
+					if err := copyFile(t.Context(), src, dst); err != nil {
+						t.Fatalf("copy = %v", err)
+					}
+					if got, err := os.ReadFile(dst); err != nil || !bytes.Equal(got, want) {
+						t.Fatalf("destination = %q, %v, want %q", got, err, want)
+					}
+				})
+			}
 		}
 	})
 	t.Run("already_canceled", func(t *testing.T) {

@@ -311,7 +311,7 @@ func TestSnapshotTerminalSourceReleasesCommandLock(t *testing.T) {
 	started, release := make(chan struct{}), make(chan struct{})
 	e.rt.snapStarted, e.rt.snapBlock = started, release
 	e.rt.snapshotErr = errors.New("resume after snapshot: VM reached a terminal state")
-	source := e.rt.vms[id]
+	source := e.vm(id)
 	testDone := make(chan struct{})
 	driven := driveTerminalSource(started, source, release, terminalSourceBound, testDone)
 	// Runs before the manager Close of newEnv: it releases the fake VM and
@@ -403,7 +403,7 @@ func TestTerminalSourceFixtureFailsWithinBound(t *testing.T) {
 			}
 		}
 		t.Cleanup(unlock)
-		e.rt.vms[id].stop()
+		e.stopVM(id)
 
 		start := time.Now()
 		err := awaitSandboxStateWithin(e.m, id, ownsandv1.SandboxState_SANDBOX_STATE_FAILED, bound)
@@ -462,7 +462,7 @@ func TestSnapshotExitedSourceWithStalePausedOutcomeIsNotRecordedPaused(t *testin
 			e.rt.snapshotErr = errors.New("resume after snapshot: VM reached a terminal state")
 			e.rt.snapshotSourceState = ownsandv1.SandboxState_SANDBOX_STATE_PAUSED
 			e.rt.mu.Unlock()
-			source := e.rt.vms[id]
+			source := e.vm(id)
 			go func() {
 				<-started
 				e.clk.Advance(tc.advance)
