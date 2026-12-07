@@ -2957,12 +2957,62 @@ test("binary artifact retries select only successful producer outputs", async (t
     );
     return { id, files };
   });
-  const downloads = publishSteps().filter((step) =>
+  const publishDownloads = publishSteps().filter((step) =>
     step.startsWith("uses: actions/download-artifact@"),
   );
-  const paths = ["tools", "release", "signed"];
   const artifactDir = "${{ runner.temp }}/artifacts";
-  assert.equal(downloads.length, paths.length);
+  const destinations = ["tools", "release", "signed"];
+  // The publish job downloads each artifact in an independent step, so pair
+  // every step with its destination directory and never with its position.
+  const downloadsByDestination = (steps) => {
+    assert.equal(steps.length, destinations.length);
+    return Object.fromEntries(
+      destinations.map((destination) => {
+        const matches = steps.filter((step) =>
+          step.includes(`\n          path: ${artifactDir}/${destination}\n`),
+        );
+        assert.equal(
+          matches.length,
+          1,
+          `exactly one download step must write ${destination}`,
+        );
+        return [destination, matches[0]];
+      }),
+    );
+  };
+  const byDestination = downloadsByDestination(publishDownloads);
+
+  // Controls: the pairing follows destinations, not step order or the number of
+  // steps, and it fails when a step is missing, repeated or fed by the wrong
+  // producer output.
+  const [toolsStep, releaseStep, signedStep] = destinations.map(
+    (destination) => byDestination[destination],
+  );
+  assert.deepEqual(
+    downloadsByDestination([releaseStep, toolsStep, signedStep]),
+    byDestination,
+  );
+  assert.deepEqual(
+    downloadsByDestination([signedStep, releaseStep, toolsStep]),
+    byDestination,
+  );
+  assert.throws(
+    () => downloadsByDestination([toolsStep, releaseStep]),
+    /2 !== 3/,
+  );
+  assert.throws(
+    () => downloadsByDestination([toolsStep, toolsStep, releaseStep]),
+    /exactly one download step must write tools/,
+  );
+  assert.throws(
+    () => downloadsByDestination([toolsStep, releaseStep, releaseStep]),
+    /exactly one download step must write release/,
+  );
+  assert.throws(
+    () =>
+      downloadsByDestination([toolsStep, releaseStep, signedStep, signedStep]),
+    /4 !== 3/,
+  );
 
   for (const { id, files } of signedArtifacts) {
     const publishNeeds = {
@@ -2970,29 +3020,52 @@ test("binary artifact retries select only successful producer outputs", async (t
       [crossJob]: cross,
       [signJob]: { [signed]: id },
     };
-    const download = (i, ageInDays) =>
+    const download = (steps, destination, ageInDays) =>
       store.download(
-        downloads[i],
+        steps[destination],
         publishNeeds,
-        `${artifactDir}/${paths[i]}`,
+        `${artifactDir}/${destination}`,
         ageInDays,
       );
-    const publishInputs = (ageInDays) =>
-      downloads.map((_, i) => download(i, ageInDays));
+    const publishInputs = (steps, ageInDays) =>
+      destinations.map((destination) =>
+        download(steps, destination, ageInDays),
+      );
     // Publication-only retries reuse the IDs from the successful producers.
     for (const ageInDays of [0, 8, 29]) {
-      assert.deepEqual(publishInputs(ageInDays), [
+      assert.deepEqual(publishInputs(byDestination, ageInDays), [
+        toolFiles,
+        releaseFiles,
+        files,
+      ]);
+      // Reordered descriptors select the same producer for each destination.
+      const swapped = downloadsByDestination([
+        releaseStep,
+        toolsStep,
+        signedStep,
+      ]);
+      assert.deepEqual(publishInputs(swapped, ageInDays), [
+        toolFiles,
+        releaseFiles,
+        files,
+      ]);
+      // A destination fed by another destination's producer output fails.
+      const crossed = {
+        ...byDestination,
+        tools: toolsStep.replace(manifest, release),
+      };
+      assert.notDeepEqual(publishInputs(crossed, ageInDays), [
         toolFiles,
         releaseFiles,
         files,
       ]);
     }
-    for (const [i, expiredId] of [
-      cross[manifest],
-      cross[release],
-      id,
-    ].entries()) {
-      assert.throws(() => download(i, 30), {
+    for (const [destination, expiredId] of [
+      ["tools", cross[manifest]],
+      ["release", cross[release]],
+      ["signed", id],
+    ]) {
+      assert.throws(() => download(byDestination, destination, 30), {
         message: `artifact ${expiredId} is unavailable`,
       });
     }
@@ -3000,7 +3073,11 @@ test("binary artifact retries select only successful producer outputs", async (t
     publishNeeds.plan.outputs.has_darwin_binaries = false;
     delete publishNeeds[signJob];
     for (const ageInDays of [8, 29]) {
-      assert.deepEqual(publishInputs(ageInDays), [toolFiles, releaseFiles, {}]);
+      assert.deepEqual(publishInputs(byDestination, ageInDays), [
+        toolFiles,
+        releaseFiles,
+        {},
+      ]);
     }
   }
 
