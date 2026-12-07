@@ -34,6 +34,14 @@ const MaxPendingIdle = 24 * time.Hour
 // (see cmds/ownsand-agent/internal/vmruntime); keep them in step.
 const CheckOutboundNetwork = "outbound-network"
 
+// CheckVirtualizationEntitlement is the check_id of the hypervisor check that
+// the macOS agent reports for the Virtualization.framework entitlement of its
+// executable. A macOS agent without the entitlement reports no guest OS, so
+// the failed check is what tells a complete report from a partial record.
+// The runtime reports the same id (see
+// cmds/ownsand-agent/internal/vmruntime/vzrt); keep them in step.
+const CheckVirtualizationEntitlement = "virtualization-entitlement"
+
 // Snapshot describes a snapshot or template source.
 type Snapshot struct {
 	ID string
@@ -212,11 +220,18 @@ func Evaluate(req Request, d Device, now time.Time) (Outcome, string) {
 	// images that a state report stored before the first full capability
 	// report persisted), not a report that lacks every guest OS. Treat it as
 	// "not reported" so placement stays retryable until a complete report
-	// arrives. A device reports at least one guest OS in a complete report.
-	if caps != nil && len(caps.GetGuestOses()) == 0 {
+	// arrives. A device reports at least one guest OS in a complete report,
+	// with one exception: a macOS agent whose executable lacks the
+	// virtualization entitlement reports no guest OS and a failed
+	// virtualization-entitlement check. That report is complete, and the
+	// failure lasts until an operator signs the agent, so it is not retryable.
+	if caps != nil && len(caps.GetGuestOses()) == 0 && !entitlementFailed(caps) {
 		caps = nil
 	}
 	if caps != nil {
+		if entitlementFailed(caps) {
+			return Permanent, "the device lacks the virtualization entitlement"
+		}
 		if !slices.Contains(caps.GetGuestOses(), req.GuestOS) {
 			return Permanent, "the device does not support the guest OS"
 		}
@@ -324,6 +339,14 @@ func modelUnknown(req Request, d Device) bool {
 func outboundNetworkFailed(caps *ownsandv1.DeviceCapabilities) bool {
 	return slices.ContainsFunc(caps.GetHypervisorChecks(), func(c *ownsandv1.HypervisorCheck) bool {
 		return c.GetCheckId() == CheckOutboundNetwork && !c.GetPassed()
+	})
+}
+
+// entitlementFailed reports whether the device explicitly reports a failed
+// virtualization entitlement check. A report without the check does not fail.
+func entitlementFailed(caps *ownsandv1.DeviceCapabilities) bool {
+	return slices.ContainsFunc(caps.GetHypervisorChecks(), func(c *ownsandv1.HypervisorCheck) bool {
+		return c.GetCheckId() == CheckVirtualizationEntitlement && !c.GetPassed()
 	})
 }
 

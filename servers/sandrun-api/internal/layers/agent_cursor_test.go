@@ -1118,8 +1118,9 @@ func TestCursorRetiresUnrecoverableStartBeforeRetry(t *testing.T) {
 			if legacy {
 				// Restore the pre-upgrade schema and make Goose apply the actual
 				// migration to these rows while the old lease worker is stopped.
-				// Version 28 is unused here. A migration that takes it must also be
-				// reversed below, with its schema change, before it merges.
+				// Version 28 is unused here, and the last migration is 30. A migration that
+				// takes a later version must also be reversed below, with its schema
+				// change, before it merges.
 				if _, err := w.env.DB.Pool.Exec(t.Context(), `
 					DROP TABLE pending_agent_claims;
 					ALTER TABLE webhook_deliveries DROP COLUMN codex_failed_organization_id, DROP COLUMN codex_failed_session_id;
@@ -1132,9 +1133,9 @@ func TestCursorRetiresUnrecoverableStartBeforeRetry(t *testing.T) {
 					DROP FUNCTION clear_github_jit_reservation();
 					ALTER TABLE github_runners DROP COLUMN jit_not_attempted;
 					ALTER TABLE runners DROP COLUMN create_uncertain, DROP COLUMN create_billing_failures, DROP COLUMN create_billing_retry_after;
-					ALTER TABLE agent_claims DROP COLUMN operator_message_time;
+					ALTER TABLE agent_claims DROP COLUMN operator_message_time, DROP COLUMN operator_message_uncertain_time;
 					ALTER TABLE requests DROP COLUMN dev_workspace_path, DROP COLUMN dev_guest_os, DROP COLUMN dev_profile_name;
-					DELETE FROM goose_db_version WHERE version_id IN (17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 29);`); err != nil {
+					DELETE FROM goose_db_version WHERE version_id IN (17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 29, 30);`); err != nil {
 					t.Fatal(err)
 				}
 				if _, err := w.env.DB.Pool.Exec(t.Context(), `
@@ -2163,8 +2164,12 @@ func TestCursorWatchOffersFailedEntryAgainDuringOverflow(t *testing.T) {
 		return slices.Contains(cursors, "overflow") && w.cursor.Streams() == 1
 	})
 	close(resume)
-	eventually(t, "the failed claim attempt", func() bool {
-		return slices.Contains(claimAttempts(w.cursor), early.ID) && strings.Contains(w.env.Logs.String(), "agent_admit_failed")
+	// The watcher admits one entry at a time. It starts the claim of the next
+	// queued entry, stale-0, only after it recorded the failure of early, so
+	// the attempt for stale-0 shows that the recovery list finds the failure.
+	eventually(t, "the claim attempt after the failed claim", func() bool {
+		attempts := claimAttempts(w.cursor)
+		return slices.Contains(attempts, early.ID) && slices.Contains(attempts, "stale-0")
 	})
 
 	// A later list overflows again with the same prefix.
@@ -2184,6 +2189,9 @@ func TestCursorWatchOffersFailedEntryAgainDuringOverflow(t *testing.T) {
 	}
 	if n != 2 {
 		t.Fatalf("claim attempts of %q = %d, want 2", early.ID, n)
+	}
+	if got := w.cursor.ClaimCount(early.ID); got != 1 {
+		t.Fatalf("successful claims of %q = %d, want 1", early.ID, got)
 	}
 }
 
@@ -2214,6 +2222,9 @@ func TestCursorDeletionRefusedWhileClaimInFlight(t *testing.T) {
 		return fake.Streams() == 1 && len(attempts) > 0
 	})
 
+	// The refused deletion must not add a list or a stream, so the queued
+	// request reaches its claim through the original watcher.
+	listsBefore, _, streamsBefore := fake.WatchCalls()
 	err := deleteSandRunOrg(t.Context(), w.env, w.org)
 	if connect.CodeOf(err) != connect.CodeFailedPrecondition {
 		t.Fatalf("DeleteOrganization with a claim in flight = %v, want failed_precondition", err)
@@ -2225,13 +2236,27 @@ func TestCursorDeletionRefusedWhileClaimInFlight(t *testing.T) {
 			return false
 		default:
 		}
-		_, attempts, _ := fake.WatchCalls()
-		return fake.Streams() == 1 && slices.Equal(attempts, []string{"blocked"})
+		lists, attempts, streams := fake.WatchCalls()
+		return fake.Streams() == 1 && slices.Equal(attempts, []string{"blocked"}) &&
+			len(lists) == len(listsBefore) && slices.Equal(streams, streamsBefore)
 	})
 
 	releaseClaim()
-	// The claim settles, so the deletion can pass the precheck. A retry can
-	// still meet a claim that a watcher admitted in the meantime.
+	// The settled claim lets the watcher admit the queued request. Wait for
+	// that claim before the first retry, so that a retry cannot pass because
+	// the queued request was dropped.
+	eventually(t, "the claim attempts of the blocked and the queued request", func() bool {
+		_, attempts, _ := fake.WatchCalls()
+		return slices.Equal(attempts, []string{"blocked", "queued"})
+	})
+	eventually(t, "the claims of the blocked and the queued request", func() bool {
+		return fake.ClaimCount("blocked") == 1 && fake.ClaimCount("queued") == 1
+	})
+	listsAfter, _, streamsAfter := fake.WatchCalls()
+	if len(listsAfter) != len(listsBefore) || !slices.Equal(streamsAfter, streamsBefore) {
+		t.Fatalf("pending lists = %d and stream cursors = %q after the release, want %d and %q as before the refused deletion", len(listsAfter), streamsAfter, len(listsBefore), streamsBefore)
+	}
+	// A retry can still meet a claim that a watcher admitted in the meantime.
 	eventually(t, "organization deletion after the claim settled", func() bool {
 		err := deleteSandRunOrg(t.Context(), w.env, w.org)
 		if err != nil && connect.CodeOf(err) != connect.CodeFailedPrecondition {

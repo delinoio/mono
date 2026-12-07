@@ -207,9 +207,13 @@ func TestSandboxOrderWaitersHoldNoCapacity(t *testing.T) {
 	const waiters = 6
 	var ran, running, overlap atomic.Int32
 	results := make(chan error, waiters)
-	for range waiters {
+	for i := range waiters {
+		// Each waiter has its own organization: the organization bound is 1, so
+		// waiters of one organization would be refused. The loop index keeps the
+		// IDs distinct; a clock reading can repeat.
+		orgID := "org-waiter-" + strconv.Itoa(i)
 		go func() {
-			results <- f.s.withSandboxOrderCaller(t.Context(), "org-a-"+time.Now().String(), "sandbox-busy", func(*pgx.Conn) error {
+			results <- f.s.withSandboxOrderCaller(t.Context(), orgID, "sandbox-busy", func(*pgx.Conn) error {
 				if running.Add(1) > 1 {
 					overlap.Add(1)
 				}
@@ -294,21 +298,49 @@ func TestSandboxOrderEnforcerReserve(t *testing.T) {
 	f := newOrderFixture(t, "8") // slot limit 4, caller slots 3
 	gate := newCallbackGate(t, 8)
 	ctx := requestContext(t)
-	// Four organizations fill the caller slots; the fourth waits for one.
+	// The fixture observes the first decision of every caller on the caller
+	// slots, so it does not infer the wait of the fourth caller from a sleep.
+	decisions := make(chan bool, 8)
+	f.s.orderSlots.callerGateDecision = func(blocked bool) { decisions <- blocked }
 	results := make(chan error, 4)
-	for _, org := range []string{"org-a", "org-b", "org-c", "org-d"} {
+	startCaller := func(org string) {
 		go func() { results <- f.s.withSandboxOrderCaller(ctx, org, "sandbox-"+org, gate.block) }()
+	}
+
+	// Three callers of distinct organizations take the caller slots and hold
+	// them. Their decisions precede their callbacks.
+	for _, org := range []string{"org-a", "org-b", "org-c"} {
+		startCaller(org)
 	}
 	for i := range 3 {
 		gate.waitEntered(t, "caller "+strconv.Itoa(i+1)+" of 3")
 	}
-	time.Sleep(200 * time.Millisecond)
-	select {
-	case <-gate.entered:
-		t.Fatal("a fourth caller took a slot that the enforcer reserves")
-	default:
+	for i := range 3 {
+		select {
+		case blocked := <-decisions:
+			if blocked {
+				t.Fatalf("caller %d of 3 had to wait for a caller slot, want a free slot", i+1)
+			}
+		default:
+			t.Fatalf("no caller slot decision of caller %d of 3 was observed", i+1)
+		}
 	}
 
+	// The fourth caller is the only one left to decide. It must find no
+	// caller slot, which the observation shows before it waits.
+	startCaller("org-d")
+	select {
+	case blocked := <-decisions:
+		if !blocked {
+			t.Fatal("a fourth caller took a caller slot that the enforcer reserves")
+		}
+	case <-gate.entered:
+		t.Fatal("a fourth caller took a slot that the enforcer reserves")
+	case <-time.After(orderFixtureBudget):
+		t.Fatalf("the fourth caller did not reach the caller slot gate within %s", orderFixtureBudget)
+	}
+
+	// The enforcer completes while the three callers stay held.
 	enforcer := make(chan error, 1)
 	go func() {
 		enforcer <- f.s.withSandboxOrder(ctx, "sandbox-suspended", func(*pgx.Conn) error { return nil })
@@ -316,6 +348,18 @@ func TestSandboxOrderEnforcerReserve(t *testing.T) {
 	if err := expectDone(t, enforcer, 5*time.Second, "enforcer request"); err != nil {
 		t.Fatalf("enforcer: %v", err)
 	}
+	select {
+	case <-gate.entered:
+		t.Fatal("the fourth caller ran while the three callers were held")
+	default:
+	}
+	select {
+	case err := <-results:
+		t.Fatalf("a caller returned while the three callers were held: %v", err)
+	default:
+	}
+
+	// After the release the fourth caller gets a slot and every caller ends.
 	gate.release()
 	for range 4 {
 		if err := expectDone(t, results, 10*time.Second, "caller"); err != nil {
@@ -408,12 +452,62 @@ func TestSandboxOrderCapacityArithmetic(t *testing.T) {
 
 func TestSandboxOrderPollWait(t *testing.T) {
 	t.Parallel()
-	for n := range 12 {
-		base := min(sandboxOrderPollMin<<min(n, 5), sandboxOrderPollMax)
+	// The contract durations are literals on purpose, so a change of the
+	// production constants fails this test. The base wait starts at 25 ms,
+	// doubles per attempt and stops at 500 ms; the jitter adds up to a
+	// quarter of the base.
+	for _, tc := range []struct {
+		attempt int
+		base    time.Duration
+	}{
+		{0, 25 * time.Millisecond},
+		{1, 50 * time.Millisecond},
+		{2, 100 * time.Millisecond},
+		{3, 200 * time.Millisecond},
+		{4, 400 * time.Millisecond},
+		{5, 500 * time.Millisecond},
+		{11, 500 * time.Millisecond},
+	} {
+		wantBound := tc.base/4 + time.Nanosecond
+		var gotBound time.Duration
+		draws := 0
+		for _, tcDraw := range []struct {
+			name string
+			draw func(bound time.Duration) time.Duration
+			want time.Duration
+		}{
+			{"zero draw", func(time.Duration) time.Duration { return 0 }, tc.base},
+			{"maximum draw", func(bound time.Duration) time.Duration { return bound - 1 }, tc.base + tc.base/4},
+		} {
+			got := sandboxOrderPollWaitWith(tc.attempt, func(bound time.Duration) time.Duration {
+				draws++
+				gotBound = bound
+				return tcDraw.draw(bound)
+			})
+			if got != tcDraw.want {
+				t.Errorf("attempt %d, %s: wait = %s, want %s", tc.attempt, tcDraw.name, got, tcDraw.want)
+			}
+			if gotBound != wantBound {
+				t.Errorf("attempt %d, %s: jitter bound = %s, want %s", tc.attempt, tcDraw.name, gotBound, wantBound)
+			}
+		}
+		if draws != 2 {
+			t.Errorf("attempt %d: the jitter was drawn %d times for 2 waits, want once per wait", tc.attempt, draws)
+		}
+	}
+}
+
+func TestSandboxOrderPollWaitUsesRandomJitter(t *testing.T) {
+	t.Parallel()
+	// The live helper stays within the jitter range of the contract.
+	for _, base := range []time.Duration{25 * time.Millisecond, 500 * time.Millisecond} {
+		attempt := 0
+		if base == 500*time.Millisecond {
+			attempt = 5
+		}
 		for range 50 {
-			got := sandboxOrderPollWait(n)
-			if got < base || got > base+base/4 {
-				t.Fatalf("wait %d = %s, want %s to %s", n, got, base, base+base/4)
+			if got := sandboxOrderPollWait(attempt); got < base || got > base+base/4 {
+				t.Fatalf("attempt %d: wait = %s, want %s to %s", attempt, got, base, base+base/4)
 			}
 		}
 	}

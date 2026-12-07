@@ -1095,6 +1095,16 @@ type pauseOrResumeHooks struct {
 	enqueue func(commandID string, send func() error) error
 }
 
+// pauseOrResumeCommandWait returns how long pauseOrResumeSandbox waits for the
+// agent result: Timing.CommandWait, unless a test set a one-shot override with
+// nextCommandWait, which this call consumes.
+func (s *Service) pauseOrResumeCommandWait() time.Duration {
+	if d := s.nextCommandWait.Swap(nil); d != nil {
+		return *d
+	}
+	return s.Timing.CommandWait
+}
+
 // pauseOrResumeSandbox pauses (pause true) or resumes an authorized sandbox
 // through its device's agent channel and waits up to the command wait for
 // the result. orgID and sandboxID must be canonical.
@@ -1150,7 +1160,7 @@ func (s *Service) pauseOrResumeSandbox(ctx context.Context, orgID, sandboxID str
 	if err := enqueue(); err != nil {
 		return nil, err
 	}
-	timer := time.NewTimer(s.Timing.CommandWait)
+	timer := time.NewTimer(s.pauseOrResumeCommandWait())
 	defer timer.Stop()
 	var res *ownsandv1.AgentCommandResult
 	select {

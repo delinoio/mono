@@ -102,6 +102,10 @@ type FakeAgent struct {
 	// stallAfter, when set, arms the read stall of the stream whose read loop
 	// received an envelope that it matches (see StallReadsAfter).
 	stallAfter func(*ownsandv1.AgentEnvelope) bool
+	// authorization is the Authorization header of the stream that
+	// OpenChannel opened last. The write observation (WriteInFlight,
+	// HoldServerWrites) identifies the stream by it.
+	authorization string
 }
 
 // readStall is the read stall of one stream. Only the read loop of that stream
@@ -408,6 +412,7 @@ func (a *FakeAgent) OpenChannelWithoutStateReport() {
 	cred := a.Env.SessionCredentialT(a.T, a.Device)
 	ctx, cancel := context.WithCancel(context.Background())
 	a.mu.Lock()
+	a.authorization = "Bearer " + cred
 	a.openMark = len(a.received)
 	a.mu.Unlock()
 	a.T.Cleanup(a.Close)
@@ -612,6 +617,38 @@ func (a *FakeAgent) StallReadsAfter(match func(*ownsandv1.AgentEnvelope) bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.stallAfter = match
+}
+
+// WriteInFlight returns the number of the response write that the server
+// has started on the current channel of the agent and has not finished, or 0.
+// The server writer is the only goroutine that writes the response, so while
+// a write is in flight the writer cannot take another envelope from its
+// queue. Over HTTP/2 a write that does not finish is blocked by the
+// flow-control credit that a stalled agent withholds. The same number at two
+// observations means that this one write stayed in flight in between.
+func (a *FakeAgent) WriteInFlight() uint64 {
+	a.mu.Lock()
+	key := a.authorization
+	a.mu.Unlock()
+	return a.Env.writes.inFlight(key)
+}
+
+// HoldServerWrites delays every response write of the server on the channel
+// of the agent until the returned function runs, which models a writer that
+// the scheduler does not run. A held write is not in flight yet. The hold also
+// ends with the channel's request and when the test ends, so a stream never
+// stays held after cleanup.
+func (a *FakeAgent) HoldServerWrites() (release func()) {
+	a.T.Helper()
+	a.mu.Lock()
+	key := a.authorization
+	a.mu.Unlock()
+	if key == "" {
+		a.T.Fatal("HoldServerWrites needs an opened channel")
+	}
+	release = a.Env.writes.hold(key)
+	a.T.Cleanup(release)
+	return release
 }
 
 // ResumeReads lets a stalled agent read its channel again. It releases the

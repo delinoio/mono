@@ -47,7 +47,14 @@ func snapshotRowCount(t *testing.T, env *testenv.Env, snapID string) int {
 
 func deleteSnapshotRPC(t *testing.T, org *testenv.Org, snapID string) {
 	t.Helper()
-	if _, err := org.OwnerClient.Snapshot.DeleteSnapshot(context.Background(), connect.NewRequest(&ownsandv1.DeleteSnapshotRequest{OrganizationId: org.ID, SnapshotId: snapID})); err != nil {
+	deleteSnapshotRPCContext(context.Background(), t, org, snapID)
+}
+
+// deleteSnapshotRPCContext is deleteSnapshotRPC with a caller-owned context, so
+// a test with a scenario deadline also bounds the delete request.
+func deleteSnapshotRPCContext(ctx context.Context, t *testing.T, org *testenv.Org, snapID string) {
+	t.Helper()
+	if _, err := org.OwnerClient.Snapshot.DeleteSnapshot(ctx, connect.NewRequest(&ownsandv1.DeleteSnapshotRequest{OrganizationId: org.ID, SnapshotId: snapID})); err != nil {
 		t.Fatal(err)
 	}
 }

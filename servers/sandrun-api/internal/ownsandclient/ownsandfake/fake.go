@@ -655,12 +655,19 @@ func (c *client) Exec(ctx context.Context, sandboxID string, p ownsand.ExecParam
 
 func (c *client) AttachExec(ctx context.Context, sandboxID, execID string, p ownsand.AttachParams) (*ownsand.ExecResult, error) {
 	c.f.mu.Lock()
-	if o, err := c.lookupOrg(); err == nil && o.AttachError != nil {
+	// Read AttachError while f.mu is held: Fake.Update may replace it
+	// concurrently, so the field must not be dereferenced after the unlock.
+	var attachErr error
+	if o, err := c.lookupOrg(); err == nil {
+		attachErr = o.AttachError
+	}
+	if attachErr != nil {
 		c.f.calls["AttachExec"]++
-		c.f.mu.Unlock()
-		return nil, o.AttachError
 	}
 	c.f.mu.Unlock()
+	if attachErr != nil {
+		return nil, attachErr
+	}
 	if err := c.running("AttachExec", sandboxID); err != nil {
 		return nil, err
 	}
