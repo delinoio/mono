@@ -489,7 +489,7 @@ func (e *writeEntry) ensureOpen() error {
 	}
 	f, err := openStagingFile(e.tmp, stagingReopenFlags, 0)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
+		if isAbsentError(err) {
 			return e.retire()
 		}
 		if e.modeFile != nil {
@@ -520,7 +520,7 @@ func (e *writeEntry) ensureOpen() error {
 func (e *writeEntry) checkStagingPath() error {
 	current, err := identityOfPath(e.tmp)
 	switch {
-	case errors.Is(err, fs.ErrNotExist):
+	case isAbsentError(err):
 		return e.retire()
 	case err != nil:
 		return fsError("write", err)
