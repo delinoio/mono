@@ -37,6 +37,12 @@ const (
 	billingAccountC = "01900000-0000-7000-8000-0000000000c3"
 )
 
+// manualUnlinkRetry stops the status worker from retrying pending unlinks on
+// its own, even in its first iteration on a held lease. A fixture that stages
+// an expired link attempt or a due unlink then decides which RPC or explicit
+// RetryPendingUnlinks call sends it first.
+func manualUnlinkRetry(o *app.Options) { o.ManualBillingUnlinkRetry = true }
+
 // billingEnv starts a control plane with a fake delino-accounts on the
 // test clock. Tests drive the status polls and enforcement passes.
 func billingEnv(t *testing.T) (*testenv.Env, *accountstest.Server) {
@@ -1335,9 +1341,13 @@ func TestBillingLinkLostResponseThenRejectedRetry(t *testing.T) {
 // even though no record is left.
 func TestBillingUnlinkRemovesUnconfirmedLink(t *testing.T) {
 	t.Parallel()
-	f := newLinkAttemptFixture(t, "lena")
+	// Only the owner RPC may remove the expired attempt: the status worker
+	// would otherwise confirm the unlink on a held lease before the RPC.
+	f := newLinkAttemptFixture(t, "lena", manualUnlinkRetry)
 	f.loseLinkResponse(t)
 	f.env.Clock.Advance(time.Minute)
+	f.wantRows(t, 1, 1)
+	f.wantRemoteLink(t, true)
 	before := f.fake.Calls(accountstest.MethodUnlinkOrganization)
 	if err := f.unlink(f.org.OwnerClient); err != nil {
 		t.Fatal(err)
@@ -1358,9 +1368,11 @@ func TestBillingUnlinkRemovesUnconfirmedLink(t *testing.T) {
 	}
 	f.wantRows(t, 0, 0)
 	// A failed unlink keeps the record as pending cleanup.
-	f2 := newLinkAttemptFixture(t, "lena2")
+	f2 := newLinkAttemptFixture(t, "lena2", manualUnlinkRetry)
 	f2.loseLinkResponse(t)
 	f2.env.Clock.Advance(time.Minute)
+	f2.wantRows(t, 1, 1)
+	f2.wantRemoteLink(t, true)
 	f2.fake.Fail(accountstest.MethodUnlinkOrganization, connect.NewError(connect.CodeUnavailable, errors.New("down")))
 	if err := f2.unlink(f2.org.OwnerClient); testenv.Code(err) != connect.CodeUnavailable {
 		t.Fatalf("unlink while delino-accounts is down: %v", err)
@@ -1739,7 +1751,9 @@ func TestBillingTakeoverGuardBlocksOwnerRequests(t *testing.T) {
 // attempt of the organization and returns the gate that holds its
 // UnlinkOrganization call and a channel for the result of the new owner's
 // link of billingAccountB, which has to send that unlink first inside its
-// first transaction.
+// first transaction. The fixture has to be built with manualUnlinkRetry: the
+// status worker would otherwise take the due row, or reach the gate, before
+// the link does, and the gate would report the worker's arrival as the link's.
 func (f *linkAttemptFixture) holdPendingUnlinkOfNewOwner(t *testing.T) (*accountstest.Gate, <-chan error) {
 	t.Helper()
 	ctx := context.Background()
@@ -1759,6 +1773,8 @@ func (f *linkAttemptFixture) holdPendingUnlinkOfNewOwner(t *testing.T) (*account
 	done := make(chan error, 1)
 	go func() { done <- f.link(f.env.User(f.org.Admin), billingAccountB) }()
 	gate.WaitForEntry(t, done)
+	// The held call is the link's own cleanup of the original pending row.
+	f.wantRows(t, 0, 1)
 	return gate, done
 }
 
