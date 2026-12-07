@@ -74,6 +74,10 @@ type Runtime struct {
 	// flushGuestFn replaces flushGuest in tests, so they need no guest. It is
 	// nil in production.
 	flushGuestFn func(ctx context.Context, v *vm) error
+	// checkLinuxBaseDiskFn replaces vmruntime.CheckLinuxBaseDiskSize for the
+	// check in Create, so tests can cover the rejection of a Linux base disk
+	// without a multi-GiB base image file. It is nil in production.
+	checkLinuxBaseDiskFn func(path string, requestedGiB int64) error
 }
 
 var _ vmruntime.Runtime = (*Runtime)(nil)
@@ -241,6 +245,9 @@ type vm struct {
 	// compute system exited. The handle of that system is closed already, so
 	// the next stop reopens the system by its ID. It is guarded by mu.
 	stopUnconfirmed bool
+	// tunnelDial replaces dialHvsock for the network tunnel dial in tests, so
+	// they can control a pending dial. It is nil in production.
+	tunnelDial hvsockDialer
 }
 
 func (v *vm) markExited() { v.exitOnce.Do(func() { close(v.exited) }) }
@@ -262,8 +269,11 @@ func (v *vm) SandboxID() string                         { return v.id }
 func (v *vm) RestorePath() ownsandv1.SandboxRestorePath { return v.restore }
 func (v *vm) Exited() <-chan struct{}                   { return v.exited }
 
-// dialPort connects to a vsock port of the guest through a Hyper-V socket.
-func (v *vm) dialPort(ctx context.Context, port uint32) (net.Conn, error) {
+// dialPort connects to a vsock port of the guest through a Hyper-V socket,
+// which dial opens. It returns when the connect completes, ctx ends, the dial
+// timeout passes or the VM exits. A connection that completes after one of
+// these ended the dial is closed, not returned.
+func (v *vm) dialPort(ctx context.Context, port uint32, dial hvsockDialer) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
 	defer cancel()
 	go func() {
@@ -273,7 +283,13 @@ func (v *vm) dialPort(ctx context.Context, port uint32) (net.Conn, error) {
 		case <-ctx.Done():
 		}
 	}()
-	conn, err := winio.Dial(ctx, &winio.HvsockAddr{VMID: v.runtimeID, ServiceID: winio.VsockServiceID(port)})
+	conn, err := dial(ctx, &winio.HvsockAddr{VMID: v.runtimeID, ServiceID: winio.VsockServiceID(port)})
+	if err == nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			conn.Close()
+			conn, err = nil, ctxErr
+		}
+	}
 	if err != nil {
 		select {
 		case <-v.exited:
@@ -285,8 +301,20 @@ func (v *vm) dialPort(ctx context.Context, port uint32) (net.Conn, error) {
 	return conn, nil
 }
 
+// dialTunnel connects to the tunnel port of the guest. Unlike the control
+// connection, its pending connect is canceled with ctx (see dialHvsock).
+func (v *vm) dialTunnel(ctx context.Context) (net.Conn, error) {
+	dial := v.tunnelDial
+	if dial == nil {
+		dial = dialHvsock
+	}
+	return v.dialPort(ctx, TunnelPort, dial)
+}
+
 // Dial connects to the guest helper.
-func (v *vm) Dial(ctx context.Context) (net.Conn, error) { return v.dialPort(ctx, GuestPort) }
+func (v *vm) Dial(ctx context.Context) (net.Conn, error) {
+	return v.dialPort(ctx, GuestPort, winioDial)
+}
 
 func (r *Runtime) vmDir(id string) string { return filepath.Join(r.opts.VMsDir, id) }
 
@@ -409,7 +437,11 @@ func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM
 			return nil, fmt.Errorf("%w: %v", vmruntime.ErrUnsupported, err)
 		}
 		if spec.Snapshot == nil {
-			if err := vmruntime.CheckLinuxBaseDiskSize(r.opts.Rootfs, spec.Resources.GetDiskGib()); err != nil {
+			check := vmruntime.CheckLinuxBaseDiskSize
+			if r.checkLinuxBaseDiskFn != nil {
+				check = r.checkLinuxBaseDiskFn
+			}
+			if err := check(r.opts.Rootfs, spec.Resources.GetDiskGib()); err != nil {
 				return nil, err
 			}
 		}
@@ -736,7 +768,7 @@ func (r *Runtime) attachNetwork(ctx context.Context, v *vm) error {
 	defer cancel()
 	var conn net.Conn
 	for {
-		conn, err = v.dialPort(tctx, TunnelPort)
+		conn, err = v.dialTunnel(tctx)
 		if err == nil {
 			break
 		}
@@ -783,7 +815,7 @@ func (r *Runtime) runTunnel(v *vm, stack *netstack.Network, conn net.Conn, done 
 			return
 		case <-time.After(500 * time.Millisecond):
 		}
-		c, err := v.dialPort(ctx, TunnelPort)
+		c, err := v.dialTunnel(ctx)
 		if err != nil {
 			r.logger.Warn("network tunnel reconnect failed", "sandbox_id", v.id, "error", err)
 			conn = nil
