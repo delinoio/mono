@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -31,10 +33,29 @@ func URL(t testing.TB) string {
 	return fixture.AdminURL(t)
 }
 
+// EnvPreparedDatabaseURL names the URL of a migrated database that a
+// supervising parent test created and owns. A child test process that the
+// parent starts sets it, and NewURL then returns that URL once instead of
+// creating a database, so the parent can drop the database after it has killed
+// and reaped a child that is stuck in its own cleanup. Nothing outside such a
+// supervised child sets it.
+const EnvPreparedDatabaseURL = "SANDRUN_TEST_PREPARED_DATABASE_URL"
+
+// preparedURLTaken reports that this process has handed out the prepared URL.
+var preparedURLTaken atomic.Bool
+
 // NewURL creates a fresh database, applies the migrations and returns its
-// URL. The database is dropped when the test ends.
+// URL. The database is dropped when the test ends. In a supervised child
+// process (see EnvPreparedDatabaseURL) it returns the database of the parent,
+// which the parent drops, and fails a second request for a database.
 func NewURL(t testing.TB) string {
 	t.Helper()
+	if prepared := os.Getenv(EnvPreparedDatabaseURL); prepared != "" {
+		if preparedURLTaken.Swap(true) {
+			t.Fatalf("dbtest: %s holds one database and this process already used it", EnvPreparedDatabaseURL)
+		}
+		return prepared
+	}
 	return fixture.NewURL(t)
 }
 
