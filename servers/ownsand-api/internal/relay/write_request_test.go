@@ -151,7 +151,7 @@ func TestRelayWriteRequestCompletesOnDiscardAndZeroByteSend(t *testing.T) {
 		}
 		close(release)
 		released = true
-		<-done
+		<-done.result
 		synctest.Wait()
 		select {
 		case f := <-completed:

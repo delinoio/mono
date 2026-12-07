@@ -72,11 +72,11 @@ func newInterruptedSend(t *testing.T) *interruptedSend {
 // requireRunPendingWhileWriterHeld waits until the send was interrupted, then
 // checks that Run stays pending while the send is parked, and finally lets
 // the send finish. It returns the result of Run.
-func requireRunPendingWhileWriterHeld(t *testing.T, s *interruptedSend, done <-chan error) error {
+func requireRunPendingWhileWriterHeld(t *testing.T, s *interruptedSend, done *runResult) error {
 	t.Helper()
 	select {
 	case <-s.interrupted:
-	case err := <-done:
+	case err := <-done.result:
 		t.Fatalf("Run returned %v before it interrupted the send", err)
 	case <-time.After(5 * time.Second):
 		t.Fatal("Run did not interrupt the blocked send")
@@ -84,7 +84,7 @@ func requireRunPendingWhileWriterHeld(t *testing.T, s *interruptedSend, done <-c
 	// Run has interrupted the send and now waits for the writer, which stays
 	// parked: a short negative check that Run does not return early.
 	select {
-	case err := <-done:
+	case err := <-done.result:
 		t.Fatalf("Run returned %v while a send was still in flight", err)
 	case <-time.After(pendingCheckWait):
 	}

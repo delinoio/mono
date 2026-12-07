@@ -43,7 +43,7 @@ func startConfirmedSend(t *testing.T, ctx context.Context, writeErr error) *conf
 		releaseWriter:  sync.OnceFunc(func() { close(gate) }),
 	}
 
-	var runDone <-chan error
+	var runDone *runResult
 	t.Cleanup(func() {
 		c.Close(ErrConnClosed)
 		fixture.releaseWriter()

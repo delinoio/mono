@@ -157,10 +157,10 @@ func (c *gatedReceiptClock) awaitObserved(t fatalfer, within time.Duration) bool
 // stopGatedConn is the cleanup of a test that gates the reader. It opens the
 // gate first: a reader that is still held in Now cannot finish otherwise, so
 // closing the connection and joining Run would wait for it indefinitely.
-func stopGatedConn(c *Conn, clock *gatedReceiptClock, done <-chan error) {
+func stopGatedConn(c *Conn, clock *gatedReceiptClock, done *runResult) {
 	clock.open()
 	c.Close(ErrConnClosed)
-	<-done
+	<-done.result
 }
 
 func (c *gatedReceiptClock) Now() time.Time {

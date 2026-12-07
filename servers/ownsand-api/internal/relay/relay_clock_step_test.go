@@ -75,8 +75,9 @@ const stepShutdownTimeout = 2 * time.Second
 type stepConn struct {
 	c   *Conn
 	clk *stepClock
-	// done receives the result of Run once; finished closes when Run returned.
-	done     <-chan error
+	// done holds the result of Run, which one reader takes; finished closes
+	// when Run returned and is the same channel as done.finished.
+	done     *runResult
 	finished <-chan struct{}
 	recvCh   chan *ownsandv1.DataFrame
 	sent     chan *ownsandv1.DataFrame
@@ -116,12 +117,9 @@ func runStepConnWithSend(t *testing.T, limits Limits, wrapSend func(func(*ownsan
 	if wrapSend != nil {
 		send = wrapSend(send)
 	}
-	done := make(chan error, 1)
-	finished := make(chan struct{})
-	go func() {
-		done <- c.Run(recv, send)
-		close(finished)
-	}()
+	done := newRunResult()
+	finished := done.finished
+	go func() { done.publish(c.Run(recv, send)) }()
 	sc.done, sc.finished = done, finished
 	t.Cleanup(func() {
 		c.Close(errors.New("test done"))
@@ -209,7 +207,7 @@ func TestClockStepFixtureStopsBlockedWriter(t *testing.T) {
 		allowReturn()
 		select {
 		case <-sc.finished:
-			if err := <-sc.done; err != cause {
+			if err := <-sc.done.result; err != cause {
 				t.Fatalf("Run returned %v, want %v", err, cause)
 			}
 		case <-time.After(stepShutdownTimeout):
@@ -224,7 +222,7 @@ func (sc *stepConn) awaitFrame(t *testing.T) *ownsandv1.DataFrame {
 	select {
 	case f := <-sc.sent:
 		return f
-	case err := <-sc.done:
+	case err := <-sc.done.result:
 		t.Fatalf("Run returned %v before it sent a frame", err)
 	case <-time.After(2 * time.Second):
 		t.Fatal("no frame sent within 2s")
@@ -251,7 +249,7 @@ func (sc *stepConn) expectNoFrame(t *testing.T, why string) {
 func (sc *stepConn) expectRunning(t *testing.T, why string) {
 	t.Helper()
 	select {
-	case err := <-sc.done:
+	case err := <-sc.done.result:
 		t.Fatalf("%s: Run returned %v", why, err)
 	case <-time.After(stepSettle):
 	}
@@ -305,7 +303,7 @@ func awaitStepValue(t *testing.T, name string, v *atomic.Int64, want int64) {
 func awaitStepIdle(t *testing.T, sc *stepConn) {
 	t.Helper()
 	select {
-	case err := <-sc.done:
+	case err := <-sc.done.result:
 		if !errors.Is(err, ErrIdle) {
 			t.Fatalf("Run = %v, want ErrIdle", err)
 		}
@@ -353,7 +351,7 @@ func (sc *stepConn) awaitIdleCheck() {
 func (sc *stepConn) expectOpen(t *testing.T, why string) {
 	t.Helper()
 	select {
-	case err := <-sc.done:
+	case err := <-sc.done.result:
 		t.Fatalf("%s: Run returned %v", why, err)
 	default:
 	}
