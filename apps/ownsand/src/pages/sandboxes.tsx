@@ -530,7 +530,7 @@ function CreateSandboxDialog({
   const i18n = useI18n();
   const { t } = i18n;
   const { devices } = deviceList;
-  const { navigate } = useRouter();
+  const { navigate, isCurrentVisit } = useRouter();
   const queryClient = useQueryClient();
   const transport = useTransport();
   const templates = useTemplates(organizationId, "picker", open);
@@ -682,6 +682,11 @@ function CreateSandboxDialog({
       }}
       onSubmit={async (opening) => {
         if (sending.current) return;
+        // This render's router value belongs to the visit that issued the
+        // request, so it also tells whether the user went Back or Forward
+        // before the reply. The dialog opening only ends once React commits
+        // that route change.
+        const issuedOnCurrentVisit = isCurrentVisit;
         let submission = attempt;
         if (submission) {
           if (submission.status !== "unconfirmed") return;
@@ -812,7 +817,9 @@ function CreateSandboxDialog({
         }
         // A request of a dismissed opening neither closes the form of a
         // later opening nor moves the user away from the page they went to.
-        if (!opening.isCurrent()) return;
+        // History navigation is the same: it ends the visit before React
+        // commits the route, so the opening can still look current here.
+        if (!opening.isCurrent() || !issuedOnCurrentVisit()) return;
         const sandboxId = res?.sandbox?.sandboxId;
         if (!sandboxId || !SANDBOX_ID.test(sandboxId)) {
           const deadlineReached = createReplayRemainingMs(submission) <= 0;
