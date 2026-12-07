@@ -50,10 +50,16 @@ type fakeVM struct {
 	id     string
 	exited chan struct{}
 	once   sync.Once
+	// dial, when set, connects to a fake guest helper. Without it the VM has
+	// no guest.
+	dial func(context.Context) (net.Conn, error)
 }
 
 func (v *fakeVM) SandboxID() string { return v.id }
-func (v *fakeVM) Dial(context.Context) (net.Conn, error) {
+func (v *fakeVM) Dial(ctx context.Context) (net.Conn, error) {
+	if v.dial != nil {
+		return v.dial(ctx)
+	}
 	return nil, errors.New("fake VM has no guest")
 }
 func (v *fakeVM) RestorePath() ownsandv1.SandboxRestorePath {
@@ -69,6 +75,8 @@ type fakeRuntime struct {
 	paused    map[string]bool
 	createErr error
 	block     chan struct{}
+	// guestDial, when set, becomes the Dial of every VM that Create returns.
+	guestDial func(context.Context) (net.Conn, error)
 
 	snapshotCalls int
 	// lastMoveDeadline and lastMoveHasDeadline record the deadline of the
@@ -181,7 +189,7 @@ func (r *fakeRuntime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntim
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	v := &fakeVM{id: spec.SandboxID, exited: make(chan struct{})}
+	v := &fakeVM{id: spec.SandboxID, exited: make(chan struct{}), dial: r.guestDial}
 	r.vms[spec.SandboxID] = v
 	if r.onCreate != nil {
 		r.onCreate(spec)
