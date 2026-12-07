@@ -19,6 +19,9 @@ import (
 func TestMigrateBackfillsDevSessionProfileSnapshots(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
+	// The snapshot migration is 00029. Version 27 is below it and below any
+	// migration between them, so the test stays valid when another migration
+	// takes the number 28.
 	const beforeSnapshot = 27
 	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, beforeSnapshot))
 	if err != nil {
