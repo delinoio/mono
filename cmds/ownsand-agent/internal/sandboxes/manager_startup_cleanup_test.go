@@ -92,7 +92,7 @@ func TestTickRetriesOnlyTerminalSaveAfterStartupCleanup(t *testing.T) {
 	restartWithFailedStartupDelete(e, id, 1)
 	var restore func()
 	var deletes atomic.Int32
-	e.rt.onDelete = func() {
+	e.rt.onDelete = func(string) {
 		// The retry Delete is the second call. The record is DELETING by
 		// then, so breaking its file fails only the terminal save.
 		if deletes.Add(1) == 1 {

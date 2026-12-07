@@ -191,8 +191,16 @@ func testOrganizationDeletionSessionLimit(t *testing.T, urlApplicationName strin
 		}
 		cfg.ConnConfig.RuntimeParams["application_name"] = marker
 		if fallbackAddress {
-			cfg.ConnConfig.LookupFunc = func(context.Context, string) ([]string, error) {
-				return []string{unroutableHost, host}, nil
+			// pgx resolves every configured host separately, including each
+			// fallback host of a multi-host URL. Resolve the requested host
+			// with the original resolver and put the refused address in front
+			// of its real addresses, so each host keeps its own addresses.
+			cfg.ConnConfig.LookupFunc = func(ctx context.Context, requested string) ([]string, error) {
+				addrs, err := lookup(ctx, requested)
+				if err != nil {
+					return nil, err
+				}
+				return append([]string{unroutableHost}, addrs...), nil
 			}
 		}
 		cfg.ConnConfig.DialFunc = func(ctx context.Context, network, address string) (net.Conn, error) {
@@ -475,8 +483,35 @@ func (f *organizationDeletionCommitFault) Read(p []byte) (int, error) {
 // issues SQL must clear the intent through its own session, even when the
 // ordinary pool has no free connection.
 func TestOrganizationDeletionClearsIntentWhilePoolIsBusy(t *testing.T) {
+	// busyPoolSize is the fixed size of the application pool in this test.
+	// The test holds every ordinary connection, so a pool size taken from the
+	// database URL could exceed the connections that remain next to the
+	// deletion session and the observer session.
+	const busyPoolSize = 4
+	var appPool *pgxpool.Pool
 	preparing := make(chan struct{})
-	env := testenv.New(t, testenv.WithExtension(func(r *app.Registry) error {
+	env := testenv.New(t, func(o *app.Options) {
+		// Give the application its own pool of busyPoolSize connections. The
+		// test holds this pool, so it holds every slot the handler can use.
+		// Env.DB keeps the original pool and only supplies the endpoint of
+		// the independent observer session.
+		cfg := o.DB.Pool.Config()
+		cfg.MaxConns = busyPoolSize
+		cfg.MinConns = min(cfg.MinConns, busyPoolSize)
+		cfg.MinIdleConns = min(cfg.MinIdleConns, busyPoolSize)
+		poolCtx, cancelPool := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancelPool()
+		pool, err := pgxpool.NewWithConfig(poolCtx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		if err := pool.Ping(poolCtx); err != nil {
+			t.Fatal(err)
+		}
+		appPool = pool
+		o.DB = &db.DB{Pool: pool}
+	}, testenv.WithExtension(func(r *app.Registry) error {
 		r.OnOrganizationDeletion(api.OrganizationDeletionHook{
 			Name: "wait for cancellation",
 			Prepare: func(ctx context.Context, _ api.OrganizationDeletion) (api.OrganizationDeletionSteps, error) {
@@ -487,6 +522,9 @@ func TestOrganizationDeletionClearsIntentWhilePoolIsBusy(t *testing.T) {
 		})
 		return nil
 	}))
+	if got := appPool.Config().MaxConns; got != busyPoolSize {
+		t.Fatalf("application pool size = %d, want %d", got, busyPoolSize)
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	org := env.NewOrg("alice")
@@ -511,19 +549,34 @@ func TestOrganizationDeletionClearsIntentWhilePoolIsBusy(t *testing.T) {
 		t.Fatalf("open an observer connection: %v", err)
 	}
 	defer func() { _ = observer.Close(context.WithoutCancel(ctx)) }()
-	// Take every ordinary connection. The deletion uses its own session.
+	// Take every ordinary connection of the application pool. The deletion
+	// uses its own session.
 	var held []*pgxpool.Conn
 	defer func() {
 		for _, c := range held {
 			c.Release()
 		}
 	}()
-	for range env.DB.Pool.Config().MaxConns {
-		c, err := env.DB.Pool.Acquire(ctx)
+	for range busyPoolSize {
+		c, err := appPool.Acquire(ctx)
 		if err != nil {
 			t.Fatalf("hold an ordinary connection: %v", err)
 		}
 		held = append(held, c)
+	}
+	if n := appPool.Stat().AcquiredConns(); n != busyPoolSize {
+		t.Fatalf("held ordinary connections = %d, want %d", n, busyPoolSize)
+	}
+	// The intent must be committed before preparation starts. Read it through
+	// the independent observer, so the marker cannot be visible only to the
+	// deletion's own session. Without this read, the poll below would also
+	// pass when the observer never saw a committed marker.
+	var preCancelMarker *string
+	if err := observer.QueryRow(ctx, "SELECT deletion_attempt_id::text FROM organizations WHERE organization_id = $1", org.ID).Scan(&preCancelMarker); err != nil {
+		t.Fatalf("read the deletion intent before cancellation: %v", err)
+	}
+	if preCancelMarker == nil {
+		t.Fatal("deletion intent before cancellation = NULL, want a committed marker visible to the independent observer while preparation runs")
 	}
 	cancelCall()
 	// The client call returns when its context is cancelled, before the
@@ -568,6 +621,15 @@ func TestOrganizationDeletionClearsIntentWhilePoolIsBusy(t *testing.T) {
 // finalCommitHooks counts which finishing step of the deletion hooks runs.
 type finalCommitHooks struct {
 	prepared, afterCommit, aborted atomic.Int32
+	// markerTable, when set, names a table in the test database. The InTx hook
+	// inserts one row into it through the final transaction before it returns,
+	// so a test can tell a rolled back transaction from a committed one. The
+	// test creates the table before it deletes the organization.
+	markerTable string
+	// markerInserts counts the rows that the InTx hook inserted, and
+	// markerInsertErr holds the first failure of that insert.
+	markerInserts   atomic.Int32
+	markerInsertErr atomic.Pointer[error]
 }
 
 func (h *finalCommitHooks) extension(failInTx bool) testenv.Option {
@@ -577,7 +639,16 @@ func (h *finalCommitHooks) extension(failInTx bool) testenv.Option {
 			Prepare: func(context.Context, api.OrganizationDeletion) (api.OrganizationDeletionSteps, error) {
 				h.prepared.Add(1)
 				return api.OrganizationDeletionSteps{
-					InTx: func(context.Context, pgx.Tx) error {
+					InTx: func(ctx context.Context, tx pgx.Tx) error {
+						if h.markerTable != "" {
+							tag, err := tx.Exec(ctx, "INSERT INTO "+h.markerTable+" DEFAULT VALUES")
+							switch {
+							case err != nil:
+								h.markerInsertErr.CompareAndSwap(nil, &err)
+							case tag.RowsAffected() == 1:
+								h.markerInserts.Add(1)
+							}
+						}
 						if failInTx {
 							return errors.New("injected final transaction failure")
 						}
@@ -642,10 +713,28 @@ func TestOrganizationDeletionConfirmsLostFinalCommitReply(t *testing.T) {
 // A failure inside the final transaction rolls it back. The fresh read finds
 // the organization, so the abort hooks run and the RPC fails.
 func TestOrganizationDeletionAbortsConfirmedFinalRollback(t *testing.T) {
-	hooks := &finalCommitHooks{}
+	hooks := &finalCommitHooks{markerTable: "final_rollback_marker"}
 	env := testenv.New(t, hooks.extension(true))
 	org := env.NewOrg("alice")
+	if _, err := env.DB.Pool.Exec(t.Context(), "CREATE TABLE "+hooks.markerTable+" (marker_id bigserial PRIMARY KEY)"); err != nil {
+		t.Fatal(err)
+	}
 	wantCode(t, "failed final transaction", deleteFinalCommitOrg(t, env, org), connect.CodeInternal)
+	// The hook must have written through the final transaction, or the
+	// rollback check below proves nothing.
+	if errp := hooks.markerInsertErr.Load(); errp != nil {
+		t.Fatalf("insert the rollback marker in the final transaction: %v", *errp)
+	}
+	if n := hooks.markerInserts.Load(); n != 1 {
+		t.Fatalf("rollback markers inserted by the failing hook = %d, want 1", n)
+	}
+	var markers int
+	if err := env.DB.Pool.QueryRow(t.Context(), "SELECT count(*) FROM "+hooks.markerTable).Scan(&markers); err != nil {
+		t.Fatalf("count rollback markers after the RPC: %v", err)
+	}
+	if markers != 0 {
+		t.Fatalf("rollback markers after the failed final transaction = %d, want 0 (the write survived the rollback)", markers)
+	}
 	present, attempt := organizationRow(t, env, org)
 	if !present {
 		t.Fatal("organization deleted by a rolled back transaction")
@@ -679,6 +768,228 @@ func TestOrganizationDeletionKeepsHooksWhenFinalOutcomeIsUnconfirmed(t *testing.
 	}
 	if present, _ := organizationRow(t, env, org); present {
 		t.Fatal("the fixture should have committed the deletion")
+	}
+}
+
+// inFlightFinalCommit holds the final deletion transaction in COMMIT. A
+// deferred constraint trigger on the deleted organization row waits for an
+// advisory lock that the test holds, so the transaction has deleted the row
+// but PostgreSQL has not settled it. When the lock is released, the trigger
+// either lets the commit finish or, with rollback set, raises an error that
+// rolls the transaction back.
+type inFlightFinalCommit struct {
+	t        *testing.T
+	env      *testenv.Env
+	observer *pgx.Conn
+	abandon  chan struct{}
+	released bool
+}
+
+const inFlightCommitLockKey = 424242
+
+func holdFinalCommit(t *testing.T, env *testenv.Env) *inFlightFinalCommit {
+	t.Helper()
+	ctx := t.Context()
+	// The test database is private to this test.
+	for _, stmt := range []string{
+		"CREATE TABLE final_commit_gate (rollback boolean NOT NULL)",
+		`CREATE FUNCTION final_commit_gate_wait() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			-- When the client closes a session in the middle of a query, pgx
+			-- sends a CancelRequest. A lost network connection delivers none,
+			-- so the gate ignores cancellation and keeps waiting.
+			LOOP
+				BEGIN
+					PERFORM pg_advisory_lock(424242);
+					EXIT;
+				EXCEPTION WHEN query_canceled THEN
+					NULL;
+				END;
+			END LOOP;
+			PERFORM pg_advisory_unlock(424242);
+			IF EXISTS (SELECT 1 FROM final_commit_gate WHERE rollback) THEN
+				RAISE EXCEPTION 'injected final commit rollback';
+			END IF;
+			RETURN NULL;
+		END $$`,
+		`CREATE CONSTRAINT TRIGGER final_commit_gate_wait AFTER DELETE ON organizations
+			DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION final_commit_gate_wait()`,
+	} {
+		if _, err := env.DB.Pool.Exec(ctx, stmt); err != nil {
+			t.Fatalf("install the final commit gate: %v", err)
+		}
+	}
+	observer, err := env.DB.ConnectSession(ctx)
+	if err != nil {
+		t.Fatalf("open the gate session: %v", err)
+	}
+	t.Cleanup(func() { _ = observer.Close(context.WithoutCancel(ctx)) })
+	if _, err := observer.Exec(ctx, "SELECT pg_advisory_lock($1)", inFlightCommitLockKey); err != nil {
+		t.Fatalf("hold the final commit gate: %v", err)
+	}
+	return &inFlightFinalCommit{t: t, env: env, observer: observer}
+}
+
+// release lets the held COMMIT settle: it commits, or rolls back when
+// rollback is set.
+func (g *inFlightFinalCommit) release(rollback bool) {
+	g.t.Helper()
+	ctx := g.t.Context()
+	if g.released {
+		return
+	}
+	g.released = true
+	if rollback {
+		if _, err := g.env.DB.Pool.Exec(ctx, "INSERT INTO final_commit_gate (rollback) VALUES (true)"); err != nil {
+			g.t.Fatalf("mark the final commit for rollback: %v", err)
+		}
+	}
+	if _, err := g.observer.Exec(ctx, "SELECT pg_advisory_unlock($1)", inFlightCommitLockKey); err != nil {
+		g.t.Fatalf("release the final commit gate: %v", err)
+	}
+}
+
+// abandonCommit waits until PostgreSQL executes the final COMMIT and blocks in
+// the gate, and then makes the client give up on its reply.
+func (g *inFlightFinalCommit) abandonCommit() {
+	g.t.Helper()
+	g.waitForBackend(`wait_event_type = 'Lock' AND wait_event = 'advisory'`, "the final COMMIT did not reach the gate")
+	close(g.abandon)
+}
+
+// waitForRecoveryRead waits until the outcome read of the recovery is blocked
+// on the row lock of the in-flight final transaction.
+func (g *inFlightFinalCommit) waitForRecoveryRead() {
+	g.t.Helper()
+	g.waitForBackend(`wait_event_type = 'Lock' AND query LIKE '%FOR KEY SHARE%'`, "the outcome read did not wait for the in-flight final transaction")
+}
+
+// waitForBackend waits until a client backend of the test database matches
+// the condition.
+func (g *inFlightFinalCommit) waitForBackend(condition, failure string) {
+	g.t.Helper()
+	ctx := g.t.Context()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		var found bool
+		if err := g.observer.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND "+condition+")").Scan(&found); err != nil {
+			g.t.Fatal(err)
+		}
+		if found {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	g.t.Fatal(failure)
+}
+
+func inFlightFinalCommitEnv(t *testing.T, hooks *finalCommitHooks) (*testenv.Env, testenv.Org, *inFlightFinalCommit) {
+	t.Helper()
+	// The client abandons the final COMMIT at once, while PostgreSQL still
+	// executes it and the gate keeps it in flight.
+	abandon := make(chan struct{})
+	fault := &testenv.SessionCommitFault{Nth: 2, AbandonWhen: abandon}
+	env := testenv.New(t, testenv.WithSessionCommitFault(t, fault), hooks.extension(false))
+	org := env.NewOrg("alice")
+	gate := holdFinalCommit(t, env)
+	gate.abandon = abandon
+	return env, org, gate
+}
+
+// startFinalCommitDeletion starts the deletion in the background and returns
+// the channel of its result.
+func startFinalCommitDeletion(t *testing.T, env *testenv.Env, org testenv.Org) <-chan error {
+	t.Helper()
+	deleted := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 30*time.Second)
+		defer cancel()
+		_, err := env.User(org.Owner).Organization.DeleteOrganization(ctx, connect.NewRequest(&sandrunv1.DeleteOrganizationRequest{OrganizationId: org.ID}))
+		deleted <- err
+	}()
+	return deleted
+}
+
+// The client abandons the final COMMIT while PostgreSQL has not settled the
+// transaction. The recovery read waits for it instead of reading the row
+// that the uncommitted DELETE still leaves visible, so a commit is confirmed
+// and runs the after-commit hooks, not the abort hooks.
+func TestOrganizationDeletionWaitsForInFlightFinalCommit(t *testing.T) {
+	hooks := &finalCommitHooks{}
+	env, org, gate := inFlightFinalCommitEnv(t, hooks)
+	deleted := startFinalCommitDeletion(t, env, org)
+	gate.abandonCommit()
+	gate.waitForRecoveryRead()
+	if hooks.aborted.Load() != 0 || hooks.afterCommit.Load() != 0 {
+		t.Fatalf("hooks ran while the final transaction was in flight: abort = %d, after-commit = %d", hooks.aborted.Load(), hooks.afterCommit.Load())
+	}
+	gate.release(false)
+	if err := <-deleted; err != nil {
+		t.Fatalf("deletion with a settled final commit: %v", err)
+	}
+	if present, _ := organizationRow(t, env, org); present {
+		t.Fatal("organization still exists after the committed deletion")
+	}
+	if hooks.afterCommit.Load() != 1 || hooks.aborted.Load() != 0 {
+		t.Fatalf("after-commit hooks = %d, abort hooks = %d, want 1 and 0", hooks.afterCommit.Load(), hooks.aborted.Load())
+	}
+	logs := env.Logs.String()
+	if !strings.Contains(logs, `"msg":"organization_deletion_commit_reply_lost"`) || strings.Contains(logs, `"msg":"organization_deletion_outcome_unconfirmed"`) {
+		t.Fatalf("unexpected logs: %s", logs)
+	}
+}
+
+// When the in-flight final transaction settles as a rollback, the recovery
+// read finds the organization and the abort hooks run.
+func TestOrganizationDeletionAbortsAfterInFlightFinalRollback(t *testing.T) {
+	hooks := &finalCommitHooks{}
+	env, org, gate := inFlightFinalCommitEnv(t, hooks)
+	deleted := startFinalCommitDeletion(t, env, org)
+	gate.abandonCommit()
+	gate.waitForRecoveryRead()
+	if hooks.aborted.Load() != 0 {
+		t.Fatalf("abort hooks ran while the final transaction was in flight: %d", hooks.aborted.Load())
+	}
+	gate.release(true)
+	wantCode(t, "rolled back in-flight final transaction", <-deleted, connect.CodeInternal)
+	present, attempt := organizationRow(t, env, org)
+	if !present {
+		t.Fatal("organization deleted by a rolled back transaction")
+	}
+	if attempt != nil {
+		t.Fatalf("deletion intent still set after the rollback: %s", *attempt)
+	}
+	if hooks.aborted.Load() != 1 || hooks.afterCommit.Load() != 0 {
+		t.Fatalf("abort hooks = %d, after-commit hooks = %d, want 1 and 0", hooks.aborted.Load(), hooks.afterCommit.Load())
+	}
+}
+
+// When the final transaction stays in flight past the 5 second recovery
+// budget, the outcome is unconfirmed: no abort hook runs, even though the
+// transaction commits later.
+func TestOrganizationDeletionKeepsHooksWhenInFlightFinalCommitOutlastsRecovery(t *testing.T) {
+	hooks := &finalCommitHooks{}
+	env, org, gate := inFlightFinalCommitEnv(t, hooks)
+	deleted := startFinalCommitDeletion(t, env, org)
+	gate.abandonCommit()
+	gate.waitForRecoveryRead()
+	deadline := time.Now().Add(15 * time.Second)
+	for !strings.Contains(env.Logs.String(), `"msg":"organization_deletion_outcome_unconfirmed"`) {
+		if time.Now().After(deadline) {
+			t.Fatalf("recovery did not report an unconfirmed outcome: %s", env.Logs.String())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if hooks.aborted.Load() != 0 || hooks.afterCommit.Load() != 0 {
+		t.Fatalf("abort hooks = %d, after-commit hooks = %d, want 0 and 0", hooks.aborted.Load(), hooks.afterCommit.Load())
+	}
+	gate.release(false)
+	wantCode(t, "unconfirmed in-flight final commit", <-deleted, connect.CodeInternal)
+	if hooks.aborted.Load() != 0 || hooks.afterCommit.Load() != 0 {
+		t.Fatalf("abort hooks = %d, after-commit hooks = %d, want 0 and 0", hooks.aborted.Load(), hooks.afterCommit.Load())
+	}
+	if present, _ := organizationRow(t, env, org); present {
+		t.Fatal("the in-flight transaction should have committed the deletion")
 	}
 }
 

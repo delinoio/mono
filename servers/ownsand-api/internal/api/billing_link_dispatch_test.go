@@ -394,7 +394,7 @@ func newLinkAttemptFixtureAdvancingAfterInsert(t *testing.T, owner string) (*lin
 		},
 		lookupStart: func(context.Context) {},
 	}
-	f = newLinkAttemptFixture(t, owner, func(o *app.Options) {
+	f = newLinkAttemptFixture(t, owner, manualUnlinkRetry, func(o *app.Options) {
 		o.DB = linkDispatchDB(t, o.DB, trace)
 		// A nil observations channel drops the observation; the tests read
 		// the recorder.
@@ -413,7 +413,7 @@ func TestBillingLinkDeadlineStartsAfterPendingUnlinkCleanup(t *testing.T) {
 	var recorder linkDispatchRecorder
 	observations := make(chan linkDispatchObservation, 1)
 	var testDB *db.DB
-	f := newLinkAttemptFixture(t, "wanda", func(o *app.Options) {
+	f := newLinkAttemptFixture(t, "wanda", manualUnlinkRetry, func(o *app.Options) {
 		testDB = o.DB
 		o.UsageClient = linkDispatchClient{UsageServiceClient: o.UsageClient, recorder: &recorder, observations: observations}
 	})

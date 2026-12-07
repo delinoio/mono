@@ -5,6 +5,7 @@ package layers_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -500,7 +501,65 @@ func TestCodexSessionFailedReleasesComputeAfterRedelivery(t *testing.T) {
 	if w.request(t, id).GetState() != sandrunv1.RequestState_REQUEST_STATE_FAILED {
 		t.Fatal("delivery for the terminal request changed its outcome")
 	}
-	if got := strings.Count(w.env.Logs.String(), `"state":"DELETING"`); got != 1 {
-		t.Fatalf("runner deletion was scheduled %d times, want 1", got)
+	if got := runnerStateLogCount(t, w.env.Logs.String(), runnerID, "DELETING"); got != 1 {
+		t.Fatalf("runner %s deletion was scheduled %d times, want 1", runnerID, got)
+	}
+}
+
+// runnerStateLogCount counts the runner_state_changed records in logs that
+// carry runnerID and enter state. Records of other runners, other events and
+// other fields that merely contain the state text do not count.
+func runnerStateLogCount(t *testing.T, logs, runnerID, state string) int {
+	t.Helper()
+	const msg = "runner_state_changed"
+	count := 0
+	for line := range strings.SplitSeq(logs, "\n") {
+		if !strings.Contains(line, msg) || !strings.Contains(line, runnerID) {
+			continue
+		}
+		var log map[string]any
+		if err := json.Unmarshal([]byte(line), &log); err != nil {
+			t.Fatal(err)
+		}
+		if log["msg"] == msg && log["runner_id"] == runnerID && log["state"] == state {
+			count++
+		}
+	}
+	return count
+}
+
+func TestRunnerStateLogCountScopesRecords(t *testing.T) {
+	t.Parallel()
+	const runnerID = "runner-1"
+	line := func(fields map[string]any) string {
+		b, err := json.Marshal(fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	deleting := line(map[string]any{"msg": "runner_state_changed", "runner_id": runnerID, "previous_state": "WAITING_FOR_WORK", "state": "DELETING"})
+	otherRunner := line(map[string]any{"msg": "runner_state_changed", "runner_id": "runner-2", "previous_state": "WARM", "state": "DELETING"})
+	otherEvent := line(map[string]any{"msg": "request_state_changed", "request_id": "req-1", "runner_id": runnerID, "state": "DELETING"})
+	otherState := line(map[string]any{"msg": "runner_state_changed", "runner_id": runnerID, "previous_state": "DELETING", "state": "DELETED"})
+	for _, tc := range []struct {
+		name  string
+		lines []string
+		want  int
+	}{
+		{"none", []string{otherState}, 0},
+		{"one", []string{otherState, deleting}, 1},
+		{"two", []string{deleting, otherState, deleting}, 2},
+		{"ignores another runner", []string{deleting, otherRunner}, 1},
+		{"ignores another event", []string{deleting, otherEvent}, 1},
+		{"only unrelated records", []string{otherRunner, otherEvent}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			logs := strings.Join(tc.lines, "\n") + "\n"
+			if got := runnerStateLogCount(t, logs, runnerID, "DELETING"); got != tc.want {
+				t.Fatalf("count = %d, want %d", got, tc.want)
+			}
+		})
 	}
 }
