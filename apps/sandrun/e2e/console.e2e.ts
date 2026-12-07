@@ -118,8 +118,14 @@ function profileSaveAttempts(browser: Browser) {
           }
         : null;
     };
+    const duration = (value?: { seconds: bigint; nanos: number }) =>
+      value ? { seconds: String(value.seconds), nanos: value.nanos } : null;
     return {
-      creates: fixture.creates.map((request) => counts(request.profile)),
+      creates: fixture.creates.map((request) => ({
+        ...counts(request.profile),
+        idleTtl: duration(request.profile?.idleTtl),
+        maxTtl: duration(request.profile?.maxTtl),
+      })),
       updates: fixture.updates.map((request) => ({
         resources: counts(request.profile),
         mask: request.updateMask?.paths ?? null,
@@ -6602,7 +6608,13 @@ describe("runner profiles", () => {
         creating
           ? {
               creates: [
-                { vcpuCount: 1024, memoryMib: "16777216", diskGib: "1048576" },
+                {
+                  vcpuCount: 1024,
+                  memoryMib: "16777216",
+                  diskGib: "1048576",
+                  idleTtl: { seconds: "3600", nanos: 0 },
+                  maxTtl: { seconds: "3600", nanos: 0 },
+                },
               ],
               updates: [],
             }
