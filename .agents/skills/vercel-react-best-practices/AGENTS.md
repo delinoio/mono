@@ -1034,7 +1034,7 @@ For the following Open Graph routes, place the font at `public/fonts/Inter.ttf` 
 
 **Incorrect: reads both files on every request**
 
-```typescript
+```tsx
 // app/api/og/route.tsx
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -1061,7 +1061,7 @@ export async function GET(request: Request) {
 
 **Correct: loads once on the first request and caches the promise**
 
-```typescript
+```tsx
 // app/api/og/route.tsx
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -1097,7 +1097,7 @@ export async function GET(request: Request) {
 
 **Correct: synchronous fs at module level**
 
-```typescript
+```tsx
 // app/api/og/route.tsx
 import { ImageResponse } from 'next/og'
 import { readFileSync } from 'fs'
@@ -1127,7 +1127,7 @@ export async function GET(request: Request) {
 
 **Alternative (synchronous fs at module level):**
 
-```typescript
+```tsx
 // app/api/og/route.tsx
 import { ImageResponse } from 'next/og'
 import { readFileSync } from 'node:fs'
@@ -3394,7 +3394,7 @@ Use a module-level Map to cache function results when the same function is calle
 
 **Incorrect: redundant computation**
 
-```typescript
+```tsx
 function ProjectList({ projects }: { projects: Project[] }) {
   return (
     <div>
@@ -3411,7 +3411,7 @@ function ProjectList({ projects }: { projects: Project[] }) {
 
 **Correct: cached results**
 
-```typescript
+```tsx
 // Module-level cache
 const slugifyCache = new Map<string, string>()
 
@@ -3803,7 +3803,7 @@ Don't create RegExp inside render. Hoist to module scope or memoize with `useMem
 function Highlighter({ text, query }: Props) {
   const regex = new RegExp(`(${query})`, 'gi')
   const parts = text.split(regex)
-  return <>{parts.map((part, i) => ...)}</>
+  return <>{parts.map((part, i) => (i % 2 === 1 ? <mark key={i}>{part}</mark> : part))}</>
 }
 ```
 
@@ -3818,7 +3818,7 @@ function Highlighter({ text, query }: Props) {
     [query]
   )
   const parts = text.split(regex)
-  return <>{parts.map((part, i) => ...)}</>
+  return <>{parts.map((part, i) => (i % 2 === 1 ? <mark key={i}>{part}</mark> : part))}</>
 }
 ```
 
@@ -3988,14 +3988,14 @@ Convert arrays to Set/Map for repeated membership checks.
 **Incorrect (O(n) per check):**
 
 ```typescript
-const allowedIds = ['a', 'b', 'c', ...]
+const allowedIds = ['a', 'b', 'c', 'd']
 items.filter(item => allowedIds.includes(item.id))
 ```
 
 **Correct (O(1) per check):**
 
 ```typescript
-const allowedIds = new Set(['a', 'b', 'c', ...])
+const allowedIds = new Set(['a', 'b', 'c', 'd'])
 items.filter(item => allowedIds.has(item.id))
 ```
 
@@ -4007,7 +4007,7 @@ items.filter(item => allowedIds.has(item.id))
 
 **Incorrect: mutates original array**
 
-```typescript
+```tsx
 function UserList({ users }: { users: User[] }) {
   // Mutates the users prop array!
   const sorted = useMemo(
@@ -4020,7 +4020,7 @@ function UserList({ users }: { users: User[] }) {
 
 **Correct: creates new array**
 
-```typescript
+```tsx
 function UserList({ users }: { users: User[] }) {
   // Creates new sorted array, original unchanged
   const sorted = useMemo(
