@@ -78,6 +78,11 @@ type writeEntry struct {
 	target string // path that the finish renames to
 	tmp    string
 	file   *os.File
+	// stageDir is the pinned destination directory of a live write on Unix.
+	// It is nil for recovered writes and on other platforms. Cleanup removes
+	// the staging name through it, so a renamed destination directory does
+	// not leave the link behind. See pinStagingDir.
+	stageDir *os.Root
 	// modeFile keeps the original Unix object accessible after a failed
 	// finish, even if its mode denies read and write access.
 	modeFile   *os.File
@@ -128,7 +133,9 @@ type writeManager struct {
 	reservationName string
 	// unreadableRecords holds canonical names that a new write must not replace.
 	unreadableRecords map[string]struct{}
-	// removeFile removes a staging file; tests replace it to fail a cleanup.
+	// removeFile removes a staging file by path; tests replace it to fail a
+	// cleanup. Production leaves it nil: cleanup then removes the staging name
+	// through the pinned directory, or by path when no directory is pinned.
 	removeFile func(string) error
 	// removeRecord removes a write record at the end of a cleanup; tests
 	// replace it to hold the cleanup at that step. Production uses
@@ -151,7 +158,6 @@ func newWriteManager(stateDir string, now func() time.Time, logger *slog.Logger)
 		retention:         OperationRetention,
 		logger:            logger,
 		unreadableRecords: make(map[string]struct{}),
-		removeFile:        os.Remove,
 		removeRecord:      removeWriteRecord,
 	}
 	if stateDir != "" {
@@ -538,6 +544,13 @@ func (e *writeEntry) closeFile() {
 	}
 }
 
+func (e *writeEntry) closeStageDir() {
+	if e.stageDir != nil {
+		e.stageDir.Close()
+		e.stageDir = nil
+	}
+}
+
 func (e *writeEntry) closeModeFile() {
 	if e.modeFile != nil {
 		e.modeFile.Close()
@@ -626,6 +639,7 @@ func (m *writeManager) closeStagingFiles() {
 	for _, e := range m.entries {
 		e.closeFile()
 		e.closeModeFile()
+		e.closeStageDir()
 	}
 }
 

@@ -370,3 +370,74 @@ func TestStateDirResolvedOnce(t *testing.T) {
 		t.Errorf("the lexically cleaned directory exists: %v", err)
 	}
 }
+
+// TestStateDirMissingParentResolvedThroughSymlink starts the server with a
+// state path whose `..` follows a symlink and whose parent and leaf are both
+// missing. mkdirPrivateAll must create the missing parent where the operating
+// system resolves the `..`, not at the lexically cleaned location, so the
+// start succeeds, the lock sits in the resolved directory and no sibling
+// appears next to the symlink.
+func TestStateDirMissingParentResolvedThroughSymlink(t *testing.T) {
+	t.Parallel()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(root, "a", "b")
+	if err := os.MkdirAll(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Concatenate the path: filepath.Join would clean `link/..` away.
+	sep := string(filepath.Separator)
+	srv, err := New(Config{StateDir: root + sep + "link" + sep + ".." + sep + "missing" + sep + "state"})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer srv.Close()
+
+	resolvedParent := filepath.Join(root, "a", "missing")
+	resolved := filepath.Join(resolvedParent, "state")
+	for _, name := range []string{stateLockName, "reads"} {
+		if _, err := os.Stat(filepath.Join(resolved, name)); err != nil {
+			t.Errorf("%s is missing from the resolved state directory: %v", name, err)
+		}
+	}
+	for _, dir := range []string{resolvedParent, resolved} {
+		info, err := os.Stat(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != 0o700 {
+			t.Errorf("%s mode = %04o, want 0700", filepath.Base(dir), got)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(root, "missing")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the lexically cleaned sibling exists: %v", err)
+	}
+}
+
+// TestTextualParentDir pins the parent derivation that mkdirPrivateAll uses:
+// it cuts the last element and never cleans the rest of the path.
+func TestTextualParentDir(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ dir, want string }{
+		{"/a/b/c", "/a/b"},
+		{"/a/link/../missing", "/a/link/.."},
+		{"/a/link/..", "/a/link"},
+		{"/a/missing/", "/a"},
+		{"/a//b", "/a"},
+		{"/a", "/"},
+		{"/", "/"},
+		{"a", "."},
+		{"a/b", "a"},
+		{"", "."},
+	} {
+		if got := textualParentDir(tc.dir); got != tc.want {
+			t.Errorf("textualParentDir(%q) = %q, want %q", tc.dir, got, tc.want)
+		}
+	}
+}

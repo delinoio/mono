@@ -488,6 +488,10 @@ func (m *writeManager) cleanup(e *writeEntry) error {
 			return err
 		}
 	}
+	// The staging name is gone or kept for good, so the directory needs no
+	// further pin. A failed cleanup returned above and keeps the pin for the
+	// retry.
+	e.closeStageDir()
 	if err := e.removeReservation(); err != nil {
 		return err
 	}
@@ -503,6 +507,9 @@ func (m *writeManager) removeStaging(e *writeEntry) error {
 			return err
 		}
 	}
+	if e.stageDir != nil && m.removeFile == nil {
+		return e.removePinnedStaging()
+	}
 	if e.identity != nil {
 		current, err := identityOfPath(e.tmp)
 		switch {
@@ -515,7 +522,11 @@ func (m *writeManager) removeStaging(e *writeEntry) error {
 			return nil
 		}
 	}
-	if err := m.removeFile(e.tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	remove := m.removeFile
+	if remove == nil {
+		remove = os.Remove
+	}
+	if err := remove(e.tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	return nil
