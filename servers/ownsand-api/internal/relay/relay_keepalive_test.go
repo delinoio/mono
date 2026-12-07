@@ -43,8 +43,8 @@ type fullQueueFixture struct {
 	// marks the first send that reaches the capture channel.
 	captureReached chan struct{}
 	captureOnce    sync.Once
-	done           chan error
-	finished       chan struct{}
+	done           *runResult
+	finished       <-chan struct{} // the same channel as done.finished
 	releaseOnce    sync.Once
 	sends          atomic.Int32 // in-flight send callbacks
 	release        chan struct{}
@@ -63,8 +63,7 @@ func newFullQueueFixture(t *testing.T, sentCapacity int) *fullQueueFixture {
 		sent:           make(chan *ownsandv1.DataFrame, sentCapacity),
 		writerBlocked:  make(chan struct{}),
 		captureReached: make(chan struct{}),
-		done:           make(chan error, 1),
-		finished:       make(chan struct{}),
+		done:           newRunResult(),
 		release:        make(chan struct{}),
 	}
 	c := f.c
@@ -96,10 +95,8 @@ func newFullQueueFixture(t *testing.T, sentCapacity int) *fullQueueFixture {
 			return c.Err()
 		}
 	}
-	go func() {
-		f.done <- c.Run(recv, send)
-		close(f.finished)
-	}()
+	f.finished = f.done.finished
+	go func() { f.done.publish(c.Run(recv, send)) }()
 	t.Cleanup(func() {
 		c.Close(errors.New("test done"))
 		f.releaseWriter()

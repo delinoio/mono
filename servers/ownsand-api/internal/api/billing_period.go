@@ -69,13 +69,8 @@ func (s *Service) withBillingWrite(ctx context.Context, conn billingWriteConn, p
 	})
 }
 
-// sendBillingCommand checks the period after waiting for queue space. The
-// ownership lock orders publication against lease loss and is held only for
-// the nonblocking publish. WhileHeld checks the confirmed expiry before the
-// publish waits for the hub lock, and that wait can cross the expiry while the
-// ownership lock delays the loss transition. The guard therefore checks the
-// period and its confirmed expiry again under the hub lock, immediately
-// before the envelope is queued. It does not take the ownership lock again.
+// sendBillingCommand checks the period after waiting for queue space. See
+// sendPeriodCommand for the publication rules.
 func (s *Service) sendBillingCommand(ctx context.Context, conn *hub.Conn, period *lease.Period, info commandInfo, cmd *ownsandv1.AgentCommand) (string, error) {
 	if period == nil {
 		return s.sendCommand(ctx, conn, info, cmd)
@@ -83,14 +78,30 @@ func (s *Service) sendBillingCommand(ctx context.Context, conn *hub.Conn, period
 	if err := s.checkBillingPeriod(ctx, period); err != nil {
 		return "", err
 	}
+	return s.sendPeriodCommand(ctx, conn, period, info, cmd, errBillingLeaseEnded)
+}
+
+// sendPeriodCommand queues a command only while period is the current
+// ownership period and its confirmed expiry has not passed, and returns
+// errEnded otherwise. The ownership lock orders publication against lease loss
+// and is held only for the nonblocking publish. WhileHeld checks the confirmed
+// expiry before the publish waits for the hub lock, and that wait can cross the
+// expiry while the ownership lock delays the loss transition. The guard
+// therefore checks the period and its confirmed expiry again under the hub
+// lock, immediately before the envelope is queued. It does not take the
+// ownership lock again. The check also covers the wait for queue space and any
+// work that the caller did before it, which the period context alone does not
+// bound: the context ends only when the loss callback runs, and that can be
+// after the confirmed expiry.
+func (s *Service) sendPeriodCommand(ctx context.Context, conn *hub.Conn, period *lease.Period, info commandInfo, cmd *ownsandv1.AgentCommand, errEnded error) (string, error) {
 	return s.sendAgentCommand(ctx, conn, info, cmd, func(ctx context.Context, env *ownsandv1.AgentEnvelope) error {
 		return s.Hub.SendWithGuardedAdmission(ctx, conn, env, func(publish func(guard func() error) error) error {
-			err := errBillingLeaseEnded
+			err := errEnded
 			s.Lease.WhileHeld(func(held *lease.Period) {
 				if held == period {
 					err = publish(func() error {
 						if !period.StillHeld() {
-							return errBillingLeaseEnded
+							return errEnded
 						}
 						return nil
 					})

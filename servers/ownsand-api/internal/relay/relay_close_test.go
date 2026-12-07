@@ -548,7 +548,7 @@ func TestFinalFrameHoldsAdmissionSlotsUntilSendCompletes(t *testing.T) {
 			closeReleased := make(chan struct{})
 			kindsEntered := make(chan struct{})
 			releaseClose := sync.OnceFunc(func() { close(closeReleased) })
-			var done <-chan error
+			var done *runResult
 			t.Cleanup(func() {
 				releaseClose()
 				c.Close(ErrConnClosed)
