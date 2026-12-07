@@ -139,10 +139,17 @@ func TestPendingAdjustmentWithoutGrantHasNoEffect(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	acct := f.account()
-	f.webhook(paddle.EventAdjustmentCreated, paddletest.Adjustment("adj_wait", "refund", "pending_approval", "txn_other", 500))
-	if f.pendingCount() != 0 {
-		t.Fatalf("an unapproved adjustment was stored")
+	// The unapproved adjustment is acknowledged with HTTP 200 and recorded as
+	// ignored, so Paddle does not redeliver it.
+	if _, result := f.webhookResultWithEventID(paddle.EventAdjustmentCreated,
+		paddletest.Adjustment("adj_wait", "refund", "pending_approval", "txn_other", 500)); result != webhookIgnored {
+		t.Fatalf("unapproved adjustment result %q, want %q", result, webhookIgnored)
 	}
+	if f.pendingCount() != 0 || f.refundCount() != 0 || f.balance(acct) != 0 {
+		t.Fatalf("an unapproved adjustment had an effect: pending %d, refunds %d, balance %d",
+			f.pendingCount(), f.refundCount(), f.balance(acct))
+	}
+	f.wantLedger(acct)
 	f.webhook(paddle.EventAdjustmentUpdated, paddletest.Adjustment("adj_other", "refund", "approved", "txn_other", 500))
 	if f.pendingCount() != 1 {
 		t.Fatalf("pending rows = %d, want 1", f.pendingCount())
