@@ -74,6 +74,10 @@ type Runtime struct {
 	// flushGuestFn replaces flushGuest in tests, so they need no guest. It is
 	// nil in production.
 	flushGuestFn func(ctx context.Context, v *vm) error
+	// checkLinuxBaseDiskFn replaces vmruntime.CheckLinuxBaseDiskSize for the
+	// check in Create, so tests can cover the rejection of a Linux base disk
+	// without a multi-GiB base image file. It is nil in production.
+	checkLinuxBaseDiskFn func(path string, requestedGiB int64) error
 }
 
 var _ vmruntime.Runtime = (*Runtime)(nil)
@@ -409,7 +413,11 @@ func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM
 			return nil, fmt.Errorf("%w: %v", vmruntime.ErrUnsupported, err)
 		}
 		if spec.Snapshot == nil {
-			if err := vmruntime.CheckLinuxBaseDiskSize(r.opts.Rootfs, spec.Resources.GetDiskGib()); err != nil {
+			check := vmruntime.CheckLinuxBaseDiskSize
+			if r.checkLinuxBaseDiskFn != nil {
+				check = r.checkLinuxBaseDiskFn
+			}
+			if err := check(r.opts.Rootfs, spec.Resources.GetDiskGib()); err != nil {
 				return nil, err
 			}
 		}

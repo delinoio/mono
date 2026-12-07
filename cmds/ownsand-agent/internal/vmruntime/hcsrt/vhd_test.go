@@ -145,17 +145,28 @@ func TestMakeFixedVHD(t *testing.T) {
 }
 
 func TestMakeFixedVHDLinuxBaseCapacity(t *testing.T) {
+	// The fixtures use MiB-scale sizes: makeFixedVHD rounds up to vhdAlign
+	// (1 MiB), so these cases cover the same growth and alignment logic as
+	// GiB-scale disks without allocating GiB-scale files on a test volume.
+	const baseSize = 2 << 20
 	path := filepath.Join(t.TempDir(), "disk.vhd")
-	for _, want := range []int64{2 << 30, 3 << 30} {
+	for _, want := range []int64{2 << 20, 3 << 20} {
 		if err := os.WriteFile(path, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Truncate(path, 2<<30); err != nil {
+		if err := os.Truncate(path, baseSize); err != nil {
 			t.Fatal(err)
 		}
 		got, err := makeFixedVHD(path, want, false)
 		if err != nil || got != want {
 			t.Fatalf("makeFixedVHD = %d, %v, want %d bytes", got, err, want)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if wantFile := want + vhdFooterSize; info.Size() != wantFile {
+			t.Fatalf("file size = %d, want %d bytes (data and footer)", info.Size(), wantFile)
 		}
 		disk, err := os.Open(path)
 		if err != nil {
