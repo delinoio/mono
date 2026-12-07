@@ -3677,6 +3677,7 @@ describe("requests", () => {
 
   test("shows only requests that match the selected kind and state", async ({
     app,
+    browser,
     screen,
   }) => {
     await app.open("/");
@@ -3684,17 +3685,35 @@ describe("requests", () => {
     await app.open(`/orgs/${ACME}/requests`);
 
     const requests = screen.getByRole("table", "Requests");
+    const requestIds = () =>
+      browser.evaluate(() =>
+        Array.from(
+          document.querySelectorAll(
+            'table[aria-label="Requests"] tbody td:first-child code[title]',
+          ),
+          (code) => code.getAttribute("title"),
+        ),
+      );
     await expect(requests).toContainText("sess_codex_4711");
     await expect(requests).toContainText("build (ubuntu)");
+    await expect
+      .poll(requestIds)
+      .toEqual([
+        MOCK_IDS.runningJob,
+        MOCK_IDS.queuedJob,
+        MOCK_IDS.queuedAgent,
+        MOCK_IDS.queuedDev,
+      ]);
 
     await screen.getByRole("combobox", "Kind").tap();
     await screen.getByRole("option", "GitHub job").tap();
+    await expect
+      .poll(requestIds)
+      .toEqual([MOCK_IDS.runningJob, MOCK_IDS.queuedJob]);
+
     await screen.getByRole("combobox", "State").tap();
     await screen.getByRole("option", "Queued").tap();
-
-    await expect(requests).toContainText("test (ubuntu)");
-    await expect(requests).not.toContainText("sess_codex_4711");
-    await expect(requests).not.toContainText("build (ubuntu)");
+    await expect.poll(requestIds).toEqual([MOCK_IDS.queuedJob]);
   });
 
   test("shows active requests in queue order before ended requests", async ({
