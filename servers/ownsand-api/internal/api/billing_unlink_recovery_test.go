@@ -65,7 +65,16 @@ func TestBillingOwnerUnlinkRecovery(t *testing.T) {
 		{"rejected local commit", connect.CodeInternal},
 	} {
 		t.Run(fault.name, func(t *testing.T) {
-			f := newLinkAttemptFixture(t, "ivy")
+			// Only the scan staged below may look at the link. The background
+			// scan of the app under test runs at worker start, as soon as the
+			// instance holds the lease, which can be after the lost-reply
+			// unlink below. It would then clear the cached link and the unlink
+			// intent before the staged scan checks that they survive it.
+			// WriteOwnerUnlinks stays at its default: the owner unlink path
+			// under test writes the intent.
+			f := newLinkAttemptFixture(t, "ivy", func(o *app.Options) {
+				o.ManualBillingLinkPresence = true
+			})
 			if err := f.link(f.org.OwnerClient, billingAccountA); err != nil {
 				t.Fatal(err)
 			}

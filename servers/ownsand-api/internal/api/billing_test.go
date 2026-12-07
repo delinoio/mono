@@ -747,6 +747,9 @@ func TestBillingOwnershipTransferAndDeletionUnlink(t *testing.T) {
 	t.Parallel()
 	env, fake := billingEnv(t)
 	ctx := context.Background()
+	// RetryPendingUnlinks is lease-gated and returns without work while the
+	// instance still acquires the lease, so wait before staging the retry.
+	env.WaitForLease()
 	org := linkedOrg(t, env, fake, "dave", billingAccountA)
 	fake.Fail(accountstest.MethodUnlinkOrganization, connect.NewError(connect.CodeUnavailable, errors.New("down")))
 	transferAt := env.Clock.Now()
@@ -1605,6 +1608,9 @@ func TestBillingLinkStaleCompletionDoesNothing(t *testing.T) {
 	t.Parallel()
 	f := newLinkAttemptFixture(t, "rosa")
 	ctx := context.Background()
+	// RetryPendingUnlinks is lease-gated and returns without work while the
+	// instance still acquires the lease, so wait before staging the retry.
+	f.env.WaitForLease()
 	gate := f.fake.Hold(accountstest.MethodLinkOrganization)
 	t.Cleanup(gate.Release)
 	done := make(chan error, 1)
