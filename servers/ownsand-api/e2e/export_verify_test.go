@@ -64,10 +64,47 @@ func connectTestDatabase(ctx context.Context, databaseURL string) (*pgx.Conn, er
 	return pgx.ConnectConfig(ctx, config)
 }
 
+// exportVerifyDelay is the wait between the completion of an export and its
+// verification. It is the upload URL lifetime of the control plane (the
+// default of Timing.ExportVerifyDelay, which the end-to-end stack keeps).
+const exportVerifyDelay = 15 * time.Minute
+
+// exportWindow bounds the instant at which one export completed: the export
+// RPC was not sent before start, and the snapshot was already EXPORTED at end.
+type exportWindow struct {
+	start, end time.Time
+}
+
+// checkExportVerifySchedule checks the verification state that the control
+// plane stored for the export of snapID right after it completed. The export
+// must be unverified, and its verification deadline must lie between the
+// start and the end of the export window plus delay. The bounds use the
+// microsecond precision of the database column. Each export needs its own
+// window: the later export takes time that the deadline of an earlier export
+// does not include.
+func checkExportVerifySchedule(snapID string, verified bool, after *time.Time, window exportWindow, delay time.Duration) error {
+	lo := window.start.Add(delay).Truncate(time.Microsecond)
+	hi := window.end.Add(delay).Truncate(time.Microsecond)
+	if hi.Before(window.end.Add(delay)) {
+		hi = hi.Add(time.Microsecond)
+	}
+	if verified {
+		return fmt.Errorf("snapshot %s right after the export is already verified, want unverified", snapID)
+	}
+	if after == nil {
+		return fmt.Errorf("snapshot %s right after the export has no export_verify_after, want a deadline in [%s, %s]", snapID, lo.UTC().Format(time.RFC3339Nano), hi.UTC().Format(time.RFC3339Nano))
+	}
+	if after.Before(lo) || after.After(hi) {
+		return fmt.Errorf("snapshot %s export_verify_after = %s, want a deadline in [%s, %s] (its export window plus %s)", snapID, after.UTC().Format(time.RFC3339Nano), lo.UTC().Format(time.RFC3339Nano), hi.UTC().Format(time.RFC3339Nano), delay)
+	}
+	return nil
+}
+
 // exportOneSnapshot snapshots the sandbox sb with the real agent, exports it
 // to the fake S3 store and waits until it is EXPORTED. It returns the ID of
-// the snapshot and the key prefix of its only export attempt.
-func exportOneSnapshot(ctx context.Context, t *testing.T, s *stack, c *ownsand.Client, sb *ownsand.Sandbox) (snapID, attemptPrefix string) {
+// the snapshot, the key prefix of its only export attempt and the window in
+// which the export completed.
+func exportOneSnapshot(ctx context.Context, t *testing.T, s *stack, c *ownsand.Client, sb *ownsand.Sandbox) (snapID, attemptPrefix string, window exportWindow) {
 	t.Helper()
 	snap, err := sb.Snapshot(ctx)
 	if err != nil {
@@ -75,10 +112,12 @@ func exportOneSnapshot(ctx context.Context, t *testing.T, s *stack, c *ownsand.C
 	}
 	snapID = snap.GetSnapshotId()
 	waitSnapshotReady(ctx, t, c, snapID)
+	window.start = time.Now()
 	if _, err := c.Snapshots().Export(ctx, &ownsandv1.ExportSnapshotRequest{SnapshotId: snapID}); err != nil {
 		t.Fatalf("ExportSnapshot: %v", err)
 	}
 	waitExported(ctx, t, c, snapID)
+	window.end = time.Now()
 	attempts, err := s.exportAttempts(snapID)
 	if err != nil {
 		t.Fatal(err)
@@ -89,7 +128,7 @@ func exportOneSnapshot(ctx context.Context, t *testing.T, s *stack, c *ownsand.C
 	for id := range attempts {
 		attemptPrefix = "organizations/" + s.orgID + "/snapshots/" + snapID + "/attempts/" + id + "/"
 	}
-	return snapID, attemptPrefix
+	return snapID, attemptPrefix, window
 }
 
 func waitForExportVerification(parent context.Context, deadline time.Time, readVerified func(context.Context) (bool, error), readState func(context.Context) (ownsandv1.SnapshotExportState, error)) error {
@@ -163,18 +202,22 @@ func TestSnapshotExportVerification(t *testing.T) {
 	}
 	defer conn.Close(ctx)
 
-	good, goodPrefix := exportOneSnapshot(ctx, t, s, c, sb)
-	bad, badPrefix := exportOneSnapshot(ctx, t, s, c, sb)
+	good, goodPrefix, goodWindow := exportOneSnapshot(ctx, t, s, c, sb)
+	bad, badPrefix, badWindow := exportOneSnapshot(ctx, t, s, c, sb)
 
-	// Both rows wait for their verification time (the upload URL lifetime).
-	for _, id := range []string{good, bad} {
+	// Both rows wait for their verification time (the upload URL lifetime
+	// after their own export).
+	for _, row := range []struct {
+		id     string
+		window exportWindow
+	}{{good, goodWindow}, {bad, badWindow}} {
 		var verified bool
 		var after *time.Time
-		if err := conn.QueryRow(ctx, "SELECT export_verified, export_verify_after FROM snapshots WHERE snapshot_id = $1", id).Scan(&verified, &after); err != nil {
+		if err := conn.QueryRow(ctx, "SELECT export_verified, export_verify_after FROM snapshots WHERE snapshot_id = $1", row.id).Scan(&verified, &after); err != nil {
 			t.Fatal(err)
 		}
-		if verified || after == nil || !after.After(time.Now().Add(10*time.Minute)) {
-			t.Fatalf("snapshot %s right after the export: verified %v, export_verify_after %v; want unverified and about 15 minutes ahead", id, verified, after)
+		if err := checkExportVerifySchedule(row.id, verified, after, row.window, exportVerifyDelay); err != nil {
+			t.Fatal(err)
 		}
 	}
 
