@@ -301,12 +301,19 @@ func TestCursorClaimDuringProfileDeletionRetriesRelease(t *testing.T) {
 	for _, scenario := range []string{"poll", "repeated_demand", "lease_turnover"} {
 		t.Run(scenario, func(t *testing.T) {
 			timing := fastAgentTiming()
-			timing.PollInterval = time.Hour // Each step runs one poll explicitly.
+			// Each step runs one poll explicitly. A PollInterval of one hour is not
+			// enough: the poller also runs a first round right after the lease
+			// acquisition, which under load can land between the failed release
+			// of the admission and the step that waits for exactly one attempt.
+			timing.PollInterval = time.Hour
+			timing.DisableClaimPolling = true
 			const guest = sandrunv1.GuestOs_GUEST_OS_LINUX
 			const id = "bc-deleted-profile"
 			// The blocked admission transaction holds one pool connection, so the
-			// watch and poller need a second one to run at pool_max_conns=1.
-			w := newCursorWorldTiming(t, guest, timing, testenv.WithPoolCapacityAtLeast(t, 2))
+			// watch and poller need more to run at pool_max_conns=1. The sync
+			// tracer raises the pool to the size that its paused query needs.
+			syncTracer := &watchSyncTracer{}
+			w := newCursorWorldTiming(t, guest, timing, syncTracer.option(t))
 			w.cursor.FailClaimCalls(true)
 			holder := holdTxOutsidePool(t, w.env, "DELETE FROM runner_profiles WHERE runner_profile_id = $1", w.profileID)
 			func() {
@@ -325,10 +332,19 @@ func TestCursorClaimDuringProfileDeletionRetriesRelease(t *testing.T) {
 			if n := w.cursor.ClaimCount(id); n != 1 {
 				t.Fatalf("%d claims while admission waits for the profile, want 1", n)
 			}
+			// The deletion also removes the integration from the desired watcher
+			// set. Once a sync sees that, it cancels the watch and the context of
+			// the admission's release call, which then fails with "context
+			// canceled" before it reaches Cursor. The poller would retry such a
+			// release later, but this fixture counts the vendor's attempts.
+			// Pause the next watcher sync until the admission's own failed
+			// release has reached Cursor, so that the attempt count is exact.
+			resumeSync := syncTracer.hold(t)
 			holder.commit()
 			eventually(t, "failed release of the unused vendor claim", func() bool {
 				return w.cursor.ReleaseAttempts(id) == 1
 			})
+			resumeSync()
 			if _, held := w.cursor.Claim(id); !held {
 				t.Fatal("the vendor claim disappeared after the release failed")
 			}
@@ -373,7 +389,9 @@ func TestCursorClaimDuringProfileDeletionRetriesRelease(t *testing.T) {
 				}
 				w.env.Stop()
 				w.cursor.FailClaimCalls(false)
+				// The replica must recover on its own, so it polls again.
 				timing.PollInterval = 200 * time.Millisecond
+				timing.DisableClaimPolling = false
 				var layer layers.Layers
 				replica := w.env.NewReplica(t, testenv.WithLayerOptions(layers.Options{
 					OwnSand: w.fake, AgentTiming: timing, Cursor: cursor.Options{BaseURL: w.cursor.Server.URL},
