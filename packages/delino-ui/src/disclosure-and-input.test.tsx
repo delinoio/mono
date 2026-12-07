@@ -2086,6 +2086,8 @@ describe("NumberInput", () => {
       { locale: "fr-FR", value: "1024.0000000000000001" },
       { locale: "ar-EG", value: "1024.0000000000000001" },
       { locale: "fr-FR", value: "1024,0000000000000001" },
+      { locale: "fr-FR", value: `${"9".repeat(309)}.5` },
+      { locale: "fr-FR", value: `${"9".repeat(309)},5` },
       { locale: "ar-EG", value: "١٠٢٤٫٠٠٠٠٠٠٠٠٠٠٠٠٠٠٠١" },
       { locale: "fr-FR", value: "1024.000", committed: 1024 },
       { locale: "de-DE", value: "1.024", committed: 1024 },
@@ -2124,6 +2126,7 @@ describe("NumberInput", () => {
       if (committed === undefined) {
         expect(input.value).toBe(value);
         expect(draftRef.current?.hasFraction()).toBe(true);
+        expect(draftRef.current?.isInvalid()).toBe(true);
         expect(onValueCommit).not.toHaveBeenCalled();
       } else {
         expect(input.value).toBe(
@@ -2135,6 +2138,40 @@ describe("NumberInput", () => {
           expect.anything(),
         );
       }
+    },
+  );
+
+  test.each(["Enter", "blur"] as const)(
+    "reports no fraction for a long draft with several dots on %s",
+    async (action) => {
+      const draftRef = createRef<NumberInputDraft>();
+      const onValueCommit = rs.fn();
+      render(
+        <NumberInput
+          label="Amount"
+          defaultValue={1}
+          step={1}
+          locale="fr-FR"
+          draftRef={draftRef}
+          onValueCommit={onValueCommit}
+        />,
+      );
+      const input = screen.getByRole<HTMLInputElement>("textbox", {
+        name: "Amount",
+      });
+      const value = `${"9".repeat(309)}.5.5`;
+      await act(async () => fireEvent.input(input, { target: { value } }));
+      expect(draftRef.current?.hasFraction()).toBe(false);
+      expect(draftRef.current?.isInvalid()).toBe(false);
+
+      await act(async () => {
+        if (action === "Enter") {
+          fireEvent.keyDown(input, { key: "Enter" });
+        } else {
+          fireEvent.blur(input);
+        }
+      });
+      expect(draftRef.current?.hasFraction()).toBe(false);
     },
   );
 
