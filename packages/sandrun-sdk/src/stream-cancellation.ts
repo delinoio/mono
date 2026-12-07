@@ -54,21 +54,21 @@ export function withStreamCancellation<T>(
   ): AsyncGenerator<T, void, undefined> {
     const upstream = stream[Symbol.asyncIterator]();
     let needsClose = true;
-    // True while an upstream next() call has not settled.
-    let readPending = false;
+    // True once an external abort ended the wait while the consumer's upstream
+    // next() call was outstanding. The decision is recorded when the wait ends
+    // because the upstream read can settle inside the abort dispatch (for
+    // example from a transport abort listener) before this generator resumes.
+    let readInterrupted = false;
     try {
       while (!signal.aborted) {
         let message: IteratorResult<T> | undefined;
         try {
+          let started = false;
           message = await wait(() => {
-            const next = Promise.resolve(upstream.next());
-            readPending = true;
-            const settled = () => {
-              readPending = false;
-            };
-            next.then(settled, settled);
-            return next;
+            started = true;
+            return Promise.resolve(upstream.next());
           });
+          readInterrupted = started && message === undefined;
         } catch (error) {
           // A regular read failure ends the attempt. Abort still owns cleanup.
           needsClose = signal.aborted;
@@ -90,11 +90,11 @@ export function withStreamCancellation<T>(
         if (closing === undefined) {
           // An external abort that interrupted a pending read must not wait
           // for cleanup: a native async generator queues return() behind the
-          // unsettled next(), so the wait could last as long as the read.
-          // The call above is the only attempt, and closeUpstream never
-          // rejects after an abort without an explicit close, so a late
-          // failure stays observed.
-          if (!(signal.aborted && readPending)) {
+          // unsettled next(), and a transport may settle that next() during
+          // the abort yet still stall return(). The call above is the only
+          // attempt, and closeUpstream never rejects after an abort without
+          // an explicit close, so a late failure stays observed.
+          if (!(signal.aborted && readInterrupted)) {
             await cleanup;
           }
         } else {
