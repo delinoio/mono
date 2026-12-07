@@ -526,6 +526,8 @@
   "integrations.ownSand.dialog.orgRequired": "Geben Sie die OwnSand-Organisations-ID ein.",
   "integrations.ownSand.dialog.keyRequired": "Geben Sie den OwnSand-API-Schlüssel ein.",
   "integrations.ownSand.dialog.stale": "Die OwnSand-Verknüpfung wurde geändert. Schließen Sie diesen Dialog und starten Sie den Vorgang unter „Integrationen“ erneut.",
+  "integrations.ownSand.dialog.removalBlocked": "SandRun entfernt gerade die OwnSand-Verknüpfung, daher kann der API-Schlüssel jetzt nicht ersetzt werden. Schließen Sie diesen Dialog und prüfen Sie „Integrationen“, sobald das Entfernen abgeschlossen ist.",
+  "integrations.ownSand.dialog.linkExists": "Diese Organisation hat bereits eine OwnSand-Verknüpfung, zum Beispiel eine, die ein anderer Administrator gerade erstellt hat. Ihr Schlüssel wurde nicht verwendet. Schließen Sie diesen Dialog und ändern Sie den Schlüssel unter „Integrationen“ mit „API-Schlüssel ersetzen“.",
   "integrations.ownSand.dialog.orgLabel": "OwnSand-Organisations-ID",
   "integrations.ownSand.dialog.keyLabel": "OwnSand-API-Schlüssel",
   "integrations.ownSand.removeDialog.title": "OwnSand-Verknüpfung entfernen?",

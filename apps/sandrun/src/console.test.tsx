@@ -83,6 +83,8 @@ import {
   OrganizationService,
 } from "@delino/sandrun-protos/v1/organization_pb";
 import {
+  OwnSandLinkAlreadyExistsSchema,
+  OwnSandLinkRemovalInProgressSchema,
   OwnSandLinkService,
   type RemoveOwnSandLinkRequest,
   type SetOwnSandLinkRequest,
@@ -2823,6 +2825,189 @@ describe("OwnSand link", () => {
     ]);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(readLink.mock.calls.length).toBeGreaterThan(readsBeforeSubmit);
+  });
+
+  /**
+   * A control plane whose SetOwnSandLink always fails with `failure`. After
+   * the failure the link read reports the competing link, like the server.
+   */
+  function renderLinkConflictFixture(options: {
+    linked: boolean;
+    failure: ConnectError;
+  }) {
+    const mock = createMockTransport();
+    let linked = options.linked;
+    const writes: SetOwnSandLinkRequest[] = [];
+    const readLink = rs.fn(() =>
+      linked
+        ? {
+            link: {
+              organizationId: MOCK_IDS.acme,
+              ownsandLinkId: MOCK_IDS.ownsandAcmeLink,
+              ownsandOrganizationId: MOCK_IDS.ownsandAcme,
+              state: OwnSandLinkState.ACTIVE,
+              credentialSet: true,
+              createTime: { seconds: 1_700_000_000n, nanos: 0 },
+            },
+          }
+        : {},
+    );
+    const linkTransport = createRouterTransport((router) => {
+      router.service(OwnSandLinkService, {
+        getOwnSandLink: readLink,
+        setOwnSandLink(request) {
+          writes.push(request);
+          linked = true;
+          throw options.failure;
+        },
+      });
+    });
+    renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, {
+      transport: {
+        ...mock,
+        unary(method, ...args) {
+          return method.parent === OwnSandLinkService
+            ? linkTransport.unary(method, ...args)
+            : mock.unary(method, ...args);
+        },
+      },
+    });
+    return { writes, readLink };
+  }
+
+  test("explains that a removal in progress blocks a key replacement", async () => {
+    const { writes, readLink } = renderLinkConflictFixture({
+      linked: true,
+      failure: new ConnectError(
+        "the OwnSand link is being removed",
+        Code.FailedPrecondition,
+        undefined,
+        [{ desc: OwnSandLinkRemovalInProgressSchema, value: {} }],
+      ),
+    });
+    const { dialog, input, submit } = await openReplacement("osk_removing");
+    const readsBeforeSubmit = readLink.mock.calls.length;
+
+    await click(submit);
+
+    const notice = await within(dialog).findByRole("alert");
+    expect(notice.textContent).toContain(
+      "SandRun is removing the OwnSand link",
+    );
+    expect(notice.textContent).not.toContain("start again");
+    expect(writes).toMatchObject([
+      {
+        ownsandApiKey: "osk_removing",
+        expectedOwnsandLinkId: MOCK_IDS.ownsandAcmeLink,
+        createOnly: false,
+      },
+    ]);
+    expect(input.value).toBe("");
+    expect(input.disabled).toBe(true);
+    expect(submit.disabled).toBe(true);
+    await waitFor(() =>
+      expect(readLink.mock.calls.length).toBeGreaterThan(readsBeforeSubmit),
+    );
+    // A later refresh of the same link keeps the removal explanation.
+    expect(within(dialog).getByRole("alert").textContent).toContain(
+      "SandRun is removing",
+    );
+  });
+
+  test("keeps the changed-link guidance for a replacement conflict without the removal detail", async () => {
+    const { writes, readLink } = renderLinkConflictFixture({
+      linked: true,
+      failure: new ConnectError(
+        "the OwnSand link changed; refresh and try again",
+        Code.FailedPrecondition,
+      ),
+    });
+    const { dialog, input, submit } = await openReplacement("osk_changed");
+    const readsBeforeSubmit = readLink.mock.calls.length;
+
+    await click(submit);
+
+    const notice = await within(dialog).findByRole("alert");
+    expect(notice.textContent).toContain("Close this dialog and start again");
+    expect(notice.textContent).not.toContain("removing");
+    expect(writes).toHaveLength(1);
+    expect(input.value).toBe("");
+    expect(input.disabled).toBe(true);
+    expect(submit.disabled).toBe(true);
+    await waitFor(() =>
+      expect(readLink.mock.calls.length).toBeGreaterThan(readsBeforeSubmit),
+    );
+  });
+
+  test("a first link request is create-only and reports a competing link without replacing it", async () => {
+    const { writes, readLink } = renderLinkConflictFixture({
+      linked: false,
+      failure: new ConnectError(
+        "the organization already has an OwnSand link; replace its key instead",
+        Code.FailedPrecondition,
+        undefined,
+        [{ desc: OwnSandLinkAlreadyExistsSchema, value: {} }],
+      ),
+    });
+    await click(await screen.findByRole("button", { name: "Link OwnSand" }));
+    const dialog = await screen.findByRole("dialog", { name: "Link OwnSand" });
+    await type(
+      within(dialog).getByRole("textbox", { name: "OwnSand organization ID" }),
+      MOCK_IDS.ownsandAcme,
+    );
+    const key =
+      within(dialog).getByLabelText<HTMLInputElement>("OwnSand API key");
+    await type(key, "osk_first_link");
+    const submit = within(dialog).getByRole<HTMLButtonElement>("button", {
+      name: "Link",
+    });
+    const readsBeforeSubmit = readLink.mock.calls.length;
+
+    await click(submit);
+
+    const notice = await within(dialog).findByRole("alert");
+    expect(notice.textContent).toContain("already has an OwnSand link");
+    expect(notice.textContent).toContain("Replace API key");
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatchObject({
+      ownsandApiKey: "osk_first_link",
+      createOnly: true,
+    });
+    expect(writes[0].expectedOwnsandLinkId).toBeUndefined();
+    expect(key.value).toBe("");
+    expect(key.disabled).toBe(true);
+    expect(submit.disabled).toBe(true);
+    await waitFor(() =>
+      expect(readLink.mock.calls.length).toBeGreaterThan(readsBeforeSubmit),
+    );
+    // The refresh shows the competing link, which the admin can replace.
+    await act(async () => fireEvent.keyDown(dialog, { key: "Escape" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(
+      await screen.findByRole("button", { name: "Replace API key" }),
+    ).toBeTruthy();
+  });
+
+  test("a first link request keeps its form for a failed precondition without the existing-link detail", async () => {
+    const { writes } = renderLinkConflictFixture({
+      linked: false,
+      failure: new ConnectError("Link failed", Code.FailedPrecondition),
+    });
+    await click(await screen.findByRole("button", { name: "Link OwnSand" }));
+    const dialog = await screen.findByRole("dialog", { name: "Link OwnSand" });
+    await type(
+      within(dialog).getByRole("textbox", { name: "OwnSand organization ID" }),
+      MOCK_IDS.ownsandAcme,
+    );
+    await type(within(dialog).getByLabelText("OwnSand API key"), "osk_other");
+    await click(within(dialog).getByRole("button", { name: "Link" }));
+
+    expect(await within(dialog).findByText("Link failed")).toBeTruthy();
+    expect(writes).toHaveLength(1);
+    expect(
+      within(dialog).getByRole<HTMLButtonElement>("button", { name: "Link" })
+        .disabled,
+    ).toBe(false);
   });
 
   test("never keeps the OwnSand API key in the mutation cache", async () => {
@@ -8693,7 +8878,16 @@ describe("audit", () => {
     expect([...first.events, ...second.events, ...third.events]).toEqual(
       all.events,
     );
-    expect(third.nextPageToken).toBe("");
+    // A full page returns the last event ID, so the list ends with an empty
+    // terminal page, as in the production API.
+    expect(third.nextPageToken).toBe(third.events[0].auditEventId);
+    const terminal = await client.listAuditEvents({
+      organizationId,
+      pageSize: 1,
+      pageToken: third.nextPageToken,
+    });
+    expect(terminal.events).toEqual([]);
+    expect(terminal.nextPageToken).toBe("");
   });
 });
 
@@ -13395,7 +13589,11 @@ describe("settings", () => {
     expect(input.value).toBe("4");
   });
 
-  test("keeps a newer cached limit when a delayed save reply arrives", async () => {
+  test("applies a save that commits after a refresh read another limit", async () => {
+    // The gated save commits when it is released, so it is the last write: the
+    // settings revision of its reply is newer than the refreshed organization.
+    // A write that commits before the save reply is covered by the overlapping
+    // read tests below.
     const { input, save, calls, reads, cachedLimit, refetch, settleSave } =
       await openLimitForm(5);
     await type(input, "4");
@@ -13404,8 +13602,8 @@ describe("settings", () => {
     await refetch(2);
     reads.fail = true;
     await settleSave();
-    expect(cachedLimit()).toBe(2);
-    await waitFor(() => expect(input.value).toBe("2"));
+    expect(cachedLimit()).toBe(4);
+    await waitFor(() => expect(input.value).toBe("4"));
     expect(save.disabled).toBe(true);
   });
 
@@ -13420,6 +13618,217 @@ describe("settings", () => {
     expect(cachedLimit()).toBe(4);
     expect(input.value).toBe("4");
     expect(save.disabled).toBe(true);
+  });
+  /**
+   * Opens the limit form on a transport that answers every
+   * `GetOrganization` and `UpdateOrganizationSettings` call from the control
+   * plane state at the time of the call, then holds the reply until the test
+   * releases it, so the replies can arrive in any order. `legacy` removes the
+   * settings revision from the replies, as a control plane without one does.
+   */
+  async function openOverlappingLimitForm(initial: number, legacy = false) {
+    const organizationId = MOCK_IDS.globex;
+    const mock = createMockTransport();
+    const hold = {
+      reads: false,
+      saves: false,
+      failReads: false,
+      replayStaleRead: false,
+    };
+    const held = { reads: [] as (() => void)[], saves: [] as (() => void)[] };
+    let staleRead: Awaited<ReturnType<Transport["unary"]>> | undefined;
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...args) {
+        const isRead = method.name === "GetOrganization";
+        const isSave = method.name === "UpdateOrganizationSettings";
+        if (!isRead && !isSave) return mock.unary(method, ...args);
+        // The call observes the control plane now, even if the reply waits.
+        let response = await mock.unary(method, ...args);
+        if (legacy) {
+          const { organization } = response.message as unknown as {
+            organization: object;
+          };
+          response = {
+            ...response,
+            message: {
+              ...response.message,
+              organization: { ...organization, settingsRevision: 0n },
+            },
+          };
+        }
+        if (isRead && hold.reads) staleRead = response;
+        if (isRead && hold.replayStaleRead && staleRead) {
+          // A read that started after the commit but answers from older state.
+          response = staleRead as typeof response;
+        }
+        if (isRead && hold.failReads) {
+          throw new ConnectError("Request failed", Code.Unavailable);
+        }
+        const queue = isRead && hold.reads ? held.reads : undefined;
+        const saves = isSave && hold.saves ? held.saves : undefined;
+        const target = queue ?? saves;
+        if (target) {
+          await new Promise<void>((release) => target.push(release));
+        }
+        // The replies of both methods are the unary reply of this call.
+        return response as never;
+      },
+    };
+    const client = createClient(OrganizationService, mock);
+    const writeLimit = async (value: number) => {
+      await client.updateOrganizationSettings({
+        organizationId,
+        settings: { maxDevSessionsPerUser: value },
+        updateMask: { paths: [limitPath] },
+      });
+    };
+    await writeLimit(initial);
+    const queryClient = renderConsole(`/orgs/${organizationId}/settings`, {
+      transport,
+    });
+    const input = await screen.findByRole<HTMLInputElement>("textbox", {
+      name: "Limit per user",
+    });
+    const save = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Save limit",
+    });
+    const queryKey = createConnectQueryKey({
+      schema: OrganizationService.method.getOrganization,
+      input: { organizationId },
+      transport,
+      cardinality: "finite",
+    });
+    const cachedLimit = () =>
+      queryClient.getQueryData(queryKey)?.organization?.settings
+        ?.maxDevSessionsPerUser ?? null;
+    const release = async (queue: (() => void)[]) => {
+      await act(async () => queue.shift()!());
+    };
+    return {
+      input,
+      save,
+      hold,
+      held,
+      writeLimit,
+      cachedLimit,
+      /** Starts a read of the organization and holds its reply. */
+      async startHeldRead() {
+        hold.reads = true;
+        void queryClient.refetchQueries({ queryKey, type: "active" });
+        await waitFor(() => expect(held.reads).toHaveLength(1));
+        hold.reads = false;
+      },
+      async refetch() {
+        await act(async () => {
+          await queryClient.refetchQueries({ queryKey, type: "active" });
+        });
+      },
+      releaseRead: () => release(held.reads),
+      releaseSave: () => release(held.saves),
+      async settled() {
+        await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+      },
+    };
+  }
+
+  test("keeps the saved limit when an earlier read arrives first and the follow-up read fails", async () => {
+    const form = await openOverlappingLimitForm(5);
+    // This read started before the save and still answers with 5.
+    await form.startHeldRead();
+    await type(form.input, "4");
+    form.hold.saves = true;
+    await click(form.save);
+    await waitFor(() => expect(form.held.saves).toHaveLength(1));
+    await form.releaseRead();
+    expect(form.cachedLimit()).toBe(5);
+    form.hold.failReads = true;
+    await form.releaseSave();
+    await form.settled();
+    expect(form.cachedLimit()).toBe(4);
+    expect(form.input.value).toBe("4");
+    expect(form.save.disabled).toBe(true);
+  });
+
+  test("keeps the saved limit when the follow-up read answers with older settings", async () => {
+    const form = await openOverlappingLimitForm(5);
+    await form.startHeldRead();
+    await type(form.input, "4");
+    form.hold.saves = true;
+    await click(form.save);
+    await waitFor(() => expect(form.held.saves).toHaveLength(1));
+    // The follow-up read of the save answers with what the earlier read saw.
+    form.hold.replayStaleRead = true;
+    await form.releaseSave();
+    await form.settled();
+    await waitFor(() => expect(form.input.value).toBe("4"));
+    // The stale answer carries the name and role of the organization, but it
+    // must not bring back the limit that the save replaced.
+    expect(form.cachedLimit()).toBe(4);
+    expect(form.save.disabled).toBe(true);
+    await form.releaseRead();
+    expect(form.cachedLimit()).toBe(4);
+  });
+
+  test("keeps a later confirmed write when the save reply arrives last", async () => {
+    const form = await openOverlappingLimitForm(5);
+    await type(form.input, "4");
+    form.hold.saves = true;
+    await click(form.save);
+    await waitFor(() => expect(form.held.saves).toHaveLength(1));
+    // Another admin writes 2 after the save committed; the console reads it.
+    await form.writeLimit(2);
+    await form.refetch();
+    expect(form.cachedLimit()).toBe(2);
+    form.hold.failReads = true;
+    await form.releaseSave();
+    await form.settled();
+    expect(form.cachedLimit()).toBe(2);
+    await waitFor(() => expect(form.input.value).toBe("2"));
+    expect(form.save.disabled).toBe(true);
+  });
+
+  test("keeps a newer draft when the save reply arrives", async () => {
+    const form = await openOverlappingLimitForm(5);
+    await type(form.input, "4");
+    form.hold.saves = true;
+    await click(form.save);
+    await waitFor(() => expect(form.held.saves).toHaveLength(1));
+    await type(form.input, "7");
+    form.hold.failReads = true;
+    await form.releaseSave();
+    await form.settled();
+    expect(form.cachedLimit()).toBe(4);
+    expect(form.input.value).toBe("7");
+    expect(form.save.disabled).toBe(false);
+  });
+
+  test("without a settings revision, applies the saved limit when no read arrived", async () => {
+    const form = await openOverlappingLimitForm(5, true);
+    await type(form.input, "4");
+    form.hold.saves = true;
+    await click(form.save);
+    await waitFor(() => expect(form.held.saves).toHaveLength(1));
+    form.hold.failReads = true;
+    await form.releaseSave();
+    await form.settled();
+    expect(form.cachedLimit()).toBe(4);
+    expect(form.input.value).toBe("4");
+  });
+
+  test("without a settings revision, keeps a read that arrived before the save reply", async () => {
+    const form = await openOverlappingLimitForm(5, true);
+    await type(form.input, "4");
+    form.hold.saves = true;
+    await click(form.save);
+    await waitFor(() => expect(form.held.saves).toHaveLength(1));
+    await form.writeLimit(2);
+    await form.refetch();
+    expect(form.cachedLimit()).toBe(2);
+    form.hold.failReads = true;
+    await form.releaseSave();
+    await form.settled();
+    expect(form.cachedLimit()).toBe(2);
   });
 });
 
