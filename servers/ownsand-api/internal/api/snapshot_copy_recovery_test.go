@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -226,15 +227,64 @@ func TestStateReportOmittedCopyLosesRow(t *testing.T) {
 	}
 }
 
+// TestStateReportOmissionRemovesOnlyTheOmittedDeviceCopy checks that the
+// removal of an omitted copy is scoped to both the reporting device and the
+// omitted snapshot: a report of dev2 that lists B only removes the
+// dev2/A row, and keeps the dev2/B row of the same device and the other/A
+// row of the same snapshot on another device.
+func TestStateReportOmissionRemovesOnlyTheOmittedDeviceCopy(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	org := env.NewOrg("alice")
+	_, _ = setupAgent(t, env, org, nil)
+	snapA := exportedSnapshot(t, org)
+	snapB := exportedSnapshot(t, org)
+	dev2, agent2 := setupAgent(t, env, org, nil)
+	other, agentOther := setupAgent(t, env, org, nil)
+
+	agent2.AddSnapshot(readySnapshotEntry(snapA))
+	agent2.AddSnapshot(readySnapshotEntry(snapB))
+	if n := reportAndWait(t, env, agent2); n != 2 {
+		t.Fatalf("recovered_copies of dev2 = %d, want 2", n)
+	}
+	agentOther.AddSnapshot(readySnapshotEntry(snapA))
+	if n := reportAndWait(t, env, agentOther); n != 1 {
+		t.Fatalf("recovered_copies of the other device = %d, want 1", n)
+	}
+	wantA := []string{dev2.ID, other.ID}
+	sort.Strings(wantA)
+	if got := copyDevices(t, env, snapA); !slices.Equal(got, wantA) {
+		t.Fatalf("copy rows of A before the omitting report = %v, want %v", got, wantA)
+	}
+	if got := copyDevices(t, env, snapB); !slices.Equal(got, []string{dev2.ID}) {
+		t.Fatalf("copy rows of B before the omitting report = %v, want [%s]", got, dev2.ID)
+	}
+
+	// dev2 no longer lists A and still lists B.
+	agent2.ForgetSnapshot(snapA)
+	if n := reportAndWait(t, env, agent2); n != 0 {
+		t.Fatalf("recovered_copies of the omitting report = %d, want 0", n)
+	}
+	if got := copyDevices(t, env, snapA); !slices.Equal(got, []string{other.ID}) {
+		t.Fatalf("copy rows of A after the omitting report = %v, want [%s]", got, other.ID)
+	}
+	if got := copyDevices(t, env, snapB); !slices.Equal(got, []string{dev2.ID}) {
+		t.Fatalf("copy rows of B after the omitting report = %v, want [%s]", got, dev2.ID)
+	}
+}
+
 // TestStateReportCreatesNoCopyRow checks the cases in which a listed copy
 // is not recovered: a snapshot of another organization, a removed device,
-// an incompatible host, and a snapshot that is not exported.
+// a host with another operating system, a host with another architecture,
+// and a snapshot that is not exported.
 func TestStateReportCreatesNoCopyRow(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
 	ctx := context.Background()
 	org := env.NewOrg("alice")
-	_, _ = setupAgent(t, env, org, nil)
+	// The original device holds a running sandbox for each of the subtests that
+	// exports its own snapshot, so it needs more capacity than the default.
+	_, _ = setupAgent(t, env, org, &ownsandv1.DeviceLimits{VcpuCount: 16, MemoryMib: 32768, DiskGib: 400, VcpuOvercommitPercent: 100})
 	snapID := exportedSnapshot(t, org)
 
 	t.Run("foreign organization", func(t *testing.T) {
@@ -249,19 +299,35 @@ func TestStateReportCreatesNoCopyRow(t *testing.T) {
 		}
 	})
 
-	t.Run("incompatible host", func(t *testing.T) {
-		dev := env.EnrollDevice(org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_MACOS, ownsandv1.Arch_ARCH_ARM64)
-		mac := env.NewFakeAgent(dev)
-		mac.HostOS, mac.Arch = ownsandv1.HostOs_HOST_OS_MACOS, ownsandv1.Arch_ARCH_ARM64
-		mac.AddSnapshot(readySnapshotEntry(snapID))
-		mac.Connect()
-		if n := reportAndWait(t, env, mac); n != 0 {
-			t.Fatalf("recovered_copies = %d", n)
-		}
-		if got := copyDevices(t, env, snapID); len(got) != 0 {
-			t.Fatalf("copy rows = %v", got)
-		}
-	})
+	// Each case differs from the exported snapshot's device (Linux/amd64) in
+	// one field only, so dropping either the host OS or the architecture
+	// comparison makes exactly one case recover a copy. Every case exports its
+	// own snapshot, so a copy that a regression recovers in one case cannot
+	// fail the other cases or the later subtests.
+	for _, tc := range []struct {
+		name   string
+		hostOS ownsandv1.HostOs
+		arch   ownsandv1.Arch
+	}{
+		{"incompatible host OS", ownsandv1.HostOs_HOST_OS_MACOS, ownsandv1.Arch_ARCH_AMD64},
+		{"incompatible architecture", ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_ARM64},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// The device and the agent report setup failures on this subtest.
+			dev := env.EnrollDeviceT(t, org.ID, org.OwnerClient, tc.hostOS, tc.arch)
+			other := env.NewFakeAgentT(t, dev)
+			other.HostOS, other.Arch = tc.hostOS, tc.arch
+			exported := exportedSnapshot(t, org)
+			other.AddSnapshot(readySnapshotEntry(exported))
+			other.Connect()
+			if n := reportAndWait(t, env, other); n != 0 {
+				t.Fatalf("recovered_copies = %d", n)
+			}
+			if got := copyDevices(t, env, exported); len(got) != 0 {
+				t.Fatalf("copy rows = %v", got)
+			}
+		})
+	}
 
 	t.Run("removed device", func(t *testing.T) {
 		dev, removed := setupAgent(t, env, org, nil)
@@ -477,11 +543,50 @@ func TestStateReportCopyRecoveryWithOrganizationDeletion(t *testing.T) {
 	}
 }
 
+// deviceStateRow is the device columns that a state report of a device
+// writes, so a test can prove that a report wrote nothing.
+type deviceStateRow struct {
+	state        int16
+	stateEpoch   string
+	lastSeenTime *time.Time
+}
+
+// readDeviceStateRow reads the state, state epoch and last seen time of a
+// device row. A missing row or a failed read fails the test, so a deleted
+// device cannot pass for an unchanged one.
+func readDeviceStateRow(t *testing.T, env *testenv.Env, deviceID string) deviceStateRow {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
+	defer cancel()
+	var row deviceStateRow
+	if err := env.DB.Pool.QueryRow(ctx, "SELECT state, state_epoch, last_seen_time FROM devices WHERE device_id = $1", deviceID).
+		Scan(&row.state, &row.stateEpoch, &row.lastSeenTime); err != nil {
+		t.Fatalf("read the device row of %s: %v", deviceID, err)
+	}
+	return row
+}
+
+// requireDeviceStateRowEqual fails when a field of the device row differs.
+func requireDeviceStateRowEqual(t *testing.T, got, want deviceStateRow) {
+	t.Helper()
+	if got.state != want.state {
+		t.Fatalf("device state = %d, want %d", got.state, want.state)
+	}
+	if got.stateEpoch != want.stateEpoch {
+		t.Fatalf("device state_epoch = %q, want %q", got.stateEpoch, want.stateEpoch)
+	}
+	if (got.lastSeenTime == nil) != (want.lastSeenTime == nil) || (got.lastSeenTime != nil && !got.lastSeenTime.Equal(*want.lastSeenTime)) {
+		t.Fatalf("device last_seen_time = %v, want %v", got.lastSeenTime, want.lastSeenTime)
+	}
+}
+
 // TestStateReportAfterOrganizationDeletionCommits holds the organization lock
 // like a deletion, so that a state report that lists a copy waits for it
 // before it takes any device or snapshot lock. After the deletion commits,
 // the report finds no organization and changes nothing, like a report of a
-// removed device.
+// removed device. The device row of the report survives the organization
+// deletion, so the test also checks that the report leaves its state, state
+// epoch and last seen time as they were.
 func TestStateReportAfterOrganizationDeletionCommits(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
@@ -490,6 +595,7 @@ func TestStateReportAfterOrganizationDeletionCommits(t *testing.T) {
 	snapID := exportedSnapshot(t, org)
 	devB, _ := setupAgent(t, env, org, nil)
 
+	deviceBefore := readDeviceStateRow(t, env, devB.ID)
 	holder := holdFixtureLock(t, env.DB.Pool, organizationUpdateLock, org.ID)
 	reported := reconcileAsync(t, env, devB.ID, snapID)
 	// The report waits for the organization lock, before any device lock.
@@ -507,4 +613,5 @@ func TestStateReportAfterOrganizationDeletionCommits(t *testing.T) {
 	if got := copyDevices(t, env, snapID); len(got) != 0 {
 		t.Fatalf("copy rows after the deletion = %v", got)
 	}
+	requireDeviceStateRowEqual(t, readDeviceStateRow(t, env, devB.ID), deviceBefore)
 }

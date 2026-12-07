@@ -58,6 +58,11 @@ func TestHelperStopSignalsLeaderBeforeGroup(t *testing.T) {
 	if err := h.waitHelperStopped(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	// Skipping the observer would still produce the final signal sequence,
+	// so the probe count proves that the group stop followed an observation.
+	if observed != 2 {
+		t.Fatalf("helper stop probes = %d; want 2", observed)
+	}
 	if err := h.signalHelper(sigCont); err != nil {
 		t.Fatal(err)
 	}

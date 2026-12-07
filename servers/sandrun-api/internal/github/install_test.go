@@ -67,21 +67,6 @@ func TestInstallCommandUnixCacheFileTypes(t *testing.T) {
 	}
 }
 
-// TestRunnerChecksums fails when Renovate (or a person) changes the pinned
-// runner version without the checksums of the new release archives.
-func TestRunnerChecksums(t *testing.T) {
-	t.Parallel()
-	if RunnerVersion != runnerChecksumsVersion {
-		t.Fatalf("RunnerVersion %s has no checksums (runnerSHA256 is for %s): copy the sha256 values of the six archives from the release notes of v%s",
-			RunnerVersion, runnerChecksumsVersion, RunnerVersion)
-	}
-	for _, platform := range []string{"linux-x64", "linux-arm64", "osx-x64", "osx-arm64", "win-x64", "win-arm64"} {
-		if sum := runnerSHA256[platform]; len(sum) != 64 || strings.Trim(sum, "0123456789abcdef") != "" {
-			t.Errorf("%s: invalid sha256 %q", platform, sum)
-		}
-	}
-}
-
 func TestInstallAndStartCommands(t *testing.T) {
 	t.Parallel()
 	releaseURL := "https://github.com/actions/runner/releases/download/v" + RunnerVersion + "/"

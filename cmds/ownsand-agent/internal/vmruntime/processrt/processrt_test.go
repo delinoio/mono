@@ -93,15 +93,46 @@ func buildGuestHelper(ctx context.Context, goCommand, output string, timeout tim
 	return nil
 }
 
+// fakeGoProbeEnv makes a fake go command exit at once. waitExecutable sets it.
+const fakeGoProbeEnv = "OWNSAND_FAKE_GO_PROBE"
+
 // writeFakeGo writes an executable shell script that stands in for the go
-// command and returns its path.
+// command and returns its path. It returns only after the kernel accepts the
+// script for execution.
 func writeFakeGo(t *testing.T, script string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "go")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil {
+	body := "#!/bin/sh\n[ -n \"$" + fakeGoProbeEnv + "\" ] && exit 0\n" + script + "\n"
+	if err := os.WriteFile(path, []byte(body), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	waitExecutable(t, path)
 	return path
+}
+
+// waitExecutable waits until the kernel executes the file at path. Another
+// test of the package can fork a process between the creation of the file
+// and its close. That child keeps the descriptor, which is open for writing,
+// until it calls exec, and the kernel refuses to execute a file that has a
+// writer with "text file busy" (ETXTBSY; golang/go#22315). The refusal ends
+// when the last such child has called exec, and no new child can inherit the
+// descriptor after the close, so one successful run proves that the file
+// stays executable.
+func waitExecutable(t *testing.T, path string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		cmd := exec.Command(path)
+		cmd.Env = append(os.Environ(), fakeGoProbeEnv+"=1")
+		err := cmd.Run()
+		if err == nil {
+			return
+		}
+		if !errors.Is(err, syscall.ETXTBSY) || time.Now().After(deadline) {
+			t.Fatalf("run the fake go command %s: %v", path, err)
+		}
+		time.Sleep(time.Millisecond)
+	}
 }
 
 func TestBuildGuestHelperTimeout(t *testing.T) {
@@ -305,6 +336,8 @@ func startWorker(t *testing.T, v vmruntime.VM) (shell, sleeper int) {
 
 func startWorkerCommand(t *testing.T, v vmruntime.VM, script string) (shell, child int) {
 	t.Helper()
+	// The deadline only bounds a stream that delivers neither a terminal
+	// event nor the PID line; awaitWorkerPIDs fails on ExecExited at once.
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
 	client := guestclient.New(v.Dial)
@@ -325,29 +358,64 @@ func startWorkerCommand(t *testing.T, v vmruntime.VM, script string) (shell, chi
 	if err := s.Send(&ownsandv1.ServeRequest{Frame: datapath.MustNewFrame(1, v.SandboxID(), req)}); err != nil {
 		t.Fatal(err)
 	}
-	var out strings.Builder
+	shell, child, err = awaitWorkerPIDs(s.Receive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return shell, child
+}
+
+// awaitWorkerPIDs reads exec events from receive until stdout holds the
+// newline-terminated line "<child> <shell>" that the worker script prints, and
+// returns the shell PID and the child PID. The RPC stays open after the
+// command ends, so it ends the wait as soon as the command reports ExecExited
+// or ExecFailed, with the status and the stdout and stderr received so far.
+// Without a terminal event, receive's own error (the stream deadline) ends it.
+func awaitWorkerPIDs(receive func() (*ownsandv1.ServeResponse, error)) (shell, child int, err error) {
+	var stdout, stderr strings.Builder
 	for {
-		resp, err := s.Receive()
+		resp, err := receive()
 		if err != nil {
-			t.Fatalf("exec stream: %v (output %q)", err, out.String())
+			return 0, 0, fmt.Errorf("exec stream: %w (stdout %q, stderr %q)", err, stdout.String(), stderr.String())
 		}
 		ev := resp.GetFrame().GetExecEvent()
 		if f := ev.GetFailed(); f != nil {
-			t.Fatalf("exec failed: %v", f)
+			return 0, 0, fmt.Errorf("exec failed: %v (stdout %q, stderr %q)", f, stdout.String(), stderr.String())
 		}
-		out.Write(ev.GetStdout().GetData())
-		if fields := strings.Fields(out.String()); len(fields) == 2 && strings.HasSuffix(out.String(), "\n") {
+		if exited := ev.GetExited(); exited != nil {
+			return 0, 0, fmt.Errorf("worker exited before it printed its PIDs: %s (stdout %q, stderr %q)",
+				describeExecExit(exited), stdout.String(), stderr.String())
+		}
+		stdout.Write(ev.GetStdout().GetData())
+		stderr.Write(ev.GetStderr().GetData())
+		if fields := strings.Fields(stdout.String()); len(fields) == 2 && strings.HasSuffix(stdout.String(), "\n") {
 			child, err = strconv.Atoi(fields[0])
 			if err != nil {
-				t.Fatal(err)
+				return 0, 0, fmt.Errorf("child PID %q: %w", fields[0], err)
 			}
 			shell, err = strconv.Atoi(fields[1])
 			if err != nil {
-				t.Fatal(err)
+				return 0, 0, fmt.Errorf("shell PID %q: %w", fields[1], err)
 			}
-			return shell, child
+			return shell, child, nil
 		}
 	}
+}
+
+// describeExecExit names how a command ended: its exit code or signal, and
+// whether the exec timeout stopped it.
+func describeExecExit(exited *ownsandv1.ExecExited) string {
+	var how string
+	switch exited.GetStatus().(type) {
+	case *ownsandv1.ExecExited_Signal:
+		how = fmt.Sprintf("signal %d", exited.GetSignal())
+	default:
+		how = fmt.Sprintf("exit code %d", exited.GetExitCode())
+	}
+	if exited.GetTimedOut() {
+		how += " (exec timeout)"
+	}
+	return how
 }
 
 // longSandboxDir returns a sandbox directory whose path alone exceeds the
@@ -1763,9 +1831,12 @@ func snapshotSource(t *testing.T, files int) *vmruntime.SnapshotSource {
 }
 
 // helperProcessesOf returns the lines of the process listing that mention dir.
+// The listing requests unlimited command width (-ww): a width-limited
+// listing, which ps uses when COLUMNS is narrow, cuts the long sandbox path
+// and hides a live helper from the search.
 func helperProcessesOf(t *testing.T, dir string) []string {
 	t.Helper()
-	out, err := exec.Command("ps", "-axo", "command").Output()
+	out, err := exec.Command("ps", "-ww", "-axo", "command").Output()
 	if err != nil {
 		t.Fatal(err)
 	}

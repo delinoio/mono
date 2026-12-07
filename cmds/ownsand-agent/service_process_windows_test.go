@@ -447,6 +447,9 @@ type syntheticPayload struct {
 	jobCloses     int
 	waiterDone    chan struct{}
 	waiterCancels chan struct{}
+	// exit is the result of a wait that returns after the termination
+	// (exitsOnTermination). The default is an observed exit with code 1.
+	exit func() (uint32, error)
 }
 
 func newSyntheticPayload(t *testing.T, exitsOnTermination bool) *syntheticPayload {
@@ -456,6 +459,7 @@ func newSyntheticPayload(t *testing.T, exitsOnTermination bool) *syntheticPayloa
 		ops:           windowsPayloadProcessOps(),
 		waiterDone:    make(chan struct{}),
 		waiterCancels: make(chan struct{}),
+		exit:          func() (uint32, error) { return 1, nil },
 	}
 	terminated := make(chan struct{})
 	var job windows.Handle
@@ -472,7 +476,7 @@ func newSyntheticPayload(t *testing.T, exitsOnTermination bool) *syntheticPayloa
 		select {
 		case <-terminated:
 			if exitsOnTermination {
-				return 1, nil
+				return p.exit()
 			}
 			<-cancel
 			close(p.waiterCancels)
@@ -583,5 +587,68 @@ func TestLauncherKeepsPromptExitAfterTermination(t *testing.T) {
 	}
 	if p.terminations != 1 || p.jobCloses != 1 {
 		t.Errorf("termination calls = %d, job handle closes = %d, want one each", p.terminations, p.jobCloses)
+	}
+}
+
+// TestLauncherReportsFailedWaitAfterTermination checks that a waiter that
+// returns an error before it observed the exit does not count as a confirmed
+// exit: the error keeps the earlier stop error and adds the wait failure and
+// the unconfirmed exit. A failed read of the exit code of an exited process is
+// an observed exit and keeps only the stop error. The job handle is closed
+// once in each case.
+func TestLauncherReportsFailedWaitAfterTermination(t *testing.T) {
+	waitErr := errors.New("synthetic wait failure")
+	exitCodeErr := &payloadExitCodeError{err: errors.New("synthetic exit code failure")}
+	for _, tc := range []struct {
+		name        string
+		exit        func() (uint32, error)
+		wantContain []string
+		wantWraps   error
+		wantExact   string
+	}{
+		{
+			name:        "wait failure",
+			exit:        func() (uint32, error) { return 0, waitErr },
+			wantContain: []string{"the service payload did not stop within 0s", waitErr.Error(), "exit was not confirmed"},
+			wantWraps:   waitErr,
+		},
+		{
+			name:      "exit code read failure",
+			exit:      func() (uint32, error) { return 0, exitCodeErr },
+			wantExact: "the service payload did not stop within 0s",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newSyntheticPayload(t, true)
+			p.exit = tc.exit
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			start := p.ops.start
+			p.ops.start = func(c context.Context, job windows.Handle, exe string, args []string, stderr *os.File) (windows.ProcessInformation, error) {
+				child, err := start(c, job, exe, args, stderr)
+				cancel()
+				return child, err
+			}
+			// A long deadline shows that the failed wait does not wait for it.
+			p.ops.exitTimeout = time.Minute
+			code, err := runPayloadProcessWith(ctx, os.Args[0], nil, nil, p.ops)
+			if code != 0 || err == nil {
+				t.Fatalf("forced stop: code %d, error %v", code, err)
+			}
+			if tc.wantExact != "" && err.Error() != tc.wantExact {
+				t.Errorf("launcher error = %q, want %q", err, tc.wantExact)
+			}
+			for _, want := range tc.wantContain {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("launcher error = %q, want it to contain %q", err, want)
+				}
+			}
+			if tc.wantWraps != nil && !errors.Is(err, tc.wantWraps) {
+				t.Errorf("launcher error = %q, want it to wrap %v", err, tc.wantWraps)
+			}
+			if p.terminations != 1 || p.jobCloses != 1 {
+				t.Errorf("termination calls = %d, job handle closes = %d, want one each", p.terminations, p.jobCloses)
+			}
+		})
 	}
 }

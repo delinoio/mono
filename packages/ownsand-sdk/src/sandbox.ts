@@ -177,12 +177,16 @@ export class Sandbox {
     // Reject an unusable interval before the first request, not after it.
     const pollMs = options.pollMs ?? 1000;
     validatePollMs(pollMs);
+    // Keep the signal that the call received: a caller that changes
+    // `options.signal` while the poll runs does not replace the cancellation
+    // that this wait honors.
+    const signal = options.signal;
     for (;;) {
-      const sandbox = await this.get(options.signal);
+      const sandbox = await this.get(signal);
       if (STABLE_STATES.has(sandbox.state)) {
         return sandbox;
       }
-      await this.#ctx.clock.sleep(pollMs, options.signal);
+      await this.#ctx.clock.sleep(pollMs, signal);
     }
   }
 

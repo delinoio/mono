@@ -70,12 +70,23 @@ func TestMain(m *testing.M) {
 
 const orgID = "0192f4b6-7c3a-7def-8abc-0123456789ab"
 
+// clock is the test clock. By default it follows wall time plus the advanced
+// offset. With a non-zero frozen base it never moves except through Advance,
+// so a test can assert an exact interval boundary.
 type clock struct {
-	mu  sync.Mutex
-	off time.Duration
+	mu     sync.Mutex
+	off    time.Duration
+	frozen time.Time
 }
 
-func (c *clock) Now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return time.Now().Add(c.off) }
+func (c *clock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.frozen.IsZero() {
+		return c.frozen.Add(c.off)
+	}
+	return time.Now().Add(c.off)
+}
 func (c *clock) Advance(d time.Duration) {
 	c.mu.Lock()
 	c.off += d
@@ -103,6 +114,10 @@ type envOptions struct {
 	// wrap lets a test observe or pause the calls of the dispatcher into the
 	// sandbox manager; nil passes the manager itself.
 	wrap func(*sandboxes.Manager) ops.Sandboxes
+	// frozenClock makes the dispatcher clock move only through Advance, which
+	// lets a test assert an exact interval boundary. It starts at the real
+	// time of the fixture creation.
+	frozenClock bool
 	// The held-record limits and dispatcher logger can be overridden in tests.
 	maxHeldExecs   int
 	maxHeldFileOps int
@@ -125,6 +140,9 @@ func newEnvWith(t *testing.T, o envOptions) *env {
 		t.Fatal(err)
 	}
 	e := &env{t: t, st: st, m: m, clk: &clock{}}
+	if o.frozenClock {
+		e.clk.frozen = time.Now()
+	}
 	var dispatcherSandboxes ops.Sandboxes = m
 	if o.wrap != nil {
 		dispatcherSandboxes = o.wrap(m)
@@ -713,7 +731,7 @@ func TestExecHeldLimitPerSandbox(t *testing.T) {
 
 func TestExecHeldLimitRejectLog(t *testing.T) {
 	var logs bytes.Buffer
-	e := newEnvWith(t, envOptions{maxHeldExecs: 1, execLog: slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))})
+	e := newEnvWith(t, envOptions{maxHeldExecs: 1, frozenClock: true, execLog: slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))})
 	e.heldExec()
 	req := e.execReq("/bin/sh", "-c", "exit 0")
 	reject := func() {
@@ -744,11 +762,20 @@ func TestExecHeldLimitRejectLog(t *testing.T) {
 			t.Fatalf("unexpected extra logs: %s", &logs)
 		}
 	}
-	for range 10 {
+	// The first rejection warns. The next eight, at the same instant, only
+	// count.
+	for range 9 {
 		reject()
 	}
 	readWarning(1)
-	e.clk.Advance(5 * time.Second)
+	// One nanosecond before the interval ends, the rejection only counts.
+	e.clk.Advance(capacityWarningInterval - time.Nanosecond)
+	reject()
+	if logs.Len() != 0 {
+		t.Fatalf("warning before the interval ended: %s", &logs)
+	}
+	// At exactly the interval, the rejection warns and the count includes it.
+	e.clk.Advance(time.Nanosecond)
 	reject()
 	readWarning(10)
 }
@@ -1135,14 +1162,48 @@ func TestAwaitGate(t *testing.T) {
 			t.Fatalf("outcome %v result %v", got, r)
 		}
 	})
+	// The timeout case runs in virtual time, so it checks the timer arm itself:
+	// an immediate gateTimedOut ends at 0ms and a helper without a timer arm
+	// ends at 40ms with the fallback result below. Both fail the 20ms check
+	// without relying on the cutoff of the test binary.
 	t.Run("never reached", func(t *testing.T) {
-		start := time.Now()
-		if got, _ := awaitGate(make(chan struct{}), make(chan int, 1), 20*time.Millisecond); got != gateTimedOut {
-			t.Fatalf("outcome %v", got)
-		}
-		if time.Since(start) > 5*time.Second {
-			t.Fatal("wait was not bounded")
-		}
+		synctest.Test(t, func(t *testing.T) {
+			const (
+				bound    = 20 * time.Millisecond
+				fallback = 2 * bound
+			)
+			observed := make(chan struct{})
+			done := make(chan int, 1)
+			// The fallback lets a helper without a timer arm return with a
+			// distinguishable outcome instead of blocking until the binary times
+			// out.
+			fallbackEnded := make(chan struct{})
+			go func() {
+				defer close(fallbackEnded)
+				time.Sleep(fallback)
+				done <- 1
+			}()
+			// The bubble ends only when every goroutine in it has ended, so wait
+			// for the fallback even when awaitGate returned before it fired.
+			defer func() { <-fallbackEnded }()
+			type result struct {
+				outcome gateOutcome
+				elapsed time.Duration
+			}
+			finished := make(chan result, 1)
+			begin := time.Now()
+			go func() {
+				outcome, _ := awaitGate(observed, done, bound)
+				finished <- result{outcome: outcome, elapsed: time.Since(begin)}
+			}()
+			got := <-finished
+			if got.outcome != gateTimedOut {
+				t.Fatalf("outcome %v, want gateTimedOut", got.outcome)
+			}
+			if got.elapsed != bound {
+				t.Fatalf("awaitGate returned after %v, want exactly the %v bound", got.elapsed, bound)
+			}
+		})
 	})
 }
 
@@ -1837,6 +1898,11 @@ func (e *env) requireFileOpError(req proto.Message, code ownsandv1.ErrorCode, me
 	}
 }
 
+// capacityWarningInterval is the documented minimum time between two capacity
+// warnings of one sandbox. The tests keep their own copy so a change of the
+// production interval is noticed.
+const capacityWarningInterval = 5 * time.Second
+
 const (
 	fileOpExpiredMessage  = "operation expired, or the caller's clock may be behind"
 	fileOpCapacityMessage = "agent file operation capacity for this sandbox reached"
@@ -1849,9 +1915,15 @@ func TestFileOpHeldLimitEvictsOldestIdle(t *testing.T) {
 	e.requireGuestNotFound(first)
 	e.clk.Advance(time.Second)
 	e.requireGuestNotFound(second)
+	// Reuse the first record, so it was created first but used last. Evicting
+	// by creation order would then expire the first record, and only eviction
+	// by last use expires the second.
+	e.clk.Advance(time.Second)
+	e.requireGuestNotFound(first)
+	e.clk.Advance(time.Second)
 	e.requireGuestNotFound(e.readReq(path))
-	e.requireFileOpError(first, ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, fileOpExpiredMessage)
-	e.requireGuestNotFound(second)
+	e.requireFileOpError(second, ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, fileOpExpiredMessage)
+	e.requireGuestNotFound(first)
 }
 
 type holdFileReadSink struct {
@@ -1976,7 +2048,7 @@ func TestFileOpHeldLimitPerSandbox(t *testing.T) {
 func TestFileOpHeldLimitRejectLog(t *testing.T) {
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	e := newEnvWith(t, envOptions{maxHeldFileOps: 1, execLog: logger})
+	e := newEnvWith(t, envOptions{maxHeldFileOps: 1, frozenClock: true, execLog: logger})
 	path := filepath.Join(t.TempDir(), "file")
 	if err := os.WriteFile(path, []byte("hello"), 0o600); err != nil {
 		t.Fatal(err)
@@ -2010,11 +2082,20 @@ func TestFileOpHeldLimitRejectLog(t *testing.T) {
 			t.Fatalf("unexpected extra logs: %s", &logs)
 		}
 	}
-	for range 10 {
+	// The first rejection warns. The next eight, at the same instant, only
+	// count.
+	for range 9 {
 		reject()
 	}
 	readWarning(1)
-	e.clk.Advance(5 * time.Second)
+	// One nanosecond before the interval ends, the rejection only counts.
+	e.clk.Advance(capacityWarningInterval - time.Nanosecond)
+	reject()
+	if logs.Len() != 0 {
+		t.Fatalf("warning before the interval ended: %s", &logs)
+	}
+	// At exactly the interval, the rejection warns and the count includes it.
+	e.clk.Advance(time.Nanosecond)
 	reject()
 	readWarning(10)
 	release()

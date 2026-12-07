@@ -75,24 +75,33 @@ func TestCheckVMDirAbsent(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(vmsDir, "present"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	// A dangling symlink is still an entry in the VMs directory: stat reports
+	// it as missing, lstat does not. Creating a symlink needs a privilege on
+	// Windows, so the case is skipped there when it is not granted.
+	dangling := os.Symlink(filepath.Join(vmsDir, "no-such-target"), filepath.Join(vmsDir, "dangling")) == nil
 	for _, tc := range []struct {
-		name string
-		id   string
-		ok   bool
+		name    string
+		id      string
+		ok      bool
+		symlink bool
 	}{
 		{name: "missing directory", id: "missing", ok: true},
 		{name: "existing directory", id: "present"},
+		{name: "dangling symlink", id: "dangling", symlink: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			if tc.symlink && !dangling {
+				t.Skip("cannot create a symlink in this environment")
+			}
 			if err := checkVMDirAbsent(vmsDir, tc.id); (err == nil) != tc.ok {
 				t.Fatalf("checkVMDirAbsent() = %v, want success %v", err, tc.ok)
 			}
 		})
 	}
-	// A stat error that is not "does not exist" is not proof of removal. It is
+	// An lstat error that is not "does not exist" is not proof of removal. It is
 	// injected because no real path gives such an error on every OS.
-	t.Run("stat error that is not a missing path", func(t *testing.T) {
+	t.Run("lstat error that is not a missing path", func(t *testing.T) {
 		t.Parallel()
 		denied := func(name string) (os.FileInfo, error) {
 			return nil, &fs.PathError{Op: "stat", Path: name, Err: fs.ErrPermission}

@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -208,8 +209,58 @@ func TestUTF8JSONUnderOEMCodePages(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got, err := parseImageList(legacy); err == nil && len(got) == len(localizedImages) && got[1] == localizedImages[1] {
+			if legacyListUnchanged(legacy, localizedImages) {
 				t.Logf("code page %d did not change the unwrapped PowerShell output; this run does not reproduce the problem", cp)
+			}
+		})
+	}
+}
+
+// legacyListUnchanged reports whether the unwrapped PowerShell output decodes
+// to exactly the expected image list, so the code page did not change any
+// name. It compares every row, because a code page can damage the names of
+// only some of the editions.
+func legacyListUnchanged(legacy []byte, want []wimImage) bool {
+	got, err := parseImageList(legacy)
+	return err == nil && slices.Equal(got, want)
+}
+
+// TestLegacyListUnchanged checks the decision of the legacy control: only a
+// list that equals the complete expected list is reported as unchanged.
+func TestLegacyListUnchanged(t *testing.T) {
+	// wimImage carries the JSON names that the PowerShell pipeline writes.
+	psList := func(images []wimImage) []byte {
+		out, err := json.Marshal(images)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	changed := func(mutate func([]wimImage)) []wimImage {
+		images := slices.Clone(localizedImages)
+		mutate(images)
+		return images
+	}
+	tests := []struct {
+		name   string
+		output []byte
+		want   bool
+	}{
+		{"all rows unchanged", psList(localizedImages), true},
+		{"only the Korean name changed", psList(changed(func(im []wimImage) { im[2].Name = "Windows 11 ?? ???" })), false},
+		{"only the Chinese name changed", psList(changed(func(im []wimImage) { im[4].Name = "Windows 11 ??? ??" })), false},
+		{"only the Latin name changed", psList(changed(func(im []wimImage) { im[3].Name = "Windows 11 ?dition Int?grale" })), false},
+		{"only the first row changed", psList(changed(func(im []wimImage) { im[0].Name = "Windows 11 Home" })), false},
+		{"the Japanese row stays and another index changed", psList(changed(func(im []wimImage) { im[3].Index = 9 })), false},
+		{"a row was dropped", psList(localizedImages[:4]), false},
+		{"a row was added", psList(append(slices.Clone(localizedImages), wimImage{6, "Windows 11 Education"})), false},
+		{"not JSON", []byte("not json"), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := legacyListUnchanged(tt.output, localizedImages); got != tt.want {
+				t.Errorf("legacyListUnchanged = %v, want %v for %s", got, tt.want, tt.output)
 			}
 		})
 	}

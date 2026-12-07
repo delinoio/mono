@@ -59,13 +59,12 @@ func runServiceLauncherWith(cfg config.Config, args []string, dispatch func(stri
 			return exitError, false
 		}
 		payloads := servicePayloads(dir)
-		payload, err := payloads.Recover()
+		payload, err := payloads.Prepare(func(message string, err error) {
+			logger.Warn(message, "error", err)
+		})
 		if err != nil {
 			logger.Error("recover the service payload", "error", err)
 			return exitError, false
-		}
-		if err := payloads.Prune(payload); err != nil {
-			logger.Warn("remove obsolete service payloads", "error", err)
 		}
 		started, err := payloadFileInfo(payload.Path)
 		if err != nil {

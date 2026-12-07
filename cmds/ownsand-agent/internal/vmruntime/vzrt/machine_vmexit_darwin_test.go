@@ -42,3 +42,19 @@ func TestVMExitReleaseAfterNotificationDrivenExit(t *testing.T) {
 		t.Fatal("Release returned while the watcher goroutine was still active")
 	}
 }
+
+// TestVMExitStateReportsAStateThatCleanupPublished covers a cleanup that
+// confirmed a failed VM by reading its state: no notification carries the
+// state, and State must report the published Error, not the zero value.
+func TestVMExitStateReportsAStateThatCleanupPublished(t *testing.T) {
+	for _, want := range []vz.VirtualMachineState{vz.VirtualMachineStateError, vz.VirtualMachineStateStopped} {
+		exit := WatchVMExit(make(chan vz.VirtualMachineState))
+		t.Cleanup(exit.Release)
+		exit.watcher.publishExit(want)
+		// A later competing observation does not replace the published state.
+		exit.watcher.publishExit(vz.VirtualMachineStateRunning)
+		if got := exit.State(); got != want {
+			t.Fatalf("state = %v, want %v", got, want)
+		}
+	}
+}

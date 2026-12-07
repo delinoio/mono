@@ -9,9 +9,57 @@ import (
 	"testing"
 )
 
+// rootfsGrowthMinKiB is the root file system capacity the guest must report
+// after the 2 GiB disk was created. It allows for ext4 overhead on the 2 GiB
+// disk, as in the Hyper-V test.
+const rootfsGrowthMinKiB = 1536 * 1024
+
+// requireRootfsBelowGrowthThreshold rejects a root file system image whose file
+// length already reaches the capacity that checkLinuxRootfsGrowth requires: a
+// guest that boots such an image reports the capacity without any growth, so
+// the growth check could pass although the guest never resized its file system.
+func requireRootfsBelowGrowthThreshold(size int64) error {
+	const limit = int64(rootfsGrowthMinKiB) * 1024
+	if size >= limit {
+		return fmt.Errorf("the root file system image is %d bytes, which must stay below %d bytes (%d KiB) so that the growth check proves that the guest resized it: build a smaller image, for example with cmds/ownsand-agent/images/linux/build-image.sh <arch> <output-dir> 256", size, limit, rootfsGrowthMinKiB)
+	}
+	return nil
+}
+
+func TestRequireRootfsBelowGrowthThreshold(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		size int64
+		pass bool
+	}{
+		{name: "256 MiB default image", size: 256 << 20, pass: true},
+		{name: "1 GiB image", size: 1 << 30, pass: true},
+		{name: "one byte below the threshold", size: 1610612735, pass: true},
+		{name: "at the threshold", size: 1610612736},
+		{name: "2 GiB image", size: 2147483648},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := requireRootfsBelowGrowthThreshold(tc.size)
+			if tc.pass {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("size %d was accepted", tc.size)
+			}
+			for _, want := range []string{strconv.FormatInt(tc.size, 10), "1610612736", "build-image.sh"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("error %q does not mention %q", err, want)
+				}
+			}
+		})
+	}
+}
+
 func checkLinuxRootfsGrowth(out string) error {
-	// Allow for ext4 overhead on the 2 GiB disk, as in the Hyper-V test.
-	const minKiB = 1536 * 1024
+	const minKiB = rootfsGrowthMinKiB
 	lines := strings.SplitN(out, "\n", 4)
 	if len(lines) < 3 {
 		return fmt.Errorf("missing df row: %q", out)

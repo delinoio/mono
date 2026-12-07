@@ -247,8 +247,8 @@ func TestRelayAcceptanceWhileCallerWriteStalls(t *testing.T) {
 			if tc.wantExited {
 				// The terminal event is separate from the RPC status: an OK status
 				// and a stream close must not hide a dropped exit event.
-				if n := len(result.events); n == 0 || result.events[n-1].GetExited() == nil || result.events[n-1].GetExited().GetExitCode() != 0 {
-					t.Errorf("events %v, want a final Exited event with exit code 0", result.events)
+				if !endsWithZeroExitCode(result.events) {
+					t.Errorf("events %v, want a final Exited event with an explicit exit code 0", result.events)
 				}
 			}
 			if got := connect.CodeOf(result.err); (tc.wantCode == 0 && result.err != nil) || (tc.wantCode != 0 && got != tc.wantCode) {

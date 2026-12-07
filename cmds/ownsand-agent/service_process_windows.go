@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -134,6 +135,13 @@ func runPayloadProcessWith(ctx context.Context, exe string, args []string, stder
 		defer timer.Stop()
 		select {
 		case <-done:
+			// The waiter also returns when the wait itself fails, before it saw
+			// the process handle signal. That is no observed exit. A failed
+			// read of the exit code of an exited process is one, and keeps its
+			// meaning: the stop error alone.
+			if waitErr != nil && !errors.As(waitErr, new(*payloadExitCodeError)) {
+				stopErr = fmt.Errorf("%w: wait for the service payload exit: %w: the service payload exit was not confirmed after the job was terminated", stopErr, waitErr)
+			}
 		case <-timer.C:
 			// Windows accepted the termination, but the exit is not observable.
 			// Kill-on-close gives Windows another way to end the job. Release
@@ -170,6 +178,19 @@ func runPayloadProcessWith(ctx context.Context, exe string, args []string, stder
 	}
 }
 
+// payloadExitCodeError reports that the payload exited but its exit code could
+// not be read. The exit was observed, unlike a failed wait.
+type payloadExitCodeError struct{ err error }
+
+func (e *payloadExitCodeError) Error() string {
+	return fmt.Sprintf("read the service payload exit code: %v", e.err)
+}
+
+func (e *payloadExitCodeError) Unwrap() error { return e.err }
+
+// waitPayloadProcess waits until the process exits and returns its exit code.
+// A failure to read the exit code of an exited process is a payloadExitCodeError;
+// any other error means that the wait did not observe the exit.
 func waitPayloadProcess(process windows.Handle, cancel <-chan struct{}) (uint32, error) {
 	for {
 		select {
@@ -186,8 +207,10 @@ func waitPayloadProcess(process windows.Handle, cancel <-chan struct{}) (uint32,
 		switch state {
 		case windows.WAIT_OBJECT_0:
 			var code uint32
-			err := windows.GetExitCodeProcess(process, &code)
-			return code, err
+			if err := windows.GetExitCodeProcess(process, &code); err != nil {
+				return code, &payloadExitCodeError{err: err}
+			}
+			return code, nil
 		case uint32(windows.WAIT_TIMEOUT):
 			continue
 		default:

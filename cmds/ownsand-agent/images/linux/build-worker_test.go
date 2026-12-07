@@ -216,6 +216,12 @@ case "$1" in
     exit
     ;;
   version)
+    if [ "${STUB_HOLD_DOCKER_VERSION:-}" = yes ]; then
+      printf '%s\n' "$$" > "$STUB_LOG_DIR/docker-version.pid"
+      sleep 600 &
+      printf '%s\n' "$!" > "$STUB_LOG_DIR/docker-version.child"
+      wait
+    fi
     [ -n "${STUB_DOCKER_NATIVE_PLATFORM:-}" ] || exit 1
     printf '%s\n' "$STUB_DOCKER_NATIVE_PLATFORM"
     exit
@@ -603,20 +609,306 @@ func TestBuildImageStalledDockerImageInspectDoesNotPull(t *testing.T) {
 	b.requireNoStage()
 }
 
+// invalidDockerTimeouts are values of OWNSAND_BUILD_DOCKER_TIMEOUT that both
+// wrappers reject: not a positive decimal number of whole seconds, or above the
+// cap of 3600 seconds.
+var invalidDockerTimeouts = []string{
+	"0", "00", "0000", "-1", "1.5", "soon", "1e3", "5s", "3601", "03601",
+	"99999999999999999999", "000099999999999999999999",
+}
+
+// requireInvalidDockerTimeoutDiagnostic fails unless the wrapper exited with
+// status 2 and named the variable.
+func requireInvalidDockerTimeoutDiagnostic(t *testing.T, out string, err error) {
+	t.Helper()
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 2 {
+		t.Fatalf("want exit 2, got %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "OWNSAND_BUILD_DOCKER_TIMEOUT must be a positive number of seconds") {
+		t.Fatalf("missing diagnostic:\n%s", out)
+	}
+}
+
+// requireNoDockerRequest fails when the Docker stub recorded anything, because
+// a rejected timeout must exit before the wrapper asks Docker for anything.
+func requireNoDockerRequest(t *testing.T, logs string) {
+	t.Helper()
+	entries, err := os.ReadDir(logs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		names := make([]string, 0, len(entries))
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		t.Fatalf("a rejected timeout must not reach Docker, but the stubs recorded %v", names)
+	}
+}
+
 func TestBuildImageRejectsInvalidDockerTimeout(t *testing.T) {
 	t.Parallel()
-	for _, value := range []string{"0", "-1", "1.5", "soon"} {
+	for _, value := range invalidDockerTimeouts {
 		t.Run(value, func(t *testing.T) {
 			t.Parallel()
 			b := newImageBuild(t)
 			out, err := b.run("amd64", "OWNSAND_BUILD_DOCKER_TIMEOUT="+value)
-			var exitErr *exec.ExitError
-			if !errors.As(err, &exitErr) || exitErr.ExitCode() != 2 {
-				t.Fatalf("want exit 2, got %v\n%s", err, out)
+			requireInvalidDockerTimeoutDiagnostic(t, out, err)
+			requireNoDockerRequest(t, b.logs)
+			b.requireNoStage()
+		})
+	}
+}
+
+func TestBuildKernelRejectsInvalidDockerTimeout(t *testing.T) {
+	t.Parallel()
+	for _, value := range invalidDockerTimeouts {
+		t.Run(value, func(t *testing.T) {
+			t.Parallel()
+			b := newKernelBuild(t)
+			out, err := b.run(nil, "OWNSAND_BUILD_DOCKER_TIMEOUT="+value)
+			requireInvalidDockerTimeoutDiagnostic(t, out, err)
+			requireNoDockerRequest(t, b.logs)
+			b.requireNoStage()
+		})
+	}
+}
+
+// TestDockerTimeoutIsParsedAsDecimalSeconds sources build-worker.sh, as both
+// wrappers do, and reads the bound that run_docker_request would apply. Bash
+// arithmetic reads a leading zero as octal, so 08 and 09 once aborted the
+// wrapper and 010 once meant 8 seconds.
+func TestDockerTimeoutIsParsedAsDecimalSeconds(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skipf("bash is not available: %v", err)
+	}
+	worker, err := filepath.Abs("build-worker.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, value, want string }{
+		{"default", "", "60"},
+		{"ordinary", "45", "45"},
+		{"one", "1", "1"},
+		{"leading zero eight", "08", "8"},
+		{"leading zero nine", "09", "9"},
+		{"leading zero ten", "010", "10"},
+		{"many leading zeros", "0000060", "60"},
+		{"cap", "3600", "3600"},
+		{"cap with leading zero", "03600", "3600"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cmd := exec.Command("bash", "-c", `set -euo pipefail; source "$1"; printf '%s' "$docker_request_timeout"`, "bash", worker)
+			cmd.Env = append(os.Environ(), "OWNSAND_BUILD_DOCKER_TIMEOUT="+tc.value)
+			out, err := cmd.CombinedOutput()
+			if err != nil || string(out) != tc.want {
+				t.Fatalf("want %q, got %q (%v)", tc.want, out, err)
 			}
-			if !strings.Contains(out, "OWNSAND_BUILD_DOCKER_TIMEOUT must be a positive number of seconds") {
-				t.Fatalf("missing diagnostic:\n%s", out)
+		})
+	}
+}
+
+func TestBuildAcceptsDecimalDockerTimeoutWithLeadingZeros(t *testing.T) {
+	t.Parallel()
+	for _, value := range []string{"08", "09", "010"} {
+		t.Run("image "+value, func(t *testing.T) {
+			t.Parallel()
+			b := newImageBuild(t)
+			if out, err := b.run("amd64", "OWNSAND_BUILD_DOCKER_TIMEOUT="+value); err != nil {
+				t.Fatalf("build failed: %v\n%s", err, out)
 			}
+			b.requireImage("amd64")
+			b.requireNoStage()
+		})
+		t.Run("kernel "+value, func(t *testing.T) {
+			t.Parallel()
+			b := newKernelBuild(t)
+			if out, err := b.run(nil, "OWNSAND_BUILD_DOCKER_TIMEOUT="+value); err != nil {
+				t.Fatalf("build failed: %v\n%s", err, out)
+			}
+			b.requireOutputPair("kernel", "config")
+			b.requireNoStage()
+		})
+	}
+}
+
+// signalAtRegistrationHook is a BASH_ENV file for the wrapper under test. It
+// delivers a signal to the wrapper at the one point where a worker exists and
+// build_worker_pid does not yet name it: a DEBUG trap fires before the
+// assignment that registers the PID, so the trapped signal is handled right
+// there, as when a signal arrives between the fork and the assignment. The
+// trap records the PID of the fresh job in $INJECT_PID_FILE first. $INJECT_AT
+// is the text of the assignment and $INJECT_NTH selects the n-th time it
+// runs. The file removes BASH_ENV from the environment, so only the wrapper
+// itself, not the scripts and workers that it starts, carries the trap.
+const signalAtRegistrationHook = `unset BASH_ENV
+__inject_count=0
+__inject_at_registration() {
+  case "$BASH_COMMAND" in
+    "$INJECT_AT")
+      __inject_count=$((__inject_count + 1))
+      if [ "$__inject_count" -eq "$INJECT_NTH" ]; then
+        printf '%s\n' "$!" > "$INJECT_PID_FILE"
+        kill -"$INJECT_SIGNAL" "$$"
+      fi
+      ;;
+  esac
+  return 0
+}
+set -T
+trap __inject_at_registration DEBUG
+`
+
+// Commands that register a worker, as Bash reports them to a DEBUG trap.
+const (
+	registerBuildWorker   = "build_worker_pid=$!"
+	registerDockerRequest = `build_worker_pid="$pid"`
+)
+
+// signalAtRegistration returns the environment that makes the wrapper receive
+// the signal when it is about to register the nth worker that the assignment
+// at registers, and the file that receives the PID of that worker.
+func signalAtRegistration(t *testing.T, at string, nth int, sig syscall.Signal) (env []string, pidFile string) {
+	t.Helper()
+	dir := t.TempDir()
+	hook := filepath.Join(dir, "hook.sh")
+	if err := os.WriteFile(hook, []byte(signalAtRegistrationHook), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pidFile = filepath.Join(dir, "unregistered.pid")
+	// A wrapper that fails to stop the worker must not leave it running after
+	// the test, whether the test failed on the wrapper's exit or on the worker.
+	t.Cleanup(func() {
+		data, err := os.ReadFile(pidFile)
+		if err != nil {
+			return
+		}
+		if pid, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil {
+			if proc, err := os.FindProcess(pid); err == nil {
+				_ = proc.Kill()
+			}
+		}
+	})
+	return []string{
+		"BASH_ENV=" + hook,
+		"INJECT_AT=" + at,
+		"INJECT_NTH=" + strconv.Itoa(nth),
+		"INJECT_SIGNAL=" + strconv.Itoa(int(sig)),
+		"INJECT_PID_FILE=" + pidFile,
+	}, pidFile
+}
+
+// requireUnregisteredWorkerReaped checks, after the wrapper has exited, that
+// the worker which the signal caught before registration ended with the
+// wrapper. A worker left behind is the defect: it keeps running against a
+// staging directory that the wrapper removed.
+func requireUnregisteredWorkerReaped(t *testing.T, pidFile string) {
+	t.Helper()
+	data, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatalf("the signal never reached the wrapper at a worker registration: %v", err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil {
+		t.Fatalf("%s: %v", pidFile, err)
+	}
+	proc, err := os.FindProcess(pid)
+	if err != nil {
+		return
+	}
+	// The wrapper reaped the worker before it exited, so a live process is a
+	// leak and no polling is needed. The short poll absorbs only the kernel
+	// finishing the exit of a killed process group.
+	deadline := time.Now().Add(2 * time.Second)
+	for proc.Signal(syscall.Signal(0)) == nil {
+		if time.Now().After(deadline) {
+			_ = proc.Kill()
+			t.Fatalf("the worker %d that was forked before its registration is still running", pid)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// holdStdin gives cmd a standard input that stays open until the test ends. The
+// Docker stub that holds a container waits for a line on it; an input that is
+// already closed would release the worker on its own and hide a leak.
+func holdStdin(t *testing.T, cmd *exec.Cmd) {
+	t.Helper()
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stdin.Close() })
+}
+
+// TestSignalBetweenWorkerLaunchAndRegistrationReapsWorker delivers each
+// termination signal after the wrapper forked a worker and before it stored the
+// worker's PID. The wrapper must still stop and reap the worker before it
+// removes staging, and exit with the documented signal status.
+func TestSignalBetweenWorkerLaunchAndRegistrationReapsWorker(t *testing.T) {
+	t.Parallel()
+	for _, sig := range terminationSignals {
+		t.Run("image guest build/"+sig.name, func(t *testing.T) {
+			t.Parallel()
+			b := newImageBuild(t)
+			env, pidFile := signalAtRegistration(t, registerBuildWorker, 1, sig.signal)
+			cmd := b.command("amd64", append(env, "STUB_STALL_GUEST=yes")...)
+			logPath := filepath.Join(b.logs, "wrapper.log")
+			startLogged(t, cmd, logPath)
+			requireExitCode(t, cmd, logPath, sig.status)
+			requireUnregisteredWorkerReaped(t, pidFile)
+			b.requireNoStage()
+		})
+		t.Run("image nested kernel wrapper/"+sig.name, func(t *testing.T) {
+			t.Parallel()
+			b := newImageBuild(t)
+			// A kernel wrapper that never finishes and does not touch the stage
+			// keeps the test about the job table: a real wrapper would also end
+			// by itself once the image wrapper removed the stage it writes to.
+			held := "#!/usr/bin/env bash\nexec sleep 600\n"
+			if err := os.WriteFile(filepath.Join(filepath.Dir(b.script), "build-kernel.sh"), []byte(held), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			// The guest build and the rootfs container come first; the third
+			// worker is the nested kernel wrapper.
+			env, pidFile := signalAtRegistration(t, registerBuildWorker, 3, sig.signal)
+			cmd := b.command("arm64", env...)
+			logPath := filepath.Join(b.logs, "wrapper.log")
+			startLogged(t, cmd, logPath)
+			requireExitCode(t, cmd, logPath, sig.status)
+			requireUnregisteredWorkerReaped(t, pidFile)
+			b.requireNoStage()
+		})
+		t.Run("kernel container start/"+sig.name, func(t *testing.T) {
+			t.Parallel()
+			b := newKernelBuild(t)
+			b.writeOutput("vmlinux", "previous kernel")
+			b.writeOutput("vmlinux.config", "previous config")
+			env, pidFile := signalAtRegistration(t, registerBuildWorker, 1, sig.signal)
+			cmd := b.command(t.Context(), "./vmlinux", nil, append(env, "STUB_HOLD_DOCKER=kernel")...)
+			holdStdin(t, cmd)
+			logPath := filepath.Join(b.logs, "wrapper.log")
+			startLogged(t, cmd, logPath)
+			requireExitCode(t, cmd, logPath, sig.status)
+			requireUnregisteredWorkerReaped(t, pidFile)
+			if left := containersLeft(t, b.logs); len(left) != 0 {
+				t.Fatalf("the build left containers: %v\n%s", left, readLogFile(t, logPath))
+			}
+			b.requireOutputPair("previous kernel", "previous config")
+			b.requireNoStage()
+		})
+		t.Run("kernel interruptible Docker request/"+sig.name, func(t *testing.T) {
+			t.Parallel()
+			b := newKernelBuild(t)
+			env, pidFile := signalAtRegistration(t, registerDockerRequest, 1, sig.signal)
+			cmd := b.command(t.Context(), "./vmlinux", nil, append(env, "STUB_HOLD_DOCKER_VERSION=yes")...)
+			logPath := filepath.Join(b.logs, "wrapper.log")
+			startLogged(t, cmd, logPath)
+			requireExitCode(t, cmd, logPath, sig.status)
+			requireUnregisteredWorkerReaped(t, pidFile)
 			b.requireNoStage()
 		})
 	}

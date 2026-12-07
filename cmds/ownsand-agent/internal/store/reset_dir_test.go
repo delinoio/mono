@@ -15,6 +15,7 @@ import (
 // ResetDir needs no healthy layout: it deletes an identity and a regular
 // file at images, which Open rejects, and keeps the directory itself.
 func TestResetDirDeletesDamagedLayout(t *testing.T) {
+	requireTrustedProcess(t)
 	dir := t.TempDir()
 	for _, name := range []string{IdentityFile, ImagesDir} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
@@ -37,6 +38,7 @@ func TestResetDirDeletesDamagedLayout(t *testing.T) {
 }
 
 func TestResetDirBeforeWipeHoldsLockAndPreservesStateOnFailure(t *testing.T) {
+	requireTrustedProcess(t)
 	dir := t.TempDir()
 	record := filepath.Join(dir, VMsDir, "sb1", "launch.json")
 	if err := os.MkdirAll(filepath.Dir(record), 0o700); err != nil {
@@ -74,6 +76,7 @@ func TestResetDirBeforeWipeHoldsLockAndPreservesStateOnFailure(t *testing.T) {
 }
 
 func TestResetDirKeepsHeldLockAndStateUntilRetry(t *testing.T) {
+	requireTrustedProcess(t)
 	dir := t.TempDir()
 	unlock := lockEnrollment(t, openStore(t, dir))
 	defer unlock()
@@ -112,6 +115,7 @@ func TestResetDirKeepsHeldLockAndStateUntilRetry(t *testing.T) {
 }
 
 func TestResetDirKeepsStateAfterDeadline(t *testing.T) {
+	requireTrustedProcess(t)
 	dir := t.TempDir()
 	lockEnrollment(t, openStore(t, dir))()
 	lockPath := filepath.Join(dir, EnrollmentLockFile)
@@ -153,6 +157,7 @@ func TestResetDirKeepsStateAfterDeadline(t *testing.T) {
 }
 
 func TestResetDirHandlesEnrollmentLockCasing(t *testing.T) {
+	requireTrustedProcess(t)
 	dir := t.TempDir()
 	path := filepath.Join(dir, strings.ToUpper(EnrollmentLockFile))
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
@@ -180,6 +185,7 @@ func TestResetDirHandlesEnrollmentLockCasing(t *testing.T) {
 }
 
 func TestResetDirRejectsMalformedEnrollmentLock(t *testing.T) {
+	requireTrustedProcess(t)
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, EnrollmentLockFile), 0o700); err != nil {
 		t.Fatal(err)
@@ -188,11 +194,22 @@ func TestResetDirRejectsMalformedEnrollmentLock(t *testing.T) {
 	if err := os.WriteFile(identity, []byte("identity"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := ResetDir(dir); err == nil {
+	err := ResetDir(dir)
+	if err == nil {
 		t.Fatal("reset accepted a directory as the enrollment lock")
 	}
-	if _, err := os.Stat(identity); err != nil {
-		t.Fatalf("reset changed the identity: %v", err)
+	// Any error would satisfy a bare nil check, including the rejection of a
+	// state root that the process may not own. Only the lock open reports the
+	// malformed lock, and acquireEnrollmentLock wraps it with this prefix.
+	if !strings.Contains(err.Error(), "store: open enrollment lock") {
+		t.Fatalf("reset error = %v, want the enrollment lock rejection", err)
+	}
+	var rejection *StatePathError
+	if errors.As(err, &rejection) && rejection.Reason != StatePathNotRegularFile {
+		t.Fatalf("reset rejected the lock as %q, want %q", rejection.Reason, StatePathNotRegularFile)
+	}
+	if data, err := os.ReadFile(identity); err != nil || string(data) != "identity" {
+		t.Fatalf("reset changed the identity: contents %q, error %v", data, err)
 	}
 }
 
@@ -226,6 +243,7 @@ func TestResetDirRejectsInvalidDirectory(t *testing.T) {
 
 // A failed deletion is reported, and the other entries are still deleted.
 func TestResetDirReportsFailedDeletionAndContinues(t *testing.T) {
+	requireTrustedProcess(t)
 	dir := t.TempDir()
 	stuck := filepath.Join(dir, "a-stuck")
 	if err := os.Mkdir(stuck, 0o700); err != nil {
