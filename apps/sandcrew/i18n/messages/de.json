@@ -253,7 +253,7 @@
   "chat.state.resumeAgain": "Erneut versuchen, die Sitzung fortzusetzen",
   "chat.state.paused": "Die Sitzung ist pausiert und belegt keine vCPUs und keinen Arbeitsspeicher. Sende eine Nachricht oder beantworte eine Berechtigungsanfrage, um sie fortzusetzen.",
   "chat.state.deletion": "{deletion}.",
-  "chat.state.pausing": "Die Sitzung wird pausiert. Nach der Pause setzt eine neue Nachricht sie fort.",
+  "chat.state.pausing": "Die Sitzung wird pausiert. Du kannst jetzt eine Nachricht senden. Die Sitzung wird fortgesetzt, sobald die Pause abgeschlossen ist.",
   "chat.state.resumeQueued": "Die Fortsetzung wartet in der SandRun-Warteschlange auf freie Kapazität auf dem Gerät der Sitzung.",
   "chat.state.resuming": "Die Sitzung wird fortgesetzt.",
   "chat.state.disconnected": "Das Gerät der Sitzung ist offline. Die Sitzung wird fortgesetzt, sobald das Gerät wieder online ist.",

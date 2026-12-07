@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import fs, {
   chmod,
   mkdir,
@@ -1649,6 +1650,73 @@ test("Markdown preserves explicit heading IDs in document order", () => {
   assert.equal(
     localizeLinks("[Install](/guide#install)\n", "fr", "en"),
     "[Install](/fr/guide#install)\n",
+  );
+});
+
+// Rspress 2.1.3 reads `{#id}` only from a direct text child of the heading and
+// flattens the text of emphasis, strong, strikethrough and link labels, so a
+// marker inside one of them is not an explicit anchor.
+test("Markdown rejects moving an explicit heading ID into emphasis", () => {
+  const source = "## Install {#install}\n";
+  for (const wrapped of [
+    "## **Installer {#install}**\n",
+    "## *Installer {#install}*\n",
+    "## _Installer {#install}_\n",
+    "## ***Installer {#install}***\n",
+    "## ~~Installer {#install}~~\n",
+  ])
+    assert.throws(
+      () => validateTranslation(source, wrapped, true),
+      /Translation changed protected heading IDs/u,
+      wrapped,
+    );
+  assert.throws(
+    () =>
+      validateTranslation(
+        "## [Install](/guide) {#install}\n",
+        "## [Installer {#install}](/guide)\n",
+        true,
+      ),
+    /Translation changed protected heading IDs/u,
+  );
+  validateTranslation(
+    "## [Install](/guide) {#install}\n",
+    "## [Installer](/guide) {#install}\n",
+    true,
+  );
+  // An ID in direct text keeps the anchor, next to emphasis or after it.
+  for (const direct of [
+    "## **Installer** {#install}\n",
+    "## *Install* er {#install}\n",
+    "## Installer **maintenant** {#install}\n",
+  ])
+    validateTranslation(source, direct, true);
+  validateTranslation(
+    "## `*` Install {#install}\n",
+    "## `*` **Installer** {#install}\n",
+    true,
+  );
+  // An ID that the source already wraps stays wrapped, and a literal marker in
+  // code or a delimiter that does not pair never hides a direct ID.
+  validateTranslation(
+    "## **Install {#install}**\n",
+    "## **Installer {#install}**\n",
+    true,
+  );
+  validateTranslation(
+    "## snake_case_name {#install}\n",
+    "## nom_en_serpent {#install}\n",
+    true,
+  );
+  validateTranslation(
+    "## a ** b {#install}\n",
+    "## un ** deux {#install}\n",
+    true,
+  );
+  validateTranslation(
+    "## **Install `x**` {#install}\n",
+    "## **Installer `x**` {#install}\n",
+    true,
   );
 });
 
@@ -3799,12 +3867,26 @@ test(
   { timeout: 5000 },
   async (t) => {
     const data = await batchProject(t);
+    const catalogPath = join(data.root, "i18n/messages/ko.json");
+    const statePath = join(data.root, "i18n/state.json");
     const secondStarted = Promise.withResolvers();
+    const requested = [];
+    let thirdStart;
     let requests = 0;
     let active = 0;
     let maximum = 0;
     const generation = generate(data, async (_locale, input) => {
       const number = ++requests;
+      requested.push(Object.keys(input));
+      if (number === 3) {
+        // The third group starts only after both earlier batches completed, so
+        // their results must already be published to the catalog and state.
+        // Read the files synchronously so no later write can change them.
+        thirdStart = {
+          catalog: JSON.parse(readFileSync(catalogPath, "utf8")),
+          state: JSON.parse(readFileSync(statePath, "utf8")),
+        };
+      }
       maximum = Math.max(maximum, ++active);
       if (number === 1) await secondStarted.promise;
       if (number === 2) secondStarted.resolve();
@@ -3819,13 +3901,44 @@ test(
     assert.equal(await generation, 81);
     assert.equal(maximum, 2);
     assert.equal(requests, 3);
-    assert.deepEqual((await inspect(await loadProject(data.root))).issues, []);
-    const messages = JSON.parse(
-      await readFile(join(data.root, "i18n/messages/ko.json"), "utf8"),
+    assert.deepEqual(
+      requested.map((keys) => keys.length),
+      [40, 40, 1],
     );
-    assert.equal(messages.greeting, "Translated {name}");
-    assert.equal(messages.added0, "Translated Text 0");
-    assert.equal(messages.added80, "Translated Text 80");
+    const firstGroup = [...requested[0], ...requested[1]].map((id) =>
+      id.replace(/^messages\//u, ""),
+    );
+    const [pending] = requested[2];
+    assert.equal(firstGroup.length, 80);
+    assert.equal(
+      firstGroup.includes(pending.replace(/^messages\//u, "")),
+      false,
+    );
+    assert.notEqual(thirdStart, undefined);
+    assert.deepEqual(
+      Object.keys(thirdStart.catalog).sort(),
+      ["greeting", ...firstGroup].sort(),
+    );
+    assert.deepEqual(
+      Object.keys(thirdStart.state.ko).sort(),
+      ["messages/greeting", ...requested[0], ...requested[1]].sort(),
+    );
+    assert.equal(pending in thirdStart.state.ko, false);
+    assert.equal(
+      pending.replace(/^messages\//u, "") in thirdStart.catalog,
+      false,
+    );
+    assert.deepEqual((await inspect(await loadProject(data.root))).issues, []);
+    const messages = JSON.parse(await readFile(catalogPath, "utf8"));
+    assert.deepEqual(messages, {
+      greeting: "Translated {name}",
+      ...Object.fromEntries(
+        Array.from({ length: 81 }, (_, index) => [
+          `added${index}`,
+          `Translated Text ${index}`,
+        ]),
+      ),
+    });
   },
 );
 
@@ -3835,11 +3948,30 @@ test("failed parallel batches preserve successful peers and resume remaining wor
   await assert.rejects(
     generate(data, async (_locale, input) => {
       if (++calls === 1) throw new Error("Usage limit");
-      return input;
+      return Object.fromEntries(
+        Object.entries(input).map(([key, value]) => [
+          key,
+          `Translated ${value}`,
+        ]),
+      );
     }),
     /Usage limit/u,
   );
   assert.equal(calls, 2);
+  // The rejected first batch (added0..added39) must stay absent while the
+  // successful second batch (added40..added79) persists its exact translations.
+  const saved = JSON.parse(
+    await readFile(join(data.root, "i18n/messages/ko.json"), "utf8"),
+  );
+  assert.deepEqual(saved, {
+    greeting: "Translated {name}",
+    ...Object.fromEntries(
+      Array.from({ length: 40 }, (_, index) => [
+        `added${index + 40}`,
+        `Translated Text ${index + 40}`,
+      ]),
+    ),
+  });
   let next = await loadProject(data.root);
   assert.equal((await inspect(next)).pending.length, 41);
   assert.equal(await generate(next, async (_locale, input) => input), 41);
