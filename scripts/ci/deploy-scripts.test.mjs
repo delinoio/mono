@@ -2980,6 +2980,46 @@ test("a later step's run block cannot stand in for the recording step", () => {
   );
 });
 
+test("deploy.yml records the changeset plan only when the plan has changesets", () => {
+  const workflow = readYamlFixture(".github/workflows/deploy.yml");
+  const guard = "if: ${{ steps.plan.outputs.has_changesets == 'true' }}";
+  const recordingGuard = (text) =>
+    workflowStep(text, "plan", recordingStepName).match(/^ {8}if: .*$/m)?.[0];
+  assert.equal(recordingGuard(workflow)?.trim(), guard);
+  // The upload step keeps its own, correct guard, so only the recording
+  // step's condition can fail these cases.
+  const upload = workflowStep(workflow, "plan", "Upload the changeset plan");
+  assert.ok(upload.includes(guard));
+  const recording = workflowStep(workflow, "plan", recordingStepName);
+  const guardLine = `        ${guard}\n`;
+  assert.ok(recording.includes(guardLine));
+  for (const [label, replacement] of [
+    ["removed", ""],
+    [
+      "inverted",
+      "        if: ${{ steps.plan.outputs.has_changesets != 'true' }}\n",
+    ],
+    [
+      "negated",
+      "        if: ${{ !(steps.plan.outputs.has_changesets == 'true') }}\n",
+    ],
+    ["always true", "        if: ${{ always() }}\n"],
+  ]) {
+    const mutated = workflow.replace(
+      recording,
+      recording.replace(guardLine, replacement),
+    );
+    assert.notEqual(mutated, workflow, label);
+    assert.ok(
+      workflowStep(mutated, "plan", "Upload the changeset plan").includes(
+        guard,
+      ),
+      label,
+    );
+    assert.notEqual(recordingGuard(mutated)?.trim(), guard, label);
+  }
+});
+
 test("deploy.yml passes the immutable artifact ID to every plan consumer", () => {
   const workflow = readYamlFixture(".github/workflows/deploy.yml");
   const plan = deployJob(workflow, "plan");
