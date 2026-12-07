@@ -771,6 +771,20 @@ test("guard resolves main again on the next check", { skip }, (t) => {
       .filter((path) => path.startsWith(trees)),
     [rootTree, changesetTree, nextRootTree, otherTree],
   );
+  // Each run compares the planned revision with the head of main it resolved
+  // for that run. The second compare must use the refreshed head, not repeat
+  // the first one (the stub repeats the last response per path, so the
+  // responses alone cannot tell the two heads apart).
+  assert.deepEqual(
+    stale.args
+      .trim()
+      .split("\n")
+      .filter((path) => path.includes("/compare/")),
+    [
+      `${comparePath()}?per_page=100`,
+      `${comparePath(plannedSha, nextSha)}?per_page=100`,
+    ],
+  );
 });
 
 test(
@@ -1082,10 +1096,21 @@ test("guard reports an edited changeset as stale", { skip }, (t) => {
   );
 });
 
+// The guard prints retry warnings that carry the API detail before its
+// terminal `::error::Could not read <label>: <detail>` line. Check the
+// terminal line itself so a warning cannot supply the detail that the
+// terminal error lacks.
+function assertTerminalLookupError(stdout, label, error) {
+  const terminal = stdout
+    .split("\n")
+    .filter((line) => line.startsWith("::error::Could not read"));
+  assert.deepEqual(terminal, [`::error::Could not read ${label}: ${error}`]);
+}
+
 test("guard reports lookup errors from either tree", { skip }, (t) => {
-  for (const [path, lookup] of [
-    [rootTree, /Could not read the root tree on main/],
-    [changesetTree, /Could not read the \.changeset tree on main/],
+  for (const [path, label] of [
+    [rootTree, "the root tree on main"],
+    [changesetTree, `the .changeset tree on main (${treeSha})`],
   ]) {
     for (const [error, attempts] of [
       ["gh: Forbidden (HTTP 403)", 3],
@@ -1102,11 +1127,30 @@ test("guard reports lookup errors from either tree", { skip }, (t) => {
       );
       assert.equal(result.status, 1);
       assert.doesNotMatch(result.stdout, /plan is stale/);
-      assert.match(result.stdout, lookup);
-      assert.ok(result.stdout.includes(error));
+      assertTerminalLookupError(result.stdout, label, error);
       assert.equal(result.calls[path], attempts);
     }
   }
+});
+
+test("lookup error check requires the detail on the terminal error", () => {
+  const error = "gh: Forbidden (HTTP 403)";
+  const label = "the root tree on main";
+  const warning = `::warning::gh api repos/owner/repo/git/trees/x failed (attempt 1 of 3): ${error}`;
+  assertTerminalLookupError(
+    `${warning}\n::error::Could not read ${label}: ${error}\n`,
+    label,
+    error,
+  );
+  // A detailed retry warning does not satisfy a generic terminal error.
+  assert.throws(() =>
+    assertTerminalLookupError(
+      `${warning}\n::error::Could not read ${label}: gh: failed\n`,
+      label,
+      error,
+    ),
+  );
+  assert.throws(() => assertTerminalLookupError(`${warning}\n`, label, error));
 });
 
 test("guard retries a transient API error", { skip }, (t) => {
@@ -8772,6 +8816,72 @@ test(
     assert.equal(retry.status, 1, retry.stderr);
     assert.match(retry.stderr, /docker stop failed for the previous container/);
     assert.ok(retry.calls.includes("docker start old1"));
+  },
+);
+
+// An OwnSand run loses its load result like `lostUdpLoad`: the live route
+// still names the stopped `old1` and the retained replacement runs. Only the
+// preflight checks running containers, so the routed predecessor is checked
+// when a failed retry decides whether to start it again.
+test(
+  "OwnSand restarts a stopped routed predecessor after a failed replacement only if it supports pending unlinks",
+  { skip: skipVps },
+  async (t) => {
+    for (const [name, compatible] of [
+      ["compatible predecessor", true],
+      ["incompatible predecessor", false],
+    ]) {
+      await t.test(name, (t) => {
+        const setup = setupVps(t, ownsandArgs, {
+          old: ["old1"],
+          route: ownsandRoute,
+          state: `${olderImage}\n`,
+          previous: `${oldestImage}\n`,
+        });
+        const first = executeVps(setup, ownsandArgs, { STUB_RELOAD: "lost" });
+        assert.equal(first.status, 1, first.stderr);
+        const retained = first.calls
+          .find((call) => call.startsWith("docker create "))
+          .split(" ")[3];
+        writeFileSync(
+          join(setup.dir, "id-source"),
+          "0790a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+        );
+        const retry = executeVps(setup, ownsandArgs, {
+          STUB_OLD_IDS: `old1 ${retained}`,
+          STUB_RUNNING_IDS: retained,
+          STUB_OLD_IMAGES: `${retained}=${vpsImage}`,
+          STUB_HEALTHY: "0",
+          // The retained replacement carries the label; the predecessor is
+          // unlabelled and absent from the reviewed list unless compatible.
+          ...(compatible === false
+            ? { STUB_UNLABELLED_IMAGES: olderImage.split("@")[1] }
+            : {}),
+        });
+        assert.equal(retry.status, 1, retry.stderr);
+        assert.match(retry.stderr, /did not start or did not pass/);
+        assert.equal(
+          retry.calls.includes("docker start old1"),
+          compatible === true,
+        );
+        if (compatible !== true) {
+          assert.match(
+            retry.stderr,
+            /has no verified nullable pending unlink support/,
+          );
+          assert.doesNotMatch(retry.stderr, /UDP recovery incomplete/);
+        }
+        // A restarted predecessor would take the UDP ports from the retained
+        // replacement, so only one of them starts. Without the predecessor, the
+        // running compatible fallback restarts as before.
+        assert.equal(
+          retry.calls.includes(`docker start ${retained}`),
+          compatible !== true,
+        );
+        // The checked predecessor never changes the serving state.
+        assert.equal(retry.read(ownsandCurrent), `${olderImage}\n`);
+      });
+    }
   },
 );
 
