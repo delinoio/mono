@@ -165,7 +165,13 @@ func TestCanceledUpdatePreservesNewerQueuedArtifact(t *testing.T) {
 		},
 	}}
 	cmd := &ownsandv1.UpdateAgentCommand{TargetVersion: "1.1.0"}
-	older, cancel := startUpdateWorker(t, u, cmd, u.NextOrder())
+	// Reserve both orders before any worker starts, so the older command always
+	// has the lower order whatever the goroutine scheduling.
+	olderOrder, newerOrder := u.NextOrder(), u.NextOrder()
+	older, cancel := startUpdateWorker(t, u, cmd, olderOrder)
+	// Cleanups run last-in first-out. Registering finishClose after each worker
+	// releases the held artifact body before that worker's cleanup joins it,
+	// so a failed assertion cannot leave the older command blocked in Close.
 	finishClose := sync.OnceFunc(func() { close(resume) })
 	t.Cleanup(finishClose)
 	select {
@@ -176,8 +182,19 @@ func TestCanceledUpdatePreservesNewerQueuedArtifact(t *testing.T) {
 		t.Fatal("older command did not reach artifact body close")
 	}
 	cancel()
-	if err := u.Handle(context.Background(), cmd); err != nil {
-		t.Fatal(err)
+	newer, _ := startUpdateWorker(t, u, cmd, newerOrder)
+	t.Cleanup(finishClose)
+	// The newer command must publish while the older one is still held in its
+	// body close. Bound the wait, so an ordering regression that makes the newer
+	// command wait for the older one reports a diagnostic and not a test binary
+	// timeout.
+	select {
+	case err := <-newer:
+		if err != nil {
+			t.Fatalf("newer command error = %v", err)
+		}
+	case <-time.After(gateTimeout):
+		t.Fatalf("newer command did not finish within %v while the older command was held at its artifact body close", gateTimeout)
 	}
 	finishClose()
 	if err := awaitDone(t, older); !errors.Is(err, ErrSuperseded) {
