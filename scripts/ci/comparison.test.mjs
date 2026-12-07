@@ -884,9 +884,34 @@ test("a failed resolution prints one error record and writes nothing", (t) => {
   });
   assert.equal(result.status, 2);
   assert.equal(result.stdout, "");
-  const record = JSON.parse(result.stderr.trim().split("\n").at(-1));
+  // The whole stderr is the one record: a Git child must not add its own text.
+  const record = JSON.parse(result.stderr);
   assert.equal(record.event, "ci_comparison_error");
   assert.match(record.message, /is not the test merge commit/u);
+  assert.equal(existsSync(output), false);
+  assert.equal(existsSync(summary), false);
+});
+
+test("a failed Git call prints one error record that keeps the Git diagnostic", (t) => {
+  const f = staleBaseFixture(t);
+  const output = join(f.cwd, "output");
+  const summary = join(f.cwd, "summary");
+  const result = spawnSync(process.execPath, [script], {
+    cwd: f.cwd,
+    encoding: "utf8",
+    env: cliEnvironment({
+      GITHUB_EVENT_NAME: ComparisonEvent.WorkflowDispatch,
+      MANUAL_BASE: "missing-branch",
+      GITHUB_OUTPUT: output,
+      GITHUB_STEP_SUMMARY: summary,
+    }),
+  });
+  assert.equal(result.status, 2);
+  assert.equal(result.stdout, "");
+  // Git's own `fatal:` line must reach the record, not the process stderr.
+  const record = JSON.parse(result.stderr);
+  assert.equal(record.event, "ci_comparison_error");
+  assert.match(record.message, /fatal:/u);
   assert.equal(existsSync(output), false);
   assert.equal(existsSync(summary), false);
 });
