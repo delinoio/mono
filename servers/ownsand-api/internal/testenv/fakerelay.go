@@ -32,7 +32,12 @@ func (s *RelayStream) Send(payload proto.Message) {
 
 // FakeRelay is the fake agent's RelayAgentService.Connect connection.
 type FakeRelay struct {
-	agent  *FakeAgent
+	agent *FakeAgent
+	// t is the handle that owns the relay: the handle that connectRelay got.
+	// A subtest that connects the relay with its own handle owns the cleanup,
+	// so a close that does not finish is a failure of that subtest, not of the
+	// parent test that built the agent.
+	t      testing.TB
 	stream *connect.BidiStreamForClient[ownsandv1.ConnectRequest, ownsandv1.ConnectResponse]
 	cancel context.CancelFunc
 	sendMu sync.Mutex
@@ -78,9 +83,11 @@ func (a *FakeAgent) ConnectRelayWithWindow(window int64, onRequest func(s *Relay
 
 func (a *FakeAgent) connectRelay(t testing.TB, window int64, onRequest func(s *RelayStream, f *ownsandv1.DataFrame), opts ...connect.ClientOption) *FakeRelay {
 	t.Helper()
-	cred := a.Env.SessionCredential(a.Device)
+	// The authentication reports on t: a failure ends the subtest that
+	// connects the relay, and not the parent test that owns the environment.
+	cred := a.Env.SessionCredentialT(t, a.Device)
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &FakeRelay{agent: a, cancel: cancel, window: window, OnRequest: onRequest, changed: make(chan struct{}), closed: make(chan struct{}),
+	r := &FakeRelay{agent: a, t: t, cancel: cancel, window: window, OnRequest: onRequest, changed: make(chan struct{}), closed: make(chan struct{}),
 		streams: map[uint64]*RelayStream{}, received: map[uint64]bool{}}
 	opts = append(opts, connect.WithInterceptors(bearer{token: cred}))
 	r.stream = ownsandv1connect.NewRelayAgentServiceClient(a.Env.Server.Client(), a.Env.Server.URL, opts...).Connect(ctx)
@@ -107,7 +114,7 @@ func (r *FakeRelay) SendFrame(f *ownsandv1.DataFrame) {
 // Close closes the connection.
 func (r *FakeRelay) Close() {
 	r.ResumeReads()
-	closeStreamOrdered(r.agent.T, "the fake relay connection", r.cancel, func() {
+	closeStreamOrdered(r.t, "the fake relay connection", r.cancel, func() {
 		r.sendMu.Lock()
 		_ = r.stream.CloseRequest()
 		r.sendMu.Unlock()
