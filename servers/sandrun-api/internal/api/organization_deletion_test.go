@@ -191,8 +191,16 @@ func testOrganizationDeletionSessionLimit(t *testing.T, urlApplicationName strin
 		}
 		cfg.ConnConfig.RuntimeParams["application_name"] = marker
 		if fallbackAddress {
-			cfg.ConnConfig.LookupFunc = func(context.Context, string) ([]string, error) {
-				return []string{unroutableHost, host}, nil
+			// pgx resolves every configured host separately, including each
+			// fallback host of a multi-host URL. Resolve the requested host
+			// with the original resolver and put the refused address in front
+			// of its real addresses, so each host keeps its own addresses.
+			cfg.ConnConfig.LookupFunc = func(ctx context.Context, requested string) ([]string, error) {
+				addrs, err := lookup(ctx, requested)
+				if err != nil {
+					return nil, err
+				}
+				return append([]string{unroutableHost}, addrs...), nil
 			}
 		}
 		cfg.ConnConfig.DialFunc = func(ctx context.Context, network, address string) (net.Conn, error) {
