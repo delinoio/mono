@@ -790,11 +790,47 @@ func TestSnapshotPausedSourceRecovery(t *testing.T) {
 							t.Fatalf("pause/resume fence = %v, known = %v after recovery, want saved PAUSED entry %v", fenced, known, paused)
 						}
 					}
+					// Inspect the publication state when the explicit resume
+					// reaches the runtime. The hook reads only the outbox and
+					// the store, never manager state, because the manager can
+					// hold its lock during the runtime call. It is set here,
+					// after storage recovered and after the failed snapshot
+					// pause, and only the explicit resume reaches it.
+					var atRuntime struct {
+						calls   int
+						count   int
+						entry   *ownsandv1.SandboxStateEntry
+						persist Record
+					}
+					e.rt.beforePauseResume = func() {
+						atRuntime.calls++
+						atRuntime.count = e.out.count()
+						atRuntime.entry = e.out.lastEntry(id)
+						// Resume runs synchronously on the test goroutine.
+						atRuntime.persist = persistedRecord(t, e.st, id)
+					}
 					requireResumeReachesRuntime(t, e, id)
+					e.rt.beforePauseResume = nil
+					if atRuntime.calls != 1 {
+						t.Fatalf("runtime resume hook ran %d times, want once", atRuntime.calls)
+					}
+					paused := atRuntime.entry
+					if atRuntime.count != n+1 || paused.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED ||
+						paused.GetRevision().GetCounter() <= running.GetRevision().GetCounter() {
+						t.Fatalf("at runtime resume %d new updates, newest %v, want one PAUSED newer than RUNNING revision %d",
+							atRuntime.count-n, paused, running.GetRevision().GetCounter())
+					}
+					if atRuntime.persist.State != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED ||
+						atRuntime.persist.Revision != paused.GetRevision().GetCounter() {
+						t.Fatalf("at runtime resume saved record %v does not match PAUSED update %v", atRuntime.persist, paused)
+					}
 					resumed := e.out.lastEntry(id)
-					if e.out.count() != n+2 || persistedState(t, e.st, id) != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING ||
-						resumed.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
-						t.Fatalf("resume published %v and %d updates, want PAUSED then RUNNING", resumed, e.out.count()-n)
+					if e.out.count() != n+2 || resumed.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING ||
+						resumed.GetRevision().GetCounter() <= paused.GetRevision().GetCounter() {
+						t.Fatalf("resume published %v and %d updates, want PAUSED then a newer RUNNING", resumed, e.out.count()-n)
+					}
+					if rec := persistedRecord(t, e.st, id); rec.State != resumed.GetState() || rec.Revision != resumed.GetRevision().GetCounter() {
+						t.Fatalf("saved record %v does not match RUNNING update %v", rec, resumed)
 					}
 				}
 				requireNoSnapshot(t, e, snapID)
