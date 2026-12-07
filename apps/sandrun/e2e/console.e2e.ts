@@ -3668,6 +3668,10 @@ describe("requests", () => {
     await expect(table.getByText("request-51", { exact: true })).toBeVisible();
     await expect(showMore).toBeHidden();
     await expect(queued.getByRole("button", "Cancel")).toBeVisible();
+    await expect(
+      terminal.getByRole("cell", "Expired", { exact: true }),
+    ).toBeVisible();
+    await expect(terminal.getByRole("button", "Cancel")).toBeHidden();
     expect(await sources()).toEqual([...firstPage, "request-51"]);
   });
 
