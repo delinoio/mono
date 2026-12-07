@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -580,6 +581,191 @@ func TestInstallsZipRuntime(t *testing.T) {
 	}
 	if data, err := os.ReadFile(result.RuntimePath); err != nil || string(data) != "MZ" {
 		t.Fatalf("node.exe %q %v", data, err)
+	}
+}
+
+// cancelAfterContext reports context.Canceled from its Err method after
+// remaining calls that returned nil. It makes the cancellation point inside a
+// copy deterministic, without a seam in the installer.
+type cancelAfterContext struct {
+	context.Context
+	remaining atomic.Int32
+}
+
+func (c *cancelAfterContext) Err() error {
+	if c.remaining.Add(-1) < 0 {
+		return context.Canceled
+	}
+	return nil
+}
+
+func TestExtractZipFileStopsWhenContextEnds(t *testing.T) {
+	t.Parallel()
+
+	const size = 1 << 20
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, err := zw.CreateHeader(&zip.FileHeader{Name: "node.exe", Method: zip.Store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(make([]byte, size)); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	archivePath := filepath.Join(t.TempDir(), "node.zip")
+	if err := os.WriteFile(archivePath, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := zip.OpenReader(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+
+	ctx := &cancelAfterContext{Context: context.Background()}
+	ctx.remaining.Store(3)
+	err = extractZipFile(ctx, root, reader.File[0], "node.exe", 0o600)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("extractZipFile error %v, want context.Canceled", err)
+	}
+	info, statErr := os.Stat(filepath.Join(dir, "node.exe"))
+	if statErr != nil {
+		t.Fatal(statErr)
+	}
+	if info.Size() == 0 || info.Size() >= size {
+		t.Fatalf("copied %d of %d bytes: the copy did not stop at a read boundary", info.Size(), size)
+	}
+}
+
+// hookHandler is a slog handler that calls hook for each record with the
+// message msg. It lets a test act at a precise point of the installer.
+type hookHandler struct {
+	msg  string
+	hook func()
+}
+
+func (h hookHandler) Enabled(context.Context, slog.Level) bool { return true }
+func (h hookHandler) Handle(_ context.Context, record slog.Record) error {
+	if record.Message == h.msg {
+		h.hook()
+	}
+	return nil
+}
+func (h hookHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h hookHandler) WithGroup(string) slog.Handler      { return h }
+
+func TestInstallEndedAfterExtractionPublishesNothing(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		// newContext returns the Install context and the hook that ends it
+		// after the extraction.
+		newContext func(t *testing.T) (context.Context, func())
+		want       error
+	}{
+		"canceled": {
+			newContext: func(t *testing.T) (context.Context, func()) {
+				ctx, cancel := context.WithCancel(context.Background())
+				t.Cleanup(cancel)
+				return ctx, cancel
+			},
+			want: context.Canceled,
+		},
+		"deadline": {
+			newContext: func(t *testing.T) (context.Context, func()) {
+				ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+				t.Cleanup(cancel)
+				return ctx, func() { <-ctx.Done() }
+			},
+			want: context.DeadlineExceeded,
+		},
+	} {
+		for _, existing := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s existing=%t", name, existing), func(t *testing.T) {
+				t.Parallel()
+
+				archive := nodeZip(t, "node-win")
+				srv := newServer(t, archive, 0)
+				installer := newInstaller(t, testPins(t, srv.URL+"/node", digest(archive)), pins.TargetWindowsAMD64, &fakeRunner{})
+				final := filepath.Join(installer.AgentsDir, "node", testVersion)
+				nodeExe := filepath.Join(final, "node-win", "node.exe")
+				npmCli := filepath.Join(final, "node-win", "node_modules", "npm", "bin", "npm-cli.js")
+				var wantMarker string
+				if existing {
+					// A cache with a complete marker whose node.exe is gone must be
+					// rebuilt; a stopped rebuild must leave it as it was.
+					if _, err := installer.Install(context.Background(), claude); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Remove(nodeExe); err != nil {
+						t.Fatal(err)
+					}
+					wantMarker = digest(archive)
+				}
+
+				ctx, hook := tc.newContext(t)
+				installer.Logger = slog.New(hookHandler{msg: "extracted runtime archive", hook: hook})
+				_, err := installer.Install(ctx, claude)
+				if !errors.Is(err, tc.want) {
+					t.Fatalf("Install error %v, want %v", err, tc.want)
+				}
+				if kind := installKind(t, err); kind != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_INSTALL_FAILED {
+					t.Fatalf("kind %s", kind)
+				}
+				if leftovers := installerLeftovers(t, installer.AgentsDir); len(leftovers) != 0 {
+					t.Fatalf("temporary files remain: %v", leftovers)
+				}
+				if !existing {
+					if _, err := os.Lstat(final); !errors.Is(err, os.ErrNotExist) {
+						t.Fatalf("the stopped install published %s: %v", final, err)
+					}
+					return
+				}
+				if got := marker(final); got != wantMarker {
+					t.Fatalf("marker %q, want the old %q", got, wantMarker)
+				}
+				if _, err := os.Stat(npmCli); err != nil {
+					t.Fatalf("the existing destination was replaced: %v", err)
+				}
+				if _, err := os.Lstat(nodeExe); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("the stopped install restored node.exe: %v", err)
+				}
+			})
+		}
+	}
+}
+
+func TestInstallZipRuntimeIsReusedAfterAStoppedInstall(t *testing.T) {
+	t.Parallel()
+
+	archive := nodeZip(t, "node-win")
+	srv := newServer(t, archive, 0)
+	installer := newInstaller(t, testPins(t, srv.URL+"/node", digest(archive)), pins.TargetWindowsAMD64, &fakeRunner{})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	installer.Logger = slog.New(hookHandler{msg: "extracted runtime archive", hook: cancel})
+	if _, err := installer.Install(ctx, claude); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Install error %v, want context.Canceled", err)
+	}
+	installer.Logger = slog.New(slog.DiscardHandler)
+	result, err := installer.Install(context.Background(), claude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(result.RuntimePath); err != nil || string(data) != "MZ" {
+		t.Fatalf("node.exe %q %v", data, err)
+	}
+	if again, err := installer.Install(context.Background(), claude); err != nil || again != result || srv.requests.Load() != 2 {
+		t.Fatalf("reuse %+v %v with %d downloads, want the second start to reuse the published runtime", again, err, srv.requests.Load())
 	}
 }
 

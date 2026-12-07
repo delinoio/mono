@@ -317,6 +317,15 @@ func (i *Installer) installRuntime(ctx context.Context, name pins.RuntimeName, r
 	if err := extract(ctx, archive.Format, download, staging); err != nil {
 		return "", installFailed("extract %s: %w", archive.URL, err)
 	}
+	i.Logger.Debug("extracted runtime archive", "runtime", name, "version", runtimePins.Version, "staging", staging)
+	// A canceled install or an expired budget can end after the last read of
+	// the archive, so the extraction can return without an error. Publish
+	// nothing then: the cache would replace an existing destination for a
+	// start that already stopped. The deferred cleanup removes the staging
+	// directory.
+	if err := ctx.Err(); err != nil {
+		return "", installFailed("extract %s: %w", archive.URL, err)
+	}
 	// A digest-matching archive can still lack the files that the installer
 	// runs later. Fail before the marker, so no complete cache is published.
 	stagedRoot := filepath.Join(staging, filepath.FromSlash(archive.Root))
@@ -523,7 +532,7 @@ func extractZip(ctx context.Context, archivePath, dir string) error {
 			if err := root.MkdirAll(filepath.Dir(name), 0o700); err != nil {
 				return err
 			}
-			if err := extractZipFile(root, file, name, mode.Perm()|0o600); err != nil {
+			if err := extractZipFile(ctx, root, file, name, mode.Perm()|0o600); err != nil {
 				return err
 			}
 		default:
@@ -533,7 +542,9 @@ func extractZip(ctx context.Context, archivePath, dir string) error {
 	return nil
 }
 
-func extractZipFile(root *os.Root, file *zip.File, name string, perm fs.FileMode) error {
+// extractZipFile copies one regular entry. The copy stops with the context
+// error at the next read once ctx is done.
+func extractZipFile(ctx context.Context, root *os.Root, file *zip.File, name string, perm fs.FileMode) error {
 	src, err := file.Open()
 	if err != nil {
 		return err
@@ -543,7 +554,7 @@ func extractZipFile(root *os.Root, file *zip.File, name string, perm fs.FileMode
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(dst, src)
+	_, err = fsutil.CopyContext(ctx, dst, src)
 	if cerr := dst.Close(); err == nil {
 		err = cerr
 	}
