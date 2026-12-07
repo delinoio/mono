@@ -225,11 +225,19 @@ func syncGuestClock(ctx context.Context, v *vm, setClock func(context.Context, *
 // setGuestClock sets the guest clock from the host clock; a failure only
 // logs.
 func (r *Runtime) setGuestClock(ctx context.Context, v *vm) {
-	ctx, cancel := context.WithTimeout(ctx, clockTimeout)
+	r.setGuestClockWithin(ctx, v.id, v.Dial, clockTimeout)
+}
+
+// setGuestClockWithin is setGuestClock with the guest dialer and the call
+// deadline as parameters, so tests need no Hyper-V VM.
+func (r *Runtime) setGuestClockWithin(ctx context.Context, sandboxID string, dial guestclient.Dialer, timeout time.Duration) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	client := guestclient.New(v.Dial)
-	defer client.Close()
-	if err := client.SetClock(ctx, time.Now()); err != nil {
-		r.logger.Warn("set the guest clock failed", "sandbox_id", v.id, "error", err)
+	// SetClockOnce closes every socket it opened when the call returns. A
+	// plain Client.Close only closes idle connections and would leave a socket
+	// that still carries a canceled clock stream open until the transport's
+	// idle timeout.
+	if err := guestclient.SetClockOnce(ctx, dial, time.Now()); err != nil {
+		r.logger.Warn("set the guest clock failed", "sandbox_id", sandboxID, "error", err)
 	}
 }

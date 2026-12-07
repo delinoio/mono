@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,11 +17,13 @@ import (
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
 	"golang.org/x/sys/windows"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/images"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 )
 
 func TestCheckWindowsResources(t *testing.T) {
@@ -412,4 +416,97 @@ func TestCapabilitiesDefersWindowsImageWithoutDroppingGuestOS(t *testing.T) {
 	if !slices.Contains(caps.BaseImages, ownsandv1.BaseImage_BASE_IMAGE_WINDOWS) || len(caps.Deferred) != 0 {
 		t.Errorf("after the install: BaseImages = %v, Deferred = %+v", caps.BaseImages, caps.Deferred)
 	}
+}
+
+// TestSetGuestClockClosesTheSocketAfterATimeout runs the clock call against an
+// in-process HTTP/2 guest that holds its reply, and checks that the dedicated
+// socket is closed when the call returns after its deadline, that the
+// existing warning is logged, and that the call only logs: syncGuestClock
+// still lets a live create succeed.
+func TestSetGuestClockClosesTheSocketAfterATimeout(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	received := make(chan struct{})
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	_, handler := ownsandv1connect.NewGuestServiceHandler(holdingClockService{received: received, release: release})
+	var protocols http.Protocols
+	protocols.SetUnencryptedHTTP2(true)
+	closed := make(chan struct{}, 4)
+	server := &http.Server{
+		Protocols: &protocols,
+		Handler:   handler,
+		ConnState: func(_ net.Conn, state http.ConnState) {
+			if state == http.StateClosed {
+				closed <- struct{}{}
+			}
+		},
+	}
+	t.Cleanup(func() { _ = server.Close() })
+	go func() { _ = server.Serve(listener) }()
+
+	var logs strings.Builder
+	r := &Runtime{logger: slog.New(slog.NewTextHandler(&logs, nil))}
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	var dialer net.Dialer
+	dial := func(ctx context.Context) (net.Conn, error) {
+		return dialer.DialContext(ctx, "tcp", listener.Addr().String())
+	}
+	v := &vm{id: "sb", exited: make(chan struct{})}
+	if err := syncGuestClock(ctx, v, func(ctx context.Context, v *vm) {
+		r.setGuestClockWithin(ctx, v.id, dial, clockTimeout)
+	}); !errors.Is(err, context.DeadlineExceeded) {
+		// The create context itself ended here, so syncGuestClock reports it.
+		t.Fatalf("syncGuestClock = %v, want the ended create context", err)
+	}
+	select {
+	case <-received:
+	default:
+		t.Fatal("the guest never received the clock request")
+	}
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the guest did not observe the clock socket close after the call returned")
+	}
+
+	// A clock-only timeout under a live create context keeps the create going.
+	live, stop := context.WithCancel(t.Context())
+	defer stop()
+	logs.Reset()
+	if err := syncGuestClock(live, v, func(ctx context.Context, v *vm) {
+		r.setGuestClockWithin(ctx, v.id, dial, 200*time.Millisecond)
+	}); err != nil {
+		t.Fatalf("syncGuestClock after a clock-only timeout = %v, want nil", err)
+	}
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the guest did not observe the second clock socket close")
+	}
+	if !strings.Contains(logs.String(), "set the guest clock failed") {
+		t.Errorf("log = %q, want the existing clock warning", logs.String())
+	}
+}
+
+type holdingClockService struct {
+	ownsandv1connect.UnimplementedGuestServiceHandler
+	received chan struct{}
+	release  chan struct{}
+}
+
+func (s holdingClockService) SetClock(ctx context.Context, _ *connect.Request[ownsandv1.SetClockRequest]) (*connect.Response[ownsandv1.SetClockResponse], error) {
+	select {
+	case s.received <- struct{}{}:
+	default:
+	}
+	select {
+	case <-s.release:
+	case <-ctx.Done():
+	}
+	return connect.NewResponse(&ownsandv1.SetClockResponse{}), nil
 }
