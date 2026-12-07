@@ -276,6 +276,51 @@ func TestObservationDeadlineBoundsStalledListRequests(t *testing.T) {
 	}
 }
 
+func TestWorkRequestDeadlineBoundsStalledWork(t *testing.T) {
+	t.Parallel()
+	work := stalledWorkClient(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	req, err := workRequestFrom(ctx, work, "org", "req-stalled")
+	if req != nil || err == nil {
+		t.Fatalf("stalled get request = %v, %v, want a deadline error", req, err)
+	}
+	if !strings.Contains(err.Error(), "get request req-stalled") ||
+		(!errors.Is(err, context.DeadlineExceeded) && connect.CodeOf(err) != connect.CodeDeadlineExceeded) {
+		t.Fatalf("stalled get request error = %v, want the operation, request ID and a deadline", err)
+	}
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Fatalf("stalled get request returned after %s, want it near the 300ms deadline", elapsed)
+	}
+}
+
+func TestWorkRequestReturnsPromptResponse(t *testing.T) {
+	t.Parallel()
+	mux := http.NewServeMux()
+	mux.Handle(sandrunv1connect.NewWorkServiceHandler(&requestWork{}))
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	work := sandrunv1connect.NewWorkServiceClient(server.Client(), server.URL)
+	req, err := workRequestFrom(t.Context(), work, "org", "req-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.GetRequestId() != "req-1" {
+		t.Fatalf("request = %v, want req-1", req)
+	}
+}
+
+// requestWork is a Work service that answers GetRequest at once with the
+// requested ID.
+type requestWork struct {
+	sandrunv1connect.UnimplementedWorkServiceHandler
+}
+
+func (*requestWork) GetRequest(_ context.Context, r *connect.Request[sandrunv1.GetRequestRequest]) (*connect.Response[sandrunv1.GetRequestResponse], error) {
+	return connect.NewResponse(&sandrunv1.GetRequestResponse{Request: &sandrunv1.Request{RequestId: r.Msg.GetRequestId()}}), nil
+}
+
 func TestObservationDeadlineBoundsStalledDevSessionRequests(t *testing.T) {
 	t.Parallel()
 	client := stalledDevSessionClient(t)
