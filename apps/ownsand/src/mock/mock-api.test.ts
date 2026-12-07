@@ -2962,17 +2962,20 @@ describe("mock billing", () => {
       organizationId,
       sandboxId: MOCK_IDS.runningSandbox,
     });
+    // Assert the expected state literally: the reply of the operation under
+    // test must not be its own oracle.
+    expect(deleted.sandbox?.state).toBe(SandboxState.DELETED);
     await client.unlinkBillingAccount({ organizationId });
     await client.linkBillingAccount({
       organizationId,
       billingAccountId: MOCK_IDS.acmeBillingAccount,
     });
-    expect(
-      await sandboxes.getSandbox({
-        organizationId,
-        sandboxId: MOCK_IDS.runningSandbox,
-      }),
-    ).toMatchObject({ sandbox: deleted.sandbox });
+    const afterRecovery = await sandboxes.getSandbox({
+      organizationId,
+      sandboxId: MOCK_IDS.runningSandbox,
+    });
+    expect(afterRecovery.sandbox?.state).toBe(SandboxState.DELETED);
+    expect(afterRecovery).toMatchObject({ sandbox: deleted.sandbox });
     const { sandbox: recovered } = await sandboxes.getSandbox({
       organizationId,
       sandboxId: extra.sandboxId,
