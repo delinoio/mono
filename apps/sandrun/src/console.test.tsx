@@ -63,7 +63,10 @@ import {
   DevSessionService,
   type ListDevSessionsResponse,
 } from "@delino/sandrun-protos/v1/dev_session_pb";
-import { GitHubService } from "@delino/sandrun-protos/v1/github_pb";
+import {
+  GitHubInstallOrganizationMismatchSchema,
+  GitHubService,
+} from "@delino/sandrun-protos/v1/github_pb";
 import {
   AcceptInvitationResponseSchema,
   type ListInvitationsRequest,
@@ -4527,6 +4530,16 @@ describe("GitHub setup callback", () => {
   const integrationsPath = `/orgs/${MOCK_IDS.globex}/integrations`;
   const installationName = /github-org-51000001/;
 
+  /** The supported rejection of a callback for another organization. */
+  function mismatchError() {
+    return new ConnectError(
+      "The installation state was issued for another organization",
+      Code.InvalidArgument,
+      undefined,
+      [{ desc: GitHubInstallOrganizationMismatchSchema, value: {} }],
+    );
+  }
+
   function holdLinkRequest() {
     const mock = createMockTransport();
     let completeLink!: (error?: ConnectError) => void;
@@ -4790,6 +4803,8 @@ describe("GitHub setup callback", () => {
         }),
       ]),
     );
+    // The mismatch and the retry in the same visit never created a mutation.
+    expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
   });
 
   test("clears a choice that loses eligibility and waits for another choice", async () => {
@@ -5233,8 +5248,8 @@ describe("GitHub setup callback", () => {
       const historyLength = window.history.length;
 
       completeLink();
-      // The link mutation leaves the cache once its page unmounts, so the
-      // success refresh is the signal that the response arrived.
+      // The page has unmounted, so the success refresh of the submitting
+      // organization is the signal that the response arrived.
       await waitFor(() => {
         expect(
           queryClient.getQueryState(installations.queryKey)?.isInvalidated,
@@ -5278,6 +5293,11 @@ describe("GitHub setup callback", () => {
         Code.FailedPrecondition,
       ),
     },
+    {
+      outcome: "organization mismatch after render",
+      releaseInBatch: false,
+      error: mismatchError(),
+    },
   ])(
     "preserves a batched setup return on $outcome",
     async ({ releaseInBatch, error }) => {
@@ -5294,18 +5314,9 @@ describe("GitHub setup callback", () => {
       const currentEntry = { entry: "returned setup" };
       const returnedPath = "/github/setup#returned";
       const historyLength = window.history.length + 2;
-      const [mutation] = queryClient.getMutationCache().getAll();
-      const settled = new Promise<void>((resolve) => {
-        const unsubscribe = queryClient.getMutationCache().subscribe(() => {
-          if (
-            mutation?.state.status ===
-            (error === undefined ? "success" : "error")
-          ) {
-            unsubscribe();
-            resolve();
-          }
-        });
-      });
+      // The response is not observable in a shared cache, so let it and its
+      // handler run before the address is checked.
+      const settled = () => new Promise((resolve) => setTimeout(resolve, 50));
       await act(async () => {
         window.history.pushState(null, "", "/");
         window.dispatchEvent(new PopStateEvent("popstate"));
@@ -5313,13 +5324,13 @@ describe("GitHub setup callback", () => {
         window.dispatchEvent(new PopStateEvent("popstate"));
         if (releaseInBatch) {
           completeLink(error);
-          await settled;
+          await settled();
         }
       });
       if (!releaseInBatch) {
         await act(async () => {
           completeLink(error);
-          await settled;
+          await settled();
         });
       }
 
@@ -5335,6 +5346,7 @@ describe("GitHub setup callback", () => {
       expect(
         queryClient.getQueryState(installations.queryKey)?.isInvalidated,
       ).toBe(error === undefined);
+      expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
     },
   );
 
@@ -5346,8 +5358,8 @@ describe("GitHub setup callback", () => {
     // Change the browser entry before the router receives its popstate event.
     window.history.pushState({ entry: "organizations" }, "", "/");
     completeLink();
-    // The link mutation leaves the cache once its page unmounts, so let the
-    // response and its success handler run before checking the address.
+    // Let the response and its success handler run before checking the
+    // address.
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
@@ -5362,26 +5374,24 @@ describe("GitHub setup callback", () => {
       outcome: "failure",
       error: new ConnectError("State expired", Code.FailedPrecondition),
     },
+    {
+      outcome: "organization mismatch",
+      error: mismatchError(),
+    },
     { outcome: "abandoned visit", error: undefined },
   ])(
-    "keeps no callback values in the mutation cache after $outcome",
+    "never puts callback values in the mutation cache on $outcome",
     async ({ outcome, error }) => {
       const { transport, completeLink, linkRequest } = holdLinkRequest();
       const queryClient = renderConsole(callbackPath, { transport });
-      const callbackValues = ["gh_code", "mock-state", "51000001"];
-      const retained = () =>
-        queryClient
-          .getMutationCache()
-          .getAll()
-          .filter((mutation) =>
-            callbackValues.some((value) =>
-              JSON.stringify(mutation.state.variables, (_, v: unknown) =>
-                typeof v === "bigint" ? v.toString() : v,
-              ).includes(value),
-            ),
-          );
+      // The single-use code and state go through a direct transport call, so
+      // no mutation exists before, during or after the request.
+      const noMutations = () =>
+        expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
+      noMutations();
       await submitToGlobex();
       expect(linkRequest).toHaveBeenCalledTimes(1);
+      noMutations();
 
       const settle = async () => {
         completeLink(error);
@@ -5389,19 +5399,16 @@ describe("GitHub setup callback", () => {
           await new Promise((resolve) => setTimeout(resolve, 50));
         });
       };
-      if (outcome !== "abandoned visit") await settle();
+      if (outcome !== "abandoned visit") {
+        await settle();
+        noMutations();
+      }
       // Leaving the setup page, or its automatic navigation after a
-      // success, ends the visit. A pending request keeps its variables until
-      // the response arrives, so an abandoned visit settles afterwards.
+      // success, ends the visit.
       cleanup();
+      noMutations();
       if (outcome === "abandoned visit") await settle();
-      // With `gcTime: 0` the cache drops the unobserved mutation on a timer.
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      });
-
-      expect(retained()).toHaveLength(0);
-      expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
+      noMutations();
     },
   );
 
