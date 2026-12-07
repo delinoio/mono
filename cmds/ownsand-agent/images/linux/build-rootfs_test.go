@@ -128,7 +128,14 @@ func (b *rootfsBuild) run(extra ...string) (string, error) {
 // requireNoScratch checks that the build removed its scratch directory.
 func (b *rootfsBuild) requireNoScratch() {
 	b.t.Helper()
-	entries, err := os.ReadDir(filepath.Join(b.dir, "tmp"))
+	b.requireNoScratchIn("tmp")
+}
+
+// requireNoScratchIn checks that the scratch parent directory name, relative
+// to the build directory, holds no entries.
+func (b *rootfsBuild) requireNoScratchIn(name string) {
+	b.t.Helper()
+	entries, err := os.ReadDir(filepath.Join(b.dir, name))
 	if err != nil {
 		b.t.Fatal(err)
 	}
@@ -434,4 +441,50 @@ func TestAbsoluteTmpdirStillCompilesTheHelper(t *testing.T) {
 	if !strings.HasPrefix(target, filepath.Join(b.dir, "tmp")+string(os.PathSeparator)) {
 		t.Fatalf("go build -o = %q, want a path below the absolute TMPDIR", target)
 	}
+}
+
+// A TMPDIR that begins with a hyphen is a relative path like any other. The
+// script must not hand it to mktemp as an option, and must treat it like
+// ./-scratch.
+func TestHyphenPrefixedTmpdirBehavesLikeARelativeDirectory(t *testing.T) {
+	t.Parallel()
+	requireMkfs(t)
+	b := newRootfsBuild(t)
+	if err := os.Mkdir(filepath.Join(b.dir, "-scratch"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, target, err := b.runRelative("TMPDIR=-scratch")
+	if err != nil {
+		t.Fatalf("the build failed: %v\n%s", err, out)
+	}
+	if !filepath.IsAbs(target) || filepath.Base(target) != "ownsand-guest" || filepath.Base(filepath.Dir(target)) != "sbin" {
+		t.Fatalf("go build -o = %q, want an absolute .../rootfs/sbin/ownsand-guest path", target)
+	}
+	if !strings.HasPrefix(target, filepath.Join(b.dir, "-scratch")+string(os.PathSeparator)) {
+		t.Fatalf("go build -o = %q, want a path below the hyphen-prefixed TMPDIR", target)
+	}
+	b.requireNoScratchIn("-scratch")
+	b.requireOutputDirEntries("rootfs.ext4")
+}
+
+func TestHyphenPrefixedTmpdirCompileFailureKeepsThePreviousOutput(t *testing.T) {
+	t.Parallel()
+	requireMkfs(t)
+	b := newRootfsBuild(t)
+	if err := os.Mkdir(filepath.Join(b.dir, "-scratch"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(b.out, []byte("previous image"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := b.runRelative("TMPDIR=-scratch", "FAKE_GO_FAIL=1")
+	requireFailure(t, out, err)
+	if !strings.Contains(out, "compile failed") {
+		t.Fatalf("the build failed before it ran go build\n%s", out)
+	}
+	got, readErr := os.ReadFile(b.out)
+	if readErr != nil || string(got) != "previous image" {
+		t.Fatalf("output after a failed compile = %q, %v; want the previous image", got, readErr)
+	}
+	b.requireNoScratchIn("-scratch")
 }

@@ -282,6 +282,30 @@ func TestLinuxProcsReadsProcTree(t *testing.T) {
 	}
 }
 
+// TestProcEntryGone checks that a /proc read that fails because the process
+// ended counts as a gone process. The kernel fails a read of /proc/<pid>/stat
+// or /proc/<pid>/cmdline of a process that exits during the read with ESRCH,
+// not with ENOENT, so a verification of a VM that stops at that moment must
+// not report an unreadable /proc.
+func TestProcEntryGone(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"missing entry", &os.PathError{Op: "open", Path: "/proc/9/stat", Err: syscall.ENOENT}, true},
+		{"process ended during the read", &os.PathError{Op: "read", Path: "/proc/9/stat", Err: syscall.ESRCH}, true},
+		{"unix errno", unix.ESRCH, true},
+		{"permission denied", &os.PathError{Op: "open", Path: "/proc/9/stat", Err: syscall.EACCES}, false},
+		{"descriptor table full", &os.PathError{Op: "open", Path: "/proc/9/stat", Err: syscall.EMFILE}, false},
+	} {
+		if got := procEntryGone(tc.err); got != tc.want {
+			t.Errorf("%s: procEntryGone(%v) = %t, want %t", tc.name, tc.err, got, tc.want)
+		}
+	}
+}
+
 func TestVerifyLaunchMatrix(t *testing.T) {
 	const id = "sb1"
 	cases := []struct {

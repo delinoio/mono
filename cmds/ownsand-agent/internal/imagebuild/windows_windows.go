@@ -55,7 +55,30 @@ var shutdownCommand = []string{`C:\Windows\System32\shutdown.exe`, "/s", "/t", "
 // buildGuestFrameID labels provisioning requests on the VM-specific connection.
 const buildGuestFrameID = "ownsand-image-build-windows"
 
-func windowsBuilder() (imageBuilder, error) { return buildWindows, nil }
+// windowsBuilder admits a native x64 Windows host only, before the caller
+// opens agent state or takes the destination lock.
+func windowsBuilder() (imageBuilder, error) {
+	machine, err := windowsNativeMachine()
+	if err := checkWindowsHostMachine(machine, err); err != nil {
+		return nil, err
+	}
+	return buildWindows, nil
+}
+
+// probeWindowsNativeMachine returns the native machine type of the host
+// through IsWow64Process2 for the current process, so that an amd64 agent
+// under Windows-on-Arm emulation still sees Arm64. IsWow64Process2 needs
+// Windows 10 version 1709; a missing export is a probe failure, not a panic.
+func probeWindowsNativeMachine() (uint16, error) {
+	if err := windows.NewLazySystemDLL("kernel32.dll").NewProc("IsWow64Process2").Find(); err != nil {
+		return 0, err
+	}
+	var process, native uint16
+	if err := windows.IsWow64Process2(windows.CurrentProcess(), &process, &native); err != nil {
+		return 0, fmt.Errorf("IsWow64Process2: %w", err)
+	}
+	return native, nil
+}
 
 // buildWindows builds the Windows base image from opts.ISO: it applies the
 // selected image of the ISO to a new VHDX offline (no Windows Setup boot
@@ -231,7 +254,9 @@ type buildVMStarter func(hcsrt.BuildVMOptions) (*hcsrt.BuildVM, error)
 
 // startFirstBootVM boots the applied image once. It returns the build
 // context's error before it calls start: a canceled build must not create a
-// host VM that the caller then has to tear down. Once start has begun, the
+// host VM that the caller then has to tear down. It checks the context again
+// after the boot log, because the log write is synchronous and the context can
+// end while it runs; start takes no context. Once start has begun, the
 // caller's deferred Close releases the VM.
 func startFirstBootVM(ctx context.Context, logger *slog.Logger, opts hcsrt.BuildVMOptions, start buildVMStarter) (*hcsrt.BuildVM, error) {
 	if err := ctx.Err(); err != nil {
@@ -239,6 +264,10 @@ func startFirstBootVM(ctx context.Context, logger *slog.Logger, opts hcsrt.Build
 		return nil, err
 	}
 	logger.Info("booting the image once; Windows Setup finishes the specialize and OOBE passes")
+	if err := ctx.Err(); err != nil {
+		logger.Info("the build was canceled while logging the first boot; skipping it", "error", err)
+		return nil, err
+	}
 	return start(opts)
 }
 

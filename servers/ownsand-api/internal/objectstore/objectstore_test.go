@@ -635,3 +635,180 @@ func TestMemoryListPrefix(t *testing.T) {
 		t.Fatalf("ListPrefix after DeletePrefix = (%v, %v), want (empty, nil)", got, err)
 	}
 }
+
+// finalPageRoundTripper serves each listing page from pages in request order.
+// Closing the body of the page whose index equals endAt calls onClose, after
+// the body was read and before the page is decoded, so a test can end the
+// listing context while the page is processed locally.
+type finalPageRoundTripper struct {
+	mu      sync.Mutex
+	pages   []string
+	endAt   int
+	onClose func()
+	methods []string
+}
+
+func (rt *finalPageRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	rt.methods = append(rt.methods, req.Method)
+	if req.Method != http.MethodGet {
+		return &http.Response{StatusCode: http.StatusNoContent, Body: http.NoBody, Request: req}, nil
+	}
+	page := 0
+	for _, m := range rt.methods {
+		if m == http.MethodGet {
+			page++
+		}
+	}
+	page--
+	if page >= len(rt.pages) {
+		return nil, fmt.Errorf("unexpected list request %d", page)
+	}
+	var onClose func()
+	if page == rt.endAt {
+		onClose = rt.onClose
+	}
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Body:       &closeHookBody{Reader: strings.NewReader(rt.pages[page]), onClose: onClose},
+		Request:    req,
+	}, nil
+}
+
+func (rt *finalPageRoundTripper) count(method string) int {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	n := 0
+	for _, m := range rt.methods {
+		if m == method {
+			n++
+		}
+	}
+	return n
+}
+
+type closeHookBody struct {
+	*strings.Reader
+	onClose func()
+}
+
+func (b *closeHookBody) Close() error {
+	if b.onClose != nil {
+		b.onClose()
+	}
+	return nil
+}
+
+const (
+	finalPageBody = `<ListBucketResult><Contents><Key>p/part</Key><Size>1</Size></Contents>` +
+		`<IsTruncated>false</IsTruncated></ListBucketResult>`
+	firstPageBody = `<ListBucketResult><Contents><Key>p/first</Key><Size>2</Size></Contents>` +
+		`<IsTruncated>true</IsTruncated><NextContinuationToken>page-2</NextContinuationToken></ListBucketResult>`
+)
+
+func finalPageStore(rt *finalPageRoundTripper) *R2 {
+	return &R2{
+		Endpoint:        "https://acct.r2.cloudflarestorage.com",
+		Bucket:          "snapshots",
+		AccessKeyID:     "k",
+		SecretAccessKey: "s",
+		Client:          &http.Client{Transport: rt},
+	}
+}
+
+// TestListPrefixHonorsContextEndedDuringFinalPage checks that a cancellation
+// or a deadline that ends while the final page is processed fails the
+// listing, discards the entries of earlier pages and stops DeletePrefix
+// before it deletes anything. An active context is the control.
+func TestListPrefixHonorsContextEndedDuringFinalPage(t *testing.T) {
+	// endContext ends the listing context from the body close of the final
+	// page and reports the context error that ListPrefix must wrap.
+	type endContext func(t *testing.T) (ctx context.Context, end func(), want error)
+	cancelCase := func(t *testing.T) (context.Context, func(), error) {
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+		return ctx, cancel, context.Canceled
+	}
+	deadlineCase := func(t *testing.T) (context.Context, func(), error) {
+		// The parent stays active; only the child deadline ends.
+		parent, cancelParent := context.WithCancel(context.Background())
+		t.Cleanup(cancelParent)
+		ctx, cancel := context.WithTimeout(parent, 50*time.Millisecond)
+		t.Cleanup(cancel)
+		return ctx, func() {
+			<-ctx.Done()
+			if parent.Err() != nil {
+				t.Error("the parent context ended before the listing deadline")
+			}
+		}, context.DeadlineExceeded
+	}
+	activeCase := func(t *testing.T) (context.Context, func(), error) {
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+		return ctx, func() {}, nil
+	}
+	for _, tc := range []struct {
+		name  string
+		pages []string
+		ctx   endContext
+		want  []Object
+	}{
+		{name: "canceled single page", pages: []string{finalPageBody}, ctx: cancelCase},
+		{name: "deadline single page with a live parent", pages: []string{finalPageBody}, ctx: deadlineCase},
+		{name: "canceled final of two pages", pages: []string{firstPageBody, finalPageBody}, ctx: cancelCase},
+		{name: "deadline final of two pages", pages: []string{firstPageBody, finalPageBody}, ctx: deadlineCase},
+		{
+			name: "active context returns every page", pages: []string{firstPageBody, finalPageBody}, ctx: activeCase,
+			want: []Object{{Key: "p/first", Size: 2}, {Key: "p/part", Size: 1}},
+		},
+	} {
+		t.Run("ListPrefix "+tc.name, func(t *testing.T) {
+			ctx, end, wantErr := tc.ctx(t)
+			rt := &finalPageRoundTripper{pages: tc.pages, endAt: len(tc.pages) - 1, onClose: end}
+			got, err := finalPageStore(rt).ListPrefix(ctx, "p/")
+			if wantErr == nil {
+				if err != nil || !slices.Equal(got, tc.want) {
+					t.Fatalf("ListPrefix = (%v, %v), want (%v, nil)", got, err, tc.want)
+				}
+				return
+			}
+			if !errors.Is(err, wantErr) {
+				t.Fatalf("ListPrefix error = %v, want errors.Is %v", err, wantErr)
+			}
+			if got != nil {
+				t.Fatalf("ListPrefix objects = %v, want nil", got)
+			}
+			if n := rt.count(http.MethodGet); n != len(tc.pages) {
+				t.Fatalf("list requests = %d, want %d", n, len(tc.pages))
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name string
+		ctx  endContext
+	}{
+		{name: "canceled", ctx: cancelCase},
+		{name: "deadline with a live parent", ctx: deadlineCase},
+		{name: "active", ctx: activeCase},
+	} {
+		t.Run("DeletePrefix "+tc.name, func(t *testing.T) {
+			ctx, end, wantErr := tc.ctx(t)
+			rt := &finalPageRoundTripper{pages: []string{finalPageBody}, onClose: end}
+			err := finalPageStore(rt).DeletePrefix(ctx, "p/")
+			deletes := rt.count(http.MethodDelete)
+			if wantErr == nil {
+				if err != nil || deletes != 1 {
+					t.Fatalf("DeletePrefix = %v with %d deletes, want nil with 1", err, deletes)
+				}
+				return
+			}
+			if !errors.Is(err, wantErr) {
+				t.Fatalf("DeletePrefix error = %v, want errors.Is %v", err, wantErr)
+			}
+			if deletes != 0 {
+				t.Fatalf("DELETE requests = %d, want 0", deletes)
+			}
+		})
+	}
+}
