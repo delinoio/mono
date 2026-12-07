@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -25,6 +25,7 @@ import {
   plan,
   readWorkspacePackages,
 } from "./deploy-plan.mjs";
+import { isolateGitEnvironment } from "./git-fixture-env.mjs";
 import { taskPackageDirs } from "./workspace-packages.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -2293,11 +2294,98 @@ test("main writes GitHub outputs and a summary", () => {
       { name: "accounts-api", version: "0.1.0" },
     ]);
     assert.equal(JSON.parse(outputs.servers)[0].service, "accounts-api");
-    assert.match(readFileSync(summaryPath, "utf8"), /accounts-api@0\.1\.0/);
+    const summary = readFileSync(summaryPath, "utf8");
+    assert.match(
+      summary,
+      /^Planned version bumps and tags: accounts-api@0\.1\.0$/m,
+    );
+    // The plan runs before any deployment, so it must not claim a completed one.
+    assert.doesNotMatch(summary, /Versioned and tagged/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// Returns the shell body of the `Record the planned revision` step of the
+// deploy workflow, which the later jobs of the plan read through `steps.revision`.
+function revisionStepScript() {
+  const workflow = readFileSync(
+    join(root, ".github/workflows/deploy.yml"),
+    "utf8",
+  );
+  const match =
+    /^      - name: Record the planned revision\n        id: revision\n        run: \|\n((?:          .*\n)+)/m.exec(
+      workflow,
+    );
+  assert.ok(match, "deploy.yml has the revision step");
+  return match[1].replaceAll(/^ {10}/gm, "");
+}
+
+test(
+  "the plan summary records a planned revision, not a completed deployment",
+  {
+    skip: process.platform === "win32" && "the workflow step is a bash script",
+  },
+  (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "deploy-plan-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const env = isolateGitEnvironment({ ...process.env });
+    const git = (...args) =>
+      execFileSync("git", args, { cwd: dir, env, encoding: "utf8" }).trim();
+    git("init", "--quiet");
+    git(
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.com",
+      "commit",
+      "--quiet",
+      "--allow-empty",
+      "-m",
+      "planned revision",
+    );
+    const sha = git("rev-parse", "HEAD");
+    const outputPath = join(dir, "output");
+    const summaryPath = join(dir, "summary");
+    writeFileSync(outputPath, "");
+    writeFileSync(summaryPath, "");
+    execFileSync("bash", ["-c", revisionStepScript()], {
+      cwd: dir,
+      env: {
+        ...env,
+        GITHUB_OUTPUT: outputPath,
+        GITHUB_STEP_SUMMARY: summaryPath,
+      },
+    });
+    // An empty plan, as for a `main` without pending changesets.
+    const statusPath = join(dir, "status.json");
+    const planOutputPath = join(dir, "plan-output");
+    writeFileSync(statusPath, JSON.stringify({ changesets: [], releases: [] }));
+    writeFileSync(planOutputPath, "");
+    main({
+      argv: [statusPath],
+      env: { GITHUB_OUTPUT: planOutputPath, GITHUB_STEP_SUMMARY: summaryPath },
+      repoRoot: root,
+    });
+
+    assert.equal(readFileSync(outputPath, "utf8"), `sha=${sha}\n`);
+    const planOutputs = readFileSync(planOutputPath, "utf8");
+    for (const output of [
+      "has_changesets",
+      "has_servers",
+      "has_static_sites",
+      "has_binaries",
+      "has_cgo_binaries",
+      "has_darwin_binaries",
+    ]) {
+      assert.match(planOutputs, new RegExp(`^${output}=false$`, "m"));
+    }
+    const summary = readFileSync(summaryPath, "utf8");
+    assert.match(summary, new RegExp(`^Planned revision: ${sha}$`, "m"));
+    assert.match(summary, /Nothing to deploy\./);
+    assert.doesNotMatch(summary, /Deployed revision/);
+  },
+);
 
 test("main writes the binary outputs", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "deploy-plan-"));
