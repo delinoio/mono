@@ -14,22 +14,50 @@ import (
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 )
 
-// caseInsensitiveInspect makes the inspect command resolve each path
-// case-insensitively, as the command does on a case-insensitive guest volume.
-// The fake guest uses the host filesystem, which is case-sensitive on Linux.
-// The apply command needs no stand-in: it deletes the old spelling before it
-// creates the new one, so the result is the same on both kinds of volume.
-func caseInsensitiveInspect(t *testing.T) {
+// caseInsensitiveGuest makes the fake guest behave as a guest with a
+// case-insensitive volume does. The fake guest uses the host filesystem, which
+// is case-sensitive on Linux, so two spellings of one name would name two
+// entries. The stand-in makes both commands that name a path resolve it
+// case-insensitively:
+//
+//   - The inspect command reports the entry under the old spelling when asked
+//     about the new one, and the other way round.
+//   - The apply command removes an entry that a delete-list path names, and
+//     replaces an entry that an incoming archive member names, whatever the
+//     spelling. A real volume overwrites the existing entry in both cases, so
+//     a file that the archive extracts at "A.txt" replaces the file "a.txt".
+func caseInsensitiveGuest(t *testing.T) {
 	t.Helper()
-	const anchor = "    p=${t#?}\n"
+	const inspectAnchor = "    p=${t#?}\n"
 	script := posixScripts[opInspect]
-	if strings.Count(script, anchor) != 1 {
+	if strings.Count(script, inspectAnchor) != 1 {
 		t.Fatal("the inspect script changed; update the case-insensitive stand-in")
 	}
-	overrideScript(t, opInspect, strings.Replace(script, anchor, anchor+
+	overrideScript(t, opInspect, strings.Replace(script, inspectAnchor, inspectAnchor+
 		`    r=$(find . -ipath "./$p" 2>/dev/null | head -n 1)
     if [ -n "$r" ]; then p=${r#./}; fi
 `, 1))
+
+	const (
+		deleteLine    = `if [ -n "$SANDRUN_SYNC_DELETE_LIST" ]; then xargs -0 rm -f -- < "$SANDRUN_SYNC_DELETE_LIST"; fi`
+		archiveAnchor = `if [ -n "$SANDRUN_SYNC_ARCHIVE" ]; then
+  # GNU tar otherwise`
+	)
+	script = posixScripts[opApply]
+	if strings.Count(script, deleteLine) != 1 || strings.Count(script, archiveAnchor) != 1 {
+		t.Fatal("the apply script changed; update the case-insensitive stand-in")
+	}
+	script = strings.Replace(script, deleteLine, `if [ -n "$SANDRUN_SYNC_DELETE_LIST" ]; then
+  xargs -0 sh -c 'for p do find . -ipath "./$p" \( -type f -o -type l \) -exec rm -f -- {} +; done' sandrun < "$SANDRUN_SYNC_DELETE_LIST"
+fi`, 1)
+	script = strings.Replace(script, archiveAnchor, `if [ -n "$SANDRUN_SYNC_ARCHIVE" ]; then
+  tar -t -f "$SANDRUN_SYNC_ARCHIVE" | while IFS= read -r m; do
+    m=${m#./}
+    case $m in */|"") continue ;; esac
+    find . -ipath "./$m" \( -type f -o -type l \) -exec rm -f -- {} +
+  done
+  # GNU tar otherwise`, 1)
+	overrideScript(t, opApply, script)
 }
 
 // guestNames lists the exact names of the entries of the workspace root.
@@ -70,7 +98,7 @@ func TestSyncCreatedRecordSurvivesCaseOnlyRename(t *testing.T) { //nolint:parall
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newCreatedFixtureFor(t, sandrunv1.GuestOs_GUEST_OS_MACOS)
-			caseInsensitiveInspect(t)
+			caseInsensitiveGuest(t)
 			f.setLocal(t, "a.txt", tc.first)
 			f.failManifestWrite()
 			f.requireFailedSync(t, f.c, connect.CodePermissionDenied)
@@ -105,7 +133,7 @@ func TestSyncCreatedRecordSurvivesCaseOnlyRename(t *testing.T) { //nolint:parall
 // sync claims no content that the record does not own.
 func TestSyncCreatedRecordKeepsGuestReplacementOfCaseOnlyRename(t *testing.T) { //nolint:paralleltest // Not parallel: replaces a guest script.
 	f := newCreatedFixtureFor(t, sandrunv1.GuestOs_GUEST_OS_MACOS)
-	caseInsensitiveInspect(t)
+	caseInsensitiveGuest(t)
 	f.setLocal(t, "a.txt", "first version")
 	f.failManifestWrite()
 	f.requireFailedSync(t, f.c, connect.CodePermissionDenied)
@@ -124,7 +152,22 @@ func TestSyncCreatedRecordKeepsGuestReplacementOfCaseOnlyRename(t *testing.T) { 
 	if !got.owns("a.txt", digestOf("first version")) {
 		t.Fatalf("record lost the earlier evidence: %v", got)
 	}
-	f.requireGuestFile(t, "a.txt", "guest edit")
+	// The incoming file replaces the guest's entry, as a file that the sync
+	// uploads over an unrecorded guest file always does. On a case-insensitive
+	// volume "a.txt" and "A.txt" are one entry, so the guest holds the new
+	// content under the new spelling and no entry under the old one.
+	f.requireGuestHasName(t, "A.txt", true)
+	f.requireGuestHasName(t, "a.txt", false)
+	f.requireGuestFile(t, "A.txt", "second version")
+
+	// The record owns neither the guest edit nor the replacement, so a sync
+	// that no longer selects the file leaves the entry alone.
+	f.removeLocal(t, "A.txt")
+	res, err := f.freshClient(t).Sync(t.Context(), f.params)
+	if err != nil || res.Deleted != 0 || res.Uploaded != 0 {
+		t.Fatalf("recovery = %+v, %v, want no deletion", res, err)
+	}
+	f.requireGuestFile(t, "A.txt", "second version")
 }
 
 // TestSyncCreatedRecordKeepsDistinctCaseOnLinuxGuest checks that a
