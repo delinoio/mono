@@ -517,6 +517,9 @@ function sourceOf(value: string) {
   };
 }
 
+/** Field errors of one submit, in the language passed in. */
+type Validation = (text: Pick<Text, "t">) => Record<string, string>;
+
 function CreateSandboxDialog({
   open,
   onOpenChange,
@@ -530,7 +533,7 @@ function CreateSandboxDialog({
   const i18n = useI18n();
   const { t } = i18n;
   const { devices } = deviceList;
-  const { navigate } = useRouter();
+  const { navigate, isCurrentVisit } = useRouter();
   const queryClient = useQueryClient();
   const transport = useTransport();
   const templates = useTemplates(organizationId, "picker", open);
@@ -599,7 +602,8 @@ function CreateSandboxDialog({
   const [network, setNetwork] = useState(String(NetworkMode.OUTBOUND));
   const [device, setDevice] = useState(ALL);
   const [labelText, setLabelText] = useState("");
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [validation, setValidation] = useState<Validation>();
+  const errors = validation?.(i18n) ?? {};
   const sourceRequest = sourceOf(source);
   const sourceOptions = [
     ...[BaseImage.LINUX, BaseImage.MACOS, BaseImage.WINDOWS].map((image) => ({
@@ -657,7 +661,7 @@ function CreateSandboxDialog({
   const reset = () => {
     sending.current = false;
     setAttempt(undefined);
-    setErrors({});
+    setValidation(undefined);
     setLabelText("");
   };
 
@@ -682,6 +686,11 @@ function CreateSandboxDialog({
       }}
       onSubmit={async (opening) => {
         if (sending.current) return;
+        // This render's router value belongs to the visit that issued the
+        // request, so it also tells whether the user went Back or Forward
+        // before the reply. The dialog opening only ends once React commits
+        // that route change.
+        const issuedOnCurrentVisit = isCurrentVisit;
         let submission = attempt;
         if (submission) {
           if (submission.status !== "unconfirmed") return;
@@ -706,39 +715,42 @@ function CreateSandboxDialog({
           ) {
             return;
           }
-          const next: Record<string, string> = {};
-          const ttl = ttlErrors(
-            {
-              idleMinutes:
-                idleTtlDraft.current?.valueOutsideBounds() ?? idleMinutes,
-              maxHours: maxTtlDraft.current?.valueOutsideBounds() ?? maxHours,
-            },
-            i18n,
-          );
-          if (ttl.idle) next.idle = ttl.idle;
-          if (ttl.max) next.max = ttl.max;
+          // The inputs are read once. The messages are derived from them with
+          // the language that is active when they are shown, so a language
+          // that loads after the submit translates the visible errors too.
+          const ttlInput = {
+            idleMinutes:
+              idleTtlDraft.current?.valueOutsideBounds() ?? idleMinutes,
+            maxHours: maxTtlDraft.current?.valueOutsideBounds() ?? maxHours,
+          };
           const memoryValue = memoryDraft.current?.isInvalid()
             ? Number.NaN
             : (memoryDraft.current?.valueBelowMin() ?? memory);
-          Object.assign(
-            next,
-            resourceErrors(
-              {
-                vcpu: vcpuDraft.current?.isInvalid()
-                  ? Number.NaN
-                  : (vcpuDraft.current?.valueBelowMin() ?? vcpu),
-                memory: memoryValue,
-                disk: diskDraft.current?.isInvalid()
-                  ? Number.NaN
-                  : (diskDraft.current?.valueBelowMin() ?? disk),
-              },
-              i18n,
-            ),
-          );
-          const parsed = parseLabels(labelText, i18n);
-          if ("error" in parsed) next.labels = parsed.error;
-          setErrors(next);
-          if (Object.keys(next).length > 0 || "error" in parsed) return;
+          const resourceInput = {
+            vcpu: vcpuDraft.current?.isInvalid()
+              ? Number.NaN
+              : (vcpuDraft.current?.valueBelowMin() ?? vcpu),
+            memory: memoryValue,
+            disk: diskDraft.current?.isInvalid()
+              ? Number.NaN
+              : (diskDraft.current?.valueBelowMin() ?? disk),
+          };
+          const labelInput = labelText;
+          const validate: Validation = (text) => {
+            const next: Record<string, string> = {};
+            const ttl = ttlErrors(ttlInput, text);
+            if (ttl.idle) next.idle = ttl.idle;
+            if (ttl.max) next.max = ttl.max;
+            Object.assign(next, resourceErrors(resourceInput, text));
+            const labels = parseLabels(labelInput, text);
+            if ("error" in labels) next.labels = labels.error;
+            return next;
+          };
+          const parsed = parseLabels(labelInput, i18n);
+          setValidation(() => validate);
+          if (Object.keys(validate(i18n)).length > 0 || "error" in parsed) {
+            return;
+          }
 
           // Start the retry window before dispatch. A lost response can
           // hide a reservation made with this key.
@@ -812,7 +824,9 @@ function CreateSandboxDialog({
         }
         // A request of a dismissed opening neither closes the form of a
         // later opening nor moves the user away from the page they went to.
-        if (!opening.isCurrent()) return;
+        // History navigation is the same: it ends the visit before React
+        // commits the route, so the opening can still look current here.
+        if (!opening.isCurrent() || !issuedOnCurrentVisit()) return;
         const sandboxId = res?.sandbox?.sandboxId;
         if (!sandboxId || !SANDBOX_ID.test(sandboxId)) {
           const deadlineReached = createReplayRemainingMs(submission) <= 0;
