@@ -2552,17 +2552,25 @@ describe("NumberInput", () => {
 
   test("puts a caller aria-label and aria-labelledby on the input, not the root", async () => {
     const { container } = render(
-      <NumberInput
-        label="Tickets"
-        aria-label="Pass code"
-        aria-labelledby="x"
-      />,
+      <>
+        <span id="x">Caller label target</span>
+        <NumberInput
+          label="Tickets"
+          aria-label="Pass code"
+          aria-labelledby="x"
+        />
+      </>,
     );
     await act(async () => {});
 
     const input = container.querySelector("input");
     expect(input?.getAttribute("aria-label")).toBe("Pass code");
-    expect(input?.getAttribute("aria-labelledby")).toContain("x");
+    // The SDK may append its own label ID, so require "x" as a whole
+    // whitespace-delimited token instead of a substring such as "x-other".
+    expect(input?.getAttribute("aria-labelledby")?.split(/\s+/)).toContain("x");
+    expect(screen.getByRole("textbox", { name: /Caller label target/ })).toBe(
+      input,
+    );
     const root = container.querySelector("[data-slot=number-input]");
     expect(root?.hasAttribute("aria-label")).toBe(false);
     expect(root?.hasAttribute("aria-labelledby")).toBe(false);
