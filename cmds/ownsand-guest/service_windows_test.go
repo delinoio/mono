@@ -89,9 +89,18 @@ func TestOpenServiceLogKeepsArchiveHeldByAnotherHandle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// An open handle keeps Windows from deleting the temporary directory, so
+	// a failure before the explicit close must still close the handles.
+	fOpen := true
+	t.Cleanup(func() {
+		if fOpen {
+			_ = f.Close()
+		}
+	})
 	if err := f.Truncate(logRotateBytes + 1); err != nil {
 		t.Fatal(err)
 	}
+	fOpen = false
 	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -116,9 +125,16 @@ func TestOpenServiceLogKeepsArchiveHeldByAnotherHandle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("openServiceLog with a held archive: %v", err)
 	}
+	firstOpen := true
+	t.Cleanup(func() {
+		if firstOpen {
+			_ = first.Close()
+		}
+	})
 	if len(first.Notes) != 1 {
 		t.Fatalf("got %d notes with a held archive, want 1", len(first.Notes))
 	}
+	firstOpen = false
 	if err := first.Close(); err != nil {
 		t.Fatal(err)
 	}
