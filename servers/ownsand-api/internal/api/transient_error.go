@@ -11,6 +11,16 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
+// isConnectTimeout reports whether err is a database connection attempt that
+// ended at its own connect timeout: a *pgconn.ConnectError whose cause is
+// context.DeadlineExceeded. That deadline belongs to the connection attempt,
+// not to the context of the caller, so it says nothing about the request
+// deadline.
+func isConnectTimeout(err error) bool {
+	var connectErr *pgconn.ConnectError
+	return errors.As(err, &connectErr) && errors.Is(connectErr, context.DeadlineExceeded)
+}
+
 // isTransientDBError reports whether a repeat of the same database
 // transaction can succeed after err: a lost or refused connection, a
 // serialization failure or deadlock, a lock that was not available, a
@@ -24,8 +34,7 @@ import (
 // transient. The retry loops check their own context separately, so a retry
 // still stops when the caller's context ends.
 func isTransientDBError(err error) bool {
-	var connectErr *pgconn.ConnectError
-	if errors.As(err, &connectErr) && errors.Is(connectErr, context.DeadlineExceeded) {
+	if isConnectTimeout(err) {
 		return true
 	}
 	// context.DeadlineExceeded implements net.Error, so exclude the context
@@ -55,7 +64,8 @@ func isTransientDBError(err error) bool {
 		}
 		return false
 	}
-	if connectErr != nil {
+	var connectErr *pgconn.ConnectError
+	if errors.As(err, &connectErr) {
 		return true
 	}
 	if pgconn.SafeToRetry(err) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {

@@ -265,13 +265,16 @@ const runPages = (...pages) => ({
 });
 const runs = (...entries) => runPages(entries);
 // One page of jobs, then an empty page. More pages: pass arrays.
+// The guard must list the jobs of every attempt with `filter=all`. The stub
+// matches path prefixes, so a request with another filter finds no response.
 const jobPages = (runNumber, ...pages) => ({
-  [`repos/owner/repo/actions/runs/${1000 + runNumber}/jobs`]: [
-    ...pages.map((startedAt) => ({
-      body: { jobs: startedAt.map((started_at) => ({ started_at })) },
-    })),
-    { body: { jobs: [] } },
-  ],
+  [`repos/owner/repo/actions/runs/${1000 + runNumber}/jobs?filter=all&per_page=100`]:
+    [
+      ...pages.map((startedAt) => ({
+        body: { jobs: startedAt.map((started_at) => ({ started_at })) },
+      })),
+      { body: { jobs: [] } },
+    ],
 });
 const jobs = (runNumber, ...startedAt) => jobPages(runNumber, startedAt);
 function runHistoryAtLimit(lastRun = [8, "queued", null, 2]) {
@@ -426,6 +429,22 @@ test("guard stops a rerun after a newer run started", { skip }, (t) => {
   );
 });
 
+test("guard stops a rerun after a newer run is in progress", { skip }, (t) => {
+  const result = runGuard(
+    t,
+    {
+      ...runs([8, "in_progress"], [7, "in_progress"]),
+      ...changeset("a", blobA),
+    },
+    { a: blobA },
+  );
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(
+    result.stdout,
+    /plan is stale: run #8 .* started after this run #7/,
+  );
+});
+
 test("guard ignores a newer run cancelled in the queue", { skip }, (t) => {
   const result = runGuard(
     t,
@@ -452,7 +471,9 @@ test(
       t,
       {
         ...runs([8, "completed", "cancelled"], [7, "completed", "failure"]),
-        ...jobs(8, "2026-11-18T00:00:00Z", null),
+        // The started job is not the first job on the page, so a selector that
+        // reads only the first job would miss it.
+        ...jobs(8, null, "2026-11-18T00:00:00Z"),
         ...changeset("a", blobA),
       },
       { a: blobA },
@@ -991,7 +1012,13 @@ test("guard reports a missing changeset directory as stale", { skip }, (t) => {
     assert.equal(result.status, 1, result.stdout + result.stderr);
     assert.match(result.stdout, staleMissingDirectory);
     assert.equal(result.calls[rootTree], 1);
-    assert.equal(result.calls[changesetTree], undefined);
+    // The stub answers an unconfigured path with 404 before it counts the
+    // call, so `result.calls` cannot show a request for the missing directory.
+    // The request log lists every tree request the guard made.
+    assert.deepEqual(
+      result.args.split("\n").filter((path) => path.startsWith(`${trees}/`)),
+      [rootTree],
+    );
   }
 });
 
@@ -1218,6 +1245,10 @@ test("guard retries a transient API error", { skip }, (t) => {
   );
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.equal(result.calls[changesetTree], 2);
+  // The failed attempt is a warning. Only a final failure may emit an error
+  // annotation, and the guard writes annotations to stdout.
+  assert.match(result.stdout, /^::warning::gh api .* \(attempt 1 of 3\)/m);
+  assert.doesNotMatch(result.stdout + result.stderr, /^::error::/m);
 });
 
 // --- deploy-release.sh -----------------------------------------------------

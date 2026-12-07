@@ -11,6 +11,7 @@ import (
 	"net"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -188,36 +189,51 @@ func TestIsTransientDBErrorConnectTimeout(t *testing.T) {
 // once when that context has ended, without sleeping.
 func TestRetryTransientDBConnectTimeout(t *testing.T) {
 	t.Parallel()
+	// The pgx error comes from a real connection attempt over loopback, which
+	// the fake clock of a synctest bubble cannot drive, so build it first.
 	timeout := connectTimeoutError(t)
-	s := &Service{
-		Timing: Timing{ExportApplyRetryBackoff: time.Millisecond},
-		Logger: slog.New(slog.DiscardHandler),
-	}
-	calls := 0
-	attempts, err := s.retryTransientDB(t.Context(), "db_retry", nil, func(context.Context) error {
-		calls++
-		if calls < 3 {
-			return timeout
+	t.Run("live context", func(t *testing.T) {
+		t.Parallel()
+		s := &Service{
+			Timing: Timing{ExportApplyRetryBackoff: time.Millisecond},
+			Logger: slog.New(slog.DiscardHandler),
 		}
-		return nil
+		calls := 0
+		attempts, err := s.retryTransientDB(t.Context(), "db_retry", nil, func(context.Context) error {
+			calls++
+			if calls < 3 {
+				return timeout
+			}
+			return nil
+		})
+		if attempts != 3 || err != nil {
+			t.Fatalf("live context: got %d attempts and %v, want three attempts and no error", attempts, err)
+		}
 	})
-	if attempts != 3 || err != nil {
-		t.Fatalf("live context: got %d attempts and %v, want three attempts and no error", attempts, err)
-	}
-
-	expired, cancel := context.WithCancel(t.Context())
-	cancel()
-	s.Timing.ExportApplyRetryBackoff = time.Hour
-	start := time.Now()
-	calls = 0
-	attempts, err = s.retryTransientDB(expired, "db_retry", nil, func(context.Context) error {
-		calls++
-		return timeout
+	t.Run("canceled context", func(t *testing.T) {
+		t.Parallel()
+		// The fake clock advances only while every goroutine of the bubble
+		// waits, so any backoff wait shows up as elapsed simulated time no
+		// matter the jitter or the machine load.
+		synctest.Test(t, func(t *testing.T) {
+			s := &Service{
+				Timing: Timing{ExportApplyRetryBackoff: time.Hour},
+				Logger: slog.New(slog.DiscardHandler),
+			}
+			expired, cancel := context.WithCancel(t.Context())
+			cancel()
+			start := time.Now()
+			calls := 0
+			attempts, err := s.retryTransientDB(expired, "db_retry", nil, func(context.Context) error {
+				calls++
+				return timeout
+			})
+			if calls != 1 || attempts != 1 || err != timeout {
+				t.Fatalf("canceled context: got %d calls, %d attempts and %v, want one call, one attempt and the connect error", calls, attempts, err)
+			}
+			if elapsed := time.Since(start); elapsed != 0 {
+				t.Errorf("canceled context waited %s of simulated time, want none", elapsed)
+			}
+		})
 	})
-	if calls != 1 || attempts != 1 || err != timeout {
-		t.Fatalf("expired context: got %d calls, %d attempts and %v, want one call, one attempt and the connect error", calls, attempts, err)
-	}
-	if time.Since(start) > time.Minute {
-		t.Errorf("expired context slept for %s", time.Since(start))
-	}
 }
