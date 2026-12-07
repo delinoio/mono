@@ -146,13 +146,14 @@ export function useSessionTranscript(
 
   const streamKey = `${organizationId}:${sessionId}`;
   const stream = useStream(
-    async (signal, onLive) => {
+    async (signal, onLive, onActivity) => {
       const client = createClient(SessionService, transport);
       for await (const response of client.watchSession(
         { organizationId, sessionId, afterSequence: lastSequence.current },
         { signal },
       )) {
         if (signal.aborted) return;
+        onActivity();
         const event = response.event;
         switch (event.case) {
           case "transcriptEvent":
