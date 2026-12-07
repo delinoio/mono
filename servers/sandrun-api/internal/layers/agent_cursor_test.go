@@ -2200,6 +2200,9 @@ func TestCursorDeletionRefusedWhileClaimInFlight(t *testing.T) {
 		return fake.Streams() == 1 && len(attempts) > 0
 	})
 
+	// The refused deletion must not add a list or a stream, so the queued
+	// request reaches its claim through the original watcher.
+	listsBefore, _, streamsBefore := fake.WatchCalls()
 	err := deleteSandRunOrg(t.Context(), w.env, w.org)
 	if connect.CodeOf(err) != connect.CodeFailedPrecondition {
 		t.Fatalf("DeleteOrganization with a claim in flight = %v, want failed_precondition", err)
@@ -2211,13 +2214,27 @@ func TestCursorDeletionRefusedWhileClaimInFlight(t *testing.T) {
 			return false
 		default:
 		}
-		_, attempts, _ := fake.WatchCalls()
-		return fake.Streams() == 1 && slices.Equal(attempts, []string{"blocked"})
+		lists, attempts, streams := fake.WatchCalls()
+		return fake.Streams() == 1 && slices.Equal(attempts, []string{"blocked"}) &&
+			len(lists) == len(listsBefore) && slices.Equal(streams, streamsBefore)
 	})
 
 	releaseClaim()
-	// The claim settles, so the deletion can pass the precheck. A retry can
-	// still meet a claim that a watcher admitted in the meantime.
+	// The settled claim lets the watcher admit the queued request. Wait for
+	// that claim before the first retry, so that a retry cannot pass because
+	// the queued request was dropped.
+	eventually(t, "the claim attempts of the blocked and the queued request", func() bool {
+		_, attempts, _ := fake.WatchCalls()
+		return slices.Equal(attempts, []string{"blocked", "queued"})
+	})
+	eventually(t, "the claims of the blocked and the queued request", func() bool {
+		return fake.ClaimCount("blocked") == 1 && fake.ClaimCount("queued") == 1
+	})
+	listsAfter, _, streamsAfter := fake.WatchCalls()
+	if len(listsAfter) != len(listsBefore) || !slices.Equal(streamsAfter, streamsBefore) {
+		t.Fatalf("pending lists = %d and stream cursors = %q after the release, want %d and %q as before the refused deletion", len(listsAfter), streamsAfter, len(listsBefore), streamsBefore)
+	}
+	// A retry can still meet a claim that a watcher admitted in the meantime.
 	eventually(t, "organization deletion after the claim settled", func() bool {
 		err := deleteSandRunOrg(t.Context(), w.env, w.org)
 		if err != nil && connect.CodeOf(err) != connect.CodeFailedPrecondition {
