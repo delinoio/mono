@@ -17,7 +17,7 @@ import (
 // RUNNING sandbox that billing marks in that step or marked before.
 
 // TestBillingPauseSendsNothingAfterCallerPauseCompleted selects the pause
-// target of a suspended organization, keeps every slot of the pass busy,
+// target of a suspended organization, keeps every slot of its organization busy,
 // completes a caller's pause of the queued sandbox, and releases the pass.
 // The caller pause already paused the sandbox and removed its mark, so the
 // pass must send no further pause command and must not mark the sandbox.
@@ -25,8 +25,8 @@ func TestBillingPauseSendsNothingAfterCallerPauseCompleted(t *testing.T) {
 	t.Parallel()
 	f := newStaleFixture(t)
 	c := f.victim.OwnerClient
-	hold := holdSlots(f.hogAgent, f.replyLimit, func(cmd *ownsandv1.AgentCommand) bool { return cmd.GetPauseSandbox() != nil })
-	f.setPhase(t, f.hog, billing.PhaseSuspended)
+	hold := holdSlots(f.victimAgent, f.replyLimit, func(cmd *ownsandv1.AgentCommand) bool { return cmd.GetPauseSandbox() != nil })
+	f.setPhase(t, f.other, billing.PhaseSuspended)
 	f.setPhase(t, f.victim, billing.PhaseSuspended)
 
 	targets := f.startPass(t, "pause")
@@ -55,8 +55,8 @@ func TestBillingPauseSendsNothingAfterCallerPauseCompleted(t *testing.T) {
 		t.Fatalf("the caller-paused sandbox is %v, want PAUSED", s.GetState())
 	}
 	// The sandboxes of the organization that stays suspended are enforced.
-	for _, id := range f.hogSandboxes {
-		waitState(t, f.hog.OwnerClient, f.hog.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
+	for _, id := range f.otherSandboxes {
+		waitState(t, f.other.OwnerClient, f.other.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
 		if !pausedByBilling(t, f.env, id) {
 			t.Fatalf("sandbox %s of the suspended organization has no billing mark", id)
 		}
