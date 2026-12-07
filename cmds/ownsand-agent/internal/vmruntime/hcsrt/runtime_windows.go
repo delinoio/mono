@@ -74,6 +74,10 @@ type Runtime struct {
 	// flushGuestFn replaces flushGuest in tests, so they need no guest. It is
 	// nil in production.
 	flushGuestFn func(ctx context.Context, v *vm) error
+	// checkLinuxBaseDiskFn replaces vmruntime.CheckLinuxBaseDiskSize for the
+	// check in Create, so tests can cover the rejection of a Linux base disk
+	// without a multi-GiB base image file. It is nil in production.
+	checkLinuxBaseDiskFn func(path string, requestedGiB int64) error
 }
 
 var _ vmruntime.Runtime = (*Runtime)(nil)
@@ -257,6 +261,9 @@ type vm struct {
 	// compute system exited. The handle of that system is closed already, so
 	// the next stop reopens the system by its ID. It is guarded by mu.
 	stopUnconfirmed bool
+	// tunnelDial replaces dialHvsock for the network tunnel dial in tests, so
+	// they can control a pending dial. It is nil in production.
+	tunnelDial hvsockDialer
 }
 
 func (v *vm) markExited() { v.exitOnce.Do(func() { close(v.exited) }) }
@@ -265,6 +272,14 @@ func (v *vm) attachSystem(sys *system) {
 	done := make(chan struct{})
 	v.mu.Lock()
 	v.sys, v.watchDone = sys, done
+	if sys.pending != nil {
+		// A system with a pending create has no exit to wait for yet: the
+		// stop settles the create first. No watcher runs, so stopVM has none
+		// to join.
+		v.watchDone = nil
+		v.mu.Unlock()
+		return
+	}
 	v.mu.Unlock()
 	go func() {
 		defer close(done)
@@ -278,8 +293,11 @@ func (v *vm) SandboxID() string                         { return v.id }
 func (v *vm) RestorePath() ownsandv1.SandboxRestorePath { return v.restore }
 func (v *vm) Exited() <-chan struct{}                   { return v.exited }
 
-// dialPort connects to a vsock port of the guest through a Hyper-V socket.
-func (v *vm) dialPort(ctx context.Context, port uint32) (net.Conn, error) {
+// dialPort connects to a vsock port of the guest through a Hyper-V socket,
+// which dial opens. It returns when the connect completes, ctx ends, the dial
+// timeout passes or the VM exits. A connection that completes after one of
+// these ended the dial is closed, not returned.
+func (v *vm) dialPort(ctx context.Context, port uint32, dial hvsockDialer) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
 	defer cancel()
 	go func() {
@@ -289,7 +307,13 @@ func (v *vm) dialPort(ctx context.Context, port uint32) (net.Conn, error) {
 		case <-ctx.Done():
 		}
 	}()
-	conn, err := winio.Dial(ctx, &winio.HvsockAddr{VMID: v.runtimeID, ServiceID: winio.VsockServiceID(port)})
+	conn, err := dial(ctx, &winio.HvsockAddr{VMID: v.runtimeID, ServiceID: winio.VsockServiceID(port)})
+	if err == nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			conn.Close()
+			conn, err = nil, ctxErr
+		}
+	}
 	if err != nil {
 		select {
 		case <-v.exited:
@@ -301,8 +325,20 @@ func (v *vm) dialPort(ctx context.Context, port uint32) (net.Conn, error) {
 	return conn, nil
 }
 
+// dialTunnel connects to the tunnel port of the guest. Unlike the control
+// connection, its pending connect is canceled with ctx (see dialHvsock).
+func (v *vm) dialTunnel(ctx context.Context) (net.Conn, error) {
+	dial := v.tunnelDial
+	if dial == nil {
+		dial = dialHvsock
+	}
+	return v.dialPort(ctx, TunnelPort, dial)
+}
+
 // Dial connects to the guest helper.
-func (v *vm) Dial(ctx context.Context) (net.Conn, error) { return v.dialPort(ctx, GuestPort) }
+func (v *vm) Dial(ctx context.Context) (net.Conn, error) {
+	return v.dialPort(ctx, GuestPort, winioDial)
+}
 
 func (r *Runtime) vmDir(id string) string { return filepath.Join(r.opts.VMsDir, id) }
 
@@ -425,7 +461,11 @@ func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM
 			return nil, fmt.Errorf("%w: %v", vmruntime.ErrUnsupported, err)
 		}
 		if spec.Snapshot == nil {
-			if err := vmruntime.CheckLinuxBaseDiskSize(r.opts.Rootfs, spec.Resources.GetDiskGib()); err != nil {
+			check := vmruntime.CheckLinuxBaseDiskSize
+			if r.checkLinuxBaseDiskFn != nil {
+				check = r.checkLinuxBaseDiskFn
+			}
+			if err := check(r.opts.Rootfs, spec.Resources.GetDiskGib()); err != nil {
 				return nil, err
 			}
 		}
@@ -498,10 +538,10 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 	// keeps the registration and the VM directory and only logs: Running,
 	// Close and the sandbox manager's retry of the failed create stop the VM
 	// again through Delete.
-	cleanup := func() {
+	cleanupErr := func() error {
 		if err := r.stopVM(v); err != nil {
 			r.logger.Error("failed create keeps the VM registration and directory because the stop is not confirmed", "sandbox_id", v.id, "error", err)
-			return
+			return err
 		}
 		r.mu.Lock()
 		if r.vms[spec.SandboxID] == v {
@@ -511,7 +551,9 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 		if err := removeAll(spec.Dir); err != nil {
 			r.logger.Warn("remove VM directory failed", "sandbox_id", v.id, "error", err)
 		}
+		return nil
 	}
+	cleanup := func() { _ = cleanupErr() }
 	dirReady := false
 	prepareDir := func() error {
 		if err := r.resetVMDir(spec.SandboxID, spec.Dir); err != nil {
@@ -562,6 +604,18 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 	}
 	sys, err := ops.createSystem(id, newComputeSystemDoc(vs))
 	if err != nil {
+		if sys != nil {
+			// The compute system may exist although its create did not
+			// finish: the exit callback failed or the result of a submitted
+			// create is unconfirmed. Track it, so that the cleanup stops it
+			// and confirms the stop before it unregisters the VM and removes
+			// the disk.
+			v.attachSystem(sys)
+			if cleanupError := cleanupErr(); cleanupError != nil {
+				return nil, errors.Join(err, fmt.Errorf("hcsrt: cleanup of the failed create: %w", cleanupError))
+			}
+			return nil, err
+		}
 		cleanup()
 		return nil, err
 	}
@@ -755,7 +809,7 @@ func (r *Runtime) attachNetwork(ctx context.Context, v *vm) error {
 	defer cancel()
 	var conn net.Conn
 	for {
-		conn, err = v.dialPort(tctx, TunnelPort)
+		conn, err = v.dialTunnel(tctx)
 		if err == nil {
 			break
 		}
@@ -802,7 +856,7 @@ func (r *Runtime) runTunnel(v *vm, stack *netstack.Network, conn net.Conn, done 
 			return
 		case <-time.After(500 * time.Millisecond):
 		}
-		c, err := v.dialPort(ctx, TunnelPort)
+		c, err := v.dialTunnel(ctx)
 		if err != nil {
 			r.logger.Warn("network tunnel reconnect failed", "sandbox_id", v.id, "error", err)
 			conn = nil
@@ -1101,6 +1155,12 @@ var stopSystemTimeout = stopTimeout
 // after closure. An unconfirmed stop returns errStopUnconfirmed so a retry
 // can reopen the system by ID.
 func (r *Runtime) stopSystem(sandboxID string, sys *system) error {
+	if sys.pending != nil {
+		done, err := r.settleCreate(sandboxID, sys)
+		if err != nil || done {
+			return err
+		}
+	}
 	termErr := sys.terminate()
 	if termErr != nil {
 		r.logger.Warn("terminate VM failed", "sandbox_id", sandboxID, "error", termErr)
@@ -1117,6 +1177,38 @@ func (r *Runtime) stopSystem(sandboxID string, sys *system) error {
 		return fmt.Errorf("%w: sandbox %s: terminate: %w; wait for exit: %w", errStopUnconfirmed, sandboxID, termErr, waitErr)
 	}
 	return fmt.Errorf("%w: sandbox %s: %w", errStopUnconfirmed, sandboxID, waitErr)
+}
+
+// settleCreate resolves the pending create of sys before a stop. The HCS can
+// still finish a create whose wait timed out, so the system is neither absent
+// nor stoppable until the create has a result:
+//   - a failed create means that no compute system exists: the system is
+//     released and the stop is confirmed (done is true);
+//   - a create that finished without a handle (the HCS returned none when the
+//     wait ended) is stopped through a new handle opened by ID (done is true);
+//   - a create that finished with a handle goes on with the normal stop (done
+//     is false);
+//   - a create without a result keeps the pending state and the handle of sys
+//     and returns an error that wraps errStopUnconfirmed, so a retry waits for
+//     the result again.
+func (r *Runtime) settleCreate(sandboxID string, sys *system) (done bool, err error) {
+	created, waitErr := sys.pending.settle(stopSystemTimeout)
+	if waitErr != nil {
+		r.logger.Error("the result of the submitted create is unconfirmed", "sandbox_id", sandboxID, "error", waitErr)
+		return true, fmt.Errorf("%w: sandbox %s: wait for the create result: %w", errStopUnconfirmed, sandboxID, waitErr)
+	}
+	sys.pending = nil
+	if !created {
+		r.logger.Warn("the submitted create failed, so no compute system exists", "sandbox_id", sandboxID)
+		sys.close()
+		sys.markExited()
+		return true, nil
+	}
+	if sys.handle == 0 {
+		sys.close()
+		return true, r.stopOrphanByID(sandboxID, sys.id)
+	}
+	return false, nil
 }
 
 // stopVM stops the VM of v, if it runs, and its network stack. It returns an
@@ -1154,6 +1246,12 @@ func (r *Runtime) stopVM(v *vm) error {
 	}
 	v.mu.Lock()
 	v.stopUnconfirmed = stopErr != nil
+	if stopErr != nil && sys != nil && sys.pending != nil {
+		// The create of sys has no result yet, so its handle is not closed and
+		// the next stop settles the same create. There is no handle to reopen
+		// by ID.
+		v.sys = sys
+	}
 	v.mu.Unlock()
 	if stopErr == nil {
 		// A VM without a compute system has nothing else that closes exited.
@@ -1188,7 +1286,13 @@ var openSystemFunc = openSystem
 // reason and when the system opened but its exit is not confirmed (the error
 // wraps errStopUnconfirmed).
 func (r *Runtime) stopOrphan(sandboxID string) error {
-	sys, err := openSystemFunc(systemID(sandboxID))
+	return r.stopOrphanByID(sandboxID, systemID(sandboxID))
+}
+
+// stopOrphanByID is stopOrphan for a compute system with the given HCS ID.
+// sandboxID only labels the logs and errors.
+func (r *Runtime) stopOrphanByID(sandboxID, computeID string) error {
+	sys, err := openSystemFunc(computeID)
 	if err != nil {
 		if isNotFoundOrStopped(err) {
 			return nil

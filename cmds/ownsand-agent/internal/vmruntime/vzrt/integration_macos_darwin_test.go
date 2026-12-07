@@ -339,7 +339,7 @@ func TestVirtualizationMacOSIntegration(t *testing.T) {
 // the host LAN, the link-local range or a private network.
 func TestVirtualizationMacOSOutbound(t *testing.T) {
 	image := os.Getenv(envMacOSImage)
-	if image == "" || os.Getenv(envOutbound) == "" {
+	if image == "" || !outboundEnabled() {
 		t.Skipf("set %s and %s=1 and sign the test binary", envMacOSImage, envOutbound)
 	}
 	e, _ := newMacOSEnv(t, image)

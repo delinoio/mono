@@ -13,6 +13,7 @@ import (
 	"time"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 )
 
@@ -81,17 +82,29 @@ func TestWithTReportsSetupFailureOnCaller(t *testing.T) {
 }
 
 func TestWithTSharesEnvironmentOwnership(t *testing.T) {
-	env := testenv.New(t)
-	view := env.WithT(t)
-	if view == env {
-		t.Fatal("WithT returned the same Env, want a copy")
-	}
-	if env.T != testing.TB(t) {
-		t.Fatal("WithT changed the owner's T")
-	}
-	if view.Server != env.Server || view.DB != env.DB {
-		t.Fatal("the view does not share the server and database of the environment")
-	}
+	// The environment is built by hand with inert, non-nil pointers so that
+	// the test needs no database and WithT is the only code under test.
+	server := &httptest.Server{}
+	database := &db.DB{}
+	env := &testenv.Env{T: t, Server: server, DB: database}
+
+	// The subtest handle differs from the owner's handle, so a WithT that
+	// writes the owner's T instead of the copy's T fails.
+	t.Run("child", func(child *testing.T) {
+		view := env.WithT(child)
+		if view == env {
+			child.Fatal("WithT returned the same Env, want a copy")
+		}
+		if env.T != testing.TB(t) {
+			child.Fatal("WithT changed the owner's T")
+		}
+		if view.T != testing.TB(child) {
+			child.Fatal("the view does not report on the T passed to WithT")
+		}
+		if view.Server == nil || view.Server != env.Server || view.DB == nil || view.DB != env.DB {
+			child.Fatal("the view does not share the server and database of the environment")
+		}
+	})
 }
 
 // stallingTB records Fatalf and ends the calling goroutine like the real one.
@@ -164,10 +177,14 @@ func TestFixtureHelpersFailWithinBoundOnStalledRPC(t *testing.T) {
 
 func TestFixtureContextHelpersHonorShorterCallerDeadline(t *testing.T) {
 	t.Cleanup(testenv.SetFixtureRPCTimeout(time.Minute))
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	// Only the explicit caller context carries the 100ms deadline. The fake
+	// test context stays deadline-free, so a helper that falls back to
+	// e.T.Context() would wait for the one-minute fixture timeout and fail the
+	// elapsed guard below.
+	callerCtx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
-	msg, took := runStalled(t, ctx, func(env *testenv.Env) {
-		env.JoinContext(ctx, "org", "alice", "bob", sandrunv1.Role_ROLE_MEMBER)
+	msg, took := runStalled(t, t.Context(), func(env *testenv.Env) {
+		env.JoinContext(callerCtx, "org", "alice", "bob", sandrunv1.Role_ROLE_MEMBER)
 	})
 	if took > 5*time.Second {
 		t.Fatalf("helper took %v, caller deadline of 100ms was ignored", took)

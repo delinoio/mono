@@ -4,8 +4,10 @@ package sandboxes
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -14,12 +16,52 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
-// stopVM stops the fake VM of the sandbox as a VM that exits on its own.
+// lookupVM returns the fake VM of the sandbox. A sandbox that the fake
+// inventory does not hold returns an error that names the sandbox ID. The
+// lookup holds the runtime lock only for the map read: a caller must never
+// dereference the result under that lock, because a nil VM would panic with
+// the lock held and block every later runtime call, including test cleanup,
+// until the package timeout.
+func (r *fakeRuntime) lookupVM(id string) (*fakeVM, error) {
+	r.mu.Lock()
+	vm := r.vms[id]
+	r.mu.Unlock()
+	if vm == nil {
+		return nil, fmt.Errorf("fake runtime has no VM for sandbox %s", id)
+	}
+	return vm, nil
+}
+
+// stopVM stops the fake VM of the sandbox as a VM that exits on its own. A
+// missing VM is reported as a test error with the sandbox ID and nothing else
+// happens. It does not stop the test, so hooks that run on a manager goroutine
+// can call it.
 func (e *env) stopVM(id string) {
 	e.t.Helper()
-	e.rt.mu.Lock()
-	e.rt.vms[id].stop()
-	e.rt.mu.Unlock()
+	if err := e.rt.stopVM(id); err != nil {
+		e.t.Errorf("stop VM: %v", err)
+	}
+}
+
+// stopVM signals the exit of the VM of the sandbox, outside the runtime lock.
+func (r *fakeRuntime) stopVM(id string) error {
+	vm, err := r.lookupVM(id)
+	if err != nil {
+		return err
+	}
+	vm.stop()
+	return nil
+}
+
+// vm returns the fake VM of the sandbox and fails the test, with the sandbox
+// ID, when there is none. Call it only on the test goroutine.
+func (e *env) vm(id string) *fakeVM {
+	e.t.Helper()
+	vm, err := e.rt.lookupVM(id)
+	if err != nil {
+		e.t.Fatalf("look up VM: %v", err)
+	}
+	return vm
 }
 
 func TestTickRetriesLostVMAfterRevisionFailure(t *testing.T) {
@@ -223,6 +265,11 @@ func TestTickRetriesCallerDeleteAfterVMExitsDuringCleanup(t *testing.T) {
 				e.rt.mu.Lock()
 				e.rt.deleteStarted, e.rt.deleteBlock, e.rt.deleteFails = started, block, tc.fails
 				e.rt.mu.Unlock()
+				// A failed assertion before the release below must not leave the
+				// blocked runtime Delete behind: it would block the manager Close
+				// of the cleanup and end the bubble in a deadlock.
+				release := sync.OnceFunc(func() { close(block) })
+				t.Cleanup(release)
 
 				done := make(chan error, 1)
 				go func() {
@@ -233,7 +280,7 @@ func TestTickRetriesCallerDeleteAfterVMExitsDuringCleanup(t *testing.T) {
 				e.stopVM(id)
 				// Let the watcher handle the exit while Delete still owns the end.
 				synctest.Wait()
-				close(block)
+				release()
 				deleteErr := <-done
 				e.rt.mu.Lock()
 				e.rt.deleteBlock = nil
@@ -338,5 +385,78 @@ func TestVMExitAfterPassedIdleDeadlineEndsWithTTLReason(t *testing.T) {
 	waitState(t, e.m, id, ownsandv1.SandboxState_SANDBOX_STATE_DELETED)
 	if r := endReason(e.m, id); r != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED {
 		t.Fatalf("end reason %v, want IDLE_TTL_EXPIRED", r)
+	}
+}
+
+// TestLookupVMReportsAMissingVMWithTheSandboxID checks that the fixture lookup
+// of a VM that the fake inventory does not hold names the sandbox ID and
+// leaves the runtime lock available. Dereferencing the missing VM under the
+// lock instead would panic and block the cleanup of the test.
+func TestLookupVMReportsAMissingVMWithTheSandboxID(t *testing.T) {
+	t.Parallel()
+	const present, missing = "sandbox-present", "sandbox-missing"
+	rt := newFakeRuntime(t)
+	rt.vms[present] = &fakeVM{id: present, exited: make(chan struct{})}
+
+	vm, err := rt.lookupVM(missing)
+	if vm != nil || err == nil || !strings.Contains(err.Error(), missing) {
+		t.Fatalf("lookup of a missing VM = %v, %v; want no VM and an error with the sandbox ID %q", vm, err, missing)
+	}
+	if !rt.mu.TryLock() {
+		t.Fatal("runtime lock is held after the failed lookup")
+	}
+	rt.mu.Unlock()
+
+	vm, err = rt.lookupVM(present)
+	if err != nil || vm != rt.vms[present] {
+		t.Fatalf("lookup of a present VM = %v, %v; want the inventory entry", vm, err)
+	}
+	vm.stop()
+	select {
+	case <-vm.Exited():
+	default:
+		t.Fatal("stop did not signal the VM exit")
+	}
+}
+
+// TestStopVMOfAMissingVMLeavesTheRuntimeUsable checks that stopping a VM that
+// the fake inventory does not hold returns an error with the sandbox ID, stops
+// the VM that it does hold only on request, and leaves the runtime lock
+// available so that the cleanup of the test finishes within a bound.
+func TestStopVMOfAMissingVMLeavesTheRuntimeUsable(t *testing.T) {
+	t.Parallel()
+	const present, missing = "sandbox-present", "sandbox-missing"
+	rt := newFakeRuntime(t)
+	vm := &fakeVM{id: present, exited: make(chan struct{})}
+	rt.vms[present] = vm
+
+	if err := rt.stopVM(missing); err == nil || !strings.Contains(err.Error(), missing) {
+		t.Fatalf("stop of a missing VM = %v, want an error with the sandbox ID %q", err, missing)
+	}
+	select {
+	case <-vm.Exited():
+		t.Fatal("stop of a missing VM stopped another VM")
+	default:
+	}
+
+	cleaned := make(chan struct{})
+	go func() {
+		defer close(cleaned)
+		// The runtime cleanup takes the same lock for its VM inventory.
+		rt.mu.Lock()
+		defer rt.mu.Unlock()
+		for _, vm := range rt.vms {
+			vm.stop()
+		}
+	}()
+	select {
+	case <-cleaned:
+	case <-time.After(5 * time.Second):
+		t.Fatal("runtime cleanup is blocked after the failed stop")
+	}
+	select {
+	case <-vm.Exited():
+	default:
+		t.Fatal("cleanup did not stop the VM in the inventory")
 	}
 }

@@ -117,8 +117,15 @@ func TestWaitExitBoundsDisconnectQuery(t *testing.T) {
 		t.Fatal("waitExit did not query HCS after disconnect")
 	}
 	notifySystem(sys, hcsEventSystemExited)
-	if err := <-exited; err != nil {
-		t.Fatalf("waitExit = %v after exit notification", err)
+	// Bound the final wait so a waitExit that blocks on the stalled verifier
+	// reports its own failure instead of hanging until the test binary times out.
+	select {
+	case err := <-exited:
+		if err != nil {
+			t.Fatalf("waitExit = %v after exit notification", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("waitExit did not return after exit notification while the HCS status query was blocked")
 	}
 }
 

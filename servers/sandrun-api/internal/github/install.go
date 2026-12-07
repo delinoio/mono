@@ -9,8 +9,8 @@ import (
 // RunnerVersion is the pinned version of the GitHub Actions runner
 // (github.com/actions/runner) that SandRun installs when a guest has none.
 // Renovate updates it through the custom manager in renovate.json; the
-// checksums below must be updated in the same change (TestRunnerChecksums
-// fails until they are).
+// checksums below and testdata/runner_release_checksums.txt must be updated in
+// the same change (TestRunnerChecksums fails until they are).
 //
 // renovate: datasource=github-releases depName=actions/runner
 const RunnerVersion = "2.338.2"
@@ -21,7 +21,8 @@ const runnerChecksumsVersion = "2.338.2"
 // runnerSHA256 holds the SHA-256 of the release archives of
 // runnerChecksumsVersion, from the release notes of
 // https://github.com/actions/runner/releases/tag/v2.338.2, by
-// <os>-<arch>.
+// <os>-<arch>. TestRunnerChecksums compares it with the release notes
+// fixture testdata/runner_release_checksums.txt.
 var runnerSHA256 = map[string]string{
 	"linux-x64":   "baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40",
 	"linux-arm64": "670adb2f268fe21dcbb58b3db0e0aa9d5b3bddfe2c651481336e561ff86de945",

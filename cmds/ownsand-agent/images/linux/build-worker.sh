@@ -5,14 +5,33 @@ build_worker_kind=
 
 # Longest time in seconds that one short Docker client request (create, image
 # inspect or rm) may run before the wrapper kills the client. The override
-# exists for tests and for hosts with a slow Docker daemon.
+# exists for tests and for hosts with a slow Docker daemon. The value is a
+# decimal number: leading zeros do not make it octal, so 08 is 8 and 010 is 10.
+# It must stay between 1 and docker_request_timeout_max seconds; the cap keeps
+# the tick arithmetic of run_docker_request far from overflow and keeps a typo
+# from turning a bounded request into an unbounded one.
+docker_request_timeout_max=3600
 docker_request_timeout="${OWNSAND_BUILD_DOCKER_TIMEOUT:-60}"
 case "$docker_request_timeout" in
-  *[!0-9]* | 0)
-    echo "OWNSAND_BUILD_DOCKER_TIMEOUT must be a positive number of seconds" >&2
-    exit 2
+  *[!0-9]*) docker_request_timeout=invalid ;;
+  *)
+    # Strip the leading zeros with a loop: Bash 3.2 has no portable pattern for
+    # it, and arithmetic would read them as octal.
+    while [ "${docker_request_timeout#0}" != "$docker_request_timeout" ]; do
+      docker_request_timeout="${docker_request_timeout#0}"
+    done
+    # Compare the length first, so a very long value never reaches arithmetic.
+    if [ -z "$docker_request_timeout" ] ||
+      [ "${#docker_request_timeout}" -gt "${#docker_request_timeout_max}" ] ||
+      [ "$docker_request_timeout" -gt "$docker_request_timeout_max" ]; then
+      docker_request_timeout=invalid
+    fi
     ;;
 esac
+if [ "$docker_request_timeout" = invalid ]; then
+  echo "OWNSAND_BUILD_DOCKER_TIMEOUT must be a positive number of seconds, at most $docker_request_timeout_max" >&2
+  exit 2
+fi
 # While a create or remove request runs, a signal waits for the request to end
 # (at most the timeout above) so the wrapper still reads the container ID.
 signal_deferred=false
@@ -102,8 +121,11 @@ run_docker_request() {
     wait "$pid" 2>/dev/null || status=$?
   fi
   set +m
-  build_worker_pid=
+  # Clear the kind first: stop_build_worker ignores a registration that holds a
+  # PID but no kind, and a signal between the two assignments must not make it
+  # signal a job that has already been reaped.
   build_worker_kind=
+  build_worker_pid=
   # A caller that defers signals for several requests keeps its deferral.
   signal_deferred="$was_deferred"
   return "$status"
@@ -126,23 +148,58 @@ run_build_worker() {
   # Bash handles trapped signals immediately while waiting for a background job.
   wait "$build_worker_pid" || status=$?
   set +m
-  build_worker_pid=
   build_worker_kind=
+  build_worker_pid=
   return "$status"
 }
 
+# Stops the active build worker or Docker request and reaps it, so the cleanup
+# of the wrapper removes the staging directory only after the worker has ended.
+#
+# A trapped signal can run its handler after the shell forked the job and
+# before run_build_worker or run_docker_request stored the PID of the job in
+# build_worker_pid. The kind is set before the fork, so a set kind with an empty
+# PID means either that no job exists yet or that the job exists unregistered.
+# Both cases address the job by its job table entry (`%+`), which is also what
+# the registered case does: the job table never names a reused PID, and `kill`
+# reports an error and `wait` returns when no job exists. Every job this file
+# forks is waited for before the next one starts, so the current job is the
+# worker.
 stop_build_worker() {
-  local pid="$build_worker_pid"
-  if [ -z "$build_worker_kind" ] || [ -z "$pid" ]; then
+  local pid="$build_worker_pid" job=%+ attempts=1
+  if [ -z "$build_worker_kind" ]; then
     return 0
+  fi
+  if [ -n "$pid" ]; then
+    job="$pid"
   fi
   # The job table avoids sending a signal to a reused PID if the job has exited.
   if [ "$build_worker_kind" = wrapper ]; then
-    kill -TERM %+ 2>/dev/null || true
+    # A TERM that reaches a job right after its fork can be lost: Bash 3.2
+    # (macOS /bin/bash) runs the inherited trap handlers of the job only at its
+    # next command boundary, and the job replaces itself with the wrapper script
+    # before that, which resets the handlers and drops the pending signal. A
+    # plain `wait` would then block until the nested wrapper ends by itself. Only
+    # a job that was never registered is that young, so send TERM again for about
+    # a second while it still exists. A wrapper that already handles the signal
+    # ignores the repeat, because its cleanup runs with HUP, INT and TERM
+    # ignored. Do not poll for the end of the job instead: a job that ended is
+    # not reaped inside a trap handler until `wait` runs, and `kill -0` keeps
+    # succeeding for it. Like run_docker_request, this counts sleeps.
+    if [ -z "$pid" ]; then
+      attempts=10
+    fi
+    while [ "$attempts" -gt 0 ] && kill -TERM %+ 2>/dev/null; do
+      attempts=$((attempts - 1))
+      if [ "$attempts" -gt 0 ]; then
+        { sleep 0.1; } 2>/dev/null
+      fi
+    done
   else
+    # KILL cannot be lost or handled.
     kill -KILL %+ 2>/dev/null || true
   fi
-  wait "$pid" 2>/dev/null || true
+  wait "$job" 2>/dev/null || true
 }
 
 build_go() {
