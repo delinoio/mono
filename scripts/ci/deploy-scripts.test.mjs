@@ -278,6 +278,17 @@ const changesetTrees = (entries) => ({
   [changesetTree]: [treeResponse(treeSha, entries)],
 });
 const changeset = (id, sha) => changesetTrees([treeEntry(`${id}.md`, sha)]);
+// The guard must not compare the planned commit with main or read the root
+// tree or the `.changeset` subtree before it knows that the run history is
+// complete. Returns the requests of the args log that do so.
+const forbiddenPlanLookups = (args) =>
+  args
+    .split("\n")
+    .filter(
+      (line) =>
+        line.startsWith("repos/owner/repo/compare/") ||
+        line.startsWith(`${trees}/`),
+    );
 
 test("deploy.yml keeps pending runs in the concurrency queue", () => {
   const workflow = readYamlFixture(".github/workflows/deploy.yml");
@@ -475,10 +486,26 @@ test(
       assert.match(result.stdout, runHistoryLimitError);
       assert.match(result.stdout, /Ignoring run #9/);
       assert.match(result.stdout, /Ignoring run #8/);
-      assert.doesNotMatch(result.args, /\/compare\/|\/contents\/\.changeset/);
+      assert.deepEqual(forbiddenPlanLookups(result.args), []);
     }
   },
 );
+
+test("the incomplete history matcher flags compare, root tree and changeset subtree lookups", () => {
+  const runsRequest =
+    "repos/owner/repo/actions/workflows/deploy.yml/runs?branch=main&per_page=100&page=1";
+  assert.deepEqual(forbiddenPlanLookups(`${runsRequest}\n${mainBranch}\n`), []);
+  for (const lookup of [
+    `${comparePath()}?per_page=100`,
+    rootTree,
+    changesetTree,
+  ]) {
+    assert.deepEqual(
+      forbiddenPlanLookups(`${runsRequest}\n${lookup}\n${mainBranch}\n`),
+      [lookup],
+    );
+  }
+});
 
 test(
   "guard accepts a boundary at the workflow run history limit",
