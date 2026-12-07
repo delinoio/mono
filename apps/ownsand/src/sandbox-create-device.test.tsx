@@ -10,7 +10,8 @@ import {
 } from "@testing-library/react";
 import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import type { Transport } from "@connectrpc/connect";
-import type { QueryClient } from "@tanstack/react-query";
+import type { InfiniteData, QueryClient } from "@tanstack/react-query";
+import { createConnectQueryKey } from "@connectrpc/connect-query";
 import { DeviceState } from "@delino/ownsand-protos/v1/common_pb";
 import {
   DeviceService,
@@ -307,6 +308,119 @@ describe("create sandbox device select", () => {
       expect(fixture.requests[0]?.labels).toEqual({ team: "recovery" });
     },
     DEVICE_OPTION_WAIT_MS + 4 * DEFAULT_WAIT_MS + TEST_SETUP_MS,
+  );
+
+  // The submit handler reads the device inventory of the live query cache.
+  // Each case changes the cache and clicks Create inside one `act`, so React
+  // has not rendered the change and the click handler still sees the previous
+  // render, where the selected device is listed and Create is enabled.
+  const inventoryKey = createConnectQueryKey({
+    schema: DeviceService.method.listDevices,
+    cardinality: "infinite",
+  });
+
+  test(
+    "sends no request when a terminal inventory error lands in the same batch as Create",
+    async () => {
+      const fixture = deviceFixture();
+      const dialog = await openForm(fixture.transport, fixture.queryClient);
+      await chooseDevice(dialog, "build-box-1 (Online)");
+      const create = within(dialog).getByRole<HTMLButtonElement>("button", {
+        name: "Create",
+      });
+      expect(create.disabled).toBe(false);
+
+      await act(async () => {
+        fixture.queryClient
+          .getQueryCache()
+          .findAll({ queryKey: inventoryKey })[0]!
+          .setState({
+            status: "error",
+            fetchStatus: "idle",
+            error: new ConnectError("No access", Code.PermissionDenied),
+          });
+        fireEvent.click(create);
+      });
+      await settle(60);
+      expect(fixture.requests).toEqual([]);
+
+      // The form stays usable: a recovered inventory submits the selection.
+      await fixture.refetch();
+      await waitFor(() => expect(create.disabled).toBe(false));
+      await act(async () => {
+        fireEvent.click(create);
+      });
+      await settle(60);
+      expect(fixture.requests.map((r) => r.placement?.deviceId)).toEqual([
+        MOCK_IDS.buildBox,
+      ]);
+    },
+    DEVICE_OPTION_WAIT_MS + 6 * DEFAULT_WAIT_MS + TEST_SETUP_MS,
+  );
+
+  test(
+    "sends no request when a complete inventory without the device lands in the same batch as Create",
+    async () => {
+      const fixture = deviceFixture();
+      const dialog = await openForm(fixture.transport, fixture.queryClient);
+      await chooseDevice(dialog, "build-box-1 (Online)");
+      const create = within(dialog).getByRole<HTMLButtonElement>("button", {
+        name: "Create",
+      });
+
+      await act(async () => {
+        fixture.queryClient.setQueriesData<InfiniteData<ListDevicesResponse>>(
+          { queryKey: inventoryKey },
+          (data) =>
+            data && {
+              ...data,
+              pages: data.pages.map((page) => ({
+                ...page,
+                devices: page.devices.filter(
+                  (device) => device.deviceId !== MOCK_IDS.buildBox,
+                ),
+              })),
+            },
+        );
+        fireEvent.click(create);
+      });
+      await settle(60);
+      expect(fixture.requests).toEqual([]);
+    },
+    DEVICE_OPTION_WAIT_MS + 3 * DEFAULT_WAIT_MS + TEST_SETUP_MS,
+  );
+
+  test(
+    "keeps a selection that a partial cached inventory does not list",
+    async () => {
+      const fixture = deviceFixture();
+      const dialog = await openForm(fixture.transport, fixture.queryClient);
+      await chooseDevice(dialog, "build-box-1 (Online)");
+      const create = within(dialog).getByRole<HTMLButtonElement>("button", {
+        name: "Create",
+      });
+
+      // A first page that names a later page cannot show absence.
+      await act(async () => {
+        fixture.queryClient.setQueriesData<InfiniteData<ListDevicesResponse>>(
+          { queryKey: inventoryKey },
+          (data) =>
+            data && {
+              ...data,
+              pages: data.pages.map((page) => ({
+                ...page,
+                nextPageToken: "later-page",
+              })),
+            },
+        );
+        fireEvent.click(create);
+      });
+      await settle(60);
+      expect(fixture.requests.map((r) => r.placement?.deviceId)).toEqual([
+        MOCK_IDS.buildBox,
+      ]);
+    },
+    DEVICE_OPTION_WAIT_MS + 3 * DEFAULT_WAIT_MS + TEST_SETUP_MS,
   );
 
   // Even with a short first page, the device-option wait can exceed the
