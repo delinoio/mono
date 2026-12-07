@@ -62,7 +62,9 @@ func wantCode(t *testing.T, what string, err error, want connect.Code) {
 // newest first.
 func auditActions(t *testing.T, env *testenv.Env, orgID string) []sandrunv1.AuditAction {
 	t.Helper()
-	rows, err := env.DB.Pool.Query(context.Background(), "SELECT action FROM audit_events WHERE organization_id = $1 ORDER BY audit_event_id DESC", orgID)
+	ctx, cancel := boundedTestContext(t)
+	defer cancel()
+	rows, err := env.DB.Pool.Query(ctx, "SELECT action FROM audit_events WHERE organization_id = $1 ORDER BY audit_event_id DESC", orgID)
 	if err != nil {
 		t.Fatalf("read audit actions: %v", err)
 	}
