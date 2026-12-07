@@ -125,9 +125,11 @@ func TestDevinAdmissionConfirmedRollback(t *testing.T) {
 	fake.SetSessionStatusSilently(key, "terminated")
 	fake.FailReleases(true)
 	proxy.finish()
-	eventually(t, "failed release after rollback", func() bool {
-		w.l.Agents.Poll(t.Context())
-		return fake.ReleaseAttempts(key) == 1
+	// Poll returns at the observation deadline, so a stalled recovery query
+	// or a release round that does not end names this wait.
+	eventuallyCtx(t, "failed release after rollback", func(ctx context.Context) (bool, error) {
+		w.l.Agents.Poll(ctx)
+		return fake.ReleaseAttempts(key) == 1, nil
 	})
 	if phase, _ := fake.State(key); phase != "claimed" {
 		t.Fatalf("session phase after the failure = %s, want claimed", phase)
@@ -264,7 +266,7 @@ func TestDevinRenewalAfterOrganizationDeletionIntent(t *testing.T) {
 	}
 	fake.ExpireClaim(sid)
 	eventually(t, "a normal renewal before deletion", func() bool { return fake.Claims(sid) == 2 })
-	eventually(t, "the renewal marker to settle", func() bool { return pendingAdmissions(t, w.env, w.org.ID) == 0 })
+	eventuallyCtx(t, "the renewal marker to settle", noPendingAdmission(w.env.DB.Pool, w.org.ID))
 
 	prepared, finish := make(chan struct{}), make(chan struct{})
 	unblock := sync.OnceFunc(func() { close(finish) })
@@ -370,9 +372,12 @@ func TestDevinInFlightRenewalKeepsOrganization(t *testing.T) {
 		t.Fatal("deletion called release while a renewal was in flight")
 	}
 	unblock()
-	eventually(t, "the admitted renewal to settle", func() bool {
+	eventuallyCtx(t, "the admitted renewal to settle", func(ctx context.Context) (bool, error) {
 		phase, acceptor := fake.State(sid)
-		return phase == "claimed" && acceptor == "sandrun-"+req.GetRequestId() && pendingAdmissions(t, w.env, w.org.ID) == 0
+		if phase != "claimed" || acceptor != "sandrun-"+req.GetRequestId() {
+			return false, nil
+		}
+		return noPendingAdmission(w.env.DB.Pool, w.org.ID)(ctx)
 	})
 	if err := deleteSandRunOrg(ctx, replica, w.org); err != nil {
 		t.Fatalf("deletion retry after renewal: %v", err)
