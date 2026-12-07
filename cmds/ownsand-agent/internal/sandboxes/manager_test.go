@@ -321,6 +321,32 @@ func (o *outbox) states(id string) []ownsandv1.SandboxState {
 	return out
 }
 
+// entriesOf returns every update sent for the sandbox, in send order. Unlike
+// states it does not collapse adjacent equal states, so a duplicate
+// publication stays visible. Updates of other sandboxes are ignored.
+func (o *outbox) entriesOf(id string) []*ownsandv1.SandboxStateEntry {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	var out []*ownsandv1.SandboxStateEntry
+	for _, e := range o.entries {
+		if e.GetSandboxId() == id {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// requireEntryStates checks the exact state sequence of the updates without
+// collapsing adjacent equal states.
+func requireEntryStates(t *testing.T, entries []*ownsandv1.SandboxStateEntry, want []ownsandv1.SandboxState) {
+	t.Helper()
+	got := make([]ownsandv1.SandboxState, len(entries))
+	for i, e := range entries {
+		got[i] = e.GetState()
+	}
+	requireStates(t, got, want)
+}
+
 type execs struct {
 	mu      sync.Mutex
 	running map[string]bool
