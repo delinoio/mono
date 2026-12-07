@@ -104,6 +104,7 @@ import {
 import {
   type InfiniteData,
   isCancelledError,
+  onlineManager,
   QueryClient,
 } from "@tanstack/react-query";
 import { toast } from "delino-ui/toast";
@@ -9278,6 +9279,119 @@ describe("work", () => {
         "100",
       ]);
     });
+
+    test("keeps a failed continuation and its retry when the tab regains focus", async () => {
+      let failContinuation = true;
+      let pageOne = firstPage;
+      const { transport, calls } = requestPages((token) => {
+        if (token === "") return { requests: pageOne, nextPageToken: "50" };
+        if (token === "50") {
+          if (failContinuation) {
+            failContinuation = false;
+            throw new ConnectError("Temporarily unavailable", Code.Unavailable);
+          }
+          return { requests: [request(51)] };
+        }
+        throw new ConnectError("Unexpected page token", Code.InvalidArgument);
+      });
+      renderConsole(path(MOCK_IDS.globex), { transport });
+
+      await click(await screen.findByRole("button", { name: "Show more" }));
+      await screen.findByRole("button", { name: "Try again" });
+      const failed = sources();
+      expect(calls.map(({ pageToken }) => pageToken)).toEqual(["", "50"]);
+
+      // The list is stale after the failure. Focus must not refresh page one,
+      // which would replace the loaded rows and the token of the retry.
+      pageOne = firstPage.map((row) => ({ ...row, sourceKey: "refreshed" }));
+      await act(async () => {
+        window.dispatchEvent(new Event("visibilitychange"));
+      });
+      await settle();
+
+      expect(calls.map(({ pageToken }) => pageToken)).toEqual(["", "50"]);
+      expect(sources()).toEqual(failed);
+      await click(screen.getByRole("button", { name: "Try again" }));
+      expect(calls.map(({ pageToken }) => pageToken)).toEqual(["", "50", "50"]);
+      expect(sources().at(-1)).toBe("request-51");
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    });
+
+    test("refreshes a stale successful list when the tab regains focus", async () => {
+      let pageOne = firstPage;
+      const { transport, calls } = requestPages((token) => {
+        if (token === "") return { requests: pageOne, nextPageToken: "50" };
+        throw new ConnectError("Unexpected page token", Code.InvalidArgument);
+      });
+      renderConsole(path(MOCK_IDS.globex), { transport });
+      await screen.findByRole("button", { name: "Show more" });
+      expect(sources()[0]).toBe("request-1");
+
+      pageOne = firstPage.map((row) => ({ ...row, sourceKey: "refreshed" }));
+      await act(async () => {
+        window.dispatchEvent(new Event("visibilitychange"));
+      });
+      await settle();
+
+      expect(calls.map(({ pageToken }) => pageToken)).toEqual(["", ""]);
+      expect(sources()[0]).toBe("refreshed");
+    });
+
+    test("disables Show more during a paused refresh and then continues with the current token", async () => {
+      let pageOne = firstPage;
+      let token = "50";
+      const { transport, calls } = requestPages((pageToken) => {
+        if (pageToken === "") {
+          return { requests: pageOne, nextPageToken: token };
+        }
+        if (pageToken === "60") return { requests: [request(61)] };
+        throw new ConnectError("Unexpected page token", Code.InvalidArgument);
+      });
+      renderConsole(path(MOCK_IDS.globex), { transport });
+      const showMore = await screen.findByRole<HTMLButtonElement>("button", {
+        name: "Show more",
+      });
+      expect(showMore.disabled).toBe(false);
+      const loaded = sources();
+
+      try {
+        // The refresh waits for the network, so React Query reports it as
+        // paused with isFetching false. A click would only join that refresh.
+        await act(async () => {
+          onlineManager.setOnline(false);
+        });
+        pageOne = firstPage.map((row) => ({ ...row, sourceKey: "refreshed" }));
+        token = "60";
+        await act(async () => {
+          window.dispatchEvent(new Event("visibilitychange"));
+        });
+        await settle();
+
+        const paused = screen.getByRole<HTMLButtonElement>("button", {
+          name: "Show more",
+        });
+        expect(paused.disabled).toBe(true);
+        await click(paused);
+        expect(calls.map(({ pageToken }) => pageToken)).toEqual([""]);
+        expect(sources()).toEqual(loaded);
+
+        await act(async () => {
+          onlineManager.setOnline(true);
+        });
+        await waitFor(() => expect(sources()[0]).toBe("refreshed"));
+        expect(calls.map(({ pageToken }) => pageToken)).toEqual(["", ""]);
+        const resumed = await screen.findByRole<HTMLButtonElement>("button", {
+          name: "Show more",
+        });
+        expect(resumed.disabled).toBe(false);
+
+        await click(resumed);
+        expect(calls.map(({ pageToken }) => pageToken)).toEqual(["", "", "60"]);
+        expect(sources().at(-1)).toBe("request-61");
+      } finally {
+        onlineManager.setOnline(true);
+      }
+    });
   });
 
   test("resets fresh Dev Sessions pages for the issuing organization and transport after removing a member", async () => {
@@ -11611,6 +11725,76 @@ describe("failed query refreshes", () => {
     expect(screen.queryByRole("button", { name: "Start over" })).toBeNull();
     await click(await screen.findByRole("button", { name: "Show more" }));
     expect(fixture.pageTokens).toEqual(["", nextPage, "", nextPage]);
+  });
+
+  test("keeps Start over after an invalid page token on focus, remount and reconnect", async () => {
+    const mock = createMockTransport();
+    const { events } = await createClient(AuditService, mock).listAuditEvents({
+      organizationId: MOCK_IDS.acme,
+    });
+    const nextPage = events.at(-1)!.auditEventId;
+    const fixture = queryFixture("ListAuditEvents", nextPage, mock);
+    const audit = `/orgs/${MOCK_IDS.acme}/audit`;
+    const queryClient = renderConsole(audit, fixture);
+    const table = await screen.findByRole("table", { name: "Audit events" });
+    fixture.fail(
+      new ConnectError("invalid page token", Code.InvalidArgument),
+      true,
+    );
+    await click(screen.getByRole("button", { name: "Show more" }));
+    await screen.findByRole("button", { name: "Start over" });
+    const rowCount = within(table).getAllByRole("row").length;
+    expect(fixture.pageTokens).toEqual(["", nextPage]);
+
+    // Focus and reconnect would refresh page one and clear the failure.
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+    await act(async () => {
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+    });
+    await settle();
+    // Leaving and returning mounts the audit list again.
+    await act(async () => {
+      window.history.pushState(null, "", `/orgs/${MOCK_IDS.acme}/members`);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await screen.findByRole("list", { name: "Members" });
+    await act(async () => {
+      window.history.pushState(null, "", audit);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await screen.findByRole("table", { name: "Audit events" });
+    await settle();
+
+    expect(fixture.pageTokens).toEqual(["", nextPage]);
+    expect(screen.getByRole("button", { name: "Start over" })).toBeTruthy();
+    expect(
+      within(screen.getByRole("table", { name: "Audit events" })).getAllByRole(
+        "row",
+      ),
+    ).toHaveLength(rowCount);
+
+    fixture.fail(undefined);
+    await click(screen.getByRole("button", { name: "Start over" }));
+    expect(fixture.pageTokens).toEqual(["", nextPage, ""]);
+    expect(screen.queryByRole("button", { name: "Start over" })).toBeNull();
+    expect(queryClient.isFetching()).toBe(0);
+  });
+
+  test("refreshes a stale successful audit list when the tab regains focus", async () => {
+    const fixture = queryFixture("ListAuditEvents", "50");
+    renderConsole(`/orgs/${MOCK_IDS.acme}/audit`, fixture);
+    await screen.findByRole("table", { name: "Audit events" });
+    expect(fixture.pageTokens).toEqual([""]);
+
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+    await settle();
+
+    expect(fixture.pageTokens).toEqual(["", ""]);
   });
 });
 
