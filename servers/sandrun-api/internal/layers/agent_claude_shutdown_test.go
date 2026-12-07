@@ -361,6 +361,11 @@ func TestShutdownSupervisorReapsStalledChild(t *testing.T) {
 		})
 		elapsed = time.Since(began)
 	})
+	// dbtest.NewURL skips the subtest when no Postgres server is configured,
+	// which leaves the result empty. Skip the parent too instead of failing on it.
+	if databaseURL == "" {
+		t.Skip("no fixture database: the supervised run was skipped")
+	}
 	if !res.killed || !res.reaped {
 		t.Fatalf("killed = %v, reaped = %v, want the stalled child killed and reaped\n%s", res.killed, res.reaped, res.output)
 	}
