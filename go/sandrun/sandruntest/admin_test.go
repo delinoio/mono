@@ -131,6 +131,64 @@ func TestRemoveMemberOwnerLeaveRule(t *testing.T) {
 	}
 }
 
+func TestDeleteOrganizationClearsMembers(t *testing.T) {
+	t.Parallel()
+
+	s := New()
+	t.Cleanup(s.Close)
+	ctx := t.Context()
+	orgs := sandrunv1connect.NewOrganizationServiceClient(http.DefaultClient, s.URL)
+	members := sandrunv1connect.NewMemberServiceClient(http.DefaultClient, s.URL)
+	target := s.AddOrganization("target").GetOrganizationId()
+	control := s.AddOrganization("control").GetOrganizationId()
+	for _, orgID := range []string{target, control} {
+		if !s.AddMember(orgID, "member-"+orgID, sandrunv1.Role_ROLE_MEMBER) {
+			t.Fatalf("add member to %s before deletion: got false, want true", orgID)
+		}
+	}
+	if _, err := orgs.DeleteOrganization(ctx, listTestRequest(&sandrunv1.DeleteOrganizationRequest{OrganizationId: target})); err != nil {
+		t.Fatalf("delete organization: %v", err)
+	}
+
+	if s.AddMember(target, "late-member", sandrunv1.Role_ROLE_MEMBER) {
+		t.Error("AddMember to the deleted organization: got true, want false")
+	}
+	s.mu.Lock()
+	_, targetMembersStored := s.members[target]
+	s.mu.Unlock()
+	if targetMembersStored {
+		t.Error("deleted organization still has a membership entry")
+	}
+	if _, err := orgs.GetOrganization(ctx, listTestRequest(&sandrunv1.GetOrganizationRequest{OrganizationId: target})); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Errorf("get deleted organization: got %v, want not_found", err)
+	}
+	if _, err := members.ListMembers(ctx, listTestRequest(&sandrunv1.ListMembersRequest{OrganizationId: target})); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Errorf("list members of deleted organization: got %v, want not_found", err)
+	}
+
+	listUsers := func() []string {
+		t.Helper()
+		res, err := members.ListMembers(ctx, listTestRequest(&sandrunv1.ListMembersRequest{OrganizationId: control}))
+		if err != nil {
+			t.Fatalf("list control members: %v", err)
+		}
+		var users []string
+		for _, m := range res.Msg.GetMembers() {
+			users = append(users, m.GetUserId())
+		}
+		return users
+	}
+	if got, want := listUsers(), []string{s.UserID, "member-" + control}; !slices.Equal(got, want) {
+		t.Errorf("control members after deletion = %v, want %v", got, want)
+	}
+	if !s.AddMember(control, "another-member", sandrunv1.Role_ROLE_MEMBER) {
+		t.Error("AddMember to the control organization: got false, want true")
+	}
+	if got, want := listUsers(), []string{s.UserID, "member-" + control, "another-member"}; !slices.Equal(got, want) {
+		t.Errorf("control members after adding = %v, want %v", got, want)
+	}
+}
+
 func TestDeleteOrganizationRemovesProfilesAndOwnSandLink(t *testing.T) {
 	t.Parallel()
 
