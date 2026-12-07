@@ -113,6 +113,7 @@ function useActiveGitHubInstallation(organizationId: string) {
     ],
     queryFn: async ({ signal }) => {
       const installations = paginate(
+        listGitHubInstallations.input,
         (request, options) =>
           callUnaryMethod(transport, listGitHubInstallations, request, options),
         { organizationId, pageSize: MAX_PAGE_SIZE },
