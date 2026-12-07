@@ -15,7 +15,7 @@ For the following Open Graph routes, place the font at `public/fonts/Inter.ttf` 
 
 **Incorrect (reads both files on every request):**
 
-```typescript
+```tsx
 // app/api/og/route.tsx
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -42,7 +42,7 @@ export async function GET(request: Request) {
 
 **Correct (loads once on the first request and caches the promise):**
 
-```typescript
+```tsx
 // app/api/og/route.tsx
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -78,7 +78,7 @@ export async function GET(request: Request) {
 
 **Correct (synchronous fs at module level):**
 
-```typescript
+```tsx
 // app/api/og/route.tsx
 import { ImageResponse } from 'next/og'
 import { readFileSync } from 'fs'
@@ -108,7 +108,7 @@ export async function GET(request: Request) {
 
 **Alternative (synchronous fs at module level):**
 
-```typescript
+```tsx
 // app/api/og/route.tsx
 import { ImageResponse } from 'next/og'
 import { readFileSync } from 'node:fs'
