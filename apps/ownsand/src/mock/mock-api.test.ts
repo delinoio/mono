@@ -4152,3 +4152,120 @@ describe("mock seeded extra list rows", () => {
     expect(keys.apiKeys).toHaveLength(1);
   });
 });
+
+describe("mock sandboxes on an offline device", () => {
+  afterEach(() => {
+    rs.useRealTimers();
+  });
+
+  const organizationId = MOCK_IDS.acme;
+  const buildBoxSandboxIds = [
+    MOCK_IDS.runningSandbox,
+    MOCK_IDS.pausedSandbox,
+  ].sort();
+  const offlineTransport = () =>
+    createMockTransport({
+      devicePlacement: { [MOCK_IDS.buildBox]: { state: DeviceState.OFFLINE } },
+    });
+
+  test("GetSandbox shows live sandboxes as UNREACHABLE with the underlying state", async () => {
+    const transport = offlineTransport();
+    const devices = createClient(DeviceService, transport);
+    const sandboxes = createClient(SandboxService, transport);
+
+    expect(
+      (await devices.getDevice({ organizationId, deviceId: MOCK_IDS.buildBox }))
+        .device?.state,
+    ).toBe(DeviceState.OFFLINE);
+    const expected = [
+      [MOCK_IDS.runningSandbox, SandboxState.RUNNING],
+      [MOCK_IDS.pausedSandbox, SandboxState.PAUSED],
+    ] as const;
+    for (const [sandboxId, lastKnownState] of expected) {
+      const { sandbox } = await sandboxes.getSandbox({
+        organizationId,
+        sandboxId,
+      });
+      expect(sandbox).toMatchObject({
+        state: SandboxState.UNREACHABLE,
+        lastKnownState,
+      });
+    }
+  });
+
+  test("ListSandboxes filters by the shown state", async () => {
+    const sandboxes = createClient(SandboxService, offlineTransport());
+    const ids = async (state: SandboxState, deviceId?: string) =>
+      (
+        await sandboxes.listSandboxes({ organizationId, state, deviceId })
+      ).sandboxes
+        .map((s) => s.sandboxId)
+        .sort();
+
+    const unreachable = await sandboxes.listSandboxes({
+      organizationId,
+      state: SandboxState.UNREACHABLE,
+      deviceId: MOCK_IDS.buildBox,
+    });
+    expect(unreachable.sandboxes.map((s) => s.sandboxId).sort()).toEqual(
+      buildBoxSandboxIds,
+    );
+    expect(
+      unreachable.sandboxes
+        .map((s) => [s.sandboxId, s.lastKnownState])
+        .sort(([a], [b]) => String(a).localeCompare(String(b))),
+    ).toEqual(
+      [
+        [MOCK_IDS.runningSandbox, SandboxState.RUNNING],
+        [MOCK_IDS.pausedSandbox, SandboxState.PAUSED],
+      ].sort(([a], [b]) => String(a).localeCompare(String(b))),
+    );
+    expect(await ids(SandboxState.RUNNING, MOCK_IDS.buildBox)).toEqual([]);
+    expect(await ids(SandboxState.PAUSED, MOCK_IDS.buildBox)).toEqual([]);
+    // The seeded unreachable row on another device is unchanged.
+    expect(await ids(SandboxState.UNREACHABLE)).toEqual(
+      [...buildBoxSandboxIds, MOCK_IDS.unreachableSandbox].sort(),
+    );
+  });
+
+  test("a DELETED sandbox keeps its end reason and end time and has no last known state", async () => {
+    rs.useFakeTimers();
+    rs.setSystemTime(Date.UTC(2026, 0, 1));
+    const offline = createClient(SandboxService, offlineTransport());
+    const online = createClient(SandboxService, createMockTransport());
+    const request = { organizationId, sandboxId: MOCK_IDS.deletedSandbox };
+
+    const { sandbox } = await offline.getSandbox(request);
+    expect(sandbox).toMatchObject({
+      state: SandboxState.DELETED,
+      endReason: SandboxEndReason.IDLE_TTL_EXPIRED,
+    });
+    expect(sandbox?.endTime).toBeDefined();
+    expect(sandbox?.lastKnownState).toBeUndefined();
+    expect(sandbox).toEqual((await online.getSandbox(request)).sandbox);
+    const listed = await offline.listSandboxes({
+      organizationId,
+      state: SandboxState.DELETED,
+    });
+    expect(listed.sandboxes.map((s) => s.sandboxId)).toEqual([
+      MOCK_IDS.deletedSandbox,
+    ]);
+  });
+
+  test("the default transport and the seeded unreachable sandbox are unchanged", async () => {
+    const sandboxes = createClient(SandboxService, createMockTransport());
+    const byId = async (sandboxId: string) =>
+      (await sandboxes.getSandbox({ organizationId, sandboxId })).sandbox;
+
+    const running = await byId(MOCK_IDS.runningSandbox);
+    expect(running?.state).toBe(SandboxState.RUNNING);
+    expect(running?.lastKnownState).toBeUndefined();
+    const paused = await byId(MOCK_IDS.pausedSandbox);
+    expect(paused?.state).toBe(SandboxState.PAUSED);
+    expect(paused?.lastKnownState).toBeUndefined();
+    expect(await byId(MOCK_IDS.unreachableSandbox)).toMatchObject({
+      state: SandboxState.UNREACHABLE,
+      lastKnownState: SandboxState.RUNNING,
+    });
+  });
+});
