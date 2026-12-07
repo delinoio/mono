@@ -8870,8 +8870,29 @@ describe("work", () => {
   });
 
   test("reflects the selected state in Show ended requests", async () => {
-    renderConsole(`/orgs/${MOCK_IDS.acme}/requests`);
+    // The mock derives its rows from the states, so only the recorded
+    // request shows which includeEnded value the page sent.
+    const mock = createMockTransport();
+    const firstPages: ListRequestsRequest[] = [];
+    renderConsole(`/orgs/${MOCK_IDS.acme}/requests`, {
+      transport: {
+        ...mock,
+        unary(method, ...args) {
+          if (method.name === WorkService.method.listRequests.name) {
+            const input = args[3] as ListRequestsRequest;
+            if (input.pageToken === "") firstPages.push(input);
+          }
+          return mock.unary(method, ...args);
+        },
+      },
+    });
     await screen.findByRole("table", { name: "Requests" });
+    const expectSent = (states: RequestState[], includeEnded: boolean) =>
+      waitFor(() => {
+        const sent = firstPages.at(-1);
+        expect(sent?.states).toEqual(states);
+        expect(sent?.includeEnded).toBe(includeEnded);
+      });
     const showEnded = () =>
       screen.getByRole<HTMLInputElement>("checkbox", {
         name: "Show ended requests",
@@ -8899,11 +8920,13 @@ describe("work", () => {
     // unchecked preference.
     await chooseState("Ended");
     await expectHistory(true, true);
+    await expectSent([RequestState.ENDED], true);
     await waitFor(async () =>
       expect(await requestIds()).toEqual([MOCK_IDS.endedJob]),
     );
     await chooseState("All states");
     await expectHistory(false, false);
+    await expectSent([], false);
     await waitFor(async () =>
       expect(await requestIds()).not.toContain(MOCK_IDS.endedJob),
     );
@@ -8914,11 +8937,13 @@ describe("work", () => {
     await expectHistory(true, false);
     await chooseState("Running");
     await expectHistory(false, true);
+    await expectSent([RequestState.RUNNING], false);
     await waitFor(async () =>
       expect(await requestIds()).toEqual([MOCK_IDS.runningJob]),
     );
     await chooseState("All states");
     await expectHistory(true, false);
+    await expectSent([], true);
     await waitFor(async () =>
       expect(await requestIds()).toEqual(
         expect.arrayContaining([MOCK_IDS.runningJob, MOCK_IDS.endedJob]),
