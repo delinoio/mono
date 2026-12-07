@@ -1535,9 +1535,12 @@ func TestFakeWriteOverlap(t *testing.T) {
 				{offset: 0, data: "ab"},
 				{offset: 4, data: "e"},
 				{offset: 1, data: "bcdXf", conflict: true},
-				{offset: 2, data: "cd"},
+				// The replacement differs from the rejected request's valid
+				// prefix ("cd"), so it only succeeds when the rejected chunk
+				// staged nothing.
+				{offset: 2, data: "gh"},
 			},
-			want: "abcde",
+			want: "abghe",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
