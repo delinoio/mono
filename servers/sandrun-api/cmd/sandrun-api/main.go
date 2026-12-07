@@ -172,7 +172,7 @@ func run(ctx context.Context, stop context.CancelFunc, quiescedV9Upgrade bool) (
 		return err
 	}
 
-	err = startAndServe(ctx, stop, cfg, tel, a.Handler(), net.Listen, a.Run)
+	err = startAndServe(ctx, stop, cfg, tel, a.Handler(), listenTCP, a.Run)
 	return err
 }
 
@@ -223,15 +223,39 @@ func onlyDatabaseCancellationErrors(err, cause error) bool {
 		errors.Is(err, sql.ErrTxDone) || errors.Is(err, pgconn.ErrConnClosed) || errors.Is(err, driver.ErrBadConn) || errors.Is(err, sql.ErrConnDone)
 }
 
+// listenFunc binds a listener. The context bounds address resolution, so a
+// cancellation interrupts a bind that waits for a hostname lookup.
+type listenFunc func(ctx context.Context, network, address string) (net.Listener, error)
+
+// listenTCP is the production listenFunc. net.Listen resolves a hostname with
+// a context that no stop can cancel; ListenConfig.Listen takes the startup
+// context, so a stop during a slow lookup does not wait for the resolver.
+func listenTCP(ctx context.Context, network, address string) (net.Listener, error) {
+	var lc net.ListenConfig
+	return lc.Listen(ctx, network, address)
+}
+
+// listenCanceled reports whether a listener failure is the startup stop
+// itself. Only a failure that wraps context.Canceled counts, and only while the
+// startup context is canceled; any other bind failure keeps its diagnostics,
+// even when a stop overlaps it.
+func listenCanceled(ctx context.Context, err error) bool {
+	return errors.Is(ctx.Err(), context.Canceled) && errors.Is(err, context.Canceled)
+}
+
 func startAndServe(ctx context.Context, stop func(), cfg config.Config, tel *telemetry.Telemetry, handler http.Handler,
-	listen func(network, address string) (net.Listener, error), runWorkers func(context.Context)) error {
+	listen listenFunc, runWorkers func(context.Context)) error {
 	logger := tel.Logger
 	if ctx.Err() != nil {
 		stop()
 		return nil
 	}
-	listener, err := listen("tcp", cfg.Addr)
+	listener, err := listen(ctx, "tcp", cfg.Addr)
 	if err != nil {
+		if listenCanceled(ctx, err) {
+			stop()
+			return nil
+		}
 		return err
 	}
 	if ctx.Err() != nil {
@@ -241,11 +265,16 @@ func startAndServe(ctx context.Context, stop func(), cfg config.Config, tel *tel
 	}
 	var metricsListener net.Listener
 	if cfg.MetricsAddr != "" {
-		metricsListener, err = listen("tcp", cfg.MetricsAddr)
+		metricsListener, err = listen(ctx, "tcp", cfg.MetricsAddr)
 		// A bind failure is reported even when startup is canceling at the same
-		// time; only a successful bind falls through to the cancellation path.
+		// time, unless the failure is the cancellation itself; only a successful
+		// bind falls through to the cancellation check below.
 		if err != nil {
 			_ = listener.Close()
+			if listenCanceled(ctx, err) {
+				stop()
+				return nil
+			}
 			return err
 		}
 		if ctx.Err() != nil {

@@ -946,22 +946,31 @@ func TestStatusControlPlaneURL(t *testing.T) {
 		name          string
 		snapshot      string
 		enrollmentURL string
-		wantURL       string
-		wantConn      string
+		// removal writes an agent record with a removal notice, even when
+		// enrollmentURL is empty.
+		removal bool
+		// wantURL is empty when no Control plane line must print.
+		wantURL  string
+		wantConn string
 	}{
-		{"runtime URL", runtimeSnapshot, enrollmentURL, runtimeURL, connected},
-		{"runtime URL without enrollment URL", runtimeSnapshot, "", runtimeURL, connected},
-		{"legacy snapshot", `{"connected":true,"updated_at":"2026-01-01T00:00:00Z"}`, enrollmentURL, enrollmentURL, connected},
-		{"absent snapshot", "", enrollmentURL, enrollmentURL, "unknown (the agent has not run)"},
+		{"runtime URL", runtimeSnapshot, enrollmentURL, true, runtimeURL, connected},
+		{"runtime URL without enrollment URL", runtimeSnapshot, "", false, runtimeURL, connected},
+		{"legacy snapshot", `{"connected":true,"updated_at":"2026-01-01T00:00:00Z"}`, enrollmentURL, true, enrollmentURL, connected},
+		{"absent snapshot", "", enrollmentURL, true, enrollmentURL, "unknown (the agent has not run)"},
+		{"empty snapshot URL falls back to the saved URL", `{"api_url":"","connected":true,"updated_at":"2026-01-01T00:00:00Z"}`, enrollmentURL, true, enrollmentURL, connected},
+		{"no URL in either file", `{"connected":true,"updated_at":"2026-01-01T00:00:00Z"}`, "", false, "", connected},
+		{"no URL in either file with a removal notice", `{"connected":true,"updated_at":"2026-01-01T00:00:00Z"}`, "", true, "", connected},
+		{"no URL, absent snapshot and absent agent record", "", "", false, "", "unknown (the agent has not run)"},
+		{"no URL, absent snapshot, removal notice", "", "", true, "", "unknown (the agent has not run)"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			st := statusFixture(t)
 			t.Setenv("OWNSAND_AGENT_API_URL", "https://shell.example.test")
-			if tt.enrollmentURL != "" {
+			if tt.enrollmentURL != "" || tt.removal {
 				if _, err := st.UpdateAgent(func(a *store.AgentState) error {
 					a.APIURL = tt.enrollmentURL
-					a.Removal.NoticeReceived = true
+					a.Removal.NoticeReceived = tt.removal
 					return nil
 				}); err != nil {
 					t.Fatal(err)
@@ -976,11 +985,16 @@ func TestStatusControlPlaneURL(t *testing.T) {
 			if code := run([]string{"status", "--no-color"}, nil, &out, &errb); code != exitOK || errb.Len() != 0 {
 				t.Fatalf("status: %d %q / %q", code, out.String(), errb.String())
 			}
-			if got := out.String(); strings.Count(got, "Control plane:") != 1 || !strings.Contains(got, "Control plane: "+tt.wantURL+"\n") || !strings.Contains(got, "Connection: "+tt.wantConn+"\n") {
-				t.Fatalf("stdout = %q, want control plane %q and connection %q", got, tt.wantURL, tt.wantConn)
+			got := out.String()
+			wantLines := 1
+			if tt.wantURL == "" {
+				wantLines = 0
 			}
-			if tt.enrollmentURL != "" && !strings.Contains(out.String(), "Removal: in progress\n") {
-				t.Fatalf("stdout = %q, want removal in progress", out.String())
+			if strings.Count(got, "Control plane:") != wantLines || (wantLines == 1 && !strings.Contains(got, "Control plane: "+tt.wantURL+"\n")) || !strings.Contains(got, "Connection: "+tt.wantConn+"\n") {
+				t.Fatalf("stdout = %q, want %d control plane line (%q) and connection %q", got, wantLines, tt.wantURL, tt.wantConn)
+			}
+			if hasRemoval := strings.Contains(got, "Removal: in progress\n"); hasRemoval != tt.removal {
+				t.Fatalf("stdout = %q, removal line present = %v, want %v", got, hasRemoval, tt.removal)
 			}
 		})
 	}

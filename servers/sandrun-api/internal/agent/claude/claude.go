@@ -35,6 +35,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -280,7 +281,7 @@ func (v *Vendor) watchSession(ctx context.Context, w *agent.Watch) error {
 		}
 	}()
 
-	out := &logWriter{log: w.Logger, ctx: ctx}
+	out := newLogWriter(ctx, w.Logger)
 	p, err := v.opts.Start(ProcessSpec{Path: v.opts.ClaudePath, Args: v.OrchestratorArgs(hooks), Env: orchestratorEnv(key, socket), Stdout: out, Stderr: out})
 	if err != nil {
 		out.flush()
@@ -290,6 +291,9 @@ func (v *Vendor) watchSession(ctx context.Context, w *agent.Watch) error {
 	exited := make(chan error, 1)
 	go func() {
 		err := p.Wait()
+		// Neither Wait nor flush depends on the log sink: the output writer
+		// only queues lines (see logWriter), so a stalled sink cannot
+		// postpone the exit notification and the restart.
 		out.flush()
 		exited <- err
 	}()
@@ -650,18 +654,40 @@ func (p *execProcess) Kill() error                { return p.cmd.Process.Kill() 
 // logWriter masks complete lines before logging them as
 // claude_orchestrator_output. It discards oversized lines because a fragment
 // might omit the text that a mask needs to recognize a value.
+//
+// The log sink is outside SandRun's control and can block (a synchronous
+// stdout handler on a full pipe). Write and flush must never wait for it:
+// os/exec's Wait does not return while its copy goroutine is blocked in Write,
+// and the watcher publishes the orchestrator exit only after Wait and flush,
+// so a blocked sink would postpone the restart indefinitely. Write therefore
+// only masks lines and puts them into a bounded queue, and one goroutine per
+// logWriter (drain) logs them. A full queue drops the newest line and counts
+// it; the drain goroutine reports the count as
+// claude_orchestrator_output_dropped once the sink accepts logs again. A sink
+// that never recovers keeps that goroutine, and at most logQueueLines
+// masked lines, until the process ends; the watcher itself is not affected.
 type logWriter struct {
-	log       *slog.Logger
-	ctx       context.Context
+	log *slog.Logger
+	ctx context.Context
+	// lines is the bounded queue between Write and drain; flush closes it.
+	lines chan string
+	// done is closed when drain returns. A nil done means that the owner
+	// calls drain itself.
+	done    chan struct{}
+	dropped atomic.Int64
+
 	mu        sync.Mutex
 	buf       [maxLogLine]byte
 	pending   int
 	oversized bool
+	closed    bool
 }
 
 const (
 	maxLogLine          = 2048
 	oversizedDiagnostic = "<oversized diagnostic omitted>"
+	// logQueueLines bounds the masked lines that wait for a slow sink.
+	logQueueLines = 256
 )
 
 var (
@@ -669,6 +695,15 @@ var (
 	jwtPattern   = regexp.MustCompile(`eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*`)
 )
 
+// newLogWriter returns a logWriter whose drain goroutine runs until flush
+// closes the queue and the queue is empty.
+func newLogWriter(ctx context.Context, log *slog.Logger) *logWriter {
+	l := &logWriter{log: log, ctx: ctx, lines: make(chan string, logQueueLines), done: make(chan struct{})}
+	go l.drain()
+	return l
+}
+
+// Write never blocks on the log sink. Output after flush is discarded.
 func (l *logWriter) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -690,12 +725,20 @@ func (l *logWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// flush queues the incomplete last line and closes the queue. It does not
+// wait for the sink and may be called more than once.
 func (l *logWriter) flush() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.emitLine()
+	if !l.closed {
+		l.closed = true
+		close(l.lines)
+	}
 }
 
+// emitLine masks the buffered line and queues it without blocking. The caller
+// holds l.mu.
 func (l *logWriter) emitLine() {
 	if l.pending == 0 && !l.oversized {
 		return
@@ -710,8 +753,31 @@ func (l *logWriter) emitLine() {
 	}
 	l.pending = 0
 	l.oversized = false
-	if strings.TrimSpace(s) == "" {
+	if strings.TrimSpace(s) == "" || l.closed {
 		return
 	}
-	l.log.InfoContext(context.WithoutCancel(l.ctx), "claude_orchestrator_output", slog.String("line", s))
+	select {
+	case l.lines <- s:
+	default:
+		l.dropped.Add(1)
+	}
+}
+
+// drain logs the queued lines in order until flush closes the queue.
+func (l *logWriter) drain() {
+	if l.done != nil {
+		defer close(l.done)
+	}
+	ctx := context.WithoutCancel(l.ctx)
+	for s := range l.lines {
+		l.log.InfoContext(ctx, "claude_orchestrator_output", slog.String("line", s))
+		l.reportDropped(ctx)
+	}
+	l.reportDropped(ctx)
+}
+
+func (l *logWriter) reportDropped(ctx context.Context) {
+	if n := l.dropped.Swap(0); n > 0 {
+		l.log.WarnContext(ctx, "claude_orchestrator_output_dropped", slog.Int64("lines", n))
+	}
 }

@@ -5,8 +5,10 @@ package layers_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -82,8 +84,10 @@ func TestDevSessionQueueAndDeletion(t *testing.T) {
 		t.Fatalf("sandbox %v", sb)
 	}
 	mu.Lock()
-	if len(commands) != 1 || strings.Join(commands[0], " ") != "mkdir -p -- /home/dev/work" {
-		t.Fatalf("prepare commands %v", commands)
+	// Compare the argv element by element: a joined string would also accept
+	// a single "mkdir -p" element in place of separate "mkdir" and "-p".
+	if len(commands) != 1 || !slices.Equal(commands[0], []string{"mkdir", "-p", "--", "/home/dev/work"}) {
+		t.Fatalf("prepare commands %q, want exactly one call with argv %q", commands, []string{"mkdir", "-p", "--", "/home/dev/work"})
 	}
 	mu.Unlock()
 
@@ -513,10 +517,12 @@ func TestDevSessionEnds(t *testing.T) {
 		t.Fatalf("queue timestamps after all failed starts: session %v, request %v, want %v", sessionTime, requestTime, originalQueueTime)
 	}
 	pending := make(map[string]ownsandv1.SandboxState)
+	wantFailedRunners := make(map[string]int)
 	for _, sb := range w.fake.Sandboxes(w.osOrg) {
 		if _, exists := before[sb.GetSandboxId()]; !exists {
 			pending[sb.GetSandboxId()] = sb.GetState()
 			runner := w.runner(t, sb.GetLabels()["sandrun.runner-id"])
+			wantFailedRunners[runner.GetRunnerId()] = 1
 			if runner.GetRequestId() != s.GetDevSessionId() || runner.GetGuestOs() != sandrunv1.GuestOs_GUEST_OS_WINDOWS ||
 				runner.GetState() != sandrunv1.RunnerState_RUNNER_STATE_FAILED || runner.GetEndReason() != sandrunv1.RunnerEndReason_RUNNER_END_REASON_START_FAILED {
 				t.Fatalf("Windows preparation failure runner: %v", runner)
@@ -546,8 +552,10 @@ func TestDevSessionEnds(t *testing.T) {
 		}
 		return len(pending) == 0
 	})
-	if got := strings.Count(w.env.Logs.String(), `"cause":"prepare_failed"`); got != 3 {
-		t.Fatalf("logged %d preparation failures, want 3", got)
+	// Each of the three attempt runners logs exactly one preparation failure;
+	// no other runner and no repeated record may satisfy the check.
+	if got := countRunnerLogRecords(w.env.Logs.String(), "runner_start_failure", "prepare_failed"); !maps.Equal(got, wantFailedRunners) {
+		t.Fatalf("runner_start_failure records with cause prepare_failed per runner = %v, want exactly one for each of %v", got, wantFailedRunners)
 	}
 	w.fake.SetExec(nil, nil)
 
@@ -564,6 +572,72 @@ func TestDevSessionEnds(t *testing.T) {
 	s = w.waitState(t, s.GetDevSessionId(), sandrunv1.RequestState_REQUEST_STATE_EXPIRED)
 	if s.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_MAX_QUEUE_WAIT {
 		t.Fatalf("expired %v", s)
+	}
+}
+
+// countRunnerLogRecords decodes the JSON log lines and counts, per runner ID,
+// the records whose message is msg and whose cause attribute is cause. Lines
+// that are not JSON objects are ignored. A substring count would also match
+// the cause on another event, another runner or a repeated record.
+func countRunnerLogRecords(logs, msg, cause string) map[string]int {
+	counts := make(map[string]int)
+	for line := range strings.SplitSeq(logs, "\n") {
+		var record struct {
+			Message  string `json:"msg"`
+			RunnerID string `json:"runner_id"`
+			Cause    string `json:"cause"`
+		}
+		if json.Unmarshal([]byte(line), &record) == nil && record.Message == msg && record.Cause == cause {
+			counts[record.RunnerID]++
+		}
+	}
+	return counts
+}
+
+func TestCountRunnerLogRecords(t *testing.T) {
+	t.Parallel()
+	record := func(msg, runner, cause string) string {
+		return fmt.Sprintf(`{"level":"WARN","msg":%q,"runner_id":%q,"organization_id":"org","cause":%q}`, msg, runner, cause)
+	}
+	wantRunners := map[string]int{"r1": 1, "r2": 1, "r3": 1}
+	for name, tc := range map[string]struct {
+		logs string
+		want map[string]int
+	}{
+		"one record per runner": {
+			logs: strings.Join([]string{record("runner_start_failure", "r1", "prepare_failed"), "not json", record("runner_start_failure", "r2", "prepare_failed"), record("runner_start_failure", "r3", "prepare_failed")}, "\n"),
+			want: wantRunners,
+		},
+		"duplicate record": {
+			logs: strings.Join([]string{record("runner_start_failure", "r1", "prepare_failed"), record("runner_start_failure", "r1", "prepare_failed"), record("runner_start_failure", "r2", "prepare_failed")}, "\n"),
+			want: map[string]int{"r1": 2, "r2": 1},
+		},
+		"missing record": {
+			logs: strings.Join([]string{record("runner_start_failure", "r1", "prepare_failed"), record("runner_start_failure", "r2", "prepare_failed")}, "\n"),
+			want: map[string]int{"r1": 1, "r2": 1},
+		},
+		"other event with the same cause": {
+			logs: strings.Join([]string{record("warm_runner_fill_stopped", "r1", "prepare_failed"), record("runner_start_failure", "r2", "prepare_failed")}, "\n"),
+			want: map[string]int{"r2": 1},
+		},
+		"other cause": {
+			logs: record("runner_start_failure", "r1", "sandbox_start_timeout"),
+			want: map[string]int{},
+		},
+		"unexpected runner": {
+			logs: strings.Join([]string{record("runner_start_failure", "r1", "prepare_failed"), record("runner_start_failure", "other", "prepare_failed")}, "\n"),
+			want: map[string]int{"r1": 1, "other": 1},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if got := countRunnerLogRecords(tc.logs, "runner_start_failure", "prepare_failed"); !maps.Equal(got, tc.want) {
+				t.Fatalf("counts = %v, want %v", got, tc.want)
+			}
+			if got := maps.Equal(countRunnerLogRecords(tc.logs, "runner_start_failure", "prepare_failed"), wantRunners); got != (name == "one record per runner") {
+				t.Fatalf("matches the expected runners = %v for %q", got, name)
+			}
+		})
 	}
 }
 
@@ -978,6 +1052,80 @@ func TestDevSessionExec(t *testing.T) {
 	wantCode(t, "ended session", err, connect.CodeFailedPrecondition)
 }
 
+// collectDevSessionFileRead checks the ordered events of one complete
+// ReadDevSessionFile call that started at offset and returns the bytes and the
+// snapshot size. A complete read is contiguous chunks, then exactly one end
+// event as the last event, then a clean EOF that the caller has already
+// checked. A chunk after the end, a repeated end or a missing end is an error.
+func collectDevSessionFileRead(offset int64, events []*sandrunv1.ReadDevSessionFileResponse) ([]byte, int64, error) {
+	var buf []byte
+	next := offset
+	for i, m := range events {
+		switch {
+		case m.GetChunk() != nil:
+			c := m.GetChunk()
+			if c.GetOffset() != next || len(c.GetData()) > 1<<20 {
+				return nil, 0, errors.New("chunk offset")
+			}
+			buf = append(buf, c.GetData()...)
+			next += int64(len(c.GetData()))
+		case m.GetEnd() != nil:
+			if i != len(events)-1 {
+				return nil, 0, fmt.Errorf("end event %d of %d is not the last event", i+1, len(events))
+			}
+			return buf, m.GetEnd().GetSizeBytes(), nil
+		default:
+			return nil, 0, fmt.Errorf("event %d has neither a chunk nor an end", i+1)
+		}
+	}
+	return nil, 0, errors.New("the read closed without an end event")
+}
+
+func TestCollectDevSessionFileRead(t *testing.T) {
+	t.Parallel()
+	chunk := func(offset int64, data string) *sandrunv1.ReadDevSessionFileResponse {
+		return &sandrunv1.ReadDevSessionFileResponse{Event: &sandrunv1.ReadDevSessionFileResponse_Chunk{
+			Chunk: &sandrunv1.DevSessionFileChunk{Offset: offset, Data: []byte(data)}}}
+	}
+	end := func(size int64) *sandrunv1.ReadDevSessionFileResponse {
+		return &sandrunv1.ReadDevSessionFileResponse{Event: &sandrunv1.ReadDevSessionFileResponse_End{
+			End: &sandrunv1.DevSessionFileEnd{SizeBytes: size}}}
+	}
+	for _, tc := range []struct {
+		name     string
+		offset   int64
+		events   []*sandrunv1.ReadDevSessionFileResponse
+		wantData string
+		wantSize int64
+		wantErr  bool
+	}{
+		{name: "chunks then one end", events: []*sandrunv1.ReadDevSessionFileResponse{chunk(0, "ab"), chunk(2, "cd"), end(4)}, wantData: "abcd", wantSize: 4},
+		{name: "resumed offset keeps the snapshot size", offset: 3, events: []*sandrunv1.ReadDevSessionFileResponse{chunk(3, "d"), end(4)}, wantData: "d", wantSize: 4},
+		{name: "empty file is only an end", events: []*sandrunv1.ReadDevSessionFileResponse{end(0)}, wantSize: 0},
+		{name: "end first and then a chunk", events: []*sandrunv1.ReadDevSessionFileResponse{end(2), chunk(0, "ab")}, wantErr: true},
+		{name: "chunk after the end", events: []*sandrunv1.ReadDevSessionFileResponse{chunk(0, "ab"), end(2), chunk(2, "cd")}, wantErr: true},
+		{name: "repeated end", events: []*sandrunv1.ReadDevSessionFileResponse{chunk(0, "ab"), end(2), end(2)}, wantErr: true},
+		{name: "close without an end", events: []*sandrunv1.ReadDevSessionFileResponse{chunk(0, "ab")}, wantErr: true},
+		{name: "close without any event", wantErr: true},
+		{name: "chunk at a wrong offset", events: []*sandrunv1.ReadDevSessionFileResponse{chunk(1, "ab"), end(3)}, wantErr: true},
+		{name: "event without a chunk or an end", events: []*sandrunv1.ReadDevSessionFileResponse{{}, end(0)}, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, size, err := collectDevSessionFileRead(tc.offset, tc.events)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("got %q size %d, want an error", got, size)
+				}
+				return
+			}
+			if err != nil || string(got) != tc.wantData || size != tc.wantSize {
+				t.Fatalf("got %q size %d %v, want %q size %d", got, size, err, tc.wantData, tc.wantSize)
+			}
+		})
+	}
+}
+
 func TestDevSessionFiles(t *testing.T) {
 	t.Parallel()
 	w := newWorkWorld(t, devsession.Timing{})
@@ -1054,23 +1202,14 @@ func TestDevSessionFiles(t *testing.T) {
 		if err != nil {
 			return nil, 0, err
 		}
-		var buf []byte
-		size := int64(-1)
-		next := offset
+		var events []*sandrunv1.ReadDevSessionFileResponse
 		for stream.Receive() {
-			m := stream.Msg()
-			if c := m.GetChunk(); c != nil {
-				if c.GetOffset() != next || len(c.GetData()) > 1<<20 {
-					return nil, 0, errors.New("chunk offset")
-				}
-				buf = append(buf, c.GetData()...)
-				next += int64(len(c.GetData()))
-			}
-			if e := m.GetEnd(); e != nil {
-				size = e.GetSizeBytes()
-			}
+			events = append(events, stream.Msg())
 		}
-		return buf, size, stream.Err()
+		if err := stream.Err(); err != nil {
+			return nil, 0, err
+		}
+		return collectDevSessionFileRead(offset, events)
 	}
 	got, size, err := read(0)
 	if err != nil || !bytes.Equal(got, data) || size != int64(len(data)) {

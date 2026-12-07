@@ -1852,6 +1852,41 @@ describe("createSandbox", () => {
     expect(gets).toBe(before);
   });
 
+  test("waitUntilStable() keeps the signal it was called with when the options change", async () => {
+    const h = setup();
+    h.api.unary(SandboxService, "CreateSandbox", () => ({
+      sandbox: { sandboxId: SANDBOX, state: SandboxState.CREATING },
+    }));
+    const reason = new Error("caller gave up");
+    const abort = new AbortController();
+    const options: { pollMs: number; signal?: AbortSignal } = {
+      pollMs: 1000,
+      signal: abort.signal,
+    };
+    let gets = 0;
+    h.api.unary(SandboxService, "GetSandbox", () => {
+      gets++;
+      // The caller replaces the signal while the poll waits for the interval.
+      options.signal = undefined;
+      return {
+        sandbox: { sandboxId: SANDBOX, state: SandboxState.CREATING },
+      };
+    });
+    const sandbox = await h.clock.run(h.client.createSandbox(validCreate));
+    const outcome = sandbox.waitUntilStable(options).catch((e) => e);
+    await nextMacrotask();
+    expect(gets).toBe(1);
+    abort.abort(reason);
+    // Without the original signal the wait ignores the abort and polls again
+    // after the interval, so the outcome stays pending past the advance.
+    const settled = await Promise.race([
+      outcome,
+      h.clock.advance(5000).then(() => "still polling"),
+    ]);
+    expect(settled).toBe(reason);
+    expect(gets).toBe(1);
+  });
+
   describe("a poll reply after the caller canceled", () => {
     const reason = new Error("caller gave up");
 

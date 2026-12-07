@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"slices"
 	"sort"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect"
@@ -29,11 +30,12 @@ import (
 // queued requests or warm runner profiles at least every PassInterval.
 //
 // A separate loop ends the QUEUED requests whose maximum queue wait ended, on
-// its own PassInterval ticker. A pass creates sandboxes synchronously, so one
-// organization's long creates delay the passes of every later organization;
-// the expiry loop keeps expiry at its PassInterval cadence regardless. Each
-// pass still expires first, which is safe to repeat: expiry locks and rechecks
-// each request.
+// its own PassInterval ticker, and a pass does not wait for that work. Expiry
+// asks the source whether it lost the claim before it records the expiry, and
+// that check can take as long as a vendor call. The loop runs the expiry of each
+// organization in its own goroutine (see maxExpiryOrganizations), so a stalled
+// check delays neither a pass nor the expiry of another organization. The
+// dispatcher waits for this work before it returns.
 func (e *Engine) RunDispatcher(ctx context.Context) error {
 	expiryCtx, stopExpiry := context.WithCancel(ctx)
 	expiryDone := make(chan struct{})
@@ -61,25 +63,44 @@ func (e *Engine) RunDispatcher(ctx context.Context) error {
 	}
 }
 
+// maxExpiryOrganizations bounds the organizations whose queue expiry runs at
+// once. An organization that finds no free slot waits for the next round, which
+// still sees its overdue requests.
+const maxExpiryOrganizations = 8
+
 // runExpiry ends the QUEUED requests past their maximum queue wait at least
-// every PassInterval until ctx ends, independent of the dispatcher passes.
+// every PassInterval until ctx ends, independent of the dispatcher passes. It
+// does not wait for the expiry of an organization before the next round, and it
+// returns after all of that work ended.
 func (e *Engine) runExpiry(ctx context.Context) {
+	var wg sync.WaitGroup
+	defer wg.Wait()
 	t := time.NewTicker(e.timing.PassInterval)
 	defer t.Stop()
-	e.expireAll(ctx)
+	e.startExpiry(ctx, &wg)
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			e.expireAll(ctx)
+			e.startExpiry(ctx, &wg)
 		}
 	}
 }
 
 // expireAll expires the overdue QUEUED requests of every organization that has
-// one. A failure in one organization does not stop the others.
+// one and returns when that work ended.
 func (e *Engine) expireAll(ctx context.Context) {
+	var wg sync.WaitGroup
+	e.startExpiry(ctx, &wg)
+	wg.Wait()
+}
+
+// startExpiry starts the expiry of every organization with an overdue QUEUED
+// request in its own goroutine, tracked by wg. A failure in one organization
+// does not stop the others. An organization whose earlier round still runs, or
+// that exceeds maxExpiryOrganizations, waits for the next round.
+func (e *Engine) startExpiry(ctx context.Context, wg *sync.WaitGroup) {
 	rows, err := e.queryWorkIDs(ctx, "SELECT DISTINCT organization_id::text FROM requests WHERE state = $1 AND queue_deadline <= $2",
 		int16(reqQueued), e.svc.NowUTC())
 	var orgs []string
@@ -96,10 +117,39 @@ func (e *Engine) expireAll(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if err := e.expire(ctx, org); err != nil && ctx.Err() == nil {
-			e.svc.Logger.WarnContext(ctx, "dispatcher_expiry_failed", slog.String("organization_id", org), slog.Any("error", err))
+		if !e.beginExpiry(org) {
+			continue
 		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer e.endExpiry(org)
+			if err := e.expire(ctx, org); err != nil && ctx.Err() == nil {
+				e.svc.Logger.WarnContext(ctx, "dispatcher_expiry_failed", slog.String("organization_id", org), slog.Any("error", err))
+			}
+		}()
 	}
+}
+
+// beginExpiry reserves an expiry slot for the organization. It reports false
+// when the organization already has a round or all slots are taken.
+func (e *Engine) beginExpiry(orgID string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if _, running := e.expiring[orgID]; running || len(e.expiring) >= maxExpiryOrganizations {
+		return false
+	}
+	if e.expiring == nil {
+		e.expiring = map[string]struct{}{}
+	}
+	e.expiring[orgID] = struct{}{}
+	return true
+}
+
+func (e *Engine) endExpiry(orgID string) {
+	e.mu.Lock()
+	delete(e.expiring, orgID)
+	e.mu.Unlock()
 }
 
 func (e *Engine) passAll(ctx context.Context) {
@@ -125,8 +175,11 @@ func (e *Engine) passAll(ctx context.Context) {
 }
 
 // Pass runs one dispatcher pass for an organization: it ends the requests
-// whose maximum queue wait ended, dispatches the uncovered requests in queue
-// order and creates warm runners when no request is uncovered.
+// whose maximum queue wait ended and whose workload kind needs no source check,
+// dispatches the uncovered requests in queue order and creates warm runners
+// when no request is uncovered. It leaves the overdue requests of the kinds
+// with a remote source check (RemoteDispatchChecker) to the expiry loop and neither
+// dispatches them nor counts them as demand.
 func (e *Engine) Pass(ctx context.Context, orgID string) {
 	if err := e.pass(ctx, orgID); err != nil && ctx.Err() == nil {
 		e.svc.Logger.WarnContext(ctx, "dispatcher_pass_failed", slog.String("organization_id", orgID), slog.Any("error", err))
@@ -134,7 +187,9 @@ func (e *Engine) Pass(ctx context.Context, orgID string) {
 }
 
 func (e *Engine) pass(ctx context.Context, orgID string) error {
-	if err := e.expire(ctx, orgID); err != nil {
+	// Expire the overdue requests whose expiry needs no source check. The
+	// expiry loop ends the others, because their check can stall on a vendor.
+	if err := e.expireOrganization(ctx, orgID, false); err != nil {
 		return err
 	}
 	// End the work of profiles that no longer pass the rules before any
@@ -165,6 +220,10 @@ func (e *Engine) pass(ctx context.Context, orgID string) error {
 	if err != nil {
 		return err
 	}
+	// The expiry loop ends the remaining requests past their deadline after
+	// their source check. A pass must not wait for that check, so it skips them.
+	now := e.svc.NowUTC()
+	queued = slices.DeleteFunc(queued, func(r *Request) bool { return !now.Before(r.QueueDeadline) })
 	runners, err := e.openRunners(ctx, orgID)
 	if err != nil {
 		return err
@@ -213,7 +272,7 @@ requests:
 			return nil
 		}
 		if res == createUnavailable && !reclaimed {
-			reclaimed = e.reclaimWarm(ctx, queued, runners, p.ID)
+			reclaimed = e.reclaimWarmForDemand(ctx, orgID, req, queued, runners, p.ID)
 		}
 		if res == createStalled {
 			// OwnSand did not answer in time: end this organization's pass,
@@ -374,8 +433,17 @@ func (e *Engine) fillPoolWarm(ctx context.Context, client ownsandclient.Client, 
 	return createOK
 }
 
-// expire ends the QUEUED requests whose maximum queue wait ended.
+// expire ends the QUEUED requests whose maximum queue wait ended, each after
+// the source check of its workload kind.
 func (e *Engine) expire(ctx context.Context, orgID string) error {
+	return e.expireOrganization(ctx, orgID, true)
+}
+
+// expireOrganization is expire for the dispatcher pass when withSourceCheck is
+// false: it leaves the requests of the kinds whose source check calls a vendor
+// (RemoteDispatchChecker) to the expiry loop, so that the pass never waits for
+// a vendor call.
+func (e *Engine) expireOrganization(ctx context.Context, orgID string, withSourceCheck bool) error {
 	rows, err := e.queryWorkIDs(ctx, "SELECT request_id::text FROM requests WHERE organization_id = $1 AND state = $2 AND queue_deadline <= $3",
 		orgID, int16(reqQueued), e.svc.NowUTC())
 	if err != nil {
@@ -391,6 +459,9 @@ func (e *Engine) expire(ctx context.Context, orgID string) error {
 			return err
 		}
 		if req.State != reqQueued {
+			continue
+		}
+		if remote, ok := e.adapters[req.Kind].(RemoteDispatchChecker); ok && remote.ChecksRemotely() && !withSourceCheck {
 			continue
 		}
 		// Give the source a chance to confirm loss before recording expiry.
@@ -1112,6 +1183,33 @@ func (e *Engine) requeueTx(ctx context.Context, tx pgx.Tx, requestID string) err
 	}
 	e.observeRequestTransition(ctx, tx, r, reqStarting, now)
 	return nil
+}
+
+// reclaimWarmForDemand reclaims a warm runner after OwnSand had no capacity
+// for req, but only while req still needs capacity. The pass read its queue
+// and runner snapshot before the create call, which can take up to
+// CreateTimeout: req can have been canceled, ended or taken by a runner since
+// then, and a reclaimed warm runner would serve nobody. It reads the queue and
+// the open runners again and reclaims only when req is still among the
+// uncovered requests. The candidates still come from the pass's snapshot;
+// the reclaim rechecks each one under locks. If a read fails, it reclaims
+// nothing; a later pass repeats the attempt.
+func (e *Engine) reclaimWarmForDemand(ctx context.Context, orgID string, req *Request, queued []*Request, runners []*Runner, profileID string) bool {
+	current, err := e.queue(ctx, orgID)
+	if err != nil {
+		e.svc.Logger.WarnContext(ctx, "warm_reclaim_skipped", slog.String("request_id", req.ID), slog.String("reason", "queue_read_failed"), slog.Any("error", err))
+		return false
+	}
+	open, err := e.openRunners(ctx, orgID)
+	if err != nil {
+		e.svc.Logger.WarnContext(ctx, "warm_reclaim_skipped", slog.String("request_id", req.ID), slog.String("reason", "runner_read_failed"), slog.Any("error", err))
+		return false
+	}
+	if !slices.ContainsFunc(e.uncovered(current, open), func(r *Request) bool { return r.ID == req.ID }) {
+		e.svc.Logger.InfoContext(ctx, "warm_reclaim_skipped", slog.String("request_id", req.ID), slog.String("reason", "demand_ended"))
+		return false
+	}
+	return e.reclaimWarm(ctx, queued, runners, profileID)
 }
 
 // reclaimWarm deletes one warm runner of another profile after OwnSand had
