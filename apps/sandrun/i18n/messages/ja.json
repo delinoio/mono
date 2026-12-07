@@ -526,6 +526,8 @@
   "integrations.ownSand.dialog.orgRequired": "OwnSand の組織 ID を入力してください。",
   "integrations.ownSand.dialog.keyRequired": "OwnSand の API キーを入力してください。",
   "integrations.ownSand.dialog.stale": "OwnSand の連携情報が変更されました。このダイアログを閉じて、「連携」画面からやり直してください。",
+  "integrations.ownSand.dialog.removalBlocked": "SandRun が OwnSand の連携を解除している最中のため、今は API キーを置き換えられません。このダイアログを閉じ、解除が完了してから「連携」画面を確認してください。",
+  "integrations.ownSand.dialog.linkExists": "この組織にはすでに OwnSand の連携があります（たとえば、別の管理者が作成したばかりの場合）。入力したキーは使用されませんでした。このダイアログを閉じ、「連携」画面の「API キーを置き換え」からキーを変更してください。",
   "integrations.ownSand.dialog.orgLabel": "OwnSand の組織 ID",
   "integrations.ownSand.dialog.keyLabel": "OwnSand の API キー",
   "integrations.ownSand.removeDialog.title": "OwnSand の連携を解除しますか？",

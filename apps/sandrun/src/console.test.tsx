@@ -83,6 +83,8 @@ import {
   OrganizationService,
 } from "@delino/sandrun-protos/v1/organization_pb";
 import {
+  OwnSandLinkAlreadyExistsSchema,
+  OwnSandLinkRemovalInProgressSchema,
   OwnSandLinkService,
   type RemoveOwnSandLinkRequest,
   type SetOwnSandLinkRequest,
@@ -2823,6 +2825,189 @@ describe("OwnSand link", () => {
     ]);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(readLink.mock.calls.length).toBeGreaterThan(readsBeforeSubmit);
+  });
+
+  /**
+   * A control plane whose SetOwnSandLink always fails with `failure`. After
+   * the failure the link read reports the competing link, like the server.
+   */
+  function renderLinkConflictFixture(options: {
+    linked: boolean;
+    failure: ConnectError;
+  }) {
+    const mock = createMockTransport();
+    let linked = options.linked;
+    const writes: SetOwnSandLinkRequest[] = [];
+    const readLink = rs.fn(() =>
+      linked
+        ? {
+            link: {
+              organizationId: MOCK_IDS.acme,
+              ownsandLinkId: MOCK_IDS.ownsandAcmeLink,
+              ownsandOrganizationId: MOCK_IDS.ownsandAcme,
+              state: OwnSandLinkState.ACTIVE,
+              credentialSet: true,
+              createTime: { seconds: 1_700_000_000n, nanos: 0 },
+            },
+          }
+        : {},
+    );
+    const linkTransport = createRouterTransport((router) => {
+      router.service(OwnSandLinkService, {
+        getOwnSandLink: readLink,
+        setOwnSandLink(request) {
+          writes.push(request);
+          linked = true;
+          throw options.failure;
+        },
+      });
+    });
+    renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, {
+      transport: {
+        ...mock,
+        unary(method, ...args) {
+          return method.parent === OwnSandLinkService
+            ? linkTransport.unary(method, ...args)
+            : mock.unary(method, ...args);
+        },
+      },
+    });
+    return { writes, readLink };
+  }
+
+  test("explains that a removal in progress blocks a key replacement", async () => {
+    const { writes, readLink } = renderLinkConflictFixture({
+      linked: true,
+      failure: new ConnectError(
+        "the OwnSand link is being removed",
+        Code.FailedPrecondition,
+        undefined,
+        [{ desc: OwnSandLinkRemovalInProgressSchema, value: {} }],
+      ),
+    });
+    const { dialog, input, submit } = await openReplacement("osk_removing");
+    const readsBeforeSubmit = readLink.mock.calls.length;
+
+    await click(submit);
+
+    const notice = await within(dialog).findByRole("alert");
+    expect(notice.textContent).toContain(
+      "SandRun is removing the OwnSand link",
+    );
+    expect(notice.textContent).not.toContain("start again");
+    expect(writes).toMatchObject([
+      {
+        ownsandApiKey: "osk_removing",
+        expectedOwnsandLinkId: MOCK_IDS.ownsandAcmeLink,
+        createOnly: false,
+      },
+    ]);
+    expect(input.value).toBe("");
+    expect(input.disabled).toBe(true);
+    expect(submit.disabled).toBe(true);
+    await waitFor(() =>
+      expect(readLink.mock.calls.length).toBeGreaterThan(readsBeforeSubmit),
+    );
+    // A later refresh of the same link keeps the removal explanation.
+    expect(within(dialog).getByRole("alert").textContent).toContain(
+      "SandRun is removing",
+    );
+  });
+
+  test("keeps the changed-link guidance for a replacement conflict without the removal detail", async () => {
+    const { writes, readLink } = renderLinkConflictFixture({
+      linked: true,
+      failure: new ConnectError(
+        "the OwnSand link changed; refresh and try again",
+        Code.FailedPrecondition,
+      ),
+    });
+    const { dialog, input, submit } = await openReplacement("osk_changed");
+    const readsBeforeSubmit = readLink.mock.calls.length;
+
+    await click(submit);
+
+    const notice = await within(dialog).findByRole("alert");
+    expect(notice.textContent).toContain("Close this dialog and start again");
+    expect(notice.textContent).not.toContain("removing");
+    expect(writes).toHaveLength(1);
+    expect(input.value).toBe("");
+    expect(input.disabled).toBe(true);
+    expect(submit.disabled).toBe(true);
+    await waitFor(() =>
+      expect(readLink.mock.calls.length).toBeGreaterThan(readsBeforeSubmit),
+    );
+  });
+
+  test("a first link request is create-only and reports a competing link without replacing it", async () => {
+    const { writes, readLink } = renderLinkConflictFixture({
+      linked: false,
+      failure: new ConnectError(
+        "the organization already has an OwnSand link; replace its key instead",
+        Code.FailedPrecondition,
+        undefined,
+        [{ desc: OwnSandLinkAlreadyExistsSchema, value: {} }],
+      ),
+    });
+    await click(await screen.findByRole("button", { name: "Link OwnSand" }));
+    const dialog = await screen.findByRole("dialog", { name: "Link OwnSand" });
+    await type(
+      within(dialog).getByRole("textbox", { name: "OwnSand organization ID" }),
+      MOCK_IDS.ownsandAcme,
+    );
+    const key =
+      within(dialog).getByLabelText<HTMLInputElement>("OwnSand API key");
+    await type(key, "osk_first_link");
+    const submit = within(dialog).getByRole<HTMLButtonElement>("button", {
+      name: "Link",
+    });
+    const readsBeforeSubmit = readLink.mock.calls.length;
+
+    await click(submit);
+
+    const notice = await within(dialog).findByRole("alert");
+    expect(notice.textContent).toContain("already has an OwnSand link");
+    expect(notice.textContent).toContain("Replace API key");
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatchObject({
+      ownsandApiKey: "osk_first_link",
+      createOnly: true,
+    });
+    expect(writes[0].expectedOwnsandLinkId).toBeUndefined();
+    expect(key.value).toBe("");
+    expect(key.disabled).toBe(true);
+    expect(submit.disabled).toBe(true);
+    await waitFor(() =>
+      expect(readLink.mock.calls.length).toBeGreaterThan(readsBeforeSubmit),
+    );
+    // The refresh shows the competing link, which the admin can replace.
+    await act(async () => fireEvent.keyDown(dialog, { key: "Escape" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(
+      await screen.findByRole("button", { name: "Replace API key" }),
+    ).toBeTruthy();
+  });
+
+  test("a first link request keeps its form for a failed precondition without the existing-link detail", async () => {
+    const { writes } = renderLinkConflictFixture({
+      linked: false,
+      failure: new ConnectError("Link failed", Code.FailedPrecondition),
+    });
+    await click(await screen.findByRole("button", { name: "Link OwnSand" }));
+    const dialog = await screen.findByRole("dialog", { name: "Link OwnSand" });
+    await type(
+      within(dialog).getByRole("textbox", { name: "OwnSand organization ID" }),
+      MOCK_IDS.ownsandAcme,
+    );
+    await type(within(dialog).getByLabelText("OwnSand API key"), "osk_other");
+    await click(within(dialog).getByRole("button", { name: "Link" }));
+
+    expect(await within(dialog).findByText("Link failed")).toBeTruthy();
+    expect(writes).toHaveLength(1);
+    expect(
+      within(dialog).getByRole<HTMLButtonElement>("button", { name: "Link" })
+        .disabled,
+    ).toBe(false);
   });
 
   test("never keeps the OwnSand API key in the mutation cache", async () => {
