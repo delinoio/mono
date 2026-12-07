@@ -88,7 +88,7 @@ import {
   readSelectedOrganization,
   writeSelectedOrganization,
 } from "./storage.ts";
-import { usePageVisible } from "./streams.ts";
+import { STREAM_IDLE_TIMEOUT_MS, usePageVisible } from "./streams.ts";
 import { buildTranscript } from "./transcript.ts";
 import { bytesToBase64Url, type PushEnvironment } from "./web-push.ts";
 
@@ -1402,6 +1402,57 @@ describe("session list", () => {
     }
   });
 
+  test("reconnects a change stream that stops delivering frames", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    let watches = 0;
+    const transport: Transport = {
+      ...base,
+      async stream(method, signal, ...rest) {
+        const response = await base.stream(method, signal, ...rest);
+        if (method.name !== "WatchSessions") return response;
+        if (++watches > 1) return response;
+        // The first stream confirms the subscription and then goes silent.
+        return {
+          ...response,
+          message: (async function* () {
+            for await (const message of response.message) {
+              yield message;
+              await new Promise<void>((resolve) =>
+                signal?.addEventListener("abort", () => resolve(), {
+                  once: true,
+                }),
+              );
+              return;
+            }
+          })(),
+        };
+      },
+    };
+    const advance = (ms: number) =>
+      act(async () => {
+        await rs.advanceTimersByTimeAsync(ms);
+      });
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await act(async () => {
+        renderConsole(`/orgs/${ACME}/sessions`, { transport });
+      });
+      await advance(100);
+      expect(watches).toBe(1);
+      expect(screen.queryByText("Reconnecting to live updates…")).toBeNull();
+
+      await advance(STREAM_IDLE_TIMEOUT_MS - 100);
+      expect(screen.getByText("Reconnecting to live updates…")).toBeTruthy();
+      expect(watches).toBe(1);
+
+      await advance(1_000);
+      expect(watches).toBe(2);
+    } finally {
+      cleanup();
+      rs.useRealTimers();
+    }
+  });
+
   test("shows a stopped change stream with the sign-in action", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
     const transport: Transport = {
@@ -2369,6 +2420,84 @@ describe("chat view", () => {
     ).toBeTruthy();
     expect(messages()).toEqual(before);
     expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+  });
+
+  test("reconnects a chat stream that stops delivering frames and resumes after the last sequence", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const requested: bigint[] = [];
+    let stalledEvents = 0;
+    const transport: Transport = {
+      ...base,
+      async stream(method, signal, timeout, header, input, contextValues) {
+        // The request is the first item of the input stream.
+        const seen = (async function* () {
+          for await (const request of input) {
+            if (method.name === "WatchSession") {
+              requested.push(
+                (request as { afterSequence: bigint }).afterSequence,
+              );
+            }
+            yield request;
+          }
+        })();
+        const response = await base.stream(
+          method,
+          signal,
+          timeout,
+          header,
+          seen as typeof input,
+          contextValues,
+        );
+        if (method.name !== "WatchSession") return response;
+        if (requested.length > 1) return response;
+        // The first stream catches up and then goes silent without ending.
+        return {
+          ...response,
+          message: (async function* () {
+            for await (const message of response.message) {
+              yield message;
+              if ((message as WatchSessionResponse).event.case === "caughtUp") {
+                stalledEvents++;
+                await new Promise<void>((resolve) =>
+                  signal?.addEventListener("abort", () => resolve(), {
+                    once: true,
+                  }),
+                );
+                return;
+              }
+            }
+          })(),
+        };
+      },
+    };
+    const advance = (ms: number) =>
+      act(async () => {
+        await rs.advanceTimersByTimeAsync(ms);
+      });
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await act(async () => {
+        renderConsole(chatPath, { transport });
+      });
+      await advance(100);
+      expect(stalledEvents).toBe(1);
+      expect(requested).toHaveLength(1);
+      expect(screen.queryByText("Reconnecting to the session…")).toBeNull();
+
+      await advance(STREAM_IDLE_TIMEOUT_MS);
+      expect(screen.getByText("Reconnecting to the session…")).toBeTruthy();
+      expect(requested).toHaveLength(1);
+
+      await advance(1_000);
+      expect(requested).toHaveLength(2);
+      // The loaded transcript sets the cursor. The new stream resumes there
+      // and does not replay the transcript from the start.
+      expect(requested[0]).toBeGreaterThan(0n);
+      expect(requested[1]).toBe(requested[0]);
+    } finally {
+      cleanup();
+      rs.useRealTimers();
+    }
   });
 
   test("reloads the session after the first stream catches up", async () => {
