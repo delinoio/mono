@@ -1359,6 +1359,11 @@ func TestWriteFileLookaheadCanReturnDataWithAnError(t *testing.T) {
 					if reqs[0].GetFinish() != nil || string(reqs[1].GetData()) != "b" || reqs[1].GetFinish().GetSizeBytes() != n {
 						t.Fatal("the lookahead byte did not finish the upload")
 					}
+					// The leading chunk must carry exactly the full 'a' chunk, so an
+					// early carry of the lookahead byte cannot alter its first byte.
+					if !bytes.Equal(reqs[0].GetData(), bytes.Repeat([]byte{'a'}, chunk)) {
+						t.Fatalf("the leading chunk is not %d bytes of 'a' (len %d)", chunk, len(reqs[0].GetData()))
+					}
 				} else {
 					if n != 0 || err != tc.err || src.reads != 2 {
 						t.Fatalf("WriteFile = (%d, %v), %d reads, want (0, %v) and 2 reads", n, err, src.reads, tc.err)
