@@ -199,8 +199,11 @@ func (e *ExecStreamError) Unwrap() error { return e.Err }
 // durable bytes by stream and offset.
 //
 // After each successful receive, the SDK checks the caller context before
-// handling the event. If the context has ended, the SDK closes the stream
-// and returns an *ExecStreamError with the last accepted offsets.
+// handling the event. If the context has ended, or an event arrives at or
+// after the context's absolute deadline before the context reports the
+// expiry, the SDK discards the event, closes the stream and returns an
+// *ExecStreamError with the last accepted offsets. It wraps
+// [context.DeadlineExceeded] for a deadline.
 // During recovery, the SDK also discards events received at or after the
 // recovery deadline. An event admitted before the deadline keeps its
 // callback semantics. Command progress clears the deadline for the stream.
@@ -472,7 +475,10 @@ func (o *execOp) receive(ctx context.Context, retryDeadline time.Time) (a execAt
 	started, stdout, stderr := o.started, o.stdout, o.stderr
 	var idleSince time.Time
 	for stream.Receive() {
-		if err := ctx.Err(); err != nil {
+		// An event received at or after the caller's absolute deadline is late
+		// even when the context timer has not published the expiry yet. Discard
+		// it before the callback, the offset advance or a terminal result.
+		if err := contextEnded(ctx); err != nil {
 			a.eventErr = err
 			return a
 		}
