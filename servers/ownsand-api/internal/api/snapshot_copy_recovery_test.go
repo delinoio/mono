@@ -496,11 +496,50 @@ func TestStateReportCopyRecoveryWithOrganizationDeletion(t *testing.T) {
 	}
 }
 
+// deviceStateRow is the device columns that a state report of a device
+// writes, so a test can prove that a report wrote nothing.
+type deviceStateRow struct {
+	state        int16
+	stateEpoch   string
+	lastSeenTime *time.Time
+}
+
+// readDeviceStateRow reads the state, state epoch and last seen time of a
+// device row. A missing row or a failed read fails the test, so a deleted
+// device cannot pass for an unchanged one.
+func readDeviceStateRow(t *testing.T, env *testenv.Env, deviceID string) deviceStateRow {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
+	defer cancel()
+	var row deviceStateRow
+	if err := env.DB.Pool.QueryRow(ctx, "SELECT state, state_epoch, last_seen_time FROM devices WHERE device_id = $1", deviceID).
+		Scan(&row.state, &row.stateEpoch, &row.lastSeenTime); err != nil {
+		t.Fatalf("read the device row of %s: %v", deviceID, err)
+	}
+	return row
+}
+
+// requireDeviceStateRowEqual fails when a field of the device row differs.
+func requireDeviceStateRowEqual(t *testing.T, got, want deviceStateRow) {
+	t.Helper()
+	if got.state != want.state {
+		t.Fatalf("device state = %d, want %d", got.state, want.state)
+	}
+	if got.stateEpoch != want.stateEpoch {
+		t.Fatalf("device state_epoch = %q, want %q", got.stateEpoch, want.stateEpoch)
+	}
+	if (got.lastSeenTime == nil) != (want.lastSeenTime == nil) || (got.lastSeenTime != nil && !got.lastSeenTime.Equal(*want.lastSeenTime)) {
+		t.Fatalf("device last_seen_time = %v, want %v", got.lastSeenTime, want.lastSeenTime)
+	}
+}
+
 // TestStateReportAfterOrganizationDeletionCommits holds the organization lock
 // like a deletion, so that a state report that lists a copy waits for it
 // before it takes any device or snapshot lock. After the deletion commits,
 // the report finds no organization and changes nothing, like a report of a
-// removed device.
+// removed device. The device row of the report survives the organization
+// deletion, so the test also checks that the report leaves its state, state
+// epoch and last seen time as they were.
 func TestStateReportAfterOrganizationDeletionCommits(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
@@ -509,6 +548,7 @@ func TestStateReportAfterOrganizationDeletionCommits(t *testing.T) {
 	snapID := exportedSnapshot(t, org)
 	devB, _ := setupAgent(t, env, org, nil)
 
+	deviceBefore := readDeviceStateRow(t, env, devB.ID)
 	holder := holdFixtureLock(t, env.DB.Pool, organizationUpdateLock, org.ID)
 	reported := reconcileAsync(t, env, devB.ID, snapID)
 	// The report waits for the organization lock, before any device lock.
@@ -526,4 +566,5 @@ func TestStateReportAfterOrganizationDeletionCommits(t *testing.T) {
 	if got := copyDevices(t, env, snapID); len(got) != 0 {
 		t.Fatalf("copy rows after the deletion = %v", got)
 	}
+	requireDeviceStateRowEqual(t, readDeviceStateRow(t, env, devB.ID), deviceBefore)
 }
