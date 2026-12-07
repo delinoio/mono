@@ -704,10 +704,32 @@ func TestDevinPendingReleaseWithOneConnectionPool(t *testing.T) {
 	t.Log("A replica with a one-connection pool released the unused vendor claim and cleared the marker.")
 }
 
+// pendingAdmissionCount counts the pending admission markers of an
+// organization under ctx and returns the query error, so a wait that passes its
+// observation context ends at the wait deadline when the checkout or the SQL
+// stalls.
+func pendingAdmissionCount(ctx context.Context, q db.Querier, orgID string) (int, error) {
+	var count int
+	err := q.QueryRow(ctx, "SELECT count(*) FROM pending_agent_claims WHERE organization_id = $1", orgID).Scan(&count)
+	return count, err
+}
+
+// noPendingAdmission is an eventuallyCtx observation that holds once the
+// organization has no pending admission marker.
+func noPendingAdmission(q db.Querier, orgID string) observeCondition {
+	return func(ctx context.Context) (bool, error) {
+		count, err := pendingAdmissionCount(ctx, q, orgID)
+		return count == 0, err
+	}
+}
+
+// pendingAdmissions is the one-shot count for an assertion. A condition that
+// polls uses pendingAdmissionCount or noPendingAdmission, so that the wait
+// deadline bounds the read.
 func pendingAdmissions(t *testing.T, env *testenv.Env, orgID string) int {
 	t.Helper()
-	var count int
-	if err := env.DB.Pool.QueryRow(t.Context(), "SELECT count(*) FROM pending_agent_claims WHERE organization_id = $1", orgID).Scan(&count); err != nil {
+	count, err := pendingAdmissionCount(t.Context(), env.DB.Pool, orgID)
+	if err != nil {
 		t.Fatal(err)
 	}
 	return count
