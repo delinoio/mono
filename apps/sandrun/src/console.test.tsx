@@ -7342,6 +7342,19 @@ describe("runner profiles", () => {
         ),
       ).toBeTruthy();
       await selectProfileOption(dialog, "Guest OS", "macOS");
+      // The message described the Windows draft, so the Guest OS change
+      // clears it at once and leaves the draft path as it was.
+      expect(
+        form.queryByText(/^Replace reserved Windows device names/),
+      ).toBeNull();
+      expect(path.getAttribute("aria-invalid")).not.toBe("true");
+      expect(path.value).toBe(invalid);
+      // The next save checks the draft against the selected Guest OS.
+      await click(save);
+      expect(form.getByText(/^Enter an absolute path/)).toBeTruthy();
+      expect(path.getAttribute("aria-invalid")).toBe("true");
+      expect(screen.getByRole("dialog")).toBe(dialog);
+      expect(updates).toHaveLength(0);
       await type(path, "/work");
       await click(save);
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
