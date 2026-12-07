@@ -168,6 +168,13 @@ type Service struct {
 	// expires without waiting on the wall clock. It is nil in production.
 	importContext atomic.Pointer[func(parent context.Context) (context.Context, context.CancelFunc)]
 
+	// nextCommandWait is a test hook that replaces Timing.CommandWait for the
+	// result wait of the next PauseSandbox or ResumeSandbox command that
+	// reaches it, and is consumed by that wait. It lets a test expire one
+	// deliberately unanswered command quickly while every other command keeps
+	// the normal wait. It is nil in production.
+	nextCommandWait atomic.Pointer[time.Duration]
+
 	// afterSandboxWaitRead is a test hook for the nonterminal read before a
 	// sandbox waiter blocks. It is nil in production.
 	afterSandboxWaitRead atomic.Pointer[func(context.Context, string)]

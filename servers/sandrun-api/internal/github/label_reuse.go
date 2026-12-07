@@ -187,6 +187,6 @@ func (l *Layer) deleteStoredRegistration(ctx context.Context, inst *Installation
 			return false, errors.New("GitHub returned a registration without an ID")
 		}
 	}
-	err := l.gh.DeleteRunner(ctx, inst.GitHubID, inst.Login, id)
+	err := l.deleteRunnerByID(ctx, inst, id)
 	return err == nil, err
 }

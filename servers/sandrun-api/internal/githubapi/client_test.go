@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -642,8 +643,8 @@ func TestRunners(t *testing.T) {
 	if err := c.DeleteRunner(ctx, 1, "acme", jit.Runner.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.DeleteRunner(ctx, 1, "acme", jit.Runner.ID); err != nil {
-		t.Fatalf("delete of a removed runner: %v", err)
+	if err := c.DeleteRunner(ctx, 1, "acme", jit.Runner.ID); !errors.Is(err, githubapi.ErrRunnerNotFound) {
+		t.Fatalf("delete of a removed runner: got %v, want ErrRunnerNotFound", err)
 	}
 	if strings.Contains(logs.String(), jit.EncodedJITConfig) || strings.Contains(logs.String(), "ghs_") {
 		t.Fatal("logs contain a secret")
@@ -1155,6 +1156,190 @@ func TestFakeRunnerGroupsPagination(t *testing.T) {
 	checkFakeListPages(t, f, "/orgs/acme/actions/runner-groups", token, "runner_groups")
 }
 
+// TestFakeRunnersPagination checks that the organization runner listing
+// filters by organization and exact name before it pages, orders by ascending
+// ID, reports the filtered count as total_count on every page, and answers an
+// empty array beyond the last page.
+func TestFakeRunnersPagination(t *testing.T) {
+	t.Parallel()
+	c, f, _ := newClient(t)
+	f.AddInstallation(1, "acme", "Organization")
+	f.AddInstallation(2, "other", "Organization")
+	// Interleave runners of both organizations so that the IDs of the acme
+	// runners are not contiguous.
+	for i := 0; i < 101; i++ {
+		f.AddRunner(1, fmt.Sprintf("runner-%03d", i), "fixture-label")
+		f.AddRunner(2, fmt.Sprintf("foreign-%03d", i), "fixture-label")
+	}
+	f.AddRunner(2, "runner-000", "fixture-label") // same name in another organization
+	acme := []int64{}
+	for _, r := range f.Runners() {
+		if r.Org == "acme" {
+			acme = append(acme, r.ID)
+		}
+	}
+	if len(acme) != 101 {
+		t.Fatalf("acme has %d runners, want 101", len(acme))
+	}
+	token, err := c.InstallationToken(t.Context(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := func(query string) (total int, ids []int64, names []string) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, f.Server.URL+"/orgs/acme/actions/runners?"+query, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := f.Server.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("list %q: status = %d, want 200", query, resp.StatusCode)
+		}
+		var envelope map[string]json.RawMessage
+		if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(envelope["total_count"], &total); err != nil {
+			t.Fatalf("list %q: total_count %s: %v", query, envelope["total_count"], err)
+		}
+		var runners []githubapi.Runner
+		if err := json.Unmarshal(envelope["runners"], &runners); err != nil || runners == nil {
+			t.Fatalf("list %q: runners = %s, error %v, want an array", query, envelope["runners"], err)
+		}
+		for _, r := range runners {
+			ids = append(ids, r.ID)
+			names = append(names, r.Name)
+		}
+		return total, ids, names
+	}
+
+	for _, tt := range []struct {
+		query string
+		first int // index into acme of the first expected runner
+		count int
+	}{
+		{query: "page=1&per_page=100", first: 0, count: 100},
+		{query: "page=2&per_page=100", first: 100, count: 1},
+		{query: "page=3&per_page=100"},
+		{query: fmt.Sprintf("page=%d&per_page=100", math.MaxInt)},
+		{query: "page=2&per_page=2", first: 2, count: 2},
+		{query: "", first: 0, count: 30},
+		{query: "page=0&per_page=-1", first: 0, count: 30},
+		{query: "page=1&per_page=101", first: 0, count: 100},
+	} {
+		t.Run(tt.query, func(t *testing.T) {
+			total, ids, _ := list(tt.query)
+			if total != 101 {
+				t.Errorf("total_count = %d, want 101 for every page", total)
+			}
+			if len(ids) != tt.count {
+				t.Fatalf("got %d runners, want %d", len(ids), tt.count)
+			}
+			for i, id := range ids {
+				if want := acme[tt.first+i]; id != want {
+					t.Fatalf("runner %d ID = %d, want %d (ascending ID order)", i, id, want)
+				}
+			}
+		})
+	}
+
+	t.Run("exact name before paging", func(t *testing.T) {
+		total, ids, names := list("name=runner-000&per_page=1")
+		if total != 1 || len(ids) != 1 || ids[0] != acme[0] || names[0] != "runner-000" {
+			t.Errorf("name filter: total %d, ids %v, names %v, want only the acme runner-000", total, ids, names)
+		}
+		if total, ids, _ := list("name=runner-000&page=2&per_page=1"); total != 1 || len(ids) != 0 {
+			t.Errorf("name filter beyond the end: total %d, ids %v, want total 1 and no runners", total, ids)
+		}
+		if total, ids, _ := list("name=runner-0&per_page=100"); total != 0 || len(ids) != 0 {
+			t.Errorf("partial name: total %d, ids %v, want no match", total, ids)
+		}
+	})
+
+	t.Run("FindRunner still finds the exact name", func(t *testing.T) {
+		found, err := c.FindRunner(t.Context(), 1, "acme", "runner-100")
+		if err != nil || found == nil || found.ID != acme[100] {
+			t.Errorf("FindRunner = %+v, error %v, want the 101st acme runner", found, err)
+		}
+	})
+}
+
+// TestFakeRejectsAbsentRunnerGroup checks that the fake answers 422 for a
+// nonzero runner group that the organization does not have, as GitHub does. The
+// rejection creates no registration and does not consume a runner ID, so the
+// next valid request gets the ID after the baseline runner. A group of another
+// organization is absent too.
+func TestFakeRejectsAbsentRunnerGroup(t *testing.T) {
+	t.Parallel()
+	c, f, _ := newClient(t)
+	f.AddInstallation(1, "acme", "Organization")
+	other := f.AddInstallation(2, "other", "Organization")
+	f.Update(func() {
+		other.Groups = append(other.Groups, githubapi.RunnerGroup{ID: 99, Name: "other-only"})
+	})
+	token, err := c.InstallationToken(t.Context(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(name string, group int64) (int, string) {
+		t.Helper()
+		body := fmt.Sprintf(`{"name":%q,"runner_group_id":%d,"labels":["fixture-label"]}`, name, group)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, f.Server.URL+"/orgs/acme/actions/runners/generate-jitconfig", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := f.Server.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		raw, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode, strings.TrimSpace(string(raw))
+	}
+
+	baseline, err := c.GenerateJITConfig(t.Context(), 1, "acme", "baseline", 1, []string{"fixture-label"})
+	if err != nil {
+		t.Fatalf("valid runner group 1: %v", err)
+	}
+	for _, group := range []int64{2, 8, 99, -1} {
+		status, body := post("absent-group", group)
+		if status != http.StatusUnprocessableEntity || body != `{"message":"Validation Failed"}` {
+			t.Errorf("runner group %d: answer = %d %s, want 422 Validation Failed", group, status, body)
+		}
+	}
+	if runners := f.Runners(); len(runners) != 1 || runners[0].ID != baseline.Runner.ID {
+		t.Fatalf("runner inventory = %+v after rejected requests, want only the baseline runner", runners)
+	}
+	if n := f.Calls("generate_jitconfig"); n != 5 {
+		t.Errorf("generate_jitconfig calls = %d, want the baseline and the 4 rejected requests counted", n)
+	}
+
+	// The rejected requests did not advance the runner ID counter.
+	jit, err := c.GenerateJITConfig(t.Context(), 1, "acme", "valid-group", 7, []string{"fixture-label"})
+	if err != nil {
+		t.Fatalf("valid runner group 7: %v", err)
+	}
+	if jit.Runner.ID != baseline.Runner.ID+1 || jit.Runner.RunnerGroupID != 7 {
+		t.Errorf("runner = %+v, want ID %d in group 7", jit.Runner, baseline.Runner.ID+1)
+	}
+	if runners := f.Runners(); len(runners) != 2 || runners[1].Name != "valid-group" {
+		t.Errorf("runner inventory = %+v, want baseline and valid-group", runners)
+	}
+	// The existing client path reports the rejection as an HTTP 422.
+	if _, err := c.GenerateJITConfig(t.Context(), 1, "acme", "absent-group", 8, []string{"fixture-label"}); githubapi.StatusOf(err) != http.StatusUnprocessableEntity {
+		t.Errorf("client with absent group: error %v, want HTTP 422", err)
+	}
+}
+
 // TestFakeOnlyServesExactDocumentedRoutes checks that the fake matches the
 // runner-groups and generate-jitconfig routes exactly. A wrong collection name
 // or an extra segment gets the standard 404, is not counted as an operation,
@@ -1370,6 +1555,11 @@ func TestListDeliveriesPagination(t *testing.T) {
 		{name: "previous link only", wantPages: 1, wantIDs: []int64{1}},
 		{name: "split links", wantPages: 2, wantIDs: []int64{1, 2}},
 		{name: "combined links", wantPages: 2, wantIDs: []int64{1, 2}},
+		{name: "comma cursor", wantPages: 2, wantIDs: []int64{1, 2}},
+		{name: "comma cursor combined links", wantPages: 2, wantIDs: []int64{1, 2}},
+		{name: "comma cursor split links", wantPages: 2, wantIDs: []int64{1, 2}},
+		{name: "comma cursor before neighbor", wantPages: 2, wantIDs: []int64{1, 2}},
+		{name: "comma cursor foreign origin", wantPages: 1, wantIDs: []int64{1}},
 		{name: "cutoff", wantPages: 1, wantIDs: []int64{1}},
 		{name: "foreign origin", wantPages: 1, wantIDs: []int64{1}},
 		{name: "empty page with cursor", wantPages: 2, wantIDs: []int64{2}},
@@ -1413,6 +1603,22 @@ func TestListDeliveriesPagination(t *testing.T) {
 						} else {
 							w.Header().Set("Link", prevLink+", "+nextLink)
 						}
+					case "comma cursor":
+						w.Header().Set("Link", fmt.Sprintf(`<%s/app/hook/deliveries?cursor=abc,def>; rel="next"`, origin))
+					case "comma cursor combined links", "comma cursor split links":
+						// The neighbor's quoted title holds a comma, like the cursor does.
+						prevLink := fmt.Sprintf(`<%s/app/hook/deliveries?cursor=0>; rel="prev"; title="Earlier, page"`, origin)
+						nextLink := fmt.Sprintf(`<%s/app/hook/deliveries?cursor=abc,def>; rel="next"`, origin)
+						if tt.name == "comma cursor split links" {
+							w.Header().Add("Link", prevLink)
+							w.Header().Add("Link", nextLink)
+						} else {
+							w.Header().Set("Link", prevLink+", "+nextLink)
+						}
+					case "comma cursor before neighbor":
+						w.Header().Set("Link", fmt.Sprintf(`<%[1]s/app/hook/deliveries?cursor=abc,def>; rel="next", <%[1]s/app/hook/deliveries?cursor=0>; title="Earlier, page"; rel="prev"`, origin))
+					case "comma cursor foreign origin":
+						w.Header().Set("Link", fmt.Sprintf(`<%s/app/hook/deliveries?cursor=abc,def>; rel="next"`, foreign.URL))
 					case "cutoff":
 						items = append(items, githubapi.Delivery{ID: 2, DeliveredAt: since.Add(-time.Second), StatusCode: 500})
 						next = "cursor=2"
@@ -1426,8 +1632,14 @@ func TestListDeliveriesPagination(t *testing.T) {
 						next = "cursor=2"
 					}
 				} else {
-					if cursor := r.URL.Query().Get("cursor"); cursor != "2" {
-						t.Errorf("requested cursor %q, want 2", cursor)
+					wantRawQuery := "cursor=2"
+					if strings.HasPrefix(tt.name, "comma cursor") {
+						// The request must carry the cursor exactly as the Link target
+						// wrote it, with its literal comma.
+						wantRawQuery = "cursor=abc,def"
+					}
+					if r.URL.RawQuery != wantRawQuery {
+						t.Errorf("requested raw query %q, want %q", r.URL.RawQuery, wantRawQuery)
 					}
 					switch tt.name {
 					case "cycle":
@@ -1507,6 +1719,93 @@ func TestListDeliveriesPagination(t *testing.T) {
 	}
 	if calls := foreignCalls.Load(); calls != 0 {
 		t.Errorf("foreign origin received %d requests", calls)
+	}
+}
+
+// TestListPageLimit checks the 50-request cap of UserInstallations and
+// RunnerGroups: a full last page with more items reported is an error without
+// a partial result, and complete lists at and below the cap still succeed.
+func TestListPageLimit(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name       string
+		totalCount int
+		// itemsOnPage returns the number of items of a page (1-based).
+		itemsOnPage func(page int) int
+		wantItems   int
+		wantPages   int32
+		wantErr     bool
+	}{
+		{name: "full page 50 with more reported", totalCount: 5001, itemsOnPage: func(int) int { return 100 }, wantPages: 50, wantErr: true},
+		{name: "full page 50 reaching the total", totalCount: 5000, itemsOnPage: func(int) int { return 100 }, wantItems: 5000, wantPages: 50},
+		{name: "short second page", totalCount: 101, itemsOnPage: func(page int) int {
+			if page == 1 {
+				return 100
+			}
+			return 1
+		}, wantItems: 101, wantPages: 2},
+	} {
+		for _, endpoint := range []string{"installations", "runner_groups"} {
+			t.Run(tt.name+"/"+endpoint, func(t *testing.T) {
+				t.Parallel()
+				var pages atomic.Int32
+				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if strings.HasSuffix(r.URL.Path, "/access_tokens") {
+						w.WriteHeader(http.StatusCreated)
+						_, _ = fmt.Fprint(w, `{"token":"installation-token","expires_at":"2099-01-01T00:00:00Z"}`)
+						return
+					}
+					page, err := strconv.Atoi(r.URL.Query().Get("page"))
+					if err != nil {
+						t.Errorf("page query %q: %v", r.URL.RawQuery, err)
+						http.Error(w, "bad page", http.StatusBadRequest)
+						return
+					}
+					pages.Add(1)
+					if page > 50 {
+						t.Errorf("requested page %d beyond the 50-request cap", page)
+					}
+					items := make([]map[string]any, tt.itemsOnPage(page))
+					for i := range items {
+						items[i] = map[string]any{"id": (page-1)*100 + i + 1}
+					}
+					if err := json.NewEncoder(w).Encode(map[string]any{"total_count": tt.totalCount, endpoint: items}); err != nil {
+						t.Errorf("encode list: %v", err)
+					}
+				}))
+				t.Cleanup(upstream.Close)
+				f := githubfake.New(nil)
+				t.Cleanup(f.Server.Close)
+				cfg := f.Config()
+				cfg.APIOrigin = upstream.URL
+				c := githubapi.New(cfg, upstream.Client(), slog.New(slog.DiscardHandler), nil)
+
+				var got int
+				var err error
+				if endpoint == "installations" {
+					var list []githubapi.Installation
+					list, err = c.UserInstallations(t.Context(), "user-token")
+					got = len(list)
+				} else {
+					var list []githubapi.RunnerGroup
+					list, err = c.RunnerGroups(t.Context(), 1, "acme")
+					got = len(list)
+				}
+				if tt.wantErr {
+					if err == nil || !strings.Contains(err.Error(), "pagination limit") {
+						t.Errorf("error = %v, want a pagination limit error", err)
+					}
+					if got != 0 {
+						t.Errorf("returned %d items with the pagination error, want none", got)
+					}
+				} else if err != nil || got != tt.wantItems {
+					t.Errorf("got %d items, error %v, want %d items", got, err, tt.wantItems)
+				}
+				if n := pages.Load(); n != tt.wantPages {
+					t.Errorf("list requests = %d, want %d", n, tt.wantPages)
+				}
+			})
+		}
 	}
 }
 
@@ -1603,4 +1902,45 @@ func TestResponseBodyReadReturnsContextError(t *testing.T) {
 			t.Fatal("context ended before the body read reached the stalled Read")
 		}
 	})
+}
+
+// TestRenamedOrganizationResolvesByInstallation: after a rename, the former
+// login answers 404 and the app JWT lookup by the numeric installation ID gives
+// the current login and the unchanged account ID, which is what the runner
+// cleanup needs to confirm a removal under the right organization.
+func TestRenamedOrganizationResolvesByInstallation(t *testing.T) {
+	t.Parallel()
+	c, f, _ := newClient(t)
+	const installationID, original, renamed = 1, "before", "after"
+	f.AddInstallation(installationID, original, "Organization")
+	jit, err := c.GenerateJITConfig(t.Context(), installationID, original, "rename-runner", 1, []string{"fixture-label"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := c.InstallationState(t.Context(), installationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.SetAccountLogin(installationID, renamed)
+
+	if err := c.DeleteRunner(t.Context(), installationID, original, jit.Runner.ID); !errors.Is(err, githubapi.ErrRunnerNotFound) {
+		t.Fatalf("delete under the former login: got %v, want ErrRunnerNotFound", err)
+	}
+	if _, err := c.ListRunners(t.Context(), installationID, original); githubapi.StatusOf(err) != http.StatusNotFound {
+		t.Fatalf("list under the former login: got %v, want HTTP 404", err)
+	}
+	state, err := c.InstallationState(t.Context(), installationID)
+	if err != nil || state.Login != renamed || state.AccountID == 0 || state.AccountID != before.AccountID {
+		t.Fatalf("installation state = %+v, %v, want login %q and account ID %d", state, err, renamed, before.AccountID)
+	}
+	runners, err := c.ListRunners(t.Context(), installationID, state.Login)
+	if err != nil || len(runners) != 1 || runners[0].ID != jit.Runner.ID {
+		t.Fatalf("list under the current login = %v, %v, want runner %d", runners, err, jit.Runner.ID)
+	}
+	if err := c.DeleteRunner(t.Context(), installationID, state.Login, jit.Runner.ID); err != nil {
+		t.Fatalf("delete under the current login: %v", err)
+	}
+	if runners, err := c.ListRunners(t.Context(), installationID, state.Login); err != nil || len(runners) != 0 {
+		t.Fatalf("list after the delete = %v, %v, want none", runners, err)
+	}
 }
