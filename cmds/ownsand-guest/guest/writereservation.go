@@ -143,6 +143,7 @@ func (m *writeManager) createStagingIn(e *writeEntry, parent, workspacePath stri
 	}
 
 	linked = true
+	m.pinStagingDir(e, parent)
 	err = seed.Close()
 	seed = nil
 	if err != nil {
