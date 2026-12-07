@@ -63,7 +63,12 @@ import {
 } from "./segmented-control.tsx";
 import { Skeleton } from "./skeleton.tsx";
 import { Slider } from "./slider.tsx";
-import { declaresAny, effectiveFlexShrink } from "./declaration-source.ts";
+import {
+  OUTLINE_PARTS,
+  declaresAny,
+  effectiveFlexShrink,
+  effectiveValue,
+} from "./declaration-source.ts";
 import {
   block,
   css,
@@ -2905,11 +2910,14 @@ describe("Forced colors", () => {
       ".dui-toggle:focus-visible",
       ".dui-pagination-link:focus-visible, .dui-pagination-step:focus-visible",
     ]) {
+      // The forced-colors rule above only overrides the color, so the base
+      // rule must still resolve to the 2px solid outline: a custom property
+      // that carries the text or a later `outline-style: none` fails.
       const focus = block(selector);
-      expect(focus).toContain(
-        "outline: 2px solid var(--dui-color-focus-ring);",
+      expect(effectiveValue(focus, "outline", OUTLINE_PARTS)).toBe(
+        "2px solid var(--dui-color-focus-ring)",
       );
-      expect(focus).toContain("outline-offset: 2px;");
+      expect(effectiveValue(focus, "outline-offset")).toBe("2px");
     }
   });
 });
