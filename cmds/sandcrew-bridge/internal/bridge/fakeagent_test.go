@@ -27,6 +27,9 @@ import (
 //   - "wait": ends the turn with end_turn after release is closed.
 //   - "null result", "missing stop reason", "null stop reason", "empty stop reason", and
 //     "valid stop reason": answer with the corresponding prompt result.
+//   - "malformed permission requests": sends session/request_permission
+//     requests without a valid tool call or without options, then one valid
+//     request, and ends the turn with end_turn.
 //   - "close stdin": closes stdin after release, then requests permission.
 //   - "close stdout": closes stdout after release and keeps running.
 //   - "exit": sends a final update and ends the process with exit code 7.
@@ -55,12 +58,15 @@ type fakeAgent struct {
 	setModes      []string
 	setOptions    []map[string]any
 	permissions   []map[string]any
-	modes         []string
-	currentMode   string
-	modelValue    string
-	fast          bool
-	nextID        int
-	responses     map[string]chan json.RawMessage
+	// requestErrorCodes holds the code of each error response that the
+	// bridge sent to a request of the agent, in order.
+	requestErrorCodes []int
+	modes             []string
+	currentMode       string
+	modelValue        string
+	fast              bool
+	nextID            int
+	responses         map[string]chan json.RawMessage
 	// activeCancel is closed by session/cancel and belongs to the latest
 	// session/prompt; it is nil once a cancel consumed it.
 	activeCancel chan struct{}
@@ -228,6 +234,13 @@ func (f *fakeAgent) serve() {
 			f.mu.Lock()
 			ch := f.responses[id]
 			delete(f.responses, id)
+			if len(m.Error) > 0 {
+				var rpcErr struct {
+					Code int `json:"code"`
+				}
+				_ = json.Unmarshal(m.Error, &rpcErr)
+				f.requestErrorCodes = append(f.requestErrorCodes, rpcErr.Code)
+			}
 			f.mu.Unlock()
 			if ch != nil {
 				ch <- m.Result
@@ -484,6 +497,30 @@ func (f *fakeAgent) prompt(id json.RawMessage, text string, cancelled <-chan str
 		}
 		f.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "after"}})
 		f.reply(id, map[string]any{"stopReason": "end_turn"})
+	case "malformed permission requests":
+		validToolCall := map[string]any{"toolCallId": "call-3", "title": "Run ls", "kind": "execute"}
+		validOptions := []map[string]any{{"optionId": "once", "name": "Once", "kind": "allow_once"}}
+		for _, params := range []any{
+			nil,
+			map[string]any{},
+			map[string]any{"sessionId": "fake-session", "options": validOptions},
+			map[string]any{"sessionId": "fake-session", "toolCall": nil, "options": validOptions},
+			map[string]any{"sessionId": "fake-session", "toolCall": map[string]any{"title": "no id"}, "options": validOptions},
+			map[string]any{"sessionId": "fake-session", "toolCall": validToolCall},
+			map[string]any{"sessionId": "fake-session", "toolCall": validToolCall, "options": nil},
+			map[string]any{"sessionId": "fake-session", "toolCall": validToolCall, "options": []map[string]any{}},
+		} {
+			f.request("session/request_permission", params)
+		}
+		result := f.request("session/request_permission", map[string]any{
+			"sessionId": "fake-session", "toolCall": validToolCall, "options": validOptions,
+		})
+		var answer map[string]any
+		_ = json.Unmarshal(result, &answer)
+		f.mu.Lock()
+		f.permissions = append(f.permissions, answer)
+		f.mu.Unlock()
+		f.reply(id, map[string]any{"stopReason": "end_turn"})
 	case "permission", "close stdin":
 		if text == "close stdin" {
 			select {
@@ -548,6 +585,12 @@ func (f *fakeAgent) snapshot() (methods, authIDs, setModes []string, setOptions,
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.methods), slices.Clone(f.authMethodIDs), slices.Clone(f.setModes), slices.Clone(f.setOptions), slices.Clone(f.permissions)
+}
+
+func (f *fakeAgent) requestErrors() []int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.requestErrorCodes)
 }
 
 func (f *fakeAgent) waitCancelled(t *testing.T) {
