@@ -133,9 +133,15 @@ function hasFraction(
 
   // The SDK accepts an ASCII dot in a complete number when the dot is
   // available as a decimal separator. In some locales it marks grouping.
+  // A number with hundreds of digits does not parse, so a null value cannot
+  // show that the dot is accepted. Ask the SDK whether the draft is a number
+  // with one dot instead. A draft with several dots is not one.
   const group = parts.find((part) => part.type === "group")?.value;
+  const acceptsDot =
+    value !== null ||
+    (text.split(".").length === 2 && isPartialNumber(text, locale, format));
   const separator =
-    value !== null && group !== "." && !text.includes(decimal) ? "." : decimal;
+    acceptsDot && group !== "." && !text.includes(decimal) ? "." : decimal;
   const [, fraction] = text.split(separator);
   if (!fraction) return false;
 
