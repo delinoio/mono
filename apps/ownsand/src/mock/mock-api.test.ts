@@ -2583,22 +2583,20 @@ describe("mock template names", () => {
     rawMessage: "a template with this name exists",
   };
 
-  test("rejects the seeded name after trimming and preserves the list", async () => {
+  test("rejects the seeded name as sent and preserves the list", async () => {
     const client = createClient(SnapshotService, createMockTransport());
     const before = await client.listTemplates({ organizationId });
     expect(before.templates.map((template) => template.templateId)).toEqual([
       MOCK_IDS.template,
     ]);
 
-    for (const name of [seededName, `  ${seededName}  `]) {
-      await expect(
-        client.createTemplate({
-          organizationId,
-          snapshotId: MOCK_IDS.snapshot,
-          name,
-        }),
-      ).rejects.toMatchObject(duplicateError);
-    }
+    await expect(
+      client.createTemplate({
+        organizationId,
+        snapshotId: MOCK_IDS.snapshot,
+        name: seededName,
+      }),
+    ).rejects.toMatchObject(duplicateError);
     expect(await client.listTemplates({ organizationId })).toEqual(before);
   });
 
@@ -2623,7 +2621,7 @@ describe("mock template names", () => {
       ...request,
       name: "  review-template  ",
     });
-    expect(template).toMatchObject({ ...request, name: "review-template" });
+    expect(template).toMatchObject({ ...request, name: "  review-template  " });
     expect((await client.listTemplates({ organizationId })).templates).toEqual([
       ...before.templates,
       template,
@@ -2753,31 +2751,72 @@ describe("mock display name control characters", () => {
       code: Code.InvalidArgument,
       rawMessage: "invalid name: must be at most 100 bytes",
     });
-    // 100 bytes after trimming ordinary spaces is still accepted.
+    // The limit applies to the raw name, as on the server: padding that
+    // pushes a name over 100 bytes is rejected even though trimming would
+    // shorten it.
+    await expect(
+      organizations.createOrganization({ name: ` ${"a".repeat(100)} ` }),
+    ).rejects.toMatchObject({
+      code: Code.InvalidArgument,
+      rawMessage: "invalid name: must be at most 100 bytes",
+    });
     const { organization } = await organizations.createOrganization({
-      name: ` ${"a".repeat(100)} `,
+      name: "a".repeat(100),
     });
     expect(organization?.name).toBe("a".repeat(100));
   });
 
-  test("accepts space-padded names and valid Unicode", async () => {
-    const organizations = createClient(
-      OrganizationService,
-      createMockTransport(),
-    );
-    const { organization } = await organizations.createOrganization({
-      name: "   한글 \u{1F600} \ufffd Org  ",
+  test("stores and returns space-padded names and valid Unicode unchanged", async () => {
+    const transport = createMockTransport();
+    const organizations = createClient(OrganizationService, transport);
+    const apiKeys = createClient(ApiKeyService, transport);
+    const snapshots = createClient(SnapshotService, transport);
+    const name = "   한글 \u{1F600} \ufffd Org  ";
+
+    const { organization } = await organizations.createOrganization({ name });
+    expect(organization?.name).toBe(name);
+    const listed = await organizations.listOrganizations({});
+    expect(
+      listed.organizations.find(
+        ({ organizationId: id }) => id === organization?.organizationId,
+      )?.name,
+    ).toBe(name);
+
+    const { apiKey } = await apiKeys.createApiKey({ organizationId, name });
+    expect(apiKey?.name).toBe(name);
+    expect(
+      (await apiKeys.listApiKeys({ organizationId })).apiKeys.find(
+        ({ apiKeyId }) => apiKeyId === apiKey?.apiKeyId,
+      )?.name,
+    ).toBe(name);
+
+    const { template } = await snapshots.createTemplate({
+      organizationId,
+      snapshotId: MOCK_IDS.snapshot,
+      name,
     });
-    expect(organization?.name).toBe("한글 \u{1F600} \ufffd Org");
+    expect(template?.name).toBe(name);
+    expect(
+      (await snapshots.listTemplates({ organizationId })).templates.find(
+        ({ templateId }) => templateId === template?.templateId,
+      )?.name,
+    ).toBe(name);
   });
 
-  test("deduplicates templates by the space-trimmed name", async () => {
+  test("deduplicates templates by the raw name like the unique index", async () => {
     const snapshots = createClient(SnapshotService, createMockTransport());
     const request = { organizationId, snapshotId: MOCK_IDS.snapshot };
     await snapshots.createTemplate({ ...request, name: " Base " });
+    // The server's UNIQUE (organization_id, name) compares the stored text, so
+    // a differently padded name is a different template.
     await expect(
-      snapshots.createTemplate({ ...request, name: "Base" }),
+      snapshots.createTemplate({ ...request, name: " Base " }),
     ).rejects.toMatchObject({ code: Code.AlreadyExists });
+    const { template } = await snapshots.createTemplate({
+      ...request,
+      name: "Base",
+    });
+    expect(template?.name).toBe("Base");
     await expect(
       snapshots.createTemplate({ ...request, name: "Base\t" }),
     ).rejects.toMatchObject(invalid);
