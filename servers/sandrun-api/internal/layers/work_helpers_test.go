@@ -47,7 +47,11 @@ func devProfileProto(name string, warm int32, priority sandrunv1.Priority) *sand
 // useFakeWindowsTemplate allows tests to exercise Windows guest behavior
 // against the fake OwnSand backend. Profile validation rejects a Windows
 // template, so createProfile stores such a profile as a Linux profile and then
-// rewrites the row, like a profile saved before the rejection existed.
+// rewrites the row, like a profile saved before the rejection existed. The
+// rewrite also replaces warm_revision, like every profile update: a dispatcher
+// pass that read the profile list before the rewrite checks that revision
+// before it creates a runner, and without the new value it would create a
+// Linux runner for a session of the rewritten profile.
 func (w *workWorld) useFakeWindowsTemplate(p *sandrunv1.RunnerProfile) {
 	id := api.NewID()
 	w.fake.SetTemplate(w.osOrg, id, ownsandv1.GuestOs_GUEST_OS_WINDOWS)
@@ -55,6 +59,14 @@ func (w *workWorld) useFakeWindowsTemplate(p *sandrunv1.RunnerProfile) {
 }
 
 func (w *workWorld) createProfile(t *testing.T, p *sandrunv1.RunnerProfile) string {
+	t.Helper()
+	return w.createProfileBeforeRewrite(t, p, nil)
+}
+
+// createProfileBeforeRewrite is createProfile with a hook that runs after the
+// API stored a Windows profile as a Linux profile and before the fixture
+// rewrites the row. The hook never runs for a Linux profile.
+func (w *workWorld) createProfileBeforeRewrite(t *testing.T, p *sandrunv1.RunnerProfile, beforeRewrite func()) string {
 	t.Helper()
 	windowsTemplate, windowsPath := "", p.GetWorkspacePath()
 	if p.GetGuestOs() == sandrunv1.GuestOs_GUEST_OS_WINDOWS && p.GetOwnsandTemplateId() != "" {
@@ -72,7 +84,10 @@ func (w *workWorld) createProfile(t *testing.T, p *sandrunv1.RunnerProfile) stri
 	}
 	id := resp.Msg.GetProfile().GetRunnerProfileId()
 	if windowsTemplate != "" {
-		if _, err := w.env.DB.Pool.Exec(context.Background(), "UPDATE runner_profiles SET guest_os = $2, base_image = NULL, ownsand_template_id = $3, workspace_path = $4 WHERE runner_profile_id = $1",
+		if beforeRewrite != nil {
+			beforeRewrite()
+		}
+		if _, err := w.env.DB.Pool.Exec(context.Background(), "UPDATE runner_profiles SET guest_os = $2, base_image = NULL, ownsand_template_id = $3, workspace_path = $4, warm_revision = gen_random_uuid() WHERE runner_profile_id = $1",
 			id, int16(sandrunv1.GuestOs_GUEST_OS_WINDOWS), windowsTemplate, windowsPath); err != nil {
 			t.Fatal(err)
 		}
