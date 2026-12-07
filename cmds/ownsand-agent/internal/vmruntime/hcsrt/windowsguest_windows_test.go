@@ -418,6 +418,39 @@ func TestCapabilitiesDefersWindowsImageWithoutDroppingGuestOS(t *testing.T) {
 	}
 }
 
+func TestHyperVCheckCanceledStartsNoEnumeration(t *testing.T) {
+	origLoad, origEnum := hcsLoadFunc, enumerateSystemsFunc
+	enumerated := 0
+	hcsLoadFunc = func() error { return nil }
+	enumerateSystemsFunc = func(context.Context, string) ([]systemProperties, error) {
+		enumerated++
+		return nil, nil
+	}
+	t.Cleanup(func() { hcsLoadFunc, enumerateSystemsFunc = origLoad, origEnum })
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	passed, detail := hyperVCheck(ctx, func() bool { return true })
+	if passed || enumerated != 0 || !strings.Contains(detail, "canceled") {
+		t.Fatalf("hyperVCheck = %t, %q after %d enumerations, want a canceled failure and none", passed, detail, enumerated)
+	}
+}
+
+func TestHyperVCheckPassesTheProbeContextToTheEnumeration(t *testing.T) {
+	origLoad, origEnum := hcsLoadFunc, enumerateSystemsFunc
+	hcsLoadFunc = func() error { return nil }
+	t.Cleanup(func() { hcsLoadFunc, enumerateSystemsFunc = origLoad, origEnum })
+	type key struct{}
+	ctx := context.WithValue(t.Context(), key{}, "probe")
+	var got any
+	enumerateSystemsFunc = func(ctx context.Context, _ string) ([]systemProperties, error) {
+		got = ctx.Value(key{})
+		return []systemProperties{}, nil
+	}
+	if passed, detail := hyperVCheck(ctx, func() bool { return true }); !passed || got != "probe" {
+		t.Fatalf("hyperVCheck = %t, %q, context value %v, want success with the probe context", passed, detail, got)
+	}
+}
+
 // TestSetGuestClockClosesTheSocketAfterATimeout runs the clock call against an
 // in-process HTTP/2 guest that holds its reply, and checks that the dedicated
 // socket is closed when the call returns after its deadline, that the

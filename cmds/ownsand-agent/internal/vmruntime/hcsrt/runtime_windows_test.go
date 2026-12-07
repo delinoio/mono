@@ -902,7 +902,7 @@ func stubInventory(t *testing.T, loadErr error, systems []systemProperties, enum
 	t.Helper()
 	origLoad, origEnum := hcsLoadFunc, enumerateSystemsFunc
 	hcsLoadFunc = func() error { return loadErr }
-	enumerateSystemsFunc = func(owner string) ([]systemProperties, error) {
+	enumerateSystemsFunc = func(_ context.Context, owner string) ([]systemProperties, error) {
 		if owner != Owner {
 			t.Errorf("enumerated owner %q, want %q", owner, Owner)
 		}
@@ -977,7 +977,7 @@ func TestRunningEmptyEnumeration(t *testing.T) {
 	if err != nil || len(ids) != 0 {
 		t.Fatalf("Running = %v, %v, want no IDs and no error", ids, err)
 	}
-	passed, detail := hyperVCheck(func() bool { return true })
+	passed, detail := hyperVCheck(t.Context(), func() bool { return true })
 	if !passed || !strings.Contains(detail, "0 compute systems") {
 		t.Errorf("hyperVCheck = %t, %q, want success with zero compute systems", passed, detail)
 	}
@@ -1007,7 +1007,7 @@ func TestMissingInventory(t *testing.T) {
 			if len(ids) != 0 || !errors.Is(err, errMissingSystemList) {
 				t.Errorf("Running = %v, %v, want no IDs and an error wrapping %v", ids, err, errMissingSystemList)
 			}
-			passed, detail := hyperVCheck(func() bool { return true })
+			passed, detail := hyperVCheck(t.Context(), func() bool { return true })
 			if passed || !strings.Contains(detail, errMissingSystemList.Error()) {
 				t.Errorf("hyperVCheck = %t, %q, want failure with %v", passed, detail, errMissingSystemList)
 			}

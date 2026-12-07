@@ -155,15 +155,22 @@ func fileExists(p string) bool {
 	return err == nil && st.Mode().IsRegular()
 }
 
-// hyperVCheck reports whether the HCS is reachable from this process.
-func hyperVCheck(isElevated func() bool) (bool, string) {
+// hyperVCheck reports whether the HCS is reachable from this process. A
+// context that ended before the enumeration starts no native call, and one
+// that ends during the enumeration ends the wait within opWaitInterval; the
+// result then names the cancellation and the caller discards the sample.
+func hyperVCheck(ctx context.Context, isElevated func() bool) (bool, string) {
 	if err := hcsLoadFunc(); err != nil {
 		return false, fmt.Sprintf("the Host Compute Service API (computecore.dll) is not available; enable Hyper-V: %v", err)
 	}
 	if !isElevated() {
 		return false, "the agent process is not elevated; the Host Compute Service needs an Administrator or SYSTEM"
 	}
-	systems, err := enumerateSystemsFunc(Owner)
+	if err := ctx.Err(); err != nil {
+		// Start no native enumeration for a probe that nobody waits for.
+		return false, fmt.Sprintf("the Host Compute Service check was canceled: %v", err)
+	}
+	systems, err := enumerateSystemsFunc(ctx, Owner)
 	if err != nil {
 		return false, fmt.Sprintf("the Host Compute Service is not reachable: %v", err)
 	}
@@ -180,7 +187,7 @@ func (r *Runtime) Capabilities(ctx context.Context) vmruntime.Capabilities {
 	check := func(id string, passed bool, detail string) {
 		caps.Checks = append(caps.Checks, &ownsandv1.HypervisorCheck{CheckId: id, Passed: passed, Detail: detail})
 	}
-	hv, detail := hyperVCheck(processElevated)
+	hv, detail := hyperVCheck(ctx, processElevated)
 	check(checkHyperV, hv, detail)
 	image := fileExists(r.opts.Kernel) && fileExists(r.opts.Rootfs)
 	if image {
@@ -1247,7 +1254,9 @@ func (r *Runtime) Running(context.Context) ([]string, error) {
 	if hcsLoadFunc() != nil {
 		return ids, nil
 	}
-	systems, err := enumerateSystemsFunc(Owner)
+	// The inventory stays complete or fails; it does not observe the caller
+	// context, which is outside the scope of the cancellable capability probe.
+	systems, err := enumerateSystemsFunc(context.Background(), Owner)
 	if err != nil {
 		r.logger.Warn("list compute systems failed", "error", err)
 		return ids, fmt.Errorf("hcsrt: list compute systems: %w", err)
