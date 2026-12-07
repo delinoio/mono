@@ -4,6 +4,7 @@ package layers_test
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,6 +17,8 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/codex/codexfake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/devin"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/devin/devinfake"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/vendorhttp"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/work"
 	"github.com/jackc/pgx/v5"
@@ -170,12 +173,65 @@ func TestCodexPollPersistsConfirmationBeforeLaterLookup(t *testing.T) {
 	}
 }
 
+// startupCheckKey tags the context of the explicit poll that a test observes.
+type startupCheckKey struct{}
+
+// startupCheckFailure is one agent_session_check_failed record of a tagged poll.
+type startupCheckFailure struct {
+	integrationID string
+	err           error
+}
+
+// startupCheckLog forwards every record and reports each
+// agent_session_check_failed record whose context carries startupCheckKey.
+type startupCheckLog struct {
+	slog.Handler
+	failures chan<- startupCheckFailure
+}
+
+func (h startupCheckLog) Handle(ctx context.Context, r slog.Record) error {
+	if r.Message == "agent_session_check_failed" && ctx.Value(startupCheckKey{}) != nil {
+		var f startupCheckFailure
+		r.Attrs(func(a slog.Attr) bool {
+			switch a.Key {
+			case "agent_integration_id":
+				f.integrationID = a.Value.String()
+			case "error":
+				if err, ok := a.Value.Any().(error); ok {
+					f.err = err
+				}
+			}
+			return true
+		})
+		select {
+		case h.failures <- f:
+		default:
+		}
+	}
+	return h.Handler.Handle(ctx, r)
+}
+
+func (h startupCheckLog) WithAttrs(attrs []slog.Attr) slog.Handler {
+	h.Handler = h.Handler.WithAttrs(attrs)
+	return h
+}
+
+func (h startupCheckLog) WithGroup(name string) slog.Handler {
+	h.Handler = h.Handler.WithGroup(name)
+	return h
+}
+
 // A failed lookup of a later claim leaves the confirmation of the earlier one.
+// The poll must also report the failed lookup: states alone cannot tell a
+// failed lookup from a lookup that the poll skipped.
 func TestCodexPollKeepsConfirmationWhenLaterLookupFails(t *testing.T) {
 	t.Parallel()
 	timing := fastAgentTiming()
 	timing.PollInterval = time.Hour
-	w := newCodexWorldWithTiming(t, sandrunv1.GuestOs_GUEST_OS_LINUX, timing)
+	failures := make(chan startupCheckFailure, 8)
+	w := newCodexWorldWithTiming(t, sandrunv1.GuestOs_GUEST_OS_LINUX, timing, func(o *app.Options) {
+		o.Logger = slog.New(startupCheckLog{Handler: o.Logger.Handler(), failures: failures})
+	})
 	const first, second = "sess_ok", "sess_bad"
 	w.openai.AddSession(first, "ccarenv_ok")
 	if code := w.deliver(t, "wh_ok", codexfake.ActionRequired(first)); code != http.StatusOK {
@@ -194,7 +250,21 @@ func TestCodexPollKeepsConfirmationWhenLaterLookupFails(t *testing.T) {
 	w.openai.Update(first, func(s *codexfake.Session) { s.NeedsConnection, s.Status = false, "in_progress" })
 	w.openai.Respond(second, http.StatusInternalServerError, "")
 
-	w.l.Agents.Poll(t.Context())
+	w.l.Agents.Poll(context.WithValue(t.Context(), startupCheckKey{}, true))
+	select {
+	case f := <-failures:
+		if f.integrationID != w.integrationID {
+			t.Fatalf("startup check failure for integration %q, want %q", f.integrationID, w.integrationID)
+		}
+		if got := vendorhttp.Status(f.err); got != http.StatusInternalServerError {
+			t.Fatalf("startup check failure %v has HTTP status %d, want %d", f.err, got, http.StatusInternalServerError)
+		}
+		if f.err == nil || !strings.Contains(f.err.Error(), secondReq.GetRequestId()) || strings.Contains(f.err.Error(), firstReq.GetRequestId()) {
+			t.Fatalf("startup check failure %v does not name only the second request %s", f.err, secondReq.GetRequestId())
+		}
+	default:
+		t.Fatal("the poll did not report a failed startup check for the second request")
+	}
 	assertConfirmedBeforeStalledLookup(t, w.agentWorld, firstReq.GetRequestId(), secondReq.GetRequestId())
 }
 

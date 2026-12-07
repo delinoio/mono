@@ -110,7 +110,8 @@ var errDialTimeout = errors.New("vzrt: connect to the guest helper timed out")
 // dialGuestWith runs connect for port and waits for it. Tests replace connect
 // and timeout; DialGuest passes the virtio socket device and dialTimeout.
 // It never starts connect for a context that has already ended, and it closes
-// a connection that completes after ctx ended or after the dial gave up.
+// a connection that completes after ctx ended, after the VM exited or after
+// the dial gave up.
 func dialGuestWith(ctx context.Context, connect func(port uint32) (net.Conn, error), port uint32, exited <-chan struct{}, timeout time.Duration) (net.Conn, error) {
 	return dialGuestAt(ctx, connect, port, exited, timeout, time.Now)
 }
@@ -139,11 +140,11 @@ func dialGuestAt(ctx context.Context, connect func(port uint32) (net.Conn, error
 	select {
 	case res := <-ch:
 		// select picks randomly among ready cases, so a result can win
-		// over an ended ctx or an expired timer. The caller's
-		// cancellation takes precedence over a native result, and a
-		// result that completed at or after the local deadline is late:
-		// release its connection instead of returning it to a caller
-		// that gave up.
+		// over an ended ctx, an expired timer or a VM exit that is already
+		// known. The caller's cancellation takes precedence over a native
+		// result, a result that completed at or after the local deadline is
+		// late, and a connection to a VM that has exited is useless:
+		// release the connection in each case instead of returning it.
 		if err := ctx.Err(); err != nil {
 			if res.conn != nil {
 				res.conn.Close()
@@ -155,6 +156,14 @@ func dialGuestAt(ctx context.Context, connect func(port uint32) (net.Conn, error
 				res.conn.Close()
 			}
 			return nil, errDialTimeout
+		}
+		if res.conn != nil {
+			select {
+			case <-exited:
+				res.conn.Close()
+				return nil, errors.New("vzrt: the VM exited while connecting to the guest helper")
+			default:
+			}
 		}
 		return res.conn, res.err
 	case <-ctx.Done():
