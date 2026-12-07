@@ -865,6 +865,12 @@ func TestWatchQueueRotationDuringRead(t *testing.T) {
 				stream *connect.ServerStreamForClient[sandrunv1.WatchQueueResponse]
 				err    error
 			}
+			// Connect the observer before the timed call starts, so the connection
+			// setup cannot consume any of the caller's deadline.
+			var observer *pgx.Conn
+			if writer != nil {
+				observer = openWatchQueueObserver(t, setupCtx, env)
+			}
 			opened := make(chan watchResult, 1)
 			if !tc.afterSnapshot {
 				// The initial call can wait for response headers while the read is blocked.
@@ -874,7 +880,7 @@ func TestWatchQueueRotationDuringRead(t *testing.T) {
 				}()
 			}
 			if writer != nil {
-				waitForWatchQueueRead(t, env, writer.Conn().PgConn().PID())
+				waitForWatchQueueQueryWith(t, observer, writer.Conn().PgConn().PID(), watchQueueReadQueryPart)
 			}
 			if !tc.afterSnapshot {
 				result := <-opened
@@ -1296,7 +1302,10 @@ func TestWatchQueueRotationDuringMembershipLookup(t *testing.T) {
 			if _, err := writer.Exec(setupCtx, "LOCK TABLE memberships IN ACCESS EXCLUSIVE MODE"); err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { _ = writer.Rollback(context.WithoutCancel(setupCtx)) })
+			// beginQueueWatchWriter owns the bounded rollback and close of the writer.
+			// Connect the observer before the timed call starts, so the connection
+			// setup cannot consume any of the caller's deadline.
+			observer := openWatchQueueObserver(t, setupCtx, env)
 			type watchResult struct {
 				stream *connect.ServerStreamForClient[sandrunv1.WatchQueueResponse]
 				err    error
@@ -1310,7 +1319,7 @@ func TestWatchQueueRotationDuringMembershipLookup(t *testing.T) {
 				stream, err := client.Work.WatchQueue(t.Context(), req)
 				opened <- watchResult{stream, err}
 			}()
-			waitForWatchQueueQuery(t, env, writer.Conn().PgConn().PID(), "FROM memberships WHERE organization_id = $1")
+			waitForWatchQueueQueryWith(t, observer, writer.Conn().PgConn().PID(), "FROM memberships WHERE organization_id = $1")
 			result := <-opened
 			if result.err != nil {
 				t.Fatal(result.err)
