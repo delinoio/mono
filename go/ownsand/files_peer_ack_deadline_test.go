@@ -115,13 +115,33 @@ func TestWriteFilePeerExpiredAckRetriesIdenticalRequest(t *testing.T) {
 	cp, s, _ := peerAckFixture(t)
 	op := &writeOp{s: s, id: mustID(t)}
 	req := peerAckRequest(t, s)
+	// The write runs on its own goroutine so that this goroutine can fail the
+	// test when the agent stays silent. Cancelling ctx on every return path
+	// (including that failure) ends the write instead of leaving it blocked
+	// until the test context ends.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var (
+		res *ownsandv1.WriteFileResponse
+		err error
+	)
+	out := make(chan error, 1)
 	go func() {
-		waitPeerAckHit(t, cp)
-		time.Sleep(peerAckLate)
-		close(cp.agentGate) // the retry passes the open gate at once
+		res, err = op.send(ctx, req)
+		out <- err
 	}()
+	awaitAgentGate(func(format string, args ...any) {
+		t.Helper()
+		t.Fatalf("the write did not reach the agent: "+format, args...)
+	}, "write", "write", cp.agentHits, out, agentGateTimeout)
+	time.Sleep(peerAckLate)
+	close(cp.agentGate) // the retry passes the open gate at once
 	// The retry must get a full attempt deadline of its own.
-	res, err := op.send(t.Context(), req)
+	select {
+	case <-out:
+	case <-time.After(agentGateTimeout):
+		t.Fatal("send did not return")
+	}
 	if err != nil || res.GetWriteId() != req.GetWriteId() {
 		t.Fatalf("send: got %v, %v", res, err)
 	}
