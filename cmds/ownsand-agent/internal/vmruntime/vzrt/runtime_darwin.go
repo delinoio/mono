@@ -453,8 +453,8 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 			r.logger.Info("VM restored from memory state", "sandbox_id", v.id)
 			return v, nil
 		}
-		if err := finishFailedRestore(ctx, func() error { return ops.stopRestore(v) }, cleanup); err != nil {
-			return nil, err
+		if cleanupErr := finishFailedRestore(ctx, err, func() error { return ops.stopRestore(v) }, cleanup); cleanupErr != nil {
+			return nil, cleanupErr
 		}
 		r.logger.Warn("memory-state restore failed; booting the snapshot disk cold", "sandbox_id", v.id, "error", err)
 		if err := ops.copyFile(ctx, src, disk); err != nil {
