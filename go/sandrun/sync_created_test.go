@@ -656,3 +656,65 @@ func runInspectScript(t *testing.T, ws string, entries []string, tool inspectHas
 	}
 	return strings.Split(strings.TrimSuffix(string(body), "\n"), "\n")
 }
+
+// TestSyncKeepsCreatedFileAtOrBelowSkippedRoot checks that recovery of a file
+// from a failed sync leaves a path alone once it becomes a nested repository
+// root, and a path below that root, while a similarly named sibling stays
+// eligible for normal recovery.
+func TestSyncKeepsCreatedFileAtOrBelowSkippedRoot(t *testing.T) { //nolint:paralleltest // Not parallel: the fixture sets environment variables.
+	for _, tc := range []struct {
+		name string
+		// skipped is the path that becomes a nested repository.
+		skipped string
+		// created is the path that the failed sync created.
+		created string
+		// wantDeleted and wantGuest are the deletions and the guest file after the retry.
+		wantDeleted int
+		wantGuest   bool
+	}{
+		{name: "exact root", skipped: createdNew, created: createdNew, wantDeleted: 0, wantGuest: true},
+		{name: "below root", skipped: "sub", created: "sub/new.txt", wantDeleted: 0, wantGuest: true},
+		{name: "similarly named sibling", skipped: "sub", created: "sub-other.txt", wantDeleted: 1, wantGuest: false},
+		{name: "sibling directory", skipped: "sub", created: "sub-other/new.txt", wantDeleted: 1, wantGuest: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCreatedFixture(t)
+			if dir := pathDir(tc.created); dir != "" {
+				if err := os.MkdirAll(filepath.Join(f.dir, dir), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.setLocal(t, tc.created, "created by the failed sync")
+			f.failManifestWrite()
+			f.requireFailedSync(t, f.c, connect.CodePermissionDenied)
+			f.requireGuestFile(t, tc.created, "created by the failed sync")
+
+			// The local file goes away and tc.skipped becomes a nested
+			// repository, which sync skips.
+			if err := os.RemoveAll(filepath.Join(f.dir, tc.created)); err != nil {
+				t.Fatal(err)
+			}
+			if dir := pathDir(tc.created); dir != "" {
+				if err := os.RemoveAll(filepath.Join(f.dir, dir)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.MkdirAll(filepath.Join(f.dir, tc.skipped), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			git(t, f.dir, "init", "-q", "--template=", "--object-format=sha1", filepath.Join(f.dir, tc.skipped))
+
+			retry := f.freshClient(t)
+			res, err := retry.Sync(t.Context(), f.params)
+			if err != nil || res.Deleted != tc.wantDeleted || !slices.Equal(res.Submodules, []string{tc.skipped}) {
+				t.Fatalf("retry = %+v, %v, want %d deletions and skipped %q", res, err, tc.wantDeleted, tc.skipped)
+			}
+			if tc.wantGuest {
+				f.requireGuestFile(t, tc.created, "created by the failed sync")
+			} else {
+				f.requireGuestAbsent(t, tc.created)
+			}
+			f.requireGuestFile(t, createdLog, "guest output")
+		})
+	}
+}
