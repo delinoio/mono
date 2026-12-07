@@ -534,79 +534,148 @@ func TestHyperVCheckPassesTheProbeContextToTheEnumeration(t *testing.T) {
 	}
 }
 
-// TestSetGuestClockClosesTheSocketAfterATimeout runs the clock call against an
-// in-process HTTP/2 guest that holds its reply, and checks that the dedicated
-// socket is closed when the call returns after its deadline, that the
-// existing warning is logged, and that the call only logs: syncGuestClock
-// still lets a live create succeed.
-func TestSetGuestClockClosesTheSocketAfterATimeout(t *testing.T) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+// clockGuestFixture is an in-process HTTP/2 guest that holds its SetClock
+// reply. It listens on an in-memory listener, so the test depends on no
+// loopback interface, address family or firewall rule.
+type clockGuestFixture struct {
+	// received gets one value per SetClock request that reached the handler.
+	// It is buffered, so the handler never drops the signal when the test is
+	// not receiving at that moment.
+	received chan struct{}
+	// closed gets one value per connection that the server saw close.
+	closed chan struct{}
+	dial   func(context.Context) (net.Conn, error)
+}
+
+// pipeListener hands the server end of each dialed net.Pipe to Accept.
+type pipeListener struct {
+	conns chan net.Conn
+	done  chan struct{}
+	once  sync.Once
+}
+
+func (l *pipeListener) Accept() (net.Conn, error) {
+	select {
+	case c := <-l.conns:
+		return c, nil
+	case <-l.done:
+		return nil, net.ErrClosed
 	}
-	t.Cleanup(func() { _ = listener.Close() })
-	received := make(chan struct{})
+}
+
+func (l *pipeListener) Close() error {
+	l.once.Do(func() { close(l.done) })
+	return nil
+}
+
+func (l *pipeListener) Addr() net.Addr { return pipeAddr{} }
+
+type pipeAddr struct{}
+
+func (pipeAddr) Network() string { return "pipe" }
+func (pipeAddr) String() string  { return "pipe" }
+
+func newClockGuestFixture(t *testing.T) *clockGuestFixture {
+	t.Helper()
+	f := &clockGuestFixture{received: make(chan struct{}, 8), closed: make(chan struct{}, 8)}
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
-	_, handler := ownsandv1connect.NewGuestServiceHandler(holdingClockService{received: received, release: release})
+	listener := &pipeListener{conns: make(chan net.Conn), done: make(chan struct{})}
+	_, handler := ownsandv1connect.NewGuestServiceHandler(holdingClockService{received: f.received, release: release})
 	var protocols http.Protocols
 	protocols.SetUnencryptedHTTP2(true)
-	closed := make(chan struct{}, 4)
 	server := &http.Server{
 		Protocols: &protocols,
 		Handler:   handler,
 		ConnState: func(_ net.Conn, state http.ConnState) {
 			if state == http.StateClosed {
-				closed <- struct{}{}
+				f.closed <- struct{}{}
 			}
 		},
 	}
 	t.Cleanup(func() { _ = server.Close() })
 	go func() { _ = server.Serve(listener) }()
+	f.dial = func(ctx context.Context) (net.Conn, error) {
+		client, peer := net.Pipe()
+		select {
+		case listener.conns <- peer:
+			return client, nil
+		case <-ctx.Done():
+			_ = client.Close()
+			_ = peer.Close()
+			return nil, ctx.Err()
+		}
+	}
+	return f
+}
 
-	var logs strings.Builder
-	r := &Runtime{logger: slog.New(slog.NewTextHandler(&logs, nil))}
-	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
-	defer cancel()
-	var dialer net.Dialer
-	dial := func(ctx context.Context) (net.Conn, error) {
-		return dialer.DialContext(ctx, "tcp", listener.Addr().String())
-	}
-	v := &vm{id: "sb", exited: make(chan struct{})}
-	if err := syncGuestClock(ctx, v, func(ctx context.Context, v *vm) {
-		r.setGuestClockWithin(ctx, v.id, dial, clockTimeout)
-	}); !errors.Is(err, context.DeadlineExceeded) {
-		// The create context itself ended here, so syncGuestClock reports it.
-		t.Fatalf("syncGuestClock = %v, want the ended create context", err)
-	}
+func (f *clockGuestFixture) waitReceived(t *testing.T) {
+	t.Helper()
 	select {
-	case <-received:
-	default:
+	case <-f.received:
+	case <-time.After(10 * time.Second):
 		t.Fatal("the guest never received the clock request")
 	}
+}
+
+func (f *clockGuestFixture) waitClosed(t *testing.T) {
+	t.Helper()
 	select {
-	case <-closed:
-	case <-time.After(5 * time.Second):
+	case <-f.closed:
+	case <-time.After(10 * time.Second):
 		t.Fatal("the guest did not observe the clock socket close after the call returned")
 	}
+}
 
-	// A clock-only timeout under a live create context keeps the create going.
-	live, stop := context.WithCancel(t.Context())
-	defer stop()
-	logs.Reset()
-	if err := syncGuestClock(live, v, func(ctx context.Context, v *vm) {
-		r.setGuestClockWithin(ctx, v.id, dial, 200*time.Millisecond)
-	}); err != nil {
-		t.Fatalf("syncGuestClock after a clock-only timeout = %v, want nil", err)
-	}
-	select {
-	case <-closed:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the guest did not observe the second clock socket close")
-	}
-	if !strings.Contains(logs.String(), "set the guest clock failed") {
-		t.Errorf("log = %q, want the existing clock warning", logs.String())
-	}
+// TestSetGuestClockClosesTheSocketAfterATimeout runs the clock call against an
+// in-process HTTP/2 guest that holds its reply, and checks that the dedicated
+// socket is closed when the call returns, that the clock-only timeout logs the
+// existing warning and lets a live create go on, and that an ended create
+// context is reported by syncGuestClock.
+func TestSetGuestClockClosesTheSocketAfterATimeout(t *testing.T) {
+	t.Run("clock-only timeout keeps the create going", func(t *testing.T) {
+		f := newClockGuestFixture(t)
+		var logs strings.Builder
+		r := &Runtime{logger: slog.New(slog.NewTextHandler(&logs, nil))}
+		v := &vm{id: "sb", exited: make(chan struct{})}
+		// The parent context is live; only the clock call deadline expires.
+		if err := syncGuestClock(t.Context(), v, func(ctx context.Context, v *vm) {
+			r.setGuestClockWithin(ctx, v.id, f.dial, time.Second)
+		}); err != nil {
+			t.Fatalf("syncGuestClock after a clock-only timeout = %v, want nil", err)
+		}
+		f.waitReceived(t)
+		f.waitClosed(t)
+		if !strings.Contains(logs.String(), "set the guest clock failed") {
+			t.Errorf("log = %q, want the existing clock warning", logs.String())
+		}
+	})
+	t.Run("ended create context", func(t *testing.T) {
+		f := newClockGuestFixture(t)
+		r := &Runtime{logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+		v := &vm{id: "sb", exited: make(chan struct{})}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() {
+			done <- syncGuestClock(ctx, v, func(ctx context.Context, v *vm) {
+				r.setGuestClockWithin(ctx, v.id, f.dial, clockTimeout)
+			})
+		}()
+		// Cancel only after the request reached the guest, so the socket
+		// still carries the in-flight stream when the call ends.
+		f.waitReceived(t)
+		cancel()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("syncGuestClock = %v, want context.Canceled", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("syncGuestClock did not return after the create context ended")
+		}
+		f.waitClosed(t)
+	})
 }
 
 type holdingClockService struct {
@@ -616,10 +685,8 @@ type holdingClockService struct {
 }
 
 func (s holdingClockService) SetClock(ctx context.Context, _ *connect.Request[ownsandv1.SetClockRequest]) (*connect.Response[ownsandv1.SetClockResponse], error) {
-	select {
-	case s.received <- struct{}{}:
-	default:
-	}
+	// received is buffered: the signal must never be dropped.
+	s.received <- struct{}{}
 	select {
 	case <-s.release:
 	case <-ctx.Done():
