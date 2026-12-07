@@ -183,13 +183,20 @@ func TestOwnSandUnlinkRacesWarmDispatch(t *testing.T) {
 			if err := <-removed; err != nil {
 				t.Fatal(err)
 			}
-			if !tc.dispatchFirst {
-				req = workRequest(t, w, requestID)
-				if req.GetState() != sandrunv1.RequestState_REQUEST_STATE_CANCELED ||
-					req.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_INTEGRATION_REMOVED ||
-					req.GetStartAttempts() != 0 || req.GetRunnerId() != "" {
-					t.Fatalf("queued request after unlink: %v", req)
+			req = workRequest(t, w, requestID)
+			if tc.dispatchFirst {
+				// The request was bound to the warm runner before the unlink claimed the
+				// organization, so deleting that runner ends the dev session with
+				// SESSION_DELETED, not a failure or an integration-removed cancellation.
+				if req.GetState() != sandrunv1.RequestState_REQUEST_STATE_ENDED ||
+					req.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_SESSION_DELETED ||
+					req.GetStartAttempts() != 1 || req.GetRunnerId() != runnerID {
+					t.Fatalf("bound request after unlink: %v", req)
 				}
+			} else if req.GetState() != sandrunv1.RequestState_REQUEST_STATE_CANCELED ||
+				req.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_INTEGRATION_REMOVED ||
+				req.GetStartAttempts() != 0 || req.GetRunnerId() != "" {
+				t.Fatalf("queued request after unlink: %v", req)
 			}
 			sandboxes := w.fake.Sandboxes(w.osOrg)
 			if len(sandboxes) != 1 || sandboxes[0].GetSandboxId() != sandboxID ||
