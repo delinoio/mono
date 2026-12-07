@@ -4241,7 +4241,15 @@ test(
   "targets reject BUILD_VARIABLES that is not an object of strings",
   { skip },
   (t) => {
-    for (const variables of ["[]", "not json", '{"A":1}']) {
+    // `{} {}` and `false {}` are several JSON values: a check that looks only
+    // at the last value would accept them.
+    for (const variables of [
+      "[]",
+      "not json",
+      '{"A":1}',
+      "{} {}",
+      "false {}",
+    ]) {
       const result = runTargets(t, "build-static-sites", {
         env: { BUILD_VARIABLES: variables },
       });
