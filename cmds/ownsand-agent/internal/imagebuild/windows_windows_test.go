@@ -23,7 +23,9 @@ import (
 	"unicode"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/guestclient"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/images"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime/hcsrt"
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
 func TestSelectEdition(t *testing.T) {
@@ -579,4 +581,62 @@ func TestStartFirstBootVM(t *testing.T) {
 			t.Fatalf("startFirstBootVM = %v, %v; want nil and the start error", vm, err)
 		}
 	})
+}
+
+// An incompatible host fails the builder selection and Build before the
+// destination lock, staging or the images directory is touched.
+func TestWindowsBuilderRejectsIncompatibleHosts(t *testing.T) {
+	// Not parallel: it replaces the package-level probe.
+	for _, tc := range []struct {
+		name        string
+		machine     uint16
+		probeErr    error
+		unsupported bool
+		ok          bool
+	}{
+		{name: "native Arm64", machine: 0xAA64, unsupported: true},
+		{name: "native amd64", machine: 0x8664, ok: true},
+		{name: "probe failure", probeErr: errors.New("probe broke")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			defer SetWindowsNativeMachineForTest(func() (uint16, error) { return tc.machine, tc.probeErr })()
+			builder, err := windowsBuilder()
+			if tc.ok {
+				if err != nil || builder == nil {
+					t.Fatalf("windowsBuilder = %v, %v; want the builder", builder != nil, err)
+				}
+				return
+			}
+			if builder != nil || err == nil || errors.Is(err, ErrUnsupported) != tc.unsupported {
+				t.Fatalf("windowsBuilder = %v, %v; want an error with ErrUnsupported=%t", builder != nil, err, tc.unsupported)
+			}
+
+			// Build stops in Prepare, so a held destination lock and its
+			// staging sentinel stay untouched and the error is not ErrBuildInProgress.
+			imagesDir := t.TempDir()
+			dir := imageDir(t, imagesDir, ownsandv1.GuestOs_GUEST_OS_WINDOWS)
+			holder := startLockHolder(t, dir)
+			defer func() {
+				_ = holder.stdin.Close()
+				_ = holder.wait(t)
+			}()
+			iso := filepath.Join(t.TempDir(), "placeholder.iso")
+			if err := os.WriteFile(iso, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			buildErr := Build(t.Context(), Options{
+				ImagesDir:   imagesDir,
+				GuestOS:     ownsandv1.GuestOs_GUEST_OS_WINDOWS,
+				ISO:         iso,
+				GuestBinary: fakeGuestBinary(t, ownsandv1.GuestOs_GUEST_OS_WINDOWS),
+				Logger:      lockTestLogger(),
+			})
+			if errors.Is(buildErr, ErrBuildInProgress) || errors.Is(buildErr, ErrUnsupported) != tc.unsupported || buildErr == nil {
+				t.Fatalf("Build = %v, want the host error with ErrUnsupported=%t", buildErr, tc.unsupported)
+			}
+			if got, err := os.ReadFile(filepath.Join(images.BuildDir(dir), stagingSentinel)); err != nil || string(got) != "staged" {
+				t.Fatalf("the staging sentinel changed: %q, %v", got, err)
+			}
+		})
+	}
 }
