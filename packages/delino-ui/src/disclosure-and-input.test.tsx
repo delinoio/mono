@@ -2782,6 +2782,10 @@ describe("SegmentedControl", () => {
       </SegmentedControl>,
     );
 
+    const group = screen.getByRole("radiogroup", { name: "View" });
+    expect(
+      group.querySelectorAll(".dui-segmented-control-indicator").length,
+    ).toBe(1);
     const list = screen.getByRole("radio", { name: "List" });
     const grid = screen.getByRole("radio", { name: "Grid" });
     expect(list.getAttribute("aria-checked")).toBe("true");
