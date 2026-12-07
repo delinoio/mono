@@ -4,6 +4,7 @@ package guest
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -60,29 +61,51 @@ func TestProcessChildren(t *testing.T) {
 	}
 }
 
-// TestTerminateEndsTheProcessTree starts cmd.exe with a ping child and
-// checks that terminate ends both through the job object.
-func TestTerminateEndsTheProcessTree(t *testing.T) {
-	t.Parallel()
-	cmd := exec.Command("cmd.exe", "/c", "ping -n 60 127.0.0.1 >nul")
-	if err := cmd.Start(); err != nil {
+// treeFixture is a cmd.exe root with a ping child. The cleanup does not depend
+// on the assertion under test: it ends the tree with taskkill, which the
+// job-object path of terminateTree does not use, kills the root and reaps it
+// exactly once, so that a failure between Start and the termination (tree
+// discovery, handle setup or the job operation) leaves no child running.
+type treeFixture struct {
+	cmd         *exec.Cmd
+	releaseOnce sync.Once
+	// waits counts the cmd.Wait calls; the cleanup must make exactly one.
+	waits int
+}
+
+// startTreeFixture starts the tree and registers its cleanup on t.
+func startTreeFixture(t *testing.T) *treeFixture {
+	t.Helper()
+	f := &treeFixture{cmd: exec.Command("cmd.exe", "/c", "ping -n 60 127.0.0.1 >nul")}
+	if err := f.cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	// Release the command on every path, including early failures: kill the
-	// tree root, then Wait exactly once so Go closes the process handle.
-	var waitOnce sync.Once
-	reap := func() { waitOnce.Do(func() { _ = cmd.Wait() }) }
-	defer func() {
-		_ = cmd.Process.Kill()
-		reap()
-	}()
+	t.Cleanup(f.release)
+	return f
+}
+
+// release ends the tree and reaps the root. It is safe to call more than once;
+// only the first call acts.
+func (f *treeFixture) release() {
+	f.releaseOnce.Do(func() {
+		// taskkill walks the tree while the unreaped root still holds its
+		// PID, so the walk cannot hit a reused ID.
+		taskkillTree(f.cmd.Process.Pid)
+		_ = f.cmd.Process.Kill()
+		f.waits++
+		_ = f.cmd.Wait()
+	})
+}
+
+// waitForTree polls discover until the root has a child.
+func (f *treeFixture) waitForTree(discover func(root uint32) ([]uint32, error)) ([]uint32, error) {
 	var tree []uint32
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		var err error
-		tree, err = processTree(uint32(cmd.Process.Pid))
+		tree, err = discover(uint32(f.cmd.Process.Pid))
 		if err != nil {
-			t.Fatal(err)
+			return nil, err
 		}
 		if len(tree) >= 2 || time.Now().After(deadline) {
 			break
@@ -90,24 +113,147 @@ func TestTerminateEndsTheProcessTree(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	if len(tree) < 2 {
-		t.Fatalf("process tree %v has no child", tree)
+		return nil, fmt.Errorf("process tree %v has no child", tree)
 	}
+	return tree, nil
+}
+
+// openTreeHandles opens a SYNCHRONIZE handle for every process; the caller
+// closes them with closeHandles.
+func openTreeHandles(tree []uint32) ([]windows.Handle, error) {
 	var handles []windows.Handle
 	for _, pid := range tree {
 		h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, pid)
 		if err != nil {
-			t.Fatalf("open process %d: %v", pid, err)
+			closeHandles(handles)
+			return nil, fmt.Errorf("open process %d: %w", pid, err)
 		}
-		defer windows.CloseHandle(h)
 		handles = append(handles, h)
 	}
-	terminate(cmd.Process)
+	return handles, nil
+}
+
+func closeHandles(handles []windows.Handle) {
+	for _, h := range handles {
+		_ = windows.CloseHandle(h)
+	}
+}
+
+// verifyTerminated finds the tree with discover, runs the job-based
+// termination terminate on the root and returns an error unless terminate
+// reports success and every process of the tree is signaled. An error from
+// terminate fails the check even when the processes ended anyway, as they do
+// after the cleanup or a fallback, because the job path is what the check
+// covers.
+func (f *treeFixture) verifyTerminated(discover func(root uint32) ([]uint32, error), terminate func(root uint32) error) error {
+	tree, err := f.waitForTree(discover)
+	if err != nil {
+		return fmt.Errorf("find the process tree: %w", err)
+	}
+	handles, err := openTreeHandles(tree)
+	if err != nil {
+		return err
+	}
+	defer closeHandles(handles)
+	if err := terminate(uint32(f.cmd.Process.Pid)); err != nil {
+		return fmt.Errorf("terminate the process tree %v: %w", tree, err)
+	}
 	for i, h := range handles {
 		if ev, err := windows.WaitForSingleObject(h, 10000); err != nil || ev != windows.WAIT_OBJECT_0 {
-			t.Fatalf("process %d still runs after terminate (%#x, %v)", tree[i], ev, err)
+			return fmt.Errorf("process %d still runs after terminate (%#x, %v)", tree[i], ev, err)
 		}
 	}
-	reap()
+	return nil
+}
+
+// TestTerminateEndsTheProcessTree starts cmd.exe with a ping child and
+// checks that terminateTree, called directly, ends both through the job
+// object without reporting an error and without the taskkill fallback that
+// terminate adds.
+func TestTerminateEndsTheProcessTree(t *testing.T) {
+	t.Parallel()
+	f := startTreeFixture(t)
+	if err := f.verifyTerminated(processTree, terminateTree); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestTreeFixtureFailsOnJobTerminationError is the negative control of
+// TestTerminateEndsTheProcessTree: a job operation that reports a failure
+// fails the check although the processes end, because the job really
+// terminates before the injected error.
+func TestTreeFixtureFailsOnJobTerminationError(t *testing.T) {
+	t.Parallel()
+	f := startTreeFixture(t)
+	errJob := errors.New("injected job termination failure")
+	jobTerminated := false
+	ops := nativeTreeOps
+	ops.terminateJob = func(job windows.Handle) error {
+		if err := nativeTreeOps.terminateJob(job); err != nil {
+			return err
+		}
+		jobTerminated = true
+		return errJob
+	}
+	err := f.verifyTerminated(processTree, func(root uint32) error { return terminateTreeWith(ops, root) })
+	if !jobTerminated {
+		t.Fatalf("the job was not terminated, so the control did not reach the injected failure: %v", err)
+	}
+	if !errors.Is(err, errJob) {
+		t.Fatalf("verifyTerminated error = %v, want it to wrap the job failure %v", err, errJob)
+	}
+}
+
+// TestTreeFixtureEndsTheTreeOnEarlyFailure checks the cleanup of the fixture:
+// when the setup fails after the child exists and before the termination, the
+// check reports the original error, the cleanup ends both processes, and the
+// root is reaped exactly once however often the cleanup runs.
+func TestTreeFixtureEndsTheTreeOnEarlyFailure(t *testing.T) {
+	t.Parallel()
+	f := startTreeFixture(t)
+	errDiscover := errors.New("injected tree discovery failure")
+	var handles []windows.Handle
+	defer func() { closeHandles(handles) }()
+	// The discovery succeeds until the child exists, keeps a handle on every
+	// process to watch it, and then fails as a failing enumeration would.
+	discover := func(root uint32) ([]uint32, error) {
+		tree, err := processTree(root)
+		if err != nil || len(tree) < 2 {
+			return tree, err
+		}
+		opened, err := openTreeHandles(tree)
+		if err != nil {
+			return nil, err
+		}
+		handles = opened
+		return nil, errDiscover
+	}
+	err := f.verifyTerminated(discover, func(uint32) error {
+		t.Error("the termination ran after the tree discovery failed")
+		return nil
+	})
+	if !errors.Is(err, errDiscover) {
+		t.Fatalf("verifyTerminated error = %v, want the original failure %v", err, errDiscover)
+	}
+	if len(handles) < 2 {
+		t.Fatalf("the control did not reach the failure after the child existed (%d handles)", len(handles))
+	}
+	// Without the cleanup, the processes would still run here.
+	for _, h := range handles {
+		if ev, err := windows.WaitForSingleObject(h, 0); err != nil || ev != uint32(windows.WAIT_TIMEOUT) {
+			t.Fatalf("a process of the tree ended before the cleanup (%#x, %v)", ev, err)
+		}
+	}
+	f.release()
+	f.release()
+	for i, h := range handles {
+		if ev, err := windows.WaitForSingleObject(h, 10000); err != nil || ev != windows.WAIT_OBJECT_0 {
+			t.Fatalf("process %d of the tree still runs after the cleanup (%#x, %v)", i, ev, err)
+		}
+	}
+	if f.waits != 1 {
+		t.Fatalf("the root was waited for %d times, want once", f.waits)
+	}
 }
 
 // fakeTree is a treeOps double: processes are numbered like their handles,
