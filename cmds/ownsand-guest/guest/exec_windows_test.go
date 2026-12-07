@@ -517,12 +517,31 @@ func waitForPidFile(t *testing.T, path string) uint32 {
 	return 0
 }
 
-// processEnded reports whether pid is gone, waiting up to wait for it.
+// classifyOpenProcessError decides what a failed OpenProcess says about a
+// process: only an error that names a missing process ID (see processGone) is
+// a confirmed exit. Any other error (for example ERROR_ACCESS_DENIED) says
+// nothing about the process, so it is returned as a failure of the
+// observation.
+func classifyOpenProcessError(err error) (ended bool, observeErr error) {
+	if processGone(err) {
+		return true, nil
+	}
+	return false, err
+}
+
+// processEnded reports whether pid is gone, waiting up to wait for it. It
+// returns true only for a confirmed exit: a signaled process handle, or an
+// OpenProcess error that classifyOpenProcessError accepts. A failed lookup
+// fails the test with the PID and the error and never counts as an exit.
 func processEnded(t *testing.T, pid uint32, wait time.Duration) bool {
 	t.Helper()
 	h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, pid)
 	if err != nil {
-		return true
+		ended, observeErr := classifyOpenProcessError(err)
+		if observeErr != nil {
+			t.Fatalf("observe process %d: open process: %v", pid, observeErr)
+		}
+		return ended
 	}
 	defer windows.CloseHandle(h)
 	ev, err := windows.WaitForSingleObject(h, uint32(wait.Milliseconds()))
@@ -530,6 +549,45 @@ func processEnded(t *testing.T, pid uint32, wait time.Duration) bool {
 		t.Fatalf("wait for process %d: %v", pid, err)
 	}
 	return ev == windows.WAIT_OBJECT_0
+}
+
+// TestClassifyOpenProcessError checks that only a missing process ID, plain or
+// wrapped, confirms an exit and that every other lookup failure is reported.
+func TestClassifyOpenProcessError(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		err       error
+		wantEnded bool
+		wantErr   bool
+	}{
+		{name: "invalid parameter", err: windows.ERROR_INVALID_PARAMETER, wantEnded: true},
+		{name: "not found", err: windows.ERROR_NOT_FOUND, wantEnded: true},
+		{name: "wrapped invalid parameter", err: fmt.Errorf("open: %w", windows.ERROR_INVALID_PARAMETER), wantEnded: true},
+		{name: "access denied", err: windows.ERROR_ACCESS_DENIED, wantErr: true},
+		{name: "invalid handle", err: windows.ERROR_INVALID_HANDLE, wantErr: true},
+		{name: "unrelated error", err: errors.New("lookup failed"), wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ended, err := classifyOpenProcessError(tc.err)
+			if ended != tc.wantEnded {
+				t.Fatalf("ended = %v, want %v", ended, tc.wantEnded)
+			}
+			if (err != nil) != tc.wantErr || (err != nil && !errors.Is(err, tc.err)) {
+				t.Fatalf("observation error = %v, want error = %v wrapping %v", err, tc.wantErr, tc.err)
+			}
+		})
+	}
+}
+
+// TestProcessEndedReportsARunningProcess checks that a process that runs is
+// not reported as ended: the test process is alive for the whole test.
+func TestProcessEndedReportsARunningProcess(t *testing.T) {
+	t.Parallel()
+	if processEnded(t, uint32(os.Getpid()), 0) {
+		t.Fatal("the running test process counts as ended")
+	}
 }
 
 // TestProcessExited pins the os.Process states that processExited reads, so
