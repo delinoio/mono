@@ -324,14 +324,19 @@ func TestZeroAmountReportExpiringGrantQueuesLowBalance(t *testing.T) {
 	if err := env.Billing.DeliverNotifications(ctx()); err != nil {
 		t.Fatal(err)
 	}
-	var sent int
+	// The notification reaches the owner and the admin exactly once each and
+	// no viewer.
+	var recipients []string
 	for _, m := range env.Email.Messages() {
 		if m.Kind == email.KindLowBalance {
-			sent++
+			recipients = append(recipients, m.To)
 		}
 	}
-	if sent == 0 {
-		t.Fatal("no low-balance email was sent")
+	want := []string{f.Admin.Email, f.Owner.Email}
+	slices.Sort(recipients)
+	slices.Sort(want)
+	if !slices.Equal(recipients, want) {
+		t.Fatalf("low-balance email recipients = %v, want exactly the owner and the admin %v", recipients, want)
 	}
 }
 
