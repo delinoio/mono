@@ -671,19 +671,71 @@ func (c *Client) ListDeliveries(ctx context.Context, since time.Time) ([]Deliver
 	return out, nil
 }
 
-// nextLink returns the rel="next" URL of a Link header.
+// nextLink returns the rel="next" URL of a Link header value (RFC 8288
+// section 3). A comma separates link-values only outside the angle-bracketed
+// target and outside quoted parameter values, because RFC 3986 permits a
+// literal comma in a URI query and a quoted parameter such as
+// title="Earlier, page" can contain one. The target is returned exactly as
+// the server wrote it, without decoding or re-encoding.
 func nextLink(header string) string {
-	for _, part := range strings.Split(header, ",") {
-		part = strings.TrimSpace(part)
-		if !strings.Contains(part, `rel="next"`) {
+	for _, value := range splitOutside(header, ',') {
+		value = strings.TrimSpace(value)
+		if !strings.HasPrefix(value, "<") {
 			continue
 		}
-		start, end := strings.Index(part, "<"), strings.Index(part, ">")
-		if start >= 0 && end > start {
-			return part[start+1 : end]
+		end := strings.IndexByte(value, '>')
+		if end < 0 {
+			continue
+		}
+		target := value[1:end]
+		for _, param := range splitOutside(value[end+1:], ';') {
+			name, rel, ok := strings.Cut(param, "=")
+			if !ok || !strings.EqualFold(strings.TrimSpace(name), "rel") {
+				continue
+			}
+			rel = strings.TrimSpace(rel)
+			if len(rel) >= 2 && rel[0] == '"' && rel[len(rel)-1] == '"' {
+				rel = rel[1 : len(rel)-1]
+			}
+			for _, relation := range strings.Fields(rel) {
+				if strings.EqualFold(relation, "next") {
+					return target
+				}
+			}
 		}
 	}
 	return ""
+}
+
+// splitOutside splits s at every sep that is neither inside an angle-bracketed
+// URI reference nor inside a quoted string. A backslash escapes the next
+// character inside a quoted string.
+func splitOutside(s string, sep byte) []string {
+	var parts []string
+	start := 0
+	inAngle, inQuote := false, false
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case inQuote:
+			if c == '\\' {
+				i++
+			} else if c == '"' {
+				inQuote = false
+			}
+		case inAngle:
+			if c == '>' {
+				inAngle = false
+			}
+		case c == '"':
+			inQuote = true
+		case c == '<':
+			inAngle = true
+		case c == sep:
+			parts = append(parts, s[start:i])
+			start = i + 1
+		}
+	}
+	return append(parts, s[start:])
 }
 
 // Redeliver asks GitHub to deliver a delivery again with
