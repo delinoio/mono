@@ -83,20 +83,71 @@ export function DialogTrigger({
 
 export type DialogContentProps = React.ComponentProps<typeof DialogContentPart>;
 
+/**
+ * Record the element that has focus before the content below it mounts. It
+ * must come before the content in the tree: layout effects run in tree order,
+ * and React focuses a native `autoFocus` input in the layout phase.
+ */
+function OpenerRecorder({
+  open,
+  openerRef,
+}: {
+  open: boolean;
+  openerRef: React.RefObject<Element | null>;
+}) {
+  React.useLayoutEffect(() => {
+    openerRef.current = open ? document.activeElement : null;
+  }, [open, openerRef]);
+  return null;
+}
+
 function DialogAutoFocusScope({
   open,
+  nativeTargetRef,
   children,
 }: {
   open: boolean;
+  nativeTargetRef: React.RefObject<HTMLElement | null>;
   children: React.ReactNode;
 }) {
   const [openingCommitted, setOpeningCommitted] = React.useState(false);
+  const openerRef = React.useRef<Element | null>(null);
   React.useLayoutEffect(() => {
     // Suppress React autofocus on the opening commit so the SDK captures the
     // opener before any field can take focus. Update before the next event can
     // mount a field. React only applies autofocus when the input mounts.
     setOpeningCommitted(open);
-  }, [open]);
+
+    // A native control with `autoFocus` is outside the context below, so React
+    // focuses it at the opening commit, before the SDK captures the opener.
+    // Children run their layout effects first, so the focus that React moved
+    // is visible here. Remember that control for automatic initial focus, and
+    // put focus back on the opener so that the SDK captures it as the element
+    // to return to when the dialog closes.
+    nativeTargetRef.current = null;
+    if (!open) {
+      return;
+    }
+    const opener = openerRef.current;
+    const active = document.activeElement;
+    if (
+      !(active instanceof HTMLElement) ||
+      active === document.body ||
+      active === opener
+    ) {
+      return;
+    }
+    nativeTargetRef.current = active;
+    if (
+      opener instanceof HTMLElement &&
+      opener !== document.body &&
+      opener.isConnected
+    ) {
+      opener.focus({ preventScroll: true });
+    } else {
+      active.blur();
+    }
+  }, [open, nativeTargetRef]);
 
   return (
     <PanelAutoFocusContext
@@ -106,6 +157,7 @@ function DialogAutoFocusScope({
           : PanelAutoFocus.DialogOpening
       }
     >
+      <OpenerRecorder open={open} openerRef={openerRef} />
       {children}
     </PanelAutoFocusContext>
   );
@@ -120,6 +172,8 @@ export function DialogContent({
   ...props
 }: DialogContentProps) {
   const contentRef = React.useRef<HTMLDivElement>(null);
+  // The native `autoFocus` control that React focused when the dialog opened.
+  const nativeTargetRef = React.useRef<HTMLElement | null>(null);
   return (
     <>
       <DialogBackdrop className="dui-dialog-backdrop" />
@@ -129,11 +183,18 @@ export function DialogContent({
         ref={mergeProps({ ref }, { ref: contentRef }).ref}
         initialFocus={
           initialFocus === "auto"
-            ? () => getDialogAutoFocusTarget(contentRef.current)
+            ? () =>
+                getDialogAutoFocusTarget(
+                  contentRef.current,
+                  nativeTargetRef.current,
+                )
             : initialFocus
         }
         render={(elementProps, state) => (
-          <DialogAutoFocusScope open={state.open}>
+          <DialogAutoFocusScope
+            open={state.open}
+            nativeTargetRef={nativeTargetRef}
+          >
             {renderElement("div", elementProps, render, state)}
           </DialogAutoFocusScope>
         )}
