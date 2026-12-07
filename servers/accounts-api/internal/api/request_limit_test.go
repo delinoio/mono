@@ -10,7 +10,9 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -21,6 +23,7 @@ import (
 
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/protos/delino/accounts/v1/accountsv1connect"
+	"github.com/delinoio/mono/servers/accounts-api/internal/api"
 	"github.com/delinoio/mono/servers/accounts-api/internal/auth"
 	"github.com/delinoio/mono/servers/accounts-api/internal/billing"
 	"github.com/delinoio/mono/servers/accounts-api/internal/testenv"
@@ -83,7 +86,13 @@ func gzipped(t *testing.T, data []byte) []byte {
 // body chunked.
 func post(t *testing.T, env *testenv.Env, procedure, contentType, encoding string, body []byte, contentLength int64) (int, string) {
 	t.Helper()
-	req, err := http.NewRequest(http.MethodPost, env.URL+procedure, io.NopCloser(bytes.NewReader(body)))
+	return postTo(t, env.URL, procedure, contentType, encoding, body, contentLength)
+}
+
+// postTo is post against the server at baseURL.
+func postTo(t *testing.T, baseURL, procedure, contentType, encoding string, body []byte, contentLength int64) (int, string) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, baseURL+procedure, io.NopCloser(bytes.NewReader(body)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,6 +153,71 @@ func TestRequestSizeLimit(t *testing.T) {
 	// ran, so nothing was logged as an authentication rejection.
 	if logs := env.Logs.String(); strings.Contains(logs, "auth_rejected") {
 		t.Errorf("an oversized request reached the authentication interceptor:\n%s", logs)
+	}
+}
+
+// TestRequestSizeLimitBoundary checks the exact edge of the request limit on
+// every procedure, plain and gzip-compressed: a message of exactly 1 MiB
+// (decoded) reaches the interceptors, and a message of one byte more fails
+// with resource_exhausted before any interceptor runs. The service is mounted
+// through the production handler options with a recording interceptor that
+// rejects every call as unauthenticated, so no database is needed.
+func TestRequestSizeLimitBoundary(t *testing.T) {
+	t.Parallel()
+	var calls atomic.Int64
+	recorder := connect.UnaryInterceptorFunc(func(connect.UnaryFunc) connect.UnaryFunc {
+		return func(context.Context, connect.AnyRequest) (connect.AnyResponse, error) {
+			calls.Add(1)
+			return nil, connect.NewError(connect.CodeUnauthenticated, fmt.Errorf("recorded"))
+		}
+	})
+	mux := http.NewServeMux()
+	for _, mount := range api.New(api.Deps{}).Mounts(recorder) {
+		mux.Handle(mount.Path, mount.Handler)
+	}
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	// Both bodies decode as a message of every request type: field 1 with
+	// length 0 is an empty entry of `reports`, or an unknown field that
+	// protobuf skips, so decoding succeeds and only the size differs.
+	// 524,288 such entries are exactly 1 MiB.
+	atLimit := bytes.Repeat([]byte{0x0a, 0x00}, requestLimit/2)
+	// One byte more: the last entry carries a non-canonical two-byte length
+	// (0x80 0x00 is length 0), which adds a single byte to the message.
+	overLimit := append(bytes.Repeat([]byte{0x0a, 0x00}, requestLimit/2-1), 0x0a, 0x80, 0x00)
+	if len(atLimit) != requestLimit || len(overLimit) != requestLimit+1 {
+		t.Fatalf("test body: %d and %d bytes, want %d and %d", len(atLimit), len(overLimit), requestLimit, requestLimit+1)
+	}
+
+	for _, procedure := range procedures(t) {
+		for _, enc := range []struct {
+			name, header string
+			encode       func(*testing.T, []byte) []byte
+		}{
+			{"plain", "", func(_ *testing.T, b []byte) []byte { return b }},
+			{"gzip", "gzip", gzipped},
+		} {
+			label := procedure + " " + enc.name
+
+			before := calls.Load()
+			body := enc.encode(t, atLimit)
+			status, resp := postTo(t, srv.URL, procedure, "application/proto", enc.header, body, int64(len(body)))
+			if status != http.StatusUnauthorized || !strings.Contains(resp, `"code":"unauthenticated"`) {
+				t.Errorf("%s at the limit: status %d body %q, want 401 unauthenticated", label, status, resp)
+			}
+			if got := calls.Load() - before; got != 1 {
+				t.Errorf("%s at the limit: interceptor calls = %d, want 1", label, got)
+			}
+
+			before = calls.Load()
+			body = enc.encode(t, overLimit)
+			status, resp = postTo(t, srv.URL, procedure, "application/proto", enc.header, body, int64(len(body)))
+			wantResourceExhausted(t, label+" over the limit", status, resp)
+			if got := calls.Load() - before; got != 0 {
+				t.Errorf("%s over the limit: interceptor calls = %d, want 0", label, got)
+			}
+		}
 	}
 }
 
