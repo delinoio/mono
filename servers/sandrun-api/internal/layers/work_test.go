@@ -3634,16 +3634,29 @@ func logQueueSnapshotLocks(t *testing.T, config *pgx.ConnConfig) {
 
 func seedQueueWatchRow(t *testing.T, env *testenv.Env, orgID string, runner bool) string {
 	t.Helper()
+	return seedQueueWatchRowOn(t, env.DB.Pool, orgID, runner)
+}
+
+// queueWatchRowInserter is the part of a pool or transaction that seeds one
+// watch row.
+type queueWatchRowInserter interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// seedQueueWatchRowOn inserts one watch row through db. Pass a transaction to
+// make several rows visible to a concurrent poll together or not at all.
+func seedQueueWatchRowOn(t *testing.T, db queueWatchRowInserter, orgID string, runner bool) string {
+	t.Helper()
 	kind := int16(sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION)
 	var row pgx.Row
 	if runner {
-		row = env.DB.Pool.QueryRow(t.Context(), `INSERT INTO runners (runner_id, organization_id, runner_profile_id,
+		row = db.QueryRow(t.Context(), `INSERT INTO runners (runner_id, organization_id, runner_profile_id,
 			kind, guest_os, state, idempotency_key, create_request, ownsand_sandbox_id, create_time, update_time)
 			VALUES (gen_random_uuid(), $1, gen_random_uuid(), $2, $3, $4,
 				gen_random_uuid(), ''::bytea, gen_random_uuid(), now(), now()) RETURNING runner_id::text`,
 			orgID, kind, int16(sandrunv1.GuestOs_GUEST_OS_LINUX), int16(watchRunnerOpen))
 	} else {
-		row = env.DB.Pool.QueryRow(t.Context(), `INSERT INTO requests (request_id, organization_id, runner_profile_id,
+		row = db.QueryRow(t.Context(), `INSERT INTO requests (request_id, organization_id, runner_profile_id,
 			kind, source, source_key, state, priority, queue_time, queue_deadline, create_time, update_time)
 			VALUES (gen_random_uuid(), $1, gen_random_uuid(), $2, $3, gen_random_uuid()::text,
 				$4, $5, now(), now() + interval '1 hour', now(), now()) RETURNING request_id::text`,

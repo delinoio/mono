@@ -1432,13 +1432,27 @@ func TestWatchQueueRotationStopsBatch(t *testing.T) {
 			}, &layers.Layers{}))
 			org := env.NewOrg("alice")
 			const rows = 3
-			seedRows := func() {
+			// seedBatchTx commits all rows in one transaction, so a poll that
+			// runs after snapshot_complete sees none of them or all of them.
+			// Autocommit inserts would let a poll snapshot catch fewer rows
+			// than the test intends and make the rotation assertions vacuous.
+			seedBatchTx := func() {
+				tx, err := env.DB.Pool.Begin(t.Context())
+				if err != nil {
+					t.Fatalf("begin seed transaction: %v", err)
+				}
+				defer func() { _ = tx.Rollback(t.Context()) }()
 				for range rows {
-					seedQueueWatchRow(t, env, org.ID, false)
+					seedQueueWatchRowOn(t, tx, org.ID, false)
+				}
+				if err := tx.Commit(t.Context()); err != nil {
+					t.Fatalf("commit seed transaction: %v", err)
 				}
 			}
 			if tc.initial {
-				seedRows()
+				for range rows {
+					seedQueueWatchRow(t, env, org.ID, false)
+				}
 			}
 
 			var (
@@ -1485,7 +1499,7 @@ func TestWatchQueueRotationStopsBatch(t *testing.T) {
 				if !watch.Receive() || watch.Msg().GetSnapshotComplete() == nil {
 					t.Fatalf("expected snapshot_complete, got %v, %v", watch.Msg(), watch.Err())
 				}
-				seedRows()
+				seedBatchTx()
 			}
 			for watch.Receive() {
 				events = append(events, watch.Msg())
