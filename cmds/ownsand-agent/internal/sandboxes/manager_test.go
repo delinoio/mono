@@ -451,6 +451,7 @@ func newEnv(t *testing.T) *env { return newEnvWithLogger(t, nil) }
 
 // newEnvWithLogger is newEnv with a manager logger that a test can read.
 func newEnvWithLogger(t *testing.T, logger *slog.Logger) *env {
+	requireTrustedProcess(t)
 	st, err := store.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
