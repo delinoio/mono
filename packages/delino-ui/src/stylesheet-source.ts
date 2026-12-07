@@ -11,10 +11,13 @@ export const css = readFileSync(
   "utf8",
 );
 
-// Splits CSS text into alternating unquoted and quoted segments. A quoted
+// Splits CSS text into alternating unquoted and quoted segments (also used by
+// `declaration-source.ts`). A quoted
 // segment includes its quotes and honors backslash escapes. An unterminated
 // string runs to the end of the text.
-function splitStrings(text: string): { text: string; quoted: boolean }[] {
+export function splitStrings(
+  text: string,
+): { text: string; quoted: boolean }[] {
   const segments: { text: string; quoted: boolean }[] = [];
   let start = 0;
   let index = 0;

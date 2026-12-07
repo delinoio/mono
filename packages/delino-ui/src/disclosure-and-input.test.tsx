@@ -63,6 +63,7 @@ import {
 } from "./segmented-control.tsx";
 import { Skeleton } from "./skeleton.tsx";
 import { Slider } from "./slider.tsx";
+import { declaresAny, effectiveFlexShrink } from "./declaration-source.ts";
 import {
   block,
   css,
@@ -3171,9 +3172,13 @@ describe("Skeleton", () => {
     // happy-dom computes no layout, so the stylesheet text is checked. A flex
     // item has `flex-shrink: 1` and a zero automatic minimum width, so a row
     // with less room than the diameter would narrow the circle below its size.
-    expect(block(".dui-skeleton[data-circle]")).toContain("flex-shrink: 0");
+    // The effective factor is a numeric zero: `0.0` passes, `0.5` and a later
+    // `flex-shrink` or `flex` declaration that raises it fail.
+    expect(effectiveFlexShrink(block(".dui-skeleton[data-circle]"))).toBe(0);
     // A rectangular Skeleton keeps the default and can still shrink.
-    expect(block(".dui-skeleton")).not.toContain("flex-shrink");
+    expect(declaresAny(block(".dui-skeleton"), ["flex-shrink", "flex"])).toBe(
+      false,
+    );
   });
 
   test("lets the caller style win over the circle diameter", () => {
