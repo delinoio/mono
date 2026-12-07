@@ -519,6 +519,57 @@ func TestSnapshotCanceledBeforePauseSendsNoPatch(t *testing.T) {
 	}
 }
 
+// Cancellation while the guest flush result is held ends the snapshot before
+// any pause request or capture. A runtime that detaches the flush from the
+// caller context would wait for the held result and fail this test.
+func TestSnapshotCanceledWhileGuestFlushWaits(t *testing.T) {
+	// The flush fails when the cancellation ends it, so the runtime logs a
+	// sync warning here and the flush-checked runtime does not apply.
+	r, logs := newCapturingRuntime(t)
+	gate := newSyncGate()
+	defer gate.open()
+	rec := &recorder{syncGate: gate}
+	v := startFakeVM(t, r, "s1", rec)
+	// A NONE sandbox would capture its memory state through the API.
+	v.network = ownsandv1.NetworkMode_NETWORK_MODE_NONE
+	snapDir := filepath.Join(t.TempDir(), "snap")
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.Snapshot(ctx, v, snapDir)
+		done <- err
+	}()
+	gate.awaitReceived(t)
+	cancel()
+	// The flush result is still held: only the cancellation can end the
+	// snapshot.
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("snapshot error %v, want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("snapshot did not return after cancellation while the guest flush result was held")
+	}
+	if got, want := rec.list(), []string{"exec sync"}; !slices.Equal(got, want) {
+		t.Fatalf("events %q, want %q: no pause request or capture after cancellation", got, want)
+	}
+	if _, err := os.Stat(filepath.Join(snapDir, snapDisk)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("snapshot disk after cancellation: %v, want not exist", err)
+	}
+	v.mu.Lock()
+	paused := v.paused
+	v.mu.Unlock()
+	if paused {
+		t.Fatal("runtime reports the VM paused after the snapshot was canceled before the pause")
+	}
+	if n := logs.count(slog.LevelWarn, guestSyncFailedMessage); n != 1 {
+		t.Fatalf("%d %q warnings, want 1 for the canceled flush", n, guestSyncFailedMessage)
+	}
+}
+
 func TestSnapshotCanceledWhileAwaitingPauseReply(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
