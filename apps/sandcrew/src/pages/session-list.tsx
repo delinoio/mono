@@ -295,7 +295,7 @@ function useWatchSessions(
   });
   const activeKey = lists[filter].queryOptions.queryKey;
   return useStream(
-    async (signal, onLive) => {
+    async (signal, onLive, onActivity) => {
       const client = createClient(SessionService, transport);
       let live = false;
       for await (const response of client.watchSessions(
@@ -303,6 +303,7 @@ function useWatchSessions(
         { signal },
       )) {
         if (signal.aborted) return;
+        onActivity();
         // Only a response confirms the subscription; marking the stream
         // live earlier would reset the reconnect backoff on every attempt.
         if (!live) {
