@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -75,7 +76,60 @@ func TestGrowSystemDiskKillsTheCommandWhenCancelled(t *testing.T) {
 		t.Fatal("the grow did not return after the cancellation")
 	}
 	// The process has ended when growSystemDiskWith returns.
-	if ev, err := windows.WaitForSingleObject(h, 0); err != nil || ev != windows.WAIT_OBJECT_0 {
-		t.Fatalf("the stand-in command still runs after the grow returned (event %d, %v)", ev, errors.Unwrap(err))
+	ev, err := windows.WaitForSingleObject(h, 0)
+	if err := requireProcessEnded(ev, err); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// requireProcessEnded interprets the result of a zero-timeout
+// WaitForSingleObject on a process handle: it returns nil only when the
+// process has ended. A wait error is reported as such, because
+// WaitForSingleObject then returns WAIT_FAILED and the status says nothing
+// about the process; only WAIT_TIMEOUT means that the process still runs.
+func requireProcessEnded(ev uint32, err error) error {
+	if err != nil {
+		return fmt.Errorf("WaitForSingleObject on the stand-in command failed (event %#x): %w", ev, err)
+	}
+	switch ev {
+	case windows.WAIT_OBJECT_0:
+		return nil
+	case uint32(windows.WAIT_TIMEOUT):
+		return errors.New("the stand-in command still runs after the grow returned")
+	default:
+		return fmt.Errorf("WaitForSingleObject on the stand-in command returned unexpected status %d", ev)
+	}
+}
+
+func TestRequireProcessEnded(t *testing.T) {
+	tests := []struct {
+		name    string
+		ev      uint32
+		err     error
+		wantErr []string
+	}{
+		{name: "wait error", ev: windows.WAIT_FAILED, err: windows.ERROR_INVALID_HANDLE, wantErr: []string{"WaitForSingleObject", windows.ERROR_INVALID_HANDLE.Error()}},
+		{name: "still running", ev: uint32(windows.WAIT_TIMEOUT), wantErr: []string{"still runs"}},
+		{name: "abandoned", ev: windows.WAIT_ABANDONED, wantErr: []string{"unexpected status", strconv.Itoa(windows.WAIT_ABANDONED)}},
+		{name: "ended", ev: windows.WAIT_OBJECT_0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := requireProcessEnded(tc.ev, tc.err)
+			if len(tc.wantErr) == 0 {
+				if err != nil {
+					t.Fatalf("requireProcessEnded = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("requireProcessEnded = nil, want an error containing %q", tc.wantErr)
+			}
+			for _, part := range tc.wantErr {
+				if !strings.Contains(err.Error(), part) {
+					t.Fatalf("requireProcessEnded = %q, want it to contain %q", err, part)
+				}
+			}
+		})
 	}
 }
