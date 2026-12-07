@@ -204,9 +204,11 @@ func TestCursorCanceledRPCCleansUpCommittedClaim(t *testing.T) {
 	// claim, which wait on a database slot and the dispatcher under their own
 	// bounds, so setup time does not consume it. The tracer gate follows the
 	// test context, so cleanup releases the held handler if the scenario
-	// fails.
-	tracer := &cancelRequestCommitTracer{reached: make(chan struct{}), testDone: t.Context().Done()}
-	w := newQueuedCursorWorld(t, func(o *app.Options) {
+	// fails. The world runs no automatic claim round: the claim poller would
+	// otherwise release the committed claim and satisfy the same assertions
+	// without the handler's own cleanup.
+	tracer := &cancelRequestCommitTracer{reached: make(chan struct{}), serverCanceled: make(chan struct{}), testDone: t.Context().Done()}
+	w := newQueuedCursorWorldWithoutClaimPolling(t, func(o *app.Options) {
 		cfg := o.DB.Pool.Config()
 		cfg.ConnConfig.Tracer = tracer
 		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
@@ -235,7 +237,18 @@ func TestCursorCanceledRPCCleansUpCommittedClaim(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("CancelRequest did not commit")
 	}
+	// The handler holds the commit: nothing has released the claim yet.
+	if got := w.cursor.FailAttempts(vendorID); got != 0 {
+		t.Fatalf("Cursor fail attempts = %d at the commit gate, want 0", got)
+	}
 	cancelRPC()
+	// The gate stays closed until the server side of the RPC observed the
+	// cancellation, so the handler's cleanup must run on its own budget.
+	select {
+	case <-tracer.serverCanceled:
+	case <-ctx.Done():
+		t.Fatal("the server did not observe the RPC cancellation at the commit gate")
+	}
 	select {
 	case err := <-result:
 		if connect.CodeOf(err) != connect.CodeCanceled {
@@ -258,9 +271,13 @@ func TestCursorCanceledRPCCleansUpCommittedClaim(t *testing.T) {
 }
 
 type cancelRequestCommitTracer struct {
-	conn     atomic.Pointer[pgx.Conn]
-	reached  chan struct{}
-	testDone <-chan struct{}
+	conn    atomic.Pointer[pgx.Conn]
+	reached chan struct{}
+	// serverCanceled closes when the held query context ended, which means
+	// that the server side of the RPC observed the client's cancellation.
+	// The test deadline releases the gate without closing it.
+	serverCanceled chan struct{}
+	testDone       <-chan struct{}
 }
 
 func (g *cancelRequestCommitTracer) TraceQueryStart(ctx context.Context, conn *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
@@ -279,6 +296,7 @@ func (g *cancelRequestCommitTracer) TraceQueryEnd(ctx context.Context, conn *pgx
 	// the HTTP server observes cancellation.
 	select {
 	case <-ctx.Done():
+		close(g.serverCanceled)
 	case <-g.testDone:
 	}
 }

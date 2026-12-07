@@ -79,6 +79,43 @@ func pollHeldAtGate(t *testing.T, w *agentWorld, g *lookupGate) (wait func()) {
 	}
 }
 
+// advanceBetweenClaims moves the fixture clock after the first claim is
+// admitted. The fixture clock stays fixed until a test advances it, so two
+// admissions without this call store the same create_time and the poll order
+// of the claims is undefined.
+func advanceBetweenClaims(w *agentWorld) { w.env.Clock.Advance(time.Millisecond) }
+
+// assertClaimOrder checks that the claim of firstID is strictly older than the
+// claim of secondID. The startup poll reads held claims by create_time, so the
+// first claim is the first lookup.
+func assertClaimOrder(t *testing.T, w *agentWorld, firstID, secondID string) {
+	t.Helper()
+	var older bool
+	err := w.env.DB.Pool.QueryRow(t.Context(),
+		`SELECT f.create_time < s.create_time FROM agent_claims f, agent_claims s WHERE f.request_id = $1 AND s.request_id = $2`,
+		firstID, secondID).Scan(&older)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !older {
+		t.Fatalf("claim of request %s is not strictly older than the claim of request %s", firstID, secondID)
+	}
+}
+
+// assertStartupsWait checks that no claim round has moved the requests yet:
+// each one is still STARTING on a runner that waits for work.
+func assertStartupsWait(t *testing.T, w *agentWorld, ids ...string) {
+	t.Helper()
+	for _, id := range ids {
+		req := w.request(t, id)
+		runner := w.runner(t, req.GetRunnerId())
+		if req.GetState() != sandrunv1.RequestState_REQUEST_STATE_STARTING || runner.GetState() != sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK {
+			t.Fatalf("request %s is %s on a %s runner before the explicit poll, want STARTING and WAITING_FOR_WORK",
+				id, req.GetState(), runner.GetState())
+		}
+	}
+}
+
 // assertConfirmedBeforeStalledLookup checks the state while the second claim
 // lookup of one poll is held: the first request already runs on a BUSY
 // runner, and the second one still waits.
@@ -109,22 +146,25 @@ func TestDevinPollPersistsConfirmationBeforeLaterLookup(t *testing.T) {
 	}))
 	t.Cleanup(proxy.Close)
 	timing := fastAgentTiming()
-	timing.PollInterval = time.Hour // The test runs each poll explicitly.
+	timing.DisableClaimPolling = true // Only the explicit Hub.Poll runs a claim round.
 	w := createDevinWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX, fake,
 		layers.Options{AgentTiming: timing, Devin: devin.Options{BaseURL: proxy.URL, ReleaseGrace: time.Minute}})
 	eventually(t, "the Devin watch", func() bool { return fake.Streams() == 1 })
 
 	fake.AddSession(first, true)
 	firstReq := w.requestBySource(t, first)
+	advanceBetweenClaims(w.agentWorld)
 	fake.AddSession(second, true)
 	secondReq := w.requestBySource(t, second)
 	for _, r := range []string{firstReq.GetRequestId(), secondReq.GetRequestId()} {
 		started := w.waitRequest(t, r, sandrunv1.RequestState_REQUEST_STATE_STARTING)
 		w.waitRunner(t, started.GetRunnerId(), sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)
 	}
+	assertClaimOrder(t, w.agentWorld, firstReq.GetRequestId(), secondReq.GetRequestId())
 	// Silent changes: only the poll can find that the workers took the sessions.
 	fake.SetSessionStatusSilently(first, "running")
 	fake.SetSessionStatusSilently(second, "running")
+	assertStartupsWait(t, w.agentWorld, firstReq.GetRequestId(), secondReq.GetRequestId())
 
 	wait := pollHeldAtGate(t, w.agentWorld, gate)
 	assertConfirmedBeforeStalledLookup(t, w.agentWorld, firstReq.GetRequestId(), secondReq.GetRequestId())
@@ -138,7 +178,7 @@ func TestCodexPollPersistsConfirmationBeforeLaterLookup(t *testing.T) {
 		t.Run(guest.String(), func(t *testing.T) {
 			t.Parallel()
 			timing := fastAgentTiming()
-			timing.PollInterval = time.Hour // The test runs each poll explicitly.
+			timing.DisableClaimPolling = true // Only the explicit Hub.Poll runs a claim round.
 			w := newCodexWorldWithTiming(t, guest, timing)
 			const first, second = "sess_first", "sess_second"
 			w.openai.AddSession(first, "ccarenv_first")
@@ -146,6 +186,7 @@ func TestCodexPollPersistsConfirmationBeforeLaterLookup(t *testing.T) {
 				t.Fatalf("first delivery %d", code)
 			}
 			firstReq := w.requestBySource(t, first+":ccarenv_first")
+			advanceBetweenClaims(w.agentWorld)
 			w.openai.AddSession(second, "ccarenv_second")
 			if code := w.deliver(t, "wh_second", codexfake.ActionRequired(second)); code != http.StatusOK {
 				t.Fatalf("second delivery %d", code)
@@ -155,6 +196,7 @@ func TestCodexPollPersistsConfirmationBeforeLaterLookup(t *testing.T) {
 				started := w.waitRequest(t, r, sandrunv1.RequestState_REQUEST_STATE_STARTING)
 				w.waitRunner(t, started.GetRunnerId(), sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)
 			}
+			assertClaimOrder(t, w.agentWorld, firstReq.GetRequestId(), secondReq.GetRequestId())
 			gate := newLookupGate()
 			w.openai.SetReadHook(func(ctx context.Context, s codexfake.Session) {
 				if s.ID == second && !s.NeedsConnection {
@@ -164,6 +206,8 @@ func TestCodexPollPersistsConfirmationBeforeLaterLookup(t *testing.T) {
 			for _, id := range []string{first, second} {
 				w.openai.Update(id, func(s *codexfake.Session) { s.NeedsConnection, s.Status = false, "in_progress" })
 			}
+
+			assertStartupsWait(t, w.agentWorld, firstReq.GetRequestId(), secondReq.GetRequestId())
 
 			wait := pollHeldAtGate(t, w.agentWorld, gate)
 			assertConfirmedBeforeStalledLookup(t, w.agentWorld, firstReq.GetRequestId(), secondReq.GetRequestId())
@@ -227,7 +271,7 @@ func (h startupCheckLog) WithGroup(name string) slog.Handler {
 func TestCodexPollKeepsConfirmationWhenLaterLookupFails(t *testing.T) {
 	t.Parallel()
 	timing := fastAgentTiming()
-	timing.PollInterval = time.Hour
+	timing.DisableClaimPolling = true // Only the explicit Hub.Poll runs a claim round.
 	failures := make(chan startupCheckFailure, 8)
 	w := newCodexWorldWithTiming(t, sandrunv1.GuestOs_GUEST_OS_LINUX, timing, func(o *app.Options) {
 		o.Logger = slog.New(startupCheckLog{Handler: o.Logger.Handler(), failures: failures})
@@ -238,6 +282,7 @@ func TestCodexPollKeepsConfirmationWhenLaterLookupFails(t *testing.T) {
 		t.Fatalf("first delivery %d", code)
 	}
 	firstReq := w.requestBySource(t, first+":ccarenv_ok")
+	advanceBetweenClaims(w.agentWorld)
 	w.openai.AddSession(second, "ccarenv_bad")
 	if code := w.deliver(t, "wh_bad", codexfake.ActionRequired(second)); code != http.StatusOK {
 		t.Fatalf("second delivery %d", code)
@@ -247,8 +292,10 @@ func TestCodexPollKeepsConfirmationWhenLaterLookupFails(t *testing.T) {
 		started := w.waitRequest(t, r, sandrunv1.RequestState_REQUEST_STATE_STARTING)
 		w.waitRunner(t, started.GetRunnerId(), sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)
 	}
+	assertClaimOrder(t, w.agentWorld, firstReq.GetRequestId(), secondReq.GetRequestId())
 	w.openai.Update(first, func(s *codexfake.Session) { s.NeedsConnection, s.Status = false, "in_progress" })
 	w.openai.Respond(second, http.StatusInternalServerError, "")
+	assertStartupsWait(t, w.agentWorld, firstReq.GetRequestId(), secondReq.GetRequestId())
 
 	w.l.Agents.Poll(context.WithValue(t.Context(), startupCheckKey{}, true))
 	select {
@@ -284,7 +331,7 @@ func TestDevinPollChecksStartupWhileEndedClaimReleaseIsBlocked(t *testing.T) {
 	}))
 	t.Cleanup(proxy.Close)
 	timing := fastAgentTiming()
-	timing.PollInterval = time.Hour // The test runs each poll explicitly.
+	timing.DisableClaimPolling = true // Only the explicit Hub.Poll runs a claim round.
 	w := createDevinWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX, fake,
 		layers.Options{AgentTiming: timing, Devin: devin.Options{BaseURL: proxy.URL, ReleaseGrace: time.Minute}})
 	eventually(t, "the Devin watch", func() bool { return fake.Streams() == 1 })
@@ -309,6 +356,12 @@ func TestDevinPollChecksStartupWhileEndedClaimReleaseIsBlocked(t *testing.T) {
 		t.Fatal(err)
 	}
 	fake.SetSessionStatusSilently(starting, "running")
+	// No claim round has run: the canceled claim has no release attempt and
+	// the other request still waits for its startup check.
+	if n := fake.Releases(ended); n != 0 {
+		t.Fatalf("ended claim releases = %d before the explicit poll, want 0", n)
+	}
+	assertStartupsWait(t, w.agentWorld, startingReq.GetRequestId())
 
 	wait := pollHeldAtGate(t, w.agentWorld, gate)
 	// The release is blocked in the vendor, yet the startup check ran.

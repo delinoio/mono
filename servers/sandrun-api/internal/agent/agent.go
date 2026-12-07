@@ -102,6 +102,16 @@ type Timing struct {
 	PollInterval time.Duration
 	// BackoffMin and BackoffMax bound the reconnect backoff of a watch.
 	BackoffMin, BackoffMax time.Duration
+	// DisableClaimPolling stops the agent_claims lease component from polling
+	// on its own: it neither runs the immediate first round after the lease
+	// acquisition nor any tick. Hub.Poll stays callable.
+	//
+	// This is a test seam for fixtures that run each claim round explicitly
+	// and must attribute every vendor call and transition to that round.
+	// A PollInterval of one hour only delays the ticks after the first round,
+	// which still runs right after the lease acquisition. Production code
+	// must leave it false; remove it only when no fixture depends on it.
+	DisableClaimPolling bool
 }
 
 // DefaultTiming returns the production intervals.
