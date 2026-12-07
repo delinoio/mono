@@ -139,6 +139,10 @@ type Env struct {
 	// the baseline wait of WaitForChannelAdmission. Tests of the failure path
 	// set it to a short bound.
 	admissionWait time.Duration
+	// fixtureTimeout, when positive, replaces FixtureRPCTimeout as the bound
+	// of one fixture helper. Tests of the stalled-setup path set it to a
+	// short bound.
+	fixtureTimeout time.Duration
 	// leaseWaits tracks the lease wait goroutines that WaitForLease left
 	// running after a timeout. leaseWaitsCleanup registers their join once.
 	leaseWaits        sync.WaitGroup
@@ -424,12 +428,35 @@ type Org struct {
 	OwnerClient *Clients
 }
 
+// FixtureRPCTimeout bounds each organization fixture helper (NewOrg,
+// NewUnlinkedOrg, Join and AllowBilling) as a whole. The Env clients have no
+// HTTP timeout and the billing update has no statement timeout, so without
+// the bound a stalled control plane or a held row lock would block the test
+// until the package test deadline and skip its deferred cleanup. A stalled
+// stage ends the helper with a failure that names the stage, which lets the
+// test cleanup run.
+const FixtureRPCTimeout = 30 * time.Second
+
+// fixtureContext derives the context of one fixture helper from the test
+// context and applies the fixture bound. A shorter deadline on the test
+// context stays effective.
+func (e *Env) fixtureContext() (context.Context, context.CancelFunc) {
+	timeout := FixtureRPCTimeout
+	if e.fixtureTimeout > 0 {
+		timeout = e.fixtureTimeout
+	}
+	return context.WithTimeout(e.T.Context(), timeout)
+}
+
 // NewOrg creates an organization owned by owner in good billing standing
 // (see AllowBilling), invites an admin and a member and creates an API key.
+// The whole setup is bounded by FixtureRPCTimeout.
 func (e *Env) NewOrg(owner string) *Org {
 	e.T.Helper()
-	org := e.NewUnlinkedOrg(owner)
-	e.AllowBilling(org.ID)
+	ctx, cancel := e.fixtureContext()
+	defer cancel()
+	org := e.newUnlinkedOrg(ctx, owner)
+	e.allowBilling(ctx, org.ID)
 	return org
 }
 
@@ -445,9 +472,19 @@ const TestBillingAccountID = "01900000-0000-7000-8000-00000000b111"
 // without logging billing_status_stale warnings. Billing tests that need a
 // real sync time link through a fake delino-accounts instead; remove this
 // when every test environment links through one.
+//
+// The update is bounded by FixtureRPCTimeout, so a held row lock fails the
+// test instead of blocking it.
 func (e *Env) AllowBilling(orgID string) {
 	e.T.Helper()
-	if _, err := e.DB.Pool.Exec(context.Background(), `UPDATE organization_billing SET billing_account_id = $2, phase = $3, reason = $4,
+	ctx, cancel := e.fixtureContext()
+	defer cancel()
+	e.allowBilling(ctx, orgID)
+}
+
+func (e *Env) allowBilling(ctx context.Context, orgID string) {
+	e.T.Helper()
+	if _, err := e.DB.Pool.Exec(ctx, `UPDATE organization_billing SET billing_account_id = $2, phase = $3, reason = $4,
 		blocked_since = NULL, suspend_time = NULL, remote_blocked_since = NULL, status_sync_time = $5, status_sequence = 0, update_time = $6 WHERE organization_id = $1`,
 		orgID, TestBillingAccountID, int16(ownsandv1.BillingPhase_BILLING_PHASE_ALLOWED), int16(ownsandv1.BillingReason_BILLING_REASON_UNSPECIFIED),
 		time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC), e.Clock.Now()); err != nil {
@@ -457,18 +494,24 @@ func (e *Env) AllowBilling(orgID string) {
 
 // NewUnlinkedOrg is NewOrg without a billing link: the organization is
 // blocked with ACCOUNT_REQUIRED from its creation, as a new organization
-// is.
+// is. The whole setup is bounded by FixtureRPCTimeout.
 func (e *Env) NewUnlinkedOrg(owner string) *Org {
 	e.T.Helper()
-	ctx := context.Background()
+	ctx, cancel := e.fixtureContext()
+	defer cancel()
+	return e.newUnlinkedOrg(ctx, owner)
+}
+
+func (e *Env) newUnlinkedOrg(ctx context.Context, owner string) *Org {
+	e.T.Helper()
 	oc := e.User(owner)
 	created, err := oc.Organization.CreateOrganization(ctx, connect.NewRequest(&ownsandv1.CreateOrganizationRequest{Name: "org of " + owner}))
 	if err != nil {
 		e.T.Fatalf("create organization: %v", err)
 	}
 	org := &Org{ID: created.Msg.GetOrganization().GetOrganizationId(), Owner: owner, Admin: owner + "-admin", Member: owner + "-member", OwnerClient: oc}
-	e.Join(org.ID, oc, org.Admin, ownsandv1.Role_ROLE_ADMIN)
-	e.Join(org.ID, oc, org.Member, ownsandv1.Role_ROLE_MEMBER)
+	e.join(ctx, org.ID, oc, org.Admin, ownsandv1.Role_ROLE_ADMIN)
+	e.join(ctx, org.ID, oc, org.Member, ownsandv1.Role_ROLE_MEMBER)
 	key, err := oc.APIKey.CreateApiKey(ctx, connect.NewRequest(&ownsandv1.CreateApiKeyRequest{OrganizationId: org.ID, Name: "ci"}))
 	if err != nil {
 		e.T.Fatalf("create api key: %v", err)
@@ -479,9 +522,16 @@ func (e *Env) NewUnlinkedOrg(owner string) *Org {
 }
 
 // Join invites userID with role through inviter and accepts the invitation.
+// Both calls are bounded together by FixtureRPCTimeout.
 func (e *Env) Join(orgID string, inviter *Clients, userID string, role ownsandv1.Role) {
 	e.T.Helper()
-	ctx := context.Background()
+	ctx, cancel := e.fixtureContext()
+	defer cancel()
+	e.join(ctx, orgID, inviter, userID, role)
+}
+
+func (e *Env) join(ctx context.Context, orgID string, inviter *Clients, userID string, role ownsandv1.Role) {
+	e.T.Helper()
 	inv, err := inviter.Member.CreateInvitation(ctx, connect.NewRequest(&ownsandv1.CreateInvitationRequest{OrganizationId: orgID, Role: role}))
 	if err != nil {
 		e.T.Fatalf("create invitation: %v", err)

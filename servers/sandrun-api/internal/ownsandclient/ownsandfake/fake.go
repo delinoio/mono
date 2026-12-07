@@ -129,14 +129,23 @@ type fakeSandbox struct {
 	// writes holds FileWrite operations by ID. A nil entry marks an expired
 	// completion so a late retry cannot start a new write.
 	writes map[string]*fakeWrite
-	// reads keeps the binding and snapshot of each read ID.
-	reads map[string]fakeRead
+	// reads keeps the binding and snapshot of each read ID. A nil entry marks
+	// an expired snapshot so a late retry, also at offset zero, cannot bind a
+	// new one.
+	reads map[string]*fakeRead
 }
 
 type fakeRead struct {
 	path        string
 	bindingSalt []byte
 	data        []byte
+	// open counts the calls that currently serve the snapshot. An open call
+	// keeps the snapshot alive.
+	open int
+	// lastEnd is when the latest call for the snapshot ended (or when it was
+	// bound, while its first call is open). An idle snapshot expires
+	// readIdleRetention after it.
+	lastEnd time.Time
 }
 
 type fakeWrite struct {
@@ -191,6 +200,10 @@ func (o *Org) createKeyID(key string) (string, bool) {
 // writeIdleRetention is how long an unfinished write survives without an
 // accepted chunk. OwnSand answers not_found after that idle time.
 const writeIdleRetention = 15 * time.Minute
+
+// readIdleRetention is how long OwnSand keeps a read snapshot after the last
+// call for its read ID ends. OwnSand answers not_found after that idle time.
+const readIdleRetention = 15 * time.Minute
 
 // New returns an empty fake.
 func New() *Fake {
@@ -455,7 +468,7 @@ func (c *client) CreateSandbox(ctx context.Context, req *ownsandv1.CreateSandbox
 		SandboxId: id, OrganizationId: o.ID, DeviceId: "device-" + strconv.Itoa(len(o.sandboxes)%2), State: state, GuestOs: guest,
 		Source: req.GetSource(), Resources: req.GetResources(), Labels: req.GetLabels(), IdleTtl: req.GetIdleTtl(), MaxTtl: req.GetMaxTtl(),
 	}
-	o.sandboxes[id] = &fakeSandbox{sb: sb, files: map[string][]byte{}, writes: map[string]*fakeWrite{}, reads: map[string]fakeRead{}}
+	o.sandboxes[id] = &fakeSandbox{sb: sb, files: map[string][]byte{}, writes: map[string]*fakeWrite{}, reads: map[string]*fakeRead{}}
 	o.keys[req.GetIdempotencyKey()] = id
 	o.requests[req.GetIdempotencyKey()] = encoded
 	o.keyCreatedAt[req.GetIdempotencyKey()] = time.Now()
@@ -693,25 +706,42 @@ func (c *client) ReadFile(ctx context.Context, sandboxID string, p ownsand.FileR
 	}
 	c.f.mu.Lock()
 	org := c.f.orgs[c.org]
+	// An error before any byte reaches w leaves the next undelivered offset at
+	// the requested one, so the caller resumes from there. p.Offset is not
+	// negative here.
 	if err := org.FileError; err != nil {
 		c.f.mu.Unlock()
-		return 0, err
+		return p.Offset, err
 	}
 	s := org.sandboxes[sandboxID]
 	snap, ok := s.reads[p.ReadID]
+	if ok && (snap == nil || snap.expired(time.Now())) {
+		s.reads[p.ReadID] = nil
+		c.f.mu.Unlock()
+		return p.Offset, connect.NewWireError(connect.CodeNotFound, errors.New("read expired"))
+	}
 	if ok && (snap.path != p.Path || !bytes.Equal(snap.bindingSalt, p.BindingSalt)) {
 		c.f.mu.Unlock()
-		return 0, connect.NewWireError(connect.CodePermissionDenied, errors.New("request does not match the recorded operation"))
+		return p.Offset, connect.NewWireError(connect.CodePermissionDenied, errors.New("request does not match the recorded operation"))
 	}
 	if !ok {
 		src, exists := s.files[p.Path]
 		if !exists {
 			c.f.mu.Unlock()
-			return 0, connect.NewWireError(connect.CodeNotFound, errors.New("no such file"))
+			return p.Offset, connect.NewWireError(connect.CodeNotFound, errors.New("no such file"))
 		}
-		snap = fakeRead{path: p.Path, bindingSalt: bytes.Clone(p.BindingSalt), data: bytes.Clone(src)}
+		snap = &fakeRead{path: p.Path, bindingSalt: bytes.Clone(p.BindingSalt), data: bytes.Clone(src), lastEnd: time.Now()}
 		s.reads[p.ReadID] = snap
 	}
+	// The snapshot stays alive while this call is open; its idle window starts
+	// when the last open call ends.
+	snap.open++
+	defer func() {
+		c.f.mu.Lock()
+		defer c.f.mu.Unlock()
+		snap.open--
+		snap.lastEnd = time.Now()
+	}()
 	onRead := org.OnFileRead
 	onReadDone := org.OnFileReadDone
 	c.f.mu.Unlock()
@@ -750,6 +780,12 @@ func (c *client) ReadFile(ctx context.Context, sandboxID string, p ownsand.FileR
 		onReadDone(ctx, p)
 	}
 	return size, nil
+}
+
+// expired reports whether no call is open for the snapshot and its idle
+// window has passed. Callers hold the fake lock.
+func (r *fakeRead) expired(now time.Time) bool {
+	return r.open == 0 && !now.Before(r.lastEnd.Add(readIdleRetention))
 }
 
 func (c *client) OpenFileWrite(sandboxID string, p ownsand.FileWriteParams) (ownsandclient.FileWrite, error) {

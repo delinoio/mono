@@ -5,6 +5,7 @@ package api_test
 import (
 	"context"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -115,6 +116,85 @@ func TestGetOrganizationBillingRefreshesExpiredCredit(t *testing.T) {
 				t.Fatalf("at suspension = %v", suspended)
 			}
 		})
+	}
+}
+
+// A read that samples a lower clock than a committed decision of the billing
+// account must return the later decision: the balance, standing, suspension
+// and UTC month all use the one decision time that is floored at the recorded
+// decisions. The fixture grant expires at the end of a UTC month, so a read
+// that used the lower clock sample would also name the earlier month.
+func TestGetOrganizationBillingUsesRecordedDecisionTime(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	env.Clock.Set(time.Date(2026, time.June, 30, 23, 59, 59, 0, time.UTC))
+	f := newFixture(t, env)
+	subscribe(t, env, f)
+	org := newOrg(t)
+	link(t, env, f.AccountID, org, f.Owner.ID, "Recorded decision")
+	expires := grantExpiry(t, env, f.AccountID, "subscription_credit")
+	if want := time.Date(2027, time.July, 1, 0, 0, 0, 0, time.UTC); expires.Before(want.Add(-time.Second)) || !expires.Before(want) {
+		t.Fatalf("grant expires at %v, want within the last second before %v", expires, want)
+	}
+
+	read := func() *accountsv1.GetOrganizationBillingResponse {
+		t.Helper()
+		resp, err := env.Service().GetOrganizationBilling(ctx(), connect.NewRequest(&accountsv1.GetOrganizationBillingRequest{
+			Service: ownsand, OrganizationId: org,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.Msg
+	}
+	setClock := func(at time.Time) {
+		env.Clock.Advance(at.Sub(env.Clock.Now()) - time.Millisecond)
+	}
+	juneStart := time.Date(2027, time.June, 1, 0, 0, 0, 0, time.UTC)
+	julyStart := time.Date(2027, time.July, 1, 0, 0, 0, 0, time.UTC)
+
+	setClock(expires.Add(-time.Microsecond))
+	before := read()
+	if before.GetBalanceUsdMicros() != 10*usd || before.GetStatus().GetStatus() != allowed ||
+		!before.GetMonthStart().AsTime().Equal(juneStart) {
+		t.Fatalf("before expiry = %v", before)
+	}
+
+	setClock(julyStart.Add(6 * time.Minute))
+	later := read()
+	if later.GetBalanceUsdMicros() != 0 || later.GetStatus().GetStatus() != blocked ||
+		!later.GetMonthStart().AsTime().Equal(julyStart) ||
+		later.GetStatus().GetSequence() <= before.GetStatus().GetSequence() {
+		t.Fatalf("after expiry = %v", later)
+	}
+	// Usage in the window that ended before this read, in the later month.
+	usageWindow := window(env.Clock.Now()).Add(-billing.WindowLength)
+	reportUsage(t, env.Service(), report(org, meterEgress, usageWindow, 3, usd))
+	later = read()
+	if later.GetBalanceUsdMicros() != -usd {
+		t.Fatalf("balance after usage = %v", later)
+	}
+	var usage int64
+	for _, meter := range later.GetMeterUsages() {
+		if meter.GetMeter() == meterEgress {
+			usage = meter.GetQuantity()
+		}
+	}
+	if usage != 3 {
+		t.Fatalf("monthly egress usage = %d, want 3 in %v", usage, later)
+	}
+
+	// A lower clock sample, such as a slower instance or a backward wall-clock
+	// step, returns the later decision and records nothing.
+	ledger := ledgerKinds(t, env, f.Owner.ID, f.AccountID)
+	for _, back := range []time.Time{expires.Add(-time.Microsecond), expires.Add(-time.Hour), juneStart} {
+		setClock(back)
+		if again := read(); !proto.Equal(again, later) {
+			t.Fatalf("read with the clock at %v = %v, want the later decision %v", back, again, later)
+		}
+	}
+	if kinds := ledgerKinds(t, env, f.Owner.ID, f.AccountID); !slices.Equal(kinds, ledger) {
+		t.Fatalf("ledger after the lower clock reads = %v, want %v", kinds, ledger)
 	}
 }
 

@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"io"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -261,12 +263,15 @@ func TestReadBindingSalt(t *testing.T) {
 	p.Offset = 1
 	p.BindingSalt[0] = 'x' // The read record must own its binding.
 	var buf bytes.Buffer
-	_, err = client.ReadFile(ctx, sandboxID, p, &buf)
+	offset, err := client.ReadFile(ctx, sandboxID, p, &buf)
 	var wireErr *connect.Error
 	if !errors.As(err, &wireErr) || !connect.IsWireError(wireErr) ||
 		wireErr.Code() != connect.CodePermissionDenied ||
 		wireErr.Message() != "request does not match the recorded operation" || buf.Len() != 0 {
 		t.Fatalf("read with changed salt returned %q, %v", buf.String(), err)
+	}
+	if offset != 1 {
+		t.Errorf("rejected read returned offset %d, want the requested offset 1", offset)
 	}
 	p.BindingSalt = []byte(original)
 	size, err := client.ReadFile(ctx, sandboxID, p, &buf)
@@ -970,6 +975,183 @@ func TestUnfinishedWriteIdleExpiry(t *testing.T) {
 		time.Sleep(idle - time.Millisecond)
 		if _, err := w.Finish(ctx, 2, []byte("cd"), 4, 0o600); err != nil {
 			t.Fatalf("replay inside the replay window: %v", err)
+		}
+	})
+}
+
+func TestReadFileEarlyErrorsKeepRequestedOffset(t *testing.T) {
+	t.Parallel()
+
+	const org, key, path = "org", "key", "/work/fixture.txt"
+	const startOffset = 5
+	scripted := errors.New("scripted file error")
+	for _, tc := range []struct {
+		name     string
+		prepare  func(fake *ownsandfake.Fake)
+		p        ownsand.FileReadParams
+		wantCode connect.Code // zero for the scripted non-wire error
+	}{
+		{
+			name: "scripted file error",
+			prepare: func(fake *ownsandfake.Fake) {
+				fake.Update(org, func(o *ownsandfake.Org) { o.FileError = scripted })
+			},
+			p: ownsand.FileReadParams{Path: path},
+		},
+		{
+			name:     "missing file",
+			p:        ownsand.FileReadParams{Path: "/work/missing.txt"},
+			wantCode: connect.CodeNotFound,
+		},
+		{
+			// The case runner first binds the read ID to another salt.
+			name:     "binding mismatch",
+			p:        ownsand.FileReadParams{Path: path, BindingSalt: []byte("other")},
+			wantCode: connect.CodePermissionDenied,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			fake := ownsandfake.New()
+			fake.AddOrg(org, key)
+			client, err := fake.New(org, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sb, err := client.CreateSandbox(ctx, &ownsandv1.CreateSandboxRequest{IdempotencyKey: "sandbox"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sandboxID := sb.GetSandboxId()
+			fake.SetFile(org, sandboxID, path, []byte("0123456789"))
+			tc.p.ReadID = api.NewID()
+			tc.p.Offset = startOffset
+			if tc.wantCode == connect.CodePermissionDenied {
+				bound := tc.p
+				bound.Offset = 0
+				bound.BindingSalt = []byte("salt")
+				if _, err := client.ReadFile(ctx, sandboxID, bound, io.Discard); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.prepare != nil {
+				tc.prepare(fake)
+			}
+			var buf bytes.Buffer
+			offset, err := client.ReadFile(ctx, sandboxID, tc.p, &buf)
+			if err == nil {
+				t.Fatal("read succeeded, want an early error")
+			}
+			if tc.wantCode == 0 {
+				if !errors.Is(err, scripted) {
+					t.Errorf("error = %v, want the scripted error", err)
+				}
+			} else if got := connect.CodeOf(err); got != tc.wantCode {
+				t.Errorf("error code = %v, want %v (%v)", got, tc.wantCode, err)
+			}
+			if offset != startOffset || buf.Len() != 0 {
+				t.Errorf("ReadFile = (%d, %q bytes sent), want offset %d and no bytes", offset, buf.String(), startOffset)
+			}
+		})
+	}
+}
+
+func TestReadSnapshotIdleExpiry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		const org, key, path = "org", "key", "/work/fixture.txt"
+		const idle = 15 * time.Minute
+		fake := ownsandfake.New()
+		fake.AddOrg(org, key)
+		client, err := fake.New(org, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sb, err := client.CreateSandbox(ctx, &ownsandv1.CreateSandboxRequest{IdempotencyKey: "sandbox"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sandboxID := sb.GetSandboxId()
+		fake.SetFile(org, sandboxID, path, []byte("original"))
+
+		wantExpired := func(id string, offset int64, buf *bytes.Buffer, got int64, err error) {
+			t.Helper()
+			var wireErr *connect.Error
+			if !errors.As(err, &wireErr) || wireErr.Code() != connect.CodeNotFound || wireErr.Message() != "read expired" {
+				t.Fatalf("read %s = %v, want not_found read expired", id, err)
+			}
+			if got != offset || buf.Len() != 0 {
+				t.Fatalf("expired read returned offset %d with %d bytes, want offset %d and no bytes", got, buf.Len(), offset)
+			}
+		}
+		read := func(id string, offset int64) (*bytes.Buffer, int64, error) {
+			var buf bytes.Buffer
+			n, err := client.ReadFile(ctx, sandboxID, ownsand.FileReadParams{ReadID: id, Path: path, BindingSalt: []byte("salt"), Offset: offset}, &buf)
+			return &buf, n, err
+		}
+
+		// An open call keeps the snapshot alive past the idle window, also for
+		// a second call that overlaps it. The gated call is the first call.
+		id := api.NewID()
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		// Only the first call waits; a sync.Once would block the second call too.
+		var gated atomic.Bool
+		fake.Update(org, func(o *ownsandfake.Org) {
+			o.OnFileRead = func(context.Context, ownsand.FileReadParams) {
+				if gated.CompareAndSwap(false, true) {
+					close(entered)
+					<-release
+				}
+			}
+		})
+		var wg sync.WaitGroup
+		wg.Add(1)
+		var firstBuf *bytes.Buffer
+		var firstErr error
+		go func() {
+			defer wg.Done()
+			firstBuf, _, firstErr = read(id, 0)
+		}()
+		<-entered
+		time.Sleep(2 * idle)
+		fake.SetFile(org, sandboxID, path, []byte("replacement"))
+		buf, size, err := read(id, 3)
+		if err != nil || size != 8 || buf.String() != "ginal" {
+			t.Fatalf("overlapping replay = %d, %q, %v, want the original bytes", size, buf.String(), err)
+		}
+		close(release)
+		wg.Wait()
+		if firstErr != nil || firstBuf.String() != "original" {
+			t.Fatalf("gated read = %q, %v", firstBuf.String(), firstErr)
+		}
+
+		// The idle window starts when the last call ends: a retry just before
+		// the deadline succeeds and restarts it.
+		time.Sleep(idle - time.Millisecond)
+		buf, size, err = read(id, 4)
+		if err != nil || size != 8 || buf.String() != "inal" {
+			t.Fatalf("retry before the deadline = %d, %q, %v", size, buf.String(), err)
+		}
+		time.Sleep(idle - time.Millisecond)
+		buf, size, err = read(id, 7)
+		if err != nil || size != 8 || buf.String() != "l" {
+			t.Fatalf("retry before the restarted deadline = %d, %q, %v", size, buf.String(), err)
+		}
+
+		// At the deadline the ID is expired, also at offset zero, and never
+		// binds a snapshot of the replacement bytes.
+		time.Sleep(idle)
+		buf, size, err = read(id, 0)
+		wantExpired(id, 0, buf, size, err)
+		buf, size, err = read(id, 5)
+		wantExpired(id, 5, buf, size, err)
+
+		// A fresh ID reads the current file.
+		buf, size, err = read(api.NewID(), 0)
+		if err != nil || size != 11 || buf.String() != "replacement" {
+			t.Fatalf("fresh read = %d, %q, %v, want the replacement bytes", size, buf.String(), err)
 		}
 	})
 }
