@@ -179,7 +179,7 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 		return nil, err
 	}
 
-	plan, err := planSync(local, old, nil)
+	plan, err := planSync(local, old, nil, osys)
 	if err != nil {
 		return nil, err
 	}
@@ -220,7 +220,7 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 	}
 	// Check the encoded manifest before taking the lock or uploading anything.
 	// Apply can only make it smaller by leaving out failed Windows links.
-	next, body, err := candidateManifest(local, plan.kept, metadataLimit)
+	next, body, err := candidateManifest(local, plan.kept, plan.keptAmbiguous, metadataLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -278,11 +278,11 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 	}
 	if workspaceMissing || len(pending) > 0 || cur.PathsValidated != old.PathsValidated || !maps.Equal(cur.Files, old.Files) {
 		c.logger.DebugContext(ctx, "sandrun sync replanning under the lock", "dev_session_id", s.GetDevSessionId(), "workspace_missing", workspaceMissing)
-		if plan, err = planSync(local, cur, pending); err != nil {
+		if plan, err = planSync(local, cur, pending, osys); err != nil {
 			return nil, err
 		}
 		// The carried entries come from the manifest read under the lock.
-		if next, body, err = candidateManifest(local, plan.kept, metadataLimit); err != nil {
+		if next, body, err = candidateManifest(local, plan.kept, plan.keptAmbiguous, metadataLimit); err != nil {
 			return nil, err
 		}
 	}
@@ -319,7 +319,7 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 			lockWarning: "the guest could not release the sync lock; the next sync may need force",
 			record:      recordCleanup,
 		})...)
-		report(TransferProgress{Phase: TransferDone})
+		report(TransferProgress{Phase: TransferDone, BytesDone: res.BytesSent, BytesTotal: res.BytesSent})
 		return res, nil
 	}
 	res, changed, deleted := plan.res, plan.changed, plan.deleted
@@ -432,7 +432,7 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 	}
 	// Record the regular files that apply can create outside the manifest, and
 	// keep the evidence of earlier failed syncs, before apply changes the guest.
-	if err := c.journalCreated(ctx, s, syncID, created, workspaceMissing, cleanupEnv, metadataLimit); err != nil {
+	if err := c.journalCreated(ctx, s, syncID, created, res, workspaceMissing, cleanupEnv, metadataLimit); err != nil {
 		return nil, err
 	}
 	writtenCreated := false
@@ -766,7 +766,13 @@ type syncPlan struct {
 	// kept holds the previous manifest entries at or below skipped
 	// directories. The sync leaves their guest files alone and carries the
 	// entries into the published manifest.
-	kept             map[string]manifestEntry
+	kept map[string]manifestEntry
+	// keptAmbiguous reports that kept holds a path that the previous
+	// manifest cannot vouch for: the manifest lacks the validation marker
+	// and the path contains U+FFFD. The published manifest then stays
+	// unvalidated so that the path is still treated as ambiguous when its
+	// directory is selected again.
+	keptAmbiguous    bool
 	ambiguousDeletes []string
 	changedTotal     int64
 }
@@ -801,8 +807,18 @@ func (m manifest) ambiguousPath(rel string) bool {
 // The sync does not manage these paths, so the new manifest carries them over
 // and a later sync that selects the directory again still knows the files.
 // The size check covers the carried entries.
-func candidateManifest(local *localList, kept map[string]manifestEntry, metadataLimit int64) (manifest, []byte, error) {
-	next := manifest{Version: manifestVersion, Files: make(map[string]manifestEntry, len(local.files)+len(kept)), PathsValidated: true}
+//
+// The new manifest carries the validation marker unless keptAmbiguous is set.
+// A carried entry that the previous manifest could not vouch for must not
+// become validated by publication: the SDK never checked its bytes, so a
+// later sync that selects the directory again must still treat it as
+// ambiguous and must not plan its deletion. Every other entry of the same
+// manifest stays safe because an unvalidated manifest only makes the SDK
+// reupload selected paths and warn instead of delete for a missing path
+// that contains U+FFFD. The next publication without an ambiguous carried
+// entry records the marker again.
+func candidateManifest(local *localList, kept map[string]manifestEntry, keptAmbiguous bool, metadataLimit int64) (manifest, []byte, error) {
+	next := manifest{Version: manifestVersion, Files: make(map[string]manifestEntry, len(local.files)+len(kept)), PathsValidated: !keptAmbiguous}
 	maps.Copy(next.Files, kept)
 	for _, f := range local.files {
 		next.Files[f.rel] = f.entry
@@ -818,8 +834,9 @@ func candidateManifest(local *localList, kept map[string]manifestEntry, metadata
 }
 
 // planSync selects new, changed and pending files for upload, applies the
-// changed-file limits and derives deletions from the guest manifest.
-func planSync(local *localList, old manifest, pending map[string]struct{}) (*syncPlan, error) {
+// changed-file limits and derives deletions from the guest manifest. osys
+// selects how stale pending paths are matched against tracked paths.
+func planSync(local *localList, old manifest, pending map[string]struct{}, osys sandrunv1.GuestOs) (*syncPlan, error) {
 	plan := &syncPlan{res: &SyncResult{Submodules: local.skipped, Skipped: len(local.skipped)}}
 	current := map[string]bool{}
 	for _, f := range local.files {
@@ -852,6 +869,9 @@ func planSync(local *localList, old manifest, pending map[string]struct{}) (*syn
 				plan.kept = map[string]manifestEntry{}
 			}
 			plan.kept[rel] = entry
+			if old.ambiguousPath(rel) {
+				plan.keptAmbiguous = true
+			}
 			continue
 		}
 		if old.ambiguousPath(rel) {
@@ -862,7 +882,7 @@ func planSync(local *localList, old manifest, pending map[string]struct{}) (*syn
 	}
 	sort.Strings(plan.deleted)
 	sort.Strings(plan.ambiguousDeletes)
-	plan.stale = stalePending(local, old, pending)
+	plan.stale = stalePending(local, old, pending, osys)
 
 	var big []PathSize
 	for _, f := range plan.changed {
@@ -887,24 +907,35 @@ func planSync(local *localList, old manifest, pending map[string]struct{}) (*syn
 // the guest because neither the local tree nor the manifest has them. An
 // earlier sync that failed before it published its manifest left these paths
 // in the guest. A path that is a local directory, or lies in a skipped
-// directory, is not stale.
-func stalePending(local *localList, old manifest, pending map[string]struct{}) []string {
+// directory, is not stale. On a case-insensitive guest (macOS, Windows) a
+// pending path that addresses a tracked, local or skipped path under a
+// different spelling is not stale either: the guest resolves both spellings
+// to the same entry, so removing the pending path would delete that entry.
+func stalePending(local *localList, old manifest, pending map[string]struct{}, osys sandrunv1.GuestOs) []string {
 	if len(pending) == 0 {
 		return nil
 	}
+	key := syncPathKey(osys)
+	tracked := make(map[string]bool, len(old.Files))
+	for rel := range old.Files {
+		tracked[key(rel)] = true
+	}
 	occupied := map[string]bool{}
 	for _, f := range local.files {
-		occupied[f.rel] = true
+		occupied[key(f.rel)] = true
 		for dir := path.Dir(f.rel); dir != "."; dir = path.Dir(dir) {
-			occupied[dir] = true
+			occupied[key(dir)] = true
 		}
 	}
+	skipped := make([]string, 0, len(local.skipped))
 	for _, d := range local.skipped {
-		occupied[d] = true
+		occupied[key(d)] = true
+		skipped = append(skipped, key(d))
 	}
 	var stale []string
 	for rel := range pending {
-		if _, tracked := old.Files[rel]; tracked || occupied[rel] || underSkipped(local.skipped, rel) {
+		k := key(rel)
+		if tracked[k] || occupied[k] || underSkipped(skipped, k) {
 			continue
 		}
 		stale = append(stale, rel)

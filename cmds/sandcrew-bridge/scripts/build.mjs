@@ -166,9 +166,10 @@ function main() {
   }
 }
 
-if (
-  process.argv[1] &&
-  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-) {
+// import.meta.main is true for a direct and a symlinked invocation and false on
+// import. Comparing resolve(process.argv[1]) with import.meta.url fails for a
+// symlink because argv[1] keeps the link path while import.meta.url is the
+// resolved real path, so a symlinked run would exit 0 without building.
+if (import.meta.main) {
   main();
 }

@@ -40,6 +40,45 @@ describe("stylesheet source helper", () => {
     expect(findRuleBlock("/* .x */ .y { top: 0; }", ".x")).toBeNull();
   });
 
+  test("treats a comment between selector tokens as no whitespace", () => {
+    const source = [
+      ".control/**/.checked { color: red; }",
+      ".parent /**/ .child { color: blue; }",
+      ".a/**/ > /**/.b { color: green; }",
+      "a/**/b { color: gray; }",
+    ].join("\n");
+    expect(findRuleBlock(source, ".control.checked")).toBe("color: red;");
+    expect(findRuleBlock(source, ".control .checked")).toBeNull();
+    expect(findRuleBlock(source, ".parent .child")).toBe("color: blue;");
+    expect(findRuleBlock(source, ".parent.child")).toBeNull();
+    expect(findRuleBlock(source, ".a > .b")).toBe("color: green;");
+    // A comment between identifier characters still separates two tokens.
+    expect(findRuleBlock(source, "ab")).toBeNull();
+    expect(findRuleBlock(source, "a b")).toBeNull();
+    expect(findRuleBlock(source, "a/**/b")).toBe("color: gray;");
+  });
+
+  test("keeps the comment rule for selectors inside an at-rule body", () => {
+    const media = "@media (forced-colors: active)";
+    const source = `${media} { .control/**/.checked { color: Highlight; } }`;
+    const body = findAtRuleBlock(source, media);
+    expect(body).not.toBeNull();
+    expect(findRuleBlock(body ?? "", ".control.checked")).toBe(
+      "color: Highlight;",
+    );
+    expect(findRuleBlock(body ?? "", ".control .checked")).toBeNull();
+    expect(findRuleBlock(source, ".control.checked")).toBe("color: Highlight;");
+  });
+
+  test("treats a comment in a declaration as a token separator", () => {
+    const source = ".a { margin: 1px/**/2px; color:/* c */red; }";
+    expect(findRuleBlock(source, ".a")).toBe("margin: 1px 2px; color: red;");
+    const wrapped = `@media print { ${source} }`;
+    expect(findAtRuleBlock(wrapped, "@media print")).toContain(
+      "margin: 1px 2px;",
+    );
+  });
+
   test("finds rules nested in at-rules and skips the at-rule blocks", () => {
     const source = [
       "@layer ui {",

@@ -3,6 +3,9 @@
 package layers_test
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,6 +15,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent"
@@ -20,6 +24,31 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 )
+
+// renewalShareLockTracer records the PostgreSQL backend that took the
+// renewal's shared request-row lock. The renewal keeps that lock until its
+// transaction ends, so the backend is the blocker that a concurrent
+// cancellation on another replica must queue behind.
+type renewalShareLockTracer struct {
+	holder atomic.Int32
+}
+
+type renewalShareLockKey struct{}
+
+func (g *renewalShareLockTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	if strings.HasSuffix(q.SQL, "FROM requests WHERE request_id = $1 FOR SHARE") {
+		return context.WithValue(ctx, renewalShareLockKey{}, true)
+	}
+	return ctx
+}
+
+func (g *renewalShareLockTracer) TraceQueryEnd(ctx context.Context, conn *pgx.Conn, q pgx.TraceQueryEndData) {
+	// The end callback runs once the lock is granted, so the recorded backend
+	// holds it. Only the renewal of this world takes the share lock.
+	if q.Err == nil && ctx.Value(renewalShareLockKey{}) != nil {
+		g.holder.Store(int32(conn.PgConn().PID()))
+	}
+}
 
 // TestDevinRenewalRacesCancellationOnAnotherReplica stages a cancellation on a
 // replica without the watcher lease while the lease holder's renewal call is
@@ -76,8 +105,10 @@ func TestDevinRenewalRacesCancellationOnAnotherReplica(t *testing.T) {
 	t.Cleanup(vendor.Close)
 	timing := fastAgentTiming()
 	timing.SyncInterval = 4 * time.Second
+	renewalLock := &renewalShareLockTracer{}
 	w := createDevinWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX, fake,
-		layers.Options{AgentTiming: timing, Devin: devin.Options{BaseURL: vendor.URL}})
+		layers.Options{AgentTiming: timing, Devin: devin.Options{BaseURL: vendor.URL}},
+		testenv.WithQueryTracer(t, renewalLock))
 	w.full()
 	replica := w.env.NewReplica(t, testenv.WithLayerOptions(layers.Options{
 		OwnSand: w.fake, Devin: devin.Options{BaseURL: vendor.URL},
@@ -95,19 +126,43 @@ func TestDevinRenewalRacesCancellationOnAnotherReplica(t *testing.T) {
 		t.Fatal("the renewal call did not start")
 	}
 
+	renewalPID := renewalLock.holder.Load()
+	if renewalPID == 0 {
+		t.Fatal("the renewal did not take its shared request lock before the vendor call")
+	}
+	// A cancellation that returns, or a vendor release that is served, before
+	// the lock wait shows that the database did not order the two replicas.
+	// Either ends the wait below at once instead of after its timeout.
+	early := make(chan error, 2)
 	canceled := make(chan error, 1)
 	go func() {
 		_, err := replica.User(w.org.Admin).Work.CancelRequest(t.Context(), connect.NewRequest(&sandrunv1.CancelRequestRequest{
 			OrganizationId: w.org.ID, RequestId: req.GetRequestId(),
 		}))
 		canceled <- err
+		early <- fmt.Errorf("CancelRequest returned (%v) while the renewal call was still pending", err)
+	}()
+	waitDone := make(chan struct{})
+	defer close(waitDone)
+	go func() {
+		select {
+		case <-releaseServed:
+			early <- errors.New("the vendor served the cancellation's release while the renewal call was still pending")
+		case <-waitDone:
+		}
 	}()
 	// Without the database ordering, the cancellation ends the request and
 	// releases the vendor claim while the renewal call is still pending. With
-	// it, the cancellation waits for the renewal; give both a chance to show.
+	// it, the cancellation's request-row lock waits behind the renewal's
+	// shared lock. Observe that wait before the vendor accepts the renewal,
+	// so a missing overlap fails here instead of passing serially.
+	waitForLockWaiterOrError(t, w.env, lockWait{
+		blockerPID: renewalPID, query: "FROM requests WHERE request_id = $1 FOR UPDATE",
+	}, early)
 	select {
 	case <-releaseServed:
-	case <-time.After(time.Second):
+		t.Fatal("the vendor served the cancellation's release before the renewal settled")
+	default:
 	}
 	openClaim()
 	eventually(t, "the renewal to settle", func() bool { return pendingAdmissions(t, w.env, w.org.ID) == 0 })

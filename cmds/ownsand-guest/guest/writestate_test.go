@@ -14,11 +14,13 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf16"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"google.golang.org/protobuf/proto"
 )
 
 // releaseWriteFiles closes the staging files that the server holds open, as
@@ -1177,6 +1179,9 @@ func TestWriteFinishedUploadSurvivesRestartAndExpiry(t *testing.T) {
 				t.Fatalf("staging record kept after finish: %v", got)
 			}
 			h = restart(t, h, nil)
+			if got, err := os.ReadFile(target); err != nil || string(got) != "final" {
+				t.Fatalf("target after restart %q %v", got, err)
+			}
 			fresh := &ownsandv1.WriteFileRequest{
 				SandboxId: testSandbox, WriteId: newID(t), Path: target, BindingSalt: make([]byte, 32),
 				Data: []byte("later"), Finish: &ownsandv1.WriteFileFinish{SizeBytes: 5},
@@ -1308,6 +1313,101 @@ func TestWriteFinishedRecordFailureIsRetriedBySweep(t *testing.T) {
 	}
 }
 
+// A finish that succeeded but failed its staging cleanup retries the cleanup
+// on a sweep while the receipt is still retained, not only after the retention
+// time.
+func TestWriteFinishedStagingCleanupIsRetriedWhileReceiptIsRetained(t *testing.T) { //nolint:paralleltest // Replaces the staging file remover.
+	h := newHarness(t, nil)
+	releaseOnCleanup(t, h)
+	target := filepath.Join(t.TempDir(), "f")
+	req := &ownsandv1.WriteFileRequest{SandboxId: testSandbox, WriteId: newID(t), Path: target, BindingSalt: make([]byte, 32), Data: []byte("x"), Finish: &ownsandv1.WriteFileFinish{SizeBytes: 1}}
+	stage := tempPath(target, req.GetWriteId())
+	rec := h.srv.writes.recordPath(req.GetWriteId())
+	cleaned := func() bool {
+		h.srv.writes.mu.Lock()
+		defer h.srv.writes.mu.Unlock()
+		entry := h.srv.writes.entries[req.GetWriteId()]
+		return entry != nil && entry.stagingCleaned
+	}
+	var failing atomic.Bool
+	failing.Store(true)
+	var heal func()
+	if runtime.GOOS == "windows" {
+		// A Windows finish renames the staging file onto the target, so no
+		// staging file is left and the remover is never called. Fail the
+		// cleanup through its record instead: a record that cannot be removed
+		// (a directory with a file) keeps the cleanup pending.
+		first := &ownsandv1.WriteFileRequest{SandboxId: testSandbox, WriteId: req.GetWriteId(), Path: target, BindingSalt: make([]byte, 32)}
+		if _, errd := h.write(first); errd != nil {
+			t.Fatal(errd)
+		}
+		if err := os.Remove(rec); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(rec, "blocker"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		heal = func() {
+			if err := os.RemoveAll(rec); err != nil {
+				t.Fatal(err)
+			}
+		}
+	} else {
+		h.srv.writes.removeFile = func(path string) error {
+			if path == stage && failing.Load() {
+				return &fs.PathError{Op: "remove", Path: path, Err: fs.ErrPermission}
+			}
+			return os.Remove(path)
+		}
+		heal = func() { failing.Store(false) }
+	}
+	want, errd := h.write(req)
+	if errd != nil || !want.GetFinished() {
+		t.Fatalf("finish %v %v", want, errd)
+	}
+	if cleaned() {
+		t.Fatal("the injected failure did not leave the cleanup pending")
+	}
+	if runtime.GOOS != "windows" && !exists(t, stage) {
+		t.Fatal("the injected failure did not leave the staging file")
+	}
+	// A sweep inside the receipt window while the failure persists keeps the
+	// entry and the receipt.
+	h.clock.Advance(time.Minute)
+	h.srv.Sweep()
+	if cleaned() {
+		t.Fatal("the cleanup completed while its failure persists")
+	}
+	if runtime.GOOS != "windows" && !exists(t, stage) {
+		t.Fatal("staging file vanished while its removal still fails")
+	}
+	heal()
+	h.clock.Advance(time.Minute)
+	h.srv.Sweep()
+	if !cleaned() {
+		t.Fatal("the sweep did not retry the staging cleanup inside the receipt window")
+	}
+	if exists(t, stage) {
+		t.Fatal("the staging file stayed after the retried cleanup")
+	}
+	if got, _ := os.ReadFile(target); string(got) != "x" {
+		t.Fatalf("target %q", got)
+	}
+	got, errd := h.write(req)
+	if errd != nil || !proto.Equal(got, want) {
+		t.Fatalf("replay %v %v, want %v", got, errd, want)
+	}
+	// After the retention time the receipt is forgotten as before.
+	h.clock.Advance(16 * time.Minute)
+	h.srv.Sweep()
+	h.srv.writes.mu.Lock()
+	entry := h.srv.writes.entries[req.GetWriteId()]
+	h.srv.writes.mu.Unlock()
+	if entry != nil && !entry.publication {
+		t.Fatal("the finished entry outlived the retention time")
+	}
+}
+
 // A staging file lookup that fails for a reason other than a missing file
 // (a transient I/O error, a permission denial) does not show that the file is
 // gone. The record is kept and the write is registered, so the sweep retries
@@ -1428,13 +1528,93 @@ func TestWriteRecoveryIntentFailureLeavesNoStageAndLogsWithoutPath(t *testing.T)
 		t.Fatalf("initialization failure left files: %v, %v", items, err)
 	}
 	out := logs.String()
-	if !strings.Contains(out, "save write intent failed") || !strings.Contains(out, req.GetWriteId()) {
-		t.Fatalf("missing log with the write id: %s", out)
+	// The JSON handler escapes backslashes, so a Windows path in a record never
+	// matches the raw output. Compare against the decoded field values.
+	if found, err := logRecordsContain(out, "save write intent failed"); err != nil || !found {
+		t.Fatalf("missing log for the failed intent save: %v: %s", err, out)
+	}
+	if found, err := logRecordsContain(out, req.GetWriteId()); err != nil || !found {
+		t.Fatalf("missing log with the write id: %v: %s", err, out)
 	}
 	for _, secret := range []string{dir, "secret-name", h.srv.cfg.StateDir} {
-		if strings.Contains(out, secret) {
-			t.Fatalf("log contains %q: %s", secret, out)
+		if found, err := logRecordsContain(out, secret); err != nil || found {
+			t.Fatalf("log contains %q: %v: %s", secret, err, out)
 		}
+	}
+}
+
+// logRecordsContain reports whether any string, at any depth of any JSON log
+// record in out, contains needle once its escapes are decoded. out holds one
+// JSON record per line, as the slog JSON handler writes it.
+func logRecordsContain(out, needle string) (bool, error) {
+	for _, line := range strings.Split(out, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var record any
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			return false, err
+		}
+		if jsonStringsContain(record, needle) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func jsonStringsContain(value any, needle string) bool {
+	switch v := value.(type) {
+	case string:
+		return strings.Contains(v, needle)
+	case []any:
+		for _, item := range v {
+			if jsonStringsContain(item, needle) {
+				return true
+			}
+		}
+	case map[string]any:
+		for key, item := range v {
+			if strings.Contains(key, needle) || jsonStringsContain(item, needle) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func TestLogRecordsContain(t *testing.T) {
+	t.Parallel()
+	// A Windows directory without its basename: the raw JSON holds the doubled
+	// backslashes, so a plain substring check on the raw output misses it.
+	const winDir = `C:\Users\sandbox\work`
+	var logs syncBuffer
+	logger := slog.New(slog.NewJSONHandler(&logs, nil))
+	logger.Info("clean record", "write_id", "w1")
+	logger.Error("leaky record", "write_id", "w2", "nested", slog.GroupValue(slog.String("dir", winDir)))
+	raw := logs.String()
+	if strings.Contains(raw, winDir) {
+		t.Fatalf("raw output unexpectedly holds the unescaped path: %s", raw)
+	}
+	for _, tc := range []struct {
+		name   string
+		out    string
+		needle string
+		want   bool
+	}{
+		{"decoded windows directory in a nested field", raw, winDir, true},
+		{"escaped form is not a decoded value", raw, `C:\\Users`, false},
+		{"top-level message", raw, "clean record", true},
+		{"absent value", raw, "secret-name", false},
+		{"empty output", "", "x", false},
+		{"clean record only", strings.SplitAfter(raw, "\n")[0], winDir, false},
+	} {
+		got, err := logRecordsContain(tc.out, tc.needle)
+		if err != nil || got != tc.want {
+			t.Errorf("%s: logRecordsContain(%q) = %v, %v; want %v", tc.name, tc.needle, got, err, tc.want)
+		}
+	}
+	if _, err := logRecordsContain("not json\n", "x"); err == nil {
+		t.Error("a malformed record must be reported")
 	}
 }
 
@@ -1689,13 +1869,101 @@ func TestSaveWriteStatePublishesPrivateRecord(t *testing.T) {
 			}
 		}
 		if runtime.GOOS != "windows" {
-			if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
-				t.Fatalf("durable=%v: record mode %v, %v; want 0600", durable, info.Mode().Perm(), err)
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatalf("durable=%v: stat %s: %v", durable, path, err)
+			}
+			if info.Mode().Perm() != 0o600 {
+				t.Fatalf("durable=%v: record mode %v; want 0600", durable, info.Mode().Perm())
 			}
 		}
 		entries, err := os.ReadDir(dir)
 		if err != nil || len(entries) != 1 {
 			t.Fatalf("durable=%v: directory holds %v, %v; want only the record", durable, entries, err)
 		}
+	}
+}
+
+// The retention deadline is enforced when a call is admitted, not only by the
+// periodic sweep: a continuation at or after the deadline returns not_found
+// before it writes, publishes or refreshes the expiry, even when no sweep ran.
+func TestWriteContinuationAfterDeadlineIsNotFoundWithoutSweep(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, nil)
+	target, req := startPartialWrite(t, h)
+	tmp := tempPath(target, req.GetWriteId())
+	h.clock.Advance(10 * time.Minute)
+	// A rejected chunk does not move the deadline.
+	bad := &ownsandv1.WriteFileRequest{SandboxId: testSandbox, WriteId: req.GetWriteId(), Data: []byte("PARTIAL")}
+	if _, errd := h.write(bad); errd.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION {
+		t.Fatalf("overlapping chunk with other content: %v", errd)
+	}
+	h.clock.Advance(5*time.Minute - time.Nanosecond)
+	// Just before the deadline the retry is admitted and refreshes the expiry.
+	ok := &ownsandv1.WriteFileRequest{SandboxId: testSandbox, WriteId: req.GetWriteId(), Offset: 7, Data: []byte("more")}
+	if _, errd := h.write(ok); errd != nil {
+		t.Fatalf("retry before the deadline: %v", errd)
+	}
+	h.clock.Advance(15*time.Minute - time.Nanosecond)
+	if _, errd := h.write(ok); errd != nil {
+		t.Fatalf("retry before the refreshed deadline: %v", errd)
+	}
+	h.clock.Advance(15 * time.Minute)
+	fin := &ownsandv1.WriteFileRequest{SandboxId: testSandbox, WriteId: req.GetWriteId(), Offset: 11, Data: []byte("!"), Finish: &ownsandv1.WriteFileFinish{SizeBytes: 12}}
+	if _, errd := h.write(fin); errd.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND {
+		t.Fatalf("continuation at the deadline: %v", errd)
+	}
+	// The expired write published nothing and a later call stays not_found.
+	assertTargetContent(t, target, "old")
+	if _, errd := h.write(fin); errd.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND {
+		t.Fatalf("second continuation after the deadline: %v", errd)
+	}
+	// The next sweep still cleans up the staging file.
+	h.srv.Sweep()
+	if exists(t, tmp) {
+		t.Fatal("sweep kept the staging file of an expired write")
+	}
+	assertTargetContent(t, target, "old")
+}
+
+// A finish replay at or after the retention time since the successful finish
+// returns not_found and leaves the destination intact. A replay inside the
+// window returns the receipt without extending the retention.
+func TestWriteFinishReplayAfterDeadlineIsNotFoundWithoutSweep(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, nil)
+	target, req := startPartialWrite(t, h)
+	fin := &ownsandv1.WriteFileRequest{SandboxId: testSandbox, WriteId: req.GetWriteId(), Offset: 7, Data: []byte("more"), Finish: &ownsandv1.WriteFileFinish{SizeBytes: 11}}
+	if _, errd := h.write(fin); errd != nil {
+		t.Fatal(errd)
+	}
+	assertTargetContent(t, target, "partialmore")
+	h.clock.Advance(15*time.Minute - time.Nanosecond)
+	resp, errd := h.write(fin)
+	if errd != nil || !resp.GetFinished() {
+		t.Fatalf("replay before the deadline: %v %v", resp, errd)
+	}
+	// The replay did not extend the retention: one nanosecond later the
+	// deadline since the finish is reached.
+	h.clock.Advance(time.Nanosecond)
+	if _, errd := h.write(fin); errd.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND {
+		t.Fatalf("replay at the deadline: %v", errd)
+	}
+	assertTargetContent(t, target, "partialmore")
+	h.srv.Sweep()
+	assertTargetContent(t, target, "partialmore")
+	if _, errd := h.write(fin); errd.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND {
+		t.Fatalf("replay after the sweep: %v", errd)
+	}
+}
+
+func assertTargetContent(t *testing.T, path, want string) {
+	t.Helper()
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != want {
+		t.Fatalf("%s = %q, want %q", path, got, want)
 	}
 }

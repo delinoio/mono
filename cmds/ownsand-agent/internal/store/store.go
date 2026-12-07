@@ -510,10 +510,25 @@ func (s *Store) PublishSnapshot(ctx context.Context, id string) error {
 	return replaceSnapshotFile(ctx, filepath.Join(dir, stagedSnapshot), filepath.Join(dir, snapshotRecord))
 }
 
-// DeleteSnapshot deletes a snapshot with its content.
+// DeleteSnapshot deletes a snapshot with its content. It removes the
+// published record first and flushes the snapshot directory, and only then
+// deletes the rest of the tree. A removal that fails partway therefore never
+// leaves a published record next to partly deleted content: the directory
+// without a record is unusable, LoadSnapshots hands it to handleIncomplete at
+// the next start, and a repeated DeleteSnapshot finishes the removal.
 func (s *Store) DeleteSnapshot(id string) error {
 	dir, err := s.SnapshotDir(id)
 	if err != nil {
+		return err
+	}
+	if err := removeFile(filepath.Join(dir, snapshotRecord)); err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		// A missing record may mean that an earlier removal deleted it and
+		// failed to flush the directory. Flush again before the content goes.
+	}
+	if err := s.syncSnapshotDirectory(dir); err != nil {
 		return err
 	}
 	return removeAll(dir)

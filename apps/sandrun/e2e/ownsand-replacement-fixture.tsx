@@ -54,11 +54,17 @@ let response = linkResponse(
   MOCK_IDS.ownsandAcmeLink,
 );
 const replacementId = "0193b000-0000-7000-8000-0000000000a3";
-const removals: (string | null)[] = [];
+const removals: {
+  organizationId: string;
+  expectedOwnsandLinkId: string | null;
+}[] = [];
 const fixture = createRouterTransport((router) => {
   router.rpc(getOwnSandLink, () => response);
-  router.rpc(removeOwnSandLink, ({ expectedOwnsandLinkId }) => {
-    removals.push(expectedOwnsandLinkId ?? null);
+  router.rpc(removeOwnSandLink, ({ organizationId, expectedOwnsandLinkId }) => {
+    removals.push({
+      organizationId,
+      expectedOwnsandLinkId: expectedOwnsandLinkId ?? null,
+    });
     if (response.link?.ownsandLinkId !== expectedOwnsandLinkId) {
       throw new ConnectError(
         "the OwnSand link changed; refresh and try again",

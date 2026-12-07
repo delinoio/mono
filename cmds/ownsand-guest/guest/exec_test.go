@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -105,6 +106,82 @@ func TestExecStartFailures(t *testing.T) {
 		if len(evs) != 2 || evs[0].GetStarted() == nil || evs[1].GetFailed().GetReason() != c.want {
 			t.Errorf("%v: events %v", c.req.GetCommand(), evs)
 		}
+	}
+}
+
+func TestExecWorkingDirectory(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, nil)
+	file := filepath.Join(t.TempDir(), "plain-file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name string
+		dir  string
+	}{
+		{"missing", filepath.Join(t.TempDir(), "missing")},
+		{"regular file", file},
+		{"below a regular file", filepath.Join(file, "child")},
+	}
+	for _, c := range cases {
+		req := execReq(t, "/bin/true")
+		req.WorkingDirectory = c.dir
+		evs := h.runExec(req)
+		if len(evs) != 2 || evs[0].GetStarted() == nil ||
+			evs[1].GetFailed().GetReason() != ownsandv1.ExecFailureReason_EXEC_FAILURE_REASON_WORKING_DIRECTORY_INVALID {
+			t.Errorf("%s: events %v", c.name, evs)
+		}
+	}
+}
+
+func TestExecWorkingDirectoryInspectionFailure(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	h := newHarness(t, nil)
+	locked := t.TempDir()
+	dir := filepath.Join(locked, "work")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	req := execReq(t, "/bin/true")
+	req.WorkingDirectory = dir
+	assertWorkingDirectoryUninspectable(t, h.runExec(req), dir)
+}
+
+func TestExecWorkingDirectorySyntheticInspectionError(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, nil)
+	dir := t.TempDir()
+	h.srv.execs.mu.Lock()
+	h.srv.execs.statWorkingDirectory = func(name string) (fs.FileInfo, error) {
+		return nil, &fs.PathError{Op: "stat", Path: name, Err: syscall.EIO}
+	}
+	h.srv.execs.mu.Unlock()
+	req := execReq(t, "/bin/true")
+	req.WorkingDirectory = dir
+	assertWorkingDirectoryUninspectable(t, h.runExec(req), dir)
+}
+
+// assertWorkingDirectoryUninspectable checks that an inspection error that is
+// not an absent path is OTHER and that the message names no path.
+func assertWorkingDirectoryUninspectable(t *testing.T, evs []*ownsandv1.ExecEvent, dir string) {
+	t.Helper()
+	if len(evs) != 2 || evs[0].GetStarted() == nil {
+		t.Fatalf("events %v", evs)
+	}
+	failed := evs[1].GetFailed()
+	if failed.GetReason() != ownsandv1.ExecFailureReason_EXEC_FAILURE_REASON_OTHER {
+		t.Fatalf("reason %v, want OTHER", failed)
+	}
+	if failed.GetMessage() != "working directory could not be inspected" || strings.Contains(failed.GetMessage(), dir) {
+		t.Fatalf("message %q", failed.GetMessage())
 	}
 }
 
@@ -256,48 +333,6 @@ while :; do sleep 0.05; done`
 	}
 }
 
-// A pending SIGKILL must not outlive its process group: once every member is
-// gone the group id can be reused by an unrelated process group, so the
-// escalation ends at that point and not at the end of the grace period.
-func TestExecTimeoutDropsKillWhenGroupEmpties(t *testing.T) {
-	t.Parallel()
-	h := newHarness(t, nil)
-	h.srv.execs.mu.Lock()
-	h.srv.execs.killGrace = 30 * time.Second
-	h.srv.execs.groupPoll = 20 * time.Millisecond
-	h.srv.execs.mu.Unlock()
-	dir := t.TempDir()
-	pidFile, exitFile := filepath.Join(dir, "child.pid"), filepath.Join(dir, "exit")
-	releaseChild := func() {
-		if err := os.WriteFile(exitFile, nil, 0o600); err != nil {
-			t.Errorf("release fixture child: %v", err)
-		}
-	}
-	t.Cleanup(releaseChild)
-	// The child ignores SIGTERM and exits on its own after the test observes
-	// that it survived the leader's exit.
-	script := `trap 'exit 0' TERM
-sh -c 'trap "" TERM; printf "%s\n" "$$" > "$PID_FILE"
-while [ ! -e "$EXIT_FILE" ]; do sleep 0.05; done' >/dev/null 2>&1 &
-while :; do sleep 0.05; done`
-	req := execReq(t, "/bin/sh", "-c", script)
-	req.Env = map[string]string{"PID_FILE": pidFile, "EXIT_FILE": exitFile}
-	req.Timeout = durationpb.New(200 * time.Millisecond)
-	armed := controlExecTimeout(h)
-	collect := h.startExecWithin(req)
-	childPid := readPidFile(t, pidFile)
-	deliverExecTimeout(t, armed)
-	evs := collect()
-	if err := requireExplicitZeroExit(evs[len(evs)-1], true); err != nil {
-		t.Fatal(err)
-	}
-	if !pidRunning(childPid) {
-		t.Fatal("the child did not survive SIGTERM")
-	}
-	releaseChild()
-	waitForEscalation(t, &h.srv.execs.escalations)
-}
-
 func TestExecNoKillWhenCommandEndsBeforeTimeout(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, nil)
@@ -394,15 +429,28 @@ func releaseFixtureChild(t *testing.T, release string) {
 	}
 }
 
+// unexpectedFirstFrame is the error awaitStarted returns when the first frame
+// of the stream is not an exec started event. It carries the received frame so
+// that a test can tell this failure apart from a failed receive.
+type unexpectedFirstFrame struct {
+	frame *ownsandv1.DataFrame
+}
+
+func (e *unexpectedFirstFrame) Error() string {
+	return fmt.Sprintf("first frame %v is not an exec started event", e.frame)
+}
+
 // awaitStarted receives the first frame of the stream and reports an error
 // when it is not an exec started event, or when the stream context ends first.
+// A frame that is not a started event is reported as *unexpectedFirstFrame; a
+// failed receive keeps its own error wrapped.
 func (s *stream) awaitStarted() error {
 	resp, err := s.s.Receive()
 	if err != nil {
 		return fmt.Errorf("receive first exec event: %w", err)
 	}
 	if f := resp.GetFrame(); f.GetExecEvent().GetStarted() == nil {
-		return fmt.Errorf("first frame %v is not an exec started event", f)
+		return &unexpectedFirstFrame{frame: f}
 	}
 	return nil
 }
@@ -433,8 +481,16 @@ func TestAwaitStartedFailsOnUnexpectedFirstEvent(t *testing.T) {
 	defer cancel()
 	s := h.open(ctx)
 	s.send(1, &ownsandv1.AttachExecRequest{SandboxId: testSandbox, ExecId: newID(t)})
-	if err := s.awaitStarted(); err == nil {
-		t.Fatal("awaitStarted accepted a not-found error frame")
+	err := s.awaitStarted()
+	var unexpected *unexpectedFirstFrame
+	if !errors.As(err, &unexpected) {
+		t.Fatalf("awaitStarted error = %v, want the received unexpected first frame", err)
+	}
+	if got := unexpected.frame.GetStreamId(); got != 1 {
+		t.Fatalf("first frame stream id = %d, want 1", got)
+	}
+	if got := unexpected.frame.GetError().GetCode(); got != ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND {
+		t.Fatalf("first frame error code = %v, want %v", got, ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND)
 	}
 	cancel()
 	if ctx.Err() == nil {

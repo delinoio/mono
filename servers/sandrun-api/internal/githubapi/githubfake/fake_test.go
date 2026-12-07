@@ -7,7 +7,10 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/delinoio/mono/servers/sandrun-api/internal/githubapi"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/githubapi/githubfake"
@@ -76,5 +79,149 @@ func TestListFailedDeliveriesIncludesFinalRedirect(t *testing.T) {
 	if got := list("?status=failure"); len(got) != 1 ||
 		got[0].GUID != redirectGUID || got[0].StatusCode != http.StatusFound {
 		t.Fatalf("failed deliveries = %+v, want only the final 302", got)
+	}
+}
+
+func TestSendDoesNotFollowRedirects(t *testing.T) {
+	t.Parallel()
+	var destinationRequests atomic.Int64
+	destination := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		destinationRequests.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(destination.Close)
+
+	var redirectingRequests atomic.Int64
+	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Header.Get("X-GitHub-Event") {
+		case "redirect_fixture":
+			redirectingRequests.Add(1)
+			w.Header().Set("Location", destination.URL)
+			w.WriteHeader(http.StatusFound)
+		case "direct_fixture":
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	t.Cleanup(receiver.Close)
+
+	fake := githubfake.New(nil)
+	t.Cleanup(fake.Server.Close)
+	redirectFollowingClient := receiver.Client()
+	redirectFollowingClient.CheckRedirect = nil
+	fake.Target, fake.TargetClient = receiver.URL, redirectFollowingClient
+
+	client := githubapi.New(fake.Config(), fake.Server.Client(), slog.New(slog.DiscardHandler), nil)
+	token, err := client.AppJWT()
+	if err != nil {
+		t.Fatal(err)
+	}
+	do := func(method, path string) (int, []githubapi.Delivery) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), method, fake.Server.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := fake.Server.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var deliveries []githubapi.Delivery
+		if method == http.MethodGet {
+			if err := json.NewDecoder(resp.Body).Decode(&deliveries); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return resp.StatusCode, deliveries
+	}
+
+	redirectGUID, status := fake.Send("redirect_fixture", nil)
+	if status != http.StatusFound {
+		t.Fatalf("redirecting receiver status = %d, want the first response 302", status)
+	}
+	if got := destinationRequests.Load(); got != 0 {
+		t.Fatalf("redirect destination received %d requests, want 0", got)
+	}
+	_, failures := do(http.MethodGet, "/app/hook/deliveries?status=failure")
+	if len(failures) != 1 || failures[0].GUID != redirectGUID || failures[0].StatusCode != http.StatusFound {
+		t.Fatalf("failed deliveries = %+v, want only the first-response 302", failures)
+	}
+
+	// Redelivery uses the same sender, so it records 302 again.
+	if code, _ := do(http.MethodPost, "/app/hook/deliveries/"+strconv.FormatInt(failures[0].ID, 10)+"/attempts"); code != http.StatusAccepted {
+		t.Fatalf("redeliver returned HTTP %d, want 202", code)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		_, failures = do(http.MethodGet, "/app/hook/deliveries?status=failure")
+		if len(failures) == 2 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(failures) != 2 {
+		t.Fatalf("failed deliveries after redelivery = %+v, want two 302 attempts", failures)
+	}
+	for _, d := range failures {
+		if d.StatusCode != http.StatusFound || d.GUID != redirectGUID {
+			t.Fatalf("failed delivery = %+v, want 302 for %s", d, redirectGUID)
+		}
+	}
+	if got := destinationRequests.Load(); got != 0 {
+		t.Fatalf("redirect destination received %d requests after redelivery, want 0", got)
+	}
+	if got := redirectingRequests.Load(); got != 2 {
+		t.Fatalf("redirecting receiver received %d requests, want 2", got)
+	}
+
+	// A direct 204 stays successful.
+	if _, status := fake.Send("direct_fixture", nil); status != http.StatusNoContent {
+		t.Fatalf("direct receiver status = %d, want 204", status)
+	}
+
+	// The caller's client keeps its own redirect policy.
+	if redirectFollowingClient.CheckRedirect != nil {
+		t.Fatal("SendRaw changed the redirect policy of the supplied client")
+	}
+}
+
+func TestSendTransportFailureRecords502(t *testing.T) {
+	t.Parallel()
+	receiver := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	target, targetClient := receiver.URL, receiver.Client()
+	receiver.Close()
+
+	fake := githubfake.New(nil)
+	t.Cleanup(fake.Server.Close)
+	fake.Target, fake.TargetClient = target, targetClient
+	guid, status := fake.Send("unreachable_fixture", nil)
+	if status != 0 {
+		t.Fatalf("unreachable receiver status = %d, want 0", status)
+	}
+
+	client := githubapi.New(fake.Config(), fake.Server.Client(), slog.New(slog.DiscardHandler), nil)
+	token, err := client.AppJWT()
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, fake.Server.URL+"/app/hook/deliveries?status=failure", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := fake.Server.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var deliveries []githubapi.Delivery
+	if err := json.NewDecoder(resp.Body).Decode(&deliveries); err != nil {
+		t.Fatal(err)
+	}
+	if len(deliveries) != 1 || deliveries[0].GUID != guid || deliveries[0].StatusCode != http.StatusBadGateway {
+		t.Fatalf("failed deliveries = %+v, want one 502", deliveries)
 	}
 }

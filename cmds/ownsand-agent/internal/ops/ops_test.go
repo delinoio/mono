@@ -22,6 +22,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -52,6 +53,15 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		os.RemoveAll(dir)
 		panic(fmt.Sprintf("build guest helper: %v\n%s", err, out))
+	}
+	// The process runtime starts the helper with the environment of this test
+	// binary, and the helper exits before it listens when its inherited
+	// OWNSAND_GUEST_LOG_LEVEL is invalid. Pin a known level, before any test
+	// runs, so a log level in the caller's shell cannot stop the fixtures
+	// before their assertions. The helper still validates its level.
+	if err := os.Setenv("OWNSAND_GUEST_LOG_LEVEL", "info"); err != nil {
+		os.RemoveAll(dir)
+		panic(err)
 	}
 	code := m.Run()
 	os.RemoveAll(dir)
@@ -801,6 +811,14 @@ func TestFenceForRemovalStopsExecRecordWrites(t *testing.T) {
 		once.Do(func() { close(entered) })
 		<-release
 	})
+	// Open the gate on every exit after the hook is installed. Sweep holds the
+	// dispatcher lock across the blocked save, so an early t.Fatal would
+	// otherwise make the dispatcher Close in newEnv's cleanup wait forever.
+	// Cleanups run last in, first out, so this runs before that Close. The
+	// normal release below calls it too; the Once makes the second call a no-op.
+	var releaseOnce sync.Once
+	releaseGate := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseGate)
 	swept := make(chan struct{})
 	go func() {
 		defer close(swept)
@@ -821,7 +839,7 @@ func TestFenceForRemovalStopsExecRecordWrites(t *testing.T) {
 		t.Fatal("the fence returned while a save was in flight")
 	case <-time.After(100 * time.Millisecond):
 	}
-	close(release)
+	releaseGate()
 	for _, c := range []chan struct{}{swept, fenced} {
 		select {
 		case <-c:
@@ -928,16 +946,29 @@ func TestAttachOffsetsAndPaused(t *testing.T) {
 // hang it until the test binary times out.
 const waitBound = 15 * time.Second
 
+// waitPollInterval is the longest pause between two polls of waitUntil.
+const waitPollInterval = 10 * time.Millisecond
+
 // waitUntil polls cond until it holds and reports whether it held within bound.
+// A poll that returns true after the deadline does not count as success, and a
+// pause never runs past the deadline.
 func waitUntil(bound time.Duration, cond func() bool) bool {
 	deadline := time.Now().Add(bound)
-	for !cond() {
-		if time.Now().After(deadline) {
+	for {
+		held := cond()
+		now := time.Now()
+		if now.After(deadline) {
 			return false
 		}
-		time.Sleep(10 * time.Millisecond)
+		if held {
+			return true
+		}
+		remaining := deadline.Sub(now)
+		if remaining <= 0 {
+			return false
+		}
+		time.Sleep(min(waitPollInterval, remaining))
 	}
-	return true
 }
 
 // awaitOutcome receives the outcome of an exec and reports whether it arrived
@@ -974,6 +1005,36 @@ func TestWaitHelpersAreBounded(t *testing.T) {
 	if out, ok := awaitOutcome(done, bound); !ok || !out.Finished {
 		t.Fatalf("awaitOutcome: %+v %v", out, ok)
 	}
+}
+
+func TestWaitUntilRejectsLateSuccess(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		// The condition takes 2ms to answer, so its true answer arrives after
+		// the 1ms deadline and must not count as success.
+		if waitUntil(time.Millisecond, func() bool {
+			time.Sleep(2 * time.Millisecond)
+			return true
+		}) {
+			t.Fatal("waitUntil accepted a condition that held only after the deadline")
+		}
+
+		// A condition that holds at the deadline is still timely.
+		begin := time.Now()
+		if !waitUntil(25*time.Millisecond, func() bool { return time.Since(begin) >= 20*time.Millisecond }) {
+			t.Fatal("waitUntil missed a condition that holds before the deadline")
+		}
+
+		// The pause is capped to the time left, so the wait never ends later
+		// than the bound.
+		begin = time.Now()
+		if waitUntil(15*time.Millisecond, func() bool { return false }) {
+			t.Fatal("waitUntil reported a condition that never holds")
+		}
+		if elapsed := time.Since(begin); elapsed != 15*time.Millisecond {
+			t.Fatalf("waitUntil took %v for a 15ms bound", elapsed)
+		}
+	})
 }
 
 func TestExecSandboxEnded(t *testing.T) {

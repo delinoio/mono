@@ -11,6 +11,9 @@ import (
 )
 
 func TestMigrationConnConfigUsesOnlyUTCTimeZone(t *testing.T) {
+	// Skip service lookup so the parsed startup parameters come only from the URL.
+	t.Setenv("PGSERVICE", "")
+
 	config, err := pgx.ParseConfig("postgres://localhost/ownsand?timezone=America/Los_Angeles&TimeZone=Pacific/Kiritimati&TIMEZONE=Asia/Seoul&application_name=ownsand")
 	if err != nil {
 		t.Fatal(err)

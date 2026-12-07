@@ -3,6 +3,7 @@
 package api_test
 
 import (
+	"bytes"
 	"context"
 	"testing"
 
@@ -127,6 +128,17 @@ func commandKinds(a *testenv.FakeAgent) []string {
 	return out
 }
 
+// storedMacModels reads the macOS hardware models that the server stores for
+// the device in its capabilities.
+func storedMacModels(t *testing.T, org *testenv.Org, deviceID string) [][]byte {
+	t.Helper()
+	got, err := org.OwnerClient.Device.GetDevice(context.Background(), connect.NewRequest(&ownsandv1.GetDeviceRequest{OrganizationId: org.ID, DeviceId: deviceID}))
+	if err != nil {
+		t.Fatalf("get device %s: %v", deviceID, err)
+	}
+	return got.Msg.GetDevice().GetCapabilities().GetMacosHardwareModels()
+}
+
 func importModel(a *testenv.FakeAgent) []byte {
 	for _, cmd := range a.Commands() {
 		if imp := cmd.GetImportSnapshot(); imp != nil {
@@ -233,6 +245,11 @@ func TestMacOSReuseAfterImportBeforeCapabilityReport(t *testing.T) {
 				t.Fatalf("create: %v", err)
 			}
 			waitState(t, c, org.ID, sb.GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_FAILED)
+			// The rejected import must not add the snapshot model (macModelA)
+			// to the stored capabilities: only the reported model remains.
+			if got := storedMacModels(t, org, devB.ID); len(got) != 1 || !bytes.Equal(got[0], macModelB) {
+				t.Fatalf("stored hardware models after a rejected import = %q, want [%q]", got, macModelB)
+			}
 		}
 		// The device stays a model-unknown device: each create imports again
 		// and the agent rejects it again.

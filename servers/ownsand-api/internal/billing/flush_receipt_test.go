@@ -801,24 +801,54 @@ func TestFlushLostCommitsWithConcurrentAdds(t *testing.T) {
 	const first, second = 50, 100 // the rest of the adds is the third part
 	var phase1, phase2, phase3 sync.WaitGroup
 	gate2, gate3 := make(chan struct{}), make(chan struct{})
+	// teardown stops and joins the writers when the test ends before a gate
+	// opens (a failed assertion between the phases): they select on the gates
+	// and on teardown, so none stays blocked on a gate that never opens. It
+	// runs before the fixture cleanup that was registered earlier.
+	teardown := make(chan struct{})
+	var started sync.WaitGroup
+	t.Cleanup(func() {
+		close(teardown)
+		started.Wait()
+	})
 	for range writers {
 		phase1.Add(1)
 		phase2.Add(1)
 		phase3.Add(1)
+		started.Add(1)
 		go func() {
-			add := func(n int) {
+			defer started.Done()
+			add := func(n int) bool {
 				for range n {
+					select {
+					case <-teardown:
+						return false
+					default:
+					}
 					m.Add(org1, classA, t0.Add(time.Minute), 1)
 					time.Sleep(50 * time.Microsecond)
 				}
+				return true
 			}
-			add(first)
+			wait := func(gate <-chan struct{}) bool {
+				select {
+				case <-gate:
+					return true
+				case <-teardown:
+					return false
+				}
+			}
+			if !add(first) {
+				return
+			}
 			phase1.Done()
-			<-gate2
-			add(second)
+			if !wait(gate2) || !add(second) {
+				return
+			}
 			phase2.Done()
-			<-gate3
-			add(adds - first - second)
+			if !wait(gate3) || !add(adds-first-second) {
+				return
+			}
 			phase3.Done()
 		}()
 	}

@@ -260,7 +260,7 @@
   "apiKeys.createDialog.expiryDays.other": "{count} 天",
   "apiKeys.secretDialog.title": "你的新个人 API 密钥",
   "apiKeys.secretDialog.label": "API 密钥",
-  "apiKeys.secretDialog.hint": "此密钥仅适用于开发会话。使用 SandRun CLI 或 {command} 时，请将其设为 {variable}。",
+  "apiKeys.secretDialog.hint": "此密钥仅适用于开发会话。使用 SandRun CLI 或 {command} 时，请将此密钥设置到 {variable} 中。",
   "apiKeys.revokeDialog.title": "撤销 {name}（{reference}）？",
   "apiKeys.revokeDialog.titleUnnamed": "撤销此密钥？",
   "apiKeys.revokeDialog.description": "撤销后，程序将无法使用此密钥。此操作无法撤销。",

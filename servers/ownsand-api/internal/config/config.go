@@ -455,6 +455,9 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 			u.ForceQuery || u.User != nil || u.Fragment != "" || strings.Contains(v, "#") {
 			return Config{}, fmt.Errorf("%s must be an origin such as https://accounts.api.delino.io", EnvAccountsAPIOrigin)
 		}
+		if hostHasWhitespaceOrControl(u) {
+			return Config{}, errHostWhitespace(EnvAccountsAPIOrigin)
+		}
 		cfg.Accounts.APIOrigin = strings.TrimSuffix(v, "/")
 	}
 	if a := cfg.Accounts; a.TokenEndpoint != "" || a.ClientID != "" || a.ClientSecret != "" {
@@ -523,7 +526,25 @@ func validateURL(name, value string) error {
 	if err != nil || !validHTTPURL(u) {
 		return fmt.Errorf("%s must be an http or https URL", name)
 	}
+	if hostHasWhitespaceOrControl(u) {
+		return errHostWhitespace(name)
+	}
 	return nil
+}
+
+// hostHasWhitespaceOrControl reports whether the decoded host name of u holds
+// a Unicode whitespace or control character. url.Parse decodes percent-escapes
+// in a host, so a value such as "svc%C2%A0.example.test" keeps a Unicode space
+// in Hostname, and a literal U+3000 passes the parser as well. A request to
+// such a host fails on every use, so callers reject the value at startup.
+func hostHasWhitespaceOrControl(u *url.URL) bool {
+	return strings.IndexFunc(u.Hostname(), func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0
+}
+
+// errHostWhitespace names the setting and omits the value, because the value
+// can carry the configured host.
+func errHostWhitespace(name string) error {
+	return fmt.Errorf("%s must have a host name without whitespace or control characters", name)
 }
 
 // parseRelayOrigin returns the canonical form of an http or https origin
@@ -565,15 +586,9 @@ func validateR2Endpoint(value string) error {
 	if strings.ContainsAny(value, "?#") {
 		return fmt.Errorf("%s must be an account endpoint without a query or fragment", EnvR2Endpoint)
 	}
-	// validateURL has already parsed value, so Parse cannot fail here.
+	// validateURL has already parsed value, so Parse cannot fail here, and it
+	// has rejected a host name with whitespace or control characters.
 	u, _ := url.Parse(value)
-	// url.Parse decodes percent-escapes in a host, so a value such as
-	// "r2%C2%A0.example.test" keeps a Unicode space in Hostname. The request
-	// would then fail on every use, so reject the value at startup. The error
-	// omits the value because it can carry the configured host.
-	if strings.IndexFunc(u.Hostname(), func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
-		return fmt.Errorf("%s must have a host name without whitespace or control characters", EnvR2Endpoint)
-	}
 	if u.Path != "" && u.Path != "/" {
 		return fmt.Errorf("%s must be an account endpoint without a path such as https://<account>.r2.cloudflarestorage.com", EnvR2Endpoint)
 	}

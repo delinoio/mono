@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
+  existsSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -23,20 +24,52 @@ const posixOnly = {
 };
 const SecretValue = "super-secret-value-do-not-print";
 
+const LinkedProjectId = "11111111-1111-4111-8111-111111111111";
+const LinkedOrganizationId = "22222222-2222-4222-8222-222222222222";
+const ForeignProjectId = "99999999-9999-4999-8999-999999999999";
+const ForeignToken = "foreign-token-do-not-use";
+const SelectorNames = [
+  "INFISICAL_TOKEN",
+  "INFISICAL_UNIVERSAL_AUTH_ACCESS_TOKEN",
+  "TOKEN",
+  "INFISICAL_PROJECT_ID",
+];
+
+function skillText() {
+  return readFileSync(skillPath, "utf8");
+}
+
+function shBlocks() {
+  return [...skillText().matchAll(/```sh\n([\s\S]*?)```/g)].map(
+    (match) => match[1],
+  );
+}
+
 // Extracts the documented name-inventory command (the first sh block that runs
 // `infisical export`) from the skill.
 function inventoryCommand() {
-  const blocks = [
-    ...readFileSync(skillPath, "utf8").matchAll(/```sh\n([\s\S]*?)```/g),
-  ];
-  const block = blocks.find((match) => match[1].includes("infisical export"));
+  const block = shBlocks().find((text) => text.includes("infisical export"));
   assert.ok(block, "the skill documents an infisical export command");
-  return block[1].replace("<folder>", "/servers/example");
+  return block.replace("<folder>", "/servers/example");
+}
+
+// Extracts the documented target-resolution block (the sh block that looks up
+// the linked project).
+function targetCommand() {
+  const block = shBlocks().find((text) =>
+    text.includes("infisical secrets-manager projects get"),
+  );
+  assert.ok(block, "the skill documents a target resolution command");
+  return block;
 }
 
 // A fake CLI that follows the real CLI's logging: it reads LOG_LEVEL and
 // LOG_DESTINATION from the environment and, unless a flag overrides them,
-// prints debug lines to stdout before the JSON.
+// prints debug lines to stdout before the JSON. It also follows the real CLI's
+// project selection: INFISICAL_PROJECT_ID and token variables win over the
+// project in `.infisical.yaml` of the working directory. Every call appends the
+// selectors that it saw, the project that it resolved and its arguments to the
+// file named by CALL_LOG.
 function writeFakeCli(dir) {
   const path = join(dir, "infisical");
   writeFileSync(
@@ -50,6 +83,9 @@ for arg in "$@"; do
     --log-destination=*) destination="\${arg#--log-destination=}" ;;
   esac
 done
+linked=$(sed -n 's/^[[:space:]]*project-id:[[:space:]]*//p' .infisical.yaml | head -n 1)
+project="\${INFISICAL_PROJECT_ID:-$linked}"
+echo "project=$project token=\${INFISICAL_TOKEN-unset} ua=\${INFISICAL_UNIVERSAL_AUTH_ACCESS_TOKEN-unset} legacy=\${TOKEN-unset} args=$*" >> "$CALL_LOG"
 if [ "$level" = debug ]; then
   if [ "$destination" = stdout ]; then
     echo "DBG fetching secrets"
@@ -57,24 +93,65 @@ if [ "$level" = debug ]; then
     echo "DBG fetching secrets" >&2
   fi
 fi
-echo '[{"key":"B_NAME","value":"${SecretValue}"},{"key":"A_NAME","value":"${SecretValue}"}]'
+case "$1 $2 $3" in
+  "secrets-manager projects get")
+    echo '{"id":"'"$4"'","name":"Dev Project","slug":"dev-project","type":"secret-manager","orgId":"${LinkedOrganizationId}"}'
+    ;;
+  "org list "*)
+    printf '*\tDev Org\tdev-org\t${LinkedOrganizationId}\n \tOther Org\tother-org\t${ForeignProjectId}\n'
+    ;;
+  *)
+    echo '[{"key":"B_NAME","value":"${SecretValue}"},{"key":"A_NAME","value":"${SecretValue}"}]'
+    ;;
+esac
 `,
   );
   chmodSync(path, 0o755);
+}
+
+// A temporary checkout root that holds the fake CLI, a `.infisical.yaml` that
+// links the project, and the call log.
+function withCheckout(run) {
+  const dir = mkdtempSync(join(tmpdir(), "skill-infisical-"));
+  try {
+    writeFakeCli(dir);
+    writeFileSync(
+      join(dir, ".infisical.yaml"),
+      `version: 1\nsecrets-management:\n  project-id: ${LinkedProjectId}\n`,
+    );
+    const callLog = join(dir, "calls.log");
+    const env = {
+      ...process.env,
+      PATH: `${dir}${delimiter}${process.env.PATH}`,
+      CALL_LOG: callLog,
+      // Inherited selectors that point at another project.
+      INFISICAL_TOKEN: ForeignToken,
+      INFISICAL_UNIVERSAL_AUTH_ACCESS_TOKEN: ForeignToken,
+      TOKEN: ForeignToken,
+      INFISICAL_PROJECT_ID: ForeignProjectId,
+    };
+    return run({ dir, env, callLog });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function calls(callLog) {
+  return existsSync(callLog)
+    ? readFileSync(callLog, "utf8").trim().split("\n")
+    : [];
 }
 
 test(
   "inventory command yields names only despite inherited CLI logging variables",
   posixOnly,
   () => {
-    const dir = mkdtempSync(join(tmpdir(), "skill-infisical-"));
-    try {
-      writeFakeCli(dir);
+    withCheckout(({ dir, env }) => {
       const result = spawnSync("sh", ["-c", inventoryCommand()], {
         encoding: "utf8",
+        cwd: dir,
         env: {
-          ...process.env,
-          PATH: `${dir}${delimiter}${process.env.PATH}`,
+          ...env,
           LOG_LEVEL: "debug",
           LOG_DESTINATION: "stdout",
           LOG_FORMAT: "json",
@@ -84,8 +161,184 @@ test(
       assert.equal(result.stdout, "A_NAME\nB_NAME\n");
       assert.ok(!result.stdout.includes(SecretValue));
       assert.ok(!result.stderr.includes(SecretValue));
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
+    });
+  },
+);
+
+test(
+  "inventory command uses the linked project despite inherited selectors",
+  posixOnly,
+  () => {
+    withCheckout(({ dir, env, callLog }) => {
+      const result = spawnSync("sh", ["-c", inventoryCommand()], {
+        encoding: "utf8",
+        cwd: dir,
+        env,
+      });
+      assert.equal(result.status, 0, result.stderr);
+      const [call, ...rest] = calls(callLog);
+      assert.equal(rest.length, 0);
+      assert.ok(call.includes(`project=${LinkedProjectId}`), call);
+      assert.ok(call.includes("token=unset ua=unset legacy=unset"), call);
+      assert.ok(call.includes("--env=dev"), call);
+      assert.ok(!call.includes(ForeignToken), call);
+      assert.ok(!call.includes(ForeignProjectId), call);
+    });
+  },
+);
+
+test(
+  "target block shows display names only and uses the linked project",
+  posixOnly,
+  () => {
+    withCheckout(({ dir, env, callLog }) => {
+      const result = spawnSync("sh", ["-c", targetCommand()], {
+        encoding: "utf8",
+        cwd: dir,
+        env,
+      });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(
+        result.stdout,
+        "project: Dev Project\norganization: Dev Org\nenvironment: dev\n",
+      );
+      for (const id of [
+        LinkedProjectId,
+        LinkedOrganizationId,
+        ForeignProjectId,
+      ]) {
+        assert.ok(!result.stdout.includes(id), "stdout must not show an ID");
+        assert.ok(!result.stderr.includes(id), "stderr must not show an ID");
+      }
+      const recorded = calls(callLog);
+      assert.equal(recorded.length, 2);
+      for (const call of recorded) {
+        assert.ok(call.includes(`project=${LinkedProjectId}`), call);
+        assert.ok(call.includes("token=unset ua=unset legacy=unset"), call);
+      }
+      assert.ok(
+        recorded[0].includes(`projects get ${LinkedProjectId}`),
+        recorded[0],
+      );
+    });
+  },
+);
+
+test("every documented CLI command clears the project and token selectors", () => {
+  const prefix = SelectorNames.map((name) => `-u ${name}`).join(" ");
+  const commands = [];
+  for (const block of shBlocks()) {
+    // Join the shell line continuations, then keep each command that starts a
+    // process that reads the Infisical project: the CLI itself.
+    for (const line of block.replace(/\\\n\s*/g, " ").split("\n")) {
+      if (
+        /(^|[\s(])infisical (export|org list|secrets-manager) /.test(line) &&
+        !line.includes("console.")
+      ) {
+        commands.push(line);
+      }
     }
+  }
+  assert.ok(commands.length >= 3, "the skill documents CLI commands");
+  for (const command of commands) {
+    assert.ok(
+      command.includes(`env ${prefix} `),
+      `missing selector prefix: ${command}`,
+    );
+    assert.ok(!/--projectId|--token/.test(command), command);
+  }
+  // The startup check runs the launcher behind the same prefix.
+  assert.ok(
+    skillText().includes(`env ${prefix} pnpm --filter <package> dev`),
+    "the startup check clears the selectors",
+  );
+});
+
+test("plan and write steps show the verified target and re-confirm a changed project", () => {
+  const text = skillText();
+  assert.match(text, /project display name, the organization display name/);
+  assert.match(
+    text,
+    /If the linked project or the host changed after the approval/,
+  );
+  assert.match(text, /ask the user to approve the plan again/);
+});
+
+test("scope-state check separates direct shared entries from imports and personal overrides", () => {
+  const text = skillText();
+  // The direct shared pass must disable imports and personal overrides, and
+  // the third pass must disable imports only; otherwise an imported-only name
+  // looks like a direct shared entry.
+  assert.match(text, /`--include-imports=false --secret-overriding=false`/);
+  assert.match(text, /\| direct with personal \| `--include-imports=false` /);
+  for (const state of [
+    "shared",
+    "personal-only",
+    "imported-only",
+    "missing",
+    "unverified",
+  ]) {
+    assert.ok(text.includes(`\`${state}\`:`), `scope state ${state}`);
+  }
+  // The prerequisite wording must not treat an imported name as present.
+  assert.match(text, /An imported-only name never counts as `exists`/);
+});
+
+test("verification and report keep the personal scope unverified without evidence beyond the names exports", () => {
+  const text = skillText();
+  const verify = text.slice(
+    text.indexOf("## 6. Verify"),
+    text.indexOf("## 7. Report"),
+  );
+  const report = text.slice(text.indexOf("## 7. Report"));
+  // The names exports prove name coverage and shared scope only; a personal
+  // override of a shared name leaves all three lists unchanged.
+  assert.match(
+    verify,
+    /Use them to verify name coverage and shared scope only/,
+  );
+  assert.match(
+    verify,
+    /Do not report a personal override as verified from these exports/,
+  );
+  assert.doesNotMatch(
+    verify,
+    /a written personal override must appear in the direct-with-personal list/,
+  );
+  for (const state of ["written", "failed", "confirmed", "unverified"]) {
+    assert.ok(verify.includes(`\`${state}\``), `verify defines ${state}`);
+  }
+  // `confirmed` needs a supported names-only check or the user's confirmation.
+  assert.match(verify, /only when a supported names-only check shows it/);
+  assert.match(verify, /or when the user confirms it/);
+  // The write step records the per-entry outcome that `written` relies on.
+  assert.match(text, /Record the outcome of each write command per entry/);
+  assert.match(
+    report,
+    /Never report a shared-only name as a verified personal override/,
+  );
+});
+
+test(
+  "the direct shared pass reuses the inventory command with the extra flags",
+  posixOnly,
+  () => {
+    withCheckout(({ dir, env, callLog }) => {
+      const command = inventoryCommand().replace(
+        "infisical export --env=dev",
+        "infisical export --include-imports=false --secret-overriding=false --env=dev",
+      );
+      const result = spawnSync("sh", ["-c", command], {
+        encoding: "utf8",
+        cwd: dir,
+        env,
+      });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout, "A_NAME\nB_NAME\n");
+      const [call] = calls(callLog);
+      assert.ok(call.includes("--include-imports=false"), call);
+      assert.ok(call.includes("--secret-overriding=false"), call);
+      assert.ok(call.includes(`project=${LinkedProjectId}`), call);
+    });
   },
 );

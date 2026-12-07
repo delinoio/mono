@@ -759,7 +759,10 @@ func (m *Metering) deferRejected(ctx context.Context, rows []outboxRow, index in
 }
 
 // checkResults checks that accounts-api returned one result per report, in
-// request order, with the echoed key.
+// request order, with the echoed key. The echoed window start must be present
+// and a valid timestamp: AsTime reads a missing timestamp as the Unix epoch
+// and normalizes out-of-range nanoseconds, so comparing it unchecked could
+// accept a malformed echo as the reported window.
 func checkResults(reports []*accountsv1.UsageReport, results []*accountsv1.UsageReportResult) error {
 	if len(results) != len(reports) {
 		return fmt.Errorf("accounts-api returned %d results for %d reports", len(results), len(reports))
@@ -767,11 +770,20 @@ func checkResults(reports []*accountsv1.UsageReport, results []*accountsv1.Usage
 	for i, rep := range reports {
 		res := results[i]
 		if res.GetService() != rep.GetService() || res.GetOrganizationId() != rep.GetOrganizationId() || res.GetMeter() != rep.GetMeter() ||
-			!res.GetWindowStart().AsTime().Equal(rep.GetWindowStart().AsTime()) {
+			!echoesWindowStart(res.GetWindowStart(), rep.GetWindowStart()) {
 			return fmt.Errorf("accounts-api result %d does not match its report", i)
 		}
 	}
 	return nil
+}
+
+// echoesWindowStart reports whether echoed is a present, valid timestamp that
+// equals the reported window start.
+func echoesWindowStart(echoed, reported *timestamppb.Timestamp) bool {
+	if echoed == nil || echoed.CheckValid() != nil || reported.CheckValid() != nil {
+		return false
+	}
+	return echoed.AsTime().Equal(reported.AsTime())
 }
 
 func (m *Metering) recordFailure(ctx context.Context, rows []outboxRow, cause error) {

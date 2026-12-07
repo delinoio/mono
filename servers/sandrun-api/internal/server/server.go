@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -54,7 +55,7 @@ const corsMaxAge = 2 * time.Hour
 // pattern is an error and not a panic.
 func NewMux() *http.ServeMux {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc(healthzPattern, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
@@ -62,17 +63,67 @@ func NewMux() *http.ServeMux {
 	return mux
 }
 
+// healthzPath and healthzPattern are the path and the ServeMux pattern of the
+// built-in readiness route.
+const (
+	healthzPath    = "/healthz"
+	healthzPattern = "GET " + healthzPath
+)
+
 // Handle registers a handler on mux. It returns an error, and leaves mux
-// unchanged, when the pattern is invalid or conflicts with a pattern that mux
-// already holds. http.ServeMux reports both by panic; Handle recovers it.
+// unchanged, when the pattern is invalid, conflicts with a pattern that mux
+// already holds or would take precedence over the built-in `GET /healthz` and
+// `HEAD /healthz` for any host. http.ServeMux reports the first two by panic;
+// Handle recovers it. ServeMux does not report the third as a conflict: a
+// host-qualified pattern such as "GET example.com/healthz" or "example.com/"
+// is more specific than the built-in route for its host and silently
+// displaces the readiness response there, so Handle checks for it.
 func Handle(mux *http.ServeMux, pattern string, h http.Handler) (err error) {
 	defer func() {
 		if rec := recover(); rec != nil {
 			err = fmt.Errorf("server: route %q cannot be registered: %v", pattern, rec)
 		}
 	}()
+	if displaced := displacesHealthz(pattern, h); displaced != "" {
+		return fmt.Errorf("server: route %q cannot be registered: it would take precedence over the built-in %s %s for host %q",
+			pattern, displaced, healthzPath, patternHost(pattern))
+	}
 	mux.Handle(pattern, h)
 	return nil
+}
+
+// patternHost returns the host of a ServeMux pattern ("[METHOD ][HOST]/[PATH]")
+// or "" when the pattern has none.
+func patternHost(pattern string) string {
+	rest := pattern
+	if i := strings.IndexAny(rest, " \t"); i >= 0 {
+		rest = strings.TrimLeft(rest[i+1:], " \t")
+	}
+	host, _, _ := strings.Cut(rest, "/")
+	return host
+}
+
+// displacesHealthz returns the method (GET or HEAD) whose built-in readiness
+// request the pattern would take over, or "" when it takes over none. It
+// registers the pattern on a throwaway mux that also holds the built-in route
+// and asks which pattern serves the readiness request for the pattern's host. A pattern without a host never
+// displaces the built-in route: ServeMux already rejects it as a conflict or
+// ranks the built-in route as more specific. An invalid pattern panics in
+// mux.Handle, which Handle recovers.
+func displacesHealthz(pattern string, h http.Handler) string {
+	host := patternHost(pattern)
+	if host == "" {
+		return ""
+	}
+	probe := NewMux()
+	probe.Handle(pattern, h)
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		req := &http.Request{Method: method, Host: host, URL: &url.URL{Path: healthzPath}}
+		if _, matched := probe.Handler(req); matched != healthzPattern {
+			return method
+		}
+	}
+	return ""
 }
 
 // NewHandler returns the root HTTP handler. It panics when a mount pattern is

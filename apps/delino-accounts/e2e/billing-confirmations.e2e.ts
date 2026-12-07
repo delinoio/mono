@@ -13,6 +13,7 @@ import de from "../i18n/messages/de.json";
 import fr from "../i18n/messages/fr.json";
 import ptBR from "../i18n/messages/pt-BR.json";
 import type {} from "./billing-confirmations.fixture.tsx";
+import { waitForDialogExit } from "./dialog-exit.ts";
 
 const FIXTURE = "/billing-confirmations";
 const UUID_V7 =
@@ -319,6 +320,7 @@ describe("manual top-up recovery", () => {
     ).toBeVisible();
     await browser.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
+    await waitForDialogExit(browser);
     await launch.click();
     await expect(dialog.getByText("Submitted top-up: $30.00.")).toBeVisible();
     await expect(retry).toBeDisabled();
@@ -407,6 +409,7 @@ describe("manual top-up recovery", () => {
     ).toBeVisible();
     await browser.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
+    await waitForDialogExit(browser);
     await launch.click();
     await dialog.getByRole("button", "Make another top-up").click();
     await expect(input).toHaveValue("25.00");
@@ -489,6 +492,7 @@ describe("manual top-up recovery", () => {
 
     await browser.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
+    await waitForDialogExit(browser);
     await screen.getByRole("link", "Billing accounts", { exact: true }).click();
     await screen.getByRole("link", "Account 0001 Owner").click();
     await expect(
@@ -567,6 +571,7 @@ describe("dialog and drawer action rows", () => {
         .click();
       await browser.keyboard.press("Escape");
       await expect(dialog).toBeHidden();
+      await waitForDialogExit(browser);
       await screen.getByRole("button", messages["balance.topUp"]).click();
 
       const labels = [
@@ -688,15 +693,24 @@ describe("top-up retry window on the monotonic clock", () => {
 
   // Submits $30.00, makes the first request end with an ambiguous error and
   // leaves the dialog open on the Retry action.
+  // With `freezeClocks`, both clocks stop before the submission, so the retry
+  // window ends exactly 24 hours after the clock readings that `moveClocks`
+  // then offsets.
   async function submitAmbiguousTopUp({
     app,
     browser,
     screen,
-  }: Pick<TestFixtures & WebFixtures, "app" | "browser" | "screen">) {
+    freezeClocks = false,
+  }: Pick<TestFixtures & WebFixtures, "app" | "browser" | "screen"> & {
+    freezeClocks?: boolean;
+  }) {
     await app.open(FIXTURE);
     await screen.getByRole("button", "Top up", { exact: true }).click();
     const dialog = screen.getByRole("dialog", "Top up credit");
     await dialog.getByRole("textbox", "Amount (USD)").fill("30.00");
+    if (freezeClocks) {
+      await browser.evaluate(() => window.billingConfirmations.freezeClocks());
+    }
     await browser.evaluate(() => {
       window.billingConfirmations.failNextTopUp();
       return null;
@@ -739,7 +753,7 @@ describe("top-up retry window on the monotonic clock", () => {
     await expect(screen.getByRole("dialog", "Top up credit")).toBeVisible();
   });
 
-  test("expires at exactly 24 monotonic hours and stays expired after a reopen", async ({
+  test("expires after more than 24 monotonic hours and stays expired after a reopen", async ({
     app,
     browser,
     screen,
@@ -761,7 +775,55 @@ describe("top-up retry window on the monotonic clock", () => {
 
     await browser.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
+    await waitForDialogExit(browser);
     await screen.getByRole("button", "Top up", { exact: true }).click();
+    await expect(dialog.getByText(EXPIRED, { exact: false })).toBeVisible();
+    await expect(retry).toBeHidden();
+    expect(await requests()).toHaveLength(1);
+  });
+
+  test("keeps the retry one millisecond before the monotonic cutoff and expires it exactly at 24 hours", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const { dialog, retry, requests, moveClocks } = await submitAmbiguousTopUp({
+      app,
+      browser,
+      screen,
+      freezeClocks: true,
+    });
+    // The wall clock stays inside the window, so the monotonic clock decides.
+    await moveClocks(0, 24 * HOUR - 1);
+    await expect(retry).toBeEnabled();
+    await expect(dialog.getByText(EXPIRED, { exact: false })).toBeHidden();
+    // Exactly 24 hours after the submission leaves zero milliseconds, which
+    // counts as ended. A strict `< 0` comparison would keep the retry.
+    await moveClocks(0, 1);
+    await browser.evaluate(() => window.billingConfirmations.runExpiryTimers());
+    await expect(dialog.getByText(EXPIRED, { exact: false })).toBeVisible();
+    await expect(retry).toBeHidden();
+    expect(await requests()).toHaveLength(1);
+  });
+
+  test("delivers the expiry timer one millisecond early and expires when the clock reaches the cutoff", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const { dialog, retry, requests, moveClocks } = await submitAmbiguousTopUp({
+      app,
+      browser,
+      screen,
+      freezeClocks: true,
+    });
+    await moveClocks(0, 24 * HOUR - 1);
+    await browser.evaluate(() => window.billingConfirmations.runExpiryTimers());
+    // One millisecond remains: the retry stays and the timer reschedules itself
+    // with a short real timer instead of expiring.
+    await expect(retry).toBeEnabled();
+    await expect(dialog.getByText(EXPIRED, { exact: false })).toBeHidden();
+    await moveClocks(0, 1);
     await expect(dialog.getByText(EXPIRED, { exact: false })).toBeVisible();
     await expect(retry).toBeHidden();
     expect(await requests()).toHaveLength(1);
@@ -926,6 +988,10 @@ describe("cancellation confirmation after a subscription refresh", () => {
     );
     await expect(activeWarning).toBeVisible();
     await expect(pastDueWarning).toBeHidden();
+    const inactiveNotice = screen.getByText(
+      "Your subscription is paused or a renewal payment is overdue.",
+    );
+    await expect(inactiveNotice).toBeHidden();
 
     await browser.evaluate(() =>
       window.billingConfirmations.failSubscriptionRefresh().then(() => null),
@@ -940,7 +1006,8 @@ describe("cancellation confirmation after a subscription refresh", () => {
         window.billingConfirmations.setSubscription(next).then(() => null),
       { status: SubscriptionStatus.PAST_DUE, cancelAtPeriodEnd: false },
     );
-    await expect(screen.getByText("Payment overdue")).toBeVisible();
+    await expect(screen.getByText("Subscription inactive")).toBeVisible();
+    await expect(inactiveNotice).toBeVisible();
     await expect(retryNotice).toBeHidden();
     await expect(dialog).toBeVisible();
     // The open dialog follows the refreshed status and drops the promise
@@ -1056,14 +1123,9 @@ describe("subscription checkout launch", () => {
       screen,
     }) => {
       await app.open(`${FIXTURE}?checkout=response`);
-      await browser.evaluate(() => {
-        [...document.querySelectorAll("button")]
-          .find(
-            (button) => button.textContent?.trim() === "Start subscription",
-          )!
-          .click();
-        return null;
-      });
+      const action = screen.getByRole("button", "Start subscription");
+      await expect(action).toBeEnabled();
+      await action.click();
       await browser.evaluate(async () => {
         await window.billingConfirmations.waitForStartResponse();
         return null;
@@ -1071,6 +1133,11 @@ describe("subscription checkout launch", () => {
       if (locale === "ko") {
         await screen.getByRole("combobox", "Language").click();
         await screen.getByRole("option", language).click();
+        // The language select shows the pending language while the catalog
+        // chunk loads, and checkout reads the committed language. Wait for
+        // the committed Korean catalog before releasing the start response.
+        await expect(browser.locator("html")).toHaveAttribute("lang", "ko");
+        await expect(screen.getByRole("combobox", "언어")).toBeVisible();
       }
       await browser.evaluate(async () => {
         window.billingConfirmations.releaseStartResponse();

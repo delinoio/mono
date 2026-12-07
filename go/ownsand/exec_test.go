@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -81,6 +82,82 @@ func lineRun(n int, gap time.Duration) func([]string, *fakeExec) {
 		}
 		e.write(1, []byte("done\n"))
 		e.finish(exitedEvent(3))
+	}
+}
+
+// callerExitBase offsets the per-caller exit code so that no caller's code
+// equals another's or the common exit code 3 that lineRun reports.
+const callerExitBase = 10
+
+// callerRun is lineRun for concurrent callers that must not see each other's
+// results. The command is {"run", id}; the stdout lines, the stderr line and
+// the exit code all derive from id, so a result that is delivered to the wrong
+// caller differs from the one that the caller expects.
+func callerRun(n int, gap time.Duration) func([]string, *fakeExec) {
+	return func(cmd []string, e *fakeExec) {
+		id := callerID(cmd)
+		for i := range n {
+			e.write(0, []byte(fmt.Sprintf("caller %d line %d\n", id, i)))
+			time.Sleep(gap)
+		}
+		e.write(1, []byte(fmt.Sprintf("caller %d done\n", id)))
+		e.finish(exitedEvent(int64(callerExitBase + id)))
+	}
+}
+
+func callerCommand(id int) []string {
+	return []string{"run", strconv.Itoa(id)}
+}
+
+// callerID returns the caller id of a command that callerCommand built, or -1.
+func callerID(cmd []string) int {
+	if len(cmd) != 2 {
+		return -1
+	}
+	id, err := strconv.Atoi(cmd[1])
+	if err != nil {
+		return -1
+	}
+	return id
+}
+
+// execAsCaller runs the command of caller id and reports a result that does
+// not belong to that caller.
+func execAsCaller(s *Sandbox, id, lines int) error {
+	r := &recorder{}
+	res, err := s.Exec(context.Background(), ExecParams{Command: callerCommand(id), OnEvent: r.on})
+	if err != nil {
+		return fmt.Errorf("caller %d: %w", id, err)
+	}
+	var wantStdout strings.Builder
+	for i := range lines {
+		fmt.Fprintf(&wantStdout, "caller %d line %d\n", id, i)
+	}
+	wantStderr := fmt.Sprintf("caller %d done\n", id)
+	wantExit := int64(callerExitBase + id)
+	if res.ExitCode == nil || *res.ExitCode != wantExit || r.stdout.String() != wantStdout.String() || r.stderr.String() != wantStderr {
+		return fmt.Errorf("caller %d: result %+v stdout %q stderr %q, want exit %d stdout %q stderr %q", id, res, r.stdout.String(), r.stderr.String(), wantExit, wantStdout.String(), wantStderr)
+	}
+	return nil
+}
+
+// checkOneAgentRunPerCaller fails unless the agent received exactly one exec
+// request for each of the caller ids 0 through callers-1.
+func checkOneAgentRunPerCaller(t *testing.T, cp *fakeCP, callers int) {
+	t.Helper()
+	seen := make(map[int]int, callers)
+	for _, req := range cp.agent.execRequests() {
+		id := callerID(req.GetCommand())
+		if id < 0 || id >= callers {
+			t.Errorf("agent received unexpected command %q", req.GetCommand())
+			continue
+		}
+		seen[id]++
+	}
+	for id := range callers {
+		if seen[id] != 1 {
+			t.Errorf("agent ran the command of caller %d %d times, want 1", id, seen[id])
+		}
 	}
 }
 
@@ -330,7 +407,8 @@ func checkLines(t *testing.T, res *ExecResult, r *recorder, n int) {
 }
 
 // verifyLines returns the first violated expectation of a completed
-// numbered-lines exec: the exit result, the stdout and stderr bytes, a single
+// numbered-lines exec: the exit result, that the result is not marked
+// incomplete (all output was delivered), the stdout and stderr bytes, a single
 // started event, and that started precedes every stdout, stderr and
 // output_truncated event (the documented event order). It returns an error
 // instead of failing a test so that TestVerifyLinesStartedOrder can exercise
@@ -338,6 +416,9 @@ func checkLines(t *testing.T, res *ExecResult, r *recorder, n int) {
 func verifyLines(res *ExecResult, r *recorder, n int) error {
 	if res.Kind != ExecResultExited || res.ExitCode == nil || *res.ExitCode != 3 {
 		return fmt.Errorf("result %+v", res)
+	}
+	if res.Incomplete {
+		return fmt.Errorf("result marked incomplete: %+v", res)
 	}
 	if got := r.stdout.String(); got != expectedLines(n) {
 		return fmt.Errorf("stdout %q", got)
@@ -389,6 +470,27 @@ func TestVerifyLinesStartedOrder(t *testing.T) {
 		if err := verifyLines(res, build(kinds...), 1); err == nil {
 			t.Fatalf("output before started accepted: %v", kinds)
 		}
+	}
+}
+
+func TestVerifyLinesRejectsIncompleteResult(t *testing.T) {
+	t.Parallel()
+	code := int64(3)
+	r := &recorder{}
+	r.stdout.WriteString(expectedLines(1))
+	r.stderr.WriteString("done\n")
+	r.kinds = []ExecEventKind{ExecEventStarted, ExecEventStdout, ExecEventStderr}
+	complete := &ExecResult{Kind: ExecResultExited, ExitCode: &code}
+	if err := verifyLines(complete, r, 1); err != nil {
+		t.Fatalf("complete result rejected: %v", err)
+	}
+	incomplete := &ExecResult{Kind: ExecResultExited, ExitCode: &code, Incomplete: true}
+	err := verifyLines(incomplete, r, 1)
+	if err == nil {
+		t.Fatal("incomplete result accepted")
+	}
+	if !strings.Contains(err.Error(), "incomplete") {
+		t.Fatalf("error %q does not name the incomplete result", err)
 	}
 }
 
@@ -650,22 +752,17 @@ func TestExecMovesToRelayAfterChannelFailure(t *testing.T) {
 func TestConcurrentExecsShareOneSession(t *testing.T) {
 	t.Parallel()
 	cp := newFakeCP(t)
-	cp.agent.run = lineRun(4, 5*time.Millisecond)
+	cp.agent.run = callerRun(4, 5*time.Millisecond)
 	s := cp.handle(t, cp.client(t, TransportPeerToPeer))
+	const callers = 8
 	var wg sync.WaitGroup
-	errs := make(chan error, 8)
-	for range 8 {
+	errs := make(chan error, callers)
+	for id := range callers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			r := &recorder{}
-			res, err := s.Exec(context.Background(), ExecParams{Command: []string{"run"}, OnEvent: r.on})
-			if err != nil {
+			if err := execAsCaller(s, id, 4); err != nil {
 				errs <- err
-				return
-			}
-			if res.ExitCode == nil || *res.ExitCode != 3 || r.stdout.String() != expectedLines(4) {
-				errs <- fmt.Errorf("result %+v stdout %q", res, r.stdout.String())
 			}
 		}()
 	}
@@ -677,6 +774,7 @@ func TestConcurrentExecsShareOneSession(t *testing.T) {
 	if cp.openSessionCount() != 1 {
 		t.Fatalf("%d sessions, want 1", cp.openSessionCount())
 	}
+	checkOneAgentRunPerCaller(t, cp, callers)
 }
 
 func runRotatingRelayExec(t *testing.T, cp *fakeCP, lines int) int {
@@ -1877,7 +1975,7 @@ func TestNewSaltForEachOperation(t *testing.T) {
 func TestElevenOperationsRecoverAtOnce(t *testing.T) {
 	t.Parallel()
 	cp := newFakeCP(t)
-	cp.agent.run = lineRun(4, 10*time.Millisecond)
+	cp.agent.run = callerRun(4, 10*time.Millisecond)
 	const operations = 11
 	// Overlap barrier: the first `operations` AttachExec calls block until all of
 	// them are in flight at once, so a client that serializes recovery cannot
@@ -1915,16 +2013,11 @@ func TestElevenOperationsRecoverAtOnce(t *testing.T) {
 	s := cp.handle(t, cp.client(t, TransportRelay))
 	var wg sync.WaitGroup
 	errs := make(chan error, operations)
-	for range operations {
+	for id := range operations {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			r := &recorder{}
-			res, err := s.Exec(context.Background(), ExecParams{Command: []string{"run"}, OnEvent: r.on})
-			if err == nil && (res.ExitCode == nil || *res.ExitCode != 3 || r.stdout.String() != expectedLines(4)) {
-				err = fmt.Errorf("result %+v %q", res, r.stdout.String())
-			}
-			errs <- err
+			errs <- execAsCaller(s, id, 4)
 		}()
 	}
 	wg.Wait()
@@ -1937,9 +2030,10 @@ func TestElevenOperationsRecoverAtOnce(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	if cp.agent.totalRuns() != 11 {
-		t.Fatalf("%d runs", cp.agent.totalRuns())
+	if cp.agent.totalRuns() != operations {
+		t.Fatalf("%d runs, want %d", cp.agent.totalRuns(), operations)
 	}
+	checkOneAgentRunPerCaller(t, cp, operations)
 }
 
 func TestExecValidationBeforeSend(t *testing.T) {
@@ -2531,9 +2625,10 @@ func TestExecInterruptedAfterAcceptanceResumesSavedBudget(t *testing.T) {
 	}
 	held := cp.heldDurations()
 	// A fresh window would hold the second continuation for about 2 seconds;
-	// the saved budget is what the first continuation left over.
-	if len(held) != 1 || held[0] > 1600*time.Millisecond {
-		t.Fatalf("held streams %v, want one bounded by the saved budget", held)
+	// the saved budget is what the first continuation left over, about 1
+	// second. A shortened budget would end it well before that.
+	if len(held) != 1 || held[0] > 1600*time.Millisecond || held[0] < 700*time.Millisecond {
+		t.Fatalf("held streams %v, want one held for the saved budget of about 1s", held)
 	}
 }
 

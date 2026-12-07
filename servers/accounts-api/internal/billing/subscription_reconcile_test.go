@@ -17,10 +17,17 @@ import (
 // moves a fixed step on every reading, so a budget of 25 seconds with a step of
 // 10 seconds allows exactly two attempts in a pass, whatever the speed of the
 // machine. Only the lock waits of the contended rows use real time.
+//
+// The row timeout is real time and also applies to a healthy row, which runs
+// a transaction of several queries. On a loaded runner, 100 ms was too short
+// for a healthy row, and the pass then reported a failure that the test did
+// not expect. A contended row waits the full timeout for its lock, so the
+// timeout is a real slow wait: 1 second is far above the time of a healthy
+// row and keeps the tests with up to four contended rows short.
 const (
 	cancelTestBudget     = 25 * time.Second
 	cancelTestStep       = 10 * time.Second
-	cancelTestRowTimeout = 100 * time.Millisecond
+	cancelTestRowTimeout = time.Second
 )
 
 // stepClock is a monotonic clock that moves one step on every reading.

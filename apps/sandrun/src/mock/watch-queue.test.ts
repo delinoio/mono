@@ -2,6 +2,7 @@
 import { create } from "@bufbuild/protobuf";
 import { timestampFromMs } from "@bufbuild/protobuf/wkt";
 import {
+  Code,
   createClient,
   createConnectRouter,
   createHandlerContext,
@@ -24,6 +25,7 @@ import {
   WorkloadKind,
 } from "@delino/sandrun-protos/v1/common_pb";
 import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
+import { OrganizationService } from "@delino/sandrun-protos/v1/organization_pb";
 import { RunnerProfileService } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import {
   CancelRequestRequestSchema,
@@ -90,6 +92,25 @@ function openWatch(organizationId: string, options?: MockTransportOptions) {
     stream: work
       .watchQueue(create(WatchQueueRequestSchema, { organizationId }), context)
       [Symbol.asyncIterator](),
+    // Open a further stream of the same mock, with its own handler context.
+    openAnother: () => {
+      const another = createHandlerContext({
+        service: WorkService,
+        method: WorkService.method.watchQueue,
+        protocolName: "connect",
+        requestMethod: "POST",
+        url: "https://in-memory",
+      });
+      return {
+        context: another,
+        stream: work
+          .watchQueue(
+            create(WatchQueueRequestSchema, { organizationId }),
+            another,
+          )
+          [Symbol.asyncIterator](),
+      };
+    },
     cancelRequest: (requestId: string) =>
       work.cancelRequest(
         create(CancelRequestRequestSchema, { organizationId, requestId }),
@@ -680,4 +701,126 @@ test("releases the last wait on a configured clean end", async () => {
   expect(context.signal.aborted).toBe(false);
   expect(pendingAbortListeners()).toBe(0);
   expect(rs.getTimerCount()).toBe(0);
+});
+
+// Capture the mock's organization-to-watchers map. The mock registers it with
+// `Map.prototype.set` when a stream opens, so spy on that call and keep the
+// receiver of every call that stores a Set of watchers.
+function captureWatcherMaps() {
+  const maps = new Set<Map<unknown, unknown>>();
+  const original = Map.prototype.set;
+  const spy = rs.spyOn(Map.prototype, "set").mockImplementation(function (
+    this: Map<unknown, unknown>,
+    key,
+    value,
+  ) {
+    if (value instanceof Set && typeof key === "string") maps.add(this);
+    return original.call(this, key, value);
+  });
+  return {
+    maps,
+    stop: () => spy.mockRestore(),
+  };
+}
+
+test("releases the organization bucket when its last watcher ends", async () => {
+  const { stream, context } = openWatch(MOCK_IDS.globex);
+  const capture = captureWatcherMaps();
+  const snapshot = stream.next();
+  capture.stop();
+  await expect(snapshot).resolves.toMatchObject({
+    done: false,
+    value: { event: { case: "snapshotComplete" } },
+  });
+  const [watchers] = [...capture.maps];
+  expect(capture.maps.size).toBe(1);
+  expect(watchers?.has(MOCK_IDS.globex)).toBe(true);
+
+  const idle = stream.next();
+  context.abort();
+  await expect(idle).resolves.toMatchObject({ done: true });
+  expect(watchers?.has(MOCK_IDS.globex)).toBe(false);
+  expect(watchers?.size).toBe(0);
+});
+
+test("keeps the organization bucket until the last of several watchers ends", async () => {
+  const organizationId = MOCK_IDS.acme;
+  const first = openWatch(organizationId);
+  const second = first.openAnother();
+  const capture = captureWatcherMaps();
+  const firstSnapshot = readSnapshot(first.stream);
+  const secondSnapshot = readSnapshot(second.stream);
+  capture.stop();
+  await firstSnapshot;
+  await secondSnapshot;
+  expect(capture.maps.size).toBe(1);
+  const [watchers] = [...capture.maps];
+  const bucket = () => watchers?.get(organizationId) as Set<unknown>;
+  expect(bucket().size).toBe(2);
+
+  const firstEnd = first.stream.next();
+  first.context.abort();
+  await expect(firstEnd).resolves.toMatchObject({ done: true });
+  expect(bucket().size).toBe(1);
+
+  // The remaining watcher still receives the updates published for the
+  // organization, and releases the bucket when it ends.
+  const update = second.stream.next();
+  await first.cancelRequest(MOCK_IDS.queuedJob);
+  await expect(update).resolves.toMatchObject({
+    done: false,
+    value: {
+      event: {
+        case: "request",
+        value: {
+          requestId: MOCK_IDS.queuedJob,
+          state: RequestState.CANCELED,
+        },
+      },
+    },
+  });
+  const secondEnd = second.stream.next();
+  second.context.abort();
+  await expect(secondEnd).resolves.toMatchObject({ done: true });
+  expect(watchers?.has(organizationId)).toBe(false);
+});
+
+test("releases the bucket of a deleted organization, whichever UUID case the watch used", async () => {
+  const transport = createMockTransport();
+  const organizations = createClient(OrganizationService, transport);
+  const { organization } = await organizations.createOrganization({
+    name: "Scratch",
+  });
+  const canonicalId = organization!.organizationId;
+  const capture = captureWatcherMaps();
+  const context = createHandlerContext({
+    service: WorkService,
+    method: WorkService.method.watchQueue,
+    protocolName: "connect",
+    requestMethod: "POST",
+    url: "https://in-memory",
+  });
+  const work = createClient(WorkService, transport);
+  const stream = work
+    .watchQueue(
+      create(WatchQueueRequestSchema, {
+        organizationId: canonicalId.toUpperCase(),
+      }),
+      { signal: context.signal },
+    )
+    [Symbol.asyncIterator]();
+  await expect(stream.next()).resolves.toMatchObject({
+    done: false,
+    value: { event: { case: "snapshotComplete" } },
+  });
+  capture.stop();
+  const [watchers] = [...capture.maps];
+  expect(watchers?.has(canonicalId)).toBe(true);
+  expect(watchers?.has(canonicalId.toUpperCase())).toBe(false);
+
+  const end = stream.next();
+  await organizations.deleteOrganization({ organizationId: canonicalId });
+  await expect(end).rejects.toMatchObject({ code: Code.NotFound });
+  expect(watchers?.has(canonicalId)).toBe(false);
+  expect(watchers?.size).toBe(0);
 });

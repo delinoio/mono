@@ -22,6 +22,7 @@ import {
 import { canManageOrganization, useOrg } from "../components/shell.tsx";
 import {
   ErrorNotice,
+  IncompleteSessionReplyNotice,
   Loading,
   PageHeader,
   QueryBoundary,
@@ -61,6 +62,9 @@ export function SessionNewPage() {
     message?: MessageKey;
     label?: MessageKey;
   }>({});
+  // A reply without a session id is not a request error, so the mutation
+  // has no error to show for it.
+  const [incompleteReply, setIncompleteReply] = useState(false);
   const options = useQuery(SessionService.method.getAgentOptions, {
     organizationId,
     vendor,
@@ -134,6 +138,7 @@ export function SessionNewPage() {
     }
     setErrors(nextErrors);
     if (nextErrors.message || nextErrors.label) return;
+    setIncompleteReply(false);
     // The user can leave the form while the session starts; the redirect
     // then must not pull them away from the page they went to.
     const stillHere = isCurrentVisit;
@@ -154,9 +159,14 @@ export function SessionNewPage() {
           }),
         ),
       });
-      if (stillHere()) {
-        navigate(sessionPath(organizationId, res.session!.sessionId));
+      if (!stillHere()) return;
+      const sessionId = res.session?.sessionId;
+      if (sessionId === undefined || sessionId === "") {
+        // Keep the form and its draft; the user can try again.
+        setIncompleteReply(true);
+        return;
       }
+      navigate(sessionPath(organizationId, sessionId));
     } catch {
       // The form shows the mutation error.
     }
@@ -382,6 +392,7 @@ export function SessionNewPage() {
                 </QueryBoundary>
               </fieldset>
               {create.error ? <ErrorNotice error={create.error} /> : null}
+              {incompleteReply ? <IncompleteSessionReplyNotice /> : null}
               <div className="form-actions">
                 <Button
                   type="submit"

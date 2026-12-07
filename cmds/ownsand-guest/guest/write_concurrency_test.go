@@ -120,6 +120,13 @@ func TestWriteAdmissionDuringStagingSetup(t *testing.T) { //nolint:paralleltest 
 				return original(seed, staging)
 			}
 			defer func() { stageLink = original }()
+			contended := make(chan struct{})
+			var contendedOnce sync.Once
+			h.srv.writes.entryContended = func(writeID string) {
+				if writeID == blocked.GetWriteId() {
+					contendedOnce.Do(func() { close(contended) })
+				}
+			}
 			first := sendWriteAsync(h, blocked)
 			waitStarted(t, started)
 			for _, req := range []*ownsandv1.WriteFileRequest{existing, fresh} {
@@ -129,6 +136,12 @@ func TestWriteAdmissionDuringStagingSetup(t *testing.T) { //nolint:paralleltest 
 			}
 			if !fail {
 				replay := sendWriteAsync(h, blocked)
+				// The replay must wait on the entry lock while the first
+				// request still sets up staging; releasing earlier would let the
+				// first request finish before the replay reaches the entry.
+				if !waitContended(contended, asyncWriteTimeout) {
+					t.Fatal("the same-ID replay did not contend on the entry lock")
+				}
 				release()
 				if err := waitWrite(t, replay); err != nil {
 					t.Fatal(err)
@@ -150,6 +163,38 @@ func TestWriteAdmissionDuringStagingSetup(t *testing.T) { //nolint:paralleltest 
 				}
 			}
 		})
+	}
+}
+
+// waitContended reports whether the entry-lock probe fired within timeout.
+func waitContended(contended <-chan struct{}, timeout time.Duration) bool {
+	select {
+	case <-contended:
+		return true
+	case <-time.After(timeout):
+		return false
+	}
+}
+
+// TestWriteContentionProbe is the negative control for the readiness wait in
+// TestWriteAdmissionDuringStagingSetup: a replay that finds the entry free does
+// not fire the probe, so the wait times out instead of passing.
+func TestWriteContentionProbe(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, nil)
+	releaseOnCleanup(t, h)
+	req := newInterruptedWrite(t, h)
+	contended := make(chan struct{})
+	var contendedOnce sync.Once
+	h.srv.writes.entryContended = func(string) { contendedOnce.Do(func() { close(contended) }) }
+	if _, err := h.write(req); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.write(req); err != nil {
+		t.Fatal(err)
+	}
+	if waitContended(contended, 50*time.Millisecond) {
+		t.Fatal("sequential writes reported contention on the entry lock")
 	}
 }
 

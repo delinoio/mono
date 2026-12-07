@@ -27,3 +27,12 @@ describe("responsive navigation", () => {
     expect(rule("\\.topbar-links")).toContain("flex-wrap: wrap;");
   });
 });
+
+describe("sticky top bar", () => {
+  test("scrolls targets below the measured top bar height", () => {
+    // The bar wraps, so a fixed offset would leave a footnote target under it
+    // at some widths or languages. `shell.tsx` publishes the measured height.
+    const root = /\nhtml \{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(root).toContain("scroll-padding-top: calc(var(--topbar-height");
+  });
+});

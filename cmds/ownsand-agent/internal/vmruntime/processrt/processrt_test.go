@@ -20,6 +20,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/guestclient"
@@ -47,12 +48,96 @@ func run(m *testing.M) int {
 	}
 	defer os.RemoveAll(dir)
 	guestBinary = filepath.Join(dir, "ownsand-guest")
-	out, err := exec.Command("go", "build", "-o", guestBinary, "github.com/delinoio/mono/cmds/ownsand-guest").CombinedOutput()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "build guest helper: %v\n%s", err, out)
+	if err := buildGuestHelper(context.Background(), "go", guestBinary, guestBuildTimeout); err != nil {
+		fmt.Fprintf(os.Stderr, "build guest helper: %v\n", err)
+		return 1
+	}
+	// The process runtime starts the helper with the environment of this test
+	// binary, and the helper exits before it listens when its inherited
+	// OWNSAND_GUEST_LOG_LEVEL is invalid. Pin a known level, before any test
+	// runs, so a log level in the caller's shell cannot stop the fixtures
+	// before their assertions. The helper still validates its level.
+	if err := os.Setenv("OWNSAND_GUEST_LOG_LEVEL", "info"); err != nil {
+		fmt.Fprintf(os.Stderr, "pin guest log level: %v\n", err)
 		return 1
 	}
 	return m.Run()
+}
+
+// guestBuildTimeout bounds the helper build in TestMain. The `go test`
+// timeout only starts when m.Run does, so a stalled build would otherwise
+// hang until an outer watchdog kills the process and skips the deferred
+// removal of the scratch directory.
+const guestBuildTimeout = 5 * time.Minute
+
+// guestBuildWaitDelay bounds how long a build waits for its output pipes after
+// the deadline kills the build command. A descendant of the command can keep
+// the pipes open, which would otherwise block the wait past the deadline.
+const guestBuildWaitDelay = 2 * time.Second
+
+// buildGuestHelper builds the guest helper into output with the given go
+// command. It stops the build when timeout elapses and returns an error that
+// names the timeout and includes the captured build output.
+func buildGuestHelper(ctx context.Context, goCommand, output string, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, goCommand, "build", "-o", output, "github.com/delinoio/mono/cmds/ownsand-guest")
+	cmd.WaitDelay = guestBuildWaitDelay
+	out, err := cmd.CombinedOutput()
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return fmt.Errorf("timed out after %s: %w\n%s", timeout, ctx.Err(), out)
+	}
+	if err != nil {
+		return fmt.Errorf("%w\n%s", err, out)
+	}
+	return nil
+}
+
+// writeFakeGo writes an executable shell script that stands in for the go
+// command and returns its path.
+func writeFakeGo(t *testing.T, script string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "go")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestBuildGuestHelperTimeout(t *testing.T) {
+	t.Parallel()
+	// The sleep child inherits the output pipes, so the build only returns in
+	// time when the wait delay stops waiting for them.
+	fakeGo := writeFakeGo(t, "echo stalled-build-output\nsleep 30")
+	start := time.Now()
+	err := buildGuestHelper(t.Context(), fakeGo, filepath.Join(t.TempDir(), "out"), 200*time.Millisecond)
+	if err == nil {
+		t.Fatal("buildGuestHelper succeeded; want a timeout error")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("buildGuestHelper error = %v; want context.DeadlineExceeded", err)
+	}
+	for _, want := range []string{"timed out after 200ms", "stalled-build-output"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("buildGuestHelper error = %q; want it to contain %q", err, want)
+		}
+	}
+	if elapsed := time.Since(start); elapsed > 15*time.Second {
+		t.Errorf("buildGuestHelper took %s; want it to stop shortly after the deadline", elapsed)
+	}
+}
+
+func TestBuildGuestHelperFailureAndSuccess(t *testing.T) {
+	t.Parallel()
+	failing := writeFakeGo(t, "echo compile-error >&2\nexit 2")
+	err := buildGuestHelper(t.Context(), failing, filepath.Join(t.TempDir(), "out"), time.Minute)
+	if err == nil || !strings.Contains(err.Error(), "compile-error") || errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("buildGuestHelper failing build error = %v; want a non-timeout error with the build output", err)
+	}
+	succeeding := writeFakeGo(t, "exit 0")
+	if err := buildGuestHelper(t.Context(), succeeding, filepath.Join(t.TempDir(), "out"), time.Minute); err != nil {
+		t.Errorf("buildGuestHelper successful build: %v", err)
+	}
 }
 
 func TestParseProcessList(t *testing.T) {
@@ -1150,24 +1235,31 @@ exec "$PROCESSRT_TEST_PS" "$@"
 	}
 }
 
-// sharedStopDeadlineWindow is the stop deadline in
-// TestWaitHelperStoppedSharesDeadline. The second probe must start before the
-// deadline passes, because the wait starts no probe after it. A short window
-// failed when a loaded CI runner paused the test between the two probes, so
-// the window leaves a wide margin for that pause. The second probe blocks
-// until the deadline, so each subtest takes this long.
+// sharedStopDeadlineWindow is the stop budget in
+// TestWaitHelperStoppedSharesDeadline. The subtests run on the fake clock of
+// a synctest bubble, so the window costs no real time and no pause of the
+// test between the two probes can move the deadline.
 const sharedStopDeadlineWindow = 2 * time.Second
 
 func TestWaitHelperStoppedSharesDeadline(t *testing.T) {
 	t.Run("local", func(t *testing.T) {
 		t.Parallel()
-		testSharedHelperStopDeadline(t, context.Background(), sharedStopDeadlineWindow)
+		synctest.Test(t, func(t *testing.T) {
+			// The local wait budget is the earlier bound: the caller has no
+			// deadline.
+			testSharedHelperStopDeadline(t, context.Background(), sharedStopDeadlineWindow, sharedStopDeadlineWindow)
+		})
 	})
 	t.Run("caller", func(t *testing.T) {
 		t.Parallel()
-		ctx, cancel := context.WithTimeout(context.Background(), sharedStopDeadlineWindow)
-		defer cancel()
-		testSharedHelperStopDeadline(t, ctx, 5*sharedStopDeadlineWindow)
+		synctest.Test(t, func(t *testing.T) {
+			// The caller deadline is the earlier bound, so the probes share it
+			// and not the later local wait budget. The context is created inside
+			// the bubble to use its fake clock.
+			ctx, cancel := context.WithTimeout(context.Background(), sharedStopDeadlineWindow)
+			defer cancel()
+			testSharedHelperStopDeadline(t, ctx, 5*sharedStopDeadlineWindow, sharedStopDeadlineWindow)
+		})
 	})
 }
 
@@ -1183,9 +1275,14 @@ func TestWaitHelperStoppedReportsPSFailureAtCallerDeadline(t *testing.T) {
 	}
 }
 
-func testSharedHelperStopDeadline(t *testing.T, ctx context.Context, wait time.Duration) {
+// testSharedHelperStopDeadline runs in a synctest bubble. wait is the local
+// stop budget and want is the budget of the earlier bound, so the probes must
+// share the absolute deadline that is want after the start of the bubble.
+func testSharedHelperStopDeadline(t *testing.T, ctx context.Context, wait, want time.Duration) {
 	t.Helper()
+	wantDeadline := time.Now().Add(want)
 	var deadlines []time.Time
+	var probeErr error
 	h := &vm{helper: helperProcess{pid: 1}}
 	useStopSeams(t, h, func(probeCtx context.Context, _ int) (bool, error) {
 		deadline, ok := probeCtx.Deadline()
@@ -1197,16 +1294,21 @@ func testSharedHelperStopDeadline(t *testing.T, ctx context.Context, wait time.D
 			return false, nil
 		}
 		<-probeCtx.Done()
-		return false, probeCtx.Err()
+		probeErr = probeCtx.Err()
+		return false, probeErr
 	}, wait)
-	if err := h.waitHelperStopped(ctx); !errors.Is(err, context.DeadlineExceeded) {
+	err := h.waitHelperStopped(ctx)
+	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("wait = %v; want context.DeadlineExceeded", err)
+	}
+	if !errors.Is(probeErr, context.DeadlineExceeded) {
+		t.Errorf("second probe = %v; want context.DeadlineExceeded", probeErr)
 	}
 	if len(deadlines) != 2 || !deadlines[0].Equal(deadlines[1]) {
 		t.Fatalf("probe deadlines = %v; want two probes with the same deadline", deadlines)
 	}
-	if deadline, ok := ctx.Deadline(); ok && !deadline.Equal(deadlines[0]) {
-		t.Errorf("probe deadline = %s; want caller deadline %s", deadlines[0], deadline)
+	if !deadlines[0].Equal(wantDeadline) {
+		t.Errorf("probe deadline = %s; want %s", deadlines[0], wantDeadline)
 	}
 }
 

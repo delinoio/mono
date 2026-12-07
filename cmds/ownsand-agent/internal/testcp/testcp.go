@@ -85,6 +85,7 @@ type Server struct {
 	channel    *Channel
 	channels   int
 	received   []*ownsandv1.AgentEnvelope
+	receivedAt []time.Time // receivedAt[i] is when received[i] was recorded.
 	notify     chan struct{}
 	AckHB      bool
 	AckState   bool
@@ -518,6 +519,7 @@ func (s *Server) Channel(ctx context.Context, stream *connect.BidiStream[ownsand
 func (s *Server) record(ch *Channel, env *ownsandv1.AgentEnvelope) {
 	s.mu.Lock()
 	s.received = append(s.received, env)
+	s.receivedAt = append(s.receivedAt, time.Now())
 	close(s.notify)
 	s.notify = make(chan struct{})
 	ackHB, ackState, urlBase := s.AckHB, s.AckState, s.urlBase
@@ -618,26 +620,46 @@ func (s *Server) Forget(deviceID string) {
 }
 
 // WaitFor waits until an envelope received after index from matches and
-// returns it with its index.
+// returns it with its index. A match recorded no later than timeout after the
+// call started is returned even when the timer fires before the waiter wakes.
 func (s *Server) WaitFor(timeout time.Duration, from int, match func(*ownsandv1.AgentEnvelope) bool) (*ownsandv1.AgentEnvelope, int) {
+	cutoff := time.Now().Add(timeout)
 	deadline := time.After(timeout)
 	for {
 		s.mu.Lock()
-		for i := from; i < len(s.received); i++ {
-			if match(s.received[i]) {
-				env := proto.Clone(s.received[i]).(*ownsandv1.AgentEnvelope)
-				s.mu.Unlock()
-				return env, i
-			}
+		if env, i := s.findLocked(from, match, time.Time{}); i >= 0 {
+			s.mu.Unlock()
+			return env, i
 		}
 		notify := s.notify
 		s.mu.Unlock()
 		select {
 		case <-notify:
 		case <-deadline:
-			return nil, -1
+			// The timer and a notification can be ready together, and select picks
+			// one at random. Rescan so that a match recorded before the cutoff is
+			// not lost, while a match recorded after the cutoff stays a timeout.
+			s.mu.Lock()
+			env, i := s.findLocked(from, match, cutoff)
+			s.mu.Unlock()
+			return env, i
 		}
 	}
+}
+
+// findLocked returns a clone of the first envelope at or after from that
+// matches, with its index, or nil and -1. A non-zero cutoff skips envelopes
+// recorded after it. The caller holds s.mu.
+func (s *Server) findLocked(from int, match func(*ownsandv1.AgentEnvelope) bool, cutoff time.Time) (*ownsandv1.AgentEnvelope, int) {
+	for i := from; i < len(s.received); i++ {
+		if !cutoff.IsZero() && s.receivedAt[i].After(cutoff) {
+			continue
+		}
+		if match(s.received[i]) {
+			return proto.Clone(s.received[i]).(*ownsandv1.AgentEnvelope), i
+		}
+	}
+	return nil, -1
 }
 
 // Received returns the number of received envelopes.

@@ -89,12 +89,20 @@ type Lease struct {
 	epoch    uint64    // changes at every acquisition and every loss
 	acquired chan struct{}
 	period   *Period
+	// wake tells the expiry watcher that a new acquisition set a deadline,
+	// which can be sooner than the poll interval that the watcher sleeps for.
+	// It has room for one signal, and a signal that nobody needs is harmless:
+	// the watcher rechecks the deadline under the transition lock.
+	wake chan struct{}
 }
 
 func (l *Lease) init() {
 	l.mu.Lock()
 	if l.acquired == nil {
 		l.acquired = make(chan struct{})
+	}
+	if l.wake == nil {
+		l.wake = make(chan struct{}, 1)
 	}
 	l.mu.Unlock()
 }
@@ -259,9 +267,14 @@ func (l *Lease) Wait(ctx context.Context) error {
 // TryAcquire takes or renews the lease once and reports whether this
 // instance holds it. It does not change the local ownership state; Run does.
 //
-// The statement uses the database clock (now() is the time of the statement's
-// transaction) for the written expire_time and for the expiry check, never an
-// application clock. A wall-clock step of one instance therefore cannot let it
+// The statement uses the database clock (statement_timestamp() is the time at
+// which the client sent the statement) for the written expire_time and for the
+// expiry check, never an application clock. now() would be the start of the
+// transaction, which is before the wait for the advisory lock: an incumbent
+// that expired during that wait would still look valid, and the contender
+// would write an expire_time that is shorter than the TTL after its
+// acquisition. The statement runs after the lock, so both read the time at
+// which the acquisition holds the lock. A wall-clock step of one instance therefore cannot let it
 // take a lease that another instance renewed, or delay its takeover of an
 // abandoned one, and the local ownership deadline (a monotonic reading before
 // the call) stays no later than the expire_time that the database wrote.
@@ -271,9 +284,9 @@ func (l *Lease) TryAcquire(ctx context.Context) (bool, error) {
 		if err := lockLeaseName(ctx, tx); err != nil {
 			return err
 		}
-		return tx.QueryRow(ctx, `INSERT INTO instance_leases (lease_name, holder, expire_time) VALUES ($1, $2, now() + make_interval(secs => $3))
+		return tx.QueryRow(ctx, `INSERT INTO instance_leases (lease_name, holder, expire_time) VALUES ($1, $2, statement_timestamp() + make_interval(secs => $3))
 		ON CONFLICT (lease_name) DO UPDATE SET holder = EXCLUDED.holder, expire_time = EXCLUDED.expire_time
-		WHERE instance_leases.holder = EXCLUDED.holder OR instance_leases.expire_time <= now()
+		WHERE instance_leases.holder = EXCLUDED.holder OR instance_leases.expire_time <= statement_timestamp()
 		RETURNING holder`, Name, l.InstanceID, TTL.Seconds()).Scan(&holder)
 	})
 	if err != nil {
@@ -385,6 +398,13 @@ func (l *Lease) applyRenewal(ctx context.Context, epoch uint64, ok bool, reason 
 		periodCtx, cancelPeriod := context.WithCancel(context.Background())
 		l.period = &Period{lease: l, ctx: periodCtx, cancel: cancelPeriod}
 		close(l.acquired)
+		// The watcher may be asleep for a whole poll interval, which can be
+		// longer than the time left of this acquisition when its renewal took
+		// most of the TTL. Wake it to plan for the deadline of this period.
+		select {
+		case l.wake <- struct{}{}:
+		default:
+		}
 		// OnAcquire holds transitionMu, which the expiry transition needs
 		// before it can run OnLose. Bound it by the confirmed expiry, so
 		// that its I/O cannot keep the channels admitted in the remaining
@@ -412,8 +432,15 @@ func (l *Lease) snapshot() (epoch uint64, expireAt time.Time, held bool) {
 
 // watch ends the ownership period at the confirmed expiry, even when the
 // renewal call has not returned. It wakes at the deadline or after the poll
-// interval, whichever is sooner, so it does not depend on the renewal loop.
+// interval, whichever is sooner, so it does not depend on the renewal loop. A
+// new acquisition wakes it at once, so that it replaces a sleep that was
+// planned without a deadline (the lease was not held) by the deadline of the
+// new period.
 func (l *Lease) watch(ctx context.Context) {
+	l.init()
+	l.mu.Lock()
+	wake := l.wake
+	l.mu.Unlock()
 	poll := l.poll
 	if poll <= 0 {
 		poll = ExpiryPollInterval
@@ -425,6 +452,14 @@ func (l *Lease) watch(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-timer.C:
+		case <-wake:
+			// Stop the pending sleep so that the reset below is the only one.
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
 		}
 		l.expireIfDue(nil)
 		wait := poll

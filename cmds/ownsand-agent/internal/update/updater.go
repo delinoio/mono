@@ -32,6 +32,10 @@ const maxManifestBytes = 1 << 20
 // MaxArtifactBytes is the inclusive size limit for an update executable.
 const MaxArtifactBytes = 512 << 20
 
+// MaxSignatureBytes is the inclusive size limit for the downloaded manifest
+// signature file. The release-manifest tool applies the same limit.
+const MaxSignatureBytes = 4096
+
 const artifactRetryDelay = time.Second
 
 // Per-request time limits. Each limit covers the whole request: connecting,
@@ -85,6 +89,23 @@ type ExecutableInstaller struct {
 	// and its failures on any host. Production code leaves both unset.
 	rename func(oldPath, newPath string) error
 	goos   string
+
+	// readDir and removeFile are test seams for the startup cleanup of
+	// abandoned staging files. Nil values use os.ReadDir and os.Remove.
+	readDir    func(string) ([]os.DirEntry, error)
+	removeFile func(string) error
+}
+
+// installGuards holds one mutex per cleaned executable path. Install holds the
+// mutex of its Path from the first staging write until it returns, and the
+// startup cleanup of abandoned staging files takes it without blocking, so the
+// cleanup never removes the staging file of an installation that runs in this
+// process.
+var installGuards sync.Map // map[string]*sync.Mutex
+
+func installGuard(path string) *sync.Mutex {
+	guard, _ := installGuards.LoadOrStore(filepath.Clean(path), new(sync.Mutex))
+	return guard.(*sync.Mutex)
 }
 
 // Install copies the artifact next to the executable and renames it into
@@ -97,6 +118,9 @@ func (i ExecutableInstaller) Install(artifactPath string) error {
 	if err != nil {
 		return err
 	}
+	guard := installGuard(i.Path)
+	guard.Lock()
+	defer guard.Unlock()
 	rename := i.rename
 	if rename == nil {
 		rename = os.Rename
@@ -156,6 +180,89 @@ func (i ExecutableInstaller) Install(artifactPath string) error {
 		return err
 	}
 	return nil
+}
+
+// CleanupStaging removes the staging files that an interrupted Unix install
+// left beside the executable: the regular file named exactly Path+".new" and
+// the regular files named ".<base>.new.tmp-<digits>" that store.WriteFileAtomic
+// creates for it (<base> is the base name of Path). Earlier agent releases
+// used the same names. It never follows symbolic links and leaves every other
+// entry, including directories and symbolic links with these names.
+//
+// The cleanup is best effort and never returns an error: a listing or removal
+// failure is logged with the operation and path and leaves the affected entry
+// in place. It does nothing on Windows, whose launcher owns its staging, and
+// when the installation guard of Path is held, because an installation in this
+// process may be writing the staging file. A nil logger uses slog.Default.
+func (i ExecutableInstaller) CleanupStaging(logger *slog.Logger) {
+	goos := i.goos
+	if goos == "" {
+		goos = runtime.GOOS
+	}
+	if goos == "windows" || i.Path == "" {
+		return
+	}
+	if logger == nil {
+		logger = slog.Default()
+	}
+	guard := installGuard(i.Path)
+	if !guard.TryLock() {
+		logger.Info("update staging cleanup skipped because an installation holds the executable", "executable", i.Path)
+		return
+	}
+	defer guard.Unlock()
+	readDir, removeFile := i.readDir, i.removeFile
+	if readDir == nil {
+		readDir = os.ReadDir
+	}
+	if removeFile == nil {
+		removeFile = os.Remove
+	}
+	dir, base := filepath.Split(i.Path)
+	if dir == "" {
+		dir = "."
+	}
+	staged := base + ".new"
+	fragment := regexp.MustCompile(`^\.` + regexp.QuoteMeta(staged) + `\.tmp-[0-9]+$`)
+	entries, err := readDir(dir)
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			logger.Warn("update staging cleanup failed", "operation", "list", "path", dir, "error", err)
+		}
+		return
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if name != staged && !fragment.MatchString(name) {
+			continue
+		}
+		path := filepath.Join(dir, name)
+		// The listing type can be stale or unknown, so inspect the entry itself
+		// without following a symbolic link.
+		info, err := os.Lstat(path)
+		if err != nil {
+			if !errors.Is(err, fs.ErrNotExist) {
+				logger.Warn("update staging cleanup failed", "operation", "inspect", "path", path, "error", err)
+			}
+			continue
+		}
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		if err := removeFile(path); err != nil {
+			if !errors.Is(err, fs.ErrNotExist) {
+				logger.Warn("update staging cleanup failed", "operation", "remove", "path", path, "error", err)
+			}
+			continue
+		}
+		logger.Info("abandoned update staging file removed", "path", path, "size_bytes", info.Size())
+	}
+}
+
+// stagingCleaner is implemented by an Installer that leaves staging files
+// beside the executable and can remove abandoned ones at startup.
+type stagingCleaner interface {
+	CleanupStaging(logger *slog.Logger)
 }
 
 // removeStaging deletes the staged executable after a failed install whose
@@ -242,7 +349,8 @@ type Updater struct {
 	applied uint64
 }
 
-// New removes abandoned downloads, confirms the recorded installation and
+// New removes abandoned downloads and abandoned executable staging files,
+// confirms the recorded installation and
 // restores a verified revocation that applies to the running version.
 func New(opts Options) (*Updater, error) {
 	if opts.HTTP == nil {
@@ -255,6 +363,9 @@ func New(opts Options) (*Updater, error) {
 	u.mu.Lock()
 	u.removeAbandonedArtifactsLocked()
 	u.mu.Unlock()
+	if cleaner, ok := opts.Installer.(stagingCleaner); ok {
+		cleaner.CleanupStaging(opts.Logger)
+	}
 	st, err := opts.Store.LoadAgent()
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return nil, err
@@ -910,7 +1021,7 @@ func (u *Updater) download(ctx context.Context, target string, order uint64) (ve
 	if err != nil {
 		return verifiedDownload{}, fmt.Errorf("update: download manifest: %w", err)
 	}
-	sigText, err := u.fetch(ctx, u.opts.ManifestURL+".sig", 4096, manifestTimeout)
+	sigText, err := u.fetch(ctx, u.opts.ManifestURL+".sig", MaxSignatureBytes, manifestTimeout)
 	if err != nil {
 		return verifiedDownload{}, fmt.Errorf("update: download manifest signature: %w", err)
 	}

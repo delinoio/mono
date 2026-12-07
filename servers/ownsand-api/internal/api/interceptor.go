@@ -176,13 +176,21 @@ func (l *logInterceptor) log(ctx context.Context, procedure string, info *rpcInf
 	l.logger.LogAttrs(ctx, slog.LevelInfo, "rpc", attrs...)
 }
 
-// codeString is the Connect code that the logs record for err. A handler
-// that ends because its caller went away returns the bare context error,
-// which connect.CodeOf reports as unknown.
+// codeString is the Connect code that the logs record for err. An explicit
+// *connect.Error, including one that wraps a context error or one that carries
+// the unknown code, decides the code first because it is the status the client
+// receives. A handler that ends because its caller went away returns the bare
+// context error, which connect.CodeOf reports as unknown, so the context errors
+// map to canceled and deadline_exceeded only after that check.
 func codeString(err error) string {
-	switch {
-	case err == nil:
+	if err == nil {
 		return "ok"
+	}
+	var connectErr *connect.Error
+	if errors.As(err, &connectErr) {
+		return connectErr.Code().String()
+	}
+	switch {
 	case errors.Is(err, context.Canceled):
 		return connect.CodeCanceled.String()
 	case errors.Is(err, context.DeadlineExceeded):

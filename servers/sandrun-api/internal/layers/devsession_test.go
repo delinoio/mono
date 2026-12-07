@@ -3,6 +3,7 @@
 package layers_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -25,6 +26,7 @@ import (
 	"github.com/delinoio/mono/go/ownsand"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/devsession"
@@ -37,9 +39,11 @@ import (
 )
 
 // TestDevSessionQueueAndDeletion: a session waits in the queue while the
-// device pool is full and starts when capacity is free; the owner (with a
-// personal API key) and an admin delete sessions, a member cannot delete
-// another member's session.
+// device pool is full and starts when capacity is free; the session owner
+// (with a personal API key), an owner and a non-owner administrator delete
+// sessions, a member cannot delete another user's session. The audit events
+// name the exact session, owner, actor and API key of every creation and
+// deletion.
 func TestDevSessionQueueAndDeletion(t *testing.T) {
 	t.Parallel()
 	w := newWorkWorld(t, devsession.Timing{})
@@ -85,8 +89,9 @@ func TestDevSessionQueueAndDeletion(t *testing.T) {
 
 	// The pool is full: the admin's session waits.
 	s2 := w.createSession(t, w.env.User(w.org.Admin), profileID)
-	stays(t, "queued session", func() bool {
-		return w.session(t, s2.GetDevSessionId()).GetState() == sandrunv1.RequestState_REQUEST_STATE_QUEUED
+	staysCtx(t, "queued session", func(ctx context.Context) (bool, error) {
+		session, err := w.sessionCtx(ctx, s2.GetDevSessionId())
+		return session.GetState() == sandrunv1.RequestState_REQUEST_STATE_QUEUED, err
 	})
 	if n := len(w.fake.Sandboxes(w.osOrg)); n != 1 {
 		t.Fatalf("%d sandboxes", n)
@@ -121,6 +126,28 @@ func TestDevSessionQueueAndDeletion(t *testing.T) {
 	if err != nil || del.Msg.GetDevSession().GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_SESSION_DELETED {
 		t.Fatalf("owner deletes: %v %v", del, err)
 	}
+	// A non-owner administrator deletes a member's running session. The
+	// capacity is free again, so the member's session starts.
+	if got := w.roleOf(t, w.org.Admin); got != sandrunv1.Role_ROLE_ADMIN {
+		t.Fatalf("role of %s = %v, want ADMIN (not OWNER)", w.org.Admin, got)
+	}
+	s4 := w.createSession(t, w.env.User(w.org.Member), profileID)
+	s4 = w.waitState(t, s4.GetDevSessionId(), sandrunv1.RequestState_REQUEST_STATE_RUNNING)
+	if s4.GetOwnerUserId() != w.org.Member {
+		t.Fatalf("fourth session owner = %q, want %q", s4.GetOwnerUserId(), w.org.Member)
+	}
+	r4 := w.runner(t, s4.GetRunnerId())
+	del, err = w.env.User(w.org.Admin).DevSession.DeleteDevSession(ctx, connect.NewRequest(&sandrunv1.DeleteDevSessionRequest{OrganizationId: w.org.ID, DevSessionId: s4.GetDevSessionId()}))
+	if err != nil {
+		t.Fatalf("administrator deletes the member's session: %v", err)
+	}
+	if st := del.Msg.GetDevSession(); st.GetState() != sandrunv1.RequestState_REQUEST_STATE_ENDED ||
+		st.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_SESSION_DELETED || st.GetOwnerUserId() != w.org.Member {
+		t.Fatalf("administrator deletion = %v / %v owner %q, want ENDED / SESSION_DELETED owner %q", st.GetState(), st.GetEndReason(), st.GetOwnerUserId(), w.org.Member)
+	}
+	if r := w.runner(t, r4.GetRunnerId()); r.GetState() != sandrunv1.RunnerState_RUNNER_STATE_DELETED || r.GetEndReason() != sandrunv1.RunnerEndReason_RUNNER_END_REASON_DELETED_BY_USER {
+		t.Fatalf("runner after administrator deletion %v", r)
+	}
 	// Keep the third session queued even if the dispatcher picks it up immediately.
 	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
 		o.CreateError = connect.NewWireError(connect.CodeUnavailable, errors.New("full"))
@@ -141,18 +168,53 @@ func TestDevSessionQueueAndDeletion(t *testing.T) {
 	if got := len(w.fake.Sandboxes(w.osOrg)); got != sandboxCount {
 		t.Fatalf("sandbox count after canceling third session = %d, want %d", got, sandboxCount)
 	}
-	// Audit: creations and deletions name the owner and the actor key.
-	var created, deleted, byKey int
-	_ = w.env.DB.Pool.QueryRow(ctx, "SELECT count(*) FILTER (WHERE action = $2), count(*) FILTER (WHERE action = $3), count(*) FILTER (WHERE actor_api_key_id IS NOT NULL) FROM audit_events WHERE organization_id = $1",
-		w.org.ID, int16(sandrunv1.AuditAction_AUDIT_ACTION_DEV_SESSION_CREATED), int16(sandrunv1.AuditAction_AUDIT_ACTION_DEV_SESSION_DELETED)).Scan(&created, &deleted, &byKey)
-	if created != 3 || deleted != 3 || byKey < 4 {
-		t.Fatalf("audit: created %d deleted %d by key %d", created, deleted, byKey)
+	// Audit: every creation and deletion names the exact session, its owner,
+	// the actor and the actor API key. The events are compared as a set
+	// because the fixture clock does not order events of one instant.
+	type auditRow struct {
+		action                 sandrunv1.AuditAction
+		sessionID, owner, user string
+		apiKeyID               string
+	}
+	rows, err := w.env.DB.Pool.Query(ctx, "SELECT action, target_id, subject_user_id, actor_user_id, COALESCE(actor_api_key_id::text, '') FROM audit_events WHERE organization_id = $1 AND action IN ($2, $3)",
+		w.org.ID, int16(sandrunv1.AuditAction_AUDIT_ACTION_DEV_SESSION_CREATED), int16(sandrunv1.AuditAction_AUDIT_ACTION_DEV_SESSION_DELETED))
+	if err != nil {
+		t.Fatalf("query audit events: %v", err)
+	}
+	gotAudit, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (auditRow, error) {
+		var r auditRow
+		var action int16
+		err := row.Scan(&action, &r.sessionID, &r.owner, &r.user, &r.apiKeyID)
+		r.action = sandrunv1.AuditAction(action)
+		return r, err
+	})
+	if err != nil {
+		t.Fatalf("read audit events: %v", err)
+	}
+	created, deleted := sandrunv1.AuditAction_AUDIT_ACTION_DEV_SESSION_CREATED, sandrunv1.AuditAction_AUDIT_ACTION_DEV_SESSION_DELETED
+	wantAudit := []auditRow{
+		{created, s1.GetDevSessionId(), w.org.Member, w.org.Member, memberKeyID},
+		{created, s2.GetDevSessionId(), w.org.Admin, w.org.Admin, ""},
+		{created, s4.GetDevSessionId(), w.org.Member, w.org.Member, ""},
+		{created, s3.GetDevSessionId(), w.org.Member, w.org.Member, memberKeyID},
+		{deleted, s1.GetDevSessionId(), w.org.Member, w.org.Member, memberKeyID},
+		{deleted, s2.GetDevSessionId(), w.org.Admin, w.org.Owner, ""},
+		{deleted, s4.GetDevSessionId(), w.org.Member, w.org.Admin, ""},
+		{deleted, s3.GetDevSessionId(), w.org.Member, w.org.Member, memberKeyID},
+	}
+	compareAuditRows := func(a, b auditRow) int {
+		return strings.Compare(fmt.Sprintf("%d/%s/%s/%s/%s", a.action, a.sessionID, a.owner, a.user, a.apiKeyID), fmt.Sprintf("%d/%s/%s/%s/%s", b.action, b.sessionID, b.owner, b.user, b.apiKeyID))
+	}
+	slices.SortFunc(gotAudit, compareAuditRows)
+	slices.SortFunc(wantAudit, compareAuditRows)
+	if !slices.Equal(gotAudit, wantAudit) {
+		t.Fatalf("audit events (action, session, owner, actor, key) = %v, want %v", gotAudit, wantAudit)
 	}
 	// Listing: by owner and with ended sessions.
 	list, err := w.env.User(w.org.Member).DevSession.ListDevSessions(ctx, connect.NewRequest(&sandrunv1.ListDevSessionsRequest{OrganizationId: w.org.ID,
 		Owner: &sandrunv1.ListDevSessionsRequest_OwnedByCaller{OwnedByCaller: true}, IncludeEnded: true}))
-	if err != nil || len(list.Msg.GetDevSessions()) != 2 {
-		t.Fatalf("own sessions %v %v", list, err)
+	if err != nil || len(list.Msg.GetDevSessions()) != 3 {
+		t.Fatalf("own sessions %v %v, want s1, s3 and s4", list, err)
 	}
 	ended, err := memberByKey.DevSession.ListDevSessions(ctx, connect.NewRequest(&sandrunv1.ListDevSessionsRequest{OrganizationId: w.org.ID,
 		States: []sandrunv1.RequestState{sandrunv1.RequestState_REQUEST_STATE_ENDED}}))
@@ -168,18 +230,21 @@ func TestDevSessionQueueAndDeletion(t *testing.T) {
 		}
 		gotEnded = append(gotEnded, session.GetDevSessionId())
 	}
-	wantEnded := []string{s1.GetDevSessionId(), s2.GetDevSessionId()}
+	wantEnded := []string{s1.GetDevSessionId(), s2.GetDevSessionId(), s4.GetDevSessionId()}
 	slices.Sort(gotEnded)
 	slices.Sort(wantEnded)
 	if !slices.Equal(gotEnded, wantEnded) {
-		t.Fatalf("ended sessions = %v, want exactly s1 and s2 %v (s3 %s is CANCELED)", gotEnded, wantEnded, s3.GetDevSessionId())
+		t.Fatalf("ended sessions = %v, want exactly s1, s2 and s4 %v (s3 %s is CANCELED)", gotEnded, wantEnded, s3.GetDevSessionId())
 	}
 	unspecified, err := memberByKey.DevSession.ListDevSessions(ctx, connect.NewRequest(&sandrunv1.ListDevSessionsRequest{OrganizationId: w.org.ID,
 		States: []sandrunv1.RequestState{sandrunv1.RequestState_REQUEST_STATE_UNSPECIFIED}, IncludeEnded: true}))
 	if err != nil || len(unspecified.Msg.GetDevSessions()) != 0 {
 		t.Fatalf("sessions with unspecified state %v %v", unspecified, err)
 	}
-	open, _ := w.env.User(w.org.Member).DevSession.ListDevSessions(ctx, connect.NewRequest(&sandrunv1.ListDevSessionsRequest{OrganizationId: w.org.ID}))
+	open, err := w.env.User(w.org.Member).DevSession.ListDevSessions(ctx, connect.NewRequest(&sandrunv1.ListDevSessionsRequest{OrganizationId: w.org.ID}))
+	if err != nil {
+		t.Fatalf("list open sessions: %v", err)
+	}
 	if len(open.Msg.GetDevSessions()) != 0 {
 		t.Fatalf("open sessions %v", open)
 	}
@@ -491,8 +556,9 @@ func TestDevSessionEnds(t *testing.T) {
 		o.CreateError = connect.NewWireError(connect.CodeUnavailable, errors.New("full"))
 	})
 	s = w.createSession(t, member, profileID)
-	stays(t, "queued", func() bool {
-		return w.session(t, s.GetDevSessionId()).GetState() == sandrunv1.RequestState_REQUEST_STATE_QUEUED
+	staysCtx(t, "queued", func(ctx context.Context) (bool, error) {
+		session, err := w.sessionCtx(ctx, s.GetDevSessionId())
+		return session.GetState() == sandrunv1.RequestState_REQUEST_STATE_QUEUED, err
 	})
 	w.env.Clock.Advance(time.Hour)
 	s = w.waitState(t, s.GetDevSessionId(), sandrunv1.RequestState_REQUEST_STATE_EXPIRED)
@@ -877,8 +943,11 @@ func TestDevSessionExec(t *testing.T) {
 
 	// Only the owner runs commands, also an organization owner cannot.
 	otherKeyID, otherKey := w.env.NewAPIKey(w.org.ID, w.org.Owner)
-	stream, _ = w.env.Bearer(otherKey).DevSession.ExecDevSession(ctx, connect.NewRequest(&sandrunv1.ExecDevSessionRequest{OrganizationId: w.org.ID, DevSessionId: s.GetDevSessionId(),
+	stream, err = w.env.Bearer(otherKey).DevSession.ExecDevSession(ctx, connect.NewRequest(&sandrunv1.ExecDevSessionRequest{OrganizationId: w.org.ID, DevSessionId: s.GetDevSessionId(),
 		ExecId: api.NewID(), Command: []string{"id"}}))
+	if err != nil {
+		t.Fatalf("exec as organization owner: %v", err)
+	}
 	_, err = collectExec(t, stream, func() *sandrunv1.DevSessionExecEvent { return nil })
 	wantCode(t, "organization owner execs", err, connect.CodePermissionDenied)
 	if got := keyLastUsed(t, w.env, otherKeyID); got != nil {
@@ -889,7 +958,10 @@ func TestDevSessionExec(t *testing.T) {
 		"empty command": {ExecId: api.NewID()},
 	} {
 		req.OrganizationId, req.DevSessionId = w.org.ID, s.GetDevSessionId()
-		stream, _ = owner.DevSession.ExecDevSession(ctx, connect.NewRequest(req))
+		stream, err = owner.DevSession.ExecDevSession(ctx, connect.NewRequest(req))
+		if err != nil {
+			t.Fatalf("exec %s: %v", name, err)
+		}
 		_, err = collectExec(t, stream, func() *sandrunv1.DevSessionExecEvent { return nil })
 		wantCode(t, name, err, connect.CodeInvalidArgument)
 	}
@@ -897,8 +969,11 @@ func TestDevSessionExec(t *testing.T) {
 	if _, err := owner.DevSession.DeleteDevSession(ctx, connect.NewRequest(&sandrunv1.DeleteDevSessionRequest{OrganizationId: w.org.ID, DevSessionId: s.GetDevSessionId()})); err != nil {
 		t.Fatal(err)
 	}
-	stream, _ = owner.DevSession.ExecDevSession(ctx, connect.NewRequest(&sandrunv1.ExecDevSessionRequest{OrganizationId: w.org.ID, DevSessionId: s.GetDevSessionId(),
+	stream, err = owner.DevSession.ExecDevSession(ctx, connect.NewRequest(&sandrunv1.ExecDevSessionRequest{OrganizationId: w.org.ID, DevSessionId: s.GetDevSessionId(),
 		ExecId: api.NewID(), Command: []string{"id"}}))
+	if err != nil {
+		t.Fatalf("exec in ended session: %v", err)
+	}
 	_, err = collectExec(t, stream, func() *sandrunv1.DevSessionExecEvent { return nil })
 	wantCode(t, "ended session", err, connect.CodeFailedPrecondition)
 }
@@ -910,7 +985,23 @@ func TestDevSessionFiles(t *testing.T) {
 	s, sandboxID := w.runningSession(t)
 	owner := w.env.User(w.org.Member)
 	writeID := api.NewID()
-	data := []byte(strings.Repeat("0123456789", 300))
+	// Every record carries its chunk and record number, so no two chunks share
+	// bytes and no read or write at a wrong offset can match the payload.
+	const chunkSize = 1000
+	var data []byte
+	for i := range 3 {
+		var chunk []byte
+		for j := 0; len(chunk) < chunkSize; j++ {
+			chunk = fmt.Appendf(chunk, "chunk-%d-%04d;", i, j)
+		}
+		data = append(data, chunk[:chunkSize]...)
+	}
+	swapped := slices.Concat(data[chunkSize:2*chunkSize], data[:chunkSize], data[2*chunkSize:])
+	if len(data) != 3*chunkSize || bytes.Equal(data[:chunkSize], data[chunkSize:2*chunkSize]) ||
+		bytes.Equal(data[chunkSize:2*chunkSize], data[2*chunkSize:]) || bytes.Equal(data[:chunkSize], data[2*chunkSize:]) ||
+		bytes.Equal(data, swapped) {
+		t.Fatal("the test payload chunks are not distinct")
+	}
 	write := func(offset int, chunk []byte, final bool) (*sandrunv1.WriteDevSessionFileResponse, error) {
 		resp, err := owner.DevSession.WriteDevSessionFile(ctx, connect.NewRequest(&sandrunv1.WriteDevSessionFileRequest{OrganizationId: w.org.ID, DevSessionId: s.GetDevSessionId(),
 			WriteId: writeID, Path: "out/a.txt", Offset: int64(offset), Data: chunk, Final: final, Mode: 0o755}))
@@ -937,8 +1028,12 @@ func TestDevSessionFiles(t *testing.T) {
 	if err != nil || !r.GetFinished() || r.GetSizeBytes() != int64(len(data)) {
 		t.Fatalf("final %v %v", r, err)
 	}
-	if got, _ := w.fake.File(w.osOrg, sandboxID, "/home/dev/work/out/a.txt"); string(got) != string(data) {
+	got, _ := w.fake.File(w.osOrg, sandboxID, "/home/dev/work/out/a.txt")
+	if !bytes.Equal(got, data) {
 		t.Fatalf("file %d bytes", len(got))
+	}
+	if bytes.Equal(got, swapped) {
+		t.Fatal("the file has the first two chunks swapped")
 	}
 	_, err = owner.DevSession.WriteDevSessionFile(ctx, connect.NewRequest(&sandrunv1.WriteDevSessionFileRequest{OrganizationId: w.org.ID, DevSessionId: s.GetDevSessionId(),
 		WriteId: api.NewID(), Path: "/x", Data: make([]byte, 1<<20+1)}))
@@ -978,16 +1073,19 @@ func TestDevSessionFiles(t *testing.T) {
 		return buf, size, stream.Err()
 	}
 	got, size, err := read(0)
-	if err != nil || string(got) != string(data) || size != int64(len(data)) {
+	if err != nil || !bytes.Equal(got, data) || size != int64(len(data)) {
 		t.Fatalf("read %d bytes size %d %v", len(got), size, err)
+	}
+	if bytes.Equal(got, swapped) {
+		t.Fatal("the read has the first two chunks swapped")
 	}
 	w.fake.SetFile(w.osOrg, sandboxID, "/home/dev/work/out/a.txt", []byte("changed"))
 	got, size, err = read(2500)
-	if err != nil || string(got) != string(data[2500:]) || size != int64(len(data)) {
+	if err != nil || !bytes.Equal(got, data[2500:]) || size != int64(len(data)) {
 		t.Fatalf("read from offset %q size %d %v", got, size, err)
 	}
 	if !strings.Contains(w.env.Logs.String(), `"dev_session_file_read"`) || !strings.Contains(w.env.Logs.String(), `"dev_session_file_write"`) ||
-		strings.Contains(w.env.Logs.String(), "0123456789") {
+		strings.Contains(w.env.Logs.String(), "chunk-1-0001") {
 		t.Fatal("file transfer logs")
 	}
 }
@@ -1488,10 +1586,17 @@ func TestDevSessionFilesOwnSandErrors(t *testing.T) {
 		code    connect.Code
 		message string
 		want    string
+		// guestDetail attaches the ErrorDetail that the guest helper sends for
+		// a file system permission denial; wantCode defaults to failed_precondition.
+		guestDetail bool
+		wantCode    connect.Code
 	}{
-		{"operation mismatch", connect.CodePermissionDenied, "request does not match the recorded operation", "Restart the file transfer from the beginning with a new operation ID."},
-		{"other permission error", connect.CodePermissionDenied, "access denied", keyDiagnostic},
-		{"rejected API key", connect.CodeUnauthenticated, "invalid API key", keyDiagnostic},
+		{name: "operation mismatch", code: connect.CodePermissionDenied, message: "request does not match the recorded operation", want: "Restart the file transfer from the beginning with a new operation ID."},
+		{name: "other permission error", code: connect.CodePermissionDenied, message: "access denied", want: keyDiagnostic},
+		{name: "guest permission denial", code: connect.CodePermissionDenied, message: "write file: permission denied",
+			want: "the guest denied access to the file or directory; check its permissions", guestDetail: true, wantCode: connect.CodePermissionDenied},
+		// Keep this case last: it invalidates the OwnSand link, which later cases need ACTIVE.
+		{name: "rejected API key", code: connect.CodeUnauthenticated, message: "invalid API key", want: keyDiagnostic},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// Record both writes upstream so SandRun's first call reopens each write.
@@ -1506,12 +1611,24 @@ func TestDevSessionFilesOwnSandErrors(t *testing.T) {
 				}
 			}
 			w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
-				o.FileError = &ownsand.DataPathError{Err: connect.NewWireError(tc.code, errors.New(tc.message))}
+				fileErr := connect.NewWireError(tc.code, errors.New(tc.message))
+				if tc.guestDetail {
+					detail, err := connect.NewErrorDetail(&ownsandv1.ErrorDetail{Code: ownsandv1.ErrorCode_ERROR_CODE_PERMISSION_DENIED, Message: tc.message})
+					if err != nil {
+						t.Fatal(err)
+					}
+					fileErr.AddDetail(detail)
+				}
+				o.FileError = &ownsand.DataPathError{Err: fileErr}
 			})
 			t.Cleanup(func() { w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.FileError = nil }) })
 			wantError := func(operation string, err error) {
 				t.Helper()
-				wantCode(t, operation, err, connect.CodeFailedPrecondition)
+				code := tc.wantCode
+				if code == 0 {
+					code = connect.CodeFailedPrecondition
+				}
+				wantCode(t, operation, err, code)
 				var ce *connect.Error
 				if !errors.As(err, &ce) || ce.Message() != tc.want {
 					t.Fatalf("%s: got %v, want %q", operation, err, tc.want)
@@ -1613,21 +1730,53 @@ func (w *workWorld) createSessionContext(ctx context.Context, t *testing.T, c *t
 	return resp.Msg.GetDevSession()
 }
 
-func (w *workWorld) session(t *testing.T, id string) *sandrunv1.DevSession {
+// roleOf returns the role of the member userID of the organization.
+func (w *workWorld) roleOf(t *testing.T, userID string) sandrunv1.Role {
 	t.Helper()
-	resp, err := w.env.User(w.org.Owner).DevSession.GetDevSession(context.Background(), connect.NewRequest(&sandrunv1.GetDevSessionRequest{OrganizationId: w.org.ID, DevSessionId: id}))
+	resp, err := w.env.User(w.org.Owner).Member.ListMembers(context.Background(), connect.NewRequest(&sandrunv1.ListMembersRequest{OrganizationId: w.org.ID}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return resp.Msg.GetDevSession()
+	for _, m := range resp.Msg.GetMembers() {
+		if m.GetUserId() == userID {
+			return m.GetRole()
+		}
+	}
+	t.Fatalf("%s is not a member of %s", userID, w.org.ID)
+	return sandrunv1.Role_ROLE_UNSPECIFIED
+}
+
+func (w *workWorld) session(t *testing.T, id string) *sandrunv1.DevSession {
+	t.Helper()
+	session, err := w.sessionCtx(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return session
+}
+
+// sessionCtx reads a dev session under ctx so a stalled GetDevSession returns
+// the RPC error when the observation window ends.
+func (w *workWorld) sessionCtx(ctx context.Context, id string) (*sandrunv1.DevSession, error) {
+	return getDevSession(ctx, w.env.User(w.org.Owner).DevSession, w.org.ID, id)
+}
+
+// getDevSession reads one dev session through client under ctx.
+func getDevSession(ctx context.Context, client sandrunv1connect.DevSessionServiceClient, orgID, id string) (*sandrunv1.DevSession, error) {
+	resp, err := client.GetDevSession(ctx, connect.NewRequest(&sandrunv1.GetDevSessionRequest{OrganizationId: orgID, DevSessionId: id}))
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg.GetDevSession(), nil
 }
 
 func (w *workWorld) waitState(t *testing.T, id string, state sandrunv1.RequestState) *sandrunv1.DevSession {
 	t.Helper()
 	var last *sandrunv1.DevSession
-	eventually(t, "dev session "+state.String(), func() bool {
-		last = w.session(t, id)
-		return last.GetState() == state
+	eventuallyCtx(t, "dev session "+state.String(), func(ctx context.Context) (bool, error) {
+		session, err := w.sessionCtx(ctx, id)
+		last = session
+		return session.GetState() == state, err
 	})
 	return last
 }

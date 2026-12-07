@@ -24,9 +24,12 @@ service DevSessionService {
   rpc ListDevSessions(ListDevSessionsRequest) returns (ListDevSessionsResponse);
   // Cancel a queued dev session or delete a starting or running one.
   rpc DeleteDevSession(DeleteDevSessionRequest) returns (DeleteDevSessionResponse);
-  // Run a command in a running dev session and stream its events. The
-  // stream ends before 14 minutes with an OK status and no final event; the
-  // client continues with AttachDevSessionExec.
+  // Run a command in a running dev session and stream its events. When the
+  // command completes, the stream sends a terminal event (exited, failed or
+  // sandbox_ended) and then ends with an OK status. Relay rotation also ends
+  // the stream with an OK status before 14 minutes, but sends no terminal
+  // event because the command can still run. After an OK end without a
+  // terminal event, the client continues with AttachDevSessionExec.
   rpc ExecDevSession(ExecDevSessionRequest) returns (stream ExecDevSessionResponse);
   // Continue the event stream of an exec from given stdout and stderr
   // offsets.
@@ -281,8 +284,10 @@ message WriteDevSessionFileRequest {
   int64 offset = 5;
   // At most 1 MiB. Never logged.
   bytes data = 6;
-  // Unix permission bits of the file, read with the final chunk; 0 means
-  // 0644. Windows guests ignore it.
+  // Unix permission bits of the file, applied with the final chunk; 0 means
+  // 0644. Windows guests ignore it. The server validates mode on every
+  // chunk and returns invalid_argument if it is above 07777, even for a
+  // non-final chunk.
   uint32 mode = 7;
   // True for the last chunk. The written chunks must then cover exactly
   // [0, offset + len(data)).

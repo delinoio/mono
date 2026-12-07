@@ -87,6 +87,39 @@ describe("billing error helpers", () => {
       expect(isBillingError(error)).toBe(false);
     }
   });
+
+  test("report no reason when the cause getter throws, reading it once", () => {
+    let reads = 0;
+    const error = new Error("unreadable cause");
+    Object.defineProperty(error, "cause", {
+      get() {
+        reads++;
+        throw new Error("cause getter failed");
+      },
+    });
+    expect(billingReasonOf(error)).toBe(BillingReason.UNSPECIFIED);
+    expect(reads).toBe(1);
+    expect(isBillingError(error)).toBe(false);
+    expect(reads).toBe(2);
+  });
+
+  test("read the reason through a wrapper whose cause is readable", () => {
+    const wrapper = new Error("wrapper", {
+      cause: billingError(BillingReason.BLOCKED),
+    });
+    expect(billingReasonOf(wrapper)).toBe(BillingReason.BLOCKED);
+    expect(isBillingError(wrapper)).toBe(true);
+  });
+
+  test("stop following causes past the depth bound", () => {
+    let error: unknown = billingError(BillingReason.SUSPENDED);
+    for (let i = 0; i < 8; i++) {
+      error = new Error("wrapper", { cause: error });
+    }
+    expect(billingReasonOf(error)).toBe(BillingReason.SUSPENDED);
+    error = new Error("one too deep", { cause: error });
+    expect(billingReasonOf(error)).toBe(BillingReason.UNSPECIFIED);
+  });
 });
 
 describe("billing errors end operations without a retry", () => {

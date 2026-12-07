@@ -20,6 +20,8 @@ declare global {
       releaseFirstPage(): void;
       failContinuation(): void;
       allowRetry(): void;
+      failInventory(): void;
+      restoreInventory(): void;
       refreshingAfterRemoval: boolean;
       inventoryTokens: string[];
       sandboxRequests: Pick<
@@ -47,6 +49,7 @@ export function sandboxDeviceFilterTransport(): Transport {
   const continuation = holdResponse();
   let removed = false;
   let retryAllowed = false;
+  let inventoryFailing = false;
   const inventoryTokens: string[] = [];
   const sandboxRequests: Window["sandboxDeviceFilterFixture"]["sandboxRequests"] =
     [];
@@ -63,6 +66,12 @@ export function sandboxDeviceFilterTransport(): Transport {
     allowRetry() {
       retryAllowed = true;
     },
+    failInventory() {
+      inventoryFailing = true;
+    },
+    restoreInventory() {
+      inventoryFailing = false;
+    },
     refreshingAfterRemoval: false,
     inventoryTokens,
     sandboxRequests,
@@ -78,6 +87,10 @@ export function sandboxDeviceFilterTransport(): Transport {
 
       const { pageToken } = args[3] as ListDevicesRequest;
       inventoryTokens.push(pageToken);
+      if (inventoryFailing) {
+        // Not retried by the console, so the failure shows at once.
+        throw new ConnectError("Inventory failed", Code.Internal);
+      }
       if (!removed) {
         // The initial inventory fits on one page. The fixture exposes the
         // rest of the seeded inventory when the other client removes a device.

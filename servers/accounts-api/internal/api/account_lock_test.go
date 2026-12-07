@@ -98,7 +98,18 @@ func startFixtureRPC(t *testing.T, timeout time.Duration, call func(ctx context.
 // once: a later call waits again for the call to return.
 func startFixtureRPCWithStopTimeout(t *testing.T, report fixtureReporter, timeout, stopTimeout time.Duration, call func(ctx context.Context) error) (done <-chan error, stop func()) {
 	t.Helper()
-	rpcCtx, cancel := context.WithTimeout(t.Context(), timeout)
+	return startFixtureRPCWithContext(t, report, func(parent context.Context) (context.Context, context.CancelFunc) {
+		return context.WithTimeout(parent, timeout)
+	}, stopTimeout, call)
+}
+
+// startFixtureRPCWithContext is startFixtureRPCWithStopTimeout with a
+// caller-supplied RPC context. newContext derives that context from the test
+// context; the cancel function it returns is what stop runs. A test that must
+// control when the deadline expires supplies a context that expires on demand.
+func startFixtureRPCWithContext(t *testing.T, report fixtureReporter, newContext func(parent context.Context) (context.Context, context.CancelFunc), stopTimeout time.Duration, call func(ctx context.Context) error) (done <-chan error, stop func()) {
+	t.Helper()
+	rpcCtx, cancel := newContext(t.Context())
 	result := make(chan error, 1)
 	finished := make(chan struct{})
 	go func() {
@@ -124,10 +135,13 @@ func startFixtureRPCWithStopTimeout(t *testing.T, report fixtureReporter, timeou
 // the test ends or times out, so a stalled RPC cannot outlive the test.
 func raceLockWait(t *testing.T, env *testenv.Env, lockName string, lock, change func(pgx.Tx), call func(ctx context.Context) error) error {
 	t.Helper()
-	tx, err := env.DB.Pool.Begin(ctx())
-	if err != nil {
-		t.Fatal(err)
-	}
+	// The holder uses its own connection, not one from the application pool:
+	// with pool_max_conns=1 the RPC could never obtain a pooled connection and
+	// would not reach the PostgreSQL lock this fixture observes.
+	tx := beginDedicatedHolder(t, env)
+	// Release the lock when the fixture returns, not when the test ends, so a
+	// test that calls the fixture more than once does not keep the first lock.
+	// The test cleanup rolls back again (a no-op) and then closes the connection.
 	defer rollbackLockHolder(t, tx)
 	var holderPID int
 	if err := tx.QueryRow(ctx(), `SELECT pg_backend_pid()`).Scan(&holderPID); err != nil {
@@ -140,7 +154,7 @@ func raceLockWait(t *testing.T, env *testenv.Env, lockName string, lock, change 
 	// and let it return before the holder transaction is rolled back.
 	defer stop()
 
-	err = observeLockWaiters(env.DB.Pool, lockObservationTimeout, "observe the RPC waiting for the "+lockName,
+	err := observeLockWaiters(env.DB.Pool, lockObservationTimeout, "observe the RPC waiting for the "+lockName,
 		`SELECT count(*) FROM pg_stat_activity
 			WHERE datname = current_database() AND wait_event_type = 'Lock'
 			AND $1 = ANY(pg_blocking_pids(pid))`,
@@ -302,10 +316,46 @@ func TestMutationAfterUnrelatedLockWaitSucceeds(t *testing.T) {
 	}
 }
 
+// manualDeadlineContext is a context whose deadline expires when expire runs
+// instead of after a duration. It reports context.DeadlineExceeded through
+// both Err and context.Cause, as an expired context.WithTimeout does, and
+// reports context.Canceled when the cancel function runs first.
+type manualDeadlineContext struct {
+	context.Context
+	cancel  context.CancelCauseFunc
+	expired atomic.Bool
+}
+
+func newManualDeadlineContext(parent context.Context) *manualDeadlineContext {
+	ctx, cancel := context.WithCancelCause(parent)
+	return &manualDeadlineContext{Context: ctx, cancel: cancel}
+}
+
+// Err reports DeadlineExceeded once expire has run, even in the instant before
+// the cancellation of the embedded context becomes visible.
+func (c *manualDeadlineContext) Err() error {
+	if c.expired.Load() {
+		return context.DeadlineExceeded
+	}
+	return c.Context.Err()
+}
+
+// expire ends the context with context.DeadlineExceeded. It has no effect on a
+// context that already ended.
+func (c *manualDeadlineContext) expire() {
+	if c.Context.Err() != nil {
+		return
+	}
+	c.expired.Store(true)
+	c.cancel(context.DeadlineExceeded)
+}
+
 // TestStartFixtureRPCCancelsStalledHandler proves that the fixture context
 // reaches the HTTP handler: a handler that blocks until its request context
-// ends sees the cancellation when the fixture timeout expires, and closing the
-// server returns instead of waiting for the stalled handler.
+// ends sees the cancellation when the fixture deadline expires, and closing the
+// server returns instead of waiting for the stalled handler. The test expires
+// the deadline only after the handler is observed stalled, so a slow request
+// start cannot expire the deadline before the handler runs.
 func TestStartFixtureRPCCancelsStalledHandler(t *testing.T) {
 	t.Parallel()
 	entered := make(chan struct{})
@@ -315,8 +365,16 @@ func TestStartFixtureRPCCancelsStalledHandler(t *testing.T) {
 		<-r.Context().Done()
 		close(handlerCanceled)
 	}))
-	// The fixture timeout expires while the handler is still stalled.
-	done, stop := startFixtureRPC(t, 200*time.Millisecond, func(ctx context.Context) error {
+	// Close the server on every exit, including an early t.Fatal. The deferred
+	// stop below runs first and cancels the request, so Close does not wait
+	// for a stalled handler.
+	t.Cleanup(server.Close)
+
+	var rpcCtx *manualDeadlineContext
+	done, stop := startFixtureRPCWithContext(t, t, func(parent context.Context) (context.Context, context.CancelFunc) {
+		rpcCtx = newManualDeadlineContext(parent)
+		return rpcCtx, func() { rpcCtx.cancel(context.Canceled) }
+	}, fixtureStopTimeout, func(ctx context.Context) error {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL, nil)
 		if err != nil {
 			return err
@@ -334,19 +392,29 @@ func TestStartFixtureRPCCancelsStalledHandler(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the stalled handler was never reached")
 	}
+	// The handler is stalled and the deadline has not expired: the RPC has not
+	// returned and the handler has not seen a cancellation.
+	select {
+	case err := <-done:
+		t.Fatalf("the RPC returned %v before the deadline expired", err)
+	case <-handlerCanceled:
+		t.Fatal("the handler observed a cancellation before the deadline expired")
+	default:
+	}
 	serverClosed := make(chan struct{})
 	go func() {
 		defer close(serverClosed)
 		// Close blocks until every outstanding request has finished.
 		server.Close()
 	}()
+	rpcCtx.expire()
 	select {
 	case err := <-done:
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("the RPC returned %v, want context.DeadlineExceeded", err)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("the fixture timeout did not end the RPC")
+		t.Fatal("the fixture deadline did not end the RPC")
 	}
 	select {
 	case <-handlerCanceled:
@@ -356,7 +424,7 @@ func TestStartFixtureRPCCancelsStalledHandler(t *testing.T) {
 	select {
 	case <-serverClosed:
 	case <-time.After(5 * time.Second):
-		t.Fatal("the server did not close after the timeout")
+		t.Fatal("the server did not close after the deadline")
 	}
 }
 

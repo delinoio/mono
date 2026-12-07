@@ -438,3 +438,121 @@ func TestWaitForSandboxStateAcceptsTimelyMatchAndKeepsLastReadErrorOnFailure(t *
 		}
 	})
 }
+
+func TestWaitForSnapshotReady(t *testing.T) {
+	t.Parallel()
+	pending := &ownsandv1.Snapshot{State: ownsandv1.SnapshotState_SNAPSHOT_STATE_CREATING}
+	ready := &ownsandv1.Snapshot{SnapshotId: "snap-1", State: ownsandv1.SnapshotState_SNAPSHOT_STATE_READY}
+	failed := &ownsandv1.Snapshot{State: ownsandv1.SnapshotState_SNAPSHOT_STATE_FAILED}
+	readFailure := errors.New("read failed")
+	for _, tc := range []struct {
+		name      string
+		reads     []*ownsandv1.Snapshot
+		readErr   error
+		wantErr   error
+		wantText  string
+		wantReads int
+	}{
+		{name: "pending then ready", reads: []*ownsandv1.Snapshot{pending, ready}, wantReads: 2},
+		{name: "failed", reads: []*ownsandv1.Snapshot{pending, failed}, wantText: "snapshot snap-1 failed", wantReads: 2},
+		{name: "read error", reads: []*ownsandv1.Snapshot{nil}, readErr: readFailure, wantErr: readFailure, wantText: "GetSnapshot", wantReads: 1},
+		{name: "never ready", reads: []*ownsandv1.Snapshot{pending}, wantErr: context.DeadlineExceeded, wantText: "snapshot snap-1 did not become ready"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+				reads := 0
+				snap, err := waitForSnapshotReady(ctx, "snap-1", func(context.Context) (*ownsandv1.Snapshot, error) {
+					snap := tc.reads[min(reads, len(tc.reads)-1)]
+					reads++
+					return snap, tc.readErr
+				})
+				if tc.wantText == "" {
+					if err != nil || snap != ready {
+						t.Fatalf("wait = %v, %v, want the ready snapshot", snap, err)
+					}
+				} else if err == nil || snap != nil || !strings.Contains(err.Error(), tc.wantText) || (tc.wantErr != nil && !errors.Is(err, tc.wantErr)) {
+					t.Fatalf("wait = %v, %v, want an error containing %q with cause %v", snap, err, tc.wantText, tc.wantErr)
+				}
+				if tc.wantReads != 0 && reads != tc.wantReads {
+					t.Fatalf("got %d reads, want %d", reads, tc.wantReads)
+				}
+			})
+		})
+	}
+}
+
+func TestWaitForSnapshotReadyRejectsReadyAtOrAfterTheDeadline(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		readDelay time.Duration
+	}{
+		{"at the deadline", time.Second},
+		{"after the deadline", time.Second + time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				// The context has a deadline but no timer, so only the explicit
+				// deadline check can reject the late READY read.
+				ctx := deadlineWithoutTimer{t.Context(), time.Now().Add(time.Second)}
+				snap, err := waitForSnapshotReady(ctx, "snap-1", func(context.Context) (*ownsandv1.Snapshot, error) {
+					time.Sleep(tc.readDelay)
+					return &ownsandv1.Snapshot{State: ownsandv1.SnapshotState_SNAPSHOT_STATE_READY}, nil
+				})
+				if !errors.Is(err, context.DeadlineExceeded) || snap != nil {
+					t.Fatalf("wait = %v, %v, want a deadline error without a snapshot", snap, err)
+				}
+			})
+		})
+	}
+}
+
+func TestWaitForSnapshotReadyAcceptsReadyBeforeTheDeadline(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx := deadlineWithoutTimer{t.Context(), time.Now().Add(time.Second)}
+		snap, err := waitForSnapshotReady(ctx, "snap-1", func(context.Context) (*ownsandv1.Snapshot, error) {
+			time.Sleep(time.Second - time.Millisecond)
+			return &ownsandv1.Snapshot{State: ownsandv1.SnapshotState_SNAPSHOT_STATE_READY}, nil
+		})
+		if err != nil || snap == nil {
+			t.Fatalf("wait = %v, %v, want a ready snapshot", snap, err)
+		}
+	})
+}
+
+func TestWaitForSnapshotReadyStartsNoReadAfterTheDeadline(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx := deadlineWithoutTimer{t.Context(), time.Now().Add(time.Millisecond)}
+		time.Sleep(time.Millisecond)
+		reads := 0
+		_, err := waitForSnapshotReady(ctx, "snap-1", func(context.Context) (*ownsandv1.Snapshot, error) {
+			reads++
+			return &ownsandv1.Snapshot{State: ownsandv1.SnapshotState_SNAPSHOT_STATE_READY}, nil
+		})
+		if !errors.Is(err, context.DeadlineExceeded) || reads != 0 {
+			t.Fatalf("wait = %v after %d reads, want a deadline error without a read", err, reads)
+		}
+	})
+}
+
+func TestWaitForSnapshotReadyStopsOnCancellationDuringRetry(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		time.AfterFunc(100*time.Millisecond, cancel)
+		start := time.Now()
+		reads := 0
+		_, err := waitForSnapshotReady(ctx, "snap-1", func(context.Context) (*ownsandv1.Snapshot, error) {
+			reads++
+			return &ownsandv1.Snapshot{State: ownsandv1.SnapshotState_SNAPSHOT_STATE_CREATING}, nil
+		})
+		if !errors.Is(err, context.Canceled) || reads != 1 || time.Since(start) != 100*time.Millisecond {
+			t.Fatalf("wait = %v after %d reads and %v, want cancellation after 1 read and 100ms", err, reads, time.Since(start))
+		}
+	})
+}

@@ -3,6 +3,7 @@
 package linux
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -12,15 +13,17 @@ import (
 	"testing"
 )
 
-// stubGoRecordsCwd answers the host platform queries, which the scripts run
-// in the caller's directory, records the working directory of every other call and then fails the build. The record ends in a "." marker
-// so a trailing newline in the directory name is part of the observation.
+// stubGoRecordsCwd records the working directory of every call, including the
+// host platform queries, answers those queries and then fails the build. Each
+// record ends in a NUL byte, which a path cannot contain, so a trailing newline
+// or a period in the directory name is part of the observation and never
+// splits a record.
 const stubGoRecordsCwd = `#!/usr/bin/env bash
+printf '%s\0' "$PWD" >>"$STUB_LOG_DIR/go.cwd"
 case "$*" in
   "env GOHOSTOS") echo linux; exit 0 ;;
   "env GOHOSTARCH") echo amd64; exit 0 ;;
 esac
-printf '%s.' "$PWD" >>"$STUB_LOG_DIR/go.cwd"
 if [ "${1:-}" = env ]; then
   echo amd64
   exit 0
@@ -75,18 +78,61 @@ func newlineCheckout(t *testing.T) (checkout, scripts string) {
 	return checkout, scripts
 }
 
+// checkGoCwd reports an error unless every Go call of the scripts ran in the
+// checkout. It compares each NUL-terminated record byte for byte.
+func checkGoCwd(logs, checkout string) error {
+	data, err := os.ReadFile(filepath.Join(logs, "go.cwd"))
+	if err != nil {
+		return fmt.Errorf("the go command did not run in the checkout %q: %w", checkout, err)
+	}
+	records := strings.Split(string(data), "\x00")
+	// The last record is empty because every record ends in a NUL byte.
+	if records[len(records)-1] != "" {
+		return fmt.Errorf("the go log %q does not end in a NUL byte", data)
+	}
+	records = records[:len(records)-1]
+	if len(records) == 0 {
+		return fmt.Errorf("the go command did not run in the checkout %q: the log has no record", checkout)
+	}
+	for _, got := range records {
+		if got != checkout {
+			return fmt.Errorf("the go command ran in %q, want %q", got, checkout)
+		}
+	}
+	return nil
+}
+
 // requireGoCwd checks that every Go call of the scripts ran in the checkout.
 func requireGoCwd(t *testing.T, logs, checkout string) {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(logs, "go.cwd"))
-	if err != nil {
-		t.Fatalf("Go did not run in the checkout %q: %v", checkout, err)
+	if err := checkGoCwd(logs, checkout); err != nil {
+		t.Fatal(err)
 	}
-	want := checkout + "."
-	for _, got := range strings.SplitAfter(string(data), ".") {
-		if got != "" && got != want {
-			t.Fatalf("Go ran in %q, want %q", got, want)
-		}
+}
+
+func TestCheckGoCwdComparesWholeRecords(t *testing.T) {
+	t.Parallel()
+	checkout := "/tmp/dotted.dir/checkout\n"
+	for name, tc := range map[string]struct {
+		log     string
+		wantErr bool
+	}{
+		"correct records with periods and a newline": {log: checkout + "\x00" + checkout + "\x00"},
+		"wrong directory":          {log: checkout + "\x00/tmp/dotted.dir/other\n\x00", wantErr: true},
+		"missing trailing newline": {log: "/tmp/dotted.dir/checkout\x00", wantErr: true},
+		"unterminated record":      {log: checkout, wantErr: true},
+		"empty log":                {log: "", wantErr: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			logs := t.TempDir()
+			if err := os.WriteFile(filepath.Join(logs, "go.cwd"), []byte(tc.log), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := checkGoCwd(logs, checkout); (err != nil) != tc.wantErr {
+				t.Fatalf("checkGoCwd error = %v, want error: %t", err, tc.wantErr)
+			}
+		})
 	}
 }
 

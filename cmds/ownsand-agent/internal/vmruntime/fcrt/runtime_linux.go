@@ -56,6 +56,11 @@ type Runtime struct {
 	logger *slog.Logger
 	mu     sync.Mutex
 	vms    map[string]*vm
+	// closed is set by Close, after which no create is admitted. creates
+	// holds the admitted creates that have not returned. Both are guarded by
+	// mu.
+	closed  bool
+	creates map[*inflightCreate]struct{}
 	// host reads the process table; signalGroup kills the process group of
 	// a tracked child; stopTimeout bounds the wait for a killed process to
 	// end. Tests replace them with fixtures.
@@ -88,6 +93,65 @@ type Runtime struct {
 }
 
 var _ vmruntime.Runtime = (*Runtime)(nil)
+
+// errRuntimeClosed is returned by a create after Close.
+var errRuntimeClosed = errors.New("fcrt: the runtime is closed")
+
+// inflightCreate is an admitted create that has not returned.
+type inflightCreate struct {
+	sandboxID string
+	cancel    context.CancelFunc
+	// done is closed when Create returned, after its cleanup.
+	done chan struct{}
+}
+
+// admitCreate registers a create of sandboxID. It returns errRuntimeClosed
+// after Close started. The returned context ends when the create is canceled
+// by Close or Delete, and release must run when the create returned.
+//
+// A create publishes its firecracker child only after the launcher returned,
+// so until the create returned, a teardown that looks at the registered VMs
+// can miss a child that is about to go live. Delete and Close therefore
+// cancel and join the admitted creates before they stop and confirm anything.
+func (r *Runtime) admitCreate(ctx context.Context, sandboxID string) (context.Context, func(), error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return nil, nil, errRuntimeClosed
+	}
+	cctx, cancel := context.WithCancel(ctx)
+	c := &inflightCreate{sandboxID: sandboxID, cancel: cancel, done: make(chan struct{})}
+	if r.creates == nil {
+		r.creates = map[*inflightCreate]struct{}{}
+	}
+	r.creates[c] = struct{}{}
+	return cctx, func() {
+		cancel()
+		r.mu.Lock()
+		delete(r.creates, c)
+		r.mu.Unlock()
+		close(c.done)
+	}, nil
+}
+
+// joinCreates cancels the in-flight creates of sandboxID (every create when
+// all is true) and waits until they returned through their cleanup. It does
+// not hold r.mu while it waits, because a create takes r.mu to publish and to
+// clean up.
+func (r *Runtime) joinCreates(sandboxID string, all bool) {
+	r.mu.Lock()
+	var waiting []*inflightCreate
+	for c := range r.creates {
+		if all || c.sandboxID == sandboxID {
+			c.cancel()
+			waiting = append(waiting, c)
+		}
+	}
+	r.mu.Unlock()
+	for _, c := range waiting {
+		<-c.done
+	}
+}
 
 // New returns the runtime. It removes the tap devices and the nftables
 // table of an earlier agent process, whose VMs ended with it, and runs the
@@ -219,6 +283,16 @@ func fileExists(p string) bool {
 	return err == nil && st.Mode().IsRegular()
 }
 
+// isPinnedVersionBanner reports whether the first line of `firecracker
+// --version` names exactly the pinned release: the line must read
+// "Firecracker <PinnedVersion>" and the version must be a whole token, so that
+// "v1.17.0-rc.1", "v1.17.01" and text that merely quotes the pinned version
+// ("unknown (expected v1.17.0)") do not count as a match.
+func isPinnedVersionBanner(line string) bool {
+	fields := strings.Fields(line)
+	return len(fields) >= 2 && fields[0] == "Firecracker" && fields[1] == PinnedVersion
+}
+
 // Capabilities runs the hypervisor checks.
 func (r *Runtime) Capabilities(ctx context.Context) vmruntime.Capabilities {
 	var caps vmruntime.Capabilities
@@ -243,7 +317,7 @@ func (r *Runtime) Capabilities(ctx context.Context) vmruntime.Capabilities {
 		v := strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0])
 		fc = true
 		detail := v
-		if !strings.Contains(v, PinnedVersion) {
+		if !isPinnedVersionBanner(v) {
 			detail += "; this agent is tested with Firecracker " + PinnedVersion
 		}
 		check("firecracker-binary", true, detail)
@@ -406,8 +480,15 @@ func (v *vm) Dial(ctx context.Context) (net.Conn, error) {
 
 func (r *Runtime) vmDir(id string) string { return filepath.Join(r.opts.VMsDir, id) }
 
-// Create boots a microVM for the sandbox.
+// Create boots a microVM for the sandbox. Close and Delete cancel ctx and
+// wait for the create to return, so the child of an admitted create never
+// outlives the teardown that removes the VM directory.
 func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM, error) {
+	ctx, release, err := r.admitCreate(ctx, spec.SandboxID)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	if spec.GuestOS != ownsandv1.GuestOs_GUEST_OS_LINUX {
 		return nil, fmt.Errorf("%w: Firecracker runs only Linux guests", vmruntime.ErrUnsupported)
 	}
@@ -696,10 +777,21 @@ func (r *Runtime) waitGuest(ctx context.Context, v *vm) error {
 var errFirecrackerExitedDuringBoot = errors.New("fcrt: firecracker exited during boot")
 
 func waitGuestResult(ready <-chan error, exited <-chan struct{}) error {
+	return waitGuestResultWith(ready, exited, nil)
+}
+
+// waitGuestResultWith is waitGuestResult with a test seam. afterReady, when
+// non-nil, runs after a successful readiness result and before the exit
+// recheck, so a test can close exited at exactly that point and make the
+// recheck the only way to observe the exit. Production passes nil.
+func waitGuestResultWith(ready <-chan error, exited <-chan struct{}, afterReady func()) error {
 	select {
 	case err := <-ready:
 		if err != nil {
 			return fmt.Errorf("fcrt: guest helper not ready: %w", err)
+		}
+		if afterReady != nil {
+			afterReady()
 		}
 		return checkGuestExit(exited)
 	case <-exited:
@@ -995,6 +1087,10 @@ func (r *Runtime) stop(v *vm) error {
 // Delete returns an error and keeps the registration and the VM directory,
 // and a repeated Delete tries again. Deleting an absent VM succeeds.
 func (r *Runtime) Delete(_ context.Context, sandboxID string) error {
+	// An admitted create of the sandbox may still publish a live child. Cancel
+	// it and wait for its cleanup first, so that this delete stops and
+	// confirms what the create started instead of racing it.
+	r.joinCreates(sandboxID, false)
 	r.mu.Lock()
 	v, tracked := r.vms[sandboxID]
 	r.mu.Unlock()
@@ -1184,6 +1280,13 @@ func (r *Runtime) Close() error {
 		r.stopRefresh()
 		<-r.refreshDone
 	}
+	// Admit no further create, then cancel and join the admitted ones: a
+	// create that registers its VM or publishes a child after the sweep
+	// below would outlive Close.
+	r.mu.Lock()
+	r.closed = true
+	r.mu.Unlock()
+	r.joinCreates("", true)
 	r.mu.Lock()
 	ids := make([]string, 0, len(r.vms))
 	for id := range r.vms {
@@ -1246,7 +1349,9 @@ func copyDiskWith(ctx context.Context, src, dst string, clone func(out, in *os.F
 // copyExtents copies the data extents of in to the same offsets of out and
 // sets out to the logical size of in, so that holes of in stay holes in out
 // where the file system supports sparse files. A source file system without
-// SEEK_DATA support is copied densely.
+// SEEK_DATA support is copied densely. A source that shrinks below the size
+// recorded at the start of the copy, while it is copied, fails the copy with
+// errDiskShrank instead of returning a zero-filled image of the old size.
 func copyExtents(ctx context.Context, out, in *os.File, afterChunk func()) error {
 	info, err := in.Stat()
 	if err != nil {
@@ -1293,16 +1398,34 @@ func copyExtents(ctx context.Context, out, in *os.File, afterChunk func()) error
 			}
 			if rerr != nil {
 				if errors.Is(rerr, io.EOF) {
-					end = pos // the source shrank while copying
-					break
+					// The source ended inside an extent that was data when
+					// the copy started: it shrank while copying.
+					return fmt.Errorf("%w: end of file at byte %d of %d", errDiskShrank, pos, size)
 				}
 				return rerr
 			}
 		}
 		off = end
 	}
+	// An extent scan that ends in a hole (ENXIO) cannot tell a source that
+	// shrank from a trailing hole, so compare the size again before the
+	// destination is extended to the recorded size.
+	if info, err := in.Stat(); err != nil {
+		return err
+	} else if info.Size() < size {
+		return fmt.Errorf("%w: size is %d, was %d", errDiskShrank, info.Size(), size)
+	}
+	// The loop above checks ctx only before a chunk, so a context that ends
+	// after the last chunk or during a trailing hole would otherwise report
+	// success for a canceled copy.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	return out.Truncate(size)
 }
+
+// errDiskShrank reports a source disk that became smaller while it was copied.
+var errDiskShrank = errors.New("fcrt: source disk shrank while copying")
 
 // diskCopyChunk bounds the work between two cancellation checks of copyDisk.
 const diskCopyChunk = 4 << 20

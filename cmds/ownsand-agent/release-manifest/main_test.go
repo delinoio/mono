@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -138,6 +139,12 @@ func TestManifestSchemaMatchesTheAgent(t *testing.T) {
 func TestArtifactLimitMatchesTheAgent(t *testing.T) {
 	if maxArtifactBytes != update.MaxArtifactBytes {
 		t.Fatalf("maxArtifactBytes = %d, update.MaxArtifactBytes = %d", maxArtifactBytes, update.MaxArtifactBytes)
+	}
+}
+
+func TestSignatureLimitMatchesTheAgent(t *testing.T) {
+	if maxSignatureBytes != update.MaxSignatureBytes {
+		t.Fatalf("maxSignatureBytes = %d, update.MaxSignatureBytes = %d", maxSignatureBytes, update.MaxSignatureBytes)
 	}
 }
 
@@ -335,6 +342,52 @@ func TestVerifyEnforcesManifestSizeLimit(t *testing.T) {
 		f.writeSignedCurrent(t, path, raw)
 		if err := f.run(t, "verify", "--manifest", path, "--signature", path+".sig"); !errors.Is(err, c.want) {
 			t.Errorf("%s: verify error %v, want %v", c.name, err, c.want)
+		}
+	}
+}
+
+// A signature file is base64 plus surrounding whitespace, which the agent
+// ignores, so padding it to the limit must still verify and one more byte must
+// not, in verify and in the current-signature check of add-release.
+func TestSignatureFileSizeLimit(t *testing.T) {
+	f := newFixture(t)
+	raw := []byte(`{"schema":1,"sequence":1,"releases":[],"revoked_versions":[]}`)
+	art := f.artifacts(t, "a", "x", PlatformLinuxAmd64)
+	for _, c := range []struct {
+		name string
+		size int // 0 keeps the normal signature file
+		want error
+	}{
+		{"normal", 0, nil},
+		{"at the limit", maxSignatureBytes, nil},
+		{"above the limit", maxSignatureBytes + 1, errSignatureTooLong},
+	} {
+		current := filepath.Join(f.dir, strings.ReplaceAll(c.name, " ", "-")+".json")
+		f.writeSignedCurrent(t, current, raw)
+		if c.size > 0 {
+			sig, err := os.ReadFile(current + ".sig")
+			if err != nil {
+				t.Fatal(err)
+			}
+			sig = bytes.TrimSpace(sig)
+			padded := append(sig, bytes.Repeat([]byte(" "), c.size-len(sig))...)
+			if err := os.WriteFile(current+".sig", padded, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		out := filepath.Join(f.dir, "out-"+strings.ReplaceAll(c.name, " ", "-")+".json")
+		for command, err := range map[string]error{
+			"verify":      f.run(t, "verify", "--manifest", current, "--signature", current+".sig"),
+			"add-release": f.addRelease(t, current, "1.0.0", art, out, "linux-amd64"),
+		} {
+			if !errors.Is(err, c.want) {
+				t.Errorf("%s, %s: error %v, want %v", c.name, command, err, c.want)
+			}
+			// The error quotes the path with %q, which doubles the backslashes of a
+			// Windows path, so look for the quoted form of the path.
+			if c.want != nil && err != nil && (!strings.Contains(err.Error(), strconv.Quote(current+".sig")) || !strings.Contains(err.Error(), "4096")) {
+				t.Errorf("%s, %s: error %q does not name the file and the limit", c.name, command, err)
+			}
 		}
 	}
 }
@@ -582,6 +635,47 @@ func TestWriteFileAtomicCreatesAndReplaces(t *testing.T) {
 				t.Fatalf("mode %v, want 0644", info.Mode().Perm())
 			}
 		}
+	}
+}
+
+// A destination whose basename is at the 255-byte file name limit can be
+// written and replaced: the temporary name does not derive from the basename.
+func TestWriteFileAtomicLongBasename(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, strings.Repeat("a", 255))
+	if err := os.WriteFile(path, []byte("old bytes"), 0o644); err != nil {
+		t.Skipf("the filesystem rejects a 255-byte file name: %v", err)
+	}
+	for _, content := range []string{"first replacement", "second, replaced"} {
+		if err := writeFileAtomic(path, []byte(content), 0o600, osFileOps); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(path)
+		if err != nil || string(got) != content {
+			t.Fatalf("output %q (%v), want %q", got, err, content)
+		}
+		if runtime.GOOS != "windows" {
+			if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {
+				t.Fatalf("mode %v, want 0600", info.Mode().Perm())
+			}
+		}
+		if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+			t.Fatalf("directory holds %d entries, want only the output", len(entries))
+		}
+	}
+
+	errInjected := errors.New("injected failure")
+	ops := osFileOps
+	ops.rename = func(string, string) error { return errInjected }
+	if err := writeFileAtomic(path, []byte("failed write"), 0o600, ops); !errors.Is(err, errInjected) {
+		t.Fatalf("error %v, want the injected failure", err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != "second, replaced" {
+		t.Fatalf("output %q (%v), want the earlier bytes", got, err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Fatalf("directory holds %d entries, want only the output (temporary file left behind)", len(entries))
 	}
 }
 

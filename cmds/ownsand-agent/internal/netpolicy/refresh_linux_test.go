@@ -9,7 +9,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -132,11 +134,17 @@ func TestRunCancelsRefreshWaitingForDirectApply(t *testing.T) {
 
 func TestRefreshCommandBoundsPipeDrain(t *testing.T) {
 	dir := t.TempDir()
+	holderPIDFile := filepath.Join(dir, "holder.pid")
 	t.Setenv("PATH", dir)
+	t.Setenv("REFRESH_HOLDER_PID", holderPIDFile)
+	// The shim leaves a background holder that inherits the stderr pipe and
+	// records its PID before the shim exits, so the cleanup below can end it.
 	writeRefreshShim(t, dir, "nft", `
 /bin/sleep 6 &
+echo "$!" > "$REFRESH_HOLDER_PID"
 exit 0
 `)
+	t.Cleanup(func() { reapRefreshHolder(t, holderPIDFile) })
 	if err := applyNftRules(t.Context(), ""); !errors.Is(err, exec.ErrWaitDelay) {
 		t.Fatalf("apply returned %v, want %v", err, exec.ErrWaitDelay)
 	}
@@ -165,4 +173,49 @@ func waitForRefreshPID(t *testing.T, started string) string {
 		}
 		time.Sleep(time.Millisecond)
 	}
+}
+
+// reapRefreshHolder kills the background holder that the pipe drain shim
+// leaves behind and waits until it is gone, so no fixture process outlives the
+// test whether it passed or failed.
+func reapRefreshHolder(t *testing.T, pidFile string) {
+	t.Helper()
+	raw, err := os.ReadFile(pidFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return // The shim never started the holder.
+	}
+	if err != nil {
+		t.Errorf("read holder PID: %v", err)
+		return
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil || pid <= 0 {
+		t.Errorf("invalid holder PID %q: %v", raw, err)
+		return
+	}
+	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+		t.Errorf("kill holder %d: %v", pid, err)
+		return
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for !refreshProcessGone(pid) {
+		if time.Now().After(deadline) {
+			t.Errorf("holder %d outlived the test", pid)
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// refreshProcessGone reports whether the process no longer exists or is only a
+// zombie that waits for its reaper.
+func refreshProcessGone(pid int) bool {
+	stat, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+	if err != nil {
+		return true
+	}
+	// The state field follows the parenthesized command name.
+	end := strings.LastIndexByte(string(stat), ')')
+	fields := strings.Fields(string(stat)[end+1:])
+	return len(fields) > 0 && fields[0] == "Z"
 }

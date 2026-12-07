@@ -375,6 +375,168 @@ func TestCleanupSetupFilesLateAbsence(t *testing.T) {
 	}
 }
 
+// lagContext reports a deadline but never ends, like a context whose timer has
+// not fired yet at the instant of its deadline. The test clock moves past the
+// deadline without the context learning of it.
+type lagContext struct {
+	context.Context
+	deadline time.Time
+}
+
+func (c lagContext) Deadline() (time.Time, bool) { return c.deadline, true }
+
+// advancingGuest wraps the fake guest so that the call that matches stall
+// advances the clock by delay before it answers.
+func advancingGuest(g *fakeGuest, stall string, delay time.Duration) guestExec {
+	return lateGuest(g, stall, delay, nil)
+}
+
+// The deadline itself is expired: no command starts at it and no absence
+// observed at it confirms the cleanup, even before any context timer fires.
+func TestCleanupSetupFilesDeadlineBoundary(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		// parent is the inherited deadline, relative to the start.
+		parent time.Duration
+		// timeout is the cleanup timeout; zero means a minute.
+		timeout   time.Duration
+		files     []string
+		stall     string
+		delay     time.Duration
+		wantCalls []string
+		want      []string
+		notWant   string
+		wantIs    []error
+	}{
+		{
+			name:      "no command starts at the inherited deadline",
+			parent:    0,
+			wantCalls: nil,
+			want:      []string{"wait for the setup script to delete itself", cleanupScript, "the build ended", "did not start"},
+			notWant:   "no confirmation within",
+			wantIs:    []error{ErrSetupCleanup, context.DeadlineExceeded},
+		},
+		{
+			name:   "absence answered at the exact inherited deadline",
+			parent: 5 * time.Second, stall: "probe " + cleanupScript, delay: 5 * time.Second,
+			wantCalls: []string{"probe " + cleanupScript},
+			want:      []string{"wait for the setup script to delete itself", cleanupScript, "the build ended", "after the deadline"},
+			notWant:   "no confirmation within",
+			wantIs:    []error{ErrSetupCleanup, context.DeadlineExceeded},
+		},
+		{
+			name:   "no verification probe starts at the inherited deadline",
+			parent: 5 * time.Second, files: []string{cleanupAnswer1}, stall: "delete " + cleanupAnswer1, delay: 5 * time.Second,
+			wantCalls: []string{"probe " + cleanupScript, "probe " + cleanupAnswer1, "delete " + cleanupAnswer1},
+			want:      []string{"remove the answer file", cleanupAnswer1, "the build ended", "did not start"},
+			notWant:   "no confirmation within",
+			wantIs:    []error{ErrSetupCleanup, context.DeadlineExceeded},
+		},
+		{
+			name:    "absence answered at the exact cleanup deadline",
+			timeout: 10 * time.Second, stall: "probe " + cleanupAnswer1, delay: 10 * time.Second,
+			wantCalls: []string{"probe " + cleanupScript, "probe " + cleanupAnswer1},
+			want:      []string{"remove the answer file", cleanupAnswer1, "no confirmation within 10s", "after the deadline"},
+			notWant:   "the build ended",
+			wantIs:    []error{ErrSetupCleanup, context.DeadlineExceeded},
+		},
+		{
+			name:    "no delete starts at the cleanup deadline",
+			timeout: setupCleanupPoll, files: []string{cleanupScript, cleanupAnswer1}, stall: "probe " + cleanupScript, delay: 0,
+			wantCalls: []string{"probe " + cleanupScript},
+			want:      []string{"wait for the setup script to delete itself", cleanupScript, "no confirmation within 2s", "still present"},
+			notWant:   "the build ended",
+			wantIs:    []error{ErrSetupCleanup, context.DeadlineExceeded},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				g := newFakeGuest(tc.files...)
+				timeout := tc.timeout
+				if timeout == 0 {
+					timeout = time.Minute
+				}
+				ctx := context.Context(t.Context())
+				if tc.name != "absence answered at the exact cleanup deadline" && tc.name != "no delete starts at the cleanup deadline" {
+					ctx = lagContext{Context: ctx, deadline: time.Now().Add(tc.parent)}
+				}
+				run := g.run
+				if tc.stall != "" {
+					run = advancingGuest(g, tc.stall, tc.delay)
+				}
+				err := cleanupSetupFiles(ctx, discardLogger(), run, windowsSetupCleanupTargets, timeout, setupCleanupPoll)
+				if err == nil {
+					t.Fatal("cleanup accepted an answer at the deadline")
+				}
+				for _, want := range tc.wantIs {
+					if !errors.Is(err, want) {
+						t.Errorf("error %v does not wrap %v", err, want)
+					}
+				}
+				for _, want := range tc.want {
+					if !strings.Contains(err.Error(), want) {
+						t.Errorf("error %q lacks %q", err, want)
+					}
+				}
+				if strings.Contains(err.Error(), tc.notWant) {
+					t.Errorf("error %q contains %q", err, tc.notWant)
+				}
+				if strings.Join(g.calls, "\n") != strings.Join(tc.wantCalls, "\n") {
+					t.Errorf("calls = %q, want %q", g.calls, tc.wantCalls)
+				}
+			})
+		})
+	}
+}
+
+// A build that ends while the verification probe answers "present" stops with
+// the build's error, and no further guest command runs.
+func TestCleanupSetupFilesParentCanceledDuringVerification(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		g := newFakeGuest(cleanupAnswer1)
+		g.undeletable[cleanupAnswer1] = true
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		probes := 0
+		run := func(ctx context.Context, command []string) (int64, error) {
+			code, err := g.run(ctx, command)
+			if strings.Contains(g.calls[len(g.calls)-1], "probe "+cleanupAnswer1) {
+				probes++
+				if probes == 2 {
+					cancel()
+				}
+			}
+			return code, err
+		}
+		err := cleanupSetupFiles(ctx, discardLogger(), run, windowsSetupCleanupTargets, time.Minute, setupCleanupPoll)
+		if !errors.Is(err, ErrSetupCleanup) || !errors.Is(err, context.Canceled) {
+			t.Fatalf("error = %v", err)
+		}
+		if !strings.Contains(err.Error(), "the build ended") || strings.Contains(err.Error(), "no confirmation within") {
+			t.Errorf("error %q does not report the ended build", err)
+		}
+		want := []string{"probe " + cleanupScript, "probe " + cleanupAnswer1, "delete " + cleanupAnswer1, "probe " + cleanupAnswer1}
+		if strings.Join(g.calls, "\n") != strings.Join(want, "\n") {
+			t.Errorf("calls = %q, want %q", g.calls, want)
+		}
+	})
+}
+
+// An absence that arrives before the deadline still confirms the cleanup.
+func TestCleanupSetupFilesAbsenceBeforeDeadline(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		g := newFakeGuest(cleanupAnswer1)
+		ctx := lagContext{Context: t.Context(), deadline: time.Now().Add(5 * time.Second)}
+		run := advancingGuest(g, "probe "+cleanupScript, 5*time.Second-time.Nanosecond)
+		if err := cleanupSetupFiles(ctx, discardLogger(), run, windowsSetupCleanupTargets, time.Minute, setupCleanupPoll); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
 func TestSetupProbeCommands(t *testing.T) {
 	t.Parallel()
 	if got := setupProbeCommand(`C:\x\a.cmd`)[2]; got != `if exist C:\x\a.cmd (exit /b 10) else (exit /b 0)` {

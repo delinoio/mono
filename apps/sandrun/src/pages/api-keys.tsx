@@ -17,7 +17,7 @@ import {
 } from "@delino/sandrun-protos/v1/api_key_pb";
 import { ApiKeyState } from "@delino/sandrun-protos/v1/common_pb";
 import { useState } from "react";
-import { invalidateAuditEvents, PAGE_SIZE } from "../api.ts";
+import { PAGE_SIZE, refreshAuditEventsAfterWrite } from "../api.ts";
 import { useOrg } from "../components/shell.tsx";
 import {
   ConfirmDialog,
@@ -83,7 +83,7 @@ export function ApiKeysPage() {
     }
     await Promise.all([
       queryClient.invalidateQueries(listFilter),
-      invalidateAuditEvents(queryClient, transport, organizationId),
+      refreshAuditEventsAfterWrite(queryClient, transport, organizationId),
     ]);
   };
   const revoke = useMutation(ApiKeyService.method.revokeApiKey, {

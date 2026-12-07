@@ -41,7 +41,7 @@ import {
   HOUR_MS,
   MAX_WARM_COUNT,
   MINUTE_MS,
-  parseProfileDurationDraft,
+  parseProfileDurationFieldDraft,
   parseProfileResourceDraft,
   type ProfileErrors,
   localizeProfileErrors,
@@ -351,7 +351,8 @@ function ProfileDialog({
   canSubmitProfile: (profile: RunnerProfile) => boolean;
   onClose: () => void;
 }) {
-  const { t } = useI18n();
+  const i18n = useI18n();
+  const { t } = i18n;
   const { organizationId, role } = useOrg();
   const queryClient = useQueryClient();
   const initial = useMemo(
@@ -440,7 +441,7 @@ function ProfileDialog({
   };
   const creating = profile === undefined;
   // Translate at render so the errors follow the selected language.
-  const errorText = localizeProfileErrors(errors, t);
+  const errorText = localizeProfileErrors(errors, i18n);
 
   return (
     <FormDialog
@@ -671,7 +672,11 @@ function ProfileDialog({
             onChange={(event) =>
               set(
                 field,
-                parseProfileDurationDraft(event.currentTarget.value, unitMs),
+                parseProfileDurationFieldDraft(
+                  event.currentTarget.value,
+                  unitMs,
+                  initial[field],
+                ),
               )
             }
             error={errorText[field]}

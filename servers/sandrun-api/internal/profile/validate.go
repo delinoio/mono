@@ -105,6 +105,17 @@ func (r Rules) GuestOSSupported(g sandrunv1.GuestOs) bool {
 	return g != sandrunv1.GuestOs_GUEST_OS_WINDOWS || r.WindowsGuests
 }
 
+// CheckGuestOS rejects a guest OS that the rules do not support. Callers run
+// it before any other check of a save, so a legacy WINDOWS profile always
+// gets the guest OS guidance instead of an error about an unrelated field.
+// It accepts every other value, including UNSPECIFIED, which Validate reports.
+func (r Rules) CheckGuestOS(g sandrunv1.GuestOs) error {
+	if !r.GuestOSSupported(g) {
+		return api.ErrInvalidf("invalid guest_os: %s. Select LINUX or MACOS and a matching source.", windowsGuestUnsupported)
+	}
+	return nil
+}
+
 // UnsupportedGuestOSes returns the guest OSes that the rules reject. The
 // dispatcher and the admission queries use it to find legacy profiles.
 func (r Rules) UnsupportedGuestOSes() []sandrunv1.GuestOs {
@@ -253,6 +264,9 @@ func Validate(p *Profile, vendor sandrunv1.AgentVendor) error {
 
 // Validate checks p under the rules.
 func (rules Rules) Validate(p *Profile, vendor sandrunv1.AgentVendor) error {
+	if err := rules.CheckGuestOS(p.GuestOS); err != nil {
+		return err
+	}
 	if len(p.Name) == 0 || len(p.Name) > maxNameLength || !namePattern.MatchString(p.Name) {
 		return api.ErrInvalidf("invalid name: must be lowercase kebab-case, 1 to %d characters", maxNameLength)
 	}
@@ -265,9 +279,6 @@ func (rules Rules) Validate(p *Profile, vendor sandrunv1.AgentVendor) error {
 	case sandrunv1.GuestOs_GUEST_OS_LINUX, sandrunv1.GuestOs_GUEST_OS_MACOS, sandrunv1.GuestOs_GUEST_OS_WINDOWS:
 	default:
 		return api.ErrInvalidf("invalid guest_os: must be LINUX, MACOS or WINDOWS")
-	}
-	if !rules.GuestOSSupported(p.GuestOS) {
-		return api.ErrInvalidf("invalid guest_os: %s. Select LINUX or MACOS and a matching source.", windowsGuestUnsupported)
 	}
 	if p.Kind == sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION {
 		if p.AgentIntegrationID == "" {

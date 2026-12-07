@@ -127,7 +127,7 @@ describe("credential creation with a pending list", () => {
     expect(shownKey).toBe(FIXTURE_KEY);
     await result.getByRole("button", "Done").tap();
     const row = screen.getByRole("listitem").filter({ hasText: apiKey.row });
-    await expect(row.getByText(`${shownKey.slice(0, 9)}…`)).toBeVisible();
+    await expect(row.getByText(`${shownKey.slice(0, 12)}…`)).toBeVisible();
     const revoke = row.getByRole("button", /^Revoke /);
     await expect(revoke).toBeVisible();
 

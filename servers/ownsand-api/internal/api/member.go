@@ -304,15 +304,19 @@ func (h MemberHandler) AcceptInvitation(ctx context.Context, req *connect.Reques
 		membershipID := newID()
 		// Two concurrent acceptances by the same user can both pass the
 		// existence check above. ON CONFLICT turns the loser's unique
-		// violation into zero affected rows, so it gets already_exists
+		// violation into no returned row, so it gets already_exists
 		// instead of an internal error. Other SQL errors stay internal.
-		tag, err := tx.Exec(ctx, "INSERT INTO memberships (membership_id, organization_id, user_id, role, join_time) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (organization_id, user_id) DO NOTHING",
-			membershipID, orgID, p.ID, role, now)
+		// RETURNING reads back the stored join_time: the column keeps
+		// microseconds, so the response must not carry the clock's
+		// nanoseconds that ListMembers and UpdateMemberRole never return.
+		var joinTime time.Time
+		err = tx.QueryRow(ctx, "INSERT INTO memberships (membership_id, organization_id, user_id, role, join_time) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (organization_id, user_id) DO NOTHING RETURNING join_time",
+			membershipID, orgID, p.ID, role, now).Scan(&joinTime)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errAlreadyExists("the caller is already a member of the organization")
+		}
 		if err != nil {
 			return err
-		}
-		if tag.RowsAffected() == 0 {
-			return errAlreadyExists("the caller is already a member of the organization")
 		}
 		if _, err := tx.Exec(ctx, "UPDATE invitations SET accept_time = $2, accepted_by = $3 WHERE invitation_id = $1", invID, now, p.ID); err != nil {
 			return err
@@ -325,7 +329,7 @@ func (h MemberHandler) AcceptInvitation(ctx context.Context, req *connect.Reques
 		}
 		resp = &ownsandv1.AcceptInvitationResponse{
 			Organization: organizationProto(orgID, orgName, orgCreated, ownsandv1.Role(role)),
-			Member:       &ownsandv1.Member{OrganizationId: orgID, UserId: p.ID, Role: ownsandv1.Role(role), JoinTime: ts(now)},
+			Member:       &ownsandv1.Member{OrganizationId: orgID, UserId: p.ID, Role: ownsandv1.Role(role), JoinTime: ts(joinTime)},
 		}
 		return nil
 	})

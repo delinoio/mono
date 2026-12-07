@@ -32,7 +32,7 @@ import {
 } from "react";
 import { useAuth } from "../auth.tsx";
 import { errorMessageWithCode } from "../format.ts";
-import { type Translate, useI18n } from "../i18n.ts";
+import { type Translate, useI18n, useLatestTranslate } from "../i18n.ts";
 import { useRouter } from "../router.tsx";
 
 export function PageHeader({
@@ -63,7 +63,10 @@ export function toastError(error: unknown, t: Translate): void {
 /** Shows direct action feedback for the visit that started the action. */
 export function useActionSignInNotice() {
   const { isCurrentVisit } = useRouter();
-  const { t } = useI18n();
+  // The language menu stays enabled while an action is pending, so the
+  // failure toast uses the language selected when the action fails, not the
+  // language of the render that started it.
+  const t = useLatestTranslate();
   const nextAttempt = useRef(0);
   const latestOutcome = useRef(0);
   const [failure, setFailure] = useState<{
@@ -160,6 +163,20 @@ export function SignOutFailureNotice() {
       >
         {t("auth.retrySignOut")}
       </Button>
+    </div>
+  );
+}
+
+/**
+ * The notice of a creation reply that lacks the new session. The call
+ * succeeded, so no request error exists to show; without this notice the
+ * form would stay silent and the user could not tell why nothing happened.
+ */
+export function IncompleteSessionReplyNotice() {
+  const { t } = useI18n();
+  return (
+    <div className="notice notice-error" role="alert">
+      <p>{t("newSession.error.incompleteReply")}</p>
     </div>
   );
 }

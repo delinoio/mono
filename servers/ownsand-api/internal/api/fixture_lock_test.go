@@ -370,14 +370,22 @@ func TestFixtureLockObservationWithFullPool(t *testing.T) {
 	// leaves: the backend stays queued for the row lock, takes the lock when
 	// the holder rolls back and holds it until it finishes the statement.
 	// Probe the lock only after every dedicated session has disconnected.
-	checker, err := pgx.ConnectConfig(ctx, pool.Config().ConnConfig)
+	//
+	// The cleanup check gets its own deadline: the setup context above has
+	// been running since the pool opened, and the "query deadline" subtest has
+	// spent part of its budget, so reusing it could leave the check with too
+	// little time. The budget covers the connection, the polling in
+	// testenv.Eventually (up to fixtureLockTimeout) and the NOWAIT probe.
+	checkCtx, cancelCheck := context.WithTimeout(t.Context(), fixtureLockTimeout+fixtureLockCleanupTimeout)
+	defer cancelCheck()
+	checker, err := pgx.ConnectConfig(checkCtx, pool.Config().ConnConfig)
 	if err != nil {
 		t.Fatal("connect fixture cleanup checker")
 	}
 	defer closeFixtureLockConn(t, checker)
 	testenv.Eventually(t, "dedicated holder and observers to disconnect", func() bool {
 		var count int
-		if err := checker.QueryRow(ctx, `SELECT count(*) FROM pg_catalog.pg_stat_activity
+		if err := checker.QueryRow(checkCtx, `SELECT count(*) FROM pg_catalog.pg_stat_activity
 			WHERE datname = current_database() AND pid IN ($1, $2, $3)`,
 			int32(holderPID), int32(observerPID), int32(stalledObserverPID)).Scan(&count); err != nil {
 			t.Fatal(err)
@@ -387,7 +395,7 @@ func TestFixtureLockObservationWithFullPool(t *testing.T) {
 	// A fresh session can take the same lock while both pooled sessions are
 	// still checked out.
 	var id int
-	if err := checker.QueryRow(ctx, lockRow+" NOWAIT").Scan(&id); err != nil || id != 1 {
+	if err := checker.QueryRow(checkCtx, lockRow+" NOWAIT").Scan(&id); err != nil || id != 1 {
 		t.Fatalf("lock probe row after cleanup: id = %d, error = %v", id, err)
 	}
 }

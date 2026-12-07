@@ -23,6 +23,9 @@ func TestNoticeMessage(t *testing.T) {
 	if msg.Kind != KindLowBalance || msg.IdempotencyKey != "low_balance/acct-1/1/owner" || msg.BillingAccountID != "acct-1" {
 		t.Fatalf("message = %+v", msg)
 	}
+	if msg.Subject != "Your Delino credit balance fell below its alert threshold" {
+		t.Fatalf("subject = %q", msg.Subject)
+	}
 	if !strings.Contains(msg.Text, "https://accounts.example.test/billing/acct-1") || !strings.Contains(msg.Text, "$5.00") {
 		t.Fatalf("text = %s", msg.Text)
 	}

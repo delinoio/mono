@@ -126,7 +126,8 @@ export enum CreateResponseFault {
 export interface FakeApi {
   /**
    * Makes the next `CreateBillingAccount` call create the account but answer
-   * with a malformed response, once.
+   * with a malformed response, once. The fault binds to the call that arrives
+   * next, even when a deferral holds that call while a later call completes.
    */
   nextCreateResponseFault?: CreateResponseFault;
   /** The signed-in user; change it to switch roles. */
@@ -685,6 +686,11 @@ export function createFakeApi({
     service(BillingAccountService, {
       async createBillingAccount(req) {
         record("CreateBillingAccount", req);
+        // Bind the armed fault to this call when it arrives, before a
+        // deferral can hold it: a later call that finishes first must not
+        // consume a fault that was armed for this one.
+        const fault = api.nextCreateResponseFault;
+        api.nextCreateResponseFault = undefined;
         await awaitDeferredCall(api, "CreateBillingAccount");
         const id = newId();
         const account = seedAccount();
@@ -713,8 +719,6 @@ export function createFakeApi({
           invoices: [],
         });
         api.accounts.set(id, account);
-        const fault = api.nextCreateResponseFault;
-        api.nextCreateResponseFault = undefined;
         if (fault === CreateResponseFault.NoAccount) return {};
         if (fault === CreateResponseFault.EmptyAccountId) {
           return { billingAccount: { ...view(account), billingAccountId: "" } };

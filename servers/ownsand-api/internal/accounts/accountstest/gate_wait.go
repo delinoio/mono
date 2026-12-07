@@ -40,13 +40,19 @@ func (g *Gate) WaitForResult(t testing.TB, done <-chan error) error {
 	return WaitForWorkerResult(t, g.method, done)
 }
 
-// WaitForWorkerResult fails the test if the named worker does not report a result.
+// WaitForWorkerResult fails the test if the named worker does not report a
+// result. A nil result is a success; a channel closed without a result is a
+// fixture bug and fails the test instead of being read as a nil success.
 func WaitForWorkerResult(t testing.TB, worker string, done <-chan error) error {
 	t.Helper()
 	timer := time.NewTimer(gateWaitTimeout)
 	defer timer.Stop()
 	select {
-	case err := <-done:
+	case err, ok := <-done:
+		if !ok {
+			t.Fatalf("%s worker closed its result channel without a result", worker)
+			return nil
+		}
 		return err
 	case <-timer.C:
 		t.Fatalf("timed out waiting for %s worker result", worker)

@@ -16,6 +16,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db/dbtest"
 )
@@ -1010,6 +1012,111 @@ func TestTakeoverUsesDatabaseTime(t *testing.T) {
 	}
 }
 
+// TestTakeoverAfterExpiryDuringLockWait checks that the takeover decision and
+// the written expire_time are measured after the acquisition holds the
+// advisory lock. The contender starts its transaction while the incumbent is
+// still valid and then waits for the lock; the incumbent expires during that
+// wait. The contender must take the lease on that attempt, and the stored
+// expire_time must be the TTL after the statement, which is after the old
+// expiry, not the TTL after the start of the transaction.
+func TestTakeoverAfterExpiryDuringLockWait(t *testing.T) {
+	database := dbtest.New(t)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	ctx := context.Background()
+	incumbent := &Lease{DB: database, InstanceID: "incumbent", Logger: logger}
+	contender := &Lease{DB: database, InstanceID: "contender", Logger: logger}
+	if held, err := incumbent.TryAcquire(ctx); err != nil || !held {
+		t.Fatalf("the incumbent could not acquire: %v %v", held, err)
+	}
+	// The incumbent is valid when the contender begins its transaction.
+	setRowExpiry(t, database, time.Second)
+	var oldExpiry time.Time
+	if err := database.Pool.QueryRow(ctx, "SELECT expire_time FROM instance_leases WHERE lease_name = $1", Name).Scan(&oldExpiry); err != nil {
+		t.Fatal(err)
+	}
+
+	// The blocker holds the ordering lock, as an acquisition or a release in
+	// flight does.
+	tx, err := database.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	committed := false
+	t.Cleanup(func() {
+		if !committed {
+			_ = tx.Rollback(ctx)
+		}
+	})
+	if err := lockLeaseName(ctx, tx); err != nil {
+		t.Fatal(err)
+	}
+
+	type result struct {
+		held bool
+		err  error
+	}
+	done := make(chan struct{})
+	results := make(chan result, 1)
+	go func() {
+		defer close(done)
+		held, err := contender.TryAcquire(ctx)
+		results <- result{held, err}
+	}()
+	// The contender is queued behind the lock with its transaction already
+	// started.
+	waitForReleaseLockWait(ctx, t, tx, done)
+
+	// Wait, in database time, until the incumbent has expired during the wait.
+	deadline := time.Now().Add(leaseLockWaitObservation)
+	for {
+		var expired bool
+		if err := tx.QueryRow(ctx, "SELECT clock_timestamp() > expire_time FROM instance_leases WHERE lease_name = $1", Name).Scan(&expired); err != nil {
+			t.Fatal(err)
+		}
+		if expired {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the incumbent did not expire in database time")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	committed = true
+
+	select {
+	case r := <-results:
+		if r.err != nil || !r.held {
+			t.Fatalf("the contender did not take the lease that expired during the lock wait on the first attempt: %v %v", r.held, r.err)
+		}
+	case <-time.After(releaseTimeout):
+		t.Fatal("the contender did not finish after the lock was released")
+	}
+	var holder string
+	var newExpiry time.Time
+	if err := database.Pool.QueryRow(ctx, "SELECT holder, expire_time FROM instance_leases WHERE lease_name = $1", Name).Scan(&holder, &newExpiry); err != nil {
+		t.Fatal(err)
+	}
+	if holder != contender.InstanceID {
+		t.Fatalf("holder = %q, want %q", holder, contender.InstanceID)
+	}
+	// The statement ran after the old expiry, so the new expiry is more than
+	// one TTL after it. A transaction-start time would put it before.
+	if newExpiry.Before(oldExpiry.Add(TTL)) {
+		t.Fatalf("expire_time %v is before the old expiry plus the TTL (%v): it was measured before the lock wait", newExpiry, oldExpiry.Add(TTL))
+	}
+	// The incumbent no longer holds a valid lease, and the contender's lease
+	// is valid for a contender and renews for its holder.
+	if held, err := incumbent.TryAcquire(ctx); err != nil || held {
+		t.Fatalf("the previous holder took a valid lease: %v %v", held, err)
+	}
+	if held, err := contender.TryAcquire(ctx); err != nil || !held {
+		t.Fatalf("the holder could not renew: %v %v", held, err)
+	}
+}
+
 // TestLeaseReleaseDrain checks that releasing the lease still gives it up at
 // once: OnLose runs once, the row is deleted and another instance takes it
 // without waiting for the TTL.
@@ -1080,6 +1187,57 @@ func TestLeaseReleaseAfterUncertainAcquisition(t *testing.T) {
 	}
 }
 
+// leaseLockWaitObservation bounds how long TestLeaseReleaseWaitsForInFlightAcquisition
+// polls for the release to queue behind the held advisory lock. It stays
+// below releaseTimeout so that a release that gave up cannot pass for one
+// that is still waiting.
+const leaseLockWaitObservation = 3 * time.Second
+
+// waitForReleaseLockWait polls from inside the holding transaction until a
+// backend waits for the advisory lock that the transaction holds: an
+// advisory lock in pg_locks that is not granted, on the same lock key as the
+// granted advisory lock of the holder, whose blocking backends include the
+// holder. pg_locks and pg_blocking_pids read the live lock table, so the
+// holding transaction sees a waiter that starts after it. The wait ends the
+// test when released closes first (the release did not wait for the lock) or
+// when the observation deadline passes.
+func waitForReleaseLockWait(ctx context.Context, t *testing.T, tx pgx.Tx, released <-chan struct{}) {
+	t.Helper()
+	var holderPID int32
+	if err := tx.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&holderPID); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.NewTimer(leaseLockWaitObservation)
+	defer deadline.Stop()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		var waiting bool
+		err := tx.QueryRow(ctx, `SELECT EXISTS (
+	SELECT 1 FROM pg_locks AS waiter
+	JOIN pg_locks AS held
+	  ON held.locktype = 'advisory' AND held.granted AND held.pid = $1
+	  AND held.database = waiter.database
+	  AND held.classid = waiter.classid AND held.objid = waiter.objid AND held.objsubid = waiter.objsubid
+	WHERE waiter.locktype = 'advisory' AND NOT waiter.granted
+	AND waiter.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+	AND $1 = ANY(pg_blocking_pids(waiter.pid)))`, holderPID).Scan(&waiting)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			return
+		}
+		select {
+		case <-released:
+			t.Fatal("the release finished before the in-flight acquisition settled")
+		case <-deadline.C:
+			t.Fatalf("the release did not wait for the advisory lock of the in-flight acquisition within %v", leaseLockWaitObservation)
+		case <-ticker.C:
+		}
+	}
+}
+
 // TestLeaseReleaseWaitsForInFlightAcquisition checks that a drain that races
 // an acquisition still settling in the database (the client returned an
 // ambiguous result, the transaction is uncommitted) waits for it and deletes
@@ -1114,11 +1272,11 @@ func TestLeaseReleaseWaitsForInFlightAcquisition(t *testing.T) {
 
 	released := make(chan struct{})
 	go func() { defer close(released); a.Release() }()
-	select {
-	case <-released:
-		t.Fatal("the release finished before the in-flight acquisition settled")
-	case <-time.After(300 * time.Millisecond):
-	}
+	// Observe, before the commit, that the release is queued behind the
+	// advisory lock of the acquisition. A fixed sleep could not tell a
+	// release that waits from one that has not started yet, and a release
+	// that ignored the lock would still delete the row after the commit.
+	waitForReleaseLockWait(ctx, t, tx, released)
 
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
@@ -1257,4 +1415,76 @@ func TestRenewalErrorWhileNotHeldChangesNothing(t *testing.T) {
 	if strings.Contains(logs.String(), "lease_lost") {
 		t.Fatalf("unexpected lease_lost log: %s", logs.String())
 	}
+}
+
+// TestWatcherWakesOnAcquisitionWithShortRemainingTenure checks that the expiry
+// watcher, which sleeps for a whole poll interval while the lease is not
+// held, ends a new ownership period at its confirmed deadline instead of
+// after that sleep. Renewal never advances the period, as when a renewal
+// call stays blocked or fails.
+func TestWatcherWakesOnAcquisitionWithShortRemainingTenure(t *testing.T) {
+	l, lost := newTestLease()
+	// A poll interval far beyond the test: only the wake can end the period in
+	// time.
+	l.poll = time.Hour
+	var periodCtx context.Context
+	ctx, cancel := context.WithCancel(context.Background())
+	var watcher sync.WaitGroup
+	watcher.Add(1)
+	go func() { defer watcher.Done(); l.watch(ctx) }()
+	defer func() { cancel(); watcher.Wait() }()
+	// Let the watcher plan its first sleep without a deadline.
+	time.Sleep(50 * time.Millisecond)
+
+	acquiredAt := time.Now()
+	acquireFor(t, l, acquiredAt.Add(200*time.Millisecond))
+	if !l.WhileHeld(func(p *Period) { periodCtx = p.ctx }) {
+		t.Fatal("the lease was not held after the acquisition")
+	}
+	eventually(t, "the loss callback at the confirmed deadline", func() bool { return lost.Load() == 1 })
+	if elapsed := time.Since(acquiredAt); elapsed > 3*time.Second {
+		t.Fatalf("the period ended after %v, want about its 200ms deadline and long before the %v poll", elapsed, l.poll)
+	}
+	if periodCtx.Err() == nil {
+		t.Fatal("the expired period was not canceled")
+	}
+	if l.Held() {
+		t.Fatal("the lease is still held after the expiry")
+	}
+}
+
+// TestWatcherStaleWakeDoesNotExpireNewerPeriod checks that a wake left over
+// from an earlier period only makes the watcher recompute its sleep: the
+// deadline of the newer period decides, so the newer period stays intact.
+func TestWatcherStaleWakeDoesNotExpireNewerPeriod(t *testing.T) {
+	l, lost := newTestLease()
+	l.poll = time.Hour
+	l.init()
+	// The first acquisition leaves a wake that nobody consumed, and ends before
+	// the watcher runs. The second acquisition finds the wake already pending.
+	acquireFor(t, l, time.Now().Add(time.Hour))
+	l.lose(reasonReleased)
+	acquireFor(t, l, time.Now().Add(time.Hour))
+	if got := lost.Load(); got != 1 {
+		t.Fatalf("OnLose ran %d times before the watcher started, want 1", got)
+	}
+	epoch, _ := l.Ownership()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var watcher sync.WaitGroup
+	watcher.Add(1)
+	go func() { defer watcher.Done(); l.watch(ctx) }()
+	defer func() { cancel(); watcher.Wait() }()
+	// The wake is consumed when the watcher has recomputed its sleep.
+	eventually(t, "the watcher to consume the stale wake", func() bool { return len(l.wake) == 0 })
+	time.Sleep(50 * time.Millisecond)
+	if gotEpoch, held := l.Ownership(); !held || gotEpoch != epoch || lost.Load() != 1 {
+		t.Fatalf("a stale wake ended the newer period: epoch %d (was %d), held %v, OnLose %d", gotEpoch, epoch, held, lost.Load())
+	}
+
+	// A later acquisition with a short deadline still ends at its own deadline,
+	// while an earlier period's wake has no effect on it.
+	l.lose(reasonReleased)
+	acquireFor(t, l, time.Now().Add(150*time.Millisecond))
+	eventually(t, "the short period to expire", func() bool { return lost.Load() == 3 })
 }

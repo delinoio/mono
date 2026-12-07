@@ -3,6 +3,7 @@
 package backoff
 
 import (
+	"math"
 	"testing"
 	"time"
 )
@@ -62,6 +63,50 @@ func TestBackoffAtMax(t *testing.T) {
 		noPositiveCap.Next()
 		if noPositiveCap.AtMax() {
 			t.Fatalf("backoff with no positive cap is at the cap after step %d", step+1)
+		}
+	}
+}
+
+func TestBackoffNonpositiveMaxDoublesWithoutCap(t *testing.T) {
+	t.Parallel()
+
+	for _, maxDelay := range []time.Duration{0, -time.Second} {
+		b := Backoff{Min: time.Second, Max: maxDelay}
+		step := time.Second
+		for i := range 20 {
+			delay := b.Next()
+			if delay < step-step/5 || delay > step {
+				t.Fatalf("Max %v step %d delay %v outside [%v, %v]", maxDelay, i, delay, step-step/5, step)
+			}
+			if b.AtMax() {
+				t.Fatalf("Max %v is at the cap after step %d", maxDelay, i+1)
+			}
+			step *= 2
+		}
+		b.Reset()
+		if delay := b.Next(); delay < 800*time.Millisecond || delay > time.Second {
+			t.Fatalf("Max %v delay after reset %v outside 800ms-1s", maxDelay, delay)
+		}
+	}
+}
+
+func TestBackoffNonpositiveMaxSaturatesWithoutOverflow(t *testing.T) {
+	t.Parallel()
+
+	const largest = time.Duration(math.MaxInt64)
+	const first = largest / 4
+	for _, maxDelay := range []time.Duration{0, -1} {
+		b := Backoff{Min: first, Max: maxDelay}
+		// The third step doubles to just below the largest duration; the next
+		// one would overflow and saturates instead.
+		for i, step := range []time.Duration{first, first * 2, first * 4, largest, largest} {
+			delay := b.Next()
+			if delay < step-step/5 || delay > step {
+				t.Fatalf("Max %v step %d delay %v outside [%v, %v]", maxDelay, i, delay, step-step/5, step)
+			}
+			if b.AtMax() {
+				t.Fatalf("Max %v is at the cap after step %d", maxDelay, i+1)
+			}
 		}
 	}
 }

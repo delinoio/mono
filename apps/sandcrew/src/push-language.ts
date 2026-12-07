@@ -3,8 +3,16 @@
 const databaseName = "sandcrew-notifications";
 const storeName = "preferences";
 const languageKey = "language";
+// The generation of the stored language. A value that predates it, or a
+// missing one, counts as 0, so the first write after an upgrade applies.
+const generationKey = "languageGeneration";
 
-function accessLanguage(language?: string): Promise<string | undefined> {
+interface LanguageWrite {
+  readonly language: string;
+  readonly generation: number;
+}
+
+function accessLanguage(write?: LanguageWrite): Promise<string | undefined> {
   return new Promise((resolve) => {
     let database: IDBDatabase | undefined;
     let transaction: IDBTransaction | undefined;
@@ -41,17 +49,35 @@ function accessLanguage(language?: string): Promise<string | undefined> {
         try {
           transaction = database.transaction(
             storeName,
-            language === undefined ? "readonly" : "readwrite",
+            write === undefined ? "readonly" : "readwrite",
           );
           const store = transaction.objectStore(storeName);
-          const request =
-            language === undefined
-              ? store.get(languageKey)
-              : store.put(language, languageKey);
+          let request: IDBRequest;
+          if (write === undefined) {
+            request = store.get(languageKey);
+          } else {
+            // Tabs open the database and finish their writes in any order.
+            // The check and both puts share one transaction, which the
+            // browser serializes against every other writer, so a write
+            // with an older generation never replaces a newer language.
+            request = store.get(generationKey);
+            request.onsuccess = () => {
+              const stored: unknown = request.result;
+              const storedGeneration =
+                typeof stored === "number" && Number.isFinite(stored)
+                  ? stored
+                  : 0;
+              if (write.generation < storedGeneration) return;
+              store.put(write.language, languageKey);
+              store.put(write.generation, generationKey);
+            };
+          }
           transaction.onabort = () => finish();
           transaction.oncomplete = () =>
             finish(
-              typeof request.result === "string" ? request.result : undefined,
+              write === undefined && typeof request.result === "string"
+                ? request.result
+                : undefined,
             );
         } catch {
           finish();
@@ -67,6 +93,13 @@ export function readPushLanguage(): Promise<string | undefined> {
   return accessLanguage();
 }
 
-export async function persistPushLanguage(lang: string): Promise<void> {
-  await accessLanguage(lang);
+/**
+ * Stores the language for the push worker unless the store already holds a
+ * later selection. `generation` is the one that `delino-i18n` passes.
+ */
+export async function persistPushLanguage(
+  language: string,
+  generation: number,
+): Promise<void> {
+  await accessLanguage({ language, generation });
 }

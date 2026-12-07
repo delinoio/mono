@@ -234,6 +234,11 @@ type outFrame struct {
 	onWritten func([]WireWrite)
 	// onDone releases the usage registration after accounting or discard.
 	onDone func()
+	// expired, when set, reports why the sender no longer wants the frame
+	// sent (its context ended or its deadline passed). The writer checks it
+	// right before the transport send and skips an expired frame, see
+	// Conn.sendMeasured.
+	expired func() error
 }
 
 // NewConn returns a connection for the device bound to an agent channel
@@ -538,7 +543,11 @@ func (c *Conn) Run(recv func() (*ownsandv1.DataFrame, error), send func(*ownsand
 				c.dequeued(of)
 				err = c.sendMeasured(of, guardedSend)
 				c.sent(of)
-				if err == nil {
+				if errors.Is(err, errSendSkipped) {
+					// The frame was discarded before the transport send. The
+					// connection is healthy and nothing reached the wire.
+					err = nil
+				} else if err == nil {
 					c.lastSend.Store(int64(c.clk.Elapsed()))
 				}
 			case <-c.pendingEcho:
@@ -663,6 +672,15 @@ func (c *Conn) dispatchFrame(f *ownsandv1.DataFrame, receivedAt time.Duration, r
 		return errMalformedFrame
 	}
 	if f.GetStreamId() == 0 {
+		// Validate before the frame can change connection state: a keepalive
+		// that requests an echo queues a reply and a capability update
+		// replaces the negotiated kinds. A connection-level frame that fails
+		// validation (unknown, unset or mismatched kind, or a sandbox_id on
+		// stream 0) is discarded like an unknown kind, without closing the
+		// connection, as the agent does.
+		if err := datapath.ValidateFrame(f); err != nil {
+			return nil
+		}
 		switch p := f.GetPayload().(type) {
 		case *ownsandv1.DataFrame_RelayKeepalive:
 			if p.RelayKeepalive.GetEchoRequested() {
@@ -867,29 +885,46 @@ func (s *Stream) sendFrame(ctx context.Context, of outFrame) error {
 	f := of.frame
 	f.StreamId, f.SandboxId = s.ID, s.SandboxID
 	if datapath.ConsumesCredit(f.GetKind()) {
-		ctx, cancel := context.WithCancel(ctx)
+		// A closed stream rejects the frame at once: waiting for credit that
+		// the agent no longer grants would only delay the same result.
+		if s.isClosed() {
+			return ErrStreamClosed
+		}
+		waitCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		go func() {
+			// Wake the credit wait when the connection or only this stream
+			// ends; neither returns credit to a waiting sender.
 			select {
 			case <-s.conn.Done():
 				cancel()
-			case <-ctx.Done():
+			case <-s.closedCh:
+				cancel()
+			case <-waitCtx.Done():
 			}
 		}()
-		if s.send.Available() < datapath.FrameCost(f) && ctx.Err() == nil {
+		if s.send.Available() < datapath.FrameCost(f) && waitCtx.Err() == nil {
 			s.creditWaited.Store(true)
 			if probe := s.conn.creditWait.Load(); probe != nil &&
 				probe.streamID == s.ID && s.conn.creditWait.CompareAndSwap(probe, nil) {
 				close(probe.reached)
 			}
 		}
-		if err := s.send.Consume(ctx, datapath.FrameCost(f)); err != nil {
-			if s.conn.ctx.Err() != nil {
+		if err := s.send.Consume(waitCtx, datapath.FrameCost(f)); err != nil {
+			switch {
+			case s.conn.ctx.Err() != nil:
 				return ErrConnClosed
+			case ctx.Err() != nil:
+				// The caller ended the wait; its error stays as it was.
+				return err
+			case s.isClosed():
+				return ErrStreamClosed
 			}
 			return err
 		}
 	}
+	// The queue wait ends by itself when the stream or the connection closes,
+	// so it takes the caller's context and not the credit wait's.
 	return s.enqueueFrame(ctx, of)
 }
 
@@ -1238,6 +1273,12 @@ func (r *Registry) Register(c *Conn, current func() bool) error {
 	if current != nil && !current() {
 		r.mu.Unlock()
 		return ErrStaleChannel
+	}
+	// current() may run caller code that cancels the replacement; check again
+	// so a canceled replacement never marks or closes the live connection.
+	if err := c.ctx.Err(); err != nil {
+		r.mu.Unlock()
+		return err
 	}
 	old := r.conns[c.DeviceID]
 	if old != nil {

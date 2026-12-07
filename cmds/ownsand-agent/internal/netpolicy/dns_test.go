@@ -21,6 +21,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/delinoio/mono/internal/backoff"
 )
 
 func TestDNSForwarder(t *testing.T) {
@@ -257,6 +259,25 @@ func dnsTCPConn(t *testing.T, f *DNSForwarder, q string) net.Conn {
 	return c
 }
 
+// tryDNSTCPQuery sends q over a new TCP connection and reads one answer
+// frame. It closes the connection before it returns, whether the read
+// succeeds, fails or times out, so a retry loop that calls it holds at most
+// one probe socket at a time and registers no per-attempt cleanup. Use
+// dnsTCPConn for a connection that the test holds on purpose.
+func tryDNSTCPQuery(t *testing.T, f *DNSForwarder, q string) ([]byte, error) {
+	t.Helper()
+	c, err := net.Dial("tcp", f.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := c.Write(append([]byte{0, byte(len(q))}, q...)); err != nil {
+		t.Fatal(err)
+	}
+	return readDNSFrame(c)
+}
+
 func TestDNSForwarderBoundsUDPQueries(t *testing.T) {
 	g := startGatedUpstream(t)
 	var logs syncBuffer
@@ -371,10 +392,8 @@ func TestDNSForwarderBoundsTCPConns(t *testing.T) {
 	first.Close()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		c := dnsTCPConn(t, f, "after")
-		got := make([]byte, 7)
-		if _, err := io.ReadFull(c, got); err == nil {
-			if string(got[2:]) != "after" {
+		if got, err := tryDNSTCPQuery(t, f, "after"); err == nil {
+			if string(got) != "after" {
 				t.Fatalf("answer after release %q", got)
 			}
 			break
@@ -595,8 +614,7 @@ func requireTCPSlotFree(t *testing.T, f *DNSForwarder) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		c := dnsTCPConn(t, f, "next")
-		if got, err := readDNSFrame(c); err == nil {
+		if got, err := tryDNSTCPQuery(t, f, "next"); err == nil {
 			if string(got) != "ok:next" {
 				t.Fatalf("answer on the freed slot %q", got)
 			}
@@ -1335,17 +1353,79 @@ func TestDNSForwarderCloseDuringBackoff(t *testing.T) {
 	waitForSocketError(t, logs, DNSTransportTCP, 10*time.Second, isCappedDNSRetry)
 	waitForSocketError(t, logs, DNSTransportUDP, 10*time.Second, isCappedDNSRetry)
 
-	// Both loops now sleep for about a second. Close must not wait for it.
-	start := time.Now()
+	// Both loops now sleep for about a second. Close must end them within
+	// its bound. TestDNSForwarderRetryServeCancelsPendingWait checks on a
+	// virtual clock that cancellation ends the pending wait itself.
 	requireClosedWithin(t, "Close during back-off", startClose(), 2*time.Second)
-	if elapsed := time.Since(start); elapsed > dnsServeBackoffMax/2 {
-		t.Fatalf("Close waited %v for a loop in back-off", elapsed)
-	}
 	// No retry record after Close, even after a full back-off period.
 	n := len(logs.socketErrorRecords(DNSTransportTCP)) + len(logs.socketErrorRecords(DNSTransportUDP))
 	time.Sleep(dnsServeBackoffMax + 200*time.Millisecond)
 	if m := len(logs.socketErrorRecords(DNSTransportTCP)) + len(logs.socketErrorRecords(DNSTransportUDP)); m != n {
 		t.Fatalf("retry records after Close: %d before, %d after", n, m)
+	}
+}
+
+// retryServe must end a pending back-off wait as soon as the forwarder context
+// ends, not when the delay has run out. The test runs on a virtual clock, so a
+// wait that ignores cancellation either stays pending or ends only after the
+// capped delay has passed on that clock. Both fail it.
+func TestDNSForwarderRetryServeCancelsPendingWait(t *testing.T) {
+	for _, transport := range []DNSTransport{DNSTransportTCP, DNSTransportUDP} {
+		t.Run(string(transport), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				logs := &syncBuffer{}
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				f := &DNSForwarder{
+					logger: slog.New(slog.NewJSONHandler(logs, nil)),
+					closed: make(chan struct{}),
+					ctx:    ctx,
+					cancel: cancel,
+				}
+				// Advance the back-off to its cap, so the pending wait is the
+				// longest one (at least 800 ms with jitter).
+				r := &dnsServeRetry{b: backoff.Backoff{Min: dnsServeBackoffMin, Max: dnsServeBackoffMax}}
+				for !r.b.AtMax() {
+					r.b.Next()
+				}
+
+				result := make(chan bool, 1)
+				go func() {
+					result <- f.retryServe(transport, errors.New("synthetic transient error"), r)
+				}()
+				synctest.Wait()
+
+				// The loop logged the error and now waits for the delay.
+				records := logs.socketErrorRecords(transport)
+				if len(records) != 1 {
+					t.Fatalf("%s retry records before cancellation: %v, want 1", transport, records)
+				}
+				if !isCappedDNSRetry(records[0]) {
+					t.Fatalf("%s retry record is not at the capped delay: %v", transport, records[0])
+				}
+				select {
+				case ok := <-result:
+					t.Fatalf("retryServe returned %v before cancellation", ok)
+				default:
+				}
+
+				// Cancellation ends the wait with no virtual time passing.
+				before := time.Now()
+				cancel()
+				synctest.Wait()
+				select {
+				case ok := <-result:
+					if ok {
+						t.Fatal("retryServe asked to continue after the forwarder context ended")
+					}
+				default:
+					t.Fatal("retryServe is still waiting after the forwarder context ended")
+				}
+				if elapsed := time.Since(before); elapsed != 0 {
+					t.Fatalf("retryServe ended %v of virtual time after cancellation, want 0", elapsed)
+				}
+			})
+		})
 	}
 }
 

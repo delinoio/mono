@@ -105,10 +105,12 @@ func TestAfterCommitUncertainCommit(t *testing.T) {
 		wantErr      bool
 		wantRows     []int
 		wantCallback int
+		// wantOutcomes lists the settled outcomes that OnCommitSettled reports.
+		wantOutcomes []db.CommitOutcome
 	}{
 		{name: "clean commit", wantRows: []int{1}, wantCallback: 1},
-		{name: "reply lost after commit", mode: dbtest.CommitFaultLoseReply, wantErr: true, wantRows: []int{2}, wantCallback: 1},
-		{name: "connection lost before commit", mode: dbtest.CommitFaultDropBeforeCommit, wantErr: true, wantRows: []int{}, wantCallback: 0},
+		{name: "reply lost after commit", mode: dbtest.CommitFaultLoseReply, wantErr: true, wantRows: []int{2}, wantCallback: 1, wantOutcomes: []db.CommitOutcome{db.CommitOutcomeCommitted}},
+		{name: "connection lost before commit", mode: dbtest.CommitFaultDropBeforeCommit, wantErr: true, wantRows: []int{}, wantCallback: 0, wantOutcomes: []db.CommitOutcome{db.CommitOutcomeAborted}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := pool.Exec(ctx, "DELETE FROM settle_rows"); err != nil {
@@ -120,7 +122,9 @@ func TestAfterCommitUncertainCommit(t *testing.T) {
 			}
 			fault.Arm(tc.mode)
 			calls := 0
+			var outcomes []db.CommitOutcome
 			err := d.InTx(ctx, func(tx pgx.Tx) error {
+				db.OnCommitSettled(tx, func(o db.CommitOutcome) { outcomes = append(outcomes, o) })
 				if _, err := tx.Exec(ctx, "INSERT INTO settle_rows (id) VALUES ($1)", id); err != nil {
 					return err
 				}
@@ -142,6 +146,9 @@ func TestAfterCommitUncertainCommit(t *testing.T) {
 			if calls != tc.wantCallback {
 				t.Fatalf("callbacks ran %d times, want %d", calls, tc.wantCallback)
 			}
+			if !slices.Equal(outcomes, tc.wantOutcomes) {
+				t.Fatalf("settled outcomes = %v, want %v", outcomes, tc.wantOutcomes)
+			}
 		})
 	}
 
@@ -150,16 +157,18 @@ func TestAfterCommitUncertainCommit(t *testing.T) {
 			t.Fatal(err)
 		}
 		calls := 0
+		settled := 0
 		err := d.InTx(ctx, func(tx pgx.Tx) error {
 			// PostgreSQL checks the deferred constraint at COMMIT and rejects it.
 			if _, err := tx.Exec(ctx, "INSERT INTO settle_unique (id) VALUES (3), (3)"); err != nil {
 				return err
 			}
 			db.AfterCommit(tx, func() { calls++ })
+			db.OnCommitSettled(tx, func(db.CommitOutcome) { settled++ })
 			return nil
 		})
-		if !db.CommitRejected(err) || calls != 0 {
-			t.Fatalf("error = %v, callbacks = %d, want a rejected commit and none", err, calls)
+		if !db.CommitRejected(err) || calls != 0 || settled != 0 {
+			t.Fatalf("error = %v, callbacks = %d, settled = %d, want a rejected commit and none", err, calls, settled)
 		}
 	})
 
@@ -171,7 +180,9 @@ func TestAfterCommitUncertainCommit(t *testing.T) {
 		}
 		fault.Arm(dbtest.CommitFaultLoseReply)
 		calls := 0
+		var outcomes []db.CommitOutcome
 		err := db.InTxWithContexts(ctx, ctx, func(ctx context.Context) (pgx.Tx, error) { return pool.Begin(ctx) }, func(tx pgx.Tx) error {
+			db.OnCommitSettled(tx, func(o db.CommitOutcome) { outcomes = append(outcomes, o) })
 			if _, err := tx.Exec(ctx, "INSERT INTO settle_rows (id) VALUES (4)"); err != nil {
 				return err
 			}
@@ -183,6 +194,43 @@ func TestAfterCommitUncertainCommit(t *testing.T) {
 		})
 		if err == nil || calls != 0 || !slices.Equal(rows(), []int{4}) {
 			t.Fatalf("error = %v, callbacks = %d, rows = %v", err, calls, rows())
+		}
+		if !slices.Equal(outcomes, []db.CommitOutcome{db.CommitOutcomeUnknown}) {
+			t.Fatalf("settled outcomes = %v, want unknown", outcomes)
+		}
+	})
+
+	t.Run("settled callback alone and savepoint propagation", func(t *testing.T) {
+		// OnCommitSettled makes InTx settle the COMMIT without an AfterCommit
+		// callback, and a callback registered in a released savepoint reaches the
+		// outer transaction. A rolled back savepoint discards its callback.
+		if _, err := pool.Exec(ctx, "DELETE FROM settle_rows"); err != nil {
+			t.Fatal(err)
+		}
+		fault.Arm(dbtest.CommitFaultLoseReply)
+		var outcomes []string
+		rollback := errors.New("roll back")
+		err := d.InTx(ctx, func(tx pgx.Tx) error {
+			if err := pgx.BeginFunc(ctx, tx, func(savepoint pgx.Tx) error {
+				db.OnCommitSettled(savepoint, func(db.CommitOutcome) { outcomes = append(outcomes, "rolled back savepoint") })
+				return rollback
+			}); !errors.Is(err, rollback) {
+				return err
+			}
+			if err := pgx.BeginFunc(ctx, tx, func(savepoint pgx.Tx) error {
+				db.OnCommitSettled(savepoint, func(db.CommitOutcome) { outcomes = append(outcomes, "released savepoint") })
+				return nil
+			}); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, "INSERT INTO settle_rows (id) VALUES (5)"); err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, "DO $$ BEGIN RAISE NOTICE '"+marker+"'; END $$")
+			return err
+		})
+		if err == nil || !slices.Equal(outcomes, []string{"released savepoint"}) || !slices.Equal(rows(), []int{5}) {
+			t.Fatalf("error = %v, settled = %v, rows = %v", err, outcomes, rows())
 		}
 	})
 }

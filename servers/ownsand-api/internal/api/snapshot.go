@@ -913,9 +913,13 @@ func (h SnapshotHandler) ExportSnapshot(ctx context.Context, req *connect.Reques
 		return err
 	})
 	if err != nil {
-		if claimed {
+		if claimed && !db.CommitRejected(err) {
 			// The UPDATE succeeded, but the commit may have lost its reply.
-			// Release the claim without dispatching the command.
+			// Release the claim without dispatching the command. A commit
+			// that PostgreSQL confirmed as failed (db.CommitRejected) left
+			// the previous export state in place, so there is no claim to
+			// release, and the recovery's fallback would close a healthy
+			// channel for nothing.
 			h.failUnsentExport(ctx, conn, orgID, snapshotID, commandID, exportClaimCommitFailed, slog.Any("commit_error", err))
 		}
 		return nil, h.internal(ctx, "export snapshot", err)

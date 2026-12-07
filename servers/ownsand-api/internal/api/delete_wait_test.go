@@ -27,13 +27,45 @@ type deleteWaitRead struct {
 	deadline time.Time
 }
 
+// deleteWaitCompletion records how PostgreSQL finished one matching state read.
+type deleteWaitCompletion struct {
+	err      error
+	rows     int64
+	deadline time.Time
+	at       time.Time
+}
+
+// check rejects a completion that does not prove the late read returned the
+// sandbox row after the advertised deadline. A SELECT that matches no row also
+// reports a nil trace error, so the row count must be checked explicitly.
+func (c deleteWaitCompletion) check() error {
+	if c.err != nil {
+		return fmt.Errorf("state read failed: %w", c.err)
+	}
+	if c.rows != 1 {
+		return fmt.Errorf("state read returned %d rows, want the sandbox row", c.rows)
+	}
+	if c.deadline.IsZero() || c.at.Before(c.deadline) {
+		return fmt.Errorf("state read completed at %v, before the advertised deadline %v", c.at, c.deadline)
+	}
+	return nil
+}
+
 type deleteWaitTrace struct {
 	sandboxID           string
 	blockRead           int32
 	finishAfterDeadline bool
 	reads               atomic.Int32
 	started             chan deleteWaitRead
+	completed           chan deleteWaitCompletion
 	unblock             chan struct{}
+}
+
+// deleteWaitLateRead is the context value that carries a late-finishing read
+// back to TraceQueryEnd.
+type deleteWaitLateRead struct {
+	trace    *deleteWaitTrace
+	deadline time.Time
 }
 
 type deleteWaitTracer struct {
@@ -53,7 +85,7 @@ func (tr *deleteWaitTracer) TraceQueryStart(ctx context.Context, conn *pgx.Conn,
 	deadline, _ := ctx.Deadline()
 	trace.started <- deleteWaitRead{pid: conn.PgConn().PID(), deadline: deadline}
 	if trace.finishAfterDeadline {
-		return context.WithValue(ctx, deleteWaitReadKey{}, deadline)
+		return context.WithValue(ctx, deleteWaitReadKey{}, deleteWaitLateRead{trace: trace, deadline: deadline})
 	}
 	if read == trace.blockRead {
 		// Give the test time to acquire the lock before PostgreSQL runs the query.
@@ -66,9 +98,16 @@ func (tr *deleteWaitTracer) TraceQueryStart(ctx context.Context, conn *pgx.Conn,
 }
 
 func (*deleteWaitTracer) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
-	if deadline, ok := ctx.Value(deleteWaitReadKey{}).(time.Time); ok && data.Err == nil {
-		// PostgreSQL returned the row. Hold it until the advertised deadline.
-		time.Sleep(time.Until(deadline))
+	late, ok := ctx.Value(deleteWaitReadKey{}).(deleteWaitLateRead)
+	if !ok {
+		return
+	}
+	if data.Err == nil {
+		// PostgreSQL finished the query. Hold the result until the advertised deadline.
+		time.Sleep(time.Until(late.deadline))
+	}
+	late.trace.completed <- deleteWaitCompletion{
+		err: data.Err, rows: data.CommandTag.RowsAffected(), deadline: late.deadline, at: time.Now(),
 	}
 }
 
@@ -240,6 +279,7 @@ func TestDeleteSandboxRejectsLateStateRead(t *testing.T) {
 
 	trace := &deleteWaitTrace{
 		sandboxID: id, finishAfterDeadline: true, started: make(chan deleteWaitRead, 8),
+		completed: make(chan deleteWaitCompletion, 8),
 	}
 	tracer.active.Store(trace)
 	ctx = auth.WithPrincipal(ctx, auth.Principal{Kind: ownsandv1.PrincipalKind_PRINCIPAL_KIND_USER, ID: "alice"})
@@ -261,6 +301,16 @@ func TestDeleteSandboxRejectsLateStateRead(t *testing.T) {
 	if read := <-trace.started; !read.deadline.Equal(deadline) {
 		t.Fatalf("state read deadline = %v, want caller deadline %v", read.deadline, deadline)
 	}
+	select {
+	case completion := <-trace.completed:
+		// The handler may return before the late read completes, so a missing
+		// completion is a fixture failure, not a pass.
+		if err := completion.check(); err != nil {
+			t.Fatalf("late state read completion: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("late state read did not complete")
+	}
 	if caller.Err() != nil || resp != nil || connect.CodeOf(err) != connect.CodeDeadlineExceeded {
 		t.Fatalf("late state read = %v, %v, caller context = %v, want deadline_exceeded with an active caller", resp, err, caller.Err())
 	}
@@ -272,4 +322,29 @@ func TestDeleteSandboxRejectsLateStateRead(t *testing.T) {
 		t.Fatalf("delete_pending = %v, %v", pending, err)
 	}
 	t.Log("rejected a late PostgreSQL row before caller cancellation and preserved the committed delete")
+}
+
+func TestDeleteWaitCompletionCheck(t *testing.T) {
+	t.Parallel()
+	deadline := time.Now()
+	for _, tc := range []struct {
+		name       string
+		completion deleteWaitCompletion
+		wantErr    bool
+	}{
+		{name: "late row", completion: deleteWaitCompletion{rows: 1, deadline: deadline, at: deadline.Add(time.Millisecond)}},
+		{name: "exactly at deadline", completion: deleteWaitCompletion{rows: 1, deadline: deadline, at: deadline}},
+		{name: "zero rows", completion: deleteWaitCompletion{rows: 0, deadline: deadline, at: deadline.Add(time.Millisecond)}, wantErr: true},
+		{name: "extra rows", completion: deleteWaitCompletion{rows: 2, deadline: deadline, at: deadline.Add(time.Millisecond)}, wantErr: true},
+		{name: "query error", completion: deleteWaitCompletion{err: context.Canceled, rows: 1, deadline: deadline, at: deadline.Add(time.Millisecond)}, wantErr: true},
+		{name: "before deadline", completion: deleteWaitCompletion{rows: 1, deadline: deadline, at: deadline.Add(-time.Millisecond)}, wantErr: true},
+		{name: "no deadline", completion: deleteWaitCompletion{rows: 1, at: deadline}, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if err := tc.completion.check(); (err != nil) != tc.wantErr {
+				t.Fatalf("check() = %v, want error %v", err, tc.wantErr)
+			}
+		})
+	}
 }
