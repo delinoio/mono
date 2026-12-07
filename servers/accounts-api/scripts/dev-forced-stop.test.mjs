@@ -30,11 +30,34 @@ const launcher = fileURLToPath(new URL("./dev.mjs", import.meta.url));
 const SignalEvent = "accounts_api_dev_signal";
 const MaxPid = 0x7fff_ffff;
 const Timeout = 60_000;
-// Stays below Timeout so that the diagnostic of waitFor is printed before the
-// runner reports a bare timeout.
+// Default limit of one wait. Several waits of a test add up, so it is also
+// capped by the budget of the test (see createBudget).
 const WaitTimeout = 45_000;
+// The part of Timeout that no wait may use, so that the diagnostic of the wait
+// that runs out of time (its condition and the captured output) is printed
+// before the runner reports a bare timeout.
+const DiagnosticReserve = 5_000;
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// The shared time budget of one test. Every wait limits itself to what is left
+// of Timeout minus DiagnosticReserve, counted from the creation of the budget,
+// so that a slow first wait cannot let the next wait run into the runner
+// timeout and lose its diagnostic. A shorter limit passed to a wait still
+// applies. `now` and `pause` can be replaced by a synthetic clock.
+function createBudget({
+  timeout = Timeout,
+  reserve = DiagnosticReserve,
+  now = () => performance.now(),
+  pause: sleep = pause,
+} = {}) {
+  const deadline = now() + timeout - reserve;
+  return {
+    now,
+    pause: sleep,
+    limit: (requested) => Math.max(0, Math.min(requested, deadline - now())),
+  };
+}
 
 // Resolves true when binding the port fails, which means a listener holds it.
 function portInUse(port) {
@@ -312,6 +335,7 @@ function startLauncher(
     detached: true,
   });
   run = {
+    budget: createBudget(),
     child,
     tmp,
     markerDir,
@@ -364,10 +388,13 @@ function stopAll(run) {
 }
 
 async function waitFor(run, predicate, what, timeout = WaitTimeout) {
-  const deadline = performance.now() + timeout;
-  while (performance.now() < deadline) {
+  const { budget } = run;
+  const deadline = budget.now() + budget.limit(timeout);
+  // The condition is checked at least once, also when no time is left.
+  for (;;) {
     if (predicate()) return;
-    await pause(25);
+    if (budget.now() >= deadline) break;
+    await budget.pause(25);
   }
   assert.fail(
     `timed out waiting for ${what}\nstdout: ${run.stdout}\nstderr: ${run.stderr}`,
@@ -386,7 +413,7 @@ async function waitForClose(run) {
               `timed out waiting for launcher output to close\nstdout: ${run.stdout}\nstderr: ${run.stderr}`,
             ),
           );
-        }, WaitTimeout);
+        }, run.budget.limit(WaitTimeout));
       }),
     ]);
   } finally {
@@ -523,6 +550,91 @@ test(
     assert.equal(existsSync(h.root()), false, "the scratch root survived");
   },
 );
+
+function fakeClock() {
+  const clock = {
+    time: 0,
+    now: () => clock.time,
+    pause: async (ms) => {
+      clock.time += ms;
+    },
+  };
+  return clock;
+}
+
+test("a wait is limited to what is left of the test budget", async () => {
+  const clock = fakeClock();
+  const run = {
+    stdout: "captured out",
+    stderr: "captured err",
+    budget: createBudget({ ...clock }),
+  };
+
+  await waitFor(run, () => clock.time >= 16_000, "the first condition");
+  assert.ok(clock.time >= 16_000 && clock.time < 16_100, `${clock.time}`);
+
+  // The default wait of 45 s would end after Timeout, at 61 s.
+  await assert.rejects(
+    waitFor(run, () => false, "the stalled condition"),
+    (error) => {
+      assert.match(
+        error.message,
+        /timed out waiting for the stalled condition/,
+      );
+      assert.match(error.message, /stdout: captured out/);
+      assert.match(error.message, /stderr: captured err/);
+      return true;
+    },
+  );
+  assert.ok(
+    clock.time <= Timeout - DiagnosticReserve + 25,
+    `the diagnostic came at ${clock.time} ms`,
+  );
+  assert.ok(clock.time < Timeout);
+});
+
+test("a shorter explicit limit of a wait still applies", async () => {
+  const clock = fakeClock();
+  const run = { stdout: "", stderr: "", budget: createBudget({ ...clock }) };
+  await assert.rejects(
+    waitFor(run, () => false, "the short condition", 1_000),
+    /timed out waiting for the short condition/,
+  );
+  assert.ok(clock.time >= 1_000 && clock.time < 1_100, `${clock.time}`);
+});
+
+test("a wait without time left still checks its condition once", async () => {
+  const clock = fakeClock();
+  const run = { stdout: "", stderr: "", budget: createBudget({ ...clock }) };
+  clock.time = Timeout;
+  await waitFor(run, () => true, "a condition that already holds");
+  assert.equal(clock.time, Timeout, "a satisfied wait must not wait");
+  await assert.rejects(
+    waitFor(run, () => false, "a condition that never holds"),
+    /timed out waiting for a condition that never holds/,
+  );
+  assert.equal(clock.time, Timeout, "an exhausted budget must not wait");
+});
+
+test("waitForClose is limited by the budget and keeps its diagnostic", async () => {
+  const clock = fakeClock();
+  const run = {
+    stdout: "closing out",
+    stderr: "closing err",
+    closed: new Promise(() => {}),
+    budget: createBudget({ ...clock }),
+  };
+  // Leaves 20 ms of the budget; the 45 s default would not.
+  clock.time = Timeout - DiagnosticReserve - 20;
+  const started = performance.now();
+  await assert.rejects(waitForClose(run), (error) => {
+    assert.match(error.message, /timed out waiting for launcher output/);
+    assert.match(error.message, /stdout: closing out/);
+    assert.match(error.message, /stderr: closing err/);
+    return true;
+  });
+  assert.ok(performance.now() - started < 5_000);
+});
 
 // Waits for the fake server and records its pid, its supervisor and the pid of
 // its descendant, while the launcher is alive.
