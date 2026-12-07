@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -743,6 +744,53 @@ done
 	}
 }
 
+// failedCheckProblems verifies that checks reports each wanted ID exactly as a
+// failed check. It returns one problem per wanted ID that is missing or that
+// reports a pass. A missing check is a problem in its own right: reading a
+// missing entry from a map of results would give false and look like the
+// expected failure.
+func failedCheckProblems(checks []*ownsandv1.HypervisorCheck, want ...string) []string {
+	var problems []string
+	for _, id := range want {
+		i := slices.IndexFunc(checks, func(c *ownsandv1.HypervisorCheck) bool { return c.GetCheckId() == id })
+		switch {
+		case i < 0:
+			problems = append(problems, fmt.Sprintf("check %q is missing", id))
+		case checks[i].GetPassed():
+			problems = append(problems, fmt.Sprintf("check %q unexpectedly passed", id))
+		}
+	}
+	return problems
+}
+
+func TestFailedCheckProblems(t *testing.T) {
+	t.Parallel()
+	check := func(id string, passed bool) *ownsandv1.HypervisorCheck {
+		return &ownsandv1.HypervisorCheck{CheckId: id, Passed: passed}
+	}
+	want := []string{"firecracker-binary", "linux-base-image"}
+	tests := []struct {
+		name   string
+		checks []*ownsandv1.HypervisorCheck
+		want   []string
+	}{
+		{"both failed", []*ownsandv1.HypervisorCheck{check("firecracker-binary", false), check("linux-base-image", false), check("other", true)}, nil},
+		{"binary missing", []*ownsandv1.HypervisorCheck{check("linux-base-image", false)}, []string{`check "firecracker-binary" is missing`}},
+		{"image missing", []*ownsandv1.HypervisorCheck{check("firecracker-binary", false), check("other", true)}, []string{`check "linux-base-image" is missing`}},
+		{"both missing", nil, []string{`check "firecracker-binary" is missing`, `check "linux-base-image" is missing`}},
+		{"binary passed", []*ownsandv1.HypervisorCheck{check("firecracker-binary", true), check("linux-base-image", false)}, []string{`check "firecracker-binary" unexpectedly passed`}},
+		{"image passed", []*ownsandv1.HypervisorCheck{check("firecracker-binary", false), check("linux-base-image", true)}, []string{`check "linux-base-image" unexpectedly passed`}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := failedCheckProblems(tc.checks, want...); !slices.Equal(got, tc.want) {
+				t.Fatalf("problems = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestCapabilitiesWithoutFirecracker(t *testing.T) {
 	r, err := New(Options{Binary: filepath.Join(t.TempDir(), "missing"), Kernel: "/nonexistent", Rootfs: "/nonexistent", Logger: quiet()})
 	if err != nil {
@@ -752,12 +800,8 @@ func TestCapabilitiesWithoutFirecracker(t *testing.T) {
 	if len(caps.GuestOSes) != 0 || len(caps.BaseImages) != 0 {
 		t.Fatalf("capabilities without firecracker: %+v", caps)
 	}
-	ids := map[string]bool{}
-	for _, c := range caps.Checks {
-		ids[c.GetCheckId()] = c.GetPassed()
-	}
-	if ids["firecracker-binary"] || ids["linux-base-image"] {
-		t.Fatalf("checks %v", ids)
+	if problems := failedCheckProblems(caps.Checks, "firecracker-binary", "linux-base-image"); len(problems) > 0 {
+		t.Fatalf("capability checks: %s", strings.Join(problems, "; "))
 	}
 	_, err = r.Create(context.Background(), vmruntime.Spec{SandboxID: "x", Dir: t.TempDir(), GuestOS: ownsandv1.GuestOs_GUEST_OS_WINDOWS})
 	if err == nil {
