@@ -57,6 +57,13 @@ for (const [scenario, next] of [
         () => window.sandrunOwnSandReplacementFixture.writes,
       ),
     ).toEqual([]);
+    // The stale submit must not send any request, so no replacement attempt
+    // with the old link ID reaches the server either.
+    expect(
+      await browser.evaluate(
+        () => window.sandrunOwnSandReplacementFixture.replacements,
+      ),
+    ).toEqual([]);
     await app.screenshot(`ownsand-replacement-${scenario}-blocked`);
     await browser.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
@@ -74,6 +81,16 @@ for (const [scenario, next] of [
           () => window.sandrunOwnSandReplacementFixture.writes,
         ),
       ).toEqual([next]);
+      // Only the retry from the reopened dialog reaches the server.
+      expect(
+        await browser.evaluate(
+          () => window.sandrunOwnSandReplacementFixture.replacements,
+        ),
+      ).toEqual([
+        await browser.evaluate(
+          () => window.sandrunOwnSandReplacementFixture.replacementId,
+        ),
+      ]);
       await app.screenshot(`ownsand-replacement-${scenario}-completed`);
     }
   });

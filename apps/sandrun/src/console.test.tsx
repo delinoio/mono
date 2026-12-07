@@ -406,6 +406,37 @@ function gatedTransport(methodName: string, mock = createMockTransport()) {
 }
 
 /** Every value that the console keeps in browser storage. */
+/**
+ * Compares the exact label text of every select option, in DOM order, with
+ * the expected names. It reads the label slot only, so decorative content such
+ * as the selection indicator is not part of the name, and a longer label such
+ * as "Fixture organization 30" cannot satisfy the slot for
+ * "Fixture organization 3".
+ */
+function expectOptionNames(
+  options: readonly Element[],
+  expectedNames: readonly string[],
+) {
+  expect(options).toHaveLength(expectedNames.length);
+  expect(
+    options.map(
+      (option) =>
+        option.querySelector('[data-slot="select-item-text"]')?.textContent ??
+        `missing label slot: ${option.textContent}`,
+    ),
+  ).toEqual(expectedNames);
+}
+
+function optionElements(labels: readonly string[]): Element[] {
+  return labels.map((label) => {
+    const option = document.createElement("div");
+    option.setAttribute("role", "option");
+    option.innerHTML = `<span data-slot="select-item-text"></span><span data-slot="select-item-indicator">&#10003;</span>`;
+    option.querySelector('[data-slot="select-item-text"]')!.textContent = label;
+    return option;
+  });
+}
+
 function storedText(): string {
   return JSON.stringify({ ...window.sessionStorage, ...window.localStorage });
 }
@@ -418,6 +449,29 @@ beforeEach(() => {
 afterEach(async () => {
   cleanup();
   await clearQueryClients();
+});
+
+describe("organization option name comparison", () => {
+  const expected = ["Acme Robotics", "Fixture organization 3", "Globex"];
+
+  test("accepts exact label text and ignores the indicator text", () => {
+    expectOptionNames(optionElements(expected), expected);
+  });
+
+  test("rejects a longer label in a shorter name's position", () => {
+    expect(() =>
+      expectOptionNames(
+        optionElements(["Acme Robotics", "Fixture organization 30", "Globex"]),
+        expected,
+      ),
+    ).toThrow();
+  });
+
+  test("rejects an option without a label slot", () => {
+    const options = optionElements(expected);
+    options[1].innerHTML = "Fixture organization 3";
+    expect(() => expectOptionNames(options, expected)).toThrow();
+  });
 });
 
 describe("query client teardown", () => {
@@ -781,14 +835,7 @@ describe("organizations", () => {
       ),
       "Globex",
     ];
-    expect(options).toHaveLength(expectedNames.length);
-    expect(
-      options.map((option, index) =>
-        (option.textContent ?? "").includes(expectedNames[index])
-          ? expectedNames[index]
-          : `unexpected option ${index}: ${option.textContent}`,
-      ),
-    ).toEqual(expectedNames);
+    expectOptionNames(options, expectedNames);
     fireEvent.click(within(options[200] as HTMLElement).getByText("Globex"));
 
     expect(window.location.pathname).toBe(`/orgs/${MOCK_IDS.globex}`);
@@ -2505,7 +2552,10 @@ describe("OwnSand link", () => {
     expect(queryClient.getQueryState(queryKey)?.isInvalidated).toBe(false);
   });
 
-  function renderLinkFixture() {
+  function renderLinkFixture(i18n?: {
+    initial: InitialLanguage;
+    onState: (state: I18nState) => void;
+  }) {
     const mock = createMockTransport();
     let target: string | undefined = MOCK_IDS.ownsandAcme;
     let createTime = { seconds: 1_700_000_000n, nanos: 0 };
@@ -2540,6 +2590,7 @@ describe("OwnSand link", () => {
       });
     });
     const queryClient = renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, {
+      i18n,
       transport: {
         ...mock,
         unary(method, ...args) {
@@ -2725,6 +2776,28 @@ describe("OwnSand link", () => {
       }
     },
   );
+
+  test("names the Integrations page the same way in the Korean heading, navigation and stale alert", async () => {
+    const initial = await loadInitialLanguage(["en-US"]);
+    let i18n: I18nState | undefined;
+    const { refresh } = renderLinkFixture({
+      initial,
+      onState: (state) => (i18n = state),
+    });
+    const { dialog } = await openReplacement("osk_stale");
+
+    await act(async () => {
+      await i18n!.setLanguage("ko");
+    });
+    await settle();
+    await refresh(MOCK_IDS.ownsandNorthwind);
+
+    const notice = await within(dialog).findByRole("alert");
+    expect(notice.textContent).toContain("연동 페이지에서 다시 시작하세요.");
+    expect(notice.textContent).not.toContain("통합 페이지");
+    expect(screen.getByRole("heading", { name: "연동" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "연동" })).toBeTruthy();
+  });
 
   test("replaces the key for the original organization after an unchanged refresh", async () => {
     const { writes, readLink, refresh } = renderLinkFixture();
@@ -6430,9 +6503,13 @@ describe("runner profiles", () => {
       const submit = form.getByRole("button", {
         name: creating ? "Create profile" : "Save changes",
       });
+      // The exponents -1000 and -1001 are on either side of the exponent
+      // cutoff that the draft parser once used to skip the exactness check.
       const fractions = [
         "1.0010000000000001",
         "1.00000000000000000001",
+        "1.5e-1000",
+        "1.5e-1001",
       ] as const;
       for (const label of [
         "Idle TTL (minutes)",
@@ -13346,4 +13423,167 @@ describe("settings", () => {
     expect(input.value).toBe("4");
     expect(save.disabled).toBe(true);
   });
+});
+
+describe("localized copy corrections", () => {
+  /** Renders the console with the document language restored afterwards. */
+  async function renderInLanguage(path: string, locale: string) {
+    const documentLang = document.documentElement.lang;
+    const initial = await loadInitialLanguage([locale]);
+    let i18n: I18nState | undefined;
+    renderConsole(path, {
+      i18n: { initial, onState: (state) => (i18n = state) },
+    });
+    return {
+      i18n: () => i18n!,
+      restore: () => {
+        document.documentElement.lang = documentLang;
+      },
+    };
+  }
+
+  test("describes the one-time value neutrally in the German invitation dialog", async () => {
+    const german = await renderInLanguage(
+      `/orgs/${MOCK_IDS.globex}/members`,
+      "en-US",
+    );
+    try {
+      await click(
+        await screen.findByRole("button", { name: "Invite someone" }),
+      );
+      await click(screen.getByRole("button", { name: "Create link" }));
+      await screen.findByRole("dialog", { name: "Your invitation link" });
+      await act(async () => {
+        await german.i18n().setLanguage("de");
+      });
+      await settle();
+
+      const invitation = await screen.findByRole("dialog", {
+        name: "Dein Einladungslink",
+      });
+      expect(invitation.textContent).toContain(
+        "Dieser Wert wird nur einmal angezeigt. Kopieren Sie ihn jetzt",
+      );
+      expect(invitation.textContent).not.toContain("Der Schlüssel");
+      expect(
+        within(invitation).getByRole("button", { name: "Kopieren" }),
+      ).toBeTruthy();
+    } finally {
+      german.restore();
+    }
+  });
+
+  test("describes the one-time value neutrally in the German API key dialog", async () => {
+    const apiKeys = await renderInLanguage(
+      `/orgs/${MOCK_IDS.acme}/api-keys`,
+      "en-US",
+    );
+    try {
+      await click(
+        await screen.findByRole("button", { name: "Create API key" }),
+      );
+      await type(screen.getByRole("textbox", { name: "Name" }), "deploy-bot");
+      await click(screen.getByRole("button", { name: "Create key" }));
+      await screen.findByRole("dialog", { name: "Your new personal API key" });
+      await act(async () => {
+        await apiKeys.i18n().setLanguage("de");
+      });
+      await settle();
+
+      const key = await screen.findByRole("dialog", {
+        name: "Dein neuer persönlicher API-Schlüssel",
+      });
+      expect(key.textContent).toContain(
+        "Dieser Wert wird nur einmal angezeigt. Kopieren Sie ihn jetzt",
+      );
+      expect(key.textContent).not.toContain("Der Schlüssel wird nur einmal");
+      expect(
+        within(key).getByRole("button", { name: "Kopieren" }),
+      ).toBeTruthy();
+    } finally {
+      apiKeys.restore();
+    }
+  });
+
+  test.each([
+    ["es-ES", "Solicitudes en espera", "Solicitudes", "Tiempo en cola"],
+    ["fr-FR", "Demandes en attente", "Demandes", "Temps d’attente"],
+    [
+      "pt-BR",
+      "Solicitações em espera",
+      "Solicitações",
+      "Tempo de espera na fila",
+    ],
+  ] as const)(
+    "labels the Overview elapsed queue time like the Requests page for %s",
+    async (locale, overviewTable, requestsTable, queueWait) => {
+      const overview = await renderInLanguage(`/orgs/${MOCK_IDS.acme}`, locale);
+      try {
+        const waiting = within(
+          await screen.findByRole("table", { name: overviewTable }),
+        );
+        const headers = waiting.getAllByRole("columnheader");
+        expect(headers[headers.length - 1]!.textContent).toBe(queueWait);
+        // The queued row still shows the elapsed duration, not the status word.
+        const cells = waiting.getAllByRole("row")[1]!.children;
+        expect(cells[cells.length - 1]!.textContent).toMatch(/\d/);
+      } finally {
+        cleanup();
+        overview.restore();
+      }
+
+      const requests = await renderInLanguage(
+        `/orgs/${MOCK_IDS.acme}/requests`,
+        locale,
+      );
+      try {
+        const table = within(
+          await screen.findByRole("table", { name: requestsTable }),
+        );
+        expect(
+          table.getByRole("columnheader", { name: queueWait }),
+        ).toBeTruthy();
+      } finally {
+        requests.restore();
+      }
+    },
+  );
+
+  test.each([
+    ["en-US", "Affected user"],
+    ["ko-KR", "영향받는 사용자"],
+    ["ja-JP", "影響を受けるユーザー"],
+    ["zh-CN", "受影响用户"],
+    ["es-ES", "Usuario afectado"],
+    ["fr-FR", "Utilisateur concerné"],
+    ["de-DE", "Betroffener Benutzer"],
+    ["pt-BR", "Usuário afetado"],
+  ] as const)(
+    "identifies the affected user in the audit table for %s",
+    async (locale, affectedUser) => {
+      const audit = await renderInLanguage(
+        `/orgs/${MOCK_IDS.acme}/audit`,
+        locale,
+      );
+      try {
+        const table = within(await screen.findByRole("table"));
+        const headers = table
+          .getAllByRole("columnheader")
+          .map((header) => header.textContent);
+        // The affected user stays the fifth column, after Actor and Target.
+        expect(headers[4]).toBe(affectedUser);
+        expect(new Set(headers).size).toBe(5);
+
+        const rows = table.getAllByRole("row").slice(1);
+        const subject = (row: HTMLElement) =>
+          within(row).getAllByRole("cell")[4]!.textContent;
+        expect(subject(rows[0]!)).not.toBe("");
+        expect(subject(rows[0]!)).not.toBe("—");
+        // An event without an affected user still shows an em dash.
+        expect(subject(rows[2]!)).toBe("—");
+      } finally {
+        audit.restore();
+      }
+    },
+  );
 });
