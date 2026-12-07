@@ -344,6 +344,11 @@ func (w *Watch) Run(ctx context.Context, session func() error) {
 // ended claims runs in its own tracked goroutine, so a slow vendor release
 // does not delay the startup checks past the poll interval.
 func (h *Hub) runPoller(ctx context.Context) error {
+	if h.timing.DisableClaimPolling {
+		// Test seam: the fixture runs every round through Hub.Poll.
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	t := time.NewTicker(h.timing.PollInterval)
 	defer t.Stop()
 	for {
