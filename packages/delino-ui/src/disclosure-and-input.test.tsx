@@ -2944,12 +2944,19 @@ describe("Toggle", () => {
   // which raises its specificity above the pressed rule unless it also
   // excludes the pressed state.
   test("keeps the pressed surface while hovered", () => {
-    const css = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
-    const hoverRule = /\.dui-toggle:hover[^{]*\{/.exec(css)?.[0] ?? "";
-    expect(hoverRule).toContain(":not([data-disabled])");
-    expect(hoverRule).toContain(":not([data-pressed])");
-    expect(css).toMatch(
-      /\.dui-toggle\[data-pressed\]\s*\{[^}]*background: var\(--dui-color-neutral-hover\)/,
+    // The helpers read active declarations only, so a stale comment cannot
+    // satisfy either check.
+    const hoverSelector =
+      ".dui-toggle:hover:not([data-disabled]):not([data-pressed])";
+    expect(findRuleBlock(css, hoverSelector)).not.toBeNull();
+    // Hover rules without the pressed exclusion would repaint the pressed
+    // surface on hover.
+    expect(findRuleBlock(css, ".dui-toggle:hover")).toBeNull();
+    expect(
+      findRuleBlock(css, ".dui-toggle:hover:not([data-disabled])"),
+    ).toBeNull();
+    expect(block(".dui-toggle[data-pressed]")).toContain(
+      "background: var(--dui-color-neutral-hover)",
     );
   });
 });
