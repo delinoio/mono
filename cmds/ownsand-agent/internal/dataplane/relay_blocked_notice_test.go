@@ -118,59 +118,118 @@ func (d *acceptNoticeDispatcher) Handle(_ context.Context, req ops.Request, _ op
 
 func (d *acceptNoticeDispatcher) ExecEnded(string) bool { return false }
 
-// registerRelayTeardown registers a cleanup that leaves no sender or relay
-// worker behind when a fixture fails. In order, it opens the probe gates,
-// cancels the connection and the streams, frees outbound queue capacity until
-// every blocked queue wait returned, then waits for each join channel and for
-// each worker stream to end. A leak is reported with t.Errorf after a bound.
+// relayTeardownBound limits how long a fixture cleanup waits for its senders,
+// actions and relay workers to return.
+const relayTeardownBound = 5 * time.Second
+
+// registerRelayTeardown registers a cleanup that leaves no sender, terminal
+// action or relay worker behind when a fixture fails. Register the join of an
+// action before it starts, so a timeout of the action cannot leave it behind.
+// See runRelayTeardown for the steps and the bound.
 func registerRelayTeardown(t *testing.T, f *revokeFixture, probes []*waitProbeContext, workers []*rstream, joins ...<-chan struct{}) {
 	t.Helper()
-	t.Cleanup(func() {
-		for _, p := range probes {
-			p.release()
-		}
-		f.c.cancel()
-		f.r.mu.Lock()
-		for _, st := range workers {
-			st.cancel()
-		}
-		f.r.mu.Unlock()
-		deadline := time.Now().Add(5 * time.Second)
-		for _, j := range joins {
-			for waiting := true; waiting; {
-				select {
-				case <-j:
-					waiting = false
-				default:
-					// A sender parked on the full queue wakes only on free space.
-					for len(f.c.out) > 0 {
-						<-f.c.out
-					}
-					f.r.outboundDequeued(f.c)
-					if time.Now().After(deadline) {
-						t.Errorf("teardown: a sender or dispatcher did not return")
-						return
-					}
-					time.Sleep(time.Millisecond)
-				}
+	t.Cleanup(func() { runRelayTeardown(t, f, probes, workers, relayTeardownBound, joins...) })
+}
+
+// runRelayTeardown restores the probes, cancels the connection and the
+// streams, frees outbound queue capacity until every blocked queue wait
+// returned, then waits for each join channel and for each worker stream to end.
+// A leak is reported with t.Errorf after bound.
+//
+// Freeing queue capacity takes no relay lock, because a sender or action that
+// waits for queue space may hold the lock and only free space lets it release
+// it. Every later step that needs the relay lock only tries to take it, so a
+// holder that never returns cannot hold the teardown past bound.
+func runRelayTeardown(t testing.TB, f *revokeFixture, probes []*waitProbeContext, workers []*rstream, bound time.Duration, joins ...<-chan struct{}) {
+	t.Helper()
+	deadline := time.Now().Add(bound)
+	for _, p := range probes {
+		p.release()
+	}
+	f.c.cancel()
+	canceled := false
+	// step frees queue capacity first, without the relay lock, and then
+	// cancels the workers once and publishes the free space under the lock
+	// when the lock is available.
+	step := func() {
+		for drained := false; !drained; {
+			select {
+			case <-f.c.out:
+			default:
+				drained = true
 			}
 		}
-		for _, st := range workers {
-			for {
-				f.r.mu.Lock()
-				ended := st.ended
-				f.r.mu.Unlock()
-				if ended {
-					break
-				}
+		if !f.r.mu.TryLock() {
+			return
+		}
+		defer f.r.mu.Unlock()
+		if !canceled {
+			for _, st := range workers {
+				st.cancel()
+			}
+			canceled = true
+		}
+		// This mirrors relay.outboundDequeued, which cannot be called while
+		// this goroutine holds the lock. A sender parked on the full queue
+		// wakes only on free space.
+		if f.c.outSpace != nil {
+			close(f.c.outSpace)
+			f.c.outSpace = nil
+		}
+	}
+	step()
+	for _, j := range joins {
+		for waiting := true; waiting; {
+			select {
+			case <-j:
+				waiting = false
+			default:
+				step()
 				if time.Now().After(deadline) {
-					t.Errorf("teardown: relay worker for stream %d did not end the stream", st.id)
+					t.Errorf("teardown: a sender, dispatcher or terminal action did not return")
 					return
 				}
 				time.Sleep(time.Millisecond)
 			}
 		}
-	})
+	}
+	for _, st := range workers {
+		for {
+			step()
+			ended := false
+			if f.r.mu.TryLock() {
+				ended = st.ended
+				f.r.mu.Unlock()
+			}
+			if ended {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Errorf("teardown: relay worker for stream %d did not end the stream", st.id)
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+}
+
+// runRelayAction runs fn on its own goroutine, like within, and fails the test
+// when fn does not return in time. The goroutine's completion is registered
+// with the fixture teardown before fn starts, so a timeout frees the queue
+// capacity that fn may wait for and joins fn instead of leaving it running.
+func runRelayAction(t *testing.T, f *revokeFixture, what string, fn func()) {
+	t.Helper()
+	done := make(chan struct{})
+	registerRelayTeardown(t, f, nil, nil, done)
+	go func() {
+		defer close(done)
+		fn()
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("%s waited on the full outbound queue", what)
+	}
 }
 
 // TestWaitProbeContextOpenGateKeepsCancellationHidden checks the fixture that

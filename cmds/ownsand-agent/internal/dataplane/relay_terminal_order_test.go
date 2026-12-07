@@ -299,7 +299,7 @@ func TestRelayFullQueueTerminationReleasesWaitingSenders(t *testing.T) {
 				}
 			}
 
-			within(t, action, func() {
+			runRelayAction(t, f, action, func() {
 				if action == "revocation" {
 					f.r.revoke(g.id)
 					return
