@@ -515,6 +515,17 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
         confirmLabel={t("device.remove.button")}
         onConfirm={async (opening) => {
           if (!admin) return;
+          // The cache can report the device as removed after the last render
+          // and before this click. Read the current cache, not `admin`.
+          const cached = queryClient.getQueryData(
+            createConnectQueryKey({
+              schema: DeviceService.method.getDevice,
+              input: { organizationId, deviceId },
+              transport,
+              cardinality: "finite",
+            }),
+          );
+          if (cached?.device?.state === DeviceState.REMOVED) return;
           await remove.mutateAsync({ organizationId, deviceId });
           // Keep the current route if the dialog has closed. The mutation
           // has already started the cache refresh.
