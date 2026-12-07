@@ -559,7 +559,7 @@ func ReadTarContext(ctx context.Context, r io.Reader, dir string) error {
 		mode := fs.FileMode(hdr.Mode).Perm()
 		switch hdr.Typeflag {
 		case tar.TypeDir:
-			if err := mkdirTarDirs(root, name, mode); err != nil {
+			if err := mkdirTarDirs(root, name, mode, false); err != nil {
 				return err
 			}
 			if runtime.GOOS != "windows" {
@@ -574,7 +574,7 @@ func ReadTarContext(ctx context.Context, r io.Reader, dir string) error {
 			if sep := strings.LastIndexByte(name, filepath.Separator); sep >= 0 {
 				parent = name[:sep]
 			}
-			if err := mkdirTarDirs(root, parent, 0); err != nil {
+			if err := mkdirTarDirs(root, parent, 0, true); err != nil {
 				return err
 			}
 			f, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
@@ -604,7 +604,7 @@ func ReadTarContext(ctx context.Context, r io.Reader, dir string) error {
 			if sep := strings.LastIndexByte(name, filepath.Separator); sep >= 0 {
 				parent = name[:sep]
 			}
-			if err := mkdirTarDirs(root, parent, 0); err != nil {
+			if err := mkdirTarDirs(root, parent, 0, true); err != nil {
 				return err
 			}
 			// Workaround: on Windows, os.Root.Symlink in Go 1.26 writes the
@@ -664,11 +664,17 @@ func ReadTarContext(ctx context.Context, r io.Reader, dir string) error {
 	return ctx.Err()
 }
 
-func mkdirTarDirs(root *os.Root, name string, mode fs.FileMode) error {
+// mkdirTarDirs creates the missing directories of name. A directory header
+// passes intermediate false, so a dangling link at the named path is an
+// error like it is for Mkdir. The parent of a file or link entry passes
+// intermediate true, because that parent is a path component of the entry and
+// may populate the missing target of an in-root directory link, as Root.MkdirAll
+// does for a component.
+func mkdirTarDirs(root *os.Root, name string, mode fs.FileMode, intermediate bool) error {
 	if runtime.GOOS == "windows" {
 		return root.MkdirAll(name, mode|0o700)
 	}
-	return mkdirTarDir(root, name, false, 8)
+	return mkdirTarDir(root, name, intermediate, 8)
 }
 
 func mkdirTarDir(root *os.Root, name string, intermediate bool, linksLeft int) error {
