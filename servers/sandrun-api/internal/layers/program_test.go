@@ -5,7 +5,9 @@ package layers_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -48,6 +50,93 @@ func (a programAdapter) Start(ctx context.Context, g *work.Guest) (work.StartRes
 	}
 	a.started <- g.Runner.ID
 	return work.StartResult{ProgramExecID: execID}, nil
+}
+
+// execTarget is the sandbox and exec that one OwnSand call addresses.
+type execTarget struct{ sandboxID, execID string }
+
+// programTargets records the target of the original Exec call and of every
+// AttachExec call. The fake calls its callbacks on the follower's goroutine, so
+// the callbacks only record. The test goroutine calls check and fails the test,
+// because a callback must not fail it after the test ended.
+type programTargets struct {
+	mu       sync.Mutex
+	execs    []execTarget
+	attaches []execTarget
+}
+
+func (p *programTargets) recordExec(t execTarget) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.execs = append(p.execs, t)
+}
+
+func (p *programTargets) recordAttach(t execTarget) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.attaches = append(p.attaches, t)
+}
+
+// check reports the first attach whose sandbox or exec differs from the one the
+// original Exec call observed. It compares every attach with the Exec call
+// rather than with the first attach, so an attach that is wrong in the same
+// way each time still fails.
+func (p *programTargets) check() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.execs) != 1 {
+		return fmt.Errorf("observed %d Exec calls (%+v), want one original Exec call", len(p.execs), p.execs)
+	}
+	original := p.execs[0]
+	for i, attach := range p.attaches {
+		if attach != original {
+			return fmt.Errorf("attach %d targeted sandbox %q exec %q, but the original Exec call observed sandbox %q exec %q",
+				i+1, attach.sandboxID, attach.execID, original.sandboxID, original.execID)
+		}
+	}
+	return nil
+}
+
+func TestProgramTargetsCheck(t *testing.T) {
+	t.Parallel()
+	original := execTarget{"sandbox-1", "exec-1"}
+	wrongExec := execTarget{"sandbox-1", "exec-2"}
+	wrongSandbox := execTarget{"sandbox-2", "exec-1"}
+	for _, tc := range []struct {
+		name     string
+		execs    []execTarget
+		attaches []execTarget
+		wantErr  string
+	}{
+		{name: "matching attach and retry", execs: []execTarget{original}, attaches: []execTarget{original, original}},
+		{name: "no attach yet", execs: []execTarget{original}},
+		{name: "wrong exec on every attach", execs: []execTarget{original}, attaches: []execTarget{wrongExec, wrongExec},
+			wantErr: `attach 1 targeted sandbox "sandbox-1" exec "exec-2", but the original Exec call observed sandbox "sandbox-1" exec "exec-1"`},
+		{name: "wrong exec on the retry", execs: []execTarget{original}, attaches: []execTarget{original, wrongExec},
+			wantErr: `attach 2 targeted sandbox "sandbox-1" exec "exec-2", but the original Exec call observed sandbox "sandbox-1" exec "exec-1"`},
+		{name: "wrong sandbox", execs: []execTarget{original}, attaches: []execTarget{wrongSandbox},
+			wantErr: `attach 1 targeted sandbox "sandbox-2" exec "exec-1", but the original Exec call observed sandbox "sandbox-1" exec "exec-1"`},
+		{name: "no original exec", attaches: []execTarget{original}, wantErr: "observed 0 Exec calls"},
+		{name: "second exec", execs: []execTarget{original, original}, wantErr: "observed 2 Exec calls"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var p programTargets
+			for _, e := range tc.execs {
+				p.recordExec(e)
+			}
+			for _, a := range tc.attaches {
+				p.recordAttach(a)
+			}
+			err := p.check()
+			switch {
+			case tc.wantErr == "" && err != nil:
+				t.Fatalf("unexpected mismatch: %v", err)
+			case tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)):
+				t.Fatalf("check = %v, want an error containing %q", err, tc.wantErr)
+			}
+		})
+	}
 }
 
 type programAttachScenario int
@@ -137,14 +226,22 @@ func testRunnerProgramExit(t *testing.T, tc runnerProgramCase) {
 		t.Fatal(err)
 	}
 	ctx := t.Context()
-	type execTarget struct{ sandboxID, execID string }
+	var targets programTargets
 	firstAttach := make(chan execTarget, 1)
 	allowRetry := make(chan struct{})
 	exit := make(chan struct{})
-	exitTarget := make(chan execTarget, 1)
 	first := true // Only the program follower calls AttachExec.
-	fake.SetExec(nil, func(ctx context.Context, sandboxID, execID string, _ ownsand.AttachParams) (*ownsand.ExecResult, error) {
+	// The exec callback is the original Exec boundary: it records the sandbox
+	// and exec ID that the adapter sent, and otherwise acts like the fake's
+	// default exec.
+	exec := func(_ context.Context, sandboxID string, p ownsand.ExecParams) (*ownsand.ExecResult, error) {
+		targets.recordExec(execTarget{sandboxID, p.ExecID})
+		code := int64(0)
+		return &ownsand.ExecResult{ExecID: p.ExecID, Kind: ownsand.ExecResultExited, ExitCode: &code}, nil
+	}
+	fake.SetExec(exec, func(ctx context.Context, sandboxID, execID string, _ ownsand.AttachParams) (*ownsand.ExecResult, error) {
 		target := execTarget{sandboxID, execID}
+		targets.recordAttach(target)
 		if first {
 			first = false
 			firstAttach <- target
@@ -169,10 +266,6 @@ func testRunnerProgramExit(t *testing.T, tc runnerProgramCase) {
 		}
 		select {
 		case <-exit:
-			select {
-			case exitTarget <- target:
-			default:
-			}
 			if tc.spawnFailure {
 				return &ownsand.ExecResult{ExecID: execID, Kind: ownsand.ExecResultFailed}, nil
 			}
@@ -231,11 +324,14 @@ func testRunnerProgramExit(t *testing.T, tc runnerProgramCase) {
 	if err := l.Engine.MarkBusy(ctx, w.org.ID, runnerID, ""); err != nil {
 		t.Fatal(err)
 	}
-	var original execTarget
 	select {
-	case original = <-firstAttach:
+	case <-firstAttach:
 	case <-time.After(15 * time.Second):
 		t.Fatal("the follower did not attach")
+	}
+	// Check the first attach before a scenario can return early.
+	if err := targets.check(); err != nil {
+		t.Fatal(err)
 	}
 	active := sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_ACTIVE
 	switch tc.attach {
@@ -265,6 +361,9 @@ func testRunnerProgramExit(t *testing.T, tc runnerProgramCase) {
 		stays(t, "busy runner with one attach after not_found", func() bool {
 			return fake.Calls("AttachExec") == 1 && w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_BUSY
 		})
+		if err := targets.check(); err != nil {
+			t.Fatal(err)
+		}
 		return
 	}
 	restore := env.FailProgramExitCommits()
@@ -277,8 +376,9 @@ func testRunnerProgramExit(t *testing.T, tc runnerProgramCase) {
 		w.runner(t, runnerID).GetState() != sandrunv1.RunnerState_RUNNER_STATE_BUSY || fake.Active(w.osOrg) != 1 {
 		t.Fatalf("after failed commit: request %+v, error %v", got, err)
 	}
-	if target := <-exitTarget; target != original {
-		t.Fatalf("exit attach targeted %+v, want %+v", target, original)
+	// The attach that returned the exit result was recorded before it returned.
+	if err := targets.check(); err != nil {
+		t.Fatal(err)
 	}
 	if tc.attach == attachAfterKeyRotation {
 		lk, err := env.User(w.org.Admin).OwnSandLink.GetOwnSandLink(ctx, connect.NewRequest(&sandrunv1.GetOwnSandLinkRequest{OrganizationId: w.org.ID}))
@@ -321,5 +421,8 @@ func testRunnerProgramExit(t *testing.T, tc runnerProgramCase) {
 	}
 	if attach, exec := fake.Calls("AttachExec"), fake.Calls("Exec"); attach != wantAttach || exec != 1 {
 		t.Fatalf("program used %d attach calls and %d execs, want %d attach calls and one exec", attach, exec, wantAttach)
+	}
+	if err := targets.check(); err != nil {
+		t.Fatal(err)
 	}
 }
