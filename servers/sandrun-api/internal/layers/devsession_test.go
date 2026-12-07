@@ -82,8 +82,10 @@ func TestDevSessionQueueAndDeletion(t *testing.T) {
 		t.Fatalf("sandbox %v", sb)
 	}
 	mu.Lock()
-	if len(commands) != 1 || strings.Join(commands[0], " ") != "mkdir -p -- /home/dev/work" {
-		t.Fatalf("prepare commands %v", commands)
+	// Compare the argv element by element: a joined string would also accept
+	// a single "mkdir -p" element in place of separate "mkdir" and "-p".
+	if len(commands) != 1 || !slices.Equal(commands[0], []string{"mkdir", "-p", "--", "/home/dev/work"}) {
+		t.Fatalf("prepare commands %q, want exactly one call with argv %q", commands, []string{"mkdir", "-p", "--", "/home/dev/work"})
 	}
 	mu.Unlock()
 
