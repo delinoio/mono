@@ -700,6 +700,34 @@ func (l *Layer) removeIdleRunner(ctx context.Context, inst *Installation, orgID,
 				removed = true
 				return nil
 			}
+			if reason == sandrunv1.RunnerEndReason_RUNNER_END_REASON_WARM_RECLAIMED {
+				// The first transaction released the pool lock before this
+				// provider call, so a job can have queued since. Decide again
+				// under the profile and pool locks that request insertion takes,
+				// and keep the pool lock through the bounded provider call and
+				// the removal marker, so no job of the pool can slip in between
+				// the decision and the removal. Unrelated pools stay unlocked.
+				// The runner row stays unlocked: job assignment can still take
+				// it, and GitHub then refuses the removal.
+				needed, err := l.warmRunnerCoversDemand(ctx, tx, current, orgID, runnerID)
+				if err != nil || needed {
+					return err
+				}
+				if _, idle, err := l.idleRunnerRegistration(ctx, tx, orgID, runnerID, lockNone, nil); err != nil || !idle {
+					return err
+				}
+				reg, err := l.registration(ctx, tx, runnerID)
+				if err != nil {
+					return err
+				}
+				if reg == nil || reg.removed || reg.githubRunnerID == 0 {
+					removed = true
+					return nil
+				}
+				refused, err := l.removeKnownRegistrationWithin(ctx, tx, current, runnerID, reg, l.timing.WarmReclaimRemovalTimeout)
+				removed = !refused
+				return err
+			}
 			refused, err := l.removeRegistration(ctx, tx, current, runnerID)
 			removed = !refused
 			return err
@@ -725,7 +753,10 @@ func (l *Layer) removeIdleRunner(ctx context.Context, inst *Installation, orgID,
 // say. The runner itself is never counted, so its own removal marker, which a
 // first reclaim round commits, does not change the outcome of the second
 // round. A runner that is gone or not idle is not needed here: the caller's
-// idle check decides on it.
+// idle check decides on it. A runner whose own removal marker and GitHub runner
+// ID are committed is not needed either, whatever demand arrived since: GitHub
+// no longer has its registration, so it cannot take a job, and the reclaim must
+// finish moving it to DELETING and release its sandbox.
 func (l *Layer) warmRunnerCoversDemand(ctx context.Context, tx pgx.Tx, inst *Installation, orgID, runnerID string) (bool, error) {
 	var profileID, pool string
 	err := tx.QueryRow(ctx, `SELECT runner_profile_id::text, coalesce(pool_key, '')
@@ -748,6 +779,11 @@ func (l *Layer) warmRunnerCoversDemand(ctx context.Context, tx pgx.Tx, inst *Ins
 		if err := lockSurplusPool(ctx, tx, inst.ID, profileID); err != nil {
 			return false, err
 		}
+	}
+	var deregistered bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM github_runners
+		WHERE runner_id = $1 AND registration_removed AND github_runner_id IS NOT NULL)`, runnerID).Scan(&deregistered); err != nil || deregistered {
+		return false, err
 	}
 	var others, queued int
 	err = tx.QueryRow(ctx, `SELECT
