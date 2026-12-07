@@ -575,6 +575,10 @@ type guestResult struct {
 	// stderrDropped is true when the capture limit discarded stderr bytes
 	// that contain non-whitespace (diagnostic) text.
 	stderrDropped bool
+	// stderrCarry holds the leading bytes of a UTF-8 character that the
+	// capture limit cut from the head of stderr and that no later discard
+	// classified. The head of stderr holds the rest of that character.
+	stderrCarry []byte
 	// linkFailures lists the paths of all linkFailedPrefix lines of
 	// stdout, also those after the captured start of stdout.
 	linkFailures []string
@@ -764,6 +768,7 @@ func (c *Client) runGuest(ctx context.Context, s *sandrunv1.DevSession, op guest
 		stdout:        out.Bytes(),
 		stderr:        stderr.tail,
 		stderrDropped: stderr.discardedText,
+		stderrCarry:   stderr.carry,
 		linkFailures:  scan.paths,
 		outputLost:    scan.lost || res.Incomplete,
 		pruneDone:     scan.pruneDone,
@@ -788,13 +793,21 @@ func (c *Client) recoverGuestExec(ctx context.Context, s *sandrunv1.DevSession, 
 func (r *guestResult) failure(op guestOp) error {
 	const excerptLimit = 2000
 	stderr := r.stderr
+	truncated := r.stderrDropped
 	if len(stderr) == guestOutputLimit {
 		// A full raw tail can start inside a UTF-8 character.
 		for len(stderr) > 0 && !utf8.RuneStart(stderr[0]) {
 			stderr = stderr[1:]
 		}
+		// The skipped bytes and the carry are the parts of that character.
+		// They lose diagnostic text unless they form whitespace only.
+		if skipped := r.stderr[:len(r.stderr)-len(stderr)]; len(skipped) > 0 || len(r.stderrCarry) > 0 {
+			split := append(append(make([]byte, 0, len(r.stderrCarry)+len(skipped)), r.stderrCarry...), skipped...)
+			if !utf8.Valid(split) || len(bytes.TrimSpace(split)) > 0 {
+				truncated = true
+			}
+		}
 	}
-	truncated := r.stderrDropped || len(stderr) < len(r.stderr)
 	msg := strings.TrimSpace(string(stderr))
 	if len(msg) > excerptLimit {
 		msg = msg[len(msg)-excerptLimit:]
