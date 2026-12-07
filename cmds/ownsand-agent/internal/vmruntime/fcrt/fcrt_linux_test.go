@@ -402,11 +402,20 @@ func TestAPIClientErrors(t *testing.T) {
 	var requestsMu sync.Mutex
 	var requests []string
 	var rejectReadiness atomic.Bool
+	var stallReadinessBody atomic.Bool
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		requestsMu.Lock()
 		requests = append(requests, r.Method+" "+r.URL.Path+" "+string(body))
 		requestsMu.Unlock()
+		if r.URL.Path == "/" && stallReadinessBody.Load() {
+			// Send the headers of a successful answer, then never finish the
+			// body: the client sees HTTP 200 with an unfinished response.
+			w.WriteHeader(http.StatusOK)
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+			return
+		}
 		if r.URL.Path == "/" && rejectReadiness.Load() {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
@@ -455,6 +464,30 @@ func TestAPIClientErrors(t *testing.T) {
 		}
 		requestsMu.Lock()
 		probed := len(requests) > len(got)
+		requestsMu.Unlock()
+		if !probed {
+			t.Fatal("the server did not receive a readiness probe")
+		}
+	})
+
+	t.Run("readiness body outlasts the deadline", func(t *testing.T) {
+		rejectReadiness.Store(false)
+		stallReadinessBody.Store(true)
+		defer stallReadinessBody.Store(false)
+		requestsMu.Lock()
+		before := len(requests)
+		requestsMu.Unlock()
+		ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+		defer cancel()
+		err := c.waitReady(ctx, make(chan struct{}))
+		if err == nil {
+			t.Fatal("waitReady marked the API ready although the response body never finished")
+		}
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("waitReady error = %v, want %v", err, context.DeadlineExceeded)
+		}
+		requestsMu.Lock()
+		probed := len(requests) > before
 		requestsMu.Unlock()
 		if !probed {
 			t.Fatal("the server did not receive a readiness probe")
