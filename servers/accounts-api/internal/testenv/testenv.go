@@ -122,32 +122,53 @@ type Env struct {
 	Logs           *SafeBuffer
 }
 
+// Option adjusts the environment that New and its variants start.
+type Option func(*options)
+
+type options struct {
+	minPoolConns int
+}
+
+// WithMinPoolConns opts a fixture into a database pool of at least n
+// connections. Use it where the staged operations hold n pooled connections at
+// once, for example two requests that wait behind a standalone lock holder, so
+// a test URL with pool_max_conns=1 cannot keep the second operation from
+// reaching PostgreSQL. A higher configured limit stays in force. Without this
+// option the pool keeps the limit of ACCOUNTS_TEST_DATABASE_URL.
+func WithMinPoolConns(n int) Option {
+	return func(o *options) { o.minPoolConns = n }
+}
+
 // New starts accounts-api on a fresh database.
-func New(t testing.TB) *Env {
+func New(t testing.TB, opts ...Option) *Env {
 	t.Helper()
-	return NewWithResend(t, "")
+	return NewWithResend(t, "", opts...)
 }
 
 // NewWithResend starts accounts-api with Resend pointed at a test endpoint.
 // An empty base URL selects the fake sender.
-func NewWithResend(t testing.TB, baseURL string) *Env {
+func NewWithResend(t testing.TB, baseURL string, opts ...Option) *Env {
 	t.Helper()
 	fake := directory.NewFake()
-	env := newEnv(t, fake, baseURL)
+	env := newEnv(t, fake, baseURL, opts)
 	env.Directory = fake
 	return env
 }
 
 // NewWithDirectory starts accounts-api with the supplied directory.
 // Use Client and Issuer to authenticate users from that directory.
-func NewWithDirectory(t testing.TB, lookup directory.Directory) *Env {
+func NewWithDirectory(t testing.TB, lookup directory.Directory, opts ...Option) *Env {
 	t.Helper()
-	return newEnv(t, lookup, "")
+	return newEnv(t, lookup, "", opts)
 }
 
-func newEnv(t testing.TB, lookup directory.Directory, resendURL string) *Env {
+func newEnv(t testing.TB, lookup directory.Directory, resendURL string, opts []Option) *Env {
 	t.Helper()
-	database := dbtest.New(t)
+	var settings options
+	for _, opt := range opts {
+		opt(&settings)
+	}
+	database := dbtest.NewWithMinPoolConns(t, settings.minPoolConns)
 	logs := &SafeBuffer{}
 	logger := slog.New(slog.NewJSONHandler(io.MultiWriter(logs), &slog.HandlerOptions{Level: slog.LevelDebug}))
 	env := &Env{
