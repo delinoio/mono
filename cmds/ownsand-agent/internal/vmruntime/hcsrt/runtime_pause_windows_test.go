@@ -233,7 +233,7 @@ func uncertainFlag(v *vm) bool {
 // calls.
 func liveState(v *vm, state string, err error) *atomic.Int32 {
 	var n atomic.Int32
-	v.sys.propertiesFn = func() (systemProperties, error) {
+	v.sys.propertiesFn = func(time.Time) (systemProperties, error) {
 		n.Add(1)
 		return systemProperties{State: state}, err
 	}
@@ -332,6 +332,66 @@ func TestResumeReconcilesLiveStateAfterUncertainTransition(t *testing.T) {
 			}
 			if pausedFlag(v) || uncertainFlag(v) {
 				t.Fatalf("paused = %v, uncertain = %v; want running and confirmed", pausedFlag(v), uncertainFlag(v))
+			}
+		})
+	}
+}
+
+// TestResumeCanceledDuringStateReadbackStartsNoNativeResume checks that a
+// caller that ends while the live-state readback runs gets its context error
+// and no native resume, although the readback itself succeeds late.
+func TestResumeCanceledDuringStateReadbackStartsNoNativeResume(t *testing.T) {
+	r, v, calls := newPauseTestRuntime(t, true, nil)
+	v.stateUncertain = true
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	v.sys.propertiesFn = func(time.Time) (systemProperties, error) {
+		cancel()
+		return systemProperties{State: hcsStatePaused}, nil
+	}
+	if err := r.Resume(ctx, v); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Resume = %v, want context.Canceled", err)
+	}
+	if n := calls.resume.Load(); n != 0 {
+		t.Fatalf("Resume made %d native calls after cancellation, want 0", n)
+	}
+	if !pausedFlag(v) || uncertainFlag(v) {
+		t.Fatalf("paused = %v, uncertain = %v; want the confirmed paused record", pausedFlag(v), uncertainFlag(v))
+	}
+}
+
+// TestResumeReadbackHonorsTheCallerDeadline checks that the native readback
+// wait ends at the deadline of the caller, not at the default HCS timeout.
+func TestResumeReadbackHonorsTheCallerDeadline(t *testing.T) {
+	deadline := time.Now().Add(time.Hour)
+	for _, tc := range []struct {
+		name string
+		ctx  func(t *testing.T) context.Context
+		want time.Time
+	}{
+		{"with deadline", func(t *testing.T) context.Context {
+			ctx, cancel := context.WithDeadline(t.Context(), deadline)
+			t.Cleanup(cancel)
+			return ctx
+		}, deadline},
+		{"without deadline", func(t *testing.T) context.Context { return t.Context() }, time.Time{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, v, calls := newPauseTestRuntime(t, true, nil)
+			v.stateUncertain = true
+			var got time.Time
+			v.sys.propertiesFn = func(d time.Time) (systemProperties, error) {
+				got = d
+				return systemProperties{State: hcsStatePaused}, nil
+			}
+			if err := r.Resume(tc.ctx(t), v); err != nil {
+				t.Fatalf("Resume = %v", err)
+			}
+			if !got.Equal(tc.want) {
+				t.Fatalf("readback deadline = %v, want %v", got, tc.want)
+			}
+			if n := calls.resume.Load(); n != 1 {
+				t.Fatalf("Resume made %d native calls, want 1", n)
 			}
 		})
 	}

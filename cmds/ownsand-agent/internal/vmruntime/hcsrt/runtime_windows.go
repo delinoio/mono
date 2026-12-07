@@ -839,7 +839,7 @@ func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 	if err != nil {
 		return err
 	}
-	live, err := v.reconcileState(sys)
+	live, err := v.reconcileState(ctx, sys)
 	if err != nil {
 		return err
 	}
@@ -873,7 +873,9 @@ func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 }
 
 // Resume continues the vCPUs. It starts no native call once ctx has ended,
-// and the native wait ends at the deadline of ctx.
+// and the native waits end at the deadline of ctx. The check runs before the
+// live-state readback and again after it, because the readback can return late
+// (or fail) when the command was canceled while it ran.
 func (r *Runtime) Resume(ctx context.Context, m vmruntime.VM) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -886,7 +888,7 @@ func (r *Runtime) Resume(ctx context.Context, m vmruntime.VM) error {
 	if err != nil {
 		return err
 	}
-	live, err := v.reconcileState(sys)
+	live, err := v.reconcileState(ctx, sys)
 	if err != nil {
 		return err
 	}
@@ -895,6 +897,9 @@ func (r *Runtime) Resume(ctx context.Context, m vmruntime.VM) error {
 		// resume would fail on the running compute system.
 		r.logger.Info("VM already running", "sandbox_id", v.id)
 		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if err := sys.resume(ctxDeadline(ctx)); err != nil {
 		v.recordTransitionError(err)
@@ -940,14 +945,18 @@ func (v *vm) recordTransitionError(err error) {
 // vmruntime.ErrStateUncertain, so the manager sends the command again. An
 // absent or stopped compute system returns its own error: the VM is gone and
 // the exit watcher ends the sandbox.
-func (v *vm) reconcileState(sys *system) (string, error) {
+//
+// The native readback wait ends at the deadline of ctx, so a caller with a
+// short time budget is not held for the default HCS operation timeout. The
+// caller checks ctx again after the readback.
+func (v *vm) reconcileState(ctx context.Context, sys *system) (string, error) {
 	v.mu.Lock()
 	uncertain := v.stateUncertain
 	v.mu.Unlock()
 	if !uncertain {
 		return "", nil
 	}
-	props, err := sys.properties()
+	props, err := sys.propertiesWithin(ctxDeadline(ctx))
 	if err != nil {
 		if isNotFoundOrStopped(err) {
 			return "", err
@@ -980,7 +989,7 @@ func (r *Runtime) Snapshot(ctx context.Context, m vmruntime.VM, dir string) (vmr
 	// stale record would capture a running disk unpaused or resume a source
 	// that was paused before the snapshot.
 	if sys, serr := v.system(); serr == nil {
-		if _, rerr := v.reconcileState(sys); rerr != nil {
+		if _, rerr := v.reconcileState(ctx, sys); rerr != nil {
 			return vmruntime.SnapshotInfo{SourceStateUncertain: errors.Is(rerr, vmruntime.ErrStateUncertain)}, rerr
 		}
 	}
