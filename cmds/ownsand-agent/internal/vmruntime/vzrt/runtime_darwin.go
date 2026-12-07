@@ -194,7 +194,7 @@ type vm struct {
 	machineID []byte
 	// hardwareModel is the hardware model of a macOS guest.
 	hardwareModel []byte
-	watcher       *machineWatcher
+	watcher       *machineWatcher[vz.VirtualMachineState]
 	restore       ownsandv1.SandboxRestorePath
 	network       ownsandv1.NetworkMode
 	net           *netstack.Network
@@ -1043,8 +1043,9 @@ func (r *Runtime) restoreMemory(ctx context.Context, v *vm, spec vmruntime.Spec)
 // vzMachine adapts a Virtualization.framework VM to stoppableMachine.
 type vzMachine struct{ m *vz.VirtualMachine }
 
-func (z vzMachine) Terminal() bool {
-	return terminalState(z.m.State())
+func (z vzMachine) Terminal() (vz.VirtualMachineState, bool) {
+	state := z.m.State()
+	return state, terminalState(state)
 }
 
 // A terminal notification can let cleanup discard the last tracked handle
