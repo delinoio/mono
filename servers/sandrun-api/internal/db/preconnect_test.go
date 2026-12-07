@@ -5,6 +5,7 @@ package db_test
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"strconv"
 	"sync"
@@ -20,10 +21,13 @@ import (
 )
 
 // stalledEndpoint accepts TCP connections and never answers, like an
-// endpoint that stalls the PostgreSQL handshake.
+// endpoint that stalls the PostgreSQL handshake. It records each connection
+// that sends a startup message.
 type stalledEndpoint struct {
 	ln       net.Listener
 	accepted atomic.Int32
+	// startups counts the connections that sent a PostgreSQL startup message.
+	startups atomic.Int32
 
 	mu     sync.Mutex
 	closed bool
@@ -60,10 +64,36 @@ func newStalledEndpoint(t *testing.T, afterAccept func()) *stalledEndpoint {
 			}
 			e.conns = append(e.conns, conn)
 			e.mu.Unlock()
+			go e.drain(conn)
 		}
 	}()
 	t.Cleanup(e.close)
 	return e
+}
+
+// drain records whether the client sent a startup message and then reads until
+// the connection closes, without ever replying.
+func (e *stalledEndpoint) drain(conn net.Conn) {
+	if dbtest.ReadStartup(conn) {
+		e.startups.Add(1)
+	}
+	_, _ = io.Copy(io.Discard, conn)
+}
+
+// startupSettle bounds how long awaitStartups waits for startup bytes that a
+// finished client sent and that are still in flight to the endpoint.
+const startupSettle = 2 * time.Second
+
+// awaitStartups waits up to startupSettle for want connections to have sent a
+// startup message and reports the count it saw last. The client has already
+// finished or abandoned its attempt, so the bytes are in flight to the
+// endpoint at most.
+func (e *stalledEndpoint) awaitStartups(want int32) int32 {
+	deadline := time.Now().Add(startupSettle)
+	for e.startups.Load() < want && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	return e.startups.Load()
 }
 
 // close stops the listener and closes every registered connection. It does
@@ -79,12 +109,47 @@ func (e *stalledEndpoint) close() {
 	e.conns = nil
 }
 
+// stalledWatchdog bounds a stalled open independently of the context that the
+// open receives, so an open that ignores its deadline still fails the test.
+const stalledWatchdog = 10 * time.Second
+
 // stalledListener returns a database URL for a stalled endpoint and the
-// number of accepted connections.
-func stalledListener(t *testing.T) (string, *atomic.Int32) {
+// endpoint itself.
+func stalledListener(t *testing.T) (string, *stalledEndpoint) {
 	t.Helper()
 	e := newStalledEndpoint(t, nil)
-	return "postgres://sandrun:fixture-password@" + e.ln.Addr().String() + "/sandrun?sslmode=disable", &e.accepted
+	return "postgres://sandrun:fixture-password@" + e.ln.Addr().String() + "/sandrun?sslmode=disable", e
+}
+
+// openUnderWatchdog runs db.Open and fails the test when it does not return
+// within stalledWatchdog. The watchdog closes the endpoint sockets so the
+// abandoned open can finish, and it closes a pool that the late open returns.
+func openUnderWatchdog(t *testing.T, ctx context.Context, e *stalledEndpoint, url string) (*db.DB, error) {
+	t.Helper()
+	type result struct {
+		database *db.DB
+		err      error
+	}
+	done := make(chan result, 1)
+	go func() {
+		database, err := db.Open(ctx, url)
+		done <- result{database, err}
+	}()
+	timer := time.NewTimer(stalledWatchdog)
+	defer timer.Stop()
+	select {
+	case r := <-done:
+		return r.database, r.err
+	case <-timer.C:
+		e.close()
+		go func() {
+			if r := <-done; r.database != nil {
+				r.database.Close()
+			}
+		}()
+		t.Fatalf("Open did not return within %v of the watchdog start", stalledWatchdog)
+		return nil, nil
+	}
 }
 
 // A connection that is accepted but not registered yet when the endpoint
@@ -137,24 +202,37 @@ func TestOpenStalledPreconnectIsCanceledPromptly(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			url, accepted := stalledListener(t)
+			url, e := stalledListener(t)
 			url = dbtesturl.AppendParams(url, connectTimeout+"&"+tc.params)
 
 			// The shutdown signal arrives while the handshake stalls.
 			ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 			defer cancel()
 			start := time.Now()
-			database, err := db.Open(ctx, url)
+			database, err := openUnderWatchdog(t, ctx, e, url)
+			elapsed := time.Since(start)
 			if err == nil {
 				database.Close()
 				t.Fatal("Open succeeded against a stalled endpoint")
 			}
-			if elapsed := time.Since(start); elapsed > bound {
+			if elapsed > bound {
 				t.Fatalf("Open returned after %v, want under %v", elapsed, bound)
 			}
-			if tc.preconnect && accepted.Load() < 2 {
+			// The ping connects in every case. The preconnect adds one more.
+			wantStartups := int32(1)
+			if tc.preconnect {
+				wantStartups = 2
+			}
+			if got := e.awaitStartups(wantStartups); got < wantStartups {
+				t.Fatalf("startup messages = %d, want %d: the open failed before it reached the endpoint: %v",
+					got, wantStartups, err)
+			}
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("Open error = %v, want one that wraps context.DeadlineExceeded", err)
+			}
+			if tc.preconnect && e.accepted.Load() < 2 {
 				// One connection is the preconnect, one is the Ping.
-				t.Errorf("accepted connections = %d, want the preconnect and the ping", accepted.Load())
+				t.Errorf("accepted connections = %d, want the preconnect and the ping", e.accepted.Load())
 			}
 		})
 	}
