@@ -195,12 +195,21 @@ func (r *Runtime) Capabilities(ctx context.Context) vmruntime.Capabilities {
 	} else {
 		check(checkImage, false, "kernel or root file system is missing")
 	}
-	win := r.windowsImageCheck(ctx)
+	// An unsupported host architecture never advertises a Windows guest or
+	// image, so the image directory is not probed.
+	winArch := windowsGuestHostArchSupported()
+	win := windowsImageState{state: images.ProbeAbsent, detail: windowsGuestArchDetail()}
+	if winArch {
+		win = r.windowsImageCheck(ctx)
+	}
 	winImage := win.state == images.ProbePresent
 	check(checkWindowsImage, winImage, win.detail)
 	check(checkNetwork, true, "OUTBOUND Linux sandboxes use the agent's userspace network stack through a Hyper-V socket tunnel; Windows sandboxes run with network mode NONE only")
 	if hv {
-		caps.GuestOSes = []ownsandv1.GuestOs{ownsandv1.GuestOs_GUEST_OS_LINUX, ownsandv1.GuestOs_GUEST_OS_WINDOWS}
+		caps.GuestOSes = []ownsandv1.GuestOs{ownsandv1.GuestOs_GUEST_OS_LINUX}
+		if winArch {
+			caps.GuestOSes = append(caps.GuestOSes, ownsandv1.GuestOs_GUEST_OS_WINDOWS)
+		}
 		if image {
 			caps.BaseImages = append(caps.BaseImages, ownsandv1.BaseImage_BASE_IMAGE_LINUX)
 		}
@@ -421,6 +430,9 @@ func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM
 			}
 		}
 	case ownsandv1.GuestOs_GUEST_OS_WINDOWS:
+		if err := checkWindowsGuestHost(); err != nil {
+			return nil, err
+		}
 		if spec.NetworkMode == ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND {
 			return nil, fmt.Errorf("%w: Windows sandboxes run only with network mode NONE in this version", vmruntime.ErrUnsupported)
 		}

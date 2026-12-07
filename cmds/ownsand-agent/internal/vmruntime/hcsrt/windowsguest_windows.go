@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/guestclient"
@@ -40,6 +41,32 @@ func readWindowsImage(dir string) (images.Metadata, error) {
 		return m, fmt.Errorf("%s describes a %v image", images.MetadataFile, m.GuestOS)
 	}
 	return m, nil
+}
+
+// windowsGuestHostArch is the architecture of this agent process
+// (runtime.GOARCH). Tests replace it to exercise the Arm64 constraint on any
+// host. An x64 agent that runs emulated on an Arm64 host is not detected here.
+var windowsGuestHostArch = runtime.GOARCH
+
+// windowsGuestHostArchSupported reports whether this host can run a Windows
+// guest. The Windows guest implementation boots only x64 images (the image
+// build rejects any other architecture), so an Arm64 host cannot run it even
+// when the HCS is reachable and an image directory exists.
+func windowsGuestHostArchSupported() bool { return windowsGuestHostArch == "amd64" }
+
+// windowsGuestArchDetail is the text of the Windows image check on a host
+// whose architecture cannot run a Windows guest.
+func windowsGuestArchDetail() string {
+	return fmt.Sprintf("Windows guests need an x64 (amd64) host in this version; this agent runs on %s, so no Windows guest or Windows base image is offered", windowsGuestHostArch)
+}
+
+// checkWindowsGuestHost rejects a Windows guest on a host architecture that
+// cannot run it. Create calls it before any disk preparation.
+func checkWindowsGuestHost() error {
+	if !windowsGuestHostArchSupported() {
+		return fmt.Errorf("%w: Windows guests need an x64 (amd64) host in this version, not %s", vmruntime.ErrUnsupported, windowsGuestHostArch)
+	}
+	return nil
 }
 
 // windowsImageState is the result of one probe of the Windows base image.
