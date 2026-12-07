@@ -1095,20 +1095,15 @@ func TestWarmRunnerCountPerInstallation(t *testing.T) {
 	w.link(t, 501, "acme")
 	w.link(t, 502, "beta")
 	w.createProfile(t, ghProfile("linux", 1))
-	warmByInstallation := func() map[int64]int {
-		pools := map[int64]int{}
-		for _, r := range w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK) {
-			pools[r.GetGithubInstallationId()]++
-		}
-		return pools
-	}
+	// Each poll reads the runner list once and checks every count against that
+	// one response.
 	hasPools := func(want501, want502 int) bool {
-		pools := warmByInstallation()
-		return pools[501] == want501 && pools[502] == want502 && len(w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)) == want501+want502
+		return w.runnerSnapshot(t).hasPools(want501, want502)
 	}
 	eventually(t, "one warm runner per installation", func() bool { return hasPools(1, 1) })
 	stays(t, "one warm runner per installation and two in total", func() bool {
-		return hasPools(1, 1) && len(w.runners(t)) == 2
+		s := w.runnerSnapshot(t)
+		return s.hasPools(1, 1) && s.total == 2
 	})
 
 	// A job for installation 501 only adds a runner to the pool of 501.

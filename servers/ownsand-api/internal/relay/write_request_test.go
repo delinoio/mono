@@ -105,6 +105,13 @@ func TestRelayWriteRequestCompletesOnDiscardAndZeroByteSend(t *testing.T) {
 			}
 			return nil
 		})
+		// Let Run queue and send its SupportedFrameKinds frame first, so it
+		// cannot sit in the queue behind the in-flight write and the queue
+		// counts below are deterministic.
+		synctest.Wait()
+		if n := len(c.out); n != 0 {
+			t.Fatalf("queued frames = %d before the first write, want 0", n)
+		}
 		completed := make(chan *ownsandv1.DataFrame, 2)
 		record := func(writes []WireWrite) { t.Errorf("recorded writes from a zero-byte frame: %v", writes) }
 		if err := first.SendWriteRequest(t.Context(), inFlight, record, func() { completed <- inFlight }); err != nil {
@@ -118,6 +125,19 @@ func TestRelayWriteRequestCompletesOnDiscardAndZeroByteSend(t *testing.T) {
 		}
 		if err := second.SendWriteRequest(t.Context(), queued, record, func() { completed <- queued }); err != nil {
 			t.Fatal(err)
+		}
+		synctest.Wait()
+		// The second write must be admitted to the queue behind the blocked
+		// in-flight write and must not complete before the connection closes,
+		// or the Close below would not exercise the discard path.
+		if n := len(c.out); n != 1 {
+			t.Fatalf("queued frames = %d after the second write, want 1", n)
+		}
+		if n := len(c.slots); n != 1 {
+			t.Fatalf("queue tokens held = %d after the second write, want 1", n)
+		}
+		if n := len(completed); n != 0 {
+			t.Fatalf("%d writes completed before the connection closed, want 0", n)
 		}
 		c.Close(ErrConnClosed)
 		synctest.Wait()
