@@ -81,6 +81,12 @@ type StatusOptions struct {
 	// suspensions, retries unlinks and refreshes metrics (tests). Production
 	// leaves it false.
 	ManualPoll bool
+	// ManualUnlinkRetry leaves pending unlink retries to the caller: Run
+	// starts no automatic retry batch, not even the one in its first
+	// iteration on a held lease, so a fixture that stages an expired attempt
+	// or a due unlink decides which RPC or explicit RetryPendingUnlinks
+	// call sends it first (tests). Production leaves it false.
+	ManualUnlinkRetry bool
 }
 
 // Statuses is the billing status cache of the control plane
@@ -102,6 +108,7 @@ type Statuses struct {
 	whileHeld         func(func(*lease.Period)) bool
 	manualPresence    bool
 	manualPoll        bool
+	manualUnlinkRetry bool
 
 	pollMu sync.Mutex
 	kick   chan struct{}
@@ -141,7 +148,8 @@ func NewStatuses(opts StatusOptions) *Statuses {
 		db: opts.DB, logger: opts.Logger, now: opts.Now, ownership: opts.Ownership, client: opts.Client, timing: timing,
 		metrics: newStatusMetrics(opts.Metrics), kick: make(chan struct{}, 1), staleLogged: map[string]time.Time{},
 		writeOwnerUnlinks: opts.WriteOwnerUnlinks, whileHeld: opts.WhileHeld, manualPresence: opts.ManualLinkPresence, manualPoll: opts.ManualPoll,
-		run: runSeams{now: time.Now, newTimer: newWorkerTimer},
+		manualUnlinkRetry: opts.ManualUnlinkRetry,
+		run:               runSeams{now: time.Now, newTimer: newWorkerTimer},
 	}
 }
 
@@ -663,6 +671,7 @@ func (s *Statuses) RefreshMetrics(ctx context.Context) error {
 // suspensions and starts due unlink retries when no retry batch is active.
 // Every instance refreshes metrics. Polls, link presence checks and unlink
 // retries run independently of maintenance. Run waits for them on shutdown.
+// With ManualUnlinkRetry, Run starts no unlink retry batch.
 func (s *Statuses) Run(ctx context.Context) {
 	if s.client == nil {
 		s.logger.Warn("billing_status_sync_disabled",
@@ -685,7 +694,7 @@ func (s *Statuses) Run(ctx context.Context) {
 		if _, held := s.ownership(); held {
 			// A tick that finds the previous retry batch still running
 			// leaves due rows for the next batch.
-			if s.client != nil && retrying.CompareAndSwap(false, true) {
+			if s.client != nil && !s.manualUnlinkRetry && retrying.CompareAndSwap(false, true) {
 				workers.Go(func() {
 					defer retrying.Store(false)
 					_ = s.RetryPendingUnlinks(ctx)

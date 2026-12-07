@@ -176,16 +176,35 @@ func TestStalledWriterReplacementChannelKeepsDeviceOnline(t *testing.T) {
 	testenv.Eventually(t, "the replacement channel registered", func() bool {
 		return env.App.Service.Hub.Get(dev.ID) != nil
 	})
+	// The old channel is already unregistered, so the registered channel is
+	// the replacement. The skip below is only correct while this same live
+	// channel stays current.
+	replacement := env.App.Service.Hub.Get(dev.ID)
 	release()
-	testenv.Eventually(t, "the offline write was skipped", func() bool {
-		return strings.Contains(env.Logs.String(), "device_offline_skipped")
+	// markOffline also logs device_offline_skipped when the lease period of
+	// the old channel is no longer current, and it logs a failed offline
+	// write as device_offline_update_failed. Only the skip with the
+	// newer-channel reason proves that the replacement protected the device.
+	testenv.Eventually(t, "the offline write was skipped for the replacement channel", func() bool {
+		for _, rec := range deviceOfflineLogs(t, env, dev.ID) {
+			switch rec.Msg {
+			case "device_offline", "device_offline_update_failed":
+				t.Fatalf("the stale channel logged %s for the device: %s", rec.Msg, rec.Line)
+			case "device_offline_skipped":
+				if rec.Reason != "a newer agent channel is registered" {
+					t.Fatalf("device_offline_skipped reason = %q, want the newer agent channel reason: %s", rec.Reason, rec.Line)
+				}
+				return true
+			}
+		}
+		return false
 	})
-	if strings.Contains(env.Logs.String(), `"msg":"device_offline"`) {
-		t.Fatal("the stale channel took the device offline under a replacement channel")
-	}
 	testenv.Eventually(t, "the handler waited for the writer", func() bool {
 		return strings.Contains(env.Logs.String(), "agent_channel_writer_ended")
 	})
+	if current := env.App.Service.Hub.Get(dev.ID); current != replacement {
+		t.Fatalf("the current channel after the stale cleanup = %p, want the replacement channel %p", current, replacement)
+	}
 	if state := deviceState(t, org, dev.ID); state != ownsandv1.DeviceState_DEVICE_STATE_ONLINE {
 		t.Fatalf("device state = %v, want ONLINE", state)
 	}

@@ -120,6 +120,10 @@ type Options struct {
 	// the poll at worker start cannot consume a status feed that a fixture
 	// stages for its own polls (tests).
 	ManualBillingStatusPoll bool
+	// ManualBillingUnlinkRetry leaves pending billing unlink retries to the
+	// caller, so the worker cannot take a due unlink before the RPC or the
+	// explicit retry that a fixture stages (tests).
+	ManualBillingUnlinkRetry bool
 	// Metrics provides the meters of the control plane metrics; nil records
 	// none.
 	Metrics metric.MeterProvider
@@ -201,6 +205,7 @@ func New(opts Options) (*App, error) {
 		DB: opts.DB, Logger: opts.Logger, Now: opts.Now, Ownership: l.Ownership, WhileHeld: l.WhileHeld, Client: opts.UsageClient,
 		Metrics: opts.Metrics, Timing: opts.BillingStatusTiming, WriteOwnerUnlinks: opts.WriteOwnerUnlinks,
 		ManualLinkPresence: opts.ManualBillingLinkPresence, ManualPoll: opts.ManualBillingStatusPoll,
+		ManualUnlinkRetry: opts.ManualBillingUnlinkRetry,
 	})
 	svc.Billing = statuses
 	enforcer := api.NewBillingEnforcer(svc, opts.BillingEnforceInterval)
