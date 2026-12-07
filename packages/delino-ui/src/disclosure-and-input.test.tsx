@@ -7,6 +7,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { createSliderController } from "@ui-sdk/react/slider";
 import { readFileSync } from "node:fs";
@@ -133,11 +134,18 @@ describe("Accordion", () => {
   test("puts each trigger in a heading of the chosen level", () => {
     render(<Example />);
 
+    const shipping = screen.getByRole("heading", {
+      level: 3,
+      name: "Shipping",
+    });
+    const returns = screen.getByRole("heading", { level: 2, name: "Returns" });
+    // Scope each trigger query to its heading so a trigger outside its heading
+    // fails independently.
     expect(
-      screen.getByRole("heading", { level: 3, name: "Shipping" }),
+      within(shipping).getByRole("button", { name: "Shipping" }),
     ).toBeTruthy();
     expect(
-      screen.getByRole("heading", { level: 2, name: "Returns" }),
+      within(returns).getByRole("button", { name: "Returns" }),
     ).toBeTruthy();
   });
 
@@ -363,13 +371,13 @@ describe("Drawer", () => {
   });
 
   test.each([
-    { modal: undefined, backdrop: true },
-    { modal: true, backdrop: true },
-    { modal: false, backdrop: false },
-    { modal: "trap-focus" as const, backdrop: false },
+    { modal: undefined, backdrop: true, ariaModal: "true" },
+    { modal: true, backdrop: true, ariaModal: "true" },
+    { modal: false, backdrop: false, ariaModal: null },
+    { modal: "trap-focus" as const, backdrop: false, ariaModal: null },
   ])(
     "renders the backdrop only for a modal drawer (modal=$modal)",
-    async ({ modal, backdrop }) => {
+    async ({ modal, backdrop, ariaModal }) => {
       render(
         <Drawer modal={modal}>
           <DrawerTrigger>Filters</DrawerTrigger>
@@ -381,13 +389,14 @@ describe("Drawer", () => {
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: "Filters" }));
       });
-      expect(
-        screen.getByRole("dialog", { name: "Filter results" }),
-      ).toBeTruthy();
+      const dialog = screen.getByRole("dialog", { name: "Filter results" });
       // SDK popups can portal, so query the document.
       expect(document.querySelector(".dui-drawer-backdrop") !== null).toBe(
         backdrop,
       );
+      // The wrapper must also forward `modal` to the SDK root, which sets
+      // `aria-modal` on a modal dialog only.
+      expect(dialog.getAttribute("aria-modal")).toBe(ariaModal);
     },
   );
 
@@ -524,6 +533,7 @@ describe("Slider", () => {
     const maximum = screen.getByRole("slider", { name: "Maximum price" });
     expect((minimum as HTMLInputElement).value).toBe("20");
     expect((maximum as HTMLInputElement).value).toBe("80");
+    expect(screen.getAllByRole("slider").length).toBe(2);
   });
 
   test("names each range thumb by the label and its position without thumbLabels", () => {
@@ -540,11 +550,18 @@ describe("Slider", () => {
   test("numbers the fallback names of a range of three thumbs", () => {
     render(<Slider label="Price" defaultValue={[10, 50, 90]} />);
 
-    for (const position of [1, 2, 3]) {
-      expect(
-        screen.getByRole("slider", { name: `Price ${position} of 3` }),
-      ).toBeTruthy();
+    // Pair each positional name with its own value so that swapped label
+    // references cannot pass.
+    const valuesByName = {
+      "Price 1 of 3": "10",
+      "Price 2 of 3": "50",
+      "Price 3 of 3": "90",
+    };
+    for (const [name, value] of Object.entries(valuesByName)) {
+      const thumb = screen.getByRole("slider", { name });
+      expect((thumb as HTMLInputElement).value).toBe(value);
     }
+    expect(screen.getAllByRole("slider").length).toBe(3);
   });
 
   test("keeps an explicit thumb name and names the other thumb by position", () => {
@@ -2776,6 +2793,10 @@ describe("SegmentedControl", () => {
       </SegmentedControl>,
     );
 
+    const group = screen.getByRole("radiogroup", { name: "View" });
+    expect(
+      group.querySelectorAll(".dui-segmented-control-indicator").length,
+    ).toBe(1);
     const list = screen.getByRole("radio", { name: "List" });
     const grid = screen.getByRole("radio", { name: "Grid" });
     expect(list.getAttribute("aria-checked")).toBe("true");
@@ -2968,12 +2989,19 @@ describe("Toggle", () => {
   // which raises its specificity above the pressed rule unless it also
   // excludes the pressed state.
   test("keeps the pressed surface while hovered", () => {
-    const css = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
-    const hoverRule = /\.dui-toggle:hover[^{]*\{/.exec(css)?.[0] ?? "";
-    expect(hoverRule).toContain(":not([data-disabled])");
-    expect(hoverRule).toContain(":not([data-pressed])");
-    expect(css).toMatch(
-      /\.dui-toggle\[data-pressed\]\s*\{[^}]*background: var\(--dui-color-neutral-hover\)/,
+    // The helpers read active declarations only, so a stale comment cannot
+    // satisfy either check.
+    const hoverSelector =
+      ".dui-toggle:hover:not([data-disabled]):not([data-pressed])";
+    expect(findRuleBlock(css, hoverSelector)).not.toBeNull();
+    // Hover rules without the pressed exclusion would repaint the pressed
+    // surface on hover.
+    expect(findRuleBlock(css, ".dui-toggle:hover")).toBeNull();
+    expect(
+      findRuleBlock(css, ".dui-toggle:hover:not([data-disabled])"),
+    ).toBeNull();
+    expect(block(".dui-toggle[data-pressed]")).toContain(
+      "background: var(--dui-color-neutral-hover)",
     );
   });
 });
@@ -3015,6 +3043,18 @@ describe("Pagination", () => {
     // happy-dom cannot match :dir(), so the rule is checked as stylesheet text.
     // The chevron paths are fixed (left for Previous, right for Next) while the
     // flex list reverses under dir="rtl", so the icons must mirror with it.
+    render(
+      <div dir="rtl">
+        <Pagination aria-label="Pages" pageCount={3} defaultPage={2} />
+      </div>,
+    );
+    // Both rendered steps must carry the class that the stylesheet rule mirrors
+    // and contain the chevron icon that the rule transforms.
+    for (const name of ["Previous page", "Next page"]) {
+      const step = screen.getByRole("button", { name });
+      expect(step.classList.contains("dui-pagination-step")).toBe(true);
+      expect(step.querySelector("svg")).not.toBeNull();
+    }
     expect(block(".dui-pagination-step svg")).not.toContain("scale");
     expect(block(".dui-pagination-step:dir(rtl) svg")).toContain("scale: -1 1");
   });
