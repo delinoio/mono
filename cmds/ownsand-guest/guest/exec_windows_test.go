@@ -4,6 +4,7 @@ package guest
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -60,29 +61,51 @@ func TestProcessChildren(t *testing.T) {
 	}
 }
 
-// TestTerminateEndsTheProcessTree starts cmd.exe with a ping child and
-// checks that terminate ends both through the job object.
-func TestTerminateEndsTheProcessTree(t *testing.T) {
-	t.Parallel()
-	cmd := exec.Command("cmd.exe", "/c", "ping -n 60 127.0.0.1 >nul")
-	if err := cmd.Start(); err != nil {
+// treeFixture is a cmd.exe root with a ping child. The cleanup does not depend
+// on the assertion under test: it ends the tree with taskkill, which the
+// job-object path of terminateTree does not use, kills the root and reaps it
+// exactly once, so that a failure between Start and the termination (tree
+// discovery, handle setup or the job operation) leaves no child running.
+type treeFixture struct {
+	cmd         *exec.Cmd
+	releaseOnce sync.Once
+	// waits counts the cmd.Wait calls; the cleanup must make exactly one.
+	waits int
+}
+
+// startTreeFixture starts the tree and registers its cleanup on t.
+func startTreeFixture(t *testing.T) *treeFixture {
+	t.Helper()
+	f := &treeFixture{cmd: exec.Command("cmd.exe", "/c", "ping -n 60 127.0.0.1 >nul")}
+	if err := f.cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	// Release the command on every path, including early failures: kill the
-	// tree root, then Wait exactly once so Go closes the process handle.
-	var waitOnce sync.Once
-	reap := func() { waitOnce.Do(func() { _ = cmd.Wait() }) }
-	defer func() {
-		_ = cmd.Process.Kill()
-		reap()
-	}()
+	t.Cleanup(f.release)
+	return f
+}
+
+// release ends the tree and reaps the root. It is safe to call more than once;
+// only the first call acts.
+func (f *treeFixture) release() {
+	f.releaseOnce.Do(func() {
+		// taskkill walks the tree while the unreaped root still holds its
+		// PID, so the walk cannot hit a reused ID.
+		taskkillTree(f.cmd.Process.Pid)
+		_ = f.cmd.Process.Kill()
+		f.waits++
+		_ = f.cmd.Wait()
+	})
+}
+
+// waitForTree polls discover until the root has a child.
+func (f *treeFixture) waitForTree(discover func(root uint32) ([]uint32, error)) ([]uint32, error) {
 	var tree []uint32
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		var err error
-		tree, err = processTree(uint32(cmd.Process.Pid))
+		tree, err = discover(uint32(f.cmd.Process.Pid))
 		if err != nil {
-			t.Fatal(err)
+			return nil, err
 		}
 		if len(tree) >= 2 || time.Now().After(deadline) {
 			break
@@ -90,24 +113,147 @@ func TestTerminateEndsTheProcessTree(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	if len(tree) < 2 {
-		t.Fatalf("process tree %v has no child", tree)
+		return nil, fmt.Errorf("process tree %v has no child", tree)
 	}
+	return tree, nil
+}
+
+// openTreeHandles opens a SYNCHRONIZE handle for every process; the caller
+// closes them with closeHandles.
+func openTreeHandles(tree []uint32) ([]windows.Handle, error) {
 	var handles []windows.Handle
 	for _, pid := range tree {
 		h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, pid)
 		if err != nil {
-			t.Fatalf("open process %d: %v", pid, err)
+			closeHandles(handles)
+			return nil, fmt.Errorf("open process %d: %w", pid, err)
 		}
-		defer windows.CloseHandle(h)
 		handles = append(handles, h)
 	}
-	terminate(cmd.Process)
+	return handles, nil
+}
+
+func closeHandles(handles []windows.Handle) {
+	for _, h := range handles {
+		_ = windows.CloseHandle(h)
+	}
+}
+
+// verifyTerminated finds the tree with discover, runs the job-based
+// termination terminate on the root and returns an error unless terminate
+// reports success and every process of the tree is signaled. An error from
+// terminate fails the check even when the processes ended anyway, as they do
+// after the cleanup or a fallback, because the job path is what the check
+// covers.
+func (f *treeFixture) verifyTerminated(discover func(root uint32) ([]uint32, error), terminate func(root uint32) error) error {
+	tree, err := f.waitForTree(discover)
+	if err != nil {
+		return fmt.Errorf("find the process tree: %w", err)
+	}
+	handles, err := openTreeHandles(tree)
+	if err != nil {
+		return err
+	}
+	defer closeHandles(handles)
+	if err := terminate(uint32(f.cmd.Process.Pid)); err != nil {
+		return fmt.Errorf("terminate the process tree %v: %w", tree, err)
+	}
 	for i, h := range handles {
 		if ev, err := windows.WaitForSingleObject(h, 10000); err != nil || ev != windows.WAIT_OBJECT_0 {
-			t.Fatalf("process %d still runs after terminate (%#x, %v)", tree[i], ev, err)
+			return fmt.Errorf("process %d still runs after terminate (%#x, %v)", tree[i], ev, err)
 		}
 	}
-	reap()
+	return nil
+}
+
+// TestTerminateEndsTheProcessTree starts cmd.exe with a ping child and
+// checks that terminateTree, called directly, ends both through the job
+// object without reporting an error and without the taskkill fallback that
+// terminate adds.
+func TestTerminateEndsTheProcessTree(t *testing.T) {
+	t.Parallel()
+	f := startTreeFixture(t)
+	if err := f.verifyTerminated(processTree, terminateTree); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestTreeFixtureFailsOnJobTerminationError is the negative control of
+// TestTerminateEndsTheProcessTree: a job operation that reports a failure
+// fails the check although the processes end, because the job really
+// terminates before the injected error.
+func TestTreeFixtureFailsOnJobTerminationError(t *testing.T) {
+	t.Parallel()
+	f := startTreeFixture(t)
+	errJob := errors.New("injected job termination failure")
+	jobTerminated := false
+	ops := nativeTreeOps
+	ops.terminateJob = func(job windows.Handle) error {
+		if err := nativeTreeOps.terminateJob(job); err != nil {
+			return err
+		}
+		jobTerminated = true
+		return errJob
+	}
+	err := f.verifyTerminated(processTree, func(root uint32) error { return terminateTreeWith(ops, root) })
+	if !jobTerminated {
+		t.Fatalf("the job was not terminated, so the control did not reach the injected failure: %v", err)
+	}
+	if !errors.Is(err, errJob) {
+		t.Fatalf("verifyTerminated error = %v, want it to wrap the job failure %v", err, errJob)
+	}
+}
+
+// TestTreeFixtureEndsTheTreeOnEarlyFailure checks the cleanup of the fixture:
+// when the setup fails after the child exists and before the termination, the
+// check reports the original error, the cleanup ends both processes, and the
+// root is reaped exactly once however often the cleanup runs.
+func TestTreeFixtureEndsTheTreeOnEarlyFailure(t *testing.T) {
+	t.Parallel()
+	f := startTreeFixture(t)
+	errDiscover := errors.New("injected tree discovery failure")
+	var handles []windows.Handle
+	defer func() { closeHandles(handles) }()
+	// The discovery succeeds until the child exists, keeps a handle on every
+	// process to watch it, and then fails as a failing enumeration would.
+	discover := func(root uint32) ([]uint32, error) {
+		tree, err := processTree(root)
+		if err != nil || len(tree) < 2 {
+			return tree, err
+		}
+		opened, err := openTreeHandles(tree)
+		if err != nil {
+			return nil, err
+		}
+		handles = opened
+		return nil, errDiscover
+	}
+	err := f.verifyTerminated(discover, func(uint32) error {
+		t.Error("the termination ran after the tree discovery failed")
+		return nil
+	})
+	if !errors.Is(err, errDiscover) {
+		t.Fatalf("verifyTerminated error = %v, want the original failure %v", err, errDiscover)
+	}
+	if len(handles) < 2 {
+		t.Fatalf("the control did not reach the failure after the child existed (%d handles)", len(handles))
+	}
+	// Without the cleanup, the processes would still run here.
+	for _, h := range handles {
+		if ev, err := windows.WaitForSingleObject(h, 0); err != nil || ev != uint32(windows.WAIT_TIMEOUT) {
+			t.Fatalf("a process of the tree ended before the cleanup (%#x, %v)", ev, err)
+		}
+	}
+	f.release()
+	f.release()
+	for i, h := range handles {
+		if ev, err := windows.WaitForSingleObject(h, 10000); err != nil || ev != windows.WAIT_OBJECT_0 {
+			t.Fatalf("process %d of the tree still runs after the cleanup (%#x, %v)", i, ev, err)
+		}
+	}
+	if f.waits != 1 {
+		t.Fatalf("the root was waited for %d times, want once", f.waits)
+	}
 }
 
 // fakeTree is a treeOps double: processes are numbered like their handles,
@@ -371,12 +517,31 @@ func waitForPidFile(t *testing.T, path string) uint32 {
 	return 0
 }
 
-// processEnded reports whether pid is gone, waiting up to wait for it.
+// classifyOpenProcessError decides what a failed OpenProcess says about a
+// process: only an error that names a missing process ID (see processGone) is
+// a confirmed exit. Any other error (for example ERROR_ACCESS_DENIED) says
+// nothing about the process, so it is returned as a failure of the
+// observation.
+func classifyOpenProcessError(err error) (ended bool, observeErr error) {
+	if processGone(err) {
+		return true, nil
+	}
+	return false, err
+}
+
+// processEnded reports whether pid is gone, waiting up to wait for it. It
+// returns true only for a confirmed exit: a signaled process handle, or an
+// OpenProcess error that classifyOpenProcessError accepts. A failed lookup
+// fails the test with the PID and the error and never counts as an exit.
 func processEnded(t *testing.T, pid uint32, wait time.Duration) bool {
 	t.Helper()
 	h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, pid)
 	if err != nil {
-		return true
+		ended, observeErr := classifyOpenProcessError(err)
+		if observeErr != nil {
+			t.Fatalf("observe process %d: open process: %v", pid, observeErr)
+		}
+		return ended
 	}
 	defer windows.CloseHandle(h)
 	ev, err := windows.WaitForSingleObject(h, uint32(wait.Milliseconds()))
@@ -384,6 +549,45 @@ func processEnded(t *testing.T, pid uint32, wait time.Duration) bool {
 		t.Fatalf("wait for process %d: %v", pid, err)
 	}
 	return ev == windows.WAIT_OBJECT_0
+}
+
+// TestClassifyOpenProcessError checks that only a missing process ID, plain or
+// wrapped, confirms an exit and that every other lookup failure is reported.
+func TestClassifyOpenProcessError(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		err       error
+		wantEnded bool
+		wantErr   bool
+	}{
+		{name: "invalid parameter", err: windows.ERROR_INVALID_PARAMETER, wantEnded: true},
+		{name: "not found", err: windows.ERROR_NOT_FOUND, wantEnded: true},
+		{name: "wrapped invalid parameter", err: fmt.Errorf("open: %w", windows.ERROR_INVALID_PARAMETER), wantEnded: true},
+		{name: "access denied", err: windows.ERROR_ACCESS_DENIED, wantErr: true},
+		{name: "invalid handle", err: windows.ERROR_INVALID_HANDLE, wantErr: true},
+		{name: "unrelated error", err: errors.New("lookup failed"), wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ended, err := classifyOpenProcessError(tc.err)
+			if ended != tc.wantEnded {
+				t.Fatalf("ended = %v, want %v", ended, tc.wantEnded)
+			}
+			if (err != nil) != tc.wantErr || (err != nil && !errors.Is(err, tc.err)) {
+				t.Fatalf("observation error = %v, want error = %v wrapping %v", err, tc.wantErr, tc.err)
+			}
+		})
+	}
+}
+
+// TestProcessEndedReportsARunningProcess checks that a process that runs is
+// not reported as ended: the test process is alive for the whole test.
+func TestProcessEndedReportsARunningProcess(t *testing.T) {
+	t.Parallel()
+	if processEnded(t, uint32(os.Getpid()), 0) {
+		t.Fatal("the running test process counts as ended")
+	}
 }
 
 // TestProcessExited pins the os.Process states that processExited reads, so
@@ -468,26 +672,40 @@ func TestProcessExited(t *testing.T) {
 
 // TestExecNoTimeoutWhenDescendantHoldsPipeAfterExit runs a command whose
 // direct child exits at once and leaves a descendant that holds stdout, so
-// cmd.Wait drains the pipe for pipeWaitDelay. The timeout fires during that
-// drain: the command already ended, so it must not be timed out and the
-// descendant must not be terminated. The timeout is longer than the time the
-// direct child needs to start a process and shorter than the drain after it,
-// so the margins on both sides are about a second.
+// cmd.Wait drains the pipe for pipeWaitDelay. The test holds the timeout
+// until it observes that the direct child ended, then delivers it while the
+// drain is still pending: the command already ended, so the timeout must not
+// terminate the descendant or turn the exit into a timed-out one, and the
+// exec still ends with a plain success once the drain finishes.
 func TestExecNoTimeoutWhenDescendantHoldsPipeAfterExit(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, nil)
 	pidFile, stopFile := execSurvivorFiles(t)
+	leaderFile := filepath.Join(filepath.Dir(pidFile), "leader.pid")
 	req := helperExecReq(t, "spawn", pidFile, 1500*time.Millisecond)
 	req.Env[helperStopFileEnv] = stopFile
-	start := time.Now()
-	evs := h.runExec(req)
-	elapsed := time.Since(start)
+	req.Env[helperLeaderPidFileEnv] = leaderFile
+	armed := controlExecTimeout(h)
+	collect := h.startExecWithin(req)
+	leaderPid := waitForPidFile(t, leaderFile)
 	pid := waitForPidFile(t, pidFile)
-	if err := requireExplicitSuccess(evs[len(evs)-1]); err != nil {
-		t.Fatalf("exec ended after %v: %v", elapsed, err)
+	if !processEnded(t, leaderPid, 30*time.Second) {
+		t.Fatal("the direct child did not end")
 	}
-	if elapsed < req.GetTimeout().AsDuration() {
-		t.Fatalf("the command ended after %v, before its timeout, so the test did not cover the drain", elapsed)
+	log, ok := h.srv.execs.lookup(req.GetExecId())
+	if !ok {
+		t.Fatal("exec log is missing")
+	}
+	if ev := log.Final(); ev != nil {
+		t.Fatalf("exec ended before timeout delivery during drain: %v", ev)
+	}
+	deliverExecTimeout(t, armed)
+	if ev := log.Final(); ev != nil {
+		t.Fatalf("timeout ended the exec while the drain was pending: %v", ev)
+	}
+	evs := collect()
+	if err := requireExplicitSuccess(evs[len(evs)-1]); err != nil {
+		t.Fatal(err)
 	}
 	if processEnded(t, pid, 500*time.Millisecond) {
 		t.Fatal("a command that exited before its timeout had its descendant terminated")

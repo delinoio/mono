@@ -78,9 +78,13 @@ type serviceHandler struct {
 // that fails to start ends the service with its exit status and never
 // reports Running, so a client that waits for the running state (sc start,
 // Start-Service) sees the failure instead of a service that is already
-// gone. The service accepts no control request until it is running, but it
-// still ends a startup that a stop or shutdown request interrupts. A stop
-// or shutdown request that is already pending when the helper ends wins
+// gone. Every StartPending report accepts no control request, so the
+// Service Control Manager can reject a stop request while the service
+// starts, and the operator retries it once the service is Running, which
+// accepts stop and shutdown. A stop or shutdown request that the handler
+// already holds during the startup (for example one that a test injects)
+// still ends the startup. A stop or shutdown request that is already
+// pending when the helper ends wins
 // over the helper's exit status: the service reports a normal stop, so the
 // restart-on-failure actions do not restart a service that the operator or
 // the system stopped.
