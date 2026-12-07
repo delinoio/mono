@@ -4,6 +4,7 @@ package layers_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
@@ -22,7 +23,47 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
 )
 
-const windowsUnsupportedMessage = "WINDOWS runner profiles are not supported yet"
+const (
+	windowsUnsupportedMessage = "WINDOWS runner profiles are not supported yet"
+	// unsupportedDiagnostic is the dispatcher log event for a queued request
+	// that ended because its profile's guest OS is unsupported.
+	unsupportedDiagnostic = "dispatch_profile_guest_os_unsupported"
+)
+
+// decodedLogRecords returns every JSON log record in logs whose msg is msg and
+// whose string fields equal the key/value pairs in fields. It decodes each
+// record, so a field value can match only the field it names and never text of
+// another field or record.
+func decodedLogRecords(t *testing.T, logs, msg string, fields ...string) []map[string]any {
+	t.Helper()
+	if len(fields)%2 != 0 {
+		t.Fatalf("decodedLogRecords fields must be key/value pairs, got %d values", len(fields))
+	}
+	var records []map[string]any
+	for line := range strings.SplitSeq(logs, "\n") {
+		if !strings.Contains(line, msg) {
+			continue
+		}
+		var record map[string]any
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatalf("log line is not JSON: %v: %s", err, line)
+		}
+		if record["msg"] != msg {
+			continue
+		}
+		match := true
+		for i := 0; i < len(fields); i += 2 {
+			if record[fields[i]] != fields[i+1] {
+				match = false
+				break
+			}
+		}
+		if match {
+			records = append(records, record)
+		}
+	}
+	return records
+}
 
 // A WINDOWS profile is rejected on create without an OwnSand link, for both
 // source types, so the check does not depend on a template lookup.
@@ -94,9 +135,12 @@ func TestLegacyWindowsProfileCannotRouteWork(t *testing.T) {
 	if failed.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_START_FAILED {
 		t.Fatalf("queued Windows session ended with %v", failed.GetEndReason())
 	}
-	if !strings.Contains(w.env.Logs.String(), "dispatch_profile_guest_os_unsupported") || !strings.Contains(w.env.Logs.String(), `"request_id":"`+queued.GetDevSessionId()+`"`) {
-		t.Fatal("the dispatcher logged no diagnostic for the ended request")
-	}
+	// The dispatcher logs the diagnostic after it commits the failure, so the
+	// request can read FAILED before the record exists. Wait for one decoded
+	// record that carries both the event and this request ID.
+	eventually(t, "the "+unsupportedDiagnostic+" record of request "+queued.GetDevSessionId(), func() bool {
+		return len(decodedLogRecords(t, w.env.Logs.String(), unsupportedDiagnostic, "request_id", queued.GetDevSessionId())) > 0
+	})
 	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.CreateError = nil })
 	creates := w.fake.Calls("CreateSandbox")
 	stays(t, "no OwnSand create for the legacy Windows profile", func() bool { return w.fake.Calls("CreateSandbox") == creates })
