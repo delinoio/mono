@@ -943,7 +943,8 @@ func TestExportVerificationApplyCommitFailure(t *testing.T) {
 				f.wantLogCount(t, "export_verified", 0)
 			} else {
 				f.wantExported(t, true)
-				f.wantLogCount(t, "export_verified", 1, `"level":"INFO"`, snapshotField, commandField, `"parts":2`)
+				f.wantLogCount(t, "export_verified", 1, `"level":"INFO"`, snapshotField, commandField)
+				f.wantLogIntField(t, "export_verified", "parts", 2)
 				f.wantLogCount(t, "export_verification_failed", 0)
 			}
 		})
