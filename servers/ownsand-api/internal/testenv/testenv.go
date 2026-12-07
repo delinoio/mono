@@ -147,6 +147,9 @@ type Env struct {
 	// running after a timeout. leaseWaitsCleanup registers their join once.
 	leaseWaits        sync.WaitGroup
 	leaseWaitsCleanup sync.Once
+	// writes observes the response writes of the agent channel streams (see
+	// channelWrites). It lives as long as the Env, across restarts.
+	writes channelWrites
 }
 
 // Option changes the app options before New wires the app.
@@ -247,7 +250,7 @@ func (e *Env) start() {
 		a.Service.DataPath = withoutPeriodicRevocationSweep{DataPathHooks: a.Service.DataPath}
 	}
 	e.baselineReady = a.Service.BaselineReady
-	srv := httptest.NewUnstartedServer(a.Handler())
+	srv := httptest.NewUnstartedServer(e.writes.wrap(a.Handler()))
 	srv.EnableHTTP2 = true
 	srv.StartTLS()
 	stop := srv.Close
