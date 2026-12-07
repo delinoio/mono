@@ -3803,7 +3803,7 @@ Don't create RegExp inside render. Hoist to module scope or memoize with `useMem
 function Highlighter({ text, query }: Props) {
   const regex = new RegExp(`(${query})`, 'gi')
   const parts = text.split(regex)
-  return <>{parts.map((part, i) => ...)}</>
+  return <>{parts.map((part, i) => (i % 2 === 1 ? <mark key={i}>{part}</mark> : part))}</>
 }
 ```
 
@@ -3818,7 +3818,7 @@ function Highlighter({ text, query }: Props) {
     [query]
   )
   const parts = text.split(regex)
-  return <>{parts.map((part, i) => ...)}</>
+  return <>{parts.map((part, i) => (i % 2 === 1 ? <mark key={i}>{part}</mark> : part))}</>
 }
 ```
 

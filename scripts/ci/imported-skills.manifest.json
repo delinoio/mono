@@ -73,7 +73,7 @@
         "installMode": "copy"
       },
       "files": {
-        "AGENTS.md": "e94df5eda47eb03b4d7e9b71aa8e69d87da5908e0c683d7896852b866d59b8da",
+        "AGENTS.md": "56f79c0f8e7397d085e53ebdb2c9169c780cf22ad2fd99da9e53ea0a8cbc3d5b",
         "NOTICE": "9c36e263d0dca62d704612f037ff0b0cffc80cc395604f2eaf900191699e90cc",
         "README.md": "8aa4334c069a339557b24b9f4ef6ed067a0eb976350bd91c605f5679867e6432",
         "SKILL.md": "b9e6ae43233aaa8b06bf7e357169722f88b292778fab4c0f4cd7a56667537e15",
@@ -106,7 +106,7 @@
         "rules/js-combine-iterations.md": "71add08aeeb43091d4ff4c0b2842cce8b4bdef8ad3e732cc034bb5a84827e746",
         "rules/js-early-exit.md": "efa505f992323af85397df012ee8bf88461d31c4aa3e6d9a0031ca41247a2183",
         "rules/js-flatmap-filter.md": "57d9e94a989d989906f01c135c427bdd3218373125753d5d70531a6184521a57",
-        "rules/js-hoist-regexp.md": "f9e9aef2f7c2307dd7310f283df85dcada45fc43e9bb941b0c3aa414dec21ec4",
+        "rules/js-hoist-regexp.md": "3203f3aeb1878f9c9c56816611a8aab1a9f9e7a32fc5a2c46d5e12cad10a84c0",
         "rules/js-index-maps.md": "2d91943d22de8fc40b4ee6ca271b299f7565e9af65970e69e46892758462ba1e",
         "rules/js-length-check-first.md": "8b54a311c826b299272f29187fc58bc55772a04c4a72eeb29456ee96dc9fc624",
         "rules/js-min-max-loop.md": "888af616c99a8292078ec741b5bd72f0c998a54cfecc796696e947875b8c1f14",
