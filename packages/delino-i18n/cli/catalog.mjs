@@ -179,11 +179,21 @@ function scanReferenceDefinitions(
   return definitions;
 }
 
+// CommonMark: when a link forms, every earlier `[` opener goes inactive so
+// that no link contains another link. `![` openers are unaffected.
+function deactivateLinkOpeners(openers) {
+  for (const opener of openers)
+    if (opener.token === "[") opener.inactive = true;
+}
+
 // Walks the inline syntax once and returns every link node in document order.
 // Both the protected-link comparison and the route localizer use it, so they
 // agree on which brackets form a link. A `]` pairs with the nearest unclosed
 // `[` or `![` opener in the same paragraph or heading; an escaped bracket, a
-// `]` without an opener and an opener in an earlier block are prose. `scan`
+// `]` without an opener and an opener in an earlier block are prose. Links
+// cannot contain links: once a link forms, every earlier `[` opener goes
+// inactive, so its `]` closes nothing and its destination is prose, while an
+// earlier `![` opener stays active (an image can contain a link). `scan`
 // is the result of `scanMarkdown` for the same offsets: the continuation
 // lines, the ranges of the blocks that hold inline content and the HTML
 // comment ranges. Text between those block ranges (for example a raw HTML
@@ -262,6 +272,8 @@ function markdownLinkNodes(
     } else if (token === "]" && openers.length) {
       const opener = openers.pop();
       const kind = opener.token === "[" ? "link" : "image";
+      // An opener that a link deactivated consumes its `]` and forms nothing.
+      if (opener.inactive) continue;
       const link =
         text[tokens.lastIndex] === "(" &&
         scanInlineLinkDestination(text, tokens.lastIndex + 1);
@@ -274,6 +286,7 @@ function markdownLinkNodes(
           end: link.end,
           destination: text.slice(link.start, link.end),
         });
+        if (kind === "link") deactivateLinkOpeners(openers);
         continue;
       }
       // Full, collapsed and shortcut references resolve through a definition.
@@ -300,6 +313,7 @@ function markdownLinkNodes(
         end: opener.start,
         destination: labels.get(identifier).destination,
       });
+      if (kind === "link") deactivateLinkOpeners(openers);
     }
   }
   // An image destination is an asset, not a document route. A definition that
