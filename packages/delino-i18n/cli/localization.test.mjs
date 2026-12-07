@@ -2101,6 +2101,22 @@ test("route identity reads Markdown escapes, character references and percent es
   );
 });
 
+test("literal backticks in link destinations stay in the localized destination", () => {
+  for (const [source, localized] of [
+    ["[A](/`a`)", "[A](/ko/`a`)"],
+    ["[A](</`a`>)", "[A](</ko/`a`>)"],
+    ["[A](/a`b`c)", "[A](/ko/a`b`c)"],
+    ["[A](</a`b`c>)", "[A](</ko/a`b`c>)"],
+    ["[A]: </`a`>\n", "[A]: </ko/`a`>\n"],
+    // A real code span stays code, so the link inside it is not rewritten.
+    ["`[A](/guide)` [B](/guide)", "`[A](/guide)` [B](/ko/guide)"],
+  ]) {
+    const result = localizeLinks(source, "ko", "en");
+    assert.equal(result, localized, source);
+    assert.equal(result.includes("\u0000"), false, source);
+  }
+});
+
 test("link destination scanning composes with reference definitions", () => {
   // A reference definition that starts a paragraph keeps being localized,
   // while a backtick in a later inline link title does not open a code span.
