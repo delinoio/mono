@@ -354,6 +354,13 @@ export class OwnSandClient {
         if (sandbox === undefined) {
           throw new OwnSandError("CreateSandbox returned no sandbox");
         }
+        // An empty ID would make every later call on the handle send an empty
+        // sandbox ID, which the service rejects as invalid.
+        if (sandbox.sandboxId === "") {
+          throw new OwnSandError(
+            "CreateSandbox returned a sandbox without an ID",
+          );
+        }
         return this.#handle(sandbox.sandboxId, organizationId, sandbox);
       }
       const { error } = result;
