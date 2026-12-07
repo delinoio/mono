@@ -195,6 +195,8 @@ func TestTickRetriesVMExitAfterCallerDeleteCannotRecordRevision(t *testing.T) {
 				if len(updates) != 2 || updates[0].GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETING ||
 					updates[0].GetRevision().GetCounter() <= live.GetRevision().GetCounter() ||
 					updates[1].GetRevision().GetCounter() <= updates[0].GetRevision().GetCounter() ||
+					updates[1].GetSandboxId() != id || updates[1].GetState() != tc.state || updates[1].GetEndReason() != tc.reason ||
+					updates[1].GetRevision().GetEpoch() != entry.GetRevision().GetEpoch() ||
 					updates[1].GetRevision().GetCounter() != entry.GetRevision().GetCounter() {
 					t.Fatalf("published updates = %v, want DELETING followed by the terminal entry", updates)
 				}
