@@ -4014,13 +4014,31 @@ describe("ToastRegion", () => {
     const bound = "var(--dui-toast-max-block)";
 
     test("bounds the block size by the edge offsets, safe areas and keyboard", () => {
+      // The base rule carries the `100vh` fallback only; a second custom
+      // property declaration with `100dvh` would win the cascade even in a
+      // browser without `dvh`, and `max-height` would become `none` there.
       const region = block(".dui-toast-region");
-      const declarations = region.match(/--dui-toast-max-block:[^;]+;/g) ?? [];
-      // A `100vh` fallback first, then the `100dvh` value.
-      expect(declarations).toHaveLength(2);
-      expect(declarations[0]).toContain("100vh");
-      expect(declarations[1]).toContain("100dvh");
-      for (const declaration of declarations) {
+      const base = region.match(/--dui-toast-max-block:[^;]+;/g) ?? [];
+      expect(base).toHaveLength(1);
+      expect(base[0]).toContain("100vh");
+      expect(base[0]).not.toContain("dvh");
+      // The `100dvh` value applies only where the browser supports `dvh`.
+      const supports = findAtRuleBlock(css, "@supports (height: 100dvh)");
+      expect(supports).not.toBeNull();
+      const dynamic = findRuleBlock(supports ?? "", ".dui-toast-region");
+      expect(dynamic).not.toBeNull();
+      const dynamicDeclarations =
+        dynamic?.match(/--dui-toast-max-block:[^;]+;/g) ?? [];
+      expect(dynamicDeclarations).toHaveLength(1);
+      expect(dynamicDeclarations[0]).toContain("100dvh");
+      expect(dynamicDeclarations[0]).not.toContain("100vh");
+      // The `@supports` rule holds the only `dvh` toast bound in the stylesheet.
+      expect(css.match(/--dui-toast-max-block:[^;]*dvh/g)).toHaveLength(1);
+      // The `@supports` rule comes after the base rule so it wins the cascade.
+      expect(css.indexOf("@supports (height: 100dvh)")).toBeGreaterThan(
+        css.indexOf(".dui-toast-region {"),
+      );
+      for (const declaration of [base[0], dynamicDeclarations[0]]) {
         expect(declaration).toContain("32px");
         expect(declaration).toContain("env(safe-area-inset-top, 0px)");
         expect(declaration).toContain("env(safe-area-inset-bottom, 0px)");

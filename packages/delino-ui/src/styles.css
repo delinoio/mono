@@ -833,14 +833,11 @@
   /* Reset the browser's top-layer popover insets and auto margins. */
   .dui-toast-region {
     /* The block size left between the 16px edge offsets, the safe areas and
-       the on-screen keyboard. The region and the toasts never grow past it;
-       the `100vh` declaration is the fallback for browsers without `dvh`. */
+       the on-screen keyboard. The region and the toasts never grow past it.
+       This `100vh` value is the fallback for browsers without `dvh`; the
+       `@supports` rule below replaces it where `dvh` works. */
     --dui-toast-max-block: calc(
       100vh - 32px - env(safe-area-inset-top, 0px) -
-        env(safe-area-inset-bottom, 0px) - var(--keyboard-inset, 0px)
-    );
-    --dui-toast-max-block: calc(
-      100dvh - 32px - env(safe-area-inset-top, 0px) -
         env(safe-area-inset-bottom, 0px) - var(--keyboard-inset, 0px)
     );
     position: fixed;
@@ -873,6 +870,22 @@
     background: none;
     translate: -50% 0;
     font-family: var(--dui-font-family);
+  }
+
+  /* Workaround: a second `100dvh` declaration of the same unregistered custom
+     property cannot be a fallback. The later token stream always wins the
+     cascade, and where `dvh` is unknown the `var()` substitution is invalid at
+     computed-value time, so `max-height` becomes `none`. The `@supports` rule
+     applies the `100dvh` value only where `dvh` parses. Remove this rule, and
+     move the `100dvh` value into the declaration above, when `dvh` is
+     supported by every browser the package targets. */
+  @supports (height: 100dvh) {
+    .dui-toast-region {
+      --dui-toast-max-block: calc(
+        100dvh - 32px - env(safe-area-inset-top, 0px) -
+          env(safe-area-inset-bottom, 0px) - var(--keyboard-inset, 0px)
+      );
+    }
   }
 
   .dui-toast-region[data-side="top"] {
