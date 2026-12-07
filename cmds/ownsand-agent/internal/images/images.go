@@ -120,6 +120,11 @@ func InvalidDir(dir string) string { return dir + ".invalid" }
 // interruption between the two renames of Install.
 var rename = os.Rename
 
+// renameFunc has the signature of os.Rename. Install and Recover read the
+// package-level rename once per call and pass it down, so a test can also
+// inject a rename that only one invocation uses.
+type renameFunc = func(oldpath, newpath string) error
+
 // MacOSStorage checks that the installed disk and auxiliary storage are
 // regular files at their expected names. It returns the disk's file info
 // so create can also check its logical size.
@@ -271,7 +276,7 @@ func recoverWithLocks(dir string, guestOS ownsandv1.GuestOs, acquire func(string
 		return RecoverNone, fmt.Errorf("images: recover %s: %w", dir, err)
 	}
 	defer publication.releaseAndLog()
-	return recoverLocked(dir, guestOS)
+	return recoverLocked(dir, guestOS, rename)
 }
 
 // ErrIncompleteBaseImage means the published directory does not hold a
@@ -462,8 +467,10 @@ func recoveryNeeded(dir string, guestOS ownsandv1.GuestOs) (RecoverResult, bool)
 	return RecoverNone, true
 }
 
-// recoverLocked requires the build lock and exclusive publication access.
-func recoverLocked(dir string, guestOS ownsandv1.GuestOs) (RecoverResult, error) {
+// recoverLocked requires the build lock and exclusive publication access. It
+// moves directories with renameFn so a caller can scope an injected rename to
+// one invocation.
+func recoverLocked(dir string, guestOS ownsandv1.GuestOs, renameFn renameFunc) (RecoverResult, error) {
 	if res, needed := recoveryNeeded(dir, guestOS); !needed {
 		return res, nil
 	}
@@ -474,14 +481,14 @@ func recoverLocked(dir string, guestOS ownsandv1.GuestOs) (RecoverResult, error)
 		if err := os.RemoveAll(invalid); err != nil {
 			return RecoverNone, fmt.Errorf("images: recover %s: %w", dir, err)
 		}
-		if err := rename(dir, invalid); err != nil {
+		if err := renameFn(dir, invalid); err != nil {
 			return RecoverNone, fmt.Errorf("images: recover %s: move the invalid image aside: %w", dir, err)
 		}
 		slog.Warn("moved an invalid image directory aside before restoring the backup", "dir", dir, "invalid_dir", invalid)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return RecoverNone, fmt.Errorf("images: recover %s: %w", dir, err)
 	}
-	if err := rename(old, dir); err != nil {
+	if err := renameFn(old, dir); err != nil {
 		return RecoverNone, fmt.Errorf("images: recover %s: restore the backup: %w", dir, err)
 	}
 	slog.Warn("restored the previous image after an interrupted install", "dir", dir, "backup_dir", old)
@@ -513,12 +520,19 @@ func Resolve(dir string, guestOS ownsandv1.GuestOs) (Metadata, error) {
 // place. Once the exchange starts, Install follows the recovery rules above
 // even if ctx ends.
 func Install(ctx context.Context, dir string, guestOS ownsandv1.GuestOs) error {
+	return install(ctx, dir, guestOS, rename)
+}
+
+// install implements Install and moves directories with renameFn. Tests pass
+// their own renameFn to scope an injected failure or pause to one call instead
+// of swapping the package-level rename that another goroutine may still read.
+func install(ctx context.Context, dir string, guestOS ownsandv1.GuestOs, renameFn renameFunc) error {
 	lock, err := waitLock(ctx, publicationLockPath(dir), exclusiveLock)
 	if err != nil {
 		return fmt.Errorf("images: install %s: %w", dir, err)
 	}
 	defer lock.releaseAndLog()
-	if _, err := recoverLocked(dir, guestOS); err != nil {
+	if _, err := recoverLocked(dir, guestOS, renameFn); err != nil {
 		return err
 	}
 	build := BuildDir(dir)
@@ -535,18 +549,18 @@ func Install(ctx context.Context, dir string, guestOS ownsandv1.GuestOs) error {
 		return err
 	}
 	moved := true
-	if err := rename(dir, old); err != nil {
+	if err := renameFn(dir, old); err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 		moved = false
 	}
-	if err := rename(build, dir); err != nil {
+	if err := renameFn(build, dir); err != nil {
 		if !moved {
 			return err
 		}
 		// Put the old image back so a failed install keeps it.
-		if rerr := rename(old, dir); rerr != nil {
+		if rerr := renameFn(old, dir); rerr != nil {
 			slog.Error("restoring the old image after a failed install failed; the next recovery restores it from the backup",
 				"dir", dir, "backup_dir", old, "error", rerr)
 			return errors.Join(err, fmt.Errorf("images: restore the old image: %w", rerr))
