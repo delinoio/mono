@@ -15,19 +15,44 @@ import (
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
 )
 
-type countingUsage struct{ added chan int64 }
+// blockingUsage is a UsageRecorder whose Add reports the call it received and
+// then blocks until the test releases it. It stands for a slow usage store, so
+// the test can observe the drain while the interceptor accounts the finished
+// RPC.
+type blockingUsage struct {
+	entered chan gateUsageCall
+	release chan struct{}
+}
 
-func (c countingUsage) Add(_ string, _ ownsandv1.BillingMeter, _ time.Time, q int64) { c.added <- q }
+type gateUsageCall struct {
+	orgID    string
+	meter    ownsandv1.BillingMeter
+	quantity int64
+}
+
+func (b blockingUsage) Add(orgID string, meter ownsandv1.BillingMeter, _ time.Time, q int64) {
+	b.entered <- gateUsageCall{orgID: orgID, meter: meter, quantity: q}
+	<-b.release
+}
 
 // TestDrainUsageWaitsForRecordingRequest checks that DrainUsage returns only
-// after a billed unary RPC recorded its usage and ended, and that an RPC that
-// never ends makes it return ErrUsageDrainIncomplete when its context ends.
+// after the metering interceptor recorded the usage of a billed unary RPC
+// after its handler returned, and that an RPC that never ends makes it return
+// ErrUsageDrainIncomplete when its context ends.
+//
+// The handler records nothing itself: the usage comes from the interceptor
+// accounting step that runs after the handler, so a regression that skips that
+// step or leaves the gate before it makes this test fail.
 func TestDrainUsageWaitsForRecordingRequest(t *testing.T) {
 	t.Parallel()
+	const orgID = "0190f3a4-0000-7000-8000-000000000001"
 	s := &Service{Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)), Now: time.Now}
-	usage := countingUsage{added: make(chan int64, 1)}
+	usage := blockingUsage{entered: make(chan gateUsageCall, 1), release: make(chan struct{})}
+	releaseUsage := sync.OnceFunc(func() { close(usage.release) })
+	t.Cleanup(releaseUsage)
 	s.Usage = usage
 	m := &meterInterceptor{s: s}
 	const procedure = ownsandv1connect.SandboxServiceListSandboxesProcedure
@@ -38,16 +63,21 @@ func TestDrainUsageWaitsForRecordingRequest(t *testing.T) {
 	t.Cleanup(releaseHandler)
 	entered := make(chan struct{})
 	finished := make(chan struct{})
-	handler := m.WrapUnary(func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
+	handler := m.WrapUnary(func(context.Context, connect.AnyRequest) (connect.AnyResponse, error) {
 		close(entered)
 		<-release
-		// Record the usage the way the handler of an eligible request does.
-		s.recordUsage("0190f3a4-0000-7000-8000-000000000001", ownsandv1.BillingMeter_BILLING_METER_CLASS_B_RPC, 1)
 		return nil, nil
 	})
+	// The authentication interceptor and the handler fill these RPC fields
+	// before the metering interceptor reads them after the handler.
+	info := &rpcInfo{
+		principal:      auth.Principal{Kind: ownsandv1.PrincipalKind_PRINCIPAL_KIND_USER, ID: "0190f3a4-0000-7000-8000-0000000000aa"},
+		organizationID: orgID,
+	}
+	rpcCtx := context.WithValue(context.Background(), rpcInfoKey{}, info)
 	go func() {
 		defer close(finished)
-		_, _ = handler(context.Background(), fakeRequest{procedure: procedure})
+		_, _ = handler(rpcCtx, fakeRequest{procedure: procedure})
 	}()
 	select {
 	case <-entered:
@@ -55,7 +85,7 @@ func TestDrainUsageWaitsForRecordingRequest(t *testing.T) {
 		t.Fatal("timed out waiting for the billed handler to enter")
 	}
 
-	// Not drained while the request is running: a short context ends first.
+	// Not drained while the handler is running: a short context ends first.
 	short, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	err := s.DrainUsage(short)
 	cancel()
@@ -63,16 +93,37 @@ func TestDrainUsageWaitsForRecordingRequest(t *testing.T) {
 		t.Fatalf("DrainUsage with a running request = %v, want ErrUsageDrainIncomplete", err)
 	}
 
+	// Let the handler return. The interceptor then accounts the RPC, and the
+	// recorder blocks inside Add.
+	releaseHandler()
+	var call gateUsageCall
+	select {
+	case call = <-usage.entered:
+	case <-time.After(fixtureTimeout):
+		t.Fatal("the metering interceptor did not record usage after the handler returned")
+	}
+	if call.orgID != orgID || call.meter != ownsandv1.BillingMeter_BILLING_METER_CLASS_B_RPC || call.quantity != 1 {
+		t.Errorf("recorded usage = %+v, want organization %q, class B RPC meter, quantity 1", call, orgID)
+	}
+
+	// Not drained while the accounting of the finished RPC is blocked in Add.
+	short, cancel = context.WithTimeout(t.Context(), 20*time.Millisecond)
+	err = s.DrainUsage(short)
+	cancel()
+	if !errors.Is(err, ErrUsageDrainIncomplete) {
+		t.Fatalf("DrainUsage while usage accounting is blocked = %v, want ErrUsageDrainIncomplete", err)
+	}
 	drainCtx, cancelDrain := context.WithTimeout(t.Context(), fixtureTimeout)
 	defer cancelDrain()
 	drained := make(chan error, 1)
 	go func() { drained <- s.DrainUsage(drainCtx) }()
 	select {
 	case err := <-drained:
-		t.Fatalf("DrainUsage returned %v before the request ended", err)
+		t.Fatalf("DrainUsage returned %v before the usage accounting finished", err)
 	case <-time.After(20 * time.Millisecond):
 	}
-	releaseHandler()
+
+	releaseUsage()
 	select {
 	case err := <-drained:
 		if err != nil {
@@ -80,14 +131,6 @@ func TestDrainUsageWaitsForRecordingRequest(t *testing.T) {
 		}
 	case <-time.After(fixtureTimeout):
 		t.Fatal("timed out waiting for the background DrainUsage result")
-	}
-	select {
-	case q := <-usage.added:
-		if q != 1 {
-			t.Errorf("recorded quantity = %d", q)
-		}
-	default:
-		t.Error("the request recorded no usage before DrainUsage returned")
 	}
 	select {
 	case <-finished:
@@ -105,7 +148,7 @@ func TestDrainUsageWaitsForRecordingRequest(t *testing.T) {
 // such as the agent channel, does not hold the drain.
 func TestDrainUsageIgnoresUnbilledRPC(t *testing.T) {
 	t.Parallel()
-	s := &Service{Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)), Now: time.Now, Usage: countingUsage{added: make(chan int64, 1)}}
+	s := &Service{Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)), Now: time.Now, Usage: blockingUsage{entered: make(chan gateUsageCall, 1), release: make(chan struct{})}}
 	m := &meterInterceptor{s: s}
 	const fixtureTimeout = 5 * time.Second
 

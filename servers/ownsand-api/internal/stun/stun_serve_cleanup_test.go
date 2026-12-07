@@ -13,6 +13,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	pionstun "github.com/pion/stun/v3"
 )
 
 // cleanupPacketConn is a net.PacketConn whose ReadFrom either fails at once with
@@ -266,18 +268,31 @@ func (c *failingReadConn) ReadFrom(b []byte) (int, net.Addr, error) {
 	}
 }
 
-// blockingHandler blocks every record until release closes.
+// blockingHandler blocks every record until release closes and remembers the
+// messages that it has finished handling.
 type blockingHandler struct {
 	entered chan struct{}
 	release chan struct{}
 	once    sync.Once
+
+	mu      sync.Mutex
+	handled []string
 }
 
 func (h *blockingHandler) Enabled(context.Context, slog.Level) bool { return true }
-func (h *blockingHandler) Handle(context.Context, slog.Record) error {
+func (h *blockingHandler) Handle(_ context.Context, r slog.Record) error {
 	h.once.Do(func() { close(h.entered) })
 	<-h.release
+	h.mu.Lock()
+	h.handled = append(h.handled, r.Message)
+	h.mu.Unlock()
 	return nil
+}
+
+func (h *blockingHandler) handledMessages() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]string(nil), h.handled...)
 }
 func (h *blockingHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
 func (h *blockingHandler) WithGroup(string) slog.Handler      { return h }
@@ -315,5 +330,139 @@ func TestServeReadErrorReturnsWhileStatsSinkBlocks(t *testing.T) {
 		// fails the bubble if it leaks.
 		close(h.release)
 		synctest.Wait()
+	})
+}
+
+func newBlockingHandler() *blockingHandler {
+	return &blockingHandler{entered: make(chan struct{}), release: make(chan struct{})}
+}
+
+func enqueueBindingRequests(pc *fakePacketConn, count int) {
+	for i := range count {
+		src := &net.UDPAddr{IP: net.IPv4(192, 0, 2, byte(i+1)), Port: 4000}
+		pc.enqueue(pionstun.MustBuild(pionstun.TransactionID, pionstun.BindingRequest).Raw, src)
+	}
+}
+
+// A debug sink that blocks inside the send-failure record must not stop the
+// receive loop from answering the next request, must keep the failed-send
+// count, and must not keep Serve from closing the socket and returning within
+// the join bound once its context ends.
+func TestServeAnswersNextRequestWhileSendErrorSinkBlocks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pc := newFakePacketConn()
+		pc.failWrites = 1
+		h := newBlockingHandler()
+		s := New(slog.New(h), 2048, 8192)
+		s.statsJoinTimeout = time.Second
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- s.Serve(ctx, pc) }()
+
+		// The first response fails to send and its debug record stalls.
+		enqueueBindingRequests(pc, 2)
+		<-h.entered
+		synctest.Wait()
+		if got := pc.writtenTo(); len(got) != 1 || got[0].String() != "192.0.2.2:4000" {
+			t.Fatalf("responses written to %v while the sink blocks, want only 192.0.2.2:4000", got)
+		}
+		if req, resp, _ := s.Stats(); req != 2 || resp != 1 || s.sendFailed.Load() != 1 {
+			t.Fatalf("requests %d, responses %d, send failed %d; want 2, 1, 1", req, resp, s.sendFailed.Load())
+		}
+
+		start := time.Now()
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatalf("Serve returned %v, want nil after cancellation", err)
+		}
+		if elapsed := time.Since(start); elapsed != time.Second {
+			t.Errorf("Serve waited %s for the stalled sink, want the 1s bound", elapsed)
+		}
+		select {
+		case <-pc.closed:
+		default:
+			t.Error("Serve returned without closing the PacketConn")
+		}
+		// The abandoned logger exits without a record once the sink resumes.
+		close(h.release)
+		synctest.Wait()
+		if got := h.handledMessages(); len(got) != 1 {
+			t.Errorf("sink handled %v after release, want only the record that was in flight", got)
+		}
+	})
+}
+
+// While the sink is stalled, only the in-flight record and a bounded queue of
+// records wait for it; further send-failure records are dropped, and every
+// failure still counts.
+func TestServeBoundsSendFailureLoggingWhileSinkBlocks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const failures = 10
+		pc := newFakePacketConn()
+		pc.failWrites = failures
+		h := newBlockingHandler()
+		s := New(slog.New(h), 1<<20, 1<<20)
+		s.sendFailQueueSize = 2
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- s.Serve(ctx, pc) }()
+
+		// The first failure's record stalls inside the sink, then the
+		// remaining failures and one request that is answered follow.
+		enqueueBindingRequests(pc, 1)
+		<-h.entered
+		for i := 1; i <= failures; i++ {
+			src := &net.UDPAddr{IP: net.IPv4(192, 0, 2, byte(i+1)), Port: 4000}
+			pc.enqueue(pionstun.MustBuild(pionstun.TransactionID, pionstun.BindingRequest).Raw, src)
+		}
+		synctest.Wait()
+		if got := pc.writtenTo(); len(got) != 1 {
+			t.Fatalf("%d responses written while the sink blocks, want 1", len(got))
+		}
+		if got := s.sendFailed.Load(); got != failures {
+			t.Fatalf("send failed count %d, want %d", got, failures)
+		}
+
+		close(h.release)
+		synctest.Wait()
+		// One record in flight plus a queue of two.
+		got := h.handledMessages()
+		if len(got) != 3 {
+			t.Fatalf("sink handled %d records, want 3 (1 in flight + queue of 2): %v", len(got), got)
+		}
+		for _, msg := range got {
+			if msg != "stun_send_failed" {
+				t.Errorf("sink handled %q, want stun_send_failed", msg)
+			}
+		}
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatalf("Serve returned %v, want nil after cancellation", err)
+		}
+	})
+}
+
+// With a working sink, a failed send still logs its debug record.
+func TestServeLogsSendFailureDebugRecord(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pc := newFakePacketConn()
+		pc.failWrites = 1
+		h := newBlockingHandler()
+		close(h.release)
+		s := New(slog.New(h), 2048, 8192)
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- s.Serve(ctx, pc) }()
+
+		enqueueBindingRequests(pc, 1)
+		synctest.Wait()
+		if got := h.handledMessages(); len(got) != 1 || got[0] != "stun_send_failed" {
+			t.Fatalf("logged %v, want one stun_send_failed record", got)
+		}
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatalf("Serve returned %v, want nil after cancellation", err)
+		}
 	})
 }

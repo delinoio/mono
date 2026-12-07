@@ -917,3 +917,60 @@ func TestPartialCapabilityRecordIsNotReported(t *testing.T) {
 		t.Fatalf("complete record: %v %v", got, err)
 	}
 }
+
+// TestFailedEntitlementReportIsPermanent covers a macOS agent without the
+// virtualization entitlement: its complete report lists no guest OS and a
+// failed virtualization-entitlement check, which is a permanent mismatch for
+// every guest OS, unlike the partial record that lists only built images.
+func TestFailedEntitlementReportIsPermanent(t *testing.T) {
+	t.Parallel()
+	unentitled := func(id string) Device {
+		d := macDevice(id)
+		d.Capabilities = &ownsandv1.DeviceCapabilities{
+			FreeDiskBytes: 100 << 30,
+			HypervisorChecks: []*ownsandv1.HypervisorCheck{
+				{CheckId: "virtualization-framework", Passed: true},
+				{CheckId: CheckVirtualizationEntitlement, Passed: false, Detail: "the agent executable lacks the entitlement"},
+			},
+		}
+		return d
+	}
+	for _, guest := range []ownsandv1.GuestOs{ownsandv1.GuestOs_GUEST_OS_LINUX, ownsandv1.GuestOs_GUEST_OS_MACOS} {
+		req := linuxRequest()
+		req.GuestOS, req.BaseImage = guest, ownsandv1.BaseImage_BASE_IMAGE_UNSPECIFIED
+		req.HostOS, req.Arch = ownsandv1.HostOs_HOST_OS_MACOS, ownsandv1.Arch_ARCH_ARM64
+		d := unentitled("d1")
+		if _, err := Place(req, []Device{d}, now); code(err) != ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION {
+			t.Fatalf("guest %v: %v, want failed_precondition", guest, err)
+		}
+		req.DeviceID = "d1"
+		if _, err := Place(req, []Device{d}, now); code(err) != ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION {
+			t.Fatalf("guest %v with an explicit device: %v, want failed_precondition", guest, err)
+		}
+		// The permanent rule decides the code while the device is offline.
+		offline := unentitled("d1")
+		offline.Online = false
+		if _, err := Place(req, []Device{offline}, now); code(err) != ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION {
+			t.Fatalf("guest %v offline: %v, want failed_precondition", guest, err)
+		}
+	}
+
+	// A record without guest OS and without the failed check stays "not
+	// reported", also when it carries a passing entitlement check.
+	partial := macDevice("d2")
+	partial.Capabilities = &ownsandv1.DeviceCapabilities{
+		BuiltBaseImages:  []ownsandv1.BaseImage{ownsandv1.BaseImage_BASE_IMAGE_LINUX},
+		HypervisorChecks: []*ownsandv1.HypervisorCheck{{CheckId: CheckVirtualizationEntitlement, Passed: true}},
+	}
+	req := linuxRequest()
+	req.BaseImage = ownsandv1.BaseImage_BASE_IMAGE_UNSPECIFIED
+	req.HostOS, req.Arch = ownsandv1.HostOs_HOST_OS_MACOS, ownsandv1.Arch_ARCH_ARM64
+	if _, err := Place(req, []Device{partial}, now); code(err) != ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE {
+		t.Fatalf("partial record: %v, want unavailable", err)
+	}
+	// Another device that qualifies still gets the request.
+	got, err := Place(req, []Device{unentitled("d1"), macDevice("d3")}, now)
+	if err != nil || got.DeviceID != "d3" {
+		t.Fatalf("placement beside an unentitled device = %+v, %v", got, err)
+	}
+}
