@@ -256,6 +256,14 @@ func (v *vm) attachSystem(sys *system) {
 	done := make(chan struct{})
 	v.mu.Lock()
 	v.sys, v.watchDone = sys, done
+	if sys.pending != nil {
+		// A system with a pending create has no exit to wait for yet: the
+		// stop settles the create first. No watcher runs, so stopVM has none
+		// to join.
+		v.watchDone = nil
+		v.mu.Unlock()
+		return
+	}
 	v.mu.Unlock()
 	go func() {
 		defer close(done)
@@ -511,10 +519,10 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 	// keeps the registration and the VM directory and only logs: Running,
 	// Close and the sandbox manager's retry of the failed create stop the VM
 	// again through Delete.
-	cleanup := func() {
+	cleanupErr := func() error {
 		if err := r.stopVM(v); err != nil {
 			r.logger.Error("failed create keeps the VM registration and directory because the stop is not confirmed", "sandbox_id", v.id, "error", err)
-			return
+			return err
 		}
 		r.mu.Lock()
 		if r.vms[spec.SandboxID] == v {
@@ -524,7 +532,9 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 		if err := removeAll(spec.Dir); err != nil {
 			r.logger.Warn("remove VM directory failed", "sandbox_id", v.id, "error", err)
 		}
+		return nil
 	}
+	cleanup := func() { _ = cleanupErr() }
 	dirReady := false
 	prepareDir := func() error {
 		if err := r.resetVMDir(spec.SandboxID, spec.Dir); err != nil {
@@ -575,6 +585,18 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 	}
 	sys, err := ops.createSystem(id, newComputeSystemDoc(vs))
 	if err != nil {
+		if sys != nil {
+			// The compute system may exist although its create did not
+			// finish: the exit callback failed or the result of a submitted
+			// create is unconfirmed. Track it, so that the cleanup stops it
+			// and confirms the stop before it unregisters the VM and removes
+			// the disk.
+			v.attachSystem(sys)
+			if cleanupError := cleanupErr(); cleanupError != nil {
+				return nil, errors.Join(err, fmt.Errorf("hcsrt: cleanup of the failed create: %w", cleanupError))
+			}
+			return nil, err
+		}
 		cleanup()
 		return nil, err
 	}
@@ -1114,6 +1136,12 @@ var stopSystemTimeout = stopTimeout
 // after closure. An unconfirmed stop returns errStopUnconfirmed so a retry
 // can reopen the system by ID.
 func (r *Runtime) stopSystem(sandboxID string, sys *system) error {
+	if sys.pending != nil {
+		done, err := r.settleCreate(sandboxID, sys)
+		if err != nil || done {
+			return err
+		}
+	}
 	termErr := sys.terminate()
 	if termErr != nil {
 		r.logger.Warn("terminate VM failed", "sandbox_id", sandboxID, "error", termErr)
@@ -1130,6 +1158,38 @@ func (r *Runtime) stopSystem(sandboxID string, sys *system) error {
 		return fmt.Errorf("%w: sandbox %s: terminate: %w; wait for exit: %w", errStopUnconfirmed, sandboxID, termErr, waitErr)
 	}
 	return fmt.Errorf("%w: sandbox %s: %w", errStopUnconfirmed, sandboxID, waitErr)
+}
+
+// settleCreate resolves the pending create of sys before a stop. The HCS can
+// still finish a create whose wait timed out, so the system is neither absent
+// nor stoppable until the create has a result:
+//   - a failed create means that no compute system exists: the system is
+//     released and the stop is confirmed (done is true);
+//   - a create that finished without a handle (the HCS returned none when the
+//     wait ended) is stopped through a new handle opened by ID (done is true);
+//   - a create that finished with a handle goes on with the normal stop (done
+//     is false);
+//   - a create without a result keeps the pending state and the handle of sys
+//     and returns an error that wraps errStopUnconfirmed, so a retry waits for
+//     the result again.
+func (r *Runtime) settleCreate(sandboxID string, sys *system) (done bool, err error) {
+	created, waitErr := sys.pending.settle(stopSystemTimeout)
+	if waitErr != nil {
+		r.logger.Error("the result of the submitted create is unconfirmed", "sandbox_id", sandboxID, "error", waitErr)
+		return true, fmt.Errorf("%w: sandbox %s: wait for the create result: %w", errStopUnconfirmed, sandboxID, waitErr)
+	}
+	sys.pending = nil
+	if !created {
+		r.logger.Warn("the submitted create failed, so no compute system exists", "sandbox_id", sandboxID)
+		sys.close()
+		sys.markExited()
+		return true, nil
+	}
+	if sys.handle == 0 {
+		sys.close()
+		return true, r.stopOrphanByID(sandboxID, sys.id)
+	}
+	return false, nil
 }
 
 // stopVM stops the VM of v, if it runs, and its network stack. It returns an
@@ -1167,6 +1227,12 @@ func (r *Runtime) stopVM(v *vm) error {
 	}
 	v.mu.Lock()
 	v.stopUnconfirmed = stopErr != nil
+	if stopErr != nil && sys != nil && sys.pending != nil {
+		// The create of sys has no result yet, so its handle is not closed and
+		// the next stop settles the same create. There is no handle to reopen
+		// by ID.
+		v.sys = sys
+	}
 	v.mu.Unlock()
 	if stopErr == nil {
 		// A VM without a compute system has nothing else that closes exited.
@@ -1201,7 +1267,13 @@ var openSystemFunc = openSystem
 // reason and when the system opened but its exit is not confirmed (the error
 // wraps errStopUnconfirmed).
 func (r *Runtime) stopOrphan(sandboxID string) error {
-	sys, err := openSystemFunc(systemID(sandboxID))
+	return r.stopOrphanByID(sandboxID, systemID(sandboxID))
+}
+
+// stopOrphanByID is stopOrphan for a compute system with the given HCS ID.
+// sandboxID only labels the logs and errors.
+func (r *Runtime) stopOrphanByID(sandboxID, computeID string) error {
+	sys, err := openSystemFunc(computeID)
 	if err != nil {
 		if isNotFoundOrStopped(err) {
 			return nil
