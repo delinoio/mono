@@ -266,6 +266,13 @@ func TestDeleteWithoutSandboxClosesThePeerSession(t *testing.T) {
 	if info := s.Info(); !proto.Equal(info, seeded) {
 		t.Fatalf("Delete changed the handle record: %v, want %v", info, seeded)
 	}
+	// The empty reply still deleted the sandbox on the server side.
+	cp.mu.Lock()
+	state := cp.state
+	cp.mu.Unlock()
+	if state != ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
+		t.Fatalf("server sandbox state = %v, want DELETED", state)
+	}
 	// The closed handle rejects a later peer-to-peer operation.
 	_, err = s.Exec(context.Background(), ExecParams{Command: []string{"run"}})
 	requireHandleClosed(t, err)
