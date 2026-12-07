@@ -2142,8 +2142,12 @@ func TestCursorWatchOffersFailedEntryAgainDuringOverflow(t *testing.T) {
 		return slices.Contains(cursors, "overflow") && w.cursor.Streams() == 1
 	})
 	close(resume)
-	eventually(t, "the failed claim attempt", func() bool {
-		return slices.Contains(claimAttempts(w.cursor), early.ID) && strings.Contains(w.env.Logs.String(), "agent_admit_failed")
+	// The watcher admits one entry at a time. It starts the claim of the next
+	// queued entry, stale-0, only after it recorded the failure of early, so
+	// the attempt for stale-0 shows that the recovery list finds the failure.
+	eventually(t, "the claim attempt after the failed claim", func() bool {
+		attempts := claimAttempts(w.cursor)
+		return slices.Contains(attempts, early.ID) && slices.Contains(attempts, "stale-0")
 	})
 
 	// A later list overflows again with the same prefix.
@@ -2163,6 +2167,9 @@ func TestCursorWatchOffersFailedEntryAgainDuringOverflow(t *testing.T) {
 	}
 	if n != 2 {
 		t.Fatalf("claim attempts of %q = %d, want 2", early.ID, n)
+	}
+	if got := w.cursor.ClaimCount(early.ID); got != 1 {
+		t.Fatalf("successful claims of %q = %d, want 1", early.ID, got)
 	}
 }
 
