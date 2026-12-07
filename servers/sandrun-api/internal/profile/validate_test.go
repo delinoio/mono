@@ -147,34 +147,54 @@ func TestValidateRejects(t *testing.T) {
 }
 
 func TestAgentGuestOSes(t *testing.T) {
+	const (
+		codexNoGuestOS = "invalid_argument: invalid guest_os: no guest OS is verified for OPENAI_CODEX yet"
+		// Codex profiles accept at most five minutes of queue wait. The
+		// shared dev profile waits ten minutes, so a Codex row that kept it
+		// could fail on the queue wait instead of the guest OS.
+		codexQueueWait = 5 * time.Minute
+	)
 	for _, tc := range []struct {
 		vendor sandrunv1.AgentVendor
 		guest  sandrunv1.GuestOs
 		ok     bool
+		// wantErr is the exact error of a rejected row.
+		wantErr string
 	}{
-		{sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, linux, true},
-		{sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, macos, true},
-		{sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, windows, false},
+		{sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, linux, true, ""},
+		{sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, macos, true, ""},
+		{sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, windows, false, "invalid_argument: invalid guest_os: " + sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE.String() + " does not support " + windows.String()},
 		// Cursor and Devin support Linux, macOS and Windows workers.
-		{sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR, linux, true},
-		{sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR, macos, true},
-		{sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR, windows, true},
-		{sandrunv1.AgentVendor_AGENT_VENDOR_DEVIN, linux, true},
-		{sandrunv1.AgentVendor_AGENT_VENDOR_DEVIN, macos, true},
-		{sandrunv1.AgentVendor_AGENT_VENDOR_DEVIN, windows, true},
+		{sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR, linux, true, ""},
+		{sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR, macos, true, ""},
+		{sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR, windows, true, ""},
+		{sandrunv1.AgentVendor_AGENT_VENDOR_DEVIN, linux, true, ""},
+		{sandrunv1.AgentVendor_AGENT_VENDOR_DEVIN, macos, true, ""},
+		{sandrunv1.AgentVendor_AGENT_VENDOR_DEVIN, windows, true, ""},
 		// Interim rule: no guest OS is verified for Codex yet, although the
 		// adapter has scripts for the candidates.
-		{sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX, linux, false},
-		{sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX, macos, false},
-		{sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX, windows, false},
+		{sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX, linux, false, codexNoGuestOS},
+		{sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX, macos, false, codexNoGuestOS},
+		{sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX, windows, false, codexNoGuestOS},
 	} {
 		p := agentProfile(tc.guest)
 		p.BaseImage, p.TemplateID = 0, "01900000-0000-7000-8000-000000000002"
+		if tc.vendor == sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX {
+			p.MaxQueueWait = codexQueueWait
+		}
 		// The vendor table lists the guest OSes of the adapters. The
 		// production rules also reject WINDOWS (see TestWindowsGuestRejected).
-		err := Rules{WindowsGuests: true}.Validate(p, tc.vendor)
-		if (err == nil) != tc.ok {
-			t.Errorf("%v on %v: %v", tc.vendor, tc.guest, err)
+		// The Codex rows use an empty verified set, so the guest OS is the
+		// only defect that can reject them.
+		err := Rules{WindowsGuests: true, CodexGuestOSes: nil}.Validate(p, tc.vendor)
+		if tc.ok {
+			if err != nil {
+				t.Errorf("%v on %v: %v", tc.vendor, tc.guest, err)
+			}
+			continue
+		}
+		if connect.CodeOf(err) != connect.CodeInvalidArgument || err == nil || err.Error() != tc.wantErr {
+			t.Errorf("%v on %v: %v, want %s", tc.vendor, tc.guest, err, tc.wantErr)
 		}
 	}
 }
@@ -272,7 +292,9 @@ func TestWorkspacePaths(t *testing.T) {
 		{linux, `C:\work`, false},
 		{linux, "/a//b", false},
 		{linux, "/a/./b", false},
-		{linux, "/" + strings.Repeat("a", 1024), false},
+		// TestWorkspacePathByteLimits covers the 1024-byte total limit with a
+		// short final segment, so that it does not depend on the final segment
+		// limit.
 		{0, "/a", false},
 		// The final segment leaves room for the longest sibling name.
 		{linux, "/" + strings.Repeat("a", MaxWorkspaceFinalSegment), true},
@@ -339,6 +361,80 @@ func TestWorkspacePaths(t *testing.T) {
 		if got := ValidWorkspacePath(tc.guest, tc.path); got != tc.ok {
 			t.Errorf("%v %q = %v", tc.guest, tc.path, got)
 		}
+	}
+}
+
+// workspacePathOfLength returns a workspace path of exactly total bytes whose
+// final segment has final bytes. The parent segments have at most 200 bytes,
+// which is below every per-component limit, so only the total limit and the
+// final segment limit can reject the path. prefix is "" for a POSIX path and
+// "C:" for a Windows path.
+func workspacePathOfLength(prefix, sep string, total, final int) string {
+	var b strings.Builder
+	b.WriteString(prefix)
+	// remaining counts the bytes of the parent segments with their separators.
+	remaining := total - len(prefix) - len(sep) - final
+	for remaining > 0 {
+		seg := min(remaining-len(sep), 200)
+		// Do not leave a remainder that is only a separator.
+		if remaining-len(sep)-seg == len(sep) {
+			seg--
+		}
+		b.WriteString(sep + strings.Repeat("p", seg))
+		remaining -= len(sep) + seg
+	}
+	b.WriteString(sep + strings.Repeat("f", final))
+	return b.String()
+}
+
+// TestWorkspacePathByteLimits checks the total limit of 1024 bytes and the
+// final segment limit of 191 bytes independently. The limits are literals,
+// not the exported constant, so that raising the constant fails the test. A
+// total-limit case has a short final segment and a final-segment case stays
+// under the total limit, so removing either clause fails its own cases.
+func TestWorkspacePathByteLimits(t *testing.T) {
+	const (
+		totalLimit        = 1024
+		finalSegmentLimit = 191
+		shortFinal        = 8
+	)
+	if MaxWorkspaceFinalSegment != finalSegmentLimit || maxWorkspacePath != totalLimit {
+		t.Errorf("limits = %d total, %d final segment, want %d and %d", maxWorkspacePath, MaxWorkspaceFinalSegment, totalLimit, finalSegmentLimit)
+	}
+	for _, g := range []struct {
+		guest  sandrunv1.GuestOs
+		prefix string
+		sep    string
+	}{
+		{linux, "", "/"},
+		{macos, "", "/"},
+		{windows, "C:", `\`},
+	} {
+		check := func(name, path string, want bool) {
+			t.Helper()
+			if got := ValidWorkspacePath(g.guest, path); got != want {
+				t.Errorf("%v %s (%d bytes, final segment %d bytes) = %v, want %v", g.guest, name, len(path), len(path)-strings.LastIndex(path, g.sep)-1, got, want)
+			}
+		}
+		at := workspacePathOfLength(g.prefix, g.sep, totalLimit, shortFinal)
+		over := workspacePathOfLength(g.prefix, g.sep, totalLimit+1, shortFinal)
+		if len(at) != totalLimit || len(over) != totalLimit+1 {
+			t.Fatalf("fixture lengths %d and %d", len(at), len(over))
+		}
+		check("1024 total bytes", at, true)
+		check("1025 total bytes", over, false)
+		check("191 byte final segment", workspacePathOfLength(g.prefix, g.sep, 400, finalSegmentLimit), true)
+		check("192 byte final segment", workspacePathOfLength(g.prefix, g.sep, 400, finalSegmentLimit+1), false)
+		// The final segment limit also holds at the total limit.
+		check("191 byte final segment at 1024 total bytes", workspacePathOfLength(g.prefix, g.sep, totalLimit, finalSegmentLimit), true)
+		check("192 byte final segment at 1024 total bytes", workspacePathOfLength(g.prefix, g.sep, totalLimit, finalSegmentLimit+1), false)
+		// The limit counts UTF-8 bytes, not characters: 95 two-byte characters
+		// and one ASCII byte are 191 bytes, and 96 two-byte characters are 192.
+		prefix := g.prefix + g.sep + "work" + g.sep
+		check("191 byte multibyte final segment", prefix+strings.Repeat("é", 95)+"a", true)
+		check("192 byte multibyte final segment", prefix+strings.Repeat("é", 96), false)
+		check("191 byte three-byte final segment", prefix+strings.Repeat("€", 63)+"aa", true)
+		check("192 byte three-byte final segment", prefix+strings.Repeat("€", 64), false)
 	}
 }
 

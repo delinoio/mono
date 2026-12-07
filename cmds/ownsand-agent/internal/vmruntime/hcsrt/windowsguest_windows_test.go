@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,11 +17,13 @@ import (
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
 	"golang.org/x/sys/windows"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/images"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 )
 
 func TestCheckWindowsResources(t *testing.T) {
@@ -411,5 +415,287 @@ func TestCapabilitiesDefersWindowsImageWithoutDroppingGuestOS(t *testing.T) {
 	caps = r.Capabilities(t.Context())
 	if !slices.Contains(caps.BaseImages, ownsandv1.BaseImage_BASE_IMAGE_WINDOWS) || len(caps.Deferred) != 0 {
 		t.Errorf("after the install: BaseImages = %v, Deferred = %+v", caps.BaseImages, caps.Deferred)
+	}
+}
+
+// withWindowsGuestHostArch sets the host architecture that Windows guest
+// support is gated on, so a test covers x64 and Arm64 on any host.
+func withWindowsGuestHostArch(t *testing.T, arch string) {
+	t.Helper()
+	orig := windowsGuestHostArch
+	windowsGuestHostArch = arch
+	t.Cleanup(func() { windowsGuestHostArch = orig })
+}
+
+// capabilityChecks returns the hypervisor check with id.
+func capabilityCheck(caps vmruntime.Capabilities, id string) *ownsandv1.HypervisorCheck {
+	for _, c := range caps.Checks {
+		if c.GetCheckId() == id {
+			return c
+		}
+	}
+	return nil
+}
+
+func TestCapabilitiesWindowsGuestDependsOnHostArchitecture(t *testing.T) {
+	stubInventory(t, nil, nil, nil)
+	origElevated := processElevated
+	processElevated = func() bool { return true }
+	t.Cleanup(func() { processElevated = origElevated })
+	dir := filepath.Join(t.TempDir(), "windows")
+	writeWindowsGeneration(t, dir, images.WindowsDisk, "x64-image", 2, 2048)
+	r := &Runtime{opts: Options{WindowsImage: dir}}
+
+	t.Run("amd64 advertises the Windows guest and image", func(t *testing.T) {
+		withWindowsGuestHostArch(t, "amd64")
+		caps := r.Capabilities(t.Context())
+		if !slices.Contains(caps.GuestOSes, ownsandv1.GuestOs_GUEST_OS_WINDOWS) || !slices.Contains(caps.BaseImages, ownsandv1.BaseImage_BASE_IMAGE_WINDOWS) {
+			t.Errorf("GuestOSes %v, BaseImages %v, want Windows in both", caps.GuestOSes, caps.BaseImages)
+		}
+		if c := capabilityCheck(caps, checkWindowsImage); c == nil || !c.GetPassed() {
+			t.Errorf("Windows image check = %v, want a passing check", c)
+		}
+	})
+	t.Run("arm64 advertises neither and names the constraint", func(t *testing.T) {
+		withWindowsGuestHostArch(t, "arm64")
+		caps := r.Capabilities(t.Context())
+		if slices.Contains(caps.GuestOSes, ownsandv1.GuestOs_GUEST_OS_WINDOWS) || slices.Contains(caps.BaseImages, ownsandv1.BaseImage_BASE_IMAGE_WINDOWS) {
+			t.Errorf("GuestOSes %v, BaseImages %v, want no Windows guest or image", caps.GuestOSes, caps.BaseImages)
+		}
+		if !slices.Contains(caps.GuestOSes, ownsandv1.GuestOs_GUEST_OS_LINUX) {
+			t.Errorf("GuestOSes = %v, want the Linux guest kept", caps.GuestOSes)
+		}
+		c := capabilityCheck(caps, checkWindowsImage)
+		if c == nil || c.GetPassed() || !strings.Contains(c.GetDetail(), "x64") || !strings.Contains(c.GetDetail(), "arm64") {
+			t.Errorf("Windows image check = %v, want a failing check that names the x64 constraint", c)
+		}
+		if len(caps.Deferred) != 0 {
+			t.Errorf("Deferred = %+v, want none", caps.Deferred)
+		}
+	})
+}
+
+func TestCreateWindowsOnArm64IsUnsupportedBeforeDiskPreparation(t *testing.T) {
+	for _, tc := range []struct {
+		arch    string
+		wantErr bool
+	}{{"arm64", true}, {"386", true}, {"amd64", false}} {
+		t.Run(tc.arch, func(t *testing.T) {
+			withWindowsGuestHostArch(t, tc.arch)
+			dir := t.TempDir()
+			// No Windows image exists: an x64 host fails later, in disk
+			// preparation, with a different error; an Arm64 host stops first.
+			r := &Runtime{opts: Options{WindowsImage: filepath.Join(dir, "windows"), VMsDir: filepath.Join(dir, "vms")}}
+			_, err := r.Create(t.Context(), vmruntime.Spec{
+				SandboxID: "sb", Dir: filepath.Join(dir, "vms", "sb"), GuestOS: ownsandv1.GuestOs_GUEST_OS_WINDOWS,
+				NetworkMode: ownsandv1.NetworkMode_NETWORK_MODE_NONE,
+			})
+			unsupportedHost := err != nil && errors.Is(err, vmruntime.ErrUnsupported) && strings.Contains(err.Error(), "x64")
+			if unsupportedHost != tc.wantErr {
+				t.Fatalf("Create = %v, want an x64 host constraint error: %v", err, tc.wantErr)
+			}
+			if _, statErr := os.Stat(filepath.Join(dir, "vms", "sb")); tc.wantErr && !os.IsNotExist(statErr) {
+				t.Errorf("the VM directory exists after the rejected create: %v", statErr)
+			}
+		})
+	}
+}
+
+func TestHyperVCheckCanceledStartsNoEnumeration(t *testing.T) {
+	origLoad, origEnum := hcsLoadFunc, enumerateSystemsFunc
+	enumerated := 0
+	hcsLoadFunc = func() error { return nil }
+	enumerateSystemsFunc = func(context.Context, string) ([]systemProperties, error) {
+		enumerated++
+		return nil, nil
+	}
+	t.Cleanup(func() { hcsLoadFunc, enumerateSystemsFunc = origLoad, origEnum })
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	passed, detail := hyperVCheck(ctx, func() bool { return true })
+	if passed || enumerated != 0 || !strings.Contains(detail, "canceled") {
+		t.Fatalf("hyperVCheck = %t, %q after %d enumerations, want a canceled failure and none", passed, detail, enumerated)
+	}
+}
+
+func TestHyperVCheckPassesTheProbeContextToTheEnumeration(t *testing.T) {
+	origLoad, origEnum := hcsLoadFunc, enumerateSystemsFunc
+	hcsLoadFunc = func() error { return nil }
+	t.Cleanup(func() { hcsLoadFunc, enumerateSystemsFunc = origLoad, origEnum })
+	type key struct{}
+	ctx := context.WithValue(t.Context(), key{}, "probe")
+	var got any
+	enumerateSystemsFunc = func(ctx context.Context, _ string) ([]systemProperties, error) {
+		got = ctx.Value(key{})
+		return []systemProperties{}, nil
+	}
+	if passed, detail := hyperVCheck(ctx, func() bool { return true }); !passed || got != "probe" {
+		t.Fatalf("hyperVCheck = %t, %q, context value %v, want success with the probe context", passed, detail, got)
+	}
+}
+
+// clockGuestFixture is an in-process HTTP/2 guest that holds its SetClock
+// reply. It listens on an in-memory listener, so the test depends on no
+// loopback interface, address family or firewall rule.
+type clockGuestFixture struct {
+	// received gets one value per SetClock request that reached the handler.
+	// It is buffered, so the handler never drops the signal when the test is
+	// not receiving at that moment.
+	received chan struct{}
+	// closed gets one value per connection that the server saw close.
+	closed chan struct{}
+	dial   func(context.Context) (net.Conn, error)
+}
+
+// pipeListener hands the server end of each dialed net.Pipe to Accept.
+type pipeListener struct {
+	conns chan net.Conn
+	done  chan struct{}
+	once  sync.Once
+}
+
+func (l *pipeListener) Accept() (net.Conn, error) {
+	select {
+	case c := <-l.conns:
+		return c, nil
+	case <-l.done:
+		return nil, net.ErrClosed
+	}
+}
+
+func (l *pipeListener) Close() error {
+	l.once.Do(func() { close(l.done) })
+	return nil
+}
+
+func (l *pipeListener) Addr() net.Addr { return pipeAddr{} }
+
+type pipeAddr struct{}
+
+func (pipeAddr) Network() string { return "pipe" }
+func (pipeAddr) String() string  { return "pipe" }
+
+func newClockGuestFixture(t *testing.T) *clockGuestFixture {
+	t.Helper()
+	f := &clockGuestFixture{received: make(chan struct{}, 8), closed: make(chan struct{}, 8)}
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	listener := &pipeListener{conns: make(chan net.Conn), done: make(chan struct{})}
+	_, handler := ownsandv1connect.NewGuestServiceHandler(holdingClockService{received: f.received, release: release})
+	var protocols http.Protocols
+	protocols.SetUnencryptedHTTP2(true)
+	server := &http.Server{
+		Protocols: &protocols,
+		Handler:   handler,
+		ConnState: func(_ net.Conn, state http.ConnState) {
+			if state == http.StateClosed {
+				f.closed <- struct{}{}
+			}
+		},
+	}
+	t.Cleanup(func() { _ = server.Close() })
+	go func() { _ = server.Serve(listener) }()
+	f.dial = func(ctx context.Context) (net.Conn, error) {
+		client, peer := net.Pipe()
+		select {
+		case listener.conns <- peer:
+			return client, nil
+		case <-ctx.Done():
+			_ = client.Close()
+			_ = peer.Close()
+			return nil, ctx.Err()
+		}
+	}
+	return f
+}
+
+func (f *clockGuestFixture) waitReceived(t *testing.T) {
+	t.Helper()
+	select {
+	case <-f.received:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the guest never received the clock request")
+	}
+}
+
+func (f *clockGuestFixture) waitClosed(t *testing.T) {
+	t.Helper()
+	select {
+	case <-f.closed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the guest did not observe the clock socket close after the call returned")
+	}
+}
+
+// TestSetGuestClockClosesTheSocketAfterATimeout runs the clock call against an
+// in-process HTTP/2 guest that holds its reply, and checks that the dedicated
+// socket is closed when the call returns, that the clock-only timeout logs the
+// existing warning and lets a live create go on, and that an ended create
+// context is reported by syncGuestClock.
+func TestSetGuestClockClosesTheSocketAfterATimeout(t *testing.T) {
+	t.Run("clock-only timeout keeps the create going", func(t *testing.T) {
+		f := newClockGuestFixture(t)
+		var logs strings.Builder
+		r := &Runtime{logger: slog.New(slog.NewTextHandler(&logs, nil))}
+		v := &vm{id: "sb", exited: make(chan struct{})}
+		// The parent context is live; only the clock call deadline expires.
+		if err := syncGuestClock(t.Context(), v, func(ctx context.Context, v *vm) {
+			r.setGuestClockWithin(ctx, v.id, f.dial, time.Second)
+		}); err != nil {
+			t.Fatalf("syncGuestClock after a clock-only timeout = %v, want nil", err)
+		}
+		f.waitReceived(t)
+		f.waitClosed(t)
+		if !strings.Contains(logs.String(), "set the guest clock failed") {
+			t.Errorf("log = %q, want the existing clock warning", logs.String())
+		}
+	})
+	t.Run("ended create context", func(t *testing.T) {
+		f := newClockGuestFixture(t)
+		r := &Runtime{logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+		v := &vm{id: "sb", exited: make(chan struct{})}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() {
+			done <- syncGuestClock(ctx, v, func(ctx context.Context, v *vm) {
+				r.setGuestClockWithin(ctx, v.id, f.dial, clockTimeout)
+			})
+		}()
+		// Cancel only after the request reached the guest, so the socket
+		// still carries the in-flight stream when the call ends.
+		f.waitReceived(t)
+		cancel()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("syncGuestClock = %v, want context.Canceled", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("syncGuestClock did not return after the create context ended")
+		}
+		f.waitClosed(t)
+	})
+}
+
+type holdingClockService struct {
+	ownsandv1connect.UnimplementedGuestServiceHandler
+	received chan struct{}
+	release  chan struct{}
+}
+
+// SetClock never answers by itself. It holds the request until the test
+// releases it (at cleanup) or the request context ends, and then fails: a
+// success reply could race the client deadline, because the server context
+// ends at the same moment as the client's own timeout, and a success that wins
+// would make the clock call succeed and log no warning.
+func (s holdingClockService) SetClock(ctx context.Context, _ *connect.Request[ownsandv1.SetClockRequest]) (*connect.Response[ownsandv1.SetClockResponse], error) {
+	// received is buffered: the signal must never be dropped.
+	s.received <- struct{}{}
+	select {
+	case <-s.release:
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("the held clock request was released"))
+	case <-ctx.Done():
+		return nil, connect.NewError(connect.CodeCanceled, ctx.Err())
 	}
 }

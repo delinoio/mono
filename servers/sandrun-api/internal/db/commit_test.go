@@ -5,6 +5,7 @@ package db_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -63,6 +64,26 @@ func TestAfterCommitSavepoints(t *testing.T) {
 	}
 }
 
+// commitFaultMarker is the text of the NOTICE that selects a transaction for
+// the commit fault.
+const commitFaultMarker = "commit-fault-marker"
+
+// markTransaction makes the server send the commit fault marker as a NOTICE
+// inside tx. The fixture URL can start sessions with a client_min_messages
+// threshold above NOTICE (for example warning), which would suppress the
+// marker and leave the COMMIT undisturbed. SET LOCAL lowers the threshold for
+// this transaction only: PostgreSQL restores the session value when the
+// transaction ends, so the URL and the other sessions keep their setting.
+func markTransaction(ctx context.Context, tx pgx.Tx) error {
+	if _, err := tx.Exec(ctx, "SET LOCAL client_min_messages = notice"); err != nil {
+		return fmt.Errorf("make the commit fault marker visible: %w", err)
+	}
+	if _, err := tx.Exec(ctx, "DO $$ BEGIN RAISE NOTICE '"+commitFaultMarker+"'; END $$"); err != nil {
+		return fmt.Errorf("raise the commit fault marker: %w", err)
+	}
+	return nil
+}
+
 // TestAfterCommitUncertainCommit loses or prevents the COMMIT of a transaction
 // and checks that InTx settles the outcome from the server: the callbacks run
 // exactly once when the transaction committed and never when it aborted or was
@@ -74,8 +95,7 @@ func TestAfterCommitUncertainCommit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const marker = "commit-fault-marker"
-	fault := dbtest.NewCommitFault(marker)
+	fault := dbtest.NewCommitFault(commitFaultMarker)
 	fault.Install(cfg)
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
@@ -120,6 +140,7 @@ func TestAfterCommitUncertainCommit(t *testing.T) {
 			if tc.mode == dbtest.CommitFaultLoseReply {
 				id = 2
 			}
+			firedBefore := fault.Fired()
 			fault.Arm(tc.mode)
 			calls := 0
 			var outcomes []db.CommitOutcome
@@ -128,7 +149,7 @@ func TestAfterCommitUncertainCommit(t *testing.T) {
 				if _, err := tx.Exec(ctx, "INSERT INTO settle_rows (id) VALUES ($1)", id); err != nil {
 					return err
 				}
-				if _, err := tx.Exec(ctx, "DO $$ BEGIN RAISE NOTICE '"+marker+"'; END $$"); err != nil {
+				if err := markTransaction(ctx, tx); err != nil {
 					return err
 				}
 				db.AfterCommit(tx, func() { calls++ })
@@ -137,8 +158,15 @@ func TestAfterCommitUncertainCommit(t *testing.T) {
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("InTx error = %v, want error %v", err, tc.wantErr)
 			}
-			if tc.mode != dbtest.CommitFaultOff && fault.Fired() == 0 {
-				t.Fatal("the fixture did not disrupt the COMMIT")
+			// Fired accumulates across the cases, so compare it with the count
+			// from before this case armed the fault: an armed case must disrupt
+			// exactly one COMMIT of its own and the clean case none.
+			wantFired := 0
+			if tc.mode != dbtest.CommitFaultOff {
+				wantFired = 1
+			}
+			if gotFired := fault.Fired() - firedBefore; gotFired != wantFired {
+				t.Fatalf("the fixture disrupted %d COMMITs in this case, want %d", gotFired, wantFired)
 			}
 			if got := rows(); !slices.Equal(got, tc.wantRows) && (len(got) != 0 || len(tc.wantRows) != 0) {
 				t.Fatalf("rows = %v, want %v", got, tc.wantRows)
@@ -151,6 +179,45 @@ func TestAfterCommitUncertainCommit(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("marker threshold is transaction local", func(t *testing.T) {
+		show := func(q interface {
+			QueryRow(context.Context, string, ...any) pgx.Row
+		}) string {
+			t.Helper()
+			var v string
+			if err := q.QueryRow(ctx, "SHOW client_min_messages").Scan(&v); err != nil {
+				t.Fatal(err)
+			}
+			return v
+		}
+		// Pin one connection so that the reads before and after the
+		// transaction see the same session.
+		conn, err := pool.Acquire(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Release()
+		before := show(conn)
+		tx, err := conn.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := markTransaction(ctx, tx); err != nil {
+			_ = tx.Rollback(ctx)
+			t.Fatal(err)
+		}
+		inTx := show(tx)
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if inTx != "notice" {
+			t.Fatalf("client_min_messages inside the marked transaction = %q, want notice", inTx)
+		}
+		if after := show(conn); after != before {
+			t.Fatalf("client_min_messages after the transaction = %q, want the session value %q", after, before)
+		}
+	})
 
 	t.Run("rejected commit", func(t *testing.T) {
 		if _, err := pool.Exec(ctx, "CREATE TABLE settle_unique (id int UNIQUE DEFERRABLE INITIALLY DEFERRED)"); err != nil {
@@ -186,7 +253,7 @@ func TestAfterCommitUncertainCommit(t *testing.T) {
 			if _, err := tx.Exec(ctx, "INSERT INTO settle_rows (id) VALUES (4)"); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, "DO $$ BEGIN RAISE NOTICE '"+marker+"'; END $$"); err != nil {
+			if err := markTransaction(ctx, tx); err != nil {
 				return err
 			}
 			db.AfterCommit(tx, func() { calls++ })
@@ -226,8 +293,7 @@ func TestAfterCommitUncertainCommit(t *testing.T) {
 			if _, err := tx.Exec(ctx, "INSERT INTO settle_rows (id) VALUES (5)"); err != nil {
 				return err
 			}
-			_, err := tx.Exec(ctx, "DO $$ BEGIN RAISE NOTICE '"+marker+"'; END $$")
-			return err
+			return markTransaction(ctx, tx)
 		})
 		if err == nil || !slices.Equal(outcomes, []string{"released savepoint"}) || !slices.Equal(rows(), []int{5}) {
 			t.Fatalf("error = %v, settled = %v, rows = %v", err, outcomes, rows())

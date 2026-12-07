@@ -898,7 +898,7 @@ test("watchSession releases a caught-up watch when its session is deleted", asyn
 
 // Call a unary handler directly so the test owns its abort signal.
 function unaryContext(
-  method: "listSessions" | "answerPermission" | "resumeSession",
+  method: "getSession" | "listSessions" | "answerPermission" | "resumeSession",
 ) {
   return createHandlerContext({
     service: SessionService,
@@ -951,6 +951,81 @@ test.each([
     } finally {
       added.mockRestore();
       removed.mockRestore();
+    }
+  },
+);
+
+test.each([
+  {
+    kind: "session-list",
+    method: "listSessions" as const,
+    refresh: "watch-first",
+    request: create(ListSessionsRequestSchema, organization),
+  },
+  {
+    kind: "session",
+    method: "getSession" as const,
+    refresh: "chat",
+    request: session,
+  },
+])(
+  "$method records a canceled held snapshot but not a released one",
+  async ({ kind, method, refresh, request }) => {
+    const countOf = () =>
+      (
+        (Reflect.get(window, "sandcrewCanceledSnapshots") ?? {}) as Record<
+          string,
+          number | undefined
+        >
+      )[kind] ?? 0;
+    const events: unknown[] = [];
+    const onCanceled = (event: Event) =>
+      events.push((event as CustomEvent).detail);
+    window.addEventListener("sandcrew:session-snapshot-canceled", onCanceled);
+    // Hold one snapshot request and settle it by release or by abort.
+    const hold = async (settle: "release" | "abort") => {
+      const fixture = createSessionFixture(0, {
+        sessionRefreshFixture: () => refresh,
+      });
+      // The chat fixture holds only while a transcript watch is registered.
+      const watch =
+        method === "getSession"
+          ? openWatch("watchSession", 0n, fixture)
+          : undefined;
+      const pendingWatch = watch?.stream.next();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const context = unaryContext(method);
+      const handler = fixture.service[method] as (
+        req: unknown,
+        ctx: typeof context,
+      ) => Promise<unknown>;
+      const pending = handler(request, context).catch(
+        (error: unknown) => error,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      if (settle === "release") {
+        window.dispatchEvent(new Event("sandcrew:release-session-snapshot"));
+      } else {
+        context.abort();
+      }
+      await pending;
+      watch?.context.abort();
+      void pendingWatch?.catch(() => {});
+    };
+    try {
+      const before = countOf();
+      await hold("release");
+      expect(countOf()).toBe(before);
+      expect(events).toHaveLength(0);
+
+      await hold("abort");
+      expect(countOf()).toBe(before + 1);
+      expect(events).toEqual([kind]);
+    } finally {
+      window.removeEventListener(
+        "sandcrew:session-snapshot-canceled",
+        onCanceled,
+      );
     }
   },
 );

@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -76,5 +77,33 @@ func TestCheckLinuxBaseDiskSizeRealFile(t *testing.T) {
 		if !errors.Is(err, ErrUnsupported) || !strings.Contains(err.Error(), "the Linux base image is missing") {
 			t.Fatalf("%s: disk check = %v, want ErrUnsupported missing image", name, err)
 		}
+	}
+}
+
+// TestCheckLinuxBaseDiskSizeLookupFailure checks that a lookup failure other
+// than an absent path keeps its cause and is not reported as a missing image.
+func TestCheckLinuxBaseDiskSizeLookupFailure(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("creating a symbolic link needs a privilege on Windows")
+	}
+	dir := t.TempDir()
+	loop := filepath.Join(dir, "loop.ext4")
+	if err := os.Symlink(loop, loop); err != nil {
+		t.Fatal(err)
+	}
+	err := CheckLinuxBaseDiskSize(loop, 1)
+	if err == nil {
+		t.Fatal("disk check passed for a self-referencing link")
+	}
+	if errors.Is(err, ErrUnsupported) || errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("disk check = %v, must be neither ErrUnsupported nor ErrNotExist", err)
+	}
+	var pathErr *fs.PathError
+	if !errors.As(err, &pathErr) {
+		t.Fatalf("disk check = %v, want the underlying *fs.PathError", err)
+	}
+	if !strings.Contains(err.Error(), "the Linux base image lookup failed") || strings.Contains(err.Error(), "is missing") {
+		t.Fatalf("disk check = %q, want a lookup failure message", err)
 	}
 }

@@ -31,8 +31,12 @@ func TestCreateSnapshotCommitRecovery(t *testing.T) {
 		acknowledged   bool
 		blockRecovery  bool
 		replaceChannel bool
-		beforeReplySQL string
-		wantState      ownsandv1.SnapshotState
+		// syncBeforeCount waits for the original channel's outbound writer to
+		// drain before counting create commands, because CreateSnapshot returns
+		// once a command is queued, not once the agent has read it.
+		syncBeforeCount bool
+		beforeReplySQL  string
+		wantState       ownsandv1.SnapshotState
 	}{
 		{name: "committed", wantState: failed},
 		{name: "commit still settling", early: true, wantState: failed},
@@ -40,7 +44,7 @@ func TestCreateSnapshotCommitRecovery(t *testing.T) {
 		{name: "acknowledged rollback", rollback: true, acknowledged: true},
 		{name: "snapshot deleted", beforeReplySQL: "DELETE FROM snapshots WHERE snapshot_id = $1"},
 		{name: "snapshot already settled", beforeReplySQL: fmt.Sprintf("UPDATE snapshots SET state = %d WHERE snapshot_id = $1", ready), wantState: ready},
-		{name: "source sandbox deleted", beforeReplySQL: "DELETE FROM sandboxes WHERE sandbox_id = (SELECT source_sandbox_id FROM snapshots WHERE snapshot_id = $1)", wantState: failed},
+		{name: "source sandbox deleted", syncBeforeCount: true, beforeReplySQL: "DELETE FROM sandboxes WHERE sandbox_id = (SELECT source_sandbox_id FROM snapshots WHERE snapshot_id = $1)", wantState: failed},
 		{name: "budget expires", blockRecovery: true, wantState: failed},
 		{name: "budget expires after replacement", blockRecovery: true, replaceChannel: true, wantState: failed},
 	} {
@@ -147,6 +151,13 @@ func TestCreateSnapshotCommitRecovery(t *testing.T) {
 				}
 			case <-time.After(10 * time.Second):
 				t.Fatal("CreateSnapshot did not return its transaction error")
+			}
+			if tc.syncBeforeCount {
+				// A heartbeat acknowledgement can only arrive after every command
+				// queued earlier for the same channel, so an unexpected create
+				// command in transit is counted below. Sequence 4001 is unused by
+				// this test.
+				syncAgentChannel(agent, 4001)
 			}
 			if n := createSnapshotCommands(agent); n != 0 {
 				t.Fatalf("the original agent received %d snapshot create commands", n)

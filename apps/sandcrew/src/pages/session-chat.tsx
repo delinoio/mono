@@ -721,8 +721,23 @@ function SessionOptionsDialog({
   // The reply goes through the session action guard: a newer WatchSession
   // update, such as the end of the session, stays when an older reply arrives
   // late. The mutation keeps the failure, which the dialog shows below.
-  const changeSession = (action: SessionAction) =>
-    runSessionAction(action).catch(() => {});
+  // Each change first resets both mutations, so the dialog shows only the
+  // feedback of the latest change: a later success clears an earlier failure
+  // of the other mutation, and a later failure replaces it.
+  const changeSession = (action: SessionAction) => {
+    setMode.reset();
+    setOption.reset();
+    return runSessionAction(action).catch(() => {});
+  };
+  // The mutations live as long as the page, so closing the dialog drops the
+  // feedback and a reopened dialog starts clean.
+  const handleOpenChange = (next: boolean) => {
+    if (!next) {
+      setMode.reset();
+      setOption.reset();
+    }
+    onOpenChange(next);
+  };
   // The latest values come from the transcript; the session metadata has
   // them before the first transcript event of a resumed page. An empty mode
   // snapshot from the transcript is an explicit clear, so the metadata
@@ -746,7 +761,7 @@ function SessionOptionsDialog({
   const error = setMode.error ?? setOption.error;
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent>
         <DialogTitle>{t("chat.options.title")}</DialogTitle>
         <DialogDescription>

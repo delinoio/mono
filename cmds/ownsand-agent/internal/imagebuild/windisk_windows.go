@@ -40,6 +40,14 @@ const (
 // diskpartShutdownInterval is a variable only so tests can shorten it.
 var diskpartShutdownInterval = defaultDiskpartShutdownInterval
 
+// diskpartShutdownWait blocks for the shutdown interval while the drive-letter
+// mutex stays held. It is a variable only as a test seam: a fixture replaces it
+// with a gate it controls, so it can observe a competing attempt while the first
+// operation is provably still inside the interval instead of racing real
+// sleeps. Production code never reassigns it; remove the seam if the shutdown
+// wait moves behind an injectable clock.
+var diskpartShutdownWait = time.Sleep
+
 // attachedDisk is the new image VHDX attached to the host with two drive
 // letters: System (the EFI system partition) and Windows.
 type attachedDisk struct {
@@ -184,10 +192,16 @@ func diskpartScript(number int, system, win string) string {
 
 // partition partitions the attached disk and mounts its two volumes.
 func (d *attachedDisk) partition(ctx context.Context, scratch string) error {
-	return d.partitionWith(ctx, scratch, driveLetterMutexName, windows.GetLogicalDrives, runTool)
+	return d.partitionWith(ctx, scratch, driveLetterMutexName, windows.GetLogicalDrives, runToolStarted)
 }
 
-func (d *attachedDisk) partitionWith(ctx context.Context, scratch, mutexName string, readMask func() (uint32, error), run func(context.Context, string, ...string) (string, error)) error {
+// startedToolRunner runs a Windows tool and also reports whether the tool
+// process started. A start failure and a context that ends before the start
+// return started == false; a tool that started and then exited with a nonzero
+// code or was canceled returns started == true.
+type startedToolRunner func(ctx context.Context, name string, args ...string) (out string, started bool, err error)
+
+func (d *attachedDisk) partitionWith(ctx context.Context, scratch, mutexName string, readMask func() (uint32, error), run startedToolRunner) error {
 	return withDriveLetterMutex(ctx, mutexName, func() error {
 		mask, err := readMask()
 		if err != nil {
@@ -203,12 +217,18 @@ func (d *attachedDisk) partitionWith(ctx context.Context, scratch, mutexName str
 			return err
 		}
 		defer os.Remove(script)
-		out, err := run(ctx, "diskpart.exe", "/s", script)
+		out, started, err := run(ctx, "diskpart.exe", "/s", script)
 		// DiskPart's virtual disk service can keep running after the process
 		// returns, so the next build must not start DiskPart or read the mask
 		// until it has shut down. The wait ignores ctx on purpose: it keeps the
-		// mutex held for the full interval, also after an error or cancellation.
-		time.Sleep(diskpartShutdownInterval)
+		// mutex held for the full interval, also after a nonzero exit or
+		// cancellation of a started process. When the process never started
+		// (a start failure or a context that ended first), the virtual disk
+		// service has not run on behalf of this build, so the mutex is released
+		// without the wait.
+		if started {
+			diskpartShutdownWait(diskpartShutdownInterval)
+		}
 		if err != nil {
 			return fmt.Errorf("imagebuild: partition the image disk: %w: %s", err, out)
 		}
@@ -218,9 +238,17 @@ func (d *attachedDisk) partitionWith(ctx context.Context, scratch, mutexName str
 
 // runTool runs a Windows tool and returns the end of its output.
 func runTool(ctx context.Context, name string, args ...string) (string, error) {
+	out, _, err := runToolStarted(ctx, name, args...)
+	return out, err
+}
+
+// runToolStarted runs a Windows tool and returns the end of its output and
+// whether the process started. exec.Cmd sets Process only after a successful
+// start, so it stays nil when the start fails or the context ended first.
+func runToolStarted(ctx context.Context, name string, args ...string) (string, bool, error) {
 	cmd := exec.CommandContext(ctx, filepath.Join(os.Getenv("SystemRoot"), "System32", name), args...)
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := runWindowsCommand(ctx, cmd)
-	return tail(out.String(), 4096), err
+	return tail(out.String(), 4096), cmd.Process != nil, err
 }

@@ -311,8 +311,13 @@ var surplusIdleStates = []int16{
 }
 
 // surplusCapacity locks the eligible idle runners in ID order and measures
-// capacity against all queued demand. A runner that GitHub refused to remove
-// during this pass took a job, so it is not spare capacity: leave it locked
+// capacity against all queued demand. A runner whose registration GitHub
+// already removed (a committed removal marker with a recorded GitHub runner ID)
+// cannot take a job, so it is not spare capacity, exactly as the dispatcher
+// counts it. Without that exclusion, unlink can commit the marker after the
+// rename scan and before this claim, and the claim would remove the only
+// runner that can still take a job. A runner that GitHub refused to remove
+// during this pass took a job, so it is not spare capacity either: leave it locked
 // but out of the count so it cannot justify removing another runner. The
 // caller holds the pool lock until it commits any claim, so matching
 // insertion cannot change that decision.
@@ -324,6 +329,8 @@ func surplusCapacity(ctx context.Context, tx pgx.Tx, inst *Installation, p *prof
 		  AND (g.runner_id IS NULL OR lower(g.github_label) = lower($5))
 		  AND (g.runner_id IS NULL OR g.registered_runner_group_id IN (0, $8))
 		  AND NOT EXISTS (SELECT FROM github_surplus_checks WHERE claimed_runner_id = r.runner_id)
+		  AND NOT EXISTS (SELECT FROM github_runners d
+			WHERE d.runner_id = r.runner_id AND d.registration_removed AND d.github_runner_id IS NOT NULL)
 		ORDER BY r.runner_id FOR UPDATE OF r
 	)
 	SELECT COALESCE((SELECT runner_id::text FROM idle WHERE runner_id::text <> ALL($6)
@@ -406,7 +413,7 @@ func (l *Layer) removeSurplusRegistration(ctx context.Context, conn *pgx.Conn, c
 	}
 	inst := removal.installation
 	if removal.recover {
-		found, err := l.gh.RunnerExists(ctx, inst.GitHubID, inst.Login, removal.registrationID)
+		found, err := l.runnerRegistered(ctx, inst, removal.registrationID)
 		if err != nil {
 			return false, err
 		}
@@ -418,7 +425,7 @@ func (l *Layer) removeSurplusRegistration(ctx context.Context, conn *pgx.Conn, c
 			return false, err
 		}
 	}
-	err := l.gh.DeleteRunner(ctx, inst.GitHubID, inst.Login, removal.registrationID)
+	err := l.deleteRunnerByID(ctx, inst, removal.registrationID)
 	if errors.Is(err, githubapi.ErrRunnerRefused) {
 		l.svc.Logger.InfoContext(ctx, "github_runner_removal_refused", slog.String("organization_id", check.organizationID),
 			slog.String("runner_id", removal.runnerID), slog.Int64("github_runner_id", removal.registrationID))

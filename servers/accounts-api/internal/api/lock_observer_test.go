@@ -18,6 +18,13 @@ import (
 
 const lockObservationTimeout = 15 * time.Second
 
+// stagedRequestConns is the pool size that a fixture needs when two
+// application operations wait in PostgreSQL at once behind a lock holder on a
+// dedicated connection. It is the testenv.WithMinPoolConns value of those
+// fixtures, so a test URL with pool_max_conns=1 still lets both operations
+// reach PostgreSQL.
+const stagedRequestConns = 2
+
 func observeLockWaiters(pool *pgxpool.Pool, timeout time.Duration, observation, query string,
 	ready func(waiting int) (bool, error), args ...any) error {
 	waitCtx, cancel := context.WithTimeout(context.Background(), timeout)

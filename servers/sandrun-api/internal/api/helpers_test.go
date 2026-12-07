@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -58,11 +60,12 @@ func wantCode(t *testing.T, what string, err error, want connect.Code) {
 	}
 }
 
-// auditActions returns the actions of the organization's audit events,
-// newest first.
+// auditActions returns the actions of the organization's audit events, newest
+// first. It orders like the audit API: later create_time first, then the larger
+// audit_event_id.
 func auditActions(t *testing.T, env *testenv.Env, orgID string) []sandrunv1.AuditAction {
 	t.Helper()
-	rows, err := env.DB.Pool.Query(context.Background(), "SELECT action FROM audit_events WHERE organization_id = $1 ORDER BY audit_event_id DESC", orgID)
+	rows, err := env.DB.Pool.Query(context.Background(), "SELECT action FROM audit_events WHERE organization_id = $1 ORDER BY create_time DESC, audit_event_id DESC", orgID)
 	if err != nil {
 		t.Fatalf("read audit actions: %v", err)
 	}
@@ -154,6 +157,54 @@ func TestCollectAuditActions(t *testing.T) {
 				t.Fatalf("collectAuditActions = %v, %v, want %v, %v", got, err, tc.want, tc.wantErr)
 			}
 		})
+	}
+}
+
+// TestAuditActionsOrdersByCreationTime seeds events whose ID order and
+// creation-time order disagree, so a query that sorts by audit_event_id alone
+// returns a, c, b instead of c, b, a.
+func TestAuditActionsOrdersByCreationTime(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	ctx := t.Context()
+	org := env.NewOrg("alice")
+
+	// The UUIDs share a millisecond prefix. Event a has the earliest creation
+	// time but the largest UUID; b and c share a creation time.
+	const (
+		a = "01900000-0000-77ff-8000-000000000001"
+		b = "01900000-0000-7000-8000-000000000002"
+		c = "01900000-0000-7001-8000-000000000003"
+	)
+	if _, err := env.DB.Pool.Exec(ctx, "DELETE FROM audit_events WHERE organization_id = $1", org.ID); err != nil {
+		t.Fatal(err)
+	}
+	// PostgreSQL timestamps keep microseconds, so seed exact microsecond values.
+	early := env.Clock.Now().Add(100 * time.Microsecond).Truncate(time.Microsecond)
+	late := env.Clock.Now().Add(900 * time.Microsecond).Truncate(time.Microsecond)
+	for _, event := range []struct {
+		id         string
+		action     sandrunv1.AuditAction
+		createTime time.Time
+	}{
+		{a, sandrunv1.AuditAction_AUDIT_ACTION_ORGANIZATION_CREATED, early},
+		{b, sandrunv1.AuditAction_AUDIT_ACTION_MEMBER_JOINED, late},
+		{c, sandrunv1.AuditAction_AUDIT_ACTION_ORGANIZATION_SETTINGS_CHANGED, late},
+	} {
+		if _, err := env.DB.Pool.Exec(ctx, `INSERT INTO audit_events (audit_event_id, organization_id, action, actor_user_id, target_kind, target_id, subject_user_id, rpc_id, create_time)
+			VALUES ($1, $2, $3, $4, $5, $2::uuid::text, '', '', $6)`,
+			event.id, org.ID, int16(event.action), org.Owner, int16(sandrunv1.AuditTargetKind_AUDIT_TARGET_KIND_ORGANIZATION), event.createTime); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	want := []sandrunv1.AuditAction{
+		sandrunv1.AuditAction_AUDIT_ACTION_ORGANIZATION_SETTINGS_CHANGED,
+		sandrunv1.AuditAction_AUDIT_ACTION_MEMBER_JOINED,
+		sandrunv1.AuditAction_AUDIT_ACTION_ORGANIZATION_CREATED,
+	}
+	if got := auditActions(t, env, org.ID); !slices.Equal(got, want) {
+		t.Fatalf("auditActions = %v, want %v (later create_time first, then larger audit_event_id)", got, want)
 	}
 }
 
@@ -275,27 +326,39 @@ func closeLockObserver(observer *pgx.Conn) {
 	_ = observer.Close(ctx)
 }
 
+// lockQueryFunc runs one observation query and returns pgx.ErrNoRows when no waiter matches.
+// pollLockWaiter and checkUnobservedLock take it as a seam, so tests can script query outcomes
+// and deadlines without PostgreSQL.
+type lockQueryFunc func(ctx context.Context) (uint32, error)
+
 // pollLockWaiter queries until it finds a matching waiter or ctx ends. It also returns how
 // many queries completed with no matching row, so a caller that expects no match can tell a
 // real negative observation from a deadline that expired before any query finished.
 func pollLockWaiter(ctx context.Context, observer *pgx.Conn, wait lockWait) (uint32, int, error) {
+	return pollLockQuery(ctx, func(ctx context.Context) (uint32, error) {
+		return queryLockWaiter(ctx, observer, wait)
+	}, wait)
+}
+
+// pollLockQuery implements pollLockWaiter on a query function. It handles the outcome of each
+// query before it consults ctx, because a query that completed (with a waiter PID or with an
+// independent error) before the deadline must not be replaced by the deadline error when the
+// goroutine resumes after the deadline.
+func pollLockQuery(ctx context.Context, query lockQueryFunc, wait lockWait) (uint32, int, error) {
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	noMatchQueries := 0
 	for {
-		pid, err := queryLockWaiter(ctx, observer, wait)
-		if errors.Is(err, pgx.ErrNoRows) {
-			noMatchQueries++
-		}
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return 0, noMatchQueries, wait.failure(ctxErr)
-		}
-		if err == nil {
+		pid, err := query(ctx)
+		switch {
+		case err == nil:
 			return pid, noMatchQueries, nil
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
+		case !errors.Is(err, pgx.ErrNoRows):
+			// This includes a query that the context interrupted: its error wraps the
+			// context error and does not count as a completed no-match query.
 			return 0, noMatchQueries, wait.failure(err)
 		}
+		noMatchQueries++
 		select {
 		case <-ctx.Done():
 			return 0, noMatchQueries, wait.failure(ctx.Err())
@@ -308,14 +371,54 @@ func pollLockWaiter(ctx context.Context, observer *pgx.Conn, wait lockWait) (uin
 func queryLockWaiter(ctx context.Context, observer *pgx.Conn, wait lockWait) (uint32, error) {
 	var pid uint32
 	// Each query runs outside a transaction so it sees a fresh activity snapshot.
+	//
+	// pg_stat_activity.query holds the statement text that the client sent. With the default
+	// extended protocol that is the statement with its $n placeholders, which starts_with
+	// matches. Under default_query_exec_mode=simple_protocol pgx sends each argument as a
+	// literal instead, so the second alternative matches the rendered form of a prefix that
+	// contains placeholders.
 	err := observer.QueryRow(ctx, `
 		SELECT pid FROM pg_stat_activity
 		WHERE datname = current_database() AND wait_event_type = 'Lock'
 		  AND $1 = ANY(pg_blocking_pids(pid))
 		  AND ($2::int = 0 OR pid = $2)
-		  AND starts_with(query, $3) AND pid <> $4
-		LIMIT 1`, wait.blockerPID, wait.waiterPID, wait.queryPrefix, wait.excludeWaiterPID).Scan(&pid)
+		  AND (starts_with(query, $3) OR ($5::text <> '' AND query ~ $5::text))
+		  AND pid <> $4
+		LIMIT 1`, wait.blockerPID, wait.waiterPID, wait.queryPrefix, wait.excludeWaiterPID,
+		wait.simpleProtocolPattern()).Scan(&pid)
 	return pid, err
+}
+
+var (
+	// placeholderPattern matches the $n parameter markers in a statement prefix.
+	placeholderPattern = regexp.MustCompile(`\$[0-9]+`)
+
+	// simpleProtocolLiteral matches one argument as pgx v5 renders it into the statement text
+	// under simple protocol: a quoted string or bytea literal (with doubled quotes), a number,
+	// a boolean or null. Timestamps render as quoted strings.
+	simpleProtocolLiteral = `(?:'(?:[^']|'')*'|-?[0-9][0-9.eE+-]*|null|true|false)`
+)
+
+// simpleProtocolPattern returns a POSIX regular expression that matches the statement text
+// that pgx sends under simple protocol for queryPrefix. It anchors at the start of the text,
+// keeps the fixed text between and after the parameters exact, and lets each $n match a
+// rendered literal with the whitespace that pgx adds around it. It returns an empty string
+// when queryPrefix has no placeholder, so a literal prefix keeps its plain prefix semantics.
+func (wait lockWait) simpleProtocolPattern() string {
+	locations := placeholderPattern.FindAllStringIndex(wait.queryPrefix, -1)
+	if len(locations) == 0 {
+		return ""
+	}
+	var pattern strings.Builder
+	pattern.WriteByte('^')
+	last := 0
+	for _, loc := range locations {
+		pattern.WriteString(regexp.QuoteMeta(wait.queryPrefix[last:loc[0]]))
+		pattern.WriteString(`\s*` + simpleProtocolLiteral + `\s*`)
+		last = loc[1]
+	}
+	pattern.WriteString(regexp.QuoteMeta(wait.queryPrefix[last:]))
+	return pattern.String()
 }
 
 func (wait lockWait) failure(err error) error {

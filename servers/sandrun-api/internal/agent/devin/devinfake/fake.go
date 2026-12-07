@@ -50,6 +50,7 @@ type Fake struct {
 	watchDelay      time.Duration
 	failedWatches   []time.Time
 	failLookup      bool
+	lookupGates     map[string]*LookupGate
 	failRelease     bool
 	redirectRelease bool
 	messageStatus   int
@@ -60,8 +61,11 @@ type Fake struct {
 	watchOutposts   []string
 	claims          map[string]int
 	releaseAttempts map[string]int
-	releases        map[string]int
-	messages        map[string][]string
+	// firstReleaseMessages records how many operator messages a session had when
+	// its first release call arrived, before any failure answer.
+	firstReleaseMessages map[string]int
+	releases             map[string]int
+	messages             map[string][]string
 }
 
 // loggedEvent is one announced watch event with its place in the fake's
@@ -121,7 +125,7 @@ func (e *entry) object(outpost string) map[string]any {
 // New starts a fake with one outpost and one API token.
 func New(t testing.TB, token, outpostName string) *Fake {
 	f := &Fake{Token: token, OutpostID: "outpost_env-0001", OutpostName: outpostName, entries: map[string]*entry{}, streams: map[int]*stream{},
-		claims: map[string]int{}, releaseAttempts: map[string]int{}, releases: map[string]int{}, messages: map[string][]string{}, messageAttempts: map[string]int{}}
+		claims: map[string]int{}, releaseAttempts: map[string]int{}, firstReleaseMessages: map[string]int{}, releases: map[string]int{}, messages: map[string][]string{}, messageAttempts: map[string]int{}}
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.close)
 	return f
@@ -131,7 +135,12 @@ func (f *Fake) close() {
 	f.mu.Lock()
 	f.closing = true
 	f.endStreamsLocked()
+	gates := f.lookupGates
 	f.mu.Unlock()
+	// A lookup held at a gate would keep Server.Close waiting.
+	for _, g := range gates {
+		g.Release()
+	}
 	f.Server.Close()
 }
 
@@ -222,9 +231,15 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(path, "/opbeta/outposts/devins/"):
 		rest := strings.TrimPrefix(path, "/opbeta/outposts/devins/")
 		sid, action, _ := strings.Cut(rest, "/")
+		if r.Method == http.MethodGet && action == "" {
+			f.holdLookup(r, sid)
+		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		if r.Method == http.MethodPost && action == "release" {
+			if f.releaseAttempts[sid] == 0 {
+				f.firstReleaseMessages[sid] = len(f.messages[sid])
+			}
 			f.releaseAttempts[sid]++
 		}
 		e, ok := f.entries[sid]
@@ -593,6 +608,68 @@ func (f *Fake) ServeHTMLWatches(n int) {
 	f.htmlWatches = n
 }
 
+// LookupGate holds the lookups of one queue entry until the test releases it.
+type LookupGate struct {
+	entered     chan struct{}
+	canceled    chan struct{}
+	release     chan struct{}
+	enterOnce   sync.Once
+	cancelOnce  sync.Once
+	releaseOnce sync.Once
+	mu          sync.Mutex
+	heldLookups int
+}
+
+// Entered is closed when the first lookup of the entry reaches the gate.
+func (g *LookupGate) Entered() <-chan struct{} { return g.entered }
+
+// Canceled is closed when the client gave up a lookup that the gate held.
+func (g *LookupGate) Canceled() <-chan struct{} { return g.canceled }
+
+// Release lets the held and later lookups through. It is idempotent.
+func (g *LookupGate) Release() { g.releaseOnce.Do(func() { close(g.release) }) }
+
+// Lookups returns the number of lookups that reached the gate.
+func (g *LookupGate) Lookups() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.heldLookups
+}
+
+// GateLookups holds every following lookup (GET) of the queue entry until the
+// returned gate is released or the client cancels the request. Other entries
+// and other calls are not affected.
+func (f *Fake) GateLookups(sid string) *LookupGate {
+	g := &LookupGate{entered: make(chan struct{}), canceled: make(chan struct{}), release: make(chan struct{})}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.lookupGates == nil {
+		f.lookupGates = map[string]*LookupGate{}
+	}
+	f.lookupGates[sid] = g
+	return g
+}
+
+// holdLookup blocks a lookup of sid at its gate, before the fake's lock, so
+// that the other calls of the fake keep working.
+func (f *Fake) holdLookup(r *http.Request, sid string) {
+	f.mu.Lock()
+	g := f.lookupGates[sid]
+	f.mu.Unlock()
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	g.heldLookups++
+	g.mu.Unlock()
+	g.enterOnce.Do(func() { close(g.entered) })
+	select {
+	case <-g.release:
+	case <-r.Context().Done():
+		g.cancelOnce.Do(func() { close(g.canceled) })
+	}
+}
+
 // FailLookups sets whether an existing queue entry lookup fails with 503.
 func (f *Fake) FailLookups(fail bool) {
 	f.mu.Lock()
@@ -724,6 +801,15 @@ func (f *Fake) ReleaseAttempts(sid string) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.releaseAttempts[sid]
+}
+
+// FirstReleaseMessageCount returns how many operator messages the session had
+// when its first release call arrived, and false when no release call arrived.
+func (f *Fake) FirstReleaseMessageCount(sid string) (int, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n, ok := f.firstReleaseMessages[sid]
+	return n, ok
 }
 
 // Releases returns how often a session's claim was released.

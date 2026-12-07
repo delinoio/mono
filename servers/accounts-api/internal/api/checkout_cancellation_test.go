@@ -33,7 +33,13 @@ func TestCheckoutCancellationConverges(t *testing.T) {
 			{name: "cancellation-commits-first", cancellationFirst: true, overlap: true},
 		} {
 			t.Run(binding+"/"+order.name, func(t *testing.T) {
-				env := testenv.New(t)
+				var envOptions []testenv.Option
+				if order.overlap {
+					// Both webhook deliveries wait in PostgreSQL at once: the first at
+					// the commit gate and the second at the subscription lock.
+					envOptions = append(envOptions, testenv.WithMinPoolConns(stagedRequestConns))
+				}
+				env := testenv.New(t, envOptions...)
 				owner := newPerson(env, "owner")
 				accountID := createAccount(t, owner, "Checkout").GetBillingAccountId()
 				org := newOrg(t)

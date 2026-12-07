@@ -41,6 +41,12 @@ type guestRecorder struct {
 	installCode int64
 	// installTimedOut reports whether the install scripts exceeded their timeout.
 	installTimedOut bool
+	// holdProgramStart, when set, runs before a program exec reports Started,
+	// so a test can keep the runner in PREPARING.
+	holdProgramStart func(ctx context.Context, sandboxID string)
+	// programAttach, when set, replaces the wait of an attach for the program
+	// result, so a test can deliver a failure on the matching AttachExec stream.
+	programAttach func(ctx context.Context, sandboxID, execID string) (*ownsand.ExecResult, error)
 }
 
 func newGuestRecorder(fake *ownsandfake.Fake) *guestRecorder {
@@ -64,6 +70,12 @@ func newGuestRecorder(fake *ownsandfake.Fake) *guestRecorder {
 		}
 		g.mu.Unlock()
 		if isProgram {
+			g.mu.Lock()
+			hold := g.holdProgramStart
+			g.mu.Unlock()
+			if hold != nil {
+				hold(ctx, sandboxID)
+			}
 			// A real guest start carries its start time; a reserved exec
 			// stays pending without it.
 			now := time.Now()
@@ -75,7 +87,11 @@ func newGuestRecorder(fake *ownsandfake.Fake) *guestRecorder {
 	}, func(ctx context.Context, sandboxID, execID string, p ownsand.AttachParams) (*ownsand.ExecResult, error) {
 		g.mu.Lock()
 		ch := g.programs[sandboxID]
+		attach := g.programAttach
 		g.mu.Unlock()
+		if attach != nil {
+			return attach(ctx, sandboxID, execID)
+		}
 		if ch == nil {
 			<-ctx.Done()
 			return nil, ctx.Err()

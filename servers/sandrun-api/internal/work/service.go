@@ -813,10 +813,15 @@ func (h *Handler) readWatchBatch(ctx context.Context, orgID, membershipID, check
 			return watchBatch{}, err
 		}
 	}
-	if err := tx.Commit(ctx); err != nil {
+	// Read the job details in the snapshot that supplied the requests: a
+	// teardown that commits between two snapshots would otherwise look like a
+	// successful lookup that found no details. A lookup error discards the
+	// whole batch (the deferred rollback ends the transaction).
+	if err := h.e.decorate(ctx, tx, orgID, reqs...); err != nil {
 		return watchBatch{}, err
 	}
-	if err := h.e.decorate(ctx, s.DB.Pool, orgID, reqs...); err != nil {
+	// End the transaction before the caller writes to the stream.
+	if err := tx.Commit(ctx); err != nil {
 		return watchBatch{}, err
 	}
 	slices.SortFunc(batch.rows, func(a, b watchRow) int { return cmp.Compare(a.seq, b.seq) })

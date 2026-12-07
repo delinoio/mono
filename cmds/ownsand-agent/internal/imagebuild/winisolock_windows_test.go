@@ -294,19 +294,20 @@ func TestMountISOWindowsRealMedia(t *testing.T) {
 		first.finish(lockTestLogger())
 		t.Fatal("start the test with the ISO detached")
 	}
+	// The fixture detaches only an attachment that it owns, under the ISO path
+	// lock. After the lock is released, another build can attach the same ISO,
+	// and the cleanup must leave that attachment in place.
+	fixture := &isoFixtureMedia{path: path, run: powershell, lock: lockWindowsISO}
 	t.Cleanup(func() {
 		first.finish(lockTestLogger())
+		// A failed final detach leaves the attachment with the fixture.
+		fixture.adopt(first)
 		// The ISO started detached. Restore that state if a helper stopped
 		// before it completed cleanup or the pre-attached case failed.
-		ctx, cancel := context.WithTimeout(context.Background(), isoDismountTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), isoFixtureCleanupTimeout)
 		defer cancel()
-		attached, err := first.queryAttached(ctx)
-		if err != nil {
-			t.Errorf("query the test ISO during cleanup: %v", err)
-		} else if attached {
-			if _, err := powershell(ctx, isoDismountScript, "OWNSAND_ISO="+path); err != nil {
-				t.Errorf("detach the test ISO during cleanup: %v", err)
-			}
+		if err := fixture.cleanup(ctx); err != nil {
+			t.Errorf("restore the detached state of the test ISO: %v", err)
 		}
 	})
 	waiter := startISOProcess(t, "", strings.ToUpper(path), time.Minute)
@@ -323,7 +324,9 @@ func TestMountISOWindowsRealMedia(t *testing.T) {
 	if err != nil || attached {
 		t.Fatalf("final attach state = %t, err = %v", attached, err)
 	}
-	if _, err := powershell(ctx, isoMountScript, "OWNSAND_ISO="+path); err != nil {
+	// The fixture owns this attachment from before the command runs, so the
+	// cleanup also detaches a partial attach.
+	if err := fixture.attach(ctx); err != nil {
 		t.Fatal(err)
 	}
 	preAttached, err := mountISO(ctx, path)

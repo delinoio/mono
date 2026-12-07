@@ -811,6 +811,18 @@ func TestCompletedWriteReplay(t *testing.T) {
 	})
 }
 
+// requireSandboxID fails the test at the call site when an expected-success
+// reply carries no sandbox or an empty sandbox ID. The generated getters are
+// nil-safe, so comparing GetSandboxId() values alone cannot tell a missing
+// result from a legitimate one.
+func requireSandboxID(t *testing.T, call string, sb *ownsandv1.Sandbox) string {
+	t.Helper()
+	if sb == nil || sb.GetSandboxId() == "" {
+		t.Fatalf("%s returned %v, want a sandbox with a non-empty ID", call, sb)
+	}
+	return sb.GetSandboxId()
+}
+
 func TestCreateKeyRetention(t *testing.T) {
 	const retention = 24 * time.Hour
 	const org, key = "org", "key"
@@ -843,19 +855,20 @@ func TestCreateKeyRetention(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				createdID := requireSandboxID(t, "create", created)
 				time.Sleep(tc.elapsed)
 
 				// The sandbox outlives its create key.
-				if got, err := client.GetSandbox(ctx, created.GetSandboxId()); err != nil || got.GetSandboxId() != created.GetSandboxId() {
+				if got, err := client.GetSandbox(ctx, createdID); err != nil || got.GetSandboxId() != createdID {
 					t.Fatalf("get by ID = %v, %v, want the created sandbox", got, err)
 				}
 				got, lookupErr := client.GetSandboxByCreateRequest(ctx, newReq(1))
 				replay, replayErr := client.CreateSandbox(ctx, newReq(1))
 				if !tc.expired {
-					if lookupErr != nil || got.GetSandboxId() != created.GetSandboxId() {
+					if lookupErr != nil || got.GetSandboxId() != createdID {
 						t.Errorf("lookup = %v, %v, want the created sandbox", got, lookupErr)
 					}
-					if replayErr != nil || replay.GetSandboxId() != created.GetSandboxId() {
+					if replayErr != nil || replay.GetSandboxId() != createdID {
 						t.Errorf("replay = %v, %v, want the created sandbox", replay, replayErr)
 					}
 					if _, err := client.CreateSandbox(ctx, newReq(2)); connect.CodeOf(err) != connect.CodeAlreadyExists {
@@ -866,18 +879,61 @@ func TestCreateKeyRetention(t *testing.T) {
 				if connect.CodeOf(lookupErr) != connect.CodeNotFound {
 					t.Errorf("lookup of expired key returned %v, %v, want not_found", got, lookupErr)
 				}
-				if replayErr != nil || replay.GetSandboxId() == created.GetSandboxId() {
-					t.Errorf("create with expired key = %v, %v, want a new sandbox", replay, replayErr)
+				if replayErr != nil {
+					t.Fatalf("create with expired key: %v", replayErr)
+				}
+				replayID := requireSandboxID(t, "create with expired key", replay)
+				if replayID == createdID {
+					t.Errorf("create with expired key returned the original sandbox %q, want a new sandbox", replayID)
+				}
+				// The original sandbox survives the key reuse.
+				if got, err := client.GetSandbox(ctx, createdID); err != nil || got.GetSandboxId() != createdID {
+					t.Errorf("get original by ID after key reuse = %v, %v, want the created sandbox", got, err)
 				}
 				// The new sandbox replaced the key mapping.
-				if again, err := client.GetSandboxByCreateRequest(ctx, newReq(1)); err != nil || again.GetSandboxId() != replay.GetSandboxId() {
-					t.Errorf("lookup after key reuse = %v, %v, want the new sandbox", again, err)
+				again, err := client.GetSandboxByCreateRequest(ctx, newReq(1))
+				if err != nil {
+					t.Fatalf("lookup after key reuse: %v", err)
 				}
-				// The key restarts its retention and accepts changed parameters once expired again.
-				time.Sleep(retention)
+				if againID := requireSandboxID(t, "lookup after key reuse", again); againID != replayID {
+					t.Errorf("lookup after key reuse = %q, want the new sandbox %q", againID, replayID)
+				}
+				// The key restarts its retention: until the last nanosecond the
+				// replacement binding answers lookups and replays, and rejects
+				// changed parameters.
+				time.Sleep(retention - time.Nanosecond)
+				if got, err := client.GetSandbox(ctx, createdID); err != nil || got.GetSandboxId() != createdID {
+					t.Errorf("get original by ID before the renewed expiry = %v, %v, want the created sandbox", got, err)
+				}
+				lookedUp, err := client.GetSandboxByCreateRequest(ctx, newReq(1))
+				if err != nil {
+					t.Fatalf("lookup before the renewed expiry: %v", err)
+				}
+				if lookedUpID := requireSandboxID(t, "lookup before the renewed expiry", lookedUp); lookedUpID != replayID {
+					t.Errorf("lookup before the renewed expiry = %q, want the replacement sandbox %q", lookedUpID, replayID)
+				}
+				replayed, err := client.CreateSandbox(ctx, newReq(1))
+				if err != nil {
+					t.Fatalf("create before the renewed expiry: %v", err)
+				}
+				if replayedID := requireSandboxID(t, "create before the renewed expiry", replayed); replayedID != replayID {
+					t.Errorf("create before the renewed expiry = %q, want the replacement sandbox %q", replayedID, replayID)
+				}
+				if _, err := client.CreateSandbox(ctx, newReq(2)); connect.CodeOf(err) != connect.CodeAlreadyExists {
+					t.Errorf("create with changed parameters before the renewed expiry returned %v, want already_exists", err)
+				}
+				// Once the retention has fully elapsed the key is free again and
+				// accepts changed parameters.
+				time.Sleep(time.Nanosecond)
+				if got, err := client.GetSandboxByCreateRequest(ctx, newReq(1)); connect.CodeOf(err) != connect.CodeNotFound {
+					t.Errorf("lookup at the renewed expiry returned %v, %v, want not_found", got, err)
+				}
 				changed, err := client.CreateSandbox(ctx, newReq(2))
-				if err != nil || changed.GetSandboxId() == replay.GetSandboxId() {
-					t.Errorf("create with expired key and changed parameters = %v, %v, want a new sandbox", changed, err)
+				if err != nil {
+					t.Fatalf("create with expired key and changed parameters: %v", err)
+				}
+				if changedID := requireSandboxID(t, "create with expired key and changed parameters", changed); changedID == replayID || changedID == createdID {
+					t.Errorf("create with expired key and changed parameters returned the existing sandbox %q, want a new sandbox", changedID)
 				}
 			})
 		})
@@ -956,7 +1012,7 @@ func TestUnfinishedWriteIdleExpiry(t *testing.T) {
 			t.Fatal(err)
 		}
 		time.Sleep(idle)
-		_, err = w.Finish(ctx, 2, nil, 2, 0o600)
+		_, err = w.WriteChunk(ctx, 2, []byte("cd"))
 		wantExpired(err)
 		checkFile("existing")
 

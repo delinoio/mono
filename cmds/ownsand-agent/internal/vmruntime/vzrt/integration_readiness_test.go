@@ -14,7 +14,10 @@ import (
 
 const integrationExecTimeout = 60 * time.Second
 
-// waitForOutput polls until a probe returns the marker before the deadline.
+// waitForOutput polls until a probe returns the marker strictly before both the
+// polling deadline and the probe's own exec deadline. A marker that arrives at
+// or after the exec deadline is kept only as diagnostic output and the probe is
+// retried while polling time remains.
 func waitForOutput(want string, timeout time.Duration, probe func(context.Context) (string, error)) error {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
@@ -26,14 +29,27 @@ func waitForOutput(want string, timeout time.Duration, probe func(context.Contex
 			cancelProbe()
 			break
 		}
+		// The probe context carries the earlier of the polling deadline and the
+		// child exec deadline.
+		probeDeadline, _ := probeCtx.Deadline()
 		out, err := probe(probeCtx)
-		timely := time.Now().Before(deadline)
+		returnedAt := time.Now()
 		cancelProbe()
 		if out != "" {
 			lastOutput = out
 		}
-		if !timely {
+		if !returnedAt.Before(deadline) {
 			break
+		}
+		// Output returned at or after the child exec deadline is not trusted as
+		// readiness evidence: keep it as a diagnostic and retry. Errors keep their
+		// existing behavior.
+		if err == nil && !returnedAt.Before(probeDeadline) {
+			select {
+			case <-ctx.Done():
+			case <-time.After(2 * time.Second):
+			}
+			continue
 		}
 		if err != nil {
 			return err
@@ -149,4 +165,58 @@ func TestWaitForOutputProbeDeadline(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestWaitForOutputChildDeadlineMarkerTiming(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		delay     time.Duration
+		wantReady bool
+	}{
+		{name: "before child deadline", delay: integrationExecTimeout - time.Nanosecond, wantReady: true},
+		{name: "at child deadline", delay: integrationExecTimeout},
+		{name: "after child deadline", delay: integrationExecTimeout + time.Nanosecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				// The polling deadline leaves time for a retry after the first probe.
+				const timeout = 5 * time.Minute
+				probes := 0
+				err := waitForOutput("ready", timeout, func(context.Context) (string, error) {
+					probes++
+					if probes == 1 {
+						time.Sleep(tc.delay)
+						return "ready", nil
+					}
+					return "retry output", nil
+				})
+				if tc.wantReady {
+					if err != nil || probes != 1 {
+						t.Fatalf("got %v after %d probes, want readiness on the first probe", err, probes)
+					}
+					return
+				}
+				if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), `last output "retry output"`) || probes < 2 {
+					t.Fatalf("got %v after %d probes, want the late marker rejected and the probe retried until the polling deadline", err, probes)
+				}
+			})
+		})
+	}
+}
+
+func TestWaitForOutputLateChildMarkerRetriesToReadiness(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		probes := 0
+		err := waitForOutput("ready", 5*time.Minute, func(context.Context) (string, error) {
+			probes++
+			if probes == 1 {
+				time.Sleep(integrationExecTimeout)
+				return "ready", nil
+			}
+			return "ready", nil
+		})
+		if err != nil || probes != 2 {
+			t.Fatalf("got %v after %d probes, want readiness on the retry", err, probes)
+		}
+	})
 }

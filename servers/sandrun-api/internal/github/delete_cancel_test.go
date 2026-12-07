@@ -4,7 +4,9 @@ package github_test
 
 import (
 	"context"
+	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,8 +19,9 @@ import (
 // TestRetirementDeleteStopsWithSurplusContext retires an old-label runner
 // whose sandbox ID is known while OwnSand never answers DeleteSandbox. A
 // cancelled surplus check context must stop the in-flight delete promptly,
-// before the per-call delete deadline. The runner stays DELETING and a
-// successor driver completes the deletion.
+// before the per-call delete deadline: the first blocked delete must end with
+// context.Canceled, not with its own RPC deadline. The runner stays DELETING
+// and a successor driver completes the deletion.
 func TestRetirementDeleteStopsWithSurplusContext(t *testing.T) {
 	t.Parallel()
 	w := newGHWorld(t, worldOpts{manualDispatch: true})
@@ -32,9 +35,16 @@ func TestRetirementDeleteStopsWithSurplusContext(t *testing.T) {
 	renameGitHubProfile(t, w, w.runner(t, runnerID).GetRunnerProfileId())
 	w.send(t, "workflow_job", job("queued", 501, 2, []string{renamedLabel}, ""))
 
+	// The hook records how the first blocked delete ended. A bare return of
+	// CheckSurplusOnce cannot tell a delete that stopped with the canceled
+	// surplus context from one that ended at its own RPC deadline.
+	const surplusReturnBudget = 5 * time.Second
 	entered := make(chan struct{}, 8)
 	blocked := make(chan struct{})
+	firstResult := make(chan error, 1)
+	var deleteCalls atomic.Int32
 	w.os.SetDeleteHook(func(ctx context.Context) error {
+		first := deleteCalls.Add(1) == 1
 		select {
 		case entered <- struct{}{}:
 		default:
@@ -43,12 +53,21 @@ func TestRetirementDeleteStopsWithSurplusContext(t *testing.T) {
 		case <-blocked:
 			return nil
 		case <-ctx.Done():
-			return ctx.Err()
+			err := ctx.Err()
+			if first {
+				firstResult <- err
+			}
+			return err
 		}
 	})
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	// Start the watchdog before the worker so that a worker that returns early,
+	// for example because the RPC deadline expired, cannot hide behind a
+	// completion that is already buffered when the test starts waiting.
+	watchdog := time.NewTimer(surplusReturnBudget)
+	defer watchdog.Stop()
 	returned := make(chan time.Duration, 1)
 	go func() {
 		start := time.Now()
@@ -61,11 +80,26 @@ func TestRetirementDeleteStopsWithSurplusContext(t *testing.T) {
 		t.Fatal("OwnSand did not receive DeleteSandbox")
 	}
 	cancel()
+	var elapsed time.Duration
 	select {
-	case elapsed := <-returned:
-		t.Logf("canceled retirement returned after %v", elapsed)
-	case <-time.After(5 * time.Second):
+	case elapsed = <-returned:
+	case <-watchdog.C:
 		t.Fatal("cancelling the surplus check did not stop the sandbox delete")
+	}
+	// Both channels can be ready at once, and select picks one at random.
+	select {
+	case <-watchdog.C:
+		t.Fatalf("the surplus check returned after %v, want it within %v of the worker start", elapsed, surplusReturnBudget)
+	default:
+	}
+	t.Logf("canceled retirement returned after %v", elapsed)
+	select {
+	case err := <-firstResult:
+		if errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, context.Canceled) {
+			t.Fatalf("first blocked DeleteSandbox ended with %v, want context.Canceled from the surplus context", err)
+		}
+	default:
+		t.Fatal("the first blocked DeleteSandbox did not end with the canceled surplus context")
 	}
 	if got := w.runner(t, runnerID).GetState(); got != sandrunv1.RunnerState_RUNNER_STATE_DELETING {
 		t.Fatalf("runner state after canceled delete = %v, want DELETING", got)
