@@ -1155,6 +1155,119 @@ func TestFakeRunnerGroupsPagination(t *testing.T) {
 	checkFakeListPages(t, f, "/orgs/acme/actions/runner-groups", token, "runner_groups")
 }
 
+// TestFakeRunnersPagination checks that the organization runner listing
+// filters by organization and exact name before it pages, orders by ascending
+// ID, reports the filtered count as total_count on every page, and answers an
+// empty array beyond the last page.
+func TestFakeRunnersPagination(t *testing.T) {
+	t.Parallel()
+	c, f, _ := newClient(t)
+	f.AddInstallation(1, "acme", "Organization")
+	f.AddInstallation(2, "other", "Organization")
+	// Interleave runners of both organizations so that the IDs of the acme
+	// runners are not contiguous.
+	for i := 0; i < 101; i++ {
+		f.AddRunner(1, fmt.Sprintf("runner-%03d", i), "fixture-label")
+		f.AddRunner(2, fmt.Sprintf("foreign-%03d", i), "fixture-label")
+	}
+	f.AddRunner(2, "runner-000", "fixture-label") // same name in another organization
+	acme := []int64{}
+	for _, r := range f.Runners() {
+		if r.Org == "acme" {
+			acme = append(acme, r.ID)
+		}
+	}
+	if len(acme) != 101 {
+		t.Fatalf("acme has %d runners, want 101", len(acme))
+	}
+	token, err := c.InstallationToken(t.Context(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := func(query string) (total int, ids []int64, names []string) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, f.Server.URL+"/orgs/acme/actions/runners?"+query, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := f.Server.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("list %q: status = %d, want 200", query, resp.StatusCode)
+		}
+		var envelope map[string]json.RawMessage
+		if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(envelope["total_count"], &total); err != nil {
+			t.Fatalf("list %q: total_count %s: %v", query, envelope["total_count"], err)
+		}
+		var runners []githubapi.Runner
+		if err := json.Unmarshal(envelope["runners"], &runners); err != nil || runners == nil {
+			t.Fatalf("list %q: runners = %s, error %v, want an array", query, envelope["runners"], err)
+		}
+		for _, r := range runners {
+			ids = append(ids, r.ID)
+			names = append(names, r.Name)
+		}
+		return total, ids, names
+	}
+
+	for _, tt := range []struct {
+		query string
+		first int // index into acme of the first expected runner
+		count int
+	}{
+		{query: "page=1&per_page=100", first: 0, count: 100},
+		{query: "page=2&per_page=100", first: 100, count: 1},
+		{query: "page=3&per_page=100"},
+		{query: fmt.Sprintf("page=%d&per_page=100", math.MaxInt)},
+		{query: "page=2&per_page=2", first: 2, count: 2},
+		{query: "", first: 0, count: 30},
+		{query: "page=0&per_page=-1", first: 0, count: 30},
+		{query: "page=1&per_page=101", first: 0, count: 100},
+	} {
+		t.Run(tt.query, func(t *testing.T) {
+			total, ids, _ := list(tt.query)
+			if total != 101 {
+				t.Errorf("total_count = %d, want 101 for every page", total)
+			}
+			if len(ids) != tt.count {
+				t.Fatalf("got %d runners, want %d", len(ids), tt.count)
+			}
+			for i, id := range ids {
+				if want := acme[tt.first+i]; id != want {
+					t.Fatalf("runner %d ID = %d, want %d (ascending ID order)", i, id, want)
+				}
+			}
+		})
+	}
+
+	t.Run("exact name before paging", func(t *testing.T) {
+		total, ids, names := list("name=runner-000&per_page=1")
+		if total != 1 || len(ids) != 1 || ids[0] != acme[0] || names[0] != "runner-000" {
+			t.Errorf("name filter: total %d, ids %v, names %v, want only the acme runner-000", total, ids, names)
+		}
+		if total, ids, _ := list("name=runner-000&page=2&per_page=1"); total != 1 || len(ids) != 0 {
+			t.Errorf("name filter beyond the end: total %d, ids %v, want total 1 and no runners", total, ids)
+		}
+		if total, ids, _ := list("name=runner-0&per_page=100"); total != 0 || len(ids) != 0 {
+			t.Errorf("partial name: total %d, ids %v, want no match", total, ids)
+		}
+	})
+
+	t.Run("FindRunner still finds the exact name", func(t *testing.T) {
+		found, err := c.FindRunner(t.Context(), 1, "acme", "runner-100")
+		if err != nil || found == nil || found.ID != acme[100] {
+			t.Errorf("FindRunner = %+v, error %v, want the 101st acme runner", found, err)
+		}
+	})
+}
+
 // TestFakeRejectsAbsentRunnerGroup checks that the fake answers 422 for a
 // nonzero runner group that the organization does not have, as GitHub does. The
 // rejection creates no registration and does not consume a runner ID, so the

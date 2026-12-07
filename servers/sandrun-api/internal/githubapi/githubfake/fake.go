@@ -593,13 +593,17 @@ func (f *Fake) serveOrg(w http.ResponseWriter, r *http.Request, org string, rest
 		writeJSON(w, http.StatusCreated, map[string]any{"runner": run.Runner, "encoded_jit_config": run.JIT})
 	case "list_runners":
 		name := r.URL.Query().Get("name")
-		var list []githubapi.Runner
+		// Filter by organization and exact name first, then order by ID so the
+		// pages are stable, and only then page. total_count is the filtered
+		// count, not the size of the requested page.
+		list := []githubapi.Runner{}
 		for _, x := range f.runners {
 			if x.accountID == inst.Account.ID && (name == "" || x.Name == name) {
 				list = append(list, x.Runner)
 			}
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"total_count": len(list), "runners": list})
+		slices.SortFunc(list, func(a, b githubapi.Runner) int { return cmp.Compare(a.ID, b.ID) })
+		writeJSON(w, http.StatusOK, map[string]any{"total_count": len(list), "runners": pageOf(r, list)})
 	case "get_runner":
 		id, _ := strconv.ParseInt(rest[1], 10, 64)
 		x := f.runners[id]
