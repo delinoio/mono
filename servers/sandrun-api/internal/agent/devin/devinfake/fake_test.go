@@ -132,6 +132,34 @@ func queueRequest(t *testing.T, fake *Fake, method, suffix, body string, wantSta
 	}
 }
 
+// TestOperatorMessageBodyDecoding covers the operator-message route: a body
+// that does not decode answers 400 and leaves the history unchanged, and a
+// valid string answers 200 and is recorded once.
+func TestOperatorMessageBodyDecoding(t *testing.T) {
+	t.Parallel()
+
+	fake := New(t, "token", "outpost")
+	fake.AddSession("ses-1", false)
+	const route = "/ses-1/operator-message"
+
+	queueRequest(t, fake, http.MethodPost, route, `{"message":"fixture message"}`, http.StatusOK, nil)
+	want := []string{"fixture message"}
+	if got := fake.Messages("ses-1"); !slices.Equal(got, want) {
+		t.Fatalf("messages after a valid body = %q, want %q", got, want)
+	}
+
+	for _, tc := range []struct{ name, body string }{
+		{name: "number message", body: `{"message":12}`},
+		{name: "incomplete JSON", body: `{"message":`},
+		{name: "empty body", body: ``},
+	} {
+		queueRequest(t, fake, http.MethodPost, route, tc.body, http.StatusBadRequest, nil)
+		if got := fake.Messages("ses-1"); !slices.Equal(got, want) {
+			t.Fatalf("%s: messages = %q, want %q unchanged", tc.name, got, want)
+		}
+	}
+}
+
 // TestWatchReplaysEventsAnnouncedAfterList covers the list-to-watch interval:
 // a session announced after the last list page shows up on a watch opened
 // with that page's cursor, a silent change does not, and a cursor of another
