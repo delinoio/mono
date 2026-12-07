@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
 import {
   chmodSync,
   existsSync,
@@ -245,15 +246,38 @@ fi
 // runner does, so a test can signal the group.
 // `traceCleanup` records the group probes and the build directory removals of
 // the launcher on stderr.
+// `io` is a seam for the unit tests of the setup and its cleanup: they inject
+// failing file operations and a fake process, so that no real launcher starts.
+const defaultIo = {
+  mkdtempSync,
+  mkdirSync,
+  writeFileSync,
+  spawn,
+  stopAll: (run) => stopAll(run),
+  rmSync,
+};
+
 function startLauncher(
   t,
   { env = {}, holdGrace = false, traceCleanup = false } = {},
+  io = defaultIo,
 ) {
-  const tmp = mkdtempSync(join(tmpdir(), "accounts-api-forced-stop-"));
+  const tmp = io.mkdtempSync(join(tmpdir(), "accounts-api-forced-stop-"));
+  // Registered before anything else can fail: a failure while the scratch
+  // directory is set up must not leave it behind. `run` stays null until the
+  // launcher exists, so nothing is stopped for a setup that never started one.
+  let run = null;
+  t.after(() => {
+    try {
+      if (run !== null) io.stopAll(run);
+    } finally {
+      io.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
   const markerDir = join(tmp, "markers");
   const buildTmp = join(tmp, "tmp");
-  mkdirSync(markerDir);
-  mkdirSync(buildTmp);
+  io.mkdirSync(markerDir);
+  io.mkdirSync(buildTmp);
   const childEnv = {
     ...process.env,
     DATABASE_URL: "postgres://placeholder@127.0.0.1:1/placeholder",
@@ -268,13 +292,13 @@ function startLauncher(
   const preloads = [];
   if (holdGrace) {
     const preload = join(tmp, "hold-grace.mjs");
-    writeFileSync(preload, holdGracePreload);
+    io.writeFileSync(preload, holdGracePreload);
     childEnv.FIXTURE_RELEASE_GRACE = releaseGrace;
     preloads.push(`--import=${pathToFileURL(preload)}`);
   }
   if (traceCleanup) {
     const preload = join(tmp, "trace-cleanup.mjs");
-    writeFileSync(preload, cleanupTracePreload);
+    io.writeFileSync(preload, cleanupTracePreload);
     preloads.push(`--import=${pathToFileURL(preload)}`);
   }
   if (preloads.length > 0) {
@@ -282,12 +306,12 @@ function startLauncher(
       .filter(Boolean)
       .join(" ");
   }
-  const child = spawn(process.execPath, [launcher], {
+  const child = io.spawn(process.execPath, [launcher], {
     env: childEnv,
     stdio: ["ignore", "pipe", "pipe"],
     detached: true,
   });
-  const run = {
+  run = {
     child,
     tmp,
     markerDir,
@@ -313,10 +337,6 @@ function startLauncher(
       resolve();
     }),
   );
-  t.after(() => {
-    stopAll(run);
-    rmSync(tmp, { recursive: true, force: true });
-  });
   return run;
 }
 
@@ -400,6 +420,109 @@ test("events parses only newline-terminated records", () => {
   assert.equal(events(output, event).length, 2);
   assert.throws(() => events(output + "\n", event), SyntaxError);
 });
+
+// A test context that only collects its teardown hooks, and the file and
+// process operations that startLauncher takes. They record every call in
+// `calls`, create the real scratch directory and let a test fail one
+// operation, so that the setup failure paths run without a real launcher.
+function setupHarness({ failOn } = {}) {
+  const hooks = [];
+  const calls = [];
+  let root = null;
+  let mkdirCount = 0;
+  const failure = new Error("injected setup failure");
+  const io = {
+    mkdtempSync: (prefix) => {
+      root = mkdtempSync(prefix);
+      calls.push("mkdtemp");
+      return root;
+    },
+    mkdirSync: (path, ...rest) => {
+      mkdirCount += 1;
+      if (failOn === `mkdir${mkdirCount}`) throw failure;
+      calls.push("mkdir");
+      return mkdirSync(path, ...rest);
+    },
+    writeFileSync: (path, ...rest) => {
+      if (failOn === "write") throw failure;
+      calls.push("write");
+      return writeFileSync(path, ...rest);
+    },
+    spawn: () => {
+      calls.push("spawn");
+      const child = new EventEmitter();
+      child.pid = 1;
+      child.stdout = new EventEmitter();
+      child.stderr = new EventEmitter();
+      return child;
+    },
+    stopAll: () => calls.push("stopAll"),
+    rmSync: (path, options) => {
+      calls.push("rm");
+      return rmSync(path, options);
+    },
+  };
+  const t = { after: (hook) => hooks.push(hook) };
+  const teardown = () => {
+    for (const hook of hooks) hook();
+  };
+  return { t, io, calls, failure, teardown, root: () => root };
+}
+
+for (const [failOn, options] of [
+  ["mkdir1", {}],
+  ["mkdir2", {}],
+  ["write", { holdGrace: true }],
+  ["write", { traceCleanup: true }],
+]) {
+  test(
+    `a failing ${failOn} setup step keeps its error and removes the scratch root (${Object.keys(options).join("") || "plain"})`,
+    { skip },
+    () => {
+      const h = setupHarness({ failOn });
+      // The removal must not depend on the failing step: even a setup that
+      // fails right after the root is created has its teardown registered.
+      assert.throws(
+        () => startLauncher(h.t, options, h.io),
+        (error) => error === h.failure,
+      );
+      assert.ok(existsSync(h.root()), "the scratch root was not created");
+      h.teardown();
+      assert.equal(existsSync(h.root()), false, "the scratch root survived");
+      assert.ok(!h.calls.includes("spawn"), "a launcher started");
+      assert.ok(!h.calls.includes("stopAll"), "nothing was started to stop");
+      assert.ok(h.calls.includes("rm"));
+    },
+  );
+}
+
+test(
+  "the teardown of a started launcher stops it before it removes the scratch root",
+  { skip },
+  () => {
+    const h = setupHarness();
+    const run = startLauncher(h.t, {}, h.io);
+    assert.ok(run.child, "no launcher was started");
+    h.teardown();
+    assert.deepEqual(h.calls.slice(-2), ["stopAll", "rm"]);
+    assert.equal(h.calls.filter((call) => call === "spawn").length, 1);
+    assert.equal(existsSync(h.root()), false, "the scratch root survived");
+  },
+);
+
+test(
+  "the scratch root is removed even when stopping the launcher throws",
+  { skip },
+  () => {
+    const h = setupHarness();
+    h.io.stopAll = () => {
+      throw new Error("stop failed");
+    };
+    startLauncher(h.t, {}, h.io);
+    assert.throws(() => h.teardown(), /stop failed/);
+    assert.equal(existsSync(h.root()), false, "the scratch root survived");
+  },
+);
 
 // Waits for the fake server and records its pid, its supervisor and the pid of
 // its descendant, while the launcher is alive.
