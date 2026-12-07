@@ -180,6 +180,14 @@ func TestWithMinPoolConns(t *testing.T) { //nolint:paralleltest // Not parallel:
 	t.Setenv("PGSERVICE", "")
 	t.Setenv("PGSERVICEFILE", "")
 	const base = "postgres://u:p@localhost:5432/db?sslmode=disable"
+	// pgx derives the default pool limit from the CPU count (at least four), so
+	// the expectation reads it from the parsed default instead of hard-coding a
+	// value that only holds on one machine.
+	defaultConfig, err := pgxpool.ParseConfig(base)
+	if err != nil {
+		t.Fatalf("parse the default URL failed: %v", err)
+	}
+	defaultMaxConns := defaultConfig.MaxConns
 	for _, tc := range []struct {
 		name string
 		url  string
@@ -189,7 +197,7 @@ func TestWithMinPoolConns(t *testing.T) { //nolint:paralleltest // Not parallel:
 		{"one connection rises to two", base + "&pool_max_conns=1", 2, 2},
 		{"higher limit stays", base + "&pool_max_conns=4", 2, 4},
 		{"equal limit stays", base + "&pool_max_conns=2", 2, 2},
-		{"unset limit keeps the pgx default", base, 2, 32},
+		{"unset limit keeps the pgx default", base, 2, defaultMaxConns},
 		{"zero minimum keeps one connection", base + "&pool_max_conns=1", 0, 1},
 		{"a later pool_max_conns of the URL is overridden", base + "&pool_max_conns=1&application_name=a", 3, 3},
 	} {
