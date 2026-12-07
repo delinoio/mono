@@ -63,6 +63,10 @@ import {
 } from "./profile-deletion-fixture.ts";
 import { PROFILE_SAVE_FIXTURE } from "./profile-integration-fixture.ts";
 import { REQUEST_CANCELLATION_FIXTURE } from "./request-cancellation-fixture.ts";
+import {
+  NEWER_ENDED_REQUEST_SOURCE,
+  REQUEST_HISTORY_ORDER_FIXTURE,
+} from "./request-history-order-fixture.ts";
 import { DISPLAY_NAME_FIXTURE } from "./display-name-fixture.ts";
 import { waitForDialogExit } from "./dialog-exit.ts";
 import {
@@ -3724,6 +3728,10 @@ describe("requests", () => {
     await browser.setViewport({ width: 1280, height: 900 });
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();
+    await browser.evaluate((key) => {
+      sessionStorage.setItem(key, "enabled");
+      return null;
+    }, REQUEST_HISTORY_ORDER_FIXTURE);
     await app.open(`/orgs/${ACME}/requests`);
 
     await expect(
@@ -3735,6 +3743,9 @@ describe("requests", () => {
 
     const table = screen.getByRole("table", "Requests");
     const endedRequest = screen.getByText("acme-robotics/site · deploy", {
+      exact: true,
+    });
+    const newerEndedRequest = screen.getByText(NEWER_ENDED_REQUEST_SOURCE, {
       exact: true,
     });
     const sources = () =>
@@ -3754,6 +3765,7 @@ describe("requests", () => {
     ];
     await expect(table).toContainText("build (ubuntu)");
     await expect(endedRequest).toBeHidden();
+    await expect(newerEndedRequest).toBeHidden();
     expect(await sources()).toEqual(activeSources);
     await app.screenshot("requests-active-order");
     await screen.getByRole("checkbox", "Show ended requests").tap();
@@ -3763,6 +3775,7 @@ describe("requests", () => {
       .filter({ hasText: "acme-robotics/firmware · test (ubuntu)" });
     await expect(queuedJob.getByRole("button", "Cancel")).toBeVisible();
     await expect(endedRequest).toBeVisible();
+    await expect(newerEndedRequest).toBeVisible();
     const runningJob = table.getByRole("row").filter({
       hasText: "acme-robotics/firmware · build (ubuntu)",
     });
@@ -3775,12 +3788,15 @@ describe("requests", () => {
     ).toBeVisible();
     expect(await sources()).toEqual([
       ...activeSources,
+      NEWER_ENDED_REQUEST_SOURCE,
       "acme-robotics/site · deploy",
     ]);
     await app.screenshot("requests-active-and-ended-order");
     await screen.getByRole("checkbox", "Show ended requests").tap();
     await expect(table).toContainText("build (ubuntu)");
     await expect(endedRequest).toBeHidden();
+    await expect(newerEndedRequest).toBeHidden();
+    expect(await sources()).toEqual(activeSources);
   });
 });
 

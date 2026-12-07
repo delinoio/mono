@@ -83,6 +83,10 @@ import {
   REQUEST_CANCELLATION_FIXTURE,
   requestCancellationFixture,
 } from "./request-cancellation-fixture.ts";
+import {
+  REQUEST_HISTORY_ORDER_FIXTURE,
+  requestHistoryOrderFixtures,
+} from "./request-history-order-fixture.ts";
 import { observeDisplayNameWrites } from "./display-name-fixture.ts";
 import {
   OWN_SAND_CAPACITY_FIXTURE,
@@ -415,6 +419,13 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
     );
     window.sandrunRequestCancellationFixture = fixture;
     return transport;
+  }
+
+  if (sessionStorage.getItem(REQUEST_HISTORY_ORDER_FIXTURE) === "enabled") {
+    return createSettingsMock({
+      ...options,
+      workFixtures: requestHistoryOrderFixtures(),
+    });
   }
 
   const requestPagination = sessionStorage.getItem(
