@@ -3784,11 +3784,12 @@ func TestRequestReadsDecorateInOneSnapshot(t *testing.T) {
 				req, err := read(ctx)
 				done <- result{req, err}
 			}()
-			eventually(t, "read blocked on the github_jobs lock", func() bool {
-				var waiting int
-				err := w.env.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
-					WHERE wait_event_type = 'Lock' AND query LIKE '%FROM github_jobs%'`).Scan(&waiting)
-				return err == nil && waiting > 0
+			// Match this database, this writer and the decoration query on a
+			// dedicated session, so a sibling database's waiter cannot release
+			// the barrier and a one-connection application pool stays free.
+			waitForLockWaiter(t, w.env, lockWait{
+				blockerPID: int32(writer.Conn().PgConn().PID()),
+				query:      "FROM github_jobs",
 			})
 			// Retention deletes the request and, by cascade, its job.
 			tag, err := writer.Exec(ctx, `DELETE FROM requests
