@@ -140,10 +140,14 @@ func TestDeleteOrganizationHooks(t *testing.T) {
 				Name: name,
 				Prepare: func(ctx context.Context, d api.OrganizationDeletion) (api.OrganizationDeletionSteps, error) {
 					if failPrepare && name == "credentials" {
+						rec.add("prepare_failed:" + name)
 						return api.OrganizationDeletionSteps{}, connect.NewError(connect.CodeUnavailable, errors.New("ownsand down"))
 					}
 					rec.add("prepare:" + name)
 					return api.OrganizationDeletionSteps{
+						// A hook whose preparation succeeded is aborted when a
+						// later hook fails to prepare.
+						Abort: func(context.Context) { rec.add("abort:" + name) },
 						InTx: func(ctx context.Context, tx pgx.Tx) error {
 							var keys int
 							if err := tx.QueryRow(ctx, "SELECT count(*) FROM api_keys WHERE organization_id = $1 AND revoke_time IS NULL", d.OrganizationID).Scan(&keys); err != nil {
@@ -182,6 +186,12 @@ func TestDeleteOrganizationHooks(t *testing.T) {
 	}
 	_, err = owner.Organization.DeleteOrganization(ctx, connect.NewRequest(&sandrunv1.DeleteOrganizationRequest{OrganizationId: org.ID}))
 	wantCode(t, "failing prepare", err, connect.CodeUnavailable)
+	// The failed request prepared the first hook, failed the second and then
+	// aborted the first. No transaction or after-commit step ran.
+	wantFailed := []string{"prepare:requests", "prepare_failed:credentials", "abort:requests"}
+	if got := rec.get(); !slices.Equal(got, wantFailed) {
+		t.Fatalf("hook calls of the failed request %v, want %v", got, wantFailed)
+	}
 	if _, err := owner.Organization.GetOrganization(ctx, connect.NewRequest(&sandrunv1.GetOrganizationRequest{OrganizationId: org.ID})); err != nil {
 		t.Fatalf("organization gone after a failed prepare: %v", err)
 	}
