@@ -280,6 +280,7 @@ function OwnerChat({ session }: { session: Session }) {
           onOpenChange={setOptionsOpen}
           session={session}
           transcript={transcript}
+          historyLoaded={transcriptState.loaded}
           runSessionAction={runSessionAction}
         />
       ) : null}
@@ -706,12 +707,15 @@ function SessionOptionsDialog({
   onOpenChange,
   session,
   transcript,
+  historyLoaded,
   runSessionAction,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   session: Session;
   transcript: Transcript;
+  /** Whether every stored transcript event has loaded. */
+  historyLoaded: boolean;
   runSessionAction: (action: SessionAction) => Promise<void>;
 }) {
   const { organizationId } = useOrg();
@@ -738,22 +742,27 @@ function SessionOptionsDialog({
     }
     onOpenChange(next);
   };
-  // The latest values come from the transcript; the session metadata has
-  // them before the first transcript event of a resumed page. An empty mode
-  // snapshot from the transcript is an explicit clear, so the metadata
-  // supplies the modes only before the first mode event.
-  const modes = transcript.modeSnapshotSeen
+  // The latest values come from the transcript once the whole stored history
+  // has loaded; the transcript of a partial history (a page still loading or
+  // a failed page read) ends before the newest update, so the session
+  // metadata, which is current, supplies the values until then. After the
+  // history loaded, an empty mode snapshot or option update from the
+  // transcript is an explicit clear, so the metadata supplies the values only
+  // before the first update.
+  const modeSnapshot = historyLoaded && transcript.modeSnapshotSeen;
+  const modes = modeSnapshot
     ? transcript.availableModes
     : (session.agent?.availableModes ?? []);
-  const currentModeId = transcript.modeSnapshotSeen
+  const currentModeId = modeSnapshot
     ? transcript.currentModeId || NO_VALUE
     : (session.agent?.currentModeId ?? NO_VALUE);
-  // An empty list from a transcript update is an explicit clear; the
-  // metadata supplies options only before the first update.
-  const configOptions = transcript.configOptionsSeen
-    ? transcript.configOptions
-    : (session.agent?.configOptions ?? []);
-  const permissionMode = transcript.permissionMode ?? session.permissionMode;
+  const configOptions =
+    historyLoaded && transcript.configOptionsSeen
+      ? transcript.configOptions
+      : (session.agent?.configOptions ?? []);
+  const permissionMode =
+    (historyLoaded ? transcript.permissionMode : undefined) ??
+    session.permissionMode;
   const paused =
     session.state === SessionState.PAUSED ||
     session.state === SessionState.PAUSING;
