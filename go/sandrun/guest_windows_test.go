@@ -51,6 +51,25 @@ func runFixture(t *testing.T, operation string, build func(ctx context.Context) 
 	return res
 }
 
+// requireWindowsSymlinks skips the test only when this host denies symbolic
+// link creation with ERROR_PRIVILEGE_NOT_HELD. It probes with an independent
+// os.Symlink call in a scratch directory on the fixture volume, not with the
+// guest apply command, so a guest apply error cannot hide behind the skip.
+// Any other probe error fails the test. Pass each link kind (true for a
+// directory link) that the test creates.
+func requireWindowsSymlinks(t *testing.T, directoryKinds ...bool) {
+	t.Helper()
+	denied, err := probeSymlinkCreation(t.TempDir(), os.Symlink, func(err error) bool {
+		return errors.Is(err, windows.ERROR_PRIVILEGE_NOT_HELD)
+	}, directoryKinds...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if denied != nil {
+		t.Skipf("this host denies symbolic link creation: %v", denied)
+	}
+}
+
 func requireRemoved(t *testing.T, path string) {
 	t.Helper()
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
@@ -270,11 +289,14 @@ func TestWindowsGuestSyncReplaysRevertedSymlinkUpdate(t *testing.T) {
 	target := filepath.Join(ws, "target.txt")
 	writeWindowsFixtureFile(t, target)
 	const link = "probe-link"
+	requireWindowsSymlinks(t, false)
+	// The replay fixture creates its links through guest apply. After the
+	// independent probe, a link failure there fails the test.
 	out := applyWindowsSyncLists(t, ws, map[string][]byte{
 		guestEnvLinks: windowsLinkList([]localFile{localSymlink(link, target)}),
 	})
-	if bytes.Contains(out, []byte("SANDRUN-LINK-FAILED "+link)) {
-		t.Skip("PowerShell cannot create a symbolic link on this host")
+	if err := linkApplyFailure(out, link, target); err != nil {
+		t.Fatal(err)
 	}
 	testSyncReplaysRevertedSymlinkUpdate(t, sandrunv1.GuestOs_GUEST_OS_WINDOWS, false)
 }
@@ -318,9 +340,11 @@ func TestWindowsGuestApplyLinkListPaths(t *testing.T) {
 // TestWindowsGuestApplyKeepsRelativeLinkTargets checks that apply creates a
 // link whose target is relative to the link's parent directory and keeps that
 // target as written. Windows PowerShell 5.1 rejects a relative target in
-// New-Item -ItemType SymbolicLink. The test skips when the host denies symbolic
-// link creation, because apply reports that case as a link failure.
+// New-Item -ItemType SymbolicLink. The test skips only when an independent
+// probe finds that the host denies symbolic link creation. A link failure that
+// guest apply reports after the probe succeeded fails the test.
 func TestWindowsGuestApplyKeepsRelativeLinkTargets(t *testing.T) {
+	requireWindowsSymlinks(t, false, true)
 	ws := t.TempDir()
 	writeWindowsFixtureFile(t, filepath.Join(ws, "target.txt"))
 	if err := os.MkdirAll(filepath.Join(ws, "dir", "sub"), 0o755); err != nil {
@@ -340,8 +364,10 @@ func TestWindowsGuestApplyKeepsRelativeLinkTargets(t *testing.T) {
 		out := applyWindowsSyncLists(t, ws, map[string][]byte{
 			guestEnvLinks: windowsLinkList([]localFile{localSymlink(tc.link, tc.target)}),
 		})
-		if bytes.Contains(out, []byte("SANDRUN-LINK-FAILED ")) {
-			t.Skipf("PowerShell cannot create a symbolic link on this host: %s", out)
+		if err := linkApplyFailure(out, tc.link, tc.target); err != nil {
+			// Keep checking the other cases; their links were created.
+			t.Error(err)
+			continue
 		}
 		path := filepath.Join(ws, filepath.FromSlash(tc.link))
 		wantTarget := filepath.FromSlash(tc.target)
@@ -374,6 +400,24 @@ func TestWindowsGuestApplyReportsNonASCIILinkFailure(t *testing.T) {
 	want := []byte("SANDRUN-LINK-FAILED ファイル\\リンク\n")
 	if !bytes.Contains(bytes.ReplaceAll(out, []byte("\r\n"), []byte("\n")), want) || bytes.HasPrefix(out, []byte("\xef\xbb\xbf")) {
 		t.Fatalf("link failure output = % x, want UTF-8 %q without a BOM", out, want)
+	}
+}
+
+// TestWindowsGuestApplyLinkFailureNamesLinkAndTarget puts a regular file where
+// the nested link's parent directory belongs. On a host that creates symbolic
+// links, the guest apply failure that follows must name the link and target.
+func TestWindowsGuestApplyLinkFailureNamesLinkAndTarget(t *testing.T) {
+	requireWindowsSymlinks(t, false)
+	ws := t.TempDir()
+	writeWindowsFixtureFile(t, filepath.Join(ws, "target.txt"))
+	writeWindowsFixtureFile(t, filepath.Join(ws, "nested"))
+	const link, target = "nested/new/link", "../../target.txt"
+	out := applyWindowsSyncLists(t, ws, map[string][]byte{
+		guestEnvLinks: windowsLinkList([]localFile{localSymlink(link, target)}),
+	})
+	err := linkApplyFailure(out, link, target)
+	if err == nil || !strings.Contains(err.Error(), link) || !strings.Contains(err.Error(), target) {
+		t.Fatalf("link failure = %v, want an error that names %q and %q", err, link, target)
 	}
 }
 
