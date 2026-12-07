@@ -3815,8 +3815,27 @@ esac`,
   };
 }
 
+// Two sites in a plan order that is not alphabetical, so a script that sorts
+// the sites by name no longer matches the order that the plan lists.
+const nonalphabeticalSites = JSON.stringify([
+  {
+    name: "site",
+    version: "1.0.0",
+    project: "site",
+    output: "apps/site/dist",
+  },
+  {
+    name: "docs",
+    version: "1.0.0",
+    project: "docs",
+    output: "apps/docs/dist",
+  },
+]);
+
 test("targets check the plan before each site upload", { skip }, (t) => {
-  const result = runTargets(t, "static-sites");
+  const result = runTargets(t, "static-sites", {
+    env: { SITES: nonalphabeticalSites },
+  });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   const docsOutput = join(result.dir, "wrangler-docs.ndjson");
   const siteOutput = join(result.dir, "wrangler-site.ndjson");
@@ -3827,13 +3846,13 @@ test("targets check the plan before each site upload", { skip }, (t) => {
   );
   assert.deepEqual(order, [
     "guard",
-    "pnpm exec wrangler docs",
-    `provider pages-id ${docsOutput}`,
-    "provider wait-pages docs pages-docs",
-    "guard",
     "pnpm exec wrangler site",
     `provider pages-id ${siteOutput}`,
     "provider wait-pages site pages-site",
+    "guard",
+    "pnpm exec wrangler docs",
+    `provider pages-id ${docsOutput}`,
+    "provider wait-pages docs pages-docs",
   ]);
   for (const [output, id] of [
     [docsOutput, "pages-docs"],
