@@ -520,6 +520,11 @@ func (h MemberHandler) UpdateMemberRole(ctx context.Context, req *connect.Reques
 
 const removeMemberAttempts = 3
 
+// ownerMustTransferMessage is the failed_precondition message for an owner who
+// leaves, whether RemoveMember sees the owner role before or after it locks
+// the membership.
+const ownerMustTransferMessage = "the owner must transfer ownership before leaving"
+
 // RemoveMember ends a membership: removal by an owner or admin, or leaving.
 // In one transaction it revokes the user's pending invitations and personal
 // API keys in the organization, deletes the membership, runs the InTx
@@ -542,7 +547,7 @@ func (h MemberHandler) RemoveMember(ctx context.Context, req *connect.Request[sa
 		c, err := h.Authorize(ctx, tx, req.Msg.GetOrganizationId(), action)
 		if err != nil {
 			if action == authz.ActionLeave && c.Role == sandrunv1.Role_ROLE_OWNER {
-				return ErrPrecondition("the owner must transfer ownership before leaving")
+				return ErrPrecondition(ownerMustTransferMessage)
 			}
 			return err
 		}
@@ -557,6 +562,14 @@ func (h MemberHandler) RemoveMember(ctx context.Context, req *connect.Request[sa
 			return err
 		}
 		if role == sandrunv1.Role_ROLE_OWNER {
+			// The pre-check above reads the caller's role without a lock, so a
+			// concurrent TransferOwnership can make the caller the owner
+			// before the locked read. A locked owner who leaves gets the same
+			// error as one that the pre-check saw; removing another owner
+			// stays a permission error.
+			if action == authz.ActionLeave {
+				return ErrPrecondition(ownerMustTransferMessage)
+			}
 			return ErrPermission("the owner cannot be removed")
 		}
 		revokedInvitations, err = h.revokeInvitationsByCreatorTx(ctx, tx, c.OrganizationID, target, c.Principal)
