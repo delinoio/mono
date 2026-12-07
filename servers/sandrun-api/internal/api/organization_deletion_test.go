@@ -475,8 +475,35 @@ func (f *organizationDeletionCommitFault) Read(p []byte) (int, error) {
 // issues SQL must clear the intent through its own session, even when the
 // ordinary pool has no free connection.
 func TestOrganizationDeletionClearsIntentWhilePoolIsBusy(t *testing.T) {
+	// busyPoolSize is the fixed size of the application pool in this test.
+	// The test holds every ordinary connection, so a pool size taken from the
+	// database URL could exceed the connections that remain next to the
+	// deletion session and the observer session.
+	const busyPoolSize = 4
+	var appPool *pgxpool.Pool
 	preparing := make(chan struct{})
-	env := testenv.New(t, testenv.WithExtension(func(r *app.Registry) error {
+	env := testenv.New(t, func(o *app.Options) {
+		// Give the application its own pool of busyPoolSize connections. The
+		// test holds this pool, so it holds every slot the handler can use.
+		// Env.DB keeps the original pool and only supplies the endpoint of
+		// the independent observer session.
+		cfg := o.DB.Pool.Config()
+		cfg.MaxConns = busyPoolSize
+		cfg.MinConns = min(cfg.MinConns, busyPoolSize)
+		cfg.MinIdleConns = min(cfg.MinIdleConns, busyPoolSize)
+		poolCtx, cancelPool := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancelPool()
+		pool, err := pgxpool.NewWithConfig(poolCtx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		if err := pool.Ping(poolCtx); err != nil {
+			t.Fatal(err)
+		}
+		appPool = pool
+		o.DB = &db.DB{Pool: pool}
+	}, testenv.WithExtension(func(r *app.Registry) error {
 		r.OnOrganizationDeletion(api.OrganizationDeletionHook{
 			Name: "wait for cancellation",
 			Prepare: func(ctx context.Context, _ api.OrganizationDeletion) (api.OrganizationDeletionSteps, error) {
@@ -487,6 +514,9 @@ func TestOrganizationDeletionClearsIntentWhilePoolIsBusy(t *testing.T) {
 		})
 		return nil
 	}))
+	if got := appPool.Config().MaxConns; got != busyPoolSize {
+		t.Fatalf("application pool size = %d, want %d", got, busyPoolSize)
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	org := env.NewOrg("alice")
@@ -511,19 +541,23 @@ func TestOrganizationDeletionClearsIntentWhilePoolIsBusy(t *testing.T) {
 		t.Fatalf("open an observer connection: %v", err)
 	}
 	defer func() { _ = observer.Close(context.WithoutCancel(ctx)) }()
-	// Take every ordinary connection. The deletion uses its own session.
+	// Take every ordinary connection of the application pool. The deletion
+	// uses its own session.
 	var held []*pgxpool.Conn
 	defer func() {
 		for _, c := range held {
 			c.Release()
 		}
 	}()
-	for range env.DB.Pool.Config().MaxConns {
-		c, err := env.DB.Pool.Acquire(ctx)
+	for range busyPoolSize {
+		c, err := appPool.Acquire(ctx)
 		if err != nil {
 			t.Fatalf("hold an ordinary connection: %v", err)
 		}
 		held = append(held, c)
+	}
+	if n := appPool.Stat().AcquiredConns(); n != busyPoolSize {
+		t.Fatalf("held ordinary connections = %d, want %d", n, busyPoolSize)
 	}
 	cancelCall()
 	// The client call returns when its context is cancelled, before the
