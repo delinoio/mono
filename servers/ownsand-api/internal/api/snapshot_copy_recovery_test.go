@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"sort"
 	"strings"
 	"testing"
@@ -91,24 +92,35 @@ func copyDevices(t *testing.T, env *testenv.Env, snapID string) []string {
 // log line of deviceID, oldest first.
 func stateReportLogs(t *testing.T, env *testenv.Env, deviceID string) []int {
 	t.Helper()
+	out, err := parseStateReportLogs(env.Logs.String(), deviceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// parseStateReportLogs returns the recovered_copies field of every log record of
+// deviceID whose msg is agent_state_report, oldest first. A record counts only
+// when its decoded msg field equals agent_state_report, so the event name in
+// another field or in a different message does not match. A matching record
+// without recovered_copies is an error.
+func parseStateReportLogs(logs string, deviceID string) ([]int, error) {
 	var out []int
-	for _, line := range bytes.Split([]byte(env.Logs.String()), []byte("\n")) {
-		if !bytes.Contains(line, []byte(`"agent_state_report"`)) {
-			continue
-		}
+	for _, line := range bytes.Split([]byte(logs), []byte("\n")) {
 		var rec struct {
+			Msg             string `json:"msg"`
 			DeviceID        string `json:"device_id"`
 			RecoveredCopies *int   `json:"recovered_copies"`
 		}
-		if err := json.Unmarshal(line, &rec); err != nil || rec.DeviceID != deviceID {
+		if err := json.Unmarshal(line, &rec); err != nil || rec.Msg != "agent_state_report" || rec.DeviceID != deviceID {
 			continue
 		}
 		if rec.RecoveredCopies == nil {
-			t.Fatalf("agent_state_report without recovered_copies: %s", line)
+			return nil, fmt.Errorf("agent_state_report without recovered_copies: %s", line)
 		}
 		out = append(out, *rec.RecoveredCopies)
 	}
-	return out
+	return out, nil
 }
 
 // waitForStartupReportLog waits for the device's startup report log and returns
