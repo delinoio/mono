@@ -74,6 +74,16 @@ type flowFixtureOptions struct {
 	// the number of frames received so far. A test uses it to end the context
 	// at an exact point of the transfer.
 	afterReceive func(received int)
+	// endFault runs on a worker that exits only because the run context ended.
+	// It gets the worker name and the error that reports the end of the run. A
+	// non-nil result replaces that error, and so stages a worker that fails on
+	// its own while the run ends. A result that merely wraps ctxErr is not an
+	// independent failure, so the run still counts as a context end.
+	endFault func(worker string, ctxErr error) error
+	// beforeJoin runs on the receiver after the context ended and before it
+	// joins the workers. A test uses it to stage a worker failure that is
+	// published while the fixture joins.
+	beforeJoin func()
 }
 
 // flowFixtureResult reports one fixture run.
@@ -117,8 +127,11 @@ func (w *flowFixtureWorkers) start(ctx context.Context, name string, run func() 
 			// Publish the worker error before signaling completion.
 			defer complete()
 		}
-		// The fixture reports its own outcome when it cancels a worker.
-		if err := run(); err != nil && ctx.Err() == nil {
+		// The fixture reports its own outcome when it cancels a worker, so an
+		// error that only reports the end of the context is dropped. Any other
+		// error is an independent failure, even when it comes after the context
+		// ended, and the receiver must still see it.
+		if err := run(); err != nil && (ctx.Err() == nil || !errors.Is(err, ctx.Err())) {
 			w.errs <- fmt.Errorf("%s: %w", name, err)
 		}
 	}()
@@ -185,13 +198,24 @@ func runFlowFixture(ctx context.Context, opts flowFixtureOptions) (result flowFi
 		result.senderWaitedForCredit = senderWaited.Load()
 	}()
 
+	// endFault stages an independent failure of a worker that exits because the
+	// run ended.
+	endFault := func(worker string, err error) error {
+		if opts.endFault == nil || ctx.Err() == nil || !errors.Is(err, ctx.Err()) {
+			return err
+		}
+		if fault := opts.endFault(worker, err); fault != nil {
+			return fault
+		}
+		return err
+	}
 	holdFinalUpdate := opts.holdFinalUpdate || opts.finalUpdateErr != nil
 	workers.start(ctx, "credit worker", func() error {
 		applied := 0
 		for {
 			select {
 			case <-ctx.Done():
-				return ctx.Err()
+				return endFault("credit worker", ctx.Err())
 			case inc, ok := <-updates:
 				if !ok {
 					return nil
@@ -245,12 +269,12 @@ func runFlowFixture(ctx context.Context, opts flowFixtureOptions) (result flowFi
 				senderBlockedOnce.Do(func() { close(senderBlocked) })
 			}
 			if err := send.Consume(ctx, cost); err != nil {
-				return err
+				return endFault("sender", err)
 			}
 			select {
 			case frames <- cost:
 			case <-ctx.Done():
-				return ctx.Err()
+				return endFault("sender", ctx.Err())
 			}
 		}
 		return opts.senderErr
@@ -259,11 +283,34 @@ func runFlowFixture(ctx context.Context, opts flowFixtureOptions) (result flowFi
 	})
 
 	// ctxEnded is the only way out of the receiver loop after the context
-	// ended.
+	// ended. A worker can fail on its own while the run ends, and it may publish
+	// that failure after the receiver saw the end of the context. So it joins
+	// the workers first and returns what they published; only a run without an
+	// independent failure gets the stall or late-deadline diagnostic. The window
+	// state is read before the join, so the diagnostic describes the stall.
 	ctxEnded := func() error {
 		window := fmt.Sprintf("sender credit available %d, receiver outstanding %d, buffered %d",
 			send.Available(), recv.Outstanding(), recv.Buffered())
-		return flowFixtureCtxEndError(result.received, window, ctx.Err())
+		ended := flowFixtureCtxEndError(result.received, window, ctx.Err())
+		if opts.beforeJoin != nil {
+			opts.beforeJoin()
+		}
+		cancel()
+		workers.wait.Wait()
+		var failures []error
+		for {
+			select {
+			case err := <-workerErrs:
+				failures = append(failures, err)
+				continue
+			default:
+			}
+			break
+		}
+		if len(failures) > 0 {
+			return errors.Join(failures...)
+		}
+		return ended
 	}
 	// drainCreditWorker ends a healthy run. The receiver is the only producer of
 	// updates, so closing the channel lets the credit worker apply every queued
@@ -570,6 +617,86 @@ func TestFlowControlFixtureFaults(t *testing.T) {
 		}
 		if result.running != 0 {
 			t.Fatalf("%d workers still running after the fixture returned", result.running)
+		}
+	})
+}
+
+// TestFlowControlFixtureWorkerFailureAfterContextEnd checks that a worker
+// failure that has nothing to do with the end of the run survives the end of
+// the run, for each worker and for both ways the receiver can meet it: queued
+// before the receiver joins the workers, and published while it joins them.
+func TestFlowControlFixtureWorkerFailureAfterContextEnd(t *testing.T) {
+	for _, worker := range []string{"sender", "credit worker"} {
+		t.Run(worker+" failure queued before the join", func(t *testing.T) {
+			// Not a deterministic ordering: the worker queues its failure while the
+			// receiver sees the ended context, so the receiver may meet it first
+			// in the loop, or only after the join. Every ordering must return it.
+			for i := 0; i < 100; i++ {
+				cause := errors.New("injected independent failure")
+				ctx, cancel := context.WithCancel(context.Background())
+				cancel()
+				result, err := runFlowFixture(ctx, flowFixtureOptions{
+					endFault: func(name string, _ error) error {
+						if name == worker {
+							return cause
+						}
+						return nil
+					},
+				})
+				if !errors.Is(err, cause) || err.Error() != worker+": "+cause.Error() {
+					t.Fatalf("run %d: want the wrapped %s failure, got %v", i, worker, err)
+				}
+				if errors.Is(err, errFlowFixtureStalled) {
+					t.Fatalf("run %d: an independent failure was reported as a stall: %v", i, err)
+				}
+				if result.running != 0 {
+					t.Fatalf("run %d: %d workers still running after the fixture returned", i, result.running)
+				}
+			}
+		})
+		t.Run(worker+" failure published while the receiver joins", func(t *testing.T) {
+			cause := errors.New("injected independent failure")
+			// The worker holds its failure back until the receiver is about to join
+			// the workers, so the receiver cannot find it before the join.
+			gate := make(chan struct{})
+			var gateOnce sync.Once
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			result, err := runFlowFixture(ctx, flowFixtureOptions{
+				endFault: func(name string, _ error) error {
+					if name != worker {
+						return nil
+					}
+					select {
+					case <-gate:
+						return cause
+					case <-time.After(flowFixtureDeadline):
+						return errors.New("the receiver never reached the join")
+					}
+				},
+				beforeJoin: func() { gateOnce.Do(func() { close(gate) }) },
+			})
+			if !errors.Is(err, cause) || err.Error() != worker+": "+cause.Error() {
+				t.Fatalf("want the wrapped %s failure, got %v", worker, err)
+			}
+			if result.running != 0 {
+				t.Fatalf("%d workers still running after the fixture returned", result.running)
+			}
+		})
+	}
+	t.Run("a failure that only wraps the context error is still a stall", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		result, err := runFlowFixture(ctx, flowFixtureOptions{
+			endFault: func(name string, ctxErr error) error {
+				return fmt.Errorf("%s cleanup: %w", name, ctxErr)
+			},
+		})
+		if !errors.Is(err, errFlowFixtureStalled) || !errors.Is(err, context.Canceled) {
+			t.Fatalf("want a stall at the cancel, got %v", err)
+		}
+		if result.received != 0 || result.running != 0 {
+			t.Fatalf("result = %+v, want no frame and zero running workers", result)
 		}
 	})
 }

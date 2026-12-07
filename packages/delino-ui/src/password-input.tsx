@@ -11,6 +11,7 @@ import {
   PasswordInputToggle,
 } from "@ui-sdk/react/password-input";
 import type * as React from "react";
+import { resolveAriaLabelledBy } from "./accessible-name.ts";
 import { mergeClassName } from "./class-name.ts";
 import { useFieldAutoFocus } from "./panel-autofocus.ts";
 
@@ -112,7 +113,7 @@ export function PasswordInput({
           autoFocus={forwardedAutoFocus}
           aria-describedby={ariaDescribedBy}
           aria-label={ariaLabel}
-          aria-labelledby={ariaLabelledBy}
+          aria-labelledby={resolveAriaLabelledBy(ariaLabel, ariaLabelledBy)}
           data-autofocus={marker}
         />
         <PasswordInputToggle

@@ -7,6 +7,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { createSliderController } from "@ui-sdk/react/slider";
 import { readFileSync } from "node:fs";
@@ -63,6 +64,16 @@ import {
 } from "./segmented-control.tsx";
 import { Skeleton } from "./skeleton.tsx";
 import { Slider } from "./slider.tsx";
+import {
+  BACKGROUND_PARTS,
+  BORDER_COLOR_PARTS,
+  BORDER_PARTS,
+  OUTLINE_PARTS,
+  PADDING_PARTS,
+  declaresAny,
+  effectiveFlexShrink,
+  effectiveValue,
+} from "./declaration-source.ts";
 import {
   block,
   css,
@@ -133,11 +144,18 @@ describe("Accordion", () => {
   test("puts each trigger in a heading of the chosen level", () => {
     render(<Example />);
 
+    const shipping = screen.getByRole("heading", {
+      level: 3,
+      name: "Shipping",
+    });
+    const returns = screen.getByRole("heading", { level: 2, name: "Returns" });
+    // Scope each trigger query to its heading so a trigger outside its heading
+    // fails independently.
     expect(
-      screen.getByRole("heading", { level: 3, name: "Shipping" }),
+      within(shipping).getByRole("button", { name: "Shipping" }),
     ).toBeTruthy();
     expect(
-      screen.getByRole("heading", { level: 2, name: "Returns" }),
+      within(returns).getByRole("button", { name: "Returns" }),
     ).toBeTruthy();
   });
 
@@ -363,13 +381,13 @@ describe("Drawer", () => {
   });
 
   test.each([
-    { modal: undefined, backdrop: true },
-    { modal: true, backdrop: true },
-    { modal: false, backdrop: false },
-    { modal: "trap-focus" as const, backdrop: false },
+    { modal: undefined, backdrop: true, ariaModal: "true" },
+    { modal: true, backdrop: true, ariaModal: "true" },
+    { modal: false, backdrop: false, ariaModal: null },
+    { modal: "trap-focus" as const, backdrop: false, ariaModal: null },
   ])(
     "renders the backdrop only for a modal drawer (modal=$modal)",
-    async ({ modal, backdrop }) => {
+    async ({ modal, backdrop, ariaModal }) => {
       render(
         <Drawer modal={modal}>
           <DrawerTrigger>Filters</DrawerTrigger>
@@ -381,13 +399,14 @@ describe("Drawer", () => {
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: "Filters" }));
       });
-      expect(
-        screen.getByRole("dialog", { name: "Filter results" }),
-      ).toBeTruthy();
+      const dialog = screen.getByRole("dialog", { name: "Filter results" });
       // SDK popups can portal, so query the document.
       expect(document.querySelector(".dui-drawer-backdrop") !== null).toBe(
         backdrop,
       );
+      // The wrapper must also forward `modal` to the SDK root, which sets
+      // `aria-modal` on a modal dialog only.
+      expect(dialog.getAttribute("aria-modal")).toBe(ariaModal);
     },
   );
 
@@ -524,6 +543,7 @@ describe("Slider", () => {
     const maximum = screen.getByRole("slider", { name: "Maximum price" });
     expect((minimum as HTMLInputElement).value).toBe("20");
     expect((maximum as HTMLInputElement).value).toBe("80");
+    expect(screen.getAllByRole("slider").length).toBe(2);
   });
 
   test("names each range thumb by the label and its position without thumbLabels", () => {
@@ -540,11 +560,18 @@ describe("Slider", () => {
   test("numbers the fallback names of a range of three thumbs", () => {
     render(<Slider label="Price" defaultValue={[10, 50, 90]} />);
 
-    for (const position of [1, 2, 3]) {
-      expect(
-        screen.getByRole("slider", { name: `Price ${position} of 3` }),
-      ).toBeTruthy();
+    // Pair each positional name with its own value so that swapped label
+    // references cannot pass.
+    const valuesByName = {
+      "Price 1 of 3": "10",
+      "Price 2 of 3": "50",
+      "Price 3 of 3": "90",
+    };
+    for (const [name, value] of Object.entries(valuesByName)) {
+      const thumb = screen.getByRole("slider", { name });
+      expect((thumb as HTMLInputElement).value).toBe(value);
     }
+    expect(screen.getAllByRole("slider").length).toBe(3);
   });
 
   test("keeps an explicit thumb name and names the other thumb by position", () => {
@@ -2091,6 +2118,8 @@ describe("NumberInput", () => {
       { locale: "fr-FR", value: "1024.0000000000000001" },
       { locale: "ar-EG", value: "1024.0000000000000001" },
       { locale: "fr-FR", value: "1024,0000000000000001" },
+      { locale: "fr-FR", value: `${"9".repeat(309)}.5` },
+      { locale: "fr-FR", value: `${"9".repeat(309)},5` },
       { locale: "ar-EG", value: "١٠٢٤٫٠٠٠٠٠٠٠٠٠٠٠٠٠٠٠١" },
       { locale: "fr-FR", value: "1024.000", committed: 1024 },
       { locale: "de-DE", value: "1.024", committed: 1024 },
@@ -2129,6 +2158,7 @@ describe("NumberInput", () => {
       if (committed === undefined) {
         expect(input.value).toBe(value);
         expect(draftRef.current?.hasFraction()).toBe(true);
+        expect(draftRef.current?.isInvalid()).toBe(true);
         expect(onValueCommit).not.toHaveBeenCalled();
       } else {
         expect(input.value).toBe(
@@ -2140,6 +2170,40 @@ describe("NumberInput", () => {
           expect.anything(),
         );
       }
+    },
+  );
+
+  test.each(["Enter", "blur"] as const)(
+    "reports no fraction for a long draft with several dots on %s",
+    async (action) => {
+      const draftRef = createRef<NumberInputDraft>();
+      const onValueCommit = rs.fn();
+      render(
+        <NumberInput
+          label="Amount"
+          defaultValue={1}
+          step={1}
+          locale="fr-FR"
+          draftRef={draftRef}
+          onValueCommit={onValueCommit}
+        />,
+      );
+      const input = screen.getByRole<HTMLInputElement>("textbox", {
+        name: "Amount",
+      });
+      const value = `${"9".repeat(309)}.5.5`;
+      await act(async () => fireEvent.input(input, { target: { value } }));
+      expect(draftRef.current?.hasFraction()).toBe(false);
+      expect(draftRef.current?.isInvalid()).toBe(false);
+
+      await act(async () => {
+        if (action === "Enter") {
+          fireEvent.keyDown(input, { key: "Enter" });
+        } else {
+          fireEvent.blur(input);
+        }
+      });
+      expect(draftRef.current?.hasFraction()).toBe(false);
     },
   );
 
@@ -2776,6 +2840,10 @@ describe("SegmentedControl", () => {
       </SegmentedControl>,
     );
 
+    const group = screen.getByRole("radiogroup", { name: "View" });
+    expect(
+      group.querySelectorAll(".dui-segmented-control-indicator").length,
+    ).toBe(1);
     const list = screen.getByRole("radio", { name: "List" });
     const grid = screen.getByRole("radio", { name: "Grid" });
     expect(list.getAttribute("aria-checked")).toBe("true");
@@ -2874,17 +2942,32 @@ describe("Forced colors", () => {
 
   test("tells the on Switch from the off Switch", () => {
     const forced = forcedColorsStyles();
-    const track = findRuleBlock(forced, ".dui-switch");
-    expect(track).toContain("border: 2px solid CanvasText;");
-    // The 2px border plus 1px padding keeps the 3px inset of the default.
-    expect(track).toContain("padding: 1px;");
-    const on = findRuleBlock(forced, ".dui-switch[data-checked]");
-    expect(on).toContain("border-color: Highlight;");
-    expect(on).toContain("background: Highlight;");
-    expect(findRuleBlock(forced, ".dui-switch-thumb")).toContain(
-      "background: CanvasText;",
+    // The effective declaration of the exact property is checked, so neither a
+    // custom property that carries the text nor a later declaration of the
+    // same rule (`border: 0`, `border-width: 0`) can satisfy a check.
+    const track = findRuleBlock(forced, ".dui-switch") ?? "";
+    expect(effectiveValue(track, "border", BORDER_PARTS)).toBe(
+      "2px solid CanvasText",
     );
-    expect(block(".dui-switch")).toContain("border: 0;");
+    // The 2px border plus 1px padding keeps the 3px inset of the default.
+    expect(effectiveValue(track, "padding", PADDING_PARTS)).toBe("1px");
+    const on = findRuleBlock(forced, ".dui-switch[data-checked]") ?? "";
+    expect(effectiveValue(on, "border-color", BORDER_COLOR_PARTS)).toBe(
+      "Highlight",
+    );
+    expect(effectiveValue(on, "background", BACKGROUND_PARTS)).toBe(
+      "Highlight",
+    );
+    expect(
+      effectiveValue(
+        findRuleBlock(forced, ".dui-switch-thumb") ?? "",
+        "background",
+        BACKGROUND_PARTS,
+      ),
+    ).toBe("CanvasText");
+    expect(effectiveValue(block(".dui-switch"), "border", BORDER_PARTS)).toBe(
+      "0",
+    );
   });
 
   test("fills the pressed Toggle and the current page without a border", () => {
@@ -2919,11 +3002,14 @@ describe("Forced colors", () => {
       ".dui-toggle:focus-visible",
       ".dui-pagination-link:focus-visible, .dui-pagination-step:focus-visible",
     ]) {
+      // The forced-colors rule above only overrides the color, so the base
+      // rule must still resolve to the 2px solid outline: a custom property
+      // that carries the text or a later `outline-style: none` fails.
       const focus = block(selector);
-      expect(focus).toContain(
-        "outline: 2px solid var(--dui-color-focus-ring);",
+      expect(effectiveValue(focus, "outline", OUTLINE_PARTS)).toBe(
+        "2px solid var(--dui-color-focus-ring)",
       );
-      expect(focus).toContain("outline-offset: 2px;");
+      expect(effectiveValue(focus, "outline-offset")).toBe("2px");
     }
   });
 });
@@ -3022,6 +3108,18 @@ describe("Pagination", () => {
     // happy-dom cannot match :dir(), so the rule is checked as stylesheet text.
     // The chevron paths are fixed (left for Previous, right for Next) while the
     // flex list reverses under dir="rtl", so the icons must mirror with it.
+    render(
+      <div dir="rtl">
+        <Pagination aria-label="Pages" pageCount={3} defaultPage={2} />
+      </div>,
+    );
+    // Both rendered steps must carry the class that the stylesheet rule mirrors
+    // and contain the chevron icon that the rule transforms.
+    for (const name of ["Previous page", "Next page"]) {
+      const step = screen.getByRole("button", { name });
+      expect(step.classList.contains("dui-pagination-step")).toBe(true);
+      expect(step.querySelector("svg")).not.toBeNull();
+    }
     expect(block(".dui-pagination-step svg")).not.toContain("scale");
     expect(block(".dui-pagination-step:dir(rtl) svg")).toContain("scale: -1 1");
   });
@@ -3193,9 +3291,13 @@ describe("Skeleton", () => {
     // happy-dom computes no layout, so the stylesheet text is checked. A flex
     // item has `flex-shrink: 1` and a zero automatic minimum width, so a row
     // with less room than the diameter would narrow the circle below its size.
-    expect(block(".dui-skeleton[data-circle]")).toContain("flex-shrink: 0");
+    // The effective factor is a numeric zero: `0.0` passes, `0.5` and a later
+    // `flex-shrink` or `flex` declaration that raises it fail.
+    expect(effectiveFlexShrink(block(".dui-skeleton[data-circle]"))).toBe(0);
     // A rectangular Skeleton keeps the default and can still shrink.
-    expect(block(".dui-skeleton")).not.toContain("flex-shrink");
+    expect(declaresAny(block(".dui-skeleton"), ["flex-shrink", "flex"])).toBe(
+      false,
+    );
   });
 
   test("lets the caller style win over the circle diameter", () => {

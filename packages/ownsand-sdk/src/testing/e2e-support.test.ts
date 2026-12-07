@@ -1291,40 +1291,12 @@ describe("createSandboxWithinBudget", () => {
     );
   });
 
-  test("gives a prompt lookup and a slow delete separate full budgets", async () => {
-    const t = setup();
-    // Lookup 10 s and delete 10 s: 20 s in all, over one combined 15 s but
-    // inside two separate 15 s budgets.
-    t.lookup.mockImplementation(async (_request, signal) => {
-      await t.clock.sleep(10_000, signal);
-      return { sandboxId: "sb-1" };
-    });
-    t.remove.mockImplementation(async (_id, signal) => {
-      await t.clock.sleep(10_000, signal);
-    });
-    const lost = new Error("response lost");
-    const start = t.clock.now();
-    await expect(
-      t.clock.run(
-        t.run(async (_signal, onRequest) => {
-          onRequest(request);
-          throw lost;
-        }),
-      ),
-    ).rejects.toBe(lost);
-    expect(t.remove).toHaveBeenCalledWith("sb-1", expect.anything());
-    expect(t.clock.now() - start).toBe(20_000);
-    expect(t.reported).toEqual([]);
-  });
-
-  test("starts no delete when the lookup ends at its budget", async () => {
+  test("ends a stalled lookup at its allowance and starts no delete", async () => {
     const t = setup();
     let lookupSignal: AbortSignal | undefined;
-    t.lookup.mockImplementation(async (_request, signal) => {
+    t.lookup.mockImplementation((_request, signal) => {
       lookupSignal = signal;
-      // Ignores the abort and answers at 20 s, after the 15 s budget.
-      await t.clock.sleep(20_000);
-      return { sandboxId: "sb-1" };
+      return new Promise<never>(() => {});
     });
     const lost = new Error("response lost");
     await expect(
@@ -1335,15 +1307,109 @@ describe("createSandboxWithinBudget", () => {
         }),
       ),
     ).rejects.toBe(lost);
+    expect(t.clock.now()).toBe(CLEANUP_STEP_TIMEOUT_MS);
     expect(lookupSignal?.aborted).toBe(true);
     expect(t.remove).not.toHaveBeenCalled();
     expect(t.reported).toHaveLength(1);
-    expect(String(t.reported[0])).toContain(
-      `cleanup step timed out after ${CLEANUP_STEP_TIMEOUT_MS} ms`,
-    );
+    expect(String(t.reported[0])).toContain("cleanup step timed out");
   });
 
-  test("reports a delete that ends at its budget and keeps the create error", async () => {
+  test("starts no delete after a lookup that settles past its allowance", async () => {
+    const t = setup();
+    t.lookup.mockImplementation(async () => {
+      // The lookup ignores its signal and answers 5 s late.
+      await t.clock.sleep(CLEANUP_STEP_TIMEOUT_MS + 5_000);
+      return { sandboxId: "sb-1" };
+    });
+    const lost = new Error("response lost");
+    await expect(
+      t.clock.run(
+        t.run(async (_signal, onRequest) => {
+          onRequest(request);
+          throw lost;
+        }),
+      ),
+    ).rejects.toBe(lost);
+    expect(t.remove).not.toHaveBeenCalled();
+    expect(t.reported).toHaveLength(1);
+    expect(String(t.reported[0])).toContain("cleanup step timed out");
+  });
+
+  test("gives a confirmed sandbox its own delete allowance and signal", async () => {
+    const t = setup();
+    let lookupSignal: AbortSignal | undefined;
+    let removeSignal: AbortSignal | undefined;
+    let removeStart = 0;
+    let removeAbortedAtEnd: boolean | undefined;
+    t.lookup.mockImplementation(async (_request, signal) => {
+      lookupSignal = signal;
+      await t.clock.sleep(CLEANUP_STEP_TIMEOUT_MS - 1_000, signal);
+      return { sandboxId: "sb-1" };
+    });
+    t.remove.mockImplementation(async (_id, signal) => {
+      removeSignal = signal;
+      removeStart = t.clock.now();
+      // A delete that needs more than the time left of a shared allowance.
+      await t.clock.sleep(CLEANUP_STEP_TIMEOUT_MS - 1_000, signal);
+      removeAbortedAtEnd = signal.aborted;
+    });
+    const lost = new Error("response lost");
+    await expect(
+      t.clock.run(
+        t.run(async (_signal, onRequest) => {
+          onRequest(request);
+          throw lost;
+        }),
+      ),
+    ).rejects.toBe(lost);
+    expect(removeStart).toBe(CLEANUP_STEP_TIMEOUT_MS - 1_000);
+    expect(removeSignal).not.toBe(lookupSignal);
+    expect(removeAbortedAtEnd).toBe(false);
+    expect(t.reported).toEqual([]);
+  });
+
+  test("reports a delete that exceeds its allowance and keeps the create error", async () => {
+    const t = setup();
+    let removeSignal: AbortSignal | undefined;
+    t.remove.mockImplementation((_id, signal) => {
+      removeSignal = signal;
+      return new Promise<never>(() => {});
+    });
+    const lost = new Error("response lost");
+    await expect(
+      t.clock.run(
+        t.run(async (_signal, onRequest) => {
+          onRequest(request);
+          throw lost;
+        }),
+      ),
+    ).rejects.toBe(lost);
+    expect(t.clock.now()).toBe(CLEANUP_STEP_TIMEOUT_MS);
+    expect(removeSignal?.aborted).toBe(true);
+    expect(t.reported).toHaveLength(1);
+    expect(String(t.reported[0])).toContain("cleanup step timed out");
+  });
+
+  test("does not retry the lookup or report an unresolved allocation when the delete is not found", async () => {
+    const t = setup();
+    const gone = notFound();
+    t.remove.mockRejectedValue(gone);
+    const lost = new Error("response lost");
+    await expect(
+      t.clock.run(
+        t.run(async (_signal, onRequest) => {
+          onRequest(request);
+          throw lost;
+        }),
+      ),
+    ).rejects.toBe(lost);
+    expect(t.lookup).toHaveBeenCalledTimes(1);
+    expect(t.remove).toHaveBeenCalledTimes(1);
+    expect(t.reported).toEqual([gone]);
+    expect(String(t.reported[0])).not.toContain("allocation unresolved");
+  });
+
+  test("reports a delete that ignores its abort and settles late and keeps the create error", async () => {
     const t = setup();
     t.lookup.mockImplementation(async (_request, signal) => {
       await t.clock.sleep(5_000, signal);
