@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useMutation, useTransport } from "@connectrpc/connect-query";
-import { useQueryClient } from "@tanstack/react-query";
+import { type InfiniteData, useQueryClient } from "@tanstack/react-query";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
@@ -9,6 +9,7 @@ import {
   SnapshotState,
 } from "@delino/ownsand-protos/v1/common_pb";
 import {
+  type ListSnapshotsResponse,
   type Snapshot,
   SnapshotService,
   type Template,
@@ -407,6 +408,18 @@ export function SnapshotsPage() {
         submitDisabled={sourceUnavailable}
         onSubmit={async (opening) => {
           if (!templateFrom || sourceUnavailable) return;
+          // The list cache can change before the dialog rerenders, so read the
+          // source row again at submit time. Only a cached row that is present
+          // and not READY blocks; an omitted row keeps the render-time rule.
+          const cachedSource = queryClient
+            .getQueryData<InfiniteData<ListSnapshotsResponse>>(
+              snapshotListOptions(transport, organizationId, "management")
+                .queryKey,
+            )
+            ?.pages.flatMap((page) => page.snapshots)
+            .find((row) => row.snapshotId === templateFrom.snapshotId);
+          if (cachedSource && cachedSource.state !== SnapshotState.READY)
+            return;
           // The API limit counts UTF-8 bytes of the trimmed name, so a native
           // `maxLength` (UTF-16 units, untrimmed) would reject or truncate
           // valid input. Reject an oversized name instead of truncating it.
