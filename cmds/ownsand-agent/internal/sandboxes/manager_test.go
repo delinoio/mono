@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime/pprof"
 	"slices"
 	"strings"
 	"sync"
@@ -6272,22 +6273,65 @@ func TestBusyUntilRestartCleanupConfirmsStop(t *testing.T) {
 	}
 }
 
+// manualDeadlineContext is a context whose deadline expiry the test triggers:
+// until expire is called it is active, and afterwards Done is closed and Err is
+// context.DeadlineExceeded. It makes a deadline case deterministic, with no
+// real timer that could fire before the command reaches the lock.
+type manualDeadlineContext struct {
+	context.Context
+	mu   sync.Mutex
+	done chan struct{}
+	err  error
+}
+
+func newManualDeadlineContext(parent context.Context) *manualDeadlineContext {
+	return &manualDeadlineContext{Context: parent, done: make(chan struct{})}
+}
+
+func (c *manualDeadlineContext) Done() <-chan struct{} { return c.done }
+
+func (c *manualDeadlineContext) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.err
+}
+
+// Deadline reports a deadline far in the future, like a context that has a
+// timeout that has not elapsed.
+func (c *manualDeadlineContext) Deadline() (time.Time, bool) {
+	return time.Now().Add(24 * time.Hour), true
+}
+
+func (c *manualDeadlineContext) expire() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.err == nil {
+		c.err = context.DeadlineExceeded
+		close(c.done)
+	}
+}
+
 // TestPauseResumeEndedContextSkipsRuntime checks that a pause or resume whose
 // context ends while it waits for the sandbox command lock fails before the
-// runtime call and leaves the state and revision as they were.
+// runtime call and leaves the state and revision as they were. The test holds
+// the lock, observes the command of its own subtest waiting on it with an
+// active context, and only then ends the context, so a check of the context
+// at command entry alone does not pass.
 func TestPauseResumeEndedContextSkipsRuntime(t *testing.T) {
 	t.Parallel()
 	endings := []struct {
 		name string
-		end  func(t *testing.T) (context.Context, func())
+		// start returns an active context, the function that ends it and the
+		// error that ctx.Err must report afterwards.
+		start func(t *testing.T) (context.Context, func(), error)
 	}{
-		{"canceled", func(t *testing.T) (context.Context, func()) {
+		{"canceled", func(t *testing.T) (context.Context, func(), error) {
 			ctx, cancel := context.WithCancel(t.Context())
-			return ctx, cancel
+			return ctx, cancel, context.Canceled
 		}},
-		{"expired deadline", func(t *testing.T) (context.Context, func()) {
-			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
-			return ctx, func() { <-ctx.Done(); cancel() }
+		{"expired deadline", func(t *testing.T) (context.Context, func(), error) {
+			ctx := newManualDeadlineContext(t.Context())
+			return ctx, ctx.expire, context.DeadlineExceeded
 		}},
 	}
 	for _, pause := range []bool{true, false} {
@@ -6322,20 +6366,47 @@ func TestPauseResumeEndedContextSkipsRuntime(t *testing.T) {
 				if !ok {
 					t.Fatal("sandbox is unknown")
 				}
-				ctx, end := ending.end(t)
+				ctx, end, wantErr := ending.start(t)
+				defer end()
+				if err := ctx.Err(); err != nil {
+					t.Fatalf("context before the command = %v, want active", err)
+				}
+				// Hold the lock until the command waits on it, and release it
+				// even when an assertion fails, so that the command never
+				// stays blocked.
 				sb.cmdMu.Lock()
+				unlock := sync.OnceFunc(sb.cmdMu.Unlock)
+				defer unlock()
 				type result struct {
 					entry *ownsandv1.SandboxStateEntry
 					err   error
 				}
 				done := make(chan result, 1)
-				go func() {
+				worker := nextPauseResumeWorkerLabel()
+				go pprof.Do(context.Background(), pprof.Labels(pauseResumeWorkerLabelKey, worker), func(context.Context) {
 					entry, err := run(ctx)
 					done <- result{entry, err}
-				}()
+				})
+				waitForPauseResumeWorkerLockWait(t, worker)
+				if err := ctx.Err(); err != nil {
+					t.Fatalf("context at the observed lock wait = %v, want active", err)
+				}
+				select {
+				case got := <-done:
+					t.Fatalf("command finished while the test held the lock: %v, %v", got.entry, got.err)
+				default:
+				}
 				end()
-				sb.cmdMu.Unlock()
-				got := <-done
+				if err := ctx.Err(); !errors.Is(err, wantErr) {
+					t.Fatalf("context after it ended = %v, want %v", err, wantErr)
+				}
+				unlock()
+				var got result
+				select {
+				case got = <-done:
+				case <-time.After(5 * time.Second):
+					t.Fatal("command did not finish after the lock was released")
+				}
 
 				var ce *CommandError
 				if got.entry != nil || !errors.As(got.err, &ce) || ce.Code != ownsandv1.ErrorCode_ERROR_CODE_ABORTED {
