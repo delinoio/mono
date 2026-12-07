@@ -8,51 +8,51 @@ import {
 import {
   type AgentIntegration,
   AgentIntegrationService,
-  type ListAgentIntegrationsRequestSchema,
+  ListAgentIntegrationsRequestSchema,
 } from "@delino/sandrun-protos/v1/agent_integration_pb";
 import {
   type ApiKey,
   ApiKeyService,
-  type ListApiKeysRequestSchema,
+  ListApiKeysRequestSchema,
 } from "@delino/sandrun-protos/v1/api_key_pb";
 import {
   type AuditEvent,
   AuditService,
-  type ListAuditEventsRequestSchema,
+  ListAuditEventsRequestSchema,
 } from "@delino/sandrun-protos/v1/audit_pb";
 import {
   type DevSession,
   type DevSessionProfile,
   DevSessionService,
-  type ListDevSessionProfilesRequestSchema,
-  type ListDevSessionsRequestSchema,
+  ListDevSessionProfilesRequestSchema,
+  ListDevSessionsRequestSchema,
 } from "@delino/sandrun-protos/v1/dev_session_pb";
 import {
   type GitHubInstallation,
   GitHubService,
-  type ListGitHubInstallationsRequestSchema,
+  ListGitHubInstallationsRequestSchema,
 } from "@delino/sandrun-protos/v1/github_pb";
 import {
   type Invitation,
-  type ListInvitationsRequestSchema,
-  type ListMembersRequestSchema,
+  ListInvitationsRequestSchema,
+  ListMembersRequestSchema,
   type Member,
   MemberService,
 } from "@delino/sandrun-protos/v1/member_pb";
 import {
-  type ListOrganizationsRequestSchema,
+  ListOrganizationsRequestSchema,
   type Organization,
   OrganizationService,
 } from "@delino/sandrun-protos/v1/organization_pb";
 import { OwnSandLinkService } from "@delino/sandrun-protos/v1/ownsand_link_pb";
 import {
-  type ListRunnerProfilesRequestSchema,
+  ListRunnerProfilesRequestSchema,
   type RunnerProfile,
   RunnerProfileService,
 } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import {
-  type ListRequestsRequestSchema,
-  type ListRunnersRequestSchema,
+  ListRequestsRequestSchema,
+  ListRunnersRequestSchema,
   type Request,
   type Runner,
   WorkService,
@@ -187,6 +187,7 @@ export function createSandRunIterators(
   return {
     organizations: (request = {}, options) =>
       paginate(
+        ListOrganizationsRequestSchema,
         (r, o) => s.organizations.listOrganizations(r, o),
         request,
         (res) => res.organizations,
@@ -194,6 +195,7 @@ export function createSandRunIterators(
       ),
     invitations: (request, options) =>
       paginate(
+        ListInvitationsRequestSchema,
         (r, o) => s.members.listInvitations(r, o),
         request,
         (res) => res.invitations,
@@ -201,6 +203,7 @@ export function createSandRunIterators(
       ),
     members: (request, options) =>
       paginate(
+        ListMembersRequestSchema,
         (r, o) => s.members.listMembers(r, o),
         request,
         (res) => res.members,
@@ -208,6 +211,7 @@ export function createSandRunIterators(
       ),
     gitHubInstallations: (request, options) =>
       paginate(
+        ListGitHubInstallationsRequestSchema,
         (r, o) => s.gitHub.listGitHubInstallations(r, o),
         request,
         (res) => res.installations,
@@ -215,6 +219,7 @@ export function createSandRunIterators(
       ),
     agentIntegrations: (request, options) =>
       paginate(
+        ListAgentIntegrationsRequestSchema,
         (r, o) => s.agentIntegrations.listAgentIntegrations(r, o),
         request,
         (res) => res.integrations,
@@ -222,6 +227,7 @@ export function createSandRunIterators(
       ),
     runnerProfiles: (request, options) =>
       paginate(
+        ListRunnerProfilesRequestSchema,
         (r, o) => s.runnerProfiles.listRunnerProfiles(r, o),
         request,
         (res) => res.profiles,
@@ -229,6 +235,7 @@ export function createSandRunIterators(
       ),
     requests: (request, options) =>
       paginate(
+        ListRequestsRequestSchema,
         (r, o) => s.work.listRequests(r, o),
         request,
         (res) => res.requests,
@@ -236,6 +243,7 @@ export function createSandRunIterators(
       ),
     runners: (request, options) =>
       paginate(
+        ListRunnersRequestSchema,
         (r, o) => s.work.listRunners(r, o),
         request,
         (res) => res.runners,
@@ -243,6 +251,7 @@ export function createSandRunIterators(
       ),
     apiKeys: (request, options) =>
       paginate(
+        ListApiKeysRequestSchema,
         (r, o) => s.apiKeys.listApiKeys(r, o),
         request,
         (res) => res.apiKeys,
@@ -250,6 +259,7 @@ export function createSandRunIterators(
       ),
     devSessionProfiles: (request, options) =>
       paginate(
+        ListDevSessionProfilesRequestSchema,
         (r, o) => s.devSessions.listDevSessionProfiles(r, o),
         request,
         (res) => res.profiles,
@@ -257,6 +267,7 @@ export function createSandRunIterators(
       ),
     devSessions: (request, options) =>
       paginate(
+        ListDevSessionsRequestSchema,
         (r, o) => s.devSessions.listDevSessions(r, o),
         request,
         (res) => res.devSessions,
@@ -264,6 +275,7 @@ export function createSandRunIterators(
       ),
     auditEvents: (request, options) =>
       paginate(
+        ListAuditEventsRequestSchema,
         (r, o) => s.audit.listAuditEvents(r, o),
         request,
         (res) => res.events,
