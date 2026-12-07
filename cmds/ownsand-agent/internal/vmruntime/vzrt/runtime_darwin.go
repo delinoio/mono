@@ -825,6 +825,20 @@ func waitState(ctx context.Context, state func() vz.VirtualMachineState, want vz
 	}
 }
 
+// confirmTransition waits for the VM to reach want after a native pause or
+// resume call that returned success. The VM can still reach want after the
+// context ends, so an unconfirmed transition wraps vmruntime.ErrStateUncertain
+// next to the context cause: the sandbox manager then reconciles the live VM
+// on the next request and does not answer from its cached state. A terminal
+// VM state is a confirmed outcome and keeps its own error.
+func confirmTransition(ctx context.Context, state func() vz.VirtualMachineState, want vz.VirtualMachineState) error {
+	err := waitState(ctx, state, want)
+	if err == nil || errors.Is(err, errVMTerminalState) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", vmruntime.ErrStateUncertain, err)
+}
+
 // Pause flushes the guest page cache and then stops the vCPUs and keeps the
 // memory. The flush makes a later disk copy of the paused VM hold every
 // write completed before the pause.
@@ -867,7 +881,7 @@ func (r *Runtime) pauseVM(ctx context.Context, v *vm) error {
 	if err := ops.pause(); err != nil {
 		return fmt.Errorf("vzrt: pause: %w", err)
 	}
-	if err := waitState(ctx, ops.state, vz.VirtualMachineStatePaused); err != nil {
+	if err := confirmTransition(ctx, ops.state, vz.VirtualMachineStatePaused); err != nil {
 		return err
 	}
 	v.mu.Lock()
@@ -893,7 +907,7 @@ func (r *Runtime) Resume(ctx context.Context, m vmruntime.VM) error {
 	if err := ops.resume(); err != nil {
 		return fmt.Errorf("vzrt: resume: %w", err)
 	}
-	if err := waitState(ctx, ops.state, vz.VirtualMachineStateRunning); err != nil {
+	if err := confirmTransition(ctx, ops.state, vz.VirtualMachineStateRunning); err != nil {
 		return err
 	}
 	v.mu.Lock()
