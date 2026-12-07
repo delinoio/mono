@@ -128,11 +128,14 @@ async function checkRunnerProfileValidation() {
     return profiles
       .updateRunnerProfile({ ...id, profile, updateMask: { paths } })
       .then(
-        () => null,
-        (error: unknown) => ConnectError.from(error).code,
+        () => undefined,
+        (error: unknown) => ConnectError.from(error),
       );
   }
 
+  // The seeded legacy path is invalid too, so the workspace-path rule would
+  // also reject this update with InvalidArgument if the Windows guest check were
+  // gone. Only the rejection message tells the two rules apart.
   const keptWindows = await tryUpdate({ warmCount: 1 }, ["warm_count"]);
   const relativePath = await tryUpdate(
     { ...supportedGuest, workspacePath: "work" },
@@ -182,10 +185,13 @@ async function checkRunnerProfileValidation() {
   return {
     seededLegacyPath: before.profile?.workspacePath,
     seededGuestOs: before.profile?.guestOs,
-    keptWindows,
-    relativePath,
-    unknownPriority,
-    mismatchedSource,
+    keptWindows: {
+      code: keptWindows?.code ?? null,
+      message: keptWindows?.rawMessage ?? null,
+    },
+    relativePath: relativePath?.code ?? null,
+    unknownPriority: unknownPriority?.code ?? null,
+    mismatchedSource: mismatchedSource?.code ?? null,
     profileUnchanged,
     auditUnchanged,
     saved: {
