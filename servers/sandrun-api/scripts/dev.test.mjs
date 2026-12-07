@@ -825,3 +825,98 @@ test(
     );
   },
 );
+
+const failureRecords = (output) =>
+  output.split("\n").filter((line) => line.includes("sandrun_api_dev_failed"));
+
+test(
+  "a missing ps stops the launcher with one prerequisite diagnostic before any phase starts",
+  { skip, timeout: Timeout },
+  async (t) => {
+    const marker = join(
+      mkdtempSync(join(tmpdir(), "sandrun-api-go-ran-")),
+      "ran",
+    );
+    t.after(() => rmSync(join(marker, ".."), { recursive: true, force: true }));
+    // The fake `go` uses only shell built-ins, and PATH holds only its
+    // directory, so no `ps` can be found.
+    const goDir = fakeGo(t, ': > "$GO_RAN_MARKER"');
+    const started = performance.now();
+    const { code, output, tmp } = await runLauncher(t, {
+      env: {
+        DATABASE_URL: "postgres://launcher-test",
+        GO_RAN_MARKER: marker,
+        PATH: goDir,
+      },
+      goDir,
+    });
+
+    assert.equal(code, 1, output);
+    const records = output
+      .split("\n")
+      .filter((line) => line.includes("sandrun_api_dev_prerequisite_missing"));
+    assert.equal(records.length, 1, output);
+    const record = JSON.parse(records[0]);
+    assert.equal(record.prerequisite, "ps");
+    assert.match(record.reason, /not found on PATH/);
+    assert.match(record.action, /Install a POSIX `ps`/);
+    assert.deepEqual(failureRecords(output), [], output);
+    assert.equal(existsSync(marker), false, "the build started without ps");
+    assert.deepEqual(readdirSync(tmp), [], "a build directory was created");
+    assert.ok(
+      performance.now() - started < 4_000,
+      "the launcher waited instead of failing fast",
+    );
+  },
+);
+
+test(
+  "a ps that fails after the prerequisite check never counts as an empty group",
+  { skip, timeout: Timeout },
+  async (t) => {
+    // The first `ps` call (the prerequisite check) runs the real `ps`; every
+    // later call fails, like a probe that stalls or breaks under load.
+    const shimDir = mkdtempSync(join(tmpdir(), "sandrun-api-flaky-ps-"));
+    t.after(() => rmSync(shimDir, { recursive: true, force: true }));
+    const realPs = ["/bin/ps", "/usr/bin/ps"].find((file) => existsSync(file));
+    const state = join(shimDir, "called");
+    writeFileSync(
+      join(shimDir, "ps"),
+      `#!/bin/sh\nif [ ! -e "${state}" ]; then : > "${state}"; exec ${realPs} "$@"; fi\nexit 1\n`,
+    );
+    chmodSync(join(shimDir, "ps"), 0o755);
+    const { file: pidsFile, stopFile } = descendantPidsFile(t);
+    const goDir = fakeGo(t, failingBuildScript);
+    const started = performance.now();
+    const { code, output, tmp } = await runLauncher(t, {
+      env: {
+        DATABASE_URL: "postgres://launcher-test",
+        PIDS_FILE: pidsFile,
+        FIXTURE_STOP: stopFile,
+        PATH: [shimDir, goDir, process.env.PATH].join(delimiter),
+      },
+      goDir,
+    });
+
+    // The build status survives, the probe failure is reported and the build
+    // descendant is gone before the build directory is removed.
+    assert.equal(code, 37, output);
+    assert.ok(failureRecords(output).length > 0, output);
+    const pid = descendantPid(pidsFile);
+    assert.ok(pid > 1, "the fake build did not publish its descendant");
+    assert.equal(
+      runningPids([pid]).length > 0,
+      false,
+      "a build descendant survived the launcher",
+    );
+    assert.deepEqual(
+      readdirSync(tmp),
+      [],
+      "the build directory was not removed",
+    );
+    assert.ok(
+      performance.now() - started < CleanupTimeout,
+      "the bounded shutdown took too long",
+    );
+  },
+);

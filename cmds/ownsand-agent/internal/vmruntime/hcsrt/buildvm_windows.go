@@ -81,10 +81,20 @@ func StartBuildVM(opts BuildVMOptions) (*BuildVM, error) {
 		ConsolePipe: pipe, VCPUs: opts.VCPUs, MemoryMiB: opts.MemoryMiB})
 	sys, err := createSystem(opts.ID, doc)
 	if err != nil {
-		return nil, fmt.Errorf("hcsrt: create image build VM %q: %w", opts.ID, err)
+		err = fmt.Errorf("hcsrt: create image build VM %q: %w", opts.ID, err)
+		if sys != nil {
+			// The compute system may exist although its create did not
+			// finish. Stop it and confirm the stop, and report an unconfirmed
+			// stop together with the create error: the VM may still run.
+			stopper := &Runtime{logger: opts.Logger}
+			if stopErr := stopper.stopSystem(opts.ID, sys); stopErr != nil {
+				err = errors.Join(err, fmt.Errorf("hcsrt: stop image build VM %q after the failed create: %w", opts.ID, stopErr))
+			}
+		}
+		return nil, err
 	}
 	b := &BuildVM{sys: sys, logger: opts.Logger, stop: make(chan struct{}), console: make(chan struct{})}
-	props, err := sys.properties()
+	props, err := sys.properties(time.Time{})
 	if err == nil {
 		b.runtimeID, err = guid.FromString(props.RuntimeID)
 	}
@@ -198,6 +208,16 @@ func (b *BuildVM) close() {
 // copyConsole keeps the first 1 MiB of COM1 output across pipe redials.
 // It continues draining the pipe after the log reaches the cap.
 func (b *BuildVM) copyConsole(pipe, path string) {
+	b.copyConsoleWith(func() (net.Conn, error) {
+		timeout := time.Second
+		return winio.DialPipe(pipe, &timeout)
+	}, path)
+}
+
+// copyConsoleWith is copyConsole with an injected COM1 dialer, so tests count
+// the dial attempts without a Hyper-V VM. It dials only after the console log
+// opens.
+func (b *BuildVM) copyConsoleWith(dial consoleDialer, path string) {
 	defer close(b.console)
 	out, err := vmruntime.OpenCappedLog(path, vmruntime.ConsoleLogLimit, b.logger, b.sys.id, vmruntime.ConsoleLogKindConsole)
 	if err != nil {
@@ -205,10 +225,6 @@ func (b *BuildVM) copyConsole(pipe, path string) {
 		return
 	}
 	defer out.Close()
-	dial := func() (net.Conn, error) {
-		timeout := time.Second
-		return winio.DialPipe(pipe, &timeout)
-	}
 	// The shared loop ends each closer goroutine with its copy, so a console
 	// pipe that ends while the VM runs leaves no goroutine behind.
 	copyConsoleLoop(dial, out, b.stop, b.sys.exited)

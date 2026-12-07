@@ -57,9 +57,17 @@ func TestFailedCreateMarkerClearFailureFencesReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	restore()
+	// The restored marker is a regular file again, so the retry has a marker to remove.
+	if info, err := os.Lstat(marker); err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("restored marker = %v, %v; want a regular file", info, err)
+	}
 	e.tickAndWait()
 	if got := e.rt.deleteCallCount(); got != 2 || e.pendingCleanups() != 0 {
 		t.Fatalf("after retry: Delete calls = %d, pending = %d", got, e.pendingCleanups())
+	}
+	// Releasing the pending ID is not enough: the retry must also remove the marker file.
+	if _, err := os.Lstat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("marker after retry: Lstat error = %v, want not exist", err)
 	}
 	e.rt.createErr = nil
 	if entry, err := e.m.Create(t.Context(), cmd); err != nil || entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {

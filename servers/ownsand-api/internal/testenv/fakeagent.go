@@ -977,9 +977,9 @@ func (a *FakeAgent) defaultAnswerOn(ch agentStream, cmd *ownsandv1.AgentCommand)
 		return &ownsandv1.AgentCommandResult{Result: &ownsandv1.AgentCommandResult_ExportSnapshot{ExportSnapshot: &ownsandv1.ExportSnapshotResult{Parts: parts, SizeBytes: 2 << 20}}}
 	case *ownsandv1.AgentCommand_ImportSnapshot:
 		entry := proto.Clone(c.ImportSnapshot.GetSnapshot()).(*ownsandv1.SnapshotStateEntry)
-		a.mu.Lock()
-		a.snapshots[entry.SnapshotId] = entry
-		a.mu.Unlock()
+		// AddSnapshot stores its own clone, so that an edit of the returned
+		// result does not change the inventory that later state reports use.
+		a.AddSnapshot(entry)
 		return &ownsandv1.AgentCommandResult{Result: &ownsandv1.AgentCommandResult_ImportSnapshot{ImportSnapshot: &ownsandv1.ImportSnapshotResult{Snapshot: entry}}}
 	case *ownsandv1.AgentCommand_DeleteSnapshot:
 		a.mu.Lock()

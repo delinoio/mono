@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -116,8 +117,15 @@ func TestWaitExitBoundsDisconnectQuery(t *testing.T) {
 		t.Fatal("waitExit did not query HCS after disconnect")
 	}
 	notifySystem(sys, hcsEventSystemExited)
-	if err := <-exited; err != nil {
-		t.Fatalf("waitExit = %v after exit notification", err)
+	// Bound the final wait so a waitExit that blocks on the stalled verifier
+	// reports its own failure instead of hanging until the test binary times out.
+	select {
+	case err := <-exited:
+		if err != nil {
+			t.Fatalf("waitExit = %v after exit notification", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("waitExit did not return after exit notification while the HCS status query was blocked")
 	}
 }
 
@@ -296,5 +304,115 @@ func TestSystemPauseResumeClassifyTheDeadlineBoundWait(t *testing.T) {
 				t.Fatalf("deadline before the call = %v, want it unchanged and certain", err)
 			}
 		})
+	}
+}
+
+// fakeNativeOps replaces the native operation calls of hcsRunContext. wait
+// calls fn for each slice; the fake clock advances by the length of the slice
+// unless fn changes it.
+type fakeNativeOps struct {
+	creates, closes, calls int
+	closed                 map[uintptr]int
+	clock                  time.Time
+	slices                 []time.Duration
+}
+
+func installFakeNativeOps(t *testing.T, wait func(f *fakeNativeOps, timeout time.Duration) opWaitResult) *fakeNativeOps {
+	t.Helper()
+	// The fake clock starts an hour ahead of the real one, so a context
+	// deadline that a test derives from it cannot end by the real clock before
+	// the loop under test compares it with the fake clock.
+	f := &fakeNativeOps{closed: map[uintptr]int{}, clock: time.Now().Add(time.Hour)}
+	orig := nativeOperations
+	nativeOperations = hcsNative{
+		create: func() (uintptr, error) { f.creates++; return 7, nil },
+		close:  func(op uintptr) { f.closes++; f.closed[op]++ },
+		wait: func(_ uintptr, timeout time.Duration) opWaitResult {
+			f.slices = append(f.slices, timeout)
+			f.clock = f.clock.Add(timeout)
+			return wait(f, timeout)
+		},
+		now: func() time.Time { return f.clock },
+	}
+	t.Cleanup(func() { nativeOperations = orig })
+	return f
+}
+
+func TestHCSRunContextCanceledBeforeTheCallStartsNoOperation(t *testing.T) {
+	f := installFakeNativeOps(t, func(*fakeNativeOps, time.Duration) opWaitResult { return opWaitResult{} })
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	submitted := false
+	_, err := hcsRunContext(ctx, "HcsEnumerateComputeSystems", func(uintptr) uintptr { submitted = true; return 0 })
+	if !errors.Is(err, context.Canceled) || submitted || f.creates != 0 {
+		t.Fatalf("error = %v, submitted %v, creates %d, want context.Canceled and no native call", err, submitted, f.creates)
+	}
+}
+
+func TestHCSRunContextCancelWhilePendingClosesTheOperationOnce(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	f := installFakeNativeOps(t, func(f *fakeNativeOps, _ time.Duration) opWaitResult {
+		cancel() // the caller gives up during the first slice
+		return opWaitResult{hr: hrOperationTimeout}
+	})
+	_, err := hcsRunContext(ctx, "HcsEnumerateComputeSystems", func(uintptr) uintptr { return 0 })
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v, want context.Canceled", err)
+	}
+	if f.creates != 1 || f.closes != 1 || f.closed[7] != 1 || len(f.slices) != 1 || f.slices[0] != opWaitInterval {
+		t.Fatalf("creates %d, closes %d, slices %v; want one operation, closed once, one %v slice", f.creates, f.closes, f.slices, opWaitInterval)
+	}
+}
+
+func TestHCSRunContextDeadlineShorterThanTheInterval(t *testing.T) {
+	f := installFakeNativeOps(t, func(*fakeNativeOps, time.Duration) opWaitResult { return opWaitResult{hr: hrOperationTimeout} })
+	ctx, cancel := context.WithDeadline(t.Context(), f.clock.Add(250*time.Millisecond))
+	defer cancel()
+	_, err := hcsRunContext(ctx, "HcsEnumerateComputeSystems", func(uintptr) uintptr { return 0 })
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("error = %v, want context.DeadlineExceeded", err)
+	}
+	if len(f.slices) != 1 || f.slices[0] != 250*time.Millisecond || f.closes != 1 {
+		t.Fatalf("slices %v, closes %d; want one 250ms slice and one close", f.slices, f.closes)
+	}
+}
+
+func TestHCSRunContextFinalTimeoutKeepsTheHCSDiagnostic(t *testing.T) {
+	f := installFakeNativeOps(t, func(*fakeNativeOps, time.Duration) opWaitResult {
+		return opWaitResult{hr: hrOperationTimeout, doc: `{"Error":-2143878888,"ErrorMessage":"still pending"}`}
+	})
+	_, err := hcsRunContext(t.Context(), "HcsEnumerateComputeSystems", func(uintptr) uintptr { return 0 })
+	var he *hcsError
+	if !errors.As(err, &he) || he.hr != hrOperationTimeout || !he.waited || !strings.Contains(err.Error(), "still pending") {
+		t.Fatalf("error = %v, want the waited HCS timeout with its diagnostic", err)
+	}
+	if len(f.slices) != int(hcsOperationTimeout/opWaitInterval) || f.closes != 1 {
+		t.Fatalf("%d slices, %d closes; want the full %v budget in %v slices and one close", len(f.slices), f.closes, hcsOperationTimeout, opWaitInterval)
+	}
+}
+
+func TestHCSRunContextLiveContextReturnsResultAndFailure(t *testing.T) {
+	installFakeNativeOps(t, func(f *fakeNativeOps, _ time.Duration) opWaitResult {
+		if len(f.slices) == 1 {
+			return opWaitResult{hr: hrOperationTimeout}
+		}
+		return opWaitResult{doc: "[]"}
+	})
+	doc, err := hcsRunContext(t.Context(), "HcsEnumerateComputeSystems", func(uintptr) uintptr { return 0 })
+	if err != nil || doc != "[]" {
+		t.Fatalf("result = %q, %v, want the document after one timed-out slice", doc, err)
+	}
+	installFakeNativeOps(t, func(*fakeNativeOps, time.Duration) opWaitResult {
+		return opWaitResult{hr: 0x80070005, doc: "denied"}
+	})
+	_, err = hcsRunContext(t.Context(), "HcsEnumerateComputeSystems", func(uintptr) uintptr { return 0 })
+	var he *hcsError
+	if !errors.As(err, &he) || he.hr != 0x80070005 || !he.waited || he.result != "denied" {
+		t.Fatalf("error = %v, want the genuine HCS failure", err)
+	}
+	installFakeNativeOps(t, func(*fakeNativeOps, time.Duration) opWaitResult { return opWaitResult{} })
+	_, err = hcsRunContext(t.Context(), "HcsEnumerateComputeSystems", func(uintptr) uintptr { return 0x80070005 })
+	if !errors.As(err, &he) || he.waited || he.hr != 0x80070005 {
+		t.Fatalf("error = %v, want the rejected call", err)
 	}
 }

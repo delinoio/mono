@@ -135,9 +135,10 @@ function logFailure(error) {
   );
 }
 
-function hasLiveGroupDescendants(groupId) {
-  // The supervisor keeps the group ID reserved and excludes itself. An
-  // orphaned zombie cannot run or hold a port, even if its reaper is slow.
+// Lists every process as "pid pgid stat" rows. It throws when `ps` is missing
+// from PATH, not executable, stalled or fails, so a caller never mistakes an
+// unavailable probe for an empty process group.
+function listProcesses() {
   const probe = spawnSync(
     "ps",
     ["-A", "-o", "pid=", "-o", "pgid=", "-o", "stat="],
@@ -153,8 +154,14 @@ function hasLiveGroupDescendants(groupId) {
   if (probe.error) throw probe.error;
   if (probe.status !== 0)
     throw new Error("Could not inspect the server process group");
+  return probe.stdout;
+}
+
+function hasLiveGroupDescendants(groupId) {
+  // The supervisor keeps the group ID reserved and excludes itself. An
+  // orphaned zombie cannot run or hold a port, even if its reaper is slow.
   const supervisor = String(groupId);
-  return probe.stdout
+  return listProcesses()
     .trim()
     .split("\n")
     .some((row) => {
@@ -165,11 +172,54 @@ function hasLiveGroupDescendants(groupId) {
     });
 }
 
+// POSIX prerequisite check. The launcher confirms that no descendant of a
+// phase outlives it by listing processes with `ps`, so it must know before it
+// starts a build or server that the listing works. Returns the reason the
+// listing is unavailable, or null.
+function processInspectionProblem() {
+  try {
+    listProcesses();
+    return null;
+  } catch (error) {
+    return error?.code === "ENOENT"
+      ? "`ps` was not found on PATH"
+      : `\`ps\` failed: ${error}`;
+  }
+}
+
+// Waits until the group has no live member besides its supervisor. If the
+// listing becomes unavailable while waiting (the preflight passed earlier), the
+// emptiness is unknown. The group is then ended with SIGKILL and the wait
+// continues with a group signal, which needs no `ps`, until the group no
+// longer exists. The wait is bounded by the same grace period as the other group
+// stops, so owned descendants are gone before the caller removes the build
+// output.
 async function waitForGroupExit(groupId) {
   try {
     while (hasLiveGroupDescendants(groupId)) await delay(GroupPollMs);
   } catch (error) {
     logFailure(error);
+    await killGroupAndWait(groupId);
+  }
+}
+
+async function killGroupAndWait(groupId) {
+  const deadline = performance.now() + StopGraceMs;
+  // Any member keeps the group ID alive, so ESRCH means that every member has
+  // exited. Repeating the signal also ends a member forked after the first one.
+  for (;;) {
+    try {
+      process.kill(-groupId, "SIGKILL");
+    } catch (error) {
+      if (error?.code === "ESRCH") return;
+      logFailure(error);
+      return;
+    }
+    if (performance.now() >= deadline) {
+      logFailure(new Error("The server process group did not stop"));
+      return;
+    }
+    await delay(GroupPollMs);
   }
 }
 
@@ -487,6 +537,22 @@ async function main() {
       }),
     );
     return 0;
+  }
+  if (useSupervisor) {
+    // Fail before any build output or phase exists, with one diagnostic.
+    const problem = processInspectionProblem();
+    if (problem) {
+      console.error(
+        JSON.stringify({
+          event: "sandrun_api_dev_prerequisite_missing",
+          prerequisite: "ps",
+          reason: problem,
+          action:
+            "Install a POSIX `ps` that supports `-A -o pid= -o pgid= -o stat=` (for example the procps package) and make it available on PATH, then start the launcher again. The launcher needs it to confirm that no build or server descendant outlives its phase.",
+        }),
+      );
+      return 1;
+    }
   }
   const env = resolveChildEnv(process.env);
   return useSupervisor ? runCoordinator(env) : runPhases(env);

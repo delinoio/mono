@@ -141,12 +141,17 @@ func TestCaptureCanceledDuringRecordPromotionNeverYieldsReady(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	promotionRan := false
 	restore := store.SetReplaceFileForTest(func(ctx context.Context, _, _ string) error {
+		promotionRan = true
 		cancel()
 		return ctx.Err()
 	})
 	entry, err := e.m.CreateSnapshot(ctx, &ownsandv1.CreateSnapshotCommand{SnapshotId: snapID, SandboxId: id})
 	restore()
+	if !promotionRan {
+		t.Fatal("the record promotion hook never ran, so the cancellation was not exercised")
+	}
 	var ce *CommandError
 	if entry != nil || !errors.As(err, &ce) || ce.Code != ownsandv1.ErrorCode_ERROR_CODE_ABORTED {
 		t.Fatalf("capture canceled during promotion = (%v, %v), want ABORTED and no entry", entry, err)
@@ -156,6 +161,12 @@ func TestCaptureCanceledDuringRecordPromotionNeverYieldsReady(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "record.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the record was promoted: %v", err)
+	}
+	// The retry below reuses the snapshot ID and would erase any residue, so
+	// the canceled capture must already have removed the whole snapshot
+	// directory (pending record, content and disk files included).
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the canceled capture left its snapshot directory behind: %v", err)
 	}
 	// Without a promoted record a restart never loads the snapshot as READY;
 	// the import test above covers that path.

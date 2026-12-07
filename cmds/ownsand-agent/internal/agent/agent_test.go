@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"math"
 	"net/http"
@@ -1410,25 +1411,7 @@ func TestSnapshotExportImport(t *testing.T) {
 	imported, _ := uuidv7.NewString()
 	b2 := proto.Clone(snap).(*ownsandv1.SnapshotStateEntry)
 	b2.SnapshotId = imported
-	// The fake bucket keys objects by snapshot ID; copy the parts.
-	copyParts := func(dst string) {
-		t.Helper()
-		for _, p := range parts {
-			resp, err := http.Get(fmt.Sprintf("%s/%s/%d", b.URL, snapID, p.GetPartNumber()))
-			if err != nil {
-				t.Fatal(err)
-			}
-			data, _ := io.ReadAll(resp.Body)
-			resp.Body.Close()
-			req, _ := http.NewRequest(http.MethodPut, fmt.Sprintf("%s/%s/%d", b.URL, dst, p.GetPartNumber()), bytes.NewReader(data))
-			resp2, err := http.DefaultClient.Do(req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			resp2.Body.Close()
-		}
-	}
-	copyParts(imported)
+	copyParts(t, b.URL, "snapshot export/import: copy the exported parts", snapID, imported, parts)
 	res = h.command(&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_ImportSnapshot{ImportSnapshot: &ownsandv1.ImportSnapshotCommand{Snapshot: b2, Parts: parts}}})
 	if res.GetError() != nil || res.GetImportSnapshot().GetSnapshot().GetState() != ownsandv1.SnapshotState_SNAPSHOT_STATE_READY {
 		t.Fatalf("import %v", res)
@@ -1444,7 +1427,7 @@ func TestSnapshotExportImport(t *testing.T) {
 	// failure must come from the checksum comparison and not from a download
 	// error.
 	bad, _ := uuidv7.NewString()
-	copyParts(bad)
+	copyParts(t, b.URL, "snapshot export/import: copy the parts for the tampered import", snapID, bad, parts)
 	badParts := make([]*ownsandv1.SnapshotPart, len(parts))
 	for i, p := range parts {
 		badParts[i] = proto.Clone(p).(*ownsandv1.SnapshotPart)
@@ -1554,21 +1537,7 @@ func newImportFixtureWithSource(t *testing.T, hook func(r *http.Request) int, tw
 // wrong hash for the first part, so the import fails its hash check.
 func (f *importFixture) stage(t *testing.T, id string, badHash bool) *ownsandv1.AgentCommand {
 	t.Helper()
-	src := f.snap.GetSnapshotId()
-	for _, p := range f.parts {
-		resp, err := http.Get(fmt.Sprintf("%s/%s/%d", f.b.URL, src, p.GetPartNumber()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		data, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		req, _ := http.NewRequest(http.MethodPut, fmt.Sprintf("%s/%s/%d", f.b.URL, id, p.GetPartNumber()), bytes.NewReader(data))
-		resp2, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp2.Body.Close()
-	}
+	copyParts(t, f.b.URL, "stage import fixture", f.snap.GetSnapshotId(), id, f.parts)
 	return f.command(id, badHash)
 }
 
@@ -2043,6 +2012,92 @@ func TestImportCleansUnpublishedReadOnlyContent(t *testing.T) {
 	}
 }
 
+// TestImportReportsDiskExhaustionDuringPublication fails the promotion of the
+// ready record with a full disk and an exceeded quota and checks that the
+// command ends with RESOURCE_EXHAUSTED and a message without the state path,
+// that the failed publication leaves no usable snapshot and no directory, and
+// that a failure of another kind keeps the INTERNAL status.
+func TestImportReportsDiskExhaustionDuringPublication(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		cause   error
+		code    ownsandv1.ErrorCode
+		message string
+	}{
+		{"disk full", syscall.ENOSPC, ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "snapshot import ran out of local disk space"},
+		{"quota exceeded", syscall.EDQUOT, ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "snapshot import ran out of local disk space"},
+		{"other filesystem failure", syscall.EIO, ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newImportFixture(t, nil)
+			a := f.h.agent
+			id, _ := uuidv7.NewString()
+			cmd := f.stage(t, id, false)
+			cmd.CommandId, _ = uuidv7.NewString()
+			dir, err := f.h.st.SnapshotDir(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			restore := store.SetReplaceFileForTest(func(_ context.Context, oldPath, newPath string) error {
+				return &os.LinkError{Op: "rename", Old: oldPath, New: newPath, Err: tc.cause}
+			})
+			defer restore()
+			a.handleCommand(context.Background(), context.Background(), cmd, 0)
+			res := f.h.result(cmd.GetCommandId())
+			if res.GetError().GetCode() != tc.code || res.GetImportSnapshot() != nil {
+				t.Fatalf("import at promotion = %v, want %v and no snapshot", res, tc.code)
+			}
+			if tc.message != "" && res.GetError().GetMessage() != tc.message {
+				t.Fatalf("import error message = %q, want %q", res.GetError().GetMessage(), tc.message)
+			}
+			if tc.code == ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED && strings.Contains(res.GetError().GetMessage(), dir) {
+				t.Fatalf("import error message names the state path: %q", res.GetError().GetMessage())
+			}
+			if _, _, ok := a.Sandboxes.SnapshotContent(id); ok || a.Sandboxes.HasSnapshot(id) {
+				t.Fatal("a failed publication left a usable snapshot")
+			}
+			if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("snapshot directory after a failed publication: %v", err)
+			}
+			restore()
+			if res := f.h.command(f.command(id, false)); res.GetError() != nil {
+				t.Fatalf("import after the failed publication = %v", res)
+			}
+			f.requireRestorable(t, id)
+		})
+	}
+}
+
+// TestSnapshotPublishFailure checks the classification of the errors that
+// staging and promotion of an imported record wrap, without a state path.
+func TestSnapshotPublishFailure(t *testing.T) {
+	pathErr := func(cause error) error {
+		return fmt.Errorf("sandboxes: stage imported snapshot: %w", &fs.PathError{Op: "write", Path: "/state/snapshots/id/.record.staged", Err: cause})
+	}
+	for _, tc := range []struct {
+		name string
+		err  error
+		want ownsandv1.ErrorCode
+	}{
+		{"staging disk full", pathErr(syscall.ENOSPC), ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED},
+		{"staging quota exceeded", pathErr(syscall.EDQUOT), ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED},
+		{"unrelated failure", pathErr(syscall.EIO), ownsandv1.ErrorCode_ERROR_CODE_UNSPECIFIED},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := snapshotPublishFailure(tc.err)
+			if tc.want == ownsandv1.ErrorCode_ERROR_CODE_UNSPECIFIED {
+				if got != nil {
+					t.Fatalf("snapshotPublishFailure = %v, want nil", got)
+				}
+				return
+			}
+			if got == nil || got.Code != tc.want || strings.Contains(got.Message, "/state") {
+				t.Fatalf("snapshotPublishFailure = %v, want %v without a path", got, tc.want)
+			}
+		})
+	}
+}
+
 // TestImportWithCanceledContextAbortsEvenWithFreeLockAndReadyCopy checks that
 // an import whose channel context ended before the lock was free to take
 // returns ABORTED and not the ready entry, whether or not a ready copy of the
@@ -2245,17 +2300,35 @@ func (e *updateEnv) tweak(o *Options) {
 	o.Update.Installer = e
 }
 
-// stageUpdate sends an update command, so the agent holds a verified
-// artifact, and deletes the fixture sandbox, so that only transfers and the
-// installer decide whether the device is idle.
-func (f *importFixture) stageUpdate(t *testing.T) {
+// queueUpdate sends an update command, so the agent holds a verified
+// artifact. The fixture sandbox still runs, so the installation stays
+// pending until deleteFixtureSandbox makes the device idle.
+func (f *importFixture) queueUpdate(t *testing.T) {
 	t.Helper()
 	if res := f.h.command(&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_UpdateAgent{UpdateAgent: &ownsandv1.UpdateAgentCommand{TargetVersion: "1.1.0"}}}); res.GetError() != nil {
 		t.Fatalf("update command: %v", res.GetError())
 	}
+}
+
+// deleteFixtureSandbox deletes the fixture sandbox, so that only transfers
+// and the installer decide whether the device is idle.
+func (f *importFixture) deleteFixtureSandbox(t *testing.T) {
+	t.Helper()
 	if res := f.h.command(&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_DeleteSandbox{DeleteSandbox: &ownsandv1.DeleteSandboxCommand{SandboxId: f.sandboxID}}}); res.GetError() != nil {
 		t.Fatalf("delete sandbox: %v", res.GetError())
 	}
+}
+
+// stageUpdate queues the update and deletes the fixture sandbox right away.
+// Use it for tests where the installation may start first. A test that needs
+// an import to hold its transfer reservation before the device turns idle
+// calls queueUpdate, starts the import, waits until the import holds the
+// reservation and only then calls deleteFixtureSandbox. Otherwise the
+// installer can win the race and the import fails with ErrInstalling.
+func (f *importFixture) stageUpdate(t *testing.T) {
+	t.Helper()
+	f.queueUpdate(t)
+	f.deleteFixtureSandbox(t)
 }
 
 func waitInstalls(t *testing.T, e *updateEnv, want int32) {
@@ -2307,9 +2380,11 @@ func TestUpdateWaitsForRunningImport(t *testing.T) {
 	// Keep the agent channel open until the test reads the import result.
 	releaseInstaller := sync.OnceFunc(func() { close(env.unblock) })
 	t.Cleanup(releaseInstaller)
-	f.stageUpdate(t)
+	f.queueUpdate(t)
 	cmdID := f.h.sendCommand(f.stage(t, id, false))
 	waitClosed(t, gate.started, "the import download")
+	// The import holds its reservation; only now may the device turn idle.
+	f.deleteFixtureSandbox(t)
 	env.requireDeferredInstall(t, f.h, "an import")
 	gate.Release()
 	if res := f.h.result(cmdID); res.GetError() != nil {
@@ -2329,9 +2404,11 @@ func TestFailedImportReleasesTransferReservation(t *testing.T) {
 	gate, f := newGatedImportFixture(t, id, env.tweak)
 	releaseInstaller := sync.OnceFunc(func() { close(env.unblock) })
 	t.Cleanup(releaseInstaller)
-	f.stageUpdate(t)
+	f.queueUpdate(t)
 	cmdID := f.h.sendCommand(f.stage(t, id, true))
 	waitClosed(t, gate.started, "the import download")
+	// The import holds its reservation; only now may the device turn idle.
+	f.deleteFixtureSandbox(t)
 	env.requireDeferredInstall(t, f.h, "an import")
 	gate.Release()
 	if res := f.h.result(cmdID); res.GetError().GetCode() != ownsandv1.ErrorCode_ERROR_CODE_DATA_LOSS {
@@ -2515,7 +2592,7 @@ func (c *getCounter) hook(r *http.Request) int {
 
 // removalScript scripts the removal of stored snapshot copies through the
 // removal hook of the sandbox manager: it fails the removal, holds it until
-// the test releases it, or lets it run.
+// the test releases it, fails it after holding it, or lets it run.
 type removalScript struct {
 	mu      sync.Mutex
 	fail    bool
@@ -2547,12 +2624,13 @@ func (r *removalScript) hook(string) error {
 	r.calls++
 	fail, pause := r.fail, r.pause
 	r.mu.Unlock()
-	if fail {
-		return errors.New("injected removal failure")
-	}
+	// A paused removal that also fails holds first and fails once released.
 	if pause {
 		r.once.Do(func() { close(r.entered) })
 		<-r.release
+	}
+	if fail {
+		return errors.New("injected removal failure")
 	}
 	return nil
 }
@@ -2651,9 +2729,11 @@ func TestUpdateWaitsForStaleCopyRemovalOfImport(t *testing.T) {
 			close(script.release)
 		}
 	})
-	f.stageUpdate(t)
+	f.queueUpdate(t)
 	cmdID := f.h.sendCommand(staged)
 	waitClosed(t, script.entered, "the removal of the marked copy")
+	// The import holds its reservation; only now may the device turn idle.
+	f.deleteFixtureSandbox(t)
 	env.requireDeferredInstall(t, f.h, "the removal")
 	close(script.release)
 	res := f.h.result(cmdID)
@@ -2681,11 +2761,24 @@ func TestImportStopsWhenStaleCopyRemovalFails(t *testing.T) {
 	t.Cleanup(releaseInstaller)
 	staged := f.markedCopy(t, id, script)
 	downloads := counter.n.Load()
-	f.stageUpdate(t)
-	if n := env.installs.Load(); n != 0 {
-		t.Fatalf("installer calls before the import = %d, want 0", n)
-	}
-	if res := f.h.command(staged); res.GetError().GetCode() != ownsandv1.ErrorCode_ERROR_CODE_INTERNAL {
+	// Hold the failing removal, so that the import keeps its reservation
+	// while the device turns idle.
+	script.set(true, true)
+	t.Cleanup(func() {
+		select {
+		case <-script.release:
+		default:
+			close(script.release)
+		}
+	})
+	f.queueUpdate(t)
+	cmdID := f.h.sendCommand(staged)
+	waitClosed(t, script.entered, "the removal of the marked copy")
+	// The import holds its reservation; only now may the device turn idle.
+	f.deleteFixtureSandbox(t)
+	env.requireDeferredInstall(t, f.h, "the failing removal")
+	close(script.release)
+	if res := f.h.result(cmdID); res.GetError().GetCode() != ownsandv1.ErrorCode_ERROR_CODE_INTERNAL {
 		t.Fatalf("import with a failing removal = %v", res)
 	}
 	if n := counter.n.Load(); n != downloads {

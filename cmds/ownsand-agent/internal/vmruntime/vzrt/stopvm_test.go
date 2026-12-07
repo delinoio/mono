@@ -19,17 +19,19 @@ import (
 type fakeMachine struct {
 	mu       sync.Mutex
 	terminal bool
-	canStop  bool
-	stopErr  error
+	// state is the state that Terminal reports along with terminal.
+	state   watchTestState
+	canStop bool
+	stopErr error
 	// stopEnds makes a successful Stop move the machine to a terminal state.
 	stopEnds bool
 	stops    int
 }
 
-func (f *fakeMachine) Terminal() bool {
+func (f *fakeMachine) Terminal() (watchTestState, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.terminal
+	return f.state, f.terminal
 }
 
 func (f *fakeMachine) CanStop() bool {
@@ -61,7 +63,7 @@ const testStopTimeout = 100 * time.Millisecond
 
 func TestStopMachineTerminalSkipsStop(t *testing.T) {
 	m := &fakeMachine{terminal: true, canStop: true}
-	if err := new(machineStopper).stopMachine(m, nil, testStopTimeout); err != nil {
+	if err := new(machineStopper[watchTestState]).stopMachine(m, nil, testStopTimeout, nil); err != nil {
 		t.Fatal(err)
 	}
 	if m.stops != 0 {
@@ -72,7 +74,7 @@ func TestStopMachineTerminalSkipsStop(t *testing.T) {
 func TestStopMachineRejectedStopIsAnError(t *testing.T) {
 	rejected := errors.New("framework rejected the stop")
 	m := &fakeMachine{canStop: true, stopErr: rejected}
-	err := new(machineStopper).stopMachine(m, make(chan struct{}), testStopTimeout)
+	err := new(machineStopper[watchTestState]).stopMachine(m, make(chan struct{}), testStopTimeout, nil)
 	if !errors.Is(err, rejected) {
 		t.Fatalf("error %v, want the rejection", err)
 	}
@@ -80,7 +82,7 @@ func TestStopMachineRejectedStopIsAnError(t *testing.T) {
 
 func TestStopMachineRejectedStopOfAnEndedMachineSucceeds(t *testing.T) {
 	m := &endsDuringStop{fakeMachine: fakeMachine{canStop: true, stopErr: errors.New("already stopped")}}
-	if err := new(machineStopper).stopMachine(m, make(chan struct{}), testStopTimeout); err != nil {
+	if err := new(machineStopper[watchTestState]).stopMachine(m, make(chan struct{}), testStopTimeout, nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -96,7 +98,7 @@ func (e *endsDuringStop) Stop() error {
 
 func TestStopMachineTimeoutWithoutTerminalState(t *testing.T) {
 	m := &fakeMachine{canStop: true}
-	err := new(machineStopper).stopMachine(m, make(chan struct{}), testStopTimeout)
+	err := new(machineStopper[watchTestState]).stopMachine(m, make(chan struct{}), testStopTimeout, nil)
 	if !errors.Is(err, errStopTimeout) {
 		t.Fatalf("error %v, want errStopTimeout", err)
 	}
@@ -107,7 +109,7 @@ func TestStopMachineWaitsWithoutCanStop(t *testing.T) {
 		m := &fakeMachine{}
 		exited := make(chan struct{})
 		result := make(chan error, 1)
-		go func() { result <- new(machineStopper).stopMachine(m, exited, testStopTimeout) }()
+		go func() { result <- new(machineStopper[watchTestState]).stopMachine(m, exited, testStopTimeout, nil) }()
 
 		synctest.Wait()
 		select {
@@ -130,7 +132,7 @@ func TestStopMachineNotificationClosed(t *testing.T) {
 	m := &fakeMachine{canStop: true}
 	exited := make(chan struct{})
 	close(exited)
-	if err := new(machineStopper).stopMachine(m, exited, testStopTimeout); err != nil {
+	if err := new(machineStopper[watchTestState]).stopMachine(m, exited, testStopTimeout, nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -138,7 +140,7 @@ func TestStopMachineNotificationClosed(t *testing.T) {
 func TestStopMachineMissingNotificationUsesTheState(t *testing.T) {
 	// The state-change notification never arrives, but the state read does.
 	m := &fakeMachine{canStop: true, stopEnds: true}
-	if err := new(machineStopper).stopMachine(m, make(chan struct{}), testStopTimeout); err != nil {
+	if err := new(machineStopper[watchTestState]).stopMachine(m, make(chan struct{}), testStopTimeout, nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -155,10 +157,10 @@ func TestReleaseAfterStopRetainsHandleUntilTheStopSucceeds(t *testing.T) {
 	tracked := map[string]*fakeVM{v.id: v, other.id: other}
 	m := &fakeMachine{canStop: true, stopErr: errors.New("stop rejected")}
 	var released atomic.Int32
-	var stopper machineStopper
+	var stopper machineStopper[watchTestState]
 	run := func() error {
 		return releaseAfterStop(&mu, tracked, v.id, v,
-			func() error { return stopper.stopMachine(m, make(chan struct{}), testStopTimeout) },
+			func() error { return stopper.stopMachine(m, make(chan struct{}), testStopTimeout, nil) },
 			func() error { released.Add(1); return nil })
 	}
 
@@ -233,20 +235,25 @@ func TestStopForCleanupStopReachesTerminal(t *testing.T) {
 }
 
 func TestStopForCleanupRejectedStopReportsBothWithoutWaiting(t *testing.T) {
-	primary := errors.New("first boot failed")
-	rejected := errors.New("framework rejected the stop")
-	m := &fakeMachine{canStop: true, stopErr: rejected}
-	// A nil-free but never closed channel: the cleanup must not wait for it.
-	start := time.Now()
-	err := stopForCleanup(primary, m, make(chan struct{}), time.Minute)
-	if elapsed := time.Since(start); elapsed > 5*time.Second {
-		t.Fatalf("cleanup waited %v after a rejected stop", elapsed)
-	}
-	for _, want := range []error{primary, rejected, ErrVMMayRun} {
-		if !errors.Is(err, want) {
-			t.Fatalf("error %v does not wrap %v", err, want)
+	// The synthetic clock makes the elapsed-time check independent of how long
+	// the host process runs, so a paused or slow test process cannot fail it.
+	synctest.Test(t, func(t *testing.T) {
+		primary := errors.New("first boot failed")
+		rejected := errors.New("framework rejected the stop")
+		m := &fakeMachine{canStop: true, stopErr: rejected}
+		// A nil-free but never closed channel: the cleanup must not wait for it.
+		exited := make(chan struct{})
+		start := time.Now()
+		err := stopForCleanup(primary, m, exited, time.Minute)
+		if elapsed := time.Since(start); elapsed != 0 {
+			t.Fatalf("cleanup waited %v after a rejected stop, want no synthetic time", elapsed)
 		}
-	}
+		for _, want := range []error{primary, rejected, ErrVMMayRun} {
+			if !errors.Is(err, want) {
+				t.Fatalf("error %v does not wrap %v", err, want)
+			}
+		}
+	})
 }
 
 // TestStopForCleanupRejectedStopKeepsAParentContextError covers a build whose
@@ -268,18 +275,22 @@ func TestStopForCleanupRejectedStopKeepsAParentContextError(t *testing.T) {
 }
 
 func TestStopForCleanupAcceptedStopWithoutTerminalTimesOut(t *testing.T) {
-	primary := errors.New("first boot failed")
-	m := &fakeMachine{canStop: true}
-	start := time.Now()
-	err := stopForCleanup(primary, m, make(chan struct{}), testStopTimeout)
-	if elapsed := time.Since(start); elapsed < testStopTimeout || elapsed > 5*time.Second {
-		t.Fatalf("cleanup waited %v, want about %v", elapsed, testStopTimeout)
-	}
-	for _, want := range []error{primary, errStopTimeout, ErrVMMayRun} {
-		if !errors.Is(err, want) {
-			t.Fatalf("error %v does not wrap %v", err, want)
+	// The synthetic clock makes the wait exact and independent of host timing.
+	synctest.Test(t, func(t *testing.T) {
+		primary := errors.New("first boot failed")
+		m := &fakeMachine{canStop: true}
+		exited := make(chan struct{})
+		start := time.Now()
+		err := stopForCleanup(primary, m, exited, testStopTimeout)
+		if elapsed := time.Since(start); elapsed != testStopTimeout {
+			t.Fatalf("cleanup waited %v, want exactly %v", elapsed, testStopTimeout)
 		}
-	}
+		for _, want := range []error{primary, errStopTimeout, ErrVMMayRun} {
+			if !errors.Is(err, want) {
+				t.Fatalf("error %v does not wrap %v", err, want)
+			}
+		}
+	})
 }
 
 // Hook the native calls before they take the fake's state lock so a stop
@@ -385,7 +396,7 @@ func TestStopMachineStalledRequestRetainsFilesAndHandle(t *testing.T) {
 
 func TestStopMachineTerminalWhileCanStopIsBlocked(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		var stopper machineStopper
+		var stopper machineStopper[watchTestState]
 		exited := make(chan struct{})
 		unblock := make(chan struct{})
 		resume := sync.OnceFunc(func() { close(unblock) })
@@ -396,7 +407,7 @@ func TestStopMachineTerminalWhileCanStopIsBlocked(t *testing.T) {
 		}
 		results := make(chan error, 2)
 		for range 2 {
-			go func() { results <- stopper.stopMachine(m, exited, testStopTimeout) }()
+			go func() { results <- stopper.stopMachine(m, exited, testStopTimeout, nil) }()
 		}
 		synctest.Wait()
 		close(exited)
@@ -442,7 +453,7 @@ func TestStopForCleanupSharesDeadlineBetweenRequestAndTerminalWait(t *testing.T)
 // before Start confirms the stop and releases the exit watcher.
 type startErrorCleanup struct {
 	primary error
-	w       *machineWatcher
+	w       *machineWatcher[watchTestState]
 }
 
 func newStartErrorCleanup(t *testing.T) *startErrorCleanup {

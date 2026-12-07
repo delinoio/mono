@@ -94,7 +94,7 @@ func TestComputeSystemDoc(t *testing.T) {
 
 func TestWindowsComputeSystemDoc(t *testing.T) {
 	doc := newComputeSystemDoc(vmSpec{Windows: true, AllowReset: true, Disk: `C:\vms\w\disk.vhdx`,
-		ConsolePipe: `\.\pipe\ownsand-w-com1`, VCPUs: 2, MemoryMiB: 4096})
+		ConsolePipe: `\\.\pipe\ownsand-w-com1`, VCPUs: 2, MemoryMiB: 4096})
 	b, err := json.Marshal(doc)
 	if err != nil {
 		t.Fatal(err)
@@ -127,11 +127,27 @@ func TestWindowsComputeSystemDoc(t *testing.T) {
 	if p := vm.Devices.Scsi["0"]["Attachments"]["0"]["Path"]; p != `C:\vms\w\disk.vhdx` {
 		t.Errorf("disk %q", p)
 	}
-	if vm.Devices.ComPorts["0"]["NamedPipe"] != `\.\pipe\ownsand-w-com1` || vm.ComputeTopology.Memory.SizeInMB != 4096 {
+	if vm.Devices.ComPorts["0"]["NamedPipe"] != `\\.\pipe\ownsand-w-com1` || vm.ComputeTopology.Memory.SizeInMB != 4096 {
 		t.Errorf("devices %s", b)
 	}
-	build := newComputeSystemDoc(vmSpec{Owner: "ownsand-agent-image-build", Windows: true, Disk: "d"})
-	if build.Owner != "ownsand-agent-image-build" || !build.VirtualMachine.StopOnReset {
-		t.Errorf("owner %q StopOnReset %v", build.Owner, build.VirtualMachine.StopOnReset)
+	// The image build VM is a Windows guest that reboots during setup, so it
+	// must keep running across guest resets (StartBuildVM sets AllowReset).
+	build := newComputeSystemDoc(vmSpec{Owner: "ownsand-agent-image-build", Windows: true, AllowReset: true, Disk: "d"})
+	if build.Owner != "ownsand-agent-image-build" || build.VirtualMachine.StopOnReset {
+		t.Errorf("owner %q StopOnReset %v, want false", build.Owner, build.VirtualMachine.StopOnReset)
+	}
+	// Without AllowReset a Windows guest reboot still stops the VM, and a Linux
+	// guest always does.
+	for _, tc := range []struct {
+		name string
+		spec vmSpec
+	}{
+		{name: "Windows without AllowReset", spec: vmSpec{Windows: true, Disk: "d"}},
+		{name: "Linux", spec: vmSpec{Disk: "d"}},
+		{name: "Linux with AllowReset", spec: vmSpec{AllowReset: true, Disk: "d"}},
+	} {
+		if !newComputeSystemDoc(tc.spec).VirtualMachine.StopOnReset {
+			t.Errorf("%s: StopOnReset is false, want true", tc.name)
+		}
 	}
 }

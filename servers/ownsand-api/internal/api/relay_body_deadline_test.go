@@ -353,7 +353,13 @@ func relayRPCLines(env *testenv.Env, grant string) []string {
 // grant when no such record appears.
 func waitRelayRPC(t *testing.T, env *testenv.Env, grant string, code connect.Code) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	waitRelayRPCWithin(t, env, grant, code, 10*time.Second)
+}
+
+// waitRelayRPCWithin is waitRelayRPC with an explicit wait bound.
+func waitRelayRPCWithin(t *testing.T, env *testenv.Env, grant string, code connect.Code, within time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(within)
 	for {
 		for _, rec := range relayRPCRecords(env) {
 			if rec.GrantID == grant && rec.Code == code.String() {
@@ -361,8 +367,8 @@ func waitRelayRPC(t *testing.T, env *testenv.Env, grant string, code connect.Cod
 			}
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for one relay_rpc log record with grant_id %s and code %s; relay_rpc records of the grant:\n%s",
-				grant, code, strings.Join(relayRPCLines(env, grant), "\n"))
+			t.Fatalf("timed out after %v waiting for one relay_rpc log record with grant_id %s and code %s; relay_rpc records of the grant:\n%s",
+				within, grant, code, strings.Join(relayRPCLines(env, grant), "\n"))
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

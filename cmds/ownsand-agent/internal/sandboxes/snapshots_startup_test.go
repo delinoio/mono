@@ -19,6 +19,7 @@ import (
 
 func TestStartupRetriesUnpublishedSnapshotCleanup(t *testing.T) {
 	t.Parallel()
+	requireTrustedProcess(t)
 
 	st, err := store.Open(t.TempDir())
 	if err != nil {
@@ -103,6 +104,7 @@ func TestStartupFailsOnPublishedSnapshotRecordErrors(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			requireTrustedProcess(t)
 			st, err := store.Open(t.TempDir())
 			if err != nil {
 				t.Fatal(err)

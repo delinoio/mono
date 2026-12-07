@@ -119,10 +119,11 @@ var defaultPublicationPauseTimeouts = publicationPauseTimeouts{
 // probeWhileInstallPaused runs Install against dir, pauses it between its two
 // renames while it holds exclusive publication access, and runs probe at that
 // point. It returns the probe result and the installer's result. Every wait is
-// bounded by timeouts. The installer is released exactly once and joined before
-// the rename hook is restored, so the caller can release the build lock
-// afterwards. failFirstRename makes the first rename fail with that error, which
-// models an early install failure before the pause point.
+// bounded by timeouts. The installer is released exactly once and joined once,
+// so the caller can release the build lock afterwards when the join succeeds.
+// The paused install uses its own rename callback instead of the shared hook.
+// failFirstRename makes the first rename fail with that error, which models an
+// early install failure before the pause point.
 func probeWhileInstallPaused(ctx context.Context, dir string, timeouts publicationPauseTimeouts, failFirstRename error, probe func() ProbeResult) (ProbeResult, error, error) {
 	paused := make(chan struct{})
 	resume := make(chan struct{})
@@ -130,7 +131,10 @@ func probeWhileInstallPaused(ctx context.Context, dir string, timeouts publicati
 	release := func() { resumeOnce.Do(func() { close(resume) }) }
 	var pauseOnce sync.Once
 	var renames atomic.Int32
-	restore := SetRename(func(oldpath, newpath string) error {
+	// The callback belongs to this installer invocation only. It never touches
+	// the package-level rename, so a timed-out join cannot race with a later
+	// write of that variable while the installer is still running.
+	renameFn := func(oldpath, newpath string) error {
 		if renames.Add(1) == 1 && failFirstRename != nil {
 			return failFirstRename
 		}
@@ -144,28 +148,29 @@ func probeWhileInstallPaused(ctx context.Context, dir string, timeouts publicati
 			<-resume
 		}
 		return nil
-	})
+	}
 	installed := make(chan error, 1)
-	go func() { installed <- Install(ctx, dir, ownsandv1.GuestOs_GUEST_OS_WINDOWS) }()
-	// Order matters: release the installer, join it, and only then restore the
-	// rename hook, so the hook is never swapped while Install still uses it.
+	go func() { installed <- install(ctx, dir, ownsandv1.GuestOs_GUEST_OS_WINDOWS, renameFn) }()
+	// join releases the installer and waits for it at most timeouts.Join, once.
+	// The deferred call only matters for returns before the normal join; it
+	// never waits a second time after a timed-out join, so the helper stays
+	// within its wait budget. A delayed installer keeps running with its own
+	// rename callback.
 	var installErr error
 	joined := false
 	join := func() {
+		if joined {
+			return
+		}
+		joined = true
 		release()
 		select {
 		case installErr = <-installed:
-			joined = true
 		case <-time.After(timeouts.Join):
 			installErr = errors.New("timed out waiting for the installer to finish")
 		}
 	}
-	defer func() {
-		if !joined {
-			join()
-		}
-		restore()
-	}()
+	defer join()
 
 	var res ProbeResult
 	select {

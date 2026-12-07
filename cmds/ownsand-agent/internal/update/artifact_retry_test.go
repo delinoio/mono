@@ -157,8 +157,10 @@ func TestArtifactRetryWait(t *testing.T) {
 				}
 				wantGets := 1
 				var wantErr error
+				var cancelledAt time.Time
 				switch name {
 				case "cancellation":
+					cancelledAt = time.Now()
 					cancel()
 					wantErr = context.Canceled
 				case "withdrawal":
@@ -181,6 +183,13 @@ func TestArtifactRetryWait(t *testing.T) {
 				}
 				if err := <-done; !errors.Is(err, wantErr) {
 					t.Fatalf("update error = %v, want %v", err, wantErr)
+				}
+				if name == "cancellation" {
+					// The retry wait must end on cancellation itself. Inside synctest the fake
+					// clock advances through the retry timer when the wait ignores the context.
+					if elapsed := time.Since(cancelledAt); elapsed != 0 {
+						t.Fatalf("cancellation took %v of fake time, want 0", elapsed)
+					}
 				}
 				if tr.artifactGets != wantGets || u.artifact != "" {
 					t.Fatalf("artifact GETs = %d, want %d, queued artifact = %q", tr.artifactGets, wantGets, u.artifact)

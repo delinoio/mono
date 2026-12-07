@@ -850,7 +850,8 @@ func injectMemberDeleteFailure(t *testing.T, env *testenv.Env) {
 
 func TestStartSubscriptionReplacesCanceledCheckoutAfterDeleteRollback(t *testing.T) {
 	t.Parallel()
-	env := testenv.New(t)
+	// Both concurrent starts wait for the billing account row lock at once.
+	env := testenv.New(t, testenv.WithMinPoolConns(stagedRequestConns))
 	f := newFixture(t, env)
 	owner := env.Credit(f.Owner.ID)
 	admin := env.Credit(f.Admin.ID)

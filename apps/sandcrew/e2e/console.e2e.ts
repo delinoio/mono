@@ -79,6 +79,55 @@ async function reconnectWithSessionRefreshFixture(
   }, fixture);
 }
 
+/**
+ * Waits until the console cancels the request that the mock holds, so a test
+ * does not pass on the replacement request alone. The mock counts each
+ * canceled held request under its kind in `window.sandcrewCanceledSnapshots`.
+ */
+async function waitForSnapshotCancellation(
+  browser: WebFixtures["browser"],
+  kind: "session" | "session-list",
+) {
+  const canceled = await browser.evaluate(
+    (heldKind) =>
+      new Promise<boolean>((resolve) => {
+        const count = () =>
+          (
+            (Reflect.get(window, "sandcrewCanceledSnapshots") ?? {}) as Record<
+              string,
+              number | undefined
+            >
+          )[heldKind] ?? 0;
+        if (count() > 0) {
+          resolve(true);
+          return;
+        }
+        const timeout = setTimeout(() => {
+          window.removeEventListener(
+            "sandcrew:session-snapshot-canceled",
+            onCanceled,
+          );
+          resolve(false);
+        }, 10_000);
+        const onCanceled = () => {
+          if (count() === 0) return;
+          clearTimeout(timeout);
+          window.removeEventListener(
+            "sandcrew:session-snapshot-canceled",
+            onCanceled,
+          );
+          resolve(true);
+        };
+        window.addEventListener(
+          "sandcrew:session-snapshot-canceled",
+          onCanceled,
+        );
+      }),
+    kind,
+  );
+  expect(canceled).toBe(true);
+}
+
 async function releaseSessionSnapshot(browser: WebFixtures["browser"]) {
   await browser.evaluate(async () => {
     window.dispatchEvent(new Event("sandcrew:release-session-snapshot"));
@@ -779,6 +828,11 @@ describe("session list", () => {
             window.dispatchEvent(new Event("sandcrew:release-session-watch"));
             return null;
           });
+        }
+        // The console cancels the held list request, not the mock releases it,
+        // before the replacement request shows the live row.
+        if (order === "watch-first") {
+          await waitForSnapshotCancellation(browser, "session-list");
         }
         await expect(live).toBeVisible();
         if (order === "watch-first") await releaseSessionSnapshot(browser);
@@ -2299,6 +2353,8 @@ describe("chat view", () => {
 
     const ended = screen.getByRole("region", "Session ended");
     await expect(ended).toBeVisible();
+    // The console cancels the held running snapshot before the release.
+    await waitForSnapshotCancellation(browser, "session");
     await releaseSessionSnapshot(browser);
     await expect(ended).toBeVisible();
     await expect(composer).toHaveCount(0);

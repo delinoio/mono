@@ -60,7 +60,9 @@ is_statically_linked() {
   grep -Eq 'statically linked|static-pie linked' <<< "$1"
 }
 
-work="$(mktemp -d "${TMPDIR:-/tmp}/ownsand-rootfs.XXXXXX")"
+# The -- ends option parsing, so a TMPDIR that begins with a hyphen names a
+# relative directory (like ./-scratch) and is not read as a mktemp option.
+work="$(mktemp -d -- "${TMPDIR:-/tmp}/ownsand-rootfs.XXXXXX")"
 # A relative TMPDIR makes mktemp print a relative path. The Go build below runs
 # in the checkout, so resolve the scratch directory to an absolute path first;
 # otherwise the helper would be written relative to the checkout and /sbin/init
@@ -169,7 +171,7 @@ esac
 # nothing changes. The chown is best effort: Docker Desktop file sharing maps
 # ownership already and may refuse it. A kill between mktemp and chown can still
 # leave the stage root-owned, and then the wrapper reports the retained path.
-stage="$(mktemp -d "${out_dir}.ownsand-rootfs-stage.XXXXXX")"
+stage="$(mktemp -d -- "${out_dir}.ownsand-rootfs-stage.XXXXXX")"
 if [ -n "${OWNSAND_STAGE_OWNER:-}" ]; then
   chown -- "$OWNSAND_STAGE_OWNER" "$stage" 2>/dev/null || true
 fi

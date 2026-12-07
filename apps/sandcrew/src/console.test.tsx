@@ -1627,6 +1627,106 @@ describe("session list", () => {
   });
 });
 
+describe("session list after a pending first read", () => {
+  // The first list read starts before the session mutation replies, so its
+  // snapshot lacks the new session. The watch is unavailable, so only the
+  // invalidation after the mutation can reload the list.
+  test.each(["create", "restart"] as const)(
+    "reloads an uncached list whose first read began before a %s reply",
+    async (scenario) => {
+      const base = createMockTransport({ agentStepMs: 5 });
+      const mutationName =
+        scenario === "create"
+          ? "CreateSession"
+          : "RestartSessionFromTranscript";
+      const mutationGate = holdResponse();
+      const listGate = holdResponse();
+      const listSnapshotTaken = holdResponse();
+      const mutationDone = holdResponse();
+      let listRequests = 0;
+      let firstRowCount = -1;
+      const transport: Transport = {
+        ...base,
+        async unary(method, ...args) {
+          if (method.name === mutationName) {
+            await mutationGate.promise;
+            const response = await base.unary(method, ...args);
+            mutationDone.resolve();
+            return response;
+          }
+          if (method.name !== "ListSessions")
+            return base.unary(method, ...args);
+          const request = ++listRequests;
+          const response = await base.unary(method, ...args);
+          if (request === 1) {
+            firstRowCount = (response.message as ListSessionsResponse).sessions
+              .length;
+            listSnapshotTaken.resolve();
+            await listGate.promise;
+          }
+          return response;
+        },
+        async stream(method, ...args) {
+          if (method.name === "WatchSessions") {
+            throw new ConnectError("watch is unavailable", Code.Unavailable);
+          }
+          return base.stream(method, ...args);
+        },
+      };
+      try {
+        if (scenario === "create") {
+          renderConsole(`/orgs/${ACME}/sessions/new`, { transport });
+          await type(
+            await screen.findByRole("textbox", { name: "First message" }),
+            "Clone the repository",
+          );
+          await click(screen.getByRole("button", { name: "Start session" }));
+        } else {
+          renderConsole(`/orgs/${ACME}/sessions/${MOCK_IDS.endedSession}`, {
+            transport,
+          });
+          const ended = await screen.findByRole("region", {
+            name: "Session ended",
+          });
+          await type(
+            within(ended).getByRole("textbox", {
+              name: "First message of the new session",
+            }),
+            "Continue",
+          );
+          await click(
+            within(ended).getByRole("button", {
+              name: "Start new session from transcript",
+            }),
+          );
+        }
+        const nav = await screen.findByRole("navigation", {
+          name: "Organization",
+        });
+        await click(within(nav).getByRole("link", { name: "Sessions" }));
+        await listSnapshotTaken.promise;
+        expect(listRequests).toBe(1);
+
+        await act(async () => mutationGate.resolve());
+        await mutationDone.promise;
+        await settle();
+        await act(async () => listGate.resolve());
+
+        const list = await screen.findByRole("list", { name: "Sessions" });
+        await waitFor(() =>
+          expect(within(list).getAllByRole("link")).toHaveLength(
+            firstRowCount + 1,
+          ),
+        );
+        expect(listRequests).toBe(2);
+      } finally {
+        mutationGate.resolve();
+        listGate.resolve();
+      }
+    },
+  );
+});
+
 describe("new-session form", () => {
   test("stays on another page when a session starts after the user left", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
@@ -3736,6 +3836,126 @@ describe("chat view", () => {
       }
     },
   );
+
+  test("shows only the feedback of the latest mode or option change in the options dialog", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const target = {
+      organizationId: ACME,
+      sessionId: MOCK_IDS.activeSession,
+    };
+    const { session: running } = await createClient(
+      SessionService,
+      base,
+    ).getSession(target);
+    const nextPermission =
+      running!.permissionMode === PermissionMode.ASK
+        ? "Auto-approve"
+        : "Ask before tools run";
+    let modeFails = true;
+    let optionFails = true;
+    // The fixture never changes the session, so the same controls stay
+    // selectable for every attempt.
+    const fixture = createRouterTransport((router) =>
+      router.service(SessionService, {
+        async setSessionMode() {
+          if (modeFails) {
+            throw new ConnectError(
+              "mode change rejected",
+              Code.FailedPrecondition,
+            );
+          }
+          return { session: running };
+        },
+        async setSessionConfigOption() {
+          if (optionFails) {
+            throw new ConnectError(
+              "model change rejected",
+              Code.InvalidArgument,
+            );
+          }
+          return { session: running };
+        },
+      }),
+    );
+    const transport: Transport = {
+      unary(method, ...args) {
+        return ["SetSessionMode", "SetSessionConfigOption"].includes(
+          method.name,
+        )
+          ? fixture.unary(method, ...args)
+          : base.unary(method, ...args);
+      },
+      stream: (...args) => base.stream(...args),
+    };
+    const modeError = "mode change rejected (failed_precondition)";
+    const optionError = "model change rejected (invalid_argument)";
+
+    renderConsole(
+      `/orgs/${target.organizationId}/sessions/${target.sessionId}`,
+      {
+        transport,
+      },
+    );
+    await click(await screen.findByRole("button", { name: "Mode and model" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Mode and model",
+    });
+    const changePermission = () =>
+      choose(
+        within(dialog).getByRole("combobox", { name: "Permissions" }),
+        nextPermission,
+      );
+    const changeModel = () =>
+      choose(within(dialog).getByRole("combobox", { name: "Model" }), "Opus");
+
+    // A failed mode change shows its own message and code.
+    await changePermission();
+    expect(await within(dialog).findByText(modeError)).toBeTruthy();
+
+    // A later failed option change replaces it, not the other way around.
+    await changeModel();
+    expect(await within(dialog).findByText(optionError)).toBeTruthy();
+    expect(within(dialog).queryByText(modeError)).toBeNull();
+
+    // A later failed mode change replaces the option failure in turn.
+    await changePermission();
+    expect(await within(dialog).findByText(modeError)).toBeTruthy();
+    expect(within(dialog).queryByText(optionError)).toBeNull();
+
+    // A later success clears the failure of the other change.
+    optionFails = false;
+    await changeModel();
+    await waitFor(() =>
+      expect(within(dialog).queryByText(modeError)).toBeNull(),
+    );
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+
+    // A later success of the same kind clears its own failure.
+    await changePermission();
+    expect(await within(dialog).findByText(modeError)).toBeTruthy();
+    modeFails = false;
+    await changePermission();
+    await waitFor(() =>
+      expect(within(dialog).queryByText(modeError)).toBeNull(),
+    );
+
+    // Closing and reopening the dialog starts clean.
+    modeFails = true;
+    await changePermission();
+    expect(await within(dialog).findByText(modeError)).toBeTruthy();
+    await click(within(dialog).getByRole("button", { name: "Done" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "Mode and model" }),
+      ).toBeNull(),
+    );
+    await click(screen.getByRole("button", { name: "Mode and model" }));
+    const reopened = await screen.findByRole("dialog", {
+      name: "Mode and model",
+    });
+    expect(within(reopened).queryByRole("alert")).toBeNull();
+    expect(within(reopened).queryByText(modeError)).toBeNull();
+  });
 
   test("shows the device-offline banner", async () => {
     renderConsole(`/orgs/${ACME}/sessions/${MOCK_IDS.disconnectedSession}`);

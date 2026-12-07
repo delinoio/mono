@@ -117,10 +117,50 @@ func (p Payloads) Recover() (Payload, error) {
 	return running, nil
 }
 
+// Prepare returns the payload that the launcher starts. It first removes
+// abandoned executable staging files, so that a file that an interrupted write
+// left cannot occupy the space that recovery needs, then recovers the
+// selection and finally removes obsolete payloads. A failure of either removal
+// goes to warn and never stops the start; a recovery failure is returned and
+// the caller must not launch a payload.
+func (p Payloads) Prepare(warn func(message string, err error)) (Payload, error) {
+	if err := p.PruneStaging(); err != nil {
+		warn("remove abandoned service payload staging files", err)
+	}
+	payload, err := p.Recover()
+	if err != nil {
+		return Payload{}, err
+	}
+	if err := p.Prune(payload); err != nil {
+		warn("remove obsolete service payloads", err)
+	}
+	return payload, nil
+}
+
+// PruneStaging removes only the abandoned executable staging files that
+// stagingPayloadName matches, once they are older than stagingFileMinAge. It
+// deletes no versioned payload, because the launcher knows which versions to
+// keep only after Recover succeeded. The launcher calls it before Recover, so
+// a stale staging file cannot block the writes of a recovery on a full volume.
+func (p Payloads) PruneStaging() error {
+	entries, err := os.ReadDir(p.Dir)
+	if err != nil {
+		return err
+	}
+	var result error
+	for _, entry := range entries {
+		if entry.Type().IsRegular() && stagingPayloadName.MatchString(entry.Name()) {
+			result = errors.Join(result, p.removeAbandonedStaging(entry))
+		}
+	}
+	return result
+}
+
 // Prune keeps the selected executable and its predecessor. Both are kept
 // even when startup fails. Files outside the launcher's versioned names stay.
 // It also removes temporary files that an interrupted atomic write left next
-// to the executables, once they are older than stagingFileMinAge.
+// to the executables or the selection record, once they are older than
+// stagingFileMinAge.
 func (p Payloads) Prune(selected Payload) error {
 	entries, err := os.ReadDir(p.Dir)
 	if err != nil {
@@ -131,7 +171,7 @@ func (p Payloads) Prune(selected Payload) error {
 		if !entry.Type().IsRegular() {
 			continue
 		}
-		if stagingPayloadName.MatchString(entry.Name()) {
+		if stagingPayloadName.MatchString(entry.Name()) || stagingSelectionName.MatchString(entry.Name()) {
 			result = errors.Join(result, p.removeAbandonedStaging(entry))
 			continue
 		}
@@ -175,6 +215,12 @@ var oldPayloadName = regexp.MustCompile(`^(?:payload|run)-([a-f0-9]{64})\.exe(?:
 // creates for the payload writers: payload-<digest>.exe, run-<digest>.exe and
 // the updater's run-<digest>.exe.new. The suffix is a decimal number.
 var stagingPayloadName = regexp.MustCompile(`^\.(?:payload|run)-[a-f0-9]{64}\.exe(?:\.new)?\.tmp-[0-9]+$`)
+
+// stagingSelectionName matches the temporary file that store.WriteFileAtomic
+// creates for the selection record: .selected.tmp-<n> with a decimal number.
+// Only Prune removes it, after a successful Recover. PruneStaging leaves it,
+// because the cleanup before Recover covers the executable staging names only.
+var stagingSelectionName = regexp.MustCompile(`^\.` + regexp.QuoteMeta(payloadSelection) + `\.tmp-[0-9]+$`)
 
 func validPayloadDigest(digest string) bool {
 	decoded, err := hex.DecodeString(digest)
