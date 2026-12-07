@@ -226,3 +226,57 @@ export function block(selector: string): string {
   expect(declarations).not.toBeNull();
   return declarations ?? "";
 }
+
+// Splits a declaration list at the semicolons that are not inside quoted
+// strings or parentheses, so `url(a;b)` and `content: ";"` stay whole.
+function splitDeclarations(body: string): string[] {
+  const declarations: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let index = 0; index < body.length; index += 1) {
+    const char = body[index];
+    if (char === '"' || char === "'") {
+      index += (splitStrings(body.slice(index))[0]?.text.length ?? 1) - 1;
+    } else if (char === "(") {
+      depth += 1;
+    } else if (char === ")") {
+      depth = Math.max(0, depth - 1);
+    } else if (char === ";" && depth === 0) {
+      declarations.push(body.slice(start, index));
+      start = index + 1;
+    }
+  }
+  declarations.push(body.slice(start));
+  return declarations;
+}
+
+/**
+ * Returns the effective value of the exact property `name` in the declaration
+ * list of one rule, as the cascade resolves it inside that rule: the last
+ * declaration wins, except that an `!important` declaration beats every
+ * declaration without it. The value is trimmed and has no `!important` flag.
+ * Custom properties (`--max-height`) never match a standard property name, and
+ * names compare case-sensitively because styles.css writes them lowercase.
+ * Returns `null` when the rule does not declare the property.
+ */
+export function effectiveDeclaration(
+  declarations: string,
+  name: string,
+): string | null {
+  let normal: string | null = null;
+  let important: string | null = null;
+  for (const declaration of splitDeclarations(declarations)) {
+    const colon = declaration.indexOf(":");
+    if (colon === -1 || declaration.slice(0, colon).trim() !== name) {
+      continue;
+    }
+    const value = declaration.slice(colon + 1).trim();
+    const flag = /\s*!\s*important$/i.exec(value);
+    if (flag) {
+      important = value.slice(0, flag.index).trim();
+    } else {
+      normal = value;
+    }
+  }
+  return important ?? normal;
+}

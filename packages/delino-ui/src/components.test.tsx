@@ -825,6 +825,18 @@ describe("autoFocus inside Dialog", () => {
   // A controlled Dialog without a DialogTrigger, like the Create organization
   // dialog of the OwnSand console: the opener is any button that sets `open`.
   function ControlledDialog({ children }: { children?: React.ReactNode }) {
+    return <ControlledDialogWith>{children}</ControlledDialogWith>;
+  }
+
+  function ControlledDialogWith({
+    children,
+    initialFocus,
+    finalFocus,
+  }: {
+    children?: React.ReactNode;
+    initialFocus?: React.ComponentProps<typeof DialogContent>["initialFocus"];
+    finalFocus?: React.ComponentProps<typeof DialogContent>["finalFocus"];
+  }) {
     const [open, setOpen] = React.useState(false);
     return (
       <>
@@ -832,7 +844,7 @@ describe("autoFocus inside Dialog", () => {
           Open
         </button>
         <Dialog open={open} onOpenChange={setOpen}>
-          <DialogContent>
+          <DialogContent initialFocus={initialFocus} finalFocus={finalFocus}>
             <DialogTitle>Create</DialogTitle>
             {children}
             <DialogActions>
@@ -949,6 +961,166 @@ describe("autoFocus inside Dialog", () => {
     await settle();
 
     expect(document.activeElement).toBe(trigger);
+  });
+
+  // A native `autoFocus` input is not a Delino field, so it cannot defer to
+  // the SDK. React focuses it at the opening commit, before the SDK captures
+  // the opener.
+  describe("with a native autoFocus input", () => {
+    test("focuses the input after the close button and returns focus to the DialogTrigger on Escape", async () => {
+      render(
+        <DialogWith>
+          <input aria-label="Native" autoFocus />
+        </DialogWith>,
+      );
+      await openDialog();
+      const trigger = screen.getByRole("button", { name: "Open" });
+
+      expect(document.activeElement).toBe(
+        screen.getByRole("textbox", { name: "Native" }),
+      );
+
+      await act(async () => {
+        fireEvent.keyDown(document.activeElement as Element, {
+          key: "Escape",
+        });
+      });
+      await settle();
+
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(document.activeElement).toBe(trigger);
+    });
+
+    test("focuses the input after a close button and returns focus to a controlled opener on Escape", async () => {
+      render(
+        <ControlledDialog>
+          <DialogClose>Close</DialogClose>
+          <input aria-label="Native" autoFocus />
+        </ControlledDialog>,
+      );
+      const opener = await openControlled();
+
+      expect(document.activeElement).toBe(
+        screen.getByRole("textbox", { name: "Native" }),
+      );
+
+      await act(async () => {
+        fireEvent.keyDown(document.activeElement as Element, {
+          key: "Escape",
+        });
+      });
+      await settle();
+
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(document.activeElement).toBe(opener);
+    });
+
+    test("keeps a marked field ahead of the native input", async () => {
+      render(
+        <ControlledDialog>
+          <input aria-label="Native" autoFocus />
+          <TextField label="Marked" autoFocus />
+        </ControlledDialog>,
+      );
+      const opener = await openControlled();
+
+      expect(document.activeElement).toBe(
+        screen.getByRole("textbox", { name: "Marked" }),
+      );
+
+      await act(async () => {
+        fireEvent.keyDown(document.activeElement as Element, {
+          key: "Escape",
+        });
+      });
+      await settle();
+
+      expect(document.activeElement).toBe(opener);
+    });
+
+    test("focuses the first tabbable element when the native input is disabled", async () => {
+      render(
+        <ControlledDialog>
+          <input aria-label="Native" autoFocus disabled />
+        </ControlledDialog>,
+      );
+      const opener = await openControlled();
+
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Cancel" }),
+      );
+
+      await act(async () => {
+        fireEvent.keyDown(document.activeElement as Element, {
+          key: "Escape",
+        });
+      });
+      await settle();
+
+      expect(document.activeElement).toBe(opener);
+    });
+
+    test("keeps an explicit initialFocus target instead of the native input", async () => {
+      function Fixture() {
+        const targetRef = React.useRef<HTMLButtonElement>(null);
+        return (
+          <ControlledDialogWith initialFocus={() => targetRef.current}>
+            <input aria-label="Native" autoFocus />
+            <button type="button" ref={targetRef}>
+              Target
+            </button>
+          </ControlledDialogWith>
+        );
+      }
+      render(<Fixture />);
+      const opener = await openControlled();
+
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Target" }),
+      );
+
+      await act(async () => {
+        fireEvent.keyDown(document.activeElement as Element, {
+          key: "Escape",
+        });
+      });
+      await settle();
+
+      expect(document.activeElement).toBe(opener);
+    });
+
+    test("keeps an explicit finalFocus target after dismissal", async () => {
+      function Fixture() {
+        const finalRef = React.useRef<HTMLButtonElement>(null);
+        return (
+          <>
+            <button type="button" ref={finalRef}>
+              Final
+            </button>
+            <ControlledDialogWith finalFocus={() => finalRef.current}>
+              <input aria-label="Native" autoFocus />
+            </ControlledDialogWith>
+          </>
+        );
+      }
+      render(<Fixture />);
+      await openControlled();
+
+      expect(document.activeElement).toBe(
+        screen.getByRole("textbox", { name: "Native" }),
+      );
+
+      await act(async () => {
+        fireEvent.keyDown(document.activeElement as Element, {
+          key: "Escape",
+        });
+      });
+      await settle();
+
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Final" }),
+      );
+    });
   });
 });
 

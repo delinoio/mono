@@ -198,14 +198,24 @@ export const alertDialogCloseAttribute = "data-alert-dialog-close";
  * The SDK checks only the first marker. Resolve automatic focus until the SDK
  * checks all markers itself. Returning no target from an initialFocus callback
  * focuses the panel, so look for the first tabbable descendant here as well.
+ * `nativeTarget` is a native control with `autoFocus` that React focused when
+ * the panel opened. It comes after the marked fields and before the first
+ * tabbable descendant, and only while it is still inside the panel and
+ * tabbable.
  */
-export function getDialogAutoFocusTarget(content: HTMLElement | null) {
+export function getDialogAutoFocusTarget(
+  content: HTMLElement | null,
+  nativeTarget?: HTMLElement | null,
+) {
   if (!content) {
     return;
   }
 
   return (
     Array.from(content.querySelectorAll(markerSelector)).find(isTabbable) ??
+    (nativeTarget && content.contains(nativeTarget) && isTabbable(nativeTarget)
+      ? nativeTarget
+      : undefined) ??
     Array.from(content.querySelectorAll(tabbableSelector)).find(isTabbable) ??
     content
   );
