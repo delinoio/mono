@@ -1800,9 +1800,12 @@ func snapshotSource(t *testing.T, files int) *vmruntime.SnapshotSource {
 }
 
 // helperProcessesOf returns the lines of the process listing that mention dir.
+// The listing requests unlimited command width (-ww): a width-limited
+// listing, which ps uses when COLUMNS is narrow, cuts the long sandbox path
+// and hides a live helper from the search.
 func helperProcessesOf(t *testing.T, dir string) []string {
 	t.Helper()
-	out, err := exec.Command("ps", "-axo", "command").Output()
+	out, err := exec.Command("ps", "-ww", "-axo", "command").Output()
 	if err != nil {
 		t.Fatal(err)
 	}
