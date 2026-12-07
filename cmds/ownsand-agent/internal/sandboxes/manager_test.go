@@ -288,11 +288,19 @@ func (r *fakeRuntime) hasFiles(id string) bool {
 	return r.files[id]
 }
 
+// Running lists the VMs whose process is still alive, like the runtimes that
+// skip a VM with a closed exit channel. An exited VM keeps its handle and
+// files in the fake until Delete removes them.
 func (r *fakeRuntime) Running(context.Context) ([]string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var ids []string
-	for id := range r.vms {
+	for id, v := range r.vms {
+		select {
+		case <-v.exited:
+			continue
+		default:
+		}
 		ids = append(ids, id)
 	}
 	return ids, r.runningErr
@@ -2158,6 +2166,10 @@ func TestRestartDeletesSurvivorFromInventory(t *testing.T) {
 	survivor := "0197a000-0000-7000-8000-000000000001"
 	e.rt.files[survivor] = true
 	e.rt.vms[survivor] = &fakeVM{id: survivor, exited: make(chan struct{})}
+	// A VM with an open exit channel is alive, so the inventory lists it.
+	if ids, err := e.rt.Running(context.Background()); err != nil || len(ids) != 1 || ids[0] != survivor {
+		t.Fatalf("inventory of a live VM = %v, %v, want [%s]", ids, err, survivor)
+	}
 	e.restart()
 	if e.rt.hasFiles(survivor) || e.rt.deleteCalls == 0 {
 		t.Fatalf("the surviving VM was not deleted (delete calls %d)", e.rt.deleteCalls)
@@ -2654,7 +2666,29 @@ func TestRestartEndsLostVMAsFailedAfterFailedEnd(t *testing.T) {
 	e := newEnv(t)
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	e.loseVMWithFailedEnd(id)
+	// The exited VM is not in the inventory, like a runtime that skips a VM
+	// with a closed exit channel, but its handle and files stay for Delete.
+	// Startup therefore reaches it through the saved record and not through
+	// the survivor loop.
+	ids, err := e.rt.Running(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, listed := range ids {
+		if listed == id {
+			t.Fatalf("inventory %v lists the exited VM %s", ids, id)
+		}
+	}
+	if !e.rt.hasFiles(id) {
+		t.Fatal("runtime files removed although the first Delete failed")
+	}
 	e.restart()
+	if calls := e.rt.deleteCallCount(); calls != 2 {
+		t.Fatalf("runtime Delete calls %d, want 2 (the failed end and the startup retry)", calls)
+	}
+	if e.rt.hasFiles(id) {
+		t.Fatal("runtime files kept after the startup Delete")
+	}
 	if s, _ := e.m.State(id); s != ownsandv1.SandboxState_SANDBOX_STATE_FAILED || endReason(e.m, id) != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE {
 		t.Fatalf("state after restart %v %v, want FAILED LOST_ON_DEVICE", s, endReason(e.m, id))
 	}
