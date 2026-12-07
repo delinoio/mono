@@ -1155,6 +1155,77 @@ func TestFakeRunnerGroupsPagination(t *testing.T) {
 	checkFakeListPages(t, f, "/orgs/acme/actions/runner-groups", token, "runner_groups")
 }
 
+// TestFakeRejectsAbsentRunnerGroup checks that the fake answers 422 for a
+// nonzero runner group that the organization does not have, as GitHub does. The
+// rejection creates no registration and does not consume a runner ID, so the
+// next valid request gets the ID after the baseline runner. A group of another
+// organization is absent too.
+func TestFakeRejectsAbsentRunnerGroup(t *testing.T) {
+	t.Parallel()
+	c, f, _ := newClient(t)
+	f.AddInstallation(1, "acme", "Organization")
+	other := f.AddInstallation(2, "other", "Organization")
+	f.Update(func() {
+		other.Groups = append(other.Groups, githubapi.RunnerGroup{ID: 99, Name: "other-only"})
+	})
+	token, err := c.InstallationToken(t.Context(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(name string, group int64) (int, string) {
+		t.Helper()
+		body := fmt.Sprintf(`{"name":%q,"runner_group_id":%d,"labels":["fixture-label"]}`, name, group)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, f.Server.URL+"/orgs/acme/actions/runners/generate-jitconfig", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := f.Server.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		raw, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode, strings.TrimSpace(string(raw))
+	}
+
+	baseline, err := c.GenerateJITConfig(t.Context(), 1, "acme", "baseline", 1, []string{"fixture-label"})
+	if err != nil {
+		t.Fatalf("valid runner group 1: %v", err)
+	}
+	for _, group := range []int64{2, 8, 99, -1} {
+		status, body := post("absent-group", group)
+		if status != http.StatusUnprocessableEntity || body != `{"message":"Validation Failed"}` {
+			t.Errorf("runner group %d: answer = %d %s, want 422 Validation Failed", group, status, body)
+		}
+	}
+	if runners := f.Runners(); len(runners) != 1 || runners[0].ID != baseline.Runner.ID {
+		t.Fatalf("runner inventory = %+v after rejected requests, want only the baseline runner", runners)
+	}
+	if n := f.Calls("generate_jitconfig"); n != 5 {
+		t.Errorf("generate_jitconfig calls = %d, want the baseline and the 4 rejected requests counted", n)
+	}
+
+	// The rejected requests did not advance the runner ID counter.
+	jit, err := c.GenerateJITConfig(t.Context(), 1, "acme", "valid-group", 7, []string{"fixture-label"})
+	if err != nil {
+		t.Fatalf("valid runner group 7: %v", err)
+	}
+	if jit.Runner.ID != baseline.Runner.ID+1 || jit.Runner.RunnerGroupID != 7 {
+		t.Errorf("runner = %+v, want ID %d in group 7", jit.Runner, baseline.Runner.ID+1)
+	}
+	if runners := f.Runners(); len(runners) != 2 || runners[1].Name != "valid-group" {
+		t.Errorf("runner inventory = %+v, want baseline and valid-group", runners)
+	}
+	// The existing client path reports the rejection as an HTTP 422.
+	if _, err := c.GenerateJITConfig(t.Context(), 1, "acme", "absent-group", 8, []string{"fixture-label"}); githubapi.StatusOf(err) != http.StatusUnprocessableEntity {
+		t.Errorf("client with absent group: error %v, want HTTP 422", err)
+	}
+}
+
 // TestFakeOnlyServesExactDocumentedRoutes checks that the fake matches the
 // runner-groups and generate-jitconfig routes exactly. A wrong collection name
 // or an extra segment gets the standard 404, is not counted as an operation,

@@ -569,6 +569,12 @@ func (f *Fake) serveOrg(w http.ResponseWriter, r *http.Request, org string, rest
 			writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"message": "Validation Failed"})
 			return
 		}
+		// GitHub rejects a runner group that the organization does not have,
+		// before it checks the runner name or creates any registration.
+		if !slices.ContainsFunc(inst.Groups, func(g githubapi.RunnerGroup) bool { return g.ID == body.RunnerGroupID }) {
+			writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"message": "Validation Failed"})
+			return
+		}
 		for _, x := range f.runners {
 			if x.accountID == inst.Account.ID && x.Name == body.Name {
 				writeJSON(w, http.StatusConflict, map[string]string{"message": "Already exists"})
