@@ -18,6 +18,7 @@ import (
 	"github.com/delinoio/mono/go/uuidv7"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/githubapi"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/profile"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/webhook"
@@ -139,7 +140,14 @@ func (h WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		answer(http.StatusBadRequest, webhook.ResultInvalidPayload)
 		return
 	}
+	// settled is the status that PostgreSQL reports for the transaction after
+	// an uncertain COMMIT. It stays unknown when COMMIT succeeds, is rejected
+	// or the transaction rolls back.
+	var settled db.CommitOutcome
 	err = l.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
+		// The callback makes InTx ask PostgreSQL for the final status of an
+		// uncertain COMMIT before it returns.
+		db.OnCommitSettled(tx, func(outcome db.CommitOutcome) { settled = outcome })
 		o.after = nil
 		isNew, err := webhook.Record(ctx, tx, webhook.SenderGitHub, deliveryID, l.svc.NowUTC())
 		if err != nil {
@@ -161,6 +169,20 @@ func (h WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if errors.Is(err, errBadPayload) {
 		answer(http.StatusBadRequest, webhook.ResultInvalidPayload)
 		return
+	}
+	if err != nil && !db.CommitRejected(err) && settled == db.CommitOutcomeCommitted {
+		// COMMIT can fail after PostgreSQL committed, for example when the
+		// connection drops before the reply. PostgreSQL reported the
+		// transaction as committed, so the delivery ID and the state changes
+		// are durable. Answering 500 would make the redelivery find a
+		// duplicate and skip the follow-up work for good. The outcome and
+		// o.after were set by the one run of the transaction function, which
+		// InTx does not retry. Only an outcome that PostgreSQL reports as
+		// committed counts: an aborted or unknown outcome keeps the 500
+		// below, and the redelivery is processed again or ignored as a
+		// duplicate.
+		l.svc.Logger.WarnContext(ctx, "github_webhook_commit_reply_lost", slog.String("delivery_id", deliveryID), slog.Any("error", err))
+		err = nil
 	}
 	if err != nil {
 		if ctx.Err() == nil {
