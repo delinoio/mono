@@ -250,6 +250,10 @@ func (*Adapter) Kind() sandrunv1.WorkloadKind {
 
 func (*Adapter) BindsAtDispatch() bool { return true }
 
+// ChecksRemotely reports that CheckDispatch can call a vendor API (see
+// work.RemoteDispatchChecker).
+func (*Adapter) ChecksRemotely() bool { return true }
+
 // CheckDispatch verifies ownership for vendors that check queued claims.
 func (a *Adapter) CheckDispatch(ctx context.Context, req *work.Request) (bool, error) {
 	vendor, ok := a.h.bySource[req.Source].(QueuedClaimChecker)
