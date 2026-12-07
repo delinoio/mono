@@ -4,10 +4,13 @@ package api_test
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -147,48 +150,164 @@ func TestLockObserverRequiresCompletedNoMatchQuery(t *testing.T) {
 	}
 }
 
-func TestLockObserverStalledStartupIsNotNegativeObservation(t *testing.T) {
-	t.Parallel()
-	// The listener accepts the TCP connection but never answers the startup message.
+// stalledStartupDeadline bounds a stalled-startup fixture from the observer's first dial. It is
+// long enough for the connection and the startup message to reach the loopback listener on a
+// loaded runner, so the deadline is the observer waiting for the missing startup reply.
+const stalledStartupDeadline = time.Second
+
+// startupReportTimeout is how long requireStartup waits for the fixture handler to report a
+// startup message that the observer has already sent.
+const startupReportTimeout = time.Second
+
+// startupFixture is a loopback listener that stands in for a PostgreSQL server that never
+// answers. Its handler accepts one connection, reads a complete PostgreSQL startup message and
+// then keeps the connection open without a reply until the test ends.
+type startupFixture struct {
+	config   *pgx.ConnConfig
+	received chan struct{} // closed when a complete startup message has arrived
+	done     chan struct{} // closed when the handler has returned
+
+	stage atomic.Value // string: what the handler is doing, for diagnostics
+	err   atomic.Value // error: why the handler ended before startup arrived
+
+	stop     chan struct{}
+	listener net.Listener
+}
+
+const (
+	// postgresProtocolV3 is the protocol version in a StartupMessage (3.0).
+	postgresProtocolV3 = 196608
+	// maxStartupMessageLength bounds the startup message that the fixture reads.
+	maxStartupMessageLength = 10000
+)
+
+func newStartupFixture(t *testing.T) *startupFixture {
+	t.Helper()
 	var lc net.ListenConfig
 	listener, err := lc.Listen(t.Context(), "tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
 	config, err := pgx.ParseConfig("postgres://fixture@" + listener.Addr().String() + "/fixture?sslmode=disable")
 	if err != nil {
+		_ = listener.Close()
 		t.Fatal(err)
 	}
-	parent, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	f := &startupFixture{
+		config:   config,
+		received: make(chan struct{}),
+		done:     make(chan struct{}),
+		stop:     make(chan struct{}),
+		listener: listener,
+	}
+	f.stage.Store("waiting for a connection")
+	go f.handle()
+	t.Cleanup(func() {
+		close(f.stop)
+		_ = f.listener.Close()
+		select {
+		case <-f.done:
+		case <-time.After(lockWaitTimeout):
+			t.Errorf("startup fixture handler did not finish within %v", lockWaitTimeout)
+		}
+	})
+	return f
+}
+
+func (f *startupFixture) handle() {
+	defer close(f.done)
+	// The listener deadline bounds Accept, so a handler that never gets a connection ends even
+	// if cleanup is late. Closing the listener ends it earlier.
+	if tcp, ok := f.listener.(*net.TCPListener); ok {
+		_ = tcp.SetDeadline(time.Now().Add(lockWaitTimeout))
+	}
+	conn, err := f.listener.Accept()
+	if err != nil {
+		f.err.Store(fmt.Errorf("accept: %w", err))
+		return
+	}
+	defer conn.Close()
+	f.stage.Store("reading the startup message")
+	_ = conn.SetReadDeadline(time.Now().Add(lockWaitTimeout))
+	var header [4]byte
+	if _, err := io.ReadFull(conn, header[:]); err != nil {
+		f.err.Store(fmt.Errorf("read startup length: %w", err))
+		return
+	}
+	length := binary.BigEndian.Uint32(header[:])
+	if length < 8 || length > maxStartupMessageLength {
+		f.err.Store(fmt.Errorf("startup message length %d is not a PostgreSQL startup message", length))
+		return
+	}
+	body := make([]byte, length-4)
+	if _, err := io.ReadFull(conn, body); err != nil {
+		f.err.Store(fmt.Errorf("read startup message: %w", err))
+		return
+	}
+	if version := binary.BigEndian.Uint32(body[:4]); version != postgresProtocolV3 {
+		f.err.Store(fmt.Errorf("startup protocol version %d, want %d", version, postgresProtocolV3))
+		return
+	}
+	f.stage.Store("holding the connection without a reply")
+	close(f.received)
+	// Never reply. Keep the connection open until the test ends or the observer closes it.
+	_ = conn.SetReadDeadline(time.Time{})
+	go func() {
+		<-f.stop
+		_ = conn.Close()
+	}()
+	_, _ = io.Copy(io.Discard, conn)
+}
+
+func (f *startupFixture) connect(ctx context.Context) (*pgx.Conn, error) {
+	return pgx.ConnectConfig(ctx, f.config)
+}
+
+// requireStartup fails the test unless the fixture has read a complete PostgreSQL startup
+// message. Without it, an immediate or timed-out dial error would look like a stalled startup.
+func (f *startupFixture) requireStartup(t *testing.T) {
+	t.Helper()
+	select {
+	case <-f.received:
+		return
+	case <-f.done:
+	case <-time.After(startupReportTimeout):
+	}
+	select {
+	case <-f.received:
+		return
+	default:
+	}
+	cause := "the handler is still running"
+	if err, ok := f.err.Load().(error); ok {
+		cause = err.Error()
+	}
+	t.Fatalf("missing startup: the observer never delivered a complete PostgreSQL startup message to the fixture listener (stage: %v; %s); the dial ended before startup, so the test did not cover a stalled startup reply",
+		f.stage.Load(), cause)
+}
+
+func TestLockObserverStalledStartupIsNotNegativeObservation(t *testing.T) {
+	t.Parallel()
+	// The listener reads the startup message but never answers it.
+	fixture := newStartupFixture(t)
+	parent, cancel := context.WithTimeout(t.Context(), stalledStartupDeadline)
 	defer cancel()
-	err = checkUnobservedLock(parent, func(ctx context.Context) (*pgx.Conn, error) {
-		return pgx.ConnectConfig(ctx, config)
-	}, lockWait{blockerPID: 42, queryPrefix: "SELECT fixture"})
-	if err == nil || !strings.Contains(err.Error(), "connect observer") {
-		t.Fatalf("checkUnobservedLock error = %v, want connect observer failure", err)
+	err := checkUnobservedLock(parent, fixture.connect, lockWait{blockerPID: 42, queryPrefix: "SELECT fixture"})
+	fixture.requireStartup(t)
+	if err == nil || !strings.Contains(err.Error(), "connect observer") || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("checkUnobservedLock error = %v, want a connect observer failure that wraps a deadline", err)
 	}
 }
 
 func TestLockObserverConnectionDeadline(t *testing.T) {
 	t.Parallel()
-	// The TCP connection succeeds, but the listener never sends a startup reply.
-	var lc net.ListenConfig
-	listener, err := lc.Listen(t.Context(), "tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close()
-	config, err := pgx.ParseConfig("postgres://fixture@" + listener.Addr().String() + "/fixture?sslmode=disable")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	// The TCP connection and startup message arrive, but the listener never sends a reply.
+	fixture := newStartupFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), stalledStartupDeadline)
 	defer cancel()
 	wait := lockWait{blockerPID: 42, waiterPID: 43, queryPrefix: "SELECT fixture"}
-	pid, err := observeLockWaiter(ctx, func(ctx context.Context) (*pgx.Conn, error) {
-		return pgx.ConnectConfig(ctx, config)
-	}, wait)
+	pid, err := observeLockWaiter(ctx, fixture.connect, wait)
+	fixture.requireStartup(t)
 	if pid != 0 || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("observe lock = PID %d, %v, want deadline exceeded", pid, err)
 	}
