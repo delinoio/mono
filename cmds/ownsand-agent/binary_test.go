@@ -115,8 +115,10 @@ func processRuntimeEnv(stateDir, guestBinary string) []string {
 	// Inherited OWNSAND_AGENT_* variables could fail configuration
 	// validation or replace the enrolled control plane URL.
 	// An inherited OWNSAND_GUEST_LOG_LEVEL reaches the guest helper that the
-	// agent starts and can stop it before it listens.
-	return append(withKnownGuestLogLevel(withoutAgentEnv(os.Environ())),
+	// agent starts and can stop it before it listens. An inherited
+	// OWNSAND_GUEST_GROW_DISK=1 would make that helper grow a system disk on
+	// the host.
+	return append(withGuestGrowDiskDisabled(withKnownGuestLogLevel(withoutAgentEnv(os.Environ()))),
 		"OWNSAND_AGENT_STATE_DIR="+stateDir,
 		"OWNSAND_AGENT_RUNTIME=process",
 		"OWNSAND_AGENT_GUEST_BINARY="+guestBinary,
