@@ -45,8 +45,77 @@ func TestSecrets(t *testing.T) {
 	if ClassifySecret("eyJhbGciOi") != SecretUnknown {
 		t.Fatal("a JWT is not an OwnSand secret")
 	}
-	if WellFormed(SecretAPIKey, "osk_short") || WellFormed(SecretAPIKey, "osk_"+strings.Repeat("=", 43)) {
-		t.Fatal("malformed key accepted")
+}
+
+func TestWellFormedRejectsNoncanonicalShapes(t *testing.T) {
+	t.Parallel()
+	// The last of the 43 characters carries 4 significant bits and 2 trailing
+	// bits, so only characters whose low 2 bits are zero are canonical there.
+	body := strings.Repeat("A", 42)
+	for _, kind := range []SecretKind{SecretAPIKey, SecretEnrollmentToken, SecretInvitation, SecretDeviceSession} {
+		prefix := kind.Prefix()
+		valid := prefix + body + "A"
+		if !WellFormed(kind, valid) {
+			t.Fatalf("%v: canonical value rejected", kind)
+		}
+		for _, other := range []SecretKind{SecretAPIKey, SecretEnrollmentToken, SecretInvitation, SecretDeviceSession} {
+			if other != kind && WellFormed(other, valid) {
+				t.Fatalf("%v: value of kind %v accepted", other, kind)
+			}
+		}
+		cases := map[string]string{
+			"empty":                     "",
+			"prefix only":               prefix,
+			"too short":                 prefix + body,
+			"too long":                  prefix + body + "AA",
+			"unknown prefix":            "osx_" + body + "A",
+			"missing prefix":            body + "AAAA",
+			"uppercase prefix":          strings.ToUpper(prefix) + body + "A",
+			"padding":                   prefix + body + "=",
+			"padded canonical length":   prefix + body[:41] + "AA=",
+			"standard alphabet plus":    prefix + body + "+",
+			"standard alphabet slash":   prefix + body + "/",
+			"trailing newline":          prefix + body + "\n",
+			"trailing carriage return":  prefix + body + "\r",
+			"embedded newline":          prefix + body[:20] + "\n" + body[21:] + "A",
+			"newline pair in short":     prefix + body[:40] + "\r\n" + "A",
+			"newline after short body":  prefix + body[:41] + "A\n",
+			"space":                     prefix + body + " ",
+			"non-ASCII byte":            prefix + body + "\u00e9",
+			"NUL byte":                  prefix + body + "\x00",
+			"non-canonical trailing":    prefix + body + "B",
+			"non-canonical trailing 9":  prefix + body + "9",
+			"non-canonical trailing -":  prefix + body + "-",
+			"non-canonical trailing _":  prefix + body + "_",
+			"multibyte padded in range": prefix + body[:40] + "é" + "A",
+		}
+		for name, value := range cases {
+			if WellFormed(kind, value) {
+				t.Errorf("%v: %s accepted: %q", kind, name, value)
+			}
+		}
+	}
+	if WellFormed(SecretUnknown, "AAAA"+body+"A") {
+		t.Fatal("unknown kind accepted")
+	}
+}
+
+func TestWellFormedAcceptsEveryAlphabetByte(t *testing.T) {
+	t.Parallel()
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+	// Canonical final characters have zero trailing bits: index % 4 == 0.
+	for i := 0; i < 64; i++ {
+		for _, pos := range []int{0, 20, 41} {
+			body := []byte(strings.Repeat("A", 42))
+			body[pos] = alphabet[i]
+			if !WellFormed(SecretAPIKey, "osk_"+string(body)+"A") {
+				t.Fatalf("alphabet byte %q at %d rejected", alphabet[i], pos)
+			}
+		}
+		final := "osk_" + strings.Repeat("A", 42) + string(alphabet[i])
+		if got, want := WellFormed(SecretAPIKey, final), i%4 == 0; got != want {
+			t.Fatalf("final character %q: WellFormed = %v, want %v", alphabet[i], got, want)
+		}
 	}
 }
 

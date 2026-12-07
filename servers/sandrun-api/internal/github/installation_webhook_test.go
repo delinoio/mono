@@ -18,6 +18,7 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/githubapi/githubfake"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/webhook"
 )
 
@@ -32,7 +33,9 @@ func TestLinkGitHubInstallationAfterAcknowledgedLifecycleEvent(t *testing.T) {
 	} {
 		t.Run(tc.action, func(t *testing.T) {
 			gate := newRenameQueryGate("begin isolation level read committed", false)
-			w := newGHWorld(t, worldOpts{manualDispatch: true}, gate.install(t))
+			// The paused link keeps one application connection while the
+			// installation webhook needs another.
+			w := newGHWorld(t, worldOpts{manualDispatch: true}, testenv.WithPoolCapacityAtLeast(t, 2), gate.install(t))
 			defer gate.release()
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()

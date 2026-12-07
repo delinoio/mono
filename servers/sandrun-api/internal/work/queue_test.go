@@ -254,6 +254,7 @@ func TestWorkIDReadFailure(t *testing.T) {
 	}{
 		{"dispatch", "dispatcher_list_failed", (*Engine).passAll},
 		{"expiry", "dispatcher_pass_failed", func(e *Engine, ctx context.Context) { e.Pass(ctx, "org") }},
+		{"expiry list", "dispatcher_expiry_list_failed", (*Engine).expireAll},
 		{"reconcile", "reconcile_list_failed", (*Engine).reconcile},
 	} {
 		t.Run(operation.name, func(t *testing.T) {

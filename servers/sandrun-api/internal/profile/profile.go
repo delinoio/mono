@@ -437,6 +437,11 @@ func (h *Handler) CreateRunnerProfile(ctx context.Context, req *connect.Request[
 	if in == nil {
 		return nil, api.ErrInvalidf("invalid profile: is required")
 	}
+	// Reject an unsupported guest OS before any field or integration check, so
+	// the caller sees the guest OS guidance first.
+	if err := ps.rules.CheckGuestOS(in.GetGuestOs()); err != nil {
+		return nil, err
+	}
 	p := &Profile{OrganizationID: c.OrganizationID, Kind: in.GetWorkloadKind(), AgentIntegrationID: in.GetAgentIntegrationId()}
 	for _, path := range settablePaths {
 		if err := applyField(p, in, path); err != nil {
@@ -658,6 +663,16 @@ func (ps *Profiles) applyUpdate(ctx context.Context, c api.Caller, id string, in
 	}
 	snapshot := *p
 	oldTemplate := p.TemplateID
+	// Reject an unsupported effective guest OS before the mask is applied, so a
+	// legacy WINDOWS profile gets the guest OS guidance even when the mask
+	// names an unrelated field that fails. The mask can replace the guest OS.
+	guest := p.GuestOS
+	if contains(paths, "guest_os") {
+		guest = in.GetGuestOs()
+	}
+	if err := ps.rules.CheckGuestOS(guest); err != nil {
+		return nil, err
+	}
 	if err := applyUpdateMask(p, in, paths); err != nil {
 		return nil, err
 	}

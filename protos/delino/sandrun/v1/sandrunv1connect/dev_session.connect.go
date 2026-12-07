@@ -77,9 +77,12 @@ type DevSessionServiceClient interface {
 	ListDevSessions(context.Context, *connect.Request[v1.ListDevSessionsRequest]) (*connect.Response[v1.ListDevSessionsResponse], error)
 	// Cancel a queued dev session or delete a starting or running one.
 	DeleteDevSession(context.Context, *connect.Request[v1.DeleteDevSessionRequest]) (*connect.Response[v1.DeleteDevSessionResponse], error)
-	// Run a command in a running dev session and stream its events. The
-	// stream ends before 14 minutes with an OK status and no final event; the
-	// client continues with AttachDevSessionExec.
+	// Run a command in a running dev session and stream its events. When the
+	// command completes, the stream sends a terminal event (exited, failed or
+	// sandbox_ended) and then ends with an OK status. Relay rotation also ends
+	// the stream with an OK status before 14 minutes, but sends no terminal
+	// event because the command can still run. After an OK end without a
+	// terminal event, the client continues with AttachDevSessionExec.
 	ExecDevSession(context.Context, *connect.Request[v1.ExecDevSessionRequest]) (*connect.ServerStreamForClient[v1.ExecDevSessionResponse], error)
 	// Continue the event stream of an exec from given stdout and stderr
 	// offsets.
@@ -232,9 +235,12 @@ type DevSessionServiceHandler interface {
 	ListDevSessions(context.Context, *connect.Request[v1.ListDevSessionsRequest]) (*connect.Response[v1.ListDevSessionsResponse], error)
 	// Cancel a queued dev session or delete a starting or running one.
 	DeleteDevSession(context.Context, *connect.Request[v1.DeleteDevSessionRequest]) (*connect.Response[v1.DeleteDevSessionResponse], error)
-	// Run a command in a running dev session and stream its events. The
-	// stream ends before 14 minutes with an OK status and no final event; the
-	// client continues with AttachDevSessionExec.
+	// Run a command in a running dev session and stream its events. When the
+	// command completes, the stream sends a terminal event (exited, failed or
+	// sandbox_ended) and then ends with an OK status. Relay rotation also ends
+	// the stream with an OK status before 14 minutes, but sends no terminal
+	// event because the command can still run. After an OK end without a
+	// terminal event, the client continues with AttachDevSessionExec.
 	ExecDevSession(context.Context, *connect.Request[v1.ExecDevSessionRequest], *connect.ServerStream[v1.ExecDevSessionResponse]) error
 	// Continue the event stream of an exec from given stdout and stderr
 	// offsets.

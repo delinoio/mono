@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { defineConfig } from "@rsbuild/core";
 import { pluginReact } from "@rsbuild/plugin-react";
-import registry from "./i18n/locales.json";
 import { pluginConsoleConfig } from "./src/config-plugin.ts";
 import { pushCatalogsDefine } from "./src/push-catalogs.ts";
 
@@ -20,7 +19,7 @@ export default defineConfig(({ command }) => ({
         entry: { sw: "./src/push-worker.ts" },
         define: pushCatalogsDefine(
           command,
-          registry.locales,
+          new URL("./i18n/locales.json", import.meta.url),
           new URL("./i18n/messages/", import.meta.url),
         ),
       },

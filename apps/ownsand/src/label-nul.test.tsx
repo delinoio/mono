@@ -7,6 +7,7 @@ import {
   screen,
   within,
 } from "@testing-library/react";
+import type { CreateSandboxRequest } from "@delino/ownsand-protos/v1/sandbox_pb";
 import { parseLabels } from "./forms.ts";
 import { MOCK_IDS } from "./mock/mock-api.ts";
 import { holdingTransport, renderConsole, settle } from "./test-support.tsx";
@@ -51,7 +52,7 @@ describe("parseLabels and U+0000", () => {
 
 describe("create sandbox labels with U+0000", () => {
   async function openForm() {
-    const held = holdingTransport(["CreateSandbox"], () => false);
+    const held = holdingTransport(["CreateSandbox"], () => true);
     renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes`, {
       transport: held.transport,
     });
@@ -89,6 +90,7 @@ describe("create sandbox labels with U+0000", () => {
       await type(dialog, text);
       await create(dialog);
       expect(held.seen.CreateSandbox ?? 0).toBe(0);
+      expect(held.calls.CreateSandbox ?? []).toHaveLength(0);
       const field = within(dialog).getByRole("textbox", { name: "Labels" });
       expect(field.getAttribute("aria-invalid")).toBe("true");
       expect(dialog.textContent).toContain("must not contain a NUL character.");
@@ -98,6 +100,15 @@ describe("create sandbox labels with U+0000", () => {
       await type(dialog, "a=bc");
       await create(dialog);
       expect(held.seen.CreateSandbox).toBe(1);
+      const calls = held.calls.CreateSandbox ?? [];
+      expect(calls).toHaveLength(1);
+      expect((calls[0].input as CreateSandboxRequest).labels).toEqual({
+        a: "bc",
+      });
+      await act(async () => {
+        calls[0].settle();
+      });
+      await settle(60);
       expect(window.location.pathname).toMatch(/\/sandboxes\/[0-9a-f-]{36}$/);
     },
   );

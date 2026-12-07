@@ -3,6 +3,7 @@ import { Code } from "@connectrpc/connect";
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { MOCK_IDS } from "../src/mock/mock-api.ts";
+import { waitForDialogExit } from "./dialog-exit.ts";
 
 const path = `/orgs/${MOCK_IDS.acme}/enrollment-tokens`;
 const billingLink = "Manage billing at accounts.delino.io";
@@ -68,7 +69,7 @@ describe("billing banner refresh", () => {
         await expect(banner.getByRole("link", settingsLink)).toBeVisible();
       } else {
         await expect(banner).toContainText(
-          "Payment has been missing for 3 days",
+          "The linked billing account has no active subscription",
         );
       }
       await app.screenshot(`${evidence}-before`);
@@ -205,6 +206,7 @@ describe("billing dialogs after ownership changes", () => {
       await browser.evaluate(refreshBillingRole, "owner");
       await expect(screen.getByText("· Owner", { exact: true })).toBeVisible();
       await expect(dialog).toBeHidden();
+      await waitForDialogExit(browser);
       await expect(opener).toBeVisible();
       expect(await browser.evaluate(readLinkRequests)).toEqual([]);
       expect(await browser.evaluate(readUnlinkRequests)).toEqual([]);
@@ -305,6 +307,7 @@ describe("billing Link dialog status refresh", () => {
     await browser.evaluate(refreshBillingLinkStatus, "unlink");
     await expect(opener).toBeVisible();
     await expect(opening).toBeHidden();
+    await waitForDialogExit(browser);
     await opener.tap();
     await expect(acme).toHaveAttribute("aria-checked", "false");
     await expect(lab).toHaveAttribute("aria-checked", "false");
@@ -313,6 +316,7 @@ describe("billing Link dialog status refresh", () => {
     await expect(chooseAccount).toBeVisible();
     await browser.evaluate(refreshBillingLinkStatus, "link");
     await expect(opening).toBeHidden();
+    await waitForDialogExit(browser);
     await browser.evaluate(refreshBillingLinkStatus, "unlink");
     await opener.tap();
     await expect(acme).toBeVisible();
@@ -445,6 +449,7 @@ describe("billing action recovery", () => {
       await browser.evaluate(refreshBillingLinkStatus, "read");
       await expect(opener).toBeVisible();
       await expect(dialog).toBeHidden();
+      await waitForDialogExit(browser);
       await opener.tap();
       await expect(submit).toBeVisible();
       if (isLink)
@@ -531,6 +536,7 @@ describe("sandbox refresh after a billing relink", () => {
       const confirmation = screen.getByRole("alertdialog");
       await confirmation.getByRole("button", unlinkLabel).tap();
       await expect(confirmation).toBeHidden();
+      await waitForDialogExit(browser);
       await billing.getByRole("button", settingsLink).tap();
       const dialog = screen.getByRole("dialog", settingsLink);
       await dialog
@@ -559,6 +565,7 @@ describe("sandbox refresh after a billing relink", () => {
         await browser.keyboard.press("Escape");
       }
       await expect(dialog).toBeHidden();
+      await waitForDialogExit(browser);
 
       const reads = () =>
         browser.evaluate(
@@ -595,6 +602,19 @@ describe("sandbox refresh after a billing relink", () => {
     });
   }
 });
+
+/**
+ * The accessible name of the usage table: the UTC month the mock API reports,
+ * which is the month of the browser clock these tests do not override.
+ */
+function usageTableName() {
+  const month = new Date().toLocaleDateString("en", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+  return `Usage in ${month} (UTC)`;
+}
 
 function enableBillingUsageFixture(role: "owner" | "admin") {
   sessionStorage.setItem("ownsand-e2e-billing-usage-role", role);
@@ -637,7 +657,7 @@ describe("billing usage refresh", () => {
       await app.open(`/orgs/${MOCK_IDS.acme}/settings`);
 
       const billing = screen.getByRole("region", "Billing", { exact: true });
-      const table = billing.getByRole("table", "Usage this month");
+      const table = billing.getByRole("table", usageTableName());
       const unlink = billing.getByRole("button", "Unlink billing account");
       const retry = billing.getByRole("button", "Try again");
       const oldDetails = ["Acme Robotics billing", "$42.52", "$1.17"];
@@ -719,6 +739,7 @@ describe("billing usage refresh", () => {
         await expect(nextOpening).toBeVisible();
         await nextOpening.getByRole("button", "Cancel").tap();
         await expect(nextOpening).toBeHidden();
+        await waitForDialogExit(browser);
 
         await browser.evaluate(() => {
           sessionStorage.removeItem("ownsand-e2e-billing-usage-result");
@@ -754,7 +775,7 @@ describe("billing usage refresh", () => {
 
     const billing = screen.getByRole("region", "Billing", { exact: true });
     await expect(billing.getByText("Acme Robotics billing")).toBeVisible();
-    await expect(billing.getByRole("table", "Usage this month")).toBeVisible();
+    await expect(billing.getByRole("table", usageTableName())).toBeVisible();
     await expect(
       billing.getByRole("button", "Unlink billing account"),
     ).toBeHidden();

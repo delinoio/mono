@@ -59,7 +59,10 @@ import {
   Role,
   RunnerState,
 } from "@delino/sandrun-protos/v1/common_pb";
-import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
+import {
+  DevSessionService,
+  type ListDevSessionsResponse,
+} from "@delino/sandrun-protos/v1/dev_session_pb";
 import { GitHubService } from "@delino/sandrun-protos/v1/github_pb";
 import {
   AcceptInvitationResponseSchema,
@@ -94,6 +97,7 @@ import {
   type ListRequestsRequest,
   type ListRequestsResponseSchema,
   type ListRunnersRequest,
+  type ListRunnersResponse,
   type WatchQueueResponseSchema,
   WorkService,
 } from "@delino/sandrun-protos/v1/work_pb";
@@ -135,6 +139,8 @@ import {
 import {
   editProfile,
   ownSessionDelete,
+  runnerDelete,
+  type WorkListMode,
   workDialogOpenings,
   workDialogPermissionFixture,
 } from "../e2e/work-dialog-permission-fixture.ts";
@@ -716,14 +722,22 @@ describe("organizations", () => {
 
     const retry = await screen.findByRole("button", { name: "Try again" });
     expect(retry.closest('[role="alert"]')).not.toBeNull();
-    expect(state.organizationTokens).toEqual(["", "1"]);
+    expect(state.organizationTokens).toEqual(["", MOCK_IDS.northwind]);
 
     await click(retry);
     const list = await screen.findByRole("list", {
       name: "Your organizations",
     });
     expect(within(list).getAllByRole("listitem")).toHaveLength(3);
-    expect(state.organizationTokens).toEqual(["", "1", "", "1", "2"]);
+    expect(state.organizationTokens).toEqual([
+      "",
+      MOCK_IDS.northwind,
+      "",
+      MOCK_IDS.northwind,
+      MOCK_IDS.globex,
+      // A full page always ends in a continuation, here an empty last page.
+      MOCK_IDS.acme,
+    ]);
   });
 
   test("shares all pages in server order between home and the switcher", async () => {
@@ -2908,6 +2922,171 @@ describe("work management dialogs and organization role refresh", () => {
       },
     ]);
   });
+
+  /**
+   * Changes the selected row in the exact cached list and clicks the
+   * still-connected, enabled confirmation in one synchronous step. React cannot
+   * commit the cache change before the click handler runs, so this reaches the
+   * submit guard that reads the fresh cache. A click on a button that the
+   * browser already removed never reaches React, so it cannot do this.
+   */
+  async function confirmAfterListChange(
+    queryClient: QueryClient,
+    list: { method: "ListRunners" | "ListDevSessions"; selectedId: string },
+    mode: WorkListMode,
+    confirm: HTMLElement,
+  ) {
+    const [query, ...others] = queryClient.getQueryCache().findAll({
+      predicate: (candidate) =>
+        (candidate.queryKey[1] as { methodName?: string } | undefined)
+          ?.methodName === list.method,
+    });
+    if (!query || others.length > 0) {
+      throw new Error("expected exactly one cached list");
+    }
+    expect(confirm.isConnected).toBe(true);
+    expect(confirm).toHaveProperty("disabled", false);
+    await act(async () => {
+      switch (mode) {
+        case "active":
+          break;
+        case "unavailable":
+          // A transient refresh failure keeps the former data behind the
+          // error, as the browser fixture does.
+          query.setState({
+            status: "error",
+            error: new ConnectError(
+              "Fixture refresh failed.",
+              Code.Unavailable,
+            ),
+          });
+          break;
+        default:
+          if (list.method === "ListRunners") {
+            queryClient.setQueryData<InfiniteData<ListRunnersResponse>>(
+              query.queryKey,
+              (former) =>
+                former && {
+                  ...former,
+                  pages: former.pages.map((page) => ({
+                    ...page,
+                    runners:
+                      mode === "missing"
+                        ? page.runners.filter(
+                            (runner) => runner.runnerId !== list.selectedId,
+                          )
+                        : page.runners.map((runner) =>
+                            runner.runnerId === list.selectedId
+                              ? {
+                                  ...runner,
+                                  state:
+                                    mode === "ended"
+                                      ? RunnerState.DELETED
+                                      : RunnerState.DELETING,
+                                }
+                              : runner,
+                          ),
+                  })),
+                },
+            );
+          } else {
+            queryClient.setQueryData<InfiniteData<ListDevSessionsResponse>>(
+              query.queryKey,
+              (former) =>
+                former && {
+                  ...former,
+                  pages: former.pages.map((page) => ({
+                    ...page,
+                    devSessions:
+                      mode === "missing"
+                        ? page.devSessions.filter(
+                            (session) =>
+                              session.devSessionId !== list.selectedId,
+                          )
+                        : page.devSessions.map((session) =>
+                            session.devSessionId === list.selectedId
+                              ? { ...session, state: RequestState.ENDED }
+                              : session,
+                          ),
+                  })),
+                },
+            );
+          }
+      }
+      fireEvent.click(confirm);
+    });
+    await settle();
+  }
+
+  for (const { opening, list, modes } of [
+    {
+      opening: runnerDelete,
+      list: { method: "ListRunners", selectedId: MOCK_IDS.warmRunner },
+      modes: ["ended", "missing", "deleting"],
+    },
+    {
+      opening: ownSessionDelete,
+      list: { method: "ListDevSessions", selectedId: MOCK_IDS.queuedDev },
+      modes: ["ended", "missing"],
+    },
+  ] as const) {
+    test.each(modes)(
+      `submits no ${opening.page} deletion when the cached row is %s before the dialog closes`,
+      async (mode) => {
+        const { mutations, ...fixture } = workDialogPermissionFixture(
+          createMockTransport(),
+        );
+        const queryClient = renderConsole(
+          `/orgs/${MOCK_IDS.acme}/${opening.page}`,
+          {
+            transport: fixture.transport,
+          },
+        );
+        const { open } = await controls(opening);
+        const dialog = await open();
+        const confirm = within(dialog).getByRole("button", {
+          name: opening.action,
+        });
+
+        await confirmAfterListChange(queryClient, list, mode, confirm);
+
+        expect(mutations).toEqual([]);
+        await waitFor(() => expect(dialog.isConnected).toBe(false));
+        expect(mutations).toEqual([]);
+      },
+    );
+
+    test.each(["active", "unavailable"] as const)(
+      `submits the ${opening.page} deletion when the cached row stays %s`,
+      async (mode) => {
+        const { mutations, ...fixture } = workDialogPermissionFixture(
+          createMockTransport(),
+        );
+        const queryClient = renderConsole(
+          `/orgs/${MOCK_IDS.acme}/${opening.page}`,
+          {
+            transport: fixture.transport,
+          },
+        );
+        const { open } = await controls(opening);
+        const dialog = await open();
+        const confirm = within(dialog).getByRole("button", {
+          name: opening.action,
+        });
+
+        await confirmAfterListChange(queryClient, list, mode, confirm);
+
+        expect(mutations).toMatchObject([
+          opening.page === "runners"
+            ? { method: "DeleteRunner", input: { runnerId: list.selectedId } }
+            : {
+                method: "DeleteDevSession",
+                input: { devSessionId: list.selectedId },
+              },
+        ]);
+      },
+    );
+  }
 
   test("refreshes profiles when a save sent before the downgrade succeeds", async () => {
     const { transport, calls } = gatedTransport("UpdateRunnerProfile");
@@ -5796,7 +5975,7 @@ describe("runner profiles", () => {
       ),
     ).toBeTruthy();
     expect(
-      form.getByText("Enter a whole number of vCPUs from 1 to 1024."),
+      form.getByText("Enter a whole number of vCPUs from 1 to 1,024."),
     ).toBeTruthy();
 
     await act(async () => {
@@ -5814,14 +5993,14 @@ describe("runner profiles", () => {
       ),
     ).toBeTruthy();
     expect(
-      korean.getByText("vCPU 개수를 1~1024 사이의 정수로 입력하세요."),
+      korean.getByText("vCPU 개수를 1~1,024 사이의 정수로 입력하세요."),
     ).toBeTruthy();
     expect(
       (korean.getByRole("spinbutton", { name: "vCPU 수" }) as HTMLInputElement)
         .value,
     ).toBe("2000");
     expect(
-      screen.queryByText("Enter a whole number of vCPUs from 1 to 1024."),
+      screen.queryByText("Enter a whole number of vCPUs from 1 to 1,024."),
     ).toBeNull();
   });
 
@@ -6031,7 +6210,7 @@ describe("runner profiles", () => {
           "3000000000",
           "1024",
           "Enter at least 1 vCPU.",
-          "Enter a whole number of vCPUs from 1 to 1024.",
+          "Enter a whole number of vCPUs from 1 to 1,024.",
         ],
         [
           "Memory (MiB)",
@@ -6039,7 +6218,7 @@ describe("runner profiles", () => {
           "10000000000000000000",
           "16777216",
           "Enter the memory in MiB.",
-          "Enter a whole number of MiB from 1 to 16777216.",
+          "Enter a whole number of MiB from 1 to 16,777,216.",
         ],
         [
           "Disk (GiB)",
@@ -6047,7 +6226,7 @@ describe("runner profiles", () => {
           "1048577",
           "1048576",
           "Enter the disk size in GiB.",
-          "Enter a whole number of GiB from 1 to 1048576.",
+          "Enter a whole number of GiB from 1 to 1,048,576.",
         ],
       ] as const;
       for (const [
@@ -6306,6 +6485,57 @@ describe("runner profiles", () => {
     ).closest("li")!;
     expect(row.textContent).toContain("queue wait at most 300 ms");
   });
+
+  test.each([
+    [
+      "en-US",
+      90_000,
+      "linux-build · GitHub job · Linux",
+      "queue wait at most 1 min 30 s",
+    ],
+    ["fr-FR", 1500, null, "1,5 s"],
+  ] as const)(
+    "shows the exact maximum queue wait in the profile row for %s",
+    async (locale, waitMs, rowName, expected) => {
+      const mock = createMockTransport();
+      const transport: Transport = {
+        ...mock,
+        async unary(method, ...args) {
+          const response = await mock.unary(method, ...args);
+          if (
+            method.name === RunnerProfileService.method.listRunnerProfiles.name
+          ) {
+            const message = response.message as ListRunnerProfilesResponse;
+            message.profiles = message.profiles.map((profile) =>
+              profile.runnerProfileId === MOCK_IDS.linuxProfile
+                ? { ...profile, maxQueueWait: durationFromMs(waitMs) }
+                : profile,
+            );
+          }
+          return response;
+        },
+      };
+      // loadInitialLanguage sets the document language. Later tests that type
+      // decimal values into number inputs expect the default one.
+      const documentLang = document.documentElement.lang;
+      const initial = await loadInitialLanguage([locale]);
+      try {
+        renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, {
+          transport,
+          i18n: { initial, onState: () => {} },
+        });
+
+        const row = (
+          await screen.findByText(
+            rowName ?? "linux-build · Tâche GitHub · Linux",
+          )
+        ).closest("li")!;
+        expect(row.textContent).toContain(expected);
+      } finally {
+        document.documentElement.lang = documentLang;
+      }
+    },
+  );
 
   test("formats profile resource counts with the selected language", async () => {
     const mock = createMockTransport();
@@ -6627,6 +6857,97 @@ describe("runner profiles", () => {
         }),
       ]),
     );
+  });
+
+  test("keeps a saved duration and the update mask when its displayed text is retyped", async () => {
+    const mock = createMockTransport();
+    const profiles = createClient(RunnerProfileService, mock);
+    const target = {
+      organizationId: MOCK_IDS.acme,
+      runnerProfileId: MOCK_IDS.linuxProfile,
+    };
+    // 1 ms, 1.5 s and 1 s have no terminating decimal in minutes or hours.
+    await profiles.updateRunnerProfile({
+      ...target,
+      profile: {
+        idleTtl: { seconds: 0n, nanos: 1_000_000 },
+        maxTtl: { seconds: 1n, nanos: 500_000_000 },
+        maxQueueWait: { seconds: 1n },
+      },
+      updateMask: { paths: ["idle_ttl", "max_ttl", "max_queue_wait"] },
+    });
+    const requests: UpdateRunnerProfileRequest[] = [];
+    renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, {
+      transport: {
+        ...mock,
+        unary(method, ...args) {
+          if (
+            method.name === RunnerProfileService.method.updateRunnerProfile.name
+          ) {
+            requests.push(args[3] as UpdateRunnerProfileRequest);
+          }
+          return mock.unary(method, ...args);
+        },
+      },
+    });
+
+    const label = await screen.findByLabelText("runs-on label of linux-build");
+    await click(
+      within(label.closest("li")!).getByRole("button", { name: "Edit" }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Edit linux-build",
+    });
+    const form = within(dialog);
+    const submit = form.getByRole("button", { name: "Save changes" });
+    const fields = [
+      "Idle TTL (minutes)",
+      "Maximum TTL (hours)",
+      "Maximum queue wait (minutes)",
+    ].map((name) => form.getByLabelText<HTMLInputElement>(name));
+    const displayed = fields.map((input) => input.value);
+    expect(displayed).toEqual([
+      String(1 / 60_000),
+      String(1500 / 3_600_000),
+      String(1000 / 60_000),
+    ]);
+
+    // Replace each value, then type the displayed text again.
+    for (const [index, input] of fields.entries()) {
+      await type(input, "5");
+      await type(input, displayed[index]!);
+      fireEvent.blur(input);
+      expect(input.value).toBe(displayed[index]);
+      expect(input.getAttribute("aria-invalid")).not.toBe("true");
+    }
+    await click(submit);
+    expect(
+      screen.queryByText("Enter a duration in whole milliseconds."),
+    ).toBeNull();
+    // Nothing changed, so the dialog closes without an update request.
+    await waitFor(() => expect(dialog.isConnected).toBe(false));
+    expect(requests).toHaveLength(0);
+
+    await click(
+      within(label.closest("li")!).getByRole("button", { name: "Edit" }),
+    );
+    const reopened = within(
+      await screen.findByRole("dialog", { name: "Edit linux-build" }),
+    );
+    await type(reopened.getByLabelText<HTMLInputElement>("vCPUs"), "3");
+    for (const [index, name] of [
+      "Idle TTL (minutes)",
+      "Maximum TTL (hours)",
+      "Maximum queue wait (minutes)",
+    ].entries()) {
+      await type(
+        reopened.getByLabelText<HTMLInputElement>(name),
+        displayed[index]!,
+      );
+    }
+    await click(reopened.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(requests).toHaveLength(1));
+    expect(requests[0]!.updateMask?.paths).toEqual(["resources.vcpu_count"]);
   });
 
   test("preserves a newer memory and disk save when a stale dialog edits vCPUs", async () => {
@@ -8650,6 +8971,40 @@ describe("work", () => {
       },
     );
 
+    test("refetches Dev Sessions after the server rejects a cancellation", async () => {
+      const fixture = requestCancellationFixture(createMockTransport);
+      let devSessionReads = 0;
+      const transport: Transport = {
+        ...fixture.transport,
+        unary(method, ...args) {
+          if (method.name === "ListDevSessions") devSessionReads += 1;
+          return fixture.transport.unary(method, ...args);
+        },
+      };
+      renderConsole(`/orgs/${MOCK_IDS.acme}/dev-sessions`, {
+        transport,
+        staleTime: 10_000,
+      });
+      await screen.findByRole("table", { name: "Dev sessions" });
+      const initialReads = devSessionReads;
+      expect(initialReads).toBeGreaterThan(0);
+
+      // Leaving and returning within the stale time reuses the cached list.
+      await click(screen.getByRole("link", { name: "Requests" }));
+      await submitCancellation();
+      await act(async () => {
+        fixture.completeCancellation("ended");
+        fixture.completeRefresh();
+      });
+      await screen.findByText(rejection);
+      await waitFor(() => expect(fixture.state.refreshCalls).toBe(1));
+
+      await click(screen.getByRole("link", { name: "Dev sessions" }));
+      await waitFor(() =>
+        expect(devSessionReads).toBeGreaterThan(initialReads),
+      );
+    });
+
     test("keeps the stale action hidden when refresh fails, including after returning to Requests", async () => {
       const fixture = requestCancellationFixture(createMockTransport);
       renderConsole(requestPage, { transport: fixture.transport });
@@ -9427,6 +9782,82 @@ describe("personal API keys", () => {
       else expect(events.queryByText(action)).toBeNull();
     },
   );
+
+  test.each([
+    ["CreateApiKey", "API key created"],
+    ["RevokeApiKey", "API key revoked"],
+  ] as const)(
+    "replaces a first Audit read that was pending when %s completed",
+    async (method, action) => {
+      const mock = createMockTransport();
+      const write = gatedTransport(method, mock);
+      let releaseAudit!: () => void;
+      const auditReleased = new Promise<void>((resolve) => {
+        releaseAudit = resolve;
+      });
+      let auditReads = 0;
+      const transport: Transport = {
+        ...write.transport,
+        async unary(rpc, ...args) {
+          if (rpc.name !== "ListAuditEvents") {
+            return write.transport.unary(rpc, ...args);
+          }
+          auditReads += 1;
+          if (auditReads > 1) return mock.unary(rpc, ...args);
+          // The first read snapshots the events now, before the write, and
+          // answers only after the write has completed.
+          const beforeWrite = mock.unary(rpc, ...args);
+          await auditReleased;
+          return beforeWrite;
+        },
+      };
+      renderConsole(`/orgs/${MOCK_IDS.acme}/api-keys`, {
+        transport,
+        staleTime: Infinity,
+      });
+      await screen.findByText("claude-on-laptop · Active");
+      const creating = method === "CreateApiKey";
+      await click(
+        screen.getByRole("button", {
+          name: creating
+            ? "Create API key"
+            : "Revoke claude-on-laptop (sandrun_k3Jd…)",
+        }),
+      );
+      const dialog = within(
+        screen.getByRole(creating ? "dialog" : "alertdialog"),
+      );
+      if (creating)
+        await type(
+          dialog.getByRole("textbox", { name: "Name" }),
+          "audit-fixture-key",
+        );
+      await click(
+        dialog.getByRole("button", {
+          name: creating ? "Create key" : "Revoke key",
+        }),
+      );
+      expect(write.calls).toHaveLength(1);
+
+      // The user opens Audit while the write is still in flight. The first
+      // Audit read starts and holds the events from before the write.
+      await act(async () => {
+        window.history.pushState(null, "", `/orgs/${MOCK_IDS.acme}/audit`);
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
+      await waitFor(() => expect(auditReads).toBe(1));
+
+      await act(async () => write.calls[0].settle());
+      await settle(60);
+      await act(async () => releaseAudit());
+      await settle(60);
+      const events = within(
+        await screen.findByRole("table", { name: "Audit events" }),
+      );
+      expect(await events.findByText(action)).toBeTruthy();
+      expect(auditReads).toBe(2);
+    },
+  );
 });
 
 describe("member changes refresh dependent reads", () => {
@@ -10114,11 +10545,11 @@ describe("personal API key pages", () => {
 
     await click(
       await screen.findByRole("button", {
-        name: "Revoke twin-key (sandrun_c…)",
+        name: "Revoke twin-key (sandrun_coll…)",
       }),
     );
     const unique = await screen.findByRole("alertdialog", {
-      name: "Revoke twin-key (sandrun_c…)?",
+      name: "Revoke twin-key (sandrun_coll…)?",
     });
     expect(unique.textContent).not.toContain("Key ID");
 
@@ -10132,7 +10563,7 @@ describe("personal API key pages", () => {
     });
 
     const named = await screen.findByRole("alertdialog", {
-      name: `Revoke twin-key (sandrun_c… · Key ID: ${original.apiKeyId})?`,
+      name: `Revoke twin-key (sandrun_coll… · Key ID: ${original.apiKeyId})?`,
     });
     await click(within(named).getByRole("button", { name: "Revoke key" }));
     await waitFor(() => expect(revoked).toEqual([original.apiKeyId]));

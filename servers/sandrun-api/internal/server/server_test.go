@@ -98,6 +98,54 @@ func TestHandleReportsConflictsAsErrors(t *testing.T) {
 	}
 }
 
+// TestHandleRejectsHostQualifiedRoutesThatDisplaceHealthz checks that a
+// host-qualified pattern that takes precedence over the built-in readiness
+// route for its host is an error, and that an unrelated host-qualified
+// pattern still registers.
+func TestHandleRejectsHostQualifiedRoutesThatDisplaceHealthz(t *testing.T) {
+	t.Parallel()
+	noop := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+	rejected := []string{
+		"GET example.com/healthz",
+		"HEAD example.com/healthz",
+		"example.com/healthz",
+		"example.com/",
+		"GET example.com/",
+		"example.com/{rest...}",
+		"GET example.com/{name}",
+	}
+	for _, pattern := range rejected {
+		mux := NewMux()
+		err := Handle(mux, pattern, noop)
+		if err == nil {
+			t.Fatalf("Handle(%q) accepted a pattern that displaces /healthz", pattern)
+		}
+		if !strings.Contains(err.Error(), pattern) {
+			t.Fatalf("Handle(%q) error %q does not name the pattern", pattern, err)
+		}
+		for _, host := range []string{"example.com", "other.example.org"} {
+			req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+			req.Host = host
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"status":"ok"}` {
+				t.Fatalf("healthz for %q after rejected %q = %d %q", host, pattern, rec.Code, rec.Body.String())
+			}
+		}
+	}
+	accepted := []string{
+		"GET api.example.com/hooks/a",
+		"POST example.com/healthz",
+		"example.com/healthz/{rest...}",
+		"/hooks/b",
+	}
+	for _, pattern := range accepted {
+		if err := Handle(NewMux(), pattern, noop); err != nil {
+			t.Fatalf("Handle(%q) = %v; want nil", pattern, err)
+		}
+	}
+}
+
 // TestCORSVaryOriginOnEveryResponse checks that the middleware sends
 // Vary: Origin whatever the request Origin is, so a cache never serves a
 // response without CORS headers to a request from an allowed origin, and that

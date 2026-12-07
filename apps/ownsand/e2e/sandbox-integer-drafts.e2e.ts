@@ -95,3 +95,70 @@ describe("sandbox create integer drafts", () => {
     }
   }
 });
+
+describe("sandbox create TTL integer drafts", () => {
+  const fields = [
+    {
+      label: "Idle TTL (minutes)",
+      error: "The idle TTL must not be longer than the maximum TTL.",
+      negativeError: "Enter an idle TTL greater than zero.",
+      fixed: "30",
+      idleSeconds: 1800,
+      maxSeconds: 86400,
+    },
+    {
+      label: "Maximum TTL (hours)",
+      error: "The maximum TTL is at most 7 days (168 hours).",
+      negativeError: "Enter a maximum TTL greater than zero.",
+      fixed: "2",
+      idleSeconds: 3600,
+      maxSeconds: 7200,
+    },
+  ];
+  const nines = "9".repeat(309);
+  for (const field of fields) {
+    for (const [draft, error] of [
+      [nines, field.error],
+      [`-${nines}`, field.negativeError],
+    ] as const) {
+      for (const action of ["Enter", "Tab then Create"]) {
+        testCreateForm(
+          `keeps ${field.label} draft ${draft.slice(0, 5)} (${draft.length} chars) on ${action}`,
+          async ({ browser, screen, creates, attempts }) => {
+            const dialog = screen.getByRole("dialog", "Create a sandbox");
+            const input = dialog.getByLabel(field.label);
+            const submit = async () => {
+              if (action === "Enter") {
+                await browser.keyboard.press("Enter");
+              } else {
+                await browser.keyboard.press("Tab");
+                await dialog.getByRole("button", "Create").tap();
+              }
+            };
+
+            await input.fill(draft);
+            await submit();
+            await expect(dialog.getByText(error)).toBeVisible();
+            await expect(input).toHaveAttribute("aria-invalid", "true");
+            await expect(input).toHaveValue(draft);
+            expect(await attempts(), "CreateSandbox attempts").toBe(0);
+            expect(await creates()).toEqual([]);
+
+            await input.fill(field.fixed);
+            await submit();
+            await expect(browser).toHaveURL(/\/sandboxes\/[0-9a-f-]+$/);
+            const recorded = await creates();
+            expect(recorded).toHaveLength(1);
+            expect(await attempts(), "CreateSandbox attempts").toBe(1);
+            const request = fromJsonString(
+              CreateSandboxRequestSchema,
+              recorded[0]!.request,
+            );
+            expect(Number(request.idleTtl?.seconds)).toBe(field.idleSeconds);
+            expect(Number(request.maxTtl?.seconds)).toBe(field.maxSeconds);
+          },
+        );
+      }
+    }
+  }
+});

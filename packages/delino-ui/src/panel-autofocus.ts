@@ -130,9 +130,19 @@ function isSequentiallyFocusable(element: HTMLElement) {
   return !ancestor || ancestor.matches("[contenteditable='false']");
 }
 
+/**
+ * Report whether the element can receive automatic focus. A panel can render
+ * into another same-origin document, such as an iframe, whose elements are
+ * instances of that window's constructors, not of the global ones. Resolve the
+ * constructors and `getComputedStyle` from the element's own document view.
+ * An element in a document without a view cannot be checked, so it is not a
+ * target.
+ */
 function isTabbable(element: Element): element is HTMLElement {
+  const view = element.ownerDocument.defaultView;
   if (
-    !(element instanceof HTMLElement) ||
+    !view ||
+    !(element instanceof view.HTMLElement) ||
     !isSequentiallyFocusable(element) ||
     element.matches(":disabled") ||
     element.closest("[inert]")
@@ -141,7 +151,7 @@ function isTabbable(element: Element): element is HTMLElement {
   }
 
   if (
-    element instanceof HTMLInputElement &&
+    element instanceof view.HTMLInputElement &&
     element.type === "radio" &&
     element.name &&
     !element.checked
@@ -154,7 +164,7 @@ function isTabbable(element: Element): element is HTMLElement {
     if (
       Array.from(group).some(
         (radio) =>
-          radio instanceof HTMLInputElement &&
+          radio instanceof view.HTMLInputElement &&
           radio.type === "radio" &&
           radio.name === element.name &&
           radio.form === element.form &&
@@ -171,7 +181,7 @@ function isTabbable(element: Element): element is HTMLElement {
   }
   return (
     element.getClientRects().length > 0 &&
-    getComputedStyle(element).visibility !== "hidden"
+    view.getComputedStyle(element).visibility !== "hidden"
   );
 }
 

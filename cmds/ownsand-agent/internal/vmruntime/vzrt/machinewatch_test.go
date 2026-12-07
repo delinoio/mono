@@ -27,7 +27,8 @@ func TestMachineWatchReleasesEachDiscardedAttempt(t *testing.T) {
 		t.Cleanup(w.cancel)
 		m := &fakeMachine{terminal: true}
 		for range 2 {
-			if err := w.stop(m, testStopTimeout); err != nil {
+			err := returnsWithinDeadline(t, "stop", func() error { return w.stop(m, testStopTimeout) })
+			if err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -52,22 +53,30 @@ func TestMachineWatchRetainedWhenStopFails(t *testing.T) {
 	if err := w.stop(m, testStopTimeout); !errors.Is(err, rejected) {
 		t.Fatalf("stop error = %v, want %v", err, rejected)
 	}
+	// The watcher must still be active after the rejected stop, checked on its own
+	// so that it does not depend on which select case happens to be ready.
+	assertWatcherActive(t, w, "after a rejected stop")
 	select {
-	case <-w.done:
-		t.Fatal("the watcher exited after a rejected stop")
-	case <-w.exited:
-		t.Fatal("the rejected stop was reported as terminal")
 	case notify <- watchTestRunning:
 	case <-time.After(time.Second):
 		t.Fatal("the retained watcher did not read a state change")
+	}
+	assertWatcherActive(t, w, "after reading a state change")
+	if stops := fakeMachineStops(m); stops != 1 {
+		t.Fatalf("Stop called %d times before the retry, want 1", stops)
 	}
 
 	m.set(func(f *fakeMachine) {
 		f.stopErr = nil
 		f.stopEnds = true
 	})
-	if err := w.stop(m, testStopTimeout); err != nil {
+	err := returnsWithinDeadline(t, "the stop retry", func() error { return w.stop(m, testStopTimeout) })
+	if err != nil {
 		t.Fatal(err)
+	}
+	// The retry must reach the machine before the exit signal is accepted.
+	if stops := fakeMachineStops(m); stops != 2 {
+		t.Fatalf("Stop called %d times after the retry, want 2", stops)
 	}
 	select {
 	case <-w.exited:
@@ -79,6 +88,28 @@ func TestMachineWatchRetainedWhenStopFails(t *testing.T) {
 	default:
 		t.Fatal("the stop retry did not release the watcher")
 	}
+}
+
+// assertWatcherActive fails when the watcher has exited or ended, without blocking.
+func assertWatcherActive(t *testing.T, w *machineWatcher, when string) {
+	t.Helper()
+	select {
+	case <-w.exited:
+		t.Fatalf("the watcher signaled exit %s", when)
+	default:
+	}
+	select {
+	case <-w.done:
+		t.Fatalf("the watcher ended %s", when)
+	default:
+	}
+}
+
+// fakeMachineStops reads the number of Stop calls under the machine's lock.
+func fakeMachineStops(m *fakeMachine) int {
+	var stops int
+	m.set(func(f *fakeMachine) { stops = f.stops })
+	return stops
 }
 
 func TestMachineWatchSignalsTerminalEvents(t *testing.T) {
@@ -118,9 +149,51 @@ func TestMachineWatchCancellationDoesNotSignalExit(t *testing.T) {
 	}
 }
 
+// watchTestDeadline bounds every wait on the watcher so that a missing signal
+// fails the test locally instead of hanging until the package timeout.
+const watchTestDeadline = 5 * time.Second
+
+// waitSignal fails the test when ch is not closed within watchTestDeadline.
+func waitSignal(t *testing.T, ch <-chan struct{}, what string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(watchTestDeadline):
+		t.Fatalf("timed out waiting for %s", what)
+	}
+}
+
+// returnsWithinDeadline runs fn on its own goroutine and fails the test when fn
+// does not return within watchTestDeadline. A stuck goroutine stays blocked on the
+// watcher; the caller's t.Cleanup(w.cancel) ends the watcher independently of the
+// release join, so the goroutine still exits after the test fails. It returns the
+// error that fn returned.
+func returnsWithinDeadline(t *testing.T, what string, fn func() error) error {
+	t.Helper()
+	result := make(chan error, 1)
+	go func() { result <- fn() }()
+	select {
+	case err := <-result:
+		return err
+	case <-time.After(watchTestDeadline):
+		t.Fatalf("timed out waiting for %s to return", what)
+		return nil
+	}
+}
+
+// runRelease calls w.release with the local deadline of returnsWithinDeadline.
+func runRelease(t *testing.T, w *machineWatcher) {
+	t.Helper()
+	_ = returnsWithinDeadline(t, "release", func() error {
+		w.release()
+		return nil
+	})
+}
+
 func TestMachineWatchReleaseEndsIdleWatcher(t *testing.T) {
 	w := watchMachine(make(chan watchTestState), watchTestTerminal)
-	w.release()
+	t.Cleanup(w.cancel)
+	runRelease(t, w)
 	select {
 	case <-w.done:
 	default:
@@ -131,15 +204,16 @@ func TestMachineWatchReleaseEndsIdleWatcher(t *testing.T) {
 		t.Fatal("release was reported as a terminal event")
 	default:
 	}
-	w.release() // Safe to repeat.
+	runRelease(t, w) // Safe to repeat.
 }
 
 func TestMachineWatchReleaseAfterTerminalEvent(t *testing.T) {
 	notify := make(chan watchTestState, 1)
 	w := watchMachine(notify, watchTestTerminal)
+	t.Cleanup(w.cancel)
 	notify <- watchTestStopped
-	<-w.exited
-	w.release()
+	waitSignal(t, w.exited, "the terminal event to signal exit")
+	runRelease(t, w)
 	select {
 	case <-w.done:
 	default:

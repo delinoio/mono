@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -470,34 +471,98 @@ func TestEndStreamsUnblocksGatedWatch(t *testing.T) {
 	}
 }
 
-func TestGatedWatchReleaseStillStreamsFirstEvent(t *testing.T) {
-	t.Parallel()
+// newGatedWatch gates the next watch of a fresh fake and opens it through
+// openGatedWatch, whose request deadline makes a missing first event fail the
+// test instead of blocking until the package timeout. It returns the fake, the
+// channel that releases the gate and the response.
+func newGatedWatch(t *testing.T) (*Fake, chan struct{}, *http.Response) {
+	t.Helper()
 
 	fake := New(t, "token", "outpost")
 	ready := make(chan struct{})
 	fake.GateNextWatch(ready)
+	resp, _ := openGatedWatch(t, fake, "")
+	return fake, ready, resp
+}
 
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, fake.Server.URL+"/opbeta/outposts/devins?watch=true&outpost="+url.QueryEscape(fake.OutpostID), nil)
-	if err != nil {
-		t.Fatal(err)
+// firstWatchSessionID returns the session id of the first data event on a
+// watch body. It fails when the body ends, or the request deadline expires,
+// before a data event arrives.
+func firstWatchSessionID(body io.Reader) (string, error) {
+	scanner := bufio.NewScanner(body)
+	for scanner.Scan() {
+		payload, ok := strings.CutPrefix(scanner.Text(), "data: ")
+		if !ok {
+			continue
+		}
+		var event struct {
+			Object struct {
+				Metadata struct {
+					SessionID string `json:"session_id"`
+				} `json:"metadata"`
+			} `json:"object"`
+		}
+		if err := json.Unmarshal([]byte(payload), &event); err != nil {
+			return "", fmt.Errorf("decode first event: %w", err)
+		}
+		return event.Object.Metadata.SessionID, nil
 	}
-	req.Header.Set("Authorization", "Bearer token")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
+	if err := scanner.Err(); err != nil {
+		return "", fmt.Errorf("read first event: %w", err)
 	}
-	defer resp.Body.Close()
+	return "", errors.New("watch ended without a data event")
+}
+
+func TestGatedWatchReleaseStillStreamsFirstEvent(t *testing.T) {
+	t.Parallel()
+
+	fake, ready, resp := newGatedWatch(t)
 
 	fake.AddSession("ses-1", true)
 	close(ready)
 
-	buf := make([]byte, 5)
-	if _, err := io.ReadFull(resp.Body, buf); err != nil {
-		t.Fatalf("read first event: %v", err)
+	got, err := firstWatchSessionID(resp.Body)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if string(buf) != "data:" {
-		t.Fatalf("first bytes = %q, want data event", buf)
+	if got != "ses-1" {
+		t.Fatalf("first event session = %q, want %q", got, "ses-1")
 	}
+}
+
+// TestFirstWatchSessionIDRejectsMissingAndUnrelatedEvents checks that the
+// first-event helper behind the test above fails on a watch that ends without
+// an event and reports the session of an unrelated event.
+func TestFirstWatchSessionIDRejectsMissingAndUnrelatedEvents(t *testing.T) {
+	t.Parallel()
+
+	t.Run("missing event", func(t *testing.T) {
+		t.Parallel()
+
+		fake, ready, resp := newGatedWatch(t)
+		close(ready)
+		fake.EndStreams()
+
+		if got, err := firstWatchSessionID(resp.Body); err == nil {
+			t.Fatalf("first event session = %q, want an error for a watch without events", got)
+		}
+	})
+
+	t.Run("unrelated session", func(t *testing.T) {
+		t.Parallel()
+
+		fake, ready, resp := newGatedWatch(t)
+		fake.AddSession("ses-other", true)
+		close(ready)
+
+		got, err := firstWatchSessionID(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got == "ses-1" {
+			t.Fatalf("first event session = %q, want an unrelated session", got)
+		}
+	})
 }
 
 // TestGatedWatchKeepsEveryAnnouncedEventInOrder holds a watch at its gate,

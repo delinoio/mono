@@ -130,8 +130,10 @@ func TestInstallRejectsSymlinkedRequiredEntries(t *testing.T) {
 	}{
 		{macOS, macOSFiles, images.MacOSHardwareModel},
 		{windows, []string{images.WindowsDisk}, images.WindowsDisk},
+		{macOS, macOSFiles, images.MetadataFile},
+		{windows, []string{images.WindowsDisk}, images.MetadataFile},
 	} {
-		t.Run(tt.guestOS.String(), func(t *testing.T) {
+		t.Run(tt.guestOS.String()+"/"+tt.linked, func(t *testing.T) {
 			dir, err := images.Dir(t.TempDir(), tt.guestOS)
 			if err != nil {
 				t.Fatal(err)
@@ -337,6 +339,64 @@ func TestMacOSImageRecoveryRejectsLinkedStorage(t *testing.T) {
 			}
 			if got, err := os.ReadFile(target); err != nil || string(got) != "current" {
 				t.Fatalf("linked target = %q, %v, want unchanged contents", got, err)
+			}
+		})
+	}
+}
+
+func TestImageSelectionRejectsLinkedMetadata(t *testing.T) {
+	for _, tt := range []struct {
+		guestOS ownsandv1.GuestOs
+		files   []string
+	}{
+		{macOS, macOSFiles},
+		{windows, []string{images.WindowsDisk}},
+	} {
+		t.Run(tt.guestOS.String(), func(t *testing.T) {
+			root := t.TempDir()
+			dir, err := images.Dir(root, tt.guestOS)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeImageFiles(t, dir, "current", tt.guestOS, tt.files)
+			// The metadata of the installed generation links to a file outside it.
+			file := filepath.Join(dir, images.MetadataFile)
+			target := filepath.Join(root, "metadata-target")
+			if err := os.Rename(file, target); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, file); err != nil {
+				t.Skipf("cannot create a symlink on this system: %v", err)
+			}
+			if images.Complete(dir, tt.guestOS) {
+				t.Fatal("image with linked metadata is complete")
+			}
+			if res := images.ProbeBaseImage(t.Context(), dir, tt.guestOS); res.State != images.ProbeAbsent || !errors.Is(res.Err, images.ErrIncompleteBaseImage) {
+				t.Fatalf("probe with linked metadata = %v, %v; want absent with ErrIncompleteBaseImage", res.State, res.Err)
+			}
+			if _, err := images.Resolve(dir, tt.guestOS); err == nil || !strings.Contains(err.Error(), images.MetadataFile+" is not a regular file") {
+				t.Fatalf("Resolve with linked metadata = %v, want a not-a-regular-file error", err)
+			}
+			err = images.WithBaseImage(t.Context(), dir, tt.guestOS, func() error {
+				t.Error("WithBaseImage read an image with linked metadata")
+				return nil
+			})
+			if !errors.Is(err, images.ErrIncompleteBaseImage) {
+				t.Fatalf("WithBaseImage with linked metadata = %v, want ErrIncompleteBaseImage", err)
+			}
+			if res, err := images.Recover(dir, tt.guestOS); err != nil || res != images.RecoverNoBackup {
+				t.Fatalf("Recover without backup = %v, %v", res, err)
+			}
+
+			// A complete backup replaces the linked generation.
+			writeImageFiles(t, images.OldDir(dir), "backup", tt.guestOS, tt.files)
+			if res := images.ProbeBaseImage(t.Context(), dir, tt.guestOS); res.State != images.ProbePresent || res.Metadata.Source != "backup" {
+				t.Fatalf("probe with linked metadata and a backup = %+v; want present from the backup", res)
+			}
+			assertImageFiles(t, dir, "backup", tt.guestOS, tt.files)
+			assertAbsent(t, images.OldDir(dir))
+			if got, err := os.ReadFile(target); err != nil || !strings.Contains(string(got), "current") {
+				t.Fatalf("linked metadata target = %q, %v, want unchanged contents", got, err)
 			}
 		})
 	}

@@ -445,6 +445,8 @@ func waitSnapshotReport(t *testing.T, done <-chan snapshotReportOutcome) snapsho
 func TestStateReportCopyRecoveryWithOrganizationDeletion(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
+	// The state report and the organization deletion wait together.
+	requireRacePoolCapacity(t, env.DB.Pool, copyRecoveryRaceMinPoolConns)
 	org := env.NewOrg("alice")
 	_, _ = setupAgent(t, env, org, nil)
 	snapID := exportedSnapshot(t, org)

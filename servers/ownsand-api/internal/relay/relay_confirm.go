@@ -4,6 +4,7 @@ package relay
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -25,16 +26,31 @@ import (
 // take precedence. A ready result records whether the
 // transport finished before the deadline, even if the waiter resumed later.
 // The writer publishes the result before it runs onWritten.
-// A frame that is queued when ctx ends may still be written later. The caller
-// then closes the stream.
+// A frame that is queued when ctx ends or its deadline passes is not sent: the
+// writer checks both right before it starts the transport send and discards an
+// expired frame without a transport write and without accounting (onWritten
+// does not run, and the frame's usage registration is released as for any
+// discard). A send that already started is not interrupted and keeps its
+// outcome. The caller then closes the stream.
 func (s *Stream) SendConfirmed(ctx context.Context, f *ownsandv1.DataFrame, onWritten func([]WireWrite), acceptance time.Duration) error {
 	deadline, _ := ctx.Deadline()
 	w := &confirmedWrite{stream: s, deadline: deadline, acceptance: acceptance, done: make(chan writeResult, 1)}
+	// The caller can return and unregister the waiter while the frame is still
+	// queued, so the frame itself carries the expiry check for the writer.
+	expired := func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !deadline.IsZero() && !time.Now().Before(deadline) {
+			return context.DeadlineExceeded
+		}
+		return nil
+	}
 	// Register before the frame can reach the writer. The pointer identifies
 	// the frame, and a caller never queues the same frame twice.
 	s.conn.writeWaiters.Store(f, w)
 	defer s.conn.writeWaiters.Delete(f)
-	if err := s.SendMetered(ctx, f, onWritten); err != nil {
+	if err := s.sendFrame(ctx, outFrame{frame: f, onWritten: onWritten, expired: expired}); err != nil {
 		return err
 	}
 	return w.wait(ctx)
@@ -78,9 +94,19 @@ func (w *confirmedWrite) wait(ctx context.Context) error {
 type writeResult struct {
 	transportErr error
 	completedAt  time.Time
+	// skipped is the context error of a frame that expired in the queue. The
+	// writer did not send it.
+	skipped error
 }
 
+// errSendSkipped is returned by sendMeasured for an expired frame that the
+// writer discarded without a transport send. It is not a connection failure.
+var errSendSkipped = errors.New("relay frame expired before the transport send")
+
 func (r writeResult) requestError(deadline time.Time) error {
+	if r.skipped != nil {
+		return r.skipped
+	}
 	if r.transportErr != nil {
 		return ErrConnClosed
 	}
@@ -133,7 +159,22 @@ func recordExecSendTime(ch chan<- time.Time, at time.Time) {
 // receipt that dispatch judges between the publication and the lock applies
 // the recorded start first (see applyPendingAcceptance), so it is never
 // evaluated against an unset window.
+//
+// A frame whose sender expired while the frame waited in the queue is not
+// sent. sendMeasured publishes the context error to the waiter, skips the
+// transport send and the byte accounting, and returns errSendSkipped. The
+// caller still runs the frame's onDone as for any discard.
 func (c *Conn) sendMeasured(of outFrame, send func(*ownsandv1.DataFrame) error) error {
+	if of.expired != nil {
+		if err := of.expired(); err != nil {
+			if v, ok := c.writeWaiters.Load(of.frame); ok {
+				if w, _ := v.(*confirmedWrite); w != nil {
+					w.done <- writeResult{skipped: err}
+				}
+			}
+			return errSendSkipped
+		}
+	}
 	probe := c.execSend.Load()
 	matchesProbe := probe.matches(of.frame)
 	v, _ := c.writeWaiters.Load(of.frame)

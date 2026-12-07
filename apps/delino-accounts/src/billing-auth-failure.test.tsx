@@ -16,6 +16,7 @@ import {
 import {
   ACCOUNT_ID,
   addInvitations,
+  addInvoices,
   ADMIN,
   createFakeApi,
   OWNER,
@@ -200,6 +201,44 @@ describe("invoices", () => {
     ]);
     expect(document.querySelector(".notice-error")).toBeNull();
     expect(screen.queryByRole("button", SIGN_IN)).toBeNull();
+  });
+
+  test("a slow success of an older open keeps the notice of a newer failed open", async () => {
+    const stub = stubWindowOpen();
+    restoreWindowOpen = stub.restore;
+    let release!: () => void;
+    const { api } = await renderAccount(ADMIN, (fake) => {
+      addInvoices(fake.accounts.get(ACCOUNT_ID)!, 1);
+      // Holds every authorized response, so the first open settles late.
+      fake.gates.set(
+        "GetInvoiceUrl",
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+      );
+    });
+    await openTab("Invoices");
+    const list = await screen.findByRole("list", { name: "Invoices" });
+    const buttons = within(list).getAllByRole("button", {
+      name: /^Open invoice dated /,
+    });
+    expect(buttons).toHaveLength(2);
+    // The older open waits for the held response.
+    await click(buttons[0]!);
+    expect(calls(api, "GetInvoiceUrl")).toHaveLength(1);
+    // The newer open fails immediately with an ended session.
+    api.failNext.set("GetInvoiceUrl", unauthenticated());
+    await click(buttons[1]!);
+    expectSessionNotice();
+    // The older open succeeds late.
+    await act(async () => {
+      release();
+    });
+    await settle(60);
+    expect(stub.tabs).toHaveLength(2);
+    expect(stub.tabs[0]!.replaced).toHaveLength(1);
+    expect(stub.tabs[1]!.closeCalls).toBe(1);
+    expectSessionNotice();
   });
 });
 

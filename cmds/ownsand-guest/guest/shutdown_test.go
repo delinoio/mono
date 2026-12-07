@@ -661,17 +661,32 @@ func TestPeriodicWriteSweepRetainsStateDirDuringConcurrentClose(t *testing.T) {
 	staging := tempPath(target, req.GetWriteId())
 	record := h.srv.writes.recordPath(req.GetWriteId())
 
-	entered := make(chan struct{})
-	resume := make(chan struct{})
-	release := sync.OnceFunc(func() { close(resume) })
-	defer release()
+	// Two checkpoints hold the sweep in turn: first at the staging deletion,
+	// then at the record removal that ends the cleanup. Cleanup releases both
+	// when the test fails before it does.
+	stagingEntered := make(chan struct{})
+	stagingResume := make(chan struct{})
+	releaseStaging := sync.OnceFunc(func() { close(stagingResume) })
+	defer releaseStaging()
 	h.srv.writes.removeFile = func(path string) error {
-		close(entered)
-		<-resume
+		close(stagingEntered)
+		<-stagingResume
 		return os.Remove(path)
 	}
+	recordEntered := make(chan struct{})
+	recordResume := make(chan struct{})
+	markRecordEntered := sync.OnceFunc(func() { close(recordEntered) })
+	releaseRecord := sync.OnceFunc(func() { close(recordResume) })
+	defer releaseRecord()
+	h.srv.writes.removeRecord = func(path string) error {
+		if path == record {
+			markRecordEntered()
+			<-recordResume
+		}
+		return removeWriteRecord(path)
+	}
 	h.clock.Advance(time.Hour)
-	waitStarted(t, entered)
+	waitStarted(t, stagingEntered)
 
 	closed := make(chan struct{})
 	go func() {
@@ -684,17 +699,59 @@ func TestPeriodicWriteSweepRetainsStateDirDuringConcurrentClose(t *testing.T) {
 	}()
 	waitClosed(t, closed)
 	requireStateDirBusy(t, dir)
-	release()
-	replacement := openReplacement(t, Config{StateDir: dir}, 10*time.Second)
 
+	// The staging file is gone, but the sweep still has to remove the record.
+	// The state lock must stay held until it does.
+	releaseStaging()
+	waitStarted(t, recordEntered)
+	requireStateDirLocked(t, dir)
+	releaseRecord()
+
+	// Take the lock without starting a server: the sweep must have removed the
+	// staging file and the record before it released the directory.
+	lock := acquireStateLock(t, dir, 10*time.Second)
 	for _, path := range []string{staging, record} {
 		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("expired staging file or recovery record %s: %v", path, err)
+			lock.release()
+			t.Fatalf("expired staging file or recovery record %s survived the lock release: %v", path, err)
 		}
 	}
+	lock.release()
+
+	replacement := openReplacement(t, Config{StateDir: dir}, 10*time.Second)
 	h.srv.Close()
 	requireStateDirBusy(t, replacement.cfg.StateDir)
 	t.Log("shutdown kept the state directory locked until the periodic write sweep finished")
+}
+
+// requireStateDirLocked fails unless another holder owns the state lock. It
+// probes the lock directly and does not start a server.
+func requireStateDirLocked(t *testing.T, dir string) {
+	t.Helper()
+	lock, err := lockStateDir(dir)
+	if err == nil {
+		lock.release()
+	}
+	if !errors.Is(err, ErrStateDirInUse) {
+		t.Fatalf("state lock probe: %v, want ErrStateDirInUse", err)
+	}
+}
+
+// acquireStateLock takes the state lock directly once the holder released it.
+// It waits at most wait and does not start a server.
+func acquireStateLock(t *testing.T, dir string, wait time.Duration) *stateLock {
+	t.Helper()
+	deadline := time.Now().Add(wait)
+	for {
+		lock, err := lockStateDir(dir)
+		if err == nil {
+			return lock
+		}
+		if !errors.Is(err, ErrStateDirInUse) || time.Now().After(deadline) {
+			t.Fatalf("state lock after the sweep: %v", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 func TestWriteCloseRejectsNewWork(t *testing.T) {

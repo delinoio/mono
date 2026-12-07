@@ -150,15 +150,69 @@ build_go() {
   CGO_ENABLED=0 GOOS="$1" GOARCH="$2" exec go build "${@:3}"
 }
 
+# Succeeds when Docker would not read the bind source $1 back unchanged from a
+# --mount value. Docker trims the value of every field, and rejects a field
+# whose value has leading or trailing whitespace. The CSV reader also turns a
+# carriage return and line feed pair into one line feed. The whitespace is the
+# set of Go's strings.TrimSpace, spelled as UTF-8 bytes so the result does not
+# depend on the locale of the host.
+bind_source_needs_alias() {
+  local space
+  case "$1" in
+    *$'\r'*) return 0 ;;
+  esac
+  for space in ' ' $'\t' $'\n' $'\v' $'\f' \
+    $'\xc2\x85' $'\xc2\xa0' $'\xe1\x9a\x80' \
+    $'\xe2\x80\x80' $'\xe2\x80\x81' $'\xe2\x80\x82' $'\xe2\x80\x83' \
+    $'\xe2\x80\x84' $'\xe2\x80\x85' $'\xe2\x80\x86' $'\xe2\x80\x87' \
+    $'\xe2\x80\x88' $'\xe2\x80\x89' $'\xe2\x80\x8a' $'\xe2\x80\xa8' \
+    $'\xe2\x80\xa9' $'\xe2\x80\xaf' $'\xe2\x81\x9f' $'\xe3\x80\x80'; do
+    case "$1" in
+      "$space"* | *"$space") return 0 ;;
+    esac
+  done
+  return 1
+}
+
+# Number of bind sources that got an alias, so that each alias has its own name.
+bind_mount_alias_count=0
+
 # Sets bind_mount_arg to a `docker create --mount` value that binds the host
 # path $1 at the container path $2, read-only when $3 is ro. Unlike `-v`, the
 # value never splits on a colon in the host path. Docker reads --mount as CSV,
 # so a source with a comma, a double quote or a line break is quoted as one
 # CSV field with doubled quotes. The result goes into a variable because
 # command substitution would trim trailing line breaks of the path.
+#
+# A source that Docker would trim or rewrite (see bind_source_needs_alias) goes
+# through a symbolic link in $stage/mount-alias. The link names the same host
+# directory by a path that Docker reads unchanged, and the stage cleanup
+# removes it. The wrapper fails before it creates a container when no such
+# link can exist: the link path itself must be safe, so a stage path with a
+# carriage return has none. The source must be an absolute path.
 bind_mount_arg=
 set_bind_mount_arg() {
-  local source="$1" field
+  local source="$1" field alias_dir="${stage:-}/mount-alias" alias
+  if bind_source_needs_alias "$source"; then
+    case "$source" in
+      /*) ;;
+      *)
+        echo "cannot bind the relative path to Docker: $source" >&2
+        exit 1
+        ;;
+    esac
+    bind_mount_alias_count=$((bind_mount_alias_count + 1))
+    alias="$alias_dir/$bind_mount_alias_count"
+    if [ -z "${stage:-}" ] || bind_source_needs_alias "$alias"; then
+      echo "cannot bind the path to Docker, which would change it: $source" >&2
+      exit 1
+    fi
+    if ! { mkdir -p -- "$alias_dir" && ln -s -- "$source" "$alias"; }; then
+      echo "could not link the path for Docker: $source" >&2
+      exit 1
+    fi
+    source="$alias"
+  fi
   field="source=$source"
   case "$source" in
     *[,\"$'\n\r']*) field="\"source=${source//\"/\"\"}\"" ;;

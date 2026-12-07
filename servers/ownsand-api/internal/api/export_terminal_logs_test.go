@@ -70,8 +70,10 @@ func TestSnapshotExportTerminalLogsAfterCommit(t *testing.T) {
 			testExportResultCommitLogs(t, tc.state, tc.result)
 		})
 	}
-	t.Run("replacement claim and stale result", testReplacementClaimExportLogs)
-	t.Run("replacement report", testReplacementReportExportLogs)
+	t.Run("replacement claim and stale result", func(t *testing.T) { testReplacementClaimExportLogs(t, false) })
+	t.Run("replacement claim commit rejection and stale result", func(t *testing.T) { testReplacementClaimExportLogs(t, true) })
+	t.Run("replacement report", func(t *testing.T) { testReplacementReportExportLogs(t, false) })
+	t.Run("replacement report commit rejection", func(t *testing.T) { testReplacementReportExportLogs(t, true) })
 }
 
 func testExportResultCommitLogs(t *testing.T, terminal ownsandv1.SnapshotExportState, complete bool) {
@@ -139,7 +141,11 @@ func testExportResultCommitLogs(t *testing.T, terminal ownsandv1.SnapshotExportS
 	t.Logf("rejected COMMIT preserved EXPORTING, the old manifest and no cleanup job or terminal log. Retry committed %s and logged one %s", terminal, event.Message)
 }
 
-func checkRolledBackExport(t *testing.T, env *testenv.Env, org *testenv.Org, snapshotID, commandID, channelID string) {
+// checkRolledBackExport checks that a rejected transaction left the attempt
+// commandID EXPORTING on channelID with no clean-up job and that the snapshot
+// logged only the terminal records in want, which are the failures of other
+// attempts that the rejected transaction itself did not log.
+func checkRolledBackExport(t *testing.T, env *testenv.Env, org *testenv.Org, snapshotID, commandID, channelID string, want ...exportLog) {
 	t.Helper()
 	if got := snapshotExportState(t, org.OwnerClient, org.ID, snapshotID); got != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING {
 		t.Fatalf("rolled back export state = %v, want EXPORTING", got)
@@ -150,7 +156,7 @@ func checkRolledBackExport(t *testing.T, env *testenv.Env, org *testenv.Org, sna
 	if _, ok := cleanupJobs(t, env)[attemptPrefixOf(org.ID, snapshotID, commandID)]; ok {
 		t.Fatal("rolled back export left a cleanup job")
 	}
-	checkTerminalExportLogs(t, env, snapshotID)
+	checkTerminalExportLogs(t, env, snapshotID, want...)
 }
 
 func checkExportManifest(t *testing.T, env *testenv.Env, snapshotID string, hash []byte) {
@@ -160,7 +166,14 @@ func checkExportManifest(t *testing.T, env *testenv.Env, snapshotID string, hash
 	}
 }
 
-func testReplacementClaimExportLogs(t *testing.T) {
+// testReplacementClaimExportLogs rejects the claim of a replacement export
+// attempt, either as a failing UPDATE statement or, with commitFault, at
+// COMMIT after the UPDATE succeeded, and then lets a retry commit it. A
+// rejected claim must leave no owner_channel_replaced failure of the old
+// attempt in the logs. A COMMIT that PostgreSQL rejected leaves the old
+// attempt in place, so the new attempt runs no claim recovery and logs no
+// claim_commit_failed either.
+func testReplacementClaimExportLogs(t *testing.T, commitFault bool) {
 	env := testenv.New(t)
 	org := env.NewOrg("alice")
 	snapshotID, agent := exportingSnapshot(t, env, org)
@@ -173,15 +186,32 @@ func testReplacementClaimExportLogs(t *testing.T) {
 	if _, err := env.DB.Pool.Exec(t.Context(), "UPDATE snapshots SET export_channel_id = $2 WHERE snapshot_id = $1", snapshotID, oldChannelID); err != nil {
 		t.Fatal(err)
 	}
-	fault := newUpdateFault(t, env, "reject_export_claim", "snapshots",
-		fmt.Sprintf("NEW.snapshot_id = '%s' AND NEW.export_command_id IS DISTINCT FROM OLD.export_command_id", snapshotID))
+	claimPredicate := fmt.Sprintf("NEW.snapshot_id = '%s' AND NEW.export_command_id IS DISTINCT FROM OLD.export_command_id", snapshotID)
+	var fault *updateFault
+	if commitFault {
+		fault = newCommitFault(t, env, "reject_export_claim", "snapshots", claimPredicate)
+	} else {
+		fault = newUpdateFault(t, env, "reject_export_claim", "snapshots", claimPredicate)
+	}
 	fault.on("23514", 1)
 
 	_, err = org.OwnerClient.Snapshot.ExportSnapshot(t.Context(), connect.NewRequest(&ownsandv1.ExportSnapshotRequest{OrganizationId: org.ID, SnapshotId: snapshotID}))
 	if connect.CodeOf(err) != connect.CodeInternal || fault.calls() != 1 {
 		t.Fatalf("replacement RPC = %v, trigger calls = %d, want internal and one trigger call", err, fault.calls())
 	}
+	// PostgreSQL rejected the COMMIT, so the claim never committed and the
+	// server runs no claim recovery: the rejected attempt logs no failure
+	// and records no cleanup job (the unsent attempt has no upload URL).
+	if got := snapshotExportLogs(env, snapshotID, "export_failed"); len(got) != 0 {
+		t.Fatalf("export failure logs after the rejected claim = %+v, want none", got)
+	}
+	if jobs := cleanupJobs(t, env); len(jobs) != 0 {
+		t.Fatalf("rejected claim recorded cleanup jobs: %v", jobs)
+	}
 	checkRolledBackExport(t, env, org, snapshotID, first, oldChannelID)
+	if started := snapshotExportLogs(env, snapshotID, "export_started"); len(started) != 1 || started[0].CommandID != first {
+		t.Fatalf("export start logs after the rejected claim = %+v, want only the original start", started)
+	}
 	waitExportCommands(t, agent, 1)
 
 	fault.off()
@@ -194,9 +224,12 @@ func testReplacementClaimExportLogs(t *testing.T) {
 	}
 	failureEvent := exportLog{Message: "export_failed", Level: "WARN", SnapshotID: snapshotID, CommandID: first, Reason: "owner_channel_replaced"}
 	startEvent := exportLog{Message: "export_started", Level: "INFO", SnapshotID: snapshotID, CommandID: second}
-	events := snapshotExportLogs(env, snapshotID, "export_started", "export_failed")
-	if len(events) != 3 || events[1] != failureEvent || events[2] != startEvent {
-		t.Fatalf("export logs = %+v, want the original start, old attempt failure and replacement start in order", events)
+	// The failure of the old attempt comes after the records of the rejected
+	// claim and before the replacement start, exactly once.
+	wantEvents := []exportLog{{Message: "export_started", Level: "INFO", SnapshotID: snapshotID, CommandID: first}}
+	wantEvents = append(wantEvents, failureEvent, startEvent)
+	if events := snapshotExportLogs(env, snapshotID, "export_started", "export_failed"); !slices.Equal(events, wantEvents) {
+		t.Fatalf("export logs = %+v, want %+v", events, wantEvents)
 	}
 	if _, ok := cleanupJobs(t, env)[attemptPrefixOf(org.ID, snapshotID, first)]; !ok {
 		t.Fatal("committed replacement did not record the old attempt's cleanup job")
@@ -220,10 +253,16 @@ func testReplacementClaimExportLogs(t *testing.T) {
 	if got := snapshotExportState(t, org.OwnerClient, org.ID, snapshotID); got != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING {
 		t.Fatalf("state after the stale result = %v, want EXPORTING", got)
 	}
-	t.Log("rejected replacement claim produced no terminal log or cleanup job. Committed replacement logged the old failure before the new start. A late result logged only the stale diagnostic")
+	t.Log("rejected replacement claim produced no owner_channel_replaced log or cleanup job. Committed replacement logged the old failure once before the new start. A late result logged only the stale diagnostic")
 }
 
-func testReplacementReportExportLogs(t *testing.T) {
+// testReplacementReportExportLogs rejects the state report of a replacement
+// channel that would fail two exporting attempts, either with a failing
+// device UPDATE statement or, with commitFault, at COMMIT after both snapshot
+// UPDATEs succeeded, and then lets the next report commit. The rejected report
+// must leave no owner_channel_replaced log, and the committed one logs each
+// abandoned attempt exactly once.
+func testReplacementReportExportLogs(t *testing.T, commitFault bool) {
 	env := testenv.New(t)
 	org := env.NewOrg("alice")
 	firstSnapshotID, agent := exportingSnapshot(t, env, org)
@@ -250,19 +289,33 @@ func testReplacementReportExportLogs(t *testing.T) {
 	secondCommand := waitExportCommands(t, agent, 2)[1]
 
 	agent.Close()
-	// Disconnect and offline sweeps only move state away from ONLINE.
-	// Authentication and capability reports do not assign state.
-	for _, stmt := range []string{
-		`CREATE FUNCTION reject_export_report() RETURNS trigger LANGUAGE plpgsql AS $$
-			BEGIN
-				RAISE EXCEPTION 'test: final device update rejected';
-			END $$`,
-		fmt.Sprintf(`CREATE TRIGGER reject_export_report BEFORE UPDATE OF state ON devices FOR EACH ROW
-			WHEN (NEW.device_id = '%s' AND NEW.state = %d)
-			EXECUTE FUNCTION reject_export_report()`, agent.Device.ID, ownsandv1.DeviceState_DEVICE_STATE_ONLINE),
-	} {
-		if _, err := env.DB.Pool.Exec(t.Context(), stmt); err != nil {
-			t.Fatal(err)
+	var fault *updateFault
+	removeFault := func() {}
+	if commitFault {
+		fault = newCommitFault(t, env, "reject_export_report", "snapshots",
+			fmt.Sprintf("NEW.snapshot_id IN ('%s', '%s') AND NEW.export_state = %d", firstSnapshotID, secondSnapshotID, ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORT_FAILED))
+		fault.on("23514", 1)
+		removeFault = fault.off
+	} else {
+		// Disconnect and offline sweeps only move state away from ONLINE.
+		// Authentication and capability reports do not assign state.
+		for _, stmt := range []string{
+			`CREATE FUNCTION reject_export_report() RETURNS trigger LANGUAGE plpgsql AS $$
+				BEGIN
+					RAISE EXCEPTION 'test: final device update rejected';
+				END $$`,
+			fmt.Sprintf(`CREATE TRIGGER reject_export_report BEFORE UPDATE OF state ON devices FOR EACH ROW
+				WHEN (NEW.device_id = '%s' AND NEW.state = %d)
+				EXECUTE FUNCTION reject_export_report()`, agent.Device.ID, ownsandv1.DeviceState_DEVICE_STATE_ONLINE),
+		} {
+			if _, err := env.DB.Pool.Exec(t.Context(), stmt); err != nil {
+				t.Fatal(err)
+			}
+		}
+		removeFault = func() {
+			if _, err := env.DB.Pool.Exec(t.Context(), "DROP TRIGGER reject_export_report ON devices"); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	agent.OpenChannel()
@@ -271,13 +324,16 @@ func testReplacementReportExportLogs(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("replacement channel stayed open after its failed initial report")
 	}
-	waitLog(t, env, "test: final device update rejected")
+	if commitFault {
+		testenv.Eventually(t, "rejected report commit", func() bool { return fault.calls() >= 1 })
+		waitLog(t, env, "injected fault")
+	} else {
+		waitLog(t, env, "test: final device update rejected")
+	}
 	checkRolledBackExport(t, env, org, firstSnapshotID, firstCommand, oldChannel)
 	checkRolledBackExport(t, env, org, secondSnapshotID, secondCommand, oldChannel)
 
-	if _, err := env.DB.Pool.Exec(t.Context(), "DROP TRIGGER reject_export_report ON devices"); err != nil {
-		t.Fatal(err)
-	}
+	removeFault()
 	agent.Connect()
 	for _, attempt := range []struct{ snapshotID, commandID string }{
 		{firstSnapshotID, firstCommand},

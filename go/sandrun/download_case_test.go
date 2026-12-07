@@ -895,13 +895,18 @@ func TestDownloadArchiveDistinctHardLink(t *testing.T) {
 			// even though it shares the original file's identity before replacement.
 			result := t.TempDir()
 			extractor := archiveExtractor{fileLimit: 100, totalLimit: 1000, link: (*os.Root).Link}
-			_, err := extractor.extractArchive(t.Context(), tarOf(t,
+			stats, err := extractor.extractArchive(t.Context(), tarOf(t,
 				&tar.Header{Name: tc.first, Typeflag: tar.TypeReg, Mode: 0o644, Size: 2},
 				&tar.Header{Name: tc.second, Typeflag: tar.TypeLink, Linkname: tc.first},
 				&tar.Header{Name: tc.second, Typeflag: tar.TypeReg, Mode: 0o644, Size: 3},
 			), result)
 			if err != nil {
 				t.Fatal(err)
+			}
+			// A real hard link writes no bytes of its own; the copy fallback for a
+			// failed link would add the linked file's bytes and make this 7.
+			if stats.bytes != 5 {
+				t.Fatalf("extracted %d bytes, want 5 (the hard link must not be copied)", stats.bytes)
 			}
 			checkDownloadedFiles(t, result, []string{tc.first, tc.second}, []string{"xx", "xxx"})
 		})
@@ -1012,6 +1017,9 @@ func TestReplacePathSerializesAliasedSpellings(t *testing.T) {
 				if err := <-otherDone; err != nil {
 					t.Errorf("separate parent publication error = %v", err)
 				}
+				if err := <-unrelatedDone; err != nil {
+					t.Errorf("unrelated publication error = %v", err)
+				}
 				if err := <-aliasDone; err != nil {
 					t.Errorf("aliased publication error = %v", err)
 				}
@@ -1026,6 +1034,9 @@ func TestReplacePathSerializesAliasedSpellings(t *testing.T) {
 			}
 			if content, err := os.ReadFile(otherDest); err != nil || string(content) != "other" {
 				t.Errorf("separate destination = %q, %v, want other", content, err)
+			}
+			if content, err := os.ReadFile(unrelatedDest); err != nil || string(content) != "unrelated" {
+				t.Errorf("unrelated destination = %q, %v, want unrelated", content, err)
 			}
 		})
 	}

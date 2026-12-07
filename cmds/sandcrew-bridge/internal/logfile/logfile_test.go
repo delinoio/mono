@@ -6,12 +6,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
+	"slices"
 	"testing"
 )
 
 func TestRotatesWithOnePreviousFile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "bridge.log")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "bridge.log")
 	f, err := Open(path, 10)
 	if err != nil {
 		t.Fatal(err)
@@ -27,12 +28,20 @@ func TestRotatesWithOnePreviousFile(t *testing.T) {
 	if string(current) != "cccc\ndddd\n" || string(previous) != "aaaa\nbbbb\n" {
 		t.Fatalf("current %q, previous %q", current, previous)
 	}
-	matches, _ := filepath.Glob(path + "*")
-	if len(matches) != 2 {
-		t.Fatalf("files %v, want bridge.log and bridge.log.1", matches)
+	// Compare literal directory entry names: a glob over the full temp path
+	// would treat a TMPDIR containing glob metacharacters or ".2" as a pattern
+	// or a rotation file.
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if strings.Contains(strings.Join(matches, ","), ".2") {
-		t.Fatal("more than one previous file")
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	slices.Sort(names)
+	if want := []string{"bridge.log", "bridge.log.1"}; !slices.Equal(names, want) {
+		t.Fatalf("files %v, want %v", names, want)
 	}
 }
 

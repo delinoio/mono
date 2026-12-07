@@ -1,13 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, test } from "@rstest/core";
+import { Translator } from "delino-i18n";
 import {
+  AMOUNT_INPUT_EXAMPLE_USD_MICROS,
+  AUTO_TOP_UP_MIN_AMOUNT_USD_MICROS,
+  AUTO_TOP_UP_MIN_THRESHOLD_USD_MICROS,
   checkAccountName,
   checkAlertThreshold,
   checkAmount,
   checkAutoTopUp,
   checkEmail,
   checkTopUpAmount,
+  MONTHLY_CAP_INPUT_EXAMPLE_USD_MICROS,
+  TOP_UP_MAX_USD_MICROS,
+  TOP_UP_MIN_USD_MICROS,
 } from "./forms.ts";
+import locales from "../i18n/locales.json";
+import source from "../i18n/messages/en.json";
+import de from "../i18n/messages/de.json";
+import es from "../i18n/messages/es.json";
+import fr from "../i18n/messages/fr.json";
+import ja from "../i18n/messages/ja.json";
+import ko from "../i18n/messages/ko.json";
+import ptBR from "../i18n/messages/pt-BR.json";
+import zhHans from "../i18n/messages/zh-Hans.json";
+import type { MessageKey } from "./text.ts";
 import {
   addMonths,
   formatCount,
@@ -16,7 +33,13 @@ import {
   formatQuantity,
   meterLabel,
 } from "./format.ts";
-import { usd } from "./money.ts";
+import {
+  formatUsd,
+  formatUsdInputSyntax,
+  parseUsdCents,
+  usd,
+  withAmountInputGuidance,
+} from "./money.ts";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { BillingAccountRole } from "@delino/accounts-protos/v1/billing_account_pb";
 import { Meter } from "@delino/accounts-protos/v1/usage_pb";
@@ -545,5 +568,118 @@ describe("sameBillingAccountId", () => {
     if (route.id === RouteId.BillingAccount) {
       expect(sameBillingAccountId(route.billingAccountId, id)).toBe(true);
     }
+  });
+});
+
+describe("amount input guidance in every language", () => {
+  const catalogs = {
+    en: source,
+    ko,
+    ja,
+    "zh-Hans": zhHans,
+    es,
+    fr,
+    de,
+    "pt-BR": ptBR,
+  } as const;
+  const registered = locales.locales.map(({ lang }) => lang).sort();
+  test("covers every registered language", () => {
+    expect(Object.keys(catalogs).sort()).toEqual(registered);
+  });
+
+  describe.each(Object.entries(catalogs))("%s", (lang, messages) => {
+    const text = new Translator<MessageKey>(lang, messages, source);
+
+    test("shows an example that the matching validator accepts", () => {
+      const example = AMOUNT_INPUT_EXAMPLE_USD_MICROS;
+      const guidance = withAmountInputGuidance(undefined, example, text);
+      expect(guidance).toContain("$1,000.00");
+      expect(guidance).not.toContain("{");
+      const typed = "1,000.00";
+      expect(checkTopUpAmount(typed, text)).toEqual({
+        ok: true,
+        value: 1_000_000_000n,
+      });
+      expect(checkAlertThreshold(typed, text)).toEqual({
+        ok: true,
+        value: 1_000_000_000n,
+      });
+      const cap = MONTHLY_CAP_INPUT_EXAMPLE_USD_MICROS;
+      // Every field example, with or without the `$`, is a valid entry.
+      for (const micros of [example, cap]) {
+        for (const entry of [
+          formatUsdInputSyntax(micros),
+          formatUsdInputSyntax(micros).slice(1),
+        ]) {
+          expect(parseUsdCents(entry)).toEqual({ ok: true, micros });
+        }
+      }
+      // The automatic top-up example values pass together, and the cap
+      // example is at least the largest allowed top-up amount.
+      expect(
+        checkAutoTopUp(
+          {
+            enabled: true,
+            threshold: "1,000.00",
+            amount: "1,000.00",
+            monthlyCap: formatUsdInputSyntax(cap),
+          },
+          text,
+        ),
+      ).toEqual({
+        ok: true,
+        value: {
+          enabled: true,
+          thresholdUsdMicros: 1_000_000_000n,
+          amountUsdMicros: 1_000_000_000n,
+          monthlyCapUsdMicros: cap,
+        },
+      });
+      expect(cap).toBe(TOP_UP_MAX_USD_MICROS);
+    });
+
+    test("shows limits in the error as amounts the parser accepts", () => {
+      const errors = {
+        topUpMin: checkTopUpAmount("24.99", text),
+        topUpMax: checkTopUpAmount("10,000.01", text),
+        threshold: checkAutoTopUp(
+          { enabled: true, threshold: "9.99", amount: "25", monthlyCap: "25" },
+          text,
+        ),
+        cap: checkAutoTopUp(
+          { enabled: true, threshold: "10", amount: "50", monthlyCap: "40" },
+          text,
+        ),
+      };
+      const shown = (value: unknown): string => {
+        const checked = value as {
+          error?: string;
+          errors?: Record<string, string>;
+        };
+        return checked.error ?? Object.values(checked.errors ?? {}).join(" ");
+      };
+      for (const [micros, message] of [
+        [TOP_UP_MIN_USD_MICROS, shown(errors.topUpMin)],
+        [TOP_UP_MAX_USD_MICROS, shown(errors.topUpMax)],
+        [AUTO_TOP_UP_MIN_THRESHOLD_USD_MICROS, shown(errors.threshold)],
+        [usd(50n), shown(errors.cap)],
+      ] as const) {
+        const typed = formatUsdInputSyntax(micros);
+        expect(message).toContain(typed);
+        expect(parseUsdCents(typed)).toEqual({ ok: true, micros });
+      }
+      expect(AUTO_TOP_UP_MIN_AMOUNT_USD_MICROS).toBe(TOP_UP_MIN_USD_MICROS);
+    });
+
+    test("keeps the displayed limits localized", () => {
+      expect(formatUsd(TOP_UP_MAX_USD_MICROS, lang)).toBe(
+        new Intl.NumberFormat(lang, {
+          style: "currency",
+          currency: "USD",
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        }).format(10_000),
+      );
+    });
   });
 });

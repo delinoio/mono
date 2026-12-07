@@ -43,6 +43,7 @@ import {
   ConfirmDialog,
   Detail,
   ErrorNotice,
+  IncompleteSessionReplyNotice,
   Loading,
   PageHeader,
   QueryBoundary,
@@ -619,6 +620,9 @@ function EndedPanel({
   const queryClient = useQueryClient();
   const [text, setText] = useState("");
   const [error, setError] = useState<MessageKey>();
+  // A reply without a session id is not a request error, so the mutation
+  // has no error to show for it.
+  const [incompleteReply, setIncompleteReply] = useState(false);
   const restart = useMutation(
     SessionService.method.restartSessionFromTranscript,
     {
@@ -637,6 +641,7 @@ function EndedPanel({
       setError("chat.ended.error");
       return;
     }
+    setIncompleteReply(false);
     // The user can leave the chat while the new session starts; the redirect
     // then must not pull them away from the page they went to.
     const stillHere = isCurrentVisit;
@@ -646,9 +651,14 @@ function EndedPanel({
         sessionId: session.sessionId,
         firstMessage: message,
       });
-      if (stillHere()) {
-        navigate(sessionPath(organizationId, res.session!.sessionId));
+      if (!stillHere()) return;
+      const sessionId = res.session?.sessionId;
+      if (sessionId === undefined || sessionId === "") {
+        // Keep the form and its draft; the user can try again.
+        setIncompleteReply(true);
+        return;
       }
+      navigate(sessionPath(organizationId, sessionId));
     } catch {
       // The form shows the mutation error.
     }
@@ -677,6 +687,7 @@ function EndedPanel({
           rows={3}
         />
         {restart.error ? <ErrorNotice error={restart.error} /> : null}
+        {incompleteReply ? <IncompleteSessionReplyNotice /> : null}
         <div className="form-actions">
           <Button type="submit" disabled={restart.isPending}>
             {t("chat.ended.restart")}
@@ -713,13 +724,15 @@ function SessionOptionsDialog({
   const changeSession = (action: SessionAction) =>
     runSessionAction(action).catch(() => {});
   // The latest values come from the transcript; the session metadata has
-  // them before the first transcript event of a resumed page.
-  const modes =
-    transcript.availableModes.length > 0
-      ? transcript.availableModes
-      : (session.agent?.availableModes ?? []);
-  const currentModeId =
-    transcript.currentModeId || session.agent?.currentModeId || NO_VALUE;
+  // them before the first transcript event of a resumed page. An empty mode
+  // snapshot from the transcript is an explicit clear, so the metadata
+  // supplies the modes only before the first mode event.
+  const modes = transcript.modeSnapshotSeen
+    ? transcript.availableModes
+    : (session.agent?.availableModes ?? []);
+  const currentModeId = transcript.modeSnapshotSeen
+    ? transcript.currentModeId || NO_VALUE
+    : (session.agent?.currentModeId ?? NO_VALUE);
   // An empty list from a transcript update is an explicit clear; the
   // metadata supplies options only before the first update.
   const configOptions = transcript.configOptionsSeen

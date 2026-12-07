@@ -64,6 +64,12 @@ type flowFixtureOptions struct {
 	// finalUpdateErr is the error the credit worker returns for the update of
 	// the last frame instead of applying it. It implies holdFinalUpdate.
 	finalUpdateErr error
+	// holdFrames makes the receiver keep the credit of the first frames that
+	// many frames: it receives them without releasing them, waits until the
+	// sender is blocked on credit, and only then releases all of them. It
+	// stages a slow consumer that frees its buffer late. Zero releases every
+	// frame at once.
+	holdFrames int
 	// afterReceive runs on the receiver after it released each frame. It gets
 	// the number of frames received so far. A test uses it to end the context
 	// at an exact point of the transfer.
@@ -82,6 +88,14 @@ type flowFixtureResult struct {
 	// senderWaitedForCredit reports that the sender found less credit than its
 	// next frame costs and so waited for a window update.
 	senderWaitedForCredit bool
+	// peakBuffered is the most bytes that the receiver buffered at one time.
+	peakBuffered int64
+	// heldBuffered is the receiver buffer while it held the credit of the first
+	// holdFrames frames. It is zero when the run holds nothing.
+	heldBuffered int64
+	// buffered is the receiver buffer after the fixture joined its workers.
+	// After a healthy run the consumer freed every frame, so it is zero.
+	buffered int64
 	// running counts the workers that have not exited yet. The fixture joins
 	// both workers before it returns, so the count is zero by then.
 	running int32
@@ -151,6 +165,11 @@ func runFlowFixture(ctx context.Context, opts flowFixtureOptions) (result flowFi
 	// creditDone closes after the credit worker exited and published its error.
 	creditDone := make(chan struct{})
 	var senderWaited atomic.Bool
+	// senderBlocked closes when the sender finds less credit than its next
+	// frame costs. The receiver only releases held credit after that, so the
+	// wait is observed and not guessed with a sleep.
+	senderBlocked := make(chan struct{})
+	var senderBlockedOnce sync.Once
 	// Cancel first and join afterwards, so that a worker blocked on credit or
 	// on a channel send always wakes up. The results are named so that this
 	// deferred function can set the fields that depend on the joined workers
@@ -161,6 +180,7 @@ func runFlowFixture(ctx context.Context, opts flowFixtureOptions) (result flowFi
 		workers.wait.Wait()
 		result.running = workers.running.Load()
 		result.initialCredit = recv.InitialWindow()
+		result.buffered = recv.Buffered()
 		result.senderCredit = send.Available()
 		result.senderWaitedForCredit = senderWaited.Load()
 	}()
@@ -222,6 +242,7 @@ func runFlowFixture(ctx context.Context, opts flowFixtureOptions) (result flowFi
 			// withholds credit never does.
 			if send.Available() < cost {
 				senderWaited.Store(true)
+				senderBlockedOnce.Do(func() { close(senderBlocked) })
 			}
 			if err := send.Consume(ctx, cost); err != nil {
 				return err
@@ -267,6 +288,29 @@ func runFlowFixture(ctx context.Context, opts flowFixtureOptions) (result flowFi
 		}
 		return nil
 	}
+	// waitSenderBlocked runs while the receiver holds credit. It waits until the
+	// sender reports that it lacks credit for its next frame. Nothing can free
+	// credit before the receiver releases the held frames, so the sender then
+	// stays blocked, and no frame may reach the receiver in the meantime.
+	waitSenderBlocked := func() error {
+		select {
+		case <-senderBlocked:
+		case err := <-workerErrs:
+			return err
+		case <-ctx.Done():
+			return ctxEnded()
+		}
+		select {
+		case <-frames:
+			return errors.New("a frame arrived while the receiver held the credit of earlier frames")
+		default:
+		}
+		return nil
+	}
+	// held lists the costs of the frames that the receiver has not released.
+	var held []int64
+	// released counts the frames that the receiver freed.
+	released := 0
 	for {
 		select {
 		case err := <-workerErrs:
@@ -294,25 +338,46 @@ func runFlowFixture(ctx context.Context, opts flowFixtureOptions) (result flowFi
 			if err := recv.Receive(cost); err != nil {
 				return result, err
 			}
-			if recv.Buffered() > recv.InitialWindow() {
-				return result, fmt.Errorf("buffer exceeded: buffered %d, capacity %d", recv.Buffered(), recv.InitialWindow())
+			if buffered := recv.Buffered(); buffered > recv.InitialWindow() {
+				return result, fmt.Errorf("buffer exceeded: buffered %d, capacity %d", buffered, recv.InitialWindow())
 			}
-			inc, err := recv.Release(cost)
-			if err != nil {
-				return result, err
-			}
+			result.peakBuffered = max(result.peakBuffered, recv.Buffered())
 			result.received++
-			if opts.stopAfter > 0 && result.received >= opts.stopAfter {
-				return result, errFlowFixtureReceiverStopped
+			if result.received <= opts.holdFrames {
+				// Keep the credit of this frame. When the last frame to hold
+				// arrives, wait for the sender to block on credit and free all
+				// of them together.
+				held = append(held, cost)
+				if len(held) < opts.holdFrames {
+					continue
+				}
+				result.heldBuffered = recv.Buffered()
+				if err := waitSenderBlocked(); err != nil {
+					return result, err
+				}
+			} else {
+				held = append(held[:0], cost)
 			}
-			if opts.afterReceive != nil {
-				opts.afterReceive(result.received)
+			// Free the held frames, or only this frame when nothing is held.
+			for _, freed := range held {
+				inc, err := recv.Release(freed)
+				if err != nil {
+					return result, err
+				}
+				released++
+				if opts.stopAfter > 0 && released >= opts.stopAfter {
+					return result, errFlowFixtureReceiverStopped
+				}
+				if opts.afterReceive != nil {
+					opts.afterReceive(released)
+				}
+				select {
+				case updates <- inc:
+				case <-ctx.Done():
+					return result, ctxEnded()
+				}
 			}
-			select {
-			case updates <- inc:
-			case <-ctx.Done():
-				return result, ctxEnded()
-			}
+			held = held[:0]
 		}
 	}
 }
@@ -333,8 +398,48 @@ func TestFlowControlEndToEnd(t *testing.T) {
 	if result.running != 0 {
 		t.Fatalf("%d workers still running after the fixture returned", result.running)
 	}
+	if largest := FrameCost(maxChunkFrame()); result.peakBuffered != largest {
+		t.Fatalf("peak buffered = %d, want one frame (%d) when every frame is released at once", result.peakBuffered, largest)
+	}
 	if result.initialCredit != MinWindowSize || result.senderCredit != result.initialCredit {
 		t.Fatalf("sender credit after the transfer = %d, want the initial window %d", result.senderCredit, MinWindowSize)
+	}
+}
+
+// TestFlowControlDelayedCreditRelease holds the credit of the first small,
+// large and small frames, so the receiver buffers more than one frame. The
+// next large frame no longer fits in the window, so the sender must wait until
+// the receiver releases the held credit, and then the transfer finishes.
+func TestFlowControlDelayedCreditRelease(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), flowFixtureDeadline)
+	defer cancel()
+	const held = 3
+	result, err := runFlowFixture(ctx, flowFixtureOptions{holdFrames: held})
+	if err != nil {
+		t.Fatalf("flow-control fixture: %v", err)
+	}
+	largest := FrameCost(maxChunkFrame())
+	if result.heldBuffered <= largest || result.heldBuffered > result.initialCredit {
+		t.Fatalf("buffered while holding = %d, want more than the largest frame %d and at most the window %d",
+			result.heldBuffered, largest, result.initialCredit)
+	}
+	if result.peakBuffered != result.heldBuffered {
+		t.Fatalf("peak buffered = %d, want the held buffer %d", result.peakBuffered, result.heldBuffered)
+	}
+	if !result.senderWaitedForCredit {
+		t.Fatal("the sender never waited for the held credit")
+	}
+	if result.received != flowFixtureFrames {
+		t.Fatalf("received %d frames, want %d", result.received, flowFixtureFrames)
+	}
+	if result.buffered != 0 {
+		t.Fatalf("buffered %d bytes after the transfer, want 0", result.buffered)
+	}
+	if result.running != 0 {
+		t.Fatalf("%d workers still running after the fixture returned", result.running)
+	}
+	if result.senderCredit != result.initialCredit {
+		t.Fatalf("sender credit after the transfer = %d, want the initial window %d", result.senderCredit, result.initialCredit)
 	}
 }
 

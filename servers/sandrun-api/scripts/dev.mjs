@@ -383,7 +383,14 @@ function run(phase, command, args, env, launcherLifetime) {
       forwardSignal = null;
       launcherLifetime?.removeEventListener("abort", forceStop);
       lifetimePipe?.destroy();
-      if (useSupervisor && signal === "SIGKILL") {
+      // A build supervisor that closes without reporting its child's status
+      // was interrupted (a signal, a forced stop or the grace timer). It can
+      // close without SIGKILL, for example with the signal exit status, while
+      // a descendant of the build is still exiting, so it takes the same group
+      // wait as a SIGKILL close.
+      const interruptedBuild =
+        superviseBuild && finishedBuildStatus === undefined;
+      if (useSupervisor && (signal === "SIGKILL" || interruptedBuild)) {
         // The supervisor ends with SIGKILL when it kills its own group, and it
         // can close before that kill finishes stopping the other members. Wait
         // before the build directory is removed, even if no phase status

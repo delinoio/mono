@@ -32,6 +32,10 @@ import (
 // matching statement. By default, the proxy holds the reply until release.
 // An early drop closes the API connection first and holds COMMIT until release,
 // so the original transaction keeps its locks after the API sees the error.
+// With deliverReply the proxy forwards the reply of the intercepted COMMIT, so
+// the API sees the outcome that PostgreSQL reported. With commitError as well,
+// the forwarded reply of the rolled back COMMIT is a server statement error
+// (SQLSTATE 40001, which a COMMIT can report) in place of the ROLLBACK tag.
 // In autocommit mode the proxy intercepts the reply of the first matching
 // statement that runs outside an explicit transaction: the server applies the
 // statement, and the API gets a closed connection instead of the reply.
@@ -41,6 +45,7 @@ type transactionCommitFault struct {
 	rollback     bool
 	autocommit   bool
 	deliverReply bool
+	commitError  bool
 	matches      func(string) bool
 	triggered    atomic.Bool
 	intercepted  chan struct{}
@@ -48,6 +53,15 @@ type transactionCommitFault struct {
 	gate         chan struct{}
 	release      func()
 }
+
+// commitFaultMinPoolConns is the smallest application pool of a commit fault
+// fixture. The intercepted transaction keeps its checkout until the fixture
+// releases the reply, and the fixture schedules RPCs that overlap with it,
+// such as a replay of the same request, a GetSnapshot observation and the
+// recovery of the claim. A caller with a smaller pool_max_conns would starve
+// those RPCs behind the held checkout and the fixture would wait for the
+// overlap that only the held checkout can end. A larger caller limit is kept.
+const commitFaultMinPoolConns = 4
 
 func newTransactionCommitFault(t *testing.T, early, rollback bool, matches func(string) bool) *transactionCommitFault {
 	t.Helper()
@@ -82,10 +96,16 @@ func (f *transactionCommitFault) install(t *testing.T, opts *app.Options) {
 		}
 	})
 	t.Cleanup(func() {
+		// A fixture that fails during setup must not leave the proxy holding
+		// the reply while the cleanup waits for its connections.
+		f.release()
 		_ = listener.Close()
 		connections.Wait()
 	})
 
+	if cfg.MaxConns < commitFaultMinPoolConns {
+		cfg.MaxConns = commitFaultMinPoolConns
+	}
 	cfg.ConnConfig.TLSConfig = nil
 	cfg.ConnConfig.Fallbacks = nil
 	// The proxy identifies the claim at Bind. The default extended mode also
@@ -153,6 +173,11 @@ func (f *transactionCommitFault) serve(client net.Conn, upstream *pgconn.Config)
 					}
 					intercepting.Store(false)
 				}
+			}
+			if intercepted && deliverReply && f.commitError && pkt[0] == 'C' {
+				pkt, _ = (&pgproto3.ErrorResponse{
+					Severity: "ERROR", SeverityUnlocalized: "ERROR", Code: "40001", Message: "could not serialize access (injected by the fixture)",
+				}).Encode(nil)
 			}
 			if !intercepted || deliverReply {
 				if _, err := client.Write(pkt); err != nil {
@@ -248,7 +273,7 @@ func dialCommitFaultUpstream(ctx context.Context, upstream *pgconn.Config) (net.
 		return nil, nil, err
 	}
 	closeServer := closeCommitFaultConnOnCancel(ctx, conn)
-	if network == "unix" || upstream.TLSConfig == nil {
+	if network == "unix" || commitFaultTLSConfig(upstream) == nil {
 		return conn, closeServer, nil
 	}
 
@@ -258,6 +283,36 @@ func dialCommitFaultUpstream(ctx context.Context, upstream *pgconn.Config) (net.
 		return nil, nil, err
 	}
 	return server, closeServer, nil
+}
+
+// commitFaultTLSConfig returns the TLS settings for the upstream endpoint.
+// pgx keeps the TLS settings of sslmode=allow in a fallback for the same host
+// and port, behind a plaintext primary candidate, so the proxy has to look
+// there as well. Candidates for another endpoint do not apply.
+func commitFaultTLSConfig(upstream *pgconn.Config) *tls.Config {
+	if upstream.TLSConfig != nil {
+		return upstream.TLSConfig
+	}
+	for _, fallback := range upstream.Fallbacks {
+		if fallback.Host == upstream.Host && fallback.Port == upstream.Port && fallback.TLSConfig != nil {
+			return fallback.TLSConfig
+		}
+	}
+	return nil
+}
+
+// commitFaultAllowsPlaintext reports whether the configuration lets the
+// application connect to the upstream endpoint without TLS.
+func commitFaultAllowsPlaintext(upstream *pgconn.Config) bool {
+	if upstream.TLSConfig == nil {
+		return true
+	}
+	for _, fallback := range upstream.Fallbacks {
+		if fallback.Host == upstream.Host && fallback.Port == upstream.Port && fallback.TLSConfig == nil {
+			return true
+		}
+	}
+	return false
 }
 
 func negotiateCommitFaultTLS(ctx context.Context, conn net.Conn, upstream *pgconn.Config) (net.Conn, error) {
@@ -272,7 +327,7 @@ func negotiateCommitFaultTLS(ctx context.Context, conn net.Conn, upstream *pgcon
 		return nil, err
 	}
 	if useTLS {
-		tlsConn := tls.Client(conn, upstream.TLSConfig)
+		tlsConn := tls.Client(conn, commitFaultTLSConfig(upstream))
 		if err := tlsConn.HandshakeContext(ctx); err != nil {
 			return nil, fmt.Errorf("PostgreSQL TLS handshake: %w", err)
 		}
@@ -300,11 +355,9 @@ func requestCommitFaultTLS(conn net.Conn, upstream *pgconn.Config) (bool, error)
 	case 'S':
 		return true, nil
 	case 'N':
-		for _, fallback := range upstream.Fallbacks {
-			if fallback.Host == upstream.Host && fallback.Port == upstream.Port && fallback.TLSConfig == nil {
-				// PostgreSQL accepts a plaintext startup on this connection after N.
-				return false, nil
-			}
+		if commitFaultAllowsPlaintext(upstream) {
+			// PostgreSQL accepts a plaintext startup on this connection after N.
+			return false, nil
 		}
 		return false, fmt.Errorf("PostgreSQL refused TLS without a plaintext fallback for this endpoint")
 	default:
@@ -356,13 +409,20 @@ func TestExportClaimCommitRecovery(t *testing.T) {
 		exporting   = ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING
 		failed      = ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORT_FAILED
 	)
-	for _, name := range []string{"committed", "rolled back", "still committing", "deleted", "settled by replacement", "newer attempt", "budget expires", "budget expires after replacement"} {
+	for _, name := range []string{"committed", "rolled back", "acknowledged rollback", "commit error", "still committing", "deleted", "settled by replacement", "newer attempt", "budget expires", "budget expires after replacement"} {
 		t.Run(name, func(t *testing.T) {
 			expires := strings.HasPrefix(name, "budget expires")
 			early := name == "still committing" || expires
-			fault := newTransactionCommitFault(t, early, name == "rolled back", func(query string) bool {
+			// An acknowledged rollback and a commit error deliver the reply of
+			// the rolled back COMMIT, so PostgreSQL confirmed the failure and
+			// the claim needs no recovery. The other rollback case drops the
+			// reply and leaves the outcome unknown to the API.
+			confirmed := name == "acknowledged rollback" || name == "commit error"
+			fault := newTransactionCommitFault(t, early, name == "rolled back" || confirmed, func(query string) bool {
 				return strings.HasPrefix(query, "UPDATE snapshots SET export_state =") && strings.Contains(query, "export_part_size_bytes =")
 			})
+			fault.deliverReply = confirmed
+			fault.commitError = name == "commit error"
 			budget := 8 * time.Second
 			if expires {
 				budget = 2 * time.Second
@@ -459,7 +519,21 @@ func TestExportClaimCommitRecovery(t *testing.T) {
 			}
 
 			logs := env.Logs.String()
-			if !strings.Contains(logs, `"reason":"claim_commit_failed"`) || !strings.Contains(logs, `"commit_error"`) {
+			if confirmed {
+				// A confirmed rejection ran no recovery: no failed-claim
+				// outcome, no retry of the release and no channel closure.
+				for _, unwanted := range []string{`"reason":"claim_commit_failed"`, `"commit_error"`, `"msg":"export_failed"`, `"msg":"export_fail_transition_retry"`, `"msg":"export_fail_transition_failed"`} {
+					if strings.Contains(logs, unwanted) {
+						t.Fatalf("a confirmed commit rejection ran the claim recovery: the log contains %s", unwanted)
+					}
+				}
+				if name == "acknowledged rollback" && !strings.Contains(logs, pgx.ErrTxCommitRollback.Error()) {
+					t.Fatal("pgx did not report the confirmed rollback")
+				}
+				if name == "commit error" && !strings.Contains(logs, "could not serialize access") {
+					t.Fatal("the injected commit error did not reach the API")
+				}
+			} else if !strings.Contains(logs, `"reason":"claim_commit_failed"`) || !strings.Contains(logs, `"commit_error"`) {
 				t.Fatal("no outcome was logged for the failed claim commit")
 			}
 			if expires {
@@ -501,7 +575,7 @@ func TestExportClaimCommitRecovery(t *testing.T) {
 					t.Fatalf("export commands for the deleted snapshot = %v, want none", ids)
 				}
 				return
-			case "rolled back":
+			case "rolled back", "acknowledged rollback", "commit error":
 				wantState = notExported
 			case "newer attempt":
 				wantState = exporting
@@ -530,7 +604,7 @@ func TestExportClaimCommitRecovery(t *testing.T) {
 			if ids := exportCommandIDs(retryAgent); len(ids) != 0 {
 				t.Fatalf("retry channel already received export commands: %v", ids)
 			}
-			if name == "committed" || name == "rolled back" || name == "still committing" {
+			if name == "committed" || name == "rolled back" || confirmed || name == "still committing" {
 				if jobs := cleanupJobs(t, env); len(jobs) != 0 {
 					t.Fatalf("the unsent attempt has clean-up jobs: %v", jobs)
 				}

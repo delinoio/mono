@@ -32,6 +32,9 @@ afterEach(() => {
 describe("ended Logto session (real SDK)", () => {
   test("offers sign-in when the refresh token request is rejected", async () => {
     const fetched: string[] = [];
+    // Set when the stub serves the refresh rejection, so the test cannot pass
+    // if token acquisition fails before the token endpoint is reached.
+    let tokenRejections = 0;
     globalThis.fetch = (async (
       input: RequestInfo | URL,
       init?: RequestInit,
@@ -50,6 +53,7 @@ describe("ended Logto session (real SDK)", () => {
         });
       }
       if (url === `${LOGTO_ENDPOINT}/oidc/token`) {
+        tokenRejections += 1;
         return Response.json(
           { code: "oidc.invalid_grant", message: "invalid_grant" },
           { status: 400 },
@@ -98,6 +102,8 @@ describe("ended Logto session (real SDK)", () => {
     expect(
       await screen.findByText("Your session ended. Sign in again."),
     ).toBeTruthy();
+    // The session ended because the token endpoint rejected the refresh.
+    expect(tokenRejections).toBeGreaterThan(0);
     expect(
       screen.getByRole("button", { name: "Sign in with Delino" }),
     ).toBeTruthy();

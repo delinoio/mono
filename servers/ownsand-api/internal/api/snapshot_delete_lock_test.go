@@ -142,6 +142,14 @@ func TestConcurrentOrganizationAndSnapshotDeletion(t *testing.T) {
 			if deviceState != int16(ownsandv1.DeviceState_DEVICE_STATE_REMOVED) {
 				t.Fatalf("importer device state = %d, want REMOVED tombstone", deviceState)
 			}
+			if order == "organization first" {
+				// The late DeleteSnapshot was refused with not_found, so it must not
+				// have recorded a cleanup job for the snapshot prefix; the
+				// organization prefix job already covers those objects.
+				if snapshotCleanup != 0 {
+					t.Fatalf("snapshot cleanup jobs after a refused DeleteSnapshot = %d, want none", snapshotCleanup)
+				}
+			}
 			if order == "snapshot first" {
 				if snapshotCleanup != 1 {
 					t.Fatalf("snapshot cleanup jobs = %d, want one", snapshotCleanup)

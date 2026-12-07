@@ -179,16 +179,18 @@ func verifyDiskAttachment(run hostRunner, disk, whole string, logger *slog.Logge
 	if !filepath.IsAbs(path) {
 		return false
 	}
-	staged, err := filepath.Abs(disk)
+	// hdiutil may report another path to the same file, such as /private/var
+	// for /var, so compare file identity instead of path spelling. A stat
+	// failure leaves the attachment unconfirmed.
+	stagedInfo, err := os.Stat(disk)
 	if err != nil {
 		return false
 	}
-	if path == staged {
-		return true
+	imageInfo, err := os.Stat(path)
+	if err != nil {
+		return false
 	}
-	// hdiutil can resolve a symlink in the staging directory, such as /var.
-	resolved, err := filepath.EvalSymlinks(staged)
-	return err == nil && resolved == path
+	return os.SameFile(stagedInfo, imageInfo)
 }
 
 var inventoryDiskEntryPattern = regexp.MustCompile(`^/dev/(disk[0-9]+)(?:s[0-9]+)*$`)

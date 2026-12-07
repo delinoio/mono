@@ -393,6 +393,25 @@ func TestProbeBaseImageReportsRecoveryFailureCause(t *testing.T) {
 	}
 }
 
+func TestProbeBaseImageDefersWhenContextEndsDuringFailedRecovery(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), WindowsDir)
+	writeWindowsImage(t, OldDir(dir), "backup")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	boom := errors.New("rename denied")
+	// The rename hook cancels the probe context and fails the recovery, so the
+	// failure coincides with the end of the context.
+	restore := SetRename(func(string, string) error {
+		cancel()
+		return boom
+	})
+	defer restore()
+	res := ProbeBaseImageRead(ctx, dir, ownsandv1.GuestOs_GUEST_OS_WINDOWS, nil)
+	if res.State != ProbeDeferred || !errors.Is(res.Err, context.Canceled) {
+		t.Errorf("probe canceled during failed recovery = %v, %v; want deferred with context.Canceled", res.State, res.Err)
+	}
+}
+
 func TestProbeBaseImageReadRunsUnderSharedPublicationAccess(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join(t.TempDir(), WindowsDir)

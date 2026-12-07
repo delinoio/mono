@@ -106,12 +106,13 @@ func (c *Client) WaitReady(ctx context.Context, interval time.Duration) (*ownsan
 		}
 		cancel()
 		if err == nil {
+			// Keep the error of an earlier failed probe with the context error.
 			if err := ctx.Err(); err != nil {
-				return nil, err
+				return nil, withLastProbeError(err, lastErr)
 			}
 			// The deadline can pass before the context timer signals it.
 			if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
-				return nil, context.DeadlineExceeded
+				return nil, withLastProbeError(context.DeadlineExceeded, lastErr)
 			}
 			if !attemptExpired {
 				return resp, nil
@@ -133,6 +134,16 @@ func (c *Client) WaitReady(ctx context.Context, interval time.Duration) (*ownsan
 			return nil, errors.Join(err, lastErr)
 		}
 	}
+}
+
+// withLastProbeError joins the caller context error with the error of the last
+// failed probe. Without an earlier failure it returns ctxErr itself, so callers
+// that compare it with the context sentinel keep working.
+func withLastProbeError(ctxErr, lastErr error) error {
+	if lastErr == nil {
+		return ctxErr
+	}
+	return errors.Join(ctxErr, lastErr)
 }
 
 // SetClock sets the guest clock to t.

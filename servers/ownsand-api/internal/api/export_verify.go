@@ -107,8 +107,9 @@ func (c *Control) runExportVerifier(ctx context.Context) {
 // RunExportVerifyOnce makes one verifier pass during the current lease period
 // over EXPORTED snapshots that are not verified yet. The pass schedules rows
 // without export_verify_after for the end of the upload URL lifetime and skips
-// listing them. A listing or apply error leaves the export unverified so a
-// later pass can retry it.
+// listing them. A listing error, a listing that reports one key with different
+// sizes, or an apply error leaves the export unverified so a later pass can
+// retry it.
 func (c *Control) RunExportVerifyOnce(parent context.Context) {
 	s := c.S
 	if s.Lease == nil {
@@ -158,6 +159,13 @@ func (c *Control) RunExportVerifyOnce(parent context.Context) {
 		if err != nil {
 			s.Logger.Warn("export_verification_retry", slog.String("snapshot_id", job.snapshotID), slog.String("command_id", job.commandID),
 				slog.String("reason", "r2_list_failed"), slog.Any("error", err))
+			continue
+		}
+		// A listing that reports one key with different sizes cannot decide
+		// the export, so leave the row unverified and list again later.
+		if key, conflicting := conflictingListedKey(objects); conflicting {
+			s.Logger.Warn("export_verification_retry", slog.String("snapshot_id", job.snapshotID), slog.String("command_id", job.commandID),
+				slog.String("reason", "inconsistent_listing"), slog.String("object_key", key))
 			continue
 		}
 		err = s.applyExportVerification(ctx, period, job, objects)
@@ -344,6 +352,22 @@ func loadManifest(ctx context.Context, q pgx.Tx, snapshotID string) (map[int32]i
 		parts[n] = size
 	}
 	return parts, rows.Err()
+}
+
+// conflictingListedKey returns the first listed key (in listing order) that
+// appears with different sizes, in any order and across pages, and whether such
+// a key exists. R2 can return a listing that mixes object versions while a
+// part is replaced; the sizes then do not describe one stable state. Repeated
+// entries of the same key with the same size are consistent and tolerated.
+func conflictingListedKey(objects []objectstore.Object) (string, bool) {
+	sizes := make(map[string]int64, len(objects))
+	for _, o := range objects {
+		if size, seen := sizes[o.Key]; seen && size != o.Size {
+			return o.Key, true
+		}
+		sizes[o.Key] = o.Size
+	}
+	return "", false
 }
 
 // compareExport compares the listed objects of an export with its manifest.

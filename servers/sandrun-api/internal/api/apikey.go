@@ -228,12 +228,36 @@ func (s *Service) RecordAuthorizedAPIKeyUse(ctx context.Context, caller Caller) 
 	}
 	c.reservations[keyID] = &now
 	c.mu.Unlock()
-	_, err := s.DB.Pool.Exec(ctx, `UPDATE api_keys SET last_used_time = $2
-		WHERE api_key_id = $1 AND (last_used_time IS NULL OR last_used_time <= $2::timestamptz - interval '1 minute')`, keyID, now)
-	if err != nil {
+	// The UPDATE writes only when the stored time is at least one interval
+	// old. When it matches no row, another instance wrote recently, so the
+	// statement returns the stored time instead. The reservation then follows
+	// that time and the next write is due one interval after the stored write,
+	// not one interval after this instance's skipped attempt.
+	var persisted *time.Time
+	err := s.DB.Pool.QueryRow(ctx, `WITH written AS (
+			UPDATE api_keys SET last_used_time = $2
+			WHERE api_key_id = $1 AND (last_used_time IS NULL OR last_used_time <= $2::timestamptz - interval '1 minute')
+			RETURNING last_used_time
+		)
+		SELECT last_used_time FROM written
+		UNION ALL
+		SELECT last_used_time FROM api_keys
+		WHERE api_key_id = $1 AND NOT EXISTS (SELECT 1 FROM written)`, keyID, now).Scan(&persisted)
+	switch {
+	case err == nil && persisted != nil:
+		utc := persisted.UTC()
 		c.mu.Lock()
-		// A newer attempt may hold the slot, even with the same timestamp
-		// if the cache was cleared in the meantime.
+		// Replace only this attempt's reservation; a newer attempt may hold
+		// the slot, even with the same timestamp if the cache was cleared in
+		// the meantime.
+		if c.reservations[keyID] == &now {
+			c.reservations[keyID] = &utc
+		}
+		c.mu.Unlock()
+	case err == nil || errors.Is(err, pgx.ErrNoRows):
+		// The key row no longer exists, so no write is due for it.
+	default:
+		c.mu.Lock()
 		if c.reservations[keyID] == &now {
 			delete(c.reservations, keyID)
 		}

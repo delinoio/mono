@@ -23,21 +23,134 @@ type imageFixtureProcess struct {
 	done    chan struct{}
 	waitErr error // read only after done closes
 	ready   bool  // set when the test can clean up the child by PID
+	// teardown, when set, replaces the SIGKILL-only cleanup that runs before
+	// readiness. A wrapper that runs its worker in a separate process group
+	// needs it: SIGKILL bypasses the wrapper's traps, so the worker would
+	// outlive the wrapper.
+	teardown *preReadinessTeardown
+}
+
+// defaultPreReadinessTeardownTimeout bounds how long the cleanup waits for the
+// wrapper to stop its own children after SIGTERM, before it forces the stop.
+const defaultPreReadinessTeardownTimeout = 10 * time.Second
+
+// preReadinessTeardown stops a wrapper that never became ready through the
+// wrapper's own TERM and EXIT traps, which stop and reap the active worker
+// before the wrapper removes its staging directory.
+type preReadinessTeardown struct {
+	// release opens every test-controlled gate that holds a foreground child
+	// of the wrapper. Bash defers a trapped signal until its foreground
+	// command ends, so a held child would keep the wrapper from stopping.
+	release func()
+	// workers returns the PIDs of children that lead a process group of their
+	// own. The group kill of the wrapper does not reach them, so the forced
+	// fallback signals them explicitly and the cleanup checks that they ended.
+	workers func() []int
+	// timeout bounds each wait. Zero means defaultPreReadinessTeardownTimeout.
+	timeout time.Duration
+}
+
+// run stops the wrapper and joins it. A wrapper that does not stop within the
+// bound is killed with its group and the workers, and the test fails.
+func (td *preReadinessTeardown) run(t *testing.T, wrapper *os.Process, done <-chan struct{}) {
+	t.Helper()
+	timeout := td.timeout
+	if timeout <= 0 {
+		timeout = defaultPreReadinessTeardownTimeout
+	}
+	var workers []int
+	if td.workers != nil {
+		workers = td.workers()
+	}
+	if td.release != nil {
+		td.release()
+	}
+	_ = wrapper.Signal(syscall.SIGTERM)
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+		t.Errorf("the wrapper did not stop within %v after SIGTERM and the gate release; killing it", timeout)
+		_ = procgroup.Signal(wrapper, syscall.SIGKILL)
+		for _, pid := range workers {
+			killWorkerGroup(pid)
+		}
+		join := time.NewTimer(timeout)
+		defer join.Stop()
+		select {
+		case <-done:
+		case <-join.C:
+			t.Errorf("the wrapper was still running %v after SIGKILL", timeout)
+		}
+	}
+	for _, pid := range workers {
+		if !waitForProcessExit(pid, timeout) {
+			t.Errorf("worker %d was still running after the wrapper stopped; killing it", pid)
+			killWorkerGroup(pid)
+		}
+	}
+}
+
+// killWorkerGroup kills the process group that the worker with the given PID
+// leads. procgroup.Signal keeps this file buildable on Windows, where
+// syscall.Kill does not exist.
+func killWorkerGroup(pid int) {
+	if proc, err := os.FindProcess(pid); err == nil {
+		_ = procgroup.Signal(proc, syscall.SIGKILL)
+		_ = proc.Release()
+	}
+}
+
+// waitForProcessExit reports whether the process with the given PID is gone
+// within timeout. A process that its parent has not reaped still counts as
+// running, so a success also means the parent reaped it.
+func waitForProcessExit(pid int, timeout time.Duration) bool {
+	// os.FindProcess and Process.Signal keep this file buildable on Windows,
+	// where syscall.Kill does not exist; the tests that call it skip there.
+	proc, err := os.FindProcess(pid)
+	if err != nil {
+		return true
+	}
+	deadline := time.Now().Add(timeout)
+	for {
+		if err := proc.Signal(syscall.Signal(0)); errors.Is(err, os.ErrProcessDone) {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 func startImageFixtureProcess(t *testing.T, cmd *exec.Cmd) *imageFixtureProcess {
 	t.Helper()
-	fixture := &imageFixtureProcess{done: make(chan struct{})}
+	return startImageFixtureProcessWithTeardown(t, cmd, nil)
+}
+
+// startImageFixtureProcessWithTeardown is startImageFixtureProcess with a
+// teardown for the cleanup before readiness. A nil teardown keeps the
+// SIGKILL of the whole process group.
+func startImageFixtureProcessWithTeardown(t *testing.T, cmd *exec.Cmd, teardown *preReadinessTeardown) *imageFixtureProcess {
+	t.Helper()
+	fixture := &imageFixtureProcess{done: make(chan struct{}), teardown: teardown}
 	procgroup.Set(cmd)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if !fixture.ready {
+		switch {
+		case fixture.ready:
+			_ = cmd.Process.Kill()
+		case fixture.teardown != nil:
+			// Every wait of the teardown is bounded and ends with a join or
+			// a failure report, so no unconditional wait follows.
+			fixture.teardown.run(t, cmd.Process, fixture.done)
+			return
+		default:
 			// A failed readiness check may leave a child whose PID is unknown.
 			_ = procgroup.Signal(cmd.Process, syscall.SIGKILL)
-		} else {
-			_ = cmd.Process.Kill()
 		}
 		<-fixture.done
 	})

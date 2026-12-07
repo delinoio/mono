@@ -3317,6 +3317,80 @@ test("planner CLI reports a non-UTF-8 checkout path accurately", (t) => {
   assert.equal(existsSync(join(parent, "summary")), false);
 });
 
+test("planner CLI rejects a non-UTF-8 checkout path even when its decoded sibling exists", (t) => {
+  if (process.platform === "win32") return t.skip(unsupportedFileSystem);
+  const f = fixture(t);
+  f.write("docs/guide.md");
+  const head = f.commit();
+  const parent = mkdtempSync(join(tmpdir(), "ci-plan-root-"));
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  if (!moveToRawName(f.cwd, parent, latin1Name("")))
+    return t.skip(unsupportedFileSystem);
+  const env = plannerEnvironment({
+    CI_BASE: f.base,
+    CI_HEAD: head,
+    GITHUB_OUTPUT: join(parent, "output"),
+    GITHUB_STEP_SUMMARY: join(parent, "summary"),
+  });
+  // `process.cwd()` of a process in the raw checkout names this directory, so
+  // a planner that reopens that string would run Git in the sibling. The
+  // sibling holds the same history plus one commit, so its HEAD differs.
+  const sibling = join(parent, "caf\ufffd");
+  // Enter the exact directory through its octal-escaped name.
+  const inRawCheckout = (subdirectory, command, args) =>
+    spawnSync(
+      "/bin/sh",
+      [
+        "-c",
+        'cd -- "$(printf \'caf\\351\')" && cd -- "$1" && shift && exec "$@"',
+        "sh",
+        subdirectory,
+        command,
+        ...args,
+      ],
+      { cwd: parent, env, encoding: "utf8" },
+    );
+  const clone = inRawCheckout(".", "git", ["clone", "--quiet", ".", sibling]);
+  assert.equal(clone.status, 0, clone.stderr);
+  const siblingGit = (...args) =>
+    execFileSync("git", args, {
+      cwd: sibling,
+      encoding: "utf8",
+      env: isolateGitEnvironment({ ...process.env }),
+    }).trim();
+  siblingGit("config", "user.name", "CI fixture");
+  siblingGit("config", "user.email", "fixture@example.invalid");
+  siblingGit("config", "core.hooksPath", ".no-hooks");
+  writeFileSync(join(sibling, "sibling.md"), "sibling\n");
+  siblingGit("add", ".");
+  siblingGit("commit", "--quiet", "-m", "sibling");
+
+  const script = join(root, "scripts/ci/plan.mjs");
+  for (const subdirectory of [".", "docs"]) {
+    const result = inRawCheckout(subdirectory, process.execPath, [script]);
+    const label = `${subdirectory}\n${result.stdout}${result.stderr}`;
+    assert.equal(result.status, 2, label);
+    assert.equal(result.stdout, "", label);
+    const lines = result.stderr.split("\n").filter(Boolean);
+    assert.equal(lines.length, 1, label);
+    const record = JSON.parse(lines[0]);
+    assert.equal(record.event, "ci_format_error", label);
+    assert.match(record.message, /checkout path is not valid UTF-8/u, label);
+    assert.match(record.message, /caf\\xe9/u, label);
+    assert.equal(existsSync(join(parent, "output")), false, label);
+    assert.equal(existsSync(join(parent, "summary")), false, label);
+  }
+
+  // The decoded sibling is a valid checkout that the planner still accepts.
+  const ok = spawnSync(process.execPath, [script], {
+    cwd: sibling,
+    env,
+    encoding: "utf8",
+  });
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.match(ok.stdout, /"event":"ci_plan"/u);
+});
+
 // Fixture for the subdirectory tests: the base commit holds a file in every
 // start directory, so each directory exists in the working tree and in the
 // base. `diff.relative` is set by the repository-local configuration, which

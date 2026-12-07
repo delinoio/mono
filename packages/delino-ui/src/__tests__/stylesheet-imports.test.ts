@@ -31,6 +31,14 @@ test("reports each UI SDK stylesheet import with its package-relative path", () 
     "src/escaped-url-name.css": String.raw`@import u\72l("@ui-sdk/core/web.css");`,
     "src/escaped-string-continuation.css":
       '@import "@ui-\\\nsdk/core/web.css";',
+    "src/bracketed-url-before-import.css":
+      '@import url(./theme[1.css);\n@import "@ui-sdk/core/web.css";',
+    "src/closing-bracket-url-before-import.css":
+      '@import URL( ./theme]1.css );\n@import "@ui-sdk/core/web.css";',
+    "src/ordinary-url-before-import.css":
+      '@import url(./theme.css);\n@import "@ui-sdk/core/web.css";',
+    "src/quoted-url-before-import.css":
+      '@import url("./theme[1.css");\n@import "@ui-sdk/core/web.css";',
   };
   const allowed = {
     "src/components.tsx": [
@@ -59,6 +67,10 @@ test("reports each UI SDK stylesheet import with its package-relative path", () 
       String.raw`@import "@ui-sdk/core/web\2ecss";`,
       String.raw`@import url(@ui-sdk/core/web\2e  css);`,
     ].join("\n"),
+    "src/bracketed-url-without-ui-sdk-import.css":
+      '@import url(./theme[1.css);\n@import "./other.css";',
+    "src/bracketed-url-in-block.css":
+      '.a { background: url(./image[1].png); }\n.b { content: "@import \\"@ui-sdk/core/web.css\\";"; }',
     "src/nested/guard.test.ts": violations["src/import.tsx"],
     "src/nested/guard.test.tsx": violations["src/import.tsx"],
     "src/nested/guard.test.mts": violations["src/import.tsx"],

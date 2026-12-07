@@ -886,8 +886,8 @@ func TestSnapshotCaptureErrorWinsOverResumeFailure(t *testing.T) {
 	v.network = ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND
 	// The source disk is missing, so the copy fails.
 	info, err := r.Snapshot(context.Background(), v, filepath.Join(t.TempDir(), "snap"))
-	if err == nil || strings.Contains(err.Error(), "resume after snapshot") {
-		t.Fatalf("snapshot error %v, want the disk error", err)
+	if !errors.Is(err, os.ErrNotExist) || strings.Contains(err.Error(), "resume after snapshot") {
+		t.Fatalf("snapshot error %v, want the missing disk error", err)
 	}
 	if info.SourceState != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
 		t.Fatalf("source state %v, want PAUSED with the capture error", info.SourceState)

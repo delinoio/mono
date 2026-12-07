@@ -261,6 +261,10 @@ func ts(t *timestamppb.Timestamp) string {
 // regional indicators form one two-cell flag, and a fully qualified keycap (a
 // digit, "#" or "*" followed by U+FE0F and U+20E3) is one two-cell cluster. An
 // unqualified keycap (without U+FE0F) keeps the width of its base character.
+// Vowel and trailing jamo (U+1160..U+11FF, U+D7B0..U+D7FF) that follow a
+// Hangul leading jamo or syllable continue that syllable and add no cells, so
+// a decomposed syllable measures like its precomposed form. A lone vowel or
+// trailing jamo keeps one cell.
 func displayWidth(s string) int {
 	cells := 0
 	// clusterWidth is the width of the emoji cluster that the previous runes
@@ -271,9 +275,13 @@ func displayWidth(s string) int {
 	// keycap tracks a possible keycap sequence: the previous rune was a keycap
 	// base, or a keycap base followed by the presentation selector.
 	keycap := keycapNone
+	// inHangul is true while the open base is a Hangul leading jamo, syllable
+	// or continuation jamo, so that a following vowel or trailing jamo continues
+	// the syllable. Combining marks keep it open.
+	inHangul := false
 	for _, r := range s {
-		wasJoined, wasOpenFlag, wasKeycap := joined, openFlag, keycap
-		joined, openFlag, keycap = false, false, keycapNone
+		wasJoined, wasOpenFlag, wasKeycap, wasHangul := joined, openFlag, keycap, inHangul
+		joined, openFlag, keycap, inHangul = false, false, keycapNone, false
 		switch {
 		case r == emojiPresentationSelector && wasKeycap == keycapBase:
 			// Wait for U+20E3 before widening: a base and a lone selector
@@ -312,10 +320,16 @@ func displayWidth(s string) int {
 			clusterWidth = 2
 			continue
 		}
+		if isHangulContinuation(r) && wasHangul {
+			inHangul = true
+			continue
+		}
 		if unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Me, r) {
+			inHangul = wasHangul
 			continue
 		}
 		w := 1
+		inHangul = isHangulLeading(r) || isHangulSyllable(r) || isHangulContinuation(r)
 		switch width.LookupRune(r).Kind() {
 		case width.EastAsianWide, width.EastAsianFullwidth:
 			w = 2
@@ -332,6 +346,20 @@ func displayWidth(s string) int {
 	}
 	return cells
 }
+
+// isHangulLeading reports the leading consonant jamo (Hangul Jamo and Jamo
+// Extended-A), which begin a decomposed syllable.
+func isHangulLeading(r rune) bool {
+	return (r >= 0x1100 && r <= 0x115f) || (r >= 0xa960 && r <= 0xa97c)
+}
+
+// isHangulContinuation reports vowel and trailing jamo, which continue a syllable.
+func isHangulContinuation(r rune) bool {
+	return (r >= 0x1160 && r <= 0x11ff) || (r >= 0xd7b0 && r <= 0xd7ff)
+}
+
+// isHangulSyllable reports a precomposed Hangul syllable.
+func isHangulSyllable(r rune) bool { return r >= 0xac00 && r <= 0xd7a3 }
 
 const (
 	zeroWidthJoiner           = '\u200d'

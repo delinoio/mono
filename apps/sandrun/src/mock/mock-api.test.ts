@@ -308,6 +308,79 @@ test("continues after the exact event ID when mock audit timestamps tie", async 
   }
 });
 
+test("records the new organization's owner at the organization creation time", async () => {
+  const clock = rs.spyOn(Date, "now").mockReturnValue(Date.UTC(2026, 0, 1));
+  try {
+    const transport = createMockTransport();
+    const organizations = createClient(OrganizationService, transport);
+    const members = createClient(MemberService, transport);
+    const { organization } = await organizations.createOrganization({
+      name: "Fixture Owner",
+    });
+    const organizationId = organization?.organizationId ?? "";
+    expect(organizationId).not.toBe("");
+    expect(organization?.createTime).toEqual(
+      timestampFromMs(Date.UTC(2026, 0, 1)),
+    );
+
+    const { members: created } = await members.listMembers({ organizationId });
+    expect(created).toHaveLength(1);
+    expect(created[0].role).toBe(Role.OWNER);
+    expect(created[0].joinTime).toEqual(organization?.createTime);
+
+    // Control: a seeded owner keeps its older, fixed join time.
+    const seeded = await members.listMembers({
+      organizationId: MOCK_IDS.acme,
+      pageSize: 200,
+    });
+    const seededOwner = seeded.members.find((m) => m.role === Role.OWNER);
+    expect(seededOwner?.joinTime).toBeDefined();
+    expect(seededOwner?.joinTime).not.toEqual(organization?.createTime);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+test("continues the organization list by ID after deleting the cursor organization", async () => {
+  const organizations = createClient(
+    OrganizationService,
+    createMockTransport(),
+  );
+  const created: string[] = [];
+  for (const name of ["Fixture A", "Fixture B", "Fixture C"]) {
+    const { organization } = await organizations.createOrganization({ name });
+    created.push(organization?.organizationId ?? "");
+  }
+  const [a, b, c] = created;
+  expect(created.every((id) => id !== "")).toBe(true);
+
+  // The three seeded organizations sort before the generated IDs.
+  const first = await organizations.listOrganizations({ pageSize: 4 });
+  expect(first.organizations.map((o) => o.organizationId)).toEqual([
+    MOCK_IDS.northwind,
+    MOCK_IDS.globex,
+    MOCK_IDS.acme,
+    a,
+  ]);
+  expect(first.nextPageToken).toBe(a);
+
+  // The cursor row is gone, yet the next page resumes right after its ID.
+  await organizations.deleteOrganization({ organizationId: a });
+  const second = await organizations.listOrganizations({
+    pageSize: 4,
+    pageToken: first.nextPageToken,
+  });
+  expect(second.organizations.map((o) => o.organizationId)).toEqual([b, c]);
+  expect(second.nextPageToken).toBe("");
+
+  await expect(
+    organizations.listOrganizations({ pageToken: "1" }),
+  ).rejects.toMatchObject({
+    code: Code.InvalidArgument,
+    rawMessage: "invalid page_token",
+  });
+});
+
 test("rejects unknown and foreign mock audit event IDs as page tokens", async () => {
   const audit = createClient(AuditService, createMockTransport());
   const { events } = await audit.listAuditEvents({
@@ -607,6 +680,92 @@ test("removing a member ends their started dev sessions and runners only", async
   ).toEqual(untouched.session);
 });
 
+test("removing a member ends their independently seeded dev sessions and runners", async () => {
+  const organizationId = MOCK_IDS.acme;
+  const otherUser = "mock-user-ada";
+  const session = (
+    devSessionId: string,
+    ownerUserId: string,
+    state: RequestState,
+  ) => ({
+    devSessionId,
+    ownerUserId,
+    state,
+    runnerId: `${devSessionId}-runner`,
+  });
+  const runner = (devSessionId: string, state: RunnerState) => ({
+    runnerId: `${devSessionId}-runner`,
+    requestId: devSessionId,
+    kind: WorkloadKind.DEV_SESSION,
+    state,
+  });
+  const transport = createMockTransport({
+    invitationFixtures: [
+      { ...rejoinInvitation, expireTime: timestampFromMs(Date.now() + 60_000) },
+    ],
+    workFixtures: [
+      {
+        organizationId,
+        devSessions: [
+          {
+            ...session("solo-queued", MOCK_USER, RequestState.QUEUED),
+            runnerId: "",
+          },
+          session("solo-running", MOCK_USER, RequestState.RUNNING),
+          session("solo-ended", MOCK_USER, RequestState.ENDED),
+          session("solo-other", otherUser, RequestState.RUNNING),
+        ],
+        runners: [
+          runner("solo-running", RunnerState.BUSY),
+          runner("solo-other", RunnerState.BUSY),
+        ],
+      },
+    ],
+  });
+  const members = createClient(MemberService, transport);
+  const organizations = createClient(OrganizationService, transport);
+  const sessions = createClient(DevSessionService, transport);
+  const work = createClient(WorkService, transport);
+  const getSession = async (devSessionId: string) =>
+    (await sessions.getDevSession({ organizationId, devSessionId })).devSession;
+  await organizations.transferOwnership({ organizationId, userId: otherUser });
+  const endedBefore = structuredClone(await getSession("solo-ended"));
+  const otherBefore = structuredClone(await getSession("solo-other"));
+  const otherRunnerBefore = structuredClone(
+    (await work.listRunners({ organizationId })).runners.find(
+      (x) => x.runnerId === "solo-other-runner",
+    ),
+  );
+
+  await members.removeMember({ organizationId, userId: MOCK_USER });
+  await members.acceptInvitation({ invitationSecret: rejoinInvitation.secret });
+
+  expect(await getSession("solo-queued")).toMatchObject({
+    state: RequestState.CANCELED,
+    endReason: RequestEndReason.MEMBER_REMOVED,
+  });
+  expect((await getSession("solo-queued"))?.endedAt).toBeDefined();
+  expect(await getSession("solo-running")).toMatchObject({
+    state: RequestState.ENDED,
+    endReason: RequestEndReason.MEMBER_REMOVED,
+  });
+  expect((await getSession("solo-running"))?.endedAt).toBeDefined();
+  expect(await getSession("solo-ended")).toEqual(endedBefore);
+  expect(await getSession("solo-other")).toEqual(otherBefore);
+  const runners = (
+    await work.listRunners({ organizationId, includeEnded: true })
+  ).runners;
+  expect(
+    runners.find((x) => x.runnerId === "solo-running-runner"),
+  ).toMatchObject({
+    state: RunnerState.DELETED,
+    endReason: RunnerEndReason.DELETED_BY_USER,
+  });
+  expect(runners.find((x) => x.runnerId === "solo-other-runner")).toEqual(
+    otherRunnerBefore,
+  );
+});
+
 test("ends the departing member's queued dev session and publishes one update", async () => {
   const transport = connectToAcmeWithRejoinInvitation();
   const organizationId = MOCK_IDS.acme;
@@ -784,6 +943,8 @@ test("ends a queue stream with not found when its member leaves the organization
       { signal: watch.signal },
     )
     [Symbol.asyncIterator]();
+  // Cleared in the finally block so the guard timer never outlives the test.
+  let guard: ReturnType<typeof setTimeout> | undefined;
   try {
     await readSnapshotRunnerIds(stream);
     const next = stream.next();
@@ -793,7 +954,9 @@ test("ends a queue stream with not found when its member leaves the organization
         () => "delivered",
         (error: unknown) => error,
       ),
-      new Promise((resolve) => setTimeout(() => resolve("timeout"), 2_000)),
+      new Promise((resolve) => {
+        guard = setTimeout(() => resolve("timeout"), 2_000);
+      }),
     ]);
     await members.removeMember({ organizationId, userId: MOCK_USER });
     await expect(settled).resolves.toMatchObject({
@@ -806,6 +969,7 @@ test("ends a queue stream with not found when its member leaves the organization
       code: Code.NotFound,
     });
   } finally {
+    clearTimeout(guard);
     watch.abort();
     await stream.return?.();
   }
@@ -1190,6 +1354,10 @@ test("rejects an explicit empty dev session owner filter", async () => {
     ...request,
     owner: { case: "ownedByCaller", value: true },
   });
+  // Assert exact membership: an `every` check alone passes for an empty list.
+  expect(caller.devSessions.map((session) => session.devSessionId)).toEqual([
+    MOCK_IDS.queuedDev,
+  ]);
   expect(
     caller.devSessions.every((session) => session.ownerUserId === MOCK_USER),
   ).toBe(true);
@@ -2731,6 +2899,138 @@ test("keeps the vendor guest OS rules for an edit that changes only another fiel
   );
 });
 
+test("limits the queue wait of an OPENAI_CODEX profile to 5 minutes on create and update", async () => {
+  await rs.mocked(getVerifiedCodexGuestOses).withImplementation(
+    () => [GuestOs.LINUX],
+    async () => {
+      const transport = createMockTransport();
+      const profiles = createClient(RunnerProfileService, transport);
+      const codexInput = (seconds: number) => ({
+        ...agentProfile(MOCK_IDS.codexIntegration, GuestOs.LINUX),
+        maxQueueWait: durationFromMs(seconds * 1_000),
+      });
+      const before = await snapshotProfiles(transport);
+
+      await expect(
+        profiles.createRunnerProfile({
+          ...profileOrganization,
+          profile: codexInput(301),
+        }),
+      ).rejects.toMatchObject({
+        code: Code.InvalidArgument,
+        rawMessage: "max_queue_wait must be at most 5 minutes",
+      });
+      expect(await snapshotProfiles(transport)).toEqual(before);
+
+      const { profile } = await profiles.createRunnerProfile({
+        ...profileOrganization,
+        profile: codexInput(300),
+      });
+      expect(profile?.maxQueueWait?.seconds).toBe(300n);
+
+      const id = {
+        ...profileOrganization,
+        runnerProfileId: profile!.runnerProfileId,
+      };
+      const stored = await snapshotProfiles(transport);
+      await expect(
+        profiles.updateRunnerProfile({
+          ...id,
+          profile: { maxQueueWait: durationFromMs(301_000) },
+          updateMask: { paths: ["max_queue_wait"] },
+        }),
+      ).rejects.toMatchObject({
+        code: Code.InvalidArgument,
+        rawMessage: "max_queue_wait must be at most 5 minutes",
+      });
+      expect(await snapshotProfiles(transport)).toEqual(stored);
+
+      const updated = await profiles.updateRunnerProfile({
+        ...id,
+        profile: { maxQueueWait: durationFromMs(120_000) },
+        updateMask: { paths: ["max_queue_wait"] },
+      });
+      expect(updated.profile?.maxQueueWait?.seconds).toBe(120n);
+    },
+  );
+});
+
+test("keeps the general 24 hour queue wait ceiling for a profile of another vendor or kind", async () => {
+  const transport = createMockTransport();
+  const profiles = createClient(RunnerProfileService, transport);
+  const longWait = durationFromMs(301_000);
+
+  const claude = await profiles.createRunnerProfile({
+    ...profileOrganization,
+    profile: {
+      ...agentProfile(MOCK_IDS.claudeIntegration, GuestOs.LINUX),
+      maxQueueWait: longWait,
+    },
+  });
+  expect(claude.profile?.maxQueueWait?.seconds).toBe(301n);
+
+  const github = await profiles.createRunnerProfile({
+    ...profileOrganization,
+    profile: {
+      ...validProfileInput,
+      name: "github-long-wait",
+      workloadKind: WorkloadKind.GITHUB_JOB,
+      maxQueueWait: longWait,
+    },
+  });
+  expect(github.profile?.maxQueueWait?.seconds).toBe(301n);
+});
+
+test.each([
+  {
+    kind: WorkloadKind.GITHUB_JOB,
+    kindName: "WORKLOAD_KIND_GITHUB_JOB",
+    extra: {},
+  },
+  {
+    kind: WorkloadKind.DEV_SESSION,
+    kindName: "WORKLOAD_KIND_DEV_SESSION",
+    extra: { workspacePath: "/work" },
+  },
+])(
+  "rejects an agent integration ID on a $kindName profile without changing profiles or audits",
+  async ({ kind, kindName, extra }) => {
+    const transport = createMockTransport();
+    const profiles = createClient(RunnerProfileService, transport);
+    const before = await snapshotProfiles(transport);
+    const rejected = {
+      code: Code.InvalidArgument,
+      rawMessage: `invalid agent_integration_id: must be absent for ${kindName}`,
+    };
+
+    await expect(
+      profiles.createRunnerProfile({
+        ...profileOrganization,
+        profile: {
+          ...validProfileInput,
+          ...extra,
+          name: "kind-with-integration",
+          workloadKind: kind,
+          agentIntegrationId: MOCK_IDS.claudeIntegration,
+        },
+      }),
+    ).rejects.toMatchObject(rejected);
+    expect(await snapshotProfiles(transport)).toEqual(before);
+
+    // Control: the same profile without the integration is accepted.
+    const { profile } = await profiles.createRunnerProfile({
+      ...profileOrganization,
+      profile: {
+        ...validProfileInput,
+        ...extra,
+        name: "kind-without-integration",
+        workloadKind: kind,
+      },
+    });
+    expect(profile?.agentIntegrationId).toBe("");
+  },
+);
+
 test("keeps a legacy Windows profile visible, repairable and deletable", async () => {
   const transport = createMockTransport();
   const profiles = createClient(RunnerProfileService, transport);
@@ -3045,6 +3345,82 @@ test.each([
     }
   },
 );
+
+test("returns the same 12-character display prefix from create and list", async () => {
+  const apiKeys = createClient(
+    ApiKeyService,
+    createMockTransport({
+      createCredentialSecret: () => "sandrun_abcd1234efgh5678",
+    }),
+  );
+  const organizationId = MOCK_IDS.acme;
+  const name = "prefix fixture key";
+  const { apiKey, secret } = await apiKeys.createApiKey({
+    organizationId,
+    name,
+  });
+  expect(secret).toBe("sandrun_abcd1234efgh5678");
+  expect(apiKey?.displayPrefix).toBe("sandrun_abcd");
+  const listed = await apiKeys.listApiKeys({ organizationId });
+  expect(listed.apiKeys.find((key) => key.name === name)?.displayPrefix).toBe(
+    "sandrun_abcd",
+  );
+});
+
+test.each([
+  { label: "seconds before 0001-01-01", seconds: -62_135_596_801n, nanos: 0 },
+  { label: "seconds after 9999-12-31", seconds: 253_402_300_800n, nanos: 0 },
+  { label: "negative nanos", seconds: apiKeyClockTimestamp.seconds, nanos: -1 },
+  {
+    label: "nanos of one second",
+    seconds: apiKeyClockTimestamp.seconds,
+    nanos: 1_000_000_000,
+  },
+])(
+  "rejects an invalid API key expiry with $label without creating it",
+  async ({ seconds, nanos }) => {
+    const clock = rs.spyOn(Date, "now").mockReturnValue(apiKeyClock);
+    try {
+      const apiKeys = createClient(ApiKeyService, createMockTransport());
+      const organizationId = MOCK_IDS.acme;
+      const before = await apiKeys.listApiKeys({ organizationId });
+
+      await expect(
+        apiKeys.createApiKey({
+          organizationId,
+          name: "invalid expiry fixture key",
+          expiresAt: { ...apiKeyClockTimestamp, seconds, nanos },
+        }),
+      ).rejects.toMatchObject({
+        code: Code.InvalidArgument,
+        rawMessage: "invalid expires_at: timestamp is not valid",
+      });
+      expect(await apiKeys.listApiKeys({ organizationId })).toEqual(before);
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
+
+test("accepts an API key expiry at the latest valid protobuf timestamp", async () => {
+  const clock = rs.spyOn(Date, "now").mockReturnValue(apiKeyClock);
+  try {
+    const apiKeys = createClient(ApiKeyService, createMockTransport());
+    const { apiKey } = await apiKeys.createApiKey({
+      organizationId: MOCK_IDS.acme,
+      name: "far future fixture key",
+      expiresAt: {
+        ...apiKeyClockTimestamp,
+        seconds: 253_402_300_799n,
+        nanos: 999_999_999,
+      },
+    });
+    expect(apiKey?.expiresAt?.seconds).toBe(253_402_300_799n);
+    expect(apiKey?.expiresAt?.nanos).toBe(999_999_000);
+  } finally {
+    clock.mockRestore();
+  }
+});
 
 test("capacity refreshes device counts after a runner is deleted", async () => {
   const organizationId = MOCK_IDS.acme;
@@ -3677,6 +4053,83 @@ test("GitHub installation state is scoped to its organization and can be used on
   } finally {
     clock.mockRestore();
   }
+});
+
+test.each([
+  {
+    name: "a zero installation ID",
+    override: { githubInstallationId: 0n },
+    message: "invalid github_installation_id: must be positive",
+  },
+  {
+    name: "a negative installation ID",
+    override: { githubInstallationId: -1n },
+    message: "invalid github_installation_id: must be positive",
+  },
+  {
+    name: "a code over 512 UTF-8 bytes",
+    override: { code: "c".repeat(513) },
+    message: "invalid code: must be the code of the GitHub callback",
+  },
+  {
+    // 171 three-byte characters are 513 bytes but only 171 characters.
+    name: "a multibyte code over 512 UTF-8 bytes",
+    override: { code: "\u20ac".repeat(171) },
+    message: "invalid code: must be the code of the GitHub callback",
+  },
+])(
+  "GitHub installation link rejects $name before it consumes the issued state",
+  async ({ override, message }) => {
+    const transport = createMockTransport();
+    const github = createClient(GitHubService, transport);
+    const audit = createClient(AuditService, transport);
+    const organizationId = MOCK_IDS.globex;
+    const { url } = await github.createGitHubInstallUrl({ organizationId });
+    const state = new URL(url).searchParams.get("state");
+    if (!state) throw new Error("Expected an issued installation state");
+    const callback = {
+      organizationId,
+      githubInstallationId: 51_000_002n,
+      code: "fixture-code",
+      state,
+    };
+    const { events } = await audit.listAuditEvents({ organizationId });
+
+    await expect(
+      github.linkGitHubInstallation({ ...callback, ...override }),
+    ).rejects.toMatchObject({
+      code: Code.InvalidArgument,
+      rawMessage: message,
+    });
+    expect(
+      (await github.listGitHubInstallations({ organizationId })).installations,
+    ).toEqual([]);
+    expect((await audit.listAuditEvents({ organizationId })).events).toEqual(
+      events,
+    );
+    // The rejected request left the state unconsumed, so a valid retry links.
+    await expect(
+      github.linkGitHubInstallation(callback),
+    ).resolves.toMatchObject({
+      installation: { organizationId, githubInstallationId: 51_000_002n },
+    });
+  },
+);
+
+test("GitHub installation link accepts a code of exactly 512 UTF-8 bytes", async () => {
+  const github = createClient(GitHubService, createMockTransport());
+  const organizationId = MOCK_IDS.globex;
+  const { url } = await github.createGitHubInstallUrl({ organizationId });
+  const state = new URL(url).searchParams.get("state");
+  if (!state) throw new Error("Expected an issued installation state");
+  await expect(
+    github.linkGitHubInstallation({
+      organizationId,
+      githubInstallationId: 51_000_002n,
+      code: "c".repeat(512),
+      state,
+    }),
+  ).resolves.toMatchObject({ installation: { organizationId } });
 });
 
 test("GitHub installation state gives no mismatch detail after the caller leaves its issuing organization", async () => {
@@ -4557,6 +5010,195 @@ test("a Cursor pool name with a double quote is rejected on create and update wi
   expect(updated.integration?.settings).toMatchObject({
     case: "cursor",
     value: { poolName: "other-pool" },
+  });
+});
+
+const invalidDevinOutpostNames = [
+  {
+    label: "empty",
+    outpostName: "",
+    rawMessage: "invalid settings.devin.outpost_name: is required",
+  },
+  {
+    label: "whitespace-only",
+    outpostName: " ",
+    rawMessage: "invalid settings.devin.outpost_name: is required",
+  },
+  {
+    label: "an inner control character",
+    outpostName: "fixture\toutpost",
+    rawMessage:
+      "invalid settings.devin.outpost_name: must not contain control characters",
+  },
+  {
+    label: "a trailing control character",
+    outpostName: "fixture-outpost\t",
+    rawMessage:
+      "invalid settings.devin.outpost_name: must not contain control characters",
+  },
+];
+
+const devinCredentials = {
+  case: "devinCredentials" as const,
+  value: {
+    apiToken: "synthetic-devin-api",
+    outpostToken: "synthetic-devin-outpost",
+  },
+};
+
+test.each(invalidDevinOutpostNames)(
+  "a Devin outpost name that is $label is rejected on create without changes",
+  async ({ outpostName, rawMessage }) => {
+    const createdAt = Date.UTC(2026, 0, 1);
+    const clock = rs.spyOn(Date, "now").mockReturnValue(createdAt);
+    try {
+      const transport = createMockTransport();
+      const integrations = createClient(AgentIntegrationService, transport);
+      const audit = createClient(AuditService, transport);
+      const organizationId = MOCK_IDS.acme;
+      const listBefore = structuredClone(
+        await integrations.listAgentIntegrations({ organizationId }),
+      );
+      const auditBefore = structuredClone(
+        await audit.listAuditEvents({ organizationId }),
+      );
+
+      await expect(
+        integrations.createAgentIntegration({
+          organizationId,
+          vendor: AgentVendor.DEVIN,
+          name: "devin-invalid-create",
+          settings: { case: "devin", value: { outpostName } },
+          credentials: devinCredentials,
+        }),
+      ).rejects.toMatchObject({ code: Code.InvalidArgument, rawMessage });
+
+      expect(
+        await integrations.listAgentIntegrations({ organizationId }),
+      ).toEqual(listBefore);
+      expect(await audit.listAuditEvents({ organizationId })).toEqual(
+        auditBefore,
+      );
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
+
+test.each(
+  invalidDevinOutpostNames.flatMap((invalid) =>
+    ["devin", "settings"].map((path) => ({ ...invalid, path })),
+  ),
+)(
+  "a Devin outpost name that is $label is rejected on an update with the $path mask without changes",
+  async ({ outpostName, rawMessage, path }) => {
+    const createdAt = Date.UTC(2026, 0, 1);
+    const updatedAt = Date.UTC(2026, 0, 2);
+    const clock = rs.spyOn(Date, "now").mockReturnValue(createdAt);
+    try {
+      const transport = createMockTransport();
+      const integrations = createClient(AgentIntegrationService, transport);
+      const audit = createClient(AuditService, transport);
+      const organizationId = MOCK_IDS.acme;
+      const { integration } = await integrations.createAgentIntegration({
+        organizationId,
+        vendor: AgentVendor.DEVIN,
+        name: "devin-invalid-update",
+        settings: { case: "devin", value: { outpostName: "original-outpost" } },
+        credentials: devinCredentials,
+      });
+      if (integration === undefined) throw new Error("Expected an integration");
+      const id = {
+        organizationId,
+        agentIntegrationId: integration.agentIntegrationId,
+      };
+      const before = structuredClone(
+        await integrations.getAgentIntegration(id),
+      );
+      const auditBefore = structuredClone(
+        await audit.listAuditEvents({ organizationId }),
+      );
+
+      clock.mockReturnValue(updatedAt);
+      await expect(
+        integrations.updateAgentIntegration({
+          ...id,
+          settings: { case: "devin", value: { outpostName } },
+          updateMask: { paths: [path] },
+        }),
+      ).rejects.toMatchObject({ code: Code.InvalidArgument, rawMessage });
+
+      expect(await integrations.getAgentIntegration(id)).toEqual(before);
+      expect(await audit.listAuditEvents({ organizationId })).toEqual(
+        auditBefore,
+      );
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
+
+test("a valid Devin outpost name is saved on create and on update with either mask and name-only updates keep it", async () => {
+  const transport = createMockTransport();
+  const integrations = createClient(AgentIntegrationService, transport);
+  const audit = createClient(AuditService, transport);
+  const organizationId = MOCK_IDS.acme;
+  const { integration } = await integrations.createAgentIntegration({
+    organizationId,
+    vendor: AgentVendor.DEVIN,
+    name: "devin-valid",
+    settings: { case: "devin", value: { outpostName: "fixture-outpost" } },
+    credentials: devinCredentials,
+  });
+  if (integration === undefined) throw new Error("Expected an integration");
+  const id = {
+    organizationId,
+    agentIntegrationId: integration.agentIntegrationId,
+  };
+  const eventsFor = async (action: AuditAction) =>
+    (await audit.listAuditEvents({ organizationId })).events.filter(
+      (event) =>
+        event.action === action && event.targetId === id.agentIntegrationId,
+    );
+
+  expect(integration.settings).toMatchObject({
+    case: "devin",
+    value: { outpostName: "fixture-outpost" },
+  });
+  expect(await eventsFor(AuditAction.AGENT_INTEGRATION_CREATED)).toHaveLength(
+    1,
+  );
+
+  let updates = 0;
+  for (const path of ["devin", "settings"]) {
+    const outpostName = `fixture-outpost-${path}`;
+    const updated = await integrations.updateAgentIntegration({
+      ...id,
+      settings: { case: "devin", value: { outpostName } },
+      updateMask: { paths: [path] },
+    });
+    updates += 1;
+    expect(updated.integration?.settings).toMatchObject({
+      case: "devin",
+      value: { outpostName },
+    });
+    expect(
+      (await integrations.getAgentIntegration(id)).integration?.settings,
+    ).toMatchObject({ case: "devin", value: { outpostName } });
+    expect(await eventsFor(AuditAction.AGENT_INTEGRATION_UPDATED)).toHaveLength(
+      updates,
+    );
+  }
+
+  const renamed = await integrations.updateAgentIntegration({
+    ...id,
+    name: "devin-valid-renamed",
+    updateMask: { paths: ["name"] },
+  });
+  expect(renamed.integration?.name).toBe("devin-valid-renamed");
+  expect(renamed.integration?.settings).toMatchObject({
+    case: "devin",
+    value: { outpostName: "fixture-outpost-settings" },
   });
 });
 

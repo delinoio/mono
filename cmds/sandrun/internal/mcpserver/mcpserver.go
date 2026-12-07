@@ -371,55 +371,98 @@ func handOffToolDeadline(ctx context.Context) {
 	}
 }
 
+// callerEnded reports the error of a caller context that ended before a
+// handler completed at completed, or nil when the completed result is still
+// timely. A caller deadline ends at its cutoff even when the timer has yet to
+// publish the context error, so a handler that completes at or after the
+// cutoff is late. A result that completed before the cutoff stays timely
+// when the select runs after it. Cancellation has no known time, so a
+// canceled caller always wins.
+func callerEnded(caller context.Context, completed time.Time) error {
+	err := caller.Err()
+	if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	if deadline, ok := caller.Deadline(); ok {
+		if !completed.Before(deadline) {
+			return context.DeadlineExceeded
+		}
+		return nil
+	}
+	return err
+}
+
+// toolOutcome is what a tool handler returned and when it returned.
+type toolOutcome[Out any] struct {
+	result    *mcp.CallToolResult
+	output    Out
+	err       error
+	completed time.Time
+}
+
+// awaitToolOutcome waits for the outcome of a handler of withToolDeadline
+// under ctx, which carries the tool deadline, and applies one result policy
+// for every ordering of the handler's completion and the end of ctx, so the
+// select order never changes it:
+//   - A handler that handed off the deadline returns its own outcome, even
+//     after the deadline.
+//   - A completed result is returned, including one that completed at the
+//     tool deadline, unless the caller's own context ended first. Then the
+//     caller's error wins.
+//   - A call that is still pending when ctx ends returns the context error
+//     at once.
+func awaitToolOutcome[Out any](ctx, caller context.Context, done <-chan toolOutcome[Out], handoff *toolDeadlineHandoff) (*mcp.CallToolResult, Out, error) {
+	var result toolOutcome[Out]
+	select {
+	case result = <-done:
+	case <-ctx.Done():
+		// Preserve an operation result that arrived at the deadline. In
+		// particular, a started transfer returns its ID and progress here.
+		select {
+		case result = <-done:
+		case <-handoff.ch:
+			// The operation wait of the handler ends at the deadline too,
+			// but a slow timer or scheduler can let this select run
+			// first. The handler returns at once, so wait for its result.
+			result = <-done
+		default:
+			var zero Out
+			return nil, zero, toolError(ctx.Err())
+		}
+	}
+	select {
+	case <-handoff.ch:
+		// The handler chose its outcome for the deadline itself. It closes
+		// the handoff before it returns, so a result implies the closed
+		// channel.
+		return result.result, result.output, result.err
+	default:
+	}
+	if err := callerEnded(caller, result.completed); err != nil {
+		var zero Out
+		return nil, zero, toolError(err)
+	}
+	return result.result, result.output, result.err
+}
+
 // withToolDeadline passes one deadline through every RPC and lets the tool
 // return on time even if a local credential read or write is still blocked.
+// awaitToolOutcome owns the result policy.
 func withToolDeadline[In, Out any](wait time.Duration, handler mcp.ToolHandlerFor[In, Out]) mcp.ToolHandlerFor[In, Out] {
-	type outcome struct {
-		result *mcp.CallToolResult
-		output Out
-		err    error
-	}
 	return func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
+		caller := ctx
 		deadline := time.Now().Add(wait)
 		ctx, cancel := context.WithDeadlineCause(ctx, deadline, errToolDeadline)
 		defer cancel()
 		ctx = context.WithValue(ctx, toolDeadlineKey{}, deadline)
 		handoff := &toolDeadlineHandoff{ch: make(chan struct{})}
 		ctx = context.WithValue(ctx, toolDeadlineHandoffKey{}, handoff)
-		done := make(chan outcome, 1)
+		done := make(chan toolOutcome[Out], 1)
 		go func() {
 			result, output, err := handler(ctx, req, in)
-			done <- outcome{result: result, output: output, err: err}
+			done <- toolOutcome[Out]{result: result, output: output, err: err, completed: time.Now()}
 		}()
-		var result outcome
-		select {
-		case result = <-done:
-			select {
-			case <-handoff.ch:
-				// The handler chose its outcome for the deadline itself.
-				return result.result, result.output, result.err
-			default:
-			}
-		case <-ctx.Done():
-			// Preserve an operation result that arrived at the deadline. In
-			// particular, a started transfer returns its ID and progress here.
-			select {
-			case result = <-done:
-				return result.result, result.output, result.err
-			case <-handoff.ch:
-				// The operation wait of the handler ends at the deadline too,
-				// but a slow timer or scheduler can let this select run
-				// first. The handler returns at once, so wait for its result.
-				result = <-done
-				return result.result, result.output, result.err
-			default:
-			}
-		}
-		if err := ctx.Err(); err != nil {
-			var zero Out
-			return nil, zero, toolError(err)
-		}
-		return result.result, result.output, result.err
+		return awaitToolOutcome(ctx, caller, done, handoff)
 	}
 }
 
@@ -518,6 +561,13 @@ func (s *Server) waitSession(ctx context.Context, _ *mcp.CallToolRequest, in wai
 		// A lookup that finishes after the tool deadline or caller cancellation is stale: report the context error.
 		if ctxErr := wctx.Err(); ctxErr != nil {
 			return nil, sessionResult{}, toolError(ctxErr)
+		}
+		// The context timer can run after the effective deadline (the tool wait or
+		// an earlier caller deadline) has passed, so wctx.Err() can still be nil
+		// for a lookup that was handled at or after that deadline. Compare the
+		// clock with the deadline, as the SDK wait loop does.
+		if effective, ok := wctx.Deadline(); ok && !time.Now().Before(effective) {
+			return nil, sessionResult{}, toolError(context.DeadlineExceeded)
 		}
 		if err != nil {
 			return nil, sessionResult{}, toolError(err)

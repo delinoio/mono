@@ -5,7 +5,6 @@
 package guest
 
 import (
-	"io/fs"
 	"os"
 	"syscall"
 )
@@ -17,7 +16,7 @@ func checkWriteWorkspaceAccess(f *os.File) error {
 	}
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || !info.IsDir() || st.Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0o077 != 0 {
-		return fs.ErrPermission
+		return errWriteWorkspaceRejected
 	}
 	return verifyWriteReservationACL(int(f.Fd()))
 }

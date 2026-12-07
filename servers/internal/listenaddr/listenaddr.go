@@ -22,9 +22,9 @@ const (
 // Validate checks that value is a host:port address. name is the
 // configuration variable that holds the value; error messages start with
 // it. The port must be a number from 0 to 65535. The host must be empty
-// (all interfaces), an IP address (IPv6 in brackets, with an optional
-// zone) or an RFC 1123 host name. A host with exactly four decimal
-// components must be a valid IPv4 address.
+// (all interfaces, without brackets), an IP address (IPv6 in brackets, with
+// an optional zone) or an RFC 1123 host name. A host with exactly four
+// decimal components must be a valid IPv4 address.
 func Validate(name, value string) error {
 	host, port, err := net.SplitHostPort(value)
 	if err != nil {
@@ -32,6 +32,11 @@ func Validate(name, value string) error {
 	}
 	if _, err := strconv.ParseUint(port, 10, 16); err != nil {
 		return fmt.Errorf("%s port must be a number from 0 to 65535; got %q", name, port)
+	}
+	// net.SplitHostPort accepts "[]:80" and returns the same empty host as
+	// ":80", but only the unbracketed form means all interfaces.
+	if host == "" && strings.HasPrefix(value, "[") {
+		return fmt.Errorf("%s host must not be empty brackets; got %q", name, value)
 	}
 	if host != "" && !ValidHost(host) {
 		return fmt.Errorf("%s host must be a hostname or IP address; got %q", name, host)

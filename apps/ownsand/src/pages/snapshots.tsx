@@ -15,6 +15,7 @@ import {
 } from "@delino/ownsand-protos/v1/snapshot_pb";
 import { useState } from "react";
 import { invalidateServices } from "../api.ts";
+import { useOpenerRemovalFocus } from "../components/focus.ts";
 import { useOrg } from "../components/shell.tsx";
 import {
   ConfirmDialog,
@@ -103,6 +104,18 @@ export function SnapshotsPage() {
   const [templateNameTooLong, setTemplateNameTooLong] = useState(false);
   const [deletingSnapshot, setDeletingSnapshot] = useState<Snapshot>();
   const [deletingTemplate, setDeletingTemplate] = useState<Template>();
+  // The template id shown for the template of the open confirmation, or
+  // undefined when its name is unique. It is fixed when the dialog opens, so
+  // a list refresh after the deletion does not change the title during the
+  // dialog exit.
+  const [deletingTemplateLabel, setDeletingTemplateLabel] = useState<string>();
+  // The Delete button that opened the template confirmation. A deletion whose
+  // list refresh finishes after the dialog exit removes that button when the
+  // focus already returned to it, so the page heading takes the focus then.
+  const [templateOpener, setTemplateOpener] = useState<HTMLElement | null>(
+    null,
+  );
+  const openerRemovalFocus = useOpenerRemovalFocus(organizationId);
 
   // A null entry means more than one displayed snapshot has the abbreviation.
   const snapshotIdByAbbreviation = new Map<string, string | null>();
@@ -118,6 +131,34 @@ export function SnapshotsPage() {
     return snapshotIdByAbbreviation.get(shortId) === snapshotId
       ? shortId
       : snapshotId;
+  };
+
+  // Template names that look the same once the whitespace is collapsed, as in
+  // the rendered row. The API accepts interior runs of spaces, so "Base image"
+  // and "Base  image" are two templates with one visible name. Only rows of
+  // such a group show the template id, so ordinary names keep their wording.
+  const templateNameCounts = new Map<string, number>();
+  const templateNameKey = (name: string) => name.replace(/\s+/g, " ").trim();
+  for (const { name } of templates.rows) {
+    const key = templateNameKey(name);
+    templateNameCounts.set(key, (templateNameCounts.get(key) ?? 0) + 1);
+  }
+  const isNameCollision = (template: Template) =>
+    (templateNameCounts.get(templateNameKey(template.name)) ?? 0) > 1;
+  // A null entry means more than one displayed template has the abbreviation.
+  const templateIdByAbbreviation = new Map<string, string | null>();
+  for (const { templateId } of templates.rows) {
+    const shortId = shortIdText(templateId);
+    templateIdByAbbreviation.set(
+      shortId,
+      templateIdByAbbreviation.has(shortId) ? null : templateId,
+    );
+  }
+  const templateLabel = (templateId: string) => {
+    const shortId = shortIdText(templateId);
+    return templateIdByAbbreviation.get(shortId) === templateId
+      ? shortId
+      : templateId;
   };
 
   const terminalSnapshotError = isTerminalError(snapshots.boundary.error);
@@ -286,30 +327,59 @@ export function SnapshotsPage() {
               </Empty>
             ) : (
               <ul className="list" aria-label={t("templates.list")}>
-                {templates.rows.map((template) => (
-                  <li key={template.templateId} className="list-row">
-                    <div className="list-main">
-                      <span className="list-title">{template.name}</span>
-                      <span className="muted">
-                        {i18n.rich("templates.rowDetails", {
-                          snapshot: <ShortId id={template.snapshotId} />,
-                          time: formatTime(template.createTime, lang),
-                        })}
-                      </span>
-                    </div>
-                    <Button
-                      variant={ButtonVariant.Danger}
-                      size={ButtonSize.Small}
-                      aria-label={t("templates.deleteNamed", {
-                        name: template.name,
-                        id: shortIdText(template.snapshotId),
-                      })}
-                      onClick={() => setDeletingTemplate(template)}
-                    >
-                      {t("common.delete")}
-                    </Button>
-                  </li>
-                ))}
+                {templates.rows.map((template) => {
+                  const collides = isNameCollision(template);
+                  const label = templateLabel(template.templateId);
+                  return (
+                    <li key={template.templateId} className="list-row">
+                      <div className="list-main">
+                        <span className="list-title">{template.name}</span>
+                        <span className="muted">
+                          {collides
+                            ? i18n.rich("templates.rowDetailsWithId", {
+                                snapshot: <ShortId id={template.snapshotId} />,
+                                time: formatTime(template.createTime, lang),
+                                template:
+                                  label === shortIdText(template.templateId) ? (
+                                    <ShortId id={template.templateId} />
+                                  ) : (
+                                    <code className="id">{label}</code>
+                                  ),
+                              })
+                            : i18n.rich("templates.rowDetails", {
+                                snapshot: <ShortId id={template.snapshotId} />,
+                                time: formatTime(template.createTime, lang),
+                              })}
+                        </span>
+                      </div>
+                      <Button
+                        variant={ButtonVariant.Danger}
+                        size={ButtonSize.Small}
+                        aria-label={
+                          collides
+                            ? t("templates.deleteNamedWithId", {
+                                name: template.name,
+                                template: label,
+                                id: shortIdText(template.snapshotId),
+                              })
+                            : t("templates.deleteNamed", {
+                                name: template.name,
+                                id: shortIdText(template.snapshotId),
+                              })
+                        }
+                        onClick={(event) => {
+                          setTemplateOpener(event.currentTarget);
+                          setDeletingTemplateLabel(
+                            collides ? label : undefined,
+                          );
+                          setDeletingTemplate(template);
+                        }}
+                      >
+                        {t("common.delete")}
+                      </Button>
+                    </li>
+                  );
+                })}
               </ul>
             )
           }
@@ -396,17 +466,28 @@ export function SnapshotsPage() {
       <ConfirmDialog
         open={deletingTemplate !== undefined}
         onOpenChange={(open) => !open && setDeletingTemplate(undefined)}
-        title={t("templates.deleteDialog.title", {
-          name: deletingTemplate?.name ?? "",
-        })}
+        title={
+          deletingTemplate && deletingTemplateLabel !== undefined
+            ? t("templates.deleteDialog.titleWithId", {
+                name: deletingTemplate.name,
+                template: deletingTemplateLabel,
+              })
+            : t("templates.deleteDialog.title", {
+                name: deletingTemplate?.name ?? "",
+              })
+        }
         description={t("templates.deleteDialog.description")}
         confirmLabel={t("templates.deleteDialog.confirm")}
-        onConfirm={() =>
-          deleteTemplate.mutateAsync({
+        onClosed={openerRemovalFocus.closed}
+        onConfirm={async (opening) => {
+          await deleteTemplate.mutateAsync({
             organizationId,
             templateId: deletingTemplate!.templateId,
-          })
-        }
+          });
+          // A request of a dismissed opening leaves the focus where the SDK
+          // returned it.
+          if (opening.isCurrent()) openerRemovalFocus.watch(templateOpener);
+        }}
       />
     </>
   );

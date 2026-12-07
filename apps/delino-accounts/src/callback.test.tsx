@@ -340,6 +340,54 @@ describe("sign-in callback with an unreadable stored session", () => {
     expect(pendingInvitation.read()).toBeUndefined();
   });
 
+  describe.each([
+    ["the sessionStorage getter throws", "getter"],
+    ["a sessionStorage read throws", "getItem"],
+  ] as const)("when %s", (_name, failure) => {
+    /** Denies session storage the way a browser with blocked storage does. */
+    function denySessionStorage(): () => void {
+      const denied = () => {
+        throw new DOMException("Session storage denied", "SecurityError");
+      };
+      const original = Object.getOwnPropertyDescriptor(
+        window,
+        "sessionStorage",
+      );
+      Object.defineProperty(window, "sessionStorage", {
+        configurable: true,
+        // A readable accessor over a store whose reads throw, or no accessor.
+        get:
+          failure === "getter"
+            ? denied
+            : () => ({ getItem: denied, removeItem: () => {} }),
+      });
+      return () => {
+        if (original) {
+          Object.defineProperty(window, "sessionStorage", original);
+        } else {
+          Reflect.deleteProperty(window, "sessionStorage");
+        }
+      };
+    }
+
+    test("shows the sign-in recovery and starts no completion", async () => {
+      const restore = denySessionStorage();
+      try {
+        renderCallback();
+        await settle();
+        expect(recoveryNotice()).toBeTruthy();
+        expect(
+          screen.getByRole("button", { name: "Sign in with Delino" }),
+        ).toBeTruthy();
+        expect(window.location.pathname).toBe("/callback");
+        expect(completions).toBe(0);
+        expect(rejections).toEqual([]);
+      } finally {
+        restore();
+      }
+    });
+  });
+
   test("the sign-in button starts the sign-in redirect", async () => {
     window.sessionStorage.setItem(SIGN_IN_SESSION_KEY, "{not json");
     renderCallback();
@@ -378,9 +426,6 @@ describe("readLogtoSignInRedirect", () => {
 
   test("is none without a stored session", () => {
     expect(readLogtoSignInRedirect("app", location, storage({}))).toBe(
-      LogtoSignInRedirect.None,
-    );
-    expect(readLogtoSignInRedirect("app", location, undefined)).toBe(
       LogtoSignInRedirect.None,
     );
   });
@@ -451,14 +496,32 @@ describe("readLogtoSignInRedirect", () => {
     ).toBe(LogtoSignInRedirect.Unreadable);
   });
 
-  test("is none when the storage throws", () => {
+  test("is unreadable when the storage read throws", () => {
     const throwing = {
       getItem: () => {
         throw new Error("blocked");
       },
     };
     expect(readLogtoSignInRedirect("app", location, throwing)).toBe(
-      LogtoSignInRedirect.None,
+      LogtoSignInRedirect.Unreadable,
+    );
+  });
+
+  test("is unreadable when the storage accessor was denied", () => {
+    expect(readLogtoSignInRedirect("app", location, null)).toBe(
+      LogtoSignInRedirect.Unreadable,
+    );
+  });
+
+  test("is unreadable when only the legacy key read throws", () => {
+    const throwing = {
+      getItem: (key: string) => {
+        if (key === "logto:app") throw new Error("blocked");
+        return null;
+      },
+    };
+    expect(readLogtoSignInRedirect("app", location, throwing)).toBe(
+      LogtoSignInRedirect.Unreadable,
     );
   });
 });

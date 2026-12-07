@@ -20,6 +20,11 @@ import (
 // AuditEvent is one audit record. It never holds credentials, command
 // arguments, environment values, command output or file contents.
 type AuditEvent struct {
+	// ID is the audit event ID. WriteAudit generates one when it is empty. A
+	// caller that must confirm after an uncertain COMMIT that its own attempt
+	// committed allocates the ID before the transaction and passes it here, so
+	// ConfirmAuditEvent can look the event up by that ID.
+	ID             string
 	OrganizationID string
 	Action         sandrunv1.AuditAction
 	// Actor is the acting principal; the zero value is SandRun itself.
@@ -38,10 +43,47 @@ func (s *Service) WriteAudit(ctx context.Context, q db.Querier, e AuditEvent) er
 	if e.Actor.APIKeyID != "" {
 		actorKey = e.Actor.APIKeyID
 	}
+	id := e.ID
+	if id == "" {
+		id = NewID()
+	}
 	_, err := q.Exec(ctx, `INSERT INTO audit_events (audit_event_id, organization_id, action, actor_user_id, actor_api_key_id, target_kind, target_id, subject_user_id, rpc_id, create_time)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-		NewID(), e.OrganizationID, int16(e.Action), e.Actor.UserID, actorKey, int16(e.TargetKind), e.TargetID, e.SubjectUserID, RPCID(ctx), s.NowUTC())
+		id, e.OrganizationID, int16(e.Action), e.Actor.UserID, actorKey, int16(e.TargetKind), e.TargetID, e.SubjectUserID, RPCID(ctx), s.NowUTC())
 	return err
+}
+
+// auditConfirmTimeout bounds the lookup of ConfirmAuditEvent, including its
+// wait for the lock of the transaction that it confirms.
+const auditConfirmTimeout = 5 * time.Second
+
+// ConfirmAuditEvent reports whether the audit event with the given ID,
+// organization and action is committed. It resolves a transaction whose
+// COMMIT outcome is uncertain: the transaction wrote the event, so a committed
+// event proves that this attempt committed, while roles or other rows cannot,
+// because another attempt can produce or change them. The lookup uses a fresh
+// read-committed transaction from the pool and ignores cancellation of the
+// request, because a canceled context is a common cause of the uncertainty.
+// It takes the organization key-share lock first, so it waits for a COMMIT that
+// is still in progress and holds the organization row. A missing organization
+// does not matter, because the event survives a later deletion. It returns an
+// error when the lookup cannot finish; the outcome is then unknown.
+func (s *Service) ConfirmAuditEvent(ctx context.Context, id, orgID string, action sandrunv1.AuditAction) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), auditConfirmTimeout)
+	defer cancel()
+	var found bool
+	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
+		if err := LockOrganizationShare(ctx, tx, orgID); err != nil {
+			var ce *connect.Error
+			if !errors.As(err, &ce) || ce.Code() != connect.CodeNotFound {
+				return err
+			}
+		}
+		return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM audit_events
+			WHERE audit_event_id = $1 AND organization_id = $2 AND action = $3)`,
+			id, orgID, int16(action)).Scan(&found)
+	})
+	return found, err
 }
 
 // AuditHandler serves AuditService.

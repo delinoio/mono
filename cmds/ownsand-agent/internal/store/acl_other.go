@@ -68,6 +68,16 @@ func prepareStateLayout(root string) error {
 	return nil
 }
 
+// recreateStateSubdir creates an emptied state subdirectory again and sets its
+// mode to the owner-only layout mode. Creation alone is not enough: a
+// restrictive process umask removes owner access bits from the new directory.
+func recreateStateSubdir(path string) error {
+	if err := os.MkdirAll(path, stateDirMode); err != nil {
+		return err
+	}
+	return restrictStateDir(unix.AT_FDCWD, path, path)
+}
+
 func restrictStateDir(parent int, name, path string) error {
 	if err := chmodStateDirectory(parent, name); err != nil {
 		return fmt.Errorf("store: restrict state directory %s: %w", path, err)

@@ -56,6 +56,12 @@ func (d *dialRecorder) dials() []time.Time {
 	return append([]time.Time(nil), d.starts...)
 }
 
+// proxyConnect wraps err like net/http does when it fails to connect to the
+// proxy of a request.
+func proxyConnect(err error) error {
+	return &net.OpError{Op: "proxyconnect", Net: "tcp", Err: err}
+}
+
 func dialTimeout() error {
 	return &net.OpError{Op: "dial", Net: "tcp", Err: timeoutError{}}
 }
@@ -106,6 +112,20 @@ func TestPollTokenDialTimeoutDoublesTheIntervalEachTime(t *testing.T) {
 	}
 	// The first wait is the base interval, then it doubles after each timeout.
 	requireGaps(t, rec.dials(), 2*base, 4*base)
+}
+
+func TestPollTokenProxyDialTimeoutDoublesTheIntervalAndKeepsIt(t *testing.T) {
+	srv := tokenServer(t, `{"error":"authorization_pending"}`, "")
+	rec := &dialRecorder{failures: 1, err: proxyConnect(dialTimeout())}
+	cfg := Config{Endpoint: srv.URL, AppID: "app", HTTPClient: rec.client()}
+	const base = 50 * time.Millisecond
+	tok, err := cfg.PollToken(context.Background(), &DeviceAuthorization{DeviceCode: "d", ExpiresIn: 60}, base)
+	if err != nil || tok == nil || tok.RefreshToken != "r" {
+		t.Fatalf("%v %v", tok, err)
+	}
+	// dial 1 times out at the proxy, request 2 is authorization_pending and
+	// request 3 succeeds; both waits after the timeout use the doubled interval.
+	requireGaps(t, rec.dials(), 2*base, 2*base)
 }
 
 func TestPollTokenDialTimeoutIntervalIsKeptForLaterPolls(t *testing.T) {
@@ -189,6 +209,8 @@ func TestPollTokenOtherTransportFailuresEndThePolling(t *testing.T) {
 		"connection refused":     refused,
 		"non-timeout dial error": errors.New("dial failed"),
 		"read timeout":           readTimeout,
+		"proxy refused":          proxyConnect(refused),
+		"proxy read timeout":     proxyConnect(readTimeout),
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv := tokenServer(t, "")
@@ -237,7 +259,16 @@ func TestIsDialTimeout(t *testing.T) {
 	if !isDialTimeout(wrapped) {
 		t.Fatal("a wrapped dial timeout was not detected")
 	}
-	if isDialTimeout(errors.New("x")) || isDialTimeout(context.DeadlineExceeded) {
+	if !isDialTimeout(fmt.Errorf("logto: %w", proxyConnect(&net.OpError{Op: "dial", Err: timeoutError{}}))) {
+		t.Fatal("a wrapped dial timeout of the proxy was not detected")
+	}
+	if !isDialTimeout(errors.Join(errors.New("x"), proxyConnect(&net.OpError{Op: "dial", Err: timeoutError{}}))) {
+		t.Fatal("a joined dial timeout of the proxy was not detected")
+	}
+	if isDialTimeout(proxyConnect(&net.OpError{Op: "dial", Err: syscall.ECONNREFUSED})) {
+		t.Fatal("a refused connection to the proxy was detected as a dial timeout")
+	}
+	if isDialTimeout(nil) || isDialTimeout(errors.New("x")) || isDialTimeout(context.DeadlineExceeded) {
 		t.Fatal("a non-dial error was detected as a dial timeout")
 	}
 }

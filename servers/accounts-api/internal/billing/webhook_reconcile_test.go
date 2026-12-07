@@ -175,6 +175,66 @@ func TestPaymentDeliveryWithExistingGrantAppliesPending(t *testing.T) {
 	logs.want(logs.refund(acct, "txn_buy", "adj_1", "chargeback", 4*usd, 6*usd, true))
 }
 
+// TestAdjustmentEventDrainsOlderPendingAdjustmentsFirst checks that a fresh
+// adjustment notification for a purchase whose grant an older release created
+// applies the pending adjustments of the purchase in pending order, not the
+// incoming adjustment first. The older refund keeps its full amount, the
+// later chargeback takes the rest, and neither a replay of the event nor the
+// reconciliation changes any amount, the balance or the ledger.
+func TestAdjustmentEventDrainsOlderPendingAdjustmentsFirst(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	now := f.clock.Now()
+	acct := f.account()
+	oldReleaseGrant(t, f.db, acct, "txn_buy", 10*usd, now)
+	// The earlier adjustment sorts after the later one by ID.
+	insertPending(t, f.db, "adj_b", "txn_buy", "refund", 6*usd, now)
+	insertPending(t, f.db, "adj_a", "txn_buy", "chargeback", 6*usd, now.Add(time.Second))
+	if f.pendingCount() != 2 {
+		t.Fatalf("pending rows = %d, want 2", f.pendingCount())
+	}
+
+	event := paddletest.Adjustment("adj_a", "chargeback", "approved", "txn_buy", 600)
+	if got := f.webhookResult(paddle.EventAdjustmentUpdated, event); got != string(webhookApplied) {
+		t.Fatalf("result = %q, want %q", got, webhookApplied)
+	}
+	want := []wantEntry{
+		{LedgerSubscriptionCredit, 10 * usd, 10 * usd},
+		{LedgerRefund, -6 * usd, 4 * usd},
+		{LedgerRefund, -4 * usd, 0},
+	}
+	assertState := func(step string) {
+		t.Helper()
+		f.wantLedger(acct, want...)
+		if f.pendingCount() != 0 || f.refundCount() != 2 {
+			t.Fatalf("%s: pending %d, refunds %d", step, f.pendingCount(), f.refundCount())
+		}
+		if balance := f.balance(acct); balance != 0 {
+			t.Errorf("%s: balance = %d micro-USD, want 0", step, balance)
+		}
+		for id, wantAmount := range map[string]int64{"adj_b": 6 * usd, "adj_a": 4 * usd} {
+			var amount int64
+			if err := f.db.Pool.QueryRow(ctx(), `SELECT amount_usd_micros FROM credit_refunds
+				WHERE paddle_adjustment_id = $1`, id).Scan(&amount); err != nil {
+				t.Fatalf("%s: read refund for %s: %v", step, id, err)
+			}
+			if amount != wantAmount {
+				t.Errorf("%s: refund for %s = %d micro-USD, want %d", step, id, amount, wantAmount)
+			}
+		}
+	}
+	assertState("after the event")
+
+	// A replay with a new event ID and the reconciliation change nothing.
+	if got := f.webhookResult(paddle.EventAdjustmentUpdated, event); got != string(webhookIgnored) {
+		t.Fatalf("replay result = %q, want %q", got, webhookIgnored)
+	}
+	if err := f.s.ReconcilePendingAdjustments(ctx()); err != nil {
+		t.Fatal(err)
+	}
+	assertState("after the replay and reconciliation")
+}
+
 func TestPaymentWebhookExpiresCreditBeforePendingAdjustment(t *testing.T) {
 	t.Parallel()
 	type grant struct {

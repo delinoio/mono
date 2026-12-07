@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"io"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -74,6 +76,92 @@ func TestCreateSandboxDetachesStoredRequest(t *testing.T) {
 	if _, err := client.CreateSandbox(ctx, req); connect.CodeOf(err) != connect.CodeAlreadyExists {
 		t.Errorf("replay with changed request returned %v, want already_exists", err)
 	}
+}
+
+// TestCreateRequestOrganizationForms checks that an omitted organization_id and
+// the explicit organization of the client are the same create request.
+func TestCreateRequestOrganizationForms(t *testing.T) {
+	t.Parallel()
+
+	const org, key = "org", "key"
+	newRequest := func(idempotencyKey, organizationID string) *ownsandv1.CreateSandboxRequest {
+		return &ownsandv1.CreateSandboxRequest{
+			OrganizationId: organizationID,
+			IdempotencyKey: idempotencyKey,
+			Source:         &ownsandv1.SandboxSource{Source: &ownsandv1.SandboxSource_BaseImage{BaseImage: ownsandv1.BaseImage_BASE_IMAGE_LINUX}},
+		}
+	}
+	newClient := func(t *testing.T) ownsandclient.Client {
+		t.Helper()
+		fake := ownsandfake.New()
+		fake.AddOrg(org, key)
+		client, err := fake.New(org, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return client
+	}
+
+	for _, test := range []struct {
+		name          string
+		first, second string
+	}{
+		{name: "explicit then omitted", first: org, second: ""},
+		{name: "omitted then explicit", first: "", second: org},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			client := newClient(t)
+			ctx := t.Context()
+			first := newRequest("sandbox", test.first)
+			created, err := client.CreateSandbox(ctx, first)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := first.GetOrganizationId(); got != test.first {
+				t.Errorf("caller request organization_id = %q, want %q", got, test.first)
+			}
+			second := newRequest("sandbox", test.second)
+			replayed, err := client.CreateSandbox(ctx, second)
+			if err != nil {
+				t.Fatalf("replay with the other organization form: %v", err)
+			}
+			if !proto.Equal(replayed, created) {
+				t.Errorf("replay returned %v, want %v", replayed, created)
+			}
+			if got := second.GetOrganizationId(); got != test.second {
+				t.Errorf("caller replay organization_id = %q, want %q", got, test.second)
+			}
+			for _, req := range []*ownsandv1.CreateSandboxRequest{first, second} {
+				found, err := client.GetSandboxByCreateRequest(ctx, req)
+				if err != nil {
+					t.Fatalf("get by create request with organization_id %q: %v", req.GetOrganizationId(), err)
+				}
+				if !proto.Equal(found, created) {
+					t.Errorf("get by create request returned %v, want %v", found, created)
+				}
+			}
+		})
+	}
+
+	t.Run("distinct parameters conflict", func(t *testing.T) {
+		t.Parallel()
+
+		client := newClient(t)
+		ctx := t.Context()
+		if _, err := client.CreateSandbox(ctx, newRequest("sandbox", "")); err != nil {
+			t.Fatal(err)
+		}
+		changed := newRequest("sandbox", org)
+		changed.Labels = map[string]string{"runner": "changed"}
+		if _, err := client.CreateSandbox(ctx, changed); connect.CodeOf(err) != connect.CodeAlreadyExists {
+			t.Errorf("create with changed parameters returned %v, want already_exists", err)
+		}
+		if _, err := client.GetSandboxByCreateRequest(ctx, changed); connect.CodeOf(err) != connect.CodeAlreadyExists {
+			t.Errorf("get by create request with changed parameters returned %v, want already_exists", err)
+		}
+	})
 }
 
 type writerFunc func([]byte) (int, error)
@@ -175,12 +263,15 @@ func TestReadBindingSalt(t *testing.T) {
 	p.Offset = 1
 	p.BindingSalt[0] = 'x' // The read record must own its binding.
 	var buf bytes.Buffer
-	_, err = client.ReadFile(ctx, sandboxID, p, &buf)
+	offset, err := client.ReadFile(ctx, sandboxID, p, &buf)
 	var wireErr *connect.Error
 	if !errors.As(err, &wireErr) || !connect.IsWireError(wireErr) ||
 		wireErr.Code() != connect.CodePermissionDenied ||
 		wireErr.Message() != "request does not match the recorded operation" || buf.Len() != 0 {
 		t.Fatalf("read with changed salt returned %q, %v", buf.String(), err)
+	}
+	if offset != 1 {
+		t.Errorf("rejected read returned offset %d, want the requested offset 1", offset)
 	}
 	p.BindingSalt = []byte(original)
 	size, err := client.ReadFile(ctx, sandboxID, p, &buf)
@@ -275,6 +366,51 @@ func TestReadFileCancellationAtEndOfFile(t *testing.T) {
 			}
 			if buf.Len() != 0 {
 				t.Errorf("writer received %q, want nothing", buf.String())
+			}
+		})
+	}
+}
+
+func TestCanceledReadLeavesNoSnapshot(t *testing.T) {
+	t.Parallel()
+	const org, key, path = "org", "key", "/work/fixture.txt"
+	for _, tc := range []struct {
+		name   string
+		offset int64
+	}{
+		{name: "start of file", offset: 0},
+		{name: "end of file", offset: 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fake := ownsandfake.New()
+			fake.AddOrg(org, key)
+			client, err := fake.New(org, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sb, err := client.CreateSandbox(t.Context(), &ownsandv1.CreateSandboxRequest{IdempotencyKey: "sandbox"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sandboxID := sb.GetSandboxId()
+			fake.SetFile(org, sandboxID, path, []byte("abc"))
+			p := ownsand.FileReadParams{ReadID: api.NewID(), Path: path, BindingSalt: []byte("salt"), Offset: tc.offset}
+			canceled, cancel := context.WithCancel(t.Context())
+			cancel()
+			var buf bytes.Buffer
+			offset, err := client.ReadFile(canceled, sandboxID, p, &buf)
+			if offset != tc.offset || !errors.Is(err, context.Canceled) || buf.Len() != 0 {
+				t.Fatalf("canceled read = (%d, %v) with %q, want (%d, context canceled) and nothing written", offset, err, buf.String(), tc.offset)
+			}
+			// The canceled read must leave no snapshot: even a replaced file and a
+			// different salt bind afresh under the same read ID.
+			fake.SetFile(org, sandboxID, path, []byte("newer"))
+			p.Offset = 0
+			p.BindingSalt = []byte("other")
+			size, err := client.ReadFile(t.Context(), sandboxID, p, &buf)
+			if err != nil || size != 5 || buf.String() != "newer" {
+				t.Fatalf("retry returned %d, %q, %v", size, buf.String(), err)
 			}
 		})
 	}
@@ -633,9 +769,36 @@ func TestCompletedWriteReplay(t *testing.T) {
 		if _, err := reopened.WriteChunk(ctx, 0, []byte("abc")); connect.CodeOf(err) != connect.CodeFailedPrecondition {
 			t.Errorf("non-final chunk: got %v, want failed_precondition", err)
 		}
+		// Zero and 0o644 are the same effective mode, whichever spelling the
+		// first finish and its replay use.
+		for _, tc := range []struct {
+			name         string
+			first, retry uint32
+		}{
+			{name: "default then explicit", first: 0, retry: 0o644},
+			{name: "explicit then default", first: 0o644, retry: 0},
+			{name: "default then default", first: 0, retry: 0},
+			{name: "explicit then explicit", first: 0o644, retry: 0o644},
+		} {
+			modeID := api.NewID()
+			modeWrite := open(modeID)
+			modeWant := &ownsandv1.WriteFileResponse{WriteId: modeID, Offset: 0, Length: 1, Finished: true, SizeBytes: 1}
+			if got, err := modeWrite.Finish(ctx, 0, []byte("m"), 1, tc.first); err != nil || !proto.Equal(got, modeWant) {
+				t.Fatalf("%s: first finish = %v, %v, want %v", tc.name, got, err, modeWant)
+			}
+			if got, err := open(modeID).Finish(ctx, 0, []byte("m"), 1, tc.retry); err != nil || !proto.Equal(got, modeWant) {
+				t.Errorf("%s: replay = %v, %v, want %v", tc.name, got, err, modeWant)
+			}
+			// A different effective mode still conflicts.
+			if _, err := open(modeID).Finish(ctx, 0, []byte("m"), 1, 0o600); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+				t.Errorf("%s: replay with 0o600: got %v, want failed_precondition", tc.name, err)
+			}
+		}
+		checkFile("m")
+
 		time.Sleep(15*time.Minute - time.Millisecond)
 		finish(reopened)
-		checkFile("newer")
+		checkFile("m")
 
 		time.Sleep(time.Millisecond)
 		if _, err := reopened.Finish(ctx, 3, []byte("def"), 6, 0o600); connect.CodeOf(err) != connect.CodeNotFound {
@@ -644,7 +807,7 @@ func TestCompletedWriteReplay(t *testing.T) {
 		if _, err := open(id).WriteChunk(ctx, 0, []byte("abc")); connect.CodeOf(err) != connect.CodeNotFound {
 			t.Errorf("chunk through reopened expired ID: got %v, want not_found", err)
 		}
-		checkFile("newer")
+		checkFile("m")
 	})
 }
 
@@ -812,6 +975,183 @@ func TestUnfinishedWriteIdleExpiry(t *testing.T) {
 		time.Sleep(idle - time.Millisecond)
 		if _, err := w.Finish(ctx, 2, []byte("cd"), 4, 0o600); err != nil {
 			t.Fatalf("replay inside the replay window: %v", err)
+		}
+	})
+}
+
+func TestReadFileEarlyErrorsKeepRequestedOffset(t *testing.T) {
+	t.Parallel()
+
+	const org, key, path = "org", "key", "/work/fixture.txt"
+	const startOffset = 5
+	scripted := errors.New("scripted file error")
+	for _, tc := range []struct {
+		name     string
+		prepare  func(fake *ownsandfake.Fake)
+		p        ownsand.FileReadParams
+		wantCode connect.Code // zero for the scripted non-wire error
+	}{
+		{
+			name: "scripted file error",
+			prepare: func(fake *ownsandfake.Fake) {
+				fake.Update(org, func(o *ownsandfake.Org) { o.FileError = scripted })
+			},
+			p: ownsand.FileReadParams{Path: path},
+		},
+		{
+			name:     "missing file",
+			p:        ownsand.FileReadParams{Path: "/work/missing.txt"},
+			wantCode: connect.CodeNotFound,
+		},
+		{
+			// The case runner first binds the read ID to another salt.
+			name:     "binding mismatch",
+			p:        ownsand.FileReadParams{Path: path, BindingSalt: []byte("other")},
+			wantCode: connect.CodePermissionDenied,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			fake := ownsandfake.New()
+			fake.AddOrg(org, key)
+			client, err := fake.New(org, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sb, err := client.CreateSandbox(ctx, &ownsandv1.CreateSandboxRequest{IdempotencyKey: "sandbox"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sandboxID := sb.GetSandboxId()
+			fake.SetFile(org, sandboxID, path, []byte("0123456789"))
+			tc.p.ReadID = api.NewID()
+			tc.p.Offset = startOffset
+			if tc.wantCode == connect.CodePermissionDenied {
+				bound := tc.p
+				bound.Offset = 0
+				bound.BindingSalt = []byte("salt")
+				if _, err := client.ReadFile(ctx, sandboxID, bound, io.Discard); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.prepare != nil {
+				tc.prepare(fake)
+			}
+			var buf bytes.Buffer
+			offset, err := client.ReadFile(ctx, sandboxID, tc.p, &buf)
+			if err == nil {
+				t.Fatal("read succeeded, want an early error")
+			}
+			if tc.wantCode == 0 {
+				if !errors.Is(err, scripted) {
+					t.Errorf("error = %v, want the scripted error", err)
+				}
+			} else if got := connect.CodeOf(err); got != tc.wantCode {
+				t.Errorf("error code = %v, want %v (%v)", got, tc.wantCode, err)
+			}
+			if offset != startOffset || buf.Len() != 0 {
+				t.Errorf("ReadFile = (%d, %q bytes sent), want offset %d and no bytes", offset, buf.String(), startOffset)
+			}
+		})
+	}
+}
+
+func TestReadSnapshotIdleExpiry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		const org, key, path = "org", "key", "/work/fixture.txt"
+		const idle = 15 * time.Minute
+		fake := ownsandfake.New()
+		fake.AddOrg(org, key)
+		client, err := fake.New(org, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sb, err := client.CreateSandbox(ctx, &ownsandv1.CreateSandboxRequest{IdempotencyKey: "sandbox"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sandboxID := sb.GetSandboxId()
+		fake.SetFile(org, sandboxID, path, []byte("original"))
+
+		wantExpired := func(id string, offset int64, buf *bytes.Buffer, got int64, err error) {
+			t.Helper()
+			var wireErr *connect.Error
+			if !errors.As(err, &wireErr) || wireErr.Code() != connect.CodeNotFound || wireErr.Message() != "read expired" {
+				t.Fatalf("read %s = %v, want not_found read expired", id, err)
+			}
+			if got != offset || buf.Len() != 0 {
+				t.Fatalf("expired read returned offset %d with %d bytes, want offset %d and no bytes", got, buf.Len(), offset)
+			}
+		}
+		read := func(id string, offset int64) (*bytes.Buffer, int64, error) {
+			var buf bytes.Buffer
+			n, err := client.ReadFile(ctx, sandboxID, ownsand.FileReadParams{ReadID: id, Path: path, BindingSalt: []byte("salt"), Offset: offset}, &buf)
+			return &buf, n, err
+		}
+
+		// An open call keeps the snapshot alive past the idle window, also for
+		// a second call that overlaps it. The gated call is the first call.
+		id := api.NewID()
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		// Only the first call waits; a sync.Once would block the second call too.
+		var gated atomic.Bool
+		fake.Update(org, func(o *ownsandfake.Org) {
+			o.OnFileRead = func(context.Context, ownsand.FileReadParams) {
+				if gated.CompareAndSwap(false, true) {
+					close(entered)
+					<-release
+				}
+			}
+		})
+		var wg sync.WaitGroup
+		wg.Add(1)
+		var firstBuf *bytes.Buffer
+		var firstErr error
+		go func() {
+			defer wg.Done()
+			firstBuf, _, firstErr = read(id, 0)
+		}()
+		<-entered
+		time.Sleep(2 * idle)
+		fake.SetFile(org, sandboxID, path, []byte("replacement"))
+		buf, size, err := read(id, 3)
+		if err != nil || size != 8 || buf.String() != "ginal" {
+			t.Fatalf("overlapping replay = %d, %q, %v, want the original bytes", size, buf.String(), err)
+		}
+		close(release)
+		wg.Wait()
+		if firstErr != nil || firstBuf.String() != "original" {
+			t.Fatalf("gated read = %q, %v", firstBuf.String(), firstErr)
+		}
+
+		// The idle window starts when the last call ends: a retry just before
+		// the deadline succeeds and restarts it.
+		time.Sleep(idle - time.Millisecond)
+		buf, size, err = read(id, 4)
+		if err != nil || size != 8 || buf.String() != "inal" {
+			t.Fatalf("retry before the deadline = %d, %q, %v", size, buf.String(), err)
+		}
+		time.Sleep(idle - time.Millisecond)
+		buf, size, err = read(id, 7)
+		if err != nil || size != 8 || buf.String() != "l" {
+			t.Fatalf("retry before the restarted deadline = %d, %q, %v", size, buf.String(), err)
+		}
+
+		// At the deadline the ID is expired, also at offset zero, and never
+		// binds a snapshot of the replacement bytes.
+		time.Sleep(idle)
+		buf, size, err = read(id, 0)
+		wantExpired(id, 0, buf, size, err)
+		buf, size, err = read(id, 5)
+		wantExpired(id, 5, buf, size, err)
+
+		// A fresh ID reads the current file.
+		buf, size, err = read(api.NewID(), 0)
+		if err != nil || size != 11 || buf.String() != "replacement" {
+			t.Fatalf("fresh read = %d, %q, %v, want the replacement bytes", size, buf.String(), err)
 		}
 	})
 }

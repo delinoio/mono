@@ -621,7 +621,13 @@ func TestLateDataChannelOpen(t *testing.T) {
 					cancel()
 				}
 				if tc.setupTimeout || tc.callerCancels {
-					<-setup.Done()
+					// Bound the wait so a missing cancellation fails this case
+					// instead of hanging until the package test timeout.
+					select {
+					case <-setup.Done():
+					case <-time.After(10 * time.Second):
+						t.Fatal("the peer setup context was not canceled")
+					}
 				}
 				// Release the open notification after any cancellation so both
 				// signals are already ready when the final select starts.

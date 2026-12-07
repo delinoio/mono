@@ -295,8 +295,85 @@ func TestGitHubLabelReuseCleanupTimeout(t *testing.T) {
 	}
 }
 
+// createProfileSuffix ends the path of the request that claims the label in
+// the label reuse tests.
+const createProfileSuffix = "/CreateRunnerProfile"
+
+// claimWatch observes how one blocked GitHub runner deletion of a label claim
+// ends on the server side. Its signals do not depend on the caller deadline.
+type claimWatch struct {
+	entered  chan struct{}
+	canceled chan struct{}
+	stop     chan struct{}
+	// inFlight counts the running claim requests of SandRun. The watch counts
+	// a deletion only while one runs, so deletions of background work do not
+	// count, and an unseen handler fails the watch at the first step.
+	inFlight func() int
+	// suppressCancel makes the gate ignore the request context, as if the
+	// deletion never learned that the caller gave up. The watch must then fail.
+	suppressCancel bool
+
+	enteredOnce, canceledOnce, releaseOnce sync.Once
+}
+
+func newClaimWatch(w *ghWorld, suppressCancel bool) *claimWatch {
+	return &claimWatch{
+		entered: make(chan struct{}), canceled: make(chan struct{}), stop: make(chan struct{}),
+		inFlight:       func() int { return w.env.InFlightRequests(createProfileSuffix) },
+		suppressCancel: suppressCancel,
+	}
+}
+
+// gate blocks the GitHub runner deletion until the request context ends or
+// the watch is released.
+func (c *claimWatch) gate(ctx context.Context, _ int64) {
+	// The handler can return before the fake sees the cancellation, so the
+	// deletion counts as the claim's by the state at its start.
+	fromClaim := c.inFlight() > 0
+	if fromClaim {
+		c.enteredOnce.Do(func() { close(c.entered) })
+	}
+	if c.suppressCancel {
+		<-c.stop
+		return
+	}
+	select {
+	case <-ctx.Done():
+		if fromClaim {
+			c.canceledOnce.Do(func() { close(c.canceled) })
+		}
+	case <-c.stop:
+	}
+}
+
+// release unblocks a deletion that is still waiting. It is safe to call twice.
+func (c *claimWatch) release() { c.releaseOnce.Do(func() { close(c.stop) }) }
+
+// awaitStep waits until ch is closed or the window ends. The window does not
+// depend on the deadline of the caller of the claim.
+func awaitStep(t pollT, window time.Duration, what string, ch <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(window):
+		t.Fatalf("timed out waiting for %s", what)
+	}
+}
+
+// awaitClaimEnd waits for the three server-side steps of an abandoned label
+// claim: the GitHub deletion starts, the deletion request is canceled, and the
+// SandRun handler returns. Each wait uses its own window.
+func (c *claimWatch) awaitClaimEnd(t pollT, window time.Duration) {
+	t.Helper()
+	awaitStep(t, window, "the fake GitHub to receive the runner deletion", c.entered)
+	awaitStep(t, window, "the runner deletion request to be canceled", c.canceled)
+	eventuallyWithin(t, window, "the SandRun handler of the claim to return", func() bool { return c.inFlight() == 0 })
+}
+
 // TestGitHubLabelReuseCallerDeadline is the control: when the caller gives up
-// before the cleanup budget, its own code reaches the client.
+// before the cleanup budget, its own code reaches the client. The claim must
+// also stop on the server side before the test reads the rows, or the check
+// would pass while the handler still held the cleanup open.
 func TestGitHubLabelReuseCallerDeadline(t *testing.T) {
 	t.Parallel()
 	w := newGHWorld(t, worldOpts{labelClaimTimeout: time.Minute})
@@ -306,17 +383,52 @@ func TestGitHubLabelReuseCallerDeadline(t *testing.T) {
 		return len(w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)) == 1
 	})
 	renameGitHubProfile(t, w, original)
-	stop := make(chan struct{})
-	t.Cleanup(func() { close(stop) })
-	w.gh.Update(func() { w.gh.DeleteGate = func(int64) { <-stop } })
+	watch := newClaimWatch(w, false)
+	// The release stays unconditional so a failed wait cannot leave the
+	// deletion blocked at teardown.
+	t.Cleanup(watch.release)
+	w.gh.Update(func() { w.gh.DeleteRequestGate = watch.gate })
 	profilesBefore, auditsBefore := labelClaimRows(t, w)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 	defer cancel()
 	_, err := claimLinuxLabelContext(ctx, t, w, "")
 	wantCode(t, "caller deadline before the cleanup budget", err, connect.CodeDeadlineExceeded)
+	watch.awaitClaimEnd(t, 10*time.Second)
 	if profilesAfter, auditsAfter := labelClaimRows(t, w); profilesAfter != profilesBefore || auditsAfter != auditsBefore {
 		t.Fatalf("canceled claim changed profiles %q -> %q or audit events %d -> %d", profilesBefore, profilesAfter, auditsBefore, auditsAfter)
+	}
+}
+
+// TestGitHubLabelReuseCallerDeadlineWatchFailsWhenInert runs the watch against
+// a gate that never reports the cancellation. The watch must fail within its
+// own window and name the missing step, so a regression that stops the server
+// from canceling the deletion cannot pass unnoticed.
+func TestGitHubLabelReuseCallerDeadlineWatchFailsWhenInert(t *testing.T) {
+	t.Parallel()
+	w := newGHWorld(t, worldOpts{labelClaimTimeout: time.Minute})
+	w.link(t, 501, "acme")
+	original := w.createProfile(t, ghProfile("linux", 1))
+	eventually(t, "old profile warm", func() bool {
+		return len(w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)) == 1
+	})
+	renameGitHubProfile(t, w, original)
+	watch := newClaimWatch(w, true)
+	t.Cleanup(watch.release)
+	w.gh.Update(func() { w.gh.DeleteRequestGate = watch.gate })
+
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	_, err := claimLinuxLabelContext(ctx, t, w, "")
+	wantCode(t, "caller deadline before the cleanup budget", err, connect.CodeDeadlineExceeded)
+
+	rt := &recordT{ctx: t.Context(), failed: make(chan string, 1)}
+	msg, took := runPoll(t, rt, 10*time.Second, func() { watch.awaitClaimEnd(rt, 500*time.Millisecond) })
+	if !strings.Contains(msg, "the runner deletion request to be canceled") {
+		t.Fatalf("inert watch reported %q, want the missing cancellation", msg)
+	}
+	if took > 3*time.Second {
+		t.Fatalf("inert watch failed after %v, want about its 500ms window", took)
 	}
 }
 

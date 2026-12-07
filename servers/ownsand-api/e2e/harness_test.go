@@ -709,7 +709,7 @@ func newStack(t *testing.T, opts ...stackOptions) *stack {
 	user = s.userClient(ownsand.TransportAuto)
 
 	if runtimeEnv == nil {
-		runtimeEnv = []string{"OWNSAND_AGENT_RUNTIME=process", "OWNSAND_AGENT_GUEST_BINARY=" + filepath.Join(bins, "ownsand-guest")}
+		runtimeEnv = processRuntimeEnv(bins)
 		s.processRuntime = true
 	}
 	for i := range o.agents {
@@ -768,6 +768,39 @@ func (s *stack) linkBilling(ctx context.Context) *ownsandv1.OrganizationBilling 
 	return resp.Msg.GetBilling()
 }
 
+// agentBaseEnv returns the environment overrides of the agent processes of
+// the fixture for enrollment, run and restarts. The fixture appends them to
+// the inherited environment, where the last value of a name wins.
+//
+// The agent validates OWNSAND_AGENT_RELEASE_PUBLIC_KEYS before it dispatches
+// any command, so an invalid value in the shell would stop enrollment. The
+// fixture does not exercise release verification: it clears the key before
+// runtimeEnv, so a runtime that sets its own value still overrides it.
+func agentBaseEnv(stateDir, apiURL string, runtimeEnv []string) []string {
+	env := append([]string{
+		"OWNSAND_AGENT_RELEASE_PUBLIC_KEYS=",
+		"OWNSAND_AGENT_STATE_DIR=" + stateDir,
+		"OWNSAND_AGENT_LOG_LEVEL=debug",
+		"NO_COLOR=1",
+	}, runtimeEnv...)
+	// Pin the run and restart origin even when the shell sets an override.
+	return append(env, "OWNSAND_AGENT_API_URL="+apiURL)
+}
+
+// processRuntimeEnv returns the agent environment of the process runtime of
+// the fixture. The agent starts the guest helper without a --log-level flag,
+// so the helper reads OWNSAND_GUEST_LOG_LEVEL from the inherited environment
+// and stops on an invalid value in the shell. The fixture does not exercise
+// the guest log level, so it pins a valid one. The restart reuses this
+// environment through agentProc.env.
+func processRuntimeEnv(bins string) []string {
+	return []string{
+		"OWNSAND_AGENT_RUNTIME=process",
+		"OWNSAND_AGENT_GUEST_BINARY=" + filepath.Join(bins, "ownsand-guest"),
+		"OWNSAND_GUEST_LOG_LEVEL=info",
+	}
+}
+
 // startAgent enrolls agent i, starts it and waits for its device to reconcile.
 // It returns after the agent applies its initial limits.
 func (s *stack) startAgent(ctx context.Context, user *ownsand.Client, work string, i int, runtimeEnv []string) agentProc {
@@ -778,13 +811,7 @@ func (s *stack) startAgent(ctx context.Context, user *ownsand.Client, work strin
 		t.Fatalf("CreateEnrollmentToken: %v", err)
 	}
 	stateDir := filepath.Join(work, fmt.Sprintf("agent-%d", i))
-	agentEnv := append([]string{
-		"OWNSAND_AGENT_STATE_DIR=" + stateDir,
-		"OWNSAND_AGENT_LOG_LEVEL=debug",
-		"NO_COLOR=1",
-	}, runtimeEnv...)
-	// Pin the run and restart origin even when the shell sets an override.
-	agentEnv = append(agentEnv, "OWNSAND_AGENT_API_URL="+s.apiURL)
+	agentEnv := agentBaseEnv(stateDir, s.apiURL, runtimeEnv)
 	enroll := exec.CommandContext(ctx, filepath.Join(s.bins, "ownsand-agent"), "enroll", "--api-url", s.apiURL, "--name", fmt.Sprintf("e2e-device-%d", i))
 	enroll.Env = append(os.Environ(), agentEnv...)
 	enroll.Stdin = strings.NewReader(tok.GetEnrollmentToken() + "\n")

@@ -87,6 +87,44 @@ describe("Markdown", () => {
     }
   });
 
+  test("gives repeated and look-alike footnote references distinct ids", () => {
+    // Labels `note` and `note-2` would otherwise both produce `fnref-note-2`:
+    // once for the second reference to `note` and once for the first
+    // reference to `note-2`.
+    const { container } = render(
+      <Markdown
+        text={
+          "A[^note] B[^note] C[^note-2] D[^note-2].\n\n[^note]: One.\n[^note-2]: Two."
+        }
+      />,
+    );
+    const references = [...container.querySelectorAll("a[data-footnote-ref]")];
+    const returns = [...container.querySelectorAll("a[data-footnote-backref]")];
+    const ids = [...container.querySelectorAll("[id]")].map(({ id }) => id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(references).toHaveLength(4);
+    expect(returns).toHaveLength(4);
+    // Every return link lands on the reference it was generated for, in
+    // order, and inside the same message.
+    for (const [index, reference] of references.entries()) {
+      expect(reference.id).not.toBe("");
+      expect(returns[index]?.getAttribute("href")).toBe(`#${reference.id}`);
+    }
+    const notes = [...container.querySelectorAll(".footnotes li")];
+    expect(notes).toHaveLength(2);
+    expect(references.map((r) => r.getAttribute("href"))).toEqual([
+      `#${notes[0]?.id}`,
+      `#${notes[0]?.id}`,
+      `#${notes[1]?.id}`,
+      `#${notes[1]?.id}`,
+    ]);
+    expect(
+      notes.map(
+        (note) => [...note.querySelectorAll("a[data-footnote-backref]")].length,
+      ),
+    ).toEqual([2, 2]);
+  });
+
   test("does not render raw HTML", () => {
     const { container } = render(
       <Markdown

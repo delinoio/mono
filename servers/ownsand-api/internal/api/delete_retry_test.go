@@ -205,6 +205,12 @@ func TestDeleteSandboxRetryKeepsReplacementCommand(t *testing.T) {
 		t.Fatal("the replacement reused the original command ID")
 	}
 
+	// Both the original and replacement commands must still be pending, so the
+	// count of 1 after the old result proves the old record was consumed.
+	testenv.Eventually(t, "the original and replacement commands are both retained", func() bool {
+		return env.App.Service.PendingCommands() == 2
+	})
+
 	// The agent can report a result from its original channel on its replacement.
 	sendDeleteResult(replacement, old, deleteInternalError())
 	testenv.Eventually(t, "the old result left the replacement command pending", func() bool {

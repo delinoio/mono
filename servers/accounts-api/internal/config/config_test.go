@@ -475,6 +475,12 @@ func TestLoadRejectsInvalidURLAndOriginHosts(t *testing.T) {
 		"management ideographic space":       {EnvLogtoManagementEndpoint, "https://tenant\u3000.example.test"},
 		"management escaped space":           {EnvLogtoManagementEndpoint, "https://tenant%C2%A0.example.test"},
 		"management resource escaped space":  {EnvLogtoManagementResource, "https://tenant%C2%A0.example.test/api"},
+		"issuer path no-break space":         {EnvLogtoIssuer, "https://tenant.example.test/oi\u00a0dc"},
+		"issuer path ideographic space":      {EnvLogtoIssuer, "https://tenant.example.test/oi\u3000dc"},
+		"management path no-break space":     {EnvLogtoManagementEndpoint, "https://tenant.example.test/ba\u00a0se"},
+		"management path ideographic space":  {EnvLogtoManagementEndpoint, "https://tenant.example.test/ba\u3000se"},
+		"resource path no-break space":       {EnvLogtoManagementResource, "https://tenant.example.test/ap\u00a0i"},
+		"resource path ideographic space":    {EnvLogtoManagementResource, "https://tenant.example.test/ap\u3000i"},
 		"cors port only":                     {EnvCORSOrigins, "https://:443"},
 		"cors port only in a list":           {EnvCORSOrigins, "https://valid.example, https://:443"},
 		"web origin port only":               {EnvWebOrigin, "https://:443"},
@@ -505,6 +511,30 @@ func TestLoadRejectsInvalidURLAndOriginHosts(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestLoadKeepsPathBasedLogtoURLs checks that the literal white space rule
+// does not change a valid path-based URL: ASCII white space around the value
+// and trailing slashes are removed, and a percent-encoded space in the path is
+// kept as written.
+func TestLoadKeepsPathBasedLogtoURLs(t *testing.T) {
+	cfg, err := Load(lookupFrom(map[string]string{
+		EnvLogtoIssuer:             " \thttps://tenant.example.test/oidc/ \r",
+		EnvLogtoManagementEndpoint: "https://tenant.example.test/base%C2%A0path//",
+		EnvLogtoManagementResource: "https://tenant.example.test/api%C2%A0v1/",
+	}))
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if want := "https://tenant.example.test/oidc"; cfg.LogtoIssuer != want {
+		t.Errorf("LogtoIssuer = %q, want %q", cfg.LogtoIssuer, want)
+	}
+	if want := "https://tenant.example.test/base%C2%A0path"; cfg.LogtoManagementEndpoint != want {
+		t.Errorf("LogtoManagementEndpoint = %q, want %q", cfg.LogtoManagementEndpoint, want)
+	}
+	if want := "https://tenant.example.test/api%C2%A0v1/"; cfg.LogtoManagementResource != want {
+		t.Errorf("LogtoManagementResource = %q, want %q", cfg.LogtoManagementResource, want)
 	}
 }
 

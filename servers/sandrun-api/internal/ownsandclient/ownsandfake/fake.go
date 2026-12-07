@@ -129,14 +129,23 @@ type fakeSandbox struct {
 	// writes holds FileWrite operations by ID. A nil entry marks an expired
 	// completion so a late retry cannot start a new write.
 	writes map[string]*fakeWrite
-	// reads keeps the binding and snapshot of each read ID.
-	reads map[string]fakeRead
+	// reads keeps the binding and snapshot of each read ID. A nil entry marks
+	// an expired snapshot so a late retry, also at offset zero, cannot bind a
+	// new one.
+	reads map[string]*fakeRead
 }
 
 type fakeRead struct {
 	path        string
 	bindingSalt []byte
 	data        []byte
+	// open counts the calls that currently serve the snapshot. An open call
+	// keeps the snapshot alive.
+	open int
+	// lastEnd is when the latest call for the snapshot ended (or when it was
+	// bound, while its first call is open). An idle snapshot expires
+	// readIdleRetention after it.
+	lastEnd time.Time
 }
 
 type fakeWrite struct {
@@ -168,6 +177,11 @@ type fakeWriteCompletion struct {
 // writeReplayRetention is how long a completed write answers a replayed finish.
 const writeReplayRetention = 15 * time.Minute
 
+// defaultFileMode is the file mode OwnSand gives a written file when the finish
+// request leaves the mode zero. The fake normalizes the mode before it stores or
+// compares it, so a replay that spells the default as zero or as 0o644 matches.
+const defaultFileMode uint32 = 0o644
+
 // createKeyRetention is how long OwnSand keeps a create idempotency key for
 // replay and lookup. It is independent of the lifetime of the sandbox.
 const createKeyRetention = 24 * time.Hour
@@ -186,6 +200,10 @@ func (o *Org) createKeyID(key string) (string, bool) {
 // writeIdleRetention is how long an unfinished write survives without an
 // accepted chunk. OwnSand answers not_found after that idle time.
 const writeIdleRetention = 15 * time.Minute
+
+// readIdleRetention is how long OwnSand keeps a read snapshot after the last
+// call for its read ID ends. OwnSand answers not_found after that idle time.
+const readIdleRetention = 15 * time.Minute
 
 // New returns an empty fake.
 func New() *Fake {
@@ -411,8 +429,9 @@ func (c *client) CreateSandbox(ctx context.Context, req *ownsandv1.CreateSandbox
 	if req.GetIdempotencyKey() == "" || req.GetPlacement().GetDeviceId() != "" {
 		return nil, connect.NewWireError(connect.CodeInvalidArgument, errors.New("SandRun sends an idempotency key and no device ID"))
 	}
-	// Match and store the same request snapshot so later caller edits cannot change the sandbox.
-	req = proto.CloneOf(req)
+	// Match and store the same normalized request snapshot so later caller edits
+	// cannot change the sandbox and an omitted organization_id equals the explicit one.
+	req = o.normalizeCreateRequest(req)
 	encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(req)
 	if err != nil {
 		return nil, err
@@ -449,7 +468,7 @@ func (c *client) CreateSandbox(ctx context.Context, req *ownsandv1.CreateSandbox
 		SandboxId: id, OrganizationId: o.ID, DeviceId: "device-" + strconv.Itoa(len(o.sandboxes)%2), State: state, GuestOs: guest,
 		Source: req.GetSource(), Resources: req.GetResources(), Labels: req.GetLabels(), IdleTtl: req.GetIdleTtl(), MaxTtl: req.GetMaxTtl(),
 	}
-	o.sandboxes[id] = &fakeSandbox{sb: sb, files: map[string][]byte{}, writes: map[string]*fakeWrite{}, reads: map[string]fakeRead{}}
+	o.sandboxes[id] = &fakeSandbox{sb: sb, files: map[string][]byte{}, writes: map[string]*fakeWrite{}, reads: map[string]*fakeRead{}}
 	o.keys[req.GetIdempotencyKey()] = id
 	o.requests[req.GetIdempotencyKey()] = encoded
 	o.keyCreatedAt[req.GetIdempotencyKey()] = time.Now()
@@ -457,6 +476,19 @@ func (c *client) CreateSandbox(ctx context.Context, req *ownsandv1.CreateSandbox
 		return nil, o.CreateResponseError
 	}
 	return o.createReply(sb), nil
+}
+
+// normalizeCreateRequest returns a clone of req with an omitted organization_id
+// set to the organization of the client. The SDK fills organization_id with the
+// client default before it sends a request, so an omitted and an explicit
+// organization_id are the same request and must encode to the same bytes. The
+// caller's request stays unchanged.
+func (o *Org) normalizeCreateRequest(req *ownsandv1.CreateSandboxRequest) *ownsandv1.CreateSandboxRequest {
+	normalized := proto.CloneOf(req)
+	if normalized.GetOrganizationId() == "" {
+		normalized.OrganizationId = o.ID
+	}
+	return normalized
 }
 
 // createReply returns the sandbox of a successful CreateSandbox, rewritten by
@@ -480,7 +512,7 @@ func (c *client) GetSandboxByCreateRequest(_ context.Context, req *ownsandv1.Cre
 	if !ok || (orgID != "" && orgID != o.ID) {
 		return nil, connect.NewWireError(connect.CodeNotFound, errors.New("sandbox create key not found"))
 	}
-	encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(req)
+	encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(o.normalizeCreateRequest(req))
 	if err != nil {
 		return nil, err
 	}
@@ -666,32 +698,56 @@ func (c *client) ReadFile(ctx context.Context, sandboxID string, p ownsand.FileR
 	if p.Offset < 0 {
 		return 0, connect.NewWireError(connect.CodeInvalidArgument, errors.New("offset must not be negative"))
 	}
+	// A canceled read must not bind a snapshot, like the real client, which
+	// checks cancellation before routing: a retry with a fresh salt or a
+	// replaced file would otherwise hit the stale binding.
+	if err := ctx.Err(); err != nil {
+		return p.Offset, err
+	}
 	c.f.mu.Lock()
 	org := c.f.orgs[c.org]
+	// An error before any byte reaches w leaves the next undelivered offset at
+	// the requested one, so the caller resumes from there. p.Offset is not
+	// negative here.
 	if err := org.FileError; err != nil {
 		c.f.mu.Unlock()
-		return 0, err
+		return p.Offset, err
 	}
 	s := org.sandboxes[sandboxID]
 	snap, ok := s.reads[p.ReadID]
+	if ok && (snap == nil || snap.expired(time.Now())) {
+		s.reads[p.ReadID] = nil
+		c.f.mu.Unlock()
+		return p.Offset, connect.NewWireError(connect.CodeNotFound, errors.New("read expired"))
+	}
 	if ok && (snap.path != p.Path || !bytes.Equal(snap.bindingSalt, p.BindingSalt)) {
 		c.f.mu.Unlock()
-		return 0, connect.NewWireError(connect.CodePermissionDenied, errors.New("request does not match the recorded operation"))
+		return p.Offset, connect.NewWireError(connect.CodePermissionDenied, errors.New("request does not match the recorded operation"))
 	}
 	if !ok {
 		src, exists := s.files[p.Path]
 		if !exists {
 			c.f.mu.Unlock()
-			return 0, connect.NewWireError(connect.CodeNotFound, errors.New("no such file"))
+			return p.Offset, connect.NewWireError(connect.CodeNotFound, errors.New("no such file"))
 		}
-		snap = fakeRead{path: p.Path, bindingSalt: bytes.Clone(p.BindingSalt), data: bytes.Clone(src)}
+		snap = &fakeRead{path: p.Path, bindingSalt: bytes.Clone(p.BindingSalt), data: bytes.Clone(src), lastEnd: time.Now()}
 		s.reads[p.ReadID] = snap
 	}
+	// The snapshot stays alive while this call is open; its idle window starts
+	// when the last open call ends.
+	snap.open++
+	defer func() {
+		c.f.mu.Lock()
+		defer c.f.mu.Unlock()
+		snap.open--
+		snap.lastEnd = time.Now()
+	}()
 	onRead := org.OnFileRead
 	onReadDone := org.OnFileReadDone
 	c.f.mu.Unlock()
-	// Honor cancellation before any read work, including for empty files and
-	// reads at the end of the file, which never enter the chunk loop below.
+	// Cancellation may have arrived while binding the snapshot; honor it before
+	// any read work, including for empty files and reads at the end of the file,
+	// which never enter the chunk loop below.
 	if err := ctx.Err(); err != nil {
 		return p.Offset, err
 	}
@@ -726,6 +782,12 @@ func (c *client) ReadFile(ctx context.Context, sandboxID string, p ownsand.FileR
 	return size, nil
 }
 
+// expired reports whether no call is open for the snapshot and its idle
+// window has passed. Callers hold the fake lock.
+func (r *fakeRead) expired(now time.Time) bool {
+	return r.open == 0 && !now.Before(r.lastEnd.Add(readIdleRetention))
+}
+
 func (c *client) OpenFileWrite(sandboxID string, p ownsand.FileWriteParams) (ownsandclient.FileWrite, error) {
 	p.BindingSalt = bytes.Clone(p.BindingSalt)
 	return &fileWrite{c: c, sandboxID: sandboxID, p: p}, nil
@@ -742,6 +804,9 @@ func (w *fileWrite) WriteChunk(ctx context.Context, offset int64, data []byte) (
 }
 
 func (w *fileWrite) Finish(ctx context.Context, offset int64, data []byte, sizeBytes int64, mode uint32) (*ownsandv1.WriteFileResponse, error) {
+	if mode == 0 {
+		mode = defaultFileMode
+	}
 	return w.send(ctx, offset, data, &ownsandv1.WriteFileFinish{SizeBytes: sizeBytes, Mode: mode})
 }
 
