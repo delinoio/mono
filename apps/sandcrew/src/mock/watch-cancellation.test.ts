@@ -54,7 +54,10 @@ function createSessionFixture(
     ([desc]) => desc === SessionService,
   )?.[1] as ServiceImpl<typeof SessionService> | undefined;
   if (!service) throw new Error("Expected the mock session service");
-  return { client, service };
+  // The seeded waiting session already holds its idle pause timer. A test that
+  // counts timers to prove that a watch released its own compares against it.
+  const seededTimers = rs.isFakeTimers() ? rs.getTimerCount() : 0;
+  return { client, service, seededTimers };
 }
 
 async function tailSequence(
@@ -740,7 +743,7 @@ test.each(["watchSession", "watchSessions"] as const)(
         result = await stream.next();
       }
       expect(result.done).toBe(true);
-      expect(rs.getTimerCount()).toBe(0);
+      expect(rs.getTimerCount()).toBe(fixture.seededTimers);
       context.abort();
     } finally {
       rs.useRealTimers();
@@ -769,7 +772,7 @@ test.each(["watchSession", "watchSessions"] as const)(
       const waiting = stream.next();
       context.abort();
       await expect(waiting).resolves.toMatchObject({ done: true });
-      expect(rs.getTimerCount()).toBe(0);
+      expect(rs.getTimerCount()).toBe(fixture.seededTimers);
       await rs.advanceTimersByTimeAsync(rotationMs * 2);
       await expect(stream.next()).resolves.toMatchObject({ done: true });
     } finally {
@@ -797,7 +800,7 @@ test("watchSession rotation deadline covers a replay that is still running", asy
     // The client stays slow in the middle of the replay until the deadline.
     await rs.advanceTimersByTimeAsync(rotationMs);
     await expect(stream.next()).resolves.toMatchObject({ done: true });
-    expect(rs.getTimerCount()).toBe(0);
+    expect(rs.getTimerCount()).toBe(fixture.seededTimers);
     expect(pendingAbortListeners()).toBe(0);
     context.abort();
   } finally {
@@ -821,7 +824,7 @@ test("watchSession rotation deadline stops before caughtUp", async () => {
     // Only caughtUp is left; the deadline passes before it is read.
     await rs.advanceTimersByTimeAsync(rotationMs);
     await expect(stream.next()).resolves.toMatchObject({ done: true });
-    expect(rs.getTimerCount()).toBe(0);
+    expect(rs.getTimerCount()).toBe(fixture.seededTimers);
     context.abort();
   } finally {
     rs.useRealTimers();
@@ -894,7 +897,7 @@ test.each(["watchSession", "watchSessions"] as const)(
           ? ["transcriptEvent", "session"]
           : ["session"],
       );
-      expect(rs.getTimerCount()).toBe(0);
+      expect(rs.getTimerCount()).toBe(fixture.seededTimers);
       expect(pendingAbortListeners()).toBe(0);
       context.abort();
     } finally {
@@ -915,7 +918,7 @@ test("watchSessions rotation deadline starts at watch entry, before the first re
     expect((await stream.next()).value?.event.case).toBe("keepalive");
     await rs.advanceTimersByTimeAsync(rotationMs);
     await expect(stream.next()).resolves.toMatchObject({ done: true });
-    expect(rs.getTimerCount()).toBe(0);
+    expect(rs.getTimerCount()).toBe(fixture.seededTimers);
     context.abort();
   } finally {
     rs.useRealTimers();
