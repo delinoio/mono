@@ -478,26 +478,64 @@ func TestBuildVMConsoleStalledWriteTimesOut(t *testing.T) {
 	checkBuildVMConsoleConnClosed(t, conn)
 }
 
+// The fixture cleanup, which runs when the early-return subtest ends, stops
+// the build VM and waits for copyConsole while the guest connection is still
+// open. The parent test, and not the subtest, closes the guest endpoint, and
+// only after it observes the worker exit, so the test cannot pass because the
+// accept helper closed the connection first.
 func TestBuildVMConsoleCleanupClosesLiveConnection(t *testing.T) {
 	var f *buildVMConsoleFixture
 	var conn net.Conn
+	// Registered before the subtest, so it runs after the subtest's fixture
+	// cleanup and still closes the guest endpoint when an assertion fails.
+	t.Cleanup(func() {
+		if conn != nil {
+			conn.Close()
+		}
+	})
 	if !t.Run("early-return", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), consoleFile)
 		f = startBuildVMConsoleFixture(t, "cleanup", path)
-		conn = acceptBuildVMConsole(t, f.listener, 1)
+		// Do not register a close of the guest endpoint here: the cleanup of
+		// this subtest runs the fixture cleanup, and the guest connection
+		// must stay live until it has ended the worker.
+		accepted, err := acceptWithin(f.listener, 1, consoleFixtureBound)
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn = accepted
 		waitConsoleClosers(t, 1)
+		requireOpenSignal(t, f.build.console, "build console completion before fixture cleanup")
 	}) {
 		return
 	}
 
 	checkBuildVMConsoleListenerClosed(t, f.listener)
-	checkBuildVMConsoleConnClosed(t, conn)
 	select {
 	case <-f.build.console:
 	default:
 		t.Fatal("fixture cleanup returned before copyConsole ended")
 	}
 	waitConsoleClosers(t, 0)
+	// The worker has exited and the parent has not closed the guest endpoint
+	// yet, so a write fails because the worker end is gone, not because the
+	// guest endpoint is closed.
+	checkBuildVMConsolePeerGone(t, conn)
+	conn.Close()
+	checkBuildVMConsoleConnClosed(t, conn)
+}
+
+// checkBuildVMConsolePeerGone requires that a write on the guest endpoint
+// fails because the worker end is gone and the guest endpoint is still open.
+func checkBuildVMConsolePeerGone(t *testing.T, conn net.Conn) {
+	t.Helper()
+	err := writeWithin(conn, 1, []byte("x"), buildVMConsoleProbeBound)
+	if err == nil {
+		t.Fatal("guest write succeeded after the worker exited, want the worker end gone")
+	}
+	if errors.Is(err, os.ErrClosed) || errors.Is(err, errConsoleFixtureTimeout) {
+		t.Fatalf("guest write after worker exit = %v, want a worker-end-gone error on a still open guest endpoint", err)
+	}
 }
 
 func checkBuildVMConsoleConnClosed(t *testing.T, conn net.Conn) {
