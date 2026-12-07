@@ -139,6 +139,7 @@ type ghWorld struct {
 	manualRedelivery  bool
 	labelClaimTimeout time.Duration
 	surplusAckTimeout time.Duration
+	warmReclaimBudget time.Duration
 	env               *testenv.Env
 	os                *ownsandfake.Fake
 	gh                *githubfake.Fake
@@ -158,6 +159,8 @@ type worldOpts struct {
 	labelClaimTimeout time.Duration
 	// surplusAckTimeout overrides the surplus acknowledgment budget when set.
 	surplusAckTimeout time.Duration
+	// warmReclaimTimeout overrides the provider call budget of a warm reclaim when set.
+	warmReclaimTimeout time.Duration
 	// createTimeout overrides the work engine's CreateSandbox budget when
 	// set. A fixture that holds the fake CreateSandbox call open raises it
 	// above the fixture's own deadline, so the engine's inner budget (one
@@ -176,7 +179,7 @@ type worldOpts struct {
 func newGHWorld(t *testing.T, o worldOpts, extra ...testenv.Option) *ghWorld {
 	t.Helper()
 	w := &ghWorld{os: ownsandfake.New(), l: &layers.Layers{}, progs: &programs{running: map[string]*runningProgram{}}, reader: sdkmetric.NewManualReader(),
-		ghLogs: &testenv.SafeBuffer{}, manualRedelivery: o.manualRedelivery, labelClaimTimeout: o.labelClaimTimeout, surplusAckTimeout: o.surplusAckTimeout}
+		ghLogs: &testenv.SafeBuffer{}, manualRedelivery: o.manualRedelivery, labelClaimTimeout: o.labelClaimTimeout, surplusAckTimeout: o.surplusAckTimeout, warmReclaimBudget: o.warmReclaimTimeout}
 	// The fake GitHub and the client use the clock of the control plane,
 	// which exists only after testenv.New.
 	var clock atomic.Pointer[testenv.Clock]
@@ -241,7 +244,7 @@ func (w *ghWorld) githubOptions(now func() time.Time) github.Options {
 	return github.Options{
 		Client:        githubapi.New(w.gh.Config(), nil, slog.New(slog.NewJSONHandler(w.ghLogs, nil)), now),
 		WebhookSecret: w.gh.WebhookSecret,
-		Timing:        github.Timing{SurplusInterval: 50 * time.Millisecond, RedeliveryInterval: interval, RedeliveryWindow: 24 * time.Hour, PrepareTimeout: time.Minute, RegistrationGiveUp: time.Minute, LabelClaimTimeout: w.labelClaimTimeout, SurplusAckTimeout: w.surplusAckTimeout},
+		Timing:        github.Timing{SurplusInterval: 50 * time.Millisecond, RedeliveryInterval: interval, RedeliveryWindow: 24 * time.Hour, PrepareTimeout: time.Minute, RegistrationGiveUp: time.Minute, LabelClaimTimeout: w.labelClaimTimeout, SurplusAckTimeout: w.surplusAckTimeout, WarmReclaimRemovalTimeout: w.warmReclaimBudget},
 	}
 }
 
