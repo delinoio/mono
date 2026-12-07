@@ -639,8 +639,23 @@ func TestServiceLogsInvalidClockModeToGuestLog(t *testing.T) {
 		t.Fatalf("service-specific = %t, code = %d; want true, 2", specific, code)
 	}
 	log := readFile(t, filepath.Join(state, logFile))
-	if strings.Count(log, invalidClockMessage) != 1 || strings.Contains(log, sentinel) || strings.Contains(log, state) {
-		t.Fatalf("unexpected guest.log %q", log)
+	// The JSON log handler escapes each backslash of a Windows path, so the
+	// raw log never contains the state path. Check the decoded fields.
+	records, err := parseLogRecords(log)
+	if err != nil {
+		t.Fatalf("unexpected guest.log %q: %v", log, err)
+	}
+	messages := 0
+	for _, r := range records {
+		if r["msg"] == invalidClockMessage {
+			messages++
+		}
+	}
+	if messages != 1 {
+		t.Fatalf("got %d %q records in guest.log %q, want 1", messages, invalidClockMessage, log)
+	}
+	if err := recordLeaks(records, sentinel, state, filepath.Clean(state), filepath.ToSlash(state)); err != nil {
+		t.Fatalf("guest.log leaks a rejected value or path: %v", err)
 	}
 }
 
