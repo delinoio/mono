@@ -194,6 +194,30 @@ func sslMode(cfg *pgconn.Config) string {
 	}
 }
 
+// fixtureEndpoints returns the comma-separated host and port lists of a parsed
+// fixture connection, in connection-attempt order. pgx expresses every extra
+// host and every TLS retry as a Fallbacks entry, so one endpoint can appear in
+// consecutive entries (its TLS and plaintext attempts). A consecutive repeat is
+// that retry, which sslMode already carries, so it is listed once.
+func fixtureEndpoints(cfg *pgconn.Config) (hosts, ports string) {
+	var hostList, portList []string
+	last := ""
+	add := func(host string, port uint16) {
+		endpoint := net.JoinHostPort(host, strconv.Itoa(int(port)))
+		if endpoint == last {
+			return
+		}
+		last = endpoint
+		hostList = append(hostList, host)
+		portList = append(portList, strconv.Itoa(int(port)))
+	}
+	add(cfg.Host, cfg.Port)
+	for _, fallback := range cfg.Fallbacks {
+		add(fallback.Host, fallback.Port)
+	}
+	return strings.Join(hostList, ","), strings.Join(portList, ",")
+}
+
 // writeFixtureService writes a temporary pg_service.conf that describes the
 // fixture database, selects it with PGSERVICEFILE for the test, and returns a
 // URL that carries only the service name.
@@ -204,8 +228,9 @@ func writeFixtureService(t *testing.T, fixtureURL string) string {
 		t.Fatal("parse fixture URL: invalid database configuration")
 	}
 	file := filepath.Join(t.TempDir(), "pg_service.conf")
-	settings := fmt.Sprintf("host=%s\nport=%d\ndbname=%s\nuser=%s\npassword=%s\nsslmode=%s\n",
-		cfg.Host, cfg.Port, cfg.Database, cfg.User, cfg.Password, sslMode(cfg))
+	hosts, ports := fixtureEndpoints(cfg)
+	settings := fmt.Sprintf("host=%s\nport=%s\ndbname=%s\nuser=%s\npassword=%s\nsslmode=%s\n",
+		hosts, ports, cfg.Database, cfg.User, cfg.Password, sslMode(cfg))
 	content := "[accounts_direct]\n" + settings
 	// An externally selected PGSERVICE also applies to the unreachable pool
 	// URL. Redefine it here because PGSERVICEFILE now points at this file.
@@ -267,6 +292,75 @@ func TestFixtureServicePreservesSSLMode(t *testing.T) {
 			}
 			if tc.tlsOnly && (service.TLSConfig == nil || len(service.Fallbacks) != 0) {
 				t.Fatal("service-backed URL allows a plaintext connection, want TLS required")
+			}
+		})
+	}
+}
+
+func TestFixtureServiceKeepsFallbackHosts(t *testing.T) {
+	// Not parallel: writeFixtureService sets PGSERVICEFILE through t.Setenv.
+	// This test needs no PostgreSQL server: it only parses connection settings.
+	t.Setenv("PGSSLMODE", "")
+	t.Setenv("PGSERVICE", "")
+
+	type endpoint struct {
+		host string
+		port uint16
+	}
+	endpointsOf := func(cfg *pgconn.Config) []endpoint {
+		out := []endpoint{{cfg.Host, cfg.Port}}
+		for _, fallback := range cfg.Fallbacks {
+			out = append(out, endpoint{fallback.Host, fallback.Port})
+		}
+		return slices.Compact(out)
+	}
+
+	for _, tc := range []struct {
+		name string
+		url  string
+		want []endpoint
+	}{
+		{
+			name: "primary and fallback hosts keep order and ports",
+			url:  "postgres://fixture:secret@db-a.example:5433,db-b.example:5434/accounts_fixture?sslmode=disable",
+			want: []endpoint{{"db-a.example", 5433}, {"db-b.example", 5434}},
+		},
+		{
+			name: "TLS retries do not duplicate hosts",
+			url:  "postgres://fixture:secret@db-a.example:5433,db-b.example:5434/accounts_fixture?sslmode=prefer",
+			want: []endpoint{{"db-a.example", 5433}, {"db-b.example", 5434}},
+		},
+		{
+			name: "single host stays identical without fallbacks",
+			url:  "postgres://fixture:secret@127.0.0.1:5432/accounts_fixture?sslmode=disable",
+			want: []endpoint{{"127.0.0.1", 5432}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			explicit, err := pgconn.ParseConfig(tc.url)
+			if err != nil {
+				t.Fatal("parse explicit fixture URL: invalid database configuration")
+			}
+			if got := endpointsOf(explicit); !slices.Equal(got, tc.want) {
+				t.Fatalf("explicit endpoints = %v, want %v", got, tc.want)
+			}
+
+			service, err := pgconn.ParseConfig(writeFixtureService(t, tc.url))
+			if err != nil {
+				t.Fatal("parse service-backed fixture URL: invalid database configuration")
+			}
+			if got := endpointsOf(service); !slices.Equal(got, tc.want) {
+				t.Fatalf("service-backed endpoints = %v, want %v", got, tc.want)
+			}
+			if got, want := sslMode(service), sslMode(explicit); got != want {
+				t.Fatalf("service-backed sslmode = %q, want %q", got, want)
+			}
+			if len(service.Fallbacks) != len(explicit.Fallbacks) {
+				t.Fatalf("service-backed fallbacks = %d, want %d", len(service.Fallbacks), len(explicit.Fallbacks))
+			}
+			if len(tc.want) == 1 && (len(service.Fallbacks) != 0 || service.TLSConfig != nil) {
+				t.Fatalf("single-host sslmode=disable service has fallbacks=%d tls=%v, want none",
+					len(service.Fallbacks), service.TLSConfig != nil)
 			}
 		})
 	}
