@@ -40,7 +40,12 @@ function isInspectionRun(turboArgs) {
       arg === "--dry" ||
       arg.startsWith("--dry=") ||
       arg === "--dry-run" ||
-      arg.startsWith("--dry-run="),
+      arg.startsWith("--dry-run=") ||
+      // `--graph` and `--graph=<file>` make Turbo print or write the task graph
+      // and exit before it starts any task. A graph file given as a separate
+      // argument is not a flag, so `--graph` alone is enough to match.
+      arg === "--graph" ||
+      arg.startsWith("--graph="),
   );
 }
 
