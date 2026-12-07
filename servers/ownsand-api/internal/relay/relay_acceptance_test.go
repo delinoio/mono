@@ -22,10 +22,12 @@ const testAcceptanceWindow = 30 * time.Second
 // publishes the result synchronously, so an empty channel after the send means
 // the producer never confirmed it, and a blocking read would hang until the
 // package watchdog (or deadlock a synctest bubble) instead of naming the cause.
+// A closed channel that holds no buffered result is also a missing
+// confirmation: the receive flag, not the zero value, tells them apart.
 func takeSendResult(done <-chan writeResult) (writeResult, bool) {
 	select {
-	case r := <-done:
-		return r, true
+	case r, ok := <-done:
+		return r, ok
 	default:
 		return writeResult{}, false
 	}
@@ -57,6 +59,28 @@ func TestTakeSendResult(t *testing.T) {
 	if _, ok := takeSendResult(done); ok {
 		t.Fatal("confirmation was not consumed")
 	}
+	t.Run("closed without a result", func(t *testing.T) {
+		t.Parallel()
+		done := make(chan writeResult, 1)
+		close(done)
+		if got, ok := takeSendResult(done); ok {
+			t.Fatalf("closed empty channel reported a confirmation: %v", got)
+		}
+	})
+	t.Run("result buffered before close", func(t *testing.T) {
+		t.Parallel()
+		done := make(chan writeResult, 1)
+		want := writeResult{completedAt: time.Unix(1, 0)}
+		done <- want
+		close(done)
+		got, ok := takeSendResult(done)
+		if !ok || !got.completedAt.Equal(want.completedAt) {
+			t.Fatalf("buffered confirmation = %v, %v; want %v, true", got, ok, want)
+		}
+		if got, ok := takeSendResult(done); ok {
+			t.Fatalf("consumed closed channel reported a confirmation: %v", got)
+		}
+	})
 }
 
 func writeAcceptanceRequest(t *testing.T, s *Stream, send func(*ownsandv1.DataFrame) error) <-chan writeResult {
