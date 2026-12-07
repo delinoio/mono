@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1370,6 +1371,11 @@ func TestListDeliveriesPagination(t *testing.T) {
 		{name: "previous link only", wantPages: 1, wantIDs: []int64{1}},
 		{name: "split links", wantPages: 2, wantIDs: []int64{1, 2}},
 		{name: "combined links", wantPages: 2, wantIDs: []int64{1, 2}},
+		{name: "comma cursor", wantPages: 2, wantIDs: []int64{1, 2}},
+		{name: "comma cursor combined links", wantPages: 2, wantIDs: []int64{1, 2}},
+		{name: "comma cursor split links", wantPages: 2, wantIDs: []int64{1, 2}},
+		{name: "comma cursor before neighbor", wantPages: 2, wantIDs: []int64{1, 2}},
+		{name: "comma cursor foreign origin", wantPages: 1, wantIDs: []int64{1}},
 		{name: "cutoff", wantPages: 1, wantIDs: []int64{1}},
 		{name: "foreign origin", wantPages: 1, wantIDs: []int64{1}},
 		{name: "empty page with cursor", wantPages: 2, wantIDs: []int64{2}},
@@ -1413,6 +1419,22 @@ func TestListDeliveriesPagination(t *testing.T) {
 						} else {
 							w.Header().Set("Link", prevLink+", "+nextLink)
 						}
+					case "comma cursor":
+						w.Header().Set("Link", fmt.Sprintf(`<%s/app/hook/deliveries?cursor=abc,def>; rel="next"`, origin))
+					case "comma cursor combined links", "comma cursor split links":
+						// The neighbor's quoted title holds a comma, like the cursor does.
+						prevLink := fmt.Sprintf(`<%s/app/hook/deliveries?cursor=0>; rel="prev"; title="Earlier, page"`, origin)
+						nextLink := fmt.Sprintf(`<%s/app/hook/deliveries?cursor=abc,def>; rel="next"`, origin)
+						if tt.name == "comma cursor split links" {
+							w.Header().Add("Link", prevLink)
+							w.Header().Add("Link", nextLink)
+						} else {
+							w.Header().Set("Link", prevLink+", "+nextLink)
+						}
+					case "comma cursor before neighbor":
+						w.Header().Set("Link", fmt.Sprintf(`<%[1]s/app/hook/deliveries?cursor=abc,def>; rel="next", <%[1]s/app/hook/deliveries?cursor=0>; title="Earlier, page"; rel="prev"`, origin))
+					case "comma cursor foreign origin":
+						w.Header().Set("Link", fmt.Sprintf(`<%s/app/hook/deliveries?cursor=abc,def>; rel="next"`, foreign.URL))
 					case "cutoff":
 						items = append(items, githubapi.Delivery{ID: 2, DeliveredAt: since.Add(-time.Second), StatusCode: 500})
 						next = "cursor=2"
@@ -1426,8 +1448,14 @@ func TestListDeliveriesPagination(t *testing.T) {
 						next = "cursor=2"
 					}
 				} else {
-					if cursor := r.URL.Query().Get("cursor"); cursor != "2" {
-						t.Errorf("requested cursor %q, want 2", cursor)
+					wantRawQuery := "cursor=2"
+					if strings.HasPrefix(tt.name, "comma cursor") {
+						// The request must carry the cursor exactly as the Link target
+						// wrote it, with its literal comma.
+						wantRawQuery = "cursor=abc,def"
+					}
+					if r.URL.RawQuery != wantRawQuery {
+						t.Errorf("requested raw query %q, want %q", r.URL.RawQuery, wantRawQuery)
 					}
 					switch tt.name {
 					case "cycle":
@@ -1507,6 +1535,93 @@ func TestListDeliveriesPagination(t *testing.T) {
 	}
 	if calls := foreignCalls.Load(); calls != 0 {
 		t.Errorf("foreign origin received %d requests", calls)
+	}
+}
+
+// TestListPageLimit checks the 50-request cap of UserInstallations and
+// RunnerGroups: a full last page with more items reported is an error without
+// a partial result, and complete lists at and below the cap still succeed.
+func TestListPageLimit(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name       string
+		totalCount int
+		// itemsOnPage returns the number of items of a page (1-based).
+		itemsOnPage func(page int) int
+		wantItems   int
+		wantPages   int32
+		wantErr     bool
+	}{
+		{name: "full page 50 with more reported", totalCount: 5001, itemsOnPage: func(int) int { return 100 }, wantPages: 50, wantErr: true},
+		{name: "full page 50 reaching the total", totalCount: 5000, itemsOnPage: func(int) int { return 100 }, wantItems: 5000, wantPages: 50},
+		{name: "short second page", totalCount: 101, itemsOnPage: func(page int) int {
+			if page == 1 {
+				return 100
+			}
+			return 1
+		}, wantItems: 101, wantPages: 2},
+	} {
+		for _, endpoint := range []string{"installations", "runner_groups"} {
+			t.Run(tt.name+"/"+endpoint, func(t *testing.T) {
+				t.Parallel()
+				var pages atomic.Int32
+				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if strings.HasSuffix(r.URL.Path, "/access_tokens") {
+						w.WriteHeader(http.StatusCreated)
+						_, _ = fmt.Fprint(w, `{"token":"installation-token","expires_at":"2099-01-01T00:00:00Z"}`)
+						return
+					}
+					page, err := strconv.Atoi(r.URL.Query().Get("page"))
+					if err != nil {
+						t.Errorf("page query %q: %v", r.URL.RawQuery, err)
+						http.Error(w, "bad page", http.StatusBadRequest)
+						return
+					}
+					pages.Add(1)
+					if page > 50 {
+						t.Errorf("requested page %d beyond the 50-request cap", page)
+					}
+					items := make([]map[string]any, tt.itemsOnPage(page))
+					for i := range items {
+						items[i] = map[string]any{"id": (page-1)*100 + i + 1}
+					}
+					if err := json.NewEncoder(w).Encode(map[string]any{"total_count": tt.totalCount, endpoint: items}); err != nil {
+						t.Errorf("encode list: %v", err)
+					}
+				}))
+				t.Cleanup(upstream.Close)
+				f := githubfake.New(nil)
+				t.Cleanup(f.Server.Close)
+				cfg := f.Config()
+				cfg.APIOrigin = upstream.URL
+				c := githubapi.New(cfg, upstream.Client(), slog.New(slog.DiscardHandler), nil)
+
+				var got int
+				var err error
+				if endpoint == "installations" {
+					var list []githubapi.Installation
+					list, err = c.UserInstallations(t.Context(), "user-token")
+					got = len(list)
+				} else {
+					var list []githubapi.RunnerGroup
+					list, err = c.RunnerGroups(t.Context(), 1, "acme")
+					got = len(list)
+				}
+				if tt.wantErr {
+					if err == nil || !strings.Contains(err.Error(), "pagination limit") {
+						t.Errorf("error = %v, want a pagination limit error", err)
+					}
+					if got != 0 {
+						t.Errorf("returned %d items with the pagination error, want none", got)
+					}
+				} else if err != nil || got != tt.wantItems {
+					t.Errorf("got %d items, error %v, want %d items", got, err, tt.wantItems)
+				}
+				if n := pages.Load(); n != tt.wantPages {
+					t.Errorf("list requests = %d, want %d", n, tt.wantPages)
+				}
+			})
+		}
 	}
 }
 
