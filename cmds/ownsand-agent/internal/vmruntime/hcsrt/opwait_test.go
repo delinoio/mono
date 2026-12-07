@@ -22,10 +22,12 @@ type fakeOpClock struct {
 	slices []time.Duration
 }
 
-// newFakeOpClock starts at the real time, because a context deadline that a
-// test sets is measured by the real clock too.
+// newFakeOpClock starts an hour ahead of the real clock: a context deadline
+// that a test derives from it then cannot end by the real clock, which would
+// race the fake-clock comparison under test, yet stays a valid future time for
+// context.WithDeadline.
 func newFakeOpClock() *fakeOpClock {
-	now := time.Now()
+	now := time.Now().Add(time.Hour)
 	return &fakeOpClock{start: now, t: now}
 }
 

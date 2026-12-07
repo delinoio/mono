@@ -312,7 +312,10 @@ type fakeNativeOps struct {
 
 func installFakeNativeOps(t *testing.T, wait func(f *fakeNativeOps, timeout time.Duration) opWaitResult) *fakeNativeOps {
 	t.Helper()
-	f := &fakeNativeOps{closed: map[uintptr]int{}, clock: time.Now()}
+	// The fake clock starts an hour ahead of the real one, so a context
+	// deadline that a test derives from it cannot end by the real clock before
+	// the loop under test compares it with the fake clock.
+	f := &fakeNativeOps{closed: map[uintptr]int{}, clock: time.Now().Add(time.Hour)}
 	orig := nativeOperations
 	nativeOperations = hcsNative{
 		create: func() (uintptr, error) { f.creates++; return 7, nil },

@@ -684,12 +684,18 @@ type holdingClockService struct {
 	release  chan struct{}
 }
 
+// SetClock never answers by itself. It holds the request until the test
+// releases it (at cleanup) or the request context ends, and then fails: a
+// success reply could race the client deadline, because the server context
+// ends at the same moment as the client's own timeout, and a success that wins
+// would make the clock call succeed and log no warning.
 func (s holdingClockService) SetClock(ctx context.Context, _ *connect.Request[ownsandv1.SetClockRequest]) (*connect.Response[ownsandv1.SetClockResponse], error) {
 	// received is buffered: the signal must never be dropped.
 	s.received <- struct{}{}
 	select {
 	case <-s.release:
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("the held clock request was released"))
 	case <-ctx.Done():
+		return nil, connect.NewError(connect.CodeCanceled, ctx.Err())
 	}
-	return connect.NewResponse(&ownsandv1.SetClockResponse{}), nil
 }
