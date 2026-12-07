@@ -213,7 +213,7 @@ requests:
 			return nil
 		}
 		if res == createUnavailable && !reclaimed {
-			reclaimed = e.reclaimWarm(ctx, queued, runners, p.ID)
+			reclaimed = e.reclaimWarmForDemand(ctx, orgID, req, queued, runners, p.ID)
 		}
 		if res == createStalled {
 			// OwnSand did not answer in time: end this organization's pass,
@@ -1112,6 +1112,33 @@ func (e *Engine) requeueTx(ctx context.Context, tx pgx.Tx, requestID string) err
 	}
 	e.observeRequestTransition(ctx, tx, r, reqStarting, now)
 	return nil
+}
+
+// reclaimWarmForDemand reclaims a warm runner after OwnSand had no capacity
+// for req, but only while req still needs capacity. The pass read its queue
+// and runner snapshot before the create call, which can take up to
+// CreateTimeout: req can have been canceled, ended or taken by a runner since
+// then, and a reclaimed warm runner would serve nobody. It reads the queue and
+// the open runners again and reclaims only when req is still among the
+// uncovered requests. The candidates still come from the pass's snapshot;
+// the reclaim rechecks each one under locks. If a read fails, it reclaims
+// nothing; a later pass repeats the attempt.
+func (e *Engine) reclaimWarmForDemand(ctx context.Context, orgID string, req *Request, queued []*Request, runners []*Runner, profileID string) bool {
+	current, err := e.queue(ctx, orgID)
+	if err != nil {
+		e.svc.Logger.WarnContext(ctx, "warm_reclaim_skipped", slog.String("request_id", req.ID), slog.String("reason", "queue_read_failed"), slog.Any("error", err))
+		return false
+	}
+	open, err := e.openRunners(ctx, orgID)
+	if err != nil {
+		e.svc.Logger.WarnContext(ctx, "warm_reclaim_skipped", slog.String("request_id", req.ID), slog.String("reason", "runner_read_failed"), slog.Any("error", err))
+		return false
+	}
+	if !slices.ContainsFunc(e.uncovered(current, open), func(r *Request) bool { return r.ID == req.ID }) {
+		e.svc.Logger.InfoContext(ctx, "warm_reclaim_skipped", slog.String("request_id", req.ID), slog.String("reason", "demand_ended"))
+		return false
+	}
+	return e.reclaimWarm(ctx, queued, runners, profileID)
 }
 
 // reclaimWarm deletes one warm runner of another profile after OwnSand had
