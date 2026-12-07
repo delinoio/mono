@@ -1218,6 +1218,10 @@ test("guard retries a transient API error", { skip }, (t) => {
   );
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.equal(result.calls[changesetTree], 2);
+  // The failed attempt is a warning. Only a final failure may emit an error
+  // annotation, and the guard writes annotations to stdout.
+  assert.match(result.stdout, /^::warning::gh api .* \(attempt 1 of 3\)/m);
+  assert.doesNotMatch(result.stdout + result.stderr, /^::error::/m);
 });
 
 // --- deploy-release.sh -----------------------------------------------------
