@@ -154,10 +154,12 @@ type Hub struct {
 	unconfirmed map[string]map[string]struct{}
 	syncNow     chan struct{}
 
-	// releaseRoundDone is the done channel of the latest release round of
-	// ended claims; it is guarded by releaseRoundMu. See startReleaseRound.
-	releaseRoundMu   sync.Mutex
-	releaseRoundDone chan struct{}
+	// releaseRound tracks the release round of ended claims and
+	// admissionRound the admission reconciliation round of the claim poller.
+	// Each runs in its own goroutine with at most one round in flight. See
+	// pollRound.
+	releaseRound   pollRound
+	admissionRound pollRound
 }
 
 // Register registers the AGENT_SESSION adapter with the engine, the
