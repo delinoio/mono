@@ -5,6 +5,7 @@ package api_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"sync"
@@ -64,12 +65,12 @@ func TestMembershipEndHooks(t *testing.T) {
 		})
 		return nil
 	}))
-	ctx := context.Background()
+	h := newHookSteps(t)
 	org := env.NewOrg("alice")
 	k1, _ := env.NewAPIKey(org.ID, org.Member)
 	k2, _ := env.NewAPIKey(org.ID, org.Member)
 	env.NewAPIKey(org.ID, org.Owner)
-	if _, err := env.User(org.Admin).Member.RemoveMember(ctx, connect.NewRequest(&sandrunv1.RemoveMemberRequest{OrganizationId: org.ID, UserId: org.Member})); err != nil {
+	if err := rpcCall(h, "RemoveMember of the member", env.User(org.Admin).Member.RemoveMember, &sandrunv1.RemoveMemberRequest{OrganizationId: org.ID, UserId: org.Member}); err != nil {
 		t.Fatal(err)
 	}
 	if e := rec.get(); !slices.Equal(e, []string{"in_tx", "after_commit"}) {
@@ -82,9 +83,7 @@ func TestMembershipEndHooks(t *testing.T) {
 		t.Fatalf("membership end %+v", got)
 	}
 	// The owner's key stays active.
-	var active int
-	_ = env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM api_keys WHERE organization_id = $1 AND revoke_time IS NULL", org.ID).Scan(&active)
-	if active != 1 {
+	if active := h.count(env.DB.Pool, "count active keys after the removal", "SELECT count(*) FROM api_keys WHERE organization_id = $1 AND revoke_time IS NULL", org.ID); active != 1 {
 		t.Fatalf("%d active keys", active)
 	}
 	actions := auditActions(t, env, org.ID)
@@ -92,7 +91,7 @@ func TestMembershipEndHooks(t *testing.T) {
 		t.Fatalf("audit %v", actions)
 	}
 	// Leaving runs the hooks with MembershipLeft.
-	if _, err := env.User(org.Admin).Member.RemoveMember(ctx, connect.NewRequest(&sandrunv1.RemoveMemberRequest{OrganizationId: org.ID, UserId: org.Admin})); err != nil {
+	if err := rpcCall(h, "RemoveMember of the admin leaving", env.User(org.Admin).Member.RemoveMember, &sandrunv1.RemoveMemberRequest{OrganizationId: org.ID, UserId: org.Admin}); err != nil {
 		t.Fatal(err)
 	}
 	if got.Reason != api.MembershipLeft || got.Actor.UserID != org.Admin {
@@ -100,26 +99,78 @@ func TestMembershipEndHooks(t *testing.T) {
 	}
 }
 
+// membershipEndProbe is what the failing membership-end callback saw in its
+// transaction. The callback runs on the request goroutine and the test reads
+// the probe after the RPC returned.
+type membershipEndProbe struct {
+	mu          sync.Mutex
+	invitation  string
+	entries     int
+	memberships int
+	activeKeys  int
+	revoked     bool
+	errs        []error
+}
+
+func (p *membershipEndProbe) record(f func()) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	f()
+}
+
 func TestMembershipEndHookErrorRollsBack(t *testing.T) {
+	var probe membershipEndProbe
 	env := testenv.New(t, testenv.WithExtension(func(r *app.Registry) error {
-		r.OnMembershipEnd(api.MembershipEndHook{Name: "fails", InTx: func(context.Context, pgx.Tx, api.MembershipEnd) error {
+		r.OnMembershipEnd(api.MembershipEndHook{Name: "fails", InTx: func(ctx context.Context, tx pgx.Tx, e api.MembershipEnd) error {
+			var invitationID string
+			probe.record(func() { probe.entries++; invitationID = probe.invitation })
+			// The callback runs after the handler wrote the membership end:
+			// the removed membership is gone and the removed user's key and
+			// pending invitation are revoked in this transaction.
+			var memberships, activeKeys int
+			var revoked bool
+			if err := tx.QueryRow(ctx, "SELECT count(*) FROM memberships WHERE organization_id = $1 AND user_id = $2", e.OrganizationID, e.UserID).Scan(&memberships); err != nil {
+				probe.record(func() { probe.errs = append(probe.errs, fmt.Errorf("probe the removed membership: %w", err)) })
+			}
+			if err := tx.QueryRow(ctx, "SELECT count(*) FROM api_keys WHERE organization_id = $1 AND user_id = $2 AND revoke_time IS NULL", e.OrganizationID, e.UserID).Scan(&activeKeys); err != nil {
+				probe.record(func() { probe.errs = append(probe.errs, fmt.Errorf("probe the removed user's keys: %w", err)) })
+			}
+			if err := tx.QueryRow(ctx, "SELECT revoke_time IS NOT NULL FROM invitations WHERE invitation_id = $1", invitationID).Scan(&revoked); err != nil {
+				probe.record(func() { probe.errs = append(probe.errs, fmt.Errorf("probe the pending invitation: %w", err)) })
+			}
+			probe.record(func() {
+				probe.memberships, probe.activeKeys, probe.revoked = memberships, activeKeys, revoked
+			})
 			return errors.New("boom")
 		}})
 		return nil
 	}))
-	ctx := context.Background()
+	h := newHookSteps(t)
 	org := env.NewOrg("alice")
 	env.NewAPIKey(org.ID, org.Admin)
 	inv := newMembershipInvitation(t, env, org.ID, org.Admin, sandrunv1.Role_ROLE_MEMBER)
-	_, err := env.User(org.Owner).Member.RemoveMember(ctx, connect.NewRequest(&sandrunv1.RemoveMemberRequest{OrganizationId: org.ID, UserId: org.Admin}))
+	invitationID := inv.GetInvitation().GetInvitationId()
+	probe.record(func() { probe.invitation = invitationID })
+	err := rpcCall(h, "RemoveMember with the failing hook", env.User(org.Owner).Member.RemoveMember, &sandrunv1.RemoveMemberRequest{OrganizationId: org.ID, UserId: org.Admin})
 	wantCode(t, "failing hook", err, connect.CodeInternal)
-	var members, active int
-	_ = env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM memberships WHERE organization_id = $1", org.ID).Scan(&members)
-	_ = env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM api_keys WHERE organization_id = $1 AND revoke_time IS NULL", org.ID).Scan(&active)
+	probe.mu.Lock()
+	entries, memberships, activeKeys, revoked, probeErrs := probe.entries, probe.memberships, probe.activeKeys, probe.revoked, errors.Join(probe.errs...)
+	probe.mu.Unlock()
+	if entries != 1 {
+		t.Fatalf("the failing callback ran %d times, want once", entries)
+	}
+	if probeErrs != nil {
+		t.Fatalf("probe the callback transaction: %v", probeErrs)
+	}
+	if memberships != 0 || activeKeys != 0 || !revoked {
+		t.Fatalf("callback transaction saw %d memberships and %d active keys of the removed user, invitation revoked %t; want 0, 0 and true", memberships, activeKeys, revoked)
+	}
+	members := h.count(env.DB.Pool, "count memberships after the rollback", "SELECT count(*) FROM memberships WHERE organization_id = $1", org.ID)
+	active := h.count(env.DB.Pool, "count active keys after the rollback", "SELECT count(*) FROM api_keys WHERE organization_id = $1 AND revoke_time IS NULL", org.ID)
 	if members != 3 || active != 1 {
 		t.Fatalf("members %d, active keys %d after a rollback", members, active)
 	}
-	assertPendingInvitationIDs(t, env, org, inv.GetInvitation().GetInvitationId())
+	assertPendingInvitationIDs(t, env, org, invitationID)
 	assertInvitationRevocationEvents(t, env, org, nil)
 }
 
@@ -130,9 +181,8 @@ func TestDeleteOrganizationHooks(t *testing.T) {
 	// deletion on a dedicated session connection, so a query through the
 	// shared pool uses another connection and sees only committed data.
 	var visibility recorder
-	var pool interface {
-		QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
-	}
+	var pool hookQuerier
+	limit := testenv.FixtureRPCTimeout()
 	failPrepare := true
 	env := testenv.New(t, testenv.WithExtension(func(r *app.Registry) error {
 		for _, name := range []string{"requests", "credentials"} {
@@ -140,10 +190,14 @@ func TestDeleteOrganizationHooks(t *testing.T) {
 				Name: name,
 				Prepare: func(ctx context.Context, d api.OrganizationDeletion) (api.OrganizationDeletionSteps, error) {
 					if failPrepare && name == "credentials" {
+						rec.add("prepare_failed:" + name)
 						return api.OrganizationDeletionSteps{}, connect.NewError(connect.CodeUnavailable, errors.New("ownsand down"))
 					}
 					rec.add("prepare:" + name)
 					return api.OrganizationDeletionSteps{
+						// A hook whose preparation succeeded is aborted when a
+						// later hook fails to prepare.
+						Abort: func(context.Context) { rec.add("abort:" + name) },
 						InTx: func(ctx context.Context, tx pgx.Tx) error {
 							var keys int
 							if err := tx.QueryRow(ctx, "SELECT count(*) FROM api_keys WHERE organization_id = $1 AND revoke_time IS NULL", d.OrganizationID).Scan(&keys); err != nil {
@@ -157,12 +211,14 @@ func TestDeleteOrganizationHooks(t *testing.T) {
 						},
 						AfterCommit: func(ctx context.Context) {
 							rec.add("after:" + name)
-							var n int
-							if err := pool.QueryRow(ctx, "SELECT count(*) FROM organizations WHERE organization_id = $1", d.OrganizationID).Scan(&n); err != nil {
+							// The callback context has no deadline: the probe
+							// brings its own bound.
+							gone, err := organizationGone(ctx, limit, pool, d.OrganizationID)
+							if err != nil {
 								visibility.add("query error:" + name + ": " + err.Error())
 								return
 							}
-							visibility.add("org_gone:" + name + "=" + strconv.FormatBool(n == 0))
+							visibility.add("org_gone:" + name + "=" + strconv.FormatBool(gone))
 						},
 					}, nil
 				},
@@ -171,25 +227,31 @@ func TestDeleteOrganizationHooks(t *testing.T) {
 		return nil
 	}))
 	pool = env.DB.Pool
-	ctx := context.Background()
+	h := newHookSteps(t)
 	org := env.NewOrg("alice")
 	env.NewAPIKey(org.ID, org.Member)
 	owner := env.User(org.Owner)
-	_, err := env.User(org.Admin).Organization.DeleteOrganization(ctx, connect.NewRequest(&sandrunv1.DeleteOrganizationRequest{OrganizationId: org.ID}))
+	err := rpcCall(h, "DeleteOrganization as admin", env.User(org.Admin).Organization.DeleteOrganization, &sandrunv1.DeleteOrganizationRequest{OrganizationId: org.ID})
 	wantCode(t, "admin deletes", err, connect.CodePermissionDenied)
 	if len(rec.get()) != 0 {
 		t.Fatalf("hooks ran for a rejected caller: %v", rec.get())
 	}
-	_, err = owner.Organization.DeleteOrganization(ctx, connect.NewRequest(&sandrunv1.DeleteOrganizationRequest{OrganizationId: org.ID}))
+	err = rpcCall(h, "DeleteOrganization with the failing prepare", owner.Organization.DeleteOrganization, &sandrunv1.DeleteOrganizationRequest{OrganizationId: org.ID})
 	wantCode(t, "failing prepare", err, connect.CodeUnavailable)
-	if _, err := owner.Organization.GetOrganization(ctx, connect.NewRequest(&sandrunv1.GetOrganizationRequest{OrganizationId: org.ID})); err != nil {
+	// The failed request prepared the first hook, failed the second and then
+	// aborted the first. No transaction or after-commit step ran.
+	wantFailed := []string{"prepare:requests", "prepare_failed:credentials", "abort:requests"}
+	if got := rec.get(); !slices.Equal(got, wantFailed) {
+		t.Fatalf("hook calls of the failed request %v, want %v", got, wantFailed)
+	}
+	if err := rpcCall(h, "GetOrganization after the failed prepare", owner.Organization.GetOrganization, &sandrunv1.GetOrganizationRequest{OrganizationId: org.ID}); err != nil {
 		t.Fatalf("organization gone after a failed prepare: %v", err)
 	}
 	failPrepare = false
 	rec.mu.Lock()
 	rec.events = nil
 	rec.mu.Unlock()
-	if _, err := owner.Organization.DeleteOrganization(ctx, connect.NewRequest(&sandrunv1.DeleteOrganizationRequest{OrganizationId: org.ID})); err != nil {
+	if err := rpcCall(h, "DeleteOrganization retry", owner.Organization.DeleteOrganization, &sandrunv1.DeleteOrganizationRequest{OrganizationId: org.ID}); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"prepare:requests", "prepare:credentials", "in_tx:requests", "in_tx:credentials", "after:requests", "after:credentials"}
@@ -202,12 +264,12 @@ func TestDeleteOrganizationHooks(t *testing.T) {
 	if got := visibility.get(); !slices.Equal(got, wantVisible) {
 		t.Fatalf("organization visibility in AfterCommit %v, want %v", got, wantVisible)
 	}
-	_, err = owner.Organization.GetOrganization(ctx, connect.NewRequest(&sandrunv1.GetOrganizationRequest{OrganizationId: org.ID}))
+	err = rpcCall(h, "GetOrganization after the deletion", owner.Organization.GetOrganization, &sandrunv1.GetOrganizationRequest{OrganizationId: org.ID})
 	wantCode(t, "after deletion", err, connect.CodeNotFound)
 	for _, table := range []string{"memberships", "invitations", "api_keys"} {
-		var n int
-		if err := env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM "+table+" WHERE organization_id = $1", org.ID).Scan(&n); err != nil {
-			t.Errorf("count rows in %s after deletion: %v", table, err)
+		n, err := boundedCount(h.parent, h.limit, env.DB.Pool, "count rows in "+table+" after deletion", "SELECT count(*) FROM "+table+" WHERE organization_id = $1", org.ID)
+		if err != nil {
+			t.Error(err)
 			continue
 		}
 		if n != 0 {
@@ -221,12 +283,34 @@ func TestDeleteOrganizationHooks(t *testing.T) {
 	}
 }
 
+// hookRollbackMarkerTable holds the markers that
+// TestDeleteOrganizationHooksFinalTransactionFailure writes through the final
+// deletion transaction.
+const hookRollbackMarkerTable = "hook_rollback_markers"
+
+// createHookRollbackMarkers creates the marker table in the isolated test
+// database.
+func createHookRollbackMarkers(t *testing.T, env *testenv.Env) {
+	t.Helper()
+	ctx, cancel := boundedTestContext(t)
+	defer cancel()
+	if _, err := env.DB.Pool.Exec(ctx, "CREATE TABLE "+hookRollbackMarkerTable+" (marker text PRIMARY KEY)"); err != nil {
+		t.Fatalf("create the hook rollback marker table: %v", err)
+	}
+}
+
 // TestDeleteOrganizationHooksFinalTransactionFailure fails the deletion
 // transaction after the first hooks ran their InTx steps and checks that the
-// rollback runs Abort for every prepared hook, never runs AfterCommit and
-// leaves the organization in place.
+// rollback runs Abort for every prepared hook, never runs AfterCommit,
+// removes the marker that the first hook wrote through the final transaction
+// and leaves the organization in place.
 func TestDeleteOrganizationHooksFinalTransactionFailure(t *testing.T) {
 	rec := &recorder{}
+	// markerInserts and markersSeen record what the first hook wrote through
+	// its transaction and what the failing hook saw in the same transaction.
+	// The InTx callbacks run on the request goroutine and the test reads the
+	// values after the RPC returned.
+	var markerInserts, markersSeen recorder
 	env := testenv.New(t, testenv.WithExtension(func(r *app.Registry) error {
 		for _, name := range []string{"requests", "credentials", "failing"} {
 			r.OnOrganizationDeletion(api.OrganizationDeletionHook{
@@ -234,9 +318,23 @@ func TestDeleteOrganizationHooksFinalTransactionFailure(t *testing.T) {
 				Prepare: func(context.Context, api.OrganizationDeletion) (api.OrganizationDeletionSteps, error) {
 					rec.add("prepare:" + name)
 					return api.OrganizationDeletionSteps{
-						InTx: func(context.Context, pgx.Tx) error {
+						InTx: func(ctx context.Context, tx pgx.Tx) error {
 							rec.add("in_tx:" + name)
-							if name == "failing" {
+							switch name {
+							case "requests":
+								tag, err := tx.Exec(ctx, "INSERT INTO "+hookRollbackMarkerTable+" (marker) VALUES ($1)", "written by "+name)
+								if err != nil {
+									markerInserts.add("insert error: " + err.Error())
+									return err
+								}
+								markerInserts.add("inserted " + strconv.FormatInt(tag.RowsAffected(), 10))
+							case "failing":
+								var n int
+								if err := tx.QueryRow(ctx, "SELECT count(*) FROM "+hookRollbackMarkerTable).Scan(&n); err != nil {
+									markersSeen.add("query error: " + err.Error())
+								} else {
+									markersSeen.add("markers " + strconv.Itoa(n))
+								}
 								return errors.New("injected failure after earlier hooks ran")
 							}
 							return nil
@@ -249,11 +347,12 @@ func TestDeleteOrganizationHooksFinalTransactionFailure(t *testing.T) {
 		}
 		return nil
 	}))
-	ctx := context.Background()
+	createHookRollbackMarkers(t, env)
+	h := newHookSteps(t)
 	org := env.NewOrg("alice")
 	key, _ := env.NewAPIKey(org.ID, org.Member)
 	owner := env.User(org.Owner)
-	_, err := owner.Organization.DeleteOrganization(ctx, connect.NewRequest(&sandrunv1.DeleteOrganizationRequest{OrganizationId: org.ID}))
+	err := rpcCall(h, "DeleteOrganization with the failing final transaction", owner.Organization.DeleteOrganization, &sandrunv1.DeleteOrganizationRequest{OrganizationId: org.ID})
 	wantCode(t, "failing final transaction", err, connect.CodeInternal)
 	want := []string{
 		"prepare:requests", "prepare:credentials", "prepare:failing",
@@ -263,14 +362,26 @@ func TestDeleteOrganizationHooksFinalTransactionFailure(t *testing.T) {
 	if got := rec.get(); !slices.Equal(got, want) {
 		t.Fatalf("hook calls %v, want %v", got, want)
 	}
+	// The first hook wrote exactly one marker through the final transaction
+	// and the failing hook saw it there before the injected error.
+	if got := markerInserts.get(); !slices.Equal(got, []string{"inserted 1"}) {
+		t.Fatalf("first hook marker insert %v, want one inserted row", got)
+	}
+	if got := markersSeen.get(); !slices.Equal(got, []string{"markers 1"}) {
+		t.Fatalf("markers the failing hook saw in the final transaction %v, want one marker", got)
+	}
+	// A fresh session must not see the marker: the rollback removed it with
+	// the rest of the final transaction.
+	if markers := h.count(env.DB.Pool, "count markers after the rollback", "SELECT count(*) FROM "+hookRollbackMarkerTable); markers != 0 {
+		t.Fatalf("%d markers survived the rolled back deletion", markers)
+	}
 	// The rollback keeps the organization, its key and its members.
-	if _, err := owner.Organization.GetOrganization(ctx, connect.NewRequest(&sandrunv1.GetOrganizationRequest{OrganizationId: org.ID})); err != nil {
+	if err := rpcCall(h, "GetOrganization after the rolled back deletion", owner.Organization.GetOrganization, &sandrunv1.GetOrganizationRequest{OrganizationId: org.ID}); err != nil {
 		t.Fatalf("organization gone after a rolled back deletion: %v", err)
 	}
-	var orgs, members, active int
-	_ = env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM organizations WHERE organization_id = $1", org.ID).Scan(&orgs)
-	_ = env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM memberships WHERE organization_id = $1", org.ID).Scan(&members)
-	_ = env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM api_keys WHERE organization_id = $1 AND api_key_id::text = $2 AND revoke_time IS NULL", org.ID, key).Scan(&active)
+	orgs := h.count(env.DB.Pool, "count organizations after the rollback", "SELECT count(*) FROM organizations WHERE organization_id = $1", org.ID)
+	members := h.count(env.DB.Pool, "count memberships after the rollback", "SELECT count(*) FROM memberships WHERE organization_id = $1", org.ID)
+	active := h.count(env.DB.Pool, "count active keys after the rollback", "SELECT count(*) FROM api_keys WHERE organization_id = $1 AND api_key_id::text = $2 AND revoke_time IS NULL", org.ID, key)
 	if orgs != 1 || members != 3 || active != 1 {
 		t.Fatalf("organizations %d, members %d, active keys %d after a rollback", orgs, members, active)
 	}

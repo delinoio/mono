@@ -263,20 +263,24 @@ func TestMembershipInvitationExpiryAfterLockWait(t *testing.T) {
 
 func newMembershipInvitation(t *testing.T, env *testenv.Env, orgID, creator string, role sandrunv1.Role) *sandrunv1.CreateInvitationResponse {
 	t.Helper()
-	resp, err := env.User(creator).Member.CreateInvitation(t.Context(), connect.NewRequest(&sandrunv1.CreateInvitationRequest{
+	ctx, cancel := boundedTestContext(t)
+	defer cancel()
+	resp, err := env.User(creator).Member.CreateInvitation(ctx, connect.NewRequest(&sandrunv1.CreateInvitationRequest{
 		OrganizationId: orgID, Role: role,
 	}))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("CreateInvitation: %v", err)
 	}
 	return resp.Msg
 }
 
 func assertPendingInvitationIDs(t *testing.T, env *testenv.Env, org testenv.Org, want ...string) {
 	t.Helper()
-	resp, err := env.User(org.Owner).Member.ListInvitations(t.Context(), connect.NewRequest(&sandrunv1.ListInvitationsRequest{OrganizationId: org.ID}))
+	ctx, cancel := boundedTestContext(t)
+	defer cancel()
+	resp, err := env.User(org.Owner).Member.ListInvitations(ctx, connect.NewRequest(&sandrunv1.ListInvitationsRequest{OrganizationId: org.ID}))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("ListInvitations: %v", err)
 	}
 	var got []string
 	for _, inv := range resp.Msg.GetInvitations() {
@@ -302,9 +306,11 @@ func assertInvitationRevoked(t *testing.T, env *testenv.Env, user string, inv *s
 
 func assertInvitationRevocationEvents(t *testing.T, env *testenv.Env, org testenv.Org, want map[string]string) {
 	t.Helper()
-	resp, err := env.User(org.Owner).Audit.ListAuditEvents(t.Context(), connect.NewRequest(&sandrunv1.ListAuditEventsRequest{OrganizationId: org.ID}))
+	ctx, cancel := boundedTestContext(t)
+	defer cancel()
+	resp, err := env.User(org.Owner).Audit.ListAuditEvents(ctx, connect.NewRequest(&sandrunv1.ListAuditEventsRequest{OrganizationId: org.ID}))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("ListAuditEvents: %v", err)
 	}
 	for _, ev := range resp.Msg.GetEvents() {
 		if ev.GetAction() != sandrunv1.AuditAction_AUDIT_ACTION_INVITATION_REVOKED {
