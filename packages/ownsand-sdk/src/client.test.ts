@@ -1820,16 +1820,26 @@ describe("createSandbox", () => {
     h.api.unary(SandboxService, "CreateSandbox", () => ({
       sandbox: { sandboxId: SANDBOX, state: SandboxState.CREATING },
     }));
-    h.api.unary(SandboxService, "GetSandbox", (_req, call) => ({
-      sandbox: {
-        sandboxId: SANDBOX,
-        state: call.index < 2 ? SandboxState.CREATING : SandboxState.RUNNING,
-      },
-    }));
+    // Virtual time of every GetSandbox read, relative to the start of the wait.
+    const readTimes: number[] = [];
+    let waitStart = 0;
+    h.api.unary(SandboxService, "GetSandbox", (_req, call) => {
+      readTimes.push(h.clock.now() - waitStart);
+      return {
+        sandbox: {
+          sandboxId: SANDBOX,
+          state: call.index < 2 ? SandboxState.CREATING : SandboxState.RUNNING,
+        },
+      };
+    });
     const sandbox = await h.clock.run(h.client.createSandbox(validCreate));
+    waitStart = h.clock.now();
     const stable = await h.clock.run(sandbox.waitUntilStable());
     expect(stable.state).toBe(SandboxState.RUNNING);
     expect(sandbox.info?.state).toBe(SandboxState.RUNNING);
+    // The default interval is 1000 ms: reads happen at 0, 1000 and 2000 ms, so
+    // a skipped or uneven wait fails even when the terminal state matches.
+    expect(readTimes).toEqual([0, 1000, 2000]);
   });
 
   test("rejects an unusable poll interval before any request", async () => {
