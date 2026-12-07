@@ -305,6 +305,8 @@ func startWorker(t *testing.T, v vmruntime.VM) (shell, sleeper int) {
 
 func startWorkerCommand(t *testing.T, v vmruntime.VM, script string) (shell, child int) {
 	t.Helper()
+	// The deadline only bounds a stream that delivers neither a terminal
+	// event nor the PID line; awaitWorkerPIDs fails on ExecExited at once.
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
 	client := guestclient.New(v.Dial)
@@ -325,29 +327,64 @@ func startWorkerCommand(t *testing.T, v vmruntime.VM, script string) (shell, chi
 	if err := s.Send(&ownsandv1.ServeRequest{Frame: datapath.MustNewFrame(1, v.SandboxID(), req)}); err != nil {
 		t.Fatal(err)
 	}
-	var out strings.Builder
+	shell, child, err = awaitWorkerPIDs(s.Receive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return shell, child
+}
+
+// awaitWorkerPIDs reads exec events from receive until stdout holds the
+// newline-terminated line "<child> <shell>" that the worker script prints, and
+// returns the shell PID and the child PID. The RPC stays open after the
+// command ends, so it ends the wait as soon as the command reports ExecExited
+// or ExecFailed, with the status and the stdout and stderr received so far.
+// Without a terminal event, receive's own error (the stream deadline) ends it.
+func awaitWorkerPIDs(receive func() (*ownsandv1.ServeResponse, error)) (shell, child int, err error) {
+	var stdout, stderr strings.Builder
 	for {
-		resp, err := s.Receive()
+		resp, err := receive()
 		if err != nil {
-			t.Fatalf("exec stream: %v (output %q)", err, out.String())
+			return 0, 0, fmt.Errorf("exec stream: %w (stdout %q, stderr %q)", err, stdout.String(), stderr.String())
 		}
 		ev := resp.GetFrame().GetExecEvent()
 		if f := ev.GetFailed(); f != nil {
-			t.Fatalf("exec failed: %v", f)
+			return 0, 0, fmt.Errorf("exec failed: %v (stdout %q, stderr %q)", f, stdout.String(), stderr.String())
 		}
-		out.Write(ev.GetStdout().GetData())
-		if fields := strings.Fields(out.String()); len(fields) == 2 && strings.HasSuffix(out.String(), "\n") {
+		if exited := ev.GetExited(); exited != nil {
+			return 0, 0, fmt.Errorf("worker exited before it printed its PIDs: %s (stdout %q, stderr %q)",
+				describeExecExit(exited), stdout.String(), stderr.String())
+		}
+		stdout.Write(ev.GetStdout().GetData())
+		stderr.Write(ev.GetStderr().GetData())
+		if fields := strings.Fields(stdout.String()); len(fields) == 2 && strings.HasSuffix(stdout.String(), "\n") {
 			child, err = strconv.Atoi(fields[0])
 			if err != nil {
-				t.Fatal(err)
+				return 0, 0, fmt.Errorf("child PID %q: %w", fields[0], err)
 			}
 			shell, err = strconv.Atoi(fields[1])
 			if err != nil {
-				t.Fatal(err)
+				return 0, 0, fmt.Errorf("shell PID %q: %w", fields[1], err)
 			}
-			return shell, child
+			return shell, child, nil
 		}
 	}
+}
+
+// describeExecExit names how a command ended: its exit code or signal, and
+// whether the exec timeout stopped it.
+func describeExecExit(exited *ownsandv1.ExecExited) string {
+	var how string
+	switch exited.GetStatus().(type) {
+	case *ownsandv1.ExecExited_Signal:
+		how = fmt.Sprintf("signal %d", exited.GetSignal())
+	default:
+		how = fmt.Sprintf("exit code %d", exited.GetExitCode())
+	}
+	if exited.GetTimedOut() {
+		how += " (exec timeout)"
+	}
+	return how
 }
 
 // longSandboxDir returns a sandbox directory whose path alone exceeds the
