@@ -429,14 +429,25 @@ func (l *logSink) findAgentChannelEvent(name, deviceID string, want agentChannel
 	return 0, false
 }
 
+// agentChannelEventScan searches the log for a channel event from position, as
+// (*logSink).findAgentChannelEvent does.
+type agentChannelEventScan func(name, deviceID string, want agentChannelEvent, position int) (int, bool)
+
 func (l *logSink) waitForAgentChannelEvent(ctx context.Context, name, deviceID string, want agentChannelEvent, position int) (int, error) {
+	return l.waitForAgentChannelEventWith(ctx, l.findAgentChannelEvent, name, deviceID, want, position)
+}
+
+// waitForAgentChannelEventWith is the wait loop of waitForAgentChannelEvent
+// with the log scan injected, so that tests can order a context ending after
+// the waiter entered the scan.
+func (l *logSink) waitForAgentChannelEventWith(ctx context.Context, scan agentChannelEventScan, name, deviceID string, want agentChannelEvent, position int) (int, error) {
 	ticker := time.NewTicker(logWaitInterval)
 	defer ticker.Stop()
 	for {
 		if err := pollPhaseContextErr(ctx); err != nil {
 			return 0, fmt.Errorf("waiting for process %s to log %s for device %s from log position %d: %w", name, want, deviceID, position, err)
 		}
-		next, found := l.findAgentChannelEvent(name, deviceID, want, position)
+		next, found := scan(name, deviceID, want, position)
 		// The scan can outlast the context, so check again before reporting a match.
 		if err := pollPhaseContextErr(ctx); err != nil {
 			return 0, fmt.Errorf("waiting for process %s to log %s for device %s from log position %d: %w", name, want, deviceID, position, err)
