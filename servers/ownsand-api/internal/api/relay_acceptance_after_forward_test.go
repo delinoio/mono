@@ -77,6 +77,7 @@ type acceptanceCall struct {
 	relay         *testenv.FakeRelay
 	conn          *relay.Conn
 	execID        string
+	grantID       string
 	streamID      uint64
 	releaseBody   func()
 	releaseWriter func()
@@ -469,10 +470,16 @@ func (w *gatedAgentWriter) Unwrap() http.ResponseWriter { return w.ResponseWrite
 
 func TestRelayForwardingTransportCompletion(t *testing.T) {
 	t.Parallel()
-	const requestDeadline = 2 * time.Second
 	for _, scenario := range []string{"on time", "late", "caller canceled", "transport failed"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
+			requestDeadline := 2 * time.Second
+			if scenario == "caller canceled" {
+				// Leave room for the fixture setup before the cancellation, so
+				// the server observation below ends well before the deadline
+				// and cannot be mistaken for the deadline result.
+				requestDeadline = 10 * time.Second
+			}
 			env := testenv.New(t, func(o *app.Options) {
 				o.RelayTiming.RequestDeadline = requestDeadline
 				limits := relay.DefaultLimits()
@@ -527,7 +534,7 @@ func TestRelayForwardingTransportCompletion(t *testing.T) {
 				}
 				r := connect.NewRequest(req)
 				r.Header().Set(api.RelayGrantHeader, grant.GetGrantId())
-				c := &acceptanceCall{execID: req.GetExecId(), done: make(chan struct{})}
+				c := &acceptanceCall{execID: req.GetExecId(), grantID: grant.GetGrantId(), done: make(chan struct{})}
 				go func() {
 					defer close(c.done)
 					stream, err := org.OwnerClient.Relay.Exec(callCtx, r)
@@ -582,6 +589,7 @@ func TestRelayForwardingTransportCompletion(t *testing.T) {
 			}
 			callCtx, cancelCall := context.WithCancel(ctx)
 			defer cancelCall()
+			callStarted := time.Now() // Before the stream allocation: a safe lower bound of the deadline start.
 			c := startExec(callCtx, true)
 			select {
 			case <-entered:
@@ -616,16 +624,32 @@ func TestRelayForwardingTransportCompletion(t *testing.T) {
 				finishExec(startExec(ctx, false))
 				t.Log("the late send produced a forwarding deadline and a stream close, and the next Exec completed on the same connection")
 			case "caller canceled":
+				// The client result can come from the local HTTP abort alone, so
+				// it does not show that the server handled the cancellation.
+				// Require the server's relay_rpc record with the canceled code
+				// while the transport write stays blocked, within a bound that
+				// ends well before the forwarding deadline. A server that
+				// handles the cancellation only after the write resumes, or at
+				// the deadline, fails here with the gate still closed.
+				const cancelObservationBound = 3 * time.Second
 				cancelCall()
 				result := c.waitResult(t)
 				if connect.CodeOf(result.err) != connect.CodeCanceled || hasAccepted(result.events) {
 					t.Fatalf("Exec = %v, events %v; want cancellation without acceptance", result.err, result.events)
 				}
+				waitRelayRPCWithin(t, env, c.grantID, connect.CodeCanceled, cancelObservationBound)
+				if elapsed := time.Since(callStarted); elapsed >= requestDeadline {
+					t.Fatalf("the server cancellation record appeared %v after the call started, not before the %v forwarding deadline", elapsed, requestDeadline)
+				}
+				// The write gate was closed through the observation. Release it
+				// and check that the original stream closes and the connection
+				// still serves another Exec.
 				release <- nil
 				receive(func(f *ownsandv1.DataFrame) bool {
 					return f.GetStreamId() == c.streamID && f.GetRelayStreamClose() != nil
 				})
-				t.Log("caller cancellation ended the RPC and closed only its relay stream")
+				finishExec(startExec(ctx, false))
+				t.Log("the server handled the caller cancellation while the write was blocked, closed only its relay stream, and the next Exec completed on the same connection")
 			case "transport failed":
 				release <- io.ErrClosedPipe
 				result := c.waitResult(t)
