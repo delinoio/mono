@@ -1291,6 +1291,89 @@ describe("createSandboxWithinBudget", () => {
     );
   });
 
+  test("gives a prompt lookup and a slow delete separate full budgets", async () => {
+    const t = setup();
+    // Lookup 10 s and delete 10 s: 20 s in all, over one combined 15 s but
+    // inside two separate 15 s budgets.
+    t.lookup.mockImplementation(async (_request, signal) => {
+      await t.clock.sleep(10_000, signal);
+      return { sandboxId: "sb-1" };
+    });
+    t.remove.mockImplementation(async (_id, signal) => {
+      await t.clock.sleep(10_000, signal);
+    });
+    const lost = new Error("response lost");
+    const start = t.clock.now();
+    await expect(
+      t.clock.run(
+        t.run(async (_signal, onRequest) => {
+          onRequest(request);
+          throw lost;
+        }),
+      ),
+    ).rejects.toBe(lost);
+    expect(t.remove).toHaveBeenCalledWith("sb-1", expect.anything());
+    expect(t.clock.now() - start).toBe(20_000);
+    expect(t.reported).toEqual([]);
+  });
+
+  test("starts no delete when the lookup ends at its budget", async () => {
+    const t = setup();
+    let lookupSignal: AbortSignal | undefined;
+    t.lookup.mockImplementation(async (_request, signal) => {
+      lookupSignal = signal;
+      // Ignores the abort and answers at 20 s, after the 15 s budget.
+      await t.clock.sleep(20_000);
+      return { sandboxId: "sb-1" };
+    });
+    const lost = new Error("response lost");
+    await expect(
+      t.clock.run(
+        t.run(async (_signal, onRequest) => {
+          onRequest(request);
+          throw lost;
+        }),
+      ),
+    ).rejects.toBe(lost);
+    expect(lookupSignal?.aborted).toBe(true);
+    expect(t.remove).not.toHaveBeenCalled();
+    expect(t.reported).toHaveLength(1);
+    expect(String(t.reported[0])).toContain(
+      `cleanup step timed out after ${CLEANUP_STEP_TIMEOUT_MS} ms`,
+    );
+  });
+
+  test("reports a delete that ends at its budget and keeps the create error", async () => {
+    const t = setup();
+    t.lookup.mockImplementation(async (_request, signal) => {
+      await t.clock.sleep(5_000, signal);
+      return { sandboxId: "sb-1" };
+    });
+    let removeSignal: AbortSignal | undefined;
+    t.remove.mockImplementation(async (_id, signal) => {
+      removeSignal = signal;
+      // Ignores the abort and ends at 20 s, after the 15 s delete budget.
+      await t.clock.sleep(20_000);
+    });
+    const lost = new Error("response lost");
+    const start = t.clock.now();
+    await expect(
+      t.clock.run(
+        t.run(async (_signal, onRequest) => {
+          onRequest(request);
+          throw lost;
+        }),
+      ),
+    ).rejects.toBe(lost);
+    expect(removeSignal?.aborted).toBe(true);
+    expect(t.reported).toHaveLength(1);
+    expect(String(t.reported[0])).toContain(
+      `cleanup step timed out after ${CLEANUP_STEP_TIMEOUT_MS} ms`,
+    );
+    // 5 s lookup, then the delete window of 15 s.
+    expect(t.clock.now() - start).toBe(20_000);
+  });
+
   test("runs no recovery when no request was sent or the server rejected it", async () => {
     const t = setup();
     const invalid = new Error("invalid ttl");
