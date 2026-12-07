@@ -406,6 +406,37 @@ function gatedTransport(methodName: string, mock = createMockTransport()) {
 }
 
 /** Every value that the console keeps in browser storage. */
+/**
+ * Compares the exact label text of every select option, in DOM order, with
+ * the expected names. It reads the label slot only, so decorative content such
+ * as the selection indicator is not part of the name, and a longer label such
+ * as "Fixture organization 30" cannot satisfy the slot for
+ * "Fixture organization 3".
+ */
+function expectOptionNames(
+  options: readonly Element[],
+  expectedNames: readonly string[],
+) {
+  expect(options).toHaveLength(expectedNames.length);
+  expect(
+    options.map(
+      (option) =>
+        option.querySelector('[data-slot="select-item-text"]')?.textContent ??
+        `missing label slot: ${option.textContent}`,
+    ),
+  ).toEqual(expectedNames);
+}
+
+function optionElements(labels: readonly string[]): Element[] {
+  return labels.map((label) => {
+    const option = document.createElement("div");
+    option.setAttribute("role", "option");
+    option.innerHTML = `<span data-slot="select-item-text"></span><span data-slot="select-item-indicator">&#10003;</span>`;
+    option.querySelector('[data-slot="select-item-text"]')!.textContent = label;
+    return option;
+  });
+}
+
 function storedText(): string {
   return JSON.stringify({ ...window.sessionStorage, ...window.localStorage });
 }
@@ -418,6 +449,29 @@ beforeEach(() => {
 afterEach(async () => {
   cleanup();
   await clearQueryClients();
+});
+
+describe("organization option name comparison", () => {
+  const expected = ["Acme Robotics", "Fixture organization 3", "Globex"];
+
+  test("accepts exact label text and ignores the indicator text", () => {
+    expectOptionNames(optionElements(expected), expected);
+  });
+
+  test("rejects a longer label in a shorter name's position", () => {
+    expect(() =>
+      expectOptionNames(
+        optionElements(["Acme Robotics", "Fixture organization 30", "Globex"]),
+        expected,
+      ),
+    ).toThrow();
+  });
+
+  test("rejects an option without a label slot", () => {
+    const options = optionElements(expected);
+    options[1].innerHTML = "Fixture organization 3";
+    expect(() => expectOptionNames(options, expected)).toThrow();
+  });
 });
 
 describe("query client teardown", () => {
@@ -781,14 +835,7 @@ describe("organizations", () => {
       ),
       "Globex",
     ];
-    expect(options).toHaveLength(expectedNames.length);
-    expect(
-      options.map((option, index) =>
-        (option.textContent ?? "").includes(expectedNames[index])
-          ? expectedNames[index]
-          : `unexpected option ${index}: ${option.textContent}`,
-      ),
-    ).toEqual(expectedNames);
+    expectOptionNames(options, expectedNames);
     fireEvent.click(within(options[200] as HTMLElement).getByText("Globex"));
 
     expect(window.location.pathname).toBe(`/orgs/${MOCK_IDS.globex}`);
