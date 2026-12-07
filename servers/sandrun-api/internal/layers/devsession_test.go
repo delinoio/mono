@@ -5,8 +5,10 @@ package layers_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -515,10 +517,12 @@ func TestDevSessionEnds(t *testing.T) {
 		t.Fatalf("queue timestamps after all failed starts: session %v, request %v, want %v", sessionTime, requestTime, originalQueueTime)
 	}
 	pending := make(map[string]ownsandv1.SandboxState)
+	wantFailedRunners := make(map[string]int)
 	for _, sb := range w.fake.Sandboxes(w.osOrg) {
 		if _, exists := before[sb.GetSandboxId()]; !exists {
 			pending[sb.GetSandboxId()] = sb.GetState()
 			runner := w.runner(t, sb.GetLabels()["sandrun.runner-id"])
+			wantFailedRunners[runner.GetRunnerId()] = 1
 			if runner.GetRequestId() != s.GetDevSessionId() || runner.GetGuestOs() != sandrunv1.GuestOs_GUEST_OS_WINDOWS ||
 				runner.GetState() != sandrunv1.RunnerState_RUNNER_STATE_FAILED || runner.GetEndReason() != sandrunv1.RunnerEndReason_RUNNER_END_REASON_START_FAILED {
 				t.Fatalf("Windows preparation failure runner: %v", runner)
@@ -548,8 +552,10 @@ func TestDevSessionEnds(t *testing.T) {
 		}
 		return len(pending) == 0
 	})
-	if got := strings.Count(w.env.Logs.String(), `"cause":"prepare_failed"`); got != 3 {
-		t.Fatalf("logged %d preparation failures, want 3", got)
+	// Each of the three attempt runners logs exactly one preparation failure;
+	// no other runner and no repeated record may satisfy the check.
+	if got := countRunnerLogRecords(w.env.Logs.String(), "runner_start_failure", "prepare_failed"); !maps.Equal(got, wantFailedRunners) {
+		t.Fatalf("runner_start_failure records with cause prepare_failed per runner = %v, want exactly one for each of %v", got, wantFailedRunners)
 	}
 	w.fake.SetExec(nil, nil)
 
@@ -566,6 +572,72 @@ func TestDevSessionEnds(t *testing.T) {
 	s = w.waitState(t, s.GetDevSessionId(), sandrunv1.RequestState_REQUEST_STATE_EXPIRED)
 	if s.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_MAX_QUEUE_WAIT {
 		t.Fatalf("expired %v", s)
+	}
+}
+
+// countRunnerLogRecords decodes the JSON log lines and counts, per runner ID,
+// the records whose message is msg and whose cause attribute is cause. Lines
+// that are not JSON objects are ignored. A substring count would also match
+// the cause on another event, another runner or a repeated record.
+func countRunnerLogRecords(logs, msg, cause string) map[string]int {
+	counts := make(map[string]int)
+	for line := range strings.SplitSeq(logs, "\n") {
+		var record struct {
+			Message  string `json:"msg"`
+			RunnerID string `json:"runner_id"`
+			Cause    string `json:"cause"`
+		}
+		if json.Unmarshal([]byte(line), &record) == nil && record.Message == msg && record.Cause == cause {
+			counts[record.RunnerID]++
+		}
+	}
+	return counts
+}
+
+func TestCountRunnerLogRecords(t *testing.T) {
+	t.Parallel()
+	record := func(msg, runner, cause string) string {
+		return fmt.Sprintf(`{"level":"WARN","msg":%q,"runner_id":%q,"organization_id":"org","cause":%q}`, msg, runner, cause)
+	}
+	wantRunners := map[string]int{"r1": 1, "r2": 1, "r3": 1}
+	for name, tc := range map[string]struct {
+		logs string
+		want map[string]int
+	}{
+		"one record per runner": {
+			logs: strings.Join([]string{record("runner_start_failure", "r1", "prepare_failed"), "not json", record("runner_start_failure", "r2", "prepare_failed"), record("runner_start_failure", "r3", "prepare_failed")}, "\n"),
+			want: wantRunners,
+		},
+		"duplicate record": {
+			logs: strings.Join([]string{record("runner_start_failure", "r1", "prepare_failed"), record("runner_start_failure", "r1", "prepare_failed"), record("runner_start_failure", "r2", "prepare_failed")}, "\n"),
+			want: map[string]int{"r1": 2, "r2": 1},
+		},
+		"missing record": {
+			logs: strings.Join([]string{record("runner_start_failure", "r1", "prepare_failed"), record("runner_start_failure", "r2", "prepare_failed")}, "\n"),
+			want: map[string]int{"r1": 1, "r2": 1},
+		},
+		"other event with the same cause": {
+			logs: strings.Join([]string{record("warm_runner_fill_stopped", "r1", "prepare_failed"), record("runner_start_failure", "r2", "prepare_failed")}, "\n"),
+			want: map[string]int{"r2": 1},
+		},
+		"other cause": {
+			logs: record("runner_start_failure", "r1", "sandbox_start_timeout"),
+			want: map[string]int{},
+		},
+		"unexpected runner": {
+			logs: strings.Join([]string{record("runner_start_failure", "r1", "prepare_failed"), record("runner_start_failure", "other", "prepare_failed")}, "\n"),
+			want: map[string]int{"r1": 1, "other": 1},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if got := countRunnerLogRecords(tc.logs, "runner_start_failure", "prepare_failed"); !maps.Equal(got, tc.want) {
+				t.Fatalf("counts = %v, want %v", got, tc.want)
+			}
+			if got := maps.Equal(countRunnerLogRecords(tc.logs, "runner_start_failure", "prepare_failed"), wantRunners); got != (name == "one record per runner") {
+				t.Fatalf("matches the expected runners = %v for %q", got, name)
+			}
+		})
 	}
 }
 
