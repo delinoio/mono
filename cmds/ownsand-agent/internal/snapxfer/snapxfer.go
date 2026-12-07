@@ -354,22 +354,45 @@ func (t *Transfer) get(ctx context.Context, url string, dst io.Writer, part *own
 	}
 	hash := sha256.New()
 	body := &readErrorTracker{r: io.LimitReader(resp.Body, size+1)}
-	n, err := fsutil.CopyContext(ctx, io.MultiWriter(dst, hash), body)
+	out := &writeErrorTracker{w: io.MultiWriter(dst, hash)}
+	n, err := fsutil.CopyContext(ctx, out, body)
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if out.err != nil {
+			// The copy writes the bytes of a read that also failed, so a body
+			// error can be remembered while the write to the local archive
+			// is what ended the copy. The local failure then takes precedence.
+			return localFSError(err)
 		}
 		if body.err != nil {
 			// The error text of net/http may contain the URL; do not wrap it.
 			return errors.New("download interrupted")
 		}
-		// The read side is healthy, so the write to the local archive failed.
+		// Neither the body nor the write reported the error, so it is local.
 		return localFSError(err)
 	}
 	if n != size || !bytes.Equal(hash.Sum(nil), part.GetSha256()) {
 		return fmt.Errorf("part %d does not match its size and SHA-256", part.GetPartNumber())
 	}
 	return nil
+}
+
+// writeErrorTracker remembers the error of a write to the local archive, so a
+// failed copy tells the write that ended it from a read error that the same
+// copy also saw.
+type writeErrorTracker struct {
+	w   io.Writer
+	err error
+}
+
+func (t *writeErrorTracker) Write(p []byte) (int, error) {
+	n, err := t.w.Write(p)
+	if err != nil {
+		t.err = err
+	}
+	return n, err
 }
 
 // readErrorTracker remembers a read error of the network body, so a failed

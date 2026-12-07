@@ -417,6 +417,56 @@ func TestCLIVersionIgnoresInvalidConfig(t *testing.T) {
 	}
 }
 
+func TestCLIVersionUsageIgnoresStateDirEnvironment(t *testing.T) {
+	clearAgentEnv(t)
+	dirs := []string{filepath.Join(t.TempDir(), "state-a"), filepath.Join(t.TempDir(), "state-b")}
+	for _, args := range [][]string{{"version", "--help"}, {"version", "--bogus"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			var usages []string
+			for _, dir := range dirs {
+				t.Setenv("OWNSAND_AGENT_STATE_DIR", dir)
+				var stdout, stderr bytes.Buffer
+				if code := run(args, nil, &stdout, &stderr); code != exitUsage {
+					t.Fatalf("exit code = %d, stderr = %q; want %d", code, stderr.String(), exitUsage)
+				}
+				if stdout.Len() != 0 {
+					t.Errorf("stdout = %q; want empty", stdout.String())
+				}
+				if strings.Contains(stderr.String(), dir) {
+					t.Errorf("usage = %q; must not contain the state directory %q", stderr.String(), dir)
+				}
+				usages = append(usages, stderr.String())
+			}
+			if usages[0] != usages[1] {
+				t.Errorf("usage differs between state directories:\n%q\n%q", usages[0], usages[1])
+			}
+			if !strings.Contains(usages[0], "-state-dir") {
+				t.Errorf("usage = %q; want it to still describe the flags", usages[0])
+			}
+		})
+	}
+}
+
+func TestCLIVersionAcceptsExplicitStateDir(t *testing.T) {
+	clearAgentEnv(t)
+	t.Setenv("OWNSAND_AGENT_STATE_DIR", filepath.Join(t.TempDir(), "ignored"))
+	for _, args := range [][]string{
+		{"version"},
+		{"version", "--state-dir=/synthetic/explicit", "--"},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := run(args, nil, &stdout, &stderr); code != exitOK {
+			t.Fatalf("%v: exit code = %d, stderr = %q; want %d", args, code, stderr.String(), exitOK)
+		}
+		if got, want := stdout.String(), version.Version+"\n"; got != want {
+			t.Errorf("%v: stdout = %q; want %q", args, got, want)
+		}
+		if stderr.Len() != 0 {
+			t.Errorf("%v: stderr = %q; want empty", args, stderr.String())
+		}
+	}
+}
+
 type cliOutputErrorWriter struct {
 	output bytes.Buffer
 	accept int
