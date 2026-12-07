@@ -207,9 +207,13 @@ func TestSandboxOrderWaitersHoldNoCapacity(t *testing.T) {
 	const waiters = 6
 	var ran, running, overlap atomic.Int32
 	results := make(chan error, waiters)
-	for range waiters {
+	for i := range waiters {
+		// Each waiter has its own organization: the organization bound is 1, so
+		// waiters of one organization would be refused. The loop index keeps the
+		// IDs distinct; a clock reading can repeat.
+		orgID := "org-waiter-" + strconv.Itoa(i)
 		go func() {
-			results <- f.s.withSandboxOrderCaller(t.Context(), "org-a-"+time.Now().String(), "sandbox-busy", func(*pgx.Conn) error {
+			results <- f.s.withSandboxOrderCaller(t.Context(), orgID, "sandbox-busy", func(*pgx.Conn) error {
 				if running.Add(1) > 1 {
 					overlap.Add(1)
 				}
