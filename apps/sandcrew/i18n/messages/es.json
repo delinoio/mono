@@ -253,7 +253,7 @@
   "chat.state.resumeAgain": "Volver a intentar reanudar",
   "chat.state.paused": "La sesión está en pausa y no tiene vCPU ni memoria reservadas. Envía un mensaje o responde a una solicitud de permiso para reanudarla.",
   "chat.state.deletion": "{deletion}.",
-  "chat.state.pausing": "La sesión se está pausando. Si envías un mensaje después de la pausa, se reanudará.",
+  "chat.state.pausing": "La sesión se está pausando. Puedes enviar un mensaje ahora. La sesión se reanudará cuando termine la pausa.",
   "chat.state.resumeQueued": "La reanudación está en la cola de SandRun hasta que haya capacidad en el dispositivo de la sesión.",
   "chat.state.resuming": "La sesión se está reanudando.",
   "chat.state.disconnected": "El dispositivo de la sesión está desconectado. La sesión continuará cuando vuelva a conectarse.",

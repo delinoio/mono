@@ -253,7 +253,7 @@
   "chat.state.resumeAgain": "Réessayer la reprise",
   "chat.state.paused": "La session est en pause et ne mobilise ni vCPU ni mémoire. Pour la reprendre, envoyez un message ou répondez à une demande d’autorisation.",
   "chat.state.deletion": "{deletion}.",
-  "chat.state.pausing": "La session se met en pause. Envoyez un nouveau message pour la reprendre une fois en pause.",
+  "chat.state.pausing": "La session se met en pause. Vous pouvez envoyer un message maintenant. La session reprendra une fois la pause terminée.",
   "chat.state.resumeQueued": "La reprise est dans la file d’attente de SandRun, en attendant que des ressources se libèrent sur l’appareil de la session.",
   "chat.state.resuming": "La session reprend.",
   "chat.state.disconnected": "L’appareil de la session est hors ligne. La session reprendra dès que l’appareil sera de nouveau en ligne.",

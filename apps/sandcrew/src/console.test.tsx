@@ -4213,6 +4213,69 @@ describe("chat view", () => {
     ).toBeTruthy();
   });
 
+  test("tells the user that a message can be sent while the session is pausing", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const target = {
+      organizationId: ACME,
+      sessionId: MOCK_IDS.pausedSession,
+    };
+    const { session: paused } = await createClient(
+      SessionService,
+      base,
+    ).getSession(target);
+    const pausing: Session = {
+      ...paused!,
+      state: SessionState.PAUSING,
+      resumeWaitExpired: false,
+      scheduledDeletionTime: undefined,
+    };
+    // The session stays PAUSING: the fixture never sends a later state.
+    const fixture = createRouterTransport((router) =>
+      router.service(SessionService, {
+        getSession: () => ({ session: pausing }),
+        async *watchSession(_request, { signal }) {
+          yield create(WatchSessionResponseSchema, {
+            event: { case: "caughtUp", value: {} },
+          });
+          if (!signal.aborted) {
+            await new Promise<void>((resolve) =>
+              signal.addEventListener("abort", () => resolve(), {
+                once: true,
+              }),
+            );
+          }
+        },
+      }),
+    );
+    const transport: Transport = {
+      unary(method, ...args) {
+        return method.name === "GetSession"
+          ? fixture.unary(method, ...args)
+          : base.unary(method, ...args);
+      },
+      stream(method, ...args) {
+        return method.name === "WatchSession"
+          ? fixture.stream(method, ...args)
+          : base.stream(method, ...args);
+      },
+    };
+    renderConsole(`/orgs/${ACME}/sessions/${target.sessionId}`, { transport });
+    const banner = await screen.findByRole("status", { name: "Session state" });
+    expect(banner.textContent).toBe(
+      "The session is pausing. You can send a message now. The session resumes after the pause completes.",
+    );
+    // The composer stays usable and keeps the plain label: only PAUSED says
+    // "Send and resume".
+    expect(
+      (screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement)
+        .disabled,
+    ).toBe(false);
+    expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Send and resume" }),
+    ).toBeNull();
+  });
+
   test("replaces the composer of an ended session with a restart from the transcript", async () => {
     const { transport, calls } = recording(
       createMockTransport({ agentStepMs: 5 }),
