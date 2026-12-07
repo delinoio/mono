@@ -62,6 +62,13 @@ export function toastError(error: unknown, t: Translate): void {
 export function useActionSignInNotice() {
   const { t } = useI18n();
   const { isCurrentVisit } = useRouter();
+  // An action can fail after the language changed. The fallback message of
+  // that failure must use the catalog that is current when it is reported,
+  // not the one of the render that started the action.
+  const translateOnFailure = useRef(t);
+  useLayoutEffect(() => {
+    translateOnFailure.current = t;
+  }, [t]);
   const actionSequence = useRef(0);
   const [result, setResult] = useState<{
     visit: typeof isCurrentVisit;
@@ -90,7 +97,7 @@ export function useActionSignInNotice() {
         ) {
           reportResult(error);
         } else {
-          toastError(error, t);
+          toastError(error, translateOnFailure.current);
         }
       },
     };

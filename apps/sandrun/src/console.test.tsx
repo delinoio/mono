@@ -1962,6 +1962,101 @@ describe("direct action failures", () => {
     },
   );
 
+  describe("when the language changes while the action is pending", () => {
+    const koreanUnavailable =
+      "현재 SandRun을 사용할 수 없습니다. 잠시 후 다시 시도하세요.";
+    const koreanSessionEnded = "세션이 종료되었습니다. 다시 로그인하세요.";
+
+    async function startPendingAction(index: number) {
+      const { method, path, list, run } = actions[index]!;
+      const initial = await loadInitialLanguage(["en-US"]);
+      let i18n: I18nState | undefined;
+      const { transport, calls } = gatedTransport(
+        method,
+        await mockForAction(method),
+      );
+      renderConsole(path, {
+        transport,
+        i18n: { initial, onState: (state) => (i18n = state) },
+      });
+      await screen.findByRole("list", { name: list });
+      await run();
+      expect(calls).toHaveLength(1);
+      return {
+        calls,
+        async switchToKorean() {
+          await act(async () => {
+            await i18n!.setLanguage("ko");
+          });
+          await settle();
+        },
+      };
+    }
+
+    test.each([
+      ["a role change", 0],
+      ["an invitation revoke", 1],
+    ])(
+      "translates a message-less Unavailable failure of %s with the new catalog",
+      async (_name, index) => {
+        const notify = rs
+          .spyOn(toast, "error")
+          .mockReturnValue("fixture-toast");
+        try {
+          const { calls, switchToKorean } = await startPendingAction(index);
+          await switchToKorean();
+          await act(async () => {
+            calls[0].settle(new ConnectError("", Code.Unavailable));
+          });
+          await waitFor(() => {
+            expect(notify).toHaveBeenCalledExactlyOnceWith(koreanUnavailable);
+          });
+        } finally {
+          notify.mockRestore();
+        }
+      },
+    );
+
+    test("keeps a supplied server message", async () => {
+      const notify = rs.spyOn(toast, "error").mockReturnValue("fixture-toast");
+      try {
+        const { calls, switchToKorean } = await startPendingAction(0);
+        await switchToKorean();
+        await act(async () => {
+          calls[0].settle(
+            new ConnectError("Quota reached.", Code.ResourceExhausted),
+          );
+        });
+        await waitFor(() => {
+          expect(notify).toHaveBeenCalledExactlyOnceWith("Quota reached.");
+        });
+      } finally {
+        notify.mockRestore();
+      }
+    });
+
+    test("still offers sign-in after an Unauthenticated failure", async () => {
+      const notify = rs.spyOn(toast, "error").mockReturnValue("fixture-toast");
+      try {
+        const { calls, switchToKorean } = await startPendingAction(0);
+        await switchToKorean();
+        await act(async () => {
+          calls[0].settle(
+            new ConnectError("Request failed", Code.Unauthenticated),
+          );
+        });
+        expect(
+          await screen.findByText(koreanSessionEnded, {
+            selector: '[role="alert"]',
+          }),
+        ).toBeTruthy();
+        expect(notify).not.toHaveBeenCalled();
+      } finally {
+        notify.mockRestore();
+      }
+    });
+  });
+
   test("discards a delayed role change failure after switching organizations", async () => {
     const { transport, calls } = gatedTransport("UpdateMemberRole");
     const client = renderConsole(membersPath, { transport });
@@ -7248,6 +7343,19 @@ describe("runner profiles", () => {
         ),
       ).toBeTruthy();
       await selectProfileOption(dialog, "Guest OS", "macOS");
+      // The message described the Windows draft, so the Guest OS change
+      // clears it at once and leaves the draft path as it was.
+      expect(
+        form.queryByText(/^Replace reserved Windows device names/),
+      ).toBeNull();
+      expect(path.getAttribute("aria-invalid")).not.toBe("true");
+      expect(path.value).toBe(invalid);
+      // The next save checks the draft against the selected Guest OS.
+      await click(save);
+      expect(form.getByText(/^Enter an absolute path/)).toBeTruthy();
+      expect(path.getAttribute("aria-invalid")).toBe("true");
+      expect(screen.getByRole("dialog")).toBe(dialog);
+      expect(updates).toHaveLength(0);
       await type(path, "/work");
       await click(save);
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -8763,8 +8871,29 @@ describe("work", () => {
   });
 
   test("reflects the selected state in Show ended requests", async () => {
-    renderConsole(`/orgs/${MOCK_IDS.acme}/requests`);
+    // The mock derives its rows from the states, so only the recorded
+    // request shows which includeEnded value the page sent.
+    const mock = createMockTransport();
+    const firstPages: ListRequestsRequest[] = [];
+    renderConsole(`/orgs/${MOCK_IDS.acme}/requests`, {
+      transport: {
+        ...mock,
+        unary(method, ...args) {
+          if (method.name === WorkService.method.listRequests.name) {
+            const input = args[3] as ListRequestsRequest;
+            if (input.pageToken === "") firstPages.push(input);
+          }
+          return mock.unary(method, ...args);
+        },
+      },
+    });
     await screen.findByRole("table", { name: "Requests" });
+    const expectSent = (states: RequestState[], includeEnded: boolean) =>
+      waitFor(() => {
+        const sent = firstPages.at(-1);
+        expect(sent?.states).toEqual(states);
+        expect(sent?.includeEnded).toBe(includeEnded);
+      });
     const showEnded = () =>
       screen.getByRole<HTMLInputElement>("checkbox", {
         name: "Show ended requests",
@@ -8792,11 +8921,13 @@ describe("work", () => {
     // unchecked preference.
     await chooseState("Ended");
     await expectHistory(true, true);
+    await expectSent([RequestState.ENDED], true);
     await waitFor(async () =>
       expect(await requestIds()).toEqual([MOCK_IDS.endedJob]),
     );
     await chooseState("All states");
     await expectHistory(false, false);
+    await expectSent([], false);
     await waitFor(async () =>
       expect(await requestIds()).not.toContain(MOCK_IDS.endedJob),
     );
@@ -8807,11 +8938,13 @@ describe("work", () => {
     await expectHistory(true, false);
     await chooseState("Running");
     await expectHistory(false, true);
+    await expectSent([RequestState.RUNNING], false);
     await waitFor(async () =>
       expect(await requestIds()).toEqual([MOCK_IDS.runningJob]),
     );
     await chooseState("All states");
     await expectHistory(true, false);
+    await expectSent([], true);
     await waitFor(async () =>
       expect(await requestIds()).toEqual(
         expect.arrayContaining([MOCK_IDS.runningJob, MOCK_IDS.endedJob]),
