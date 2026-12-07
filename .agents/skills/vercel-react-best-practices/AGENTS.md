@@ -1034,7 +1034,7 @@ For the following Open Graph routes, place the font at `public/fonts/Inter.ttf` 
 
 **Incorrect: reads both files on every request**
 
-```typescript
+```tsx
 // app/api/og/route.tsx
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -1061,7 +1061,7 @@ export async function GET(request: Request) {
 
 **Correct: loads once on the first request and caches the promise**
 
-```typescript
+```tsx
 // app/api/og/route.tsx
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -1097,7 +1097,7 @@ export async function GET(request: Request) {
 
 **Correct: synchronous fs at module level**
 
-```typescript
+```tsx
 // app/api/og/route.tsx
 import { ImageResponse } from 'next/og'
 import { readFileSync } from 'fs'
@@ -1127,7 +1127,7 @@ export async function GET(request: Request) {
 
 **Alternative (synchronous fs at module level):**
 
-```typescript
+```tsx
 // app/api/og/route.tsx
 import { ImageResponse } from 'next/og'
 import { readFileSync } from 'node:fs'
@@ -3394,7 +3394,7 @@ Use a module-level Map to cache function results when the same function is calle
 
 **Incorrect: redundant computation**
 
-```typescript
+```tsx
 function ProjectList({ projects }: { projects: Project[] }) {
   return (
     <div>
@@ -3411,7 +3411,7 @@ function ProjectList({ projects }: { projects: Project[] }) {
 
 **Correct: cached results**
 
-```typescript
+```tsx
 // Module-level cache
 const slugifyCache = new Map<string, string>()
 
@@ -4007,7 +4007,7 @@ items.filter(item => allowedIds.has(item.id))
 
 **Incorrect: mutates original array**
 
-```typescript
+```tsx
 function UserList({ users }: { users: User[] }) {
   // Mutates the users prop array!
   const sorted = useMemo(
@@ -4020,7 +4020,7 @@ function UserList({ users }: { users: User[] }) {
 
 **Correct: creates new array**
 
-```typescript
+```tsx
 function UserList({ users }: { users: User[] }) {
   // Creates new sorted array, original unchanged
   const sorted = useMemo(
