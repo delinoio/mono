@@ -5,9 +5,12 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,6 +25,9 @@ func TestStatusReadWaitsForPublication(t *testing.T) {
 	// one-second bound (TestStatusReadTimesOutDuringStuckPublication checks
 	// that), so the reader gets a wait that only a hung publisher exceeds.
 	const readerWait = 30 * time.Second
+	// fixtureWait bounds every wait of the fixture itself, so a reader that
+	// never contends for the lock fails the fixture instead of hanging it.
+	const fixtureWait = 20 * time.Second
 	for _, code := range []windows.Errno{windows.ERROR_FILE_NOT_FOUND, windows.ERROR_SHARING_VIOLATION, windows.ERROR_ACCESS_DENIED} {
 		t.Run(code.Error(), func(t *testing.T) {
 			s := &Store{dir: t.TempDir()}
@@ -41,36 +47,72 @@ func TestStatusReadWaitsForPublication(t *testing.T) {
 			if err := lockStatus(t.Context(), publisher, windows.LOCKFILE_EXCLUSIVE_LOCK); err != nil {
 				t.Fatal(err)
 			}
-			initialRead := make(chan struct{})
+			// contended closes after the reader's shared-lock attempt fails
+			// because the publisher holds the exclusive lock. released is set
+			// after the publisher has published and immediately before it
+			// unlocks, so no lock attempt can succeed earlier.
+			contended := make(chan struct{})
+			var contendedOnce sync.Once
+			var released atomic.Bool
 			finished := make(chan error, 1)
 			go func() {
 				first := true
-				data, err := readWindowsStatus(path, readerWait, func(path string) ([]byte, error) {
+				data, err := readWindowsStatusObserved(path, readerWait, func(path string) ([]byte, error) {
 					if first {
 						first = false
-						close(initialRead)
 						return nil, &os.PathError{Op: "open", Path: path, Err: code}
 					}
+					// A retry that bypasses the shared lock reaches this
+					// point while the publisher still holds the lock.
+					select {
+					case <-contended:
+					default:
+						return nil, errors.New("retried the read without contending for the shared lock")
+					}
+					if !released.Load() {
+						return nil, errors.New("retried the read before the publisher released the lock")
+					}
 					return os.ReadFile(path)
+				}, func(err error) {
+					if !released.Load() {
+						if !errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
+							return
+						}
+						contendedOnce.Do(func() { close(contended) })
+					}
 				})
 				var report string
 				err = decodeJSON(path, data, err, &report)
 				if err == nil && report != "next" {
-					err = errors.New("read completed before the publisher released the lock")
+					err = fmt.Errorf("read %q, want the report that the publisher wrote", report)
 				}
 				finished <- err
 			}()
-			<-initialRead
+			select {
+			case <-contended:
+			case err := <-finished:
+				t.Fatalf("read finished without contending for the shared lock: %v", err)
+			case <-time.After(fixtureWait):
+				t.Fatal("reader never attempted the shared lock while the publisher held it")
+			}
 			if err := WriteFileAtomic(path, []byte(`"next"`), 0o600); err != nil {
 				t.Fatal(err)
 			}
+			// Mark the release before the unlock: once the lock is free the
+			// reader's attempt can succeed at once and must find the mark.
+			released.Store(true)
 			unlockStatus(publisher)
 			if err := windows.CloseHandle(publisher); err != nil {
 				t.Fatal(err)
 			}
 			publisher = windows.InvalidHandle
-			if err := <-finished; err != nil {
-				t.Fatal(err)
+			select {
+			case err := <-finished:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(fixtureWait):
+				t.Fatal("reader did not finish after the publisher released the lock")
 			}
 		})
 	}
