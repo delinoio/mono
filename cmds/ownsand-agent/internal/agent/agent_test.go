@@ -2332,17 +2332,35 @@ func (e *updateEnv) tweak(o *Options) {
 	o.Update.Installer = e
 }
 
-// stageUpdate sends an update command, so the agent holds a verified
-// artifact, and deletes the fixture sandbox, so that only transfers and the
-// installer decide whether the device is idle.
-func (f *importFixture) stageUpdate(t *testing.T) {
+// queueUpdate sends an update command, so the agent holds a verified
+// artifact. The fixture sandbox still runs, so the installation stays
+// pending until deleteFixtureSandbox makes the device idle.
+func (f *importFixture) queueUpdate(t *testing.T) {
 	t.Helper()
 	if res := f.h.command(&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_UpdateAgent{UpdateAgent: &ownsandv1.UpdateAgentCommand{TargetVersion: "1.1.0"}}}); res.GetError() != nil {
 		t.Fatalf("update command: %v", res.GetError())
 	}
+}
+
+// deleteFixtureSandbox deletes the fixture sandbox, so that only transfers
+// and the installer decide whether the device is idle.
+func (f *importFixture) deleteFixtureSandbox(t *testing.T) {
+	t.Helper()
 	if res := f.h.command(&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_DeleteSandbox{DeleteSandbox: &ownsandv1.DeleteSandboxCommand{SandboxId: f.sandboxID}}}); res.GetError() != nil {
 		t.Fatalf("delete sandbox: %v", res.GetError())
 	}
+}
+
+// stageUpdate queues the update and deletes the fixture sandbox right away.
+// Use it for tests where the installation may start first. A test that needs
+// an import to hold its transfer reservation before the device turns idle
+// calls queueUpdate, starts the import, waits until the import holds the
+// reservation and only then calls deleteFixtureSandbox. Otherwise the
+// installer can win the race and the import fails with ErrInstalling.
+func (f *importFixture) stageUpdate(t *testing.T) {
+	t.Helper()
+	f.queueUpdate(t)
+	f.deleteFixtureSandbox(t)
 }
 
 func waitInstalls(t *testing.T, e *updateEnv, want int32) {
@@ -2394,9 +2412,11 @@ func TestUpdateWaitsForRunningImport(t *testing.T) {
 	// Keep the agent channel open until the test reads the import result.
 	releaseInstaller := sync.OnceFunc(func() { close(env.unblock) })
 	t.Cleanup(releaseInstaller)
-	f.stageUpdate(t)
+	f.queueUpdate(t)
 	cmdID := f.h.sendCommand(f.stage(t, id, false))
 	waitClosed(t, gate.started, "the import download")
+	// The import holds its reservation; only now may the device turn idle.
+	f.deleteFixtureSandbox(t)
 	env.requireDeferredInstall(t, f.h, "an import")
 	gate.Release()
 	if res := f.h.result(cmdID); res.GetError() != nil {
@@ -2416,9 +2436,11 @@ func TestFailedImportReleasesTransferReservation(t *testing.T) {
 	gate, f := newGatedImportFixture(t, id, env.tweak)
 	releaseInstaller := sync.OnceFunc(func() { close(env.unblock) })
 	t.Cleanup(releaseInstaller)
-	f.stageUpdate(t)
+	f.queueUpdate(t)
 	cmdID := f.h.sendCommand(f.stage(t, id, true))
 	waitClosed(t, gate.started, "the import download")
+	// The import holds its reservation; only now may the device turn idle.
+	f.deleteFixtureSandbox(t)
 	env.requireDeferredInstall(t, f.h, "an import")
 	gate.Release()
 	if res := f.h.result(cmdID); res.GetError().GetCode() != ownsandv1.ErrorCode_ERROR_CODE_DATA_LOSS {
@@ -2602,7 +2624,7 @@ func (c *getCounter) hook(r *http.Request) int {
 
 // removalScript scripts the removal of stored snapshot copies through the
 // removal hook of the sandbox manager: it fails the removal, holds it until
-// the test releases it, or lets it run.
+// the test releases it, fails it after holding it, or lets it run.
 type removalScript struct {
 	mu      sync.Mutex
 	fail    bool
@@ -2634,12 +2656,13 @@ func (r *removalScript) hook(string) error {
 	r.calls++
 	fail, pause := r.fail, r.pause
 	r.mu.Unlock()
-	if fail {
-		return errors.New("injected removal failure")
-	}
+	// A paused removal that also fails holds first and fails once released.
 	if pause {
 		r.once.Do(func() { close(r.entered) })
 		<-r.release
+	}
+	if fail {
+		return errors.New("injected removal failure")
 	}
 	return nil
 }
@@ -2738,9 +2761,11 @@ func TestUpdateWaitsForStaleCopyRemovalOfImport(t *testing.T) {
 			close(script.release)
 		}
 	})
-	f.stageUpdate(t)
+	f.queueUpdate(t)
 	cmdID := f.h.sendCommand(staged)
 	waitClosed(t, script.entered, "the removal of the marked copy")
+	// The import holds its reservation; only now may the device turn idle.
+	f.deleteFixtureSandbox(t)
 	env.requireDeferredInstall(t, f.h, "the removal")
 	close(script.release)
 	res := f.h.result(cmdID)
@@ -2768,11 +2793,24 @@ func TestImportStopsWhenStaleCopyRemovalFails(t *testing.T) {
 	t.Cleanup(releaseInstaller)
 	staged := f.markedCopy(t, id, script)
 	downloads := counter.n.Load()
-	f.stageUpdate(t)
-	if n := env.installs.Load(); n != 0 {
-		t.Fatalf("installer calls before the import = %d, want 0", n)
-	}
-	if res := f.h.command(staged); res.GetError().GetCode() != ownsandv1.ErrorCode_ERROR_CODE_INTERNAL {
+	// Hold the failing removal, so that the import keeps its reservation
+	// while the device turns idle.
+	script.set(true, true)
+	t.Cleanup(func() {
+		select {
+		case <-script.release:
+		default:
+			close(script.release)
+		}
+	})
+	f.queueUpdate(t)
+	cmdID := f.h.sendCommand(staged)
+	waitClosed(t, script.entered, "the removal of the marked copy")
+	// The import holds its reservation; only now may the device turn idle.
+	f.deleteFixtureSandbox(t)
+	env.requireDeferredInstall(t, f.h, "the failing removal")
+	close(script.release)
+	if res := f.h.result(cmdID); res.GetError().GetCode() != ownsandv1.ErrorCode_ERROR_CODE_INTERNAL {
 		t.Fatalf("import with a failing removal = %v", res)
 	}
 	if n := counter.n.Load(); n != downloads {
