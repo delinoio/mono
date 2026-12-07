@@ -150,11 +150,20 @@ const (
 // sandboxOrderPollWait returns the wait before attempt n (0 for the first
 // wait): 25 ms, doubling up to 500 ms, plus up to 25% random jitter.
 func sandboxOrderPollWait(n int) time.Duration {
+	return sandboxOrderPollWaitWith(n, func(bound time.Duration) time.Duration { return rand.N(bound) })
+}
+
+// sandboxOrderPollWaitWith is sandboxOrderPollWait with the jitter source
+// injected, so a test can supply the endpoints of the jitter range without
+// randomness. draw receives the exclusive upper bound of the jitter (a
+// quarter of the base wait plus one nanosecond) and returns a duration in
+// [0, bound).
+func sandboxOrderPollWaitWith(n int, draw func(bound time.Duration) time.Duration) time.Duration {
 	d := sandboxOrderPollMax
 	if n < 5 {
 		d = min(sandboxOrderPollMin<<n, sandboxOrderPollMax)
 	}
-	return d + rand.N(d/sandboxOrderPollJitter+1)
+	return d + draw(d/sandboxOrderPollJitter+1)
 }
 
 // orderLockError reports that withSandboxOrder could not take the lock, so fn

@@ -408,12 +408,62 @@ func TestSandboxOrderCapacityArithmetic(t *testing.T) {
 
 func TestSandboxOrderPollWait(t *testing.T) {
 	t.Parallel()
-	for n := range 12 {
-		base := min(sandboxOrderPollMin<<min(n, 5), sandboxOrderPollMax)
+	// The contract durations are literals on purpose, so a change of the
+	// production constants fails this test. The base wait starts at 25 ms,
+	// doubles per attempt and stops at 500 ms; the jitter adds up to a
+	// quarter of the base.
+	for _, tc := range []struct {
+		attempt int
+		base    time.Duration
+	}{
+		{0, 25 * time.Millisecond},
+		{1, 50 * time.Millisecond},
+		{2, 100 * time.Millisecond},
+		{3, 200 * time.Millisecond},
+		{4, 400 * time.Millisecond},
+		{5, 500 * time.Millisecond},
+		{11, 500 * time.Millisecond},
+	} {
+		wantBound := tc.base/4 + time.Nanosecond
+		var gotBound time.Duration
+		draws := 0
+		for _, tcDraw := range []struct {
+			name string
+			draw func(bound time.Duration) time.Duration
+			want time.Duration
+		}{
+			{"zero draw", func(time.Duration) time.Duration { return 0 }, tc.base},
+			{"maximum draw", func(bound time.Duration) time.Duration { return bound - 1 }, tc.base + tc.base/4},
+		} {
+			got := sandboxOrderPollWaitWith(tc.attempt, func(bound time.Duration) time.Duration {
+				draws++
+				gotBound = bound
+				return tcDraw.draw(bound)
+			})
+			if got != tcDraw.want {
+				t.Errorf("attempt %d, %s: wait = %s, want %s", tc.attempt, tcDraw.name, got, tcDraw.want)
+			}
+			if gotBound != wantBound {
+				t.Errorf("attempt %d, %s: jitter bound = %s, want %s", tc.attempt, tcDraw.name, gotBound, wantBound)
+			}
+		}
+		if draws != 2 {
+			t.Errorf("attempt %d: the jitter was drawn %d times for 2 waits, want once per wait", tc.attempt, draws)
+		}
+	}
+}
+
+func TestSandboxOrderPollWaitUsesRandomJitter(t *testing.T) {
+	t.Parallel()
+	// The live helper stays within the jitter range of the contract.
+	for _, base := range []time.Duration{25 * time.Millisecond, 500 * time.Millisecond} {
+		attempt := 0
+		if base == 500*time.Millisecond {
+			attempt = 5
+		}
 		for range 50 {
-			got := sandboxOrderPollWait(n)
-			if got < base || got > base+base/4 {
-				t.Fatalf("wait %d = %s, want %s to %s", n, got, base, base+base/4)
+			if got := sandboxOrderPollWait(attempt); got < base || got > base+base/4 {
+				t.Fatalf("attempt %d: wait = %s, want %s to %s", attempt, got, base, base+base/4)
 			}
 		}
 	}
