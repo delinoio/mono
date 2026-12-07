@@ -23,18 +23,18 @@ import (
 // the test can observe the drain while the interceptor accounts the finished
 // RPC.
 type blockingUsage struct {
-	entered chan usageCall
+	entered chan gateUsageCall
 	release chan struct{}
 }
 
-type usageCall struct {
+type gateUsageCall struct {
 	orgID    string
 	meter    ownsandv1.BillingMeter
 	quantity int64
 }
 
 func (b blockingUsage) Add(orgID string, meter ownsandv1.BillingMeter, _ time.Time, q int64) {
-	b.entered <- usageCall{orgID: orgID, meter: meter, quantity: q}
+	b.entered <- gateUsageCall{orgID: orgID, meter: meter, quantity: q}
 	<-b.release
 }
 
@@ -50,7 +50,7 @@ func TestDrainUsageWaitsForRecordingRequest(t *testing.T) {
 	t.Parallel()
 	const orgID = "0190f3a4-0000-7000-8000-000000000001"
 	s := &Service{Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)), Now: time.Now}
-	usage := blockingUsage{entered: make(chan usageCall, 1), release: make(chan struct{})}
+	usage := blockingUsage{entered: make(chan gateUsageCall, 1), release: make(chan struct{})}
 	releaseUsage := sync.OnceFunc(func() { close(usage.release) })
 	t.Cleanup(releaseUsage)
 	s.Usage = usage
@@ -96,7 +96,7 @@ func TestDrainUsageWaitsForRecordingRequest(t *testing.T) {
 	// Let the handler return. The interceptor then accounts the RPC, and the
 	// recorder blocks inside Add.
 	releaseHandler()
-	var call usageCall
+	var call gateUsageCall
 	select {
 	case call = <-usage.entered:
 	case <-time.After(fixtureTimeout):
@@ -148,7 +148,7 @@ func TestDrainUsageWaitsForRecordingRequest(t *testing.T) {
 // such as the agent channel, does not hold the drain.
 func TestDrainUsageIgnoresUnbilledRPC(t *testing.T) {
 	t.Parallel()
-	s := &Service{Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)), Now: time.Now, Usage: blockingUsage{entered: make(chan usageCall, 1), release: make(chan struct{})}}
+	s := &Service{Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)), Now: time.Now, Usage: blockingUsage{entered: make(chan gateUsageCall, 1), release: make(chan struct{})}}
 	m := &meterInterceptor{s: s}
 	const fixtureTimeout = 5 * time.Second
 
