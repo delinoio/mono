@@ -107,14 +107,31 @@ func TestCreateCallbackFailureKeepsRegistrationWhileStopUnconfirmed(t *testing.T
 	f.requireVMGone(t)
 }
 
+// forbidOpenAfterCreate makes opening a compute system by ID fail the test
+// once the create stub ran. Before that, createVM sweeps a leftover compute
+// system of the sandbox (resetVMDir calls stopOrphan), so the open stub reports
+// the system as absent for that sweep, as on a host without a leftover system.
+func forbidOpenAfterCreate(t *testing.T, ops *vmCreateOps, msg string) {
+	t.Helper()
+	var created atomic.Bool
+	inner := ops.createSystem
+	ops.createSystem = func(id string, doc any) (*system, error) {
+		created.Store(true)
+		return inner(id, doc)
+	}
+	openFakeSystem(t, func() (*system, error) {
+		if created.Load() {
+			t.Error(msg)
+		}
+		return nil, &hcsError{op: "HcsOpenComputeSystem", hr: hrSystemNotFound}
+	})
+}
+
 func TestCreateRejectedSynchronouslyUnregistersWithoutStop(t *testing.T) {
 	rejected := &hcsError{op: "HcsCreateComputeSystem", hr: 0x80070005}
 	f := newCloseFixture(t, "rejected")
 	f.ops.createSystem = func(string, any) (*system, error) { return nil, rejected }
-	openFakeSystem(t, func() (*system, error) {
-		t.Error("a rejected create must not open a compute system")
-		return nil, errors.New("unexpected open")
-	})
+	forbidOpenAfterCreate(t, &f.ops, "a rejected create must not open a compute system")
 	v, err := f.r.createVM(t.Context(), f.spec, f.ops)
 	if v != nil || !errors.Is(err, rejected) {
 		t.Fatalf("createVM = %v, %v, want nil and the rejection", v, err)
@@ -147,10 +164,7 @@ func TestCreateTimeoutKeepsTrackingUntilTheCreateFails(t *testing.T) {
 		released atomic.Int32
 	)
 	f, timeout := newPendingCreateFixture(t, "pending-failed", &result, &released)
-	openFakeSystem(t, func() (*system, error) {
-		t.Error("a pending create has no handle to reopen")
-		return nil, errors.New("unexpected open")
-	})
+	forbidOpenAfterCreate(t, &f.ops, "a pending create has no handle to reopen")
 	v, err := f.r.createVM(t.Context(), f.spec, f.ops)
 	if v != nil || !errors.Is(err, timeout) || !errors.Is(err, errStopUnconfirmed) {
 		t.Fatalf("createVM = %v, %v, want the timeout and errStopUnconfirmed", v, err)
