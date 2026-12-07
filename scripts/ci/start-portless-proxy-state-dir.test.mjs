@@ -1289,7 +1289,9 @@ test("root dev rejects a requested listener with no matching state", (t) => {
   });
   assert.equal(result.status, 1, result.stderr);
   assert.deepEqual(result.calls, []);
-  assert.equal(JSON.parse(result.stderr).port, 15443);
+  const error = JSON.parse(result.stderr);
+  assert.equal(error.event, "portless_proxy_state_mismatch");
+  assert.equal(error.port, 15443);
 });
 
 test("root dev keeps discovery for blank and invalid port overrides", async (t) => {
