@@ -402,3 +402,41 @@ func TestFakeAgentSnapshotResultIsAClone(t *testing.T) {
 		t.Errorf("stored snapshot changed with the result: %v", stored)
 	}
 }
+
+// TestFakeAgentImportSnapshotResultIsAClone checks that an edit of the import
+// result changes neither the command that the agent received, nor the stored
+// inventory, nor the next state report.
+func TestFakeAgentImportSnapshotResultIsAClone(t *testing.T) {
+	t.Parallel()
+
+	const snapshotID = "test-snapshot"
+	a, report := newReportingAgent(t)
+	command := &ownsandv1.ImportSnapshotCommand{Snapshot: &ownsandv1.SnapshotStateEntry{
+		SnapshotId: snapshotID,
+		SizeBytes:  123,
+		Resources:  &ownsandv1.Resources{VcpuCount: 2},
+	}}
+	want := proto.Clone(command.GetSnapshot()).(*ownsandv1.SnapshotStateEntry)
+
+	result := a.DefaultAnswer(&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_ImportSnapshot{
+		ImportSnapshot: command,
+	}}).GetImportSnapshot().GetSnapshot()
+	if !proto.Equal(result, want) {
+		t.Fatalf("import result = %v, want %v", result, want)
+	}
+	result.SizeBytes = 1
+	result.Resources.VcpuCount = 99
+
+	if !proto.Equal(command.GetSnapshot(), want) {
+		t.Errorf("import command after result mutation = %v, want %v", command.GetSnapshot(), want)
+	}
+	a.mu.Lock()
+	stored := a.snapshots[snapshotID]
+	a.mu.Unlock()
+	if !proto.Equal(stored, want) {
+		t.Errorf("stored snapshot after result mutation = %v, want %v", stored, want)
+	}
+	if got := report().GetSnapshots(); len(got) != 1 || !proto.Equal(got[0], want) {
+		t.Errorf("reported snapshots after result mutation = %v, want [%v]", got, want)
+	}
+}
