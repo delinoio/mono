@@ -3,6 +3,7 @@ import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { MOCK_IDS } from "../src/mock/mock-api.ts";
 import { waitForDialogExit } from "./dialog-exit.ts";
+import { DEV_SESSION_PROFILE_RENAME_FRESHNESS_FIXTURE } from "./dev-session-profile-rename-fixture.ts";
 
 describe("Dev Sessions after a runner profile rename", () => {
   test("shows the new profile name when the cached list is revisited", async ({
@@ -11,6 +12,14 @@ describe("Dev Sessions after a runner profile rename", () => {
     screen,
   }) => {
     await app.open("/");
+    // Keep the loaded list fresh however long the browser takes between the
+    // two visits, so only the invalidation after the save can refetch it. With
+    // the default stale time, a slow run refetches on the revisit and passes
+    // without the invalidation.
+    await browser.evaluate((key) => {
+      sessionStorage.setItem(key, "enabled");
+      return null;
+    }, DEV_SESSION_PROFILE_RENAME_FRESHNESS_FIXTURE);
     await screen.getByRole("button", "Sign in with Delino").tap();
     await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
     await app.open(`/orgs/${MOCK_IDS.acme}/dev-sessions`);

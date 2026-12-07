@@ -61,8 +61,13 @@ import {
   PROFILE_DELETION_READ_ERROR,
   PROFILE_DELETION_WRITE_ERROR,
 } from "./profile-deletion-fixture.ts";
+import { CONTRASTING_RUNNER_FIXTURE } from "./profile-filter-fixture.ts";
 import { PROFILE_SAVE_FIXTURE } from "./profile-integration-fixture.ts";
 import { REQUEST_CANCELLATION_FIXTURE } from "./request-cancellation-fixture.ts";
+import {
+  NEWER_ENDED_REQUEST_SOURCE,
+  REQUEST_HISTORY_ORDER_FIXTURE,
+} from "./request-history-order-fixture.ts";
 import { DISPLAY_NAME_FIXTURE } from "./display-name-fixture.ts";
 import { waitForDialogExit } from "./dialog-exit.ts";
 import {
@@ -118,8 +123,14 @@ function profileSaveAttempts(browser: Browser) {
           }
         : null;
     };
+    const duration = (value?: { seconds: bigint; nanos: number }) =>
+      value ? { seconds: String(value.seconds), nanos: value.nanos } : null;
     return {
-      creates: fixture.creates.map((request) => counts(request.profile)),
+      creates: fixture.creates.map((request) => ({
+        ...counts(request.profile),
+        idleTtl: duration(request.profile?.idleTtl),
+        maxTtl: duration(request.profile?.maxTtl),
+      })),
       updates: fixture.updates.map((request) => ({
         resources: counts(request.profile),
         mask: request.updateMask?.paths ?? null,
@@ -2430,11 +2441,13 @@ describe("runners", () => {
     const showEnded = screen.getByRole("checkbox", "Show ended runners");
     const runners = screen.getByRole("table", "Runners");
     const busy = runners.getByRole("cell", "Busy", { exact: true });
+    const warm = runners.getByRole("cell", "Warm", { exact: true });
     const deleted = runners.getByRole("cell", "Deleted", { exact: true });
 
     await expect(showEnded).toBeEnabled();
     await expect(showEnded).toHaveAttribute("aria-checked", "false");
     await expect(busy).toBeVisible();
+    await expect(warm).toBeVisible();
     await expect(deleted).toBeHidden();
 
     await state.tap();
@@ -2443,6 +2456,7 @@ describe("runners", () => {
     await expect(showEnded).toHaveAttribute("aria-checked", "true");
     await expect(deleted).toBeVisible();
     await expect(busy).toBeHidden();
+    await expect(warm).toBeHidden();
     await app.screenshot("runners-filter-deleted");
 
     await state.tap();
@@ -2450,6 +2464,7 @@ describe("runners", () => {
     await expect(showEnded).toBeDisabled();
     await expect(showEnded).toHaveAttribute("aria-checked", "false");
     await expect(busy).toBeVisible();
+    await expect(warm).toBeHidden();
     await expect(deleted).toBeHidden();
     await app.screenshot("runners-filter-busy");
 
@@ -2458,11 +2473,14 @@ describe("runners", () => {
     await expect(showEnded).toBeEnabled();
     await expect(showEnded).toHaveAttribute("aria-checked", "false");
     await showEnded.tap();
+    await expect(warm).toBeVisible();
     await expect(deleted).toBeVisible();
 
     await state.tap();
     await screen.getByRole("option", "Busy", { exact: true }).tap();
     await expect(showEnded).toHaveAttribute("aria-checked", "false");
+    await expect(busy).toBeVisible();
+    await expect(warm).toBeHidden();
     await expect(deleted).toBeHidden();
 
     await state.tap();
@@ -2470,6 +2488,7 @@ describe("runners", () => {
     await expect(showEnded).toBeEnabled();
     await expect(showEnded).toHaveAttribute("aria-checked", "true");
     await expect(busy).toBeVisible();
+    await expect(warm).toBeVisible();
     await expect(deleted).toBeVisible();
     await app.screenshot("runners-filter-all-states");
   });
@@ -3638,8 +3657,8 @@ describe("requests", () => {
     const queued = table.getByRole("row").filter({
       has: screen.getByText("request-49", { exact: true }),
     });
-    const boundary = table.getByRole("row").filter({
-      has: screen.getByText("request-50", { exact: true }),
+    const terminal = table.getByRole("row").filter({
+      has: screen.getByText("request-25", { exact: true }),
     });
     const sources = () =>
       browser.evaluate(() =>
@@ -3652,20 +3671,20 @@ describe("requests", () => {
       );
     const firstPage = Array.from({ length: 50 }, (_, i) => `request-${i + 1}`);
 
-    await expect(boundary.getByRole("button", "Cancel")).toBeVisible();
+    await expect(terminal.getByRole("button", "Cancel")).toBeVisible();
     await screen.getByRole("checkbox", "Show ended requests").tap();
     await showMore.tap();
 
     await expect(
-      boundary.getByRole("cell", "Expired", { exact: true }),
+      terminal.getByRole("cell", "Expired", { exact: true }),
     ).toBeVisible();
     await expect(
-      boundary.getByRole("cell", "Maximum queue wait reached"),
+      terminal.getByRole("cell", "Maximum queue wait reached"),
     ).toBeVisible();
     await expect(
-      boundary.getByRole("cell", "2 min", { exact: true }),
+      terminal.getByRole("cell", "2 min", { exact: true }),
     ).toBeVisible();
-    await expect(boundary.getByRole("button", "Cancel")).toBeHidden();
+    await expect(terminal.getByRole("button", "Cancel")).toBeHidden();
     await expect(queued.getByRole("button", "Cancel")).toBeVisible();
     expect(await sources()).toEqual(firstPage);
 
@@ -3673,11 +3692,16 @@ describe("requests", () => {
     await expect(table.getByText("request-51", { exact: true })).toBeVisible();
     await expect(showMore).toBeHidden();
     await expect(queued.getByRole("button", "Cancel")).toBeVisible();
+    await expect(
+      terminal.getByRole("cell", "Expired", { exact: true }),
+    ).toBeVisible();
+    await expect(terminal.getByRole("button", "Cancel")).toBeHidden();
     expect(await sources()).toEqual([...firstPage, "request-51"]);
   });
 
   test("shows only requests that match the selected kind and state", async ({
     app,
+    browser,
     screen,
   }) => {
     await app.open("/");
@@ -3685,17 +3709,35 @@ describe("requests", () => {
     await app.open(`/orgs/${ACME}/requests`);
 
     const requests = screen.getByRole("table", "Requests");
+    const requestIds = () =>
+      browser.evaluate(() =>
+        Array.from(
+          document.querySelectorAll(
+            'table[aria-label="Requests"] tbody td:first-child code[title]',
+          ),
+          (code) => code.getAttribute("title"),
+        ),
+      );
     await expect(requests).toContainText("sess_codex_4711");
     await expect(requests).toContainText("build (ubuntu)");
+    await expect
+      .poll(requestIds)
+      .toEqual([
+        MOCK_IDS.runningJob,
+        MOCK_IDS.queuedJob,
+        MOCK_IDS.queuedAgent,
+        MOCK_IDS.queuedDev,
+      ]);
 
     await screen.getByRole("combobox", "Kind").tap();
     await screen.getByRole("option", "GitHub job").tap();
+    await expect
+      .poll(requestIds)
+      .toEqual([MOCK_IDS.runningJob, MOCK_IDS.queuedJob]);
+
     await screen.getByRole("combobox", "State").tap();
     await screen.getByRole("option", "Queued").tap();
-
-    await expect(requests).toContainText("test (ubuntu)");
-    await expect(requests).not.toContainText("sess_codex_4711");
-    await expect(requests).not.toContainText("build (ubuntu)");
+    await expect.poll(requestIds).toEqual([MOCK_IDS.queuedJob]);
   });
 
   test("shows active requests in queue order before ended requests", async ({
@@ -3706,6 +3748,10 @@ describe("requests", () => {
     await browser.setViewport({ width: 1280, height: 900 });
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();
+    await browser.evaluate((key) => {
+      sessionStorage.setItem(key, "enabled");
+      return null;
+    }, REQUEST_HISTORY_ORDER_FIXTURE);
     await app.open(`/orgs/${ACME}/requests`);
 
     await expect(
@@ -3717,6 +3763,9 @@ describe("requests", () => {
 
     const table = screen.getByRole("table", "Requests");
     const endedRequest = screen.getByText("acme-robotics/site · deploy", {
+      exact: true,
+    });
+    const newerEndedRequest = screen.getByText(NEWER_ENDED_REQUEST_SOURCE, {
       exact: true,
     });
     const sources = () =>
@@ -3736,6 +3785,7 @@ describe("requests", () => {
     ];
     await expect(table).toContainText("build (ubuntu)");
     await expect(endedRequest).toBeHidden();
+    await expect(newerEndedRequest).toBeHidden();
     expect(await sources()).toEqual(activeSources);
     await app.screenshot("requests-active-order");
     await screen.getByRole("checkbox", "Show ended requests").tap();
@@ -3745,6 +3795,7 @@ describe("requests", () => {
       .filter({ hasText: "acme-robotics/firmware · test (ubuntu)" });
     await expect(queuedJob.getByRole("button", "Cancel")).toBeVisible();
     await expect(endedRequest).toBeVisible();
+    await expect(newerEndedRequest).toBeVisible();
     const runningJob = table.getByRole("row").filter({
       hasText: "acme-robotics/firmware · build (ubuntu)",
     });
@@ -3757,12 +3808,15 @@ describe("requests", () => {
     ).toBeVisible();
     expect(await sources()).toEqual([
       ...activeSources,
+      NEWER_ENDED_REQUEST_SOURCE,
       "acme-robotics/site · deploy",
     ]);
     await app.screenshot("requests-active-and-ended-order");
     await screen.getByRole("checkbox", "Show ended requests").tap();
     await expect(table).toContainText("build (ubuntu)");
     await expect(endedRequest).toBeHidden();
+    await expect(newerEndedRequest).toBeHidden();
+    expect(await sources()).toEqual(activeSources);
   });
 });
 
@@ -4532,6 +4586,20 @@ describe("integrations", () => {
                   rect.top >= action.bottom,
               ),
             ),
+            actionCount: actions.length,
+            // The list clips its overflow, so a button that extends past the
+            // row or the list can be cut off even when its center is reachable.
+            actionsFit: actions.every((rect) =>
+              [row.getBoundingClientRect(), list.getBoundingClientRect()].every(
+                (box) =>
+                  rect.width > 0 &&
+                  rect.height > 0 &&
+                  rect.left >= box.left &&
+                  rect.right <= box.right &&
+                  rect.top >= box.top &&
+                  rect.bottom <= box.bottom,
+              ),
+            ),
             documentFits:
               document.documentElement.scrollWidth ===
               document.documentElement.clientWidth,
@@ -4576,6 +4644,8 @@ describe("integrations", () => {
       expect(layout.nameLines, `${role}: name wraps`).toBeGreaterThan(1);
       expect(layout.titleFits, `${role}: title fits`).toBe(true);
       expect(layout.clearsActions, `${role}: title clears actions`).toBe(true);
+      expect(layout.actionCount, `${role}: Edit and Delete`).toBe(2);
+      expect(layout.actionsFit, `${role}: actions fit`).toBe(true);
       expect(layout.documentFits, `${role}: document fits`).toBe(true);
 
       const row = list
@@ -4601,6 +4671,7 @@ describe("integrations", () => {
     const member = await measureTitle(longName);
     expect(member.nameLines, "member: name wraps").toBeGreaterThan(1);
     expect(member.titleFits, "member: title fits").toBe(true);
+    expect(member.actionCount, "member: no actions").toBe(0);
     expect(member.documentFits, "member: document fits").toBe(true);
     const memberRow = list
       .getByRole("listitem")
@@ -5583,7 +5654,10 @@ function measureProfileTitle(profileName: string) {
     (element) => element.textContent?.startsWith(profileName + " ·"),
   );
   const column = title?.closest(".list-main");
-  const actions = title?.closest("li")?.querySelector(".list-actions");
+  const actions = Array.from(
+    title?.closest("li")?.querySelectorAll(".list-actions button") ?? [],
+    (button) => button.getBoundingClientRect(),
+  );
   const name = title?.firstChild;
   if (!list || !title || !column || !name) {
     throw new Error("Missing runner profile title for " + profileName);
@@ -5605,7 +5679,6 @@ function measureProfileTitle(profileName: string) {
         rect.top >= bounds.top &&
         rect.bottom <= bounds.bottom,
     );
-  const actionsBounds = actions?.getBoundingClientRect();
   const root = document.documentElement;
 
   return {
@@ -5614,9 +5687,18 @@ function measureProfileTitle(profileName: string) {
     titleLines: new Set(titleFragments.map((rect) => rect.top)).size,
     fitsTextColumn: fits(column.getBoundingClientRect()),
     fitsList: fits(list.getBoundingClientRect()),
-    clearsActions:
-      actionsBounds === undefined ||
-      titleFragments.every((rect) => rect.right <= actionsBounds.left),
+    // Compare each button, not the action group, because a button can
+    // overflow the group and cover the title. Rows without management actions
+    // have no button and pass.
+    clearsActions: titleFragments.every((rect) =>
+      actions.every(
+        (action) =>
+          rect.right <= action.left ||
+          rect.left >= action.right ||
+          rect.bottom <= action.top ||
+          rect.top >= action.bottom,
+      ),
+    ),
     documentFits: root.scrollWidth === root.clientWidth,
   };
 }
@@ -6182,6 +6264,10 @@ describe("runner profiles", () => {
     screen,
   }) => {
     await app.open("/");
+    await browser.evaluate((key) => {
+      sessionStorage.setItem(key, "enabled");
+      return null;
+    }, CONTRASTING_RUNNER_FIXTURE);
     await screen.getByRole("button", "Sign in with Delino").tap();
     await app.open(`/orgs/${ACME}/profiles`);
 
@@ -6208,18 +6294,37 @@ describe("runner profiles", () => {
     await expect(laterProfile).toBeHidden();
     await waitForDialogExit(browser);
 
-    for (const page of ["Requests", "Runners"]) {
+    // The rows of All profiles: the seeded Requests hold two renamed-profile
+    // rows next to a codex-linux and a windows-dev row, and the added Runners
+    // hold two renamed-profile runners next to a codex-linux one. The header
+    // row counts as one row.
+    for (const [page, all] of [
+      ["Requests", 5],
+      ["Runners", 4],
+    ] as const) {
       await screen.getByRole("link", page).tap();
-      await expect(screen.getByRole("table", page)).toContainText(
-        "linux-build-renamed",
-      );
+      const table = screen.getByRole("table", page);
+      const renamed = table.getByRole("cell", "linux-build-renamed", {
+        exact: true,
+      });
+      await expect(renamed).toHaveCount(2);
+      await expect(
+        table.getByRole("cell", "codex-linux", { exact: true }),
+      ).toHaveCount(1);
+      await expect(table.getByRole("row")).toHaveCount(all);
+
       const filter = screen.getByRole("combobox", "Runner profile");
       await filter.tap();
       await screen.getByRole("option", "linux-build-renamed").tap();
       await expect(filter).toContainText("linux-build-renamed");
-      await expect(screen.getByRole("table", page)).toContainText(
-        "linux-build-renamed",
-      );
+      await expect(table.getByRole("row")).toHaveCount(3);
+      await expect(renamed).toHaveCount(2);
+      await expect(
+        table.getByRole("cell", "codex-linux", { exact: true }),
+      ).toHaveCount(0);
+      await expect(
+        table.getByRole("cell", "windows-dev", { exact: true }),
+      ).toHaveCount(0);
     }
     await screen.getByRole("link", "Overview").tap();
     await expect(screen.getByRole("table", "Waiting requests")).toContainText(
@@ -6499,13 +6604,22 @@ describe("runner profiles", () => {
         await browser.keyboard.press("ControlOrMeta+A");
         await browser.keyboard.type(value);
       };
+      // A diagnostic must render inside the container of the field it
+      // describes, so a message that lands on another field fails here.
+      const fieldDiagnostic = (label: string, message: string) =>
+        browser
+          .locator(".dui-text-field")
+          .filter({ has: screen.getByLabel(label) })
+          .getByText(message, { exact: true });
       if (creating) await setField("Name", "bounds-test");
 
       const vcpus = dialog.getByLabel("vCPUs");
       await setField("vCPUs", "0");
       await browser.keyboard.press("Tab");
       await submit.tap();
-      await expect(dialog.getByText("Enter at least 1 vCPU.")).toBeVisible();
+      await expect(
+        fieldDiagnostic("vCPUs", "Enter at least 1 vCPU."),
+      ).toBeVisible();
       await expect(vcpus).toHaveAttribute("aria-invalid", "true");
       await expect(vcpus).toHaveValue("0");
       await expect(await profileSaveAttempts(browser)).toEqual({
@@ -6516,7 +6630,10 @@ describe("runner profiles", () => {
       await setField("vCPUs", "1.5");
       await browser.keyboard.press("Enter");
       await expect(
-        dialog.getByText("Enter a whole number of vCPUs from 1 to 1,024."),
+        fieldDiagnostic(
+          "vCPUs",
+          "Enter a whole number of vCPUs from 1 to 1,024.",
+        ),
       ).toBeVisible();
       await expect(vcpus).toHaveAttribute("aria-invalid", "true");
       await expect(vcpus).toHaveValue("1.5");
@@ -6559,7 +6676,7 @@ describe("runner profiles", () => {
           "aria-invalid",
           "true",
         );
-        await expect(dialog.getByText(message)).toBeVisible();
+        await expect(fieldDiagnostic(label, message)).toBeVisible();
       }
       await expect(await profileSaveAttempts(browser)).toEqual({
         creates: [],
@@ -6576,7 +6693,7 @@ describe("runner profiles", () => {
           "aria-invalid",
           "true",
         );
-        await expect(dialog.getByText(message)).toBeVisible();
+        await expect(fieldDiagnostic(label, message)).toBeVisible();
       }
       await expect(
         dialog.getByText("Something went wrong. Try again."),
@@ -6607,7 +6724,13 @@ describe("runner profiles", () => {
         creating
           ? {
               creates: [
-                { vcpuCount: 1024, memoryMib: "16777216", diskGib: "1048576" },
+                {
+                  vcpuCount: 1024,
+                  memoryMib: "16777216",
+                  diskGib: "1048576",
+                  idleTtl: { seconds: "3600", nanos: 0 },
+                  maxTtl: { seconds: "3600", nanos: 0 },
+                },
               ],
               updates: [],
             }
