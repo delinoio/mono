@@ -465,6 +465,58 @@ describe("mock agent version policy", () => {
       );
     },
   );
+
+  // The control plane rejects only an empty version, more than 64 bytes, the
+  // four ASCII whitespace characters and a NUL byte; it does not trim.
+  test.each([
+    ["a NUL-only pin", "\u0000"],
+    ["a pin with an embedded NUL", "1.4\u0000.2"],
+  ])("rejects %s and preserves the policy", async (_, pinnedVersion) => {
+    const client = createClient(
+      DeviceService,
+      createMockTransport({ userId: "user-admin-jun" }),
+    );
+    const request = { organizationId: MOCK_IDS.acme };
+    const pin = { ...request, mode: AgentVersionPolicyMode.PIN };
+    const { policy } = await client.updateAgentVersionPolicy({
+      ...pin,
+      pinnedVersion: "1.4.2",
+    });
+
+    await expect(
+      client.updateAgentVersionPolicy({ ...pin, pinnedVersion }),
+    ).rejects.toMatchObject({
+      code: Code.InvalidArgument,
+      rawMessage: "invalid pinned_version: must not contain a NUL byte",
+    });
+    expect((await client.getAgentVersionPolicy(request)).policy).toEqual(
+      policy,
+    );
+  });
+
+  test.each([
+    ["an ordinary version", "1.4.3"],
+    ["a no-break-space-only version", "\u00a0"],
+    ["a version with a trailing no-break space", "1.4.3\u00a0"],
+  ])("accepts %s and saves its exact text", async (_, pinnedVersion) => {
+    const client = createClient(
+      DeviceService,
+      createMockTransport({ userId: "user-admin-jun" }),
+    );
+    const request = { organizationId: MOCK_IDS.acme };
+    const { policy } = await client.updateAgentVersionPolicy({
+      ...request,
+      mode: AgentVersionPolicyMode.PIN,
+      pinnedVersion,
+    });
+    expect(policy).toMatchObject({
+      mode: AgentVersionPolicyMode.PIN,
+      pinnedVersion,
+    });
+    expect(
+      (await client.getAgentVersionPolicy(request)).policy?.pinnedVersion,
+    ).toBe(pinnedVersion);
+  });
 });
 
 describe("mock device limit updates", () => {

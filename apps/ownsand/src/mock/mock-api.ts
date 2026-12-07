@@ -2129,13 +2129,20 @@ function createMockTransportFor(
             break;
           case AgentVersionPolicyMode.PIN:
             if (
-              req.pinnedVersion.trim() === "" ||
+              req.pinnedVersion === "" ||
               /[ \t\r\n]/.test(req.pinnedVersion) ||
               new TextEncoder().encode(req.pinnedVersion).byteLength >
                 MAX_PINNED_VERSION_BYTES
             ) {
               throw new ConnectError(
                 "invalid pinned_version: a version is required for PIN",
+                Code.InvalidArgument,
+              );
+            }
+            // PostgreSQL text cannot store U+0000; the server rejects it too.
+            if (req.pinnedVersion.includes("\u0000")) {
+              throw new ConnectError(
+                "invalid pinned_version: must not contain a NUL byte",
                 Code.InvalidArgument,
               );
             }
