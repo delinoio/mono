@@ -1600,6 +1600,31 @@ function createMockTransportFor(
       throw new ConnectError("device not found", Code.NotFound);
     return d;
   };
+  // The sandbox as the API reports it, like the control plane's shown state: a
+  // terminal sandbox keeps its stored state; otherwise the test hook may hold a
+  // pending-delete DELETING first, and a sandbox on a device that is not ONLINE
+  // then shows as UNREACHABLE with that underlying state as lastKnownState.
+  // It returns a copy and never changes the stored row, the allocation or the
+  // mutation handlers, which branch on the stored state.
+  const shownSandbox = (org: OrgState, s: Sandbox): Sandbox => {
+    if (s.state === SandboxState.DELETED || s.state === SandboxState.FAILED)
+      return s;
+    const underlying = sandboxDisplayState?.(s) ?? s.state;
+    const device = org.devices.find((d) => d.deviceId === s.deviceId);
+    const unreachable =
+      device !== undefined && device.state !== DeviceState.ONLINE;
+    if (!unreachable) {
+      if (underlying === s.state) return s;
+      const copy = clone(SandboxSchema, s);
+      copy.state = underlying;
+      return copy;
+    }
+    if (underlying === SandboxState.UNREACHABLE) return s;
+    const copy = clone(SandboxSchema, s);
+    copy.state = SandboxState.UNREACHABLE;
+    copy.lastKnownState = underlying;
+    return copy;
+  };
   // Shared by the legacy and the strict limits RPC: the numeric rules and the
   // derived effective vCPU limit of the server.
   const applyDeviceLimits = (
@@ -2150,13 +2175,20 @@ function createMockTransportFor(
             break;
           case AgentVersionPolicyMode.PIN:
             if (
-              req.pinnedVersion.trim() === "" ||
+              req.pinnedVersion === "" ||
               /[ \t\r\n]/.test(req.pinnedVersion) ||
               new TextEncoder().encode(req.pinnedVersion).byteLength >
                 MAX_PINNED_VERSION_BYTES
             ) {
               throw new ConnectError(
                 "invalid pinned_version: a version is required for PIN",
+                Code.InvalidArgument,
+              );
+            }
+            // PostgreSQL text cannot store U+0000; the server rejects it too.
+            if (req.pinnedVersion.includes("\u0000")) {
+              throw new ConnectError(
+                "invalid pinned_version: must not contain a NUL byte",
                 Code.InvalidArgument,
               );
             }
@@ -2353,7 +2385,7 @@ function createMockTransportFor(
       getSandbox(req) {
         const { org } = membership(req.organizationId);
         const s = findSandbox(org, req.sandboxId);
-        return { sandbox: s };
+        return { sandbox: shownSandbox(org, s) };
       },
       listSandboxes(req) {
         const { org } = membership(req.organizationId);
@@ -2371,13 +2403,7 @@ function createMockTransportFor(
         if (req.deviceId !== undefined) {
           requireDeviceId(req.deviceId, "device_id");
         }
-        const projected = org.sandboxes.map((s) => {
-          const displayed = sandboxDisplayState?.(s);
-          if (displayed === undefined || displayed === s.state) return s;
-          const copy = clone(SandboxSchema, s);
-          copy.state = displayed;
-          return copy;
-        });
+        const projected = org.sandboxes.map((s) => shownSandbox(org, s));
         const ended = (s: Sandbox) =>
           s.state === SandboxState.DELETED || s.state === SandboxState.FAILED;
         const filtered = projected
