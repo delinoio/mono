@@ -99,6 +99,20 @@ func assertClaimOrder(t *testing.T, w *agentWorld, firstID, secondID string) {
 	}
 }
 
+// assertStartupsWait checks that no claim round has moved the requests yet:
+// each one is still STARTING on a runner that waits for work.
+func assertStartupsWait(t *testing.T, w *agentWorld, ids ...string) {
+	t.Helper()
+	for _, id := range ids {
+		req := w.request(t, id)
+		runner := w.runner(t, req.GetRunnerId())
+		if req.GetState() != sandrunv1.RequestState_REQUEST_STATE_STARTING || runner.GetState() != sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK {
+			t.Fatalf("request %s is %s on a %s runner before the explicit poll, want STARTING and WAITING_FOR_WORK",
+				id, req.GetState(), runner.GetState())
+		}
+	}
+}
+
 // assertConfirmedBeforeStalledLookup checks the state while the second claim
 // lookup of one poll is held: the first request already runs on a BUSY
 // runner, and the second one still waits.
@@ -129,7 +143,7 @@ func TestDevinPollPersistsConfirmationBeforeLaterLookup(t *testing.T) {
 	}))
 	t.Cleanup(proxy.Close)
 	timing := fastAgentTiming()
-	timing.PollInterval = time.Hour // The test runs each poll explicitly.
+	timing.DisableClaimPolling = true // Only the explicit Hub.Poll runs a claim round.
 	w := createDevinWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX, fake,
 		layers.Options{AgentTiming: timing, Devin: devin.Options{BaseURL: proxy.URL, ReleaseGrace: time.Minute}})
 	eventually(t, "the Devin watch", func() bool { return fake.Streams() == 1 })
@@ -147,6 +161,7 @@ func TestDevinPollPersistsConfirmationBeforeLaterLookup(t *testing.T) {
 	// Silent changes: only the poll can find that the workers took the sessions.
 	fake.SetSessionStatusSilently(first, "running")
 	fake.SetSessionStatusSilently(second, "running")
+	assertStartupsWait(t, w.agentWorld, firstReq.GetRequestId(), secondReq.GetRequestId())
 
 	wait := pollHeldAtGate(t, w.agentWorld, gate)
 	assertConfirmedBeforeStalledLookup(t, w.agentWorld, firstReq.GetRequestId(), secondReq.GetRequestId())
@@ -160,7 +175,7 @@ func TestCodexPollPersistsConfirmationBeforeLaterLookup(t *testing.T) {
 		t.Run(guest.String(), func(t *testing.T) {
 			t.Parallel()
 			timing := fastAgentTiming()
-			timing.PollInterval = time.Hour // The test runs each poll explicitly.
+			timing.DisableClaimPolling = true // Only the explicit Hub.Poll runs a claim round.
 			w := newCodexWorldWithTiming(t, guest, timing)
 			const first, second = "sess_first", "sess_second"
 			w.openai.AddSession(first, "ccarenv_first")
@@ -189,6 +204,8 @@ func TestCodexPollPersistsConfirmationBeforeLaterLookup(t *testing.T) {
 				w.openai.Update(id, func(s *codexfake.Session) { s.NeedsConnection, s.Status = false, "in_progress" })
 			}
 
+			assertStartupsWait(t, w.agentWorld, firstReq.GetRequestId(), secondReq.GetRequestId())
+
 			wait := pollHeldAtGate(t, w.agentWorld, gate)
 			assertConfirmedBeforeStalledLookup(t, w.agentWorld, firstReq.GetRequestId(), secondReq.GetRequestId())
 			wait()
@@ -201,7 +218,7 @@ func TestCodexPollPersistsConfirmationBeforeLaterLookup(t *testing.T) {
 func TestCodexPollKeepsConfirmationWhenLaterLookupFails(t *testing.T) {
 	t.Parallel()
 	timing := fastAgentTiming()
-	timing.PollInterval = time.Hour
+	timing.DisableClaimPolling = true // Only the explicit Hub.Poll runs a claim round.
 	w := newCodexWorldWithTiming(t, sandrunv1.GuestOs_GUEST_OS_LINUX, timing)
 	const first, second = "sess_ok", "sess_bad"
 	w.openai.AddSession(first, "ccarenv_ok")
@@ -222,6 +239,7 @@ func TestCodexPollKeepsConfirmationWhenLaterLookupFails(t *testing.T) {
 	assertClaimOrder(t, w.agentWorld, firstReq.GetRequestId(), secondReq.GetRequestId())
 	w.openai.Update(first, func(s *codexfake.Session) { s.NeedsConnection, s.Status = false, "in_progress" })
 	w.openai.Respond(second, http.StatusInternalServerError, "")
+	assertStartupsWait(t, w.agentWorld, firstReq.GetRequestId(), secondReq.GetRequestId())
 
 	w.l.Agents.Poll(t.Context())
 	assertConfirmedBeforeStalledLookup(t, w.agentWorld, firstReq.GetRequestId(), secondReq.GetRequestId())
@@ -243,7 +261,7 @@ func TestDevinPollChecksStartupWhileEndedClaimReleaseIsBlocked(t *testing.T) {
 	}))
 	t.Cleanup(proxy.Close)
 	timing := fastAgentTiming()
-	timing.PollInterval = time.Hour // The test runs each poll explicitly.
+	timing.DisableClaimPolling = true // Only the explicit Hub.Poll runs a claim round.
 	w := createDevinWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX, fake,
 		layers.Options{AgentTiming: timing, Devin: devin.Options{BaseURL: proxy.URL, ReleaseGrace: time.Minute}})
 	eventually(t, "the Devin watch", func() bool { return fake.Streams() == 1 })
@@ -268,6 +286,12 @@ func TestDevinPollChecksStartupWhileEndedClaimReleaseIsBlocked(t *testing.T) {
 		t.Fatal(err)
 	}
 	fake.SetSessionStatusSilently(starting, "running")
+	// No claim round has run: the canceled claim has no release attempt and
+	// the other request still waits for its startup check.
+	if n := fake.Releases(ended); n != 0 {
+		t.Fatalf("ended claim releases = %d before the explicit poll, want 0", n)
+	}
+	assertStartupsWait(t, w.agentWorld, startingReq.GetRequestId())
 
 	wait := pollHeldAtGate(t, w.agentWorld, gate)
 	// The release is blocked in the vendor, yet the startup check ran.
