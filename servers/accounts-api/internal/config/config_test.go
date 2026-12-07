@@ -779,6 +779,23 @@ func TestUsageServiceClients(t *testing.T) {
 			t.Errorf("Load(%q) error = %v, want an error that names %s", value, err, EnvUsageServiceClients)
 		}
 	}
+	// A value that holds only separators has no entry; it must not start the
+	// server with every UsageService RPC denied.
+	for _, value := range []string{",", ", ,", ",,,", " , \t, "} {
+		_, err := Load(lookupFrom(map[string]string{EnvUsageServiceClients: value}))
+		if err == nil || !strings.Contains(err.Error(), EnvUsageServiceClients) || strings.Contains(err.Error(), value) {
+			t.Errorf("Load(%q) error = %v, want an error that names %s and not the value", value, err, EnvUsageServiceClients)
+		}
+	}
+	// An unset, empty or ASCII-blank value is the documented default: no client.
+	for _, value := range []string{"", " ", " \t\r\n\v\f "} {
+		cfg, err := Load(lookupFrom(map[string]string{EnvUsageServiceClients: value}))
+		if err != nil {
+			t.Errorf("Load(%q) error = %v, want none", value, err)
+		} else if len(cfg.UsageServiceClients) != 0 {
+			t.Errorf("Load(%q) UsageServiceClients = %v, want none", value, cfg.UsageServiceClients)
+		}
+	}
 	// U+017F (long s) is folded to "S" by strings.ToUpper and must not
 	// resolve to the ownsand service.
 	_, err = Load(lookupFrom(map[string]string{EnvUsageServiceClients: "app1=ownſand"}))
