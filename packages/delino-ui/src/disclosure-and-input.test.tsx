@@ -519,6 +519,7 @@ describe("Slider", () => {
     const maximum = screen.getByRole("slider", { name: "Maximum price" });
     expect((minimum as HTMLInputElement).value).toBe("20");
     expect((maximum as HTMLInputElement).value).toBe("80");
+    expect(screen.getAllByRole("slider").length).toBe(2);
   });
 
   test("names each range thumb by the label and its position without thumbLabels", () => {
@@ -535,11 +536,18 @@ describe("Slider", () => {
   test("numbers the fallback names of a range of three thumbs", () => {
     render(<Slider label="Price" defaultValue={[10, 50, 90]} />);
 
-    for (const position of [1, 2, 3]) {
-      expect(
-        screen.getByRole("slider", { name: `Price ${position} of 3` }),
-      ).toBeTruthy();
+    // Pair each positional name with its own value so that swapped label
+    // references cannot pass.
+    const valuesByName = {
+      "Price 1 of 3": "10",
+      "Price 2 of 3": "50",
+      "Price 3 of 3": "90",
+    };
+    for (const [name, value] of Object.entries(valuesByName)) {
+      const thumb = screen.getByRole("slider", { name });
+      expect((thumb as HTMLInputElement).value).toBe(value);
     }
+    expect(screen.getAllByRole("slider").length).toBe(3);
   });
 
   test("keeps an explicit thumb name and names the other thumb by position", () => {
