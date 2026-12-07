@@ -278,6 +278,69 @@ describe("guardedFetch body ownership", () => {
     expect(notified).toBe(2);
   });
 
+  test("the end of the body delivers it in full and unlocks the source", async () => {
+    const source = new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("hello "));
+          controller.enqueue(new TextEncoder().encode("world"));
+          controller.close();
+        },
+      }),
+    );
+    const original = source.body!;
+    const fetch = guardedFetch(connection(async () => source));
+    const response = await fetch(STREAM_URL, {
+      signal: new AbortController().signal,
+    });
+    expect(original.locked).toBe(true);
+    expect(await response.text()).toBe("hello world");
+    expect(original.locked).toBe(false);
+  });
+
+  test("a failed source read reports the original error and unlocks the source", async () => {
+    const failure = new Error("source failed");
+    const source = new Response(
+      new ReadableStream<Uint8Array>({
+        pull(controller) {
+          controller.error(failure);
+        },
+      }),
+    );
+    const original = source.body!;
+    const fetch = guardedFetch(connection(async () => source));
+    const response = await fetch(STREAM_URL, {
+      signal: new AbortController().signal,
+    });
+    expect(original.locked).toBe(true);
+    expect(await response.arrayBuffer().catch((error: unknown) => error)).toBe(
+      failure,
+    );
+    expect(original.locked).toBe(false);
+  });
+
+  test("a cancel of the response body cancels the source with the reason and unlocks it", async () => {
+    const reasons: unknown[] = [];
+    const source = new Response(
+      new ReadableStream<Uint8Array>({
+        pull: () => new Promise<void>(() => {}),
+        cancel: (reason) => {
+          reasons.push(reason);
+        },
+      }),
+    );
+    const original = source.body!;
+    const reason = new Error("consumer stopped");
+    const fetch = guardedFetch(connection(async () => source));
+    const response = await fetch(STREAM_URL, {
+      signal: new AbortController().signal,
+    });
+    expect(original.locked).toBe(true);
+    await response.body!.cancel(reason);
+    expect(reasons).toEqual([reason]);
+    expect(original.locked).toBe(false);
+  });
+
   test("an abort in the middle of a body settles the read and unlocks the source", async () => {
     const stalled = stalledStream("application/connect+proto");
     const controller = new AbortController();
