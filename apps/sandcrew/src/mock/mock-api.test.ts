@@ -1488,6 +1488,159 @@ test("does not pause a deleted session", async () => {
   }
 });
 
+test("pauses the seeded waiting session after the default pause delay without input", async () => {
+  rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  const abort = new AbortController();
+  try {
+    const stepMs = 10;
+    const delayMs = 10 * 60_000;
+    const sessions = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: stepMs }),
+    );
+    const organizationId = MOCK_IDS.acme;
+    const target = { organizationId, sessionId: MOCK_IDS.activeSession };
+    const stateOf = async () =>
+      (await sessions.getSession(target)).session?.state;
+    const listWatched: SessionState[] = [];
+    const transcriptWatched: SessionState[] = [];
+    const listWatch = (async () => {
+      for await (const response of sessions.watchSessions(
+        { organizationId },
+        { signal: abort.signal },
+      )) {
+        if (
+          response.event.case === "session" &&
+          response.event.value.sessionId === target.sessionId
+        ) {
+          listWatched.push(response.event.value.state);
+        }
+      }
+    })().catch(() => {});
+    const transcriptWatch = (async () => {
+      for await (const response of sessions.watchSession(target, {
+        signal: abort.signal,
+      })) {
+        if (response.event.case === "session") {
+          transcriptWatched.push(response.event.value.state);
+        }
+      }
+    })().catch(() => {});
+
+    expect(await stateOf()).toBe(SessionState.WAITING_FOR_INPUT);
+    await rs.advanceTimersByTimeAsync(delayMs - 1);
+    expect(await stateOf()).toBe(SessionState.WAITING_FOR_INPUT);
+    await rs.advanceTimersByTimeAsync(1);
+    expect(await stateOf()).toBe(SessionState.PAUSING);
+    await rs.advanceTimersByTimeAsync(stepMs - 1);
+    expect(await stateOf()).toBe(SessionState.PAUSING);
+    await rs.advanceTimersByTimeAsync(1);
+    expect(await stateOf()).toBe(SessionState.PAUSED);
+
+    const paused = (await sessions.getSession(target)).session;
+    const pausedAt = timestampMs(paused!.pausedAt!);
+    expect(pausedAt).toBe(Date.now());
+    expect(timestampMs(paused!.scheduledDeletionTime!)).toBe(
+      pausedAt + 30 * 86_400_000,
+    );
+    for (const watched of [listWatched, transcriptWatched]) {
+      expect(watched).toContain(SessionState.PAUSING);
+      expect(watched.at(-1)).toBe(SessionState.PAUSED);
+    }
+
+    // The seeded permission is still open: answering it resumes the session
+    // and settles that same request once.
+    const { events } = await sessions.listSessionEvents(target);
+    const permissionIds = events.flatMap(({ event }) =>
+      event.case === "permissionRequest"
+        ? [event.value.permissionRequestId]
+        : [],
+    );
+    const permissionRequestId = permissionIds.at(-1)!;
+    await sessions.answerPermission({
+      ...target,
+      permissionRequestId,
+      optionId: "allow",
+    });
+    await rs.advanceTimersByTimeAsync(stepMs * 20);
+    const answered = (await sessions.listSessionEvents(target)).events.filter(
+      ({ event }) =>
+        event.case === "permissionResponse" &&
+        event.value.permissionRequestId === permissionRequestId,
+    );
+    expect(answered).toHaveLength(1);
+    expect(await stateOf()).not.toBe(SessionState.PAUSED);
+    abort.abort();
+    await Promise.all([listWatch, transcriptWatch]);
+  } finally {
+    abort.abort();
+    rs.useRealTimers();
+  }
+});
+
+test("clears the seeded idle timer when the seeded session is deleted", async () => {
+  rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  try {
+    const sessions = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: 10 }),
+    );
+    const target = {
+      organizationId: MOCK_IDS.acme,
+      sessionId: MOCK_IDS.activeSession,
+    };
+    expect(rs.getTimerCount()).toBeGreaterThan(0);
+    await sessions.deleteSession(target);
+    expect(rs.getTimerCount()).toBe(0);
+    await rs.advanceTimersByTimeAsync(11 * 60_000);
+    await expect(sessions.getSession(target)).rejects.toMatchObject({
+      code: Code.NotFound,
+    });
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("starts no idle timer for a seed that is already paused", async () => {
+  rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  const abort = new AbortController();
+  try {
+    const sessions = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: 10, pauseSeededPermission: true }),
+    );
+    const organizationId = MOCK_IDS.acme;
+    const target = { organizationId, sessionId: MOCK_IDS.activeSession };
+    const watched: SessionState[] = [];
+    const watch = (async () => {
+      for await (const response of sessions.watchSessions(
+        { organizationId },
+        { signal: abort.signal },
+      )) {
+        if (
+          response.event.case === "session" &&
+          response.event.value.sessionId === target.sessionId
+        ) {
+          watched.push(response.event.value.state);
+        }
+      }
+    })().catch(() => {});
+    expect((await sessions.getSession(target)).session?.state).toBe(
+      SessionState.PAUSED,
+    );
+    await rs.advanceTimersByTimeAsync(11 * 60_000);
+    expect((await sessions.getSession(target)).session?.state).toBe(
+      SessionState.PAUSED,
+    );
+    expect(watched).not.toContain(SessionState.PAUSING);
+    abort.abort();
+    await watch;
+  } finally {
+    abort.abort();
+    rs.useRealTimers();
+  }
+});
+
 test("keeps every accepted message pending while a paused session resumes", async () => {
   rs.useFakeTimers();
   try {
