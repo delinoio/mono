@@ -55,15 +55,9 @@ let ineligibleOrganization: string | null = null;
 let visibleOrganizations: string[] | null = null;
 let organizationListGate: Promise<boolean> | null = null;
 let releaseOrganizationList: ((fail: boolean) => void) | null = null;
-// The link mutation leaves the shared cache as soon as it has settled while no
-// page observes it, so reading the cache can miss the settled state. Record the
-// last status that the cache published for the link mutation instead.
+// The link request is a direct transport call, so no cache observes it. Record
+// how the transport settled it instead.
 let recordedLinkStatus: string | undefined;
-queryClient.getMutationCache().subscribe((event) => {
-  if (event.type === "updated") {
-    recordedLinkStatus = event.mutation.state.status;
-  }
-});
 const fixture = {
   linkCalls: 0,
   listCalls: 0,
@@ -125,6 +119,7 @@ const transport: Transport = {
     if (method.name === "LinkGitHubInstallation") {
       fixture.linkCalls += 1;
       if (await held) {
+        recordedLinkStatus = "error";
         throw new ConnectError(
           "Previous callback failed",
           Code.FailedPrecondition,
@@ -141,6 +136,9 @@ const transport: Transport = {
       organizationListGate = null;
     }
     const response = await mock.unary(method, ...args);
+    if (method.name === "LinkGitHubInstallation") {
+      recordedLinkStatus = "success";
+    }
     if (isMessage(response.message, ListOrganizationsResponseSchema)) {
       if (visibleOrganizations !== null) {
         const visible = visibleOrganizations;
