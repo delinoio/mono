@@ -22,8 +22,10 @@ func (f *fixture) count(query string, args ...any) int {
 	return n
 }
 
+// pendingCount counts the pending adjustments of both pending tables.
 func (f *fixture) pendingCount() int {
-	return f.count(`SELECT count(*) FROM pending_credit_adjustments`)
+	return f.count(`SELECT (SELECT count(*) FROM pending_credit_adjustments)
+		+ (SELECT count(*) FROM pending_credit_reversals)`)
 }
 
 func (f *fixture) refundCount() int {
