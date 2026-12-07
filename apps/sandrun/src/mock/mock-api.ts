@@ -89,6 +89,7 @@ import {
 } from "@delino/sandrun-protos/v1/organization_pb";
 import {
   type OwnSandLink,
+  OwnSandLinkAlreadyExistsSchema,
   OwnSandLinkSchema,
   OwnSandLinkService,
 } from "@delino/sandrun-protos/v1/ownsand_link_pb";
@@ -1865,6 +1866,22 @@ export function createMockTransport(
             "OwnSand rejected the API key",
             Code.InvalidArgument,
           );
+        if (req.createOnly) {
+          if (req.expectedOwnsandLinkId !== undefined)
+            throw new ConnectError(
+              "create_only cannot be combined with expected_ownsand_link_id",
+              Code.InvalidArgument,
+            );
+          // Like the control plane, a competing link stays unchanged and
+          // writes no audit event.
+          if (org.link !== undefined)
+            throw new ConnectError(
+              "the organization already has an OwnSand link; replace its key instead",
+              Code.FailedPrecondition,
+              undefined,
+              [{ desc: OwnSandLinkAlreadyExistsSchema, value: {} }],
+            );
+        }
         requireExpectedOwnSandLink(req.expectedOwnsandLinkId, org.link);
         if (
           org.link !== undefined &&

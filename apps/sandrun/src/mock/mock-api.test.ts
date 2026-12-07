@@ -41,7 +41,10 @@ import {
 } from "@delino/sandrun-protos/v1/github_pb";
 import { MemberService } from "@delino/sandrun-protos/v1/member_pb";
 import { OrganizationService } from "@delino/sandrun-protos/v1/organization_pb";
-import { OwnSandLinkService } from "@delino/sandrun-protos/v1/ownsand_link_pb";
+import {
+  OwnSandLinkAlreadyExistsSchema,
+  OwnSandLinkService,
+} from "@delino/sandrun-protos/v1/ownsand_link_pb";
 import {
   type RunnerProfile,
   RunnerProfileService,
@@ -3664,6 +3667,77 @@ test("a stale unlink preserves the link recreated for the same destination", asy
     expectedOwnsandLinkId: replacement!.ownsandLinkId,
   });
   expect((await links.getOwnSandLink(organization)).link).toBeUndefined();
+});
+
+test("a create-only link request leaves a competing link and its audit unchanged", async () => {
+  const transport = createMockTransport();
+  const links = createClient(OwnSandLinkService, transport);
+  const audit = createClient(AuditService, transport);
+  const organization = { organizationId: MOCK_IDS.acme };
+  const key = { ownsandOrganizationId: MOCK_IDS.ownsandAcme };
+  const linkBefore = (await links.getOwnSandLink(organization)).link;
+  const auditBefore = await audit.listAuditEvents(organization);
+
+  const failure = await links
+    .setOwnSandLink({
+      ...organization,
+      ...key,
+      ownsandApiKey: "osk_stale_create",
+      createOnly: true,
+    })
+    .then(
+      () => undefined,
+      (error: unknown) => ConnectError.from(error),
+    );
+  expect(failure?.code).toBe(Code.FailedPrecondition);
+  expect(failure?.findDetails(OwnSandLinkAlreadyExistsSchema)).toHaveLength(1);
+  expect((await links.getOwnSandLink(organization)).link).toEqual(linkBefore);
+  expect(await audit.listAuditEvents(organization)).toEqual(auditBefore);
+
+  // The combination with an expected ID is invalid.
+  await expect(
+    links.setOwnSandLink({
+      ...organization,
+      ...key,
+      ownsandApiKey: "osk_stale_create",
+      createOnly: true,
+      expectedOwnsandLinkId: MOCK_IDS.ownsandAcmeLink,
+    }),
+  ).rejects.toMatchObject({ code: Code.InvalidArgument });
+
+  // The default request and the selected-link replacement keep replacing the key.
+  await links.setOwnSandLink({
+    ...organization,
+    ...key,
+    ownsandApiKey: "osk_default_upsert",
+  });
+  await links.setOwnSandLink({
+    ...organization,
+    ...key,
+    ownsandApiKey: "osk_explicit_replacement",
+    expectedOwnsandLinkId: MOCK_IDS.ownsandAcmeLink,
+  });
+  expect((await links.getOwnSandLink(organization)).link?.ownsandLinkId).toBe(
+    MOCK_IDS.ownsandAcmeLink,
+  );
+
+  // Without a link, create-only links the organization; another SandRun
+  // organization that links the same OwnSand organization still collides.
+  await links.removeOwnSandLink(organization);
+  await links.setOwnSandLink({
+    ...organization,
+    ...key,
+    ownsandApiKey: "osk_first_link",
+    createOnly: true,
+  });
+  await expect(
+    links.setOwnSandLink({
+      organizationId: MOCK_IDS.globex,
+      ...key,
+      ownsandApiKey: "osk_other_org",
+      createOnly: true,
+    }),
+  ).rejects.toMatchObject({ code: Code.AlreadyExists });
 });
 
 test("capacity retains the device pool after a key replacement", async () => {
