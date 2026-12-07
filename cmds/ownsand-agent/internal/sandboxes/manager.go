@@ -663,6 +663,33 @@ func (m *Manager) touch(id string, keepElapsed bool) {
 	sb.idleDirty = true
 }
 
+// DiskSetupCompleteSandboxIDs lists, in ascending order, the base-image
+// sandboxes that are still CREATING in the published state but whose runtime
+// create has returned, so the runtime finished their disk setup. A free-disk
+// sample that the agent takes after this call already accounts for those
+// disks; the capability report sends the list together with the sample so
+// that the control plane can stop deducting those reservations. A sandbox
+// whose runtime create is still running, and a create from a snapshot (the
+// snapshot clone is outside this accounting), is not listed.
+func (m *Manager) DiskSetupCompleteSandboxIDs() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.diskSetupCompleteLocked()
+}
+
+// diskSetupCompleteLocked is DiskSetupCompleteSandboxIDs for a caller that
+// holds m.mu.
+func (m *Manager) diskSetupCompleteLocked() []string {
+	var ids []string
+	for id, sb := range m.sandboxes {
+		if sb.vm != nil && sb.rec.SnapshotID == "" && sb.rec.State == ownsandv1.SandboxState_SANDBOX_STATE_CREATING {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
 // SetLimits records the device limits of a configuration message.
 func (m *Manager) SetLimits(l *ownsandv1.DeviceLimits) {
 	if l == nil {
