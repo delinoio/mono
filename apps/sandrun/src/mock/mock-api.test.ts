@@ -1452,49 +1452,69 @@ test("paginates dev sessions in request ID order with a terminal empty page", as
   expect(short.nextPageToken).toBe("");
 });
 
-test("resumes an active-only dev session list at the next ID after the cursor row ends", async () => {
-  // Fixture dev sessions use IDs that are not UUIDs, so their page tokens are
-  // compared as plain strings.
+test("continues the dev session list after deleting a listed session, including the cursor row", async () => {
+  const organizationId = MOCK_IDS.acme;
+  const ids = [1, 2, 3].map((n) => `0193b000-0000-7000-8000-00000000100${n}`);
   const transport = createMockTransport({
     workFixtures: [
       {
-        organizationId: MOCK_IDS.acme,
-        devSessions: [
-          { devSessionId: "b-active", state: RequestState.QUEUED },
-          { devSessionId: "c-active", state: RequestState.QUEUED },
-        ],
+        organizationId,
+        devSessions: ids.map((devSessionId) => ({
+          devSessionId,
+          ownerUserId: MOCK_USER,
+          state: RequestState.QUEUED,
+        })),
       },
     ],
   });
   const sessions = createClient(DevSessionService, transport);
-  const request = { organizationId: MOCK_IDS.acme, pageSize: 1 };
+  // The seeded sessions sort after the built-in queued session.
+  const request = {
+    organizationId,
+    states: [RequestState.QUEUED],
+    pageSize: 1,
+  };
   const first = await sessions.listDevSessions(request);
   expect(first.devSessions.map((s) => s.devSessionId)).toEqual([
     MOCK_IDS.queuedDev,
   ]);
   expect(first.nextPageToken).toBe(MOCK_IDS.queuedDev);
 
-  // Ending the cursor row removes it from the active-only list.
+  // Deleting the cursor row removes it from the QUEUED filter; an offset page
+  // token would skip ids[0] here.
   await sessions.deleteDevSession({
-    organizationId: MOCK_IDS.acme,
+    organizationId,
     devSessionId: MOCK_IDS.queuedDev,
   });
   const second = await sessions.listDevSessions({
     ...request,
     pageToken: first.nextPageToken,
   });
-  expect(second.devSessions.map((s) => s.devSessionId)).toEqual(["b-active"]);
-  expect(second.nextPageToken).toBe("b-active");
+  expect(second.devSessions.map((s) => s.devSessionId)).toEqual([ids[0]]);
+  expect(second.nextPageToken).toBe(ids[0]);
+
+  // Deleting an earlier-listed row that is not the cursor must not skip ids[1].
+  await sessions.deleteDevSession({ organizationId, devSessionId: ids[0] });
   const third = await sessions.listDevSessions({
     ...request,
+    pageSize: 2,
     pageToken: second.nextPageToken,
   });
-  expect(third.devSessions.map((s) => s.devSessionId)).toEqual(["c-active"]);
-  const last = await sessions.listDevSessions({
+  expect(third.devSessions.map((s) => s.devSessionId)).toEqual([
+    ids[1],
+    ids[2],
+  ]);
+  // A full last page is followed by an empty terminal page.
+  expect(third.nextPageToken).toBe(ids[2]);
+  const terminal = await sessions.listDevSessions({
     ...request,
+    pageSize: 2,
     pageToken: third.nextPageToken,
   });
-  expect(last).toMatchObject({ devSessions: [], nextPageToken: "" });
+  expect(terminal).toMatchObject({ devSessions: [], nextPageToken: "" });
+  await expect(
+    sessions.listDevSessions({ ...request, pageToken: "1" }),
+  ).rejects.toMatchObject({ code: Code.InvalidArgument });
 });
 
 test("paginates filtered requests in queue order before ended requests", async () => {
@@ -2052,6 +2072,7 @@ test("dev session states override includeEnded and respect owner and profile fil
   const sessions = createClient(DevSessionService, createMockTransport());
   const organizationId = MOCK_IDS.acme;
   const terminalStates = [RequestState.ENDED];
+  // Dev sessions are listed in ascending ID order, as in the production API.
   const mixedIds = [MOCK_IDS.devSessionOther, MOCK_IDS.queuedDev];
 
   for (const includeEnded of [undefined, false, true]) {

@@ -934,23 +934,14 @@ const ID_CURSOR_PATTERN =
  * in ascending ID order. IDs are UUID v7 values from a monotonic generator, so
  * ascending ID order equals insertion order for generated IDs. A full page is
  * always followed by a continuation, which can end in an empty terminal page.
- *
- * A token must be a UUID unless the caller passes `tokenPattern: null`. Dev
- * sessions pass null because fixtures seed dev sessions whose IDs are not
- * UUIDs; their tokens are compared as plain strings in ascending order.
  */
 function idCursorPage<T>(
   items: readonly T[],
   req: PageRequest,
   idOf: (item: T) => string,
-  tokenPattern: RegExp | null = ID_CURSOR_PATTERN,
 ): { items: T[]; nextPageToken: string } {
   const size = listPageSize(req.pageSize);
-  if (
-    req.pageToken !== "" &&
-    tokenPattern !== null &&
-    !tokenPattern.test(req.pageToken)
-  )
+  if (req.pageToken !== "" && !ID_CURSOR_PATTERN.test(req.pageToken))
     throw invalidPageToken();
   const ordered = [...items].sort((a, b) =>
     idOf(a) < idOf(b) ? -1 : idOf(a) > idOf(b) ? 1 : 0,
@@ -3007,9 +2998,9 @@ export function createMockTransport(
               ? req.states.includes(s.state)
               : req.includeEnded || !TERMINAL_REQUEST_STATES.has(s.state)),
         );
-        // The production API orders dev sessions by request ID and resumes
-        // after the last returned request ID, as it does for invitations.
-        const p = idCursorPage(items, req, (s) => s.devSessionId, null);
+        // Page by the last returned ID, as the production API does, so deleting
+        // a listed session cannot skip a surviving one on the next page.
+        const p = idCursorPage(items, req, (s) => s.devSessionId);
         return {
           devSessions: p.items.map((s) => devSessionWithProfileName(org, s)),
           nextPageToken: p.nextPageToken,
