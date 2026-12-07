@@ -551,8 +551,14 @@ func (s processStopper) stopProcess(r cleanupReporter, p *proc) {
 // process exits, it closes both log writers and waits for their scanners
 // before it closes the done channel of the process.
 func launchProcess(logs *logSink, name string, env []string, bin string, args ...string) (*proc, error) {
+	return launchProcessEnviron(logs, name, append(os.Environ(), env...), bin, args...)
+}
+
+// launchProcessEnviron is launchProcess with the complete environment of the
+// child: it does not add the environment of the test run.
+func launchProcessEnviron(logs *logSink, name string, environ []string, bin string, args ...string) (*proc, error) {
 	cmd := exec.Command(bin, args...)
-	cmd.Env = append(os.Environ(), env...)
+	cmd.Env = environ
 	// Descendants can keep the output pipes open after the direct child exits.
 	cmd.WaitDelay = 2 * time.Second
 	stdout, stdoutDone := logs.writer(name)
@@ -588,7 +594,50 @@ func startProcess(t *testing.T, logs *logSink, name string, env []string, bin st
 // running until its owner cleans up.
 func startProcessFor(t, owner *testing.T, logs *logSink, name string, env []string, bin string, args ...string) *proc {
 	t.Helper()
-	p, err := launchProcess(logs, name, env, bin, args...)
+	return startProcessEnvironFor(t, owner, logs, name, append(os.Environ(), env...), bin, args...)
+}
+
+// apiChildEnviron returns the environment of a control plane child: the
+// environment of the test run without its OpenTelemetry settings, followed by
+// env, so a fixture's own OTEL_* variable reaches the child.
+//
+// The control plane reads OTEL_* variables through the OpenTelemetry SDK, so
+// an inherited malformed OTEL_RESOURCE_ATTRIBUTES stops it before it becomes
+// healthy, and an inherited OTLP endpoint enables log or metric export that
+// the fixture did not ask for. The environment names are case-insensitive on
+// Windows only.
+func apiChildEnviron(parent, env []string) []string {
+	out := make([]string, 0, len(parent)+len(env))
+	for _, kv := range parent {
+		if !isOTelEnvEntry(kv) {
+			out = append(out, kv)
+		}
+	}
+	return append(out, env...)
+}
+
+// isOTelEnvEntry reports whether the "NAME=value" entry sets a variable whose
+// name starts with OTEL_.
+func isOTelEnvEntry(kv string) bool {
+	if runtime.GOOS == "windows" {
+		kv = strings.ToUpper(kv)
+	}
+	return strings.HasPrefix(kv, "OTEL_")
+}
+
+// startAPIProcess starts a control plane child with apiChildEnviron and keeps
+// it running until its owner cleans up. Every start of the control plane (the
+// first start, the retries on new ports and the restart) uses it.
+func startAPIProcess(t, owner *testing.T, logs *logSink, name string, env []string, bin string) *proc {
+	t.Helper()
+	return startProcessEnvironFor(t, owner, logs, name, apiChildEnviron(os.Environ(), env), bin)
+}
+
+// startProcessEnvironFor is startProcessFor with the complete environment of
+// the child.
+func startProcessEnvironFor(t, owner *testing.T, logs *logSink, name string, environ []string, bin string, args ...string) *proc {
+	t.Helper()
+	p, err := launchProcessEnviron(logs, name, environ, bin, args...)
 	if err != nil {
 		t.Fatalf("start %s: %v", name, err)
 	}
@@ -914,7 +963,7 @@ func (s *stack) startAPI(env []string) {
 		if attempt > 1 {
 			name = fmt.Sprintf("api-attempt%d", attempt)
 		}
-		s.api = startProcess(s.t, s.logs, name, s.apiEnv, filepath.Join(s.bins, "ownsand-api"))
+		s.api = startAPIProcess(s.t, s.t, s.logs, name, s.apiEnv, filepath.Join(s.bins, "ownsand-api"))
 		// A 200 counts only after this process logged server_started for the
 		// chosen address, so another server that took the port cannot stand in
 		// for a control plane that is still loading its configuration or that
@@ -944,7 +993,7 @@ func (s *stack) restartAPI(t *testing.T) {
 	t.Helper()
 	s.apiRestarts++
 	name := fmt.Sprintf("api-restarted%d", s.apiRestarts)
-	s.api = startProcessFor(t, s.t, s.logs, name, s.apiEnv, filepath.Join(s.bins, "ownsand-api"))
+	s.api = startAPIProcess(t, s.t, s.logs, name, s.apiEnv, filepath.Join(s.bins, "ownsand-api"))
 	addr := strings.TrimPrefix(s.apiURL, "http://")
 	owned := func() bool { return s.logs.hasServerStarted(name, addr) }
 	if err := pollReadyWhile(s.apiURL+"/healthz", healthStartupBudget, s.api.done, owned); err != nil {
