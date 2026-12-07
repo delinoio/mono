@@ -491,6 +491,18 @@ func (l *linkService) SetOwnSandLink(_ context.Context, req *connect.Request[san
 	}
 	targetID := req.Msg.GetOwnsandOrganizationId()
 	existing := l.s.links[org]
+	if req.Msg.GetCreateOnly() {
+		if req.Msg.ExpectedOwnsandLinkId != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("create_only cannot be combined with expected_ownsand_link_id"))
+		}
+		if existing != nil {
+			err := connect.NewError(connect.CodeFailedPrecondition, errors.New("the organization already has an OwnSand link; replace its key instead"))
+			if detail, derr := connect.NewErrorDetail(&sandrunv1.OwnSandLinkAlreadyExists{}); derr == nil {
+				err.AddDetail(detail)
+			}
+			return nil, err
+		}
+	}
 	if err := checkExpectedOwnSandLinkID(req.Msg.ExpectedOwnsandLinkId, existing); err != nil {
 		return nil, err
 	}
