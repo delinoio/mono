@@ -1714,3 +1714,228 @@ func TestRenewalErrorWhileNotHeldChangesNothing(t *testing.T) {
 		t.Fatalf("unexpected lease_lost log: %s", logs.String())
 	}
 }
+
+// lossCleanup is an OnLose callback that a test holds open, to model
+// components that are slow to stop after the lease is lost.
+type lossCleanup struct {
+	started chan struct{}
+	gate    chan struct{}
+	runs    atomic.Int32
+	open    func()
+}
+
+func newLossCleanup() *lossCleanup {
+	c := &lossCleanup{started: make(chan struct{}), gate: make(chan struct{})}
+	c.open = sync.OnceFunc(func() { close(c.gate) })
+	return c
+}
+
+// onLose is the OnLose callback: it announces itself and waits for the gate.
+func (c *lossCleanup) onLose() {
+	if c.runs.Add(1) == 1 {
+		close(c.started)
+	}
+	<-c.gate
+}
+
+// TestLeaseShutdownBoundedDuringLossCleanup checks that a shutdown that starts
+// while the cleanup of an earlier lease loss is still running returns at the
+// component drain deadline instead of waiting for the cleanup, whichever
+// goroutine runs the loss: the expiry watcher, the renewal loop on an expired
+// deadline or the renewal loop on a refusal. The gate of the cleanup stays
+// closed until the assertions end.
+func TestLeaseShutdownBoundedDuringLossCleanup(t *testing.T) {
+	t.Parallel()
+	const drainTimeout = 200 * time.Millisecond
+	cases := []struct {
+		name  string
+		setup func(l *Lease, clock *testClock, refuse *atomic.Bool) (trigger func())
+	}{
+		{"expiry watcher", func(l *Lease, clock *testClock, refuse *atomic.Bool) func() {
+			l.renewEvery = time.Hour
+			l.poll = 5 * time.Millisecond
+			return func() { clock.Advance(2 * TTL) }
+		}},
+		{"renewal loop after expiry", func(l *Lease, clock *testClock, refuse *atomic.Bool) func() {
+			l.renewEvery = 10 * time.Millisecond
+			l.poll = time.Hour
+			return func() { clock.Advance(2 * TTL) }
+		}},
+		{"renewal loop after refusal", func(l *Lease, clock *testClock, refuse *atomic.Bool) func() {
+			l.renewEvery = 10 * time.Millisecond
+			l.poll = time.Hour
+			return func() { refuse.Store(true) }
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			database := dbtest.New(t)
+			cleanup := newLossCleanup()
+			clock := newTestClock()
+			l := &Lease{
+				DB: database, InstanceID: "a", Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+				DeadlineNow: clock.Now, OnLose: cleanup.onLose,
+				componentDrainTimeout: drainTimeout,
+			}
+			var acquired, refuse atomic.Bool
+			l.renew = func(ctx context.Context) (bool, error) {
+				if !acquired.CompareAndSwap(false, true) {
+					if refuse.Load() {
+						return false, nil
+					}
+					return false, errors.New("keep the local deadline")
+				}
+				return l.TryAcquire(ctx)
+			}
+			l.OnDrain = func() <-chan struct{} {
+				t.Error("OnDrain ran although the loss cleanup already stops the components")
+				return nil
+			}
+			trigger := tc.setup(l, clock, &refuse)
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan struct{})
+			go func() { defer close(done); l.Run(ctx) }()
+			t.Cleanup(func() {
+				cleanup.open()
+				cancel()
+				select {
+				case <-done:
+				case <-time.After(5 * time.Second):
+					t.Error("timed out joining the Run goroutine after opening the cleanup gate")
+				}
+			})
+			eventually(t, "initial acquisition", l.Held)
+			trigger()
+			awaitLeaseEvent(t, cleanup.started, "the loss cleanup to start")
+
+			start := time.Now()
+			cancel()
+			awaitLeaseEvent(t, done, "shutdown while the loss cleanup is blocked")
+			if elapsed := time.Since(start); elapsed < drainTimeout/2 {
+				t.Fatalf("Run returned after %v, before the drain deadline %v could apply", elapsed, drainTimeout)
+			}
+			// The deadline ended the shutdown with the cleanup still running, and
+			// the release removed the row, so the successor takes over at once.
+			b := &Lease{DB: database, InstanceID: "successor", Logger: l.Logger}
+			if held, err := b.TryAcquire(t.Context()); err != nil || !held {
+				t.Fatalf("the successor could not acquire after the bounded shutdown: held=%v err=%v", held, err)
+			}
+		})
+	}
+}
+
+// TestLeaseShutdownKeepsSuccessorRowAfterLoss checks that a shutdown that
+// follows a refused renewal, with the loss cleanup still blocked, does not
+// delete the row of the instance that took the lease.
+func TestLeaseShutdownKeepsSuccessorRowAfterLoss(t *testing.T) {
+	t.Parallel()
+	database := dbtest.New(t)
+	cleanup := newLossCleanup()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	a := &Lease{DB: database, InstanceID: "a", Logger: logger, OnLose: cleanup.onLose,
+		renewEvery: 20 * time.Millisecond, poll: time.Hour, componentDrainTimeout: 100 * time.Millisecond}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); a.Run(ctx) }()
+	t.Cleanup(func() {
+		cleanup.open()
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("timed out joining the Run goroutine")
+		}
+	})
+	eventually(t, "initial acquisition", a.Held)
+	// Expire the row so that the successor can take it, as in the drain test.
+	if _, err := database.Pool.Exec(t.Context(), "UPDATE instance_leases SET expire_time = '-infinity' WHERE lease_name = $1", Name); err != nil {
+		t.Fatal(err)
+	}
+	b := &Lease{DB: database, InstanceID: "successor", Logger: logger}
+	if held, err := b.TryAcquire(t.Context()); err != nil || !held {
+		t.Fatalf("the successor could not take the expired row: held=%v err=%v", held, err)
+	}
+	awaitLeaseEvent(t, cleanup.started, "the loss cleanup after the refusal")
+	cancel()
+	awaitLeaseEvent(t, done, "bounded shutdown")
+	var holder string
+	if err := database.Pool.QueryRow(t.Context(), "SELECT holder FROM instance_leases WHERE lease_name = $1", Name).Scan(&holder); err != nil || holder != "successor" {
+		t.Fatalf("the old holder removed the row of its successor: holder %q, error %v", holder, err)
+	}
+}
+
+// TestLeaseReacquisitionWaitsForLossCleanup checks that a new ownership period
+// starts no OnAcquire while the OnLose of the previous period runs, that a
+// canceled caller stops waiting without starting a period, and that the
+// acquisition proceeds in order once the cleanup finishes.
+func TestLeaseReacquisitionWaitsForLossCleanup(t *testing.T) {
+	t.Parallel()
+	l, _ := newTestLease()
+	cleanup := newLossCleanup()
+	l.OnLose = cleanup.onLose
+	var events struct {
+		sync.Mutex
+		order []string
+	}
+	record := func(event string) {
+		events.Lock()
+		defer events.Unlock()
+		events.order = append(events.order, event)
+	}
+	l.OnLose = func() { record("lose-begin"); cleanup.onLose(); record("lose-end") }
+	l.OnAcquire = func(context.Context) { record("acquire") }
+	acquireFor(t, l, time.Now().Add(time.Hour))
+	record("first-acquire-done")
+
+	lost := make(chan struct{})
+	go func() { defer close(lost); l.lose(reasonNotHolder) }()
+	awaitLeaseEvent(t, cleanup.started, "the loss cleanup to start")
+
+	// The transition lock is free while the cleanup runs, so a shutdown can
+	// observe the cleanup: its completion channel closes with the cleanup.
+	cleaned := l.beginDrain()
+	if cleaned == nil {
+		t.Fatal("beginDrain did not report the cleanup in flight")
+	}
+	select {
+	case <-cleaned:
+		t.Fatal("the cleanup channel closed before the cleanup finished")
+	default:
+	}
+
+	epoch, _, _ := l.snapshot()
+	canceled, cancelWaiter := context.WithCancel(t.Context())
+	cancelWaiter()
+	l.applyRenewal(canceled, epoch, true, "", time.Now().Add(time.Hour))
+	if l.Held() {
+		t.Fatal("a canceled acquisition started a period during the cleanup")
+	}
+
+	acquired := make(chan struct{})
+	go func() {
+		defer close(acquired)
+		l.applyRenewal(t.Context(), epoch, true, "", time.Now().Add(time.Hour))
+	}()
+	select {
+	case <-acquired:
+		t.Fatal("the new period started while the previous cleanup was running")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if l.Held() {
+		t.Fatal("the lease is held while the previous cleanup is running")
+	}
+	cleanup.open()
+	awaitLeaseEvent(t, acquired, "the acquisition after the cleanup")
+	awaitLeaseEvent(t, lost, "the loss transition")
+	awaitLeaseEvent(t, cleaned, "the cleanup channel")
+	if !l.Held() {
+		t.Fatal("the acquisition after the cleanup did not give the lease")
+	}
+	events.Lock()
+	defer events.Unlock()
+	want := []string{"acquire", "first-acquire-done", "lose-begin", "lose-end", "acquire"}
+	if strings.Join(events.order, ",") != strings.Join(want, ",") {
+		t.Fatalf("callback order %v, want %v", events.order, want)
+	}
+}

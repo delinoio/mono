@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -107,7 +108,7 @@ func testReleaseUnconfirmedOrganizationDeletion(t *testing.T, database *db.DB) {
 					defer close(done)
 					s.releaseOrganizationDeletion(callerCtx, d, deletionIntentCommitUnconfirmed, nil)
 				}()
-				waitForRecoveryLock(t, ctx, database, holder.PgConn().PID(), done)
+				waitForRecoveryLock(t, ctx, database, holder.PgConn().PID(), d.OrganizationID, done)
 				if err := scenario.finish(tx, ctx); err != nil {
 					t.Fatal(err)
 				}
@@ -146,8 +147,18 @@ func testReleaseUnconfirmedOrganizationDeletion(t *testing.T, database *db.DB) {
 // a small application pool cannot starve it, and it stops when the context ends
 // or the recovery goroutine finishes. helpers_test.go belongs to package
 // api_test, so this package cannot reuse its observer.
-func waitForRecoveryLock(t *testing.T, ctx context.Context, database *db.DB, blockerPID uint32, done <-chan struct{}) {
+//
+// The recovery statement reaches pg_stat_activity as written when pgx uses the
+// extended protocol, with the $1 placeholder. Under
+// default_query_exec_mode=simple_protocol pgx substitutes the quoted literal
+// before sending and pads it with spaces, so the observer collapses runs of
+// whitespace, accepts either exact text and still ties the waiter to this
+// organization.
+func waitForRecoveryLock(t *testing.T, ctx context.Context, database *db.DB, blockerPID uint32, organizationID string, done <-chan struct{}) {
 	t.Helper()
+	const recoveryStatementFormat = "SELECT 1 FROM organizations WHERE organization_id = %s FOR UPDATE"
+	extendedText := fmt.Sprintf(recoveryStatementFormat, "$1")
+	simpleText := fmt.Sprintf(recoveryStatementFormat, "'"+strings.ReplaceAll(organizationID, "'", "''")+"'")
 	waitCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	observer, err := database.ConnectSession(waitCtx)
@@ -166,8 +177,8 @@ func waitForRecoveryLock(t *testing.T, ctx context.Context, database *db.DB, blo
 			SELECT FROM pg_stat_activity
 			WHERE datname = current_database() AND wait_event_type = 'Lock'
 			  AND $1 = ANY(pg_blocking_pids(pid))
-			  AND starts_with(query, 'SELECT 1 FROM organizations WHERE organization_id = $1 FOR UPDATE')
-		)`, int32(blockerPID)).Scan(&waiting)
+			  AND regexp_replace(query, '\s+', ' ', 'g') IN ($2, $3)
+		)`, int32(blockerPID), extendedText, simpleText).Scan(&waiting)
 		if err != nil {
 			t.Fatalf("wait for recovery to lock the organization: %v", err)
 		}

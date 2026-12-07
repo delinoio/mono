@@ -135,14 +135,25 @@ func (f Fixture) newURL(t testing.TB, maxVersion int64, migrate func(context.Con
 		t.Fatalf("create test database: %s", redact(createErr, cfg.ConnConfig.Password, admin))
 	}
 
-	child, err := dbtesturl.Child(admin, name)
-	if err != nil {
-		t.Fatalf("derive test database URL from %s: %v", f.EnvVar, err)
-	}
+	child := childURL(t, f.EnvVar, admin, name)
 	if migrate != nil {
 		if err := migrate(ctx, child, maxVersion); err != nil {
 			t.Fatal(redact(err, cfg.ConnConfig.Password, admin, child))
 		}
+	}
+	return child
+}
+
+// childURL returns the URL of the generated database. The child URL
+// authenticates with the password of the admin connection, also when pgx
+// resolves that password from a passfile scoped to the admin database. The
+// test-owned passfile that carries it lives in the test's temporary directory,
+// which the test removes when it ends.
+func childURL(t testing.TB, envVar, admin, name string) string {
+	t.Helper()
+	child, err := dbtesturl.ChildWithPassfile(admin, name, t.TempDir())
+	if err != nil {
+		t.Fatalf("derive test database URL from %s: %v", envVar, err)
 	}
 	return child
 }
