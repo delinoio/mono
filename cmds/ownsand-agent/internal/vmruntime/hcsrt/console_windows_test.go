@@ -70,6 +70,11 @@ func TestCopyConsoleEndsCloserWhenPipeEnds(t *testing.T) {
 		conn.Close()
 		want = append(want, msg...)
 	}
+	// The buffered pipe can accept the writes before the copy reads them, and
+	// a closer count of 0 also holds before the last connection starts. Wait
+	// until the log holds every message, so the copy has read the last
+	// connection, before the closer count proves that its closer returned.
+	f.waitConsoleLog(string(want))
 	// Remove the pipe, so the runtime cannot dial again; its live connection,
 	// if any, ends with the listener. The VM has not stopped.
 	f.listener.Close()
@@ -89,6 +94,36 @@ func TestCopyConsoleEndsCloserWhenPipeEnds(t *testing.T) {
 	}
 	if !bytes.Equal(got, want) {
 		t.Fatalf("console.log = %q, want every connection appended: %q", got, want)
+	}
+}
+
+// waitConsoleLog polls until console.log holds exactly want and the copy still
+// runs, so the VM stop that follows cannot interrupt a pending read. A log that
+// never reaches want, or a copy that ends first, fails the test with the last
+// contents.
+func (f *consoleFixture) waitConsoleLog(want string) {
+	f.t.Helper()
+	path := filepath.Join(f.dir, consoleFile)
+	deadline := time.NewTimer(consoleFixtureBound)
+	defer deadline.Stop()
+	poll := time.NewTicker(5 * time.Millisecond)
+	defer poll.Stop()
+	for {
+		got, err := os.ReadFile(path)
+		if err == nil && string(got) == want {
+			requireOpenSignal(f.t, f.v.consoleDone, "console completion before shutdown")
+			return
+		}
+		select {
+		case <-f.v.consoleDone:
+			f.t.Fatalf("copyConsole returned before shutdown while waiting for %q in console.log", want)
+		case <-deadline.C:
+			if err != nil {
+				f.t.Fatalf("waiting for %q in console.log timed out after %s, last read error: %v", want, consoleFixtureBound, err)
+			}
+			f.t.Fatalf("waiting for %q in console.log timed out after %s, last contents: %q", want, consoleFixtureBound, got)
+		case <-poll.C:
+		}
 	}
 }
 
@@ -309,6 +344,10 @@ func TestBuildVMConsoleEndsCloserWhenPipeEnds(t *testing.T) {
 		conn.Close()
 		want = append(want, msg...)
 	}
+	// A closer count of 0 also holds before the last connection starts, so
+	// wait until the log holds every message before the count proves that the
+	// closer of the last connection returned.
+	waitForBuildVMConsoleMarker(t, f.build, path, string(want))
 	f.listener.Close()
 	waitConsoleClosers(t, 0)
 	select {
