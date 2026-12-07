@@ -1182,12 +1182,16 @@ describe("Slider", () => {
 
     test("keeps the thumbs, names and values when the update is canceled", async () => {
       const controller = createSliderController();
+      const changes: unknown[] = [];
       render(
         <Slider
           label="Price"
           defaultValue={[20, 80]}
           controller={controller}
-          onValueChange={(_value, details) => details.cancel()}
+          onValueChange={(value, details) => {
+            changes.push([value, details.reason]);
+            details.cancel();
+          }}
         />,
       );
 
@@ -1197,6 +1201,7 @@ describe("Slider", () => {
       });
 
       expect(accepted).toBe(false);
+      expect(changes).toEqual([[[20, 50, 80], "imperative"]]);
       expect(thumbValues()).toEqual(["20", "80"]);
       expect(screen.getByRole("slider", { name: "Price 1 of 2" })).toBeTruthy();
       expect(screen.getByRole("slider", { name: "Price 2 of 2" })).toBeTruthy();
