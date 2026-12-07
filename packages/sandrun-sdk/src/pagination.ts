@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { DescMessage, MessageInitShape } from "@bufbuild/protobuf";
+import {
+  clone,
+  create,
+  type DescMessage,
+  type MessageInitShape,
+} from "@bufbuild/protobuf";
 import type { CallOptions } from "@connectrpc/connect";
 import { SandRunError } from "./errors.ts";
 
@@ -13,38 +18,50 @@ export type PageRequest<Schema extends DescMessage> = Omit<
  * Iterates over every item of a list RPC. It calls the RPC with the request
  * and then with each `next_page_token` until the server returns an empty
  * token. The request's `page_size` applies to every page. The iterator
- * deep-copies the request when the caller first calls `next()`, not when it
- * creates the iterator. Changes the caller makes to the request before that
- * first `next()` apply, and later changes to the request object, its arrays
- * or its `oneof` selector have no effect on any page. The caller's request
- * object is never modified. Errors of a page
- * end the iteration with the `ConnectError` of the call. A server that
- * returns the same page token twice ends the iteration with a `SandRunError`
- * instead of looping forever.
+ * reads the request through the request message `schema` when the caller
+ * first calls `next()`, not when it creates the iterator, and keeps the
+ * result as a message copy. The read honors every accessor of the init shape,
+ * including getters that a class prototype defines, as the unary call does.
+ * Changes the caller makes to the request before that first `next()` apply,
+ * and later changes to the request object, its arrays or its `oneof`
+ * selector have no effect on any page. The caller's request object is never
+ * modified. Errors of a page end the iteration with the `ConnectError` of
+ * the call. A server that returns the same page token twice ends the
+ * iteration with a `SandRunError` instead of looping forever.
  */
 export async function* paginate<
-  Request extends object,
+  Schema extends DescMessage,
   Response extends { nextPageToken: string },
   Item,
 >(
+  schema: Schema,
   call: (
-    request: Request & { pageToken: string },
+    request: MessageInitShape<Schema> & { pageToken: string },
     options?: CallOptions,
   ) => Promise<Response>,
-  request: Request,
+  request: PageRequest<Schema>,
   items: (response: Response) => readonly Item[],
   options?: CallOptions,
 ): AsyncGenerator<Item, void, undefined> {
-  // Capture point: a generator body starts at the first `next()`. The copy
-  // keeps the organization, page size, filters, repeated fields and `oneof`
-  // selector fixed for every page. `structuredClone` handles plain objects,
-  // arrays, `bigint` values and byte arrays, which are all that a request
-  // init shape holds.
-  const snapshot = structuredClone(request);
+  // Capture point: a generator body starts at the first `next()`. Building
+  // the message from the init shape reads every field, including inherited
+  // getters, which `structuredClone` would drop. The copy keeps the
+  // organization, page size, filters, repeated fields and `oneof` selector
+  // fixed for every page. `create` returns a message instance as it is, so
+  // the explicit `clone` also detaches a caller's message from the snapshot.
+  const snapshot = clone(
+    schema,
+    create(schema, request as MessageInitShape<Schema>),
+  );
   const seen = new Set<string>();
   let pageToken = "";
   for (;;) {
-    const response = await call({ ...snapshot, pageToken }, options);
+    const response = await call(
+      { ...snapshot, pageToken } as MessageInitShape<Schema> & {
+        pageToken: string;
+      },
+      options,
+    );
     yield* items(response);
     if (response.nextPageToken === "") {
       return;
