@@ -698,10 +698,54 @@ func TestArchiveEntriesMustStayInside(t *testing.T) {
 			if kind := installKind(t, err); kind != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_INSTALL_FAILED {
 				t.Fatalf("kind %s", kind)
 			}
-			if _, err := os.Stat(filepath.Join(filepath.Dir(installer.AgentsDir), "escape")); !os.IsNotExist(err) {
-				t.Fatal("an archive entry left the target directory")
+			if escaped := escapedEntries(t, installer.AgentsDir); len(escaped) != 0 {
+				t.Fatalf("an archive entry left the target directory: %v", escaped)
 			}
 		})
+	}
+}
+
+// escapedEntries lists the locations where the "../escape" archive entry
+// lands when extraction does not stay inside its staging directory. The
+// installer stages at <agentsDir>/node/.staging-<random>, so the entry lands
+// in the staging parent <agentsDir>/node. The parent of agentsDir is listed
+// too, for an extraction that left the runtime directory entirely.
+func escapedEntries(t *testing.T, agentsDir string) []string {
+	t.Helper()
+
+	var escaped []string
+	for _, path := range []string{
+		filepath.Join(agentsDir, string(pins.RuntimeNode), "escape"),
+		filepath.Join(filepath.Dir(agentsDir), "escape"),
+	} {
+		_, err := os.Lstat(path)
+		switch {
+		case err == nil:
+			escaped = append(escaped, path)
+		case !errors.Is(err, os.ErrNotExist):
+			t.Fatalf("stat %s: %v", path, err)
+		}
+	}
+	return escaped
+}
+
+func TestEscapedEntriesChecksTheStagingParent(t *testing.T) {
+	t.Parallel()
+
+	agentsDir := filepath.Join(t.TempDir(), "agents")
+	if escaped := escapedEntries(t, agentsDir); len(escaped) != 0 {
+		t.Fatalf("a fresh directory reports escaped entries: %v", escaped)
+	}
+	stagingParent := filepath.Join(agentsDir, string(pins.RuntimeNode))
+	if err := os.MkdirAll(stagingParent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sentinel := filepath.Join(stagingParent, "escape")
+	if err := os.WriteFile(sentinel, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if escaped := escapedEntries(t, agentsDir); !slices.Equal(escaped, []string{sentinel}) {
+		t.Fatalf("escaped entries %v, want [%s]", escaped, sentinel)
 	}
 }
 
