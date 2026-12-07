@@ -185,6 +185,20 @@ func transient(ctx context.Context, err error) bool {
 	return true
 }
 
+// contextEnded returns ctx.Err() when ctx has ended. It also returns
+// context.DeadlineExceeded when the absolute deadline of ctx has passed but
+// the context's timer has not yet published the expiry, so ctx.Err() is still
+// nil. Use it before an action that must not start after the caller's deadline.
+func contextEnded(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if dl, ok := ctx.Deadline(); ok && !time.Now().Before(dl) {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
 // backoff doubles a delay from min to max with up to 20% jitter below it.
 // It is not safe for concurrent use.
 type backoff struct {
