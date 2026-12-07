@@ -233,20 +233,25 @@ func TestStopForCleanupStopReachesTerminal(t *testing.T) {
 }
 
 func TestStopForCleanupRejectedStopReportsBothWithoutWaiting(t *testing.T) {
-	primary := errors.New("first boot failed")
-	rejected := errors.New("framework rejected the stop")
-	m := &fakeMachine{canStop: true, stopErr: rejected}
-	// A nil-free but never closed channel: the cleanup must not wait for it.
-	start := time.Now()
-	err := stopForCleanup(primary, m, make(chan struct{}), time.Minute)
-	if elapsed := time.Since(start); elapsed > 5*time.Second {
-		t.Fatalf("cleanup waited %v after a rejected stop", elapsed)
-	}
-	for _, want := range []error{primary, rejected, ErrVMMayRun} {
-		if !errors.Is(err, want) {
-			t.Fatalf("error %v does not wrap %v", err, want)
+	// The synthetic clock makes the elapsed-time check independent of how long
+	// the host process runs, so a paused or slow test process cannot fail it.
+	synctest.Test(t, func(t *testing.T) {
+		primary := errors.New("first boot failed")
+		rejected := errors.New("framework rejected the stop")
+		m := &fakeMachine{canStop: true, stopErr: rejected}
+		// A nil-free but never closed channel: the cleanup must not wait for it.
+		exited := make(chan struct{})
+		start := time.Now()
+		err := stopForCleanup(primary, m, exited, time.Minute)
+		if elapsed := time.Since(start); elapsed != 0 {
+			t.Fatalf("cleanup waited %v after a rejected stop, want no synthetic time", elapsed)
 		}
-	}
+		for _, want := range []error{primary, rejected, ErrVMMayRun} {
+			if !errors.Is(err, want) {
+				t.Fatalf("error %v does not wrap %v", err, want)
+			}
+		}
+	})
 }
 
 // TestStopForCleanupRejectedStopKeepsAParentContextError covers a build whose
@@ -268,18 +273,22 @@ func TestStopForCleanupRejectedStopKeepsAParentContextError(t *testing.T) {
 }
 
 func TestStopForCleanupAcceptedStopWithoutTerminalTimesOut(t *testing.T) {
-	primary := errors.New("first boot failed")
-	m := &fakeMachine{canStop: true}
-	start := time.Now()
-	err := stopForCleanup(primary, m, make(chan struct{}), testStopTimeout)
-	if elapsed := time.Since(start); elapsed < testStopTimeout || elapsed > 5*time.Second {
-		t.Fatalf("cleanup waited %v, want about %v", elapsed, testStopTimeout)
-	}
-	for _, want := range []error{primary, errStopTimeout, ErrVMMayRun} {
-		if !errors.Is(err, want) {
-			t.Fatalf("error %v does not wrap %v", err, want)
+	// The synthetic clock makes the wait exact and independent of host timing.
+	synctest.Test(t, func(t *testing.T) {
+		primary := errors.New("first boot failed")
+		m := &fakeMachine{canStop: true}
+		exited := make(chan struct{})
+		start := time.Now()
+		err := stopForCleanup(primary, m, exited, testStopTimeout)
+		if elapsed := time.Since(start); elapsed != testStopTimeout {
+			t.Fatalf("cleanup waited %v, want exactly %v", elapsed, testStopTimeout)
 		}
-	}
+		for _, want := range []error{primary, errStopTimeout, ErrVMMayRun} {
+			if !errors.Is(err, want) {
+				t.Fatalf("error %v does not wrap %v", err, want)
+			}
+		}
+	})
 }
 
 // Hook the native calls before they take the fake's state lock so a stop
