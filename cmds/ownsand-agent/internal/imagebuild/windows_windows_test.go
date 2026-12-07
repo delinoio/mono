@@ -494,6 +494,26 @@ func TestRunGuestCodeDeadlines(t *testing.T) {
 	})
 }
 
+// cancelOnMessageHandler is a slog handler that calls cancel when a record
+// whose message starts with message is handled.
+type cancelOnMessageHandler struct {
+	message string
+	cancel  context.CancelFunc
+}
+
+func (h cancelOnMessageHandler) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h cancelOnMessageHandler) Handle(_ context.Context, r slog.Record) error {
+	if strings.HasPrefix(r.Message, h.message) {
+		h.cancel()
+	}
+	return nil
+}
+
+func (h cancelOnMessageHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+
+func (h cancelOnMessageHandler) WithGroup(string) slog.Handler { return h }
+
 // A build canceled after the image was applied and the ISO released must
 // return before it creates the first-boot VM; a live build starts it.
 func TestStartFirstBootVM(t *testing.T) {
@@ -514,6 +534,24 @@ func TestStartFirstBootVM(t *testing.T) {
 		}
 		if started != 0 {
 			t.Errorf("the first-boot VM started %d times after cancellation", started)
+		}
+	})
+	t.Run("cancellation during the boot log skips the start", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		// The handler cancels the build while the boot message is logged.
+		cancelingLogger := slog.New(cancelOnMessageHandler{message: "booting the image once", cancel: cancel})
+		started := 0
+		vm, err := startFirstBootVM(ctx, cancelingLogger, opts, func(hcsrt.BuildVMOptions) (*hcsrt.BuildVM, error) {
+			started++
+			return &hcsrt.BuildVM{}, nil
+		})
+		if !errors.Is(err, context.Canceled) || vm != nil {
+			t.Fatalf("startFirstBootVM = %v, %v; want nil and context.Canceled", vm, err)
+		}
+		if started != 0 {
+			t.Errorf("the first-boot VM started %d times after cancellation during the boot log", started)
 		}
 	})
 	t.Run("live context starts the VM", func(t *testing.T) {

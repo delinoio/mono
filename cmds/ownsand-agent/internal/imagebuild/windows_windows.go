@@ -231,7 +231,9 @@ type buildVMStarter func(hcsrt.BuildVMOptions) (*hcsrt.BuildVM, error)
 
 // startFirstBootVM boots the applied image once. It returns the build
 // context's error before it calls start: a canceled build must not create a
-// host VM that the caller then has to tear down. Once start has begun, the
+// host VM that the caller then has to tear down. It checks the context again
+// after the boot log, because the log write is synchronous and the context can
+// end while it runs; start takes no context. Once start has begun, the
 // caller's deferred Close releases the VM.
 func startFirstBootVM(ctx context.Context, logger *slog.Logger, opts hcsrt.BuildVMOptions, start buildVMStarter) (*hcsrt.BuildVM, error) {
 	if err := ctx.Err(); err != nil {
@@ -239,6 +241,10 @@ func startFirstBootVM(ctx context.Context, logger *slog.Logger, opts hcsrt.Build
 		return nil, err
 	}
 	logger.Info("booting the image once; Windows Setup finishes the specialize and OOBE passes")
+	if err := ctx.Err(); err != nil {
+		logger.Info("the build was canceled while logging the first boot; skipping it", "error", err)
+		return nil, err
+	}
 	return start(opts)
 }
 
