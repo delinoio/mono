@@ -614,17 +614,30 @@ const shutdownWatchdog = 30 * time.Second
 // checkShutdownCompletion compares the recorded stop completion time with
 // start+budget. A completion after the budget is an error even when the
 // observer resumes late or both outcomes are ready. The watchdog bounds the
-// wait for a stop that never returns.
+// wait for a stop that never returns. When the watchdog fires, a completion that
+// was already recorded is still classified by its timestamp, so a ready
+// completion and a ready watchdog give the same result whichever case select
+// picks.
 func checkShutdownCompletion(completed <-chan time.Time, start time.Time, budget, watchdog time.Duration) (time.Duration, error) {
-	select {
-	case at := <-completed:
+	classify := func(at time.Time) (time.Duration, error) {
 		elapsed := at.Sub(start)
 		if elapsed > budget {
 			return elapsed, fmt.Errorf("the lease supervisor stopped in %v, after its shutdown budget %v", elapsed, budget)
 		}
 		return elapsed, nil
-	case <-time.After(watchdog):
-		return 0, fmt.Errorf("the lease supervisor did not stop within the %v watchdog", watchdog)
+	}
+	timer := time.NewTimer(watchdog)
+	defer timer.Stop()
+	select {
+	case at := <-completed:
+		return classify(at)
+	case <-timer.C:
+		select {
+		case at := <-completed:
+			return classify(at)
+		default:
+			return 0, fmt.Errorf("the lease supervisor did not stop within the %v watchdog", watchdog)
+		}
 	}
 }
 
@@ -656,6 +669,36 @@ func TestShutdownDeadlineCheck(t *testing.T) {
 		t.Parallel()
 		if _, err := checkShutdownCompletion(make(chan time.Time), start, budget, 20*time.Millisecond); err == nil {
 			t.Fatal("a stop that never returns passed")
+		}
+	})
+	// A zero watchdog is ready as soon as the check starts, so both select cases
+	// are ready for a buffered completion. Repeat to cover either pick.
+	const attempts = 200
+	t.Run("on time with a ready watchdog", func(t *testing.T) {
+		t.Parallel()
+		for range attempts {
+			elapsed, err := checkShutdownCompletion(completion(start.Add(budget)), start, budget, 0)
+			if err != nil || elapsed != budget {
+				t.Fatalf("elapsed = %v, error = %v, want %v and no error", elapsed, err, budget)
+			}
+		}
+	})
+	t.Run("late with a ready watchdog", func(t *testing.T) {
+		t.Parallel()
+		for range attempts {
+			elapsed, err := checkShutdownCompletion(completion(start.Add(budget+time.Millisecond)), start, budget, 0)
+			if err == nil || elapsed != budget+time.Millisecond || !strings.Contains(err.Error(), "after its shutdown budget") {
+				t.Fatalf("elapsed = %v, error = %v, want a late-completion error", elapsed, err)
+			}
+		}
+	})
+	t.Run("missing with a fired watchdog", func(t *testing.T) {
+		t.Parallel()
+		// The channel is never filled and never closed; the check must not wait
+		// for it after the watchdog fires.
+		elapsed, err := checkShutdownCompletion(make(chan time.Time), start, budget, 0)
+		if err == nil || elapsed != 0 || !strings.Contains(err.Error(), "watchdog") {
+			t.Fatalf("elapsed = %v, error = %v, want 0 and the watchdog error", elapsed, err)
 		}
 	})
 }
