@@ -97,7 +97,7 @@ The control plane serves every public service at `https://sandrun.api.delino.io`
 ### Organization and member messages
 
 - After authorization and any ownership-transfer deletion check, `UpdateMemberRole`, `RemoveMember` and `TransferOwnership` reject an empty target `user_id` with `invalid_argument` and the message `invalid user_id: is required`. A target containing U+0000 returns `invalid_argument` with `invalid user_id: must not contain NUL`. The server looks up other IDs as supplied, preserving case. An unknown target returns `not_found`.
-- `Organization` carries `settings` (`OrganizationSettings`) with the optional `max_dev_sessions_per_user`. `UpdateOrganizationSettings` takes the settings and a field mask; a masked path with no value clears the setting.
+- `Organization` carries `settings` (`OrganizationSettings`) with the optional `max_dev_sessions_per_user`. `UpdateOrganizationSettings` takes the settings and a field mask; a masked path with no value clears the setting. `Organization.settings_revision` (`int64`) orders the settings: it starts at 1, `UpdateOrganizationSettings` increases it by one in the transaction that changes a value (a save that changes no value leaves it unchanged), and `GetOrganization`, `ListOrganizations`, `AcceptInvitation` and `UpdateOrganizationSettings` return it. A client that holds several responses for one organization keeps the settings of the response with the highest revision. Zero or absent means that the server reports no revision, so the client cannot order the response against others.
 - Invitation secrets are `sri_` followed by 32 random bytes in unpadded base64url. `CreateInvitationResponse` returns the secret once.
 
 ### OwnSand link and GitHub messages
