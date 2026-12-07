@@ -279,7 +279,15 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
       const request = ++latest.current;
       setPendingLanguage(lang);
       try {
-        const messages = await catalog(lang);
+        let messages: Messages;
+        try {
+          messages = await catalog(lang);
+        } catch (error) {
+          // The caller of an unmounted provider did not fail; the unmount
+          // superseded its selection. A mounted failure still rejects.
+          if (!mounted.current) return;
+          throw error;
+        }
         // A later selection wins over a slower earlier load.
         // The same check also drops the load of an unmounted provider. The
         // promise then resolves without throwing, because the caller did not
