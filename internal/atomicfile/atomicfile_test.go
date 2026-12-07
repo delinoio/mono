@@ -643,6 +643,122 @@ func TestFixedStagingOwnerCleanupJoinsOwnerAfterFailedAssertion(t *testing.T) {
 	}
 }
 
+// TestWriteFileTempPathContenderThroughAliasLeavesOwnerFilesUntouched holds an
+// owner on a fixed staging file and sends a contender to the same file through
+// another path. Each case must fail with ErrTempPathBusy before the contender
+// opens or alters the stage or the destination.
+func TestWriteFileTempPathContenderThroughAliasLeavesOwnerFilesUntouched(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		// alias creates the alias in root and returns the destination and
+		// staging paths of the contender. It skips the test when the
+		// platform or the account cannot create the alias.
+		alias func(t *testing.T, root, dir, tmp string) (path, tempPath string)
+	}{
+		{"symbolic link to the directory", func(t *testing.T, root, dir, tmp string) (string, string) {
+			link := filepath.Join(root, "link")
+			if err := os.Symlink(dir, link); err != nil {
+				t.Skipf("cannot create a symbolic link: %v", err)
+			}
+			return filepath.Join(link, "p"), filepath.Join(link, "p.tmp")
+		}},
+		{"hard link to the staging file", func(t *testing.T, root, dir, tmp string) (string, string) {
+			other := filepath.Join(dir, "other.tmp")
+			if err := os.Link(tmp, other); err != nil {
+				t.Skipf("cannot create a hard link: %v", err)
+			}
+			return filepath.Join(dir, "p"), other
+		}},
+		{"symbolic link to the staging file", func(t *testing.T, root, dir, tmp string) (string, string) {
+			other := filepath.Join(dir, "other.tmp")
+			if err := os.Symlink(tmp, other); err != nil {
+				t.Skipf("cannot create a symbolic link: %v", err)
+			}
+			return filepath.Join(dir, "p"), other
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			dir := filepath.Join(root, "real")
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, "p")
+			tmp := path + ".tmp"
+			if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			owner := startFixedStagingOwner(t, path, tmp, []byte("AAAA"))
+			if err := owner.awaitStaged(); err != nil {
+				t.Fatal(err)
+			}
+			contenderPath, contenderTemp := tc.alias(t, root, dir, tmp)
+			before := dirNames(t, dir)
+
+			err := WriteFile(contenderPath, []byte("BB"), Options{Perm: 0o600, TempPath: contenderTemp})
+			if !errors.Is(err, ErrTempPathBusy) {
+				t.Fatalf("contender error = %v, want ErrTempPathBusy", err)
+			}
+			if _, statErr := os.Stat(tmp); statErr != nil {
+				t.Fatalf("contender removed the active staging file: %v", statErr)
+			}
+			if got := readString(t, tmp); got != "" {
+				t.Fatalf("contender wrote to the active staging file: %q", got)
+			}
+			if got := readString(t, path); got != "old" {
+				t.Fatalf("destination changed by contender: %q", got)
+			}
+			if after := dirNames(t, dir); strings.Join(after, ",") != strings.Join(before, ",") {
+				t.Fatalf("directory entries changed by contender: %v, want %v", after, before)
+			}
+
+			if err := owner.stop(); err != nil {
+				t.Fatal(err)
+			}
+			if got := readString(t, path); got != "AAAA" {
+				t.Fatalf("published content = %q, want AAAA", got)
+			}
+		})
+	}
+}
+
+// TestWriteFileTempPathDifferentNamesInOneDirectoryAreIndependent is the
+// control of the alias test: another name in the same directory, also through
+// an alias of the directory, is a different file and must not be busy.
+func TestWriteFileTempPathDifferentNamesInOneDirectoryAreIndependent(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	dir := filepath.Join(root, "real")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Skipf("cannot create a symbolic link: %v", err)
+	}
+	path := filepath.Join(dir, "p")
+	owner := startFixedStagingOwner(t, path, path+".tmp", []byte("AAAA"))
+	if err := owner.awaitStaged(); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(link, "q")
+	if err := WriteFile(other, []byte("BB"), Options{Perm: 0o600, TempPath: other + ".tmp"}); err != nil {
+		t.Fatalf("write with a different staging name: %v", err)
+	}
+	if got := readString(t, filepath.Join(dir, "q")); got != "BB" {
+		t.Fatalf("content = %q, want BB", got)
+	}
+	if err := owner.stop(); err != nil {
+		t.Fatal(err)
+	}
+	if got := readString(t, path); got != "AAAA" {
+		t.Fatalf("published content = %q, want AAAA", got)
+	}
+}
+
 func TestWriteFileTempPathOwnershipReleasedAfterSuccessAndFailures(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
