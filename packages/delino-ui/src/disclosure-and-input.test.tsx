@@ -3025,6 +3025,18 @@ describe("Pagination", () => {
     // happy-dom cannot match :dir(), so the rule is checked as stylesheet text.
     // The chevron paths are fixed (left for Previous, right for Next) while the
     // flex list reverses under dir="rtl", so the icons must mirror with it.
+    render(
+      <div dir="rtl">
+        <Pagination aria-label="Pages" pageCount={3} defaultPage={2} />
+      </div>,
+    );
+    // Both rendered steps must carry the class that the stylesheet rule mirrors
+    // and contain the chevron icon that the rule transforms.
+    for (const name of ["Previous page", "Next page"]) {
+      const step = screen.getByRole("button", { name });
+      expect(step.classList.contains("dui-pagination-step")).toBe(true);
+      expect(step.querySelector("svg")).not.toBeNull();
+    }
     expect(block(".dui-pagination-step svg")).not.toContain("scale");
     expect(block(".dui-pagination-step:dir(rtl) svg")).toContain("scale: -1 1");
   });
