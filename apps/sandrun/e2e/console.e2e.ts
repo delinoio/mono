@@ -2436,11 +2436,13 @@ describe("runners", () => {
     const showEnded = screen.getByRole("checkbox", "Show ended runners");
     const runners = screen.getByRole("table", "Runners");
     const busy = runners.getByRole("cell", "Busy", { exact: true });
+    const warm = runners.getByRole("cell", "Warm", { exact: true });
     const deleted = runners.getByRole("cell", "Deleted", { exact: true });
 
     await expect(showEnded).toBeEnabled();
     await expect(showEnded).toHaveAttribute("aria-checked", "false");
     await expect(busy).toBeVisible();
+    await expect(warm).toBeVisible();
     await expect(deleted).toBeHidden();
 
     await state.tap();
@@ -2449,6 +2451,7 @@ describe("runners", () => {
     await expect(showEnded).toHaveAttribute("aria-checked", "true");
     await expect(deleted).toBeVisible();
     await expect(busy).toBeHidden();
+    await expect(warm).toBeHidden();
     await app.screenshot("runners-filter-deleted");
 
     await state.tap();
@@ -2456,6 +2459,7 @@ describe("runners", () => {
     await expect(showEnded).toBeDisabled();
     await expect(showEnded).toHaveAttribute("aria-checked", "false");
     await expect(busy).toBeVisible();
+    await expect(warm).toBeHidden();
     await expect(deleted).toBeHidden();
     await app.screenshot("runners-filter-busy");
 
@@ -2464,11 +2468,14 @@ describe("runners", () => {
     await expect(showEnded).toBeEnabled();
     await expect(showEnded).toHaveAttribute("aria-checked", "false");
     await showEnded.tap();
+    await expect(warm).toBeVisible();
     await expect(deleted).toBeVisible();
 
     await state.tap();
     await screen.getByRole("option", "Busy", { exact: true }).tap();
     await expect(showEnded).toHaveAttribute("aria-checked", "false");
+    await expect(busy).toBeVisible();
+    await expect(warm).toBeHidden();
     await expect(deleted).toBeHidden();
 
     await state.tap();
@@ -2476,6 +2483,7 @@ describe("runners", () => {
     await expect(showEnded).toBeEnabled();
     await expect(showEnded).toHaveAttribute("aria-checked", "true");
     await expect(busy).toBeVisible();
+    await expect(warm).toBeVisible();
     await expect(deleted).toBeVisible();
     await app.screenshot("runners-filter-all-states");
   });
