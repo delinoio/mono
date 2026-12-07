@@ -1166,7 +1166,9 @@ test(
     assert.equal(error.event, "portless_proxy_state_mismatch");
     assert.equal(error.port, 15443);
     assert.equal(error.requestedPort, 15444);
-    assert.match(error.hint, /portless proxy stop --port 15443/);
+    // Match the whole backtick-delimited command so a longer port such as
+    // 154430 or trailing text inside the code span cannot satisfy the check.
+    assert.match(error.hint, /`portless proxy stop --port 15443`/);
   },
 );
 
