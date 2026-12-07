@@ -2037,6 +2037,79 @@ func TestDevinOperatorMessageRetryEndsAtReleaseGrace(t *testing.T) {
 	}
 }
 
+// TestDevinUncertainOperatorMessageSurvivesReleaseRetry: the operator message
+// reaches Devin and its reply is lost, so SandRun cannot tell whether Devin
+// delivered it. A release that then fails with 503 keeps the claim held, and
+// the retries send no second message. The confirmed-message time stays empty,
+// and the next release attempt completes.
+func TestDevinUncertainOperatorMessageSurvivesReleaseRetry(t *testing.T) {
+	t.Parallel()
+	const sid = "ses-message-uncertain"
+	w := newDevinWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	w.full()
+	w.devin.AddSession(sid, true)
+	req := w.requestBySource(t, sid)
+	w.devin.DropMessageReplies(true)
+	w.devin.FailReleases(true)
+	w.env.Clock.Advance(2 * time.Hour)
+	w.waitRequest(t, req.GetRequestId(), sandrunv1.RequestState_REQUEST_STATE_EXPIRED)
+	eventually(t, "the first release attempt", func() bool { return w.devin.ReleaseAttempts(sid) >= 1 })
+	// Stop background polling so that each Poll below is one retry round.
+	w.env.Stop()
+	ctx := t.Context()
+	attempts := w.devin.ReleaseAttempts(sid)
+	for round := 1; round <= 3; round++ {
+		w.l.Agents.Poll(ctx)
+		attempts++
+		if got := w.devin.ReleaseAttempts(sid); got != attempts {
+			t.Fatalf("release attempts after retry round %d = %d, want %d (one failed attempt per round)", round, got, attempts)
+		}
+	}
+	w.assertClaim(t, req.GetRequestId(), agent.ClaimHeld)
+	if n := w.devin.MessageAttempts(sid); n != 1 {
+		t.Fatalf("operator message attempts during the release failures = %d, want 1", n)
+	}
+	cl, err := w.l.Agents.Claim(ctx, req.GetRequestId())
+	if err != nil || cl.OperatorMessageTime != nil || cl.OperatorMessageUncertainTime == nil {
+		t.Fatalf("claim %+v %v: want an uncertain attempt and no confirmed message time", cl, err)
+	}
+
+	w.devin.FailReleases(false)
+	w.l.Agents.Poll(ctx)
+	w.assertClaim(t, req.GetRequestId(), agent.ClaimReleased)
+	if n := w.devin.MessageAttempts(sid); n != 1 {
+		t.Fatalf("operator message attempts after the release = %d, want 1", n)
+	}
+	if releases := w.devin.Releases(sid); releases != 1 {
+		t.Fatalf("releases = %d, want 1", releases)
+	}
+	if got, want := w.devin.ReleaseAttempts(sid), attempts+1; got != want {
+		t.Fatalf("release attempts = %d, want %d", got, want)
+	}
+	if m := w.devin.Messages(sid); len(m) != 1 {
+		t.Fatalf("operator messages after the release = %q, want one", m)
+	}
+}
+
+// TestDevinTransientMessageFailureLeavesNoUncertainMark: a 503 answer to the
+// message delivered nothing, so it stores no uncertain attempt and the next
+// poll retries the message.
+func TestDevinTransientMessageFailureLeavesNoUncertainMark(t *testing.T) {
+	t.Parallel()
+	const sid = "ses-message-transient-mark"
+	w := newDevinWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	req := expireWaitingDevinSession(t, w, sid, http.StatusServiceUnavailable)
+	ctx := t.Context()
+	w.l.Agents.Poll(ctx)
+	cl, err := w.l.Agents.Claim(ctx, req.GetRequestId())
+	if err != nil || cl.OperatorMessageTime != nil || cl.OperatorMessageUncertainTime != nil {
+		t.Fatalf("claim %+v %v: want no stored message attempt after a definitive 503", cl, err)
+	}
+	if n := w.devin.MessageAttempts(sid); n < 2 {
+		t.Fatalf("operator message attempts = %d, want the retry of the transient failure", n)
+	}
+}
+
 // TestDevinOperatorMessageCutover covers the rollout of the claim column
 // operator_message_time (migration 00024). Older SandRun replicas post the
 // operator message without storing a confirmation, so the rollout drains them
