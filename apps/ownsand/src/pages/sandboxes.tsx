@@ -6,7 +6,12 @@ import {
   useMutation,
   useTransport,
 } from "@connectrpc/connect-query";
-import { Code, ConnectError } from "@connectrpc/connect";
+import {
+  Code,
+  ConnectError,
+  createContextValues,
+  type Transport,
+} from "@connectrpc/connect";
 import {
   hashKey,
   useInfiniteQuery,
@@ -36,6 +41,9 @@ import {
 } from "@delino/ownsand-protos/v1/sandbox_pb";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  type DispatchDeadline,
+  dispatchDeadlineKey,
+  dispatchDeadlineRemainingMs,
   invalidateServices,
   POLL_INTERVAL_MS,
   sandboxEnded,
@@ -108,10 +116,14 @@ interface CreateAttempt {
 }
 
 function createReplayRemainingMs(attempt: CreateAttempt): number {
-  return Math.min(
-    attempt.wallDeadline - Date.now(),
-    attempt.monotonicDeadline - performance.now(),
-  );
+  return dispatchDeadlineRemainingMs(createReplayDeadline(attempt));
+}
+
+function createReplayDeadline(attempt: CreateAttempt): DispatchDeadline {
+  return {
+    wallMs: attempt.wallDeadline,
+    monotonicMs: attempt.monotonicDeadline,
+  };
 }
 
 /** Whether CreateSandbox rejected the request before reserving a sandbox. */
@@ -544,7 +556,32 @@ function CreateSandboxDialog({
           : t("sandboxes.source.snapshot", { id, time }),
     }));
   }, [snapshots.rows, i18n.lang, t]);
-  const create = useMutation(SandboxService.method.createSandbox);
+  // A replay carries its deadline so that the transport can refuse to send
+  // it when preparing the request (for example refreshing the access token)
+  // outlasts the idempotency reservation. Initial requests carry none.
+  const baseTransport = useTransport();
+  const replayDeadline = useRef<DispatchDeadline | undefined>(undefined);
+  const createTransport = useMemo<Transport>(
+    () => ({
+      ...baseTransport,
+      unary: (method, signal, timeout, header, input, contextValues) => {
+        const values = contextValues ?? createContextValues();
+        values.set(dispatchDeadlineKey, replayDeadline.current);
+        return baseTransport.unary(
+          method,
+          signal,
+          timeout,
+          header,
+          input,
+          values,
+        );
+      },
+    }),
+    [baseTransport],
+  );
+  const create = useMutation(SandboxService.method.createSandbox, {
+    transport: createTransport,
+  });
   const [attempt, setAttempt] = useState<CreateAttempt>();
   const sending = useRef(false);
   const [source, setSource] = useState(`base:${BaseImage.LINUX}`);
@@ -720,6 +757,10 @@ function CreateSandboxDialog({
           setAttempt(submission);
         }
         sending.current = true;
+        replayDeadline.current =
+          submission.status === "unconfirmed"
+            ? createReplayDeadline(submission)
+            : undefined;
         let res;
         let authError: ConnectError | undefined;
         try {
