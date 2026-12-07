@@ -559,6 +559,17 @@ func TestOrganizationDeletionClearsIntentWhilePoolIsBusy(t *testing.T) {
 	if n := appPool.Stat().AcquiredConns(); n != busyPoolSize {
 		t.Fatalf("held ordinary connections = %d, want %d", n, busyPoolSize)
 	}
+	// The intent must be committed before preparation starts. Read it through
+	// the independent observer, so the marker cannot be visible only to the
+	// deletion's own session. Without this read, the poll below would also
+	// pass when the observer never saw a committed marker.
+	var preCancelMarker *string
+	if err := observer.QueryRow(ctx, "SELECT deletion_attempt_id::text FROM organizations WHERE organization_id = $1", org.ID).Scan(&preCancelMarker); err != nil {
+		t.Fatalf("read the deletion intent before cancellation: %v", err)
+	}
+	if preCancelMarker == nil {
+		t.Fatal("deletion intent before cancellation = NULL, want a committed marker visible to the independent observer while preparation runs")
+	}
 	cancelCall()
 	// The client call returns when its context is cancelled, before the
 	// server handler runs its deferred release. Wait for the intent to
