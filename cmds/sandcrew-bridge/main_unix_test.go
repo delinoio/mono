@@ -7,11 +7,13 @@ package main
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/bridge"
 )
@@ -135,5 +137,114 @@ func TestBridgeSurvivesClosedStderrWhenLogFileCannotOpen(t *testing.T) {
 	}
 	if !bytes.Contains(events, []byte("hello")) {
 		t.Errorf("events.jsonl missing the startup event: %s", events)
+	}
+}
+
+// fillPipe writes to w until the pipe is full, so the next write blocks until
+// somebody reads. It returns the number of bytes written.
+func fillPipe(t *testing.T, w *os.File) int {
+	t.Helper()
+	defer w.SetWriteDeadline(time.Time{})
+	chunk := make([]byte, 4096)
+	total := 0
+	for {
+		if err := w.SetWriteDeadline(time.Now().Add(100 * time.Millisecond)); err != nil {
+			t.Fatal(err)
+		}
+		n, err := w.Write(chunk)
+		total += n
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			return total
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestBridgeShutsDownWhileStdoutIsBlocked starts the bridge on a full stdout
+// pipe that stays open and unread, waits until the startup event reached the
+// event log, and sends a stop signal. The bridge must exit with 0 within a
+// bound, like it does with a stdout that drains. The state directory has no
+// start.json, so the stop follows the start failure: the bridge ends with
+// exit code 0 or the start failure code, never by the signal or a hang.
+func TestBridgeShutsDownWhileStdoutIsBlocked(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name   string
+		signal os.Signal
+		block  bool
+	}{
+		{"SIGTERM", syscall.SIGTERM, true},
+		{"SIGINT", syscall.SIGINT, true},
+		{"readable stdout", syscall.SIGTERM, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			defer w.Close()
+			if tt.block {
+				if filled := fillPipe(t, w); filled == 0 {
+					t.Fatal("pipe took no bytes")
+				}
+			} else {
+				// A reader that drains: the control case.
+				go io.Copy(io.Discard, r)
+			}
+			cmd := exec.Command(os.Args[0], "run", "--state-dir", dir)
+			cmd.Env = append(os.Environ(), envReexecMain+"=1")
+			cmd.Stdout = w
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			exited := make(chan error, 1)
+			go func() { exited <- cmd.Wait() }()
+			defer cmd.Process.Kill()
+
+			events := filepath.Join(dir, bridge.EventsFileName)
+			deadline := time.Now().Add(10 * time.Second)
+			for {
+				data, _ := os.ReadFile(events)
+				if bytes.Contains(data, []byte("hello")) {
+					break
+				}
+				select {
+				case err := <-exited:
+					if tt.block {
+						t.Fatalf("bridge ended before the signal: %v", err)
+					}
+					// The control run can end by itself before the signal;
+					// the start failure exit is the other valid result.
+					return
+				default:
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("hello did not reach events.jsonl")
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			if err := cmd.Process.Signal(tt.signal); err != nil && tt.block {
+				t.Fatal(err)
+			}
+			select {
+			case err := <-exited:
+				var exitErr *exec.ExitError
+				if errors.As(err, &exitErr) {
+					status := exitErr.Sys().(syscall.WaitStatus)
+					if status.Signaled() || status.ExitStatus() != int(bridge.ExitStartFailed) {
+						t.Fatalf("bridge ended with %v, want exit 0 or the start failure code", exitErr)
+					}
+				} else if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("bridge did not exit within 10s of the stop signal with a blocked stdout")
+			}
+		})
 	}
 }

@@ -331,6 +331,41 @@ func TestExportRejectsTooManyPartsBeforeUpload(t *testing.T) {
 	}
 }
 
+func TestExportRejectsAnAbsoluteLinkBeforeUpload(t *testing.T) {
+	t.Parallel()
+	src := t.TempDir()
+	data := filepath.Join(src, "data")
+	if err := os.WriteFile(data, []byte("data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// An absolute link to an ordinary file in the tree: the importer rejects
+	// it, so the export must fail before it requests any upload URL.
+	if err := os.Symlink(data, filepath.Join(src, "snap-link")); err != nil {
+		t.Skipf("symbolic links are unavailable: %v", err)
+	}
+	b := newBucket(t)
+	tr := &Transfer{HTTP: b.srv.Client(), URLs: b, Logger: quietLogger(), TempDir: t.TempDir()}
+	parts, size, err := tr.Export(context.Background(), "snap", src, 4096)
+	if err == nil {
+		t.Fatal("export packed an absolute link")
+	}
+	if !strings.Contains(err.Error(), `"snap-link"`) || strings.Contains(err.Error(), data) {
+		t.Errorf("error %q must name the entry and not the absolute target", err)
+	}
+	if parts != nil || size != 0 {
+		t.Errorf("parts = %v, size = %d, want nil parts and zero size", parts, size)
+	}
+	b.mu.Lock()
+	requests, objects := b.requests, len(b.objects)
+	b.mu.Unlock()
+	if requests != 0 || objects != 0 {
+		t.Errorf("URL requests = %d, uploads = %d, want zero for both", requests, objects)
+	}
+	if names := listDir(t, tr.TempDir); len(names) != 0 {
+		t.Errorf("export left %v", names)
+	}
+}
+
 func quietLogger() *slog.Logger { return slog.New(slog.NewJSONHandler(io.Discard, nil)) }
 
 // listDir returns the entry names of dir.

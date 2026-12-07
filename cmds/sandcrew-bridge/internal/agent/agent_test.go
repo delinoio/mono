@@ -3,6 +3,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -277,5 +278,24 @@ func TestDoneClosesStdout(t *testing.T) {
 				t.Fatalf("handled %d updates, want 10", got)
 			}
 		})
+	}
+}
+
+func TestNewCommandDropsDiscardedStderr(t *testing.T) {
+	t.Parallel()
+	var buf bytes.Buffer
+	for _, tc := range []struct {
+		name   string
+		stderr io.Writer
+		want   io.Writer
+	}{
+		{"nil", nil, nil},
+		{"discard", io.Discard, nil},
+		{"writer", &buf, &buf},
+	} {
+		cmd := newCommand("agent", nil, "", nil, tc.stderr)
+		if cmd.Stderr != tc.want {
+			t.Errorf("%s: Stderr = %v, want %v", tc.name, cmd.Stderr, tc.want)
+		}
 	}
 }

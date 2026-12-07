@@ -78,13 +78,11 @@ func TestOwnSandUnlinkRacesWarmDispatch(t *testing.T) {
 		{"dispatch locks first", "FROM requests WHERE request_id = $1 FOR UPDATE", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-			defer cancel()
 			tracedPool := func(gate *ownSandWarmDispatchGate) testenv.Option {
 				return func(o *app.Options) {
 					cfg := o.DB.Pool.Config()
 					cfg.ConnConfig.Tracer = gate
-					pool, err := pgxpool.NewWithConfig(ctx, cfg)
+					pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -97,6 +95,8 @@ func TestOwnSandUnlinkRacesWarmDispatch(t *testing.T) {
 			}
 			fake := ownsandfake.New()
 			w := newWorkWorldWithOptions(t, fake, layers.Options{OwnSand: fake}, tracedPool(dispatchGate))
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
 			profileID := w.createProfile(t, devProfileProto("warm", 1, 0))
 			var runnerID string
 			eventually(t, "warm runner", func() bool {
@@ -183,13 +183,20 @@ func TestOwnSandUnlinkRacesWarmDispatch(t *testing.T) {
 			if err := <-removed; err != nil {
 				t.Fatal(err)
 			}
-			if !tc.dispatchFirst {
-				req = workRequest(t, w, requestID)
-				if req.GetState() != sandrunv1.RequestState_REQUEST_STATE_CANCELED ||
-					req.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_INTEGRATION_REMOVED ||
-					req.GetStartAttempts() != 0 || req.GetRunnerId() != "" {
-					t.Fatalf("queued request after unlink: %v", req)
+			req = workRequest(t, w, requestID)
+			if tc.dispatchFirst {
+				// The request was bound to the warm runner before the unlink claimed the
+				// organization, so deleting that runner ends the dev session with
+				// SESSION_DELETED, not a failure or an integration-removed cancellation.
+				if req.GetState() != sandrunv1.RequestState_REQUEST_STATE_ENDED ||
+					req.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_SESSION_DELETED ||
+					req.GetStartAttempts() != 1 || req.GetRunnerId() != runnerID {
+					t.Fatalf("bound request after unlink: %v", req)
 				}
+			} else if req.GetState() != sandrunv1.RequestState_REQUEST_STATE_CANCELED ||
+				req.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_INTEGRATION_REMOVED ||
+				req.GetStartAttempts() != 0 || req.GetRunnerId() != "" {
+				t.Fatalf("queued request after unlink: %v", req)
 			}
 			sandboxes := w.fake.Sandboxes(w.osOrg)
 			if len(sandboxes) != 1 || sandboxes[0].GetSandboxId() != sandboxID ||

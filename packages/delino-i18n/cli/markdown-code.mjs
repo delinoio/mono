@@ -52,11 +52,23 @@ export function scanInlineLinkDestination(text, offset) {
     : null;
 }
 
-// A reference definition starts at the beginning of a line or after block
-// quote markers and list item markers, each indented by up to three spaces.
-// The prefix match ends before the opening bracket of the label.
-export const DEFINITION_PREFIX =
-  /^(?: {0,3}>[ \t]?| {0,3}(?:[-+*]|[0-9]{1,9}[.)])[ \t]+)* {0,3}(?=\[)/gmu;
+// The container markers and indentation in front of a reference definition's
+// label. The block scan decides which lines can start a definition, so the
+// prefix itself accepts any indentation: a list item's continuation lines are
+// indented by the item's content offset (`10. ` is four columns wide, `1.  `
+// four, a nested item adds its parent's indentation). The prefix match ends
+// before the opening bracket of the label.
+const DEFINITION_PREFIX =
+  /(?:[ \t]*>[ \t]?|[ \t]*(?:[-+*]|[0-9]{1,9}[.)])[ \t]+)*[ \t]*(?=\[)/uy;
+
+// The prefix match of a definition candidate that starts at `offset`, the
+// start of a line that `scanMarkdown` reports in `definitionStarts`.
+export function definitionPrefixAt(text, offset) {
+  DEFINITION_PREFIX.lastIndex = offset;
+  const prefix = DEFINITION_PREFIX.exec(text);
+  if (prefix) prefix.index = offset;
+  return prefix;
+}
 
 // A definition inside block quotes repeats each quote marker (or omits it, as
 // a lazy continuation) on the lines that continue its label, destination and
@@ -82,11 +94,18 @@ function definitionPatternsFor(depth) {
   return patterns;
 }
 
+// A GFM footnote label: `^` followed by text without whitespace.
+const footnoteLabel = /^\^\S+$/u;
+
 // Reads one link reference definition whose prefix match is `prefix` (a
 // match of DEFINITION_PREFIX). The result keeps original offsets: `start` is
 // the line start of the definition, including its container markers, `end`
 // follows the title (or the destination) and `labelText` is normalized across
-// the label's lines. Returns undefined when the text is not a definition.
+// the label's lines. Returns undefined when the text is not a definition. A
+// GFM footnote definition (`[^label]: text`, a label that starts with `^` and
+// holds no whitespace) is not a link reference definition: its text is
+// paragraph prose, so the first word is no destination, and the inline links
+// in its text are scanned as in any paragraph.
 export function readReferenceDefinition(text, prefix) {
   const depth = prefix[0].split(">").length - 1;
   const { label, lineBreak, gap: gapPattern } = definitionPatternsFor(depth);
@@ -94,7 +113,7 @@ export function readReferenceDefinition(text, prefix) {
   const match = label.exec(text);
   if (!match) return;
   const labelText = match[1].replace(lineBreak, " ");
-  if (!labelText.trim()) return;
+  if (!labelText.trim() || footnoteLabel.test(labelText)) return;
   const bodyStart = label.lastIndex;
   const rest = text.slice(bodyStart);
   const enclosed = rest.match(ANGLE_DESTINATION);
@@ -105,10 +124,22 @@ export function readReferenceDefinition(text, prefix) {
   let end = destinationEnd + (enclosed ? 1 : 0);
   const gap = text.slice(end).match(gapPattern)[0];
   const title = gap && text.slice(end + gap.length).match(LINK_TITLE);
-  if (title) {
-    const titleEnd = end + gap.length + title[0].length;
-    const trailing = text.slice(titleEnd).match(/^[ \t]*(?=\r?\n|$)/u);
-    if (trailing) end = titleEnd + trailing[0].length;
+  const lineEnd = /^[ \t]*(?=\r?\n|$)/u;
+  const trailing =
+    title && text.slice(end + gap.length + title[0].length).match(lineEnd);
+  if (trailing) {
+    end += gap.length + title[0].length + trailing[0].length;
+  } else {
+    // A destination-only definition covers the trailing spaces and tabs of
+    // its line too, so that the next definition starts on the line after
+    // `end` as it does after a title.
+    const destinationOnly = text.slice(end).match(lineEnd);
+    // Prose after the destination, or after a title that began on the
+    // destination line, means the line is a paragraph, not a definition
+    // (CommonMark). A title that begins on a later line and fails to end its
+    // line is dropped and the destination-only definition stays.
+    if (!destinationOnly) return;
+    end += destinationOnly[0].length;
   }
   return {
     labelText,
@@ -126,12 +157,61 @@ const thematicBreak = /^ {0,3}(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})$/u;
 const atxHeading = /^ {0,3}(#{1,6})(?= |$)/u;
 const setextUnderline = /^ {0,3}(=+|-+) *$/u;
 const blankLine = /^ *$/u;
+// A line of a paragraph, after its container markers and list item indentation,
+// that opens a link label. With four or more columns left it is indented code
+// (or paragraph text), never a reference definition. The paragraph
+// records these line starts as the places where a definition can begin.
+const definitionLine = /^ {0,3}\[/u;
 const commentStart = /^ {0,3}<!--/u;
-// CommonMark HTML block type 1: the block starts at a `pre`, `script`, `style`
-// or `textarea` open tag and ends at the line that contains any of their
-// closing tags, so a backtick line inside it is raw text, not a fence.
-const rawHtmlStart = /^ {0,3}<(?:pre|script|style|textarea)(?:[ \t>]|$)/iu;
+// CommonMark HTML blocks other than comments (type 2). The scan tracks them
+// only to find where they end, because their lines are raw HTML: a fence
+// marker, a heading or a link inside one is literal text.
+//   type 1: a `pre`, `script`, `style` or `textarea` open tag, up to the line
+//     that contains any of their closing tags;
+//   type 3: `<?`, up to the line that contains `?>` (`<?>` ends at once);
+//   type 4: `<!` and a letter, up to the line that contains `>`;
+//   type 5: `<![CDATA[`, up to the line that contains `]]>`;
+//   type 6: an open or closing tag of a block-level name, up to a blank line;
+//   type 7: a complete open or closing tag alone on its line, up to a blank
+//     line. Type 7 cannot interrupt a paragraph.
 const rawHtmlEnd = /<\/(?:pre|script|style|textarea)>/iu;
+const BLOCK_TAG_NAMES = [
+  ...["address", "article", "aside", "base", "basefont", "blockquote", "body"],
+  ...["caption", "center", "col", "colgroup", "dd", "details", "dialog", "dir"],
+  ...["div", "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form"],
+  ...["frame", "frameset", "h1", "h2", "h3", "h4", "h5", "h6", "head"],
+  ...["header", "hr", "html", "iframe", "legend", "li", "link", "main", "menu"],
+  ...["menuitem", "nav", "noframes", "ol", "optgroup", "option", "p", "param"],
+  ...["search", "section", "summary", "table", "tbody", "td", "tfoot", "th"],
+  ...["thead", "title", "tr", "track", "ul"],
+];
+const HTML_BLOCK_STARTS = [
+  {
+    start: /^ {0,3}<(?:pre|script|style|textarea)(?:[ \t>]|$)/iu,
+    end: rawHtmlEnd,
+  },
+  { start: /^ {0,3}<\?/u, end: /\?>/u },
+  { start: /^ {0,3}<!(?=[A-Za-z])/u, end: />/u },
+  { start: /^ {0,3}<!\[CDATA\[/u, end: /\]\]>/u },
+  {
+    start: new RegExp(
+      `^ {0,3}</?(?:${BLOCK_TAG_NAMES.join("|")})(?:[ \\t]|/?>|$)`,
+      "iu",
+    ),
+  },
+];
+
+// The HTML block that a line of `content` (after its container markers)
+// starts, or undefined. The result holds the `end` pattern that a line of the
+// block matches to close it (undefined: a blank line closes it); the start
+// line is tested too. A paragraph is not interrupted by a type 7 block.
+function htmlBlockStart(content, interruptsParagraph) {
+  for (const { start, end } of HTML_BLOCK_STARTS) {
+    if (start.test(content)) return { end };
+  }
+  if (!interruptsParagraph && HTML_BLOCK_TYPE_7.test(content)) return {};
+}
+
 const openingFence = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)$/u;
 const closingFence = /^ {0,3}(`{3,}|~{3,}) *$/u;
 
@@ -172,8 +252,10 @@ function fenceMarker(content) {
 }
 
 // Blocks that the scan tracks only to find where they end. They are never
-// yielded, because their text is neither code nor a paragraph.
-const IGNORED_BLOCKS = new Set(["comment", "rawHtml"]);
+// yielded, because their text is neither code nor a paragraph. An HTML comment
+// block is yielded with its range, because its text is not Markdown either: the
+// link scan must skip it.
+const IGNORED_BLOCKS = new Set(["rawHtml"]);
 
 function* markdownBlocks(text, bodyStart) {
   const containers = [];
@@ -227,11 +309,15 @@ function* markdownBlocks(text, bodyStart) {
       continue;
     }
     if (sameContainer && block?.kind === "comment") {
-      if (content.includes("-->")) block = undefined;
+      block.end = end;
+      if (content.includes("-->")) {
+        yield block;
+        block = undefined;
+      }
       continue;
     }
     if (sameContainer && block?.kind === "rawHtml") {
-      if (rawHtmlEnd.test(content)) block = undefined;
+      if (block.end ? block.end.test(content) : blank) block = undefined;
       continue;
     }
     if (
@@ -253,7 +339,12 @@ function* markdownBlocks(text, bodyStart) {
     let underline = inParagraph && content.match(setextUnderline);
     if (
       underline &&
-      skipReferenceDefinitions(text, block.start, block.end) >= block.end
+      skipReferenceDefinitions(
+        text,
+        block.start,
+        block.end,
+        block.definitions,
+      ) >= block.end
     )
       underline = null;
     if (underline) {
@@ -270,12 +361,13 @@ function* markdownBlocks(text, bodyStart) {
       !atxHeading.test(content) &&
       !fenceMarker(content) &&
       !commentStart.test(content) &&
-      !rawHtmlStart.test(content) &&
+      !htmlBlockStart(content, true) &&
       !thematicBreak.test(content)
     ) {
       // A paragraph can continue on an indented line or without all of its
       // container markers. Keep its original container for the next line.
       block.end = end;
+      if (definitionLine.test(content)) block.definitions.push(start);
       continue;
     }
 
@@ -297,11 +389,18 @@ function* markdownBlocks(text, bodyStart) {
       continue;
     }
     if (commentStart.test(content)) {
-      if (!content.includes("-->")) block = { kind: "comment" };
+      // The block runs to the end of the line that holds `-->`, including any
+      // text after the closing delimiter on that line.
+      block = { kind: "comment", start, end };
+      if (content.includes("-->")) {
+        yield block;
+        block = undefined;
+      }
       continue;
     }
-    if (rawHtmlStart.test(content)) {
-      if (!rawHtmlEnd.test(content)) block = { kind: "rawHtml" };
+    const html = htmlBlockStart(content, false);
+    if (html) {
+      if (!html.end?.test(content)) block = { kind: "rawHtml", end: html.end };
       continue;
     }
     const marker = fenceMarker(content);
@@ -314,7 +413,12 @@ function* markdownBlocks(text, bodyStart) {
       yield { kind: "heading", level: heading[1].length, start, end };
       continue;
     }
-    block = { kind: "paragraph", start, end };
+    block = {
+      kind: "paragraph",
+      start,
+      end,
+      definitions: definitionLine.test(content) ? [start] : [],
+    };
   }
   if (block && !IGNORED_BLOCKS.has(block.kind)) yield block;
 }
@@ -328,14 +432,42 @@ const HTML_ATTRIBUTE = [
   `(?:${HTML_WHITESPACE}*=${HTML_WHITESPACE}*`,
   `(?:[^ \\t\\r\\n"'=<>\`]+|'[^']*'|"[^"]*"))?`,
 ].join("");
+// An inline HTML comment as CommonMark defines it: `<!-->`, `<!--->` or
+// `<!--`, any text without `-->` and `-->`.
+const HTML_COMMENT = /<!--(?:-?>|[\s\S]*?-->)/uy;
 const HTML_TAG = new RegExp(
   `<(?:[A-Za-z][A-Za-z0-9-]*(?:${HTML_ATTRIBUTE})*${HTML_WHITESPACE}*/?>|/[A-Za-z][A-Za-z0-9-]*${HTML_WHITESPACE}*>)`,
   "uy",
 );
 
+// HTML block type 7: a complete open or closing tag alone on its line. The
+// line is a single line, so a tag that spans lines never matches.
+const HTML_BLOCK_TYPE_7 = new RegExp(
+  `^ {0,3}(?:${HTML_TAG.source})[ \\t]*$`,
+  "u",
+);
+
+// CommonMark angle-bracket autolinks. A URI autolink is a scheme of 2 to 32
+// characters (a letter, then letters, digits, `+`, `.` or `-`), a colon and
+// any characters except whitespace, control characters, `<` and `>`. An email
+// autolink is the HTML5 email address grammar. The scanner treats both forms
+// as one protected destination whatever the scheme, so a translation cannot
+// change, drop or duplicate an address or a `mailto:` or other URI target.
+export const ANGLE_AUTOLINK = new RegExp(
+  "<(?:" +
+    "[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\\s\\x00-\\x1f<>]*" +
+    "|[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9]" +
+    "(?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?" +
+    "(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*" +
+    ")>",
+  "u",
+);
+const ANGLE_AUTOLINK_AT = new RegExp(ANGLE_AUTOLINK.source, "uy");
+
 // Backtick runs pair as CommonMark code spans, which bind tighter than link
-// syntax. Raw HTML tags bind just as tightly. Between runs, an HTML tag is
-// skipped whole, and so is a `](` that closes a bracket pair and forms a valid
+// syntax. Raw HTML tags and angle-bracket autolinks bind just as tightly (an
+// autolink destination can hold a backtick). Between runs, an HTML tag or an
+// autolink is skipped whole, and so is a `](` that closes a bracket pair and forms a valid
 // inline link (its destination and title), so a backtick there never opens or
 // closes a span. A run that follows a skipped region still pairs normally; a
 // span that starts before such a region keeps its precedence, as in CommonMark.
@@ -383,8 +515,13 @@ function scanInlineCode(text, start, end, ranges) {
           if (link) skipEnd = link.close + 1;
         }
       } else if (char === "<") {
+        HTML_COMMENT.lastIndex = position;
         HTML_TAG.lastIndex = position;
-        const tag = HTML_TAG.exec(paragraph);
+        ANGLE_AUTOLINK_AT.lastIndex = position;
+        const tag =
+          HTML_COMMENT.exec(paragraph) ??
+          HTML_TAG.exec(paragraph) ??
+          ANGLE_AUTOLINK_AT.exec(paragraph);
         if (tag) skipEnd = position + tag[0].length;
       }
       position++;
@@ -410,15 +547,91 @@ function scanInlineCode(text, start, end, ranges) {
   }
 }
 
+// GFM tables. A table is a paragraph's header row, a delimiter row with the
+// same number of cells and the rows after them. A table can interrupt a
+// paragraph, and its rows run to the end of the block. A code span never spans
+// two cells or two rows, so the inline scan runs once per cell. The cells of a
+// row split at each `|` that no odd run of backslashes escapes, also inside
+// backticks; the outer pipes of a row are optional and their lines can start
+// with block quote markers or a list item marker.
+const tableLinePrefix =
+  /(?: {0,3}>[ \t]?| {0,3}(?:[-+*]|[0-9]{1,9}[.)])[ \t]+)* */uy;
+
+function isEscaped(text, offset) {
+  let escapeStart = offset;
+  while (text[escapeStart - 1] === "\\") escapeStart--;
+  return (offset - escapeStart) % 2 === 1;
+}
+
+// The original offsets of each cell of the line, without the pipes.
+function tableCells(text, lineStart, lineEnd) {
+  tableLinePrefix.lastIndex = lineStart;
+  let start = lineStart + tableLinePrefix.exec(text)[0].length;
+  let end = lineEnd;
+  while (end > start && /[ \t]/u.test(text[end - 1])) end--;
+  if (text[start] === "|") start++;
+  if (end > start && text[end - 1] === "|" && !isEscaped(text, end - 1)) end--;
+  const cells = [];
+  let cellStart = start;
+  for (let position = start; position < end; position++) {
+    if (text[position] === "|" && !isEscaped(text, position)) {
+      cells.push({ start: cellStart, end: position });
+      cellStart = position + 1;
+    }
+  }
+  cells.push({ start: cellStart, end });
+  return cells;
+}
+
+function isDelimiterRow(text, line, headerCellCount) {
+  if (!text.slice(line.start, line.end).includes("|")) return false;
+  const cells = tableCells(text, line.start, line.end);
+  return (
+    cells.length === headerCellCount &&
+    cells.every((cell) =>
+      /^:?-+:?$/u.test(text.slice(cell.start, cell.end).trim()),
+    )
+  );
+}
+
+// Scans the inline content of a paragraph or heading for code spans. The
+// lines before a table form an ordinary paragraph.
+function scanBlockCode(text, start, end, ranges) {
+  const lines = [];
+  for (const { 0: line, index } of text
+    .slice(start, end)
+    .matchAll(/[^\r\n]+/gu))
+    lines.push({ start: start + index, end: start + index + line.length });
+  for (let index = 0; index + 1 < lines.length; index++) {
+    if (
+      !text.slice(lines[index].start, lines[index].end).includes("|") ||
+      !isDelimiterRow(
+        text,
+        lines[index + 1],
+        tableCells(text, lines[index].start, lines[index].end).length,
+      )
+    )
+      continue;
+    if (index > 0) scanInlineCode(text, start, lines[index - 1].end, ranges);
+    // The delimiter row holds no backtick; the rows after it do.
+    for (const row of [lines[index], ...lines.slice(index + 2)])
+      for (const cell of tableCells(text, row.start, row.end))
+        scanInlineCode(text, cell.start, cell.end, ranges);
+    return;
+  }
+  scanInlineCode(text, start, end, ranges);
+}
+
 // A paragraph starts with zero or more reference definitions, each on its own
-// lines. Returns the offset of the first line after them, which is `end` when
-// the whole block consists of definitions.
-const leadingDefinitionPrefix = new RegExp(DEFINITION_PREFIX.source, "muy");
-function skipReferenceDefinitions(text, start, end) {
+// lines. `starts` holds the offsets of the paragraph lines that can begin a
+// definition. Returns the offset of the first line after the definitions, which
+// is `end` when the whole block consists of definitions.
+function skipReferenceDefinitions(text, start, end, starts) {
   let position = start;
   while (position < end) {
-    leadingDefinitionPrefix.lastIndex = position;
-    const prefix = leadingDefinitionPrefix.exec(text);
+    const prefix = starts.includes(position)
+      ? definitionPrefixAt(text, position)
+      : null;
     const definition = prefix && readReferenceDefinition(text, prefix);
     if (!definition || definition.end > end) break;
     position = definition.end;
@@ -441,8 +654,32 @@ function headingIds(text, start, end, code, codeIndex) {
   return ids;
 }
 
+// Appends the inline HTML comments of a paragraph or heading. A comment that
+// starts inside a code span of the same block is code text, not a comment.
+function scanInlineComments(text, start, end, code, codeIndex, comments) {
+  let cursor = start;
+  for (const match of text.slice(start, end).matchAll(/<!--/gu)) {
+    const position = start + match.index;
+    if (position < cursor) continue;
+    if (
+      code
+        .slice(codeIndex)
+        .some((range) => range.start <= position && position < range.end)
+    )
+      continue;
+    HTML_COMMENT.lastIndex = position;
+    const comment = HTML_COMMENT.exec(text);
+    if (!comment || position + comment[0].length > end) continue;
+    cursor = position + comment[0].length;
+    comments.push({ start: position, end: cursor });
+  }
+}
+
+// `comments` holds the ranges of the HTML comments, as blocks and inline. Their
+// text is not Markdown, so link scanning and route localization skip it.
 export function scanMarkdown(text, bodyStart = 0) {
   const code = [];
+  const comments = [];
   const headings = [];
   // Offsets of the lines that continue a paragraph. A link reference
   // definition cannot interrupt a paragraph, so such a line is never one.
@@ -450,6 +687,11 @@ export function scanMarkdown(text, bodyStart = 0) {
   // The ranges of the paragraphs and headings, in document order. Inline
   // syntax never spans two of them.
   const blocks = [];
+  // The offsets of the lines where a reference definition can begin, in
+  // document order: the paragraph lines whose text, after the container
+  // markers and list item indentation, has at most three leading spaces and
+  // opens a label. Indented code, fences and comments hold none.
+  const definitionStarts = [];
   // Frontmatter keeps its existing inline-code masking for route processing.
   let offset = 0;
   for (const [index, part] of text
@@ -465,6 +707,10 @@ export function scanMarkdown(text, bodyStart = 0) {
       code.push({ start: block.start, end: block.end, block: true });
       continue;
     }
+    if (block.kind === "comment") {
+      comments.push({ start: block.start, end: block.end });
+      continue;
+    }
     for (const lineBreak of text
       .slice(block.start, block.end)
       .matchAll(/\r\n|[\r\n]/gu)) {
@@ -475,9 +721,17 @@ export function scanMarkdown(text, bodyStart = 0) {
     // a backtick in a definition label, destination or title is literal and
     // never pairs with a delimiter in the text after it.
     blocks.push({ start: block.start, end: block.end });
-    const inlineStart = skipReferenceDefinitions(text, block.start, block.end);
+    definitionStarts.push(...(block.definitions ?? []));
+    const inlineStart = skipReferenceDefinitions(
+      text,
+      block.start,
+      block.end,
+      block.definitions ?? [],
+    );
     const codeIndex = code.length;
-    scanInlineCode(text, inlineStart, block.end, code);
+    // A setext heading is never a table: its underline has no pipe.
+    scanBlockCode(text, inlineStart, block.end, code);
+    scanInlineComments(text, inlineStart, block.end, code, codeIndex, comments);
     if (block.level) {
       headings.push({
         level: block.level,
@@ -485,5 +739,5 @@ export function scanMarkdown(text, bodyStart = 0) {
       });
     }
   }
-  return { code, headings, continuations, blocks };
+  return { code, comments, headings, continuations, blocks, definitionStarts };
 }

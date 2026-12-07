@@ -2,6 +2,7 @@
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { MOCK_IDS } from "../src/mock/mock-api.ts";
+import { waitForDialogExit } from "./dialog-exit.ts";
 
 async function refreshBillingList({
   key,
@@ -64,6 +65,7 @@ describe("billing link focus", () => {
     await dialog.getByRole("radio", "Research lab credits · Admin").tap();
     await browser.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
+    await waitForDialogExit(browser);
     await opener.tap();
     await expect(first).toBeFocused();
     await expect(first).toHaveAttribute("aria-checked", "false");

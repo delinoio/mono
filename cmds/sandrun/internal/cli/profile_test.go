@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -33,6 +34,10 @@ func (u *updateRecorder) CreateRunnerProfile(_ context.Context, req *connect.Req
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.creates = append(u.creates, proto.CloneOf(req.Msg))
+	// Like the production rules, reject every Windows guest, whatever its source.
+	if req.Msg.GetProfile().GetGuestOs() == sandrunv1.GuestOs_GUEST_OS_WINDOWS {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid guest_os: WINDOWS runner profiles are not supported yet: OwnSand Windows guests require NONE networking, but SandRun requires OUTBOUND"))
+	}
 	return connect.NewResponse(&sandrunv1.CreateRunnerProfileResponse{Profile: proto.CloneOf(req.Msg.GetProfile())}), nil
 }
 
@@ -132,8 +137,10 @@ func TestProfileUpdateMask(t *testing.T) {
 }
 
 // TestProfileWindowsBaseImage checks that Windows base images are rejected
-// before any write RPC, that the help lists only supported base images and
-// that a supported base image still reaches the service.
+// before any write RPC, that a Windows guest with a template reaches the
+// service and shows its rejection, that the help lists only supported base
+// images and states the Windows limit, and that a supported base image still
+// reaches the service.
 func TestProfileWindowsBaseImage(t *testing.T) {
 	f := newFixture(t)
 	rec := &updateRecorder{current: &sandrunv1.RunnerProfile{RunnerProfileId: "p1"}}
@@ -161,8 +168,8 @@ func TestProfileWindowsBaseImage(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := f.run("", append(append([]string{}, base...), tc.args...)...)
-			if r.code != ExitUsage || !strings.Contains(r.stderr, "--template") {
-				t.Fatalf("exit = %d, stderr = %q, want %d naming --template", r.code, r.stderr, ExitUsage)
+			if r.code != ExitUsage || !strings.Contains(r.stderr, "Windows guest profiles cannot currently be saved") || !strings.Contains(r.stderr, "--template") {
+				t.Fatalf("exit = %d, stderr = %q, want %d saying that Windows profiles cannot be saved, even with --template", r.code, r.stderr, ExitUsage)
 			}
 			rec.mu.Lock()
 			defer rec.mu.Unlock()
@@ -174,8 +181,11 @@ func TestProfileWindowsBaseImage(t *testing.T) {
 
 	t.Run("windows guest with template", func(t *testing.T) {
 		r := f.run("", append(append([]string{}, base...), "create", "--name", "win", "--kind", "github-job", "--os", "windows", "--template", "tpl")...)
-		if r.code != 0 {
-			t.Fatalf("SandRun exited %d: %s%s", r.code, r.stdout, r.stderr)
+		if r.code == 0 || r.code == ExitUsage {
+			t.Fatalf("exit = %d, want the failure exit code of an API error: %s%s", r.code, r.stdout, r.stderr)
+		}
+		if !strings.Contains(r.stderr, "invalid_argument") || !strings.Contains(r.stderr, "WINDOWS runner profiles are not supported yet") {
+			t.Errorf("stderr = %q, want the invalid_argument rejection of the API", r.stderr)
 		}
 		rec.mu.Lock()
 		defer rec.mu.Unlock()
@@ -216,7 +226,7 @@ func TestProfileWindowsBaseImage(t *testing.T) {
 		sub  string
 		want string
 	}{
-		{"create", "a windows guest requires --template"},
+		{"create", "cannot currently be saved, even with a template"},
 		{"update", "keep the current source"},
 	} {
 		t.Run(tc.sub+" help", func(t *testing.T) {
@@ -225,7 +235,7 @@ func TestProfileWindowsBaseImage(t *testing.T) {
 			if r.code != 0 || !strings.Contains(out, tc.want) {
 				t.Fatalf("exit = %d, help = %q, want %q", r.code, out, tc.want)
 			}
-			if strings.Contains(out, "base image: linux, macos or windows") {
+			if strings.Contains(out, "a windows guest requires --template") || strings.Contains(out, "base image: linux, macos or windows") {
 				t.Errorf("help advertises a Windows base image: %q", out)
 			}
 		})

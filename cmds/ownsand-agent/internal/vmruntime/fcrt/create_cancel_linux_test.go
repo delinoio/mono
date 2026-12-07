@@ -285,6 +285,82 @@ func (f *createFixture) stopCreateProcess(t *testing.T) {
 	}
 }
 
+// createResultDeadline bounds how long a test waits for a Create result and
+// for the cleanup to join the Create goroutine. It only bounds a failing test,
+// so a stalled Create fails here and not at the package timeout.
+const createResultDeadline = 10 * time.Second
+
+// receiveCreate returns the next Create result or fails the test when none
+// arrives within createResultDeadline.
+func receiveCreate[T any](t *testing.T, done <-chan T) T {
+	t.Helper()
+	timer := time.NewTimer(createResultDeadline)
+	defer timer.Stop()
+	select {
+	case v, ok := <-done:
+		if !ok {
+			t.Fatal("create channel closed without a result")
+		}
+		return v
+	case <-timer.C:
+		t.Fatalf("Create returned no result within %s", createResultDeadline)
+	}
+	panic("unreachable")
+}
+
+// drainCreate drains the unread results and reports whether the Create
+// goroutine closed the channel within the deadline.
+func drainCreate[T any](done <-chan T, deadline time.Duration) bool {
+	timer := time.NewTimer(deadline)
+	defer timer.Stop()
+	for {
+		select {
+		case _, ok := <-done:
+			if !ok {
+				return true
+			}
+		case <-timer.C:
+			return false
+		}
+	}
+}
+
+// killLaunchedProcesses force-kills every fake process that the events log
+// names, without going through the runtime settings that a stalled Create
+// worker may still read.
+func (f *createFixture) killLaunchedProcesses() {
+	b, err := os.ReadFile(f.log)
+	if err != nil {
+		return
+	}
+	for _, e := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		var n, pid int
+		if _, err := fmt.Sscanf(e, "launch %d pid %d", &n, &pid); err == nil && pid > 0 {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	}
+}
+
+// joinCreate waits for the Create goroutine to close done. When it stalls, it
+// kills the fake processes so that Create can finish, and waits once more.
+// It reports whether the goroutine finished. When it returns false the worker
+// may still read f.r.signalGroup and f.r.stopTimeout, so the caller must not
+// restore them: the cleanup reports the stall and the remaining cleanups, such
+// as the runtime Close, still run.
+func joinCreate[T any](t *testing.T, f *createFixture, done <-chan T) bool {
+	t.Helper()
+	if drainCreate(done, createResultDeadline) {
+		return true
+	}
+	t.Errorf("Create did not finish within %s of the cleanup; killing the fake firecracker", createResultDeadline)
+	f.killLaunchedProcesses()
+	if drainCreate(done, createResultDeadline) {
+		return true
+	}
+	t.Errorf("Create still stalled %s after the kill; leaving the stop settings stubbed", createResultDeadline)
+	return false
+}
+
 func (f *createFixture) createWithSurvivingProcess(t *testing.T) (context.CancelFunc, <-chan error) {
 	t.Helper()
 	signalGroup, stopTimeout := f.r.signalGroup, f.r.stopTimeout
@@ -297,10 +373,12 @@ func (f *createFixture) createWithSurvivingProcess(t *testing.T) (context.Cancel
 		cancel()
 		// Drain any unread result and wait for the Create goroutine to
 		// close the channel before restoring the stop settings for Close.
-		for range done {
+		// A stalled worker keeps the stubs: restoring them would race with
+		// its reads.
+		if joinCreate(t, f, done) {
+			f.r.signalGroup = signalGroup
+			f.r.stopTimeout = stopTimeout
 		}
-		f.r.signalGroup = signalGroup
-		f.r.stopTimeout = stopTimeout
 	})
 	return cancel, done
 }
@@ -411,8 +489,7 @@ func TestCreateContextEndedDuringRestoreStartsNoReplacement(t *testing.T) {
 					f.stopCreateProcess(t)
 				}
 				// Join Create before closing the runtime or removing fixture files.
-				for range done {
-				}
+				joinCreate(t, f, done)
 			})
 			f.waitEventBefore(t, "1 PUT /snapshot/load", deadline)
 			end()
@@ -476,9 +553,11 @@ func TestCreateContextEndedDuringRestoreClock(t *testing.T) {
 			}()
 			t.Cleanup(func() {
 				end()
-				for range done {
+				// A stalled worker keeps the stubs: restoring them would race
+				// with its reads.
+				if joinCreate(t, f, done) {
+					f.r.signalGroup, f.r.stopTimeout = signalGroup, stopTimeout
 				}
-				f.r.signalGroup, f.r.stopTimeout = signalGroup, stopTimeout
 			})
 			f.waitEvent(t, "guest SetClock")
 			end()
@@ -650,7 +729,7 @@ func TestCreateContextEndedKeepsVMWhenProcessSurvives(t *testing.T) {
 	cancel, done := f.createWithSurvivingProcess(t)
 	f.waitEvent(t, "1 PUT /snapshot/load")
 	cancel()
-	if err := <-done; !errors.Is(err, context.Canceled) {
+	if err := receiveCreate(t, done); !errors.Is(err, context.Canceled) {
 		t.Fatalf("create error = %v, want a canceled context", err)
 	}
 	f.requireNoColdFallback(t)
@@ -710,7 +789,7 @@ func TestCreateContextEndedReapsSurvivingProcessOnEarlyExit(t *testing.T) {
 			}
 			if tc.receiveResult {
 				cancel()
-				if err := <-done; !errors.Is(err, context.Canceled) {
+				if err := receiveCreate(t, done); !errors.Is(err, context.Canceled) {
 					t.Fatalf("create error = %v, want a canceled context", err)
 				}
 			}
@@ -792,5 +871,124 @@ func TestCreateFallbackCopyFailureReleasesVM(t *testing.T) {
 		t.Fatalf("%d firecracker launches, want 1", n)
 	}
 	requireProcessGone(t, f.firstPID(t))
+	requireReleased(t, f)
+}
+
+// gateLaunch makes the launch hook start the real child and then hold the
+// create until the test opens the gate, so the child is running but not yet
+// published to the VM. It returns the channel that receives the PID of the
+// held child and the function that opens the gate.
+func (f *createFixture) gateLaunch(t *testing.T) (<-chan int, func()) {
+	t.Helper()
+	launch := f.r.launchProcess
+	held := make(chan int, 1)
+	gate := make(chan struct{})
+	var once sync.Once
+	f.r.launchProcess = func(ctx context.Context, cmd *exec.Cmd) error {
+		if err := launch(ctx, cmd); err != nil {
+			return err
+		}
+		held <- cmd.Process.Pid
+		<-gate
+		return nil
+	}
+	open := func() { once.Do(func() { close(gate) }) }
+	// A failed assertion must not leave the create blocked on the gate.
+	t.Cleanup(open)
+	return held, open
+}
+
+// requireStillBlocked fails when done received a result within a short pause.
+// It bounds a negative check, so a teardown that wrongly returns early is
+// caught while a correct one only costs the pause.
+func requireStillBlocked[T any](t *testing.T, done <-chan T, what string) {
+	t.Helper()
+	select {
+	case v := <-done:
+		t.Fatalf("%s returned (%v) while an admitted create still held an unpublished child", what, v)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+// Close must not report success, or remove the VM directory, while an
+// admitted create may still publish a live child: it cancels the create,
+// waits until the create stopped the child that the launcher started, and
+// only then returns.
+func TestCloseWaitsForCreateHoldingUnpublishedChild(t *testing.T) {
+	f := newCreateFixture(t, loadBlock)
+	held, open := f.gateLaunch(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	created := f.create(ctx)
+	pid := receiveCreate(t, held)
+
+	// The child runs, but the create has not published it, so the VM has no
+	// process that a stop could signal.
+	cancel()
+	closed := make(chan error, 1)
+	go func() { closed <- f.r.Close() }()
+	// Close admits no further create once it started to tear down.
+	deadline := time.Now().Add(createResultDeadline)
+	for {
+		f.r.mu.Lock()
+		started := f.r.closed
+		f.r.mu.Unlock()
+		if started {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("Close did not start within the deadline")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	requireStillBlocked(t, closed, "Close")
+	if err := syscall.Kill(pid, 0); err != nil {
+		t.Fatalf("held child %d is gone before the create published it: %v", pid, err)
+	}
+
+	open()
+	if err := receiveCreate(t, closed); err != nil {
+		t.Fatalf("Close error = %v, want nil", err)
+	}
+	// Close succeeded, so the child must already be stopped and confirmed,
+	// and the VM directory removed.
+	requireProcessGone(t, pid)
+	if err := receiveCreate(t, created); !errors.Is(err, context.Canceled) {
+		t.Fatalf("create error = %v, want a canceled context", err)
+	}
+	requireReleased(t, f)
+	if _, err := f.r.Create(context.Background(), f.spec); !errors.Is(err, errRuntimeClosed) {
+		t.Fatalf("create after Close error = %v, want errRuntimeClosed", err)
+	}
+}
+
+// Delete of one sandbox waits for the admitted create of that sandbox in the
+// same way, and leaves the creates of other sandboxes alone.
+func TestDeleteWaitsForCreateHoldingUnpublishedChild(t *testing.T) {
+	f := newCreateFixture(t, loadBlock)
+	held, open := f.gateLaunch(t)
+	created := f.create(context.Background())
+	pid := receiveCreate(t, held)
+
+	// Delete of another sandbox does not wait for this create.
+	if err := f.r.Delete(context.Background(), "other"); err != nil {
+		t.Fatalf("Delete of another sandbox error = %v", err)
+	}
+
+	deleted := make(chan error, 1)
+	go func() { deleted <- f.r.Delete(context.Background(), f.spec.SandboxID) }()
+	requireStillBlocked(t, deleted, "Delete")
+	if err := syscall.Kill(pid, 0); err != nil {
+		t.Fatalf("held child %d is gone before the create published it: %v", pid, err)
+	}
+
+	open()
+	if err := receiveCreate(t, deleted); err != nil {
+		t.Fatalf("Delete error = %v, want nil", err)
+	}
+	requireProcessGone(t, pid)
+	if err := receiveCreate(t, created); !errors.Is(err, context.Canceled) {
+		t.Fatalf("create error = %v, want a canceled context", err)
+	}
 	requireReleased(t, f)
 }

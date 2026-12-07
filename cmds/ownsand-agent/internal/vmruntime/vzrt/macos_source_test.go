@@ -5,6 +5,7 @@ package vzrt
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,13 +17,26 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
+// Role suffixes that writeMacOSGeneration appends to the generation marker in
+// the disk and auxiliary storage fixtures.
+const (
+	macOSDiskRole = "d"
+	macOSAuxRole  = "a"
+)
+
 func writeMacOSGeneration(t *testing.T, dir, marker string, minCPU int32, minMemory, diskGiB int64) {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, file := range []string{images.MacOSHardwareModel, images.MacOSDisk, images.MacOSAuxStorage} {
-		if err := os.WriteFile(filepath.Join(dir, file), []byte(marker), 0o600); err != nil {
+	// The disk and auxiliary storage files carry a role suffix after the
+	// generation marker so a test notices when the two outputs are swapped.
+	for file, content := range map[string]string{
+		images.MacOSHardwareModel: marker,
+		images.MacOSDisk:          marker + macOSDiskRole,
+		images.MacOSAuxStorage:    marker + macOSAuxRole,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -37,8 +51,8 @@ func writeMacOSGeneration(t *testing.T, dir, marker string, minCPU int32, minMem
 	}
 }
 
-// Copy the generation marker only. Disk sizes still exercise the production
-// capacity check against real sparse files.
+// Copy the generation marker and the role suffix only. Disk sizes still
+// exercise the production capacity check against real sparse files.
 func copyMacOSMarker(ctx context.Context, src, dst string) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -48,8 +62,8 @@ func copyMacOSMarker(ctx context.Context, src, dst string) error {
 		return err
 	}
 	defer f.Close()
-	marker := make([]byte, 1)
-	if _, err := f.Read(marker); err != nil {
+	marker := make([]byte, 2)
+	if _, err := io.ReadFull(f, marker); err != nil {
 		return err
 	}
 	return os.WriteFile(dst, marker, 0o600)
@@ -60,16 +74,17 @@ func checkMacOSGeneration(t *testing.T, spec vmruntime.Spec, model []byte, want 
 	if string(model) != want {
 		t.Fatalf("model = %q, want %q", model, want)
 	}
-	for _, file := range []string{diskFile, auxFile} {
+	for file, role := range map[string]string{diskFile: macOSDiskRole, auxFile: macOSAuxRole} {
+		wantContent := want + role
 		f, err := os.Open(filepath.Join(spec.Dir, file))
 		if err != nil {
 			t.Fatal(err)
 		}
-		got := make([]byte, len(want))
-		_, err = f.Read(got)
+		got := make([]byte, len(wantContent))
+		_, err = io.ReadFull(f, got)
 		f.Close()
-		if err != nil || string(got) != want {
-			t.Fatalf("%s = %q, %v, want %q", file, got, err, want)
+		if err != nil || string(got) != wantContent {
+			t.Fatalf("%s = %q, %v, want %q", file, got, err, wantContent)
 		}
 	}
 }

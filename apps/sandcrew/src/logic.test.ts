@@ -436,6 +436,44 @@ describe("transcript", () => {
     expect(t.items.at(-1)?.kind).toBe(ChatItemKind.Plan);
   });
 
+  test("removes the plan when an empty plan clears it", () => {
+    const t = buildTranscript(
+      events(
+        { case: "agentMessageChunk", value: text("before") },
+        { case: "plan", value: { entries: [{ content: "one" }] } },
+        { case: "plan", value: { entries: [] } },
+      ),
+    );
+    expect(t.items.some((i) => i.kind === ChatItemKind.Plan)).toBe(false);
+    expect(t.items).toHaveLength(1);
+  });
+
+  test("shows a new plan after an empty plan cleared the previous one", () => {
+    const t = buildTranscript(
+      events(
+        { case: "plan", value: { entries: [{ content: "one" }] } },
+        { case: "plan", value: { entries: [] } },
+        { case: "plan", value: { entries: [{ content: "two" }] } },
+      ),
+    );
+    expect(t.items.filter((i) => i.kind === ChatItemKind.Plan)).toEqual([
+      expect.objectContaining({
+        entries: [expect.objectContaining({ content: "two" })],
+      }),
+    ]);
+  });
+
+  test("an empty plan without a previous plan inserts no item", () => {
+    const t = buildTranscript(
+      events(
+        { case: "agentMessageChunk", value: text("x") },
+        { case: "plan", value: { entries: [] } },
+      ),
+    );
+    expect(t.items.some((i) => i.kind === ChatItemKind.Plan)).toBe(false);
+    expect(t.items).toHaveLength(1);
+  });
+
   test("tracks pending permission requests and auto-approved answers", () => {
     const t = buildTranscript(
       events(
@@ -694,6 +732,52 @@ describe("transcript", () => {
     ]);
   });
 
+  test("keeps an explicit empty mode snapshot apart from no snapshot", () => {
+    const none = buildTranscript(events({ case: "hello", value: {} }));
+    expect(none.modeSnapshotSeen).toBe(false);
+    expect(none.availableModes).toEqual([]);
+    expect(none.currentModeId).toBe("");
+    const cleared = buildTranscript(
+      events(
+        {
+          case: "modeChanged",
+          value: {
+            currentModeId: "plan",
+            availableModes: [{ modeId: "plan", name: "Plan" }],
+            permissionMode: PermissionMode.ASK,
+          },
+        },
+        {
+          case: "modeChanged",
+          value: { currentModeId: "", availableModes: [] },
+        },
+      ),
+    );
+    expect(cleared.modeSnapshotSeen).toBe(true);
+    expect(cleared.availableModes).toEqual([]);
+    expect(cleared.currentModeId).toBe("");
+    // An unspecified permission mode in the snapshot keeps the earlier one.
+    expect(cleared.permissionMode).toBe(PermissionMode.ASK);
+    const replaced = buildTranscript(
+      events(
+        {
+          case: "modeChanged",
+          value: { currentModeId: "", availableModes: [] },
+        },
+        {
+          case: "modeChanged",
+          value: {
+            currentModeId: "plan",
+            availableModes: [{ modeId: "plan", name: "Plan" }],
+          },
+        },
+      ),
+    );
+    expect(replaced.modeSnapshotSeen).toBe(true);
+    expect(replaced.currentModeId).toBe("plan");
+    expect(replaced.availableModes.map((m) => m.modeId)).toEqual(["plan"]);
+  });
+
   test("merges events once, in sequence order", () => {
     const [a, b, c] = events(
       { case: "agentMessageChunk", value: text("a") },
@@ -847,6 +931,65 @@ describe("diff", () => {
     ).toBe(false);
   });
 
+  test("reports a changed ending on a repeated line when the line counts differ", () => {
+    const count = Math.floor(Math.sqrt(MAX_DIFF_CELLS)) + 1;
+    const make = (
+      edge: string,
+      middleEnding: string,
+      length: number,
+    ): string[] =>
+      Array.from({ length }, (_, i) => {
+        if (i === 0 || i === length - 1) return `${edge} ${i}\n`;
+        return `repeated line${i === Math.floor(count / 2) ? middleEnding : "\n"}`;
+      });
+    for (const [oldLength, newLength] of [
+      [count, count + 1],
+      [count + 1, count],
+    ] as const) {
+      const oldLines = make("old edge", "\n", oldLength);
+      const newLines = make("new edge", "\r\n", newLength);
+      expect(oldLines.length * newLines.length).toBeGreaterThan(MAX_DIFF_CELLS);
+      expect(
+        diffLines(oldLines.join(""), newLines.join("")).lineEndingsChanged,
+      ).toBe(true);
+      // LF on both sides is the control.
+      const lfNew = make("new edge", "\n", newLength);
+      expect(
+        diffLines(oldLines.join(""), lfNew.join("")).lineEndingsChanged,
+      ).toBe(false);
+    }
+  });
+
+  test("compares endings on swapped mixed endings and a deleted line in a large diff", () => {
+    const count = Math.floor(Math.sqrt(MAX_DIFF_CELLS)) + 1;
+    const body = (endingAt: (i: number) => string): string[] =>
+      Array.from({ length: count }, (_, i) => `repeated line${endingAt(i)}`);
+    const mixed = (i: number) => (i % 2 ? "\r\n" : "\n");
+    const swapped = (i: number) => (i % 2 ? "\n" : "\r\n");
+    const oldLines = ["old edge\n", ...body(mixed), "old tail\n"];
+    // One repeated line fewer, different edge lines and swapped endings.
+    const newLines = [
+      "new edge\n",
+      ...body(swapped).filter((_, i) => i !== 100),
+      "new tail\n",
+    ];
+    expect(oldLines.length).not.toBe(newLines.length);
+    expect(oldLines.length * newLines.length).toBeGreaterThan(MAX_DIFF_CELLS);
+    expect(
+      diffLines(oldLines.join(""), newLines.join("")).lineEndingsChanged,
+    ).toBe(true);
+    // LF on both sides is the control for a deleted repeated line.
+    const lfOld = ["old edge\n", ...body(() => "\n"), "old tail\n"];
+    const lfNew = [
+      "new edge\n",
+      ...body(() => "\n").filter((_, i) => i !== 100),
+      "new tail\n",
+    ];
+    expect(diffLines(lfOld.join(""), lfNew.join("")).lineEndingsChanged).toBe(
+      false,
+    );
+  });
+
   test("keeps the line ending comparison at the cell limit boundary", () => {
     const count = Math.floor(Math.sqrt(MAX_DIFF_CELLS));
     const make = (edge: string, middleEnding: string) =>
@@ -997,6 +1140,10 @@ describe("credentials and secrets", () => {
     expect(authJsonError(encode('{"tokens":{}}'))).toBeUndefined();
     expect(authJsonError(encode("[]"))).toBe("credentials.error.notObject");
     expect(authJsonError(encode("{"))).toBe("credentials.error.notJson");
+    const bom = [0xef, 0xbb, 0xbf];
+    expect(authJsonError(new Uint8Array([...bom, ...encode("{}")]))).toBe(
+      "credentials.error.notJson",
+    );
     expect(authJsonError(new Uint8Array(MAX_AUTH_JSON_BYTES + 1))).toBe(
       "credentials.error.fileTooLarge",
     );
@@ -1208,6 +1355,10 @@ describe("web push", () => {
     expect(calls).toEqual([]);
     worker.state = "installed";
     worker.dispatchEvent(new Event("statechange"));
+    // Let any early-resolving readiness continue: a subscription made while
+    // the worker is only installed would be recorded here.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(calls).toEqual([]);
     worker.state = "activated";
     worker.dispatchEvent(new Event("statechange"));
     await subscribing;

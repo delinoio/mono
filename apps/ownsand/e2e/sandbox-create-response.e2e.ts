@@ -109,6 +109,9 @@ const createSandbox = test.extend<{
           .getByRole("dialog", "Create a sandbox")
           .getByRole("button", "Create")
           .tap();
+        // The mock stores the held create only after the base RPC resolves, so
+        // wait for exactly one stored create before reading its sandbox ID.
+        await expect.poll(async () => (await creates()).length).toBe(1);
         const [first] = await creates();
         expect(first?.sandboxId).toMatch(/^[0-9a-f-]{36}$/);
         await browser.evaluate(

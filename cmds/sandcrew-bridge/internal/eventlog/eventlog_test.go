@@ -4,12 +4,15 @@ package eventlog
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -459,5 +462,124 @@ func TestCloseStillClosesAfterAFailedSync(t *testing.T) {
 	}
 	if !log.dirty || !strings.Contains(logs.String(), "event log sync failed") {
 		t.Fatalf("dirty %v, logs %q", log.dirty, logs.String())
+	}
+}
+
+// blockingWriter blocks every write until release is closed, like a full
+// stdout pipe that nobody reads.
+type blockingWriter struct {
+	release chan struct{}
+	started chan struct{}
+	mu      sync.Mutex
+	written bytes.Buffer
+}
+
+func newBlockingWriter() *blockingWriter {
+	return &blockingWriter{release: make(chan struct{}), started: make(chan struct{}, 16)}
+}
+
+func (w *blockingWriter) Write(p []byte) (int, error) {
+	w.started <- struct{}{}
+	<-w.release
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.written.Write(p)
+}
+
+func (w *blockingWriter) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.written.String()
+}
+
+func TestBlockedStdoutIsAbandonedAtShutdown(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	stdout := newBlockingWriter()
+	defer close(stdout.release)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	log, err := Open(path, Options{Stdout: stdout, Context: ctx, StdoutGrace: 50 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	appended := make(chan error, 1)
+	go func() { appended <- log.Append(accepted("first")) }()
+	<-stdout.started
+	select {
+	case err := <-appended:
+		t.Fatalf("Append returned %v while stdout was blocked and no shutdown was requested", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	cancel()
+	select {
+	case err := <-appended:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Append stayed blocked on stdout after the shutdown")
+	}
+	// Later events still reach the log file, without a stdout write.
+	if err := log.Append(accepted("second")); err != nil {
+		t.Fatal(err)
+	}
+	if err := log.WriteStdoutOnly(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_CredentialUpdate{CredentialUpdate: &sandcrewv1.CredentialUpdate{Revision: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := log.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	if lines := strings.Count(string(data), "\n"); lines != 2 {
+		t.Fatalf("log holds %d lines, want 2: %q", lines, data)
+	}
+	select {
+	case <-stdout.started:
+		t.Fatal("an abandoned stdout received another write")
+	default:
+	}
+}
+
+func TestSlowStdoutAfterShutdownKeepsItsLineWithinTheGrace(t *testing.T) {
+	t.Parallel()
+	stdout := newBlockingWriter()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	log, err := Open(filepath.Join(t.TempDir(), "events.jsonl"), Options{Stdout: stdout, Context: ctx, StdoutGrace: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		<-stdout.started
+		time.Sleep(50 * time.Millisecond)
+		close(stdout.release)
+	}()
+	if err := log.Append(accepted("only")); err != nil {
+		t.Fatal(err)
+	}
+	log.Close()
+	if !strings.Contains(stdout.String(), `"only"`) {
+		t.Fatalf("a stdout that drains within the grace lost its line: %q", stdout.String())
+	}
+}
+
+func TestStdoutKeepsTheOrderOfLines(t *testing.T) {
+	t.Parallel()
+	var stdout bytes.Buffer
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	log, err := Open(path, Options{Stdout: &stdout})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 50 {
+		if err := log.Append(accepted(fmt.Sprint(i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	log.Close()
+	data, _ := os.ReadFile(path)
+	if !bytes.Equal(data, stdout.Bytes()) {
+		t.Fatal("stdout and the log differ")
 	}
 }

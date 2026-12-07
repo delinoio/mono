@@ -163,19 +163,27 @@ func ContentBlock(raw json.RawMessage) (*sandcrewv1.ContentBlock, error) {
 		return &sandcrewv1.ContentBlock{Block: &sandcrewv1.ContentBlock_Text{Text: *block.Text}}, nil
 	case "resource_link":
 		var block struct {
-			URI         string `json:"uri"`
-			Name        string `json:"name"`
-			Title       string `json:"title"`
-			Description string `json:"description"`
-			MimeType    string `json:"mimeType"`
-			Size        *int64 `json:"size"`
+			URI         *string `json:"uri"`
+			Name        *string `json:"name"`
+			Title       string  `json:"title"`
+			Description string  `json:"description"`
+			MimeType    string  `json:"mimeType"`
+			Size        *int64  `json:"size"`
 		}
 		if err := json.Unmarshal(raw, &block); err != nil {
 			return nil, fmt.Errorf("content block: %w", err)
 		}
+		// ACP requires uri and name on a resource link: a missing or null
+		// field is a protocol error, not an empty value.
+		if block.URI == nil {
+			return nil, errors.New("resource_link content block without uri")
+		}
+		if block.Name == nil {
+			return nil, errors.New("resource_link content block without name")
+		}
 		return &sandcrewv1.ContentBlock{Block: &sandcrewv1.ContentBlock_ResourceLink{ResourceLink: &sandcrewv1.ResourceLink{
-			Uri:         block.URI,
-			Name:        block.Name,
+			Uri:         *block.URI,
+			Name:        *block.Name,
 			Title:       block.Title,
 			Description: block.Description,
 			MimeType:    block.MimeType,
@@ -348,13 +356,18 @@ func toolCallContents(raw json.RawMessage) ([]*sandcrewv1.ToolCallContent, error
 				NewText: content.NewText,
 			}}})
 		case "terminal":
+			// ACP requires a terminalId string; a pointer separates a missing
+			// or null field from an empty string, which stays valid.
 			var content struct {
-				TerminalID string `json:"terminalId"`
+				TerminalID *string `json:"terminalId"`
 			}
 			if err := json.Unmarshal(item, &content); err != nil {
-				return nil, fmt.Errorf("normalize: tool call content: %w", err)
+				return nil, fmt.Errorf("normalize: tool call content: terminal requires a terminalId string: %w", err)
 			}
-			out = append(out, &sandcrewv1.ToolCallContent{Content: &sandcrewv1.ToolCallContent_Terminal{Terminal: &sandcrewv1.Terminal{TerminalId: content.TerminalID}}})
+			if content.TerminalID == nil {
+				return nil, errors.New("normalize: tool call content: terminal requires a terminalId string")
+			}
+			out = append(out, &sandcrewv1.ToolCallContent{Content: &sandcrewv1.ToolCallContent_Terminal{Terminal: &sandcrewv1.Terminal{TerminalId: *content.TerminalID}}})
 		default:
 			// A content type of a later ACP version keeps its JSON as an
 			// unsupported content block.
@@ -370,16 +383,25 @@ func toolCallLocations(raw json.RawMessage) ([]*sandcrewv1.ToolCallLocation, err
 	if !present(raw) {
 		return nil, nil
 	}
-	var items []struct {
-		Path string  `json:"path"`
+	// Pointers let a JSON null entry, and a missing or null path, decode to
+	// nil so that they can be rejected instead of becoming an empty path.
+	var items []*struct {
+		Path *string `json:"path"`
 		Line *uint32 `json:"line"`
 	}
 	if err := json.Unmarshal(raw, &items); err != nil {
 		return nil, fmt.Errorf("normalize: tool call locations: %w", err)
 	}
 	out := make([]*sandcrewv1.ToolCallLocation, 0, len(items))
-	for _, item := range items {
-		out = append(out, &sandcrewv1.ToolCallLocation{Path: item.Path, Line: item.Line})
+	for i, item := range items {
+		if item == nil {
+			return nil, fmt.Errorf("normalize: tool call location %d must be an object", i)
+		}
+		// ACP requires the path of a location; the line stays optional.
+		if item.Path == nil {
+			return nil, fmt.Errorf("normalize: tool call location %d requires path", i)
+		}
+		out = append(out, &sandcrewv1.ToolCallLocation{Path: *item.Path, Line: item.Line})
 	}
 	return out, nil
 }
@@ -387,11 +409,12 @@ func toolCallLocations(raw json.RawMessage) ([]*sandcrewv1.ToolCallLocation, err
 // Plan maps an ACP `plan` update.
 func Plan(raw json.RawMessage) (*sandcrewv1.Plan, error) {
 	var plan struct {
-		// Pointers let a JSON null entry decode to nil so it can be rejected.
+		// Pointers let a JSON null entry, and a missing or null field, decode
+		// to nil so that they can be rejected instead of becoming "".
 		Entries []*struct {
-			Content  string `json:"content"`
-			Priority string `json:"priority"`
-			Status   string `json:"status"`
+			Content  *string `json:"content"`
+			Priority *string `json:"priority"`
+			Status   *string `json:"status"`
 		} `json:"entries"`
 	}
 	if err := json.Unmarshal(raw, &plan); err != nil {
@@ -404,13 +427,23 @@ func Plan(raw json.RawMessage) (*sandcrewv1.Plan, error) {
 		if entry == nil {
 			return nil, fmt.Errorf("normalize: plan entry %d must be an object", i)
 		}
+		// ACP requires all three fields; an omitted field would otherwise
+		// replace the previous plan with a partly empty entry.
+		for _, field := range []struct {
+			name  string
+			value *string
+		}{{"content", entry.Content}, {"priority", entry.Priority}, {"status", entry.Status}} {
+			if field.value == nil {
+				return nil, fmt.Errorf("normalize: plan entry %d requires %s", i, field.name)
+			}
+		}
 	}
 	out := &sandcrewv1.Plan{}
 	for _, entry := range plan.Entries {
 		out.Entries = append(out.Entries, &sandcrewv1.PlanEntry{
-			Content:  entry.Content,
-			Priority: planPriority(entry.Priority),
-			Status:   planStatus(entry.Status),
+			Content:  *entry.Content,
+			Priority: planPriority(*entry.Priority),
+			Status:   planStatus(*entry.Status),
 		})
 	}
 	return out, nil
@@ -456,7 +489,7 @@ func ConfigOptions(raws []json.RawMessage) ([]ConfigOption, error) {
 	for _, raw := range raws {
 		var option struct {
 			ID           string          `json:"id"`
-			Name         string          `json:"name"`
+			Name         *string         `json:"name"`
 			Description  string          `json:"description"`
 			Category     string          `json:"category"`
 			Type         string          `json:"type"`
@@ -469,9 +502,14 @@ func ConfigOptions(raws []json.RawMessage) ([]ConfigOption, error) {
 		if option.ID == "" {
 			return nil, errors.New("normalize: config option without id")
 		}
+		// The name is a required string: an absent or null name is a protocol
+		// error, while an explicit empty string stays valid.
+		if option.Name == nil {
+			return nil, fmt.Errorf("normalize: config option %s without name", option.ID)
+		}
 		mapped := &sandcrewv1.ConfigOption{
 			ConfigOptionId: option.ID,
-			Name:           option.Name,
+			Name:           *option.Name,
 			Description:    option.Description,
 			Category:       configCategory(option.Category),
 		}
@@ -532,8 +570,8 @@ func selectValues(raw json.RawMessage) ([]*sandcrewv1.ConfigOptionValue, error) 
 			return nil, fmt.Errorf("choice %d must be an object", i)
 		}
 		var item struct {
-			Value       string          `json:"value"`
-			Name        string          `json:"name"`
+			Value       *string         `json:"value"`
+			Name        *string         `json:"name"`
 			Description string          `json:"description"`
 			Group       string          `json:"group"`
 			Options     json.RawMessage `json:"options"`
@@ -549,7 +587,15 @@ func selectValues(raw json.RawMessage) ([]*sandcrewv1.ConfigOptionValue, error) 
 			out = append(out, nested...)
 			continue
 		}
-		out = append(out, &sandcrewv1.ConfigOptionValue{ValueId: item.Value, Name: item.Name, Description: item.Description})
+		// A choice needs its value and name; an explicit empty string stays
+		// valid, an absent or null field is a protocol error.
+		if item.Value == nil {
+			return nil, fmt.Errorf("choice %d without value", i)
+		}
+		if item.Name == nil {
+			return nil, fmt.Errorf("choice %d without name", i)
+		}
+		out = append(out, &sandcrewv1.ConfigOptionValue{ValueId: *item.Value, Name: *item.Name, Description: item.Description})
 	}
 	return out, nil
 }

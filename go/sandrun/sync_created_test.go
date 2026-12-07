@@ -485,6 +485,7 @@ func TestCreatedRecordEncoding(t *testing.T) {
 	record.add("dir/new.txt", b)
 	record.add("dir/new.txt", a)
 	record.add("another", a)
+	record.add("dir/ünïcode-ファイル.txt", a)
 	got, err := parseCreatedRecord(record.encode())
 	if err != nil || !maps.EqualFunc(record, got, func(x, y map[string]struct{}) bool { return maps.Equal(x, y) }) {
 		t.Fatalf("round trip = %v, %v", got, err)
@@ -500,6 +501,8 @@ func TestCreatedRecordEncoding(t *testing.T) {
 		"absolute path":      "/a\x00" + a + "\x00",
 		"parent path":        "../a\x00" + a + "\x00",
 		"empty path":         "\x00" + a + "\x00",
+		"invalid UTF-8 path": "dir/\xff.txt\x00" + a + "\x00",
+		"truncated UTF-8":    "dir/\xe3\x83.txt\x00" + a + "\x00",
 	} {
 		if _, err := parseCreatedRecord([]byte(body)); !errors.Is(err, errInvalidCreatedRecord) {
 			t.Errorf("%s: error = %v", name, err)
@@ -513,8 +516,20 @@ func TestCreatedRecordEncoding(t *testing.T) {
 	}
 }
 
+// inspectHashTool names the hash utility that a TestInspectScriptStates run
+// puts on the inspect command's PATH.
+type inspectHashTool int
+
+const (
+	inspectSha256sum inspectHashTool = iota
+	inspectShasum
+	inspectNoHashTool
+)
+
 // TestInspectScriptStates runs the POSIX inspect command in a temporary
-// workspace and checks each state it reports.
+// workspace and checks each state it reports. The command runs with a PATH
+// that holds only sh, xargs and a fixture hash utility, so the result does not
+// depend on the hash utilities of the host.
 func TestInspectScriptStates(t *testing.T) {
 	needPOSIX(t)
 	ws := t.TempDir()
@@ -544,20 +559,70 @@ func TestInspectScriptStates(t *testing.T) {
 		"hplain.txt", "eplain.txt", "hdir/nested.txt", "hdir", "emissing.txt", "hmissing/child.txt",
 		"hlink.txt", "hdangling", "hlinked/inside.txt", "elinked/inside.txt", "hodd name -n\n.txt", "hplain.txt/child",
 	}
-	want := []string{
-		"file " + digestOf("plain"), "file", "file " + digestOf("nested"), "other", "absent", "absent",
-		"other", "other", "other", "other", "file " + digestOf("odd"), "absent",
+	hashed := func(plain, nested, odd string) []string {
+		return []string{
+			plain, "file", nested, "other", "absent", "absent",
+			"other", "other", "other", "other", odd, "absent",
+		}
 	}
-	got := runInspectScript(t, ws, entries)
-	if !slices.Equal(got, want) {
-		t.Fatalf("inspect results:\n got %q\nwant %q", got, want)
-	}
-	if got := runInspectScript(t, ws, nil); len(got) != 0 {
-		t.Fatalf("empty list reported %q", got)
+	for _, tc := range []struct {
+		name string
+		tool inspectHashTool
+		want []string
+	}{
+		{"sha256sum", inspectSha256sum, hashed("file "+digestOf("plain"), "file "+digestOf("nested"), "file "+digestOf("odd"))},
+		{"shasum", inspectShasum, hashed("file "+digestOf("plain"), "file "+digestOf("nested"), "file "+digestOf("odd"))},
+		{"no hash utility", inspectNoHashTool, hashed("unverified", "unverified", "unverified")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := runInspectScript(t, ws, entries, tc.tool); !slices.Equal(got, tc.want) {
+				t.Fatalf("inspect results:\n got %q\nwant %q", got, tc.want)
+			}
+			if got := runInspectScript(t, ws, nil, tc.tool); len(got) != 0 {
+				t.Fatalf("empty list reported %q", got)
+			}
+		})
 	}
 }
 
-func runInspectScript(t *testing.T, ws string, entries []string) []string {
+// inspectPathDir returns a directory that holds only sh, xargs and, as tool
+// selects, a fixture sha256sum or shasum. The fixture is a shell script that
+// uses no external command and knows the digests of the three file contents
+// that TestInspectScriptStates hashes.
+func inspectPathDir(t *testing.T, tool inspectHashTool) string {
+	t.Helper()
+	dir := t.TempDir()
+	var sh string
+	for _, name := range []string{"sh", "xargs"} {
+		target, err := exec.LookPath(name)
+		if err != nil {
+			t.Skipf("the inspect command needs %s: %v", name, err)
+		}
+		if name == "sh" {
+			sh = target
+		}
+		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	name := map[inspectHashTool]string{inspectSha256sum: "sha256sum", inspectShasum: "shasum"}[tool]
+	if name == "" {
+		return dir
+	}
+	var script strings.Builder
+	script.WriteString("#!" + sh + "\nIFS= read -r c || :\ncase $c in\n")
+	for _, contents := range []string{"plain", "nested", "odd"} {
+		script.WriteString(contents + ") printf '%s  -\\n' " + digestOf(contents) + " ;;\n")
+	}
+	script.WriteString("*) exit 1 ;;\nesac\n")
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(script.String()), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func runInspectScript(t *testing.T, ws string, entries []string, tool inspectHashTool) []string {
 	t.Helper()
 	scratch := t.TempDir()
 	list, result := filepath.Join(scratch, "list"), filepath.Join(scratch, "result")
@@ -570,6 +635,7 @@ func runInspectScript(t *testing.T, ws string, entries []string) []string {
 	}
 	cmd := exec.CommandContext(t.Context(), args[0], args[1:]...)
 	cmd.Env = append(os.Environ(),
+		"PATH="+inspectPathDir(t, tool),
 		guestEnvInspectWorkspace+"="+ws, guestEnvInspectList+"="+list, guestEnvInspectResult+"="+result)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("inspect command: %v\n%s", err, out)

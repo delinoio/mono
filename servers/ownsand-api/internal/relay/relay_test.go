@@ -438,6 +438,61 @@ func TestCompliantExchangeStaysWithinDefaultLimits(t *testing.T) {
 	if err := c.dispatch(end); err != nil {
 		t.Fatalf("terminal frame: %v", err)
 	}
+	// An overflow closes only this stream and still returns nil from dispatch,
+	// so reading the exchange back is the only way to see a dropped frame.
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	next := func(what string) *ownsandv1.DataFrame {
+		t.Helper()
+		f, err := s.Next(ctx, nil)
+		if err != nil || f == nil {
+			t.Fatalf("Next for %s = %v, %v, want the queued frame (the stream closed or a frame was dropped)", what, f, err)
+		}
+		return f
+	}
+	if f := next("the acceptance frame"); f.GetRequestAccepted() == nil {
+		t.Fatalf("first frame = %v, want the request-accepted frame", f)
+	}
+	for i := 0; i < 1000; i++ {
+		f := next(fmt.Sprintf("stdout frame %d", i))
+		if f.GetExecEvent().GetStdout() == nil {
+			t.Fatalf("frame %d = %v, want a stdout frame", i, f)
+		}
+	}
+	if f := next("the terminal frame"); f.GetSessionEnd() == nil {
+		t.Fatalf("last frame = %v, want the session end", f)
+	}
+	if c.Err() != nil || c.StreamCount() != 1 {
+		t.Fatalf("connection: error = %v, open streams = %d, want the stream still open", c.Err(), c.StreamCount())
+	}
+}
+
+// TestCompliantExchangeReadControl proves that the read-back above detects an
+// overflow: the same exchange with a queue limit below its frame count loses
+// the exchange to ErrQueueLimit while an unrelated stream stays open.
+func TestCompliantExchangeReadControl(t *testing.T) {
+	limits := DefaultLimits()
+	limits.MaxQueuedFrames = 999
+	c := NewConn(context.Background(), "device", 1, limits)
+	s, unrelated := openStream(t, c), openStream(t, c)
+	drainOut(c)
+	if err := c.dispatch(acceptedFrame(s)); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 1000; i++ {
+		f := datapath.MustNewFrame(s.ID, s.SandboxID, &ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Stdout{Stdout: &ownsandv1.ExecOutput{Data: []byte("x")}}})
+		if err := c.dispatch(f); err != nil {
+			t.Fatalf("credit frame %d: %v", i, err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if f, err := s.Next(ctx, nil); f != nil || !errors.Is(err, ErrQueueLimit) {
+		t.Fatalf("Next = %v, %v, want only ErrQueueLimit", f, err)
+	}
+	if unrelated.isClosed() || c.Err() != nil {
+		t.Fatalf("unrelated stream closed = %v, connection error = %v, want both open", unrelated.isClosed(), c.Err())
+	}
 }
 
 func TestDefaultLimitsApplyToZeroValues(t *testing.T) {
@@ -1062,9 +1117,17 @@ func TestOpenCancelWhileQueueIsFull(t *testing.T) {
 func TestOpenReturnsWhenConnectionClosesWhileWaitingForGate(t *testing.T) {
 	c := NewConn(context.Background(), "device", 1, testLimits)
 	fillOutbound(c)
-	first := openAsync(context.Background(), c, "grant-a")
+	// The cleanup is registered before the first worker starts, so a failed
+	// staging assertion cannot leave an Open blocked on the full queue or the
+	// open gate of a connection that stays open. The passing path closes the
+	// connection explicitly below; the cleanup then closes it again, which
+	// Close allows.
+	ctx, cancel := context.WithCancel(context.Background())
+	var workers openWorkers
+	cleanupOpenWorkers(t, &workers, c, cancel)
+	first := workers.openAsync(ctx, c, "grant-a")
 	waitStreams(t, c, 1)
-	second, reached := openAsyncObserved(context.Background(), c, "grant-b")
+	second, reached := workers.openAsyncObserved(ctx, c, "grant-b")
 	waitGateReached(t, reached)
 	c.Close(ErrConnClosed)
 	for _, ch := range []<-chan openResult{first, second} {
@@ -1275,6 +1338,115 @@ func TestUnknownKindOnStreamZeroIsIgnored(t *testing.T) {
 	if f := sc.awaitFrame(t); f.GetRelayStreamClose() == nil || f.GetStreamId() != s.ID {
 		t.Fatalf("sent %v, want one stream close frame", f)
 	}
+}
+
+func TestRejectedControlFramesOnStreamZeroChangeNothing(t *testing.T) {
+	t.Parallel()
+	pending := func(c *Conn) int { return len(c.pendingEcho) }
+	// Each rejected frame would queue an echo or replace the peer kinds if
+	// dispatch acted on its payload before validating it.
+	rejected := map[string]*ownsandv1.DataFrame{
+		"keepalive with an unset kind": {
+			Payload: &ownsandv1.DataFrame_RelayKeepalive{RelayKeepalive: &ownsandv1.RelayKeepalive{EchoRequested: true}},
+		},
+		"keepalive with a mismatched kind": {
+			Kind:    ownsandv1.DataFrameKind_DATA_FRAME_KIND_SUPPORTED_FRAME_KINDS,
+			Payload: &ownsandv1.DataFrame_RelayKeepalive{RelayKeepalive: &ownsandv1.RelayKeepalive{EchoRequested: true}},
+		},
+		"keepalive with a sandbox_id": {
+			SandboxId: "sandbox",
+			Kind:      ownsandv1.DataFrameKind_DATA_FRAME_KIND_RELAY_KEEPALIVE,
+			Payload:   &ownsandv1.DataFrame_RelayKeepalive{RelayKeepalive: &ownsandv1.RelayKeepalive{EchoRequested: true}},
+		},
+		"keepalive with an unknown kind": {
+			Kind:    ownsandv1.DataFrameKind(99),
+			Payload: &ownsandv1.DataFrame_RelayKeepalive{RelayKeepalive: &ownsandv1.RelayKeepalive{EchoRequested: true}},
+		},
+		"capability update with an unset kind": {
+			Payload: &ownsandv1.DataFrame_SupportedFrameKinds{SupportedFrameKinds: &ownsandv1.SupportedFrameKinds{
+				Kinds: []ownsandv1.DataFrameKind{ownsandv1.DataFrameKind_DATA_FRAME_KIND_RELAY_KEEPALIVE},
+			}},
+		},
+		"capability update with a mismatched kind": {
+			Kind: ownsandv1.DataFrameKind_DATA_FRAME_KIND_RELAY_KEEPALIVE,
+			Payload: &ownsandv1.DataFrame_SupportedFrameKinds{SupportedFrameKinds: &ownsandv1.SupportedFrameKinds{
+				Kinds: []ownsandv1.DataFrameKind{ownsandv1.DataFrameKind_DATA_FRAME_KIND_RELAY_KEEPALIVE},
+			}},
+		},
+		"capability update with a sandbox_id": {
+			SandboxId: "sandbox",
+			Kind:      ownsandv1.DataFrameKind_DATA_FRAME_KIND_SUPPORTED_FRAME_KINDS,
+			Payload: &ownsandv1.DataFrame_SupportedFrameKinds{SupportedFrameKinds: &ownsandv1.SupportedFrameKinds{
+				Kinds: []ownsandv1.DataFrameKind{ownsandv1.DataFrameKind_DATA_FRAME_KIND_RELAY_KEEPALIVE},
+			}},
+		},
+	}
+	for name, f := range rejected {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := NewConn(context.Background(), "device", 1, testLimits)
+			if err := c.dispatch(f); err != nil {
+				t.Fatalf("dispatch closed the connection: %v", err)
+			}
+			if got := pending(c); got != 0 {
+				t.Fatalf("pending echoes = %d, want 0", got)
+			}
+			c.mu.Lock()
+			kinds := c.peerKinds
+			c.mu.Unlock()
+			if kinds != nil {
+				t.Fatalf("peerKinds = %v, want unchanged (nil)", kinds)
+			}
+			select {
+			case <-c.Done():
+				t.Fatal("the connection closed")
+			default:
+			}
+		})
+	}
+
+	t.Run("peer kinds stay negotiated", func(t *testing.T) {
+		t.Parallel()
+		c := NewConn(context.Background(), "device", 1, testLimits)
+		valid := datapath.MustNewFrame(0, "", &ownsandv1.SupportedFrameKinds{
+			Kinds: []ownsandv1.DataFrameKind{ownsandv1.DataFrameKind_DATA_FRAME_KIND_RELAY_KEEPALIVE},
+		})
+		if err := c.dispatch(valid); err != nil {
+			t.Fatal(err)
+		}
+		bad := &ownsandv1.DataFrame{
+			Kind: ownsandv1.DataFrameKind_DATA_FRAME_KIND_RELAY_KEEPALIVE,
+			Payload: &ownsandv1.DataFrame_SupportedFrameKinds{SupportedFrameKinds: &ownsandv1.SupportedFrameKinds{
+				Kinds: []ownsandv1.DataFrameKind{ownsandv1.DataFrameKind_DATA_FRAME_KIND_EXEC_EVENT},
+			}},
+		}
+		if err := c.dispatch(bad); err != nil {
+			t.Fatal(err)
+		}
+		if !c.Supports(ownsandv1.DataFrameKind_DATA_FRAME_KIND_RELAY_KEEPALIVE) || c.Supports(ownsandv1.DataFrameKind_DATA_FRAME_KIND_EXEC_EVENT) {
+			t.Fatal("a rejected capability update changed the negotiated kinds")
+		}
+	})
+
+	t.Run("valid controls keep working", func(t *testing.T) {
+		t.Parallel()
+		c := NewConn(context.Background(), "device", 1, testLimits)
+		if err := c.dispatch(echoRequest()); err != nil {
+			t.Fatal(err)
+		}
+		if got := pending(c); got != 1 {
+			t.Fatalf("pending echoes = %d, want 1", got)
+		}
+		update := datapath.MustNewFrame(0, "", &ownsandv1.SupportedFrameKinds{
+			Kinds: []ownsandv1.DataFrameKind{ownsandv1.DataFrameKind_DATA_FRAME_KIND_RELAY_KEEPALIVE},
+		})
+		if err := c.dispatch(update); err != nil {
+			t.Fatal(err)
+		}
+		if c.Supports(ownsandv1.DataFrameKind_DATA_FRAME_KIND_EXEC_EVENT) {
+			t.Fatal("a valid capability update was not applied")
+		}
+	})
 }
 
 func TestRegistryRejectsStaleChannelWithoutClosingCurrent(t *testing.T) {

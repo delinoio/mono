@@ -126,6 +126,11 @@ func runOnce(ctx context.Context, exec execFunc, logger *slog.Logger, now time.T
 	if cursor == nil {
 		return
 	}
+	// The jobs above ended normally; do not read the cursor once the worker
+	// is canceled, because nothing is dispatched after that.
+	if ctx.Err() != nil {
+		return
+	}
 	id, ok := cursor()
 	if !ok {
 		return
@@ -149,6 +154,9 @@ func run(ctx context.Context, exec execFunc, logger *slog.Logger, timeout time.D
 		}
 	case ctx.Err() == nil && errors.Is(jobCtx.Err(), context.DeadlineExceeded):
 		logger.WarnContext(ctx, "janitor_job_timed_out", slog.String("job", j.name), slog.Duration("timeout", timeout), slog.Any("error", err))
+	case ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)):
+		// The worker context ended while the job ran: the error is the
+		// shutdown itself, not a job failure, so it is not logged as one.
 	default:
 		logger.WarnContext(ctx, "janitor_job_failed", slog.String("job", j.name), slog.Any("error", err))
 	}

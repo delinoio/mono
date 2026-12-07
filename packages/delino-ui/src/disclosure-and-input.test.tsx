@@ -1731,6 +1731,105 @@ describe("NumberInput", () => {
     ]);
   });
 
+  test("steps by one across the full signed safe-integer range", async () => {
+    const values: (number | null)[] = [];
+    render(
+      <NumberInput
+        label="Tickets"
+        defaultValue={0}
+        min={Number.MIN_SAFE_INTEGER}
+        max={Number.MAX_SAFE_INTEGER}
+        onValueChange={(value) => values.push(value)}
+      />,
+    );
+
+    const increase = screen.getByRole("button", { name: "Increase" });
+    const decrease = screen.getByRole("button", { name: "Decrease" });
+    await act(async () => fireEvent.click(increase));
+    await act(async () => fireEvent.click(increase));
+    await act(async () => fireEvent.click(decrease));
+    await act(async () => fireEvent.click(decrease));
+    await act(async () => fireEvent.click(decrease));
+    expect(values).toEqual([1, 2, 1, 0, -1]);
+  });
+
+  test("steps with the arrow keys across the full signed safe-integer range", async () => {
+    const values: (number | null)[] = [];
+    render(
+      <NumberInput
+        label="Tickets"
+        defaultValue={0}
+        min={Number.MIN_SAFE_INTEGER}
+        max={Number.MAX_SAFE_INTEGER}
+        onValueChange={(value) => values.push(value)}
+      />,
+    );
+
+    const input = screen.getByRole("textbox", { name: "Tickets" });
+    await act(async () => fireEvent.keyDown(input, { key: "ArrowUp" }));
+    await act(async () => fireEvent.keyDown(input, { key: "ArrowUp" }));
+    await act(async () => fireEvent.keyDown(input, { key: "ArrowDown" }));
+    expect(values).toEqual([1, 2, 1]);
+  });
+
+  test("reaches the safe-integer maximum without overshooting it", async () => {
+    const values: (number | null)[] = [];
+    render(
+      <NumberInput
+        label="Tickets"
+        defaultValue={Number.MAX_SAFE_INTEGER - 1}
+        min={Number.MIN_SAFE_INTEGER}
+        max={Number.MAX_SAFE_INTEGER}
+        onValueChange={(value) => values.push(value)}
+      />,
+    );
+
+    const increase = screen.getByRole("button", { name: "Increase" });
+    await act(async () => fireEvent.click(increase));
+    expect(values).toEqual([Number.MAX_SAFE_INTEGER]);
+    expect(increase.hasAttribute("data-disabled")).toBe(true);
+  });
+
+  test("keeps Increase available at zero when the maximum is one", async () => {
+    const values: (number | null)[] = [];
+    render(
+      <NumberInput
+        label="Tickets"
+        defaultValue={0}
+        min={Number.MIN_SAFE_INTEGER}
+        max={1}
+        onValueChange={(value) => values.push(value)}
+      />,
+    );
+
+    const increase = screen.getByRole("button", { name: "Increase" });
+    expect(increase.hasAttribute("data-disabled")).toBe(false);
+    await act(async () => fireEvent.click(increase));
+    expect(values).toEqual([1]);
+  });
+
+  test("keeps a typed safe integer on the unit grid after Enter and blur", async () => {
+    render(
+      <NumberInput
+        label="Tickets"
+        defaultValue={0}
+        min={Number.MIN_SAFE_INTEGER}
+        max={Number.MAX_SAFE_INTEGER}
+        locale="en-US"
+      />,
+    );
+
+    const input = screen.getByRole<HTMLInputElement>("textbox", {
+      name: "Tickets",
+    });
+    await act(async () =>
+      fireEvent.input(input, { target: { value: "9007199254740990" } }),
+    );
+    await act(async () => fireEvent.keyDown(input, { key: "Enter" }));
+    await act(async () => fireEvent.blur(input));
+    expect(input.value).toBe("9,007,199,254,740,990");
+  });
+
   test("still cleans up fractional step offsets", async () => {
     const values: (number | null)[] = [];
     render(
@@ -2145,7 +2244,11 @@ describe("NumberInput", () => {
         cancelable: true,
       });
       await act(async () => {
-        input.dispatchEvent(event);
+        // A canceled beforeinput means the browser would not insert the
+        // character, so the fixture must not synthesize the insertion.
+        if (!input.dispatchEvent(event)) {
+          return;
+        }
         const start = input.selectionStart ?? input.value.length;
         const end = input.selectionEnd ?? start;
         const next =
@@ -2322,6 +2425,12 @@ describe("NumberInput", () => {
     { text: "0", outside: 0, displayed: "0" },
     { text: "169", outside: 169, displayed: "169" },
     { text: "168.5", outside: null, displayed: "168" },
+    { text: "9".repeat(309), outside: Infinity, displayed: "9".repeat(309) },
+    {
+      text: "-" + "9".repeat(309),
+      outside: -Infinity,
+      displayed: "-" + "9".repeat(309),
+    },
   ])(
     "reads $text as $outside and displays $displayed after Enter and blur",
     async ({ text, outside, displayed }) => {

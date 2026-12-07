@@ -111,11 +111,30 @@ func ClassifySecret(value string) SecretKind {
 	return SecretUnknown
 }
 
-// WellFormed reports whether value has the exact shape of a secret of kind.
+// WellFormed reports whether value has the exact shape of a secret of kind:
+// the kind prefix followed by the canonical unpadded base64url encoding of
+// exactly secretRandomBytes bytes. It checks the alphabet explicitly because
+// the standard library decoder silently skips CR and LF, so a decoder error
+// alone does not prove the canonical form. Callers check the shape before
+// hashing the value or looking it up.
 func WellFormed(kind SecretKind, value string) bool {
-	if !strings.HasPrefix(value, kind.Prefix()) || len(value) != 4+secretEncodedLen {
+	prefix := kind.Prefix()
+	if prefix == "" || !strings.HasPrefix(value, prefix) || len(value) != len(prefix)+secretEncodedLen {
 		return false
 	}
-	_, err := base64.RawURLEncoding.Strict().DecodeString(value[4:])
-	return err == nil
+	encoded := value[len(prefix):]
+	for i := 0; i < len(encoded); i++ {
+		if !isBase64URLByte(encoded[i]) {
+			return false
+		}
+	}
+	// Strict rejects non-zero trailing bits, so the encoding is canonical.
+	decoded, err := base64.RawURLEncoding.Strict().DecodeString(encoded)
+	return err == nil && len(decoded) == secretRandomBytes
+}
+
+// isBase64URLByte reports whether c is in the base64url alphabet without
+// padding: [A-Za-z0-9_-].
+func isBase64URLByte(c byte) bool {
+	return c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_'
 }

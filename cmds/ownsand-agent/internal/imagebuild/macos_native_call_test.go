@@ -5,7 +5,10 @@ package imagebuild
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -28,43 +31,66 @@ func TestAwaitNativeCallPropagatesOrdinaryError(t *testing.T) {
 
 func TestAwaitNativeCallReturnsPromptlyOnCancel(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithCancel(t.Context())
-	release := make(chan struct{})
-	started := make(chan struct{})
-	finished := make(chan struct{})
-	errc := make(chan error, 1)
-	go func() {
-		_, err := awaitNativeCall(ctx, func() (int, error) {
-			defer close(finished)
-			close(started)
-			<-release
-			return 1, nil
-		})
-		errc <- err
-	}()
-	<-started
-	cancel()
-	select {
-	case err := <-errc:
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("err = %v; want context.Canceled", err)
+	// The scenario runs in a synctest bubble so that "the forwarding worker
+	// goroutine has exited" is observable: synctest.Test fails with a deadlock
+	// panic when the bubble function returns while a goroutine of the bubble
+	// is still blocked, for example a worker blocked publishing its result to
+	// an abandoned unbuffered channel. The callback returning does not prove
+	// the worker exited, because the worker publishes the result afterwards.
+	defer func() {
+		if r := recover(); r != nil {
+			if !strings.Contains(fmt.Sprint(r), "deadlock") {
+				panic(r)
+			}
+			t.Fatalf("a goroutine of awaitNativeCall stayed blocked after the native call returned and the caller was gone (the worker must publish to a buffered result channel and exit): %v", r)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("awaitNativeCall did not return after cancel while the native call was held")
-	}
-	select {
-	case <-finished:
-		t.Fatal("the native call was stopped; it must keep running")
-	default:
-	}
-	// Release the call after the caller returned: it must finish without
-	// blocking on its buffered result channel.
-	close(release)
-	select {
-	case <-finished:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the native call did not finish after release")
-	}
+	}()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		release := make(chan struct{})
+		started := make(chan struct{})
+		finished := make(chan struct{})
+		errc := make(chan error, 1)
+		go func() {
+			_, err := awaitNativeCall(ctx, func() (int, error) {
+				defer close(finished)
+				close(started)
+				<-release
+				return 1, nil
+			})
+			errc <- err
+		}()
+		<-started
+		cancel()
+		// Every goroutine of the bubble is blocked: the caller has returned
+		// without the native call finishing. Fake time does not advance, so
+		// the bound is the bubble's own quiescence, not a wall-clock timeout.
+		synctest.Wait()
+		select {
+		case err := <-errc:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("err = %v; want context.Canceled", err)
+			}
+		default:
+			t.Fatal("awaitNativeCall did not return after cancel while the native call was held")
+		}
+		select {
+		case <-finished:
+			t.Fatal("the native call was stopped; it must keep running")
+		default:
+		}
+		// Release the call after the caller returned. Once the bubble is
+		// quiescent again the callback has returned and its worker goroutine
+		// has published the result and exited; a worker still blocked makes
+		// synctest.Test fail when this function returns.
+		close(release)
+		synctest.Wait()
+		select {
+		case <-finished:
+		default:
+			t.Fatal("the native call did not finish after release")
+		}
+	})
 }
 
 func TestAwaitNativeCallReturnsCauseOnDeadline(t *testing.T) {

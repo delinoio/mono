@@ -585,6 +585,14 @@ func TestPrintTableAlignment(t *testing.T) {
 			want:    "NAME  ROLE\n1\ufe0f\u20e3    owner\nab    owner\n#\ufe0f\u20e3    owner\n1     owner\n",
 		},
 		{
+			// A decomposed Hangul syllable (leading, vowel and trailing jamo)
+			// takes the two cells of its precomposed form.
+			name:    "precomposed and decomposed Hangul",
+			headers: []string{"NAME", "ROLE"},
+			rows:    [][]string{{"\ud55c\uae00", "owner"}, {"\u1112\u1161\u11ab\u1100\u1173\u11af", "owner"}, {"abcd", "owner"}},
+			want:    "NAME  ROLE\n\ud55c\uae00  owner\n\u1112\u1161\u11ab\u1100\u1173\u11af  owner\nabcd  owner\n",
+		},
+		{
 			name:    "ragged ASCII rows",
 			headers: []string{"ID", "NAME", "ROLE"},
 			rows:    [][]string{{"1", "one", "owner"}, {"22", "two"}, {"333", "three", "admin"}, {"solo"}, {"4444", "four", ""}},
@@ -645,6 +653,19 @@ func TestDisplayWidth(t *testing.T) {
 		{"digit with selector stays narrow", "1\ufe0f", 1},
 		{"letter keycap lookalike stays narrow", "a\ufe0f\u20e3", 1},
 		{"keycap needs adjacent selector", "1a\ufe0f\u20e3", 2},
+		{"precomposed Hangul", "\ud55c", 2},
+		{"precomposed Hangul with trailing", "\uac01", 2},
+		{"decomposed Hangul without trailing", "\u1112\u1161", 2},
+		{"decomposed Hangul with trailing", "\u1100\u1161\u11a8", 2},
+		{"precomposed Hangul with trailing jamo", "\uac01\u11a8", 2},
+		{"decomposed Hangul two syllables", "\u1112\u1161\u11ab\u1100\u1173\u11af", 4},
+		{"extended jamo continuation", "\u1100\ud7cb", 2},
+		{"extended leading jamo", "\ua960\u1161", 2},
+		{"lone vowel jamo", "\u1161", 1},
+		{"lone trailing jamo", "\u11a8", 1},
+		{"vowel jamo after ASCII", "a\u1161", 2},
+		{"combining mark keeps Hangul open", "\u1100\u0301\u1161", 2},
+		{"jamo after emoji is not continuation", "\U0001f44d\u1161", 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := displayWidth(tc.in); got != tc.want {

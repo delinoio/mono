@@ -35,6 +35,9 @@ func TestNewRejectsBadExtensionRoutes(t *testing.T) {
 		{"repeated pattern", []string{"POST /hooks/a", "POST /hooks/a"}},
 		{"conflicting pattern", []string{"/hooks/{id}", "/hooks/{name}"}},
 		{"invalid pattern", []string{"GET"}},
+		{"host healthz", []string{"GET example.com/healthz"}},
+		{"host head healthz", []string{"HEAD example.com/healthz"}},
+		{"host catch-all", []string{"example.com/"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -61,6 +64,9 @@ func TestNewKeepsValidRoutesAndHealthz(t *testing.T) {
 		r.Handle("POST /hooks/a", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusAccepted)
 		}))
+		r.Handle("GET api.example.com/hooks/a", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+		}))
 		return nil
 	})
 	if err != nil {
@@ -70,6 +76,13 @@ func TestNewKeepsValidRoutesAndHealthz(t *testing.T) {
 	a.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/hooks/a", nil))
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("extension route = %d", rec.Code)
+	}
+	hostReq := httptest.NewRequest(http.MethodGet, "/hooks/a", nil)
+	hostReq.Host = "api.example.com"
+	rec = httptest.NewRecorder()
+	a.Handler().ServeHTTP(rec, hostReq)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("host-qualified extension route = %d", rec.Code)
 	}
 	rec = httptest.NewRecorder()
 	a.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))

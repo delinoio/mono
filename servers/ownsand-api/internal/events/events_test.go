@@ -163,7 +163,8 @@ func TestRolledBackEventIsNeverDelivered(t *testing.T) {
 // events delivers each of them once, in insert order.
 func TestSeveralEventsInOneTransaction(t *testing.T) {
 	d := dbtest.New(t)
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(t.Context(), eventOrderingTimeout)
+	defer cancel()
 	start, err := events.LatestID(ctx, d.Pool)
 	if err != nil {
 		t.Fatal(err)

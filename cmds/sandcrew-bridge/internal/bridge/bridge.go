@@ -278,6 +278,11 @@ type Bridge struct {
 	// turnSeq numbers the turns. It is the value of the active turn while
 	// turnActive is true and stays at the last turn after it ended.
 	turnSeq uint64
+	// canceledTurn is the turn that cancel_turn canceled. The turn stays
+	// active until the session/prompt response arrives, so a permission request
+	// that the agent sent before the cancel but whose handler runs after it must
+	// settle as cancelled. It is zero until a cancel, and no turn has number zero.
+	canceledTurn uint64
 	// promptSent is closed when the session/prompt of the active turn is
 	// written, so cancel_turn sends session/cancel after it.
 	promptSent        chan struct{}
@@ -317,6 +322,7 @@ func (b *Bridge) run(ctx context.Context) ExitCode {
 
 	log, err := eventlog.Open(filepath.Join(b.cfg.StateDir, EventsFileName), eventlog.Options{
 		Stdout:   b.cfg.Stdout,
+		Context:  ctx,
 		Logger:   b.logger,
 		Now:      b.cfg.Now,
 		OpenFile: b.cfg.OpenEventLog,
@@ -543,17 +549,30 @@ func (b *Bridge) notifyInbox() (*inbox.Notifier, error) {
 func (b *Bridge) loop(ctx context.Context) ExitCode {
 	// Notifications start before the first read of the inbox, so a file
 	// that arrives between them is not missed.
-	interval := b.cfg.PollInterval
-	var notified <-chan struct{}
-	if notifier, err := b.notifyInbox(); err != nil {
-		b.logger.Warn("inbox notifications are not available; polling only", "error", err, "poll_interval", interval.String())
-	} else {
-		defer notifier.Close()
-		notified = notifier.C()
-		interval = b.cfg.FallbackPollInterval
-	}
-	ticker := time.NewTicker(interval)
+	var notifier *inbox.Notifier
+	var notified, lost <-chan struct{}
+	ticker := time.NewTicker(b.cfg.PollInterval)
 	defer ticker.Stop()
+	defer func() {
+		if notifier != nil {
+			notifier.Close()
+		}
+	}()
+	// watch starts the notifications and sets the poll interval to match:
+	// the fallback interval while notifications work, the poll interval
+	// while they do not.
+	watch := func() {
+		n, err := b.notifyInbox()
+		if err != nil {
+			notifier, notified, lost = nil, nil, nil
+			b.logger.Warn("inbox notifications are not available; polling only", "error", err, "poll_interval", b.cfg.PollInterval.String())
+			ticker.Reset(b.cfg.PollInterval)
+			return
+		}
+		notifier, notified, lost = n, n.C(), n.Lost()
+		ticker.Reset(b.cfg.FallbackPollInterval)
+	}
+	watch()
 	b.processInbox()
 	for {
 		select {
@@ -566,6 +585,22 @@ func (b *Bridge) loop(ctx context.Context) ExitCode {
 		case result := <-b.turnDone:
 			b.finishTurn(result, true)
 		case <-notified:
+			b.processInbox()
+		case <-lost:
+			// The platform dropped the watch (the inbox directory was
+			// removed or renamed), so no notification follows. Poll at the
+			// short interval until a new watch runs, and read the
+			// directory now for files that arrived before the loss.
+			b.logger.Warn("inbox notifications were lost; polling and restarting them", "poll_interval", b.cfg.PollInterval.String())
+			notifier.Close()
+			ticker.Reset(b.cfg.PollInterval)
+			notifier, notified, lost = nil, nil, nil
+			if err := b.inbox.Ensure(); err != nil {
+				b.logger.Error("inbox directory cannot be created", "error", err)
+			} else {
+				// Watch before the read, as at the start.
+				watch()
+			}
 			b.processInbox()
 		case <-ticker.C:
 			b.processInbox()
@@ -970,6 +1005,7 @@ func (b *Bridge) cancelTurn(id string) {
 		return
 	}
 	b.queue = nil
+	b.canceledTurn = b.turnSeq
 	b.cancelPendingLocked()
 	sent := b.promptSent
 	b.mu.Unlock()
@@ -1415,8 +1451,8 @@ func (b *Bridge) AdmitPermissionRequest(ctx context.Context) context.Context {
 // RequestPermission implements agent.Handler. In AUTO_APPROVE it allows
 // the request at once and records both events. Otherwise it waits for a
 // permission_answer, a cancel or a switch to AUTO_APPROVE. A request whose
-// turn already ended is answered cancelled without any event, because the
-// events of that turn are complete.
+// turn already ended or was canceled by cancel_turn is answered cancelled
+// without any event, because the events of that turn are complete.
 func (b *Bridge) RequestPermission(ctx context.Context, request acp.RequestPermissionRequest) (acp.PermissionOutcome, error) {
 	requestID := b.cfg.NewID()
 	toolCall, err := normalize.ToolCallUpdate(request.ToolCall)
@@ -1433,6 +1469,16 @@ func (b *Bridge) RequestPermission(ctx context.Context, request acp.RequestPermi
 	if turn, bound := ctx.Value(permissionTurnKey{}).(uint64); bound && (!b.turnActive || b.turnSeq != turn) {
 		b.mu.Unlock()
 		b.logger.Info("permission request of an ended turn was settled without events", "permission_request_id", requestID, "turn", turn)
+		return acp.PermissionOutcome{Outcome: acp.OutcomeCancelled}, nil
+	}
+	if b.turnActive && b.turnSeq == b.canceledTurn {
+		// cancel_turn already answered every pending request of this turn, and
+		// the agent ends the turn with its session/prompt response. Registering
+		// this request would publish a permission_request and a waiting state
+		// for a turn that no longer accepts answers.
+		turn := b.turnSeq
+		b.mu.Unlock()
+		b.logger.Info("permission request of a canceled turn was settled without events", "permission_request_id", requestID, "turn", turn)
 		return acp.PermissionOutcome{Outcome: acp.OutcomeCancelled}, nil
 	}
 	if b.permissionMode == sandcrewv1.PermissionMode_PERMISSION_MODE_AUTO_APPROVE {

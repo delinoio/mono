@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"testing"
 	"unicode/utf8"
+
+	sandcrewv1 "github.com/delinoio/mono/protos/delino/sandcrew/v1"
 )
 
 func TestCompactReplacesInvalidUTF8(t *testing.T) {
@@ -112,6 +114,169 @@ func TestContentBlockRequiresType(t *testing.T) {
 	}
 }
 
+func TestResourceLinkRequiresURIAndName(t *testing.T) {
+	t.Parallel()
+	for _, link := range []string{
+		`{"type":"resource_link","name":"a.go"}`,
+		`{"type":"resource_link","uri":null,"name":"a.go"}`,
+		`{"type":"resource_link","uri":"file:///w/a.go"}`,
+		`{"type":"resource_link","uri":"file:///w/a.go","name":null}`,
+		`{"type":"resource_link","uri":5,"name":"a.go"}`,
+		`{"type":"resource_link","uri":"file:///w/a.go","name":5}`,
+		`{"type":"resource_link"}`,
+	} {
+		for _, update := range []string{
+			`{"sessionUpdate":"agent_message_chunk","content":` + link + `}`,
+			`{"sessionUpdate":"agent_thought_chunk","content":` + link + `}`,
+			`{"sessionUpdate":"user_message_chunk","content":` + link + `}`,
+			`{"sessionUpdate":"tool_call","toolCallId":"t1","content":[{"type":"content","content":` + link + `}]}`,
+			`{"sessionUpdate":"tool_call_update","toolCallId":"t1","content":[{"type":"content","content":` + link + `}]}`,
+		} {
+			if got, err := SessionUpdate(json.RawMessage(update)); err == nil {
+				t.Fatalf("SessionUpdate(%s) = %v, want error", update, got)
+			}
+		}
+	}
+
+	// Explicit empty strings are present, and the optional fields stay optional.
+	for link, want := range map[string]struct{ uri, name string }{
+		`{"type":"resource_link","uri":"","name":""}`:                                                                                  {"", ""},
+		`{"type":"resource_link","uri":"file:///w/a.go","name":"a.go"}`:                                                                {"file:///w/a.go", "a.go"},
+		`{"type":"resource_link","uri":"file:///w/a.go","name":"a.go","title":"A","description":"d","mimeType":"text/x-go","size":12}`: {"file:///w/a.go", "a.go"},
+	} {
+		update, err := SessionUpdate(json.RawMessage(`{"sessionUpdate":"agent_message_chunk","content":` + link + `}`))
+		if err != nil {
+			t.Fatalf("SessionUpdate(%s): %v", link, err)
+		}
+		got := update.Event.GetAgentMessageChunk().GetContent().GetResourceLink()
+		if got == nil || got.GetUri() != want.uri || got.GetName() != want.name {
+			t.Fatalf("SessionUpdate(%s) link = %v, want uri %q name %q", link, got, want.uri, want.name)
+		}
+	}
+}
+
+func TestToolCallTerminalRequiresTerminalID(t *testing.T) {
+	t.Parallel()
+	for _, terminal := range []string{
+		`{"type":"terminal"}`,
+		`{"type":"terminal","terminalId":null}`,
+		`{"type":"terminal","terminalId":42}`,
+		`{"type":"terminal","terminalId":{}}`,
+	} {
+		for _, variant := range []string{"tool_call", "tool_call_update"} {
+			for name, content := range map[string]string{
+				"alone":  `[` + terminal + `]`,
+				"after":  `[{"type":"terminal","terminalId":"term-1"},` + terminal + `]`,
+				"before": `[` + terminal + `,{"type":"terminal","terminalId":"term-1"}]`,
+			} {
+				update := `{"sessionUpdate":"` + variant + `","toolCallId":"t1","content":` + content + `}`
+				if got, err := SessionUpdate(json.RawMessage(update)); err == nil {
+					t.Fatalf("SessionUpdate(%s) %s = %v, want error", update, name, got)
+				}
+			}
+		}
+	}
+
+	// An empty terminalId string is well-formed, and an unknown content type
+	// that carries a null terminalId keeps its JSON.
+	update, err := SessionUpdate(json.RawMessage(`{"sessionUpdate":"tool_call","toolCallId":"t1","content":[{"type":"terminal","terminalId":""},{"type":"terminal","terminalId":"term-2"},{"type":"future","terminalId":null}]}`))
+	if err != nil {
+		t.Fatalf("SessionUpdate(valid terminals): %v", err)
+	}
+	content := update.Event.GetToolCall().GetContent()
+	if len(content) != 3 || content[0].GetTerminal() == nil || content[0].GetTerminal().GetTerminalId() != "" ||
+		content[1].GetTerminal().GetTerminalId() != "term-2" || content[2].GetBlock().GetUnsupported() != `{"type":"future","terminalId":null}` {
+		t.Fatalf("content = %v, want empty and term-2 terminals and one unsupported block", content)
+	}
+}
+
+func TestPlanRequiresEveryEntryField(t *testing.T) {
+	t.Parallel()
+	const complete = `{"content":"Step","priority":"high","status":"pending"}`
+	for _, entry := range []string{
+		`{"priority":"high","status":"pending"}`,
+		`{"content":null,"priority":"high","status":"pending"}`,
+		`{"content":"Step","status":"pending"}`,
+		`{"content":"Step","priority":null,"status":"pending"}`,
+		`{"content":"Step","priority":"high"}`,
+		`{"content":"Step","priority":"high","status":null}`,
+		`{}`,
+	} {
+		for name, entries := range map[string]string{
+			"alone":    `[` + entry + `]`,
+			"after":    `[` + complete + `,` + entry + `]`,
+			"before":   `[` + entry + `,` + complete + `]`,
+			"in a mix": `[` + complete + `,` + entry + `,` + complete + `]`,
+		} {
+			raw := json.RawMessage(`{"entries":` + entries + `}`)
+			if got, err := Plan(raw); err == nil {
+				t.Fatalf("Plan(%s) %s = %v, want error", raw, name, got)
+			}
+		}
+	}
+
+	// An empty array, an empty content string and unknown enum values are
+	// well-formed and keep their previous behavior.
+	plan, err := Plan(json.RawMessage(`{"entries":[]}`))
+	if err != nil || len(plan.GetEntries()) != 0 {
+		t.Fatalf("Plan(empty) = %v, %v, want no entries and no error", plan, err)
+	}
+	plan, err = Plan(json.RawMessage(`{"entries":[{"content":"","priority":"urgent","status":"later"}]}`))
+	if err != nil || len(plan.GetEntries()) != 1 {
+		t.Fatalf("Plan(unknown enums) = %v, %v, want one entry and no error", plan, err)
+	}
+	entry := plan.GetEntries()[0]
+	if entry.GetContent() != "" || entry.GetPriority() != sandcrewv1.PlanEntryPriority_PLAN_ENTRY_PRIORITY_UNSPECIFIED || entry.GetStatus() != sandcrewv1.PlanEntryStatus_PLAN_ENTRY_STATUS_UNSPECIFIED {
+		t.Fatalf("Plan(unknown enums) entry = %v, want empty content and unspecified enums", entry)
+	}
+}
+
+func TestToolCallLocationsRequireObjectWithPath(t *testing.T) {
+	t.Parallel()
+	const complete = `{"path":"/w/a.go","line":3}`
+	for _, location := range []string{
+		`null`,
+		`{}`,
+		`{"line":3}`,
+		`{"path":null,"line":3}`,
+		`{"path":7}`,
+	} {
+		for name, locations := range map[string]string{
+			"alone":  `[` + location + `]`,
+			"after":  `[` + complete + `,` + location + `]`,
+			"before": `[` + location + `,` + complete + `]`,
+		} {
+			call := json.RawMessage(`{"toolCallId":"c1","locations":` + locations + `}`)
+			if got, err := ToolCall(call); err == nil {
+				t.Fatalf("ToolCall(%s) %s = %v, want error", call, name, got)
+			}
+			if got, err := ToolCallUpdate(call); err == nil {
+				t.Fatalf("ToolCallUpdate(%s) %s = %v, want error", call, name, got)
+			}
+		}
+	}
+
+	// A missing, null or empty collection, an omitted or null line and an
+	// empty path string are well-formed and keep their previous behavior.
+	for _, locations := range []string{``, `,"locations":null`, `,"locations":[]`} {
+		call, err := ToolCall(json.RawMessage(`{"toolCallId":"c1"` + locations + `}`))
+		if err != nil || len(call.GetLocations()) != 0 {
+			t.Fatalf("ToolCall(locations%q) = %v, %v, want no locations and no error", locations, call, err)
+		}
+	}
+	update, err := ToolCallUpdate(json.RawMessage(`{"toolCallId":"c1","locations":[]}`))
+	if err != nil || update.GetLocations() == nil || len(update.GetLocations().GetItems()) != 0 {
+		t.Fatalf("ToolCallUpdate(empty locations) = %v, %v, want an empty list that replaces the previous one", update, err)
+	}
+	call, err := ToolCall(json.RawMessage(`{"toolCallId":"c1","locations":[{"path":"/w/a.go"},{"path":"","line":null},{"path":"/w/b.go","line":9}]}`))
+	if err != nil || len(call.GetLocations()) != 3 {
+		t.Fatalf("ToolCall(locations) = %v, %v, want three locations", call, err)
+	}
+	if got := call.GetLocations(); got[0].GetPath() != "/w/a.go" || got[0].Line != nil || got[1].GetPath() != "" || got[1].Line != nil || got[2].GetPath() != "/w/b.go" || got[2].GetLine() != 9 {
+		t.Fatalf("ToolCall(locations) = %v, want paths with optional lines kept", got)
+	}
+}
+
 func TestConfigOptionsRequireTypedCurrentValue(t *testing.T) {
 	t.Parallel()
 
@@ -137,6 +302,24 @@ func TestConfigOptionsRequireTypedCurrentValue(t *testing.T) {
 		"group with null options":      `{"id":"model","type":"select","currentValue":"opus","options":[{"group":"g","name":"G","options":null}]}`,
 		"null choice in nested group":  `{"id":"model","type":"select","currentValue":"opus","options":[{"group":"a","options":[{"group":"b","options":[null]}]}]}`,
 		"choice that is not an object": `{"id":"model","type":"select","currentValue":"opus","options":["opus"]}`,
+
+		"option without name":              `{"id":"model","type":"select","currentValue":"opus","options":[]}`,
+		"option with null name":            `{"id":"model","name":null,"type":"select","currentValue":"opus","options":[]}`,
+		"option with non-string name":      `{"id":"model","name":3,"type":"select","currentValue":"opus","options":[]}`,
+		"boolean option without name":      `{"id":"fast","type":"boolean","currentValue":true}`,
+		"boolean option with null name":    `{"id":"fast","name":null,"type":"boolean","currentValue":true}`,
+		"typeless option without name":     `{"id":"legacy","options":[]}`,
+		"choice without name":              `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{"value":"opus"}]}`,
+		"choice with null name":            `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{"value":"opus","name":null}]}`,
+		"choice with non-string name":      `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{"value":"opus","name":1}]}`,
+		"choice without value":             `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{"name":"Opus"}]}`,
+		"choice with null value":           `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{"value":null,"name":"Opus"}]}`,
+		"choice with non-string value":     `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{"value":true,"name":"Opus"}]}`,
+		"choice without both":              `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{}]}`,
+		"later choice without name":        `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{"value":"opus","name":"Opus"},{"value":"b"}]}`,
+		"grouped choice without name":      `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{"group":"g","name":"G","options":[{"value":"opus"}]}]}`,
+		"grouped choice without value":     `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{"group":"g","name":"G","options":[{"name":"Opus"}]}]}`,
+		"nested grouped choice null value": `{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{"group":"a","options":[{"group":"b","options":[{"value":null,"name":"Opus"}]}]}]}`,
 	} {
 		if _, err := ConfigOptions([]json.RawMessage{json.RawMessage(raw)}); err == nil {
 			t.Errorf("%s: ConfigOptions accepted %s", name, raw)
@@ -144,13 +327,15 @@ func TestConfigOptionsRequireTypedCurrentValue(t *testing.T) {
 	}
 
 	options, err := ConfigOptions([]json.RawMessage{
-		json.RawMessage(`{"id":"fast","type":"boolean","currentValue":false}`),
-		json.RawMessage(`{"id":"model","type":"select","currentValue":"opus","options":[{"value":"opus","name":"Opus"}]}`),
-		json.RawMessage(`{"id":"legacy","options":[]}`),
-		json.RawMessage(`{"id":"grouped","type":"select","currentValue":"b","options":[{"group":"g","name":"G","options":[{"value":"a","name":"A"},{"value":"b","name":"B"}]},{"value":"c","name":"C"}]}`),
-		json.RawMessage(`{"id":"empty","type":"select","currentValue":"","options":[]}`),
+		json.RawMessage(`{"id":"fast","name":"Fast","type":"boolean","currentValue":false}`),
+		json.RawMessage(`{"id":"model","name":"Model","type":"select","currentValue":"opus","options":[{"value":"opus","name":"Opus"}]}`),
+		json.RawMessage(`{"id":"legacy","name":"Legacy","options":[]}`),
+		json.RawMessage(`{"id":"grouped","name":"Grouped","type":"select","currentValue":"b","options":[{"group":"g","name":"G","options":[{"value":"a","name":"A"},{"value":"b","name":"B"}]},{"value":"c","name":"C"}]}`),
+		json.RawMessage(`{"id":"empty","name":"Empty","type":"select","currentValue":"","options":[]}`),
+		// An explicit empty string is a valid label and value.
+		json.RawMessage(`{"id":"blank","name":"","type":"select","currentValue":"","options":[{"value":"","name":""},{"group":"g","options":[{"value":"x","name":""}]}]}`),
 	})
-	if err != nil || len(options) != 5 {
+	if err != nil || len(options) != 6 {
 		t.Fatalf("valid options = %v, %v", options, err)
 	}
 	if got := len(options[3].Option.GetValues()); got != 3 {

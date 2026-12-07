@@ -255,6 +255,9 @@ func TestFakeAgentReportSequenceIncreasesOnEveryReport(t *testing.T) {
 	reports := make(chan *ownsandv1.StateReport, reportCount)
 	handler := connect.NewBidiStreamHandler(ownsandv1connect.AgentServiceChannelProcedure,
 		func(_ context.Context, stream *connect.BidiStream[ownsandv1.ChannelRequest, ownsandv1.ChannelResponse]) error {
+			// Closing the channel when the handler exits lets the test stop
+			// waiting if the stream ends before every report arrives.
+			defer close(reports)
 			for range reportCount {
 				req, err := stream.Receive()
 				if err != nil {
@@ -292,8 +295,16 @@ func TestFakeAgentReportSequenceIncreasesOnEveryReport(t *testing.T) {
 		}
 	}
 	for i, want := range sent {
-		if got := (<-reports).GetReportSequence(); got != want {
-			t.Errorf("report %d carried sequence %d, want %d", i, got, want)
+		select {
+		case report, ok := <-reports:
+			if !ok {
+				t.Fatalf("the server received %d state reports, want %d", i, len(sent))
+			}
+			if got := report.GetReportSequence(); got != want {
+				t.Errorf("report %d carried sequence %d, want %d", i, got, want)
+			}
+		case <-ctx.Done():
+			t.Fatalf("the server received %d state reports before the timeout, want %d", i, len(sent))
 		}
 	}
 }
@@ -389,5 +400,43 @@ func TestFakeAgentSnapshotResultIsAClone(t *testing.T) {
 	stored := a.snapshots["test-snapshot"]
 	if stored.GetGuestOs() != ownsandv1.GuestOs_GUEST_OS_LINUX || !stored.GetHasMemoryState() || stored.GetSizeBytes() != 3<<20 || string(stored.GetMacosHardwareModel()) != "model" {
 		t.Errorf("stored snapshot changed with the result: %v", stored)
+	}
+}
+
+// TestFakeAgentImportSnapshotResultIsAClone checks that an edit of the import
+// result changes neither the command that the agent received, nor the stored
+// inventory, nor the next state report.
+func TestFakeAgentImportSnapshotResultIsAClone(t *testing.T) {
+	t.Parallel()
+
+	const snapshotID = "test-snapshot"
+	a, report := newReportingAgent(t)
+	command := &ownsandv1.ImportSnapshotCommand{Snapshot: &ownsandv1.SnapshotStateEntry{
+		SnapshotId: snapshotID,
+		SizeBytes:  123,
+		Resources:  &ownsandv1.Resources{VcpuCount: 2},
+	}}
+	want := proto.Clone(command.GetSnapshot()).(*ownsandv1.SnapshotStateEntry)
+
+	result := a.DefaultAnswer(&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_ImportSnapshot{
+		ImportSnapshot: command,
+	}}).GetImportSnapshot().GetSnapshot()
+	if !proto.Equal(result, want) {
+		t.Fatalf("import result = %v, want %v", result, want)
+	}
+	result.SizeBytes = 1
+	result.Resources.VcpuCount = 99
+
+	if !proto.Equal(command.GetSnapshot(), want) {
+		t.Errorf("import command after result mutation = %v, want %v", command.GetSnapshot(), want)
+	}
+	a.mu.Lock()
+	stored := a.snapshots[snapshotID]
+	a.mu.Unlock()
+	if !proto.Equal(stored, want) {
+		t.Errorf("stored snapshot after result mutation = %v, want %v", stored, want)
+	}
+	if got := report().GetSnapshots(); len(got) != 1 || !proto.Equal(got[0], want) {
+		t.Errorf("reported snapshots after result mutation = %v, want [%v]", got, want)
 	}
 }

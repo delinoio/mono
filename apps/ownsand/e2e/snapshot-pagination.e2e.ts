@@ -2,6 +2,7 @@
 import { Code } from "@connectrpc/connect";
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
+import { waitForDialogExit } from "./dialog-exit.ts";
 import { POLL_INTERVAL_MS } from "../src/api.ts";
 import {
   FIRST_COLLIDING_SNAPSHOT_ID,
@@ -115,6 +116,104 @@ describe("template deletion", () => {
           .getByText("It was not found, or you no longer have access to it."),
       ).toBeVisible();
       await app.screenshot("stale-template-delete");
+    },
+  );
+});
+
+describe("focus after a template deletion removed the opener", () => {
+  const title = "Delete the template node-24-toolchain?";
+  const target = /^Delete template node-24-toolchain from snapshot/;
+  const refresh = "hold-initial-ListTemplates";
+
+  /** Whether the Snapshots heading holds the focus and is not a Tab stop. */
+  const headingFocused = (browser: { evaluate<T>(fn: () => T): Promise<T> }) =>
+    browser.evaluate(() => {
+      const heading = document.querySelector("main h1");
+      return (
+        heading !== null &&
+        heading.textContent === "Snapshots" &&
+        document.activeElement === heading &&
+        heading.getAttribute("tabindex") === "-1"
+      );
+    });
+
+  /** Confirms the deletion while the list refresh is held, and waits for the exit. */
+  const deleting = pagedSources.extend<{
+    deleteWithHeldRefresh: () => Promise<void>;
+  }>({
+    deleteWithHeldRefresh: async ({ browser, screen, sources }, use) => {
+      await use(async () => {
+        await sources.open("snapshots");
+        const opener = screen.getByRole("button", target);
+        await expect(opener).toBeVisible();
+        await sources.hold(refresh);
+        await opener.tap();
+        const confirmation = screen.getByRole("alertdialog", title);
+        await confirmation.getByRole("button", "Delete template").tap();
+        await expect(confirmation).toBeHidden();
+        await expect.poll(() => sources.value(refresh)).toBe("held");
+        await waitForDialogExit(browser);
+      });
+    },
+  });
+
+  deleting(
+    "moves the focus to the Snapshots heading once the refresh after the exit removes the row",
+    async ({ app, browser, deleteWithHeldRefresh, screen, sources }) => {
+      await deleteWithHeldRefresh();
+      const opener = screen.getByRole("button", target);
+      // The exit finished first: the SDK returned the focus to the opener.
+      await expect(opener).toBeFocused();
+      const scrollBefore = await browser.evaluate(() => window.scrollY);
+      await sources.release(refresh);
+      await expect(opener).toHaveCount(0);
+      await expect.poll(() => headingFocused(browser)).toEqual(true);
+      expect(await browser.evaluate(() => window.scrollY)).toBe(scrollBefore);
+      await app.screenshot("template-delete-focus-heading");
+    },
+  );
+
+  deleting(
+    "moves the focus to the heading with reduced motion",
+    async ({ app, browser, deleteWithHeldRefresh, screen, sources }) => {
+      await browser.emulateMedia({ reducedMotion: "reduce" });
+      await deleteWithHeldRefresh();
+      const opener = screen.getByRole("button", target);
+      await sources.release(refresh);
+      await expect(opener).toHaveCount(0);
+      await expect.poll(() => headingFocused(browser)).toEqual(true);
+      await app.screenshot("template-delete-focus-heading-reduced-motion");
+    },
+  );
+
+  deleting(
+    "keeps the focus on a control that the user focused before the refresh",
+    async ({ browser, deleteWithHeldRefresh, screen, sources }) => {
+      await deleteWithHeldRefresh();
+      const other = screen.getByRole(
+        "button",
+        /^Delete template Template 002 /,
+      );
+      await other.focus();
+      await expect(other).toBeFocused();
+      await sources.release(refresh);
+      await expect(screen.getByRole("button", target)).toHaveCount(0);
+      await expect(other).toBeFocused();
+      expect(await headingFocused(browser)).toBe(false);
+    },
+  );
+
+  pagedSources(
+    "keeps the focus on the opener when the deletion is cancelled",
+    async ({ browser, screen, sources }) => {
+      await sources.open("snapshots");
+      const opener = screen.getByRole("button", target);
+      await opener.tap();
+      const confirmation = screen.getByRole("alertdialog", title);
+      await confirmation.getByRole("button", "Cancel").tap();
+      await expect(confirmation).toBeHidden();
+      await waitForDialogExit(browser);
+      await expect(opener).toBeFocused();
     },
   );
 });

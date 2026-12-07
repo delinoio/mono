@@ -64,6 +64,48 @@ describe("sign-in after a direct action fails", () => {
     await expect(html).toHaveAttribute("data-action-attempts", "1");
   });
 
+  test("two sign-in controls on one page share one attempt", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/action-sign-in.html?lists");
+    const controls = screen.getByRole("button", SIGN_IN);
+    await expect(controls).toHaveCount(2);
+    const html = browser.locator("html");
+
+    await controls.first().tap();
+    await expect(html).toHaveAttribute("data-sign-in-attempts", "1");
+    // The second control joins the attempt in progress and starts no new one.
+    await browser.evaluate(() => {
+      const buttons = document.querySelectorAll<HTMLButtonElement>(
+        "main .notice button",
+      );
+      if (buttons.length !== 2) throw new Error("Missing sign-in buttons");
+      buttons[1]?.click();
+      return null;
+    });
+    await expect(html).toHaveAttribute("data-sign-in-attempts", "1");
+    await app.screenshot("two-sign-in-controls-pending");
+
+    await settleSignIn(browser, false);
+    const failure = screen.getByText(
+      "Sign-in did not start. Check your connection and try again.",
+    );
+    await expect(failure.first()).toBeVisible();
+    await expect(controls.first()).toBeEnabled();
+    await expect(controls.last()).toBeEnabled();
+    await app.screenshot("two-sign-in-controls-failed");
+
+    // A later activation of the other control starts a new attempt.
+    await controls.last().tap();
+    await expect(failure).toHaveCount(0);
+    await expect(html).toHaveAttribute("data-sign-in-attempts", "2");
+    await settleSignIn(browser, true);
+    await expect(controls.last()).toBeEnabled();
+    await expect(html).toHaveAttribute("data-sign-in-attempts", "2");
+  });
+
   test("a policy save keeps the draft and offers sign-in on this visit", async ({
     app,
     browser,

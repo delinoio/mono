@@ -77,13 +77,19 @@ func (f *fakeCleanupT) runCleanups() {
 
 // TestStartWorkerJoinsWorkerAfterEarlyFailure simulates a helper that fails
 // after the worker started: the worker blocks until the test releases it, and
-// cleanup alone must release it and wait for it to return.
+// cleanup alone must release it by calling the unblock callback, and wait for
+// it to return. Cancelling the context also ends the worker, so the test
+// records that the callback ran and that it closed the gate.
 func TestStartWorkerJoinsWorkerAfterEarlyFailure(t *testing.T) {
 	t.Parallel()
 	fake := &fakeCleanupT{}
 	gate := make(chan struct{})
-	var finished atomic.Bool
-	result := startWorker(fake, t.Context(), onceFunc(func() { close(gate) }), func(ctx context.Context) error {
+	var finished, unblocked atomic.Bool
+	unblock := onceFunc(func() {
+		unblocked.Store(true)
+		close(gate)
+	})
+	result := startWorker(fake, t.Context(), unblock, func(ctx context.Context) error {
 		select {
 		case <-gate:
 		case <-ctx.Done():
@@ -95,6 +101,14 @@ func TestStartWorkerJoinsWorkerAfterEarlyFailure(t *testing.T) {
 	fake.runCleanups()
 	if !finished.Load() {
 		t.Fatal("cleanup returned before the worker finished")
+	}
+	if !unblocked.Load() {
+		t.Fatal("cleanup did not call the unblock callback")
+	}
+	select {
+	case <-gate:
+	default:
+		t.Fatal("cleanup did not release the gate")
 	}
 	if len(fake.errs) != 0 {
 		t.Fatalf("cleanup reported %v", fake.errs)

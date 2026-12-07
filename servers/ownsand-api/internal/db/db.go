@@ -179,9 +179,15 @@ func (d *DB) Close() {
 // and pgxpool starts its initial preconnects (pool_min_conns and
 // pool_min_idle_conns) with a context that the caller cannot cancel, so a
 // stalled endpoint would hold Close for the connect timeout. abort closes
-// those connections and refuses new dials; established connections are not
-// touched, so graceful shutdown of in-use connections is unchanged.
+// those connections, cancels the lookups and dials that are still running
+// and refuses new ones; established connections are not touched, so graceful
+// shutdown of in-use connections is unchanged.
 type dialTracker struct {
+	// ctx has the pool-scoped lifetime of the tracked lookups and dials. It
+	// ends when abort runs, and each lookup and dial context ends with it.
+	ctx    context.Context
+	cancel context.CancelFunc
+
 	mu      sync.Mutex
 	aborted bool
 	pending map[*trackedConn]struct{}
@@ -189,22 +195,61 @@ type dialTracker struct {
 
 var errDialAborted = errors.New("database pool closed while connecting")
 
-// trackPoolDials wraps the dial function and the AfterConnect hook of cfg.
+// scoped returns ctx that also ends when the tracker aborts, and the function
+// that releases it. It reports false once the tracker is aborted.
+func (t *dialTracker) scoped(ctx context.Context) (context.Context, func(), bool) {
+	t.mu.Lock()
+	aborted := t.aborted
+	t.mu.Unlock()
+	if aborted {
+		return ctx, func() {}, false
+	}
+	// The derived context keeps the deadline and the values of ctx. A
+	// connection that the dial returned does not depend on it afterwards.
+	scoped, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(t.ctx, cancel)
+	return scoped, func() {
+		stop()
+		cancel()
+	}, true
+}
+
+// trackPoolDials wraps the lookup function, the dial function and the
+// AfterConnect hook of cfg.
 func trackPoolDials(cfg *pgxpool.Config) *dialTracker {
 	t := &dialTracker{pending: make(map[*trackedConn]struct{})}
+	t.ctx, t.cancel = context.WithCancel(context.Background())
+	lookup := cfg.ConnConfig.LookupFunc
+	if lookup == nil {
+		lookup = net.DefaultResolver.LookupHost
+	}
+	cfg.ConnConfig.LookupFunc = func(ctx context.Context, host string) ([]string, error) {
+		scoped, release, ok := t.scoped(ctx)
+		if !ok {
+			return nil, errDialAborted
+		}
+		defer release()
+		addrs, err := lookup(scoped, host)
+		if err != nil && t.ctx.Err() != nil {
+			return nil, errDialAborted
+		}
+		return addrs, err
+	}
 	dial := cfg.ConnConfig.DialFunc
 	if dial == nil {
 		dial = (&net.Dialer{}).DialContext
 	}
 	cfg.ConnConfig.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		t.mu.Lock()
-		aborted := t.aborted
-		t.mu.Unlock()
-		if aborted {
+		scoped, release, ok := t.scoped(ctx)
+		if !ok {
 			return nil, errDialAborted
 		}
-		conn, err := dial(ctx, network, addr)
+		defer release()
+		conn, err := dial(scoped, network, addr)
 		if err != nil {
+			if t.ctx.Err() != nil {
+				return nil, errDialAborted
+			}
 			return nil, err
 		}
 		tc := &trackedConn{Conn: conn, tracker: t}
@@ -247,14 +292,16 @@ func (t *dialTracker) settle(tc *trackedConn) {
 	t.mu.Unlock()
 }
 
-// abort closes the connections that are still connecting and makes later
-// dials fail. It is safe to call more than once and on a nil tracker.
+// abort cancels the lookups and dials that are still running, closes the
+// connections that are still connecting and makes later lookups and dials
+// fail. It is safe to call more than once and on a nil tracker.
 func (t *dialTracker) abort() {
 	if t == nil {
 		return
 	}
 	t.mu.Lock()
 	t.aborted = true
+	t.cancel()
 	pending := t.pending
 	t.pending = make(map[*trackedConn]struct{})
 	t.mu.Unlock()

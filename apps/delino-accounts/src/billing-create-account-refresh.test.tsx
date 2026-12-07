@@ -130,6 +130,7 @@ describe("billing account creation", () => {
         release = resolve;
       }),
     );
+    const listReadsBeforeCreate = calls(api, "ListBillingAccounts").length;
     try {
       await type(input, "Northwind");
       await click(
@@ -142,6 +143,13 @@ describe("billing account creation", () => {
         await screen.findByRole("heading", { name: "Northwind", level: 1 }),
       ).toBeTruthy();
       expect(screen.queryByRole("dialog")).toBeNull();
+      // Creation launched the refresh, and its request entered the gate that
+      // is still held, so the refresh is pending rather than skipped.
+      await waitFor(() =>
+        expect(calls(api, "ListBillingAccounts")).toHaveLength(
+          listReadsBeforeCreate + 1,
+        ),
+      );
       expect(calls(api, "CreateBillingAccount")).toEqual([
         expect.objectContaining({ name: "Northwind" }),
       ]);

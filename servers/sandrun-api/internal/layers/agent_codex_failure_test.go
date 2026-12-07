@@ -290,8 +290,6 @@ func TestCodexSessionFailedReleasesComputeDuringDispatch(t *testing.T) {
 			query = "SELECT " + work.RequestColumns + " FROM requests WHERE organization_id = $1 AND request_id = $2"
 		}
 		t.Run(name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-			defer cancel()
 			gate := &codexFailureGate{query: query, afterRead: dispatchFirst, reached: make(chan struct{}), resume: make(chan struct{})}
 			resume := sync.OnceFunc(func() { close(gate.resume) })
 			defer resume()
@@ -301,13 +299,15 @@ func TestCodexSessionFailedReleasesComputeDuringDispatch(t *testing.T) {
 				// The gated operation keeps its connection while the other
 				// operation needs one, so a one-connection URL must not apply.
 				cfg.MaxConns = max(cfg.MaxConns, 2)
-				pool, err := pgxpool.NewWithConfig(ctx, cfg)
+				pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
 				if err != nil {
 					t.Fatal(err)
 				}
 				t.Cleanup(pool.Close)
 				o.DB = &db.DB{Pool: pool}
 			})
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
 			_, err := w.env.User(w.org.Admin).Profile.UpdateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.UpdateRunnerProfileRequest{
 				OrganizationId: w.org.ID, RunnerProfileId: w.profileID, Profile: &sandrunv1.RunnerProfile{WarmCount: 1},
 				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"warm_count"}},

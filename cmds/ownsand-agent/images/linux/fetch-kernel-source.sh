@@ -14,6 +14,8 @@
 #   verified before an atomic rename publishes it. Both paths are on one
 #   file system, so no build sees a partial archive. A failed download or
 #   checksum mismatch leaves the published path untouched.
+# - A relative cache directory may start with a hyphen; the helper treats it
+#   as a directory name, not as an option.
 # - A directory at the archive path stays untouched, even if it appears
 #   during the download. The helper reports the conflict and exits nonzero.
 #   It removes its staging directory on exit, including on INT and TERM, from
@@ -34,6 +36,13 @@ version="$1"
 sha256="$2"
 url="$3"
 cache="$4"
+# Qualify a relative cache directory so a leading dash is part of the directory
+# name and never an option of mkdir, mktemp or mv. An empty value stays as is
+# and fails at mkdir, as before.
+case "$cache" in
+  /* | "") ;;
+  *) cache="./$cache" ;;
+esac
 
 archive_name="linux-$version.tar.xz"
 archive="$cache/$archive_name"
@@ -88,7 +97,7 @@ cancel_download() {
 trap 'cancel_download 130' INT
 trap 'cancel_download 143' TERM
 
-mkdir -p "$cache"
+mkdir -p -- "$cache"
 # Hands a private stage to the caller that started the build. A container that
 # runs as root under rootful Docker without user namespace remapping creates the
 # stage as a root-owned 0700 directory inside a bind mount, and the caller could

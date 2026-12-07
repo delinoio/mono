@@ -25,7 +25,7 @@
 # 2.1.299 (the orchestrator flag --shutdown-drain-sec) and copy
 # platforms["linux-x64"].checksum of its manifest.json into CLAUDE_SHA256.
 # The native build needs glibc, so the runtime base is distroless/cc.
-FROM debian:12-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc AS claude
+FROM debian:12-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS claude
 ARG CLAUDE_VERSION=2.1.323
 ARG CLAUDE_SHA256=604d29a6869409106b6a1110bdadcc8b72e8654a5a865d23258f938a696e348e
 # Fingerprint of "Anthropic Claude Code Release Signing <security@anthropic.com>".

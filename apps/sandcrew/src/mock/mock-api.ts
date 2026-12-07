@@ -151,6 +151,12 @@ const LONG_RESOURCE_TITLE = "r".repeat(300);
 const LONG_UPLOAD_TEST_PATH =
   "uploader/internal/integration/storage/retry/scenarios/concurrentmultipartuploadretrytiming_test.go";
 
+/**
+ * A thought line without a break opportunity: the end-to-end suite expands the
+ * seeded thought at 320 px and checks that the token wraps inside the chat.
+ */
+const LONG_THOUGHT_TOKEN = "W".repeat(256);
+
 /** The message of the SandRun session limit (control plane contract). */
 export const SESSION_LIMIT_MESSAGE =
   "You have reached the session limit of this organization. Delete a session or ask an administrator.";
@@ -844,7 +850,9 @@ export function createMockTransport(
       { case: "sessionState", value: { state: AgentActivity.WORKING } },
       {
         case: "agentThoughtChunk",
-        value: text("The test probably races with the retry timer."),
+        value: text(
+          `The test probably races with the retry timer.\n\n${LONG_THOUGHT_TOKEN}`,
+        ),
       },
       {
         case: "plan",
@@ -1371,8 +1379,12 @@ export function createMockTransport(
     }
     let parsed: unknown;
     try {
+      // ignoreBOM keeps a leading UTF-8 byte order mark in the decoded text so
+      // JSON.parse rejects it, as the control plane does.
       parsed = JSON.parse(
-        new TextDecoder("utf-8", { fatal: true }).decode(value),
+        new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+          value,
+        ),
       );
     } catch {
       throw new ConnectError(
@@ -1518,8 +1530,14 @@ export function createMockTransport(
     append(record, { case: "turnEnded", value: { stopReason } });
     if (!isCurrent) return;
     // A queued prompt starts at once, so the session never reports idle
-    // between the two turns.
-    if (startNextPrompt(record) || record.pendingInputs[0]?.startsTurn) return;
+    // between the two turns. A held input that starts a turn counts even
+    // when held inputs that do not start one (a mode change) sit before it.
+    if (
+      startNextPrompt(record) ||
+      record.pendingInputs.some((input) => input.startsTurn)
+    ) {
+      return;
+    }
     append(record, {
       case: "sessionState",
       value: { state: AgentActivity.IDLE },
@@ -1576,7 +1594,11 @@ export function createMockTransport(
     const { permissionRequestId, toolCallId } = turn.permission;
     turn.permission = undefined;
     record.permissionTurns.delete(permissionRequestId);
-    if (!autoApproved) record.activeTurn = turn;
+    // An answered turn becomes the active turn again only when no other turn
+    // is active. A newer turn that replaced this one keeps the Stop target.
+    if (!autoApproved && record.activeTurn === undefined) {
+      record.activeTurn = turn;
+    }
     append(record, {
       case: "permissionResponse",
       value: {
@@ -2245,6 +2267,14 @@ export function createMockTransport(
             Code.InvalidArgument,
           );
         }
+        // A NUL cannot be part of an environment value, so the bridge exec
+        // could not pass it on. Reject it before any row changes.
+        if (req.value.includes("\u0000")) {
+          throw new ConnectError(
+            "the secret value must not contain a NUL character",
+            Code.InvalidArgument,
+          );
+        }
         // The value itself is never kept: only its encoded size, which
         // CreateSession needs for the combined environment limit.
         const valueBytes = utf8.encode(req.value).byteLength;
@@ -2484,10 +2514,12 @@ export function createMockTransport(
           (fixture === SessionRefreshFixture.SnapshotFirst ||
             fixture === SessionRefreshFixture.WatchFirst)
         ) {
+          // Both waits end when this request is canceled, so a canceled list
+          // does not stay pending until the fixture event arrives.
           const release =
             fixture === SessionRefreshFixture.WatchFirst
               ? waitForSnapshotRelease(HeldSnapshot.SessionList, signal)
-              : deletedBeforeRegistration;
+              : waitUnlessAborted(deletedBeforeRegistration, signal);
           captureListSnapshot();
           await release;
         }
@@ -2555,7 +2587,11 @@ export function createMockTransport(
           options.chatActionFixture?.() === ChatActionFixture.HoldResume &&
           req.sessionId === MOCK_IDS.pausedSession
         ) {
-          await pausedSessionWatched;
+          await waitUnlessAborted(pausedSessionWatched, signal);
+          // A canceled resume must not start the session or change its state.
+          if (signal.aborted) {
+            throw new ConnectError("the request was canceled", Code.Canceled);
+          }
           const release = waitForActionRelease(signal);
           void resume(record, async () => {
             startTurn(record);

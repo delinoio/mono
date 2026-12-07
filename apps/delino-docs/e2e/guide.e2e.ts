@@ -134,6 +134,63 @@ describe("Guide sidebar keyboard navigation", () => {
     await expect(browser.locator(sidebar)).not.toHaveAttribute("inert", "");
   });
 
+  for (const wideWidth of [1024, 1440]) {
+    test(`releases the body scroll lock when an open drawer widens to ${wideWidth}px`, async ({
+      app,
+      browser,
+    }) => {
+      await browser.setViewport({ width: 375, height: 800 });
+      await app.open("/guide/introduction");
+      const bodyOverflow = () =>
+        browser.evaluate(() => document.body.style.overflow);
+
+      await browser.locator(".rp-sidebar-menu__left").click();
+      await expect(browser.locator(openSidebar)).toBeVisible();
+      await expect.poll(bodyOverflow).toBe("hidden");
+
+      // Widen without a click or navigation: the drawer no longer exists, so
+      // the Guide page body must scroll again.
+      await browser.setViewport({ width: wideWidth, height: 800 });
+      await expect.poll(bodyOverflow).toBe("");
+      await expect(browser.locator(backdrop)).toHaveCount(0);
+
+      // Narrow again: the drawer starts closed and opens and closes normally.
+      await browser.setViewport({ width: 375, height: 800 });
+      await expect(browser.locator(openSidebar)).toHaveCount(0);
+      await expect.poll(bodyOverflow).toBe("");
+      await browser.locator(".rp-sidebar-menu__left").click();
+      await expect(browser.locator(openSidebar)).toBeVisible();
+      await expect.poll(bodyOverflow).toBe("hidden");
+      await browser.keyboard.press("Escape");
+      await expect(browser.locator(openSidebar)).not.toBeVisible();
+      await expect.poll(bodyOverflow).toBe("");
+    });
+  }
+
+  test("does not lock the body when Menu is activated between 768px and 1280px", async ({
+    app,
+    browser,
+  }) => {
+    await browser.setViewport({ width: 1024, height: 800 });
+    await app.open("/guide/introduction");
+    const bodyOverflow = () =>
+      browser.evaluate(() => document.body.style.overflow);
+
+    const menu = browser.locator(".rp-sidebar-menu__left");
+    await expect(menu).toBeVisible();
+    // The wide sidebar covers the Menu button, so activate it with the
+    // keyboard like a keyboard user would.
+    await focusMenu(browser);
+    await expect(menu).toBeFocused();
+    await browser.keyboard.press("Enter");
+
+    // Menu still marks the sidebar open, but the wide layout has no drawer to
+    // lock the body for, so no backdrop shows and the page keeps scrolling.
+    await expect(browser.locator(openSidebar)).toHaveCount(1);
+    await expect(browser.locator(backdrop)).not.toBeVisible();
+    await expect.poll(bodyOverflow).toBe("");
+  });
+
   test("keeps the drawer and its scroll lock when the header screen closes above it", async ({
     app,
     browser,

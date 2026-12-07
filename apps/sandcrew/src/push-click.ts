@@ -41,41 +41,91 @@ export function isOpenChatMessage(data: unknown): data is OpenChatMessage {
 }
 
 /**
- * Offers `url` to one tab in two phases over a private `MessageChannel`. The
- * tab first answers `{ ready: true }` without navigating. The worker then
- * decides whether this tab is the destination: it posts `{ commit: true }` and
- * the tab navigates only after that message. A tab that answers after the
- * timeout, or after the worker chose another destination, finds a closed port
- * and never receives the commit, so it keeps its route and history.
- *
- * Resolves with the channel port when the tab is ready within `timeoutMs`, and
- * with `undefined` otherwise (the port is closed then). The tab navigates inside
- * the console, so the client URL that the browser reports (the URL at load time
- * for some browsers) does not matter.
+ * One tab's probe of the notification handshake. `ready` resolves with the
+ * channel port when the tab answered `{ ready: true }` within the shared
+ * discovery budget, and with `undefined` otherwise (the port is closed then).
+ * `cancel` closes the port in every state, so a tab that the worker did not
+ * choose can no longer receive a commit.
  */
-function offerToTab(
+interface TabProbe {
+  ready: Promise<MessagePort | undefined>;
+  cancel(): void;
+}
+
+/**
+ * Offers `url` to one tab over a private `MessageChannel` without asking it to
+ * navigate. The tab answers `{ ready: true }` and waits. The worker decides
+ * later whether this tab is the destination: only a `{ commit: true }` message
+ * makes the tab navigate. A tab that answers after the timeout, or after the
+ * worker chose another destination, finds a closed port and never receives the
+ * commit, so it keeps its route and history. The tab navigates inside the
+ * console, so the client URL that the browser reports (the URL at load time for
+ * some browsers) does not matter.
+ */
+function probeTab(
   client: ClickWindowClient,
   url: string,
   timeoutMs: number,
-): Promise<MessagePort | undefined> {
-  return new Promise((resolve) => {
-    const channel = new MessageChannel();
-    const timer = setTimeout(() => finish(false), timeoutMs);
-    function finish(ready: boolean) {
+): TabProbe {
+  const channel = new MessageChannel();
+  let settle: (port: MessagePort | undefined) => void = () => {};
+  const ready = new Promise<MessagePort | undefined>((resolve) => {
+    settle = resolve;
+  });
+  const timer = setTimeout(() => finish(false), timeoutMs);
+  function finish(isReady: boolean) {
+    clearTimeout(timer);
+    channel.port1.onmessage = null;
+    if (isReady) {
+      settle(channel.port1);
+    } else {
+      channel.port1.close();
+      settle(undefined);
+    }
+  }
+  channel.port1.onmessage = (event) =>
+    finish((event.data as { ready?: unknown } | null)?.ready === true);
+  try {
+    const message: OpenChatMessage = { type: OPEN_CHAT_MESSAGE_TYPE, url };
+    client.postMessage(message, [channel.port2]);
+  } catch {
+    finish(false);
+  }
+  return {
+    ready,
+    cancel: () => {
       clearTimeout(timer);
       channel.port1.onmessage = null;
-      if (ready) {
-        resolve(channel.port1);
-      } else {
-        channel.port1.close();
-        resolve(undefined);
-      }
+      channel.port1.close();
+      settle(undefined);
+    },
+  };
+}
+
+/**
+ * Sends `{ commit: true }` and waits for the tab's `{ committed: true }`
+ * acknowledgement, which the tab posts after it navigated. Resolves with
+ * `false` when no acknowledgement arrives within `timeoutMs`, for example
+ * because the tab closed after it answered ready, so the caller can continue
+ * with another tab. Closes the port in every case.
+ */
+function commitToTab(port: MessagePort, timeoutMs: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => finish(false), timeoutMs);
+    function finish(committed: boolean) {
+      clearTimeout(timer);
+      port.onmessage = null;
+      port.close();
+      resolve(committed);
     }
-    channel.port1.onmessage = (event) =>
-      finish((event.data as { ready?: unknown } | null)?.ready === true);
+    port.onmessage = (event) => {
+      if ((event.data as { committed?: unknown } | null)?.committed === true) {
+        finish(true);
+      }
+    };
+    const commit: OpenChatCommit = { commit: true };
     try {
-      const message: OpenChatMessage = { type: OPEN_CHAT_MESSAGE_TYPE, url };
-      client.postMessage(message, [channel.port2]);
+      port.postMessage(commit);
     } catch {
       finish(false);
     }
@@ -83,12 +133,23 @@ function offerToTab(
 }
 
 /**
- * Shows the chat at `rawUrl` after a notification click. The first same-origin
- * tab that is ready in time and whose focus succeeds is told to navigate; only
- * that tab navigates. A tab whose `focus()` rejects counts as a failed attempt
- * and the search continues with the next tab. When no tab succeeds, one new
- * window opens at the URL; a rejection of `openWindow` (a browser denial) is
- * not caught.
+ * Shows the chat at `rawUrl` after a notification click in three phases.
+ *
+ * 1. Discovery: the worker offers the URL to every same-origin tab at once. A
+ *    tab answers `ready` without navigating. All tabs share one budget of
+ *    `timeoutMs`, so silent tabs delay the fallback window by at most that
+ *    budget, however many tabs there are.
+ * 2. Selection: the worker takes the ready tabs in the order they answered. It
+ *    focuses the tab; a `focus()` call that rejects is a failed attempt. Then it
+ *    sends `commit`, and the tab navigates only after that message.
+ * 3. Acknowledgement: the tab confirms with `committed` after it navigated. A
+ *    tab that does not confirm within `timeoutMs` (it closed after it answered
+ *    ready) is a failed attempt, and the worker continues with the next ready
+ *    tab.
+ *
+ * The worker closes the channel of every tab that it did not choose, so those
+ * tabs never receive `commit`. When no tab succeeds, one new window opens at
+ * the URL; a rejection of `openWindow` (a browser denial) is not caught.
  */
 export async function openNotifiedChat(
   clients: ClickClients,
@@ -101,19 +162,30 @@ export async function openNotifiedChat(
     type: "window",
     includeUncontrolled: true,
   });
-  for (const client of windows) {
-    if (new URL(client.url).origin !== origin) continue;
-    const port = await offerToTab(client, url, timeoutMs);
-    if (port === undefined) continue;
-    try {
-      await client.focus();
-    } catch {
-      port.close();
-      continue;
+  const probes = windows
+    .filter((client) => new URL(client.url).origin === origin)
+    .map((client) => ({ client, probe: probeTab(client, url, timeoutMs) }));
+  try {
+    const pending = new Map(
+      probes.map((entry) => [
+        entry,
+        entry.probe.ready.then((port) => ({ entry, port })),
+      ]),
+    );
+    while (pending.size > 0) {
+      const { entry, port } = await Promise.race(pending.values());
+      pending.delete(entry);
+      if (port === undefined) continue;
+      try {
+        await entry.client.focus();
+      } catch {
+        entry.probe.cancel();
+        continue;
+      }
+      if (await commitToTab(port, timeoutMs)) return;
     }
-    const commit: OpenChatCommit = { commit: true };
-    port.postMessage(commit);
-    return;
+  } finally {
+    for (const { probe } of probes) probe.cancel();
   }
   await clients.openWindow(url);
 }

@@ -91,9 +91,16 @@ function requestsCustomPngSizes(options) {
 // DELIDEV_REFRESH_LAUNCHER_ICONS=1, and make the marketing icon opaque after
 // `icon` that writes it (not `icon --png`, which only writes custom sizes).
 // Remove this when the pinned CLI does both itself.
+// Whether the stock CLI only prints help or the version: a help flag after the
+// subcommand, or a root help or version flag before the command word (for
+// example `--help android init`), which the stock CLI handles before it
+// dispatches the subcommand.
 function isHelpRequest() {
-  return tauriOptions.some(
-    (option) => option === "--help" || /^-[dv]*h$/.test(option),
+  return (
+    leadingOptions.some(isHelpOrVersionOption) ||
+    tauriOptions.some(
+      (option) => option === "--help" || /^-[dv]*h$/.test(option),
+    )
   );
 }
 
@@ -267,16 +274,22 @@ function resolveConfig(platformName) {
   }
 }
 
+// Whether an option makes the stock CLI print help or the version and exit
+// before it reads any configuration: the long forms, or a group of the short
+// flags the build commands accept (`-d`, `-v`, `-h`, `-V`) that contains `-h`
+// or `-V` (for example `-dV` or `-vh`).
+function isHelpOrVersionOption(option) {
+  return (
+    option === "--help" ||
+    option === "--version" ||
+    /^-[dvhV]*[hV][dvhV]*$/.test(option)
+  );
+}
+
 function resolveBundleConfig() {
   if (
     (command !== "build" && command !== "bundle") ||
-    [...leadingOptions, ...tauriOptions].some(
-      (option) =>
-        option === "--help" ||
-        /^-[dv]*h$/.test(option) ||
-        option === "--version" ||
-        option === "-V",
-    ) ||
+    [...leadingOptions, ...tauriOptions].some(isHelpOrVersionOption) ||
     tauriOptions.includes("--no-bundle")
   ) {
     return;
@@ -380,6 +393,9 @@ function preserveClears(base, override, additions) {
   return patch;
 }
 
+// Resolves { status, terminated }. `terminated` is false when a cancellation
+// could not verify that the CLI's process group ended, so the caller must keep
+// the files that a surviving process may still use.
 async function runPatchedCli(cli, args, options) {
   // The CLI runs hooks in child shells. Own their process group so
   // terminal Ctrl-C and wrapper-only SIGTERM both reach the entire group.
@@ -402,13 +418,17 @@ async function runPatchedCli(cli, args, options) {
     });
     const result = await Promise.race([closed, cancellation]);
     const interrupted = typeof result === "string" ? result : undefined;
+    let terminated = true;
     if (interrupted && child.pid !== undefined) {
-      await stopProcessGroup(child.pid, interrupted);
+      terminated = await stopProcessGroup(child.pid, interrupted);
     }
     const { code, signal } = await closed;
     if (failure) throw failure;
     const stoppingSignal = interrupted ?? signal;
-    return stoppingSignal ? 128 + constants.signals[stoppingSignal] : code;
+    return {
+      status: stoppingSignal ? 128 + constants.signals[stoppingSignal] : code,
+      terminated,
+    };
   } finally {
     for (const signal of signals) process.off(signal, onSignal);
   }
@@ -445,6 +465,9 @@ async function runNoticeBuild(
   const stagingRoot = windows ? join(tauriSourceDir, "target") : tmpdir();
   if (windows) mkdirSync(stagingRoot, { recursive: true });
   const noticeDir = mkdtempSync(join(stagingRoot, "delidev-cef-"));
+  // Keep the staging directory when a canceled CLI group could not be verified
+  // as ended, because a surviving hook may still read it.
+  let retainNoticeDir = false;
   try {
     const build = config?.build ?? {};
     const key = Object.hasOwn(build, "before-bundle-command")
@@ -564,26 +587,32 @@ async function runNoticeBuild(
       stdio: "inherit",
       shell: false,
     };
+    let outcome;
     if (cli) {
-      process.exitCode = await runPatchedCli(cli, args, options);
+      outcome = await runPatchedCli(cli, args, options);
     } else {
       const cliArgs = [require.resolve("@tauri-apps/cli/tauri.js"), ...args];
       // The stock CLI also runs hooks in child shells, so it needs the same
       // process-group ownership and signal handling as the patched CLI.
-      process.exitCode = await runPatchedCli(
-        process.execPath,
-        cliArgs,
-        options,
+      outcome = await runPatchedCli(process.execPath, cliArgs, options);
+    }
+    process.exitCode = outcome.status;
+    if (!outcome.terminated) {
+      retainNoticeDir = true;
+      console.error(
+        `Could not verify that the Tauri CLI process group ended after SIGKILL. Kept the staging directory ${noticeDir}; remove it after the processes have ended.`,
       );
     }
   } finally {
     // Windows can keep files of a just-terminated process locked for a moment.
-    rmSync(noticeDir, {
-      recursive: true,
-      force: true,
-      maxRetries: 10,
-      retryDelay: 100,
-    });
+    if (!retainNoticeDir) {
+      rmSync(noticeDir, {
+        recursive: true,
+        force: true,
+        maxRetries: 10,
+        retryDelay: 100,
+      });
+    }
   }
 }
 
@@ -609,7 +638,9 @@ try {
   if (resolved?.stageNotices) {
     await runNoticeBuild(resolved, cli);
   } else if (cli) {
-    process.exitCode = await runPatchedCli(cli, args, { stdio: "inherit" });
+    process.exitCode = (
+      await runPatchedCli(cli, args, { stdio: "inherit" })
+    ).status;
   } else {
     if (isMobileInit() && !isHelpRequest() && !mobileHostExisted) {
       // Record the pending install before the stock CLI creates the host, so a

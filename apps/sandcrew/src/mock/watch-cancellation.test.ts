@@ -17,6 +17,7 @@ import {
 } from "@delino/sandcrew-protos/v1/common_pb";
 import {
   ListSessionsRequestSchema,
+  ResumeSessionRequestSchema,
   SessionService,
   WatchSessionRequestSchema,
   WatchSessionsRequestSchema,
@@ -897,7 +898,7 @@ test("watchSession releases a caught-up watch when its session is deleted", asyn
 
 // Call a unary handler directly so the test owns its abort signal.
 function unaryContext(
-  method: "getSession" | "listSessions" | "answerPermission",
+  method: "getSession" | "listSessions" | "answerPermission" | "resumeSession",
 ) {
   return createHandlerContext({
     service: SessionService,
@@ -1028,3 +1029,112 @@ test.each([
     }
   },
 );
+
+test("a held resume canceled before the paused chat is watched leaves it paused", async () => {
+  const fixture = createSessionFixture(0, {
+    chatActionFixture: () => "hold-resume",
+  });
+  const pausedTarget = { ...organization, sessionId: MOCK_IDS.pausedSession };
+  const context = unaryContext("resumeSession");
+  const pending = Promise.resolve(
+    fixture.service.resumeSession(
+      create(ResumeSessionRequestSchema, pausedTarget),
+      context,
+    ),
+  ).catch((error: unknown) => error);
+  // Abort while the held resume still waits for the chat to be watched.
+  context.abort();
+  expect(await pending).toMatchObject({ code: Code.Canceled });
+
+  // Watching the chat afterwards must not release a resume that was canceled.
+  const { stream, context: watchContext } = openWatch(
+    "watchSession",
+    0n,
+    fixture,
+    pausedTarget,
+  );
+  try {
+    let caughtUp = false;
+    while (!caughtUp) {
+      const next = await stream.next();
+      if (next.done) break;
+      caughtUp = next.value?.event?.case === "caughtUp";
+    }
+    expect(caughtUp).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const { session: current } = await fixture.client.getSession(pausedTarget);
+    expect(current?.state).toBe(SessionState.PAUSED);
+  } finally {
+    watchContext.abort();
+  }
+});
+
+// The snapshot-first list waits for a watcher to remove the session, not for a
+// browser event, so it needs its own cancellation coverage.
+function snapshotFirstList() {
+  const { service } = createSessionFixture(0, {
+    sessionRefreshFixture: () => "snapshot-first",
+  });
+  const context = unaryContext("listSessions");
+  const add = rs.spyOn(context.signal, "addEventListener");
+  const remove = rs.spyOn(context.signal, "removeEventListener");
+  const pendingAbortListeners = () =>
+    add.mock.calls.filter(
+      ([type, listener]) =>
+        type === "abort" &&
+        !remove.mock.calls.some(
+          ([removedType, removed]) =>
+            removedType === type && removed === listener,
+        ),
+    ).length;
+  const request = create(ListSessionsRequestSchema, organization);
+  const pending = Promise.resolve(service.listSessions(request, context)).catch(
+    (error: unknown) => error,
+  );
+  return { service, context, pending, pendingAbortListeners };
+}
+
+test("listSessions settles when aborted while waiting for the snapshot-first deletion", async () => {
+  const { context, pending, pendingAbortListeners } = snapshotFirstList();
+  await until(() => pendingAbortListeners() === 1);
+
+  // No watcher ran, so nothing releases the wait except the abort.
+  context.abort();
+  await pending;
+  expect(pendingAbortListeners()).toBe(0);
+});
+
+test("listSessions settles without waiting when already aborted before the snapshot-first wait", async () => {
+  const { service } = createSessionFixture(0, {
+    sessionRefreshFixture: () => "snapshot-first",
+  });
+  const context = unaryContext("listSessions");
+  context.abort();
+  await Promise.resolve(
+    service.listSessions(
+      create(ListSessionsRequestSchema, organization),
+      context,
+    ),
+  );
+});
+
+test("listSessions still waits for the snapshot-first deletion until a watcher claims the fixture", async () => {
+  const fixture = createSessionFixture(undefined, {
+    sessionRefreshFixture: () => "snapshot-first",
+  });
+  let settled = false;
+  const list = fixture.client.listSessions(organization).then((response) => {
+    settled = true;
+    return response;
+  });
+  // Without a watcher or an abort, the list stays pending.
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(settled).toBe(false);
+
+  const { stream, context } = openWatch("watchSessions", 0n, fixture);
+  const pending = stream.next();
+  await list;
+  expect(settled).toBe(true);
+  context.abort();
+  await pending;
+});

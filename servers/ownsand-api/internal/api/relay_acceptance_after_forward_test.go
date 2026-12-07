@@ -189,6 +189,15 @@ func startStalledExecWithTiming(t *testing.T, timing api.RelayTiming, serve func
 func (c *acceptanceCall) waitPhase(phase string, reached <-chan time.Time) (time.Time, error) {
 	select {
 	case at := <-reached:
+		// When the RPC also completed, select picks a ready case at random, so
+		// compare the observation with the completion time like the done case.
+		select {
+		case <-c.done:
+			if at.After(c.result.completedAt) {
+				return time.Time{}, c.completedBefore(phase)
+			}
+		default:
+		}
 		return at, nil
 	case <-c.done:
 		// The observation may already be available when the RPC completes.
@@ -199,13 +208,19 @@ func (c *acceptanceCall) waitPhase(phase string, reached <-chan time.Time) (time
 			}
 		default:
 		}
-		if c.result.err == nil {
-			return time.Time{}, fmt.Errorf("the Exec RPC completed successfully before %s", phase)
-		}
-		return time.Time{}, fmt.Errorf("the Exec RPC completed before %s: %w", phase, c.result.err)
+		return time.Time{}, c.completedBefore(phase)
 	case <-time.After(stalledExecPhaseLimit):
 		return time.Time{}, fmt.Errorf("timed out waiting for Exec %s", phase)
 	}
+}
+
+// completedBefore reports that the RPC completed before the phase. It must be
+// called only after done is closed.
+func (c *acceptanceCall) completedBefore(phase string) error {
+	if c.result.err == nil {
+		return fmt.Errorf("the Exec RPC completed successfully before %s", phase)
+	}
+	return fmt.Errorf("the Exec RPC completed before %s: %w", phase, c.result.err)
 }
 
 func (c *acceptanceCall) releaseBodyAndWaitForEnqueue(t *testing.T) time.Time {
@@ -264,6 +279,47 @@ func requireStalledExecError(t *testing.T, err error, code connect.Code, message
 	var rpcErr *connect.Error
 	if !errors.As(err, &rpcErr) || rpcErr.Code() != code || rpcErr.Message() != message {
 		t.Fatalf("Exec returned %v, want %s with message %q", err, code, message)
+	}
+}
+
+// TestRelayAcceptanceWaitPhaseComparesWithCompletion pins the outcome of
+// waitPhase when both the phase observation and the RPC completion are ready,
+// whichever case the select would pick first.
+func TestRelayAcceptanceWaitPhaseComparesWithCompletion(t *testing.T) {
+	t.Parallel()
+	completedAt := time.Unix(1_000, 0)
+	tests := []struct {
+		name    string
+		at      time.Time
+		wantErr bool
+	}{
+		{name: "phase before completion", at: completedAt.Add(-time.Millisecond)},
+		{name: "phase at completion", at: completedAt},
+		{name: "phase after completion", at: completedAt.Add(time.Millisecond), wantErr: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			// Repeat so that the random choice between the ready select cases
+			// cannot hide a wrong outcome.
+			for range 200 {
+				c := &acceptanceCall{done: make(chan struct{})}
+				c.result = acceptanceResult{completedAt: completedAt}
+				close(c.done)
+				reached := make(chan time.Time, 1)
+				reached <- tc.at
+				got, err := c.waitPhase("test phase", reached)
+				if tc.wantErr {
+					if err == nil || !strings.Contains(err.Error(), "completed successfully before test phase") {
+						t.Fatalf("waitPhase with a phase after completion = %v, %v; want a completed-before error", got, err)
+					}
+					continue
+				}
+				if err != nil || !got.Equal(tc.at) {
+					t.Fatalf("waitPhase = %v, %v; want %v and no error", got, err, tc.at)
+				}
+			}
+		})
 	}
 }
 

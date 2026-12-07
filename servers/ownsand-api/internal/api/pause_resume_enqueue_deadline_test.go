@@ -17,8 +17,11 @@ import (
 // serverDeadlineMs is the Connect timeout that the pause and resume requests
 // carry in these tests. The server applies it to the request context, while
 // the client context stays open, so the client receives the code that the
-// handler returns instead of a client-side deadline error.
-const serverDeadlineMs = 200
+// handler returns instead of a client-side deadline error. It is far longer
+// than the database work that precedes the send, so the deadline ends while
+// the send waits for queue space; assertQueueFullWaitObserved fails the test
+// when it ended earlier.
+const serverDeadlineMs = 5000
 
 // withServerDeadline sets the Connect timeout header on req.
 func withServerDeadline[T any](req *connect.Request[T]) *connect.Request[T] {
@@ -49,6 +52,39 @@ func assertChannelOpen(t *testing.T, agent *testenv.FakeAgent) {
 	}
 }
 
+// observeQueueFullWait returns a channel that receives a value when a send
+// on the channel of agent starts to wait for queue space. Call it after
+// saturate, so the sends that fill the queue are not counted.
+func observeQueueFullWait(t *testing.T, env *testenv.Env, agent *testenv.FakeAgent) <-chan struct{} {
+	t.Helper()
+	conn := env.App.Service.Hub.Get(agent.Device.ID)
+	if conn == nil {
+		t.Fatal("the device has no channel")
+	}
+	waits := make(chan struct{}, 1)
+	conn.SetQueueFullWaitHook(func() {
+		select {
+		case waits <- struct{}{}:
+		default:
+		}
+	})
+	t.Cleanup(func() { conn.SetQueueFullWaitHook(nil) })
+	return waits
+}
+
+// assertQueueFullWaitObserved fails the test when no send reached the
+// queue-full wait, so a result that came from an earlier step (for example a
+// deadline that ended during the database work) cannot pass as the result of
+// the wait.
+func assertQueueFullWaitObserved(t *testing.T, waits <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-waits:
+	default:
+		t.Fatal("the request returned before its send reached the queue-full wait")
+	}
+}
+
 // TestPauseSandboxCallerDeadlineWhileWaitingForQueueSpace checks that a
 // pause whose caller deadline ends while the send waits for queue space
 // returns DeadlineExceeded, leaves the channel open and releases the caller
@@ -59,8 +95,10 @@ func TestPauseSandboxCallerDeadlineWhileWaitingForQueueSpace(t *testing.T) {
 	env.App.Service.Hub.QueueFullWait = committedStateQueueFullWait
 	org, sandboxID, agent := runningSandboxOnAgent(t, env)
 	saturate(t, env, agent)
+	waits := observeQueueFullWait(t, env, agent)
 
 	_, err := org.OwnerClient.Sandbox.PauseSandbox(context.Background(), withServerDeadline(connect.NewRequest(&ownsandv1.PauseSandboxRequest{OrganizationId: org.ID, SandboxId: sandboxID})))
+	assertQueueFullWaitObserved(t, waits)
 	if got := testenv.Code(err); got != connect.CodeDeadlineExceeded {
 		t.Fatalf("PauseSandbox code = %v (%v), want deadline_exceeded", got, err)
 	}
@@ -83,8 +121,10 @@ func TestResumeSandboxCallerDeadlineWhileWaitingForQueueSpace(t *testing.T) {
 	}
 	waitState(t, c, org.ID, sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
 	saturate(t, env, agent)
+	waits := observeQueueFullWait(t, env, agent)
 
 	_, err := c.Sandbox.ResumeSandbox(context.Background(), withServerDeadline(connect.NewRequest(&ownsandv1.ResumeSandboxRequest{OrganizationId: org.ID, SandboxId: sandboxID})))
+	assertQueueFullWaitObserved(t, waits)
 	if got := testenv.Code(err); got != connect.CodeDeadlineExceeded {
 		t.Fatalf("ResumeSandbox code = %v (%v), want deadline_exceeded", got, err)
 	}
@@ -99,6 +139,7 @@ func TestPauseSandboxClosedChannelWhileWaitingForQueueSpace(t *testing.T) {
 	env.App.Service.Hub.QueueFullWait = committedStateQueueFullWait
 	org, sandboxID, agent := runningSandboxOnAgent(t, env)
 	saturate(t, env, agent)
+	waits := observeQueueFullWait(t, env, agent)
 
 	rpcCtx, cancel := context.WithTimeout(context.Background(), rpcTimeout)
 	defer cancel()
@@ -107,8 +148,16 @@ func TestPauseSandboxClosedChannelWhileWaitingForQueueSpace(t *testing.T) {
 		_, err := org.OwnerClient.Sandbox.PauseSandbox(rpcCtx, connect.NewRequest(&ownsandv1.PauseSandboxRequest{OrganizationId: org.ID, SandboxId: sandboxID}))
 		done <- err
 	}()
-	// The attempt is recorded before the send starts to wait.
-	testenv.Eventually(t, "caller pause attempt recorded", func() bool { return pendingCallerPause(t, env, sandboxID) != "" })
+	// The attempt is recorded before the send starts to wait, so the
+	// recorded attempt does not show that the send waits. Close the channel
+	// only after the send reports that it started to wait.
+	select {
+	case <-waits:
+	case err := <-done:
+		t.Fatalf("PauseSandbox returned before its send waited for queue space: %v", err)
+	case <-time.After(rpcTimeout):
+		t.Fatal("the pause send never waited for queue space")
+	}
 	agent.Close()
 	select {
 	case err := <-done:

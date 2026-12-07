@@ -272,8 +272,64 @@ func TestInstallsRuntimeAndAdapter(t *testing.T) {
 	if again != result || srv.requests.Load() != 1 || len(runner.npmRuns) != 1 {
 		t.Fatalf("second install %+v, %d downloads, %d npm runs", again, srv.requests.Load(), len(runner.npmRuns))
 	}
-	if leftovers, _ := filepath.Glob(filepath.Join(installer.AgentsDir, "node", ".*")); len(leftovers) != 0 {
+	if leftovers := installerLeftovers(t, installer.AgentsDir); len(leftovers) != 0 {
 		t.Fatalf("temporary files remain: %v", leftovers)
+	}
+}
+
+// installerLeftovers lists the dot-prefixed entries (".download-*" files and
+// ".staging-*" directories) that an installer leaves in the node runtime
+// directory under agentsDir. It reads the directory literally instead of
+// globbing, so glob metacharacters in the path cannot change the result, and
+// it fails the test on any read error other than a missing directory.
+func installerLeftovers(t *testing.T, agentsDir string) []string {
+	t.Helper()
+
+	nodeDir := filepath.Join(agentsDir, "node")
+	entries, err := os.ReadDir(nodeDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		t.Fatalf("read %s: %v", nodeDir, err)
+	}
+	var leftovers []string
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".") {
+			leftovers = append(leftovers, filepath.Join(nodeDir, entry.Name()))
+		}
+	}
+	return leftovers
+}
+
+func TestInstallerLeftoversReadsTheLiteralDirectory(t *testing.T) {
+	t.Parallel()
+
+	// "fixture[" is an invalid glob pattern, which made filepath.Glob report
+	// no matches and hid leftovers.
+	agentsDir := filepath.Join(t.TempDir(), "fixture[", "agents")
+	nodeDir := filepath.Join(agentsDir, "node")
+	if err := os.MkdirAll(filepath.Join(nodeDir, ".staging-probe"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nodeDir, ".download-probe"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(nodeDir, testVersion), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	want := []string{filepath.Join(nodeDir, ".download-probe"), filepath.Join(nodeDir, ".staging-probe")}
+	if got := installerLeftovers(t, agentsDir); !slices.Equal(got, want) {
+		t.Fatalf("leftovers %v, want %v", got, want)
+	}
+}
+
+func TestInstallerLeftoversIgnoresMissingDirectory(t *testing.T) {
+	t.Parallel()
+
+	if got := installerLeftovers(t, filepath.Join(t.TempDir(), "absent")); len(got) != 0 {
+		t.Fatalf("leftovers %v for a missing directory", got)
 	}
 }
 
@@ -501,7 +557,7 @@ func TestArchiveWithoutRequiredFilesIsNotPublished(t *testing.T) {
 			if _, err := os.Stat(final); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("final directory exists: %v", err)
 			}
-			if leftovers, _ := filepath.Glob(filepath.Join(installer.AgentsDir, "node", ".*")); len(leftovers) != 0 {
+			if leftovers := installerLeftovers(t, installer.AgentsDir); len(leftovers) != 0 {
 				t.Fatalf("temporary files remain: %v", leftovers)
 			}
 			if len(runner.npmRuns) != 0 {

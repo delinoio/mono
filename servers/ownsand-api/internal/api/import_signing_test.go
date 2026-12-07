@@ -34,7 +34,7 @@ func (s *downloadCountingStore) PresignGet(key string, ttl time.Duration) (strin
 
 // importSigningEnv starts a control plane with a counting object store and
 // the given import wait.
-func importSigningEnv(t *testing.T, importWait time.Duration) (*testenv.Env, *downloadCountingStore) {
+func importSigningEnv(t *testing.T, importWait time.Duration, opts ...testenv.Option) (*testenv.Env, *downloadCountingStore) {
 	t.Helper()
 	store := &downloadCountingStore{}
 	timing := api.Timing{HeartbeatTimeout: 45 * time.Second, CommandWait: time.Second, EventPoll: 50 * time.Millisecond, OfflineSweep: 100 * time.Millisecond, CleanupPoll: time.Hour, ImportWait: importWait}
@@ -42,6 +42,9 @@ func importSigningEnv(t *testing.T, importWait time.Duration) (*testenv.Env, *do
 		store.Memory = objectstore.NewMemory(o.Now)
 		o.Objects = store
 		o.Timing = &timing
+		for _, opt := range opts {
+			opt(o)
+		}
 	})
 	return env, store
 }
@@ -294,4 +297,34 @@ func TestDownloadURLsDeniedAfterImportTimeout(t *testing.T) {
 	if got := store.gets.Load(); got != 0 {
 		t.Fatalf("download signer called %d times", got)
 	}
+}
+
+// TestDownloadURLsDeniedWhileImportTimeoutCompensationRuns checks that an
+// import whose wait expired authorizes no URL while the compensation of the
+// expired wait still runs: a transient database error holds the transition
+// that fails the create, so the waiter has not released the assignment yet.
+func TestDownloadURLsDeniedWhileImportTimeoutCompensationRuns(t *testing.T) {
+	t.Parallel()
+	env, store := importSigningEnv(t, 300*time.Millisecond, createFailTiming(10*time.Second, 50*time.Millisecond))
+	ctx := context.Background()
+	org := env.NewOrg("alice")
+	c := org.OwnerClient
+	snapID, devB, agentB := importFixture(t, env, org)
+	withholdImportResult(agentB)
+	fault := sandboxFailFault(t, env)
+	fault.on("40001", 1<<30)
+
+	created, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(importCreateReq(org.ID, snapID, devB.ID)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The compensation retries, so the import goroutine is still inside
+	// finishSnapshotImport and its deferred cleanup has not run.
+	waitLog(t, env, `"msg":"create_fail_transition_retry"`)
+	requireDenied(t, requestDownloadURLs(agentB, snapID, "during-compensation"))
+	if got := store.gets.Load(); got != 0 {
+		t.Fatalf("download signer called %d times during the compensation", got)
+	}
+	fault.off()
+	waitState(t, c, org.ID, created.Msg.GetSandbox().GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_FAILED)
 }

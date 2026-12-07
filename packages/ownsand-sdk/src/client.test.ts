@@ -34,6 +34,7 @@ import {
   ev,
   execMsg,
   file,
+  type Harness,
   ORG,
   SANDBOX,
   setup,
@@ -1746,14 +1747,24 @@ describe("createSandbox", () => {
       });
       const abort = new AbortController();
       const reason = new Error("caller gave up");
+      let settled = false;
       const outcome = h.client
         .createSandbox({ ...validCreate, signal: abort.signal })
-        .catch((e) => e);
+        .catch((e) => e)
+        .then((result) => {
+          settled = true;
+          return result;
+        });
       await h.clock.advance(700);
       expect(times).toEqual([0, 500]);
+      expect(settled).toBe(false);
+      // The abort must end the call at once, with no virtual time passing.
       abort.abort(reason);
-      await h.clock.advance(60_000);
+      await h.clock.settle();
+      expect(settled).toBe(true);
       expect(await outcome).toBe(reason);
+      expect(times).toEqual([0, 500]);
+      await h.clock.advance(60_000);
       expect(times).toEqual([0, 500]);
     });
 
@@ -1839,6 +1850,112 @@ describe("createSandbox", () => {
       );
     }
     expect(gets).toBe(before);
+  });
+
+  describe("a poll reply after the caller canceled", () => {
+    const reason = new Error("caller gave up");
+
+    /**
+     * A client whose fetch ignores the abort signal. While `hold()` is armed,
+     * it holds every reply until `release()`.
+     */
+    function ignoringAbort() {
+      let gate: Promise<void> | undefined;
+      let open = (): void => {};
+      const h: Harness = setup({
+        fetch: async (input, init) => {
+          await gate;
+          return h.api.fetch(input, { ...init, signal: undefined });
+        },
+      });
+      return {
+        h,
+        hold: () => {
+          gate = new Promise<void>((resolve) => {
+            open = resolve;
+          });
+        },
+        release: () => open(),
+      };
+    }
+
+    test("Sandbox.get() rejects and keeps the cache when a custom fetch ignores the abort", async () => {
+      const { h, hold, release } = ignoringAbort();
+      h.state.value = SandboxState.CREATING;
+      const sandbox = h.client.sandbox(SANDBOX);
+      await sandbox.get();
+      const cached = sandbox.info;
+      expect(cached?.state).toBe(SandboxState.CREATING);
+      hold();
+      h.state.value = SandboxState.RUNNING;
+      const abort = new AbortController();
+      const outcome = sandbox.get(abort.signal).catch((e) => e);
+      await nextMacrotask();
+      abort.abort(reason);
+      release();
+      expect(await outcome).toBe(reason);
+      expect(sandbox.info).toBe(cached);
+    });
+
+    test("waitUntilStable() rejects and keeps the cache when a custom fetch ignores the abort", async () => {
+      const { h, hold, release } = ignoringAbort();
+      h.state.value = SandboxState.CREATING;
+      const sandbox = h.client.sandbox(SANDBOX);
+      await sandbox.get();
+      const cached = sandbox.info;
+      hold();
+      h.state.value = SandboxState.RUNNING;
+      const abort = new AbortController();
+      const outcome = sandbox
+        .waitUntilStable({ signal: abort.signal })
+        .catch((e) => e);
+      await nextMacrotask();
+      abort.abort(reason);
+      release();
+      expect(await outcome).toBe(reason);
+      expect(sandbox.info).toBe(cached);
+    });
+
+    test("rejects and keeps the cache when the logger aborts after the reply is decoded", async () => {
+      const abort = new AbortController();
+      let armed = false;
+      const h = setup({
+        logger: (record) => {
+          if (armed && record.rpc?.endsWith("/GetSandbox")) {
+            abort.abort(reason);
+          }
+        },
+      });
+      h.state.value = SandboxState.CREATING;
+      const sandbox = h.client.sandbox(SANDBOX);
+      await sandbox.get();
+      const cached = sandbox.info;
+      h.state.value = SandboxState.RUNNING;
+      armed = true;
+      await expect(sandbox.get(abort.signal)).rejects.toBe(reason);
+      expect(sandbox.info).toBe(cached);
+    });
+
+    test("a timely reply resolves and updates the cache", async () => {
+      const h = setup();
+      const sandbox = h.client.sandbox(SANDBOX);
+      const abort = new AbortController();
+      const got = await sandbox.get(abort.signal);
+      expect(got.state).toBe(SandboxState.RUNNING);
+      expect(sandbox.info).toBe(got);
+    });
+
+    test("a pending fetch that rejects on abort leaves the cache unchanged", async () => {
+      const h = setup();
+      h.api.unary(SandboxService, "GetSandbox", () => new Promise(() => {}));
+      const sandbox = h.client.sandbox(SANDBOX);
+      const abort = new AbortController();
+      const outcome = sandbox.get(abort.signal).catch((e) => e);
+      await nextMacrotask();
+      abort.abort(reason);
+      expect(await outcome).toBeInstanceOf(Error);
+      expect(sandbox.info).toBeUndefined();
+    });
   });
 });
 

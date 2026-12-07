@@ -338,6 +338,9 @@ func TestStatusPollPagination(t *testing.T) {
 					if got, want := req.Msg.GetAfterSequence(), requestCursors[i]; got != want {
 						return nil, fmt.Errorf("poll request %d cursor = %d, want %d", i+1, got, want)
 					}
+					if got, want := req.Msg.GetPageSize(), int32(billing.StatusPageSize); got != want {
+						return nil, fmt.Errorf("poll request %d page_size = %d, want %d", i+1, got, want)
+					}
 					return connect.NewResponse(pages[i]), nil
 				})
 			server := httptest.NewServer(handler)
@@ -663,9 +666,27 @@ func TestPendingUnlinkRetries(t *testing.T) {
 
 // TestRunRetriesPendingUnlinksEveryTick checks that the status worker of the
 // lease holder retries a due pending unlink at every tick, not only at a
-// poll, and that an instance without the lease never retries.
+// poll, and that an instance without the lease never retries. The delayed
+// case holds the first unlink response, so the failure is recorded well after
+// the call started.
 func TestRunRetriesPendingUnlinksEveryTick(t *testing.T) {
 	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		delayed bool
+	}{
+		{name: "immediate response"},
+		{name: "delayed response", delayed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			testRunRetriesPendingUnlinksEveryTick(t, tc.delayed)
+		})
+	}
+}
+
+func testRunRetriesPendingUnlinksEveryTick(t *testing.T, delayed bool) {
+	t.Helper()
 	t0 := time.Date(2026, 11, 6, 9, 0, 0, 0, time.UTC)
 	f := newStatusFixture(t, t0)
 	ctx := context.Background()
@@ -691,6 +712,14 @@ func TestRunRetriesPendingUnlinksEveryTick(t *testing.T) {
 	}
 	f.fake.Fail(accountstest.MethodUnlinkOrganization, connect.NewError(connect.CodeUnavailable, errors.New("down")))
 	calls := func() int { return f.fake.Calls(accountstest.MethodUnlinkOrganization) }
+	// pendingRow reads the committed retry state of the pending unlink.
+	pendingRow := func() (attempts int, next time.Time) {
+		t.Helper()
+		if err := f.db.Pool.QueryRow(ctx, "SELECT attempts, next_attempt_time FROM billing_pending_unlinks WHERE organization_id = $1", org1).Scan(&attempts, &next); err != nil {
+			t.Fatal(err)
+		}
+		return attempts, next
+	}
 
 	// Without the lease, a due row stays untouched.
 	time.Sleep(300 * time.Millisecond)
@@ -700,11 +729,34 @@ func TestRunRetriesPendingUnlinksEveryTick(t *testing.T) {
 
 	// With the lease, the next tick retries it although the poll interval has
 	// not elapsed since the poll of the first step.
+	var gate *accountstest.Gate
+	if delayed {
+		gate = f.fake.Hold(accountstest.MethodUnlinkOrganization)
+		t.Cleanup(gate.Release)
+	}
 	setHeld(true)
 	eventually(t, "the first retry", func() bool { return calls() == 1 })
+	if gate != nil {
+		// The call counts on entry and the back-off starts when it fails, so
+		// the response arrives after a delay on the fixture clock's wall time.
+		receive(t, gate.Entered, "the held unlink call")
+		time.Sleep(100 * time.Millisecond)
+		gate.Release()
+	}
 	eventually(t, "the poll of the first held step", func() bool {
 		return f.fake.Calls(accountstest.MethodListBillingStatusChanges) == 1
 	})
+
+	// The call counts on entry, but the failure is committed only after the
+	// call returns. Wait for the committed first back-off before anything
+	// else, and read its deadline from the row: the clock must not advance
+	// while the failed attempt could still schedule the retry.
+	wantDeadline := t0.Add(timing.UnlinkBackoffMin)
+	eventually(t, "the committed first back-off", func() bool {
+		attempts, next := pendingRow()
+		return attempts == 1 && next.Equal(wantDeadline)
+	})
+	_, deadline := pendingRow()
 
 	// The failed attempt moved the row an hour ahead; later ticks skip it, and
 	// no further poll runs within the poll interval.
@@ -718,7 +770,7 @@ func TestRunRetriesPendingUnlinksEveryTick(t *testing.T) {
 
 	// Once the back-off has elapsed, the next tick sends the unlink.
 	f.fake.Fail(accountstest.MethodUnlinkOrganization, nil)
-	f.clock.Advance(time.Hour + time.Second)
+	f.clock.Set(deadline.Add(time.Second))
 	eventually(t, "the confirmed unlink", func() bool {
 		var n int
 		if err := f.db.Pool.QueryRow(ctx, "SELECT count(*) FROM billing_pending_unlinks WHERE organization_id = $1", org1).Scan(&n); err != nil {

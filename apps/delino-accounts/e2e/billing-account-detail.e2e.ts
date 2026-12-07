@@ -6,6 +6,7 @@ import {
 } from "@delino/accounts-protos/v1/billing_account_pb";
 import { type Browser, describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
+import { waitForDialogExit } from "./dialog-exit.ts";
 import { API_ORIGIN, seedFixtureSession } from "./fixture-session.ts";
 
 const ACCOUNT_ID = "0193a1b2-0000-7000-8000-000000000001";
@@ -111,6 +112,7 @@ describe("billing account detail replies", () => {
 
     await browser.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
+    await waitForDialogExit(browser);
     await expect(members).toHaveAttribute("aria-selected", "true");
     await screen.getByRole("button", "Try again").click();
     await expect.poll(reads).toBe(3);

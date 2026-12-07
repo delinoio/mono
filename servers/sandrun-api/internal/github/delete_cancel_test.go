@@ -4,6 +4,7 @@ package github_test
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -95,10 +96,38 @@ func TestFinishDeletionSurvivesCanceledCaller(t *testing.T) {
 	if err != nil || d == nil {
 		t.Fatalf("DeleteRunnerTx = %v, %v", d, err)
 	}
+	// Record whether the context that reaches OwnSand is already canceled
+	// when DeleteSandbox starts. Counting calls alone cannot tell a detached
+	// delete from one that fails immediately on the canceled caller context.
+	var mu sync.Mutex
+	var deleteCtxErrs []error
+	w.os.SetDeleteHook(func(ctx context.Context) error {
+		mu.Lock()
+		defer mu.Unlock()
+		deleteCtxErrs = append(deleteCtxErrs, ctx.Err())
+		return nil
+	})
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	w.l.Engine.FinishDeletion(ctx, d)
 	if w.os.Calls("DeleteSandbox") == 0 {
 		t.Fatal("canceled caller context stopped the detached sandbox delete")
+	}
+	mu.Lock()
+	gotErrs := append([]error(nil), deleteCtxErrs...)
+	mu.Unlock()
+	if len(gotErrs) == 0 {
+		t.Fatal("the delete hook did not observe a DeleteSandbox context")
+	}
+	for i, err := range gotErrs {
+		if err != nil {
+			t.Fatalf("DeleteSandbox call %d received a canceled context: %v", i, err)
+		}
+	}
+	// The drivers are stopped, so only the inline FinishDeletion can have
+	// completed the deletion. Read the final state with a live context: the
+	// caller's context is canceled.
+	if got := w.runner(t, runnerID).GetState(); got != sandrunv1.RunnerState_RUNNER_STATE_DELETED {
+		t.Fatalf("runner state after FinishDeletion with a canceled caller = %v, want DELETED", got)
 	}
 }

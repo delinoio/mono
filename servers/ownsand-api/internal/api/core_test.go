@@ -1197,8 +1197,30 @@ func TestRemovedDeviceRowsHoldNoInventory(t *testing.T) {
 		}
 		return
 	}
+	// The remaining inventory columns of a tombstone: host OS, architecture,
+	// memory and disk limits and the update fields.
+	type inventoryColumns struct {
+		hostOS, arch, updateState int16
+		memoryMiB, diskGiB        int64
+		updateTarget              string
+	}
+	inventoryColumnsOf := func(id string) (c inventoryColumns) {
+		t.Helper()
+		if err := env.DB.Pool.QueryRow(ctx, `SELECT host_os, arch, limit_memory_mib, limit_disk_gib, update_state, update_target_version
+			FROM devices WHERE device_id = $1`, id).Scan(&c.hostOS, &c.arch, &c.memoryMiB, &c.diskGiB, &c.updateState, &c.updateTarget); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
 	if name, version, _, limit, _, caps, _, _ := inventoryRows(viaRPC.ID); name != "secret-name" || version != "2.3.4" || limit != 8 || !caps {
 		t.Fatalf("active device before removal holds no inventory: %q %q %d %v", name, version, limit, caps)
+	}
+	// Every seeded column holds a non-neutral value before removal, so a
+	// tombstone that keeps one of them fails the checks below.
+	for _, d := range []*testenv.Device{viaRPC, viaOrg, keep} {
+		if c := inventoryColumnsOf(d.ID); c.hostOS == 0 || c.arch == 0 || c.memoryMiB != 4096 || c.diskGiB != 100 || c.updateState != 2 || c.updateTarget != "2.4.0" {
+			t.Fatalf("active device %s seed = %+v", d.ID, c)
+		}
 	}
 
 	removed, err := org.OwnerClient.Device.RemoveDevice(ctx, connect.NewRequest(&ownsandv1.RemoveDeviceRequest{OrganizationId: org.ID, DeviceId: viaRPC.ID}))
@@ -1209,7 +1231,10 @@ func TestRemovedDeviceRowsHoldNoInventory(t *testing.T) {
 	// inventory fields are blank.
 	rd := removed.Msg.GetDevice()
 	if rd.GetState() != ownsandv1.DeviceState_DEVICE_STATE_REMOVED || rd.GetDeviceId() != viaRPC.ID || rd.GetOrganizationId() != org.ID ||
-		rd.GetName() != "" || rd.GetAgentVersion() != "" || rd.GetCapabilities() != nil || rd.GetLimits().GetVcpuCount() != 0 || rd.GetEffectiveVcpuLimit() != 0 {
+		rd.GetName() != "" || rd.GetAgentVersion() != "" || rd.GetCapabilities() != nil || rd.GetLimits().GetVcpuCount() != 0 || rd.GetEffectiveVcpuLimit() != 0 ||
+		rd.GetHostOs() != ownsandv1.HostOs_HOST_OS_UNSPECIFIED || rd.GetArch() != ownsandv1.Arch_ARCH_UNSPECIFIED ||
+		rd.GetLimits().GetMemoryMib() != 0 || rd.GetLimits().GetDiskGib() != 0 ||
+		rd.GetUpdateState() != ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_UNSPECIFIED {
 		t.Fatalf("RemoveDevice response = %v", rd)
 	}
 	// ListDevices(state=REMOVED) shows the same blank tombstone.
@@ -1218,11 +1243,16 @@ func TestRemovedDeviceRowsHoldNoInventory(t *testing.T) {
 	if err != nil || len(list.Msg.GetDevices()) != 1 || list.Msg.GetDevices()[0].GetName() != "" || list.Msg.GetDevices()[0].GetDeviceId() != viaRPC.ID {
 		t.Fatalf("ListDevices(removed) = %v, %v", list, err)
 	}
+	if ld := list.Msg.GetDevices()[0]; ld.GetHostOs() != ownsandv1.HostOs_HOST_OS_UNSPECIFIED || ld.GetArch() != ownsandv1.Arch_ARCH_UNSPECIFIED ||
+		ld.GetLimits().GetMemoryMib() != 0 || ld.GetLimits().GetDiskGib() != 0 || ld.GetUpdateState() != ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_UNSPECIFIED {
+		t.Fatalf("ListDevices(removed) inventory = %v", ld)
+	}
 
 	// A late capability report, update fields and built images on the
 	// tombstone cannot restore inventory.
 	if _, err := env.DB.Pool.Exec(ctx, `UPDATE devices SET capabilities = '\x0a00', update_state = 2, update_target_version = '9.9.9', name = 'late',
-		limit_vcpu_count = 16, last_seen_time = now(), update_offer_id = $2 WHERE device_id = $1`, viaRPC.ID, viaRPC.Epoch); err != nil {
+		limit_vcpu_count = 16, limit_memory_mib = 8192, limit_disk_gib = 200, host_os = 1, arch = 1,
+		last_seen_time = now(), update_offer_id = $2 WHERE device_id = $1`, viaRPC.ID, viaRPC.Epoch); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := org.OwnerClient.Organization.DeleteOrganization(ctx, connect.NewRequest(&ownsandv1.DeleteOrganizationRequest{OrganizationId: org.ID})); err != nil {
@@ -1232,6 +1262,9 @@ func TestRemovedDeviceRowsHoldNoInventory(t *testing.T) {
 		name, version, epoch, limit, overcommit, caps, idle, seen := inventoryRows(id)
 		if name != "" || version != "" || epoch != "" || limit != 0 || overcommit != 100 || caps || idle || seen {
 			t.Fatalf("tombstone %s holds inventory: %q %q %q %d %d %v %v %v", id, name, version, epoch, limit, overcommit, caps, idle, seen)
+		}
+		if c := inventoryColumnsOf(id); c != (inventoryColumns{}) {
+			t.Fatalf("tombstone %s holds inventory columns: %+v", id, c)
 		}
 		var state int16
 		var key []byte

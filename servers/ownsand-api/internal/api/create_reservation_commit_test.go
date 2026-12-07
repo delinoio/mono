@@ -244,10 +244,7 @@ func TestCreateSandboxLostReservationCommitReply(t *testing.T) {
 			id := reservedSandboxID(t, env, req)
 			// The direct pool and a concurrent replay see the committed row
 			// while the first request is still waiting for the reply.
-			replay, err := c.Sandbox.CreateSandbox(t.Context(), connect.NewRequest(req))
-			if err != nil {
-				t.Fatal(err)
-			}
+			replay := replayCreateDuringFault(t, c, req)
 			if sb := replay.Msg.GetSandbox(); sb.GetSandboxId() != id || sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_CREATING {
 				t.Fatalf("overlapping replay = %v, want the original CREATING reservation %s", sb, id)
 			}
@@ -310,7 +307,7 @@ func TestCreateSandboxLostReservationCommitReply(t *testing.T) {
 			assertImportCreateFailed(t, org, id, dev.ID)
 			const createFailed = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED
 			assertCreateRecoveryAudits(t, env, org.ID, id, createFailed)
-			replay, err = c.Sandbox.CreateSandbox(t.Context(), connect.NewRequest(req))
+			replay, err := c.Sandbox.CreateSandbox(t.Context(), connect.NewRequest(req))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -327,18 +324,34 @@ func TestCreateSandboxLostReservationCommitReply(t *testing.T) {
 	}
 }
 
+// createKeyLockWaitPattern matches the statement of a recovery that waits for
+// the advisory lock of a create key.
+const createKeyLockWaitPattern = "SELECT pg_advisory_xact_lock(hashtextextended%"
+
+// replayCreateDuringFault replays the request while the faulted request still
+// waits for its commit reply. The replay is bounded, so a replay that cannot
+// reach PostgreSQL fails locally instead of waiting for the reply that only the
+// caller's later release would deliver.
+func replayCreateDuringFault(t *testing.T, c *testenv.Clients, req *ownsandv1.CreateSandboxRequest) *connect.Response[ownsandv1.CreateSandboxResponse] {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
+	defer cancel()
+	replay, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(req))
+	if err != nil {
+		t.Fatalf("the overlapping replay did not reach PostgreSQL within %s while the commit reply was held: %v", fixtureLockTimeout, err)
+	}
+	return replay
+}
+
+// waitForCreateKeyLock observes the recovery wait on a separate connection, so
+// the observation does not depend on a free connection of the application
+// pool and ends at the fixture lock deadline.
 func waitForCreateKeyLock(t *testing.T, env *testenv.Env) {
 	t.Helper()
-	testenv.Eventually(t, "recovery waiting for the create advisory lock", func() bool {
-		var waiting bool
-		err := env.DB.Pool.QueryRow(t.Context(), `SELECT EXISTS(SELECT FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event = 'advisory'
-			AND query LIKE 'SELECT pg_advisory_xact_lock(hashtextextended%')`).Scan(&waiting)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return waiting
-	})
+	const query = `SELECT count(*) FROM pg_catalog.pg_stat_activity
+		WHERE datname = current_database() AND pid <> pg_backend_pid()
+			AND wait_event = 'advisory' AND query LIKE $1`
+	waitForFixtureLockCount(t, env, 1, "on the create advisory lock", query, createKeyLockWaitPattern)
 }
 
 func TestCreateSandboxReservationSettlesBeforeRecoveryRead(t *testing.T) {
@@ -424,15 +437,11 @@ func TestCreateSandboxLostReservationCommitReplyFallsBackToReport(t *testing.T) 
 			done := startFaultedCreate(t.Context(), org, req)
 			fault.wantOutcome(t, "COMMIT")
 			id := reservedSandboxID(t, env, req)
-			tx, err := env.DB.Pool.Begin(t.Context())
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer tx.Rollback(context.Background())
-			if _, err := tx.Exec(t.Context(), "SELECT pg_advisory_xact_lock(hashtextextended($1::text || ':' || $2::text, 0))",
-				org.ID, req.GetIdempotencyKey()); err != nil {
-				t.Fatal(err)
-			}
+			// The holder uses a connection outside the application pools, so
+			// the fixture needs no free pool connection to keep the lock.
+			holder := holdFixtureLock(t, env.DB.Pool, "SELECT pg_advisory_xact_lock(hashtextextended($1::text || ':' || $2::text, 0))",
+				org.ID, req.GetIdempotencyKey())
+			holderPID := holder.Conn().PgConn().PID()
 			// With a replacement, make it the current channel before the recovery
 			// budget starts at fault.release(). Otherwise a loaded host can spend
 			// the whole budget first, and the expiry then closes the still-current
@@ -442,7 +451,9 @@ func TestCreateSandboxLostReservationCommitReplyFallsBackToReport(t *testing.T) 
 				replacement.Connect()
 			}
 			fault.release()
-			waitForCreateKeyLock(t, env)
+			// The recovery waits on the advisory lock while the holder still
+			// owns it.
+			waitForBlockedFixtureQuery(t, env, createKeyLockWaitPattern, holderPID)
 
 			if replace {
 				assertNoCreateCommands(t, replacement)

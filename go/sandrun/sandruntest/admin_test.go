@@ -201,6 +201,63 @@ func TestDeleteOrganizationRemovesProfilesAndOwnSandLink(t *testing.T) {
 	}
 }
 
+func TestRemoveOwnSandLinkRemovesOnlyItsKey(t *testing.T) {
+	t.Parallel()
+
+	s := New()
+	t.Cleanup(s.Close)
+	ctx := t.Context()
+	links := sandrunv1connect.NewOwnSandLinkServiceClient(http.DefaultClient, s.URL)
+	target := s.AddOrganization("target").GetOrganizationId()
+	control := s.AddOrganization("control").GetOrganizationId()
+	set := func(orgID, key string) *sandrunv1.OwnSandLink {
+		t.Helper()
+		res, err := links.SetOwnSandLink(ctx, listTestRequest(&sandrunv1.SetOwnSandLinkRequest{
+			OrganizationId: orgID, OwnsandOrganizationId: s.newID(), OwnsandApiKey: key,
+		}))
+		if err != nil {
+			t.Fatalf("set OwnSand link for %s: %v", orgID, err)
+		}
+		return res.Msg.GetLink()
+	}
+	storedKey := func(orgID string) (string, bool) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		key, ok := s.linkKeys[orgID]
+		return key, ok
+	}
+	targetLink := set(target, "target-fixture-key")
+	set(control, "control-fixture-key")
+	if key, ok := storedKey(target); !ok || key != "target-fixture-key" {
+		t.Fatalf("target key after set = %q, %t, want the fixture key", key, ok)
+	}
+
+	staleID := s.newID()
+	if _, err := links.RemoveOwnSandLink(ctx, listTestRequest(&sandrunv1.RemoveOwnSandLinkRequest{
+		OrganizationId: target, ExpectedOwnsandLinkId: &staleID,
+	})); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("remove with a stale link ID: got %v, want failed_precondition", err)
+	}
+	if link, key := s.OwnSandLink(target); !proto.Equal(link, targetLink) || key != "target-fixture-key" {
+		t.Error("target link or key changed after a rejected removal")
+	}
+	if _, ok := storedKey(target); !ok {
+		t.Error("target key removed by a rejected removal")
+	}
+
+	if _, err := links.RemoveOwnSandLink(ctx, listTestRequest(&sandrunv1.RemoveOwnSandLinkRequest{
+		OrganizationId: target, ExpectedOwnsandLinkId: &targetLink.OwnsandLinkId,
+	})); err != nil {
+		t.Fatalf("remove target link: %v", err)
+	}
+	if key, ok := storedKey(target); ok {
+		t.Errorf("target key %q still stored after link removal", key)
+	}
+	if key, ok := storedKey(control); !ok || key != "control-fixture-key" {
+		t.Errorf("control key after target removal = %q, %t, want the fixture key", key, ok)
+	}
+}
+
 func TestDeleteOrganizationRemovesAgentIntegrations(t *testing.T) {
 	t.Parallel()
 
@@ -602,6 +659,46 @@ func TestListRequestsActiveCursorPagesTimestampsOutsideInt64Nanos(t *testing.T) 
 				t.Fatalf("got %v and final token %q, want %v and no token", got, token, tt.want)
 			}
 		})
+	}
+}
+
+func TestListRequestsActiveCursorPreservesCommasInRequestIDs(t *testing.T) {
+	t.Parallel()
+	const queued = sandrunv1.RequestState_REQUEST_STATE_QUEUED
+	s := New()
+	t.Cleanup(s.Close)
+	org := s.AddOrganization("commas").GetOrganizationId()
+	at := timestamppb.New(time.Unix(100, 0))
+	// Equal priority and queue time, so the request ID orders the rows.
+	want := []string{"a,1", "b,,2", "c,3,4"}
+	for _, id := range slices.Backward(want) {
+		s.AddRequest(&sandrunv1.Request{
+			OrganizationId:  org,
+			RunnerProfileId: firstListProfile,
+			Kind:            sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB,
+			RequestId:       id,
+			State:           queued,
+			Priority:        sandrunv1.Priority_PRIORITY_HIGH,
+			QueuedAt:        at,
+		})
+	}
+	client := sandrunv1connect.NewWorkServiceClient(http.DefaultClient, s.URL)
+	var got []string
+	token := ""
+	for page := range len(want) {
+		res, err := client.ListRequests(t.Context(), listTestRequest(&sandrunv1.ListRequestsRequest{
+			OrganizationId: org, PageSize: 1, PageToken: token,
+		}))
+		if err != nil {
+			t.Fatalf("page %d: %v", page+1, err)
+		}
+		for _, r := range res.Msg.GetRequests() {
+			got = append(got, r.GetRequestId())
+		}
+		token = res.Msg.GetNextPageToken()
+	}
+	if !slices.Equal(got, want) || token != "" {
+		t.Fatalf("paged IDs = %q with final token %q, want %q and no token", got, token, want)
 	}
 }
 

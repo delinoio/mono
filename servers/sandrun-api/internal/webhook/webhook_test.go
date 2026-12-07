@@ -18,11 +18,16 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/webhook"
 )
 
+// documentedBodyLimit is the 1 MiB webhook body limit that the sandrun-api
+// foundation contract documents. The tests pin it as a literal so that a change
+// of webhook.MaxBodyBytes fails them instead of moving the fixtures with it.
+const documentedBodyLimit = 1048576
+
 func TestReadBody(t *testing.T) {
 	for _, tc := range []struct {
 		size int
 		err  error
-	}{{0, nil}, {webhook.MaxBodyBytes, nil}, {webhook.MaxBodyBytes + 1, webhook.ErrTooLarge}} {
+	}{{0, nil}, {documentedBodyLimit, nil}, {documentedBodyLimit + 1, webhook.ErrTooLarge}} {
 		r := httptest.NewRequest(http.MethodPost, "/webhooks/x", bytes.NewReader(make([]byte, tc.size)))
 		body, err := webhook.ReadBody(httptest.NewRecorder(), r)
 		if !errors.Is(err, tc.err) || (err == nil && len(body) != tc.size) {

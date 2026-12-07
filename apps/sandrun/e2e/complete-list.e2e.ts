@@ -43,7 +43,7 @@ describe("complete lists", () => {
         const { organizationTokens } = window.sandrunCompleteList!;
         return organizationTokens.slice(organizationTokens.lastIndexOf(""));
       }),
-    ).toEqual(["", "1"]);
+    ).toEqual(["", MOCK_IDS.northwind]);
     await app.screenshot("complete-list-repeated-token");
 
     await retry.tap();

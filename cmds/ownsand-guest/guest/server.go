@@ -611,7 +611,7 @@ func (s *Server) Run(ctx context.Context, l net.Listener) error {
 	// The listener address is not logged: for a unix listener it is the
 	// socket path, and the helper never logs paths.
 	s.logger.Info("guest helper serving", "network", l.Addr().Network())
-	err := srv.Serve(l)
+	err := srv.Serve(pathFreeListener{Listener: l})
 	close(done)
 	if errors.Is(err, http.ErrServerClosed) {
 		// Only the shutdown goroutine closes the server, so it closes
@@ -642,6 +642,47 @@ func withoutNetworkAddress(err error) error {
 	}
 	return fmt.Errorf("%s: %w", opErr.Op, opErr.Err)
 }
+
+// pathFreeListener wraps a listener so that the errors of Accept carry no
+// network address. net/http logs a temporary accept error (for example
+// "too many open files") through http.Server.ErrorLog and then retries, and
+// the text of that error contains the local address, which for a unix
+// listener is the socket path. The wrapper keeps the net.Error behavior that
+// net/http uses to decide whether to retry.
+type pathFreeListener struct {
+	net.Listener
+}
+
+func (l pathFreeListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err == nil {
+		return c, nil
+	}
+	return nil, pathFreeAcceptError(err)
+}
+
+// pathFreeAcceptError returns err without the addresses of a *net.OpError. A
+// net.Error keeps its Timeout and Temporary results, so net/http still
+// retries a temporary failure. The result unwraps to the cause.
+func pathFreeAcceptError(err error) error {
+	redacted := withoutNetworkAddress(err)
+	var netErr net.Error
+	if !errors.As(err, &netErr) {
+		return redacted
+	}
+	return pathFreeNetError{error: redacted, timeout: netErr.Timeout(), temporary: netErr.Temporary()} //nolint:staticcheck // net/http retries an accept error by its Temporary result.
+}
+
+// pathFreeNetError is a net.Error with a fixed text.
+type pathFreeNetError struct {
+	error
+	timeout   bool
+	temporary bool
+}
+
+func (e pathFreeNetError) Unwrap() error   { return e.error }
+func (e pathFreeNetError) Timeout() bool   { return e.timeout }
+func (e pathFreeNetError) Temporary() bool { return e.temporary }
 
 // Each periodic worker sweeps one resource group. A busy worker handles
 // another tick only after its current sweep returns.

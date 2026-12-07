@@ -384,3 +384,109 @@ describe("focusPageHeading", () => {
     expect(document.activeElement).toBe(document.body);
   });
 });
+
+/**
+ * Deletes a template while the refresh that follows is held, so the dialog
+ * finishes closing before the list changes. Resolves with the held refreshes
+ * and the surviving Delete buttons, after the dialog is gone.
+ */
+async function deleteTemplateWithHeldRefresh(extraTemplates = 0) {
+  let deleted = false;
+  const mock = createMockTransport({ extraTemplates });
+  const held = holdingTransport(["ListTemplates"], () => deleted, mock);
+  renderConsole(`/orgs/${MOCK_IDS.acme}/snapshots`, {
+    transport: {
+      ...held.transport,
+      async unary(method, ...rest) {
+        const response = await held.transport.unary(method, ...rest);
+        if (method.name === "DeleteTemplate") deleted = true;
+        return response;
+      },
+    },
+  });
+  const list = await screen.findByRole("list", { name: "Templates" }, WAIT);
+  const opener = within(list).getAllByRole("button", {
+    name: /^Delete template/,
+  })[0]!;
+  await press(opener);
+  await confirm("Delete template");
+  await waitFor(
+    () => expect(screen.queryByRole("alertdialog")).toBeNull(),
+    WAIT,
+  );
+  // The dialog finished closing; the refresh is still held.
+  await settle(60);
+  expect(held.calls.ListTemplates?.length ?? 0).toBeGreaterThan(0);
+  const release = async () => {
+    for (const call of held.calls.ListTemplates ?? []) call.settle();
+    await settle(60);
+  };
+  return { opener, release };
+}
+
+describe("focus after a deleted template row removed the opener", () => {
+  test(
+    "the heading takes the focus once, when the refresh after the exit removes the row",
+    async () => {
+      const { opener, release } = await deleteTemplateWithHeldRefresh();
+      expect(document.activeElement).toBe(opener);
+      await release();
+      expect(opener.isConnected).toBe(false);
+      await expectHeadingFocused("Snapshots");
+      // The heading is a focus target and not a Tab stop.
+      expect(document.activeElement?.getAttribute("tabindex")).toBe("-1");
+    },
+    2 * WAIT.timeout + 4 * DEFAULT_WAIT_MS + TEST_SETUP_MS,
+  );
+
+  test(
+    "a control that the user focused keeps the focus",
+    async () => {
+      const { release } = await deleteTemplateWithHeldRefresh(1);
+      const other = screen.getAllByRole("button", {
+        name: /^Export snapshot/,
+      })[0]!;
+      act(() => other.focus());
+      await release();
+      expect(document.activeElement).toBe(other);
+    },
+    2 * WAIT.timeout + 4 * DEFAULT_WAIT_MS + TEST_SETUP_MS,
+  );
+
+  test(
+    "a response that arrives after a navigation moves nothing",
+    async () => {
+      const { release } = await deleteTemplateWithHeldRefresh();
+      await act(async () => {
+        fireEvent.click(screen.getByRole("link", { name: "Members" }));
+      });
+      await expectHeadingFocused("Members");
+      await release();
+      await expectHeadingFocused("Members");
+    },
+    2 * WAIT.timeout + 4 * DEFAULT_WAIT_MS + TEST_SETUP_MS,
+  );
+
+  test(
+    "Cancel returns the focus to the opener and a later refresh does not move it",
+    async () => {
+      renderConsole(`/orgs/${MOCK_IDS.acme}/snapshots`);
+      const list = await screen.findByRole("list", { name: "Templates" }, WAIT);
+      const opener = within(list).getByRole("button", {
+        name: /^Delete template/,
+      });
+      await press(opener);
+      const dialog = await screen.findByRole("alertdialog");
+      await act(async () => {
+        fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      });
+      await waitFor(
+        () => expect(screen.queryByRole("alertdialog")).toBeNull(),
+        WAIT,
+      );
+      await settle(60);
+      expect(document.activeElement).toBe(opener);
+    },
+    2 * WAIT.timeout + 4 * DEFAULT_WAIT_MS + TEST_SETUP_MS,
+  );
+});

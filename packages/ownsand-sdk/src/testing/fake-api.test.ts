@@ -4,7 +4,10 @@ import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { describe, expect, test } from "@rstest/core";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { ErrorDetailSchema } from "@delino/ownsand-protos/v1/common_pb";
-import { RelayService } from "@delino/ownsand-protos/v1/relay_pb";
+import {
+  ExecResponseSchema,
+  RelayService,
+} from "@delino/ownsand-protos/v1/relay_pb";
 import {
   GetSandboxRequestSchema,
   SandboxService,
@@ -47,7 +50,12 @@ function openExec(h: ReturnType<typeof setup>, signal?: AbortSignal) {
   });
 }
 
-type Read = { at: number; flags: number | undefined };
+type Read = {
+  at: number;
+  flags: number | undefined;
+  /** The Exec event case carried by the envelope payload, if any. */
+  event: string | undefined;
+};
 
 /** Starts the Exec stream and returns a reader plus its abort controller. */
 async function open(h: ReturnType<typeof setup>) {
@@ -56,7 +64,15 @@ async function open(h: ReturnType<typeof setup>) {
   const reader = response.body!.getReader();
   const readFrame = async (): Promise<Read> => {
     const { value, done } = await reader.read();
-    return { at: h.clock.now(), flags: done ? undefined : value![0] };
+    if (done) {
+      return { at: h.clock.now(), flags: undefined, event: undefined };
+    }
+    const response = fromBinary(ExecResponseSchema, value!.subarray(5));
+    return {
+      at: h.clock.now(),
+      flags: value![0],
+      event: response.event?.event.case,
+    };
   };
   const readEndStream = async () => {
     const { value } = await reader.read();
@@ -235,6 +251,11 @@ describe("FakeApi stream scripts", () => {
       reads.push(await h.clock.run(readFrame()));
     }
     expect(reads.map((r) => r.flags)).toEqual([0, 0, 0]);
+    expect(reads.map((r) => r.event)).toEqual([
+      "accepted",
+      "started",
+      "exited",
+    ]);
     expect(reads.map((r) => r.at)).toEqual([0, 0, 200]);
     expect(await h.clock.run(readEndStream())).toEqual({
       at: 200,
@@ -256,7 +277,7 @@ describe("FakeApi stream scripts", () => {
     const { readFrame } = await open(h);
 
     const first = await h.clock.run(readFrame());
-    expect(first).toEqual({ at: 150, flags: 0 });
+    expect(first).toEqual({ at: 150, flags: 0, event: "accepted" });
   });
 
   test("keeps a single Sleep, Eof and Disconnect working", async () => {
@@ -268,10 +289,15 @@ describe("FakeApi stream scripts", () => {
       yield new Eof();
     });
     const eof = await open(h);
-    expect(await h.clock.run(eof.readFrame())).toEqual({ at: 30, flags: 0 });
+    expect(await h.clock.run(eof.readFrame())).toEqual({
+      at: 30,
+      flags: 0,
+      event: "accepted",
+    });
     expect(await h.clock.run(eof.readFrame())).toEqual({
       at: 60,
       flags: undefined,
+      event: undefined,
     });
 
     h.api.stream(RelayService, "Exec", function* () {

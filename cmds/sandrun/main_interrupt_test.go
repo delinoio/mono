@@ -376,6 +376,10 @@ func testExecAttachCommand(t *testing.T, output string) {
 	}
 }
 
+// acknowledgeSettle is the time that SandRun gets to acknowledge output that
+// the test already reads, before the test sends SIGINT.
+const acknowledgeSettle = 300 * time.Millisecond
+
 func interruptAfterExecOutput(t *testing.T, cmd *exec.Cmd, jsonMode bool, stdoutText, stderrText string) string {
 	t.Helper()
 	stdout := newExecOutput(stdoutText)
@@ -400,6 +404,14 @@ func interruptAfterExecOutput(t *testing.T, cmd *exec.Cmd, jsonMode bool, stdout
 	if !jsonMode {
 		wait(stderr.ready)
 	}
+	// The output is visible on the pipe before SandRun acknowledges it. The
+	// write runs in the cancelable writer's goroutine, and the resume offset
+	// advances only after that goroutine reports the finished write. A SIGINT
+	// in this gap leaves the write unacknowledged, and the resume command
+	// reports an offset before the visible bytes. The acknowledgement has no
+	// observable signal outside the process, so give the child a settle time
+	// that is far longer than the goroutine hand-off, even on a loaded runner.
+	time.Sleep(acknowledgeSettle)
 	if err := cmd.Process.Signal(syscall.SIGINT); err != nil {
 		t.Fatal(err)
 	}

@@ -324,12 +324,24 @@ func TestApplyOutputTruncatedWakesWaitingCursor(t *testing.T) {
 	if ev, err := c.Next(t.Context(), 0); err != nil || ev.GetStarted() == nil {
 		t.Fatalf("started: %v %v", ev, err)
 	}
-	go l.Apply(truncatedEvent(9, 0), now)
+	// Capture the change channel of the idle cursor, then apply the marker
+	// synchronously. The channel must be closed by the truncation itself, so
+	// the test cannot pass by reading the new offsets before it waits.
+	idle, ch := c.TryNext()
+	if idle != nil || ch == nil {
+		t.Fatalf("idle cursor: event %v, channel %v", idle, ch)
+	}
+	l.Apply(truncatedEvent(9, 0), now)
+	select {
+	case <-ch:
+	default:
+		t.Fatal("truncation did not notify the waiting cursor")
+	}
 	ev, err := c.Next(t.Context(), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ev.GetOutputTruncated().GetStdoutOffset() != 9 {
+	if ev.GetOutputTruncated().GetStdoutOffset() != 9 || ev.GetOutputTruncated().GetStderrOffset() != 0 {
 		t.Fatalf("event %v", ev)
 	}
 }

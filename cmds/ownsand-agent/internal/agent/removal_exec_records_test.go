@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,10 +17,35 @@ import (
 	"github.com/delinoio/mono/go/ownsand/datapath"
 )
 
-// seedExpiringExecRecord writes an exec record that the exec retention
-// sweep forgets shortly after the call, so that a later sweep has a change to
-// save. The record has to be loaded by the dispatcher, so it must not expire
-// before the agent is built.
+// execRecordClock is a controllable clock for the exec dispatcher of a test
+// agent, so a test crosses the exec retention boundary without waiting.
+type execRecordClock struct {
+	mu     sync.Mutex
+	offset time.Duration
+}
+
+func (c *execRecordClock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return time.Now().Add(c.offset)
+}
+
+// advance moves the clock forward.
+func (c *execRecordClock) advance(d time.Duration) {
+	c.mu.Lock()
+	c.offset += d
+	c.mu.Unlock()
+}
+
+// execRecordSeedMargin is how long before the retention boundary the seeded
+// record stays live. It is far larger than any setup delay of a slow runner,
+// so the record is still loaded when the agent is built.
+const execRecordSeedMargin = time.Hour
+
+// seedExpiringExecRecord writes an exec record that the exec retention sweep
+// forgets once the clock advances past execRecordSeedMargin, so that a later
+// sweep has a change to save. The record has to be loaded by the dispatcher,
+// so it must not expire before the agent is built.
 func seedExpiringExecRecord(t *testing.T, st *store.Store) {
 	t.Helper()
 	retention := datapath.OperationIDMaxAge + datapath.OperationIDMaxFuture
@@ -27,18 +53,45 @@ func seedExpiringExecRecord(t *testing.T, st *store.Store) {
 		"exec_id":    "0192f4b6-7c3a-7def-8abc-0123456789ab",
 		"sandbox_id": "0192f4b6-7c3a-7def-8abc-0123456789ac",
 		"digest":     []byte("digest"),
-		"id_time":    time.Now().Add(-retention + 3*time.Second),
+		"id_time":    time.Now().Add(-retention + execRecordSeedMargin),
 	}}
 	if err := st.SaveExecs(record); err != nil {
 		t.Fatal(err)
 	}
 }
 
-// waitExecRecordsExpired waits until the record of seedExpiringExecRecord is
-// old enough for the next retention sweep to forget it.
-func waitExecRecordsExpired(t *testing.T) {
+// newAgentWithExecRecordClock builds an agent whose dispatcher loaded the
+// record of seedExpiringExecRecord, and returns the clock of the dispatcher.
+func newAgentWithExecRecordClock(t *testing.T, cp *testcp.Server, st *store.Store, id *store.Identity) (*Agent, *execRecordClock) {
 	t.Helper()
-	time.Sleep(3500 * time.Millisecond)
+	seedExpiringExecRecord(t, st)
+	clock := &execRecordClock{}
+	a := newAgent(t, cp, st, id, func(o *Options) { o.Now = clock.now })
+	t.Cleanup(a.shutdown)
+	// A record that the dispatcher discarded at construction leaves the sweep
+	// nothing to save, which would make the tests below pass without the
+	// behavior they check.
+	requireExecRecords(t, st, 1)
+	return a, clock
+}
+
+// requireExecRecords fails the test unless the state directory holds exactly
+// want exec records.
+func requireExecRecords(t *testing.T, st *store.Store, want int) {
+	t.Helper()
+	var records []map[string]any
+	if err := st.LoadExecs(&records); err != nil {
+		t.Fatalf("load exec records: %v", err)
+	}
+	if len(records) != want {
+		t.Fatalf("exec records = %v, want %d", records, want)
+	}
+}
+
+// expireExecRecords moves the dispatcher clock past the retention of the
+// record of seedExpiringExecRecord.
+func expireExecRecords(clock *execRecordClock) {
+	clock.advance(execRecordSeedMargin + time.Minute)
 }
 
 // TestRemovalFencesExecRecordWrites checks that the exec retention sweep
@@ -47,9 +100,7 @@ func waitExecRecordsExpired(t *testing.T) {
 func TestRemovalFencesExecRecordWrites(t *testing.T) {
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
-	seedExpiringExecRecord(t, st)
-	a := newAgent(t, cp, st, id, nil)
-	t.Cleanup(a.shutdown)
+	a, clock := newAgentWithExecRecordClock(t, cp, st, id)
 
 	cp.MarkRemoved(id.DeviceID)
 	removed := make(chan error, 1)
@@ -66,7 +117,7 @@ func TestRemovalFencesExecRecordWrites(t *testing.T) {
 
 	// Run keeps the sweep going until the process exits, so a sweep can
 	// still run after the final deletion. It must write nothing.
-	waitExecRecordsExpired(t)
+	expireExecRecords(clock)
 	a.Ops.Sweep()
 	requireEmptyStateDir(t, st)
 }
@@ -76,9 +127,7 @@ func TestRemovalFencesExecRecordWrites(t *testing.T) {
 func TestFailedRemovalLiftsExecRecordFence(t *testing.T) {
 	cp := testcp.New(t)
 	st, id := enrollDevice(t, cp)
-	seedExpiringExecRecord(t, st)
-	a := newAgent(t, cp, st, id, nil)
-	t.Cleanup(a.shutdown)
+	a, clock := newAgentWithExecRecordClock(t, cp, st, id)
 
 	// A canceled context fails the removal before it deletes any data.
 	ctx, cancel := context.WithCancel(context.Background())
@@ -90,13 +139,7 @@ func TestFailedRemovalLiftsExecRecordFence(t *testing.T) {
 		t.Fatalf("identity after a failed removal: %v", err)
 	}
 
-	waitExecRecordsExpired(t)
+	expireExecRecords(clock)
 	a.Ops.Sweep()
-	var records []map[string]any
-	if err := st.LoadExecs(&records); err != nil {
-		t.Fatalf("exec records after the sweep of an enrolled device: %v", err)
-	}
-	if len(records) != 0 {
-		t.Fatalf("exec records after the sweep = %v, want none", records)
-	}
+	requireExecRecords(t, st, 0)
 }

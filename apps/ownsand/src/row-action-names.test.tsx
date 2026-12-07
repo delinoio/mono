@@ -6,7 +6,10 @@ import {
   type Transport,
 } from "@connectrpc/connect";
 import { ApiKeyService } from "@delino/ownsand-protos/v1/api_key_pb";
-import { ApiKeyState } from "@delino/ownsand-protos/v1/common_pb";
+import {
+  ApiKeyState,
+  EnrollmentTokenState,
+} from "@delino/ownsand-protos/v1/common_pb";
 import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
 import { SnapshotService } from "@delino/ownsand-protos/v1/snapshot_pb";
 import {
@@ -159,26 +162,48 @@ describe("snapshot and template rows", () => {
 
 describe("enrollment token, API key and member rows", () => {
   test("enrollment token Revoke names the token prefix", async () => {
-    const transport = createMockTransport();
-    const devices = createClient(DeviceService, transport);
-    const prefixes: string[] = [];
-    for (let i = 0; i < 2; i += 1) {
-      const res = await devices.createEnrollmentToken({
-        organizationId: MOCK_IDS.acme,
-        ttl: { seconds: 3600n },
-      });
-      prefixes.push(res.enrollmentToken.slice(0, 8));
-    }
+    // Fixed distinct prefixes: the mock's random token secrets would collide
+    // with probability 1/65536 and then add the token ID to the labels.
+    const tokens = [
+      {
+        enrollmentTokenId: "01900000-0000-7000-8000-000000000011",
+        tokenPrefix: "ose_12ab",
+      },
+      {
+        enrollmentTokenId: "01900000-0000-7000-8000-000000000012",
+        tokenPrefix: "ose_34cd",
+      },
+    ];
+    const listEnrollmentTokens = DeviceService.method.listEnrollmentTokens;
+    const fixture = createRouterTransport((router) =>
+      router.rpc(listEnrollmentTokens, () => ({
+        tokens: tokens.map((token) => ({
+          ...token,
+          organizationId: MOCK_IDS.acme,
+          state: EnrollmentTokenState.PENDING,
+          createTime: { seconds: 1760000000n },
+          expireTime: { seconds: 1760003600n },
+        })),
+      })),
+    );
+    const mock = createMockTransport();
+    const transport: Transport = {
+      ...mock,
+      unary(method, ...args) {
+        return (
+          method.name === listEnrollmentTokens.name ? fixture : mock
+        ).unary(method, ...args);
+      },
+    };
     renderConsole(`/orgs/${MOCK_IDS.acme}/enrollment-tokens`, { transport });
     const list = await screen.findByRole("list", {
       name: "Enrollment tokens",
     });
     await settle(60);
-    const names = namesOf(list);
-    expect(names).toHaveLength(2);
-    expect(names.sort()).toEqual(
-      prefixes.map((p) => `Revoke enrollment token ${p}`).sort(),
-    );
+    expect(namesOf(list)).toEqual([
+      "Revoke enrollment token ose_12ab",
+      "Revoke enrollment token ose_34cd",
+    ]);
   });
 
   test("API key Revoke names the key and its prefix, also for equal names", async () => {

@@ -39,7 +39,8 @@ import {
   showsFullError,
   useActionSignInNotice,
 } from "../components/ui.tsx";
-import { useDevices } from "../devices.ts";
+import { deviceListOptions, useDevices } from "../devices.ts";
+import { cancelUncachedList } from "../pagination.ts";
 import {
   deviceAllocatedVcpu,
   effectiveVcpuLimit,
@@ -216,15 +217,23 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
   });
   const update = useMutation(DeviceService.method.replaceDeviceLimits, {
     onSuccess: ({ device }, { organizationId, deviceId }) => {
-      if (device !== undefined) {
+      const key = createConnectQueryKey({
+        schema: DeviceService.method.getDevice,
+        input: { organizationId, deviceId },
+        transport,
+        cardinality: "finite",
+      });
+      const cached = queryClient.getQueryData(key);
+      // A save response can arrive after the device was removed. The cached
+      // removed device is newer than that response, so keep it: replacing it
+      // would enable the management actions again if the readback fails.
+      if (
+        device !== undefined &&
+        cached?.device?.state !== DeviceState.REMOVED
+      ) {
         // Use the confirmed device if the readback fails.
         queryClient.setQueryData(
-          createConnectQueryKey({
-            schema: DeviceService.method.getDevice,
-            input: { organizationId, deviceId },
-            transport,
-            cardinality: "finite",
-          }),
+          key,
           create(GetDeviceResponseSchema, { device }),
         );
       }
@@ -232,16 +241,29 @@ export function DevicePage({ deviceId }: { deviceId: string }) {
     },
   });
   const remove = useMutation(DeviceService.method.removeDevice, {
-    onSuccess: () => {
+    onSuccess: (_, { organizationId: submittedOrganizationId }) => {
       // Removing a device ends its sandboxes and deletes its local snapshots
       // and templates. Refresh all three services in the background so the
       // confirmation can navigate even while GetDevice is still pending.
-      void invalidateServices(
+      const refresh = () =>
+        void invalidateServices(
+          queryClient,
+          DeviceService,
+          SandboxService,
+          SnapshotService,
+        );
+      if (submittedOrganizationId === undefined) {
+        refresh();
+        return;
+      }
+      // Invalidation reuses a pending fetch that has no cached data, so the
+      // first device list read that started before the removal could still
+      // cache the removed device. Cancel only that uncached read of the
+      // submitted organization first. A cached list keeps its pages.
+      void cancelUncachedList(
         queryClient,
-        DeviceService,
-        SandboxService,
-        SnapshotService,
-      );
+        deviceListOptions(transport, submittedOrganizationId).queryKey,
+      ).then(refresh);
     },
   });
   // The fields the user has edited and not saved yet. A field that is absent

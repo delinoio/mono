@@ -54,7 +54,8 @@ function lineEndingChanged(a: TextLine, b: TextLine): boolean {
  * Without the LCS, compare endings only on matches that need no search: the
  * common prefix and suffix, then lines whose text occurs exactly once on each
  * side of the remaining lines, then (for sides with the same line count)
- * lines at the same position with equal text.
+ * lines at the same position with equal text, then the lines whose text occurs
+ * on the other side, paired by their common prefix and suffix.
  */
 function overCapLineEndingsChanged(a: TextLine[], b: TextLine[]): boolean {
   const limit = Math.min(a.length, b.length);
@@ -100,6 +101,50 @@ function overCapLineEndingsChanged(a: TextLine[], b: TextLine[]): boolean {
         return true;
       }
     }
+  }
+  // Sides with different line counts: keep the lines whose text also occurs on
+  // the other side, then pair the filtered lines by common prefix and suffix.
+  // Each pair has equal text and the pairs keep their order on both sides, so
+  // they are valid matches without a search. Matches that need a longer
+  // search stay unreported.
+  const oldTexts = new Set<string>();
+  const newTexts = new Set<string>();
+  for (let k = start; k < endA; k++) oldTexts.add(a[k]!.text);
+  for (let k = start; k < endB; k++) newTexts.add(b[k]!.text);
+  const oldShared = a
+    .slice(start, endA)
+    .filter(({ text }) => newTexts.has(text));
+  const newShared = b
+    .slice(start, endB)
+    .filter(({ text }) => oldTexts.has(text));
+  const sharedLimit = Math.min(oldShared.length, newShared.length);
+  let sharedStart = 0;
+  while (
+    sharedStart < sharedLimit &&
+    oldShared[sharedStart]!.text === newShared[sharedStart]!.text
+  ) {
+    if (lineEndingChanged(oldShared[sharedStart]!, newShared[sharedStart]!)) {
+      return true;
+    }
+    sharedStart++;
+  }
+  let oldSharedEnd = oldShared.length;
+  let newSharedEnd = newShared.length;
+  while (
+    oldSharedEnd > sharedStart &&
+    newSharedEnd > sharedStart &&
+    oldShared[oldSharedEnd - 1]!.text === newShared[newSharedEnd - 1]!.text
+  ) {
+    if (
+      lineEndingChanged(
+        oldShared[oldSharedEnd - 1]!,
+        newShared[newSharedEnd - 1]!,
+      )
+    ) {
+      return true;
+    }
+    oldSharedEnd--;
+    newSharedEnd--;
   }
   return false;
 }

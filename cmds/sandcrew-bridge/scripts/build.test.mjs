@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -158,4 +159,39 @@ test("the build rejects a mismatched Node.js pin before touching managed output"
   );
   assert.equal(result.stdout, "");
   assert.equal(readFileSync(sentinel, "utf8"), "keep this file");
+});
+
+test("the build runs through a symlink to the script and builds nothing on import", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "sandcrew-bridge-link-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const out = join(root, "out");
+  mkdirSync(out);
+  const sentinel = join(out, "unrelated.txt");
+  writeFileSync(sentinel, "keep this file");
+  const link = join(root, "build-link.mjs");
+  symlinkSync(join(packageDir, "scripts/build.mjs"), link);
+
+  // A nonempty custom output directory makes main() fail before any build, so
+  // the diagnostic proves that the symlinked invocation ran main().
+  const result = spawnSync(
+    process.execPath,
+    [link, "--out", out, "--commit", "abc"],
+    { encoding: "utf8", env: { ...process.env, PATH: out } },
+  );
+
+  assert.equal(result.status, 1);
+  assert.ok(result.stderr.includes(`output directory is not empty: ${out}`));
+  assert.equal(result.stdout, "");
+  assert.equal(readFileSync(sentinel, "utf8"), "keep this file");
+
+  // Importing the module must not run main(): the test file itself imports it
+  // and would otherwise have failed or built binaries.
+  const imported = spawnSync(
+    process.execPath,
+    ["--input-type=module", "-e", `await import(${JSON.stringify(link)});`],
+    { encoding: "utf8", env: { ...process.env, PATH: out } },
+  );
+  assert.equal(imported.status, 0);
+  assert.equal(imported.stdout, "");
+  assert.equal(imported.stderr, "");
 });

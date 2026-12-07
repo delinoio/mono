@@ -310,7 +310,11 @@ func (op *execOp) run(ctx context.Context) (*ExecResult, error) {
 		}
 		if at.paused {
 			// A paused event ends the recovery window; wait for the
-			// sandbox to resume or end, or for the operation to stop.
+			// sandbox to resume or end, or for the operation to stop. The
+			// agent delivered an event on this session, so the failed
+			// sessions before it are not consecutive with those after the
+			// resume.
+			sessionErrors = 0
 			op.rec.reset()
 			if err := s.waitForResume(ctx, handleDone); err != nil {
 				var ended *ErrSandboxEnded

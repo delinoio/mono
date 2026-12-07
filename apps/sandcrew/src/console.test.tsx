@@ -165,6 +165,31 @@ function recording(transport: Transport) {
   return { transport: recorded, calls };
 }
 
+const INCOMPLETE_REPLY_MESSAGE =
+  "The service answered without the new session. Check the session list, then try again.";
+
+/**
+ * A transport whose reply to one method carries the given session (`undefined`
+ * omits it), the way an incomplete reply of the service does.
+ */
+function withReplySession(
+  base: Transport,
+  methodName: string,
+  session: Session | undefined,
+): Transport {
+  return {
+    ...base,
+    async unary(method, ...rest) {
+      const response = await base.unary(method, ...rest);
+      if (method.name !== methodName) return response;
+      return {
+        ...response,
+        message: { ...(response.message as object), session },
+      } as never;
+    },
+  };
+}
+
 function renderConsole(
   path: string,
   options: {
@@ -1602,6 +1627,106 @@ describe("session list", () => {
   });
 });
 
+describe("session list after a pending first read", () => {
+  // The first list read starts before the session mutation replies, so its
+  // snapshot lacks the new session. The watch is unavailable, so only the
+  // invalidation after the mutation can reload the list.
+  test.each(["create", "restart"] as const)(
+    "reloads an uncached list whose first read began before a %s reply",
+    async (scenario) => {
+      const base = createMockTransport({ agentStepMs: 5 });
+      const mutationName =
+        scenario === "create"
+          ? "CreateSession"
+          : "RestartSessionFromTranscript";
+      const mutationGate = holdResponse();
+      const listGate = holdResponse();
+      const listSnapshotTaken = holdResponse();
+      const mutationDone = holdResponse();
+      let listRequests = 0;
+      let firstRowCount = -1;
+      const transport: Transport = {
+        ...base,
+        async unary(method, ...args) {
+          if (method.name === mutationName) {
+            await mutationGate.promise;
+            const response = await base.unary(method, ...args);
+            mutationDone.resolve();
+            return response;
+          }
+          if (method.name !== "ListSessions")
+            return base.unary(method, ...args);
+          const request = ++listRequests;
+          const response = await base.unary(method, ...args);
+          if (request === 1) {
+            firstRowCount = (response.message as ListSessionsResponse).sessions
+              .length;
+            listSnapshotTaken.resolve();
+            await listGate.promise;
+          }
+          return response;
+        },
+        async stream(method, ...args) {
+          if (method.name === "WatchSessions") {
+            throw new ConnectError("watch is unavailable", Code.Unavailable);
+          }
+          return base.stream(method, ...args);
+        },
+      };
+      try {
+        if (scenario === "create") {
+          renderConsole(`/orgs/${ACME}/sessions/new`, { transport });
+          await type(
+            await screen.findByRole("textbox", { name: "First message" }),
+            "Clone the repository",
+          );
+          await click(screen.getByRole("button", { name: "Start session" }));
+        } else {
+          renderConsole(`/orgs/${ACME}/sessions/${MOCK_IDS.endedSession}`, {
+            transport,
+          });
+          const ended = await screen.findByRole("region", {
+            name: "Session ended",
+          });
+          await type(
+            within(ended).getByRole("textbox", {
+              name: "First message of the new session",
+            }),
+            "Continue",
+          );
+          await click(
+            within(ended).getByRole("button", {
+              name: "Start new session from transcript",
+            }),
+          );
+        }
+        const nav = await screen.findByRole("navigation", {
+          name: "Organization",
+        });
+        await click(within(nav).getByRole("link", { name: "Sessions" }));
+        await listSnapshotTaken.promise;
+        expect(listRequests).toBe(1);
+
+        await act(async () => mutationGate.resolve());
+        await mutationDone.promise;
+        await settle();
+        await act(async () => listGate.resolve());
+
+        const list = await screen.findByRole("list", { name: "Sessions" });
+        await waitFor(() =>
+          expect(within(list).getAllByRole("link")).toHaveLength(
+            firstRowCount + 1,
+          ),
+        );
+        expect(listRequests).toBe(2);
+      } finally {
+        mutationGate.resolve();
+        listGate.resolve();
+      }
+    },
+  );
+});
+
 describe("new-session form", () => {
   test("stays on another page when a session starts after the user left", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
@@ -2147,6 +2272,44 @@ describe("new-session form", () => {
     await click(screen.getByRole("button", { name: "Start session" }));
     expect(await screen.findByText("Enter the first message.")).toBeTruthy();
   });
+
+  test.each([
+    ["omits the session", undefined],
+    ["has an empty session id", create(SessionSchema, { sessionId: "" })],
+  ])(
+    "shows an error and keeps the draft when the reply %s",
+    async (_, session) => {
+      const transport = withReplySession(
+        createMockTransport({ agentStepMs: 5 }),
+        "CreateSession",
+        session,
+      );
+      const newSessionPath = `/orgs/${ACME}/sessions/new`;
+      renderConsole(newSessionPath, { transport });
+      await type(
+        await screen.findByRole("textbox", { name: "First message" }),
+        "Build",
+      );
+      await click(screen.getByRole("button", { name: "Start session" }));
+      const notice = await screen.findByText(INCOMPLETE_REPLY_MESSAGE);
+      expect(notice.closest('[role="alert"]')).not.toBeNull();
+      expect(window.location.pathname).toBe(newSessionPath);
+      expect(
+        (
+          screen.getByRole("textbox", {
+            name: "First message",
+          }) as HTMLInputElement
+        ).value,
+      ).toBe("Build");
+      expect(
+        (
+          screen.getByRole("button", {
+            name: "Start session",
+          }) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false);
+    },
+  );
 });
 
 describe("chat view", () => {
@@ -2950,6 +3113,111 @@ describe("chat view", () => {
     ).toMatchObject({ configOptionId: "effort", valueId: "low" });
   });
 
+  test("clears the session modes after an empty mode snapshot", async () => {
+    const base = createMockTransport({ agentStepMs: 5 });
+    const clearGate = holdResponse();
+    const updateGate = holdResponse();
+    const modeEvent = (
+      sequence: bigint,
+      currentModeId: string,
+      modeIds: string[],
+    ) =>
+      create(WatchSessionResponseSchema, {
+        event: {
+          case: "transcriptEvent",
+          value: {
+            sequence,
+            event: {
+              case: "modeChanged",
+              value: {
+                currentModeId,
+                availableModes: modeIds.map((id) => ({
+                  modeId: id,
+                  name: `Mode ${id}`,
+                })),
+              },
+            },
+          },
+        },
+      });
+    // The seeded transcript advertises the modes. Drop that event so that
+    // the older session metadata is the only source until the updates.
+    const transport: Transport = {
+      ...base,
+      async stream(method, ...rest) {
+        const response = await base.stream(method, ...rest);
+        if (method.name !== "WatchSession") return response;
+        return {
+          ...response,
+          message: (async function* () {
+            // The base stream stays open, so race its next message against
+            // the gates that publish the injected updates.
+            const iterator = response.message[Symbol.asyncIterator]();
+            const injected = [
+              { gate: clearGate, event: modeEvent(100_000n, "", []) },
+              {
+                gate: updateGate,
+                event: modeEvent(100_001n, "review", ["review", "build"]),
+              },
+            ];
+            let next = iterator.next();
+            let published = 0;
+            try {
+              for (;;) {
+                const gated = injected[published];
+                const winner = await Promise.race([
+                  next,
+                  ...(gated ? [gated.gate.promise.then(() => null)] : []),
+                ]);
+                if (winner === null) {
+                  published++;
+                  yield gated!.event as never;
+                  continue;
+                }
+                if (winner.done) return;
+                next = iterator.next();
+                const { event } = winner.value as WatchSessionResponse;
+                if (
+                  event.case === "transcriptEvent" &&
+                  event.value.event?.case === "modeChanged"
+                ) {
+                  continue;
+                }
+                yield winner.value;
+              }
+            } finally {
+              await iterator.return?.();
+            }
+          })(),
+        };
+      },
+    };
+    renderConsole(chatPath, { transport });
+    await click(await screen.findByRole("button", { name: "Mode and model" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Mode and model",
+    });
+    // Before the first snapshot, the metadata supplies the modes.
+    expect(within(dialog).getByRole("combobox", { name: "Mode" })).toBeTruthy();
+
+    // An empty snapshot is an explicit clear, not a missing update. The
+    // permissions control stays.
+    await act(async () => clearGate.resolve());
+    await waitFor(() =>
+      expect(within(dialog).queryByRole("combobox", { name: "Mode" })).toBe(
+        null,
+      ),
+    );
+    expect(
+      within(dialog).getByRole("combobox", { name: "Permissions" }),
+    ).toBeTruthy();
+
+    // A later nonempty snapshot shows its own modes and selection.
+    await act(async () => updateGate.resolve());
+    const mode = await within(dialog).findByRole("combobox", { name: "Mode" });
+    await waitFor(() => expect(mode.textContent).toContain("Mode review"));
+  });
+
   test("offers Resume again after a resume waited too long", async () => {
     const { transport, calls } = recording(
       createMockTransport({ agentStepMs: 5 }),
@@ -3695,6 +3963,47 @@ describe("chat view", () => {
     expect(window.location.pathname).toBe(settingsPath);
   });
 
+  test.each([
+    ["omits the session", undefined],
+    ["has an empty session id", create(SessionSchema, { sessionId: "" })],
+  ])(
+    "shows an error and keeps the draft when the restart reply %s",
+    async (_, session) => {
+      const endedPath = `/orgs/${ACME}/sessions/${MOCK_IDS.endedSession}`;
+      renderConsole(endedPath, {
+        transport: withReplySession(
+          createMockTransport({ agentStepMs: 5 }),
+          "RestartSessionFromTranscript",
+          session,
+        ),
+      });
+      const ended = await screen.findByRole("region", {
+        name: "Session ended",
+      });
+      await type(
+        within(ended).getByRole("textbox", {
+          name: "First message of the new session",
+        }),
+        "Continue",
+      );
+      await click(
+        within(ended).getByRole("button", {
+          name: "Start new session from transcript",
+        }),
+      );
+      const notice = await within(ended).findByText(INCOMPLETE_REPLY_MESSAGE);
+      expect(notice.closest('[role="alert"]')).not.toBeNull();
+      expect(window.location.pathname).toBe(endedPath);
+      expect(
+        (
+          within(ended).getByRole("textbox", {
+            name: "First message of the new session",
+          }) as HTMLTextAreaElement
+        ).value,
+      ).toBe("Continue");
+    },
+  );
+
   test("explains an agent installation failure", async () => {
     renderConsole(`/orgs/${ACME}/sessions/${MOCK_IDS.installFailedSession}`);
     expect(
@@ -4189,6 +4498,36 @@ describe("settings", () => {
     ).toBeTruthy();
   });
 
+  test("rejects an auth.json file that starts with a UTF-8 byte order mark", async () => {
+    renderConsole(`/orgs/${ACME}/settings`);
+    await click(
+      await screen.findByRole("button", {
+        name: "Set the OpenAI Codex credential",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    await choose(
+      within(dialog).getByRole("combobox", { name: "Kind" }),
+      "Codex auth.json",
+    );
+    const input = within(dialog).getByLabelText(
+      "auth.json file",
+    ) as HTMLInputElement;
+    const file = new File(["\uFEFF{}"], "auth.json", {
+      type: "application/json",
+    });
+    await act(async () => {
+      fireEvent.change(input, { target: { files: [file] } });
+    });
+    await settle();
+    await click(
+      within(dialog).getByRole("button", { name: "Save credential" }),
+    );
+    expect(
+      await within(dialog).findByText("The file is not valid JSON."),
+    ).toBeTruthy();
+  });
+
   test("drops a credential file read that ends after the dialog closes", async () => {
     renderConsole(`/orgs/${ACME}/settings`);
     const open = async () => {
@@ -4434,7 +4773,9 @@ describe("settings", () => {
   test("adds a session secret and shows only its name", async () => {
     const { transport, calls } = recording(createMockTransport());
     renderConsole(`/orgs/${ACME}/settings`, { transport });
-    await click(await screen.findByRole("button", { name: "Add secret" }));
+    const add = await screen.findByRole("button", { name: "Add secret" });
+    await waitFor(() => expect(isDisabled(add)).toBe(false));
+    await click(add);
     const dialog = await screen.findByRole("dialog");
     const name = within(dialog).getByRole("textbox", { name: "Name" });
     await waitFor(() => expect(document.activeElement).toBe(name));
@@ -4509,6 +4850,74 @@ describe("settings", () => {
     expect(
       calls.filter((call) => call.method === "SetSessionSecret"),
     ).toHaveLength(2);
+  });
+
+  test("keeps Add unavailable until the first secret list is complete", async () => {
+    const base = createMockTransport();
+    const held = holdResponse();
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "ListSessionSecrets") await held.promise;
+        return base.unary(method, ...rest);
+      },
+    };
+    const { transport: recorded, calls } = recording(transport);
+    renderConsole(`/orgs/${ACME}/settings`, { transport: recorded });
+    const add = await screen.findByRole("button", { name: "Add secret" });
+    await settle();
+    expect(isDisabled(add)).toBe(true);
+    await click(add);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await act(async () => held.resolve());
+    const list = await screen.findByRole("list", { name: "Session secrets" });
+    await within(list).findByText("GITHUB_TOKEN");
+    expect(isDisabled(add)).toBe(false);
+    await click(add);
+    const dialog = await screen.findByRole("dialog");
+    await type(
+      within(dialog).getByRole("textbox", { name: "Name" }),
+      "GITHUB_TOKEN",
+    );
+    await type(within(dialog).getByLabelText("Value"), "new-value");
+    await click(within(dialog).getByRole("button", { name: "Save secret" }));
+    expect(
+      await within(dialog).findByText(
+        "This name is already in use. Use Replace on that secret to change its value.",
+      ),
+    ).toBeTruthy();
+    expect(
+      calls.filter((call) => call.method === "SetSessionSecret"),
+    ).toHaveLength(0);
+  });
+
+  test("keeps Add unavailable after a failed first secret list until a retry succeeds", async () => {
+    const base = createMockTransport();
+    let failing = true;
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === "ListSessionSecrets" && failing) {
+          throw new ConnectError("unavailable", Code.Unavailable);
+        }
+        return base.unary(method, ...rest);
+      },
+    };
+    const { transport: recorded, calls } = recording(transport);
+    renderConsole(`/orgs/${ACME}/settings`, { transport: recorded });
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    const add = screen.getByRole("button", { name: "Add secret" });
+    expect(isDisabled(add)).toBe(true);
+    await click(add);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    failing = false;
+    await click(retry);
+    const list = await screen.findByRole("list", { name: "Session secrets" });
+    await within(list).findByText("GITHUB_TOKEN");
+    expect(isDisabled(add)).toBe(false);
+    expect(
+      calls.filter((call) => call.method === "SetSessionSecret"),
+    ).toHaveLength(0);
   });
 
   test.each([
@@ -4588,7 +4997,9 @@ describe("settings", () => {
       },
     };
     renderConsole(`/orgs/${ACME}/settings`, { transport });
-    await click(await screen.findByRole("button", { name: "Add secret" }));
+    const add = await screen.findByRole("button", { name: "Add secret" });
+    await waitFor(() => expect(isDisabled(add)).toBe(false));
+    await click(add);
     const dialog = await screen.findByRole("dialog");
     await type(
       within(dialog).getByRole("textbox", { name: "Name" }),
@@ -5627,6 +6038,28 @@ describe("notification click routing in the router", () => {
     await tick();
     expect(window.location.pathname).toBe(CHAT);
     expect(window.history.length).toBe(before + 1);
+    // The tab confirms the navigation so the worker does not open a window.
+    expect(events).toEqual([{ ready: true }, { committed: true }]);
+  });
+
+  test("a tab on the sign-in callback declines and keeps its route and history", async () => {
+    window.history.replaceState(null, "", "/callback?code=abc&state=xyz");
+    render(
+      <RouterProvider>
+        <Probe />
+      </RouterProvider>,
+    );
+    const before = window.history.length;
+    const { port, events } = deliver(CHAT);
+    await tick();
+    expect(events).toEqual([{ ready: false }]);
+    // A late commit must not navigate the callback tab either.
+    port.postMessage({ commit: true });
+    await tick();
+    expect(window.location.pathname).toBe("/callback");
+    expect(window.location.search).toBe("?code=abc&state=xyz");
+    expect(window.history.length).toBe(before);
+    expect(screen.getByTestId("route").textContent).toBe("SIGN_IN_CALLBACK");
   });
 
   test("a stale tab whose port the worker closed keeps its route and history", async () => {
@@ -5654,11 +6087,12 @@ describe("notification click routing in the router", () => {
       </RouterProvider>,
     );
     const before = window.history.length;
-    const { port } = deliver(CHAT);
+    const { port, events } = deliver(CHAT);
     await tick();
     port.postMessage({ commit: true });
     await tick();
     expect(window.location.pathname).toBe(CHAT);
     expect(window.history.length).toBe(before);
+    expect(events).toEqual([{ ready: true }, { committed: true }]);
   });
 });

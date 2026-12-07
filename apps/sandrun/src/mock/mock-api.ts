@@ -10,7 +10,6 @@ import {
   DurationSchema,
   type Timestamp,
   timestampFromMs,
-  timestampMs,
   TimestampSchema,
 } from "@bufbuild/protobuf/wkt";
 import {
@@ -112,6 +111,7 @@ import {
 import type { QueryClient } from "@tanstack/react-query";
 import { isUuidV7 } from "sandrun-sdk";
 import { createQueryClient } from "../api.ts";
+import { MAX_CALLBACK_CODE_BYTES } from "../github-callback.ts";
 import {
   compareTimestamps,
   TERMINAL_REQUEST_STATES,
@@ -123,6 +123,7 @@ import {
   MAX_QUEUE_WAIT_MS,
   MAX_TTL_MS,
   MAX_VCPU_COUNT,
+  OPENAI_MAX_QUEUE_WAIT_MS,
   workspacePathIssue,
 } from "../forms.ts";
 import {
@@ -219,6 +220,12 @@ type PersonalApiKey = ApiKey & { userId: string };
 
 const INT64_MAX = 9_223_372_036_854_775_807n;
 const MOCK_GITHUB_ACCOUNT_ID_OFFSET = 1000n;
+// The production API displays `sandrun_` and the first 4 characters after it.
+const API_KEY_DISPLAY_PREFIX_LENGTH = "sandrun_".length + 4;
+// Valid protobuf Timestamp range: 0001-01-01T00:00:00Z to 9999-12-31T23:59:59Z.
+const TIMESTAMP_MIN_SECONDS = -62_135_596_800n;
+const TIMESTAMP_MAX_SECONDS = 253_402_300_799n;
+const TIMESTAMP_MAX_NANOS = 999_999_999;
 
 /**
  * Derive a deterministic GitHub account ID for a linked installation. The
@@ -269,7 +276,9 @@ function isEligibleInvitation(invitation: Invitation, at: number): boolean {
   return (
     invitation.state === InvitationState.PENDING &&
     invitation.expireTime !== undefined &&
-    timestampMs(invitation.expireTime) > at
+    // Compare seconds and nanos: rounding the expiry to milliseconds would
+    // treat a sub-millisecond-future expiry as equal to `at` and reject it.
+    compareTimestamps(invitation.expireTime, timestampFromMs(at)) > 0
   );
 }
 
@@ -1445,7 +1454,16 @@ export function createMockTransport(
         requireValidDisplayName(name, ORGANIZATION_NAME_LIMIT);
         const id = uuidV7();
         const org = emptyOrg(id, name);
-        org.members.push(newMembership(id, userId, Role.OWNER, "Mina Kim"));
+        // Production records the owner with the organization's creation instant.
+        org.members.push(
+          newMembership(
+            id,
+            userId,
+            Role.OWNER,
+            "Mina Kim",
+            org.organization.createTime,
+          ),
+        );
         orgs.set(id, org);
         audit(
           org,
@@ -1464,7 +1482,7 @@ export function createMockTransport(
           const m = org.members.find((x) => x.member.userId === userId)?.member;
           return m === undefined ? [] : [withRole(org, m.role)];
         });
-        const p = page(mine, req);
+        const p = idCursorPage(mine, req, (o) => o.organizationId);
         return { organizations: p.items, nextPageToken: p.nextPageToken };
       },
       deleteOrganization(req) {
@@ -1771,6 +1789,33 @@ export function createMockTransport(
               endRunner(org, runner, RunnerEndReason.DELETED_BY_USER);
           }
         }
+        // Dev sessions seeded through workFixtures need no paired request.
+        // The loop above cannot reach them, so end them here by the same
+        // rules. A session that has a paired request is already handled above.
+        for (const s of org.devSessions) {
+          if (
+            s.ownerUserId !== m.userId ||
+            TERMINAL_REQUEST_STATES.has(s.state) ||
+            org.requests.some((r) => r.requestId === s.devSessionId)
+          )
+            continue;
+          const queued = s.state === RequestState.QUEUED;
+          const started =
+            s.state === RequestState.STARTING ||
+            s.state === RequestState.RUNNING;
+          if (!queued && !started) continue;
+          const runner = s.runnerId
+            ? org.runners.find(
+                (x) =>
+                  x.runnerId === s.runnerId && OPEN_RUNNER_STATES.has(x.state),
+              )
+            : undefined;
+          s.state = queued ? RequestState.CANCELED : RequestState.ENDED;
+          s.endReason = RequestEndReason.MEMBER_REMOVED;
+          s.endedAt = ts();
+          if (runner !== undefined)
+            endRunner(org, runner, RunnerEndReason.DELETED_BY_USER);
+        }
         audit(
           org,
           AuditAction.MEMBER_REMOVED,
@@ -1951,6 +1996,18 @@ export function createMockTransport(
             "code and state are required",
             Code.InvalidArgument,
           );
+        // Like the control plane, reject malformed callback values before the
+        // state lookup so an invalid request never consumes an issued state.
+        if (req.githubInstallationId <= 0n)
+          throw new ConnectError(
+            "invalid github_installation_id: must be positive",
+            Code.InvalidArgument,
+          );
+        if (new TextEncoder().encode(req.code).length > MAX_CALLBACK_CODE_BYTES)
+          throw new ConnectError(
+            "invalid code: must be the code of the GitHub callback",
+            Code.InvalidArgument,
+          );
         // The development server and the e2e suite can use the fixed
         // "mock-state" fixture. Issued states are single-use. Like the
         // control plane, every rejected state fails with invalid_argument and
@@ -2129,6 +2186,7 @@ export function createMockTransport(
             Code.InvalidArgument,
           );
         requireValidCursorPoolName(req.settings);
+        requireValidDevinOutpostName(req.settings);
         const id = uuidV7();
         const integration = create(AgentIntegrationSchema, {
           agentIntegrationId: id,
@@ -2240,7 +2298,10 @@ export function createMockTransport(
             Code.InvalidArgument,
           );
         }
-        if (updateSettings) requireValidCursorPoolName(req.settings);
+        if (updateSettings) {
+          requireValidCursorPoolName(req.settings);
+          requireValidDevinOutpostName(req.settings);
+        }
         const settings = updateSettings ? req.settings : i.settings;
         const credentials = replaceCredentials
           ? credentialStates(i.vendor, req, i.credentials)
@@ -2775,6 +2836,12 @@ export function createMockTransport(
           }
         } finally {
           set.delete(watcher);
+          // Release the organization bucket with its last watcher, so a mock
+          // that creates and deletes organizations does not keep an empty set
+          // for every organization ID it has seen. Compare the set first: only
+          // the bucket this stream registered may be released.
+          if (set.size === 0 && watchers.get(watcherKey) === set)
+            watchers.delete(watcherKey);
         }
       },
     });
@@ -2784,8 +2851,20 @@ export function createMockTransport(
         const { org } = membership(req.organizationId);
         const name = trimDisplayName(req.name);
         requireValidDisplayName(name, API_KEY_NAME_LIMIT);
-        // The production API truncates the supplied expiry to whole
-        // microseconds before validating and storing it; mirror that here.
+        // The production API rejects an invalid Timestamp (protobuf
+        // `CheckValid`) before it truncates the supplied expiry to whole
+        // microseconds, validates and stores it; mirror that order here.
+        if (
+          req.expiresAt !== undefined &&
+          (req.expiresAt.seconds < TIMESTAMP_MIN_SECONDS ||
+            req.expiresAt.seconds > TIMESTAMP_MAX_SECONDS ||
+            req.expiresAt.nanos < 0 ||
+            req.expiresAt.nanos > TIMESTAMP_MAX_NANOS)
+        )
+          throw new ConnectError(
+            "invalid expires_at: timestamp is not valid",
+            Code.InvalidArgument,
+          );
         const expiresAt =
           req.expiresAt === undefined
             ? undefined
@@ -2808,7 +2887,7 @@ export function createMockTransport(
             apiKeyId: uuidV7(),
             organizationId: org.organization.organizationId,
             name,
-            displayPrefix: value.slice(0, 9),
+            displayPrefix: value.slice(0, API_KEY_DISPLAY_PREFIX_LENGTH),
             state: ApiKeyState.ACTIVE,
             createdAt: ts(),
             expiresAt,
@@ -3037,6 +3116,30 @@ function requireValidCursorPoolName(settings: {
     );
 }
 
+// Mirrors the production service, which passes the Devin outpost name to
+// `api.ValidateName`: a blank name is rejected (trimming only detects a blank
+// name) and so is a nonblank name with a C0 or C1 control character. The check
+// runs on the raw name so a surrounding control character cannot disappear
+// before validation. The mock leaves the length and UTF-8 rules unchecked.
+function requireValidDevinOutpostName(settings: {
+  case: string | undefined;
+  value?: unknown;
+}): void {
+  if (settings.case !== "devin") return;
+  const outpostName =
+    (settings.value as { outpostName?: string }).outpostName ?? "";
+  if (outpostName.trim() === "")
+    throw new ConnectError(
+      "invalid settings.devin.outpost_name: is required",
+      Code.InvalidArgument,
+    );
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(outpostName))
+    throw new ConnectError(
+      "invalid settings.devin.outpost_name: must not contain control characters",
+      Code.InvalidArgument,
+    );
+}
+
 const VENDOR_SETTINGS_CASE: Record<
   AgentVendor,
   AgentIntegration["settings"]["case"]
@@ -3127,6 +3230,15 @@ function validateProfile(
     p.agentIntegrationId === ""
   )
     fail("agent_integration_id is required for AGENT_SESSION");
+  // Mirrors Rules.Validate: only an AGENT_SESSION profile carries an agent
+  // integration.
+  if (
+    p.workloadKind !== WorkloadKind.AGENT_SESSION &&
+    p.agentIntegrationId !== ""
+  )
+    fail(
+      `invalid agent_integration_id: must be absent for ${WorkloadKindSchema.value[p.workloadKind]?.name}`,
+    );
   if (p.workloadKind === WorkloadKind.DEV_SESSION && p.workspacePath === "")
     fail("workspace_path is required for DEV_SESSION");
   if (p.workloadKind !== WorkloadKind.DEV_SESSION && p.workspacePath !== "")
@@ -3138,10 +3250,11 @@ function validateProfile(
   // SandRun requires OUTBOUND, so a Windows profile can never start. Remove
   // this check when sandrun-api accepts WINDOWS profiles again.
   if (p.guestOs === GuestOs.WINDOWS) fail(WINDOWS_PROFILE_MESSAGE);
+  let vendor: AgentVendor | undefined;
   if (p.workloadKind === WorkloadKind.AGENT_SESSION) {
     // Mirrors Rules.Validate: an AGENT_SESSION profile may use only a guest OS
     // of the vendor of its integration.
-    const vendor = vendorOf(p.agentIntegrationId);
+    vendor = vendorOf(p.agentIntegrationId);
     if (!agentGuestOses(vendor).includes(p.guestOs)) {
       const guestName = GuestOsSchema.value[p.guestOs]?.name;
       if (vendor === AgentVendor.OPENAI_CODEX) {
@@ -3197,6 +3310,13 @@ function validateProfile(
     fail("invalid ttl: invalid idle_ttl: must not be greater than max_ttl");
 
   const maxQueueWait = durationMilliseconds("max_queue_wait", p.maxQueueWait);
+  // Mirrors Rules.Validate: an OPENAI_CODEX profile has a shorter queue wait
+  // ceiling than the general 24 hours.
+  if (
+    vendor === AgentVendor.OPENAI_CODEX &&
+    maxQueueWait > BigInt(OPENAI_MAX_QUEUE_WAIT_MS)
+  )
+    fail("max_queue_wait must be at most 5 minutes");
   if (maxQueueWait > BigInt(MAX_QUEUE_WAIT_MS))
     fail("max_queue_wait must be at most 24 hours");
   if (p.warmCount < 0 || p.warmCount > 10) fail("warm_count must be 0 to 10");

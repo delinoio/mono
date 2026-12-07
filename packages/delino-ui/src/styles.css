@@ -731,9 +731,13 @@
     color: var(--dui-color-text);
   }
 
+  /* The 2px selection marker is the tab's border. A -2px offset would draw
+     the focus ring exactly over it and hide it on the selected tab, so the
+     ring sits 3px inside the border box: a 1px gap clears the marker on
+     whichever edge it uses (bottom, or inline-end when vertical). */
   .dui-tabs-tab:focus-visible {
     outline: 2px solid var(--dui-color-focus-ring);
-    outline-offset: -2px;
+    outline-offset: -5px;
     border-radius: 8px 8px 0 0;
   }
 
