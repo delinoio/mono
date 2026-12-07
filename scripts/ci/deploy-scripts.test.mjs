@@ -964,7 +964,13 @@ test("guard reports a missing changeset directory as stale", { skip }, (t) => {
     assert.equal(result.status, 1, result.stdout + result.stderr);
     assert.match(result.stdout, staleMissingDirectory);
     assert.equal(result.calls[rootTree], 1);
-    assert.equal(result.calls[changesetTree], undefined);
+    // The stub answers an unconfigured path with 404 before it counts the
+    // call, so `result.calls` cannot show a request for the missing directory.
+    // The request log lists every tree request the guard made.
+    assert.deepEqual(
+      result.args.split("\n").filter((path) => path.startsWith(`${trees}/`)),
+      [rootTree],
+    );
   }
 });
 
