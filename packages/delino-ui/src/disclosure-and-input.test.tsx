@@ -358,13 +358,13 @@ describe("Drawer", () => {
   });
 
   test.each([
-    { modal: undefined, backdrop: true },
-    { modal: true, backdrop: true },
-    { modal: false, backdrop: false },
-    { modal: "trap-focus" as const, backdrop: false },
+    { modal: undefined, backdrop: true, ariaModal: "true" },
+    { modal: true, backdrop: true, ariaModal: "true" },
+    { modal: false, backdrop: false, ariaModal: null },
+    { modal: "trap-focus" as const, backdrop: false, ariaModal: null },
   ])(
     "renders the backdrop only for a modal drawer (modal=$modal)",
-    async ({ modal, backdrop }) => {
+    async ({ modal, backdrop, ariaModal }) => {
       render(
         <Drawer modal={modal}>
           <DrawerTrigger>Filters</DrawerTrigger>
@@ -376,13 +376,14 @@ describe("Drawer", () => {
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: "Filters" }));
       });
-      expect(
-        screen.getByRole("dialog", { name: "Filter results" }),
-      ).toBeTruthy();
+      const dialog = screen.getByRole("dialog", { name: "Filter results" });
       // SDK popups can portal, so query the document.
       expect(document.querySelector(".dui-drawer-backdrop") !== null).toBe(
         backdrop,
       );
+      // The wrapper must also forward `modal` to the SDK root, which sets
+      // `aria-modal` on a modal dialog only.
+      expect(dialog.getAttribute("aria-modal")).toBe(ariaModal);
     },
   );
 
