@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/delinoio/mono/go/ownsand"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -25,12 +25,19 @@ const reserveBlockKey = 7770
 
 // blockExecReservation makes the write of the exec ID reservation wait for
 // an advisory lock that the test holds. It returns the function that releases
-// the lock. The driver that waits stands in for a lease holder that stops
-// after the GitHub registration and before the program start.
-func blockExecReservation(t *testing.T, pool *pgxpool.Pool) (release func()) {
+// the lock and the PID of the backend that holds it. The driver that waits
+// stands in for a lease holder that stops after the GitHub registration and
+// before the program start.
+//
+// The holder is a dedicated connection to the fixture database, and not a
+// connection of the application pool. The driver that waits keeps a pool
+// connection, so with pool_max_conns=1 a holder that took its connection from
+// the pool would leave the driver without one, and the fixture could not read
+// the runner while the reservation waits.
+func blockExecReservation(t *testing.T, w *ghWorld) (release func(), holderPID uint32) {
 	t.Helper()
 	ctx := t.Context()
-	if _, err := pool.Exec(ctx, `
+	if _, err := w.env.DB.Pool.Exec(ctx, `
 		CREATE FUNCTION block_exec_reservation() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN
 			PERFORM pg_advisory_xact_lock(`+"7770"+`);
@@ -42,28 +49,53 @@ func blockExecReservation(t *testing.T, pool *pgxpool.Pool) (release func()) {
 		EXECUTE FUNCTION block_exec_reservation();`); err != nil {
 		t.Fatal(err)
 	}
-	conn, err := pool.Acquire(ctx)
-	if err != nil {
-		t.Fatal(err)
+	// The fixture connection closes in its own cleanup. The cleanup of release
+	// below is registered later, so it runs first and unlocks on an open session.
+	conn := newGitHubLockFixtureConn(t, ctx, w, "exec reservation holder")
+	lockCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if _, err := conn.Exec(lockCtx, "SELECT pg_advisory_lock($1)", int64(reserveBlockKey)); err != nil {
+		t.Fatalf("hold the exec reservation lock: %v", err)
 	}
-	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", int64(reserveBlockKey)); err != nil {
-		conn.Release()
-		t.Fatal(err)
-	}
-	released := false
+	var once sync.Once
 	release = func() {
-		if released {
-			return
-		}
-		released = true
-		// Use a fresh context: the test context can end before cleanup runs.
-		if _, err := conn.Exec(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock($1)", int64(reserveBlockKey)); err != nil {
-			t.Error(err)
-		}
-		conn.Release()
+		once.Do(func() {
+			// Use a fresh context: the test context can end before cleanup runs.
+			unlockCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if _, err := conn.Exec(unlockCtx, "SELECT pg_advisory_unlock($1)", int64(reserveBlockKey)); err != nil {
+				t.Error(err)
+			}
+		})
 	}
 	t.Cleanup(release)
-	return release
+	return release, conn.PgConn().PID()
+}
+
+// preparingRunner reads the PREPARING runner of the organization on conn, a
+// fixture connection. It reports no runner until exactly one exists and has a
+// sandbox. A fixture connection does not need an application pool connection,
+// so the read works while the reservation write occupies the pool.
+func preparingRunner(t pollT, conn *pgx.Conn, organizationID string) (runnerID, sandboxID string, ok bool) {
+	t.Helper()
+	rows, err := conn.Query(observeCtx(t),
+		"SELECT runner_id::text, COALESCE(ownsand_sandbox_id::text, '') FROM runners WHERE organization_id::text = $1 AND state = $2",
+		organizationID, int16(sandrunv1.RunnerState_RUNNER_STATE_PREPARING))
+	if err != nil {
+		observeFatal(t, err)
+	}
+	type row struct{ runnerID, sandboxID string }
+	found, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (row, error) {
+		var v row
+		return v, r.Scan(&v.runnerID, &v.sandboxID)
+	})
+	if err != nil {
+		observeFatal(t, err)
+	}
+	if len(found) != 1 || found[0].sandboxID == "" {
+		return "", "", false
+	}
+	return found[0].runnerID, found[0].sandboxID, true
 }
 
 func jitLaunches(w *ghWorld) int {
@@ -91,18 +123,19 @@ func TestBusyRegistrationDuringStartRetry(t *testing.T) {
 			w := newGHWorld(t, worldOpts{})
 			w.link(t, 501, "acme")
 			w.createProfile(t, ghProfile("linux", 0))
-			releaseReservation := blockExecReservation(t, w.env.DB.Pool)
+			releaseReservation, _ := blockExecReservation(t, w)
+			observer := newGitHubLockObserver(t, t.Context(), w)
 
 			w.send(t, "workflow_job", job("queued", 501, 1, sandRunLinux, ""))
 			var runnerID, sandboxID string
 			eventually(t, "the first holder registered the runner and waits to reserve its exec", func() bool {
-				r := w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_PREPARING)
-				if len(r) != 1 || r[0].GetOwnsandSandboxId() == "" {
+				id, sandbox, ok := preparingRunner(t, observer, w.org.ID)
+				if !ok {
 					return false
 				}
-				runnerID, sandboxID = r[0].GetRunnerId(), r[0].GetOwnsandSandboxId()
-				_, ok := w.gh.RunnerByName("sandrun-" + runnerID)
-				return ok
+				runnerID, sandboxID = id, sandbox
+				_, registered := w.gh.RunnerByName("sandrun-" + runnerID)
+				return registered
 			})
 			name := "sandrun-" + runnerID
 			first, _ := w.gh.RunnerByName(name)
