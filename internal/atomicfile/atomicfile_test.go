@@ -737,3 +737,66 @@ func TestReplaceWithRetryReturnsContextErrorWhenContextEndsAfterTimerStarts(t *t
 		})
 	}
 }
+
+// TestReplaceWithRetryDoesNotStartRenameAfterDeadline covers a retry that is
+// reached on time but whose context check returns after the deadline: rename
+// must not start then.
+func TestReplaceWithRetryDoesNotStartRenameAfterDeadline(t *testing.T) {
+	t.Parallel()
+	const budget = 50 * time.Millisecond
+	cases := []struct {
+		name  string
+		errAt func(n int) error
+		want  error
+	}{
+		{"keeps the last transient error", func(int) error { return nil }, errTestSharing},
+		// The context ends while the late check runs; it keeps precedence.
+		{"context error wins", func(n int) error {
+			if n >= 3 {
+				return context.Canceled
+			}
+			return nil
+		}, context.Canceled},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := newScriptedContext(tc.errAt)
+			// The second Err call is the one before the second attempt; it
+			// returns only after the budget is gone.
+			ctx.onErr = func(n int) {
+				if n == 2 {
+					time.Sleep(3 * budget)
+				}
+			}
+			attempts := 0
+			err := replaceWithRetry(ctx, "a", "b", budget, func(string, string) error {
+				attempts++
+				return errTestSharing
+			}, isTestSharing, time.Millisecond)
+			if !errors.Is(err, tc.want) || (tc.want != errTestSharing && errors.Is(err, errTestSharing)) {
+				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+			if attempts != 1 {
+				t.Fatalf("attempts = %d, want 1: rename started after the deadline", attempts)
+			}
+		})
+	}
+}
+
+// TestReplaceWithRetryFirstAttemptRunsAfterLateContextCheck keeps the first
+// attempt unconditional: a zero or spent budget never prevents it, even when
+// the context check itself is slow.
+func TestReplaceWithRetryFirstAttemptRunsAfterLateContextCheck(t *testing.T) {
+	t.Parallel()
+	ctx := newScriptedContext(func(int) error { return nil })
+	ctx.onErr = func(int) { time.Sleep(30 * time.Millisecond) }
+	attempts := 0
+	err := replaceWithRetry(ctx, "a", "b", 10*time.Millisecond, func(string, string) error {
+		attempts++
+		return errTestSharing
+	}, isTestSharing, time.Millisecond)
+	if !errors.Is(err, errTestSharing) || attempts != 1 {
+		t.Fatalf("err = %v attempts = %d, want the transient error after 1 attempt", err, attempts)
+	}
+}
