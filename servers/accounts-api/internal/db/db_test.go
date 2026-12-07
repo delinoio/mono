@@ -1115,6 +1115,98 @@ func TestInvoiceMigrationKeepsExistingGrant(t *testing.T) {
 	}
 }
 
+// TestPendingReversalMigrationMovesLegacyRows is the two-version fixture of
+// migration 00018. The database is at migration 00017, whose release stores a
+// pending `chargeback_reverse` in pending_credit_adjustments next to an
+// ordinary pending refund. Migration 00018 moves the reversal to
+// pending_credit_reversals, keeps the refund, keeps the 00017 INSERT working
+// and leaves nothing for the unfiltered drain of the release before 00017.
+func TestPendingReversalMigrationMovesLegacyRows(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, 17))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Close)
+
+	created := time.Date(2026, 1, 2, 3, 4, 5, 678901000, time.UTC)
+	for _, row := range []struct {
+		id, transaction, action string
+		amount                  int64
+		at                      time.Time
+	}{
+		{"adj_refund", "txn_a", "refund", 3000000, created},
+		{"adj_chargeback", "txn_a", "chargeback", 4000000, created.Add(time.Second)},
+		{"adj_reversal", "txn_a", "chargeback_reverse", 5000000, created.Add(2 * time.Second)},
+		{"adj_reversal_other", "txn_b", "chargeback_reverse", 6000000, created.Add(3 * time.Second)},
+	} {
+		if _, err := d.Pool.Exec(ctx, `INSERT INTO pending_credit_adjustments (paddle_adjustment_id, paddle_transaction_id,
+			action, amount_usd_micros, create_time) VALUES ($1, $2, $3, $4, $5)`,
+			row.id, row.transaction, row.action, row.amount, row.at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := d.Migrate(ctx, discard()); err != nil {
+		t.Fatalf("migrate with pending reversals: %v", err)
+	}
+
+	// The reversals moved with their transaction, amount and creation time.
+	rows, err := d.Pool.Query(ctx, `SELECT paddle_adjustment_id, paddle_transaction_id, amount_usd_micros, create_time
+		FROM pending_credit_reversals ORDER BY create_time`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type reversal struct {
+		ID, Transaction string
+		Amount          int64
+		At              time.Time
+	}
+	got, err := pgx.CollectRows(rows, pgx.RowToStructByPos[reversal])
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []reversal{
+		{"adj_reversal", "txn_a", 5000000, created.Add(2 * time.Second)},
+		{"adj_reversal_other", "txn_b", 6000000, created.Add(3 * time.Second)},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("pending reversals = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i].ID != want[i].ID || got[i].Transaction != want[i].Transaction ||
+			got[i].Amount != want[i].Amount || !got[i].At.Equal(want[i].At) {
+			t.Fatalf("pending reversal %d = %v, want %v", i, got[i], want[i])
+		}
+	}
+
+	// The release before 00017 drains pending_credit_adjustments with an
+	// unfiltered SELECT and applies every row as a debit. It finds the refund
+	// and the chargeback only, and the reversals stay.
+	rows, err = d.Pool.Query(ctx, `SELECT paddle_adjustment_id FROM pending_credit_adjustments ORDER BY create_time`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drain, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(drain) != 2 || drain[0] != "adj_refund" || drain[1] != "adj_chargeback" {
+		t.Fatalf("legacy drain sees %v, want the refund and the chargeback", drain)
+	}
+
+	// A 00017 release that still runs keeps its INSERT working, because the
+	// action constraint keeps the value until no such release can run. The
+	// current release reads that row from either table.
+	if _, err := d.Pool.Exec(ctx, `INSERT INTO pending_credit_adjustments (paddle_adjustment_id, paddle_transaction_id,
+		action, amount_usd_micros, create_time) VALUES ('adj_late', 'txn_c', 'chargeback_reverse', 1, $1)`, created); err != nil {
+		t.Fatalf("00017 release INSERT after migration 00018: %v", err)
+	}
+	if err := d.Migrate(ctx, discard()); err != nil {
+		t.Fatalf("second migrate: %v", err)
+	}
+}
+
 // stalledListener is a TCP server that accepts every connection and never
 // replies. The first accepted connection is signalled once on Accepted; later
 // accepts never block on that signal. Cleanup closes the listener, joins the
