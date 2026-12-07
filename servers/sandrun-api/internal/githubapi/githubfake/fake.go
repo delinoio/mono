@@ -75,6 +75,11 @@ type Fake struct {
 	// JITGate, when set, runs before a generate-jitconfig call is served,
 	// without the fake lock, so a test can hold a runner start there.
 	JITGate func()
+	// JITResponseGate runs when a generate-jitconfig call has been served and
+	// before its response reaches the client, without the fake lock. The
+	// runner is already registered then, so a test can hold the response and
+	// observe a registration that the client has not recorded.
+	JITResponseGate func()
 	// DeleteGate runs before the fake serves a runner deletion, without the fake lock.
 	DeleteGate func(runnerID int64)
 	// DeleteRequestGate runs after DeleteGate and before the fake serves a
@@ -370,6 +375,14 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		if gate != nil {
 			gate()
 		}
+		// The deferred gate runs after the fake lock below is released, and
+		// before the handler returns, which is when the response is sent.
+		f.mu.Lock()
+		responseGate := f.JITResponseGate
+		f.mu.Unlock()
+		if responseGate != nil {
+			defer responseGate()
+		}
 	}
 	if r.Method == http.MethodDelete && len(parts) == 5 && parts[0] == "orgs" && parts[2] == "actions" && parts[3] == "runners" {
 		f.mu.Lock()
@@ -569,6 +582,12 @@ func (f *Fake) serveOrg(w http.ResponseWriter, r *http.Request, org string, rest
 			writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"message": "Validation Failed"})
 			return
 		}
+		// GitHub rejects a runner group that the organization does not have,
+		// before it checks the runner name or creates any registration.
+		if !slices.ContainsFunc(inst.Groups, func(g githubapi.RunnerGroup) bool { return g.ID == body.RunnerGroupID }) {
+			writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"message": "Validation Failed"})
+			return
+		}
 		for _, x := range f.runners {
 			if x.accountID == inst.Account.ID && x.Name == body.Name {
 				writeJSON(w, http.StatusConflict, map[string]string{"message": "Already exists"})
@@ -587,13 +606,17 @@ func (f *Fake) serveOrg(w http.ResponseWriter, r *http.Request, org string, rest
 		writeJSON(w, http.StatusCreated, map[string]any{"runner": run.Runner, "encoded_jit_config": run.JIT})
 	case "list_runners":
 		name := r.URL.Query().Get("name")
-		var list []githubapi.Runner
+		// Filter by organization and exact name first, then order by ID so the
+		// pages are stable, and only then page. total_count is the filtered
+		// count, not the size of the requested page.
+		list := []githubapi.Runner{}
 		for _, x := range f.runners {
 			if x.accountID == inst.Account.ID && (name == "" || x.Name == name) {
 				list = append(list, x.Runner)
 			}
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"total_count": len(list), "runners": list})
+		slices.SortFunc(list, func(a, b githubapi.Runner) int { return cmp.Compare(a.ID, b.ID) })
+		writeJSON(w, http.StatusOK, map[string]any{"total_count": len(list), "runners": pageOf(r, list)})
 	case "get_runner":
 		id, _ := strconv.ParseInt(rest[1], 10, 64)
 		x := f.runners[id]

@@ -524,16 +524,35 @@ func (h MemberHandler) UpdateMemberRole(ctx context.Context, req *connect.Reques
 
 const removeMemberAttempts = 3
 
+// ownerMustTransferMessage is the failed_precondition message for an owner who
+// leaves, whether RemoveMember sees the owner role before or after it locks
+// the membership.
+const ownerMustTransferMessage = "the owner must transfer ownership before leaving"
+
 // RemoveMember ends a membership: removal by an owner or admin, or leaving.
 // In one transaction it revokes the user's pending invitations and personal
 // API keys in the organization, deletes the membership, runs the InTx
 // membership end hooks and records the audit events. After the commit it
 // runs the AfterCommit hooks to start sandbox cleanup.
+//
+// Each attempt writes its MEMBER_REMOVED event with an ID that it allocates
+// before the transaction. When the body succeeds and COMMIT fails with an
+// uncertain outcome (not a PostgreSQL rejection), RemoveMember looks up that
+// event with ConfirmMemberRemoval and, when the attempt committed, finishes
+// like an acknowledged commit: it logs the invitation revocations and runs the
+// membership end callback once, without any write. Any other outcome returns
+// the original error and runs no callback.
 func (h MemberHandler) RemoveMember(ctx context.Context, req *connect.Request[sandrunv1.RemoveMemberRequest]) (*connect.Response[sandrunv1.RemoveMemberResponse], error) {
 	target := req.Msg.GetUserId()
 	var end MembershipEnd
 	var revokedInvitations int
+	// auditID is the MEMBER_REMOVED event ID of the current attempt and
+	// bodyDone is true once every statement of that attempt succeeded, so an
+	// error afterwards comes from COMMIT. Both are reset by each attempt.
+	var auditID string
+	bodyDone := false
 	remove := func(tx pgx.Tx) error {
+		auditID, bodyDone = NewID(), false
 		p, err := principal(ctx)
 		if err != nil {
 			return err
@@ -546,7 +565,7 @@ func (h MemberHandler) RemoveMember(ctx context.Context, req *connect.Request[sa
 		c, err := h.Authorize(ctx, tx, req.Msg.GetOrganizationId(), action)
 		if err != nil {
 			if action == authz.ActionLeave && c.Role == sandrunv1.Role_ROLE_OWNER {
-				return ErrPrecondition("the owner must transfer ownership before leaving")
+				return ErrPrecondition(ownerMustTransferMessage)
 			}
 			return err
 		}
@@ -561,6 +580,14 @@ func (h MemberHandler) RemoveMember(ctx context.Context, req *connect.Request[sa
 			return err
 		}
 		if role == sandrunv1.Role_ROLE_OWNER {
+			// The pre-check above reads the caller's role without a lock, so a
+			// concurrent TransferOwnership can make the caller the owner
+			// before the locked read. A locked owner who leaves gets the same
+			// error as one that the pre-check saw; removing another owner
+			// stays a permission error.
+			if action == authz.ActionLeave {
+				return ErrPrecondition(ownerMustTransferMessage)
+			}
 			return ErrPermission("the owner cannot be removed")
 		}
 		revokedInvitations, err = h.revokeInvitationsByCreatorTx(ctx, tx, c.OrganizationID, target, c.Principal)
@@ -581,10 +608,14 @@ func (h MemberHandler) RemoveMember(ctx context.Context, req *connect.Request[sa
 		if err := h.membershipEndInTx(ctx, tx, end); err != nil {
 			return err
 		}
-		return h.WriteAudit(ctx, tx, AuditEvent{
-			OrganizationID: c.OrganizationID, Action: sandrunv1.AuditAction_AUDIT_ACTION_MEMBER_REMOVED, Actor: c.Principal,
+		if err := h.WriteAudit(ctx, tx, AuditEvent{
+			ID: auditID, OrganizationID: c.OrganizationID, Action: sandrunv1.AuditAction_AUDIT_ACTION_MEMBER_REMOVED, Actor: c.Principal,
 			TargetKind: sandrunv1.AuditTargetKind_AUDIT_TARGET_KIND_MEMBERSHIP, TargetID: membershipID, SubjectUserID: target,
-		})
+		}); err != nil {
+			return err
+		}
+		bodyDone = true
+		return nil
 	}
 	for range removeMemberAttempts {
 		err := h.DB.InTx(ctx, remove)
@@ -592,6 +623,27 @@ func (h MemberHandler) RemoveMember(ctx context.Context, req *connect.Request[sa
 			continue
 		}
 		if err != nil {
+			// COMMIT can fail after PostgreSQL committed, for example when the
+			// connection drops before the reply. Confirm this attempt by its
+			// own audit event; the membership state cannot, because another
+			// attempt or a rejoin can change it. Any other outcome keeps the
+			// original error and runs no callback.
+			if bodyDone && !db.CommitRejected(err) {
+				committed, lookupErr := h.ConfirmMemberRemoval(ctx, auditID, end.OrganizationID, end.MembershipID)
+				attrs := []any{slog.String("organization_id", end.OrganizationID), slog.String("membership_id", end.MembershipID),
+					slog.String("audit_event_id", auditID), slog.Any("commit_error", err)}
+				switch {
+				case lookupErr != nil:
+					h.Logger.ErrorContext(ctx, "member_removal_commit_lookup_failed", append(attrs, slog.Any("error", lookupErr))...)
+				case committed:
+					h.Logger.WarnContext(ctx, "member_removal_commit_recovered", attrs...)
+					h.logInvitationRevocations(ctx, end.OrganizationID, target, revokedInvitations, invitationsMembershipEnded)
+					h.membershipEndAfterCommit(ctx, end)
+					return connect.NewResponse(&sandrunv1.RemoveMemberResponse{}), nil
+				default:
+					h.Logger.WarnContext(ctx, "member_removal_commit_not_found", attrs...)
+				}
+			}
 			return nil, h.Internal(ctx, "remove member", err)
 		}
 		h.logInvitationRevocations(ctx, end.OrganizationID, target, revokedInvitations, invitationsMembershipEnded)
