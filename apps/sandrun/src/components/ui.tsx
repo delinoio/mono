@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code, ConnectError } from "@connectrpc/connect";
+import type { FetchStatus } from "@tanstack/react-query";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import {
@@ -195,9 +196,19 @@ interface BoundaryQuery<T> {
   error: unknown;
   isPending: boolean;
   isFetching: boolean;
+  /** `paused` marks a refresh that waits for the network to return. */
+  fetchStatus: FetchStatus;
   isFetchNextPageError?: boolean;
   refetch: () => unknown;
   retryNextPage?: () => void;
+}
+
+/**
+ * A refresh is in flight or paused offline. A paused refresh reports
+ * `isFetching: false`, but a continuation request would only join it.
+ */
+function isRefreshing(query: Pick<BoundaryQuery<unknown>, "fetchStatus">) {
+  return query.fetchStatus !== "idle";
 }
 
 type QueryData<T> = Pick<BoundaryQuery<T>, "data" | "error">;
@@ -300,7 +311,8 @@ export function ListPagination({
   if (!query.hasNextPage || showsFullError(query)) return null;
 
   const loadMore = () => void query.fetchNextPage({ cancelRefetch: false });
-  if (query.isFetchNextPageError && !query.isFetching) {
+  const busy = isRefreshing(query);
+  if (query.isFetchNextPageError && !busy) {
     if (
       onRestart &&
       query.error instanceof ConnectError &&
@@ -319,7 +331,7 @@ export function ListPagination({
   return (
     <Button
       variant={ButtonVariant.Secondary}
-      disabled={query.isFetching}
+      disabled={busy}
       onClick={loadMore}
     >
       {t("common.showMore")}
