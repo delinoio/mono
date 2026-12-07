@@ -227,6 +227,7 @@ func TestStatusPublicationWithLongPaths(t *testing.T) {
 }
 
 func TestResetRemovesStatusLockWhileReaderHasItOpen(t *testing.T) {
+	requireTrustedProcess(t)
 	s := &Store{dir: t.TempDir()}
 	path := s.Path(StatusFile)
 	if err := s.SaveStatus("report"); err != nil {
