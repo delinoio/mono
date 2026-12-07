@@ -9168,7 +9168,7 @@ describe("work", () => {
           : {
               requests: [
                 {
-                  ...request(50),
+                  ...request(25),
                   state: RequestState.EXPIRED,
                   endReason: RequestEndReason.MAX_QUEUE_WAIT,
                   queuedAt: timestampFromMs(queuedAt),
@@ -9186,15 +9186,15 @@ describe("work", () => {
       await click(await screen.findByRole("button", { name: "Show more" }));
 
       expect(sources()).toEqual(firstPage.map((row) => row.sourceKey));
-      const boundary = within(
-        screen.getByRole("row", { name: /\brequest-50\b/ }),
+      const terminal = within(
+        screen.getByRole("row", { name: /\brequest-25\b/ }),
       );
-      expect(boundary.getByRole("cell", { name: "Expired" })).toBeTruthy();
+      expect(terminal.getByRole("cell", { name: "Expired" })).toBeTruthy();
       expect(
-        boundary.getByRole("cell", { name: "Maximum queue wait reached" }),
+        terminal.getByRole("cell", { name: "Maximum queue wait reached" }),
       ).toBeTruthy();
-      expect(boundary.getByRole("cell", { name: "2 min" })).toBeTruthy();
-      expect(boundary.queryByRole("button", { name: "Cancel" })).toBeNull();
+      expect(terminal.getByRole("cell", { name: "2 min" })).toBeTruthy();
+      expect(terminal.queryByRole("button", { name: "Cancel" })).toBeNull();
       const queued = within(
         screen.getByRole("row", { name: /\brequest-49\b/ }),
       );

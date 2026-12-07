@@ -3633,8 +3633,8 @@ describe("requests", () => {
     const queued = table.getByRole("row").filter({
       has: screen.getByText("request-49", { exact: true }),
     });
-    const boundary = table.getByRole("row").filter({
-      has: screen.getByText("request-50", { exact: true }),
+    const terminal = table.getByRole("row").filter({
+      has: screen.getByText("request-25", { exact: true }),
     });
     const sources = () =>
       browser.evaluate(() =>
@@ -3647,20 +3647,20 @@ describe("requests", () => {
       );
     const firstPage = Array.from({ length: 50 }, (_, i) => `request-${i + 1}`);
 
-    await expect(boundary.getByRole("button", "Cancel")).toBeVisible();
+    await expect(terminal.getByRole("button", "Cancel")).toBeVisible();
     await screen.getByRole("checkbox", "Show ended requests").tap();
     await showMore.tap();
 
     await expect(
-      boundary.getByRole("cell", "Expired", { exact: true }),
+      terminal.getByRole("cell", "Expired", { exact: true }),
     ).toBeVisible();
     await expect(
-      boundary.getByRole("cell", "Maximum queue wait reached"),
+      terminal.getByRole("cell", "Maximum queue wait reached"),
     ).toBeVisible();
     await expect(
-      boundary.getByRole("cell", "2 min", { exact: true }),
+      terminal.getByRole("cell", "2 min", { exact: true }),
     ).toBeVisible();
-    await expect(boundary.getByRole("button", "Cancel")).toBeHidden();
+    await expect(terminal.getByRole("button", "Cancel")).toBeHidden();
     await expect(queued.getByRole("button", "Cancel")).toBeVisible();
     expect(await sources()).toEqual(firstPage);
 

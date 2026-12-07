@@ -427,6 +427,7 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
     const base = createSettingsMock(options);
     const continuation = "opaque-queue-boundary";
     const afterOverlap = "opaque-after-overlap";
+    const TERMINAL_REPLACEMENT_NUMBER = 25;
     const request = (number: number) => ({
       requestId: `fixture-${number}`,
       sourceKey: `request-${number}`,
@@ -460,7 +461,9 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
               return {
                 requests: [
                   {
-                    ...request(PAGE_SIZE),
+                    // An interior row, so moving the terminal copy to the end
+                    // of the list is observable.
+                    ...request(TERMINAL_REPLACEMENT_NUMBER),
                     state: RequestState.EXPIRED,
                     endReason: RequestEndReason.MAX_QUEUE_WAIT,
                     queuedAt: timestampFromMs(queuedAt),
