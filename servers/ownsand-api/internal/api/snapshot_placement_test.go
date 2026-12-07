@@ -62,6 +62,13 @@ func TestPlacementReadsSnapshotExportStateAndManifestTogether(t *testing.T) {
 	})
 	ctx := t.Context()
 	client := f.org.OwnerClient
+	// Both imports stay unanswered for most of the test. Replace the
+	// Timing.ImportWait deadline of the import flow with a context that
+	// nothing expires, so a slow run cannot fail the first import through the
+	// timeout path: that path ends in the same FAILED/CREATE_FAILED state as
+	// the error result that the test injects below. The sandbox ID callback
+	// only serves CreateSendWaiting, which this test does not observe.
+	f.env.App.Service.UseManualImportExpiryForTest(func() string { return "" })
 	manifest := f.manifest(t)
 	if len(manifest) != 2 {
 		t.Fatalf("fixture exported %d parts, want 2", len(manifest))
@@ -123,10 +130,15 @@ func TestPlacementReadsSnapshotExportStateAndManifestTogether(t *testing.T) {
 
 	grant := requestDownloadURLs(startedAgent, f.snapID, "invalidated-export")
 	requireDenied(t, grant)
+	sandboxID := started.Msg.GetSandbox().GetSandboxId()
+	// The import must still be pending here, so the failure below comes only
+	// from the error result of the agent.
+	if pending := getSandbox(t, client, f.org.ID, sandboxID); pending.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_CREATING {
+		t.Fatalf("in-flight import is %v before the agent result, want CREATING", pending.GetState())
+	}
 	startedAgent.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CommandResult{CommandResult: &ownsandv1.AgentCommandResult{
 		CommandId: startedCommand.GetCommandId(), Error: grant.GetError(),
 	}}})
-	sandboxID := started.Msg.GetSandbox().GetSandboxId()
 	failed := waitState(t, client, f.org.ID, sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_FAILED)
 	if failed.GetEndReason() != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED {
 		t.Fatalf("in-flight import ended with %v, want CREATE_FAILED", failed.GetEndReason())
