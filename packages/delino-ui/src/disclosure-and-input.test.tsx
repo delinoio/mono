@@ -64,7 +64,11 @@ import {
 import { Skeleton } from "./skeleton.tsx";
 import { Slider } from "./slider.tsx";
 import {
+  BACKGROUND_PARTS,
+  BORDER_COLOR_PARTS,
+  BORDER_PARTS,
   OUTLINE_PARTS,
+  PADDING_PARTS,
   declaresAny,
   effectiveFlexShrink,
   effectiveValue,
@@ -2865,17 +2869,32 @@ describe("Forced colors", () => {
 
   test("tells the on Switch from the off Switch", () => {
     const forced = forcedColorsStyles();
-    const track = findRuleBlock(forced, ".dui-switch");
-    expect(track).toContain("border: 2px solid CanvasText;");
-    // The 2px border plus 1px padding keeps the 3px inset of the default.
-    expect(track).toContain("padding: 1px;");
-    const on = findRuleBlock(forced, ".dui-switch[data-checked]");
-    expect(on).toContain("border-color: Highlight;");
-    expect(on).toContain("background: Highlight;");
-    expect(findRuleBlock(forced, ".dui-switch-thumb")).toContain(
-      "background: CanvasText;",
+    // The effective declaration of the exact property is checked, so neither a
+    // custom property that carries the text nor a later declaration of the
+    // same rule (`border: 0`, `border-width: 0`) can satisfy a check.
+    const track = findRuleBlock(forced, ".dui-switch") ?? "";
+    expect(effectiveValue(track, "border", BORDER_PARTS)).toBe(
+      "2px solid CanvasText",
     );
-    expect(block(".dui-switch")).toContain("border: 0;");
+    // The 2px border plus 1px padding keeps the 3px inset of the default.
+    expect(effectiveValue(track, "padding", PADDING_PARTS)).toBe("1px");
+    const on = findRuleBlock(forced, ".dui-switch[data-checked]") ?? "";
+    expect(effectiveValue(on, "border-color", BORDER_COLOR_PARTS)).toBe(
+      "Highlight",
+    );
+    expect(effectiveValue(on, "background", BACKGROUND_PARTS)).toBe(
+      "Highlight",
+    );
+    expect(
+      effectiveValue(
+        findRuleBlock(forced, ".dui-switch-thumb") ?? "",
+        "background",
+        BACKGROUND_PARTS,
+      ),
+    ).toBe("CanvasText");
+    expect(effectiveValue(block(".dui-switch"), "border", BORDER_PARTS)).toBe(
+      "0",
+    );
   });
 
   test("fills the pressed Toggle and the current page without a border", () => {
