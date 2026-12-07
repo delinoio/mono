@@ -1701,6 +1701,85 @@ describe("exec over the relay", () => {
     },
   );
 
+  test.each([
+    { replyAt: 59_999, code: Code.PermissionDenied, deadline: false },
+    { replyAt: 60_000, code: Code.PermissionDenied, deadline: true },
+    { replyAt: 60_001, code: Code.PermissionDenied, deadline: true },
+    { replyAt: 60_000, code: Code.Unavailable, deadline: true },
+    { replyAt: 60_001, code: Code.Unavailable, deadline: true },
+  ])(
+    "checks the authorization deadline when a $code error arrives at $replyAt ms before timer dispatch",
+    async ({ replyAt, code, deadline }) => {
+      let now = 0;
+      const h = setup((clock) => ({
+        clock: {
+          now: () => now,
+          wallNow: () => clock.wallNow(),
+          sleep: (ms, signal) => clock.sleep(ms, signal),
+        },
+      }));
+      h.api.unary(DataPathService, "AuthorizeRelay", () => {
+        // Advance monotonic time while the virtual timer remains pending.
+        now = replyAt;
+        throw ownsandError(code, "late reply");
+      });
+      h.api.stream(RelayService, "Exec", async function* () {
+        yield execMsg(ev.accepted());
+        yield execMsg(ev.exited(0));
+      });
+
+      const error = await h.client
+        .sandbox(SANDBOX)
+        .exec({ command: ["x"] })
+        .wait()
+        .catch((error: unknown) => error);
+
+      if (deadline) {
+        expect(error).toBeInstanceOf(DataPathError);
+        expect(error).toMatchObject({
+          message: "AuthorizeRelay got no response within the window",
+          code: Code.Unavailable,
+          outcomeUnknown: false,
+        });
+      } else {
+        // A terminal reply before the cutoff keeps its own code.
+        expect(error).toBeInstanceOf(ConnectError);
+        expect(error).not.toBeInstanceOf(DataPathError);
+        expect((error as ConnectError).code).toBe(code);
+      }
+      expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(1);
+      expect(h.api.callsOf("Exec")).toHaveLength(0);
+      expect(h.clock.now()).toBe(0);
+    },
+  );
+
+  test("keeps the caller's cancellation over the deadline for a late error reply", async () => {
+    let now = 0;
+    const h = setup((clock) => ({
+      clock: {
+        now: () => now,
+        wallNow: () => clock.wallNow(),
+        sleep: (ms, signal) => clock.sleep(ms, signal),
+      },
+    }));
+    const caller = new AbortController();
+    h.api.unary(DataPathService, "AuthorizeRelay", () => {
+      now = 60_001;
+      caller.abort(new Error("caller cancelled"));
+      throw ownsandError(Code.PermissionDenied, "late reply");
+    });
+    const error = await h.client
+      .sandbox(SANDBOX)
+      .exec({ command: ["x"], signal: caller.signal })
+      .wait()
+      .catch((error: unknown) => error);
+    expect(error).not.toBeInstanceOf(DataPathError);
+    expect(error).not.toMatchObject({
+      message: "AuthorizeRelay got no response within the window",
+    });
+    expect(h.api.callsOf("Exec")).toHaveLength(0);
+  });
+
   describe("a stalled AuthorizeRelay call", () => {
     /** A response that never arrives; the fake aborts it with its signal. */
     const stall = () => new Promise<never>(() => {});
