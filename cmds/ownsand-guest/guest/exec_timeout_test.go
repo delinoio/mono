@@ -4,6 +4,7 @@ package guest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -72,24 +73,20 @@ func (h *harness) startExecResult(req *ownsandv1.ExecRequest) func() ([]*ownsand
 	h.t.Cleanup(cancel)
 	s := h.open(ctx)
 	s.send(1, req)
-	type result struct {
-		evs []*ownsandv1.ExecEvent
-		err error
-	}
-	done := make(chan result, 1)
+	done := make(chan execResult, 1)
 	go func() {
 		defer s.s.CloseRequest()
 		var evs []*ownsandv1.ExecEvent
 		for {
 			resp, err := s.s.Receive()
 			if err != nil {
-				done <- result{evs, fmt.Errorf("receive exec events: %w", err)}
+				done <- execResult{evs: evs, err: fmt.Errorf("receive exec events: %w", err), at: time.Now()}
 				return
 			}
 			// The server ends the worker after an error frame without closing
 			// the stream, so this frame is the only diagnostic of a rejection.
 			if detail := resp.GetFrame().GetError(); detail != nil {
-				done <- result{evs, fmt.Errorf("exec request rejected: %s: %s", detail.GetCode(), detail.GetMessage())}
+				done <- execResult{evs: evs, err: fmt.Errorf("exec request rejected: %s: %s", detail.GetCode(), detail.GetMessage()), at: time.Now()}
 				return
 			}
 			ev := resp.GetFrame().GetExecEvent()
@@ -99,21 +96,53 @@ func (h *harness) startExecResult(req *ownsandv1.ExecRequest) func() ([]*ownsand
 			evs = append(evs, ev)
 			switch ev.GetEvent().(type) {
 			case *ownsandv1.ExecEvent_Exited, *ownsandv1.ExecEvent_Failed:
-				done <- result{evs, nil}
+				done <- execResult{evs: evs, at: time.Now()}
 				return
 			}
 		}
 	}()
+	deadline, _ := ctx.Deadline()
 	return func() ([]*ownsandv1.ExecEvent, error) {
 		h.t.Helper()
 		defer cancel()
+		return collectExecResult(ctx, done, deadline)
+	}
+}
+
+// execResult is the outcome of an exec stream together with the time at which
+// the receiver observed it.
+type execResult struct {
+	evs []*ownsandv1.ExecEvent
+	err error
+	at  time.Time
+}
+
+// collectExecResult returns the stream outcome that the receiver observed
+// before deadline. A caller may collect after ctx expired, when both done and
+// ctx.Done() are ready and select could choose either. The recorded receive
+// time decides instead: a result observed before the deadline is returned
+// whichever channel select chooses, and a result observed at or after the
+// deadline reports the timeout even when it is already buffered. An expired
+// ctx with no buffered result returns at once.
+func collectExecResult(ctx context.Context, done <-chan execResult, deadline time.Time) ([]*ownsandv1.ExecEvent, error) {
+	var r execResult
+	select {
+	case r = <-done:
+	case <-ctx.Done():
 		select {
-		case r := <-done:
-			return r.evs, r.err
-		case <-ctx.Done():
-			return nil, fmt.Errorf("no terminal event within %v: %w", execFixtureBound, ctx.Err())
+		case r = <-done:
+		default:
+			return nil, execTimeoutError()
 		}
 	}
+	if !r.at.Before(deadline) {
+		return nil, execTimeoutError()
+	}
+	return r.evs, r.err
+}
+
+func execTimeoutError() error {
+	return fmt.Errorf("no terminal event within %v: %w", execFixtureBound, context.DeadlineExceeded)
 }
 
 func TestStartExecResultReportsRejectedRequest(t *testing.T) {
@@ -134,6 +163,78 @@ func TestStartExecResultReportsRejectedRequest(t *testing.T) {
 	// The diagnostic comes from the error frame, not from the end of the bound.
 	if elapsed := time.Since(start); elapsed >= execFixtureBound/2 {
 		t.Fatalf("rejection reported after %v, want it to fail fast", elapsed)
+	}
+}
+
+// collectExecResultWithin runs the collector and fails the test, instead of
+// hanging it, when the collector waits for an event that cannot arrive.
+func collectExecResultWithin(t *testing.T, ctx context.Context, done <-chan execResult, deadline time.Time) ([]*ownsandv1.ExecEvent, error) {
+	t.Helper()
+	type collected struct {
+		evs []*ownsandv1.ExecEvent
+		err error
+	}
+	out := make(chan collected, 1)
+	go func() {
+		evs, err := collectExecResult(ctx, done, deadline)
+		out <- collected{evs, err}
+	}()
+	select {
+	case c := <-out:
+		return c.evs, c.err
+	case <-time.After(execFixtureBound):
+		t.Fatal("the collector kept waiting")
+		return nil, nil
+	}
+}
+
+// The deadline and the receive times are explicit, so no case depends on the
+// wall clock. Cancelling the context stands for the deadline having passed.
+func TestCollectExecResultHonorsReceiveTime(t *testing.T) {
+	t.Parallel()
+	deadline := time.Unix(1_000, 0)
+	exited := []*ownsandv1.ExecEvent{{Event: &ownsandv1.ExecEvent_Exited{Exited: &ownsandv1.ExecExited{}}}}
+	receiveErr := errors.New("receive exec events: stream closed")
+	tests := []struct {
+		name     string
+		buffered *execResult
+		expired  bool
+		wantEvs  bool
+		wantErr  error
+	}{
+		{name: "buffered before the deadline with an expired context", buffered: &execResult{evs: exited, at: deadline.Add(-time.Nanosecond)}, expired: true, wantEvs: true},
+		{name: "buffered before the deadline with an active context", buffered: &execResult{evs: exited, at: deadline.Add(-time.Nanosecond)}, wantEvs: true},
+		{name: "buffered at the deadline", buffered: &execResult{evs: exited, at: deadline}, expired: true, wantErr: context.DeadlineExceeded},
+		{name: "buffered after the deadline", buffered: &execResult{evs: exited, at: deadline.Add(time.Nanosecond)}, expired: true, wantErr: context.DeadlineExceeded},
+		{name: "buffered after the deadline with an active context", buffered: &execResult{evs: exited, at: deadline.Add(time.Nanosecond)}, wantErr: context.DeadlineExceeded},
+		{name: "expired with no result", expired: true, wantErr: context.DeadlineExceeded},
+		{name: "receive error before the deadline", buffered: &execResult{err: receiveErr, at: deadline.Add(-time.Nanosecond)}, wantErr: receiveErr},
+		{name: "receive error after the deadline", buffered: &execResult{err: receiveErr, at: deadline.Add(time.Nanosecond)}, expired: true, wantErr: context.DeadlineExceeded},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			// Both channels are ready for the expired cases, so every run has
+			// to give the same answer whichever branch select takes.
+			for range 100 {
+				ctx, cancel := context.WithCancel(t.Context())
+				done := make(chan execResult, 1)
+				if tt.buffered != nil {
+					done <- *tt.buffered
+				}
+				if tt.expired {
+					cancel()
+				}
+				evs, err := collectExecResultWithin(t, ctx, done, deadline)
+				cancel()
+				if !errors.Is(err, tt.wantErr) {
+					t.Fatalf("error %v, want %v", err, tt.wantErr)
+				}
+				if tt.wantEvs != (len(evs) == 1) {
+					t.Fatalf("events %v, want events: %v", evs, tt.wantEvs)
+				}
+			}
+		})
 	}
 }
 

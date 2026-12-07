@@ -5,8 +5,10 @@
 package guest
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -115,8 +117,9 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 }
 
 // runTimedOutLeader waits for the leader to install its trap before delivering
-// the timeout. The escalation probe controls group-liveness checks.
-func runTimedOutLeader(t *testing.T, h *harness) {
+// the timeout. The escalation probe controls group-liveness checks. It returns
+// the PID that the leader recorded for itself.
+func runTimedOutLeader(t *testing.T, h *harness) int {
 	t.Helper()
 	armed := controlExecTimeout(h)
 	req := execReq(t, "/bin/sh", "-c", `trap 'exit 0' TERM
@@ -126,11 +129,54 @@ while :; do sleep 0.05; done`)
 	req.Env = map[string]string{"READY_FILE": ready}
 	req.Timeout = durationpb.New(300 * time.Millisecond)
 	collect := h.startExecWithin(req)
-	readPidFile(t, ready)
+	leader := readPidFile(t, ready)
 	deliverExecTimeout(t, armed)
 	evs := collect()
 	if err := requireExplicitZeroExit(evs[len(evs)-1], true); err != nil {
 		t.Fatal(err)
+	}
+	return leader
+}
+
+// requireKillTarget reports whether the recorded SIGKILL calls are exactly one
+// call that targets the process group led by leader.
+func requireKillTarget(kills []*os.Process, leader int) error {
+	if len(kills) != 1 {
+		return fmt.Errorf("%d kill calls after the grace timer fired, want 1 for leader PID %d", len(kills), leader)
+	}
+	if kills[0] == nil {
+		return fmt.Errorf("the kill call has no process, want leader PID %d", leader)
+	}
+	if kills[0].Pid != leader {
+		return fmt.Errorf("kill targeted PID %d, want leader PID %d", kills[0].Pid, leader)
+	}
+	return nil
+}
+
+// The kill target check must reject a different positive PID. The synthetic
+// process only records a number; no signal is sent.
+func TestRequireKillTargetRejectsOtherPID(t *testing.T) {
+	t.Parallel()
+	const leader = 4242
+	if err := requireKillTarget([]*os.Process{{Pid: leader}}, leader); err != nil {
+		t.Fatalf("the leader PID was rejected: %v", err)
+	}
+	err := requireKillTarget([]*os.Process{{Pid: leader + 1}}, leader)
+	if err == nil {
+		t.Fatal("a different positive PID was accepted")
+	}
+	if msg := err.Error(); !strings.Contains(msg, "4243") || !strings.Contains(msg, "4242") {
+		t.Fatalf("diagnostic %q does not name the observed and expected PIDs", msg)
+	}
+	for name, kills := range map[string][]*os.Process{
+		"none":      nil,
+		"nil":       {nil},
+		"two":       {{Pid: leader}, {Pid: leader}},
+		"nonleader": {{Pid: 1}},
+	} {
+		if err := requireKillTarget(kills, leader); err == nil {
+			t.Fatalf("%s kill calls were accepted", name)
+		}
 	}
 }
 
@@ -140,7 +186,7 @@ func TestExecTimeoutEscalationKillsGroupOnlyAfterGraceTimer(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, nil)
 	p := newEscalationProbe(h, true)
-	runTimedOutLeader(t, h)
+	leader := runTimedOutLeader(t, h)
 
 	// The terminal event arrived while the grace timer was still held.
 	p.waitForTimerStart(t)
@@ -159,9 +205,8 @@ func TestExecTimeoutEscalationKillsGroupOnlyAfterGraceTimer(t *testing.T) {
 
 	p.fire <- time.Now()
 	waitForEscalation(t, &h.srv.execs.escalations)
-	kills := p.killCalls()
-	if len(kills) != 1 || kills[0] == nil || kills[0].Pid <= 0 {
-		t.Fatalf("kill calls after the grace timer fired: %v", kills)
+	if err := requireKillTarget(p.killCalls(), leader); err != nil {
+		t.Fatal(err)
 	}
 }
 
