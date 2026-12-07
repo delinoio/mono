@@ -136,6 +136,14 @@ func TestWarmRunnersAndReclaim(t *testing.T) {
 	// back while the pool is full, and a refill attempt never displaces an
 	// assigned runner. Failed refill attempts stay allowed.
 	sessionRunnerID, highRunnerID := s.GetRunnerId(), h.GetRunnerId()
+	// Capture the sandbox identity of both serving runners once, so every
+	// sample below can prove that the sandboxes serving the sessions survive
+	// the warm runner reclaim instead of only checking runner state.
+	sessionSandboxID := w.runner(t, sessionRunnerID).GetOwnsandSandboxId()
+	highSandboxID := w.runner(t, highRunnerID).GetOwnsandSandboxId()
+	if sessionSandboxID == "" || highSandboxID == "" || sessionSandboxID == highSandboxID {
+		t.Fatalf("serving sandbox IDs = %q and %q, want two distinct nonempty IDs", sessionSandboxID, highSandboxID)
+	}
 	staysCtx(t, "no warm runner while full", func(ctx context.Context) (bool, error) {
 		warm, err := listWarm(ctx)
 		if err != nil {
@@ -157,13 +165,38 @@ func TestWarmRunnersAndReclaim(t *testing.T) {
 		if err != nil {
 			return false, err
 		}
-		return len(warm) == 0 && w.fake.Active(w.osOrg) == 2 &&
-			session.GetState() == sandrunv1.RequestState_REQUEST_STATE_RUNNING &&
-			session.GetRunnerId() == sessionRunnerID &&
-			sessionRunner.GetState() == sandrunv1.RunnerState_RUNNER_STATE_BUSY &&
-			high.GetState() == sandrunv1.RequestState_REQUEST_STATE_RUNNING &&
-			high.GetRunnerId() == highRunnerID &&
-			highRunner.GetState() == sandrunv1.RunnerState_RUNNER_STATE_BUSY, nil
+		if len(warm) != 0 || w.fake.Active(w.osOrg) != 2 ||
+			session.GetState() != sandrunv1.RequestState_REQUEST_STATE_RUNNING ||
+			session.GetRunnerId() != sessionRunnerID ||
+			sessionRunner.GetState() != sandrunv1.RunnerState_RUNNER_STATE_BUSY ||
+			high.GetState() != sandrunv1.RequestState_REQUEST_STATE_RUNNING ||
+			high.GetRunnerId() != highRunnerID ||
+			highRunner.GetState() != sandrunv1.RunnerState_RUNNER_STATE_BUSY {
+			return false, nil
+		}
+		// The runners must still reference the captured sandboxes, and those
+		// sandboxes must be the only nonterminal sandboxes in OwnSand.
+		if got := sessionRunner.GetOwnsandSandboxId(); got != sessionSandboxID {
+			return false, fmt.Errorf("session runner sandbox ID = %q, want %q", got, sessionSandboxID)
+		}
+		if got := highRunner.GetOwnsandSandboxId(); got != highSandboxID {
+			return false, fmt.Errorf("high priority runner sandbox ID = %q, want %q", got, highSandboxID)
+		}
+		nonterminal := map[string]ownsandv1.SandboxState{}
+		for _, sb := range w.fake.Sandboxes(w.osOrg) {
+			if !ownsand.IsTerminal(sb.GetState()) {
+				nonterminal[sb.GetSandboxId()] = sb.GetState()
+			}
+		}
+		if len(nonterminal) != 2 {
+			return false, fmt.Errorf("nonterminal sandboxes = %v, want only %q and %q", nonterminal, sessionSandboxID, highSandboxID)
+		}
+		for _, id := range []string{sessionSandboxID, highSandboxID} {
+			if state, ok := nonterminal[id]; !ok || state != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+				return false, fmt.Errorf("sandbox %q state = %v (nonterminal %v), want RUNNING", id, state, nonterminal)
+			}
+		}
+		return true, nil
 	})
 }
 
