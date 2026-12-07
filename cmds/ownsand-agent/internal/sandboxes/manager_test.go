@@ -105,6 +105,10 @@ type fakeRuntime struct {
 	// is still running.
 	deleteStarted chan struct{}
 	deleteBlock   chan struct{}
+	// deleteGates holds per-sandbox gates: Delete of a sandbox with a gate
+	// waits until that gate is closed, independently of the other sandboxes
+	// and of deleteBlock. gateDelete registers a gate.
+	deleteGates map[string]*deleteGate
 	// pauseErr and resumeErr, when set, make Pause and Resume fail.
 	pauseErr  error
 	resumeErr error
@@ -256,6 +260,11 @@ func (r *fakeRuntime) Delete(_ context.Context, id string) error {
 	}
 	r.mu.Lock()
 	r.deleteCalls++
+	if gate := r.deleteGates[id]; gate != nil {
+		r.mu.Unlock()
+		gate.enter()
+		r.mu.Lock()
+	}
 	if r.deleteBlock != nil {
 		started, block := r.deleteStarted, r.deleteBlock
 		r.deleteStarted = nil
@@ -279,6 +288,36 @@ func (r *fakeRuntime) Delete(_ context.Context, id string) error {
 		v.stop()
 	}
 	return nil
+}
+
+// deleteGate holds the Delete of one sandbox until release is called.
+type deleteGate struct {
+	reached chan struct{}
+	open    chan struct{}
+	once    sync.Once
+	opened  sync.Once
+}
+
+// enter signals that a Delete reached the gate and waits until it is open.
+func (g *deleteGate) enter() {
+	g.once.Do(func() { close(g.reached) })
+	<-g.open
+}
+
+// release opens the gate. It is safe to call more than once.
+func (g *deleteGate) release() { g.opened.Do(func() { close(g.open) }) }
+
+// gateDelete makes the runtime Delete of the sandbox id wait on a gate of its
+// own. Call it before the delete starts.
+func (r *fakeRuntime) gateDelete(id string) *deleteGate {
+	g := &deleteGate{reached: make(chan struct{}), open: make(chan struct{})}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.deleteGates == nil {
+		r.deleteGates = map[string]*deleteGate{}
+	}
+	r.deleteGates[id] = g
+	return g
 }
 
 func (r *fakeRuntime) hasFiles(id string) bool {
@@ -1933,77 +1972,111 @@ func TestCallerDeleteEndsFailedTTLEnd(t *testing.T) {
 	}
 }
 
-// TestCloseWaitsForTTLEnds checks that Close returns only after the TTL
-// ends that Tick started have written their records, and that a Tick after
-// Close starts no end.
+// TestCloseWaitsForTTLEnds checks that Close returns only after every TTL end
+// that Tick started has written its record, whichever end finishes first, and
+// that a Tick after Close starts no end. Each sandbox has its own delete gate,
+// so a Close that waits for only one end cannot pass.
 func TestCloseWaitsForTTLEnds(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		e := newEnv(t)
-		block := make(chan struct{})
-		e.rt.deleteBlock = block
-		release := sync.OnceFunc(func() { close(block) })
-		defer func() {
-			release()
-			// Let the VM watchers exit even if an assertion fails.
-			e.rt.mu.Lock()
-			for _, vm := range e.rt.vms {
-				vm.stop()
-			}
-			e.rt.mu.Unlock()
-		}()
+	for _, tc := range []struct {
+		name         string
+		releaseFirst int // index of the sandbox whose delete finishes first
+	}{
+		{name: "first sandbox finishes first", releaseFirst: 0},
+		{name: "second sandbox finishes first", releaseFirst: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e := newEnv(t)
+				first := e.create(time.Minute, time.Hour).GetSandboxId()
+				second := e.create(time.Minute, time.Hour).GetSandboxId()
+				third := e.create(3*time.Minute, time.Hour).GetSandboxId()
+				ids := []string{first, second}
+				gates := []*deleteGate{e.rt.gateDelete(first), e.rt.gateDelete(second)}
+				defer func() {
+					for _, g := range gates {
+						g.release()
+					}
+					// Let the VM watchers exit even if an assertion fails.
+					e.rt.mu.Lock()
+					for _, vm := range e.rt.vms {
+						vm.stop()
+					}
+					e.rt.mu.Unlock()
+				}()
 
-		first := e.create(time.Minute, time.Hour).GetSandboxId()
-		second := e.create(time.Minute, time.Hour).GetSandboxId()
-		third := e.create(3*time.Minute, time.Hour).GetSandboxId()
-		e.clk.Advance(2 * time.Minute)
-		e.m.Tick(t.Context(), false)
-		synctest.Wait()
-		if calls := e.rt.deleteCallCount(); calls != 2 {
-			t.Fatalf("Delete calls while the gate is closed = %d, want 2", calls)
-		}
+				e.clk.Advance(2 * time.Minute)
+				e.m.Tick(t.Context(), false)
+				synctest.Wait()
+				for i, g := range gates {
+					select {
+					case <-g.reached:
+					default:
+						t.Fatalf("Delete of sandbox %s never reached its gate", ids[i])
+					}
+				}
+				if calls := e.rt.deleteCallCount(); calls != 2 {
+					t.Fatalf("Delete calls while the gates are closed = %d, want 2", calls)
+				}
 
-		closeDone := make(chan struct{})
-		go func() {
-			e.m.Close()
-			close(closeDone)
-		}()
-		synctest.Wait()
-		select {
-		case <-closeDone:
-			t.Fatal("Close returned while both TTL deletes were blocked")
-		default:
-		}
+				closeDone := make(chan struct{})
+				go func() {
+					e.m.Close()
+					close(closeDone)
+				}()
+				synctest.Wait()
+				select {
+				case <-closeDone:
+					t.Fatal("Close returned while both TTL deletes were blocked")
+				default:
+				}
 
-		release()
-		synctest.Wait()
-		select {
-		case <-closeDone:
-		default:
-			t.Fatal("Close did not return after the delete gate opened")
-		}
-		for _, id := range []string{first, second} {
-			if state, _ := e.m.State(id); state != ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
-				t.Errorf("sandbox %s state after Close = %v, want DELETED", id, state)
-			}
-		}
+				done, pending := tc.releaseFirst, 1-tc.releaseFirst
+				gates[done].release()
+				synctest.Wait()
+				if state, _ := e.m.State(ids[done]); state != ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
+					t.Errorf("released sandbox %s state = %v, want DELETED", ids[done], state)
+				}
+				if state, _ := e.m.State(ids[pending]); state != ownsandv1.SandboxState_SANDBOX_STATE_DELETING {
+					t.Errorf("gated sandbox %s state = %v, want DELETING", ids[pending], state)
+				}
+				select {
+				case <-closeDone:
+					t.Fatalf("Close returned while the delete of sandbox %s was still blocked", ids[pending])
+				default:
+				}
 
-		e.clk.Advance(2 * time.Minute)
-		e.m.Tick(t.Context(), false)
-		synctest.Wait()
-		e.m.mu.Lock()
-		sb := e.m.sandboxes[third]
-		ending := sb != nil && sb.ending
-		e.m.mu.Unlock()
-		if ending {
-			t.Error("Tick after Close marked the due sandbox as ending")
-		}
-		if state, _ := e.m.State(third); state != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
-			t.Errorf("due sandbox state after post-close Tick = %v, want RUNNING", state)
-		}
-		if calls := e.rt.deleteCallCount(); calls != 2 {
-			t.Errorf("Delete calls after post-close Tick = %d, want 2", calls)
-		}
-	})
+				gates[pending].release()
+				synctest.Wait()
+				select {
+				case <-closeDone:
+				default:
+					t.Fatal("Close did not return after the last delete gate opened")
+				}
+				for _, id := range ids {
+					if state, _ := e.m.State(id); state != ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
+						t.Errorf("sandbox %s state after Close = %v, want DELETED", id, state)
+					}
+				}
+
+				e.clk.Advance(2 * time.Minute)
+				e.m.Tick(t.Context(), false)
+				synctest.Wait()
+				e.m.mu.Lock()
+				sb := e.m.sandboxes[third]
+				ending := sb != nil && sb.ending
+				e.m.mu.Unlock()
+				if ending {
+					t.Error("Tick after Close marked the due sandbox as ending")
+				}
+				if state, _ := e.m.State(third); state != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+					t.Errorf("due sandbox state after post-close Tick = %v, want RUNNING", state)
+				}
+				if calls := e.rt.deleteCallCount(); calls != 2 {
+					t.Errorf("Delete calls after post-close Tick = %d, want 2", calls)
+				}
+			})
+		})
+	}
 }
 
 func TestEqualDeadlinesGiveMaxTTL(t *testing.T) {
