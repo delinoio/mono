@@ -13,6 +13,7 @@ const detail = `${devices}/${MOCK_IDS.buildBox}`;
 
 const deviceTest = test.extend<{
   removal: {
+    openDetail(): Promise<void>;
     open(): Promise<void>;
     refreshRole(role: Role): Promise<void>;
     countRequests(): Promise<number>;
@@ -23,7 +24,7 @@ const deviceTest = test.extend<{
 }>({
   removal: async ({ app, browser, screen }, use) => {
     await use({
-      async open() {
+      async openDetail() {
         await app.open("/");
         await screen.getByRole("button", "Sign in with Delino").tap();
         await expect(
@@ -37,6 +38,9 @@ const deviceTest = test.extend<{
           [`${prefix}-role`, String(Role.ADMIN)] as const,
         );
         await app.open(detail);
+      },
+      async open() {
+        await this.openDetail();
         await screen.getByRole("button", "Remove device").tap();
         await expect(screen.getByRole("alertdialog")).toBeVisible();
       },
@@ -111,6 +115,27 @@ describe("device removal after an organization role refresh", () => {
       expect(await removal.countRequests()).toBe(0);
       await opener.tap();
       await expect(dialog).toBeVisible();
+    },
+  );
+
+  deviceTest(
+    "shows the saved limits when demotion makes the limits form read-only",
+    async ({ app, screen, removal }) => {
+      await removal.openDetail();
+      const memory = screen.getByLabel("Memory limit (MiB)");
+      const saved = await memory.inputValue();
+      await memory.fill("99999");
+      await expect(memory).toHaveValue("99999");
+
+      await removal.refreshRole(Role.MEMBER);
+      await expect(screen.getByText("· Member")).toBeVisible();
+      await expect(memory).toBeDisabled();
+      await expect(memory).toHaveValue(saved);
+      await app.screenshot("device-limits-read-only-after-demotion");
+
+      await removal.refreshRole(Role.ADMIN);
+      await expect(memory).toBeEnabled();
+      await expect(memory).toHaveValue(saved);
     },
   );
 
