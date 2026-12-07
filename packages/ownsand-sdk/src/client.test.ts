@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { getEventListeners } from "node:events";
 import { setImmediate as nextMacrotask } from "node:timers/promises";
-import { create } from "@bufbuild/protobuf";
+import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { describe, expect, rstest, test } from "@rstest/core";
 import { type CreateSandboxInput, OwnSandClient } from "./client.ts";
@@ -14,15 +14,21 @@ import {
 } from "./connection.ts";
 import { OwnSandConfigError, OwnSandValidationError } from "./errors.ts";
 import {
+  Arch,
   BaseImage,
   BillingReason,
   DataPathTransport,
+  HostOs,
   SandboxState,
 } from "@delino/ownsand-protos/v1/common_pb";
 import { MemberService } from "@delino/ownsand-protos/v1/member_pb";
 import { OrganizationService } from "@delino/ownsand-protos/v1/organization_pb";
 import { RelayService } from "@delino/ownsand-protos/v1/relay_pb";
-import { SandboxService } from "@delino/ownsand-protos/v1/sandbox_pb";
+import {
+  CreateSandboxRequestSchema,
+  PlacementSchema,
+  SandboxService,
+} from "@delino/ownsand-protos/v1/sandbox_pb";
 import { SnapshotService } from "@delino/ownsand-protos/v1/snapshot_pb";
 import { ExecResultKind } from "./operations/exec.ts";
 import { LogEvent, type LogRecord } from "./logger.ts";
@@ -1530,6 +1536,123 @@ describe("createSandbox", () => {
     expect(seen).toHaveLength(1);
     expect((seen[0] as any).idempotencyKey).toBe(sent[0].idempotencyKey);
     expect((seen[0] as any).organizationId).toBe(sent[0].organizationId);
+  });
+
+  describe("keeps the placement of the invocation across retries", () => {
+    // Creates a sandbox whose first attempt loses its reply. `afterFirst` runs
+    // when the first request reaches the service, so a caller change to its
+    // placement falls between the first attempt and the retry.
+    async function createWithMutation(
+      placement: CreateSandboxInput["placement"],
+      afterFirst: () => void,
+    ) {
+      const h = setup();
+      h.api.unary(SandboxService, "CreateSandbox", (_req, call) => {
+        if (call.index === 0) {
+          afterFirst();
+          throw new LostResponse();
+        }
+        return {
+          sandbox: { sandboxId: SANDBOX, state: SandboxState.CREATING },
+        };
+      });
+      await h.clock.run(h.client.createSandbox({ ...validCreate, placement }));
+      const sent = h.api.callsOf("CreateSandbox").map((c) => c.request as any);
+      expect(sent).toHaveLength(2);
+      const bodies = sent.map((r) => toBinary(CreateSandboxRequestSchema, r));
+      return { sent, bodies };
+    }
+
+    test("sends equal bodies when the caller changes a typed placement", async () => {
+      const typed = create(PlacementSchema, {
+        deviceId: "device-1",
+        hostOs: HostOs.LINUX,
+      });
+      const { sent, bodies } = await createWithMutation(typed, () => {
+        typed.deviceId = "device-2";
+        typed.hostOs = undefined;
+      });
+      expect(bodies[1]).toEqual(bodies[0]);
+      expect(sent[1].placement.deviceId).toBe("device-1");
+      expect(sent[1].placement.hostOs).toBe(HostOs.LINUX);
+      expect(sent[1].idempotencyKey).toBe(sent[0].idempotencyKey);
+    });
+
+    test("keeps an optional field that was absent at the call absent", async () => {
+      const typed = create(PlacementSchema, { deviceId: "device-1" });
+      const { sent, bodies } = await createWithMutation(typed, () => {
+        typed.arch = Arch.AMD64;
+      });
+      expect(bodies[1]).toEqual(bodies[0]);
+      expect(sent[1].placement.deviceId).toBe("device-1");
+      expect(sent[1].placement.arch).toBeUndefined();
+    });
+
+    test("sends equal bodies when the caller changes a plain placement", async () => {
+      const plain = { deviceId: "device-1", arch: Arch.AMD64 };
+      const { sent, bodies } = await createWithMutation(plain, () => {
+        plain.deviceId = "device-2";
+        (plain as { hostOs?: HostOs }).hostOs = HostOs.LINUX;
+      });
+      expect(bodies[1]).toEqual(bodies[0]);
+      expect(sent[1].placement.deviceId).toBe("device-1");
+      expect(sent[1].placement.hostOs).toBeUndefined();
+    });
+
+    test("sends the same placement for a typed and a plain placement", async () => {
+      const fields = {
+        deviceId: "device-1",
+        hostOs: HostOs.LINUX,
+        arch: Arch.AMD64,
+      };
+      const typed = await createWithMutation(
+        create(PlacementSchema, fields),
+        () => {},
+      );
+      const plain = await createWithMutation({ ...fields }, () => {});
+      const placementBytes = (r: any) => toBinary(PlacementSchema, r.placement);
+      expect(placementBytes(plain.sent[0])).toEqual(
+        placementBytes(typed.sent[0]),
+      );
+      expect(placementBytes(typed.sent[1])).toEqual(
+        placementBytes(typed.sent[0]),
+      );
+    });
+
+    test("keeps an empty placement empty", async () => {
+      const typed = create(PlacementSchema);
+      const { sent, bodies } = await createWithMutation(typed, () => {
+        typed.deviceId = "device-2";
+      });
+      expect(bodies[1]).toEqual(bodies[0]);
+      expect(sent[0].placement).toBeDefined();
+      expect(sent[1].placement).toBeDefined();
+      expect(sent[1].placement.deviceId).toBeUndefined();
+      const plain = await createWithMutation({}, () => {});
+      expect(plain.sent[0].placement).toBeDefined();
+    });
+
+    test("keeps an omitted placement omitted", async () => {
+      const { sent, bodies } = await createWithMutation(undefined, () => {});
+      expect(bodies[1]).toEqual(bodies[0]);
+      expect(sent[0].placement).toBeUndefined();
+      expect(sent[1].placement).toBeUndefined();
+    });
+
+    test("keeps the unknown fields of a typed placement", async () => {
+      // Field 15 as a varint is not in the schema; decoding keeps it unknown.
+      const wire = new Uint8Array([0x0a, 0x08, ...Buffer.from("device-1")]);
+      const typed = fromBinary(
+        PlacementSchema,
+        new Uint8Array([...wire, 0x78, 0x07]),
+      );
+      const { sent, bodies } = await createWithMutation(typed, () => {
+        typed.deviceId = "device-2";
+      });
+      expect(bodies[1]).toEqual(bodies[0]);
+      expect(sent[1].placement.deviceId).toBe("device-1");
+      expect(sent[1].placement.$unknown).toHaveLength(1);
+    });
   });
 
   test("does not call onCreateRequest when validation fails", async () => {
