@@ -137,13 +137,18 @@ func defaultLinuxGuestRuntime(goos, vzKernel, vzRootfs string) (linuxGuestRuntim
 // noSandboxProcessRuntimeSkip returns the skip reason of a stack that creates
 // no sandbox and selects no runtime, or "" when the host can run it. Such a
 // stack still starts its agent with the process runtime, which exists only on
-// Linux and macOS hosts: on a Windows host the agent fails at startup, after
-// the binaries are built and the test database is created.
+// Linux and macOS hosts: on any other host (Windows, FreeBSD and so on) the
+// agent either fails to build or fails at startup, after the binaries are
+// built and the test database is created. The guard is an allowlist of the
+// supported hosts, so a new GOOS is skipped until the process runtime supports
+// it.
 func noSandboxProcessRuntimeSkip(goos string) string {
-	if goos == "windows" {
+	switch goos {
+	case "linux", "darwin":
+		return ""
+	default:
 		return "the agent process runtime needs a Linux or macOS host, even for a test that creates no sandbox (" + goos + " host)"
 	}
-	return ""
 }
 
 // findModuleRoot returns the directory of the root go.mod. When go env fails,
@@ -646,7 +651,8 @@ func newStack(t *testing.T, opts ...stackOptions) *stack {
 	runtimeEnv := o.agentEnv
 	if runtimeEnv == nil && o.noSandboxes {
 		// Skip before buildBinaries and the test database, which the agent
-		// startup failure on a Windows host would otherwise waste.
+		// build or startup failure on an unsupported host would otherwise
+		// waste.
 		if reason := noSandboxProcessRuntimeSkip(runtime.GOOS); reason != "" {
 			t.Skip(reason)
 		}
