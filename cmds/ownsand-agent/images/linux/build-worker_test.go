@@ -779,6 +779,19 @@ func signalAtRegistration(t *testing.T, at string, nth int, sig syscall.Signal) 
 		t.Fatal(err)
 	}
 	pidFile = filepath.Join(dir, "unregistered.pid")
+	// A wrapper that fails to stop the worker must not leave it running after
+	// the test, whether the test failed on the wrapper's exit or on the worker.
+	t.Cleanup(func() {
+		data, err := os.ReadFile(pidFile)
+		if err != nil {
+			return
+		}
+		if pid, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil {
+			if proc, err := os.FindProcess(pid); err == nil {
+				_ = proc.Kill()
+			}
+		}
+	})
 	return []string{
 		"BASH_ENV=" + hook,
 		"INJECT_AT=" + at,

@@ -166,18 +166,38 @@ run_build_worker() {
 # forks is waited for before the next one starts, so the current job is the
 # worker.
 stop_build_worker() {
-  local pid="$build_worker_pid" job=%+
+  local pid="$build_worker_pid" job=%+ attempts=1
   if [ -z "$build_worker_kind" ]; then
     return 0
   fi
-  # The job table avoids sending a signal to a reused PID if the job has exited.
-  if [ "$build_worker_kind" = wrapper ]; then
-    kill -TERM %+ 2>/dev/null || true
-  else
-    kill -KILL %+ 2>/dev/null || true
-  fi
   if [ -n "$pid" ]; then
     job="$pid"
+  fi
+  # The job table avoids sending a signal to a reused PID if the job has exited.
+  if [ "$build_worker_kind" = wrapper ]; then
+    # A TERM that reaches a job right after its fork can be lost: Bash 3.2
+    # (macOS /bin/bash) runs the inherited trap handlers of the job only at its
+    # next command boundary, and the job replaces itself with the wrapper script
+    # before that, which resets the handlers and drops the pending signal. A
+    # plain `wait` would then block until the nested wrapper ends by itself. Only
+    # a job that was never registered is that young, so send TERM again for about
+    # a second while it still exists. A wrapper that already handles the signal
+    # ignores the repeat, because its cleanup runs with HUP, INT and TERM
+    # ignored. Do not poll for the end of the job instead: a job that ended is
+    # not reaped inside a trap handler until `wait` runs, and `kill -0` keeps
+    # succeeding for it. Like run_docker_request, this counts sleeps.
+    if [ -z "$pid" ]; then
+      attempts=10
+    fi
+    while [ "$attempts" -gt 0 ] && kill -TERM %+ 2>/dev/null; do
+      attempts=$((attempts - 1))
+      if [ "$attempts" -gt 0 ]; then
+        { sleep 0.1; } 2>/dev/null
+      fi
+    done
+  else
+    # KILL cannot be lost or handled.
+    kill -KILL %+ 2>/dev/null || true
   fi
   wait "$job" 2>/dev/null || true
 }
