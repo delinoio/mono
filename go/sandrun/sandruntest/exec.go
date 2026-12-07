@@ -4,6 +4,8 @@ package sandruntest
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"os/exec"
@@ -12,6 +14,29 @@ import (
 	"slices"
 	"strings"
 )
+
+// execAnchorError reports that the fixture cannot start the helper that owns a
+// command's process group. It is a fixture setup failure on the test host, not
+// a failure of the requested program, so it deliberately does not unwrap to
+// exec.ErrNotFound, fs.ErrNotExist or fs.ErrPermission: the exec fixture must
+// not report it as PROGRAM_NOT_FOUND or PERMISSION_DENIED.
+type execAnchorError struct {
+	anchor string
+	err    error
+}
+
+func (e *execAnchorError) Error() string {
+	return fmt.Sprintf("sandruntest: cannot start the process group anchor %q: %v", e.anchor, e.err)
+}
+
+// asExecAnchorError wraps err as an anchor failure unless it already is one.
+func asExecAnchorError(anchor string, err error) error {
+	var anchorErr *execAnchorError
+	if errors.As(err, &anchorErr) {
+		return err
+	}
+	return &execAnchorError{anchor: anchor, err: err}
+}
 
 func newExecCommand(ctx context.Context, args []string, requestEnv map[string]string) *exec.Cmd {
 	env := os.Environ()

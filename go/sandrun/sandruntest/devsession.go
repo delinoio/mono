@@ -841,6 +841,11 @@ type guest struct {
 	// Tests use it to check that the timer arms after the process start and to
 	// deliver the deadline only when the command reached the state under test.
 	armExecTimeout func(cmd *exec.Cmd, timeout time.Duration, fire func()) (stop func() bool)
+
+	// resolveExecAnchor is a test seam for the process group anchor lookup on
+	// Linux and macOS. It is nil outside tests, which use it to simulate a
+	// host without a usable anchor program.
+	resolveExecAnchor func() (string, error)
 }
 
 func newGuest(s *Server) *guest {
@@ -974,6 +979,9 @@ func (g *guest) start(ds *sandrunv1.DevSession, req *sandrunv1.ExecDevSessionReq
 	ctx, cancel := context.WithCancelCause(execs.ctx)
 	cmd := newExecCommand(ctx, req.GetCommand(), req.GetEnv())
 	group := new(execGroup)
+	if g.resolveExecAnchor != nil {
+		group.useAnchorResolver(g.resolveExecAnchor)
+	}
 	var timedOut bool
 	cmd.Cancel = func() error {
 		g.mu.Lock()
@@ -998,7 +1006,11 @@ func (g *guest) start(ds *sandrunv1.DevSession, req *sandrunv1.ExecDevSessionReq
 	if err != nil {
 		group.release()
 		cancel(nil)
+		var anchorErr *execAnchorError
 		switch {
+		case errors.As(err, &anchorErr):
+			// A fixture setup failure, not a problem with the requested program.
+			return failed(sandrunv1.ExecFailureReason_EXEC_FAILURE_REASON_OTHER, err.Error())
 		case errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist):
 			return failed(sandrunv1.ExecFailureReason_EXEC_FAILURE_REASON_PROGRAM_NOT_FOUND, "the program does not exist")
 		case errors.Is(err, fs.ErrPermission):
