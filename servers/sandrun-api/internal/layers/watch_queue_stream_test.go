@@ -1328,24 +1328,47 @@ func TestWatchQueueRotationDuringMembershipLookup(t *testing.T) {
 	}
 }
 
+// watchQueueReadQueryPart identifies the WatchQueue runners read.
+const watchQueueReadQueryPart = "FROM runners WHERE organization_id = $1 AND"
+
 func waitForWatchQueueRead(t *testing.T, env *testenv.Env, writerPID uint32) {
 	t.Helper()
-	waitForWatchQueueQuery(t, env, writerPID, "FROM runners WHERE organization_id = $1 AND")
+	waitForWatchQueueQuery(t, env, writerPID, watchQueueReadQueryPart)
+}
+
+// openWatchQueueObserver connects a session that observes locks, even when the
+// watch occupies the only connection in the application pool. Open it under a
+// setup context before a timed call starts, so the connection setup does not
+// use the caller's deadline. The session closes when the test ends.
+func openWatchQueueObserver(t *testing.T, ctx context.Context, env *testenv.Env) *pgx.Conn {
+	t.Helper()
+	observer, err := pgx.ConnectConfig(ctx, env.DB.Pool.Config().ConnConfig)
+	if err != nil {
+		t.Fatalf("connect queue watch observer: %v", err)
+	}
+	t.Cleanup(func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = observer.Close(closeCtx)
+	})
+	return observer
 }
 
 // waitForWatchQueueQuery waits until a statement that contains queryPart is
-// blocked on a lock held by writerPID.
+// blocked on a lock held by writerPID. It connects its own observer.
 func waitForWatchQueueQuery(t *testing.T, env *testenv.Env, writerPID uint32, queryPart string) {
+	t.Helper()
+	setupCtx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	waitForWatchQueueQueryWith(t, openWatchQueueObserver(t, setupCtx, env), writerPID, queryPart)
+}
+
+// waitForWatchQueueQueryWith waits until a statement that contains queryPart is
+// blocked on a lock held by writerPID, using an already connected observer.
+func waitForWatchQueueQueryWith(t *testing.T, observer *pgx.Conn, writerPID uint32, queryPart string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
-	// Observe the lock from a separate connection, even when the watch occupies
-	// the only connection in the application pool.
-	observer, err := pgx.ConnectConfig(ctx, env.DB.Pool.Config().ConnConfig)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer observer.Close(context.WithoutCancel(ctx))
 	tick := time.NewTicker(10 * time.Millisecond)
 	defer tick.Stop()
 	for {
