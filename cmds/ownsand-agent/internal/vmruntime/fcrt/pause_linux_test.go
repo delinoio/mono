@@ -38,6 +38,85 @@ type recorder struct {
 	rejectResume bool
 	// omitExitStatus makes the fake guest end an exec without an exit status.
 	omitExitStatus bool
+	// endStreamEarly makes the fake guest end the stream of an exec without
+	// any exit event.
+	endStreamEarly bool
+	// syncGate, when set, holds the result of every guest `sync` exec until
+	// the test releases it.
+	syncGate *syncGate
+}
+
+// syncGate holds the result of the guest flush so a test can observe the
+// runtime while the flush is still in progress.
+type syncGate struct {
+	// received gets one value each time the fake guest has received a held
+	// `sync` exec.
+	received chan struct{}
+	release  chan struct{}
+	open     func()
+}
+
+// newSyncGate returns a closed gate. Release it with open; open is safe to
+// call more than once, so a test can defer it to avoid a stuck fixture.
+func newSyncGate() *syncGate {
+	g := &syncGate{received: make(chan struct{}, 8), release: make(chan struct{})}
+	g.open = sync.OnceFunc(func() { close(g.release) })
+	return g
+}
+
+// hold reports that the guest received the flush, then waits until the gate
+// opens or the request ends.
+func (g *syncGate) hold(ctx context.Context) {
+	select {
+	case g.received <- struct{}{}:
+	default:
+	}
+	select {
+	case <-g.release:
+	case <-ctx.Done():
+	}
+}
+
+// awaitReceived waits until the fake guest holds a `sync` exec.
+func (g *syncGate) awaitReceived(t *testing.T) {
+	t.Helper()
+	select {
+	case <-g.received:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the fake guest did not receive the guest flush")
+	}
+}
+
+// heldObservation is how long a test watches the Firecracker API while the
+// guest flush result is held. A runtime that sends a request despite the held
+// flush does so within microseconds, so this window is a generous bound.
+const heldObservation = 100 * time.Millisecond
+
+// assertQuietWhileHeld fails the test when the operation returns, or when
+// the fake API or guest records anything beyond the held `sync` exec, while
+// the gate still holds the flush result.
+func assertQuietWhileHeld(t *testing.T, rec *recorder, done <-chan error) {
+	t.Helper()
+	select {
+	case err := <-done:
+		t.Fatalf("the operation returned %v while the guest flush result was held", err)
+	case <-time.After(heldObservation):
+	}
+	if got, want := rec.list(), []string{"exec sync"}; !slices.Equal(got, want) {
+		t.Fatalf("events while the guest flush result was held: %q, want %q", got, want)
+	}
+}
+
+// awaitDone waits for the result of an operation that ran in a goroutine.
+func awaitDone(t *testing.T, done <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(5 * time.Second):
+		t.Fatal("the operation did not return after the guest flush result was released")
+		return nil
+	}
 }
 
 func (r *recorder) add(e string) {
@@ -72,7 +151,7 @@ type fakeGuest struct {
 	rec *recorder
 }
 
-func (g *fakeGuest) Serve(_ context.Context, s *connect.BidiStream[ownsandv1.ServeRequest, ownsandv1.ServeResponse]) error {
+func (g *fakeGuest) Serve(ctx context.Context, s *connect.BidiStream[ownsandv1.ServeRequest, ownsandv1.ServeResponse]) error {
 	for {
 		req, err := s.Receive()
 		if err != nil {
@@ -83,6 +162,12 @@ func (g *fakeGuest) Serve(_ context.Context, s *connect.BidiStream[ownsandv1.Ser
 			continue
 		}
 		g.rec.add("exec " + strings.Join(exec.GetCommand(), " "))
+		if g.rec.syncGate != nil && slices.Equal(exec.GetCommand(), []string{"sync"}) {
+			g.rec.syncGate.hold(ctx)
+		}
+		if g.rec.endStreamEarly {
+			return nil
+		}
 		exited := &ownsandv1.ExecExited{Status: &ownsandv1.ExecExited_ExitCode{ExitCode: 0}}
 		if g.rec.omitExitStatus {
 			exited = &ownsandv1.ExecExited{}
@@ -262,22 +347,31 @@ func startFakeVM(t *testing.T, r *Runtime, id string, rec *recorder) *vm {
 
 // Pause flushes the guest page cache before it freezes the vCPUs, so a
 // disk-only snapshot of the paused sandbox holds the writes completed
-// before the pause; Snapshot of the paused VM does not resume it.
+// before the pause; Snapshot of the paused VM does not resume it. The fake
+// guest holds the flush result, so Firecracker must not see the pause before
+// the flush completes.
 func TestPauseFlushesGuestBeforeFreezing(t *testing.T) {
 	r := newFlushCheckedRuntime(t)
-	rec := &recorder{}
+	gate := newSyncGate()
+	defer gate.open()
+	rec := &recorder{syncGate: gate}
 	v := startFakeVM(t, r, "s1", rec)
 	ctx := context.Background()
-	if err := r.Pause(ctx, v); err != nil {
+	done := make(chan error, 1)
+	go func() { done <- r.Pause(ctx, v) }()
+	gate.awaitReceived(t)
+	assertQuietWhileHeld(t, rec, done)
+	gate.open()
+	if err := awaitDone(t, done); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"exec sync", `api PATCH /vm {"state":"Paused"}`}
-	if got := rec.list(); strings.Join(got, "\n") != strings.Join(want, "\n") {
+	if got := rec.list(); !slices.Equal(got, want) {
 		t.Fatalf("pause events %q, want %q", got, want)
 	}
 
 	// A disk-only (OUTBOUND) snapshot of the paused VM copies the disk
-	// without another pause or a resume.
+	// without another flush, pause or resume.
 	v.network = ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND
 	if err := os.WriteFile(filepath.Join(v.dir, diskFile), []byte("disk"), 0o600); err != nil {
 		t.Fatal(err)
@@ -286,28 +380,40 @@ func TestPauseFlushesGuestBeforeFreezing(t *testing.T) {
 	if _, err := r.Snapshot(ctx, v, snap); err != nil {
 		t.Fatal(err)
 	}
-	if got := rec.list(); len(got) != len(want) {
-		t.Fatalf("snapshot of a paused VM changed its state: %q", got)
+	if got := rec.list(); !slices.Equal(got, want) {
+		t.Fatalf("snapshot of a paused VM changed its state: %q, want %q", got, want)
 	}
 	if b, err := os.ReadFile(filepath.Join(snap, snapDisk)); err != nil || string(b) != "disk" {
 		t.Fatalf("snapshot disk %q %v", b, err)
 	}
 }
 
-// A snapshot of a running VM flushes, pauses, copies and resumes it.
+// A snapshot of a running VM flushes, pauses, copies and resumes it. The
+// fake guest holds the flush result, so Firecracker must not see the pause
+// before the flush completes.
 func TestSnapshotOfRunningVMFlushesOnce(t *testing.T) {
 	r := newFlushCheckedRuntime(t)
-	rec := &recorder{}
+	gate := newSyncGate()
+	defer gate.open()
+	rec := &recorder{syncGate: gate}
 	v := startFakeVM(t, r, "s2", rec)
 	v.network = ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND
 	if err := os.WriteFile(filepath.Join(v.dir, diskFile), []byte("disk"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.Snapshot(context.Background(), v, filepath.Join(t.TempDir(), "snap")); err != nil {
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.Snapshot(context.Background(), v, filepath.Join(t.TempDir(), "snap"))
+		done <- err
+	}()
+	gate.awaitReceived(t)
+	assertQuietWhileHeld(t, rec, done)
+	gate.open()
+	if err := awaitDone(t, done); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"exec sync", `api PATCH /vm {"state":"Paused"}`, `api PATCH /vm {"state":"Resumed"}`}
-	if got := rec.list(); strings.Join(got, "\n") != strings.Join(want, "\n") {
+	if got := rec.list(); !slices.Equal(got, want) {
 		t.Fatalf("snapshot events %q, want %q", got, want)
 	}
 }
@@ -416,6 +522,57 @@ func TestSnapshotCanceledBeforePauseSendsNoPatch(t *testing.T) {
 	cancel()
 	if _, err := r.Snapshot(ctx, v, filepath.Join(t.TempDir(), "snap")); !errors.Is(err, context.Canceled) {
 		t.Fatalf("snapshot error %v, want context.Canceled", err)
+	}
+}
+
+// Cancellation while the guest flush result is held ends the snapshot before
+// any pause request or capture. A runtime that detaches the flush from the
+// caller context would wait for the held result and fail this test.
+func TestSnapshotCanceledWhileGuestFlushWaits(t *testing.T) {
+	// The flush fails when the cancellation ends it, so the runtime logs a
+	// sync warning here and the flush-checked runtime does not apply.
+	r, logs := newCapturingRuntime(t)
+	gate := newSyncGate()
+	defer gate.open()
+	rec := &recorder{syncGate: gate}
+	v := startFakeVM(t, r, "s1", rec)
+	// A NONE sandbox would capture its memory state through the API.
+	v.network = ownsandv1.NetworkMode_NETWORK_MODE_NONE
+	snapDir := filepath.Join(t.TempDir(), "snap")
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.Snapshot(ctx, v, snapDir)
+		done <- err
+	}()
+	gate.awaitReceived(t)
+	cancel()
+	// The flush result is still held: only the cancellation can end the
+	// snapshot.
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("snapshot error %v, want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("snapshot did not return after cancellation while the guest flush result was held")
+	}
+	if got, want := rec.list(), []string{"exec sync"}; !slices.Equal(got, want) {
+		t.Fatalf("events %q, want %q: no pause request or capture after cancellation", got, want)
+	}
+	if _, err := os.Stat(filepath.Join(snapDir, snapDisk)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("snapshot disk after cancellation: %v, want not exist", err)
+	}
+	v.mu.Lock()
+	paused := v.paused
+	v.mu.Unlock()
+	if paused {
+		t.Fatal("runtime reports the VM paused after the snapshot was canceled before the pause")
+	}
+	if n := logs.count(slog.LevelWarn, guestSyncFailedMessage); n != 1 {
+		t.Fatalf("%d %q warnings, want 1 for the canceled flush", n, guestSyncFailedMessage)
 	}
 }
 
