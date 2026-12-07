@@ -391,6 +391,20 @@ func (c ctxReader) Read(p []byte) (int, error) {
 	return c.r.Read(p)
 }
 
+// ctxWriter fails a write with the context error once ctx is done, before it
+// hands the bytes to w. A write error of w itself passes through unchanged.
+type ctxWriter struct {
+	ctx context.Context
+	w   io.Writer
+}
+
+func (c ctxWriter) Write(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.w.Write(p)
+}
+
 // CopyContext copies src to dst like io.Copy but stops with the context
 // error at the next chunk once ctx is done.
 func CopyContext(ctx context.Context, dst io.Writer, src io.Reader) (int64, error) {
@@ -407,10 +421,12 @@ func WriteTar(w io.Writer, dir string) error {
 }
 
 // WriteTarContext is WriteTar that stops with the context error between
-// entries and between the chunks of a file once ctx is done. The stream that
-// it wrote before the stop is incomplete and must be discarded.
+// entries, between the chunks of a file and before each write of the final
+// padding and end-of-archive blocks once ctx is done. It also reports the
+// context error when ctx ended during the last write. The stream that it
+// wrote before the stop is incomplete and must be discarded.
 func WriteTarContext(ctx context.Context, w io.Writer, dir string) error {
-	tw := tar.NewWriter(w)
+	tw := tar.NewWriter(ctxWriter{ctx: ctx, w: w})
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -469,7 +485,13 @@ func WriteTarContext(ctx context.Context, w io.Writer, dir string) error {
 	if err != nil {
 		return err
 	}
-	return tw.Close()
+	// Close writes the padding of the last entry and the two zero blocks that
+	// end the archive straight to w, so ctxWriter stops them. A cancellation
+	// during the last of those writes is only visible afterwards.
+	if err := tw.Close(); err != nil {
+		return err
+	}
+	return ctx.Err()
 }
 
 // ReadTar extracts a tar stream into dir. It rejects names that are not
@@ -537,7 +559,7 @@ func ReadTarContext(ctx context.Context, r io.Reader, dir string) error {
 		mode := fs.FileMode(hdr.Mode).Perm()
 		switch hdr.Typeflag {
 		case tar.TypeDir:
-			if err := mkdirTarDirs(root, name, mode); err != nil {
+			if err := mkdirTarDirs(root, name, mode, false); err != nil {
 				return err
 			}
 			if runtime.GOOS != "windows" {
@@ -552,7 +574,7 @@ func ReadTarContext(ctx context.Context, r io.Reader, dir string) error {
 			if sep := strings.LastIndexByte(name, filepath.Separator); sep >= 0 {
 				parent = name[:sep]
 			}
-			if err := mkdirTarDirs(root, parent, 0); err != nil {
+			if err := mkdirTarDirs(root, parent, 0, true); err != nil {
 				return err
 			}
 			f, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
@@ -582,7 +604,7 @@ func ReadTarContext(ctx context.Context, r io.Reader, dir string) error {
 			if sep := strings.LastIndexByte(name, filepath.Separator); sep >= 0 {
 				parent = name[:sep]
 			}
-			if err := mkdirTarDirs(root, parent, 0); err != nil {
+			if err := mkdirTarDirs(root, parent, 0, true); err != nil {
 				return err
 			}
 			// Workaround: on Windows, os.Root.Symlink in Go 1.26 writes the
@@ -642,11 +664,17 @@ func ReadTarContext(ctx context.Context, r io.Reader, dir string) error {
 	return ctx.Err()
 }
 
-func mkdirTarDirs(root *os.Root, name string, mode fs.FileMode) error {
+// mkdirTarDirs creates the missing directories of name. A directory header
+// passes intermediate false, so a dangling link at the named path is an
+// error like it is for Mkdir. The parent of a file or link entry passes
+// intermediate true, because that parent is a path component of the entry and
+// may populate the missing target of an in-root directory link, as Root.MkdirAll
+// does for a component.
+func mkdirTarDirs(root *os.Root, name string, mode fs.FileMode, intermediate bool) error {
 	if runtime.GOOS == "windows" {
 		return root.MkdirAll(name, mode|0o700)
 	}
-	return mkdirTarDir(root, name, false, 8)
+	return mkdirTarDir(root, name, intermediate, 8)
 }
 
 func mkdirTarDir(root *os.Root, name string, intermediate bool, linksLeft int) error {

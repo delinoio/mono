@@ -266,6 +266,9 @@ func scanDevice(row pgx.Row) (*ownsandv1.Device, error) {
 		if err := proto.Unmarshal(caps, d.Capabilities); err != nil {
 			return nil, fmt.Errorf("decode device capabilities: %w", err)
 		}
+		// The sandbox IDs pair the free-disk sample with the scheduler's disk
+		// deduction; they are agent-channel state, not a device capability.
+		d.Capabilities.DiskSetupCompleteSandboxIds = nil
 	}
 	d.Limits = &limits
 	// The exact value goes in the int64 field. The int32 field stays for v1
@@ -615,9 +618,15 @@ func (s *Service) removeDeviceTx(ctx context.Context, tx pgx.Tx, orgID, deviceID
 	// an explicit retry picks another holder. The original's exports are not
 	// listed here when they are deleted below, but they are when an imported
 	// copy keeps the snapshot: nothing else finishes or cancels that export.
+	// A row without an owner device (an export that a release from before
+	// export_device_id claimed and that no later claim guard repaired) is
+	// owned by the device that holds the original, as in exportOwnerDevice,
+	// so the owner is COALESCE(export_device_id, device_id). Without the
+	// fallback the export of such a row stayed EXPORTING while the UPDATE
+	// below cleared its device_id, which left it without an owner.
 	// The rows are locked in ID order like the ones above.
 	exportRows, err := tx.Query(ctx, `SELECT snapshot_id::text, COALESCE(export_command_id::text, '') FROM snapshots
-		WHERE export_device_id = $1 AND export_state = $2
+		WHERE COALESCE(export_device_id, device_id) = $1 AND export_state = $2
 		AND (device_id IS DISTINCT FROM $1 OR EXISTS (SELECT 1 FROM snapshot_copies c WHERE c.snapshot_id = snapshots.snapshot_id))
 		ORDER BY snapshot_id FOR UPDATE`,
 		deviceID, int16(ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING))

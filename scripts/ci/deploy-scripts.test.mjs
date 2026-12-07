@@ -1419,10 +1419,7 @@ function planRelease(work) {
   });
   const outputs = readOutputs(planOutput);
   const workflow = readYamlFixture(".github/workflows/deploy.yml");
-  const script = workflow.match(
-    /^      - name: Record the planned changeset files\n[\s\S]*?^        run: \|\n((?: {10}.*\n)+)/m,
-  )?.[1];
-  assert.ok(script, "workflow has a blob-recording step");
+  const script = workflowStepRunScript(workflow, "plan", recordingStepName);
   const file = join(dir, "changeset-plan.json");
   if (outputs.has_changesets === "true") {
     execFileSync("bash", ["-c", script], {
@@ -2579,6 +2576,30 @@ function deployJob(workflow, job) {
   );
 }
 
+const recordingStepName = "Record the planned changeset files";
+
+// The text of the step named `name` in `job`, without its leading `- `. Only
+// the step's own lines are returned, so a later step cannot satisfy a check on
+// this one. Fails with a diagnostic that names the step when it is absent.
+function workflowStep(workflow, job, name) {
+  const step = deployJob(workflow, job)
+    .split(/^ {6}- /m)
+    .slice(1)
+    .find((candidate) => candidate.startsWith(`name: ${name}\n`));
+  assert.ok(step, `job ${job} has no step named "${name}"`);
+  return step;
+}
+
+// The shell script of the `run: |` block that belongs to the step named
+// `name` in `job`.
+function workflowStepRunScript(workflow, job, name) {
+  const script = workflowStep(workflow, job, name).match(
+    /^ {8}run: \|\n((?: {10}.*\n)+)/m,
+  )?.[1];
+  assert.ok(script, `step "${name}" in job ${job} has no \`run: |\` block`);
+  return script;
+}
+
 const jobsEndpoint =
   "repos/owner/repo/actions/runs/42/jobs?filter=all&per_page=100";
 const artifactsEndpoint =
@@ -2976,6 +2997,86 @@ test(
     assert.equal(complete.status, 0, complete.stderr);
   },
 );
+
+test("the release-plan fixture runs the recording step's own script", () => {
+  const workflow = readYamlFixture(".github/workflows/deploy.yml");
+  const script = workflowStepRunScript(workflow, "plan", recordingStepName);
+  assert.match(script, /git rev-parse "\$SHA:\.changeset\/\$id\.md"/);
+  assert.match(script, /> "\$RUNNER_TEMP\/changeset-plan\.json"/);
+  // The following step uses an action. An unbounded lazy search from the
+  // recording step's name would run past it into a later step's script.
+  assert.doesNotMatch(script, /upload-artifact|steps\.plan\.outputs/);
+  const step = workflowStep(workflow, "plan", recordingStepName);
+  assert.ok(step.includes(`run: |\n${script}`));
+  assert.ok(!step.includes("name: Upload the changeset plan"));
+});
+
+test("a later step's run block cannot stand in for the recording step", () => {
+  const workflow = readYamlFixture(".github/workflows/deploy.yml");
+  const step = workflowStep(workflow, "plan", recordingStepName);
+  const withoutScript = step.replace(/^ {8}run: \|\n(?: {10}.*\n)+/m, "");
+  assert.notEqual(withoutScript, step);
+  const mutated = workflow.replace(step, withoutScript);
+  assert.notEqual(mutated, workflow);
+  // Later steps and jobs still have `run: |` blocks. The previous unbounded
+  // search matched one of them.
+  assert.match(
+    mutated,
+    /^ {6}- name: Record the planned changeset files\n[\s\S]*?^ {8}run: \|\n/m,
+  );
+  assert.throws(
+    () => workflowStepRunScript(mutated, "plan", recordingStepName),
+    new RegExp(`step "${recordingStepName}" in job plan has no`),
+  );
+  const renamed = workflow.replace(
+    `- name: ${recordingStepName}`,
+    "- name: Record something else",
+  );
+  assert.throws(
+    () => workflowStepRunScript(renamed, "plan", recordingStepName),
+    new RegExp(`job plan has no step named "${recordingStepName}"`),
+  );
+});
+
+test("deploy.yml records the changeset plan only when the plan has changesets", () => {
+  const workflow = readYamlFixture(".github/workflows/deploy.yml");
+  const guard = "if: ${{ steps.plan.outputs.has_changesets == 'true' }}";
+  const recordingGuard = (text) =>
+    workflowStep(text, "plan", recordingStepName).match(/^ {8}if: .*$/m)?.[0];
+  assert.equal(recordingGuard(workflow)?.trim(), guard);
+  // The upload step keeps its own, correct guard, so only the recording
+  // step's condition can fail these cases.
+  const upload = workflowStep(workflow, "plan", "Upload the changeset plan");
+  assert.ok(upload.includes(guard));
+  const recording = workflowStep(workflow, "plan", recordingStepName);
+  const guardLine = `        ${guard}\n`;
+  assert.ok(recording.includes(guardLine));
+  for (const [label, replacement] of [
+    ["removed", ""],
+    [
+      "inverted",
+      "        if: ${{ steps.plan.outputs.has_changesets != 'true' }}\n",
+    ],
+    [
+      "negated",
+      "        if: ${{ !(steps.plan.outputs.has_changesets == 'true') }}\n",
+    ],
+    ["always true", "        if: ${{ always() }}\n"],
+  ]) {
+    const mutated = workflow.replace(
+      recording,
+      recording.replace(guardLine, replacement),
+    );
+    assert.notEqual(mutated, workflow, label);
+    assert.ok(
+      workflowStep(mutated, "plan", "Upload the changeset plan").includes(
+        guard,
+      ),
+      label,
+    );
+    assert.notEqual(recordingGuard(mutated)?.trim(), guard, label);
+  }
+});
 
 test("deploy.yml passes the immutable artifact ID to every plan consumer", () => {
   const workflow = readYamlFixture(".github/workflows/deploy.yml");
@@ -8106,15 +8207,20 @@ test(
       const result = runVps(t, udpArgs, {
         ...options,
         env: { VPS_HEALTH_TIMEOUT: timeout, STUB_STATUS: "exited" },
+        // A fixture clock that no stub advances keeps the whole deadline for
+        // the first inspection, so its budget does not depend on how slowly
+        // the host starts the stubs.
+        clock: 500000,
         stubs: { timeout: 'shift 2; exec "$@"' },
       });
       assert.equal(result.status, 1, timeout);
       assert.match(result.stderr, /is exited, not running/, timeout);
       const limit = result.calls.find((call) => call.startsWith("timeout "));
-      const budget = Number(
-        limit.match(/^timeout --signal=KILL ([0-9.]+)s /)[1],
+      assert.match(
+        limit,
+        new RegExp(`^timeout --signal=KILL ${seconds}\\.00s docker inspect `),
+        timeout,
       );
-      assert.ok(budget > seconds - 0.5 && budget <= seconds, limit);
       assert.ok(!result.calls.some((call) => call.startsWith("curl")));
       assert.match(result.calls.at(-2), /^docker rm --force api-/, timeout);
       assert.equal(result.calls.at(-1), "docker start old1", timeout);

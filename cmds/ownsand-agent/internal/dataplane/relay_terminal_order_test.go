@@ -69,8 +69,10 @@ func TestRelayStreamEndRechecksAdmissionAfterQueueWake(t *testing.T) {
 					// Pause before the wait selects a case. Hide the cancellation
 					// from Done, so the sender can wake only through the queue
 					// space and must find the stream end with its admission
-					// recheck. Make capacity free and end the stream before the
-					// sender continues.
+					// recheck: Err still reports the cancellation, which the
+					// recheck reads. Make capacity free and end the stream
+					// before the sender continues, and keep the mask until the
+					// send or acceptance callback returned.
 					probe.hideCancellation()
 					<-f.c.out
 					f.r.outboundDequeued(f.c)
@@ -87,12 +89,16 @@ func TestRelayStreamEndRechecksAdmissionAfterQueueWake(t *testing.T) {
 					} else {
 						f.r.onFrame(f.c, inbound.frame)
 					}
-					probe.release()
+					// Open the gate without showing cancellation: the queue
+					// space is then the only case of the sender's select that
+					// can be ready.
+					probe.openGate()
 					select {
 					case <-returned:
 					case <-time.After(5 * time.Second):
 						t.Fatal("sender did not return after stream end")
 					}
+					probe.showCancellation()
 					if notice == "acceptance" {
 						// The callback return alone does not show that the
 						// relay worker ended: wait for the dispatcher to
@@ -293,7 +299,7 @@ func TestRelayFullQueueTerminationReleasesWaitingSenders(t *testing.T) {
 				}
 			}
 
-			within(t, action, func() {
+			runRelayAction(t, f, action, func() {
 				if action == "revocation" {
 					f.r.revoke(g.id)
 					return
