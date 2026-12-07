@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -484,21 +485,53 @@ func TestImportCreateAdmissionDeadlineFailsCreate(t *testing.T) {
 	}
 }
 
-// logHasEvent reports whether a log line records the event for the sandbox.
-func logHasEvent(logs, event, sandboxID string) bool {
+// fixtureLogRecord holds the top-level fields of one JSON log record of the
+// test environment that the fixture predicates compare.
+type fixtureLogRecord struct {
+	Msg       string `json:"msg"`
+	SandboxID string `json:"sandbox_id"`
+	Error     string `json:"error"`
+}
+
+// decodeFixtureLogs decodes every complete JSON record of logs. A line that
+// is not a complete JSON object, such as a record that is still being written
+// when the buffer is read, is skipped.
+func decodeFixtureLogs(logs string) []fixtureLogRecord {
+	var records []fixtureLogRecord
 	for _, line := range strings.Split(logs, "\n") {
-		if strings.Contains(line, event) && strings.Contains(line, sandboxID) {
+		var record fixtureLogRecord
+		if json.Unmarshal([]byte(line), &record) == nil {
+			records = append(records, record)
+		}
+	}
+	return records
+}
+
+// logHasEvent reports whether one log record has the event as its message
+// and the sandbox as its sandbox_id.
+func logHasEvent(logs, event, sandboxID string) bool {
+	for _, record := range decodeFixtureLogs(logs) {
+		if record.Msg == event && record.SandboxID == sandboxID {
 			return true
 		}
 	}
 	return false
 }
 
-// logHasSendFailure reports whether a log line records a failed command send
-// for the sandbox with the context deadline as its error.
+// pgxTimeoutDeadlineError is the error text of a context deadline that pgx
+// reports for a database call: pgconn wraps the context error with a
+// "timeout" prefix. The create admission path logs this form because its
+// database call, not the send itself, hits the deadline.
+var pgxTimeoutDeadlineError = "timeout: " + context.DeadlineExceeded.Error()
+
+// logHasSendFailure reports whether one log record has agent_command_send_failed
+// as its message, the sandbox as its sandbox_id and the context deadline as its
+// error: exactly the text of context.DeadlineExceeded, or the same deadline
+// as pgx reports it.
 func logHasSendFailure(logs, sandboxID string) bool {
-	for _, line := range strings.Split(logs, "\n") {
-		if strings.Contains(line, "agent_command_send_failed") && strings.Contains(line, sandboxID) && strings.Contains(line, context.DeadlineExceeded.Error()) {
+	for _, record := range decodeFixtureLogs(logs) {
+		if record.Msg == "agent_command_send_failed" && record.SandboxID == sandboxID &&
+			(record.Error == context.DeadlineExceeded.Error() || record.Error == pgxTimeoutDeadlineError) {
 			return true
 		}
 	}
