@@ -117,27 +117,32 @@ import {
 } from "../forms.ts";
 import { uuidV7 } from "../uuid.ts";
 
+/**
+ * Validates a display name as the control plane does: the name as sent is
+ * stored and returned unchanged. Only the blank check ignores surrounding
+ * whitespace (Go `strings.TrimSpace`); the byte limit and the control
+ * character scan apply to the raw value, so a padded name that exceeds 100
+ * bytes or carries an edge tab or newline is rejected even though trimming
+ * would make it valid. The console forms trim before they send.
+ */
 function requireDisplayName(value: string): string {
-  const name = value.trim();
-  if (name === "")
+  if (value.trim() === "")
     throw new ConnectError("name is required", Code.InvalidArgument);
-  if (isDisplayNameTooLong(name)) {
+  if (isDisplayNameTooLong(value)) {
     throw new ConnectError(
       `invalid name: must be at most ${MAX_DISPLAY_NAME_BYTES} bytes`,
       Code.InvalidArgument,
     );
   }
   // Matches the control characters the server rejects (Go unicode.IsControl):
-  // U+0000 to U+001F, U+007F and U+0080 to U+009F. The server scans the name
-  // as sent, so test the untrimmed value: trimming first would accept a name
-  // with a leading or trailing tab, newline or U+0085.
+  // U+0000 to U+001F, U+007F and U+0080 to U+009F.
   if (/\p{Cc}/u.test(value)) {
     throw new ConnectError(
       "invalid name: must not contain control characters",
       Code.InvalidArgument,
     );
   }
-  return name;
+  return value;
 }
 
 /**
