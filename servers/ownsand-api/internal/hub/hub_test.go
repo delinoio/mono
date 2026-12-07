@@ -341,6 +341,65 @@ func TestSendClosedChannelWinsOverEndedContext(t *testing.T) {
 	}
 }
 
+// TestSendWithGuardedAdmissionGuardRejectsUnderHubLock checks that the guard
+// runs under the hub lock immediately before the enqueue, that a guard error
+// queues no envelope, returns the reserved slot and leaves the channel
+// usable, and that a nil guard and a passing guard queue once.
+func TestSendWithGuardedAdmissionGuardRejectsUnderHubLock(t *testing.T) {
+	h := New()
+	conn := h.Register(context.Background(), "device", "org")
+	for i := 0; i < outboundQueue-1; i++ {
+		if err := conn.Send(context.Background(), ack(uint64(i))); err != nil {
+			t.Fatalf("send %d: %v", i, err)
+		}
+	}
+	errGuard := errors.New("guard rejected")
+	var underHubLock bool
+	err := h.SendWithGuardedAdmission(context.Background(), conn, ack(100), func(publish func(func() error) error) error {
+		return publish(func() error {
+			underHubLock = !h.mu.TryLock()
+			return errGuard
+		})
+	})
+	if !errors.Is(err, errGuard) {
+		t.Fatalf("send with a rejecting guard = %v, want the guard error", err)
+	}
+	if !underHubLock {
+		t.Fatal("the guard did not run under the hub lock")
+	}
+	if got := len(conn.out); got != outboundQueue-1 {
+		t.Fatalf("queued envelopes after the rejection = %d, want %d", got, outboundQueue-1)
+	}
+	if got := len(conn.occupied); got != outboundQueue-1 {
+		t.Fatalf("reserved slots after the rejection = %d, want %d", got, outboundQueue-1)
+	}
+
+	// The returned slot is reusable, with and without a passing guard.
+	guardCalls := 0
+	if err := h.SendWithGuardedAdmission(context.Background(), conn, ack(101), func(publish func(func() error) error) error {
+		return publish(func() error { guardCalls++; return nil })
+	}); err != nil {
+		t.Fatalf("send with a passing guard after the rejection: %v", err)
+	}
+	if guardCalls != 1 || len(conn.out) != outboundQueue {
+		t.Fatalf("guard calls = %d, queued = %d; want 1 and %d", guardCalls, len(conn.out), outboundQueue)
+	}
+	select {
+	case <-conn.Done():
+		t.Fatalf("the channel closed: %v", context.Cause(conn.Context()))
+	default:
+	}
+
+	// SendWithAdmission has no guard and still publishes once.
+	conn2 := h.Register(context.Background(), "device2", "org")
+	if err := h.SendWithAdmission(context.Background(), conn2, ack(1), func(publish func() error) error { return publish() }); err != nil {
+		t.Fatalf("send without a guard: %v", err)
+	}
+	if len(conn2.out) != 1 {
+		t.Fatalf("queued envelopes without a guard = %d, want 1", len(conn2.out))
+	}
+}
+
 // TestSaturatedCloseKeepsReplacement checks that the saturation close of an
 // old channel leaves its replacement current.
 func TestSaturatedCloseKeepsReplacement(t *testing.T) {
