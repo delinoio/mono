@@ -1637,6 +1637,7 @@ describe("Slider", () => {
       await act(async () => {});
 
       const element = container.querySelector(".dui-text-field-description");
+      expect(element?.hasAttribute("hidden")).toBe(false);
       expect(element?.textContent).toBe(String(description));
       expect(describedByIds(container)).toContain(element?.id);
       unmount();
