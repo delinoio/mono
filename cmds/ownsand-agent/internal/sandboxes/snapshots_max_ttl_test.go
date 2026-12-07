@@ -73,7 +73,7 @@ func observeTeardown(e *env, milestone func() error) *teardownObserver {
 		o.seen = append(o.seen, teardownObservation{boundary: boundary, milestone: err})
 	}
 	e.m.beforeEndCommit = func() { record(teardownStart) }
-	e.rt.onDelete = func() { record(teardownRuntimeDelete) }
+	e.rt.onDelete = func(string) { record(teardownRuntimeDelete) }
 	return o
 }
 

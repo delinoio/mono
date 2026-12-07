@@ -28,6 +28,8 @@ const (
 	nameRandomBytes = 8
 	// Postgres truncates longer identifiers. Leave room for the entire suffix.
 	maxPrefixLength = 63 - nameRandomBytes*2
+	// maxNameLength is the longest identifier that Postgres keeps.
+	maxNameLength = 63
 )
 
 var validNamePrefix = regexp.MustCompile(`^[a-z][a-z0-9_]*_$`)
@@ -40,6 +42,16 @@ type Fixture struct {
 	EnvVar     string
 	NamePrefix string
 	Migrate    func(ctx context.Context, url string, maxVersion int64) error
+	// TemplateKey, when set, makes NewURL clone a migrated template database
+	// instead of running Migrate for every test database. It names the
+	// migration set: use a value that changes with every migration, such as a
+	// hash of the embedded migration files. It contains 1 to 16 lowercase
+	// ASCII letters, digits or underscores. The template database is named
+	// NamePrefix + "tpl_" + TemplateKey, is built once per server by the first
+	// test that needs it and is kept after the tests, so later test processes
+	// and runs reuse it. Databases at an older version, without migrations
+	// or with CREATE DATABASE options do not use the template.
+	TemplateKey string
 }
 
 // AdminURL returns the admin URL or skips the test if the variable is unset.
@@ -90,6 +102,12 @@ func (f Fixture) newURL(t testing.TB, maxVersion int64, migrate func(context.Con
 	if len(f.NamePrefix) > maxPrefixLength || !validNamePrefix.MatchString(f.NamePrefix) {
 		t.Fatal("dbtest: invalid test database name prefix")
 	}
+	// A clone of the migrated template stands in for the creation and the
+	// migration of a plain migrated database.
+	cloned := f.useTemplate(maxVersion, migrate, createOptions)
+	if cloned && (!validTemplateKey.MatchString(f.TemplateKey) || len(f.templateName()) > maxNameLength) {
+		t.Fatal("dbtest: invalid test database template key")
+	}
 	admin := f.AdminURL(t)
 	// Parse the pool options without sending them as Postgres session settings.
 	cfg, err := pgxpool.ParseConfig(admin)
@@ -100,6 +118,12 @@ func (f Fixture) newURL(t testing.TB, maxVersion int64, migrate func(context.Con
 	// Slot acquisition can take longer than setup. The slot cleanup must
 	// run after the database cleanup, so acquire the slot first.
 	dbtestslot.Acquire(t, admin)
+	if cloned {
+		if err := f.ensureTemplate(t, cfg, admin); err != nil {
+			t.Fatal(err)
+		}
+		createOptions = "TEMPLATE " + pgx.Identifier{f.templateName()}.Sanitize()
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), setupTimeout)
 	defer cancel()
 
@@ -136,7 +160,7 @@ func (f Fixture) newURL(t testing.TB, maxVersion int64, migrate func(context.Con
 	}
 
 	child := childURL(t, f.EnvVar, admin, name)
-	if migrate != nil {
+	if migrate != nil && !cloned {
 		if err := migrate(ctx, child, maxVersion); err != nil {
 			t.Fatal(redact(err, cfg.ConnConfig.Password, admin, child))
 		}

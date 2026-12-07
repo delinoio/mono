@@ -331,15 +331,18 @@ func TestTestDatabaseName(t *testing.T) { //nolint:paralleltest // See the "Not 
 
 func TestWaitForExportVerificationCancelsPostgresQuery(t *testing.T) {
 	t.Parallel()
-	parent, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-	defer cancel()
 	// Use a generated, migrated database so the test takes the shared database
-	// slot budget. The drop runs in t.Cleanup, after this deferred Close.
+	// slot budget. The drop runs in t.Cleanup, after the deferred Close below.
 	databaseURL := dbtest.NewURL(t)
 	generatedName, err := testDatabaseName(databaseURL)
 	if err != nil {
 		t.Fatalf("read the generated test database name: %v", err)
 	}
+	// Start the operation deadline only after the allocation returns: waiting
+	// for a database slot can take longer than the deadline and must not
+	// consume it.
+	parent, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
 	conn, err := connectTestDatabase(parent, databaseURL)
 	if err != nil {
 		t.Fatalf("connect to the test database: %v", err)
