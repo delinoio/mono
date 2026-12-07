@@ -48,6 +48,7 @@ import {
   MOCK_USER,
   MockBillingState,
   type MockBillingAccount,
+  MOCK_BILLING_ACCOUNTS,
 } from "./mock-api.ts";
 import { walkFixturePages } from "./walk-fixture-pages.ts";
 
@@ -3064,7 +3065,7 @@ describe("mock organization list paging", () => {
     expect(last.nextPageToken).toBe("");
   });
 
-  test("rejects a token that names no row", async () => {
+  test("rejects a malformed page token", async () => {
     const client = createClient(OrganizationService, createMockTransport());
     const error = await client
       .listOrganizations({ pageToken: "unknown" })
@@ -3168,6 +3169,89 @@ describe("mock timed billing suspension", () => {
     });
     const sandboxes = createClient(SandboxService, transport);
     expect(await stateOf(sandboxes)).toBe(SandboxState.PAUSED);
+  });
+
+  describe("an overridden linked billing account", () => {
+    const overridden = (
+      overrides: Partial<MockBillingAccount>,
+      billing: Record<string, MockBillingState> = {
+        [organizationId]: MockBillingState.AllowedLinked,
+      },
+    ) => {
+      rs.useFakeTimers({ toFake: ["Date"] });
+      rs.setSystemTime(startTime);
+      const transport = createMockTransport({
+        billing,
+        linkableBillingAccounts: [
+          { ...MOCK_BILLING_ACCOUNTS[0]!, ...overrides },
+        ],
+      });
+      return {
+        billing: createClient(BillingService, transport),
+        sandboxes: createClient(SandboxService, transport),
+      };
+    };
+    const seconds = (ms: number) => BigInt(ms / 1000);
+
+    test("keeps one blocked start and deadline across reads, then suspends", async () => {
+      const { billing, sandboxes } = overridden({ balanceUsdMicros: 0n });
+
+      const first = (await billing.getBillingStatus({ organizationId }))
+        .billing;
+      expect(first?.phase).toBe(BillingPhase.BLOCKED);
+      expect(first?.blockedSince?.seconds).toBe(seconds(startTime));
+      expect(first?.suspendTime?.seconds).toBe(seconds(startTime + 3 * dayMs));
+
+      rs.setSystemTime(startTime + 2 * dayMs);
+      const later = (await billing.getBillingStatus({ organizationId }))
+        .billing;
+      expect(later?.phase).toBe(BillingPhase.BLOCKED);
+      expect(later?.blockedSince?.seconds).toBe(first?.blockedSince?.seconds);
+      expect(later?.suspendTime?.seconds).toBe(first?.suspendTime?.seconds);
+      expect(await stateOf(sandboxes)).toBe(SandboxState.RUNNING);
+
+      rs.setSystemTime(startTime + 3 * dayMs + 60_000);
+      const suspended = (await billing.getBillingStatus({ organizationId }))
+        .billing;
+      expect(suspended?.phase).toBe(BillingPhase.SUSPENDED);
+      expect(suspended?.blockedSince?.seconds).toBe(
+        first?.blockedSince?.seconds,
+      );
+      expect(await stateOf(sandboxes)).toBe(SandboxState.PAUSED);
+    });
+
+    test("treats an inactive subscription like a zero balance", async () => {
+      const { billing } = overridden({ subscriptionActive: false });
+      rs.setSystemTime(startTime + 3 * dayMs + 60_000);
+      expect(
+        (await billing.getBillingStatus({ organizationId })).billing?.phase,
+      ).toBe(BillingPhase.SUSPENDED);
+    });
+
+    test("keeps a positive balance allowed", async () => {
+      const { billing, sandboxes } = overridden({ balanceUsdMicros: 5n });
+      rs.setSystemTime(startTime + 10 * dayMs);
+      const status = (await billing.getBillingStatus({ organizationId }))
+        .billing;
+      expect(status?.phase).toBe(BillingPhase.ALLOWED);
+      expect(status?.blockedSince).toBeUndefined();
+      expect(await stateOf(sandboxes)).toBe(SandboxState.RUNNING);
+    });
+
+    test("preserves an explicitly seeded block start", async () => {
+      const { billing, sandboxes } = overridden(
+        { balanceUsdMicros: 0n },
+        { [organizationId]: MockBillingState.Suspended },
+      );
+      // The Suspended seed carries its own block start, four days before the
+      // transport was created; it must not be re-anchored.
+      const status = (await billing.getBillingStatus({ organizationId }))
+        .billing;
+      expect(status?.blockedSince?.seconds).toBe(
+        seconds(startTime - 4 * dayMs),
+      );
+      expect(await stateOf(sandboxes)).toBe(SandboxState.PAUSED);
+    });
   });
 });
 
@@ -3893,7 +3977,7 @@ describe("mock enrollment token list paging", () => {
     expect(last.nextPageToken).toBe("");
   });
 
-  test("rejects a token that names no row", async () => {
+  test("rejects a malformed page token", async () => {
     const client = createClient(DeviceService, createMockTransport());
     const error = await client
       .listEnrollmentTokens({ organizationId, pageToken: "unknown" })
@@ -4014,7 +4098,7 @@ describe("mock API key list paging", () => {
     expect(page.nextPageToken).not.toBe("");
   });
 
-  test("rejects a token that names no row", async () => {
+  test("rejects a malformed page token", async () => {
     const client = createClient(ApiKeyService, createMockTransport());
     const error = await client
       .listApiKeys({ organizationId, pageToken: "unknown" })
