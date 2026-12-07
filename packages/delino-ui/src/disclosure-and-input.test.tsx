@@ -702,7 +702,7 @@ describe("Slider", () => {
     }
 
     const thumbs = () => screen.getAllByRole<HTMLInputElement>("slider");
-    const formValue = () => new FormData(thumbs()[0].form!).get("price");
+    const formValue = () => new FormData(thumbs()[0].form!).getAll("price");
 
     test.each([
       { scenario: "a controlled NaN", props: { value: NaN }, expected: "0" },
@@ -739,7 +739,7 @@ describe("Slider", () => {
       const { rerender } = render(price({ value: NaN, min: 10 }));
       const thumb = thumbs()[0];
       expect(thumb.value).toBe("10");
-      expect(formValue()).toBe("10");
+      expect(formValue()).toEqual(["10"]);
 
       rerender(price({ value: 40, min: 10 }));
       expect(thumb.value).toBe("40");
@@ -747,12 +747,12 @@ describe("Slider", () => {
       rerender(price({ value: NaN, min: 15 }));
       expect(thumbs()).toEqual([thumb]);
       expect(thumb.value).toBe("15");
-      expect(formValue()).toBe("15");
+      expect(formValue()).toEqual(["15"]);
       expect(screen.getByText("15")).toBeTruthy();
 
       rerender(price({ value: [], defaultValue: NaN, min: 15 }));
       expect(thumbs()[0].value).toBe("15");
-      expect(formValue()).toBe("15");
+      expect(formValue()).toEqual(["15"]);
     });
 
     test("preserves the native reset target when a scalar default becomes NaN", async () => {
@@ -761,14 +761,14 @@ describe("Slider", () => {
       await act(async () => {
         fireEvent.keyDown(thumb, { key: "ArrowRight" });
       });
-      expect(formValue()).toBe("41");
+      expect(formValue()).toEqual(["41"]);
 
       rerender(price({ defaultValue: NaN }));
       expect(thumb.value).toBe("41");
       await act(async () => {
         thumb.form!.reset();
       });
-      await waitFor(() => expect(formValue()).toBe("40"));
+      await waitFor(() => expect(formValue()).toEqual(["40"]));
       expect(thumb.value).toBe("40");
       expect(screen.getByText("40")).toBeTruthy();
     });
@@ -784,7 +784,7 @@ describe("Slider", () => {
       expect(thumbs()).toEqual([thumb]);
       expect(thumb.value).toBe("40");
       expect(document.activeElement).toBe(thumb);
-      expect(formValue()).toBe("40");
+      expect(formValue()).toEqual(["40"]);
 
       rerender(price({ value: [50] }));
       expect(thumb.value).toBe("50");
@@ -810,7 +810,7 @@ describe("Slider", () => {
           upper,
         );
         expect(document.activeElement).toBe(upper);
-        expect(formValue()).toBe("20/50/80");
+        expect(formValue()).toEqual(["20/50/80"]);
       }
 
       rerender(price({ value: [25, 75] }));
@@ -821,7 +821,7 @@ describe("Slider", () => {
       expect(thumbs().map((thumb) => thumb.value)).toEqual(["0"]);
       rerender(price({ value: 30 }));
       expect(screen.getByRole("slider", { name: "Price" })).toBeTruthy();
-      expect(formValue()).toBe("30");
+      expect(formValue()).toEqual(["30"]);
     });
 
     test.each([
@@ -852,7 +852,7 @@ describe("Slider", () => {
         expect(screen.getByRole("slider", { name: upperName })).toBe(upper);
         expect(document.activeElement).toBe(upper);
         expect(screen.getByText(value.join(" – "))).toBeTruthy();
-        expect(formValue()).toBe(value.join("/"));
+        expect(formValue()).toEqual([value.join("/")]);
 
         await act(async () => {
           fireEvent.keyDown(upper, { key: "ArrowRight" });
@@ -862,7 +862,7 @@ describe("Slider", () => {
           edited.map(String),
         );
         expect(screen.getByText(edited.join(" – "))).toBeTruthy();
-        expect(formValue()).toBe(edited.join("/"));
+        expect(formValue()).toEqual([edited.join("/")]);
       },
     );
 
@@ -902,7 +902,7 @@ describe("Slider", () => {
           expect(container.querySelector("output")?.textContent).toBe(
             values.join(" – "),
           );
-          expect(formValue()).toBe(values.join("/"));
+          expect(formValue()).toEqual([values.join("/")]);
           expect(onValueChange).toHaveBeenCalledTimes(changes);
         };
         const pressRight = async () => {
@@ -939,7 +939,7 @@ describe("Slider", () => {
         expect(thumbs()).toHaveLength(1);
         expect(thumbs()[0]).not.toBe(first);
         expect(document.activeElement).not.toBe(first);
-        expect(formValue()).toBe("0");
+        expect(formValue()).toEqual(["0"]);
         expect(container.querySelector("output")?.textContent).toBe("0");
         expect(onValueChange).toHaveBeenCalledTimes(5);
       },
@@ -956,7 +956,7 @@ describe("Slider", () => {
       await act(async () => {
         fireEvent.keyDown(lower, { key: "ArrowRight" });
       });
-      expect(formValue()).toBe("21/80");
+      expect(formValue()).toEqual(["21/80"]);
 
       await act(async () => {
         lower.form!.reset();
@@ -964,7 +964,7 @@ describe("Slider", () => {
       await waitFor(() =>
         expect(thumbs().map((thumb) => thumb.value)).toEqual(["10", "90"]),
       );
-      expect(formValue()).toBe("10/90");
+      expect(formValue()).toEqual(["10/90"]);
     });
   });
 
@@ -1005,7 +1005,7 @@ describe("Slider", () => {
         expect(document.activeElement).toBe(thumb);
         expect(thumb.value).toBe(displayed);
         expect(screen.getByText(displayed)).toBeTruthy();
-        expect(new FormData(form).get("price")).toBe(displayed);
+        expect(new FormData(form).getAll("price")).toEqual([displayed]);
       }
 
       for (const value of rejected) {
@@ -1117,14 +1117,14 @@ describe("Slider", () => {
         expect(
           indicator.style.getPropertyValue("--slider-indicator-size"),
         ).toBe("60%");
-        expect(new FormData(form).get("price")).toBe("20/50/80");
+        expect(new FormData(form).getAll("price")).toEqual(["20/50/80"]);
       }
 
       await act(async () => {
         expect(controller.setValue([25, 75])).toBe(true);
       });
       expect(thumbValues()).toEqual(["25", "75"]);
-      expect(new FormData(form).get("price")).toBe("25/75");
+      expect(new FormData(form).getAll("price")).toEqual(["25/75"]);
     });
 
     test("keeps explicit thumb names and numbers the other thumbs by the new total", async () => {
@@ -1385,14 +1385,16 @@ describe("Slider", () => {
           expect(screen.getByRole("slider", { name: firstName })).toBe(first);
           expect(document.activeElement).toBe(first);
           expect(sliderValues()).toEqual(edited);
-          expect(new FormData(form).get("price")).toBe(edited.join("/"));
+          expect(new FormData(form).getAll("price")).toEqual([
+            edited.join("/"),
+          ]);
         }
 
         await act(async () => {
           form.reset();
         });
         await waitFor(() => expect(sliderValues()).toEqual(reset));
-        expect(new FormData(form).get("price")).toBe(reset.join("/"));
+        expect(new FormData(form).getAll("price")).toEqual([reset.join("/")]);
         expect(changes.at(-1)).toEqual([nextDefault, "reset"]);
       },
     );
