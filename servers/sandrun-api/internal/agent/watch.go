@@ -411,8 +411,21 @@ func (h *Hub) runPoller(ctx context.Context) error {
 
 // Poll runs one full round of the claim poller for tests: it returns after
 // the admission reconciliation and the release of ended claims have finished
-// too.
-func (h *Hub) Poll(ctx context.Context) { h.poll(ctx).wait() }
+// too. When ctx ends first, Poll returns without waiting for those rounds. A
+// round that the background poller started keeps its own context, so a test
+// that stops waiting at its deadline does not cancel it; a round that this
+// call started ends with ctx.
+func (h *Hub) Poll(ctx context.Context) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.poll(ctx).wait()
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
 
 // poll runs one poller round. The startup checks complete before it returns;
 // the returned rounds close when the admission reconciliation and the release
