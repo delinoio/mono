@@ -3,6 +3,7 @@
 package update
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -127,6 +128,15 @@ func TestUpdateChannelCancellationAfterPublication(t *testing.T) {
 	cancel()
 	if len(u.wake) == 0 {
 		t.Fatal("published update did not wake the installer")
+	}
+	// The installer ignores the path it receives, so read the queued file here
+	// to prove that canceling the channel did not remove or truncate it.
+	queued, err := os.ReadFile(u.artifact)
+	if err != nil {
+		t.Fatalf("queued update file %q is unreadable after the channel was canceled: %v", u.artifact, err)
+	}
+	if !bytes.Equal(queued, r.artifact) {
+		t.Fatalf("queued update file %q = %q after the channel was canceled, want %q", u.artifact, queued, r.artifact)
 	}
 	serviceCtx, stopService := context.WithTimeout(t.Context(), gateTimeout)
 	defer stopService()
