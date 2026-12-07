@@ -36,7 +36,7 @@ func newPauseTestRuntime(t *testing.T, paused bool, flush func(context.Context, 
 	v := &vm{
 		id:      "sb",
 		machine: &vz.VirtualMachine{},
-		watcher: &machineWatcher{exited: make(chan struct{})},
+		watcher: &machineWatcher[vz.VirtualMachineState]{exited: make(chan struct{})},
 		paused:  paused,
 		ops: &machineOps{
 			pause: func() error {

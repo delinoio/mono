@@ -28,10 +28,12 @@ const StopTimeout = 10 * time.Second
 const stopPollInterval = 10 * time.Millisecond
 
 // stoppableMachine is the part of a Virtualization.framework VM that the stop
-// path uses.
-type stoppableMachine interface {
-	// Terminal reports whether the VM is stopped or failed.
-	Terminal() bool
+// path uses. S is the type of the machine state.
+type stoppableMachine[S any] interface {
+	// Terminal reads the machine state once. It reports that state and whether
+	// the state is terminal (the VM stopped or failed). The stop path publishes
+	// that state, so the state must be the one that the same read confirmed.
+	Terminal() (S, bool)
 	// CanStop reports whether Stop may be called in the current state.
 	CanStop() bool
 	// Stop asks the framework to stop the VM. A nil result does not mean that
@@ -41,7 +43,7 @@ type stoppableMachine interface {
 
 // machineStopper shares one pending framework request across stop attempts for
 // a single VM. The framework calls cannot be canceled when a caller times out.
-type machineStopper struct {
+type machineStopper[S any] struct {
 	mu      sync.Mutex
 	pending *stopRequest
 }
@@ -51,7 +53,7 @@ type stopRequest struct {
 	err  error
 }
 
-func (s *machineStopper) request(m stoppableMachine, exited <-chan struct{}) *stopRequest {
+func (s *machineStopper[S]) request(m stoppableMachine[S], exited <-chan struct{}, publish func(S)) *stopRequest {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.pending != nil {
@@ -62,7 +64,7 @@ func (s *machineStopper) request(m stoppableMachine, exited <-chan struct{}) *st
 	go func() {
 		// CanStop can block on the framework's dispatch queue. Check for
 		// termination again before issuing Stop if CanStop returns late.
-		if m.CanStop() && !machineTerminated(m, exited) {
+		if m.CanStop() && !machineTerminated(m, exited, publish) {
 			req.err = m.Stop()
 		}
 		s.mu.Lock()
@@ -73,25 +75,43 @@ func (s *machineStopper) request(m stoppableMachine, exited <-chan struct{}) *st
 	return req
 }
 
-func machineTerminated(m stoppableMachine, exited <-chan struct{}) bool {
+// machineTerminated reports whether the VM reached a terminal state. When a
+// direct state read confirms it, machineTerminated passes the confirmed state
+// to publish before it returns true, so the observer that waits for the exit
+// notification sees the same terminal state. A closed exited channel means
+// that the state was already published.
+func machineTerminated[S any](m stoppableMachine[S], exited <-chan struct{}, publish func(S)) bool {
 	select {
 	case <-exited:
 		return true
 	default:
-		return m.Terminal()
+		return observeTerminal(m, publish)
 	}
+}
+
+// observeTerminal reads the machine state and publishes a terminal state. A
+// nil publish discards the state.
+func observeTerminal[S any](m stoppableMachine[S], publish func(S)) bool {
+	state, ok := m.Terminal()
+	if ok && publish != nil {
+		publish(state)
+	}
+	return ok
 }
 
 // stopMachine uses one timeout for the framework request and the wait for
 // termination. A caller can retry after a timeout. It must keep the VM's
-// handle and resources until stopMachine confirms a terminal state.
-func (s *machineStopper) stopMachine(m stoppableMachine, exited <-chan struct{}, timeout time.Duration) error {
+// handle and resources until stopMachine confirms a terminal state. When a
+// direct read of the machine state confirms the terminal state, stopMachine
+// passes that state to publish (which may be nil) before it returns nil. When
+// exited closes first, the notification already published the state.
+func (s *machineStopper[S]) stopMachine(m stoppableMachine[S], exited <-chan struct{}, timeout time.Duration, publish func(S)) error {
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
-	if machineTerminated(m, exited) {
+	if machineTerminated(m, exited, publish) {
 		return nil
 	}
-	req := s.request(m, exited)
+	req := s.request(m, exited, publish)
 	done := req.done
 	poll := time.NewTicker(stopPollInterval)
 	defer poll.Stop()
@@ -100,11 +120,11 @@ func (s *machineStopper) stopMachine(m stoppableMachine, exited <-chan struct{},
 		case <-exited:
 			return nil
 		case <-poll.C:
-			if m.Terminal() {
+			if observeTerminal(m, publish) {
 				return nil
 			}
 		case <-done:
-			if machineTerminated(m, exited) {
+			if machineTerminated(m, exited, publish) {
 				return nil
 			}
 			if req.err != nil {
@@ -112,7 +132,7 @@ func (s *machineStopper) stopMachine(m stoppableMachine, exited <-chan struct{},
 			}
 			done = nil
 		case <-deadline.C:
-			if machineTerminated(m, exited) {
+			if machineTerminated(m, exited, publish) {
 				return nil
 			}
 			return errStopTimeout
@@ -127,9 +147,9 @@ func (s *machineStopper) stopMachine(m stoppableMachine, exited <-chan struct{},
 // and the failed cleanup, and keeps the files that the VM may still use. It
 // uses timeout for both the framework request and the wait for a terminal
 // state.
-func stopForCleanup(primary error, m stoppableMachine, exited <-chan struct{}, timeout time.Duration) error {
-	var stopper machineStopper
-	if err := stopper.stopMachine(m, exited, timeout); err != nil {
+func stopForCleanup[S any](primary error, m stoppableMachine[S], exited <-chan struct{}, timeout time.Duration) error {
+	var stopper machineStopper[S]
+	if err := stopper.stopMachine(m, exited, timeout, nil); err != nil {
 		return errors.Join(primary, fmt.Errorf("%w: %w", ErrVMMayRun, err))
 	}
 	return primary
@@ -137,8 +157,9 @@ func stopForCleanup(primary error, m stoppableMachine, exited <-chan struct{}, t
 
 // stopWatchedForCleanup is stopForCleanup for a VM that w watches. It releases
 // w only after it confirms a terminal state, so an unconfirmed stop keeps the
-// watcher that still observes the VM that may run.
-func stopWatchedForCleanup(primary error, w *machineWatcher, m stoppableMachine, timeout time.Duration) error {
+// watcher that still observes the VM that may run. A terminal state that the
+// cleanup confirms by reading the machine is published through w.
+func stopWatchedForCleanup[S any](primary error, w *machineWatcher[S], m stoppableMachine[S], timeout time.Duration) error {
 	if err := w.stop(m, timeout); err != nil {
 		return errors.Join(primary, fmt.Errorf("%w: %w", ErrVMMayRun, err))
 	}
