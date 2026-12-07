@@ -215,6 +215,58 @@ test(
   },
 );
 
+// Run the helper in a subprocess so a leaked owner keeps that process alive
+// until the watchdog kills it, which the test reports as a failure.
+function runHelperScript(source) {
+  return spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import { startProcessGroup } from ${JSON.stringify(helperUrl)};\n${source}`,
+    ],
+    { encoding: "utf8", timeout: 5_000, killSignal: "SIGKILL" },
+  );
+}
+
+test(
+  "passes non-string environment values to the command like native spawn",
+  { skip },
+  () => {
+    const result = runHelperScript(`
+      const run = startProcessGroup(
+        "/bin/sh",
+        ["-c", 'printf "%s|%s" "$BIG" "\${OMITTED-unset}"'],
+        { env: { ...process.env, BIG: 1n, OMITTED: undefined } },
+      );
+      const { status, stdout } = await run.done;
+      await run.reap();
+      process.stdout.write(\`\${status}:\${stdout}\`);
+    `);
+
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, "0:1|unset");
+  },
+);
+
+test(
+  "rejects launch options that cannot be sent without keeping the caller alive",
+  { skip },
+  () => {
+    const result = runHelperScript(`
+      import assert from "node:assert/strict";
+      assert.throws(
+        () => startProcessGroup(process.execPath, [], { cwd: 1n }),
+        /serialize a BigInt/,
+      );
+    `);
+
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+  },
+);
+
 test(
   "runs and reaps a command with a file URL working directory",
   { skip },

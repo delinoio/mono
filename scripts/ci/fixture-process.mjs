@@ -79,6 +79,17 @@ async function capture(stream) {
   return output + decoder.end();
 }
 
+// Match the native spawn environment conversion: skip undefined values and
+// stringify every other value, so the owner receives only JSON-safe strings.
+function normalizeEnv(env) {
+  if (env === undefined || env === null) return env;
+  const normalized = {};
+  for (const key of Object.keys(env)) {
+    if (env[key] !== undefined) normalized[key] = `${env[key]}`;
+  }
+  return normalized;
+}
+
 // The command PID and direct signal target belong to the command. Group
 // signals go through the owner, including after the command has exited.
 export function startProcessGroup(command, args, { cwd, env } = {}) {
@@ -203,12 +214,24 @@ export function startProcessGroup(command, args, { cwd, env } = {}) {
     ownerClose.resolve();
   });
 
-  send({
-    type: "start",
-    command,
-    args,
-    options: { cwd: cwdPath, env },
-  });
+  try {
+    // The IPC channel serializes JSON, so values that native spawn accepts
+    // (for example BigInt) must be converted before they are sent.
+    send({
+      type: "start",
+      command,
+      args,
+      options: { cwd: cwdPath, env: normalizeEnv(env) },
+    });
+  } catch (error) {
+    // The caller never receives a handle for a start that failed to send. An
+    // owner that stays alive with its IPC channel would keep the caller alive.
+    owner.kill("SIGKILL");
+    child.stdin.destroy();
+    child.stdout.destroy();
+    child.stderr.destroy();
+    throw error;
+  }
 
   let reaping;
   const reap = () =>
