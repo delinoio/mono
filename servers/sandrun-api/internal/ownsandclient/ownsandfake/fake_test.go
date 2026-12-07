@@ -1211,3 +1211,84 @@ func TestReadSnapshotIdleExpiry(t *testing.T) {
 		}
 	})
 }
+
+func TestAttachExecReturnsScriptedErrorUnderConcurrentUpdate(t *testing.T) {
+	t.Parallel()
+
+	const org, key = "org", "key"
+	fake := ownsandfake.New()
+	fake.AddOrg(org, key)
+	client, err := fake.New(org, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	errA, errB := errors.New("scripted attach error A"), errors.New("scripted attach error B")
+	fake.Update(org, func(o *ownsandfake.Org) { o.AttachError = errA })
+
+	const attachers, attaches = 4, 200
+	stop := make(chan struct{})
+	var updater sync.WaitGroup
+	updater.Add(1)
+	go func() {
+		defer updater.Done()
+		for next := errB; ; next = map[error]error{errA: errB, errB: errA}[next] {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			fake.Update(org, func(o *ownsandfake.Org) { o.AttachError = next })
+		}
+	}()
+
+	var attachWG sync.WaitGroup
+	for range attachers {
+		attachWG.Add(1)
+		go func() {
+			defer attachWG.Done()
+			for range attaches {
+				res, err := client.AttachExec(t.Context(), "sandbox", "exec", ownsand.AttachParams{})
+				if res != nil || (!errors.Is(err, errA) && !errors.Is(err, errB)) {
+					t.Errorf("AttachExec = %v, %v, want one of the scripted errors", res, err)
+					return
+				}
+			}
+		}()
+	}
+	attachWG.Wait()
+	close(stop)
+	updater.Wait()
+
+	if got, want := fake.Calls("AttachExec"), attachers*attaches; got != want {
+		t.Fatalf("AttachExec calls = %d, want %d", got, want)
+	}
+}
+
+func TestAttachExecClearedErrorRestoresNormalPath(t *testing.T) {
+	t.Parallel()
+
+	const org, key = "org", "key"
+	fake := ownsandfake.New()
+	fake.AddOrg(org, key)
+	client, err := fake.New(org, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scripted := errors.New("scripted attach error")
+	fake.Update(org, func(o *ownsandfake.Org) { o.AttachError = scripted })
+	if _, err := client.AttachExec(t.Context(), "missing", "exec", ownsand.AttachParams{}); !errors.Is(err, scripted) {
+		t.Fatalf("AttachExec with a scripted error = %v, want %v", err, scripted)
+	}
+	if got := fake.Calls("AttachExec"); got != 1 {
+		t.Fatalf("AttachExec calls = %d, want 1", got)
+	}
+
+	fake.Update(org, func(o *ownsandfake.Org) { o.AttachError = nil })
+	_, err = client.AttachExec(t.Context(), "missing", "exec", ownsand.AttachParams{})
+	if err == nil || errors.Is(err, scripted) {
+		t.Fatalf("AttachExec after clearing = %v, want the normal path error", err)
+	}
+	if connect.CodeOf(err) != connect.CodeNotFound {
+		t.Fatalf("AttachExec after clearing code = %v, want NotFound", connect.CodeOf(err))
+	}
+}
