@@ -900,11 +900,19 @@ func (s *Service) QueueExpiryNotices(ctx context.Context) error {
 			if !expire.After(fresh) {
 				return nil
 			}
+			// Credit consumed while the job waited for the locks leaves the
+			// grant unmarked, so credit that a chargeback reversal restores
+			// before the expiry still gets its reminder.
+			if remaining <= 0 {
+				return nil
+			}
+			// A deleted account never gets credit back: mark the grant and
+			// queue no notice.
 			if _, err := tx.Exec(ctx, `UPDATE credit_grants SET expiry_notice_time = $2 WHERE credit_grant_id = $1`,
 				r.GrantID, fresh); err != nil {
 				return err
 			}
-			if acct.Deleted || remaining <= 0 {
+			if acct.Deleted {
 				return nil
 			}
 			return s.enqueue(ctx, tx, observations, acct.ID, NotifyCreditExpiry, creditExpiryNotificationPrefix+r.GrantID, map[string]string{
