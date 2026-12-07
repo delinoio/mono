@@ -40,9 +40,16 @@ type createdFixture struct {
 
 func newCreatedFixture(t *testing.T) *createdFixture {
 	t.Helper()
+	return newCreatedFixtureFor(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
+}
+
+// newCreatedFixtureFor creates the fixture for a guest OS. The fake guest runs
+// the POSIX scripts on the host filesystem for every guest OS but Windows.
+func newCreatedFixtureFor(t *testing.T, osys sandrunv1.GuestOs) *createdFixture {
+	t.Helper()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
-	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	ds := newSession(t, c, srv, org, osys)
 	f := &createdFixture{c: c, srv: srv, ds: ds, ws: ds.GetWorkspacePath()}
 	f.dir = newRepo(t, map[string]string{createdTracked: "alpha"}, nil, "")
 	f.params = SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: f.dir}

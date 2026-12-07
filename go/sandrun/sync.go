@@ -509,7 +509,7 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 		return nil, err
 	}
 	res.Uploaded = len(changed) - len(failedLinks)
-	res.Deleted = len(deleted) + len(plan.recovered)
+	res.Deleted = len(deleted) + distinctPaths(plan.recovered, syncPathKey(s.GetGuestOs()))
 	for _, rel := range plan.ambiguousDeletes {
 		res.Warnings = append(res.Warnings, fmt.Sprintf("%q: skipped deletion because an older SDK may have replaced invalid UTF-8 bytes when it recorded this path", rel))
 	}
@@ -614,6 +614,17 @@ func (c *Client) syncLockAcquired(ctx context.Context, s *sandrunv1.DevSession, 
 	}
 	return result.Kind == ExecResultExited && result.ExitCode != nil &&
 		(*result.ExitCode == 0 || *result.ExitCode == exitWorkspaceMissing)
+}
+
+// distinctPaths counts the paths that differ by the guest path key. Two
+// recorded spellings of one file on a case-insensitive guest volume name one
+// guest entry, which the sync deletes once.
+func distinctPaths(paths []string, key func(string) string) int {
+	seen := make(map[string]struct{}, len(paths))
+	for _, rel := range paths {
+		seen[key(rel)] = struct{}{}
+	}
+	return len(seen)
 }
 
 // cleanupAfterJournalWriteFailure reports whether the deferred cleanup of a
