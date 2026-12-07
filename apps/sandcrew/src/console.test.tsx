@@ -36,6 +36,7 @@ import {
 } from "@delino/sandcrew-protos/v1/organization_pb";
 import {
   GetAgentOptionsResponseSchema,
+  ListSessionEventsResponseSchema,
   SessionSchema,
   SessionService,
   TranscriptEventSchema,
@@ -3346,6 +3347,125 @@ describe("chat view", () => {
     const mode = await within(dialog).findByRole("combobox", { name: "Mode" });
     await waitFor(() => expect(mode.textContent).toContain("Mode review"));
   });
+
+  test.each([
+    { name: "a page read that fails", outcome: "failed" as const },
+    { name: "a page read that is still pending", outcome: "pending" as const },
+  ])(
+    "keeps the session metadata options while the history has $name",
+    async ({ outcome }) => {
+      const base = createMockTransport({ agentStepMs: 5 });
+      const secondPage = holdResponse();
+      // The sequences lie beyond the seeded transcript, so the live watch
+      // replays nothing over them. The first page ends with older snapshots than the session metadata:
+      // other modes and options, and the other permission mode.
+      const staleEvents = [
+        create(TranscriptEventSchema, {
+          sequence: 100_000n,
+          event: {
+            case: "modeChanged",
+            value: {
+              currentModeId: "stale",
+              availableModes: [{ modeId: "stale", name: "Stale mode" }],
+              permissionMode: PermissionMode.AUTO_APPROVE,
+            },
+          },
+        }),
+        create(TranscriptEventSchema, {
+          sequence: 100_001n,
+          event: {
+            case: "configOptions",
+            value: {
+              options: [
+                {
+                  configOptionId: "stale",
+                  name: "Stale option",
+                  currentValueId: "a",
+                  values: [{ valueId: "a", name: "A" }],
+                },
+              ],
+            },
+          },
+        }),
+      ];
+      let pages = 0;
+      const transport: Transport = {
+        ...base,
+        async unary(method, ...rest) {
+          if (method.name !== "ListSessionEvents") {
+            return base.unary(method, ...rest);
+          }
+          pages++;
+          if (pages === 1) {
+            const response = await base.unary(method, ...rest);
+            return {
+              ...response,
+              message: create(ListSessionEventsResponseSchema, {
+                events: staleEvents,
+                nextSequence: 100_001n,
+              }),
+            } as never;
+          }
+          await secondPage.promise;
+          const response = await base.unary(method, ...rest);
+          return {
+            ...response,
+            message: create(ListSessionEventsResponseSchema, {
+              events: [],
+              nextSequence: 0n,
+            }),
+          } as never;
+        },
+      };
+      renderConsole(chatPath, { transport });
+      await click(
+        await screen.findByRole("button", { name: "Mode and model" }),
+      );
+      const dialog = await screen.findByRole("dialog", {
+        name: "Mode and model",
+      });
+      await waitFor(() => expect(pages).toBe(2));
+      if (outcome === "failed") {
+        secondPage.reject(new ConnectError("unavailable", Code.Unavailable));
+      }
+      if (outcome === "failed") {
+        await screen.findByRole("button", { name: "Try again" });
+      }
+      // The metadata supplies the controls, and the prefix does not.
+      const mode = within(dialog).getByRole("combobox", { name: "Mode" });
+      expect(mode.textContent).not.toContain("Stale mode");
+      expect(
+        within(dialog).getByRole("combobox", { name: "Model" }),
+      ).toBeTruthy();
+      expect(
+        within(dialog).queryByRole("combobox", { name: "Stale option" }),
+      ).toBeNull();
+      expect(
+        within(dialog).getByRole("combobox", { name: "Permissions" })
+          .textContent,
+      ).toContain("Ask before tools run");
+
+      if (outcome === "pending") {
+        // A complete history makes the transcript snapshots current.
+        await act(async () => secondPage.resolve());
+        await waitFor(() =>
+          expect(
+            within(dialog).getByRole("combobox", { name: "Stale option" }),
+          ).toBeTruthy(),
+        );
+        expect(
+          within(dialog).queryByRole("combobox", { name: "Model" }),
+        ).toBeNull();
+        expect(
+          within(dialog).getByRole("combobox", { name: "Mode" }).textContent,
+        ).toContain("Stale mode");
+        expect(
+          within(dialog).getByRole("combobox", { name: "Permissions" })
+            .textContent,
+        ).toContain("Auto-approve");
+      }
+    },
+  );
 
   test("offers Resume again after a resume waited too long", async () => {
     const { transport, calls } = recording(
