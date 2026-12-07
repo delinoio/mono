@@ -192,6 +192,12 @@ export interface MockTransportOptions {
   sessionRefreshFixture?: () => string | null;
   /** Supplies the current VAPID key for notification tests. */
   vapidPublicKey?: () => string | null;
+  /**
+   * Receives a read-only view of the credential-to-organization index once, at
+   * creation, so unit tests can check that no entry outlives its credential.
+   * The index is not visible over RPC.
+   */
+  credentialIndexFixture?: (index: ReadonlyMap<string, string>) => void;
   /** The delay of each simulated agent step. Default 400 ms. */
   agentStepMs?: number;
   /** Starts the seeded session paused while its permission is pending. */
@@ -588,6 +594,13 @@ export function createMockTransport(
     return credential;
   };
   const credentialOrg = new Map<string, string>();
+  options.credentialIndexFixture?.(credentialOrg);
+  // Removes a credential row together with its organization index entry, so
+  // that a replaced or deleted credential leaves nothing behind.
+  const removeCredentialAt = (index: number) => {
+    const [removed] = credentials.splice(index, 1);
+    if (removed !== undefined) credentialOrg.delete(removed.vendorCredentialId);
+  };
   addCredential(
     MOCK_IDS.acme,
     CredentialScope.ORGANIZATION,
@@ -774,6 +787,12 @@ export function createMockTransport(
     };
     sessions.set(record.session.sessionId, record);
     for (const event of events) append(record, event);
+    // Inserting a record bypasses setState, so a session that starts idle
+    // (the seeded waiting session) arms its idle period here. Other initial
+    // states start no timer: a paused seed is already paused.
+    if (record.session.state === SessionState.WAITING_FOR_INPUT) {
+      armPauseTimer(record);
+    }
     return record;
   };
 
@@ -1743,6 +1762,16 @@ export function createMockTransport(
         Code.InvalidArgument,
       );
     }
+    // Like the control plane, reject a vendor that SandCrew does not support
+    // (unspecified or a value outside the enum) before the credential lookup,
+    // so that it never ends in the "add a vendor credential" failure and never
+    // creates a session. The unspecified vendor has an empty kind list.
+    if ((VENDOR_CREDENTIAL_KINDS[init.vendor]?.length ?? 0) === 0) {
+      throw new ConnectError(
+        "vendor is unspecified or unknown",
+        Code.InvalidArgument,
+      );
+    }
     const hasCredential = credentials.some(
       (c) =>
         credentialOrg.get(c.vendorCredentialId) === organizationId &&
@@ -1870,8 +1899,12 @@ export function createMockTransport(
     let wake: (() => void) | undefined;
     let closed = false;
     let rotated = false;
+    // Fixture waits that run before `drain` (see `waitSignal`).
+    let waits: AbortController | undefined;
+    const endWaits = () => waits?.abort();
     const rotation = setTimeout(() => {
       rotated = true;
+      endWaits();
       wake?.();
     }, rotationMs);
     const push = (item: T) => {
@@ -1925,8 +1958,27 @@ export function createMockTransport(
       drain,
       /** True once the rotation deadline has passed. */
       isRotated: () => rotated,
-      /** Clears the rotation timer on every exit, including a replay exit. */
-      release: () => clearTimeout(rotation),
+      /**
+       * A signal that aborts when the client aborts or the rotation deadline
+       * passes, for fixture waits that run before `drain`. Its client-abort
+       * link is added on first use and removed by `release`.
+       */
+      waitSignal: () => {
+        if (waits === undefined) {
+          waits = new AbortController();
+          if (signal.aborted || rotated) waits.abort();
+          else signal.addEventListener("abort", endWaits, { once: true });
+        }
+        return waits.signal;
+      },
+      /**
+       * Clears the rotation timer and the wait link on every exit, including
+       * a replay exit.
+       */
+      release: () => {
+        clearTimeout(rotation);
+        signal.removeEventListener("abort", endWaits);
+      },
       /** Throws the deleted-session result once the stream was closed. */
       assertOpen: () => {
         if (closed) throw new ConnectError("session not found", Code.NotFound);
@@ -2211,7 +2263,7 @@ export function createMockTransport(
             c.vendor === req.vendor &&
             c.ownerUserId === ownerUserId,
         );
-        if (index !== -1) credentials.splice(index, 1);
+        if (index !== -1) removeCredentialAt(index);
         const credential = addCredential(
           req.organizationId,
           req.scope,
@@ -2255,7 +2307,7 @@ export function createMockTransport(
         }
         if (credential.scope === CredentialScope.ORGANIZATION)
           requireManager(org);
-        credentials.splice(index, 1);
+        removeCredentialAt(index);
         return {};
       },
       async setSessionSecret(req) {
@@ -2664,27 +2716,28 @@ export function createMockTransport(
               Code.FailedPrecondition,
             );
           }
-          const turn = record.activeTurn;
-          if (turn !== undefined) {
-            // Like the bridge, CancelTurn drops the prompts that wait behind
-            // the turn, so none of them starts when the turn ends.
-            record.pendingPrompts.length = 0;
-            for (let i = record.pendingInputs.length - 1; i >= 0; i--) {
-              if (record.pendingInputs[i].startsTurn) {
-                record.pendingInputs.splice(i, 1);
-              }
+          // Evaluate the active turn at delivery: a cancel accepted during
+          // startup or resume runs after the inputs before it, like a mode
+          // change. acceptInput short-circuits a replayed clientMessageId,
+          // so this runs once per fresh request.
+          submitInput(record, () => {
+            const turn = record.activeTurn;
+            if (turn !== undefined) {
+              // Like the bridge, CancelTurn drops the prompts that wait
+              // behind the turn, so none of them starts when the turn ends.
+              // Inputs still pending were accepted after this cancel and
+              // stay queued behind it.
+              record.pendingPrompts.length = 0;
+              endTurn(record, turn, StopReason.CANCELLED);
+              return;
             }
-            endTurn(record, turn, StopReason.CANCELLED);
-            return;
-          }
-          // acceptInput short-circuits a replayed clientMessageId, so this
-          // runs once per fresh idle cancel request.
-          append(record, {
-            case: "inputRejected",
-            value: {
-              inputId: req.clientMessageId,
-              reason: InputRejectionReason.NO_ACTIVE_TURN,
-            },
+            append(record, {
+              case: "inputRejected",
+              value: {
+                inputId: req.clientMessageId,
+                reason: InputRejectionReason.NO_ACTIVE_TURN,
+              },
+            });
           });
         });
       },
@@ -2927,60 +2980,9 @@ export function createMockTransport(
         if (error !== undefined) {
           throw new ConnectError("session watch failed", error);
         }
-        const fixture = options.sessionRefreshFixture?.();
-        if (
-          fixture === SessionRefreshFixture.CreationDuringFirstList &&
-          req.organizationId === MOCK_IDS.acme
-        ) {
-          await waitUnlessAborted(listSnapshotCaptured, ctx.signal);
-          if (ctx.signal.aborted) return;
-        }
-        if (
-          !usedSessionRefreshFixture &&
-          req.organizationId === MOCK_IDS.acme &&
-          (fixture === SessionRefreshFixture.SnapshotFirst ||
-            fixture === SessionRefreshFixture.WatchFirst ||
-            fixture === SessionRefreshFixture.CachedList)
-        ) {
-          const release =
-            fixture === SessionRefreshFixture.SnapshotFirst
-              ? waitForBrowserEvent(
-                  "sandcrew:release-session-watch",
-                  ctx.signal,
-                )
-              : undefined;
-          if (fixture !== SessionRefreshFixture.CachedList) {
-            await waitUnlessAborted(listSnapshotCaptured, ctx.signal);
-          }
-          if (ctx.signal.aborted) return;
-          // Another watcher can pass the first check while this one waits for
-          // the snapshot. Claim the fixture synchronously after the wait so
-          // exactly one watcher applies it; the others continue as normal
-          // watches.
-          if (!usedSessionRefreshFixture) {
-            usedSessionRefreshFixture = true;
-            removeSession(
-              ownSession(req.organizationId, MOCK_IDS.activeSession),
-            );
-            // Give the test a visible marker from the post-registration list.
-            const paused = ownSession(
-              req.organizationId,
-              MOCK_IDS.pausedSession,
-            );
-            paused.session = {
-              ...paused.session,
-              label: "Updated before registration",
-            };
-            deleteBeforeRegistration();
-            await release;
-            if (ctx.signal.aborted) return;
-            window.addEventListener(
-              "sandcrew:delete-session-after-watch",
-              () => removeSession(paused),
-              { once: true, signal: ctx.signal },
-            );
-          }
-        }
+        // The rotation deadline starts here, so it also covers the fixture
+        // waits below: a wait that outlasts the deadline ends the watch
+        // without a frame instead of delaying the rotation.
         const queue = streamQueue<WatchSessionsResponse>(ctx.signal, () =>
           create(WatchSessionsResponseSchema, {
             event: { case: "keepalive", value: {} },
@@ -3002,8 +3004,64 @@ export function createMockTransport(
               : response,
           );
         };
-        sessionListeners.add(listener);
+        const ended = () => ctx.signal.aborted || queue.isRotated();
         try {
+          const fixture = options.sessionRefreshFixture?.();
+          if (
+            fixture === SessionRefreshFixture.CreationDuringFirstList &&
+            req.organizationId === MOCK_IDS.acme
+          ) {
+            await waitUnlessAborted(listSnapshotCaptured, queue.waitSignal());
+            if (ended()) return;
+          }
+          if (
+            !usedSessionRefreshFixture &&
+            req.organizationId === MOCK_IDS.acme &&
+            (fixture === SessionRefreshFixture.SnapshotFirst ||
+              fixture === SessionRefreshFixture.WatchFirst ||
+              fixture === SessionRefreshFixture.CachedList)
+          ) {
+            const release =
+              fixture === SessionRefreshFixture.SnapshotFirst
+                ? waitForBrowserEvent(
+                    "sandcrew:release-session-watch",
+                    queue.waitSignal(),
+                  )
+                : undefined;
+            if (fixture !== SessionRefreshFixture.CachedList) {
+              await waitUnlessAborted(listSnapshotCaptured, queue.waitSignal());
+            }
+            if (ended()) return;
+            // Another watcher can pass the first check while this one waits
+            // for the snapshot. Claim the fixture synchronously after the
+            // wait so exactly one watcher applies it; the others continue as
+            // normal watches.
+            if (!usedSessionRefreshFixture) {
+              usedSessionRefreshFixture = true;
+              removeSession(
+                ownSession(req.organizationId, MOCK_IDS.activeSession),
+              );
+              // Give the test a visible marker from the post-registration
+              // list.
+              const paused = ownSession(
+                req.organizationId,
+                MOCK_IDS.pausedSession,
+              );
+              paused.session = {
+                ...paused.session,
+                label: "Updated before registration",
+              };
+              deleteBeforeRegistration();
+              await release;
+              if (ended()) return;
+              window.addEventListener(
+                "sandcrew:delete-session-after-watch",
+                () => removeSession(paused),
+                { once: true, signal: ctx.signal },
+              );
+            }
+          }
+          sessionListeners.add(listener);
           yield create(WatchSessionsResponseSchema, {
             event: { case: "keepalive", value: {} },
           });
@@ -3024,9 +3082,29 @@ export function createMockTransport(
       },
       async registerPushSubscription(req) {
         await respond();
+        // The limit counts code points like the proto contract. Check it before
+        // the replay lookup so that a replay cannot bypass it.
+        if ([...req.label].length > 100) {
+          throw new ConnectError(
+            "label is longer than 100 characters",
+            Code.InvalidArgument,
+          );
+        }
         if (req.endpoint === "" || req.p256dhKey === "" || req.authKey === "") {
           throw new ConnectError(
             "the subscription is incomplete",
+            Code.InvalidArgument,
+          );
+        }
+        // Parse before any state change so a malformed endpoint is an
+        // InvalidArgument error, not an internal error. The message omits the
+        // submitted value because the endpoint is a capability URL.
+        let endpointOrigin: string;
+        try {
+          endpointOrigin = new URL(req.endpoint).origin;
+        } catch {
+          throw new ConnectError(
+            "endpoint must be a valid URL",
             Code.InvalidArgument,
           );
         }
@@ -3036,7 +3114,7 @@ export function createMockTransport(
         const subscription = create(PushSubscriptionSchema, {
           pushSubscriptionId: uuidV7(),
           label: req.label,
-          endpointOrigin: new URL(req.endpoint).origin,
+          endpointOrigin,
           createdAt: timestampFromMs(now()),
         });
         pushSubscriptions.set(req.endpoint, subscription);
