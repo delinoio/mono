@@ -872,6 +872,10 @@ func TestDevSessionExecGuestTimestamps(t *testing.T) {
 	}
 }
 
+// devSessionExecFixtureTimeout bounds each client wait in TestDevSessionExec
+// for a rotated exec response and for the attachments that follow it.
+const devSessionExecFixtureTimeout = 5 * time.Second
+
 func TestDevSessionExec(t *testing.T) {
 	t.Parallel()
 	w, reader := newDevSessionMetricWorld(t, devsession.Timing{StreamLimit: 600 * time.Millisecond, KeepaliveInterval: 150 * time.Millisecond})
@@ -956,16 +960,22 @@ func TestDevSessionExec(t *testing.T) {
 	// A long command: the stream ends with OK and no final event before the
 	// limit, with keepalives meanwhile.
 	w.env.Clock.Advance(30 * time.Second)
-	start := time.Now()
-	stream, err = owner.DevSession.ExecDevSession(ctx, connect.NewRequest(&sandrunv1.ExecDevSessionRequest{OrganizationId: w.org.ID, DevSessionId: s.GetDevSessionId(),
+	// The deadline starts right before the call and covers the whole receive
+	// loop, so a response the server never closes fails here instead of
+	// hanging the test until the package timeout.
+	rotationCtx, cancelRotation := context.WithTimeout(t.Context(), devSessionExecFixtureTimeout)
+	defer cancelRotation()
+	stream, err = owner.DevSession.ExecDevSession(rotationCtx, connect.NewRequest(&sandrunv1.ExecDevSessionRequest{OrganizationId: w.org.ID, DevSessionId: s.GetDevSessionId(),
 		ExecId: rotatedID, Command: []string{"sleep", "100"}}))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("exec rotation: start the rotated exec within %v: %v (context: %v)", devSessionExecFixtureTimeout, err, rotationCtx.Err())
 	}
 	events, err = collectExec(t, stream, func() *sandrunv1.DevSessionExecEvent { return stream.Msg().GetEvent() })
-	if err != nil || time.Since(start) > 5*time.Second || len(events) < 3 {
-		t.Fatalf("rotated stream %v %v", events, err)
+	if err != nil || rotationCtx.Err() != nil || len(events) < 3 {
+		t.Fatalf("exec rotation: the rotated stream did not end with OK within %v: events = %v, err = %v, context: %v",
+			devSessionExecFixtureTimeout, events, err, rotationCtx.Err())
 	}
+	cancelRotation()
 	if got := keyLastUsed(t, w.env, ownerKeyID); got == nil || !got.Equal(firstUse) {
 		t.Fatalf("last use after repeated exec = %v, want %v", got, firstUse)
 	}
@@ -982,25 +992,31 @@ func TestDevSessionExec(t *testing.T) {
 	assertExitedDevSessionExecs(t, reader, 1)
 
 	// Both attachments receive the retained result at the same time.
+	// A fresh deadline bounds both workers. A stalled attach is canceled with
+	// it and reported by the worker, so Wait always returns.
+	attachCtx, cancelAttach := context.WithTimeout(t.Context(), devSessionExecFixtureTimeout)
+	defer cancelAttach()
 	var attaching sync.WaitGroup
 	for range 2 {
 		attaching.Go(func() {
-			astream, err := owner.DevSession.AttachDevSessionExec(ctx, connect.NewRequest(&sandrunv1.AttachDevSessionExecRequest{
+			astream, err := owner.DevSession.AttachDevSessionExec(attachCtx, connect.NewRequest(&sandrunv1.AttachDevSessionExecRequest{
 				OrganizationId: w.org.ID, DevSessionId: s.GetDevSessionId(), ExecId: rotatedID,
 				StdoutOffset: stdout.GetOffset() + int64(len(stdout.GetData())),
 				StderrOffset: stderr.GetOffset() + int64(len(stderr.GetData())),
 			}))
 			if err != nil {
-				t.Error(err)
+				t.Errorf("exec attach: start the attachment within %v: %v (context: %v)", devSessionExecFixtureTimeout, err, attachCtx.Err())
 				return
 			}
 			events, err := collectExec(t, astream, func() *sandrunv1.DevSessionExecEvent { return astream.Msg().GetEvent() })
-			if err != nil || len(events) < 2 || events[0].GetStderr().GetOffset() != 2 || events[len(events)-1].GetExited().GetSignal() != 9 {
-				t.Errorf("attach %v %v", events, err)
+			if err != nil || attachCtx.Err() != nil || len(events) < 2 || events[0].GetStderr().GetOffset() != 2 || events[len(events)-1].GetExited().GetSignal() != 9 {
+				t.Errorf("exec attach: the attachment did not finish with the retained result within %v: events = %v, err = %v, context: %v",
+					devSessionExecFixtureTimeout, events, err, attachCtx.Err())
 			}
 		})
 	}
 	attaching.Wait()
+	cancelAttach()
 	assertExitedDevSessionExecs(t, reader, 2)
 
 	stream, err = owner.DevSession.ExecDevSession(ctx, connect.NewRequest(&sandrunv1.ExecDevSessionRequest{
