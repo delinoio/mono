@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"strconv"
@@ -74,16 +75,26 @@ func newOrderFixture(t *testing.T, poolConns string) *orderFixture {
 // returns the function that releases it. The connection is dedicated, not one
 // of the pool, and uses the settings of the session pool that the service
 // takes its lock connections from, so both reach the same server and database.
+//
+// The connection is closed by a cleanup registered right after it connects, so
+// a failed query or an assertion that ends the test before the returned
+// function runs still closes it (closing releases the lock with the session).
+// The returned function is that same idempotent close: tests call it where they
+// release the lock, and the cleanup then does nothing. Exactly one close
+// attempt is made on every path.
 func holdLock(t *testing.T, pool *pgxpool.Pool, sandboxID string) (unlock func()) {
 	t.Helper()
 	conn, err := pgx.ConnectConfig(t.Context(), holderConnConfig(pool.Config()))
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
+	var once sync.Once
+	unlock = func() { once.Do(func() { _ = conn.Close(context.Background()) }) }
+	t.Cleanup(unlock)
 	if _, err := conn.Exec(t.Context(), strings.Replace(sandboxOrderLockSQL, "pg_try_advisory_lock", "pg_advisory_lock", 1), sandboxID); err != nil {
 		t.Fatalf("hold lock: %v", err)
 	}
-	return func() { _ = conn.Close(context.Background()) }
+	return unlock
 }
 
 // holderConnConfig returns the connection settings of a pool for a dedicated
@@ -109,20 +120,111 @@ func (f *orderFixture) settled(t *testing.T) {
 // because Postgres can have granted the lock before the cancel.
 func (f *orderFixture) checkCapacity(t *testing.T) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		f.s.orderSlots.mu.Lock()
-		orgs := len(f.s.orderSlots.orgs)
-		f.s.orderSlots.mu.Unlock()
-		acquired := f.s.DB.SessionPool().Stat().AcquiredConns()
-		if len(f.s.orderSlots.sem) == 0 && len(f.s.orderSlots.callers) == 0 && orgs == 0 && acquired == 0 {
-			break
+	checkServicesCapacity(t, f.s)
+}
+
+// capacitySnapshot is the capacity that one service holds at one moment.
+type capacitySnapshot struct {
+	slots, callers, orgs, conns int
+}
+
+func snapshotCapacity(s *Service) capacitySnapshot {
+	s.orderSlots.mu.Lock()
+	orgs := len(s.orderSlots.orgs)
+	s.orderSlots.mu.Unlock()
+	return capacitySnapshot{
+		slots:   len(s.orderSlots.sem),
+		callers: len(s.orderSlots.callers),
+		orgs:    orgs,
+		conns:   int(s.DB.SessionPool().Stat().AcquiredConns()),
+	}
+}
+
+func (c capacitySnapshot) String() string {
+	return fmt.Sprintf("slots %d, caller slots %d, organizations %d, connections %d", c.slots, c.callers, c.orgs, c.conns)
+}
+
+// leaks reports whether any slot, organization count or connection is still
+// occupied.
+func (c capacitySnapshot) leaks() bool {
+	return c.slots != 0 || c.callers != 0 || c.orgs != 0 || c.conns != 0
+}
+
+// retainedWhileWaiting lists the resources that a caller must not hold while
+// it waits for a busy sandbox: a shared slot, a caller slot and a pooled
+// connection. The organization count is not one of them, because it covers the
+// whole request.
+func (c capacitySnapshot) retainedWhileWaiting() []string {
+	var held []string
+	if c.slots != 0 {
+		held = append(held, fmt.Sprintf("%d shared ordering slots", c.slots))
+	}
+	if c.callers != 0 {
+		held = append(held, fmt.Sprintf("%d caller slots", c.callers))
+	}
+	if c.conns != 0 {
+		held = append(held, fmt.Sprintf("%d pooled connections", c.conns))
+	}
+	return held
+}
+
+// awaitCapacity polls the snapshots of services until none of them leaks, and
+// returns the error that names the first service that still leaks at the end of
+// the window. Every service is checked: one service that is settled does not
+// stand for another, because each has its own slots and its own pool.
+func awaitCapacity(read []func() capacitySnapshot, within time.Duration) error {
+	deadline := time.Now().Add(within)
+	for i, snapshot := range read {
+		for {
+			got := snapshot()
+			if !got.leaks() {
+				break
+			}
+			if time.Now().After(deadline) {
+				return fmt.Errorf("leaked capacity on service %d: %s", i+1, got)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	return nil
+}
+
+// checkServicesCapacity fails the test unless every service returned all of
+// its capacity within five seconds.
+func checkServicesCapacity(t *testing.T, services ...*Service) {
+	t.Helper()
+	read := make([]func() capacitySnapshot, len(services))
+	for i, s := range services {
+		read[i] = func() capacitySnapshot { return snapshotCapacity(s) }
+	}
+	if err := awaitCapacity(read, 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// waitContention waits until the service counted a lock attempt that found
+// the lock held, beyond before, so a request is known to wait. early reports
+// a failure that ends the wait at once (for example a result that arrived
+// although the lock is held); it can be nil. The wait is bounded by the
+// fixture budget.
+func waitContention(t *testing.T, s *Service, before int64, what string, early func() error) {
+	t.Helper()
+	deadline := time.Now().Add(orderFixtureBudget)
+	for s.OrderLockContentionForTest() <= before {
+		if early != nil {
+			if err := early(); err != nil {
+				t.Fatalf("%s: %v", what, err)
+			}
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("leaked capacity: slots %d, caller slots %d, organizations %d, connections %d",
-				len(f.s.orderSlots.sem), len(f.s.orderSlots.callers), orgs, acquired)
+			t.Fatalf("%s did not meet the held lock within %s", what, orderFixtureBudget)
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
+	}
+	if early != nil {
+		if err := early(); err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
 	}
 }
 
@@ -203,10 +305,12 @@ func TestSandboxOrderWaitersHoldNoCapacity(t *testing.T) {
 	f := newOrderFixture(t, "4") // slot limit 2
 	unlock := holdLock(t, f.s.DB.SessionPool(), "sandbox-busy")
 
-	// More waiters than slots, all for the busy sandbox.
+	// More waiters than slots, all for the busy sandbox. Each has its own
+	// organization, so the organization allowance does not refuse any of them.
 	const waiters = 6
 	var ran, running, overlap atomic.Int32
 	results := make(chan error, waiters)
+	contendedBefore := f.s.OrderLockContentionForTest()
 	for i := range waiters {
 		// Each waiter has its own organization: the organization bound is 1, so
 		// waiters of one organization would be refused. The loop index keeps the
@@ -224,7 +328,14 @@ func TestSandboxOrderWaitersHoldNoCapacity(t *testing.T) {
 			})
 		}()
 	}
-	time.Sleep(300 * time.Millisecond)
+	// Observe that a waiter met the held lock before the probe starts, and that
+	// no waiter returned: the lock is held, so none can have a result.
+	waitContention(t, f.s, contendedBefore, "a waiter", func() error {
+		if len(results) > 0 {
+			return fmt.Errorf("a waiter returned while the lock was held: %v", <-results)
+		}
+		return nil
+	})
 
 	// A request for another sandbox finds a slot and a connection although
 	// the waiters outnumber the slots.
@@ -369,28 +480,150 @@ func TestSandboxOrderEnforcerReserve(t *testing.T) {
 	f.settled(t)
 }
 
-func TestSandboxOrderCanceledWaitersReleaseEverything(t *testing.T) {
+// TestSandboxOrderBusyCallerReleasesCapacityBeforeBackoff observes one caller
+// at the moment it enters the wait after a busy attempt. No other request uses
+// the service, so the capacity that the caller holds at that moment is the only
+// one that the snapshot can show.
+func TestSandboxOrderBusyCallerReleasesCapacityBeforeBackoff(t *testing.T) {
+	t.Parallel()
+	f := newOrderFixture(t, "4") // slot limit 2, caller slots 1
+	unlock := holdLock(t, f.s.DB.SessionPool(), "sandbox-busy")
+	type backoffState struct {
+		attempt   int
+		contended int64
+		capacity  capacitySnapshot
+	}
+	states := make(chan backoffState, 1)
+	f.s.orderSlots.backoffEntered = func(attempt int) {
+		state := backoffState{attempt, f.s.OrderLockContentionForTest(), snapshotCapacity(f.s)}
+		select {
+		case states <- state:
+		default: // only the first backoff is observed
+		}
+	}
+	result := make(chan error, 1)
+	contendedBefore := f.s.OrderLockContentionForTest()
+	go func() {
+		result <- f.s.withSandboxOrderCaller(requestContext(t), "org-a", "sandbox-busy", func(*pgx.Conn) error { return nil })
+	}()
+	var state backoffState
+	select {
+	case state = <-states:
+	case err := <-result:
+		t.Fatalf("the caller returned before it waited for the held lock: %v", err)
+	case <-time.After(orderFixtureBudget):
+		t.Fatalf("the caller did not enter the wait within %s", orderFixtureBudget)
+	}
+	if state.attempt != 0 || state.contended != contendedBefore+1 {
+		t.Fatalf("first wait follows attempt %d with %d busy attempts, want attempt 0 and %d", state.attempt, state.contended-contendedBefore, 1)
+	}
+	if held := state.capacity.retainedWhileWaiting(); len(held) != 0 {
+		t.Errorf("the caller holds %s while it waits for the busy sandbox", strings.Join(held, ", "))
+	}
+	if state.capacity.orgs != 1 {
+		t.Errorf("organizations in flight during the wait = %d, want 1", state.capacity.orgs)
+	}
+
+	unlock()
+	if err := expectDone(t, result, 10*time.Second, "the caller"); err != nil {
+		t.Fatalf("caller: %v", err)
+	}
+	f.settled(t)
+}
+
+func TestCapacitySnapshotNamesEveryRetainedWaitResource(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		state capacitySnapshot
+		want  string
+	}{
+		{"shared slot", capacitySnapshot{slots: 1}, "shared ordering slots"},
+		{"caller slot", capacitySnapshot{callers: 1}, "caller slots"},
+		{"connection", capacitySnapshot{conns: 1}, "pooled connections"},
+	} {
+		held := tc.state.retainedWhileWaiting()
+		if len(held) != 1 || !strings.Contains(held[0], tc.want) {
+			t.Errorf("%s retained: got %v, want one entry about %q", tc.name, held, tc.want)
+		}
+	}
+	// The organization count covers the whole request, so it is allowed.
+	if held := (capacitySnapshot{orgs: 1}).retainedWhileWaiting(); len(held) != 0 {
+		t.Errorf("the organization count is not a wait resource: %v", held)
+	}
+	if held := (capacitySnapshot{}).retainedWhileWaiting(); len(held) != 0 {
+		t.Errorf("a settled snapshot retains %v", held)
+	}
+}
+
+func TestHoldLockClosesHolderWithoutUnlock(t *testing.T) {
+	t.Parallel()
+	f := newOrderFixture(t, "4")
+	var unlock func()
+	// The subtest ends without calling unlock, as a failed assertion would.
+	t.Run("holder", func(t *testing.T) {
+		unlock = holdLock(t, f.s.DB.SessionPool(), "sandbox-held")
+	})
+	// The cleanup of the subtest closed the holder, so the lock becomes free
+	// once the server ended that session, which takes a short time after the
+	// close. The probe takes the lock on one pooled connection and returns it.
+	conn, err := f.s.DB.SessionPool().Acquire(t.Context())
+	if err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	defer conn.Release()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var granted bool
+		if err := conn.QueryRow(t.Context(), sandboxOrderLockSQL, "sandbox-held").Scan(&granted); err != nil {
+			t.Fatalf("try lock: %v", err)
+		}
+		if granted {
+			var released bool
+			if err := conn.QueryRow(t.Context(), sandboxOrderUnlockSQL, "sandbox-held").Scan(&released); err != nil || !released {
+				t.Fatalf("unlock the probe: %v (released %v)", err, released)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the holder connection still holds the lock after its test ended")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	unlock() // a second close attempt is harmless
+	unlock()
+}
+
+func TestSandboxOrderCanceledWaiterReleasesEverything(t *testing.T) {
 	t.Parallel()
 	f := newOrderFixture(t, "4")
 	unlock := holdLock(t, f.s.DB.SessionPool(), "sandbox-busy")
 	ctx, cancel := context.WithCancel(t.Context())
-	results := make(chan error, 3)
-	for _, org := range []string{"org-a", "org-b", "org-c"} {
-		go func() {
-			results <- f.s.withSandboxOrderCaller(ctx, org, "sandbox-busy", func(*pgx.Conn) error {
-				t.Error("callback ran while the lock was held")
-				return nil
-			})
-		}()
-	}
-	time.Sleep(200 * time.Millisecond)
-	cancel()
-	for range 3 {
-		err := expectDone(t, results, 5*time.Second, "canceled waiter")
-		var lockErr *orderLockError
-		if !errors.As(err, &lockErr) {
-			t.Fatalf("canceled waiter = %v, want orderLockError", err)
+	t.Cleanup(cancel)
+	// One identified waiter: the contention counter of the service then proves
+	// that this waiter met the lock, which it could not for several waiters.
+	result := make(chan error, 1)
+	contendedBefore := f.s.OrderLockContentionForTest()
+	go func() {
+		result <- f.s.withSandboxOrderCaller(ctx, "org-a", "sandbox-busy", func(*pgx.Conn) error {
+			t.Error("callback ran while the lock was held")
+			return nil
+		})
+	}()
+	waitContention(t, f.s, contendedBefore, "the waiter", func() error {
+		if len(result) > 0 {
+			return fmt.Errorf("the waiter returned before it was canceled: %v", <-result)
 		}
+		return nil
+	})
+	cancel()
+	err := expectDone(t, result, 5*time.Second, "canceled waiter")
+	var lockErr *orderLockError
+	if !errors.As(err, &lockErr) {
+		t.Fatalf("canceled waiter = %v, want orderLockError", err)
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled waiter = %v, want the cancellation as its cause", err)
 	}
 	unlock()
 	f.checkCapacity(t)
@@ -408,33 +641,93 @@ func TestSandboxOrderTwoServicesNeverOverlap(t *testing.T) {
 	t.Parallel()
 	f := newOrderFixture(t, "8")
 	second := newOrderService(t, f.url, f.log)
+	// The gate is created after both services, so its release cleanup runs
+	// before their pools close.
+	gate := newCallbackGate(t, 1)
+	ctx := requestContext(t)
 	var running, overlap, ran atomic.Int32
-	var wg sync.WaitGroup
-	for i := range 10 {
-		s := f.s
-		if i%2 == 1 {
-			s = second
+	enter := func() {
+		if running.Add(1) > 1 {
+			overlap.Add(1)
 		}
-		wg.Go(func() {
-			err := s.withSandboxOrder(t.Context(), "sandbox-shared", func(*pgx.Conn) error {
-				if running.Add(1) > 1 {
-					overlap.Add(1)
-				}
-				time.Sleep(10 * time.Millisecond)
-				ran.Add(1)
-				running.Add(-1)
-				return nil
-			})
-			if err != nil {
-				t.Error(err)
-			}
+	}
+	leave := func() {
+		ran.Add(1)
+		running.Add(-1)
+	}
+
+	// The first service holds the lock of the sandbox in its callback.
+	firstResult := make(chan error, 1)
+	go func() {
+		firstResult <- f.s.withSandboxOrder(ctx, "sandbox-shared", func(conn *pgx.Conn) error {
+			enter()
+			defer leave()
+			return gate.block(conn)
 		})
+	}()
+	gate.waitEntered(t, "the first service")
+
+	// The second service is the only contender. It must meet the lock that the
+	// first service holds, and its callback must not start before the release;
+	// two service-local locks would let it start at once.
+	secondEntered := make(chan struct{}, 1)
+	secondResult := make(chan error, 1)
+	contendedBefore := second.OrderLockContentionForTest()
+	go func() {
+		secondResult <- second.withSandboxOrder(ctx, "sandbox-shared", func(*pgx.Conn) error {
+			secondEntered <- struct{}{}
+			enter()
+			defer leave()
+			return nil
+		})
+	}()
+	waitContention(t, second, contendedBefore, "the second service", func() error {
+		if len(secondEntered) > 0 || len(secondResult) > 0 {
+			return errors.New("its callback started while the first service held the lock")
+		}
+		return nil
+	})
+
+	gate.release()
+	if err := expectDone(t, firstResult, 5*time.Second, "first service"); err != nil {
+		t.Fatalf("first service: %v", err)
 	}
-	wg.Wait()
-	if overlap.Load() != 0 || ran.Load() != 10 {
-		t.Errorf("overlap = %d, ran = %d, want 0 and 10", overlap.Load(), ran.Load())
+	if err := expectDone(t, secondResult, 5*time.Second, "second service"); err != nil {
+		t.Fatalf("second service: %v", err)
 	}
-	f.settled(t)
+	if overlap.Load() != 0 || ran.Load() != 2 {
+		t.Errorf("overlap = %d, ran = %d, want 0 and 2", overlap.Load(), ran.Load())
+	}
+	// Each service owns its slots and its pool, so each one is checked.
+	checkServicesCapacity(t, f.s, second)
+	if strings.Contains(f.log.String(), "sandbox_order_lock_discarded") {
+		t.Errorf("a lock connection was discarded: %s", f.log.String())
+	}
+}
+
+func TestSandboxOrderCapacityCheckCoversEveryResource(t *testing.T) {
+	t.Parallel()
+	settled := func() capacitySnapshot { return capacitySnapshot{} }
+	for _, tc := range []struct {
+		name  string
+		state capacitySnapshot
+	}{
+		{"slot", capacitySnapshot{slots: 1}},
+		{"caller slot", capacitySnapshot{callers: 1}},
+		{"organization", capacitySnapshot{orgs: 1}},
+		{"connection", capacitySnapshot{conns: 1}},
+	} {
+		leaking := func() capacitySnapshot { return tc.state }
+		if err := awaitCapacity([]func() capacitySnapshot{settled, settled}, time.Second); err != nil {
+			t.Fatalf("settled services failed the check: %v", err)
+		}
+		if err := awaitCapacity([]func() capacitySnapshot{leaking, settled}, 20*time.Millisecond); err == nil || !strings.Contains(err.Error(), "service 1") {
+			t.Errorf("%s left on the first service: got %v, want a failure for service 1", tc.name, err)
+		}
+		if err := awaitCapacity([]func() capacitySnapshot{settled, leaking}, 20*time.Millisecond); err == nil || !strings.Contains(err.Error(), "service 2") {
+			t.Errorf("%s left on the second service: got %v, want a failure for service 2", tc.name, err)
+		}
+	}
 }
 
 func TestSandboxOrderCapacityArithmetic(t *testing.T) {

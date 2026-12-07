@@ -64,6 +64,13 @@ type sandboxOrderSlots struct {
 	// change admission. Set it before the first request; it is read without
 	// a lock.
 	callerGateDecision func(blocked bool)
+
+	// backoffEntered is a test seam: when set, withSandboxOrderFor calls it
+	// with the attempt number after a busy attempt returned its slots and its
+	// connection, right before the wait. It is nil in production, and tests
+	// set it before they start requests, so it needs no synchronization. Keep
+	// it as long as a test observes the capacity that a waiting caller holds.
+	backoffEntered func(attempt int)
 }
 
 // sandboxOrderSlotLimit returns the bound of sandboxOrderSlots for a session
@@ -250,6 +257,9 @@ func (s *Service) withSandboxOrderFor(ctx context.Context, orgID, sandboxID stri
 		}
 		if conn != nil {
 			return s.runOrdered(ctx, sandboxID, caller, conn, fn)
+		}
+		if hook := s.orderSlots.backoffEntered; hook != nil {
+			hook(attempt)
 		}
 		timer := time.NewTimer(sandboxOrderPollWait(attempt))
 		select {

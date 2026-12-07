@@ -59,8 +59,14 @@ func (b *Backoff) AtMax() bool { return b.Max > 0 && b.cur >= b.Max }
 // Reset starts again from Min.
 func (b *Backoff) Reset() { b.cur = 0 }
 
-// Sleep waits d or until ctx ends.
+// Sleep waits d or until ctx ends. A context that has already ended returns
+// its error without waiting, including for a zero or short delay: the select
+// below picks at random when both the context and the timer are ready, so
+// the up-front check keeps the result deterministic.
 func Sleep(ctx context.Context, d time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	t := time.NewTimer(d)
 	defer t.Stop()
 	select {
