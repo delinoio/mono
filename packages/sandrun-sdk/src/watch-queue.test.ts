@@ -24,6 +24,7 @@ import {
   type WatchQueueCaller,
   type WatchQueueEvent,
   WatchQueueEventKind,
+  type WatchQueueOptions,
 } from "./watch-queue.ts";
 
 const ORG = "0193a000-0000-7000-8000-000000000001";
@@ -547,6 +548,82 @@ describe("watchQueue", () => {
     expect(await events.next()).toEqual({ done: true, value: undefined });
     expect(organizations).toEqual([ORG, ORG, ORG]);
   });
+
+  describe.each(["standalone", "client"] as const)(
+    "reads the organization at the first next() (%s)",
+    (entry) => {
+      const ORG_B = "0193a000-0000-7000-8000-000000000002";
+      const ORG_C = "0193a000-0000-7000-8000-000000000003";
+
+      /** Starts a watch whose streams each send a snapshot and then end. */
+      function startWatch(options: WatchQueueOptions, organizations: string[]) {
+        const clock = new RecordingClock();
+        if (entry === "standalone") {
+          const caller: WatchQueueCaller = {
+            watchQueue(request) {
+              organizations.push(request.organizationId ?? "");
+              return (async function* () {
+                yield firstSnapshot;
+              })();
+            },
+          };
+          // Pass the caller's object itself so that its edits stay visible.
+          options.clock = clock;
+          return watchQueue(caller, options);
+        }
+        const server = fakeServer((router) => {
+          router.service(WorkService, {
+            // oxlint-disable-next-line require-yield
+            async *watchQueue(req) {
+              organizations.push(req.organizationId);
+              yield { event: { case: "snapshotComplete", value: {} } };
+            },
+          });
+        });
+        const client = new SandRunClient({
+          origin: FAKE_ORIGIN,
+          token: "test-token",
+          fetch: server.fetch,
+          clock,
+        });
+        return client.watchQueue(options);
+      }
+
+      test("applies an edit before the first read and keeps it across reconnects", async () => {
+        const organizations: string[] = [];
+        const abort = new AbortController();
+        const options = { organizationId: ORG, signal: abort.signal };
+        const events = startWatch(options, organizations);
+        // The watch has not read the organization yet.
+        options.organizationId = ORG_B;
+        expect(summarize((await events.next()).value!)).toBe(
+          "snapshot complete",
+        );
+        // An edit after the stream opened does not affect any reconnect.
+        options.organizationId = ORG_C;
+        expect(summarize((await events.next()).value!)).toMatch(/^gap/);
+        expect(summarize((await events.next()).value!)).toBe(
+          "snapshot complete",
+        );
+        expect(summarize((await events.next()).value!)).toMatch(/^gap/);
+        abort.abort();
+        expect(await events.next()).toEqual({ done: true, value: undefined });
+        expect(organizations).toEqual([ORG_B, ORG_B]);
+      });
+
+      test("an abort before the first read skips the request", async () => {
+        const organizations: string[] = [];
+        const abort = new AbortController();
+        const events = startWatch(
+          { organizationId: ORG, signal: abort.signal },
+          organizations,
+        );
+        abort.abort();
+        expect(await events.next()).toEqual({ done: true, value: undefined });
+        expect(organizations).toEqual([]);
+      });
+    },
+  );
 
   test("ends after a successful consumer return", async () => {
     const clock = new RecordingClock();
