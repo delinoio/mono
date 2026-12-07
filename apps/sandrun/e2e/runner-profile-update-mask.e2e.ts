@@ -24,6 +24,7 @@ describe("mock runner profile update masks", () => {
         empty: rejection,
         name: "linux-build-new",
         githubLabel: "sandrun-linux-build-new",
+        preservedUnmaskedFields: true,
         responseMatchesStored: true,
         addedOneUpdateEvent: true,
       }),
@@ -40,7 +41,11 @@ describe("mock runner profile update masks", () => {
       JSON.stringify({
         seededLegacyPath: "C:\\work\\nul.txt",
         seededGuestOs: GuestOs.WINDOWS,
-        keptWindows: Code.InvalidArgument,
+        keptWindows: {
+          code: Code.InvalidArgument,
+          message:
+            "invalid guest_os: WINDOWS runner profiles are not supported yet: OwnSand Windows guests require NONE networking, but SandRun requires OUTBOUND. Select LINUX or MACOS and a matching source.",
+        },
         relativePath: Code.InvalidArgument,
         unknownPriority: Code.InvalidArgument,
         mismatchedSource: Code.InvalidArgument,
