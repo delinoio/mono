@@ -22,6 +22,19 @@ set -euo pipefail
 readonly BUF_MODULE="github.com/bufbuild/buf/cmd/buf"
 readonly BUF_VERSION="v1.72.0"
 
+# Resolve a relative TMPDIR against the invocation directory before any other
+# command runs. buf() starts Go from the protos directory, and Go creates its
+# work directory under TMPDIR, so a relative TMPDIR that is valid here would
+# name another (usually missing) directory there. A value that is not an
+# existing directory stays unchanged, so mktemp and Go report their own
+# diagnostics for it.
+if [[ -n "${TMPDIR:-}" && "$TMPDIR" != /* && ! "$TMPDIR" =~ ^[A-Za-z]:[\\/] ]]; then
+  if resolved_tmpdir="$(cd -- "$TMPDIR" 2>/dev/null && pwd -P)"; then
+    export TMPDIR="$resolved_tmpdir"
+  fi
+  unset resolved_tmpdir
+fi
+
 root="$(git rev-parse --show-toplevel)"
 readonly root
 readonly protos_dir="$root/protos"
@@ -283,8 +296,9 @@ restore_bindings() {
 }
 
 # Creates the scratch directory and stores its absolute path in scratch_dir.
-# With a relative TMPDIR, mktemp prints a relative path, and buf() runs from
-# the protos directory, so a relative path would resolve against protos/.
+# TMPDIR is already absolute when it named an existing directory at the start
+# of the script, so mktemp prints an absolute path; the resolution below keeps
+# the path absolute and physical in every other case.
 make_scratch_dir() {
   local created
   created="$(mktemp -d)" || return 1
