@@ -265,13 +265,16 @@ const runPages = (...pages) => ({
 });
 const runs = (...entries) => runPages(entries);
 // One page of jobs, then an empty page. More pages: pass arrays.
+// The guard must list the jobs of every attempt with `filter=all`. The stub
+// matches path prefixes, so a request with another filter finds no response.
 const jobPages = (runNumber, ...pages) => ({
-  [`repos/owner/repo/actions/runs/${1000 + runNumber}/jobs`]: [
-    ...pages.map((startedAt) => ({
-      body: { jobs: startedAt.map((started_at) => ({ started_at })) },
-    })),
-    { body: { jobs: [] } },
-  ],
+  [`repos/owner/repo/actions/runs/${1000 + runNumber}/jobs?filter=all&per_page=100`]:
+    [
+      ...pages.map((startedAt) => ({
+        body: { jobs: startedAt.map((started_at) => ({ started_at })) },
+      })),
+      { body: { jobs: [] } },
+    ],
 });
 const jobs = (runNumber, ...startedAt) => jobPages(runNumber, startedAt);
 function runHistoryAtLimit(lastRun = [8, "queued", null, 2]) {
