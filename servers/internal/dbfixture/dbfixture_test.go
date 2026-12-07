@@ -382,6 +382,22 @@ func TestNewURLRejectsInvalidPrefix(t *testing.T) {
 	}
 }
 
+func TestNewURLRejectsInvalidTemplateKey(t *testing.T) {
+	t.Parallel()
+	for _, key := range []string{"Bad-Key", "key;", strings.Repeat("a", 17)} {
+		t.Run(key, func(t *testing.T) {
+			t.Parallel()
+			f := Fixture{
+				EnvVar: "DBFIXTURE_TEST_URL", NamePrefix: "fixture_test_", TemplateKey: key,
+				Migrate: func(context.Context, string, int64) error { return nil },
+			}
+			requireAbort(t, "fatal: dbtest: invalid test database template key", func(tb testing.TB) {
+				f.NewURL(tb)
+			})
+		})
+	}
+}
+
 func TestNewURLSkipsWhenAdminURLIsUnset(t *testing.T) {
 	f := Fixture{EnvVar: "DBFIXTURE_TEST_URL", NamePrefix: "fixture_test_"}
 	t.Setenv(f.EnvVar, "")
