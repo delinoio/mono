@@ -6494,13 +6494,22 @@ describe("runner profiles", () => {
         await browser.keyboard.press("ControlOrMeta+A");
         await browser.keyboard.type(value);
       };
+      // A diagnostic must render inside the container of the field it
+      // describes, so a message that lands on another field fails here.
+      const fieldDiagnostic = (label: string, message: string) =>
+        browser
+          .locator(".dui-text-field")
+          .filter({ has: screen.getByLabel(label) })
+          .getByText(message, { exact: true });
       if (creating) await setField("Name", "bounds-test");
 
       const vcpus = dialog.getByLabel("vCPUs");
       await setField("vCPUs", "0");
       await browser.keyboard.press("Tab");
       await submit.tap();
-      await expect(dialog.getByText("Enter at least 1 vCPU.")).toBeVisible();
+      await expect(
+        fieldDiagnostic("vCPUs", "Enter at least 1 vCPU."),
+      ).toBeVisible();
       await expect(vcpus).toHaveAttribute("aria-invalid", "true");
       await expect(vcpus).toHaveValue("0");
       await expect(await profileSaveAttempts(browser)).toEqual({
@@ -6511,7 +6520,10 @@ describe("runner profiles", () => {
       await setField("vCPUs", "1.5");
       await browser.keyboard.press("Enter");
       await expect(
-        dialog.getByText("Enter a whole number of vCPUs from 1 to 1,024."),
+        fieldDiagnostic(
+          "vCPUs",
+          "Enter a whole number of vCPUs from 1 to 1,024.",
+        ),
       ).toBeVisible();
       await expect(vcpus).toHaveAttribute("aria-invalid", "true");
       await expect(vcpus).toHaveValue("1.5");
@@ -6554,7 +6566,7 @@ describe("runner profiles", () => {
           "aria-invalid",
           "true",
         );
-        await expect(dialog.getByText(message)).toBeVisible();
+        await expect(fieldDiagnostic(label, message)).toBeVisible();
       }
       await expect(await profileSaveAttempts(browser)).toEqual({
         creates: [],
@@ -6571,7 +6583,7 @@ describe("runner profiles", () => {
           "aria-invalid",
           "true",
         );
-        await expect(dialog.getByText(message)).toBeVisible();
+        await expect(fieldDiagnostic(label, message)).toBeVisible();
       }
       await expect(
         dialog.getByText("Something went wrong. Try again."),
