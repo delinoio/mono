@@ -3,7 +3,9 @@
 package layers_test
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -95,6 +97,96 @@ func (p *programTargets) check() error {
 		}
 	}
 	return nil
+}
+
+// original returns the target of the original Exec call.
+func (p *programTargets) original() (execTarget, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.execs) == 0 {
+		return execTarget{}, false
+	}
+	return p.execs[0], true
+}
+
+// programExitSettled is one runner_program_exit_settled log: a program exit
+// transaction that committed.
+type programExitSettled struct {
+	RunnerID    string `json:"runner_id"`
+	SandboxID   string `json:"sandbox_id"`
+	ExecID      string `json:"exec_id"`
+	ResultKind  string `json:"result_kind"`
+	RunnerState string `json:"runner_state"`
+	ExitCode    *int64 `json:"exit_code"`
+}
+
+// programExitSettledLogs returns the committed program exit transactions that
+// the logs record. Only a transaction that committed logs one, so neither an
+// attach nor a rejected commit shows up here.
+func programExitSettledLogs(logs string) []programExitSettled {
+	var settled []programExitSettled
+	scanner := bufio.NewScanner(strings.NewReader(logs))
+	scanner.Buffer(nil, 1<<20)
+	for scanner.Scan() {
+		var line struct {
+			Msg string `json:"msg"`
+			programExitSettled
+		}
+		if json.Unmarshal(scanner.Bytes(), &line) == nil && line.Msg == "runner_program_exit_settled" {
+			settled = append(settled, line.programExitSettled)
+		}
+	}
+	return settled
+}
+
+// eventuallyProgramExitSettled waits for the log of a committed program exit
+// transaction that equals want. It fails with the settled logs that it saw, so
+// a follower that never completed the retry shows as such.
+func eventuallyProgramExitSettled(t *testing.T, logs func() string, want programExitSettled) {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		settled := programExitSettledLogs(logs())
+		for _, got := range settled {
+			if got.RunnerID == want.RunnerID && got.SandboxID == want.SandboxID && got.ExecID == want.ExecID &&
+				got.ResultKind == want.ResultKind && got.RunnerState == want.RunnerState &&
+				got.ExitCode != nil && want.ExitCode != nil && *got.ExitCode == *want.ExitCode {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the program exit retry did not commit its exit transaction for runner %s sandbox %s exec %s (%s, exit code %d) while the runner was %s; committed exit transactions: %+v",
+				want.RunnerID, want.SandboxID, want.ExecID, want.ResultKind, *want.ExitCode, want.RunnerState, settled)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestProgramExitSettledLogs(t *testing.T) {
+	t.Parallel()
+	logs := strings.Join([]string{
+		`{"msg":"runner_program_exit_failed","runner_id":"r1"}`,
+		`{"msg":"runner_state_changed","runner_id":"r1","sandbox_id":"s1","state":"DELETING"}`,
+		`not json`,
+		`{"msg":"runner_program_exit_settled","runner_id":"r1","sandbox_id":"s1","exec_id":"e1","result_kind":"exited","runner_state":"DELETING","exit_code":7}`,
+		`{"msg":"runner_program_exit_settled","runner_id":"r2","sandbox_id":"s2","exec_id":"e2","result_kind":"failed","runner_state":"BUSY"}`,
+	}, "\n")
+	code := int64(7)
+	want := []programExitSettled{
+		{RunnerID: "r1", SandboxID: "s1", ExecID: "e1", ResultKind: "exited", RunnerState: "DELETING", ExitCode: &code},
+		{RunnerID: "r2", SandboxID: "s2", ExecID: "e2", ResultKind: "failed", RunnerState: "BUSY"},
+	}
+	got := programExitSettledLogs(logs)
+	if len(got) != len(want) {
+		t.Fatalf("settled logs = %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i].RunnerID != want[i].RunnerID || got[i].SandboxID != want[i].SandboxID || got[i].ExecID != want[i].ExecID ||
+			got[i].ResultKind != want[i].ResultKind || got[i].RunnerState != want[i].RunnerState || (got[i].ExitCode == nil) != (want[i].ExitCode == nil) ||
+			(got[i].ExitCode != nil && *got[i].ExitCode != *want[i].ExitCode) {
+			t.Fatalf("settled log %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
 }
 
 func TestProgramTargetsCheck(t *testing.T) {
@@ -403,6 +495,22 @@ func testRunnerProgramExit(t *testing.T, tc runnerProgramCase) {
 	}
 	restore()
 	if tc.deleteRunner {
+		// The user's deletion alone makes the runner DELETING with the
+		// DELETED_BY_USER reason, so the state cannot show that the follower
+		// finished the retry. Wait for the committed exit transaction of the
+		// original exec and result, which runs under the runner's lock while
+		// the runner is DELETING. The injected failure rejected every earlier
+		// attempt, and a repeated attach does not log one. Fake sandbox
+		// deletion stays blocked until then.
+		original, ok := targets.original()
+		if !ok {
+			t.Fatal("the original Exec call was not observed")
+		}
+		wantExit := programExitSettled{
+			RunnerID: runnerID, SandboxID: original.sandboxID, ExecID: original.execID,
+			ResultKind: ownsand.ExecResultExited.String(), RunnerState: "DELETING", ExitCode: &tc.exitCode,
+		}
+		eventuallyProgramExitSettled(t, env.Logs.String, wantExit)
 		stays(t, "the user's deletion", func() bool {
 			r := w.runner(t, runnerID)
 			return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETING && r.GetEndReason() == tc.runnerReason

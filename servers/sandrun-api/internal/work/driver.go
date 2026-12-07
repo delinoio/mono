@@ -17,6 +17,7 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/profile"
 )
@@ -813,7 +814,11 @@ func (e *Engine) programExited(ctx context.Context, runner *Runner, execID strin
 		if err != nil {
 			return err
 		}
-		if (r.State != runWaiting && r.State != runBusy) || r.SandboxID != runner.SandboxID || r.ProgramExecID != execID {
+		if r.SandboxID != runner.SandboxID || r.ProgramExecID != execID {
+			return nil
+		}
+		e.logProgramExitSettled(ctx, tx, r, res)
+		if r.State != runWaiting && r.State != runBusy {
 			return nil
 		}
 		orgID = r.OrganizationID
@@ -847,6 +852,27 @@ func (e *Engine) programExited(ctx context.Context, runner *Runner, execID strin
 		e.Kick(orgID)
 	}
 	return nil
+}
+
+// logProgramExitSettled logs the outcome of the exit transaction of the runner
+// program after the transaction commits. r is the runner row under the
+// transaction's lock, and it belongs to the sandbox and exec that the follower
+// followed. When r already left its active states (for example, a user deleted
+// it while the follower retried the exit), the transaction commits without
+// changing the runner, and this log is the only trace that the follower
+// finished the retry. A transaction that the database rejects or that rolls
+// back logs nothing.
+func (e *Engine) logProgramExitSettled(ctx context.Context, tx pgx.Tx, r *Runner, res *ownsand.ExecResult) {
+	attrs := []slog.Attr{
+		slog.String("runner_id", r.ID), slog.String("sandbox_id", r.SandboxID), slog.String("exec_id", r.ProgramExecID),
+		slog.String("result_kind", res.Kind.String()), slog.String("runner_state", runStateLabel(r.State)),
+	}
+	if res.ExitCode != nil {
+		attrs = append(attrs, slog.Int64("exit_code", *res.ExitCode))
+	}
+	db.AfterCommit(tx, func() {
+		e.svc.Logger.LogAttrs(ctx, slog.LevelDebug, "runner_program_exit_settled", attrs...)
+	})
 }
 
 // stepDeleting deletes the sandbox and ends the runner. revision is the
