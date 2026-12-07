@@ -183,16 +183,22 @@ func TestSnapshotResultAbandonedClosesChannelAndReconciles(t *testing.T) {
 // TestSnapshotResultRetryKeepsOtherWriters checks that a retry after another
 // writer changed the record does not overwrite it: a snapshot that was
 // deleted stays deleted, and a snapshot that left CREATING keeps its state.
-// Neither ends with a close of the channel.
+// Neither ends with a close of the channel. For the deleted snapshot, the
+// result handler also tells the reporting agent to remove its local copy, even
+// though the retry resolved the missing row after the first attempt failed.
 func TestSnapshotResultRetryKeepsOtherWriters(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		act   func(t *testing.T, env *testenv.Env, snapID string)
 		check func(t *testing.T, env *testenv.Env, snapID string)
+		// wantCleanup makes the case require a delete-snapshot command for the
+		// snapshot on the reporting agent's stream, and the removal of the copy.
+		wantCleanup bool
 	}{
 		{
-			name: "deleted",
+			name:        "deleted",
+			wantCleanup: true,
 			act: func(t *testing.T, env *testenv.Env, snapID string) {
 				if _, err := env.DB.Pool.Exec(context.Background(), "DELETE FROM snapshots WHERE snapshot_id = $1", snapID); err != nil {
 					t.Fatal(err)
@@ -225,16 +231,27 @@ func TestSnapshotResultRetryKeepsOtherWriters(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// A long backoff leaves time to change the row before the next attempt.
-			env, org, sandboxID, _, conn := snapshotResultEnv(t, 10*time.Second, 600*time.Millisecond)
+			env, org, sandboxID, agent, conn := snapshotResultEnv(t, 10*time.Second, 600*time.Millisecond)
 			fault := snapshotReadyFault(t, env)
 			fault.on("40001", 1<<30)
 			snapID := startSnapshot(t, org, sandboxID)
 			waitLog(t, env, `"msg":"snapshot_result_apply_retry"`)
+			if tc.wantCleanup && !agent.HasSnapshot(snapID) {
+				t.Fatal("the agent holds no local copy before the row is deleted")
+			}
 
+			// Fixture SQL changes the row, so the usual snapshot deletion
+			// dispatch cannot send the cleanup command that the case expects.
 			tc.act(t, env, snapID)
 			fault.off()
 			waitLog(t, env, `"msg":"snapshot_result_apply_recovered"`)
 			tc.check(t, env, snapID)
+			if tc.wantCleanup {
+				agent.WaitFor("delete-snapshot cleanup command", func(e *ownsandv1.AgentEnvelope) bool {
+					return e.GetCommand().GetDeleteSnapshot().GetSnapshotId() == snapID
+				})
+				agent.Eventually("the local copy to be removed", func() bool { return !agent.HasSnapshot(snapID) })
+			}
 			if strings.Contains(env.Logs.String(), `"msg":"snapshot_result_apply_abandoned"`) {
 				t.Fatal("the result was abandoned")
 			}
