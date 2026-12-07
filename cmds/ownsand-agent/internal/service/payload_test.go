@@ -339,3 +339,68 @@ func TestPruneStagingKeepsVersionedPayloads(t *testing.T) {
 		}
 	}
 }
+
+func TestPruneRemovesAbandonedSelectionFiles(t *testing.T) {
+	payloads := Payloads{Dir: t.TempDir(), Write: store.WriteFileAtomic}
+	running, next := publishPayload(t, payloads, []byte("prior executable"), []byte("new executable"))
+	selected, err := payloads.Recover()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if selected.Digest != next.Digest || selected.previous != running.Digest {
+		t.Fatalf("Recover = %+v, want current %s and previous %s", selected, next.Digest, running.Digest)
+	}
+	stale := writeAged(t, payloads.Dir, ".selected.tmp-123", time.Hour)
+	// A pre-recovery cleanup must leave the selection staging file to Prune.
+	if err := payloads.PruneStaging(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stale); err != nil {
+		t.Errorf("PruneStaging removed the selection staging file: %v", err)
+	}
+
+	kept := []string{
+		writeAged(t, payloads.Dir, ".selected.tmp-456", time.Minute),
+		writeAged(t, payloads.Dir, ".selected.tmp-12x", time.Hour),
+		writeAged(t, payloads.Dir, ".selected.tmp-", time.Hour),
+		writeAged(t, payloads.Dir, ".selected.tmp", time.Hour),
+		writeAged(t, payloads.Dir, "selected.tmp-1", time.Hour),
+		filepath.Join(payloads.Dir, payloadSelection),
+		payloads.retained(running.Digest),
+		payloads.retained(next.Digest),
+		payloads.working(next.Digest),
+	}
+	directory := filepath.Join(payloads.Dir, ".selected.tmp-789")
+	if err := os.Mkdir(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(directory, old, old); err != nil {
+		t.Fatal(err)
+	}
+	kept = append(kept, directory)
+	record, err := os.ReadFile(filepath.Join(payloads.Dir, payloadSelection))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := payloads.Prune(selected); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stale); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("stale selection staging file: stat returned %v, want removal", err)
+	}
+	for _, path := range kept {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("%s: %v, want it kept", filepath.Base(path), err)
+		}
+	}
+	if after, err := os.ReadFile(filepath.Join(payloads.Dir, payloadSelection)); err != nil || string(after) != string(record) {
+		t.Errorf("selection = %s, %v, want %s", after, err, record)
+	}
+	assertPayloadBytes(t, payloads.retained(running.Digest), []byte("prior executable"))
+	assertPayloadBytes(t, selected.Path, []byte("new executable"))
+	if again, err := payloads.Recover(); err != nil || again != selected {
+		t.Errorf("Recover after Prune = %+v, %v, want %+v", again, err, selected)
+	}
+}

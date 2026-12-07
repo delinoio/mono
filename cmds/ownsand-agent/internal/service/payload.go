@@ -159,7 +159,8 @@ func (p Payloads) PruneStaging() error {
 // Prune keeps the selected executable and its predecessor. Both are kept
 // even when startup fails. Files outside the launcher's versioned names stay.
 // It also removes temporary files that an interrupted atomic write left next
-// to the executables, once they are older than stagingFileMinAge.
+// to the executables or the selection record, once they are older than
+// stagingFileMinAge.
 func (p Payloads) Prune(selected Payload) error {
 	entries, err := os.ReadDir(p.Dir)
 	if err != nil {
@@ -170,7 +171,7 @@ func (p Payloads) Prune(selected Payload) error {
 		if !entry.Type().IsRegular() {
 			continue
 		}
-		if stagingPayloadName.MatchString(entry.Name()) {
+		if stagingPayloadName.MatchString(entry.Name()) || stagingSelectionName.MatchString(entry.Name()) {
 			result = errors.Join(result, p.removeAbandonedStaging(entry))
 			continue
 		}
@@ -214,6 +215,12 @@ var oldPayloadName = regexp.MustCompile(`^(?:payload|run)-([a-f0-9]{64})\.exe(?:
 // creates for the payload writers: payload-<digest>.exe, run-<digest>.exe and
 // the updater's run-<digest>.exe.new. The suffix is a decimal number.
 var stagingPayloadName = regexp.MustCompile(`^\.(?:payload|run)-[a-f0-9]{64}\.exe(?:\.new)?\.tmp-[0-9]+$`)
+
+// stagingSelectionName matches the temporary file that store.WriteFileAtomic
+// creates for the selection record: .selected.tmp-<n> with a decimal number.
+// Only Prune removes it, after a successful Recover. PruneStaging leaves it,
+// because the cleanup before Recover covers the executable staging names only.
+var stagingSelectionName = regexp.MustCompile(`^\.` + regexp.QuoteMeta(payloadSelection) + `\.tmp-[0-9]+$`)
 
 func validPayloadDigest(digest string) bool {
 	decoded, err := hex.DecodeString(digest)
