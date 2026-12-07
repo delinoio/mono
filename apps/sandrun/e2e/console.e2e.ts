@@ -76,7 +76,10 @@ import {
   REPLACEMENT_ORG,
 } from "./ownsand-capacity-fixture.ts";
 import { ACME_UUID_SPELLINGS } from "./organization-switcher-fixture.ts";
-import { HOLD_SETTINGS_UPDATE } from "./settings-mock.ts";
+import {
+  HOLD_SETTINGS_UPDATE,
+  STALE_READ_AFTER_SETTINGS_UPDATE,
+} from "./settings-mock.ts";
 import {
   SETUP_GUIDANCE_FIXTURE,
   SetupGitHubRefresh,
@@ -1741,6 +1744,38 @@ describe("organization settings", () => {
     });
   }
 
+  test("keeps the saved limit when the read after the save is older", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/");
+    await screen.getByRole("button", "Sign in with Delino").tap();
+    await expect(screen.getByRole("link", "Globex Admin")).toBeVisible();
+    await browser.evaluate((staleKey) => {
+      sessionStorage.setItem("sandrun-e2e-settings-limit", "5");
+      sessionStorage.setItem(staleKey, "true");
+      return null;
+    }, STALE_READ_AFTER_SETTINGS_UPDATE);
+    await app.open(`/orgs/${GLOBEX}/settings`);
+
+    const input = screen.getByLabel("Limit per user");
+    const save = screen.getByRole("button", "Save limit");
+    await expect(input).toHaveValue("5");
+    await input.fill("4");
+    await expect(save).toBeEnabled();
+    await save.tap();
+    await expect(
+      screen
+        .getByRole("region", "Notifications")
+        .getByText("The dev session limit is saved."),
+    ).toBeVisible();
+    // The read that follows the save answered before the save committed.
+    await expect(input).toHaveValue("4");
+    await expect(save).toBeDisabled();
+    await app.screenshot("organization-settings-limit-kept-after-older-read");
+  });
+
   test("audits setting and clearing the limit for a signed-in admin", async ({
     app,
     browser,
@@ -2601,7 +2636,12 @@ describe("audit", () => {
     await expect(audit.getByRole("row")).toHaveCount(3);
     await showMore.tap();
     await expect(audit.getByRole("row")).toHaveCount(4);
+    // The full last page returns a token, so one more request reads the empty
+    // terminal page, adds no row and then hides "Show more".
+    await expect(showMore).toBeVisible();
+    await showMore.tap();
     await expect(showMore).toBeHidden();
+    await expect(audit.getByRole("row")).toHaveCount(4);
     await app.screenshot("audit-paginated-order");
     expect(await auditRows(browser)).toEqual(seededRows);
   });

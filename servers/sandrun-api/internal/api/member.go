@@ -234,10 +234,11 @@ func (h MemberHandler) AcceptInvitation(ctx context.Context, req *connect.Reques
 		var stored []byte
 		var orgCreated, expireTime time.Time
 		var maxDev *int32
-		err = tx.QueryRow(ctx, `SELECT i.invitation_id::text, i.organization_id::text, i.role, i.secret_sha256, o.name, o.create_time, o.max_dev_sessions_per_user, i.expire_time
+		var settingsRevision int64
+		err = tx.QueryRow(ctx, `SELECT i.invitation_id::text, i.organization_id::text, i.role, i.secret_sha256, o.name, o.create_time, o.max_dev_sessions_per_user, o.settings_revision, i.expire_time
 			FROM invitations i JOIN organizations o ON o.organization_id = i.organization_id
 			WHERE i.secret_sha256 = $1 AND i.accept_time IS NULL AND i.revoke_time IS NULL
-			FOR UPDATE OF i`, hash).Scan(&invID, &orgID, &role, &stored, &orgName, &orgCreated, &maxDev, &expireTime)
+			FOR UPDATE OF i`, hash).Scan(&invID, &orgID, &role, &stored, &orgName, &orgCreated, &maxDev, &settingsRevision, &expireTime)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !auth.HashEqual(stored, hash)) {
 			return errInvitationInvalid()
 		}
@@ -275,7 +276,7 @@ func (h MemberHandler) AcceptInvitation(ctx context.Context, req *connect.Reques
 			return err
 		}
 		resp = &sandrunv1.AcceptInvitationResponse{
-			Organization: organizationProto(orgID, orgName, orgCreated, sandrunv1.Role(role), maxDev),
+			Organization: organizationProto(orgID, orgName, orgCreated, sandrunv1.Role(role), maxDev, settingsRevision),
 			Member:       &sandrunv1.Member{OrganizationId: orgID, UserId: p.UserID, Role: sandrunv1.Role(role), JoinTime: Timestamp(joinTime)},
 		}
 		return nil
