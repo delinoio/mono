@@ -413,23 +413,29 @@ func TestWarmAssignmentRollback(t *testing.T) {
 			t.Logf("first request %s, second request %s, warm runner re-reads %d, warm runner locks %d, new CreateSandbox calls %d",
 				tc.first, tc.second, trace.reads, trace.locks, tc.createCalls-1)
 
+			// Each pass reads the open runners once for its snapshot. After a
+			// create call that OwnSand rejects for capacity, the pass reads them
+			// once more before it reclaims a warm runner, to check that the
+			// rejected request still needs capacity. This fixture has one such
+			// rejection in each of the two passes.
+			const wantSnapshots = 2 + 2
 			switch {
 			case tc.dropCommitAck:
 				replica.Engine.Pass(dispatchCtx, w.org.ID)
 				assertRequest(first, starting)
 				assertRequest(second, queued)
-				if trace.snapshots != 2 || trace.locks != 1 || w.fake.Calls("CreateSandbox") != 3 {
-					t.Fatalf("next pass: snapshots=%d, locks=%d, CreateSandbox calls=%d, want 2, 1, 3",
-						trace.snapshots, trace.locks, w.fake.Calls("CreateSandbox"))
+				if trace.snapshots != wantSnapshots || trace.locks != 1 || w.fake.Calls("CreateSandbox") != 3 {
+					t.Fatalf("next pass: snapshots=%d, locks=%d, CreateSandbox calls=%d, want %d, 1, 3",
+						trace.snapshots, trace.locks, w.fake.Calls("CreateSandbox"), wantSnapshots)
 				}
 				t.Log("next pass loaded the committed binding and sent the queued request to the cold path")
 			case tc.failRunnerRead:
 				replica.Engine.Pass(dispatchCtx, w.org.ID)
 				assertRequest(first, queued)
 				assertRequest(second, starting)
-				if trace.snapshots != 2 || w.fake.Calls("CreateSandbox") != 3 {
-					t.Fatalf("next pass: snapshots=%d, CreateSandbox calls=%d, want 2 and 3",
-						trace.snapshots, w.fake.Calls("CreateSandbox"))
+				if trace.snapshots != wantSnapshots || w.fake.Calls("CreateSandbox") != 3 {
+					t.Fatalf("next pass: snapshots=%d, CreateSandbox calls=%d, want %d and 3",
+						trace.snapshots, w.fake.Calls("CreateSandbox"), wantSnapshots)
 				}
 				t.Log("next pass loaded the idle runner again and assigned it to the second request")
 			}
