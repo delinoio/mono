@@ -136,6 +136,14 @@ func TestWarmRunnersAndReclaim(t *testing.T) {
 	// back while the pool is full, and a refill attempt never displaces an
 	// assigned runner. Failed refill attempts stay allowed.
 	sessionRunnerID, highRunnerID := s.GetRunnerId(), h.GetRunnerId()
+	// Capture the sandbox identity of both serving runners once, so every
+	// sample below can prove that the sandboxes serving the sessions survive
+	// the warm runner reclaim instead of only checking runner state.
+	sessionSandboxID := w.runner(t, sessionRunnerID).GetOwnsandSandboxId()
+	highSandboxID := w.runner(t, highRunnerID).GetOwnsandSandboxId()
+	if sessionSandboxID == "" || highSandboxID == "" || sessionSandboxID == highSandboxID {
+		t.Fatalf("serving sandbox IDs = %q and %q, want two distinct nonempty IDs", sessionSandboxID, highSandboxID)
+	}
 	staysCtx(t, "no warm runner while full", func(ctx context.Context) (bool, error) {
 		warm, err := listWarm(ctx)
 		if err != nil {
@@ -157,13 +165,38 @@ func TestWarmRunnersAndReclaim(t *testing.T) {
 		if err != nil {
 			return false, err
 		}
-		return len(warm) == 0 && w.fake.Active(w.osOrg) == 2 &&
-			session.GetState() == sandrunv1.RequestState_REQUEST_STATE_RUNNING &&
-			session.GetRunnerId() == sessionRunnerID &&
-			sessionRunner.GetState() == sandrunv1.RunnerState_RUNNER_STATE_BUSY &&
-			high.GetState() == sandrunv1.RequestState_REQUEST_STATE_RUNNING &&
-			high.GetRunnerId() == highRunnerID &&
-			highRunner.GetState() == sandrunv1.RunnerState_RUNNER_STATE_BUSY, nil
+		if len(warm) != 0 || w.fake.Active(w.osOrg) != 2 ||
+			session.GetState() != sandrunv1.RequestState_REQUEST_STATE_RUNNING ||
+			session.GetRunnerId() != sessionRunnerID ||
+			sessionRunner.GetState() != sandrunv1.RunnerState_RUNNER_STATE_BUSY ||
+			high.GetState() != sandrunv1.RequestState_REQUEST_STATE_RUNNING ||
+			high.GetRunnerId() != highRunnerID ||
+			highRunner.GetState() != sandrunv1.RunnerState_RUNNER_STATE_BUSY {
+			return false, nil
+		}
+		// The runners must still reference the captured sandboxes, and those
+		// sandboxes must be the only nonterminal sandboxes in OwnSand.
+		if got := sessionRunner.GetOwnsandSandboxId(); got != sessionSandboxID {
+			return false, fmt.Errorf("session runner sandbox ID = %q, want %q", got, sessionSandboxID)
+		}
+		if got := highRunner.GetOwnsandSandboxId(); got != highSandboxID {
+			return false, fmt.Errorf("high priority runner sandbox ID = %q, want %q", got, highSandboxID)
+		}
+		nonterminal := map[string]ownsandv1.SandboxState{}
+		for _, sb := range w.fake.Sandboxes(w.osOrg) {
+			if !ownsand.IsTerminal(sb.GetState()) {
+				nonterminal[sb.GetSandboxId()] = sb.GetState()
+			}
+		}
+		if len(nonterminal) != 2 {
+			return false, fmt.Errorf("nonterminal sandboxes = %v, want only %q and %q", nonterminal, sessionSandboxID, highSandboxID)
+		}
+		for _, id := range []string{sessionSandboxID, highSandboxID} {
+			if state, ok := nonterminal[id]; !ok || state != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+				return false, fmt.Errorf("sandbox %q state = %v (nonterminal %v), want RUNNING", id, state, nonterminal)
+			}
+		}
+		return true, nil
 	})
 }
 
@@ -2823,6 +2856,35 @@ func TestTerminalSandboxCleanupBeforeTeardown(t *testing.T) {
 				// would be the same although the RPC did nothing.
 				w.env.StopBackground()
 
+				// Record every DeleteSandbox call that reaches OwnSand from here
+				// on. The hook runs before the fake applies DeleteError, so it
+				// observes each call whatever the scenario returns. The stopped
+				// background cannot send a call, so every recorded call belongs
+				// to the teardown attempt that the test is running.
+				var deletesMu sync.Mutex
+				var deletes []string
+				w.fake.SetDeleteRequestHook(func(_ context.Context, id string) error {
+					deletesMu.Lock()
+					defer deletesMu.Unlock()
+					deletes = append(deletes, id)
+					return nil
+				})
+				// assertDeleteSent requires that the attempt since the previous
+				// check sent exactly one DeleteSandbox for the seeded sandbox, so
+				// the retained state after a failed attempt proves that the
+				// attempt processed the pending cleanup record. It resets the
+				// record for the next attempt.
+				assertDeleteSent := func(attempt string) {
+					t.Helper()
+					deletesMu.Lock()
+					sent := append([]string(nil), deletes...)
+					deletes = nil
+					deletesMu.Unlock()
+					if len(sent) != 1 || sent[0] != sandboxID {
+						t.Fatalf("%s sent deletions %v, want exactly one for sandbox %s", attempt, sent, sandboxID)
+					}
+				}
+
 				var key []byte
 				if err := pool.QueryRow(ctx, "SELECT api_key_ciphertext FROM ownsand_links WHERE organization_id = $1", w.org.ID).Scan(&key); err != nil {
 					t.Fatal(err)
@@ -2841,6 +2903,7 @@ func TestTerminalSandboxCleanupBeforeTeardown(t *testing.T) {
 					}
 				}
 				wantCode(t, "teardown while deletion is unavailable", remove(), connect.CodeUnavailable)
+				assertDeleteSent("teardown while deletion is unavailable")
 				assertRetained()
 				if got := w.fake.Active(w.osOrg); got != 1 {
 					t.Fatalf("active sandboxes after failed teardown = %d, want 1", got)
@@ -2849,12 +2912,6 @@ func TestTerminalSandboxCleanupBeforeTeardown(t *testing.T) {
 				wantActive := 0
 				switch scenario {
 				case "retry":
-					w.fake.SetDeleteRequestHook(func(_ context.Context, id string) error {
-						if id != sandboxID {
-							t.Errorf("retried sandbox ID = %s, want %s", id, sandboxID)
-						}
-						return nil
-					})
 					w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
 						o.DeleteError = nil
 						o.DeletePending = true
@@ -2865,6 +2922,7 @@ func TestTerminalSandboxCleanupBeforeTeardown(t *testing.T) {
 					} {
 						w.fake.SetSandboxState(w.osOrg, sandboxID, state)
 						wantCode(t, "teardown while terminal runner's sandbox reports "+state.String(), remove(), connect.CodeUnavailable)
+						assertDeleteSent("teardown while terminal runner's sandbox reports " + state.String())
 						assertRetained()
 						t.Logf("OwnSand returned %s. Teardown kept the cleanup mark and the OwnSand key.", state)
 					}
@@ -2882,6 +2940,7 @@ func TestTerminalSandboxCleanupBeforeTeardown(t *testing.T) {
 					if err := remove(); err == nil {
 						t.Fatal("teardown succeeded although an intermediary rejected the sandbox deletion")
 					}
+					assertDeleteSent("teardown while an intermediary rejects the deletion")
 					assertRetained()
 					if got := w.fake.Active(w.osOrg); got != 1 {
 						t.Fatalf("active sandboxes after the intermediary 401 = %d, want 1", got)
@@ -2896,6 +2955,7 @@ func TestTerminalSandboxCleanupBeforeTeardown(t *testing.T) {
 					}
 					setDeleteError(nil)
 					wantCode(t, "teardown while the mark cannot be cleared", remove(), connect.CodeInternal)
+					assertDeleteSent("teardown while the mark cannot be cleared")
 					assertRetained()
 					if got := w.fake.Active(w.osOrg); got != 0 {
 						t.Fatalf("active sandboxes after failed mark update = %d, want 0", got)
@@ -2905,25 +2965,16 @@ func TestTerminalSandboxCleanupBeforeTeardown(t *testing.T) {
 					}
 				}
 				// The background is stopped, so the pending row reaches the final
-				// RPC. Count the deletions that the RPC itself sends to OwnSand.
+				// RPC. The recorder holds only the deletions that the RPC itself
+				// sends to OwnSand, because each earlier attempt reset it.
 				assertRetained()
-				var deletesMu sync.Mutex
-				var finalDeletes []string
-				w.fake.SetDeleteRequestHook(func(_ context.Context, id string) error {
-					deletesMu.Lock()
-					defer deletesMu.Unlock()
-					finalDeletes = append(finalDeletes, id)
-					return nil
-				})
+				deletesMu.Lock()
+				deletes = nil
+				deletesMu.Unlock()
 				if err := remove(); err != nil {
 					t.Fatal(err)
 				}
-				deletesMu.Lock()
-				sent := append([]string(nil), finalDeletes...)
-				deletesMu.Unlock()
-				if len(sent) != 1 || sent[0] != sandboxID {
-					t.Fatalf("final teardown sent deletions %v, want exactly one for sandbox %s", sent, sandboxID)
-				}
+				assertDeleteSent("final teardown")
 				if got := w.fake.Active(w.osOrg); got != wantActive {
 					t.Fatalf("active sandboxes after teardown = %d, want %d", got, wantActive)
 				}
