@@ -65,6 +65,16 @@ import {
 import { Skeleton } from "./skeleton.tsx";
 import { Slider } from "./slider.tsx";
 import {
+  BACKGROUND_PARTS,
+  BORDER_COLOR_PARTS,
+  BORDER_PARTS,
+  OUTLINE_PARTS,
+  PADDING_PARTS,
+  declaresAny,
+  effectiveFlexShrink,
+  effectiveValue,
+} from "./declaration-source.ts";
+import {
   block,
   css,
   effectiveDeclaration,
@@ -2895,17 +2905,32 @@ describe("Forced colors", () => {
 
   test("tells the on Switch from the off Switch", () => {
     const forced = forcedColorsStyles();
-    const track = findRuleBlock(forced, ".dui-switch");
-    expect(track).toContain("border: 2px solid CanvasText;");
-    // The 2px border plus 1px padding keeps the 3px inset of the default.
-    expect(track).toContain("padding: 1px;");
-    const on = findRuleBlock(forced, ".dui-switch[data-checked]");
-    expect(on).toContain("border-color: Highlight;");
-    expect(on).toContain("background: Highlight;");
-    expect(findRuleBlock(forced, ".dui-switch-thumb")).toContain(
-      "background: CanvasText;",
+    // The effective declaration of the exact property is checked, so neither a
+    // custom property that carries the text nor a later declaration of the
+    // same rule (`border: 0`, `border-width: 0`) can satisfy a check.
+    const track = findRuleBlock(forced, ".dui-switch") ?? "";
+    expect(effectiveValue(track, "border", BORDER_PARTS)).toBe(
+      "2px solid CanvasText",
     );
-    expect(block(".dui-switch")).toContain("border: 0;");
+    // The 2px border plus 1px padding keeps the 3px inset of the default.
+    expect(effectiveValue(track, "padding", PADDING_PARTS)).toBe("1px");
+    const on = findRuleBlock(forced, ".dui-switch[data-checked]") ?? "";
+    expect(effectiveValue(on, "border-color", BORDER_COLOR_PARTS)).toBe(
+      "Highlight",
+    );
+    expect(effectiveValue(on, "background", BACKGROUND_PARTS)).toBe(
+      "Highlight",
+    );
+    expect(
+      effectiveValue(
+        findRuleBlock(forced, ".dui-switch-thumb") ?? "",
+        "background",
+        BACKGROUND_PARTS,
+      ),
+    ).toBe("CanvasText");
+    expect(effectiveValue(block(".dui-switch"), "border", BORDER_PARTS)).toBe(
+      "0",
+    );
   });
 
   test("fills the pressed Toggle and the current page without a border", () => {
@@ -2940,11 +2965,14 @@ describe("Forced colors", () => {
       ".dui-toggle:focus-visible",
       ".dui-pagination-link:focus-visible, .dui-pagination-step:focus-visible",
     ]) {
+      // The forced-colors rule above only overrides the color, so the base
+      // rule must still resolve to the 2px solid outline: a custom property
+      // that carries the text or a later `outline-style: none` fails.
       const focus = block(selector);
-      expect(focus).toContain(
-        "outline: 2px solid var(--dui-color-focus-ring);",
+      expect(effectiveValue(focus, "outline", OUTLINE_PARTS)).toBe(
+        "2px solid var(--dui-color-focus-ring)",
       );
-      expect(focus).toContain("outline-offset: 2px;");
+      expect(effectiveValue(focus, "outline-offset")).toBe("2px");
     }
   });
 });
@@ -3226,9 +3254,13 @@ describe("Skeleton", () => {
     // happy-dom computes no layout, so the stylesheet text is checked. A flex
     // item has `flex-shrink: 1` and a zero automatic minimum width, so a row
     // with less room than the diameter would narrow the circle below its size.
-    expect(block(".dui-skeleton[data-circle]")).toContain("flex-shrink: 0");
+    // The effective factor is a numeric zero: `0.0` passes, `0.5` and a later
+    // `flex-shrink` or `flex` declaration that raises it fail.
+    expect(effectiveFlexShrink(block(".dui-skeleton[data-circle]"))).toBe(0);
     // A rectangular Skeleton keeps the default and can still shrink.
-    expect(block(".dui-skeleton")).not.toContain("flex-shrink");
+    expect(declaresAny(block(".dui-skeleton"), ["flex-shrink", "flex"])).toBe(
+      false,
+    );
   });
 
   test("lets the caller style win over the circle diameter", () => {
