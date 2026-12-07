@@ -457,7 +457,9 @@ test(
       t,
       {
         ...runs([8, "completed", "cancelled"], [7, "completed", "failure"]),
-        ...jobs(8, "2026-11-18T00:00:00Z", null),
+        // The started job is not the first job on the page, so a selector that
+        // reads only the first job would miss it.
+        ...jobs(8, null, "2026-11-18T00:00:00Z"),
         ...changeset("a", blobA),
       },
       { a: blobA },
