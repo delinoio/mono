@@ -137,13 +137,18 @@ func defaultLinuxGuestRuntime(goos, vzKernel, vzRootfs string) (linuxGuestRuntim
 // noSandboxProcessRuntimeSkip returns the skip reason of a stack that creates
 // no sandbox and selects no runtime, or "" when the host can run it. Such a
 // stack still starts its agent with the process runtime, which exists only on
-// Linux and macOS hosts: on a Windows host the agent fails at startup, after
-// the binaries are built and the test database is created.
+// Linux and macOS hosts: on any other host (Windows, FreeBSD and so on) the
+// agent either fails to build or fails at startup, after the binaries are
+// built and the test database is created. The guard is an allowlist of the
+// supported hosts, so a new GOOS is skipped until the process runtime supports
+// it.
 func noSandboxProcessRuntimeSkip(goos string) string {
-	if goos == "windows" {
+	switch goos {
+	case "linux", "darwin":
+		return ""
+	default:
 		return "the agent process runtime needs a Linux or macOS host, even for a test that creates no sandbox (" + goos + " host)"
 	}
-	return ""
 }
 
 // findModuleRoot returns the directory of the root go.mod. When go env fails,
@@ -429,14 +434,25 @@ func (l *logSink) findAgentChannelEvent(name, deviceID string, want agentChannel
 	return 0, false
 }
 
+// agentChannelEventScan searches the log for a channel event from position, as
+// (*logSink).findAgentChannelEvent does.
+type agentChannelEventScan func(name, deviceID string, want agentChannelEvent, position int) (int, bool)
+
 func (l *logSink) waitForAgentChannelEvent(ctx context.Context, name, deviceID string, want agentChannelEvent, position int) (int, error) {
+	return l.waitForAgentChannelEventWith(ctx, l.findAgentChannelEvent, name, deviceID, want, position)
+}
+
+// waitForAgentChannelEventWith is the wait loop of waitForAgentChannelEvent
+// with the log scan injected, so that tests can order a context ending after
+// the waiter entered the scan.
+func (l *logSink) waitForAgentChannelEventWith(ctx context.Context, scan agentChannelEventScan, name, deviceID string, want agentChannelEvent, position int) (int, error) {
 	ticker := time.NewTicker(logWaitInterval)
 	defer ticker.Stop()
 	for {
 		if err := pollPhaseContextErr(ctx); err != nil {
 			return 0, fmt.Errorf("waiting for process %s to log %s for device %s from log position %d: %w", name, want, deviceID, position, err)
 		}
-		next, found := l.findAgentChannelEvent(name, deviceID, want, position)
+		next, found := scan(name, deviceID, want, position)
 		// The scan can outlast the context, so check again before reporting a match.
 		if err := pollPhaseContextErr(ctx); err != nil {
 			return 0, fmt.Errorf("waiting for process %s to log %s for device %s from log position %d: %w", name, want, deviceID, position, err)
@@ -551,8 +567,14 @@ func (s processStopper) stopProcess(r cleanupReporter, p *proc) {
 // process exits, it closes both log writers and waits for their scanners
 // before it closes the done channel of the process.
 func launchProcess(logs *logSink, name string, env []string, bin string, args ...string) (*proc, error) {
+	return launchProcessEnviron(logs, name, append(os.Environ(), env...), bin, args...)
+}
+
+// launchProcessEnviron is launchProcess with the complete environment of the
+// child: it does not add the environment of the test run.
+func launchProcessEnviron(logs *logSink, name string, environ []string, bin string, args ...string) (*proc, error) {
 	cmd := exec.Command(bin, args...)
-	cmd.Env = append(os.Environ(), env...)
+	cmd.Env = environ
 	// Descendants can keep the output pipes open after the direct child exits.
 	cmd.WaitDelay = 2 * time.Second
 	stdout, stdoutDone := logs.writer(name)
@@ -588,7 +610,50 @@ func startProcess(t *testing.T, logs *logSink, name string, env []string, bin st
 // running until its owner cleans up.
 func startProcessFor(t, owner *testing.T, logs *logSink, name string, env []string, bin string, args ...string) *proc {
 	t.Helper()
-	p, err := launchProcess(logs, name, env, bin, args...)
+	return startProcessEnvironFor(t, owner, logs, name, append(os.Environ(), env...), bin, args...)
+}
+
+// apiChildEnviron returns the environment of a control plane child: the
+// environment of the test run without its OpenTelemetry settings, followed by
+// env, so a fixture's own OTEL_* variable reaches the child.
+//
+// The control plane reads OTEL_* variables through the OpenTelemetry SDK, so
+// an inherited malformed OTEL_RESOURCE_ATTRIBUTES stops it before it becomes
+// healthy, and an inherited OTLP endpoint enables log or metric export that
+// the fixture did not ask for. The environment names are case-insensitive on
+// Windows only.
+func apiChildEnviron(parent, env []string) []string {
+	out := make([]string, 0, len(parent)+len(env))
+	for _, kv := range parent {
+		if !isOTelEnvEntry(kv) {
+			out = append(out, kv)
+		}
+	}
+	return append(out, env...)
+}
+
+// isOTelEnvEntry reports whether the "NAME=value" entry sets a variable whose
+// name starts with OTEL_.
+func isOTelEnvEntry(kv string) bool {
+	if runtime.GOOS == "windows" {
+		kv = strings.ToUpper(kv)
+	}
+	return strings.HasPrefix(kv, "OTEL_")
+}
+
+// startAPIProcess starts a control plane child with apiChildEnviron and keeps
+// it running until its owner cleans up. Every start of the control plane (the
+// first start, the retries on new ports and the restart) uses it.
+func startAPIProcess(t, owner *testing.T, logs *logSink, name string, env []string, bin string) *proc {
+	t.Helper()
+	return startProcessEnvironFor(t, owner, logs, name, apiChildEnviron(os.Environ(), env), bin)
+}
+
+// startProcessEnvironFor is startProcessFor with the complete environment of
+// the child.
+func startProcessEnvironFor(t, owner *testing.T, logs *logSink, name string, environ []string, bin string, args ...string) *proc {
+	t.Helper()
+	p, err := launchProcessEnviron(logs, name, environ, bin, args...)
 	if err != nil {
 		t.Fatalf("start %s: %v", name, err)
 	}
@@ -646,7 +711,8 @@ func newStack(t *testing.T, opts ...stackOptions) *stack {
 	runtimeEnv := o.agentEnv
 	if runtimeEnv == nil && o.noSandboxes {
 		// Skip before buildBinaries and the test database, which the agent
-		// startup failure on a Windows host would otherwise waste.
+		// build or startup failure on an unsupported host would otherwise
+		// waste.
 		if reason := noSandboxProcessRuntimeSkip(runtime.GOOS); reason != "" {
 			t.Skip(reason)
 		}
@@ -914,7 +980,7 @@ func (s *stack) startAPI(env []string) {
 		if attempt > 1 {
 			name = fmt.Sprintf("api-attempt%d", attempt)
 		}
-		s.api = startProcess(s.t, s.logs, name, s.apiEnv, filepath.Join(s.bins, "ownsand-api"))
+		s.api = startAPIProcess(s.t, s.t, s.logs, name, s.apiEnv, filepath.Join(s.bins, "ownsand-api"))
 		// A 200 counts only after this process logged server_started for the
 		// chosen address, so another server that took the port cannot stand in
 		// for a control plane that is still loading its configuration or that
@@ -944,7 +1010,7 @@ func (s *stack) restartAPI(t *testing.T) {
 	t.Helper()
 	s.apiRestarts++
 	name := fmt.Sprintf("api-restarted%d", s.apiRestarts)
-	s.api = startProcessFor(t, s.t, s.logs, name, s.apiEnv, filepath.Join(s.bins, "ownsand-api"))
+	s.api = startAPIProcess(t, s.t, s.logs, name, s.apiEnv, filepath.Join(s.bins, "ownsand-api"))
 	addr := strings.TrimPrefix(s.apiURL, "http://")
 	owned := func() bool { return s.logs.hasServerStarted(name, addr) }
 	if err := pollReadyWhile(s.apiURL+"/healthz", healthStartupBudget, s.api.done, owned); err != nil {
@@ -1001,16 +1067,39 @@ func pollHealthyWhile(url string, budget time.Duration, exited <-chan struct{}) 
 var errNotOwned = errors.New("answered 200 before the process reported that it owns the listener")
 
 // pollReadyWhile is pollHealthyWhile with a process-ownership check: when
-// owned is not nil, a 200 counts only after owned reports true. owned is how
-// the caller shows that the probed process itself bound the listener, for
-// example by its "server_started" log record, so a 200 from another server
-// that holds the address does not count even before the probed process has
-// exited. Readiness requires the ownership check to finish before the deadline.
+// owned is not nil, a 200 counts only when the probe that received it started
+// after owned reported true. owned is how the caller shows that the probed
+// process itself bound the listener, for example by its "server_started" log
+// record, so a 200 from another server that holds the address does not count
+// even before the probed process has exited, and neither does a 200 that
+// answers a probe that was already in flight when the record appeared.
+// Readiness requires the ownership check to finish before the deadline.
+//
+// Every probe of the ownership-gated path uses a connection that the probe
+// opens itself (see freshProbeTransport), so a connection that the client
+// opened before the probed process bound the address cannot carry the answer.
 //
 // Process exit cancels any active probe. The poller checks for exit before
 // starting a probe, after it returns, and before accepting readiness or
 // reporting a timeout. A timeout keeps the last useful probe result.
 func pollReadyWhile(url string, budget time.Duration, exited <-chan struct{}, owned func() bool) error {
+	return pollReadyWith(url, budget, exited, owned, freshProbeTransport)
+}
+
+// freshProbeTransport returns a transport that opens a new connection for
+// every request and keeps none, unlike http.DefaultTransport, which pools
+// connections to the address across probes.
+func freshProbeTransport() http.RoundTripper {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.DisableKeepAlives = true
+	return t
+}
+
+// pollReadyWith is pollReadyWhile with the transport of the ownership-gated
+// probes. newTransport runs once per probe, after the ownership check of that
+// probe. Without an ownership check, pollReadyWith probes with
+// http.DefaultClient and does not call newTransport.
+func pollReadyWith(url string, budget time.Duration, exited <-chan struct{}, owned func() bool, newTransport func() http.RoundTripper) error {
 	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
 	if exited != nil {
@@ -1039,17 +1128,41 @@ func pollReadyWhile(url string, budget time.Duration, exited <-chan struct{}, ow
 		if err := processExit(); err != nil {
 			return err
 		}
+		// ownedProbe is true when the process owned the listener before this
+		// probe started. An answer to any other probe cannot show that the
+		// process gave it, however the ownership check turns out meanwhile.
+		ownedProbe := owned == nil
+		client := http.DefaultClient
+		if owned != nil {
+			ownedProbe = owned()
+			if err := processExit(); err != nil {
+				return err
+			}
+			if err := pollPhaseContextErr(ctx); err != nil {
+				// The ownership check used the budget. Keep the last probe
+				// result when there is one.
+				if lastErr != nil {
+					err = lastErr
+				}
+				return fmt.Errorf("not healthy within %s: %w", budget, err)
+			}
+			client = &http.Client{Transport: newTransport()}
+		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		if err != nil {
 			return err
 		}
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := client.Do(req)
+		if owned != nil {
+			client.CloseIdleConnections()
+		}
 		if err == nil {
 			resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				lastErr = errNotOwned
-			} else {
+			switch {
+			case resp.StatusCode != http.StatusOK:
 				lastErr = fmt.Errorf("unexpected status %d", resp.StatusCode)
+			case !ownedProbe:
+				lastErr = errNotOwned
 			}
 		} else if ctx.Err() == nil || lastErr == nil {
 			// Cancellation provides no new probe result. Keep any earlier result.
@@ -1058,10 +1171,7 @@ func pollReadyWhile(url string, budget time.Duration, exited <-chan struct{}, ow
 		if err := processExit(); err != nil {
 			return err
 		}
-		if err == nil && resp.StatusCode == http.StatusOK && (owned == nil || owned()) {
-			if err := processExit(); err != nil {
-				return err
-			}
+		if err == nil && resp.StatusCode == http.StatusOK && ownedProbe {
 			if err := pollPhaseContextErr(ctx); err != nil {
 				return fmt.Errorf("not healthy within %s: %w", budget, err)
 			}

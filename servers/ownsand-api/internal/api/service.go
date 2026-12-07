@@ -189,6 +189,10 @@ type Service struct {
 	// undispatchedResumes holds the automatic resume attempts whose marker
 	// write failed before dispatch (see enqueueBillingResume).
 	undispatchedResumes undispatchedResumes
+	// undispatchedCallerPauses holds the caller pause attempts that never
+	// reached dispatch and whose marker clean-up failed (see
+	// releaseUndispatchedCallerPause).
+	undispatchedCallerPauses undispatchedCallerPauses
 }
 
 // LeaseHolder reports whether this instance holds the instance lease.
@@ -470,6 +474,20 @@ func errRateLimited(retry time.Duration) error {
 func (s *Service) internal(ctx context.Context, op string, err error) error {
 	if ce := new(connect.Error); errors.As(err, &ce) {
 		return err
+	}
+	// A connection attempt that reached its own connect timeout carries
+	// context.DeadlineExceeded as its cause, but the request deadline did not
+	// run out. While the request context is live it is an internal failure
+	// that operators must see in the log. Once the request context has ended,
+	// that end is the status of the request, so fall through to the checks
+	// below with the request context error.
+	if isConnectTimeout(err) {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			err = ctxErr
+		} else {
+			s.Logger.ErrorContext(ctx, "internal_error", slog.String("op", op), slog.Any("error", err))
+			return connect.NewError(connect.CodeInternal, errors.New("internal error"))
+		}
 	}
 	// A deadline that ran out is not a cancellation: report it as
 	// deadline_exceeded so callers can tell a slow request from an abandoned

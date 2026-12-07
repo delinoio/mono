@@ -386,6 +386,9 @@ type faultConn struct {
 	failProbe, failUnlock int
 	// failPing makes Ping fail, as for a connection that no longer answers.
 	failPing bool
+	// cancelOnProbe, when set, runs when a probe fails, as for a context that
+	// ends while the statement runs.
+	cancelOnProbe context.CancelFunc
 }
 
 type errRow struct{ err error }
@@ -400,8 +403,12 @@ func (c *faultConn) QueryRow(ctx context.Context, sql string, args ...any) pgx.R
 	if fail {
 		c.failProbe--
 	}
+	cancel := c.cancelOnProbe
 	c.mu.Unlock()
 	if fail {
+		if cancel != nil {
+			cancel()
+		}
 		return errRow{errInjected}
 	}
 	return c.slotConn.QueryRow(ctx, sql, args...)
@@ -632,4 +639,180 @@ func TestDeadConnectionIsClosed(t *testing.T) {
 	if s.conn != nil || len(s.held) != 0 || len(s.suspect) != 0 {
 		t.Fatal("a dead connection stayed open or kept slot state")
 	}
+}
+
+// endIdleConnection makes the next probe on the cached connection of s fail
+// with a connection that no longer answers, as after an idle session timeout.
+func endIdleConnection(fc *faultConn) {
+	fc.mu.Lock()
+	defer fc.mu.Unlock()
+	fc.failProbe = 1
+	fc.failPing = true
+}
+
+func TestIdleDeadConnectionReconnectsOnTheNextLock(t *testing.T) {
+	t.Parallel()
+	s, fc, probe, namespace := newFaultServer(t)
+	release, err := s.lock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if s.conn == nil || len(s.held) != 0 {
+		t.Fatal("the final release closed the connection or kept a slot")
+	}
+	generation := s.generation
+	endIdleConnection(fc)
+	release, err = s.lock(t.Context())
+	if err != nil {
+		t.Fatalf("lock after the idle session ended: %v", err)
+	}
+	if s.generation != generation+1 {
+		t.Fatalf("connection generation = %d, want %d", s.generation, generation+1)
+	}
+	if len(s.held) != 1 {
+		t.Fatalf("held slots = %d, want 1", len(s.held))
+	}
+	var held int32
+	for slot := range s.held {
+		held = slot
+	}
+	if !lockedElsewhere(t, probe, namespace, held) {
+		t.Fatal("the slot of the reconnected session is not locked")
+	}
+	release()
+	if len(s.held) != 0 || lockedElsewhere(t, probe, namespace, held) {
+		t.Fatal("the release did not free the slot on the new session")
+	}
+}
+
+func TestDeadConnectionWithActiveHoldsStillFails(t *testing.T) {
+	t.Parallel()
+	s, fc, _, _ := newFaultServer(t)
+	release, err := s.lock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	generation := s.generation
+	endIdleConnection(fc)
+	if _, err := s.lock(t.Context()); err == nil || err.Error() != "take a slot advisory lock failed" {
+		t.Fatalf("lock on a dead session with an active hold = %v, want the probe error", err)
+	}
+	if s.conn != nil || len(s.held) != 0 {
+		t.Fatal("the dead connection stayed open or kept slot state")
+	}
+	if s.generation != generation {
+		t.Fatal("a dead session with an active hold reconnected")
+	}
+	// The lost slot is gone with its session, so the next lock connects.
+	release2, err := s.lock(t.Context())
+	if err != nil {
+		t.Fatalf("lock after the failure: %v", err)
+	}
+	release2()
+}
+
+func TestDeadIdleConnectionWithDoneContextReturnsTheContextError(t *testing.T) {
+	t.Parallel()
+	s, fc, _, _ := newFaultServer(t)
+	release, err := s.lock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	generation := s.generation
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	endIdleConnection(fc)
+	fc.mu.Lock()
+	fc.cancelOnProbe = cancel
+	fc.mu.Unlock()
+	if _, err := s.lock(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("lock with a context that ends during the probe = %v, want the canceled error", err)
+	}
+	if s.generation != generation {
+		t.Fatal("a done context reconnected")
+	}
+}
+
+func TestFailedProbeOnAnsweringIdleConnectionDoesNotReconnect(t *testing.T) {
+	t.Parallel()
+	s, fc, _, _ := newFaultServer(t)
+	release, err := s.lock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	generation := s.generation
+	fc.mu.Lock()
+	fc.failProbe = 1
+	fc.mu.Unlock()
+	if _, err := s.lock(t.Context()); err == nil || err.Error() != "take a slot advisory lock failed" {
+		t.Fatalf("lock with a failing probe = %v, want the probe error", err)
+	}
+	if s.conn == nil || s.generation != generation {
+		t.Fatal("a failed probe on an answering connection closed it or reconnected")
+	}
+}
+
+// TestIdleSessionTimeoutEndsTheCachedSession ends the unused slot session
+// with a server-side idle session timeout, as in a long-running test process.
+func TestIdleSessionTimeoutEndsTheCachedSession(t *testing.T) {
+	t.Parallel()
+	admin := adminURL(t)
+	config, err := pgxpool.ParseConfig(admin)
+	if err != nil {
+		t.Fatal("invalid admin database URL")
+	}
+	cc := config.ConnConfig.Copy()
+	if cc.RuntimeParams == nil {
+		cc.RuntimeParams = map[string]string{}
+	}
+	cc.RuntimeParams["idle_session_timeout"] = "300ms"
+	s := &server{config: cc, namespace: rand.Int32(), held: map[int32]bool{}, suspect: map[int32]bool{}}
+	t.Cleanup(func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.conn != nil {
+			s.closeLocked()
+		}
+	})
+	probeConfig := config.ConnConfig.Copy()
+	probeConfig.Database = coordinationDatabase
+	probe, err := pgx.ConnectConfig(t.Context(), probeConfig)
+	if err != nil {
+		t.Fatal("connect the probe session failed")
+	}
+	t.Cleanup(func() { _ = probe.Close(context.Background()) })
+
+	release, err := s.lock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	var pid int32
+	if err := s.conn.QueryRow(t.Context(), "SELECT pg_backend_pid()").Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	// Wait for the server to end the unused session.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var n int
+		if err := probe.QueryRow(t.Context(), "SELECT count(*) FROM pg_stat_activity WHERE pid = $1", pid).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the idle session timeout did not end the unused slot session")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	release, err = s.lock(t.Context())
+	if err != nil {
+		t.Fatalf("lock after the unused session ended: %v", err)
+	}
+	release()
 }

@@ -13,6 +13,7 @@ import (
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/accounts/accountstest"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
@@ -39,7 +40,11 @@ func (f *linkAttemptFixture) cachedStatus(t *testing.T, orgID string) billing.St
 
 func TestBillingPollDefersFirstLink(t *testing.T) {
 	t.Parallel()
-	f := newLinkAttemptFixture(t, "first-link-owner")
+	// Only the explicit polls below may read the status feed. The poll at
+	// worker start runs as soon as the instance holds the lease. It could
+	// apply the deferred ALLOWED status before the pre-resume assertions, or
+	// consume it before the replacement poll that must apply it.
+	f := newLinkAttemptFixture(t, "first-link-owner", func(o *app.Options) { o.ManualBillingStatusPoll = true })
 	before := linkedOrg(t, f.env, f.fake, "before-owner", billingAccountB)
 	after := linkedOrg(t, f.env, f.fake, "after-owner", billingAccountC)
 	pollBilling(t, f.env)
@@ -88,7 +93,11 @@ func TestBillingPollDefersFirstLink(t *testing.T) {
 		t.Fatalf("CreateEnrollmentToken before resumed poll = %v, want resource_exhausted", err)
 	}
 
-	// A new worker has only the checkpoint in Postgres.
+	// A new worker has only the checkpoint in Postgres. Nothing but the held
+	// poll may have moved it past the report before the deferred one.
+	if cursor, pollTime := f.pollCheckpoint(t); cursor != f.fake.Status(before.ID).GetSequence() || !pollTime.Equal(initialPollTime) {
+		t.Fatalf("checkpoint before the resumed poll = (%d, %v), want (%d, %v)", cursor, pollTime, f.fake.Status(before.ID).GetSequence(), initialPollTime)
+	}
 	f.env.Clock.Advance(time.Second)
 	if err := f.restart().Poll(t.Context()); err != nil {
 		t.Fatal(err)

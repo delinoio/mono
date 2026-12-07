@@ -35,6 +35,14 @@ import (
 const (
 	apiTimeout   = 10 * time.Second
 	readyTimeout = 60 * time.Second
+	// logDrainTimeout bounds how long the launch waits, after the child was
+	// reaped, for its buffered output to reach the console log. A descendant
+	// that keeps the output pipe open, or a stalled log write, ends the wait.
+	logDrainTimeout = 2 * time.Second
+	// logAbandonTimeout bounds the wait for the copy to return after the pipe
+	// was closed. A copy that is still blocked in a log write after it is
+	// abandoned.
+	logAbandonTimeout = time.Second
 	// exitTimeout bounds the wait for a killed firecracker process to end.
 	exitTimeout = 10 * time.Second
 	// versionProbeTimeout bounds the "firecracker --version" capability probe.
@@ -73,6 +81,11 @@ type Runtime struct {
 	// observeRetry paces its retries after a failure (see launch).
 	waitExit     func(pid int) error
 	observeRetry time.Duration
+	// logDrainTimeout bounds the wait for the output of an exited child to
+	// reach the console log; logAbandonTimeout bounds the further wait for a
+	// log write that is still blocked after the pipe was closed (see
+	// logCopy).
+	logDrainTimeout, logAbandonTimeout time.Duration
 	// stopRefresh ends the network policy refresh loop; refreshDone
 	// closes when it returned. Both are nil without a network manager.
 	stopRefresh context.CancelFunc
@@ -209,6 +222,7 @@ func newRuntime(opts Options, hostCleanup func() error) (*Runtime, error) {
 		stopTimeout:   exitTimeout,
 		launchProcess: launcher.StartContext,
 		waitExit:      waitExitNoReap, observeRetry: observeRetryDelay,
+		logDrainTimeout: logDrainTimeout, logAbandonTimeout: logAbandonTimeout,
 	}
 	if opts.Network != nil {
 		ctx, cancel := context.WithCancel(context.Background())
@@ -646,23 +660,27 @@ func (r *Runtime) startProcess(ctx context.Context, v *vm) error {
 	os.Remove(filepath.Join(v.dir, vsockSocket))
 	cmd := exec.Command(r.opts.Binary, "--api-sock", apiSocket, "--id", idPrefix+v.id)
 	cmd.Dir = v.dir
-	// One writer value for both streams: os/exec then uses a single pipe and
-	// one copying goroutine, and Wait returns after the copy ended, so the
-	// close below never races a write.
-	cmd.Stdout, cmd.Stderr = logf, logf
-	// Output goes through a pipe now, so a stray descendant that keeps the
-	// pipe open must not keep Wait (and v.exited) from returning.
-	cmd.WaitDelay = 5 * time.Second
+	// The child writes into a pipe whose read end the agent copies into the
+	// log itself (see logCopy), one *os.File for both streams. exec then
+	// starts no copying goroutine, so Wait returns once the child is reaped
+	// and a stalled log write cannot keep v.exited open.
+	lc, err := newLogCopy(logf)
+	if err != nil {
+		logf.Close()
+		return fmt.Errorf("fcrt: create the firecracker output pipe: %w", err)
+	}
+	cmd.Stdout, cmd.Stderr = lc.w, lc.w
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := r.launchProcess(ctx, cmd); err != nil {
-		logf.Close()
+		lc.abort()
 		return fmt.Errorf("fcrt: start firecracker: %w", err)
 	}
+	lc.started()
 	exited := make(chan struct{})
 	l := &launch{
 		pid: cmd.Process.Pid, exited: exited, observe: r.waitExit,
 		wait:   func() { cmd.Wait() },
-		finish: func() { logf.Close() },
+		finish: func() { lc.finish(r.logger, v.id, r.logDrainTimeout, r.logAbandonTimeout) },
 	}
 	v.mu.Lock()
 	v.cmd, v.launch, v.exited = cmd, l, exited

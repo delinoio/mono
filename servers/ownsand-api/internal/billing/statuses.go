@@ -75,6 +75,12 @@ type StatusOptions struct {
 	// not start the background scan, not even the one at worker start
 	// (tests). Production leaves it false.
 	ManualLinkPresence bool
+	// ManualPoll leaves status polls to the caller: Run does not start the
+	// poll loop, so neither the first poll on a held lease nor an interval
+	// or KickPoll poll happens. Poll stays callable. Run still records due
+	// suspensions, retries unlinks and refreshes metrics (tests). Production
+	// leaves it false.
+	ManualPoll bool
 	// ManualUnlinkRetry leaves pending unlink retries to the caller: Run
 	// starts no automatic retry batch, not even the one in its first
 	// iteration on a held lease, so a fixture that stages an expired attempt
@@ -101,6 +107,7 @@ type Statuses struct {
 	writeOwnerUnlinks bool
 	whileHeld         func(func(*lease.Period)) bool
 	manualPresence    bool
+	manualPoll        bool
 	manualUnlinkRetry bool
 
 	pollMu sync.Mutex
@@ -140,7 +147,7 @@ func NewStatuses(opts StatusOptions) *Statuses {
 	return &Statuses{
 		db: opts.DB, logger: opts.Logger, now: opts.Now, ownership: opts.Ownership, client: opts.Client, timing: timing,
 		metrics: newStatusMetrics(opts.Metrics), kick: make(chan struct{}, 1), staleLogged: map[string]time.Time{},
-		writeOwnerUnlinks: opts.WriteOwnerUnlinks, whileHeld: opts.WhileHeld, manualPresence: opts.ManualLinkPresence,
+		writeOwnerUnlinks: opts.WriteOwnerUnlinks, whileHeld: opts.WhileHeld, manualPresence: opts.ManualLinkPresence, manualPoll: opts.ManualPoll,
 		manualUnlinkRetry: opts.ManualUnlinkRetry,
 		run:               runSeams{now: time.Now, newTimer: newWorkerTimer},
 	}
@@ -675,7 +682,9 @@ func (s *Statuses) Run(ctx context.Context) {
 	var workers sync.WaitGroup
 	defer workers.Wait()
 	if s.client != nil {
-		workers.Go(func() { s.runPolls(ctx) })
+		if !s.manualPoll {
+			workers.Go(func() { s.runPolls(ctx) })
+		}
 		if !s.manualPresence {
 			workers.Go(func() { s.runLinkPresence(ctx) })
 		}

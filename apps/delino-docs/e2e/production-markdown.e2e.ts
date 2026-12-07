@@ -235,15 +235,47 @@ const homeSiblingLinks = [
   { bundleDir: "ko/", link: "[delino.io](https://delino.io/ko/)" },
 ];
 
+/** Returns whether a Markdown text has a line that ends with ` | <link>`. */
+function hasSiblingLinkLine(text: string, link: string): boolean {
+  return text.split("\n").some((line) => line.endsWith(` | ${link}`));
+}
+
+/**
+ * Returns the problems of the sibling link of one home page in an aggregate
+ * bundle: a missing section for `homeUrl`, or a section without the link. A
+ * link in the section of another page does not count.
+ */
+export function homeSiblingLinkProblems(
+  llmsFull: string,
+  homeUrl: string,
+  link: string,
+): string[] {
+  const section = extractBundleSection(llmsFull, homeUrl);
+  if (section === undefined) {
+    return [`llms-full.txt must have a section for ${homeUrl}`];
+  }
+  if (!hasSiblingLinkLine(section, link)) {
+    return [`the ${homeUrl} section must link to ${link}`];
+  }
+  return [];
+}
+
 async function checkHomeSiblingLinks(outDir: string) {
   for (const { bundleDir, link } of homeSiblingLinks) {
-    for (const file of [`${bundleDir}index.md`, `${bundleDir}llms-full.txt`]) {
-      const text = await readFile(join(outDir, file), "utf8");
-      assert.ok(
-        text.split("\n").some((line) => line.endsWith(` | ${link}`)),
-        `${file} must link to ${link}`,
-      );
-    }
+    const page = `${bundleDir}index.md`;
+    assert.ok(
+      hasSiblingLinkLine(await readFile(join(outDir, page), "utf8"), link),
+      `${page} must link to ${link}`,
+    );
+    assert.deepEqual(
+      homeSiblingLinkProblems(
+        await readFile(join(outDir, `${bundleDir}llms-full.txt`), "utf8"),
+        siteUrl(`/${page}`),
+        link,
+      ),
+      [],
+      `${bundleDir}llms-full.txt must link its home section to ${link}`,
+    );
   }
 }
 
@@ -623,5 +655,34 @@ describe("bundle content problems", () => {
       ),
       [],
     );
+  });
+});
+
+describe("home sibling link problems", () => {
+  const enHome = `${siteOrigin}/index.md`;
+  const koHome = `${siteOrigin}/ko/index.md`;
+  const enLink = "[delino.io](https://delino.io)";
+  const koLink = "[delino.io](https://delino.io/ko/)";
+  const guideUrl = `${siteOrigin}/ko/guide/introduction.md`;
+  const section = (url: string, body: string) =>
+    `---\nurl: ${url}\n---\n\n# Title\n\n${body}\n\n`;
+  const heroLine = (link: string) => `Delino | ${link}`;
+
+  test("accepts the expected link in the home section", () => {
+    const bundle =
+      section(enHome, heroLine(enLink)) + section(koHome, heroLine(koLink));
+    assert.deepEqual(homeSiblingLinkProblems(bundle, enHome, enLink), []);
+    assert.deepEqual(homeSiblingLinkProblems(bundle, koHome, koLink), []);
+  });
+
+  test("rejects an unprefixed link in the Korean home section when another section has the Korean link", () => {
+    const bundle =
+      section(koHome, heroLine(enLink)) + section(guideUrl, heroLine(koLink));
+    assert.notDeepEqual(homeSiblingLinkProblems(bundle, koHome, koLink), []);
+  });
+
+  test("rejects a bundle without the home section", () => {
+    const bundle = section(guideUrl, heroLine(koLink));
+    assert.notDeepEqual(homeSiblingLinkProblems(bundle, koHome, koLink), []);
   });
 });

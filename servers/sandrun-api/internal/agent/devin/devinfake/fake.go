@@ -252,8 +252,13 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			AcceptorID string `json:"acceptor_id"`
 			Message    string `json:"message"`
 		}
+		// Claim and release calls tolerate a missing or unreadable body, as the
+		// fake always has. Only the operator-message route rejects a body that
+		// does not decode, so a client that sends a non-string message fails in
+		// tests as it would against a strict API.
+		var decodeErr error
 		if r.Method == http.MethodPost {
-			_ = json.NewDecoder(r.Body).Decode(&body)
+			decodeErr = json.NewDecoder(r.Body).Decode(&body)
 		}
 		switch {
 		case r.Method == http.MethodGet && action == "":
@@ -308,6 +313,11 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNoContent)
 		case r.Method == http.MethodPost && action == "operator-message":
 			f.messageAttempts[sid]++
+			if decodeErr != nil {
+				// A rejected body leaves the message history unchanged.
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid operator-message body"})
+				return
+			}
 			if f.dropMsgReply {
 				// The message is delivered and the connection closes without a
 				// reply, which the client sees as an error without a status.

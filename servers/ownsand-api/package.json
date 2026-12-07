@@ -23,6 +23,6 @@
     "build": "go build -buildvcs=false -o dist/ownsand-api ./cmd/ownsand-api",
     "dev": "node ../../scripts/dev/with-infisical.mjs --path=/servers/ownsand-api -- node scripts/dev.mjs",
     "lint": "go vet ./...",
-    "test": "go test ./... && node --test \"scripts/*.test.mjs\""
+    "test": "go test -count=1 ./... && node --test \"scripts/*.test.mjs\""
   }
 }

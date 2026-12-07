@@ -547,6 +547,15 @@ test("string deployable names that fail the pattern still fail", () => {
   }
 });
 
+// A complete `github-release` deploy field.
+const githubRelease = (binary, fields = {}) => ({
+  target: DeployTarget.GithubRelease,
+  binary,
+  platforms: ["linux-amd64", "darwin-arm64", "windows-arm64"],
+  licenseFiles: ["LICENSE"],
+  ...fields,
+});
+
 // A deployable of each kind with the package name, for the name rule tests.
 const namedDeployables = (name) => ({
   [DeployTarget.VPS]: pkg("servers/api", {
@@ -556,6 +565,10 @@ const namedDeployables = (name) => ({
   [DeployTarget.CloudflarePages]: pkg("apps/web", {
     name,
     deploy: { target: DeployTarget.CloudflarePages, project: "web" },
+  }),
+  [DeployTarget.GithubRelease]: pkg("cmds/tool", {
+    name,
+    deploy: githubRelease("tool"),
   }),
 });
 
@@ -620,12 +633,18 @@ test("check and the --check CLI reject a deployable name with consecutive dots",
   const cases = [
     ["servers/a..b", vps("api")],
     ["apps/a..b", { target: DeployTarget.CloudflarePages, project: "web" }],
+    // Workspace discovery reads `cmds/` packages only from fixed directories,
+    // so the binary package uses one of them and takes the name `a..b`.
+    ["cmds/sandrun", githubRelease("tool")],
   ];
   for (const [dir, deploy] of cases) {
     const workDir = mkdtempSync(join(tmpdir(), "deploy-plan-dots-"));
     try {
       mkdirSync(join(workDir, ".changeset"));
       writeFileSync(join(workDir, ".changeset", "brave-cats.md"), "---\n---\n");
+      // `check` reads the license file of a binary release, so a regular file
+      // keeps the name rule the only failure.
+      writeFileSync(join(workDir, "LICENSE"), "license\n");
       mkdirSync(join(workDir, dir), { recursive: true });
       writeFileSync(
         join(workDir, dir, "package.json"),
@@ -646,6 +665,30 @@ test("check and the --check CLI reject a deployable name with consecutive dots",
     } finally {
       rmSync(workDir, { recursive: true, force: true });
     }
+  }
+});
+
+test("check and the --check CLI accept a binary deployable name with a single dot", () => {
+  const cli = fileURLToPath(new URL("./deploy-plan.mjs", import.meta.url));
+  const workDir = mkdtempSync(join(tmpdir(), "deploy-plan-dot-"));
+  try {
+    mkdirSync(join(workDir, ".changeset"));
+    writeFileSync(join(workDir, ".changeset", "brave-cats.md"), "---\n---\n");
+    writeFileSync(join(workDir, "LICENSE"), "license\n");
+    // Workspace discovery reads `cmds/` packages only from fixed directories.
+    mkdirSync(join(workDir, "cmds", "sandrun"), { recursive: true });
+    writeFileSync(
+      join(workDir, "cmds", "sandrun", "package.json"),
+      JSON.stringify({ name: "a.b", deploy: githubRelease("tool") }),
+    );
+    assert.doesNotThrow(() => check(workDir));
+    const run = spawnSync(process.execPath, [cli, "--check", workDir], {
+      encoding: "utf8",
+    });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(JSON.parse(run.stdout.trim()).event, "deploy_plan_check");
+  } finally {
+    rmSync(workDir, { recursive: true, force: true });
   }
 });
 
@@ -1746,15 +1789,6 @@ test("repository deployables use the documented targets", () => {
       ],
     ],
   );
-});
-
-// A complete `github-release` deploy field.
-const githubRelease = (binary, fields = {}) => ({
-  target: DeployTarget.GithubRelease,
-  binary,
-  platforms: ["linux-amd64", "darwin-arm64", "windows-arm64"],
-  licenseFiles: ["LICENSE"],
-  ...fields,
 });
 
 const binaryWorkspace = (fields = {}, name = "tool") => [
