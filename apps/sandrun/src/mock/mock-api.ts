@@ -309,6 +309,7 @@ function emptyOrg(organizationId: string, name: string): OrgState {
       name,
       createTime: ts(),
       settings: {},
+      settingsRevision: 1n,
     }),
     members: [],
     invitations: [],
@@ -1548,6 +1549,7 @@ export function createMockTransport(
           org.organization.settings = create(OrganizationSettingsSchema, {
             maxDevSessionsPerUser: value,
           });
+          org.organization.settingsRevision += 1n;
           audit(
             org,
             AuditAction.ORGANIZATION_SETTINGS_CHANGED,
@@ -2828,7 +2830,11 @@ export function createMockTransport(
               : now() + options.watchQueueEndsAfterMs;
           for (;;) {
             requireMembership();
+            // The server starts no further event after the rotation deadline,
+            // including the rest of a buffered batch, so end the stream
+            // cleanly instead of delivering what queued up before the check.
             while (queue.length > 0) {
+              if (endAt !== undefined && now() >= endAt) return;
               yield queue.shift()!;
               requireMembership();
             }
@@ -3108,11 +3114,16 @@ export function createMockTransport(
           }
           start = index + 1;
         }
-        const end = start + size;
+        // As in the production API, a full page always returns the last event
+        // ID, even when no further event exists, so the following page can be
+        // empty. A short or empty page ends the list.
+        const pageEvents = events.slice(start, start + size);
         return {
-          events: events.slice(start, end),
+          events: pageEvents,
           nextPageToken:
-            end < events.length ? events[end - 1].auditEventId : "",
+            pageEvents.length === size
+              ? pageEvents[pageEvents.length - 1].auditEventId
+              : "",
         };
       },
     });

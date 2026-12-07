@@ -180,11 +180,25 @@ test("audits only changes to the optional organization settings limit", async ()
     );
   let events = await readSettingsEvents();
 
-  for (const { settings, expected, auditDelta } of [
-    { settings: { maxDevSessionsPerUser: 3 }, expected: 3, auditDelta: 1 },
-    { settings: { maxDevSessionsPerUser: 3 }, expected: 3, auditDelta: 0 },
-    { settings: undefined, expected: undefined, auditDelta: 1 },
-    { settings: {}, expected: undefined, auditDelta: 0 },
+  // The settings revision advances only when the limit changes.
+  const { organization: initial } =
+    await organizations.getOrganization(request);
+  expect(initial?.settingsRevision).toBe(1n);
+  for (const { settings, expected, auditDelta, revision } of [
+    {
+      settings: { maxDevSessionsPerUser: 3 },
+      expected: 3,
+      auditDelta: 1,
+      revision: 2n,
+    },
+    {
+      settings: { maxDevSessionsPerUser: 3 },
+      expected: 3,
+      auditDelta: 0,
+      revision: 2n,
+    },
+    { settings: undefined, expected: undefined, auditDelta: 1, revision: 3n },
+    { settings: {}, expected: undefined, auditDelta: 0, revision: 3n },
   ]) {
     const { organization } = await organizations.updateOrganizationSettings({
       ...update,
@@ -195,6 +209,8 @@ test("audits only changes to the optional organization settings limit", async ()
     expect(organization?.callerRole).toBe(Role.OWNER);
     expect(organization?.settings?.maxDevSessionsPerUser).toBe(expected);
     expect(stored?.settings?.maxDevSessionsPerUser).toBe(expected);
+    expect(organization?.settingsRevision).toBe(revision);
+    expect(stored?.settingsRevision).toBe(revision);
     const nextEvents = await readSettingsEvents();
     expect(nextEvents).toHaveLength(events.length + auditDelta);
     expect(nextEvents.slice(auditDelta)).toEqual(events);
@@ -269,7 +285,13 @@ test("resumes mock audit pagination after the prior event when a new event arriv
     pageToken: second.nextPageToken,
   });
   expect(last.events).toEqual(originalEvents.slice(2));
-  expect(last.nextPageToken).toBe("");
+  // The last full page still returns a token; the next page is empty.
+  expect(last.nextPageToken).toBe(originalEvents[2].auditEventId);
+  const terminal = await audit.listAuditEvents({
+    ...request,
+    pageToken: last.nextPageToken,
+  });
+  expect(terminal).toMatchObject({ events: [], nextPageToken: "" });
 
   const fresh = await audit.listAuditEvents(request);
   expect(fresh.events).toEqual([
@@ -278,6 +300,53 @@ test("resumes mock audit pagination after the prior event when a new event arriv
       targetId: MOCK_IDS.queuedJob,
     }),
   ]);
+});
+
+// Follow the page token until the list ends, as a client that reads every page.
+async function readAuditPages(
+  audit: ReturnType<typeof createClient<typeof AuditService>>,
+  organizationId: string,
+  pageSize: number,
+) {
+  const pages: string[][] = [];
+  let pageToken = "";
+  do {
+    const response = await audit.listAuditEvents({
+      organizationId,
+      pageSize,
+      pageToken,
+    });
+    pages.push(response.events.map((event) => event.auditEventId));
+    pageToken = response.nextPageToken;
+  } while (pageToken !== "" && pages.length < 10);
+  return pages;
+}
+
+test("returns the last event ID after every full audit page and none after a short page", async () => {
+  const audit = createClient(AuditService, createMockTransport());
+  const organizationId = MOCK_IDS.acme;
+  const { events } = await audit.listAuditEvents({ organizationId });
+  const ids = events.map((event) => event.auditEventId);
+  expect(ids).toHaveLength(3);
+
+  // Page size 1: three full pages and an empty terminal page.
+  expect(await readAuditPages(audit, organizationId, 1)).toEqual([
+    [ids[0]],
+    [ids[1]],
+    [ids[2]],
+    [],
+  ]);
+  // Page size 2: a short second page ends the list without a terminal page.
+  expect(await readAuditPages(audit, organizationId, 2)).toEqual([
+    [ids[0], ids[1]],
+    [ids[2]],
+  ]);
+  // Page size 3 fills the page exactly, so one empty page follows.
+  expect(await readAuditPages(audit, organizationId, 3)).toEqual([ids, []]);
+  expect(
+    (await audit.listAuditEvents({ organizationId, pageSize: 4 }))
+      .nextPageToken,
+  ).toBe("");
 });
 
 test("continues after the exact event ID when mock audit timestamps tie", async () => {
@@ -1364,6 +1433,42 @@ test("rejects an explicit empty dev session owner filter", async () => {
   expect(
     caller.devSessions.every((session) => session.ownerUserId === MOCK_USER),
   ).toBe(true);
+});
+
+test("paginates dev sessions in request ID order with a terminal empty page", async () => {
+  const sessions = createClient(DevSessionService, createMockTransport());
+  const request = {
+    organizationId: MOCK_IDS.acme,
+    includeEnded: true,
+    pageSize: 1,
+  };
+  // The seeds are inserted with the queued session first, but the request ID
+  // order puts the other (ended) session first, as the production API does.
+  const first = await sessions.listDevSessions(request);
+  expect(first.devSessions.map((s) => s.devSessionId)).toEqual([
+    MOCK_IDS.devSessionOther,
+  ]);
+  expect(first.nextPageToken).toBe(MOCK_IDS.devSessionOther);
+  const second = await sessions.listDevSessions({
+    ...request,
+    pageToken: first.nextPageToken,
+  });
+  expect(second.devSessions.map((s) => s.devSessionId)).toEqual([
+    MOCK_IDS.queuedDev,
+  ]);
+  expect(second.nextPageToken).toBe(MOCK_IDS.queuedDev);
+  const last = await sessions.listDevSessions({
+    ...request,
+    pageToken: second.nextPageToken,
+  });
+  expect(last).toMatchObject({ devSessions: [], nextPageToken: "" });
+
+  const short = await sessions.listDevSessions({ ...request, pageSize: 3 });
+  expect(short.devSessions.map((s) => s.devSessionId)).toEqual([
+    MOCK_IDS.devSessionOther,
+    MOCK_IDS.queuedDev,
+  ]);
+  expect(short.nextPageToken).toBe("");
 });
 
 test("continues the dev session list after deleting a listed session, including the cursor row", async () => {

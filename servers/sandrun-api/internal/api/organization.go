@@ -27,10 +27,15 @@ var _ sandrunv1connect.OrganizationServiceHandler = OrganizationHandler{}
 // UpdateOrganizationSettings.
 const settingsPathMaxDevSessions = "max_dev_sessions_per_user"
 
-func organizationProto(id, name string, created time.Time, role sandrunv1.Role, maxDevSessions *int32) *sandrunv1.Organization {
+// initialSettingsRevision is the settings_revision of a new organization. It
+// matches the column default of the organizations table.
+const initialSettingsRevision int64 = 1
+
+func organizationProto(id, name string, created time.Time, role sandrunv1.Role, maxDevSessions *int32, settingsRevision int64) *sandrunv1.Organization {
 	return &sandrunv1.Organization{
 		OrganizationId: id, Name: name, CreateTime: Timestamp(created), CallerRole: role,
-		Settings: &sandrunv1.OrganizationSettings{MaxDevSessionsPerUser: maxDevSessions},
+		Settings:         &sandrunv1.OrganizationSettings{MaxDevSessionsPerUser: maxDevSessions},
+		SettingsRevision: settingsRevision,
 	}
 }
 
@@ -103,7 +108,7 @@ func (h OrganizationHandler) CreateOrganization(ctx context.Context, req *connec
 		}
 	}
 	return connect.NewResponse(&sandrunv1.CreateOrganizationResponse{
-		Organization: organizationProto(orgID, name, createTime, sandrunv1.Role_ROLE_OWNER, nil),
+		Organization: organizationProto(orgID, name, createTime, sandrunv1.Role_ROLE_OWNER, nil, initialSettingsRevision),
 	}), nil
 }
 
@@ -152,15 +157,16 @@ func (s *Service) loadOrganization(ctx context.Context, c Caller) (*sandrunv1.Or
 	var name string
 	var created time.Time
 	var maxDev *int32
-	err := s.DB.Pool.QueryRow(ctx, "SELECT name, create_time, max_dev_sessions_per_user FROM organizations WHERE organization_id = $1", c.OrganizationID).
-		Scan(&name, &created, &maxDev)
+	var revision int64
+	err := s.DB.Pool.QueryRow(ctx, "SELECT name, create_time, max_dev_sessions_per_user, settings_revision FROM organizations WHERE organization_id = $1", c.OrganizationID).
+		Scan(&name, &created, &maxDev, &revision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound("organization")
 	}
 	if err != nil {
 		return nil, s.Internal(ctx, "get organization", err)
 	}
-	return organizationProto(c.OrganizationID, name, created, c.Role, maxDev), nil
+	return organizationProto(c.OrganizationID, name, created, c.Role, maxDev, revision), nil
 }
 
 func (h OrganizationHandler) GetOrganization(ctx context.Context, req *connect.Request[sandrunv1.GetOrganizationRequest]) (*connect.Response[sandrunv1.GetOrganizationResponse], error) {
@@ -184,7 +190,7 @@ func (h OrganizationHandler) ListOrganizations(ctx context.Context, req *connect
 	if err != nil {
 		return nil, err
 	}
-	rows, err := h.DB.Pool.Query(ctx, `SELECT o.organization_id::text, o.name, o.create_time, o.max_dev_sessions_per_user, m.role
+	rows, err := h.DB.Pool.Query(ctx, `SELECT o.organization_id::text, o.name, o.create_time, o.max_dev_sessions_per_user, o.settings_revision, m.role
 		FROM memberships m JOIN organizations o ON o.organization_id = m.organization_id
 		WHERE m.user_id = $1 AND o.organization_id > $2
 		ORDER BY o.organization_id LIMIT $3`, p.UserID, AfterKey(after), limit)
@@ -198,11 +204,12 @@ func (h OrganizationHandler) ListOrganizations(ctx context.Context, req *connect
 		var id, name string
 		var created time.Time
 		var maxDev *int32
+		var revision int64
 		var role int16
-		if err := rows.Scan(&id, &name, &created, &maxDev, &role); err != nil {
+		if err := rows.Scan(&id, &name, &created, &maxDev, &revision, &role); err != nil {
 			return nil, h.Internal(ctx, "list organizations", err)
 		}
-		resp.Organizations = append(resp.Organizations, organizationProto(id, name, created, sandrunv1.Role(role), maxDev))
+		resp.Organizations = append(resp.Organizations, organizationProto(id, name, created, sandrunv1.Role(role), maxDev, revision))
 		last = id
 	}
 	if err := rows.Err(); err != nil {
@@ -458,8 +465,9 @@ func (h OrganizationHandler) UpdateOrganizationSettings(ctx context.Context, req
 		var name string
 		var created time.Time
 		var oldMax *int32
-		err = tx.QueryRow(ctx, "SELECT name, create_time, max_dev_sessions_per_user FROM organizations WHERE organization_id = $1 FOR UPDATE", c.OrganizationID).
-			Scan(&name, &created, &oldMax)
+		var revision int64
+		err = tx.QueryRow(ctx, "SELECT name, create_time, max_dev_sessions_per_user, settings_revision FROM organizations WHERE organization_id = $1 FOR UPDATE", c.OrganizationID).
+			Scan(&name, &created, &oldMax, &revision)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound("organization")
 		}
@@ -476,7 +484,10 @@ func (h OrganizationHandler) UpdateOrganizationSettings(ctx context.Context, req
 		// Lowering the limit ends no existing dev session; the dev session
 		// layer checks it only in CreateDevSession.
 		if !equalOptional(oldMax, newMax) {
-			if _, err := tx.Exec(ctx, "UPDATE organizations SET max_dev_sessions_per_user = $2 WHERE organization_id = $1", c.OrganizationID, newMax); err != nil {
+			// The revision advances in the same statement as the value, under
+			// the row lock, so a read never pairs a value with another
+			// revision and the revisions of one organization never repeat.
+			if err := tx.QueryRow(ctx, "UPDATE organizations SET max_dev_sessions_per_user = $2, settings_revision = settings_revision + 1 WHERE organization_id = $1 RETURNING settings_revision", c.OrganizationID, newMax).Scan(&revision); err != nil {
 				return err
 			}
 			if err := h.WriteAudit(ctx, tx, AuditEvent{
@@ -486,7 +497,7 @@ func (h OrganizationHandler) UpdateOrganizationSettings(ctx context.Context, req
 				return err
 			}
 		}
-		resp = &sandrunv1.UpdateOrganizationSettingsResponse{Organization: organizationProto(c.OrganizationID, name, created, c.Role, newMax)}
+		resp = &sandrunv1.UpdateOrganizationSettingsResponse{Organization: organizationProto(c.OrganizationID, name, created, c.Role, newMax, revision)}
 		return nil
 	})
 	if err != nil {

@@ -761,7 +761,7 @@ func (s *Service) onAdjustment(ctx context.Context, tx pgx.Tx, observations *TxO
 		case reversalApplied:
 			out.Result = webhookApplied
 		case reversalDeferred:
-			// The grant has nothing to restore yet; the chargeback or refund
+			// The grant has no chargeback to reverse yet; the chargeback
 			// that it reverses can still arrive.
 			if err := s.storePendingAdjustment(ctx, tx, observations, ev.EventID, pendingAdj, now); err != nil {
 				return out, err
@@ -787,7 +787,7 @@ func (s *Service) onAdjustment(ctx context.Context, tx pgx.Tx, observations *TxO
 }
 
 // storePendingAdjustment stores an approved adjustment that cannot apply yet:
-// its purchase has no credit grant, or a reversal finds nothing to restore.
+// its purchase has no credit grant, or a reversal finds no chargeback to reverse.
 // The adjustment ID keeps the row unique, so a repeated delivery stores one
 // row.
 func (s *Service) storePendingAdjustment(ctx context.Context, tx pgx.Tx, observations *TxObservations, eventID string, adj pendingAdjustment, now time.Time) error {
@@ -833,18 +833,58 @@ const (
 	reversalApplied reversalOutcome = iota
 	// reversalDuplicate: credit_reversals already had the adjustment ID.
 	reversalDuplicate
-	// reversalDeferred: the grant has no refunded credit to restore.
+	// reversalDeferred: no chargeback of the grant is left to reverse.
 	reversalDeferred
 )
 
+// chargebackExposureSQL is a SQL expression for the chargeback exposure of
+// the grant that grantExpr names: the amount that the chargebacks of the grant
+// requested, minus the part of it that reversals consumed. A refund is not a
+// chargeback and never counts. A row without an action (written before
+// migration 00019 or by the previous release) counts as a chargeback, with the
+// applied amount as its requested amount, so the exposure of such a grant is
+// the credit that it lost, like the cap before the migration.
+func chargebackExposureSQL(grantExpr string) string {
+	return `(COALESCE((SELECT SUM(COALESCE(r.requested_usd_micros, r.amount_usd_micros))
+			FROM credit_refunds r WHERE r.credit_grant_id = ` + grantExpr + ` AND r.action IS DISTINCT FROM 'refund'), 0)
+		- COALESCE((SELECT SUM(COALESCE(v.consumed_usd_micros, v.amount_usd_micros))
+			FROM credit_reversals v WHERE v.credit_grant_id = ` + grantExpr + `), 0))::bigint`
+}
+
+// chargebackBalances reads the chargeback accounting of a grant:
+//
+//   - exposure: what chargebacks asked for and reversals have not consumed;
+//   - outstanding: the credit that chargebacks removed and reversals have not
+//     restored, at most the credit that the grant lost.
+//
+// exposure - outstanding is the shortfall of chargebacks that the cap of the
+// grant kept from removing credit and that a reversal has not cancelled. The
+// caller holds the purchase lock and the grant row lock.
+func chargebackBalances(ctx context.Context, tx pgx.Tx, grantID string) (exposure, outstanding int64, err error) {
+	err = tx.QueryRow(ctx, `SELECT `+chargebackExposureSQL("$1::uuid")+`,
+		(COALESCE((SELECT SUM(r.amount_usd_micros) FROM credit_refunds r
+			WHERE r.credit_grant_id = $1::uuid AND r.action IS DISTINCT FROM 'refund'), 0)
+		- COALESCE((SELECT SUM(v.amount_usd_micros) FROM credit_reversals v
+			WHERE v.credit_grant_id = $1::uuid), 0))::bigint`, grantID).Scan(&exposure, &outstanding)
+	return max(exposure, 0), max(outstanding, 0), err
+}
+
 // applyReversal restores the credit of one approved chargeback_reverse to the
-// grant of its purchase: min(amount, refunded credit of the grant that is not
-// restored yet). It records the adjustment ID in credit_reversals, so a
-// repeated delivery restores nothing. It restores nothing and records nothing
-// while the grant has no refunded credit (reversalDeferred), because the
-// chargeback or refund that it reverses can still arrive. The caller holds the
-// purchase lock and the lock of acct, owns tx and passes the clock read after
-// both locks.
+// grant of its purchase. A reversal consumes at most the chargeback exposure
+// of the grant: min(amount, chargebacks not reversed yet). Of the consumed
+// amount it restores the credit that chargebacks removed and it cancels the
+// rest, which a chargeback could not remove because the cap of the grant
+// held it back. A refund of the purchase is not chargeback credit, so a
+// reversal never restores it. Afterwards, the shortfall of a later chargeback
+// that the restored credit now allows is removed (see
+// reapplyChargebackShortfalls).
+//
+// It records the adjustment ID in credit_reversals, so a repeated delivery
+// restores nothing. It restores nothing and records nothing while the grant
+// has no chargeback exposure (reversalDeferred), because the chargeback that
+// it reverses can still arrive, also when the grant lost credit to a refund.
+// The caller holds the purchase lock and the lock of acct, owns tx and passes
+// the clock read after both locks.
 func (s *Service) applyReversal(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, grantID string, adj pendingAdjustment, fromPending bool, now time.Time) (reversalOutcome, error) {
 	var refunded int64
 	if err := tx.QueryRow(ctx, `SELECT refunded_usd_micros FROM credit_grants
@@ -859,10 +899,15 @@ func (s *Service) applyReversal(ctx context.Context, tx pgx.Tx, observations *Tx
 	if done {
 		return reversalDuplicate, nil
 	}
-	amount := min(adj.Amount, refunded)
-	if amount <= 0 && adj.Amount > 0 {
+	exposure, outstanding, err := chargebackBalances(ctx, tx, grantID)
+	if err != nil {
+		return reversalDuplicate, err
+	}
+	consumed := min(adj.Amount, exposure)
+	if consumed <= 0 && adj.Amount > 0 {
 		return reversalDeferred, nil
 	}
+	amount := min(consumed, outstanding, refunded)
 	var entryID *string
 	if amount > 0 {
 		id, err := s.restoreCredit(ctx, tx, observations, acct, grantID, adj.TransactionID, amount, now)
@@ -872,7 +917,8 @@ func (s *Service) applyReversal(ctx context.Context, tx pgx.Tx, observations *Tx
 		entryID = &id
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO credit_reversals (paddle_adjustment_id, credit_grant_id, amount_usd_micros,
-			ledger_entry_id, create_time) VALUES ($1, $2, $3, $4, $5)`, adj.ID, grantID, amount, entryID, now); err != nil {
+			consumed_usd_micros, ledger_entry_id, create_time) VALUES ($1, $2, $3, $4, $5, $6)`,
+		adj.ID, grantID, amount, consumed, entryID, now); err != nil {
 		return reversalDuplicate, err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE credit_grants SET refunded_usd_micros = refunded_usd_micros - $2
@@ -885,13 +931,94 @@ func (s *Service) applyReversal(ctx context.Context, tx pgx.Tx, observations *Tx
 		slog.String("paddle_transaction_id", adj.TransactionID),
 		slog.String("paddle_adjustment_id", adj.ID),
 		slog.Int64("amount_usd_micros", amount),
+		slog.Int64("consumed_usd_micros", consumed),
 		slog.Int64("balance_after_usd_micros", acct.Balance),
 		slog.Bool("from_pending", fromPending),
 	}
 	observations.pending = append(observations.pending, func() {
 		s.logger.LogAttrs(ctx, slog.LevelInfo, "billing_credit_restored", attrs...)
 	})
+	if err := s.reapplyChargebackShortfalls(ctx, tx, observations, acct, grantID, adj.TransactionID, fromPending, now); err != nil {
+		return reversalDuplicate, err
+	}
 	return reversalApplied, nil
+}
+
+// reapplyChargebackShortfalls removes the credit that earlier chargebacks of
+// the grant asked for and that the cap of the grant held back, as far as the
+// credit that a reversal restored allows. Without it, a chargeback that
+// arrives while the grant has already lost its credit to an earlier chargeback
+// would record zero removed credit for good, and the reversal of the earlier
+// chargeback would then leave the grant whole, although the later chargeback
+// stands. The budget is the shortfall that no reversal cancelled, and at most
+// the credit that the grant still has, so a refund keeps the credit it removed
+// and the chargebacks that a reversal reversed stay reversed: the final state
+// is the one that the chronological order gives. The shortfalls apply oldest
+// first and add to the amount of their credit_refunds rows. The caller holds
+// the purchase lock, the grant row lock and the lock of acct.
+func (s *Service) reapplyChargebackShortfalls(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, grantID, transactionID string, fromPending bool, now time.Time) error {
+	var original, refunded int64
+	if err := tx.QueryRow(ctx, `SELECT original_usd_micros, refunded_usd_micros FROM credit_grants
+		WHERE credit_grant_id = $1 FOR UPDATE`, grantID).Scan(&original, &refunded); err != nil {
+		return err
+	}
+	exposure, outstanding, err := chargebackBalances(ctx, tx, grantID)
+	if err != nil {
+		return err
+	}
+	budget := min(exposure-outstanding, original-refunded)
+	if budget <= 0 {
+		return nil
+	}
+	type shortfall struct {
+		AdjustmentID string
+		Amount       int64
+	}
+	rows, err := tx.Query(ctx, `SELECT paddle_adjustment_id, requested_usd_micros - amount_usd_micros FROM credit_refunds
+		WHERE credit_grant_id = $1 AND action = 'chargeback' AND requested_usd_micros > amount_usd_micros
+		ORDER BY create_time, paddle_adjustment_id FOR UPDATE`, grantID)
+	if err != nil {
+		return err
+	}
+	shortfalls, err := pgx.CollectRows(rows, pgx.RowToStructByPos[shortfall])
+	if err != nil {
+		return err
+	}
+	for _, sf := range shortfalls {
+		if budget <= 0 {
+			break
+		}
+		take := min(budget, sf.Amount)
+		entryID, err := s.removeCredit(ctx, tx, observations, acct, grantID, transactionID, take, now)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE credit_refunds SET amount_usd_micros = amount_usd_micros + $2,
+				ledger_entry_id = COALESCE(ledger_entry_id, $3) WHERE paddle_adjustment_id = $1`,
+			sf.AdjustmentID, take, entryID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE credit_grants SET refunded_usd_micros = refunded_usd_micros + $2
+			WHERE credit_grant_id = $1`, grantID, take); err != nil {
+			return err
+		}
+		budget -= take
+		attrs := []slog.Attr{
+			slog.String("billing_account_id", acct.ID),
+			slog.String("credit_grant_id", grantID),
+			slog.String("paddle_transaction_id", transactionID),
+			slog.String("paddle_adjustment_id", sf.AdjustmentID),
+			slog.String("action", paddle.AdjustmentActionChargeback),
+			slog.Int64("amount_usd_micros", take),
+			slog.Bool("from_pending", fromPending),
+			slog.Bool("shortfall_reapplied", true),
+			slog.Int64("balance_after_usd_micros", acct.Balance),
+		}
+		observations.pending = append(observations.pending, func() {
+			s.logger.LogAttrs(ctx, slog.LevelInfo, "billing_credit_refunded", attrs...)
+		})
+	}
+	return nil
 }
 
 // pendingAdjustment is an approved adjustment of a purchase: the Paddle
@@ -933,8 +1060,12 @@ func (s *Service) applyAdjustment(ctx context.Context, tx pgx.Tx, observations *
 		}
 		entryID = &id
 	}
+	// The row keeps the action and the requested amount: a chargeback
+	// reversal restores only chargeback credit, and a chargeback that the cap
+	// held back stays eligible until a reversal frees the credit.
 	if _, err := tx.Exec(ctx, `INSERT INTO credit_refunds (paddle_adjustment_id, credit_grant_id, amount_usd_micros,
-			ledger_entry_id, create_time) VALUES ($1, $2, $3, $4, $5)`, adj.ID, grantID, amount, entryID, now); err != nil {
+			ledger_entry_id, create_time, action, requested_usd_micros) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		adj.ID, grantID, amount, entryID, now, adj.Action, adj.Amount); err != nil {
 		return false, err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE credit_grants SET refunded_usd_micros = refunded_usd_micros + $2
@@ -962,7 +1093,7 @@ func (s *Service) applyAdjustment(ctx context.Context, tx pgx.Tx, observations *
 // row in the same transaction. Refunds and chargebacks apply first, oldest
 // first, and reversals apply after them, oldest first, so a reversal finds the
 // credit that the chargeback it reverses removed. A reversal stays pending
-// while the grant has nothing to restore. The caller holds the purchase lock
+// while the grant has no chargeback to reverse. The caller holds the purchase lock
 // and the lock of acct.
 func (s *Service) applyPendingAdjustments(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, grantID, transactionID string, now time.Time) error {
 	pending, err := pendingAdjustmentsOf(ctx, tx, transactionID)
@@ -1149,7 +1280,7 @@ func (s *Service) pendingAdjustmentPurchases(ctx context.Context, cursor *string
 		JOIN credit_grants g ON g.paddle_transaction_id = p.paddle_transaction_id
 		JOIN billing_accounts a ON a.billing_account_id = g.billing_account_id
 		WHERE a.delete_time IS NULL
-		AND (NOT p.reversal OR g.refunded_usd_micros > 0)`
+		AND (NOT p.reversal OR ` + chargebackExposureSQL("g.credit_grant_id") + ` > 0)`
 	args := []any{limit}
 	if cursor != nil {
 		if wrap {
@@ -1189,13 +1320,12 @@ func (s *Service) reconcilePurchase(ctx context.Context, transactionID string) e
 		if acct.Deleted {
 			return nil
 		}
-		// A reversal that finds no refunded credit stays pending and does not
-		// count, like it does not select the purchase.
+		// A reversal that finds no chargeback exposure stays pending and does
+		// not count, like it does not select the purchase.
 		var pending int
 		if err := tx.QueryRow(ctx, `SELECT count(*) FROM (`+pendingAdjustmentRowsSQL+`) p
 			WHERE p.paddle_transaction_id = $1
-			AND (NOT p.reversal
-				OR EXISTS (SELECT 1 FROM credit_grants g WHERE g.credit_grant_id = $2::uuid AND g.refunded_usd_micros > 0))`,
+			AND (NOT p.reversal OR `+chargebackExposureSQL("$2::uuid")+` > 0)`,
 			transactionID, grantID).Scan(&pending); err != nil {
 			return err
 		}
