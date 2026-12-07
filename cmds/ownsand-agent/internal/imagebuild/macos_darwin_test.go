@@ -392,7 +392,10 @@ func TestDownloadRestoreImageHonorsCancelDuringLookup(t *testing.T) {
 	go func() {
 		errc <- downloadRestoreImage(ctx, filepath.Join(t.TempDir(), "restore.ipsw"), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	}()
-	<-started
+	if err := waitSeamEntered(started, errc, seamEntryTimeout); err != nil {
+		cancel()
+		t.Fatalf("downloadRestoreImage: %v", err)
+	}
 	cancel()
 	select {
 	case err := <-errc:
@@ -413,7 +416,10 @@ func TestBuildAndInstallMacOSHonorsCancelDuringRestoreImageLoad(t *testing.T) {
 	go func() {
 		errc <- buildAndInstallMacOS(ctx, t.TempDir(), build, Options{IPSW: filepath.Join(build, "restore.ipsw")}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	}()
-	<-started
+	if err := waitSeamEntered(started, errc, seamEntryTimeout); err != nil {
+		cancel()
+		t.Fatalf("buildAndInstallMacOS: %v", err)
+	}
 	cancel()
 	select {
 	case err := <-errc:
