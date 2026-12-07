@@ -1135,14 +1135,48 @@ func TestAwaitGate(t *testing.T) {
 			t.Fatalf("outcome %v result %v", got, r)
 		}
 	})
+	// The timeout case runs in virtual time, so it checks the timer arm itself:
+	// an immediate gateTimedOut ends at 0ms and a helper without a timer arm
+	// ends at 40ms with the fallback result below. Both fail the 20ms check
+	// without relying on the cutoff of the test binary.
 	t.Run("never reached", func(t *testing.T) {
-		start := time.Now()
-		if got, _ := awaitGate(make(chan struct{}), make(chan int, 1), 20*time.Millisecond); got != gateTimedOut {
-			t.Fatalf("outcome %v", got)
-		}
-		if time.Since(start) > 5*time.Second {
-			t.Fatal("wait was not bounded")
-		}
+		synctest.Test(t, func(t *testing.T) {
+			const (
+				bound    = 20 * time.Millisecond
+				fallback = 2 * bound
+			)
+			observed := make(chan struct{})
+			done := make(chan int, 1)
+			// The fallback lets a helper without a timer arm return with a
+			// distinguishable outcome instead of blocking until the binary times
+			// out.
+			fallbackEnded := make(chan struct{})
+			go func() {
+				defer close(fallbackEnded)
+				time.Sleep(fallback)
+				done <- 1
+			}()
+			// The bubble ends only when every goroutine in it has ended, so wait
+			// for the fallback even when awaitGate returned before it fired.
+			defer func() { <-fallbackEnded }()
+			type result struct {
+				outcome gateOutcome
+				elapsed time.Duration
+			}
+			finished := make(chan result, 1)
+			begin := time.Now()
+			go func() {
+				outcome, _ := awaitGate(observed, done, bound)
+				finished <- result{outcome: outcome, elapsed: time.Since(begin)}
+			}()
+			got := <-finished
+			if got.outcome != gateTimedOut {
+				t.Fatalf("outcome %v, want gateTimedOut", got.outcome)
+			}
+			if got.elapsed != bound {
+				t.Fatalf("awaitGate returned after %v, want exactly the %v bound", got.elapsed, bound)
+			}
+		})
 	})
 }
 
