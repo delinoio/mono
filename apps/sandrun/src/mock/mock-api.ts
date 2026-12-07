@@ -3104,11 +3104,16 @@ export function createMockTransport(
           }
           start = index + 1;
         }
-        const end = start + size;
+        // As in the production API, a full page always returns the last event
+        // ID, even when no further event exists, so the following page can be
+        // empty. A short or empty page ends the list.
+        const pageEvents = events.slice(start, start + size);
         return {
-          events: events.slice(start, end),
+          events: pageEvents,
           nextPageToken:
-            end < events.length ? events[end - 1].auditEventId : "",
+            pageEvents.length === size
+              ? pageEvents[pageEvents.length - 1].auditEventId
+              : "",
         };
       },
     });

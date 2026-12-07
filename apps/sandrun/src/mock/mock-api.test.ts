@@ -266,7 +266,13 @@ test("resumes mock audit pagination after the prior event when a new event arriv
     pageToken: second.nextPageToken,
   });
   expect(last.events).toEqual(originalEvents.slice(2));
-  expect(last.nextPageToken).toBe("");
+  // The last full page still returns a token; the next page is empty.
+  expect(last.nextPageToken).toBe(originalEvents[2].auditEventId);
+  const terminal = await audit.listAuditEvents({
+    ...request,
+    pageToken: last.nextPageToken,
+  });
+  expect(terminal).toMatchObject({ events: [], nextPageToken: "" });
 
   const fresh = await audit.listAuditEvents(request);
   expect(fresh.events).toEqual([
@@ -275,6 +281,53 @@ test("resumes mock audit pagination after the prior event when a new event arriv
       targetId: MOCK_IDS.queuedJob,
     }),
   ]);
+});
+
+// Follow the page token until the list ends, as a client that reads every page.
+async function readAuditPages(
+  audit: ReturnType<typeof createClient<typeof AuditService>>,
+  organizationId: string,
+  pageSize: number,
+) {
+  const pages: string[][] = [];
+  let pageToken = "";
+  do {
+    const response = await audit.listAuditEvents({
+      organizationId,
+      pageSize,
+      pageToken,
+    });
+    pages.push(response.events.map((event) => event.auditEventId));
+    pageToken = response.nextPageToken;
+  } while (pageToken !== "" && pages.length < 10);
+  return pages;
+}
+
+test("returns the last event ID after every full audit page and none after a short page", async () => {
+  const audit = createClient(AuditService, createMockTransport());
+  const organizationId = MOCK_IDS.acme;
+  const { events } = await audit.listAuditEvents({ organizationId });
+  const ids = events.map((event) => event.auditEventId);
+  expect(ids).toHaveLength(3);
+
+  // Page size 1: three full pages and an empty terminal page.
+  expect(await readAuditPages(audit, organizationId, 1)).toEqual([
+    [ids[0]],
+    [ids[1]],
+    [ids[2]],
+    [],
+  ]);
+  // Page size 2: a short second page ends the list without a terminal page.
+  expect(await readAuditPages(audit, organizationId, 2)).toEqual([
+    [ids[0], ids[1]],
+    [ids[2]],
+  ]);
+  // Page size 3 fills the page exactly, so one empty page follows.
+  expect(await readAuditPages(audit, organizationId, 3)).toEqual([ids, []]);
+  expect(
+    (await audit.listAuditEvents({ organizationId, pageSize: 4 }))
+      .nextPageToken,
+  ).toBe("");
 });
 
 test("continues after the exact event ID when mock audit timestamps tie", async () => {

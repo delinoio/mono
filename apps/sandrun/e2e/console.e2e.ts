@@ -2582,7 +2582,12 @@ describe("audit", () => {
     await expect(audit.getByRole("row")).toHaveCount(3);
     await showMore.tap();
     await expect(audit.getByRole("row")).toHaveCount(4);
+    // The full last page returns a token, so one more request reads the empty
+    // terminal page, adds no row and then hides "Show more".
+    await expect(showMore).toBeVisible();
+    await showMore.tap();
     await expect(showMore).toBeHidden();
+    await expect(audit.getByRole("row")).toHaveCount(4);
     await app.screenshot("audit-paginated-order");
     expect(await auditRows(browser)).toEqual(seededRows);
   });
