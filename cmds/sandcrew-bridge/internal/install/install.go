@@ -25,6 +25,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -289,17 +290,38 @@ func regularFile(path string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
+// executableFile reports whether path is an existing regular file that a
+// process can run. With executeBit it also needs an execute permission bit.
+func executableFile(path string, executeBit bool) bool {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	return !executeBit || info.Mode().Perm()&0o111 != 0
+}
+
+// checksExecuteBit reports whether the installer verifies the execute
+// permission of the runtime executable. It does for a Unix target on a host
+// that keeps permission bits. The release host always matches the target, so
+// the host check only matters for tests that install a target of another OS:
+// a Windows file system reports no execute bits for any file, and a Windows
+// target has none to check.
+func (i *Installer) checksExecuteBit() bool {
+	return runtime.GOOS != "windows" && !strings.HasPrefix(string(i.Target), "windows-")
+}
+
 func (i *Installer) installRuntime(ctx context.Context, name pins.RuntimeName, runtimePins pins.Runtime, archive pins.RuntimeArchive) (string, error) {
 	parent := filepath.Join(i.AgentsDir, string(name))
 	final := filepath.Join(parent, runtimePins.Version)
 	root := filepath.Join(final, filepath.FromSlash(archive.Root))
+	executeBit := i.checksExecuteBit()
 	if marker(final) == archive.SHA256 {
 		node := filepath.Join(root, filepath.FromSlash(archive.Executable))
 		npm := filepath.Join(root, filepath.FromSlash(archive.NpmCli))
-		if regularFile(node) && regularFile(npm) {
+		if executableFile(node, executeBit) && regularFile(npm) {
 			return root, nil
 		}
-		i.Logger.Info("cached runtime executable or npm CLI missing or invalid", "runtime", name, "version", runtimePins.Version, "node", node, "npm", npm)
+		i.Logger.Info("cached runtime executable or npm CLI missing, not executable or invalid", "runtime", name, "version", runtimePins.Version, "node", node, "npm", npm)
 	}
 	if err := os.MkdirAll(parent, 0o700); err != nil {
 		return "", installFailed("create %s: %w", parent, err)
@@ -331,8 +353,8 @@ func (i *Installer) installRuntime(ctx context.Context, name pins.RuntimeName, r
 	stagedRoot := filepath.Join(staging, filepath.FromSlash(archive.Root))
 	stagedNode := filepath.Join(stagedRoot, filepath.FromSlash(archive.Executable))
 	stagedNpm := filepath.Join(stagedRoot, filepath.FromSlash(archive.NpmCli))
-	if !regularFile(stagedNode) || !regularFile(stagedNpm) {
-		return "", installFailed("archive %s has no regular node executable %s or npm CLI %s", archive.URL, archive.Executable, archive.NpmCli)
+	if !executableFile(stagedNode, executeBit) || !regularFile(stagedNpm) {
+		return "", installFailed("archive %s has no runnable node file %s (a regular file, with an execute permission on Unix) or no regular npm CLI %s", archive.URL, archive.Executable, archive.NpmCli)
 	}
 	if err := writeMarker(staging, archive.SHA256); err != nil {
 		return "", installFailed("mark %s: %w", final, err)

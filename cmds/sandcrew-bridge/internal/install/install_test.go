@@ -17,6 +17,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -39,6 +40,9 @@ var claude = sandcrewv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE
 // archiveFile is one entry of a fake runtime archive.
 type archiveFile struct {
 	name, body, link string
+	// mode is the file mode of a regular entry of a tar archive. Zero means
+	// 0o755.
+	mode int64
 }
 
 // symlinksSupported reports whether this platform and account can create
@@ -71,7 +75,11 @@ func tarGz(t *testing.T, files []archiveFile) []byte {
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
 	for _, f := range files {
-		header := &tar.Header{Name: f.name, Mode: 0o755, Size: int64(len(f.body)), Typeflag: tar.TypeReg}
+		mode := f.mode
+		if mode == 0 {
+			mode = 0o755
+		}
+		header := &tar.Header{Name: f.name, Mode: mode, Size: int64(len(f.body)), Typeflag: tar.TypeReg}
 		if f.link != "" {
 			header = &tar.Header{Name: f.name, Linkname: f.link, Typeflag: tar.TypeSymlink, Mode: 0o777}
 		}
@@ -478,6 +486,108 @@ func TestRepairsRuntimeCacheWhenNpmIsMissing(t *testing.T) {
 	}
 	if _, err := os.Stat(npmCli); err != nil {
 		t.Fatalf("npm script not restored: %v", err)
+	}
+}
+
+func TestRepairsRuntimeCacheWhenNodeLosesExecutePermission(t *testing.T) {
+	t.Parallel()
+	skipWithoutExecuteBits(t)
+
+	archive := nodeTarGz(t, "node-linux")
+	srv := newServer(t, archive, 0)
+	runner := &fakeRunner{}
+	installer := newInstaller(t, testPins(t, srv.URL+"/node", digest(archive)), pins.TargetLinuxAMD64, runner)
+
+	initial, err := installer.Install(context.Background(), claude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(initial.RuntimePath, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := installer.Install(context.Background(), claude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recovered != initial || srv.requests.Load() != 2 {
+		t.Fatalf("recovered install %+v, %d downloads, want a verified re-download", recovered, srv.requests.Load())
+	}
+	info, err := os.Stat(recovered.RuntimePath)
+	if err != nil || info.Mode().Perm()&0o111 == 0 {
+		t.Fatalf("restored node mode %v: %v", info, err)
+	}
+	// The restored cache is usable again and avoids a download.
+	if _, err := installer.Install(context.Background(), claude); err != nil || srv.requests.Load() != 2 {
+		t.Fatalf("third install: %v, %d downloads, want 2", err, srv.requests.Load())
+	}
+	if leftovers := installerLeftovers(t, installer.AgentsDir); len(leftovers) != 0 {
+		t.Fatalf("temporary files remain: %v", leftovers)
+	}
+}
+
+func TestArchiveWithNonExecutableNodeIsNotPublished(t *testing.T) {
+	t.Parallel()
+	skipWithoutExecuteBits(t)
+
+	archive := tarGz(t, []archiveFile{
+		{name: "node-linux/bin/node", body: "#!/bin/sh\n", mode: 0o644},
+		{name: "node-linux/lib/node_modules/npm/bin/npm-cli.js", body: "// npm\n"},
+	})
+	srv := newServer(t, archive, 0)
+	runner := &fakeRunner{}
+	installer := newInstaller(t, testPins(t, srv.URL+"/node", digest(archive)), pins.TargetLinuxAMD64, runner)
+	_, err := installer.Install(context.Background(), claude)
+	if kind := installKind(t, err); kind != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_INSTALL_FAILED {
+		t.Fatalf("kind %s, error %v", kind, err)
+	}
+	final := filepath.Join(installer.AgentsDir, "node", testVersion)
+	if got := marker(final); got != "" {
+		t.Fatalf("marker %q published", got)
+	}
+	if _, err := os.Stat(final); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("final directory exists: %v", err)
+	}
+	if leftovers := installerLeftovers(t, installer.AgentsDir); len(leftovers) != 0 {
+		t.Fatalf("temporary files remain: %v", leftovers)
+	}
+	if len(runner.npmRuns) != 0 {
+		t.Fatalf("npm ran: %v", runner.npmRuns)
+	}
+}
+
+// skipWithoutExecuteBits skips a test that needs a file system with Unix
+// permission bits. A Windows host reports none.
+func skipWithoutExecuteBits(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows file systems have no execute permission bit")
+	}
+}
+
+func TestWindowsRuntimeCacheDoesNotNeedAnExecuteBit(t *testing.T) {
+	t.Parallel()
+
+	archive := nodeZip(t, "node-win")
+	srv := newServer(t, archive, 0)
+	installer := newInstaller(t, testPins(t, srv.URL+"/node", digest(archive)), pins.TargetWindowsAMD64, &fakeRunner{})
+	result, err := installer.Install(context.Background(), claude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The ZIP entry carries no execute permission. On a host with permission
+	// bits, the Windows target must still reuse the cache.
+	if runtime.GOOS != "windows" {
+		if info, err := os.Stat(result.RuntimePath); err != nil || info.Mode().Perm()&0o111 != 0 {
+			t.Fatalf("the fixture node.exe is executable (%v, %v), so it cannot prove the Windows cache needs no execute bit", info, err)
+		}
+	}
+	for range 2 {
+		if _, err := installer.Install(context.Background(), claude); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if srv.requests.Load() != 1 {
+		t.Fatalf("%d downloads, want 1", srv.requests.Load())
 	}
 }
 
