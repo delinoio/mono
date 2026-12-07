@@ -137,6 +137,34 @@ test("obsolete source-only translations and state are rejected without deleting 
   );
 });
 
+// The fingerprint ID has no catalog key and no translated file, so only the
+// state entry makes it obsolete. The overlapping case above cannot detect a
+// generator that stops collecting obsolete state entries, because its
+// translated file reports the same ID.
+test("an obsolete state entry without a translation is rejected before generation and preserved", async (t) => {
+  const { root } = await fixture(t);
+  const statePath = join(root, "i18n/state.json");
+  const catalogPath = join(root, "i18n/messages/ko.json");
+  const state = JSON.parse(await readFile(statePath, "utf8"));
+  state.ko["messages/orphan"] = fingerprint("Orphan");
+  await writeJson(statePath, state);
+  const stateBytes = await readFile(statePath);
+  const catalogBytes = await readFile(catalogPath);
+  const data = await loadProject(root);
+  const diagnostic =
+    "ko: obsolete translation messages/orphan; remove it and its state entry explicitly.";
+  assert.deepEqual((await inspect(data)).issues, [diagnostic]);
+  await assert.rejects(
+    generate(data, () => assert.fail("no inference")),
+    (error) => {
+      assert.equal(error.message, diagnostic);
+      return true;
+    },
+  );
+  assert.deepEqual(await readFile(statePath), stateBytes);
+  assert.deepEqual(await readFile(catalogPath), catalogBytes);
+});
+
 test("declarations reject stale paths, keys, duplicates, glob patterns, and malformed sections", async (t) => {
   const { root, registry, english } = await fixture(t);
   for (const policy of [

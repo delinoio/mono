@@ -253,7 +253,7 @@
   "chat.state.resumeAgain": "重试恢复",
   "chat.state.paused": "会话已暂停，不占用 vCPU 或内存。发送消息或回应权限请求即可恢复会话。",
   "chat.state.deletion": "{deletion}。",
-  "chat.state.pausing": "会话正在暂停。暂停后，发送新消息即可恢复会话。",
+  "chat.state.pausing": "会话正在暂停。你现在就可以发送消息。暂停完成后，会话将恢复。",
   "chat.state.resumeQueued": "恢复请求正在 SandRun 中排队，等待会话所在设备有可用资源。",
   "chat.state.resuming": "正在恢复会话。",
   "chat.state.disconnected": "会话所在设备已离线。设备重新上线后，会话将继续。",
