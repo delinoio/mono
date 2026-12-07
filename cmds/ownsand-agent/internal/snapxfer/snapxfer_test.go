@@ -1558,3 +1558,114 @@ func TestImportTagsAFailedArchiveWriteAsLocal(t *testing.T) {
 		}
 	})
 }
+
+// interruptedBody delivers the bytes of its first non-empty read together with
+// err, the way a connection that resets mid-read can return n > 0 and a
+// non-EOF error from one call.
+type interruptedBody struct {
+	io.ReadCloser
+	err error
+}
+
+func (b *interruptedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if n > 0 && (err == nil || err == io.EOF) {
+		err = b.err
+	}
+	return n, err
+}
+
+// interruptingTransport wraps every response body in an interruptedBody.
+type interruptingTransport struct {
+	base http.RoundTripper
+	err  error
+}
+
+func (t *interruptingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.base.RoundTrip(req)
+	if err == nil {
+		resp.Body = &interruptedBody{ReadCloser: resp.Body, err: t.err}
+	}
+	return resp, err
+}
+
+// TestImportKeepsTheLocalWriteErrorWhenTheBodyAlsoFails checks that a read of
+// the body that returns bytes together with an interruption does not hide a
+// failed write of those bytes: the copy returns the write error, so the import
+// reports the local error, not a download interruption. A download-only
+// failure stays sanitized and a canceled import returns the context error.
+func TestImportKeepsTheLocalWriteErrorWhenTheBodyAlsoFails(t *testing.T) {
+	t.Parallel()
+	content := strings.Repeat("snapshot-", 2000)
+	b, parts := storeSnapshot(t, content, 4096)
+	const secret = "https://bucket.example/part?sig=secret"
+	run := func(t *testing.T, ctx context.Context, wrap func(*os.File) io.Writer) error {
+		tempDir := t.TempDir()
+		client := &http.Client{Transport: &interruptingTransport{base: b.srv.Client().Transport, err: errors.New("read " + secret + ": connection reset by peer")}}
+		tr := &Transfer{HTTP: client, URLs: b, Logger: quietLogger(), TempDir: tempDir, archiveWriter: wrap}
+		base := t.TempDir()
+		err := tr.Import(ctx, "snap", parts, filepath.Join(base, "content"))
+		if err == nil {
+			t.Fatal("import with an interrupted body succeeded")
+		}
+		if _, statErr := os.Stat(filepath.Join(base, "content")); statErr == nil {
+			t.Fatal("failed import left content")
+		}
+		if left, _ := os.ReadDir(tempDir); len(left) != 0 {
+			t.Fatalf("partial archive left behind: %v", left)
+		}
+		if strings.Contains(err.Error(), "sig=") {
+			t.Fatalf("err = %v, want no signed URL", err)
+		}
+		return err
+	}
+	failing := func(werr error) func(*os.File) io.Writer {
+		return func(f *os.File) io.Writer {
+			return &failingWriter{w: f, limit: 0, err: werr}
+		}
+	}
+	t.Run("out of space", func(t *testing.T) {
+		t.Parallel()
+		err := run(t, context.Background(), failing(syscall.ENOSPC))
+		var local *LocalError
+		if !errors.As(err, &local) || !IsOutOfSpace(err) || !errors.Is(err, syscall.ENOSPC) {
+			t.Fatalf("err = %v, want a local out-of-space error", err)
+		}
+	})
+	t.Run("other write error", func(t *testing.T) {
+		t.Parallel()
+		err := run(t, context.Background(), failing(syscall.EIO))
+		var local *LocalError
+		if !errors.As(err, &local) || IsOutOfSpace(err) || !errors.Is(err, syscall.EIO) {
+			t.Fatalf("err = %v, want a local error that is not out of space", err)
+		}
+	})
+	t.Run("read-only file system", func(t *testing.T) {
+		t.Parallel()
+		err := run(t, context.Background(), failing(syscall.EROFS))
+		var local *LocalError
+		if !errors.As(err, &local) || IsOutOfSpace(err) || !errors.Is(err, syscall.EROFS) {
+			t.Fatalf("err = %v, want a local read-only error", err)
+		}
+	})
+	t.Run("download only", func(t *testing.T) {
+		t.Parallel()
+		err := run(t, context.Background(), nil)
+		var local *LocalError
+		if errors.As(err, &local) || !strings.Contains(err.Error(), "download interrupted") {
+			t.Fatalf("err = %v, want a sanitized download interruption", err)
+		}
+	})
+	t.Run("canceled", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithCancel(context.Background())
+		err := run(t, ctx, func(f *os.File) io.Writer {
+			cancel()
+			return f
+		})
+		var local *LocalError
+		if !errors.Is(err, context.Canceled) || errors.As(err, &local) {
+			t.Fatalf("err = %v, want the context error", err)
+		}
+	})
+}
