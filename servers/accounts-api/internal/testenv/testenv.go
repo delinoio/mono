@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/protos/delino/accounts/v1/accountsv1connect"
@@ -127,6 +128,15 @@ type Option func(*options)
 
 type options struct {
 	minPoolConns int
+	commitFault  *dbtest.CommitFault
+}
+
+// WithCommitFault routes the connections of the application pool, which the
+// handlers and the billing service use, through fault, which can lose the
+// reply of a COMMIT. The application gets its own pool on the same database;
+// Env.DB keeps the unmodified pool for reads and setup.
+func WithCommitFault(fault *dbtest.CommitFault) Option {
+	return func(o *options) { o.commitFault = fault }
 }
 
 // WithMinPoolConns opts a fixture into a database pool of at least n
@@ -169,6 +179,23 @@ func newEnv(t testing.TB, lookup directory.Directory, resendURL string, opts []O
 		opt(&settings)
 	}
 	database := dbtest.NewWithMinPoolConns(t, settings.minPoolConns)
+	appDB := database
+	if settings.commitFault != nil {
+		cfg := database.Pool.Config()
+		settings.commitFault.Install(cfg)
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		pool, err := pgxpool.NewWithConfig(ctx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		if err := pool.Ping(ctx); err != nil {
+			t.Fatal(err)
+		}
+		// The dialer field stays nil: the pool is closed through t.Cleanup.
+		appDB = &db.DB{Pool: pool}
+	}
 	logs := &SafeBuffer{}
 	logger := slog.New(slog.NewJSONHandler(io.MultiWriter(logs), &slog.HandlerOptions{Level: slog.LevelDebug}))
 	env := &Env{
@@ -193,7 +220,7 @@ func newEnv(t testing.TB, lookup directory.Directory, resendURL string, opts []O
 		sender = resend
 	}
 	env.Billing = billing.New(billing.Config{
-		DB:                  database,
+		DB:                  appDB,
 		Paddle:              paddle.New(paddle.Config{BaseURL: env.Paddle.URL, APIKey: paddletest.APIKey}),
 		Directory:           lookup,
 		Email:               sender,
@@ -205,7 +232,7 @@ func newEnv(t testing.TB, lookup directory.Directory, resendURL string, opts []O
 		WebOrigin:           WebOrigin,
 	})
 	handler := app.Handler(app.Options{
-		DB:      database,
+		DB:      appDB,
 		Billing: env.Billing,
 		Validator: auth.NewLogtoValidator(auth.LogtoConfig{
 			Issuer: env.Issuer.URL, Audience: authtest.Audience, Logger: logger,
