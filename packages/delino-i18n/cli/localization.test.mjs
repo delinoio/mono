@@ -1652,6 +1652,73 @@ test("Markdown preserves explicit heading IDs in document order", () => {
   );
 });
 
+// Rspress 2.1.3 reads `{#id}` only from a direct text child of the heading and
+// flattens the text of emphasis, strong, strikethrough and link labels, so a
+// marker inside one of them is not an explicit anchor.
+test("Markdown rejects moving an explicit heading ID into emphasis", () => {
+  const source = "## Install {#install}\n";
+  for (const wrapped of [
+    "## **Installer {#install}**\n",
+    "## *Installer {#install}*\n",
+    "## _Installer {#install}_\n",
+    "## ***Installer {#install}***\n",
+    "## ~~Installer {#install}~~\n",
+  ])
+    assert.throws(
+      () => validateTranslation(source, wrapped, true),
+      /Translation changed protected heading IDs/u,
+      wrapped,
+    );
+  assert.throws(
+    () =>
+      validateTranslation(
+        "## [Install](/guide) {#install}\n",
+        "## [Installer {#install}](/guide)\n",
+        true,
+      ),
+    /Translation changed protected heading IDs/u,
+  );
+  validateTranslation(
+    "## [Install](/guide) {#install}\n",
+    "## [Installer](/guide) {#install}\n",
+    true,
+  );
+  // An ID in direct text keeps the anchor, next to emphasis or after it.
+  for (const direct of [
+    "## **Installer** {#install}\n",
+    "## *Install* er {#install}\n",
+    "## Installer **maintenant** {#install}\n",
+  ])
+    validateTranslation(source, direct, true);
+  validateTranslation(
+    "## `*` Install {#install}\n",
+    "## `*` **Installer** {#install}\n",
+    true,
+  );
+  // An ID that the source already wraps stays wrapped, and a literal marker in
+  // code or a delimiter that does not pair never hides a direct ID.
+  validateTranslation(
+    "## **Install {#install}**\n",
+    "## **Installer {#install}**\n",
+    true,
+  );
+  validateTranslation(
+    "## snake_case_name {#install}\n",
+    "## nom_en_serpent {#install}\n",
+    true,
+  );
+  validateTranslation(
+    "## a ** b {#install}\n",
+    "## un ** deux {#install}\n",
+    true,
+  );
+  validateTranslation(
+    "## **Install `x**` {#install}\n",
+    "## **Installer `x**` {#install}\n",
+    true,
+  );
+});
+
 test("generation and route checks preserve indented Markdown code", async (t) => {
   const { root } = await project(t);
   const sourcePath = join(root, "docs/en/index.md");
