@@ -1627,6 +1627,106 @@ describe("session list", () => {
   });
 });
 
+describe("session list after a pending first read", () => {
+  // The first list read starts before the session mutation replies, so its
+  // snapshot lacks the new session. The watch is unavailable, so only the
+  // invalidation after the mutation can reload the list.
+  test.each(["create", "restart"] as const)(
+    "reloads an uncached list whose first read began before a %s reply",
+    async (scenario) => {
+      const base = createMockTransport({ agentStepMs: 5 });
+      const mutationName =
+        scenario === "create"
+          ? "CreateSession"
+          : "RestartSessionFromTranscript";
+      const mutationGate = holdResponse();
+      const listGate = holdResponse();
+      const listSnapshotTaken = holdResponse();
+      const mutationDone = holdResponse();
+      let listRequests = 0;
+      let firstRowCount = -1;
+      const transport: Transport = {
+        ...base,
+        async unary(method, ...args) {
+          if (method.name === mutationName) {
+            await mutationGate.promise;
+            const response = await base.unary(method, ...args);
+            mutationDone.resolve();
+            return response;
+          }
+          if (method.name !== "ListSessions")
+            return base.unary(method, ...args);
+          const request = ++listRequests;
+          const response = await base.unary(method, ...args);
+          if (request === 1) {
+            firstRowCount = (response.message as ListSessionsResponse).sessions
+              .length;
+            listSnapshotTaken.resolve();
+            await listGate.promise;
+          }
+          return response;
+        },
+        async stream(method, ...args) {
+          if (method.name === "WatchSessions") {
+            throw new ConnectError("watch is unavailable", Code.Unavailable);
+          }
+          return base.stream(method, ...args);
+        },
+      };
+      try {
+        if (scenario === "create") {
+          renderConsole(`/orgs/${ACME}/sessions/new`, { transport });
+          await type(
+            await screen.findByRole("textbox", { name: "First message" }),
+            "Clone the repository",
+          );
+          await click(screen.getByRole("button", { name: "Start session" }));
+        } else {
+          renderConsole(`/orgs/${ACME}/sessions/${MOCK_IDS.endedSession}`, {
+            transport,
+          });
+          const ended = await screen.findByRole("region", {
+            name: "Session ended",
+          });
+          await type(
+            within(ended).getByRole("textbox", {
+              name: "First message of the new session",
+            }),
+            "Continue",
+          );
+          await click(
+            within(ended).getByRole("button", {
+              name: "Start new session from transcript",
+            }),
+          );
+        }
+        const nav = await screen.findByRole("navigation", {
+          name: "Organization",
+        });
+        await click(within(nav).getByRole("link", { name: "Sessions" }));
+        await listSnapshotTaken.promise;
+        expect(listRequests).toBe(1);
+
+        await act(async () => mutationGate.resolve());
+        await mutationDone.promise;
+        await settle();
+        await act(async () => listGate.resolve());
+
+        const list = await screen.findByRole("list", { name: "Sessions" });
+        await waitFor(() =>
+          expect(within(list).getAllByRole("link")).toHaveLength(
+            firstRowCount + 1,
+          ),
+        );
+        expect(listRequests).toBe(2);
+      } finally {
+        mutationGate.resolve();
+        listGate.resolve();
+      }
+    },
+  );
+});
+
 describe("new-session form", () => {
   test("stays on another page when a session starts after the user left", async () => {
     const base = createMockTransport({ agentStepMs: 5 });
