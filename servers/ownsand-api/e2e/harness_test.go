@@ -1050,16 +1050,39 @@ func pollHealthyWhile(url string, budget time.Duration, exited <-chan struct{}) 
 var errNotOwned = errors.New("answered 200 before the process reported that it owns the listener")
 
 // pollReadyWhile is pollHealthyWhile with a process-ownership check: when
-// owned is not nil, a 200 counts only after owned reports true. owned is how
-// the caller shows that the probed process itself bound the listener, for
-// example by its "server_started" log record, so a 200 from another server
-// that holds the address does not count even before the probed process has
-// exited. Readiness requires the ownership check to finish before the deadline.
+// owned is not nil, a 200 counts only when the probe that received it started
+// after owned reported true. owned is how the caller shows that the probed
+// process itself bound the listener, for example by its "server_started" log
+// record, so a 200 from another server that holds the address does not count
+// even before the probed process has exited, and neither does a 200 that
+// answers a probe that was already in flight when the record appeared.
+// Readiness requires the ownership check to finish before the deadline.
+//
+// Every probe of the ownership-gated path uses a connection that the probe
+// opens itself (see freshProbeTransport), so a connection that the client
+// opened before the probed process bound the address cannot carry the answer.
 //
 // Process exit cancels any active probe. The poller checks for exit before
 // starting a probe, after it returns, and before accepting readiness or
 // reporting a timeout. A timeout keeps the last useful probe result.
 func pollReadyWhile(url string, budget time.Duration, exited <-chan struct{}, owned func() bool) error {
+	return pollReadyWith(url, budget, exited, owned, freshProbeTransport)
+}
+
+// freshProbeTransport returns a transport that opens a new connection for
+// every request and keeps none, unlike http.DefaultTransport, which pools
+// connections to the address across probes.
+func freshProbeTransport() http.RoundTripper {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.DisableKeepAlives = true
+	return t
+}
+
+// pollReadyWith is pollReadyWhile with the transport of the ownership-gated
+// probes. newTransport runs once per probe, after the ownership check of that
+// probe. Without an ownership check, pollReadyWith probes with
+// http.DefaultClient and does not call newTransport.
+func pollReadyWith(url string, budget time.Duration, exited <-chan struct{}, owned func() bool, newTransport func() http.RoundTripper) error {
 	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
 	if exited != nil {
@@ -1088,17 +1111,41 @@ func pollReadyWhile(url string, budget time.Duration, exited <-chan struct{}, ow
 		if err := processExit(); err != nil {
 			return err
 		}
+		// ownedProbe is true when the process owned the listener before this
+		// probe started. An answer to any other probe cannot show that the
+		// process gave it, however the ownership check turns out meanwhile.
+		ownedProbe := owned == nil
+		client := http.DefaultClient
+		if owned != nil {
+			ownedProbe = owned()
+			if err := processExit(); err != nil {
+				return err
+			}
+			if err := pollPhaseContextErr(ctx); err != nil {
+				// The ownership check used the budget. Keep the last probe
+				// result when there is one.
+				if lastErr != nil {
+					err = lastErr
+				}
+				return fmt.Errorf("not healthy within %s: %w", budget, err)
+			}
+			client = &http.Client{Transport: newTransport()}
+		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		if err != nil {
 			return err
 		}
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := client.Do(req)
+		if owned != nil {
+			client.CloseIdleConnections()
+		}
 		if err == nil {
 			resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				lastErr = errNotOwned
-			} else {
+			switch {
+			case resp.StatusCode != http.StatusOK:
 				lastErr = fmt.Errorf("unexpected status %d", resp.StatusCode)
+			case !ownedProbe:
+				lastErr = errNotOwned
 			}
 		} else if ctx.Err() == nil || lastErr == nil {
 			// Cancellation provides no new probe result. Keep any earlier result.
@@ -1107,10 +1154,7 @@ func pollReadyWhile(url string, budget time.Duration, exited <-chan struct{}, ow
 		if err := processExit(); err != nil {
 			return err
 		}
-		if err == nil && resp.StatusCode == http.StatusOK && (owned == nil || owned()) {
-			if err := processExit(); err != nil {
-				return err
-			}
+		if err == nil && resp.StatusCode == http.StatusOK && ownedProbe {
 			if err := pollPhaseContextErr(ctx); err != nil {
 				return fmt.Errorf("not healthy within %s: %w", budget, err)
 			}
