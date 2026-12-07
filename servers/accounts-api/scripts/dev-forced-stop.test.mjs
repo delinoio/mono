@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
 import {
   chmodSync,
   existsSync,
@@ -29,11 +30,34 @@ const launcher = fileURLToPath(new URL("./dev.mjs", import.meta.url));
 const SignalEvent = "accounts_api_dev_signal";
 const MaxPid = 0x7fff_ffff;
 const Timeout = 60_000;
-// Stays below Timeout so that the diagnostic of waitFor is printed before the
-// runner reports a bare timeout.
+// Default limit of one wait. Several waits of a test add up, so it is also
+// capped by the budget of the test (see createBudget).
 const WaitTimeout = 45_000;
+// The part of Timeout that no wait may use, so that the diagnostic of the wait
+// that runs out of time (its condition and the captured output) is printed
+// before the runner reports a bare timeout.
+const DiagnosticReserve = 5_000;
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// The shared time budget of one test. Every wait limits itself to what is left
+// of Timeout minus DiagnosticReserve, counted from the creation of the budget,
+// so that a slow first wait cannot let the next wait run into the runner
+// timeout and lose its diagnostic. A shorter limit passed to a wait still
+// applies. `now` and `pause` can be replaced by a synthetic clock.
+function createBudget({
+  timeout = Timeout,
+  reserve = DiagnosticReserve,
+  now = () => performance.now(),
+  pause: sleep = pause,
+} = {}) {
+  const deadline = now() + timeout - reserve;
+  return {
+    now,
+    pause: sleep,
+    limit: (requested) => Math.max(0, Math.min(requested, deadline - now())),
+  };
+}
 
 // Resolves true when binding the port fails, which means a listener holds it.
 function portInUse(port) {
@@ -245,15 +269,38 @@ fi
 // runner does, so a test can signal the group.
 // `traceCleanup` records the group probes and the build directory removals of
 // the launcher on stderr.
+// `io` is a seam for the unit tests of the setup and its cleanup: they inject
+// failing file operations and a fake process, so that no real launcher starts.
+const defaultIo = {
+  mkdtempSync,
+  mkdirSync,
+  writeFileSync,
+  spawn,
+  stopAll: (run) => stopAll(run),
+  rmSync,
+};
+
 function startLauncher(
   t,
   { env = {}, holdGrace = false, traceCleanup = false } = {},
+  io = defaultIo,
 ) {
-  const tmp = mkdtempSync(join(tmpdir(), "accounts-api-forced-stop-"));
+  const tmp = io.mkdtempSync(join(tmpdir(), "accounts-api-forced-stop-"));
+  // Registered before anything else can fail: a failure while the scratch
+  // directory is set up must not leave it behind. `run` stays null until the
+  // launcher exists, so nothing is stopped for a setup that never started one.
+  let run = null;
+  t.after(() => {
+    try {
+      if (run !== null) io.stopAll(run);
+    } finally {
+      io.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
   const markerDir = join(tmp, "markers");
   const buildTmp = join(tmp, "tmp");
-  mkdirSync(markerDir);
-  mkdirSync(buildTmp);
+  io.mkdirSync(markerDir);
+  io.mkdirSync(buildTmp);
   const childEnv = {
     ...process.env,
     DATABASE_URL: "postgres://placeholder@127.0.0.1:1/placeholder",
@@ -268,13 +315,13 @@ function startLauncher(
   const preloads = [];
   if (holdGrace) {
     const preload = join(tmp, "hold-grace.mjs");
-    writeFileSync(preload, holdGracePreload);
+    io.writeFileSync(preload, holdGracePreload);
     childEnv.FIXTURE_RELEASE_GRACE = releaseGrace;
     preloads.push(`--import=${pathToFileURL(preload)}`);
   }
   if (traceCleanup) {
     const preload = join(tmp, "trace-cleanup.mjs");
-    writeFileSync(preload, cleanupTracePreload);
+    io.writeFileSync(preload, cleanupTracePreload);
     preloads.push(`--import=${pathToFileURL(preload)}`);
   }
   if (preloads.length > 0) {
@@ -282,12 +329,13 @@ function startLauncher(
       .filter(Boolean)
       .join(" ");
   }
-  const child = spawn(process.execPath, [launcher], {
+  const child = io.spawn(process.execPath, [launcher], {
     env: childEnv,
     stdio: ["ignore", "pipe", "pipe"],
     detached: true,
   });
-  const run = {
+  run = {
+    budget: createBudget(),
     child,
     tmp,
     markerDir,
@@ -313,10 +361,6 @@ function startLauncher(
       resolve();
     }),
   );
-  t.after(() => {
-    stopAll(run);
-    rmSync(tmp, { recursive: true, force: true });
-  });
   return run;
 }
 
@@ -344,10 +388,13 @@ function stopAll(run) {
 }
 
 async function waitFor(run, predicate, what, timeout = WaitTimeout) {
-  const deadline = performance.now() + timeout;
-  while (performance.now() < deadline) {
+  const { budget } = run;
+  const deadline = budget.now() + budget.limit(timeout);
+  // The condition is checked at least once, also when no time is left.
+  for (;;) {
     if (predicate()) return;
-    await pause(25);
+    if (budget.now() >= deadline) break;
+    await budget.pause(25);
   }
   assert.fail(
     `timed out waiting for ${what}\nstdout: ${run.stdout}\nstderr: ${run.stderr}`,
@@ -366,7 +413,7 @@ async function waitForClose(run) {
               `timed out waiting for launcher output to close\nstdout: ${run.stdout}\nstderr: ${run.stderr}`,
             ),
           );
-        }, WaitTimeout);
+        }, run.budget.limit(WaitTimeout));
       }),
     ]);
   } finally {
@@ -399,6 +446,194 @@ test("events parses only newline-terminated records", () => {
   output += '{"event":"fake_signal",}';
   assert.equal(events(output, event).length, 2);
   assert.throws(() => events(output + "\n", event), SyntaxError);
+});
+
+// A test context that only collects its teardown hooks, and the file and
+// process operations that startLauncher takes. They record every call in
+// `calls`, create the real scratch directory and let a test fail one
+// operation, so that the setup failure paths run without a real launcher.
+function setupHarness({ failOn } = {}) {
+  const hooks = [];
+  const calls = [];
+  let root = null;
+  let mkdirCount = 0;
+  const failure = new Error("injected setup failure");
+  const io = {
+    mkdtempSync: (prefix) => {
+      root = mkdtempSync(prefix);
+      calls.push("mkdtemp");
+      return root;
+    },
+    mkdirSync: (path, ...rest) => {
+      mkdirCount += 1;
+      if (failOn === `mkdir${mkdirCount}`) throw failure;
+      calls.push("mkdir");
+      return mkdirSync(path, ...rest);
+    },
+    writeFileSync: (path, ...rest) => {
+      if (failOn === "write") throw failure;
+      calls.push("write");
+      return writeFileSync(path, ...rest);
+    },
+    spawn: () => {
+      calls.push("spawn");
+      const child = new EventEmitter();
+      child.pid = 1;
+      child.stdout = new EventEmitter();
+      child.stderr = new EventEmitter();
+      return child;
+    },
+    stopAll: () => calls.push("stopAll"),
+    rmSync: (path, options) => {
+      calls.push("rm");
+      return rmSync(path, options);
+    },
+  };
+  const t = { after: (hook) => hooks.push(hook) };
+  const teardown = () => {
+    for (const hook of hooks) hook();
+  };
+  return { t, io, calls, failure, teardown, root: () => root };
+}
+
+for (const [failOn, options] of [
+  ["mkdir1", {}],
+  ["mkdir2", {}],
+  ["write", { holdGrace: true }],
+  ["write", { traceCleanup: true }],
+]) {
+  test(
+    `a failing ${failOn} setup step keeps its error and removes the scratch root (${Object.keys(options).join("") || "plain"})`,
+    { skip },
+    () => {
+      const h = setupHarness({ failOn });
+      // The removal must not depend on the failing step: even a setup that
+      // fails right after the root is created has its teardown registered.
+      assert.throws(
+        () => startLauncher(h.t, options, h.io),
+        (error) => error === h.failure,
+      );
+      assert.ok(existsSync(h.root()), "the scratch root was not created");
+      h.teardown();
+      assert.equal(existsSync(h.root()), false, "the scratch root survived");
+      assert.ok(!h.calls.includes("spawn"), "a launcher started");
+      assert.ok(!h.calls.includes("stopAll"), "nothing was started to stop");
+      assert.ok(h.calls.includes("rm"));
+    },
+  );
+}
+
+test(
+  "the teardown of a started launcher stops it before it removes the scratch root",
+  { skip },
+  () => {
+    const h = setupHarness();
+    const run = startLauncher(h.t, {}, h.io);
+    assert.ok(run.child, "no launcher was started");
+    h.teardown();
+    assert.deepEqual(h.calls.slice(-2), ["stopAll", "rm"]);
+    assert.equal(h.calls.filter((call) => call === "spawn").length, 1);
+    assert.equal(existsSync(h.root()), false, "the scratch root survived");
+  },
+);
+
+test(
+  "the scratch root is removed even when stopping the launcher throws",
+  { skip },
+  () => {
+    const h = setupHarness();
+    h.io.stopAll = () => {
+      throw new Error("stop failed");
+    };
+    startLauncher(h.t, {}, h.io);
+    assert.throws(() => h.teardown(), /stop failed/);
+    assert.equal(existsSync(h.root()), false, "the scratch root survived");
+  },
+);
+
+function fakeClock() {
+  const clock = {
+    time: 0,
+    now: () => clock.time,
+    pause: async (ms) => {
+      clock.time += ms;
+    },
+  };
+  return clock;
+}
+
+test("a wait is limited to what is left of the test budget", async () => {
+  const clock = fakeClock();
+  const run = {
+    stdout: "captured out",
+    stderr: "captured err",
+    budget: createBudget({ ...clock }),
+  };
+
+  await waitFor(run, () => clock.time >= 16_000, "the first condition");
+  assert.ok(clock.time >= 16_000 && clock.time < 16_100, `${clock.time}`);
+
+  // The default wait of 45 s would end after Timeout, at 61 s.
+  await assert.rejects(
+    waitFor(run, () => false, "the stalled condition"),
+    (error) => {
+      assert.match(
+        error.message,
+        /timed out waiting for the stalled condition/,
+      );
+      assert.match(error.message, /stdout: captured out/);
+      assert.match(error.message, /stderr: captured err/);
+      return true;
+    },
+  );
+  assert.ok(
+    clock.time <= Timeout - DiagnosticReserve + 25,
+    `the diagnostic came at ${clock.time} ms`,
+  );
+  assert.ok(clock.time < Timeout);
+});
+
+test("a shorter explicit limit of a wait still applies", async () => {
+  const clock = fakeClock();
+  const run = { stdout: "", stderr: "", budget: createBudget({ ...clock }) };
+  await assert.rejects(
+    waitFor(run, () => false, "the short condition", 1_000),
+    /timed out waiting for the short condition/,
+  );
+  assert.ok(clock.time >= 1_000 && clock.time < 1_100, `${clock.time}`);
+});
+
+test("a wait without time left still checks its condition once", async () => {
+  const clock = fakeClock();
+  const run = { stdout: "", stderr: "", budget: createBudget({ ...clock }) };
+  clock.time = Timeout;
+  await waitFor(run, () => true, "a condition that already holds");
+  assert.equal(clock.time, Timeout, "a satisfied wait must not wait");
+  await assert.rejects(
+    waitFor(run, () => false, "a condition that never holds"),
+    /timed out waiting for a condition that never holds/,
+  );
+  assert.equal(clock.time, Timeout, "an exhausted budget must not wait");
+});
+
+test("waitForClose is limited by the budget and keeps its diagnostic", async () => {
+  const clock = fakeClock();
+  const run = {
+    stdout: "closing out",
+    stderr: "closing err",
+    closed: new Promise(() => {}),
+    budget: createBudget({ ...clock }),
+  };
+  // Leaves 20 ms of the budget; the 45 s default would not.
+  clock.time = Timeout - DiagnosticReserve - 20;
+  const started = performance.now();
+  await assert.rejects(waitForClose(run), (error) => {
+    assert.match(error.message, /timed out waiting for launcher output/);
+    assert.match(error.message, /stdout: closing out/);
+    assert.match(error.message, /stderr: closing err/);
+    return true;
+  });
+  assert.ok(performance.now() - started < 5_000);
 });
 
 // Waits for the fake server and records its pid, its supervisor and the pid of
