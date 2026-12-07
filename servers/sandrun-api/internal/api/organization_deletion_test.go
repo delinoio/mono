@@ -191,8 +191,16 @@ func testOrganizationDeletionSessionLimit(t *testing.T, urlApplicationName strin
 		}
 		cfg.ConnConfig.RuntimeParams["application_name"] = marker
 		if fallbackAddress {
-			cfg.ConnConfig.LookupFunc = func(context.Context, string) ([]string, error) {
-				return []string{unroutableHost, host}, nil
+			// pgx resolves every configured host separately, including each
+			// fallback host of a multi-host URL. Resolve the requested host
+			// with the original resolver and put the refused address in front
+			// of its real addresses, so each host keeps its own addresses.
+			cfg.ConnConfig.LookupFunc = func(ctx context.Context, requested string) ([]string, error) {
+				addrs, err := lookup(ctx, requested)
+				if err != nil {
+					return nil, err
+				}
+				return append([]string{unroutableHost}, addrs...), nil
 			}
 		}
 		cfg.ConnConfig.DialFunc = func(ctx context.Context, network, address string) (net.Conn, error) {
@@ -475,8 +483,35 @@ func (f *organizationDeletionCommitFault) Read(p []byte) (int, error) {
 // issues SQL must clear the intent through its own session, even when the
 // ordinary pool has no free connection.
 func TestOrganizationDeletionClearsIntentWhilePoolIsBusy(t *testing.T) {
+	// busyPoolSize is the fixed size of the application pool in this test.
+	// The test holds every ordinary connection, so a pool size taken from the
+	// database URL could exceed the connections that remain next to the
+	// deletion session and the observer session.
+	const busyPoolSize = 4
+	var appPool *pgxpool.Pool
 	preparing := make(chan struct{})
-	env := testenv.New(t, testenv.WithExtension(func(r *app.Registry) error {
+	env := testenv.New(t, func(o *app.Options) {
+		// Give the application its own pool of busyPoolSize connections. The
+		// test holds this pool, so it holds every slot the handler can use.
+		// Env.DB keeps the original pool and only supplies the endpoint of
+		// the independent observer session.
+		cfg := o.DB.Pool.Config()
+		cfg.MaxConns = busyPoolSize
+		cfg.MinConns = min(cfg.MinConns, busyPoolSize)
+		cfg.MinIdleConns = min(cfg.MinIdleConns, busyPoolSize)
+		poolCtx, cancelPool := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancelPool()
+		pool, err := pgxpool.NewWithConfig(poolCtx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		if err := pool.Ping(poolCtx); err != nil {
+			t.Fatal(err)
+		}
+		appPool = pool
+		o.DB = &db.DB{Pool: pool}
+	}, testenv.WithExtension(func(r *app.Registry) error {
 		r.OnOrganizationDeletion(api.OrganizationDeletionHook{
 			Name: "wait for cancellation",
 			Prepare: func(ctx context.Context, _ api.OrganizationDeletion) (api.OrganizationDeletionSteps, error) {
@@ -487,6 +522,9 @@ func TestOrganizationDeletionClearsIntentWhilePoolIsBusy(t *testing.T) {
 		})
 		return nil
 	}))
+	if got := appPool.Config().MaxConns; got != busyPoolSize {
+		t.Fatalf("application pool size = %d, want %d", got, busyPoolSize)
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	org := env.NewOrg("alice")
@@ -511,19 +549,34 @@ func TestOrganizationDeletionClearsIntentWhilePoolIsBusy(t *testing.T) {
 		t.Fatalf("open an observer connection: %v", err)
 	}
 	defer func() { _ = observer.Close(context.WithoutCancel(ctx)) }()
-	// Take every ordinary connection. The deletion uses its own session.
+	// Take every ordinary connection of the application pool. The deletion
+	// uses its own session.
 	var held []*pgxpool.Conn
 	defer func() {
 		for _, c := range held {
 			c.Release()
 		}
 	}()
-	for range env.DB.Pool.Config().MaxConns {
-		c, err := env.DB.Pool.Acquire(ctx)
+	for range busyPoolSize {
+		c, err := appPool.Acquire(ctx)
 		if err != nil {
 			t.Fatalf("hold an ordinary connection: %v", err)
 		}
 		held = append(held, c)
+	}
+	if n := appPool.Stat().AcquiredConns(); n != busyPoolSize {
+		t.Fatalf("held ordinary connections = %d, want %d", n, busyPoolSize)
+	}
+	// The intent must be committed before preparation starts. Read it through
+	// the independent observer, so the marker cannot be visible only to the
+	// deletion's own session. Without this read, the poll below would also
+	// pass when the observer never saw a committed marker.
+	var preCancelMarker *string
+	if err := observer.QueryRow(ctx, "SELECT deletion_attempt_id::text FROM organizations WHERE organization_id = $1", org.ID).Scan(&preCancelMarker); err != nil {
+		t.Fatalf("read the deletion intent before cancellation: %v", err)
+	}
+	if preCancelMarker == nil {
+		t.Fatal("deletion intent before cancellation = NULL, want a committed marker visible to the independent observer while preparation runs")
 	}
 	cancelCall()
 	// The client call returns when its context is cancelled, before the
@@ -568,6 +621,15 @@ func TestOrganizationDeletionClearsIntentWhilePoolIsBusy(t *testing.T) {
 // finalCommitHooks counts which finishing step of the deletion hooks runs.
 type finalCommitHooks struct {
 	prepared, afterCommit, aborted atomic.Int32
+	// markerTable, when set, names a table in the test database. The InTx hook
+	// inserts one row into it through the final transaction before it returns,
+	// so a test can tell a rolled back transaction from a committed one. The
+	// test creates the table before it deletes the organization.
+	markerTable string
+	// markerInserts counts the rows that the InTx hook inserted, and
+	// markerInsertErr holds the first failure of that insert.
+	markerInserts   atomic.Int32
+	markerInsertErr atomic.Pointer[error]
 }
 
 func (h *finalCommitHooks) extension(failInTx bool) testenv.Option {
@@ -577,7 +639,16 @@ func (h *finalCommitHooks) extension(failInTx bool) testenv.Option {
 			Prepare: func(context.Context, api.OrganizationDeletion) (api.OrganizationDeletionSteps, error) {
 				h.prepared.Add(1)
 				return api.OrganizationDeletionSteps{
-					InTx: func(context.Context, pgx.Tx) error {
+					InTx: func(ctx context.Context, tx pgx.Tx) error {
+						if h.markerTable != "" {
+							tag, err := tx.Exec(ctx, "INSERT INTO "+h.markerTable+" DEFAULT VALUES")
+							switch {
+							case err != nil:
+								h.markerInsertErr.CompareAndSwap(nil, &err)
+							case tag.RowsAffected() == 1:
+								h.markerInserts.Add(1)
+							}
+						}
 						if failInTx {
 							return errors.New("injected final transaction failure")
 						}
@@ -642,10 +713,28 @@ func TestOrganizationDeletionConfirmsLostFinalCommitReply(t *testing.T) {
 // A failure inside the final transaction rolls it back. The fresh read finds
 // the organization, so the abort hooks run and the RPC fails.
 func TestOrganizationDeletionAbortsConfirmedFinalRollback(t *testing.T) {
-	hooks := &finalCommitHooks{}
+	hooks := &finalCommitHooks{markerTable: "final_rollback_marker"}
 	env := testenv.New(t, hooks.extension(true))
 	org := env.NewOrg("alice")
+	if _, err := env.DB.Pool.Exec(t.Context(), "CREATE TABLE "+hooks.markerTable+" (marker_id bigserial PRIMARY KEY)"); err != nil {
+		t.Fatal(err)
+	}
 	wantCode(t, "failed final transaction", deleteFinalCommitOrg(t, env, org), connect.CodeInternal)
+	// The hook must have written through the final transaction, or the
+	// rollback check below proves nothing.
+	if errp := hooks.markerInsertErr.Load(); errp != nil {
+		t.Fatalf("insert the rollback marker in the final transaction: %v", *errp)
+	}
+	if n := hooks.markerInserts.Load(); n != 1 {
+		t.Fatalf("rollback markers inserted by the failing hook = %d, want 1", n)
+	}
+	var markers int
+	if err := env.DB.Pool.QueryRow(t.Context(), "SELECT count(*) FROM "+hooks.markerTable).Scan(&markers); err != nil {
+		t.Fatalf("count rollback markers after the RPC: %v", err)
+	}
+	if markers != 0 {
+		t.Fatalf("rollback markers after the failed final transaction = %d, want 0 (the write survived the rollback)", markers)
+	}
 	present, attempt := organizationRow(t, env, org)
 	if !present {
 		t.Fatal("organization deleted by a rolled back transaction")
