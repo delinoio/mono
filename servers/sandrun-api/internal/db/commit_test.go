@@ -140,6 +140,7 @@ func TestAfterCommitUncertainCommit(t *testing.T) {
 			if tc.mode == dbtest.CommitFaultLoseReply {
 				id = 2
 			}
+			firedBefore := fault.Fired()
 			fault.Arm(tc.mode)
 			calls := 0
 			var outcomes []db.CommitOutcome
@@ -157,8 +158,15 @@ func TestAfterCommitUncertainCommit(t *testing.T) {
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("InTx error = %v, want error %v", err, tc.wantErr)
 			}
-			if tc.mode != dbtest.CommitFaultOff && fault.Fired() == 0 {
-				t.Fatal("the fixture did not disrupt the COMMIT")
+			// Fired accumulates across the cases, so compare it with the count
+			// from before this case armed the fault: an armed case must disrupt
+			// exactly one COMMIT of its own and the clean case none.
+			wantFired := 0
+			if tc.mode != dbtest.CommitFaultOff {
+				wantFired = 1
+			}
+			if gotFired := fault.Fired() - firedBefore; gotFired != wantFired {
+				t.Fatalf("the fixture disrupted %d COMMITs in this case, want %d", gotFired, wantFired)
 			}
 			if got := rows(); !slices.Equal(got, tc.wantRows) && (len(got) != 0 || len(tc.wantRows) != 0) {
 				t.Fatalf("rows = %v, want %v", got, tc.wantRows)
