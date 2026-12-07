@@ -325,11 +325,42 @@ func (w *transferWindow) check(progress bool) error {
 	return nil
 }
 
+// unconfirmedWriteError marks a failed write of a final chunk that the guest
+// may still publish after the call returned. It keeps the message, the chain
+// and the Connect code of the error it wraps, so callers see the same error;
+// only finalWriteOutcomeUnknown reads the marker.
+type unconfirmedWriteError struct{ err error }
+
+func (e *unconfirmedWriteError) Error() string { return e.err.Error() }
+func (e *unconfirmedWriteError) Unwrap() error { return e.err }
+
+// markUnconfirmedWrite wraps err with unconfirmedWriteError when the guest may
+// still publish the write that failed with err. It returns other errors, such
+// as a local size rejection that happens before any request, unchanged.
+func markUnconfirmedWrite(ctx context.Context, err error) error {
+	if err == nil || !finalWriteOutcomeUnknown(ctx, err) {
+		return err
+	}
+	var marked *unconfirmedWriteError
+	if errors.As(err, &marked) {
+		return err
+	}
+	return &unconfirmedWriteError{err: err}
+}
+
 // writeGuestChunk shares one deadline across the chunk's attempts and backoff.
+//
+// A retried attempt of a final chunk can be admitted by the guest even though
+// its response was lost, and the admitted write can publish after a later
+// attempt failed with a definitive rejection. The returned error then says
+// only that the last attempt was rejected, so the function marks it with
+// unconfirmedWriteError, and a matching acknowledgement from a later attempt
+// settles the write and returns nil.
 func (c *Client) writeGuestChunk(ctx context.Context, req *sandrunv1.WriteDevSessionFileRequest) error {
 	window := newTransferWindow(ctx, c.timing.retryBudget)
 	defer window.close()
 	bo := backoff{min: c.timing.backoffMin, max: c.timing.backoffMax}
+	earlierUnknown := false
 	for attempt := 0; ; attempt++ {
 		if err := window.check(false); err != nil {
 			return err
@@ -343,7 +374,17 @@ func (c *Client) writeGuestChunk(ctx context.Context, req *sandrunv1.WriteDevSes
 			return checkWriteAcknowledgement(req, reply)
 		}
 		if !retry {
+			// Only this rejection can look definitive. The other returns are
+			// context and acknowledgement errors that finalWriteOutcomeUnknown
+			// already treats as unknown, and callers compare context errors
+			// by identity.
+			if earlierUnknown && req.GetFinal() {
+				return &unconfirmedWriteError{err: err}
+			}
 			return err
+		}
+		if finalWriteOutcomeUnknown(ctx, err) {
+			earlierUnknown = true
 		}
 		delay := bo.next()
 		c.logger.DebugContext(ctx, "sandrun rpc retries", "op", "write-file", "id", req.GetWriteId(), "attempt", attempt+1, "delay", delay, "code", codeText(err))

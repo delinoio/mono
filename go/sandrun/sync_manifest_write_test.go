@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -35,10 +36,23 @@ const (
 	// manifestWriteMismatch applies the write and answers with an
 	// acknowledgement for another write.
 	manifestWriteMismatch
+	// manifestWriteReject answers the write with a definitive permission_denied
+	// before the guest admits it.
+	manifestWriteReject
+	// manifestWriteLostThenReject admits the first attempt but answers it with
+	// unavailable, so the SDK retries. The admitted write reaches the fake
+	// guest only after release closes. The retry gets permission_denied before
+	// admission.
+	manifestWriteLostThenReject
+	// manifestWriteLostThenForward admits the first attempt, applies it at once
+	// and answers it with unavailable. The retry reaches the fake guest and
+	// gets the saved acknowledgement.
+	manifestWriteLostThenForward
 )
 
 // manifestWriteProxy relays all calls to the fake guest server. It treats the
-// first final write of the manifest file in the way mode selects.
+// final writes of the file named manifest in the way mode selects; despite the
+// field name, that file can be any guest file, such as a recovery journal.
 type manifestWriteProxy struct {
 	upstream *url.URL
 	manifest string
@@ -46,9 +60,11 @@ type manifestWriteProxy struct {
 
 	mu       sync.Mutex
 	armed    bool
-	admitted chan struct{} // closed when the proxy holds the manifest write
-	release  chan struct{} // the test closes it to let the held write continue
-	applied  chan struct{} // closed when the held write reached the fake guest
+	attempt  int            // final writes of the file that the proxy has seen
+	late     sync.WaitGroup // admitted writes that the proxy forwards in the background
+	admitted chan struct{}  // closed when the proxy holds the manifest write
+	release  chan struct{}  // the test closes it to let the held write continue
+	applied  chan struct{}  // closed when the held write reached the fake guest
 }
 
 func newManifestWriteProxy(t *testing.T, srv *sandruntest.Server, manifest string, mode manifestWriteMode) (*manifestWriteProxy, string) {
@@ -68,6 +84,7 @@ func newManifestWriteProxy(t *testing.T, srv *sandruntest.Server, manifest strin
 	t.Cleanup(func() {
 		// A held write must not keep the server from closing.
 		p.releaseHeld()
+		p.late.Wait()
 		server.Close()
 	})
 	return p, server.URL
@@ -94,11 +111,23 @@ func (p *manifestWriteProxy) claim(r *http.Request, body []byte) bool {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.mode == manifestWriteLostThenReject || p.mode == manifestWriteLostThenForward {
+		// These modes treat the first two attempts of the final write.
+		p.attempt++
+		return p.attempt <= 2
+	}
 	if !p.armed {
 		return false
 	}
 	p.armed = false
 	return true
+}
+
+// writeProxyError answers with a Connect unary error status.
+func writeProxyError(w http.ResponseWriter, status int, code string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write([]byte(`{"code":"` + code + `","message":"proxy ` + code + `"}`))
 }
 
 // forward sends the request to the fake guest without the caller's
@@ -124,6 +153,39 @@ func (p *manifestWriteProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	held := p.claim(r, body)
+	if held && p.mode == manifestWriteReject {
+		writeProxyError(w, http.StatusForbidden, "permission_denied")
+		return
+	}
+	if held && (p.mode == manifestWriteLostThenReject || p.mode == manifestWriteLostThenForward) {
+		p.mu.Lock()
+		first := p.attempt == 1
+		p.mu.Unlock()
+		switch {
+		case first:
+			close(p.admitted)
+			p.late.Add(1)
+			go func() {
+				defer p.late.Done()
+				if p.mode == manifestWriteLostThenReject {
+					<-p.release
+				}
+				if resp, err := p.forward(r, body); err == nil {
+					_, _ = io.Copy(io.Discard, resp.Body)
+					resp.Body.Close()
+				}
+				close(p.applied)
+			}()
+			writeProxyError(w, http.StatusServiceUnavailable, "unavailable")
+			return
+		case p.mode == manifestWriteLostThenReject:
+			writeProxyError(w, http.StatusForbidden, "permission_denied")
+			return
+		}
+		// The retry waits for the first attempt, which the guest applies.
+		<-p.applied
+		held = false
+	}
 	if held && p.mode == manifestWriteHold {
 		close(p.admitted)
 		<-p.release
@@ -397,9 +459,35 @@ func TestManifestWriteOutcomeUnknown(t *testing.T) {
 		{name: "failed precondition", ctx: t.Context(), err: wire(connect.CodeFailedPrecondition)},
 		{name: "unauthenticated", ctx: t.Context(), err: wire(connect.CodeUnauthenticated)},
 		{name: "invalid argument", ctx: t.Context(), err: wire(connect.CodeInvalidArgument)},
+		{name: "rejection after an earlier admitted attempt", ctx: t.Context(), err: &unconfirmedWriteError{err: wire(connect.CodePermissionDenied)}, want: true},
+		{name: "wrapped rejection after an earlier admitted attempt", ctx: t.Context(), err: fmt.Errorf("write: %w", &unconfirmedWriteError{err: wire(connect.CodePermissionDenied)}), want: true},
 	} {
-		if got := manifestWriteOutcomeUnknown(tc.ctx, tc.err); got != tc.want {
-			t.Errorf("%s: manifestWriteOutcomeUnknown = %t, want %t", tc.name, got, tc.want)
+		if got := finalWriteOutcomeUnknown(tc.ctx, tc.err); got != tc.want {
+			t.Errorf("%s: finalWriteOutcomeUnknown = %t, want %t", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestUnconfirmedWriteErrorKeepsCallerError(t *testing.T) {
+	t.Parallel()
+	inner := connect.NewWireError(connect.CodePermissionDenied, errors.New("denied"))
+	err := fmt.Errorf("write: %w", markUnconfirmedWrite(t.Context(), error(&unconfirmedWriteError{err: inner})))
+	if got, want := err.Error(), "write: permission_denied: denied"; got != want {
+		t.Errorf("error = %q, want %q", got, want)
+	}
+	if connect.CodeOf(err) != connect.CodePermissionDenied || !connect.IsWireError(err) || !errors.Is(err, inner) {
+		t.Errorf("marked error lost its code or chain: %v", err)
+	}
+	// A definitive rejection and a nil error stay unmarked.
+	if got := markUnconfirmedWrite(t.Context(), inner); got != inner {
+		t.Errorf("definitive rejection was marked: %v", got)
+	}
+	if got := markUnconfirmedWrite(t.Context(), nil); got != nil {
+		t.Errorf("nil error was marked: %v", got)
+	}
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if got := markUnconfirmedWrite(canceled, io.ErrUnexpectedEOF); got == io.ErrUnexpectedEOF {
+		t.Error("transport failure of a canceled caller was not marked")
 	}
 }
