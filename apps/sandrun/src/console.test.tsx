@@ -104,6 +104,7 @@ import {
 import {
   type InfiniteData,
   isCancelledError,
+  onlineManager,
   QueryClient,
 } from "@tanstack/react-query";
 import { toast } from "delino-ui/toast";
@@ -11668,6 +11669,76 @@ describe("failed query refreshes", () => {
     expect(screen.queryByRole("button", { name: "Start over" })).toBeNull();
     await click(await screen.findByRole("button", { name: "Show more" }));
     expect(fixture.pageTokens).toEqual(["", nextPage, "", nextPage]);
+  });
+
+  test("keeps Start over after an invalid page token on focus, remount and reconnect", async () => {
+    const mock = createMockTransport();
+    const { events } = await createClient(AuditService, mock).listAuditEvents({
+      organizationId: MOCK_IDS.acme,
+    });
+    const nextPage = events.at(-1)!.auditEventId;
+    const fixture = queryFixture("ListAuditEvents", nextPage, mock);
+    const audit = `/orgs/${MOCK_IDS.acme}/audit`;
+    const queryClient = renderConsole(audit, fixture);
+    const table = await screen.findByRole("table", { name: "Audit events" });
+    fixture.fail(
+      new ConnectError("invalid page token", Code.InvalidArgument),
+      true,
+    );
+    await click(screen.getByRole("button", { name: "Show more" }));
+    await screen.findByRole("button", { name: "Start over" });
+    const rowCount = within(table).getAllByRole("row").length;
+    expect(fixture.pageTokens).toEqual(["", nextPage]);
+
+    // Focus and reconnect would refresh page one and clear the failure.
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+    await act(async () => {
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+    });
+    await settle();
+    // Leaving and returning mounts the audit list again.
+    await act(async () => {
+      window.history.pushState(null, "", `/orgs/${MOCK_IDS.acme}/members`);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await screen.findByRole("list", { name: "Members" });
+    await act(async () => {
+      window.history.pushState(null, "", audit);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await screen.findByRole("table", { name: "Audit events" });
+    await settle();
+
+    expect(fixture.pageTokens).toEqual(["", nextPage]);
+    expect(screen.getByRole("button", { name: "Start over" })).toBeTruthy();
+    expect(
+      within(screen.getByRole("table", { name: "Audit events" })).getAllByRole(
+        "row",
+      ),
+    ).toHaveLength(rowCount);
+
+    fixture.fail(undefined);
+    await click(screen.getByRole("button", { name: "Start over" }));
+    expect(fixture.pageTokens).toEqual(["", nextPage, ""]);
+    expect(screen.queryByRole("button", { name: "Start over" })).toBeNull();
+    expect(queryClient.isFetching()).toBe(0);
+  });
+
+  test("refreshes a stale successful audit list when the tab regains focus", async () => {
+    const fixture = queryFixture("ListAuditEvents", "50");
+    renderConsole(`/orgs/${MOCK_IDS.acme}/audit`, fixture);
+    await screen.findByRole("table", { name: "Audit events" });
+    expect(fixture.pageTokens).toEqual([""]);
+
+    await act(async () => {
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+    await settle();
+
+    expect(fixture.pageTokens).toEqual(["", ""]);
   });
 });
 
