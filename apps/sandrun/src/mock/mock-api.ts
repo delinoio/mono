@@ -2811,7 +2811,11 @@ export function createMockTransport(
               : now() + options.watchQueueEndsAfterMs;
           for (;;) {
             requireMembership();
+            // The server starts no further event after the rotation deadline,
+            // including the rest of a buffered batch, so end the stream
+            // cleanly instead of delivering what queued up before the check.
             while (queue.length > 0) {
+              if (endAt !== undefined && now() >= endAt) return;
               yield queue.shift()!;
               requireMembership();
             }
