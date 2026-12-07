@@ -928,6 +928,71 @@ func TestWriteTarContextPacksEmptyDirectory(t *testing.T) {
 	}
 }
 
+// failingWriter accepts limit bytes, then fails every nonempty write with err.
+type failingWriter struct {
+	err     error
+	limit   int
+	written int
+}
+
+func (w *failingWriter) Write(p []byte) (int, error) {
+	if len(p) > 0 && w.written >= w.limit {
+		return 0, w.err
+	}
+	w.written += len(p)
+	return len(p), nil
+}
+
+func TestWriteTarContextStopsDuringFinalization(t *testing.T) {
+	t.Parallel()
+	// An empty tree has no entry, so every byte of the stream comes from the
+	// finalization: two 512-byte zero blocks.
+	const block = 512
+	t.Run("canceled after the first block", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		w := &cancelAfterWriter{cancel: cancel, limit: block}
+		if err := WriteTarContext(ctx, w, t.TempDir()); !errors.Is(err, context.Canceled) {
+			t.Fatalf("WriteTarContext error = %v, want context.Canceled", err)
+		}
+		if w.written != block {
+			t.Fatalf("writer accepted %d bytes, want %d: the canceled pack wrote the next footer block", w.written, block)
+		}
+	})
+	t.Run("canceled by the last write", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		w := &cancelAfterWriter{cancel: cancel, limit: 2 * block}
+		if err := WriteTarContext(ctx, w, t.TempDir()); !errors.Is(err, context.Canceled) {
+			t.Fatalf("WriteTarContext error = %v, want context.Canceled", err)
+		}
+	})
+	t.Run("writer error stays the error", func(t *testing.T) {
+		t.Parallel()
+		errWrite := errors.New("write failed")
+		w := &failingWriter{err: errWrite, limit: block}
+		err := WriteTarContext(context.Background(), w, t.TempDir())
+		if !errors.Is(err, errWrite) || errors.Is(err, context.Canceled) {
+			t.Fatalf("WriteTarContext error = %v, want %v", err, errWrite)
+		}
+		if w.written != block {
+			t.Fatalf("writer accepted %d bytes, want %d", w.written, block)
+		}
+	})
+	t.Run("live context writes the whole footer", func(t *testing.T) {
+		t.Parallel()
+		w := &cancelAfterWriter{cancel: func() {}, limit: 1 << 30}
+		if err := WriteTarContext(context.Background(), w, t.TempDir()); err != nil {
+			t.Fatal(err)
+		}
+		if w.written != 2*block {
+			t.Fatalf("writer accepted %d bytes, want %d", w.written, 2*block)
+		}
+	})
+}
+
 func TestWriteTarContextStopsInsideALargeFile(t *testing.T) {
 	src := t.TempDir()
 	const size = 64 << 20
