@@ -406,7 +406,7 @@ const registrationRemovalTimeout = 30 * time.Second
 func (l *Layer) removeKnownRegistrationWithin(ctx context.Context, q db.Querier, inst *Installation, runnerID string, reg *registration, timeout time.Duration) (bool, error) {
 	deleteCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	err := l.gh.DeleteRunner(deleteCtx, inst.GitHubID, inst.Login, reg.githubRunnerID)
+	err := l.deleteRunnerByID(deleteCtx, inst, reg.githubRunnerID)
 	if errors.Is(err, githubapi.ErrRunnerRefused) {
 		l.svc.Logger.InfoContext(ctx, "github_runner_removal_refused", slog.String("organization_id", inst.OrganizationID), slog.String("runner_id", runnerID),
 			slog.Int64("github_runner_id", reg.githubRunnerID))

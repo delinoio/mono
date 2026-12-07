@@ -413,7 +413,7 @@ func (l *Layer) removeSurplusRegistration(ctx context.Context, conn *pgx.Conn, c
 	}
 	inst := removal.installation
 	if removal.recover {
-		found, err := l.gh.RunnerExists(ctx, inst.GitHubID, inst.Login, removal.registrationID)
+		found, err := l.runnerRegistered(ctx, inst, removal.registrationID)
 		if err != nil {
 			return false, err
 		}
@@ -425,7 +425,7 @@ func (l *Layer) removeSurplusRegistration(ctx context.Context, conn *pgx.Conn, c
 			return false, err
 		}
 	}
-	err := l.gh.DeleteRunner(ctx, inst.GitHubID, inst.Login, removal.registrationID)
+	err := l.deleteRunnerByID(ctx, inst, removal.registrationID)
 	if errors.Is(err, githubapi.ErrRunnerRefused) {
 		l.svc.Logger.InfoContext(ctx, "github_runner_removal_refused", slog.String("organization_id", check.organizationID),
 			slog.String("runner_id", removal.runnerID), slog.Int64("github_runner_id", removal.registrationID))

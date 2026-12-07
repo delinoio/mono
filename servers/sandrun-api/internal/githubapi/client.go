@@ -296,6 +296,9 @@ func (c *Client) api(path string) string { return c.cfg.APIOrigin + path }
 type InstallationState struct {
 	Suspended bool
 	Login     string
+	// AccountID is the numeric ID of the installation's account. It stays the
+	// same when the account login changes.
+	AccountID int64
 }
 
 // InstallationState reads the current installation state with the app JWT.
@@ -328,7 +331,7 @@ func (c *Client) InstallationState(ctx context.Context, installationID int64) (I
 	if login == "" || strings.TrimSpace(login) != login {
 		return InstallationState{}, errors.New("github get_installation: invalid or missing account login")
 	}
-	return InstallationState{Suspended: suspendedAt != nil, Login: login}, nil
+	return InstallationState{Suspended: suspendedAt != nil, Login: login, AccountID: out.Account.ID}, nil
 }
 
 // InstallationToken returns an installation access token, from the cache
@@ -478,7 +481,36 @@ func (c *Client) FindRunner(ctx context.Context, installationID int64, org, name
 	return nil, nil
 }
 
-// RunnerExists checks whether GitHub still has the specified registration.
+// maxRunnerListPages bounds ListRunners. GitHub returns at most 100 runners per page.
+const maxRunnerListPages = 100
+
+// ListRunners lists every runner of the installation's organization. It
+// returns an error unless it read the whole listing, so a caller can treat the
+// absence of an ID in the result as complete.
+func (c *Client) ListRunners(ctx context.Context, installationID int64, org string) ([]Runner, error) {
+	var all []Runner
+	for page := 1; page <= maxRunnerListPages; page++ {
+		var out struct {
+			TotalCount int      `json:"total_count"`
+			Runners    []Runner `json:"runners"`
+		}
+		q := url.Values{"per_page": {"100"}, "page": {strconv.Itoa(page)}}
+		if _, err := c.installationRequest(ctx, installationID, request{op: "list_runners", method: http.MethodGet,
+			url: c.api(orgPath(org) + "/runners?" + q.Encode()), ok: []int{http.StatusOK}, out: &out}); err != nil {
+			return nil, err
+		}
+		all = append(all, out.Runners...)
+		if len(out.Runners) < 100 || len(all) >= out.TotalCount {
+			return all, nil
+		}
+	}
+	return nil, errors.New("github list_runners: the organization has more runners than SandRun lists")
+}
+
+// RunnerExists checks whether GitHub has the specified registration under the
+// organization login. A false answer proves absence only under the login that
+// GitHub currently gives the organization: the former login of a renamed
+// organization answers 404 as well.
 func (c *Client) RunnerExists(ctx context.Context, installationID int64, org string, runnerID int64) (bool, error) {
 	const op = "get_runner"
 	var out Runner
@@ -508,14 +540,21 @@ func RunnerDeletionStatus(err error) int {
 	return 0
 }
 
+// ErrRunnerNotFound is the answer of DeleteRunner when the runner DELETE gets
+// 404. The organization login of the request can be a former login of a renamed
+// organization, or the response can hide an access state, so the answer does
+// not prove that the registration is absent. The caller confirms absence under
+// the current login of the installation.
+var ErrRunnerNotFound = errors.New("github answered 404 for the runner removal")
+
 // DeleteRunner removes a runner registration. A 404 from the runner DELETE
-// confirms absence. A 422 from the runner DELETE returns ErrRunnerRefused.
+// returns ErrRunnerNotFound. A 422 from the runner DELETE returns ErrRunnerRefused.
 func (c *Client) DeleteRunner(ctx context.Context, installationID int64, org string, runnerID int64) error {
 	_, err := c.installationRequest(ctx, installationID, request{op: deleteRunnerOp, method: http.MethodDelete,
 		url: c.api(orgPath(org) + "/runners/" + strconv.FormatInt(runnerID, 10)), ok: []int{http.StatusNoContent}})
 	switch RunnerDeletionStatus(err) {
 	case http.StatusNotFound:
-		return nil
+		return ErrRunnerNotFound
 	case http.StatusUnprocessableEntity:
 		return ErrRunnerRefused
 	}

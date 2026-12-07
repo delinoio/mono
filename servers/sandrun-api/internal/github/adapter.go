@@ -422,7 +422,7 @@ func (l *Layer) generateJITConfig(ctx context.Context, inst *Installation, runne
 		return nil, err
 	}
 	if found != nil {
-		if err := l.gh.DeleteRunner(ctx, inst.GitHubID, inst.Login, found.ID); err != nil {
+		if err := l.deleteRunnerByID(ctx, inst, found.ID); err != nil {
 			return nil, err
 		}
 	}
@@ -473,7 +473,7 @@ func (l *Layer) rollbackRegistration(ctx context.Context, inst *Installation, ru
 	// Normal sandbox cleanup cannot look up a runner ID that did not commit.
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
-	if err := l.gh.DeleteRunner(cleanupCtx, inst.GitHubID, inst.Login, githubRunnerID); err != nil {
+	if err := l.deleteRunnerByID(cleanupCtx, inst, githubRunnerID); err != nil {
 		l.svc.Logger.WarnContext(cleanupCtx, "github_runner_removal_failed",
 			slog.String("organization_id", inst.OrganizationID), slog.String("runner_id", runnerID),
 			slog.Int64("github_installation_id", inst.GitHubID), slog.Int64("github_runner_id", githubRunnerID), slog.Any("error", err))

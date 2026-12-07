@@ -642,8 +642,8 @@ func TestRunners(t *testing.T) {
 	if err := c.DeleteRunner(ctx, 1, "acme", jit.Runner.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.DeleteRunner(ctx, 1, "acme", jit.Runner.ID); err != nil {
-		t.Fatalf("delete of a removed runner: %v", err)
+	if err := c.DeleteRunner(ctx, 1, "acme", jit.Runner.ID); !errors.Is(err, githubapi.ErrRunnerNotFound) {
+		t.Fatalf("delete of a removed runner: got %v, want ErrRunnerNotFound", err)
 	}
 	if strings.Contains(logs.String(), jit.EncodedJITConfig) || strings.Contains(logs.String(), "ghs_") {
 		t.Fatal("logs contain a secret")
@@ -1603,4 +1603,45 @@ func TestResponseBodyReadReturnsContextError(t *testing.T) {
 			t.Fatal("context ended before the body read reached the stalled Read")
 		}
 	})
+}
+
+// TestRenamedOrganizationResolvesByInstallation: after a rename, the former
+// login answers 404 and the app JWT lookup by the numeric installation ID gives
+// the current login and the unchanged account ID, which is what the runner
+// cleanup needs to confirm a removal under the right organization.
+func TestRenamedOrganizationResolvesByInstallation(t *testing.T) {
+	t.Parallel()
+	c, f, _ := newClient(t)
+	const installationID, original, renamed = 1, "before", "after"
+	f.AddInstallation(installationID, original, "Organization")
+	jit, err := c.GenerateJITConfig(t.Context(), installationID, original, "rename-runner", 1, []string{"fixture-label"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := c.InstallationState(t.Context(), installationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.SetAccountLogin(installationID, renamed)
+
+	if err := c.DeleteRunner(t.Context(), installationID, original, jit.Runner.ID); !errors.Is(err, githubapi.ErrRunnerNotFound) {
+		t.Fatalf("delete under the former login: got %v, want ErrRunnerNotFound", err)
+	}
+	if _, err := c.ListRunners(t.Context(), installationID, original); githubapi.StatusOf(err) != http.StatusNotFound {
+		t.Fatalf("list under the former login: got %v, want HTTP 404", err)
+	}
+	state, err := c.InstallationState(t.Context(), installationID)
+	if err != nil || state.Login != renamed || state.AccountID == 0 || state.AccountID != before.AccountID {
+		t.Fatalf("installation state = %+v, %v, want login %q and account ID %d", state, err, renamed, before.AccountID)
+	}
+	runners, err := c.ListRunners(t.Context(), installationID, state.Login)
+	if err != nil || len(runners) != 1 || runners[0].ID != jit.Runner.ID {
+		t.Fatalf("list under the current login = %v, %v, want runner %d", runners, err, jit.Runner.ID)
+	}
+	if err := c.DeleteRunner(t.Context(), installationID, state.Login, jit.Runner.ID); err != nil {
+		t.Fatalf("delete under the current login: %v", err)
+	}
+	if runners, err := c.ListRunners(t.Context(), installationID, state.Login); err != nil || len(runners) != 0 {
+		t.Fatalf("list after the delete = %v, %v, want none", runners, err)
+	}
 }
