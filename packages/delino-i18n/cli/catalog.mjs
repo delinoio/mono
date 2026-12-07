@@ -318,6 +318,17 @@ function markdownLinkRanges(text, scan) {
     .map(({ start, end }) => ({ start, end }));
 }
 
+// How a route candidate is written, which decides how its route identity is
+// read: a Markdown destination has backslash escapes and character
+// references, a single-quoted YAML scalar escapes its quote by doubling it,
+// and every other YAML spelling is taken as written (other YAML escape forms
+// are not decoded).
+const DestinationSyntax = Object.freeze({
+  Markdown: "markdown",
+  YamlSingleQuoted: "yaml-single-quoted",
+  YamlLiteral: "yaml-literal",
+});
+
 // Absolute document routes in inline links and reference definitions. A
 // definition destination is a route whether the definition is plain or
 // angle-enclosed; the node scanner owns both boundaries. A definition that
@@ -336,7 +347,7 @@ function* inlineDocumentLinks(text, scan) {
         (type === "inline" && kind === "link")) &&
       /^\/(?!\/)/u.test(destination)
     )
-      yield { start, end, destination };
+      yield { start, end, destination, syntax: DestinationSyntax.Markdown };
   }
 }
 
@@ -475,12 +486,17 @@ function* frontmatterLinkValues(yamlText) {
       if (quote === '"' || quote === "'") {
         start++;
         end = start;
-        while (
-          end < yamlText.length &&
-          yamlText[end] !== quote &&
-          !/[\r\n]/u.test(yamlText[end])
-        )
+        while (end < yamlText.length && !/[\r\n]/u.test(yamlText[end])) {
+          if (yamlText[end] === quote) {
+            // A doubled quote is the escaped quote of a single-quoted scalar.
+            if (quote === "'" && yamlText[end + 1] === "'") {
+              end += 2;
+              continue;
+            }
+            break;
+          }
           end++;
+        }
         if (yamlText[end] !== quote) end = start;
       } else {
         const stop = flowDepth > 0 ? /[\s,\]}]/u : /\s/u;
@@ -498,7 +514,16 @@ function* frontmatterLinkValues(yamlText) {
         index = Math.max(valueCursor, index + key[0].length);
         continue;
       }
-      if (/^\/(?!\/)/u.test(destination)) yield { start, end, destination };
+      if (/^\/(?!\/)/u.test(destination))
+        yield {
+          start,
+          end,
+          destination,
+          syntax:
+            quote === "'"
+              ? DestinationSyntax.YamlSingleQuoted
+              : DestinationSyntax.YamlLiteral,
+        };
       index = Math.max(end, index + key[0].length);
       continue;
     }
@@ -543,10 +568,12 @@ function documentRoutes(text, scan) {
   const routes = [...inlineDocumentLinks(body, scan)];
   if (match) {
     const offset = text.match(/^---\r?\n/u)[0].length;
-    for (const { start, end, destination } of frontmatterLinkValues(
-      match[1] ?? "",
-    ))
-      routes.push({ start: start + offset, end: end + offset, destination });
+    for (const route of frontmatterLinkValues(match[1] ?? ""))
+      routes.push({
+        ...route,
+        start: route.start + offset,
+        end: route.end + offset,
+      });
   }
   routes.sort((left, right) => left.start - right.start);
   // A frontmatter value that is also a Markdown destination counts once.
@@ -868,10 +895,15 @@ function translationSource(text, sections, path) {
   return projected;
 }
 
-function routeFromDestination(destination) {
-  return documentRoute(
-    decodeURIComponent(destination.split(/[?#]/u)[0]).slice(1),
-  );
+// The route that a written destination names. The identity comes from the
+// value the destination stands for, while the output keeps the written
+// spelling.
+function routeFromDestination({ destination, syntax }) {
+  const value =
+    syntax === DestinationSyntax.YamlSingleQuoted
+      ? destination.replaceAll("''", "'")
+      : destination;
+  return documentRoute(decodeURIComponent(value.split(/[?#]/u)[0]).slice(1));
 }
 
 export function localizeLinks(
@@ -883,23 +915,25 @@ export function localizeLinks(
   if (lang === sourceLang) return text;
   const prefix = `/${lang}`;
   // Keep explicit locale routes and unprefixed source-only routes.
-  const localizeDestination = (destination) =>
-    preservedRoutes.has(routeFromDestination(destination))
-      ? destination
-      : prefix + destination;
+  const localizeDestination = (route) =>
+    preservedRoutes.has(routeFromDestination(route))
+      ? route.destination
+      : prefix + route.destination;
   return editOutsideCode(text, (masked, scan) => {
     const routes = documentRoutes(masked, scan);
     return replaceRanges(text, routes, (index) =>
-      localizeDestination(routes[index].destination),
+      localizeDestination(routes[index]),
     );
   });
 }
 
 function validateDocumentLinks(text, routes, path) {
   editOutsideCode(text, (masked, scan) => {
-    for (const { destination } of documentRoutes(masked, scan)) {
-      if (!routes.has(routeFromDestination(destination)))
-        throw new Error(`Unknown document route in ${path}: ${destination}`);
+    for (const route of documentRoutes(masked, scan)) {
+      if (!routes.has(routeFromDestination(route)))
+        throw new Error(
+          `Unknown document route in ${path}: ${route.destination}`,
+        );
     }
   });
 }

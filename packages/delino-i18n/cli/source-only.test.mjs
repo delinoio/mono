@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import yaml from "js-yaml";
 import {
   fingerprint,
   generate,
@@ -529,6 +530,53 @@ test("flow and block YAML frontmatter links are localized and validated", async 
   assert.match(
     (await inspect(await loadProject(root))).issues.join("\n"),
     /Unknown document route in ko\/home\.md: \/missing/u,
+  );
+});
+
+test("a doubled quote in a single-quoted YAML link is part of the validated route", async (t) => {
+  const { root } = await fixture(t);
+  const frontmatter = (link) =>
+    [
+      "---",
+      "pageType: home",
+      "hero:",
+      "  actions:",
+      `    - { text: Start, link: ${link} }`,
+      "---",
+      "# Home",
+      "",
+    ].join("\n");
+  const sourcePath = join(root, "docs/en/home.md");
+  const single = frontmatter("'/guide''s/'");
+  await writeFile(sourcePath, single);
+
+  // Only the route that the YAML scalar decodes to satisfies the link.
+  await writeFile(join(root, "docs/en/guide.md"), "# Guide\n");
+  await assert.rejects(
+    loadProject(root),
+    /Unknown document route in home\.md: \/guide''s\//u,
+  );
+  await rm(join(root, "docs/en/guide.md"));
+  await writeFile(join(root, "docs/en/guide's.md"), "# Guide\n");
+  await loadProject(root);
+  // The double-quoted equivalent names the same route.
+  await writeFile(sourcePath, frontmatter('"/guide\'s/"'));
+  await loadProject(root);
+
+  // The rewrite keeps the escape, so the scalar still decodes to the route.
+  await writeFile(sourcePath, single);
+  await generate(await loadProject(root), async (_locale, input) => input);
+  const localized = await readFile(join(root, "docs/ko/home.md"), "utf8");
+  assert.equal(localized, single.replace("'/guide''s/'", "'/ko/guide''s/'"));
+  const [, front] = localized.split("---\n");
+  assert.equal(yaml.load(front).hero.actions[0].link, "/ko/guide's/");
+
+  // A preserved route is compared as a whole, in decoded form.
+  const route = new Set(["/guide's"]);
+  assert.equal(localizeLinks(single, "ko", "en", route), single);
+  assert.equal(
+    localizeLinks(single, "ko", "en", new Set(["/guide"])),
+    single.replace("'/guide''s/'", "'/ko/guide''s/'"),
   );
 });
 
