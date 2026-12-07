@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -54,16 +55,34 @@ func TestLockObserverMatchesExpectedWait(t *testing.T) {
 
 func startAdvisoryLockWaiter(t *testing.T, ctx context.Context, env *testenv.Env, statement string, key int64) uint32 {
 	t.Helper()
+	return startLockWaiter(t, ctx, env, nil, statement, key)
+}
+
+// startLockWaiter runs statement on a dedicated session and returns that session's PID. The
+// statement blocks on a lock until the test ends. A non-nil execMode overrides the query
+// execution mode that the database URL selects for the session.
+func startLockWaiter(t *testing.T, ctx context.Context, env *testenv.Env, execMode *pgx.QueryExecMode, statement string, args ...any) uint32 {
+	t.Helper()
 	conn, err := env.DB.ConnectSession(ctx)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if execMode != nil {
+		config := conn.Config().Copy()
+		config.DefaultQueryExecMode = *execMode
+		closeCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+		_ = conn.Close(closeCtx)
+		cancel()
+		if conn, err = pgx.ConnectConfig(ctx, config); err != nil {
+			t.Fatal(err)
+		}
 	}
 	pid := conn.PgConn().PID()
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_, _ = conn.Exec(ctx, statement, key)
+		_, _ = conn.Exec(ctx, statement, args...)
 		closeCtx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
 		_ = conn.Close(closeCtx)
@@ -73,6 +92,49 @@ func startAdvisoryLockWaiter(t *testing.T, ctx context.Context, env *testenv.Env
 		<-done
 	})
 	return pid
+}
+
+// TestLockObserverMatchesSimpleProtocolWait checks that the observer finds a waiter whose
+// session sends its arguments as literals (pgx simple protocol), whatever execution mode the
+// database URL selects for the observer, and that it still rejects other waits.
+func TestLockObserverMatchesSimpleProtocolWait(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), lockWaitTimeout)
+	defer cancel()
+
+	// The string argument has a quote, so the rendered literal has a doubled quote.
+	const statement = "SELECT pg_advisory_xact_lock(hashtext($1))"
+	const key = "o'brien"
+	holder := holdTx(t, env, statement, key)
+	simple := pgx.QueryExecModeSimpleProtocol
+	waiterPID := startLockWaiter(t, ctx, env, &simple, statement, key)
+
+	if got := waitForLockWaiter(t, ctx, env, lockWait{blockerPID: holder.pid, queryPrefix: statement}); got != waiterPID {
+		t.Fatalf("waiter PID = %d, want %d", got, waiterPID)
+	}
+	if got := waitForLockWaiter(t, ctx, env, lockWait{blockerPID: holder.pid, waiterPID: waiterPID, queryPrefix: statement}); got != waiterPID {
+		t.Fatalf("waiter PID = %d, want %d", got, waiterPID)
+	}
+	// A literal prefix of the rendered statement keeps its prefix semantics.
+	if got := waitForLockWaiter(t, ctx, env, lockWait{blockerPID: holder.pid, queryPrefix: "SELECT pg_advisory_xact_lock(hashtext("}); got != waiterPID {
+		t.Fatalf("waiter PID = %d, want %d", got, waiterPID)
+	}
+
+	for _, tc := range []struct {
+		name string
+		wait lockWait
+	}{
+		{"different blocker", lockWait{blockerPID: waiterPID, queryPrefix: statement}},
+		{"different waiter PID", lockWait{blockerPID: holder.pid, waiterPID: holder.pid, queryPrefix: statement}},
+		{"excluded waiter PID", lockWait{blockerPID: holder.pid, excludeWaiterPID: waiterPID, queryPrefix: statement}},
+		{"different function", lockWait{blockerPID: holder.pid, queryPrefix: "SELECT pg_advisory_lock(hashtext($1))"}},
+		{"different fixed text after the parameter", lockWait{blockerPID: holder.pid, queryPrefix: "SELECT pg_advisory_xact_lock(hashtext($1)) FOR UPDATE"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requireUnobservedLock(t, ctx, env, tc.wait)
+		})
+	}
 }
 
 func requireUnobservedLock(t *testing.T, parent context.Context, env *testenv.Env, wait lockWait) {
@@ -418,4 +480,95 @@ func TestLockObserverKeepsCompletedWaiterAtDeadline(t *testing.T) {
 			t.Fatalf("pollLockQuery = PID %d, %d no-match queries, %v, want deadline exceeded and none counted", pid, noMatch, err)
 		}
 	})
+}
+
+// membershipLockStatement is the two-parameter statement that member-race tests wait on.
+const membershipLockStatement = "SELECT 1 FROM memberships WHERE organization_id = $1 AND user_id = $2 FOR KEY SHARE"
+
+// simpleProtocolMatchCases pairs a statement prefix with statement texts that
+// pg_stat_activity.query can hold and whether the observer must match each one. The padded
+// forms are what pgx v5 sends under simple protocol: each argument gets a space on both sides.
+var simpleProtocolMatchCases = []struct {
+	name      string
+	prefix    string
+	statement string
+	want      bool
+}{
+	{"original placeholders", membershipLockStatement, membershipLockStatement, true},
+	{"rendered arguments", membershipLockStatement,
+		"SELECT 1 FROM memberships WHERE organization_id =  '0190a8f5-6c3e-7b1a-8f3d-2b6f1c0e9a42'  AND user_id =  'user_1'  FOR KEY SHARE", true},
+	{"doubled quote in an argument", membershipLockStatement,
+		"SELECT 1 FROM memberships WHERE organization_id =  '0190a8f5-6c3e-7b1a-8f3d-2b6f1c0e9a42'  AND user_id =  'o''brien|x'  FOR KEY SHARE", true},
+	{"numeric and null arguments", membershipLockStatement,
+		"SELECT 1 FROM memberships WHERE organization_id =  -12.5e3  AND user_id =  null  FOR KEY SHARE", true},
+	{"trailing text after the prefix", membershipLockStatement,
+		"SELECT 1 FROM memberships WHERE organization_id =  'o'  AND user_id =  'u'  FOR KEY SHARE NOWAIT", true},
+	{"prefix that ends at a parameter", "SELECT 1 FROM organizations WHERE organization_id = $1",
+		"SELECT 1 FROM organizations WHERE organization_id =  'o'  FOR UPDATE", true},
+	{"different lock clause", membershipLockStatement,
+		"SELECT 1 FROM memberships WHERE organization_id =  'o'  AND user_id =  'u'  FOR UPDATE", false},
+	{"different table", membershipLockStatement,
+		"SELECT 1 FROM organizations WHERE organization_id =  'o'  AND user_id =  'u'  FOR KEY SHARE", false},
+	{"different fixed text between arguments", membershipLockStatement,
+		"SELECT 1 FROM memberships WHERE organization_id =  'o'  OR user_id =  'u'  FOR KEY SHARE", false},
+	{"missing argument", membershipLockStatement,
+		"SELECT 1 FROM memberships WHERE organization_id =  'o'  AND user_id =    FOR KEY SHARE", false},
+	{"unterminated string argument", membershipLockStatement,
+		"SELECT 1 FROM memberships WHERE organization_id =  'o  AND user_id =  'u  FOR KEY SHARE", false},
+	{"text before the statement", membershipLockStatement,
+		"/* x */ SELECT 1 FROM memberships WHERE organization_id =  'o'  AND user_id =  'u'  FOR KEY SHARE", false},
+}
+
+func TestLockWaitSimpleProtocolPattern(t *testing.T) {
+	t.Parallel()
+	if got := (lockWait{queryPrefix: "SELECT pg_advisory_xact_lock("}).simpleProtocolPattern(); got != "" {
+		t.Errorf("pattern for a prefix without placeholders = %q, want none", got)
+	}
+	for _, tc := range simpleProtocolMatchCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			wait := lockWait{queryPrefix: tc.prefix}
+			if got := matchesLockWaitStatement(t, wait, tc.statement); got != tc.want {
+				t.Fatalf("observer match for %q = %v, want %v", tc.statement, got, tc.want)
+			}
+		})
+	}
+}
+
+// matchesLockWaitStatement reports whether the observer's statement predicate accepts text: a
+// plain prefix match or the simple protocol pattern. The pattern only uses syntax that Go and
+// PostgreSQL regular expressions share; TestLockWaitSimpleProtocolPatternInPostgres checks that
+// PostgreSQL agrees.
+func matchesLockWaitStatement(t *testing.T, wait lockWait, text string) bool {
+	t.Helper()
+	if strings.HasPrefix(text, wait.queryPrefix) {
+		return true
+	}
+	pattern := wait.simpleProtocolPattern()
+	if pattern == "" {
+		return false
+	}
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		t.Fatalf("pattern %q does not compile: %v", pattern, err)
+	}
+	return re.MatchString(text)
+}
+
+func TestLockWaitSimpleProtocolPatternInPostgres(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	for _, tc := range simpleProtocolMatchCases {
+		wait := lockWait{queryPrefix: tc.prefix}
+		var got bool
+		err := env.DB.Pool.QueryRow(t.Context(),
+			"SELECT starts_with($1::text, $2::text) OR ($3::text <> '' AND $1::text ~ $3::text)",
+			tc.statement, tc.prefix, wait.simpleProtocolPattern()).Scan(&got)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if got != tc.want {
+			t.Errorf("%s: PostgreSQL match for %q = %v, want %v", tc.name, tc.statement, got, tc.want)
+		}
+	}
 }
