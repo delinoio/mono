@@ -7,6 +7,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { createSliderController } from "@ui-sdk/react/slider";
 import { readFileSync } from "node:fs";
@@ -132,11 +133,18 @@ describe("Accordion", () => {
   test("puts each trigger in a heading of the chosen level", () => {
     render(<Example />);
 
+    const shipping = screen.getByRole("heading", {
+      level: 3,
+      name: "Shipping",
+    });
+    const returns = screen.getByRole("heading", { level: 2, name: "Returns" });
+    // Scope each trigger query to its heading so a trigger outside its heading
+    // fails independently.
     expect(
-      screen.getByRole("heading", { level: 3, name: "Shipping" }),
+      within(shipping).getByRole("button", { name: "Shipping" }),
     ).toBeTruthy();
     expect(
-      screen.getByRole("heading", { level: 2, name: "Returns" }),
+      within(returns).getByRole("button", { name: "Returns" }),
     ).toBeTruthy();
   });
 
