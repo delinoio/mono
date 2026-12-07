@@ -853,18 +853,14 @@ func planSync(local *localList, old manifest, pending map[string]struct{}, osys 
 			plan.changedTotal += f.entry.Size
 		}
 	}
-	skippedDirs := map[string]bool{}
-	for _, d := range local.skipped {
-		skippedDirs[d] = true
-	}
 	for rel, entry := range old.Files {
 		if current[rel] {
 			continue
 		}
 		// Sync does not manage a skipped directory or anything below it, so
 		// the guest keeps these files and the new manifest carries them over.
-		// underSkipped checks the path boundary: "sub-other" is not below "sub".
-		if skippedDirs[rel] || underSkipped(local.skipped, rel) {
+		// atOrUnderSkipped checks the path boundary: "sub-other" is not below "sub".
+		if atOrUnderSkipped(local.skipped, rel) {
 			if plan.kept == nil {
 				plan.kept = map[string]manifestEntry{}
 			}
@@ -942,6 +938,14 @@ func stalePending(local *localList, old manifest, pending map[string]struct{}, o
 	}
 	sort.Strings(stale)
 	return stale
+}
+
+// atOrUnderSkipped reports whether rel is a skipped root or lies below one.
+// Sync manages neither, so the ordinary planner and the created-file
+// reconciliation both leave such a path on the guest. The comparison checks the
+// path boundary: "sub-other" is not at or below "sub".
+func atOrUnderSkipped(skipped []string, rel string) bool {
+	return slices.Contains(skipped, rel) || underSkipped(skipped, rel)
 }
 
 func underSkipped(skipped []string, rel string) bool {
