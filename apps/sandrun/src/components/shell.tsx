@@ -13,17 +13,22 @@ import {
   type Role,
 } from "@delino/sandrun-protos/v1/common_pb";
 import {
+  type GetOrganizationResponse,
   type Organization,
   OrganizationService,
 } from "@delino/sandrun-protos/v1/organization_pb";
 import { OwnSandLinkService } from "@delino/sandrun-protos/v1/ownsand_link_pb";
-import { useQuery as useReactQuery } from "@tanstack/react-query";
+import {
+  useQuery as useReactQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { createContext, type ReactNode, useContext } from "react";
 import { useAuth } from "../auth.tsx";
 import { ACCOUNTS_URL, OWNSAND_CONSOLE_URL } from "../config.ts";
 import { labels } from "../format.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
 import { useOrganizations } from "../organizations.ts";
+import { keepNewestSettings } from "../organization-settings-revision.ts";
 import { can, Permission } from "../roles.ts";
 import {
   Link,
@@ -262,8 +267,10 @@ export function OrgShell({
   const transport = useTransport();
   const method = OrganizationService.method.getOrganization;
   const input = { organizationId: organizationId.toLowerCase() };
+  const queryClient = useQueryClient();
+  const queryOptions = createQueryOptions(method, input, { transport });
   const org = useReactQuery({
-    ...createQueryOptions(method, input, { transport }),
+    ...queryOptions,
     queryFn: async ({ signal }) => {
       const response = await callUnaryMethod(transport, method, input, {
         signal,
@@ -274,7 +281,17 @@ export function OrgShell({
           Code.Internal,
         );
       }
-      return response;
+      // A read that started before a settings save committed can arrive after
+      // the console applied that save. Compare when the reply arrives, so the
+      // older read cannot bring back the settings that the save replaced.
+      const organization = keepNewestSettings(
+        response.organization,
+        queryClient.getQueryData<GetOrganizationResponse>(queryOptions.queryKey)
+          ?.organization,
+      );
+      return organization === response.organization
+        ? response
+        : { ...response, organization };
     },
   });
   const organization = org.data?.organization;

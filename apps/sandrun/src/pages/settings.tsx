@@ -33,6 +33,7 @@ import {
 import { useI18n } from "../i18n.ts";
 import { currentRoster, memberIdentity, useMembers } from "../members.ts";
 import { can, Permission } from "../roles.ts";
+import { isNewerSettings } from "../organization-settings-revision.ts";
 import { useRouter } from "../router.tsx";
 
 /**
@@ -80,8 +81,9 @@ function DevSessionLimit() {
   const update = useMutation(
     OrganizationService.method.updateOrganizationSettings,
     {
-      // Remember which cached organization the save started from, so a reply
-      // that arrives after a newer write cannot replace it.
+      // Without a settings revision (a control plane that reports none), a
+      // save reply is applied only while the cached organization is the one
+      // that the save started from. Remember that organization.
       onMutate: () => {
         const query = queryClient
           .getQueryCache()
@@ -92,24 +94,32 @@ function DevSessionLimit() {
       },
       onSuccess: (saved, _variables, started) => {
         const confirmed = saved.organization;
-        if (confirmed && started) {
+        if (confirmed) {
           const queryKey = organizationQueryKey();
           const query = queryClient
             .getQueryCache()
             .find({ queryKey, exact: true });
-          // Keep the confirmed settings available if the follow-up read fails,
-          // but only while the cache still holds what the save started from.
-          if (
-            query === started.query &&
-            query.state.dataUpdateCount === started.dataUpdateCount
-          ) {
+          // Keep the confirmed settings available if the follow-up read fails.
+          // With a revision, apply them unless the cache already holds the
+          // same or a newer revision, in whichever order the replies arrived.
+          const apply =
+            confirmed.settingsRevision > 0n
+              ? query !== undefined
+              : started !== undefined &&
+                query === started.query &&
+                query.state.dataUpdateCount === started.dataUpdateCount;
+          if (apply) {
             queryClient.setQueryData(queryKey, (current) =>
-              current?.organization
+              current?.organization &&
+              (confirmed.settingsRevision > 0n
+                ? isNewerSettings(confirmed, current.organization)
+                : true)
                 ? {
                     ...current,
                     organization: {
                       ...current.organization,
                       settings: confirmed.settings,
+                      settingsRevision: confirmed.settingsRevision,
                     },
                   }
                 : current,

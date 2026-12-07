@@ -309,6 +309,7 @@ function emptyOrg(organizationId: string, name: string): OrgState {
       name,
       createTime: ts(),
       settings: {},
+      settingsRevision: 1n,
     }),
     members: [],
     invitations: [],
@@ -1548,6 +1549,7 @@ export function createMockTransport(
           org.organization.settings = create(OrganizationSettingsSchema, {
             maxDevSessionsPerUser: value,
           });
+          org.organization.settingsRevision += 1n;
           audit(
             org,
             AuditAction.ORGANIZATION_SETTINGS_CHANGED,

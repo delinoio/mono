@@ -180,11 +180,25 @@ test("audits only changes to the optional organization settings limit", async ()
     );
   let events = await readSettingsEvents();
 
-  for (const { settings, expected, auditDelta } of [
-    { settings: { maxDevSessionsPerUser: 3 }, expected: 3, auditDelta: 1 },
-    { settings: { maxDevSessionsPerUser: 3 }, expected: 3, auditDelta: 0 },
-    { settings: undefined, expected: undefined, auditDelta: 1 },
-    { settings: {}, expected: undefined, auditDelta: 0 },
+  // The settings revision advances only when the limit changes.
+  const { organization: initial } =
+    await organizations.getOrganization(request);
+  expect(initial?.settingsRevision).toBe(1n);
+  for (const { settings, expected, auditDelta, revision } of [
+    {
+      settings: { maxDevSessionsPerUser: 3 },
+      expected: 3,
+      auditDelta: 1,
+      revision: 2n,
+    },
+    {
+      settings: { maxDevSessionsPerUser: 3 },
+      expected: 3,
+      auditDelta: 0,
+      revision: 2n,
+    },
+    { settings: undefined, expected: undefined, auditDelta: 1, revision: 3n },
+    { settings: {}, expected: undefined, auditDelta: 0, revision: 3n },
   ]) {
     const { organization } = await organizations.updateOrganizationSettings({
       ...update,
@@ -195,6 +209,8 @@ test("audits only changes to the optional organization settings limit", async ()
     expect(organization?.callerRole).toBe(Role.OWNER);
     expect(organization?.settings?.maxDevSessionsPerUser).toBe(expected);
     expect(stored?.settings?.maxDevSessionsPerUser).toBe(expected);
+    expect(organization?.settingsRevision).toBe(revision);
+    expect(stored?.settingsRevision).toBe(revision);
     const nextEvents = await readSettingsEvents();
     expect(nextEvents).toHaveLength(events.length + auditDelta);
     expect(nextEvents.slice(auditDelta)).toEqual(events);

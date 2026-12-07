@@ -78,10 +78,17 @@ type Organization struct {
 	Name           string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	CreateTime     *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
 	// Role of the calling user in the organization.
-	CallerRole    Role                  `protobuf:"varint,4,opt,name=caller_role,json=callerRole,proto3,enum=delino.sandrun.v1.Role" json:"caller_role,omitempty"`
-	Settings      *OrganizationSettings `protobuf:"bytes,5,opt,name=settings,proto3" json:"settings,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	CallerRole Role                  `protobuf:"varint,4,opt,name=caller_role,json=callerRole,proto3,enum=delino.sandrun.v1.Role" json:"caller_role,omitempty"`
+	Settings   *OrganizationSettings `protobuf:"bytes,5,opt,name=settings,proto3" json:"settings,omitempty"`
+	// Revision of the organization settings. It starts at 1 and increases by one
+	// in the same transaction as each change of a settings value. A save that
+	// changes no value leaves it unchanged. A client that holds several
+	// responses for one organization keeps the settings of the response with the
+	// highest revision. Zero or absent means the server reports no revision, so
+	// the client cannot order the response against others.
+	SettingsRevision int64 `protobuf:"varint,6,opt,name=settings_revision,json=settingsRevision,proto3" json:"settings_revision,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *Organization) Reset() {
@@ -147,6 +154,13 @@ func (x *Organization) GetSettings() *OrganizationSettings {
 		return x.Settings
 	}
 	return nil
+}
+
+func (x *Organization) GetSettingsRevision() int64 {
+	if x != nil {
+		return x.SettingsRevision
+	}
+	return 0
 }
 
 type CreateOrganizationRequest struct {
@@ -713,7 +727,7 @@ const file_delino_sandrun_v1_organization_proto_rawDesc = "" +
 	"$delino/sandrun/v1/organization.proto\x12\x11delino.sandrun.v1\x1a\x1edelino/sandrun/v1/common.proto\x1a google/protobuf/field_mask.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"s\n" +
 	"\x14OrganizationSettings\x12=\n" +
 	"\x19max_dev_sessions_per_user\x18\x01 \x01(\x05H\x00R\x15maxDevSessionsPerUser\x88\x01\x01B\x1c\n" +
-	"\x1a_max_dev_sessions_per_user\"\x87\x02\n" +
+	"\x1a_max_dev_sessions_per_user\"\xb4\x02\n" +
 	"\fOrganization\x12'\n" +
 	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12;\n" +
@@ -721,7 +735,8 @@ const file_delino_sandrun_v1_organization_proto_rawDesc = "" +
 	"createTime\x128\n" +
 	"\vcaller_role\x18\x04 \x01(\x0e2\x17.delino.sandrun.v1.RoleR\n" +
 	"callerRole\x12C\n" +
-	"\bsettings\x18\x05 \x01(\v2'.delino.sandrun.v1.OrganizationSettingsR\bsettings\"/\n" +
+	"\bsettings\x18\x05 \x01(\v2'.delino.sandrun.v1.OrganizationSettingsR\bsettings\x12+\n" +
+	"\x11settings_revision\x18\x06 \x01(\x03R\x10settingsRevision\"/\n" +
 	"\x19CreateOrganizationRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\"a\n" +
 	"\x1aCreateOrganizationResponse\x12C\n" +
