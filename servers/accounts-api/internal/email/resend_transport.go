@@ -31,9 +31,20 @@ var errAcknowledgementInvalid = errors.New("resend acknowledgement is not valid"
 // provider failure.
 var errAcknowledgementRead = errors.New("resend acknowledgement could not be read")
 
+// errResponseBodyRead marks a failed read of a non-2xx body: the request
+// context or the HTTP client timeout ended it, or the connection broke
+// before the body ended. The SDK drops that read error and reports only the
+// status text, so without this marker errorKind would log a stalled 503 as a
+// provider failure. It carries no provider text and does not change whether
+// the status confirms a rejection.
+var errResponseBodyRead = errors.New("resend error response could not be read")
+
 type resendResponse struct {
 	status          int
 	payloadConflict bool
+	// responseBodyErr is set to errResponseBodyRead when reading a non-2xx
+	// body failed with an error other than a clean end of the body.
+	responseBodyErr error
 	// acknowledgementErr is set when the transport could not confirm a 2xx
 	// acknowledgement: the body read failed or exceeded the bound, or the
 	// body is not exactly one JSON object with a nonblank ID. The error
@@ -71,7 +82,17 @@ func (t resendTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		return resp, nil
 	}
-	if resp.StatusCode != http.StatusConflict || resp.Body == nil {
+	if resp.Body == nil {
+		return resp, nil
+	}
+	// Record a failed body read for every non-2xx status, so Send can tell a
+	// body that stalled or broke from a complete provider error. The bytes
+	// stay available to the SDK.
+	resp.Body = struct {
+		io.Reader
+		io.Closer
+	}{&errorBodyReader{r: resp.Body, outcome: outcome}, resp.Body}
+	if resp.StatusCode != http.StatusConflict {
 		return resp, nil
 	}
 
@@ -90,6 +111,22 @@ func (t resendTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		outcome.payloadConflict = json.Unmarshal(data, &response) == nil && response.Name == resendPayloadConflictCode
 	}
 	return resp, nil
+}
+
+// errorBodyReader passes the bytes of a non-2xx body through and records any
+// read error other than a clean EOF in the outcome. The SDK runs the reads in
+// the Send goroutine, so the outcome needs no lock.
+type errorBodyReader struct {
+	r       io.Reader
+	outcome *resendResponse
+}
+
+func (e *errorBodyReader) Read(p []byte) (int, error) {
+	n, err := e.r.Read(p)
+	if err != nil && err != io.EOF {
+		e.outcome.responseBodyErr = errResponseBodyRead
+	}
+	return n, err
 }
 
 // validateAcknowledgement reads the whole 2xx body under a size bound and
