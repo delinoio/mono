@@ -269,6 +269,29 @@ interface MockTurn {
 }
 
 /** Why the bridge cannot take accepted inputs yet. */
+/**
+ * The held session snapshot requests whose cancellation the browser tests
+ * observe. The values are the keys of `window.sandcrewCanceledSnapshots`.
+ */
+enum HeldSnapshot {
+  Session = "session",
+  SessionList = "session-list",
+}
+
+/** Fired on the window each time the console cancels a held snapshot. */
+const SNAPSHOT_CANCELED_EVENT = "sandcrew:session-snapshot-canceled";
+
+/** Counts canceled held snapshot requests so a browser test can wait for one. */
+function recordCanceledSnapshot(kind: HeldSnapshot) {
+  const counts: Partial<Record<HeldSnapshot, number>> =
+    Reflect.get(window, "sandcrewCanceledSnapshots") ?? {};
+  counts[kind] = (counts[kind] ?? 0) + 1;
+  Reflect.set(window, "sandcrewCanceledSnapshots", counts);
+  window.dispatchEvent(
+    new CustomEvent(SNAPSHOT_CANCELED_EVENT, { detail: kind }),
+  );
+}
+
 enum InputHold {
   /** The guest has not sent hello, or the first prompt has not started. */
   STARTUP = "startup",
@@ -366,19 +389,29 @@ export function createMockTransport(
   // Resolve when the browser event fires or the optional signal aborts. An
   // abort removes the window listener so a cancelled handler leaves nothing
   // registered behind.
-  const waitForBrowserEvent = (event: string, signal?: AbortSignal) =>
+  // `onAbort` runs only when the abort, not the event, ends the wait.
+  const waitForBrowserEvent = (
+    event: string,
+    signal?: AbortSignal,
+    onAbort?: () => void,
+  ) =>
     new Promise<void>((resolve) => {
       if (signal?.aborted) {
+        onAbort?.();
         resolve();
         return;
       }
       const done = () => {
         window.removeEventListener(event, done);
-        signal?.removeEventListener("abort", done);
+        signal?.removeEventListener("abort", aborted);
         resolve();
       };
+      const aborted = () => {
+        onAbort?.();
+        done();
+      };
       window.addEventListener(event, done, { once: true });
-      signal?.addEventListener("abort", done, { once: true });
+      signal?.addEventListener("abort", aborted, { once: true });
     });
   // Wait for a fixture promise, but stop waiting as soon as the signal aborts
   // and drop the abort listener once the promise settles.
@@ -395,8 +428,13 @@ export function createMockTransport(
       signal.addEventListener("abort", done, { once: true });
       void pending.then(done);
     });
-  const waitForSnapshotRelease = (signal?: AbortSignal) =>
-    waitForBrowserEvent("sandcrew:release-session-snapshot", signal);
+  // A request held here and then canceled by the console is recorded, so a
+  // browser test can check that the console canceled this request instead of
+  // only observing the request that replaced it.
+  const waitForSnapshotRelease = (kind: HeldSnapshot, signal?: AbortSignal) =>
+    waitForBrowserEvent("sandcrew:release-session-snapshot", signal, () =>
+      recordCanceledSnapshot(kind),
+    );
   const waitForActionRelease = (signal?: AbortSignal) =>
     waitForBrowserEvent("sandcrew:release-chat-action", signal);
   let markPausedSessionWatched = () => {};
@@ -2386,7 +2424,7 @@ export function createMockTransport(
           transcriptListeners.has(req.sessionId)
         ) {
           usedSessionRefreshFixture = true;
-          const release = waitForSnapshotRelease(signal);
+          const release = waitForSnapshotRelease(HeldSnapshot.Session, signal);
           setState(record, SessionState.ENDED, {
             endReason: SessionEndReason.AGENT_EXITED,
             endedAt: timestampFromMs(now()),
@@ -2480,7 +2518,7 @@ export function createMockTransport(
           // does not stay pending until the fixture event arrives.
           const release =
             fixture === SessionRefreshFixture.WatchFirst
-              ? waitForSnapshotRelease(signal)
+              ? waitForSnapshotRelease(HeldSnapshot.SessionList, signal)
               : waitUnlessAborted(deletedBeforeRegistration, signal);
           captureListSnapshot();
           await release;
@@ -2494,7 +2532,10 @@ export function createMockTransport(
         ) {
           usedSessionRefreshFixture = true;
           if (fixture === SessionRefreshFixture.List) {
-            const release = waitForSnapshotRelease(signal);
+            const release = waitForSnapshotRelease(
+              HeldSnapshot.SessionList,
+              signal,
+            );
             removeSession(
               ownSession(req.organizationId, MOCK_IDS.activeSession),
             );
