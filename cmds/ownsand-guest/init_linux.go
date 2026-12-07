@@ -112,24 +112,36 @@ func superviseHelper(start func() (*os.Process, error), delay time.Duration, aga
 // reapOrphansFor reaps every child that has exited, including the orphans
 // that the kernel reparented to the init process, until d has elapsed. It
 // never blocks past the deadline, and it ends the wait early only by timing out.
+// A child that exits after the deadline stays for the next wait of the init
+// process, which reaps every child.
 func reapOrphansFor(d time.Duration) {
-	deadline := time.Now().Add(d)
-	for {
+	reapOrphansUntil(time.Now().Add(d), func() (int, error) {
 		var ws syscall.WaitStatus
-		pid, err := syscall.Wait4(-1, &ws, syscall.WNOHANG, nil)
-		if errors.Is(err, syscall.EINTR) {
-			continue
-		}
-		if err == nil && pid > 0 {
-			// Look for further exited children before sleeping.
-			continue
-		}
-		// No exited child (pid 0) or no child at all (ECHILD): wait a tick.
-		remaining := time.Until(deadline)
+		return syscall.Wait4(-1, &ws, syscall.WNOHANG, nil)
+	}, time.Now, time.Sleep)
+}
+
+// reapOrphansUntil is the loop of reapOrphansFor with its operating system
+// calls as parameters, so that tests can drive it with a fake wait and a fake
+// clock. wait is a non-blocking wait for any child; it returns the pid of a
+// reaped child, 0 when no child has exited, or an error such as EINTR or
+// ECHILD. The loop calls wait at least once and checks the deadline after
+// every call, also after an interrupted call and after a reaped child, so a
+// backlog of exited children or repeated interruptions cannot hold the loop
+// past the deadline.
+func reapOrphansUntil(deadline time.Time, wait func() (int, error), now func() time.Time, sleep func(time.Duration)) {
+	for {
+		pid, err := wait()
+		remaining := deadline.Sub(now())
 		if remaining <= 0 {
 			return
 		}
-		time.Sleep(min(remaining, initReapTick))
+		if errors.Is(err, syscall.EINTR) || (err == nil && pid > 0) {
+			// Retry at once: look for further exited children before sleeping.
+			continue
+		}
+		// No exited child (pid 0) or no child at all (ECHILD): wait a tick.
+		sleep(min(remaining, initReapTick))
 	}
 }
 

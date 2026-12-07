@@ -279,3 +279,126 @@ func TestSuperviseHelperReapsOrphansWhileStartFails(t *testing.T) {
 		t.Fatalf("wait after the loop got %v, want ECHILD", err)
 	}
 }
+
+// fakeReapClock is a fake clock for reapOrphansUntil. Each wait call advances
+// it by waitCost, and sleep advances it by the requested duration.
+type fakeReapClock struct {
+	current  time.Time
+	waitCost time.Duration
+	waits    int
+	sleeps   []time.Duration
+}
+
+func (c *fakeReapClock) now() time.Time { return c.current }
+
+func (c *fakeReapClock) sleep(d time.Duration) {
+	c.sleeps = append(c.sleeps, d)
+	c.current = c.current.Add(d)
+}
+
+// wait returns the next result of results (and the last one again when they
+// run out) after it advances the clock.
+func (c *fakeReapClock) wait(results []reapWaitResult) func() (int, error) {
+	return func() (int, error) {
+		r := results[min(c.waits, len(results)-1)]
+		c.waits++
+		c.current = c.current.Add(c.waitCost)
+		return r.pid, r.err
+	}
+}
+
+type reapWaitResult struct {
+	pid int
+	err error
+}
+
+// TestReapOrphansUntilEndsAtDeadline checks that the restart delay ends at its
+// deadline even when every wait keeps returning a ready exit or EINTR, and
+// that idle and single-orphan waits keep their behavior.
+func TestReapOrphansUntilEndsAtDeadline(t *testing.T) {
+	t.Parallel()
+	const delay = time.Second
+	tests := []struct {
+		name string
+		// results are the wait results in order; the last one repeats.
+		results  []reapWaitResult
+		waitCost time.Duration
+		// wantMinWaits and wantMaxWaits bound the number of wait calls.
+		wantMinWaits, wantMaxWaits int
+		wantSleeps                 bool
+	}{
+		{
+			name:         "continuous ready exits",
+			results:      []reapWaitResult{{pid: 42}},
+			waitCost:     10 * time.Millisecond,
+			wantMinWaits: 100, wantMaxWaits: 100,
+		},
+		{
+			name:         "continuous EINTR",
+			results:      []reapWaitResult{{err: syscall.EINTR}},
+			waitCost:     10 * time.Millisecond,
+			wantMinWaits: 100, wantMaxWaits: 100,
+		},
+		{
+			name:         "ready exit then EINTR across the cutoff",
+			results:      []reapWaitResult{{pid: 7}, {err: syscall.EINTR}, {pid: 8}, {err: syscall.EINTR}},
+			waitCost:     400 * time.Millisecond,
+			wantMinWaits: 3, wantMaxWaits: 3,
+		},
+		{
+			name:         "one wait that overruns the deadline",
+			results:      []reapWaitResult{{err: syscall.EINTR}},
+			waitCost:     2 * delay,
+			wantMinWaits: 1, wantMaxWaits: 1,
+		},
+		{
+			name:         "idle",
+			results:      []reapWaitResult{{pid: 0}},
+			wantMinWaits: 41, wantMaxWaits: 41,
+			wantSleeps: true,
+		},
+		{
+			name:         "no child",
+			results:      []reapWaitResult{{err: syscall.ECHILD}},
+			wantMinWaits: 41, wantMaxWaits: 41,
+			wantSleeps: true,
+		},
+		{
+			name:         "single orphan then idle",
+			results:      []reapWaitResult{{pid: 9}, {pid: 0}},
+			wantMinWaits: 42, wantMaxWaits: 42,
+			wantSleeps: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			clock := &fakeReapClock{current: time.Unix(1000, 0), waitCost: tt.waitCost}
+			start := clock.current
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				reapOrphansUntil(start.Add(delay), clock.wait(tt.results), clock.now, clock.sleep)
+			}()
+			select {
+			case <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("reapOrphansUntil did not return at the deadline")
+			}
+			if clock.waits < tt.wantMinWaits || clock.waits > tt.wantMaxWaits {
+				t.Fatalf("wait called %d times, want %d to %d", clock.waits, tt.wantMinWaits, tt.wantMaxWaits)
+			}
+			if got := len(clock.sleeps) > 0; got != tt.wantSleeps {
+				t.Fatalf("slept = %v (%v), want %v", got, clock.sleeps, tt.wantSleeps)
+			}
+			for _, d := range clock.sleeps {
+				if d <= 0 || d > initReapTick {
+					t.Fatalf("sleep of %v, want 0 < d <= %v", d, initReapTick)
+				}
+			}
+			if elapsed := clock.current.Sub(start); elapsed < delay {
+				t.Fatalf("returned after %v, before the %v delay", elapsed, delay)
+			}
+		})
+	}
+}

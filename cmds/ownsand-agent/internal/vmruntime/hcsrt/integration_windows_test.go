@@ -233,19 +233,12 @@ func execSucceeded(exited *ownsandv1.ExecExited) bool {
 	return ok && code != nil && code.ExitCode == 0
 }
 
-// hostLANAddress returns an IPv4 address of a host interface that is not
-// loopback or link-local, which the OUTBOUND policy must block.
-func hostLANAddress() string {
-	if a := os.Getenv(envLANAddr); a != "" {
-		return a
-	}
-	addrs, _ := net.InterfaceAddrs()
-	for _, a := range addrs {
-		if ipn, ok := a.(*net.IPNet); ok && ipn.IP.To4() != nil && !ipn.IP.IsLoopback() && !ipn.IP.IsLinkLocalUnicast() {
-			return ipn.IP.String()
-		}
-	}
-	return ""
+// hostLANAddress returns the host LAN address that the OUTBOUND policy must
+// block (the override, or the first eligible interface address). When there is
+// none, the address is empty and reason says why.
+func hostLANAddress() (addr, reason string) {
+	addrs, err := net.InterfaceAddrs()
+	return pickHostLANAddress(os.Getenv(envLANAddr), addrs, err)
 }
 
 // logFailedVMConsoles logs the end of each VM console after a test failure.
@@ -422,8 +415,13 @@ func testHyperVIntegration(t *testing.T, rootfsEnv string, diskSizing bool) {
 		go srv.Serve(ln)
 		t.Cleanup(func() { srv.Close() })
 		port := ln.Addr().(*net.TCPAddr).Port
-		lan := hostLANAddress()
-		if lan != "" {
+		lan, lanReason := hostLANAddress()
+		if lan == "" {
+			// The test cannot reach a LAN address of the host, so the host LAN
+			// case does not run. Name it, so the result does not read as a
+			// pass that covers it. The other cases keep running.
+			t.Logf("NOT PERFORMED: host LAN case (host-to-server reachability check and the OUTBOUND guest block of the host LAN address): %s; set %s to run it", lanReason, envLANAddr)
+		} else {
 			if c, err := net.DialTimeout("tcp", net.JoinHostPort(lan, strconv.Itoa(port)), 3*time.Second); err != nil {
 				t.Fatalf("the host itself cannot reach its server on %s: %v", lan, err)
 			} else {
@@ -445,8 +443,8 @@ func testHyperVIntegration(t *testing.T, rootfsEnv string, diskSizing bool) {
 			"169.254.169.254:80",
 			"10.0.0.1:80",
 		} {
-			if strings.HasPrefix(target, ":") {
-				continue
+			if lan == "" && strings.HasPrefix(target, ":") {
+				continue // The host LAN case, reported above.
 			}
 			out, _ := e.exec(ob.GetSandboxId(), "/bin/sh", "-c", fmt.Sprintf("wget -q -T 3 -O /dev/null http://%s/ && echo REACHED || echo BLOCKED", target))
 			if !strings.Contains(out, "BLOCKED") {
