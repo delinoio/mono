@@ -772,6 +772,7 @@ func TestListRequestsActiveCursorSurvivesEndedRows(t *testing.T) {
 	at := timestamppb.New(time.Unix(100, 0))
 	// The seeded rows list in this order: a, b, c (equal priority and time,
 	// so the request ID breaks the tie), d (lower priority) and e (no queue time).
+	// The subtest for a boundary without a queue time adds f, which also has none.
 	seed := func(t *testing.T) (*Server, string, sandrunv1connect.WorkServiceClient) {
 		t.Helper()
 		s := New()
@@ -851,16 +852,28 @@ func TestListRequestsActiveCursorSurvivesEndedRows(t *testing.T) {
 	})
 	t.Run("every earlier row ends and the boundary has no queue time", func(t *testing.T) {
 		t.Parallel()
-		_, org, client := seed(t)
-		var token string
-		for range 4 { // a, b, c, d
-			_, token = next(t, client, org, token)
+		s, org, client := seed(t)
+		// f has no queue time either and sorts after e by request ID, so the
+		// token issued for e is the one that encodes a missing queue time.
+		s.AddRequest(&sandrunv1.Request{
+			OrganizationId: org, RequestId: "f", State: queued, Priority: normal,
+			RunnerProfileId: firstListProfile, Kind: sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB,
+		})
+		var id, token string
+		for range 5 { // a, b, c, d, e
+			id, token = next(t, client, org, token)
 		}
-		for _, id := range []string{"a", "b", "c", "d"} {
+		if id != "e" || token == "" {
+			t.Fatalf("boundary page: got %q and token %q, want e and a token", id, token)
+		}
+		if got, final := next(t, client, org, token); got != "f" || final != "" {
+			t.Fatalf("while e is active: got %q and token %q, want f and no token", got, final)
+		}
+		for _, id := range []string{"a", "b", "c", "d", "e"} {
 			cancel(t, client, org, id)
 		}
-		if id, token := next(t, client, org, token); id != "e" || token != "" {
-			t.Fatalf("got %q and token %q, want e and no token", id, token)
+		if got, final := next(t, client, org, token); got != "f" || final != "" {
+			t.Fatalf("after canceling a through e: got %q and token %q, want f and no token", got, final)
 		}
 	})
 	t.Run("a new request that sorts before the boundary is not returned again", func(t *testing.T) {
