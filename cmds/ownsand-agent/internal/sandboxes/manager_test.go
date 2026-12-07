@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime/pprof"
 	"slices"
 	"strings"
 	"sync"
@@ -49,10 +50,16 @@ type fakeVM struct {
 	id     string
 	exited chan struct{}
 	once   sync.Once
+	// dial, when set, connects to a fake guest helper. Without it the VM has
+	// no guest.
+	dial func(context.Context) (net.Conn, error)
 }
 
 func (v *fakeVM) SandboxID() string { return v.id }
-func (v *fakeVM) Dial(context.Context) (net.Conn, error) {
+func (v *fakeVM) Dial(ctx context.Context) (net.Conn, error) {
+	if v.dial != nil {
+		return v.dial(ctx)
+	}
 	return nil, errors.New("fake VM has no guest")
 }
 func (v *fakeVM) RestorePath() ownsandv1.SandboxRestorePath {
@@ -68,6 +75,8 @@ type fakeRuntime struct {
 	paused    map[string]bool
 	createErr error
 	block     chan struct{}
+	// guestDial, when set, becomes the Dial of every VM that Create returns.
+	guestDial func(context.Context) (net.Conn, error)
 
 	snapshotCalls int
 	// lastMoveDeadline and lastMoveHasDeadline record the deadline of the
@@ -97,14 +106,19 @@ type fakeRuntime struct {
 	// deleteFails is the number of Delete calls that fail before one works.
 	deleteFails int
 	deleteCalls int
-	// onDelete, when set, runs at the start of every Delete, outside the
-	// fake's lock, like time that passes while a VM stop is blocked.
-	onDelete func()
+	// onDelete, when set, runs at the start of every Delete with the sandbox
+	// ID, outside the fake's lock, like time that passes while a VM stop is
+	// blocked.
+	onDelete func(id string)
 	// deleteStarted and deleteBlock, when set, make Delete signal that the
 	// stop started and wait until deleteBlock is closed, like a VM stop that
 	// is still running.
 	deleteStarted chan struct{}
 	deleteBlock   chan struct{}
+	// deleteGates holds per-sandbox gates: Delete of a sandbox with a gate
+	// waits until that gate is closed, independently of the other sandboxes
+	// and of deleteBlock. gateDelete registers a gate.
+	deleteGates map[string]*deleteGate
 	// pauseErr and resumeErr, when set, make Pause and Resume fail.
 	pauseErr  error
 	resumeErr error
@@ -175,7 +189,7 @@ func (r *fakeRuntime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntim
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	v := &fakeVM{id: spec.SandboxID, exited: make(chan struct{})}
+	v := &fakeVM{id: spec.SandboxID, exited: make(chan struct{}), dial: r.guestDial}
 	r.vms[spec.SandboxID] = v
 	if r.onCreate != nil {
 		r.onCreate(spec)
@@ -252,10 +266,15 @@ func (r *fakeRuntime) Snapshot(ctx context.Context, vm vmruntime.VM, dir string)
 }
 func (r *fakeRuntime) Delete(_ context.Context, id string) error {
 	if r.onDelete != nil {
-		r.onDelete()
+		r.onDelete(id)
 	}
 	r.mu.Lock()
 	r.deleteCalls++
+	if gate := r.deleteGates[id]; gate != nil {
+		r.mu.Unlock()
+		gate.enter()
+		r.mu.Lock()
+	}
 	if r.deleteBlock != nil {
 		started, block := r.deleteStarted, r.deleteBlock
 		r.deleteStarted = nil
@@ -281,16 +300,55 @@ func (r *fakeRuntime) Delete(_ context.Context, id string) error {
 	return nil
 }
 
+// deleteGate holds the Delete of one sandbox until release is called.
+type deleteGate struct {
+	reached chan struct{}
+	open    chan struct{}
+	once    sync.Once
+	opened  sync.Once
+}
+
+// enter signals that a Delete reached the gate and waits until it is open.
+func (g *deleteGate) enter() {
+	g.once.Do(func() { close(g.reached) })
+	<-g.open
+}
+
+// release opens the gate. It is safe to call more than once.
+func (g *deleteGate) release() { g.opened.Do(func() { close(g.open) }) }
+
+// gateDelete makes the runtime Delete of the sandbox id wait on a gate of its
+// own. Call it before the delete starts.
+func (r *fakeRuntime) gateDelete(id string) *deleteGate {
+	g := &deleteGate{reached: make(chan struct{}), open: make(chan struct{})}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.deleteGates == nil {
+		r.deleteGates = map[string]*deleteGate{}
+	}
+	r.deleteGates[id] = g
+	return g
+}
+
 func (r *fakeRuntime) hasFiles(id string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.files[id]
 }
+
+// Running lists the VMs whose process is still alive, like the runtimes that
+// skip a VM with a closed exit channel. An exited VM keeps its handle and
+// files in the fake until Delete removes them.
 func (r *fakeRuntime) Running(context.Context) ([]string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var ids []string
-	for id := range r.vms {
+	for id, v := range r.vms {
+		select {
+		case <-v.exited:
+			continue
+		default:
+		}
 		ids = append(ids, id)
 	}
 	return ids, r.runningErr
@@ -319,6 +377,32 @@ func (o *outbox) states(id string) []ownsandv1.SandboxState {
 		}
 	}
 	return out
+}
+
+// entriesOf returns every update sent for the sandbox, in send order. Unlike
+// states it does not collapse adjacent equal states, so a duplicate
+// publication stays visible. Updates of other sandboxes are ignored.
+func (o *outbox) entriesOf(id string) []*ownsandv1.SandboxStateEntry {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	var out []*ownsandv1.SandboxStateEntry
+	for _, e := range o.entries {
+		if e.GetSandboxId() == id {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// requireEntryStates checks the exact state sequence of the updates without
+// collapsing adjacent equal states.
+func requireEntryStates(t *testing.T, entries []*ownsandv1.SandboxStateEntry, want []ownsandv1.SandboxState) {
+	t.Helper()
+	got := make([]ownsandv1.SandboxState, len(entries))
+	for i, e := range entries {
+		got[i] = e.GetState()
+	}
+	requireStates(t, got, want)
 }
 
 type execs struct {
@@ -385,6 +469,7 @@ func newEnv(t *testing.T) *env { return newEnvWithLogger(t, nil) }
 
 // newEnvWithLogger is newEnv with a manager logger that a test can read.
 func newEnvWithLogger(t *testing.T, logger *slog.Logger) *env {
+	requireTrustedProcess(t)
 	st, err := store.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -1195,6 +1280,9 @@ func TestCreateGateControlOperationWait(t *testing.T) {
 }
 
 func TestCreateGateControlCleanupAfterDeleteFailure(t *testing.T) {
+	// Skip in the parent: t.Run reports true for a subtest that newEnv skips,
+	// and the code after it would then use a gate that was never assigned.
+	requireTrustedProcess(t)
 	var gate *blockingGate
 	if !t.Run("failed delete", func(t *testing.T) {
 		e := newEnv(t)
@@ -1933,77 +2021,111 @@ func TestCallerDeleteEndsFailedTTLEnd(t *testing.T) {
 	}
 }
 
-// TestCloseWaitsForTTLEnds checks that Close returns only after the TTL
-// ends that Tick started have written their records, and that a Tick after
-// Close starts no end.
+// TestCloseWaitsForTTLEnds checks that Close returns only after every TTL end
+// that Tick started has written its record, whichever end finishes first, and
+// that a Tick after Close starts no end. Each sandbox has its own delete gate,
+// so a Close that waits for only one end cannot pass.
 func TestCloseWaitsForTTLEnds(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		e := newEnv(t)
-		block := make(chan struct{})
-		e.rt.deleteBlock = block
-		release := sync.OnceFunc(func() { close(block) })
-		defer func() {
-			release()
-			// Let the VM watchers exit even if an assertion fails.
-			e.rt.mu.Lock()
-			for _, vm := range e.rt.vms {
-				vm.stop()
-			}
-			e.rt.mu.Unlock()
-		}()
+	for _, tc := range []struct {
+		name         string
+		releaseFirst int // index of the sandbox whose delete finishes first
+	}{
+		{name: "first sandbox finishes first", releaseFirst: 0},
+		{name: "second sandbox finishes first", releaseFirst: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e := newEnv(t)
+				first := e.create(time.Minute, time.Hour).GetSandboxId()
+				second := e.create(time.Minute, time.Hour).GetSandboxId()
+				third := e.create(3*time.Minute, time.Hour).GetSandboxId()
+				ids := []string{first, second}
+				gates := []*deleteGate{e.rt.gateDelete(first), e.rt.gateDelete(second)}
+				defer func() {
+					for _, g := range gates {
+						g.release()
+					}
+					// Let the VM watchers exit even if an assertion fails.
+					e.rt.mu.Lock()
+					for _, vm := range e.rt.vms {
+						vm.stop()
+					}
+					e.rt.mu.Unlock()
+				}()
 
-		first := e.create(time.Minute, time.Hour).GetSandboxId()
-		second := e.create(time.Minute, time.Hour).GetSandboxId()
-		third := e.create(3*time.Minute, time.Hour).GetSandboxId()
-		e.clk.Advance(2 * time.Minute)
-		e.m.Tick(t.Context(), false)
-		synctest.Wait()
-		if calls := e.rt.deleteCallCount(); calls != 2 {
-			t.Fatalf("Delete calls while the gate is closed = %d, want 2", calls)
-		}
+				e.clk.Advance(2 * time.Minute)
+				e.m.Tick(t.Context(), false)
+				synctest.Wait()
+				for i, g := range gates {
+					select {
+					case <-g.reached:
+					default:
+						t.Fatalf("Delete of sandbox %s never reached its gate", ids[i])
+					}
+				}
+				if calls := e.rt.deleteCallCount(); calls != 2 {
+					t.Fatalf("Delete calls while the gates are closed = %d, want 2", calls)
+				}
 
-		closeDone := make(chan struct{})
-		go func() {
-			e.m.Close()
-			close(closeDone)
-		}()
-		synctest.Wait()
-		select {
-		case <-closeDone:
-			t.Fatal("Close returned while both TTL deletes were blocked")
-		default:
-		}
+				closeDone := make(chan struct{})
+				go func() {
+					e.m.Close()
+					close(closeDone)
+				}()
+				synctest.Wait()
+				select {
+				case <-closeDone:
+					t.Fatal("Close returned while both TTL deletes were blocked")
+				default:
+				}
 
-		release()
-		synctest.Wait()
-		select {
-		case <-closeDone:
-		default:
-			t.Fatal("Close did not return after the delete gate opened")
-		}
-		for _, id := range []string{first, second} {
-			if state, _ := e.m.State(id); state != ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
-				t.Errorf("sandbox %s state after Close = %v, want DELETED", id, state)
-			}
-		}
+				done, pending := tc.releaseFirst, 1-tc.releaseFirst
+				gates[done].release()
+				synctest.Wait()
+				if state, _ := e.m.State(ids[done]); state != ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
+					t.Errorf("released sandbox %s state = %v, want DELETED", ids[done], state)
+				}
+				if state, _ := e.m.State(ids[pending]); state != ownsandv1.SandboxState_SANDBOX_STATE_DELETING {
+					t.Errorf("gated sandbox %s state = %v, want DELETING", ids[pending], state)
+				}
+				select {
+				case <-closeDone:
+					t.Fatalf("Close returned while the delete of sandbox %s was still blocked", ids[pending])
+				default:
+				}
 
-		e.clk.Advance(2 * time.Minute)
-		e.m.Tick(t.Context(), false)
-		synctest.Wait()
-		e.m.mu.Lock()
-		sb := e.m.sandboxes[third]
-		ending := sb != nil && sb.ending
-		e.m.mu.Unlock()
-		if ending {
-			t.Error("Tick after Close marked the due sandbox as ending")
-		}
-		if state, _ := e.m.State(third); state != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
-			t.Errorf("due sandbox state after post-close Tick = %v, want RUNNING", state)
-		}
-		if calls := e.rt.deleteCallCount(); calls != 2 {
-			t.Errorf("Delete calls after post-close Tick = %d, want 2", calls)
-		}
-	})
+				gates[pending].release()
+				synctest.Wait()
+				select {
+				case <-closeDone:
+				default:
+					t.Fatal("Close did not return after the last delete gate opened")
+				}
+				for _, id := range ids {
+					if state, _ := e.m.State(id); state != ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
+						t.Errorf("sandbox %s state after Close = %v, want DELETED", id, state)
+					}
+				}
+
+				e.clk.Advance(2 * time.Minute)
+				e.m.Tick(t.Context(), false)
+				synctest.Wait()
+				e.m.mu.Lock()
+				sb := e.m.sandboxes[third]
+				ending := sb != nil && sb.ending
+				e.m.mu.Unlock()
+				if ending {
+					t.Error("Tick after Close marked the due sandbox as ending")
+				}
+				if state, _ := e.m.State(third); state != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+					t.Errorf("due sandbox state after post-close Tick = %v, want RUNNING", state)
+				}
+				if calls := e.rt.deleteCallCount(); calls != 2 {
+					t.Errorf("Delete calls after post-close Tick = %d, want 2", calls)
+				}
+			})
+		})
+	}
 }
 
 func TestEqualDeadlinesGiveMaxTTL(t *testing.T) {
@@ -2156,6 +2278,10 @@ func TestRestartDeletesSurvivorFromInventory(t *testing.T) {
 	survivor := "0197a000-0000-7000-8000-000000000001"
 	e.rt.files[survivor] = true
 	e.rt.vms[survivor] = &fakeVM{id: survivor, exited: make(chan struct{})}
+	// A VM with an open exit channel is alive, so the inventory lists it.
+	if ids, err := e.rt.Running(context.Background()); err != nil || len(ids) != 1 || ids[0] != survivor {
+		t.Fatalf("inventory of a live VM = %v, %v, want [%s]", ids, err, survivor)
+	}
 	e.restart()
 	if e.rt.hasFiles(survivor) || e.rt.deleteCalls == 0 {
 		t.Fatalf("the surviving VM was not deleted (delete calls %d)", e.rt.deleteCalls)
@@ -2199,39 +2325,60 @@ func TestRestartRemovesRuntimeFilesOfLostSandboxes(t *testing.T) {
 }
 
 // TestRestartClassifiesWithTimeAfterCleanup checks that startup
-// reconciliation reads the clock for each record after its cleanup. The
-// first Delete moves the clock past the TTL of one record, so that record
-// ends with its TTL reason and not LOST_ON_DEVICE, in the saved record and in
-// the state report. A record whose TTL has not passed stays LOST_ON_DEVICE.
+// reconciliation reads the clock for each record after its own cleanup. Two
+// records have the same 15-minute idle TTL, and every Delete moves the clock
+// by 10 minutes. Whichever record the startup cleans first ends at 10
+// minutes, before its TTL, so it ends FAILED / LOST_ON_DEVICE. The record that
+// is cleaned second ends at 20 minutes, after its TTL, so it ends DELETED /
+// IDLE_TTL_EXPIRED. A clock sample that is cached across records (before the
+// loop or after the first Delete) ends both records with the same reason. The
+// cleanup order follows map iteration, so the test reads it from the Delete
+// calls.
 func TestRestartClassifiesWithTimeAfterCleanup(t *testing.T) {
 	e := newEnv(t)
-	lost := e.create(time.Hour, 2*time.Hour).GetSandboxId()
-	expiring := e.create(5*time.Minute, 2*time.Hour).GetSandboxId()
+	first := e.create(15*time.Minute, 2*time.Hour).GetSandboxId()
+	second := e.create(15*time.Minute, 2*time.Hour).GetSandboxId()
 	// The agent restarts: the VMs ended with the agent process. No time has
 	// passed yet, so no TTL has passed when reconcile starts.
 	e.rt = newFakeRuntime(t)
-	e.rt.files[lost] = true
-	e.rt.files[expiring] = true
-	var once sync.Once
-	e.rt.onDelete = func() { once.Do(func() { e.clk.Advance(10 * time.Minute) }) }
+	e.rt.files[first] = true
+	e.rt.files[second] = true
+	var (
+		mu    sync.Mutex
+		order []string
+	)
+	e.rt.onDelete = func(id string) {
+		mu.Lock()
+		order = append(order, id)
+		mu.Unlock()
+		e.clk.Advance(10 * time.Minute)
+	}
 	e.restart()
-	if s, _ := e.m.State(lost); s != ownsandv1.SandboxState_SANDBOX_STATE_FAILED || endReason(e.m, lost) != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE {
-		t.Fatalf("unexpired sandbox %v %v, want FAILED / LOST_ON_DEVICE", s, endReason(e.m, lost))
+	mu.Lock()
+	cleaned := append([]string(nil), order...)
+	mu.Unlock()
+	if len(cleaned) != 2 || cleaned[0] == cleaned[1] {
+		t.Fatalf("startup deleted %v, want each of the two sandboxes once", cleaned)
 	}
-	if s, _ := e.m.State(expiring); s != ownsandv1.SandboxState_SANDBOX_STATE_DELETED || endReason(e.m, expiring) != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED {
-		t.Fatalf("sandbox whose TTL passed during cleanup %v %v, want DELETED / IDLE_TTL_EXPIRED", s, endReason(e.m, expiring))
-	}
-	if rec := persistedRecord(t, e.st, expiring); rec.State != ownsandv1.SandboxState_SANDBOX_STATE_DELETED || rec.EndReason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED {
-		t.Fatalf("saved record %v / %v, want DELETED / IDLE_TTL_EXPIRED", rec.State, rec.EndReason)
-	}
-	var reported *ownsandv1.SandboxStateEntry
+	reported := map[string]*ownsandv1.SandboxStateEntry{}
 	for _, entry := range e.m.StateReport(1, nil).GetSandboxes() {
-		if entry.GetSandboxId() == expiring {
-			reported = entry
-		}
+		reported[entry.GetSandboxId()] = entry
 	}
-	if reported == nil || reported.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED || reported.GetEndReason() != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED {
-		t.Fatalf("state report entry %v, want DELETED / IDLE_TTL_EXPIRED", reported)
+	for i, id := range cleaned {
+		wantState, wantReason := ownsandv1.SandboxState_SANDBOX_STATE_FAILED, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE
+		if i == 1 {
+			wantState, wantReason = ownsandv1.SandboxState_SANDBOX_STATE_DELETED, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED
+		}
+		if s, _ := e.m.State(id); s != wantState || endReason(e.m, id) != wantReason {
+			t.Fatalf("sandbox cleaned #%d: state %v / %v, want %v / %v", i+1, s, endReason(e.m, id), wantState, wantReason)
+		}
+		if rec := persistedRecord(t, e.st, id); rec.State != wantState || rec.EndReason != wantReason {
+			t.Fatalf("sandbox cleaned #%d: saved record %v / %v, want %v / %v", i+1, rec.State, rec.EndReason, wantState, wantReason)
+		}
+		entry := reported[id]
+		if entry == nil || entry.GetState() != wantState || entry.GetEndReason() != wantReason {
+			t.Fatalf("sandbox cleaned #%d: state report entry %v, want %v / %v", i+1, entry, wantState, wantReason)
+		}
 	}
 }
 
@@ -2586,9 +2733,7 @@ func TestSurvivingVMIsStoppedAtStart(t *testing.T) {
 func TestLostVM(t *testing.T) {
 	e := newEnv(t)
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
-	e.rt.mu.Lock()
-	e.rt.vms[id].stop()
-	e.rt.mu.Unlock()
+	e.stopVM(id)
 	waitState(t, e.m, id, ownsandv1.SandboxState_SANDBOX_STATE_FAILED)
 	if endReason(e.m, id) != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE {
 		t.Fatal("lost VM reason")
@@ -2600,10 +2745,15 @@ func TestLostVM(t *testing.T) {
 // DELETING with the ending flag cleared and the runtime Delete was called once.
 func (e *env) loseVMWithFailedEnd(id string) {
 	e.t.Helper()
+	// Look the VM up before the runtime lock: a missing VM fails the test
+	// without holding the lock or changing the delete counters. The counters
+	// and the VM exit stay in one critical section, so the exit watcher cannot
+	// observe the exit with stale counters.
+	vm := e.vm(id)
 	e.rt.mu.Lock()
 	e.rt.deleteFails = 1
 	e.rt.deleteCalls = 0
-	e.rt.vms[id].stop()
+	vm.stop()
 	e.rt.mu.Unlock()
 	waitFor(e.t, func() bool {
 		e.rt.mu.Lock()
@@ -2631,7 +2781,29 @@ func TestRestartEndsLostVMAsFailedAfterFailedEnd(t *testing.T) {
 	e := newEnv(t)
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	e.loseVMWithFailedEnd(id)
+	// The exited VM is not in the inventory, like a runtime that skips a VM
+	// with a closed exit channel, but its handle and files stay for Delete.
+	// Startup therefore reaches it through the saved record and not through
+	// the survivor loop.
+	ids, err := e.rt.Running(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, listed := range ids {
+		if listed == id {
+			t.Fatalf("inventory %v lists the exited VM %s", ids, id)
+		}
+	}
+	if !e.rt.hasFiles(id) {
+		t.Fatal("runtime files removed although the first Delete failed")
+	}
 	e.restart()
+	if calls := e.rt.deleteCallCount(); calls != 2 {
+		t.Fatalf("runtime Delete calls %d, want 2 (the failed end and the startup retry)", calls)
+	}
+	if e.rt.hasFiles(id) {
+		t.Fatal("runtime files kept after the startup Delete")
+	}
 	if s, _ := e.m.State(id); s != ownsandv1.SandboxState_SANDBOX_STATE_FAILED || endReason(e.m, id) != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE {
 		t.Fatalf("state after restart %v %v, want FAILED LOST_ON_DEVICE", s, endReason(e.m, id))
 	}
@@ -2876,9 +3048,7 @@ func TestCreateRunningRecordFailureStillWatchesVM(t *testing.T) {
 	}
 	// Once the store works again, the VM exit ends the record.
 	unblockRecord(t, e.st, id)
-	e.rt.mu.Lock()
-	e.rt.vms[id].stop()
-	e.rt.mu.Unlock()
+	e.stopVM(id)
 	waitState(t, e.m, id, ownsandv1.SandboxState_SANDBOX_STATE_FAILED)
 	if endReason(e.m, id) != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE {
 		t.Fatal("lost VM reason")
@@ -3000,9 +3170,7 @@ func TestCreateRejectsVMExitBeforeRunningRecordRetry(t *testing.T) {
 		if attempt != 1 || !willRetry {
 			t.Fatalf("attempt %d willRetry %v, want the first failure with a retry", attempt, willRetry)
 		}
-		e.rt.mu.Lock()
-		e.rt.vms[id].stop()
-		e.rt.mu.Unlock()
+		e.stopVM(id)
 		restore()
 	}
 
@@ -3048,9 +3216,7 @@ func TestCreateFailsWhenVMExitsDuringRunningSave(t *testing.T) {
 		e.m.afterRunningSave = nil
 		// The hook runs under m.mu right after the RUNNING save succeeded.
 		savedRevision = persistedRecord(t, e.st, id).Revision
-		e.rt.mu.Lock()
-		e.rt.vms[id].stop()
-		e.rt.mu.Unlock()
+		e.stopVM(id)
 	}
 
 	entry, err := e.m.Create(t.Context(), cmd)
@@ -3092,9 +3258,7 @@ func TestCreateRestoresPublishedRecordWhenExitedVMEndFails(t *testing.T) {
 	e.m.afterRunningSave = func() {
 		e.m.afterRunningSave = nil
 		savedRevision = persistedRecord(t, e.st, id).Revision
-		e.rt.mu.Lock()
-		e.rt.vms[id].stop()
-		e.rt.mu.Unlock()
+		e.stopVM(id)
 		// The next revision write, the first end commit, fails.
 		restore = failRevisions(t, e.st)
 	}
@@ -3291,9 +3455,7 @@ func TestRemovalOwnsTeardownAfterRunningRecordSaveFails(t *testing.T) {
 				if tc.attempts == 1 {
 					// An unexpected VM exit during removal must leave
 					// runtime cleanup with removal too.
-					e.rt.mu.Lock()
-					e.rt.vms[id].stop()
-					e.rt.mu.Unlock()
+					e.stopVM(id)
 					synctest.Wait()
 				}
 				if calls := e.rt.deleteCallCount(); calls != 0 {
@@ -3581,7 +3743,7 @@ func TestCreateFailureEndRetriesAfterConfirmedVMExit(t *testing.T) {
 				e.rt.mu.Unlock()
 				if exited {
 					// The VM exits while the first runtime delete runs and fails.
-					e.rt.onDelete = func() {
+					e.rt.onDelete = func(string) {
 						e.rt.onDelete = nil
 						e.stopVM(id)
 					}
@@ -4025,9 +4187,7 @@ func TestResendTerminalUpdateAfterTTL(t *testing.T) {
 func TestResendTerminalUpdateAfterLostVM(t *testing.T) {
 	e := newEnv(t)
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
-	e.rt.mu.Lock()
-	e.rt.vms[id].stop()
-	e.rt.mu.Unlock()
+	e.stopVM(id)
 	waitState(t, e.m, id, ownsandv1.SandboxState_SANDBOX_STATE_FAILED)
 	requireTerminalResend(t, e, id, ownsandv1.SandboxState_SANDBOX_STATE_FAILED, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE)
 	e.m.AckSandboxUpdate(&ownsandv1.SandboxUpdateAck{SandboxId: id, Revision: e.out.lastEntry(id).GetRevision()})
@@ -4374,10 +4534,7 @@ func TestPauseDoesNotPublishPausedWhenTheVMExitsDuringPause(t *testing.T) {
 	e := newEnv(t)
 	id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
 	e.rt.beforePauseResume = func() {
-		e.rt.mu.Lock()
-		vm := e.rt.vms[id]
-		e.rt.mu.Unlock()
-		vm.stop()
+		e.stopVM(id)
 	}
 	var ce *CommandError
 	_, err := e.m.Pause(context.Background(), &ownsandv1.PauseSandboxCommand{SandboxId: id})
@@ -6199,22 +6356,65 @@ func TestBusyUntilRestartCleanupConfirmsStop(t *testing.T) {
 	}
 }
 
+// manualDeadlineContext is a context whose deadline expiry the test triggers:
+// until expire is called it is active, and afterwards Done is closed and Err is
+// context.DeadlineExceeded. It makes a deadline case deterministic, with no
+// real timer that could fire before the command reaches the lock.
+type manualDeadlineContext struct {
+	context.Context
+	mu   sync.Mutex
+	done chan struct{}
+	err  error
+}
+
+func newManualDeadlineContext(parent context.Context) *manualDeadlineContext {
+	return &manualDeadlineContext{Context: parent, done: make(chan struct{})}
+}
+
+func (c *manualDeadlineContext) Done() <-chan struct{} { return c.done }
+
+func (c *manualDeadlineContext) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.err
+}
+
+// Deadline reports a deadline far in the future, like a context that has a
+// timeout that has not elapsed.
+func (c *manualDeadlineContext) Deadline() (time.Time, bool) {
+	return time.Now().Add(24 * time.Hour), true
+}
+
+func (c *manualDeadlineContext) expire() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.err == nil {
+		c.err = context.DeadlineExceeded
+		close(c.done)
+	}
+}
+
 // TestPauseResumeEndedContextSkipsRuntime checks that a pause or resume whose
 // context ends while it waits for the sandbox command lock fails before the
-// runtime call and leaves the state and revision as they were.
+// runtime call and leaves the state and revision as they were. The test holds
+// the lock, observes the command of its own subtest waiting on it with an
+// active context, and only then ends the context, so a check of the context
+// at command entry alone does not pass.
 func TestPauseResumeEndedContextSkipsRuntime(t *testing.T) {
 	t.Parallel()
 	endings := []struct {
 		name string
-		end  func(t *testing.T) (context.Context, func())
+		// start returns an active context, the function that ends it and the
+		// error that ctx.Err must report afterwards.
+		start func(t *testing.T) (context.Context, func(), error)
 	}{
-		{"canceled", func(t *testing.T) (context.Context, func()) {
+		{"canceled", func(t *testing.T) (context.Context, func(), error) {
 			ctx, cancel := context.WithCancel(t.Context())
-			return ctx, cancel
+			return ctx, cancel, context.Canceled
 		}},
-		{"expired deadline", func(t *testing.T) (context.Context, func()) {
-			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
-			return ctx, func() { <-ctx.Done(); cancel() }
+		{"expired deadline", func(t *testing.T) (context.Context, func(), error) {
+			ctx := newManualDeadlineContext(t.Context())
+			return ctx, ctx.expire, context.DeadlineExceeded
 		}},
 	}
 	for _, pause := range []bool{true, false} {
@@ -6249,20 +6449,47 @@ func TestPauseResumeEndedContextSkipsRuntime(t *testing.T) {
 				if !ok {
 					t.Fatal("sandbox is unknown")
 				}
-				ctx, end := ending.end(t)
+				ctx, end, wantErr := ending.start(t)
+				defer end()
+				if err := ctx.Err(); err != nil {
+					t.Fatalf("context before the command = %v, want active", err)
+				}
+				// Hold the lock until the command waits on it, and release it
+				// even when an assertion fails, so that the command never
+				// stays blocked.
 				sb.cmdMu.Lock()
+				unlock := sync.OnceFunc(sb.cmdMu.Unlock)
+				defer unlock()
 				type result struct {
 					entry *ownsandv1.SandboxStateEntry
 					err   error
 				}
 				done := make(chan result, 1)
-				go func() {
+				worker := nextPauseResumeWorkerLabel()
+				go pprof.Do(context.Background(), pprof.Labels(pauseResumeWorkerLabelKey, worker), func(context.Context) {
 					entry, err := run(ctx)
 					done <- result{entry, err}
-				}()
+				})
+				waitForPauseResumeWorkerLockWait(t, worker)
+				if err := ctx.Err(); err != nil {
+					t.Fatalf("context at the observed lock wait = %v, want active", err)
+				}
+				select {
+				case got := <-done:
+					t.Fatalf("command finished while the test held the lock: %v, %v", got.entry, got.err)
+				default:
+				}
 				end()
-				sb.cmdMu.Unlock()
-				got := <-done
+				if err := ctx.Err(); !errors.Is(err, wantErr) {
+					t.Fatalf("context after it ended = %v, want %v", err, wantErr)
+				}
+				unlock()
+				var got result
+				select {
+				case got = <-done:
+				case <-time.After(5 * time.Second):
+					t.Fatal("command did not finish after the lock was released")
+				}
 
 				var ce *CommandError
 				if got.entry != nil || !errors.As(got.err, &ce) || ce.Code != ownsandv1.ErrorCode_ERROR_CODE_ABORTED {
@@ -6415,10 +6642,7 @@ func TestResumeAbortsWhenTheVMExitedBeforeTheCommit(t *testing.T) {
 			sentBefore := e.out.outboxLen()
 			if exited {
 				e.rt.beforePauseResume = func() {
-					e.rt.mu.Lock()
-					vm := e.rt.vms[id]
-					e.rt.mu.Unlock()
-					vm.stop()
+					e.stopVM(id)
 				}
 			}
 

@@ -74,6 +74,10 @@ type Runtime struct {
 	// flushGuestFn replaces flushGuest in tests, so they need no guest. It is
 	// nil in production.
 	flushGuestFn func(ctx context.Context, v *vm) error
+	// checkLinuxBaseDiskFn replaces vmruntime.CheckLinuxBaseDiskSize for the
+	// check in Create, so tests can cover the rejection of a Linux base disk
+	// without a multi-GiB base image file. It is nil in production.
+	checkLinuxBaseDiskFn func(path string, requestedGiB int64) error
 }
 
 var _ vmruntime.Runtime = (*Runtime)(nil)
@@ -155,15 +159,22 @@ func fileExists(p string) bool {
 	return err == nil && st.Mode().IsRegular()
 }
 
-// hyperVCheck reports whether the HCS is reachable from this process.
-func hyperVCheck(isElevated func() bool) (bool, string) {
+// hyperVCheck reports whether the HCS is reachable from this process. A
+// context that ended before the enumeration starts no native call, and one
+// that ends during the enumeration ends the wait within opWaitInterval; the
+// result then names the cancellation and the caller discards the sample.
+func hyperVCheck(ctx context.Context, isElevated func() bool) (bool, string) {
 	if err := hcsLoadFunc(); err != nil {
 		return false, fmt.Sprintf("the Host Compute Service API (computecore.dll) is not available; enable Hyper-V: %v", err)
 	}
 	if !isElevated() {
 		return false, "the agent process is not elevated; the Host Compute Service needs an Administrator or SYSTEM"
 	}
-	systems, err := enumerateSystemsFunc(Owner)
+	if err := ctx.Err(); err != nil {
+		// Start no native enumeration for a probe that nobody waits for.
+		return false, fmt.Sprintf("the Host Compute Service check was canceled: %v", err)
+	}
+	systems, err := enumerateSystemsFunc(ctx, Owner)
 	if err != nil {
 		return false, fmt.Sprintf("the Host Compute Service is not reachable: %v", err)
 	}
@@ -180,7 +191,7 @@ func (r *Runtime) Capabilities(ctx context.Context) vmruntime.Capabilities {
 	check := func(id string, passed bool, detail string) {
 		caps.Checks = append(caps.Checks, &ownsandv1.HypervisorCheck{CheckId: id, Passed: passed, Detail: detail})
 	}
-	hv, detail := hyperVCheck(processElevated)
+	hv, detail := hyperVCheck(ctx, processElevated)
 	check(checkHyperV, hv, detail)
 	image := fileExists(r.opts.Kernel) && fileExists(r.opts.Rootfs)
 	if image {
@@ -188,12 +199,21 @@ func (r *Runtime) Capabilities(ctx context.Context) vmruntime.Capabilities {
 	} else {
 		check(checkImage, false, "kernel or root file system is missing")
 	}
-	win := r.windowsImageCheck(ctx)
+	// An unsupported host architecture never advertises a Windows guest or
+	// image, so the image directory is not probed.
+	winArch := windowsGuestHostArchSupported()
+	win := windowsImageState{state: images.ProbeAbsent, detail: windowsGuestArchDetail()}
+	if winArch {
+		win = r.windowsImageCheck(ctx)
+	}
 	winImage := win.state == images.ProbePresent
 	check(checkWindowsImage, winImage, win.detail)
 	check(checkNetwork, true, "OUTBOUND Linux sandboxes use the agent's userspace network stack through a Hyper-V socket tunnel; Windows sandboxes run with network mode NONE only")
 	if hv {
-		caps.GuestOSes = []ownsandv1.GuestOs{ownsandv1.GuestOs_GUEST_OS_LINUX, ownsandv1.GuestOs_GUEST_OS_WINDOWS}
+		caps.GuestOSes = []ownsandv1.GuestOs{ownsandv1.GuestOs_GUEST_OS_LINUX}
+		if winArch {
+			caps.GuestOSes = append(caps.GuestOSes, ownsandv1.GuestOs_GUEST_OS_WINDOWS)
+		}
 		if image {
 			caps.BaseImages = append(caps.BaseImages, ownsandv1.BaseImage_BASE_IMAGE_LINUX)
 		}
@@ -241,6 +261,9 @@ type vm struct {
 	// compute system exited. The handle of that system is closed already, so
 	// the next stop reopens the system by its ID. It is guarded by mu.
 	stopUnconfirmed bool
+	// tunnelDial replaces dialHvsock for the network tunnel dial in tests, so
+	// they can control a pending dial. It is nil in production.
+	tunnelDial hvsockDialer
 }
 
 func (v *vm) markExited() { v.exitOnce.Do(func() { close(v.exited) }) }
@@ -249,6 +272,14 @@ func (v *vm) attachSystem(sys *system) {
 	done := make(chan struct{})
 	v.mu.Lock()
 	v.sys, v.watchDone = sys, done
+	if sys.pending != nil {
+		// A system with a pending create has no exit to wait for yet: the
+		// stop settles the create first. No watcher runs, so stopVM has none
+		// to join.
+		v.watchDone = nil
+		v.mu.Unlock()
+		return
+	}
 	v.mu.Unlock()
 	go func() {
 		defer close(done)
@@ -262,8 +293,11 @@ func (v *vm) SandboxID() string                         { return v.id }
 func (v *vm) RestorePath() ownsandv1.SandboxRestorePath { return v.restore }
 func (v *vm) Exited() <-chan struct{}                   { return v.exited }
 
-// dialPort connects to a vsock port of the guest through a Hyper-V socket.
-func (v *vm) dialPort(ctx context.Context, port uint32) (net.Conn, error) {
+// dialPort connects to a vsock port of the guest through a Hyper-V socket,
+// which dial opens. It returns when the connect completes, ctx ends, the dial
+// timeout passes or the VM exits. A connection that completes after one of
+// these ended the dial is closed, not returned.
+func (v *vm) dialPort(ctx context.Context, port uint32, dial hvsockDialer) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
 	defer cancel()
 	go func() {
@@ -273,7 +307,13 @@ func (v *vm) dialPort(ctx context.Context, port uint32) (net.Conn, error) {
 		case <-ctx.Done():
 		}
 	}()
-	conn, err := winio.Dial(ctx, &winio.HvsockAddr{VMID: v.runtimeID, ServiceID: winio.VsockServiceID(port)})
+	conn, err := dial(ctx, &winio.HvsockAddr{VMID: v.runtimeID, ServiceID: winio.VsockServiceID(port)})
+	if err == nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			conn.Close()
+			conn, err = nil, ctxErr
+		}
+	}
 	if err != nil {
 		select {
 		case <-v.exited:
@@ -285,8 +325,20 @@ func (v *vm) dialPort(ctx context.Context, port uint32) (net.Conn, error) {
 	return conn, nil
 }
 
+// dialTunnel connects to the tunnel port of the guest. Unlike the control
+// connection, its pending connect is canceled with ctx (see dialHvsock).
+func (v *vm) dialTunnel(ctx context.Context) (net.Conn, error) {
+	dial := v.tunnelDial
+	if dial == nil {
+		dial = dialHvsock
+	}
+	return v.dialPort(ctx, TunnelPort, dial)
+}
+
 // Dial connects to the guest helper.
-func (v *vm) Dial(ctx context.Context) (net.Conn, error) { return v.dialPort(ctx, GuestPort) }
+func (v *vm) Dial(ctx context.Context) (net.Conn, error) {
+	return v.dialPort(ctx, GuestPort, winioDial)
+}
 
 func (r *Runtime) vmDir(id string) string { return filepath.Join(r.opts.VMsDir, id) }
 
@@ -409,11 +461,18 @@ func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM
 			return nil, fmt.Errorf("%w: %v", vmruntime.ErrUnsupported, err)
 		}
 		if spec.Snapshot == nil {
-			if err := vmruntime.CheckLinuxBaseDiskSize(r.opts.Rootfs, spec.Resources.GetDiskGib()); err != nil {
+			check := vmruntime.CheckLinuxBaseDiskSize
+			if r.checkLinuxBaseDiskFn != nil {
+				check = r.checkLinuxBaseDiskFn
+			}
+			if err := check(r.opts.Rootfs, spec.Resources.GetDiskGib()); err != nil {
 				return nil, err
 			}
 		}
 	case ownsandv1.GuestOs_GUEST_OS_WINDOWS:
+		if err := checkWindowsGuestHost(); err != nil {
+			return nil, err
+		}
 		if spec.NetworkMode == ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND {
 			return nil, fmt.Errorf("%w: Windows sandboxes run only with network mode NONE in this version", vmruntime.ErrUnsupported)
 		}
@@ -458,7 +517,7 @@ func (o vmCreateOps) properties(sys *system) (systemProperties, error) {
 	if o.propertiesFn != nil {
 		return o.propertiesFn(sys)
 	}
-	return sys.properties()
+	return sys.properties(time.Time{})
 }
 
 func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreateOps) (vmruntime.VM, error) {
@@ -479,10 +538,10 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 	// keeps the registration and the VM directory and only logs: Running,
 	// Close and the sandbox manager's retry of the failed create stop the VM
 	// again through Delete.
-	cleanup := func() {
+	cleanupErr := func() error {
 		if err := r.stopVM(v); err != nil {
 			r.logger.Error("failed create keeps the VM registration and directory because the stop is not confirmed", "sandbox_id", v.id, "error", err)
-			return
+			return err
 		}
 		r.mu.Lock()
 		if r.vms[spec.SandboxID] == v {
@@ -492,7 +551,9 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 		if err := removeAll(spec.Dir); err != nil {
 			r.logger.Warn("remove VM directory failed", "sandbox_id", v.id, "error", err)
 		}
+		return nil
 	}
+	cleanup := func() { _ = cleanupErr() }
 	dirReady := false
 	prepareDir := func() error {
 		if err := r.resetVMDir(spec.SandboxID, spec.Dir); err != nil {
@@ -543,6 +604,18 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 	}
 	sys, err := ops.createSystem(id, newComputeSystemDoc(vs))
 	if err != nil {
+		if sys != nil {
+			// The compute system may exist although its create did not
+			// finish: the exit callback failed or the result of a submitted
+			// create is unconfirmed. Track it, so that the cleanup stops it
+			// and confirms the stop before it unregisters the VM and removes
+			// the disk.
+			v.attachSystem(sys)
+			if cleanupError := cleanupErr(); cleanupError != nil {
+				return nil, errors.Join(err, fmt.Errorf("hcsrt: cleanup of the failed create: %w", cleanupError))
+			}
+			return nil, err
+		}
 		cleanup()
 		return nil, err
 	}
@@ -736,7 +809,7 @@ func (r *Runtime) attachNetwork(ctx context.Context, v *vm) error {
 	defer cancel()
 	var conn net.Conn
 	for {
-		conn, err = v.dialPort(tctx, TunnelPort)
+		conn, err = v.dialTunnel(tctx)
 		if err == nil {
 			break
 		}
@@ -783,7 +856,7 @@ func (r *Runtime) runTunnel(v *vm, stack *netstack.Network, conn net.Conn, done 
 			return
 		case <-time.After(500 * time.Millisecond):
 		}
-		c, err := v.dialPort(ctx, TunnelPort)
+		c, err := v.dialTunnel(ctx)
 		if err != nil {
 			r.logger.Warn("network tunnel reconnect failed", "sandbox_id", v.id, "error", err)
 			conn = nil
@@ -839,7 +912,7 @@ func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 	if err != nil {
 		return err
 	}
-	live, err := v.reconcileState(sys)
+	live, err := v.reconcileState(ctx, sys)
 	if err != nil {
 		return err
 	}
@@ -886,7 +959,7 @@ func (r *Runtime) Resume(ctx context.Context, m vmruntime.VM) error {
 	if err != nil {
 		return err
 	}
-	live, err := v.reconcileState(sys)
+	live, err := v.reconcileState(ctx, sys)
 	if err != nil {
 		return err
 	}
@@ -936,23 +1009,32 @@ func (v *vm) recordTransitionError(err error) {
 // unconfirmed, or the HCS reported a state other than Running and Paused,
 // which leaves the VM marked uncertain.
 //
-// A readback that fails returns an error that wraps
-// vmruntime.ErrStateUncertain, so the manager sends the command again. An
-// absent or stopped compute system returns its own error: the VM is gone and
-// the exit watcher ends the sandbox.
-func (v *vm) reconcileState(sys *system) (string, error) {
+// The readback waits at most until the deadline of ctx. A readback that
+// fails, or that returns after ctx ended, returns an error that wraps
+// vmruntime.ErrStateUncertain and the context cause, so the manager sends the
+// command again. Such a late result is not accepted: the record stays
+// uncertain, so a later command reads the live state again. An absent or
+// stopped compute system returns its own error: the VM is gone and the exit
+// watcher ends the sandbox.
+func (v *vm) reconcileState(ctx context.Context, sys *system) (string, error) {
 	v.mu.Lock()
 	uncertain := v.stateUncertain
 	v.mu.Unlock()
 	if !uncertain {
 		return "", nil
 	}
-	props, err := sys.properties()
+	props, err := sys.properties(ctxDeadline(ctx))
 	if err != nil {
 		if isNotFoundOrStopped(err) {
 			return "", err
 		}
-		return "", fmt.Errorf("%w: read the live state of an unconfirmed transition: %w", vmruntime.ErrStateUncertain, err)
+		return "", readbackUncertainError(ctx, err)
+	}
+	if ctx.Err() != nil {
+		// The result came back after the command ended. The command must not
+		// succeed on it, and the record keeps its uncertainty for the next
+		// command to confirm.
+		return "", readbackUncertainError(ctx, nil)
 	}
 	switch props.State {
 	case hcsStatePaused:
@@ -963,6 +1045,21 @@ func (v *vm) reconcileState(sys *system) (string, error) {
 		return "", nil
 	}
 	return props.State, nil
+}
+
+// readbackUncertainError reports a state readback that did not confirm the
+// live state. It wraps vmruntime.ErrStateUncertain, the readback error (if
+// any) and the cause of an ended ctx, so that callers can match each of them.
+func readbackUncertainError(ctx context.Context, err error) error {
+	cause := ctx.Err()
+	switch {
+	case err != nil && cause != nil && !errors.Is(err, cause):
+		return fmt.Errorf("%w: read the live state of an unconfirmed transition: %w: %w", vmruntime.ErrStateUncertain, err, cause)
+	case err != nil:
+		return fmt.Errorf("%w: read the live state of an unconfirmed transition: %w", vmruntime.ErrStateUncertain, err)
+	default:
+		return fmt.Errorf("%w: read the live state of an unconfirmed transition after the command ended: %w", vmruntime.ErrStateUncertain, cause)
+	}
 }
 
 // Snapshot writes the disk. Snapshots are disk-only in this version: the
@@ -980,7 +1077,7 @@ func (r *Runtime) Snapshot(ctx context.Context, m vmruntime.VM, dir string) (vmr
 	// stale record would capture a running disk unpaused or resume a source
 	// that was paused before the snapshot.
 	if sys, serr := v.system(); serr == nil {
-		if _, rerr := v.reconcileState(sys); rerr != nil {
+		if _, rerr := v.reconcileState(ctx, sys); rerr != nil {
 			return vmruntime.SnapshotInfo{SourceStateUncertain: errors.Is(rerr, vmruntime.ErrStateUncertain)}, rerr
 		}
 	}
@@ -1058,6 +1155,12 @@ var stopSystemTimeout = stopTimeout
 // after closure. An unconfirmed stop returns errStopUnconfirmed so a retry
 // can reopen the system by ID.
 func (r *Runtime) stopSystem(sandboxID string, sys *system) error {
+	if sys.pending != nil {
+		done, err := r.settleCreate(sandboxID, sys)
+		if err != nil || done {
+			return err
+		}
+	}
 	termErr := sys.terminate()
 	if termErr != nil {
 		r.logger.Warn("terminate VM failed", "sandbox_id", sandboxID, "error", termErr)
@@ -1074,6 +1177,38 @@ func (r *Runtime) stopSystem(sandboxID string, sys *system) error {
 		return fmt.Errorf("%w: sandbox %s: terminate: %w; wait for exit: %w", errStopUnconfirmed, sandboxID, termErr, waitErr)
 	}
 	return fmt.Errorf("%w: sandbox %s: %w", errStopUnconfirmed, sandboxID, waitErr)
+}
+
+// settleCreate resolves the pending create of sys before a stop. The HCS can
+// still finish a create whose wait timed out, so the system is neither absent
+// nor stoppable until the create has a result:
+//   - a failed create means that no compute system exists: the system is
+//     released and the stop is confirmed (done is true);
+//   - a create that finished without a handle (the HCS returned none when the
+//     wait ended) is stopped through a new handle opened by ID (done is true);
+//   - a create that finished with a handle goes on with the normal stop (done
+//     is false);
+//   - a create without a result keeps the pending state and the handle of sys
+//     and returns an error that wraps errStopUnconfirmed, so a retry waits for
+//     the result again.
+func (r *Runtime) settleCreate(sandboxID string, sys *system) (done bool, err error) {
+	created, waitErr := sys.pending.settle(stopSystemTimeout)
+	if waitErr != nil {
+		r.logger.Error("the result of the submitted create is unconfirmed", "sandbox_id", sandboxID, "error", waitErr)
+		return true, fmt.Errorf("%w: sandbox %s: wait for the create result: %w", errStopUnconfirmed, sandboxID, waitErr)
+	}
+	sys.pending = nil
+	if !created {
+		r.logger.Warn("the submitted create failed, so no compute system exists", "sandbox_id", sandboxID)
+		sys.close()
+		sys.markExited()
+		return true, nil
+	}
+	if sys.handle == 0 {
+		sys.close()
+		return true, r.stopOrphanByID(sandboxID, sys.id)
+	}
+	return false, nil
 }
 
 // stopVM stops the VM of v, if it runs, and its network stack. It returns an
@@ -1111,6 +1246,12 @@ func (r *Runtime) stopVM(v *vm) error {
 	}
 	v.mu.Lock()
 	v.stopUnconfirmed = stopErr != nil
+	if stopErr != nil && sys != nil && sys.pending != nil {
+		// The create of sys has no result yet, so its handle is not closed and
+		// the next stop settles the same create. There is no handle to reopen
+		// by ID.
+		v.sys = sys
+	}
 	v.mu.Unlock()
 	if stopErr == nil {
 		// A VM without a compute system has nothing else that closes exited.
@@ -1145,7 +1286,13 @@ var openSystemFunc = openSystem
 // reason and when the system opened but its exit is not confirmed (the error
 // wraps errStopUnconfirmed).
 func (r *Runtime) stopOrphan(sandboxID string) error {
-	sys, err := openSystemFunc(systemID(sandboxID))
+	return r.stopOrphanByID(sandboxID, systemID(sandboxID))
+}
+
+// stopOrphanByID is stopOrphan for a compute system with the given HCS ID.
+// sandboxID only labels the logs and errors.
+func (r *Runtime) stopOrphanByID(sandboxID, computeID string) error {
+	sys, err := openSystemFunc(computeID)
 	if err != nil {
 		if isNotFoundOrStopped(err) {
 			return nil
@@ -1223,7 +1370,9 @@ func (r *Runtime) Running(context.Context) ([]string, error) {
 	if hcsLoadFunc() != nil {
 		return ids, nil
 	}
-	systems, err := enumerateSystemsFunc(Owner)
+	// The inventory stays complete or fails; it does not observe the caller
+	// context, which is outside the scope of the cancellable capability probe.
+	systems, err := enumerateSystemsFunc(context.Background(), Owner)
 	if err != nil {
 		r.logger.Warn("list compute systems failed", "error", err)
 		return ids, fmt.Errorf("hcsrt: list compute systems: %w", err)

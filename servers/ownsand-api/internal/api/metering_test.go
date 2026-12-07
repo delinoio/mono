@@ -386,6 +386,9 @@ func TestRelayEgressMetering(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The grant authorization is a Class A call of its own. The relay call
+	// that follows adds exactly one more when its OK status is written.
+	classABeforeExec := usageOf(t, env, org.ID)[meterClassA]
 	stream, err := env.ClientsWithHTTP(httpClient, org.APIKey, grantHeader(grant.GetGrantId())).Relay.Exec(ctx, connect.NewRequest(req))
 	if err != nil {
 		t.Fatal(err)
@@ -393,11 +396,13 @@ func TestRelayEgressMetering(t *testing.T) {
 	if _, err := collectExec(t, stream); err != nil {
 		t.Fatal(err)
 	}
+	testenv.Eventually(t, "Exec counted once as Class A", func() bool { return usageOf(t, env, org.ID)[meterClassA] == classABeforeExec+1 })
 	// ReadFile.
 	readID, _ := uuidv7.NewString()
 	salt, _ := relaybinding.NewSalt()
 	read := &ownsandv1.ReadFileRequest{OrganizationId: org.ID, SandboxId: sandboxID, ReadId: readID, Path: "/tmp/f", BindingSalt: salt}
 	rg := authorize(t, key, org.ID, sandboxID, ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_READ_FILE, readID, relaybinding.ReadFileDigest(read))
+	classABeforeRead := usageOf(t, env, org.ID)[meterClassA]
 	rs, err := env.ClientsWithHTTP(httpClient, org.APIKey, grantHeader(rg)).Relay.ReadFile(ctx, connect.NewRequest(read))
 	if err != nil {
 		t.Fatal(err)
@@ -407,6 +412,7 @@ func TestRelayEgressMetering(t *testing.T) {
 	if rs.Err() != nil {
 		t.Fatal(rs.Err())
 	}
+	testenv.Eventually(t, "ReadFile counted once as Class A", func() bool { return usageOf(t, env, org.ID)[meterClassA] == classABeforeRead+1 })
 	received := counter.n.Load()
 	if received < 64<<10 {
 		t.Fatalf("received %d bytes", received)

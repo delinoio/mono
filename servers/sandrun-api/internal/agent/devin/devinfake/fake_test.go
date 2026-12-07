@@ -132,6 +132,49 @@ func queueRequest(t *testing.T, fake *Fake, method, suffix, body string, wantSta
 	}
 }
 
+// TestFirstReleaseMessageCountOrdersMessageAndRelease covers the snapshot of
+// the operator messages at the first release call: it counts the messages that
+// arrived before that call, ignores later ones and later release calls, and is
+// absent until a release call arrives.
+func TestFirstReleaseMessageCountOrdersMessageAndRelease(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name  string
+		order []string
+		want  int
+	}{
+		{name: "message before release", order: []string{"operator-message", "release", "release"}, want: 1},
+		{name: "release before message", order: []string{"release", "operator-message", "release"}, want: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fake := New(t, "token", "outpost")
+			fake.AddSession("ses-1", false)
+			fake.FailReleases(true)
+			if _, ok := fake.FirstReleaseMessageCount("ses-1"); ok {
+				t.Fatal("a first release message count exists before any release call")
+			}
+			for _, action := range tc.order {
+				wantStatus := http.StatusOK
+				if action == "release" {
+					wantStatus = http.StatusServiceUnavailable
+				}
+				queueRequest(t, fake, http.MethodPost, "/ses-1/"+action, `{"acceptor_id":"test-acceptor","message":"hello"}`, wantStatus, nil)
+			}
+			if got, ok := fake.FirstReleaseMessageCount("ses-1"); !ok || got != tc.want {
+				t.Fatalf("first release message count = %d, %v; want %d, true", got, ok, tc.want)
+			}
+			if got := len(fake.Messages("ses-1")); got != 1 {
+				t.Fatalf("messages = %d, want 1", got)
+			}
+			if got := fake.ReleaseAttempts("ses-1"); got != 2 {
+				t.Fatalf("release attempts = %d, want 2", got)
+			}
+		})
+	}
+}
+
 // TestWatchReplaysEventsAnnouncedAfterList covers the list-to-watch interval:
 // a session announced after the last list page shows up on a watch opened
 // with that page's cursor, a silent change does not, and a cursor of another
@@ -786,5 +829,71 @@ func TestEndStreamsUnblocksGatedWatchWithQueuedEvents(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("gated watch with queued events stayed open after EndStreams")
+	}
+}
+
+// TestGateLookupsHoldsOnlyGatedEntryLookups checks that a lookup gate holds the
+// lookups of its entry until release or until the client gives up, and leaves
+// the lookups of other entries and other calls alone.
+func TestGateLookupsHoldsOnlyGatedEntryLookups(t *testing.T) {
+	t.Parallel()
+	fake := New(t, "token", "outpost")
+	fake.AddSession("ses-gated", false)
+	fake.AddSession("ses-free", false)
+	gate := fake.GateLookups("ses-gated")
+	lookup := func(ctx context.Context, sid string) (int, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, fake.Server.URL+"/opbeta/outposts/devins/"+sid, nil)
+		if err != nil {
+			return 0, err
+		}
+		req.Header.Set("Authorization", "Bearer token")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return 0, err
+		}
+		defer resp.Body.Close()
+		return resp.StatusCode, nil
+	}
+
+	if status, err := lookup(t.Context(), "ses-free"); err != nil || status != http.StatusOK {
+		t.Fatalf("lookup of an ungated entry = %d, %v", status, err)
+	}
+	// A canceled client request ends the held lookup.
+	ctx, cancel := context.WithCancel(t.Context())
+	canceled := make(chan error, 1)
+	go func() {
+		_, err := lookup(ctx, "ses-gated")
+		canceled <- err
+	}()
+	<-gate.Entered()
+	if status, err := lookup(t.Context(), "ses-free"); err != nil || status != http.StatusOK {
+		t.Fatalf("lookup of an ungated entry while one is held = %d, %v", status, err)
+	}
+	cancel()
+	if err := <-canceled; !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled lookup = %v, want context canceled", err)
+	}
+	select {
+	case <-gate.Canceled():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the gate did not record the canceled lookup")
+	}
+
+	// Release lets a held lookup and later lookups through.
+	released := make(chan int, 1)
+	go func() {
+		status, _ := lookup(t.Context(), "ses-gated")
+		released <- status
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for gate.Lookups() < 2 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	gate.Release()
+	if status := <-released; status != http.StatusOK {
+		t.Fatalf("released lookup = %d, want 200", status)
+	}
+	if status, err := lookup(t.Context(), "ses-gated"); err != nil || status != http.StatusOK {
+		t.Fatalf("lookup after release = %d, %v", status, err)
 	}
 }

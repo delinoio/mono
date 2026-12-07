@@ -493,9 +493,25 @@ func TestOwnSandUnlinkClaimReleaseRetries(t *testing.T) {
 
 func newQueuedCursorWorld(t *testing.T, opts ...testenv.Option) *cursorWorld {
 	t.Helper()
+	return newQueuedCursorWorldWithClaimPolling(t, true, opts...)
+}
+
+// newQueuedCursorWorldWithoutClaimPolling returns a queued Cursor world whose
+// lease holder runs no claim round at all, not even the first one right after
+// the lease acquisition. Only a test that calls Hub.Poll runs a round. Use it
+// when the test must show that the code under test, and not the claim poller,
+// released a claim.
+func newQueuedCursorWorldWithoutClaimPolling(t *testing.T, opts ...testenv.Option) *cursorWorld {
+	t.Helper()
+	return newQueuedCursorWorldWithClaimPolling(t, false, opts...)
+}
+
+func newQueuedCursorWorldWithClaimPolling(t *testing.T, claimPolling bool, opts ...testenv.Option) *cursorWorld {
+	t.Helper()
 	fake := cursorfake.New(t, cursorKey, "sandrun-pool")
 	timing := fastAgentTiming()
 	timing.PollInterval = time.Hour // Keep automatic retries out of the ordering checks.
+	timing.DisableClaimPolling = !claimPolling
 	workTiming := testenv.FastWorkTiming()
 	// Only work changes start dispatcher passes. See queueCursorClaim.
 	workTiming.PassInterval = time.Hour

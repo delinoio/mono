@@ -299,7 +299,9 @@ func writeProtectiveMBR(f io.WriterAt, sectors uint64) error {
 // checksum of its header and that both arrays hold exactly the entries of t,
 // so a write that damaged an entry array fails instead of leaving a table
 // that a tool or the guest rejects. It also checks that the two headers
-// describe one disk: both carry the disk GUID of t, and each header points at
+// describe one disk: both carry the disk GUID of t, each header names the
+// sector of the other header (the primary header names the last sector and
+// the backup header names sector 1), and each header points at
 // its own entry array (the primary array where t has it and the backup array
 // at the location that Write uses), so a backup header that points at the
 // primary array does not pass as an independent copy.
@@ -312,8 +314,9 @@ func (t *Table) verify(r io.ReaderAt) error {
 	for _, c := range []struct {
 		name       string
 		headerLBA  uint64
+		otherLBA   uint64
 		entriesLBA uint64
-	}{{"primary", 1, t.hdr.EntriesLBA}, {"backup", last, backupEntries}} {
+	}{{"primary", 1, last, t.hdr.EntriesLBA}, {"backup", last, 1, backupEntries}} {
 		buf := make([]byte, SectorSize)
 		if _, err := r.ReadAt(buf, int64(c.headerLBA)*SectorSize); err != nil {
 			return fmt.Errorf("gpt: verify the %s header: %w", c.name, err)
@@ -324,6 +327,10 @@ func (t *Table) verify(r io.ReaderAt) error {
 		}
 		if h.CurrentLBA != c.headerLBA {
 			return fmt.Errorf("gpt: the %s header is at sector %d but claims sector %d", c.name, c.headerLBA, h.CurrentLBA)
+		}
+		if h.BackupLBA != c.otherLBA {
+			return fmt.Errorf("gpt: the %s header names sector %d as the location of the other header, not sector %d",
+				c.name, h.BackupLBA, c.otherLBA)
 		}
 		if h.DiskGUID != t.hdr.DiskGUID {
 			return fmt.Errorf("gpt: the %s header has disk GUID %s but the partition table has %s",
@@ -363,6 +370,26 @@ func (t *Table) overlapsLayout(lba uint64) bool {
 		}
 	}
 	return false
+}
+
+// confirmBackupHeader reports whether sector lba of r holds the backup header
+// of t before a resize: a valid header at that sector that names itself as
+// current, names sector 1 as the other header and carries the disk GUID of
+// t. A sector outside the disk or in the protective MBR or primary header
+// area, a read failure or any mismatch returns false.
+func (t *Table) confirmBackupHeader(r io.ReaderAt, lba uint64) bool {
+	if lba <= 1 || lba >= t.sectors {
+		return false
+	}
+	buf := make([]byte, SectorSize)
+	if _, err := r.ReadAt(buf, int64(lba)*SectorSize); err != nil {
+		return false
+	}
+	h, err := parseHeader(buf)
+	if err != nil {
+		return false
+	}
+	return h.CurrentLBA == lba && h.BackupLBA == 1 && h.DiskGUID == t.hdr.DiskGUID
 }
 
 // RemoveTrailing removes the partitions of the type typeGUID that follow the
@@ -431,6 +458,12 @@ func Fit(path string) error {
 		// damaged backup table fails here and not later in the guest.
 		return t.verify(f)
 	}
+	// The old backup location comes from the primary header, which only
+	// proves that the header is self-consistent. Confirm, before Write can
+	// change the disk, that the sector holds the backup header of this table;
+	// otherwise the clearing below could overwrite unrelated bytes of the
+	// image, so it is skipped.
+	oldBackupConfirmed := t.confirmBackupHeader(f, t.hdr.BackupLBA)
 	oldBackup := t.hdr.BackupLBA
 	if err := t.Write(f); err != nil {
 		return err
@@ -439,7 +472,7 @@ func Fit(path string) error {
 	// tool mistakes it for a table. When the disk grew by no more than the
 	// entry array, that sector lies inside the new backup entry array, which
 	// Write has just filled; clearing it would corrupt the array.
-	if !t.overlapsLayout(oldBackup) {
+	if oldBackupConfirmed && !t.overlapsLayout(oldBackup) {
 		if _, err := f.WriteAt(make([]byte, SectorSize), int64(oldBackup)*SectorSize); err != nil {
 			return err
 		}

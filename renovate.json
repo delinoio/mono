@@ -79,7 +79,7 @@
       "matchManagers": ["custom.regex"],
       "matchPackageNames": ["actions/runner"],
       "prBodyNotes": [
-        "Copy the sha256 values of the six release archives into `runnerSHA256` and set `runnerChecksumsVersion` in `servers/sandrun-api/internal/github/install.go`; `TestRunnerChecksums` fails until then."
+        "Copy the sha256 values of the six release archives into `runnerSHA256` and set `runnerChecksumsVersion` in `servers/sandrun-api/internal/github/install.go`, and replace `servers/sandrun-api/internal/github/testdata/runner_release_checksums.txt` with the checksum lines of the release notes of the new version; `TestRunnerChecksums` fails until the table matches the digests in that file."
       ]
     },
     {

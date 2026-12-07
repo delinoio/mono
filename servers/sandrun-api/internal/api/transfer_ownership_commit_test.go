@@ -160,8 +160,18 @@ func TestTransferOwnershipOtherAttemptCannotConfirm(t *testing.T) {
 		if !hooked.CompareAndSwap(false, true) {
 			return
 		}
-		for user, role := range map[string]sandrunv1.Role{org.Owner: sandrunv1.Role_ROLE_ADMIN, org.Admin: sandrunv1.Role_ROLE_OWNER} {
-			if _, err := env.DB.Pool.Exec(ctx, "UPDATE memberships SET role = $3 WHERE organization_id = $1 AND user_id = $2", org.ID, user, int16(role)); err != nil {
+		// Demote the old owner before the new owner is promoted: the partial
+		// unique index memberships_one_owner_idx allows one owner per
+		// organization and PostgreSQL checks it per statement. A map would
+		// iterate in random order and sometimes promote first.
+		for _, change := range []struct {
+			user string
+			role sandrunv1.Role
+		}{
+			{org.Owner, sandrunv1.Role_ROLE_ADMIN},
+			{org.Admin, sandrunv1.Role_ROLE_OWNER},
+		} {
+			if _, err := env.DB.Pool.Exec(ctx, "UPDATE memberships SET role = $3 WHERE organization_id = $1 AND user_id = $2", org.ID, change.user, int16(change.role)); err != nil {
 				t.Errorf("simulate another transfer: %v", err)
 			}
 		}

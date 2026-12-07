@@ -18,6 +18,7 @@ import (
 	"github.com/delinoio/mono/go/uuidv7"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/githubapi"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/profile"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/webhook"
@@ -139,7 +140,14 @@ func (h WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		answer(http.StatusBadRequest, webhook.ResultInvalidPayload)
 		return
 	}
+	// settled is the status that PostgreSQL reports for the transaction after
+	// an uncertain COMMIT. It stays unknown when COMMIT succeeds, is rejected
+	// or the transaction rolls back.
+	var settled db.CommitOutcome
 	err = l.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
+		// The callback makes InTx ask PostgreSQL for the final status of an
+		// uncertain COMMIT before it returns.
+		db.OnCommitSettled(tx, func(outcome db.CommitOutcome) { settled = outcome })
 		o.after = nil
 		isNew, err := webhook.Record(ctx, tx, webhook.SenderGitHub, deliveryID, l.svc.NowUTC())
 		if err != nil {
@@ -161,6 +169,20 @@ func (h WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if errors.Is(err, errBadPayload) {
 		answer(http.StatusBadRequest, webhook.ResultInvalidPayload)
 		return
+	}
+	if err != nil && !db.CommitRejected(err) && settled == db.CommitOutcomeCommitted {
+		// COMMIT can fail after PostgreSQL committed, for example when the
+		// connection drops before the reply. PostgreSQL reported the
+		// transaction as committed, so the delivery ID and the state changes
+		// are durable. Answering 500 would make the redelivery find a
+		// duplicate and skip the follow-up work for good. The outcome and
+		// o.after were set by the one run of the transaction function, which
+		// InTx does not retry. Only an outcome that PostgreSQL reports as
+		// committed counts: an aborted or unknown outcome keeps the 500
+		// below, and the redelivery is processed again or ignored as a
+		// duplicate.
+		l.svc.Logger.WarnContext(ctx, "github_webhook_commit_reply_lost", slog.String("delivery_id", deliveryID), slog.Any("error", err))
+		err = nil
 	}
 	if err != nil {
 		if ctx.Err() == nil {
@@ -700,6 +722,34 @@ func (l *Layer) removeIdleRunner(ctx context.Context, inst *Installation, orgID,
 				removed = true
 				return nil
 			}
+			if reason == sandrunv1.RunnerEndReason_RUNNER_END_REASON_WARM_RECLAIMED {
+				// The first transaction released the pool lock before this
+				// provider call, so a job can have queued since. Decide again
+				// under the profile and pool locks that request insertion takes,
+				// and keep the pool lock through the bounded provider call and
+				// the removal marker, so no job of the pool can slip in between
+				// the decision and the removal. Unrelated pools stay unlocked.
+				// The runner row stays unlocked: job assignment can still take
+				// it, and GitHub then refuses the removal.
+				needed, err := l.warmRunnerCoversDemand(ctx, tx, current, orgID, runnerID)
+				if err != nil || needed {
+					return err
+				}
+				if _, idle, err := l.idleRunnerRegistration(ctx, tx, orgID, runnerID, lockNone, nil); err != nil || !idle {
+					return err
+				}
+				reg, err := l.registration(ctx, tx, runnerID)
+				if err != nil {
+					return err
+				}
+				if reg == nil || reg.removed || reg.githubRunnerID == 0 {
+					removed = true
+					return nil
+				}
+				refused, err := l.removeKnownRegistrationWithin(ctx, tx, current, runnerID, reg, l.timing.WarmReclaimRemovalTimeout)
+				removed = !refused
+				return err
+			}
 			refused, err := l.removeRegistration(ctx, tx, current, runnerID)
 			removed = !refused
 			return err
@@ -725,7 +775,10 @@ func (l *Layer) removeIdleRunner(ctx context.Context, inst *Installation, orgID,
 // say. The runner itself is never counted, so its own removal marker, which a
 // first reclaim round commits, does not change the outcome of the second
 // round. A runner that is gone or not idle is not needed here: the caller's
-// idle check decides on it.
+// idle check decides on it. A runner whose own removal marker and GitHub runner
+// ID are committed is not needed either, whatever demand arrived since: GitHub
+// no longer has its registration, so it cannot take a job, and the reclaim must
+// finish moving it to DELETING and release its sandbox.
 func (l *Layer) warmRunnerCoversDemand(ctx context.Context, tx pgx.Tx, inst *Installation, orgID, runnerID string) (bool, error) {
 	var profileID, pool string
 	err := tx.QueryRow(ctx, `SELECT runner_profile_id::text, coalesce(pool_key, '')
@@ -748,6 +801,11 @@ func (l *Layer) warmRunnerCoversDemand(ctx context.Context, tx pgx.Tx, inst *Ins
 		if err := lockSurplusPool(ctx, tx, inst.ID, profileID); err != nil {
 			return false, err
 		}
+	}
+	var deregistered bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM github_runners
+		WHERE runner_id = $1 AND registration_removed AND github_runner_id IS NOT NULL)`, runnerID).Scan(&deregistered); err != nil || deregistered {
+		return false, err
 	}
 	var others, queued int
 	err = tx.QueryRow(ctx, `SELECT

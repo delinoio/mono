@@ -792,15 +792,31 @@ func TestConcurrentStatusReadsDoNotLoseWrites(t *testing.T) {
 	// Without it, a starved reader could return only the last report and the
 	// test would pass without a read that overlaps the writes. The reader
 	// records whether it saw a report between the first and the last one.
-	const firstReadWait = time.Minute
+	//
+	// The first signal alone does not make the read overlap the writes: the
+	// reader can be starved for the whole loop and still pass the first-read
+	// gate. So the writer also pauses after it publishes report checkpoint,
+	// before it publishes the next one, until the reader has read and
+	// validated that report. The reader then provably observed a report
+	// between the first and the last one while the writes were still going.
+	const (
+		firstReadWait = time.Minute
+		checkpoint    = 150
+		// A starved reader gets the lock at the latest when the writer stops
+		// publishing, which it does at the checkpoint, so the wait only has to
+		// cover one read under a loaded runner.
+		checkpointWait = time.Minute
+	)
 	stop := make(chan struct{})
 	firstRead := make(chan struct{})
+	checkpointRead := make(chan struct{})
 	readerErr := make(chan error, 1)
 	var intermediate atomic.Bool
 	go func() {
 		defer close(readerErr)
 		last := 0
 		signaled := false
+		checkpointSignaled := false
 		for {
 			select {
 			case <-stop:
@@ -821,6 +837,10 @@ func TestConcurrentStatusReadsDoNotLoseWrites(t *testing.T) {
 			if !signaled {
 				signaled = true
 				close(firstRead)
+			}
+			if r.Seq >= checkpoint && !checkpointSignaled {
+				checkpointSignaled = true
+				close(checkpointRead)
 			}
 		}
 	}()
@@ -847,6 +867,25 @@ func TestConcurrentStatusReadsDoNotLoseWrites(t *testing.T) {
 		if err := s.SaveStatus(report{Seq: i, Padding: padding}); err != nil {
 			stopReader()
 			t.Fatalf("write %d failed: %v", i, err)
+		}
+		if i == checkpoint {
+			// Hold the writer until the reader has validated report 150, so
+			// reports 151 to 300 are written after an overlapping read.
+			checkpointTimer := time.NewTimer(checkpointWait)
+			select {
+			case <-checkpointRead:
+				checkpointTimer.Stop()
+			case err := <-readerErr:
+				checkpointTimer.Stop()
+				if err == nil {
+					err = errors.New("the reader stopped before it read the checkpoint report")
+				}
+				t.Fatalf("reader failed before it read report %d: %v", checkpoint, err)
+			case <-checkpointTimer.C:
+				// Do not wait for the reader: it may still be inside its long read.
+				close(stop)
+				t.Fatalf("the reader did not read report %d within %s", checkpoint, checkpointWait)
+			}
 		}
 		select {
 		case err := <-readerErr:
@@ -1077,6 +1116,56 @@ func TestWindowsStateChecksDeepJunctionOwner(t *testing.T) {
 	}
 }
 
+// checkJunction returns an error unless path is still a directory reparse
+// point, which is what the fixture creates with mklink /J. It opens the entry
+// itself, as the state checks do, so an ordinary directory or a regular file
+// at the path fails, which os.Lstat with IsRegular does not detect for a
+// directory.
+func checkJunction(path string) error {
+	h, info, err := openStateEntry(path, 0)
+	if err != nil {
+		return err
+	}
+	windows.CloseHandle(h)
+	if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT == 0 {
+		return fmt.Errorf("%q is not a reparse point: attributes %#x", path, info.FileAttributes)
+	}
+	if info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY == 0 {
+		return fmt.Errorf("%q is not a directory reparse point: attributes %#x", path, info.FileAttributes)
+	}
+	return nil
+}
+
+// TestCheckJunctionRejectsOrdinaryDirectory is the control of
+// TestOpenKeepsTrustedDeepJunction: the assertion accepts a junction and
+// rejects an ordinary directory or a regular file at the same path. It needs
+// no elevation.
+func TestCheckJunctionRejectsOrdinaryDirectory(t *testing.T) {
+	parent, target := t.TempDir(), t.TempDir()
+	link := filepath.Join(parent, "junction")
+	junction(t, link, target)
+	if err := checkJunction(link); err != nil {
+		t.Fatalf("checkJunction rejected a junction: %v", err)
+	}
+	directory := filepath.Join(parent, "directory")
+	if err := os.Mkdir(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkJunction(directory); err == nil {
+		t.Fatal("checkJunction accepted an ordinary directory")
+	}
+	file := filepath.Join(parent, "file")
+	if err := os.WriteFile(file, []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkJunction(file); err == nil {
+		t.Fatal("checkJunction accepted a regular file")
+	}
+	if err := checkJunction(filepath.Join(parent, "missing")); err == nil {
+		t.Fatal("checkJunction accepted a missing path")
+	}
+}
+
 func TestOpenKeepsTrustedDeepJunction(t *testing.T) {
 	requireTrustedProcess(t)
 	root, target := t.TempDir(), t.TempDir()
@@ -1093,8 +1182,8 @@ func TestOpenKeepsTrustedDeepJunction(t *testing.T) {
 	if _, err := Open(root); err != nil {
 		t.Fatal(err)
 	}
-	if info, err := os.Lstat(path); err != nil || info.Mode().IsRegular() {
-		t.Fatalf("trusted junction was lost: %v, %v", info, err)
+	if err := checkJunction(path); err != nil {
+		t.Fatalf("trusted junction was lost: %v", err)
 	}
 	if after := securityDescriptorString(t, target); before != after {
 		t.Fatal("Open changed the deep junction target security descriptor")

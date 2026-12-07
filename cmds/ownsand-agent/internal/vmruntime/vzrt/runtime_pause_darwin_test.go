@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"github.com/Code-Hex/vz/v3"
+
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 )
 
 // pauseNativeCalls counts the fake Virtualization.framework calls of a test.
@@ -34,7 +36,7 @@ func newPauseTestRuntime(t *testing.T, paused bool, flush func(context.Context, 
 	v := &vm{
 		id:      "sb",
 		machine: &vz.VirtualMachine{},
-		watcher: &machineWatcher{exited: make(chan struct{})},
+		watcher: &machineWatcher[vz.VirtualMachineState]{exited: make(chan struct{})},
 		paused:  paused,
 		ops: &machineOps{
 			pause: func() error {
@@ -70,8 +72,8 @@ func TestPauseResumeEndedContextStartsNoNativeCall(t *testing.T) {
 		r, v, calls := newPauseTestRuntime(t, false, func(context.Context, *vm) error { flushes.Add(1); return nil })
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		if err := r.Pause(ctx, v); !errors.Is(err, context.Canceled) {
-			t.Fatalf("Pause = %v, want context.Canceled", err)
+		if err := r.Pause(ctx, v); !errors.Is(err, context.Canceled) || errors.Is(err, vmruntime.ErrStateUncertain) {
+			t.Fatalf("Pause = %v, want context.Canceled without ErrStateUncertain", err)
 		}
 		if n := calls.pause.Load(); n != 0 || flushes.Load() != 0 {
 			t.Fatalf("Pause made %d native calls and %d flushes, want 0 and 0", n, flushes.Load())
@@ -84,8 +86,8 @@ func TestPauseResumeEndedContextStartsNoNativeCall(t *testing.T) {
 		r, v, calls := newPauseTestRuntime(t, true, nil)
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		if err := r.Resume(ctx, v); !errors.Is(err, context.Canceled) {
-			t.Fatalf("Resume = %v, want context.Canceled", err)
+		if err := r.Resume(ctx, v); !errors.Is(err, context.Canceled) || errors.Is(err, vmruntime.ErrStateUncertain) {
+			t.Fatalf("Resume = %v, want context.Canceled without ErrStateUncertain", err)
 		}
 		if n := calls.resume.Load(); n != 0 {
 			t.Fatalf("Resume made %d native calls, want 0", n)
@@ -135,5 +137,96 @@ func TestResumeWithLiveContextResumes(t *testing.T) {
 	}
 	if n := calls.resume.Load(); n != 1 || pausedFlag(v) {
 		t.Fatalf("Resume made %d native calls, paused = %v; want 1 and false", n, pausedFlag(v))
+	}
+}
+
+// noFlush replaces the guest flush that a pause runs before its native call.
+func noFlush(context.Context, *vm) error { return nil }
+
+// TestPauseResumeUnconfirmedTransitionIsUncertain covers a native pause or
+// resume that succeeds while the state observer stays transitional until the
+// command context ends.
+func TestPauseResumeUnconfirmedTransitionIsUncertain(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		transition vz.VirtualMachineState
+	}{
+		{name: "pause", transition: vz.VirtualMachineStatePausing},
+		{name: "resume", transition: vz.VirtualMachineStateResuming},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pause := tc.name == "pause"
+			r, v, calls := newPauseTestRuntime(t, !pause, noFlush)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			// The native call succeeds and ends the command context, but the
+			// observer stays transitional.
+			if pause {
+				v.ops.pause = func() error { calls.pause.Add(1); cancel(); return nil }
+			} else {
+				v.ops.resume = func() error { calls.resume.Add(1); cancel(); return nil }
+			}
+			v.ops.state = func() vz.VirtualMachineState { return tc.transition }
+
+			var err error
+			if pause {
+				err = r.Pause(ctx, v)
+			} else {
+				err = r.Resume(ctx, v)
+			}
+			if !errors.Is(err, context.Canceled) || !errors.Is(err, vmruntime.ErrStateUncertain) {
+				t.Fatalf("%s = %v, want the context cause and ErrStateUncertain", tc.name, err)
+			}
+			if n := calls.pause.Load() + calls.resume.Load(); n != 1 {
+				t.Fatalf("%s made %d native calls, want 1", tc.name, n)
+			}
+			if pausedFlag(v) == pause {
+				t.Fatalf("%s changed the paused flag to %v without a confirmed state", tc.name, pausedFlag(v))
+			}
+		})
+	}
+}
+
+// TestPauseResumeConfirmedOrTerminalStateIsNotUncertain keeps the outcomes
+// that the runtime observed on their own paths after the context ended.
+func TestPauseResumeConfirmedOrTerminalStateIsNotUncertain(t *testing.T) {
+	t.Run("confirmed state wins over an ended context", func(t *testing.T) {
+		r, v, _ := newPauseTestRuntime(t, false, noFlush)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		realPause := v.ops.pause
+		v.ops.pause = func() error {
+			err := realPause()
+			cancel()
+			return err
+		}
+		if err := r.Pause(ctx, v); err != nil {
+			t.Fatalf("Pause = %v, want nil for a confirmed state", err)
+		}
+		if !pausedFlag(v) {
+			t.Fatal("Pause did not set the paused flag")
+		}
+	})
+	for _, tc := range []struct {
+		name  string
+		state vz.VirtualMachineState
+	}{
+		{name: "stopped", state: vz.VirtualMachineStateStopped},
+		{name: "error", state: vz.VirtualMachineStateError},
+	} {
+		t.Run("terminal "+tc.name, func(t *testing.T) {
+			r, v, _ := newPauseTestRuntime(t, false, noFlush)
+			v.ops.state = func() vz.VirtualMachineState { return tc.state }
+			err := r.Pause(t.Context(), v)
+			if !errors.Is(err, errVMTerminalState) || errors.Is(err, vmruntime.ErrStateUncertain) {
+				t.Fatalf("Pause = %v, want errVMTerminalState without ErrStateUncertain", err)
+			}
+			rv, rvm, _ := newPauseTestRuntime(t, true, noFlush)
+			rvm.ops.state = func() vz.VirtualMachineState { return tc.state }
+			err = rv.Resume(t.Context(), rvm)
+			if !errors.Is(err, errVMTerminalState) || errors.Is(err, vmruntime.ErrStateUncertain) {
+				t.Fatalf("Resume = %v, want errVMTerminalState without ErrStateUncertain", err)
+			}
+		})
 	}
 }
