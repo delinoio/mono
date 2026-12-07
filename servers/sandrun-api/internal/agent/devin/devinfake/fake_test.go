@@ -163,7 +163,9 @@ func TestOperatorMessageBodyDecoding(t *testing.T) {
 // TestWatchReplaysEventsAnnouncedAfterList covers the list-to-watch interval:
 // a session announced after the last list page shows up on a watch opened
 // with that page's cursor, a silent change does not, and a cursor of another
-// shape replays nothing.
+// shape replays nothing. Each case announces a live session after the replay
+// and requires it as the next event, so an extra replayed event (a silent
+// operation that publishes) appears before it and fails the case.
 func TestWatchReplaysEventsAnnouncedAfterList(t *testing.T) {
 	t.Parallel()
 
@@ -177,10 +179,14 @@ func TestWatchReplaysEventsAnnouncedAfterList(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		cursor string
-		want   []string
+		// replayed lists the events the watch replays before any live event.
+		replayed []string
+		// live is the session announced once the watch is open. It is the
+		// only event that follows the replay.
+		live string
 	}{
-		{name: "list cursor", cursor: cursor, want: []string{"ses-announced"}},
-		{name: "foreign cursor", cursor: "current"},
+		{name: "list cursor", cursor: cursor, replayed: []string{"ses-announced"}, live: "ses-live-list"},
+		{name: "foreign cursor", cursor: "current", live: "ses-live-foreign"},
 	} {
 		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 		res, err := fake.Server.Client().Do(watchRequest(t, ctx, fake, tc.cursor))
@@ -188,20 +194,20 @@ func TestWatchReplaysEventsAnnouncedAfterList(t *testing.T) {
 			cancel()
 			t.Fatalf("%s: %v", tc.name, err)
 		}
-		var got []string
 		events := readEventSessions(t, res.Body)
-		for range tc.want {
+		var got []string
+		for range tc.replayed {
 			got = append(got, <-events)
 		}
-		if strings.Join(got, ",") != strings.Join(tc.want, ",") {
-			t.Fatalf("%s: replayed %v, want %v", tc.name, got, tc.want)
+		if strings.Join(got, ",") != strings.Join(tc.replayed, ",") {
+			t.Fatalf("%s: replayed %v, want %v", tc.name, got, tc.replayed)
 		}
-		if len(tc.want) == 0 {
-			// A live event arrives first, with nothing replayed before it.
-			fake.AddSession("ses-live", true)
-			if first := <-events; first != "ses-live" {
-				t.Fatalf("%s: first event = %q, want the live one", tc.name, first)
-			}
+		// The watch is registered once the response arrives, so this live
+		// event follows the replay backlog. An empty ID is a closed channel
+		// (the stream ended or the deadline passed).
+		fake.AddSession(tc.live, true)
+		if next := <-events; next != tc.live {
+			t.Fatalf("%s: event after the replay = %q, want the live %q", tc.name, next, tc.live)
 		}
 		cancel()
 		res.Body.Close()
