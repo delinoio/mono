@@ -1411,25 +1411,7 @@ func TestSnapshotExportImport(t *testing.T) {
 	imported, _ := uuidv7.NewString()
 	b2 := proto.Clone(snap).(*ownsandv1.SnapshotStateEntry)
 	b2.SnapshotId = imported
-	// The fake bucket keys objects by snapshot ID; copy the parts.
-	copyParts := func(dst string) {
-		t.Helper()
-		for _, p := range parts {
-			resp, err := http.Get(fmt.Sprintf("%s/%s/%d", b.URL, snapID, p.GetPartNumber()))
-			if err != nil {
-				t.Fatal(err)
-			}
-			data, _ := io.ReadAll(resp.Body)
-			resp.Body.Close()
-			req, _ := http.NewRequest(http.MethodPut, fmt.Sprintf("%s/%s/%d", b.URL, dst, p.GetPartNumber()), bytes.NewReader(data))
-			resp2, err := http.DefaultClient.Do(req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			resp2.Body.Close()
-		}
-	}
-	copyParts(imported)
+	copyParts(t, b.URL, "snapshot export/import: copy the exported parts", snapID, imported, parts)
 	res = h.command(&ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_ImportSnapshot{ImportSnapshot: &ownsandv1.ImportSnapshotCommand{Snapshot: b2, Parts: parts}}})
 	if res.GetError() != nil || res.GetImportSnapshot().GetSnapshot().GetState() != ownsandv1.SnapshotState_SNAPSHOT_STATE_READY {
 		t.Fatalf("import %v", res)
@@ -1445,7 +1427,7 @@ func TestSnapshotExportImport(t *testing.T) {
 	// failure must come from the checksum comparison and not from a download
 	// error.
 	bad, _ := uuidv7.NewString()
-	copyParts(bad)
+	copyParts(t, b.URL, "snapshot export/import: copy the parts for the tampered import", snapID, bad, parts)
 	badParts := make([]*ownsandv1.SnapshotPart, len(parts))
 	for i, p := range parts {
 		badParts[i] = proto.Clone(p).(*ownsandv1.SnapshotPart)
@@ -1555,21 +1537,7 @@ func newImportFixtureWithSource(t *testing.T, hook func(r *http.Request) int, tw
 // wrong hash for the first part, so the import fails its hash check.
 func (f *importFixture) stage(t *testing.T, id string, badHash bool) *ownsandv1.AgentCommand {
 	t.Helper()
-	src := f.snap.GetSnapshotId()
-	for _, p := range f.parts {
-		resp, err := http.Get(fmt.Sprintf("%s/%s/%d", f.b.URL, src, p.GetPartNumber()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		data, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		req, _ := http.NewRequest(http.MethodPut, fmt.Sprintf("%s/%s/%d", f.b.URL, id, p.GetPartNumber()), bytes.NewReader(data))
-		resp2, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp2.Body.Close()
-	}
+	copyParts(t, f.b.URL, "stage import fixture", f.snap.GetSnapshotId(), id, f.parts)
 	return f.command(id, badHash)
 }
 

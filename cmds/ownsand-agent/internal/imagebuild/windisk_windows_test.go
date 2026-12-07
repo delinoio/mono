@@ -38,25 +38,25 @@ func TestDriveLetterMutexHolder(t *testing.T) {
 	var release [1]byte
 	err = disk.partitionWith(context.Background(), scratch, name, func() (uint32, error) {
 		return 0, nil
-	}, func(_ context.Context, tool string, args ...string) (string, error) {
+	}, func(_ context.Context, tool string, args ...string) (string, bool, error) {
 		script, err := os.ReadFile(args[1])
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
 		if tool != "diskpart.exe" || args[0] != "/s" || !bytes.Equal(script, []byte(diskpartScript(42, "Z", "Y"))) {
-			return "", errors.New("unexpected first partition command")
+			return "", false, errors.New("unexpected first partition command")
 		}
 		if err := os.WriteFile("ready", nil, 0o600); err != nil {
-			return "", err
+			return "", false, err
 		}
 		if _, err := io.ReadFull(os.Stdin, release[:]); err != nil {
-			return "", err
+			return "", true, err
 		}
 		if os.Getenv(driveLetterHolderFailure) == "true" {
-			return "injected tool output", exitErr
+			return "injected tool output", true, exitErr
 		}
 		// Simulate DiskPart making the selected letters visible before exit.
-		return "", os.WriteFile("assigned", nil, 0o600)
+		return "", true, os.WriteFile("assigned", nil, 0o600)
 	})
 	if os.Getenv(driveLetterHolderFailure) == "true" {
 		if !errors.Is(err, exitErr) || !strings.Contains(err.Error(), "injected tool output") {
@@ -164,9 +164,9 @@ func TestAwaitDiskpartStartReportsSetupErrorPromptly(t *testing.T) {
 		// to be called, as every setup error before DiskPart does.
 		firstErr = (&attachedDisk{number: 5}).partitionWith(context.Background(), t.TempDir(), name,
 			func() (uint32, error) { return 0, readErr },
-			func(context.Context, string, ...string) (string, error) {
+			func(context.Context, string, ...string) (string, bool, error) {
 				close(started)
-				return "", nil
+				return "", false, nil
 			})
 	}()
 	if got := awaitDiskpartStart(started, finished, diskpartStartTimeout); got != diskpartReturnedEarly {
@@ -185,6 +185,7 @@ func TestPartitionHoldsMutexAfterDiskpartReturns(t *testing.T) {
 	}{
 		{name: "success"},
 		{name: "failure", runErr: errors.New("injected DiskPart failure"), wantErr: true},
+		{name: "cancellation", runErr: context.Canceled, wantErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const interval = 400 * time.Millisecond
@@ -199,10 +200,10 @@ func TestPartitionHoldsMutexAfterDiskpartReturns(t *testing.T) {
 				defer close(finished)
 				d := &attachedDisk{number: 1}
 				firstErr = d.partitionWith(ctx, t.TempDir(), name, func() (uint32, error) { return 0, nil },
-					func(context.Context, string, ...string) (string, error) {
+					func(context.Context, string, ...string) (string, bool, error) {
 						close(started)
 						returned = time.Now()
-						return "", tc.runErr
+						return "", true, tc.runErr
 					})
 			}()
 			// Join the first call before the temporary directories go away,
@@ -224,9 +225,9 @@ func TestPartitionHoldsMutexAfterDiskpartReturns(t *testing.T) {
 			err := (&attachedDisk{number: 2}).partitionWith(waitCtx, t.TempDir(), name, func() (uint32, error) {
 				t.Error("canceled waiter read the drive mask")
 				return 0, nil
-			}, func(context.Context, string, ...string) (string, error) {
+			}, func(context.Context, string, ...string) (string, bool, error) {
 				t.Error("canceled waiter started DiskPart")
-				return "", nil
+				return "", false, nil
 			})
 			stop()
 			if !errors.Is(err, context.DeadlineExceeded) {
@@ -238,9 +239,9 @@ func TestPartitionHoldsMutexAfterDiskpartReturns(t *testing.T) {
 			err = (&attachedDisk{number: 3}).partitionWith(ctx, t.TempDir(), name, func() (uint32, error) {
 				maskReadAt = time.Now()
 				return 0, nil
-			}, func(context.Context, string, ...string) (string, error) {
+			}, func(context.Context, string, ...string) (string, bool, error) {
 				secondStart = time.Now()
-				return "", nil
+				return "", true, nil
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -260,25 +261,134 @@ func TestPartitionHoldsMutexAfterDiskpartReturns(t *testing.T) {
 }
 
 func TestPartitionSkipsShutdownWaitBeforeDiskpartStarts(t *testing.T) {
-	setDiskpartShutdownInterval(t, time.Hour)
-	name := fmt.Sprintf(`Local\Delino.OwnSand.Test.DriveLetters.%d.%d`, os.Getpid(), time.Now().UnixNano())
 	readErr := errors.New("injected mask failure")
-	done := make(chan error, 1)
-	go func() {
-		done <- (&attachedDisk{number: 4}).partitionWith(context.Background(), t.TempDir(), name,
-			func() (uint32, error) { return 0, readErr },
-			func(context.Context, string, ...string) (string, error) {
+	startErr := errors.New("injected DiskPart start failure")
+	for _, tc := range []struct {
+		name string
+		// readMask and run build the fixture; cancel ends the partition context.
+		readMask func() (uint32, error)
+		run      func(cancel context.CancelFunc) startedToolRunner
+		wantErr  error
+		wantOut  string
+	}{
+		{
+			name:     "mask failure",
+			readMask: func() (uint32, error) { return 0, readErr },
+			run: func(context.CancelFunc) startedToolRunner {
+				return func(context.Context, string, ...string) (string, bool, error) {
+					t.Error("started DiskPart after a mask failure")
+					return "", false, nil
+				}
+			},
+			wantErr: readErr,
+		},
+		{
+			name:     "start failure",
+			readMask: func() (uint32, error) { return 0, nil },
+			run: func(context.CancelFunc) startedToolRunner {
+				return func(context.Context, string, ...string) (string, bool, error) {
+					return "start diagnostic", false, startErr
+				}
+			},
+			wantErr: startErr,
+			wantOut: "start diagnostic",
+		},
+		{
+			name:     "context canceled before the start",
+			readMask: func() (uint32, error) { return 0, nil },
+			run: func(cancel context.CancelFunc) startedToolRunner {
+				return func(ctx context.Context, _ string, _ ...string) (string, bool, error) {
+					// The context ends after the mutex is held and before the
+					// process starts, as exec.Cmd.Start reports it.
+					cancel()
+					return "", false, ctx.Err()
+				}
+			},
+			wantErr: context.Canceled,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// A one-hour interval makes any shutdown wait fail the fixture.
+			setDiskpartShutdownInterval(t, time.Hour)
+			name := fmt.Sprintf(`Local\Delino.OwnSand.Test.DriveLetters.%d.%d`, os.Getpid(), time.Now().UnixNano())
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			scratch := t.TempDir()
+			done := make(chan error, 1)
+			go func() {
+				done <- (&attachedDisk{number: 4}).partitionWith(ctx, scratch, name, tc.readMask, tc.run(cancel))
+			}()
+			select {
+			case err := <-done:
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("partition error = %v, want %v", err, tc.wantErr)
+				}
+				if tc.wantOut != "" && !strings.Contains(err.Error(), tc.wantOut) {
+					t.Fatalf("partition error = %q, want the tool output %q", err, tc.wantOut)
+				}
+				if tc.name != "mask failure" && !strings.Contains(err.Error(), "imagebuild: partition the image disk") {
+					t.Fatalf("partition error = %q, want the partition context", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("partition waited for DiskPart shutdown although DiskPart never started")
+			}
+			if _, err := os.Stat(filepath.Join(scratch, "diskpart.txt")); tc.name != "mask failure" && !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("partition script after the failure: %v", err)
+			}
+
+			// The mutex is free: the next build takes it and reads a fresh mask.
+			var nextMask bool
+			err := (&attachedDisk{number: 5}).partitionWith(t.Context(), t.TempDir(), name, func() (uint32, error) {
+				nextMask = true
+				return 0, readErr
+			}, func(context.Context, string, ...string) (string, bool, error) {
 				t.Error("started DiskPart after a mask failure")
-				return "", nil
+				return "", false, nil
 			})
-	}()
-	select {
-	case err := <-done:
-		if !errors.Is(err, readErr) {
-			t.Fatalf("partition error = %v, want %v", err, readErr)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("partition waited for DiskPart shutdown although DiskPart never started")
+			if !errors.Is(err, readErr) || !nextMask {
+				t.Fatalf("next partition error = %v after reading the mask = %v, want %v", err, nextMask, readErr)
+			}
+		})
+	}
+}
+
+func TestRunToolStartedReportsProcessStart(t *testing.T) {
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, tc := range []struct {
+		name        string
+		ctx         context.Context
+		tool        string
+		args        []string
+		wantStarted bool
+		check       func(error) bool
+	}{
+		{
+			name: "context canceled before the start", ctx: canceled, tool: "cmd.exe", args: []string{"/c", "exit", "0"},
+			check: func(err error) bool { return errors.Is(err, context.Canceled) },
+		},
+		{
+			name: "missing executable", ctx: t.Context(), tool: "ownsand-missing-tool.exe",
+			check: func(err error) bool { return errors.Is(err, os.ErrNotExist) },
+		},
+		{
+			name: "success", ctx: t.Context(), tool: "cmd.exe", args: []string{"/c", "exit", "0"},
+			wantStarted: true, check: func(err error) bool { return err == nil },
+		},
+		{
+			name: "nonzero exit", ctx: t.Context(), tool: "cmd.exe", args: []string{"/c", "exit", "3"},
+			wantStarted: true, check: func(err error) bool {
+				exitErr, ok := errors.AsType[*exec.ExitError](err)
+				return ok && exitErr.ExitCode() == 3
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, started, err := runToolStarted(tc.ctx, tc.tool, tc.args...)
+			if started != tc.wantStarted || !tc.check(err) {
+				t.Fatalf("runToolStarted = started %v, error %v; want started %v", started, err, tc.wantStarted)
+			}
+		})
 	}
 }
 
@@ -342,9 +452,9 @@ func TestPartitionWaitsForDriveLetterAssignments(t *testing.T) {
 			err = waiter.partitionWith(waitCtx, waiterScratch, name, func() (uint32, error) {
 				t.Error("canceled waiter read the drive mask")
 				return 0, nil
-			}, func(context.Context, string, ...string) (string, error) {
+			}, func(context.Context, string, ...string) (string, bool, error) {
 				t.Error("canceled waiter started DiskPart")
-				return "", nil
+				return "", false, nil
 			})
 			stop()
 			if !errors.Is(err, context.DeadlineExceeded) {
@@ -361,13 +471,13 @@ func TestPartitionWaitsForDriveLetterAssignments(t *testing.T) {
 						return 0, nil
 					}
 					return firstDrivePairMask, err
-				}, func(_ context.Context, tool string, args ...string) (string, error) {
+				}, func(_ context.Context, tool string, args ...string) (string, bool, error) {
 					script, err := os.ReadFile(args[1])
 					if err == nil && (tool != "diskpart.exe" || args[0] != "/s" ||
 						!bytes.Equal(script, []byte(diskpartScript(43, tc.system, tc.windows)))) {
 						err = fmt.Errorf("unexpected second partition script: %s", script)
 					}
-					return "", err
+					return "", true, err
 				})
 			}()
 			defer func() {
@@ -410,9 +520,9 @@ func TestPartitionRequiresTwoFreeDriveLetters(t *testing.T) {
 	disk := &attachedDisk{number: 42}
 	err := disk.partitionWith(context.Background(), t.TempDir(), name, func() (uint32, error) {
 		return ^uint32(1 << ('Z' - 'A')), nil
-	}, func(context.Context, string, ...string) (string, error) {
+	}, func(context.Context, string, ...string) (string, bool, error) {
 		t.Fatal("started DiskPart with only one free letter")
-		return "", nil
+		return "", false, nil
 	})
 	if err == nil || err.Error() != "imagebuild: no free drive letters for the image partitions" {
 		t.Fatalf("partition error = %v, want insufficient drive letters", err)
