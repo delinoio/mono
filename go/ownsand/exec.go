@@ -308,6 +308,18 @@ func (op *execOp) run(ctx context.Context) (*ExecResult, error) {
 		if at.data {
 			sessionErrors = 0
 		}
+		if at.served {
+			// The agent served this peer attempt (it sent the accepted frame
+			// or an exec event), so the pre-service retry window that an
+			// earlier failure started, for example a capacity rejection,
+			// ended with it. Without this, the time that a quiet but healthy
+			// peer attempt stays open would consume that window, and a later
+			// channel failure would reach the relay with an expired window and
+			// the stale failure instead of starting a fresh recovery. A failure
+			// of this attempt starts a new window below. Repeated rejections
+			// without service never set served and keep the original bound.
+			op.rec.reset()
+		}
 		if at.paused {
 			// A paused event ends the recovery window; wait for the
 			// sandbox to resume or end, or for the operation to stop. The
