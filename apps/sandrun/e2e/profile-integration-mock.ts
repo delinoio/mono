@@ -97,6 +97,11 @@ import {
   overviewNumbersFixture,
 } from "./overview-numbers-fixture.ts";
 import { createMockTransport as createSettingsMock } from "./settings-mock.ts";
+import { DEV_SESSION_PROFILE_RENAME_FRESHNESS_FIXTURE } from "./dev-session-profile-rename-fixture.ts";
+import {
+  CONTRASTING_RUNNER_FIXTURE,
+  contrastingRunnerFixtures,
+} from "./profile-filter-fixture.ts";
 import {
   PROFILE_DELETION_FIXTURE,
   profileDeletionFixture,
@@ -193,6 +198,7 @@ export function createMockQueryClient() {
   const controlsFreshness = [
     MEMBER_REMOVAL_FIXTURE,
     DEV_SESSION_REFRESH_FIXTURE,
+    DEV_SESSION_PROFILE_RENAME_FRESHNESS_FIXTURE,
     PROFILE_DELETION_FIXTURE,
     OWNSAND_REMOVAL_FIXTURE,
   ].some((key) => sessionStorage.getItem(key) !== null);
@@ -383,6 +389,13 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
           ],
         },
       ],
+    });
+  }
+
+  if (sessionStorage.getItem(CONTRASTING_RUNNER_FIXTURE) === "enabled") {
+    return createSettingsMock({
+      ...options,
+      workFixtures: contrastingRunnerFixtures(),
     });
   }
 
