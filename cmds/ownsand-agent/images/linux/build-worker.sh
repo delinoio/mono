@@ -121,8 +121,11 @@ run_docker_request() {
     wait "$pid" 2>/dev/null || status=$?
   fi
   set +m
-  build_worker_pid=
+  # Clear the kind first: stop_build_worker ignores a registration that holds a
+  # PID but no kind, and a signal between the two assignments must not make it
+  # signal a job that has already been reaped.
   build_worker_kind=
+  build_worker_pid=
   # A caller that defers signals for several requests keeps its deferral.
   signal_deferred="$was_deferred"
   return "$status"
@@ -145,14 +148,26 @@ run_build_worker() {
   # Bash handles trapped signals immediately while waiting for a background job.
   wait "$build_worker_pid" || status=$?
   set +m
-  build_worker_pid=
   build_worker_kind=
+  build_worker_pid=
   return "$status"
 }
 
+# Stops the active build worker or Docker request and reaps it, so the cleanup
+# of the wrapper removes the staging directory only after the worker has ended.
+#
+# A trapped signal can run its handler after the shell forked the job and
+# before run_build_worker or run_docker_request stored the PID of the job in
+# build_worker_pid. The kind is set before the fork, so a set kind with an empty
+# PID means either that no job exists yet or that the job exists unregistered.
+# Both cases address the job by its job table entry (`%+`), which is also what
+# the registered case does: the job table never names a reused PID, and `kill`
+# reports an error and `wait` returns when no job exists. Every job this file
+# forks is waited for before the next one starts, so the current job is the
+# worker.
 stop_build_worker() {
-  local pid="$build_worker_pid"
-  if [ -z "$build_worker_kind" ] || [ -z "$pid" ]; then
+  local pid="$build_worker_pid" job=%+
+  if [ -z "$build_worker_kind" ]; then
     return 0
   fi
   # The job table avoids sending a signal to a reused PID if the job has exited.
@@ -161,7 +176,10 @@ stop_build_worker() {
   else
     kill -KILL %+ 2>/dev/null || true
   fi
-  wait "$pid" 2>/dev/null || true
+  if [ -n "$pid" ]; then
+    job="$pid"
+  fi
+  wait "$job" 2>/dev/null || true
 }
 
 build_go() {
