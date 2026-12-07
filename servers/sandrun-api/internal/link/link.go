@@ -21,6 +21,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
+	"google.golang.org/protobuf/proto"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
@@ -405,6 +406,30 @@ func validateAPIKey(key string) error {
 	return nil
 }
 
+// preconditionWithDetail returns failed_precondition with a typed error detail
+// that the console reads to tell conflicts of one code apart. Encoding an empty
+// message cannot fail, and a missing detail only loses the hint, so the error
+// stays failed_precondition either way.
+func preconditionWithDetail(msg string, detail proto.Message) error {
+	err := api.ErrPrecondition(msg)
+	if d, derr := connect.NewErrorDetail(detail); derr == nil {
+		err.(*connect.Error).AddDetail(d)
+	}
+	return err
+}
+
+// errLinkAlreadyExists is the failed_precondition of a create_only request that
+// found a link.
+func errLinkAlreadyExists() error {
+	return preconditionWithDetail("the organization already has an OwnSand link; replace its key instead", &sandrunv1.OwnSandLinkAlreadyExists{})
+}
+
+// errLinkRemovalInProgress is the failed_precondition for a link that SandRun
+// is removing. Its detail separates it from a changed link.
+func errLinkRemovalInProgress() error {
+	return preconditionWithDetail("the OwnSand link is being removed", &sandrunv1.OwnSandLinkRemovalInProgress{})
+}
+
 // SetOwnSandLink validates the key with OwnSand ListDevices before it stores
 // it, so a stored link always matches its key.
 func (h *Handler) SetOwnSandLink(ctx context.Context, req *connect.Request[sandrunv1.SetOwnSandLinkRequest]) (*connect.Response[sandrunv1.SetOwnSandLinkResponse], error) {
@@ -429,9 +454,16 @@ func (h *Handler) SetOwnSandLink(ctx context.Context, req *connect.Request[sandr
 			return nil, err
 		}
 	}
+	createOnly := req.Msg.GetCreateOnly()
+	if createOnly && req.Msg.ExpectedOwnsandLinkId != nil {
+		return nil, api.ErrInvalidf("create_only cannot be combined with expected_ownsand_link_id")
+	}
 	existing, ok, err := l.Get(ctx, s.DB.Pool, c.OrganizationID)
 	if err != nil {
 		return nil, s.Internal(ctx, "load ownsand link", err)
+	}
+	if createOnly && ok {
+		return nil, errLinkAlreadyExists()
 	}
 	if expectedID != "" && (!ok || existing.LinkID != expectedID) {
 		return nil, api.ErrPrecondition("the OwnSand link changed; refresh and try again")
@@ -440,7 +472,7 @@ func (h *Handler) SetOwnSandLink(ctx context.Context, req *connect.Request[sandr
 		return nil, api.ErrPrecondition("the organization is linked to another OwnSand organization; remove the link first")
 	}
 	if ok && existing.Removing {
-		return nil, api.ErrPrecondition("the OwnSand link is being removed")
+		return nil, errLinkRemovalInProgress()
 	}
 	if err := s.AllowOwnSandLinkValidation(ctx, c.UserID); err != nil {
 		return nil, err
@@ -485,7 +517,33 @@ func (h *Handler) SetOwnSandLink(ctx context.Context, req *connect.Request[sandr
 				return err
 			}
 			if tag.RowsAffected() == 0 {
+				// The target is missing or different, or it started its
+				// removal after the pre-check. Read it under the lock to tell
+				// the removal apart from a changed link.
+				cur, found, err := l.Get(ctx, tx, c.OrganizationID)
+				if err != nil {
+					return err
+				}
+				if found && cur.LinkID == expectedID && cur.OwnSandOrganizationID == ownsandOrg && cur.Removing {
+					return errLinkRemovalInProgress()
+				}
 				return api.ErrPrecondition("the OwnSand link changed; refresh and try again")
+			}
+		} else if createOnly {
+			// A plain insert that leaves a competing link untouched: another
+			// request can commit a link while the key validation was pending.
+			tag, err := tx.Exec(ctx, `INSERT INTO ownsand_links (ownsand_link_id, organization_id, ownsand_organization_id, state, api_key_key_id, api_key_ciphertext, credential_set_time, create_time, credential_revision)
+				VALUES ($7, $1, $2, $3, $4, $5, $6, $6, $8)
+				ON CONFLICT (organization_id) DO NOTHING`,
+				c.OrganizationID, ownsandOrg, active, sealed.KeyID, sealed.Ciphertext, now, api.NewID(), revision)
+			if db.IsUniqueViolation(err) {
+				return api.ErrAlreadyExists("another SandRun organization links this OwnSand organization")
+			}
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() == 0 {
+				return errLinkAlreadyExists()
 			}
 		} else {
 			_, err := tx.Exec(ctx, `INSERT INTO ownsand_links (ownsand_link_id, organization_id, ownsand_organization_id, state, api_key_key_id, api_key_ciphertext, credential_set_time, create_time, credential_revision)
@@ -506,6 +564,9 @@ func (h *Handler) SetOwnSandLink(ctx context.Context, req *connect.Request[sandr
 		lk, ok, err := l.Get(ctx, tx, c.OrganizationID)
 		if err != nil {
 			return err
+		}
+		if ok && lk.OwnSandOrganizationID == ownsandOrg && lk.Removing && lk.CredentialRevision != revision {
+			return errLinkRemovalInProgress()
 		}
 		if !ok || lk.OwnSandOrganizationID != ownsandOrg || lk.CredentialRevision != revision {
 			return api.ErrPrecondition("the OwnSand link changed meanwhile; try again")

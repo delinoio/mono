@@ -531,6 +531,8 @@
   "integrations.ownSand.dialog.orgRequired": "Enter the OwnSand organization ID.",
   "integrations.ownSand.dialog.keyRequired": "Enter the OwnSand API key.",
   "integrations.ownSand.dialog.stale": "The OwnSand link changed. Close this dialog and start again from Integrations.",
+  "integrations.ownSand.dialog.removalBlocked": "SandRun is removing the OwnSand link, so the API key cannot be replaced now. Close this dialog and check Integrations after the removal finishes.",
+  "integrations.ownSand.dialog.linkExists": "This organization already has an OwnSand link, for example one that another admin just created. Your key was not used. Close this dialog and use Replace API key on Integrations to change the key.",
   "integrations.ownSand.dialog.orgLabel": "OwnSand organization ID",
   "integrations.ownSand.dialog.keyLabel": "OwnSand API key",
   "integrations.ownSand.removeDialog.title": "Remove the OwnSand link?",

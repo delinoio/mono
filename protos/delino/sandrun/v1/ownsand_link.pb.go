@@ -126,8 +126,15 @@ type SetOwnSandLinkRequest struct {
 	OwnsandApiKey string `protobuf:"bytes,3,opt,name=ownsand_api_key,json=ownsandApiKey,proto3" json:"ownsand_api_key,omitempty"`
 	// If present, replace the key only on the existing link with this UUID v7.
 	ExpectedOwnsandLinkId *string `protobuf:"bytes,4,opt,name=expected_ownsand_link_id,json=expectedOwnsandLinkId,proto3,oneof" json:"expected_ownsand_link_id,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// If true, create the link only when the organization has no link. When a
+	// link exists, even one that SandRun is removing, or appears before the
+	// write commits, the RPC returns failed_precondition with the
+	// OwnSandLinkAlreadyExists detail and changes nothing. Cannot be combined
+	// with expected_ownsand_link_id. If false, the RPC creates the link or
+	// replaces the key of the current link.
+	CreateOnly    bool `protobuf:"varint,5,opt,name=create_only,json=createOnly,proto3" json:"create_only,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SetOwnSandLinkRequest) Reset() {
@@ -188,6 +195,90 @@ func (x *SetOwnSandLinkRequest) GetExpectedOwnsandLinkId() string {
 	return ""
 }
 
+func (x *SetOwnSandLinkRequest) GetCreateOnly() bool {
+	if x != nil {
+		return x.CreateOnly
+	}
+	return false
+}
+
+// SetOwnSandLink failed_precondition detail for a create_only request that
+// found an existing link for the organization.
+type OwnSandLinkAlreadyExists struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OwnSandLinkAlreadyExists) Reset() {
+	*x = OwnSandLinkAlreadyExists{}
+	mi := &file_delino_sandrun_v1_ownsand_link_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OwnSandLinkAlreadyExists) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OwnSandLinkAlreadyExists) ProtoMessage() {}
+
+func (x *OwnSandLinkAlreadyExists) ProtoReflect() protoreflect.Message {
+	mi := &file_delino_sandrun_v1_ownsand_link_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OwnSandLinkAlreadyExists.ProtoReflect.Descriptor instead.
+func (*OwnSandLinkAlreadyExists) Descriptor() ([]byte, []int) {
+	return file_delino_sandrun_v1_ownsand_link_proto_rawDescGZIP(), []int{2}
+}
+
+// SetOwnSandLink failed_precondition detail for a request that targets a link
+// that SandRun is removing. It tells the caller to wait for the removal to
+// finish instead of refreshing a changed link.
+type OwnSandLinkRemovalInProgress struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OwnSandLinkRemovalInProgress) Reset() {
+	*x = OwnSandLinkRemovalInProgress{}
+	mi := &file_delino_sandrun_v1_ownsand_link_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OwnSandLinkRemovalInProgress) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OwnSandLinkRemovalInProgress) ProtoMessage() {}
+
+func (x *OwnSandLinkRemovalInProgress) ProtoReflect() protoreflect.Message {
+	mi := &file_delino_sandrun_v1_ownsand_link_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OwnSandLinkRemovalInProgress.ProtoReflect.Descriptor instead.
+func (*OwnSandLinkRemovalInProgress) Descriptor() ([]byte, []int) {
+	return file_delino_sandrun_v1_ownsand_link_proto_rawDescGZIP(), []int{3}
+}
+
 type SetOwnSandLinkResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Link          *OwnSandLink           `protobuf:"bytes,1,opt,name=link,proto3" json:"link,omitempty"`
@@ -197,7 +288,7 @@ type SetOwnSandLinkResponse struct {
 
 func (x *SetOwnSandLinkResponse) Reset() {
 	*x = SetOwnSandLinkResponse{}
-	mi := &file_delino_sandrun_v1_ownsand_link_proto_msgTypes[2]
+	mi := &file_delino_sandrun_v1_ownsand_link_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -209,7 +300,7 @@ func (x *SetOwnSandLinkResponse) String() string {
 func (*SetOwnSandLinkResponse) ProtoMessage() {}
 
 func (x *SetOwnSandLinkResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandrun_v1_ownsand_link_proto_msgTypes[2]
+	mi := &file_delino_sandrun_v1_ownsand_link_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -222,7 +313,7 @@ func (x *SetOwnSandLinkResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetOwnSandLinkResponse.ProtoReflect.Descriptor instead.
 func (*SetOwnSandLinkResponse) Descriptor() ([]byte, []int) {
-	return file_delino_sandrun_v1_ownsand_link_proto_rawDescGZIP(), []int{2}
+	return file_delino_sandrun_v1_ownsand_link_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *SetOwnSandLinkResponse) GetLink() *OwnSandLink {
@@ -241,7 +332,7 @@ type GetOwnSandLinkRequest struct {
 
 func (x *GetOwnSandLinkRequest) Reset() {
 	*x = GetOwnSandLinkRequest{}
-	mi := &file_delino_sandrun_v1_ownsand_link_proto_msgTypes[3]
+	mi := &file_delino_sandrun_v1_ownsand_link_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -253,7 +344,7 @@ func (x *GetOwnSandLinkRequest) String() string {
 func (*GetOwnSandLinkRequest) ProtoMessage() {}
 
 func (x *GetOwnSandLinkRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandrun_v1_ownsand_link_proto_msgTypes[3]
+	mi := &file_delino_sandrun_v1_ownsand_link_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -266,7 +357,7 @@ func (x *GetOwnSandLinkRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetOwnSandLinkRequest.ProtoReflect.Descriptor instead.
 func (*GetOwnSandLinkRequest) Descriptor() ([]byte, []int) {
-	return file_delino_sandrun_v1_ownsand_link_proto_rawDescGZIP(), []int{3}
+	return file_delino_sandrun_v1_ownsand_link_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *GetOwnSandLinkRequest) GetOrganizationId() string {
@@ -286,7 +377,7 @@ type GetOwnSandLinkResponse struct {
 
 func (x *GetOwnSandLinkResponse) Reset() {
 	*x = GetOwnSandLinkResponse{}
-	mi := &file_delino_sandrun_v1_ownsand_link_proto_msgTypes[4]
+	mi := &file_delino_sandrun_v1_ownsand_link_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -298,7 +389,7 @@ func (x *GetOwnSandLinkResponse) String() string {
 func (*GetOwnSandLinkResponse) ProtoMessage() {}
 
 func (x *GetOwnSandLinkResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandrun_v1_ownsand_link_proto_msgTypes[4]
+	mi := &file_delino_sandrun_v1_ownsand_link_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -311,7 +402,7 @@ func (x *GetOwnSandLinkResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetOwnSandLinkResponse.ProtoReflect.Descriptor instead.
 func (*GetOwnSandLinkResponse) Descriptor() ([]byte, []int) {
-	return file_delino_sandrun_v1_ownsand_link_proto_rawDescGZIP(), []int{4}
+	return file_delino_sandrun_v1_ownsand_link_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *GetOwnSandLinkResponse) GetLink() *OwnSandLink {
@@ -332,7 +423,7 @@ type RemoveOwnSandLinkRequest struct {
 
 func (x *RemoveOwnSandLinkRequest) Reset() {
 	*x = RemoveOwnSandLinkRequest{}
-	mi := &file_delino_sandrun_v1_ownsand_link_proto_msgTypes[5]
+	mi := &file_delino_sandrun_v1_ownsand_link_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -344,7 +435,7 @@ func (x *RemoveOwnSandLinkRequest) String() string {
 func (*RemoveOwnSandLinkRequest) ProtoMessage() {}
 
 func (x *RemoveOwnSandLinkRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandrun_v1_ownsand_link_proto_msgTypes[5]
+	mi := &file_delino_sandrun_v1_ownsand_link_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -357,7 +448,7 @@ func (x *RemoveOwnSandLinkRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveOwnSandLinkRequest.ProtoReflect.Descriptor instead.
 func (*RemoveOwnSandLinkRequest) Descriptor() ([]byte, []int) {
-	return file_delino_sandrun_v1_ownsand_link_proto_rawDescGZIP(), []int{5}
+	return file_delino_sandrun_v1_ownsand_link_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *RemoveOwnSandLinkRequest) GetOrganizationId() string {
@@ -382,7 +473,7 @@ type RemoveOwnSandLinkResponse struct {
 
 func (x *RemoveOwnSandLinkResponse) Reset() {
 	*x = RemoveOwnSandLinkResponse{}
-	mi := &file_delino_sandrun_v1_ownsand_link_proto_msgTypes[6]
+	mi := &file_delino_sandrun_v1_ownsand_link_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -394,7 +485,7 @@ func (x *RemoveOwnSandLinkResponse) String() string {
 func (*RemoveOwnSandLinkResponse) ProtoMessage() {}
 
 func (x *RemoveOwnSandLinkResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_delino_sandrun_v1_ownsand_link_proto_msgTypes[6]
+	mi := &file_delino_sandrun_v1_ownsand_link_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -407,7 +498,7 @@ func (x *RemoveOwnSandLinkResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveOwnSandLinkResponse.ProtoReflect.Descriptor instead.
 func (*RemoveOwnSandLinkResponse) Descriptor() ([]byte, []int) {
-	return file_delino_sandrun_v1_ownsand_link_proto_rawDescGZIP(), []int{6}
+	return file_delino_sandrun_v1_ownsand_link_proto_rawDescGZIP(), []int{8}
 }
 
 var File_delino_sandrun_v1_ownsand_link_proto protoreflect.FileDescriptor
@@ -423,13 +514,17 @@ const file_delino_sandrun_v1_ownsand_link_proto_rawDesc = "" +
 	"\x11credential_set_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x0fcredentialSetAt\x12;\n" +
 	"\vcreate_time\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"createTime\x12&\n" +
-	"\x0fownsand_link_id\x18\a \x01(\tR\rownsandLinkId\"\xfb\x01\n" +
+	"\x0fownsand_link_id\x18\a \x01(\tR\rownsandLinkId\"\x9c\x02\n" +
 	"\x15SetOwnSandLinkRequest\x12'\n" +
 	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId\x126\n" +
 	"\x17ownsand_organization_id\x18\x02 \x01(\tR\x15ownsandOrganizationId\x12&\n" +
 	"\x0fownsand_api_key\x18\x03 \x01(\tR\rownsandApiKey\x12<\n" +
-	"\x18expected_ownsand_link_id\x18\x04 \x01(\tH\x00R\x15expectedOwnsandLinkId\x88\x01\x01B\x1b\n" +
-	"\x19_expected_ownsand_link_id\"L\n" +
+	"\x18expected_ownsand_link_id\x18\x04 \x01(\tH\x00R\x15expectedOwnsandLinkId\x88\x01\x01\x12\x1f\n" +
+	"\vcreate_only\x18\x05 \x01(\bR\n" +
+	"createOnlyB\x1b\n" +
+	"\x19_expected_ownsand_link_id\"\x1a\n" +
+	"\x18OwnSandLinkAlreadyExists\"\x1e\n" +
+	"\x1cOwnSandLinkRemovalInProgress\"L\n" +
 	"\x16SetOwnSandLinkResponse\x122\n" +
 	"\x04link\x18\x01 \x01(\v2\x1e.delino.sandrun.v1.OwnSandLinkR\x04link\"@\n" +
 	"\x15GetOwnSandLinkRequest\x12'\n" +
@@ -458,35 +553,37 @@ func file_delino_sandrun_v1_ownsand_link_proto_rawDescGZIP() []byte {
 	return file_delino_sandrun_v1_ownsand_link_proto_rawDescData
 }
 
-var file_delino_sandrun_v1_ownsand_link_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
+var file_delino_sandrun_v1_ownsand_link_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
 var file_delino_sandrun_v1_ownsand_link_proto_goTypes = []any{
-	(*OwnSandLink)(nil),               // 0: delino.sandrun.v1.OwnSandLink
-	(*SetOwnSandLinkRequest)(nil),     // 1: delino.sandrun.v1.SetOwnSandLinkRequest
-	(*SetOwnSandLinkResponse)(nil),    // 2: delino.sandrun.v1.SetOwnSandLinkResponse
-	(*GetOwnSandLinkRequest)(nil),     // 3: delino.sandrun.v1.GetOwnSandLinkRequest
-	(*GetOwnSandLinkResponse)(nil),    // 4: delino.sandrun.v1.GetOwnSandLinkResponse
-	(*RemoveOwnSandLinkRequest)(nil),  // 5: delino.sandrun.v1.RemoveOwnSandLinkRequest
-	(*RemoveOwnSandLinkResponse)(nil), // 6: delino.sandrun.v1.RemoveOwnSandLinkResponse
-	(OwnSandLinkState)(0),             // 7: delino.sandrun.v1.OwnSandLinkState
-	(*timestamppb.Timestamp)(nil),     // 8: google.protobuf.Timestamp
+	(*OwnSandLink)(nil),                  // 0: delino.sandrun.v1.OwnSandLink
+	(*SetOwnSandLinkRequest)(nil),        // 1: delino.sandrun.v1.SetOwnSandLinkRequest
+	(*OwnSandLinkAlreadyExists)(nil),     // 2: delino.sandrun.v1.OwnSandLinkAlreadyExists
+	(*OwnSandLinkRemovalInProgress)(nil), // 3: delino.sandrun.v1.OwnSandLinkRemovalInProgress
+	(*SetOwnSandLinkResponse)(nil),       // 4: delino.sandrun.v1.SetOwnSandLinkResponse
+	(*GetOwnSandLinkRequest)(nil),        // 5: delino.sandrun.v1.GetOwnSandLinkRequest
+	(*GetOwnSandLinkResponse)(nil),       // 6: delino.sandrun.v1.GetOwnSandLinkResponse
+	(*RemoveOwnSandLinkRequest)(nil),     // 7: delino.sandrun.v1.RemoveOwnSandLinkRequest
+	(*RemoveOwnSandLinkResponse)(nil),    // 8: delino.sandrun.v1.RemoveOwnSandLinkResponse
+	(OwnSandLinkState)(0),                // 9: delino.sandrun.v1.OwnSandLinkState
+	(*timestamppb.Timestamp)(nil),        // 10: google.protobuf.Timestamp
 }
 var file_delino_sandrun_v1_ownsand_link_proto_depIdxs = []int32{
-	7, // 0: delino.sandrun.v1.OwnSandLink.state:type_name -> delino.sandrun.v1.OwnSandLinkState
-	8, // 1: delino.sandrun.v1.OwnSandLink.credential_set_at:type_name -> google.protobuf.Timestamp
-	8, // 2: delino.sandrun.v1.OwnSandLink.create_time:type_name -> google.protobuf.Timestamp
-	0, // 3: delino.sandrun.v1.SetOwnSandLinkResponse.link:type_name -> delino.sandrun.v1.OwnSandLink
-	0, // 4: delino.sandrun.v1.GetOwnSandLinkResponse.link:type_name -> delino.sandrun.v1.OwnSandLink
-	1, // 5: delino.sandrun.v1.OwnSandLinkService.SetOwnSandLink:input_type -> delino.sandrun.v1.SetOwnSandLinkRequest
-	3, // 6: delino.sandrun.v1.OwnSandLinkService.GetOwnSandLink:input_type -> delino.sandrun.v1.GetOwnSandLinkRequest
-	5, // 7: delino.sandrun.v1.OwnSandLinkService.RemoveOwnSandLink:input_type -> delino.sandrun.v1.RemoveOwnSandLinkRequest
-	2, // 8: delino.sandrun.v1.OwnSandLinkService.SetOwnSandLink:output_type -> delino.sandrun.v1.SetOwnSandLinkResponse
-	4, // 9: delino.sandrun.v1.OwnSandLinkService.GetOwnSandLink:output_type -> delino.sandrun.v1.GetOwnSandLinkResponse
-	6, // 10: delino.sandrun.v1.OwnSandLinkService.RemoveOwnSandLink:output_type -> delino.sandrun.v1.RemoveOwnSandLinkResponse
-	8, // [8:11] is the sub-list for method output_type
-	5, // [5:8] is the sub-list for method input_type
-	5, // [5:5] is the sub-list for extension type_name
-	5, // [5:5] is the sub-list for extension extendee
-	0, // [0:5] is the sub-list for field type_name
+	9,  // 0: delino.sandrun.v1.OwnSandLink.state:type_name -> delino.sandrun.v1.OwnSandLinkState
+	10, // 1: delino.sandrun.v1.OwnSandLink.credential_set_at:type_name -> google.protobuf.Timestamp
+	10, // 2: delino.sandrun.v1.OwnSandLink.create_time:type_name -> google.protobuf.Timestamp
+	0,  // 3: delino.sandrun.v1.SetOwnSandLinkResponse.link:type_name -> delino.sandrun.v1.OwnSandLink
+	0,  // 4: delino.sandrun.v1.GetOwnSandLinkResponse.link:type_name -> delino.sandrun.v1.OwnSandLink
+	1,  // 5: delino.sandrun.v1.OwnSandLinkService.SetOwnSandLink:input_type -> delino.sandrun.v1.SetOwnSandLinkRequest
+	5,  // 6: delino.sandrun.v1.OwnSandLinkService.GetOwnSandLink:input_type -> delino.sandrun.v1.GetOwnSandLinkRequest
+	7,  // 7: delino.sandrun.v1.OwnSandLinkService.RemoveOwnSandLink:input_type -> delino.sandrun.v1.RemoveOwnSandLinkRequest
+	4,  // 8: delino.sandrun.v1.OwnSandLinkService.SetOwnSandLink:output_type -> delino.sandrun.v1.SetOwnSandLinkResponse
+	6,  // 9: delino.sandrun.v1.OwnSandLinkService.GetOwnSandLink:output_type -> delino.sandrun.v1.GetOwnSandLinkResponse
+	8,  // 10: delino.sandrun.v1.OwnSandLinkService.RemoveOwnSandLink:output_type -> delino.sandrun.v1.RemoveOwnSandLinkResponse
+	8,  // [8:11] is the sub-list for method output_type
+	5,  // [5:8] is the sub-list for method input_type
+	5,  // [5:5] is the sub-list for extension type_name
+	5,  // [5:5] is the sub-list for extension extendee
+	0,  // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_delino_sandrun_v1_ownsand_link_proto_init() }
@@ -496,14 +593,14 @@ func file_delino_sandrun_v1_ownsand_link_proto_init() {
 	}
 	file_delino_sandrun_v1_common_proto_init()
 	file_delino_sandrun_v1_ownsand_link_proto_msgTypes[1].OneofWrappers = []any{}
-	file_delino_sandrun_v1_ownsand_link_proto_msgTypes[5].OneofWrappers = []any{}
+	file_delino_sandrun_v1_ownsand_link_proto_msgTypes[7].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_delino_sandrun_v1_ownsand_link_proto_rawDesc), len(file_delino_sandrun_v1_ownsand_link_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   7,
+			NumMessages:   9,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

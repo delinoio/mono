@@ -9,6 +9,14 @@ import { createMockTransport as createCredentialMock } from "./credential-mock.t
 
 const SETTINGS_FIXTURE = "sandrun-e2e-settings-limit";
 export const HOLD_SETTINGS_UPDATE = "sandrun-e2e-hold-settings-update";
+/**
+ * Makes the read that follows a settings save return what the control plane
+ * answered before the save committed, as an overlapping read that started
+ * earlier and arrives late does.
+ */
+export const STALE_READ_AFTER_SETTINGS_UPDATE =
+  "sandrun-e2e-stale-read-after-settings-update";
+const getOrganization = OrganizationService.method.getOrganization;
 const updateSettings = OrganizationService.method.updateOrganizationSettings;
 
 declare global {
@@ -36,11 +44,36 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
     settings: { maxDevSessionsPerUser: Number(initial) },
     updateMask: { paths: ["max_dev_sessions_per_user"] },
   });
+  let staleRead: Promise<unknown> | undefined;
   return {
     ...base,
     async unary(method, ...args) {
       await seeded;
+      if (
+        method.name === getOrganization.name &&
+        staleRead !== undefined &&
+        sessionStorage.getItem(STALE_READ_AFTER_SETTINGS_UPDATE) !== null
+      ) {
+        const answer = staleRead;
+        staleRead = undefined;
+        // The stale answer is the reply of a GetOrganization call.
+        return (await answer) as never;
+      }
       if (method.name === updateSettings.name) {
+        if (sessionStorage.getItem(STALE_READ_AFTER_SETTINGS_UPDATE) !== null) {
+          // Answer the read before the save commits, then return it later.
+          const { organizationId } =
+            args[3] as UpdateOrganizationSettingsRequest;
+          staleRead = base.unary(
+            getOrganization,
+            args[0],
+            args[1],
+            args[2],
+            { organizationId },
+            args[4],
+          );
+          await staleRead;
+        }
         const request = args[3] as UpdateOrganizationSettingsRequest;
         const limit = request.settings?.maxDevSessionsPerUser;
         updates.push({

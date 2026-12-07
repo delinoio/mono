@@ -526,6 +526,8 @@
   "integrations.ownSand.dialog.orgRequired": "OwnSand 조직 ID를 입력하세요.",
   "integrations.ownSand.dialog.keyRequired": "OwnSand API 키를 입력하세요.",
   "integrations.ownSand.dialog.stale": "OwnSand 연결이 변경되었습니다. 이 대화 상자를 닫고 연동 페이지에서 다시 시작하세요.",
+  "integrations.ownSand.dialog.removalBlocked": "SandRun이 OwnSand 연결을 해제하는 중이라 지금은 API 키를 교체할 수 없습니다. 이 대화 상자를 닫고 해제가 끝난 뒤 연동 페이지를 확인하세요.",
+  "integrations.ownSand.dialog.linkExists": "이 조직에는 이미 OwnSand 연결이 있습니다. 예를 들어 다른 관리자가 방금 만들었을 수 있습니다. 입력한 키는 사용되지 않았습니다. 이 대화 상자를 닫고 연동 페이지에서 API 키 교체로 키를 변경하세요.",
   "integrations.ownSand.dialog.orgLabel": "OwnSand 조직 ID",
   "integrations.ownSand.dialog.keyLabel": "OwnSand API 키",
   "integrations.ownSand.removeDialog.title": "OwnSand 연결을 해제하시겠습니까?",

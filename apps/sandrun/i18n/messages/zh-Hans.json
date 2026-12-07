@@ -526,6 +526,8 @@
   "integrations.ownSand.dialog.orgRequired": "请输入 OwnSand 组织 ID。",
   "integrations.ownSand.dialog.keyRequired": "请输入 OwnSand API 密钥。",
   "integrations.ownSand.dialog.stale": "OwnSand 关联已更改。请关闭此对话框，然后从“集成”页面重试。",
+  "integrations.ownSand.dialog.removalBlocked": "SandRun 正在解除 OwnSand 关联，因此现在无法替换 API 密钥。请关闭此对话框，待解除完成后再查看“集成”页面。",
+  "integrations.ownSand.dialog.linkExists": "此组织已有 OwnSand 关联，例如其他管理员刚刚创建的关联。你输入的密钥未被使用。请关闭此对话框，然后在“集成”页面使用“替换 API 密钥”来更改密钥。",
   "integrations.ownSand.dialog.orgLabel": "OwnSand 组织 ID",
   "integrations.ownSand.dialog.keyLabel": "OwnSand API 密钥",
   "integrations.ownSand.removeDialog.title": "要解除 OwnSand 关联吗？",

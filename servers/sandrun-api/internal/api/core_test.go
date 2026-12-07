@@ -254,7 +254,7 @@ func TestUpdateOrganizationSettingsReauthorizesUnderLock(t *testing.T) {
 			}()
 			waitForLockWaiter(t, ctx, env, lockWait{
 				blockerPID:  blocker,
-				queryPrefix: "SELECT name, create_time, max_dev_sessions_per_user FROM organizations WHERE organization_id = $1 FOR UPDATE",
+				queryPrefix: "SELECT name, create_time, max_dev_sessions_per_user, settings_revision FROM organizations WHERE organization_id = $1 FOR UPDATE",
 			})
 			var err error
 			if tc.mutation == "DELETE FROM memberships WHERE organization_id = $1 AND user_id = $2" {

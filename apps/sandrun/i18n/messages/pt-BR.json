@@ -526,6 +526,8 @@
   "integrations.ownSand.dialog.orgRequired": "Informe o ID da organização OwnSand.",
   "integrations.ownSand.dialog.keyRequired": "Informe a chave de API do OwnSand.",
   "integrations.ownSand.dialog.stale": "O vínculo com o OwnSand mudou. Feche esta janela e recomece pela página Integrações.",
+  "integrations.ownSand.dialog.removalBlocked": "O SandRun está removendo o vínculo com o OwnSand, então a chave de API não pode ser substituída agora. Feche esta janela e confira Integrações depois que a remoção terminar.",
+  "integrations.ownSand.dialog.linkExists": "Esta organização já tem um vínculo com o OwnSand, por exemplo um que outro administrador acabou de criar. Sua chave não foi usada. Feche esta janela e use Substituir chave de API em Integrações para alterar a chave.",
   "integrations.ownSand.dialog.orgLabel": "ID da organização OwnSand",
   "integrations.ownSand.dialog.keyLabel": "Chave de API do OwnSand",
   "integrations.ownSand.removeDialog.title": "Remover o vínculo com o OwnSand?",
