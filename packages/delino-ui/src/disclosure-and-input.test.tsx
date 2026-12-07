@@ -1705,6 +1705,39 @@ describe("NumberInput", () => {
     expect(values).toEqual([2]);
   });
 
+  test("steps back to the minimum with a zero-detail Decrease click", async () => {
+    const values: (number | null)[] = [];
+    render(
+      <NumberInput
+        label="Tickets"
+        defaultValue={1}
+        min={1}
+        max={3}
+        onValueChange={(value) => values.push(value)}
+      />,
+    );
+
+    const input = screen.getByRole("textbox", { name: "Tickets" });
+    const increase = screen.getByRole("button", { name: "Increase" });
+    const decrease = screen.getByRole("button", { name: "Decrease" });
+    expect(decrease.hasAttribute("data-disabled")).toBe(true);
+
+    await act(async () => {
+      fireEvent.click(increase);
+    });
+    expect(values).toEqual([2]);
+    expect(decrease.hasAttribute("data-disabled")).toBe(false);
+
+    // fireEvent.click dispatches a click event whose detail is 0, the shape of
+    // a keyboard-activated or assistive-technology click.
+    await act(async () => {
+      fireEvent.click(decrease);
+    });
+    expect(values).toEqual([2, 1]);
+    expect((input as HTMLInputElement).value).toBe("1");
+    expect(decrease.hasAttribute("data-disabled")).toBe(true);
+  });
+
   test("keeps exact step offsets for 16-digit values with a step above one", async () => {
     const values: (number | null)[] = [];
     render(
