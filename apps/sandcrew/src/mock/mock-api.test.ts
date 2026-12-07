@@ -2196,6 +2196,95 @@ test("setVendorCredential rejects invalid input and keeps the saved row", async 
   );
 });
 
+test("replacing or deleting a credential removes its organization index entry", async () => {
+  let index: ReadonlyMap<string, string> | undefined;
+  const client = createClient(
+    CredentialService,
+    createMockTransport({
+      credentialIndexFixture: (credentialIndex) => {
+        index = credentialIndex;
+      },
+    }),
+  );
+  if (index === undefined) throw new Error("Expected the credential index");
+  const liveIndex = index;
+  const organizationId = MOCK_IDS.acme;
+  const encode = (text: string) => new TextEncoder().encode(text);
+  const save = (scope: CredentialScope, text = '{"tokens":{}}') =>
+    client.setVendorCredential({
+      organizationId,
+      scope,
+      vendor: AgentVendor.OPENAI_CODEX,
+      kind: VendorCredentialKind.CODEX_AUTH_JSON,
+      value: encode(text),
+    });
+  const idOf = (response: Awaited<ReturnType<typeof save>>) => {
+    const id = response.credential?.vendorCredentialId;
+    if (id === undefined) throw new Error("Expected a saved credential");
+    return id;
+  };
+  const listedIds = async () =>
+    (await client.listVendorCredentials({ organizationId })).credentials
+      .filter((c) => c.vendor === AgentVendor.OPENAI_CODEX)
+      .map((c) => c.vendorCredentialId);
+  const seededSize = liveIndex.size;
+
+  // Another scope in the same organization must stay untouched by the user
+  // credential below.
+  const organizationCredential = idOf(await save(CredentialScope.ORGANIZATION));
+  expect(liveIndex.size).toBe(seededSize + 1);
+
+  const first = idOf(await save(CredentialScope.USER));
+  expect(liveIndex.get(first)).toBe(organizationId);
+  expect(liveIndex.size).toBe(seededSize + 2);
+
+  // A rejected replacement keeps the saved row and its index entry.
+  await expect(
+    client.setVendorCredential({
+      organizationId,
+      scope: CredentialScope.USER,
+      vendor: AgentVendor.OPENAI_CODEX,
+      kind: VendorCredentialKind.CODEX_AUTH_JSON,
+      value: encode("[]"),
+    }),
+  ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  expect(liveIndex.get(first)).toBe(organizationId);
+  expect(liveIndex.size).toBe(seededSize + 2);
+
+  // Each replacement retires the old ID instead of leaving it behind.
+  const second = idOf(await save(CredentialScope.USER, '{"tokens":{"a":1}}'));
+  const third = idOf(await save(CredentialScope.USER, '{"tokens":{"a":2}}'));
+  expect(liveIndex.has(first)).toBe(false);
+  expect(liveIndex.has(second)).toBe(false);
+  expect(liveIndex.get(third)).toBe(organizationId);
+  expect(liveIndex.get(organizationCredential)).toBe(organizationId);
+  expect(liveIndex.size).toBe(seededSize + 2);
+  expect((await listedIds()).sort()).toEqual(
+    [organizationCredential, third].sort(),
+  );
+
+  // Deleting removes the entry too, and a recreated row gets a fresh one.
+  await client.deleteVendorCredential({
+    organizationId,
+    vendorCredentialId: third,
+  });
+  expect(liveIndex.has(third)).toBe(false);
+  expect(liveIndex.size).toBe(seededSize + 1);
+  await expect(
+    client.deleteVendorCredential({
+      organizationId,
+      vendorCredentialId: third,
+    }),
+  ).rejects.toMatchObject({ code: Code.NotFound });
+  expect(liveIndex.size).toBe(seededSize + 1);
+  const recreated = idOf(await save(CredentialScope.USER));
+  expect(liveIndex.get(recreated)).toBe(organizationId);
+  expect(liveIndex.size).toBe(seededSize + 2);
+  expect((await listedIds()).sort()).toEqual(
+    [organizationCredential, recreated].sort(),
+  );
+});
+
 /** Reads the transcript as short labels, so a test can assert event order. */
 async function transcriptKinds(
   client: ReturnType<typeof createClient<typeof SessionService>>,

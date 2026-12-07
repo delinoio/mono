@@ -192,6 +192,12 @@ export interface MockTransportOptions {
   sessionRefreshFixture?: () => string | null;
   /** Supplies the current VAPID key for notification tests. */
   vapidPublicKey?: () => string | null;
+  /**
+   * Receives a read-only view of the credential-to-organization index once, at
+   * creation, so unit tests can check that no entry outlives its credential.
+   * The index is not visible over RPC.
+   */
+  credentialIndexFixture?: (index: ReadonlyMap<string, string>) => void;
   /** The delay of each simulated agent step. Default 400 ms. */
   agentStepMs?: number;
   /** Starts the seeded session paused while its permission is pending. */
@@ -588,6 +594,13 @@ export function createMockTransport(
     return credential;
   };
   const credentialOrg = new Map<string, string>();
+  options.credentialIndexFixture?.(credentialOrg);
+  // Removes a credential row together with its organization index entry, so
+  // that a replaced or deleted credential leaves nothing behind.
+  const removeCredentialAt = (index: number) => {
+    const [removed] = credentials.splice(index, 1);
+    if (removed !== undefined) credentialOrg.delete(removed.vendorCredentialId);
+  };
   addCredential(
     MOCK_IDS.acme,
     CredentialScope.ORGANIZATION,
@@ -2240,7 +2253,7 @@ export function createMockTransport(
             c.vendor === req.vendor &&
             c.ownerUserId === ownerUserId,
         );
-        if (index !== -1) credentials.splice(index, 1);
+        if (index !== -1) removeCredentialAt(index);
         const credential = addCredential(
           req.organizationId,
           req.scope,
@@ -2284,7 +2297,7 @@ export function createMockTransport(
         }
         if (credential.scope === CredentialScope.ORGANIZATION)
           requireManager(org);
-        credentials.splice(index, 1);
+        removeCredentialAt(index);
         return {};
       },
       async setSessionSecret(req) {
