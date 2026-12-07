@@ -1116,6 +1116,56 @@ func TestWindowsStateChecksDeepJunctionOwner(t *testing.T) {
 	}
 }
 
+// checkJunction returns an error unless path is still a directory reparse
+// point, which is what the fixture creates with mklink /J. It opens the entry
+// itself, as the state checks do, so an ordinary directory or a regular file
+// at the path fails, which os.Lstat with IsRegular does not detect for a
+// directory.
+func checkJunction(path string) error {
+	h, info, err := openStateEntry(path, 0)
+	if err != nil {
+		return err
+	}
+	windows.CloseHandle(h)
+	if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT == 0 {
+		return fmt.Errorf("%q is not a reparse point: attributes %#x", path, info.FileAttributes)
+	}
+	if info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY == 0 {
+		return fmt.Errorf("%q is not a directory reparse point: attributes %#x", path, info.FileAttributes)
+	}
+	return nil
+}
+
+// TestCheckJunctionRejectsOrdinaryDirectory is the control of
+// TestOpenKeepsTrustedDeepJunction: the assertion accepts a junction and
+// rejects an ordinary directory or a regular file at the same path. It needs
+// no elevation.
+func TestCheckJunctionRejectsOrdinaryDirectory(t *testing.T) {
+	parent, target := t.TempDir(), t.TempDir()
+	link := filepath.Join(parent, "junction")
+	junction(t, link, target)
+	if err := checkJunction(link); err != nil {
+		t.Fatalf("checkJunction rejected a junction: %v", err)
+	}
+	directory := filepath.Join(parent, "directory")
+	if err := os.Mkdir(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkJunction(directory); err == nil {
+		t.Fatal("checkJunction accepted an ordinary directory")
+	}
+	file := filepath.Join(parent, "file")
+	if err := os.WriteFile(file, []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkJunction(file); err == nil {
+		t.Fatal("checkJunction accepted a regular file")
+	}
+	if err := checkJunction(filepath.Join(parent, "missing")); err == nil {
+		t.Fatal("checkJunction accepted a missing path")
+	}
+}
+
 func TestOpenKeepsTrustedDeepJunction(t *testing.T) {
 	requireTrustedProcess(t)
 	root, target := t.TempDir(), t.TempDir()
@@ -1132,8 +1182,8 @@ func TestOpenKeepsTrustedDeepJunction(t *testing.T) {
 	if _, err := Open(root); err != nil {
 		t.Fatal(err)
 	}
-	if info, err := os.Lstat(path); err != nil || info.Mode().IsRegular() {
-		t.Fatalf("trusted junction was lost: %v, %v", info, err)
+	if err := checkJunction(path); err != nil {
+		t.Fatalf("trusted junction was lost: %v", err)
 	}
 	if after := securityDescriptorString(t, target); before != after {
 		t.Fatal("Open changed the deep junction target security descriptor")
