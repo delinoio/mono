@@ -490,9 +490,13 @@ func TestReconcileReadbackTimeoutKeepsUncertaintyAndRetries(t *testing.T) {
 				live = hcsStateRunning
 			}
 			v.sys.propertiesFn = func(d time.Time) (systemProperties, error) {
-				queries.Add(1)
-				if d.IsZero() {
-					t.Error("readback has no deadline")
+				// The first readback runs under the command deadline. The
+				// retry has a context without a deadline and keeps the
+				// default bounded wait, which is the zero deadline.
+				if n := queries.Add(1); n == 1 && d.IsZero() {
+					t.Error("readback under a command deadline has no deadline")
+				} else if n > 1 && !d.IsZero() {
+					t.Errorf("readback without a command deadline got deadline %v, want the zero default", d)
 				}
 				if ctx.Err() == nil {
 					<-ctx.Done()
