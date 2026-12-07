@@ -1150,6 +1150,66 @@ test("Markdown keeps inline links and images as the same kind of node", () => {
   }
 });
 
+test("Markdown links do not contain links, so an outer literal destination stays prose", () => {
+  // CommonMark: when a link forms, every earlier `[` opener goes inactive, so
+  // the outer `(/not-a-link/)` is literal text and only the inner link counts.
+  const source = "See [see [inner](/guide/)](/not-a-link/) end.\n";
+  assert.equal(
+    localizeLinks(source, "fr", "en"),
+    "See [see [inner](/fr/guide/)](/not-a-link/) end.\n",
+  );
+  // The literal outer path can change; the real inner link cannot.
+  validateTranslation(
+    source,
+    "Voir [voir [interne](/guide/)](/autre/) fin.\n",
+    true,
+  );
+  assert.throws(
+    () =>
+      validateTranslation(
+        source,
+        "Voir [voir [interne](/other/)](/not-a-link/) fin.\n",
+        true,
+      ),
+    /Translation changed protected links\./u,
+  );
+  // Every earlier `[` opener goes inactive, not only the nearest one.
+  assert.equal(
+    localizeLinks("[a [b [c](/c/)](/b/)](/a/)", "fr", "en"),
+    "[a [b [c](/fr/c/)](/b/)](/a/)",
+  );
+  // A reference link also deactivates earlier `[` openers, and an inactive
+  // opener's `]` is not a shortcut or collapsed reference either.
+  for (const label of ["[inner]", "[inner][]", "[inner][inner]"]) {
+    assert.equal(
+      localizeLinks(`[see ${label}](/not/)\n\n[inner]: /guide/\n`, "fr", "en"),
+      `[see ${label}](/not/)\n\n[inner]: /fr/guide/\n`,
+    );
+  }
+  validateTranslation(
+    "[see [inner]](/not/)\n\n[inner]: /guide/\n",
+    "[voir [inner]](/autre/)\n\n[inner]: /guide/\n",
+    true,
+  );
+  // Sibling links, and an image or a link inside an image, keep their nodes.
+  assert.equal(
+    localizeLinks("[a](/a/) [b](/b/)", "fr", "en"),
+    "[a](/fr/a/) [b](/fr/b/)",
+  );
+  assert.equal(
+    localizeLinks("[![img](/i.png)](/p/) [x ![i](/i.png)](/q/)", "fr", "en"),
+    "[![img](/i.png)](/fr/p/) [x ![i](/i.png)](/fr/q/)",
+  );
+  assert.equal(
+    localizeLinks("![alt [inner](/guide/)](/img.png)", "fr", "en"),
+    "![alt [inner](/fr/guide/)](/img.png)",
+  );
+  assert.equal(
+    localizeLinks("[a ![b](/b.png) [c](/c/)](/a/)", "fr", "en"),
+    "[a ![b](/b.png) [c](/fr/c/)](/a/)",
+  );
+});
+
 test("Markdown treats an escaped closing bracket before a parenthesis as prose", () => {
   validateTranslation(
     "A literal bracket \\](notes) is here.",
