@@ -771,6 +771,20 @@ test("guard resolves main again on the next check", { skip }, (t) => {
       .filter((path) => path.startsWith(trees)),
     [rootTree, changesetTree, nextRootTree, otherTree],
   );
+  // Each run compares the planned revision with the head of main it resolved
+  // for that run. The second compare must use the refreshed head, not repeat
+  // the first one (the stub repeats the last response per path, so the
+  // responses alone cannot tell the two heads apart).
+  assert.deepEqual(
+    stale.args
+      .trim()
+      .split("\n")
+      .filter((path) => path.includes("/compare/")),
+    [
+      `${comparePath()}?per_page=100`,
+      `${comparePath(plannedSha, nextSha)}?per_page=100`,
+    ],
+  );
 });
 
 test(
