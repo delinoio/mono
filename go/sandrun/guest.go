@@ -80,6 +80,12 @@ const exitNotFound = 66
 // a symbolic link that the guest could not create.
 const linkFailedPrefix = "SANDRUN-LINK-FAILED "
 
+// pruneDoneLine is the stdout line that the apply command writes after it
+// ran both directory prune steps without failing. Without it, a nonzero exit
+// status leaves open whether the prune or a later step (extraction, link
+// creation) failed, and the SDK assumes the prune did.
+const pruneDoneLine = "SANDRUN-PRUNE-DONE"
+
 // posixScripts are the sh scripts of Linux and macOS guests.
 var posixScripts = map[guestOp]string{
 	opLock: `if [ "$SANDRUN_SYNC_FORCE" = 1 ]; then rm -rf "$SANDRUN_SYNC_LOCK" || exit 1; fi
@@ -120,6 +126,9 @@ if [ -n "$SANDRUN_SYNC_PRUNE_ALIAS_LIST" ]; then
       if [ -d "$d" ] && [ ! -L "$d" ]; then rmdir -- "$d" || exit 255; fi
     fi' sandrun < "$SANDRUN_SYNC_PRUNE_ALIAS_LIST"
 fi
+# Tell the host that the prune steps passed, so that a later failure is not
+# reported as retained guest data.
+echo SANDRUN-PRUNE-DONE
 if [ -n "$SANDRUN_SYNC_ARCHIVE" ]; then
   # GNU tar otherwise applies archive parent metadata to existing directories.
   tar_version=$(LC_ALL=C tar --version 2>/dev/null) || tar_version=
@@ -334,6 +343,13 @@ if ($env:SANDRUN_SYNC_PRUNE_ALIAS_LIST) {
     }
   }
 }
+# Tell the host that the prune steps passed, so that a later failure is not
+# reported as retained guest data. Write UTF-8 bytes to the raw stdout stream
+# like the link failure lines.
+$b = (New-Object System.Text.UTF8Encoding($false)).GetBytes('SANDRUN-PRUNE-DONE' + [char]10)
+$o = [Console]::OpenStandardOutput()
+$o.Write($b, 0, $b.Length)
+$o.Flush()
 if ($env:SANDRUN_SYNC_ARCHIVE) {
   & "$env:SystemRoot\System32\tar.exe" -x -m -f $env:SANDRUN_SYNC_ARCHIVE -C $ws
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -565,6 +581,10 @@ type guestResult struct {
 	// outputLost is true when linkFailures can be incomplete: the exec
 	// lost output, or a stdout line was longer than guestOutputLimit.
 	outputLost bool
+	// pruneDone is true when stdout holds pruneDoneLine: the apply command
+	// finished its prune steps. It is false when the command failed before
+	// or during them, and when the exec lost the line (see outputLost).
+	pruneDone bool
 }
 
 // guestOutputLimit sets the stdout capture threshold, the stderr capture
@@ -629,13 +649,15 @@ func (c *guestStderrCapture) noteDiscard(dropped []byte) {
 	}
 }
 
-// linkFailureScan finds the linkFailedPrefix lines in a stdout stream
-// that arrives in chunks.
+// linkFailureScan finds the linkFailedPrefix and pruneDoneLine lines in a
+// stdout stream that arrives in chunks.
 type linkFailureScan struct {
 	line  []byte
 	long  bool // the current line is longer than guestOutputLimit
 	lost  bool
 	paths []string
+	// pruneDone is true after a pruneDoneLine line.
+	pruneDone bool
 }
 
 func (s *linkFailureScan) write(b []byte) {
@@ -666,6 +688,8 @@ func (s *linkFailureScan) end() {
 		line := strings.TrimRight(string(s.line), "\r")
 		if rel, ok := strings.CutPrefix(line, linkFailedPrefix); ok {
 			s.paths = append(s.paths, rel)
+		} else if line == pruneDoneLine {
+			s.pruneDone = true
 		}
 	}
 	s.line, s.long = s.line[:0], false
@@ -742,6 +766,7 @@ func (c *Client) runGuest(ctx context.Context, s *sandrunv1.DevSession, op guest
 		stderrDropped: stderr.discardedText,
 		linkFailures:  scan.paths,
 		outputLost:    scan.lost || res.Incomplete,
+		pruneDone:     scan.pruneDone,
 	}, nil
 }
 

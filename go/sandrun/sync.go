@@ -464,12 +464,18 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 			return nil, err
 		}
 		if ar.exitCode != 0 {
-			if len(plan.stale) > 0 && len(prunes)+len(aliasPrunes) > 0 {
+			if len(plan.stale) > 0 && len(prunes)+len(aliasPrunes) > 0 && !ar.pruneDone {
 				// The guest removes the paths that an earlier failed sync
 				// created and then removes their directories. Data that
 				// the sync did not create keeps a directory from being
 				// removed, so the original file cannot be restored. The
 				// wrapped guest error names the directory that stayed.
+				// The guest reports pruneDoneLine after the prune steps, so
+				// a failure after them (extraction, link creation) is not
+				// retained data. The line is also absent when the failure
+				// came earlier or when the exec lost output; the SDK then
+				// keeps this diagnostic, because the guest cannot confirm
+				// that the prune passed.
 				return nil, localError(connect.CodeFailedPrecondition, fmt.Errorf(
 					"sandrun: the sync cannot restore a file that an earlier failed sync replaced with a directory, because the guest may hold data that the sync did not create under the directories (%s); remove that data in the guest or keep the directory locally: %w",
 					strings.Join(pruneTargets(prunes, aliasPrunes), ", "), ar.failure(opApply)))
