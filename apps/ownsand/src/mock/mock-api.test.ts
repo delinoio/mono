@@ -3065,7 +3065,7 @@ describe("mock organization list paging", () => {
     expect(last.nextPageToken).toBe("");
   });
 
-  test("rejects a token that names no row", async () => {
+  test("rejects a malformed page token", async () => {
     const client = createClient(OrganizationService, createMockTransport());
     const error = await client
       .listOrganizations({ pageToken: "unknown" })
@@ -3977,7 +3977,7 @@ describe("mock enrollment token list paging", () => {
     expect(last.nextPageToken).toBe("");
   });
 
-  test("rejects a token that names no row", async () => {
+  test("rejects a malformed page token", async () => {
     const client = createClient(DeviceService, createMockTransport());
     const error = await client
       .listEnrollmentTokens({ organizationId, pageToken: "unknown" })
@@ -4098,7 +4098,7 @@ describe("mock API key list paging", () => {
     expect(page.nextPageToken).not.toBe("");
   });
 
-  test("rejects a token that names no row", async () => {
+  test("rejects a malformed page token", async () => {
     const client = createClient(ApiKeyService, createMockTransport());
     const error = await client
       .listApiKeys({ organizationId, pageToken: "unknown" })
