@@ -93,7 +93,7 @@ func awaitConnClosed(c *Conn) time.Time {
 // period of a connection that closed at closedAt ends, and checks that Run
 // neither returned nor interrupted the send yet. A grace timer that fires early
 // (for example a zero timer) fails here.
-func requireGracePending(t *testing.T, closedAt time.Time, interruptCalls *atomic.Int32, done <-chan error) {
+func requireGracePending(t *testing.T, closedAt time.Time, interruptCalls *atomic.Int32, done *runResult) {
 	t.Helper()
 	time.Sleep(time.Until(closedAt.Add(wantInterruptDelay - time.Millisecond)))
 	synctest.Wait()
@@ -101,7 +101,7 @@ func requireGracePending(t *testing.T, closedAt time.Time, interruptCalls *atomi
 		t.Fatalf("the send was interrupted %d times %v after the close, before the grace period of %v ended", n, time.Since(closedAt), wantInterruptDelay)
 	}
 	select {
-	case err := <-done:
+	case err := <-done.result:
 		t.Fatalf("Run returned %v %v after the close, before the grace period of %v ended", err, time.Since(closedAt), wantInterruptDelay)
 	default:
 	}
@@ -115,7 +115,7 @@ func requireGracePending(t *testing.T, closedAt time.Time, interruptCalls *atomi
 // send once at that time, and then stays pending while the send is parked.
 // Finally it lets the send finish. It returns the result of Run. Call it inside
 // a synctest bubble.
-func requireRunPendingWhileWriterHeld(t *testing.T, s *interruptedSend, closedAt time.Time, done <-chan error) error {
+func requireRunPendingWhileWriterHeld(t *testing.T, s *interruptedSend, closedAt time.Time, done *runResult) error {
 	t.Helper()
 	requireGracePending(t, closedAt, &s.interruptCalls, done)
 	select {
@@ -134,7 +134,7 @@ func requireRunPendingWhileWriterHeld(t *testing.T, s *interruptedSend, closedAt
 	time.Sleep(pendingCheckWait)
 	synctest.Wait()
 	select {
-	case err := <-done:
+	case err := <-done.result:
 		t.Fatalf("Run returned %v while a send was still in flight", err)
 	default:
 	}
@@ -142,7 +142,7 @@ func requireRunPendingWhileWriterHeld(t *testing.T, s *interruptedSend, closedAt
 	synctest.Wait()
 	var err error
 	select {
-	case err = <-done:
+	case err = <-done.result:
 	default:
 		t.Fatal("Run did not return after the send finished")
 	}
@@ -222,7 +222,7 @@ func TestRunBoundsWaitWhenInterruptFails(t *testing.T) {
 		requireGracePending(t, closedAt, &interrupts, done)
 		var err error
 		select {
-		case err = <-done:
+		case err = <-done.result:
 		default:
 			t.Fatalf("Run did not return when the grace period of %v ended", wantInterruptDelay)
 		}
