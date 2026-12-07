@@ -24,6 +24,7 @@ describe("mock runner profile update masks", () => {
         empty: rejection,
         name: "linux-build-new",
         githubLabel: "sandrun-linux-build-new",
+        preservedUnmaskedFields: true,
         responseMatchesStored: true,
         addedOneUpdateEvent: true,
       }),
