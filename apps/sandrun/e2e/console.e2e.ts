@@ -61,6 +61,7 @@ import {
   PROFILE_DELETION_READ_ERROR,
   PROFILE_DELETION_WRITE_ERROR,
 } from "./profile-deletion-fixture.ts";
+import { CONTRASTING_RUNNER_FIXTURE } from "./profile-filter-fixture.ts";
 import { PROFILE_SAVE_FIXTURE } from "./profile-integration-fixture.ts";
 import { REQUEST_CANCELLATION_FIXTURE } from "./request-cancellation-fixture.ts";
 import { DISPLAY_NAME_FIXTURE } from "./display-name-fixture.ts";
@@ -6219,6 +6220,10 @@ describe("runner profiles", () => {
     screen,
   }) => {
     await app.open("/");
+    await browser.evaluate((key) => {
+      sessionStorage.setItem(key, "enabled");
+      return null;
+    }, CONTRASTING_RUNNER_FIXTURE);
     await screen.getByRole("button", "Sign in with Delino").tap();
     await app.open(`/orgs/${ACME}/profiles`);
 
@@ -6245,18 +6250,37 @@ describe("runner profiles", () => {
     await expect(laterProfile).toBeHidden();
     await waitForDialogExit(browser);
 
-    for (const page of ["Requests", "Runners"]) {
+    // The rows of All profiles: the seeded Requests hold two renamed-profile
+    // rows next to a codex-linux and a windows-dev row, and the added Runners
+    // hold two renamed-profile runners next to a codex-linux one. The header
+    // row counts as one row.
+    for (const [page, all] of [
+      ["Requests", 5],
+      ["Runners", 4],
+    ] as const) {
       await screen.getByRole("link", page).tap();
-      await expect(screen.getByRole("table", page)).toContainText(
-        "linux-build-renamed",
-      );
+      const table = screen.getByRole("table", page);
+      const renamed = table.getByRole("cell", "linux-build-renamed", {
+        exact: true,
+      });
+      await expect(renamed).toHaveCount(2);
+      await expect(
+        table.getByRole("cell", "codex-linux", { exact: true }),
+      ).toHaveCount(1);
+      await expect(table.getByRole("row")).toHaveCount(all);
+
       const filter = screen.getByRole("combobox", "Runner profile");
       await filter.tap();
       await screen.getByRole("option", "linux-build-renamed").tap();
       await expect(filter).toContainText("linux-build-renamed");
-      await expect(screen.getByRole("table", page)).toContainText(
-        "linux-build-renamed",
-      );
+      await expect(table.getByRole("row")).toHaveCount(3);
+      await expect(renamed).toHaveCount(2);
+      await expect(
+        table.getByRole("cell", "codex-linux", { exact: true }),
+      ).toHaveCount(0);
+      await expect(
+        table.getByRole("cell", "windows-dev", { exact: true }),
+      ).toHaveCount(0);
     }
     await screen.getByRole("link", "Overview").tap();
     await expect(screen.getByRole("table", "Waiting requests")).toContainText(
