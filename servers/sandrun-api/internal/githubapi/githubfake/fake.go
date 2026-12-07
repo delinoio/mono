@@ -75,6 +75,11 @@ type Fake struct {
 	// JITGate, when set, runs before a generate-jitconfig call is served,
 	// without the fake lock, so a test can hold a runner start there.
 	JITGate func()
+	// JITResponseGate runs when a generate-jitconfig call has been served and
+	// before its response reaches the client, without the fake lock. The
+	// runner is already registered then, so a test can hold the response and
+	// observe a registration that the client has not recorded.
+	JITResponseGate func()
 	// DeleteGate runs before the fake serves a runner deletion, without the fake lock.
 	DeleteGate func(runnerID int64)
 	// DeleteRequestGate runs after DeleteGate and before the fake serves a
@@ -369,6 +374,14 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		f.mu.Unlock()
 		if gate != nil {
 			gate()
+		}
+		// The deferred gate runs after the fake lock below is released, and
+		// before the handler returns, which is when the response is sent.
+		f.mu.Lock()
+		responseGate := f.JITResponseGate
+		f.mu.Unlock()
+		if responseGate != nil {
+			defer responseGate()
 		}
 	}
 	if r.Method == http.MethodDelete && len(parts) == 5 && parts[0] == "orgs" && parts[2] == "actions" && parts[3] == "runners" {

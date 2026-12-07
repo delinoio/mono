@@ -4,6 +4,8 @@ package github_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -98,6 +100,47 @@ func preparingRunner(t pollT, conn *pgx.Conn, organizationID string) (runnerID, 
 	return found[0].runnerID, found[0].sandboxID, true
 }
 
+// execReservationWaitTimeout bounds the observation of the reservation wait.
+const execReservationWaitTimeout = 15 * time.Second
+
+// observeExecReservationWait reports whether the start of the runner reached
+// the exec reservation wait. It returns nil only when both conditions hold on
+// the observer connection: github_runners holds the provider runner ID that
+// the fake GitHub assigned, as a committed value, and the write of the exec ID
+// reservation waits for the lock that holder holds. A registration that the
+// fake serves but the driver has not committed, or a committed ID without that
+// wait, does not satisfy it.
+func observeExecReservationWait(ctx context.Context, observer *pgx.Conn, runnerID string, providerID int64, holder uint32) error {
+	ctx, cancel := context.WithTimeout(ctx, execReservationWaitTimeout)
+	defer cancel()
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		var committed int64
+		err := observer.QueryRow(ctx, "SELECT COALESCE(github_runner_id, 0) FROM github_runners WHERE runner_id::text = $1", runnerID).Scan(&committed)
+		switch {
+		case err != nil && !errors.Is(err, pgx.ErrNoRows):
+			return fmt.Errorf("read the provider runner ID of runner %s: %w", runnerID, err)
+		case err == nil && committed != 0 && committed != providerID:
+			return fmt.Errorf("runner %s committed provider ID %d, want %d", runnerID, committed, providerID)
+		case err == nil && committed == providerID:
+			_, query, err := observeGitHubTestBlock(ctx, observer, 0, holder)
+			if err != nil {
+				return fmt.Errorf("the exec reservation of runner %s does not wait for backend %d: %w", runnerID, holder, err)
+			}
+			if !strings.Contains(query, "UPDATE runners") || !strings.Contains(query, "pending_program_exec_id") {
+				return fmt.Errorf("backend waiting for backend %d runs %q, want the exec reservation update", holder, query)
+			}
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("provider ID %d of runner %s is not committed: %w", providerID, runnerID, ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}
+
 func jitLaunches(w *ghWorld) int {
 	n := 0
 	for _, c := range w.progs.all() {
@@ -123,7 +166,7 @@ func TestBusyRegistrationDuringStartRetry(t *testing.T) {
 			w := newGHWorld(t, worldOpts{})
 			w.link(t, 501, "acme")
 			w.createProfile(t, ghProfile("linux", 0))
-			releaseReservation, _ := blockExecReservation(t, w)
+			releaseReservation, holderPID := blockExecReservation(t, w)
 			observer := newGitHubLockObserver(t, t.Context(), w)
 
 			w.send(t, "workflow_job", job("queued", 501, 1, sandRunLinux, ""))
@@ -139,6 +182,13 @@ func TestBusyRegistrationDuringStartRetry(t *testing.T) {
 			})
 			name := "sandrun-" + runnerID
 			first, _ := w.gh.RunnerByName(name)
+			// The registration at the fake does not show that the driver
+			// recorded it. Stop the first holder only when its provider ID is
+			// committed and the reservation waits for the lock holder. Then
+			// the retry cannot recover the registration by its name.
+			if err := observeExecReservationWait(t.Context(), observer, runnerID, first.ID, holderPID); err != nil {
+				t.Fatal(err)
+			}
 			if jitLaunches(w) != 0 {
 				t.Fatal("the program started before its exec was reserved")
 			}
@@ -298,4 +348,83 @@ func TestBusyRegistrationKeepsFailedStartSandbox(t *testing.T) {
 			eventually(t, "the cleanup deleted the sandbox", func() bool { return !live() })
 		})
 	}
+}
+
+// TestExecReservationWaitObservation covers the barrier of the busy start
+// retry. A registration that the fake serves and holds back from the driver
+// does not satisfy it. The committed provider ID satisfies it only with the
+// reservation wait on the lock holder, and only for the ID that the fake
+// assigned.
+func TestExecReservationWaitObservation(t *testing.T) {
+	t.Parallel()
+	w := newGHWorld(t, worldOpts{})
+	w.link(t, 501, "acme")
+	w.createProfile(t, ghProfile("linux", 0))
+	releaseReservation, holderPID := blockExecReservation(t, w)
+	observer := newGitHubLockObserver(t, t.Context(), w)
+
+	served := make(chan struct{})
+	hold := make(chan struct{})
+	var holdOnce, servedOnce sync.Once
+	openGate := func() { holdOnce.Do(func() { close(hold) }) }
+	// The gate runs after the fake registered the runner and before the
+	// driver receives the response, so the driver cannot commit its ID yet.
+	w.gh.JITResponseGate = func() {
+		servedOnce.Do(func() { close(served) })
+		<-hold
+	}
+	t.Cleanup(openGate)
+
+	w.send(t, "workflow_job", job("queued", 501, 1, sandRunLinux, ""))
+	select {
+	case <-served:
+	case <-time.After(15 * time.Second):
+		t.Fatal("the fake GitHub did not serve the JIT configuration")
+	}
+	var runnerID string
+	eventually(t, "the runner is preparing", func() bool {
+		id, _, ok := preparingRunner(t, observer, w.org.ID)
+		runnerID = id
+		return ok
+	})
+	registered, ok := w.gh.RunnerByName("sandrun-" + runnerID)
+	if !ok {
+		t.Fatal("the fake GitHub did not register the runner")
+	}
+	// A query that the deadline cancels makes pgx close its connection. Each
+	// check that is expected to end on the deadline uses its own connection,
+	// and the other checks keep the observer.
+	failing := func(runner string, providerID int64, holder uint32) error {
+		conn := newGitHubLockObserver(t, t.Context(), w)
+		ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+		defer cancel()
+		return observeExecReservationWait(ctx, conn, runner, providerID, holder)
+	}
+
+	if err := failing(runnerID, registered.ID, holderPID); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("barrier for a registration without a committed provider ID = %v, want the deadline", err)
+	}
+	if jitLaunches(w) != 0 {
+		t.Fatal("the program started before its provider ID was committed")
+	}
+
+	openGate()
+	if err := observeExecReservationWait(t.Context(), observer, runnerID, registered.ID, holderPID); err != nil {
+		t.Fatalf("barrier for the committed provider ID with the reservation wait: %v", err)
+	}
+	if jitLaunches(w) != 0 {
+		t.Fatal("the program started before the exec reservation")
+	}
+
+	// The ID is committed, so only the missing wait or the ID can fail.
+	if err := failing(runnerID, registered.ID, observer.PgConn().PID()); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("barrier for a committed provider ID without a wait on the holder = %v, want the deadline", err)
+	}
+	if err := observeExecReservationWait(t.Context(), observer, runnerID, registered.ID+1, holderPID); err == nil || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("barrier for another provider ID = %v, want the mismatch", err)
+	}
+
+	// Stop the driver while it waits, and then let the lock go.
+	w.env.Stop()
+	releaseReservation()
 }
