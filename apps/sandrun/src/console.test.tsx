@@ -8878,7 +8878,16 @@ describe("audit", () => {
     expect([...first.events, ...second.events, ...third.events]).toEqual(
       all.events,
     );
-    expect(third.nextPageToken).toBe("");
+    // A full page returns the last event ID, so the list ends with an empty
+    // terminal page, as in the production API.
+    expect(third.nextPageToken).toBe(third.events[0].auditEventId);
+    const terminal = await client.listAuditEvents({
+      organizationId,
+      pageSize: 1,
+      pageToken: third.nextPageToken,
+    });
+    expect(terminal.events).toEqual([]);
+    expect(terminal.nextPageToken).toBe("");
   });
 });
 
