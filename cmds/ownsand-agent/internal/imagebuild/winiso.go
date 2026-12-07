@@ -261,10 +261,10 @@ func checkWindowsISOFile(path string) error {
 // path uses the staging directory build, because the build clears staging
 // before it reads either input. Publication also replaces the installed image
 // directory dir and removes its backup, and install and recovery remove the
-// recovery directory that holds an invalid image, so an --iso inside any of
-// them would be deleted by a successful build and is refused too. iso is the
-// absolute ISO path.
+// recovery directory that holds an invalid image, so an --iso or a
+// --guest-binary helper inside any of them would be deleted by a successful
+// build and is refused too. iso is the absolute ISO path.
 func protectWindowsStagingInputs(dir, build, iso, guestBinary string) error {
 	replaced := []string{dir, images.OldDir(dir), images.InvalidDir(dir)}
-	return protectStagingInputs(build, stagingInput{flag: "--iso", path: iso, replaced: replaced}, stagingInput{flag: "--guest-binary", path: guestBinary})
+	return protectStagingInputs(build, stagingInput{flag: "--iso", path: iso, replaced: replaced}, stagingInput{flag: "--guest-binary", path: guestBinary, replaced: replaced})
 }

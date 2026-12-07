@@ -62,8 +62,8 @@ exec "$OWNSAND_TEST_REAL_GUEST" "$@"
 				// the fixture whose command line still has our state path.
 				info, _ := os.ReadFile(marker)
 				pid, err := strconv.Atoi(strings.SplitN(string(info), "\n", 2)[0])
-				if err == nil && pid > 1 && strings.Contains(processField(pid, "command"), guestState) {
-					_ = syscall.Kill(pid, syscall.SIGKILL)
+				if err == nil {
+					osFixtureEnv.killFixtureIfMatches(pid, guestState)
 				}
 			})
 			createID := sendProcessRuntimeCreate(t, cp, id)
