@@ -1325,6 +1325,26 @@ test("the e2e workspace packages equal the workspace dependencies of the apps", 
   assertE2eWorkspacePackages(readWorkspacePackages(root), e2eWorkspacePackages);
 });
 
+test("workspace discovery skips the directories that pnpm ignores", (t) => {
+  const repoRoot = mkdtempSync(join(tmpdir(), "ci-plan-discovery-"));
+  t.after(() => rmSync(repoRoot, { recursive: true, force: true }));
+  const writeManifest = (dir, content) => {
+    mkdirSync(join(repoRoot, dir), { recursive: true });
+    writeFileSync(join(repoRoot, dir, "package.json"), content);
+  };
+  writeManifest("packages/ok", JSON.stringify({ name: "ok" }));
+  // pnpm ignores these children, so they contribute nothing and an invalid
+  // manifest in them cannot make discovery throw.
+  writeManifest("packages/node_modules", JSON.stringify({ name: "ignored" }));
+  writeManifest("packages/bower_components", "{ not json");
+  writeManifest("apps/node_modules", "{ not json");
+
+  assert.deepEqual(
+    readWorkspacePackages(repoRoot).map(({ dir }) => dir),
+    ["packages/ok"],
+  );
+});
+
 test("the e2e workspace alias comparison uses target directories", () => {
   const app = {
     name: "app",
