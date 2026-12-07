@@ -132,6 +132,49 @@ func queueRequest(t *testing.T, fake *Fake, method, suffix, body string, wantSta
 	}
 }
 
+// TestFirstReleaseMessageCountOrdersMessageAndRelease covers the snapshot of
+// the operator messages at the first release call: it counts the messages that
+// arrived before that call, ignores later ones and later release calls, and is
+// absent until a release call arrives.
+func TestFirstReleaseMessageCountOrdersMessageAndRelease(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name  string
+		order []string
+		want  int
+	}{
+		{name: "message before release", order: []string{"operator-message", "release", "release"}, want: 1},
+		{name: "release before message", order: []string{"release", "operator-message", "release"}, want: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fake := New(t, "token", "outpost")
+			fake.AddSession("ses-1", false)
+			fake.FailReleases(true)
+			if _, ok := fake.FirstReleaseMessageCount("ses-1"); ok {
+				t.Fatal("a first release message count exists before any release call")
+			}
+			for _, action := range tc.order {
+				wantStatus := http.StatusOK
+				if action == "release" {
+					wantStatus = http.StatusServiceUnavailable
+				}
+				queueRequest(t, fake, http.MethodPost, "/ses-1/"+action, `{"acceptor_id":"test-acceptor","message":"hello"}`, wantStatus, nil)
+			}
+			if got, ok := fake.FirstReleaseMessageCount("ses-1"); !ok || got != tc.want {
+				t.Fatalf("first release message count = %d, %v; want %d, true", got, ok, tc.want)
+			}
+			if got := len(fake.Messages("ses-1")); got != 1 {
+				t.Fatalf("messages = %d, want 1", got)
+			}
+			if got := fake.ReleaseAttempts("ses-1"); got != 2 {
+				t.Fatalf("release attempts = %d, want 2", got)
+			}
+		})
+	}
+}
+
 // TestWatchReplaysEventsAnnouncedAfterList covers the list-to-watch interval:
 // a session announced after the last list page shows up on a watch opened
 // with that page's cursor, a silent change does not, and a cursor of another

@@ -60,8 +60,11 @@ type Fake struct {
 	watchOutposts   []string
 	claims          map[string]int
 	releaseAttempts map[string]int
-	releases        map[string]int
-	messages        map[string][]string
+	// firstReleaseMessages records how many operator messages a session had when
+	// its first release call arrived, before any failure answer.
+	firstReleaseMessages map[string]int
+	releases             map[string]int
+	messages             map[string][]string
 }
 
 // loggedEvent is one announced watch event with its place in the fake's
@@ -121,7 +124,7 @@ func (e *entry) object(outpost string) map[string]any {
 // New starts a fake with one outpost and one API token.
 func New(t testing.TB, token, outpostName string) *Fake {
 	f := &Fake{Token: token, OutpostID: "outpost_env-0001", OutpostName: outpostName, entries: map[string]*entry{}, streams: map[int]*stream{},
-		claims: map[string]int{}, releaseAttempts: map[string]int{}, releases: map[string]int{}, messages: map[string][]string{}, messageAttempts: map[string]int{}}
+		claims: map[string]int{}, releaseAttempts: map[string]int{}, firstReleaseMessages: map[string]int{}, releases: map[string]int{}, messages: map[string][]string{}, messageAttempts: map[string]int{}}
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.close)
 	return f
@@ -225,6 +228,9 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		if r.Method == http.MethodPost && action == "release" {
+			if f.releaseAttempts[sid] == 0 {
+				f.firstReleaseMessages[sid] = len(f.messages[sid])
+			}
 			f.releaseAttempts[sid]++
 		}
 		e, ok := f.entries[sid]
@@ -724,6 +730,15 @@ func (f *Fake) ReleaseAttempts(sid string) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.releaseAttempts[sid]
+}
+
+// FirstReleaseMessageCount returns how many operator messages the session had
+// when its first release call arrived, and false when no release call arrived.
+func (f *Fake) FirstReleaseMessageCount(sid string) (int, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n, ok := f.firstReleaseMessages[sid]
+	return n, ok
 }
 
 // Releases returns how often a session's claim was released.

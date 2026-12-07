@@ -1893,6 +1893,12 @@ func TestDevinOperatorMessageSurvivesReleaseRetry(t *testing.T) {
 	w.env.Clock.Advance(2 * time.Hour)
 	w.waitRequest(t, req.GetRequestId(), sandrunv1.RequestState_REQUEST_STATE_EXPIRED)
 	eventually(t, "the first release attempt", func() bool { return w.devin.ReleaseAttempts(sid) >= 1 })
+	// The fake records the message count under its own lock when the first
+	// release call arrives, before it answers 503. A release that precedes the
+	// message sees zero.
+	if n, ok := w.devin.FirstReleaseMessageCount(sid); !ok || n != 1 {
+		t.Fatalf("operator messages at the first release attempt = %d (recorded %v), want 1: the message must precede the release", n, ok)
+	}
 	// Stop background polling so that each Poll below is one retry round.
 	w.env.Stop()
 	ctx := t.Context()
