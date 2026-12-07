@@ -1279,7 +1279,9 @@ func TestDevinWatchReconnect(t *testing.T) {
 // TestDevinWatchRotationBoundsHeldAdmission holds the claim call of a pending
 // event until the scheduled rotation deadline. The next list must start at the
 // deadline instead of waiting for the admission, and the interrupted admission
-// must be recovered from its stored marker exactly once.
+// must be recovered from its stored marker exactly once. While the relist waits
+// at a gate, the canceled admission's marker must still be stored unchanged, and
+// the vendor must have seen no claim.
 func TestDevinWatchRotationBoundsHeldAdmission(t *testing.T) {
 	t.Parallel()
 	const (
@@ -1292,11 +1294,23 @@ func TestDevinWatchRotationBoundsHeldAdmission(t *testing.T) {
 	heldClaims := make(chan struct{}, 32)
 	released := make(chan struct{})
 	var hold atomic.Bool
+	// gateList holds the response of the next pending list until the test closes
+	// relistGo, so that the test reads the marker before the relist can admit.
+	var gateList atomic.Bool
+	gatedLists := make(chan struct{}, 1)
+	relistGo := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/opbeta/outposts/devins" && query.Get("phase") == "pending":
 			lists <- time.Now()
+			if gateList.CompareAndSwap(true, false) {
+				gatedLists <- struct{}{}
+				select {
+				case <-relistGo:
+				case <-r.Context().Done():
+				}
+			}
 		case r.Method == http.MethodGet && r.URL.Path == "/opbeta/outposts/devins" && query.Get("watch") == "true":
 			watches <- time.Now()
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/claim") && hold.CompareAndSwap(true, false):
@@ -1321,27 +1335,66 @@ func TestDevinWatchRotationBoundsHeldAdmission(t *testing.T) {
 
 	heldAt := time.Now()
 	hold.Store(true)
+	// Release both gates on any exit, so that a failed assertion cannot leave a
+	// handler or the SandRun shutdown waiting for them.
 	t.Cleanup(func() {
 		select {
 		case <-released:
 		default:
 			close(released)
 		}
+		select {
+		case <-relistGo:
+		default:
+			close(relistGo)
+		}
 	})
 	fake.AddSession("ses-held", false)
 	fake.Announce("ses-held")
 	receiveDevinWatchObservation(t, heldClaims, "held claim call")
+	// The call marker is committed before the vendor call, so it is stored now.
+	// The poller would settle it with a lookup of the session, which answers 503
+	// until the relist gate has been inspected. This stays well inside the
+	// rotation window: the watch opened refresh before the relist.
+	fake.FailLookups(true)
+	gateList.Store(true)
+	heldMarker := readDevinPendingMarker(t, w, "ses-held")
+	if heldMarker.requestID == "" || heldMarker.demandMarker == "" {
+		t.Fatalf("pending marker while the claim is held = %+v, want a request ID and a demand marker", heldMarker)
+	}
 	rotated := receiveDevinWatchObservation(t, lists, "relist at rotation")
-	close(released)
 	if elapsed := rotated.Sub(opened); elapsed < refresh-100*time.Millisecond || elapsed > refresh+slack {
 		t.Fatalf("relist %s after the watch opened, want about %s", elapsed, refresh)
 	}
 	t.Logf("relist %s after the watch opened, %s after the held event", rotated.Sub(opened), rotated.Sub(heldAt))
+	receiveDevinWatchObservation(t, gatedLists, "relist gate")
+	// The rotation canceled the held claim call, which never reached the fake,
+	// and the relist has not been answered: the first admission is still the
+	// only trace of the session, and its marker must have survived the cancel.
+	if got := readDevinPendingMarker(t, w, "ses-held"); got != heldMarker {
+		t.Fatalf("pending marker at the relist gate = %+v, want the original %+v", got, heldMarker)
+	}
+	if claims := fake.Claims("ses-held"); claims != 0 {
+		t.Fatalf("ses-held has %d claims at the relist gate, want none", claims)
+	}
+	if requests := countDevinRequests(t, w, "ses-held"); requests != 0 {
+		t.Fatalf("ses-held has %d persisted requests at the relist gate, want none", requests)
+	}
+	close(relistGo)
+	fake.FailLookups(false)
+	close(released)
 	w.requestBySource(t, "ses-held")
 	if claims := fake.Claims("ses-held"); claims != 1 {
 		t.Fatalf("ses-held has %d claims, want one", claims)
 	}
 	w.env.Stop()
+	if requests := countDevinRequests(t, w, "ses-held"); requests != 1 {
+		t.Fatalf("ses-held has %d persisted requests, want one", requests)
+	}
+	var markers int
+	if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT count(*) FROM pending_agent_claims WHERE organization_id = $1", w.org.ID).Scan(&markers); err != nil || markers != 0 {
+		t.Fatalf("pending markers after the recovery = %d, error %v, want none", markers, err)
+	}
 	rows, err := w.env.DB.Pool.Query(t.Context(), "SELECT source_key FROM requests WHERE organization_id = $1 ORDER BY source_key", w.org.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -1349,6 +1402,46 @@ func TestDevinWatchRotationBoundsHeldAdmission(t *testing.T) {
 	if got, err := pgx.CollectRows(rows, pgx.RowTo[string]); err != nil || !slices.Equal(got, []string{"ses-held"}) {
 		t.Fatalf("persisted request keys = %q, want one ses-held, error %v", got, err)
 	}
+}
+
+// devinPendingMarker is the durable call marker of one Devin admission.
+type devinPendingMarker struct {
+	requestID    string
+	demandMarker string
+}
+
+// readDevinPendingMarker reads the pending_agent_claims row of a vendor session
+// of the world's organization. It returns the zero value when no row exists and
+// fails the test when more than one row does.
+func readDevinPendingMarker(t *testing.T, w *devinWorld, sid string) devinPendingMarker {
+	t.Helper()
+	rows, err := w.env.DB.Pool.Query(t.Context(), `SELECT request_id::text, demand_marker FROM pending_agent_claims
+		WHERE organization_id = $1 AND vendor_request_id = $2`, w.org.ID, sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (devinPendingMarker, error) {
+		var m devinPendingMarker
+		err := row.Scan(&m.requestID, &m.demandMarker)
+		return m, err
+	})
+	if err != nil || len(got) > 1 {
+		t.Fatalf("pending markers of %s = %+v, error %v, want at most one", sid, got, err)
+	}
+	if len(got) == 0 {
+		return devinPendingMarker{}
+	}
+	return got[0]
+}
+
+// countDevinRequests counts the persisted requests of one vendor session.
+func countDevinRequests(t *testing.T, w *devinWorld, sid string) int {
+	t.Helper()
+	var n int
+	if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT count(*) FROM requests WHERE organization_id = $1 AND source_key = $2", w.org.ID, sid).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
 
 // TestDevinWatchRotationBoundsHeldAdmissionRelease holds the vendor release
