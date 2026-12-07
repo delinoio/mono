@@ -450,7 +450,7 @@ Run from the repository root:
 - `pnpm --filter accounts-api dev`: run the server through the development launcher `scripts/dev.mjs` (see [Development Launcher](#development-launcher)). The `dev` script starts the launcher through the shared `scripts/dev/with-infisical.mjs`, which injects the Infisical `dev` variables of the `/servers/accounts-api` folder when the checkout has a local Infisical project configuration, according to the [environment contract](repository-environment-contract.md#local-development-injection).
 - `pnpm exec turbo run build --filter=accounts-api`: build the binary into `servers/accounts-api/dist/`.
 - `pnpm exec turbo run lint --filter=accounts-api`: `go vet ./...`.
-- `pnpm exec turbo run test --filter=accounts-api`: `go test ./...` followed by the launcher tests, `node --test "scripts/*.test.mjs"`.
+- `pnpm exec turbo run test --filter=accounts-api`: `go test -count=1 ./...` followed by the launcher tests, `node --test "scripts/*.test.mjs"`. The script passes `-count=1` so that every invocation starts the Go test binaries again; without it, Go replays a cached pass for a package whose sources and environment (such as `ACCOUNTS_TEST_DATABASE_URL`) are unchanged, even when the database is no longer reachable.
 
 The `build` script passes `-buildvcs=false`, so the binary carries no VCS stamping (`vcs.revision`, `vcs.time` and `vcs.modified` build settings). This is a workaround with the following boundaries:
 
