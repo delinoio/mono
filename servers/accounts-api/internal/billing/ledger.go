@@ -444,8 +444,19 @@ func (s *Service) Deduct(ctx context.Context, tx pgx.Tx, observations *TxObserva
 	if d.AmountUSDMicros < 0 {
 		return DeductionResult{}, fmt.Errorf("usage amount %d is negative", d.AmountUSDMicros)
 	}
-	now := s.timestamp()
 	acct, err := lockAccount(ctx, tx, d.BillingAccountID)
+	if err != nil {
+		return DeductionResult{}, err
+	}
+	// One durable decision time serves the expiry, the grant consumption, the
+	// entry times, the follow-up checks and the status recomputation. It is
+	// sampled after the lock and floored at the decisions already recorded for
+	// the account, like syncStatuses and the organization billing read do. With
+	// a lower clock sample (a slower instance or a backward wall-clock step), a
+	// grant that the recorded standing already counts as due would otherwise
+	// still be consumed here, and the expiry that follows would remove only
+	// the remainder. d.WindowStart still attributes the usage to its window.
+	now, err := lockedDecisionTime(ctx, tx, d.BillingAccountID, s.timestamp())
 	if err != nil {
 		return DeductionResult{}, err
 	}

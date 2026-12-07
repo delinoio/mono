@@ -188,6 +188,23 @@ func decisionTime(now time.Time, recorded ...*time.Time) time.Time {
 	return now
 }
 
+// lockedDecisionTime returns now raised to the decisions already recorded for
+// the billing account (see decisionTime). The caller holds the billing account
+// lock, so the recorded decisions cannot move while the caller uses the
+// result. A mutation that samples its clock before it waits for the lock calls
+// this after the lock, so one durable decision time serves its grant expiry,
+// its ledger entries and the status recomputation.
+func lockedDecisionTime(ctx context.Context, tx pgx.Tx, accountID string, now time.Time) (time.Time, error) {
+	var nonpayment, recorded *time.Time
+	if err := tx.QueryRow(ctx, `SELECT a.nonpayment_since,
+			(SELECT MAX(l.status_update_time) FROM organization_links l
+				WHERE l.billing_account_id = a.billing_account_id AND l.unlink_time IS NULL)
+		FROM billing_accounts a WHERE a.billing_account_id = $1`, accountID).Scan(&nonpayment, &recorded); err != nil {
+		return time.Time{}, err
+	}
+	return decisionTime(now, nonpayment, recorded), nil
+}
+
 func sameTime(a, b *time.Time) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil
@@ -700,14 +717,10 @@ func (s *Service) ReadOrganizationBilling(ctx context.Context, service, organiza
 			// decisions already recorded for the account, like in
 			// syncStatuses, so a lower clock sample returns what the later
 			// committed decision returned.
-			var nonpayment, recorded *time.Time
-			if err := tx.QueryRow(ctx, `SELECT a.nonpayment_since,
-					(SELECT MAX(l.status_update_time) FROM organization_links l
-						WHERE l.billing_account_id = a.billing_account_id AND l.unlink_time IS NULL)
-				FROM billing_accounts a WHERE a.billing_account_id = $1`, account.ID).Scan(&nonpayment, &recorded); err != nil {
+			now, err := lockedDecisionTime(ctx, tx, account.ID, s.timestamp())
+			if err != nil {
 				return err
 			}
-			now := decisionTime(s.timestamp(), nonpayment, recorded)
 			balance, _, err := Balance(ctx, tx, account.ID, now)
 			if err != nil {
 				return err
