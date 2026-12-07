@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -655,5 +656,84 @@ func TestReplaceWithRetryKeepsTransientErrorWhenContextIsLiveAtExhaustion(t *tes
 	}, isTestSharing, time.Millisecond)
 	if !errors.Is(err, errTestSharing) || attempts < 1 {
 		t.Fatalf("err = %v attempts = %d, want the transient error", err, attempts)
+	}
+}
+
+// scriptedContext is a context whose Err result depends on how often Err has
+// been called, so a test can end the context at an exact step of
+// replaceWithRetry. Done never closes: the retry timer, not the context, must
+// wake the wait, which a real canceled context cannot guarantee because select
+// picks a ready case at random. onErr, when set, runs before Err returns.
+type scriptedContext struct {
+	context.Context
+	calls atomic.Int32
+	// errAt returns the result of the n-th call of Err (1-based).
+	errAt func(n int) error
+	// onErr, when set, runs on the n-th call before Err returns.
+	onErr func(n int)
+}
+
+func (c *scriptedContext) Done() <-chan struct{} { return nil }
+
+func (c *scriptedContext) Err() error {
+	n := int(c.calls.Add(1))
+	if c.onErr != nil {
+		c.onErr(n)
+	}
+	return c.errAt(n)
+}
+
+func newScriptedContext(errAt func(n int) error) *scriptedContext {
+	return &scriptedContext{Context: context.Background(), errAt: errAt}
+}
+
+// TestReplaceWithRetryReturnsContextErrorWhenContextEndsAfterTimerStarts
+// reaches the branch after the retry timer fired and the budget is used up.
+// The first rename is instant, so the budget is not exhausted when the timer
+// starts; the context ends only after the first Err call, so the exhaustion
+// check after the timer must report it.
+func TestReplaceWithRetryReturnsContextErrorWhenContextEndsAfterTimerStarts(t *testing.T) {
+	t.Parallel()
+	const budget = 20 * time.Millisecond
+	cases := []struct {
+		name  string
+		errAt func(n int) error
+		want  error
+	}{
+		{"canceled", func(n int) error {
+			if n > 1 {
+				return context.Canceled
+			}
+			return nil
+		}, context.Canceled},
+		{"deadline exceeded", func(n int) error {
+			if n > 1 {
+				return context.DeadlineExceeded
+			}
+			return nil
+		}, context.DeadlineExceeded},
+		// Control: a live context keeps the transient error, so the two
+		// cases above fail only because the context error wins.
+		{"live context", func(int) error { return nil }, errTestSharing},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := newScriptedContext(tc.errAt)
+			attempts := 0
+			// The interval is far longer than the budget, so the pause is
+			// capped at the remaining budget and the timer ends at the
+			// deadline.
+			err := replaceWithRetry(ctx, "a", "b", budget, func(string, string) error {
+				attempts++
+				return errTestSharing
+			}, isTestSharing, time.Hour)
+			if !errors.Is(err, tc.want) || (tc.want != errTestSharing && errors.Is(err, errTestSharing)) {
+				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+			if attempts != 1 {
+				t.Fatalf("attempts = %d, want 1", attempts)
+			}
+		})
 	}
 }
