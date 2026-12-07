@@ -26,6 +26,7 @@ import {
   useRef,
 } from "react";
 import type * as React from "react";
+import { resolveAriaLabelledBy } from "./accessible-name.ts";
 import { mergeClassName } from "./class-name.ts";
 import { useFieldAutoFocus } from "./panel-autofocus.ts";
 
@@ -133,9 +134,15 @@ function hasFraction(
 
   // The SDK accepts an ASCII dot in a complete number when the dot is
   // available as a decimal separator. In some locales it marks grouping.
+  // A number with hundreds of digits does not parse, so a null value cannot
+  // show that the dot is accepted. Ask the SDK whether the draft is a number
+  // with one dot instead. A draft with several dots is not one.
   const group = parts.find((part) => part.type === "group")?.value;
+  const acceptsDot =
+    value !== null ||
+    (text.split(".").length === 2 && isPartialNumber(text, locale, format));
   const separator =
-    value !== null && group !== "." && !text.includes(decimal) ? "." : decimal;
+    acceptsDot && group !== "." && !text.includes(decimal) ? "." : decimal;
   const [, fraction] = text.split(separator);
   if (!fraction) return false;
 
@@ -418,7 +425,7 @@ export function NumberInput({
             autoFocus={forwardedAutoFocus}
             aria-describedby={ariaDescribedBy}
             aria-label={ariaLabel}
-            aria-labelledby={ariaLabelledBy}
+            aria-labelledby={resolveAriaLabelledBy(ariaLabel, ariaLabelledBy)}
             data-autofocus={marker}
             // The UI SDK snaps typed text before the form submits on Enter or
             // after blur. Skip those SDK handlers while the draft is invalid.
