@@ -6,10 +6,13 @@ import (
 	"context"
 	"errors"
 	"net"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/delinoio/mono/servers/internal/dbtesturl"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
@@ -157,12 +160,38 @@ func TestOpenStalledPreconnectIsCanceledPromptly(t *testing.T) {
 	}
 }
 
+// minPreconnectConns is the pool minimum that the responsive preconnect test
+// configures and then waits for.
+const minPreconnectConns = 2
+
+// withRoomForConns returns url with pool_max_conns raised to at least n for the
+// pool under test. The generated child database URL inherits the settings of
+// SANDRUN_TEST_DATABASE_URL, and a pool_max_conns below n caps the pool under
+// the minimum that the test requests. A larger or omitted maximum keeps its
+// effective value, and every other setting stays in place. pgx uses the last
+// value of a repeated query parameter. The failure never prints the URL or the
+// parser error, which can hold credentials.
+func withRoomForConns(t *testing.T, url string, n int32) string {
+	t.Helper()
+	cfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		t.Fatal("fixture configuration error: the test database URL is not a valid pgx connection string")
+	}
+	if cfg.MaxConns >= n {
+		return url
+	}
+	return dbtesturl.AppendParams(url, "pool_max_conns="+strconv.Itoa(int(n)))
+}
+
 func TestOpenResponsivePreconnectHonorsMinimums(t *testing.T) {
 	t.Parallel()
 	for _, params := range []string{"pool_min_conns=2", "pool_min_idle_conns=2"} {
 		t.Run(params, func(t *testing.T) {
 			t.Parallel()
-			url := dbtesturl.AppendParams(dbtest.NewURL(t), params)
+			// The capacity override applies after the child database setup,
+			// to the pool under test only.
+			url := withRoomForConns(t, dbtest.NewURL(t), minPreconnectConns)
+			url = dbtesturl.AppendParams(url, params)
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
 			database, err := db.Open(ctx, url)
@@ -170,6 +199,9 @@ func TestOpenResponsivePreconnectHonorsMinimums(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer database.Close()
+			if got := database.Pool.Config().MaxConns; got < minPreconnectConns {
+				t.Fatalf("pool maximum = %d, want room for the configured minimum %d", got, minPreconnectConns)
+			}
 			deadline := time.Now().Add(10 * time.Second)
 			for database.Pool.Stat().TotalConns() < 2 {
 				if time.Now().After(deadline) {
@@ -184,4 +216,54 @@ func TestOpenResponsivePreconnectHonorsMinimums(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The capacity override raises only a maximum below the request and keeps the
+// other settings. It needs no database.
+func TestWithRoomForConns(t *testing.T) {
+	t.Parallel()
+	const base = "postgres://u:p@127.0.0.1:5432/db?sslmode=disable&application_name=sandrun-dbtest"
+	for _, tc := range []struct {
+		name    string
+		url     string
+		wantMax int32
+		changed bool
+	}{
+		{name: "inherited maximum of one", url: base + "&pool_max_conns=1", wantMax: 2, changed: true},
+		{name: "maximum of two", url: base + "&pool_max_conns=2", wantMax: 2},
+		{name: "larger maximum", url: base + "&pool_max_conns=4", wantMax: 4},
+		{name: "default maximum", url: base, wantMax: pgxpoolDefaultMaxConns(t)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := withRoomForConns(t, tc.url, 2)
+			if (got != tc.url) != tc.changed {
+				t.Fatalf("URL changed = %v, want %v", got != tc.url, tc.changed)
+			}
+			cfg, err := pgxpool.ParseConfig(got)
+			if err != nil {
+				t.Fatal("the result is not a valid connection string")
+			}
+			if cfg.MaxConns != tc.wantMax {
+				t.Errorf("MaxConns = %d, want %d", cfg.MaxConns, tc.wantMax)
+			}
+			if got := cfg.ConnConfig.RuntimeParams["application_name"]; got != "sandrun-dbtest" {
+				t.Errorf("application_name = %q, want it preserved", got)
+			}
+			if cfg.ConnConfig.Host != "127.0.0.1" || cfg.ConnConfig.Database != "db" {
+				t.Errorf("host/database = %q/%q, want them preserved", cfg.ConnConfig.Host, cfg.ConnConfig.Database)
+			}
+		})
+	}
+}
+
+// pgxpoolDefaultMaxConns returns the maximum that pgxpool applies when the
+// URL omits pool_max_conns.
+func pgxpoolDefaultMaxConns(t *testing.T) int32 {
+	t.Helper()
+	cfg, err := pgxpool.ParseConfig("postgres://u:p@127.0.0.1:5432/db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg.MaxConns
 }
