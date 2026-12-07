@@ -98,6 +98,7 @@ export function useSnapshots(
     pages,
     isComplete,
     hasNextPage: query.hasNextPage,
+    isRefreshPaused: query.fetchStatus === "paused",
     fetchNextPage: query.fetchNextPage,
   };
 }
@@ -148,6 +149,7 @@ export function useTemplates(
     boundary,
     pages,
     hasNextPage: query.hasNextPage,
+    isRefreshPaused: query.fetchStatus === "paused",
     fetchNextPage: query.fetchNextPage,
   };
 }
