@@ -375,11 +375,7 @@ func TestSurplusRetriesRenamedRunnerRemoval(t *testing.T) {
 
 	failOld.Store(false)
 	eventually(t, "same surplus check due for retry", func() bool {
-		var due bool
-		if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT check_after <= now() FROM github_surplus_checks WHERE generation = $1", generation).Scan(&due); err != nil {
-			t.Fatal(err)
-		}
-		return due
+		return surplusCheckDue(t, w.env.DB.Pool, generation)
 	})
 	w.l.GitHub.CheckSurplusOnce(t.Context())
 	eventually(t, "old runner deleted", func() bool {
@@ -909,12 +905,7 @@ func runSurplusTestDrivers(t *testing.T, w *ghWorld) func() {
 
 func pendingSurplusGeneration(t *testing.T, w *ghWorld) string {
 	t.Helper()
-	var id string
-	err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT generation::text FROM github_surplus_checks WHERE organization_id = $1", w.org.ID).Scan(&id)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		t.Fatal(err)
-	}
-	return id
+	return pendingSurplusGenerationOf(t, w.env.DB.Pool, w.org.ID)
 }
 
 type surplusSessionKey struct{}

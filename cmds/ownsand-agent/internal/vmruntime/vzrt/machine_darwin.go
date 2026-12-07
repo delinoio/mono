@@ -103,38 +103,66 @@ func connectRetaining(owner any, connect func(port uint32) (net.Conn, error)) fu
 	}
 }
 
+// errDialTimeout reports that the guest helper did not accept the connection
+// within the dial timeout.
+var errDialTimeout = errors.New("vzrt: connect to the guest helper timed out")
+
 // dialGuestWith runs connect for port and waits for it. Tests replace connect
 // and timeout; DialGuest passes the virtio socket device and dialTimeout.
 // It never starts connect for a context that has already ended, and it closes
-// a connection that completes after ctx ended or after the dial gave up.
+// a connection that completes after ctx ended, after the VM exited or after
+// the dial gave up.
 func dialGuestWith(ctx context.Context, connect func(port uint32) (net.Conn, error), port uint32, exited <-chan struct{}, timeout time.Duration) (net.Conn, error) {
+	return dialGuestAt(ctx, connect, port, exited, timeout, time.Now)
+}
+
+// dialGuestAt is dialGuestWith with an injectable clock. The clock stamps the
+// local deadline before connect starts and the moment connect returns, so a
+// result that completes at or after the deadline counts as a timeout even when
+// the select observes it before the timer.
+func dialGuestAt(ctx context.Context, connect func(port uint32) (net.Conn, error), port uint32, exited <-chan struct{}, timeout time.Duration, now func() time.Time) (net.Conn, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	type result struct {
 		conn net.Conn
 		err  error
+		at   time.Time
 	}
+	deadline := now().Add(timeout)
 	ch := make(chan result, 1)
 	go func() {
 		c, err := connect(port)
-		if err != nil {
-			ch <- result{nil, err}
-			return
-		}
-		ch <- result{c, nil}
+		ch <- result{conn: c, err: err, at: now()}
 	}()
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	select {
 	case res := <-ch:
 		// select picks randomly among ready cases, so a result can win
-		// over an ended ctx. Honor the cancellation and release the
-		// connection instead of returning it to a caller that gave up.
-		if res.conn != nil {
-			if err := ctx.Err(); err != nil {
+		// over an ended ctx, an expired timer or a VM exit that is already
+		// known. The caller's cancellation takes precedence over a native
+		// result, a result that completed at or after the local deadline is
+		// late, and a connection to a VM that has exited is useless:
+		// release the connection in each case instead of returning it.
+		if err := ctx.Err(); err != nil {
+			if res.conn != nil {
 				res.conn.Close()
-				return nil, err
+			}
+			return nil, err
+		}
+		if !res.at.Before(deadline) {
+			if res.conn != nil {
+				res.conn.Close()
+			}
+			return nil, errDialTimeout
+		}
+		if res.conn != nil {
+			select {
+			case <-exited:
+				res.conn.Close()
+				return nil, errors.New("vzrt: the VM exited while connecting to the guest helper")
+			default:
 			}
 		}
 		return res.conn, res.err
@@ -151,5 +179,5 @@ func dialGuestWith(ctx context.Context, connect func(port uint32) (net.Conn, err
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	return nil, errors.New("vzrt: connect to the guest helper timed out")
+	return nil, errDialTimeout
 }

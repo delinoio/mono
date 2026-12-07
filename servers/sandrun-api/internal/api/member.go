@@ -252,14 +252,18 @@ func (h MemberHandler) AcceptInvitation(ctx context.Context, req *connect.Reques
 		SetRPCOrganization(ctx, orgID)
 		membershipID := NewID()
 		// ON CONFLICT turns a second membership of the same user (also from
-		// a concurrent acceptance) into zero affected rows.
-		tag, err := tx.Exec(ctx, `INSERT INTO memberships (membership_id, organization_id, user_id, role, join_time) VALUES ($1, $2, $3, $4, $5)
-			ON CONFLICT (organization_id, user_id) DO NOTHING`, membershipID, orgID, p.UserID, role, now)
+		// a concurrent acceptance) into zero returned rows. RETURNING reads
+		// back the stored join_time, which PostgreSQL keeps at microsecond
+		// precision, so the response matches ListMembers and UpdateMemberRole.
+		// The clock sample above still decides expiry and accept_time.
+		var joinTime time.Time
+		err = tx.QueryRow(ctx, `INSERT INTO memberships (membership_id, organization_id, user_id, role, join_time) VALUES ($1, $2, $3, $4, $5)
+			ON CONFLICT (organization_id, user_id) DO NOTHING RETURNING join_time`, membershipID, orgID, p.UserID, role, now).Scan(&joinTime)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrAlreadyExists("the caller is already a member of the organization")
+		}
 		if err != nil {
 			return err
-		}
-		if tag.RowsAffected() == 0 {
-			return ErrAlreadyExists("the caller is already a member of the organization")
 		}
 		if _, err := tx.Exec(ctx, "UPDATE invitations SET accept_time = $2, accepted_by_user_id = $3 WHERE invitation_id = $1", invID, now, p.UserID); err != nil {
 			return err
@@ -272,7 +276,7 @@ func (h MemberHandler) AcceptInvitation(ctx context.Context, req *connect.Reques
 		}
 		resp = &sandrunv1.AcceptInvitationResponse{
 			Organization: organizationProto(orgID, orgName, orgCreated, sandrunv1.Role(role), maxDev),
-			Member:       &sandrunv1.Member{OrganizationId: orgID, UserId: p.UserID, Role: sandrunv1.Role(role), JoinTime: Timestamp(now)},
+			Member:       &sandrunv1.Member{OrganizationId: orgID, UserId: p.UserID, Role: sandrunv1.Role(role), JoinTime: Timestamp(joinTime)},
 		}
 		return nil
 	})

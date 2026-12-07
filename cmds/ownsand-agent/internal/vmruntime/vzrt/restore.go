@@ -60,7 +60,13 @@ func syncRestoreClock(ctx context.Context, logger *slog.Logger, sandboxID string
 // finishFailedRestore stops the restore attempt before either discarding it
 // or allowing disk fallback. Check the create context after stop because a
 // terminal notification can win the readiness wait, and stop can take time.
-func finishFailedRestore(ctx context.Context, stop func() error, discard func()) error {
+//
+// restoreErr is the error that made the restore fail, or nil when the restore
+// itself succeeded and only the create context ended. When the create context
+// is still live and the stop fails, the result joins restoreErr with the stop
+// error so the caller can find both with errors.Is. When the context has
+// ended, the result keeps the cancellation and ErrVMMayRun diagnostics.
+func finishFailedRestore(ctx context.Context, restoreErr error, stop func() error, discard func()) error {
 	stopErr := stop()
 	if stopErr != nil {
 		stopErr = fmt.Errorf("vzrt: stop the VM of the failed memory-state restore: %w", stopErr)
@@ -68,7 +74,7 @@ func finishFailedRestore(ctx context.Context, stop func() error, discard func())
 			return errors.Join(err, fmt.Errorf("%w: %w", ErrVMMayRun, stopErr))
 		}
 		discard()
-		return stopErr
+		return errors.Join(restoreErr, stopErr)
 	}
 	if err := ctx.Err(); err != nil {
 		discard()

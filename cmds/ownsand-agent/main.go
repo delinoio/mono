@@ -501,7 +501,7 @@ func status(cfg config.Config, stdout, stderr io.Writer, c colors) int {
 	}
 	if statusErr == nil && s.APIURL != "" {
 		fmt.Fprintf(report, "%s %s\n", c.bold("Control plane:"), s.APIURL)
-	} else if agentErr == nil {
+	} else if agentErr == nil && a.APIURL != "" {
 		fmt.Fprintf(report, "%s %s\n", c.bold("Control plane:"), a.APIURL)
 	}
 	if agentErr == nil && a.Removal.NoticeReceived {

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"os"
 	"os/exec"
@@ -33,6 +34,7 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/claude"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/claude/claudefake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
@@ -612,17 +614,30 @@ const shutdownWatchdog = 30 * time.Second
 // checkShutdownCompletion compares the recorded stop completion time with
 // start+budget. A completion after the budget is an error even when the
 // observer resumes late or both outcomes are ready. The watchdog bounds the
-// wait for a stop that never returns.
+// wait for a stop that never returns. When the watchdog fires, a completion that
+// was already recorded is still classified by its timestamp, so a ready
+// completion and a ready watchdog give the same result whichever case select
+// picks.
 func checkShutdownCompletion(completed <-chan time.Time, start time.Time, budget, watchdog time.Duration) (time.Duration, error) {
-	select {
-	case at := <-completed:
+	classify := func(at time.Time) (time.Duration, error) {
 		elapsed := at.Sub(start)
 		if elapsed > budget {
 			return elapsed, fmt.Errorf("the lease supervisor stopped in %v, after its shutdown budget %v", elapsed, budget)
 		}
 		return elapsed, nil
-	case <-time.After(watchdog):
-		return 0, fmt.Errorf("the lease supervisor did not stop within the %v watchdog", watchdog)
+	}
+	timer := time.NewTimer(watchdog)
+	defer timer.Stop()
+	select {
+	case at := <-completed:
+		return classify(at)
+	case <-timer.C:
+		select {
+		case at := <-completed:
+			return classify(at)
+		default:
+			return 0, fmt.Errorf("the lease supervisor did not stop within the %v watchdog", watchdog)
+		}
 	}
 }
 
@@ -654,6 +669,36 @@ func TestShutdownDeadlineCheck(t *testing.T) {
 		t.Parallel()
 		if _, err := checkShutdownCompletion(make(chan time.Time), start, budget, 20*time.Millisecond); err == nil {
 			t.Fatal("a stop that never returns passed")
+		}
+	})
+	// A zero watchdog is ready as soon as the check starts, so both select cases
+	// are ready for a buffered completion. Repeat to cover either pick.
+	const attempts = 200
+	t.Run("on time with a ready watchdog", func(t *testing.T) {
+		t.Parallel()
+		for range attempts {
+			elapsed, err := checkShutdownCompletion(completion(start.Add(budget)), start, budget, 0)
+			if err != nil || elapsed != budget {
+				t.Fatalf("elapsed = %v, error = %v, want %v and no error", elapsed, err, budget)
+			}
+		}
+	})
+	t.Run("late with a ready watchdog", func(t *testing.T) {
+		t.Parallel()
+		for range attempts {
+			elapsed, err := checkShutdownCompletion(completion(start.Add(budget+time.Millisecond)), start, budget, 0)
+			if err == nil || elapsed != budget+time.Millisecond || !strings.Contains(err.Error(), "after its shutdown budget") {
+				t.Fatalf("elapsed = %v, error = %v, want a late-completion error", elapsed, err)
+			}
+		}
+	})
+	t.Run("missing with a fired watchdog", func(t *testing.T) {
+		t.Parallel()
+		// The channel is never filled and never closed; the check must not wait
+		// for it after the watchdog fires.
+		elapsed, err := checkShutdownCompletion(make(chan time.Time), start, budget, 0)
+		if err == nil || elapsed != 0 || !strings.Contains(err.Error(), "watchdog") {
+			t.Fatalf("elapsed = %v, error = %v, want 0 and the watchdog error", elapsed, err)
 		}
 	})
 }
@@ -1339,6 +1384,126 @@ while :; do sleep 0.05; done
 				t.Fatalf("the output helper should still be alive: %v", err)
 			}
 			t.Logf("watcher finished after %s with its output helper still alive", time.Since(began).Round(time.Millisecond))
+		})
+	}
+}
+
+// stallingLogHandler blocks Handle for an orchestrator output line that
+// contains stallMarker until release closes, like a synchronous stdout sink
+// whose consumer stopped reading.
+type stallingLogHandler struct {
+	slog.Handler
+	entered chan struct{}
+	release chan struct{}
+	once    *sync.Once
+}
+
+const stallMarker = "STALL-THE-SINK"
+
+func (h stallingLogHandler) Handle(ctx context.Context, r slog.Record) error {
+	if r.Message == "claude_orchestrator_output" {
+		stall := false
+		r.Attrs(func(a slog.Attr) bool {
+			stall = stall || strings.Contains(a.Value.String(), stallMarker)
+			return true
+		})
+		if stall {
+			h.once.Do(func() { close(h.entered) })
+			<-h.release
+		}
+	}
+	return h.Handler.Handle(ctx, r)
+}
+
+func (h stallingLogHandler) WithAttrs(a []slog.Attr) slog.Handler {
+	h.Handler = h.Handler.WithAttrs(a)
+	return h
+}
+
+func (h stallingLogHandler) WithGroup(name string) slog.Handler {
+	h.Handler = h.Handler.WithGroup(name)
+	return h
+}
+
+// TestClaudeStalledOutputSink checks that an orchestrator that exits while the
+// log sink is blocked is still restarted: for a complete line that the copy
+// goroutine of the process output is writing, and for an incomplete last line
+// that the exit path flushes.
+func TestClaudeStalledOutputSink(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Unix processes and signals")
+	}
+	for _, tc := range []struct{ name, output string }{
+		{"complete line", stallMarker + `\n`},
+		{"final flush", stallMarker},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scratch := t.TempDir()
+			script := filepath.Join(scratch, "claude")
+			if err := os.WriteFile(script, []byte(`#!/bin/sh
+cd "${0%/*}" || exit 1
+trap 'exit 0' TERM
+if [ -f ready ]; then
+  printf '%s\n' "$SANDRUN_SPAWN_SOCKET" > restarted
+  while :; do sleep 0.05; done
+fi
+printf '%s\n' "$SANDRUN_SPAWN_SOCKET" > starting
+mv starting ready
+printf '`+tc.output+`'
+while [ ! -f crash ]; do sleep 0.05; done
+exit 17
+`), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			entered, release := make(chan struct{}), make(chan struct{})
+			var once, releaseOnce sync.Once
+			releaseSink := func() { releaseOnce.Do(func() { close(release) }) }
+			// Release before the environment shuts down, whatever happens.
+			defer releaseSink()
+			w := newAgentWorld(t, layers.Options{Claude: claude.Options{ClaudePath: script, Start: claude.ExecStart, StopTimeout: 5 * time.Second}},
+				testenv.Option(func(o *app.Options) {
+					o.Logger = slog.New(stallingLogHandler{Handler: o.Logger.Handler(), entered: entered, release: release, once: &once})
+				}))
+			id := w.createIntegration(t, &sandrunv1.CreateAgentIntegrationRequest{
+				Vendor: sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, Name: "claude",
+				Settings:    &sandrunv1.CreateAgentIntegrationRequest_ClaudeCode{ClaudeCode: &sandrunv1.ClaudeCodeSettings{}},
+				Credentials: &sandrunv1.CreateAgentIntegrationRequest_ClaudeCodeCredentials{ClaudeCodeCredentials: &sandrunv1.ClaudeCodeCredentials{EnvironmentKey: claudeEnvKey}},
+			})
+			w.createProfile(t, agentProfileProto("claude-agents", id, sandrunv1.GuestOs_GUEST_OS_LINUX, time.Hour))
+			var first string
+			eventually(t, "the first orchestrator", func() bool {
+				b, err := os.ReadFile(filepath.Join(scratch, "ready"))
+				first = strings.TrimSpace(string(b))
+				return err == nil && first != ""
+			})
+			if err := os.WriteFile(filepath.Join(scratch, "crash"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			// The sink is still blocked when the restart happens.
+			eventually(t, "a replacement orchestrator with a new socket", func() bool {
+				b, err := os.ReadFile(filepath.Join(scratch, "restarted"))
+				socket := strings.TrimSpace(string(b))
+				if err != nil || socket == first {
+					return false
+				}
+				info, err := os.Stat(socket)
+				return err == nil && info.Mode()&os.ModeSocket != 0
+			})
+			select {
+			case <-entered:
+			default:
+				t.Fatal("the orchestrator output never reached the stalled sink")
+			}
+			select {
+			case <-release:
+				t.Fatal("the sink was released before the restart")
+			default:
+			}
+			releaseSink()
+			eventually(t, "the stalled line in the log", func() bool {
+				return strings.Contains(w.env.Logs.String(), stallMarker)
+			})
 		})
 	}
 }

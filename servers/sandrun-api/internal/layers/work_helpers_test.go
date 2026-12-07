@@ -47,7 +47,11 @@ func devProfileProto(name string, warm int32, priority sandrunv1.Priority) *sand
 // useFakeWindowsTemplate allows tests to exercise Windows guest behavior
 // against the fake OwnSand backend. Profile validation rejects a Windows
 // template, so createProfile stores such a profile as a Linux profile and then
-// rewrites the row, like a profile saved before the rejection existed.
+// rewrites the row, like a profile saved before the rejection existed. The
+// rewrite also replaces warm_revision, like every profile update: a dispatcher
+// pass that read the profile list before the rewrite checks that revision
+// before it creates a runner, and without the new value it would create a
+// Linux runner for a session of the rewritten profile.
 func (w *workWorld) useFakeWindowsTemplate(p *sandrunv1.RunnerProfile) {
 	id := api.NewID()
 	w.fake.SetTemplate(w.osOrg, id, ownsandv1.GuestOs_GUEST_OS_WINDOWS)
@@ -55,6 +59,14 @@ func (w *workWorld) useFakeWindowsTemplate(p *sandrunv1.RunnerProfile) {
 }
 
 func (w *workWorld) createProfile(t *testing.T, p *sandrunv1.RunnerProfile) string {
+	t.Helper()
+	return w.createProfileBeforeRewrite(t, p, nil)
+}
+
+// createProfileBeforeRewrite is createProfile with a hook that runs after the
+// API stored a Windows profile as a Linux profile and before the fixture
+// rewrites the row. The hook never runs for a Linux profile.
+func (w *workWorld) createProfileBeforeRewrite(t *testing.T, p *sandrunv1.RunnerProfile, beforeRewrite func()) string {
 	t.Helper()
 	windowsTemplate, windowsPath := "", p.GetWorkspacePath()
 	if p.GetGuestOs() == sandrunv1.GuestOs_GUEST_OS_WINDOWS && p.GetOwnsandTemplateId() != "" {
@@ -72,7 +84,10 @@ func (w *workWorld) createProfile(t *testing.T, p *sandrunv1.RunnerProfile) stri
 	}
 	id := resp.Msg.GetProfile().GetRunnerProfileId()
 	if windowsTemplate != "" {
-		if _, err := w.env.DB.Pool.Exec(context.Background(), "UPDATE runner_profiles SET guest_os = $2, base_image = NULL, ownsand_template_id = $3, workspace_path = $4 WHERE runner_profile_id = $1",
+		if beforeRewrite != nil {
+			beforeRewrite()
+		}
+		if _, err := w.env.DB.Pool.Exec(context.Background(), "UPDATE runner_profiles SET guest_os = $2, base_image = NULL, ownsand_template_id = $3, workspace_path = $4, warm_revision = gen_random_uuid() WHERE runner_profile_id = $1",
 			id, int16(sandrunv1.GuestOs_GUEST_OS_WINDOWS), windowsTemplate, windowsPath); err != nil {
 			t.Fatal(err)
 		}
@@ -274,6 +289,51 @@ func TestObservationDeadlineBoundsStalledListRequests(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > 3*time.Second {
 		t.Fatalf("stalled stability check returned after %s, want it near the 500ms deadline", elapsed)
 	}
+}
+
+func TestWorkRequestDeadlineBoundsStalledWork(t *testing.T) {
+	t.Parallel()
+	work := stalledWorkClient(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	req, err := workRequestFrom(ctx, work, "org", "req-stalled")
+	if req != nil || err == nil {
+		t.Fatalf("stalled get request = %v, %v, want a deadline error", req, err)
+	}
+	if !strings.Contains(err.Error(), "get request req-stalled") ||
+		(!errors.Is(err, context.DeadlineExceeded) && connect.CodeOf(err) != connect.CodeDeadlineExceeded) {
+		t.Fatalf("stalled get request error = %v, want the operation, request ID and a deadline", err)
+	}
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Fatalf("stalled get request returned after %s, want it near the 300ms deadline", elapsed)
+	}
+}
+
+func TestWorkRequestReturnsPromptResponse(t *testing.T) {
+	t.Parallel()
+	mux := http.NewServeMux()
+	mux.Handle(sandrunv1connect.NewWorkServiceHandler(&requestWork{}))
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	work := sandrunv1connect.NewWorkServiceClient(server.Client(), server.URL)
+	req, err := workRequestFrom(t.Context(), work, "org", "req-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.GetRequestId() != "req-1" {
+		t.Fatalf("request = %v, want req-1", req)
+	}
+}
+
+// requestWork is a Work service that answers GetRequest at once with the
+// requested ID.
+type requestWork struct {
+	sandrunv1connect.UnimplementedWorkServiceHandler
+}
+
+func (*requestWork) GetRequest(_ context.Context, r *connect.Request[sandrunv1.GetRequestRequest]) (*connect.Response[sandrunv1.GetRequestResponse], error) {
+	return connect.NewResponse(&sandrunv1.GetRequestResponse{Request: &sandrunv1.Request{RequestId: r.Msg.GetRequestId()}}), nil
 }
 
 func TestObservationDeadlineBoundsStalledDevSessionRequests(t *testing.T) {

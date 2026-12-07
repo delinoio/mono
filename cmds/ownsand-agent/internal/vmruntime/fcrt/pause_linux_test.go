@@ -390,20 +390,43 @@ func TestPauseFlushesGuestBeforeFreezing(t *testing.T) {
 
 // A snapshot of a running VM flushes, pauses, copies and resumes it. The
 // fake guest holds the flush result, so Firecracker must not see the pause
-// before the flush completes.
+// before the flush completes. The fake API also observes the destination disk
+// when it handles the pause and the resume: the copy must not exist before
+// the pause is acknowledged and must be complete before the resume is
+// acknowledged, so a copy that moves after the resume fails this test.
 func TestSnapshotOfRunningVMFlushesOnce(t *testing.T) {
 	r := newFlushCheckedRuntime(t)
 	gate := newSyncGate()
 	defer gate.open()
 	rec := &recorder{syncGate: gate}
+	const fixtureDisk = "disk"
+	snap := filepath.Join(t.TempDir(), "snap")
+	dst := filepath.Join(snap, snapDisk)
+	// destinationAt records what the fake API saw of the destination disk
+	// while it handled each state change. The API handler runs on another
+	// goroutine than the test, so a mutex guards the map.
+	var mu sync.Mutex
+	destinationAt := map[string]string{}
+	rec.handleAPI = func(w http.ResponseWriter, _ *http.Request, body string) {
+		observed := "absent"
+		if data, err := os.ReadFile(dst); err == nil {
+			observed = "present:" + string(data)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			observed = "error:" + err.Error()
+		}
+		mu.Lock()
+		destinationAt[body] = observed
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	}
 	v := startFakeVM(t, r, "s2", rec)
 	v.network = ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND
-	if err := os.WriteFile(filepath.Join(v.dir, diskFile), []byte("disk"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(v.dir, diskFile), []byte(fixtureDisk), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := r.Snapshot(context.Background(), v, filepath.Join(t.TempDir(), "snap"))
+		_, err := r.Snapshot(context.Background(), v, snap)
 		done <- err
 	}()
 	gate.awaitReceived(t)
@@ -415,6 +438,14 @@ func TestSnapshotOfRunningVMFlushesOnce(t *testing.T) {
 	want := []string{"exec sync", `api PATCH /vm {"state":"Paused"}`, `api PATCH /vm {"state":"Resumed"}`}
 	if got := rec.list(); !slices.Equal(got, want) {
 		t.Fatalf("snapshot events %q, want %q", got, want)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if got, want := destinationAt[`{"state":"Paused"}`], "absent"; got != want {
+		t.Fatalf("destination disk when the pause was acknowledged = %q, want %q", got, want)
+	}
+	if got, want := destinationAt[`{"state":"Resumed"}`], "present:"+fixtureDisk; got != want {
+		t.Fatalf("destination disk when the resume was acknowledged = %q, want %q", got, want)
 	}
 }
 
