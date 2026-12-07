@@ -843,14 +843,20 @@ func TestChargeRouteMatching(t *testing.T) {
 		t.Fatalf("recorded %d charges after a real charge, want 1", got)
 	}
 
-	for _, path := range []string{
+	malformedPaths := []string{
 		"/subscriptions/sub_demo/other/charge",
 		"/subscriptions/x/y/charge",
 		"/transactions/x/charge",
 		"/foo/bar/charge",
 		"/subscriptions//charge",
 		"/charge",
-	} {
+		// A slash that Trim would have dropped must not make a charge.
+		"/subscriptions/sub_demo/charge/",
+		"//subscriptions/sub_demo/charge",
+		"/subscriptions/sub_demo/charge//",
+		"//subscriptions/sub_demo/charge/",
+	}
+	for _, path := range malformedPaths {
 		status, body := sendRequest(t, fake, http.MethodPost, path, "{}")
 		if status != http.StatusNotFound {
 			t.Errorf("POST %s returned status %d and body %q, want %d without the charge failure", path, status, body, http.StatusNotFound)
@@ -859,11 +865,63 @@ func TestChargeRouteMatching(t *testing.T) {
 	if got := len(fake.Charges()); got != 1 {
 		t.Errorf("recorded %d charges after unrelated routes, want 1", got)
 	}
+	// Requests still records the malformed paths, which only Charges drops.
+	if got, want := len(fake.Requests()), 1+len(malformedPaths); got != want {
+		t.Errorf("recorded %d requests, want %d", got, want)
+	}
 	if status, _ := sendRequest(t, fake, http.MethodGet, "/subscriptions/sub_demo/charge", ""); status != http.StatusNotFound {
 		t.Errorf("GET charge route returned status %d, want %d", status, http.StatusNotFound)
 	}
 	if got := len(fake.Charges()); got != 1 {
 		t.Errorf("recorded %d charges after a GET, want 1", got)
+	}
+}
+
+// TestChargeRouteNeedsExactPath checks that a path with a slash that is
+// trimmed in other routes is neither charged nor failed, with and without a
+// charge failure, while the canonical path keeps its behavior.
+func TestChargeRouteNeedsExactPath(t *testing.T) {
+	t.Parallel()
+	const canonical = "/subscriptions/sub_demo/charge"
+	extraSlashPaths := []string{canonical + "/", "/" + canonical, canonical + "//"}
+
+	for _, withFailure := range []bool{false, true} {
+		name := "no charge failure"
+		if withFailure {
+			name = "charge failure"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fake := New(t)
+			fake.SetSubscription(paddle.Subscription{ID: "sub_demo", Status: paddle.SubscriptionStatusActive})
+			if withFailure {
+				fake.FailCharges(&Failure{Status: http.StatusTooManyRequests, Code: "charge_failure"})
+			}
+			for _, path := range extraSlashPaths {
+				status, body := sendRequest(t, fake, http.MethodPost, path, "{}")
+				if status != http.StatusNotFound {
+					t.Errorf("POST %s returned status %d and body %q, want %d", path, status, body, http.StatusNotFound)
+				}
+			}
+			if got := len(fake.Charges()); got != 0 {
+				t.Errorf("recorded %d charges for extra-slash paths, want 0", got)
+			}
+			if got, want := len(fake.Requests()), len(extraSlashPaths); got != want {
+				t.Errorf("recorded %d requests, want %d", got, want)
+			}
+
+			wantStatus, wantBody := http.StatusOK, ""
+			if withFailure {
+				wantStatus, wantBody = http.StatusTooManyRequests, failureBody("charge_failure")
+			}
+			status, body := sendRequest(t, fake, http.MethodPost, canonical, "{}")
+			if status != wantStatus || (wantBody != "" && string(body) != wantBody) {
+				t.Errorf("POST %s returned status %d and body %q, want %d", canonical, status, body, wantStatus)
+			}
+			if got := len(fake.Charges()); got != 1 {
+				t.Errorf("recorded %d charges after the canonical charge, want 1", got)
+			}
+		})
 	}
 }
 
@@ -879,6 +937,49 @@ func TestRequestBodyValidation(t *testing.T) {
 			assertRuleResponse(t, fake, http.MethodPost, "/transactions", body, http.StatusBadRequest, failureBody(CodeInvalidRequest))
 			assertNoTransaction(t, fake)
 		}
+	})
+
+	t.Run("JSON null creates nothing", func(t *testing.T) {
+		t.Parallel()
+		for _, body := range []string{`null`, ` null `, "\n\tnull\r\n"} {
+			fake := New(t)
+			assertRuleResponse(t, fake, http.MethodPost, "/transactions", body, http.StatusBadRequest, failureBody(CodeInvalidRequest))
+			assertNoTransaction(t, fake)
+		}
+	})
+
+	t.Run("JSON null leaves a subscription unchanged", func(t *testing.T) {
+		t.Parallel()
+		fake := New(t)
+		seed := paddle.Subscription{ID: "sub_null", Status: paddle.SubscriptionStatusActive}
+		fake.SetSubscription(seed)
+		for _, request := range []struct{ method, path string }{
+			{http.MethodPost, "/subscriptions/sub_null/cancel"},
+			{http.MethodPatch, "/subscriptions/sub_null"},
+		} {
+			for _, body := range []string{`null`, ` null `} {
+				assertRuleResponse(t, fake, request.method, request.path, body, http.StatusBadRequest, failureBody(CodeInvalidRequest))
+			}
+		}
+		got, ok := fake.Subscription("sub_null")
+		if !ok || !reflect.DeepEqual(got, seed) {
+			t.Errorf("subscription = %+v, found = %t, want unchanged %+v", got, ok, seed)
+		}
+		assertNoTransaction(t, fake)
+	})
+
+	t.Run("JSON object bodies still work", func(t *testing.T) {
+		t.Parallel()
+		fake := New(t)
+		fake.SetSubscription(paddle.Subscription{ID: "sub_ok", Status: paddle.SubscriptionStatusActive})
+		if status, body := sendRequest(t, fake, http.MethodPost, "/subscriptions/sub_ok/cancel", `{"effective_from":"immediately"}`); status != http.StatusOK {
+			t.Errorf("cancel returned status %d and body %q, want %d", status, body, http.StatusOK)
+		}
+		if got, ok := fake.Subscription("sub_ok"); !ok || got.Status != paddle.SubscriptionStatusCanceled {
+			t.Errorf("subscription = %+v, found = %t, want canceled", got, ok)
+		}
+		transactionResponse(t, fake, http.MethodPost, "/transactions", `{}`, http.StatusCreated)
+		transactionResponse(t, fake, http.MethodPost, "/transactions", "", http.StatusCreated)
 	})
 
 	t.Run("read error creates nothing even when the bytes read are valid JSON", func(t *testing.T) {
@@ -921,11 +1022,14 @@ func TestRequestBodyValidation(t *testing.T) {
 		fake := New(t)
 		fake.Fail("POST /transactions", &Failure{Status: http.StatusServiceUnavailable, Code: "explicit_failure"})
 		assertRuleResponse(t, fake, http.MethodPost, "/transactions", "{", http.StatusServiceUnavailable, failureBody("explicit_failure"))
+		assertRuleResponse(t, fake, http.MethodPost, "/transactions", " null ", http.StatusServiceUnavailable, failureBody("explicit_failure"))
 		fake.Fail("POST /transactions", nil)
 		fake.Respond("POST /transactions", http.StatusAccepted, `{"rule":"response"}`)
 		assertRuleResponse(t, fake, http.MethodPost, "/transactions", "{", http.StatusAccepted, `{"rule":"response"}`)
+		assertRuleResponse(t, fake, http.MethodPost, "/transactions", "null", http.StatusAccepted, `{"rule":"response"}`)
 		fake.Respond("POST /transactions", 0, "")
 		assertRuleResponse(t, fake, http.MethodPost, "/transactions", "{", http.StatusBadRequest, failureBody(CodeInvalidRequest))
+		assertRuleResponse(t, fake, http.MethodPost, "/transactions", "null", http.StatusBadRequest, failureBody(CodeInvalidRequest))
 		assertNoTransaction(t, fake)
 	})
 }
