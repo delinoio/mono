@@ -101,6 +101,38 @@ function skipReason() {
 }
 const skip = skipReason();
 
+// Stale-plan diagnostics name the Changesets paths literally, so the expected
+// patterns escape every period. An unescaped period would also accept
+// diagnostics that name a different path.
+const staleChangedA = /plan is stale: \.changeset\/a\.md changed on main/;
+const staleReleasedA = /plan is stale: \.changeset\/a\.md is no longer on main/;
+const staleMissingDirectory =
+  /plan is stale: the \.changeset directory is no longer on main/;
+
+test("stale-plan diagnostic patterns match only the literal changeset path", () => {
+  const cases = [
+    [staleChangedA, "plan is stale: .changeset/a.md changed on main"],
+    [staleReleasedA, "plan is stale: .changeset/a.md is no longer on main"],
+    [
+      staleMissingDirectory,
+      "plan is stale: the .changeset directory is no longer on main",
+    ],
+  ];
+  for (const [pattern, exact] of cases) {
+    assert.match(exact, pattern);
+    // Replace each character of the changeset path, one at a time, with a
+    // character that differs from it.
+    const start = exact.indexOf(".changeset");
+    const end =
+      exact.indexOf(".md") >= 0 ? exact.indexOf(".md") + 3 : start + 10;
+    for (let i = start; i < end; i += 1) {
+      const substitute = exact[i] === "x" ? "y" : "x";
+      const mutated = exact.slice(0, i) + substitute + exact.slice(i + 1);
+      assert.doesNotMatch(mutated, pattern, mutated);
+    }
+  }
+});
+
 function readYamlFixture(path) {
   return readFileSync(join(root, path), "utf8").replaceAll("\r\n", "\n");
 }
@@ -278,6 +310,17 @@ const changesetTrees = (entries) => ({
   [changesetTree]: [treeResponse(treeSha, entries)],
 });
 const changeset = (id, sha) => changesetTrees([treeEntry(`${id}.md`, sha)]);
+// The guard must not compare the planned commit with main or read the root
+// tree or the `.changeset` subtree before it knows that the run history is
+// complete. Returns the requests of the args log that do so.
+const forbiddenPlanLookups = (args) =>
+  args
+    .split("\n")
+    .filter(
+      (line) =>
+        line.startsWith("repos/owner/repo/compare/") ||
+        line.startsWith(`${trees}/`),
+    );
 
 test("deploy.yml keeps pending runs in the concurrency queue", () => {
   const workflow = readYamlFixture(".github/workflows/deploy.yml");
@@ -475,10 +518,26 @@ test(
       assert.match(result.stdout, runHistoryLimitError);
       assert.match(result.stdout, /Ignoring run #9/);
       assert.match(result.stdout, /Ignoring run #8/);
-      assert.doesNotMatch(result.args, /\/compare\/|\/contents\/\.changeset/);
+      assert.deepEqual(forbiddenPlanLookups(result.args), []);
     }
   },
 );
+
+test("the incomplete history matcher flags compare, root tree and changeset subtree lookups", () => {
+  const runsRequest =
+    "repos/owner/repo/actions/workflows/deploy.yml/runs?branch=main&per_page=100&page=1";
+  assert.deepEqual(forbiddenPlanLookups(`${runsRequest}\n${mainBranch}\n`), []);
+  for (const lookup of [
+    `${comparePath()}?per_page=100`,
+    rootTree,
+    changesetTree,
+  ]) {
+    assert.deepEqual(
+      forbiddenPlanLookups(`${runsRequest}\n${lookup}\n${mainBranch}\n`),
+      [lookup],
+    );
+  }
+});
 
 test(
   "guard accepts a boundary at the workflow run history limit",
@@ -763,7 +822,7 @@ test("guard resolves main again on the next check", { skip }, (t) => {
   assert.equal(current.status, 0, current.stdout + current.stderr);
   const stale = run();
   assert.equal(stale.status, 1, stale.stdout + stale.stderr);
-  assert.match(stale.stdout, /plan is stale: .changeset\/a.md changed on main/);
+  assert.match(stale.stdout, staleChangedA);
   assert.deepEqual(
     stale.args
       .trim()
@@ -930,10 +989,7 @@ test("guard reports a missing changeset directory as stale", { skip }, (t) => {
       { a: blobA },
     );
     assert.equal(result.status, 1, result.stdout + result.stderr);
-    assert.match(
-      result.stdout,
-      /plan is stale: the .changeset directory is no longer on main/,
-    );
+    assert.match(result.stdout, staleMissingDirectory);
     assert.equal(result.calls[rootTree], 1);
     assert.equal(result.calls[changesetTree], undefined);
   }
@@ -1072,10 +1128,7 @@ test("guard reports a released changeset as stale", { skip }, (t) => {
       { a: blobA },
     );
     assert.equal(result.status, 1);
-    assert.match(
-      result.stdout,
-      /plan is stale: .changeset\/a.md is no longer on main/,
-    );
+    assert.match(result.stdout, staleReleasedA);
     assert.equal(result.calls[changesetTree], 1);
   }
 });
@@ -1090,10 +1143,7 @@ test("guard reports an edited changeset as stale", { skip }, (t) => {
     { a: blobA },
   );
   assert.equal(result.status, 1);
-  assert.match(
-    result.stdout,
-    /plan is stale: .changeset\/a.md changed on main/,
-  );
+  assert.match(result.stdout, staleChangedA);
 });
 
 // The guard prints retry warnings that carry the API detail before its
@@ -3859,8 +3909,27 @@ esac`,
   };
 }
 
+// Two sites in a plan order that is not alphabetical, so a script that sorts
+// the sites by name no longer matches the order that the plan lists.
+const nonalphabeticalSites = JSON.stringify([
+  {
+    name: "site",
+    version: "1.0.0",
+    project: "site",
+    output: "apps/site/dist",
+  },
+  {
+    name: "docs",
+    version: "1.0.0",
+    project: "docs",
+    output: "apps/docs/dist",
+  },
+]);
+
 test("targets check the plan before each site upload", { skip }, (t) => {
-  const result = runTargets(t, "static-sites");
+  const result = runTargets(t, "static-sites", {
+    env: { SITES: nonalphabeticalSites },
+  });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   const docsOutput = join(result.dir, "wrangler-docs.ndjson");
   const siteOutput = join(result.dir, "wrangler-site.ndjson");
@@ -3871,13 +3940,13 @@ test("targets check the plan before each site upload", { skip }, (t) => {
   );
   assert.deepEqual(order, [
     "guard",
-    "pnpm exec wrangler docs",
-    `provider pages-id ${docsOutput}`,
-    "provider wait-pages docs pages-docs",
-    "guard",
     "pnpm exec wrangler site",
     `provider pages-id ${siteOutput}`,
     "provider wait-pages site pages-site",
+    "guard",
+    "pnpm exec wrangler docs",
+    `provider pages-id ${docsOutput}`,
+    "provider wait-pages docs pages-docs",
   ]);
   for (const [output, id] of [
     [docsOutput, "pages-docs"],
@@ -4165,11 +4234,15 @@ test(
 );
 
 test("targets build sites without uploading them", { skip }, (t) => {
-  const result = runTargets(t, "build-static-sites");
+  // The plan order (site, docs) differs from the alphabetical order, so the
+  // exact call list also proves that the build follows the plan.
+  const result = runTargets(t, "build-static-sites", {
+    env: { SITES: nonalphabeticalSites },
+  });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.deepEqual(result.calls, [
-    "pnpm exec turbo run build --filter=docs",
     "pnpm exec turbo run build --filter=site",
+    "pnpm exec turbo run build --filter=docs",
   ]);
 });
 
@@ -4285,7 +4358,15 @@ test(
   "targets reject BUILD_VARIABLES that is not an object of strings",
   { skip },
   (t) => {
-    for (const variables of ["[]", "not json", '{"A":1}']) {
+    // `{} {}` and `false {}` are several JSON values: a check that looks only
+    // at the last value would accept them.
+    for (const variables of [
+      "[]",
+      "not json",
+      '{"A":1}',
+      "{} {}",
+      "false {}",
+    ]) {
       const result = runTargets(t, "build-static-sites", {
         env: { BUILD_VARIABLES: variables },
       });
