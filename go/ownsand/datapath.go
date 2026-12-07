@@ -719,6 +719,8 @@ func relayRequest[T any](g *relayGrant, msg *T) *connect.Request[T] {
 func (c *Client) stallContext(ctx context.Context, rec *recovery, cutoff time.Time) (actx context.Context, disarm func(), stop func()) {
 	actx, cancel := context.WithCancelCause(ctx)
 	a := newActivity()
+	a.stall = c.timing.streamStall
+	a.onExpire = func() { cancel(errStall) }
 	actx = withActivity(actx, a)
 	disarm = func() {}
 	if !cutoff.IsZero() {
