@@ -4541,6 +4541,20 @@ describe("integrations", () => {
                   rect.top >= action.bottom,
               ),
             ),
+            actionCount: actions.length,
+            // The list clips its overflow, so a button that extends past the
+            // row or the list can be cut off even when its center is reachable.
+            actionsFit: actions.every((rect) =>
+              [row.getBoundingClientRect(), list.getBoundingClientRect()].every(
+                (box) =>
+                  rect.width > 0 &&
+                  rect.height > 0 &&
+                  rect.left >= box.left &&
+                  rect.right <= box.right &&
+                  rect.top >= box.top &&
+                  rect.bottom <= box.bottom,
+              ),
+            ),
             documentFits:
               document.documentElement.scrollWidth ===
               document.documentElement.clientWidth,
@@ -4585,6 +4599,8 @@ describe("integrations", () => {
       expect(layout.nameLines, `${role}: name wraps`).toBeGreaterThan(1);
       expect(layout.titleFits, `${role}: title fits`).toBe(true);
       expect(layout.clearsActions, `${role}: title clears actions`).toBe(true);
+      expect(layout.actionCount, `${role}: Edit and Delete`).toBe(2);
+      expect(layout.actionsFit, `${role}: actions fit`).toBe(true);
       expect(layout.documentFits, `${role}: document fits`).toBe(true);
 
       const row = list
@@ -4610,6 +4626,7 @@ describe("integrations", () => {
     const member = await measureTitle(longName);
     expect(member.nameLines, "member: name wraps").toBeGreaterThan(1);
     expect(member.titleFits, "member: title fits").toBe(true);
+    expect(member.actionCount, "member: no actions").toBe(0);
     expect(member.documentFits, "member: document fits").toBe(true);
     const memberRow = list
       .getByRole("listitem")
