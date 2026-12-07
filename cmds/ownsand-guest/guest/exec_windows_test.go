@@ -468,26 +468,40 @@ func TestProcessExited(t *testing.T) {
 
 // TestExecNoTimeoutWhenDescendantHoldsPipeAfterExit runs a command whose
 // direct child exits at once and leaves a descendant that holds stdout, so
-// cmd.Wait drains the pipe for pipeWaitDelay. The timeout fires during that
-// drain: the command already ended, so it must not be timed out and the
-// descendant must not be terminated. The timeout is longer than the time the
-// direct child needs to start a process and shorter than the drain after it,
-// so the margins on both sides are about a second.
+// cmd.Wait drains the pipe for pipeWaitDelay. The test holds the timeout
+// until it observes that the direct child ended, then delivers it while the
+// drain is still pending: the command already ended, so the timeout must not
+// terminate the descendant or turn the exit into a timed-out one, and the
+// exec still ends with a plain success once the drain finishes.
 func TestExecNoTimeoutWhenDescendantHoldsPipeAfterExit(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, nil)
 	pidFile, stopFile := execSurvivorFiles(t)
+	leaderFile := filepath.Join(filepath.Dir(pidFile), "leader.pid")
 	req := helperExecReq(t, "spawn", pidFile, 1500*time.Millisecond)
 	req.Env[helperStopFileEnv] = stopFile
-	start := time.Now()
-	evs := h.runExec(req)
-	elapsed := time.Since(start)
+	req.Env[helperLeaderPidFileEnv] = leaderFile
+	armed := controlExecTimeout(h)
+	collect := h.startExecWithin(req)
+	leaderPid := waitForPidFile(t, leaderFile)
 	pid := waitForPidFile(t, pidFile)
-	if err := requireExplicitSuccess(evs[len(evs)-1]); err != nil {
-		t.Fatalf("exec ended after %v: %v", elapsed, err)
+	if !processEnded(t, leaderPid, 30*time.Second) {
+		t.Fatal("the direct child did not end")
 	}
-	if elapsed < req.GetTimeout().AsDuration() {
-		t.Fatalf("the command ended after %v, before its timeout, so the test did not cover the drain", elapsed)
+	log, ok := h.srv.execs.lookup(req.GetExecId())
+	if !ok {
+		t.Fatal("exec log is missing")
+	}
+	if ev := log.Final(); ev != nil {
+		t.Fatalf("exec ended before timeout delivery during drain: %v", ev)
+	}
+	deliverExecTimeout(t, armed)
+	if ev := log.Final(); ev != nil {
+		t.Fatalf("timeout ended the exec while the drain was pending: %v", ev)
+	}
+	evs := collect()
+	if err := requireExplicitSuccess(evs[len(evs)-1]); err != nil {
+		t.Fatal(err)
 	}
 	if processEnded(t, pid, 500*time.Millisecond) {
 		t.Fatal("a command that exited before its timeout had its descendant terminated")

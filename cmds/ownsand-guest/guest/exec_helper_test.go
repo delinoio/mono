@@ -27,7 +27,11 @@ const (
 	// helperWaitFileEnv names a file where the "sleep" mode records how long
 	// its wait lasted, measured by the child around the wait only.
 	helperWaitFileEnv = "OWNSAND_GUEST_TEST_HELPER_WAIT_FILE"
-	helperLifetime    = 60 * time.Second
+	// helperLeaderPidFileEnv optionally names a file where the "spawn" mode
+	// records its own pid, so that a test can observe when the direct child
+	// ends.
+	helperLeaderPidFileEnv = "OWNSAND_GUEST_TEST_HELPER_LEADER_PID_FILE"
+	helperLifetime         = 60 * time.Second
 	// helperChildMarker is a positional test-binary argument, placed after
 	// "--", that only helper children receive. The environment is not a safe
 	// switch because a runner can export the helper variables to every test
@@ -45,7 +49,8 @@ func isHelperChild() bool {
 // TestHelperProcess runs in a separate test process. The "exit" mode exits
 // immediately. The "sleep" mode waits for a stop request or its deadline.
 // The "spawn" mode starts a "sleep" child that inherits both output pipes
-// and exits after recording the child's PID for liveness checks.
+// and exits after recording the child's PID for liveness checks. When
+// helperLeaderPidFileEnv is set, it first records its own PID there.
 func TestHelperProcess(t *testing.T) {
 	t.Parallel()
 	if !isHelperChild() {
@@ -87,6 +92,11 @@ func TestHelperProcess(t *testing.T) {
 		}
 		os.Exit(0)
 	case "spawn":
+		if leaderFile := os.Getenv(helperLeaderPidFileEnv); leaderFile != "" {
+			if err := os.WriteFile(leaderFile, []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+				os.Exit(7)
+			}
+		}
 		child := exec.Command(helperCommand()[0], helperCommand()[1:]...)
 		child.Env = append(os.Environ(), helperModeEnv+"=sleep", helperPidFileEnv+"=")
 		child.Stdout = os.Stdout
