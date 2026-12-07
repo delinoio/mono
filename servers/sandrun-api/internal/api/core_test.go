@@ -356,6 +356,9 @@ func TestInvitationsAndMembers(t *testing.T) {
 	}
 	_, err = carol.Member.AcceptInvitation(ctx, connect.NewRequest(&sandrunv1.AcceptInvitationRequest{InvitationSecret: missing.Value}))
 	wantCode(t, "missing invitation", err, connect.CodeNotFound)
+	// Accept at a clock value with a sub-microsecond remainder, which
+	// PostgreSQL cannot store, so the response must carry the stored value.
+	env.Clock.Advance(1_234_567 * time.Nanosecond)
 	acc, err := carol.Member.AcceptInvitation(ctx, connect.NewRequest(&sandrunv1.AcceptInvitationRequest{InvitationSecret: secret}))
 	if err != nil || acc.Msg.GetMember().GetRole() != sandrunv1.Role_ROLE_MEMBER || acc.Msg.GetOrganization().GetOrganizationId() != org.ID {
 		t.Fatalf("accept: %v %v", acc, err)
@@ -366,6 +369,13 @@ func TestInvitationsAndMembers(t *testing.T) {
 	inv2, _ := owner.Member.CreateInvitation(ctx, connect.NewRequest(&sandrunv1.CreateInvitationRequest{OrganizationId: org.ID, Role: sandrunv1.Role_ROLE_ADMIN}))
 	_, err = carol.Member.AcceptInvitation(ctx, connect.NewRequest(&sandrunv1.AcceptInvitationRequest{InvitationSecret: inv2.Msg.GetInvitationSecret()}))
 	wantCode(t, "existing member", err, connect.CodeAlreadyExists)
+	var acceptTime *time.Time
+	if err := env.DB.Pool.QueryRow(ctx, "SELECT accept_time FROM invitations WHERE invitation_id = $1", inv2.Msg.GetInvitation().GetInvitationId()).Scan(&acceptTime); err != nil {
+		t.Fatal(err)
+	}
+	if acceptTime != nil {
+		t.Fatalf("invitation rejected as already_exists was consumed at %v", acceptTime)
+	}
 	// Revocation and expiry.
 	rev, err := owner.Member.RevokeInvitation(ctx, connect.NewRequest(&sandrunv1.RevokeInvitationRequest{OrganizationId: org.ID, InvitationId: inv2.Msg.GetInvitation().GetInvitationId()}))
 	if err != nil || rev.Msg.GetInvitation().GetState() != sandrunv1.InvitationState_INVITATION_STATE_REVOKED {
@@ -388,6 +398,19 @@ func TestInvitationsAndMembers(t *testing.T) {
 	up, err := env.User(org.Admin).Member.UpdateMemberRole(ctx, connect.NewRequest(&sandrunv1.UpdateMemberRoleRequest{OrganizationId: org.ID, UserId: "carol", Role: sandrunv1.Role_ROLE_ADMIN}))
 	if err != nil || up.Msg.GetMember().GetRole() != sandrunv1.Role_ROLE_ADMIN {
 		t.Fatalf("update role: %v %v", up, err)
+	}
+	// All three RPCs report the same stored join time for one membership.
+	var listed *sandrunv1.Member
+	for _, m := range members.Msg.GetMembers() {
+		if m.GetUserId() == "carol" {
+			listed = m
+		}
+	}
+	accepted := acc.Msg.GetMember().GetJoinTime()
+	if listed == nil || accepted.GetNanos()%1000 != 0 ||
+		listed.GetJoinTime().GetSeconds() != accepted.GetSeconds() || listed.GetJoinTime().GetNanos() != accepted.GetNanos() ||
+		up.Msg.GetMember().GetJoinTime().GetSeconds() != accepted.GetSeconds() || up.Msg.GetMember().GetJoinTime().GetNanos() != accepted.GetNanos() {
+		t.Fatalf("join time: accept %v, list %v, update %v, want identical microsecond values", accepted, listed.GetJoinTime(), up.Msg.GetMember().GetJoinTime())
 	}
 	_, err = env.User(org.Admin).Member.UpdateMemberRole(ctx, connect.NewRequest(&sandrunv1.UpdateMemberRoleRequest{OrganizationId: org.ID, UserId: org.Owner, Role: sandrunv1.Role_ROLE_MEMBER}))
 	wantCode(t, "owner role change", err, connect.CodePermissionDenied)

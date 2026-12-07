@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -324,27 +326,39 @@ func closeLockObserver(observer *pgx.Conn) {
 	_ = observer.Close(ctx)
 }
 
+// lockQueryFunc runs one observation query and returns pgx.ErrNoRows when no waiter matches.
+// pollLockWaiter and checkUnobservedLock take it as a seam, so tests can script query outcomes
+// and deadlines without PostgreSQL.
+type lockQueryFunc func(ctx context.Context) (uint32, error)
+
 // pollLockWaiter queries until it finds a matching waiter or ctx ends. It also returns how
 // many queries completed with no matching row, so a caller that expects no match can tell a
 // real negative observation from a deadline that expired before any query finished.
 func pollLockWaiter(ctx context.Context, observer *pgx.Conn, wait lockWait) (uint32, int, error) {
+	return pollLockQuery(ctx, func(ctx context.Context) (uint32, error) {
+		return queryLockWaiter(ctx, observer, wait)
+	}, wait)
+}
+
+// pollLockQuery implements pollLockWaiter on a query function. It handles the outcome of each
+// query before it consults ctx, because a query that completed (with a waiter PID or with an
+// independent error) before the deadline must not be replaced by the deadline error when the
+// goroutine resumes after the deadline.
+func pollLockQuery(ctx context.Context, query lockQueryFunc, wait lockWait) (uint32, int, error) {
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	noMatchQueries := 0
 	for {
-		pid, err := queryLockWaiter(ctx, observer, wait)
-		if errors.Is(err, pgx.ErrNoRows) {
-			noMatchQueries++
-		}
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return 0, noMatchQueries, wait.failure(ctxErr)
-		}
-		if err == nil {
+		pid, err := query(ctx)
+		switch {
+		case err == nil:
 			return pid, noMatchQueries, nil
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
+		case !errors.Is(err, pgx.ErrNoRows):
+			// This includes a query that the context interrupted: its error wraps the
+			// context error and does not count as a completed no-match query.
 			return 0, noMatchQueries, wait.failure(err)
 		}
+		noMatchQueries++
 		select {
 		case <-ctx.Done():
 			return 0, noMatchQueries, wait.failure(ctx.Err())
@@ -357,14 +371,54 @@ func pollLockWaiter(ctx context.Context, observer *pgx.Conn, wait lockWait) (uin
 func queryLockWaiter(ctx context.Context, observer *pgx.Conn, wait lockWait) (uint32, error) {
 	var pid uint32
 	// Each query runs outside a transaction so it sees a fresh activity snapshot.
+	//
+	// pg_stat_activity.query holds the statement text that the client sent. With the default
+	// extended protocol that is the statement with its $n placeholders, which starts_with
+	// matches. Under default_query_exec_mode=simple_protocol pgx sends each argument as a
+	// literal instead, so the second alternative matches the rendered form of a prefix that
+	// contains placeholders.
 	err := observer.QueryRow(ctx, `
 		SELECT pid FROM pg_stat_activity
 		WHERE datname = current_database() AND wait_event_type = 'Lock'
 		  AND $1 = ANY(pg_blocking_pids(pid))
 		  AND ($2::int = 0 OR pid = $2)
-		  AND starts_with(query, $3) AND pid <> $4
-		LIMIT 1`, wait.blockerPID, wait.waiterPID, wait.queryPrefix, wait.excludeWaiterPID).Scan(&pid)
+		  AND (starts_with(query, $3) OR ($5::text <> '' AND query ~ $5::text))
+		  AND pid <> $4
+		LIMIT 1`, wait.blockerPID, wait.waiterPID, wait.queryPrefix, wait.excludeWaiterPID,
+		wait.simpleProtocolPattern()).Scan(&pid)
 	return pid, err
+}
+
+var (
+	// placeholderPattern matches the $n parameter markers in a statement prefix.
+	placeholderPattern = regexp.MustCompile(`\$[0-9]+`)
+
+	// simpleProtocolLiteral matches one argument as pgx v5 renders it into the statement text
+	// under simple protocol: a quoted string or bytea literal (with doubled quotes), a number,
+	// a boolean or null. Timestamps render as quoted strings.
+	simpleProtocolLiteral = `(?:'(?:[^']|'')*'|-?[0-9][0-9.eE+-]*|null|true|false)`
+)
+
+// simpleProtocolPattern returns a POSIX regular expression that matches the statement text
+// that pgx sends under simple protocol for queryPrefix. It anchors at the start of the text,
+// keeps the fixed text between and after the parameters exact, and lets each $n match a
+// rendered literal with the whitespace that pgx adds around it. It returns an empty string
+// when queryPrefix has no placeholder, so a literal prefix keeps its plain prefix semantics.
+func (wait lockWait) simpleProtocolPattern() string {
+	locations := placeholderPattern.FindAllStringIndex(wait.queryPrefix, -1)
+	if len(locations) == 0 {
+		return ""
+	}
+	var pattern strings.Builder
+	pattern.WriteByte('^')
+	last := 0
+	for _, loc := range locations {
+		pattern.WriteString(regexp.QuoteMeta(wait.queryPrefix[last:loc[0]]))
+		pattern.WriteString(`\s*` + simpleProtocolLiteral + `\s*`)
+		last = loc[1]
+	}
+	pattern.WriteString(regexp.QuoteMeta(wait.queryPrefix[last:]))
+	return pattern.String()
 }
 
 func (wait lockWait) failure(err error) error {

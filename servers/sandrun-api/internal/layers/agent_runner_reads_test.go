@@ -5,7 +5,9 @@ package layers_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -51,6 +53,12 @@ func TestCursorRunnerGuestReadRecovery(t *testing.T) {
 				var armed atomic.Bool
 				var requestReads atomic.Int32
 				blocked, resume := make(chan struct{}), make(chan struct{})
+				// The traced query holds an application-pool connection until the
+				// gate opens. Open it when the fixture fails too, so the query does
+				// not wait for the test shutdown. The normal release stays after the
+				// update and the vendor claim check.
+				openResume := sync.OnceFunc(func() { close(resume) })
+				defer openResume()
 				query := " FROM requests WHERE organization_id = $1 AND request_id = $2"
 				if tc.profile {
 					query = " FROM runner_profiles WHERE organization_id = $1 AND runner_profile_id = $2"
@@ -110,13 +118,13 @@ func TestCursorRunnerGuestReadRecovery(t *testing.T) {
 				})
 				if tc.state == warm {
 					enableWarmProfiles(t, w.workWorld, w.profileID)
-					eventually(t, "an unbound warm runner", func() bool {
+					eventuallyCtx(t, "an unbound warm runner", func(ctx context.Context) (bool, error) {
 						var ready bool
-						err := w.env.DB.Pool.QueryRow(t.Context(), `
+						err := w.env.DB.Pool.QueryRow(ctx, `
 						SELECT EXISTS (SELECT FROM runners
 							WHERE runner_profile_id = $1 AND state = $2 AND request_id IS NULL)`,
 							w.profileID, warm).Scan(&ready)
-						return err == nil && ready
+						return ready, err
 					})
 				}
 				// The fake sends the `created` event only to open streams, and the
@@ -149,14 +157,17 @@ func TestCursorRunnerGuestReadRecovery(t *testing.T) {
 				if runnerState != tc.state || sandboxID == "" {
 					t.Fatalf("unexpected runner before the fault: state %v, sandbox %q", runnerState, sandboxID)
 				}
-				if _, err := w.env.DB.Pool.Exec(t.Context(), "UPDATE requests SET start_attempts = 3 WHERE request_id = $1", requestID); err != nil {
+				if err := withinPhase(observeBudget, "setting the start attempts before the resume", func(ctx context.Context) error {
+					_, err := w.env.DB.Pool.Exec(ctx, "UPDATE requests SET start_attempts = 3 WHERE request_id = $1", requestID)
+					return err
+				}); err != nil {
 					t.Fatal(err)
 				}
 				worker, held := fake.Claim(key)
 				if !held {
 					t.Fatal("Cursor did not hold the original claim")
 				}
-				close(resume)
+				openResume()
 				// observe reads the request and its runner through the environment
 				// pool until want holds; it stays bounded when the app pool has one
 				// connection.
@@ -206,9 +217,15 @@ func TestCursorRunnerGuestReadRecovery(t *testing.T) {
 					recovered.attempts != 3 || recovered.requestState != sandrunv1.RequestState_REQUEST_STATE_STARTING {
 					t.Fatalf("the retry changed the runner, sandbox, or request: %+v", recovered)
 				}
-				claim, err := w.l.Agents.Claim(t.Context(), requestID)
-				if err != nil || claim.State != agent.ClaimHeld || claim.WorkerID != worker || fake.ReleaseAttempts(key) != 0 {
-					t.Fatalf("the retry changed the claim: %+v, %v", claim, err)
+				var claim *agent.Claim
+				if err := withinPhase(observeBudget, "reading the claim after the recovery", func(ctx context.Context) (err error) {
+					claim, err = w.l.Agents.Claim(ctx, requestID)
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if claim.State != agent.ClaimHeld || claim.WorkerID != worker || fake.ReleaseAttempts(key) != 0 {
+					t.Fatalf("the retry changed the claim: %+v", claim)
 				}
 				if fake.ClaimCount(key) != 1 || w.fake.Calls("DeleteSandbox") != 0 {
 					t.Fatal("the retry reclaimed the request or deleted a sandbox")
@@ -221,6 +238,18 @@ func TestCursorRunnerGuestReadRecovery(t *testing.T) {
 			})
 		}
 	}
+}
+
+// withinPhase runs one phase of a fixture under its own context, which ends
+// after budget, and names the phase in the error. A stalled checkout or SQL
+// statement then fails the phase at its deadline instead of at the test end.
+func withinPhase(budget time.Duration, phase string, fn func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
+	defer cancel()
+	if err := fn(ctx); err != nil {
+		return fmt.Errorf("%s: %w", phase, err)
+	}
+	return nil
 }
 
 type guestReadTracer func(context.Context, pgx.TraceQueryStartData)

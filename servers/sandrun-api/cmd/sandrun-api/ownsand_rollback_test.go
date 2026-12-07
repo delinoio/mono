@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"net"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,42 +16,154 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db/dbtest"
 )
 
-func TestOwnSandRollbackReturnsWhileStartupPreconnectStalls(t *testing.T) {
-	t.Parallel()
+// stalledPostgresServer accepts TCP connections and never answers the
+// PostgreSQL handshake. It reports each connection once the client's startup
+// message has arrived, so a test knows that the connection reached the
+// unanswered handshake and not only the TCP accept queue.
+type stalledPostgresServer struct {
+	addr string
 
+	listener  net.Listener
+	done      chan struct{}
+	handshake chan string
+
+	mu    sync.Mutex
+	conns []net.Conn
+	wg    sync.WaitGroup
+}
+
+func newStalledPostgresServer(t *testing.T) *stalledPostgresServer {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	done := make(chan struct{})
-	t.Cleanup(func() {
-		close(done)
-		_ = ln.Close()
-	})
-	go func() {
-		for {
-			conn, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				<-done
-				_ = conn.Close()
-			}()
+	s := &stalledPostgresServer{
+		addr:      ln.Addr().String(),
+		listener:  ln,
+		done:      make(chan struct{}),
+		handshake: make(chan string, 64),
+	}
+	s.wg.Add(1)
+	go s.acceptLoop()
+	// Release every socket and join every goroutine, also when the test fails.
+	t.Cleanup(s.close)
+	return s
+}
+
+func (s *stalledPostgresServer) acceptLoop() {
+	defer s.wg.Done()
+	for {
+		conn, err := s.listener.Accept()
+		if err != nil {
+			return
 		}
-	}()
-	url := "postgres://sandrun:fixture-password@" + ln.Addr().String() +
+		s.mu.Lock()
+		s.conns = append(s.conns, conn)
+		s.mu.Unlock()
+		s.wg.Add(1)
+		go s.stall(conn)
+	}
+}
+
+// stall reads the first byte of the startup message, reports the connection
+// and then holds it open without replying until the server closes.
+func (s *stalledPostgresServer) stall(conn net.Conn) {
+	defer s.wg.Done()
+	var first [1]byte
+	if _, err := conn.Read(first[:]); err != nil {
+		return
+	}
+	select {
+	case s.handshake <- conn.RemoteAddr().String():
+	default:
+	}
+	<-s.done
+}
+
+func (s *stalledPostgresServer) close() {
+	close(s.done)
+	_ = s.listener.Close()
+	s.mu.Lock()
+	for _, conn := range s.conns {
+		_ = conn.Close()
+	}
+	s.mu.Unlock()
+	s.wg.Wait()
+}
+
+// waitForHandshakes waits until n distinct connections have sent their
+// startup message and are waiting for an answer that never comes.
+func (s *stalledPostgresServer) waitForHandshakes(n int, timeout time.Duration) (int, bool) {
+	seen := make(map[string]struct{})
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	for len(seen) < n {
+		select {
+		case addr := <-s.handshake:
+			seen[addr] = struct{}{}
+		case <-deadline.C:
+			return len(seen), false
+		}
+	}
+	return len(seen), true
+}
+
+// TestOwnSandRollbackReturnsWhileStartupPreconnectStalls cancels the helper
+// after two startup connections are stuck in the PostgreSQL handshake: the
+// foreground ping and the background preconnect of pool_min_conns=1. A pool
+// without the preconnect reaches only one stalled handshake, so the readiness
+// wait fails the test instead of passing on the foreground ping alone.
+func TestOwnSandRollbackReturnsWhileStartupPreconnectStalls(t *testing.T) {
+	t.Parallel()
+
+	const (
+		wantHandshakes   = 2
+		readinessTimeout = 10 * time.Second
+		returnTimeout    = 10 * time.Second
+	)
+	server := newStalledPostgresServer(t)
+	url := "postgres://sandrun:fixture-password@" + server.addr +
 		"/sandrun?sslmode=disable&connect_timeout=60&pool_min_conns=1"
 
-	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	results := make(chan string, 1)
+	go func() { results <- ownSandRollback(ctx, []string{"status"}, url, "") }()
+	// Join the helper before the fixture closes, even when the test fails.
+	var result string
+	returned := false
+	defer func() {
+		cancel()
+		if !returned {
+			<-results
+		}
+	}()
+
+	if got, ok := server.waitForHandshakes(wantHandshakes, readinessTimeout); !ok {
+		t.Fatalf("%d startup connections reached the unanswered handshake within %v, want %d",
+			got, readinessTimeout, wantHandshakes)
+	}
+	select {
+	case result = <-results:
+		returned = true
+		t.Fatalf("ownSandRollback returned %q before the cancellation while the handshakes were withheld", result)
+	default:
+	}
+
 	start := time.Now()
-	result := ownSandRollback(ctx, []string{"status"}, url, "")
+	cancel()
+	select {
+	case result = <-results:
+		returned = true
+	case <-time.After(returnTimeout):
+		t.Fatalf("ownSandRollback did not return within %v after the cancellation, want it before the pool connect timeout", returnTimeout)
+	}
 	if result != "database-error" {
 		t.Errorf("result = %q, want database-error", result)
 	}
-	if elapsed := time.Since(start); elapsed > 10*time.Second {
-		t.Fatalf("ownSandRollback returned after %v, want it before the pool connect timeout", elapsed)
+	if elapsed := time.Since(start); elapsed > returnTimeout {
+		t.Errorf("ownSandRollback returned %v after the cancellation, want within %v", elapsed, returnTimeout)
 	}
 }
 

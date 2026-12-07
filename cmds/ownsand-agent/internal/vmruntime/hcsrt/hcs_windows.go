@@ -244,6 +244,74 @@ func hcsWaitOperation(name string, op uintptr, timeout time.Duration) (string, e
 	return doc, nil
 }
 
+// hcsNative groups the native operation calls of hcsRunContext. Tests replace
+// nativeOperations to run the wait without an HCS.
+type hcsNative struct {
+	// create returns a new operation handle.
+	create func() (uintptr, error)
+	// close releases the operation handle. hcsRunContext calls it once per
+	// created operation.
+	close func(op uintptr)
+	// wait waits at most timeout on op and returns the HRESULT and result
+	// document of that wait.
+	wait func(op uintptr, timeout time.Duration) opWaitResult
+	// now is the clock of the wait budget and of the context deadline check.
+	now func() time.Time
+}
+
+// nativeOperations is the production hcsNative.
+var nativeOperations = hcsNative{
+	create: func() (uintptr, error) {
+		op, _, e := procHcsCreateOperation.Call(0, 0)
+		if op == 0 {
+			return 0, fmt.Errorf("hcsrt: HcsCreateOperation: %w", e)
+		}
+		return op, nil
+	},
+	close: func(op uintptr) { procHcsCloseOperation.Call(op) },
+	wait: func(op uintptr, timeout time.Duration) opWaitResult {
+		var result *uint16
+		hr, _, _ := procHcsWaitForOperationResult.Call(op, uintptr(timeout/time.Millisecond), uintptr(unsafe.Pointer(&result)))
+		return opWaitResult{doc: takeString(result), hr: uint32(hr)}
+	},
+	now: time.Now,
+}
+
+// hcsRunContext is hcsRun that observes ctx. It starts no native call when ctx
+// ended before the call. Otherwise it waits on the one operation in slices of
+// opWaitInterval and returns the context error when ctx ends between slices,
+// so a canceled caller is held for at most one slice. The operation handle is
+// closed once on every exit. The total wait keeps the hcsOperationTimeout of
+// hcsRun, and the final timeout is an hcsError that keeps the last HCS
+// diagnostic document.
+//
+// HcsCancelOperation returns E_NOTIMPL, so the operation itself keeps running
+// after the context ends; callers use it only for read-only queries.
+func hcsRunContext(ctx context.Context, name string, call func(op uintptr) uintptr) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	native := nativeOperations
+	op, err := native.create()
+	if err != nil {
+		return "", err
+	}
+	defer native.close(op)
+	if hr := call(op); failed(hr) {
+		return "", &hcsError{op: name, hr: uint32(hr)}
+	}
+	res, err := waitOperationContext(ctx, func(timeout time.Duration) opWaitResult {
+		return native.wait(op, timeout)
+	}, native.now, opWaitInterval, hcsOperationTimeout, hrOperationTimeout)
+	if err != nil {
+		return "", err
+	}
+	if failed(uintptr(res.hr)) {
+		return "", &hcsError{op: name, hr: res.hr, result: res.doc, waited: true}
+	}
+	return res.doc, nil
+}
+
 // pendingCreate is an HcsCreateComputeSystem call that the HCS accepted but
 // whose wait ended without a result. Closing the operation handle does not
 // cancel the create, so the compute system may still appear. The runtime keeps
@@ -573,12 +641,37 @@ func confirmedSystemExit(id string, list []systemProperties) (bool, error) {
 	}
 }
 
-// enumerateSystems lists the compute systems of owner.
-func enumerateSystems(owner string) ([]systemProperties, error) {
-	return querySystems(map[string][]string{"Owners": {owner}}, time.Time{})
+// enumerateSystems lists the compute systems of owner. ctx ends the wait: see
+// hcsRunContext.
+func enumerateSystems(ctx context.Context, owner string) ([]systemProperties, error) {
+	call, err := systemQueryCall(map[string][]string{"Owners": {owner}})
+	if err != nil {
+		return nil, err
+	}
+	doc, err := hcsRunContext(ctx, hcsEnumerateName, call)
+	if err != nil {
+		return nil, err
+	}
+	return decodeSystemList(doc)
 }
 
+const hcsEnumerateName = "HcsEnumerateComputeSystems"
+
 func querySystems(query map[string][]string, deadline time.Time) ([]systemProperties, error) {
+	call, err := systemQueryCall(query)
+	if err != nil {
+		return nil, err
+	}
+	doc, err := hcsRunWithin(hcsEnumerateName, deadline, call)
+	if err != nil {
+		return nil, err
+	}
+	return decodeSystemList(doc)
+}
+
+// systemQueryCall returns the native call that starts the enumeration of
+// query on an operation.
+func systemQueryCall(query map[string][]string) (func(op uintptr) uintptr, error) {
 	q, err := json.Marshal(query)
 	if err != nil {
 		return nil, err
@@ -587,12 +680,8 @@ func querySystems(query map[string][]string, deadline time.Time) ([]systemProper
 	if err != nil {
 		return nil, err
 	}
-	doc, err := hcsRunWithin("HcsEnumerateComputeSystems", deadline, func(op uintptr) uintptr {
+	return func(op uintptr) uintptr {
 		hr, _, _ := procHcsEnumerateComputeSystems.Call(uintptr(unsafe.Pointer(qp)), op)
 		return hr
-	})
-	if err != nil {
-		return nil, err
-	}
-	return decodeSystemList(doc)
+	}, nil
 }

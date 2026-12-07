@@ -426,7 +426,13 @@ func TestCodexSessionFailedReleasesComputeDuringDispatch(t *testing.T) {
 
 func TestCodexSessionFailedReleasesComputeAfterRedelivery(t *testing.T) {
 	t.Parallel()
-	w := newCodexWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	// No claim round runs: a startup poll that holds the claim in memory
+	// could read the failed session during the replay check and raise the
+	// read counter. The dispatcher and the runner reconciler stay active, so
+	// the redelivery still ends in the automatic runner deletion.
+	timing := fastAgentTiming()
+	timing.DisableClaimPolling = true
+	w := newCodexWorldWithTiming(t, sandrunv1.GuestOs_GUEST_OS_LINUX, timing)
 	ctx := t.Context()
 	const sid = "sess_rollback"
 	w.openai.AddSession(sid, "ccarenv_rollback")
@@ -485,8 +491,11 @@ func TestCodexSessionFailedReleasesComputeAfterRedelivery(t *testing.T) {
 	if code := w.deliver(t, deliveryID, body); code != http.StatusOK || w.openai.Reads() != reads {
 		t.Fatalf("duplicate delivery: status=%d, reads=%d -> %d", code, reads, w.openai.Reads())
 	}
-	if code := w.deliver(t, "wh_terminal", body); code != http.StatusOK {
-		t.Fatal(code)
+	// Positive control: a delivery with another ID is not a replay, so it
+	// reads the session once and leaves the request terminal.
+	reads = w.openai.Reads()
+	if code := w.deliver(t, "wh_terminal", body); code != http.StatusOK || w.openai.Reads() != reads+1 {
+		t.Fatalf("delivery for the terminal request: status=%d, reads=%d -> %d, want 200 and one more read", code, reads, w.openai.Reads())
 	}
 	if w.request(t, id).GetState() != sandrunv1.RequestState_REQUEST_STATE_FAILED {
 		t.Fatal("delivery for the terminal request changed its outcome")

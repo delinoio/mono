@@ -36,6 +36,8 @@ func TestMacOSStaleBuildRemoval(t *testing.T) {
 		inventory func(t *testing.T, build string) string
 		infoErr   error
 		wantErr   string
+		// namesMount requires the error to quote the first reported mount path.
+		namesMount bool
 	}{
 		{name: "active Data mount", mountPath: "mnt", wantErr: "is still active"},
 		{name: "mount at staging root", mountPath: ".", wantErr: "is still active"},
@@ -96,6 +98,15 @@ func TestMacOSStaleBuildRemoval(t *testing.T) {
 		{name: "vanished mount below a symlink into staging", mountList: func(t *testing.T, build string) []string {
 			return []string{filepath.Join(macOSTestSymlink(t, filepath.Join(build, "mnt")), "vanished")}
 		}, wantErr: "verify host mount point"},
+		{name: "readable alias below staging", mountList: func(t *testing.T, build string) []string {
+			return []string{macOSTestSymlink(t, filepath.Join(build, "mnt"))}
+		}, wantErr: "is still active", namesMount: true},
+		{name: "readable alias to the staging root", mountList: func(t *testing.T, build string) []string {
+			return []string{macOSTestSymlink(t, build)}
+		}, wantErr: "is still active", namesMount: true},
+		{name: "readable alias to an unrelated directory", mountList: func(t *testing.T, build string) []string {
+			return []string{macOSTestSymlink(t, build+"-other")}
+		}},
 		{name: "active mount after an unrelated mount vanished", mountList: func(_ *testing.T, build string) []string {
 			return []string{filepath.Join(build+"-other", "vanished"), filepath.Join(build, "mnt")}
 		}, wantSkip: true, wantErr: "is still active"},

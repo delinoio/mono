@@ -4,7 +4,9 @@ package relay
 
 import (
 	"context"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/delinoio/mono/go/ownsand/datapath"
@@ -13,15 +15,75 @@ import (
 
 const execProbeTimeout = 2 * time.Second
 
-func receiveProbeTime(t *testing.T, ch <-chan time.Time, stage string) time.Time {
+// receiveProbeTime waits for one observation on ch. A probe channel that is
+// closed without a value means the watched frame never reached the stage, so
+// the zero time a plain receive would return must not stand in for a real
+// observation: that would let an ordering assertion pass or fail on a bogus
+// timestamp. The fake-able fatalfer lets a control test observe the failure.
+func receiveProbeTime(t fatalfer, ch <-chan time.Time, stage string) time.Time {
 	t.Helper()
 	select {
-	case at := <-ch:
+	case at, ok := <-ch:
+		if !ok {
+			t.Fatalf("the %s observation channel closed without a timestamp (the Exec frame never reached the %s stage)", stage, stage)
+			return time.Time{}
+		}
 		return at
 	case <-time.After(execProbeTimeout):
 		t.Fatalf("timed out waiting for the %s observation", stage)
 		return time.Time{}
 	}
+}
+
+func TestReceiveProbeTimeRejectsClosedEmptyChannel(t *testing.T) {
+	t.Parallel()
+	ch := make(chan time.Time)
+	close(ch)
+	rec := &recordingFatalfer{}
+	if got := receiveProbeTime(rec, ch, "enqueue"); !got.IsZero() {
+		t.Fatalf("receiveProbeTime = %v, want the zero time after the failure", got)
+	}
+	if len(rec.messages) != 1 || !strings.Contains(rec.messages[0], "enqueue") ||
+		!strings.Contains(rec.messages[0], "closed without a timestamp") {
+		t.Fatalf("diagnostics = %q, want one closed-channel diagnostic naming the enqueue stage", rec.messages)
+	}
+}
+
+func TestReceiveProbeTimeReturnsBufferedValueFromClosedChannel(t *testing.T) {
+	t.Parallel()
+	want := time.Unix(1700000000, 0)
+	ch := make(chan time.Time, 1)
+	ch <- want
+	close(ch)
+	rec := &recordingFatalfer{}
+	if got := receiveProbeTime(rec, ch, "send"); !got.Equal(want) {
+		t.Fatalf("receiveProbeTime = %v, want %v", got, want)
+	}
+	if len(rec.messages) != 0 {
+		t.Fatalf("diagnostics = %q, want none for a buffered value", rec.messages)
+	}
+	// The value is consumed once; the closed channel then reports a failure.
+	if got := receiveProbeTime(rec, ch, "send"); !got.IsZero() || len(rec.messages) != 1 {
+		t.Fatalf("second receive = %v with diagnostics %q, want the zero time and one diagnostic", got, rec.messages)
+	}
+}
+
+func TestReceiveProbeTimeKeepsTimeoutForOpenChannel(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		rec := &recordingFatalfer{}
+		start := time.Now()
+		got := receiveProbeTime(rec, make(chan time.Time), "send")
+		if !got.IsZero() {
+			t.Fatalf("receiveProbeTime = %v, want the zero time after the timeout", got)
+		}
+		if elapsed := time.Since(start); elapsed != execProbeTimeout {
+			t.Fatalf("waited %v, want %v", elapsed, execProbeTimeout)
+		}
+		if len(rec.messages) != 1 || !strings.Contains(rec.messages[0], "timed out waiting for the send observation") {
+			t.Fatalf("diagnostics = %q, want one timeout diagnostic", rec.messages)
+		}
+	})
 }
 
 // The enqueue observation is published at queue insertion, so it is available
