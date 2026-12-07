@@ -1676,6 +1676,9 @@ describe("NumberInput", () => {
     expect(control).toMatch(/height: auto;/);
     expect(control).toContain("margin-inline: 0;");
     expect(block(".dui-number-input-button")).toMatch(/height: auto;/);
+    // height: auto only fills the 44px group when the group stretches its
+    // parts across the cross axis.
+    expect(block(".dui-number-input-group")).toContain("align-items: stretch;");
   });
 
   test("keeps the group as wide as its parts inside a flex root", () => {
