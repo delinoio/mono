@@ -618,6 +618,7 @@ describe("Slider", () => {
       fireEvent.keyDown(thumb, { key: "ArrowRight" });
     });
     expect(values).toEqual([41]);
+    expect((thumb as HTMLInputElement).value).toBe("41");
   });
 
   test("keeps the step grid for 16-digit values with a step above one", async () => {
