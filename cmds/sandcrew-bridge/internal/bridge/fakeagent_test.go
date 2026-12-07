@@ -86,6 +86,9 @@ type fakeAgent struct {
 	killDelay time.Duration
 	// holdMethod is observed on methodHeld without sending a reply.
 	holdMethod string
+	// exitOnMethod ends the process, with exit code 9 and no reply, when the
+	// agent receives this method.
+	exitOnMethod string
 	// resumeCapability overrides the `sessionCapabilities.resume` value of
 	// the initialize reply when set; the default is an empty object.
 	resumeCapability any
@@ -324,6 +327,10 @@ func (f *fakeAgent) modeState() map[string]any {
 func (f *fakeAgent) handle(m rpc, promptCancel chan struct{}) {
 	if m.Method == f.holdMethod {
 		close(f.methodHeld)
+		return
+	}
+	if f.exitOnMethod != "" && m.Method == f.exitOnMethod {
+		f.exit(9, "")
 		return
 	}
 	switch m.Method {
