@@ -242,6 +242,10 @@ type fakeCP struct {
 	relayLog    []string
 	relayExecs  []*ownsandv1.ExecRequest
 	readOffsets []int64
+	// relayWriteIDs records the write_id of every relay WriteFile request on
+	// arrival, before the relay script can fail it, so a retry that the relay
+	// failed is observed too. Guarded by mu.
+	relayWriteIDs []string
 
 	relayAttaches []*ownsandv1.AttachExecRequest
 	// held records every held (holdOpen or keepalivesOnly) relay stream
@@ -429,6 +433,14 @@ func (cp *fakeCP) relayReadOffsets() []int64 {
 	cp.mu.Lock()
 	defer cp.mu.Unlock()
 	return append([]int64(nil), cp.readOffsets...)
+}
+
+// relayWriteIDsSeen returns the write_id of every relay WriteFile request in
+// arrival order, including the requests that the relay script failed.
+func (cp *fakeCP) relayWriteIDsSeen() []string {
+	cp.mu.Lock()
+	defer cp.mu.Unlock()
+	return append([]string(nil), cp.relayWriteIDs...)
 }
 
 func (cp *fakeCP) authRequests() []*ownsandv1.AuthorizeRelayRequest {
@@ -1262,6 +1274,9 @@ func (f *fakeRelay) ReadFile(ctx context.Context, req *connect.Request[ownsandv1
 func (f *fakeRelay) WriteFile(_ context.Context, req *connect.Request[ownsandv1.WriteFileRequest]) (*connect.Response[ownsandv1.WriteFileResponse], error) {
 	req.Msg.SandboxId = canonicalFakeID(req.Msg.GetSandboxId())
 	req.Msg.WriteId = canonicalFakeID(req.Msg.GetWriteId())
+	f.cp.mu.Lock()
+	f.cp.relayWriteIDs = append(f.cp.relayWriteIDs, req.Msg.GetWriteId())
+	f.cp.mu.Unlock()
 	g, act, err := f.begin("WriteFile", req.Header(), ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_WRITE_FILE)
 	if err != nil {
 		return nil, err

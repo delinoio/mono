@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { create } from "@bufbuild/protobuf";
+import { clone, create } from "@bufbuild/protobuf";
 import {
   type Client,
   Code,
@@ -44,6 +44,7 @@ import {
   type CreateSandboxRequest,
   CreateSandboxRequestSchema,
   type CreateSandboxResponse,
+  PlacementSchema,
   SandboxService,
 } from "@delino/ownsand-protos/v1/sandbox_pb";
 import {
@@ -290,7 +291,16 @@ export class OwnSandClient {
       },
       idleTtl: durationFromMs(input.idleTtl),
       maxTtl: durationFromMs(input.maxTtl),
-      placement: input.placement,
+      // Detach the placement from the caller. `create` keeps a typed message
+      // by reference, so a later caller change to it would change the body of
+      // every retry that re-encodes this request under the same idempotency
+      // key. `create` converts a plain object, and `clone` copies a typed
+      // message with its unknown fields. An absent placement stays absent and
+      // an empty one stays an empty message.
+      placement:
+        input.placement === undefined
+          ? undefined
+          : clone(PlacementSchema, create(PlacementSchema, input.placement)),
       network:
         input.network === undefined ? undefined : { mode: input.network },
       labels: { ...input.labels },
