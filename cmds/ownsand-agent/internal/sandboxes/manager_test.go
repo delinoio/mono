@@ -2690,9 +2690,7 @@ func TestSurvivingVMIsStoppedAtStart(t *testing.T) {
 func TestLostVM(t *testing.T) {
 	e := newEnv(t)
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
-	e.rt.mu.Lock()
-	e.rt.vms[id].stop()
-	e.rt.mu.Unlock()
+	e.stopVM(id)
 	waitState(t, e.m, id, ownsandv1.SandboxState_SANDBOX_STATE_FAILED)
 	if endReason(e.m, id) != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE {
 		t.Fatal("lost VM reason")
@@ -2704,10 +2702,15 @@ func TestLostVM(t *testing.T) {
 // DELETING with the ending flag cleared and the runtime Delete was called once.
 func (e *env) loseVMWithFailedEnd(id string) {
 	e.t.Helper()
+	// Look the VM up before the runtime lock: a missing VM fails the test
+	// without holding the lock or changing the delete counters. The counters
+	// and the VM exit stay in one critical section, so the exit watcher cannot
+	// observe the exit with stale counters.
+	vm := e.vm(id)
 	e.rt.mu.Lock()
 	e.rt.deleteFails = 1
 	e.rt.deleteCalls = 0
-	e.rt.vms[id].stop()
+	vm.stop()
 	e.rt.mu.Unlock()
 	waitFor(e.t, func() bool {
 		e.rt.mu.Lock()
@@ -2980,9 +2983,7 @@ func TestCreateRunningRecordFailureStillWatchesVM(t *testing.T) {
 	}
 	// Once the store works again, the VM exit ends the record.
 	unblockRecord(t, e.st, id)
-	e.rt.mu.Lock()
-	e.rt.vms[id].stop()
-	e.rt.mu.Unlock()
+	e.stopVM(id)
 	waitState(t, e.m, id, ownsandv1.SandboxState_SANDBOX_STATE_FAILED)
 	if endReason(e.m, id) != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE {
 		t.Fatal("lost VM reason")
@@ -3104,9 +3105,7 @@ func TestCreateRejectsVMExitBeforeRunningRecordRetry(t *testing.T) {
 		if attempt != 1 || !willRetry {
 			t.Fatalf("attempt %d willRetry %v, want the first failure with a retry", attempt, willRetry)
 		}
-		e.rt.mu.Lock()
-		e.rt.vms[id].stop()
-		e.rt.mu.Unlock()
+		e.stopVM(id)
 		restore()
 	}
 
@@ -3152,9 +3151,7 @@ func TestCreateFailsWhenVMExitsDuringRunningSave(t *testing.T) {
 		e.m.afterRunningSave = nil
 		// The hook runs under m.mu right after the RUNNING save succeeded.
 		savedRevision = persistedRecord(t, e.st, id).Revision
-		e.rt.mu.Lock()
-		e.rt.vms[id].stop()
-		e.rt.mu.Unlock()
+		e.stopVM(id)
 	}
 
 	entry, err := e.m.Create(t.Context(), cmd)
@@ -3196,9 +3193,7 @@ func TestCreateRestoresPublishedRecordWhenExitedVMEndFails(t *testing.T) {
 	e.m.afterRunningSave = func() {
 		e.m.afterRunningSave = nil
 		savedRevision = persistedRecord(t, e.st, id).Revision
-		e.rt.mu.Lock()
-		e.rt.vms[id].stop()
-		e.rt.mu.Unlock()
+		e.stopVM(id)
 		// The next revision write, the first end commit, fails.
 		restore = failRevisions(t, e.st)
 	}
@@ -3395,9 +3390,7 @@ func TestRemovalOwnsTeardownAfterRunningRecordSaveFails(t *testing.T) {
 				if tc.attempts == 1 {
 					// An unexpected VM exit during removal must leave
 					// runtime cleanup with removal too.
-					e.rt.mu.Lock()
-					e.rt.vms[id].stop()
-					e.rt.mu.Unlock()
+					e.stopVM(id)
 					synctest.Wait()
 				}
 				if calls := e.rt.deleteCallCount(); calls != 0 {
@@ -4129,9 +4122,7 @@ func TestResendTerminalUpdateAfterTTL(t *testing.T) {
 func TestResendTerminalUpdateAfterLostVM(t *testing.T) {
 	e := newEnv(t)
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
-	e.rt.mu.Lock()
-	e.rt.vms[id].stop()
-	e.rt.mu.Unlock()
+	e.stopVM(id)
 	waitState(t, e.m, id, ownsandv1.SandboxState_SANDBOX_STATE_FAILED)
 	requireTerminalResend(t, e, id, ownsandv1.SandboxState_SANDBOX_STATE_FAILED, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE)
 	e.m.AckSandboxUpdate(&ownsandv1.SandboxUpdateAck{SandboxId: id, Revision: e.out.lastEntry(id).GetRevision()})
@@ -4478,10 +4469,7 @@ func TestPauseDoesNotPublishPausedWhenTheVMExitsDuringPause(t *testing.T) {
 	e := newEnv(t)
 	id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
 	e.rt.beforePauseResume = func() {
-		e.rt.mu.Lock()
-		vm := e.rt.vms[id]
-		e.rt.mu.Unlock()
-		vm.stop()
+		e.stopVM(id)
 	}
 	var ce *CommandError
 	_, err := e.m.Pause(context.Background(), &ownsandv1.PauseSandboxCommand{SandboxId: id})
@@ -6589,10 +6577,7 @@ func TestResumeAbortsWhenTheVMExitedBeforeTheCommit(t *testing.T) {
 			sentBefore := e.out.outboxLen()
 			if exited {
 				e.rt.beforePauseResume = func() {
-					e.rt.mu.Lock()
-					vm := e.rt.vms[id]
-					e.rt.mu.Unlock()
-					vm.stop()
+					e.stopVM(id)
 				}
 			}
 
