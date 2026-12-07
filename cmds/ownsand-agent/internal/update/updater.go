@@ -353,13 +353,20 @@ type Updater struct {
 // confirms the recorded installation and
 // restores a verified revocation that applies to the running version.
 func New(opts Options) (*Updater, error) {
+	return newWithFileSeams(opts, os.ReadDir, os.Remove)
+}
+
+// newWithFileSeams is the constructor that New shares with the tests. The
+// tests inject readUpdateDir and removeArtifact so that the startup scan
+// itself, which runs before the constructor returns, can hit a failure.
+func newWithFileSeams(opts Options, readUpdateDir func(string) ([]os.DirEntry, error), removeArtifact func(string) error) (*Updater, error) {
 	if opts.HTTP == nil {
 		opts.HTTP = http.DefaultClient
 	}
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
-	u := &Updater{opts: opts, removeArtifact: os.Remove, readUpdateDir: os.ReadDir, state: ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_UP_TO_DATE, wake: make(chan struct{}, 1)}
+	u := &Updater{opts: opts, removeArtifact: removeArtifact, readUpdateDir: readUpdateDir, state: ownsandv1.AgentUpdateState_AGENT_UPDATE_STATE_UP_TO_DATE, wake: make(chan struct{}, 1)}
 	u.mu.Lock()
 	u.removeAbandonedArtifactsLocked()
 	u.mu.Unlock()
