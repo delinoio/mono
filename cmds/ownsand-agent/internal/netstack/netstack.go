@@ -138,6 +138,11 @@ type Options struct {
 	// resolver answers the gateway DNS server's lookups; tests replace it
 	// and production leaves it nil, which selects the host resolver.
 	resolver upstreamResolver
+	// nameservers returns the host DNS servers ("ip:port") that the gateway
+	// forwards the record types of dnsforward.go to. Tests replace it;
+	// production leaves it nil, which selects hostNameservers, itself nil
+	// where the DNS service finds the host servers on its own.
+	nameservers func() []string
 }
 
 // upstreamResolver is the lookup surface of the gateway DNS server. It
@@ -376,6 +381,8 @@ type Network struct {
 	stack  *stack.Stack
 	sw     *tap.Switch
 	dns    *dns.Server
+	// dnsFwd answers the forwarded record types in front of dns, or is nil.
+	dnsFwd *dnsForwarder
 	dhcp   *dhcp.Server
 	udpLn  *gonet.UDPConn
 	tcpLn  *gonet.TCPListener
@@ -529,7 +536,18 @@ func (n *Network) startServices(gw tcpip.Address, pool *tap.IPPool) error {
 	if upstream == nil {
 		upstream = &net.Resolver{}
 	}
-	server, err := dns.NewWithUpstreamResolver(udpLn, tcpLn, nil, cancelOnClose{closing: n.ctx, upstream: upstream})
+	var udpConn net.PacketConn = udpLn
+	var tcpListener net.Listener = tcpLn
+	nameservers := n.opts.nameservers
+	if nameservers == nil {
+		nameservers = hostNameservers
+	}
+	if nameservers != nil {
+		n.dnsFwd = newDNSForwarder(n.ctx, nameservers, n.logger)
+		udpConn = &forwardPacketConn{PacketConn: udpLn, forwarder: n.dnsFwd}
+		tcpListener = &forwardListener{Listener: tcpLn, forwarder: n.dnsFwd}
+	}
+	server, err := dns.NewWithUpstreamResolver(udpConn, tcpListener, nil, cancelOnClose{closing: n.ctx, upstream: upstream})
 	if err != nil {
 		return fmt.Errorf("netstack: DNS server: %w", err)
 	}
@@ -1126,6 +1144,10 @@ func (n *Network) Close() {
 	n.pendingTCP = nil
 	n.mu.Unlock()
 	n.cancel()
+	if n.dnsFwd != nil {
+		// The canceled context ends the running exchanges.
+		n.dnsFwd.close()
+	}
 	for p := range pending {
 		p.close()
 	}
