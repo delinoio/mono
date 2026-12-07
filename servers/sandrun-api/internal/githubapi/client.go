@@ -394,12 +394,23 @@ type RunnerGroup struct {
 	Default    bool   `json:"default"`
 }
 
+// maxListPages is the number of requests that a paginated list makes.
+const maxListPages = 50
+
+// errListIncomplete reports a list whose last permitted page was full while
+// the reported total count exceeded the collected items. The caller must not
+// treat the collected prefix as the whole list: a missing installation or
+// runner group would look absent.
+func errListIncomplete(op string, collected int) error {
+	return fmt.Errorf("github %s: pagination limit of %d pages reached with %d items collected and more reported", op, maxListPages, collected)
+}
+
 func orgPath(org string) string { return "/orgs/" + url.PathEscape(org) + "/actions" }
 
 // RunnerGroups lists the runner groups of the installation's organization.
 func (c *Client) RunnerGroups(ctx context.Context, installationID int64, org string) ([]RunnerGroup, error) {
 	var all []RunnerGroup
-	for page := 1; page <= 50; page++ {
+	for page := 1; page <= maxListPages; page++ {
 		var out struct {
 			TotalCount   int           `json:"total_count"`
 			RunnerGroups []RunnerGroup `json:"runner_groups"`
@@ -411,10 +422,10 @@ func (c *Client) RunnerGroups(ctx context.Context, installationID int64, org str
 		}
 		all = append(all, out.RunnerGroups...)
 		if len(out.RunnerGroups) < 100 || len(all) >= out.TotalCount {
-			break
+			return all, nil
 		}
 	}
-	return all, nil
+	return nil, errListIncomplete("list_runner_groups", len(all))
 }
 
 // Runner is a self-hosted runner of an organization.
@@ -589,7 +600,7 @@ func (i Installation) IsOrganization() bool {
 // access token can access.
 func (c *Client) UserInstallations(ctx context.Context, userToken string) ([]Installation, error) {
 	var all []Installation
-	for page := 1; page <= 50; page++ {
+	for page := 1; page <= maxListPages; page++ {
 		var out struct {
 			TotalCount    int            `json:"total_count"`
 			Installations []Installation `json:"installations"`
@@ -601,10 +612,10 @@ func (c *Client) UserInstallations(ctx context.Context, userToken string) ([]Ins
 		}
 		all = append(all, out.Installations...)
 		if len(out.Installations) < 100 || len(all) >= out.TotalCount {
-			break
+			return all, nil
 		}
 	}
-	return all, nil
+	return nil, errListIncomplete("list_user_installations", len(all))
 }
 
 // InstallURL returns the installation page of the app with the state.
