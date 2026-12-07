@@ -256,7 +256,7 @@
   "chat.state.resumeAgain": "Resume again",
   "chat.state.paused": "The session is paused and holds no vCPU or memory. Send a message or answer a permission request to resume it.",
   "chat.state.deletion": "{deletion}.",
-  "chat.state.pausing": "The session is pausing. A new message resumes it after the pause.",
+  "chat.state.pausing": "The session is pausing. You can send a message now. The session resumes after the pause completes.",
   "chat.state.resumeQueued": "The resume waits in the SandRun queue for capacity on the device of the session.",
   "chat.state.resuming": "The session is resuming.",
   "chat.state.disconnected": "The device of the session is offline. The session continues when the device is back.",
