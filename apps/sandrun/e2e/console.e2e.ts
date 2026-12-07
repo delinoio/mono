@@ -5609,7 +5609,10 @@ function measureProfileTitle(profileName: string) {
     (element) => element.textContent?.startsWith(profileName + " ·"),
   );
   const column = title?.closest(".list-main");
-  const actions = title?.closest("li")?.querySelector(".list-actions");
+  const actions = Array.from(
+    title?.closest("li")?.querySelectorAll(".list-actions button") ?? [],
+    (button) => button.getBoundingClientRect(),
+  );
   const name = title?.firstChild;
   if (!list || !title || !column || !name) {
     throw new Error("Missing runner profile title for " + profileName);
@@ -5631,7 +5634,6 @@ function measureProfileTitle(profileName: string) {
         rect.top >= bounds.top &&
         rect.bottom <= bounds.bottom,
     );
-  const actionsBounds = actions?.getBoundingClientRect();
   const root = document.documentElement;
 
   return {
@@ -5640,9 +5642,18 @@ function measureProfileTitle(profileName: string) {
     titleLines: new Set(titleFragments.map((rect) => rect.top)).size,
     fitsTextColumn: fits(column.getBoundingClientRect()),
     fitsList: fits(list.getBoundingClientRect()),
-    clearsActions:
-      actionsBounds === undefined ||
-      titleFragments.every((rect) => rect.right <= actionsBounds.left),
+    // Compare each button, not the action group, because a button can
+    // overflow the group and cover the title. Rows without management actions
+    // have no button and pass.
+    clearsActions: titleFragments.every((rect) =>
+      actions.every(
+        (action) =>
+          rect.right <= action.left ||
+          rect.left >= action.right ||
+          rect.bottom <= action.top ||
+          rect.top >= action.bottom,
+      ),
+    ),
     documentFits: root.scrollWidth === root.clientWidth,
   };
 }
