@@ -78,12 +78,22 @@ func capWarnedKey(path string) string {
 // after that, so the producer never blocks on a full pipe and never sees a
 // write error. It is safe for concurrent writers. It never logs the console
 // content.
+//
+// A write to the file itself can stall (for example on a failing disk or a
+// hung network file system), and only that write blocks: Close never waits
+// for it, so a caller that stopped its producer can close the log and go on.
 type CappedLog struct {
 	logger    *slog.Logger
 	sandboxID string
 	subject   string
 	key       string // registry key of the file in capWarnedPaths
 
+	// writeMu orders the writers: a Write holds it across its file write, so
+	// the bytes of two Writes never interleave. Close never takes it, which
+	// is why a stalled file write cannot block Close.
+	writeMu sync.Mutex
+
+	// mu guards the fields below and is never held across a file write.
 	mu      sync.Mutex
 	f       *os.File
 	limit   int64
@@ -143,21 +153,34 @@ func OpenCappedLog(path string, limit int64, logger *slog.Logger, sandboxID stri
 }
 
 // Write keeps the part of p that fits below the cap and drops the rest. It
-// always reports len(p) consumed bytes and no error, also after Close.
+// always reports len(p) consumed bytes and no error, also after Close. The
+// file write runs outside the state lock, so Close can end the log while a
+// write is stalled; that write then ends with the file's closed error, which
+// is not a failure of the file and is not logged.
 func (c *CappedLog) Write(p []byte) (int, error) {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	keep := c.limit - c.written
 	if keep > int64(len(p)) {
 		keep = int64(len(p))
 	}
-	if keep > 0 && !c.failed && !c.closed {
-		n, err := c.f.Write(p[:keep])
-		c.written += int64(n)
-		if err != nil {
-			c.failed = true
-			c.logger.Warn(c.subject+" write failed; discarding further output", "sandbox_id", c.sandboxID, "error", err)
-		}
+	writeFile := keep > 0 && !c.failed && !c.closed
+	c.mu.Unlock()
+
+	var n int
+	var err error
+	if writeFile {
+		n, err = c.f.Write(p[:keep])
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.written += int64(n)
+	if err != nil && !c.closed {
+		c.failed = true
+		c.logger.Warn(c.subject+" write failed; discarding further output", "sandbox_id", c.sandboxID, "error", err)
 	}
 	if !c.failed && !c.closed && int64(len(p)) > keep && !c.capped {
 		c.capped = true
@@ -170,8 +193,9 @@ func (c *CappedLog) Write(p []byte) (int, error) {
 }
 
 // Close closes the file. Call it after the producer ended, so the copy of
-// its output ended. A later Write still consumes its bytes and discards
-// them.
+// its output ended; when that copy is stuck in a stalled file write, Close
+// still returns at once and the stalled write ends when the file system
+// returns it. A later Write still consumes its bytes and discards them.
 func (c *CappedLog) Close() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
