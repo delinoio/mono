@@ -179,11 +179,21 @@ function scanReferenceDefinitions(
   return definitions;
 }
 
+// CommonMark: when a link forms, every earlier `[` opener goes inactive so
+// that no link contains another link. `![` openers are unaffected.
+function deactivateLinkOpeners(openers) {
+  for (const opener of openers)
+    if (opener.token === "[") opener.inactive = true;
+}
+
 // Walks the inline syntax once and returns every link node in document order.
 // Both the protected-link comparison and the route localizer use it, so they
 // agree on which brackets form a link. A `]` pairs with the nearest unclosed
 // `[` or `![` opener in the same paragraph or heading; an escaped bracket, a
-// `]` without an opener and an opener in an earlier block are prose. `scan`
+// `]` without an opener and an opener in an earlier block are prose. Links
+// cannot contain links: once a link forms, every earlier `[` opener goes
+// inactive, so its `]` closes nothing and its destination is prose, while an
+// earlier `![` opener stays active (an image can contain a link). `scan`
 // is the result of `scanMarkdown` for the same offsets: the continuation
 // lines, the ranges of the blocks that hold inline content and the HTML
 // comment ranges. Text between those block ranges (for example a raw HTML
@@ -262,6 +272,8 @@ function markdownLinkNodes(
     } else if (token === "]" && openers.length) {
       const opener = openers.pop();
       const kind = opener.token === "[" ? "link" : "image";
+      // An opener that a link deactivated consumes its `]` and forms nothing.
+      if (opener.inactive) continue;
       const link =
         text[tokens.lastIndex] === "(" &&
         scanInlineLinkDestination(text, tokens.lastIndex + 1);
@@ -274,6 +286,7 @@ function markdownLinkNodes(
           end: link.end,
           destination: text.slice(link.start, link.end),
         });
+        if (kind === "link") deactivateLinkOpeners(openers);
         continue;
       }
       // Full, collapsed and shortcut references resolve through a definition.
@@ -300,6 +313,7 @@ function markdownLinkNodes(
         end: opener.start,
         destination: labels.get(identifier).destination,
       });
+      if (kind === "link") deactivateLinkOpeners(openers);
     }
   }
   // An image destination is an asset, not a document route. A definition that
@@ -1172,11 +1186,14 @@ export async function loadProject(root) {
   }
   const routes = new Set();
   const preservedRoutes = new Set();
+  // Source page that owns each route, to name it when a generated page collides.
+  const sourcePages = new Map();
   for (const unit of units.filter((unit) => unit.markdown)) {
     const route = documentRoute(unit.path);
     if (routes.has(route))
       throw new Error(`Duplicate document route: ${route}`);
     routes.add(route);
+    sourcePages.set(route, unit.path);
     if (unit.sourceOnly) preservedRoutes.add(route);
   }
   for (const locale of locales.filter(({ lang }) => lang !== sourceLang)) {
@@ -1184,6 +1201,12 @@ export async function loadProject(root) {
       (unit) => unit.markdown && !unit.sourceOnly,
     )) {
       const route = documentRoute(`${locale.lang}/${unit.path}`);
+      // A source page under a locale prefix (for example `ko/index.md`) would
+      // otherwise merge silently with the generated page of that locale.
+      if (sourcePages.has(route))
+        throw new Error(
+          `Duplicate document route: ${route} (source page docs/${sourceLang}/${sourcePages.get(route)}, generated page docs/${locale.lang}/${unit.path})`,
+        );
       routes.add(route);
       preservedRoutes.add(route);
     }
@@ -1230,7 +1253,13 @@ async function output(project, locale) {
   return { messages, values };
 }
 
-export async function inspect(project) {
+/**
+ * Reports pending and obsolete translations. An omitted `lang` inspects every
+ * non-source locale. A target language reads only that locale's catalog and
+ * files, so a malformed catalog of another locale cannot block a targeted run.
+ * State entries for unregistered locales are always reported.
+ */
+export async function inspect(project, lang) {
   const obsolete = [];
   const pending = [];
   const registered = new Set(project.locales.map(({ lang }) => lang));
@@ -1242,7 +1271,9 @@ export async function inspect(project) {
   }
   const issues = [...obsolete];
   for (const locale of project.locales.filter(
-    (locale) => locale.lang !== project.sourceLang,
+    (locale) =>
+      locale.lang !== project.sourceLang &&
+      (lang === undefined || locale.lang === lang),
   )) {
     const { messages, values } = await output(project, locale);
     const known = new Set(
@@ -1359,7 +1390,7 @@ async function generateProject(project, translate, lang, concurrency) {
     )
   )
     throw new Error("Unknown target language.");
-  const { obsolete, pending } = await inspect(project);
+  const { obsolete, pending } = await inspect(project, lang);
   if (obsolete.length) throw new Error(obsolete.join("\n"));
   let count = 0;
   for (const locale of project.locales.filter(

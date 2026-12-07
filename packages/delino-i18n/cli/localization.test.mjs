@@ -221,13 +221,114 @@ test("translate reports zero work for current targets without provider access", 
     message: "Unknown target language.",
   });
 
+  // A stray message under an unselected locale does not block a targeted run;
+  // `check` and the all-locale run still report it.
   await writeJson(join(root, "i18n/messages/fr.json"), { obsolete: "Old" });
-  const obsolete = translate("ko");
+  expectCurrent("ko");
+  const obsolete = translate();
   assert.equal(obsolete.status, 1);
   assert.equal(obsolete.stdout, "");
   const failure = JSON.parse(obsolete.stderr);
   assert.equal(failure.event, "localization_failed");
   assert.match(failure.message, /fr: obsolete translation messages\/obsolete/u);
+  assert.match(
+    (await inspect(await loadProject(root))).obsolete.join("\n"),
+    /fr: obsolete translation messages\/obsolete/u,
+  );
+
+  // State of an unregistered locale is registry-wide and still blocks a targeted run.
+  await rm(join(root, "i18n/messages/fr.json"));
+  const statePath = join(root, "i18n/state.json");
+  const state = JSON.parse(await readFile(statePath, "utf8"));
+  state.de = { greeting: "stale" };
+  await writeJson(statePath, state);
+  const unregistered = translate("ko");
+  assert.equal(unregistered.status, 1);
+  assert.match(
+    JSON.parse(unregistered.stderr).message,
+    /de: obsolete translation state in i18n\/state\.json/u,
+  );
+});
+
+test("targeted translate ignores a malformed catalog of another locale", async (t) => {
+  const { root } = await project(t);
+  const home = await temporary(t);
+  const cli = fileURLToPath(new URL("./cli.mjs", import.meta.url));
+  const translate = (...args) =>
+    spawnSync(
+      process.execPath,
+      [
+        "--import",
+        'data:text/javascript,globalThis.fetch=()=>{throw new Error("Provider unavailable")}',
+        cli,
+        "translate",
+        ...args,
+      ],
+      { cwd: root, encoding: "utf8", env: { HOME: home, USERPROFILE: home } },
+    );
+  const registryPath = join(root, "i18n/locales.json");
+  const registry = JSON.parse(await readFile(registryPath, "utf8"));
+  registry.locales.push({ lang: "fr", label: "French" });
+  await writeJson(registryPath, registry);
+  const french = join(root, "i18n/messages/fr.json");
+
+  for (const content of ["null", "{", "[]"]) {
+    await writeFile(french, content);
+    // The selected locale is current: no read of fr and no provider call.
+    const targeted = translate("ko");
+    assert.equal(targeted.status, 0, `${content}: ${targeted.stderr}`);
+    assert.deepEqual(JSON.parse(targeted.stdout.trim()), {
+      event: "translations_up_to_date",
+      result: "passed",
+      language: "ko",
+      units: 0,
+    });
+    // The all-locale run and the check still read every catalog.
+    assert.equal(translate().status, 1, content);
+    assert.equal(
+      await inspect(await loadProject(root)).then(
+        () => 0,
+        () => 1,
+      ),
+      1,
+      content,
+    );
+  }
+
+  // Targeted generation translates the selected locale beside a malformed catalog.
+  await writeFile(french, "{");
+  await writeJson(join(root, "i18n/messages/en.json"), {
+    greeting: "Hello {name}",
+    added: "New source",
+  });
+  const requested = [];
+  assert.equal(
+    await generate(
+      await loadProject(root),
+      async (locale, input) => {
+        requested.push(locale.lang);
+        return Object.fromEntries(
+          Object.entries(input).map(([key, value]) => [key, `T ${value}`]),
+        );
+      },
+      "ko",
+    ),
+    1,
+  );
+  assert.deepEqual(requested, ["ko"]);
+  await assert.rejects(
+    generate(await loadProject(root), async () => ({})),
+    {
+      name: "SyntaxError",
+    },
+  );
+
+  // A malformed catalog of the selected locale still fails.
+  await writeFile(french, "{");
+  await writeFile(join(root, "i18n/messages/ko.json"), "[]");
+  const selected = translate("ko");
+  assert.equal(selected.status, 1);
+  assert.equal(JSON.parse(selected.stderr).event, "localization_failed");
 });
 
 test("translate rejects an empty target language before any work", async (t) => {
@@ -1047,6 +1148,66 @@ test("Markdown keeps inline links and images as the same kind of node", () => {
       target,
     );
   }
+});
+
+test("Markdown links do not contain links, so an outer literal destination stays prose", () => {
+  // CommonMark: when a link forms, every earlier `[` opener goes inactive, so
+  // the outer `(/not-a-link/)` is literal text and only the inner link counts.
+  const source = "See [see [inner](/guide/)](/not-a-link/) end.\n";
+  assert.equal(
+    localizeLinks(source, "fr", "en"),
+    "See [see [inner](/fr/guide/)](/not-a-link/) end.\n",
+  );
+  // The literal outer path can change; the real inner link cannot.
+  validateTranslation(
+    source,
+    "Voir [voir [interne](/guide/)](/autre/) fin.\n",
+    true,
+  );
+  assert.throws(
+    () =>
+      validateTranslation(
+        source,
+        "Voir [voir [interne](/other/)](/not-a-link/) fin.\n",
+        true,
+      ),
+    /Translation changed protected links\./u,
+  );
+  // Every earlier `[` opener goes inactive, not only the nearest one.
+  assert.equal(
+    localizeLinks("[a [b [c](/c/)](/b/)](/a/)", "fr", "en"),
+    "[a [b [c](/fr/c/)](/b/)](/a/)",
+  );
+  // A reference link also deactivates earlier `[` openers, and an inactive
+  // opener's `]` is not a shortcut or collapsed reference either.
+  for (const label of ["[inner]", "[inner][]", "[inner][inner]"]) {
+    assert.equal(
+      localizeLinks(`[see ${label}](/not/)\n\n[inner]: /guide/\n`, "fr", "en"),
+      `[see ${label}](/not/)\n\n[inner]: /fr/guide/\n`,
+    );
+  }
+  validateTranslation(
+    "[see [inner]](/not/)\n\n[inner]: /guide/\n",
+    "[voir [inner]](/autre/)\n\n[inner]: /guide/\n",
+    true,
+  );
+  // Sibling links, and an image or a link inside an image, keep their nodes.
+  assert.equal(
+    localizeLinks("[a](/a/) [b](/b/)", "fr", "en"),
+    "[a](/fr/a/) [b](/fr/b/)",
+  );
+  assert.equal(
+    localizeLinks("[![img](/i.png)](/p/) [x ![i](/i.png)](/q/)", "fr", "en"),
+    "[![img](/i.png)](/fr/p/) [x ![i](/i.png)](/fr/q/)",
+  );
+  assert.equal(
+    localizeLinks("![alt [inner](/guide/)](/img.png)", "fr", "en"),
+    "![alt [inner](/fr/guide/)](/img.png)",
+  );
+  assert.equal(
+    localizeLinks("[a ![b](/b.png) [c](/c/)](/a/)", "fr", "en"),
+    "[a ![b](/b.png) [c](/fr/c/)](/a/)",
+  );
 });
 
 test("Markdown treats an escaped closing bracket before a parenthesis as prose", () => {
