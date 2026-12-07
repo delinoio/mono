@@ -415,6 +415,22 @@ test("guard stops a rerun after a newer run started", { skip }, (t) => {
   );
 });
 
+test("guard stops a rerun after a newer run is in progress", { skip }, (t) => {
+  const result = runGuard(
+    t,
+    {
+      ...runs([8, "in_progress"], [7, "in_progress"]),
+      ...changeset("a", blobA),
+    },
+    { a: blobA },
+  );
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(
+    result.stdout,
+    /plan is stale: run #8 .* started after this run #7/,
+  );
+});
+
 test("guard ignores a newer run cancelled in the queue", { skip }, (t) => {
   const result = runGuard(
     t,
