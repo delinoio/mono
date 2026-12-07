@@ -101,6 +101,38 @@ function skipReason() {
 }
 const skip = skipReason();
 
+// Stale-plan diagnostics name the Changesets paths literally, so the expected
+// patterns escape every period. An unescaped period would also accept
+// diagnostics that name a different path.
+const staleChangedA = /plan is stale: \.changeset\/a\.md changed on main/;
+const staleReleasedA = /plan is stale: \.changeset\/a\.md is no longer on main/;
+const staleMissingDirectory =
+  /plan is stale: the \.changeset directory is no longer on main/;
+
+test("stale-plan diagnostic patterns match only the literal changeset path", () => {
+  const cases = [
+    [staleChangedA, "plan is stale: .changeset/a.md changed on main"],
+    [staleReleasedA, "plan is stale: .changeset/a.md is no longer on main"],
+    [
+      staleMissingDirectory,
+      "plan is stale: the .changeset directory is no longer on main",
+    ],
+  ];
+  for (const [pattern, exact] of cases) {
+    assert.match(exact, pattern);
+    // Replace each character of the changeset path, one at a time, with a
+    // character that differs from it.
+    const start = exact.indexOf(".changeset");
+    const end =
+      exact.indexOf(".md") >= 0 ? exact.indexOf(".md") + 3 : start + 10;
+    for (let i = start; i < end; i += 1) {
+      const substitute = exact[i] === "x" ? "y" : "x";
+      const mutated = exact.slice(0, i) + substitute + exact.slice(i + 1);
+      assert.doesNotMatch(mutated, pattern, mutated);
+    }
+  }
+});
+
 function readYamlFixture(path) {
   return readFileSync(join(root, path), "utf8").replaceAll("\r\n", "\n");
 }
@@ -763,7 +795,7 @@ test("guard resolves main again on the next check", { skip }, (t) => {
   assert.equal(current.status, 0, current.stdout + current.stderr);
   const stale = run();
   assert.equal(stale.status, 1, stale.stdout + stale.stderr);
-  assert.match(stale.stdout, /plan is stale: .changeset\/a.md changed on main/);
+  assert.match(stale.stdout, staleChangedA);
   assert.deepEqual(
     stale.args
       .trim()
@@ -930,10 +962,7 @@ test("guard reports a missing changeset directory as stale", { skip }, (t) => {
       { a: blobA },
     );
     assert.equal(result.status, 1, result.stdout + result.stderr);
-    assert.match(
-      result.stdout,
-      /plan is stale: the .changeset directory is no longer on main/,
-    );
+    assert.match(result.stdout, staleMissingDirectory);
     assert.equal(result.calls[rootTree], 1);
     assert.equal(result.calls[changesetTree], undefined);
   }
@@ -1072,10 +1101,7 @@ test("guard reports a released changeset as stale", { skip }, (t) => {
       { a: blobA },
     );
     assert.equal(result.status, 1);
-    assert.match(
-      result.stdout,
-      /plan is stale: .changeset\/a.md is no longer on main/,
-    );
+    assert.match(result.stdout, staleReleasedA);
     assert.equal(result.calls[changesetTree], 1);
   }
 });
@@ -1090,10 +1116,7 @@ test("guard reports an edited changeset as stale", { skip }, (t) => {
     { a: blobA },
   );
   assert.equal(result.status, 1);
-  assert.match(
-    result.stdout,
-    /plan is stale: .changeset\/a.md changed on main/,
-  );
+  assert.match(result.stdout, staleChangedA);
 });
 
 // The guard prints retry warnings that carry the API detail before its
