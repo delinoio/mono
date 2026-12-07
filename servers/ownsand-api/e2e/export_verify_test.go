@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -131,6 +133,29 @@ func exportOneSnapshot(ctx context.Context, t *testing.T, s *stack, c *ownsand.C
 	return snapID, attemptPrefix, window
 }
 
+// checkExportObjectSizes returns an error unless got holds exactly the keys
+// of want with the same sizes. A missing, an extra or a resized object fails.
+func checkExportObjectSizes(want, got map[string]int) error {
+	if maps.Equal(want, got) {
+		return nil
+	}
+	return fmt.Errorf("export objects changed: want %s, got %s", formatObjectSizes(want), formatObjectSizes(got))
+}
+
+// formatObjectSizes renders a key-to-size map in key order.
+func formatObjectSizes(sizes map[string]int) string {
+	keys := make([]string, 0, len(sizes))
+	for k := range sizes {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		parts = append(parts, k+"="+strconv.Itoa(sizes[k]))
+	}
+	return "{" + strings.Join(parts, ", ") + "}"
+}
+
 func waitForExportVerification(parent context.Context, deadline time.Time, readVerified func(context.Context) (bool, error), readState func(context.Context) (ownsandv1.SnapshotExportState, error)) error {
 	ctx, cancel := context.WithDeadline(parent, deadline)
 	defer cancel()
@@ -237,6 +262,13 @@ func TestSnapshotExportVerification(t *testing.T) {
 		t.Fatalf("no object under %s", badPrefix)
 	}
 
+	// The verified export must keep exactly these objects while the failed
+	// export is verified and cleaned up.
+	goodBaseline := s.objects.sizes(goodPrefix)
+	if len(goodBaseline) == 0 {
+		t.Fatalf("no object under the matching export prefix %s", goodPrefix)
+	}
+
 	// Skip the 15-minute wait.
 	if _, err := conn.Exec(ctx, "UPDATE snapshots SET export_verify_after = now() - interval '1 minute' WHERE snapshot_id = ANY($1)", []string{good, bad}); err != nil {
 		t.Fatal(err)
@@ -263,9 +295,6 @@ func TestSnapshotExportVerification(t *testing.T) {
 	if err != nil || gs.GetSnapshot().GetExportState() != ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED {
 		t.Fatalf("matching export = (%v, %v), want EXPORTED", gs.GetSnapshot().GetExportState(), err)
 	}
-	if got := len(s.objects.keys(goodPrefix)); got == 0 {
-		t.Fatal("the verified export lost its objects")
-	}
 	var parts int
 	if err := conn.QueryRow(ctx, "SELECT count(*) FROM snapshot_parts WHERE snapshot_id = $1", bad).Scan(&parts); err != nil {
 		t.Fatal(err)
@@ -278,6 +307,10 @@ func TestSnapshotExportVerification(t *testing.T) {
 		return s.objects.keys(badPrefix)
 	}); err != nil {
 		t.Fatal(err)
+	}
+	// The clean-up of the failed export must not touch the verified export.
+	if err := checkExportObjectSizes(goodBaseline, s.objects.sizes(goodPrefix)); err != nil {
+		t.Fatalf("matching export %s after the clean-up of %s: %v", good, bad, err)
 	}
 }
 

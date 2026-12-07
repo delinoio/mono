@@ -80,3 +80,34 @@ func TestCheckExportVerifySchedule(t *testing.T) {
 		}
 	})
 }
+
+func TestCheckExportObjectSizes(t *testing.T) {
+	t.Parallel()
+
+	want := map[string]int{"p/part-1": 4, "p/part-2": 4, "p/manifest": 9}
+	for _, test := range []struct {
+		name string
+		got  map[string]int
+		ok   bool
+	}{
+		{"identical", map[string]int{"p/part-1": 4, "p/part-2": 4, "p/manifest": 9}, true},
+		{"missing key", map[string]int{"p/part-1": 4, "p/manifest": 9}, false},
+		{"changed size", map[string]int{"p/part-1": 4, "p/part-2": 5, "p/manifest": 9}, false},
+		{"extra key", map[string]int{"p/part-1": 4, "p/part-2": 4, "p/manifest": 9, "p/extra": 1}, false},
+		{"replaced key", map[string]int{"p/part-1": 4, "p/part-2": 4, "p/other": 9}, false},
+		{"empty", map[string]int{}, false},
+		{"nil", nil, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := checkExportObjectSizes(want, test.got)
+			if test.ok != (err == nil) {
+				t.Fatalf("checkExportObjectSizes = %v, want ok %v", err, test.ok)
+			}
+			if err != nil && (!strings.Contains(err.Error(), "p/part-2=4") || !strings.Contains(err.Error(), "want")) {
+				t.Fatalf("error %q does not show the expected objects", err)
+			}
+		})
+	}
+}
