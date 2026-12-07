@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"math"
 	"net/http"
@@ -2038,6 +2039,92 @@ func TestImportCleansUnpublishedReadOnlyContent(t *testing.T) {
 			}
 			if got, err := os.ReadFile(filepath.Join(content, "disk", "read-only", "note")); err != nil || string(got) != "snapshot fixture\n" {
 				t.Fatalf("retried snapshot content = %q, %v", got, err)
+			}
+		})
+	}
+}
+
+// TestImportReportsDiskExhaustionDuringPublication fails the promotion of the
+// ready record with a full disk and an exceeded quota and checks that the
+// command ends with RESOURCE_EXHAUSTED and a message without the state path,
+// that the failed publication leaves no usable snapshot and no directory, and
+// that a failure of another kind keeps the INTERNAL status.
+func TestImportReportsDiskExhaustionDuringPublication(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		cause   error
+		code    ownsandv1.ErrorCode
+		message string
+	}{
+		{"disk full", syscall.ENOSPC, ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "snapshot import ran out of local disk space"},
+		{"quota exceeded", syscall.EDQUOT, ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "snapshot import ran out of local disk space"},
+		{"other filesystem failure", syscall.EIO, ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newImportFixture(t, nil)
+			a := f.h.agent
+			id, _ := uuidv7.NewString()
+			cmd := f.stage(t, id, false)
+			cmd.CommandId, _ = uuidv7.NewString()
+			dir, err := f.h.st.SnapshotDir(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			restore := store.SetReplaceFileForTest(func(_ context.Context, oldPath, newPath string) error {
+				return &os.LinkError{Op: "rename", Old: oldPath, New: newPath, Err: tc.cause}
+			})
+			defer restore()
+			a.handleCommand(context.Background(), context.Background(), cmd, 0)
+			res := f.h.result(cmd.GetCommandId())
+			if res.GetError().GetCode() != tc.code || res.GetImportSnapshot() != nil {
+				t.Fatalf("import at promotion = %v, want %v and no snapshot", res, tc.code)
+			}
+			if tc.message != "" && res.GetError().GetMessage() != tc.message {
+				t.Fatalf("import error message = %q, want %q", res.GetError().GetMessage(), tc.message)
+			}
+			if tc.code == ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED && strings.Contains(res.GetError().GetMessage(), dir) {
+				t.Fatalf("import error message names the state path: %q", res.GetError().GetMessage())
+			}
+			if _, _, ok := a.Sandboxes.SnapshotContent(id); ok || a.Sandboxes.HasSnapshot(id) {
+				t.Fatal("a failed publication left a usable snapshot")
+			}
+			if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("snapshot directory after a failed publication: %v", err)
+			}
+			restore()
+			if res := f.h.command(f.command(id, false)); res.GetError() != nil {
+				t.Fatalf("import after the failed publication = %v", res)
+			}
+			f.requireRestorable(t, id)
+		})
+	}
+}
+
+// TestSnapshotPublishFailure checks the classification of the errors that
+// staging and promotion of an imported record wrap, without a state path.
+func TestSnapshotPublishFailure(t *testing.T) {
+	pathErr := func(cause error) error {
+		return fmt.Errorf("sandboxes: stage imported snapshot: %w", &fs.PathError{Op: "write", Path: "/state/snapshots/id/.record.staged", Err: cause})
+	}
+	for _, tc := range []struct {
+		name string
+		err  error
+		want ownsandv1.ErrorCode
+	}{
+		{"staging disk full", pathErr(syscall.ENOSPC), ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED},
+		{"staging quota exceeded", pathErr(syscall.EDQUOT), ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED},
+		{"unrelated failure", pathErr(syscall.EIO), ownsandv1.ErrorCode_ERROR_CODE_UNSPECIFIED},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := snapshotPublishFailure(tc.err)
+			if tc.want == ownsandv1.ErrorCode_ERROR_CODE_UNSPECIFIED {
+				if got != nil {
+					t.Fatalf("snapshotPublishFailure = %v, want nil", got)
+				}
+				return
+			}
+			if got == nil || got.Code != tc.want || strings.Contains(got.Message, "/state") {
+				t.Fatalf("snapshotPublishFailure = %v, want %v without a path", got, tc.want)
 			}
 		})
 	}
