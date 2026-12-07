@@ -711,12 +711,14 @@ func (m *Metering) markReported(ctx context.Context, rows []outboxRow, now time.
 }
 
 // rejectedIndex returns the zero-based index of the report that accounts-api
-// rejected with failed_precondition and a UsageReportRejection detail
-// (the deduction would take the balance of the billing account below its
-// minimum). accounts-api applied the reports before that index and none
-// after it, and the rejected report left no trace, so only that report needs
-// a later retry. ok is false for every other error, and for an index outside
-// the request.
+// rejected with failed_precondition and a UsageReportRejection detail whose
+// reason is BALANCE_BELOW_MINIMUM (the deduction would take the balance of
+// the billing account below its minimum). For that reason only, accounts-api
+// applied the reports before that index and none after it, and the rejected
+// report left no trace, so only that report needs a later retry. ok is false
+// for every other error, for an unspecified or unrecognized reason (the
+// contract does not name the applied reports, so none may be acknowledged)
+// and for an index outside the request.
 func rejectedIndex(err error, reports int) (int, bool) {
 	var connectErr *connect.Error
 	if !errors.As(err, &connectErr) || connectErr.Code() != connect.CodeFailedPrecondition {
@@ -728,6 +730,9 @@ func rejectedIndex(err error, reports int) (int, bool) {
 			continue
 		}
 		if rejection, ok := value.(*accountsv1.UsageReportRejection); ok {
+			if rejection.GetReason() != accountsv1.UsageReportRejectionReason_USAGE_REPORT_REJECTION_REASON_BALANCE_BELOW_MINIMUM {
+				return 0, false
+			}
 			index := int(rejection.GetReportIndex())
 			return index, index >= 0 && index < reports
 		}
