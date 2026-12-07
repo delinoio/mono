@@ -221,12 +221,32 @@ func TestDeleteOrganizationHooks(t *testing.T) {
 	}
 }
 
+// hookRollbackMarkerTable holds the markers that
+// TestDeleteOrganizationHooksFinalTransactionFailure writes through the final
+// deletion transaction.
+const hookRollbackMarkerTable = "hook_rollback_markers"
+
+// createHookRollbackMarkers creates the marker table in the isolated test
+// database.
+func createHookRollbackMarkers(t *testing.T, env *testenv.Env) {
+	t.Helper()
+	if _, err := env.DB.Pool.Exec(t.Context(), "CREATE TABLE "+hookRollbackMarkerTable+" (marker text PRIMARY KEY)"); err != nil {
+		t.Fatalf("create the hook rollback marker table: %v", err)
+	}
+}
+
 // TestDeleteOrganizationHooksFinalTransactionFailure fails the deletion
 // transaction after the first hooks ran their InTx steps and checks that the
-// rollback runs Abort for every prepared hook, never runs AfterCommit and
-// leaves the organization in place.
+// rollback runs Abort for every prepared hook, never runs AfterCommit,
+// removes the marker that the first hook wrote through the final transaction
+// and leaves the organization in place.
 func TestDeleteOrganizationHooksFinalTransactionFailure(t *testing.T) {
 	rec := &recorder{}
+	// markerInserts and markersSeen record what the first hook wrote through
+	// its transaction and what the failing hook saw in the same transaction.
+	// The InTx callbacks run on the request goroutine and the test reads the
+	// values after the RPC returned.
+	var markerInserts, markersSeen recorder
 	env := testenv.New(t, testenv.WithExtension(func(r *app.Registry) error {
 		for _, name := range []string{"requests", "credentials", "failing"} {
 			r.OnOrganizationDeletion(api.OrganizationDeletionHook{
@@ -234,9 +254,23 @@ func TestDeleteOrganizationHooksFinalTransactionFailure(t *testing.T) {
 				Prepare: func(context.Context, api.OrganizationDeletion) (api.OrganizationDeletionSteps, error) {
 					rec.add("prepare:" + name)
 					return api.OrganizationDeletionSteps{
-						InTx: func(context.Context, pgx.Tx) error {
+						InTx: func(ctx context.Context, tx pgx.Tx) error {
 							rec.add("in_tx:" + name)
-							if name == "failing" {
+							switch name {
+							case "requests":
+								tag, err := tx.Exec(ctx, "INSERT INTO "+hookRollbackMarkerTable+" (marker) VALUES ($1)", "written by "+name)
+								if err != nil {
+									markerInserts.add("insert error: " + err.Error())
+									return err
+								}
+								markerInserts.add("inserted " + strconv.FormatInt(tag.RowsAffected(), 10))
+							case "failing":
+								var n int
+								if err := tx.QueryRow(ctx, "SELECT count(*) FROM "+hookRollbackMarkerTable).Scan(&n); err != nil {
+									markersSeen.add("query error: " + err.Error())
+								} else {
+									markersSeen.add("markers " + strconv.Itoa(n))
+								}
 								return errors.New("injected failure after earlier hooks ran")
 							}
 							return nil
@@ -249,6 +283,7 @@ func TestDeleteOrganizationHooksFinalTransactionFailure(t *testing.T) {
 		}
 		return nil
 	}))
+	createHookRollbackMarkers(t, env)
 	ctx := context.Background()
 	org := env.NewOrg("alice")
 	key, _ := env.NewAPIKey(org.ID, org.Member)
@@ -262,6 +297,23 @@ func TestDeleteOrganizationHooksFinalTransactionFailure(t *testing.T) {
 	}
 	if got := rec.get(); !slices.Equal(got, want) {
 		t.Fatalf("hook calls %v, want %v", got, want)
+	}
+	// The first hook wrote exactly one marker through the final transaction
+	// and the failing hook saw it there before the injected error.
+	if got := markerInserts.get(); !slices.Equal(got, []string{"inserted 1"}) {
+		t.Fatalf("first hook marker insert %v, want one inserted row", got)
+	}
+	if got := markersSeen.get(); !slices.Equal(got, []string{"markers 1"}) {
+		t.Fatalf("markers the failing hook saw in the final transaction %v, want one marker", got)
+	}
+	// A fresh session must not see the marker: the rollback removed it with
+	// the rest of the final transaction.
+	var markers int
+	if err := env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM "+hookRollbackMarkerTable).Scan(&markers); err != nil {
+		t.Fatalf("count markers after the rollback: %v", err)
+	}
+	if markers != 0 {
+		t.Fatalf("%d markers survived the rolled back deletion", markers)
 	}
 	// The rollback keeps the organization, its key and its members.
 	if _, err := owner.Organization.GetOrganization(ctx, connect.NewRequest(&sandrunv1.GetOrganizationRequest{OrganizationId: org.ID})); err != nil {
