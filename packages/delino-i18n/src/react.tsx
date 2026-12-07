@@ -251,6 +251,10 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
     const [current, setCurrent] = useState(initial);
     const [pendingLanguage, setPendingLanguage] = useState<string | null>(null);
     const latest = useRef(0);
+    // Counts the selections that were applied. A selection whose catalog
+    // fails to load never changes it, so a failed later attempt does not
+    // cancel the queued write of the language that stayed applied.
+    const applied = useRef(0);
     const mounted = useRef(false);
     useEffect(() => {
       // Set in the setup, not only initially, so React Strict Mode's
@@ -285,6 +289,7 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
         const kept = storeLanguage(storageKey, lang, generation);
         applyDocumentLanguage(lang);
         setCurrent({ lang, messages });
+        const appliedToken = ++applied.current;
         if (persistEffectiveLanguage) {
           const persist = persistEffectiveLanguage;
           // An earlier failure belongs to its own caller and does not block
@@ -292,9 +297,11 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
           const write = persistQueue.current
             .catch(() => {})
             .then(() => {
-              // The queue can wait on a slow earlier write; an unmount in
-              // the meantime cancels this write.
-              if (request !== latest.current || !mounted.current) return;
+              // The queue can wait on a slow earlier write; an unmount or a
+              // newer applied selection in the meantime cancels this write.
+              // A newer selection that is still loading or failed to load
+              // does not.
+              if (appliedToken !== applied.current || !mounted.current) return;
               // A slow earlier write can delay this one while another tab
               // stores a newer explicit selection. Writing the captured
               // language then would overwrite it in the shared persistence,
