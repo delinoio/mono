@@ -5,6 +5,7 @@ package relay
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -50,30 +51,41 @@ func raceWaitForToken(t *testing.T, reached <-chan struct{}) {
 
 func startQueueTestWorker(t *testing.T, name string, work func(context.Context)) (reached, done <-chan struct{}) {
 	t.Helper()
-	return startQueueTestWorkerGated(t, name, work, nil)
+	reached, done, _, _ = startQueueTestWorkerGated(t, name, work, nil)
+	return reached, done
 }
 
 // startQueueTestWorkerGated is startQueueTestWorker with a completion gate: the
-// worker does not finish after its queue operation returns until the fixture
-// cleanup releases the gate. The cleanup cancels the worker, calls
-// afterCancel while the gate still holds, then releases the gate and joins the
-// worker. Only the join step releases the gate, so a cleanup that stops at
-// cancellation leaves done open for the caller to detect. A nil afterCancel
-// means an ungated worker that finishes on its own.
-func startQueueTestWorkerGated(t *testing.T, name string, work func(context.Context), afterCancel func(done <-chan struct{})) (reached, done <-chan struct{}) {
+// worker does not finish after its queue operation returns until the join step
+// of the fixture cleanup releases the gate. The cleanup cancels the worker,
+// calls afterCancel while the gate still holds, and then joins the worker. Only
+// the join releases the gate, so a cleanup that skips the join leaves the
+// worker running and done open, and the caller can detect that after the test
+// that owns the cleanup returned. A nil afterCancel means an ungated worker
+// that finishes on its own.
+//
+// joined becomes true only after the join observed that the worker finished. A
+// caller that checks it after the owning test returned can tell a cleanup that
+// joined from one that did not. reap opens the gate without the join; a caller
+// runs it from an outer cleanup, so that a worker whose join was skipped does
+// not outlive the test. It is safe to call repeatedly.
+func startQueueTestWorkerGated(t *testing.T, name string, work func(context.Context), afterCancel func(done <-chan struct{})) (reached, done <-chan struct{}, joined *atomic.Bool, reap func()) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	probe := &doneProbeContext{Context: ctx, reached: make(chan struct{})}
 	finished := make(chan struct{})
 	gated := afterCancel != nil
-	release := make(chan struct{})
+	gate := make(chan struct{})
+	reap = sync.OnceFunc(func() { close(gate) })
+	joined = new(atomic.Bool)
 	t.Cleanup(func() {
 		cancel()
+		var releaseGate func()
 		if gated {
 			afterCancel(finished)
-			close(release)
+			releaseGate = reap
 		}
-		if !waitForRelayTestWorker(finished, relayWorkerCleanupTimeout) {
+		if !joinQueueTestWorker(releaseGate, finished, joined) {
 			t.Errorf("%s worker was still running at the cleanup deadline", name)
 		}
 	})
@@ -81,10 +93,25 @@ func startQueueTestWorkerGated(t *testing.T, name string, work func(context.Cont
 		defer close(finished)
 		work(probe)
 		if gated {
-			<-release
+			<-gate
 		}
 	}()
-	return probe.reached, finished
+	return probe.reached, finished, joined, reap
+}
+
+// joinQueueTestWorker is the join step of the queue worker cleanup: it opens
+// the completion gate of a gated worker (releaseGate is nil for an ungated
+// worker), waits for the worker within relayWorkerCleanupTimeout and records
+// the join in joined only after it observed the worker finish.
+func joinQueueTestWorker(releaseGate func(), finished <-chan struct{}, joined *atomic.Bool) bool {
+	if releaseGate != nil {
+		releaseGate()
+	}
+	if !waitForRelayTestWorker(finished, relayWorkerCleanupTimeout) {
+		return false
+	}
+	joined.Store(true)
+	return true
 }
 
 // raceDrain starts the writer, waits until it sent n frames and returns the
@@ -353,7 +380,24 @@ func TestFullQueueCloseFixtureJoinsQueueWorkers(t *testing.T) {
 			}
 			fillOutbound(c)
 
-			var done <-chan struct{}
+			var (
+				done   <-chan struct{}
+				joined *atomic.Bool
+				reap   func()
+			)
+			// Bounded fallback of the parent: when the cleanup of the child
+			// test skips its join, the worker stays behind the closed gate.
+			// Open the gate and reap the worker, so that the failure below
+			// does not leave it running.
+			t.Cleanup(func() {
+				if reap == nil {
+					return
+				}
+				reap()
+				if !waitForRelayTestWorker(done, relayWorkerCleanupTimeout) {
+					t.Errorf("%s worker was still running after the parent fallback", name)
+				}
+			})
 			errCh := make(chan error, 1)
 			// The worker returns from its queue operation after the
 			// cancellation but stays gated until the cleanup joins it, so
@@ -380,7 +424,7 @@ func TestFullQueueCloseFixtureJoinsQueueWorkers(t *testing.T) {
 			if !t.Run("exit with a full queue", func(t *testing.T) {
 				var reached <-chan struct{}
 				if name == "SendMetered" {
-					reached, done = startQueueTestWorkerGated(t, name, func(ctx context.Context) {
+					reached, done, joined, reap = startQueueTestWorkerGated(t, name, func(ctx context.Context) {
 						errCh <- s.SendMetered(ctx, raceKeepalive(), nil)
 					}, afterCancel)
 				} else {
@@ -388,7 +432,7 @@ func TestFullQueueCloseFixtureJoinsQueueWorkers(t *testing.T) {
 					if err := s.recv.Receive(datapath.FrameCost(fc)); err != nil {
 						t.Fatal(err)
 					}
-					reached, done = startQueueTestWorkerGated(t, name, func(ctx context.Context) {
+					reached, done, joined, reap = startQueueTestWorkerGated(t, name, func(ctx context.Context) {
 						s.Consumed(ctx, fc)
 					}, afterCancel)
 				}
@@ -401,6 +445,12 @@ func TestFullQueueCloseFixtureJoinsQueueWorkers(t *testing.T) {
 				t.Fatal("the worker finished before the fixture cleanup released its gate")
 			}
 
+			// The child test returned, so its cleanup ran. Its join released the
+			// gate and recorded the join after it observed the worker finish. A
+			// cleanup without the join leaves the gate closed.
+			if !joined.Load() {
+				t.Fatal("fixture cleanup returned without joining the queue worker")
+			}
 			select {
 			case <-done:
 			default:
