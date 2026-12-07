@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -766,27 +767,161 @@ func startHelper(t *testing.T, bin, dir, id string) *exec.Cmd {
 	}
 }
 
-func processAlive(pid int) bool {
-	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+// procStatReader returns the contents of /proc/<pid>/stat. Tests inject their
+// own reader to exercise the probe against read failures and malformed state.
+type procStatReader func(pid int) ([]byte, error)
+
+func readProcStat(pid int) ([]byte, error) {
+	return os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+}
+
+// processAliveWith reports whether pid runs, from the state in its stat
+// record. It separates a confirmed answer from an inconclusive observation:
+// a nil error means the answer is certain, and any error means the probe could
+// not tell, so the caller must fail instead of treating it as "ended".
+func processAliveWith(read procStatReader, pid int) (bool, error) {
+	raw, err := read(pid)
 	if err != nil {
-		return false
+		// ENOENT is a process that is gone. ESRCH is a process that exits
+		// while the read runs. Both are confirmed ends. Other failures, such
+		// as EACCES, say nothing about the process.
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
+			return false, nil
+		}
+		return false, fmt.Errorf("read stat of process %d: %w", pid, err)
 	}
 	// The state is the first field after the command name, which the last
 	// ')' ends because the name itself can contain ')'.
-	fields := strings.Fields(string(raw[strings.LastIndexByte(string(raw), ')')+1:]))
+	text := string(raw)
+	i := strings.LastIndexByte(text, ')')
+	if i < 0 {
+		return false, fmt.Errorf("stat of process %d has no command name terminator: %q", pid, text)
+	}
+	fields := strings.Fields(text[i+1:])
 	if len(fields) == 0 {
-		return false
+		return false, fmt.Errorf("stat of process %d has no state field: %q", pid, text)
+	}
+	state := fields[0]
+	if len(state) != 1 || !(state[0] >= 'A' && state[0] <= 'Z' || state[0] >= 'a' && state[0] <= 'z') {
+		return false, fmt.Errorf("stat of process %d has malformed state %q: %q", pid, state, text)
 	}
 	// Z is a zombie that the parent did not reap yet. X (or x on older
 	// kernels) is a process that the parent's wait call is reaping right now:
 	// the pidfd reports the exit, the child still has a /proc entry, and the
 	// state reads X until the entry vanishes. Both count as ended, or a test
 	// that checks right after the kill sees a process that is already gone.
-	switch fields[0] {
+	switch state {
 	case "Z", "X", "x":
-		return false
+		return false, nil
 	}
-	return true
+	return true, nil
+}
+
+func processAlive(pid int) (bool, error) {
+	return processAliveWith(readProcStat, pid)
+}
+
+// errProcessEnded returns nil when pid ended after operation. It returns an
+// error that names the PID and the operation when the process still runs or
+// when the probe cannot tell.
+func errProcessEnded(read procStatReader, pid int, operation string) error {
+	alive, err := processAliveWith(read, pid)
+	if err != nil {
+		return fmt.Errorf("cannot observe whether process %d ended after %s: %w", pid, operation, err)
+	}
+	if alive {
+		return fmt.Errorf("process %d still alive after %s", pid, operation)
+	}
+	return nil
+}
+
+// errProcessSurvived returns nil when pid still runs after operation. It
+// returns an error that names the PID and the operation when the process
+// ended or when the probe cannot tell, so an inconclusive probe never reads as
+// a kill.
+func errProcessSurvived(read procStatReader, pid int, operation string) error {
+	alive, err := processAliveWith(read, pid)
+	if err != nil {
+		return fmt.Errorf("cannot observe whether process %d survived %s: %w", pid, operation, err)
+	}
+	if !alive {
+		return fmt.Errorf("process %d did not survive %s", pid, operation)
+	}
+	return nil
+}
+
+func TestProcessAliveWith(t *testing.T) {
+	t.Parallel()
+	stat := func(raw string) procStatReader {
+		return func(int) ([]byte, error) { return []byte(raw), nil }
+	}
+	fail := func(err error) procStatReader {
+		return func(int) ([]byte, error) { return nil, err }
+	}
+	tests := []struct {
+		name      string
+		read      procStatReader
+		wantAlive bool
+		wantErr   bool
+	}{
+		{"sleeping", stat("42 (helper) S 1 42 42 0 -1"), true, false},
+		{"running", stat("42 (helper) R 1 42 42 0 -1"), true, false},
+		{"closing parenthesis in command", stat("42 (he) lper) S 1 42 42 0 -1"), true, false},
+		{"state in command name only", stat("42 (S Z) S 1 42 42 0 -1"), true, false},
+		{"zombie", stat("42 (helper) Z 1 42 42 0 -1"), false, false},
+		{"dead X", stat("42 (helper) X 1 42 42 0 -1"), false, false},
+		{"dead x", stat("42 (helper) x 1 42 42 0 -1"), false, false},
+		{"wrapped not exist", fail(fmt.Errorf("open: %w", os.ErrNotExist)), false, false},
+		{"no such process", fail(&os.PathError{Op: "read", Path: "/proc/42/stat", Err: syscall.ESRCH}), false, false},
+		{"wrapped permission", fail(fmt.Errorf("read: %w", os.ErrPermission)), false, true},
+		{"empty record", stat(""), false, true},
+		{"no state field", stat("42 (helper)"), false, true},
+		{"no parenthesis", stat("42 helper Z"), false, true},
+		{"multi-character state", stat("42 (helper) SZ 1"), false, true},
+		{"numeric state", stat("42 (helper) 5 1"), false, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			alive, err := processAliveWith(tc.read, 42)
+			if (err != nil) != tc.wantErr || alive != tc.wantAlive {
+				t.Fatalf("processAliveWith = (%v, %v), want alive %v, error %v", alive, err, tc.wantAlive, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestProcessLifecycleAssertions(t *testing.T) {
+	t.Parallel()
+	denied := func(int) ([]byte, error) { return nil, fmt.Errorf("read: %w", os.ErrPermission) }
+	live := func(int) ([]byte, error) { return []byte("42 (helper) S 1"), nil }
+	gone := func(int) ([]byte, error) { return nil, os.ErrNotExist }
+
+	if err := errProcessEnded(gone, 42, "Delete"); err != nil {
+		t.Fatalf("ended process rejected: %v", err)
+	}
+	if err := errProcessSurvived(live, 42, "Delete"); err != nil {
+		t.Fatalf("surviving process rejected: %v", err)
+	}
+	for _, tc := range []struct {
+		name string
+		err  error
+		want []string
+	}{
+		{"exit probe error", errProcessEnded(denied, 42, "StopForReset"), []string{"cannot observe", "42", "StopForReset", os.ErrPermission.Error()}},
+		{"exit but alive", errProcessEnded(live, 42, "Delete"), []string{"still alive", "42", "Delete"}},
+		{"survival probe error", errProcessSurvived(denied, 43, "Delete"), []string{"cannot observe", "43", "Delete", os.ErrPermission.Error()}},
+		{"survival but ended", errProcessSurvived(gone, 43, "StopForReset"), []string{"did not survive", "43", "StopForReset"}},
+	} {
+		if tc.err == nil {
+			t.Fatalf("%s: no error", tc.name)
+		}
+		for _, want := range tc.want {
+			if !strings.Contains(tc.err.Error(), want) {
+				t.Fatalf("%s: error %q lacks %q", tc.name, tc.err, want)
+			}
+		}
+	}
 }
 
 func requireOrphanCleanupPrerequisites(t *testing.T) {
@@ -864,8 +999,8 @@ func TestRealProcessOrphanCleanup(t *testing.T) {
 	if err := r.Delete(context.Background(), "owned"); err != nil {
 		t.Fatal(err)
 	}
-	if processAlive(owned.Process.Pid) {
-		t.Fatal("verified process still alive after Delete")
+	if err := errProcessEnded(readProcStat, owned.Process.Pid, "Delete"); err != nil {
+		t.Fatalf("verified process: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(vms, "owned")); !os.IsNotExist(err) {
 		t.Fatalf("VM directory kept: %v", err)
@@ -873,8 +1008,8 @@ func TestRealProcessOrphanCleanup(t *testing.T) {
 	if err := r.Delete(context.Background(), "foreign"); err != nil {
 		t.Fatal(err)
 	}
-	if !processAlive(foreign.Process.Pid) {
-		t.Fatal("process without a launch record was killed")
+	if err := errProcessSurvived(readProcStat, foreign.Process.Pid, "Delete"); err != nil {
+		t.Fatalf("process without a launch record: %v", err)
 	}
 }
 
@@ -898,7 +1033,15 @@ func TestRealProcessReset(t *testing.T) {
 		if err := StopForReset(vms, quiet()); err != nil {
 			return err
 		}
-		if processAlive(owned.Process.Pid) || !processAlive(unowned.Process.Pid) {
+		// Check both processes before failing so a failure reports every
+		// observation; only the verified process must stop.
+		if err := errProcessEnded(readProcStat, owned.Process.Pid, "StopForReset"); err != nil {
+			t.Errorf("verified process: %v", err)
+		}
+		if err := errProcessSurvived(readProcStat, unowned.Process.Pid, "StopForReset"); err != nil {
+			t.Errorf("unverified process: %v", err)
+		}
+		if t.Failed() {
 			t.Fatal("only the verified process must stop")
 		}
 		if _, err := os.Stat(record); err != nil {

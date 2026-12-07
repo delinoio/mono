@@ -48,27 +48,50 @@ case "$out" in
   */*) out_dir="./${out%/*}/" ;;
 esac
 
-# Keep the stage name short even when the output basename reaches NAME_MAX.
-stage="$(mktemp -d "${out_dir}.ownsand-kernel-fetch.XXXXXX")"
-trap 'rm -rf -- "$stage"' EXIT
+# Install the cleanup and signal handlers before the stage exists. A signal
+# that arrives while mktemp creates the stage then runs the handlers once mktemp
+# returns, and the EXIT handler removes the stage. $stage is empty until mktemp
+# reports its path, and the EXIT handler skips an empty path. $download_pid is
+# empty until the download is in the background. The handlers read it instead of
+# $! because Bash 3.2, the system Bash on macOS, aborts under set -u when $! is
+# expanded before any background job exists, even with a default value.
+stage=""
+download_pid=""
+cleanup_stage() {
+  if [ -n "$stage" ]; then
+    rm -rf -- "$stage"
+  fi
+}
+trap cleanup_stage EXIT
 cancel_download() {
   trap '' INT TERM
-  local pid="${!:-}"
-  if [ -n "$pid" ]; then
-    # Use the job table to avoid signaling a recycled PID after curl exits.
-    # SIGKILL also stops the child before it resets Bash's signal handlers.
-    kill -KILL %+ 2>/dev/null || true
-    wait "$pid" 2>/dev/null || true
-  fi
+  # Use the job table to avoid signaling a recycled PID after curl exits. The
+  # table is empty, and kill fails harmlessly, before the download starts, after
+  # wait reaps it, and in the short window where a signal arrives between
+  # starting curl and recording $download_pid. SIGKILL also stops the child
+  # before it resets Bash's signal handlers. Without a recorded PID, wait
+  # reaps the sole background job.
+  kill -KILL %+ 2>/dev/null || true
+  wait ${download_pid:+"$download_pid"} 2>/dev/null || true
   exit "$1"
 }
 trap 'cancel_download 130' INT
 trap 'cancel_download 143' TERM
+
+# Keep the stage name short even when the output basename reaches NAME_MAX.
+stage="$(mktemp -d "${out_dir}.ownsand-kernel-fetch.XXXXXX")"
 tmp="$stage/$out_name"
-# Bash can run the signal traps during wait. The sole background job is
-# available through $! as soon as Bash starts it.
+# Bash can run the signal traps during wait. Record the PID of the sole
+# background job right after Bash starts it, and clear it once wait returns so
+# a later signal does not target a finished job.
 curl -fsSL -o "$tmp" "$url" &
-wait "$!"
+download_pid=$!
+wait "$download_pid" || {
+  status=$?
+  download_pid=""
+  exit "$status"
+}
+download_pid=""
 # Hash standard input so a newline in the path cannot affect verification.
 if ! checksum="$(sha256sum < "$tmp")" || [ "${checksum%% *}" != "$sha256" ]; then
   echo "could not verify the downloaded kernel against SHA-256 $sha256" >&2

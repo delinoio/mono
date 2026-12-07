@@ -562,6 +562,112 @@ func requireInterruptedDownload(t *testing.T, cmd *exec.Cmd, stub string, signal
 	transfer = nil
 }
 
+// A signal that arrives while mktemp is creating the stage must not leave the
+// stage behind. The helper installs its handlers before it creates the stage,
+// so Bash runs the EXIT cleanup once mktemp returns. The test also guards the
+// handlers against reading $! before any background job exists, which aborts
+// Bash 3.2 under set -u.
+func TestFetchKernelInterruptedDuringStageCreationLeavesNoStage(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		signal syscall.Signal
+		code   int
+		seed   bool // an existing kernel that the failed run must not touch
+	}{
+		{"TERM/empty", syscall.SIGTERM, 143, false},
+		{"INT/empty", syscall.SIGINT, 130, false},
+		{"TERM/seeded", syscall.SIGTERM, 143, true},
+		{"INT/seeded", syscall.SIGINT, 130, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			k := newKernelFetch(t)
+			mktemp, err := exec.LookPath("mktemp")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(k.stub, "mktemp"), []byte(stubStageMktemp), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			ready := filepath.Join(k.stub, "stage-ready")
+			release := filepath.Join(k.stub, "stage-release")
+			env := []string{"STUB_REAL_MKTEMP=" + mktemp, "STUB_STAGE_READY=" + ready, "STUB_STAGE_RELEASE=" + release}
+			older := []byte("an older kernel")
+			if tc.seed {
+				k.seed(older)
+			}
+			var output bytes.Buffer
+			cmd := k.command("", env...)
+			cmd.Stdout, cmd.Stderr = &output, &output
+			cmd.WaitDelay = time.Second
+			fixture := startImageFixtureProcess(t, cmd)
+
+			const deadline = 5 * time.Second
+			timeout := time.NewTimer(deadline)
+			defer timeout.Stop()
+			poll := time.NewTicker(10 * time.Millisecond)
+			defer poll.Stop()
+			var stage string
+			for stage == "" {
+				data, err := os.ReadFile(ready)
+				if err != nil && !errors.Is(err, os.ErrNotExist) {
+					t.Fatal(err)
+				}
+				if line, ok := strings.CutSuffix(string(data), "\n"); ok {
+					stage = line
+					break
+				}
+				select {
+				case <-fixture.done:
+					t.Fatalf("helper exited before mktemp created the stage: %v\n%s", fixture.waitErr, &output)
+				case <-timeout.C:
+					t.Fatal("mktemp did not create the stage")
+				case <-poll.C:
+				}
+			}
+			fixture.ready = true
+			if info, err := os.Stat(stage); err != nil || !info.IsDir() {
+				t.Fatalf("the stage %q is missing before the signal: %v", stage, err)
+			}
+
+			if err := cmd.Process.Signal(tc.signal); err != nil {
+				t.Fatal(err)
+			}
+			// Let mktemp return. A helper without early handlers has already
+			// died by now, and the release does not rescue its stage.
+			if err := os.WriteFile(release, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-fixture.done:
+				var exit *exec.ExitError
+				if !errors.As(fixture.waitErr, &exit) || exit.ExitCode() != tc.code {
+					t.Fatalf("helper exit = %v, want status %d\n%s", fixture.waitErr, tc.code, &output)
+				}
+			case <-time.After(deadline):
+				t.Fatalf("helper did not exit after %v", tc.signal)
+			}
+			if strings.Contains(output.String(), "unbound variable") {
+				t.Fatalf("helper aborted on an unbound variable:\n%s", &output)
+			}
+			if _, err := os.Lstat(stage); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("the stage %q after the interruption: %v, want removed", stage, err)
+			}
+			if got := k.downloads(); len(got) != 0 {
+				t.Fatalf("downloads = %v, want none", got)
+			}
+			if tc.seed {
+				k.requireKernel(older)
+			} else {
+				if _, err := os.Lstat(k.kernel()); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("kernel path after interruption: %v, want absent", err)
+				}
+				k.requireNoLeftovers()
+			}
+		})
+	}
+}
+
 func TestFetchKernelRejectsOtherArchitecturesBeforeDownloading(t *testing.T) {
 	k := newKernelFetch(t)
 	body := k.body("good", fetchKernelBody)

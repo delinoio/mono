@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math/bits"
@@ -706,10 +707,17 @@ func TestCreateRejectsUndersizedLinuxBaseDisk(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.Truncate(rootfs, 2<<30); err != nil {
-		t.Fatal(err)
+	// The base image stays an empty file: the check hook reports a 2 GiB
+	// base image, so the test allocates no GiB-scale file. The size check
+	// itself has fake-FileInfo coverage in package vmruntime.
+	var checked []string
+	r := &Runtime{
+		opts: Options{Kernel: kernel, Rootfs: rootfs, VMsDir: dir},
+		checkLinuxBaseDiskFn: func(path string, requestedGiB int64) error {
+			checked = append(checked, fmt.Sprintf("%s:%d", path, requestedGiB))
+			return &vmruntime.DiskSizeError{Kind: vmruntime.DiskSizeLinuxBase, RequestedGiB: requestedGiB, RequiredGiB: 2}
+		},
 	}
-	r := &Runtime{opts: Options{Kernel: kernel, Rootfs: rootfs, VMsDir: dir}}
 	// A path under a regular file cannot be prepared. The disk-size error
 	// must occur before the runtime reaches that step.
 	spec := vmruntime.Spec{
@@ -722,6 +730,9 @@ func TestCreateRejectsUndersizedLinuxBaseDisk(t *testing.T) {
 	if vm != nil || !errors.Is(err, vmruntime.ErrUnsupported) ||
 		!strings.Contains(err.Error(), "needs at least 2 GiB of disk (requested 1 GiB)") {
 		t.Fatalf("Create = %v, %v, want the disk-size error", vm, err)
+	}
+	if want := []string{rootfs + ":1"}; !slices.Equal(checked, want) {
+		t.Fatalf("checked base disks = %v, want %v", checked, want)
 	}
 }
 
