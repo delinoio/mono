@@ -19,6 +19,7 @@ import (
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/devsession"
@@ -39,6 +40,8 @@ func TestWarmBindingQueueDeadline(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newWorkWorld(t, devsession.Timing{})
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
 			profileID := w.createProfile(t, devProfileProto("warm", 1, 0))
 			var warm *sandrunv1.Runner
 			eventuallyCtx(t, "an idle warm runner", func(ctx context.Context) (bool, error) {
@@ -61,7 +64,7 @@ func TestWarmBindingQueueDeadline(t *testing.T) {
 
 			if tc.advance == time.Hour {
 				w.waitState(t, id, sandrunv1.RequestState_REQUEST_STATE_EXPIRED)
-				assertQueueExpiry(t, workRequest(t, w, id))
+				assertQueueExpiry(t, requireWorkRequest(ctx, t, w, id))
 				runner := w.runner(t, warm.GetRunnerId())
 				if runner.GetState() != sandrunv1.RunnerState_RUNNER_STATE_WARM || runner.GetRequestId() != "" {
 					t.Fatalf("runner after expiry: %v", runner)
@@ -71,7 +74,7 @@ func TestWarmBindingQueueDeadline(t *testing.T) {
 			w.waitState(t, id, sandrunv1.RequestState_REQUEST_STATE_RUNNING)
 			w.env.Clock.Advance(2 * time.Millisecond)
 			w.l.Engine.Pass(context.Background(), w.org.ID)
-			req := workRequest(t, w, id)
+			req := requireWorkRequest(ctx, t, w, id)
 			if req.GetState() != sandrunv1.RequestState_REQUEST_STATE_RUNNING || req.GetStartAttempts() != 1 || req.GetRunnerId() != warm.GetRunnerId() {
 				t.Fatalf("request after warm binding: %v", req)
 			}
@@ -231,7 +234,7 @@ func TestWarmBindingSamePass(t *testing.T) {
 				id    string
 				state sandrunv1.RequestState
 			}{{first, tc.first}, {second, tc.second}} {
-				req := workRequest(t, w, want.id)
+				req := requireWorkRequest(ctx, t, w, want.id)
 				var attempts int32
 				var boundRunner string
 				if want.state == starting {
@@ -381,7 +384,7 @@ func TestWarmAssignmentRollback(t *testing.T) {
 			}
 			assertRequest := func(id string, want sandrunv1.RequestState) {
 				t.Helper()
-				req := workRequest(t, w, id)
+				req := requireWorkRequest(ctx, t, w, id)
 				var wantRunner string
 				var attempts int32
 				if want == starting {
@@ -526,7 +529,7 @@ func TestColdReservationQueueDeadline(t *testing.T) {
 			if err := w.env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM runners WHERE runner_profile_id = $1", coldID).Scan(&rows); err != nil {
 				t.Fatal(err)
 			}
-			req := workRequest(t, w, id)
+			req := requireWorkRequest(ctx, t, w, id)
 			calls := w.fake.Calls("CreateSandbox") - createCalls
 			if tc.expired {
 				if rows != 0 || calls != 0 {
@@ -559,6 +562,8 @@ func TestColdBindingQueueDeadline(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newWorkWorld(t, devsession.Timing{})
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
 			profile := devProfileProto("cold", 0, 0)
 			profile.MaxQueueWait = durationpb.New(maxQueueWait)
 			profileID := w.createProfile(t, profile)
@@ -588,7 +593,7 @@ func TestColdBindingQueueDeadline(t *testing.T) {
 				w.waitState(t, id, sandrunv1.RequestState_REQUEST_STATE_STARTING)
 				w.env.Clock.Advance(2 * time.Millisecond)
 				w.l.Engine.Pass(context.Background(), w.org.ID)
-				req := workRequest(t, w, id)
+				req := requireWorkRequest(ctx, t, w, id)
 				if req.GetState() != sandrunv1.RequestState_REQUEST_STATE_STARTING || req.GetStartAttempts() != 1 {
 					t.Fatalf("request after the queue deadline: %v", req)
 				}
@@ -598,7 +603,7 @@ func TestColdBindingQueueDeadline(t *testing.T) {
 			}
 
 			w.waitState(t, id, sandrunv1.RequestState_REQUEST_STATE_EXPIRED)
-			assertQueueExpiry(t, workRequest(t, w, id))
+			assertQueueExpiry(t, requireWorkRequest(ctx, t, w, id))
 			assertUnusedSandboxDeleted(t, w.fake, w.osOrg)
 			if got := w.fake.Calls("CreateSandbox"); got != int(call) {
 				t.Fatalf("CreateSandbox calls: %d, want %d", got, call)
@@ -607,15 +612,41 @@ func TestColdBindingQueueDeadline(t *testing.T) {
 	}
 }
 
+// workRequest reads a request once for an assertion under a context that ends
+// with the test or after observeBudget. A fixture that already has its own
+// bounded context uses requireWorkRequest.
 func workRequest(t *testing.T, w *workWorld, id string) *sandrunv1.Request {
 	t.Helper()
-	resp, err := w.env.User(w.org.Owner).Work.GetRequest(context.Background(), connect.NewRequest(&sandrunv1.GetRequestRequest{
-		OrganizationId: w.org.ID, RequestId: id,
-	}))
+	ctx, cancel := context.WithTimeout(t.Context(), observeBudget)
+	defer cancel()
+	return requireWorkRequest(ctx, t, w, id)
+}
+
+// requireWorkRequest reads a request under ctx and fails the test with the
+// operation and request ID when the read fails, so a stalled GetRequest ends at
+// the fixture deadline instead of hanging.
+func requireWorkRequest(ctx context.Context, t *testing.T, w *workWorld, id string) *sandrunv1.Request {
+	t.Helper()
+	req, err := workRequestCtx(ctx, w, id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return resp.Msg.GetRequest()
+	return req
+}
+
+// workRequestCtx reads a request as the organization owner under ctx.
+func workRequestCtx(ctx context.Context, w *workWorld, id string) (*sandrunv1.Request, error) {
+	return workRequestFrom(ctx, w.env.User(w.org.Owner).Work, w.org.ID, id)
+}
+
+// workRequestFrom reads one request through work under ctx. The error names the
+// operation and the request ID so a stalled read reports what it was waiting for.
+func workRequestFrom(ctx context.Context, work sandrunv1connect.WorkServiceClient, orgID, id string) (*sandrunv1.Request, error) {
+	req, err := getRequest(ctx, work, orgID, id)
+	if err != nil {
+		return nil, fmt.Errorf("get request %s: %w", id, err)
+	}
+	return req, nil
 }
 
 func assertQueueExpiry(t *testing.T, req *sandrunv1.Request) {

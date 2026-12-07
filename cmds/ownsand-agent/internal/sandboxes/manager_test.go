@@ -50,10 +50,16 @@ type fakeVM struct {
 	id     string
 	exited chan struct{}
 	once   sync.Once
+	// dial, when set, connects to a fake guest helper. Without it the VM has
+	// no guest.
+	dial func(context.Context) (net.Conn, error)
 }
 
 func (v *fakeVM) SandboxID() string { return v.id }
-func (v *fakeVM) Dial(context.Context) (net.Conn, error) {
+func (v *fakeVM) Dial(ctx context.Context) (net.Conn, error) {
+	if v.dial != nil {
+		return v.dial(ctx)
+	}
 	return nil, errors.New("fake VM has no guest")
 }
 func (v *fakeVM) RestorePath() ownsandv1.SandboxRestorePath {
@@ -69,6 +75,8 @@ type fakeRuntime struct {
 	paused    map[string]bool
 	createErr error
 	block     chan struct{}
+	// guestDial, when set, becomes the Dial of every VM that Create returns.
+	guestDial func(context.Context) (net.Conn, error)
 
 	snapshotCalls int
 	// lastMoveDeadline and lastMoveHasDeadline record the deadline of the
@@ -98,9 +106,10 @@ type fakeRuntime struct {
 	// deleteFails is the number of Delete calls that fail before one works.
 	deleteFails int
 	deleteCalls int
-	// onDelete, when set, runs at the start of every Delete, outside the
-	// fake's lock, like time that passes while a VM stop is blocked.
-	onDelete func()
+	// onDelete, when set, runs at the start of every Delete with the sandbox
+	// ID, outside the fake's lock, like time that passes while a VM stop is
+	// blocked.
+	onDelete func(id string)
 	// deleteStarted and deleteBlock, when set, make Delete signal that the
 	// stop started and wait until deleteBlock is closed, like a VM stop that
 	// is still running.
@@ -180,7 +189,7 @@ func (r *fakeRuntime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntim
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	v := &fakeVM{id: spec.SandboxID, exited: make(chan struct{})}
+	v := &fakeVM{id: spec.SandboxID, exited: make(chan struct{}), dial: r.guestDial}
 	r.vms[spec.SandboxID] = v
 	if r.onCreate != nil {
 		r.onCreate(spec)
@@ -257,7 +266,7 @@ func (r *fakeRuntime) Snapshot(ctx context.Context, vm vmruntime.VM, dir string)
 }
 func (r *fakeRuntime) Delete(_ context.Context, id string) error {
 	if r.onDelete != nil {
-		r.onDelete()
+		r.onDelete(id)
 	}
 	r.mu.Lock()
 	r.deleteCalls++
@@ -326,11 +335,20 @@ func (r *fakeRuntime) hasFiles(id string) bool {
 	defer r.mu.Unlock()
 	return r.files[id]
 }
+
+// Running lists the VMs whose process is still alive, like the runtimes that
+// skip a VM with a closed exit channel. An exited VM keeps its handle and
+// files in the fake until Delete removes them.
 func (r *fakeRuntime) Running(context.Context) ([]string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var ids []string
-	for id := range r.vms {
+	for id, v := range r.vms {
+		select {
+		case <-v.exited:
+			continue
+		default:
+		}
 		ids = append(ids, id)
 	}
 	return ids, r.runningErr
@@ -2260,6 +2278,10 @@ func TestRestartDeletesSurvivorFromInventory(t *testing.T) {
 	survivor := "0197a000-0000-7000-8000-000000000001"
 	e.rt.files[survivor] = true
 	e.rt.vms[survivor] = &fakeVM{id: survivor, exited: make(chan struct{})}
+	// A VM with an open exit channel is alive, so the inventory lists it.
+	if ids, err := e.rt.Running(context.Background()); err != nil || len(ids) != 1 || ids[0] != survivor {
+		t.Fatalf("inventory of a live VM = %v, %v, want [%s]", ids, err, survivor)
+	}
 	e.restart()
 	if e.rt.hasFiles(survivor) || e.rt.deleteCalls == 0 {
 		t.Fatalf("the surviving VM was not deleted (delete calls %d)", e.rt.deleteCalls)
@@ -2303,39 +2325,60 @@ func TestRestartRemovesRuntimeFilesOfLostSandboxes(t *testing.T) {
 }
 
 // TestRestartClassifiesWithTimeAfterCleanup checks that startup
-// reconciliation reads the clock for each record after its cleanup. The
-// first Delete moves the clock past the TTL of one record, so that record
-// ends with its TTL reason and not LOST_ON_DEVICE, in the saved record and in
-// the state report. A record whose TTL has not passed stays LOST_ON_DEVICE.
+// reconciliation reads the clock for each record after its own cleanup. Two
+// records have the same 15-minute idle TTL, and every Delete moves the clock
+// by 10 minutes. Whichever record the startup cleans first ends at 10
+// minutes, before its TTL, so it ends FAILED / LOST_ON_DEVICE. The record that
+// is cleaned second ends at 20 minutes, after its TTL, so it ends DELETED /
+// IDLE_TTL_EXPIRED. A clock sample that is cached across records (before the
+// loop or after the first Delete) ends both records with the same reason. The
+// cleanup order follows map iteration, so the test reads it from the Delete
+// calls.
 func TestRestartClassifiesWithTimeAfterCleanup(t *testing.T) {
 	e := newEnv(t)
-	lost := e.create(time.Hour, 2*time.Hour).GetSandboxId()
-	expiring := e.create(5*time.Minute, 2*time.Hour).GetSandboxId()
+	first := e.create(15*time.Minute, 2*time.Hour).GetSandboxId()
+	second := e.create(15*time.Minute, 2*time.Hour).GetSandboxId()
 	// The agent restarts: the VMs ended with the agent process. No time has
 	// passed yet, so no TTL has passed when reconcile starts.
 	e.rt = newFakeRuntime(t)
-	e.rt.files[lost] = true
-	e.rt.files[expiring] = true
-	var once sync.Once
-	e.rt.onDelete = func() { once.Do(func() { e.clk.Advance(10 * time.Minute) }) }
+	e.rt.files[first] = true
+	e.rt.files[second] = true
+	var (
+		mu    sync.Mutex
+		order []string
+	)
+	e.rt.onDelete = func(id string) {
+		mu.Lock()
+		order = append(order, id)
+		mu.Unlock()
+		e.clk.Advance(10 * time.Minute)
+	}
 	e.restart()
-	if s, _ := e.m.State(lost); s != ownsandv1.SandboxState_SANDBOX_STATE_FAILED || endReason(e.m, lost) != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE {
-		t.Fatalf("unexpired sandbox %v %v, want FAILED / LOST_ON_DEVICE", s, endReason(e.m, lost))
+	mu.Lock()
+	cleaned := append([]string(nil), order...)
+	mu.Unlock()
+	if len(cleaned) != 2 || cleaned[0] == cleaned[1] {
+		t.Fatalf("startup deleted %v, want each of the two sandboxes once", cleaned)
 	}
-	if s, _ := e.m.State(expiring); s != ownsandv1.SandboxState_SANDBOX_STATE_DELETED || endReason(e.m, expiring) != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED {
-		t.Fatalf("sandbox whose TTL passed during cleanup %v %v, want DELETED / IDLE_TTL_EXPIRED", s, endReason(e.m, expiring))
-	}
-	if rec := persistedRecord(t, e.st, expiring); rec.State != ownsandv1.SandboxState_SANDBOX_STATE_DELETED || rec.EndReason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED {
-		t.Fatalf("saved record %v / %v, want DELETED / IDLE_TTL_EXPIRED", rec.State, rec.EndReason)
-	}
-	var reported *ownsandv1.SandboxStateEntry
+	reported := map[string]*ownsandv1.SandboxStateEntry{}
 	for _, entry := range e.m.StateReport(1, nil).GetSandboxes() {
-		if entry.GetSandboxId() == expiring {
-			reported = entry
-		}
+		reported[entry.GetSandboxId()] = entry
 	}
-	if reported == nil || reported.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED || reported.GetEndReason() != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED {
-		t.Fatalf("state report entry %v, want DELETED / IDLE_TTL_EXPIRED", reported)
+	for i, id := range cleaned {
+		wantState, wantReason := ownsandv1.SandboxState_SANDBOX_STATE_FAILED, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE
+		if i == 1 {
+			wantState, wantReason = ownsandv1.SandboxState_SANDBOX_STATE_DELETED, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED
+		}
+		if s, _ := e.m.State(id); s != wantState || endReason(e.m, id) != wantReason {
+			t.Fatalf("sandbox cleaned #%d: state %v / %v, want %v / %v", i+1, s, endReason(e.m, id), wantState, wantReason)
+		}
+		if rec := persistedRecord(t, e.st, id); rec.State != wantState || rec.EndReason != wantReason {
+			t.Fatalf("sandbox cleaned #%d: saved record %v / %v, want %v / %v", i+1, rec.State, rec.EndReason, wantState, wantReason)
+		}
+		entry := reported[id]
+		if entry == nil || entry.GetState() != wantState || entry.GetEndReason() != wantReason {
+			t.Fatalf("sandbox cleaned #%d: state report entry %v, want %v / %v", i+1, entry, wantState, wantReason)
+		}
 	}
 }
 
@@ -2738,7 +2781,29 @@ func TestRestartEndsLostVMAsFailedAfterFailedEnd(t *testing.T) {
 	e := newEnv(t)
 	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
 	e.loseVMWithFailedEnd(id)
+	// The exited VM is not in the inventory, like a runtime that skips a VM
+	// with a closed exit channel, but its handle and files stay for Delete.
+	// Startup therefore reaches it through the saved record and not through
+	// the survivor loop.
+	ids, err := e.rt.Running(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, listed := range ids {
+		if listed == id {
+			t.Fatalf("inventory %v lists the exited VM %s", ids, id)
+		}
+	}
+	if !e.rt.hasFiles(id) {
+		t.Fatal("runtime files removed although the first Delete failed")
+	}
 	e.restart()
+	if calls := e.rt.deleteCallCount(); calls != 2 {
+		t.Fatalf("runtime Delete calls %d, want 2 (the failed end and the startup retry)", calls)
+	}
+	if e.rt.hasFiles(id) {
+		t.Fatal("runtime files kept after the startup Delete")
+	}
 	if s, _ := e.m.State(id); s != ownsandv1.SandboxState_SANDBOX_STATE_FAILED || endReason(e.m, id) != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE {
 		t.Fatalf("state after restart %v %v, want FAILED LOST_ON_DEVICE", s, endReason(e.m, id))
 	}
@@ -3678,7 +3743,7 @@ func TestCreateFailureEndRetriesAfterConfirmedVMExit(t *testing.T) {
 				e.rt.mu.Unlock()
 				if exited {
 					// The VM exits while the first runtime delete runs and fails.
-					e.rt.onDelete = func() {
+					e.rt.onDelete = func(string) {
 						e.rt.onDelete = nil
 						e.stopVM(id)
 					}

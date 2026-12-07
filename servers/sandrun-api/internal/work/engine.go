@@ -132,6 +132,10 @@ type Engine struct {
 
 	mu      sync.Mutex
 	drivers map[string]chan struct{}
+	// expiring holds the organizations whose queue expiry is running. It
+	// bounds the concurrent expiry work (maxExpiryOrganizations) and keeps one
+	// round per organization.
+	expiring map[string]struct{}
 	// initialCreates holds runner IDs while the dispatcher calls CreateSandbox.
 	initialCreates sync.Map
 	// runCtx and runWG belong to the running reconciler component.
