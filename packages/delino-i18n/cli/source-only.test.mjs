@@ -580,6 +580,53 @@ test("a doubled quote in a single-quoted YAML link is part of the validated rout
   );
 });
 
+test("source-only validation reads Markdown escapes, character references and percent escapes", async (t) => {
+  const { root, registry } = await fixture(t);
+  registry.sourceOnly.pages.push("a(b)c.md", "a&b.md", "pricing/100%.md");
+  await writeJson(join(root, "i18n/locales.json"), registry);
+  await mkdir(join(root, "docs/en/pricing"), { recursive: true });
+  await writeFile(join(root, "docs/en/a(b)c.md"), "# Parens\n");
+  await writeFile(join(root, "docs/en/a&b.md"), "# Ampersand\n");
+  await writeFile(join(root, "docs/en/pricing/100%.md"), "# Percent\n");
+  const body = (...links) => `# Home\n\n${links.join("\n")}\n`;
+  const sourcePath = join(root, "docs/en/home.md");
+  const known = body(
+    "[A](/a\\(b\\)c)",
+    "[B](/a&amp;b)",
+    "[C](</a&#38;b#top>)",
+    "[D](/pricing/100%)",
+    "[E](/pricing/100%25?q=1)",
+    "[F]: /a&#x26;b",
+  );
+  await writeFile(sourcePath, known);
+  await loadProject(root);
+
+  // The English-only routes keep their written spelling when the page is
+  // localized.
+  await generate(await loadProject(root), async (_locale, input) => input);
+  assert.equal(await readFile(join(root, "docs/ko/home.md"), "utf8"), known);
+
+  // Unknown routes are still rejected, in every spelling.
+  for (const unknown of [
+    "[X](/missing\\(b\\))",
+    "[X](/missing&amp;b)",
+    "[X](/pricing/200%)",
+    "[X](/a\\&amp;b)",
+  ]) {
+    await writeFile(sourcePath, body("[A](/a&amp;b)", unknown));
+    await assert.rejects(
+      loadProject(root),
+      new RegExp(
+        `Unknown document route in home\\.md: ${unknown
+          .slice(4, -1)
+          .replace(/[\\^$*+?.()|[\]{}]/gu, "\\$&")}`,
+        "u",
+      ),
+      unknown,
+    );
+  }
+});
+
 // A block `link:` key can take its scalar from the next indented line, after
 // an optional comment. The same-line, block scalar and nested mapping forms
 // around it are the controls.

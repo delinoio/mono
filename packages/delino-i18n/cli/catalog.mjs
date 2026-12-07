@@ -895,15 +895,121 @@ function translationSource(text, sections, path) {
   return projected;
 }
 
+// Named character references that a destination can use for a character that
+// is allowed in a path (the HTML names of ASCII punctuation and no-break
+// space). A reference outside this table stays literal text, so a route that
+// it names is not matched; add names here when a documentation path needs
+// them.
+const NAMED_CHARACTER_REFERENCES = new Map(
+  Object.entries({
+    excl: "!",
+    quot: '"',
+    QUOT: '"',
+    num: "#",
+    dollar: "$",
+    percnt: "%",
+    amp: "&",
+    AMP: "&",
+    apos: "'",
+    lpar: "(",
+    rpar: ")",
+    ast: "*",
+    midast: "*",
+    plus: "+",
+    comma: ",",
+    period: ".",
+    sol: "/",
+    colon: ":",
+    semi: ";",
+    lt: "<",
+    LT: "<",
+    equals: "=",
+    gt: ">",
+    GT: ">",
+    quest: "?",
+    commat: "@",
+    lsqb: "[",
+    lbrack: "[",
+    bsol: "\\",
+    rsqb: "]",
+    rbrack: "]",
+    Hat: "^",
+    lowbar: "_",
+    UnderBar: "_",
+    grave: "`",
+    DiacriticalGrave: "`",
+    lcub: "{",
+    lbrace: "{",
+    verbar: "|",
+    vert: "|",
+    VerticalLine: "|",
+    rcub: "}",
+    rbrace: "}",
+    nbsp: "\u00a0",
+  }),
+);
+
+// A backslash escape of ASCII punctuation, a numeric character reference
+// (1-6 hex or 1-7 decimal digits) or a named character reference.
+const MARKDOWN_ESCAPE_OR_REFERENCE =
+  /\\([!-/:-@[-`{-~])|&(?:#[xX]([0-9A-Fa-f]{1,6})|#([0-9]{1,7})|([A-Za-z][A-Za-z0-9]*));/gu;
+
+// A numeric reference to a control, surrogate, noncharacter or out-of-range
+// code point reads as U+FFFD, as a CommonMark renderer reads it.
+function numericCharacterReference(codePoint) {
+  const lowBits = codePoint & 0xffff;
+  return codePoint < 9 ||
+    codePoint === 11 ||
+    (codePoint > 13 && codePoint < 32) ||
+    (codePoint > 126 && codePoint < 160) ||
+    (codePoint > 0xd7ff && codePoint < 0xe000) ||
+    (codePoint > 0xfdcf && codePoint < 0xfdf0) ||
+    lowBits === 0xffff ||
+    lowBits === 0xfffe ||
+    codePoint > 0x10ffff
+    ? "\ufffd"
+    : String.fromCodePoint(codePoint);
+}
+
+// The text that a Markdown renderer makes of a written destination. One pass
+// reads each escape and reference, so `\&amp;` stays the text `&amp;`.
+function markdownDestinationText(destination) {
+  return destination.replace(
+    MARKDOWN_ESCAPE_OR_REFERENCE,
+    (written, escaped, hex, decimal, name) => {
+      if (escaped !== undefined) return escaped;
+      if (hex !== undefined)
+        return numericCharacterReference(parseInt(hex, 16));
+      if (decimal !== undefined)
+        return numericCharacterReference(Number(decimal));
+      return NAMED_CHARACTER_REFERENCES.get(name) ?? written;
+    },
+  );
+}
+
+// Decodes each run of valid percent escapes. A `%` without two hex digits
+// stays literal, so `100%` and `100%25` name the same path, as in a rendered
+// link. A run that is not valid UTF-8 also stays literal.
+function decodePercentEscapes(value) {
+  return value.replace(/(?:%[0-9A-Fa-f]{2})+/gu, (run) => {
+    try {
+      return decodeURIComponent(run);
+    } catch {
+      return run;
+    }
+  });
+}
+
 // The route that a written destination names. The identity comes from the
-// value the destination stands for, while the output keeps the written
+// value that the destination stands for, while the output keeps the written
 // spelling.
 function routeFromDestination({ destination, syntax }) {
-  const value =
-    syntax === DestinationSyntax.YamlSingleQuoted
-      ? destination.replaceAll("''", "'")
-      : destination;
-  return documentRoute(decodeURIComponent(value.split(/[?#]/u)[0]).slice(1));
+  let value = destination;
+  if (syntax === DestinationSyntax.Markdown)
+    value = markdownDestinationText(value);
+  else if (syntax === DestinationSyntax.YamlSingleQuoted)
+    value = value.replaceAll("''", "'");
+  return documentRoute(decodePercentEscapes(value.split(/[?#]/u)[0]).slice(1));
 }
 
 export function localizeLinks(

@@ -2041,6 +2041,66 @@ test("link with title containing one backtick followed by a real code span", () 
   assert.equal(localizeLinks(text, "ko", "en"), text);
 });
 
+// A route is the destination that a Markdown renderer makes of the written
+// spelling, and the localizer keeps the written spelling.
+test("route identity reads Markdown escapes, character references and percent escapes", () => {
+  const cases = [
+    ["/a\\(b\\)c", "/a(b)c"],
+    ["/a&amp;b", "/a&b"],
+    ["/a&#38;b", "/a&b"],
+    ["/a&#x26;b", "/a&b"],
+    ["/a&lpar;b&rpar;c", "/a(b)c"],
+    ["/pricing/100%", "/pricing/100%"],
+    ["/pricing/100%25", "/pricing/100%"],
+    ["/a%20b", "/a b"],
+    // A backslash before `&` keeps the `&amp;` text, so it names another route.
+    ["/a\\&amp;b", "/a&amp;b"],
+    // A reference that the table or the syntax does not know stays literal.
+    ["/a&unknown;b", "/a&unknown;b"],
+    // An invalid UTF-8 percent run stays literal instead of throwing.
+    ["/a%FFb", "/a%FFb"],
+    // The renderer reads a numeric reference to a NUL as U+FFFD.
+    ["/a&#0;b", "/a�b"],
+  ];
+  for (const [written, route] of cases) {
+    const preserved = new Set([route]);
+    for (const link of [
+      `[A](${written})`,
+      `[A](<${written}>)`,
+      `[A]: ${written}\n`,
+      `[A]: <${written}>\n`,
+      `[A](${written}?q=1#top "T")`,
+    ]) {
+      assert.equal(localizeLinks(link, "ko", "en", preserved), link, link);
+      assert.equal(
+        localizeLinks(link, "ko", "en"),
+        link.replace(written, `/ko${written}`),
+        link,
+      );
+    }
+  }
+  // A route that the escapes do not reach is localized with its spelling kept.
+  const unknown = "[A](/other\\(b\\)) [B](/other&amp;b) [C](/pricing/100%)";
+  assert.equal(
+    localizeLinks(unknown, "ko", "en", new Set(["/a(b)c", "/a&b"])),
+    "[A](/ko/other\\(b\\)) [B](/ko/other&amp;b) [C](/ko/pricing/100%)",
+  );
+  assert.equal(
+    localizeLinks("[A](/a\\(b\\)c)", "ko", "en", new Set(["/a\\(b\\)c"])),
+    "[A](/ko/a\\(b\\)c)",
+  );
+  // A frontmatter value is YAML, not Markdown: only percent escapes decode.
+  const yamlLink = "---\nhero:\n  actions:\n    - { link: /a&amp;b }\n---\n";
+  assert.equal(
+    localizeLinks(yamlLink, "ko", "en", new Set(["/a&b"])),
+    yamlLink.replace("/a&amp;b", "/ko/a&amp;b"),
+  );
+  assert.equal(
+    localizeLinks(yamlLink, "ko", "en", new Set(["/a&amp;b"])),
+    yamlLink,
+  );
+});
+
 test("link destination scanning composes with reference definitions", () => {
   // A reference definition that starts a paragraph keeps being localized,
   // while a backtick in a later inline link title does not open a code span.
