@@ -480,6 +480,46 @@ func (w *ghWorld) runnersIn(t *testing.T, state sandrunv1.RunnerState) []*sandru
 	return out
 }
 
+// warmSnapshot holds the runner counts that one ListRunners response
+// yields. A poll that compares several counts derives all of them from one
+// snapshot: separate reads can straddle a state change and then report a
+// combination that never existed at one moment.
+type warmSnapshot struct {
+	// waitingByInstallation counts the WAITING_FOR_WORK runners per GitHub
+	// installation.
+	waitingByInstallation map[int64]int
+	// waiting counts the WAITING_FOR_WORK runners of all installations.
+	waiting int
+	// total counts every runner in the response, ended runners included.
+	total int
+}
+
+// newWarmSnapshot derives the counts from one ListRunners response.
+func newWarmSnapshot(runners []*sandrunv1.Runner) warmSnapshot {
+	s := warmSnapshot{waitingByInstallation: map[int64]int{}, total: len(runners)}
+	for _, r := range runners {
+		if r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK {
+			s.waitingByInstallation[r.GetGithubInstallationId()]++
+			s.waiting++
+		}
+	}
+	return s
+}
+
+// hasPools reports whether installations 501 and 502 hold exactly the given
+// numbers of waiting runners and no other installation holds one.
+func (s warmSnapshot) hasPools(want501, want502 int) bool {
+	return s.waitingByInstallation[501] == want501 && s.waitingByInstallation[502] == want502 &&
+		s.waiting == want501+want502
+}
+
+// runnerSnapshot reads the runner list once and derives every count from that
+// single response.
+func (w *ghWorld) runnerSnapshot(t *testing.T) warmSnapshot {
+	t.Helper()
+	return newWarmSnapshot(w.runners(t))
+}
+
 // webhookCounts returns sandrun_webhook_deliveries_total by result.
 func (w *ghWorld) webhookCounts(t *testing.T) map[string]int64 {
 	t.Helper()
