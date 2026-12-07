@@ -9336,6 +9336,62 @@ describe("work", () => {
       expect(calls.map(({ pageToken }) => pageToken)).toEqual(["", ""]);
       expect(sources()[0]).toBe("refreshed");
     });
+
+    test("disables Show more during a paused refresh and then continues with the current token", async () => {
+      let pageOne = firstPage;
+      let token = "50";
+      const { transport, calls } = requestPages((pageToken) => {
+        if (pageToken === "") {
+          return { requests: pageOne, nextPageToken: token };
+        }
+        if (pageToken === "60") return { requests: [request(61)] };
+        throw new ConnectError("Unexpected page token", Code.InvalidArgument);
+      });
+      renderConsole(path(MOCK_IDS.globex), { transport });
+      const showMore = await screen.findByRole<HTMLButtonElement>("button", {
+        name: "Show more",
+      });
+      expect(showMore.disabled).toBe(false);
+      const loaded = sources();
+
+      try {
+        // The refresh waits for the network, so React Query reports it as
+        // paused with isFetching false. A click would only join that refresh.
+        await act(async () => {
+          onlineManager.setOnline(false);
+        });
+        pageOne = firstPage.map((row) => ({ ...row, sourceKey: "refreshed" }));
+        token = "60";
+        await act(async () => {
+          window.dispatchEvent(new Event("visibilitychange"));
+        });
+        await settle();
+
+        const paused = screen.getByRole<HTMLButtonElement>("button", {
+          name: "Show more",
+        });
+        expect(paused.disabled).toBe(true);
+        await click(paused);
+        expect(calls.map(({ pageToken }) => pageToken)).toEqual([""]);
+        expect(sources()).toEqual(loaded);
+
+        await act(async () => {
+          onlineManager.setOnline(true);
+        });
+        await waitFor(() => expect(sources()[0]).toBe("refreshed"));
+        expect(calls.map(({ pageToken }) => pageToken)).toEqual(["", ""]);
+        const resumed = await screen.findByRole<HTMLButtonElement>("button", {
+          name: "Show more",
+        });
+        expect(resumed.disabled).toBe(false);
+
+        await click(resumed);
+        expect(calls.map(({ pageToken }) => pageToken)).toEqual(["", "", "60"]);
+        expect(sources().at(-1)).toBe("request-61");
+      } finally {
+        onlineManager.setOnline(true);
+      }
+    });
   });
 
   test("resets fresh Dev Sessions pages for the issuing organization and transport after removing a member", async () => {
