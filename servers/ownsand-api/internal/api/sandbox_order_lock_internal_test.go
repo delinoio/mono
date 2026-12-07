@@ -74,16 +74,26 @@ func newOrderFixture(t *testing.T, poolConns string) *orderFixture {
 // returns the function that releases it. The connection is dedicated, not one
 // of the pool, and uses the settings of the session pool that the service
 // takes its lock connections from, so both reach the same server and database.
+//
+// The connection is closed by a cleanup registered right after it connects, so
+// a failed query or an assertion that ends the test before the returned
+// function runs still closes it (closing releases the lock with the session).
+// The returned function is that same idempotent close: tests call it where they
+// release the lock, and the cleanup then does nothing. Exactly one close
+// attempt is made on every path.
 func holdLock(t *testing.T, pool *pgxpool.Pool, sandboxID string) (unlock func()) {
 	t.Helper()
 	conn, err := pgx.ConnectConfig(t.Context(), holderConnConfig(pool.Config()))
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
+	var once sync.Once
+	unlock = func() { once.Do(func() { _ = conn.Close(context.Background()) }) }
+	t.Cleanup(unlock)
 	if _, err := conn.Exec(t.Context(), strings.Replace(sandboxOrderLockSQL, "pg_try_advisory_lock", "pg_advisory_lock", 1), sandboxID); err != nil {
 		t.Fatalf("hold lock: %v", err)
 	}
-	return func() { _ = conn.Close(context.Background()) }
+	return unlock
 }
 
 // holderConnConfig returns the connection settings of a pool for a dedicated
@@ -431,6 +441,44 @@ func TestSandboxOrderTwoServicesNeverOverlap(t *testing.T) {
 		t.Errorf("overlap = %d, ran = %d, want 0 and 10", overlap.Load(), ran.Load())
 	}
 	f.settled(t)
+}
+
+func TestHoldLockClosesHolderWithoutUnlock(t *testing.T) {
+	t.Parallel()
+	f := newOrderFixture(t, "4")
+	var unlock func()
+	// The subtest ends without calling unlock, as a failed assertion would.
+	t.Run("holder", func(t *testing.T) {
+		unlock = holdLock(t, f.s.DB.SessionPool(), "sandbox-held")
+	})
+	// The cleanup of the subtest closed the holder, so the lock becomes free
+	// once the server ended that session, which takes a short time after the
+	// close. The probe takes the lock on one pooled connection and returns it.
+	conn, err := f.s.DB.SessionPool().Acquire(t.Context())
+	if err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	defer conn.Release()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var granted bool
+		if err := conn.QueryRow(t.Context(), sandboxOrderLockSQL, "sandbox-held").Scan(&granted); err != nil {
+			t.Fatalf("try lock: %v", err)
+		}
+		if granted {
+			var released bool
+			if err := conn.QueryRow(t.Context(), sandboxOrderUnlockSQL, "sandbox-held").Scan(&released); err != nil || !released {
+				t.Fatalf("unlock the probe: %v (released %v)", err, released)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the holder connection still holds the lock after its test ended")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	unlock() // a second close attempt is harmless
+	unlock()
 }
 
 func TestSandboxOrderCapacityArithmetic(t *testing.T) {
