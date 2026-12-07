@@ -3428,7 +3428,7 @@ describe("keyboard scrolling in tables", () => {
   for (const scenario of [
     { path: "", tableName: "Waiting requests", lastColumn: "Waiting" },
     { path: "", tableName: "Devices", lastColumn: "SandRun runners" },
-    { path: "/audit", tableName: "Audit events", lastColumn: "Subject" },
+    { path: "/audit", tableName: "Audit events", lastColumn: "Affected user" },
     ...workTables.map((table) => ({ ...table, lastColumn: "Actions" })),
   ]) {
     const { path, tableName, lastColumn } = scenario;
