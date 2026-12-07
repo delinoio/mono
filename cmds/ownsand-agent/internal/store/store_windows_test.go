@@ -792,15 +792,31 @@ func TestConcurrentStatusReadsDoNotLoseWrites(t *testing.T) {
 	// Without it, a starved reader could return only the last report and the
 	// test would pass without a read that overlaps the writes. The reader
 	// records whether it saw a report between the first and the last one.
-	const firstReadWait = time.Minute
+	//
+	// The first signal alone does not make the read overlap the writes: the
+	// reader can be starved for the whole loop and still pass the first-read
+	// gate. So the writer also pauses after it publishes report checkpoint,
+	// before it publishes the next one, until the reader has read and
+	// validated that report. The reader then provably observed a report
+	// between the first and the last one while the writes were still going.
+	const (
+		firstReadWait = time.Minute
+		checkpoint    = 150
+		// A starved reader gets the lock at the latest when the writer stops
+		// publishing, which it does at the checkpoint, so the wait only has to
+		// cover one read under a loaded runner.
+		checkpointWait = time.Minute
+	)
 	stop := make(chan struct{})
 	firstRead := make(chan struct{})
+	checkpointRead := make(chan struct{})
 	readerErr := make(chan error, 1)
 	var intermediate atomic.Bool
 	go func() {
 		defer close(readerErr)
 		last := 0
 		signaled := false
+		checkpointSignaled := false
 		for {
 			select {
 			case <-stop:
@@ -821,6 +837,10 @@ func TestConcurrentStatusReadsDoNotLoseWrites(t *testing.T) {
 			if !signaled {
 				signaled = true
 				close(firstRead)
+			}
+			if r.Seq >= checkpoint && !checkpointSignaled {
+				checkpointSignaled = true
+				close(checkpointRead)
 			}
 		}
 	}()
@@ -847,6 +867,25 @@ func TestConcurrentStatusReadsDoNotLoseWrites(t *testing.T) {
 		if err := s.SaveStatus(report{Seq: i, Padding: padding}); err != nil {
 			stopReader()
 			t.Fatalf("write %d failed: %v", i, err)
+		}
+		if i == checkpoint {
+			// Hold the writer until the reader has validated report 150, so
+			// reports 151 to 300 are written after an overlapping read.
+			checkpointTimer := time.NewTimer(checkpointWait)
+			select {
+			case <-checkpointRead:
+				checkpointTimer.Stop()
+			case err := <-readerErr:
+				checkpointTimer.Stop()
+				if err == nil {
+					err = errors.New("the reader stopped before it read the checkpoint report")
+				}
+				t.Fatalf("reader failed before it read report %d: %v", checkpoint, err)
+			case <-checkpointTimer.C:
+				// Do not wait for the reader: it may still be inside its long read.
+				close(stop)
+				t.Fatalf("the reader did not read report %d within %s", checkpoint, checkpointWait)
+			}
 		}
 		select {
 		case err := <-readerErr:
