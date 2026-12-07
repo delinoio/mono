@@ -95,7 +95,8 @@ func TestNewSocketFailureRemovesDirectory(t *testing.T) {
 // TestNewSocketNamesCreatedDirectory checks that the returned directory is
 // the directory that MkdirTemp created, for a TMPDIR that a lexical
 // conversion resolves to another directory than the kernel does (a symlink
-// followed by "..") and for a relative TMPDIR.
+// followed by "..") and for a relative TMPDIR, also when the working
+// directory is reached through a symlink.
 func TestNewSocketNamesCreatedDirectory(t *testing.T) {
 	// Not parallel: it sets TMPDIR (and the working directory) for the process.
 	root := shortTempDir(t)
@@ -113,6 +114,13 @@ func TestNewSocketNamesCreatedDirectory(t *testing.T) {
 	if err := os.Symlink(deep, link); err != nil {
 		t.Fatal(err)
 	}
+	// alias is a symlink to root: a working directory below it is not
+	// resolved in $PWD, as /tmp is on macOS.
+	alias := root + "-alias"
+	if err := os.Symlink(root, alias); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(alias) })
 	wantParent, err := filepath.EvalSymlinks(physical)
 	if err != nil {
 		t.Fatal(err)
@@ -125,6 +133,7 @@ func TestNewSocketNamesCreatedDirectory(t *testing.T) {
 	}{
 		{name: "symlink then parent element", tmpdir: link + "/../x"},
 		{name: "relative", tmpdir: filepath.Join("a", "x"), chdir: root},
+		{name: "relative below a symlinked working directory", tmpdir: filepath.Join("a", "x"), chdir: alias},
 		{name: "relative symlink then parent element", tmpdir: "link/../x", chdir: root},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

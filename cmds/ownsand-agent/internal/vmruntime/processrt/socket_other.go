@@ -40,15 +40,21 @@ func newSocket(string) (address, dir string, err error) {
 	// lexical conversion such as filepath.Abs alone cleans a ".." element
 	// after a symlink in TMPDIR (for example "link/../x") textually, while
 	// the kernel resolves the symlink first; the result then names another
-	// directory than the one that exists. Resolving the symlinks first
-	// also makes the address independent of the working directory, which a
-	// relative TMPDIR would otherwise tie to the caller while the helper
-	// starts in the sandbox root. The length limit applies to this resolved
-	// path, which is the one that bind and connect see (on macOS /var
-	// resolves to /private/var and adds bytes).
+	// directory than the one that exists. So resolve the symlinks first.
+	// A relative TMPDIR would make the address resolve against the working
+	// directory of the caller, while the helper starts in the sandbox root:
+	// make the path absolute. Abs prepends the working directory as the
+	// process knows it ($PWD), which can itself contain symlinks (/tmp is a
+	// symlink to /private/tmp on macOS), so resolve once more. The length
+	// limit then applies to the fully resolved path, which is the one that
+	// bind and connect see (on macOS /var resolves to /private/var and adds
+	// bytes).
 	resolved, err := filepath.EvalSymlinks(dir)
 	if err == nil {
 		resolved, err = filepath.Abs(resolved)
+	}
+	if err == nil {
+		resolved, err = filepath.EvalSymlinks(resolved)
 	}
 	if err != nil {
 		// Remove the directory that MkdirTemp created, by its original name:
