@@ -37,12 +37,18 @@ const DefaultCorsOrigins = [
   "http://ownsand.delino.localhost",
 ].join(",");
 
-function start(t, env, scratch) {
-  const child = spawn(process.execPath, [launcher], {
-    env,
-    stdio: ["ignore", "pipe", "pipe"],
-    shell: false,
-  });
+// `wrapper` is a command that starts the launcher as its last arguments.
+function start(t, env, scratch, { wrapper } = {}) {
+  const command = wrapper ?? [];
+  const child = spawn(
+    command[0] ?? process.execPath,
+    [...command.slice(1), ...(wrapper ? [process.execPath] : []), launcher],
+    {
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+      shell: false,
+    },
+  );
   let output = "";
   child.stdout.on("data", (d) => (output += d));
   child.stderr.on("data", (d) => (output += d));
@@ -155,7 +161,7 @@ SERVER_JS
 }
 
 // Runs the launcher with a test-owned TMPDIR, so a build directory is visible.
-function startWithFakeGo(t, { env, goScript }) {
+function startWithFakeGo(t, { env, goScript, wrapper }) {
   const scratch = mkdtempSync(join(tmpdir(), "ownsand-api-dev-test-"));
   const tmp = join(scratch, "builds");
   const go = join(scratch, "go");
@@ -171,7 +177,7 @@ function startWithFakeGo(t, { env, goScript }) {
     delete childEnv.CORS_ORIGINS;
     delete childEnv.ALLOW_DIRECT_CLIENT_ADDRESS;
     Object.assign(childEnv, env);
-    return { ...start(t, childEnv, scratch), tmp };
+    return { ...start(t, childEnv, scratch, { wrapper }), tmp };
   } catch (error) {
     rmSync(scratch, { recursive: true, force: true });
     throw error;
@@ -693,6 +699,108 @@ test(
       [],
       "the build directory was not removed",
     );
+  },
+);
+
+// Linux subreaper fixture. A zombie stays in its process group until its
+// parent reaps it, and a subreaper that reaps late keeps it there. This
+// wrapper makes itself a child subreaper, starts the launcher as its child,
+// and reaps the fake build's descendant only after the fake server recorded
+// that the descendant was still a zombie. It prints how long after the build
+// published the descendant the fake server started. The launcher must not wait
+// for the zombie: that time stays far below the five-second grace period.
+const subreaperWrapper = `
+import ctypes, os, signal, subprocess, sys, time
+PR_SET_PDEATHSIG = 1
+PR_SET_CHILD_SUBREAPER = 36
+libc = ctypes.CDLL(None, use_errno=True)
+if libc.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
+    sys.exit(97)
+pids_file, started_file = sys.argv[1], sys.argv[2]
+launcher = subprocess.Popen(
+    sys.argv[3:],
+    # The launcher must not outlive a wrapper that a test cleanup killed.
+    preexec_fn=lambda: libc.prctl(PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0),
+)
+descendant = None
+published = None
+while launcher.poll() is None:
+    now = time.monotonic()
+    if descendant is None and os.path.exists(pids_file):
+        text = open(pids_file).read().strip()
+        if text.isdigit():
+            descendant, published = int(text), now
+    if descendant is not None and (
+        os.path.exists(started_file) or now - published > 20
+    ):
+        print("server_started_after_ms=%d" % ((now - published) * 1000), flush=True)
+        try:
+            os.waitpid(descendant, 0)
+        except ChildProcessError:
+            pass
+        break
+    time.sleep(0.01)
+sys.exit(launcher.wait())
+`;
+const zombieRecordingServerProgram = `#!/bin/sh
+pid=$(cat "$PIDS_FILE")
+ps -o stat= -p "$pid" > "$PIDS_FILE.descendant-state" 2>/dev/null
+echo started > "$PIDS_FILE.started"
+exit 0
+`;
+const zombieRecordingBuildScript = [
+  'while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; fi; shift; done',
+  `cat > "$out" <<'PROGRAM'\n${zombieRecordingServerProgram}PROGRAM`,
+  'chmod 755 "$out"',
+  ...lingeringDescendant,
+  "exit 0",
+].join("\n");
+const hasPython = (() => {
+  const probe = spawnSync("python3", ["-c", "import ctypes"], {
+    stdio: "ignore",
+  });
+  return probe.status === 0;
+})();
+// The 5 s grace period must not elapse: the zombie is the only group member.
+const ZombieWaitBudgetMs = 4_000;
+
+test(
+  "a build group whose only remaining member is a zombie does not delay the server start",
+  { skip: process.platform !== "linux" || !hasPython, timeout: Timeout },
+  async (t) => {
+    const fixture = descendantPidsFile(t);
+    const { pidsFile } = fixture;
+    const wrapperDir = mkdtempSync(join(tmpdir(), "ownsand-api-subreaper-"));
+    t.after(() => rmSync(wrapperDir, { recursive: true, force: true }));
+    const wrapperFile = join(wrapperDir, "subreaper.py");
+    writeFileSync(wrapperFile, subreaperWrapper);
+    const startedFile = `${pidsFile}.started`;
+    const { code, output, tmp } = await runLauncher(t, {
+      env: { DATABASE_URL: "postgres://launcher-test", PIDS_FILE: pidsFile },
+      goScript: zombieRecordingBuildScript,
+      wrapper: ["python3", "-I", wrapperFile, pidsFile, startedFile],
+    });
+
+    assert.equal(code, 0, output);
+    const waited = /^server_started_after_ms=(\d+)$/m.exec(output);
+    assert.ok(waited, `the wrapper did not see the server start\n${output}`);
+    assert.ok(
+      Number(waited[1]) < ZombieWaitBudgetMs,
+      `the server started ${waited[1]} ms after the build, so the launcher waited for a zombie\n${output}`,
+    );
+    // The server recorded the descendant before the subreaper reaped it.
+    assert.match(
+      readFileSync(`${pidsFile}.descendant-state`, "utf8").trim(),
+      /^Z/,
+      "the build descendant was not a zombie when the server started",
+    );
+    assert.deepEqual(
+      readdirSync(tmp),
+      [],
+      "the build directory was not removed",
+    );
+    // The wrapper reaped the descendant, so nothing is left to stop.
+    fixture.confirmStopped();
   },
 );
 
