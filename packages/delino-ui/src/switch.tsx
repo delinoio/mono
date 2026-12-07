@@ -2,6 +2,7 @@
 import { Field, FieldDescription, FieldLabel } from "@ui-sdk/react/field";
 import { Switch as SwitchPart, SwitchThumb } from "@ui-sdk/react/switch";
 import type * as React from "react";
+import { resolveAriaLabelledBy } from "./accessible-name.ts";
 import { mergeClassName } from "./class-name.ts";
 import { renderFieldLabel } from "./field-label-render.tsx";
 
@@ -60,6 +61,10 @@ export function Switch({
       <SwitchPart
         className={mergeClassName("dui-switch", className)}
         {...props}
+        aria-labelledby={resolveAriaLabelledBy(
+          props["aria-label"],
+          props["aria-labelledby"],
+        )}
         id={id || undefined}
       >
         <SwitchThumb className="dui-switch-thumb" />
