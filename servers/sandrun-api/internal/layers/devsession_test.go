@@ -5,8 +5,10 @@ package layers_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -82,8 +84,10 @@ func TestDevSessionQueueAndDeletion(t *testing.T) {
 		t.Fatalf("sandbox %v", sb)
 	}
 	mu.Lock()
-	if len(commands) != 1 || strings.Join(commands[0], " ") != "mkdir -p -- /home/dev/work" {
-		t.Fatalf("prepare commands %v", commands)
+	// Compare the argv element by element: a joined string would also accept
+	// a single "mkdir -p" element in place of separate "mkdir" and "-p".
+	if len(commands) != 1 || !slices.Equal(commands[0], []string{"mkdir", "-p", "--", "/home/dev/work"}) {
+		t.Fatalf("prepare commands %q, want exactly one call with argv %q", commands, []string{"mkdir", "-p", "--", "/home/dev/work"})
 	}
 	mu.Unlock()
 
@@ -513,10 +517,12 @@ func TestDevSessionEnds(t *testing.T) {
 		t.Fatalf("queue timestamps after all failed starts: session %v, request %v, want %v", sessionTime, requestTime, originalQueueTime)
 	}
 	pending := make(map[string]ownsandv1.SandboxState)
+	wantFailedRunners := make(map[string]int)
 	for _, sb := range w.fake.Sandboxes(w.osOrg) {
 		if _, exists := before[sb.GetSandboxId()]; !exists {
 			pending[sb.GetSandboxId()] = sb.GetState()
 			runner := w.runner(t, sb.GetLabels()["sandrun.runner-id"])
+			wantFailedRunners[runner.GetRunnerId()] = 1
 			if runner.GetRequestId() != s.GetDevSessionId() || runner.GetGuestOs() != sandrunv1.GuestOs_GUEST_OS_WINDOWS ||
 				runner.GetState() != sandrunv1.RunnerState_RUNNER_STATE_FAILED || runner.GetEndReason() != sandrunv1.RunnerEndReason_RUNNER_END_REASON_START_FAILED {
 				t.Fatalf("Windows preparation failure runner: %v", runner)
@@ -546,8 +552,10 @@ func TestDevSessionEnds(t *testing.T) {
 		}
 		return len(pending) == 0
 	})
-	if got := strings.Count(w.env.Logs.String(), `"cause":"prepare_failed"`); got != 3 {
-		t.Fatalf("logged %d preparation failures, want 3", got)
+	// Each of the three attempt runners logs exactly one preparation failure;
+	// no other runner and no repeated record may satisfy the check.
+	if got := countRunnerLogRecords(w.env.Logs.String(), "runner_start_failure", "prepare_failed"); !maps.Equal(got, wantFailedRunners) {
+		t.Fatalf("runner_start_failure records with cause prepare_failed per runner = %v, want exactly one for each of %v", got, wantFailedRunners)
 	}
 	w.fake.SetExec(nil, nil)
 
@@ -564,6 +572,72 @@ func TestDevSessionEnds(t *testing.T) {
 	s = w.waitState(t, s.GetDevSessionId(), sandrunv1.RequestState_REQUEST_STATE_EXPIRED)
 	if s.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_MAX_QUEUE_WAIT {
 		t.Fatalf("expired %v", s)
+	}
+}
+
+// countRunnerLogRecords decodes the JSON log lines and counts, per runner ID,
+// the records whose message is msg and whose cause attribute is cause. Lines
+// that are not JSON objects are ignored. A substring count would also match
+// the cause on another event, another runner or a repeated record.
+func countRunnerLogRecords(logs, msg, cause string) map[string]int {
+	counts := make(map[string]int)
+	for line := range strings.SplitSeq(logs, "\n") {
+		var record struct {
+			Message  string `json:"msg"`
+			RunnerID string `json:"runner_id"`
+			Cause    string `json:"cause"`
+		}
+		if json.Unmarshal([]byte(line), &record) == nil && record.Message == msg && record.Cause == cause {
+			counts[record.RunnerID]++
+		}
+	}
+	return counts
+}
+
+func TestCountRunnerLogRecords(t *testing.T) {
+	t.Parallel()
+	record := func(msg, runner, cause string) string {
+		return fmt.Sprintf(`{"level":"WARN","msg":%q,"runner_id":%q,"organization_id":"org","cause":%q}`, msg, runner, cause)
+	}
+	wantRunners := map[string]int{"r1": 1, "r2": 1, "r3": 1}
+	for name, tc := range map[string]struct {
+		logs string
+		want map[string]int
+	}{
+		"one record per runner": {
+			logs: strings.Join([]string{record("runner_start_failure", "r1", "prepare_failed"), "not json", record("runner_start_failure", "r2", "prepare_failed"), record("runner_start_failure", "r3", "prepare_failed")}, "\n"),
+			want: wantRunners,
+		},
+		"duplicate record": {
+			logs: strings.Join([]string{record("runner_start_failure", "r1", "prepare_failed"), record("runner_start_failure", "r1", "prepare_failed"), record("runner_start_failure", "r2", "prepare_failed")}, "\n"),
+			want: map[string]int{"r1": 2, "r2": 1},
+		},
+		"missing record": {
+			logs: strings.Join([]string{record("runner_start_failure", "r1", "prepare_failed"), record("runner_start_failure", "r2", "prepare_failed")}, "\n"),
+			want: map[string]int{"r1": 1, "r2": 1},
+		},
+		"other event with the same cause": {
+			logs: strings.Join([]string{record("warm_runner_fill_stopped", "r1", "prepare_failed"), record("runner_start_failure", "r2", "prepare_failed")}, "\n"),
+			want: map[string]int{"r2": 1},
+		},
+		"other cause": {
+			logs: record("runner_start_failure", "r1", "sandbox_start_timeout"),
+			want: map[string]int{},
+		},
+		"unexpected runner": {
+			logs: strings.Join([]string{record("runner_start_failure", "r1", "prepare_failed"), record("runner_start_failure", "other", "prepare_failed")}, "\n"),
+			want: map[string]int{"r1": 1, "other": 1},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if got := countRunnerLogRecords(tc.logs, "runner_start_failure", "prepare_failed"); !maps.Equal(got, tc.want) {
+				t.Fatalf("counts = %v, want %v", got, tc.want)
+			}
+			if got := maps.Equal(countRunnerLogRecords(tc.logs, "runner_start_failure", "prepare_failed"), wantRunners); got != (name == "one record per runner") {
+				t.Fatalf("matches the expected runners = %v for %q", got, name)
+			}
+		})
 	}
 }
 
@@ -798,6 +872,10 @@ func TestDevSessionExecGuestTimestamps(t *testing.T) {
 	}
 }
 
+// devSessionExecFixtureTimeout bounds each client wait in TestDevSessionExec
+// for a rotated exec response and for the attachments that follow it.
+const devSessionExecFixtureTimeout = 5 * time.Second
+
 func TestDevSessionExec(t *testing.T) {
 	t.Parallel()
 	w, reader := newDevSessionMetricWorld(t, devsession.Timing{StreamLimit: 600 * time.Millisecond, KeepaliveInterval: 150 * time.Millisecond})
@@ -882,16 +960,22 @@ func TestDevSessionExec(t *testing.T) {
 	// A long command: the stream ends with OK and no final event before the
 	// limit, with keepalives meanwhile.
 	w.env.Clock.Advance(30 * time.Second)
-	start := time.Now()
-	stream, err = owner.DevSession.ExecDevSession(ctx, connect.NewRequest(&sandrunv1.ExecDevSessionRequest{OrganizationId: w.org.ID, DevSessionId: s.GetDevSessionId(),
+	// The deadline starts right before the call and covers the whole receive
+	// loop, so a response the server never closes fails here instead of
+	// hanging the test until the package timeout.
+	rotationCtx, cancelRotation := context.WithTimeout(t.Context(), devSessionExecFixtureTimeout)
+	defer cancelRotation()
+	stream, err = owner.DevSession.ExecDevSession(rotationCtx, connect.NewRequest(&sandrunv1.ExecDevSessionRequest{OrganizationId: w.org.ID, DevSessionId: s.GetDevSessionId(),
 		ExecId: rotatedID, Command: []string{"sleep", "100"}}))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("exec rotation: start the rotated exec within %v: %v (context: %v)", devSessionExecFixtureTimeout, err, rotationCtx.Err())
 	}
 	events, err = collectExec(t, stream, func() *sandrunv1.DevSessionExecEvent { return stream.Msg().GetEvent() })
-	if err != nil || time.Since(start) > 5*time.Second || len(events) < 3 {
-		t.Fatalf("rotated stream %v %v", events, err)
+	if err != nil || rotationCtx.Err() != nil || len(events) < 3 {
+		t.Fatalf("exec rotation: the rotated stream did not end with OK within %v: events = %v, err = %v, context: %v",
+			devSessionExecFixtureTimeout, events, err, rotationCtx.Err())
 	}
+	cancelRotation()
 	if got := keyLastUsed(t, w.env, ownerKeyID); got == nil || !got.Equal(firstUse) {
 		t.Fatalf("last use after repeated exec = %v, want %v", got, firstUse)
 	}
@@ -908,25 +992,31 @@ func TestDevSessionExec(t *testing.T) {
 	assertExitedDevSessionExecs(t, reader, 1)
 
 	// Both attachments receive the retained result at the same time.
+	// A fresh deadline bounds both workers. A stalled attach is canceled with
+	// it and reported by the worker, so Wait always returns.
+	attachCtx, cancelAttach := context.WithTimeout(t.Context(), devSessionExecFixtureTimeout)
+	defer cancelAttach()
 	var attaching sync.WaitGroup
 	for range 2 {
 		attaching.Go(func() {
-			astream, err := owner.DevSession.AttachDevSessionExec(ctx, connect.NewRequest(&sandrunv1.AttachDevSessionExecRequest{
+			astream, err := owner.DevSession.AttachDevSessionExec(attachCtx, connect.NewRequest(&sandrunv1.AttachDevSessionExecRequest{
 				OrganizationId: w.org.ID, DevSessionId: s.GetDevSessionId(), ExecId: rotatedID,
 				StdoutOffset: stdout.GetOffset() + int64(len(stdout.GetData())),
 				StderrOffset: stderr.GetOffset() + int64(len(stderr.GetData())),
 			}))
 			if err != nil {
-				t.Error(err)
+				t.Errorf("exec attach: start the attachment within %v: %v (context: %v)", devSessionExecFixtureTimeout, err, attachCtx.Err())
 				return
 			}
 			events, err := collectExec(t, astream, func() *sandrunv1.DevSessionExecEvent { return astream.Msg().GetEvent() })
-			if err != nil || len(events) < 2 || events[0].GetStderr().GetOffset() != 2 || events[len(events)-1].GetExited().GetSignal() != 9 {
-				t.Errorf("attach %v %v", events, err)
+			if err != nil || attachCtx.Err() != nil || len(events) < 2 || events[0].GetStderr().GetOffset() != 2 || events[len(events)-1].GetExited().GetSignal() != 9 {
+				t.Errorf("exec attach: the attachment did not finish with the retained result within %v: events = %v, err = %v, context: %v",
+					devSessionExecFixtureTimeout, events, err, attachCtx.Err())
 			}
 		})
 	}
 	attaching.Wait()
+	cancelAttach()
 	assertExitedDevSessionExecs(t, reader, 2)
 
 	stream, err = owner.DevSession.ExecDevSession(ctx, connect.NewRequest(&sandrunv1.ExecDevSessionRequest{

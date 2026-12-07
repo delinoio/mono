@@ -665,6 +665,8 @@ describe("transport failures keep their classification through the client redact
     "createSandbox ends after its attempts when every adapter call fails (%s), without the secret",
     async (_kind, fail) => {
       const h = setup();
+      // Idempotency keys observed at the fetch boundary, one per attempt.
+      const keys: string[] = [];
       const client = new OwnSandClient({
         origin: h.api.origin,
         apiKey: KEY,
@@ -672,13 +674,29 @@ describe("transport failures keep their classification through the client redact
         clock: h.clock,
         webrtc: false,
         env: {},
-        fetch: async () => {
+        fetch: async (input, init) => {
+          const url = typeof input === "string" ? input : String(input);
+          if (url.endsWith("/CreateSandbox")) {
+            if (!(init?.body instanceof Uint8Array)) {
+              throw new Error("expected a binary unary request body");
+            }
+            keys.push(
+              fromBinary(CreateSandboxRequestSchema, init.body).idempotencyKey,
+            );
+          }
           throw fail();
         },
       });
+      const startedAt = h.clock.now();
       const error: any = await h.clock
         .run(client.createSandbox(validCreate))
         .catch((e) => e);
+      // The create retries the interruption instead of returning the first
+      // failure, and stops within the 60 second retry window.
+      expect(keys.length).toBeGreaterThan(1);
+      expect(keys[0]).not.toBe("");
+      expect(new Set(keys)).toEqual(new Set([keys[0]]));
+      expect(h.clock.now() - startedAt).toBeLessThanOrEqual(60_000);
       expect(chainText(error)).not.toContain(KEY);
       expect(classifyFailure(error)).toBe(FailureClass.Interruption);
     },

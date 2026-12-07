@@ -149,8 +149,8 @@ func TestJobLifecycle(t *testing.T) {
 			t.Fatal("logs contain a secret")
 		}
 	}
-	if !strings.Contains(w.env.Logs.String(), `"github_job_id":9001`) || !strings.Contains(w.env.Logs.String(), `"delivery_id":"`+guid+`"`) {
-		t.Fatal("delivery logs lack the job or delivery ID")
+	if !hasDeliveryLog(w.env.Logs.String(), 9001, guid) {
+		t.Fatal("no delivery log record carries both the job and delivery ID")
 	}
 }
 
@@ -934,7 +934,7 @@ func TestSurplusWhileStarting(t *testing.T) {
 		w.gh.SetBusy("sandrun-"+id, true)
 		w.send(t, "workflow_job", job("completed", 501, 1, sandRunLinux, ""))
 		eventually(t, "GitHub runner removal refused", func() bool {
-			return strings.Contains(w.env.Logs.String(), "github_runner_removal_refused")
+			return hasRemovalRefusedLog(w.env.Logs.String(), id)
 		})
 		if got := w.runner(t, id).GetState(); got != sandrunv1.RunnerState_RUNNER_STATE_PREPARING {
 			t.Fatalf("the busy runner changed to %v", got)
@@ -1095,20 +1095,15 @@ func TestWarmRunnerCountPerInstallation(t *testing.T) {
 	w.link(t, 501, "acme")
 	w.link(t, 502, "beta")
 	w.createProfile(t, ghProfile("linux", 1))
-	warmByInstallation := func() map[int64]int {
-		pools := map[int64]int{}
-		for _, r := range w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK) {
-			pools[r.GetGithubInstallationId()]++
-		}
-		return pools
-	}
+	// Each poll reads the runner list once and checks every count against that
+	// one response.
 	hasPools := func(want501, want502 int) bool {
-		pools := warmByInstallation()
-		return pools[501] == want501 && pools[502] == want502 && len(w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)) == want501+want502
+		return w.runnerSnapshot(t).hasPools(want501, want502)
 	}
 	eventually(t, "one warm runner per installation", func() bool { return hasPools(1, 1) })
 	stays(t, "one warm runner per installation and two in total", func() bool {
-		return hasPools(1, 1) && len(w.runners(t)) == 2
+		s := w.runnerSnapshot(t)
+		return s.hasPools(1, 1) && s.total == 2
 	})
 
 	// A job for installation 501 only adds a runner to the pool of 501.

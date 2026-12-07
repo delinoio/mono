@@ -18,6 +18,7 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/devin"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/devin/devinfake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/vendorhttp"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/work"
@@ -371,4 +372,58 @@ func TestDevinPollChecksStartupWhileEndedClaimReleaseIsBlocked(t *testing.T) {
 	}
 	wait()
 	eventually(t, "the ended claim release after the vendor call returns", func() bool { return fake.Releases(ended) == 1 })
+}
+
+// TestDevinPollChecksStartupWhileAdmissionObservationIsHeld: the vendor lookup
+// of a durable pending marker that does not return must not delay the startup
+// check of an unrelated request. The marker stays until the lookup returns,
+// and the lookup then settles it.
+func TestDevinPollChecksStartupWhileAdmissionObservationIsHeld(t *testing.T) {
+	t.Parallel()
+	fake := devinfake.New(t, devinAPIToken, "sandrun-outpost")
+	const pending, starting = "ses-pending", "ses-starting"
+	gate := newLookupGate()
+	proxy := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/opbeta/outposts/devins/"+pending {
+			gate.hold(r.Context())
+		}
+		fake.Server.Config.Handler.ServeHTTP(rw, r)
+	}))
+	t.Cleanup(proxy.Close)
+	timing := fastAgentTiming()
+	timing.DisableClaimPolling = true // Only the explicit Hub.Poll runs a claim round.
+	w := createDevinWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX, fake,
+		layers.Options{AgentTiming: timing, Devin: devin.Options{BaseURL: proxy.URL, ReleaseGrace: time.Minute}})
+	eventually(t, "the Devin watch", func() bool { return fake.Streams() == 1 })
+
+	fake.AddSession(starting, true)
+	startingReq := w.requestBySource(t, starting)
+	started := w.waitRequest(t, startingReq.GetRequestId(), sandrunv1.RequestState_REQUEST_STATE_STARTING)
+	w.waitRunner(t, started.GetRunnerId(), sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)
+	// A legacy marker that the vendor does not confirm as ours: the lookup
+	// settles it by removing the marker without a release.
+	fake.AddSession(pending, false)
+	fake.ClaimElsewhere(pending)
+	_, err := w.env.DB.Pool.Exec(t.Context(), `INSERT INTO pending_agent_claims
+		(request_id, organization_id, agent_integration_id, vendor, vendor_request_id)
+		SELECT $1, organization_id, agent_integration_id, $2, $3
+		FROM runner_profiles WHERE runner_profile_id = $4`, api.NewID(), int16(sandrunv1.AgentVendor_AGENT_VENDOR_DEVIN), pending, w.profileID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A silent change lets only the poll find the start.
+	fake.SetSessionStatusSilently(starting, "running")
+	assertStartupsWait(t, w.agentWorld, startingReq.GetRequestId())
+
+	wait := pollHeldAtGate(t, w.agentWorld, gate)
+	// The admission lookup is blocked in the vendor, yet the startup check ran.
+	w.waitRequest(t, startingReq.GetRequestId(), sandrunv1.RequestState_REQUEST_STATE_RUNNING)
+	if n := pendingAdmissions(t, w.env, w.org.ID); n != 1 {
+		t.Fatalf("pending admissions while the lookup is held = %d, want 1", n)
+	}
+	wait()
+	assertNoPendingAdmission(t, w.env, w.org.ID)
+	if phase, acceptor := fake.State(pending); phase != "claimed" || acceptor != "someone-else" || fake.ReleaseAttempts(pending) != 0 {
+		t.Fatalf("after the lookup: foreign session phase %s, acceptor %q, release attempts %d", phase, acceptor, fake.ReleaseAttempts(pending))
+	}
 }

@@ -4,6 +4,7 @@ package api_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -104,6 +105,14 @@ func TestCreateAfterLimitIncreaseWaitsForConfiguration(t *testing.T) {
 	}
 }
 
+// vcpuLimitPlacementReason is the part of the placement rejection that names
+// the device vCPU limit.
+const vcpuLimitPlacementReason = "the request has more vCPUs than the device vCPU limit"
+
+// decreaseLimitSequence is the heartbeat sequence that bounds the command
+// stream of TestCreateAfterLimitDecreaseStaysRejected.
+const decreaseLimitSequence uint64 = 575
+
 // TestCreateAfterLimitDecreaseStaysRejected checks that a decrease that the
 // agent has not received yet is still enforced: the control plane refuses the
 // request at placement, before any reservation or command exists.
@@ -124,6 +133,17 @@ func TestCreateAfterLimitDecreaseStaysRejected(t *testing.T) {
 	if err == nil {
 		t.Fatal("a create above the decreased vCPU limit was accepted")
 	}
+	// Any other error, such as an early NOT_FOUND, must not pass for the
+	// placement rejection.
+	if code := testenv.Code(err); code != connect.CodeFailedPrecondition {
+		t.Fatalf("create error code = %v, want %v: %v", code, connect.CodeFailedPrecondition, err)
+	}
+	if !strings.Contains(err.Error(), vcpuLimitPlacementReason) {
+		t.Fatalf("create error = %v, want the reason %q", err, vcpuLimitPlacementReason)
+	}
+	// Enqueueing a command returns before the fake records it, so wait for the
+	// acknowledgement of a fresh heartbeat before counting the creates.
+	waitStreamDrained(t, agent, decreaseLimitSequence, "heartbeat after the rejected create")
 	var creates int
 	for _, e := range agent.Received() {
 		if e.GetCommand().GetCreateSandbox() != nil {

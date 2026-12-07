@@ -5,6 +5,7 @@ package layers_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -220,8 +221,59 @@ func TestClaudeSessionLifecycle(t *testing.T) {
 	if strings.Contains(logs, claudeEnvKey) || strings.Contains(logs, claudeWorkOrder) || strings.Contains(logs, "dev@example.com") {
 		t.Fatal("a secret or the account e-mail reached the log")
 	}
-	if !strings.Contains(logs, `"msg":"claude_spawn_request"`) || !strings.Contains(logs, `"result":"duplicate"`) {
-		t.Fatal("spawn requests are not logged")
+	if !hasClaudeDuplicateRecord(t, logs, "order-1", "session_01", req.GetRequestId()) {
+		t.Fatalf("no single claude_spawn_request record reports the redelivery of order-1 as a duplicate of request %s", req.GetRequestId())
+	}
+}
+
+// hasClaudeDuplicateRecord reports whether one decoded claude_spawn_request
+// record carries result=duplicate together with the redelivered order ID,
+// session ID and the ID of the original request. The attributes must match on
+// the same record: separate substring checks could be satisfied by different
+// records.
+func hasClaudeDuplicateRecord(t *testing.T, logs, orderID, sessionID, requestID string) bool {
+	t.Helper()
+	for line := range strings.SplitSeq(logs, "\n") {
+		if !strings.Contains(line, "claude_spawn_request") {
+			continue
+		}
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("log line %q is not JSON: %v", line, err)
+		}
+		if rec["msg"] == "claude_spawn_request" && rec["result"] == "duplicate" &&
+			rec["order_id"] == orderID && rec["session_id"] == sessionID && rec["request_id"] == requestID {
+			return true
+		}
+	}
+	return false
+}
+
+func TestClaudeDuplicateRecordMatch(t *testing.T) {
+	t.Parallel()
+	record := func(result, order, session, request string) string {
+		return fmt.Sprintf(`{"level":"INFO","msg":"claude_spawn_request","order_id":%q,"session_id":%q,"result":%q,"request_id":%q}`, order, session, result, request)
+	}
+	for _, tc := range []struct {
+		name string
+		logs []string
+		want bool
+	}{
+		{name: "matching duplicate", logs: []string{record("stored", "order-1", "session_01", "req-1"), record("duplicate", "order-1", "session_01", "req-1")}, want: true},
+		{name: "no records"},
+		{name: "stored only", logs: []string{record("stored", "order-1", "session_01", "req-1")}},
+		{name: "duplicate split from the order across records", logs: []string{record("stored", "order-1", "session_01", "req-1"), record("duplicate", "order-2", "session_01", "req-2")}},
+		{name: "wrong order", logs: []string{record("duplicate", "order-2", "session_01", "req-1")}},
+		{name: "wrong session", logs: []string{record("duplicate", "order-1", "session_02", "req-1")}},
+		{name: "wrong request", logs: []string{record("duplicate", "order-1", "session_01", "req-2")}},
+		{name: "other message", logs: []string{`{"msg":"other","note":"claude_spawn_request","order_id":"order-1","session_id":"session_01","result":"duplicate","request_id":"req-1"}`}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := hasClaudeDuplicateRecord(t, strings.Join(tc.logs, "\n"), "order-1", "session_01", "req-1"); got != tc.want {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -614,17 +666,30 @@ const shutdownWatchdog = 30 * time.Second
 // checkShutdownCompletion compares the recorded stop completion time with
 // start+budget. A completion after the budget is an error even when the
 // observer resumes late or both outcomes are ready. The watchdog bounds the
-// wait for a stop that never returns.
+// wait for a stop that never returns. When the watchdog fires, a completion that
+// was already recorded is still classified by its timestamp, so a ready
+// completion and a ready watchdog give the same result whichever case select
+// picks.
 func checkShutdownCompletion(completed <-chan time.Time, start time.Time, budget, watchdog time.Duration) (time.Duration, error) {
-	select {
-	case at := <-completed:
+	classify := func(at time.Time) (time.Duration, error) {
 		elapsed := at.Sub(start)
 		if elapsed > budget {
 			return elapsed, fmt.Errorf("the lease supervisor stopped in %v, after its shutdown budget %v", elapsed, budget)
 		}
 		return elapsed, nil
-	case <-time.After(watchdog):
-		return 0, fmt.Errorf("the lease supervisor did not stop within the %v watchdog", watchdog)
+	}
+	timer := time.NewTimer(watchdog)
+	defer timer.Stop()
+	select {
+	case at := <-completed:
+		return classify(at)
+	case <-timer.C:
+		select {
+		case at := <-completed:
+			return classify(at)
+		default:
+			return 0, fmt.Errorf("the lease supervisor did not stop within the %v watchdog", watchdog)
+		}
 	}
 }
 
@@ -656,6 +721,36 @@ func TestShutdownDeadlineCheck(t *testing.T) {
 		t.Parallel()
 		if _, err := checkShutdownCompletion(make(chan time.Time), start, budget, 20*time.Millisecond); err == nil {
 			t.Fatal("a stop that never returns passed")
+		}
+	})
+	// A zero watchdog is ready as soon as the check starts, so both select cases
+	// are ready for a buffered completion. Repeat to cover either pick.
+	const attempts = 200
+	t.Run("on time with a ready watchdog", func(t *testing.T) {
+		t.Parallel()
+		for range attempts {
+			elapsed, err := checkShutdownCompletion(completion(start.Add(budget)), start, budget, 0)
+			if err != nil || elapsed != budget {
+				t.Fatalf("elapsed = %v, error = %v, want %v and no error", elapsed, err, budget)
+			}
+		}
+	})
+	t.Run("late with a ready watchdog", func(t *testing.T) {
+		t.Parallel()
+		for range attempts {
+			elapsed, err := checkShutdownCompletion(completion(start.Add(budget+time.Millisecond)), start, budget, 0)
+			if err == nil || elapsed != budget+time.Millisecond || !strings.Contains(err.Error(), "after its shutdown budget") {
+				t.Fatalf("elapsed = %v, error = %v, want a late-completion error", elapsed, err)
+			}
+		}
+	})
+	t.Run("missing with a fired watchdog", func(t *testing.T) {
+		t.Parallel()
+		// The channel is never filled and never closed; the check must not wait
+		// for it after the watchdog fires.
+		elapsed, err := checkShutdownCompletion(make(chan time.Time), start, budget, 0)
+		if err == nil || elapsed != 0 || !strings.Contains(err.Error(), "watchdog") {
+			t.Fatalf("elapsed = %v, error = %v, want 0 and the watchdog error", elapsed, err)
 		}
 	})
 }

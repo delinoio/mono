@@ -13,6 +13,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/events"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/hub"
 )
@@ -36,10 +37,28 @@ func deferredDeleteFixture(t *testing.T, h *cursorHarness) (stalled, healthy *hu
 	return stalled, healthy, h.c.cursorGen
 }
 
+// requireQueuedDelete asserts that conn has exactly one queued envelope and
+// that it is a DeleteSandboxCommand for sandboxID. It dequeues the envelope,
+// so a later PendingOutbound check sees only commands queued afterwards.
+func requireQueuedDelete(t *testing.T, conn *hub.Conn, sandboxID string) {
+	t.Helper()
+	if got := conn.PendingOutbound(); got != 1 {
+		t.Fatalf("%s pending outbound = %d, want 1 delete command", conn.DeviceID, got)
+	}
+	// The queue holds the envelope already, so this receive does not block.
+	env, ok := conn.ReceiveOutbound()
+	if !ok {
+		t.Fatalf("%s channel closed before the queued command was read", conn.DeviceID)
+	}
+	if got := env.GetCommand().GetDeleteSandbox().GetSandboxId(); got != sandboxID {
+		t.Fatalf("%s command = %v, want a DeleteSandboxCommand for %s", conn.DeviceID, env, sandboxID)
+	}
+}
+
 func TestDrainDeferredDeletesBoundsStalledLookup(t *testing.T) {
 	t.Parallel()
 	h := newCursorHarness(t, 0)
-	stalled, _, gen := deferredDeleteFixture(t, h)
+	stalled, healthy, gen := deferredDeleteFixture(t, h)
 
 	var mu sync.Mutex
 	recovered := false
@@ -53,7 +72,9 @@ func TestDrainDeferredDeletesBoundsStalledLookup(t *testing.T) {
 			<-ctx.Done()
 			return nil, ctx.Err()
 		}
-		return &sandboxRow{}, nil
+		// A pending delete of a live sandbox, so deliverDelete queues the
+		// command for the agent of the device.
+		return &sandboxRow{ID: sandboxID, AgentState: ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, DeletePending: true}, nil
 	}
 
 	start := time.Now()
@@ -76,6 +97,12 @@ func TestDrainDeferredDeletesBoundsStalledLookup(t *testing.T) {
 	if healthyPending {
 		t.Fatal("the healthy device's delete stayed pending")
 	}
+	// The healthy delete reached its own channel; the stalled one queued
+	// nothing while its lookup timed out.
+	requireQueuedDelete(t, healthy, "sb-healthy")
+	if got := stalled.PendingOutbound(); got != 0 {
+		t.Fatalf("stalled pending outbound = %d, want 0 while its lookup stalls", got)
+	}
 
 	mu.Lock()
 	recovered = true
@@ -87,10 +114,17 @@ func TestDrainDeferredDeletesBoundsStalledLookup(t *testing.T) {
 	if left != 0 {
 		t.Fatalf("deferredDeletes has %d entries after recovery, want 0", left)
 	}
+	requireQueuedDelete(t, stalled, "sb-stalled")
+	if got := healthy.PendingOutbound(); got != 0 {
+		t.Fatalf("healthy pending outbound = %d, want 0 (its delete was sent once)", got)
+	}
 	mu.Lock()
 	defer mu.Unlock()
 	if lookups["sb-stalled"] != 2 {
 		t.Fatalf("stalled lookups = %d, want 2 (retried after recovery)", lookups["sb-stalled"])
+	}
+	if lookups["sb-healthy"] != 1 {
+		t.Fatalf("healthy lookups = %d, want 1 (not delivered again)", lookups["sb-healthy"])
 	}
 }
 

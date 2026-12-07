@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -41,25 +42,30 @@ func TestWaitForPartitionSizeAcceptsTimelyGrownPartition(t *testing.T) {
 func TestWaitForPartitionSizeRejectsAnswerAfterDeadline(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-	t.Cleanup(cancel)
-	var probes atomic.Int32
-	poll, err := waitForPartitionSize(ctx, pollMinSize, time.Millisecond, time.Now, func(probeCtx context.Context) (string, error) {
-		probes.Add(1)
-		// The answer is large enough but arrives only after the deadline, and
-		// ignores the cancellation that a real command would honor.
-		<-probeCtx.Done()
-		return strconv.FormatInt(pollMinSize+1, 10), nil
+	// The bubble clock makes the 50 ms deadline fire only after the probe has
+	// started and blocked, so a scheduling delay before the poll starts cannot
+	// move the deadline ahead of the first probe.
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+		var probes atomic.Int32
+		poll, err := waitForPartitionSize(ctx, pollMinSize, time.Millisecond, time.Now, func(probeCtx context.Context) (string, error) {
+			probes.Add(1)
+			// The answer is large enough but arrives only after the deadline, and
+			// ignores the cancellation that a real command would honor.
+			<-probeCtx.Done()
+			return strconv.FormatInt(pollMinSize+1, 10), nil
+		})
+		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "after the deadline") {
+			t.Fatalf("waitForPartitionSize() = %v, want a deadline error", err)
+		}
+		if probes.Load() != 1 || poll.Attempts != 1 {
+			t.Fatalf("started %d probes (poll %v), want exactly one", probes.Load(), poll)
+		}
+		if poll.Output != strconv.FormatInt(pollMinSize+1, 10) {
+			t.Fatalf("poll %v did not retain the late answer", poll)
+		}
 	})
-	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "after the deadline") {
-		t.Fatalf("waitForPartitionSize() = %v, want a deadline error", err)
-	}
-	if probes.Load() != 1 || poll.Attempts != 1 {
-		t.Fatalf("started %d probes (poll %v), want exactly one", probes.Load(), poll)
-	}
-	if poll.Output != strconv.FormatInt(pollMinSize+1, 10) {
-		t.Fatalf("poll %v did not retain the late answer", poll)
-	}
 }
 
 func TestWaitForPartitionSizeStartsNoProbeAfterDeadline(t *testing.T) {
@@ -79,22 +85,27 @@ func TestWaitForPartitionSizeStartsNoProbeAfterDeadline(t *testing.T) {
 func TestWaitForPartitionSizeBoundsTheSleepAndKeepsTheLastResult(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-	t.Cleanup(cancel)
-	start := time.Now()
-	// The sleep interval is far longer than the deadline.
-	poll, err := waitForPartitionSize(ctx, pollMinSize, time.Hour, time.Now, func(context.Context) (string, error) {
-		return "1024\r\n", nil
+	// The bubble clock starts the 50 ms deadline together with the poll, so the
+	// first probe always runs before the deadline, and the hour-long sleep
+	// costs no real time.
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		// The sleep interval is far longer than the deadline.
+		poll, err := waitForPartitionSize(ctx, pollMinSize, time.Hour, time.Now, func(context.Context) (string, error) {
+			return "1024\r\n", nil
+		})
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("waitForPartitionSize() = %v, want a deadline error", err)
+		}
+		if elapsed := time.Since(start); elapsed != 50*time.Millisecond {
+			t.Fatalf("the poll returned after %v, want the 50 ms deadline", elapsed)
+		}
+		if poll.Attempts != 1 || poll.Size != 1024 || !strings.Contains(err.Error(), "last size 1024") {
+			t.Fatalf("poll %v, error %v: the last result is not retained", poll, err)
+		}
 	})
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("waitForPartitionSize() = %v, want a deadline error", err)
-	}
-	if elapsed := time.Since(start); elapsed > 30*time.Second {
-		t.Fatalf("the poll slept %v past a 50 ms deadline", elapsed)
-	}
-	if poll.Attempts != 1 || poll.Size != 1024 || !strings.Contains(err.Error(), "last size 1024") {
-		t.Fatalf("poll %v, error %v: the last result is not retained", poll, err)
-	}
 }
 
 // pollClock is a synthetic clock for the deadline tests. Its time moves only

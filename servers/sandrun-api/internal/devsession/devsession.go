@@ -156,18 +156,14 @@ func (h *Handler) complete(ctx context.Context, q db.Querier, reqs []*work.Reque
 			return nil, err
 		}
 	}
-	type prof struct {
-		name, workspace string
-		guest           int16
-	}
-	profiles := map[string]prof{}
+	profiles := map[string]profileSnapshot{}
 	rows, err := q.Query(ctx, "SELECT runner_profile_id::text, name, workspace_path, guest_os FROM runner_profiles WHERE runner_profile_id = ANY($1::uuid[])", profileIDs)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var id string
-		var p prof
+		var p profileSnapshot
 		if err := rows.Scan(&id, &p.name, &p.workspace, &p.guest); err != nil {
 			rows.Close()
 			return nil, err
@@ -178,7 +174,18 @@ func (h *Handler) complete(ctx context.Context, q db.Querier, reqs []*work.Reque
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	// A session whose profile is deleted reports the details that the request
+	// stored at its creation. A request from before the snapshot columns whose
+	// profile was already deleted has none (NULL) and reports empty values.
+	snapshots, err := h.profileSnapshots(ctx, q, reqs)
+	if err != nil {
+		return nil, err
+	}
 	for _, s := range out {
+		if p, ok := snapshots[s.req.ID]; ok {
+			s.profileName, s.workspace, s.guestOS = p.name, p.workspace, sandrunv1.GuestOs(p.guest)
+		}
+		// The live profile wins over the snapshot while it exists.
 		if p, ok := profiles[s.req.ProfileID]; ok {
 			s.profileName, s.workspace, s.guestOS = p.name, p.workspace, sandrunv1.GuestOs(p.guest)
 		}
@@ -189,6 +196,37 @@ func (h *Handler) complete(ctx context.Context, q db.Querier, reqs []*work.Reque
 		}
 	}
 	return out, nil
+}
+
+// profileSnapshot is the profile detail that a dev session request stores.
+type profileSnapshot struct {
+	name, workspace string
+	guest           int16
+}
+
+// profileSnapshots reads the stored profile details of requests, keyed by
+// request ID. Requests without a snapshot are absent.
+func (h *Handler) profileSnapshots(ctx context.Context, q db.Querier, reqs []*work.Request) (map[string]profileSnapshot, error) {
+	ids := make([]string, len(reqs))
+	for i, r := range reqs {
+		ids[i] = r.ID
+	}
+	rows, err := q.Query(ctx, `SELECT request_id::text, dev_profile_name, dev_guest_os, dev_workspace_path FROM requests
+		WHERE request_id = ANY($1::uuid[]) AND dev_profile_name IS NOT NULL AND dev_guest_os IS NOT NULL AND dev_workspace_path IS NOT NULL`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]profileSnapshot{}
+	for rows.Next() {
+		var id string
+		var p profileSnapshot
+		if err := rows.Scan(&id, &p.name, &p.guest, &p.workspace); err != nil {
+			return nil, err
+		}
+		out[id] = p
+	}
+	return out, rows.Err()
 }
 
 // load reads one dev session of the organization (not_found otherwise).

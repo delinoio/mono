@@ -82,6 +82,13 @@ func classifyCreateOutcome(rpc createRPC, rpcErr error, newAudits int) (createOu
 	case rpcErr == nil:
 		return createOutcomeCommittedFirst, nil
 	case code == connect.CodeUnavailable && rpc.postCommitAgentStep:
+		// An RPC with an audited action writes its audit event in the commit
+		// transaction. Without it, unavailable can also come from a placement
+		// that aborted before the commit, which is no evidence of a commit.
+		if rpc.auditedAction != ownsandv1.AuditAction_AUDIT_ACTION_UNSPECIFIED && !committed {
+			return 0, fmt.Errorf("%s returned unavailable without a new %v audit event, so the commit is unconfirmed: %w",
+				rpc.name, rpc.auditedAction, rpcErr)
+		}
 		return createOutcomeCommittedFirst, nil
 	case code == connect.CodeUnavailable:
 		return 0, fmt.Errorf("%s returned unavailable but has no step after its commit: %w", rpc.name, rpcErr)
@@ -135,6 +142,7 @@ func TestClassifyCreateOutcome(t *testing.T) {
 	}{
 		{name: "sandbox success", rpc: "CreateSandbox", want: createOutcomeCommittedFirst},
 		{name: "sandbox unavailable after commit", rpc: "CreateSandbox", err: unavailable, audits: 1, want: createOutcomeCommittedFirst},
+		{name: "sandbox unavailable without audit", rpc: "CreateSandbox", err: unavailable, wantErr: true},
 		{name: "sandbox not found after audited commit", rpc: "CreateSandbox", err: notFound, audits: 1, want: createOutcomeCommittedFirst},
 		{name: "sandbox not found without audit", rpc: "CreateSandbox", err: notFound, want: createOutcomeDeletedFirst},
 		{name: "sandbox internal", rpc: "CreateSandbox", err: internal, wantErr: true},

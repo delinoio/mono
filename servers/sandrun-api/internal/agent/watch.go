@@ -5,6 +5,7 @@ package agent
 import (
 	"context"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/delinoio/mono/internal/backoff"
@@ -338,11 +339,54 @@ func (w *Watch) Run(ctx context.Context, session func() error) {
 	}
 }
 
+// pollRound runs one kind of claim poller work in a tracked goroutine with at
+// most one round in flight. The zero value is ready to use.
+type pollRound struct {
+	mu sync.Mutex
+	// done is the done channel of the latest round; it is guarded by mu.
+	done chan struct{}
+}
+
+// start runs fn in a goroutine unless a round is already in flight, and
+// returns the channel that closes when the in-flight round ends. While a
+// previous round is still running (for example, blocked in a vendor call),
+// start returns that round's channel and starts no new round.
+func (r *pollRound) start(fn func()) <-chan struct{} {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.done != nil {
+		select {
+		case <-r.done:
+		default:
+			return r.done
+		}
+	}
+	done := make(chan struct{})
+	r.done = done
+	go func() {
+		defer close(done)
+		fn()
+	}()
+	return done
+}
+
+// pollRounds are the done channels of the background rounds that a poll
+// started or found in flight.
+type pollRounds []<-chan struct{}
+
+// wait blocks until every round has ended.
+func (r pollRounds) wait() {
+	for _, done := range r {
+		<-done
+	}
+}
+
 // runPoller is the agent_claims lease component: every PollInterval it
 // reconciles admissions, releases unused claims and claims of ended requests,
-// and checks whether STARTING requests took their sessions. The release of
-// ended claims runs in its own tracked goroutine, so a slow vendor release
-// does not delay the startup checks past the poll interval.
+// and checks whether STARTING requests took their sessions. The admission
+// reconciliation and the release of ended claims each run in their own
+// tracked goroutine, so a slow vendor observation or release does not delay
+// the startup checks past the poll interval.
 func (h *Hub) runPoller(ctx context.Context) error {
 	if h.timing.DisableClaimPolling {
 		// Test seam: the fixture runs every round through Hub.Poll.
@@ -352,56 +396,49 @@ func (h *Hub) runPoller(ctx context.Context) error {
 	t := time.NewTicker(h.timing.PollInterval)
 	defer t.Stop()
 	for {
-		releases := h.poll(ctx)
+		rounds := h.poll(ctx)
 		select {
 		case <-ctx.Done():
-			// Lease cancellation stops the release work (its context is
+			// Lease cancellation stops the round work (its context is
 			// derived from ctx); wait for it so that no goroutine outlives
 			// the component.
-			<-releases
+			rounds.wait()
 			return ctx.Err()
 		case <-t.C:
 		}
 	}
 }
 
-// Poll runs one full round of the claim poller for tests: it returns after the
-// release of ended claims has finished too.
-func (h *Hub) Poll(ctx context.Context) { <-h.poll(ctx) }
-
-// poll runs one poller round. The startup checks complete before it returns;
-// the returned channel closes when the release round of ended claims ends. At
-// most one release round is in flight: while a previous round is still running
-// (for example, blocked in a vendor call), poll returns that round's channel
-// and starts no new one.
-func (h *Hub) poll(ctx context.Context) <-chan struct{} {
-	h.reconcileAdmissions(ctx)
-	releases := h.startReleaseRound(ctx)
-	h.checkStarting(ctx)
-	return releases
-}
-
-// startReleaseRound starts a release round of ended claims in a goroutine
-// unless one is already in flight, and returns the channel of the in-flight
-// round. releaseClaim takes the per-request vendor lock, so rounds never
-// release one claim concurrently.
-func (h *Hub) startReleaseRound(ctx context.Context) <-chan struct{} {
-	h.releaseRoundMu.Lock()
-	defer h.releaseRoundMu.Unlock()
-	if h.releaseRoundDone != nil {
-		select {
-		case <-h.releaseRoundDone:
-		default:
-			return h.releaseRoundDone
-		}
-	}
+// Poll runs one full round of the claim poller for tests: it returns after
+// the admission reconciliation and the release of ended claims have finished
+// too. When ctx ends first, Poll returns without waiting for those rounds. A
+// round that the background poller started keeps its own context, so a test
+// that stops waiting at its deadline does not cancel it; a round that this
+// call started ends with ctx.
+func (h *Hub) Poll(ctx context.Context) {
 	done := make(chan struct{})
-	h.releaseRoundDone = done
 	go func() {
 		defer close(done)
-		h.releaseEnded(ctx)
+		h.poll(ctx).wait()
 	}()
-	return done
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
+
+// poll runs one poller round. The startup checks complete before it returns;
+// the returned rounds close when the admission reconciliation and the release
+// of ended claims end. At most one round of each kind is in flight: while a
+// previous round is still running (for example, blocked in a vendor call),
+// poll returns that round's channel and starts no new one.
+func (h *Hub) poll(ctx context.Context) pollRounds {
+	rounds := pollRounds{
+		h.admissionRound.start(func() { h.reconcileAdmissions(ctx) }),
+		h.releaseRound.start(func() { h.releaseEnded(ctx) }),
+	}
+	h.checkStarting(ctx)
+	return rounds
 }
 
 func (h *Hub) releaseEnded(ctx context.Context) {
