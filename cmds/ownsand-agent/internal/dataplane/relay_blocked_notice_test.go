@@ -6,6 +6,7 @@ package dataplane
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -30,7 +31,7 @@ type waitProbeContext struct {
 	// reports the cancellation. A select on Done then cannot take its
 	// cancellation case, so a test can force the other cases.
 	hidden atomic.Bool
-	// gate opens the pause once; see release.
+	// gate opens the pause once; see openGate.
 	gate sync.Once
 	// resumeGate backs resume when pause is used.
 	resumeGate chan struct{}
@@ -42,16 +43,30 @@ func (c *waitProbeContext) pause() {
 	c.resume = c.resumeGate
 }
 
-// hideCancellation stops Done from reporting cancellation until release.
+// hideCancellation stops Done from reporting cancellation until
+// showCancellation or release.
 func (c *waitProbeContext) hideCancellation() { c.hidden.Store(true) }
 
-// release opens the pause and shows cancellation again. It is safe to call
-// more than once.
-func (c *waitProbeContext) release() {
-	c.hidden.Store(false)
+// showCancellation makes Done report the cancellation of the wrapped context
+// again. It leaves the pause as it is and is safe to call more than once.
+func (c *waitProbeContext) showCancellation() { c.hidden.Store(false) }
+
+// openGate lets the paused Done call continue and leaves the cancellation
+// mask as it is. A test that forces a queue wake keeps Done masked while it
+// opens the gate: the waiting sender then sees only the queue-space case ready
+// and must find the stream end with its admission recheck. The method is safe
+// to call more than once.
+func (c *waitProbeContext) openGate() {
 	if c.resumeGate != nil {
 		c.gate.Do(func() { close(c.resumeGate) })
 	}
+}
+
+// release shows cancellation again and then opens the pause. It restores the
+// probe for cleanup and is safe to call more than once.
+func (c *waitProbeContext) release() {
+	c.showCancellation()
+	c.openGate()
 }
 
 func newWaitProbeContext(parent context.Context) *waitProbeContext {
@@ -156,4 +171,68 @@ func registerRelayTeardown(t *testing.T, f *revokeFixture, probes []*waitProbeCo
 			}
 		}
 	})
+}
+
+// TestWaitProbeContextOpenGateKeepsCancellationHidden checks the fixture that
+// forces the admission recheck: with a canceled parent and a published
+// queue-space signal, opening the pause leaves both Done results nil, so the
+// queue space is the only case that can be ready, while Err keeps reporting
+// the cancellation. Showing cancellation restores the parent's Done channel.
+func TestWaitProbeContextOpenGateKeepsCancellationHidden(t *testing.T) {
+	t.Parallel()
+	parent, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	probe := newWaitProbeContext(parent)
+	probe.pause()
+	probe.arm()
+	probe.hideCancellation()
+	first := make(chan (<-chan struct{}), 1)
+	go func() { first <- probe.Done() }()
+	select {
+	case <-probe.waited:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the probe did not observe the wait")
+	}
+	select {
+	case <-first:
+		t.Fatal("the paused Done call returned before the gate opened")
+	default:
+	}
+	space := make(chan struct{})
+	close(space)
+	cancel()
+
+	probe.openGate()
+	select {
+	case done := <-first:
+		if done != nil {
+			t.Fatal("the resumed Done call returned a channel while cancellation was hidden")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("opening the gate did not resume the paused Done call")
+	}
+	// Both Done operands of a select are masked: only the queue space is ready.
+	select {
+	case <-space:
+	case <-probe.Done():
+		t.Fatal("the select took a cancellation case while cancellation was hidden")
+	case <-probe.Done():
+		t.Fatal("the select took a cancellation case while cancellation was hidden")
+	}
+	if err := probe.Err(); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Err returned %v while cancellation was hidden, want context.Canceled", err)
+	}
+
+	probe.showCancellation()
+	select {
+	case <-probe.Done():
+	default:
+		t.Fatal("Done did not report the cancellation after showCancellation")
+	}
+	if err := probe.Err(); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Err returned %v after showCancellation, want context.Canceled", err)
+	}
+	// release stays safe after the gate and cancellation were restored.
+	probe.release()
+	probe.release()
 }
