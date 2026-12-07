@@ -223,6 +223,9 @@ func TestLockExcludesOtherHolders(t *testing.T) {
 	if ok, err := tryLockFile(f); err != nil || ok {
 		t.Fatalf("a held lock was granted again: %v %v", ok, err)
 	}
+	// Observe the contender's lock attempts before it starts. The holder and
+	// the direct attempt above took the lock without the wrapper.
+	contention := observeLockContention(t)
 	deleted := make(chan error, 1)
 	finished := make(chan struct{})
 	go func() {
@@ -231,15 +234,19 @@ func TestLockExcludesOtherHolders(t *testing.T) {
 	}()
 	// Release the lock before waiting for the Delete goroutine, so an early
 	// failure cannot leave that goroutine blocked on the held lock. This
-	// cleanup runs before the two registered above.
+	// cleanup runs before the ones registered above, so the wrapper stays
+	// installed until Delete returns.
 	t.Cleanup(func() {
 		unlock()
 		<-finished
 	})
+	// Delete must have made a failed lock attempt on the held lock before the
+	// release. Running Delete only after the release cannot reach this point.
+	contention.waitContended(t, finished)
 	select {
 	case err := <-deleted:
 		t.Fatalf("Delete ran while the lock was held: %v", err)
-	case <-time.After(100 * time.Millisecond):
+	default:
 	}
 	unlock()
 	if err := <-deleted; err != nil {
