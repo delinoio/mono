@@ -8,6 +8,7 @@ import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import {
   AgentActivity,
   BridgeErrorKind,
+  InputRejectionReason,
   PermissionOutcome,
   StopReason,
   ToolCallStatus,
@@ -2233,6 +2234,140 @@ test("setVendorCredential rejects invalid input and keeps the saved row", async 
   );
 });
 
+test("replacing or deleting a credential removes its organization index entry", async () => {
+  let index: ReadonlyMap<string, string> | undefined;
+  const client = createClient(
+    CredentialService,
+    createMockTransport({
+      credentialIndexFixture: (credentialIndex) => {
+        index = credentialIndex;
+      },
+    }),
+  );
+  if (index === undefined) throw new Error("Expected the credential index");
+  const liveIndex = index;
+  const organizationId = MOCK_IDS.acme;
+  const encode = (text: string) => new TextEncoder().encode(text);
+  const save = (scope: CredentialScope, text = '{"tokens":{}}') =>
+    client.setVendorCredential({
+      organizationId,
+      scope,
+      vendor: AgentVendor.OPENAI_CODEX,
+      kind: VendorCredentialKind.CODEX_AUTH_JSON,
+      value: encode(text),
+    });
+  const idOf = (response: Awaited<ReturnType<typeof save>>) => {
+    const id = response.credential?.vendorCredentialId;
+    if (id === undefined) throw new Error("Expected a saved credential");
+    return id;
+  };
+  const listedIds = async () =>
+    (await client.listVendorCredentials({ organizationId })).credentials
+      .filter((c) => c.vendor === AgentVendor.OPENAI_CODEX)
+      .map((c) => c.vendorCredentialId);
+  const seededSize = liveIndex.size;
+
+  // Another scope in the same organization must stay untouched by the user
+  // credential below.
+  const organizationCredential = idOf(await save(CredentialScope.ORGANIZATION));
+  expect(liveIndex.size).toBe(seededSize + 1);
+
+  const first = idOf(await save(CredentialScope.USER));
+  expect(liveIndex.get(first)).toBe(organizationId);
+  expect(liveIndex.size).toBe(seededSize + 2);
+
+  // A rejected replacement keeps the saved row and its index entry.
+  await expect(
+    client.setVendorCredential({
+      organizationId,
+      scope: CredentialScope.USER,
+      vendor: AgentVendor.OPENAI_CODEX,
+      kind: VendorCredentialKind.CODEX_AUTH_JSON,
+      value: encode("[]"),
+    }),
+  ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  expect(liveIndex.get(first)).toBe(organizationId);
+  expect(liveIndex.size).toBe(seededSize + 2);
+
+  // Each replacement retires the old ID instead of leaving it behind.
+  const second = idOf(await save(CredentialScope.USER, '{"tokens":{"a":1}}'));
+  const third = idOf(await save(CredentialScope.USER, '{"tokens":{"a":2}}'));
+  expect(liveIndex.has(first)).toBe(false);
+  expect(liveIndex.has(second)).toBe(false);
+  expect(liveIndex.get(third)).toBe(organizationId);
+  expect(liveIndex.get(organizationCredential)).toBe(organizationId);
+  expect(liveIndex.size).toBe(seededSize + 2);
+  expect((await listedIds()).sort()).toEqual(
+    [organizationCredential, third].sort(),
+  );
+
+  // Deleting removes the entry too, and a recreated row gets a fresh one.
+  await client.deleteVendorCredential({
+    organizationId,
+    vendorCredentialId: third,
+  });
+  expect(liveIndex.has(third)).toBe(false);
+  expect(liveIndex.size).toBe(seededSize + 1);
+  await expect(
+    client.deleteVendorCredential({
+      organizationId,
+      vendorCredentialId: third,
+    }),
+  ).rejects.toMatchObject({ code: Code.NotFound });
+  expect(liveIndex.size).toBe(seededSize + 1);
+  const recreated = idOf(await save(CredentialScope.USER));
+  expect(liveIndex.get(recreated)).toBe(organizationId);
+  expect(liveIndex.size).toBe(seededSize + 2);
+  expect((await listedIds()).sort()).toEqual(
+    [organizationCredential, recreated].sort(),
+  );
+});
+
+test("registerPushSubscription accepts 100 and rejects 101 code points in the label", async () => {
+  const client = createClient(NotificationService, createMockTransport());
+  const register = (endpoint: string, label: string) =>
+    client.registerPushSubscription({
+      endpoint: `https://push.example.com/send/${endpoint}`,
+      p256dhKey: "browser-key",
+      authKey: "auth-key",
+      label,
+    });
+  // An emoji is one code point and two UTF-16 units, so the limit is not the
+  // string length.
+  const labels = {
+    ascii: "a".repeat(100),
+    emoji: "\u{1F600}".repeat(100),
+  };
+  const accepted = [];
+  for (const [name, label] of Object.entries(labels)) {
+    const { subscription } = await register(name, label);
+    expect(subscription?.label).toBe(label);
+    accepted.push(subscription);
+  }
+  expect([...labels.emoji]).toHaveLength(100);
+  expect(labels.emoji.length).toBe(200);
+
+  const tooLong = {
+    ascii: `${labels.ascii}a`,
+    emoji: `${labels.emoji}\u{1F600}`,
+    // The label of a new endpoint and the label of an endpoint that is
+    // already registered both fail.
+    replay: `${labels.ascii}a`,
+  };
+  for (const [name, label] of Object.entries(tooLong)) {
+    await expect(
+      register(name === "replay" ? "ascii" : `${name}-new`, label),
+    ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  }
+  expect((await client.listPushSubscriptions({})).subscriptions).toEqual(
+    accepted,
+  );
+
+  // A valid replay still returns the stored row.
+  const { subscription: replayed } = await register("ascii", labels.ascii);
+  expect(replayed).toEqual(accepted[0]);
+});
+
 /** Reads the transcript as short labels, so a test can assert event order. */
 async function transcriptKinds(
   client: ReturnType<typeof createClient<typeof SessionService>>,
@@ -2500,6 +2635,150 @@ test("drops the queued prompts when CancelTurn ends the active turn", async () =
       "ended:CANCELLED",
       "state:IDLE",
     ]);
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("delivers a CancelTurn accepted during startup after the first prompt and replays it", async () => {
+  rs.useFakeTimers();
+  try {
+    const client = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: 20, holdTurns: true }),
+    );
+    const { session } = await client.createSession({
+      organizationId: MOCK_IDS.acme,
+      vendor: AgentVendor.CLAUDE_CODE,
+      runnerProfileId: MOCK_IDS.linuxProfile,
+      firstMessage: "First",
+    });
+    if (!session) throw new Error("Expected a created session");
+    const target = {
+      organizationId: MOCK_IDS.acme,
+      sessionId: session.sessionId,
+    };
+    // The session is still QUEUED: no turn is active yet, but the cancel is
+    // evaluated when the first prompt has started its held turn.
+    const cancel = { ...target, clientMessageId: "stop-first" };
+    const first = await client.cancelTurn(cancel);
+    expect(first.session?.state).toBe(SessionState.QUEUED);
+    expect(await transcriptKinds(client, target)).not.toContain(
+      "inputRejected",
+    );
+
+    await rs.advanceTimersByTimeAsync(500);
+    const log = (await transcriptKinds(client, target)).filter(
+      (kind) =>
+        kind === "hello" ||
+        kind.startsWith("user:") ||
+        kind.startsWith("ended:") ||
+        kind === "state:IDLE" ||
+        kind === "inputRejected",
+    );
+    expect(log).toEqual([
+      "hello",
+      "user:First",
+      "ended:CANCELLED",
+      "state:IDLE",
+    ]);
+    expect((await client.getSession(target)).session?.state).toBe(
+      SessionState.WAITING_FOR_INPUT,
+    );
+
+    // Retrying the same clientMessageId replays the first result and does
+    // not deliver the cancel again.
+    expect(await client.cancelTurn(cancel)).toEqual(first);
+    await rs.advanceTimersByTimeAsync(500);
+    expect(
+      (await transcriptKinds(client, target)).filter(
+        (kind) => kind === "ended:CANCELLED" || kind === "inputRejected",
+      ),
+    ).toEqual(["ended:CANCELLED"]);
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("keeps a prompt accepted after a startup CancelTurn behind the cancel", async () => {
+  rs.useFakeTimers();
+  try {
+    const client = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: 20, holdTurns: true }),
+    );
+    const { session } = await client.createSession({
+      organizationId: MOCK_IDS.acme,
+      vendor: AgentVendor.CLAUDE_CODE,
+      runnerProfileId: MOCK_IDS.linuxProfile,
+      firstMessage: "First",
+    });
+    if (!session) throw new Error("Expected a created session");
+    const target = {
+      organizationId: MOCK_IDS.acme,
+      sessionId: session.sessionId,
+    };
+    await client.sendMessage({
+      ...target,
+      clientMessageId: "before",
+      text: "Before",
+    });
+    await client.cancelTurn({ ...target, clientMessageId: "stop" });
+    await client.sendMessage({
+      ...target,
+      clientMessageId: "after",
+      text: "After",
+    });
+
+    await rs.advanceTimersByTimeAsync(500);
+    const log = (await transcriptKinds(client, target)).filter(
+      (kind) => kind.startsWith("user:") || kind.startsWith("ended:"),
+    );
+    // The cancel drops the prompt that waited behind the first turn, and the
+    // prompt accepted after the cancel starts a new (held) turn.
+    expect(log).toEqual(["user:First", "ended:CANCELLED", "user:After"]);
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("rejects a fresh CancelTurn on an idle session with NO_ACTIVE_TURN once and replays a retry", async () => {
+  rs.useFakeTimers();
+  try {
+    const client = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: 20 }),
+    );
+    const target = {
+      organizationId: MOCK_IDS.acme,
+      sessionId: MOCK_IDS.activeSession,
+    };
+    // The seeded turn is open: a message replaces it and ends on its own, so
+    // the session is idle afterwards.
+    await client.sendMessage({ ...target, clientMessageId: "m", text: "M" });
+    await rs.advanceTimersByTimeAsync(300);
+    expect((await client.getSession(target)).session?.state).toBe(
+      SessionState.WAITING_FOR_INPUT,
+    );
+    const after = await lastSequence(client, target);
+    const cancel = { ...target, clientMessageId: "idle-stop" };
+    const first = await client.cancelTurn(cancel);
+    await rs.advanceTimersByTimeAsync(100);
+    const rejections = async () =>
+      (
+        await client.listSessionEvents({ ...target, afterSequence: after })
+      ).events
+        .map(({ event }) => event)
+        .filter((event) => event.case === "inputRejected");
+    expect(await rejections()).toHaveLength(1);
+    expect((await rejections())[0].value).toMatchObject({
+      inputId: "idle-stop",
+      reason: InputRejectionReason.NO_ACTIVE_TURN,
+    });
+
+    expect(await client.cancelTurn(cancel)).toEqual(first);
+    await rs.advanceTimersByTimeAsync(100);
+    expect(await rejections()).toHaveLength(1);
   } finally {
     rs.useRealTimers();
   }
