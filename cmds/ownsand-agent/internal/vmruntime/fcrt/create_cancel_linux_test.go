@@ -696,6 +696,17 @@ func TestCreateContextEndedAtFallbackLaunch(t *testing.T) {
 						t.Errorf("fallback working disk = %q, err = %v", disk, err)
 					}
 					end()
+					// Create hands the launcher a context derived from the
+					// caller's. A caller context that is not a standard
+					// library cancelation context (the manual deadline one)
+					// reaches the derived context from another goroutine, so
+					// the launcher could still see it live. Gate the launch
+					// on the derived context observing the end.
+					select {
+					case <-ctx.Done():
+					case <-time.After(5 * time.Second):
+						t.Error("the launch context did not observe the end of the create context")
+					}
 				}
 				err := launch(ctx, cmd)
 				if cmd.Process != nil {
