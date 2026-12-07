@@ -84,8 +84,10 @@ func releaseBlockedClose(c *Conn, stop <-chan struct{}) {
 // worker. When the worker is still running at cleanup, it runs release (when
 // not nil) in the background so that a wrongly blocked close ends instead of
 // staying behind; release must return once stop is closed, which happens when
-// the worker finished or relayWorkerCleanupTimeout passed. reportStuck runs
-// when the worker did not finish in that time.
+// the worker finished or relayWorkerCleanupTimeout passed. The worker and the
+// releaser are joined within one relayWorkerCleanupTimeout budget. reportStuck
+// runs when either did not finish in that time, and the cleanup then returns
+// without waiting for it.
 func runCloseTestWorker(closeStream func(), registerCleanup func(func()), reportStuck func(), release func(stop <-chan struct{})) bool {
 	deadline := time.Now().Add(closeAssertionTimeout)
 	done := make(chan struct{})
@@ -95,6 +97,9 @@ func runCloseTestWorker(closeStream func(), registerCleanup func(func()), report
 			return
 		default:
 		}
+		// The worker and the releaser share one budget, so that a blocked
+		// releaser cannot extend the cleanup past relayWorkerCleanupTimeout.
+		cleanupDeadline := time.Now().Add(relayWorkerCleanupTimeout)
 		stop := make(chan struct{})
 		released := make(chan struct{})
 		go func() {
@@ -103,11 +108,14 @@ func runCloseTestWorker(closeStream func(), registerCleanup func(func()), report
 				release(stop)
 			}
 		}()
-		stuck := !waitForRelayTestWorker(done, relayWorkerCleanupTimeout)
-		// Stop and join the releaser, so that nothing outlives the test.
+		workerJoined := waitForRelayTestWorker(done, relayWorkerCleanupTimeout)
+		// Stop and join the releaser within the remaining budget. A releaser
+		// that stays blocked (for example in Conn.Close, which needs the lock
+		// of a stuck close worker) is reported as stuck cleanup, and the
+		// cleanup returns without it.
 		close(stop)
-		<-released
-		if stuck {
+		releaserJoined := waitForRelayTestWorker(released, time.Until(cleanupDeadline))
+		if !workerJoined || !releaserJoined {
 			reportStuck()
 		}
 	})
@@ -198,6 +206,77 @@ func TestCloseWorkerCleanupAfterTimeout(t *testing.T) {
 				}
 				releaseClose()
 				<-finished
+			})
+		})
+	}
+}
+
+// TestCloseWorkerCleanupBoundsBlockedReleaser shows that the cleanup joins the
+// worker and the releaser within one relayWorkerCleanupTimeout budget and
+// returns after it, even when the releaser never returns. A releaser blocked
+// in Conn.Close behind a stuck close worker looks like this. An independent
+// watchdog fails the test when the cleanup waits longer than the budget.
+func TestCloseWorkerCleanupBoundsBlockedReleaser(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		// workerFinishesAfter is when the close worker returns; zero keeps it
+		// blocked past the cleanup deadline.
+		workerFinishesAfter time.Duration
+	}{
+		{name: "worker finishes during cleanup", workerFinishesAfter: relayWorkerCleanupTimeout / 4},
+		{name: "worker and releaser both blocked"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				entered := make(chan struct{})
+				workerGate := make(chan struct{})
+				releaserGate := make(chan struct{})
+				releaseWorker := sync.OnceFunc(func() { close(workerGate) })
+				releaseReleaser := sync.OnceFunc(func() { close(releaserGate) })
+				// Free both goroutines at the end so that the bubble can exit.
+				defer releaseWorker()
+				defer releaseReleaser()
+
+				var cleanup func()
+				stuck := 0
+				if runCloseTestWorker(func() {
+					close(entered)
+					<-workerGate
+				}, func(fn func()) { cleanup = fn }, func() { stuck++ },
+					// The releaser ignores stop.
+					func(stop <-chan struct{}) { <-releaserGate }) {
+					t.Error("close reported success while its callback was blocked")
+				}
+				select {
+				case <-entered:
+				default:
+					t.Fatal("close callback did not start")
+				}
+				if tc.workerFinishesAfter > 0 {
+					time.AfterFunc(tc.workerFinishesAfter, releaseWorker)
+				}
+
+				start := time.Now()
+				cleanupReturned := make(chan struct{})
+				go func() {
+					defer close(cleanupReturned)
+					cleanup()
+				}()
+				select {
+				case <-cleanupReturned:
+				case <-time.After(relayWorkerCleanupTimeout + time.Second):
+					t.Error("cleanup waited past the shared budget for the blocked releaser")
+				}
+				if elapsed := time.Since(start); elapsed != relayWorkerCleanupTimeout {
+					t.Errorf("cleanup returned after %v, want the shared budget %v", elapsed, relayWorkerCleanupTimeout)
+				}
+				if stuck != 1 {
+					t.Errorf("cleanup reported stuck cleanup %d times, want 1", stuck)
+				}
+				releaseWorker()
+				releaseReleaser()
+				<-cleanupReturned
 			})
 		})
 	}

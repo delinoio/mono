@@ -116,6 +116,10 @@ type Options struct {
 	// caller, so the scan at worker start cannot race a fixture that stages
 	// its own scan (tests).
 	ManualBillingLinkPresence bool
+	// ManualBillingUnlinkRetry leaves pending billing unlink retries to the
+	// caller, so the worker cannot take a due unlink before the RPC or the
+	// explicit retry that a fixture stages (tests).
+	ManualBillingUnlinkRetry bool
 	// Metrics provides the meters of the control plane metrics; nil records
 	// none.
 	Metrics metric.MeterProvider
@@ -197,6 +201,7 @@ func New(opts Options) (*App, error) {
 		DB: opts.DB, Logger: opts.Logger, Now: opts.Now, Ownership: l.Ownership, WhileHeld: l.WhileHeld, Client: opts.UsageClient,
 		Metrics: opts.Metrics, Timing: opts.BillingStatusTiming, WriteOwnerUnlinks: opts.WriteOwnerUnlinks,
 		ManualLinkPresence: opts.ManualBillingLinkPresence,
+		ManualUnlinkRetry:  opts.ManualBillingUnlinkRetry,
 	})
 	svc.Billing = statuses
 	enforcer := api.NewBillingEnforcer(svc, opts.BillingEnforceInterval)

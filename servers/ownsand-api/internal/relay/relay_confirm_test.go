@@ -197,9 +197,21 @@ func TestSendConfirmedReturnsWhileAccountingIsBlocked(t *testing.T) {
 		}()
 
 		awaitConfirmSignal(t, accountingStarted, "accounting")
-		<-ctx.Done()
-		if err := <-waitResult; err != nil {
-			t.Fatalf("SendConfirmed wait = %v, want success while accounting is blocked", err)
+		// The waiter must return because the transport write completed, not
+		// because the deadline passed: check it before the context expires. The
+		// fake clock only advances when every goroutine of the bubble is blocked,
+		// and the blocked accounting callback keeps the writer from finishing.
+		synctest.Wait()
+		if err := ctx.Err(); err != nil {
+			t.Fatalf("context ended with %v before the waiter result was checked", err)
+		}
+		select {
+		case err := <-waitResult:
+			if err != nil {
+				t.Fatalf("SendConfirmed wait = %v, want success while accounting is blocked", err)
+			}
+		default:
+			t.Fatal("SendConfirmed wait did not return after the transport write while accounting is blocked")
 		}
 		if s.AcceptanceExpired() || s.acceptance.window != testAcceptanceWindow {
 			t.Fatal("the acceptance window did not start when the transport completed")
