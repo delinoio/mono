@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -223,6 +224,52 @@ func TestStateReportOmittedCopyLosesRow(t *testing.T) {
 	}
 	if got := copyDevices(t, env, snapID); len(got) != 0 {
 		t.Fatalf("copy rows after the omitting report = %v", got)
+	}
+}
+
+// TestStateReportOmissionRemovesOnlyTheOmittedDeviceCopy checks that the
+// removal of an omitted copy is scoped to both the reporting device and the
+// omitted snapshot: a report of dev2 that lists B only removes the
+// dev2/A row, and keeps the dev2/B row of the same device and the other/A
+// row of the same snapshot on another device.
+func TestStateReportOmissionRemovesOnlyTheOmittedDeviceCopy(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	org := env.NewOrg("alice")
+	_, _ = setupAgent(t, env, org, nil)
+	snapA := exportedSnapshot(t, org)
+	snapB := exportedSnapshot(t, org)
+	dev2, agent2 := setupAgent(t, env, org, nil)
+	other, agentOther := setupAgent(t, env, org, nil)
+
+	agent2.AddSnapshot(readySnapshotEntry(snapA))
+	agent2.AddSnapshot(readySnapshotEntry(snapB))
+	if n := reportAndWait(t, env, agent2); n != 2 {
+		t.Fatalf("recovered_copies of dev2 = %d, want 2", n)
+	}
+	agentOther.AddSnapshot(readySnapshotEntry(snapA))
+	if n := reportAndWait(t, env, agentOther); n != 1 {
+		t.Fatalf("recovered_copies of the other device = %d, want 1", n)
+	}
+	wantA := []string{dev2.ID, other.ID}
+	sort.Strings(wantA)
+	if got := copyDevices(t, env, snapA); !slices.Equal(got, wantA) {
+		t.Fatalf("copy rows of A before the omitting report = %v, want %v", got, wantA)
+	}
+	if got := copyDevices(t, env, snapB); !slices.Equal(got, []string{dev2.ID}) {
+		t.Fatalf("copy rows of B before the omitting report = %v, want [%s]", got, dev2.ID)
+	}
+
+	// dev2 no longer lists A and still lists B.
+	agent2.ForgetSnapshot(snapA)
+	if n := reportAndWait(t, env, agent2); n != 0 {
+		t.Fatalf("recovered_copies of the omitting report = %d, want 0", n)
+	}
+	if got := copyDevices(t, env, snapA); !slices.Equal(got, []string{other.ID}) {
+		t.Fatalf("copy rows of A after the omitting report = %v, want [%s]", got, other.ID)
+	}
+	if got := copyDevices(t, env, snapB); !slices.Equal(got, []string{dev2.ID}) {
+		t.Fatalf("copy rows of B after the omitting report = %v, want [%s]", got, dev2.ID)
 	}
 }
 
